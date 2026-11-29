@@ -123,6 +123,8 @@ tools/__pycache__/
 #  to the end product".) They stay on disk; git just stops carrying them.
 docs/
 .claude/
+# The agent guide is local too (2026-11-29 shift): it points into docs/.
+/CLAUDE.md
 __pycache__/
 
 # Game Boy cartridge dumps + their battery saves (Guy's own: Red/Yellow/Gold/Crystal).

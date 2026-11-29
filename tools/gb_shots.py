@@ -8,7 +8,7 @@ WHY THIS EXISTS
 The Game Boy fork in source/pdna_main.c's view_save() lives entirely inside
 `#ifndef PDNA_DELTA` — the emulator build has never been able to reach it, because
 that build has no SD card to read a .sav off of. Nobody has ever had a screenshot
-of S1..S5-B. docs/HANDOFF.md 2026-09-05 added a narrow, delta-only path: when the
+of S1..S5-B. docs/archive/HANDOFF-2026-11-29-long.md 2026-09-05 added a narrow, delta-only path: when the
 image fused into pokedna-delta.gba (tools/fuse_sav.py --gb) is a Game Boy save
 instead of a Gen-3 one, view_save() short-circuits straight into
 pdna_gen12_show_image() and loops there. That is the only door this script needs.
@@ -91,7 +91,7 @@ Usage:
     /usr/local/bin/python3 tools/gb_shots.py --gold FUSED_GOLD.gba --red FUSED_RED.gba \
         --out docs/shots/gb
 
-Frame-advance idiom (docs/HANDOFF.md's mGBA harness + the auto-repeat gotcha this
+Frame-advance idiom (docs/archive/HANDOFF-2026-11-29-long.md's mGBA harness + the auto-repeat gotcha this
 script's own trial run hit): every screen in this app enables d-pad AUTO-REPEAT
 (key_repeat_mask), so a press held too long or fired right after a screen
 transition can silently advance twice. Every tap here is a short hold + a long
@@ -266,7 +266,7 @@ def _vsd_img_bin() -> Path:
 def load_mgba():
     vendor = ROOT.parent / "rec2mp4" / "vendor"
     if not vendor.is_dir():
-        sys.exit(f"vendor path missing: {vendor} (docs/HANDOFF.md's mGBA harness recipe)")
+        sys.exit(f"vendor path missing: {vendor} (docs/archive/HANDOFF-2026-11-29-long.md's mGBA harness recipe)")
     sys.path.insert(0, str(vendor))
     import mgba.core, mgba.image, mgba.log   # noqa: E402
     mgba.log.silence()                        # MANDATORY: else per-instruction logs flood stderr

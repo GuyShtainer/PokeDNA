@@ -19,7 +19,7 @@ Usage:  python3 tools/backlog_census.py [--stamp] [--json]
 import re, subprocess, sys, json, datetime, os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BACKLOG = os.path.join(ROOT, 'docs', 'BACKLOG.md')
+BACKLOG = os.path.join(ROOT, 'docs', 'archive', 'BACKLOG-2026-11-29.md')  # moved by the 2026-11-29 shift; new entries are item files
 DONE = re.compile(r'✅|CLOSED|MERGED|\bDONE\b|SHIPPED|FIXED ALREADY|VOID|Commit trail', re.I)
 HEAD = re.compile(r'## #?(\d+[a-z]?)')
 

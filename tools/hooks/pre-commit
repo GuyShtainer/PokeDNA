@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Versioned pre-commit hook: refuse a commit that would make the repo non-publishable,
+# and (on main) a commit that leaves the progress files stale (Guy 2026-11-18).
+# Enable once per clone: git config core.hooksPath tools/hooks
+root=$(git rev-parse --show-toplevel) || exit 1
+if [ "$(git -C "$root" branch --show-current)" = "main" ] && [ -f "$root/tools/status_check.py" ]; then
+  python3 -I "$root/tools/status_check.py" || { echo "pre-commit: status_check failed (move the item files, rerun mkprogress)" >&2; exit 1; }
+fi
+# A repo without tools/public_check.sh skips this step; run it only where it exists.
+if [ -x "$root/tools/public_check.sh" ]; then
+  exec "$root/tools/public_check.sh"
+fi
+exit 0
