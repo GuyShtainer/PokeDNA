@@ -23,6 +23,9 @@
  * and do not count. */
 #define ML_AFTER_THROUGH_COND 1
 
+/* MlHeader.pad bit 0: rom_trainer_table_ok() verdict, taken once per scan. */
+#define ML_HDR_TRAINERS_OK 1u
+
 #define ML_MAGIC 0x314C4D50u        /* 'PML1' little-endian */
 
 enum { ML_LIST_ITEMS = 0, ML_LIST_HIDDEN = 1, ML_LIST_TRAINERS = 2, ML_LIST_PEOPLE = 3, ML_LISTS = 4 };
@@ -36,7 +39,7 @@ typedef struct {
   uint32_t magic;       /* ML_MAGIC                                           */
   char     code[4];     /* ROM game code                                      */
   uint32_t rom_size;
-  uint8_t  rev, pad;
+  uint8_t  rev, pad;    /* pad: ML_HDR_TRAINERS_OK bit                        */
   uint16_t gen;         /* the caller's generation counter (scan leaves 0)    */
   uint16_t scans;       /* scan count (1 after the first scan)                */
   uint16_t nrows;
@@ -99,7 +102,11 @@ typedef struct {
 } MlStats;
 
 /* Scans the whole ROM into buf (cap bytes, 4-aligned). Returns the row count, or -1 for
- * "List full" (cap too small or the rows overflowed; nothing past `cap` is ever written).
+ * "List full" (cap < the layout's total, or the rows overflowed; nothing past `cap` is ever written).
+ * Ownership: the scan clears the header, the scan overlay and the script WINDOW only. The fastseek
+ * part (the caller arms the ROM handle on it) and the touched mask + hidden pool (staged edits, e.g.
+ * "Restore item ball") belong to the BORROWER, who zeroes the fastseek part before arming and the
+ * touched mask + pool ONCE when it takes the buffer; a scan never wipes them.
  * progress(done, total, ctx) is called after every map; it may be NULL. */
 int ml_scan(const RomCtx* c, uint8_t* buf, uint32_t cap,
             void (*progress)(int done, int total, void* ctx), void* pctx);
@@ -111,6 +118,9 @@ int ml_scan_stats(const RomCtx* c, uint8_t* buf, uint32_t cap, MlStats* st,
 const MlHeader* ml_header(const uint8_t* buf);
 const MlRow*    ml_rows(const RomCtx* c, const uint8_t* buf, int* n);
 const MlMap*    ml_maps(const RomCtx* c, const uint8_t* buf, int* n);
+/* The table shape-check verdict the scan stored (false before any scan). Pass it to the two name
+ * functions below: false makes ml_row_name print "Trainer N" and ml_search_trainers return -1. */
+bool            ml_trainers_ok(const uint8_t* buf);
 int             ml_counts(const RomCtx* c, const uint8_t* buf, int list, int cls);
 
 /* The script window the scan shares with the paint (the borrow's window part). */
@@ -118,12 +128,13 @@ RomScriptWin*   ml_window(const RomCtx* c, uint8_t* buf);
 
 /* Trainer name search: one streamed pass over the trainer table. Sets bit `id` of `bitmap`
  * ((count+7)/8 bytes, zeroed here) for every trainer whose class + name contains `text`
- * (case-insensitive). Returns the number of matches, or -1 when the table cannot be read. */
-int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap);
+ * (case-insensitive). Returns the number of matches, or -1 when the table cannot be read or
+ * `trainers_ok` (ml_trainers_ok) is false. */
+int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap, bool trainers_ok);
 
 /* Row label. Items/Hidden: the item name ("COINS" for item 0, " xN" when N > 1); Trainers:
- * "CLASS NAME" ("Trainer N" when the table fails its shape check); People: the first line of
+ * "CLASS NAME" ("Trainer N" when `trainers_ok` is false: the table failed its shape check); People: the first line of
  * the first dialog, else "<place> person N" / "<place> story ball". `place` may be NULL. */
-bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, char* dst, int cap);
+bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap);
 
 #endif /* ROM_MAPLIST_H */

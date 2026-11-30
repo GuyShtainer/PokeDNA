@@ -69,19 +69,19 @@ typedef struct {
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static const Exp k_exp[5] = {
   /* Emerald */  { k_E_story, k_E_gated, k_E_reset, N(k_E_story), N(k_E_gated), N(k_E_reset),
-                   1212, 17916, 466, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
+                   1212, 19436, 466, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
                    11, 24, 360, 24, 0, 48, 1, 64, 546, 610, 582, 455, 0 },
   /* Ruby */     { k_R_story, k_R_gated, k_R_reset, N(k_R_story), N(k_R_gated), N(k_R_reset),
-                   936, 14268, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   936, 19440, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
                    11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* Sapphire */ { k_S_story, k_S_gated, k_S_reset, N(k_S_story), N(k_S_gated), N(k_S_reset),
-                   936, 14268, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   936, 19440, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
                    11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* FireRed */  { k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 16224, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   1109, 19432, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
   /* LeafGreen */{ k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 16224, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   1109, 19432, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
 };
 
@@ -168,6 +168,75 @@ static void pin_two_refs(const RomCtx* c, FILE* f, uint32_t sz) {
   free(m.d);
 }
 
+/* MAJOR-2: caps around the layout edges, on an EXACT-size heap buffer (ASan watches the heap edge) and on a
+ * buffer with a canary behind it. A cap below the layout total returns -1 and writes nothing past `cap`;
+ * the cap at the total, and a few bytes more, scan cleanly. */
+/* MINOR-3: the scan stores the table shape verdict once; a table that fails it makes names "Trainer N"
+ * and the search return -1. Emerald copy with an unterminated class name. */
+static void pin_bad_table(const RomCtx* c, FILE* f, uint32_t sz) {
+  static uint8_t buf[20000] __attribute__((aligned(4)));
+  MemRom m = { (uint8_t*)malloc(sz), sz };
+  if (!m.d) { CHECK(0, "alloc"); return; }
+  fseek(f, 0, SEEK_SET);
+  if (fread(m.d, 1, sz, f) != sz) { CHECK(0, "read rom"); free(m.d); return; }
+  RomCtx cm = *c; cm.read = mem_read; cm.ctx = &m;
+  memset(buf, 0, sizeof buf);
+  CHECK(ml_scan(&cm, buf, ML_BORROW_BYTES, 0, 0) > 0 && ml_trainers_ok(buf), "pin10: intact table: verdict stored OK");
+  memset(m.d + (rom_trainers_addr(c) - ROM_BASE) - 0x35Cu + 13u * 5u, 0x01, 13);
+  memset(buf, 0, sizeof buf);
+  int n = ml_scan(&cm, buf, ML_BORROW_BYTES, 0, 0);
+  CHECK(n > 0 && !ml_trainers_ok(buf), "pin10: unterminated class name: verdict stored bad");
+  int nr = 0; const MlRow* r = ml_rows(&cm, buf, &nr);
+  const MlRow* t = find_trainer(r, nr, 265);
+  static RomScriptWin w; char nb[48]; memset(&w, 0, sizeof w);
+  CHECK(t && ml_row_name(&cm, &w, t, 0, false, nb, sizeof nb) && strcmp(nb, "Trainer 265") == 0, "pin10: bad table names 'Trainer 265' (%s)", nb);
+  static uint8_t bm[128];
+  CHECK(ml_search_trainers(&cm, &w, "ROX", bm, false) == -1, "pin10: bad table: search is -1");
+  CHECK(t && ml_row_name(c, &w, t, 0, true, nb, sizeof nb) && strcmp(nb, "LEADER ROXANNE") == 0, "pin10: good table names '%s'", nb);
+  free(m.d);
+}
+
+static void pin_cap_sweep(const RomCtx* c, int expect_rows) {
+  MlLayout L; uint32_t tot = ml_layout(c, &L);
+  uint32_t lo = L.off_rows + ((uint32_t)L.nmaps * 3u + 3u) / 4u * 4u;
+  uint32_t caps[64]; int nc = 0;
+  for (uint32_t k = 0; k <= 12; k++) caps[nc++] = lo + k;
+  for (uint32_t k = 12; k >= 1; k--) caps[nc++] = tot - k;
+  caps[nc++] = tot; caps[nc++] = tot + 4;
+  int bad_ret = 0, bad_canary = 0, bad_ok = 0;
+  for (int i = 0; i < nc; i++) {
+    uint32_t cap = caps[i];
+    uint8_t* ex = (uint8_t*)malloc(cap);                       /* exact size: any write past it is an ASan report */
+    uint8_t* cb = (uint8_t*)malloc(cap + 64);
+    if (!ex || !cb) { CHECK(0, "alloc"); free(ex); free(cb); return; }
+    memset(ex, 0xA5, cap); memset(cb, 0xA5, cap + 64);
+    int r1 = ml_scan(c, ex, cap, 0, 0), r2 = ml_scan(c, cb, cap, 0, 0);
+    for (uint32_t k = cap; k < cap + 64; k++) if (cb[k] != 0xA5) { bad_canary++; break; }
+    if (cap < tot) { if (r1 != -1 || r2 != -1) bad_ret++; }
+    else if (r1 != expect_rows || r2 != expect_rows) bad_ok++;
+    free(ex); free(cb);
+  }
+  CHECK(bad_ret == 0, "pin8: %d caps below the layout total did not return -1", bad_ret);
+  CHECK(bad_canary == 0, "pin8: %d caps wrote past the cap", bad_canary);
+  CHECK(bad_ok == 0, "pin8: %d caps at/above the total did not scan to %d rows", bad_ok, expect_rows);
+}
+
+/* MAJOR-3: a scan leaves the fastseek part, the touched mask and the hidden pool alone. */
+static void pin_borrow_parts(const RomCtx* c, uint8_t* buf) {
+  MlLayout L; ml_layout(c, &L);
+  memset(buf, 0xA5, ML_BORROW_BYTES);
+  int n = ml_scan(c, buf, ML_BORROW_BYTES, 0, 0);
+  bool fs = true, tp = true, pool = true;
+  for (uint32_t i = L.off_fastseek; i < L.off_window; i++) if (buf[i] != 0xA5) fs = false;
+  for (uint32_t i = L.off_touched; i < L.off_hidden_pool; i++) if (buf[i] != 0xA5) tp = false;
+  for (uint32_t i = L.off_hidden_pool; i < L.off_overlay; i++) if (buf[i] != 0xA5) pool = false;
+  CHECK(n > 0, "pin9: scan ran");
+  CHECK(fs, "pin9: the fastseek part survives a scan");
+  CHECK(tp, "pin9: the touched mask survives a scan");
+  CHECK(pool, "pin9: the hidden pool survives a scan");
+  CHECK(L.off_overlay - L.off_hidden_pool == 96 && L.off_hidden_pool - L.off_touched == 300, "pin9: touched 300 / pool 96 bytes");
+}
+
 static void test_rom(const char* path, int which, uint8_t* buf) {
   FILE* f = fopen(path, "rb");
   if (!f) return;
@@ -185,6 +254,11 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
                       L.off_reset, L.off_fseen, L.off_tseen, L.off_rows, L.off_maps, L.total };
   for (unsigned i = 0; i < sizeof offs / sizeof offs[0]; i++) CHECK(offs[i] % 4 == 0, "pin5: offset %u (%u) not 4-aligned", i, offs[i]);
 
+  { MlStats rcs; int pr = ml_scan_stats(&c, buf, ML_BORROW_BYTES, &rcs, 0, 0);   /* MINOR-2: cap from the borrow */
+    CHECK(L.rowcap >= e->rows && L.rowcap >= pr, "pin5: %s row cap %u holds the %d retail rows", nm, L.rowcap, e->rows);
+    CHECK(ML_BORROW_BYTES - tot < 12, "pin5: %s layout %u uses the borrow (slack %u)", nm, tot, ML_BORROW_BYTES - tot); }
+  pin_cap_sweep(&c, e->rows);
+  pin_borrow_parts(&c, buf);
   /* cap too small: -1, and nothing past the cap is touched */
   memset(buf, 0xA5, 20000);
   int rc = ml_scan(&c, buf, 10000, 0, 0);
@@ -302,7 +376,7 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
       if (ML_ROW_LIST(&r[i]) == ML_LIST_HIDDEN && r[i].map == mi && r[i].id == 0 && r[i].spare == 10) hc = &r[i];
     CHECK(hc != 0, "pin7: FireRed (10,14) hidden COINS x10 row");
     if (hc) { static RomScriptWin w3; char nmb[48]; memset(&w3, 0, sizeof w3);
-      CHECK(ml_row_name(&c, &w3, hc, 0, nmb, sizeof nmb) && strcmp(nmb, "COINS x10") == 0, "pin7: hidden name '%s'", nmb); }
+      CHECK(ml_row_name(&c, &w3, hc, 0, ml_trainers_ok(buf), nmb, sizeof nmb) && strcmp(nmb, "COINS x10") == 0, "pin7: hidden name '%s'", nmb); }
   }
   if (c.kind != ROM_EMERALD && c.kind != ROM_FIRERED) {
     /* one plain, one story, one gated per ROM, from the derived lists */
@@ -310,9 +384,10 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
     t = find_trainer(r, nrow, e->gated[0]); CHECK(t && ML_ROW_CLASS(t) == ML_C_GATED, "pin7: %s gated %d", nm, e->gated[0]);
   }
   if (c.kind == ROM_EMERALD) pin_two_refs(&c, f, sz);
+  if (c.kind == ROM_EMERALD) pin_bad_table(&c, f, sz);
   /* a row name for every trainer row never fails */
   { static RomScriptWin w4; char nb[64]; memset(&w4, 0, sizeof w4); int bad = 0;
-    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_TRAINERS && !ml_row_name(&c, &w4, &r[i], 0, nb, sizeof nb)) bad++;
+    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_TRAINERS && !ml_row_name(&c, &w4, &r[i], 0, ml_trainers_ok(buf), nb, sizeof nb)) bad++;
     CHECK(bad == 0, "pin7: %d trainer rows without a name", bad); }
   fclose(f);
 }

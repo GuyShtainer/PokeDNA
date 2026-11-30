@@ -23,16 +23,20 @@ _Static_assert(sizeof(RomScriptWin) == 520, "window part is 520 bytes");
 
 static uint32_t up4(uint32_t v) { return (v + 3u) & ~3u; }
 
-/* Row capacity per game = the measured row count of the retail builds (§2.2 table). */
+static uint32_t layout_rows(const RomCtx* c, uint16_t rowcap, MlLayout* L);
+
+/* Row capacity = whatever the 19,440-byte borrow has left after the fixed parts and the map table,
+ * in 10-byte rows (Emerald 1,364 against the 1,212 retail rows, so a ROM hack with extra rows still fits).
+ * 0 for an unknown ROM. */
 static uint16_t row_cap(const RomCtx* c) {
-  switch (c->kind) {
-    case ROM_EMERALD:   return 1212;
-    case ROM_RUBY:
-    case ROM_SAPPHIRE:  return 936;
-    case ROM_FIRERED:
-    case ROM_LEAFGREEN: return 1109;
-    default:            return 0;
-  }
+  MlLayout L;
+  if (!layout_rows(c, 1, &L)) return 0;
+  uint32_t fixed = L.off_rows + up4((uint32_t)L.nmaps * (uint32_t)sizeof(MlMap));
+  if (fixed >= ML_BORROW_BYTES) return 0;
+  uint32_t avail = ML_BORROW_BYTES - fixed, rc = avail / (uint32_t)sizeof(MlRow);
+  if (rc > 0xFFFFu) rc = 0xFFFFu;
+  if (rc && up4(rc * (uint32_t)sizeof(MlRow)) > avail) rc--;          /* up4 pads at most 2 bytes */
+  return (uint16_t)rc;
 }
 
 static bool is_frlg(const RomCtx* c) { return c->kind == ROM_FIRERED || c->kind == ROM_LEAFGREEN; }
@@ -254,13 +258,14 @@ static void reset_pass(Scan* s) {
   }
 }
 
-static void write_header(const RomCtx* c, uint8_t* buf, uint16_t nrows, uint32_t used) {
+static void write_header(const RomCtx* c, uint8_t* buf, uint16_t nrows, uint32_t used, bool trainers_ok) {
   MlHeader* h = (MlHeader*)(void*)buf;
   memset(h, 0, sizeof *h);
   h->magic = ML_MAGIC;
   memcpy(h->code, c->code, 4);
   h->rom_size = c->size; h->rev = c->version;
   h->scans = 1; h->nrows = nrows; h->used = used;
+  h->pad = trainers_ok ? ML_HDR_TRAINERS_OK : 0;
 }
 
 int ml_scan_stats(const RomCtx* c, uint8_t* buf, uint32_t cap, MlStats* st,
@@ -271,16 +276,15 @@ int ml_scan_stats(const RomCtx* c, uint8_t* buf, uint32_t cap, MlStats* st,
   if (!st) st = &local;
   memset(st, 0, sizeof *st);
   if (!layout_rows(c, rc, &L)) return -1;
-  uint32_t fixed = L.total - up4((uint32_t)rc * 10u) - up4((uint32_t)L.nmaps * 3u);
-  if (cap < fixed + up4((uint32_t)L.nmaps * 3u)) return -1;            /* not even the header and maps */
-  /* A short cap shrinks the row table; the maps part follows it. */
-  uint32_t room = cap - fixed - up4((uint32_t)L.nmaps * 3u);
-  if (room / 10u < rc) { rc = (uint16_t)(room / 10u); layout_rows(c, rc, &L); }
+  if (cap < L.total) return -1;           /* never shrink: the accessors assume the full layout */
   /* The fastseek part (off_fastseek..off_window) belongs to the caller: it zeroes it and arms the
    * ROM handle on it (fastseek.h rule 3) before or after the scan, and an armed table must survive. */
   memset(buf, 0, L.off_fastseek);                                          /* header */
-  memset(buf + L.off_window, 0, L.off_events - L.off_window);              /* window .. hidden pool */
+  /* Only the window is cleared. The touched mask and the hidden pool belong to the borrow owner (it
+   * zeroes them once on borrow; an edit staged before a lazy first scan must survive it). */
+  memset(buf + L.off_window, 0, WIN_BYTES);
   memset(buf + L.off_events, 0, L.off_rows - L.off_events);                 /* scan overlay */
+  bool trainers_ok = rom_trainer_table_ok(c);                              /* once per scan */
   Scan s;
   memset(&s, 0, sizeof s);
   s.c = c; s.w = (RomScriptWin*)(void*)(buf + L.off_window);
@@ -297,7 +301,7 @@ int ml_scan_stats(const RomCtx* c, uint8_t* buf, uint32_t cap, MlStats* st,
   if (s.full) return -1;
   st->maps = (uint16_t)mi;
   reset_pass(&s);
-  write_header(c, buf, s.nrows, L.total);
+  write_header(c, buf, s.nrows, L.total, trainers_ok);
   return (int)s.nrows;
 }
 
@@ -307,6 +311,8 @@ int ml_scan(const RomCtx* c, uint8_t* buf, uint32_t cap, void (*progress)(int, i
 
 /* ------------------------------------------------------------------ accessors */
 const MlHeader* ml_header(const uint8_t* buf) { return buf ? (const MlHeader*)(const void*)buf : 0; }
+
+bool ml_trainers_ok(const uint8_t* buf) { return buf && (ml_header(buf)->pad & ML_HDR_TRAINERS_OK) != 0; }
 
 const MlRow* ml_rows(const RomCtx* c, const uint8_t* buf, int* n) {
   MlLayout L;
@@ -349,9 +355,9 @@ static bool ci_contains(const char* hay, const char* needle) {
   return false;
 }
 
-int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap) {
+int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap, bool trainers_ok) {
   int ntr = rom_trainer_count(c), ncls = rom_trainer_class_count(c);
-  if (!c || !w || !text || !bitmap || ntr <= 0 || ncls <= 0 || ncls > 128) return -1;
+  if (!c || !w || !text || !bitmap || !trainers_ok || ntr <= 0 || ncls <= 0 || ncls > 128) return -1;
   uint8_t cbits[16];
   char cn[ROM_TRAINER_CLASS], nm[ROM_TRAINER_NAME];
   memset(cbits, 0, sizeof cbits);
@@ -389,9 +395,9 @@ static bool name_item(const MlRow* r, char* dst, int cap) {
   return true;
 }
 
-static bool name_trainer(const RomCtx* c, RomScriptWin* w, const MlRow* r, char* dst, int cap) {
+static bool name_trainer(const RomCtx* c, RomScriptWin* w, const MlRow* r, bool trainers_ok, char* dst, int cap) {
   uint8_t cls; char nm[ROM_TRAINER_NAME], cn[ROM_TRAINER_CLASS];
-  if (rom_trainer_read(c, w, r->id, &cls, nm) && rom_trainer_class_name(c, w, cls, cn)) {
+  if (trainers_ok && rom_trainer_read(c, w, r->id, &cls, nm) && rom_trainer_class_name(c, w, cls, cn)) {
     int n = put_str(dst, cap, 0, cn);
     n = put_str(dst, cap, n, " ");
     put_str(dst, cap, n, nm);
@@ -413,13 +419,13 @@ static bool name_person(const RomCtx* c, RomScriptWin* w, const MlRow* r, const 
   return true;
 }
 
-bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, char* dst, int cap) {
+bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap) {
   if (!c || !w || !r || !dst || cap < 2) return false;
   dst[0] = 0;
   switch (ML_ROW_LIST(r)) {
     case ML_LIST_ITEMS:
     case ML_LIST_HIDDEN:   return name_item(r, dst, cap);
-    case ML_LIST_TRAINERS: return name_trainer(c, w, r, dst, cap);
+    case ML_LIST_TRAINERS: return name_trainer(c, w, r, trainers_ok, dst, cap);
     default:               return name_person(c, w, r, place, dst, cap);
   }
 }

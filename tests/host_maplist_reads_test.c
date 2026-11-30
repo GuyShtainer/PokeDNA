@@ -87,7 +87,7 @@ static bool run(const char* tag, bool armed, Res* out) {
     for (int i = 0; i < nrow; i++) {
       if (ML_ROW_LIST(&r[i]) != lst) continue;
       if (in == 0) p0 = rd_reads;
-      ml_row_name(&c, w, &r[i], "Place", nb, sizeof nb);
+      ml_row_name(&c, w, &r[i], "Place", ml_trainers_ok(s_buf), nb, sizeof nb);
       cnt++;
       if (++in == 15) { if (rd_reads - p0 > worst) worst = rd_reads - p0; in = 0; }
     }
@@ -96,11 +96,11 @@ static bool run(const char* tag, bool armed, Res* out) {
   }
   /* a trainer search for "ROX" (one streamed pass) and a People "search" (every row's name) */
   { static uint8_t bm[1024]; unsigned long s0 = rd_reads;
-    int hits = ml_search_trainers(&c, w, "ROX", bm);
+    int hits = ml_search_trainers(&c, w, "ROX", bm, ml_trainers_ok(s_buf));
     out->search_t = rd_reads - s0;
     CHK(hits >= 1 && (bm[265 >> 3] & (1u << (265 & 7))), "%s: search ROX hits %d, Roxanne's bit", tag, hits); }
   { unsigned long s0 = rd_reads;
-    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_PEOPLE) ml_row_name(&c, w, &r[i], "Place", nb, sizeof nb);
+    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_PEOPLE) ml_row_name(&c, w, &r[i], "Place", ml_trainers_ok(s_buf), nb, sizeof nb);
     out->search_p = rd_reads - s0; }
   printf("  %s: worst trainer page %lu, worst People page %lu, trainer search %lu, People search %lu (%d rows)\n",
          tag, out->page_t, out->page_p, out->search_t, out->search_p, out->prow);
