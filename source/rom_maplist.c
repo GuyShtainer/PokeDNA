@@ -276,7 +276,10 @@ int ml_scan_stats(const RomCtx* c, uint8_t* buf, uint32_t cap, MlStats* st,
   /* A short cap shrinks the row table; the maps part follows it. */
   uint32_t room = cap - fixed - up4((uint32_t)L.nmaps * 3u);
   if (room / 10u < rc) { rc = (uint16_t)(room / 10u); layout_rows(c, rc, &L); }
-  memset(buf, 0, L.off_events);                                            /* header .. hidden pool */
+  /* The fastseek part (off_fastseek..off_window) belongs to the caller: it zeroes it and arms the
+   * ROM handle on it (fastseek.h rule 3) before or after the scan, and an armed table must survive. */
+  memset(buf, 0, L.off_fastseek);                                          /* header */
+  memset(buf + L.off_window, 0, L.off_events - L.off_window);              /* window .. hidden pool */
   memset(buf + L.off_events, 0, L.off_rows - L.off_events);                 /* scan overlay */
   Scan s;
   memset(&s, 0, sizeof s);
@@ -348,7 +351,7 @@ static bool ci_contains(const char* hay, const char* needle) {
 
 int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap) {
   int ntr = rom_trainer_count(c), ncls = rom_trainer_class_count(c);
-  if (!c || !w || !text || !bitmap || ntr <= 0 || ncls <= 0 || ncls > 128 || !rom_trainer_table_ok(c)) return -1;
+  if (!c || !w || !text || !bitmap || ntr <= 0 || ncls <= 0 || ncls > 128) return -1;
   uint8_t cbits[16];
   char cn[ROM_TRAINER_CLASS], nm[ROM_TRAINER_NAME];
   memset(cbits, 0, sizeof cbits);
@@ -388,7 +391,7 @@ static bool name_item(const MlRow* r, char* dst, int cap) {
 
 static bool name_trainer(const RomCtx* c, RomScriptWin* w, const MlRow* r, char* dst, int cap) {
   uint8_t cls; char nm[ROM_TRAINER_NAME], cn[ROM_TRAINER_CLASS];
-  if (rom_trainer_table_ok(c) && rom_trainer_read(c, w, r->id, &cls, nm) && rom_trainer_class_name(c, w, cls, cn)) {
+  if (rom_trainer_read(c, w, r->id, &cls, nm) && rom_trainer_class_name(c, w, cls, cn)) {
     int n = put_str(dst, cap, 0, cn);
     n = put_str(dst, cap, n, " ");
     put_str(dst, cap, n, nm);
