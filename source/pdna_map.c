@@ -2150,8 +2150,8 @@ hud_done:
   }
 
   moam_shutdown();
-  moam_set_marker_pool(0);                              /* P450-S8: the pool is the borrow's; map_oam lets go before it goes back */
   mgfx_exit();
+  moam_set_marker_pool(0);                              /* P450-S8: the pool is the borrow's; map_oam lets go before it goes back */
   map_flags_stage();                                    /* P450-S6: the visit's switches, one "Map flags" step, BEFORE the borrow goes back */
   /* P450-S5a: give the borrow back, in this order (MAP-LISTS-DESIGN 3). */
   if (s_rf.open) fastseek_disarm(&s_rf.f);             /* idempotent; not gated on ml_armed */
