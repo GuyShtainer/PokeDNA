@@ -206,6 +206,7 @@ typedef struct {
   bool          in_base;                /* the loaded map is a secret-base interior   */
   uint8_t       ret_group, ret_num;     /* the entrance we came in through            */
   int           ret_x, ret_y;
+  bool          ret_ok;                 /* ret_* was set by a real entrance (the B-in-base handler needs it) */
   /* P450-S5a: the map lists' borrow of g_entries (app_box_swap_acquire), NULL when not usable */
   uint8_t*      ml_buf;
   bool          ml_held;                /* acquired by this visit: release it at the exit */
@@ -1195,11 +1196,13 @@ static void __attribute__((noinline)) map_open_lists(void) {
   memset(&c, 0, sizeof c);
   c.v = v;
   mgfx_exit();
-  (void)maplist_open(&k_ml3_ops, &c);          /* a jump aims v->group/num/cx/cy; the rebuild below lands there */
+  bool ib = v->in_base;                        /* map_switch below re-derives it from the group: a plain exit keeps it */
+  bool jumped = maplist_open(&k_ml3_ops, &c);  /* a jump aims v->group/num/cx/cy; the rebuild below lands there */
   s_flush_keys();
   mgfx_enter();
   rmbl_pause(); sprites_rearm(); rmbl_resume();
   if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;
+  else if (!jumped) v->in_base = ib;
   v->hud_dirty = true;
 }
 
@@ -1636,7 +1639,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
               rom_warp(v->rc, &iev, 0, &iw)) { ex = iw.x; ey = iw.y; }
           rmbl_resume();
           if (map_switch(SB_INTERIOR_GROUP, (uint8_t)room, ex, ey)) {
-            v->ret_group = rg; v->ret_num = rn; v->ret_x = rx; v->ret_y = ry;
+            v->ret_group = rg; v->ret_num = rn; v->ret_x = rx; v->ret_y = ry; v->ret_ok = true;
           } else {
             v->base_id = 0;
           }
@@ -1859,7 +1862,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
 hud_done:
 
     if (key_hit(KEY_B)) {
-      if (!v->carrying && v->in_base) {
+      if (!v->carrying && v->in_base && v->ret_ok) {
         /* Back out of a secret base to the door we came in through. There is deliberately
          * no general map stack, and the interior has no usable exit warp, so this is a
          * single remembered slot — the same shape as the SELECT home/away pair. */
