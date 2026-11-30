@@ -3091,6 +3091,43 @@ int main(void) {
     T(PDNA_ML_INFO_FOOT, 4);
   }
 
+  /* ==== P450-S5b: the list footer, the chooser, the row columns, the state words ==== */
+  {
+    char b[96];
+    PF(PDNA_ML_LIST_FOOT, PDNA_PICKROWS_FOOT_X, PDNA_PICKROWS_FOOT_W);
+    PF(PDNA_ML_CHOOSE_FOOT, PDNA_PICKROWS_FOOT_X, PDNA_PICKROWS_FOOT_W);
+    T(PDNA_ML_CHOOSE_TITLE, 4);
+    PF(PDNA_ML_NO_ROWS, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    snprintf(b, sizeof b, PDNA_ML_SEARCHING_FMT, 999, 999); PF(b, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    { static const char* const lists[4] = { "Items", "Hidden items", "Trainers", "People" };
+      for (int i = 0; i < 4; i++) { snprintf(b, sizeof b, PDNA_ML_F_LIST, lists[i]); PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W); } }
+    { static const char* const shows[6] = { PDNA_ML_V_ALL, PDNA_ML_V_GROUND, PDNA_ML_V_TAKEN, PDNA_ML_V_READY, PDNA_ML_V_BEATEN, PDNA_ML_V_SHOWN };
+      for (int i = 0; i < 6; i++) { snprintf(b, sizeof b, PDNA_ML_F_SHOW, shows[i]); PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W); }
+      snprintf(b, sizeof b, PDNA_ML_F_SHOW, PDNA_ML_V_HIDDEN); PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W); }
+    { static const char* const types[7] = { PDNA_ML_V_ALL, PDNA_ML_V_T_ITEMS, PDNA_ML_V_T_BALLS, PDNA_ML_V_T_BERRIES,
+                                           PDNA_ML_V_T_TMHM, PDNA_ML_V_T_KEY, PDNA_ML_V_T_OTHER };
+      for (int i = 0; i < 7; i++) { snprintf(b, sizeof b, PDNA_ML_F_TYPE, types[i]); PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W); } }
+    { static const char* const cls[3] = { PDNA_ML_V_C_PLAIN, PDNA_ML_V_C_STORY, PDNA_ML_V_C_GATED };
+      for (int i = 0; i < 3; i++) { snprintf(b, sizeof b, PDNA_ML_F_CLASS, cls[i]); PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W); } }
+    snprintf(b, sizeof b, PDNA_ML_F_SWITCH, PDNA_ML_V_S_SWITCH); PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W);
+    snprintf(b, sizeof b, PDNA_ML_F_SWITCH, PDNA_ML_V_S_FIXED);  PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W);
+    snprintf(b, sizeof b, PDNA_ML_F_WHERE, PDNA_ML_V_W_GAME);    PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W);
+    snprintf(b, sizeof b, PDNA_ML_F_WHERE, PDNA_ML_V_W_MAP);     PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W);
+    snprintf(b, sizeof b, PDNA_ML_F_SEARCH, "WWWWWWWWWWWWWWW");  PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W);
+    snprintf(b, sizeof b, PDNA_ML_F_SEARCH, PDNA_ML_F_SEARCH_NONE); PF(b, PDNA_ML_NAME_X, PDNA_ML_ROWS_W);
+    /* a list title with the filtered suffix, at its widest list name (pick_rows adds the 3-digit count) */
+    snprintf(b, sizeof b, "HIDDEN ITEMS%s  999", PDNA_ML_FILTERED_SUFFIX); T(b, 4);
+    /* the state column: every word, and the worst with a "+N" share count */
+    { static const char* const sw[9] = { PDNA_ML_S_HERE, PDNA_ML_S_TAKEN, PDNA_ML_S_READY, PDNA_ML_S_BEATEN, PDNA_ML_S_SHOWN,
+                                        PDNA_ML_S_HIDDEN, PDNA_ML_S_GATE, PDNA_ML_S_RESETS, PDNA_ML_S_TEMP };
+      for (int i = 0; i < 9; i++) PF(sw[i], PDNA_ML_STATE_X, PDNA_ML_STATE_W);
+      for (int i = 0; i < 6; i++) { snprintf(b, sizeof b, "%s +%d", sw[i], 99); PF(b, PDNA_ML_STATE_X, PDNA_ML_STATE_W); } }   /* gate/resets/temp never carry +N */
+    /* the three columns tile the 240 px row without overlapping */
+    chkv("S5b name column ends before the place column", PDNA_ML_NAME_X + PDNA_ML_NAME_W, PDNA_ML_PLACE_X);
+    chkv("S5b place column ends before the state column", PDNA_ML_PLACE_X + PDNA_ML_PLACE_W, PDNA_ML_STATE_X);
+    chkv("S5b state column ends inside the screen", PDNA_ML_STATE_X + PDNA_ML_STATE_W, 240);
+  }
+
   printf("\n%d checks, %d FAILED\n", checks, fails);
   return fails ? 1 : 0;
 }

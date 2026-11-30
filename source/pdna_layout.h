@@ -383,16 +383,16 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_ML_TEXT_W          228
 /* List rows (9 px pitch, PR_ROWH9): name at x=6 (w=98), place at x=106 (w=72), state word at x=180 (w=58). */
 #define PDNA_ML_NAME_X          6
-#define PDNA_ML_NAME_W          98
-#define PDNA_ML_PLACE_X         106
-#define PDNA_ML_PLACE_W         72
-#define PDNA_ML_STATE_X         180
-#define PDNA_ML_STATE_W         58
+#define PDNA_ML_NAME_W          94
+#define PDNA_ML_PLACE_X         102
+#define PDNA_ML_PLACE_W         70
+#define PDNA_ML_STATE_X         174
+#define PDNA_ML_STATE_W         64
 /* ---- P450-S5b: the lists, the chooser (SELECT) and the jump -------------------------------------
  * Guy 2026-11-30 (ask-4503, design 4b): LEFT/RIGHT step the lists, SELECT opens one small chooser (the list, then that
  * list's filter lines), L/R page by 15, A jumps, B goes back. START has no meaning here (S6 gives it the switch).
  * The list footer replaces pick_rows' generic one through PickRowsEx.foot; every other picker keeps its footer. */
-#define PDNA_ML_LIST_FOOT       "LEFT/RIGHT list  L/R page  SEL filter  A jump  B"
+#define PDNA_ML_LIST_FOOT       "LEFT/RIGHT list  L/R page  SEL filter  A jump"
 #define PDNA_ML_CHOOSE_FOOT     "A change  B done"
 #define PDNA_ML_CHOOSE_TITLE    "LIST AND FILTER"
 #define PDNA_ML_F_LIST          "List: %s"
