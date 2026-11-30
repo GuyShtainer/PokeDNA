@@ -739,6 +739,18 @@ void app_pc_queue_note(int bank_box);
 #define APP_BOX_SWAP_BYTES (30u * 512u)             /* == 15360 */
 uint8_t* app_box_swap_acquire(uint32_t need);  /* NULL: too big, or already held */
 void     app_box_swap_release(void);
+/* The borrow's generation (P450-S5a, MAP-LISTS-DESIGN 3): bumped by every successful acquire and by every
+ * function in pdna_main.c that writes g_entries outside the borrow (browse_pick, scan_dir, sort_entries).
+ * A borrower that keeps data in the buffer ACROSS releases (the map lists) stores the value it saw at its
+ * acquire; at its next acquire the data is still its own iff stored + 1 == app_box_swap_gen() (only its own
+ * acquire happened in between). 16-bit, wraps. */
+uint16_t app_box_swap_gen(void);
+/* MAP-LISTS borrower (pdna_map.c map_view, P450-S5a): asks for 19,440 B (the whole buffer minus the 16-B
+ * canary tail). Acquired right AFTER the map loads (so the "MAP LOAD FAILED" return never holds it) and
+ * released after moam_shutdown()/mgfx_exit(), in the order fastseek_disarm, app_box_swap_canary_ok,
+ * app_box_swap_release; no `return` sits between the two (tests/host_maplist_borrow_sites_test.py pins it).
+ * Its other possible co-borrowers cannot run inside map_view: box_oam.c's pose cache (box screen), pdna_hist.c,
+ * the GB reconcile/migration borrows. This is the ONE borrower that leaves data behind on purpose. */
 
 /* ---- borrowed-cache canary (2026-08-23, hardware A/B for the box-screen crash) ----
  * app_box_swap_acquire() stamps a known 16-byte pattern into TWO places a runaway
