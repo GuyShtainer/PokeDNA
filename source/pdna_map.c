@@ -1799,7 +1799,7 @@ hud_done:
   moam_shutdown();
   mgfx_exit();
   /* P450-S5a: give the borrow back, in this order (MAP-LISTS-DESIGN 3). */
-  if (v->ml_armed) fastseek_disarm(&s_rf.f);
+  if (s_rf.open) fastseek_disarm(&s_rf.f);             /* idempotent; not gated on ml_armed */
   v->ml_armed = false;
   if (v->ml_held) {
     if (!app_box_swap_canary_ok() && v->ml_buf) memset(v->ml_buf, 0, sizeof(MlHeader));   /* logs a trip once; a tripped borrow is never reused */

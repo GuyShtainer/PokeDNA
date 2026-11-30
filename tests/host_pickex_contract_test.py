@@ -72,6 +72,9 @@ def main():
     for e in errs:
         print("FAIL:", e)
     bad = 0
+    if errs:                                    # a real regression: the pins above are the message, not a broken selftest
+        print("host_pickex_contract_test: FAIL (a pin is red on the real source; selftest skipped)")
+        return 1
     for tag, fn in MUTATIONS:
         mut = fn(src)
         if mut == src:

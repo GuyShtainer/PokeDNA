@@ -11,6 +11,7 @@
   C1  a tripped canary at the release clears the header (the next visit rescans, never trusts the rows).
   C2  "List full" in ml3_prepare drops v->ml_buf (START lists stops offering, no rescan per press).
   C3  map_view's main loop stops at v->fatal (a failed rebuild from the info-page START).
+  C4  the fastseek table is disarmed whenever the ROM handle is open, not only when ml_armed says so.
   M1  the lists menu hands pick_rows_ex exactly PDNA_ML_LISTS rows (the title shows the row count; the dim
       People note is painted under the last row, never a cursor stop).
 Each pin carries a self-mutation that must turn it red.
@@ -96,6 +97,8 @@ def checks(main_src, map_src, ml_src=None):
         out.append("C2: the List-full branch of ml3_prepare must set v->ml_buf = 0")
     if "while (!v->fatal)" not in mv:
         out.append("C3: map_view's main loop must be `while (!v->fatal)`")
+    if "if (s_rf.open) fastseek_disarm(&s_rf.f);" not in mv:
+        out.append("C4: disarm must be gated on s_rf.open, not on ml_armed")
     fail = mv.find("MAP LOAD FAILED")
     acq = mv.find("app_box_swap_acquire(")
     sd = mv.find("moam_shutdown();", acq if acq >= 0 else 0)
@@ -142,6 +145,7 @@ def selftest():
     bad = 0
     mut = [
         ("acquire before the load check", lambda m, s: (m.replace("app_box_swap_acquire(ML_BORROW_BYTES);", "0;", 1).replace("MAP LOAD FAILED", "app_box_swap_acquire(1); MAP LOAD FAILED", 1), s)),
+        ("disarm gated on ml_armed", lambda m, s: (m.replace("if (s_rf.open) fastseek_disarm(&s_rf.f);", "if (v->ml_armed) fastseek_disarm(&s_rf.f);", 1), s)),
         ("a tripped canary keeps the rows", lambda m, s: (m.replace("if (!app_box_swap_canary_ok() && v->ml_buf) memset(v->ml_buf, 0, sizeof(MlHeader));", "(void)app_box_swap_canary_ok();", 1), s)),
         ("List full keeps START lists live", lambda m, s: (m.replace("      v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */\n", "", 1), s)),
         ("the loop ignores a fatal map", lambda m, s: (m.replace("while (!v->fatal) {\n    s_vsync();\n    v->frame++;", "for (;;) {\n    s_vsync();\n    v->frame++;", 1), s)),

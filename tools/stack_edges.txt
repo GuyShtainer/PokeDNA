@@ -2129,8 +2129,8 @@ RomGbItem.read @0 in rom_gbitem_rd -> gb_art_read fused_gb_slice_read
 MlOps.prepare @0 in maplist_open -> ml3_prepare
 MlOps.count @4 in maplist_open -> ml3_count
 MlOps.marked @8 in maplist_open -> ml3_marked
-MlOps.open_list @12 in list_screen -> ml3_open_list
-MlOps.idx_buf @16 in list_screen -> ml3_idx_buf
+MlOps.open_list @12 in maplist_open -> ml3_open_list
+MlOps.idx_buf @16 in maplist_open -> ml3_idx_buf
 MlOps.row_text @20 in list_row -> ml3_row_text
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
