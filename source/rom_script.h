@@ -65,7 +65,7 @@ bool rom_script_find_dialog_w(const RomCtx* c, RomScriptWin* w, uint32_t script,
  * queued alternates, depth 4), without the early return. One ref per trainer id (the first
  * one met). on_entry = 1 iff it was met on the script-start entry with no goto_if/call_if
  * passed on that path. type = the trainerbattle type byte. Returns the count (<= max). */
-typedef struct { uint16_t id; uint8_t type; uint8_t on_entry; } RomTrainerRef;
+typedef struct { uint16_t id; uint8_t type; uint8_t on_entry; uint32_t pc; } RomTrainerRef;   /* pc = ROM address of the trainerbattle command */
 int rom_script_trainer_refs(const RomCtx* c, RomScriptWin* w, uint32_t script,
                             RomTrainerRef* out, int max);
 
@@ -74,6 +74,27 @@ int rom_script_trainer_refs(const RomCtx* c, RomScriptWin* w, uint32_t script,
  * setflag/clearflag. Returns the count (<= max). */
 int rom_script_flag_writes(const RomCtx* c, RomScriptWin* w, uint32_t script,
                            uint16_t* out, int max);
+
+/* ---- after-battle effects (MAP-LISTS-DESIGN 2.2, Guy's story-trainer rule 2026-11-30) ----
+ * What winning the trainerbattle at `tb_pc` does to the story. The after-battle path is the
+ * continue script of types 1/2 (pointer at +14) and 6/8 (+18); for types 0/4/5/7 it is the
+ * commands that follow the trainerbattle in the same script. Walked as one straight path
+ * (128 commands, follows goto/call/return, stops at the first goto_if/call_if or terminator).
+ * Returns a mask of ROM_STORY_*: FLAG = setflag/clearflag of a flag other than `own_flag`;
+ * VAR = setvar/addvar/subvar/copyvar into a var outside 0x8000-0x80FF; GIVE = additem,
+ * callstd/gotostd 0|1 (the giveitem macro), givemon, giveegg. `special` alone and the PokeNav
+ * registration (setvar VAR_0x8004 + special) set nothing. Returns ROM_STORY_UNKNOWN when the
+ * path cannot be read (types 3/9+, bad pointer). through_cond = false stops at the first
+ * goto_if/call_if (the spec); true keeps walking the not-taken branch. *end (may be NULL) = how the walk stopped. */
+#define ROM_STORY_FLAG    1
+#define ROM_STORY_VAR     2
+#define ROM_STORY_GIVE    4
+#define ROM_STORY_UNKNOWN 0x80
+#define ROM_STORY_END_TERM   0   /* end / return / gotostd / unreadable opcode  */
+#define ROM_STORY_END_COND   1   /* first goto_if / call_if                     */
+#define ROM_STORY_END_BUDGET 2   /* 128 commands                                */
+uint8_t rom_script_trainer_after(const RomCtx* c, RomScriptWin* w, uint32_t tb_pc, uint16_t own_flag,
+                                 bool through_cond, uint8_t* end);
 
 /* Window-routed ROM read of n bytes at addr (any n; n > 32 bypasses the window). */
 bool rom_script_win_read(const RomCtx* c, RomScriptWin* w, uint32_t addr, void* dst, uint32_t n);
