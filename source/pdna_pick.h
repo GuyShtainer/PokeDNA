@@ -220,10 +220,24 @@ void pdna_dex_set_page_begin(PdnaDexPageFn fn);
  *             page) / neither (plain 8 px pitch, 16 vis, 10 page -- list_pick's own
  *             non-icon default).
  * Returns the chosen id (0..n-1), or -1 on B. */
-enum { PR_SORTABLE = 1, PR_ROWH9 = 2, PR_ROWH26 = 4 };
+enum { PR_SORTABLE = 1, PR_ROWH9 = 2, PR_ROWH26 = 4, PR_NOSORT = 8 };
 int pick_rows(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
              const char* (*search_key)(int i, void* ctx), int opts);
+/* pick_rows_ex (P450-S4): pick_rows with the caller's own index buffer and exit keys.
+ * `idx`/`cap`  -- caller's u16 index buffer (n is clamped to cap); NULL idx -> -1.
+ * `opts`       -- as pick_rows, plus PR_NOSORT: rows keep the caller's order, START sort is
+ *                 off and the footer drops "ST sort" (search still filters, in order).
+ * `exit_keys`  -- KEY_START and/or KEY_SELECT bits (others ignored): pressing one returns the
+ *                 selected id (-1 on an empty list) and stores the key in *key_out. A SELECT
+ *                 exit key takes the key away from search (footer drops "SEL find").
+ * `top`        -- NULL, or in/out window top: read at entry (clamped, then edge-scrolled so the
+ *                 selection shows), written back on every return.
+ * `key_out`    -- NULL, or set on every return: the exit key, else 0 (A pick / B cancel). */
+typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; } PickRowsEx;
+int pick_rows_ex(const char* title, int n, int current,
+             void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
+             const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex);
 /* Species cap for the shared dex screen above (BACKLOG #87): species with a
  * National no. past `max_dex` are hidden from every view, excluded from the
  * seen/caught header counts, and skipped by the bulk Catch/See/Wipe-ALL loops.

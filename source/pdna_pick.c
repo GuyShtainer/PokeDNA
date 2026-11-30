@@ -1719,23 +1719,39 @@ static int pr_build(u16* idx, int n, const char* (*search_key)(int, void*), void
   return m;
 }
 
+/* P450-S4: pick_rows_ex's extras reach the one engine body through this single hand-off
+ * slot instead of a second function frame or a PickRowsEx built on pick_rows' stack: an
+ * extra frame (wrapper + core) cost every existing picker chain +40..64 B of the gated
+ * stack margin. pick_rows_ex stores its validated options here and calls pick_rows;
+ * pick_rows consumes (reads then clears) the slot on entry, BEFORE any callback runs, so
+ * it is never live across a nested picker. NULL = the classic setup (g_idx/NITEM/no exit
+ * keys), which is what every existing caller gets. EWRAM_BSS: 4 B. */
+static const PickRowsEx* EWRAM_BSS s_pr_ex;
+static const PickRowsEx k_pr_classic = { g_idx, NITEM, 0, 0, 0, 0 };
+
 int pick_rows(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
              const char* (*search_key)(int i, void* ctx), int opts) {
-  u16* idx = g_idx;
+  const PickRowsEx* ex = s_pr_ex ? s_pr_ex : &k_pr_classic;
+  if (s_pr_ex) opts = ex->opts;
+  s_pr_ex = 0;
+  u16 exitk = (u16)(ex->exit_keys & (KEY_START | KEY_SELECT));
+  if (n > ex->cap) n = ex->cap;
   bool searchable = search_key != 0;
-  bool sortable   = ((opts & PR_SORTABLE) != 0) && searchable;
+  bool sortable   = ((opts & PR_SORTABLE) != 0) && searchable && !(opts & PR_NOSORT);
+  bool find_key   = searchable && !(exitk & KEY_SELECT);
+  if (ex->key_out) *ex->key_out = 0;
   char search[16] = "";
   int sort = 0;
-  int m = pr_build(idx, n, search_key, ctx, search, sort);
+  int m = pr_build(ex->idx, n, search_key, ctx, search, sort);
   int sel = 0;
-  for (int i = 0; i < m; i++) if (idx[i] == current) { sel = i; break; }
+  for (int i = 0; i < m; i++) if (ex->idx[i] == current) { sel = i; break; }
 
   int rowh = 8, vis = 16, page = 10;
   if (opts & PR_ROWH26)      { rowh = 26; vis = 5; page = 5; }
   else if (opts & PR_ROWH9)  { rowh = PDNA_FILT_ROW_H; vis = PDNA_FILT_VIS; page = PDNA_FILT_VIS; }
 
-  int top = 0;
+  int top = ex->top ? *ex->top : 0;
   int prev_top = -1, prev_sel = -1;
   bool relist = false;
   uint32_t gen = 0; bool valid = false;
@@ -1759,38 +1775,52 @@ int pick_rows(const char* title, int n, int current,
       ui_text(4, 2, UI_TITLE, h);
       ui_hline(0, 11, UI_SCR_W, UI_BORDER);
       for (int i = 0; i < vis && top + i < m; i++)          /* selected row LAST: rule (2) */
-        if (top + i != sel) row(idx[top + i], 14 + i * rowh, false, ctx);
+        if (top + i != sel) row(ex->idx[top + i], 14 + i * rowh, false, ctx);
       if (m && sel >= top && sel < top + vis)
-        row(idx[sel], 14 + (sel - top) * rowh, true, ctx);
+        row(ex->idx[sel], 14 + (sel - top) * rowh, true, ctx);
       char foot[48];
       siprintf(foot, PDNA_PICKROWS_FOOT_FMT, page,
-               searchable ? PDNA_PICKROWS_FOOT_FIND : "", sortable ? PDNA_PICKROWS_FOOT_SORT : "");
+               find_key ? PDNA_PICKROWS_FOOT_FIND : "", sortable ? PDNA_PICKROWS_FOOT_SORT : "");
       (void)ui_ptext_fit(PDNA_PICKROWS_FOOT_X, 152, PDNA_PICKROWS_FOOT_W, UI_DIM, foot);   /* #409: sys8 clipped the last two words */
     } else if (sel != prev_sel) {
       if (prev_sel >= top && prev_sel < top + vis)
-        row(idx[prev_sel], 14 + (prev_sel - top) * rowh, false, ctx);
+        row(ex->idx[prev_sel], 14 + (prev_sel - top) * rowh, false, ctx);
       if (sel >= top && sel < top + vis)
-        row(idx[sel], 14 + (sel - top) * rowh, true, ctx);
+        row(ex->idx[sel], 14 + (sel - top) * rowh, true, ctx);
     }
 
     prev_sel = sel; prev_top = top; valid = true; gen = ui_clear_gen();
 
     u16 mask = KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_A | KEY_B;
-    if (searchable) mask |= KEY_SELECT;
-    if (sortable)   mask |= KEY_START;
+    if (find_key) mask |= KEY_SELECT;
+    if (sortable) mask |= KEY_START;
+    mask |= exitk;
     u16 k = s_wait(mask);
+    if (ex->top) *ex->top = top;
     if (k & KEY_B) return -1;
-    else if (k & KEY_A) return m ? idx[sel] : -1;
+    else if (k & KEY_A) return m ? ex->idx[sel] : -1;
+    else if (k & exitk) {
+      if (ex->key_out) *ex->key_out = (k & exitk & KEY_START) ? KEY_START : KEY_SELECT;
+      return m ? ex->idx[sel] : -1;
+    }
     else if (k & KEY_UP)   sel = clampi(sel - 1, 0, m ? m - 1 : 0);
     else if (k & KEY_DOWN) sel = clampi(sel + 1, 0, m ? m - 1 : 0);
     else if (k & KEY_L)    sel = clampi(sel - page, 0, m ? m - 1 : 0);
     else if (k & KEY_R)    sel = clampi(sel + page, 0, m ? m - 1 : 0);
-    else if (sortable && (k & KEY_START)) { sort ^= 1; m = pr_build(idx, n, search_key, ctx, search, sort); sel = 0; relist = true; }
-    else if (searchable && (k & KEY_SELECT)) {
+    else if (sortable && (k & KEY_START)) { sort ^= 1; m = pr_build(ex->idx, n, search_key, ctx, search, sort); sel = 0; relist = true; }
+    else if (find_key && (k & KEY_SELECT)) {
       char q[16];
-      if (osk_search("SEARCH", search, q, sizeof(q))) { strcpy(search, q); m = pr_build(idx, n, search_key, ctx, search, sort); sel = 0; relist = true; }
+      if (osk_search("SEARCH", search, q, sizeof(q))) { strcpy(search, q); m = pr_build(ex->idx, n, search_key, ctx, search, sort); sel = 0; relist = true; }
     }
   }
+}
+
+int pick_rows_ex(const char* title, int n, int current,
+             void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
+             const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex) {
+  if (!ex || !ex->idx || ex->cap <= 0) return -1;
+  s_pr_ex = ex;
+  return pick_rows(title, n, current, row, ctx, search_key, ex->opts);
 }
 
 /* ---- list_pick: a thin caller over pick_rows (BACKLOG #107) ----------------------
