@@ -724,10 +724,10 @@ def run_maplists_menu(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
 
 
 # ---- P450-S5b: the lists, filters, search and jump (maplists-ro) ----------------------------------------------------
-# The expected jump target of each game's first search hit, read by a host driver (rom_object_event / rom_bg_event
+# (group, num, cx, cy) = the expected jump target of each game's first search hit, read by a host driver (rom_object_event / rom_bg_event
 # directly, NOT ml_row_xy) over the same ROM: Emerald and Ruby "rox" in Trainers -> LEADER ROXANNE (11.3, obj 0);
 # FireRed "coins" in Hidden items -> COINS x10 (10.14, bg 0).
-_RO_TARGET = {"Emerald": (5, 2), "Ruby": (5, 2), "FireRed": (2, 4)}
+_RO_TARGET = {"Emerald": (11, 3, 5, 2), "Ruby": (11, 3, 5, 2), "FireRed": (10, 14, 2, 4)}   # (group, num, cx, cy)
 _OSK_KB = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", " -.,'!?"]
 
 
@@ -754,9 +754,10 @@ def osk_type(s: "Session", text: str) -> None:
 def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     """P450-S5b on a fused Gen-3 image (Emerald, Ruby or FireRed; the game is the image's file stem): LEFT/RIGHT list
     stepping, the SELECT chooser, an Items filter (picked up + Poke Balls), the name search, the People dialog line,
-    the jump (A) checked against s_mv.cx/cy, B back to the same tile, and the info page's START path."""
+    the jump (START on a row) checked against s_mv group/num/cx/cy and carrying == 0, B back to the same tile, and the
+    info page's START path."""
     game = rom.stem
-    tx, ty = _RO_TARGET[game]
+    tg, tn, tx, ty = _RO_TARGET[game]
     s = Session(core_mod, image_mod, rom, out_dir, f"maplro_{game.lower()}_")
     print(f"== P450-S5b: maplists-ro ({game}) ==")
     OFF_CX, OFF_CY = 68, 72                             # pdna_layout.h PDNA_MV_OFF_CX / _CY (static-asserted in pdna_map.c)
@@ -767,11 +768,10 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.shot("01_info", "maplro: the Map info page", allow_same=True, claim=["START"])
     s.tap("START", settle=2); s.run(20)                # the info page's START path opens the menu (first scan)
     s.run(1500)
-    s.shot("02_menu_from_info", "maplro: START on the info page opened the lists menu (no map view yet)",
+    s.shot("02_menu_from_info", "maplro: START on the info page opened the lists menu (map_view is entered behind it; B lands on the map)",
            claim=["Items", "People"])
-    s.tap("B", settle=BIG_SETTLE)                      # menu -> info page
-    s.run(200)
-    s.tap("A", settle=BIG_SETTLE); s.run(300)          # info -> map view
+    s.tap("B", settle=BIG_SETTLE)                      # B on the menu: the map view (the info page's START entered map_view)
+    s.run(300)
     mem = s.core.memory.u8
     ca, cb = sym_addr(rom, "s_mv")[0] + OFF_CX, sym_addr(rom, "s_mv")[0] + OFF_CY
     def pos(): return (sum((mem[ca + i] & 0xFF) << (8 * i) for i in range(4)), sum((mem[cb + i] & 0xFF) << (8 * i) for i in range(4)))
@@ -783,7 +783,7 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.tap("START", settle=BIG_SETTLE); s.run(60)
     s.tap("A", settle=BIG_SETTLE)                      # Items
     s.shot("03_items", "maplro: Items list with the new footer and a state word per row",
-           claim=["LEFT/RIGHT list", "L/R page", "SEL filter", "A jump"])
+           claim=["LEFT/RIGHT list", "SEL filter", "START go there"])
     s.tap("RIGHT", settle=BIG_SETTLE)
     s.shot("04_right_hidden", "maplro: RIGHT stepped to Hidden items", claim=["HIDDEN ITEMS"])
     s.tap("LEFT", settle=BIG_SETTLE)                   # back to Items
@@ -796,7 +796,7 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.shot("07_items_balls", "maplro: Items filtered to picked-up Poke Balls (title says filtered, rows say taken)",
            claim=["(filtered)", "taken"])
     s.tap("SEL", settle=BIG_SETTLE)                    # reset that filter, then go on to Trainers/Hidden
-    s.tap("DOWN", settle=SETTLE); s.press_n("A", 1, settle=SETTLE); s.press_n("A", 1, settle=SETTLE)   # Show -> all (3 steps)
+    s.tap("DOWN", settle=SETTLE); s.press_n("A", 1, settle=SETTLE); s.press_n("A", 1, settle=SETTLE)   # Show: picked up -> all -> on the ground (two presses, 2->0->1; Type stays Poke Balls, Items is not revisited)
     s.tap("B", settle=BIG_SETTLE)
     if game == "FireRed":
         s.tap("RIGHT", settle=BIG_SETTLE)              # Hidden items
@@ -814,7 +814,10 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         s.shot("08_chooser_search", "maplro: Search a name: rox, Where: whole game", claim=["Search a name: rox", "whole game"])
         s.tap("B", settle=BIG_SETTLE)
         s.shot("09_search_hit", "maplro: Trainers searched for rox: LEADER ROXANNE", claim=["LEADER ROXANNE", "(filtered)"])
-    s.tap("A", settle=BIG_SETTLE); s.run(300)          # the jump: lists close, the map is rebuilt at the entry
+    s.tap("START", settle=BIG_SETTLE); s.run(300)      # the jump: START on the row; lists close, the map is rebuilt at the entry
+    expect_sym(s, rom, "s_mv", 0, off=124, size=1)     # PDNA_MV_OFF_CARRYING: nothing grabbed (an A tap would have grabbed the character)
+    expect_sym(s, rom, "s_mv", tg, off=9, size=1)      # PDNA_MV_OFF_GROUP
+    expect_sym(s, rom, "s_mv", tn, off=10, size=1)     # PDNA_MV_OFF_NUM
     expect_sym(s, rom, "s_mv", tx, off=OFF_CX, size=4)
     expect_sym(s, rom, "s_mv", ty, off=OFF_CY, size=4)
     s.shot("10_after_jump", f"maplro: the map after the jump, centred near the entry ({tx},{ty})")

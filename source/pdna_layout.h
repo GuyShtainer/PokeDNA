@@ -445,6 +445,9 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
  * pdna_map.c _Static_asserts them against offsetof. */
 #define PDNA_MV_OFF_CX          68
 #define PDNA_MV_OFF_CY          72
+#define PDNA_MV_OFF_GROUP       9     /* the shot chain reads these (P450-S5b F2); asserted in pdna_map.c */
+#define PDNA_MV_OFF_NUM         10
+#define PDNA_MV_OFF_CARRYING    124
 #define PDNA_ML_PROG_Y          76                               /* the progress line's y while scanning            */
 #define PDNA_FILT_BAR_X      2
 #define PDNA_FILT_BAR_W    236
