@@ -594,10 +594,12 @@ def sym_addr(image: Path, name: str) -> tuple:
     _check_elf_built_image(elf, Path(image))
     out = subprocess.run([_tool("arm-none-eabi-nm"), "-S", str(elf)], capture_output=True, text=True,
                          check=True).stdout
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and parts[3] == name:
-            return int(parts[0], 16), int(parts[1], 16)
+    hits = [(int(p[0], 16), int(p[1], 16)) for p in (line.split() for line in out.splitlines())
+            if len(p) == 4 and p[3] == name]
+    if len(hits) > 1:
+        sys.exit(f"[EXPECT-SYM FAILED] {name} is ambiguous ({len(hits)} symbols in {elf}); expect a unique global")
+    if hits:
+        return hits[0]
     sys.exit(f"[EXPECT-SYM FAILED] {name} not found (or has no size) in {elf}")
 
 
