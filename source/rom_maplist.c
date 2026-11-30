@@ -3,6 +3,8 @@
 #include "rom_maplist.h"
 #include "rom_trainer.h"
 #include "data_tables.h"
+#include "gen3_items.h"
+#include "pdna_layout.h"
 
 #define HDR_BYTES    24u
 #define FS_BYTES     520u      /* DWORD[130] = (2 + 2 * 64) * 4                         */
@@ -349,7 +351,7 @@ RomScriptWin* ml_window(const RomCtx* c, uint8_t* buf) {
 /* ------------------------------------------------------------------ search + names */
 static char lower_ch(char ch) { return (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch; }
 
-static bool ci_contains(const char* hay, const char* needle) {
+bool ml_ci_contains(const char* hay, const char* needle) {
   int nl = (int)strlen(needle);
   if (nl == 0) return true;
   for (int i = 0; hay[i]; i++) {
@@ -360,6 +362,16 @@ static bool ci_contains(const char* hay, const char* needle) {
   return false;
 }
 
+/* Copies `nb` into the caller's name[ncap], with a leading "!" for a marked row; always bounded, always terminated. */
+void ml_fit_name(char* name, int ncap, const char* nb, bool mark) {
+  if (!name || !nb || ncap < 1) return;
+  if (ncap == 1) { name[0] = 0; return; }
+  int o = 0;
+  if (mark && ncap > 2) name[o++] = '!';
+  strncpy(name + o, nb, (size_t)(ncap - 1 - o));
+  name[ncap - 1] = 0;
+}
+
 int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap, bool trainers_ok) {
   int ntr = rom_trainer_count(c), ncls = rom_trainer_class_count(c);
   if (!c || !w || !text || !bitmap || !trainers_ok || ntr <= 0 || ncls <= 0 || ncls > 128) return -1;
@@ -368,12 +380,12 @@ int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8
   memset(cbits, 0, sizeof cbits);
   memset(bitmap, 0, ((size_t)ntr + 7u) / 8u);
   for (int k = 0; k < ncls; k++)
-    if (rom_trainer_class_name(c, w, k, cn) && ci_contains(cn, text)) bit_set(cbits, k);
+    if (rom_trainer_class_name(c, w, k, cn) && ml_ci_contains(cn, text)) bit_set(cbits, k);
   int hits = 0;
   for (int id = 1; id < ntr; id++) {
     uint8_t cls;
     if (!rom_trainer_read(c, w, id, &cls, nm)) continue;
-    if (ci_contains(nm, text) || (cls < ncls && bit_get(cbits, cls))) { bit_set(bitmap, id); hits++; }
+    if (ml_ci_contains(nm, text) || (cls < ncls && bit_get(cbits, cls))) { bit_set(bitmap, id); hits++; }
   }
   return hits;
 }
@@ -433,4 +445,83 @@ bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* p
     case ML_LIST_TRAINERS: return name_trainer(c, w, r, trainers_ok, dst, cap);
     default:               return name_person(c, w, r, place, dst, cap);
   }
+}
+
+/* ------------------------------------------------------------------ filter + state words (S5b) */
+static int item_type(const MlRow* r) {
+  if (ML_ROW_LIST(r) == ML_LIST_HIDDEN && r->id == 0) return ML_TYPE_OTHER;          /* COINS */
+  switch (pk_item_pocket(r->id)) {
+    case POCKET_BALLS:   return ML_TYPE_BALLS;
+    case POCKET_BERRIES: return ML_TYPE_BERRIES;
+    case POCKET_TMHM:    return ML_TYPE_TMHM;
+    case POCKET_KEY:     return ML_TYPE_KEY;
+    default:             return ML_TYPE_ITEMS;
+  }
+}
+
+static bool row_passes(const MlRow* r, int list, const MlFilter* f, int this_map, const MlFilterEnv* env) {
+  if (f->where == ML_WHERE_MAP && (int)r->map != this_map) return false;
+  if (f->show != ML_SHOW_ALL) {
+    bool set = env && env->flag && env->flag(env->ctx, r->flag);
+    if ((f->show == ML_SHOW_DONE) != set) return false;
+  }
+  int cls = ML_ROW_CLASS(r);
+  switch (list) {
+    case ML_LIST_ITEMS:
+    case ML_LIST_HIDDEN:
+      return f->type == ML_TYPE_ALL || item_type(r) == f->type;
+    case ML_LIST_TRAINERS:
+      if (f->opt == 1) return cls == ML_C_PLAIN;
+      if (f->opt == 2) return cls == ML_C_STORY;
+      if (f->opt == 3) return cls == ML_C_GATED;
+      return true;
+    default: {
+      bool fixed = cls == ML_C_TEMP || cls == ML_C_RESET;
+      if (f->opt == 1) return !fixed;
+      if (f->opt == 2) return fixed;
+      return true;
+    }
+  }
+}
+
+int ml_filter(const MlRow* rows, int nrows, int list, const MlFilter* f, int this_map,
+              const MlFilterEnv* env, uint16_t* out, int cap) {
+  if (!rows || !f || !out || cap <= 0 || nrows < 0 || list < 0 || list >= ML_LISTS) return 0;
+  int n = 0;
+  for (int i = 0; i < nrows && n < cap; i++)
+    if (ML_ROW_LIST(&rows[i]) == list && row_passes(&rows[i], list, f, this_map, env)) out[n++] = (uint16_t)i;
+  return n;
+}
+
+const char* ml_state_word(int list, int cls, bool flag_set) {
+  switch (list) {
+    case ML_LIST_ITEMS:
+    case ML_LIST_HIDDEN:   return flag_set ? PDNA_ML_S_TAKEN : PDNA_ML_S_HERE;
+    case ML_LIST_TRAINERS: return cls == ML_C_GATED ? PDNA_ML_S_GATE : (flag_set ? PDNA_ML_S_BEATEN : PDNA_ML_S_READY);
+    default:
+      if (cls == ML_C_TEMP)  return PDNA_ML_S_TEMP;
+      if (cls == ML_C_RESET) return PDNA_ML_S_RESETS;
+      return flag_set ? PDNA_ML_S_HIDDEN : PDNA_ML_S_SHOWN;
+  }
+}
+
+int ml_list_cap(const MlLayout* L) {
+  if (!L || L->off_tseen <= L->off_events) return 0;
+  return (int)((L->off_tseen - L->off_events) / 4u);
+}
+
+bool ml_row_xy(const RomCtx* c, const MlMap* m, const MlRow* r, int* x, int* y) {
+  RomMapHeader h; RomMapEvents ev;
+  if (!c || !m || !r || !x || !y) return false;
+  if (!rom_map_header(c, m->group, m->num, &h) || !h.events || !rom_map_events(c, h.events, &ev)) return false;
+  if (ML_ROW_LIST(r) == ML_LIST_HIDDEN) {
+    RomBgEvent b;
+    if (r->idx >= ev.bg_count || !rom_bg_event(c, &ev, r->idx, &b)) return false;
+    *x = b.x; *y = b.y;
+  } else {
+    RomObjectEvent o;
+    if (r->idx >= ev.object_count || !rom_object_event(c, &ev, r->idx, &o)) return false;
+    *x = o.x; *y = o.y;
+  }
+  return true;
 }

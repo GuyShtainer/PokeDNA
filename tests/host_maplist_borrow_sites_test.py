@@ -12,12 +12,14 @@
   C2  "List full" in ml3_prepare drops v->ml_buf (START lists stops offering, no rescan per press).
   C3  map_view's main loop stops at v->fatal (a failed rebuild from the info-page START).
   C4  the fastseek table is disarmed whenever the ROM handle is open, not only when ml_armed says so.
+  M13 the list screens take KEY_START as an exit key and branch on it (ask-4504).
   M1  the lists menu hands pick_rows_ex exactly PDNA_ML_LISTS rows (the title shows the row count; the dim
       People note is painted under the last row, never a cursor stop).
 Each pin carries a self-mutation that must turn it red.
 
     python3 tests/host_maplist_borrow_sites_test.py
 """
+import functools
 import re
 import sys
 from pathlib import Path
@@ -31,6 +33,7 @@ ML = (ROOT / "source" / "pdna_maplist.c").read_text()
 READERS_OK = {"app_box_swap_canary_ok"}
 
 
+@functools.lru_cache(maxsize=None)
 def strip(t):
     """Blank comments, string and char literals (keeps newlines) so a pin never matches prose."""
     out, i, n = [], 0, len(t)
@@ -54,13 +57,16 @@ def strip(t):
     return "".join(out)
 
 
+@functools.lru_cache(maxsize=None)
 def functions(s):
-    """[(name, body)] of every top-level function in comment-free text."""
+    """[(name, body)] of every top-level function in comment-free text. Cached with strip(): the 12 map/menu
+    mutations leave pdna_main.c alone, so its 446 KB is stripped and parsed once, not once per mutation.
+    Callers must not mutate the returned list."""
     res, depth, start = [], 0, None
     for k, ch in enumerate(s):
         if ch == "{":
             if depth == 0:
-                pre = s[:k].rstrip()
+                pre = s[max(0, k - 4000):k].rstrip()      # only the tail: s[:k] per brace made this O(n^2) (4.4 s on pdna_main.c)
                 start = None
                 if pre.endswith(")"):
                     d = 0
@@ -86,6 +92,8 @@ def checks(main_src, map_src, ml_src=None):
     if not re.search(r"#define\s+MENU_ROWS\s+PDNA_ML_LISTS\b", ml) or "MENU_NOTE" in ml or \
             not re.search(r"pick_rows_ex\(PDNA_ML_TITLE,\s*MENU_ROWS,", ml):
         out.append("M1: the lists menu must pass exactly PDNA_ML_LISTS rows to pick_rows_ex (no note row)")
+    if not re.search(r"KEY_LEFT\s*\|\s*KEY_RIGHT\s*\|\s*KEY_START", ml) or not re.search(r"key\s*==\s*KEY_START", ml):
+        out.append("M13: the list screens must take KEY_START as an exit key and branch on it (ask-4504: START goes there)")
     ms = strip(map_src)
     mv = dict(functions(ms)).get("map_view", "")
     if not mv:
@@ -118,9 +126,12 @@ def checks(main_src, map_src, ml_src=None):
     held = mv[acq:rel]
     if re.search(r"\b(longjmp|SoftReset)\b", held):
         out.append("B2: a longjmp/SoftReset sits inside the borrow")
-    for lab in re.findall(r"\bgoto\s+(\w+)\s*;", held):          # map_view's own hud_done jumps stay inside
-        if not re.search(r"\b" + lab + r"\s*:", held):
-            out.append(f"B2: `goto {lab}` leaves the borrow (its label is outside acquire..release)")
+    for g in re.finditer(r"\bgoto\s+(\w+)\s*;", mv):             # map_view's own hud_done jumps stay inside
+        lab = re.search(r"\b" + g.group(1) + r"\s*:", mv)
+        if (acq <= g.start() < rel) != (lab is not None and acq <= lab.start() < rel):
+            out.append(f"B2: `goto {g.group(1)}` crosses the borrow boundary")
+    if re.search(r"#\s*define\b[^\n]*\b(return|goto|longjmp|SoftReset)\b", ms):
+        out.append("B2: a pdna_map.c macro hides a return/goto/longjmp/SoftReset")
     if len(re.findall(r"app_box_swap_acquire\(", mv)) != 1 or len(re.findall(r"app_box_swap_release\(", mv)) != 1:
         out.append("B2: map_view must hold exactly one acquire and one release")
     ss = strip(main_src)
@@ -150,12 +161,15 @@ def selftest():
         ("List full keeps START lists live", lambda m, s: (m.replace("      v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */\n", "", 1), s)),
         ("the loop ignores a fatal map", lambda m, s: (m.replace("while (!v->fatal) {\n    s_vsync();\n    v->frame++;", "for (;;) {\n    s_vsync();\n    v->frame++;", 1), s)),
         ("a goto inside the borrow", lambda m, s: (m.replace("if (open_lists) map_open_lists();", "if (open_lists) map_open_lists(); if (v->fatal) goto ml_out;", 1).replace("  snd_back();\n}", "ml_out:\n  snd_back();\n}", 1), s)),
+        ("a macro-hidden goto", lambda m, s: ("#define ML_BAIL goto ml_out\n" + m.replace("if (open_lists) map_open_lists();", "if (open_lists) map_open_lists(); if (v->fatal) ML_BAIL;", 1).replace("  snd_back();\n}", "ml_out:\n  snd_back();\n}", 1), s)),
+        ("a goto back into the borrow after the release", lambda m, s: (m.replace("v->ml_held = false; v->ml_buf = 0;", "v->ml_held = false; v->ml_buf = 0; if (v->frame == 3) goto hud_done;", 1), s)),
         ("a return inside the borrow", lambda m, s: (m.replace("v->ml_held = ml_mem != 0;", "v->ml_held = ml_mem != 0; if (!ml_mem) return;", 1), s)),
         ("release before moam_shutdown", lambda m, s: (m.replace("moam_shutdown();\n  mgfx_exit();", "app_box_swap_release();\n  moam_shutdown();\n  mgfx_exit();", 1), s)),
         ("browse_pick forgets the counter", lambda m, s: (m, re.sub(r"g_box_swap_gen\+\+;[^\n]*\n(?=(?:(?!\n}).)*g_entries)", "", s, count=0) if False else s.replace("  g_box_swap_gen++;                                /* P450-S5a: hands g_entries to the browser */", "", 1))),
         ("sort_entries forgets the counter", lambda m, s: (m, s.replace("  g_box_swap_gen++;                                /* P450-S5a: writes the browser entries */", "", 1))),
     ]
-    ml_mut = [("a fifth (note) row in the menu", lambda t: t.replace("#define MENU_ROWS PDNA_ML_LISTS", "#define MENU_ROWS 5", 1))]
+    ml_mut = [("START dropped from the list exit keys", lambda t: t.replace(" | KEY_START, &m->top[list]", ", &m->top[list]", 1)),
+              ("a fifth (note) row in the menu", lambda t: t.replace("#define MENU_ROWS PDNA_ML_LISTS", "#define MENU_ROWS 5", 1))]
     for label, fn in ml_mut:
         t2 = fn(ML)
         if t2 == ML:

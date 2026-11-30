@@ -375,17 +375,79 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_ML_ROW_TRAINERS    "Trainers %d  beaten %d"
 #define PDNA_ML_ROW_PEOPLE      "People %d  hidden %d"
 #define PDNA_ML_PEOPLE_NOTE     "Only people the game can hide are listed."
-#define PDNA_ML_PROGRESS_FMT    "Reading the ROM (first open only) %d/%d"
+#define PDNA_ML_PROGRESS_FMT    "Reading the ROM %d/%d"
 #define PDNA_ML_FULL            "List full: this ROM has too many entries."
 #define PDNA_ML_HUD_START       "START lists"                   /* map HUD, empty tile (8 px glyphs, x=4)            */
 #define PDNA_ML_INFO_FOOT       "START lists  B back"           /* map info page, 2nd footer line (8 px glyphs, x=4)  */
 #define PDNA_ML_TEXT_X          6
 #define PDNA_ML_TEXT_W          228
-/* List rows (9 px pitch, PR_ROWH9): name at x=6 (w=118), place at x=128 (w=108). */
+/* List rows (9 px pitch, PR_ROWH9): name at x=6 (w=98), place at x=106 (w=72), state word at x=180 (w=58). */
 #define PDNA_ML_NAME_X          6
-#define PDNA_ML_NAME_W          118
-#define PDNA_ML_PLACE_X         128
-#define PDNA_ML_PLACE_W         108
+#define PDNA_ML_NAME_W          94
+#define PDNA_ML_PLACE_X         102
+#define PDNA_ML_PLACE_W         70
+#define PDNA_ML_STATE_X         174
+#define PDNA_ML_STATE_W         64
+/* ---- P450-S5b: the lists, the chooser (SELECT) and the jump -------------------------------------
+ * Guy 2026-11-30 (ask-4503, design 4b): LEFT/RIGHT step the lists, SELECT opens one small chooser (the list, then that
+ * list's filter lines), L/R page by 15, START goes to that spot (ask-4504), B goes back. A only moves the cursor
+ * until S6 gives it the switch.
+ * The list footer replaces pick_rows' generic one through PickRowsEx.foot; every other picker keeps its footer. */
+#define PDNA_ML_LIST_FOOT       "LEFT/RIGHT list  SEL filter  START go there"
+#define PDNA_ML_MENU_FOOT       "A open  B back"
+#define PDNA_ML_CHOOSE_FOOT     "A change  B done"
+#define PDNA_ML_CHOOSE_TITLE    "LIST AND FILTER"
+#define PDNA_ML_F_LIST          "List: %s"
+#define PDNA_ML_F_SHOW          "Show: %s"
+#define PDNA_ML_F_TYPE          "Type: %s"
+#define PDNA_ML_F_CLASS         "Class: %s"
+#define PDNA_ML_F_SWITCH        "Switch: %s"
+#define PDNA_ML_F_WHERE         "Where: %s"
+#define PDNA_ML_F_SEARCH        "Search a name: %s"
+#define PDNA_ML_F_SEARCH_NONE   "-"
+#define PDNA_ML_SEARCH_MAX      15                              /* osk_search buffer is 16 */
+#define PDNA_ML_V_ALL           "all"
+#define PDNA_ML_V_GROUND        "on the ground"                 /* Items/Hidden: Show */
+#define PDNA_ML_V_TAKEN         "picked up"
+#define PDNA_ML_V_READY         "ready"                         /* Trainers: Show */
+#define PDNA_ML_V_BEATEN        "beaten"
+#define PDNA_ML_V_SHOWN         "shown"                         /* People: Show */
+#define PDNA_ML_V_HIDDEN        "hidden"
+#define PDNA_ML_V_T_ITEMS       "Items"                         /* Type: pk_pocket_name's words */
+#define PDNA_ML_V_T_BALLS       "Poke Balls"
+#define PDNA_ML_V_T_BERRIES     "Berries"
+#define PDNA_ML_V_T_TMHM        "TMs & HMs"
+#define PDNA_ML_V_T_KEY         "Key Items"
+#define PDNA_ML_V_T_OTHER       "Other"
+#define PDNA_ML_V_C_PLAIN       "plain"                         /* Trainers: Class */
+#define PDNA_ML_V_C_STORY       "story"
+#define PDNA_ML_V_C_GATED       "gated"
+#define PDNA_ML_V_S_SWITCH      "switchable"                    /* People: Switch */
+#define PDNA_ML_V_S_FIXED       "fixed"
+#define PDNA_ML_V_W_GAME        "whole game"
+#define PDNA_ML_V_W_MAP         "this map"
+#define PDNA_ML_S_HERE          "here"                          /* row state words */
+#define PDNA_ML_S_TAKEN         "taken"
+#define PDNA_ML_S_READY         "ready"
+#define PDNA_ML_S_BEATEN        "beaten"
+#define PDNA_ML_S_SHOWN         "shown"
+#define PDNA_ML_S_HIDDEN        "hidden"
+#define PDNA_ML_S_GATE          "story gate"
+#define PDNA_ML_S_RESETS        "game resets"
+#define PDNA_ML_S_TEMP          "temp"
+#define PDNA_ML_SEARCHING_FMT   "Searching %d/%d"               /* People search progress (32-row brackets) */
+#define PDNA_ML_NO_ROWS         "No entries match this filter."
+#define PDNA_ML_ROWS_X          6
+#define PDNA_ML_ROWS_W          226                             /* a chooser line */
+#define PDNA_ML_SEARCH_PROMPT   "Search a name"
+#define PDNA_ML_FILTERED_SUFFIX " (filtered)"
+/* Byte offsets of MapViewState.cx / .cy (int each) in pdna_map.c's s_mv, for the shot chains' expect_sym.
+ * pdna_map.c _Static_asserts them against offsetof. */
+#define PDNA_MV_OFF_CX          68
+#define PDNA_MV_OFF_CY          72
+#define PDNA_MV_OFF_GROUP       9     /* the shot chain reads these (P450-S5b F2); asserted in pdna_map.c */
+#define PDNA_MV_OFF_NUM         10
+#define PDNA_MV_OFF_CARRYING    124
 #define PDNA_ML_PROG_Y          76                               /* the progress line's y while scanning            */
 #define PDNA_FILT_BAR_X      2
 #define PDNA_FILT_BAR_W    236

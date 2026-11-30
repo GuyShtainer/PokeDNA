@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "rom_map.h"
 #include "rom_script.h"
+#include "pdna_maplist.h"   /* MlFilter (a pure header: stdint/stdbool only) */
 
 /*
  * Whole-game map lists (MAP-LISTS-DESIGN 2.1-2.5, 3). Pure C: <stdint.h>, <stdbool.h>,
@@ -136,5 +137,40 @@ int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8
  * "CLASS NAME" ("Trainer N" when `trainers_ok` is false: the table failed its shape check); People: the first line of
  * the first dialog, else "<place> person N" / "<place> story ball". `place` may be NULL. */
 bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap);
+
+/* ---- the filter (S5b, MAP-LISTS-DESIGN 4 "Filter menu"): MlFilter's four numbers mean, per list ---- */
+enum { ML_SHOW_ALL = 0, ML_SHOW_OPEN = 1, ML_SHOW_DONE = 2 };   /* on the ground / ready / shown ; picked up / beaten / hidden */
+enum { ML_TYPE_ALL = 0, ML_TYPE_ITEMS = 1, ML_TYPE_BALLS = 2, ML_TYPE_BERRIES = 3, ML_TYPE_TMHM = 4,
+       ML_TYPE_KEY = 5, ML_TYPE_OTHER = 6, ML_TYPES = 7 };       /* Items / Hidden: pk_item_pocket; COINS (item 0) = Other */
+enum { ML_OPT_ALL = 0, ML_OPT_1 = 1, ML_OPT_2 = 2, ML_OPT_3 = 3 };
+/* Trainers opt: 1 plain, 2 story, 3 gated.  People opt: 1 switchable (plain, story object), 2 fixed (temp, reset). */
+enum { ML_WHERE_GAME = 0, ML_WHERE_MAP = 1 };
+
+/* What ml_filter asks of the caller: a row's save flag. */
+typedef struct { bool (*flag)(void* ctx, uint16_t flag); void* ctx; } MlFilterEnv;
+
+/* Writes into out[0..cap) the indices (into `rows`) of every row of `list` that passes `f`, in table order, and
+ * returns how many passed (capped at cap). `this_map` = the map-table index of the map the player is on (for
+ * Where: this map; -1 = none). No ROM access, no name search (the name search is the op's second pass). */
+int ml_filter(const MlRow* rows, int nrows, int list, const MlFilter* f, int this_map,
+              const MlFilterEnv* env, uint16_t* out, int cap);
+
+/* Row state word (PDNA_ML_S_*): here/taken, ready/beaten/story gate, shown/hidden/temp/game resets.
+ * `flag_set` = the row's save flag is set. */
+const char* ml_state_word(int list, int cls, bool flag_set);
+
+/* Case-insensitive substring test (the lists' name search); an empty needle matches. */
+bool ml_ci_contains(const char* hay, const char* needle);
+
+/* Bounded copy of a row name into name[ncap] ("!" first when `mark`); never writes past ncap, always terminates. */
+void ml_fit_name(char* name, int ncap, const char* nb, bool mark);
+
+/* The list overlay (S5b): once the scan is done, the overlay part of the borrow is free. It holds two u16 arrays of
+ * ml_list_cap() entries each (list position -> row, pick_rows_ex's index buffer) from off_events, and the trainer
+ * search bitmap at off_tseen (ml_search_trainers' (count+7)/8 bytes fit before off_rows). */
+int ml_list_cap(const MlLayout* L);
+
+/* Where a row's event stands on its map: the object's x/y, or the hidden item's bg event x/y. One bracketed ROM read. */
+bool ml_row_xy(const RomCtx* c, const MlMap* m, const MlRow* r, int* x, int* y);
 
 #endif /* ROM_MAPLIST_H */
