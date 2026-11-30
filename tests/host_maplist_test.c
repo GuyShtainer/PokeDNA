@@ -238,11 +238,11 @@ static void pin_borrow_parts(const RomCtx* c, uint8_t* buf) {
 }
 
 /* P450 MINOR-5: the list-time overlay (S5b: a u16 filtered index per row + the trainer match bitmap) shares the scan
- * overlay's bytes, so a category the size of the row cap must fit it. Checked on the real ROM and on a copy whose map
- * table is the maximum (600 maps, the smallest overlay-vs-rows margin a hack can reach), and the cap is nonzero. */
+ * overlay's bytes, so a category the size of the row cap must fit it. Checked on the real ROM and on a copy with
+ * ONE map (the smallest overlay, where the clamp binds hardest: cap 302 on Emerald), and the cap is nonzero. */
 static void pin_overlay_fits(const RomCtx* c, const char* nm) {
   RomCtx v[2] = { *c, *c };
-  v[1].total_maps = 600;
+  v[1].total_maps = 1;
   for (int i = 0; i < 2; i++) {
     MlLayout L;
     uint32_t tot = ml_layout(&v[i], &L);
