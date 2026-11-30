@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -95,19 +96,46 @@ def mutant(which: str, tag: str, edits: list[tuple[str, str, str]]) -> tuple[int
         shutil.rmtree(d, ignore_errors=True)
 
 
+# Every mutant and both positive controls are QUEUED here, run concurrently (each is a full
+# clang build + run in its own scratch dir and exe named by (which, tag, pid)), and only then
+# check()ed in queue order -- so the printed lines and the final verdict are identical to a
+# serial run. HOST_INNER_JOBS = worker count (default: CPU count).
+Job = tuple[str, str, str, list[tuple[str, str, str]], bool]   # which, tag, label, edits, must_pass
+queue: list[Job] = []
+
+
 def must_fail(which: str, tag: str, label: str, edits: list[tuple[str, str, str]]) -> None:
-    rc, out = mutant(which, tag, edits)
-    check(f"{tag} {label} is RED", rc not in (0, 98, 99), f"rc {rc}: {out[-160:]}")
+    """Queue a mutant that must be RED (the test must fail against the mutated source)."""
+    queue.append((which, tag, label, edits, False))
+
+
+def must_pass(which: str, tag: str, label: str) -> None:
+    """Queue a positive control: the unmutated copy must pass."""
+    queue.append((which, tag, label, [], True))
+
+
+def run_queue() -> None:
+    """Run the queued jobs in a thread pool, then report them in the original order."""
+    keys = [(j[0], j[1]) for j in queue]
+    if len(set(keys)) != len(keys):
+        raise SystemExit("duplicate (which, tag): exe names would collide")
+    workers = max(1, int(os.environ.get("HOST_INNER_JOBS", "0") or 0) or (os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(mutant, j[0], j[1], j[3]) for j in queue]
+        for (which, tag, label, _edits, expect_pass), fut in zip(queue, futs):
+            rc, out = fut.result()
+            if expect_pass:
+                check(label, rc == 0, out[-200:])
+            else:
+                check(f"{tag} {label} is RED", rc not in (0, 98, 99), f"rc {rc}: {out[-160:]}")
 
 
 def main() -> int:
     if not SAVES:
         print("SKIP (no saves in the corpus or tests/fixtures)")
         return 0
-    rc, out = mutant("funnel", "C0", [])
-    check("positive control: the unmutated funnel test passes", rc == 0, out[-200:])
-    rc, out = mutant("gb", "C1", [])
-    check("positive control: the unmutated GB journal test passes", rc == 0, out[-200:])
+    must_pass("funnel", "C0", "positive control: the unmutated funnel test passes")
+    must_pass("gb", "C1", "positive control: the unmutated GB journal test passes")
     J = "jrn_app.c"
     must_fail("funnel", "A1", "pair predicate never fires", [(J, "  if (!ja_older_pairs(&rn)) return 0;", "  if (1) return 0;")])
     must_fail("funnel", "A2", "replaced-slot rule relaxed", [(J, "if (nrep != 1u) return 0;", "if (nrep > 1u) return 0;")])
@@ -189,6 +217,7 @@ def main() -> int:
     must_fail("gb", "B3", "adopt without the anchor check", [(J, " && (s_j.anchor == JRN_ANCHOR_MATCH || s_j.anchor == JRN_ANCHOR_BRANCH)) {", ") {")])
     must_fail("gb", "B4", "escaped-name flag dropped", [(G, "(uint16_t)(GBJ_SID_MARK + (unsigned)g), has_ff, 0);", "(uint16_t)(GBJ_SID_MARK + (unsigned)g), 0, 0);")])
     must_fail("gb", "B5", "redirect never written", [(J, "  if (nk == s_key) return;\n  rc = jrn_redirect_write", "  if (1) return;\n  rc = jrn_redirect_write")])
+    run_queue()
     print(f"{len(fails)} failed" if fails else "all ok")
     return 1 if fails else 0
 

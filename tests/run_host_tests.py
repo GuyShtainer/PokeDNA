@@ -11,6 +11,7 @@ anything" is one command instead of twenty-eight copy-pastes.
     python3 tests/run_host_tests.py -v       # also echo each test's stdout
     HOST_JOBS=1 python3 tests/run_host_tests.py   # serial (default: one worker per CPU)
     HOST_TEST_TIMEOUT=300 python3 tests/run_host_tests.py   # per-test timeout, s (default none)
+    HOST_TIMES=1 python3 tests/run_host_tests.py   # after the summary: per-test wall seconds, slowest first
 
 Tests that take a .sav argument are given the local 5-game corpus when it is present,
 else tests/fixtures/*.sav. Those saves are Guy's own cartridge dumps: they live OUTSIDE
@@ -33,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -237,12 +239,17 @@ def main() -> int:
         work = [("c", s, Path(s).stem) for s in srcs] + \
                [("py", p, Path(p).stem) for p in PY_TESTS]
 
+        times: dict[str, float] = {}
+
         def run_one(item):
             kind, arg, stem = item
+            t0 = time.monotonic()
             try:
                 return job_c(arg, tmpdir, saves, roms) if kind == "c" else job_py(arg)
             except Exception as e:  # never swallow: a runner-side crash is a FAIL
                 return stem, "fail", f"FAILED (runner exception)\n      {e!r}"
+            finally:
+                times[stem] = time.monotonic() - t0
 
         def emit(res):
             nonlocal npass, nfail, nskip
@@ -275,8 +282,11 @@ def main() -> int:
           f"({len(saves)} save(s) supplied to tests that take one)")
     if failed:
         print("failing:", ", ".join(failed))
-        return 1
-    return 0
+    if os.environ.get("HOST_TIMES"):
+        print()
+        for stem, secs in sorted(times.items(), key=lambda kv: -kv[1]):
+            print(f"{stem}: {secs:.1f}s")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
