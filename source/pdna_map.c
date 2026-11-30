@@ -1853,11 +1853,13 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       const RomObjectEvent* soe = moam_npc_at(v->cx, v->cy);
       uint8_t dg = 0, dn = 0;
       uint16_t mkf = 0;
+      /* P450-S1: a hidden-item marker wins over a hidden-only object (Trick House end); a shown person never yields. */
+      bool hmk = soe && moam_is_hidden(soe) && moam_marker_at(v->cx, v->cy, &mkf);
       if (soe && is_item_ball(soe)) {
         if (!ball_taken(soe)) { snd_deny(); }
         else if (!restore_item_ball(soe)) { /* it says why itself */ }
         if (v->fatal) break;
-      } else if (soe && !w && !se) {
+      } else if (soe && !w && !se && !hmk) {
         show_npc_dialog(soe);
         if (v->fatal) break;
       } else if (se) {
@@ -1896,7 +1898,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
           }
           if (v->fatal) break;
         }
-      } else if (!w && !soe && moam_marker_at(v->cx, v->cy, &mkf)) {
+      } else if (!w && (!soe || hmk) && moam_marker_at(v->cx, v->cy, &mkf)) {
         hidden_item_switch(mkf);                   /* P450-S8: a hidden item under the cursor, like a ball's put-it-back */
         if (v->fatal) break;
       } else if (!w && dive_conn(ROM_CONN_DIVE, &dg, &dn)) {
@@ -2092,7 +2094,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         tte_write(!taken            ? "already on the ground"
                 : !oe->flag_id      ? "no flag - cannot restore"
                 :                     "START put it back");
-      } else if (oe) {
+      } else if (oe && !(moam_is_hidden(oe) && moam_marker_at(v->cx, v->cy, &hmf))) {   /* P450-S1: a marker wins over a hidden-only person */
         bool hid = ball_taken(oe);                       /* P450-S8: not a ball here, so a set flag means the person is hidden */
         siprintf(l, "NPC g%-3u mv%-2u %s", oe->graphics_id, oe->movement_type,
                  hid ? PDNA_ML_S_HIDDEN : oe->trainer_type ? "TRAINER" : "");

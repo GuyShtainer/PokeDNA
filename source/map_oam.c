@@ -975,9 +975,16 @@ bool moam_add_sprite(uint16_t gfx_id, int mx, int my) {
 }
 
 const RomObjectEvent* moam_npc_at(int mx, int my) {
-  for (int i = 0; i < s_npc_n; i++)
-    if (s_tmpl[i].x == mx && s_tmpl[i].y == my) return &s_tmpl[i];
+  for (int i = 0; i < s_npc_n; i++)                       /* shown people and ball ghosts first */
+    if (s_gone[i] != 2 && s_tmpl[i].x == mx && s_tmpl[i].y == my) return &s_tmpl[i];
+  for (int i = 0; i < s_npc_n; i++)                       /* P450-S8: then a hidden person */
+    if (s_gone[i] == 2 && s_tmpl[i].x == mx && s_tmpl[i].y == my) return &s_tmpl[i];
   return 0;
+}
+
+bool moam_is_hidden(const RomObjectEvent* o) {
+  if (!o || o < &s_tmpl[0] || o >= &s_tmpl[s_npc_n]) return false;
+  return s_gone[o - &s_tmpl[0]] == 2;
 }
 
 bool moam_set_player(const RomCtx* rom, uint16_t gfx_id, int mx, int my) {

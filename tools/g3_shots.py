@@ -970,12 +970,12 @@ def run_maplist_marks(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
         s.tap("A", settle=BIG_SETTLE); s.run(200)
         s.tap("A", settle=BIG_SETTLE); s.run(300)
-    def jump(k: int) -> None:
+    def jump(k: int, lists_right: int = 1) -> None:
         s.tap("START", settle=2); s.run(20)
         s.run(1500)
         panel_to_full(s)
         s.tap("A", settle=BIG_SETTLE)                   # Items
-        s.tap("RIGHT", settle=BIG_SETTLE)               # Hidden items
+        s.press_n("RIGHT", lists_right, settle=BIG_SETTLE)   # 1 = Hidden items, 3 = People
         s.press_n("R", k // 15, settle=SETTLE)
         s.press_n("DOWN", k % 15, settle=SETTLE)
         s.tap("START", settle=BIG_SETTLE); s.run(300)   # the jump: the lists close, the map is rebuilt at the row
@@ -1007,6 +1007,13 @@ def run_maplist_marks(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         jump(27)                                        # Route 111
         counts("Route 111", 3, 46, 12)
         s.shot("05_r111", "maplist-marks: Emerald Route 111: 3 item markers and 12 hidden people drawn as markers")
+        # P450 fix S-1: Mt Chimney (19,39) holds a hidden Aqua member (gfx 117, flag set) AND the shown Lava Cookie lady
+        # (gfx 30) on one tile. Row 248 of the People list (tools/ml_shadow_targets.c) jumps there. The HUD must name the
+        # SHOWN person (g30, no "hidden"), not the hidden one (g117) that comes earlier in the map's event list.
+        leave_map(); open_map()
+        jump(248, lists_right=3)
+        s.shot("06_chimney_shadow", "maplist-marks: Mt Chimney (19,39): hidden Aqua member and shown Lava Cookie lady share the tile; "
+               "the HUD names the shown one (g30, not hidden)", claim=["NPC g30"], claim_absent=["NPC g117", "hidden"])
     else:
         jump(0)                                         # Viridian Forest
         counts("Viridian Forest", 2, 11, 0)
@@ -1298,8 +1305,10 @@ def main(argv=None) -> int:
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []
+    any_claim_failed = False
     for fn in fns:
         sess = fn(core_mod, image_mod, image, a.out)
+        any_claim_failed = any_claim_failed or sess.any_claim_failed
         ok += sess.taken
         skipped += sess.skipped
         for name, value, off, size in expects:
@@ -1333,6 +1342,9 @@ def main(argv=None) -> int:
     print(f"\n{len(ok)} shot(s) saved to {a.out}")
     for name, reason in skipped:
         print(f"[skip] {name}: {reason}")
+    if any_claim_failed:   # P450 fix: a claim= failure fails the run (it was silent here, rc 0, before)
+        print("\n[CLAIM FAILED] one or more shots -- see [CLAIM FAILED] lines above", file=sys.stderr)
+        return 1
     return 0
 
 
