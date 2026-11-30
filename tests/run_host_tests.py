@@ -171,7 +171,8 @@ SERIAL_GROUP: set[str] = set()
 # which also takes it out of the runner's group, so a kill of the runner would orphan them. The registry lets the
 # runner's signal handlers and atexit kill every live group (P450 F4).
 _LIVE: set[int] = set()
-_LIVE_LOCK = threading.Lock()
+_LIVE_LOCK = threading.RLock()  # P450 F4a: re-entrant, a signal may land while the main thread holds it
+_TMPDIR: list[str] = []  # NIT-B: the run's build dir, removed by the signal handlers too
 
 
 def _kill_live(*_unused) -> None:
@@ -180,7 +181,7 @@ def _kill_live(*_unused) -> None:
         for pgid in list(_LIVE):
             try:
                 os.killpg(pgid, signal.SIGKILL)
-            except ProcessLookupError:
+            except OSError:  # F4b: macOS raises PermissionError on a zombie-only group
                 pass
 
 
@@ -197,7 +198,7 @@ def run_proc(args, **kw):
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except OSError:  # F4b: macOS raises PermissionError on a zombie-only group
                 pass
             out, err = proc.communicate()
             return subprocess.CompletedProcess(
@@ -270,13 +271,21 @@ def main() -> int:
     os.environ.setdefault("HOST_INNER_JOBS", str(max(1, (os.cpu_count() or 4) // 4)))
 
     atexit.register(_kill_live)
-    signal.signal(signal.SIGTERM, lambda *_: (_kill_live(), os._exit(143)))
-    signal.signal(signal.SIGINT, lambda *_: (_kill_live(), os._exit(130)))
+    def _die(code):
+        _kill_live()
+        for d in _TMPDIR:
+            shutil.rmtree(d, ignore_errors=True)
+        os._exit(code)
+    signal.signal(signal.SIGTERM, lambda *_: _die(143))
+    signal.signal(signal.SIGINT, lambda *_: _die(130))
+    # NIT-C: a hung python test killed on timeout keeps only flushed output; unbuffer them so the tail survives.
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")
 
     npass = nfail = nskip = 0
     failed: list[str] = []
 
     tmpdir = tempfile.mkdtemp(prefix="pdna_host-")
+    _TMPDIR.append(tmpdir)
     try:
         # Ordered work list: C tests (sorted), then the Python tests -- the print order.
         work = [("c", s, Path(s).stem) for s in srcs] + \

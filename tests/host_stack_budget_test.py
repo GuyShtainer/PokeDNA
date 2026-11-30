@@ -429,6 +429,9 @@ def test_f1_argsites_exact_per_build():
     check("(F1) delta+artless with 3 sites -> mismatch", bool(mismatches("delta", True, 3)))
     check("(F1) delta+artless with 4 sites -> clean", mismatches("delta", True, 4) == [])
     check("(F1) nor+artless with 3 sites -> clean", mismatches("nor", True, 3) == [])
+    # FIXPASS2 NIT-A: non-artless delta falls back to the base count (a mutant forcing artless=True must go RED)
+    check("(F1) delta non-artless with 4 sites -> mismatch", bool(mismatches("delta", False, 4)))
+    check("(F1) delta non-artless with 3 sites -> clean", mismatches("delta", False, 3) == [])
 
 
 # === (d) UNKNOWN frame on the deepest chain =============================================
