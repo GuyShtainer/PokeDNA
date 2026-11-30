@@ -231,6 +231,7 @@ static void pnl_row(const MlScreen* m, int pos, int k, int n, bool sel) {
   char name[40], place[32], state[16], out[ML_PANEL_COLS + 2];
   name[0] = 0; place[0] = 0; state[0] = 0;
   if (k < n) m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
+  ml_ascii_fold(name);
   if (k < n) ml_panel_line(out, (int)sizeof out, name, state, sel ? '>' : 0);
   else ml_panel_line(out, (int)sizeof out, "", "", 0);
   pnl_write(0, PDNA_ML_PANEL_Y0 + pos * 8, out, ML_PANEL_COLS);
@@ -241,6 +242,7 @@ static void pnl_bar(const MlScreen* m, int k, int n) {
   char name[40], place[32], state[16], l2[48];
   name[0] = 0; place[0] = 0; state[0] = 0;
   if (n > 0 && k < n) m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
+  ml_ascii_fold(name); ml_ascii_fold(place);
   siprintf(l2, "%s%s%s", place, place[0] && state[0] ? "  " : "", state);
   pnl_write(PNL_BAR_X, PNL_BAR_Y, name, PDNA_ML_BAR_COLS);
   pnl_write(PNL_BAR_X, PNL_BAR_Y + 9, l2, PDNA_ML_BAR_COLS);
@@ -257,8 +259,10 @@ static inline __attribute__((always_inline)) PnlPlace pnl_place(const MlPanelEnv
 }
 
 static void pnl_heads(const MlScreen* m, PnlPlace pp, int n) {
-  char h[ML_PANEL_COLS + 2];
-  ml_panel_head(h, (int)sizeof h, pp.pl ? pp.pl : "", pp.x, pp.y);
+  char h[ML_PANEL_COLS + 2], pl[40];
+  strncpy(pl, pp.pl ? pp.pl : "", sizeof pl - 1); pl[sizeof pl - 1] = 0;
+  ml_ascii_fold(pl);
+  ml_panel_head(h, (int)sizeof h, pl, pp.x, pp.y);
   pnl_write(0, 0, h, ML_PANEL_COLS);
   ml_panel_title(h, (int)sizeof h, k_panel_title[m->list], n, m->count[m->list]);
   pnl_write(0, 8, h, ML_PANEL_COLS);
@@ -384,13 +388,13 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         if (step == -1 || step == 1) nc = (nc + n) % n;
         else if (nc < 0) nc = 0; else if (nc >= n) nc = n - 1;
         if (nc != cur) {
-          int ot = top;
+          int ot = top, old = cur;
           cur = nc;
           if (cur < top) top = cur;
           if (cur >= top + PNL_ROWS) top = cur - PNL_ROWS + 1;
           if (top < 0) top = 0;
           if (top != ot) { for (int p = 0; p < PNL_ROWS; p++) pnl_row(m, p, top + p, n, top + p == cur); }
-          else { pnl_row(m, nc - top, nc, n, true); }
+          else { pnl_row(m, old - top, old, n, false); pnl_row(m, nc - top, nc, n, true); }
           int fr = env->follow(ctx, list, cur, false);
           if (fr == -2) return MLP_FAIL;
           pend = fr == 0;

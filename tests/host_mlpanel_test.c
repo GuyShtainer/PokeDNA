@@ -37,6 +37,10 @@ int main(void) {
   CHECK(ml_state_marked(PDNA_ML_S_TAKEN) && ml_state_marked(PDNA_ML_S_BEATEN) && ml_state_marked(PDNA_ML_S_HIDDEN), "marked words");
   CHECK(!ml_state_marked(PDNA_ML_S_HERE) && !ml_state_marked(PDNA_ML_S_READY) && !ml_state_marked(PDNA_ML_S_SHOWN) &&
         !ml_state_marked(PDNA_ML_S_GATE) && !ml_state_marked(PDNA_ML_S_RESETS) && !ml_state_marked(PDNA_ML_S_TEMP), "the six unmarked state words");
+  { char f[32] = "POK\xC3\xA9 BALL"; ml_ascii_fold(f); CHECK(strcmp(f, "POKe BALL") == 0, "e-acute folds to e: '%s'", f); }
+  { char f[32] = "NIDORAN\xE2\x99\x82 X"; ml_ascii_fold(f); CHECK(strcmp(f, "NIDORAN? X") == 0, "a 3-byte letter folds to ONE '?': '%s'", f); }
+  { char f[8] = "AB"; ml_ascii_fold(f); CHECK(strcmp(f, "AB") == 0, "ASCII untouched"); ml_ascii_fold(0); }
+  { char f[16] = "\xC3", g[16]; ml_ascii_fold(f); CHECK(strcmp(f, "?") == 0, "a truncated lead byte is one '?'"); strcpy(g, "X\xC3\xA9"); ml_panel_line(f, (int)sizeof f, "ab", "taken", 0); ml_ascii_fold(g); CHECK(strlen(g) == 2, "folded length shrinks"); }
   { char o[8] = "abc"; ml_panel_line(o, (int)sizeof o, "X", "taken", 0); CHECK(o[0] == 0, "a too-small buffer is emptied, never overrun"); }
   { char o[15]; ml_panel_line(o, 15, "X", "taken", 0); CHECK(strlen(o) == ML_PANEL_COLS, "cap 15 is exactly enough"); }
 

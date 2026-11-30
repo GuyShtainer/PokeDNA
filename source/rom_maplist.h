@@ -173,6 +173,8 @@ void ml_fit_name(char* name, int ncap, const char* nb, bool mark);
 /* true when a state word means "this one is done": taken, beaten or hidden (also with a " +N" tail). */
 bool ml_state_marked(const char* state);
 /* A list row: the name cut/padded to ML_PANEL_NAME, a space (or `cursor` when non-zero), then '*' when the state is marked, else ' '. */
+/* In-place UTF-8 -> ASCII for sys8Font (e-acute -> e, other multi-byte letter -> one '?'); never grows the string. */
+void ml_ascii_fold(char* s);
 void ml_panel_line(char* out, int cap, const char* name, const char* state, char cursor);
 /* Line 0: the map name cut so "name x,y" fills the panel (the coordinates are never cut). */
 void ml_panel_head(char* out, int cap, const char* place, int x, int y);

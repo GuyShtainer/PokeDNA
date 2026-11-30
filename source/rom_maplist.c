@@ -536,6 +536,21 @@ bool ml_state_marked(const char* state) {
          strncmp(state, PDNA_ML_S_HIDDEN, strlen(PDNA_ML_S_HIDDEN)) == 0;
 }
 
+/* sys8Font has no accents: fold UTF-8 to ASCII in place (e-acute -> e, any other multi-byte letter -> one '?'), so the
+ * helpers below (which count bytes) and the glyphs agree on every column. */
+void ml_ascii_fold(char* s) {
+  if (!s) return;
+  char* w = s;
+  for (const char* r = s; *r; r++) {
+    unsigned char c = (unsigned char)*r;
+    if (c < 0x80) { *w++ = (char)c; continue; }
+    if (c == 0xC3 && (unsigned char)r[1] == 0xA9) { *w++ = 'e'; r++; continue; }
+    *w++ = '?';
+    while (((unsigned char)r[1] & 0xC0) == 0x80) r++;
+  }
+  *w = 0;
+}
+
 void ml_panel_line(char* out, int cap, const char* name, const char* state, char cursor) {
   if (!out || cap < 1) return;
   if (cap < ML_PANEL_COLS + 1 || !name) { out[0] = 0; return; }

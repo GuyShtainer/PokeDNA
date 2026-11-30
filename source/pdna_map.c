@@ -1318,9 +1318,9 @@ static void __attribute__((noinline)) map_open_panel(void) {
   if (v->fatal) return;
   s_flush_keys();
   if (r == MLP_STAY) return;
-  if (r == MLP_FULL) { map_open_lists(); return; }
   if (r == MLP_FAIL) snd_deny();
-  /* B (or a panel with nothing to show): back to where it was opened */
+  /* B, a panel with nothing to show, or View: full screen: back to where it was opened (the full lists then start
+   * from the same spot the panel did, so their B returns here too) */
   if (v->group != og || v->num != on) {
     if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
   } else {
@@ -1328,6 +1328,7 @@ static void __attribute__((noinline)) map_open_panel(void) {
     camera_refresh();
   }
   v->in_base = ib;
+  if (r == MLP_FULL) map_open_lists();
 }
 
 static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
