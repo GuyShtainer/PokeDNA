@@ -3088,6 +3088,15 @@ int main(void) {
     PF(PDNA_ML_FULL, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
     T(PDNA_ML_TITLE, 4);
     T(PDNA_ML_HUD_START, 4);
+    {   /* P450 S6 HUD words: the longest state word in each person/trainer line, 3-digit graphics id, 2-digit movement */
+      const char* w[] = { PDNA_ML_S_HERE, PDNA_ML_S_TAKEN, PDNA_ML_S_READY, PDNA_ML_S_BEATEN, PDNA_ML_S_SHOWN, PDNA_ML_S_HIDDEN,
+                          PDNA_ML_S_GATE, PDNA_ML_S_RESETS, PDNA_ML_S_TEMP };
+      for (unsigned i = 0; i < sizeof w / sizeof w[0]; i++) {
+        char hb[64];
+        snprintf(hb, sizeof hb, PDNA_ML_HUD_NPC_FMT, 255u, 99u, w[i]);  T(hb, 4);
+        snprintf(hb, sizeof hb, PDNA_ML_HUD_TRN_FMT, w[i], 255u, 99u);  T(hb, 4);
+      }
+    }
     T(PDNA_ML_INFO_FOOT, 4);
     T(PDNA_ML_PANEL_FOOT, 4);   /* S5c: the panel's bottom-bar footer is fixed 8-px glyphs on BG0 */
     T(PDNA_ML_CHOOSE_FOOT, 4);

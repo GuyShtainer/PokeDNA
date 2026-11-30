@@ -157,8 +157,9 @@ static int      s_ppt = 16;        /* px per metatile at the current zoom */
 static int      s_npc_n;
 static int      s_spr_n;
 /* P450-S8: the hidden-item markers. The pool is the map lists' borrow's 96-B hidden-pool part (16 x {x, y, flag} u16, owned
- * by pdna_map.c: no EWRAM here), NULL when the borrow is not held. Four IWRAM scalars: the pool, its count, how many NPC
- * slots hold a hidden person, and the save the taken state is read from. */
+ * by pdna_map.c: no EWRAM here), NULL when the borrow is not held. Five IWRAM scalars: the pool, its count, how many NPC
+ * slots hold a hidden person (s_hid_n: no C reader, the maplist-marks chain reads it through the .sym), the save the taken
+ * state is read from, and its game. */
 static uint16_t* s_mk_pool;
 static uint8_t   s_mk_n;
 static uint8_t   s_hid_n;
@@ -975,9 +976,16 @@ bool moam_add_sprite(uint16_t gfx_id, int mx, int my) {
 }
 
 const RomObjectEvent* moam_npc_at(int mx, int my) {
-  for (int i = 0; i < s_npc_n; i++)
-    if (s_tmpl[i].x == mx && s_tmpl[i].y == my) return &s_tmpl[i];
+  for (int i = 0; i < s_npc_n; i++)                       /* shown people and ball ghosts first */
+    if (s_gone[i] != 2 && s_tmpl[i].x == mx && s_tmpl[i].y == my) return &s_tmpl[i];
+  for (int i = 0; i < s_npc_n; i++)                       /* P450-S8: then a hidden person */
+    if (s_gone[i] == 2 && s_tmpl[i].x == mx && s_tmpl[i].y == my) return &s_tmpl[i];
   return 0;
+}
+
+bool moam_is_hidden(const RomObjectEvent* o) {
+  if (!o || o < &s_tmpl[0] || o >= &s_tmpl[s_npc_n]) return false;
+  return s_gone[o - &s_tmpl[0]] == 2;
 }
 
 bool moam_set_player(const RomCtx* rom, uint16_t gfx_id, int mx, int my) {

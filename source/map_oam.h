@@ -80,6 +80,8 @@ void moam_set_camera(int cam_px, int cam_py, int px_per_tile);
 
 /* The NPC template under a map cell, or NULL. For the cursor detail panel. */
 const RomObjectEvent* moam_npc_at(int mx, int my);
+/* True iff `o` (a moam_npc_at result) is a person the save keeps hidden (drawn only as a marker ring). */
+bool moam_is_hidden(const RomObjectEvent* o);
 
 /* Drop every loaded object whose graphics id is in [lo,hi], and add one at (mx,my).
  *
