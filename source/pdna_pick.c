@@ -1719,12 +1719,23 @@ static int pr_build(u16* idx, int n, const char* (*search_key)(int, void*), void
   return m;
 }
 
-int pick_rows_ex(const char* title, int n, int current,
+/* P450-S4: pick_rows_ex's extras reach the one engine body through this single hand-off
+ * slot instead of a second function frame or a PickRowsEx built on pick_rows' stack: an
+ * extra frame (wrapper + core) cost every existing picker chain +40..64 B of the gated
+ * stack margin. pick_rows_ex stores its validated options here and calls pick_rows;
+ * pick_rows consumes (reads then clears) the slot on entry, BEFORE any callback runs, so
+ * it is never live across a nested picker. NULL = the classic setup (g_idx/NITEM/no exit
+ * keys), which is what every existing caller gets. EWRAM_BSS: 4 B. */
+static const PickRowsEx* EWRAM_BSS s_pr_ex;
+static const PickRowsEx k_pr_classic = { g_idx, NITEM, 0, 0, 0, 0 };
+
+int pick_rows(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
-             const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex) {
-  if (!ex || !ex->idx || ex->cap <= 0) return -1;
+             const char* (*search_key)(int i, void* ctx), int opts) {
+  const PickRowsEx* ex = s_pr_ex ? s_pr_ex : &k_pr_classic;
+  if (s_pr_ex) opts = ex->opts;
+  s_pr_ex = 0;
   u16* idx = ex->idx;
-  int opts = ex->opts;
   u16 exitk = (u16)(ex->exit_keys & (KEY_START | KEY_SELECT));
   if (n > ex->cap) n = ex->cap;
   bool searchable = search_key != 0;
@@ -1805,11 +1816,12 @@ int pick_rows_ex(const char* title, int n, int current,
   }
 }
 
-int pick_rows(const char* title, int n, int current,
+int pick_rows_ex(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
-             const char* (*search_key)(int i, void* ctx), int opts) {
-  PickRowsEx ex = { g_idx, NITEM, opts, 0, 0, 0 };
-  return pick_rows_ex(title, n, current, row, ctx, search_key, &ex);
+             const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex) {
+  if (!ex || !ex->idx || ex->cap <= 0) return -1;
+  s_pr_ex = ex;
+  return pick_rows(title, n, current, row, ctx, search_key, ex->opts);
 }
 
 /* ---- list_pick: a thin caller over pick_rows (BACKLOG #107) ----------------------
