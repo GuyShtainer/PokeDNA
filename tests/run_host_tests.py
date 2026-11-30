@@ -9,6 +9,9 @@ anything" is one command instead of twenty-eight copy-pastes.
 
     python3 tests/run_host_tests.py          # from the project root
     python3 tests/run_host_tests.py -v       # also echo each test's stdout
+    HOST_JOBS=1 python3 tests/run_host_tests.py   # serial (default: one worker per CPU)
+    HOST_TEST_TIMEOUT=300 python3 tests/run_host_tests.py   # per-test timeout, s (default none)
+    HOST_TIMES=1 python3 tests/run_host_tests.py   # after the summary: per-test wall seconds, slowest first
 
 Tests that take a .sav argument are given the local 5-game corpus when it is present,
 else tests/fixtures/*.sav. Those saves are Guy's own cartridge dumps: they live OUTSIDE
@@ -31,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -132,6 +136,12 @@ def tally(name, outcome, detail, npass, nfail, nskip, failed):
         if VERBOSE and detail:
             for ln in detail.split("\n"):
                 print(f"      {ln}")
+    elif outcome == "build":
+        print(f"  {name:<26} BUILD FAILED")
+        for ln in detail.split("\n"):
+            print(f"      {ln}")
+        nfail += 1
+        failed.append(name + " (build)")
     else:
         lines = detail.split("\n")
         print(f"  {name:<26} {lines[0]}")
@@ -140,6 +150,70 @@ def tally(name, outcome, detail, npass, nfail, nskip, failed):
         nfail += 1
         failed.append(name)
     return npass, nfail, nskip
+
+
+# Per-test timeout in seconds (0 = none, the historical behaviour). A timeout is a FAIL.
+TEST_TIMEOUT = float(os.environ.get("HOST_TEST_TIMEOUT", "0")) or None
+
+# Tests that cannot share the machine with others run AFTER the parallel pool, one at a
+# time. Empty today: the 2026-11-30 audit found every shared name (host_vsdimg_test's fixed
+# /tmp/host_vsdimg_* files) and fixed it per-process instead. Add a test STEM here if one
+# turns out to need exclusivity.
+SERIAL_GROUP: set[str] = set()
+
+
+def run_proc(args, **kw):
+    """subprocess.run with the optional timeout; a timeout becomes a failed result."""
+    try:
+        return subprocess.run(args, capture_output=True, text=True,
+                              timeout=TEST_TIMEOUT, **kw)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            args, 124, "", f"fail: TIMEOUT after {TEST_TIMEOUT:g}s")
+
+
+def job_c(s, tmpdir, saves, roms):
+    """Build and run one tests/host_*_test.c. Returns (name, outcome, detail)."""
+    src = Path(s)
+    name = src.stem
+    cmd = cc_line_for(src)
+    if not cmd:
+        return name, "skip", "SKIP (no cc line in its header)"
+
+    binpath = os.path.join(tmpdir, f"pdna_{name}")
+    cmd = re.sub(r"-o\s+\S+", f"-o {binpath}", cmd)
+    if f"-o {binpath}" not in cmd:
+        cmd += f" -o {binpath}"
+
+    b = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+    if b.returncode != 0:
+        return name, "build", "\n".join(b.stderr.strip().split("\n")[:6])
+
+    # Any indexing of argv means "this test takes saves". It used to look for the
+    # literal `argv[1]`, which host_legality_hooks_test.c does not contain (it loops
+    # `argv[i]`), so that test ran with an EMPTY corpus and failed four checks whose
+    # whole point is that the corpus is non-empty — a red line in every run that had
+    # nothing to do with the code under test.
+    #
+    # BACKLOG #140: the `RUN_HOST_TESTS: WANTS_ROM_ARGV` marker line overrides that
+    # default -- the test wants the .gba corpus instead (a ROM, not a save). Checked
+    # BEFORE the generic argv[] sniff below since a ROM-wanting test still indexes
+    # argv[1] and would otherwise match the .sav branch.
+    text = src.read_text(errors="replace")
+    if "RUN_HOST_TESTS: WANTS_ROM_ARGV" in text:
+        args = roms
+    elif re.search(r"argv\[\w+\]", text):
+        args = saves
+    else:
+        args = []
+    outcome, detail = classify(run_proc([binpath, *args]))
+    return name, outcome, detail
+
+
+def job_py(pysrc):
+    r = run_proc([sys.executable, pysrc])
+    outcome, detail = classify(r)
+    return Path(pysrc).stem, outcome, detail
 
 
 def main() -> int:
@@ -153,60 +227,53 @@ def main() -> int:
     # gets the .gba corpus instead (host_render_test.c wants a ROM, not a save).
     roms = sorted(glob.glob(str(ROMS / "*.gba")))
 
+    # HOST_JOBS: worker count (default = CPU count); HOST_JOBS=1 is the old serial run.
+    jobs = max(1, int(os.environ.get("HOST_JOBS", "0") or 0) or (os.cpu_count() or 1))
+
     npass = nfail = nskip = 0
     failed: list[str] = []
 
     tmpdir = tempfile.mkdtemp(prefix="pdna_host-")
     try:
-        for s in srcs:
-            src = Path(s)
-            name = src.stem
-            cmd = cc_line_for(src)
-            if not cmd:
-                print(f"  {name:<26} SKIP (no cc line in its header)")
-                nskip += 1
-                continue
+        # Ordered work list: C tests (sorted), then the Python tests -- the print order.
+        work = [("c", s, Path(s).stem) for s in srcs] + \
+               [("py", p, Path(p).stem) for p in PY_TESTS]
 
-            binpath = os.path.join(tmpdir, f"pdna_{name}")
-            cmd = re.sub(r"-o\s+\S+", f"-o {binpath}", cmd)
-            if f"-o {binpath}" not in cmd:
-                cmd += f" -o {binpath}"
+        times: dict[str, float] = {}
 
-            b = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-            if b.returncode != 0:
-                print(f"  {name:<26} BUILD FAILED")
-                for ln in b.stderr.strip().split("\n")[:6]:
-                    print(f"      {ln}")
-                nfail += 1
-                failed.append(name + " (build)")
-                continue
+        def run_one(item):
+            kind, arg, stem = item
+            t0 = time.monotonic()
+            try:
+                return job_c(arg, tmpdir, saves, roms) if kind == "c" else job_py(arg)
+            except Exception as e:  # never swallow: a runner-side crash is a FAIL
+                return stem, "fail", f"FAILED (runner exception)\n      {e!r}"
+            finally:
+                times[stem] = time.monotonic() - t0
 
-            # Any indexing of argv means "this test takes saves". It used to look for the
-            # literal `argv[1]`, which host_legality_hooks_test.c does not contain (it loops
-            # `argv[i]`), so that test ran with an EMPTY corpus and failed four checks whose
-            # whole point is that the corpus is non-empty — a red line in every run that had
-            # nothing to do with the code under test.
-            #
-            # BACKLOG #140: the `RUN_HOST_TESTS: WANTS_ROM_ARGV` marker line overrides that
-            # default -- the test wants the .gba corpus instead (a ROM, not a save). Checked
-            # BEFORE the generic argv[] sniff below since a ROM-wanting test still indexes
-            # argv[1] and would otherwise match the .sav branch.
-            text = src.read_text(errors="replace")
-            if "RUN_HOST_TESTS: WANTS_ROM_ARGV" in text:
-                args = roms
-            elif re.search(r"argv\[\w+\]", text):
-                args = saves
-            else:
-                args = []
-            r = subprocess.run([binpath, *args], capture_output=True, text=True)
-            outcome, detail = classify(r)
-            npass, nfail, nskip = tally(name, outcome, detail, npass, nfail, nskip, failed)
+        def emit(res):
+            nonlocal npass, nfail, nskip
+            npass, nfail, nskip = tally(*res, npass, nfail, nskip, failed)
+            sys.stdout.flush()
 
-        for pysrc in PY_TESTS:
-            name = Path(pysrc).stem
-            r = subprocess.run([sys.executable, pysrc], capture_output=True, text=True)
-            outcome, detail = classify(r)
-            npass, nfail, nskip = tally(name, outcome, detail, npass, nfail, nskip, failed)
+        if jobs == 1:
+            for item in work:
+                emit(run_one(item))
+        else:
+            from concurrent.futures import ThreadPoolExecutor, wait
+            pool_items = [w for w in work if w[2] not in SERIAL_GROUP]
+            serial_items = [w for w in work if w[2] in SERIAL_GROUP]
+            with ThreadPoolExecutor(max_workers=jobs) as ex:
+                futs = [ex.submit(run_one, w) for w in pool_items]
+                results = {w[2]: f for w, f in zip(pool_items, futs)}
+                # Print strictly in original order as soon as each result is ready.
+                for w in work:
+                    if w[2] in results:
+                        emit(results[w[2]].result())
+                    # serial-group tests print in their original slot, run after the pool
+                    else:
+                        wait(futs)   # exclusive: nothing else may be running
+                        emit(run_one(w))
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -215,8 +282,11 @@ def main() -> int:
           f"({len(saves)} save(s) supplied to tests that take one)")
     if failed:
         print("failing:", ", ".join(failed))
-        return 1
-    return 0
+    if os.environ.get("HOST_TIMES"):
+        print()
+        for stem, secs in sorted(times.items(), key=lambda kv: -kv[1]):
+            print(f"{stem}: {secs:.1f}s")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

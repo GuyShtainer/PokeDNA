@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -154,8 +155,8 @@ def check(label: str, ok: bool) -> None:
         fails.append(label)
 
 
-def funnel(core: Path) -> tuple[int, str]:
-    exe = Path(tempfile.gettempdir()) / f"hjf_zbtree_{os.getpid()}"
+def funnel(core: Path, tag: str) -> tuple[int, str]:
+    exe = Path(tempfile.gettempdir()) / f"hjf_zbtree_{tag}_{os.getpid()}"
     cmd = ["cc", "-std=c11", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf", "-Dvsniprintf=vsnprintf",
            "-I", str(core), "-I", str(ROOT / "tests" / "hostfat"), "-I", str(ROOT / "lib" / "fatfs"), "-I", str(S),
            str(ROOT / "tests" / "host_jrn_funnel_test.c"), str(S / "img_stage.c"), str(S / "gen3_save.c"), str(S / "journal.c"),
@@ -180,19 +181,32 @@ def main() -> int:
     if not SAVES:
         print("SKIP (no corpus .sav: the funnel mutants need one)")
         return 1 if fails else 0
-    with tempfile.TemporaryDirectory(prefix="zbtree-") as td:
-        core = Path(td)
-        rc, out = funnel(S)
-        check("T0 the real funnel (tree checks included) is green", rc == 0)
-        for name, edits, want in APP_MUTANTS:
-            text = (S / "jrn_app.c").read_text()
-            for old, new in edits:
-                assert text.count(old) == 1, f"mutant anchor missing/duplicated: {old[:70]!r}"
-                text = text.replace(old, new, 1)
+    # Each funnel build is independent: the control + every app mutant gets its own scratch dir and
+    # exe tag and they run concurrently (HOST_INNER_JOBS workers, default CPU count); the checks are
+    # reported in the original order.
+    jobs: list[tuple[str, str]] = [("T0", (S / "jrn_app.c").read_text())]
+    for _name, edits, _want in APP_MUTANTS:
+        text = (S / "jrn_app.c").read_text()
+        for old, new in edits:
+            assert text.count(old) == 1, f"mutant anchor missing/duplicated: {old[:70]!r}"
+            text = text.replace(old, new, 1)
+        jobs.append((f"M{len(jobs)}", text))
+
+    def run_job(job: tuple[str, str]) -> tuple[int, str]:
+        tag, text = job
+        with tempfile.TemporaryDirectory(prefix="zbtree-") as td:
+            core = Path(td)
             (core / "jrn_app.c").write_text(text)
-            rc, out = funnel(core)
-            line = next((ln for ln in out.splitlines() if want in ln and ln.startswith("FAIL")), "")
-            check(f"{name} -> RED: {line[:90] if line else '(rc %d, no matching FAIL line)' % rc}", rc != 0 and bool(line))
+            return funnel(S if tag == "T0" else core, tag)
+
+    workers = max(1, int(os.environ.get("HOST_INNER_JOBS", "0") or 0) or (os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        results = list(ex.map(run_job, jobs))
+    rc, out = results[0]
+    check("T0 the real funnel (tree checks included) is green", rc == 0)
+    for (name, _edits, want), (rc, out) in zip(APP_MUTANTS, results[1:]):
+        line = next((ln for ln in out.splitlines() if want in ln and ln.startswith("FAIL")), "")
+        check(f"{name} -> RED: {line[:90] if line else '(rc %d, no matching FAIL line)' % rc}", rc != 0 and bool(line))
     print("FAILED: " + "; ".join(fails) if fails else "host_zb_tree_pin_test: every pin holds and every mutant is caught")
     return 1 if fails else 0
 

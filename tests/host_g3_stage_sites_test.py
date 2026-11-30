@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -129,8 +130,6 @@ def mutant(tag: str, edits: list[tuple[str, str, str]]) -> tuple[int, str]:
 
 
 def c_pins() -> None:
-    rc, out = build_and_run(ROOT / "source", "clean")
-    check("C core: the real pure-C funnel passes host_imgstage_test.c", rc == 0, out)
     muts = {
         "M1 old fold condition back": [("img_flags.h",
             "return f ? f->pc_unstaged : false;", "return f ? (f->pc_unstaged || f->image_dirty) : false;")],
@@ -144,11 +143,6 @@ def c_pins() -> None:
             "return f ? !f->pc_unstaged : false; }", "return f ? true : false; }")],
         "M5 funnel forgets to mark the image dirty": [("img_stage.c", "  imgf_staged(f);\n", "")],
     }
-    for name, edits in muts.items():
-        rc, out = mutant(name[:2], edits)
-        check(f"C mutant {name} -> RED (rc={rc})", rc == 1, out)
-    rc, out = build_and_run_funnel(ROOT / "source", "clean")
-    check("C core: the funnel feeds the journal (host_jrn_funnel_test.c) on the real source", rc == 0, out)
     fmuts = {
         "F1 recorder never called": [("img_stage.c", "  rec_step(r, save, slot, mask, blk, 0);\n", "")],
         "F2 crossed epoch ignored": [("img_stage.c", "crossed = r->epoch != r->epoch_seen;", "crossed = 0;")],
@@ -164,9 +158,26 @@ def c_pins() -> None:
     # F8 (#234 s3 fix pass): the offer widening in jrn_app.c -- an UNDONE tail (cursor < tip) must be offered
     fmuts["F8 an undone tail is not offered"] = [("jrn_app.c",
         "  if (!jrn_offer(&s_j) && jrn_tip(&s_j) == jrn_cursor(&s_j)) return 0;", "  if (!jrn_offer(&s_j)) return 0;")]
-    for name, edits in fmuts.items():
-        rc, out = funnel_mutant(name[:2], edits)
-        check(f"C mutant {name} -> RED (rc={rc})", rc == 1, out)
+    # Every build+run is independent (own scratch dir, exe named by tag+pid): run them all
+    # concurrently (HOST_INNER_JOBS workers, default CPU count), then check() in the original order.
+    workers = max(1, int(os.environ.get("HOST_INNER_JOBS", "0") or 0) or (os.cpu_count() or 1))
+    tags = [n[:2] for n in muts] + [n[:2] for n in fmuts]
+    assert len(set(tags)) == len(tags), "duplicate mutant tag: exe names would collide"
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        f_clean = ex.submit(build_and_run, ROOT / "source", "clean")
+        f_muts = [ex.submit(mutant, n[:2], e) for n, e in muts.items()]
+        f_fclean = ex.submit(build_and_run_funnel, ROOT / "source", "clean")
+        f_fmuts = [ex.submit(funnel_mutant, n[:2], e) for n, e in fmuts.items()]
+        rc, out = f_clean.result()
+        check("C core: the real pure-C funnel passes host_imgstage_test.c", rc == 0, out)
+        for name, fut in zip(muts, f_muts):
+            rc, out = fut.result()
+            check(f"C mutant {name} -> RED (rc={rc})", rc == 1, out)
+        rc, out = f_fclean.result()
+        check("C core: the funnel feeds the journal (host_jrn_funnel_test.c) on the real source", rc == 0, out)
+        for name, fut in zip(fmuts, f_fmuts):
+            rc, out = fut.result()
+            check(f"C mutant {name} -> RED (rc={rc})", rc == 1, out)
 
 
 # ---------------------------------------------------------------- wiring pins
