@@ -105,6 +105,18 @@ def checks(main_src, map_src, ml_src=None):
         out.append("C2: the List-full branch of ml3_prepare must set v->ml_buf = 0")
     if not re.search(r"memset\(buf, 0, sizeof\(MlHeader\)\);\s*map_flags_stage\(\);\s*v->ml_buf = 0;", pre):
         out.append("C2b: the List-full branch must map_flags_stage() BEFORE v->ml_buf = 0 (P450 S-2: the visit's switches keep their step)")
+    # P450 S-3: the app-side save path has an order. Markers let go of the pool, THEN the visit's switches are staged, THEN the
+    # borrow goes back (a stage after the release loses them; a stage after a live pool pointer reads a freed mask).
+    mp, st, rl = mv.find("moam_set_marker_pool(0)"), mv.find("map_flags_stage()"), mv.find("app_box_swap_release()")
+    if not (0 <= mp < st < rl):
+        out.append("S3a: map_view must clear the marker pool < map_flags_stage() < app_box_swap_release()")
+    fns_ms = dict(functions(ms))
+    dd = fns_ms.get("do_drop", "")
+    if not (0 <= dd.find("map_flags_stage()") < dd.find("app_hold_sb12(")):
+        out.append("S3b: do_drop must flush map_flags_stage() BEFORE app_hold_sb12 (the warp step must not swallow the switches)")
+    mfs = fns_ms.get("map_flags_stage", "")
+    if not re.search(r"\bok\s*\?\s*0\s*:\s*ml_mask_rollback\(", mfs):
+        out.append("S3c: map_flags_stage must ml_mask_rollback() on its !ok arm (a refused stage undoes the in-RAM flips)")
     if "while (!v->fatal)" not in mv:
         out.append("C3: map_view's main loop must be `while (!v->fatal)`")
     if "if (s_rf.open) fastseek_disarm(&s_rf.f);" not in mv:
@@ -162,6 +174,10 @@ def selftest():
         ("a tripped canary keeps the rows", lambda m, s: (m.replace("if (!app_box_swap_canary_ok() && v->ml_buf) memset(v->ml_buf, 0, sizeof(MlHeader));", "(void)app_box_swap_canary_ok();", 1), s)),
         ("List full keeps START lists live", lambda m, s: (m.replace("      v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */\n", "", 1), s)),
         ("List full drops the visit's mask", lambda m, s: (m.replace("      map_flags_stage();                                        /* P450 S-2: the visit's switches leave with their own step */\n", "", 1), s)),
+        ("stage moved below the release", lambda m, s: (m.replace("  map_flags_stage();                                    /* P450-S6: the visit's switches, one \"Map flags\" step, BEFORE the borrow goes back */\n", "", 1).replace("v->ml_held = false; v->ml_buf = 0;", "v->ml_held = false; v->ml_buf = 0; map_flags_stage();", 1), s)),
+        ("marker pool cleared after the stage", lambda m, s: (m.replace("  moam_set_marker_pool(0);                              /* P450-S8: the pool is the borrow's; map_oam lets go before it goes back */\n", "", 1).replace("  map_flags_stage();                                    /* P450-S6", "  map_flags_stage(); moam_set_marker_pool(0);           /* P450-S6", 1), s)),
+        ("the warp flush dropped", lambda m, s: (m.replace("  map_flags_stage();                            /* P450-S6: the visit's switches first, as their own step */\n", "", 1), s)),
+        ("the refusal rollback dropped", lambda m, s: (m.replace("int undone = ok ? 0 : ml_mask_rollback(mask, v->sb1, v->game);", "int undone = 0;", 1), s)),
         ("the loop ignores a fatal map", lambda m, s: (m.replace("while (!v->fatal) {\n    s_vsync();\n    v->frame++;", "for (;;) {\n    s_vsync();\n    v->frame++;", 1), s)),
         ("a goto inside the borrow", lambda m, s: (m.replace("if (open_lists) map_open_panel();", "if (open_lists) map_open_panel(); if (v->fatal) goto ml_out;", 1).replace("  snd_back();\n}", "ml_out:\n  snd_back();\n}", 1), s)),
         ("a macro-hidden goto", lambda m, s: ("#define ML_BAIL goto ml_out\n" + m.replace("if (open_lists) map_open_panel();", "if (open_lists) map_open_panel(); if (v->fatal) ML_BAIL;", 1).replace("  snd_back();\n}", "ml_out:\n  snd_back();\n}", 1), s)),
