@@ -822,7 +822,7 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     expect_sym(s, rom, "s_mv", ty, off=OFF_CY, size=4)
     s.shot("10_after_jump", f"maplro: the map after the jump, centred near the entry ({tx},{ty})")
     s.tap("DOWN", settle=BIG_SETTLE); s.run(30)        # off the NPC tile (START there would talk to it)
-    s.tap("START", settle=BIG_SETTLE); s.run(60)       # lists again: filters are per visit, so a fresh menu
+    s.tap("START", settle=BIG_SETTLE); s.run(60)       # lists again: filters and searches are kept for the visit (F10), the menu cursor starts on Items
     s.tap("A", settle=BIG_SETTLE); s.press_n("RIGHT", 3, settle=BIG_SETTLE)   # People
     s.shot("11_people", "maplro: the People list, a dialog line as the row name", claim=["PEOPLE"])
     s.tap("B", settle=BIG_SETTLE); s.tap("B", settle=BIG_SETTLE); s.run(200)

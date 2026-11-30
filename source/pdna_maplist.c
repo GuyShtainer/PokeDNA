@@ -195,7 +195,7 @@ bool maplist_open(const MlOps* ops, void* ctx) {
     m->marked[l] = ops->marked(ctx, l);
   }
   uint16_t idx[MENU_ROWS];
-  int cur = m->list, top = 0;              /* a later visit opens on the list last shown */
+  int cur = 0, top = 0;
   for (int guard = 0; guard < 4096; guard++) {
     const PickRowsEx ex = { idx, MENU_ROWS, PR_ROWH9 | PR_NOSORT, 0, &top, 0, PDNA_ML_MENU_FOOT, 0 };
     int r = pick_rows_ex(PDNA_ML_TITLE, MENU_ROWS, cur, menu_row, m, 0, &ex);
