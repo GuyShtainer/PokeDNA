@@ -701,6 +701,26 @@ def run_maplists_menu(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
             break
     s.shot("12_info_again", "maplists: back on the Map info page, borrow returned", allow_same=True)
     expect_sym(s, rom, "g_box_swap_held", 0, size=1)
+    ga = sym_addr(rom, "g_entries")[0]
+    m = s.core.memory.u8
+    m.raw_write(ga + 13, (m[ga + 13] & 0xFF) | 0x80)       # pad sentinel: only a reuse keeps it
+    s.tap("A", settle=BIG_SETTLE); s.run(300)               # info page -> map (visit 2, generation +1)
+    s.tap("START", settle=2); s.run(20)
+    s.shot("13_reopen_visit2", "maplists: second visit, menu at once (rows reused)", allow_same=True)
+    if (m[ga + 13] & 0x80) == 0: sys.exit("maplists: visit 2 rescanned (reuse broken)")
+    s.tap("B", settle=BIG_SETTLE); s.run(200)               # menu -> map
+    for _ in range(3):                                      # map -> info page (same loop as step 12)
+        s.tap("B", settle=BIG_SETTLE); s.run(200)
+        if (m[held_addr] & 0xFF) == 0: break
+    s.tap("B", settle=BIG_SETTLE); s.run(300)               # leave the Map screen: the box screen borrows g_entries
+    m.raw_write(ga + 13, (m[ga + 13] & 0xFF) | 0x80)
+    s.tap("START", settle=BIG_SETTLE); s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE); s.run(200); s.tap("A", settle=BIG_SETTLE); s.run(300)
+    s.tap("START", settle=2); s.run(20)
+    s.shot("14_rescan_after_box", "maplists: after the box screen the ROM is read again", allow_same=True)
+    if m[ga + 13] & 0x80: sys.exit("maplists: stale rows reused after the box screen (generation check)")
+    s.run(1500)
+    expect_sym(s, rom, "g_entries", 1, off=16, size=2)
     return s
 
 
