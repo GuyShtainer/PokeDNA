@@ -6,7 +6,7 @@
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_maplist_test.c source/rom_script.c \
  *      source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/data_tables.c \
- *      source/gen3_flags.c -o /tmp/hml && /tmp/hml <rom.gba>...
+ *      source/gen3_flags.c source/gen3_items.c -o /tmp/hml && /tmp/hml <rom.gba>...
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include "rom_maplist.h"
 #include "rom_trainer.h"
+#include "pdna_layout.h"
 
 static int g_fail = 0, g_ran = 0;
 #define CHECK(cond, ...) do { g_ran++; if (!(cond)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)
@@ -84,6 +85,8 @@ static const Exp k_exp[5] = {
                    1109, 16632, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
 };
+
+static bool flag_even(void* ctx, uint16_t flag) { (void)ctx; return (flag & 1u) == 0; }
 
 static int map_index(const MlMap* m, int nm, int g, int n) {
   for (int i = 0; i < nm; i++) if (m[i].group == g && m[i].num == n) return i;
@@ -408,6 +411,67 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
   { static RomScriptWin w4; char nb[64]; memset(&w4, 0, sizeof w4); int bad = 0;
     for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_TRAINERS && !ml_row_name(&c, &w4, &r[i], 0, ml_trainers_ok(buf), nb, sizeof nb)) bad++;
     CHECK(bad == 0, "pin7: %d trainer rows without a name", bad); }
+
+  /* S5b filter pins (ml_filter / state words / xy / overlay cap). The flag callback is a fixed rule so the
+   * expected counts are independent sums over the rows. */
+  { static uint16_t out[1200];
+    MlFilterEnv env = { flag_even, 0 };
+    MlFilter f; memset(&f, 0, sizeof f);
+    int cI = ml_counts(&c, buf, ML_LIST_ITEMS, -1), cH = ml_counts(&c, buf, ML_LIST_HIDDEN, -1);
+    CHECK(ml_filter(r, nrow, ML_LIST_ITEMS, &f, -1, &env, out, 1200) == cI, "pin-f: Items all == %d", cI);
+    CHECK(ml_filter(r, nrow, ML_LIST_HIDDEN, &f, -1, &env, out, 1200) == cH, "pin-f: Hidden all == %d", cH);
+    CHECK(ml_filter(r, nrow, ML_LIST_ITEMS, &f, -1, &env, out, 5) == 5, "pin-f: the cap stops the fill");
+    /* show: open + done == all, and each equals an independent count under the even-flag rule */
+    for (int li = 0; li < ML_LISTS; li++) {
+      int all = 0, ev = 0; for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == li) { all++; if ((r[i].flag & 1) == 0) ev++; }
+      f.show = ML_SHOW_OPEN; int o = ml_filter(r, nrow, li, &f, -1, &env, out, 1200);
+      f.show = ML_SHOW_DONE; int d = ml_filter(r, nrow, li, &f, -1, &env, out, 1200);
+      CHECK(o + d == all && d == ev, "pin-f: list %d show open %d + done %d == %d (even %d)", li, o, d, all, ev);
+      f.show = ML_SHOW_ALL; }
+    /* item types partition Items and Hidden; COINS (hidden item 0) is Other */
+    for (int li = ML_LIST_ITEMS; li <= ML_LIST_HIDDEN; li++) {
+      int sum = 0; for (int t2 = ML_TYPE_ITEMS; t2 < ML_TYPES; t2++) { f.type = (uint8_t)t2;
+        sum += ml_filter(r, nrow, li, &f, -1, &env, out, 1200); }
+      f.type = ML_TYPE_ALL;
+      CHECK(sum == (li == ML_LIST_ITEMS ? cI : cH), "pin-f: list %d types partition (%d)", li, sum); }
+    { f.type = ML_TYPE_OTHER; int oth = ml_filter(r, nrow, ML_LIST_HIDDEN, &f, -1, &env, out, 1200); int coins = 0;
+      for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_HIDDEN && r[i].id == 0) coins++;
+      CHECK(oth >= coins, "pin-f: Hidden Other %d holds the %d COINS rows", oth, coins); f.type = ML_TYPE_ALL; }
+    { f.type = ML_TYPE_BALLS; int b = ml_filter(r, nrow, ML_LIST_ITEMS, &f, -1, &env, out, 1200); f.type = ML_TYPE_ALL;
+      CHECK(b > 0 && b < cI, "pin-f: Items Poke Balls %d of %d", b, cI); }
+    /* trainers: class split == the counted classes; people: switchable == plain + object, fixed == temp + reset */
+    f.opt = 1; CHECK(ml_filter(r, nrow, ML_LIST_TRAINERS, &f, -1, &env, out, 1200) == tp, "pin-f: trainers plain %d", tp);
+    f.opt = 2; CHECK(ml_filter(r, nrow, ML_LIST_TRAINERS, &f, -1, &env, out, 1200) == ts, "pin-f: trainers story %d", ts);
+    f.opt = 3; CHECK(ml_filter(r, nrow, ML_LIST_TRAINERS, &f, -1, &env, out, 1200) == tg, "pin-f: trainers gated %d", tg);
+    f.opt = 1; CHECK(ml_filter(r, nrow, ML_LIST_PEOPLE, &f, -1, &env, out, 1200) == pp + po, "pin-f: people switchable %d", pp + po);
+    f.opt = 2; CHECK(ml_filter(r, nrow, ML_LIST_PEOPLE, &f, -1, &env, out, 1200) == pt + pr, "pin-f: people fixed %d", pt + pr);
+    f.opt = 0;
+    /* where: this map, summed over every map, is the list once */
+    for (int li = 0; li < ML_LISTS; li++) {
+      int sum = 0; f.where = ML_WHERE_MAP;
+      for (int mi2 = 0; mi2 < nmap; mi2++) sum += ml_filter(r, nrow, li, &f, mi2, &env, out, 1200);
+      f.where = ML_WHERE_GAME;
+      CHECK(sum == ml_counts(&c, buf, li, -1), "pin-f: list %d where-map partitions (%d)", li, sum); }
+    /* state words: every (list, class, flag) names something, and the gate / reset words do not follow the flag */
+    CHECK(strcmp(ml_state_word(ML_LIST_TRAINERS, ML_C_GATED, true), PDNA_ML_S_GATE) == 0 &&
+          strcmp(ml_state_word(ML_LIST_PEOPLE, ML_C_RESET, false), PDNA_ML_S_RESETS) == 0 &&
+          strcmp(ml_state_word(ML_LIST_PEOPLE, ML_C_TEMP, true), PDNA_ML_S_TEMP) == 0 &&
+          strcmp(ml_state_word(ML_LIST_ITEMS, ML_C_PLAIN, true), PDNA_ML_S_TAKEN) == 0 &&
+          strcmp(ml_state_word(ML_LIST_TRAINERS, ML_C_PLAIN, false), PDNA_ML_S_READY) == 0 &&
+          strcmp(ml_state_word(ML_LIST_PEOPLE, ML_C_OBJECT, true), PDNA_ML_S_HIDDEN) == 0, "pin-f: state words");
+    /* overlay: two u16 arrays of ml_list_cap() hold the biggest list; the trainer bitmap fits before the rows */
+    int big = cI; if (cH > big) big = cH; if (cT > big) big = cT; if (cP > big) big = cP;
+    CHECK(ml_list_cap(&L) >= big && 2 * (int)ml_list_cap(&L) * 2 <= (int)(L.off_tseen - L.off_events),
+          "pin-f: overlay cap %d >= biggest list %d", ml_list_cap(&L), big);
+    CHECK(L.off_rows - L.off_tseen >= (uint32_t)((ntr + 7) / 8), "pin-f: trainer bitmap fits (%u B)", (unsigned)(L.off_rows - L.off_tseen));
+    /* ml_row_xy: an object row and (where any) a hidden row read an in-range position */
+    { int ok_o = 0, ok_h = 0, bad = 0, tried = 0;
+      for (int i = 0; i < nrow && tried < 40; i += 7) { int x = -1, y = -1; tried++;
+        if (ML_ROW_LIST(&r[i]) == ML_LIST_HIDDEN) { if (ml_row_xy(&c, &m[r[i].map], &r[i], &x, &y)) ok_h++; else bad++; }
+        else { if (ml_row_xy(&c, &m[r[i].map], &r[i], &x, &y)) ok_o++; else bad++; }
+        if (x < -8 || y < -8 || x > 1000 || y > 1000) bad++; }
+      CHECK(bad == 0 && ok_o > 0, "pin-f: ml_row_xy object %d hidden %d bad %d", ok_o, ok_h, bad); }
+  }
   fclose(f);
 }
 

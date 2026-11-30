@@ -1735,7 +1735,7 @@ int pick_rows(const char* title, int n, int current,
   const PickRowsEx* ex = s_pr_ex ? s_pr_ex : &k_pr_classic;
   if (s_pr_ex) opts = ex->opts;
   s_pr_ex = 0;
-  u16 exitk = (u16)(ex->exit_keys & (KEY_START | KEY_SELECT));
+  u16 exitk = (u16)(ex->exit_keys & (KEY_START | KEY_SELECT | KEY_LEFT | KEY_RIGHT));
   if (n > ex->cap) n = ex->cap;
   bool searchable = search_key != 0;
   bool sortable   = ((opts & PR_SORTABLE) != 0) && searchable && !(opts & PR_NOSORT) && !(exitk & KEY_START);
@@ -1779,10 +1779,14 @@ int pick_rows(const char* title, int n, int current,
         if (top + i != sel) row(ex->idx[top + i], 14 + i * rowh, false, ctx);
       if (m && sel >= top && sel < top + vis)
         row(ex->idx[sel], 14 + (sel - top) * rowh, true, ctx);
-      char foot[48];
-      siprintf(foot, PDNA_PICKROWS_FOOT_FMT, page,
-               find_key ? PDNA_PICKROWS_FOOT_FIND : "", sortable ? PDNA_PICKROWS_FOOT_SORT : "");
-      (void)ui_ptext_fit(PDNA_PICKROWS_FOOT_X, 152, PDNA_PICKROWS_FOOT_W, UI_DIM, foot);   /* #409: sys8 clipped the last two words */
+      if (ex->foot) {                                   /* P450-S5b: a caller-owned footer (the map lists name LEFT/RIGHT) */
+        (void)ui_ptext_fit(PDNA_PICKROWS_FOOT_X, 152, PDNA_PICKROWS_FOOT_W, UI_DIM, ex->foot);
+      } else {
+        char foot[48];
+        siprintf(foot, PDNA_PICKROWS_FOOT_FMT, page,
+                 find_key ? PDNA_PICKROWS_FOOT_FIND : "", sortable ? PDNA_PICKROWS_FOOT_SORT : "");
+        (void)ui_ptext_fit(PDNA_PICKROWS_FOOT_X, 152, PDNA_PICKROWS_FOOT_W, UI_DIM, foot);   /* #409: sys8 clipped the last two words */
+      }
     } else if (sel != prev_sel) {
       if (prev_sel >= top && prev_sel < top + vis)
         row(ex->idx[prev_sel], 14 + (prev_sel - top) * rowh, false, ctx);
@@ -1801,7 +1805,8 @@ int pick_rows(const char* title, int n, int current,
     if (k & KEY_B) return -1;
     else if (k & KEY_A) return m ? ex->idx[sel] : -1;
     else if (k & exitk) {
-      if (ex->key_out) *ex->key_out = (k & exitk & KEY_START) ? KEY_START : KEY_SELECT;
+      if (ex->key_out) *ex->key_out = (k & exitk & KEY_START) ? KEY_START : (k & exitk & KEY_SELECT) ? KEY_SELECT
+                                    : (k & exitk & KEY_LEFT) ? KEY_LEFT : KEY_RIGHT;
       return m ? ex->idx[sel] : -1;
     }
     else if (k & KEY_UP)   sel = clampi(sel - 1, 0, m ? m - 1 : 0);

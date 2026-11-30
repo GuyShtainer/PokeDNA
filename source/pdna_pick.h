@@ -228,14 +228,17 @@ int pick_rows(const char* title, int n, int current,
  * `idx`/`cap`  -- caller's u16 index buffer (n is clamped to cap); NULL idx -> -1.
  * `opts`       -- as pick_rows, plus PR_NOSORT: rows keep the caller's order, START sort is
  *                 off and the footer drops "ST sort" (search still filters, in order).
- * `exit_keys`  -- KEY_START and/or KEY_SELECT bits (others ignored): pressing one returns the
+ * `exit_keys`  -- KEY_START, KEY_SELECT, KEY_LEFT and/or KEY_RIGHT bits (others ignored; LEFT/RIGHT added by
+ *                 P450-S5b, for the map lists only): pressing one returns the
  *                 selected id (-1 on an empty list) and stores the key in *key_out. A SELECT
  *                 exit key takes the key away from search (footer drops "SEL find"); a START exit
  *                 key takes START from sort (footer drops "ST sort").
  * `top`        -- NULL, or in/out window top: read at entry (clamped to [0, max(0, m - vis)], then edge-scrolled so the
  *                 selection shows), written back on every return.
- * `key_out`    -- NULL, or set on every return: the exit key, else 0 (A pick / B cancel). */
-typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; } PickRowsEx;
+ * `key_out`    -- NULL, or set on every return: the exit key, else 0 (A pick / B cancel).
+ * `foot`       -- NULL (the classic footer, byte-identical for every other picker), or a caller-owned footer
+ *                 string drawn proportional into PDNA_PICKROWS_FOOT_W (it needs a host_textfit entry). */
+typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; const char* foot; } PickRowsEx;
 int pick_rows_ex(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
              const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex);
