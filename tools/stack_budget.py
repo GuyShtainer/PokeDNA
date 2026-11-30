@@ -591,25 +591,28 @@ FIELD_LINE_RE = re.compile(r'^(\w+)\.(\w+)\s*@(\d+)(?:\s+in\s+([\w.@]+(?:\s*,\s*
 # `@rom_gbicon` to stay unambiguous -- and hit the EXACT SAME silent-dead-declaration
 # bug the comment above documents for `.constprop.N`: `@` fell outside `[\w.]+`, so
 # the qualified line fell through to whole_func_decls with a bogus caller key.
-# `argsites=3|4` declares a caller whose call-site count legitimately differs BETWEEN build variants (the
-# disassembly of the same source gives 3 in artless, 4 in delta-artless: GCC merges one instantiation there
-# and not here); the guard then accepts any listed count. A single N stays exact.
-ARGSITE_LINE_RE = re.compile(r'^([\w.@]+)\s+argsites=(\d+(?:\|\d+)*)$')
+# `argsites=3 delta-artless=4` declares a caller whose call-site count legitimately differs BETWEEN build
+# variants (the same source disassembles to 3 sites in artless and 4 in delta-artless: GCC merges one
+# instantiation there and not here). The base count applies to every build; each `<variant>[-artless]=N`
+# override is EXACT for that one (variant, artless) build, so a drift in either build is still caught.
+ARGSITE_LINE_RE = re.compile(r'^([\w.@]+)\s+argsites=(\d+)((?:\s+(?:nor|sd|delta)(?:-artless)?=\d+)*)$')
+ARGSITE_OVERRIDE_RE = re.compile(r'(nor|sd|delta)(-artless)?=(\d+)')
 
 
-def _argsite_count(text):
-    """`3` -> 3 (exact); `3|4` -> (3, 4) (any of). Used for the declared argsites count."""
-    parts = tuple(sorted({int(x) for x in text.split("|")}))
-    return parts[0] if len(parts) == 1 else parts
+def _argsite_count(base, overrides):
+    """`argsites=3 delta-artless=4` -> {None: 3, ('delta', True): 4}: the count for every build, plus exact
+    overrides for the named (variant, artless) builds."""
+    decl = {None: int(base)}
+    for variant, artless, n in ARGSITE_OVERRIDE_RE.findall(overrides or ""):
+        decl[(variant, bool(artless))] = int(n)
+    return decl
 
 
-def _argsite_count_ok(declared, found):
-    """True when `found` matches the declared exact count or is one of the declared alternatives."""
-    return found == declared if isinstance(declared, int) else found in declared
+def _argsite_for_build(decl, variant, artless):
+    """The exact declared count for this build."""
+    return decl.get((variant, bool(artless)), decl[None])
 
 
-def _argsite_count_text(declared):
-    return str(declared) if isinstance(declared, int) else "|".join(str(x) for x in declared)
 FRAME_LINE_RE = re.compile(r'^frame\s+(\S+)\s*=\s*(\d+)\b')
 # D1 (BACKLOG #84b fifth pass): two more declaration shapes, for the address-taken sweep.
 ISR_LINE_RE = re.compile(r'^isr\s+(\S+)$')
@@ -942,7 +945,7 @@ def load_extra_edges(path):
                 continue
             am = ARGSITE_LINE_RE.match(lhs)
             if am:
-                caller, n = am.group(1), _argsite_count(am.group(2))
+                caller, n = am.group(1), _argsite_count(am.group(2), am.group(3))
                 if caller in argsite_decls:
                     prev_n, prev_impls = argsite_decls[caller]
                     if prev_n != n:
@@ -2415,7 +2418,7 @@ def resolve_all_sites(analysis, field_offset_index, argsite_decls, whole_func_de
                 nonfield_sites.append((addr, ins, reg))
         if fn in argsite_decls:
             n, impls = argsite_decls[fn]
-            if not _argsite_count_ok(n, len(nonfield_sites)):
+            if len(nonfield_sites) != n:
                 count_mismatches.append((fn, n, len(nonfield_sites)))
             else:
                 # BACKLOG #157: the count matching is NOT proof the declared impl(s)
@@ -2494,7 +2497,7 @@ def dump_sites(analysis, field_offset_index, argsite_decls, whole_func_decls):
                 if fn in argsite_decls:
                     n, impls = argsite_decls[fn]
                     print(f"{fn}  {addr}  argsite {nonfield_i}/{total} "
-                          f"(declared N={_argsite_count_text(n)}) -> {' '.join(sorted(impls))}")
+                          f"(declared N={n}) -> {' '.join(sorted(impls))}")
                 else:
                     print(f"{fn}  {addr}  argsite {nonfield_i}/{total} -> BLIND "
                           "(no argsites declaration)")
@@ -2733,7 +2736,7 @@ def check_ambiguous_declarations(dup_names, addr_unique_name, field_decls, argsi
     for caller, (n, impls) in sorted(argsite_decls.items()):
         check(caller, "argsites caller")
         for impl in sorted(impls):
-            check(impl, f"{caller} argsites={_argsite_count_text(n)} ->")
+            check(impl, f"{caller} argsites={n} ->")
     for caller, impls in sorted(whole_func_decls.items()):
         check(caller, "whole-function caller")
         for impl in sorted(impls):
@@ -3758,6 +3761,9 @@ def main(argv):
      impl_pending_decls) = (
         load_extra_edges(args.edges_file) if args.edges_file
         else ({}, ({}, {}), {}, {}, {}, set(), set(), set(), {}, {}, {}, {}))
+    # P450 F1: argsites is exact PER BUILD (`argsites=3 delta-artless=4`): resolve this build's count now.
+    argsite_decls = {c: (_argsite_for_build(n, args.variant, args.artless), impls)
+                     for c, (n, impls) in argsite_decls.items()}
     # BACKLOG #167: a separate small read of args.edges_file for `count-only-max`
     # lines -- see load_count_only_max_decls()'s own docstring for why this isn't
     # threaded through the 12-tuple above.
@@ -3902,7 +3908,7 @@ def main(argv):
         print(f"*** stack_budget: {args.edges_file} argsites count(s) no longer match "
               "the disassembly:", file=sys.stderr)
         for caller, n, found in count_mismatches:
-            print(f"***   {caller}: declared argsites={_argsite_count_text(n)}, disassembly has {found} -- "
+            print(f"***   {caller}: declared argsites={n}, disassembly has {found} -- "
                   "a site appeared or vanished; re-read the source and update the count",
                   file=sys.stderr)
         return 1
