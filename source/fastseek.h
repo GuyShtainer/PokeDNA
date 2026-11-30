@@ -77,6 +77,11 @@
  * just slower. Logs exactly one line either way. */
 int fastseek_arm(FIL* fp, DWORD* tbl, DWORD items, const char* what);
 
+/* Drops the link map (sets fp->cltbl NULL; reads and seeks keep working, the ordinary way).
+ * Call it BEFORE the memory behind the table is lent to anything else (rule 3's table must not
+ * outlive its borrow). NULL fp is a no-op. */
+void fastseek_disarm(FIL* fp);
+
 /* Bytes of table for F fragments, for sizing a static array with intent. */
 #define FASTSEEK_ITEMS_FOR(frags) (2u + 2u * (unsigned)(frags))
 

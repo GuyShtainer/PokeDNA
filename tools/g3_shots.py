@@ -642,10 +642,85 @@ def run_map_open(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.tap("A", settle=BIG_SETTLE)                      # -> map_view
     s.run(300)
     s.shot("02_map", "map-open: the map view")
-    expect_sym(s, rom, "g_box_swap_held", 0, size=1)
+    expect_sym(s, rom, "g_box_swap_held", 1, size=1)   # P450-S5a: the map holds the lists' g_entries borrow while up
     s.tap("B", settle=BIG_SETTLE)                      # -> back to the info page
     s.run(200)
     s.shot("03_info_again", "map-open: back on the Map info page after B", allow_same=True)
+    expect_sym(s, rom, "g_box_swap_held", 0, size=1)   # ... and gives it back on leaving
+    return s
+
+
+def run_maplists_menu(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P450-S5a: the map lists. Box screen -> START -> Map -> A (info) -> A (map) -> START on the start tile (first scan,
+    progress line, menu) -> A (Items list) -> START (the exit key: next list) -> DOWN x3 -> A (re-enter, top handed
+    back in) -> B (menu) -> B (map) -> START (reopen: rows reused, no rescan) -> B -> B (info). Checks g_entries' scan
+    counter (offset 16, 2 B) and the borrow flag at every stop. Needs a fused Gen-3 image carrying the ROM."""
+    s = Session(core_mod, image_mod, rom, out_dir, "maplists_")
+    print("== P450-S5a: maplists-menu ==")
+    s.tap("START", settle=BIG_SETTLE)
+    s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE)                      # -> the map info page
+    s.run(200)
+    s.shot("01_info", "maplists: the Map info page with the START lists footer", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE)                      # -> map_view
+    s.run(300)
+    s.shot("02_map", "maplists: the map view, HUD says START lists")
+    expect_sym(s, rom, "g_box_swap_held", 1, size=1)
+    expect_sym(s, rom, "g_entries", 0, off=16, size=2)     # nothing scanned yet
+    s.tap("START", settle=2)                           # first open: the scan, with its progress line
+    s.run(20)
+    s.shot("03_progress", "maplists: the first open reads the ROM, progress line on screen", allow_same=True)
+    s.run(1500)
+    s.shot("04_menu", "maplists: the menu, four lists with counts and the People note")
+    expect_sym(s, rom, "g_entries", 1, off=16, size=2)     # exactly one scan
+    s.tap("A", settle=BIG_SETTLE)                      # Items
+    s.shot("05_items", "maplists: the Items list, name and place on each row")
+    s.tap("START", settle=BIG_SETTLE)                  # exit key: next list
+    s.shot("06_hidden", "maplists: START moved to the Hidden items list (pick_rows_ex key_out)")
+    s.press_n("DOWN", 3, settle=SETTLE)
+    s.shot("07_hidden_down", "maplists: cursor three rows down the Hidden items list")
+    s.tap("A", settle=BIG_SETTLE)                      # A re-enters the same list at that row, top handed back
+    s.shot("08_hidden_again", "maplists: after A the list is re-entered on the same row, page unchanged", allow_same=True)
+    s.tap("B", settle=BIG_SETTLE)                      # -> the menu
+    s.shot("09_menu_back", "maplists: B back on the menu, cursor on Hidden items")
+    s.tap("B", settle=BIG_SETTLE)                      # -> the map
+    s.run(200)
+    s.shot("10_map_back", "maplists: B back on the map")
+    expect_sym(s, rom, "g_box_swap_held", 1, size=1)
+    s.tap("START", settle=BIG_SETTLE)                  # reopen: rows reused
+    s.run(60)
+    s.shot("11_menu_reopen", "maplists: reopened at once, no scan this time")
+    expect_sym(s, rom, "g_entries", 1, off=16, size=2)     # still one scan
+    s.tap("B", settle=BIG_SETTLE)                      # menu -> map
+    s.run(200)
+    held_addr = sym_addr(rom, "g_box_swap_held")[0]
+    for _ in range(3):                                 # map -> (a secret base first backs out to its door) -> info page
+        s.tap("B", settle=BIG_SETTLE)
+        s.run(200)
+        if (s.core.memory.u8[held_addr] & 0xFF) == 0:
+            break
+    s.shot("12_info_again", "maplists: back on the Map info page, borrow returned", allow_same=True)
+    expect_sym(s, rom, "g_box_swap_held", 0, size=1)
+    ga = sym_addr(rom, "g_entries")[0]
+    m = s.core.memory.u8
+    m.raw_write(ga + 13, (m[ga + 13] & 0xFF) | 0x80)       # pad sentinel: only a reuse keeps it
+    s.tap("A", settle=BIG_SETTLE); s.run(300)               # info page -> map (visit 2, generation +1)
+    s.tap("START", settle=2); s.run(20)
+    s.shot("13_reopen_visit2", "maplists: second visit, menu at once (rows reused)", allow_same=True)
+    if (m[ga + 13] & 0x80) == 0: sys.exit("maplists: visit 2 rescanned (reuse broken)")
+    s.tap("B", settle=BIG_SETTLE); s.run(200)               # menu -> map
+    for _ in range(3):                                      # map -> info page (same loop as step 12)
+        s.tap("B", settle=BIG_SETTLE); s.run(200)
+        if (m[held_addr] & 0xFF) == 0: break
+    s.tap("B", settle=BIG_SETTLE); s.run(300)               # leave the Map screen: the box screen borrows g_entries
+    m.raw_write(ga + 13, (m[ga + 13] & 0xFF) | 0x80)
+    s.tap("START", settle=BIG_SETTLE); s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE); s.run(200); s.tap("A", settle=BIG_SETTLE); s.run(300)
+    s.tap("START", settle=2); s.run(20)
+    s.shot("14_rescan_after_box", "maplists: after the box screen the ROM is read again", allow_same=True)
+    if m[ga + 13] & 0x80: sys.exit("maplists: stale rows reused after the box screen (generation check)")
+    s.run(1500)
+    expect_sym(s, rom, "g_entries", 1, off=16, size=2)
     return s
 
 
@@ -668,7 +743,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only",
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
-                              "b225-party-mail", "y17-dex", "map-open"),
+                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -698,7 +773,8 @@ def main(argv=None) -> int:
                   "b107-contest-artless": run_b107_contest_picker_artless,
                   "b218-gender-glyph": run_b218_gender_glyph,
                   "b225-party-mail": run_b225_party_mail,
-                  "y17-dex": run_y17_dex_detail_g3, "map-open": run_map_open}
+                  "y17-dex": run_y17_dex_detail_g3, "map-open": run_map_open,
+                  "maplists-menu": run_maplists_menu}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []

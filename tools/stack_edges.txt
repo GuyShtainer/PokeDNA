@@ -190,8 +190,9 @@
 # only registration gb_art_source.c:1238 -> gb_art_stack_room); offset 44 is the coincidental section-anchor offset
 # of s_stack_room_fn (same shape as the BoxSource.can_edit @44 hack above, not a real BoxSource).
 
-count-only-max 53 variant=nor artless=1
-count-only-max 53 variant=nor
+# P450-S5a (2026-11-30): +1 count-only caller, ml_scan_stats' progress callback (declared below); every variant gets it.
+count-only-max 54 variant=nor artless=1
+count-only-max 54 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
 # variant -- nor/nor-artless/sd are untouched by this lane, hence only this one line
@@ -203,9 +204,9 @@ count-only-max 53 variant=nor
 # beyond that, dex_page_begin_call (the pre-existing delta-only site #208 already
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
-count-only-max 55 variant=delta
+count-only-max 56 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
-count-only-max 54 variant=delta artless=1
+count-only-max 55 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -1862,7 +1863,7 @@ addrtaken-ok _EZFO_reboot         # same false-match class, called directly (fla
 # because pick_rows is reached from TWO independent chains (list_pick's nature-picker
 # call and pdna_contest.c's donor picker) and the b107 reviewer must be able to tell
 # which impl set belongs to which without re-deriving it.
-pick_rows argsites=4 -> lp_row_cb source_row mon_row
+pick_rows argsites=4 -> lp_row_cb source_row mon_row menu_row list_row
 pr_build argsites=3 -> lp_key_cb mon_key
 
 # list_pick's LpCtx (source/pdna_pick.c) carries name_fn through pick_rows' opaque
@@ -2120,3 +2121,17 @@ JrnImage.set @8 in span_walk -> ja_set
 # a struct-field site, NOT a count-only one). Implementations: the SD-backed guarded shim
 # (gb_art_item_desc_read, SD half) and the fused-corpus slice reader (delta half).
 RomGbItem.read @0 in rom_gbitem_rd -> gb_art_read fused_gb_slice_read
+
+# P450-S5a (map lists): MlOps (source/pdna_maplist.h) dispatches. offsets: prepare=0 count=4
+# marked=8 open_list=12 idx_buf=16 row_text=20. The only implementation is pdna_map.c's ml3_* set.
+# The scan's progress callback (ml_scan_stats -> ml3_progress) and pick_rows' row-text callback
+# (-> menu_row / list_row) are declared below as argsites.
+MlOps.prepare @0 in maplist_open -> ml3_prepare
+MlOps.count @4 in maplist_open -> ml3_count
+MlOps.marked @8 in maplist_open -> ml3_marked
+MlOps.open_list @12 in maplist_open -> ml3_open_list
+MlOps.idx_buf @16 in maplist_open -> ml3_idx_buf
+MlOps.row_text @20 in list_row -> ml3_row_text
+# The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
+# pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
+ml_scan_stats argsites=1 -> ml3_progress

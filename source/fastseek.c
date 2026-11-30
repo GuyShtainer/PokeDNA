@@ -48,3 +48,10 @@ int fastseek_arm(FIL* fp, DWORD* tbl, DWORD items, const char* what) {
              (unsigned long)need, (unsigned long)items);
   return (int)frags;
 }
+
+/* P450-S5a: the map lists' borrow ends before the handle does, so the table must stop being
+ * reachable first. A NULL cltbl is FatFs' own "no map" state: f_read/f_lseek take the ordinary
+ * path (just slower). Never frees or touches the table itself. */
+void fastseek_disarm(FIL* fp) {
+  if (fp) fp->cltbl = 0;
+}

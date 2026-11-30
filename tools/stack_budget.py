@@ -1555,6 +1555,7 @@ STRUCT_HEADERS = {
     # failure. This dict entry, not tools/stack_edges.txt alone, is what step 3's own
     # "derive the offsets ... from --dump-sites" instruction requires to succeed.
     "BoxXferOps": "pdna_box.h",
+    "MlOps": "pdna_maplist.h",
     "RomGbUi": "rom_gbui.h",
     "Scan": "rom_gbui.c",     # file-local struct; struct_field_offsets() greps .c too
     "ScanJob": "rom_gbsprite.c",   # BACKLOG #185 F1/F2: file-local struct (rom_gbsprite.c's

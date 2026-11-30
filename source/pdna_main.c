@@ -204,6 +204,13 @@ static uint32_t    g_save_size = 0;                       /* actual loaded byte 
                                                            * dumps have no sector 31)        */
 static u8          EWRAM_BSS g_sb1[G3_SAVEBLOCK1_BYTES];  /* reassembled SaveBlock1  */
 static BrowseEntry EWRAM_BSS g_entries[MAX_ENTRIES];      /* current-dir listing     */
+/* P450-S5a (MAP-LISTS-DESIGN 3, MINOR-6): the borrow's generation. Bumped by every successful
+ * app_box_swap_acquire and by every function that writes g_entries outside the borrow (browse_pick,
+ * scan_dir, sort_entries), so the map lists can tell "only my own acquire happened since my last
+ * visit" (hdr.gen + 1 == now) from "something else used the buffer". An IWRAM scalar on purpose
+ * (2 B, no EWRAM static). Wraps harmlessly: a 65,536-bump coincidence costs one wrong reuse check
+ * that the ROM-identity fields in the header would still have to agree with. */
+static uint16_t g_box_swap_gen = 0;
 static int         g_count = 0;
 static bool        EWRAM_BSS g_scan_more;                /* #411: an entry past the cap exists (FULL) */
 static char        EWRAM_BSS g_cwd[PATH_MAX];             /* current directory (set in main) */
@@ -696,6 +703,7 @@ static int entry_cmp(const BrowseEntry* x, const BrowseEntry* y) {
 }
 
 static void sort_entries(BrowseEntry* ents) {      /* stable insertion sort, never mid-transfer */
+  g_box_swap_gen++;                                /* P450-S5a: writes the browser entries */
   for (int i = 1; i < g_count; i++) {
     BrowseEntry tmp = ents[i];
     int j = i - 1;
@@ -714,6 +722,7 @@ static void sort_entries(BrowseEntry* ents) {      /* stable insertion sort, nev
  * / spec's own extension rule) and the sort are sd-browser-style, identical for
  * every kind. */
 static void __attribute__((noinline)) scan_dir(const BrowseSpec* spec, BrowseEntry* ents) {
+  g_box_swap_gen++;                                /* P450-S5a: rewrites the browser entries */
   g_count = 0;
   g_scan_more = false;
   DIR dir;
@@ -1473,6 +1482,7 @@ bool browse_pick_spec(const BrowseSpec* spec, char* out, int cap) {
 /* browse_pick() is the .sav instance of the core above -- A1. */
 static const char* const k_sav_exts_unused[1] = { 0 };  /* BR_MATCH_SAV never reads exts */
 static bool browse_pick(char* out, int cap) {
+  g_box_swap_gen++;                                /* P450-S5a: hands g_entries to the browser */
   const BrowseSpec spec = {
     .title = "Pick .sav", .filter_label = ".sav", .root_hint = "Open the folder with your saves.",
     .match_mode = BR_MATCH_SAV, .exts = k_sav_exts_unused, .cfg_key = "dir", .menu_extra = true,
@@ -2503,6 +2513,7 @@ static uint8_t g_cwd_tail_save[APP_BOX_SWAP_CANARY_LEN];
 uint8_t* app_box_swap_acquire(uint32_t need) {
   if (g_box_swap_held || need > (uint32_t)sizeof(g_entries)) return NULL;
   g_box_swap_held = true;
+  g_box_swap_gen++;
   g_box_swap_need = need;
   uint32_t tail = (uint32_t)sizeof(g_entries) - need;
   uint32_t clen = tail < APP_BOX_SWAP_CANARY_LEN ? tail : APP_BOX_SWAP_CANARY_LEN;
@@ -2511,6 +2522,8 @@ uint8_t* app_box_swap_acquire(uint32_t need) {
   memcpy(g_cwd + PATH_MAX - APP_BOX_SWAP_CANARY_LEN, k_swap_canary, APP_BOX_SWAP_CANARY_LEN);
   return (uint8_t*)g_entries;
 }
+
+uint16_t app_box_swap_gen(void) { return g_box_swap_gen; }
 
 bool app_box_swap_canary_ok(void) {
   if (!g_box_swap_held) return true;

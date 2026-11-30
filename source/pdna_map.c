@@ -52,6 +52,10 @@
 #include "log.h"
 #include "pdna_app.h"
 #include "perf.h"          /* BACKLOG #73: screen-enter span, this screen had none */
+#include "rom_maplist.h"   /* P450-S5a: the whole-game scanner (the lists live in the g_entries borrow) */
+#include "pdna_maplist.h"  /* the lists menu + list screens (generation-neutral) */
+#include "fastseek.h"      /* P450-S5a: the scan arms the ROM handle's link map */
+#include "pdna_layout.h"   /* PDNA_ML_* strings, PDNA_MV_OFF_* */
 
 #ifndef PATH_MAX
 #define PATH_MAX 256
@@ -201,6 +205,10 @@ typedef struct {
   bool          in_base;                /* the loaded map is a secret-base interior   */
   uint8_t       ret_group, ret_num;     /* the entrance we came in through            */
   int           ret_x, ret_y;
+  /* P450-S5a: the map lists' borrow of g_entries (app_box_swap_acquire), NULL when not usable */
+  uint8_t*      ml_buf;
+  bool          ml_held;                /* acquired by this visit: release it at the exit */
+  bool          ml_armed;               /* fastseek armed on s_rf.f this visit            */
 } MapViewState;
 
 /* Secret-base entrances on the CURRENT map. MEASURED max on any real map is 13. */
@@ -944,9 +952,171 @@ static void show_npc_dialog(const RomObjectEvent* o) {
   dialog_done();
 }
 
+/* ---- P450-S5a: the whole-game lists (MAP-LISTS-DESIGN 2.6, 3, 4) ---------------------------------
+ * The scanned rows live in the g_entries borrow that map_view takes right after the map loads (so a
+ * failed load never holds it) and gives back after the loop. Nothing here writes the save or the card. */
+
+/* The borrow, set up once per acquire. Zeroes what the scan no longer clears (the fastseek table, the
+ * touched mask, the hidden-marker pool), decides whether the rows left by the last visit are still
+ * ours (magic, ROM identity, and generation: only our own acquire happened since), and arms
+ * fastseek on the ROM handle so the scan's backward seeks do not restart from cluster 0. A fused image
+ * has no file: nothing to arm. Leaves v->ml_buf NULL (lists off, "START lists" hidden) when the ROM's
+ * layout is unknown or the borrow is too small. */
+static void ml_borrow_begin(MapViewState* v, uint8_t* buf) {
+  MlLayout L;
+  uint32_t need = ml_layout(v->rc, &L);
+  if (!buf || !need || need > ML_BORROW_BYTES || L.off_window <= L.off_fastseek || L.off_overlay < L.off_touched) return;
+  MlHeader* h = (MlHeader*)(void*)buf;
+  uint16_t gen = app_box_swap_gen();
+  bool same = h->magic == ML_MAGIC && h->scans > 0 && memcmp(h->code, v->rc->code, 4) == 0 &&
+              h->rom_size == v->rc->size && h->rev == v->rc->version && (uint16_t)(h->gen + 1u) == gen;
+  if (!same) memset(h, 0, sizeof *h);                       /* the first open scans */
+  h->gen = gen;                                             /* rewritten at every acquire */
+  memset(buf + L.off_fastseek, 0, L.off_window - L.off_fastseek);             /* fastseek.h rule 3 */
+  memset(buf + L.off_touched, 0, L.off_overlay - L.off_touched);              /* touched mask + hidden pool, once */
+  v->ml_buf = buf;
+  if (s_rf.open) {
+    rmbl_pause();
+    int frags = fastseek_arm(&s_rf.f, (DWORD*)(void*)(buf + L.off_fastseek),
+                             (L.off_window - L.off_fastseek) / 4u, "maplist rom");
+    rmbl_resume();
+    v->ml_armed = frags > 0;
+    log_line("maplist: fastseek cluster %lu B frags %d %s  rows %s", (unsigned long)s_rf.f.obj.fs->csize * FF_MAX_SS,
+             frags, frags > 0 ? "armed" : "UNARMED", same ? "reused" : "to scan");
+  } else {
+    log_line("maplist: fused image, no fastseek  rows %s", same ? "reused" : "to scan");
+  }
+}
+
+/* What the Gen-3 ops carry (a stack local of map_open_lists). */
+typedef struct {
+  MapViewState* v;
+  MlLayout      L;
+  const MlRow*  rows;
+  const MlMap*  maps;
+  int           nrows, nmaps;
+  RomScriptWin* win;
+  uint16_t*     lrows;       /* list position -> row index (overlay part 1) */
+  uint16_t*     idx;         /* pick_rows_ex's index buffer (overlay part 2) */
+  int           cap;         /* entries each of the two can hold */
+  int           ln;
+  bool          trainers_ok;
+} Ml3;
+
+/* Called by the scan after every map, with the ROM unmapped-safe: the bracket is closed around the
+ * draw (resume), the next map's reads are bracketed again (pause). Nothing renders mid-transfer. */
+static void ml3_progress(int done, int total, void* vp) {
+  (void)vp;
+  rmbl_resume();
+  char l[48];
+  siprintf(l, PDNA_ML_PROGRESS_FMT, done, total);
+  ui_fill_rect(0, PDNA_ML_PROG_Y - 1, UI_SCR_W, 11, UI_BG);
+  (void)ui_ptext_fit(PDNA_ML_TEXT_X, PDNA_ML_PROG_Y, PDNA_ML_TEXT_W, UI_TEXT, l);
+  rmbl_pause();
+}
+
+static bool ml3_prepare(void* vc) {
+  Ml3* c = (Ml3*)vc;
+  MapViewState* v = c->v;
+  uint8_t* buf = v->ml_buf;
+  if (!buf) return false;
+  const MlHeader* h = ml_header(buf);
+  if (!(h->magic == ML_MAGIC && h->scans > 0)) {              /* no usable rows: scan */
+    ui_clear();
+    ui_text(4, 4, UI_TITLE, PDNA_ML_TITLE);
+    ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+    MlStats st;
+    rmbl_pause();
+    int n = ml_scan_stats(v->rc, buf, ML_BORROW_BYTES, &st, ml3_progress, 0);
+    rmbl_resume();
+    if (n < 0) {
+      log_line("maplist: scan FAILED (list full)");
+      memset(buf, 0, sizeof(MlHeader));
+      v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */
+      s_msg("MAP LISTS", UI_WARN, "List full: too many", "entries in this ROM.");
+      return false;
+    }
+    ((MlHeader*)(void*)buf)->gen = app_box_swap_gen();          /* the scan leaves gen 0 */
+    log_line("maplist: scan %d rows  maps %u  objs-people %u text %u  trainers_ok %d", n, st.maps,
+             st.people_objs, st.people_text, (int)ml_trainers_ok(buf));
+  }
+  c->rows = ml_rows(v->rc, buf, &c->nrows);
+  c->maps = ml_maps(v->rc, buf, &c->nmaps);
+  c->win = ml_window(v->rc, buf);
+  c->trainers_ok = ml_trainers_ok(buf);
+  if (!ml_layout(v->rc, &c->L) || !c->rows || !c->maps || !c->win) return false;
+  c->lrows = (uint16_t*)(void*)(buf + c->L.off_events);
+  c->cap = (int)((c->L.off_rows - c->L.off_events) / 4u);
+  c->idx = c->lrows + c->cap;
+  return c->cap > 0;
+}
+
+static int ml3_count(void* vc, int list) {
+  const Ml3* c = (const Ml3*)vc;
+  int n = 0;
+  for (int i = 0; i < c->nrows; i++) if (ML_ROW_LIST(&c->rows[i]) == list) n++;
+  return n;
+}
+
+/* taken / beaten / hidden: the row's own save flag is set (item taken, trainer beaten, person hidden). */
+static int ml3_marked(void* vc, int list) {
+  const Ml3* c = (const Ml3*)vc;
+  int n = 0;
+  for (int i = 0; i < c->nrows; i++)
+    if (ML_ROW_LIST(&c->rows[i]) == list && pk_flag_get(c->v->sb1, c->v->game, c->rows[i].flag)) n++;
+  return n;
+}
+
+static int ml3_open_list(void* vc, int list) {
+  Ml3* c = (Ml3*)vc;
+  int n = 0;
+  for (int i = 0; i < c->nrows && n < c->cap; i++)
+    if (ML_ROW_LIST(&c->rows[i]) == list) c->lrows[n++] = (uint16_t)i;
+  c->ln = n;
+  return n;
+}
+
+static uint16_t* ml3_idx_buf(void* vc, int* cap) {
+  Ml3* c = (Ml3*)vc;
+  *cap = c->cap;
+  return c->idx;
+}
+
+static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* place, int pcap) {
+  Ml3* c = (Ml3*)vc;
+  (void)list;
+  if (k < 0 || k >= c->ln) return;
+  const MlRow* r = &c->rows[c->lrows[k]];
+  const char* pn = (r->map < c->nmaps) ? map_name(c->v->game, c->maps[r->map].section) : "";
+  if (pn && pcap > 0) { strncpy(place, pn, (size_t)pcap - 1); place[pcap - 1] = 0; }
+  rmbl_pause();
+  bool ok = ml_row_name(c->v->rc, c->win, r, pn, c->trainers_ok, name, ncap);
+  rmbl_resume();
+  if (!ok && ncap > 1) strcpy(name, "?");
+}
+
+static const MlOps k_ml3_ops = { ml3_prepare, ml3_count, ml3_marked, ml3_open_list, ml3_idx_buf, ml3_row_text };
+
+/* START on an empty tile (or START on the info page): the lists. Leaves Mode 0 first (the shared Mode-3
+ * UI draws over the tileset VRAM, as restore_item_ball's panels do) and rebuilds the map after. */
+static void __attribute__((noinline)) map_open_lists(void) {
+  MapViewState* v = &s_mv;
+  if (!v->ml_buf) { snd_deny(); return; }
+  Ml3 c;
+  memset(&c, 0, sizeof c);
+  c.v = v;
+  mgfx_exit();
+  maplist_open(&k_ml3_ops, &c);
+  s_flush_keys();
+  mgfx_enter();
+  rmbl_pause(); sprites_rearm(); rmbl_resume();
+  if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;
+  v->hud_dirty = true;
+}
+
 static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
                      uint8_t group, uint8_t num, const G3Warp* start,
-                     uint8_t* sb1, uint8_t* sb2) {
+                     uint8_t* sb1, uint8_t* sb2, bool open_lists) {
   MapViewState* v = &s_mv;
   memset(v, 0, sizeof *v);
   v->rc = rc; v->arena = arena; v->game = game; v->sb1 = sb1; v->sb2 = sb2;
@@ -972,6 +1142,13 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
     s_msg("MAP LOAD FAILED", UI_WARN, "Could not read tilesets.", "Re-copy the ROM?");
     return;
   }
+
+  /* P450-S5a: borrow g_entries for the map lists. AFTER the load check above (a failed load returns
+   * without ever holding it) and released after the loop below; no `return` may sit between the two
+   * (tests/host_maplist_borrow_sites_test.py). A failed acquire just hides "START lists". */
+  uint8_t* ml_mem = app_box_swap_acquire(ML_BORROW_BYTES);
+  v->ml_held = ml_mem != 0;
+  if (ml_mem) ml_borrow_begin(v, ml_mem);
 
   v->cx = start->x; v->cy = start->y;
   if (v->cx < 0) v->cx = 0;
@@ -1011,7 +1188,8 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
   v->detect_only = (key_curr_state() & KEY_SELECT) != 0;
   if (v->detect_only) log_line("map: integrity DETECT-ONLY (SELECT held)");
   v->hud_dirty = true;
-  for (;;) {
+  if (open_lists) map_open_lists();                 /* START on the info page: the menu comes up first */
+  while (!v->fatal) {
     s_vsync();
     v->frame++;
 
@@ -1386,7 +1564,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         map_switch(dg, dn, v->cx, v->cy);
         if (v->fatal) break;
       } else if (!w) {
-        snd_deny();
+        if (v->ml_buf) map_open_lists();                 /* an empty tile: the lists (P450-S5a) */
+        else snd_deny();
+        if (v->fatal) break;
       } else {
         uint8_t dg, dn; int32_t dxw, dyw;
         rmbl_pause();
@@ -1577,6 +1757,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         const char* act = warp_at(v->cx, v->cy)              ? "START enter"
                         : dive_conn(ROM_CONN_DIVE, &hg, &hn) ? "START dive"
                         : dive_conn(ROM_CONN_EMERGE, &hg, &hn) ? "START surface"
+                        : v->ml_buf                          ? PDNA_ML_HUD_START
                         : "";
         siprintf(l, "t%-4u c%u e%-2u %s", ROM_CELL_METATILE(cell),
                  ROM_CELL_COLLISION(cell), ROM_CELL_ELEVATION(cell), act);
@@ -1617,6 +1798,14 @@ hud_done:
 
   moam_shutdown();
   mgfx_exit();
+  /* P450-S5a: give the borrow back, in this order (MAP-LISTS-DESIGN 3). */
+  if (s_rf.open) fastseek_disarm(&s_rf.f);             /* idempotent; not gated on ml_armed */
+  v->ml_armed = false;
+  if (v->ml_held) {
+    if (!app_box_swap_canary_ok() && v->ml_buf) memset(v->ml_buf, 0, sizeof(MlHeader));   /* logs a trip once; a tripped borrow is never reused */
+    app_box_swap_release();
+  }
+  v->ml_held = false; v->ml_buf = 0;
   snd_back();
 }
 
@@ -1822,12 +2011,12 @@ void pdna_map(uint8_t* sb1, uint8_t* sb2, PkGame game) {
 
     ui_hline(0, 140, UI_SCR_W, UI_BORDER);
     ui_text(4, 144, UI_DIM, "A view map  SEL change ROM");
-    ui_text(4, 152, UI_DIM, "B back");
+    ui_text(4, 152, UI_DIM, PDNA_ML_INFO_FOOT);
     if (perf_first_paint) { perf_first_paint = false; perf_span_end(); }
 
-    u16 k = s_wait(KEY_A | KEY_B | KEY_SELECT);
-    if ((k & KEY_A) && hdr_ok && lay_ok) {
-      map_view(&rc, arena, game, cur.group, cur.num, &cur, sb1, sb2);
+    u16 k = s_wait(KEY_A | KEY_B | KEY_SELECT | KEY_START);
+    if ((k & (KEY_A | KEY_START)) && hdr_ok && lay_ok) {
+      map_view(&rc, arena, game, cur.group, cur.num, &cur, sb1, sb2, (k & KEY_START) != 0);
       app_log_flush();                             /* one write per visit, off the render path */
       continue;                                    /* map_view restored the Mode-3 UI */
     }
