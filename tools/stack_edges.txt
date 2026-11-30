@@ -485,9 +485,9 @@ BoxXferOps.accept_down @12 in bank_down_dispatch,bank_down_dispatch.constprop.0,
 # 4107-4118/4431-4432) is the SAME AppCommitFn class as BoxSource.commit above, but it is
 # NOT a struct-field load (it's a parameter carried in a register/stack slot across the
 # function), so it is declared by SITE COUNT instead of by offset: app_mon_menu has 3
-# distinct `commit(...)` call sites today (the A_TAKEITEM/A_GIVEITEM cases plus one more
+# distinct `commit(...)` call sites today (artless/normal: 3; delta-artless disassembles to 4 -- hence `3|4`, P450 MAJOR-2) (the A_TAKEITEM/A_GIVEITEM cases plus one more
 # app_commit_with_dex instantiation the compiler didn't merge); app_paste_gb_merge has 1.
-app_mon_menu argsites=3 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
+app_mon_menu argsites=3|4 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 app_paste_gb_merge argsites=1 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 
 # BACKLOG #54 review fix F2: the new app_mon_menu_readonly() call site F2 added to

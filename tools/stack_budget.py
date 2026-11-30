@@ -591,7 +591,25 @@ FIELD_LINE_RE = re.compile(r'^(\w+)\.(\w+)\s*@(\d+)(?:\s+in\s+([\w.@]+(?:\s*,\s*
 # `@rom_gbicon` to stay unambiguous -- and hit the EXACT SAME silent-dead-declaration
 # bug the comment above documents for `.constprop.N`: `@` fell outside `[\w.]+`, so
 # the qualified line fell through to whole_func_decls with a bogus caller key.
-ARGSITE_LINE_RE = re.compile(r'^([\w.@]+)\s+argsites=(\d+)$')
+# `argsites=3|4` declares a caller whose call-site count legitimately differs BETWEEN build variants (the
+# disassembly of the same source gives 3 in artless, 4 in delta-artless: GCC merges one instantiation there
+# and not here); the guard then accepts any listed count. A single N stays exact.
+ARGSITE_LINE_RE = re.compile(r'^([\w.@]+)\s+argsites=(\d+(?:\|\d+)*)$')
+
+
+def _argsite_count(text):
+    """`3` -> 3 (exact); `3|4` -> (3, 4) (any of). Used for the declared argsites count."""
+    parts = tuple(sorted({int(x) for x in text.split("|")}))
+    return parts[0] if len(parts) == 1 else parts
+
+
+def _argsite_count_ok(declared, found):
+    """True when `found` matches the declared exact count or is one of the declared alternatives."""
+    return found == declared if isinstance(declared, int) else found in declared
+
+
+def _argsite_count_text(declared):
+    return str(declared) if isinstance(declared, int) else "|".join(str(x) for x in declared)
 FRAME_LINE_RE = re.compile(r'^frame\s+(\S+)\s*=\s*(\d+)\b')
 # D1 (BACKLOG #84b fifth pass): two more declaration shapes, for the address-taken sweep.
 ISR_LINE_RE = re.compile(r'^isr\s+(\S+)$')
@@ -924,7 +942,7 @@ def load_extra_edges(path):
                 continue
             am = ARGSITE_LINE_RE.match(lhs)
             if am:
-                caller, n = am.group(1), int(am.group(2))
+                caller, n = am.group(1), _argsite_count(am.group(2))
                 if caller in argsite_decls:
                     prev_n, prev_impls = argsite_decls[caller]
                     if prev_n != n:
@@ -2397,7 +2415,7 @@ def resolve_all_sites(analysis, field_offset_index, argsite_decls, whole_func_de
                 nonfield_sites.append((addr, ins, reg))
         if fn in argsite_decls:
             n, impls = argsite_decls[fn]
-            if len(nonfield_sites) != n:
+            if not _argsite_count_ok(n, len(nonfield_sites)):
                 count_mismatches.append((fn, n, len(nonfield_sites)))
             else:
                 # BACKLOG #157: the count matching is NOT proof the declared impl(s)
@@ -2476,7 +2494,7 @@ def dump_sites(analysis, field_offset_index, argsite_decls, whole_func_decls):
                 if fn in argsite_decls:
                     n, impls = argsite_decls[fn]
                     print(f"{fn}  {addr}  argsite {nonfield_i}/{total} "
-                          f"(declared N={n}) -> {' '.join(sorted(impls))}")
+                          f"(declared N={_argsite_count_text(n)}) -> {' '.join(sorted(impls))}")
                 else:
                     print(f"{fn}  {addr}  argsite {nonfield_i}/{total} -> BLIND "
                           "(no argsites declaration)")
@@ -2715,7 +2733,7 @@ def check_ambiguous_declarations(dup_names, addr_unique_name, field_decls, argsi
     for caller, (n, impls) in sorted(argsite_decls.items()):
         check(caller, "argsites caller")
         for impl in sorted(impls):
-            check(impl, f"{caller} argsites={n} ->")
+            check(impl, f"{caller} argsites={_argsite_count_text(n)} ->")
     for caller, impls in sorted(whole_func_decls.items()):
         check(caller, "whole-function caller")
         for impl in sorted(impls):
@@ -3884,7 +3902,7 @@ def main(argv):
         print(f"*** stack_budget: {args.edges_file} argsites count(s) no longer match "
               "the disassembly:", file=sys.stderr)
         for caller, n, found in count_mismatches:
-            print(f"***   {caller}: declared argsites={n}, disassembly has {found} -- "
+            print(f"***   {caller}: declared argsites={_argsite_count_text(n)}, disassembly has {found} -- "
                   "a site appeared or vanished; re-read the source and update the count",
                   file=sys.stderr)
         return 1
