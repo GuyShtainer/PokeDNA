@@ -31,6 +31,7 @@ import glob
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -163,13 +164,21 @@ SERIAL_GROUP: set[str] = set()
 
 
 def run_proc(args, **kw):
-    """subprocess.run with the optional timeout; a timeout becomes a failed result."""
-    try:
-        return subprocess.run(args, capture_output=True, text=True,
-                              timeout=TEST_TIMEOUT, **kw)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(
-            args, 124, "", f"fail: TIMEOUT after {TEST_TIMEOUT:g}s")
+    """Run `args` in its OWN process group with the optional timeout and capture its output. A timeout becomes a failed
+    result and kills the WHOLE group (a python test's cc grandchildren would otherwise orphan and keep burning CPU)."""
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True, **kw) as proc:
+        try:
+            out, err = proc.communicate(timeout=TEST_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            return subprocess.CompletedProcess(
+                args, 124, "", f"fail: TIMEOUT after {TEST_TIMEOUT:g}s")
+        return subprocess.CompletedProcess(args, proc.returncode, out, err)
 
 
 def job_c(s, tmpdir, saves, roms):
@@ -229,6 +238,9 @@ def main() -> int:
 
     # HOST_JOBS: worker count (default = CPU count); HOST_JOBS=1 is the old serial run.
     jobs = max(1, int(os.environ.get("HOST_JOBS", "0") or 0) or (os.cpu_count() or 1))
+    # The python mutant tests each start their own pool of cc builds: with the outer pool at cpu_count workers that
+    # oversubscribes cpu_count x 4. Give each a quarter of the machine unless the caller chose (P450 MINOR-10).
+    os.environ.setdefault("HOST_INNER_JOBS", str(max(1, (os.cpu_count() or 4) // 4)))
 
     npass = nfail = nskip = 0
     failed: list[str] = []
