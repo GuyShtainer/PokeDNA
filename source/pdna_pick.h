@@ -230,8 +230,9 @@ int pick_rows(const char* title, int n, int current,
  *                 off and the footer drops "ST sort" (search still filters, in order).
  * `exit_keys`  -- KEY_START and/or KEY_SELECT bits (others ignored): pressing one returns the
  *                 selected id (-1 on an empty list) and stores the key in *key_out. A SELECT
- *                 exit key takes the key away from search (footer drops "SEL find").
- * `top`        -- NULL, or in/out window top: read at entry (clamped, then edge-scrolled so the
+ *                 exit key takes the key away from search (footer drops "SEL find"); a START exit
+ *                 key takes START from sort (footer drops "ST sort").
+ * `top`        -- NULL, or in/out window top: read at entry (clamped to [0, max(0, m - vis)], then edge-scrolled so the
  *                 selection shows), written back on every return.
  * `key_out`    -- NULL, or set on every return: the exit key, else 0 (A pick / B cancel). */
 typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; } PickRowsEx;

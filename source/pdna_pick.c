@@ -1738,7 +1738,7 @@ int pick_rows(const char* title, int n, int current,
   u16 exitk = (u16)(ex->exit_keys & (KEY_START | KEY_SELECT));
   if (n > ex->cap) n = ex->cap;
   bool searchable = search_key != 0;
-  bool sortable   = ((opts & PR_SORTABLE) != 0) && searchable && !(opts & PR_NOSORT);
+  bool sortable   = ((opts & PR_SORTABLE) != 0) && searchable && !(opts & PR_NOSORT) && !(exitk & KEY_START);
   bool find_key   = searchable && !(exitk & KEY_SELECT);
   if (ex->key_out) *ex->key_out = 0;
   char search[16] = "";
@@ -1760,6 +1760,7 @@ int pick_rows(const char* title, int n, int current,
     if (sel >= m) sel = m ? m - 1 : 0;
     if (sel < top) top = sel;                       /* edge scroll: cursor roams, list moves only at edges */
     if (sel >= top + vis) top = sel - vis + 1;
+    if (top > m - vis) top = m - vis;               /* a stale top from a longer list: never a short last page */
     if (top < 0) top = 0;
 
     /* full: first paint, an overlay (the OSK, if searchable) wiped us, the search/sort
@@ -1818,6 +1819,7 @@ int pick_rows(const char* title, int n, int current,
 int pick_rows_ex(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
              const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex) {
+  if (ex && ex->key_out) *ex->key_out = 0;          /* "set on every return" includes this early -1 */
   if (!ex || !ex->idx || ex->cap <= 0) return -1;
   s_pr_ex = ex;
   return pick_rows(title, n, current, row, ctx, search_key, ex->opts);
