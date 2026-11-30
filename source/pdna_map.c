@@ -1098,6 +1098,7 @@ static bool ml3_prepare(void* vc) {
     if (n < 0) {
       log_line("maplist: scan FAILED (list full)");
       memset(buf, 0, sizeof(MlHeader));
+      map_flags_stage();                                        /* P450 S-2: the visit's switches leave with their own step */
       v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */
       s_msg("MAP LISTS", UI_WARN, "List full: too many", "entries in this ROM.");
       return false;
