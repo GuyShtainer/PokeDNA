@@ -18,7 +18,9 @@
  *   992..993     2 tiles  the zoomed-out dots (NPC, player)
  *   994..995     2 tiles  sweat droplet, 2 frames
  *   996..1011   16 tiles  dust puff, 4 expanding-ring frames of 16x16
- *   1012..1023  12 tiles  spare
+ *   1012..1016   5 tiles  the greyed collected ball (4) + its zoomed-out dot
+ *   1017..1019   3 tiles  P450-S8 markers: hidden item, taken hidden item, hidden person
+ *   1020..1023   4 tiles  spare
  *
  * Measured worst real map: 46 objects / 24 distinct graphics ids / 5 distinct palettes.
  * 24 ids at the common 16x16 (4 tiles) or 16x32 (8 tiles) is 96-192 of the 464 available.
@@ -74,6 +76,7 @@
 #define TID_PUFF      996          /* 4 frames x 4 tiles (16x16 each)               */
 #define TID_GHOST    1012          /* 4 tiles: a COLLECTED item ball, greyed out    */
 #define TID_GHOST_DOT 1016         /* its zoomed-out dot                            */
+#define TID_MARK     1017          /* +0 hidden item, +1 taken hidden item, +2 hidden person (P450-S8) */
 #define PUFF_FRAMES     4
 
 /* ---- OBJ palette banks ------------------------------------------------------ */
@@ -95,14 +98,19 @@
 #define CI_GH_LO       10          /* the three greys a collected item ball maps to */
 #define CI_GH_MID      11
 #define CI_GH_HI       12
+#define CI_MK_EDGE     13          /* P450-S8 marker palette (the rest of bank PB_FX) */
+#define CI_MK_FILL     14
+#define CI_MK_DIM      15
 
 /* ---- OAM assignment --------------------------------------------------------- */
+#define MOAM_MAX_MARK  16          /* hidden-item markers per map (measured worst real map = 13) */
 #define MOAM_MAX_NPC   48          /* measured worst real map = 46 objects */
 #define OE_HAND         0          /* in FRONT of the carried character            */
 #define OE_PLAYER       1
 #define OE_SWEAT       53          /* beside the head, so behind the body is fine   */
 #define OE_PUFF0        2          /* 2,3,4 */
 #define OE_NPC0         5          /* 5..52 */
+#define OE_MARK0       54          /* 54..69: the hidden-item markers (P450-S8), never counted against MOAM_MAX_NPC */
 
 /* ---- animation timing (frames @ 59.7 Hz) -------------------------------------
  * Every period and divisor here is a power of two on purpose. Thumb-1 has no long
@@ -148,6 +156,14 @@ static int      s_cam_px, s_cam_py;
 static int      s_ppt = 16;        /* px per metatile at the current zoom */
 static int      s_npc_n;
 static int      s_spr_n;
+/* P450-S8: the hidden-item markers. The pool is the map lists' borrow's 96-B hidden-pool part (16 x {x, y, flag} u16, owned
+ * by pdna_map.c: no EWRAM here), NULL when the borrow is not held. Four IWRAM scalars: the pool, its count, how many NPC
+ * slots hold a hidden person, and the save the taken state is read from. */
+static uint16_t* s_mk_pool;
+static uint8_t   s_mk_n;
+static uint8_t   s_hid_n;
+static const uint8_t* s_mk_sb1;
+static PkGame    s_mk_game;
 static uint16_t s_next_tid = TID_NPC0;
 static bool     s_ready;           /* npc_gfx_open() succeeded */
 static bool     s_active;          /* moam_init() ran: OAM/OBJ VRAM are ours */
@@ -257,6 +273,38 @@ static const char* const ART_FLICK[8] = {
   "........",
 };
 
+/* P450-S8 markers: 1 = outline, 2 = fill, 3 = dim fill (remapped to CI_MK_* in gen_marks). */
+static const char* const ART_MK_ITEM[8] = {
+  "...11...",
+  "..1221..",
+  ".122221.",
+  "12222221",
+  "12222221",
+  ".122221.",
+  "..1221..",
+  "...11...",
+};
+static const char* const ART_MK_TAKEN[8] = {
+  "........",
+  "........",
+  "...11...",
+  "..1331..",
+  "..1331..",
+  "...11...",
+  "........",
+  "........",
+};
+static const char* const ART_MK_PERSON[8] = {
+  "..1111..",
+  ".122221.",
+  "12211221",
+  "12100121",
+  "12100121",
+  "12211221",
+  ".122221.",
+  "..1111..",
+};
+
 static void art_px(const char* const* rows, int w, int h, uint8_t* px) {
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++) {
@@ -315,6 +363,14 @@ static void gen_puff(void) {
   }
 }
 
+static void gen_mark(uint16_t tid, const char* const* art) {
+  uint8_t px[64];
+  art_px(art, 8, 8, px);
+  for (int i = 0; i < 64; i++)
+    px[i] = (px[i] == 1) ? CI_MK_EDGE : (px[i] == 2) ? CI_MK_FILL : (px[i] == 3) ? CI_MK_DIM : 0;
+  emit_tiles(tid, px, 8, 8);
+}
+
 static void gen_effects(void) {
   uint8_t px[64];
   uint16_t pal[16];
@@ -342,8 +398,14 @@ static void gen_effects(void) {
   pal[CI_GH_LO]    = RGB15( 7,  8, 10);
   pal[CI_GH_MID]   = RGB15(14, 15, 17);
   pal[CI_GH_HI]    = RGB15(22, 23, 25);
+  pal[CI_MK_EDGE]  = RGB15( 6,  1,  9);    /* P450-S8: dark plum outline                       */
+  pal[CI_MK_FILL]  = RGB15(31, 10, 26);    /* bright magenta: a hidden item / a hidden person  */
+  pal[CI_MK_DIM]   = RGB15(16, 11, 18);    /* dusty violet: the hidden item is already taken   */
   upload_pal(PB_FX, pal);
   gen_dot(TID_GHOST_DOT, CI_GH_MID);
+  gen_mark(TID_MARK,     ART_MK_ITEM);
+  gen_mark(TID_MARK + 1, ART_MK_TAKEN);
+  gen_mark(TID_MARK + 2, ART_MK_PERSON);
 }
 
 /* Build the greyed copy of the item-ball frame at TID_GHOST. Reads the SAME ROM tiles the
@@ -476,6 +538,10 @@ static void place_npc(int i) {
   /* Below 1:1 a 16 px sprite covers two whole metatiles and a busy town turns to mush, so
    * every NPC becomes one small dot (map_oam.h). Same path serves as the 1:1 fallback for
    * anything we could not resolve or fit. */
+  if (s_gone[i] == 2) {            /* P450-S8: a hidden person, one marker tile at every zoom */
+    place_dot(oe, left, top, TID_MARK + 2);
+    return;
+  }
   if (s_gone[i]) {
     /* A collected ball keeps a ball's footprint, so place it like a 16x16 character rather
      * than like a dot — otherwise it jumps half a tile when the flag is cleared. */
@@ -631,6 +697,8 @@ bool moam_init(const RomCtx* rom) {
   memset(s_bank_used, 0, sizeof s_bank_used);
   memset(&s_plr, 0, sizeof s_plr);
   s_npc_n = 0;
+  s_mk_n = 0;                             /* the pool pointer stays: it is the borrow's, set by pdna_map */
+  s_hid_n = 0;
   s_spr_n = 0;
   s_next_tid = TID_NPC0;
   s_cam_px = s_cam_py = 0;
@@ -677,6 +745,8 @@ void moam_shutdown(void) {
   s_active = false;
   s_ready  = false;
   s_npc_n  = 0;
+  s_mk_n   = 0;
+  s_hid_n  = 0;
   s_carry  = false;
   s_puff_t = -1;
   s_plr_ok = s_plr_shown = false;
@@ -696,14 +766,74 @@ static uint8_t var_gfx_value(const uint8_t* sb1, PkGame g, int vi) {
   return sb1[off];
 }
 
+/* ---- P450-S8: hidden-item markers ---------------------------------------------------------
+ * One pool entry per hidden-item background event of the loaded map: {x, y, save flag}. The flag decode is the scanner's
+ * (rom_maplist.c hidden_visit): FRLG byte 2 of the param + 0x3E8, RSE the high half + 0x1F4 (Emerald) / 0x258. A flag the
+ * save has set draws the small dim marker, a clear one the bright diamond. */
+#define MK_BG_HIDDEN_ITEM 7
+
+static bool mk_flag_of(const RomBgEvent* b, PkGame game, uint16_t* flag) {
+  uint32_t p = b->param;
+  uint32_t f;
+  if (game == PK_FRLG)         f = ((p >> 16) & 0xFFu) + 0x3E8u;
+  else if (game == PK_EMERALD) f = (p >> 16) + 0x1F4u;
+  else                         f = (p >> 16) + 0x258u;
+  if (f > 0xFFFFu) return false;
+  *flag = (uint16_t)f;
+  return true;
+}
+
+static void load_markers(const RomMapEvents* ev, const uint8_t* sb1, PkGame game) {
+  s_mk_n = 0;
+  s_mk_sb1 = sb1;
+  s_mk_game = game;
+  if (!s_mk_pool || !ev) return;
+  for (int i = 0; i < (int)ev->bg_count && s_mk_n < MOAM_MAX_MARK; i++) {
+    RomBgEvent b;
+    uint16_t flag;
+    if (!rom_bg_event(s_g.rom, ev, i, &b) || b.kind != MK_BG_HIDDEN_ITEM) continue;
+    if (!mk_flag_of(&b, game, &flag) || b.x < 0 || b.y < 0) continue;
+    uint16_t* e = &s_mk_pool[s_mk_n * 3];
+    e[0] = (uint16_t)b.x; e[1] = (uint16_t)b.y; e[2] = flag;
+    s_mk_n++;
+  }
+}
+
+static void place_markers(void) {
+  for (int i = 0; i < MOAM_MAX_MARK; i++) {
+    int oe = OE_MARK0 + i;
+    if (!s_active || !s_mk_pool || i >= (int)s_mk_n) { hide(oe); continue; }
+    const uint16_t* e = &s_mk_pool[i * 3];
+    bool taken = s_mk_sb1 && pk_flag_get(s_mk_sb1, s_mk_game, e[2]);
+    place_dot(oe, tile_left(e[0]), tile_top(e[1]), (uint16_t)(TID_MARK + (taken ? 1 : 0)));
+  }
+}
+
+void moam_set_marker_pool(uint8_t* pool) {
+  s_mk_pool = (uint16_t*)(void*)pool;
+  s_mk_n = 0;
+}
+
+bool moam_marker_at(int mx, int my, uint16_t* flag) {
+  if (!s_active || !s_mk_pool) return false;
+  for (int i = 0; i < (int)s_mk_n; i++) {
+    const uint16_t* e = &s_mk_pool[i * 3];
+    if ((int)e[0] == mx && (int)e[1] == my) { if (flag) *flag = e[2]; return true; }
+  }
+  return false;
+}
+
 int moam_load_map(const RomCtx* rom, uint32_t events_addr,
                   const uint8_t* sb1, PkGame game) {
   for (int i = 0; i < MOAM_MAX_NPC; i++) hide(OE_NPC0 + i);
   s_npc_n = 0;
+  s_hid_n = 0;
   s_spr_n = 0;
   s_next_tid = TID_NPC0;
   memset(s_bank_tag,  0, sizeof s_bank_tag);
   memset(s_bank_used, 0, sizeof s_bank_used);   /* banks 14/15 are never in this table */
+  s_mk_n = 0;
+  for (int i = 0; i < MOAM_MAX_MARK; i++) hide(OE_MARK0 + i);
 
   /* OBJ_EVENT_GFX_ITEM_BALL: 59 in RSE, 92 in FRLG (MEASURED against all three decomps).
    * Set per LOAD, not per init, so switching game inside one session cannot leave the
@@ -728,10 +858,22 @@ int moam_load_map(const RomCtx* rom, uint32_t events_addr,
      * ITEM BALLS ARE THE EXCEPTION. A collected ball is "absent" for the same reason, but
      * Guy wants to see WHERE he has already been and to be able to put one back, so it is
      * kept in the list and drawn greyed instead of vanishing. Every other flagged-off
-     * object really is gone and stays hidden — an NPC who has moved on is not a ghost. */
+     * object really is gone and stays hidden — an NPC who has moved on is not a ghost.
+     *
+     * P450-S8 amends that: a hidden person is drawn too, as one marker tile (TID_MARK+2) in its own NPC slot, so the map
+     * shows where the game keeps someone out of sight. It takes no sprite-cache slot and no palette bank. */
     bool gone = (o.flag_id && sb1 && pk_flag_get(sb1, game, o.flag_id));
     bool ball = (o.graphics_id == s_ball_gfx);
-    if (gone && !ball) { skipped_flag++; continue; }
+    if (gone && !ball) {
+      skipped_flag++;
+      int hx = s_npc_n;
+      s_tmpl[hx] = o;
+      s_slot[hx] = 0xFF;
+      s_gone[hx] = 2;
+      s_hid_n++;
+      s_npc_n++;
+      continue;
+    }
 
     int idx = s_npc_n;
     s_tmpl[idx] = o;
@@ -765,16 +907,18 @@ int moam_load_map(const RomCtx* rom, uint32_t events_addr,
   }
 
   int ghosts = 0;
-  for (int i = 0; i < s_npc_n; i++) ghosts += s_gone[i];
-  log_line("map_oam: %d npc (%d flagged off, %d dots, %d spent balls%s) %d spr %d tiles",
+  for (int i = 0; i < s_npc_n; i++) ghosts += (s_gone[i] == 1);
+  load_markers(&ev, sb1, game);
+  log_line("map_oam: %d npc (%d flagged off, %d dots, %d spent balls%s) %d spr %d tiles  %d hidden items",
            s_npc_n, skipped_flag, dots, ghosts, (ghosts && !s_ghost_ok) ? " NO GFX" : "",
-           s_spr_n, (int)(s_next_tid - TID_NPC0));
+           s_spr_n, (int)(s_next_tid - TID_NPC0), (int)s_mk_n);
 
   /* Lay them out against the camera we already have, but deliberately do NOT switch OBJ
    * on here: a map load runs behind the "Loading" frame, and the caller re-aims the camera
    * immediately afterwards. Sprites appear at the first moam_set_camera/moam_tick, by
    * which time their positions are right. */
   for (int i = 0; i < s_npc_n; i++) place_npc(i);
+  place_markers();
   place_player();
   place_puff();
   return s_npc_n;
@@ -787,6 +931,7 @@ void moam_set_camera(int cam_px, int cam_py, int px_per_tile) {
   s_ppt = (px_per_tile > 0) ? px_per_tile : 16;
   obj_on();
   for (int i = 0; i < s_npc_n; i++) place_npc(i);
+  place_markers();
   place_player();
   place_puff();
 }
@@ -800,6 +945,8 @@ void moam_drop_gfx_range(uint16_t lo, uint16_t hi) {
   }
   for (int i = w; i < s_npc_n; i++) hide(OE_NPC0 + i);
   s_npc_n = w;
+  s_hid_n = 0;
+  for (int i = 0; i < w; i++) s_hid_n = (uint8_t)(s_hid_n + (s_gone[i] == 2));
   /* Deliberately does NOT free the dropped sprites' tiles or palette banks. The pool is
    * allocated bump-style and a map only ever loads once, so reclaiming would mean rewriting
    * the allocator for no gain — the placeholders are at most 14 of 48 slots. */

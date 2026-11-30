@@ -945,6 +945,76 @@ _SW = {
 _SW_FIRST_CLEAR = ("gated", "plain", "shared", "story", "person", "object")   # rows whose flag the chain reads as SET at the start
 
 
+def run_maplist_marks(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P450-S8 on a fused Emerald or FireRed image: hidden-item markers + hidden people on the map. Each target is
+    reached by the Hidden list's START jump (rows from tools/ml_marks_targets.c), then s_mk_n / s_npc_n / s_hid_n are
+    read live. Emerald Route 104 also does START on a marker: flag 0x219 (SB1+0x12B3 bit 1) goes 0 -> 1 -> 0.
+    Depth: map -> START -> panel -> View: full screen -> menu -> RIGHT (Hidden) -> rows -> START (jump)."""
+    game = rom.stem
+    if game not in ("Emerald", "FireRed"):
+        sys.exit("maplist-marks: Emerald or FireRed only (the row indices come from tools/ml_marks_targets.c)")
+    vimg = os.environ.get("G3_VSD")
+    if not vimg:
+        sys.exit("maplist-marks: set G3_VSD to a fresh `vsd_img mkimg IMG 16` image (the held Map flags step needs the journal)")
+    s = Session(core_mod, image_mod, rom, out_dir, f"mlmk_{game.lower()}_", vsd_img=Path(vimg))
+    s.run(900)
+    print(f"== P450-S8: maplist-marks ({game}) ==")
+    mem = s.core.memory.u8
+    sb1 = sym_addr(rom, "g_sb1")[0]
+    def bit() -> int: return (mem[sb1 + 0x12B3] & 0xFF) >> 1 & 1
+    def want_bit(v: int) -> None:
+        if bit() != v: sys.exit(f"[MARKS FAILED] flag 0x219 (SB1+0x12B3 bit 1) = {bit()}, want {v}")
+        print(f"  [FLAG ok] 0x219 (SB1+0x12B3 bit 1) == {v}")
+    def open_map() -> None:
+        s.tap("START", settle=BIG_SETTLE)
+        s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+        s.tap("A", settle=BIG_SETTLE); s.run(200)
+        s.tap("A", settle=BIG_SETTLE); s.run(300)
+    def jump(k: int) -> None:
+        s.tap("START", settle=2); s.run(20)
+        s.run(1500)
+        panel_to_full(s)
+        s.tap("A", settle=BIG_SETTLE)                   # Items
+        s.tap("RIGHT", settle=BIG_SETTLE)               # Hidden items
+        s.press_n("R", k // 15, settle=SETTLE)
+        s.press_n("DOWN", k % 15, settle=SETTLE)
+        s.tap("START", settle=BIG_SETTLE); s.run(300)   # the jump: the lists close, the map is rebuilt at the row
+    def leave_map() -> None:
+        held = sym_addr(rom, "g_box_swap_held")[0]
+        for _ in range(3):
+            s.tap("B", settle=BIG_SETTLE); s.run(200)
+            if (mem[held] & 0xFF) == 0: break
+        s.tap("B", settle=BIG_SETTLE); s.run(300)
+    def counts(tag: str, mk: int, npc: int, hid: int) -> None:
+        expect_sym(s, rom, "s_mk_n", mk, size=1)
+        expect_sym(s, rom, "s_npc_n", npc, size=4)
+        expect_sym(s, rom, "s_hid_n", hid, size=1)
+        print(f"  [{tag}] markers {mk}, objects {npc}, hidden people {hid}")
+    open_map()
+    s.shot("01_map", "maplist-marks: the map view before the lists", allow_same=True)
+    if game == "Emerald":
+        jump(8)                                         # Route 104, (14,55): the untaken one
+        counts("Route 104", 5, 34, 3)
+        want_bit(0)
+        s.shot("02_r104", "maplist-marks: Emerald Route 104 at its hidden item (14,55): 5 markers on the map, HUD names the item")
+        s.tap("START", settle=BIG_SETTLE); s.run(60)    # START on the marker: found
+        want_bit(1)
+        s.shot("03_r104_taken", "maplist-marks: START on the marker: HUD says taken, the marker is the small dim one")
+        s.tap("START", settle=BIG_SETTLE); s.run(60)    # and back
+        want_bit(0)
+        s.shot("04_r104_back", "maplist-marks: START again: back to still there")
+        leave_map(); open_map()
+        jump(27)                                        # Route 111
+        counts("Route 111", 3, 46, 12)
+        s.shot("05_r111", "maplist-marks: Emerald Route 111: 3 item markers and 12 hidden people drawn as markers")
+    else:
+        jump(0)                                         # Viridian Forest
+        counts("Viridian Forest", 2, 11, 0)
+        s.shot("02_viridian", "maplist-marks: FireRed Viridian Forest at its first hidden item: 2 markers")
+    leave_map()
+    return s
+
+
 def run_maplists_sw(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     """P450-S6 on the fused Emerald image: A on a list row switches its flag (held commit, one "Map flags" step at the
     map's exit). Depth: map -> START -> panel -> View: full screen -> menu -> A (list) -> A (row) -> A (dialog)."""
@@ -1191,7 +1261,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only",
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
-                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel", "maplists-sw"),
+                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel", "maplists-sw", "maplist-marks"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -1223,7 +1293,8 @@ def main(argv=None) -> int:
                   "b225-party-mail": run_b225_party_mail,
                   "y17-dex": run_y17_dex_detail_g3, "map-open": run_map_open,
                   "maplists-menu": run_maplists_menu, "maplists-ro": run_maplists_ro,
-                  "maplists-panel": run_maplists_panel, "maplists-sw": run_maplists_sw}
+                  "maplists-panel": run_maplists_panel, "maplists-sw": run_maplists_sw,
+                  "maplist-marks": run_maplist_marks}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []

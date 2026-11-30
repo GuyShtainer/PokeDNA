@@ -305,6 +305,23 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
   const MlMap* m = ml_maps(&c, buf, &nmap);
   CHECK(nrow == n && nmap == (int)c.total_maps, "accessor counts %d/%d", nrow, nmap);
 
+  { /* P450-S8 pin: the map draws one OAM slot per object (MOAM_MAX_NPC 48) and one marker per hidden item (MOAM_MAX_MARK 16, the pool's 96 B).
+     * Worst real map per ROM: Emerald 46 / 8, Ruby 41 / 8, FireRed 29 / 13 (MAP-LISTS-DESIGN 10 P450-S8). */
+    int wo = 0, wh = 0;
+    for (int mi = 0; mi < nmap; mi++) {
+      RomMapHeader mh; RomMapEvents mev;
+      if (!rom_map_header(&c, m[mi].group, m[mi].num, &mh) || !mh.events || !rom_map_events(&c, mh.events, &mev)) continue;
+      int hid = 0;
+      for (int bi = 0; bi < mev.bg_count; bi++) { RomBgEvent bg; if (rom_bg_event(&c, &mev, bi, &bg) && bg.kind == 7) hid++; }
+      if (mev.object_count > wo) wo = mev.object_count;
+      if (hid > wh) wh = hid;
+    }
+    printf("  worst map: %d objects, %d hidden items\n", wo, wh);
+    CHECK(wo <= 48 && wh <= 16, "pin S8: %s worst %d objects / %d hidden exceed 48 / 16", nm, wo, wh);
+    if (which == 0) CHECK(wo == 46 && wh == 8, "pin S8: Emerald worst %d/%d want 46/8", wo, wh);
+    if (which == 1) CHECK(wo == 41 && wh == 8, "pin S8: Ruby worst %d/%d want 41/8", wo, wh);
+    if (which == 3) CHECK(wo == 29 && wh == 13, "pin S8: FireRed worst %d/%d want 29/13", wo, wh);
+  }
   int cI = ml_counts(&c, buf, ML_LIST_ITEMS, -1), cH = ml_counts(&c, buf, ML_LIST_HIDDEN, -1);
   int cT = ml_counts(&c, buf, ML_LIST_TRAINERS, -1), cP = ml_counts(&c, buf, ML_LIST_PEOPLE, -1);
   CHECK(cI == e->items && cH == e->hidden && cT == e->trainers && cP == e->people,
