@@ -6,6 +6,7 @@
 #include <tonc.h>
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 
 #include "pdna_maplist.h"
 #include "rom_maplist.h"
@@ -18,6 +19,7 @@
 #define MENU_ROWS PDNA_ML_LISTS   /* the four lists; the dim People note is painted under the last row */
 
 typedef struct {
+  uint32_t     opens;                      /* P450-S6: lists (re)built; the switch must NOT move it (offset pinned for the shot chain) */
   const MlOps* ops;
   void*        ctx;
   int          list;                       /* the list on screen */
@@ -31,6 +33,7 @@ typedef struct {
 /* The screen state lives for the map visit (design: filters and search are kept after a jump); map_view calls
  * maplist_reset() at entry. EWRAM_BSS (~150 B), never IWRAM. */
 static MlScreen EWRAM_BSS s_ml;
+_Static_assert(offsetof(MlScreen, opens) == PDNA_ML_OFF_OPENS, "PDNA_ML_OFF_OPENS is stale: update pdna_layout.h");
 
 static const char* const k_row_fmt[PDNA_ML_LISTS] = {
   PDNA_ML_ROW_ITEMS, PDNA_ML_ROW_HIDDEN, PDNA_ML_ROW_TRAINERS, PDNA_ML_ROW_PEOPLE
@@ -161,15 +164,105 @@ static void chooser(MlScreen* m) {
   }
 }
 
+/* ---- P450-S6: the A switch (ask-4504), shared by the full-screen lists and the panel ---------------------------
+ * ml_switch reads what A does from the op (the class, the live flag, the share count), asks when the design says so
+ * (a warning every time, both directions; an explanation for a flag that cannot be switched; the read-only reason),
+ * then flips. It never re-opens the list: the row repaints from the live flag, and the counts are re-read. */
+typedef struct { const char* title; const char* line[4]; int nl; bool yesno; char share[32]; } MlDlg;
+
+static void dlg_text(MlDlg* d, int kind, int shared) {
+  d->nl = 0; d->yesno = true;
+  switch (kind) {
+    case ML_SW_WARN_PEOPLE:         d->title = PDNA_ML_DLG_PEOPLE_T;
+      d->line[0] = PDNA_ML_DLG_PEOPLE_1; d->line[1] = PDNA_ML_DLG_PEOPLE_2; d->line[2] = PDNA_ML_DLG_PEOPLE_3; break;
+    case ML_SW_WARN_OBJECT:         d->title = PDNA_ML_DLG_OBJECT_T;
+      d->line[0] = PDNA_ML_DLG_OBJECT_1; d->line[1] = PDNA_ML_DLG_OBJECT_2; d->line[2] = PDNA_ML_DLG_OBJECT_3; break;
+    case ML_SW_WARN_TRAINER_READY:  d->title = PDNA_ML_DLG_TRAINER_T;
+      d->line[0] = PDNA_ML_DLG_READY_1; d->line[1] = PDNA_ML_DLG_READY_2; d->line[2] = PDNA_ML_DLG_READY_3; break;
+    case ML_SW_WARN_TRAINER_BEATEN: d->title = PDNA_ML_DLG_TRAINER_T;
+      d->line[0] = PDNA_ML_DLG_BEATEN_1; d->line[1] = PDNA_ML_DLG_BEATEN_2; d->line[2] = PDNA_ML_DLG_BEATEN_3; break;
+    case ML_SW_FREE:                d->title = PDNA_ML_DLG_SHARED_T;
+      d->line[0] = PDNA_ML_DLG_SHARED_1; d->nl = 1; break;
+    case ML_SW_NO_TEMP:             d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
+      d->line[0] = PDNA_ML_DLG_TEMP_1; d->line[1] = PDNA_ML_DLG_TEMP_2; d->line[2] = PDNA_ML_DLG_TEMP_3; break;
+    case ML_SW_NO_RESET:            d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
+      d->line[0] = PDNA_ML_DLG_RESET_1; d->line[1] = PDNA_ML_DLG_RESET_2; d->line[2] = PDNA_ML_DLG_RESET_3; break;
+    default:                        d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
+      d->line[0] = PDNA_ML_DLG_GATE_1; d->line[1] = PDNA_ML_DLG_GATE_2; d->line[2] = PDNA_ML_DLG_GATE_3; break;
+  }
+  if (kind != ML_SW_FREE) d->nl = 3;
+  if (shared > 0 && d->yesno) { siprintf(d->share, PDNA_ML_DLG_SHARE, shared); d->line[d->nl++] = d->share; }
+}
+
+/* The full-screen lists' dialog (Mode 3, the shared UI). true = A. */
+static bool dlg3(const MlDlg* d) {
+  int h = 32 + d->nl * 11 + 12;
+  ui_clear();
+  ui_panel(8, 30, 224, h, UI_PANEL, UI_BORDER);
+  ui_text(16, 38, d->yesno ? UI_WARN : UI_TITLE, d->title);
+  ui_hline(12, 50, 216, UI_BORDER);
+  for (int i = 0; i < d->nl; i++) (void)ui_ptext_fit(16, 55 + i * 11, 208, UI_TEXT, d->line[i]);
+  (void)ui_ptext_fit(16, 55 + d->nl * 11 + 3, 208, UI_DIM, d->yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  for (int guard = 0; guard < 0x7fffff; guard++) {
+    VBlankIntrWait();
+    snd_vblank();
+    key_poll();
+    u16 k = key_hit(KEY_A | KEY_B);
+    if (!k) continue;
+    key_poll();                                  /* the press edge must not reach the list's own key read */
+    return (k & KEY_A) != 0;
+  }
+  return false;
+}
+
+/* One dialog in whichever view is up: the panel's own Mode 0 hook, or the Mode 3 panel. */
+static bool ml_ask(const MlDlg* d, const MlPanelEnv* env, void* ctx) {
+  if (env) return env->ask ? env->ask(ctx, d->title, d->line, d->nl, d->yesno) : false;
+  return dlg3(d);
+}
+
+/* A on the k-th row of `list`. true = the flag was flipped (the caller repaints; nothing is re-opened). */
+static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
+  const MlOps* ops = m->ops;
+  void* ctx = m->ctx;
+  if (!ops->sw_kind || !ops->flip) { snd_deny(); return false; }
+  int shared = 0;
+  int kind = ops->sw_kind(ctx, list, k, &shared);
+  if (kind < 0) { snd_deny(); return false; }
+  MlDlg d;
+  memset(&d, 0, sizeof d);
+  if (kind >= ML_SW_NO_TEMP) { dlg_text(&d, kind, 0); (void)ml_ask(&d, env, ctx); return false; }   /* an explanation: the flag stays */
+  if (ops->can_edit && !ops->can_edit(ctx)) {
+    d.title = PDNA_ML_DLG_RO_T; d.yesno = false; d.nl = 2;
+    d.line[0] = ops->why ? ops->why(ctx) : ""; d.line[1] = PDNA_ML_DLG_RO_L;
+    (void)ml_ask(&d, env, ctx);
+    return false;
+  }
+  if (kind != ML_SW_FREE || shared > 0) {          /* a free row asks only when other rows share its flag */
+    dlg_text(&d, kind, shared);
+    if (!ml_ask(&d, env, ctx)) return false;
+  }
+  if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }
+  for (int l = 0; l < PDNA_ML_LISTS; l++) m->marked[l] = ops->marked(ctx, l);
+  snd_ok();
+  return true;
+}
+
 /* The list screens. LEFT/RIGHT step the four lists, SELECT opens the chooser, START jumps, A only selects until S6, B goes back to the menu.
  * Returns true when a jump was taken. Each pass re-opens the list under its filter and search; the position and
  * window top are kept per list. Bounded: at most MAX_PASS passes (key presses that change what is on screen). */
 #define MAX_PASS 4096
 static bool list_screens(MlScreen* m, int list) {
   if (list < 0 || list >= PDNA_ML_LISTS) return false;
+  int n = 0;
+  bool keep = false;                            /* true after an A switch: the open list is still right, do not rebuild it */
   for (int pass = 0; pass < MAX_PASS; pass++) {
     m->list = list;
-    int n = m->ops->open_list(m->ctx, list, &m->flt[list], m->srch[list]);
+    if (!keep) {
+      n = m->ops->open_list(m->ctx, list, &m->flt[list], m->srch[list]);
+      m->opens++;
+    }
+    keep = false;
     int cap = 0;
     uint16_t* idx = m->ops->idx_buf(m->ctx, &cap);
     if (n < 0) n = 0;
@@ -179,8 +272,9 @@ static bool list_screens(MlScreen* m, int list) {
     char title[40];
     siprintf(title, "%s%s", k_list_title[list], filter_active(m, list) ? PDNA_ML_FILTERED_SUFFIX : "");
     int key = 0;
+    const bool sw = m->ops->flip && m->ops->can_edit && m->ops->can_edit(m->ctx);
     const PickRowsEx ex = { idx, cap, PR_ROWH9 | PR_NOSORT, KEY_SELECT | KEY_LEFT | KEY_RIGHT | KEY_START, &m->top[list], &key,
-                            PDNA_ML_LIST_FOOT, PDNA_ML_NO_ROWS };
+                            sw ? PDNA_ML_LIST_FOOT_SW : PDNA_ML_LIST_FOOT, PDNA_ML_NO_ROWS };
     int r = pick_rows_ex(title, n, m->cur[list], list_row, m, 0, &ex);
     if (key == KEY_LEFT)  { list = (list + PDNA_ML_LISTS - 1) % PDNA_ML_LISTS; continue; }
     if (key == KEY_RIGHT) { list = (list + 1) % PDNA_ML_LISTS; continue; }
@@ -203,7 +297,9 @@ static bool list_screens(MlScreen* m, int list) {
       if (key == 0) return false;               /* B */
       continue;                                 /* A on an empty list: nothing happens */
     }
-    m->cur[list] = r;                           /* A on a row only moves the cursor until S6 (the switch) */
+    m->cur[list] = r;                           /* A: switch the flag (S6); the pass repaints the row from the live flag */
+    (void)ml_switch(m, list, r, 0);
+    keep = true;
   }
   return false;
 }
@@ -246,7 +342,7 @@ static void pnl_bar(const MlScreen* m, int k, int n) {
   siprintf(l2, "%s%s%s", place, place[0] && state[0] ? "  " : "", state);
   pnl_write(PNL_BAR_X, PNL_BAR_Y, name, PDNA_ML_BAR_COLS);
   pnl_write(PNL_BAR_X, PNL_BAR_Y + 9, l2, PDNA_ML_BAR_COLS);
-  pnl_write(PNL_BAR_X, PNL_BAR_Y + 18, PDNA_ML_PANEL_FOOT, PDNA_ML_BAR_COLS);
+  pnl_write(PNL_BAR_X, PNL_BAR_Y + 18, (m->ops->flip && m->ops->can_edit && m->ops->can_edit(m->ctx)) ? PDNA_ML_PANEL_FOOT_SW : PDNA_ML_PANEL_FOOT, PDNA_ML_BAR_COLS);
 }
 
 /* The map line's text. The place hook is read at the call site (always_inline, so stack_edges sees MlPanelEnv.place @8
@@ -327,6 +423,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
     bool srch = m->srch[list][0] != 0;
     if (srch) env->leave(ctx);                   /* a name search draws its progress line in Mode 3 */
     int n = ops->open_list(ctx, list, &m->flt[list], m->srch[list]);
+    m->opens++;
     if (srch) env->back(ctx);
     int cap = 0;
     uint16_t* idx = ops->idx_buf(ctx, &cap);
@@ -349,7 +446,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
     pnl_all(m, pnl_place(env, ctx), top, cur, n);
     for (uint32_t fcount = 0; fcount < 0x7fffffffu; fcount++) {
       pnl_vsync(env, ctx);
-      u16 hit = key_hit(KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_START | KEY_B);
+      u16 hit = key_hit(KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_START | KEY_B | KEY_A);
       u16 held = key_curr_state();
       int step = 0;
       if (hit & (KEY_UP | KEY_DOWN)) { hold = 0; step = (hit & KEY_UP) ? -1 : 1; }
@@ -358,6 +455,12 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       if (hit & KEY_L) step = -15;
       if (hit & KEY_R) step = 15;
       if (hit & KEY_B) { m->cur[list] = cur; return MLP_BACK; }
+      if ((hit & KEY_A) && n > 0) {                 /* S6: switch the row's flag; the list is NOT re-opened (no re-scan) */
+        m->cur[list] = cur;
+        (void)ml_switch(m, list, cur, env);
+        pnl_all(m, pnl_place(env, ctx), top, cur, n);
+        continue;
+      }
       if (hit & KEY_START) {
         m->cur[list] = cur;
         if (pend && n > 0) {

@@ -169,8 +169,10 @@ void mgfx_panel_win(int mode) {
   if (mode <= 0) {
     REG_WIN0H = (0 << 8) | 240;  REG_WIN0V = (0 << 8) | 14;
     REG_WININ = all | (all << 8);
+    REG_BLDY = MGFX_HUD_BLDY;
     return;
   }
+  REG_BLDY = mode == 2 ? 14 : MGFX_HUD_BLDY;       /* P450-S6: the chooser's text sits on any terrain, so its backdrop is near black */
   REG_WIN0H = (0 << 8) | (mode == 1 ? 112 : 240);  REG_WIN0V = (0 << 8) | 128;
   REG_WININ = (all & ~WIN_OBJ) | (all << 8);
 }

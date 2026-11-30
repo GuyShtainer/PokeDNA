@@ -6,6 +6,7 @@
 #include "rom_map.h"
 #include "rom_script.h"
 #include "pdna_maplist.h"   /* MlFilter (a pure header: stdint/stdbool only) */
+#include "gen3_flags.h"     /* PkGame (ml_mask_rollback) */
 
 /*
  * Whole-game map lists (MAP-LISTS-DESIGN 2.1-2.5, 3). Pure C: <stdint.h>, <stdbool.h>,
@@ -188,5 +189,25 @@ int ml_list_cap(const MlLayout* L);
 
 /* Where a row's event stands on its map: the object's x/y, or the hidden item's bg event x/y. One bracketed ROM read. */
 bool ml_row_xy(const RomCtx* c, const MlMap* m, const MlRow* r, int* x, int* y);
+
+/* ---- P450-S6: the touched mask (MAP-LISTS-DESIGN 5). One bit per save flag in the borrow's touched part (300 B, 2,400
+ * flags). A set bit means "this flag differs from the visit's start (or from the last stage)": a switch XORs it, so a
+ * switch and its undo cancel and a net-zero visit leaves an all-zero mask. Pure C, host-tested. ---- */
+#define ML_MASK_BYTES 300u
+#define ML_MASK_BITS  2400
+/* XORs bit `flag`; false (nothing touched) when flag is outside 0..ML_MASK_BITS-1. */
+bool ml_mask_flip(uint8_t* mask, int flag);
+/* true when any bit is set. */
+bool ml_mask_any(const uint8_t* mask);
+/* Puts every flag whose bit is set back (flips it in `sb1`); returns how many it flipped. Does not clear the mask. */
+int  ml_mask_rollback(const uint8_t* mask, uint8_t* sb1, PkGame game);
+/* Zeroes the mask. */
+void ml_mask_clear(uint8_t* mask);
+
+/* What A on a row does (MAP-LISTS-DESIGN 2.2 table): switch freely, switch behind a warning (which one), or explain why not. */
+enum { ML_SW_FREE = 0, ML_SW_WARN_PEOPLE = 1, ML_SW_WARN_OBJECT = 2, ML_SW_WARN_TRAINER_READY = 3, ML_SW_WARN_TRAINER_BEATEN = 4,
+       ML_SW_NO_TEMP = 5, ML_SW_NO_RESET = 6, ML_SW_NO_GATE = 7 };
+/* `flag_set` = the row's flag is set now (beaten): a story trainer's warning depends on the direction. Unknown class: refuse. */
+int ml_sw_kind(int list, int cls, bool flag_set);
 
 #endif /* ROM_MAPLIST_H */

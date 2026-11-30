@@ -928,6 +928,250 @@ def run_maplists_panel(core_mod, image_mod, rom: Path, out_dir: Path) -> Session
     return s
 
 
+# ---- P450-S6: A switches a flag (maplists-sw) ---------------------------------------------------------------------------
+# (list, k, flag byte offset in SaveBlock1, bit): every row index and byte comes from tools/ml_sw_targets.c run over the
+# user's own Emerald.gba + Emerald.sav (rows in table order, no filter), NOT from the code under test. Emerald only.
+_SW = {
+    "ball":     (0, 0,   0x12F1, 7),    # Items 0  MAX REVIVE, taken (flag 0x40F set)
+    "gated":    (2, 0,   0x1362, 0),    # Trainers 0  POKeMON TRAIN WALLY, gated by the story (0x790 set)
+    "plain":    (2, 10,  0x1337, 6),    # Trainers 10 YOUNGSTER CALVIN, beaten (0x63E set)
+    "shared":   (2, 21,  0x134C, 1),    # Trainers 21 TWINS AMY & LIV, beaten, +1 shares the flag (0x6E1)
+    "story":    (2, 309, 0x1331, 2),    # Trainers 309 LEADER BRAWLY, beaten (0x60A set), story trainer
+    "person":   (3, 0,   0x12CB, 0),    # People 0  (0x2D8 set), plain person: STORY FLAG warning
+    "temp":     (3, 50,  0x1272, 2),    # People 50 (0x12 clear), the game clears it on every map load
+    "object":   (3, 138, 0x12D6, 1),    # People 138 story ball (0x331 set)
+    "reset":    (3, 168, 0x12E8, 1),    # People 168 (0x3C1 clear), a map's load script rewrites it
+}
+_SW_FIRST_CLEAR = ("gated", "plain", "shared", "story", "person", "object")   # rows whose flag the chain reads as SET at the start
+
+
+def run_maplists_sw(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P450-S6 on the fused Emerald image: A on a list row switches its flag (held commit, one "Map flags" step at the
+    map's exit). Depth: map -> START -> panel -> View: full screen -> menu -> A (list) -> A (row) -> A (dialog)."""
+    if rom.stem != "Emerald":
+        sys.exit("maplists-sw: Emerald only (the row indices are Emerald's)")
+    vimg = os.environ.get("G3_VSD")                     # a FRESH mkimg image: History needs the journal on the virtual SD
+    if not vimg:
+        sys.exit("maplists-sw: set G3_VSD to a fresh `vsd_img mkimg IMG 16` image (the History frames need the journal)")
+    import gb_shots
+    s = Session(core_mod, image_mod, rom, out_dir, "mlsw_", vsd_img=Path(vimg))
+    s.run(900)                                          # the virtual SD mounts and the journal opens before the first tap
+    print("== P450-S6: maplists-sw (Emerald) ==")
+    sb1 = sym_addr(rom, "g_sb1")[0]
+    mem = s.core.memory.u8
+    def flag(name: str) -> int:
+        _, _, off, bit = _SW[name]
+        return (mem[sb1 + off] & 0xFF) >> bit & 1
+    def want(name: str, v: int) -> None:
+        got = flag(name)
+        if got != v:
+            sys.exit(f"[SW FAILED] {name}: flag byte 0x{_SW[name][2]:X} bit {_SW[name][3]} = {got}, want {v}")
+        print(f"  [FLAG ok] {name} (SB1+0x{_SW[name][2]:X} bit {_SW[name][3]}) == {v}")
+    cur = {0: 0, 1: 0, 2: 0, 3: 0}                      # the lists keep each list's cursor for the visit
+    state = {"list": 0}
+    def to_row(name: str) -> None:
+        li, k, _, _ = _SW[name]
+        while state["list"] != li:
+            s.tap("RIGHT", settle=BIG_SETTLE); state["list"] += 1
+        d = k - cur[li]
+        assert d >= 0, name
+        s.press_n("R", d // 15, settle=SETTLE)
+        s.press_n("DOWN", d % 15, settle=SETTLE)
+        cur[li] = k
+    def open_map() -> None:
+        s.tap("START", settle=BIG_SETTLE)
+        s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+        s.tap("A", settle=BIG_SETTLE); s.run(200)       # info page
+        s.tap("A", settle=BIG_SETTLE); s.run(300)       # map_view
+    def open_lists() -> None:
+        s.tap("START", settle=2); s.run(20)
+        s.run(1500)
+        panel_to_full(s)
+        s.tap("A", settle=BIG_SETTLE)                   # Items
+        state["list"] = 0
+        for i in cur: cur[i] = 0
+    def leave_map() -> None:
+        held = sym_addr(rom, "g_box_swap_held")[0]
+        for _ in range(3):
+            s.tap("B", settle=BIG_SETTLE); s.run(200)
+            if (mem[held] & 0xFF) == 0: break
+        s.tap("B", settle=BIG_SETTLE); s.run(300)       # the info page -> the box screen
+    open_map()
+    s.shot("01_map", "maplists-sw: the map view, before the lists")
+    open_lists()
+    for n in _SW_FIRST_CLEAR: want(n, 1)
+    for n in ("temp", "reset"): want(n, 0)
+    s.shot("02_items", "maplists-sw: Items list, footer offers A on/off START go", claim=["A on/off"])
+    s.tap("A", settle=BIG_SETTLE)                       # a taken ball back: no dialog
+    want("ball", 0)
+    s.shot("03_ball_back", "maplists-sw: A on MAX REVIVE: taken became here, no question asked")
+    s.press_n("RIGHT", 2, settle=BIG_SETTLE); state["list"] = 2     # Trainers
+    to_row("gated")
+    s.tap("A", settle=BIG_SETTLE)                       # a story gate: the explanation, nothing flips
+    s.shot("04_gate_why", "maplists-sw: A on a story-gated trainer: the explanation, A ok", claim=["CAN'T SWITCH"])
+    s.tap("A", settle=BIG_SETTLE)
+    want("gated", 1)
+    to_row("plain")
+    s.tap("A", settle=BIG_SETTLE)                       # a plain trainer: beaten -> ready, no question
+    want("plain", 0)
+    s.shot("05_plain_ready", "maplists-sw: A on a plain trainer: beaten became ready, no question asked")
+    to_row("shared")
+    s.tap("A", settle=BIG_SETTLE)
+    s.shot("06_shared_ask", "maplists-sw: A on a row whose flag 1 other trainer shares: the question names the share", claim=["A switch", "share"])
+    s.tap("A", settle=BIG_SETTLE)
+    want("shared", 0)
+    to_row("story")
+    s.tap("A", settle=BIG_SETTLE)                       # story trainer, beaten -> ready
+    s.shot("07_story_ready_ask", "maplists-sw: A on a beaten story trainer: the warning for making him ready", claim=["STORY TRAINER", "A switch"])
+    want("story", 1)
+    s.tap("A", settle=BIG_SETTLE)
+    want("story", 0)
+    s.shot("08_story_ready", "maplists-sw: the story trainer reads ready after A")
+    s.tap("A", settle=BIG_SETTLE)                       # ready -> beaten
+    s.shot("09_story_beaten_ask", "maplists-sw: A on the ready story trainer: the other direction's warning", claim=["STORY TRAINER", "A switch"])
+    s.tap("A", settle=BIG_SETTLE)
+    want("story", 1)
+    s.tap("RIGHT", settle=BIG_SETTLE); state["list"] = 3            # People
+    to_row("person")
+    s.tap("A", settle=BIG_SETTLE)
+    s.shot("10_person_ask", "maplists-sw: A on a plain person: STORY FLAG warning", claim=["STORY FLAG", "A switch"])
+    want("person", 1)
+    s.tap("A", settle=BIG_SETTLE)
+    want("person", 0)
+    s.tap("A", settle=BIG_SETTLE); s.tap("A", settle=BIG_SETTLE)    # twice: the second A asks again and puts it back
+    want("person", 1)
+    to_row("temp")
+    s.tap("A", settle=BIG_SETTLE)
+    s.shot("11_temp_why", "maplists-sw: A on a flag the game clears on every map load: explanation, no flip", claim=["CAN'T SWITCH"])
+    s.tap("A", settle=BIG_SETTLE)
+    want("temp", 0)
+    to_row("object")
+    s.tap("A", settle=BIG_SETTLE)
+    s.shot("12_object_ask", "maplists-sw: A on a story object: STORY OBJECT warning", claim=["STORY OBJECT", "A switch"])
+    s.tap("A", settle=BIG_SETTLE)
+    want("object", 0)
+    to_row("reset")
+    s.tap("A", settle=BIG_SETTLE)
+    s.shot("13_reset_why", "maplists-sw: A on a flag a map's load script rewrites: explanation, no flip", claim=["CAN'T SWITCH"])
+    s.tap("A", settle=BIG_SETTLE)
+    want("reset", 0)
+    s.tap("B", settle=BIG_SETTLE); s.tap("B", settle=BIG_SETTLE); s.run(200)     # lists menu -> map
+    s.shot("14_map_after", "maplists-sw: back on the map after the switches", allow_same=True)
+    leave_map()
+    s.tap("START", settle=BIG_SETTLE); s.press_n("DOWN", nav_index("History"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE); s.run(60)
+    s.shot("15_history", "maplists-sw: History shows one Map flags step for the whole visit", claim=["Map flags"])
+    s.tap("DOWN", settle=SETTLE); s.tap("A", settle=BIG_SETTLE); s.run(60)   # A on 'before the first recorded step': undo the visit
+    s.shot("16_undone", "maplists-sw: History after jumping before the step: the step reads undone", allow_same=True)
+    for n, v in (("ball", 1), ("plain", 1), ("shared", 1), ("object", 1), ("story", 1), ("person", 1), ("gated", 1), ("temp", 0), ("reset", 0)):
+        want(n, v)                                      # undo brought every switched flag back
+    s.tap("B", settle=BIG_SETTLE)                       # History -> the box screen
+    open_map(); open_lists()                            # visit 2: a switch and its switch back
+    s.press_n("RIGHT", 2, settle=BIG_SETTLE); state["list"] = 2
+    to_row("plain")
+    s.tap("A", settle=BIG_SETTLE); want("plain", 0)
+    s.shot("17_netzero_off", "maplists-sw: visit 2: the plain trainer switched to ready", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE); want("plain", 1)
+    s.shot("18_netzero_back", "maplists-sw: visit 2: switched back, the visit differs from its start in nothing", allow_same=True)
+    s.tap("B", settle=BIG_SETTLE); s.tap("B", settle=BIG_SETTLE); s.run(200)
+    leave_map()
+    s.tap("START", settle=BIG_SETTLE); s.press_n("DOWN", nav_index("History"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE); s.run(60)
+    s.shot("19_history_netzero", "maplists-sw: History after the net-zero visit: still the one undone step, nothing new", claim=["Map flags"])
+    s.tap("B", settle=BIG_SETTLE)
+    open_map(); open_lists()                            # visit 3: a switch, then a Map warp
+    to_row("ball")
+    s.tap("A", settle=BIG_SETTLE); want("ball", 0)
+    s.tap("B", settle=BIG_SETTLE); s.tap("B", settle=BIG_SETTLE); s.run(200)
+    s.tap("A", settle=BIG_SETTLE); s.run(30)            # grab the character
+    s.tap("RIGHT", settle=SETTLE); s.run(10)
+    s.shot("20_carrying", "maplists-sw: visit 3: the character picked up and moved one tile", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE)                       # drop: PLACE CHARACTER HERE?
+    s.shot("21_place_ask", "maplists-sw: visit 3: the drop asks PLACE CHARACTER HERE?", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE); s.run(60)
+    s.shot("22_placed", "maplists-sw: visit 3: PLACED, the Map flags step staged first, then the Map warp", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE); s.run(200)
+    leave_map()
+    s.tap("START", settle=BIG_SETTLE); s.press_n("DOWN", nav_index("History"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE); s.run(60)
+    s.shot("23_history_warp", "maplists-sw: History after visit 3: Map warp above Map flags", claim=["Map warp", "Map flags"])
+    s.tap("B", settle=BIG_SETTLE)
+    # ---- visit 4: carried gate items (no re-scan, panel switch, chooser backdrop, zoom restore, stale cursor) ----------
+    OFF_ZOOM = 76                                       # PDNA_MV_OFF_ZOOM (static-asserted in pdna_map.c)
+    def zoom() -> int:
+        return mem[sym_addr(rom, "s_mv")[0] + OFF_ZOOM] & 0xFF
+    def opens() -> int:
+        b = sym_addr(rom, "s_ml")[0]
+        return sum((mem[b + i] & 0xFF) << (8 * i) for i in range(4))
+    open_map()
+    s.tap("L", settle=BIG_SETTLE); s.run(60)            # zoom out one step: the zoom the panel must give back
+    z0 = zoom()
+    if z0 == 0: sys.exit("[SW FAILED] L did not zoom the map out")
+    print(f"  zoom before the panel: {z0}")
+    open_lists()                                        # full-screen Items (the panel's View: full screen)
+    s.tap("SEL", settle=BIG_SETTLE)
+    s.press_n("DOWN", 4, settle=SETTLE)
+    s.tap("A", settle=SETTLE)                           # the Search line: the keyboard
+    osk_type(s, "max")
+    s.tap("START", settle=BIG_SETTLE)                   # confirm the search
+    s.tap("B", settle=BIG_SETTLE); s.run(200)           # B applies: the list re-opens under the search (one scan)
+    s.shot("24_search_on", "maplists-sw: Items under the name search max (row 0 MAX REVIVE)", allow_same=True)
+    o0 = opens(); w0 = flag("ball")
+    s.tap("A", settle=BIG_SETTLE); want("ball", 1 - w0)
+    s.shot("25_search_flip1", "maplists-sw: A under the search: the row switched, no re-scan", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE); want("ball", w0)
+    if opens() != o0: sys.exit(f"[SW FAILED] two A presses under a search re-opened the list {opens() - o0} time(s)")
+    print(f"  [OPENS ok] s_ml.opens stayed {o0} across two A presses with the search on")
+    s.tap("B", settle=BIG_SETTLE); s.tap("B", settle=BIG_SETTLE); s.run(200)
+    # the panel itself: START opens it (forced Z0), A switches, SELECT shows the chooser, START / B give the zoom back
+    s.tap("START", settle=2); s.run(300)
+    expect_sym(s, rom, "s_mv", 0, off=OFF_ZOOM, size=1)
+    s.shot("26_panel_z0", "maplists-sw: the panel is up and the map is at 1:1 (zoom field 0)", claim=["ITEMS"])
+    def marks() -> list:
+        im = s.screen.to_pil().convert("L")
+        r = []
+        for p in range(14):
+            y = 16 + p * 8
+            r.append(max(im.getpixel((x, yy)) for x in range(96, 104) for yy in range(y, y + 8)))
+        return r
+    def marker_rows() -> list:
+        return [p for p, v in enumerate(marks()) if v > 215]
+    m0 = marker_rows()
+    if m0 != [0]: sys.exit(f"[SW FAILED] panel cursor marks {m0}, want [0]")
+    s.tap("DOWN", settle=2); s.run(3)                   # inside the 15-frame rest: only the two-row repaint has drawn, not the full redraw
+    m1 = marker_rows()
+    if m1 != [1]: sys.exit(f"[SW FAILED] stale cursor: marks after DOWN {m1}, want [1]")
+    print("  [CURSOR ok] one > marker, on the new row, after DOWN")
+    s.shot("27_cursor_row1", "maplists-sw: panel DOWN: the marker moved to row 1 and left row 0 clean")
+    s.tap("UP", settle=2); s.run(3)
+    if marker_rows() != [0]: sys.exit(f"[SW FAILED] stale cursor after UP: {marker_rows()}")
+    w1 = flag("ball")
+    s.tap("A", settle=BIG_SETTLE); s.run(10)
+    want("ball", 1 - w1)
+    s.shot("28_panel_switch", "maplists-sw: A in the panel switched the ball row (state word changed)")
+    s.tap("SEL", settle=BIG_SETTLE)
+    s.shot("29_panel_chooser", "maplists-sw: the panel chooser: its dark backdrop covers every line, Search included", claim=["View:", "Search"])
+    im = s.screen.to_pil().convert("L")
+    for i in range(6):                                  # each chooser line's band: the backdrop under the text is near black
+        y = 20 + i * 9
+        px = sorted(im.getpixel((x, yy)) for x in range(0, 112) for yy in range(y, y + 8))
+        med = px[len(px) // 2]
+        if med > 40: sys.exit(f"[SW FAILED] chooser line {i} (y {y}) backdrop median luminance {med}, want <= 40")
+    print("  [BACKDROP ok] every chooser line band has a dark backdrop")
+    s.tap("B", settle=BIG_SETTLE); s.run(10)
+    s.tap("START", settle=BIG_SETTLE); s.run(200)       # close by START
+    expect_sym(s, rom, "s_mv", z0, off=OFF_ZOOM, size=1)
+    s.shot("30_zoom_start", "maplists-sw: START closed the panel: the map is back at the zoom it had before", allow_same=True)
+    s.tap("RIGHT", settle=SETTLE); s.tap("RIGHT", settle=SETTLE); s.run(30)   # off the ball tile (START there offers PUT IT BACK)
+    s.tap("START", settle=2); s.run(300)                # reopen
+    s.shot("30b_reopen", "maplists-sw: START again, off the ball: the panel is back (zoom field 0)", allow_same=True, claim=["ITEMS"])
+    expect_sym(s, rom, "s_mv", 0, off=OFF_ZOOM, size=1)
+    s.tap("B", settle=BIG_SETTLE); s.run(200)           # close by B
+    expect_sym(s, rom, "s_mv", z0, off=OFF_ZOOM, size=1)
+    s.shot("31_zoom_b", "maplists-sw: B closed the panel: the zoom is restored again", allow_same=True)
+    return s
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -947,7 +1191,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only",
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
-                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel"),
+                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel", "maplists-sw"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -979,7 +1223,7 @@ def main(argv=None) -> int:
                   "b225-party-mail": run_b225_party_mail,
                   "y17-dex": run_y17_dex_detail_g3, "map-open": run_map_open,
                   "maplists-menu": run_maplists_menu, "maplists-ro": run_maplists_ro,
-                  "maplists-panel": run_maplists_panel}
+                  "maplists-panel": run_maplists_panel, "maplists-sw": run_maplists_sw}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []

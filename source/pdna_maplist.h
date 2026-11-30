@@ -45,6 +45,15 @@ typedef struct MlOps {
   /* START on the k-th row: aims the map at the row's entry (group, number, x, y), to be rebuilt by the caller once the
    * lists have closed. false = it could not be read; nothing changed and the lists stay up. */
   bool      (*jump)(void* ctx, int list, int k);
+  /* P450-S6, the A switch (ask-4504). All four may be NULL (no switching: A only selects). */
+  /* Is flipping a flag allowed on this cart (Gen-3: app_can_edit)? false = read-only; why = the one-line reason. */
+  bool        (*can_edit)(void* ctx);
+  const char* (*why)(void* ctx);
+  /* What A on the k-th row of the open list does (Gen-3: rom_maplist.h ML_SW_*), and how many OTHER rows share its flag
+   * (*shared). -1 = the row could not be read. Pure reads of the live flag: never touches the ROM. */
+  int       (*sw_kind)(void* ctx, int list, int k, int* shared);
+  /* Flips the k-th row's flag in the live save block (and the visit's touched mask). Does NOT rebuild the list. */
+  bool      (*flip)(void* ctx, int list, int k);
 } MlOps;
 
 /* The menu, then the list picked from it, until B on the menu. Returns true when a row's jump was taken (the
@@ -72,6 +81,10 @@ typedef struct MlPanelEnv {
   void (*back)(void* ctx);
   /* The chooser draws across the whole width: true widens the darkened area to the full screen, false narrows it back. */
   void (*widen)(void* ctx, bool wide);
+  /* P450-S6: a modal dialog in the panel's own Mode 0 (title, up to 4 body lines of at most PDNA_ML_DLG_COLS glyphs,
+   * the prompt line); the map is hidden while it shows and back after. yesno: A = true, B = false; else A or B = true. The
+   * caller redraws the panel. May be NULL: the panel then has no switch dialogs and A only says no. */
+  bool (*ask)(void* ctx, const char* title, const char* const* lines, int nl, bool yesno);
 } MlPanelEnv;
 
 /* How the panel ended. */

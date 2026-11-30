@@ -227,6 +227,8 @@ _Static_assert(offsetof(MapViewState, cx) == PDNA_MV_OFF_CX, "PDNA_MV_OFF_CX is 
 _Static_assert(offsetof(MapViewState, cy) == PDNA_MV_OFF_CY, "PDNA_MV_OFF_CY is stale: update pdna_layout.h");
 _Static_assert(offsetof(MapViewState, group) == PDNA_MV_OFF_GROUP, "PDNA_MV_OFF_GROUP is stale: update pdna_layout.h");
 _Static_assert(offsetof(MapViewState, num) == PDNA_MV_OFF_NUM, "PDNA_MV_OFF_NUM is stale: update pdna_layout.h");
+_Static_assert(offsetof(MapViewState, sb1) == PDNA_MV_OFF_SB1, "PDNA_MV_OFF_SB1 is stale: update pdna_layout.h");
+_Static_assert(offsetof(MapViewState, zoom) == PDNA_MV_OFF_ZOOM, "PDNA_MV_OFF_ZOOM is stale: update pdna_layout.h");
 _Static_assert(offsetof(MapViewState, carrying) == PDNA_MV_OFF_CARRYING, "PDNA_MV_OFF_CARRYING is stale: update pdna_layout.h");
 
 /* An object event is an item ball iff it carries the game's ball graphics id — the same
@@ -710,6 +712,28 @@ static void dialog_done(void) {
   v->hud_dirty = true;
 }
 
+/* P450-S6: the visit's touched-flag mask lives in the map lists' borrow (rom_maplist.h ml_mask_*). NULL when the borrow is
+ * not held (lists off): the old direct-commit paths then stay. */
+static uint8_t* ml_mask_ptr(const MapViewState* v) {
+  MlLayout L;
+  if (!v->ml_buf || !ml_layout(v->rc, &L)) return 0;
+  return v->ml_buf + L.off_touched;
+}
+
+/* Stage the visit's switches as ONE held step, iff the mask holds any (a net-zero visit records nothing). Called in Mode 3
+ * (after mgfx_exit) at the map's exit and before a warp, so undoing the warp does not undo the switches. A refusal flips every
+ * masked flag back (the in-RAM block must agree with the card) and says so. The exit save writes it: no write path here. */
+static void map_flags_stage(void) {
+  MapViewState* v = &s_mv;
+  uint8_t* mask = ml_mask_ptr(v);
+  if (!mask || !ml_mask_any(mask)) return;
+  bool ok = v->sb1 && app_hold_sb1("Map flags");
+  int undone = ok ? 0 : ml_mask_rollback(mask, v->sb1, v->game);
+  log_line("maplist: stage Map flags -> %s%s", ok ? "OK" : "REFUSED", ok ? "" : " (rolled back)");
+  ml_mask_clear(mask);
+  if (!ok) s_msg("NOT STAGED", UI_WARN, "Nothing was changed.", undone ? "The switches were undone." : 0);
+}
+
 /* Ask, then write. Returns true if the placement was committed.
  *
  * WHAT THIS WRITES, and why it is the safe mechanism: g3warp_apply touches exactly 8 bytes
@@ -776,6 +800,7 @@ static bool do_drop(void) {
    * so a FAILED flash write would have been invisible too (QA pass 2, defect 2).
    * Mode 3 is where those panels belong; the map is rebuilt afterwards. */
   mgfx_exit();
+  map_flags_stage();                            /* P450-S6: the visit's switches first, as their own step */
   bool ok = g3warp_apply(v->sb1, v->sb2, v->game, &w) && app_hold_sb12("Map warp");   /* #234 s2: staged; the exit save writes it */
   log_line("map: place %u.%u (%d,%d) blocked=%d risky=%d -> %s",
            v->group, v->num, v->cx, v->cy, (int)blocked, (int)risky, ok ? "OK" : "FAILED");
@@ -913,7 +938,8 @@ static bool restore_item_ball(const RomObjectEvent* o) {
 
   mgfx_exit();
   pk_flag_set(v->sb1, v->game, o->flag_id, false);
-  bool ok = app_hold_sb1("Restore item ball");          /* #234 s2: staged; the exit save writes it */
+  uint8_t* vmask = ml_mask_ptr(v);                      /* P450-S6: with the lists' borrow held the restore joins the visit's mask */
+  bool ok = vmask ? ml_mask_flip(vmask, o->flag_id) : app_hold_sb1("Restore item ball");   /* #234 s2: staged at the exit / the exit save writes it */
   log_line("map: restore ball flag %u item %u on %u.%u (%d,%d) -> %s",
            o->flag_id, it, v->group, v->num, o->x, o->y, ok ? "OK" : "FAILED");
   if (ok) s_msg("RESTORED", UI_OK, nm ? nm : "The item", "is back on the ground.");
@@ -1012,6 +1038,8 @@ typedef struct {
   int           ln;
   int           this_map;    /* the map table index of the map the player is on, -1 if none */
   bool          trainers_ok;
+  uint8_t*      mask;        /* P450-S6: the visit's touched-flag mask (borrow part, ML_MASK_BYTES) */
+  bool          flipped;     /* a switch happened while these ops were up: the map's overlay is stale */
 } Ml3;
 
 /* Called by the scan after every map, with the ROM unmapped-safe: the bracket is closed around the
@@ -1060,6 +1088,7 @@ static bool ml3_prepare(void* vc) {
   c->cap = ml_list_cap(&c->L);
   c->idx = c->lrows + c->cap;
   c->bm = buf + c->L.off_tseen;
+  c->mask = buf + c->L.off_touched;
   c->this_map = -1;
   for (int i = 0; i < c->nmaps; i++)
     if (c->maps[i].group == v->group && c->maps[i].num == v->num) { c->this_map = i; break; }
@@ -1196,7 +1225,34 @@ static bool ml3_jump(void* vc, int list, int k) {
   return true;
 }
 
-static const MlOps k_ml3_ops = { ml3_prepare, ml3_count, ml3_marked, ml3_open_list, ml3_idx_buf, ml3_row_text, ml3_jump };
+/* ---- P450-S6: the A switch. The flag flips in the live SaveBlock1 (v->sb1) and the same bit in the visit's mask; the
+ * save is staged once, at the exit or before a warp (map_flags_stage), and written by the existing exit save. ---- */
+static bool ml3_can_edit(void* vc) { (void)vc; return app_can_edit(); }
+static const char* ml3_why(void* vc) { (void)vc; return app_readonly_why(); }
+
+static int ml3_sw_kind(void* vc, int list, int k, int* shared) {
+  const Ml3* c = (const Ml3*)vc;
+  if (k < 0 || k >= c->ln || !shared) return -1;
+  const MlRow* r = &c->rows[c->lrows[k]];
+  *shared = (int)r->shared;
+  return ml_sw_kind(list, ML_ROW_CLASS(r), pk_flag_get(c->v->sb1, c->v->game, r->flag));
+}
+
+static bool ml3_flip(void* vc, int list, int k) {
+  Ml3* c = (Ml3*)vc;
+  (void)list;
+  if (k < 0 || k >= c->ln || !c->mask || !c->v->sb1) return false;
+  const MlRow* r = &c->rows[c->lrows[k]];
+  if ((int)r->flag >= pk_flags_count(c->v->game)) return false;
+  pk_flag_set(c->v->sb1, c->v->game, r->flag, !pk_flag_get(c->v->sb1, c->v->game, r->flag));
+  if (!ml_mask_flip(c->mask, r->flag)) { pk_flag_set(c->v->sb1, c->v->game, r->flag, !pk_flag_get(c->v->sb1, c->v->game, r->flag)); return false; }
+  c->flipped = true;
+  log_line("maplist: flip flag %u (%s) list %d row %d", (unsigned)r->flag, pk_flag_get(c->v->sb1, c->v->game, r->flag) ? "set" : "clear", list, k);
+  return true;
+}
+
+static const MlOps k_ml3_ops = { ml3_prepare, ml3_count, ml3_marked, ml3_open_list, ml3_idx_buf, ml3_row_text, ml3_jump,
+                                 ml3_can_edit, ml3_why, ml3_sw_kind, ml3_flip };
 
 /* START on an empty tile (or START on the info page): the lists. Leaves Mode 0 first (the shared Mode-3
  * UI draws over the tileset VRAM, as restore_item_ball's panels do) and rebuilds the map after. */
@@ -1275,6 +1331,27 @@ static void mlp_back(void* vc) {
   mgfx_panel_win(1);
 }
 
+/* P450-S6: a switch dialog over the panel, in the map's own Mode 0 (the same discipline as map_dialog: the map layers go off,
+ * BG0's tte draws, nothing in VRAM is touched, so there is nothing to reload). Body lines are at most 28 glyphs (8 px at x=8). */
+static bool mlp_ask(void* vc, const char* title, const char* const* lines, int nl, bool yesno) {
+  (void)vc;
+  REG_DISPCNT = DCNT_MODE0 | DCNT_BG0;
+  tte_erase_screen();
+  tte_set_pos(8, 30); tte_write(title);
+  for (int i = 0; i < nl && i < 4; i++) {
+    char b[PDNA_ML_DLG_COLS + 1];
+    int n = 0;
+    for (; n < PDNA_ML_DLG_COLS && lines[i][n]; n++) b[n] = (lines[i][n] >= 32 && lines[i][n] < 127 && lines[i][n] != '#') ? lines[i][n] : '?';
+    b[n] = 0;
+    tte_set_pos(8, 50 + i * 12); tte_write(b);
+  }
+  tte_set_pos(8, 108); tte_write(yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  u16 k = s_wait(KEY_A | KEY_B);
+  s_flush_keys();
+  dialog_done();
+  return (k & KEY_A) != 0;
+}
+
 static void mlp_widen(void* vc, bool wide) {
   (void)vc;
   mgfx_panel_win(wide ? 2 : 1);
@@ -1282,7 +1359,7 @@ static void mlp_widen(void* vc, bool wide) {
 
 /* START on an empty tile / on the info page: the panel. A first scan (no rows yet) goes through the full-screen
  * path's progress line first (Mode 3, then the map is rebuilt), then the panel opens on the finished rows. */
-static void __attribute__((noinline)) map_open_panel(void) {
+static void __attribute__((noinline)) map_open_panel_run(void) {
   MapViewState* v = &s_mv;
   if (!v->ml_buf) { snd_deny(); return; }
   Ml3 c;
@@ -1308,7 +1385,7 @@ static void __attribute__((noinline)) map_open_panel(void) {
     mgfx_z0_show();
     sprites_follow();
   }
-  const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen };
+  const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask };
   mgfx_panel_win(1);
   s_flush_keys();
   int r = maplist_panel(&k_ml3_ops, &c, &env);
@@ -1317,11 +1394,20 @@ static void __attribute__((noinline)) map_open_panel(void) {
   v->hud_dirty = true;
   if (v->fatal) return;
   s_flush_keys();
-  if (r == MLP_STAY) return;
+  if (r == MLP_STAY) {
+    if (c.flipped) {                                   /* S6: the map's overlay (taken balls, hidden people) must show the new flags */
+      bool cib = v->in_base;
+      if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;
+      v->in_base = cib;
+    }
+    return;
+  }
   if (r == MLP_FAIL) snd_deny();
   /* B, a panel with nothing to show, or View: full screen: back to where it was opened (the full lists then start
    * from the same spot the panel did, so their B returns here too) */
   if (v->group != og || v->num != on) {
+    if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
+  } else if (c.flipped) {
     if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
   } else {
     v->cx = ox; v->cy = oy;
@@ -1329,6 +1415,19 @@ static void __attribute__((noinline)) map_open_panel(void) {
   }
   v->in_base = ib;
   if (r == MLP_FULL) map_open_lists();
+}
+
+/* P450-S6: the panel is a 1:1 view, so it forces zoom 0 while it is up; whichever way it ends (START, B, View: full screen)
+ * the zoom the map had before is rebuilt. */
+static void __attribute__((noinline)) map_open_panel(void) {
+  MapViewState* v = &s_mv;
+  int oz = v->zoom;
+  map_open_panel_run();
+  if (oz != 0 && v->zoom == 0 && !v->fatal) {
+    v->zoom = oz; gfx.ring_valid = false;
+    camera_refresh();
+    v->hud_dirty = true;
+  }
 }
 
 static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
@@ -2016,6 +2115,7 @@ hud_done:
 
   moam_shutdown();
   mgfx_exit();
+  map_flags_stage();                                    /* P450-S6: the visit's switches, one "Map flags" step, BEFORE the borrow goes back */
   /* P450-S5a: give the borrow back, in this order (MAP-LISTS-DESIGN 3). */
   if (s_rf.open) fastseek_disarm(&s_rf.f);             /* idempotent; not gated on ml_armed */
   v->ml_armed = false;

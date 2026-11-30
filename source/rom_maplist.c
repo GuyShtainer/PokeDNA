@@ -9,7 +9,7 @@
 #define HDR_BYTES    24u
 #define FS_BYTES     520u      /* DWORD[130] = (2 + 2 * 64) * 4                         */
 #define WIN_BYTES    ((uint32_t)sizeof(RomScriptWin))
-#define TOUCH_BYTES  300u      /* one bit per save flag (2,400)                          */
+#define TOUCH_BYTES  ML_MASK_BYTES      /* one bit per save flag (2,400)                          */
 #define HPOOL_BYTES  96u       /* 16 x (x, y, flag) for the map overlay (S8)             */
 #define FLAG_BYTES   300u
 #define MAX_MAPS     600
@@ -502,6 +502,52 @@ const char* ml_state_word(int list, int cls, bool flag_set) {
       if (cls == ML_C_TEMP)  return PDNA_ML_S_TEMP;
       if (cls == ML_C_RESET) return PDNA_ML_S_RESETS;
       return flag_set ? PDNA_ML_S_HIDDEN : PDNA_ML_S_SHOWN;
+  }
+}
+
+/* ---- P450-S6: the touched mask and the switch kinds ---- */
+bool ml_mask_flip(uint8_t* mask, int flag) {
+  if (!mask || flag < 0 || flag >= ML_MASK_BITS) return false;
+  mask[flag >> 3] = (uint8_t)(mask[flag >> 3] ^ (1u << (flag & 7)));
+  return true;
+}
+
+bool ml_mask_any(const uint8_t* mask) {
+  if (!mask) return false;
+  for (uint32_t i = 0; i < ML_MASK_BYTES; i++) if (mask[i]) return true;
+  return false;
+}
+
+int ml_mask_rollback(const uint8_t* mask, uint8_t* sb1, PkGame game) {
+  if (!mask || !sb1) return 0;
+  int n = 0;
+  for (int f = 0; f < ML_MASK_BITS; f++) {
+    if (!((mask[f >> 3] >> (f & 7)) & 1)) continue;
+    pk_flag_set(sb1, game, f, !pk_flag_get(sb1, game, f));
+    n++;
+  }
+  return n;
+}
+
+void ml_mask_clear(uint8_t* mask) {
+  if (mask) memset(mask, 0, ML_MASK_BYTES);
+}
+
+int ml_sw_kind(int list, int cls, bool flag_set) {
+  switch (list) {
+    case ML_LIST_ITEMS:
+    case ML_LIST_HIDDEN:   return cls == ML_C_PLAIN ? ML_SW_FREE : ML_SW_NO_GATE;
+    case ML_LIST_TRAINERS:
+      if (cls == ML_C_PLAIN) return ML_SW_FREE;
+      if (cls == ML_C_STORY) return flag_set ? ML_SW_WARN_TRAINER_READY : ML_SW_WARN_TRAINER_BEATEN;
+      return ML_SW_NO_GATE;                       /* gated, or a class a trainer never has */
+    case ML_LIST_PEOPLE:
+      if (cls == ML_C_PLAIN)  return ML_SW_WARN_PEOPLE;
+      if (cls == ML_C_OBJECT) return ML_SW_WARN_OBJECT;
+      if (cls == ML_C_TEMP)   return ML_SW_NO_TEMP;
+      if (cls == ML_C_RESET)  return ML_SW_NO_RESET;
+      return ML_SW_NO_GATE;
+    default:               return ML_SW_NO_GATE;
   }
 }
 

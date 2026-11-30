@@ -3091,6 +3091,59 @@ int main(void) {
     T(PDNA_ML_INFO_FOOT, 4);
     T(PDNA_ML_PANEL_FOOT, 4);   /* S5c: the panel's bottom-bar footer is fixed 8-px glyphs on BG0 */
     T(PDNA_ML_CHOOSE_FOOT, 4);
+    T(PDNA_ML_PANEL_FOOT_SW, 4);   /* S6: switch footer, fixed 8-px glyphs */
+    PF(PDNA_ML_LIST_FOOT_SW, PDNA_PICKROWS_FOOT_X, PDNA_PICKROWS_FOOT_W);
+    PF(PDNA_ML_DLG_RO_L, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_RO_L) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg RO_L > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_PEOPLE_1, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_PEOPLE_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg PEOPLE_1 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_PEOPLE_2, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_PEOPLE_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg PEOPLE_2 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_PEOPLE_3, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_PEOPLE_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg PEOPLE_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_OBJECT_1, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_OBJECT_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OBJECT_1 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_OBJECT_2, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_OBJECT_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OBJECT_2 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_OBJECT_3, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_OBJECT_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OBJECT_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_READY_1, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_READY_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg READY_1 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_READY_2, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_READY_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg READY_2 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_READY_3, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_READY_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg READY_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_BEATEN_1, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_BEATEN_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg BEATEN_1 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_BEATEN_2, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_BEATEN_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg BEATEN_2 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_BEATEN_3, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_BEATEN_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg BEATEN_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_TEMP_1, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_TEMP_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg TEMP_1 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_TEMP_2, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_TEMP_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg TEMP_2 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_TEMP_3, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_TEMP_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg TEMP_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_RESET_1, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_RESET_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg RESET_1 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_RESET_2, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_RESET_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg RESET_2 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_RESET_3, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_RESET_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg RESET_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_GATE_1, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_GATE_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg GATE_1 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_GATE_2, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_GATE_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg GATE_2 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_GATE_3, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_GATE_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg GATE_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_YES, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_YES) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg YES > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_OK, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_OK) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OK > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_SHARED_1, 16, 208);
+    T(PDNA_ML_DLG_SHARED_T, 16);
+    { char b[48]; snprintf(b, sizeof b, PDNA_ML_DLG_SHARE, 99); PF(b, 16, 208); if ((int)strlen(b) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg share\n"); fails++; } }
   }
 
   /* ==== P450-S5b: the list footer, the chooser, the row columns, the state words ==== */

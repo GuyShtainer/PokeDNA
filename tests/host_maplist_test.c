@@ -492,7 +492,38 @@ static void test_fit_name(void) {
   }
 }
 
+/* ---- P450-S6: the touched mask, the rollback and the switch kinds (pure, no ROM) ---- */
+static void test_mask(void) {
+  uint8_t m[ML_MASK_BYTES], sb1[16000];
+  memset(m, 0, sizeof m); memset(sb1, 0, sizeof sb1);
+  CHECK(!ml_mask_any(m), "an empty mask has nothing");
+  CHECK(ml_mask_flip(m, 0x3E8) && ml_mask_any(m), "flip sets a bit");
+  CHECK(ml_mask_flip(m, 0x3E8) && !ml_mask_any(m), "a double flip leaves the mask empty");
+  CHECK(!ml_mask_flip(m, -1) && !ml_mask_flip(m, ML_MASK_BITS) && !ml_mask_any(m), "out of range is refused");
+  CHECK(ml_mask_flip(m, 0) && ml_mask_flip(m, 2399) && m[0] == 1 && m[299] == 0x80, "first and last bits");
+  pk_flag_set(sb1, PK_EMERALD, 0, true); pk_flag_set(sb1, PK_EMERALD, 2399, true);
+  pk_flag_set(sb1, PK_EMERALD, 77, true);                       /* untouched bystander */
+  CHECK(ml_mask_rollback(m, sb1, PK_EMERALD) == 2, "rollback flips exactly the masked flags");
+  CHECK(!pk_flag_get(sb1, PK_EMERALD, 0) && !pk_flag_get(sb1, PK_EMERALD, 2399) && pk_flag_get(sb1, PK_EMERALD, 77),
+        "rollback restores the masked flags and leaves the others");
+  ml_mask_clear(m);
+  CHECK(!ml_mask_any(m), "clear empties the mask");
+  CHECK(ml_mask_rollback(m, sb1, PK_EMERALD) == 0 && ml_mask_rollback(0, sb1, PK_EMERALD) == 0, "an empty or null mask rolls back nothing");
+  /* the switch kinds (design 4) */
+  CHECK(ml_sw_kind(ML_LIST_ITEMS, ML_C_PLAIN, true) == ML_SW_FREE, "item free");
+  CHECK(ml_sw_kind(ML_LIST_HIDDEN, ML_C_GATED, false) == ML_SW_NO_GATE, "hidden gated refused");
+  CHECK(ml_sw_kind(ML_LIST_TRAINERS, ML_C_PLAIN, false) == ML_SW_FREE, "plain trainer free");
+  CHECK(ml_sw_kind(ML_LIST_TRAINERS, ML_C_STORY, false) == ML_SW_WARN_TRAINER_BEATEN, "story trainer, flag clear (ready) -> beaten warning");
+  CHECK(ml_sw_kind(ML_LIST_TRAINERS, ML_C_STORY, true) == ML_SW_WARN_TRAINER_READY, "story trainer, flag set (beaten) -> ready warning");
+  CHECK(ml_sw_kind(ML_LIST_TRAINERS, ML_C_GATED, true) == ML_SW_NO_GATE, "gated trainer refused");
+  CHECK(ml_sw_kind(ML_LIST_PEOPLE, ML_C_PLAIN, true) == ML_SW_WARN_PEOPLE, "plain person warns");
+  CHECK(ml_sw_kind(ML_LIST_PEOPLE, ML_C_OBJECT, true) == ML_SW_WARN_OBJECT, "object person warns");
+  CHECK(ml_sw_kind(ML_LIST_PEOPLE, ML_C_TEMP, true) == ML_SW_NO_TEMP, "temp person refused");
+  CHECK(ml_sw_kind(ML_LIST_PEOPLE, ML_C_RESET, true) == ML_SW_NO_RESET, "reset person refused");
+}
+
 int main(int argc, char** argv) {
+  test_mask();
   test_fit_name();
   static uint8_t buf[20000] __attribute__((aligned(4)));
   int tested = 0;
