@@ -93,6 +93,17 @@ const RomObjectEvent* moam_npc_at(int mx, int my);
 void moam_drop_gfx_range(uint16_t lo, uint16_t hi);
 bool moam_add_sprite(uint16_t gfx_id, int mx, int my);
 
+/* ---- P450-S8: hidden-item markers ------------------------------------------------------
+ * Hand map_oam the map lists' borrow part for them (MOAM_MARK_POOL_BYTES, 4-aligned: 16 x {x, y, flag} u16) once, right
+ * after the borrow is taken, and NULL before it is given back. moam_load_map() then fills it from the map's bg events (kind 7)
+ * and draws one marker per hidden item on its own OAM entries (never counted against the NPC slots): bright while the save's
+ * flag is clear, small and dim once it is set. With no pool there are no markers.
+ * Hidden PEOPLE (an object whose flag is set) are no longer skipped: each takes an NPC slot and draws one marker tile. */
+#define MOAM_MARK_POOL_BYTES 96
+void moam_set_marker_pool(uint8_t* pool);
+/* true when a hidden-item marker sits on (mx,my); *flag (optional) gets its save flag. */
+bool moam_marker_at(int mx, int my, uint16_t* flag);
+
 /* ---- the player, and grab & drop -------------------------------------------
  * The player's own sprite comes from the same tables (graphics id 0 = Brendan walking,
  * 8 = May; the caller decides from the save's playerGender).

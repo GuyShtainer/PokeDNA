@@ -734,6 +734,32 @@ static void map_flags_stage(void) {
   if (!ok) s_msg("NOT STAGED", UI_WARN, "Nothing was changed.", undone ? "The switches were undone." : 0);
 }
 
+/* P450-S6/S8: the ONE flag switch. Flips `flag` in the live SaveBlock1 and in the visit's mask; the save is staged once (map_flags_stage)
+ * and written by the exit save. false (nothing changed) when there is no mask/save, the flag is outside the save, or the mask refuses. */
+static bool map_flag_toggle(MapViewState* v, uint8_t* mask, uint16_t flag) {
+  if (!mask || !v->sb1 || (int)flag >= pk_flags_count(v->game)) return false;
+  bool was = pk_flag_get(v->sb1, v->game, flag);
+  pk_flag_set(v->sb1, v->game, flag, !was);
+  if (!ml_mask_flip(mask, flag)) { pk_flag_set(v->sb1, v->game, flag, was); return false; }
+  return true;
+}
+
+/* P450-S8: START on a hidden item's marker. Omega only (app_can_edit); the same switch the lists' A runs, no dialog, no map rebuild (the marker
+ * redraws from the save's flag on the next frame). */
+static void hidden_item_switch(uint16_t flag) {
+  MapViewState* v = &s_mv;
+  uint8_t* mask = ml_mask_ptr(v);
+  if (!app_can_edit()) {
+    map_dialog("READ-ONLY", app_readonly_why(), "Cannot switch items.", "A ok", KEY_A | KEY_B);
+    dialog_done();
+    return;
+  }
+  if (!map_flag_toggle(v, mask, flag)) { snd_deny(); return; }
+  log_line("maplist: hidden item flag %u -> %s on %u.%u", (unsigned)flag, pk_flag_get(v->sb1, v->game, flag) ? "set" : "clear", v->group, v->num);
+  snd_ok();
+  v->hud_dirty = true;
+}
+
 /* Ask, then write. Returns true if the placement was committed.
  *
  * WHAT THIS WRITES, and why it is the safe mechanism: g3warp_apply touches exactly 8 bytes
@@ -1010,6 +1036,7 @@ static void ml_borrow_begin(MapViewState* v, uint8_t* buf) {
   memset(buf + L.off_fastseek, 0, L.off_window - L.off_fastseek);             /* fastseek.h rule 3 */
   memset(buf + L.off_touched, 0, L.off_overlay - L.off_touched);              /* touched mask + hidden pool, once */
   v->ml_buf = buf;
+  if (L.off_overlay - L.off_hidden_pool >= MOAM_MARK_POOL_BYTES) moam_set_marker_pool(buf + L.off_hidden_pool);   /* P450-S8: the hidden-item markers' pool */
   if (s_rf.open) {
     rmbl_pause();
     int frags = fastseek_arm(&s_rf.f, (DWORD*)(void*)(buf + L.off_fastseek),
@@ -1243,9 +1270,7 @@ static bool ml3_flip(void* vc, int list, int k) {
   (void)list;
   if (k < 0 || k >= c->ln || !c->mask || !c->v->sb1) return false;
   const MlRow* r = &c->rows[c->lrows[k]];
-  if ((int)r->flag >= pk_flags_count(c->v->game)) return false;
-  pk_flag_set(c->v->sb1, c->v->game, r->flag, !pk_flag_get(c->v->sb1, c->v->game, r->flag));
-  if (!ml_mask_flip(c->mask, r->flag)) { pk_flag_set(c->v->sb1, c->v->game, r->flag, !pk_flag_get(c->v->sb1, c->v->game, r->flag)); return false; }
+  if (!map_flag_toggle(c->v, c->mask, r->flag)) return false;
   c->flipped = true;
   log_line("maplist: flip flag %u (%s) list %d row %d", (unsigned)r->flag, pk_flag_get(c->v->sb1, c->v->game, r->flag) ? "set" : "clear", list, k);
   return true;
@@ -1827,6 +1852,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       const RomWarp* w = warp_at(v->cx, v->cy);
       const RomObjectEvent* soe = moam_npc_at(v->cx, v->cy);
       uint8_t dg = 0, dn = 0;
+      uint16_t mkf = 0;
       if (soe && is_item_ball(soe)) {
         if (!ball_taken(soe)) { snd_deny(); }
         else if (!restore_item_ball(soe)) { /* it says why itself */ }
@@ -1870,6 +1896,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
           }
           if (v->fatal) break;
         }
+      } else if (!w && !soe && moam_marker_at(v->cx, v->cy, &mkf)) {
+        hidden_item_switch(mkf);                   /* P450-S8: a hidden item under the cursor, like a ball's put-it-back */
+        if (v->fatal) break;
       } else if (!w && dive_conn(ROM_CONN_DIVE, &dg, &dn)) {
         snd_ok();
         v->base_id = 0;
@@ -2045,6 +2074,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         v->hud_dirty = false;
         goto hud_done;
       }
+      uint16_t hmf = 0;
       const RomObjectEvent* oe = moam_npc_at(v->cx, v->cy);
       if (oe && is_item_ball(oe)) {
         /* Which item, straight from the ball's own script. rom_script_item_ball returns 0
@@ -2063,12 +2093,18 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
                 : !oe->flag_id      ? "no flag - cannot restore"
                 :                     "START put it back");
       } else if (oe) {
+        bool hid = ball_taken(oe);                       /* P450-S8: not a ball here, so a set flag means the person is hidden */
         siprintf(l, "NPC g%-3u mv%-2u %s", oe->graphics_id, oe->movement_type,
-                 oe->trainer_type ? "TRAINER" : "");
+                 hid ? PDNA_ML_S_HIDDEN : oe->trainer_type ? "TRAINER" : "");
         tte_set_pos(4, 132); tte_write(l);
         siprintf(l, "flag %u  elev %u  %s", oe->flag_id, oe->elevation,
                  warp_at(v->cx, v->cy) ? "START enter" : "START talk");
         tte_set_pos(4, 141); tte_write(l);
+      } else if (!warp_at(v->cx, v->cy) && moam_marker_at(v->cx, v->cy, &hmf)) {
+        bool htaken = v->sb1 && pk_flag_get(v->sb1, v->game, hmf);   /* P450-S8: a hidden item under the cursor */
+        siprintf(l, PDNA_ML_HUD_HIDDEN_FMT, ml_state_word(ML_LIST_HIDDEN, ML_C_PLAIN, htaken));
+        tte_set_pos(4, 132); tte_write(l);
+        tte_set_pos(4, 141); tte_write(htaken ? PDNA_ML_HUD_H_BACK : PDNA_ML_HUD_H_TAKE);
       } else {
         uint8_t hg, hn;
         const char* act = warp_at(v->cx, v->cy)              ? "START enter"
@@ -2114,6 +2150,7 @@ hud_done:
   }
 
   moam_shutdown();
+  moam_set_marker_pool(0);                              /* P450-S8: the pool is the borrow's; map_oam lets go before it goes back */
   mgfx_exit();
   map_flags_stage();                                    /* P450-S6: the visit's switches, one "Map flags" step, BEFORE the borrow goes back */
   /* P450-S5a: give the borrow back, in this order (MAP-LISTS-DESIGN 3). */
