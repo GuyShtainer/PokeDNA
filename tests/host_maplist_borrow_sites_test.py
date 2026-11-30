@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Guy Shtainer
+"""host_maplist_borrow_sites_test.py -- source pins for P450-S5a, the map lists' borrow of g_entries.
+
+  B1  map_view takes the borrow AFTER the "MAP LOAD FAILED" return and releases it AFTER moam_shutdown().
+  B2  no `return` sits between the acquire and the release (a return there would leak the borrow).
+  B3  every function that names g_entries in code, other than the borrow pair, bumps g_box_swap_gen
+      (the reuse check trusts the counter: a writer that forgets it lets stale rows be reused).
+  B4  app_box_swap_acquire bumps the counter too (a box-screen borrow in between must kill the reuse).
+Each pin carries a self-mutation that must turn it red.
+
+    python3 tests/host_maplist_borrow_sites_test.py
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MAIN = (ROOT / "source" / "pdna_main.c").read_text()
+MAP = (ROOT / "source" / "pdna_map.c").read_text()
+
+# functions that name g_entries but only read it (the canary check), or are the borrow itself
+READERS_OK = {"app_box_swap_canary_ok"}
+
+
+def strip(t):
+    """Blank comments, string and char literals (keeps newlines) so a pin never matches prose."""
+    out, i, n = [], 0, len(t)
+    while i < n:
+        if t.startswith("/*", i):
+            j = t.index("*/", i + 2) + 2
+            out.append(re.sub(r"[^\n]", "", t[i:j]))
+            i = j
+        elif t.startswith("//", i):
+            j = t.find("\n", i)
+            i = n if j < 0 else j
+        elif t[i] in "\"'":
+            q, j = t[i], i + 1
+            while t[j] != q:
+                j += 2 if t[j] == "\\" else 1
+            out.append(q + q)
+            i = j + 1
+        else:
+            out.append(t[i])
+            i += 1
+    return "".join(out)
+
+
+def functions(s):
+    """[(name, body)] of every top-level function in comment-free text."""
+    res, depth, start = [], 0, None
+    for k, ch in enumerate(s):
+        if ch == "{":
+            if depth == 0:
+                pre = s[:k].rstrip()
+                start = None
+                if pre.endswith(")"):
+                    d = 0
+                    for q in range(len(pre) - 1, -1, -1):
+                        d += pre[q] == ")"
+                        d -= pre[q] == "("
+                        if d == 0:
+                            break
+                    m = re.search(r"(\w+)\s*$", pre[:q])
+                    start = (m.group(1) if m else "?", k)
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0 and start:
+                res.append((start[0], s[start[1]:k + 1]))
+                start = None
+    return res
+
+
+def checks(main_src, map_src):
+    out = []
+    ms = strip(map_src)
+    mv = dict(functions(ms)).get("map_view", "")
+    if not mv:
+        return ["B1: map_view not found in pdna_map.c"]
+    fail = mv.find("MAP LOAD FAILED")
+    acq = mv.find("app_box_swap_acquire(")
+    sd = mv.find("moam_shutdown();", acq if acq >= 0 else 0)
+    rel = mv.find("app_box_swap_release();")
+    # string literals are blanked by strip(), so locate the failure return by its s_msg call
+    fmsg = mv.find("s_msg(")
+    ret_after_load = mv.find("return;", fmsg if fmsg >= 0 else 0)
+    if acq < 0 or rel < 0 or sd < 0:
+        out.append("B1: map_view must call app_box_swap_acquire, moam_shutdown and app_box_swap_release")
+        return out
+    if not (ret_after_load >= 0 and ret_after_load < acq):
+        out.append("B1: the acquire must come AFTER the load-failure return")
+    if not (sd < rel):
+        out.append("B1: the release must come AFTER moam_shutdown()")
+    if re.search(r"\breturn\b", mv[acq:rel]):
+        out.append("B2: a `return` sits between app_box_swap_acquire and app_box_swap_release")
+    if len(re.findall(r"app_box_swap_acquire\(", mv)) != 1 or len(re.findall(r"app_box_swap_release\(", mv)) != 1:
+        out.append("B2: map_view must hold exactly one acquire and one release")
+    ss = strip(main_src)
+    fns = functions(ss)
+    named = [(n, b) for n, b in fns if re.search(r"\bg_entries\b", b)]
+    if not named:
+        out.append("B3: no function names g_entries (parser broke)")
+    for n, b in named:
+        if n in READERS_OK:
+            continue
+        if "g_box_swap_gen++" not in b:
+            out.append(f"B3: {n}() names g_entries but does not bump g_box_swap_gen")
+    byname = dict(fns)
+    for n in ("sort_entries", "scan_dir", "browse_pick", "app_box_swap_acquire"):
+        b = byname.get(n, "")
+        if "g_box_swap_gen++" not in b:
+            out.append(f"B4: {n}() must bump g_box_swap_gen")
+    return out
+
+
+def selftest():
+    bad = 0
+    mut = [
+        ("acquire before the load check", lambda m, s: (m.replace("app_box_swap_acquire(ML_BORROW_BYTES);", "0;", 1).replace("MAP LOAD FAILED", "app_box_swap_acquire(1); MAP LOAD FAILED", 1), s)),
+        ("a return inside the borrow", lambda m, s: (m.replace("v->ml_held = ml_mem != 0;", "v->ml_held = ml_mem != 0; if (!ml_mem) return;", 1), s)),
+        ("release before moam_shutdown", lambda m, s: (m.replace("moam_shutdown();\n  mgfx_exit();", "app_box_swap_release();\n  moam_shutdown();\n  mgfx_exit();", 1), s)),
+        ("browse_pick forgets the counter", lambda m, s: (m, re.sub(r"g_box_swap_gen\+\+;[^\n]*\n(?=(?:(?!\n}).)*g_entries)", "", s, count=0) if False else s.replace("  g_box_swap_gen++;                                /* P450-S5a: hands g_entries to the browser */", "", 1))),
+        ("sort_entries forgets the counter", lambda m, s: (m, s.replace("  g_box_swap_gen++;                                /* P450-S5a: writes the browser entries */", "", 1))),
+    ]
+    for label, fn in mut:
+        m2, s2 = fn(MAP, MAIN)
+        if (m2, s2) == (MAP, MAIN):
+            print(f"SELFTEST BROKEN: mutation '{label}' did not change the source")
+            bad += 1
+        elif not checks(s2, m2):
+            print(f"SELFTEST FAIL: mutation '{label}' stayed green")
+            bad += 1
+    return bad
+
+
+def main():
+    errs = checks(MAIN, MAP)
+    for e in errs:
+        print("FAIL:", e)
+    bad = selftest()
+    print(f"host_maplist_borrow_sites_test: {'FAIL' if errs or bad else 'PASS'}")
+    return 1 if errs or bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3076,6 +3076,21 @@ int main(void) {
         }
   }
 
+  /* ==== P450-S5a map lists: worst-case counts (3-digit) in every row, the note, progress, HUD word, footer ==== */
+  {
+    char b[96];
+    snprintf(b, sizeof b, PDNA_ML_ROW_ITEMS, 999, 999);    PF(b, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    snprintf(b, sizeof b, PDNA_ML_ROW_HIDDEN, 999, 999);   PF(b, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    snprintf(b, sizeof b, PDNA_ML_ROW_TRAINERS, 999, 999); PF(b, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    snprintf(b, sizeof b, PDNA_ML_ROW_PEOPLE, 999, 999);   PF(b, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    snprintf(b, sizeof b, PDNA_ML_PROGRESS_FMT, 999, 999); PF(b, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    PF(PDNA_ML_PEOPLE_NOTE, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    PF(PDNA_ML_FULL, PDNA_ML_TEXT_X, PDNA_ML_TEXT_W);
+    T(PDNA_ML_TITLE, 4);
+    T(PDNA_ML_HUD_START, 4);
+    T(PDNA_ML_INFO_FOOT, 4);
+  }
+
   printf("\n%d checks, %d FAILED\n", checks, fails);
   return fails ? 1 : 0;
 }
