@@ -460,6 +460,44 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_F_VIEW          "View: %s"
 #define PDNA_ML_V_VIEW_PANEL    "panel"
 #define PDNA_ML_V_VIEW_FULL     "full screen"
+/* P450-S6: the A switch (MAP-LISTS-DESIGN 4, 5). Footers with A on an Omega cart; the old START-only strings stay for a
+ * read-only cart. The dialogs draw in BOTH views, so every body line is at most 28 glyphs (the panel's 8 px font at x=8). */
+#define PDNA_ML_LIST_FOOT_SW    "A on/off  START go  SEL filter  <> list"
+#define PDNA_ML_PANEL_FOOT_SW   "A on/off ST go <> list SEL"
+#define PDNA_ML_DLG_COLS        28
+#define PDNA_ML_DLG_YES         "A switch   B cancel"
+#define PDNA_ML_DLG_OK          "A ok"
+#define PDNA_ML_DLG_RO_T        "READ-ONLY"
+#define PDNA_ML_DLG_RO_L        "Cannot switch flags."
+#define PDNA_ML_DLG_NO_T        "CAN'T SWITCH"
+#define PDNA_ML_DLG_PEOPLE_T    "STORY FLAG"
+#define PDNA_ML_DLG_PEOPLE_1    "The story also uses this"
+#define PDNA_ML_DLG_PEOPLE_2    "flag. Switching it may"
+#define PDNA_ML_DLG_PEOPLE_3    "break an event."
+#define PDNA_ML_DLG_OBJECT_T    "STORY OBJECT"
+#define PDNA_ML_DLG_OBJECT_1    "This ball is part of an"
+#define PDNA_ML_DLG_OBJECT_2    "event. Putting it back may"
+#define PDNA_ML_DLG_OBJECT_3    "repeat the event."
+#define PDNA_ML_DLG_TRAINER_T   "STORY TRAINER"
+#define PDNA_ML_DLG_READY_1     "Beating this trainer again"      /* beaten -> ready */
+#define PDNA_ML_DLG_READY_2     "re-runs story events"
+#define PDNA_ML_DLG_READY_3     "(badge, gym state)."
+#define PDNA_ML_DLG_BEATEN_1    "Marking this trainer beaten"     /* ready -> beaten */
+#define PDNA_ML_DLG_BEATEN_2    "skips the badge and story"
+#define PDNA_ML_DLG_BEATEN_3    "events of the win."
+#define PDNA_ML_DLG_SHARE       "%d more share this flag."
+#define PDNA_ML_DLG_TEMP_1      "The game clears this flag"
+#define PDNA_ML_DLG_TEMP_2      "on every map load, so it"
+#define PDNA_ML_DLG_TEMP_3      "can't be switched."
+#define PDNA_ML_DLG_RESET_1     "A map's load script"
+#define PDNA_ML_DLG_RESET_2     "rewrites this flag, so a"
+#define PDNA_ML_DLG_RESET_3     "switch would not last."
+#define PDNA_ML_DLG_GATE_1      "The story decides this"
+#define PDNA_ML_DLG_GATE_2      "fight, not this flag, so"
+#define PDNA_ML_DLG_GATE_3      "it can't be switched."
+/* Byte offsets into pdna_maplist.c's s_ml for the shot chains (asserted there against offsetof). */
+#define PDNA_ML_OFF_OPENS       0     /* u32: how many times a list was (re)built; A must not move it */
+#define PDNA_MV_OFF_ZOOM        76    /* MapViewState.zoom (int); asserted in pdna_map.c */
 #define PDNA_ML_PROG_Y          76                               /* the progress line's y while scanning            */
 #define PDNA_FILT_BAR_X      2
 #define PDNA_FILT_BAR_W    236

@@ -2156,6 +2156,17 @@ MlPanelEnv.place @8 in maplist_panel -> mlp_place
 MlPanelEnv.leave @12 in maplist_panel -> mlp_leave
 MlPanelEnv.back @16 in maplist_panel -> mlp_back
 MlPanelEnv.widen @20 in maplist_panel -> mlp_widen
+# P450-S6 (the A switch): MlOps can_edit=28 why=32 sw_kind=36 flip=40; MlPanelEnv ask=24. ml_switch / ml_ask / pnl_bar are the
+# callers (the compiler renames them; each name the walker reports is declared). Implementations: pdna_map.c ml3_can_edit,
+# ml3_why, ml3_sw_kind, ml3_flip and mlp_ask.
+MlOps.can_edit @28 in ml_switch.constprop.0.isra.0 -> ml3_can_edit
+MlOps.can_edit @28 in pnl_bar.constprop.0 -> ml3_can_edit
+MlOps.can_edit @28 in maplist_open -> ml3_can_edit
+MlOps.why @32 in ml_switch.constprop.0.isra.0 -> ml3_why
+MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> ml3_sw_kind
+MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> ml3_flip
+MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> ml3_marked
+MlPanelEnv.ask @24 in ml_ask -> mlp_ask
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress
