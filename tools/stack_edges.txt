@@ -181,6 +181,15 @@
 # sort-order getter/setter pair (pdna_pick.c's dex_getord_call / dex_setord_call, declared above with
 # `argsites=1`) are two NEW indirect-dispatch wrappers beside getnat/setnat -- the brief's own design
 # ("a getter/setter pair beside getnat/setnat"). Each is exactly one declared site; nothing else moved.
+# 2026-11-30 (lane stackfix): GCC's partial-inlining emitted new `.part.0` clones (font_verify, g1_keyitems_verify,
+# g2_size, identify_g2, gbl_entry_off, br_byte, party_strip_overlay, rgm1_header, rgm2_map, rgm2_tileset,
+# try_loc@rom_gbicon, gen1_open_ranged, rom_gbui_open, pdna_origin_art_portrait) whose dispatch sites the
+# walker matches by the clone's OWN symbol name. Each clone is declared with the SAME targets as its parent
+# (same source line, same function pointer); the `.part.0` name is just where -O2 put the body. The stack_room
+# sites inlined into pdna_origin_art_portrait.part.0 are `s_stack_room_fn(need)` (pdna_origin_art.c:345 body,
+# only registration gb_art_source.c:1238 -> gb_art_stack_room); offset 44 is the coincidental section-anchor offset
+# of s_stack_room_fn (same shape as the BoxSource.can_edit @44 hack above, not a real BoxSource).
+
 count-only-max 53 variant=nor artless=1
 count-only-max 53 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
@@ -661,7 +670,8 @@ impl-optional gbdex_dex_page_begin variants=nor,sd
 # whole global-offset mechanism, at which point these two lines get re-derived
 # properly instead of patched around the collision.
 pdna_origin_art_have argsites=1 -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb
-pdna_origin_art_portrait argsites=3 -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb era_resolver_cb era_resolver_cell_cb g3cross_pic_cb
+pdna_origin_art_portrait argsites=3 -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb era_resolver_cb era_resolver_cell_cb g3cross_pic_cb gb_art_stack_room
+pdna_origin_art_portrait.part.0 argsites=3 -> era_resolver_cb era_resolver_cell_cb g3cross_pic_cb gb_art_stack_room
 # F1 (BACKLOG #84b seventh pass): era_resolver_cb, era_resolver_cell_cb and
 # g3cross_pic_cb widened into THIS declaration's impl list -- they were wrongly
 # `addrtaken-ok` before this pass. pdna_origin_art_portrait itself directly calls
@@ -740,6 +750,7 @@ pdna_origin_art_portrait_by_dex_gen argsites=1 -> gb_art_pic_cb gb_art_have_cb g
 # Site counts verified against this build's disassembly (gen1_open_ranged 7,
 # rom_gblearn_open 2, walk_entry 3, gbl_verify 1).
 gen1_open_ranged argsites=7 -> img_read gb_read fused_gb_slice_read gb_img_read
+gen1_open_ranged.part.0 argsites=7 -> img_read gb_read fused_gb_slice_read gb_img_read
 rom_gblearn_open argsites=2 -> fused_gb_slice_read gb_read
 walk_entry argsites=3 -> fused_gb_slice_read gb_read
 gbl_verify argsites=1 -> fused_gb_slice_read gb_read
@@ -1000,7 +1011,7 @@ G2Writer.wr @4 in refresh_checksums,write_patch.part.0 -> img_wr str_wr
 # walk_entry/gbl_verify above (all the same struct).
 # BACKLOG #373: the table-pointer read moved into gbl_entry_off (shared by moves_at_seeded and
 # the Day-Care rom_gblearn_moves_between) -- same field, same implementation set.
-RomGbLearn.read @4 in rom_gblearn_moves_at_seeded,gbl_entry_off -> fused_gb_slice_read gb_read
+RomGbLearn.read @4 in rom_gblearn_moves_at_seeded,gbl_entry_off,gbl_entry_off.part.0 -> fused_gb_slice_read gb_read
 
 # BACKLOG #206 fixes2 R2 (2026-09-22): bank_collision.c's bank_ident32_collision()
 # and bank_serial_max() (BACKLOG #170 / #223, formerly declared here as two separate
@@ -1059,7 +1070,8 @@ rom_mon_icon_at argsites=1 -> gb_art_read fused_gb_slice_read gb_read
 # registers don't cover, spilled to the stack across the locator's own scan
 # calls). Verified identical (7 / 9) across all three build variants.
 rom_gbui_open argsites=8 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb
-rom_gbui_open_loc argsites=10 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb
+rom_gbui_open.part.0 argsites=10 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb
+rom_gbui_open_loc argsites=11 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb
 # F1/F2 (BACKLOG #84b seventh pass): widened to include rom_gbui.c's 10 `ScanJob.cb`
 # job-table callbacks (g1_*_cb/g2_*_cb, previously `addrtaken-ok` below). rom_gbui.c's
 # OWN file-local `locate`/`scan_multi` (rom_gbui.c:278/458) are BOTH fully inlined into
@@ -1091,13 +1103,13 @@ rom_gbui_open_loc argsites=10 -> fused_gb_slice_read gb_art_read g1_cardframe_cb
 # below is now qualified to the exact callers `--dump-sites` (against a real artless
 # ELF, empty --edges-file so classification is declaration-independent) showed actually
 # resolve a 'field @0' site, cross-checked by reading each caller's own parameter type.
-Scan.read @0 in all_blank.constprop.0,any_nonzero.constprop.0,block_eq,cardgfx_verify,distinct_tiles,font_verify,try_badgeleader_hit,try_pack.constprop.0,anchor_pack,rd@rom_gbui,parse_header@rom_gbui -> fused_gb_slice_read gb_art_read
+Scan.read @0 in all_blank.constprop.0,any_nonzero.constprop.0,block_eq,cardgfx_verify,distinct_tiles,font_verify,font_verify.part.0,try_badgeleader_hit,try_pack.constprop.0,anchor_pack,rd@rom_gbui,parse_header@rom_gbui -> fused_gb_slice_read gb_art_read
 # Each of the callers above takes `const Scan* s` (source/rom_gbui.c, grepped: every
 # one of them) and calls `s->read(...)`; `rd`/`parse_header` are rom_gbui.c's own
 # file-local helpers of that exact name (disambiguated @rom_gbui by the D5b symbol
 # census, since rom_gbicon.c/rom_gbsprite.c each define their OWN same-named statics).
 
-RomGbUi.read @0 in rom_gbui_open,rom_gbui_open_loc,rom_gbui_tile,gbscr_open_inner,g1_keyitems_verify,load_g1_keyitems_bits -> fused_gb_slice_read gb_art_read gbscr_mem_read
+RomGbUi.read @0 in rom_gbui_open,rom_gbui_open.part.0,rom_gbui_open_loc,rom_gbui_tile,gbscr_open_inner,g1_keyitems_verify,g1_keyitems_verify.part.0,load_g1_keyitems_bits -> fused_gb_slice_read gb_art_read gbscr_mem_read
 # g1_keyitems_verify (BACKLOG #99, source/rom_gbui.c:197) added by p84b item 4: it takes
 # `const Scan* s` but rom_gbui.c:25's Scan and RomGbUi both put `read` at offset 0
 # (D5a's contested-offset-0 note above), and g1_keyitems_verify's own `rd(s, ...)` call
@@ -1117,7 +1129,7 @@ RomGbUi.read @0 in rom_gbui_open,rom_gbui_open_loc,rom_gbui_tile,gbscr_open_inne
 # RomGbUi as GbScreen's first embedded member (same offset-0 shape) and dispatches the
 # same way while filling it in.
 
-RomGbIcon.read @0 in parse_header@rom_gbicon,rom_gbicon_kind,rom_gbicon_open_loc,rom_gbicon_tiles,try_loc@rom_gbicon -> gb_art_read fused_gb_slice_read gb_read
+RomGbIcon.read @0 in parse_header@rom_gbicon,rom_gbicon_kind,rom_gbicon_open_loc,rom_gbicon_tiles,try_loc@rom_gbicon,try_loc.part.0@rom_gbicon -> gb_art_read fused_gb_slice_read gb_read
 RomGbIcon.read @0 in locate@rom_gbicon,scan_one.constprop.0@rom_gbicon -> gb_art_read fused_gb_slice_read gb_read icon_ptrs_cb
 # BACKLOG #201 F2: try_loc@rom_gbicon added to the first group above -- the
 # id_hash/size/menu-window/per-kind-decode verify reads that used to be inlined
@@ -1145,7 +1157,7 @@ locate@rom_gbicon argsites=1 -> gb_art_icon_pass2
 # matches the already-declared rom_gbicon_open_loc registration sites (gb_art_source.c:
 # 362/547) plus gb_read (pdna_gen12.c's own mount path for a fused image).
 
-RomGbSprite.read @0 in parse_header@rom_gbsprite,g1_mew_verify,g2_pal_verify,g2_peers,g2_size,rom_gbsprite_pal,rom_gbsprite_pic_buf,g1_bs_verify,g2_bd_verify,g2_pp_verify,identify_g1,identify_g2 -> gb_art_read fused_gb_slice_read gb_read
+RomGbSprite.read @0 in parse_header@rom_gbsprite,g1_mew_verify,g2_pal_verify,g2_peers,g2_size,g2_size.part.0,identify_g2.part.0,rom_gbsprite_pal,rom_gbsprite_pic_buf,g1_bs_verify,g2_bd_verify,g2_pp_verify,identify_g1,identify_g2 -> gb_art_read fused_gb_slice_read gb_read
 # BACKLOG #185 F1: identify_g1/identify_g2 added -- the
 # locate() refactor that gives gen-restricted registration its own 3-job scan split
 # the old single locate() body into locate()+identify_g1()+identify_g2(), and -O2
@@ -1201,7 +1213,7 @@ ScanJob.cb @0 in scan_multi -> g1_bs_cb g1_dex_cb g1_mew_cb g2_bd_cb g2_pal_cb g
 # rgm1_header/rgm1_tileset/rgm1_block/rgm1_tile2bpp already use. Implementations,
 # from every rgm1_open() call site (grepped pdna_gbmap.c): gbmap_sd_read (SD/artless
 # build) and fused_gb_slice_read (delta build, #ifdef PDNA_DELTA).
-RomGbMap1.read @0 in rgm1_header,rgm1_tileset,rgm1_block,rgm1_tile2bpp,rgm1_block_walkable,gbmap_load_viewport_blocks,pdna_gbmap_gen1 -> gbmap_sd_read fused_gb_slice_read
+RomGbMap1.read @0 in rgm1_header,rgm1_header.part.0,rgm1_tileset,rgm1_block,rgm1_tile2bpp,rgm1_block_walkable,gbmap_load_viewport_blocks,pdna_gbmap_gen1 -> gbmap_sd_read fused_gb_slice_read
 # rgm1_open's OWN scan (rom_gbmap.c's file-local `rd()`/`scan_one()`, both inlined into
 # rgm1_open -- no separate symbol) dispatches through a LOCAL `Scan.read` struct built
 # on rgm1_open's own stack frame, not a heap/argument struct field the walker can key an
@@ -1231,7 +1243,7 @@ scan_one.constprop.0@rom_gbmap argsites=1 -> cb_banks cb_hdr cb_ts
 # field (a RomGbMap2, embedded at GbMap2State offset 0 -- same struct, same field
 # offset 0). Implementations, from every rgm2_open() call site (grepped
 # pdna_gbmap2.c): gbmap2_sd_read (SD/artless build) and fused_gb_slice_read (delta).
-RomGbMap2.read @0 in rgm2_map,rgm2_tileset,gbmap2_load_viewport_blocks -> gbmap2_sd_read fused_gb_slice_read
+RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks -> gbmap2_sd_read fused_gb_slice_read
 # rom_gbmap2.c's OWN file-local `scan_one()` (called 3 times inside rgm2_open, for the
 # 3 code anchors) is NOT inlined/constprop'd per callback here (unlike rom_gbmap.c's
 # 3 constprop clones) -- one shared `scan_one` symbol dispatches through its own
@@ -1262,9 +1274,10 @@ rgm2_colour_palmap argsites=1 -> gbmap2_sd_read fused_gb_slice_read
 # introducing register-dispatch read() calls beyond the ones the
 # RomGbMap2.read@0 declaration above already covers for rgm2_map's OWN body.
 rgm2_map argsites=1 -> gbmap2_sd_read fused_gb_slice_read
+rgm2_map.part.0 argsites=1 -> gbmap2_sd_read fused_gb_slice_read
 rgm2_colour_roof argsites=1 -> gbmap2_sd_read fused_gb_slice_read
 
-Br.rd @0 in br_byte -> gb_art_read fused_gb_slice_read gb_read
+Br.rd @0 in br_byte,br_byte.part.0 -> gb_art_read fused_gb_slice_read gb_read
 # gb_sprite_codec.c's own file-local `Br` bit-reader (line ~28): `GbReadFn rd;` is its
 # first member, filled in by br_init() from whichever GbReadFn its own caller (rom_
 # gbsprite.c's Gen-1/Gen-2 pic decoders) was given -- same implementation family as
@@ -1410,7 +1423,7 @@ AppSrcOps.release @8 in app_mon_menu_readonly -> gb_release_hook gb_move_hook
 AppSrcOps.move @4 in app_mon_menu_readonly -> gb_move_hook
 AppSrcOps.copy_native @12 in app_copy.isra.0 -> gb_copy_native_hook
 AppSrcOps.view @20 in app_mon_menu_readonly,app_mon_menu -> gb_view_hook
-BoxSource.records @20 in clear_origin,drop_held,drop_held_up,drop_held_down_g3,drop_held_down_g3.isra.0,export_box_all,party_strip_overlay,release_box_all -> banksrc_records gbsrc_records pcsrc_records
+BoxSource.records @20 in clear_origin,drop_held,drop_held_up,drop_held_down_g3,drop_held_down_g3.isra.0,export_box_all,party_strip_overlay,party_strip_overlay.part.0,release_box_all -> banksrc_records gbsrc_records pcsrc_records
 # drop_held's own offset-20 call site (BACKLOG #150 S150-7 step 3): `recs =
 # src->records(box);` after bank_down_dispatch() lands the EXACT arm, repainting the
 # grid from the image the GB list just grew into -- added to the existing caller list
@@ -1444,7 +1457,8 @@ AppSrcOps.editable @24 in fetch_pic_ex.constprop.0 -> gb_art_pic_cb gb_art_have_
 AppSrcOps.create @28 in app_mon_menu_readonly -> gb_create_hook
 AppSrcOps.create @28 in pdna_origin_box_art,pdna_origin_box_art_wanted -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb
 BoxSource.get_name @28 in draw_box_banner -> banksrc_get_name gbsrc_get_name pcsrc_get_name
-BoxSource.can_edit @44 in pdna_origin_art_portrait,pdna_origin_box_art -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb
+BoxSource.can_edit @44 in pdna_origin_art_portrait,pdna_origin_box_art -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb gb_art_stack_room
+BoxSource.can_edit @44 in pdna_origin_art_portrait.part.0 -> gb_art_stack_room
 # BoxSource.can_edit@44 has no field site of its OWN anywhere in this build (every
 # real can_edit() dispatch goes through pdna_box's declared argsites=4 spilled class
 # below) -- the offset is real (source/pdna_box.h, verified against the header) but
