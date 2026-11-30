@@ -204,6 +204,8 @@ count-only-max 53 variant=nor
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
 count-only-max 55 variant=delta
+# P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
+count-only-max 54 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
