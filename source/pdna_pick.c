@@ -1779,6 +1779,7 @@ int pick_rows(const char* title, int n, int current,
         if (top + i != sel) row(ex->idx[top + i], 14 + i * rowh, false, ctx);
       if (m && sel >= top && sel < top + vis)
         row(ex->idx[sel], 14 + (sel - top) * rowh, true, ctx);
+      if (!m && ex->empty) (void)ui_ptext_fit(PDNA_ML_TEXT_X, 16, PDNA_ML_TEXT_W, UI_DIM, ex->empty);   /* P450-S5b F5 */
       if (ex->foot) {                                   /* P450-S5b: a caller-owned footer (the map lists name LEFT/RIGHT) */
         (void)ui_ptext_fit(PDNA_PICKROWS_FOOT_X, 152, PDNA_PICKROWS_FOOT_W, UI_DIM, ex->foot);
       } else {
@@ -1802,6 +1803,8 @@ int pick_rows(const char* title, int n, int current,
     mask |= exitk;
     u16 k = s_wait(mask);
     if (ex->top) *ex->top = top;
+    { u16 lr = (u16)(k & exitk & (KEY_LEFT | KEY_RIGHT));      /* P450-S5b F8: a list step is a FRESH press, never an auto-repeat */
+      if (lr && !key_hit(lr)) { k = (u16)(k & ~lr); if (!k) continue; } }
     if (k & KEY_B) return -1;
     else if (k & KEY_A) {
       if (ex->key_out) *ex->key_out = KEY_A;          /* P450-S5b: A on an empty list is not B (key_out tells them apart) */

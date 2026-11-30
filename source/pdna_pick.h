@@ -238,8 +238,10 @@ int pick_rows(const char* title, int n, int current,
  * `key_out`    -- NULL, or set on every return: the exit key, KEY_A for an A press (a pick, or -1 on an empty list), else 0
  *                 (B cancel).
  * `foot`       -- NULL (the classic footer, byte-identical for every other picker), or a caller-owned footer
- *                 string drawn proportional into PDNA_PICKROWS_FOOT_W (it needs a host_textfit entry). */
-typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; const char* foot; } PickRowsEx;
+ *                 string drawn proportional into PDNA_PICKROWS_FOOT_W (it needs a host_textfit entry).
+ * `empty`      -- NULL, or a caller-owned line drawn in the first row's place when the list holds no rows (also a
+ *                 host_textfit entry; P450-S5b: "No entries match this filter."). */
+typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; const char* foot; const char* empty; } PickRowsEx;
 int pick_rows_ex(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
              const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex);

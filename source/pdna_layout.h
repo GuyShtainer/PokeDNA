@@ -394,6 +394,7 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
  * until S6 gives it the switch.
  * The list footer replaces pick_rows' generic one through PickRowsEx.foot; every other picker keeps its footer. */
 #define PDNA_ML_LIST_FOOT       "LEFT/RIGHT list  SEL filter  START go there"
+#define PDNA_ML_MENU_FOOT       "A open  B back"
 #define PDNA_ML_CHOOSE_FOOT     "A change  B done"
 #define PDNA_ML_CHOOSE_TITLE    "LIST AND FILTER"
 #define PDNA_ML_F_LIST          "List: %s"

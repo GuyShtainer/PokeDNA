@@ -111,7 +111,7 @@ static void chooser(MlScreen* m) {
   uint16_t idx[CH_ROWS];
   int cur = 0, top = 0;
   for (int guard = 0; guard < 4096; guard++) {
-    const PickRowsEx ex = { idx, CH_ROWS, PR_ROWH9 | PR_NOSORT, 0, &top, 0, PDNA_ML_CHOOSE_FOOT };
+    const PickRowsEx ex = { idx, CH_ROWS, PR_ROWH9 | PR_NOSORT, 0, &top, 0, PDNA_ML_CHOOSE_FOOT, 0 };
     int r = pick_rows_ex(PDNA_ML_CHOOSE_TITLE, CH_ROWS, cur, choose_row, m, 0, &ex);
     if (r < 0) return;
     cur = r;
@@ -147,7 +147,7 @@ static bool list_screens(MlScreen* m, int list) {
     siprintf(title, "%s%s", k_list_title[list], filter_active(m, list) ? PDNA_ML_FILTERED_SUFFIX : "");
     int key = 0;
     const PickRowsEx ex = { idx, cap, PR_ROWH9 | PR_NOSORT, KEY_SELECT | KEY_LEFT | KEY_RIGHT | KEY_START, &m->top[list], &key,
-                            PDNA_ML_LIST_FOOT };
+                            PDNA_ML_LIST_FOOT, PDNA_ML_NO_ROWS };
     int r = pick_rows_ex(title, n, m->cur[list], list_row, m, 0, &ex);
     if (key == KEY_LEFT)  { list = (list + PDNA_ML_LISTS - 1) % PDNA_ML_LISTS; continue; }
     if (key == KEY_RIGHT) { list = (list + 1) % PDNA_ML_LISTS; continue; }
@@ -186,7 +186,7 @@ bool maplist_open(const MlOps* ops, void* ctx) {
   uint16_t idx[MENU_ROWS];
   int cur = 0, top = 0;
   for (int guard = 0; guard < 4096; guard++) {
-    const PickRowsEx ex = { idx, MENU_ROWS, PR_ROWH9 | PR_NOSORT, 0, &top, 0, 0 };
+    const PickRowsEx ex = { idx, MENU_ROWS, PR_ROWH9 | PR_NOSORT, 0, &top, 0, PDNA_ML_MENU_FOOT, 0 };
     int r = pick_rows_ex(PDNA_ML_TITLE, MENU_ROWS, cur, menu_row, &m, 0, &ex);
     if (r < 0) return false;               /* B */
     bool jumped = list_screens(&m, r);

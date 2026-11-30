@@ -1156,7 +1156,7 @@ static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   bool mark = cls == ML_C_STORY || cls == ML_C_GATED || cls == ML_C_OBJECT;
   char nb[48];
   rmbl_pause();
-  bool ok = ml_row_name(c->v->rc, c->win, r, pn, c->trainers_ok, nb, (int)sizeof nb);
+  bool ok = ml_row_name(c->v->rc, c->win, r, "", c->trainers_ok, nb, (int)sizeof nb);   /* "person N": the place column names the map */
   rmbl_resume();
   if (!ok) strcpy(nb, "?");
   ml_fit_name(name, ncap, nb, mark);       /* bounded: nb is 48 B, name[] is ncap (review F1) */

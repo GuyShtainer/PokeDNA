@@ -477,6 +477,7 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
 
 /* F1: the row-name copy never writes past the caller's name[40] (R/S has 41-char names; nb is 48 B). */
 static void test_fit_name(void) {
+  CHECK(ml_ci_contains("LEADER ROXANNE", "rox") && !ml_ci_contains("ROX", "roxy"), "ci fold");
   char nb[48];
   memset(nb, 'x', 47); nb[47] = 0;
   struct { char name[40]; unsigned char guard[8]; } t;
