@@ -1032,6 +1032,7 @@ static bool ml3_prepare(void* vc) {
     if (n < 0) {
       log_line("maplist: scan FAILED (list full)");
       memset(buf, 0, sizeof(MlHeader));
+      v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */
       s_msg("MAP LISTS", UI_WARN, "List full: too many", "entries in this ROM.");
       return false;
     }
@@ -1188,7 +1189,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
   if (v->detect_only) log_line("map: integrity DETECT-ONLY (SELECT held)");
   v->hud_dirty = true;
   if (open_lists) map_open_lists();                 /* START on the info page: the menu comes up first */
-  for (;;) {
+  while (!v->fatal) {
     s_vsync();
     v->frame++;
 
@@ -1801,7 +1802,7 @@ hud_done:
   if (v->ml_armed) fastseek_disarm(&s_rf.f);
   v->ml_armed = false;
   if (v->ml_held) {
-    (void)app_box_swap_canary_ok();                 /* logs a trip once; the lists never trust a tripped borrow */
+    if (!app_box_swap_canary_ok() && v->ml_buf) memset(v->ml_buf, 0, sizeof(MlHeader));   /* logs a trip once; a tripped borrow is never reused */
     app_box_swap_release();
   }
   v->ml_held = false; v->ml_buf = 0;

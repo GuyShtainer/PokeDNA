@@ -8,6 +8,9 @@
   B3  every function that names g_entries in code, other than the borrow pair, bumps g_box_swap_gen
       (the reuse check trusts the counter: a writer that forgets it lets stale rows be reused).
   B4  app_box_swap_acquire bumps the counter too (a box-screen borrow in between must kill the reuse).
+  C1  a tripped canary at the release clears the header (the next visit rescans, never trusts the rows).
+  C2  "List full" in ml3_prepare drops v->ml_buf (START lists stops offering, no rescan per press).
+  C3  map_view's main loop stops at v->fatal (a failed rebuild from the info-page START).
   M1  the lists menu hands pick_rows_ex exactly PDNA_ML_LISTS rows (the title shows the row count; the dim
       People note is painted under the last row, never a cursor stop).
 Each pin carries a self-mutation that must turn it red.
@@ -86,6 +89,13 @@ def checks(main_src, map_src, ml_src=None):
     mv = dict(functions(ms)).get("map_view", "")
     if not mv:
         return ["B1: map_view not found in pdna_map.c"]
+    if not re.search(r"if\s*\(\s*!app_box_swap_canary_ok\(\)[^;]*\)\s*memset\(\s*v->ml_buf,\s*0,\s*sizeof\(MlHeader\)\)", mv):
+        out.append("C1: a tripped canary must clear the lists header (memset v->ml_buf, 0, sizeof(MlHeader))")
+    pre = dict(functions(ms)).get("ml3_prepare", "")
+    if not re.search(r"memset\(buf, 0, sizeof\(MlHeader\)\);[^}]*v->ml_buf = 0;", pre):
+        out.append("C2: the List-full branch of ml3_prepare must set v->ml_buf = 0")
+    if "while (!v->fatal)" not in mv:
+        out.append("C3: map_view's main loop must be `while (!v->fatal)`")
     fail = mv.find("MAP LOAD FAILED")
     acq = mv.find("app_box_swap_acquire(")
     sd = mv.find("moam_shutdown();", acq if acq >= 0 else 0)
@@ -126,6 +136,9 @@ def selftest():
     bad = 0
     mut = [
         ("acquire before the load check", lambda m, s: (m.replace("app_box_swap_acquire(ML_BORROW_BYTES);", "0;", 1).replace("MAP LOAD FAILED", "app_box_swap_acquire(1); MAP LOAD FAILED", 1), s)),
+        ("a tripped canary keeps the rows", lambda m, s: (m.replace("if (!app_box_swap_canary_ok() && v->ml_buf) memset(v->ml_buf, 0, sizeof(MlHeader));", "(void)app_box_swap_canary_ok();", 1), s)),
+        ("List full keeps START lists live", lambda m, s: (m.replace("      v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */\n", "", 1), s)),
+        ("the loop ignores a fatal map", lambda m, s: (m.replace("while (!v->fatal) {\n    s_vsync();\n    v->frame++;", "for (;;) {\n    s_vsync();\n    v->frame++;", 1), s)),
         ("a return inside the borrow", lambda m, s: (m.replace("v->ml_held = ml_mem != 0;", "v->ml_held = ml_mem != 0; if (!ml_mem) return;", 1), s)),
         ("release before moam_shutdown", lambda m, s: (m.replace("moam_shutdown();\n  mgfx_exit();", "app_box_swap_release();\n  moam_shutdown();\n  mgfx_exit();", 1), s)),
         ("browse_pick forgets the counter", lambda m, s: (m, re.sub(r"g_box_swap_gen\+\+;[^\n]*\n(?=(?:(?!\n}).)*g_entries)", "", s, count=0) if False else s.replace("  g_box_swap_gen++;                                /* P450-S5a: hands g_entries to the browser */", "", 1))),
