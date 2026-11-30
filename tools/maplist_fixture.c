@@ -4,7 +4,8 @@
  * ml_mask_flip) and checks the mask rolls back to the beaten/taken state (ml_mask_rollback on a copy).
  * Warps to Route 102 (group 0, num 17): save 1 at (25,10) next to Rick, save 2 at (11,14) below the Potion ball (11,15).
  * Each output is a full save with valid section checksums.
- * usage: maplist_fixture IN.sav RICK.sav POTION.sav
+ * usage: maplist_fixture IN.sav RICK.sav POTION.sav [RICK_BEFORE.sav POTION_BEFORE.sav]
+ * The optional BEFORE pair is the same two warps with both flags SET (the 'before' of each shot pair).
  * build: cc -std=c11 -Wall -Wextra -I source tools/maplist_fixture.c source/gen3_save.c source/gen3_flags.c \
  *           source/gen3_warp.c source/gen3_mon.c source/data_tables.c source/rom_maplist.c source/rom_script.c \
  *           source/rom_map.c source/rom_trainer.c source/gen3_items.c -o tmp/maplist_fixture */
@@ -84,6 +85,12 @@ int main(int argc, char** argv) {
   pk_flag_set(g_sb1, game, POTION_FLAG, true);
   report("set (beaten / taken)", game, g_sb1);
   memcpy(g_sb1_ref, g_sb1, sizeof g_sb1);
+  G3Warp w1 = { .group = 0, .num = 17, .x = 25, .y = 10, .centre = false };
+  G3Warp w2 = { .group = 0, .num = 17, .x = 11, .y = 14, .centre = false };
+  if (argc >= 6) {
+    if (write_one(argv[4], &info, game, &w1) || write_one(argv[5], &info, game, &w2)) return 1;
+    memcpy(g_sb1, g_sb1_ref, sizeof g_sb1);
+  }
   uint8_t mask[ML_MASK_BYTES]; memset(mask, 0, sizeof mask);
   if (!sw(mask, g_sb1, game, RICK_FLAG) || !sw(mask, g_sb1, game, POTION_FLAG)) { fprintf(stderr, "switch failed\n"); return 1; }
   report("after switch (cleared)", game, g_sb1);
@@ -94,8 +101,6 @@ int main(int argc, char** argv) {
   int undone = ml_mask_rollback(mask, copy, game);
   printf("  rollback on a copy flipped %d flags; Rick=%d Potion=%d (expect 2,1,1)\n", undone, pk_flag_get(copy, game, RICK_FLAG), pk_flag_get(copy, game, POTION_FLAG));
   if (undone != 2 || !pk_flag_get(copy, game, RICK_FLAG) || !pk_flag_get(copy, game, POTION_FLAG)) { fprintf(stderr, "rollback mismatch\n"); return 1; }
-  G3Warp w1 = { .group = 0, .num = 17, .x = 25, .y = 10, .centre = false };
-  G3Warp w2 = { .group = 0, .num = 17, .x = 11, .y = 14, .centre = false };
   if (write_one(argv[2], &info, game, &w1)) return 1;
   if (write_one(argv[3], &info, game, &w2)) return 1;
   return 0;
