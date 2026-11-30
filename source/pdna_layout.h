@@ -365,6 +365,28 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_PICKROWS_FOOT_SORT  "ST sort  "
 #define PDNA_PICKROWS_FOOT_X     4
 #define PDNA_PICKROWS_FOOT_W     232
+/* ---- P450-S5a: the map lists (source/pdna_maplist.c, pdna_map.c) --------------------------------
+ * MAP-LISTS-DESIGN section 4. Every string has a tests/host_textfit_test.c entry. The two map-screen words are
+ * drawn by the HUD's tte font (8 px/glyph, <= 29 glyphs); the menu rows and the notes are proportional
+ * (ui_ptext_fit into PDNA_ML_TEXT_W). The menu's footer is pick_rows' own (PDNA_PICKROWS_FOOT_FMT). */
+#define PDNA_ML_TITLE           "MAP LISTS"
+#define PDNA_ML_ROW_ITEMS       "Items %d  taken %d"            /* list 0: count, then how many are taken            */
+#define PDNA_ML_ROW_HIDDEN      "Hidden items %d  taken %d"
+#define PDNA_ML_ROW_TRAINERS    "Trainers %d  beaten %d"
+#define PDNA_ML_ROW_PEOPLE      "People %d  hidden %d"
+#define PDNA_ML_PEOPLE_NOTE     "Only people the game can hide are listed."
+#define PDNA_ML_PROGRESS_FMT    "Reading the ROM (first open only) %d/%d"
+#define PDNA_ML_FULL            "List full: this ROM has too many entries."
+#define PDNA_ML_HUD_START       "START lists"                   /* map HUD, empty tile (8 px glyphs, x=4)            */
+#define PDNA_ML_INFO_FOOT       "START lists  B back"           /* map info page, 2nd footer line (8 px glyphs, x=4)  */
+#define PDNA_ML_TEXT_X          6
+#define PDNA_ML_TEXT_W          228
+/* List rows (9 px pitch, PR_ROWH9): name at x=6 (w=118), place at x=128 (w=108). */
+#define PDNA_ML_NAME_X          6
+#define PDNA_ML_NAME_W          118
+#define PDNA_ML_PLACE_X         128
+#define PDNA_ML_PLACE_W         108
+#define PDNA_ML_PROG_Y          76                               /* the progress line's y while scanning            */
 #define PDNA_FILT_BAR_X      2
 #define PDNA_FILT_BAR_W    236
 #define PDNA_FILT_BAR_DY   (-1)               /* bar top, relative to the text row     */
