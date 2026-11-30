@@ -330,44 +330,58 @@ int rom_script_flag_writes(const RomCtx* c, RomScriptWin* w, uint32_t script,
  * which flags it writes. */
 static bool var_is_story(uint16_t v) { return v < 0x8000u || v > 0x80FFu; }
 
-static uint8_t story_walk(const RomCtx* c, RomScriptWin* w, uint32_t pc, uint16_t own, bool through, uint8_t* end) {
-  uint32_t ret[MAX_DEPTH];
-  uint8_t  depth = 0, m = 0, why = ROM_STORY_END_BUDGET;
-  for (int step = 0; step < FLAGW_CMDS; step++) {
-    bool ok = true;
-    if (!rom_ptr_ok(c, pc)) { why = ROM_STORY_END_TERM; break; }
-    uint8_t op = rd8(c, w, pc, &ok);
-    int ln = ok ? cmd_len(c, w, pc, op) : -1;
-    if (ln < 0) { why = ROM_STORY_END_TERM; break; }
-    if (op == 0x29 || op == 0x2A) {                       /* setflag / clearflag */
-      uint16_t f = rd16(c, w, pc + 1, &ok);
-      if (ok && f != own) m |= ROM_STORY_FLAG;
-    } else if (op >= 0x16 && op <= 0x19) {                /* setvar addvar subvar copyvar */
-      uint16_t v = rd16(c, w, pc + 1, &ok);
-      if (ok && var_is_story(v)) m |= ROM_STORY_VAR;
-    } else if (op == 0x44 || op == 0x79 || op == 0x7A) {  /* additem givemon giveegg */
-      m |= ROM_STORY_GIVE;
-    } else if (op == 0x09 || op == 0x08) {                /* callstd / gotostd: giveitem = std 0|1 */
-      uint8_t n = rd8(c, w, pc + 1, &ok);
-      if (ok && n <= 1) m |= ROM_STORY_GIVE;
-      if (op == 0x08) { why = ROM_STORY_END_TERM; break; }
-    } else if (op == 0x05 || op == 0x04) {
-      uint32_t d = rd32(c, w, pc + 1, &ok);
-      if (!ok || !rom_ptr_ok(c, d) || (op == 0x04 && depth >= MAX_DEPTH)) { why = ROM_STORY_END_TERM; break; }
-      if (op == 0x04) ret[depth++] = pc + (uint32_t)ln;
-      pc = d; continue;
-    } else if ((op == 0x06 || op == 0x07) && !through) {
-      why = ROM_STORY_END_COND; break;
-    } else if (op == OP_END || op == 0x0C || op == 0x0D) {
-      why = ROM_STORY_END_TERM; break;
-    } else if (op == OP_RET) {
-      if (!depth) { why = ROM_STORY_END_TERM; break; }
-      pc = ret[--depth]; continue;
-    }
-    pc += (uint32_t)ln;
-  }
+static uint8_t finish_story(uint8_t* end, uint8_t why, uint8_t m) {
   if (end) *end = why;
   return m;
+}
+
+#define AFTER_ALTS 8
+static uint8_t story_walk(const RomCtx* c, RomScriptWin* w, uint32_t start, uint16_t own, bool through, uint8_t* end) {
+  uint32_t alts[AFTER_ALTS], ret[MAX_DEPTH];
+  uint8_t  nalts = 0, ai = 0, m = 0, why = ROM_STORY_END_TERM;
+  uint32_t pc = start;
+  for (;;) {                                   /* at most 1 + AFTER_ALTS branches of FLAGW_CMDS each */
+    uint8_t depth = 0, bwhy = ROM_STORY_END_BUDGET;
+    for (int step = 0; step < FLAGW_CMDS; step++) {
+      bool ok = true;
+      if (!rom_ptr_ok(c, pc)) { bwhy = ROM_STORY_END_TERM; break; }
+      uint8_t op = rd8(c, w, pc, &ok);
+      int ln = ok ? cmd_len(c, w, pc, op) : -1;
+      if (ln < 0) { bwhy = ROM_STORY_END_TERM; break; }
+      if (op == 0x29 || op == 0x2A) {                     /* setflag / clearflag */
+        uint16_t f = rd16(c, w, pc + 1, &ok);
+        if (ok && f != own && f >= 0x20u) m |= ROM_STORY_FLAG;   /* temp flags 0x00-0x1F reset on map load */
+      } else if (op >= 0x16 && op <= 0x19) {              /* setvar addvar subvar copyvar */
+        uint16_t v = rd16(c, w, pc + 1, &ok);
+        if (ok && var_is_story(v)) m |= ROM_STORY_VAR;
+      } else if (op == 0x44 || op == 0x79 || op == 0x7A) {  /* additem givemon giveegg */
+        m |= ROM_STORY_GIVE;
+      } else if (op == 0x09 || op == 0x08) {              /* callstd / gotostd: giveitem = std 0|1 */
+        uint8_t n = rd8(c, w, pc + 1, &ok);
+        if (ok && n <= 1) m |= ROM_STORY_GIVE;
+        if (op == 0x08) { bwhy = ROM_STORY_END_TERM; break; }
+      } else if (op == 0x05 || op == 0x04) {
+        uint32_t d = rd32(c, w, pc + 1, &ok);
+        if (!ok || !rom_ptr_ok(c, d) || (op == 0x04 && depth >= MAX_DEPTH)) { bwhy = ROM_STORY_END_TERM; break; }
+        if (op == 0x04) ret[depth++] = pc + (uint32_t)ln;
+        pc = d; continue;
+      } else if (op == 0x06 || op == 0x07) {              /* goto_if / call_if */
+        if (!through) { why = ROM_STORY_END_COND; return finish_story(end, why, m); }
+        uint32_t d = rd32(c, w, pc + 2, &ok);             /* taken target: walked after this branch */
+        if (ok && rom_ptr_ok(c, d) && nalts < AFTER_ALTS) alts[nalts++] = d;
+      } else if (op == OP_END || op == 0x0C || op == 0x0D) {
+        bwhy = ROM_STORY_END_TERM; break;
+      } else if (op == OP_RET) {
+        if (!depth) { bwhy = ROM_STORY_END_TERM; break; }
+        pc = ret[--depth]; continue;
+      }
+      pc += (uint32_t)ln;
+    }
+    if (bwhy == ROM_STORY_END_BUDGET) why = ROM_STORY_END_BUDGET;
+    if (ai >= nalts) break;
+    pc = alts[ai++];
+  }
+  return finish_story(end, why, m);
 }
 
 uint8_t rom_script_trainer_after(const RomCtx* c, RomScriptWin* w, uint32_t tb_pc, uint16_t own_flag,

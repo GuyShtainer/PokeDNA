@@ -123,6 +123,99 @@ static void names(const RomCtx* c, RomScriptWin* w, int id, const char* cls_s, c
   if (ok) CHECK(strcmp(nm, name_s) == 0, "trainer %d name is %s, got %s", id, name_s, nm);
 }
 
+
+/* ---------------------------------------------------------------- synthetic after-battle scripts
+ * Hand-made byte scripts in a 4 KiB in-memory "ROM" (no retail data), one per classification rule, so a
+ * mutated walker goes RED even where no retail trainer exercises the rule (P450-S2S3-REVIEW MAJOR-1, MINOR-4).
+ * Layout: trainerbattle type 0 (14 bytes) at 0x100, the after-battle script right behind it at 0x10E. */
+#define SYN_SIZE 0x1000u
+#define SYN_TB   0x100u
+#define SYN_OWN  0x507u                                  /* trainer id 7 */
+typedef struct { uint8_t m[SYN_SIZE]; uint32_t n; } Syn;
+
+static void syn_reset(Syn* s) {
+  memset(s->m, 0, sizeof s->m);
+  s->m[SYN_TB] = 0x5C; s->m[SYN_TB + 2] = 7;             /* trainerbattle type 0, id 7 */
+  s->n = SYN_TB + 14;
+}
+static void put_b(Syn* s, uint32_t off, const uint8_t* b, uint32_t n) { memcpy(s->m + off, b, n); }
+static void emit(Syn* s, const uint8_t* b, uint32_t n) { put_b(s, s->n, b, n); s->n += n; }
+#define PL(off) (uint8_t)((off) & 0xFF), (uint8_t)((off) >> 8), 0x00, 0x08
+#define EMIT(s, ...) do { const uint8_t b_[] = { __VA_ARGS__ }; emit((s), b_, sizeof b_); } while (0)
+#define PUT(s, off, ...) do { const uint8_t b_[] = { __VA_ARGS__ }; put_b((s), (off), b_, sizeof b_); } while (0)
+
+static uint8_t syn_after(const Syn* s, bool through, uint8_t* end) {
+  Mem mm = { (uint8_t*)s->m, SYN_SIZE };
+  RomCtx c; memset(&c, 0, sizeof c);
+  c.read = mem_read; c.ctx = &mm; c.size = SYN_SIZE;
+  static RomScriptWin w; memset(&w, 0, sizeof w);
+  return rom_script_trainer_after(&c, &w, ROM_BASE + SYN_TB, SYN_OWN, through, end);
+}
+
+static void synthetic(void) {
+  static Syn s; uint8_t end = 9, m;
+  /* checkflag; call_if -> sub (setflag 0x300; return); end: the TAKEN branch is walked (MAJOR-1) */
+  syn_reset(&s);
+  EMIT(&s, 0x2B, 0x00, 0x03, 0x07, 0x00, PL(0x200), 0x02);
+  PUT(&s, 0x200, 0x29, 0x00, 0x03, 0x03);
+  m = syn_after(&s, true, &end);
+  CHECK(m == ROM_STORY_FLAG && end == ROM_STORY_END_TERM, "syn: call_if sub's setflag counts as story, got m=%u end=%u", m, end);
+  m = syn_after(&s, false, &end);
+  CHECK(m == 0 && end == ROM_STORY_END_COND, "syn: through=false stops at the call_if, got m=%u end=%u", m, end);
+  /* same sub, but nothing calls it */
+  syn_reset(&s);
+  EMIT(&s, 0x2B, 0x00, 0x03, 0x02);
+  PUT(&s, 0x200, 0x29, 0x00, 0x03, 0x03);
+  CHECK(syn_after(&s, true, 0) == 0, "syn: an unreferenced sub is plain");
+  /* goto_if (0x06) too, and a taken target that is itself a story setvar */
+  syn_reset(&s);
+  EMIT(&s, 0x06, 0x01, PL(0x300), 0x02);
+  PUT(&s, 0x300, 0x16, 0x00, 0x40, 0x01, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_VAR, "syn: goto_if target walked");
+  /* 8 call_ifs: the 8th target is still walked (alt cap 8) */
+  syn_reset(&s);
+  for (int i = 0; i < 8; i++) { uint32_t t = 0x400u + 0x10u * (uint32_t)i; EMIT(&s, 0x07, 0x00, PL(t)); PUT(&s, t, 0x03); }
+  EMIT(&s, 0x02);
+  PUT(&s, 0x400 + 0x70, 0x29, 0x00, 0x03, 0x03);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_FLAG, "syn: 8th call_if target walked");
+  /* callstd 1 is the giveitem macro, callstd 2 is a msgbox */
+  syn_reset(&s); EMIT(&s, 0x09, 0x01, 0x02);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_GIVE, "syn: callstd 1 is a give");
+  syn_reset(&s); EMIT(&s, 0x09, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_GIVE, "syn: callstd 0 is a give");
+  syn_reset(&s); EMIT(&s, 0x09, 0x02, 0x02);
+  CHECK(syn_after(&s, true, 0) == 0, "syn: callstd 2 is plain");
+  /* the trainer's own flag is not story; another persistent flag is; temp flags 0x00-0x1F are not */
+  syn_reset(&s); EMIT(&s, 0x29, 0x07, 0x05, 0x02);
+  CHECK(syn_after(&s, true, 0) == 0, "syn: setflag own (0x507) is plain");
+  syn_reset(&s); EMIT(&s, 0x29, 0x08, 0x05, 0x02);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_FLAG, "syn: setflag 0x508 is story");
+  syn_reset(&s); EMIT(&s, 0x29, 0x1F, 0x00, 0x2A, 0x01, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == 0, "syn: temp flags 0x1F / 0x01 are plain");
+  syn_reset(&s); EMIT(&s, 0x29, 0x20, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_FLAG, "syn: flag 0x20 is the first persistent flag");
+  /* setvar bounds: 0x8000-0x80FF are scratch vars */
+  syn_reset(&s); EMIT(&s, 0x16, 0x00, 0x81, 0x01, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_VAR, "syn: setvar 0x8100 is story");
+  syn_reset(&s); EMIT(&s, 0x16, 0xFF, 0x80, 0x01, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == 0, "syn: setvar 0x80FF is plain");
+  syn_reset(&s); EMIT(&s, 0x16, 0x00, 0x80, 0x01, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == 0, "syn: setvar 0x8000 is plain");
+  syn_reset(&s); EMIT(&s, 0x16, 0xFF, 0x7F, 0x01, 0x00, 0x02);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_VAR, "syn: setvar 0x7FFF is story");
+  /* a 4-deep call chain is followed (MAX_DEPTH 4), the 5th level is not */
+  syn_reset(&s);
+  EMIT(&s, 0x04, PL(0x200), 0x02);
+  PUT(&s, 0x200, 0x04, PL(0x210), 0x03);
+  PUT(&s, 0x210, 0x04, PL(0x220), 0x03);
+  PUT(&s, 0x220, 0x04, PL(0x230), 0x03);
+  PUT(&s, 0x230, 0x29, 0x00, 0x03, 0x03);
+  CHECK(syn_after(&s, true, 0) == ROM_STORY_FLAG, "syn: 4-deep call chain reaches the flag");
+  PUT(&s, 0x230, 0x04, PL(0x240), 0x03);
+  PUT(&s, 0x240, 0x29, 0x00, 0x03, 0x03);
+  CHECK(syn_after(&s, true, 0) == 0, "syn: a 5-deep call chain is cut off");
+}
+
 static void pin7_negative(const RomCtx* c, FILE* f, uint32_t sz) {
   Mem m = { (uint8_t*)malloc(sz), sz };
   if (!m.d) { CHECK(0, "alloc"); return; }
@@ -138,6 +231,15 @@ static void pin7_negative(const RomCtx* c, FILE* f, uint32_t sz) {
   m.d[tab + 0x24] = 0x10;                                /* record 0 party ptr nonzero */
   CHECK(!rom_trainer_table_ok(&cm), "party ptr in record 0 fails");
   memcpy(m.d + tab, save, 40);
+  { /* a class-name entry with no 0xFF terminator fails (every other entry is untouched) */
+    uint32_t back = c->kind == ROM_EMERALD ? 0x35Cu : (c->kind == ROM_RUBY || c->kind == ROM_SAPPHIRE) ? 0x2F4u : 0x570u;
+    uint32_t ce = tab - back + 13u * 5u;
+    uint8_t cs[13]; memcpy(cs, m.d + ce, 13);
+    memset(m.d + ce, 0x01, 13);
+    CHECK(!rom_trainer_table_ok(&cm), "an unterminated class name fails");
+    memcpy(m.d + ce, cs, 13);
+    CHECK(rom_trainer_table_ok(&cm), "restored class table passes");
+  }
   memset(m.d + tab, 0, (size_t)rom_trainer_count(c) * ROM_TRAINER_REC);
   CHECK(!rom_trainer_table_ok(&cm), "zeroed table fails");
   free(m.d);
@@ -182,6 +284,7 @@ static void test_rom(const char* path) {
 
 int main(int argc, char** argv) {
   int tested = 0;
+  synthetic();
   for (int i = 1; i < argc; i++) {
     FILE* f = fopen(argv[i], "rb");
     if (!f) continue;

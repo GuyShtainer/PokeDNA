@@ -17,9 +17,10 @@
  */
 
 /* After-battle walk mode for the trainer class (see rom_script_trainer_after). 0 = stop at the
- * first goto_if/call_if. 1 (decided 2026-11-30) = keep walking the not-taken branch: a trainer whose
- * after-battle script changes story state down ANY branch is story.
- * The two differ for Emerald/Ruby/Sapphire trainers 51 65 266 493 647 and FireRed 416 544. */
+ * first goto_if/call_if. 1 (decided 2026-11-30) = keep walking the straight path AND every taken
+ * goto_if/call_if target (up to 8): a trainer whose after-battle script changes persistent story state
+ * (flag >= 0x20, a story var, a give) down ANY branch is story. Temp flags 0x00-0x1F reset on map load
+ * and do not count. */
 #define ML_AFTER_THROUGH_COND 1
 
 #define ML_MAGIC 0x314C4D50u        /* 'PML1' little-endian */

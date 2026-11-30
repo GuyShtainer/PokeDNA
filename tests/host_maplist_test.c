@@ -26,7 +26,7 @@ static bool file_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
 
 /* Sorted trainer ids per class from the 2026-11-30 re-derivation (gated lists = Appendix A). */
 static const uint16_t k_E_story[] = {
-  30, 32, 51, 65, 201, 202, 203, 204, 205, 265, 266, 267, 268, 270, 271, 272,
+  30, 32, 65, 201, 202, 203, 204, 205, 265, 266, 267, 268, 270, 271, 272,
   493, 501, 647, 648, 650,
 };
 static const uint16_t k_E_gated[] = {
@@ -35,7 +35,7 @@ static const uint16_t k_E_gated[] = {
 };
 static const uint16_t k_E_reset[] = {0x2BF, 0x2C0, 0x2C1, 0x2C2, 0x2C3, 0x2C4, 0x2C5, 0x2C6, 0x319, 0x322, 0x396, 0x3C1};
 static const uint16_t k_R_story[] = {
-  51, 65, 201, 203, 205, 265, 266, 267, 268, 270, 271, 272, 493, 596, 599, 647,
+  65, 201, 203, 205, 265, 266, 267, 268, 270, 271, 272, 493, 596, 599, 647,
   648, 650,
 };
 static const uint16_t k_R_gated[] = {
@@ -44,7 +44,7 @@ static const uint16_t k_R_gated[] = {
 };
 static const uint16_t k_R_reset[] = {0x320, 0x321, 0x322, 0x323, 0x396, 0x3C1};
 static const uint16_t k_S_story[] = {
-  30, 32, 51, 65, 201, 203, 205, 265, 266, 267, 268, 270, 271, 272, 493, 647,
+  30, 32, 65, 201, 203, 205, 265, 266, 267, 268, 270, 271, 272, 493, 647,
   648, 650,
 };
 static const uint16_t k_S_gated[] = {
@@ -53,7 +53,7 @@ static const uint16_t k_S_gated[] = {
 };
 static const uint16_t k_S_reset[] = {0x320, 0x321, 0x322, 0x323, 0x396, 0x3C1};
 static const uint16_t k_F_story[] = {
-  317, 350, 366, 367, 368, 414, 415, 416, 417, 418, 419, 420, 544, 545,
+  178, 179, 180, 213, 214, 215, 317, 350, 366, 367, 368, 414, 415, 416, 417, 418, 419, 420, 544, 545,
 };
 static const uint16_t k_F_gated[] = {
   170, 348, 355, 356, 410, 411, 412, 413, 537, 538, 735, 736, 738,
@@ -69,19 +69,19 @@ typedef struct {
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static const Exp k_exp[5] = {
   /* Emerald */  { k_E_story, k_E_gated, k_E_reset, N(k_E_story), N(k_E_gated), N(k_E_reset),
-                   1212, 17916, 465, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
+                   1212, 17916, 466, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
                    11, 24, 360, 24, 0, 48, 1, 64, 546, 610, 582, 455, 0 },
   /* Ruby */     { k_R_story, k_R_gated, k_R_reset, N(k_R_story), N(k_R_gated), N(k_R_reset),
-                   936, 14268, 321, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   936, 14268, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
                    11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* Sapphire */ { k_S_story, k_S_gated, k_S_reset, N(k_S_story), N(k_S_gated), N(k_S_reset),
-                   936, 14268, 321, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   936, 14268, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
                    11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* FireRed */  { k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 16224, 412, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   1109, 16224, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
   /* LeafGreen */{ k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 16224, 412, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   1109, 16224, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
 };
 
@@ -130,6 +130,42 @@ static void check_list(const char* what, const MlRow* r, int n, int list, int cl
   qsort(got, (size_t)ng, sizeof got[0], cmp_u16);
   bool ok = ng == nw && memcmp(got, want, (size_t)nw * 2) == 0;
   CHECK(ok, "%s: got %d ids, want %d (first got %d)", what, ng, nw, ng ? got[0] : -1);
+}
+
+
+/* Two trainer refs in ONE object's script make both rows GATED (object_trainers, k >= 2). Patches
+ * Emerald's Rick object (0,17) obj 2 in an in-memory copy: a second trainerbattle (id 616) right behind
+ * the first, then scans the copy. */
+typedef struct { uint8_t* d; uint32_t n; } MemRom;
+static bool mem_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  const MemRom* m = (const MemRom*)ctx;
+  if (off > m->n || len > m->n - off) return false;
+  memcpy(dst, m->d + off, len);
+  return true;
+}
+static void pin_two_refs(const RomCtx* c, FILE* f, uint32_t sz) {
+  static uint8_t buf[20000] __attribute__((aligned(4)));
+  MemRom m = { (uint8_t*)malloc(sz), sz };
+  if (!m.d) { CHECK(0, "alloc"); return; }
+  fseek(f, 0, SEEK_SET);
+  if (fread(m.d, 1, sz, f) != sz) { CHECK(0, "read rom"); free(m.d); return; }
+  RomCtx cm = *c; cm.read = mem_read; cm.ctx = &m;
+  RomMapHeader h; RomMapEvents ev; RomObjectEvent oe;
+  if (!rom_map_header(c, 0, 17, &h) || !rom_map_events(c, h.events, &ev) || !rom_object_event(c, &ev, 2, &oe)) {
+    CHECK(0, "Rick object"); free(m.d); return;
+  }
+  uint32_t so = oe.script - ROM_BASE;
+  CHECK(m.d[so] == 0x5C && m.d[so + 1] == 0, "Rick's script starts with trainerbattle type 0");
+  memcpy(m.d + so + 14, m.d + so, 14);
+  m.d[so + 14 + 2] = (uint8_t)(616 & 0xFF); m.d[so + 14 + 3] = (uint8_t)(616 >> 8);
+  m.d[so + 28] = 0x02;
+  memset(buf, 0, 20000);
+  int n = ml_scan(&cm, buf, ML_BORROW_BYTES, 0, 0);
+  int nr = 0; const MlRow* r = ml_rows(&cm, buf, &nr);
+  const MlRow* a = n > 0 ? find_trainer(r, nr, 615) : 0; const MlRow* b = n > 0 ? find_trainer(r, nr, 616) : 0;
+  CHECK(a && ML_ROW_CLASS(a) == ML_C_GATED, "two refs in one object: 615 is gated (class %d)", a ? ML_ROW_CLASS(a) : -1);
+  CHECK(b && ML_ROW_CLASS(b) == ML_C_GATED, "two refs in one object: 616 is gated (class %d)", b ? ML_ROW_CLASS(b) : -1);
+  free(m.d);
 }
 
 static void test_rom(const char* path, int which, uint8_t* buf) {
@@ -251,13 +287,15 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
     t = find_trainer(r, nrow, 269);  CHECK(t && ML_ROW_CLASS(t) == ML_C_GATED, "pin7: Norman 269 gated");
     t = find_people_flag(r, nrow, 0x2F9); CHECK(t && ML_ROW_CLASS(t) == ML_C_PLAIN, "pin7: flag 0x2F9 People plain");
     t = find_people_flag(r, nrow, 0x2BF); CHECK(t && ML_ROW_CLASS(t) == ML_C_RESET, "pin7: flag 0x2BF People reset");
-    t = find_trainer(r, nrow, 51);
-    CHECK(t && ML_ROW_CLASS(t) == (ML_AFTER_THROUGH_COND ? ML_C_STORY : ML_C_PLAIN), "pin7: Emerald 51 follows ML_AFTER_THROUGH_COND");
+    t = find_trainer(r, nrow, 51);   /* Gabby & Ty 1: story only through temp flag 0x01 (resets on map load) */
+    CHECK(t && ML_ROW_CLASS(t) == ML_C_PLAIN, "pin7: Emerald 51 (temp-flag-only after path) is plain");
+    t = find_trainer(r, nrow, 65);   CHECK(t && ML_ROW_CLASS(t) == ML_C_STORY, "pin7: Emerald 65 story down a branch");
   }
   if (c.kind == ROM_FIRERED) {
     t = find_trainer(r, nrow, 414);  CHECK(t && ML_ROW_CLASS(t) == ML_C_STORY, "pin7: Brock 414 story");
     t = find_trainer(r, nrow, 416);
     CHECK(t && ML_ROW_CLASS(t) == (ML_AFTER_THROUGH_COND ? ML_C_STORY : ML_C_PLAIN), "pin7: FireRed 416 follows ML_AFTER_THROUGH_COND");
+    t = find_trainer(r, nrow, 178);  CHECK(t && ML_ROW_CLASS(t) == ML_C_STORY, "pin7: FireRed 178 (Cinnabar quiz, taken call_if sets 0x265) story");
     t = find_people_flag(r, nrow, 0x28); CHECK(t && ML_ROW_CLASS(t) == ML_C_OBJECT, "pin7: FireRed flag 0x28 story object");
     int mi = map_index(m, nmap, 10, 14); const MlRow* hc = 0;
     for (int i = 0; i < nrow && mi >= 0; i++)
@@ -271,6 +309,7 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
     t = find_trainer(r, nrow, e->story[0]); CHECK(t && ML_ROW_CLASS(t) == ML_C_STORY, "pin7: %s story %d", nm, e->story[0]);
     t = find_trainer(r, nrow, e->gated[0]); CHECK(t && ML_ROW_CLASS(t) == ML_C_GATED, "pin7: %s gated %d", nm, e->gated[0]);
   }
+  if (c.kind == ROM_EMERALD) pin_two_refs(&c, f, sz);
   /* a row name for every trainer row never fails */
   { static RomScriptWin w4; char nb[64]; memset(&w4, 0, sizeof w4); int bad = 0;
     for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_TRAINERS && !ml_row_name(&c, &w4, &r[i], 0, nb, sizeof nb)) bad++;

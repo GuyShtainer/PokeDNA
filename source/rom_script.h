@@ -85,7 +85,7 @@ int rom_script_flag_writes(const RomCtx* c, RomScriptWin* w, uint32_t script,
  * callstd/gotostd 0|1 (the giveitem macro), givemon, giveegg. `special` alone and the PokeNav
  * registration (setvar VAR_0x8004 + special) set nothing. Returns ROM_STORY_UNKNOWN when the
  * path cannot be read (types 3/9+, bad pointer). through_cond = false stops at the first
- * goto_if/call_if (the spec); true keeps walking the not-taken branch. *end (may be NULL) = how the walk stopped. */
+ * goto_if/call_if (the spec); true also walks every taken goto_if/call_if target (up to 8; temp flags < 0x20 never count). *end (may be NULL) = how the walk stopped. */
 #define ROM_STORY_FLAG    1
 #define ROM_STORY_VAR     2
 #define ROM_STORY_GIVE    4
