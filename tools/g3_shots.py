@@ -1138,12 +1138,12 @@ def run_maplists_sw(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         return [p for p, v in enumerate(marks()) if v > 215]
     m0 = marker_rows()
     if m0 != [0]: sys.exit(f"[SW FAILED] panel cursor marks {m0}, want [0]")
-    s.tap("DOWN", settle=2); s.run(20)
+    s.tap("DOWN", settle=2); s.run(3)                   # inside the 15-frame rest: only the two-row repaint has drawn, not the full redraw
     m1 = marker_rows()
     if m1 != [1]: sys.exit(f"[SW FAILED] stale cursor: marks after DOWN {m1}, want [1]")
     print("  [CURSOR ok] one > marker, on the new row, after DOWN")
     s.shot("27_cursor_row1", "maplists-sw: panel DOWN: the marker moved to row 1 and left row 0 clean")
-    s.tap("UP", settle=2); s.run(20)
+    s.tap("UP", settle=2); s.run(3)
     if marker_rows() != [0]: sys.exit(f"[SW FAILED] stale cursor after UP: {marker_rows()}")
     w1 = flag("ball")
     s.tap("A", settle=BIG_SETTLE); s.run(10)
