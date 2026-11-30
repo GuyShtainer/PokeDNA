@@ -796,7 +796,7 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     panel_to_full(s)
     s.tap("A", settle=BIG_SETTLE)                      # Items
     s.shot("03_items", "maplro: Items list with the new footer and a state word per row",
-           claim=["LEFT/RIGHT list", "SEL filter", "START go there"])
+           claim=["A on/off", "START go", "SEL filter", "<> list"])
     s.tap("RIGHT", settle=BIG_SETTLE)
     s.shot("04_right_hidden", "maplro: RIGHT stepped to Hidden items", claim=["HIDDEN ITEMS"])
     s.tap("LEFT", settle=BIG_SETTLE)                   # back to Items
@@ -906,10 +906,15 @@ def run_maplists_panel(core_mod, image_mod, rom: Path, out_dir: Path) -> Session
     s.tap("START", settle=BIG_SETTLE); s.run(60)       # closes and stays at the row
     at(tgt["hid0"])
     s.shot("10_closed", "maplpanel: START closed the panel; the map stays at the Hidden row's cell")
+    # P450-S8: START on a hidden-item marker switches that item instead of opening the panel, and the Hidden list's first row
+    # sits on one (Emerald 11,29; the closed map's cursor stays on it). One step off the marker first (UP: DOWN is solid there);
+    # the reopened panel then follows its row back to the marker's cell, which is what at() checks.
+    s.tap("UP", settle=BIG_SETTLE); s.run(30)
+    spot = here()                                      # the tile the panel is reopened at (B returns here)
+    if spot[2:] == tgt["hid0"][2:]: sys.exit("maplpanel: UP did not leave the hidden-item marker (START would switch the item)")
     s.tap("START", settle=BIG_SETTLE); s.run(60)       # reopens on the same list and row
     at(tgt["hid0"])
-    s.shot("11_reopened", "maplpanel: START again: the panel is back on Hidden items, same row", claim=["HIDDEN"])
-    spot = here()
+    s.shot("11_reopened", "maplpanel: START again: the panel is back on Hidden items, same row (title HIDDEN n/n, footer A on/off: the HUD of the plain map says neither)", claim=["HIDDEN", "A on/off"])
     s.press_n("DOWN", tgt["downs"], settle=2); s.run(120)
     at(tgt["hid_next"])
     s.shot("12_next_map", "maplpanel: DOWN to a row on another map; the map followed after the rest")
