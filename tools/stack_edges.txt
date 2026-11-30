@@ -670,7 +670,7 @@ impl-optional gbdex_dex_page_begin variants=nor,sd
 # whole global-offset mechanism, at which point these two lines get re-derived
 # properly instead of patched around the collision.
 pdna_origin_art_have argsites=1 -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb
-pdna_origin_art_portrait argsites=3 -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb era_resolver_cb era_resolver_cell_cb g3cross_pic_cb
+pdna_origin_art_portrait argsites=3 -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb era_resolver_cb era_resolver_cell_cb g3cross_pic_cb gb_art_stack_room
 pdna_origin_art_portrait.part.0 argsites=3 -> era_resolver_cb era_resolver_cell_cb g3cross_pic_cb gb_art_stack_room
 # F1 (BACKLOG #84b seventh pass): era_resolver_cb, era_resolver_cell_cb and
 # g3cross_pic_cb widened into THIS declaration's impl list -- they were wrongly
@@ -1457,7 +1457,7 @@ AppSrcOps.editable @24 in fetch_pic_ex.constprop.0 -> gb_art_pic_cb gb_art_have_
 AppSrcOps.create @28 in app_mon_menu_readonly -> gb_create_hook
 AppSrcOps.create @28 in pdna_origin_box_art,pdna_origin_box_art_wanted -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb
 BoxSource.get_name @28 in draw_box_banner -> banksrc_get_name gbsrc_get_name pcsrc_get_name
-BoxSource.can_edit @44 in pdna_origin_art_portrait,pdna_origin_box_art -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb
+BoxSource.can_edit @44 in pdna_origin_art_portrait,pdna_origin_box_art -> gb_art_pic_cb gb_art_have_cb gb_art_icon_cb gb_art_stack_room
 BoxSource.can_edit @44 in pdna_origin_art_portrait.part.0 -> gb_art_stack_room
 # BoxSource.can_edit@44 has no field site of its OWN anywhere in this build (every
 # real can_edit() dispatch goes through pdna_box's declared argsites=4 spilled class
