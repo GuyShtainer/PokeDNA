@@ -378,6 +378,8 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_ML_PROGRESS_FMT    "Reading the ROM %d/%d"
 #define PDNA_ML_FULL            "List full: this ROM has too many entries."
 #define PDNA_ML_HUD_START       "START lists"                   /* map HUD, empty tile (8 px glyphs, x=4)            */
+#define PDNA_ML_HUD_NPC_FMT     "NPC g%-3u mv%-2u %s"           /* map HUD, a person: gfx, movement, the list's state word      */
+#define PDNA_ML_HUD_TRN_FMT     "TRAINER %s g%-3u mv%-2u"       /* map HUD, a trainer: beaten/ready/story gate (8 px glyphs)  */
 #define PDNA_ML_HUD_HIDDEN_FMT  "HIDDEN ITEM  %s"                  /* map HUD, cursor on a hidden-item marker (here / taken)      */
 #define PDNA_ML_HUD_H_TAKE      "START mark it taken"
 #define PDNA_ML_HUD_H_BACK      "START put it back"

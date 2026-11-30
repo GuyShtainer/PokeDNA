@@ -720,6 +720,39 @@ static uint8_t* ml_mask_ptr(const MapViewState* v) {
   return v->ml_buf + L.off_touched;
 }
 
+/* P450 S6 HUD words: the list row of the person/trainer under the cursor, so the HUD says what the lists say (shown/hidden,
+ * beaten/ready, story gate, game resets). 0 when the lists were never scanned this visit (the HUD then falls back to the flag
+ * alone). A person matches by its flag (no ROM read); a trainer by its map position (rows carry the object index, not the
+ * position), which costs a few bracketed ROM reads, only while the cursor is on a trainer. */
+static const char* __attribute__((noinline)) hud_state_word(const RomObjectEvent* oe, bool trainer) {
+  MapViewState* v = &s_mv;
+  if (!v->ml_buf || !v->sb1 || !oe) return 0;
+  const MlHeader* h = ml_header(v->ml_buf);
+  if (!(h->magic == ML_MAGIC && h->scans > 0)) return 0;
+  int nr = 0, nm = 0;
+  const MlRow* rows = ml_rows(v->rc, v->ml_buf, &nr);
+  const MlMap* maps = ml_maps(v->rc, v->ml_buf, &nm);
+  if (!rows || !maps) return 0;
+  int mi = -1;
+  for (int i = 0; i < nm; i++) if (maps[i].group == v->group && maps[i].num == v->num) { mi = i; break; }
+  if (mi < 0) return 0;
+  int want = trainer ? ML_LIST_TRAINERS : ML_LIST_PEOPLE;
+  for (int i = 0; i < nr; i++) {
+    const MlRow* r = &rows[i];
+    if (r->map != mi || ML_ROW_LIST(r) != want) continue;
+    if (!trainer && r->flag != oe->flag_id) continue;
+    if (trainer) {
+      int px = -1, py = -1;
+      rmbl_pause();
+      bool ok = ml_row_xy(v->rc, &maps[mi], r, &px, &py);
+      rmbl_resume();
+      if (!ok || px != oe->x || py != oe->y) continue;
+    }
+    return ml_state_word(want, ML_ROW_CLASS(r), pk_flag_get(v->sb1, v->game, r->flag));
+  }
+  return 0;
+}
+
 /* Stage the visit's switches as ONE held step, iff the mask holds any (a net-zero visit records nothing). Called in Mode 3
  * (after mgfx_exit) at the map's exit and before a warp, so undoing the warp does not undo the switches. A refusal flips every
  * masked flag back (the in-RAM block must agree with the card) and says so. The exit save writes it: no write path here. */
@@ -2097,8 +2130,11 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
                 :                     "START put it back");
       } else if (oe && !(moam_is_hidden(oe) && moam_marker_at(v->cx, v->cy, &hmf))) {   /* P450-S1: a marker wins over a hidden-only person */
         bool hid = ball_taken(oe);                       /* P450-S8: not a ball here, so a set flag means the person is hidden */
-        siprintf(l, "NPC g%-3u mv%-2u %s", oe->graphics_id, oe->movement_type,
-                 hid ? PDNA_ML_S_HIDDEN : oe->trainer_type ? "TRAINER" : "");
+        bool trn = oe->trainer_type != 0;
+        const char* sw = hud_state_word(oe, trn);        /* P450 S6: the list's own word (beaten/ready/story gate/shown/hidden/temp/game resets) */
+        if (trn) siprintf(l, PDNA_ML_HUD_TRN_FMT, sw ? sw : (hid ? PDNA_ML_S_HIDDEN : ""), oe->graphics_id, oe->movement_type);
+        else     siprintf(l, PDNA_ML_HUD_NPC_FMT, oe->graphics_id, oe->movement_type,
+                          sw ? sw : hid ? PDNA_ML_S_HIDDEN : "");
         tte_set_pos(4, 132); tte_write(l);
         siprintf(l, "flag %u  elev %u  %s", oe->flag_id, oe->elevation,
                  warp_at(v->cx, v->cy) ? "START enter" : "START talk");

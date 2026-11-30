@@ -1013,7 +1013,15 @@ def run_maplist_marks(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         leave_map(); open_map()
         jump(248, lists_right=3)
         s.shot("06_chimney_shadow", "maplist-marks: Mt Chimney (19,39): hidden Aqua member and shown Lava Cookie lady share the tile; "
-               "the HUD names the shown one (g30, not hidden)", claim=["NPC g30"], claim_absent=["NPC g117", "hidden"])
+               "the HUD names the shown one (g30, state word 'shown')", claim=["NPC g30", "shown"], claim_absent=["NPC g117", "hidden"])
+        # P450 fix item 4: the HUD state words of the list. Trainers 10 (YOUNGSTER CALVIN, flag 0x63E set) is beaten; People 0
+        # (flag 0x2D8 set) is a hidden person. Both rows come from tools/ml_sw_targets.c on Emerald.sav.
+        leave_map(); open_map()
+        jump(10, lists_right=2)
+        s.shot("07_trainer_word", "maplist-marks: the cursor on Youngster Calvin: the HUD says TRAINER beaten", claim=["TRAINER beaten"])
+        leave_map(); open_map()
+        jump(0, lists_right=3)
+        s.shot("08_person_word", "maplist-marks: the cursor on People row 0 (flag set): the HUD says the person is hidden", claim=["hidden"])
     else:
         jump(0)                                         # Viridian Forest
         counts("Viridian Forest", 2, 11, 0)
