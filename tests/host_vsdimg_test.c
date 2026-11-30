@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "vsd_img.h"
 #include "ff.h"
@@ -29,8 +30,27 @@ static int fails = 0;
     } \
   } while (0)
 
-#define IMG "/tmp/host_vsdimg_test.img"
-#define TMPL_DIR "/tmp/host_vsdimg_test_tmpl"
+/* Per-process scratch dir (was fixed /tmp/host_vsdimg_* names: two concurrent runs of this
+ * test -- parallel run_host_tests.py or two lanes' gates -- clobbered each other). */
+static char g_dir[64];
+static char g_p[8][112];
+#define IMG g_p[0]
+#define TMPL_DIR g_p[1]
+#define G_4MB g_p[2]
+#define G_8MB g_p[3]
+#define G_BEFORE g_p[4]
+#define G_AFTER g_p[5]
+#define G_CORRUPT g_p[6]
+#define G_PATCH g_p[7]
+static void init_paths(void) {
+  static const char* const n[8] = {"test.img", "test_tmpl", "4mb.img", "8mb.img",
+                                   "before.list", "after.list", "corrupt.list", "patch_src.txt"};
+  char cmd[128];
+  snprintf(g_dir, sizeof g_dir, "/tmp/host_vsdimg-%ld", (long)getpid());
+  snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", g_dir, g_dir);
+  if (system(cmd) != 0) { puts("cannot make scratch dir"); exit(1); }
+  for (int i = 0; i < 8; i++) snprintf(g_p[i], sizeof g_p[i], "%s/%s", g_dir, n[i]);
+}
 
 /* Reads an entire file into a malloc'd, NUL-terminated buffer (host test only --
  * golden rule 3's "hosted tools: malloc is fine, every allocation checked" applies,
@@ -69,6 +89,7 @@ static void make_template(void) {
 }
 
 int main(void) {
+  init_paths();
   make_template();
 
   /* --- mkimg: fresh 16 MiB volume (BACKLOG #179 A3 review D5: the harness's own
@@ -76,20 +97,20 @@ int main(void) {
    * which no real SD card is ever formatted as) + the template tree ------------- */
   /* D5's refusal guard needs its own coverage (s179-a2 re-verify D-A5-R): below 16 MiB
    * f_mkfs picks FAT12 with one FAT, a shape no real card has, so mkimg must refuse. */
-  CHECK(vsdimg_mkimg("/tmp/host_vsdimg_4mb.img", 4, NULL) != 0,
+  CHECK(vsdimg_mkimg(G_4MB, 4, NULL) != 0,
         "mkimg at 4 MiB must refuse (FAT12, not a real card's shape)");
-  CHECK(vsdimg_mkimg("/tmp/host_vsdimg_8mb.img", 8, NULL) != 0,
+  CHECK(vsdimg_mkimg(G_8MB, 8, NULL) != 0,
         "mkimg at 8 MiB must refuse (FAT12, not a real card's shape)");
   CHECK(vsdimg_mkimg(IMG, 16, TMPL_DIR) == 0, "mkimg failed");
 
   /* --- list #1: the template's two files, plus /PokeDNA itself is a dir (not listed) */
-  FILE* l1 = fopen("/tmp/host_vsdimg_before.list", "w");
+  FILE* l1 = fopen(G_BEFORE, "w");
   CHECK(l1 != NULL, "cannot open before.list");
   CHECK(vsdimg_list(IMG, l1) == 0, "list #1 failed");
   fclose(l1);
 
   size_t before_len = 0;
-  char* before = slurp("/tmp/host_vsdimg_before.list", &before_len);
+  char* before = slurp(G_BEFORE, &before_len);
   CHECK(before != NULL, "cannot re-read before.list");
   CHECK(strstr(before, "/PokeDNA/bank.meta 21 ") != NULL,
         "before.list missing bank.meta line, got:\n%s", before ? before : "(null)");
@@ -152,16 +173,16 @@ int main(void) {
 
   /* --- patch: overwrite bank.meta with different, longer content ------------- */
   const char* new_meta = "fixture bank.meta v2 -- longer than before, on purpose\n";
-  write_host_file("/tmp/host_vsdimg_patch_src.txt", new_meta);
-  CHECK(vsdimg_patch(IMG, "/PokeDNA/bank.meta", "/tmp/host_vsdimg_patch_src.txt") == 0,
+  write_host_file(G_PATCH, new_meta);
+  CHECK(vsdimg_patch(IMG, "/PokeDNA/bank.meta", G_PATCH) == 0,
         "patch failed");
 
   /* --- list #2: exactly bank.meta's line changed, the .pds line is untouched -- */
-  FILE* l2 = fopen("/tmp/host_vsdimg_after.list", "w");
+  FILE* l2 = fopen(G_AFTER, "w");
   CHECK(l2 != NULL, "cannot open after.list");
   CHECK(vsdimg_list(IMG, l2) == 0, "list #2 failed");
   fclose(l2);
-  char* after = slurp("/tmp/host_vsdimg_after.list", NULL);
+  char* after = slurp(G_AFTER, NULL);
   CHECK(after != NULL, "cannot re-read after.list");
 
   char meta_prefix[64];
@@ -228,10 +249,10 @@ int main(void) {
     free(buf);
     fclose(f);
 
-    FILE* l3 = fopen("/tmp/host_vsdimg_corrupt.list", "w");
+    FILE* l3 = fopen(G_CORRUPT, "w");
     CHECK(vsdimg_list(IMG, l3) == 0, "list after corruption failed");
     fclose(l3);
-    char* corrupt = slurp("/tmp/host_vsdimg_corrupt.list", NULL);
+    char* corrupt = slurp(G_CORRUPT, NULL);
     CHECK(corrupt != NULL, "cannot re-read corrupt.list");
     const char* a_line = strstr(after, "/PokeDNA/xfer/AAAABBBBCCCCDDDD.pds");
     const char* c_line = corrupt ? strstr(corrupt, "/PokeDNA/xfer/AAAABBBBCCCCDDDD.pds") : NULL;
@@ -247,6 +268,7 @@ int main(void) {
   free(before);
   free(after);
 
+  { char cmd[128]; snprintf(cmd, sizeof cmd, "rm -rf %s", g_dir); (void)!system(cmd); }
   if (fails) { printf("%d FAILED\n", fails); return 1; }
   printf("all vsd_img tests passed\n");
   return 0;
