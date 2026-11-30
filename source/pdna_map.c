@@ -1003,8 +1003,10 @@ typedef struct {
   RomScriptWin* win;
   uint16_t*     lrows;       /* list position -> row index (overlay part 1) */
   uint16_t*     idx;         /* pick_rows_ex's index buffer (overlay part 2) */
-  int           cap;         /* entries each of the two can hold */
+  uint8_t*      bm;          /* trainer-name search bitmap (the overlay's tseen part) */
+  int           cap;         /* entries each of the two arrays can hold (ml_list_cap) */
   int           ln;
+  int           this_map;    /* the map table index of the map the player is on, -1 if none */
   bool          trainers_ok;
 } Ml3;
 
@@ -1051,8 +1053,12 @@ static bool ml3_prepare(void* vc) {
   c->trainers_ok = ml_trainers_ok(buf);
   if (!ml_layout(v->rc, &c->L) || !c->rows || !c->maps || !c->win) return false;
   c->lrows = (uint16_t*)(void*)(buf + c->L.off_events);
-  c->cap = (int)((c->L.off_rows - c->L.off_events) / 4u);
+  c->cap = ml_list_cap(&c->L);
   c->idx = c->lrows + c->cap;
+  c->bm = buf + c->L.off_tseen;
+  c->this_map = -1;
+  for (int i = 0; i < c->nmaps; i++)
+    if (c->maps[i].group == v->group && c->maps[i].num == v->num) { c->this_map = i; break; }
   return c->cap > 0;
 }
 
@@ -1072,13 +1078,9 @@ static int ml3_marked(void* vc, int list) {
   return n;
 }
 
-static int ml3_open_list(void* vc, int list) {
-  Ml3* c = (Ml3*)vc;
-  int n = 0;
-  for (int i = 0; i < c->nrows && n < c->cap; i++)
-    if (ML_ROW_LIST(&c->rows[i]) == list) c->lrows[n++] = (uint16_t)i;
-  c->ln = n;
-  return n;
+static bool ml3_flag(void* vc, uint16_t flag) {
+  const Ml3* c = (const Ml3*)vc;
+  return pk_flag_get(c->v->sb1, c->v->game, flag);
 }
 
 static uint16_t* ml3_idx_buf(void* vc, int* cap) {
@@ -1087,20 +1089,102 @@ static uint16_t* ml3_idx_buf(void* vc, int* cap) {
   return c->idx;
 }
 
-static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* place, int pcap) {
-  Ml3* c = (Ml3*)vc;
-  (void)list;
-  if (k < 0 || k >= c->ln) return;
-  const MlRow* r = &c->rows[c->lrows[k]];
-  const char* pn = (r->map < c->nmaps) ? map_name(c->v->game, c->maps[r->map].section) : "";
-  if (pn && pcap > 0) { strncpy(place, pn, (size_t)pcap - 1); place[pcap - 1] = 0; }
-  rmbl_pause();
-  bool ok = ml_row_name(c->v->rc, c->win, r, pn, c->trainers_ok, name, ncap);
-  rmbl_resume();
-  if (!ok && ncap > 1) strcpy(name, "?");
+static const char* ml3_place(const Ml3* c, const MlRow* r) {
+  return (r->map < c->nmaps) ? map_name(c->v->game, c->maps[r->map].section) : "";
 }
 
-static const MlOps k_ml3_ops = { ml3_prepare, ml3_count, ml3_marked, ml3_open_list, ml3_idx_buf, ml3_row_text };
+/* The search's progress line, drawn between ROM brackets only (the caller has resumed). */
+static void ml3_searching(int done, int total) {
+  char l[32];
+  siprintf(l, PDNA_ML_SEARCHING_FMT, done, total);
+  ui_fill_rect(0, PDNA_ML_PROG_Y - 1, UI_SCR_W, 11, UI_BG);
+  (void)ui_ptext_fit(PDNA_ML_TEXT_X, PDNA_ML_PROG_Y, PDNA_ML_TEXT_W, UI_TEXT, l);
+}
+
+#define ML_SEARCH_BRACKET 32   /* rows decoded per ROM bracket (MAP-LISTS-DESIGN 2.6) */
+
+/* The name search over the filtered rows lrows[0..n): keeps the rows whose label or place contains `text`
+ * (case-insensitive), in order, and returns how many. Trainers use one streamed pass over the trainer table
+ * (the bitmap) plus the place; the other lists decode each row's label in 32-row brackets with the progress
+ * line drawn between brackets. */
+static int __attribute__((noinline)) ml3_search(Ml3* c, int list, int n, const char* text) {
+  int kept = 0;
+  bool bitmap = false;
+  if (list == ML_LIST_TRAINERS && c->trainers_ok) {
+    rmbl_pause();
+    bitmap = ml_search_trainers(c->v->rc, c->win, text, c->bm, true) >= 0;
+    rmbl_resume();
+  }
+  char name[48];
+  for (int base = 0; base < n; base += ML_SEARCH_BRACKET) {
+    int end = base + ML_SEARCH_BRACKET < n ? base + ML_SEARCH_BRACKET : n;
+    if (n > ML_SEARCH_BRACKET) ml3_searching(base, n);
+    rmbl_pause();
+    for (int k = base; k < end; k++) {
+      const MlRow* r = &c->rows[c->lrows[k]];
+      const char* pn = ml3_place(c, r);
+      bool hit = pn && ml_ci_contains(pn, text);
+      if (!hit && bitmap) hit = (c->bm[r->id >> 3] >> (r->id & 7)) & 1;
+      if (!hit && !bitmap) {
+        name[0] = 0;
+        if (ml_row_name(c->v->rc, c->win, r, pn, c->trainers_ok, name, (int)sizeof name)) hit = ml_ci_contains(name, text);
+      }
+      if (hit) c->lrows[kept++] = c->lrows[k];     /* kept <= k: the compaction never overruns */
+    }
+    rmbl_resume();
+  }
+  return kept;
+}
+
+static int ml3_open_list(void* vc, int list, const MlFilter* f, const char* search) {
+  Ml3* c = (Ml3*)vc;
+  MlFilterEnv env = { ml3_flag, c };
+  int n = ml_filter(c->rows, c->nrows, list, f, c->this_map, &env, c->lrows, c->cap);
+  if (search && search[0] && n > 0) n = ml3_search(c, list, n, search);
+  c->ln = n;
+  return n;
+}
+
+static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* place, int pcap, char* state, int scap) {
+  Ml3* c = (Ml3*)vc;
+  if (k < 0 || k >= c->ln) return;
+  const MlRow* r = &c->rows[c->lrows[k]];
+  const char* pn = ml3_place(c, r);
+  if (pn && pcap > 0) { strncpy(place, pn, (size_t)pcap - 1); place[pcap - 1] = 0; }
+  int cls = ML_ROW_CLASS(r);
+  bool mark = cls == ML_C_STORY || cls == ML_C_GATED || cls == ML_C_OBJECT;
+  char nb[48];
+  rmbl_pause();
+  bool ok = ml_row_name(c->v->rc, c->win, r, pn, c->trainers_ok, nb, (int)sizeof nb);
+  rmbl_resume();
+  if (!ok) strcpy(nb, "?");
+  if (ncap > 2) { siprintf(name, mark ? "!%s" : "%s", nb); name[ncap - 1] = 0; }
+  const char* sw = ml_state_word(list, cls, pk_flag_get(c->v->sb1, c->v->game, r->flag));
+  if (scap > 0) {
+    if (r->shared) siprintf(state, "%s +%d", sw, (int)r->shared);
+    else { strncpy(state, sw, (size_t)scap - 1); state[scap - 1] = 0; }
+    state[scap - 1] = 0;
+  }
+}
+
+/* A on a row: aim the map at its entry. The rebuild is map_open_lists' (the same map_switch discipline). */
+static bool ml3_jump(void* vc, int list, int k) {
+  Ml3* c = (Ml3*)vc;
+  (void)list;
+  if (k < 0 || k >= c->ln) return false;
+  const MlRow* r = &c->rows[c->lrows[k]];
+  if (r->map >= c->nmaps) return false;
+  int x = 0, y = 0;
+  rmbl_pause();
+  bool ok = ml_row_xy(c->v->rc, &c->maps[r->map], r, &x, &y);
+  rmbl_resume();
+  if (!ok) return false;
+  c->v->group = c->maps[r->map].group; c->v->num = c->maps[r->map].num;
+  c->v->cx = x; c->v->cy = y;
+  return true;
+}
+
+static const MlOps k_ml3_ops = { ml3_prepare, ml3_count, ml3_marked, ml3_open_list, ml3_idx_buf, ml3_row_text, ml3_jump };
 
 /* START on an empty tile (or START on the info page): the lists. Leaves Mode 0 first (the shared Mode-3
  * UI draws over the tileset VRAM, as restore_item_ball's panels do) and rebuilds the map after. */
@@ -1111,7 +1195,7 @@ static void __attribute__((noinline)) map_open_lists(void) {
   memset(&c, 0, sizeof c);
   c.v = v;
   mgfx_exit();
-  maplist_open(&k_ml3_ops, &c);
+  (void)maplist_open(&k_ml3_ops, &c);          /* a jump aims v->group/num/cx/cy; the rebuild below lands there */
   s_flush_keys();
   mgfx_enter();
   rmbl_pause(); sprites_rearm(); rmbl_resume();

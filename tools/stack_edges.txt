@@ -1863,7 +1863,7 @@ addrtaken-ok _EZFO_reboot         # same false-match class, called directly (fla
 # because pick_rows is reached from TWO independent chains (list_pick's nature-picker
 # call and pdna_contest.c's donor picker) and the b107 reviewer must be able to tell
 # which impl set belongs to which without re-deriving it.
-pick_rows argsites=4 -> lp_row_cb source_row mon_row menu_row list_row
+pick_rows argsites=4 -> lp_row_cb source_row mon_row menu_row list_row choose_row
 pr_build argsites=3 -> lp_key_cb mon_key
 
 # list_pick's LpCtx (source/pdna_pick.c) carries name_fn through pick_rows' opaque
@@ -2123,7 +2123,7 @@ JrnImage.set @8 in span_walk -> ja_set
 RomGbItem.read @0 in rom_gbitem_rd -> gb_art_read fused_gb_slice_read
 
 # P450-S5a (map lists): MlOps (source/pdna_maplist.h) dispatches. offsets: prepare=0 count=4
-# marked=8 open_list=12 idx_buf=16 row_text=20. The only implementation is pdna_map.c's ml3_* set.
+# marked=8 open_list=12 idx_buf=16 row_text=20 jump=24. The only implementation is pdna_map.c's ml3_* set.
 # The scan's progress callback (ml_scan_stats -> ml3_progress) and pick_rows' row-text callback
 # (-> menu_row / list_row) are declared below as argsites.
 MlOps.prepare @0 in maplist_open -> ml3_prepare
@@ -2132,6 +2132,10 @@ MlOps.marked @8 in maplist_open -> ml3_marked
 MlOps.open_list @12 in maplist_open -> ml3_open_list
 MlOps.idx_buf @16 in maplist_open -> ml3_idx_buf
 MlOps.row_text @20 in list_row -> ml3_row_text
+# P450-S5b: jump=24 (A on a list row; list_screens is inlined into maplist_open). The filter's flag callback is
+# MlFilterEnv.flag @0, called once in ml_filter (row_passes is inlined into it); pdna_map.c's ml3_flag.
+MlOps.jump @24 in maplist_open -> ml3_jump
+MlFilterEnv.flag @0 in ml_filter -> ml3_flag
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress

@@ -436,6 +436,9 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_ML_SEARCHING_FMT   "Searching %d/%d"               /* People search progress (32-row brackets) */
 #define PDNA_ML_NO_ROWS         "No entries match this filter."
 #define PDNA_ML_ROWS_X          6
+#define PDNA_ML_ROWS_W          226                             /* a chooser line */
+#define PDNA_ML_SEARCH_PROMPT   "Search a name"
+#define PDNA_ML_FILTERED_SUFFIX " (filtered)"
 /* Byte offsets of MapViewState.cx / .cy (int each) in pdna_map.c's s_mv, for the shot chains' expect_sym.
  * pdna_map.c _Static_asserts them against offsetof. */
 #define PDNA_MV_OFF_CX          68
