@@ -165,6 +165,20 @@ bool ml_ci_contains(const char* hay, const char* needle);
 /* Bounded copy of a row name into name[ncap] ("!" first when `mark`); never writes past ncap, always terminates. */
 void ml_fit_name(char* name, int ncap, const char* nb, bool mark);
 
+/* The see-through panel's text (P450-S5c). The panel is ML_PANEL_COLS 8-px cells wide; every helper writes exactly
+ * that many characters plus the NUL (cap must be >= ML_PANEL_COLS + 1, else out is emptied), pads with spaces and
+ * cuts with a trailing '~'. Pure: no ROM, no GBA headers. */
+#define ML_PANEL_COLS 14
+#define ML_PANEL_NAME 12
+/* true when a state word means "this one is done": taken, beaten or hidden (also with a " +N" tail). */
+bool ml_state_marked(const char* state);
+/* A list row: the name cut/padded to ML_PANEL_NAME, a space (or `cursor` when non-zero), then '*' when the state is marked, else ' '. */
+void ml_panel_line(char* out, int cap, const char* name, const char* state, char cursor);
+/* Line 0: the map name cut so "name x,y" fills the panel (the coordinates are never cut). */
+void ml_panel_head(char* out, int cap, const char* place, int x, int y);
+/* Line 1: the list title and "shown/total", the title cut when the numbers are wide. */
+void ml_panel_title(char* out, int cap, const char* title, int shown, int total);
+
 /* The list overlay (S5b): once the scan is done, the overlay part of the borrow is free. It holds two u16 arrays of
  * ml_list_cap() entries each (list position -> row, pick_rows_ex's index buffer) from off_events, and the trainer
  * search bitmap at off_tseen (ml_search_trainers' (count+7)/8 bytes fit before off_rows). */

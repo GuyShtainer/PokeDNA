@@ -3089,6 +3089,8 @@ int main(void) {
     T(PDNA_ML_TITLE, 4);
     T(PDNA_ML_HUD_START, 4);
     T(PDNA_ML_INFO_FOOT, 4);
+    T(PDNA_ML_PANEL_FOOT, 4);   /* S5c: the panel's bottom-bar footer is fixed 8-px glyphs on BG0 */
+    T(PDNA_ML_CHOOSE_FOOT, 4);
   }
 
   /* ==== P450-S5b: the list footer, the chooser, the row columns, the state words ==== */

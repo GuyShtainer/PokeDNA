@@ -505,6 +505,73 @@ const char* ml_state_word(int list, int cls, bool flag_set) {
   }
 }
 
+/* ---- the see-through panel's text (P450-S5c) ---- */
+static int pn_itoa(char* d, int v) {          /* non-negative, at most 5 digits; returns the length */
+  char t[8]; int n = 0, o = 0;
+  if (v < 0) v = 0;
+  if (v > 99999) v = 99999;
+  do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 7);
+  while (n) d[o++] = t[--n];
+  return o;
+}
+
+static void pn_pad(char* out, int len) {      /* pad out[len..COLS) with spaces and terminate */
+  for (; len < ML_PANEL_COLS; len++) out[len] = ' ';
+  out[ML_PANEL_COLS] = 0;
+}
+
+/* Copies s into out[0..w): when s is longer than w, w-1 characters and '~'. Returns the number written. */
+static int pn_cut(char* out, int w, const char* s) {
+  int n = 0, len = (int)strlen(s);
+  if (len <= w) { for (; n < len; n++) out[n] = s[n]; return n; }
+  for (; n < w - 1; n++) out[n] = s[n];
+  out[n++] = '~';
+  return n;
+}
+
+bool ml_state_marked(const char* state) {
+  if (!state) return false;
+  return strncmp(state, PDNA_ML_S_TAKEN, strlen(PDNA_ML_S_TAKEN)) == 0 ||
+         strncmp(state, PDNA_ML_S_BEATEN, strlen(PDNA_ML_S_BEATEN)) == 0 ||
+         strncmp(state, PDNA_ML_S_HIDDEN, strlen(PDNA_ML_S_HIDDEN)) == 0;
+}
+
+void ml_panel_line(char* out, int cap, const char* name, const char* state, char cursor) {
+  if (!out || cap < 1) return;
+  if (cap < ML_PANEL_COLS + 1 || !name) { out[0] = 0; return; }
+  int n = pn_cut(out, ML_PANEL_NAME, name);
+  for (; n < ML_PANEL_NAME; n++) out[n] = ' ';
+  out[ML_PANEL_NAME] = cursor ? cursor : ' ';
+  out[ML_PANEL_NAME + 1] = ml_state_marked(state) ? '*' : ' ';
+  out[ML_PANEL_COLS] = 0;
+}
+
+void ml_panel_head(char* out, int cap, const char* place, int x, int y) {
+  if (!out || cap < 1) return;
+  if (cap < ML_PANEL_COLS + 1) { out[0] = 0; return; }
+  char co[16]; int cl = 0;
+  co[cl++] = ' ';
+  cl += pn_itoa(co + cl, x); co[cl++] = ','; cl += pn_itoa(co + cl, y);
+  /* pn_itoa caps at 5 digits, so cl <= 12 and the name keeps at least two cells */
+  int n = pn_cut(out, ML_PANEL_COLS - cl, place ? place : "");
+  for (int i = 0; i < cl; i++) out[n + i] = co[i];
+  n += cl;
+  pn_pad(out, n);
+}
+
+void ml_panel_title(char* out, int cap, const char* title, int shown, int total) {
+  if (!out || cap < 1) return;
+  if (cap < ML_PANEL_COLS + 1) { out[0] = 0; return; }
+  char co[16]; int cl = 0;
+  co[cl++] = ' ';
+  cl += pn_itoa(co + cl, shown); co[cl++] = '/'; cl += pn_itoa(co + cl, total);
+  /* cl <= 12, see ml_panel_head */
+  int n = pn_cut(out, ML_PANEL_COLS - cl, title ? title : "");
+  for (int i = 0; i < cl; i++) out[n + i] = co[i];
+  n += cl;
+  pn_pad(out, n);
+}
+
 int ml_list_cap(const MlLayout* L) {
   if (!L || L->off_tseen <= L->off_events) return 0;
   return (int)((L->off_tseen - L->off_events) / 4u);
