@@ -204,6 +204,23 @@ int main(void) {
     f_close(&v);
   }
 
+  /* ---- 6: fastseek_disarm (P450-S5a) leaves cltbl NULL and reads still work ----- */
+  {
+    FIL f;
+    CHK(f_open(&f, "/big.bin", FA_READ) == FR_OK, "open big for disarm");
+    CHK(fastseek_arm(&f, s_clmt, FASTSEEK_ITEMS_FOR(16), "big.bin") >= 1, "arm before disarm");
+    CHK(f.cltbl != 0, "armed handle carries a table");
+    unsigned long armed = read_sum(&f, 131072, 4096);
+    fastseek_disarm(&f);
+    CHK(f.cltbl == 0, "fastseek_disarm must leave cltbl NULL");
+    CHK(read_sum(&f, 131072, 4096) == armed && armed != 0xFFFFFFFFul, "reads after disarm return the same bytes");
+    CHK(read_sum(&f, 0, 4096) != 0xFFFFFFFFul, "a backward seek after disarm still works");
+    fastseek_disarm(&f);                       /* idempotent */
+    fastseek_disarm((FIL*)0);                  /* NULL is a no-op */
+    CHK(f.cltbl == 0, "second disarm keeps cltbl NULL");
+    f_close(&f);
+  }
+
   f_mount(0, "", 0);
   rd_free();
   printf("fastseek (FF_USE_FASTSEEK=1, opt-in per handle): %d checks, %d failure(s)\n", checks, fails);
