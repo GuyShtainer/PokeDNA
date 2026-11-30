@@ -245,6 +245,9 @@ RomIdent rom_identify(const uint8_t hdr[0xC0], uint32_t size, RomKind* base_kind
 /* Raw read at a ROM ADDRESS (0x08xxxxxx), bounds-checked against the file. */
 bool rom_read_at(const RomCtx* c, uint32_t addr, void* dst, uint32_t len);
 
+/* ROM address of gTrainers for this build (P450-S2; 0 if the build is not a pinned one). */
+uint32_t rom_trainers_addr(const RomCtx* c);
+
 /* True iff addr is a plausible pointer into this ROM image. Every pointer followed
  * out of ROM data is checked with this — a corrupt/hacked table must fail cleanly,
  * never send a read off into nowhere. */

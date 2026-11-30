@@ -7,9 +7,8 @@
  * MEASURED over every NPC in Emerald + FireRed, one resolve touches a median of 2
  * and at most 6 distinct 512-byte regions, in <=4 contiguous runs — so two 512-byte
  * windows (one for the script, one for the text) turn ~40 reads into ~2-4. */
-typedef struct { uint32_t base; uint32_t len; uint8_t buf[512]; } Win;
 
-static bool win_get(const RomCtx* c, Win* w, uint32_t addr, uint32_t n, const uint8_t** p) {
+static bool win_get(const RomCtx* c, RomScriptWin* w, uint32_t addr, uint32_t n, const uint8_t** p) {
   if (n > 32) return false;
   if (!(w->len && addr >= w->base && addr + n <= w->base + w->len)) {
     uint32_t base = addr & ~0x1FFu;
@@ -30,19 +29,19 @@ static bool win_get(const RomCtx* c, Win* w, uint32_t addr, uint32_t n, const ui
 
 /* Straddling reads (an instruction crossing a 512-byte boundary) fall back to a
  * direct read into a scratch of at most 32 bytes. */
-static bool rd(const RomCtx* c, Win* w, uint32_t a, uint32_t n, uint8_t* tmp) {
+static bool rd(const RomCtx* c, RomScriptWin* w, uint32_t a, uint32_t n, uint8_t* tmp) {
   const uint8_t* p;
   if (win_get(c, w, a, n, &p)) { memcpy(tmp, p, n); return true; }
   return rom_read_at(c, a, tmp, n);
 }
-static uint8_t  rd8 (const RomCtx* c, Win* w, uint32_t a, bool* ok) {
+static uint8_t  rd8 (const RomCtx* c, RomScriptWin* w, uint32_t a, bool* ok) {
   uint8_t t[1]; if (!rd(c, w, a, 1, t)) { *ok = false; return 0; } return t[0];
 }
-static uint16_t rd16(const RomCtx* c, Win* w, uint32_t a, bool* ok) {
+static uint16_t rd16(const RomCtx* c, RomScriptWin* w, uint32_t a, bool* ok) {
   uint8_t t[2]; if (!rd(c, w, a, 2, t)) { *ok = false; return 0; }
   return (uint16_t)(t[0] | ((uint16_t)t[1] << 8));
 }
-static uint32_t rd32(const RomCtx* c, Win* w, uint32_t a, bool* ok) {
+static uint32_t rd32(const RomCtx* c, RomScriptWin* w, uint32_t a, bool* ok) {
   uint8_t t[4]; if (!rd(c, w, a, 4, t)) { *ok = false; return 0; }
   return (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
 }
@@ -84,7 +83,7 @@ static const uint8_t k_tb[16] = { 8,12,12,4,12,8,16,12,16,8,8,8,8,X,X,X };
 #define OP_END 0x02
 #define OP_RET 0x03
 
-static int cmd_len(const RomCtx* c, Win* w, uint32_t pc, uint8_t op) {
+static int cmd_len(const RomCtx* c, RomScriptWin* w, uint32_t pc, uint8_t op) {
   if (op == 0x5C) {                       /* trainerbattle */
     bool ok = true;
     uint8_t t = rd8(c, w, pc + 1, &ok);
@@ -107,7 +106,7 @@ static bool is_msgbox_std(uint8_t n) {
 #define MAX_DEPTH   4
 
 uint16_t rom_script_item_ball(const RomCtx* c, uint32_t s) {
-  Win w = {0}; bool ok = true;
+  RomScriptWin w = {0}; bool ok = true;
   if (rd8(c, &w, s, &ok) != 0x1A || !ok) return 0;
   if (rd16(c, &w, s + 1, &ok) != 0x8000 || !ok) return 0;
   uint16_t item = rd16(c, &w, s + 3, &ok);
@@ -119,16 +118,14 @@ uint16_t rom_script_item_ball(const RomCtx* c, uint32_t s) {
   return item;
 }
 
-bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out) {
-  if (!c || !out || !rom_ptr_ok(c, script)) return false;
+bool rom_script_find_dialog_w(const RomCtx* c, RomScriptWin* wp, uint32_t script, RomDialogRef* out) {
+  if (!c || !wp || !out || !rom_ptr_ok(c, script)) return false;
 
   uint32_t alts[MAX_ALTS];
   uint8_t  nalts = 0, ai = 0;
   uint32_t seen[MAX_ALTS + 1];
   uint8_t  nseen = 0;
   bool     cond_seen = false;
-  Win      w = {0};
-
   uint32_t entry = script;
   bool     is_alt = false;
   for (;;) {
@@ -136,9 +133,7 @@ bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out)
     bool dup = false;
     for (uint8_t i = 0; i < nseen; i++) if (seen[i] == entry) dup = true;
     if (!dup && nseen < MAX_ALTS + 1) seen[nseen++] = entry;
-    if (dup) goto next_entry;
-
-    {
+    if (!dup) {
       uint32_t pc = entry, ret[MAX_DEPTH];
       uint8_t  depth = 0;
       uint32_t word0 = 0;                 /* last `loadword 0, X`                  */
@@ -147,15 +142,15 @@ bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out)
       for (int step = 0; step < MAX_CMDS; step++) {
         bool ok = true;
         if (!rom_ptr_ok(c, pc)) break;
-        uint8_t op = rd8(c, &w, pc, &ok);
+        uint8_t op = rd8(c, wp, pc, &ok);
         if (!ok) break;
-        int ln = cmd_len(c, &w, pc, op);
+        int ln = cmd_len(c, wp, pc, op);
         if (ln < 0) break;                /* unknown opcode: this path is not code */
 
         if (op == 0x0F) {                 /* loadword destIndex, value             */
-          if (rd8(c, &w, pc + 1, &ok) == 0) word0 = rd32(c, &w, pc + 2, &ok);
+          if (rd8(c, wp, pc + 1, &ok) == 0) word0 = rd32(c, wp, pc + 2, &ok);
         } else if (op == 0x09 || op == 0x08) {   /* callstd / gotostd              */
-          uint8_t n = rd8(c, &w, pc + 1, &ok);
+          uint8_t n = rd8(c, wp, pc + 1, &ok);
           if (ok && is_msgbox_std(n) && word0 && rom_ptr_ok(c, word0)) {
             out->text_addr = word0;
             out->via       = ROM_DLG_VIA_MSGBOX;
@@ -165,7 +160,7 @@ bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out)
           }
           if (op == 0x08) break;          /* gotostd never comes back              */
         } else if (op == 0x67 || op == 0x9B || op == 0xDB || op == 0xBD || op == 0x78) {
-          uint32_t t = rd32(c, &w, pc + 1, &ok);   /* message / autoscroll / instant
+          uint32_t t = rd32(c, wp, pc + 1, &ok);   /* message / autoscroll / instant
                                                     / vmessage / braillemessage    */
           if (ok && t && rom_ptr_ok(c, t)) {
             out->text_addr = t;
@@ -175,7 +170,7 @@ bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out)
             return true;
           }
         } else if (op == 0x5C) {          /* trainerbattle: pointer1 = intro text   */
-          uint32_t t = rd32(c, &w, pc + 6, &ok);
+          uint32_t t = rd32(c, wp, pc + 6, &ok);
           if (ok && t && rom_ptr_ok(c, t)) {
             out->text_addr = t;
             out->via       = ROM_DLG_VIA_TRAINER;
@@ -184,16 +179,16 @@ bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out)
             return true;
           }
         } else if (op == 0x05) {          /* goto                                   */
-          uint32_t d = rd32(c, &w, pc + 1, &ok);
+          uint32_t d = rd32(c, wp, pc + 1, &ok);
           if (!ok || !rom_ptr_ok(c, d)) break;
           pc = d;  continue;
         } else if (op == 0x04) {          /* call                                   */
-          uint32_t d = rd32(c, &w, pc + 1, &ok);
+          uint32_t d = rd32(c, wp, pc + 1, &ok);
           if (!ok || !rom_ptr_ok(c, d) || depth >= MAX_DEPTH) break;
           ret[depth++] = pc + (uint32_t)ln;
           pc = d;  continue;
         } else if (op == 0x06 || op == 0x07) {   /* goto_if / call_if              */
-          uint32_t d = rd32(c, &w, pc + 2, &ok);
+          uint32_t d = rd32(c, wp, pc + 2, &ok);
           path_cond = true;
           if (!is_alt) cond_seen = true;
           if (ok && rom_ptr_ok(c, d) && nalts < MAX_ALTS) alts[nalts++] = d;
@@ -207,11 +202,207 @@ bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out)
       }
     }
 
-  next_entry:
     if (ai >= nalts) return false;
     entry  = alts[ai++];
     is_alt = true;
   }
+}
+
+bool rom_script_find_dialog(const RomCtx* c, uint32_t script, RomDialogRef* out) {
+  RomScriptWin w = {0};
+  return rom_script_find_dialog_w(c, &w, script, out);
+}
+
+/* ------------------------------------------------------------ trainer walker
+ * MAP-LISTS-DESIGN 2.3. The find_dialog traversal without the early return: every
+ * trainerbattle met inside the budgets is reported once per trainer id. */
+static bool ref_known(const RomTrainerRef* out, int n, uint16_t id) {
+  for (int i = 0; i < n; i++) if (out[i].id == id) return true;
+  return false;
+}
+
+/* One entry point. Returns the new ref count. `on_start` = this is the script-start entry. */
+static int trainer_entry(const RomCtx* c, RomScriptWin* w, uint32_t entry, bool on_start,
+                         uint32_t* alts, uint8_t* nalts, RomTrainerRef* out, int nout, int max) {
+  uint32_t pc = entry, ret[MAX_DEPTH];
+  uint8_t  depth = 0;
+  bool     cond = false;                 /* a goto_if/call_if has passed on this path */
+  for (int step = 0; step < MAX_CMDS; step++) {
+    bool ok = true;
+    if (!rom_ptr_ok(c, pc)) break;
+    uint8_t op = rd8(c, w, pc, &ok);
+    if (!ok) break;
+    int ln = cmd_len(c, w, pc, op);
+    if (ln < 0) break;
+    if (op == 0x5C) {                    /* trainerbattle: type +1, id +2 */
+      uint8_t  ty = rd8(c, w, pc + 1, &ok);
+      uint16_t id = rd16(c, w, pc + 2, &ok);
+      if (ok && nout < max && !ref_known(out, nout, id)) {
+        out[nout].id = id; out[nout].type = ty;
+        out[nout].on_entry = (on_start && !cond) ? 1 : 0;
+        out[nout].pc = pc;
+        nout++;
+      }
+    } else if (op == 0x05 || op == 0x04) {   /* goto / call */
+      uint32_t d = rd32(c, w, pc + 1, &ok);
+      if (!ok || !rom_ptr_ok(c, d)) break;
+      if (op == 0x04) {
+        if (depth >= MAX_DEPTH) break;
+        ret[depth++] = pc + (uint32_t)ln;
+      }
+      pc = d; continue;
+    } else if (op == 0x06 || op == 0x07) {   /* goto_if / call_if: queue, fall through */
+      uint32_t d = rd32(c, w, pc + 2, &ok);
+      cond = true;
+      if (ok && rom_ptr_ok(c, d) && *nalts < MAX_ALTS) alts[(*nalts)++] = d;
+    } else if (op == OP_END || op == 0x08 || op == 0x0C || op == 0x0D) {
+      break;
+    } else if (op == OP_RET) {
+      if (!depth) break;
+      pc = ret[--depth]; continue;
+    }
+    pc += (uint32_t)ln;
+  }
+  return nout;
+}
+
+int rom_script_trainer_refs(const RomCtx* c, RomScriptWin* w, uint32_t script,
+                            RomTrainerRef* out, int max) {
+  if (!c || !w || !out || max <= 0 || !rom_ptr_ok(c, script)) return 0;
+  uint32_t alts[MAX_ALTS], seen[MAX_ALTS + 1];
+  uint8_t  nalts = 0, ai = 0, nseen = 0;
+  int      n = 0;
+  uint32_t entry = script;
+  bool     start = true;
+  for (;;) {
+    bool dup = false;
+    for (uint8_t i = 0; i < nseen; i++) if (seen[i] == entry) dup = true;
+    if (!dup && nseen < MAX_ALTS + 1) seen[nseen++] = entry;
+    if (!dup) n = trainer_entry(c, w, entry, start, alts, &nalts, out, n, max);
+    if (ai >= nalts) return n;
+    entry = alts[ai++];
+    start = false;
+  }
+}
+
+/* ------------------------------------------------------- flag-write walker
+ * One straight path from the script start, 128 commands; follows goto/call/return and
+ * stops at the first goto_if/call_if or any terminator. Reports setflag/clearflag. */
+#define FLAGW_CMDS 128
+
+int rom_script_flag_writes(const RomCtx* c, RomScriptWin* w, uint32_t script,
+                           uint16_t* out, int max) {
+  if (!c || !w || !out || max <= 0 || !rom_ptr_ok(c, script)) return 0;
+  uint32_t pc = script, ret[MAX_DEPTH];
+  uint8_t  depth = 0;
+  int      n = 0;
+  for (int step = 0; step < FLAGW_CMDS; step++) {
+    bool ok = true;
+    if (!rom_ptr_ok(c, pc)) break;
+    uint8_t op = rd8(c, w, pc, &ok);
+    if (!ok) break;
+    int ln = cmd_len(c, w, pc, op);
+    if (ln < 0) break;
+    if (op == 0x29 || op == 0x2A) {      /* setflag / clearflag */
+      uint16_t f = rd16(c, w, pc + 1, &ok);
+      if (ok && n < max) out[n++] = f;
+    } else if (op == 0x05 || op == 0x04) {
+      uint32_t d = rd32(c, w, pc + 1, &ok);
+      if (!ok || !rom_ptr_ok(c, d)) break;
+      if (op == 0x04) {
+        if (depth >= MAX_DEPTH) break;
+        ret[depth++] = pc + (uint32_t)ln;
+      }
+      pc = d; continue;
+    } else if (op == 0x06 || op == 0x07 || op == OP_END || op == 0x08 || op == 0x0C || op == 0x0D) {
+      break;
+    } else if (op == OP_RET) {
+      if (!depth) break;
+      pc = ret[--depth]; continue;
+    }
+    pc += (uint32_t)ln;
+  }
+  return n;
+}
+
+/* ------------------------------------------------------- after-battle walker
+ * Same straight path as the flag-write walker, but it reports WHAT the path does instead of
+ * which flags it writes. */
+static bool var_is_story(uint16_t v) { return v < 0x8000u || v > 0x80FFu; }
+
+static uint8_t finish_story(uint8_t* end, uint8_t why, uint8_t m) {
+  if (end) *end = why;
+  return m;
+}
+
+#define AFTER_ALTS 8
+static uint8_t story_walk(const RomCtx* c, RomScriptWin* w, uint32_t start, uint16_t own, bool through, uint8_t* end) {
+  uint32_t alts[AFTER_ALTS], ret[MAX_DEPTH];
+  uint8_t  nalts = 0, ai = 0, m = 0, why = ROM_STORY_END_TERM;
+  uint32_t pc = start;
+  for (;;) {                                   /* at most 1 + AFTER_ALTS branches of FLAGW_CMDS each */
+    uint8_t depth = 0, bwhy = ROM_STORY_END_BUDGET;
+    for (int step = 0; step < FLAGW_CMDS; step++) {
+      bool ok = true;
+      if (!rom_ptr_ok(c, pc)) { bwhy = ROM_STORY_END_TERM; break; }
+      uint8_t op = rd8(c, w, pc, &ok);
+      int ln = ok ? cmd_len(c, w, pc, op) : -1;
+      if (ln < 0) { bwhy = ROM_STORY_END_TERM; break; }
+      if (op == 0x29 || op == 0x2A) {                     /* setflag / clearflag */
+        uint16_t f = rd16(c, w, pc + 1, &ok);
+        if (ok && f != own && f >= 0x20u) m |= ROM_STORY_FLAG;   /* temp flags 0x00-0x1F reset on map load */
+      } else if (op >= 0x16 && op <= 0x19) {              /* setvar addvar subvar copyvar */
+        uint16_t v = rd16(c, w, pc + 1, &ok);
+        if (ok && var_is_story(v)) m |= ROM_STORY_VAR;
+      } else if (op == 0x44 || op == 0x79 || op == 0x7A) {  /* additem givemon giveegg */
+        m |= ROM_STORY_GIVE;
+      } else if (op == 0x09 || op == 0x08) {              /* callstd / gotostd: giveitem = std 0|1 */
+        uint8_t n = rd8(c, w, pc + 1, &ok);
+        if (ok && n <= 1) m |= ROM_STORY_GIVE;
+        if (op == 0x08) { bwhy = ROM_STORY_END_TERM; break; }
+      } else if (op == 0x05 || op == 0x04) {
+        uint32_t d = rd32(c, w, pc + 1, &ok);
+        if (!ok || !rom_ptr_ok(c, d) || (op == 0x04 && depth >= MAX_DEPTH)) { bwhy = ROM_STORY_END_TERM; break; }
+        if (op == 0x04) ret[depth++] = pc + (uint32_t)ln;
+        pc = d; continue;
+      } else if (op == 0x06 || op == 0x07) {              /* goto_if / call_if */
+        if (!through) { why = ROM_STORY_END_COND; return finish_story(end, why, m); }
+        uint32_t d = rd32(c, w, pc + 2, &ok);             /* taken target: walked after this branch */
+        if (ok && rom_ptr_ok(c, d) && nalts < AFTER_ALTS) alts[nalts++] = d;
+      } else if (op == OP_END || op == 0x0C || op == 0x0D) {
+        bwhy = ROM_STORY_END_TERM; break;
+      } else if (op == OP_RET) {
+        if (!depth) { bwhy = ROM_STORY_END_TERM; break; }
+        pc = ret[--depth]; continue;
+      }
+      pc += (uint32_t)ln;
+    }
+    if (bwhy == ROM_STORY_END_BUDGET) why = ROM_STORY_END_BUDGET;
+    if (ai >= nalts) break;
+    pc = alts[ai++];
+  }
+  return finish_story(end, why, m);
+}
+
+uint8_t rom_script_trainer_after(const RomCtx* c, RomScriptWin* w, uint32_t tb_pc, uint16_t own_flag,
+                                 bool through_cond, uint8_t* end) {
+  bool ok = true;
+  if (end) *end = ROM_STORY_END_TERM;
+  if (!c || !w || !rom_ptr_ok(c, tb_pc) || rd8(c, w, tb_pc, &ok) != 0x5C || !ok) return ROM_STORY_UNKNOWN;
+  uint8_t ty = rd8(c, w, tb_pc + 1, &ok);
+  if (!ok) return ROM_STORY_UNKNOWN;
+  uint32_t start;
+  if (ty == 1 || ty == 2 || ty == 6 || ty == 8) {
+    start = rd32(c, w, tb_pc + (ty == 1 || ty == 2 ? 14u : 18u), &ok);
+    if (!ok || !rom_ptr_ok(c, start)) return ROM_STORY_UNKNOWN;
+  } else if (ty == 0 || ty == 4 || ty == 5 || ty == 7) {
+    int ln = cmd_len(c, w, tb_pc, 0x5C);
+    if (ln < 0) return ROM_STORY_UNKNOWN;
+    start = tb_pc + (uint32_t)ln;
+  } else {
+    return ROM_STORY_UNKNOWN;
+  }
+  return story_walk(c, w, start, own_flag, through_cond, end);
 }
 
 /* ----------------------------------------------------------------- text decode
@@ -258,68 +449,95 @@ static const char* k_place(uint8_t v) {
   }
 }
 
-static int put(char* dst, int cap, int n, const char* s) {
-  while (*s) { if (n + 1 >= cap) return -1; dst[n++] = *s++; }
+/* Appends `s`. Returns the new length; on a full buffer it keeps what fitted and sets
+ * *over, so the strict decoder can fail and the line decoder can truncate. */
+static int put(char* dst, int cap, int n, const char* s, bool* over) {
+  while (*s) { if (n + 1 >= cap) { *over = true; return n; } dst[n++] = *s++; }
   return n;
 }
 
-int rom_text_decode(const RomCtx* c, uint32_t addr, char* dst, int cap, int* out_lines) {
-  if (!c || !dst || cap < 2 || !rom_ptr_ok(c, addr)) return -1;
-  Win w = {0};
+static int put_ch(char* dst, int cap, int n, char ch, bool* over) {
+  if (n + 1 >= cap) { *over = true; return n; }
+  dst[n++] = ch;
+  return n;
+}
+
+/* Shared decoder. line_mode: stop at the first line break (0xFE/0xFA/0xFB) or 0xFF and
+ * truncate at cap-1 instead of failing; otherwise decode the whole string, line breaks
+ * written as '\\n', and fail on overflow. Returns the length or -1. */
+static int text_core(const RomCtx* c, RomScriptWin* w, uint32_t addr, char* dst, int cap,
+                     int* out_lines, bool line_mode) {
   int n = 0, lines = 1;
+  bool over = false;
   for (int i = 0; i < 1024; ) {
     bool ok = true;
-    uint8_t b = rd8(c, &w, addr + i, &ok);
+    uint8_t b = rd8(c, w, addr + (uint32_t)i, &ok);
     if (!ok) return -1;
     i++;
-    if (b == 0xFF) { dst[n] = 0; if (out_lines) *out_lines = lines; return n; }
+    if (b == 0xFF || (line_mode && (b == 0xFE || b == 0xFA || b == 0xFB))) {
+      dst[n] = 0; if (out_lines) *out_lines = lines; return n;
+    }
     if (b == 0xFE || b == 0xFA || b == 0xFB) {          /* newline / page breaks    */
       if (n + 1 >= cap) return -1;
       dst[n++] = '\n'; lines++; continue;
     }
     if (b == 0xFC) {                                    /* ext control code         */
-      uint8_t e = rd8(c, &w, addr + i, &ok); i++;
+      uint8_t e = rd8(c, w, addr + (uint32_t)i, &ok); i++;
       if (!ok || e >= 0x19 || k_ext[e] < 0) return -1;
       i += k_ext[e];
       continue;
     }
     if (b == 0xFD) {                                    /* placeholder              */
-      uint8_t v = rd8(c, &w, addr + i, &ok); i++;
+      uint8_t v = rd8(c, w, addr + (uint32_t)i, &ok); i++;
       if (!ok) return -1;
-      n = put(dst, cap, n, k_place(v));
-      if (n < 0) return -1;
-      continue;
-    }
-    if (b == 0xF7 || b == 0xF9) { i++; continue; }      /* dynamic / extra symbol   */
-    if (b == 0xF8) {                                    /* keypad icon              */
-      uint8_t k = rd8(c, &w, addr + i, &ok); i++;
+      n = put(dst, cap, n, k_place(v), &over);
+    } else if (b == 0xF7 || b == 0xF9) {                /* dynamic / extra symbol   */
+      i++;
+    } else if (b == 0xF8) {                             /* keypad icon              */
+      uint8_t k = rd8(c, w, addr + (uint32_t)i, &ok); i++;
       if (!ok) return -1;
-      n = put(dst, cap, n, k == 0 ? "A" : k == 1 ? "B" : k == 2 ? "L" : k == 3 ? "R" : "#");
-      if (n < 0) return -1;
-      continue;
-    }
-    if (b == 0x53) {                                    /* PK / PKMN ligature       */
-      uint8_t nx = rd8(c, &w, addr + i, &ok);
-      if (ok && nx == 0x54) { i++; n = put(dst, cap, n, "POKeMON"); }
-      else                    n = put(dst, cap, n, "PK");
-      if (n < 0) return -1;
-      continue;
-    }
-    if (b == 0x55) {                                    /* POKEBLOCK ligature       */
+      n = put(dst, cap, n, k == 0 ? "A" : k == 1 ? "B" : k == 2 ? "L" : k == 3 ? "R" : "#", &over);
+    } else if (b == 0x53) {                             /* PK / PKMN ligature       */
+      uint8_t nx = rd8(c, w, addr + (uint32_t)i, &ok);
+      if (ok && nx == 0x54) { i++; n = put(dst, cap, n, "POKeMON", &over); }
+      else                    n = put(dst, cap, n, "PK", &over);
+    } else if (b == 0x55) {                             /* POKEBLOCK ligature       */
       uint8_t t[4];
-      if (rd(c, &w, addr + i, 4, t) && t[0] == 0x56 && t[1] == 0x57 && t[2] == 0x58 && t[3] == 0x59) {
-        i += 4;
-        n = put(dst, cap, n, "POKeBLOCK");
-        if (n < 0) return -1;
-        continue;
-      }
-      return -1;
+      if (!(rd(c, w, addr + (uint32_t)i, 4, t) && t[0] == 0x56 && t[1] == 0x57 && t[2] == 0x58 && t[3] == 0x59))
+        return -1;
+      i += 4;
+      n = put(dst, cap, n, "POKeBLOCK", &over);
+    } else if (b >= 0xBB && b <= 0xD4) { n = put_ch(dst, cap, n, (char)('A' + b - 0xBB), &over);
+    } else if (b >= 0xD5 && b <= 0xEE) { n = put_ch(dst, cap, n, (char)('a' + b - 0xD5), &over);
+    } else if (!k_glyph[b]) {
+      return -1;                                        /* not a string             */
+    } else {
+      n = put(dst, cap, n, k_glyph[b], &over);
     }
-    if (b >= 0xBB && b <= 0xD4) { if (n + 1 >= cap) return -1; dst[n++] = (char)('A' + b - 0xBB); continue; }
-    if (b >= 0xD5 && b <= 0xEE) { if (n + 1 >= cap) return -1; dst[n++] = (char)('a' + b - 0xD5); continue; }
-    if (!k_glyph[b]) return -1;                          /* not a string            */
-    n = put(dst, cap, n, k_glyph[b]);
-    if (n < 0) return -1;
+    if (over) {
+      if (!line_mode) return -1;
+      dst[n] = 0; if (out_lines) *out_lines = lines; return n;   /* truncated, not failed */
+    }
   }
-  return -1;                                             /* no terminator in 1 KiB  */
+  return -1;                                            /* no terminator in 1 KiB   */
+}
+
+int rom_text_decode(const RomCtx* c, uint32_t addr, char* dst, int cap, int* out_lines) {
+  if (!c || !dst || cap < 2 || !rom_ptr_ok(c, addr)) return -1;
+  RomScriptWin w = {0};
+  return text_core(c, &w, addr, dst, cap, out_lines, false);
+}
+
+int rom_text_decode_line(const RomCtx* c, RomScriptWin* w, uint32_t addr, char* dst, int cap) {
+  if (!c || !w || !dst || cap < 2 || !rom_ptr_ok(c, addr)) return -1;
+  return text_core(c, w, addr, dst, cap, 0, true);
+}
+
+bool rom_script_win_read(const RomCtx* c, RomScriptWin* w, uint32_t addr, void* dst, uint32_t n) {
+  uint8_t tmp[32];
+  if (!c || !w || !dst || !n || !rom_ptr_ok(c, addr)) return false;
+  if (n > sizeof tmp) return rom_read_at(c, addr, dst, n);
+  if (!rd(c, w, addr, n, tmp)) return false;
+  memcpy(dst, tmp, n);
+  return true;
 }
