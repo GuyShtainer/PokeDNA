@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -212,6 +213,7 @@ def main() -> int:
     real = pins(src)
     for n, ok in real:
         check(n, ok)
+    real_flags = (S / "img_flags.h").read_text()
     print("== text mutants: each must turn its named pin RED")
     for name, f, old, new, prefix in TEXT_MUTANTS:
         try:
@@ -222,9 +224,6 @@ def main() -> int:
         hit = [n for n in red if n.startswith(prefix)]
         check(f"mutant {name} -> RED ({'; '.join(x[:60] for x in hit[:2]) or 'NOT CAUGHT'})", bool(hit))
     print("== P5 pure-C flag semantics: host_jrn_funnel_test.c against mutated img_flags.h")
-    real_flags = (S / "img_flags.h").read_text()
-    rc, out = funnel_with(real_flags, "ctl")
-    check("positive control: the unmutated flags pass the funnel test", rc == 0, out)
     c_mutants = [
         ("C1 imgf_clear also clears the latch (a failed discard would unlatch)", "f->pc_unstaged = false; f->image_dirty = false;", "f->pc_unstaged = false; f->image_dirty = false; f->partial = false;"),
         ("C2 imgf_partial_clear is a no-op (a discard never unlatches)", "static inline void imgf_partial_clear(ImgFlags* f) { if (f) f->partial = false; }", "static inline void imgf_partial_clear(ImgFlags* f) { (void)f; }"),
@@ -233,8 +232,17 @@ def main() -> int:
     ]
     for name, old, new in c_mutants:
         assert old in real_flags, old
-        rc, out = funnel_with(real_flags.replace(old, new, 1), name[:2])
-        check(f"mutant {name} -> funnel test RED", rc != 0, f"rc {rc}")
+    # The five funnel builds are independent (own scratch dir, exe tagged + pid): run them
+    # concurrently (HOST_INNER_JOBS workers, default CPU count); report in the original order.
+    workers = max(1, int(os.environ.get("HOST_INNER_JOBS", "0") or 0) or (os.cpu_count() or 1))
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        f_ctl = ex.submit(funnel_with, real_flags, "ctl")
+        f_muts = [ex.submit(funnel_with, real_flags.replace(old, new, 1), name[:2]) for name, old, new in c_mutants]
+        rc, out = f_ctl.result()
+        check("positive control: the unmutated flags pass the funnel test", rc == 0, out)
+        for (name, _old, _new), fut in zip(c_mutants, f_muts):
+            rc, out = fut.result()
+            check(f"mutant {name} -> funnel test RED", rc != 0, f"rc {rc}")
     print(f"\n{'ALL PINS HOLD' if not fails else 'FAILED: ' + str(len(fails))}")
     return 1 if fails else 0
 
