@@ -1095,6 +1095,80 @@ def run_maplists_sw(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.tap("START", settle=BIG_SETTLE); s.press_n("DOWN", nav_index("History"), settle=SETTLE)
     s.tap("A", settle=BIG_SETTLE); s.run(60)
     s.shot("23_history_warp", "maplists-sw: History after visit 3: Map warp above Map flags", claim=["Map warp", "Map flags"])
+    s.tap("B", settle=BIG_SETTLE)
+    # ---- visit 4: carried gate items (no re-scan, panel switch, chooser backdrop, zoom restore, stale cursor) ----------
+    OFF_ZOOM = 76                                       # PDNA_MV_OFF_ZOOM (static-asserted in pdna_map.c)
+    def zoom() -> int:
+        return mem[sym_addr(rom, "s_mv")[0] + OFF_ZOOM] & 0xFF
+    def opens() -> int:
+        b = sym_addr(rom, "s_ml")[0]
+        return sum((mem[b + i] & 0xFF) << (8 * i) for i in range(4))
+    open_map()
+    s.tap("L", settle=BIG_SETTLE); s.run(60)            # zoom out one step: the zoom the panel must give back
+    z0 = zoom()
+    if z0 == 0: sys.exit("[SW FAILED] L did not zoom the map out")
+    print(f"  zoom before the panel: {z0}")
+    open_lists()                                        # full-screen Items (the panel's View: full screen)
+    s.tap("SEL", settle=BIG_SETTLE)
+    s.press_n("DOWN", 4, settle=SETTLE)
+    s.tap("A", settle=SETTLE)                           # the Search line: the keyboard
+    osk_type(s, "max")
+    s.tap("START", settle=BIG_SETTLE)                   # confirm the search
+    s.tap("B", settle=BIG_SETTLE); s.run(200)           # B applies: the list re-opens under the search (one scan)
+    s.shot("24_search_on", "maplists-sw: Items under the name search max (row 0 MAX REVIVE)", allow_same=True)
+    o0 = opens(); w0 = flag("ball")
+    s.tap("A", settle=BIG_SETTLE); want("ball", 1 - w0)
+    s.shot("25_search_flip1", "maplists-sw: A under the search: the row switched, no re-scan", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE); want("ball", w0)
+    if opens() != o0: sys.exit(f"[SW FAILED] two A presses under a search re-opened the list {opens() - o0} time(s)")
+    print(f"  [OPENS ok] s_ml.opens stayed {o0} across two A presses with the search on")
+    s.tap("B", settle=BIG_SETTLE); s.tap("B", settle=BIG_SETTLE); s.run(200)
+    # the panel itself: START opens it (forced Z0), A switches, SELECT shows the chooser, START / B give the zoom back
+    s.tap("START", settle=2); s.run(300)
+    expect_sym(s, rom, "s_mv", 0, off=OFF_ZOOM, size=1)
+    s.shot("26_panel_z0", "maplists-sw: the panel is up and the map is at 1:1 (zoom field 0)", claim=["ITEMS"])
+    def marks() -> list:
+        im = s.screen.to_pil().convert("L")
+        r = []
+        for p in range(14):
+            y = 16 + p * 8
+            r.append(max(im.getpixel((x, yy)) for x in range(96, 104) for yy in range(y, y + 8)))
+        return r
+    def marker_rows() -> list:
+        return [p for p, v in enumerate(marks()) if v > 215]
+    m0 = marker_rows()
+    if m0 != [0]: sys.exit(f"[SW FAILED] panel cursor marks {m0}, want [0]")
+    s.tap("DOWN", settle=2); s.run(20)
+    m1 = marker_rows()
+    if m1 != [1]: sys.exit(f"[SW FAILED] stale cursor: marks after DOWN {m1}, want [1]")
+    print("  [CURSOR ok] one > marker, on the new row, after DOWN")
+    s.shot("27_cursor_row1", "maplists-sw: panel DOWN: the marker moved to row 1 and left row 0 clean")
+    s.tap("UP", settle=2); s.run(20)
+    if marker_rows() != [0]: sys.exit(f"[SW FAILED] stale cursor after UP: {marker_rows()}")
+    w1 = flag("ball")
+    s.tap("A", settle=BIG_SETTLE); s.run(10)
+    want("ball", 1 - w1)
+    s.shot("28_panel_switch", "maplists-sw: A in the panel switched the ball row (state word changed)")
+    s.tap("SEL", settle=BIG_SETTLE)
+    s.shot("29_panel_chooser", "maplists-sw: the panel chooser: its dark backdrop covers every line, Search included", claim=["View:", "Search"])
+    im = s.screen.to_pil().convert("L")
+    for i in range(6):                                  # each chooser line's band: the backdrop under the text is near black
+        y = 20 + i * 9
+        px = sorted(im.getpixel((x, yy)) for x in range(0, 112) for yy in range(y, y + 8))
+        med = px[len(px) // 2]
+        if med > 40: sys.exit(f"[SW FAILED] chooser line {i} (y {y}) backdrop median luminance {med}, want <= 40")
+    print("  [BACKDROP ok] every chooser line band has a dark backdrop")
+    s.tap("B", settle=BIG_SETTLE); s.run(10)
+    s.tap("START", settle=BIG_SETTLE); s.run(200)       # close by START
+    expect_sym(s, rom, "s_mv", z0, off=OFF_ZOOM, size=1)
+    s.shot("30_zoom_start", "maplists-sw: START closed the panel: the map is back at the zoom it had before", allow_same=True)
+    s.tap("RIGHT", settle=SETTLE); s.tap("RIGHT", settle=SETTLE); s.run(30)   # off the ball tile (START there offers PUT IT BACK)
+    s.tap("START", settle=2); s.run(300)                # reopen
+    s.shot("30b_reopen", "maplists-sw: START again, off the ball: the panel is back (zoom field 0)", allow_same=True, claim=["ITEMS"])
+    expect_sym(s, rom, "s_mv", 0, off=OFF_ZOOM, size=1)
+    s.tap("B", settle=BIG_SETTLE); s.run(200)           # close by B
+    expect_sym(s, rom, "s_mv", z0, off=OFF_ZOOM, size=1)
+    s.shot("31_zoom_b", "maplists-sw: B closed the panel: the zoom is restored again", allow_same=True)
     return s
 
 
