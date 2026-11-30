@@ -101,6 +101,7 @@ extra settle on top before the next tap is sent.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -264,9 +265,13 @@ def _vsd_img_bin() -> Path:
 
 
 def load_mgba():
-    vendor = ROOT.parent / "rec2mp4" / "vendor"
-    if not vendor.is_dir():
-        sys.exit(f"vendor path missing: {vendor} (docs/archive/HANDOFF-2026-11-29-long.md's mGBA harness recipe)")
+    candidates = [Path(os.environ["PDNA_MGBA_VENDOR"])] if os.environ.get("PDNA_MGBA_VENDOR") else \
+        [ROOT.parent / "rec2mp4" / "vendor",
+         Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor")]
+    vendor = next((c for c in candidates if c.is_dir()), None)
+    if vendor is None:
+        sys.exit(f"vendor path missing (tried {[str(c) for c in candidates]}); set PDNA_MGBA_VENDOR "
+                 f"(docs/archive/HANDOFF-2026-11-29-long.md's mGBA harness recipe)")
     sys.path.insert(0, str(vendor))
     import mgba.core, mgba.image, mgba.log   # noqa: E402
     mgba.log.silence()                        # MANDATORY: else per-instruction logs flood stderr

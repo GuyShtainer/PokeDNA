@@ -58,6 +58,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -536,7 +537,7 @@ def run_y17_dex_detail_g3(core_mod, image_mod, rom: Path, out_dir: Path) -> Sess
 
 NAV_HEADER = ROOT / "source" / "pdna_layout.h"
 ELF_NAME = "pokedna-delta-artless.elf"
-SYM_RE = re.compile(r"^(?P<name>[A-Za-z_]\w*)=(?P<value>0x[0-9A-Fa-f]+|\d+)(?:@(?P<off>\d+),(?P<size>\d+))?$")
+SYM_RE = re.compile(r"^(?P<name>[A-Za-z_]\w*)=(?P<value>0x[0-9A-Fa-f]+|\d+)(?:@(?P<off>\d+),(?P<size>[1-4]))?$")
 
 
 def nav_index(label: str) -> int:
@@ -550,28 +551,65 @@ def nav_index(label: str) -> int:
     return labels.index(label)
 
 
-def sym_addr(image: Path, name: str) -> int:
-    """Address of the static `name` in pokedna-delta-artless.elf. Search order: env G3_ELF, the ELF beside `image` (its
-    build dir), then the repo root. Exits (code 1) naming the ELF searched when it is missing or lacks the symbol."""
+def _tool(name: str) -> str:
+    """Path of the devkitARM binutils tool `name` (PATH first, then /opt/devkitpro)."""
+    return shutil.which(name) or f"/opt/devkitpro/devkitARM/bin/{name}"
+
+
+def _check_elf_built_image(elf: Path, image: Path) -> None:
+    """Exit 1 unless the ELF's .text bytes equal the image's bytes at the same ROM offset, i.e. this ELF built this
+    image. A stale or foreign ELF would otherwise give a wrong symbol address and a vacuous pass."""
+    hdr = subprocess.run([_tool("arm-none-eabi-objdump"), "-h", str(elf)], capture_output=True, text=True,
+                         check=True).stdout
+    vma = None
+    for line in hdr.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] == ".text":
+            vma = int(parts[3], 16)
+    if vma is None or vma < 0x08000000:
+        sys.exit(f"[EXPECT-SYM FAILED] {elf} has no ROM .text section")
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td) / "text.bin"
+        subprocess.run([_tool("arm-none-eabi-objcopy"), "-O", "binary", "-j", ".text", str(elf), str(tmp)],
+                       check=True)
+        text = tmp.read_bytes()
+    start = vma - 0x08000000
+    with open(image, "rb") as fh:
+        fh.seek(start)
+        img = fh.read(len(text))
+    if not text or img != text:
+        sys.exit(f"[EXPECT-SYM FAILED] {elf} did not build {image} (.text differs); rebuild or set G3_ELF")
+
+
+def sym_addr(image: Path, name: str) -> tuple:
+    """(address, size in bytes) of the static `name` in pokedna-delta-artless.elf. Search order: env G3_ELF, the ELF
+    beside `image` (its build dir), then the repo root. Exits (code 1) when the ELF is missing, did not build `image`
+    (.text byte-compare), or lacks the symbol."""
     candidates = [Path(os.environ["G3_ELF"])] if os.environ.get("G3_ELF") else \
         [Path(image).resolve().parent / ELF_NAME, ROOT / ELF_NAME]
     elf = next((c for c in candidates if c.is_file()), None)
     if elf is None:
         sys.exit(f"[EXPECT-SYM FAILED] no ELF found (tried {[str(c) for c in candidates]}); build `make delta-artless` "
                  f"or set G3_ELF")
-    nm = shutil.which("arm-none-eabi-nm") or "/opt/devkitpro/devkitARM/bin/arm-none-eabi-nm"
-    out = subprocess.run([nm, str(elf)], capture_output=True, text=True, check=True).stdout
+    _check_elf_built_image(elf, Path(image))
+    out = subprocess.run([_tool("arm-none-eabi-nm"), "-S", str(elf)], capture_output=True, text=True,
+                         check=True).stdout
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) == 3 and parts[2] == name:
-            return int(parts[0], 16)
-    sys.exit(f"[EXPECT-SYM FAILED] {name} not found in {elf}")
+        if len(parts) == 4 and parts[3] == name:
+            return int(parts[0], 16), int(parts[1], 16)
+    sys.exit(f"[EXPECT-SYM FAILED] {name} not found (or has no size) in {elf}")
 
 
 def expect_sym(s: "Session", image: Path, name: str, value: int, off: int = 0, size: int = 4) -> None:
-    """Read `size` little-endian bytes at &name+off from the LIVE core and exit 1 on a mismatch with `value`.
-    Prints `[EXPECT-SYM ok]` on a match so the evidence trail shows the check ran."""
-    addr = sym_addr(image, name) + off
+    """Read `size` (1-4) little-endian bytes at &name+off from the LIVE core and exit 1 on a mismatch with `value`, or
+    when off+size runs past the symbol's size. Prints `[EXPECT-SYM ok]` on a match so the evidence trail shows it ran."""
+    if not 1 <= size <= 4:
+        sys.exit(f"[EXPECT-SYM FAILED] {name}: size {size} not in 1..4")
+    base, symsize = sym_addr(image, name)
+    if off < 0 or off + size > symsize:
+        sys.exit(f"[EXPECT-SYM FAILED] {name}@{off},{size} runs past the {symsize}-byte symbol")
+    addr = base + off
     got = 0
     for i in range(size):
         got |= (s.core.memory.u8[addr + i] & 0xFF) << (8 * i)
@@ -639,6 +677,10 @@ def main(argv=None) -> int:
 
     if (a.emerald is None) == (a.image is None):
         print("exactly one of --emerald / --image is required", file=sys.stderr)
+        return 2
+    if a.image is not None and a.only is None:
+        print("--image with no --only: the default chains (osk/flags/contests) tap Emerald-specific screens; "
+              "pass --emerald for an Emerald image, or --only <chain> for another game", file=sys.stderr)
         return 2
     image = a.emerald or a.image
     if not image.is_file():
