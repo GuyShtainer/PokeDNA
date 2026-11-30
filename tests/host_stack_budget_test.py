@@ -404,6 +404,36 @@ def test_c_argsites_count_match_is_clean():
           count_mismatches == [] and edges_to_add.get("caller_c") == {"impl_z"})
 
 
+def test_f1_argsites_exact_per_build():
+    """P450 F1: `argsites=3 delta-artless=4` is exact per (variant, artless) build. A variant-blind `3|4`
+    accepted a real artless drift 3 -> 4; each build must now reject any count but its own."""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+        f.write("app_mon_menu argsites=3 delta-artless=4 -> impl_a impl_b\n")
+        path = f.name
+    try:
+        decls = sb.load_extra_edges(path)[2]
+    finally:
+        os.unlink(path)
+    check("(F1) line parses to {None: 3, ('delta', True): 4}",
+          decls["app_mon_menu"][0] == {None: 3, ("delta", True): 4}, decls)
+
+    def mismatches(variant, artless, found):
+        n = sb._argsite_for_build(decls["app_mon_menu"][0], variant, artless)
+        sites = [("0x%x" % (0x3000 + 0x10 * i), "bl\t4000 <thunk>", "r3") for i in range(found)]
+        seq = [(0x2ffc + 0x10 * i, "mov\tr0, r5") for i in range(found)]
+        analysis = {"indirect_sites": {"app_mon_menu": sites}, "fn_insn_seq": {"app_mon_menu": seq}}
+        return sb.resolve_all_sites(analysis, ({}, {}), {"app_mon_menu": (n, {"impl_a"})}, {})[2]
+
+    check("(F1) nor+artless with 4 sites -> mismatch", bool(mismatches("nor", True, 4)))
+    check("(F1) delta+artless with 3 sites -> mismatch", bool(mismatches("delta", True, 3)))
+    check("(F1) delta+artless with 4 sites -> clean", mismatches("delta", True, 4) == [])
+    check("(F1) nor+artless with 3 sites -> clean", mismatches("nor", True, 3) == [])
+    # FIXPASS2 NIT-A: non-artless delta falls back to the base count (a mutant forcing artless=True must go RED)
+    check("(F1) delta non-artless with 4 sites -> mismatch", bool(mismatches("delta", False, 4)))
+    check("(F1) delta non-artless with 3 sites -> clean", mismatches("delta", False, 3) == [])
+
+
 # === (d) UNKNOWN frame on the deepest chain =============================================
 
 def test_d_unknown_frame_fails_unless_overridden():
@@ -455,7 +485,7 @@ def test_d_load_extra_edges_parses_frame_override():
         check("(d) field-offset line parsed alongside it",
               field_decls == {("Widget", "handler"): (20, {"impl_handler"})}, field_decls)
         check("(d) argsites line parsed alongside it",
-              argsite_decls == {"caller_b": (2, {"impl_x", "impl_y"})}, argsite_decls)
+              argsite_decls == {"caller_b": ({None: 2}, {"impl_x", "impl_y"})}, argsite_decls)
     finally:
         os.unlink(path)
 
@@ -477,7 +507,7 @@ def test_d6_argsites_accepts_a_dotted_gcc_clone_name():
             frame_overrides, isr_decls, addrtaken_ok, _addrtaken_fragile, _recursion_decls, \
             _gated_decls, _impl_optional_decls, _impl_pending_decls = sb.load_extra_edges(path)
         check("(D6) dotted caller name parsed into argsite_decls, not swallowed whole",
-              argsite_decls == {"draw_wallpaper.constprop.0": (3, {"impl_a", "impl_b"})},
+              argsite_decls == {"draw_wallpaper.constprop.0": ({None: 3}, {"impl_a", "impl_b"})},
               argsite_decls)
         check("(D6) nothing leaked into whole_func_decls as a bogus dead key",
               whole_func_decls == {}, whole_func_decls)
@@ -3142,6 +3172,7 @@ def main():
     test_d6_hi_register_aliases_chase_through_mov()
     test_c_argsites_count_mismatch()
     test_c_argsites_count_match_is_clean()
+    test_f1_argsites_exact_per_build()
     test_d_unknown_frame_fails_unless_overridden()
     test_d_load_extra_edges_parses_frame_override()
     test_d6_argsites_accepts_a_dotted_gcc_clone_name()

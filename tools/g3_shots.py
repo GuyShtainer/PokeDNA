@@ -53,7 +53,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -530,12 +535,132 @@ def run_y17_dex_detail_g3(core_mod, image_mod, rom: Path, out_dir: Path) -> Sess
     return s
 
 
+NAV_HEADER = ROOT / "source" / "pdna_layout.h"
+ELF_NAME = "pokedna-delta-artless.elf"
+SYM_RE = re.compile(r"^(?P<name>[A-Za-z_]\w*)=(?P<value>0x[0-9A-Fa-f]+|\d+)(?:@(?P<off>\d+),(?P<size>[1-4]))?$")
+
+
+def nav_index(label: str) -> int:
+    """Row index of the nav-menu entry `label`, parsed from PDNA_NAV_ITEMS in source/pdna_layout.h (the X-macro the menu
+    itself is built from), so a reordered menu cannot silently point a chain at the wrong row. Exits if absent."""
+    text = NAV_HEADER.read_text(encoding="utf-8")
+    block = text.split("#define PDNA_NAV_ITEMS(X)", 1)[1].split("#define PDNA_NAV_COUNT_ONE", 1)[0]
+    labels = re.findall(r'X\(\s*NV_\w+\s*,\s*"([^"]*)"\s*\)', block)
+    if label not in labels:
+        sys.exit(f"nav item {label!r} not in PDNA_NAV_ITEMS ({labels})")
+    return labels.index(label)
+
+
+def _tool(name: str) -> str:
+    """Path of the devkitARM binutils tool `name` (PATH first, then /opt/devkitpro)."""
+    return shutil.which(name) or f"/opt/devkitpro/devkitARM/bin/{name}"
+
+
+def _check_elf_built_image(elf: Path, image: Path) -> None:
+    """Exit 1 unless the ELF's .text bytes equal the image's bytes at the same ROM offset, i.e. this ELF built this
+    image. A stale or foreign ELF would otherwise give a wrong symbol address and a vacuous pass."""
+    hdr = subprocess.run([_tool("arm-none-eabi-objdump"), "-h", str(elf)], capture_output=True, text=True,
+                         check=True).stdout
+    vma = None
+    for line in hdr.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[1] == ".text":
+            vma = int(parts[3], 16)
+    if vma is None or vma < 0x08000000:
+        sys.exit(f"[EXPECT-SYM FAILED] {elf} has no ROM .text section")
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td) / "text.bin"
+        subprocess.run([_tool("arm-none-eabi-objcopy"), "-O", "binary", "-j", ".text", str(elf), str(tmp)],
+                       check=True)
+        text = tmp.read_bytes()
+    start = vma - 0x08000000
+    with open(image, "rb") as fh:
+        fh.seek(start)
+        img = fh.read(len(text))
+    if not text or img != text:
+        sys.exit(f"[EXPECT-SYM FAILED] {elf} did not build {image} (.text differs); rebuild or set G3_ELF")
+
+
+def sym_addr(image: Path, name: str) -> tuple:
+    """(address, size in bytes) of the static `name` in pokedna-delta-artless.elf. Search order: env G3_ELF, the ELF
+    beside `image` (its build dir), then the repo root. Exits (code 1) when the ELF is missing, did not build `image`
+    (.text byte-compare), or lacks the symbol."""
+    candidates = [Path(os.environ["G3_ELF"])] if os.environ.get("G3_ELF") else \
+        [Path(image).resolve().parent / ELF_NAME, ROOT / ELF_NAME]
+    elf = next((c for c in candidates if c.is_file()), None)
+    if elf is None:
+        sys.exit(f"[EXPECT-SYM FAILED] no ELF found (tried {[str(c) for c in candidates]}); build `make delta-artless` "
+                 f"or set G3_ELF")
+    _check_elf_built_image(elf, Path(image))
+    out = subprocess.run([_tool("arm-none-eabi-nm"), "-S", str(elf)], capture_output=True, text=True,
+                         check=True).stdout
+    hits = [(int(p[0], 16), int(p[1], 16)) for p in (line.split() for line in out.splitlines())
+            if len(p) == 4 and p[3] == name]
+    if len(hits) > 1:
+        sys.exit(f"[EXPECT-SYM FAILED] {name} is ambiguous ({len(hits)} symbols in {elf}); expect a unique global")
+    if hits:
+        return hits[0]
+    sys.exit(f"[EXPECT-SYM FAILED] {name} not found (or has no size) in {elf}")
+
+
+def expect_sym(s: "Session", image: Path, name: str, value: int, off: int = 0, size: int = 4) -> None:
+    """Read `size` (1-4) little-endian bytes at &name+off from the LIVE core and exit 1 on a mismatch with `value`, or
+    when off+size runs past the symbol's size. Prints `[EXPECT-SYM ok]` on a match so the evidence trail shows it ran."""
+    if not 1 <= size <= 4:
+        sys.exit(f"[EXPECT-SYM FAILED] {name}: size {size} not in 1..4")
+    base, symsize = sym_addr(image, name)
+    if off < 0 or off + size > symsize:
+        sys.exit(f"[EXPECT-SYM FAILED] {name}@{off},{size} runs past the {symsize}-byte symbol")
+    addr = base + off
+    got = 0
+    for i in range(size):
+        got |= (s.core.memory.u8[addr + i] & 0xFF) << (8 * i)
+    if got != value:
+        print(f"[EXPECT-SYM FAILED] {name}@{off} {size} B: got {got} want {value}", file=sys.stderr)
+        sys.exit(1)
+    print(f"  [EXPECT-SYM ok] {name}@{off} {size} B == {value}")
+
+
+def parse_expect(spec: str) -> tuple:
+    """`NAME=VALUE[@OFF,SIZE]` -> (name, value, off, size); argparse-style exit on a malformed spec."""
+    m = SYM_RE.match(spec)
+    if not m:
+        sys.exit(f"--expect-sym {spec!r}: want NAME=VALUE[@OFF,SIZE]")
+    return (m["name"], int(m["value"], 0), int(m["off"] or 0), int(m["size"] or 4))
+
+
+def run_map_open(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P450-S1: box screen -> START -> Map -> A (info page) -> A (view map) -> B -> info page again, with a shot at each
+    stop and a g_box_swap_held==0 check while the map is up. Needs a fused Gen-3 image carrying the ROM (fuse_rom.py)."""
+    s = Session(core_mod, image_mod, rom, out_dir, "maplist_")
+    print("== P450-S1: map-open ==")
+    s.tap("START", settle=BIG_SETTLE)
+    s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE)                      # -> the map info page (pdna_map.c "A view map")
+    s.run(200)
+    s.shot("01_info", "map-open: the Map info page (A view map / B back footer)", allow_same=True)
+    s.tap("A", settle=BIG_SETTLE)                      # -> map_view
+    s.run(300)
+    s.shot("02_map", "map-open: the map view")
+    expect_sym(s, rom, "g_box_swap_held", 0, size=1)
+    s.tap("B", settle=BIG_SETTLE)                      # -> back to the info page
+    s.run(200)
+    s.shot("03_info_again", "map-open: back on the Map info page after B", allow_same=True)
+    return s
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--emerald", type=Path, required=True,
+    ap.add_argument("--emerald", type=Path, default=None,
                      help="pokedna-delta.gba fused with an ordinary Gen-3 .sav "
                           "(tools/fuse_sav.py, no --gb) — boots straight to the box screen")
+    ap.add_argument("--image", type=Path, default=None,
+                     help="any fused Gen-3 image (Emerald/Ruby/FireRed...); exactly one of --emerald/--image")
+    ap.add_argument("--expect-sym", action="append", default=[], metavar="NAME=VALUE[@OFF,SIZE]",
+                     help="after the chain's last tap, read SIZE (default 4) little-endian bytes at &NAME+OFF from the "
+                          "live core and exit 1 on a mismatch; repeatable. ELF: env G3_ELF, else "
+                          "pokedna-delta-artless.elf beside the image, else the repo root")
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "shots" / "gb",
                      help="SAME dir tools/gb_shots.py writes to, so the shared "
                           "manifest.json / tools/gb_contact_sheet.py --per-feature "
@@ -543,7 +668,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only",
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
-                              "b225-party-mail", "y17-dex"),
+                              "b225-party-mail", "y17-dex", "map-open"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -552,8 +677,17 @@ def main(argv=None) -> int:
                           "builds -- real art vs artless -- so run each separately)")
     a = ap.parse_args(argv)
 
-    if not a.emerald.is_file():
-        sys.exit(f"--emerald: {a.emerald}: not a file")
+    if (a.emerald is None) == (a.image is None):
+        print("exactly one of --emerald / --image is required", file=sys.stderr)
+        return 2
+    if a.image is not None and a.only is None:
+        print("--image with no --only: the default chains (osk/flags/contests) tap Emerald-specific screens; "
+              "pass --emerald for an Emerald image, or --only <chain> for another game", file=sys.stderr)
+        return 2
+    image = a.emerald or a.image
+    if not image.is_file():
+        sys.exit(f"{image}: not a file")
+    expects = [parse_expect(e) for e in a.expect_sym]
     a.out.mkdir(parents=True, exist_ok=True)
 
     core_mod, image_mod = load_mgba()
@@ -564,14 +698,16 @@ def main(argv=None) -> int:
                   "b107-contest-artless": run_b107_contest_picker_artless,
                   "b218-gender-glyph": run_b218_gender_glyph,
                   "b225-party-mail": run_b225_party_mail,
-                  "y17-dex": run_y17_dex_detail_g3}
+                  "y17-dex": run_y17_dex_detail_g3, "map-open": run_map_open}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []
     for fn in fns:
-        sess = fn(core_mod, image_mod, a.emerald, a.out)
+        sess = fn(core_mod, image_mod, image, a.out)
         ok += sess.taken
         skipped += sess.skipped
+        for name, value, off, size in expects:
+            expect_sym(sess, image, name, value, off, size)
 
     # Same merge-not-overwrite manifest.json convention as gb_shots.py's own main()
     # (keyed by filename, so a re-run of just this script only touches its own

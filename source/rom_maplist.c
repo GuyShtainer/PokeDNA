@@ -26,7 +26,7 @@ static uint32_t up4(uint32_t v) { return (v + 3u) & ~3u; }
 static uint32_t layout_rows(const RomCtx* c, uint16_t rowcap, MlLayout* L);
 
 /* Row capacity = whatever the 19,440-byte borrow has left after the fixed parts and the map table,
- * in 10-byte rows (Emerald 1,364 against the 1,212 retail rows, so a ROM hack with extra rows still fits).
+ * in 10-byte rows, clamped to what the list-time overlay can index (Emerald 1,336 against the 1,212 retail rows).
  * 0 for an unknown ROM. */
 static uint16_t row_cap(const RomCtx* c) {
   MlLayout L;
@@ -36,6 +36,11 @@ static uint16_t row_cap(const RomCtx* c) {
   uint32_t avail = ML_BORROW_BYTES - fixed, rc = avail / (uint32_t)sizeof(MlRow);
   if (rc > 0xFFFFu) rc = 0xFFFFu;
   if (rc && up4(rc * (uint32_t)sizeof(MlRow)) > avail) rc--;          /* up4 pads at most 2 bytes */
+  /* The list-time overlay (S5b: a u16 filtered index per row + the trainer match bitmap) reuses the scan overlay's
+   * bytes, so it must hold one index entry per row: clamp to that (P450 MINOR-5). */
+  uint32_t ov = L.off_rows - L.off_overlay, bm = up4(((uint32_t)rom_trainer_count(c) + 7u) / 8u);
+  uint32_t ix = ov > bm ? (ov - bm) / 2u : 0u;
+  if (rc > ix) rc = ix;
   return (uint16_t)rc;
 }
 

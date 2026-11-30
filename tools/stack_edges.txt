@@ -204,6 +204,8 @@ count-only-max 53 variant=nor
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
 count-only-max 55 variant=delta
+# P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
+count-only-max 54 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -485,9 +487,9 @@ BoxXferOps.accept_down @12 in bank_down_dispatch,bank_down_dispatch.constprop.0,
 # 4107-4118/4431-4432) is the SAME AppCommitFn class as BoxSource.commit above, but it is
 # NOT a struct-field load (it's a parameter carried in a register/stack slot across the
 # function), so it is declared by SITE COUNT instead of by offset: app_mon_menu has 3
-# distinct `commit(...)` call sites today (the A_TAKEITEM/A_GIVEITEM cases plus one more
+# distinct `commit(...)` call sites today (artless/normal: 3; delta-artless disassembles to 4 -- hence `delta-artless=4`, P450 F1) (the A_TAKEITEM/A_GIVEITEM cases plus one more
 # app_commit_with_dex instantiation the compiler didn't merge); app_paste_gb_merge has 1.
-app_mon_menu argsites=3 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
+app_mon_menu argsites=3 delta-artless=4 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 app_paste_gb_merge argsites=1 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 
 # BACKLOG #54 review fix F2: the new app_mon_menu_readonly() call site F2 added to

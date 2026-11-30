@@ -235,6 +235,8 @@ def main() -> int:
     # The five funnel builds are independent (own scratch dir, exe tagged + pid): run them
     # concurrently (HOST_INNER_JOBS workers, default CPU count); report in the original order.
     workers = max(1, int(os.environ.get("HOST_INNER_JOBS", "0") or 0) or (os.cpu_count() or 1))
+    tags = [name[:2] for name, _old, _new in c_mutants]
+    assert len(set(tags)) == len(tags), "duplicate mutant tag: exe names would collide"
     with ThreadPoolExecutor(max_workers=workers) as ex:
         f_ctl = ex.submit(funnel_with, real_flags, "ctl")
         f_muts = [ex.submit(funnel_with, real_flags.replace(old, new, 1), name[:2]) for name, old, new in c_mutants]
