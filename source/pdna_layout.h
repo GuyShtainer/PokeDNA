@@ -375,7 +375,7 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_ML_ROW_TRAINERS    "Trainers %d  beaten %d"
 #define PDNA_ML_ROW_PEOPLE      "People %d  hidden %d"
 #define PDNA_ML_PEOPLE_NOTE     "Only people the game can hide are listed."
-#define PDNA_ML_PROGRESS_FMT    "Reading the ROM (first open only) %d/%d"
+#define PDNA_ML_PROGRESS_FMT    "Reading the ROM %d/%d"
 #define PDNA_ML_FULL            "List full: this ROM has too many entries."
 #define PDNA_ML_HUD_START       "START lists"                   /* map HUD, empty tile (8 px glyphs, x=4)            */
 #define PDNA_ML_INFO_FOOT       "START lists  B back"           /* map info page, 2nd footer line (8 px glyphs, x=4)  */
@@ -386,6 +386,10 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_ML_NAME_W          118
 #define PDNA_ML_PLACE_X         128
 #define PDNA_ML_PLACE_W         108
+/* Byte offsets of MapViewState.cx / .cy (int each) in pdna_map.c's s_mv, for the shot chains' expect_sym.
+ * pdna_map.c _Static_asserts them against offsetof. */
+#define PDNA_MV_OFF_CX          68
+#define PDNA_MV_OFF_CY          72
 #define PDNA_ML_PROG_Y          76                               /* the progress line's y while scanning            */
 #define PDNA_FILT_BAR_X      2
 #define PDNA_FILT_BAR_W    236

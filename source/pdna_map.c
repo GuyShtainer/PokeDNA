@@ -27,6 +27,7 @@
 #include <tonc.h>
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 
 #include "pdna_map.h"
 #include "rom_map.h"
@@ -219,6 +220,10 @@ static void scan_secret_bases(uint32_t events_addr);   /* map_switch needs it */
 static void apply_base_decor(void);                    /* ditto, and map_view */
 
 static MapViewState EWRAM_BSS s_mv;
+/* The shot chains read s_mv's cursor straight out of the live core (tools/g3_shots.py expect_sym s_mv@OFF): the byte
+ * offsets are pinned in pdna_layout.h, and these two asserts fail the build when the struct moves them. */
+_Static_assert(offsetof(MapViewState, cx) == PDNA_MV_OFF_CX, "PDNA_MV_OFF_CX is stale: update pdna_layout.h");
+_Static_assert(offsetof(MapViewState, cy) == PDNA_MV_OFF_CY, "PDNA_MV_OFF_CY is stale: update pdna_layout.h");
 
 /* An object event is an item ball iff it carries the game's ball graphics id — the same
  * test map_oam uses to decide what to grey out, kept in step with it deliberately. */
