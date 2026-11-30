@@ -475,7 +475,24 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
   fclose(f);
 }
 
+/* F1: the row-name copy never writes past the caller's name[40] (R/S has 41-char names; nb is 48 B). */
+static void test_fit_name(void) {
+  char nb[48];
+  memset(nb, 'x', 47); nb[47] = 0;
+  struct { char name[40]; unsigned char guard[8]; } t;
+  for (int mark = 0; mark < 2; mark++) {
+    memset(&t, 0xA5, sizeof t);
+    ml_fit_name(t.name, (int)sizeof t.name, nb, mark != 0);
+    int ok = 1;
+    for (int i = 0; i < 8; i++) if (t.guard[i] != 0xA5) ok = 0;
+    CHECK(ok, "fit_name guard bytes intact (mark %d)", mark);
+    CHECK(t.name[39] == 0 && (int)strlen(t.name) == 39, "fit_name terminated at 39 (mark %d)", mark);
+    CHECK((t.name[0] == '!') == (mark != 0), "fit_name marker (mark %d)", mark);
+  }
+}
+
 int main(int argc, char** argv) {
+  test_fit_name();
   static uint8_t buf[20000] __attribute__((aligned(4)));
   int tested = 0;
   for (int i = 1; i < argc; i++) {
@@ -489,7 +506,7 @@ int main(int argc, char** argv) {
     tested++;
     test_rom(argv[i], which, buf);
   }
-  if (!tested) { printf("SKIP (no ROM supplied/found)\n"); return 0; }
+  if (!tested) printf("SKIP (no ROM supplied/found) -- pure checks only\n");
   printf("\n%d checks, %d failed\n", g_ran, g_fail);
   if (!g_fail) printf("OK: host_maplist_test (0 failures)\n");
   return g_fail ? 1 : 0;

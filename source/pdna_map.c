@@ -1158,7 +1158,7 @@ static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   bool ok = ml_row_name(c->v->rc, c->win, r, pn, c->trainers_ok, nb, (int)sizeof nb);
   rmbl_resume();
   if (!ok) strcpy(nb, "?");
-  if (ncap > 2) { siprintf(name, mark ? "!%s" : "%s", nb); name[ncap - 1] = 0; }
+  ml_fit_name(name, ncap, nb, mark);       /* bounded: nb is 48 B, name[] is ncap (review F1) */
   const char* sw = ml_state_word(list, cls, pk_flag_get(c->v->sb1, c->v->game, r->flag));
   if (scap > 0) {
     if (r->shared && cls != ML_C_GATED && cls != ML_C_TEMP && cls != ML_C_RESET) siprintf(state, "%s +%d", sw, (int)r->shared);   /* the fixed words are too wide for +N */

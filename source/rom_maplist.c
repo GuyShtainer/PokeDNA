@@ -362,6 +362,16 @@ bool ml_ci_contains(const char* hay, const char* needle) {
   return false;
 }
 
+/* Copies `nb` into the caller's name[ncap], with a leading "!" for a marked row; always bounded, always terminated. */
+void ml_fit_name(char* name, int ncap, const char* nb, bool mark) {
+  if (!name || !nb || ncap < 1) return;
+  if (ncap == 1) { name[0] = 0; return; }
+  int o = 0;
+  if (mark && ncap > 2) name[o++] = '!';
+  strncpy(name + o, nb, (size_t)(ncap - 1 - o));
+  name[ncap - 1] = 0;
+}
+
 int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap, bool trainers_ok) {
   int ntr = rom_trainer_count(c), ncls = rom_trainer_class_count(c);
   if (!c || !w || !text || !bitmap || !trainers_ok || ntr <= 0 || ncls <= 0 || ncls > 128) return -1;

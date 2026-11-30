@@ -162,6 +162,9 @@ const char* ml_state_word(int list, int cls, bool flag_set);
 /* Case-insensitive substring test (the lists' name search); an empty needle matches. */
 bool ml_ci_contains(const char* hay, const char* needle);
 
+/* Bounded copy of a row name into name[ncap] ("!" first when `mark`); never writes past ncap, always terminates. */
+void ml_fit_name(char* name, int ncap, const char* nb, bool mark);
+
 /* The list overlay (S5b): once the scan is done, the overlay part of the borrow is free. It holds two u16 arrays of
  * ml_list_cap() entries each (list position -> row, pick_rows_ex's index buffer) from off_events, and the trainer
  * search bitmap at off_tseen (ml_search_trainers' (count+7)/8 bytes fit before off_rows). */
