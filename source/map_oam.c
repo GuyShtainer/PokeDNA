@@ -157,8 +157,9 @@ static int      s_ppt = 16;        /* px per metatile at the current zoom */
 static int      s_npc_n;
 static int      s_spr_n;
 /* P450-S8: the hidden-item markers. The pool is the map lists' borrow's 96-B hidden-pool part (16 x {x, y, flag} u16, owned
- * by pdna_map.c: no EWRAM here), NULL when the borrow is not held. Four IWRAM scalars: the pool, its count, how many NPC
- * slots hold a hidden person, and the save the taken state is read from. */
+ * by pdna_map.c: no EWRAM here), NULL when the borrow is not held. Five IWRAM scalars: the pool, its count, how many NPC
+ * slots hold a hidden person (s_hid_n: no C reader, the maplist-marks chain reads it through the .sym), the save the taken
+ * state is read from, and its game. */
 static uint16_t* s_mk_pool;
 static uint8_t   s_mk_n;
 static uint8_t   s_hid_n;

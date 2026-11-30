@@ -996,7 +996,7 @@ def run_maplist_marks(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         jump(8)                                         # Route 104, (14,55): the untaken one
         counts("Route 104", 5, 34, 3)
         want_bit(0)
-        s.shot("02_r104", "maplist-marks: Emerald Route 104 at its hidden item (14,55): 5 markers on the map, HUD names the item")
+        s.shot("02_r104", "maplist-marks: Emerald Route 104 at its hidden item (14,55): the item marker plus hidden-person rings in view (5 markers counted by s_mk_n), HUD names the item")
         s.tap("START", settle=BIG_SETTLE); s.run(60)    # START on the marker: found
         want_bit(1)
         s.shot("03_r104_taken", "maplist-marks: START on the marker: HUD says taken, the marker is the small dim one")
@@ -1006,7 +1006,7 @@ def run_maplist_marks(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         leave_map(); open_map()
         jump(27)                                        # Route 111
         counts("Route 111", 3, 46, 12)
-        s.shot("05_r111", "maplist-marks: Emerald Route 111: 3 item markers and 12 hidden people drawn as markers")
+        s.shot("05_r111", "maplist-marks: Emerald Route 111 at the Hidden list row: 3 item markers and 12 hidden people COUNTED (s_mk_n, s_hid_n), the frame shows the one dim taken marker on the rock")
         # P450 fix S-1: Mt Chimney (19,39) holds a hidden Aqua member (gfx 117, flag set) AND the shown Lava Cookie lady
         # (gfx 30) on one tile. Row 248 of the People list (tools/ml_shadow_targets.c) jumps there. The HUD must name the
         # SHOWN person (g30, no "hidden"), not the hidden one (g117) that comes earlier in the map's event list.
@@ -1022,11 +1022,23 @@ def run_maplist_marks(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
         leave_map(); open_map()
         jump(0, lists_right=3)
         s.shot("08_person_word", "maplist-marks: the cursor on People row 0 (flag set): the HUD says the person is hidden", claim=["hidden"])
+        # P450 fix N-4: a NON-net-zero hidden-item START (0x219 0 -> 1, no switch back), then History shows the "Map flags" step.
+        leave_map(); open_map()
+        jump(8)                                         # Route 104 again, (14,55)
+        want_bit(0)
+        s.tap("START", settle=BIG_SETTLE); s.run(60)
+        want_bit(1)
+        s.shot("09_r104_left_taken", "maplist-marks: START on the marker once and leave it taken: the HUD says taken", allow_same=True)
     else:
         jump(0)                                         # Viridian Forest
         counts("Viridian Forest", 2, 11, 0)
-        s.shot("02_viridian", "maplist-marks: FireRed Viridian Forest at its first hidden item: 2 markers")
+        s.shot("02_viridian", "maplist-marks: FireRed Viridian Forest at its first hidden item: 2 markers counted (s_mk_n)")
     leave_map()
+    if game == "Emerald":
+        s.tap("START", settle=BIG_SETTLE); s.press_n("DOWN", nav_index("History"), settle=SETTLE)
+        s.tap("A", settle=BIG_SETTLE); s.run(60)
+        s.shot("10_history_flags", "maplist-marks: History after the non-net-zero hidden-item visit shows the Map flags step",
+               claim=["Map flags"])
     return s
 
 
