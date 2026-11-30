@@ -19,7 +19,8 @@
 #define ROM_TRAINER_NAME  13   /* name[13]: up to 12 chars + NUL      */
 #define ROM_TRAINER_CLASS 14   /* class out[14]: 13-byte entry + NUL  */
 
-/* Shape check; run once per rom_open and cache the verdict. True iff record 0 is the
+/* Shape check. Not cached: every call re-reads the table, so a caller that needs the verdict
+ * more than once keeps it itself. True iff record 0 is the
  * empty trainer (party size 0, party pointer 0), records 1-16 have party size 1-6, a party
  * pointer inside the ROM and class < class count, and every class-name entry holds an
  * 0xFF within its 13 bytes. A false verdict means: show "Trainer 123", no class. */
