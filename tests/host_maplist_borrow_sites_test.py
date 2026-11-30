@@ -4,7 +4,7 @@
 """host_maplist_borrow_sites_test.py -- source pins for P450-S5a, the map lists' borrow of g_entries.
 
   B1  map_view takes the borrow AFTER the "MAP LOAD FAILED" return and releases it AFTER moam_shutdown().
-  B2  no `return` sits between the acquire and the release (a return there would leak the borrow).
+  B2  no `return`/goto/longjmp/SoftReset sits between the acquire and the release (a return there would leak the borrow).
   B3  every function that names g_entries in code, other than the borrow pair, bumps g_box_swap_gen
       (the reuse check trusts the counter: a writer that forgets it lets stale rows be reused).
   B4  app_box_swap_acquire bumps the counter too (a box-screen borrow in between must kill the reuse).
@@ -112,6 +112,12 @@ def checks(main_src, map_src, ml_src=None):
         out.append("B1: the release must come AFTER moam_shutdown()")
     if re.search(r"\breturn\b", mv[acq:rel]):
         out.append("B2: a `return` sits between app_box_swap_acquire and app_box_swap_release")
+    held = mv[acq:rel]
+    if re.search(r"\b(longjmp|SoftReset)\b", held):
+        out.append("B2: a longjmp/SoftReset sits inside the borrow")
+    for lab in re.findall(r"\bgoto\s+(\w+)\s*;", held):          # map_view's own hud_done jumps stay inside
+        if not re.search(r"\b" + lab + r"\s*:", held):
+            out.append(f"B2: `goto {lab}` leaves the borrow (its label is outside acquire..release)")
     if len(re.findall(r"app_box_swap_acquire\(", mv)) != 1 or len(re.findall(r"app_box_swap_release\(", mv)) != 1:
         out.append("B2: map_view must hold exactly one acquire and one release")
     ss = strip(main_src)
@@ -139,6 +145,7 @@ def selftest():
         ("a tripped canary keeps the rows", lambda m, s: (m.replace("if (!app_box_swap_canary_ok() && v->ml_buf) memset(v->ml_buf, 0, sizeof(MlHeader));", "(void)app_box_swap_canary_ok();", 1), s)),
         ("List full keeps START lists live", lambda m, s: (m.replace("      v->ml_buf = 0; v->hud_dirty = true;                       /* no lists here: START stops offering them */\n", "", 1), s)),
         ("the loop ignores a fatal map", lambda m, s: (m.replace("while (!v->fatal) {\n    s_vsync();\n    v->frame++;", "for (;;) {\n    s_vsync();\n    v->frame++;", 1), s)),
+        ("a goto inside the borrow", lambda m, s: (m.replace("if (open_lists) map_open_lists();", "if (open_lists) map_open_lists(); if (v->fatal) goto ml_out;", 1).replace("  snd_back();\n}", "ml_out:\n  snd_back();\n}", 1), s)),
         ("a return inside the borrow", lambda m, s: (m.replace("v->ml_held = ml_mem != 0;", "v->ml_held = ml_mem != 0; if (!ml_mem) return;", 1), s)),
         ("release before moam_shutdown", lambda m, s: (m.replace("moam_shutdown();\n  mgfx_exit();", "app_box_swap_release();\n  moam_shutdown();\n  mgfx_exit();", 1), s)),
         ("browse_pick forgets the counter", lambda m, s: (m, re.sub(r"g_box_swap_gen\+\+;[^\n]*\n(?=(?:(?!\n}).)*g_entries)", "", s, count=0) if False else s.replace("  g_box_swap_gen++;                                /* P450-S5a: hands g_entries to the browser */", "", 1))),
