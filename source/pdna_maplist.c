@@ -181,6 +181,8 @@ static void dlg_text(MlDlg* d, int kind, int shared) {
       d->line[0] = PDNA_ML_DLG_READY_1; d->line[1] = PDNA_ML_DLG_READY_2; d->line[2] = PDNA_ML_DLG_READY_3; break;
     case ML_SW_WARN_TRAINER_BEATEN: d->title = PDNA_ML_DLG_TRAINER_T;
       d->line[0] = PDNA_ML_DLG_BEATEN_1; d->line[1] = PDNA_ML_DLG_BEATEN_2; d->line[2] = PDNA_ML_DLG_BEATEN_3; break;
+    case ML_SW_FREE:                d->title = PDNA_ML_DLG_SHARED_T;
+      d->line[0] = PDNA_ML_DLG_SHARED_1; d->nl = 1; break;
     case ML_SW_NO_TEMP:             d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
       d->line[0] = PDNA_ML_DLG_TEMP_1; d->line[1] = PDNA_ML_DLG_TEMP_2; d->line[2] = PDNA_ML_DLG_TEMP_3; break;
     case ML_SW_NO_RESET:            d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
@@ -188,13 +190,13 @@ static void dlg_text(MlDlg* d, int kind, int shared) {
     default:                        d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
       d->line[0] = PDNA_ML_DLG_GATE_1; d->line[1] = PDNA_ML_DLG_GATE_2; d->line[2] = PDNA_ML_DLG_GATE_3; break;
   }
-  d->nl = 3;
+  if (kind != ML_SW_FREE) d->nl = 3;
   if (shared > 0 && d->yesno) { siprintf(d->share, PDNA_ML_DLG_SHARE, shared); d->line[d->nl++] = d->share; }
 }
 
 /* The full-screen lists' dialog (Mode 3, the shared UI). true = A. */
 static bool dlg3(const MlDlg* d) {
-  int h = 26 + d->nl * 11 + 12;
+  int h = 32 + d->nl * 11 + 12;
   ui_clear();
   ui_panel(8, 30, 224, h, UI_PANEL, UI_BORDER);
   ui_text(16, 38, d->yesno ? UI_WARN : UI_TITLE, d->title);
@@ -236,7 +238,7 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
     (void)ml_ask(&d, env, ctx);
     return false;
   }
-  if (kind != ML_SW_FREE) {
+  if (kind != ML_SW_FREE || shared > 0) {          /* a free row asks only when other rows share its flag */
     dlg_text(&d, kind, shared);
     if (!ml_ask(&d, env, ctx)) return false;
   }

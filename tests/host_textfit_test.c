@@ -3141,6 +3141,8 @@ int main(void) {
     if ((int)strlen(PDNA_ML_DLG_YES) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg YES > cols\n"); fails++; }
     PF(PDNA_ML_DLG_OK, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_OK) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OK > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_SHARED_1, 16, 208);
+    T(PDNA_ML_DLG_SHARED_T, 16);
     { char b[48]; snprintf(b, sizeof b, PDNA_ML_DLG_SHARE, 99); PF(b, 16, 208); if ((int)strlen(b) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg share\n"); fails++; } }
   }
 

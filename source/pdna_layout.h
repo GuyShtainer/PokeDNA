@@ -485,6 +485,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_DLG_BEATEN_1    "Marking this trainer beaten"     /* ready -> beaten */
 #define PDNA_ML_DLG_BEATEN_2    "skips the badge and story"
 #define PDNA_ML_DLG_BEATEN_3    "events of the win."
+#define PDNA_ML_DLG_SHARED_T    "SHARED FLAG"                     /* a free row whose flag other rows share: asks, names the count */
+#define PDNA_ML_DLG_SHARED_1    "One flag covers many rows."
 #define PDNA_ML_DLG_SHARE       "%d more share this flag."
 #define PDNA_ML_DLG_TEMP_1      "The game clears this flag"
 #define PDNA_ML_DLG_TEMP_2      "on every map load, so it"
@@ -497,6 +499,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_DLG_GATE_3      "it can't be switched."
 /* Byte offsets into pdna_maplist.c's s_ml for the shot chains (asserted there against offsetof). */
 #define PDNA_ML_OFF_OPENS       0     /* u32: how many times a list was (re)built; A must not move it */
+#define PDNA_MV_OFF_SB1         116   /* MapViewState.sb1 (pointer); the sw chain reads the flag byte through it */
 #define PDNA_MV_OFF_ZOOM        76    /* MapViewState.zoom (int); asserted in pdna_map.c */
 #define PDNA_ML_PROG_Y          76                               /* the progress line's y while scanning            */
 #define PDNA_FILT_BAR_X      2

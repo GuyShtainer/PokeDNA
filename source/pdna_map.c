@@ -227,6 +227,7 @@ _Static_assert(offsetof(MapViewState, cx) == PDNA_MV_OFF_CX, "PDNA_MV_OFF_CX is 
 _Static_assert(offsetof(MapViewState, cy) == PDNA_MV_OFF_CY, "PDNA_MV_OFF_CY is stale: update pdna_layout.h");
 _Static_assert(offsetof(MapViewState, group) == PDNA_MV_OFF_GROUP, "PDNA_MV_OFF_GROUP is stale: update pdna_layout.h");
 _Static_assert(offsetof(MapViewState, num) == PDNA_MV_OFF_NUM, "PDNA_MV_OFF_NUM is stale: update pdna_layout.h");
+_Static_assert(offsetof(MapViewState, sb1) == PDNA_MV_OFF_SB1, "PDNA_MV_OFF_SB1 is stale: update pdna_layout.h");
 _Static_assert(offsetof(MapViewState, zoom) == PDNA_MV_OFF_ZOOM, "PDNA_MV_OFF_ZOOM is stale: update pdna_layout.h");
 _Static_assert(offsetof(MapViewState, carrying) == PDNA_MV_OFF_CARRYING, "PDNA_MV_OFF_CARRYING is stale: update pdna_layout.h");
 
