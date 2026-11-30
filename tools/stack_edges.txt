@@ -2136,6 +2136,26 @@ MlOps.row_text @20 in list_row -> ml3_row_text
 # MlFilterEnv.flag @0, called once in ml_filter (row_passes is inlined into it); pdna_map.c's ml3_flag.
 MlOps.jump @24 in maplist_open -> ml3_jump
 MlFilterEnv.flag @0 in ml_filter -> ml3_flag
+# P450-S5c: maplist_panel (pdna_maplist.c; ml_begin, the pnl_* drawers and the chooser are inlined into it) calls MlOps
+# (same offsets as above) AND MlPanelEnv (pdna_maplist.h): frame=0 follow=4 place=8 leave=12 back=16 widen=20. The only
+# implementations are pdna_map.c's ml3_* set and mlp_*.
+MlOps.prepare @0 in maplist_panel -> ml3_prepare
+MlOps.count @4 in maplist_panel -> ml3_count
+MlOps.marked @8 in maplist_panel -> ml3_marked
+MlOps.open_list @12 in maplist_panel -> ml3_open_list
+MlOps.idx_buf @16 in maplist_panel -> ml3_idx_buf
+MlOps.row_text @20 in maplist_panel -> ml3_row_text
+MlOps.prepare @0 in ml_begin -> ml3_prepare
+MlOps.count @4 in ml_begin -> ml3_count
+MlOps.marked @8 in ml_begin -> ml3_marked
+MlOps.row_text @20 in pnl_bar.constprop.0 -> ml3_row_text
+MlOps.row_text @20 in pnl_row.constprop.0 -> ml3_row_text
+MlPanelEnv.frame @0 in maplist_panel -> mlp_frame
+MlPanelEnv.follow @4 in maplist_panel -> mlp_follow
+MlPanelEnv.place @8 in maplist_panel -> mlp_place
+MlPanelEnv.leave @12 in maplist_panel -> mlp_leave
+MlPanelEnv.back @16 in maplist_panel -> mlp_back
+MlPanelEnv.widen @20 in maplist_panel -> mlp_widen
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress

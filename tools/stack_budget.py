@@ -1556,6 +1556,7 @@ STRUCT_HEADERS = {
     # "derive the offsets ... from --dump-sites" instruction requires to succeed.
     "BoxXferOps": "pdna_box.h",
     "MlOps": "pdna_maplist.h",
+    "MlPanelEnv": "pdna_maplist.h",
     "MlFilterEnv": "rom_maplist.h",
     "RomGbUi": "rom_gbui.h",
     "Scan": "rom_gbui.c",     # file-local struct; struct_field_offsets() greps .c too

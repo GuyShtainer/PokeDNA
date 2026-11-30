@@ -650,6 +650,15 @@ def run_map_open(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     return s
 
 
+def panel_to_full(s: "Session") -> None:
+    """P450-S5c: START on an empty tile now opens the see-through panel. The full-screen lists are its chooser's first line:
+    SELECT (chooser), A on `View: panel` (flips to full screen), B (applies; the counts menu opens)."""
+    s.tap("SEL", settle=BIG_SETTLE)
+    s.tap("A", settle=SETTLE)
+    s.tap("B", settle=BIG_SETTLE)
+    s.run(30)
+
+
 def run_maplists_menu(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     """P450-S5a: the map lists. Box screen -> START -> Map -> A (info) -> A (map) -> START on the start tile (first scan,
     progress line, menu) -> A (Items list) -> RIGHT (S5b: next list) -> DOWN x3 -> R (page) -> B (menu) -> B (map) -> START (reopen: rows reused, no rescan) -> B -> B (info). Checks g_entries' scan
@@ -670,6 +679,7 @@ def run_maplists_menu(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.run(20)
     s.shot("03_progress", "maplists: the first open reads the ROM, progress line on screen", allow_same=True)
     s.run(1500)
+    panel_to_full(s)                                   # P450-S5c: the first open lands in the panel; SELECT, A, B reaches the menu
     s.shot("04_menu", "maplists: the menu, four lists with counts and the People note")
     expect_sym(s, rom, "g_entries", 1, off=16, size=2)     # exactly one scan
     s.tap("A", settle=BIG_SETTLE)                      # Items
@@ -688,7 +698,8 @@ def run_maplists_menu(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     expect_sym(s, rom, "g_box_swap_held", 1, size=1)
     s.tap("START", settle=BIG_SETTLE)                  # reopen: rows reused
     s.run(60)
-    s.shot("11_menu_reopen", "maplists: reopened at once, no scan this time")
+    panel_to_full(s)
+    s.shot("11_menu_reopen", "maplists: reopened at once (panel, then the menu via View: full screen), no scan this time")
     expect_sym(s, rom, "g_entries", 1, off=16, size=2)     # still one scan
     s.tap("B", settle=BIG_SETTLE)                      # menu -> map
     s.run(200)
@@ -706,8 +717,8 @@ def run_maplists_menu(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.tap("A", settle=BIG_SETTLE); s.run(300)               # info page -> map (visit 2, generation +1)
     s.tap("START", settle=2); s.run(20)
     if (m[ga + 13] & 0x80) == 0: sys.exit("maplists: visit 2 rescanned (reuse broken)")
-    s.shot("13_reopen_visit2", "maplists: second visit, menu at once (rows reused)", allow_same=True)
-    s.tap("B", settle=BIG_SETTLE); s.run(200)               # menu -> map
+    s.shot("13_reopen_visit2", "maplists: second visit, the panel at once (rows reused)", allow_same=True)
+    s.tap("B", settle=BIG_SETTLE); s.run(200)               # panel -> map
     for _ in range(3):                                      # map -> info page (same loop as step 12)
         s.tap("B", settle=BIG_SETTLE); s.run(200)
         if (m[held_addr] & 0xFF) == 0: break
@@ -768,7 +779,8 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.shot("01_info", "maplro: the Map info page", allow_same=True, claim=["START"])
     s.tap("START", settle=2); s.run(20)                # the info page's START path opens the menu (first scan)
     s.run(1500)
-    s.shot("02_menu_from_info", "maplro: START on the info page opened the lists menu (map_view is entered behind it; B lands on the map)",
+    panel_to_full(s)                                   # P450-S5c: the info page's START opens the panel first
+    s.shot("02_menu_from_info", "maplro: START on the info page opened the panel; View: full screen reached the lists menu (map_view is entered behind it; B lands on the map)",
            claim=["Items", "People"])
     s.tap("B", settle=BIG_SETTLE)                      # B on the menu: the map view (the info page's START entered map_view)
     s.run(300)
@@ -776,11 +788,12 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     ca, cb = sym_addr(rom, "s_mv")[0] + OFF_CX, sym_addr(rom, "s_mv")[0] + OFF_CY
     def pos(): return (sum((mem[ca + i] & 0xFF) << (8 * i) for i in range(4)), sum((mem[cb + i] & 0xFF) << (8 * i) for i in range(4)))
     start = pos()
-    s.tap("START", settle=BIG_SETTLE); s.run(60)       # menu (rows reused)
-    s.tap("B", settle=BIG_SETTLE); s.run(200)          # B on the menu -> the map, same tile
+    s.tap("START", settle=BIG_SETTLE); s.run(60)       # the panel (rows reused)
+    s.tap("B", settle=BIG_SETTLE); s.run(200)          # B on the panel -> the map, same tile
     if pos() != start: sys.exit(f"maplro: B back moved the player {start} -> {pos()}")
     expect_sym(s, rom, "s_mv", start[0], off=OFF_CX, size=4)
     s.tap("START", settle=BIG_SETTLE); s.run(60)
+    panel_to_full(s)
     s.tap("A", settle=BIG_SETTLE)                      # Items
     s.shot("03_items", "maplro: Items list with the new footer and a state word per row",
            claim=["LEFT/RIGHT list", "SEL filter", "START go there"])
@@ -823,11 +836,96 @@ def run_maplists_ro(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.shot("10_after_jump", f"maplro: the map after the jump, centred near the entry ({tx},{ty})")
     s.tap("DOWN", settle=BIG_SETTLE); s.run(30)        # off the NPC tile (START there would talk to it)
     s.tap("START", settle=BIG_SETTLE); s.run(60)       # lists again: filters and searches are kept for the visit (F10), the menu cursor starts on Items
+    panel_to_full(s)
     s.tap("A", settle=BIG_SETTLE); s.press_n("RIGHT", 3, settle=BIG_SETTLE)   # People
     s.shot("11_people", "maplro: the People list, a dialog line as the row name", claim=["PEOPLE"])
     s.tap("B", settle=BIG_SETTLE); s.tap("B", settle=BIG_SETTLE); s.run(200)
     return s
 
+
+# ---- P450-S5c: the see-through panel over the map (maplists-panel) --------------------------------------------------
+# (group, num, cx, cy) per panel row, read by tools/ml_panel_targets.c straight from each ROM's event tables (NOT ml_row_xy):
+# "items1" = Items row 1 (same map as row 0), "rest" = where the map sits inside the rest after three DOWNs (row 3 on FireRed, which shares row 1's map), "items4" = Items row 4 (a different map), "hid0"/"hid_next" = Hidden items row 0
+# and the row reached by the second open's DOWN presses (FireRed needs two: rows 0 and 1 share a map).
+_PANEL_TARGET = {
+    "Emerald": {"items1": (0, 0, 3, 28), "items4": (0, 5, 61, 36), "rest": (0, 0, 3, 28), "hid0": (0, 0, 11, 29), "hid_next": (0, 5, 36, 31), "downs": 1},
+    "Ruby":    {"items1": (0, 0, 3, 28), "items4": (0, 5, 61, 36), "rest": (0, 0, 3, 28), "hid0": (0, 0, 11, 29), "hid_next": (0, 5, 36, 31), "downs": 1},
+    "FireRed": {"items1": (1, 0, 40, 21), "items4": (1, 1, 2, 22), "rest": (1, 0, 49, 60), "hid0": (1, 0, 3, 22), "hid_next": (1, 2, 46, 2), "downs": 2},
+}
+
+
+def run_maplists_panel(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P450-S5c on a fused Gen-3 image: START on an empty tile opens the panel; DOWN follows a same-map row at once; three
+    DOWNs cross to another map only after the 15-frame rest; RIGHT changes the list; SELECT shows the chooser with the View
+    line; START closes and stays at the row (carrying 0); START reopens on the same list/row; B returns to the opening spot."""
+    game = rom.stem
+    tgt = _PANEL_TARGET[game]
+    s = Session(core_mod, image_mod, rom, out_dir, f"maplpanel_{game.lower()}_")
+    print(f"== P450-S5c: maplists-panel ({game}) ==")
+    OFF_G, OFF_N, OFF_CX, OFF_CY, OFF_CARRY = 9, 10, 68, 72, 124
+    def at(where: tuple) -> None:
+        expect_sym(s, rom, "s_mv", where[0], off=OFF_G, size=1)
+        expect_sym(s, rom, "s_mv", where[1], off=OFF_N, size=1)
+        expect_sym(s, rom, "s_mv", where[2], off=OFF_CX, size=4)
+        expect_sym(s, rom, "s_mv", where[3], off=OFF_CY, size=4)
+        expect_sym(s, rom, "s_mv", 0, off=OFF_CARRY, size=1)          # nothing grabbed
+    def here() -> tuple:
+        mem, base = s.core.memory.u8, sym_addr(rom, "s_mv")[0]
+        le = lambda o, n: sum((mem[base + o + i] & 0xFF) << (8 * i) for i in range(n))
+        return (le(OFF_G, 1), le(OFF_N, 1), le(OFF_CX, 4), le(OFF_CY, 4))
+    s.tap("START", settle=BIG_SETTLE)
+    s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE); s.run(200)          # info page
+    s.tap("A", settle=BIG_SETTLE); s.run(300)          # map_view
+    s.shot("01_map", "maplpanel: the map view before the panel, HUD says START lists")
+    expect_sym(s, rom, "s_mv", 0, off=OFF_CARRY, size=1)
+    pre = here()
+    print(f"  opening spot {pre}")
+    s.tap("START", settle=2); s.run(20)                # an empty tile: the first scan goes through the full-screen progress path
+    s.shot("02_progress", "maplpanel: the first open reads the ROM with the progress line (Mode 3), then the panel", allow_same=True)
+    s.run(1500)
+    s.run(90)                                          # row 0's map has loaded after its rest
+    s.shot("03_panel", "maplpanel: the panel over the map: map name, ITEMS title, 14 rows, 3-line bar", claim=["ITEMS"])
+    s.tap("DOWN", settle=2); s.run(40)
+    at(tgt["items1"])                                  # row 1: same map as row 0, followed at once
+    s.shot("04_down", "maplpanel: DOWN moved the cursor to Items row 1; the map followed its cell")
+    s.press_n("DOWN", 3, settle=2); s.run(5)
+    at(tgt["rest"])                                    # inside the rest: the other map has NOT loaded yet (FireRed rows 2-3 share row 1's map, so its cell already moved)
+    s.shot("05_rest", "maplpanel: three DOWNs, inside the 15-frame rest: panel on row 4, map still on row 1's place")
+    s.run(120)
+    at(tgt["items4"])                                  # rested: the other map loaded at row 4's cell
+    s.shot("06_crossed", "maplpanel: after the rest the map switched to row 4's map")
+    s.tap("RIGHT", settle=BIG_SETTLE); s.run(120)
+    at(tgt["hid0"])
+    s.shot("07_hidden", "maplpanel: RIGHT stepped to Hidden items; the map follows its first row", claim=["HIDDEN"])
+    s.tap("SEL", settle=BIG_SETTLE)
+    s.shot("08_chooser", "maplpanel: SELECT opened the chooser in the panel, View: panel first", claim=["View: panel", "List:"])
+    s.tap("B", settle=BIG_SETTLE); s.run(10)
+    at(tgt["hid0"])
+    s.shot("09_chooser_closed", "maplpanel: B closed the chooser, back on the panel", allow_same=True, claim=["HIDDEN"])
+    s.tap("START", settle=BIG_SETTLE); s.run(60)       # closes and stays at the row
+    at(tgt["hid0"])
+    s.shot("10_closed", "maplpanel: START closed the panel; the map stays at the Hidden row's cell")
+    s.tap("START", settle=BIG_SETTLE); s.run(60)       # reopens on the same list and row
+    at(tgt["hid0"])
+    s.shot("11_reopened", "maplpanel: START again: the panel is back on Hidden items, same row", claim=["HIDDEN"])
+    spot = here()
+    s.press_n("DOWN", tgt["downs"], settle=2); s.run(120)
+    at(tgt["hid_next"])
+    s.shot("12_next_map", "maplpanel: DOWN to a row on another map; the map followed after the rest")
+    s.tap("B", settle=BIG_SETTLE); s.run(200)          # back to where the panel was opened
+    at(spot)
+    s.shot("13_back", "maplpanel: B closed the panel and returned to the spot it was opened at")
+    s.tap("START", settle=BIG_SETTLE); s.run(60)       # reopen, wander to another map, then View: full screen
+    s.run(120)                                         # the list cursor kept its row (on another map): the map follows it after the rest
+    at(tgt["hid_next"])
+    panel_to_full(s)
+    at(spot)                                           # choosing full screen went back to the opening spot first
+    s.shot("14_full_menu", "maplpanel: View: full screen opened the counts menu; the map is back at the opening spot", claim=["Items", "People"])
+    s.tap("B", settle=BIG_SETTLE); s.run(200)          # the menu's B: the map, same spot
+    at(spot)
+    s.shot("15_full_back", "maplpanel: B on the full-screen menu lands on the opening spot")
+    return s
 
 
 def main(argv=None) -> int:
@@ -849,7 +947,7 @@ def main(argv=None) -> int:
     ap.add_argument("--only",
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
-                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro"),
+                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -880,7 +978,8 @@ def main(argv=None) -> int:
                   "b218-gender-glyph": run_b218_gender_glyph,
                   "b225-party-mail": run_b225_party_mail,
                   "y17-dex": run_y17_dex_detail_g3, "map-open": run_map_open,
-                  "maplists-menu": run_maplists_menu, "maplists-ro": run_maplists_ro}
+                  "maplists-menu": run_maplists_menu, "maplists-ro": run_maplists_ro,
+                  "maplists-panel": run_maplists_panel}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []

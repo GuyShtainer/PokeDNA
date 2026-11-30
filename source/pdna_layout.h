@@ -448,6 +448,18 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_MV_OFF_GROUP       9     /* the shot chain reads these (P450-S5b F2); asserted in pdna_map.c */
 #define PDNA_MV_OFF_NUM         10
 #define PDNA_MV_OFF_CARRYING    124
+/* P450-S5c: the see-through panel (MAP-LISTS-DESIGN 4b). Text is the HUD's fixed 8x8 font on BG0 (tte), so the
+ * widths are glyph counts: the panel is PDNA_ML_PANEL_COLS cells (112 px) wide and the bottom bar 30 cells. */
+#define PDNA_ML_PANEL_PX        112                              /* WIN0 right edge while the panel is open          */
+#define PDNA_ML_PANEL_Y0        16                               /* first list row (lines 0 and 1 are the heads)       */
+#define PDNA_ML_PANEL_ROWS      14
+#define PDNA_ML_PANEL_REST      15                               /* frames the cursor rests before another map loads  */
+#define PDNA_ML_PANEL_FOOT      "<> list SEL filter ST go B"     /* bottom bar line 3, 8-px glyphs, x=4              */
+#define PDNA_ML_BAR_COLS        29                               /* the bar's text budget in glyphs (HUD lines are 29-30) */
+_Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel footer must fit the bottom bar");
+#define PDNA_ML_F_VIEW          "View: %s"
+#define PDNA_ML_V_VIEW_PANEL    "panel"
+#define PDNA_ML_V_VIEW_FULL     "full screen"
 #define PDNA_ML_PROG_Y          76                               /* the progress line's y while scanning            */
 #define PDNA_FILT_BAR_X      2
 #define PDNA_FILT_BAR_W    236
