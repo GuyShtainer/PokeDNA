@@ -12,6 +12,7 @@
 #include "pdna_layout.h"
 #include "ui.h"
 #include "osk.h"
+#include "snd.h"
 
 #define MENU_ROWS PDNA_ML_LISTS   /* the four lists; the dim People note is painted under the last row */
 
@@ -127,7 +128,7 @@ static void chooser(MlScreen* m) {
   }
 }
 
-/* The list screens. LEFT/RIGHT step the four lists, SELECT opens the chooser, A jumps, B goes back to the menu.
+/* The list screens. LEFT/RIGHT step the four lists, SELECT opens the chooser, START jumps, A only selects until S6, B goes back to the menu.
  * Returns true when a jump was taken. Each pass re-opens the list under its filter and search; the position and
  * window top are kept per list. Bounded: at most MAX_PASS passes (key presses that change what is on screen). */
 #define MAX_PASS 4096
@@ -145,7 +146,7 @@ static bool list_screens(MlScreen* m, int list) {
     char title[40];
     siprintf(title, "%s%s", k_list_title[list], filter_active(m, list) ? PDNA_ML_FILTERED_SUFFIX : "");
     int key = 0;
-    const PickRowsEx ex = { idx, cap, PR_ROWH9 | PR_NOSORT, KEY_SELECT | KEY_LEFT | KEY_RIGHT, &m->top[list], &key,
+    const PickRowsEx ex = { idx, cap, PR_ROWH9 | PR_NOSORT, KEY_SELECT | KEY_LEFT | KEY_RIGHT | KEY_START, &m->top[list], &key,
                             PDNA_ML_LIST_FOOT };
     int r = pick_rows_ex(title, n, m->cur[list], list_row, m, 0, &ex);
     if (key == KEY_LEFT)  { list = (list + PDNA_ML_LISTS - 1) % PDNA_ML_LISTS; continue; }
@@ -157,9 +158,17 @@ static bool list_screens(MlScreen* m, int list) {
       m->cur[list] = 0; m->top[list] = 0;       /* the filter may have moved every row */
       continue;
     }
-    if (r < 0) return false;                    /* B */
-    m->cur[list] = r;
-    if (m->ops->jump && m->ops->jump(m->ctx, list, r)) return true;
+    if (key == KEY_START) {                     /* START: go to that spot (ask-4504); nothing to go to on an empty list */
+      if (r < 0) { snd_deny(); continue; }
+      m->cur[list] = r;
+      if (m->ops->jump && m->ops->jump(m->ctx, list, r)) return true;
+      continue;
+    }
+    if (r < 0) {
+      if (key == 0) return false;               /* B */
+      continue;                                 /* A on an empty list: nothing happens */
+    }
+    m->cur[list] = r;                           /* A on a row only moves the cursor until S6 (the switch) */
   }
   return false;
 }

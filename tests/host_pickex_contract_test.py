@@ -8,6 +8,7 @@ MINOR-6/7/8), which never had a test that could go red:
   M7  key_out is "set on every return": pick_rows_ex writes *key_out = 0 BEFORE its early `return -1`.
   M9  the exit-key mask admits LEFT/RIGHT (S5b: list stepping), M10 the footer override is a real branch, M11 the
       classic initialiser sets no footer.
+  M12 an A press stores KEY_A in key_out (S5b: A on an empty list is not B; the map lists' START/A split).
   M8  top is clamped to [0, max(0, m - vis)]: `if (top > m - vis) top = m - vis;` sits before `if (top < 0) top = 0;`.
 Each pin carries a self-mutation that must turn it red.
 
@@ -64,6 +65,9 @@ def checks(src):
     ft = re.search(r"if\s*\(\s*ex->foot\s*\)\s*\{[^}]*ex->foot[^}]*\}\s*else\s*\{[^}]*PDNA_PICKROWS_FOOT_FMT", rows)
     if not ft:
         out.append("M10: the footer is `if (ex->foot) <that string> else <the classic PDNA_PICKROWS_FOOT_FMT line>`")
+    ka = re.search(r"else if \(k & KEY_A\)\s*\{[^}]*\*ex->key_out\s*=\s*KEY_A", rows)
+    if not ka:
+        out.append("M12: A must store KEY_A in *ex->key_out (A on an empty list is told apart from B)")
     cl = re.search(r"k_pr_classic\s*=\s*\{([^}]*)\}", s)
     if not cl or cl.group(1).count(",") > 5 or re.search(r"[A-Za-z_\"]", cl.group(1).split(",", 6)[-1] if cl.group(1).count(",") > 5 else ""):
         out.append("M11: k_pr_classic must not set a footer (every other picker keeps the generic one)")
@@ -75,6 +79,7 @@ MUTATIONS = [
     ("M7", lambda t: t.replace("  if (ex && ex->key_out) *ex->key_out = 0;", "", 1)),
     ("M8", lambda t: t.replace("    if (top > m - vis) top = m - vis;", "", 1)),
     ("M9", lambda t: t.replace("KEY_START | KEY_SELECT | KEY_LEFT | KEY_RIGHT", "KEY_START | KEY_SELECT", 1)),
+    ("M12", lambda t: t.replace("if (ex->key_out) *ex->key_out = KEY_A;", "", 1)),
     ("M10", lambda t: t.replace("if (ex->foot) {", "if (0) {", 1)),
     ("M11", lambda t: t.replace("{ g_idx, NITEM, 0, 0, 0, 0 }", '{ g_idx, NITEM, 0, 0, 0, 0, "x" }', 1)),
 ]

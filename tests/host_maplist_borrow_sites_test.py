@@ -12,6 +12,7 @@
   C2  "List full" in ml3_prepare drops v->ml_buf (START lists stops offering, no rescan per press).
   C3  map_view's main loop stops at v->fatal (a failed rebuild from the info-page START).
   C4  the fastseek table is disarmed whenever the ROM handle is open, not only when ml_armed says so.
+  M13 the list screens take KEY_START as an exit key and branch on it (ask-4504).
   M1  the lists menu hands pick_rows_ex exactly PDNA_ML_LISTS rows (the title shows the row count; the dim
       People note is painted under the last row, never a cursor stop).
 Each pin carries a self-mutation that must turn it red.
@@ -91,6 +92,8 @@ def checks(main_src, map_src, ml_src=None):
     if not re.search(r"#define\s+MENU_ROWS\s+PDNA_ML_LISTS\b", ml) or "MENU_NOTE" in ml or \
             not re.search(r"pick_rows_ex\(PDNA_ML_TITLE,\s*MENU_ROWS,", ml):
         out.append("M1: the lists menu must pass exactly PDNA_ML_LISTS rows to pick_rows_ex (no note row)")
+    if not re.search(r"KEY_LEFT\s*\|\s*KEY_RIGHT\s*\|\s*KEY_START", ml) or not re.search(r"key\s*==\s*KEY_START", ml):
+        out.append("M13: the list screens must take KEY_START as an exit key and branch on it (ask-4504: START goes there)")
     ms = strip(map_src)
     mv = dict(functions(ms)).get("map_view", "")
     if not mv:
@@ -165,7 +168,8 @@ def selftest():
         ("browse_pick forgets the counter", lambda m, s: (m, re.sub(r"g_box_swap_gen\+\+;[^\n]*\n(?=(?:(?!\n}).)*g_entries)", "", s, count=0) if False else s.replace("  g_box_swap_gen++;                                /* P450-S5a: hands g_entries to the browser */", "", 1))),
         ("sort_entries forgets the counter", lambda m, s: (m, s.replace("  g_box_swap_gen++;                                /* P450-S5a: writes the browser entries */", "", 1))),
     ]
-    ml_mut = [("a fifth (note) row in the menu", lambda t: t.replace("#define MENU_ROWS PDNA_ML_LISTS", "#define MENU_ROWS 5", 1))]
+    ml_mut = [("START dropped from the list exit keys", lambda t: t.replace(" | KEY_START, &m->top[list]", ", &m->top[list]", 1)),
+              ("a fifth (note) row in the menu", lambda t: t.replace("#define MENU_ROWS PDNA_ML_LISTS", "#define MENU_ROWS 5", 1))]
     for label, fn in ml_mut:
         t2 = fn(ML)
         if t2 == ML:

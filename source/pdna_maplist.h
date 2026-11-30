@@ -12,7 +12,7 @@
  * per-call state lives in locals and in the borrower's buffer.
  *
  * S5b: LEFT/RIGHT step Items -> Hidden items -> Trainers -> People, SELECT opens the chooser (the list, then
- * its filter lines, "Where" and "Search a name"), L/R page by 15, A jumps, B goes back.
+ * its filter lines, "Where" and "Search a name"), L/R page by 15, START goes to the row's spot, B goes back.
  *
  * Runs in Mode 3 (the shared UI), so the caller leaves the map's Mode 0 first and rebuilds it after.
  */
@@ -42,7 +42,7 @@ typedef struct MlOps {
   /* Text of the k-th row of the open list: name (with its "!" marker), place and state word. Free to read the ROM
    * (the op brackets its own transfers); called BEFORE anything is drawn for the row. */
   void      (*row_text)(void* ctx, int list, int k, char* name, int ncap, char* place, int pcap, char* state, int scap);
-  /* A on the k-th row: aims the map at the row's entry (group, number, x, y), to be rebuilt by the caller once the
+  /* START on the k-th row: aims the map at the row's entry (group, number, x, y), to be rebuilt by the caller once the
    * lists have closed. false = it could not be read; nothing changed and the lists stay up. */
   bool      (*jump)(void* ctx, int list, int k);
 } MlOps;

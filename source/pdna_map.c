@@ -1167,7 +1167,7 @@ static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   }
 }
 
-/* A on a row: aim the map at its entry. The rebuild is map_open_lists' (the same map_switch discipline). */
+/* START on a row: aim the map at its entry. The rebuild is map_open_lists' (the same map_switch discipline). */
 static bool ml3_jump(void* vc, int list, int k) {
   Ml3* c = (Ml3*)vc;
   (void)list;

@@ -1803,7 +1803,10 @@ int pick_rows(const char* title, int n, int current,
     u16 k = s_wait(mask);
     if (ex->top) *ex->top = top;
     if (k & KEY_B) return -1;
-    else if (k & KEY_A) return m ? ex->idx[sel] : -1;
+    else if (k & KEY_A) {
+      if (ex->key_out) *ex->key_out = KEY_A;          /* P450-S5b: A on an empty list is not B (key_out tells them apart) */
+      return m ? ex->idx[sel] : -1;
+    }
     else if (k & exitk) {
       if (ex->key_out) *ex->key_out = (k & exitk & KEY_START) ? KEY_START : (k & exitk & KEY_SELECT) ? KEY_SELECT
                                     : (k & exitk & KEY_LEFT) ? KEY_LEFT : KEY_RIGHT;

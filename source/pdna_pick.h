@@ -235,7 +235,8 @@ int pick_rows(const char* title, int n, int current,
  *                 key takes START from sort (footer drops "ST sort").
  * `top`        -- NULL, or in/out window top: read at entry (clamped to [0, max(0, m - vis)], then edge-scrolled so the
  *                 selection shows), written back on every return.
- * `key_out`    -- NULL, or set on every return: the exit key, else 0 (A pick / B cancel).
+ * `key_out`    -- NULL, or set on every return: the exit key, KEY_A for an A press (a pick, or -1 on an empty list), else 0
+ *                 (B cancel).
  * `foot`       -- NULL (the classic footer, byte-identical for every other picker), or a caller-owned footer
  *                 string drawn proportional into PDNA_PICKROWS_FOOT_W (it needs a host_textfit entry). */
 typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; const char* foot; } PickRowsEx;
