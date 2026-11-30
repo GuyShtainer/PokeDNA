@@ -58,19 +58,29 @@ static void list_row(int k, int y, bool sel, void* vc) {
 
 static const char* const k_list_title[PDNA_ML_LISTS] = { "ITEMS", "HIDDEN ITEMS", "TRAINERS", "PEOPLE" };
 
-/* One list: a plain pick_rows_ex of names (no filters yet: P450-S5b). */
-static void list_screen(MlScreen* m, int list) {
-  if (list < 0 || list >= PDNA_ML_LISTS) return;
+/* One list: a plain pick_rows_ex of names (no filters yet: P450-S5b). START is the exit key: it jumps to the
+ * next list (the return value), keeping nothing; A on a row re-enters the same list at that row with the
+ * window top handed back in (top in/out), so the page stays still; B goes back to the menu (-1). Bounded:
+ * a visit is at most MAX_REENTER A presses before it returns to the menu. */
+#define MAX_REENTER 4096
+static int list_screen(MlScreen* m, int list) {
+  if (list < 0 || list >= PDNA_ML_LISTS) return -1;
   m->list = list;
   int n = m->ops->open_list(m->ctx, list);
   int cap = 0;
   uint16_t* idx = m->ops->idx_buf(m->ctx, &cap);
   if (n < 0) n = 0;
-  if (!idx || cap <= 0) return;
+  if (!idx || cap <= 0) return -1;
   if (n > cap) n = cap;
-  int top = 0;
-  const PickRowsEx ex = { idx, cap, PR_ROWH9 | PR_NOSORT, 0, &top, 0 };
-  (void)pick_rows_ex(k_list_title[list], n, 0, list_row, m, 0, &ex);
+  int top = 0, cur = 0, key = 0;
+  for (int guard = 0; guard < MAX_REENTER; guard++) {
+    const PickRowsEx ex = { idx, cap, PR_ROWH9 | PR_NOSORT, KEY_START, &top, &key };
+    int r = pick_rows_ex(k_list_title[list], n, cur, list_row, m, 0, &ex);
+    if (key == KEY_START) return (list + 1) % PDNA_ML_LISTS;
+    if (r < 0) return -1;
+    cur = r;                               /* A: nothing to open yet (S5b); stay on the row */
+  }
+  return -1;
 }
 
 void maplist_open(const MlOps* ops, void* ctx) {
@@ -90,6 +100,7 @@ void maplist_open(const MlOps* ops, void* ctx) {
     int r = pick_rows_ex(PDNA_ML_TITLE, MENU_ROWS, cur, menu_row, &m, 0, &ex);
     if (r < 0) return;                     /* B */
     cur = r;
-    if (r < PDNA_ML_LISTS) list_screen(&m, r);   /* the note row (A on it) just repaints the menu */
+    int next = r < PDNA_ML_LISTS ? r : -1;       /* the note row (A on it) just repaints the menu */
+    for (int hop = 0; next >= 0 && hop < PDNA_ML_LISTS * 4; hop++) { cur = next; next = list_screen(&m, next); }
   }
 }
