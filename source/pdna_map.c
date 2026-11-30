@@ -1196,13 +1196,17 @@ static void __attribute__((noinline)) map_open_lists(void) {
   memset(&c, 0, sizeof c);
   c.v = v;
   mgfx_exit();
+  uint8_t og = v->group, on = v->num;          /* where we stand: the way back if a jump's rebuild fails (F12) */
+  int ox = v->cx, oy = v->cy;
   bool ib = v->in_base;                        /* map_switch below re-derives it from the group: a plain exit keeps it */
   bool jumped = maplist_open(&k_ml3_ops, &c);  /* a jump aims v->group/num/cx/cy; the rebuild below lands there */
   s_flush_keys();
   mgfx_enter();
   rmbl_pause(); sprites_rearm(); rmbl_resume();
-  if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;
-  else if (!jumped) v->in_base = ib;
+  if (!map_switch(v->group, v->num, v->cx, v->cy)) {
+    if (!jumped || !map_switch(og, on, ox, oy)) v->fatal = true;   /* a bad jump target: back where we were */
+    else v->in_base = ib;
+  } else if (!jumped) v->in_base = ib;
   v->hud_dirty = true;
 }
 
@@ -1211,6 +1215,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
                      uint8_t* sb1, uint8_t* sb2, bool open_lists) {
   MapViewState* v = &s_mv;
   memset(v, 0, sizeof *v);
+  maplist_reset();                                 /* the lists keep their filters for THIS visit only */
   v->rc = rc; v->arena = arena; v->game = game; v->sb1 = sb1; v->sb2 = sb2;
   v->group = group; v->num = num;
 

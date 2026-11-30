@@ -27,6 +27,10 @@ typedef struct {
   int          cur[PDNA_ML_LISTS], top[PDNA_ML_LISTS];
 } MlScreen;
 
+/* The screen state lives for the map visit (design: filters and search are kept after a jump); map_view calls
+ * maplist_reset() at entry. EWRAM_BSS (~150 B), never IWRAM. */
+static MlScreen EWRAM_BSS s_ml;
+
 static const char* const k_row_fmt[PDNA_ML_LISTS] = {
   PDNA_ML_ROW_ITEMS, PDNA_ML_ROW_HIDDEN, PDNA_ML_ROW_TRAINERS, PDNA_ML_ROW_PEOPLE
 };
@@ -153,9 +157,15 @@ static bool list_screens(MlScreen* m, int list) {
     if (key == KEY_RIGHT) { list = (list + 1) % PDNA_ML_LISTS; continue; }
     if (key == KEY_SELECT) {
       m->list = list;
+      MlFilter of[PDNA_ML_LISTS];               /* what the chooser may change: every list's filter and search */
+      char os[PDNA_ML_LISTS][PDNA_ML_SEARCH_MAX + 1];
+      memcpy(of, m->flt, sizeof of); memcpy(os, m->srch, sizeof os);
       chooser(m);
       if (m->list != list) list = m->list;
-      m->cur[list] = 0; m->top[list] = 0;       /* the filter may have moved every row */
+      for (int l = 0; l < PDNA_ML_LISTS; l++)   /* only a list whose filter or search changed has moved rows */
+        if (memcmp(&of[l], &m->flt[l], sizeof of[l]) != 0 || memcmp(os[l], m->srch[l], sizeof os[l]) != 0) {
+          m->cur[l] = 0; m->top[l] = 0;
+        }
       continue;
     }
     if (key == KEY_START) {                     /* START: go to that spot (ask-4504); nothing to go to on an empty list */
@@ -173,24 +183,25 @@ static bool list_screens(MlScreen* m, int list) {
   return false;
 }
 
+void maplist_reset(void) { memset(&s_ml, 0, sizeof s_ml); }
+
 bool maplist_open(const MlOps* ops, void* ctx) {
   if (!ops || !ops->prepare || !ops->count || !ops->marked || !ops->open_list || !ops->idx_buf || !ops->row_text) return false;
   if (!ops->prepare(ctx)) return false;
-  MlScreen m;
-  memset(&m, 0, sizeof m);
-  m.ops = ops; m.ctx = ctx;
+  MlScreen* m = &s_ml;
+  m->ops = ops; m->ctx = ctx;
   for (int l = 0; l < PDNA_ML_LISTS; l++) {
-    m.count[l] = ops->count(ctx, l);
-    m.marked[l] = ops->marked(ctx, l);
+    m->count[l] = ops->count(ctx, l);
+    m->marked[l] = ops->marked(ctx, l);
   }
   uint16_t idx[MENU_ROWS];
-  int cur = 0, top = 0;
+  int cur = m->list, top = 0;              /* a later visit opens on the list last shown */
   for (int guard = 0; guard < 4096; guard++) {
     const PickRowsEx ex = { idx, MENU_ROWS, PR_ROWH9 | PR_NOSORT, 0, &top, 0, PDNA_ML_MENU_FOOT, 0 };
-    int r = pick_rows_ex(PDNA_ML_TITLE, MENU_ROWS, cur, menu_row, &m, 0, &ex);
+    int r = pick_rows_ex(PDNA_ML_TITLE, MENU_ROWS, cur, menu_row, m, 0, &ex);
     if (r < 0) return false;               /* B */
-    bool jumped = list_screens(&m, r);
-    cur = m.list;                          /* the menu cursor follows the list last shown */
+    bool jumped = list_screens(m, r);
+    cur = m->list;                         /* the menu cursor follows the list last shown */
     if (jumped) return true;
   }
   return false;

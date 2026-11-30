@@ -8,8 +8,8 @@
  * The map lists screens (P450-S5a, MAP-LISTS-DESIGN 4): a menu of four lists (Items, Hidden items,
  * Trainers, People) with their counts, and a plain list of names behind each. Generation-neutral:
  * everything that knows a game (the scanned row table, the flags, the ROM, the place names) comes
- * in through the MlOps table, so a Gen-1/2 scanner can reuse these screens. No statics here; the
- * per-call state lives in locals and in the borrower's buffer.
+ * in through the MlOps table, so a Gen-1/2 scanner can reuse these screens. One static (EWRAM_BSS) holds the
+ * per-visit filters; the per-call state lives in locals and in the borrower's buffer.
  *
  * S5b: LEFT/RIGHT step Items -> Hidden items -> Trainers -> People, SELECT opens the chooser (the list, then
  * its filter lines, "Where" and "Search a name"), L/R page by 15, START goes to the row's spot, B goes back.
@@ -50,5 +50,9 @@ typedef struct MlOps {
 /* The menu, then the list picked from it, until B on the menu. Returns true when a row's jump was taken (the
  * caller rebuilds the map at the place the op aimed it at), false on a plain exit. */
 bool maplist_open(const MlOps* ops, void* ctx);
+
+/* Forgets the per-visit state (filters, searches, cursors). map_view calls it once at entry; a jump and the
+ * re-open that follows keep them (MAP-LISTS-DESIGN: kept for the visit). */
+void maplist_reset(void);
 
 #endif /* PDNA_MAPLIST_H */
