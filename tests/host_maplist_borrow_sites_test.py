@@ -8,6 +8,8 @@
   B3  every function that names g_entries in code, other than the borrow pair, bumps g_box_swap_gen
       (the reuse check trusts the counter: a writer that forgets it lets stale rows be reused).
   B4  app_box_swap_acquire bumps the counter too (a box-screen borrow in between must kill the reuse).
+  M1  the lists menu hands pick_rows_ex exactly PDNA_ML_LISTS rows (the title shows the row count; the dim
+      People note is painted under the last row, never a cursor stop).
 Each pin carries a self-mutation that must turn it red.
 
     python3 tests/host_maplist_borrow_sites_test.py
@@ -19,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAIN = (ROOT / "source" / "pdna_main.c").read_text()
 MAP = (ROOT / "source" / "pdna_map.c").read_text()
+ML = (ROOT / "source" / "pdna_maplist.c").read_text()
 
 # functions that name g_entries but only read it (the canary check), or are the borrow itself
 READERS_OK = {"app_box_swap_canary_ok"}
@@ -73,8 +76,12 @@ def functions(s):
     return res
 
 
-def checks(main_src, map_src):
+def checks(main_src, map_src, ml_src=None):
     out = []
+    ml = strip(ML if ml_src is None else ml_src)
+    if not re.search(r"#define\s+MENU_ROWS\s+PDNA_ML_LISTS\b", ml) or "MENU_NOTE" in ml or \
+            not re.search(r"pick_rows_ex\(PDNA_ML_TITLE,\s*MENU_ROWS,", ml):
+        out.append("M1: the lists menu must pass exactly PDNA_ML_LISTS rows to pick_rows_ex (no note row)")
     ms = strip(map_src)
     mv = dict(functions(ms)).get("map_view", "")
     if not mv:
@@ -124,6 +131,15 @@ def selftest():
         ("browse_pick forgets the counter", lambda m, s: (m, re.sub(r"g_box_swap_gen\+\+;[^\n]*\n(?=(?:(?!\n}).)*g_entries)", "", s, count=0) if False else s.replace("  g_box_swap_gen++;                                /* P450-S5a: hands g_entries to the browser */", "", 1))),
         ("sort_entries forgets the counter", lambda m, s: (m, s.replace("  g_box_swap_gen++;                                /* P450-S5a: writes the browser entries */", "", 1))),
     ]
+    ml_mut = [("a fifth (note) row in the menu", lambda t: t.replace("#define MENU_ROWS PDNA_ML_LISTS", "#define MENU_ROWS 5", 1))]
+    for label, fn in ml_mut:
+        t2 = fn(ML)
+        if t2 == ML:
+            print(f"SELFTEST BROKEN: mutation '{label}' did not change the source")
+            bad += 1
+        elif not checks(MAIN, MAP, t2):
+            print(f"SELFTEST FAIL: mutation '{label}' stayed green")
+            bad += 1
     for label, fn in mut:
         m2, s2 = fn(MAP, MAIN)
         if (m2, s2) == (MAP, MAIN):

@@ -12,8 +12,7 @@
 #include "pdna_layout.h"
 #include "ui.h"
 
-#define MENU_ROWS 5            /* the four lists + the dim People note */
-#define MENU_NOTE 4
+#define MENU_ROWS PDNA_ML_LISTS   /* the four lists; the dim People note is painted under the last row */
 
 typedef struct {
   const MlOps* ops;
@@ -35,14 +34,12 @@ static void ml_bar(int y, bool sel) {
 static void menu_row(int i, int y, bool sel, void* vc) {
   const MlScreen* m = (const MlScreen*)vc;
   ml_bar(y, sel);
-  if (i == MENU_NOTE) {                    /* the dim People line: never selectable text */
-    (void)ui_ptext_fit(PDNA_ML_TEXT_X, y, PDNA_ML_TEXT_W, UI_DIM, PDNA_ML_PEOPLE_NOTE);
-    return;
-  }
   if (i < 0 || i >= PDNA_ML_LISTS) return;
   char line[48];
   siprintf(line, k_row_fmt[i], m->count[i], m->marked[i]);
   (void)ui_ptext_fit(PDNA_ML_TEXT_X, y, PDNA_ML_TEXT_W, sel ? UI_SELTEXT : UI_TEXT, line);
+  /* the dim People line sits under the last row; that row repaints it on every cursor move */
+  if (i == PDNA_ML_LISTS - 1) (void)ui_ptext_fit(PDNA_ML_TEXT_X, y + 9, PDNA_ML_TEXT_W, UI_DIM, PDNA_ML_PEOPLE_NOTE);
 }
 
 static void list_row(int k, int y, bool sel, void* vc) {
@@ -100,7 +97,7 @@ void maplist_open(const MlOps* ops, void* ctx) {
     int r = pick_rows_ex(PDNA_ML_TITLE, MENU_ROWS, cur, menu_row, &m, 0, &ex);
     if (r < 0) return;                     /* B */
     cur = r;
-    int next = r < PDNA_ML_LISTS ? r : -1;       /* the note row (A on it) just repaints the menu */
+    int next = r;
     for (int hop = 0; next >= 0 && hop < PDNA_ML_LISTS * 4; hop++) { cur = next; next = list_screen(&m, next); }
   }
 }
