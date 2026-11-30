@@ -1,0 +1,431 @@
+/* Whole-game map-list scanner (MAP-LISTS-DESIGN 2.1-2.5). Pure C; see rom_maplist.h. */
+#include <string.h>
+#include "rom_maplist.h"
+#include "rom_trainer.h"
+#include "data_tables.h"
+
+#define HDR_BYTES    24u
+#define FS_BYTES     520u      /* DWORD[130] = (2 + 2 * 64) * 4                         */
+#define WIN_BYTES    ((uint32_t)sizeof(RomScriptWin))
+#define TOUCH_BYTES  300u      /* one bit per save flag (2,400)                          */
+#define HPOOL_BYTES  96u       /* 16 x (x, y, flag) for the map overlay (S8)             */
+#define FLAG_BYTES   300u
+#define MAX_MAPS     600
+#define SECRET_BASE_SECTION 0x56
+#define BG_HIDDEN_ITEM 7
+#define MAX_REFS     16
+#define SCRIPT_ENTRIES_CHUNK 6   /* 6 x 5 B = 30 B per windowed read */
+
+_Static_assert(sizeof(MlHeader) == 24, "header is 24 bytes");
+_Static_assert(sizeof(MlRow) == 10, "row is 10 bytes");
+_Static_assert(sizeof(MlMap) == 3, "map entry is 3 bytes");
+_Static_assert(sizeof(RomScriptWin) == 520, "window part is 520 bytes");
+
+static uint32_t up4(uint32_t v) { return (v + 3u) & ~3u; }
+
+static uint32_t layout_rows(const RomCtx* c, uint16_t rowcap, MlLayout* L);
+
+/* Row capacity = whatever the 19,440-byte borrow has left after the fixed parts and the map table,
+ * in 10-byte rows (Emerald 1,364 against the 1,212 retail rows, so a ROM hack with extra rows still fits).
+ * 0 for an unknown ROM. */
+static uint16_t row_cap(const RomCtx* c) {
+  MlLayout L;
+  if (!layout_rows(c, 1, &L)) return 0;
+  uint32_t fixed = L.off_rows + up4((uint32_t)L.nmaps * (uint32_t)sizeof(MlMap));
+  if (fixed >= ML_BORROW_BYTES) return 0;
+  uint32_t avail = ML_BORROW_BYTES - fixed, rc = avail / (uint32_t)sizeof(MlRow);
+  if (rc > 0xFFFFu) rc = 0xFFFFu;
+  if (rc && up4(rc * (uint32_t)sizeof(MlRow)) > avail) rc--;          /* up4 pads at most 2 bytes */
+  return (uint16_t)rc;
+}
+
+static bool is_frlg(const RomCtx* c) { return c->kind == ROM_FIRERED || c->kind == ROM_LEAFGREEN; }
+
+/* Save flag count: Emerald 2,400, the rest 2,304 (gen3_flags.c). */
+static int flag_limit(const RomCtx* c) { return c->kind == ROM_EMERALD ? 2400 : 2304; }
+
+static uint32_t layout_rows(const RomCtx* c, uint16_t rowcap, MlLayout* L) {
+  int ntr = rom_trainer_count(c);
+  if (!c || !rowcap || ntr <= 0 || c->total_maps == 0 || c->total_maps > MAX_MAPS) return 0;
+  memset(L, 0, sizeof *L);
+  L->nmaps = c->total_maps;
+  L->rowcap = rowcap;
+  uint32_t o = HDR_BYTES;
+  L->off_fastseek = o;     o += FS_BYTES;
+  L->off_window = o;       o += WIN_BYTES;
+  L->off_touched = o;      o += TOUCH_BYTES;
+  L->off_hidden_pool = o;  o += HPOOL_BYTES;
+  L->off_overlay = o;
+  L->off_events = o;       o += up4((uint32_t)L->nmaps * 4u);
+  L->off_reset = o;        o += up4(FLAG_BYTES);
+  L->off_fseen = o;        o += up4(FLAG_BYTES);
+  L->off_tseen = o;        o += up4(((uint32_t)ntr + 7u) / 8u);
+  L->off_rows = o;         o += up4((uint32_t)rowcap * (uint32_t)sizeof(MlRow));
+  L->off_maps = o;         o += up4((uint32_t)L->nmaps * (uint32_t)sizeof(MlMap));
+  L->total = o;
+  return o;
+}
+
+uint32_t ml_layout(const RomCtx* c, MlLayout* out) {
+  if (!c || !out) return 0;
+  return layout_rows(c, row_cap(c), out);
+}
+
+/* ------------------------------------------------------------------ bit helpers */
+static bool bit_get(const uint8_t* b, int i) { return (b[i >> 3] >> (i & 7)) & 1; }
+static void bit_set(uint8_t* b, int i) { b[i >> 3] = (uint8_t)(b[i >> 3] | (1u << (i & 7))); }
+
+/* ------------------------------------------------------------------ scan state */
+typedef struct {
+  const RomCtx* c;
+  RomScriptWin* w;
+  MlRow*        rows;
+  MlMap*        maps;
+  uint32_t*     evp;
+  uint8_t      *reset, *fseen, *tseen;
+  MlStats*      st;
+  uint16_t      nrows, rowcap;
+  uint16_t      flag_lim;
+  uint8_t       frlg, full;
+} Scan;
+
+static void set_pack(MlRow* r, int list, int cls) {
+  r->pack = (uint8_t)((list & 3) | ((cls & 7) << 2));
+}
+
+/* Adds a row or collapses it into the existing one (same list + flag; People temp flags are
+ * also keyed by map). A collapsed row keeps the first object, counts +1 shared and keeps the
+ * strongest class (numeric max: gated > story > plain, object > plain). */
+static void add_row(Scan* s, int list, int cls, int flag, int id, int map, int idx, uint32_t spare) {
+  if (flag < 0 || flag >= (int)s->flag_lim) { s->st->flag_oob++; return; }
+  uint8_t* seen = (list == ML_LIST_TRAINERS) ? s->tseen : s->fseen;
+  int key = (list == ML_LIST_TRAINERS) ? id : flag;
+  bool by_map = (list == ML_LIST_PEOPLE && flag < 0x20);
+  if (bit_get(seen, key)) {
+    for (int i = 0; i < s->nrows; i++) {
+      MlRow* r = &s->rows[i];
+      if (ML_ROW_LIST(r) != list || r->flag != (uint16_t)flag || (by_map && r->map != (uint16_t)map)) continue;
+      if (r->shared < 255) r->shared++;
+      if (cls > ML_ROW_CLASS(r)) set_pack(r, list, cls);
+      return;
+    }
+  }
+  if (s->nrows >= s->rowcap) { s->full = 1; return; }
+  MlRow* r = &s->rows[s->nrows++];
+  r->map = (uint16_t)map; r->flag = (uint16_t)flag; r->idx = (uint8_t)idx; r->shared = 0;
+  set_pack(r, list, cls);
+  if (list == ML_LIST_PEOPLE) { r->id = (uint16_t)spare; r->spare = (uint8_t)(spare >> 16); }
+  else                        { r->id = (uint16_t)id;    r->spare = (uint8_t)spare; }
+  bit_set(seen, key);
+}
+
+/* ---------------------------------------------------------------- classification */
+static bool decor_flag(const RomCtx* c, uint16_t f) {
+  if (c->kind == ROM_EMERALD) return f >= 0xAE && f <= 0xBB;
+  if (c->kind == ROM_RUBY || c->kind == ROM_SAPPHIRE) return f >= 0xAD && f <= 0xBA;
+  return false;
+}
+
+/* The trainer class of one ref (single-id objects): gated / story / plain (2.2 + Guy 2026-11-30). */
+static int classify_ref(Scan* s, const RomTrainerRef* r) {
+  if (!r->on_entry || r->type == 3 || (s->frlg && r->type == 9)) return ML_C_GATED;
+  uint8_t end = 0;
+  uint8_t m = rom_script_trainer_after(s->c, s->w, r->pc, (uint16_t)(0x500u + r->id), ML_AFTER_THROUGH_COND != 0, &end);
+  if (m & ROM_STORY_UNKNOWN) { s->st->story_unknown++; return ML_C_GATED; }
+  if (m) return ML_C_STORY;
+  if (end == ROM_STORY_END_COND) s->st->story_cond++;
+  return ML_C_PLAIN;
+}
+
+/* Walks the object's script for trainers; adds their rows. */
+static void object_trainers(Scan* s, int mi, int oi, const RomObjectEvent* o) {
+  RomTrainerRef refs[MAX_REFS];
+  int n = rom_script_trainer_refs(s->c, s->w, o->script, refs, MAX_REFS);
+  int ntr = rom_trainer_count(s->c), k = 0;
+  s->st->raw_refs = (uint16_t)(s->st->raw_refs + n);
+  for (int i = 0; i < n; i++) {
+    if (!s->frlg && refs[i].type >= 9 && refs[i].type <= 12) { s->st->dropped_types++; continue; }
+    if (refs[i].id >= ntr) { s->st->dropped_ids++; continue; }
+    refs[k++] = refs[i];
+  }
+  s->st->trainer_refs = (uint16_t)(s->st->trainer_refs + k);
+  for (int i = 0; i < k; i++) {
+    int cls = (k >= 2) ? ML_C_GATED : classify_ref(s, &refs[i]);
+    add_row(s, ML_LIST_TRAINERS, cls, 0x500 + refs[i].id, refs[i].id, mi, oi, 0);
+  }
+}
+
+static uint32_t people_text(Scan* s, uint32_t script) {
+  RomDialogRef d;
+  if (!script || !rom_script_find_dialog_w(s->c, s->w, script, &d)) return 0;
+  s->st->people_text++;
+  return (d.text_addr - ROM_BASE) & 0xFFFFFFu;
+}
+
+static void object_visit(Scan* s, int mi, int oi, const RomObjectEvent* o) {
+  if (o->kind != 0) { s->st->clones++; return; }
+  if (o->flag_id && decor_flag(s->c, o->flag_id)) { s->st->decor++; return; }
+  if (o->graphics_id == (s->frlg ? 92u : 59u)) {            /* item ball */
+    if (!o->flag_id) { s->st->ball_noflag++; return; }
+    if (!o->script)  { s->st->ball_script0++; return; }
+    uint16_t item = rom_script_item_ball(s->c, o->script);
+    if (item) add_row(s, ML_LIST_ITEMS, ML_C_PLAIN, o->flag_id, item, mi, oi, 0);
+    else      add_row(s, ML_LIST_PEOPLE, ML_C_OBJECT, o->flag_id, 0, mi, oi, 0);
+    return;
+  }
+  if (o->script) object_trainers(s, mi, oi, o);
+  if (o->flag_id) {
+    s->st->people_objs++;
+    add_row(s, ML_LIST_PEOPLE, o->flag_id < 0x20 ? ML_C_TEMP : ML_C_PLAIN, o->flag_id, 0, mi, oi,
+            people_text(s, o->script));
+  }
+}
+
+static void hidden_visit(Scan* s, int mi, int bi, const RomBgEvent* b) {
+  uint32_t p = b->param;
+  int flag, qty = 1;
+  if (s->frlg) { flag = (int)((p >> 16) & 0xFFu) + 0x3E8; qty = (int)((p >> 24) & 0x7Fu); }
+  else         { flag = (int)(p >> 16) + (s->c->kind == ROM_EMERALD ? 0x1F4 : 0x258); }
+  add_row(s, ML_LIST_HIDDEN, ML_C_PLAIN, flag, (int)(p & 0xFFFFu), mi, bi, (uint32_t)(qty > 255 ? 255 : qty));
+}
+
+/* ------------------------------------------------------------ map-script reset bitmap */
+/* MapScripts entries are 5 bytes (u8 type, u32 ptr), ended by type 0. Types 1, 3, 5, 6, 7
+ * run scripts; 2 and 4 are var-keyed tables and are not walked (2.2). */
+static void reset_scan(Scan* s, uint32_t table) {
+  if (!table || !rom_ptr_ok(s->c, table)) return;
+  uint16_t fl[32];
+  for (int chunk = 0; chunk < 4; chunk++) {
+    uint8_t b[SCRIPT_ENTRIES_CHUNK * 5];
+    if (!rom_script_win_read(s->c, s->w, table + (uint32_t)chunk * sizeof b, b, sizeof b)) return;
+    for (int e = 0; e < SCRIPT_ENTRIES_CHUNK; e++) {
+      const uint8_t* p = b + e * 5;
+      uint8_t ty = p[0];
+      if (ty == 0) return;
+      if (ty != 1 && ty != 3 && ty != 5 && ty != 6 && ty != 7) continue;
+      uint32_t sp = (uint32_t)p[1] | ((uint32_t)p[2] << 8) | ((uint32_t)p[3] << 16) | ((uint32_t)p[4] << 24);
+      int k = rom_script_flag_writes(s->c, s->w, sp, fl, 32);
+      for (int j = 0; j < k; j++) if (fl[j] < s->flag_lim) bit_set(s->reset, fl[j]);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------- one map */
+static void map_events_walk(Scan* s, int mi, const RomMapHeader* h) {
+  RomMapEvents ev;
+  if (!h->events || !rom_map_events(s->c, h->events, &ev)) return;
+  for (int i = 0; i < ev.object_count && !s->full; i++) {
+    RomObjectEvent o;
+    if (rom_object_event(s->c, &ev, i, &o)) object_visit(s, mi, i, &o);
+  }
+  for (int i = 0; i < ev.bg_count && !s->full; i++) {
+    RomBgEvent b;
+    if (rom_bg_event(s->c, &ev, i, &b) && b.kind == BG_HIDDEN_ITEM) hidden_visit(s, mi, i, &b);
+  }
+}
+
+static int object_count_of(const Scan* s, const RomMapHeader* h) {
+  RomMapEvents ev;
+  return (h->events && rom_map_events(s->c, h->events, &ev)) ? ev.object_count : 0;
+}
+
+static void map_visit(Scan* s, int mi, int g, int n) {
+  RomMapHeader h;
+  MlMap* m = &s->maps[mi];
+  m->group = (uint8_t)g; m->num = (uint8_t)n; m->section = 0xFF;
+  s->evp[mi] = 0;
+  if (!rom_map_header(s->c, g, n, &h)) return;
+  m->section = h.mapsec;
+  reset_scan(s, h.scripts);                              /* every map, duplicates and secret bases too */
+  if (!h.events) return;
+  for (int i = 0; i < mi; i++) if (s->evp[i] == h.events) { s->st->dup_maps++; return; }
+  s->evp[mi] = h.events;
+  if (!s->frlg && h.mapsec == SECRET_BASE_SECTION) {
+    s->st->secret_maps++;
+    s->st->secret_objs = (uint16_t)(s->st->secret_objs + object_count_of(s, &h));
+    return;
+  }
+  map_events_walk(s, mi, &h);
+}
+
+/* Second pass: a People row whose flag a map load script rewrites is RESET. */
+static void reset_pass(Scan* s) {
+  for (int i = 0; i < s->nrows; i++) {
+    MlRow* r = &s->rows[i];
+    if (ML_ROW_LIST(r) == ML_LIST_PEOPLE && ML_ROW_CLASS(r) == ML_C_PLAIN && bit_get(s->reset, r->flag))
+      set_pack(r, ML_LIST_PEOPLE, ML_C_RESET);
+    if (r->shared) s->st->shared_rows[ML_ROW_LIST(r)]++;
+  }
+}
+
+static void write_header(const RomCtx* c, uint8_t* buf, uint16_t nrows, uint32_t used, bool trainers_ok) {
+  MlHeader* h = (MlHeader*)(void*)buf;
+  memset(h, 0, sizeof *h);
+  h->magic = ML_MAGIC;
+  memcpy(h->code, c->code, 4);
+  h->rom_size = c->size; h->rev = c->version;
+  h->scans = 1; h->nrows = nrows; h->used = used;
+  h->pad = trainers_ok ? ML_HDR_TRAINERS_OK : 0;
+}
+
+int ml_scan_stats(const RomCtx* c, uint8_t* buf, uint32_t cap, MlStats* st,
+                  void (*progress)(int, int, void*), void* pctx) {
+  MlLayout L; MlStats local;
+  uint16_t rc = c ? row_cap(c) : 0;
+  if (!c || !buf || ((uintptr_t)buf & 3u) || !rc) return -1;
+  if (!st) st = &local;
+  memset(st, 0, sizeof *st);
+  if (!layout_rows(c, rc, &L)) return -1;
+  if (cap < L.total) return -1;           /* never shrink: the accessors assume the full layout */
+  /* The fastseek part (off_fastseek..off_window) belongs to the caller: it zeroes it and arms the
+   * ROM handle on it (fastseek.h rule 3) before or after the scan, and an armed table must survive. */
+  memset(buf, 0, L.off_fastseek);                                          /* header */
+  /* Only the window is cleared. The touched mask and the hidden pool belong to the borrow owner (it
+   * zeroes them once on borrow; an edit staged before a lazy first scan must survive it). */
+  memset(buf + L.off_window, 0, WIN_BYTES);
+  memset(buf + L.off_events, 0, L.off_rows - L.off_events);                 /* scan overlay */
+  bool trainers_ok = rom_trainer_table_ok(c);                              /* once per scan */
+  Scan s;
+  memset(&s, 0, sizeof s);
+  s.c = c; s.w = (RomScriptWin*)(void*)(buf + L.off_window);
+  s.rows = (MlRow*)(void*)(buf + L.off_rows); s.maps = (MlMap*)(void*)(buf + L.off_maps);
+  s.evp = (uint32_t*)(void*)(buf + L.off_events);
+  s.reset = buf + L.off_reset; s.fseen = buf + L.off_fseen; s.tseen = buf + L.off_tseen;
+  s.st = st; s.rowcap = rc; s.flag_lim = (uint16_t)flag_limit(c); s.frlg = is_frlg(c);
+  int mi = 0;
+  for (int g = 0; g < c->group_count && !s.full; g++)
+    for (int n = 0, nm = rom_maps_in_group(c, g); n < nm && mi < L.nmaps && !s.full; n++, mi++) {
+      map_visit(&s, mi, g, n);
+      if (progress) progress(mi + 1, L.nmaps, pctx);
+    }
+  if (s.full) return -1;
+  st->maps = (uint16_t)mi;
+  reset_pass(&s);
+  write_header(c, buf, s.nrows, L.total, trainers_ok);
+  return (int)s.nrows;
+}
+
+int ml_scan(const RomCtx* c, uint8_t* buf, uint32_t cap, void (*progress)(int, int, void*), void* pctx) {
+  return ml_scan_stats(c, buf, cap, 0, progress, pctx);
+}
+
+/* ------------------------------------------------------------------ accessors */
+const MlHeader* ml_header(const uint8_t* buf) { return buf ? (const MlHeader*)(const void*)buf : 0; }
+
+bool ml_trainers_ok(const uint8_t* buf) { return buf && (ml_header(buf)->pad & ML_HDR_TRAINERS_OK) != 0; }
+
+const MlRow* ml_rows(const RomCtx* c, const uint8_t* buf, int* n) {
+  MlLayout L;
+  if (!c || !buf || !ml_layout(c, &L)) { if (n) *n = 0; return 0; }
+  if (n) *n = ml_header(buf)->nrows;
+  return (const MlRow*)(const void*)(buf + L.off_rows);
+}
+
+const MlMap* ml_maps(const RomCtx* c, const uint8_t* buf, int* n) {
+  MlLayout L;
+  if (!c || !buf || !ml_layout(c, &L)) { if (n) *n = 0; return 0; }
+  if (n) *n = L.nmaps;
+  return (const MlMap*)(const void*)(buf + L.off_maps);
+}
+
+int ml_counts(const RomCtx* c, const uint8_t* buf, int list, int cls) {
+  int n = 0, k = 0;
+  const MlRow* r = ml_rows(c, buf, &n);
+  for (int i = 0; i < n; i++) if (ML_ROW_LIST(&r[i]) == list && (cls < 0 || ML_ROW_CLASS(&r[i]) == cls)) k++;
+  return k;
+}
+
+RomScriptWin* ml_window(const RomCtx* c, uint8_t* buf) {
+  MlLayout L;
+  if (!c || !buf || !ml_layout(c, &L)) return 0;
+  return (RomScriptWin*)(void*)(buf + L.off_window);
+}
+
+/* ------------------------------------------------------------------ search + names */
+static char lower_ch(char ch) { return (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch; }
+
+static bool ci_contains(const char* hay, const char* needle) {
+  int nl = (int)strlen(needle);
+  if (nl == 0) return true;
+  for (int i = 0; hay[i]; i++) {
+    int k = 0;
+    while (k < nl && hay[i + k] && lower_ch(hay[i + k]) == lower_ch(needle[k])) k++;
+    if (k == nl) return true;
+  }
+  return false;
+}
+
+int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8_t* bitmap, bool trainers_ok) {
+  int ntr = rom_trainer_count(c), ncls = rom_trainer_class_count(c);
+  if (!c || !w || !text || !bitmap || !trainers_ok || ntr <= 0 || ncls <= 0 || ncls > 128) return -1;
+  uint8_t cbits[16];
+  char cn[ROM_TRAINER_CLASS], nm[ROM_TRAINER_NAME];
+  memset(cbits, 0, sizeof cbits);
+  memset(bitmap, 0, ((size_t)ntr + 7u) / 8u);
+  for (int k = 0; k < ncls; k++)
+    if (rom_trainer_class_name(c, w, k, cn) && ci_contains(cn, text)) bit_set(cbits, k);
+  int hits = 0;
+  for (int id = 1; id < ntr; id++) {
+    uint8_t cls;
+    if (!rom_trainer_read(c, w, id, &cls, nm)) continue;
+    if (ci_contains(nm, text) || (cls < ncls && bit_get(cbits, cls))) { bit_set(bitmap, id); hits++; }
+  }
+  return hits;
+}
+
+static int put_str(char* d, int cap, int n, const char* s) {
+  while (*s && n + 1 < cap) d[n++] = *s++;
+  d[n] = 0;
+  return n;
+}
+
+static int put_num(char* d, int cap, int n, unsigned v) {
+  char t[6]; int k = 0;
+  do { t[k++] = (char)('0' + v % 10u); v /= 10u; } while (v && k < 6);
+  while (k && n + 1 < cap) d[n++] = t[--k];
+  d[n] = 0;
+  return n;
+}
+
+static bool name_item(const MlRow* r, char* dst, int cap) {
+  int n = 0;
+  if (ML_ROW_LIST(r) == ML_LIST_HIDDEN && r->id == 0) n = put_str(dst, cap, 0, "COINS");
+  else n = put_str(dst, cap, 0, pk_item_name(r->id));
+  if (ML_ROW_LIST(r) == ML_LIST_HIDDEN && r->spare > 1) { n = put_str(dst, cap, n, " x"); put_num(dst, cap, n, r->spare); }
+  return true;
+}
+
+static bool name_trainer(const RomCtx* c, RomScriptWin* w, const MlRow* r, bool trainers_ok, char* dst, int cap) {
+  uint8_t cls; char nm[ROM_TRAINER_NAME], cn[ROM_TRAINER_CLASS];
+  if (trainers_ok && rom_trainer_read(c, w, r->id, &cls, nm) && rom_trainer_class_name(c, w, cls, cn)) {
+    int n = put_str(dst, cap, 0, cn);
+    n = put_str(dst, cap, n, " ");
+    put_str(dst, cap, n, nm);
+    return true;
+  }
+  int n = put_str(dst, cap, 0, "Trainer ");
+  put_num(dst, cap, n, r->id);
+  return true;
+}
+
+static bool name_person(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, char* dst, int cap) {
+  uint32_t t = ML_ROW_TEXT(r);
+  if (t && rom_text_decode_line(c, w, ROM_BASE + t, dst, cap) > 0) return true;
+  int n = put_str(dst, cap, 0, place ? place : "");
+  if (n) n = put_str(dst, cap, n, " ");
+  if (ML_ROW_CLASS(r) == ML_C_OBJECT) { put_str(dst, cap, n, "story ball"); return true; }
+  n = put_str(dst, cap, n, "person ");
+  put_num(dst, cap, n, (unsigned)r->idx + 1u);
+  return true;
+}
+
+bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap) {
+  if (!c || !w || !r || !dst || cap < 2) return false;
+  dst[0] = 0;
+  switch (ML_ROW_LIST(r)) {
+    case ML_LIST_ITEMS:
+    case ML_LIST_HIDDEN:   return name_item(r, dst, cap);
+    case ML_LIST_TRAINERS: return name_trainer(c, w, r, trainers_ok, dst, cap);
+    default:               return name_person(c, w, r, place, dst, cap);
+  }
+}
