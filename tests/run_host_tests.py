@@ -27,6 +27,7 @@ should also pass before being called done.
 """
 from __future__ import annotations
 
+import atexit
 import glob
 import os
 import re
@@ -35,6 +36,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -124,6 +126,8 @@ def classify(r: subprocess.CompletedProcess) -> tuple[str, str]:
         return "ok", out
     fail_lines = [ln for ln in out.split("\n") if "fail" in ln.lower()][:8]
     header = f"FAILED (exit {r.returncode})"
+    if r.returncode == 124:   # a timeout: show the last lines the test printed before it hung (P450 F5)
+        fail_lines = out.split("\n")[-8:]
     return "fail", "\n".join([header] + [f"      {ln}" for ln in fail_lines])
 
 
@@ -163,11 +167,31 @@ TEST_TIMEOUT = float(os.environ.get("HOST_TEST_TIMEOUT", "0")) or None
 SERIAL_GROUP: set[str] = set()
 
 
+# Process groups of the tests in flight: each test runs in its OWN session (so a timeout can kill its grandchildren),
+# which also takes it out of the runner's group, so a kill of the runner would orphan them. The registry lets the
+# runner's signal handlers and atexit kill every live group (P450 F4).
+_LIVE: set[int] = set()
+_LIVE_LOCK = threading.Lock()
+
+
+def _kill_live(*_unused) -> None:
+    """SIGKILL the process group of every test still running."""
+    with _LIVE_LOCK:
+        for pgid in list(_LIVE):
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 def run_proc(args, **kw):
     """Run `args` in its OWN process group with the optional timeout and capture its output. A timeout becomes a failed
-    result and kills the WHOLE group (a python test's cc grandchildren would otherwise orphan and keep burning CPU)."""
+    result (the test's partial output is kept) and kills the WHOLE group (a python test's cc grandchildren would
+    otherwise orphan and keep burning CPU)."""
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           start_new_session=True, **kw) as proc:
+        with _LIVE_LOCK:
+            _LIVE.add(proc.pid)
         try:
             out, err = proc.communicate(timeout=TEST_TIMEOUT)
         except subprocess.TimeoutExpired:
@@ -175,9 +199,12 @@ def run_proc(args, **kw):
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            proc.communicate()
+            out, err = proc.communicate()
             return subprocess.CompletedProcess(
-                args, 124, "", f"fail: TIMEOUT after {TEST_TIMEOUT:g}s")
+                args, 124, out or "", (err or "") + f"\nfail: TIMEOUT after {TEST_TIMEOUT:g}s")
+        finally:
+            with _LIVE_LOCK:
+                _LIVE.discard(proc.pid)
         return subprocess.CompletedProcess(args, proc.returncode, out, err)
 
 
@@ -241,6 +268,10 @@ def main() -> int:
     # The python mutant tests each start their own pool of cc builds: with the outer pool at cpu_count workers that
     # oversubscribes cpu_count x 4. Give each a quarter of the machine unless the caller chose (P450 MINOR-10).
     os.environ.setdefault("HOST_INNER_JOBS", str(max(1, (os.cpu_count() or 4) // 4)))
+
+    atexit.register(_kill_live)
+    signal.signal(signal.SIGTERM, lambda *_: (_kill_live(), os._exit(143)))
+    signal.signal(signal.SIGINT, lambda *_: (_kill_live(), os._exit(130)))
 
     npass = nfail = nskip = 0
     failed: list[str] = []
