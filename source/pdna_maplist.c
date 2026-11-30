@@ -180,8 +180,9 @@ bool maplist_open(const MlOps* ops, void* ctx) {
     const PickRowsEx ex = { idx, MENU_ROWS, PR_ROWH9 | PR_NOSORT, 0, &top, 0, 0 };
     int r = pick_rows_ex(PDNA_ML_TITLE, MENU_ROWS, cur, menu_row, &m, 0, &ex);
     if (r < 0) return false;               /* B */
-    cur = r;
-    if (list_screens(&m, r)) return true;
+    bool jumped = list_screens(&m, r);
+    cur = m.list;                          /* the menu cursor follows the list last shown */
+    if (jumped) return true;
   }
   return false;
 }
