@@ -1171,19 +1171,27 @@ static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   }
 }
 
+/* Where the k-th row of the open list is: its map and entry cell (a ROM read, bracketed). false = unreadable. */
+static bool ml3_target(Ml3* c, int k, uint8_t* g, uint8_t* n, int* x, int* y) {
+  if (k < 0 || k >= c->ln) return false;
+  const MlRow* r = &c->rows[c->lrows[k]];
+  if (r->map >= c->nmaps) return false;
+  int px = 0, py = 0;
+  rmbl_pause();
+  bool ok = ml_row_xy(c->v->rc, &c->maps[r->map], r, &px, &py);
+  rmbl_resume();
+  if (!ok) return false;
+  *g = c->maps[r->map].group; *n = c->maps[r->map].num; *x = px; *y = py;
+  return true;
+}
+
 /* START on a row: aim the map at its entry. The rebuild is map_open_lists' (the same map_switch discipline). */
 static bool ml3_jump(void* vc, int list, int k) {
   Ml3* c = (Ml3*)vc;
   (void)list;
-  if (k < 0 || k >= c->ln) return false;
-  const MlRow* r = &c->rows[c->lrows[k]];
-  if (r->map >= c->nmaps) return false;
-  int x = 0, y = 0;
-  rmbl_pause();
-  bool ok = ml_row_xy(c->v->rc, &c->maps[r->map], r, &x, &y);
-  rmbl_resume();
-  if (!ok) return false;
-  c->v->group = c->maps[r->map].group; c->v->num = c->maps[r->map].num;
+  uint8_t g = 0, n = 0; int x = 0, y = 0;
+  if (!ml3_target(c, k, &g, &n, &x, &y)) return false;
+  c->v->group = g; c->v->num = n;
   c->v->cx = x; c->v->cy = y;
   return true;
 }
@@ -1211,6 +1219,115 @@ static void __attribute__((noinline)) map_open_lists(void) {
     else v->in_base = ib;
   } else if (!jumped) v->in_base = ib;
   v->hud_dirty = true;
+}
+
+/* ---- P450-S5c: the see-through list panel over the map (MAP-LISTS-DESIGN 4b) ------------------------------------
+ * The hooks maplist_panel() calls; its ctx is the Ml3 the ops use. The map stays loaded behind the panel. */
+static void mlp_frame(void* vc) {
+  (void)vc;
+  sprites_follow();
+  moam_tick();
+}
+
+static const char* mlp_place(void* vc, int* x, int* y) {
+  MapViewState* v = ((Ml3*)vc)->v;
+  *x = v->cx; *y = v->cy;
+  return map_name(v->game, v->hdr.mapsec);
+}
+
+/* -1 unreadable, 0 another map (nothing done), 1 done (load=false: the row is on the loaded map and the cursor is
+ * there; load=true: the map was switched), -2 the old map is gone. */
+static int mlp_follow(void* vc, int list, int k, bool load) {
+  Ml3* c = (Ml3*)vc;
+  MapViewState* v = c->v;
+  uint8_t g = 0, n = 0; int x = 0, y = 0;
+  (void)list;
+  if (!ml3_target(c, k, &g, &n, &x, &y)) return -1;
+  if (g == v->group && n == v->num) {
+    v->cx = x; v->cy = y;
+    if (v->cx < 0) v->cx = 0;
+    if (v->cx >= v->lay.width)  v->cx = v->lay.width - 1;
+    if (v->cy < 0) v->cy = 0;
+    if (v->cy >= v->lay.height) v->cy = v->lay.height - 1;
+    camera_refresh();
+    return 1;
+  }
+  if (!load) return 0;
+  bool ok = map_switch(g, n, x, y);
+  if (v->fatal) return -2;
+  return ok ? 1 : -1;
+}
+
+static void mlp_leave(void* vc) {
+  (void)vc;
+  mgfx_exit();
+}
+
+/* After a Mode-3 excursion: the map is rebuilt where it was (map_open_lists' tail) and the panel's windows return. */
+static void mlp_back(void* vc) {
+  MapViewState* v = ((Ml3*)vc)->v;
+  bool ib = v->in_base;
+  s_flush_keys();
+  mgfx_enter();
+  rmbl_pause(); sprites_rearm(); rmbl_resume();
+  if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;
+  v->in_base = ib;
+  mgfx_panel_win(1);
+}
+
+static void mlp_widen(void* vc, bool wide) {
+  (void)vc;
+  mgfx_panel_win(wide ? 2 : 1);
+}
+
+/* START on an empty tile / on the info page: the panel. A first scan (no rows yet) goes through the full-screen
+ * path's progress line first (Mode 3, then the map is rebuilt), then the panel opens on the finished rows. */
+static void __attribute__((noinline)) map_open_panel(void) {
+  MapViewState* v = &s_mv;
+  if (!v->ml_buf) { snd_deny(); return; }
+  Ml3 c;
+  memset(&c, 0, sizeof c);
+  c.v = v;
+  const MlHeader* h = ml_header(v->ml_buf);
+  uint8_t og = v->group, on = v->num;
+  int ox = v->cx, oy = v->cy;
+  bool ib = v->in_base;
+  if (!(h->magic == ML_MAGIC && h->scans > 0)) {     /* the first open: scan with progress, then rebuild the map */
+    mgfx_exit();
+    bool ok = ml3_prepare(&c);
+    s_flush_keys();
+    mgfx_enter();
+    rmbl_pause(); sprites_rearm(); rmbl_resume();
+    if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
+    v->in_base = ib;
+    if (!ok) { v->hud_dirty = true; return; }
+  }
+  if (v->zoom != 0) {                                  /* the panel is a 1:1 view */
+    v->zoom = 0; gfx.ring_valid = false;
+    mgfx_camera(&gfx, &mr, v->cx, v->cy);
+    mgfx_z0_show();
+    sprites_follow();
+  }
+  const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen };
+  mgfx_panel_win(1);
+  s_flush_keys();
+  int r = maplist_panel(&k_ml3_ops, &c, &env);
+  mgfx_panel_win(0);
+  tte_erase_screen();
+  v->hud_dirty = true;
+  if (v->fatal) return;
+  s_flush_keys();
+  if (r == MLP_STAY) return;
+  if (r == MLP_FULL) { map_open_lists(); return; }
+  if (r == MLP_FAIL) snd_deny();
+  /* B (or a panel with nothing to show): back to where it was opened */
+  if (v->group != og || v->num != on) {
+    if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
+  } else {
+    v->cx = ox; v->cy = oy;
+    camera_refresh();
+  }
+  v->in_base = ib;
 }
 
 static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
@@ -1288,7 +1405,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
   v->detect_only = (key_curr_state() & KEY_SELECT) != 0;
   if (v->detect_only) log_line("map: integrity DETECT-ONLY (SELECT held)");
   v->hud_dirty = true;
-  if (open_lists) map_open_lists();                 /* START on the info page: the menu comes up first */
+  if (open_lists) map_open_panel();                 /* START on the info page: the panel comes up first (P450-S5c) */
   while (!v->fatal) {
     s_vsync();
     v->frame++;
@@ -1664,7 +1781,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         map_switch(dg, dn, v->cx, v->cy);
         if (v->fatal) break;
       } else if (!w) {
-        if (v->ml_buf) map_open_lists();                 /* an empty tile: the lists (P450-S5a) */
+        if (v->ml_buf) map_open_panel();                 /* an empty tile: the panel (P450-S5c; the full lists via its SELECT) */
         else snd_deny();
         if (v->fatal) break;
       } else {

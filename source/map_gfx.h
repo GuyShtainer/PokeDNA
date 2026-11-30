@@ -224,6 +224,7 @@ int  mgfx_zoom_filler_pct(const MapGfx* g);
 bool mgfx_zoom_build(MapGfx* g, const MapRender* mr, int cur_mx, int cur_my, int level);
 void mgfx_zoom_show(int level, int cur_mx, int cur_my);
 void mgfx_z0_show(void);                /* back to the Mode-0 1:1 view */
+void mgfx_panel_win(int mode);         /* P450-S5c: 0 HUD windows, 1 list panel, 2 panel full width */
 
 /* Re-upload the map's BG palettes. The region-map view overwrites all 256 entries, so
  * coming back to the tile view needs this; the tilesets themselves live in CBB0/CBB1 and

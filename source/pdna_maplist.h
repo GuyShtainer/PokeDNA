@@ -51,6 +51,37 @@ typedef struct MlOps {
  * caller rebuilds the map at the place the op aimed it at), false on a plain exit. */
 bool maplist_open(const MlOps* ops, void* ctx);
 
+/* ---- P450-S5c: the see-through panel over the map (MAP-LISTS-DESIGN 4b) ----------------------------------------
+ * The same lists, drawn as a 14-cell text panel on the map's BG0 while the map stays up behind it. The map code
+ * supplies the hooks below; everything about rows, filters and the chooser is this file's, so both views read and
+ * write the one s_ml (filters, search, per-list cursor). */
+typedef struct MlPanelEnv {
+  /* Once per frame, after the vblank wait and the key poll: keeps the map's sprites alive. */
+  void (*frame)(void* ctx);
+  /* Aims the map at the k-th row of `list`. load=false: only when the row is on the map that is loaded (moves the
+   * cursor and the camera at once), returns 1; returns 0 when the row is on another map (nothing done yet), -1 when the
+   * row's place cannot be read. load=true: loads that map (OS-mode: no drawing during the transfer), returns 1 / -1; -2 = the
+   * old map is gone (fatal): the panel ends with MLP_FAIL and the caller leaves the view.
+   * The map code erases the panel's text when it loads a map; the caller redraws. */
+  int  (*follow)(void* ctx, int list, int k, bool load);
+  /* The map the screen shows now: its name, and the cursor's cell (line 0 of the panel). */
+  const char* (*place)(void* ctx, int* x, int* y);
+  /* Mode 3 round trip for the places that must draw in the shared UI (the first scan's progress line, a name search's
+   * progress line, the keyboard): leave stops Mode 0; back rebuilds the map where it was and re-arms the panel's windows. */
+  void (*leave)(void* ctx);
+  void (*back)(void* ctx);
+  /* The chooser draws across the whole width: true widens the darkened area to the full screen, false narrows it back. */
+  void (*widen)(void* ctx, bool wide);
+} MlPanelEnv;
+
+/* How the panel ended. */
+enum { MLP_FAIL = 0, MLP_STAY = 1, MLP_BACK = 2, MLP_FULL = 3 };
+
+/* Runs the panel until START (MLP_STAY: the map is left at the row), B (MLP_BACK: the caller returns the map to where
+ * the panel was opened), or the chooser's "View: full screen" (MLP_FULL: the caller opens the full-screen lists).
+ * MLP_FAIL = nothing to show (the op said why). The caller has done the first scan already when one was needed. */
+int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env);
+
 /* Forgets the per-visit state (filters, searches, cursors). map_view calls it once at entry; a jump and the
  * re-open that follows keep them (MAP-LISTS-DESIGN: kept for the visit). */
 void maplist_reset(void);

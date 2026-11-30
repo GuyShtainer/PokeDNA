@@ -161,6 +161,20 @@ void mgfx_enter(void) {
   }
 }
 
+/* P450-S5c: the see-through list panel's windows. mode 0 = the HUD's (top strip + bottom bar), 1 = the 14-cell panel
+ * (x 0..112, y 0..128), 2 = the whole width (the chooser). WIN1 (the bottom bar) never changes. Inside the panel the
+ * sprites are off, so no NPC is drawn over the text. */
+void mgfx_panel_win(int mode) {
+  const int all = WIN_BG0|WIN_BG1|WIN_BG2|WIN_BG3|WIN_OBJ|WIN_BLD;
+  if (mode <= 0) {
+    REG_WIN0H = (0 << 8) | 240;  REG_WIN0V = (0 << 8) | 14;
+    REG_WININ = all | (all << 8);
+    return;
+  }
+  REG_WIN0H = (0 << 8) | (mode == 1 ? 112 : 240);  REG_WIN0V = (0 << 8) | 128;
+  REG_WININ = (all & ~WIN_OBJ) | (all << 8);
+}
+
 void mgfx_show(void) {
   REG_DISPCNT = DCNT_MODE0 | DCNT_BG0 | DCNT_BG1 | DCNT_BG3 | MGFX_HUD_WIN;
 }
