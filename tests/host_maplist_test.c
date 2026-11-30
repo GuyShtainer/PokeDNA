@@ -69,19 +69,19 @@ typedef struct {
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static const Exp k_exp[5] = {
   /* Emerald */  { k_E_story, k_E_gated, k_E_reset, N(k_E_story), N(k_E_gated), N(k_E_reset),
-                   1212, 19436, 466, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
+                   1212, 19156, 466, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
                    11, 24, 360, 24, 0, 48, 1, 64, 546, 610, 582, 455, 0 },
   /* Ruby */     { k_R_story, k_R_gated, k_R_reset, N(k_R_story), N(k_R_gated), N(k_R_reset),
-                   936, 19440, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   936, 15788, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
                    11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* Sapphire */ { k_S_story, k_S_gated, k_S_reset, N(k_S_story), N(k_S_gated), N(k_S_reset),
-                   936, 19440, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   936, 15788, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
                    11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* FireRed */  { k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 19432, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   1109, 16632, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
   /* LeafGreen */{ k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 19432, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   1109, 16632, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
 };
 
@@ -237,6 +237,24 @@ static void pin_borrow_parts(const RomCtx* c, uint8_t* buf) {
   CHECK(L.off_overlay - L.off_hidden_pool == 96 && L.off_hidden_pool - L.off_touched == 300, "pin9: touched 300 / pool 96 bytes");
 }
 
+/* P450 MINOR-5: the list-time overlay (S5b: a u16 filtered index per row + the trainer match bitmap) shares the scan
+ * overlay's bytes, so a category the size of the row cap must fit it. Checked on the real ROM and on a copy whose map
+ * table is the maximum (600 maps, the smallest overlay-vs-rows margin a hack can reach), and the cap is nonzero. */
+static void pin_overlay_fits(const RomCtx* c, const char* nm) {
+  RomCtx v[2] = { *c, *c };
+  v[1].total_maps = 600;
+  for (int i = 0; i < 2; i++) {
+    MlLayout L;
+    uint32_t tot = ml_layout(&v[i], &L);
+    uint32_t bm = (((uint32_t)rom_trainer_count(&v[i]) + 7u) / 8u + 3u) & ~3u;
+    CHECK(tot != 0 && L.rowcap > 0, "pin11: %s (maps %u) layout/cap nonzero", nm, v[i].total_maps);
+    CHECK(tot <= ML_BORROW_BYTES, "pin11: %s (maps %u) layout %u fits the borrow", nm, v[i].total_maps, tot);
+    CHECK((uint32_t)L.rowcap * 2u + bm <= L.off_rows - L.off_overlay,
+          "pin11: %s (maps %u) cap %u: index %u + bitmap %u overflow the %u-byte overlay", nm, v[i].total_maps, L.rowcap,
+          (uint32_t)L.rowcap * 2u, bm, L.off_rows - L.off_overlay);
+  }
+}
+
 static void test_rom(const char* path, int which, uint8_t* buf) {
   FILE* f = fopen(path, "rb");
   if (!f) return;
@@ -256,7 +274,8 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
 
   { MlStats rcs; int pr = ml_scan_stats(&c, buf, ML_BORROW_BYTES, &rcs, 0, 0);   /* MINOR-2: cap from the borrow */
     CHECK(L.rowcap >= e->rows && L.rowcap >= pr, "pin5: %s row cap %u holds the %d retail rows", nm, L.rowcap, e->rows);
-    CHECK(ML_BORROW_BYTES - tot < 12, "pin5: %s layout %u uses the borrow (slack %u)", nm, tot, ML_BORROW_BYTES - tot); }
+  }
+  pin_overlay_fits(&c, nm);
   pin_cap_sweep(&c, e->rows);
   pin_borrow_parts(&c, buf);
   /* cap too small: -1, and nothing past the cap is touched */
