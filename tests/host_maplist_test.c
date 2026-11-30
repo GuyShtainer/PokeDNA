@@ -1,6 +1,7 @@
 /* Host test for P450-S3: the whole-game scanner (rom_maplist) on the user's REAL retail ROMs,
  * MAP-LISTS-DESIGN 2.1-2.6 and the Appendix A pins. The trainer story/plain split follows the
- * 2026-11-30 rule (a trainer is "story" only when its after-battle path changes the story).
+ * 2026-11-30 rule (a trainer is "story" when its after-battle script changes the story down ANY branch,
+ * ML_AFTER_THROUGH_COND = 1, so story_cond is 0).
  * A missing ROM SKIPs.
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_maplist_test.c source/rom_script.c \
@@ -25,7 +26,8 @@ static bool file_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
 
 /* Sorted trainer ids per class from the 2026-11-30 re-derivation (gated lists = Appendix A). */
 static const uint16_t k_E_story[] = {
-  30, 32, 201, 202, 203, 204, 205, 265, 267, 268, 270, 271, 272, 501, 648, 650,
+  30, 32, 51, 65, 201, 202, 203, 204, 205, 265, 266, 267, 268, 270, 271, 272,
+  493, 501, 647, 648, 650,
 };
 static const uint16_t k_E_gated[] = {
   16, 116, 261, 262, 263, 264, 269, 292, 520, 523, 526, 529, 532, 535, 570, 592, 
@@ -33,7 +35,8 @@ static const uint16_t k_E_gated[] = {
 };
 static const uint16_t k_E_reset[] = {0x2BF, 0x2C0, 0x2C1, 0x2C2, 0x2C3, 0x2C4, 0x2C5, 0x2C6, 0x319, 0x322, 0x396, 0x3C1};
 static const uint16_t k_R_story[] = {
-  201, 203, 205, 265, 267, 268, 270, 271, 272, 596, 599, 648, 650,
+  51, 65, 201, 203, 205, 265, 266, 267, 268, 270, 271, 272, 493, 596, 599, 647,
+  648, 650,
 };
 static const uint16_t k_R_gated[] = {
   261, 262, 263, 264, 269, 292, 520, 523, 526, 529, 532, 535, 581, 602, 656, 661, 
@@ -41,7 +44,8 @@ static const uint16_t k_R_gated[] = {
 };
 static const uint16_t k_R_reset[] = {0x320, 0x321, 0x322, 0x323, 0x396, 0x3C1};
 static const uint16_t k_S_story[] = {
-  30, 32, 201, 203, 205, 265, 267, 268, 270, 271, 272, 648, 650,
+  30, 32, 51, 65, 201, 203, 205, 265, 266, 267, 268, 270, 271, 272, 493, 647,
+  648, 650,
 };
 static const uint16_t k_S_gated[] = {
   16, 35, 261, 262, 263, 264, 269, 292, 520, 523, 526, 529, 532, 535, 656, 661, 
@@ -49,7 +53,7 @@ static const uint16_t k_S_gated[] = {
 };
 static const uint16_t k_S_reset[] = {0x320, 0x321, 0x322, 0x323, 0x396, 0x3C1};
 static const uint16_t k_F_story[] = {
-  317, 350, 366, 367, 368, 414, 415, 417, 418, 419, 420, 545,
+  317, 350, 366, 367, 368, 414, 415, 416, 417, 418, 419, 420, 544, 545,
 };
 static const uint16_t k_F_gated[] = {
   170, 348, 355, 356, 410, 411, 412, 413, 537, 538, 735, 736, 738,
@@ -65,20 +69,20 @@ typedef struct {
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static const Exp k_exp[5] = {
   /* Emerald */  { k_E_story, k_E_gated, k_E_reset, N(k_E_story), N(k_E_gated), N(k_E_reset),
-                   1212, 17916, 470, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
-                   11, 24, 360, 24, 0, 48, 1, 64, 546, 610, 582, 455, 41 },
+                   1212, 17916, 465, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
+                   11, 24, 360, 24, 0, 48, 1, 64, 546, 610, 582, 455, 0 },
   /* Ruby */     { k_R_story, k_R_gated, k_R_reset, N(k_R_story), N(k_R_gated), N(k_R_reset),
-                   936, 14268, 326, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
-                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 91 },
+                   936, 14268, 321, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* Sapphire */ { k_S_story, k_S_gated, k_S_reset, N(k_S_story), N(k_S_gated), N(k_S_reset),
-                   936, 14268, 326, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
-                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 91 },
+                   936, 14268, 321, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
+                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
   /* FireRed */  { k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 16224, 414, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
-                   0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 247 },
+                   1109, 16224, 412, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
   /* LeafGreen */{ k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
-                   1109, 16224, 414, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
-                   0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 247 },
+                   1109, 16224, 412, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
+                   0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
 };
 
 static int map_index(const MlMap* m, int nm, int g, int n) {
