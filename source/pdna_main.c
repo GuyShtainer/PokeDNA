@@ -5029,10 +5029,10 @@ static bool app_to_daycare(uint8_t* rec, bool is_party, uint8_t* block, int box,
 
 /* box (80b) <-> party (100b) record conversion via the editor (derives/drops the
  * plaintext level + battle stats). */
-static void box_to_party(const uint8_t* box80, uint8_t out100[100]) {
+static __attribute__((noinline)) void box_to_party(const uint8_t* box80, uint8_t out100[100]) {
   EditMon e; gen3_edit_load(box80, false, &e); em_set_party_flag(&e, true);  gen3_edit_commit(&e, out100);
 }
-static void party_to_box(const uint8_t* party100, uint8_t out80[80]) {
+static __attribute__((noinline)) void party_to_box(const uint8_t* party100, uint8_t out80[80]) {
   EditMon e; gen3_edit_load(party100, true, &e); em_set_party_flag(&e, false); gen3_edit_commit(&e, out80);
 }
 
@@ -5110,6 +5110,10 @@ static bool party_place_held(const uint8_t* held80, int target, int orig_box, in
   snd_ok(); return true;
 }
 
+/* P460 #4260: what the last party-full deposit moved out of the party (the exact 100 B record, its index and
+ * where it landed) so a declined transfer puts it back at that index. rec is also the undo's 100 B scratch. */
+static struct { uint8_t rec[100]; int8_t idx, box, slot; bool valid; } EWRAM_BSS s_dep;
+
 /* BACKLOG #226: Gen-3 twin of gb_accept_down_party_deposit()'s own picker
  * (source/pdna_gen12.c gb_pick_party_slot) -- same PDNA_GBEDIT_PICKBOX_* row
  * metrics, same wait_keys(KEY_UP|KEY_DOWN|KEY_A|KEY_B) loop, same
@@ -5159,6 +5163,7 @@ static int app_pick_party_slot(void) {
  * D5). *out_box/*out_slot (either may be NULL) receive the deposit's landing spot
  * so a caller can roll it back with app_party_deposit_undo() (review D1). */
 bool app_party_full_deposit_offer(int* out_box, int* out_slot) {
+  s_dep.valid = false;                       /* a stale record can never match a later offer */
   char l1[64];
   siprintf(l1, "%s %s", PDNA_XFER_PARTYFULL_L1, PDNA_XFER_PARTYFULL_L2);
   if (!app_confirm(PDNA_XFER_PARTYFULL_TITLE, l1)) return false;
@@ -5192,6 +5197,8 @@ bool app_party_full_deposit_offer(int* out_box, int* out_slot) {
   int ob = -1, os = -1;
   if (!app_inject_to_game_deferred(box80, &ob, &os)) return false;  /* shows its own PC FULL */
 
+  memcpy(s_dep.rec, pslot, 100);             /* P460 #4260: before party_release shifts the slot away */
+  s_dep.idx = (int8_t)chosen; s_dep.box = (int8_t)ob; s_dep.slot = (int8_t)os; s_dep.valid = true;
   party_release(g_sb1, g_frlg, chosen);
   app_stage_sb1();
   if (out_box) *out_box = ob;
@@ -5218,13 +5225,20 @@ bool app_party_full_deposit_offer(int* out_box, int* out_slot) {
 void app_party_deposit_undo(int box, int slot) {
   if (box < 0 || box >= G3_TOTAL_BOXES || slot < 0 || slot >= G3_IN_BOX) return;
   uint8_t* cell = pk_box_slot(g_pc, box, slot);
-  uint8_t p100[100];
-  box_to_party(cell, p100);
-  if (!party_append(g_sb1, g_frlg, p100)) {
+  /* P460 #4260: the cell is exact when it is still byte-identical to what the offer wrote; then the SAVED
+   * record goes back at its index. Otherwise (edited / converted since) the record is rebuilt from the cell and
+   * appended, as before. s_dep.rec doubles as the 100 B scratch. */
+  uint8_t exp80[80];
+  bool match = s_dep.valid && s_dep.box == box && s_dep.slot == slot;
+  if (match) party_to_box(s_dep.rec, exp80);
+  bool exact = match && party_dep_exact(cell, exp80);
+  if (!exact) box_to_party(cell, s_dep.rec);
+  PduOutcome out = party_dep_undo_apply(g_sb1, g_frlg, cell, exact, s_dep.idx, s_dep.rec);
+  s_dep.valid = false;
+  if (out == PDU_LEFT) {
     log_line("party: deposit undo: party_append failed -- deposit LEFT in box %d slot %d", box, slot);
     return;
   }
-  memset(cell, 0, 80);
   app_mark_pc_dirty();
   app_stage_sb1();
 }

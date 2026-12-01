@@ -72,3 +72,30 @@ void party_release(uint8_t* sb1, bool frlg, int idx) {
   memset(pk_party_slot(sb1, frlg, n - 1), 0, PARTY_MON); /* clear the now-vacant last slot */
   sb1[party_count_off(frlg)] = (uint8_t)(n - 1);
 }
+
+/* ---- P460 #4260: restore a declined party deposit to its index (see gen3_clip.h) ---- */
+bool party_insert_at(uint8_t* sb1, bool frlg, int idx, const uint8_t rec100[100]) {
+  if (!sb1 || !rec100) return false;
+  int n = party_count(sb1, frlg);
+  if (n < 0 || n >= PARTY_MAX || idx < 0 || idx > n) return false;
+  for (int i = n; i > idx; i--)                          /* open a hole at idx, last slot first */
+    memcpy(pk_party_slot(sb1, frlg, i), pk_party_slot(sb1, frlg, i - 1), PARTY_MON);
+  memcpy(pk_party_slot(sb1, frlg, idx), rec100, PARTY_MON);
+  sb1[party_count_off(frlg)] = (uint8_t)(n + 1);
+  return true;
+}
+
+bool party_dep_exact(const uint8_t* cell80, const uint8_t* expect80) {
+  if (!cell80 || !expect80) return false;
+  return memcmp(cell80, expect80, BOX_MON) == 0;
+}
+
+PduOutcome party_dep_undo_apply(uint8_t* sb1, bool frlg, uint8_t* cell80, bool exact, int idx,
+                                const uint8_t rec100[100]) {
+  if (!sb1 || !cell80 || !rec100) return PDU_LEFT;
+  PduOutcome out = PDU_LEFT;
+  if (exact && party_insert_at(sb1, frlg, idx, rec100)) out = PDU_EXACT;
+  else if (party_append(sb1, frlg, rec100))             out = PDU_APPENDED;
+  if (out != PDU_LEFT) memset(cell80, 0, BOX_MON);       /* never destroy: only a placed mon frees its cell */
+  return out;
+}
