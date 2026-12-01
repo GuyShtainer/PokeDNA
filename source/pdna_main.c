@@ -10746,6 +10746,7 @@ static void app_discard_staged(void) {
   }
 #endif
   if (!ok) log_line("discard: re-read failed - g_save may be partial; RAM only, never written (browser next, reload on open)");
+  else log_line("discard: card re-read (%lu B)", (unsigned long)g_save_size);   /* P8 4440: the success is logged too */
   gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc);     /* revert PC moves */
   imgf_clear(&g_img);                                   /* nothing staged, nothing pending */
   if (ok) imgf_partial_clear(&g_img);                   /* D10/9.2: the card's image is back in full -- the ONLY thing that clears the PARTIAL latch */
