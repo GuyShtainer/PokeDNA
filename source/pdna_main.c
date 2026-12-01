@@ -3575,7 +3575,8 @@ static bool __attribute__((noinline)) icon_slot_stat(PkGame slot, IconOpenKey* k
 
 /* P452-B2 skip test. Means exactly: the previous open succeeded on the SD rung with icon tables, its handle is still
  * open, ROM art is still in the same on/off state, the save game and the wanted-icon game are unchanged, and the
- * stored slot's file has the same size and stamps. Anything else -> false (a full open). */
+ * stored slot's file has the same size and stamps. Anything else -> false (a full open).
+ * KNOWN LIMIT (P452-C D-4): a hot SD swap to a ROM with identical name, size, date AND time defeats this key. */
 static bool __attribute__((noinline)) icon_open_skip(void) {
   if (!s_iokey.valid || !s_iconrom_fil_open || !s_iconrom.ok) return false;
   if (s_iokey.art_off != (uint8_t)g_rom_art_off || s_iokey.game != (uint8_t)g_game) return false;
