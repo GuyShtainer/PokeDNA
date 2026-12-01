@@ -3455,6 +3455,28 @@ def test_p470_main_fatal_wiring_on_the_real_elf():
           rc == 1 and "HEAVY addrtaken-ok pdna_bank_show" in out and "STACK BUDGET EXCEEDED" in out, (rc, out[-300:]))
 
 
+# The whole-program GUARDED deepest (deepest chain + ISR_BYTES) of the real artless ELF, exact in both
+# directions. The main loop updates this constant at every merge that moves STACK; a lane
+# that moves it without touching this line fails here, and a denied-from rule deleted or
+# widened moves it too (the false Bank chain returns, or the PC chain is cut).
+REAL_ARTLESS_GUARDED_DEEPEST = 12496
+
+
+def test_p470_real_artless_guarded_deepest_is_pinned_exactly():
+    """Step 5: one exact constant for the real artless ELF's `STACK ok: deepest N`."""
+    paths = _real_elf_paths()
+    if paths is None:
+        print("  (skip) PokeDNA-artless.elf/build-artless not found from this working directory")
+        return
+    import re as _re
+    elf, bd = paths
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t, root="main")
+    m = _re.search(r"STACK ok: deepest ([\d,]+) of", out)
+    got = int(m.group(1).replace(",", "")) if m else None
+    check(f"real artless guarded deepest == {REAL_ARTLESS_GUARDED_DEEPEST} exactly (both directions)",
+          rc == 0 and got == REAL_ARTLESS_GUARDED_DEEPEST, (rc, got))
+
+
 def test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest():
     """B230 fix (b): a 600 B `addrtaken-ok` chain (over the 256 B cap) is counted as an
     independent root through max(); the deepest never goes DOWN, and rises only when the
@@ -3599,6 +3621,7 @@ def main():
     test_p470_memo_key_is_per_active_rule_set_and_denials_credit_only_path_ancestors()
     test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site()
     test_p470_main_fatal_wiring_on_the_real_elf()
+    test_p470_real_artless_guarded_deepest_is_pinned_exactly()
     test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest()
     print()
     if FAILURES:
