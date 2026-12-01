@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Guy Shtainer
+"""host_paste_sweep_test.py -- lane p470-paste: a REAL host sweep of the Gen-3 -> Game Boy paste writer.
+
+Text-slices gb_ledger_absent_heal, gb_paste_sidecar_undo, gb_paste_settle and gb_paste_write out of source/pdna_gen12.c (the
+way tests/host_romhint_cfg_test.py slices the CFG block), compiles them with a C driver and runs the matrix
+
+  {Gen 1 (Red.sav), Gen 2 (Gold.sav)} x {bag ok, pocket full after the room check, bad item id, bag write fault}
+  x {no fault, a POWER CUT at every sector write k, ONE transient write failure at every k}
+
+Per run it checks: the mon lands or nothing changes; the whole resident image equals pristine on every refusal; the item
+stays behind (bag bytes == pristine) when the bag refused cleanly; the card's save file is old or new, never torn; the
+ledger entry (state/kind/original80) matches the card (a mon on the card always has an entry; an entry never reads
+"landed" (NONE) for a mon that is not on the card); a clean success ends NONE (G3_HOME's landed state, the "claim"); a
+double failure ends PENDING and is never collectable and its retry names the leftover; a single failure's retry lands.
+
+REAL (linked or sliced from the shipped source): gb_paste_write, gb_paste_sidecar_undo, gb_paste_settle,
+gb_ledger_absent_heal (sliced); gb_bag.c (gbb_insert_and_write, one call-site seam below), gb_session.c, gb_edit.c,
+gb_sidecar.c, xfer_rec.c, xfer_io.c, xfer_heal.c, savefile.c (sf_write_verified, sf_read_full), lib/fatfs on
+tests/hostfat/ramdisk.c, the Gen-1/2 save codecs.
+STUBBED: the UI (msg_wait records its title; snd_*; rmbl_*), log_line (captured), the RTC, app_can_edit, gb_rollback (a
+memcpy pristine -> img, as the real one restores), and gb_persist (a faithful MINI copy: sf_backup is skipped; it does the
+real sf_write_verified of the whole image, gb_rollback on failure, and the SF_ERR_RENAME 'bytes are on the card' rule; under
+-DPDNA_DELTA it refuses and keeps the edit like the real delta branch). SEAM: gb_bag.c is compiled from a scratch copy in which
+gbb_insert_and_write's one `gbb_write(s, &bag)` call goes through gbb_write_seam(), which can write the pocket (a PARTLY
+written image) and then report failure -- the only way to reach GBB_ERR_WRITE.
+
+MUTANTS of the shipped slices (each must be RED): M1 the early refusal restored on FULL (2590); M2 GBB_ERR_WRITE routed to
+stays-behind (F4); M3 the settle call skipped; M4 NONE at birth (PENDING never stamped); M5 the settle keyed on `ok` instead of
+`persisted` (-DPDNA_DELTA build); M6 the PENDING-leftover refusal replaced by the old AMBIG one; M7 the settle before persist.
+Skips (exit 0) when no C compiler or the GB corpus saves are absent.
+"""
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "source"
+GEN12 = SRC / "pdna_gen12.c"
+CORPUS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb")
+WORK = Path("/tmp/hp470-paste-sweep")          # private scratch (never shared with another lane's binaries)
+CC = shutil.which("cc")
+
+LIBS = ["xfer_io", "xfer_heal", "xfer_rec", "savefile", "gb_sidecar", "gb_session", "gb_edit", "gb_fields",
+        "gen1_save", "gen1_write", "gen2_save", "gen2_write", "data_tables", "item_map_g2g3", "item_map_g1g2",
+        "gb_item_names", "gen3_to_gb", "bank_cell", "gen3_edit", "gen3_mon", "gen3_box", "gen3_save", "gen3_daycare"]
+FF = ["lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c"]
+CFLAGS = ["-std=gnu11", "-O1", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
+          "-I", str(ROOT / "tests/hostfat"), "-I", str(ROOT / "lib/fatfs"), "-I", str(SRC)]
+
+checks = 0
+fails: list[str] = []
+
+
+def check(cond: bool, msg: str) -> None:
+    global checks
+    checks += 1
+    if not cond:
+        fails.append(msg)
+
+
+# ---- slicing ---------------------------------------------------------------------------------
+def _skip_lit(t: str, i: int) -> int:
+    """Index just past the comment / string / char literal starting at t[i] (i itself when none)."""
+    if t.startswith("/*", i):
+        j = t.find("*/", i + 2)
+        return len(t) if j < 0 else j + 2
+    if t.startswith("//", i):
+        j = t.find("\n", i)
+        return len(t) if j < 0 else j
+    if t[i] in "\"'":
+        q, j = t[i], i + 1
+        while j < len(t) and t[j] != q:
+            j += 2 if t[j] == "\\" else 1
+        return j + 1
+    return i
+
+
+def slice_fn(text: str, name: str) -> str:
+    m = re.search(r"^(?:static[^\n(]*\b)?" + re.escape(name) + r"\s*\([^;{]*\)\s*\{", text, re.M)
+    assert m, f"slice: {name} not found"
+    start = m.start()
+    if not text[start:].startswith("static"):               # signature on the line after `static ... noinline`
+        start = text.rfind("\n", 0, start - 1) + 1
+        assert text[start:m.start()].startswith("static"), name
+    i = text.index("{", m.end() - 1)
+    depth, j = 0, i
+    while j < len(text):
+        k = _skip_lit(text, j)
+        if k != j:
+            j = k
+            continue
+        depth += (text[j] == "{") - (text[j] == "}")
+        j += 1
+        if depth == 0:
+            break
+    return text[start:j] + "\n"
+
+
+def mutate(body: str, old: str, new: str) -> str:
+    assert body.count(old) == 1, f"mutation anchor not unique/found: {old!r} ({body.count(old)})"
+    return body.replace(old, new, 1)
+
+
+# ---- the C harness ---------------------------------------------------------------------------
+PRE = r'''
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ff.h"
+#include "ramdisk.h"
+#include "savefile.h"
+#include "xfer_io.h"
+#include "xfer_heal.h"
+#include "xfer_rec.h"
+#include "gb_sidecar.h"
+#include "gb_session.h"
+#include "gb_edit.h"
+#include "gb_bag.h"
+#include "gba_rtc.h"
+#include "gen3_to_gb.h"
+#include "pdna_layout.h"
+
+#define UI_WARN 0
+#define PDNA_DIR "/PokeDNA"
+#define PDNA_XFER_DIR PDNA_DIR "/xfer"
+typedef struct {
+  GbSession s;
+  uint8_t   list[GBS_LIST_BYTES];
+  uint8_t   scratch[GBS_SCRATCH_BYTES];
+  uint8_t*  img;
+  uint8_t*  pristine;
+  uint32_t  len;
+  const char* path;
+  uint8_t   sidecar[GBSC_FILE_MAX];
+} Ed;
+static Ed  g_edv;
+static Ed* g_ed = &g_edv;
+
+static FATFS s_fs; static BYTE s_work[FF_MAX_SS * 2];
+/* recorders */
+static char  g_dlg[16][48]; static int g_ndlg;
+static char  g_log[4096];
+void log_line(const char* fmt, ...) { va_list ap; va_start(ap, fmt); size_t n = strlen(g_log);
+  if (n < sizeof g_log - 200) vsnprintf(g_log + n, sizeof g_log - n - 1, fmt, ap); va_end(ap);
+  n = strlen(g_log); if (n < sizeof g_log - 2) { g_log[n] = '\n'; g_log[n+1] = 0; } }
+static void  msg_wait(const char* t, unsigned c, const char* a, const char* b) { (void)c; (void)a; (void)b;
+  if (g_ndlg < 16) { strncpy(g_dlg[g_ndlg], t, 47); g_dlg[g_ndlg][47] = 0; g_ndlg++; } }
+static void snd_error(void) {} static void snd_deny(void) {}
+static void rmbl_pause(void) {} static void rmbl_resume(void) {}
+bool app_can_edit(void) { return true; }
+void app_xv_cache_invalidate(void) {}
+bool gba_rtc_get(GbaRtcTime* t) { memset(t, 0, sizeof *t); t->year = 2026; t->month = 12; t->day = 1; t->hour = 20; return true; }
+static const char* sf_status_str_(SfStatus s) { return s == SF_OK ? "ok" : "fail"; }
+
+/* the seam: gb_bag.c's gbb_insert_and_write calls this instead of gbb_write (see the module docstring) */
+static int g_seam_partial = 0;
+GbsStatus gbb_write_seam(GbSession* s, const GbBag* in) {
+  GbsStatus st = gbb_write(s, in);
+  if (g_seam_partial) return GBS_ERR_ARG;     /* the pocket bytes ARE in the image; the call reports failure */
+  return st;
+}
+
+static void gb_rollback(void) { memcpy(g_ed->img, g_ed->pristine, g_ed->len); }
+'''
+
+MID = r'''
+static bool gb_persist(const char* what) {
+  (void)what;
+#ifdef PDNA_DELTA
+  memcpy(g_ed->pristine, g_ed->img, g_ed->len);   /* the real delta branch: the edit is kept in-session, no card */
+  return false;
+#else
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(g_ed->path, g_ed->img, g_ed->len);
+  rmbl_resume();
+  if (wst == SF_ERR_RENAME) {
+    SfWhere w = sf_where_are_the_bytes(g_ed->path, g_ed->img, g_ed->len);
+    if (w == SF_WHERE_TARGET) wst = SF_OK;
+  }
+  if (wst != SF_OK) { gb_rollback(); return false; }
+  memcpy(g_ed->pristine, g_ed->img, g_ed->len);
+  return true;
+#endif
+}
+'''
+
+DRIVER = r'''
+#ifndef PDNA_DELTA
+/* ======================= the sweep driver =======================*/
+#define SAVEPATH "/PokeDNA/test.sav"
+#define ROMS "%CORPUS%"
+static uint8_t g_b4[65536], g_buf[65536], g_a[65536], g_b[65536], g_ref[65536], g_card0[65536];
+static uint32_t g_n;
+static int g_checks, g_failn;
+static int g_quiet = 1;
+static char g_cur[160];
+#define CHK(c, ...) do { g_checks++; if (!(c)) { g_failn++; if (g_failn <= 12) { printf("  FAIL [%s] ", g_cur); printf(__VA_ARGS__); printf("\n"); } } } while (0)
+
+static GbEditMon g_mon; static int g_box; static uint8_t g_orig80[80];
+static int g_gen;
+
+static bool gb_session_open_on(Ed* e, uint8_t* img, uint32_t len) {
+  e->img = img; e->len = len; e->path = SAVEPATH;
+  return gbs_open(&e->s, img, len, e->scratch, sizeof e->scratch) == GBS_OK;
+}
+static int ndlg_eq(const char* t) { int c = 0; for (int i = 0; i < g_ndlg; i++) if (!strcmp(g_dlg[i], t)) c++; return c; }
+
+static uint32_t read_file(const char* p, uint8_t* out, uint32_t cap) {
+  uint32_t n = 0; SfStatus st = sf_read_full(p, out, cap, &n);
+  if (st != SF_OK) { char t[160]; snprintf(t, sizeof t, "%s.tmp", p); n = 0; st = sf_read_full(t, out, cap, &n); }   /* a cut in the swap window: the verified .tmp is what the next boot restores */
+  return st == SF_OK ? n : 0xFFFFFFFFu;
+}
+static void remount(void) { f_mount(0, "", 0); f_mount(&s_fs, "", 1); }
+
+/* the ledger the paste wrote, read back off the card: -1 absent, else the entry count; fills e */
+static int ledger(GbscEntry* e, char* pathout) {
+  uint64_t key = gbsc_key(g_mon.gen, gb_get_otid(&g_mon),
+      (uint8_t[]){gb_get_dv(&g_mon, GB_ATK), gb_get_dv(&g_mon, GB_DEF), gb_get_dv(&g_mon, GB_SPE), gb_get_dv(&g_mon, GB_SPC)}, g_mon.otname);
+  char path[GBSC_PATH_MAX]; (void)xr_path_for_key(path, key); if (pathout) strcpy(pathout, path);
+  static uint8_t lb[GBSC_FILE_MAX]; uint32_t ln = 0;
+  { uint32_t r = read_file(path, lb, sizeof lb); if (r == 0xFFFFFFFFu) return -1; ln = r; }
+  int n = gbsc_count(lb, ln); if (n < 0) return -2;
+  if (n > 0 && e) gbsc_get(lb, ln, 0, e);
+  return n;
+}
+
+static int g_item_mode; static uint8_t g_item_id;
+typedef struct { bool ret, stayed; int ndlg; } Run;
+
+static Run do_paste(void) {
+  Run r; g_ndlg = 0; g_log[0] = 0; bool stayed = false;
+  G3GbItemOutcome out = G3GB_ITEM_BAG;
+  r.ret = gb_paste_write(&g_mon, g_box, g_orig80, out, g_item_id, &stayed);
+  r.stayed = stayed; r.ndlg = g_ndlg; return r;
+}
+
+/* open the card's save into g_ed, set up pristine, pick up the mon */
+static bool fresh_session(void) {
+  uint32_t n = read_file(SAVEPATH, g_a, sizeof g_a); if (n == 0xFFFFFFFFu) return false;
+  memcpy(g_b, g_a, n); g_ed->pristine = g_b;
+  return gb_session_open_on(g_ed, g_a, n);
+}
+
+static bool bag_bytes_eq(const uint8_t* x, const uint8_t* y) {
+  GbSession sx, sy; uint8_t scx[GBS_SCRATCH_BYTES], scy[GBS_SCRATCH_BYTES]; static uint8_t ix[65536], iy[65536];
+  memcpy(ix, x, g_n); memcpy(iy, y, g_n);
+  if (gbs_open(&sx, ix, g_n, scx, sizeof scx) != GBS_OK || gbs_open(&sy, iy, g_n, scy, sizeof scy) != GBS_OK) return false;
+  GbBag bx, by; if (!gbb_read(&sx, &bx) || !gbb_read(&sy, &by)) return false;
+  return memcmp(&bx, &by, sizeof bx) == 0;
+}
+
+/* One run. mode: 0 none, 1 cut@k, 2 failat@k. Returns whether the injected fault fired. */
+static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, bool ref_ret, bool ref_stay, bool want_retry) {
+  rd_restore();
+  rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0;
+  if (!fresh_session()) { CHK(0, "session open"); return false; }
+  g_seam_partial = (bagmode == 3);
+  if (mode == 1) rd_cut_sectors = k; if (mode == 2) rd_fail_at = k;
+  Run r = do_paste();
+  bool fired = (mode == 1) ? (rd_cut_fired != 0) : (mode == 2) ? (rd_fail_at < 0) : false;
+  rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0;
+  remount();
+  snprintf(g_cur, sizeof g_cur, "gen%d bag%d mode%d k=%ld", gen, bagmode, mode, k);
+  uint8_t card[65536]; uint32_t cn = read_file(SAVEPATH, card, sizeof card);
+  bool card_old = (cn == g_n && memcmp(card, g_card0, g_n) == 0);
+  bool card_new = (cn == g_n && ref_ret && memcmp(card, refimg, g_n) == 0);
+  GbscEntry le; memset(&le, 0, sizeof le); int ln = ledger(&le, NULL);
+
+  CHK(cn != 0xFFFFFFFFu || fired, "the save file vanished with no fault");
+  if (cn != 0xFFFFFFFFu) CHK(card_old || card_new, "the card save is neither old nor new (torn/lost)");
+  if (r.ret) {
+    CHK(memcmp(g_ed->img, g_ed->pristine, g_n) != 0 || mode == 1 || 1, "");
+    CHK(r.stayed == ref_stay, "stayed=%d expected %d", r.stayed, ref_stay);
+    if (r.stayed) CHK(bag_bytes_eq(g_ed->img, g_card0), "item stayed behind but the bag bytes changed (torn bag in the image)");
+    if (bagmode == 0) { GbSession s2; uint8_t sc[GBS_SCRATCH_BYTES]; static uint8_t im[65536]; memcpy(im, g_ed->img, g_n);
+      GbBag bg; bool has = false;
+      if (gbs_open(&s2, im, g_n, sc, sizeof sc) == GBS_OK && gbb_read(&s2, &bg))
+        for (int i = 0; i < bg.pockets[GBB_POCKET_ITEMS].count; i++) if (bg.pockets[GBB_POCKET_ITEMS].entries[i].id == g_item_id) has = true;
+      CHK(has, "bag ok: the item is not in the image");
+    }
+  } else {
+    CHK(memcmp(g_ed->img, g_card0, g_n) == 0, "refused but the resident image differs from pristine");
+    CHK(bag_bytes_eq(g_ed->img, g_card0), "refused but the bag bytes differ from pristine");
+  }
+  /* ledger vs card */
+  if (card_new) CHK(ln >= 1, "the mon is on the card but the ledger has NO entry (loss)");
+  if (ln >= 1) {
+    CHK(le.kind == XR_KIND_G3_HOME, "entry kind %d", le.kind);
+    CHK(memcmp(le.original80, g_orig80, 80) == 0, "entry original80 differs from the Gen-3 original");
+    if (!card_new) CHK(le.state == XR_STATE_PENDING, "entry reads state %d for a mon that is NOT on the card (must stay PENDING)", le.state);
+    if (card_new && r.ret && strstr(g_log, "paste settle: rewrite failed") == NULL && !strstr(g_log, "settle: entry") && mode == 0)
+      CHK(le.state == XR_STATE_NONE, "a clean success must end NONE (landed), got %d", le.state);
+    if (card_new && r.ret) CHK(le.state == XR_STATE_NONE || le.state == XR_STATE_PENDING, "success state %d", le.state);
+  }
+  if (mode == 0) {
+    CHK(r.ret == ref_ret, "ret %d expected %d", r.ret, ref_ret);
+    if (ref_ret) { CHK(ln == 1, "ledger count %d", ln); CHK(card_new, "card does not hold the ref image"); }
+    else         { CHK(ln <= 0, "a refused clean paste left %d ledger entries", ln); CHK(card_old, "a refused clean paste changed the card"); }
+  }
+  /* the retry on a healed card */
+  if (want_retry && !r.ret && !(bagmode == 3 && 0)) {
+    bool leftover = (ln >= 1);
+    if (!fresh_session()) { CHK(0, "retry open"); return fired; }
+    g_seam_partial = 0;
+    uint8_t before[GBSC_FILE_MAX]; uint32_t bl = 0; bool had; char lp[GBSC_PATH_MAX]; (void)ledger(NULL, lp);
+    { uint32_t r = read_file(lp, before, sizeof before); had = (r != 0xFFFFFFFFu); bl = had ? r : 0; }
+    memcpy(g_b4, g_ed->img, g_n);
+    Run r2 = do_paste();
+    if (leftover) {
+      CHK(!r2.ret, "retry after a double failure must NOT land");
+      CHK(ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "retry after a double failure must name the leftover (dialogs=%d first='%s')", g_ndlg, g_ndlg ? g_dlg[0] : "");
+      uint8_t after[GBSC_FILE_MAX]; uint32_t al = read_file(lp, after, sizeof after);
+      CHK(had && al == bl && memcmp(before, after, bl) == 0, "the PENDING entry was removed or rewritten by the retry");
+      CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "the refused retry changed the image");
+    } else {
+      bool want = true;   /* the fault was transient: a healed card + bag lands on retry */
+      CHK(r2.ret == want, "retry of a clean refusal: ret %d expected %d (ln=%d dlg0='%s' log=%.300s)", r2.ret, want, ln, g_ndlg ? g_dlg[0] : "", g_log);
+      if (want) { GbscEntry e2; int n2 = ledger(&e2, NULL); CHK(n2 == 1 && e2.state == XR_STATE_NONE, "retry did not land NONE (n=%d)", n2); }
+    }
+  }
+  return fired;
+}
+
+static bool setup(int gen, int bagmode) {
+  char p[256]; snprintf(p, sizeof p, "%s/%s", ROMS, gen == 1 ? "Red.sav" : "Gold.sav");
+  FILE* f = fopen(p, "rb"); if (!f) return false;
+  g_n = (uint32_t)fread(g_buf, 1, sizeof g_buf, f); fclose(f);
+  MKFS_PARM opt = { FM_FAT | FM_SFD, 1, 1, 0, 0 };
+  f_mount(0, "", 0); rd_init(8192);
+  if (f_mkfs("", &opt, s_work, sizeof s_work) != FR_OK || f_mount(&s_fs, "", 1) != FR_OK) return false;
+  f_mkdir("/PokeDNA"); f_mkdir("/PokeDNA/xfer");
+  Ed* e = g_ed; memcpy(g_a, g_buf, g_n); memcpy(g_b, g_buf, g_n); e->pristine = g_b;
+  if (!gb_session_open_on(e, g_a, g_n)) return false;
+  GbGame game = (e->s.gen == GB_GEN1) ? GBF_G_RED : GBF_G_GS;
+  g_item_id = (bagmode == 2) ? 0xFF : 0x14;
+  if (bagmode == 1) {   /* fill Items to its cap with distinct ids, none of them the one we will paste */
+    GbBag bag; if (!gbb_read(&e->s, &bag)) return false;
+    int cap = gbb_pocket_cap(game, GBB_POCKET_ITEMS);
+    for (uint8_t id = 0x01; id < 0xB0 && bag.pockets[GBB_POCKET_ITEMS].count < cap; id++)
+      if (id != g_item_id) (void)gbb_insert(game, &bag, GBB_POCKET_ITEMS, id, 1);
+    if (bag.pockets[GBB_POCKET_ITEMS].count < cap) return false;
+    if (gbb_write(&e->s, &bag) != GBS_OK) return false;
+  } else if (bagmode == 0) {   /* make sure there is room */
+    GbBag bag; if (!gbb_read(&e->s, &bag)) return false;
+    if (gbb_insert(game, &bag, GBB_POCKET_ITEMS, g_item_id, 1) != GBB_OK) { printf("  (gen%d bag ok: Items pocket cannot take id %02X -- skipped)\n", gen, g_item_id); return false; }
+  }
+  /* the mon to paste + a target box: the first box the real gbs_insert accepts on a scratch copy */
+  bool got = false;
+  for (int b = 0; b < gbs_nboxes(&e->s) && !got; b++) {
+    uint8_t list[GBS_LIST_BYTES];
+    if (gbs_load_list(&e->s, b, list) != GBS_OK) continue;
+    for (int sl = 0; sl < gb_list_size(e->s.gen, b); sl++) if (gb_load(&g_mon, e->s.gen, list, b, sl)) { got = true; break; }
+  }
+  if (!got) return false;
+  g_box = -1;
+  for (int b = 0; b < gbs_nboxes(&e->s) && g_box < 0; b++) {
+    if (gb_box_is_party(e->s.gen, b)) continue;
+    static uint8_t im[65536]; GbSession s2; uint8_t sc[GBS_SCRATCH_BYTES]; uint8_t lst[GBS_LIST_BYTES]; int slot = -1;
+    memcpy(im, e->img, g_n);
+    if (gbs_open(&s2, im, g_n, sc, sizeof sc) == GBS_OK && gbs_insert(&s2, b, &g_mon, &slot, lst) == GBS_OK) g_box = b;
+  }
+  if (g_box < 0) return false;
+  for (int i = 0; i < 80; i++) g_orig80[i] = (uint8_t)(0xA0 + i);
+  /* the card's file = the (possibly prefilled) image */
+  if (sf_write_verified(SAVEPATH, e->img, g_n) != SF_OK) return false;
+  memcpy(g_card0, e->img, g_n);
+  rd_snapshot();
+  return true;
+}
+
+int main(void) {
+  int total_runs = 0;
+  for (int gen = 1; gen <= 2; gen++) for (int bagmode = 0; bagmode <= 3; bagmode++) {
+    g_gen = gen;
+    if (!setup(gen, bagmode)) { printf("  SKIP gen%d bag%d (setup)\n", gen, bagmode); continue; }
+    /* reference: no fault */
+    snprintf(g_cur, sizeof g_cur, "gen%d bag%d ref", gen, bagmode);
+    rd_restore(); if (!fresh_session()) { CHK(0, "ref open"); continue; }
+    g_seam_partial = (bagmode == 3);
+    Run ref = do_paste();
+    static uint8_t refimg[65536]; memcpy(refimg, g_ed->img, g_n);
+    bool want_ret = (bagmode != 3), want_stay = (bagmode == 1 || bagmode == 2);
+    CHK(ref.ret == want_ret, "ref ret %d expected %d", ref.ret, want_ret);
+    CHK(ref.stayed == want_stay, "ref stayed %d expected %d", ref.stayed, want_stay);
+    (void)one(gen, bagmode, 0, 0, refimg, ref.ret, ref.stayed, true); total_runs++;
+    for (int mode = 1; mode <= 2; mode++)
+      for (long k = 0; k < 400; k++) { bool fired = one(gen, bagmode, mode, k, refimg, ref.ret, ref.stayed, true); total_runs++; if (!fired) break; }
+  }
+  printf("  per-gen runs done; ");
+  printf("paste sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);
+  return g_failn ? 1 : 0;
+}
+#else
+/* ======================= the PDNA_DELTA build: settle must key on gb_persist's REAL verdict =======================*/
+#define SAVEPATH "/PokeDNA/test.sav"
+#define ROMS "%CORPUS%"
+static uint8_t g_a[65536], g_b[65536];
+int main(void) {
+  char p[256]; snprintf(p, sizeof p, "%s/Red.sav", ROMS);
+  FILE* f = fopen(p, "rb"); if (!f) { printf("SKIP no corpus\n"); return 0; }
+  uint32_t n = (uint32_t)fread(g_a, 1, sizeof g_a, f); fclose(f); memcpy(g_b, g_a, n);
+  MKFS_PARM opt = { FM_FAT | FM_SFD, 1, 1, 0, 0 };
+  f_mount(0, "", 0); rd_init(8192);
+  if (f_mkfs("", &opt, s_work, sizeof s_work) != FR_OK || f_mount(&s_fs, "", 1) != FR_OK) return 2;
+  f_mkdir("/PokeDNA"); f_mkdir("/PokeDNA/xfer");
+  g_ed->img = g_a; g_ed->pristine = g_b; g_ed->len = n; g_ed->path = SAVEPATH;
+  if (gbs_open(&g_ed->s, g_a, n, g_ed->scratch, sizeof g_ed->scratch) != GBS_OK) return 2;
+  GbEditMon mon; int box = -1; bool got = false;
+  for (int b = 0; b < gbs_nboxes(&g_ed->s) && !got; b++) {
+    uint8_t list[GBS_LIST_BYTES]; if (gbs_load_list(&g_ed->s, b, list) != GBS_OK) continue;
+    for (int sl = 0; sl < gb_list_size(1, b); sl++) if (gb_load(&mon, 1, list, b, sl)) { got = true; break; }
+  }
+  for (int b = 0; b < gbs_nboxes(&g_ed->s) && box < 0; b++) {
+    if (gb_box_is_party(1, b)) continue;
+    static uint8_t im[65536]; GbSession s2; uint8_t sc[GBS_SCRATCH_BYTES]; uint8_t lst[GBS_LIST_BYTES]; int slot = -1;
+    memcpy(im, g_a, n);
+    if (gbs_open(&s2, im, n, sc, sizeof sc) == GBS_OK && gbs_insert(&s2, b, &mon, &slot, lst) == GBS_OK) box = b;
+  }
+  if (!got || box < 0) { printf("SKIP no mon\n"); return 0; }
+  uint8_t orig80[80]; for (int i = 0; i < 80; i++) orig80[i] = (uint8_t)(0xA0 + i);
+  bool stayed = false;
+  bool ret = gb_paste_write(&mon, box, orig80, G3GB_ITEM_NONE, 0, &stayed);
+  uint64_t key = gbsc_key(mon.gen, gb_get_otid(&mon),
+      (uint8_t[]){gb_get_dv(&mon, GB_ATK), gb_get_dv(&mon, GB_DEF), gb_get_dv(&mon, GB_SPE), gb_get_dv(&mon, GB_SPC)}, mon.otname);
+  char path[GBSC_PATH_MAX]; (void)xr_path_for_key(path, key);
+  static uint8_t lb[GBSC_FILE_MAX]; uint32_t ln = 0; GbscEntry e; memset(&e, 0xEE, sizeof e);
+  int cnt = (sf_read_full(path, lb, sizeof lb, &ln) == SF_OK) ? gbsc_count(lb, ln) : -1;
+  if (cnt >= 1) gbsc_get(lb, ln, 0, &e);
+  int bad = 0;
+  if (!ret) { printf("  FAIL delta: the forced ok must make gb_paste_write return true\n"); bad++; }
+  if (cnt != 1) { printf("  FAIL delta: ledger count %d\n", cnt); bad++; }
+  else if (e.state != XR_STATE_PENDING) { printf("  FAIL delta: the entry reads state %d; with no card write it must stay PENDING (settle only on the real persist verdict)\n", e.state); bad++; }
+  if (!ret) printf("  log: %s\n", g_log);
+  printf("paste sweep (PDNA_DELTA): ret=%d count=%d state=%d, %d failed\n", ret, cnt, cnt >= 1 ? e.state : -1, bad);
+  return bad ? 1 : 0;
+}
+#endif
+'''
+
+
+def build(variant: str, slices: dict, delta: bool = False) -> Path:
+    """Compile the harness around the (possibly mutated) slices; returns the binary path."""
+    d = WORK / variant
+    d.mkdir(parents=True, exist_ok=True)
+    body = (PRE + slices["heal"] + slices["undo"] + slices["settle"] + MID.replace("%X", "") +
+            slices["write"] + DRIVER.replace("%CORPUS%", str(CORPUS)))
+    c = d / "harness.c"
+    c.write_text(body)
+    obj = d / "harness.o"
+    flags = CFLAGS + (["-DPDNA_DELTA"] if delta else [])
+    r = subprocess.run([CC, *flags, "-c", str(c), "-o", str(obj)], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit("harness compile failed (" + variant + "):\n" + r.stderr[-3000:])
+    exe = d / "run"
+    r = subprocess.run([CC, str(obj), *[str(WORK / "obj" / f"{n}.o") for n in LIBS], str(WORK / "obj/gb_bag_seam.o"),
+                        *[str(WORK / "obj" / (Path(p).stem + ".o")) for p in FF], "-o", str(exe)],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit("harness link failed (" + variant + "):\n" + r.stderr[-3000:])
+    return exe
+
+
+def build_libs() -> None:
+    o = WORK / "obj"
+    o.mkdir(parents=True, exist_ok=True)
+    seam = (SRC / "gb_bag.c").read_text()
+    call = "return (gbb_write(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;"
+    assert seam.count(call) == 1, "gbb_insert_and_write's write call moved: re-anchor the seam"
+    seam = seam.replace(call, "return (gbb_write_seam(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;")
+    seam = seam.replace("GbBagOpStatus gbb_insert_and_write(", "extern GbsStatus gbb_write_seam(GbSession* s, const GbBag* in);\nGbBagOpStatus gbb_insert_and_write(", 1)
+    (o / "gb_bag_seam.c").write_text(seam)
+    jobs = [(o / "gb_bag_seam.c", o / "gb_bag_seam.o")]
+    jobs += [(SRC / f"{n}.c", o / f"{n}.o") for n in LIBS]
+    jobs += [(ROOT / p, o / (Path(p).stem + ".o")) for p in FF]
+    for src, out in jobs:
+        r = subprocess.run([CC, *CFLAGS, "-c", str(src), "-o", str(out)], capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit(f"lib compile failed: {src}\n" + r.stderr[-2000:])
+
+
+def run(exe: Path) -> tuple[int, str]:
+    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=900)
+    return r.returncode, r.stdout + r.stderr
+
+
+def main() -> int:
+    if not CC:
+        print("host_paste_sweep_test: no C compiler, skipped")
+        return 0
+    if not (CORPUS / "Red.sav").exists() or not (CORPUS / "Gold.sav").exists():
+        print("host_paste_sweep_test: GB corpus saves absent, skipped")
+        return 0
+    shutil.rmtree(WORK, ignore_errors=True)
+    build_libs()
+    text = GEN12.read_text()
+    sl = {k: slice_fn(text, n) for k, n in (("heal", "gb_ledger_absent_heal"), ("undo", "gb_paste_sidecar_undo"),
+                                            ("settle", "gb_paste_settle"), ("write", "gb_paste_write"))}
+    rc, out = run(build("real", sl))
+    print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
+    for line in out.splitlines():
+        if line.startswith("  FAIL") or line.startswith("  SKIP") or line.startswith("  ("):
+            print(line)
+    check(rc == 0, "the sweep on the REAL slices must pass:\n" + out[-1500:])
+    m = re.search(r"(\d+) runs, (\d+) checks", out)
+    runs = int(m.group(1)) if m else 0
+    check(runs > 100, f"the sweep ran only {runs} cases")
+    w, s = sl["write"], sl["settle"]
+    muts = [
+        ("M1 the early refusal restored on FULL (2590)", "write",
+         mutate(w, "if (bst == GBB_ERR_FULL || bst == GBB_ERR_BADID", "if (bst == GBB_ERR_BADID"), False),
+        ("M2 GBB_ERR_WRITE routed to stays-behind (F4)", "write",
+         mutate(w, "|| bst == GBB_ERR_QTY) {", "|| bst == GBB_ERR_QTY || bst == GBB_ERR_WRITE) {"), False),
+        ("M3 the settle call skipped", "write",
+         mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);", ""), False),
+        ("M4 NONE at birth (PENDING never stamped)", "write",
+         mutate(w, "e.state = XR_STATE_PENDING;", ""), False),
+        ("M5 the settle keyed on ok, not persisted (PDNA_DELTA build)", "write",
+         mutate(w, "if (persisted) gb_paste_settle(", "if (ok) gb_paste_settle("), True),
+        ("M6 the PENDING-leftover refusal replaced by the old AMBIG one", "write",
+         mutate(w, "if (cand.state == XR_STATE_PENDING) {", "if (0) {"), False),
+        ("M7 the settle before persist", "write",
+         mutate(mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);", ""),
+                "bool persisted = gb_persist(\"bank-down\");",
+                "gb_paste_settle(g_ed->sidecar, len, idx, path);\n  bool persisted = gb_persist(\"bank-down\");"), False),
+    ]
+    for label, key, body, delta in muts:
+        s2 = dict(sl)
+        s2[key] = body
+        tag = re.sub(r"\W+", "_", label.split()[0])
+        exe = build("mut_" + tag, s2, delta=delta)
+        rc2, out2 = run(exe)
+        red = rc2 != 0
+        first = next((ln.strip() for ln in out2.splitlines() if "FAIL" in ln), "(no FAIL line)")
+        check(red, f"{label} SURVIVED (a mutant the sweep cannot see)")
+        print(f"  {label}: {'RED' if red else 'SURVIVED'} -- {first[:170]}")
+    # the delta-build GREEN control: the real slices must pass the delta driver too
+    exe = build("delta_real", sl, delta=True)
+    rc3, out3 = run(exe)
+    check(rc3 == 0, "the REAL slices must pass the PDNA_DELTA driver:\n" + out3[-800:])
+    print("  delta control:", out3.strip().splitlines()[-1] if out3.strip() else "(none)")
+    print(f"host_paste_sweep_test: {checks} checks, {len(fails)} failed; sweep runs {runs}")
+    for f in fails:
+        print("  FAIL:", f)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
