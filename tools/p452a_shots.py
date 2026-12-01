@@ -32,7 +32,8 @@ fused = work / "fused.gba"
 import subprocess
 subprocess.run([sys.executable, str(ROOT / "tools" / "fuse_sav.py"), VEH + ".gba", str(sav), "-o", str(fused)], check=True, capture_output=True)
 tmpl = work / "tmpl.img"
-pv.build_img(vbin, tmpl, {"/Emerald.gba": rom, "/PokeDNA/config.cfg": b"romem=/Emerald.gba\nanim=1\n"})
+# icdecl=1 below: the P452-D1 save-open offer would otherwise block the boot
+pv.build_img(vbin, tmpl, {"/Emerald.gba": rom, "/PokeDNA/config.cfg": b"romem=/Emerald.gba\nanim=1\nicdecl=1\n"})
 warm = pv.run_config("warm", core_mod, image_mod, lines, fused, tmpl, syms, vbin, work, nav=False)["_img"]   # first launch warms the card
 
 fails = []
