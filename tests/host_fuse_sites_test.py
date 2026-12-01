@@ -61,6 +61,17 @@ pin("the image check's A key runs the full fused game check", rf,
     lambda t: "fused_rom_check_begin(&fst)" in t and "if (key_hit(KEY_A)) {" in t,
     lambda t: t.replace("fused_rom_check_begin(&fst)", "FUSED_CHK_NONE"))
 
+# The firmware must hold the record magic exactly ONCE (the g_pdna_fuse initialiser): tools/fuse_rom.py refuses an
+# image with two. fuse_rec_pack's copy once slipped in as a plain array and made every real build unfusable.
+def magic_free(text):
+    return re.search(r"'F',\s*'U',\s*'S',\s*'E'|PDNAFUSE", text) is None
+core = rd("fuse_core.c")
+pin("fuse_core.c carries no plain copy of the record magic", core, magic_free,
+    lambda t: t.replace("static const uint8_t k_fuse_rec_magic_x[8]", "static const char k_dup[8] = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };\nstatic const uint8_t k_fuse_rec_magic_x[8]", 1))
+for other in ("pdna_main.c", "pdna_map.c", "icon_store.c", "pdna_romfull.c"):
+    if not magic_free(rd(other)):
+        fails.append("plain record magic in source/" + other)
+
 if fails:
     for f in fails:
         print("FAIL:", f)

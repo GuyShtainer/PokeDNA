@@ -7,7 +7,11 @@
 #define FUSE_FNV_PRIME 0x01000193u
 
 static const char k_fuse_trailer_magic[8] = { 'P', 'D', 'N', 'A', 'F', 'T', 'R', '1' };
-static const char k_fuse_rec_magic[8]     = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };
+/* Stored XOR 0x5A, NOT as the plain string: the fuse tool refuses an image that holds the
+ * record magic twice (it cannot tell which to patch), and a plain copy here is linked into
+ * the firmware (the SAV twin of this pitfall: tools/fuse_rom.py's own error text). */
+static const uint8_t k_fuse_rec_magic_x[8] = { 'P' ^ 0x5A, 'D' ^ 0x5A, 'N' ^ 0x5A, 'A' ^ 0x5A,
+                                               'F' ^ 0x5A, 'U' ^ 0x5A, 'S' ^ 0x5A, 'E' ^ 0x5A };
 
 static void wr32(uint8_t* p, uint32_t v) {
   p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
@@ -34,7 +38,7 @@ bool fuse_layout(uint32_t base_len, uint32_t game_len, FuseLayout* out) {
 }
 
 void fuse_rec_pack(uint8_t out[FUSE_REC_BYTES], uint32_t offset, uint32_t size) {
-  memcpy(out, k_fuse_rec_magic, 8);
+  for (int i = 0; i < 8; i++) out[i] = (uint8_t)(k_fuse_rec_magic_x[i] ^ 0x5A);
   wr32(out + 8, offset);
   wr32(out + 12, size);
 }
