@@ -1407,14 +1407,16 @@ static FRESULT fill_last_frag (
 )
 {
 	FRESULT res;
+	DWORD k, n = obj->n_frag;
 
-
-	while (obj->n_frag > 0) {	/* Create the chain of last fragment */
-		res = put_fat(obj->fs, lcl - obj->n_frag + 1, (obj->n_frag > 1) ? lcl - obj->n_frag + 2 : term);
-		if (res != FR_OK) return res;
-		obj->n_frag--;
-	}
-	return FR_OK;
+	if (n == 0) return FR_OK;
+	/* P470-FF2 D1: the TAIL first (EOC or the link onward), on the card before any link INTO this run, then the links
+	 * backward. An ascending fill can flush the link 127->128 (FAT sector end) before 128's own EOC lands. */
+	res = put_fat(obj->fs, lcl, term);
+	if (res == FR_OK && n > 1) res = sync_window(obj->fs);
+	for (k = 1; res == FR_OK && k < n; k++) res = put_fat(obj->fs, lcl - k, lcl - k + 1);
+	if (res == FR_OK) obj->n_frag = 0;
+	return res;
 }
 
 #endif	/* FF_FS_EXFAT && !FF_FS_READONLY */
