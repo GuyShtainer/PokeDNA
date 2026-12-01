@@ -311,7 +311,7 @@ def main(argv=None) -> int:
                        capture_output=True, text=True)
     if r.returncode:
         sys.exit("fuse_sav failed: " + r.stderr[-300:])
-    cfg = b"romem=/Emerald.gba\nanim=0\n"
+    cfg = b"romem=/Emerald.gba\nanim=0\nicdecl=1\n"   # P452-D1: icons.bin is absent in config R -- a declined offer keeps the boot measurable
     tmplR = a.work / "tmplR.img"
     build_img(vbin, tmplR, {"/Emerald.gba": rom, "/PokeDNA/config.cfg": cfg})
 

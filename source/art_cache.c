@@ -47,15 +47,14 @@ uint32_t art_fnv1a(uint32_t seed, const void* data, uint32_t len) {
   return h;
 }
 
-#define ART_ROM_FNV_WINDOWS 16u
-#define ART_ROM_FNV_WINDOW_BYTES 4096u
 
-bool art_rom_fnv(RomReadFn read, void* ctx, uint32_t rom_size, uint32_t* out) {
-  if (!read || !out || rom_size < ART_ROM_FNV_WINDOW_BYTES) return false;
+bool art_rom_fnv(RomReadFn read, void* ctx, uint32_t rom_size, uint32_t* out, uint8_t* buf, uint32_t buflen) {
+  if (!read || !out || !buf || buflen == 0 || rom_size < ART_ROM_FNV_WINDOW_BYTES) return false;
   uint32_t h = ART_FNV1A_INIT;
-  uint8_t buf[256]; /* read each 4 KiB window in small pieces — no big stack local */
   /* Evenly spaced anchors across the image, the last window pulled back so it never
-   * runs past EOF. Deterministic and independent of the caller's I/O chunking. */
+   * runs past EOF. Deterministic and independent of the caller's I/O chunking: the hash
+   * is byte-serial FNV over the same 16 x 4 KiB, so a 4 KiB `buf` (one multi-sector
+   * read per window) and a 256 B `buf` give the identical value (P452-B5). */
   for (uint32_t w = 0; w < ART_ROM_FNV_WINDOWS; w++) {
     uint32_t anchor = (uint32_t)(((uint64_t)rom_size * w) / ART_ROM_FNV_WINDOWS);
     if (anchor + ART_ROM_FNV_WINDOW_BYTES > rom_size)
@@ -64,7 +63,7 @@ bool art_rom_fnv(RomReadFn read, void* ctx, uint32_t rom_size, uint32_t* out) {
     uint32_t done = 0;
     while (done < ART_ROM_FNV_WINDOW_BYTES) {
       uint32_t n = ART_ROM_FNV_WINDOW_BYTES - done;
-      if (n > sizeof buf) n = sizeof buf;
+      if (n > buflen) n = buflen;
       if (!read(ctx, anchor + done, buf, n)) return false;
       h = art_fnv1a(h, buf, n);
       done += n;

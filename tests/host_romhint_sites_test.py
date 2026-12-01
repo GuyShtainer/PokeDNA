@@ -67,7 +67,7 @@ pin("#438 cfg_save_ex writes romask=1 only when set (old files stay byte-identic
 pin("#438 cfg_save_ex round-trips the old key (an unrelated save never erases the answer)",
     mn,
     lambda t: re.search(r'find_key_in_text\(buf, br, "romask", ask, \(int\)sizeof ask\) && ask\[0\] == \'1\'', t) is not None
-              and "cfg_read_old_dirkeys(old_dirrom, old_dirgb, old_dirgbsav, &romask);" in t,
+              and "cfg_read_old_dirkeys(old_dirrom, old_dirgb, old_dirgbsav, &romask, &icdecl);" in t,
     lambda t: t.replace("*romask = find_key_in_text(buf, br, \"romask\", ask, (int)sizeof ask) && ask[0] == '1';", "*romask = false;", 1)
               if "*romask = find_key_in_text" in t else t.replace('"romask", ask', '"romaskX", ask', 1))
 pin("#438 the active_key path sets it from the caller's value",
