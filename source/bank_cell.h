@@ -146,6 +146,11 @@ typedef struct {
  * real Gen-3 record fail here -- see the header comment above. */
 bool bc_is_native(const uint8_t rec80[BC_CELL_BYTES]);
 
+/* P460 4320: the Gen-2 held-item id of a native cell, else 0. Only a native Gen-2 cell has one: rec[1] of the
+ * Gen-2 box entry (cell byte 13) is the item, whereas Gen-1's rec[1] is the HP high byte and a Gen-3 record
+ * is not a cell at all. */
+uint8_t bc_gb2_item(const uint8_t rec80[BC_CELL_BYTES]);
+
 /* 0 when !bc_is_native(); otherwise the gen byte (1 or 2) at offset 8. A convenience
  * so a caller does not have to re-read offset 8 itself after checking is_native. */
 uint8_t bc_kind(const uint8_t rec80[BC_CELL_BYTES]);

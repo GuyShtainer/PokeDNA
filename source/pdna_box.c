@@ -50,6 +50,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "pdna_progress.h"  /* pdna_progress_frame: batch sprite + N/total bar */
 #include "pdna_pk.h"        /* pdna_pk_export_silent: "Export all" from the box title */
 #include "bank_cell.h"      /* bc_is_native/bc_unpack/bc_view/bc_ident32 -- native Bank cell render (BACKLOG #150 S150-2) */
+#include "gb_item_names.h"   /* gb_item_label: the Gen-2 held-item name in the side panel (P460 4320) */
 #include "pdna_gen12.h"     /* BACKLOG #150 S150-8: BankDownResult, bank_down_convert_gb/gen3 */
 #include "chord.h"          /* #234 s3: the ONE SELECT chord helper (SELECT on release; SEL+L/R = undo/redo) */
 #include "gb12_render.h"    /* gb12_render_rec/GB_SHOW_* -- shared display ladder */
@@ -90,6 +91,9 @@ static int s_item_from = -1;          /* slot the carried item was taken from */
 static int s_item_from_box = -1;      /* box the carried item came from (for put-back across boxes) */
 
 static PkMon EWRAM_BSS g_box[30];
+/* P460 4320: the Gen-2 held-item id of each displayed cell (0 = none / not a Gen-2 cell), filled in box_decode
+ * (NOT box_decode_to, which also decodes other boxes into picker lists) and read by draw_left. 30 B, EWRAM. */
+static uint8_t EWRAM_BSS s_gb_item[G3_BOX_SLOTS];
 
 /* The DAMAGED stand-in (BACKLOG #150 S150-2, decision 8): a native cell whose
  * gb12_render_rec ladder bottomed out at GB_SHOW_NONE (no decodable Pokemon at all --
@@ -176,6 +180,7 @@ static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon ou
 static void box_decode(BoxSource* src, const uint8_t* recs, int box) {
   uint8_t hint[G3_BOX_SLOTS];
   box_decode_to(src, recs, box, g_box, hint);
+  for (int s = 0; s < G3_BOX_SLOTS; s++) s_gb_item[s] = bc_gb2_item(recs + (uint32_t)s * 80);   /* P460 4320 */
   /* THE ERA CACHE IS FILLED FROM WHAT IS ACTUALLY ON SCREEN. This is the single point
    * where the 30 displayed records change, in the PC and in the bank alike, so it is
    * the one place that can promise "the markers describe the mons you are looking at".
@@ -447,6 +452,20 @@ static inline __attribute__((always_inline)) void draw_left_portrait(const PkMon
   }
 }
 
+/* P460 4320: the side panel's Item line for a Gen-2 native cell. Own noinline frame (the 48 B label buffer stays
+ * out of draw_left's); no siprintf -- the "#N" fallback for an id with no name is built by hand. */
+static void __attribute__((noinline)) draw_left_gb_item(uint8_t id) {
+  char lab[48];
+  if (!gb_item_label(GBIN_GEN2, id, lab, sizeof lab)) {
+    unsigned n = id; int k = 0; char tmp[4];
+    do { tmp[k++] = (char)('0' + n % 10u); n /= 10u; } while (n && k < 3);
+    int o = 0; lab[o++] = '#';
+    while (k > 0) lab[o++] = tmp[--k];
+    lab[o] = 0;
+  }
+  ui_ptext_fit(2, 150, PANEL_W - 4, UI_TEXT, lab);
+}
+
 static void draw_left(const PkMon* p) {
   const bool defer = s_hover_defer;
   if (!defer) s_hover_owed = 0;
@@ -489,6 +508,8 @@ static void draw_left(const PkMon* p) {
      * "DEEPSEATOOTH" 72) and losing the last letter to a 4 px indent is the whole defect
      * this is fixing. */
     ui_ptext_fit(2, 150, PANEL_W - 4, UI_TEXT, it);
+  } else if (p >= g_box && p < g_box + G3_BOX_SLOTS && s_gb_item[p - g_box]) {
+    draw_left_gb_item(s_gb_item[p - g_box]);          /* P460 4320: a Gen-2 mon's held item */
   } else {
     ui_ptext(4, 150, UI_DIM, "-");
   }

@@ -5,6 +5,7 @@
 Text-level pins on the REAL source (pdna_gen12.c / pdna_gbtrainer.c / ... do not compile on the host).
 Every pin has a MUTANT: the same text with the fix reverted must make the pin fail.
   4300 the four name-entry sites call osk_input_glyphs with 7 / 7 / (nick 10 | ot 7) / 10; osk START arm calls u8w_commit_ok.
+  4320 s_gb_item filled in box_decode (not box_decode_to) via bc_gb2_item; draw_left else arm uses draw_left_gb_item.
   4270 gb_session_ops_install passes note 0 to app_src_readonly_set (a native GB mon is not a "Converted copy").
 """
 from __future__ import annotations
@@ -65,8 +66,32 @@ def p_4300(f: dict) -> str | None:
     return None
 
 
+def p_4320(f: dict) -> str | None:
+    box = f["pdna_box.c"]
+    bd = func(box, r"^static void box_decode\(")
+    bt = func(box, r"^static void box_decode_to\(")
+    if not bd or not bt:
+        return "box_decode / box_decode_to not found"
+    if not re.search(r"s_gb_item\[\w+\]\s*=\s*bc_gb2_item\(", bd):
+        return "box_decode does not fill s_gb_item via bc_gb2_item"
+    if "s_gb_item" in bt:
+        return "box_decode_to touches s_gb_item (it also decodes other boxes into picker lists)"
+    if not re.search(r"static uint8_t EWRAM_BSS s_gb_item\[G3_BOX_SLOTS\];", strip(box)):
+        return "s_gb_item is not a 30 B EWRAM_BSS static"
+    dl = func(box, r"^static void draw_left\(const PkMon\* p\) \{")
+    if not re.search(r"p >= g_box && p < g_box \+ G3_BOX_SLOTS && s_gb_item\[p - g_box\]\)\s*\{?\s*draw_left_gb_item\(", dl):
+        return "draw_left's else arm does not call draw_left_gb_item for an in-g_box mon with an item"
+    gi = func(box, r"static void __attribute__\(\(noinline\)\) draw_left_gb_item\(")
+    if not gi or "gb_item_label(GBIN_GEN2" not in gi or "siprintf" in gi:
+        return "draw_left_gb_item missing, not Gen-2, or uses siprintf"
+    return None
+
+
 # (name, pin, [(file, old, new)])
 PINS = [
+    ("4320", p_4320, [("pdna_box.c", "  for (int s = 0; s < G3_BOX_SLOTS; s++) s_gb_item[s] = bc_gb2_item(recs + (uint32_t)s * 80);   /* P460 4320 */\n", ""),
+                      ("pdna_box.c", "  for (int s = 0; s < G3_BOX_SLOTS; s++)\n    if (bc_is_native(", "  for (int s = 0; s < G3_BOX_SLOTS; s++) s_gb_item[s] = 0;\n  for (int s = 0; s < G3_BOX_SLOTS; s++)\n    if (bc_is_native("),
+                      ("pdna_box.c", "draw_left_gb_item(s_gb_item[p - g_box]);", "ui_ptext(4, 150, UI_DIM, \"-\");")]),
     ("4300", p_4300, [("pdna_gbtrainer.c", "osk_input_glyphs(", "osk_input("),
                       ("pdna_gbflags.c", "GB_OT_GLYPHS)", "GB_NICK_GLYPHS)"),
                       ("pdna_gbedit.c", "GBE_NICK ? GB_NICK_GLYPHS : GB_OT_GLYPHS", "GBE_NICK ? GB_OT_GLYPHS : GB_OT_GLYPHS"),

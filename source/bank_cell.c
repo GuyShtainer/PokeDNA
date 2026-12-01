@@ -102,6 +102,12 @@ int bc_pack(const GbEditMon* mon, uint8_t flags, uint8_t origin_game,
   return 0;
 }
 
+uint8_t bc_gb2_item(const uint8_t rec80[BC_CELL_BYTES]) {
+  if (!rec80 || !bc_is_native(rec80)) return 0;
+  if (rec80[BC_OFF_GEN] != GB_GEN2) return 0;
+  return rec80[BC_OFF_REC_LO + 1];     /* Gen-2 box entry byte 1 = held item */
+}
+
 bool bc_unpack(const uint8_t rec80[BC_CELL_BYTES], GbEditMon* mon, BcMeta* meta) {
   if (!rec80 || !mon || !meta) return false;
   if (!bc_is_native(rec80)) return false;
