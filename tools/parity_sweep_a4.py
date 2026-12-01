@@ -16,10 +16,10 @@ with `cmp`. A runner is reported as exactly one of:
                  reason -- it says the fixture was not built, not that it cannot be.
 
 A5 SCOPE, so no future reader mistakes this lane for a completed phase: of the three
-chains A5 named, only --s150-8-bridge was converted to --vsd here. --s150-8 is blocked
-by BACKLOG #236 (its enter_bank() is missing the dismiss tap its sibling boot_to_grid()
-has; fixing it MOVES the non-vsd frames this very sweep exists to hold still, so it
-cannot be done inside a parity lane) and --r1-xfer by BACKLOG #237 (its bespoke
+chains A5 named, only --s150-8-bridge was converted to --vsd here. --s150-8 was blocked
+by BACKLOG #236 (its enter_bank() was missing a dismiss tap; fixed by lane p470-tool,
+which re-baselined the sweep in the same commit: any baseline taken before that commit
+stops at frame 04 and must be rebuilt) and --r1-xfer by BACKLOG #237 (its bespoke
 Charizard-L20 clip fixture cannot be rebuilt from the corpus). Both were diagnosed, not
 guessed, and the scope cut was approved rather than left silent.
 
@@ -221,6 +221,8 @@ TWO_IMAGE = [
 
 # --s150-8 needs the artless-fused GENERIC image per its own docstring (gen3 arm writes
 # into the native session's PC) -- uses "full" like the rest; kept explicit for clarity.
+# FIXED by lane p470-tool (BACKLOG #236): the caveat below is HISTORY -- enter_bank() now dismisses the
+# Bank-entry notice and the chain runs all nine frames; re-baseline both sides from that commit on.
 # CAVEAT (found during lane s179-a4's own A5 work): run_s150_8_gen3_arm()'s
 # enter_bank() helper has no dismiss-tap for the "GAME BOY SAVE / Edits are in-
 # session only in the emulator build." msg_wait (source/pdna_gen12.c:4422,
