@@ -4004,7 +4004,7 @@ static void app_register_rom(void) {
    * art_extract_screen() asks its own "extract now?" confirm -- one confirm dialog,
    * shared by both entry points, not two stacked ones. */
   if (icons_declined()) cfg_save_ex("icdecl", "0", NULL);   /* P452-D1: a (re)registration is a new decision */
-  if (s_iconrom.ok && active_flashcart == EZ_FLASH_OMEGA &&
+  if (s_iconrom.ok && s_iconrom_fil_open && active_flashcart == EZ_FLASH_OMEGA &&   /* P452-D F3: never on a fused image */
       !art_session_icons_ready_memoized()) {
     s_iokey.offered = 1;   /* P452-C D-1: this offer counts as the power-on's one ask; the save-open re-offer stays quiet */
     (void)art_extract_screen();   /* a decline here is NOT stored (icdecl is the save-open offer's alone) */
