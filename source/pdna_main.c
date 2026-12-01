@@ -2582,7 +2582,10 @@ bool app_rom_path_set(PkGame game, const char* path) {
  * rightly insists on the matching game because it reads that save's own map data. */
 bool app_any_rom_registered(void) {
   for (int i = 0; i < 3; i++) if (g_rom_path[i][0]) return true;
-  return false;
+  /* P451: a VALIDATED fused game counts as a registered ROM (fused_rom_present() is true only
+   * for FUSE_OK), so the yard visitors, the Settings rows, the first-run offer and the
+   * descriptor all treat a fused image like an SD-registered one. */
+  return fused_rom_present(0);
 }
 
 /* ---- per-generation Game Boy ROM path (slice E3, pdna_app.h has the full contract) */
@@ -2639,6 +2642,13 @@ SeRoms app_era_roms(void) {
   r.have[SE_ERA_G3_RS]   = app_rom_path(PK_RS)[0]      != 0;
   r.have[SE_ERA_G3_EM]   = app_rom_path(PK_EMERALD)[0] != 0;
   r.have[SE_ERA_G3_FRLG] = app_rom_path(PK_FRLG)[0]    != 0;
+  /* P451: the fused game's own era is available too (FUSE_OK only; ROM_NONE otherwise). */
+  switch (fused_rom_kind()) {
+    case ROM_RUBY: case ROM_SAPPHIRE: r.have[SE_ERA_G3_RS]   = true; break;
+    case ROM_EMERALD:                 r.have[SE_ERA_G3_EM]   = true; break;
+    case ROM_FIRERED: case ROM_LEAFGREEN: r.have[SE_ERA_G3_FRLG] = true; break;
+    default: break;
+  }
   r.have[SE_ERA_GEN1]    = app_gb_rom_registered(PDNA_GEN1);
   r.have[SE_ERA_GEN2]    = app_gb_rom_registered(PDNA_GEN2);
   return r;
@@ -9476,6 +9486,10 @@ static void pdna_settings(void) {
      * point is that the registration survives the flip). */
     char r2[SET_ROW_BUF];
     if (g_rom_art_off && app_any_rom_registered()) siprintf(r2, PDNA_SET_ROM_FMT, PDNA_SET_ROM_ARTOFF);
+    else if (s_iconrom.ok && s_iconrom_ctx.read == fused_rom_read) {
+      char fv[24]; siprintf(fv, PDNA_SET_ROM_FUSED_FMT, rom_kind_name(s_iconrom_ctx.kind));   /* P451 */
+      siprintf(r2, PDNA_SET_ROM_FMT, fv);
+    }
     else siprintf(r2, PDNA_SET_ROM_FMT, s_iconrom.ok ? rom_kind_name(s_iconrom_ctx.kind)
                                        : app_any_rom_registered() ? PDNA_SET_ROM_MAPONLY   /* #439: a path IS registered, just no icon tables (unpinned R/S) -- never "not set" */
                                        : (app_gb_rom_path(PDNA_GEN1)[0] || app_gb_rom_path(PDNA_GEN2)[0])
@@ -12622,6 +12636,17 @@ static void view_save(const char* path) {
   } else {
     app_src_readonly_clear();
   }
+  /* P451: a fused image whose data failed its check runs as the plain artless build. Say so
+   * once per boot (a wait on the user, so out of the `perf boot` span like the banner above). */
+  { static bool fuse_told = false;
+    const FuseVerdict fv = fused_rom_verdict();
+    if (!fuse_told && fv != FUSE_OK && fv != FUSE_NONE) {
+      fuse_told = true;
+      hb_pause(); perf_span_pause();
+      msg_wait(PDNA_FUSEBAD_TITLE, UI_WARN, PDNA_FUSEBAD_L1,
+               app_any_rom_registered() ? PDNA_FUSEBAD_L2_SD : PDNA_FUSEBAD_L2_NONE);
+      perf_span_resume(); hb_resume();
+    } }
 #ifndef PDNA_DELTA
   /* The artless first run: offer the ROM registration ONCE per session, right where
    * its effect is about to be visible. B declines and the name chips carry on. */
@@ -12925,6 +12950,15 @@ int main(void) {
    * flashcartio_activate() so no transfer can possibly be in flight (hard rule 1). The
    * log lines ride out on the existing post-mount flush; this writes nothing itself. */
   pdna_romcheck_boot();
+  /* P451: the fused-game verdict, once, here at a shallow stack (the retail-kind check puts a
+   * RomCtx on it) and before anything asks fused_rom_present(). ROM bus only, like the check
+   * above. One log line unless the image is an ordinary unfused one. */
+  { const FuseVerdict fv = fused_rom_verdict();
+    if (fv != FUSE_NONE) {
+      char fcode[5] = "????"; uint8_t frev = 0;
+      (void)fused_rom_ident(fcode, &frev);
+      log_line("fuse: %s code=%s rev=%u", fuse_verdict_name(fv), fcode, (unsigned)frev);
+    } }
 
   /* FIELD OVERRIDE #2: hold R+SELECT at boot for the FULL-image verifier — every byte of
    * this ROM CRC32'd against its build-time per-region stamps, with the address of any

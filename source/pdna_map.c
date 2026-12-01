@@ -2256,11 +2256,16 @@ void pdna_map(uint8_t* sb1, uint8_t* sb2, PkGame game) {
     uint32_t fsz = 0;
     if (fused_rom_present(&fsz)) {
       if (rom_open(&rc, fused_rom_read, 0, fsz)) {
-        if (rom_game(rc.kind) == game) {
+        /* P451: a fused game that is not this save's game no longer ends the screen. It
+         * falls through to the SD loop below when an SD ROM is registered for this save's
+         * game; WRONG GAME shows only when there is no SD path to fall back to. */
+        switch (fused_map_plan(true, rom_game(rc.kind) == game, app_rom_path(game)[0] != 0)) {
+        case FUSED_MAP_USE:
           fused = true; have = true;
           log_line("map: fused ROM %s rev%u, %lu MB", rom_kind_name(rc.kind), rc.version,
                    (unsigned long)(fsz >> 20));
-        } else {
+          break;
+        case FUSED_MAP_WRONG: {
           /* A fused image carries exactly one game. Say so plainly rather than letting
            * the user hunt for a file picker that cannot help them here. */
           char l1[40];
@@ -2269,6 +2274,10 @@ void pdna_map(uint8_t* sb1, uint8_t* sb2, PkGame game) {
           app_arena_release();
           perf_span_end();   /* the "map" span must not outlive this early exit (b73 review) */
           return;
+        }
+        default:
+          log_line("map: fused ROM is %s, not this save's game - using the SD ROM", rom_kind_name(rc.kind));
+          break;
         }
       }
     }

@@ -212,6 +212,19 @@ is a desktop GUI. Export on the cart, render on the PC, share the video.
   ledger, battle exports, art cache). Uninstalling is deleting one folder.
 - **Keep your own backups anyway.** Editing save data can corrupt it.
 
+## Fast copy (fuse) - your own ROM only
+PokeDNA is an unofficial fan tool, not affiliated with Nintendo, Game Freak or Creatures. No game files ship here.
+"Fuse" copies a ROM you dumped from your own cartridge into a file on your own SD card, so PokeDNA reads art faster.
+We never download, host or ship a ROM. The fused file contains that game: do not share, upload or attach it anywhere.
+PokeDNA's GPLv3 covers the PokeDNA part only. The game is not ours to license and is not covered by it.
+Never rename fused files (the loader caches by name). Delete the file to remove the game.
+Pokemon and game names are trademarks of their owners; they appear only to say which game is meant.
+
+On a PC: `python3 tools/fuse_rom.py PokeDNA-artless.gba "your game.gba"` writes `PokeDNA-<CODE>-r<rev>-<8hex>.gba`
+into the current folder; copy that file to the SD card and start it. `python3 tools/fuse_rom.py --check <file>` re-checks
+a fused file. If the fused data ever fails its check on boot, PokeDNA runs as the plain artless build.
+NOR install of a 17 MiB fused file: not supported, untested.
+
 ## Hardware & requirements
 
 - A flashcart with SD sector access: **EZ-Flash Omega DE** (read and write) or **EverDrive GBA

@@ -62,7 +62,7 @@ pin("#402 Settings branch is GB-aware",
     lambda t: t.replace("app_any_rom_registered() || app_gb_session_gen() != 0 ||", "app_any_rom_registered() ||"))
 pin("#402 app_any_rom_registered stays Gen-3 only (3 slots)",
     mainc,
-    lambda t: re.search(r"bool app_any_rom_registered\(void\) \{\s*for \(int i = 0; i < 3; i\+\+\) if \(g_rom_path\[i\]\[0\]\) return true;\s*return false;", t) is not None,
+    lambda t: re.search(r"bool app_any_rom_registered\(void\) \{\s*for \(int i = 0; i < 3; i\+\+\) if \(g_rom_path\[i\]\[0\]\) return true;\s*(?:/\*.*?\*/\s*)?return fused_rom_present\(0\);", t, re.S) is not None,   # P451: a validated fused game counts too
     lambda t: t.replace("for (int i = 0; i < 3; i++) if (g_rom_path[i][0]) return true;", "for (int i = 0; i < 5; i++) if (g_rom_path[i][0]) return true;"))
 
 # ---- #401 the picker's FULL notice sits right after "n/N" so the 29-col truncation can never eat it
