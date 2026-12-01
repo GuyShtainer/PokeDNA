@@ -445,13 +445,18 @@ static int own_read(const char* op, uint8_t out[36]) {
   f_close(&f);
   return fr == FR_OK && br == 36 ? 1 : -1;
 }
+static int own_tmp_valid(const char* op) {                    /* the final record is absent and <hex>.pdo.tmp is a complete record */
+  char tp[100]; uint8_t b[36];
+  snprintf(tp, sizeof tp, "%s.tmp", op);
+  return own_read(tp, b) == 1;
+}
 static void t_owner_cut_sweep_one(unsigned fi, unsigned cap) {
   static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
   {
     uint8_t oldr[36], newr[36], cur[36];
     char op[80], stop[25];
     unsigned long w0, W, k;
-    long bad = 0, absent = 0, kept_old = 0, took_new = 0, opened = 0;
+    long bad = 0, absent = 0, kept_old = 0, took_new = 0, opened = 0, lost_once = 0, copy_checked = 0;
     uint32_t av, tot, tip0;
     int r;
     memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
@@ -490,10 +495,19 @@ static void t_owner_cut_sweep_one(unsigned fi, unsigned cap) {
       if (jrnapp_tip() > tip0 && !(r == 1 && memcmp(cur, newr, 36) == 0)) { bad++; printf("FAIL: fmt %u cut %lu: the copy's record landed BEFORE its owner record\n", fi, k); }
       tot = jrnapp_offer(&av, stop);
       if (r == 1 && memcmp(cur, newr, 36) == 0 && tot != 0) { bad++; printf("FAIL: fmt %u cut %lu: X offered the COPY's history (%u)\n", fi, k, (unsigned)tot); }
-      if (!(r == 1 && memcmp(cur, newr, 36) == 0) && tot < 1) { bad++; printf("FAIL: fmt %u cut %lu: X lost its own offer (owner %s)\n", fi, k, r ? "old" : "absent"); }
+      if (r == 0 && own_tmp_valid(op)) lost_once++;            /* 4250 R1: only the copy's .tmp is on the card: X loses its offer ONCE (accepted), never the copy a wrong one */
+      else if (!(r == 1 && memcmp(cur, newr, 36) == 0) && tot < 1) { bad++; printf("FAIL: fmt %u cut %lu: X lost its own offer (owner %s)\n", fi, k, r ? "old" : "absent"); }
+      if (!(r == 1 && memcmp(cur, newr, 36) == 0)) {          /* 4250 R1: the copy's record has not landed: the COPY must not be offered X's steps */
+        memcpy(sv, orig, sizeof sv);
+        if (!app_reopen_path("/PokeDNA/X-copy.sav")) { bad++; printf("FAIL: fmt %u cap %u cut %lu: the copy does not reopen\n", fi, cap, k); continue; }
+        tot = jrnapp_offer(&av, stop);
+        if (tot != 0) { bad++; printf("FAIL: fmt %u cap %u cut %lu: the COPY is offered %u of X's steps (owner %s)\n", fi, cap, k, (unsigned)tot, r ? "old" : "absent"); }
+        copy_checked++;
+      }
     }
     CHECK(bad == 0, "fmt %u cap %u owner cut sweep (%lu cuts): %ld bad", fi, cap, W + 1, bad);
     CHECK(opened == (long)(W + 1), "fmt %u cap %u: the journal reopened after EVERY cut (%ld of %lu)", fi, cap, opened, W + 1);
+    CHECK(copy_checked > 0, "fmt %u cap %u: the copy's offer was checked at %ld cuts (%ld cuts left only the .tmp)", fi, cap, copy_checked, lost_once);
     CHECK(kept_old > 0 && took_new > 0, "fmt %u: the sweep saw both the old and the new record (old %ld new %ld absent %ld opened %ld)", fi, kept_old, took_new, absent, opened);
     printf("  owner cut sweep fmt %u cap %u: %lu cuts, old %ld, new %ld, absent %ld, journal opened %ld, bad %ld\n", fi, cap, W + 1, kept_old, took_new, absent, opened, bad);
   }

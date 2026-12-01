@@ -110,16 +110,36 @@ static int ja_own_load(const char* p, uint8_t out[JA_OWN_LEN]) {
   return ok;
 }
 
-/* Open-time read: classify the card's owner record against this save. Absent / torn / wrong CRC = NONE (legacy). */
+/* The owner record of this save's key: 1 = the final <hex>.pdo, 2 = only its <hex>.pdo.tmp (4250 R1: a cut between
+ * sf_write_verified's unlink and rename leaves just the .tmp), 0 = neither, or not a valid record (size / magic / CRC). */
+static int ja_own_get(uint8_t have[JA_OWN_LEN], char p[JRN_PATH_MAX]) {
+  int src = 1;
+  size_t n;
+  ja_own_path(p);
+  if (!ja_own_load(p, have)) {
+    n = strlen(p);
+    if (n + 5u > JRN_PATH_MAX) return 0;
+    memcpy(p + n, ".tmp", 5);
+    if (!ja_own_load(p, have)) return 0;
+    src = 2;
+  }
+  if (memcmp(have, "PDOW", 4) != 0 || ja_rd32(have + JA_OWN_CRCOFF) != jrn_crc32_update(0, have, JA_OWN_CRCOFF)) return 0;
+  return src;
+}
+
+/* Open-time read: classify the card's owner record against this save. Absent / torn / wrong CRC = NONE (legacy). A lone .tmp
+ * (the cut window) always means OTHER: a final record existed before the swap began, so the history belongs to the file that
+ * record named, which was not the .tmp's writer; the writer (the copy) must not be offered it, and the original loses its offer
+ * once (it is not lost: the steps stay in the journal and its next save rewrites the owner). */
 static void ja_own_read(void) {
   uint8_t mine[JA_OWN_LEN], have[JA_OWN_LEN];
   char p[JRN_PATH_MAX];
+  int src;
   s_own.st = JA_OWN_NONE; s_own.other = 0;
   if (ja_own_build(mine) != 0) return;
-  ja_own_path(p);
-  if (!ja_own_load(p, have)) return;
-  if (memcmp(have, "PDOW", 4) != 0 || ja_rd32(have + JA_OWN_CRCOFF) != jrn_crc32_update(0, have, JA_OWN_CRCOFF)) return;
-  if (memcmp(have + 4, mine + 4, 4) == 0) { s_own.st = JA_OWN_SAME; return; }
+  src = ja_own_get(have, p);
+  if (src == 0) return;
+  if (src == 1 && memcmp(have + 4, mine + 4, 4) == 0) { s_own.st = JA_OWN_SAME; return; }
   s_own.st = JA_OWN_OTHER; s_own.other = 1;
 }
 
@@ -155,10 +175,7 @@ bool jrnapp_owner_other(char name[25]) {
   char p[JRN_PATH_MAX];
   if (name) name[0] = 0;
   if (!s_own.other || !s_r || !s_r->j) return false;
-  if (name) {
-    ja_own_path(p);
-    if (ja_own_load(p, have)) { memcpy(name, have + 8, 24); name[24] = 0; }
-  }
+  if (name && ja_own_get(have, p)) { memcpy(name, have + 8, 24); name[24] = 0; }
   return true;
 }
 
