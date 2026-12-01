@@ -194,7 +194,7 @@ static void t_owner_copy_not_offered(void) {
   edit(0x0900, 6, 0x11, "Bag", 0);
   CHECK(jrnapp_flush() == JRN_OK, "flush");
   jrn_key_hex(gb_journal_key(&S), hex);
-  snprintf(op, sizeof op, ROOT "/%s/owner.pdo", hex);
+  snprintf(op, sizeof op, ROOT "/o/%s.pdo", hex);
   CHECK(f_stat(op, &fi) == FR_OK && fi.fsize == 36, "the owner record (36 B) landed");
   memcpy(img, orig, sizeof img);
   CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, true, "/PokeDNA/t-copy.gb") == JA_OK, "open the COPY");
@@ -206,6 +206,11 @@ static void t_owner_copy_not_offered(void) {
   CHECK(total == 2 && av == 2, "the original is offered both steps: total %u avail %u", (unsigned)total, (unsigned)av);
   CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, false, "/PokeDNA/t.gb") == JA_OFF, "Everdrive: never opens");
   CHECK(f_stat(op, &fi) == FR_OK && fi.fsize == 36, "and the existing record is untouched");
+  /* F5: the same base name in ANOTHER folder is another file (the hash covers the whole path) */
+  memcpy(img, orig, sizeof img);
+  CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, true, "/PokeDNA/a/t.gb") == JA_OK, "same-name: open /PokeDNA/a/t.gb");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0 && av == 0 && jrnapp_owner_other(who) && strcmp(who, "t.gb") == 0, "F5: /a/t.gb is NOT offered /t.gb's edits (total %u)", (unsigned)total);
 }
 
 static void t_resync_hashes_the_baseline(void) {
