@@ -9261,7 +9261,7 @@ static bool fuse_progress(void* vctx, int pass, uint32_t done, uint32_t total) {
   FuseUi* c = (FuseUi*)vctx;
   if ((done & 0x1FFFFu) != 0 && done < total) return !c->cancel;     /* redraw every 128 KiB + at each end */
   key_poll();
-  if (key_hit(KEY_B)) c->cancel = 1;
+  if (pass < 2 && key_hit(KEY_B)) c->cancel = 1;     /* pass 3 runs after the swap: no cancel (review F3) */
   {
     static const char* const k_pass[3] = { "Writing", "Checking", "Final check" };
     char row[40]; u32 ms = perf_ms(perf_ticks() - c->t0);
@@ -9281,7 +9281,7 @@ static bool fuse_progress(void* vctx, int pass, uint32_t done, uint32_t total) {
     if (ms) kbs10 = (u32)((((u64)total * (u64)pass + done) * 10000ull) / 1024ull / ms);
     siprintf(row, "%lu.%lu KB/s  %lu s", (unsigned long)(kbs10 / 10), (unsigned long)(kbs10 % 10), (unsigned long)(ms / 1000));
     ui_text(8, 68, UI_DIM, row);
-    ui_text(8, UI_FOOTER_Y, UI_DIM, "B  cancel");
+    ui_text(8, UI_FOOTER_Y, UI_DIM, pass < 2 ? "B  cancel" : "final check: please wait");
   }
   return !c->cancel;
 }

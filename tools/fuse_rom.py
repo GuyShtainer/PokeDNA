@@ -266,6 +266,8 @@ def build_fused(base: bytes, game: bytes, force: bool = False,
             f"0x{game.find(MAGIC):X}.\n"
             "  Fusing would create two locator records and the C side could "
             "not tell them apart.")
+    if base[0xA0:0xA7] != b"PokeDNA":
+        raise FuseError("Not a usable PokeDNA .gba. (the header title does not start with PokeDNA)")
     buf = bytearray(base)
     rec_off = locate_record(bytes(buf), "PokeDNA image")
     cur_off, cur_size = read_record(bytes(buf), rec_off)

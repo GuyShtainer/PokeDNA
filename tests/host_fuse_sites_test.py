@@ -79,6 +79,14 @@ pin("the Fuse row opens the writer screen", main,
     lambda t: "else if (a == 5) { fuse_write_screen(); return; }" in t,
     lambda t: t.replace("else if (a == 5) { fuse_write_screen(); return; }", "else if (a == 5) { return; }", 1))
 
+# P451 review F3: pass 3 runs after the swap, so B must neither cancel it nor be advertised there.
+pin("fuse_progress: B only cancels before pass 3", main,
+    lambda t: "if (pass < 2 && key_hit(KEY_B)) c->cancel = 1;" in t,
+    lambda t: t.replace("if (pass < 2 && key_hit(KEY_B)) c->cancel = 1;", "if (key_hit(KEY_B)) c->cancel = 1;", 1))
+pin("fuse_progress: no 'B  cancel' footer in pass 3", main,
+    lambda t: 'pass < 2 ? "B  cancel" : "final check: please wait"' in t,
+    lambda t: t.replace('pass < 2 ? "B  cancel" : "final check: please wait"', '"B  cancel"', 1))
+
 # The firmware must hold the record magic exactly ONCE (the g_pdna_fuse initialiser): tools/fuse_rom.py refuses an
 # image with two. fuse_rec_pack's copy once slipped in as a plain array and made every real build unfusable.
 def magic_free(text):
@@ -86,9 +94,13 @@ def magic_free(text):
 core = rd("fuse_core.c")
 pin("fuse_core.c carries no plain copy of the record magic", core, magic_free,
     lambda t: t.replace("static const volatile uint8_t k_fuse_rec_magic_x[8]", "static const char k_dup[8] = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };\nstatic const volatile uint8_t k_fuse_rec_magic_x[8]", 1))
+def trailer_magic_free(text):
+    return re.search(r"'F',\s*'T',\s*'R',\s*'1'|PDNAFTR1", text) is None
+pin("fuse_core.c carries no plain copy of the trailer magic", core, trailer_magic_free,
+    lambda t: t.replace("static const volatile uint8_t k_fuse_trailer_magic_x[8]", "static const char k_dup[8] = { 'P', 'D', 'N', 'A', 'F', 'T', 'R', '1' };\nstatic const volatile uint8_t k_fuse_trailer_magic_x[8]", 1))
 for other in ("pdna_main.c", "pdna_map.c", "icon_store.c", "pdna_romfull.c", "fuse_write.c"):
-    if not magic_free(rd(other)):
-        fails.append("plain record magic in source/" + other)
+    if not magic_free(rd(other)) or not trailer_magic_free(rd(other)):
+        fails.append("plain fuse magic in source/" + other)
 
 # P451 B pin 2: the post-swap re-verify reads through a FRESH window. Source-text pins (a ramdisk has no cache layer
 # to lie through, so no host test can see the window); the on-cart proof is the emulator chain + HW row FUSE-3.

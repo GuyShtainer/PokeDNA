@@ -74,6 +74,7 @@ static void make_base(uint32_t len, uint32_t rec_at, uint32_t seed) {
   rfill(s_base, len, seed);
   memset(s_base + rec_at, 0, 16);
   memcpy(s_base + rec_at, "PDNAFUSE", 8);
+  memcpy(s_base + 0xA0, "PokeDNA", 7);        /* design 5.1: the base title check */
 }
 static void make_game(uint32_t len, uint32_t seed, const char* code, uint8_t rev) {
   free(s_game); s_game = malloc(len); s_game_len = len;
@@ -473,6 +474,102 @@ static void t_magic_in_game(void) {
 }
 
 
+/* P451 review F2: DIFFERS then Replace on ONE job (the screen's loop). The compare pass uses game_pass 1; the
+ * Replace write pass must still run the in-game magic check, so it needs game_pass reset by fw_make. */
+static void t_replace_same_job_magic(void) {
+  FuseJob* j; FwStatus st; FILINFO fi; char xp[160]; static FIL f; UINT bw; uint8_t x = 0x5A;
+  make_base(0x3000, 0x1000, 51); make_game(0x40000, 52, "BPEE", 0);
+  vol_new(FM_FAT32, 2u * 40u * 2048u, 512);
+  seed_dummies(0); put_inputs();
+  expected_path(xp);
+  CHECK(session(false, &j) == FW_OK, "F2: first make");
+  CHECK(f_open(&f, xp, FA_WRITE | FA_OPEN_EXISTING) == FR_OK, "F2: open to damage");
+  f_write(&f, &x, 1, &bw); f_close(&f);                /* byte 0 flipped: full size, differs */
+  memcpy(s_game + 0x2001, "PDNAFUSE", 8);              /* the game now holds the record magic */
+  put_inputs();
+  j = fw_job_init(s_arena, sizeof s_arena, s_game_len, kind_any);
+  CHECK(fw_cleanup(j) == FW_OK, "F2: cleanup");
+  CHECK(fw_prepare(j, "/base.gba", "/game.gba") == FW_OK, "F2: prepare");
+  st = fw_make(j, false, NULL, NULL);
+  CHECK(st == FW_DIFFERS, "F2: first make expected FW_DIFFERS, got %s", fw_status_str(st));
+  st = fw_make(j, true, NULL, NULL);                   /* the SAME job, as the screen's Replace does */
+  CHECK(st == FW_ERR_MAGIC, "F2: replace on the same job expected FW_ERR_MAGIC, got %s", fw_status_str(st));
+  CHECK(f_stat(FW_TMP, &fi) == FR_NO_FILE, "F2: a tmp file is left");
+  fw_close(j);
+}
+
+/* P451 review F4: a fused file picked as the base must be refused (it is the output path; Replace would
+ * unlink the base the job holds open). Case-insensitive, with or without the "0:" drive prefix. */
+static void t_base_is_output(void) {
+  FuseJob* j; FwStatus st; char xp[160], up[160]; size_t i;
+  make_base(0x3000, 0x1000, 71); make_game(0x40000, 72, "BPEE", 0);
+  vol_new(FM_FAT32, 2u * 40u * 2048u, 512);
+  seed_dummies(0); put_inputs();
+  expected_path(xp);
+  CHECK(session(false, &j) == FW_OK, "F4: first make");
+  make_game(0x40000, 73, "BPEE", 0);                   /* a different dump, same header */
+  CHECK(put("/game.gba", s_game, s_game_len), "F4: put game2");
+  for (i = 0; i < 3; i++) {
+    if (i == 0) snprintf(up, sizeof up, "%s", xp);
+    else if (i == 1) { size_t k; snprintf(up, sizeof up, "%s", xp); for (k = 0; up[k]; k++) if (up[k] >= 'a' && up[k] <= 'z') up[k] = (char)(up[k] - 32); }
+    else snprintf(up, sizeof up, "0:%s", xp);
+    j = fw_job_init(s_arena, sizeof s_arena, s_game_len, kind_any);
+    CHECK(fw_cleanup(j) == FW_OK, "F4: cleanup");
+    st = fw_prepare(j, up, "/game.gba");
+    CHECK(st == FW_ERR_BASE, "F4: base==output (%s) expected FW_ERR_BASE, got %s", up, fw_status_str(st));
+    fw_close(j);
+  }
+}
+
+/* P451 review F6: the base must carry the header title "PokeDNA" (design 5.1); a game or any other .gba is
+ * FW_ERR_BASE, not "no single locator record". */
+static void t_base_title(void) {
+  FuseJob* j; FwStatus st;
+  make_base(0x3000, 0x1000, 81); make_game(0x40000, 82, "BPEE", 0);
+  memcpy(s_base + 0xA0, "Emerald", 7);
+  vol_new(FM_FAT32, 2u * 40u * 2048u, 512);
+  seed_dummies(0); put_inputs();
+  st = session(false, &j);
+  CHECK(st == FW_ERR_BASE, "F6: a non-PokeDNA base expected FW_ERR_BASE, got %s", fw_status_str(st));
+}
+
+/* P451 review F5: the post-swap re-verify must read through a FRESH sector window. The card goes bad right
+ * before the rename (every write swallowed from the end of pass 1), so the rename and the directory writes sit in
+ * FatFs's window but never reach the medium. With ex_drop_window's winsect line removed, exFAT answers SF_OK
+ * while the remounted card has no final file. Root-level path: the leaf directory IS the window. */
+static bool gen_lie(void* c, uint32_t off, uint8_t* dst, uint32_t n) {
+  uint32_t i; (void)c;
+  for (i = 0; i < n; i++) dst[i] = (uint8_t)((off + i) * 7u);
+  return true;
+}
+static bool lie_after_pass1(void* u, int pass, uint32_t done, uint32_t total) {
+  (void)u;
+  if (pass == 1 && done == total) rd_lie_writes = 1;
+  return true;
+}
+static uint8_t s_lie_sc[8192] __attribute__((aligned(4))), s_lie_cm[8192] __attribute__((aligned(4)));
+static uint32_t s_lie_clmt[200];
+static void window_lie_case(BYTE fmt, bool pre) {
+  SfStreamEx ex; SfStatus st; FILINFO fi; uint32_t n;
+  vol_new(fmt, 2u * 40u * 2048u, fmt == FM_EXFAT ? 4096 : 512);
+  memset(&ex, 0, sizeof ex);
+  if (pre) { ex.prealloc = true; ex.clmt = s_lie_clmt; ex.clmt_items = 200; ex.max_runs = 56; }
+  ex.tmp = "/x.tmp"; ex.cmp = s_lie_cm; ex.progress = lie_after_pass1;
+  st = sf_write_verified_stream_ex("/x.bin", gen_lie, NULL, 100000u, s_lie_sc, sizeof s_lie_sc, &ex);
+  rd_lie_writes = 0;
+  CHECK(st != SF_OK, "F5(fmt=%d pre=%d): a write the card swallowed was reported verified", (int)fmt, (int)pre);
+  remount();
+  if (f_stat("/x.bin", &fi) == FR_OK) {
+    uint32_t i; static uint8_t buf[100000];
+    CHECK(slurp("/x.bin", buf, sizeof buf, &n) && n == 100000u, "F5: final file present but short");
+    for (i = 0; i < n; i++) if (buf[i] != (uint8_t)(i * 7u)) { CHECK(0, "F5: final file corrupt at %lu", (unsigned long)i); break; }
+  }
+}
+static void t_window_lie(void) {
+  window_lie_case(FM_FAT32, false); window_lie_case(FM_FAT32, true);
+  window_lie_case(FM_EXFAT, false); window_lie_case(FM_EXFAT, true);
+}
+
 /* ---- 8. icon_store keeps reading across a write --------------------------------------------- */
 static uint8_t s_icons[ART_ICONS_TOTAL_BYTES];
 static void t_icon_store(void) {
@@ -549,6 +646,10 @@ int main(void) {
   t_space_frag();
   t_already_differs();
   t_magic_in_game();
+  t_replace_same_job_magic();
+  t_base_is_output();
+  t_base_title();
+  t_window_lie();
   t_icon_store();
 
   printf("torn verdicts seen in the sweeps: %d\n", s_torn_seen);

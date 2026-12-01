@@ -811,8 +811,9 @@ def run_fuse_write(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
             if n not in seen and _fw_has(s, f"pass {n} of 3"):
                 seen[n] = frames
                 s.run(900)
-                s.shot(f"05_pass{n}", f"fuse-write: progress, pass {n} of 3 (bar, KB, KB/s, elapsed, B cancel)",
-                       claim=[f"pass {n} of 3", "B  cancel"], allow_same=True)
+                foot = "B  cancel" if n < 3 else "final check: please wait"   # pass 3 is past the swap: no cancel (review F3)
+                s.shot(f"05_pass{n}", f"fuse-write: progress, pass {n} of 3 (bar, KB, KB/s, elapsed, footer: {foot})",
+                       claim=[f"pass {n} of 3", foot], allow_same=True)
         if _fw_has(s, "FAST COPY DONE"):
             break
     print(f"  trace: passes first seen at frames {seen}, done after {frames} frames")
