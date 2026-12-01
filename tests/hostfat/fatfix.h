@@ -61,6 +61,16 @@ static XcheckReport fx_xcheck(const char* label) {
 
 /* ---- raw directory pokes (the hand-made cross-link) ---- */
 static unsigned fx_u32(const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned)p[3] << 24); }
+/* exFAT: does the entry set at `set` (0x85, 0xC0, 0xC1...) carry exactly the ASCII name `nm`? (sets that fit one sector) */
+static int fx_exfat_name_is(const unsigned char* set, const char* nm) {
+  unsigned n = (unsigned)strlen(nm), i, secs = set[1];
+  if (set[32 + 3] != n || n > 15u * (secs >= 2 ? secs - 1 : 0)) return 0;
+  for (i = 0; i < n; i++) {
+    const unsigned char* c = set + 64 + (i / 15) * 32 + 2 + (i % 15) * 2;
+    if (c[0] != (unsigned char)nm[i] || c[1] != 0) return 0;
+  }
+  return 1;
+}
 /* Point the 8.3 entry `name11` (e.g. "BBB     TXT") / exFAT entry set named `nm` at start cluster `to`. Returns 1 on success. */
 static int fx_poke_sclust(int fi, const char* name11, const char* nm, DWORD to) {
   unsigned s, e, n = rd_sector_count();
@@ -74,7 +84,7 @@ static int fx_poke_sclust(int fi, const char* name11, const char* nm, DWORD to) 
           return 1;
         }
       } else if (sec[e] == 0x85 && e + 96 <= 512 && sec[e + 32] == 0xC0 && sec[e + 64] == 0xC1 &&
-                 (unsigned char)nm[0] == sec[e + 66] && (unsigned char)nm[1] == sec[e + 68] && sec[e + 67] == 0) {
+                 fx_exfat_name_is(sec + e, nm)) {
         unsigned char* st = sec + e + 32;
         unsigned i, cnt = (sec[e + 1] + 1u) * 32u, sum = 0;
         st[20] = (unsigned char)to; st[21] = (unsigned char)(to >> 8); st[22] = (unsigned char)(to >> 16); st[23] = (unsigned char)(to >> 24);

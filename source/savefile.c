@@ -51,6 +51,7 @@ const char* sf_status_str(SfStatus s) {
     case SF_ERR_SPACE:  return "no space";
     case SF_ERR_FRAG:   return "too fragmented";
     case SF_ERR_UNVERIFIED: return "not verified";
+    case SF_ERR_ALIAS:  return SF_ALIAS_STR;
     default:            return "?";
   }
 }
@@ -171,6 +172,107 @@ static bool file_matches(const char* path, const uint8_t* buf, uint32_t len) {
   return ok;
 }
 
+/* ---- sf_alias_heal (P8 4330) ---------------------------------------------------------------
+ * See savefile.h. Three kinds of pass over the victim's folder, each a SIBLING frame with its own
+ * DIR + FILINFO (never the s_fil pool, so no SF_FIL_ACQUIRE clash): 0 = victim's start cluster,
+ * 1 = how many entries own it (and is the keeper among them), 2 = hand back the next entry to remove.
+ * Removal is done by the caller (f_unlink_keep_chain) and the pass re-run, at most SF_HEAL_MAX times:
+ * every removal deletes one group member, so the loop makes progress and the bound is a hard cap. */
+#define SF_HEAL_MAX 8
+static uint32_t EWRAM_BSS s_heal_last;      /* FNV-1a of the keeper healed last (0 = none) -- D7 */
+
+typedef struct { DWORD vc; int n; bool kfound; } HealInfo;
+
+static char lc_ascii(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+static bool name_eq(const char* a, const char* b) {
+  while (*a && *b) { if (lc_ascii(*a) != lc_ascii(*b)) return false; a++; b++; }
+  return *a == 0 && *b == 0;
+}
+static uint32_t fnv_lc(const char* s) {
+  uint32_t h = 2166136261u;
+  while (*s) { h ^= (uint8_t)lc_ascii(*s++); h *= 16777619u; }
+  return h ? h : 1u;
+}
+/* Index of the last '/' in `path`, or -1. */
+static int last_slash(const char* path) {
+  int i, at = -1;
+  for (i = 0; path[i]; i++) if (path[i] == '/') at = i;
+  return at;
+}
+
+/* One directory pass. `p` holds the folder path (length dlen) with room for "/name"; pass 2 leaves the full
+ * path of the entry to remove in p. Returns -1 read error, 0 finished (pass 0/1 fill *hi), 1 = remove p. */
+__attribute__((noinline))
+static int heal_pass(char* p, unsigned dlen, const char* vbase, const char* kbase, int pass, HealInfo* hi) {
+  DIR d;
+  FILINFO fi;
+  DWORD sc = 0;
+  bool kept = false;
+  int rc = 0;
+  if (f_opendir(&d, p) != FR_OK) return -1;
+  if (pass == 1) { hi->n = 0; hi->kfound = false; }
+  for (;;) {
+    if (f_readdir_sclust(&d, &fi, &sc) != FR_OK) { rc = -1; break; }
+    if (!fi.fname[0]) break;
+    if (fi.fattrib & AM_DIR) continue;
+    if (pass == 0) { if (name_eq(fi.fname, vbase)) { hi->vc = sc; break; } continue; }
+    if (sc == 0 || sc != hi->vc) continue;
+    if (pass == 1) { hi->n++; if (kbase && name_eq(fi.fname, kbase)) hi->kfound = true; continue; }
+    {
+      bool isv = name_eq(fi.fname, vbase), isk = kbase && name_eq(fi.fname, kbase);
+      if (hi->kfound ? isk : (!isv && !kept)) { kept = true; continue; }   /* the one name that stays */
+      if (dlen + 1 + strlen(fi.fname) + 1 > SF_PATH_MAX) { rc = -1; break; }
+      if (p[dlen - 1] != '/') p[dlen++] = '/';
+      strcpy(p + dlen, fi.fname);
+      rc = 1;
+      break;
+    }
+  }
+  (void)f_closedir(&d);
+  return rc;
+}
+
+void sf_alias_heal_session_reset(void) { s_heal_last = 0; }
+
+__attribute__((noinline))
+SfStatus sf_alias_heal(const char* victim, const char* keeper) {
+  char p[SF_PATH_MAX];
+  HealInfo hi;
+  int dl, kdl, rounds, r;
+  unsigned dlen;
+  uint32_t h;
+  const char* kbase = NULL;
+  if (!victim || !keeper) return SF_ERR_LAYOUT;
+  if (f_stat(victim, 0) != FR_OK) return SF_OK;           /* absent (or unreadable: the writer's own open says so) */
+  dl = last_slash(victim);
+  if (dl < 0 || (unsigned)dl >= sizeof p - 1) return SF_OK;
+  dlen = dl ? (unsigned)dl : 1u;                           /* "/x" lives in the root folder "/" */
+  memcpy(p, victim, dlen); p[dlen] = 0;
+  kdl = last_slash(keeper);
+  if (kdl == dl && strncmp(victim, keeper, (size_t)dl) == 0) kbase = keeper + kdl + 1;   /* keeper in the same folder */
+  if (kbase && name_eq(kbase, victim + dl + 1)) kbase = NULL;   /* heal(x, x): x is about to be freed, so a TWIN of x is the one that stays */
+  hi.vc = 0; hi.n = 0; hi.kfound = false;
+  if (heal_pass(p, dlen, victim + dl + 1, NULL, 0, &hi) < 0) return SF_ERR_OPEN;
+  if (hi.vc == 0) return SF_OK;                            /* an empty file owns no cluster */
+  if (heal_pass(p, dlen, victim + dl + 1, kbase, 1, &hi) < 0) return SF_ERR_OPEN;
+  if (hi.n < 2) return SF_OK;                              /* no twin */
+  h = fnv_lc(keeper);
+  if (h == s_heal_last) {                                  /* D7: a repair of this keeper already COMPLETED this session */
+    log_line("write: %s has a second name AGAIN - refusing the write", keeper);
+    return SF_ERR_ALIAS;
+  }
+  for (rounds = 0; rounds < SF_HEAL_MAX; rounds++) {
+    r = heal_pass(p, dlen, victim + dl + 1, kbase, 2, &hi);
+    if (r < 0) return SF_ERR_OPEN;
+    if (r == 0) break;
+    if (f_unlink_keep_chain(p) != FR_OK) { log_line("write: could not remove the second name %s", p); return SF_ERR_OPEN; }
+    log_line("write: %s was a second name for %s (torn rename); name removed, data kept", p, keeper);
+    p[dlen] = 0;                                           /* back to the folder path for the next pass */
+  }
+  s_heal_last = h;                                         /* D7 counts a finished repair only: a card hiccup mid-repair may retry */
+  return SF_OK;
+}
+
 /* Size of `path` per the card, or -1 if it cannot be read. Own frame, same reason. */
 __attribute__((noinline))
 static long file_size_on_card(const char* path) {
@@ -217,6 +319,68 @@ static bool swap_landed(const char* path, const char* tmp, uint32_t len) {
   return true;
 }
 
+/* The verified swap both rolling and full-shelf backups end in: copy src -> tmp, byte-compare, heal any second
+ * name before a chain is freed, unlink bak, rename tmp -> bak, read the card back. A noinline sibling: its
+ * callers' bak/tmp buffers are already live, and it keeps none of its own. `tag` prefixes the log lines. */
+__attribute__((noinline))
+static SfStatus backup_swap(const char* src, const char* bak, const char* tmp, const char* tag) {
+  long want = file_size_on_card(src);            /* for the read-back after the swap */
+  SfStatus st = sf_alias_heal(tmp, src);         /* P8 4330: copy_file's CREATE_ALWAYS frees tmp's chain */
+  if (st != SF_OK) { log_line("%s: alias heal: %s", tag, sf_status_str(st)); return st == SF_ERR_ALIAS ? st : SF_ERR_BACKUP; }
+  st = copy_file(src, tmp);
+  if (st != SF_OK) { f_unlink(tmp); log_line("%s: copy failed (%s)", tag, sf_status_str(st)); return SF_ERR_BACKUP; }
+  bool eq = false;
+  st = files_equal(src, tmp, &eq);
+  if (st != SF_OK || !eq) { f_unlink(tmp); log_line("%s: verify failed", tag); return SF_ERR_BACKUP; }
+  st = sf_alias_heal(bak, bak);                  /* the unlink below frees bak's chain: nobody else may own it */
+  if (st != SF_OK) { log_line("%s: alias heal: %s", tag, sf_status_str(st)); return st == SF_ERR_ALIAS ? st : SF_ERR_BACKUP; }
+  f_unlink(bak);                                 /* safe now: a verified replacement exists */
+  if (f_rename(tmp, bak) != FR_OK) {
+    /* Do NOT delete the tmp here. By this line it is a byte-for-byte VERIFIED copy of the
+     * save and the previous good bak has already been unlinked, so this unlink is the one
+     * action in the function that can remove the user's last copy. The two branches above
+     * delete their tmp because theirs is known-BAD (the copy or the compare failed); this
+     * one is known-GOOD, which is the whole difference. Same rule as the read-back below
+     * and as sf_write_verified: a failing write must never be the thing that throws away a
+     * good copy.
+     *
+     * Honesty about the evidence: the single-transient-error sweep in
+     * tests/host_savefat_test.c could NOT drive this to a zero-backup end state, because a
+     * FatFs rename that returns an error often still lands -- its directory window is
+     * dirty and the next operation flushes it. So this is defense in depth, not a
+     * reproduced loss; what the test does pin is that the verified copy is still there
+     * under one name or the other. Keeping it is never worse: if the rename did land, this
+     * unlink was a no-op on an already-gone file anyway. */
+    log_line("%s: rename failed; verified copy kept in %s", tag, tmp);
+    return SF_ERR_BACKUP;
+  }
+  /* Same read-back as sf_write_verified, and for the same reason: an unread rename means
+   * "backup OK" can be printed over a card with no bak on it -- and the commit that follows
+   * this call would then proceed believing a backup exists. Note the tmp is NOT deleted
+   * here: if the swap did not land, that file is the backup. */
+  if (want < 0 || !swap_landed(bak, tmp, (uint32_t)want)) {
+    log_line("%s: card did not keep the swap (%s may hold it)", tag, tmp);
+    return SF_ERR_BACKUP;
+  }
+  return SF_OK;
+}
+
+/* All 21 slots taken: replace the HIGHEST slot (the 20 older backups survive) -- but only through a verified
+ * copy in its own scratch ".bakftmp" (never ".baktmp": a rolling backup's scratch must not be touched by this
+ * path), so a failed copy can no longer wipe the good .bak20 (4430) and a torn swap is healed (4330). */
+__attribute__((noinline))
+static SfStatus backup_full_shelf(const char* src_path, char* out_bak, unsigned out_bak_cap) {
+  char bak[SF_PATH_MAX], tmp[SF_PATH_MAX];
+  siprintf(bak, "%s.bak20", src_path);
+  siprintf(tmp, "%s.bakftmp", src_path);
+  log_line("backup: all slots full - replacing %s", bak);
+  SfStatus st = backup_swap(src_path, bak, tmp, "backup");
+  if (st != SF_OK) return st == SF_ERR_ALIAS ? st : SF_ERR_BACKUP;
+  if (out_bak && out_bak_cap) { strncpy(out_bak, bak, out_bak_cap - 1); out_bak[out_bak_cap - 1] = 0; }
+  log_line("backup OK -> %s", bak);
+  return SF_OK;
+}
+
 SfStatus sf_backup(const char* src_path, char* out_bak, unsigned out_bak_cap) {
   char bak[SF_PATH_MAX];
   bool chosen = false;
@@ -225,15 +389,7 @@ SfStatus sf_backup(const char* src_path, char* out_bak, unsigned out_bak_cap) {
     else        siprintf(bak, "%s.bak%d", src_path, n);
     if (!file_exists(bak)) chosen = true; /* never overwrite an existing backup */
   }
-  if (!chosen) {
-    /* All 21 slots taken. This used to FAIL — which blocked EVERY save with
-     * "BACKUP FAILED - Save NOT modified" until the user found Clear backups.
-     * A full shelf must never stop a save: overwrite the HIGHEST slot instead
-     * (the 20 older backups survive) and say so in the log. */
-    siprintf(bak, "%s.bak20", src_path);
-    log_line("backup: all slots full - replacing %s", bak);
-    f_unlink(bak);
-  }
+  if (!chosen) return backup_full_shelf(src_path, out_bak, out_bak_cap);
 
   SfStatus st = copy_file(src_path, bak);
   if (st != SF_OK) {
@@ -263,40 +419,8 @@ SfStatus sf_backup_rolling(const char* src_path, char* out_bak, unsigned out_bak
   char bak[SF_PATH_MAX], tmp[SF_PATH_MAX];
   siprintf(bak, "%s.bak", src_path);
   siprintf(tmp, "%s.baktmp", src_path);
-  long want = file_size_on_card(src_path);       /* for the read-back after the swap */
-  SfStatus st = copy_file(src_path, tmp);
-  if (st != SF_OK) { f_unlink(tmp); log_line("rolling backup: copy failed (%s)", sf_status_str(st)); return SF_ERR_BACKUP; }
-  bool eq = false;
-  st = files_equal(src_path, tmp, &eq);
-  if (st != SF_OK || !eq) { f_unlink(tmp); log_line("rolling backup: verify failed"); return SF_ERR_BACKUP; }
-  f_unlink(bak);                                 /* safe now: a verified replacement exists */
-  if (f_rename(tmp, bak) != FR_OK) {
-    /* Do NOT delete the tmp here. By this line it is a byte-for-byte VERIFIED copy of the
-     * save and the previous good .bak has already been unlinked, so this unlink is the one
-     * action in the function that can remove the user's last copy. The two branches above
-     * delete their tmp because theirs is known-BAD (the copy or the compare failed); this
-     * one is known-GOOD, which is the whole difference. Same rule as the read-back below
-     * and as sf_write_verified: a failing write must never be the thing that throws away a
-     * good copy.
-     *
-     * Honesty about the evidence: the single-transient-error sweep in
-     * tests/host_savefat_test.c could NOT drive this to a zero-backup end state, because a
-     * FatFs rename that returns an error often still lands -- its directory window is
-     * dirty and the next operation flushes it. So this is defense in depth, not a
-     * reproduced loss; what the test does pin is that the verified copy is still there
-     * under one name or the other. Keeping it is never worse: if the rename did land, this
-     * unlink was a no-op on an already-gone file anyway. */
-    log_line("rolling backup: rename failed; verified copy kept in %s", tmp);
-    return SF_ERR_BACKUP;
-  }
-  /* Same read-back as sf_write_verified, and for the same reason: an unread rename means
-   * "rolling backup OK" can be printed over a card with no .bak on it -- and the commit
-   * that follows this call would then proceed believing a backup exists. Note the .baktmp
-   * is NOT deleted here: if the swap did not land, that file is the backup. */
-  if (want < 0 || !swap_landed(bak, tmp, (uint32_t)want)) {
-    log_line("rolling backup: card did not keep the swap (%s may hold it)", tmp);
-    return SF_ERR_BACKUP;
-  }
+  SfStatus st = backup_swap(src_path, bak, tmp, "rolling backup");
+  if (st != SF_OK) return st;
   if (out_bak && out_bak_cap) { strncpy(out_bak, bak, out_bak_cap - 1); out_bak[out_bak_cap - 1] = 0; }
   log_line("rolling backup OK -> %s", bak);
   return SF_OK;
@@ -332,6 +456,8 @@ int sf_clear_backups(const char* src_path) {
   }
   siprintf(bak, "%s.baktmp", src_path);            /* a crashed rolling backup's scratch */
   if (f_unlink(bak) == FR_OK) { removed++; log_line("clear: removed %s", bak); }
+  siprintf(bak, "%s.bakftmp", src_path);           /* a crashed full-shelf backup's scratch */
+  if (f_unlink(bak) == FR_OK) { removed++; log_line("clear: removed %s", bak); }
   log_line("clear: %d removed for %s", removed, src_path);
   return removed;
 }
@@ -366,13 +492,22 @@ SfStatus sf_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
    * file_matches rejects it, sf_where_are_the_bytes reports it as no copy at all, and the
    * next write truncates it again. That asymmetry is the whole argument: keeping costs at
    * most a stale zero-length scratch, deleting can cost the save. */
+  /* P8 4330: write_all's FA_CREATE_ALWAYS frees tmp's old chain. If a refused or torn rename left tmp and
+   * `path` on ONE chain, that free hands path's clusters out -- remove the extra name first (nothing is
+   * touched yet, so a refusal is a plain failed write). */
+  SfStatus hst = sf_alias_heal(tmp, path);
+  if (hst != SF_OK) return hst;
   SfStatus wst = write_all(tmp, buf, len);
   if (wst != SF_OK) { if (wst != SF_ERR_OPEN) f_unlink(tmp); return wst; }
 
   /* 2) re-read temp and byte-compare to the intended buffer */
   if (!file_matches(tmp, buf, len)) { f_unlink(tmp); return SF_ERR_VERIFY; }
 
-  /* 3) swap into place (original only disappears once temp is verified) */
+  /* 3) swap into place (original only disappears once temp is verified). The unlink frees path's chain:
+   * nobody else may own it (4330). tmp holds the verified bytes, so a refusal here is a RENAME-class
+   * failure and nothing is deleted. */
+  hst = sf_alias_heal(path, path);
+  if (hst != SF_OK) return hst == SF_ERR_ALIAS ? hst : SF_ERR_RENAME;
   f_unlink(path); /* ignore error if absent */
   if (f_rename(tmp, path) != FR_OK) {
     /* The original may still be there (a swallowed unlink makes f_rename say FR_EXIST) or
@@ -448,6 +583,8 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
    * possibly-good copy on a failing open); a write/read failure AFTER a successful
    * CREATE_ALWAYS truncated it, so THIS call's own (partial, untrusted) output is
    * all that .tmp can hold, and deleting it is safe. */
+  SfStatus hst = sf_alias_heal(tmp, path);   /* P8 4330: see sf_write_verified */
+  if (hst != SF_OK) return hst;
   SfStatus wst = stream_write_all(tmp, src, ctx, len, scratch, chunk);
   if (wst != SF_OK) { if (wst != SF_ERR_OPEN) f_unlink(tmp); return wst; }
 
@@ -458,6 +595,8 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
   }
 
   /* 3) swap into place — identical to sf_write_verified */
+  hst = sf_alias_heal(path, path);
+  if (hst != SF_OK) return hst == SF_ERR_ALIAS ? hst : SF_ERR_RENAME;
   f_unlink(path);
   if (f_rename(tmp, path) != FR_OK) {
     log_line("stream write: rename %s -> %s failed; bytes kept in the .tmp", tmp, path);
@@ -615,7 +754,9 @@ SfStatus sf_write_verified_stream_ex(const char* path, SfStreamFn src, void* ctx
     return (st == SF_ERR_CANCEL) ? st : (st == SF_ERR_VERIFY ? SF_ERR_VERIFY : st);
   }
 
-  /* 3) swap into place, then ask the card whether it landed */
+  /* 3) swap into place, then ask the card whether it landed.
+   * P8 4330: no sf_alias_heal here, on purpose. This writer's one caller (fuse_write.c:385) runs fw_cleanup's
+   * directory scan first, which already removes a leftover second name of the fixed tmp/target pair. */
   f_unlink(path);
   if (f_rename(tmp, path) != FR_OK) {
     log_line("stream ex: rename %s -> %s failed; bytes kept in the tmp", tmp, path);

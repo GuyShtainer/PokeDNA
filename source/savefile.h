@@ -20,6 +20,9 @@
  * so internal buffers are sized SF_PATH_MAX. */
 #define SF_PATH_MAX 272
 
+/* The on-screen words for SF_ERR_ALIAS (D7); tests/host_textfit_test.c pins their width. */
+#define SF_ALIAS_STR "Card may be failing"
+
 typedef enum {
   SF_OK = 0,
   SF_ERR_OPEN,     /* could not open a file                          */
@@ -35,10 +38,25 @@ typedef enum {
   SF_ERR_CANCEL,   /* the progress callback asked to stop (nothing replaced) */
   SF_ERR_SPACE,    /* the volume cannot hold the pre-allocation              */
   SF_ERR_FRAG,     /* the pre-allocated file is in more runs than allowed    */
-  SF_ERR_UNVERIFIED /* the swap landed but the post-swap re-read could not vouch */
+  SF_ERR_UNVERIFIED, /* the swap landed but the post-swap re-read could not vouch */
+  /* ---- appended for P8 4330 (D7) ---- */
+  SF_ERR_ALIAS    /* a second name for one file was found AGAIN this session: write refused, "Card may be failing" */
 } SfStatus;
 
 const char* sf_status_str(SfStatus s);
+
+/* P8 4330: two directory entries that own ONE cluster chain (a refused or torn f_rename leaves the new name
+ * AND the old one) turn the next free of either name into a double free. Call this BEFORE any operation that frees
+ * `victim`'s chain (an FA_CREATE_ALWAYS open, an f_unlink, an f_rename onto it). One pass over victim's folder
+ * collects every entry whose non-zero start cluster equals victim's (orphan 8.3 entries included). No twin: SF_OK.
+ * Twins: every name in the group except ONE keeper is removed with f_unlink_keep_chain (the chain stays with the
+ * keeper); keeper = `keeper` if it is in the group, else the first twin that is not victim. Logged, SF_OK (D2).
+ * D7: a SECOND heal of the same keeper in one session removes nothing and returns SF_ERR_ALIAS ("Card may be
+ * failing"). A directory read error: SF_ERR_OPEN, nothing removed. Only start clusters are compared (a mid-chain
+ * cross-link from an older build is not found). */
+SfStatus sf_alias_heal(const char* victim, const char* keeper);
+/* Forget the D7 "already healed this keeper" memory (a test seam; the cartridge never calls it). */
+void sf_alias_heal_session_reset(void);
 
 /* Read an entire file into buf (<= cap). Reports byte count via *out_size. */
 SfStatus sf_read_full(const char* path, uint8_t* buf, uint32_t cap,

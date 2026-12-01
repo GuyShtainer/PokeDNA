@@ -1,7 +1,7 @@
 /* source/log.c over the REAL lib/fatfs, on a RAM disk, with a flashcart's failures.
  *
- *   cc -std=c11 -DFF_USE_MKFS=1 -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
- *      tests/host_logfat_test.c source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c \
+ *   cc -std=c11 -DFF_USE_MKFS=1 -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -Dsiprintf=sprintf -I source \
+ *      tests/host_logfat_test.c source/savefile.c source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c \
  *      tests/hostfat/ramdisk.c -o /tmp/hlf
  *
  * WHY a second log test. tests/host_log_test.c drives log.c through a stdio shim, which

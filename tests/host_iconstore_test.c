@@ -4,7 +4,7 @@
  *
  *   cc -std=c11 -DFUSED_ROM_TEST -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
  *      tests/host_iconstore_test.c source/icon_store.c source/art_icons_cache.c \
- *      source/fastseek.c source/rom_mon.c source/rom_map.c source/fused_rom.c source/fuse_core.c source/pdna_romver.c source/log.c lib/fatfs/ff.c \
+ *      source/fastseek.c source/rom_mon.c source/rom_map.c source/fused_rom.c source/fuse_core.c source/pdna_romver.c source/savefile.c source/log.c lib/fatfs/ff.c \
  *      lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/his
  *
  * WHY THIS TEST AND NOT tests/host_dexicons_test.c. That one counts RomReadFn calls --

@@ -26,6 +26,11 @@
 
 #include "ff.h"
 #include "log.h"
+#include "savefile.h"
+
+/* log.c now heals a second name before it frees a rotation slot (P8 4330); this stdio-shim test has no FAT chains, so
+ * the heal is a no-op stub here. The real heal runs in tests/host_logfat_test.c. */
+SfStatus sf_alias_heal(const char* v, const char* k) { (void)v; (void)k; return SF_OK; }
 
 int hostff_fail_open = 0;
 int hostff_fail_writes = 0;

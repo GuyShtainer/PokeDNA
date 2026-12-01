@@ -10,7 +10,7 @@
  * measurement below is the real one, not an approximation. ui_font.c is pure data with
  * no GBA headers, so it dual-compiles on the host.
  *
- *   cc -std=c11 -I source tests/host_textfit_test.c source/ui_font.c \
+ *   cc -std=c11 -I source -I lib/fatfs tests/host_textfit_test.c source/ui_font.c \
  *      source/gb_editor.c source/gb_item_names.c source/gb_edit.c source/gen1_save.c source/gen2_save.c \
  *      source/data_tables.c source/sprite_era.c -o /tmp/htf && /tmp/htf
  *
@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include "ui_font.h"
+#include "savefile.h"      /* SF_ALIAS_STR (P8 4330) */
 #include "ui_layout.h"     /* UI_SCR_W, UI_FOOTER_Y, ui_popup_fit — as shipped */
 #include "pdna_layout.h"   /* the screens' own geometry + fixed strings           */
 #include "pdna_romver.h"   /* the ROM verifier's own clamps: MAX_REGIONS, MAX_IMAGE,
@@ -204,6 +205,7 @@ int main(void) {
   P("friend; rec2mp4 (PC) turns one into video.", 4);
   /* pdna_main.c — post-export toast: msg_wait draws l2 via ui_ptext_fit(28, 92, 184, ..) */
   PF("rec2mp4 (PC) renders it to MP4.", 28, 184);
+  PF(SF_ALIAS_STR, 28, 184);   /* msg_wait line 2: a refused write names the failing card (P8 4330, D7) */
   /* the existing footers on that screen must still fit */
   T("A export  SEL import  B back", 4);
   T("SEL import  B back", 4);

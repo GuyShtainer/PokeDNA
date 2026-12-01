@@ -3245,8 +3245,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
     while (path[bp] && bp < GBSC_PATH_MAX - 1) { badpath[bp] = path[bp]; bp++; }
     badpath[bp++] = '.'; badpath[bp++] = 'b'; badpath[bp++] = 'a'; badpath[bp++] = 'd';
     badpath[bp] = 0;
-    f_unlink(badpath);
-    FRESULT rr = f_rename(path, badpath);
+    FRESULT rr = sf_alias_heal(badpath, badpath) == SF_OK ? (f_unlink(badpath), f_rename(path, badpath)) : FR_DENIED;   /* P8 4330 */
     log_line("gen12: sidecar %s failed its CRC, renamed to %s (%s)",
              path, badpath, rr == FR_OK ? "OK" : "FAILED");
     if (rr != FR_OK) {
@@ -3500,8 +3499,7 @@ xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written
     while (path_out[bp] && bp < GBSC_PATH_MAX - 1) { badpath[bp] = path_out[bp]; bp++; }
     badpath[bp++] = '.'; badpath[bp++] = 'b'; badpath[bp++] = 'a'; badpath[bp++] = 'd';
     badpath[bp] = 0;
-    f_unlink(badpath);
-    FRESULT rr = f_rename(path_out, badpath);
+    FRESULT rr = sf_alias_heal(badpath, badpath) == SF_OK ? (f_unlink(badpath), f_rename(path_out, badpath)) : FR_DENIED;   /* P8 4330 */
     log_line("gen12: xfer_down %s failed its CRC, renamed to %s (%s)",
              path_out, badpath, rr == FR_OK ? "OK" : "FAILED");
     if (rr != FR_OK) {

@@ -2,7 +2,7 @@
  * REAL lib/fatfs on a RAM disk, with FF_USE_FASTSEEK now 1.
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
- *      tests/host_fastseek_test.c source/fastseek.c source/log.c lib/fatfs/ff.c \
+ *      tests/host_fastseek_test.c source/fastseek.c source/savefile.c source/log.c lib/fatfs/ff.c \
  *      lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hfs
  *
  * WHY THIS EXISTS. Flipping FF_USE_FASTSEEK is a change to the SAME FatFs the save

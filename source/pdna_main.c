@@ -4264,7 +4264,10 @@ static bool file_actions(const BrowseEntry* e) {
         if (f_rename(src, dst) == FR_OK) {
           log_line("rename %s -> %s", src, dst);
           snd_ok(); msg_wait("RENAMED", UI_OK, "Now named:", nn); return true;   /* src path stale: re-scan */
-        } else { snd_error(); msg_wait("RENAME FAILED", UI_WARN, "Could not rename.", 0); }
+        } else {
+          (void)sf_alias_heal(dst, src);               /* P8 4330: a refused rename may have left src on dst's chain: drop the extra name now */
+          snd_error(); msg_wait("RENAME FAILED", UI_WARN, "Could not rename.", 0);
+        }
       } else if (sel == 2) {                            /* Delete backups */
         if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, "Needs EZ-Flash Omega.", 0); continue; }
         if (app_confirm("Delete ALL backups?", "Deletes its .bak files.")) {
