@@ -274,6 +274,12 @@ DEPOSIT_OFFER_FILL_RE        = re.compile(r"\bmemcpy\(s_dep\.rec\b")
 DEPOSIT_OFFER_PICK_RE        = re.compile(r"\bapp_pick_party_slot\(")
 DEX_RAWPUT_CALL_RE           = re.compile(r"\bdex_rawput_call\(")
 DEX_UNDO_DSET_LOOP_RE        = re.compile(r"\bdex_dset\(nat,\s*s_dex_snap\[")
+DEX_SNAP_RAW_RE              = re.compile(r"if\s*\(\s*dex_raw_live\(\)\s*\)\s*dex_rawget_call\(s_dex_snap_u\.raw\)")
+DEX_UNDO_GUARD_RE            = re.compile(r"if\s*\(\s*dex_raw_live\(\)\s*\)\s*\{")
+DEPOSIT_UNDO_MATCH_RE        = re.compile(r"bool\s+match\s*=\s*s_dep\.valid\s*&&\s*s_dep\.box\s*==\s*box\s*&&\s*s_dep\.slot\s*==\s*slot\s*;")
+DEPOSIT_UNDO_EXACT_RE        = re.compile(r"bool\s+exact\s*=\s*match\s*&&\s*party_dep_exact\(cell,\s*exp80\)\s*;")
+DEPOSIT_UNDO_APPLY_FULL_RE   = re.compile(r"party_dep_undo_apply\(g_sb1,\s*g_frlg,\s*cell,\s*exact,\s*s_dep\.idx,\s*s_dep\.rec\)")
+DEPOSIT_UNDO_FALLBACK_GUARD_RE = re.compile(r"if\s*\(\s*!exact\s*\)\s*box_to_party\(cell,\s*s_dep\.rec\)")
 DEX_RAWPUT_GATE_RE           = re.compile(r"s_dex_ord\.rawput\s*=\s*\(ord\s*&&\s*can_edit\)")
 RETURN_PARTY_N_LT6_RE      = re.compile(r"return\s+app_party_n\(\)\s*<\s*6\s*;")
 PARTY_RELEASE_CALL_RE      = re.compile(r"\bparty_release\(g_sb1,\s*g_frlg,\s*chosen\)")
@@ -1387,6 +1393,12 @@ def deposit_undo_order_facts(main_lines: list[str]) -> tuple[bool, str]:
     if not ex_i < fb_i < ap_i < cl_i:
         return False, (f"app_party_deposit_undo: order must be party_dep_exact (line {ex_i + 1}) < fallback (line {fb_i + 1}) "
                         f"< apply (line {ap_i + 1}) < valid clear (line {cl_i + 1})")
+    for rx, what in ((DEPOSIT_UNDO_MATCH_RE, "`bool match = s_dep.valid && s_dep.box == box && s_dep.slot == slot;`"),
+                     (DEPOSIT_UNDO_EXACT_RE, "`bool exact = match && party_dep_exact(cell, exp80);`"),
+                     (DEPOSIT_UNDO_APPLY_FULL_RE, "party_dep_undo_apply(g_sb1, g_frlg, cell, exact, s_dep.idx, s_dep.rec)"),
+                     (DEPOSIT_UNDO_FALLBACK_GUARD_RE, "`if (!exact) box_to_party(cell, s_dep.rec)`")):
+        if first_match_line(body, 0, len(body), rx) is None:
+            return False, f"app_party_deposit_undo: missing {what}"
     if first_match_line(body, 0, len(body), DEPOSIT_UNDO_BARE_MEMSET_RE) is not None:
         return False, "app_party_deposit_undo: a bare memset(cell...) -- the cell may only be zeroed by party_dep_undo_apply after a placement"
     return True, "ok"
@@ -1428,6 +1440,10 @@ def dex_raw_undo_facts(pick_lines: list[str]) -> tuple[bool, str]:
         return False, "pdna_pick.c: no `return true;` between the raw put and the dset loop (the old loop would run too)"
     if gt_i is None:
         return False, "pdna_pick.c: rawput is not gated on can_edit (read-only saves must have no raw write hook)"
+    if first_match_line(pick_lines, 0, len(pick_lines), DEX_SNAP_RAW_RE) is None:
+        return False, "pdna_pick.c: the bulk-op Snapshot does not take the raw arm on the same dex_raw_live() predicate"
+    if first_match_line(pick_lines, max(0, rp2 - 3), rp2 + 1, DEX_UNDO_GUARD_RE) is None:
+        return False, "pdna_pick.c: the Undo's raw put is not guarded by if (dex_raw_live()) {"
     return True, "ok"
 
 
@@ -3136,6 +3152,20 @@ def self_test_mutation_detection(box_lines: list[str], gen12_lines: list[str],
     ok_ba2, detail = deposit_undo_order_facts(mut_ba2)
     check(not ok_ba2, f"MUT BA2 (s_dep.valid clear dropped) should have been caught: {detail}")
     print(f"  MUT BA2 demonstration -- s_dep.valid = false dropped from the undo: {detail}")
+    for name, old, new in (
+            ("BA3 (match || exact)", "party_dep_exact(cell, exp80)", None),
+            ("BA4 (box/slot equality dropped)", "s_dep.box == box && s_dep.slot == slot", "1"),
+            ("BA5 (s_dep.valid dropped)", "s_dep.valid && ", ""),
+            ("BA6 (apply exact forced true)", "cell, exact, s_dep.idx", "cell, true, s_dep.idx"),
+            ("BA7 (fallback guard dropped)", "if (!exact) box_to_party", "box_to_party"),
+            ("BA8 (exact = match only)", "match && party_dep_exact(cell, exp80)", "match")):
+        if new is None:
+            mb = [ln.replace("bool exact = match && party", "bool exact = match || party") for ln in du_body_real]
+        else:
+            mb = [ln.replace(old, new) for ln in du_body_real]
+        ok_m, detail = deposit_undo_order_facts(mb)
+        check(not ok_m, f"MUT {name} should have been caught: {detail}")
+        print(f"  MUT {name} demonstration: {detail}")
     of_s, of_e = extract_function(main_lines, r"^bool app_party_full_deposit_offer\(")
     of_body = main_lines[of_s:of_e]
     fill_i = first_match_line(of_body, 0, len(of_body), DEPOSIT_OFFER_FILL_RE)
@@ -3158,6 +3188,10 @@ def self_test_mutation_detection(box_lines: list[str], gen12_lines: list[str],
     ok2, detail = dex_raw_undo_facts(mut2)
     check(not ok2, f"MUT F2B2 (can_edit gate dropped from rawput) should have been caught: {detail}")
     print(f"  MUT F2B2 demonstration -- rawput gate dropped: {detail}")
+    mut3 = [ln.replace("if (dex_raw_live()) dex_rawget_call", "if (0) dex_rawget_call") for ln in pk_real]
+    ok3, detail = dex_raw_undo_facts(mut3)
+    check(not ok3, f"MUT F2B3 (Snapshot arm no longer raw) should have been caught: {detail}")
+    print(f"  MUT F2B3 demonstration -- Snapshot arm not raw: {detail}")
 
 
 def self_test_al_mutation(main_lines: list[str]) -> None:

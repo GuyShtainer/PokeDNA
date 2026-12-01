@@ -169,6 +169,10 @@ int main(void) {
     party_release(sb1, frlg, 0);
     memcpy(cell, expect, 80); cell[10] ^= 1;
     CHECK(!party_dep_exact(cell, expect), "C(b): a one-byte difference is not exact");
+    { uint8_t c2[80]; memcpy(c2, expect, 80); c2[79] ^= 1;
+      CHECK(!party_dep_exact(c2, expect), "C(b): a difference in the LAST byte is not exact");
+      memcpy(c2, expect, 80); c2[0] ^= 1;
+      CHECK(!party_dep_exact(c2, expect), "C(b): a difference in the FIRST byte is not exact"); }
     uint8_t rebuilt[100]; t_box_to_party(cell, rebuilt);
     o = party_dep_undo_apply(sb1, frlg, cell, false, 0, rebuilt);
     CHECK(o == PDU_APPENDED, "C(b): outcome PDU_APPENDED");
@@ -198,6 +202,15 @@ int main(void) {
       CHECK(memcmp(before, t + 0x0238, 100 * (size_t)idx) == 0, "C(d): slots before idx unchanged");
       CHECK(memcmp(before + 100 * idx, pk_party_slot(t, frlg, idx + 1), 100 * (size_t)(4 - idx)) == 0, "C(d): slots idx.. shifted up one");
     }
+    /* (e) exact but idx beyond the party (n = 4, idx 5): insert refused -> falls back to append, cell zeroed */
+    { memcpy(cell, expect, 80);
+      CHECK(party_count(sb1, frlg) == 4, "C(e): precondition n = 4");
+      o = party_dep_undo_apply(sb1, frlg, cell, true, 5, saved);
+      CHECK(o == PDU_APPENDED, "C(e): outcome PDU_APPENDED");
+      CHECK(party_count(sb1, frlg) == 5, "C(e): count 5");
+      CHECK(memcmp(pk_party_slot(sb1, frlg, 4), saved, 100) == 0, "C(e): saved record at the tail");
+      CHECK(memcmp(cell, zero, 80) == 0, "C(e): cell zeroed");
+      party_release(sb1, frlg, 4); }
     { uint8_t mark[100]; memset(mark, 0xEE, 100); uint8_t before[600]; memcpy(before, sb1 + 0x0238, 600);
       CHECK(!party_insert_at(sb1, frlg, 5, mark), "C(d): idx > n refused");
       CHECK(!party_insert_at(sb1, frlg, -1, mark), "C(d): idx < 0 refused");
