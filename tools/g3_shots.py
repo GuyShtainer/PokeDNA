@@ -840,6 +840,42 @@ def run_fuse_write(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     return s
 
 
+def run_fuse_write_differs(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P451 lane B: the output name already exists but one byte differs. G3_VSD = the fuse-write image with a
+    corrupted /PokeDNA/fused/<name> patched in. Verify-only finds the difference, offers Replace / Delete / Cancel;
+    Replace rewrites it and the Done screen reads FAST COPY DONE."""
+    vimg = os.environ.get("G3_VSD")
+    if not vimg:
+        sys.exit("fuse-write-differs: set G3_VSD to the image with the corrupted output file patched in")
+    print("== P451 B fuse-write-differs ==")
+    s = Session(core_mod, image_mod, rom, out_dir, "fwd_", vsd_img=Path(vimg))
+    s.run(900)
+    _fw_to_screen(s)
+    _fw_pick_both(s, "")
+    _fw_notice_shot(s, "")
+    print("  trace: A (make it) -> verify-only finds the difference")
+    _fw_raw_key(s, "A")
+    frames = 0
+    while frames < 400000 and not _fw_has(s, "A file with this name exists"):
+        s.run(600)
+        frames += 600
+    print(f"  trace: differs menu after {frames} frames")
+    s.shot("05_differs", "fuse-write-differs: the file exists but differs -> Replace it / Delete it (file browser) / Cancel",
+           claim=["A file with this name exists", "but it is not what we would write.", "Replace it",
+                  "Delete it (file browser)", "Cancel"], allow_same=True)
+    print("  trace: A (Replace it) -> rewrite")
+    _fw_raw_key(s, "A")
+    frames = 0
+    while frames < 400000 and not _fw_has(s, "FAST COPY DONE"):
+        s.run(600)
+        frames += 600
+    print(f"  trace: FAST COPY DONE after {frames} frames")
+    s.shot("06_done", "fuse-write-differs: after Replace, FAST COPY DONE (written + verified)",
+           claim=["FAST COPY DONE", "written + verified"], allow_same=True)
+    s.vsd_flush()
+    return s
+
+
 def panel_to_full(s: "Session") -> None:
     """P450-S5c: START on an empty tile now opens the see-through panel. The full-screen lists are its chooser's first line:
     SELECT (chooser), A on `View: panel` (flips to full screen), B (applies; the counts menu opens)."""
@@ -1484,7 +1520,7 @@ def main(argv=None) -> int:
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
                               "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel", "maplists-sw", "maplist-marks",
-                              "fuse-boxes", "fuse-map", "fuse-notice", "fuse-wrong", "fuse-check", "fuse-write"),
+                              "fuse-boxes", "fuse-map", "fuse-notice", "fuse-wrong", "fuse-check", "fuse-write", "fuse-write-differs"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -1519,7 +1555,7 @@ def main(argv=None) -> int:
                   "maplists-panel": run_maplists_panel, "maplists-sw": run_maplists_sw,
                   "maplist-marks": run_maplist_marks,
                   "fuse-boxes": run_fuse_boxes, "fuse-map": run_fuse_map, "fuse-notice": run_fuse_notice,
-                  "fuse-wrong": run_fuse_wrong, "fuse-check": run_fuse_check, "fuse-write": run_fuse_write}
+                  "fuse-wrong": run_fuse_wrong, "fuse-check": run_fuse_check, "fuse-write": run_fuse_write, "fuse-write-differs": run_fuse_write_differs}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []
