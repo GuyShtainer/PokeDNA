@@ -900,35 +900,11 @@ static void __attribute__((noinline)) cfg_read_old_dirkeys(char* dirrom, char* d
   *icdecl = find_key_in_text(buf, br, "icdecl", ask, (int)sizeof ask) && ask[0] == '1';   /* P452-D1 */
 }
 
-/* D1 (fix pass, review-caught real regression): `dir_val`, when non-NULL, is what
- * the "dir=" line writes instead of the LIVE g_cwd. A non-.sav browse_pick_spec()
- * session temporarily repurposes g_cwd for its OWN folder (see cfg_save_for()) --
- * every earlier cfg_save_ex() call from inside one of those sessions wrote THAT
- * borrowed value out under the "dir" key, so a cancel or power-off left the boot
- * (.sav) browser pointed at wherever the ROM/GB picker last was. dir_val is the
- * caller's own saved_cwd (the REAL .sav folder, stashed before the repurpose) for
- * every non-.sav call; NULL (meaning "use live g_cwd") only for the .sav spec's own
- * calls, where g_cwd genuinely IS the thing being remembered. */
-static void cfg_save_ex(const char* active_key, const char* active_val, const char* dir_val) {
-  if (!app_can_edit()) return;
-  char old_dirrom[GB_ROM_PATH_MAX];
-  char old_dirgb[GB_ROM_PATH_MAX];
-  char old_dirgbsav[GB_ROM_PATH_MAX];
-  bool romask = false, icdecl = false;
-  cfg_read_old_dirkeys(old_dirrom, old_dirgb, old_dirgbsav, &romask, &icdecl);
-
+/* P470-FF1: the write half of cfg_save_ex, split out so the 1,976 B config buffer is NOT live in the frame that
+ * descends into cfg_read_old_dirkeys > f_open (the deepest chain). Output bytes are pinned by host_romhint_cfg_test.py. */
+static void __attribute__((noinline)) cfg_write_file(const char* dir_val, const char* dirrom, const char* dirgb,
+                                                    const char* dirgbsav, bool romask, bool icdecl) {
   char buf[CFG_BUF_BYTES];   /* built fresh below -- the OLD file's bytes never touch this one */
-  const char* dirrom = old_dirrom;
-  const char* dirgb = old_dirgb;
-  const char* dirgbsav = old_dirgbsav;
-  if (active_key) {
-    if      (!strcmp(active_key, "dir_rom"))   dirrom = active_val;
-    else if (!strcmp(active_key, "dir_gb"))    dirgb = active_val;
-    else if (!strcmp(active_key, "dir_gbsav")) dirgbsav = active_val;
-    else if (!strcmp(active_key, "romask"))    romask = (active_val[0] == '1');
-    else if (!strcmp(active_key, "icdecl"))    icdecl = (active_val[0] == '1');
-  }
-
   int n = sniprintf(buf, sizeof buf,
                    "dir=%s\nsort=%d\nrev=%d\nall=%d\nhidden=%d\nanim=%u\nrumble=%u\nrstr=%d\nrdur=%d\npcbox=%d\nyard=%d\nbak=%d\nromoff=%d\ngbscale=%d\n",
                    dir_val ? dir_val : g_cwd, (int)g_sort, g_sortrev ? 1 : 0, g_show_all ? 1 : 0, g_show_hidden ? 1 : 0,
@@ -1008,6 +984,37 @@ static void cfg_save_ex(const char* active_key, const char* active_val, const ch
   SfStatus cst = sf_write_verified(CFG_PATH, (const uint8_t*)buf, (uint32_t)n);
   rmbl_resume();
   if (cst != SF_OK) log_line("cfg: save failed (%s)", sf_status_str(cst));
+}
+
+/* D1 (fix pass, review-caught real regression): `dir_val`, when non-NULL, is what
+ * the "dir=" line writes instead of the LIVE g_cwd. A non-.sav browse_pick_spec()
+ * session temporarily repurposes g_cwd for its OWN folder (see cfg_save_for()) --
+ * every earlier cfg_save_ex() call from inside one of those sessions wrote THAT
+ * borrowed value out under the "dir" key, so a cancel or power-off left the boot
+ * (.sav) browser pointed at wherever the ROM/GB picker last was. dir_val is the
+ * caller's own saved_cwd (the REAL .sav folder, stashed before the repurpose) for
+ * every non-.sav call; NULL (meaning "use live g_cwd") only for the .sav spec's own
+ * calls, where g_cwd genuinely IS the thing being remembered. */
+static void __attribute__((noinline)) cfg_save_ex(const char* active_key, const char* active_val, const char* dir_val) {
+  if (!app_can_edit()) return;
+  char old_dirrom[GB_ROM_PATH_MAX];
+  char old_dirgb[GB_ROM_PATH_MAX];
+  char old_dirgbsav[GB_ROM_PATH_MAX];
+  bool romask = false, icdecl = false;
+  cfg_read_old_dirkeys(old_dirrom, old_dirgb, old_dirgbsav, &romask, &icdecl);
+
+  const char* dirrom = old_dirrom;
+  const char* dirgb = old_dirgb;
+  const char* dirgbsav = old_dirgbsav;
+  if (active_key) {
+    if      (!strcmp(active_key, "dir_rom"))   dirrom = active_val;
+    else if (!strcmp(active_key, "dir_gb"))    dirgb = active_val;
+    else if (!strcmp(active_key, "dir_gbsav")) dirgbsav = active_val;
+    else if (!strcmp(active_key, "romask"))    romask = (active_val[0] == '1');
+    else if (!strcmp(active_key, "icdecl"))    icdecl = (active_val[0] == '1');
+  }
+
+  cfg_write_file(dir_val, dirrom, dirgb, dirgbsav, romask, icdecl);
 }
 
 /* The plain, argument-less save every existing call site in this file already makes
