@@ -206,6 +206,13 @@ int main(void) {
   /* pdna_main.c — post-export toast: msg_wait draws l2 via ui_ptext_fit(28, 92, 184, ..) */
   PF("rec2mp4 (PC) renders it to MP4.", 28, 184);
   PF(SF_ALIAS_STR, 28, 184);   /* msg_wait line 2: a refused write names the failing card (P8 4330, D7) */
+  /* pdna_pk.c msg(): line 2 must be drawn proportionally fitted (184 px). The same 28 chars in sys8 are 252 px (P8-AN D1). */
+  chkv_min("D1 sys8 draw of SF_ALIAS_STR would overflow (so the fit call is load-bearing)", 28 + (int)strlen(SF_ALIAS_STR) * SYS8_W, SCR_W + 1);
+  { char src[16384]; size_t n = 0; FILE* pf = fopen("source/pdna_pk.c", "rb");
+    if (pf) { n = fread(src, 1, sizeof src - 1, pf); fclose(pf); }
+    src[n] = 0;
+    chkv_min("D1 pdna_pk.c msg() draws l2 with ui_ptext_fit(28, 80, 184", strstr(src, "if (l2) ui_ptext_fit(28, 80, 184, UI_TEXT, l2);") != NULL, 1);
+    chkv("D1 pdna_pk.c msg() has no sys8 ui_text(28, 80, ..l2)", strstr(src, "ui_text(28, 80, UI_TEXT, l2)") != NULL, 0); }
   /* the existing footers on that screen must still fit */
   T("A export  SEL import  B back", 4);
   T("SEL import  B back", 4);
@@ -828,6 +835,7 @@ int main(void) {
   PF(PDNA_GBEDIT_NOVERIFY_L1,       28, 184);
   PF(PDNA_GBEDIT_NOTHING_L2,        28, 184);
   PF(PDNA_GBEDIT_UNCHANGED_L2,      28, 184);
+  PF(PDNA_GBEDIT_XS_UNKNOWN_L2,     28, 184);   /* P8-AN N5: msg_wait line 2 of the transfer UNKNOWN panel */
   PF(PDNA_GBEDIT_BACKUPFAIL_TITLE,  28, 184);
   PF(PDNA_GBEDIT_WRITEFAIL_TITLE,   28, 184);
   PF(PDNA_GBEDIT_DISCARDED_L2,      28, 184);

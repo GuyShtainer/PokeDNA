@@ -4975,7 +4975,7 @@ bool gb_persist(const char* what_for_log) {
       const bool xs = gb_unknown_rolls_back(what_for_log);
       if (xs) gb_rollback();
       snd_error();
-      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_UNCHANGED_L2 : PDNA_SAVE_UNKNOWN_L2);
+      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2);
       return false;
     } else {
       gb_rollback();

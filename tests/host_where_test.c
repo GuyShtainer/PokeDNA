@@ -227,8 +227,9 @@ static void t_fil_revive(int fi) {
   fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
   fx_wr(P, s_a, N); fx_remount();
   CHECK(f_open(&f, P, FA_READ) == FR_OK, "%s revive: open", fx_name[fi]);
-  CHECK(sf_fil_revive(&f, P) && f_lseek(&f, 10) == FR_OK && f.fptr == 10, "%s revive: a healthy FIL is left alone (same position)", fx_name[fi]);
-  CHECK(f.fptr == 10, "%s revive: a healthy FIL kept its position", fx_name[fi]);
+  CHECK(f_lseek(&f, 10) == FR_OK && f.fptr == 10, "%s revive: seek before the call", fx_name[fi]);   /* P8-AN N2: seek BEFORE, so a re-open (position 0) is visible */
+  { unsigned id0 = (unsigned)f.obj.id;
+    CHECK(sf_fil_revive(&f, P) && f.fptr == 10 && (unsigned)f.obj.id == id0, "%s revive: a healthy FIL is left alone (position 10 and id survive the call)", fx_name[fi]); }
   fx_remount();                                              /* the re-mount that sf_where's second pass does */
   CHECK(f_lseek(&f, 0) == FR_INVALID_OBJECT, "%s revive: the held FIL must be dead after a re-mount (the defect)", fx_name[fi]);
   CHECK(sf_fil_revive(&f, P), "%s revive: a stale FIL re-opens", fx_name[fi]);

@@ -962,6 +962,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_NOVERIFY_L1    "The record did not verify."
 #define PDNA_GBEDIT_NOTHING_L2     "Nothing was written."
 #define PDNA_GBEDIT_UNCHANGED_L2   "Save unchanged."
+#define PDNA_GBEDIT_XS_UNKNOWN_L2  "Transfer undone; check later."   /* P8-AN N5: the UNKNOWN panel of a cross-save transfer (the card could not confirm "unchanged") */
 #define PDNA_GBEDIT_BACKUPFAIL_TITLE "BACKUP FAILED"
 #define PDNA_GBEDIT_WRITEFAIL_TITLE  "WRITE FAILED"
 #define PDNA_GBEDIT_DISCARDED_L2   "Save NOT modified; edit discarded."
