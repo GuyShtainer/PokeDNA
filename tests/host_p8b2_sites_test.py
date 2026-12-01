@@ -133,7 +133,7 @@ pin("risk 5: the bank-down landing persists through gb_persist (the crossed step
 
 # P8-F B460 (end-review finding 1): a pending (hidden) Bank slot opens NO action menu. The raw cell still holds the mon
 # that already moved to the Game Boy save, and app_mon_menu decodes the raw cell, so MOVE / TO GAME / DUPLICATE would clone it.
-G_MAIN = "if (src->is_bank && app_bank_slot_pending(box, cur)) { snd_deny(); continue; }"
+G_MAIN = "if (src->is_bank && app_bank_slot_pending(box, cur)) { snd_deny(); continue; }   /* B460"
 G_POP = "} else if (src->is_bank && app_bank_slot_pending(box, gcur)) {\n          snd_deny();"
 
 

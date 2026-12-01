@@ -14,6 +14,9 @@ BASE = ["cc", "-std=c11", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=
 FILES = ["tests/host_heal_ring_test.c", "tests/hostfat/xcheck.c", "lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c"]
 
 
+CAPTEST = "s_heal_runs >= 2u * SF_HEAL_MAX"
+
+
 def run(savefile_text, cap, tag, tmp):
     c = tmp / f"savefile_{tag}.c"
     c.write_text(savefile_text)
@@ -35,7 +38,14 @@ def main():
     if anchor not in SRC:
         print("FAIL anchor SF_HEAL_SEEN missing"); return 1
     for cap in (4, 8, 16):
-        r = run(SRC.replace(anchor, f"#define SF_HEAL_SEEN {cap}"), cap, f"cap{cap}", tmp)
+        text = SRC.replace(anchor, f"#define SF_HEAL_SEEN {cap}")
+        if cap != 4:
+            # P8 B461: the session cap (2*SF_HEAL_MAX = 16 completed heals) is a separate guard; these larger-ring variants heal
+            # more than 16 pairs on purpose, so the cap is switched off in the scratch copy to keep testing the RING only.
+            if CAPTEST not in text:
+                print("FAIL anchor session cap missing"); return 1
+            text = text.replace(CAPTEST, "0", 1)
+        r = run(text, cap, f"cap{cap}", tmp)
         ok = r is not None and r[0] == 0 and "all passed" in r[1]
         n = sum(1 for l in (r[1] if r else "").splitlines() if l.startswith("  ring cap"))
         print(("ok   " if ok else "FAIL ") + f"ring cap {cap}: {n} sweep rows, all pass")

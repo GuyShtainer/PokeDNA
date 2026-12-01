@@ -5450,6 +5450,7 @@ int pdna_box(BoxSource* src) {
       } else snd_deny();                                 /* empty slot or no item */
     }
     else if (k & KEY_A) {
+      if (src->is_bank && app_bank_slot_pending(box, cur)) { snd_deny(); continue; }   /* B460: its raw cell is a mon that already moved; the menu would clone it */
       /* BACKLOG #200 F3: defensive backstop -- F2 already keeps the cursor off
        * every blocked cell, so this should be unreachable, but A on one (index
        * >= cap) must never open the EMPTY/CREATE/CANCEL menu: there is no real
@@ -5470,9 +5471,6 @@ int pdna_box(BoxSource* src) {
        * fix (BLOCKING #1), when a read-only GB source is offering PASTE (GB): that
        * source's can_edit() is always false, so without this OR an empty GB cell never
        * opened the menu PASTE (GB) lives in at all. */
-      /* P8 B460: a pending (hidden) Bank slot still holds the raw record of a mon that already moved on; the
-       * menu decodes the raw cell, so MOVE / TO GAME / DUPLICATE would clone it. Refuse before the menu opens. */
-      if (src->is_bank && app_bank_slot_pending(box, cur)) { snd_deny(); continue; }
       if (g_box[cur].species || src->can_edit() || app_src_empty_action_offered()) {
         uint8_t* rec = recs + (uint32_t)cur * 80;
         int mbox = src->is_bank ? 0 : box;                               /* box index within menu_block */
