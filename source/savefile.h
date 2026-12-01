@@ -128,7 +128,7 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
  *     a link map, and the call REFUSES (SF_ERR_FRAG) above `max_runs` before any byte is written
  *   - progress + cancel per chunk, `seen` hook with every byte of each pass (for CRCs)
  *   - a FINAL pass after the swap: the FatFs window is dropped through a FRESH open (never
- *     f_mount: that would invalidate every open FIL), the final file is re-opened and re-read
+ *     f_mount here: that would invalidate every open FIL; only sf_remount, inside sf_where_are_the_bytes), the final file is re-opened and re-read
  *     in full against the generator. Anything short of that returns SF_ERR_UNVERIFIED.
  * Passes reported to `progress`/`seen`: 0 = write, 1 = compare of the tmp, 2 = final check. */
 typedef bool (*SfProgressFn)(void* uctx, int pass, uint32_t done, uint32_t total);
@@ -166,8 +166,18 @@ typedef enum {
   SF_WHERE_NEITHER = 0,  /* neither name holds it — fall back to the backup       */
   SF_WHERE_TMP_ONLY,     /* "<path>.tmp" holds it and `path` is GONE (the bad one) */
   SF_WHERE_TMP_AND_OLD,  /* "<path>.tmp" holds it, `path` still holds the OLD save */
-  SF_WHERE_TARGET        /* `path` holds it after all — the swap did land          */
+  SF_WHERE_TARGET,       /* `path` holds it after all — the swap did land          */
+  /* P8 4460: the card could not be read (twice: a first failed pass is followed by ONE bounded re-mount and a
+   * second pass). NOT "neither": the caller keeps RAM, stays dirty, never rolls back, never says LOST. */
+  SF_WHERE_UNKNOWN
 } SfWhere;
+
+/* P8 4460 / D3: register the ONE FATFS main mounted, after BOTH mount sites. sf_where_are_the_bytes re-mounts that
+ * same object (f_mount(fs, "", 1)) at most SF_REMOUNT_MAX (3) times per session, and only after a first UNKNOWN
+ * pass; never flashcartio_activate. Without a registered volume it never re-mounts. `fatfs` is a FATFS*. */
+void sf_set_volume(void* fatfs);
+unsigned sf_remount_count(void);          /* test seam: re-mounts so far (never above the cap) */
+void sf_remount_session_reset(void);      /* test seam */
 SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t len);
 
 /* A rolling-backup write for callers whose file (unlike a .sav) may not exist yet:

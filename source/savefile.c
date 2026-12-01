@@ -167,23 +167,31 @@ static SfStatus write_all(const char* path, const uint8_t* buf, uint32_t len) {
  * The verified-write's byte-compare, lifted out so the write and the after-the-fact
  * "where did my bytes end up" query cannot drift apart -- and so its FIL lives in its own
  * frame instead of sf_write_verified's. */
+/* P8 4460: three answers, not two. A read that FAILED is not "the bytes are not there": a persistent write failure
+ * keeps FatFs' dirty window unflushable, every later move_window fails, and a two-way answer turned that into a
+ * false "Card kept neither copy". MISMATCH is only ever said about bytes that were really read (or a name the
+ * directory really does not have). */
+typedef enum { FILE_MATCH, FILE_MISMATCH, FILE_IOERR } FileMatch;
+
 __attribute__((noinline))
-static bool file_matches(const char* path, const uint8_t* buf, uint32_t len) {
+static FileMatch file_matches(const char* path, const uint8_t* buf, uint32_t len) {
   FIL f;
-  if (f_open(&f, path, FA_READ) != FR_OK) return false;
-  if (f_size(&f) != (FSIZE_t)len) { f_close(&f); return false; }
+  FRESULT fo = f_open(&f, path, FA_READ);
+  if (fo == FR_NO_FILE || fo == FR_NO_PATH) return FILE_MISMATCH;     /* the directory answered: not there */
+  if (fo != FR_OK) return FILE_IOERR;
+  if (f_size(&f) != (FSIZE_t)len) { f_close(&f); return FILE_MISMATCH; }
   uint32_t off = 0;
-  bool ok = true;
+  FileMatch r = FILE_MATCH;
   while (off < len) {
     UINT br = 0;
     uint32_t want = len - off;
     if (want > sizeof(s_cmp)) want = sizeof(s_cmp);
-    if (f_read(&f, s_cmp, want, &br) != FR_OK || br != want) { ok = false; break; }
-    if (memcmp(s_cmp, buf + off, br) != 0) { ok = false; break; }
+    if (f_read(&f, s_cmp, want, &br) != FR_OK || br != want) { r = FILE_IOERR; break; }
+    if (memcmp(s_cmp, buf + off, br) != 0) { r = FILE_MISMATCH; break; }
     off += br;
   }
   f_close(&f);
-  return ok;
+  return r;
 }
 
 /* ---- sf_alias_heal (P8 4330) ---------------------------------------------------------------
@@ -377,7 +385,7 @@ static SfStatus backup_swap(const char* src, const char* bak, const char* tmp, c
      * reproduced loss; what the test does pin is that the verified copy is still there
      * under one name or the other. Keeping it is never worse: if the rename did land, this
      * unlink was a no-op on an already-gone file anyway. */
-    log_line("%s: rename failed; verified copy kept in %s", tag, tmp);
+    log_line("%s: rename unconfirmed; copy is in .bak or .baktmp (%s)", tag, tmp);
     return SF_ERR_BACKUP;
   }
   /* Same read-back as sf_write_verified, and for the same reason: an unread rename means
@@ -532,7 +540,7 @@ SfStatus sf_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
   if (wst != SF_OK) { if (wst != SF_ERR_OPEN) f_unlink(tmp); return wst; }
 
   /* 2) re-read temp and byte-compare to the intended buffer */
-  if (!file_matches(tmp, buf, len)) { f_unlink(tmp); return SF_ERR_VERIFY; }
+  if (file_matches(tmp, buf, len) != FILE_MATCH) { f_unlink(tmp); return SF_ERR_VERIFY; }
 
   /* 3) swap into place (original only disappears once temp is verified). The unlink frees path's chain:
    * nobody else may own it (4330). tmp holds the verified bytes, so a refusal here is a RENAME-class
@@ -745,8 +753,9 @@ static SfStatus ex_compare(const char* path, SfStreamFn src, void* ctx, uint32_t
 }
 
 /* Drop FatFs' sector window THROUGH A FRESH OPEN so the next read comes off the card.
- * Never f_mount (that invalidates every open FIL, and icon_store/the ROM reader keep
- * theirs open all session); never read obj.fs after f_close (it is zeroed there). */
+ * Never f_mount here (that invalidates every open FIL, and icon_store/the ROM reader keep
+ * theirs open all session): only sf_remount, inside sf_where_are_the_bytes, ever mounts.
+ * Never read obj.fs after f_close (it is zeroed there). */
 __attribute__((noinline))
 static bool ex_drop_window(const char* path) {
   FIL v;
@@ -817,14 +826,62 @@ SfStatus sf_verify_stream(const char* path, SfStreamFn src, void* ctx, uint32_t 
   return ex_compare(path, src, ctx, len, scratch, chunk, ex, 1);
 }
 
-/* Ask the card, do not guess. Pure reads; nothing here deletes or writes anything. */
+/* ---- sf_where_are_the_bytes (P8 4460) -------------------------------------------------------
+ * Ask the card, do not guess. Reads only, except the one bounded re-mount below. Every step is a SIBLING frame
+ * (where_pass holds only the two names' answers; file_matches / slot_state carry the FIL / FILINFO).
+ * Three answers per name: MATCH / MISMATCH / IOERR. A MATCH on either name wins; otherwise any IOERR (a read that
+ * failed, or an existence check that failed) is SF_WHERE_UNKNOWN -- never NEITHER, which says the card kept no copy. */
+__attribute__((noinline))
+static SfWhere where_pass(const char* path, const char* tmp, const uint8_t* buf, uint32_t len) {
+  FileMatch mt = file_matches(tmp, buf, len);
+  FileMatch mp = FILE_MISMATCH;
+  if (mt == FILE_MATCH) {
+    SlotState ss = slot_state(path);                  /* is the old name still there? a failed stat is not "gone" */
+    if (ss == SLOT_ABSENT) return SF_WHERE_TMP_ONLY;
+    if (ss != SLOT_IOERR) return SF_WHERE_TMP_AND_OLD;
+    return SF_WHERE_UNKNOWN;                          /* the bytes are safe in .tmp, but whether `path` exists is unanswered */
+  }
+  mp = file_matches(path, buf, len);
+  if (mp == FILE_MATCH) return SF_WHERE_TARGET;
+  if (mt == FILE_IOERR || mp == FILE_IOERR) return SF_WHERE_UNKNOWN;
+  return SF_WHERE_NEITHER;
+}
+
+/* The ONE f_mount in this file (D3). A persistent write failure leaves FatFs' dirty window unflushable, so every
+ * read misses; re-mounting the SAME FATFS drops that window (the same as a power cut at the refused sector, which
+ * the F2 sweep and the 4330 heal already cover) and reads reach the card again. flashcartio_activate is never
+ * called (it remaps the ROM page). Refused when no volume was registered, while the s_fil pool is in use, or after
+ * SF_REMOUNT_MAX calls per session. Every FIL opened before it is invalid afterwards (FatFs' own id check):
+ * s_fil is never held across sf_where (s_fil_busy refuses), and no other FIL in this file outlives its call. */
+#define SF_REMOUNT_MAX 3
+static FATFS* EWRAM_BSS s_vol;
+static uint8_t EWRAM_BSS s_remounts;
+static bool EWRAM_BSS s_cap_logged;
+
+void sf_set_volume(void* fatfs) { s_vol = (FATFS*)fatfs; }
+unsigned sf_remount_count(void) { return s_remounts; }
+void sf_remount_session_reset(void) { s_remounts = 0; s_cap_logged = false; }
+
+__attribute__((noinline))
+static bool sf_remount(void) {
+  if (!s_vol || s_fil_busy) return false;
+  if (s_remounts >= SF_REMOUNT_MAX) {
+    if (!s_cap_logged) { s_cap_logged = true; log_line("sd: re-mount cap reached (%d)", SF_REMOUNT_MAX); }
+    return false;
+  }
+  s_remounts++;
+  FRESULT fr = f_mount(s_vol, "", 1);
+  log_line("sd: re-mount for the post-save check fr=%d", (int)fr);
+  return true;                                        /* even a failed mount: the pass reads (FatFs mounts by itself) */
+}
+
 SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t len) {
   char tmp[SF_PATH_MAX];
   siprintf(tmp, "%s.tmp", path);
-  if (file_matches(tmp, buf, len))
-    return file_exists(path) ? SF_WHERE_TMP_AND_OLD : SF_WHERE_TMP_ONLY;
-  if (file_matches(path, buf, len)) return SF_WHERE_TARGET;
-  return SF_WHERE_NEITHER;
+  SfWhere w = where_pass(path, tmp, buf, len);
+  if (w != SF_WHERE_UNKNOWN) return w;
+  if (!sf_remount()) return w;                        /* one more try, once; the second answer is final */
+  return where_pass(path, tmp, buf, len);
 }
 
 /* noinline: bak[SF_PATH_MAX] (272 B) is dead the instant sf_backup_rolling returns, same
