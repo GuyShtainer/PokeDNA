@@ -15,6 +15,7 @@ harness: every check must FAIL when its guard line is removed.
   c6 app_register_rom clears the decline; art_extract_screen NEVER writes icdecl (P452-C D-1), icons_reoffer stores it
      only on AX_DECLINED, and app_register_rom sets s_iokey.offered before its extract offer
   c7 icons_reoffer bails when the icon ROM is not the SD handle (fused image, P452-C D-2)
+  c11 icon_open_key_arm never arms on a fallback slot while want / g_game is registered (P452-D F1)
   c8 icon_open_key_arm runs only inside the SD loop's rom_mon_open() success block (P452-C D-3)
 """
 import re, sys
@@ -81,6 +82,12 @@ def checks(src):
        re.search(r"bool sd_ok = rom_open\(&s_iconrom_ctx, iconrom_fatfs_read[^\n]*\n[^}]*?"
                  r"if \(rom_mon_open\(&s_iconrom, &s_iconrom_ctx\)\) \{[^{}]*icon_open_key_arm\(", b))
     ok("c8 icon_open_key_arm appears exactly once", b.count("icon_open_key_arm(") == 1)
+    b = body(src, r"static void __attribute__\(\(noinline\)\) icon_open_key_arm\(PkGame slot, PkGame want\) \{") or ""
+    s = stmts(b)
+    ok("c11 icon_open_key_arm refuses a fallback slot while 'want' is registered (P452-D F1)",
+       "if (slot != want && app_rom_path(want)[0]) return;" in s)
+    ok("c11 icon_open_key_arm refuses a fallback slot while g_game is registered (P452-D F1)",
+       "if (slot != want && slot != (PkGame)g_game && app_rom_path((PkGame)g_game)[0]) return;" in s)
     return r
 
 
@@ -116,6 +123,10 @@ def main():
         ("arm without icon tables", "      if (rom_mon_open(&s_iconrom, &s_iconrom_ctx)) {\n        boxoam_rom_icons(&s_iconrom, 0);",
          "      if (1) {\n        boxoam_rom_icons(&s_iconrom, 0);",
          "c8 icon_open_key_arm only inside the rom_mon_open success block of the SD loop"),
+        ("F1 want guard dropped", "  if (slot != want && app_rom_path(want)[0]) return;\n", "",
+         "c11 icon_open_key_arm refuses a fallback slot while 'want' is registered (P452-D F1)"),
+        ("F1 g_game guard dropped", "  if (slot != want && slot != (PkGame)g_game && app_rom_path((PkGame)g_game)[0]) return;\n", "",
+         "c11 icon_open_key_arm refuses a fallback slot while g_game is registered (P452-D F1)"),
     ]
     fails = 0
     for label, a, b_, expect in muts:

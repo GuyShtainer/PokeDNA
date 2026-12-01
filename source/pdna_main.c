@@ -3594,6 +3594,10 @@ static void __attribute__((noinline)) icon_open_key_drop(void) {
 /* Record the key of the open that just succeeded (called right before its resolve). A failed stat leaves valid 0. */
 static void __attribute__((noinline)) icon_open_key_arm(PkGame slot, PkGame want) {
   s_iokey.valid = 0;
+  /* P452-D F1: never arm on a fallback slot while a better-ranked slot (want, then g_game) is registered -- a transient
+   * failure of that slot must not pin the session to the wrong game's ROM; the next open retries it. */
+  if (slot != want && app_rom_path(want)[0]) return;
+  if (slot != want && slot != (PkGame)g_game && app_rom_path((PkGame)g_game)[0]) return;
   if (!icon_slot_stat(slot, &s_iokey)) return;
   s_iokey.art_off = (uint8_t)g_rom_art_off; s_iokey.want = (uint8_t)want;
   s_iokey.game = (uint8_t)g_game; s_iokey.slot = (uint8_t)slot;
