@@ -12870,7 +12870,7 @@ static void view_save(const char* path) {
   for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
   load_phase_n(7, "pc storage");
   g_have_pc = (gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc) == G3_PC_BYTES);
-#ifdef PDNA_DELTA
+#if defined(PDNA_DELTA) && !defined(PDNA_NO_PLANT)   /* P452-C: `make delta-artless NOPLANT=1` opts out of the plant */
   /* BACKLOG #150 S150-9 decision 12(c): plant FOUR converted Gen-3 records (slot 0
    * is the SAME planted CHIKORITA cell bank_plant_box0() seeds into Bank box 0 slot
    * 0, via gen12_convert -- exactly what the shipped Gen-3 DOWN arm does) into THIS
