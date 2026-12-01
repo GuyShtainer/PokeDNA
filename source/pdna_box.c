@@ -4739,8 +4739,8 @@ static void __attribute__((noinline)) pcp_open_party_strip_inner(BoxSource* src,
                                       * all three want the same fresh redraw) */
 }
 
-void __attribute__((noinline)) pcp_open_party_strip(BoxSource* src, int box, int* cur,
-                                                    bool* need_full) {
+static void __attribute__((noinline)) pcp_open_party_strip(BoxSource* src, int box, int* cur,
+                                                            bool* need_full) {
   if (src->is_bank) { snd_deny(); return; }
   if (!pdna_origin_art_stack_room(PDNA_PARTY_STRIP_NEED)) {   /* tripwire, see comment above */
     snd_deny();
@@ -4989,8 +4989,7 @@ int pdna_box(BoxSource* src) {
      * over it. Consumed once: a later need_full repaint (e.g. once the strip closes)
      * must never re-trigger this. */
     if (want_party_strip) {
-      want_party_strip = false;
-      if (src->open_party_strip) src->open_party_strip(src, box, &cur, &need_full);
+      want_party_strip = false; pcp_open_party_strip(src, box, &cur, &need_full);
       /* romhint2 #447: the strip (or its READ-ONLY refusal panel) was drawn over the box and need_full is now set, but the key wait
        * below runs BEFORE the next loop top could repaint, so the panel stayed on screen until the next key and A then opened the
        * cell menu over it. Repaint at once, over the box (no wipe): the same effect the Bag/Tickets/Flags refusals get by returning
@@ -5296,7 +5295,7 @@ int pdna_box(BoxSource* src) {
            * literally every use of the PARTY tab (which is how that popup is reached).
            * The PKMN DATA tab already got this right one branch up; PARTY just never
            * matched it. */
-          if (src->open_party_strip) src->open_party_strip(src, box, &cur, &need_full);
+          pcp_open_party_strip(src, box, &cur, &need_full);
           on_title = false;
         }
         else { s_tab_focus = -1; app_box_resume_note(box, cur); boxoam_exit(); return 0; }                                   /* SAVE -> exit (save prompt) */
