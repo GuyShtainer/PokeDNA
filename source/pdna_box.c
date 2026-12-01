@@ -4270,6 +4270,8 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
            * reached through) -- PC/Bank-only, so start_carry always returns true here. */
           (void)start_carry(src, recs, box, gcur);
           play_grab_anim(src, box, gcur);
+        } else if (src->is_bank && app_bank_slot_pending(box, gcur)) {
+          snd_deny();                       /* P8 B460: a hidden pending Bank cell opens no menu (its raw bytes are the moved mon) */
         } else if (g_box[gcur].species || app_src_empty_action_offered()) {   /* GRAB / PASTE (GB):
                                             * the box's own action menu, same call the
                                             * outer loop's NORMAL-mode A already makes.
@@ -5467,6 +5469,9 @@ int pdna_box(BoxSource* src) {
        * fix (BLOCKING #1), when a read-only GB source is offering PASTE (GB): that
        * source's can_edit() is always false, so without this OR an empty GB cell never
        * opened the menu PASTE (GB) lives in at all. */
+      /* P8 B460: a pending (hidden) Bank slot still holds the raw record of a mon that already moved on; the
+       * menu decodes the raw cell, so MOVE / TO GAME / DUPLICATE would clone it. Refuse before the menu opens. */
+      if (src->is_bank && app_bank_slot_pending(box, cur)) { snd_deny(); continue; }
       if (g_box[cur].species || src->can_edit() || app_src_empty_action_offered()) {
         uint8_t* rec = recs + (uint32_t)cur * 80;
         int mbox = src->is_bank ? 0 : box;                               /* box index within menu_block */

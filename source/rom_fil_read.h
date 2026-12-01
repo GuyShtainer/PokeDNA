@@ -21,7 +21,8 @@ typedef bool (*RomFilReopenFn)(void* rctx);
  * or the mount id moved on (obj.id != fs->id). */
 bool romfil_stale(const FIL* fp);
 
-/* Event bits OR-ed into *ev. The module NEVER logs: it sits under the party-strip gated stack
+/* Event bits OR-ed into *ev. This file never logs (the reopen callback may: its depth is counted via stack_edges.txt
+ * `rom_fil_read argsites=1 -> iconrom_reopen`). It sits under the party-strip gated stack
  * subtree (PDNA_PARTY_STRIP_NEED) and a varargs log_line there costs ~1.4 KB of newlib printf
  * on the chain (standing rule 5; measured: gated subtree 7,880 > 7,536). The caller drains
  * the bits to the log from a shallow frame. */
