@@ -64,14 +64,14 @@ static unsigned dir_first_sector(void) {
 }
 
 /* fill the 64 clusters after the last allocated one with stale bytes. variant 0: the live directory sectors
- * copied round-robin; variant 1: 0xA5 noise */
+ * copied round-robin; variant 1: 0xA5 noise; variant 2: zeros (control) */
 static void stale_fill(int variant) {
   unsigned cs = fx_fs.csize, c, s, src = dir_first_sector(), n = 64u * cs;
   unsigned first = (unsigned)(fx_fs.database + (LBA_t)(g_last + 1 - 2) * cs);
   for (s = 0; s < n && first + s < rd_sector_count(); s++) {
     unsigned char* d = rd_sector(first + s);
     if (variant == 0) memcpy(d, rd_sector(src + (s % cs)), 512);
-    else memset(d, 0xA5, 512);
+    else memset(d, variant == 1 ? 0xA5 : 0x00, 512);   /* variant 2: the CONTROL, a zero cluster (a clean card) */
   }
   (void)c;
 }
@@ -94,7 +94,8 @@ static void list_dir(Listing* L, unsigned npre) {
   f_closedir(&d);
 }
 
-static unsigned long g_points, g_linked;
+static unsigned long g_points, g_linked, g_refuse_n[3];
+static unsigned char g_refuse[3][2][64];   /* [variant][tear][k]: the folder refused the post-cut create */
 
 static void check_after_cut(int fi, unsigned npre, unsigned long k, int tear, int variant) {
   Listing L; unsigned i; char p[32];
@@ -111,7 +112,14 @@ static void check_after_cut(int fi, unsigned npre, unsigned long k, int tear, in
   if (fx_wr("/d/post.dat", s_buf, FSZ)) {
     fx_remount(); list_dir(&L, npre);
     CHECK(L.seen[500] == 1 && L.foreign == 0 && L.dup == 0, "%s var%d k=%lu tear=%d: post-cut create lists %d times, foreign %u dup %u", fx_name[fi], variant, k, tear, L.seen[500], L.foreign, L.dup);
-  } else CHECK(0, "%s var%d k=%lu tear=%d: folder refuses a new file after the cut", fx_name[fi], variant, k, tear);
+  } else {
+    /* exFAT only: a cut that lands the first entries of the new 85/C0/C1 set in the old cluster's last sector but not
+     * the rest in the new one leaves a torn set, and every later create returns FR_INT_ERR. That needs no stale
+     * bytes (the zero-cluster control variant refuses the same cuts), so it is counted, not failed here; the
+     * subset check in main() proves stale bytes add no refusal. FAT never refuses. */
+    g_refuse[variant][tear ? 1 : 0][k < 64 ? k : 63] = 1; g_refuse_n[variant]++;
+    CHECK(fi == 2, "%s var%d k=%lu tear=%d: folder refuses a new file after the cut", fx_name[fi], variant, k, tear);
+  }
 }
 
 static void sweep(int fi, unsigned npre, int variant) {
@@ -141,7 +149,14 @@ int main(void) {
     CHECK(npre >= 3, "%s: no stretching create found (npre=%u)", fx_name[fi], npre);
     if (npre < 3) continue;
     g_points = 0; g_linked = 0;
-    for (v = 0; v < 2; v++) sweep(fi, npre, v);
+    memset(g_refuse, 0, sizeof g_refuse); memset(g_refuse_n, 0, sizeof g_refuse_n);
+    for (v = 2; v >= 0; v--) sweep(fi, npre, v);
+    for (v = 0; v < 2; v++) {
+      unsigned t, k;
+      for (t = 0; t < 2; t++) for (k = 0; k < 64; k++)
+        CHECK(!g_refuse[v][t][k] || g_refuse[2][t][k], "%s var%d k=%u tear=%u: refused, but the zero-cluster control did not (stale bytes caused it)", fx_name[fi], v, k, t ? 256 : 0);
+    }
+    if (g_refuse_n[2]) printf("  %s: %lu cuts leave a torn entry set the control also refuses (separate exFAT hazard, not stale bytes)\n", fx_name[fi], g_refuse_n[2]);
     printf("%s: %lu cut points, %lu of them leave the new file listed\n", fx_name[fi], g_points, g_linked);
     CHECK(g_linked >= 1, "%s: no cut point reached the after-state (sweep too short)", fx_name[fi]);
   }

@@ -1655,35 +1655,52 @@ static DWORD clmt_clust (	/* <2:Error, >=2:Cluster number */
 /*-----------------------------------------------------------------------*/
 
 #if !FF_FS_READONLY
+/*-----------------------------------------------------------------------*/
+/* PokeDNA local divergence (P8 B462): dir_clear ZEROES THE CLUSTER FIRST.*/
+/* Stock order: sync_window (flushes the dirty window, which after       */
+/* dir_next's create_chain holds the FAT LINK to this cluster, or the    */
+/* exFAT bitmap/fragment link), THEN the zero writes. A power cut inside */
+/* those csize writes left the directory linked to a cluster still full  */
+/* of stale bytes: phantom entries, or an old end marker hiding every    */
+/* later entry. New order, same on FAT16, FAT32 and exFAT:               */
+/*   1. csize disk_write()s of zeros straight from a static sector (the  */
+/*      window is NOT touched: it still holds the dirty link/bitmap);    */
+/*   2. only then sync_window() (the link / bitmap / EOC reaches the     */
+/*      card);                                                           */
+/*   3. window := the zeroed first sector (what f_mkdir relies on).      */
+/* A cut in step 1 leaves the cluster unlinked (FAT: link never written; */
+/* exFAT: the parent entry is updated only after dir_next returns) and   */
+/* at worst partly zeroed and unreachable. A cut after 2 sees a fully    */
+/* zeroed cluster. f_mkdir (cluster not registered until later) keeps    */
+/* its own safety and now also writes its EOC mark after the zeros.      */
+/* The sector is a static in EWRAM (.sbss): no stack local, no IWRAM.    */
+/*-----------------------------------------------------------------------*/
+#if FF_MAX_SS != 512 || FF_MIN_SS != 512
+#error dir_clear zero sector assumes 512-byte sectors
+#endif
+#if defined(__arm__)
+__attribute__((section(".sbss"), aligned(4)))
+#endif
+static BYTE dir_zero[512];
+
 static FRESULT dir_clear (	/* Returns FR_OK or FR_DISK_ERR */
 	FATFS *fs,		/* Filesystem object */
 	DWORD clst		/* Directory table to clear */
 )
 {
 	LBA_t sect;
-	UINT n, szb;
-	BYTE *ibuf;
+	UINT n;
 
 
-	if (sync_window(fs) != FR_OK) return FR_DISK_ERR;	/* Flush disk access window */
 	sect = clst2sect(fs, clst);		/* Top of the cluster */
-	fs->winsect = sect;				/* Set window to top of the cluster */
-	memset(fs->win, 0, sizeof fs->win);	/* Clear window buffer */
-#if FF_USE_LFN == 3		/* Quick table clear by using multi-secter write */
-	/* Allocate a temporary buffer */
-	for (szb = ((DWORD)fs->csize * SS(fs) >= MAX_MALLOC) ? MAX_MALLOC : fs->csize * SS(fs), ibuf = 0; szb > SS(fs) && (ibuf = ff_memalloc(szb)) == 0; szb /= 2) ;
-	if (szb > SS(fs)) {		/* Buffer allocated? */
-		memset(ibuf, 0, szb);
-		szb /= SS(fs);		/* Bytes -> Sectors */
-		for (n = 0; n < fs->csize && disk_write(fs->pdrv, ibuf, sect + n, szb) == RES_OK; n += szb) ;	/* Fill the cluster with 0 */
-		ff_memfree(ibuf);
-	} else
-#endif
-	{
-		ibuf = fs->win; szb = 1;	/* Use window buffer (many single-sector writes may take a time) */
-		for (n = 0; n < fs->csize && disk_write(fs->pdrv, ibuf, sect + n, szb) == RES_OK; n += szb) ;	/* Fill the cluster with 0 */
+	/* dir_zero is never written: .sbss/.bss start zeroed */
+	for (n = 0; n < fs->csize; n++) {	/* 1. zero the whole cluster BEFORE any window flush */
+		if (disk_write(fs->pdrv, dir_zero, sect + n, 1) != RES_OK) return FR_DISK_ERR;
 	}
-	return (n == fs->csize) ? FR_OK : FR_DISK_ERR;
+	if (sync_window(fs) != FR_OK) return FR_DISK_ERR;	/* 2. now the link / bitmap may go out */
+	fs->winsect = sect;				/* 3. window = top of the (zeroed) cluster */
+	memset(fs->win, 0, sizeof fs->win);
+	return FR_OK;
 }
 #endif	/* !FF_FS_READONLY */
 
