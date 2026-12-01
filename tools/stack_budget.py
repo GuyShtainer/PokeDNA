@@ -649,6 +649,59 @@ GATED_LINE_RE = re.compile(
 # host_stack_budget_test.py's ~20 unrelated load_extra_edges() call sites to grow
 # an extra unpacked field; load_extra_edges() still recognizes and skips the line
 # below so it isn't rejected as "unrecognized".
+# P470 WALK (B134): `denied-from <ancestor> <callee> proof=<file>:<line> token=<text>`.
+# On any chain that passes THROUGH <ancestor>, the edge into <callee> (from any caller)
+# is not followed. The walker is context-free, so a source-level guard that makes a call
+# impossible on one path (the Bank refusing the party strip) is invisible to it; this is
+# the one sanctioned way to say so. It can never quietly hide stack: every proof line
+# must exist and contain its token (a missing/changed guard is FATAL), every applied
+# denial is printed, and a rule that is never applied on the --root main walk is a DEAD
+# rule (FATAL). Several lines may name the same pair (several proofs; all must verify).
+# Parsed by load_denied_from() (a separate small read, same reason as count-only-max);
+# load_extra_edges() recognizes and skips it.
+DENIED_FROM_RE = re.compile(
+    r'^denied-from\s+(\S+)\s+(\S+)\s+proof=([\w./-]+):(\d+)\s+token=(\S.*)$')
+
+
+def load_denied_from(path):
+    """[(ancestor, callee, proof_file, proof_line, token)] in file order. A line starting
+    `denied-from` that does not match the grammar raises ValueError (never skipped)."""
+    rules = []
+    if not path or not os.path.exists(path):
+        return rules
+    with open(path) as f:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.split('#', 1)[0].strip()
+            if not line.startswith('denied-from'):
+                continue
+            m = DENIED_FROM_RE.match(line)
+            if not m:
+                raise ValueError(f"{path}:{lineno}: malformed denied-from line: {raw!r}")
+            rules.append((m.group(1), m.group(2), m.group(3), int(m.group(4)),
+                          m.group(5).strip()))
+    return rules
+
+
+def verify_denied_proofs(rules, repo_root):
+    """Problems (strings) for every rule whose proof file/line is missing or whose line
+    does not contain its token. Empty list = every proof holds."""
+    problems = []
+    for anc, callee, pf, pl, tok in rules:
+        fp = os.path.join(repo_root, pf)
+        try:
+            with open(fp, errors='replace') as f:
+                lines = f.read().split('\n')
+        except OSError as e:
+            problems.append(f"denied-from {anc} {callee}: proof file {pf} unreadable ({e})")
+            continue
+        if pl < 1 or pl > len(lines):
+            problems.append(f"denied-from {anc} {callee}: {pf}:{pl} is past the end of the file")
+        elif tok not in lines[pl - 1]:
+            problems.append(f"denied-from {anc} {callee}: {pf}:{pl} does not contain "
+                            f"token {tok!r} (the guard moved or was removed)")
+    return problems
+
+
 COUNT_ONLY_MAX_RE = re.compile(
     r'^count-only-max\s+(\d+)\s+variant=(nor|sd|delta)(\s+artless=1)?$')
 
@@ -908,6 +961,8 @@ def load_extra_edges(path):
             # it doesn't fall through to the "unrecognized line" error below.
             if COUNT_ONLY_MAX_RE.match(line):
                 continue
+            if line.startswith('denied-from'):
+                continue          # load_denied_from() owns this kind (P470 WALK)
             gm = GATED_LINE_RE.match(line)
             if gm:
                 fn, need, header, macro, gate_fn, via_raw = (
@@ -2547,7 +2602,8 @@ class GatedSubtreeExceeded(Exception):
 
 
 def deepest_from(root, edges, su_sizes, estimated, blacklist=(), overrides=None,
-                  scc_of=None, gated=None, enforce_gates=False, gate_report=None):
+                  scc_of=None, gated=None, enforce_gates=False, gate_report=None,
+                  denied=None, denied_applied=None, active0=frozenset()):
     """Heaviest root..leaf chain by DFS with memoization; returns (total, path, cycles).
     path is a list of (name, frame_bytes, source).
 
@@ -2593,17 +2649,49 @@ def deepest_from(root, edges, su_sizes, estimated, blacklist=(), overrides=None,
     the "inflated in the safe direction" defect BACKLOG #102 exists to remove.
     `gate_report`, when given a dict, is filled with {fn: (measured, need)} for
     every gated node this run actually verified-and-excluded, so a caller can print
-    the proof without re-deriving it."""
+    the proof without re-deriving it.
+
+    P470 WALK: `denied` is [(ancestor, callee)] from the verified `denied-from` lines.
+    A chain that has passed through `ancestor` does not follow any edge into `callee`.
+    That makes the answer path-dependent, so the memo is keyed (fn, active) where
+    `active` is the frozenset of denied callees switched on by ancestors on the current
+    path; with no rules active it is the old per-function memo, byte-identical.
+    `denied_applied`, when a set, collects (ancestor, caller, callee) for every edge
+    actually skipped; `active0` seeds the set for a walk that starts below the ancestor."""
     memo = {}
     best_child = {}
     onstack = set()
     cycles = []
     scc_of = scc_of or {}
     gated = gated or {}
+    denied_by_anc = {}
+    for _anc, _callee in (denied or ()):
+        denied_by_anc.setdefault(_anc, set()).add(_callee)
+    cur_active = [active0]
 
     def go(fn):
-        if fn in memo:
-            return memo[fn]
+        base = cur_active[0]
+        act = base | frozenset(denied_by_anc.get(fn, ()))
+        key = (fn, act) if act else fn
+        if key in memo:
+            return memo[key]
+        cur_active[0] = act
+        try:
+            return go_inner(fn, act, key)
+        finally:
+            cur_active[0] = base
+
+    def go_inner(fn, act, key):
+        def blocked(caller, c):
+            if c in act:
+                if denied_applied is not None:
+                    for _a, _cs in denied_by_anc.items():
+                        if c in _cs:
+                            denied_applied.add((_a, caller, c))
+                return True
+            return False
+        if key in memo:
+            return memo[key]
         if enforce_gates and fn in gated:
             need = gated[fn]
             sub_gated = dict(gated)
@@ -2616,8 +2704,8 @@ def deepest_from(root, edges, su_sizes, estimated, blacklist=(), overrides=None,
                 raise GatedSubtreeExceeded(fn, measured, need)
             if gate_report is not None:
                 gate_report[fn] = (measured, need)
-            memo[fn] = 0
-            best_child[fn] = None
+            memo[key] = 0
+            best_child[key] = None
             return 0
         comp = scc_of.get(fn)
         if comp is not None:
@@ -2627,15 +2715,17 @@ def deepest_from(root, edges, su_sizes, estimated, blacklist=(), overrides=None,
                 for c in sorted(edges.get(m, ())):
                     if c in members or c in blacklist:
                         continue          # internal edge: absorbed into `charge` already
+                    if blocked(m, c):
+                        continue
                     v = go(c)
                     if v >= bc:
                         bc, bn = v, c
             total_here = charge + bc
             for m in members:
-                memo[m] = total_here
-                best_child[m] = bn
+                memo[(m, act) if act else m] = total_here
+                best_child[(m, act) if act else m] = bn
             return total_here
-        if fn in onstack:
+        if fn in onstack:      # (a cycle back into an in-flight node; denial is orthogonal)
             cycles.append(fn)
             return 0
         onstack.add(fn)
@@ -2643,6 +2733,8 @@ def deepest_from(root, edges, su_sizes, estimated, blacklist=(), overrides=None,
         bc, bn = 0, None
         for c in sorted(edges.get(fn, ())):
             if c in blacklist:
+                continue
+            if blocked(fn, c):
                 continue
             v = go(c)
             # >= , not > (D2 hardening): a sole child weighing 0 B -- which is
@@ -2655,15 +2747,19 @@ def deepest_from(root, edges, su_sizes, estimated, blacklist=(), overrides=None,
             if v >= bc:
                 bc, bn = v, c
         onstack.discard(fn)
-        memo[fn] = own + bc
-        best_child[fn] = bn
-        return memo[fn]
+        memo[key] = own + bc
+        best_child[key] = bn
+        return memo[key]
 
     total = go(root)
+    cur_active[0] = active0
     path = []
     cur = root
     printed_scc = set()
+    pact = active0
     while cur is not None:
+        pact = pact | frozenset(denied_by_anc.get(cur, ()))
+        pkey = (cur, pact) if pact else cur
         if enforce_gates and cur in gated:
             # The gated branch in go() always memoizes cur to 0 (D3: NOT the
             # declared need -- an earlier draft of this comment said that; see
@@ -2671,21 +2767,21 @@ def deepest_from(root, edges, su_sizes, estimated, blacklist=(), overrides=None,
             # and leaves best_child[cur] = None (an atomic leaf for printing
             # purposes) -- true unconditionally for any cur reaching this point,
             # since that branch runs before scc_of/onstack are even consulted.
-            path.append((cur, memo[cur], "gated"))
+            path.append((cur, memo[pkey], "gated"))
             break
         comp = scc_of.get(cur)
         if comp is not None:
             charge, members = comp
-            key = frozenset(members)
-            if key not in printed_scc:
-                printed_scc.add(key)
+            skey = frozenset(members)
+            if skey not in printed_scc:
+                printed_scc.add(skey)
                 name = "{" + ",".join(sorted(members)) + "}"
                 path.append((name, charge, "recursion"))
-            cur = best_child.get(cur)
+            cur = best_child.get(pkey)
             continue
         b, src = frame_of(cur, su_sizes, estimated, overrides)
         path.append((cur, b, src))
-        cur = best_child.get(cur)
+        cur = best_child.get(pkey)
     return total, path, cycles
 
 
@@ -2859,7 +2955,8 @@ def whole_graph_blind_spots(reachable, blind):
 
 
 def top_n_chains(root, edges, su_sizes, estimated, n=5, overrides=None, scc_of=None,
-                  gated=None, enforce_gates=False, gate_report=None):
+                  gated=None, enforce_gates=False, gate_report=None,
+                  denied=None, denied_applied=None):
     """Top-N distinct chains from root, ranked by root's direct callees' subtree
     weight (each callee's own heaviest chain, prefixed with root's frame).
 
@@ -2871,18 +2968,29 @@ def top_n_chains(root, edges, su_sizes, estimated, n=5, overrides=None, scc_of=N
     excluded -- charged 0 -- instead of its real size, or FATALs if the declared
     need doesn't actually bound it)."""
     root_frame, root_src = frame_of(root, su_sizes, estimated, overrides)
-    children = sorted(edges.get(root, ()),
+    # P470 WALK: a rule whose ancestor IS the root switches on for every child walk.
+    a0 = frozenset(c for a, c in (denied or ()) if a == root)
+    kids = [c for c in sorted(edges.get(root, ())) if c not in a0]
+    if denied_applied is not None:
+        for a, c in (denied or ()):
+            if a == root and c in edges.get(root, ()):
+                denied_applied.add((a, root, c))
+    children = sorted(kids,
                        key=lambda c: deepest_from(c, edges, su_sizes, estimated,
                                                    overrides=overrides, scc_of=scc_of,
                                                    gated=gated, enforce_gates=enforce_gates,
-                                                   gate_report=gate_report)[0],
+                                                   gate_report=gate_report,
+                                                   denied=denied, denied_applied=denied_applied,
+                                                   active0=a0)[0],
                        reverse=True)
     chains = []
     for c in children[:n]:
         tot, path, cycles = deepest_from(c, edges, su_sizes, estimated,
                                           overrides=overrides, scc_of=scc_of,
                                           gated=gated, enforce_gates=enforce_gates,
-                                          gate_report=gate_report)
+                                          gate_report=gate_report,
+                                          denied=denied, denied_applied=denied_applied,
+                                          active0=a0)
         chains.append((root_frame + tot, [(root, root_frame, root_src)] + path, cycles))
     if not chains:
         chains = [(root_frame, [(root, root_frame, root_src)], [])]
@@ -4010,11 +4118,31 @@ def main(argv):
     # need, so unpack once here rather than teaching the walker's hot DFS path
     # about the richer declaration shape.
     gated_needs = {fn: meta[0] for fn, meta in gated_decls.items()}
+    # P470 WALK: path-scoped `denied-from` rules. Every proof is re-read from the source
+    # NOW (a moved/removed guard is FATAL, never a silent skip), every applied denial is
+    # printed, and on the whole-program walk a rule that bit nothing is a dead rule.
+    try:
+        denied_rules = load_denied_from(args.edges_file)
+    except ValueError as e:
+        print(f"\n*** STACK_BUDGET denied-from: {e}", file=sys.stderr)
+        return 1
+    if denied_rules:
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(args.edges_file)))
+        proof_problems = verify_denied_proofs(denied_rules, repo_root)
+        if proof_problems:
+            print("\n*** STACK_BUDGET DENIED-FROM PROOF FAILED: a `denied-from` rule's "
+                  "source guard is gone or moved; refusing to hide that chain:", file=sys.stderr)
+            for pp in proof_problems:
+                print(f"***   {pp}", file=sys.stderr)
+            return 1
+    denied_pairs = sorted({(a, c) for a, c, _f, _l, _t in denied_rules})
+    denied_applied = set()
     try:
         chains = top_n_chains(args.root, analysis["edges"], su_sizes, estimated,
                                n=args.top, overrides=frame_overrides, scc_of=scc_of,
                                gated=gated_needs, enforce_gates=enforce_gates,
-                               gate_report=gate_report)
+                               gate_report=gate_report,
+                               denied=denied_pairs, denied_applied=denied_applied)
     except GatedSubtreeExceeded as e:
         print(f"\n*** STACK_BUDGET GATED SUBTREE EXCEEDED: {e}", file=sys.stderr)
         # D1 (review-opus fix pass): the old advice ("raise the need line to M")
@@ -4038,6 +4166,17 @@ def main(argv):
               f"{format_num(e.measured)} B in isolation, is what the runtime gate "
               "must actually cover.", file=sys.stderr)
         return 1
+    for a, caller, c in sorted(denied_applied):
+        print(f"DENIED-FROM applied: on chains through {a}, {caller} -> {c} is not followed "
+              "(proof lines verified)")
+    if args.root == "main":
+        dead = [f"{a} -> {c}" for a, c in denied_pairs
+                if not any(x == a and z == c for x, _y, z in denied_applied)]
+        if dead:
+            print("\n*** STACK_BUDGET DEAD denied-from RULE(S): the callee is on no chain "
+                  "through the ancestor, so the rule hides nothing and must be deleted: "
+                  + ", ".join(dead), file=sys.stderr)
+            return 1
     deepest_total, deepest_path, cycles = chains[0][0], chains[0][1], chains[0][2]
     if gate_report:
         print("\nGATED SUBTREES EXCLUDED THIS RUN (measured <= declared need, so the "
