@@ -519,6 +519,82 @@ static void t_owner_cut_sweep(void) {
   for (fi = 0; fi < 3; fi++) for (ci = 0; ci < 3; ci++) t_owner_cut_sweep_one(fi, caps[ci]);
 }
 
+/* 4250 R3: the owner swap with <root>/r/ at a CLUSTER EDGE and the half-sector tear (rd_cut_torn = 256). The test card's clusters are
+ * 512 B (16 directory entries), so a = 0..12 stand-in redirect files ahead of the owner records walk the .tmp create over every
+ * alignment of "the next entry set needs a new cluster". ACCEPTED RESIDUAL (documented in the 4250 item): FatFs' exFAT directory
+ * extension order can leave r/'s cluster chain running into a free cluster after a torn extension; the journal then reads as
+ * damaged (the open fails / writes refuse, the journal is OFF for the session) and is not repaired. That is counted and printed,
+ * never a failure. What MUST hold on every cut, on every format: no file outside r/'s own owner records is lost or altered: the
+ * save file, and every stand-in redirect read back byte for byte. */
+#define EDGE_FILES 12u
+static void edge_name(unsigned i, char out[40]) { snprintf(out, 40, "/PokeDNA/journal/r/%016x.pdr", 0x1000u + i); }
+static int edge_fill(unsigned a) {
+  unsigned i;
+  uint8_t b[16];
+  for (i = 0; i < a; i++) {
+    char nm[40]; FIL f; UINT bw = 0; unsigned j;
+    for (j = 0; j < sizeof b; j++) b[j] = (uint8_t)(i * 17u + j);
+    edge_name(i, nm);
+    if (f_open(&f, nm, FA_WRITE | FA_CREATE_NEW) != FR_OK) return 0;
+    if (f_write(&f, b, sizeof b, &bw) != FR_OK || bw != sizeof b) { f_close(&f); return 0; }
+    if (f_close(&f) != FR_OK) return 0;
+  }
+  return 1;
+}
+static int edge_intact(unsigned a) {
+  unsigned i, j;
+  for (i = 0; i < a; i++) {
+    char nm[40]; FIL f; UINT br = 0; uint8_t b[16]; int ok;
+    edge_name(i, nm);
+    if (f_open(&f, nm, FA_READ) != FR_OK) return 0;
+    ok = f_read(&f, b, sizeof b, &br) == FR_OK && br == sizeof b;
+    f_close(&f);
+    if (!ok) return 0;
+    for (j = 0; j < sizeof b; j++) if (b[j] != (uint8_t)(i * 17u + j)) return 0;
+  }
+  return 1;
+}
+static void t_owner_cut_sweep_edge(void) {
+  static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
+  unsigned fi, a;
+  for (fi = 0; fi < 3; fi++) {
+    long bad = 0, cuts = 0, jr_off = 0, cp_off = 0;
+    for (a = 0; a <= EDGE_FILES; a++) {
+      unsigned long w0, W, k;
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+      card_fresh(fmts[fi]); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+      CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "edge fmt %u a %u: X session", fi, a);
+      CHECK(edge_fill(a), "edge fmt %u a %u: the stand-in redirects are written", fi, a);
+      rd_snapshot();
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+      CHECK(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK, "edge: the copy opens");
+      w0 = rd_writes;
+      CHECK(stageA(900) && jrnapp_flush() == JRN_OK, "edge fmt %u a %u: the copy's first flush", fi, a);
+      W = rd_writes - w0;
+      for (k = 0; k <= W; k++) {
+        rd_restore(); card_remount();
+        memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+        if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900)) { bad++; continue; }
+        rd_cut_sectors = (long)k; rd_cut_torn = 256;
+        (void)jrnapp_flush();
+        rd_cut_sectors = -1; rd_cut_torn = 0; rd_cut_fired = 0;
+        f_mount(0, "", 0);
+        if (f_mount(&s_fs, "", 1) != FR_OK) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: the card does not mount\n", fi, a, k); continue; }
+        cuts++;
+        if (!edge_intact(a)) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: a stand-in redirect is lost or altered\n", fi, a, k); }
+        if (!sav_intact()) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: the .sav is not intact\n", fi, a, k); }
+        memcpy(sv, orig, sizeof sv);
+        if (!app_reopen_path("/PokeDNA/X.sav")) jr_off++;      /* the accepted residual: the journal reads as damaged and stays off */
+        memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+        if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900) || jrnapp_flush() != JRN_OK) cp_off++;
+        if (!edge_intact(a) || !sav_intact()) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: a later save damaged a stand-in redirect or the .sav\n", fi, a, k); }
+      }
+    }
+    CHECK(bad == 0, "R3 fmt %u: r/ at the cluster edge, torn 256: %ld cuts, no .sav / redirect lost (%ld bad)", fi, cuts, bad);
+    printf("  owner edge sweep fmt %u: %ld cuts, journal unreadable after %ld, the copy's next save refused after %ld (accepted residual: journal off, nothing lost; the count is not separated by cause), bad %ld\n", fi, cuts, jr_off, cp_off, bad);
+  }
+}
+
 static void t_owner_everdrive_never_writes(void) {
   FILINFO fi;
   card_fresh(FM_FAT);
@@ -624,6 +700,20 @@ static void t_owner_after_clear(void) {
   CHECK(app_reopen_path("/PokeDNA/X-copy.sav"), "clear: open the copy");
   total = jrnapp_offer(&av, stop);
   CHECK(total == 0 && av == 0 && jrnapp_owner_other(0), "F3: the copy is NOT offered X's post-clear edit (total %u)", (unsigned)total);
+}
+
+/* N1: Clear history resets the owner-write try count. After a session that spent all 3 tries (two refused, the third landed) the
+ * clear deletes the owner record; the next flush must write it again. With the count left at 3 the gate skips the write and the
+ * journal turns off (F2) -- a clear that reset only the state would pass every other test. */
+static void t_owner_clear_resets_tries(void) {
+  char op[80];
+  FILINFO fi;
+  CHECK(own_off_at(OWN_FIRST_OFF - 1) == 0, "N1: two refused tries then the third lands: the journal stays on");
+  CHECK(own_path(op) && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "N1: the copy's owner record landed on the third try");
+  CHECK(jrnapp_clear(&RA, 16) >= 0, "N1: clear history");
+  CHECK(f_stat(op, &fi) != FR_OK, "N1: the owner record went with the history");
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(700) && jrnapp_flush() == JRN_OK, "N1: the first flush after the clear succeeds (the try count was reset)");
+  CHECK(jrnapp_state(&RA) == JA_OK && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "N1: the journal is on and the owner record is written again (state %d)", jrnapp_state(&RA));
 }
 
 /* F5: the SAME base name in another folder is another file (the hash covers the whole path). */
@@ -2451,8 +2541,10 @@ int main(int argc, char** argv) {
     CHECK(app_world(file), "app world"); t_owner_refused_write();
     CHECK(app_world(file), "app world"); t_owner_three_tries();
     CHECK(app_world(file), "app world"); t_owner_after_clear();
+    CHECK(app_world(file), "app world"); t_owner_clear_resets_tries();
     CHECK(app_world(file), "app world"); t_owner_same_name_other_folder();
     CHECK(app_world(file), "app world"); t_owner_cut_sweep();
+    CHECK(app_world(file), "app world"); t_owner_cut_sweep_edge();
     CHECK(app_world(file), "app world"); t_owner_copy_keeps_swap_half();
     CHECK(app_world(file), "app world"); t_swap_pair_chords();
     CHECK(app_world(file), "app world"); t_swap_pair_straddle();
