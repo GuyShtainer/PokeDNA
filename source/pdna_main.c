@@ -3266,7 +3266,9 @@ static RomChromePokeblock s_pb_chrome;
 #endif
 
 #ifndef PDNA_DELTA
-static bool art_extract_screen(void); /* forward: defined below, offered from
+/* P452-C D-1: art_extract_screen's verdict -- a decline (user answered B) is NOT a failed extraction. */
+enum { AX_DECLINED = -1, AX_FAILED = 0, AX_OK = 1 };
+static int art_extract_screen(void); /* forward: defined below, offered from
                                           app_register_rom() (Phase 2, DESIGN.md
                                           Sec 3.1's second entry point) and from
                                           Settings' Extract-art row */
@@ -3573,7 +3575,8 @@ static bool __attribute__((noinline)) icon_slot_stat(PkGame slot, IconOpenKey* k
 
 /* P452-B2 skip test. Means exactly: the previous open succeeded on the SD rung with icon tables, its handle is still
  * open, ROM art is still in the same on/off state, the save game and the wanted-icon game are unchanged, and the
- * stored slot's file has the same size and stamps. Anything else -> false (a full open). */
+ * stored slot's file has the same size and stamps. Anything else -> false (a full open).
+ * KNOWN LIMIT (P452-C D-4): a hot SD swap to a ROM with identical name, size, date AND time defeats this key. */
 static bool __attribute__((noinline)) icon_open_skip(void) {
   if (!s_iokey.valid || !s_iconrom_fil_open || !s_iconrom.ok) return false;
   if (s_iokey.art_off != (uint8_t)g_rom_art_off || s_iokey.game != (uint8_t)g_game) return false;
@@ -3998,8 +4001,10 @@ static void app_register_rom(void) {
    * shared by both entry points, not two stacked ones. */
   if (icons_declined()) cfg_save_ex("icdecl", "0", NULL);   /* P452-D1: a (re)registration is a new decision */
   if (s_iconrom.ok && active_flashcart == EZ_FLASH_OMEGA &&
-      !art_session_icons_ready_memoized())
-    art_extract_screen();
+      !art_session_icons_ready_memoized()) {
+    s_iokey.offered = 1;   /* P452-C D-1: this offer counts as the power-on's one ask; the save-open re-offer stays quiet */
+    (void)art_extract_screen();   /* a decline here is NOT stored (icdecl is the save-open offer's alone) */
+  }
 }
 
 /* Settings > Game ROM, slice E3: browse for a .gb/.gbc and register it for generation
@@ -9228,17 +9233,14 @@ out:
   return ok;
 }
 
-static bool art_extract_screen(void) {
+static int art_extract_screen(void) {
   char kb[24];
   /* Icons alone: ~441 KB (ART_ICONS_TOTAL_BYTES/1024). The confirm names ONLY what
    * this phase actually extracts -- never the whole 9-kind design total, which does
    * not exist yet. */
   siprintf(kb, "%lu KB", (unsigned long)(ART_ICONS_TOTAL_BYTES / 1024u));
-  char l1[40]; siprintf(l1, "Icons, about %s, ~30s.", kb);
-  if (!app_confirm("Extract art from ROM?", l1)) {
-    cfg_save_ex("icdecl", "1", NULL);   /* P452-D1: a "no" is remembered -- the save-open re-offer never asks again */
-    return false;
-  }
+  char l1[40]; siprintf(l1, "Icons, about %s, takes a while.", kb);
+  if (!app_confirm("Extract art from ROM?", l1)) return AX_DECLINED;   /* P452-C D-1: only the save-open offer stores icdecl */
 
   /* THE EXTRACTION LATCH -- mandatory, and the single most dangerous invariant this
    * change adds. icon_store holds icons.bin OPEN for the whole session, and FF_FS_LOCK
@@ -9281,7 +9283,7 @@ static bool art_extract_screen(void) {
     snd_error();
     msg_wait("EXTRACT FAILED", UI_WARN, "Nothing was written (see log).", 0);
   }
-  return true;
+  return ok ? AX_OK : AX_FAILED;
 }
 
 /* The Gen 1/2 ROM row's own action (E3 review item 6): "Change" when nothing is set
@@ -9884,7 +9886,7 @@ static void pdna_settings(void) {
                    off_reg ? "(" PDNA_ROM_WHERE " > ON)."
                            : (!s_iconrom.ok && app_any_rom_registered()) ? "(map only: unpinned R/S revision)."
                            : !s_iconrom.ok ? "(" PDNA_ROM_WHERE ")." : "(EverDrive stays read-only).");
-        } else art_extract_screen();
+        } else (void)art_extract_screen();   /* Settings row: a decline is never stored */
 #endif
       }
       else if (sel == S_RUMBLE) rumble_settings();
@@ -12440,16 +12442,16 @@ static void __attribute__((noinline)) save_slot_warn(void) {
 #ifndef PDNA_DELTA  /* P452-B */
 /* P452-D1: re-offer the icons.bin extraction ONCE per power-on when a Gen-3 save opens, the ROM is open and icons.bin is
  * absent (the first offer after registering was declined, or the file was deleted). Omega + SD + s_iconrom.ok only;
- * a stored "no" (icdecl=1, written by art_extract_screen's decline) is never asked again until a ROM is re-registered.
+ * a stored "no" (icdecl=1, written here when art_extract_screen returns AX_DECLINED) is never asked again until a ROM is re-registered.
  * noinline leaf; no wait after a registration, no forced prompt on EverDrive (app_can_edit is false there). */
 static void __attribute__((noinline)) icons_reoffer(void) {
-  if (s_iokey.offered || !s_iconrom.ok || g_rom_art_off || active_flashcart != EZ_FLASH_OMEGA || !app_can_edit()) return;
+  if (s_iokey.offered || !s_iconrom.ok || !s_iconrom_fil_open || g_rom_art_off || active_flashcart != EZ_FLASH_OMEGA || !app_can_edit()) return;
   FILINFO fi;
   if (f_stat(ART_DIR "/icons.bin", &fi) == FR_OK) return;          /* the file is there: nothing to offer */
   if (icons_declined()) return;
   s_iokey.offered = 1;                                              /* once per boot, answered either way */
   hb_pause(); perf_span_pause();
-  art_extract_screen();                                             /* its confirm: B stores icdecl=1 */
+  if (art_extract_screen() == AX_DECLINED) cfg_save_ex("icdecl", "1", NULL);   /* B stores icdecl=1; a FAILED run never does */
   perf_span_resume(); hb_resume();
 }
 #endif
@@ -12868,7 +12870,7 @@ static void view_save(const char* path) {
   for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
   load_phase_n(7, "pc storage");
   g_have_pc = (gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc) == G3_PC_BYTES);
-#ifdef PDNA_DELTA
+#if defined(PDNA_DELTA) && !defined(PDNA_NO_PLANT)   /* P452-C: `make delta-artless NOPLANT=1` opts out of the plant */
   /* BACKLOG #150 S150-9 decision 12(c): plant FOUR converted Gen-3 records (slot 0
    * is the SAME planted CHIKORITA cell bank_plant_box0() seeds into Bank box 0 slot
    * 0, via gen12_convert -- exactly what the shipped Gen-3 DOWN arm does) into THIS

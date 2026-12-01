@@ -255,7 +255,7 @@ LIBS        := -ltonc
 # ...and PDNA_PERF gets its own suffix for the same reason every other flag does: an
 # object built with the counters in and one built without carry no record of which, so a
 # shared directory would silently link a half-instrumented binary.
-BUILD       := build$(if $(PDNA_TARGET),-$(PDNA_TARGET),)$(if $(filter 1,$(PDNA_ARTLESS)),-artless,)$(if $(filter 0,$(PDNA_PERF)),-noperf,)
+BUILD       := build$(if $(PDNA_TARGET),-$(PDNA_TARGET),)$(if $(filter 1,$(PDNA_ARTLESS)),-artless,)$(if $(filter 0,$(PDNA_PERF)),-noperf,)$(if $(filter 1,$(NOPLANT)),-noplant,)
 SRCDIRS     := source lib lib/fatfs lib/ezflashomega lib/everdrivegbax5
 # Build target: 'nor' (default) embeds every sprite (~6.25 MB, run from NOR); 'sd' streams the
 # shiny+back blobs from /PokeDNA/sprites.pak so the ROM fits the EZ-Flash SD-mode budget (~<=4 MB).
@@ -314,6 +314,13 @@ endif
 ifeq ($(PDNA_PLANT_CRYSTAL),1)
 ifeq ($(PDNA_TARGET),delta)
 CFLAGS += -DPDNA_PLANT_CRYSTAL_ORIGIN=1
+endif
+endif
+# P452-C: `make delta-artless NOPLANT=1` skips the vehicle's per-save-open Chikorita plant (PC box 0 slots 26-29, which
+# poisons icon shot chains). Delta-only, OFF by default (other chains rely on the plant); own BUILD dir via the suffix above.
+ifeq ($(NOPLANT),1)
+ifeq ($(PDNA_TARGET),delta)
+CFLAGS += -DPDNA_NO_PLANT=1
 endif
 endif
 # Artless: the ~21 generated art files stay ON DISK (never moved), so their own

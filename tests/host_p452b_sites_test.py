@@ -12,7 +12,10 @@ harness: every check must FAIL when its guard line is removed.
   c3 app_rom_path_set clears the key (any path change, incl. pdna_map.c's)
   c4 app_icon_rom_open: g_rom_epoch++ first, the skip test second
   c5 art_extract_run claims the shared buffer before hashing the ROM (B5: art_rom_fnv fills mon_decomp)
-  c6 art_extract_screen stores the decline, and app_register_rom clears it
+  c6 app_register_rom clears the decline; art_extract_screen NEVER writes icdecl (P452-C D-1), icons_reoffer stores it
+     only on AX_DECLINED, and app_register_rom sets s_iokey.offered before its extract offer
+  c7 icons_reoffer bails when the icon ROM is not the SD handle (fused image, P452-C D-2)
+  c8 icon_open_key_arm runs only inside the SD loop's rom_mon_open() success block (P452-C D-3)
 """
 import re, sys
 from pathlib import Path
@@ -63,8 +66,21 @@ def checks(src):
     ok("c4 app_icon_rom_open: skip test second", s[1:2] == ["if (icon_open_skip()) {"])
     b = body(src, r"\nstatic bool art_extract_run\([^)]*\)\s*\{") or ""
     ok("c5 artbuf_claim precedes art_rom_fnv", re.search(r"artbuf_claim\(\);[^\n]*\n\s*if \(!art_rom_fnv\(", b))
-    b = body(src, r"\nstatic bool art_extract_screen\(void\) \{") or ""
-    ok("c6 art_extract_screen stores the decline", 'cfg_save_ex("icdecl", "1", NULL)' in b)
+    b = body(src, r"\nstatic int art_extract_screen\(void\) \{") or ""
+    ok("c6 art_extract_screen exists", b)
+    ok("c6 art_extract_screen never writes icdecl", b and 'cfg_save_ex("icdecl"' not in b)
+    ok("c6 art_extract_screen returns AX_DECLINED on a no", b and "return AX_DECLINED;" in b)
+    ok("c6 icons_reoffer stores icdecl only on AX_DECLINED",
+       re.search(r'if \(art_extract_screen\(\) == AX_DECLINED\) cfg_save_ex\("icdecl", "1", NULL\);', src))
+    ok("c6 app_register_rom sets offered before the extract offer",
+       re.search(r's_iokey\.offered = 1;[^\n]*\n[^\n]*art_extract_screen\(\)', src))
+    b = body(src, r"static void __attribute__\(\(noinline\)\) icons_reoffer\(void\) \{") or ""
+    ok("c7 icons_reoffer requires s_iconrom_fil_open", "!s_iconrom_fil_open" in b)
+    b = body(src, r"static void app_icon_rom_open\(void\) \{") or ""
+    ok("c8 icon_open_key_arm only inside the rom_mon_open success block of the SD loop",
+       re.search(r"bool sd_ok = rom_open\(&s_iconrom_ctx, iconrom_fatfs_read[^\n]*\n[^}]*?"
+                 r"if \(rom_mon_open\(&s_iconrom, &s_iconrom_ctx\)\) \{[^{}]*icon_open_key_arm\(", b))
+    ok("c8 icon_open_key_arm appears exactly once", b.count("icon_open_key_arm(") == 1)
     return r
 
 
@@ -88,7 +104,18 @@ def main():
         ("path_set clear", "s_iokey.valid = 0;               /* P452-B2", "(void)0;               /* P452-B2", "c3 app_rom_path_set clears s_iokey.valid"),
         ("skip second", "  if (icon_open_skip()) {", "  if (0) {", "c4 app_icon_rom_open: skip test second"),
         ("claim before hash", "    artbuf_claim();   /* P452-B5: art_rom_fnv fills", "    /* P452-B5: art_rom_fnv fills", "c5 artbuf_claim precedes art_rom_fnv"),
-        ("decline store", 'cfg_save_ex("icdecl", "1", NULL);', "(void)0;", "c6 art_extract_screen stores the decline"),
+        ("decline store re-added", "if (!app_confirm(\"Extract art from ROM?\", l1)) return AX_DECLINED;",
+         "if (!app_confirm(\"Extract art from ROM?\", l1)) { cfg_save_ex(\"icdecl\", \"1\", NULL); return AX_DECLINED; }",
+         "c6 art_extract_screen never writes icdecl"),
+        ("reoffer store dropped", 'if (art_extract_screen() == AX_DECLINED) cfg_save_ex("icdecl", "1", NULL);', "(void)art_extract_screen();",
+         "c6 icons_reoffer stores icdecl only on AX_DECLINED"),
+        ("register offered dropped", "    s_iokey.offered = 1;   /* P452-C D-1", "    /* P452-C D-1",
+         "c6 app_register_rom sets offered before the extract offer"),
+        ("fused gate dropped", "!s_iconrom.ok || !s_iconrom_fil_open || g_rom_art_off", "!s_iconrom.ok || g_rom_art_off",
+         "c7 icons_reoffer requires s_iconrom_fil_open"),
+        ("arm without icon tables", "      if (rom_mon_open(&s_iconrom, &s_iconrom_ctx)) {\n        boxoam_rom_icons(&s_iconrom, 0);",
+         "      if (1) {\n        boxoam_rom_icons(&s_iconrom, 0);",
+         "c8 icon_open_key_arm only inside the rom_mon_open success block of the SD loop"),
     ]
     fails = 0
     for label, a, b_, expect in muts:
