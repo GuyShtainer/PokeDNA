@@ -533,6 +533,43 @@ static void t_base_title(void) {
   CHECK(st == FW_ERR_BASE, "F6: a non-PokeDNA base expected FW_ERR_BASE, got %s", fw_status_str(st));
 }
 
+/* P451 review F5: the post-swap re-verify must read through a FRESH sector window. The card goes bad right
+ * before the rename (every write swallowed from the end of pass 1), so the rename and the directory writes sit in
+ * FatFs's window but never reach the medium. With ex_drop_window's winsect line removed, exFAT answers SF_OK
+ * while the remounted card has no final file. Root-level path: the leaf directory IS the window. */
+static bool gen_lie(void* c, uint32_t off, uint8_t* dst, uint32_t n) {
+  uint32_t i; (void)c;
+  for (i = 0; i < n; i++) dst[i] = (uint8_t)((off + i) * 7u);
+  return true;
+}
+static bool lie_after_pass1(void* u, int pass, uint32_t done, uint32_t total) {
+  (void)u;
+  if (pass == 1 && done == total) rd_lie_writes = 1;
+  return true;
+}
+static uint8_t s_lie_sc[8192] __attribute__((aligned(4))), s_lie_cm[8192] __attribute__((aligned(4)));
+static uint32_t s_lie_clmt[200];
+static void window_lie_case(BYTE fmt, bool pre) {
+  SfStreamEx ex; SfStatus st; FILINFO fi; uint32_t n;
+  vol_new(fmt, 2u * 40u * 2048u, fmt == FM_EXFAT ? 4096 : 512);
+  memset(&ex, 0, sizeof ex);
+  if (pre) { ex.prealloc = true; ex.clmt = s_lie_clmt; ex.clmt_items = 200; ex.max_runs = 56; }
+  ex.tmp = "/x.tmp"; ex.cmp = s_lie_cm; ex.progress = lie_after_pass1;
+  st = sf_write_verified_stream_ex("/x.bin", gen_lie, NULL, 100000u, s_lie_sc, sizeof s_lie_sc, &ex);
+  rd_lie_writes = 0;
+  CHECK(st != SF_OK, "F5(fmt=%d pre=%d): a write the card swallowed was reported verified", (int)fmt, (int)pre);
+  remount();
+  if (f_stat("/x.bin", &fi) == FR_OK) {
+    uint32_t i; static uint8_t buf[100000];
+    CHECK(slurp("/x.bin", buf, sizeof buf, &n) && n == 100000u, "F5: final file present but short");
+    for (i = 0; i < n; i++) if (buf[i] != (uint8_t)(i * 7u)) { CHECK(0, "F5: final file corrupt at %lu", (unsigned long)i); break; }
+  }
+}
+static void t_window_lie(void) {
+  window_lie_case(FM_FAT32, false); window_lie_case(FM_FAT32, true);
+  window_lie_case(FM_EXFAT, false); window_lie_case(FM_EXFAT, true);
+}
+
 /* ---- 8. icon_store keeps reading across a write --------------------------------------------- */
 static uint8_t s_icons[ART_ICONS_TOTAL_BYTES];
 static void t_icon_store(void) {
@@ -612,6 +649,7 @@ int main(void) {
   t_replace_same_job_magic();
   t_base_is_output();
   t_base_title();
+  t_window_lie();
   t_icon_store();
 
   printf("torn verdicts seen in the sweeps: %d\n", s_torn_seen);
