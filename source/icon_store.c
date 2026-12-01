@@ -1,4 +1,5 @@
 /* icon_store.c — see icon_store.h for the contract and for what this replaces. */
+#include "fused_rom.h"
 #include "icon_store.h"
 
 #include <string.h>
@@ -349,7 +350,11 @@ void icon_store_reset(const char* icons_path, const struct RomMon* rm) {
     strncpy(s_ic_path, icons_path, sizeof s_ic_path - 1);
     s_ic_path[sizeof s_ic_path - 1] = 0;
   }
-  if (s_ic_path[0] && f_open(&s_ic_fil, s_ic_path, FA_READ) == FR_OK) {
+  /* P451: on a validated fused image the ROM rung is a memcpy out of cartridge space, so the
+   * SD cache rung is skipped (it would only add a file open and SD reads). Only when the ROM
+   * rung can actually serve (s_rm ok): an unpinned revision keeps its cache. */
+  if (s_ic_path[0] && !(s_rm && fused_rom_present(0)) &&
+      f_open(&s_ic_fil, s_ic_path, FA_READ) == FR_OK) {
     s_is.fil_open = 1;
     fastseek_arm(&s_ic_fil, s_ic_clmt, sizeof s_ic_clmt / sizeof s_ic_clmt[0], "icons.bin");
     if (art_icons_meta_read_fp(&s_ic_fil, s_palid, s_pal)) {

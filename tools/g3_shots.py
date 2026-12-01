@@ -650,6 +650,93 @@ def run_map_open(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     return s
 
 
+# ---- P451 lane A: fused-image chains (fuse_rom.py image + fuse_sav.py save; pass --image <fused>.gba) ----------------
+def _fz_prefix(rom: Path) -> str:
+    return "fuse_" + re.sub(r"[^A-Za-z0-9]+", "", rom.stem) + "_"
+
+
+def run_fuse_boxes(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """Boot -> box grid (art from the fused game), Settings (the Game ROM row reads `fused <Game>`), then the map."""
+    pre = _fz_prefix(rom)
+    s = Session(core_mod, image_mod, rom, out_dir, pre)
+    print(f"== P451 fuse-boxes: {rom.name} ==")
+    s.run(600)                                          # let the icon streamer fill the first box
+    s.shot("01_boxes", "fused: the box grid (sprites streamed from the fused game)", allow_same=True)
+    s.tap("START", settle=BIG_SETTLE)
+    s.tap("RIGHT")
+    s.press_n("DOWN", 9)
+    s.tap("A", settle=BIG_SETTLE)                       # nav -> Settings
+    s.shot("02_settings", "fused: Settings list, the Game ROM row says `fused <Game>`", claim="fused")
+    return s
+
+
+def run_fuse_map(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """Box grid -> START -> Map -> A (info) -> A (view map): the tiles come out of the fused game."""
+    s = Session(core_mod, image_mod, rom, out_dir, _fz_prefix(rom))
+    print(f"== P451 fuse-map: {rom.name} ==")
+    s.tap("START", settle=BIG_SETTLE)
+    s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE)
+    s.run(200)
+    s.tap("A", settle=BIG_SETTLE)
+    s.run(400)
+    s.shot("03_map", "fused: the map view (tiles read out of the fused game)")
+    return s
+
+
+def run_fuse_notice(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """A fused image with a damaged trailer: the once-per-boot notice, then the box grid without the fused game."""
+    s = Session(core_mod, image_mod, rom, out_dir, _fz_prefix(rom))
+    print(f"== P451 fuse-notice: {rom.name} ==")
+    s.shot("01_notice", "fuse-notice: FUSED GAME DATA / Failed its check (trailer damaged), no SD in the emulator",
+           allow_same=True, claim="FUSED GAME DATA")
+    s.tap("A", settle=BIG_SETTLE)
+    s.run(300)
+    s.shot("02_after", "fuse-notice: after A, the notice is gone and the app runs without the fused game")
+    return s
+
+
+def run_fuse_wrong(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """Fused game differs from the save's game and there is no SD path: Map says WRONG GAME."""
+    s = Session(core_mod, image_mod, rom, out_dir, _fz_prefix(rom))
+    print(f"== P451 fuse-wrong: {rom.name} ==")
+    s.run(300)
+    s.shot("01_boxes", "fuse-wrong: box grid of the save (a different game than the fused one)", allow_same=True)
+    s.tap("START", settle=BIG_SETTLE)
+    s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
+    s.tap("A", settle=BIG_SETTLE)                       # no info page here: the refusal opens straight away
+    s.run(100)
+    s.shot("02_wrong", "fuse-wrong: the map refuses with WRONG GAME / Re-fuse with this game.", claim="WRONG GAME")
+    return s
+
+
+class _HeldSession(Session):
+    """Session whose boot (and its first 180 frames) is run with `hold` keys down: R+SELECT = the image verifier."""
+    hold = 0
+
+    def run(self, n: int) -> None:
+        if _HeldSession.hold:
+            self.core.set_keys(raw=_HeldSession.hold)
+        super().run(n)
+
+
+def run_fuse_check(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """Boot holding R+SELECT -> the image check screen; A runs the full fused-game check; the result row is shot."""
+    print(f"== P451 fuse-check: {rom.name} ==")
+    _HeldSession.hold = 0x4 | 0x100                     # SELECT | R
+    s = _HeldSession(core_mod, image_mod, rom, out_dir, _fz_prefix(rom))
+    _HeldSession.hold = 0
+    s.core.set_keys(raw=0)
+    s.run(1500)                                         # the base scan runs first
+    s.shot("01_screen", "fuse-check: the image check done, hint row offers A for the fused game", allow_same=True)
+    s.tap("A", settle=0)
+    s.run(300)
+    s.shot("02_running", "fuse-check: A pressed, progress while the 16 MiB game is hashed", allow_same=True)
+    s.run(60 * 150)
+    s.shot("03_result", "fuse-check: the verdict row after the full fused-game CRC", allow_same=True)
+    return s
+
+
 def panel_to_full(s: "Session") -> None:
     """P450-S5c: START on an empty tile now opens the see-through panel. The full-screen lists are its chooser's first line:
     SELECT (chooser), A on `View: panel` (flips to full screen), B (applies; the counts menu opens)."""
@@ -1293,7 +1380,8 @@ def main(argv=None) -> int:
     ap.add_argument("--only",
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
-                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel", "maplists-sw", "maplist-marks"),
+                              "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel", "maplists-sw", "maplist-marks",
+                              "fuse-boxes", "fuse-map", "fuse-notice", "fuse-wrong", "fuse-check"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -1326,7 +1414,9 @@ def main(argv=None) -> int:
                   "y17-dex": run_y17_dex_detail_g3, "map-open": run_map_open,
                   "maplists-menu": run_maplists_menu, "maplists-ro": run_maplists_ro,
                   "maplists-panel": run_maplists_panel, "maplists-sw": run_maplists_sw,
-                  "maplist-marks": run_maplist_marks}
+                  "maplist-marks": run_maplist_marks,
+                  "fuse-boxes": run_fuse_boxes, "fuse-map": run_fuse_map, "fuse-notice": run_fuse_notice,
+                  "fuse-wrong": run_fuse_wrong, "fuse-check": run_fuse_check}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []

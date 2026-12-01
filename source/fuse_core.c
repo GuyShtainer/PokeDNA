@@ -7,7 +7,11 @@
 #define FUSE_FNV_PRIME 0x01000193u
 
 static const char k_fuse_trailer_magic[8] = { 'P', 'D', 'N', 'A', 'F', 'T', 'R', '1' };
-static const char k_fuse_rec_magic[8]     = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };
+/* Stored XOR 0x5A, NOT as the plain string: the fuse tool refuses an image that holds the
+ * record magic twice (it cannot tell which to patch), and a plain copy here is linked into
+ * the firmware (the SAV twin of this pitfall: tools/fuse_rom.py's own error text). */
+static const uint8_t k_fuse_rec_magic_x[8] = { 'P' ^ 0x5A, 'D' ^ 0x5A, 'N' ^ 0x5A, 'A' ^ 0x5A,
+                                               'F' ^ 0x5A, 'U' ^ 0x5A, 'S' ^ 0x5A, 'E' ^ 0x5A };
 
 static void wr32(uint8_t* p, uint32_t v) {
   p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
@@ -34,7 +38,7 @@ bool fuse_layout(uint32_t base_len, uint32_t game_len, FuseLayout* out) {
 }
 
 void fuse_rec_pack(uint8_t out[FUSE_REC_BYTES], uint32_t offset, uint32_t size) {
-  memcpy(out, k_fuse_rec_magic, 8);
+  for (int i = 0; i < 8; i++) out[i] = (uint8_t)(k_fuse_rec_magic_x[i] ^ 0x5A);
   wr32(out + 8, offset);
   wr32(out + 12, size);
 }
@@ -120,7 +124,7 @@ bool fuse_game_end(const FuseGameHash* h, uint32_t* crc, uint32_t* fnv) {
   return true;
 }
 
-bool fuse_game_fnv_read(RomReadFn read, void* ctx, uint32_t game_size, uint32_t* out) {
+__attribute__((noinline)) bool fuse_game_fnv_read(RomReadFn read, void* ctx, uint32_t game_size, uint32_t* out) {
   uint32_t h = FUSE_FNV_INIT, w;
   uint32_t buf[64];                       /* 256 bytes, word aligned */
   if (!read || !out || game_size < FUSE_MIN_GAME || (game_size & 3u)) return false;
@@ -138,7 +142,7 @@ bool fuse_game_fnv_read(RomReadFn read, void* ctx, uint32_t game_size, uint32_t*
   return true;
 }
 
-bool fuse_game_crc_read(RomReadFn read, void* ctx, uint32_t game_size,
+__attribute__((noinline)) bool fuse_game_crc_read(RomReadFn read, void* ctx, uint32_t game_size,
                         void* scratch, uint32_t scratch_len, uint32_t* out) {
   FuseGameHash h;
   uint32_t fnv, pos = 0;
@@ -230,7 +234,7 @@ bool fuse_name(const char code[4], uint8_t rev, uint32_t base_crc, char* out, ui
 typedef struct { RomReadFn read; void* ctx; uint32_t base; uint32_t size; } GameWin;
 
 /* A game-relative reader over the fused file. */
-static bool game_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
+static __attribute__((noinline)) bool game_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
   const GameWin* g = (const GameWin*)ctx;
   if (off > g->size || len > g->size - off) return false;
   return g->read(g->ctx, g->base + off, dst, len);
@@ -249,38 +253,6 @@ const char* fuse_verdict_name(FuseVerdict v) {
   }
 }
 
-FuseVerdict fuse_validate(RomReadFn read, void* ctx, uint32_t min_off,
-                          const FuseRec* rec, FuseKindFn kind) {
-  uint64_t end;
-  uint8_t tb[FUSE_TRAILER_BYTES];
-  uint32_t hdr[0xC0 / 4u];
-  const uint8_t* hb = (const uint8_t*)hdr;
-  FuseTrailer t;
-  GameWin g;
-  uint32_t fnv;
-  if (!read || !rec) return FUSE_BAD_RECORD;
-  if (rec->offset == 0u && rec->size == 0u) return FUSE_NONE;       /* the record check runs first */
-
-  if ((rec->offset & (FUSE_ALIGN - 1u)) || rec->offset < min_off ||
-      rec->size != FUSE_GAME_BYTES)
-    return FUSE_BAD_RECORD;
-  end = (uint64_t)rec->offset + rec->size + FUSE_TRAILER_BYTES + FUSE_TAIL_PAD;
-  if (end >= FUSE_LIMIT) return FUSE_BAD_RECORD;
-
-  if (!read(ctx, rec->offset + rec->size, tb, FUSE_TRAILER_BYTES)) return FUSE_BAD_TRAILER;
-  if (!fuse_trailer_unpack(tb, &t)) return FUSE_BAD_TRAILER;
-  if (t.rom_size != rec->size || t.tail_pad != FUSE_TAIL_PAD || (uint64_t)t.total != end)
-    return FUSE_BAD_TRAILER;
-
-  g.read = read; g.ctx = ctx; g.base = rec->offset; g.size = rec->size;
-  if (!game_read(&g, 0, hdr, sizeof hdr)) return FUSE_WRONG_HEADER;
-  if (memcmp(hb + 0xAC, t.code, 4) != 0 || hb[0xBC] != t.rev) return FUSE_WRONG_HEADER;
-  if (!kind || !kind(game_read, &g, rec->size)) return FUSE_WRONG_HEADER;
-
-  if (!fuse_game_fnv_read(game_read, &g, rec->size, &fnv) || fnv != t.game_fnv)
-    return FUSE_BAD_HASH;
-  return FUSE_OK;
-}
 
 /* ---- lane B: record find + base CRC -------------------------------------------- */
 FuseFind fuse_rec_find(RomReadFn read, void* ctx, uint32_t file_size,
@@ -288,8 +260,9 @@ FuseFind fuse_rec_find(RomReadFn read, void* ctx, uint32_t file_size,
                        uint32_t* rec_off, FuseRec* rec, uint32_t* base_len) {
   uint8_t* buf = (uint8_t*)scratch;
   uint32_t limit, pos = 0, hits = 0, first = 0, bound;
-  uint8_t rb[FUSE_REC_BYTES];
+  uint8_t rb[FUSE_REC_BYTES], mg[FUSE_REC_BYTES];
   if (!read || !buf || !rec_off || !rec || !base_len || scratch_len < 64u) return FUSE_FIND_IO;
+  fuse_rec_pack(mg, 0, 0);               /* the magic, rebuilt: never a second plain copy in the firmware */
   limit = file_size < FUSE_BASE_SCAN_MAX ? file_size : FUSE_BASE_SCAN_MAX;
   bound = limit;
   /* Windows overlap by 7 bytes so a hit straddling two reads is seen once. */
@@ -298,7 +271,7 @@ FuseFind fuse_rec_find(RomReadFn read, void* ctx, uint32_t file_size,
     if (n > scratch_len) n = scratch_len;
     if (!read(ctx, pos, buf, n)) return FUSE_FIND_IO;
     for (i = 0; i + 8u <= n && pos + i + 8u <= bound; i++) {
-      if (buf[i] == 'P' && memcmp(buf + i, k_fuse_rec_magic, 8) == 0) {
+      if (buf[i] == 'P' && memcmp(buf + i, mg, 8) == 0) {
         if (hits == 0u) {
           first = pos + i;
           hits = 1u;
@@ -358,4 +331,37 @@ bool fuse_base_crc(RomReadFn read, void* ctx, uint32_t rec_off, uint32_t data_le
   }
   *out = fuse_crc_end(&c);
   return true;
+}
+
+FuseVerdict fuse_validate(RomReadFn read, void* ctx, uint32_t min_off,
+                          const FuseRec* rec, FuseKindFn kind) {
+  uint64_t end;
+  uint8_t tb[FUSE_TRAILER_BYTES];
+  uint32_t hdr[0xC0 / 4u];
+  const uint8_t* hb = (const uint8_t*)hdr;
+  FuseTrailer t;
+  GameWin g;
+  uint32_t fnv;
+  if (!read || !rec) return FUSE_BAD_RECORD;
+  if (rec->offset == 0u && rec->size == 0u) return FUSE_NONE;       /* the record check runs first */
+
+  if ((rec->offset & (FUSE_ALIGN - 1u)) || rec->offset < min_off ||
+      rec->size != FUSE_GAME_BYTES)
+    return FUSE_BAD_RECORD;
+  end = (uint64_t)rec->offset + rec->size + FUSE_TRAILER_BYTES + FUSE_TAIL_PAD;
+  if (end >= FUSE_LIMIT) return FUSE_BAD_RECORD;
+
+  if (!read(ctx, rec->offset + rec->size, tb, FUSE_TRAILER_BYTES)) return FUSE_BAD_TRAILER;
+  if (!fuse_trailer_unpack(tb, &t)) return FUSE_BAD_TRAILER;
+  if (t.rom_size != rec->size || t.tail_pad != FUSE_TAIL_PAD || (uint64_t)t.total != end)
+    return FUSE_BAD_TRAILER;
+
+  g.read = read; g.ctx = ctx; g.base = rec->offset; g.size = rec->size;
+  if (!game_read(&g, 0, hdr, sizeof hdr)) return FUSE_WRONG_HEADER;
+  if (memcmp(hb + 0xAC, t.code, 4) != 0 || hb[0xBC] != t.rev) return FUSE_WRONG_HEADER;
+  if (!kind || !kind(game_read, &g, rec->size)) return FUSE_WRONG_HEADER;
+
+  if (!fuse_game_fnv_read(game_read, &g, rec->size, &fnv) || fnv != t.game_fnv)
+    return FUSE_BAD_HASH;
+  return FUSE_OK;
 }

@@ -1966,6 +1966,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * 9 chars) or the detached suffix, whichever is longer; both are well inside budget. */
 #define PDNA_SET_ROM_FMT      "Game ROM:  %s"
 #define PDNA_SET_ROM_NOTSET   "not set"
+#define PDNA_SET_ROM_FUSED_FMT "fused %s"        /* P451: the game appended to this image (validated) */
 #define PDNA_SET_ROM_ARTOFF   "set, art OFF"
 #define PDNA_SET_ROM_GBONLY   "GB only"          /* #412: no Gen-3 ROM, but a Gen 1/2 ROM path is registered */
 #define PDNA_SET_ROM_MAPONLY  "map only"         /* #439: a Gen-3 path is registered and art is on, but no icon tables open (unpinned R/S revision) */
@@ -2141,6 +2142,14 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_RVF_FIX_OMEGA   "Del /PATCH/*.pat, re-copy the .gba, or NOR"
 #define PDNA_RVF_FIX_OTHER   "Re-copy the .gba to the card, then re-check"
 #define PDNA_RVF_BACK        "B  back"
+/* P451: "Check fused game data" (A, only on an image with game data appended). */
+#define PDNA_RVF_FUSE_HINT     "A  check fused game   B  back"
+#define PDNA_RVF_FUSE_HINT_BAD "Fused: %s  A check  B back"
+#define PDNA_RVF_FUSE_RUN      "Checking fused game %lu/%lu MB  B stop"
+#define PDNA_RVF_FUSE_OK       "Fused game data OK: CRC32 matches"
+#define PDNA_RVF_FUSE_DIFF     "FUSED GAME DATA DIFFERS - re-fuse"
+#define PDNA_RVF_FUSE_STOP     "Fused check stopped"
+#define PDNA_RVF_FUSE_NONE     "No fused game data to check"
 
 /* --- row 4: the blind range, on EVERY verdict including the green ones ------ */
 #define PDNA_RVF_BLIND_TAIL  "blind: 0x%06lx..EOF (%luK) = crt0 load images"
@@ -2659,6 +2668,11 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * tests/host_textfit_test.c beside the rest of that file's msg_wait strings.
  * Fixed strings, no siprintf (BACKLOG #34). */
 #define PDNA_ROMHACK_TITLE "ROM HACK"
+/* P451: a fused image whose data failed its boot check (once per boot). */
+#define PDNA_FUSEBAD_TITLE   "FUSED GAME DATA"
+#define PDNA_FUSEBAD_L1      "Failed its check."
+#define PDNA_FUSEBAD_L2_SD   "Using the SD ROM instead."
+#define PDNA_FUSEBAD_L2_NONE "Running without art."
 #define PDNA_ROMHACK_L1    "Read-only until verified."
 #define PDNA_ROMHACK_L2    "Edits could corrupt this save."
 /* app_src_readonly_set()'s why-note for the mon-menu refusal -- drawn at
