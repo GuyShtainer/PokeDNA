@@ -3306,6 +3306,7 @@ static DWORD EWRAM_BSS s_iconrom_clmt[FASTSEEK_ITEMS_FOR(64)];
  * FR_DISK_ERR retries. Both reset at the two open sites. EWRAM_BSS, +8 B. */
 static int     EWRAM_BSS s_iconrom_game;   /* PkGame + 1; 0 = none (.sbss takes zero initialisers only) */
 static uint8_t EWRAM_BSS s_iconrom_derr;
+static uint8_t EWRAM_BSS s_iconrom_ev;     /* ROMFIL_EV_* not yet logged (drained by app_iconrom_log_drain) */
 
 /* Reopen after a card re-mount: fs->id moved, so FatFs refuses the held handle (FR_INVALID_OBJECT). */
 static bool iconrom_reopen(void* rctx) {
@@ -3323,9 +3324,18 @@ static bool iconrom_fatfs_read(void* ctx, uint32_t off, void* dst, uint32_t len)
   (void)ctx;
   if (!s_iconrom_fil_open) return false;
   rmbl_pause();
-  bool ok = rom_fil_read(&s_iconrom_fil, off, dst, len, &s_iconrom_derr, iconrom_reopen, 0);
+  bool ok = rom_fil_read(&s_iconrom_fil, off, dst, len, &s_iconrom_derr, &s_iconrom_ev, iconrom_reopen, 0);
   rmbl_resume();
   return ok;
+}
+
+/* Log what rom_fil_read reported, from a SHALLOW frame (the read itself runs under the party-strip gated
+ * stack subtree and must not carry log_line's printf tail). Called at the top of the browser loop. */
+static void app_iconrom_log_drain(void) {
+  uint8_t ev = s_iconrom_ev;
+  s_iconrom_ev = 0;
+  if (ev & ROMFIL_EV_REOPEN) log_line("rom: reopen after card re-mount");
+  if (ev & ROMFIL_EV_RETRY) log_line("rom: read error, cleared and retried (%u of %u)", (unsigned)s_iconrom_derr, (unsigned)ROMFIL_DISKERR_MAX);
 }
 
 /* ---- E4: the cross-game Gen-3 art rung (pdna_origin_art.h's PdnaG3CrossSource) ----
@@ -13523,6 +13533,7 @@ int main(void) {
     perf_sd_sample(cand, g_save, (uint32_t)sizeof g_save); }
   for (;;) {
     char path[PATH_MAX];
+    app_iconrom_log_drain();                  /* P8 4350/D3: the art handle's reopen/retry events, from a shallow frame */
     if (browse_pick(path, sizeof(path))) view_save(path);
   }
   return 0;

@@ -42,7 +42,7 @@ def pin(name, text, pred, mutate):
 main = rd("pdna_main.c")
 frd = body(main, "iconrom_fatfs_read")
 pin("iconrom_fatfs_read calls rom_fil_read with a reopen fn",
-    main, lambda t: "rom_fil_read(&s_iconrom_fil" in body(t, "iconrom_fatfs_read") and "iconrom_reopen" in body(t, "iconrom_fatfs_read"),
+    main, lambda t: "rom_fil_read(&s_iconrom_fil" in body(t, "iconrom_fatfs_read") and "log_line" not in body(t, "iconrom_fatfs_read") and "iconrom_reopen" in body(t, "iconrom_fatfs_read"),
     lambda t: t.replace("rom_fil_read(&s_iconrom_fil", "romfil_gone(&s_iconrom_fil", 1))
 pin("iconrom_fatfs_read keeps the rmbl_pause bracket",
     main, lambda t: "rmbl_pause();" in body(t, "iconrom_fatfs_read") and "rmbl_resume();" in body(t, "iconrom_fatfs_read"),
@@ -56,6 +56,10 @@ pin("both open sites reset the retry counter (exactly 2)",
 pin("the loop open site keys the reopen on order[i]",
     main, lambda t: "s_iconrom_game = (int)order[i] + 1;" in t,
     lambda t: t.replace("s_iconrom_game = (int)order[i] + 1;", "", 1))
+
+pin("the art events are drained in the browser loop (log_line stays off the gated chain)",
+    main, lambda t: "app_iconrom_log_drain();" in t[t.index("for (;;) {\n    char path[PATH_MAX];"):] and "log_line" not in open(str(ROOT/"source"/"rom_fil_read.c")).read(),
+    lambda t: t.replace("app_iconrom_log_drain();", "", 1))
 
 # ---- every long-lived read-only FIL is accounted for (D3 risk 4: a new one must join this list) ----
 ic = rd("icon_store.c")

@@ -21,9 +21,16 @@ typedef bool (*RomFilReopenFn)(void* rctx);
  * or the mount id moved on (obj.id != fs->id). */
 bool romfil_stale(const FIL* fp);
 
+/* Event bits OR-ed into *ev. The module NEVER logs: it sits under the party-strip gated stack
+ * subtree (PDNA_PARTY_STRIP_NEED) and a varargs log_line there costs ~1.4 KB of newlib printf
+ * on the chain (standing rule 5; measured: gated subtree 7,880 > 7,536). The caller drains
+ * the bits to the log from a shallow frame. */
+#define ROMFIL_EV_REOPEN 1u   /* a stale handle (card re-mount) was reopened */
+#define ROMFIL_EV_RETRY  2u   /* a latched FR_DISK_ERR was cleared and the read retried */
+
 /* Read len bytes at off. `retries` is the caller's per-session FR_DISK_ERR counter (reset
  * by the caller at every open). `reopen` may be NULL (a stale handle then fails). */
 bool rom_fil_read(FIL* fp, uint32_t off, void* dst, uint32_t len,
-                  uint8_t* retries, RomFilReopenFn reopen, void* rctx);
+                  uint8_t* retries, uint8_t* ev, RomFilReopenFn reopen, void* rctx);
 
 #endif

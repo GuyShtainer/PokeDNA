@@ -7,7 +7,6 @@
  * right bytes); the retry is capped per session; FR_INT_ERR is never cleared; a re-mount
  * (fs->id moves) is survived by one reopen that is NOT counted in the cap; romfil_stale
  * matches FatFs's own validate().  Each assertion has a mutant (see the report). */
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -18,13 +17,7 @@
 static int checks, fails;
 #define CHK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 
-static char s_log[16][96]; static int s_nlog;
-void log_line(const char* fmt, ...) {
-  va_list ap; va_start(ap, fmt);
-  if (s_nlog < 16) vsnprintf(s_log[s_nlog], sizeof s_log[0], fmt, ap);
-  s_nlog++; va_end(ap);
-}
-static int log_has(const char* sub) { for (int i = 0; i < s_nlog && i < 16; i++) if (strstr(s_log[i], sub)) return 1; return 0; }
+static uint8_t s_ev;
 
 static FATFS s_fs; static BYTE s_work[FF_MAX_SS * 2];
 #define SZ 65536u
@@ -44,11 +37,11 @@ static void fresh(void) {
   for (uint32_t i = 0; i < SZ; i++) s_data[i] = (uint8_t)(i * 31u + (i >> 8));
   FIL f; UINT bw; f_open(&f, "/rom.gba", FA_WRITE | FA_CREATE_ALWAYS); f_write(&f, s_data, SZ, &bw); f_close(&f);
   f_open(&s_fil, "/rom.gba", FA_READ);
-  s_nlog = 0; s_reopens = 0;
+  s_ev = 0; s_reopens = 0;
 }
 static bool rd(uint32_t off, uint32_t len, uint8_t* retries) {
   memset(s_got, 0xEE, len);
-  return rom_fil_read(&s_fil, off, s_got, len, retries, reopen_cb, 0) && !memcmp(s_got, s_data + off, len);
+  return rom_fil_read(&s_fil, off, s_got, len, retries, &s_ev, reopen_cb, 0) && !memcmp(s_got, s_data + off, len);
 }
 
 int main(void) {
@@ -59,7 +52,7 @@ int main(void) {
   CHK(rd(8192, 512, &r), "one transient read error must be absorbed by the retry");
   CHK(r == 1, "retry counted once (got %u)", r);
   CHK(rd(20000, 512, &r), "the handle must keep working after the retry (err cleared)");
-  CHK(log_has("retry 1"), "retry logged");
+  CHK(s_ev == ROMFIL_EV_RETRY, "retry event reported (ev=%u)", s_ev);
 
   /* 2. cap: reads that keep failing stop after ROMFIL_DISKERR_MAX retries */
   fresh(); r = 0;
@@ -85,7 +78,7 @@ int main(void) {
   CHK(rd(12288, 512, &r), "read after re-mount must succeed via the reopen");
   CHK(s_reopens == 1, "exactly one reopen (got %d)", s_reopens);
   CHK(r == 0, "the reopen is not counted in the FR_DISK_ERR cap (got %u)", r);
-  CHK(log_has("reopen after card re-mount"), "reopen logged");
+  CHK(s_ev == ROMFIL_EV_REOPEN, "reopen event reported (ev=%u)", s_ev);
   CHK(rd(40000, 512, &r) && s_reopens == 1, "no second reopen on a live handle");
 
   /* 5. unmount (fs_type 0) is stale too; a failing reopen fails the read, no crash */
@@ -98,7 +91,7 @@ int main(void) {
 
   /* 6. a stale handle with no reopen function fails cleanly */
   fresh(); r = 0; f_mount(&s_fs, "", 1);
-  CHK(!rom_fil_read(&s_fil, 0, s_got, 16, &r, 0, 0), "stale + no reopen = false");
+  CHK(!rom_fil_read(&s_fil, 0, s_got, 16, &r, &s_ev, 0, 0), "stale + no reopen = false");
 
   printf("romfil: %d checks, %d failure(s)\n", checks, fails);
   return fails ? 1 : 0;

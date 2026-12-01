@@ -1,6 +1,5 @@
 /* rom_fil_read.c -- see rom_fil_read.h. Pure C: FatFs + log only (no tonc). */
 #include "rom_fil_read.h"
-#include "log.h"
 
 bool romfil_stale(const FIL* fp) {
   if (!fp) return true;
@@ -21,19 +20,19 @@ static FRESULT rf_once(FIL* fp, uint32_t off, void* dst, uint32_t len, bool forc
 }
 
 bool rom_fil_read(FIL* fp, uint32_t off, void* dst, uint32_t len,
-                  uint8_t* retries, RomFilReopenFn reopen, void* rctx) {
-  if (!fp || !dst || !retries) return false;
+                  uint8_t* retries, uint8_t* ev, RomFilReopenFn reopen, void* rctx) {
+  if (!fp || !dst || !retries || !ev) return false;
   bool force = false;
   if (romfil_stale(fp)) {
     if (!reopen || !reopen(rctx)) return false;
-    log_line("rom: reopen after card re-mount");
+    *ev |= ROMFIL_EV_REOPEN;
     force = true;   /* a fresh handle sits at 0; seek unconditionally */
   }
   FRESULT fr = rf_once(fp, off, dst, len, force);
   if (fr == FR_OK) return true;
   if (fr != FR_DISK_ERR || *retries >= ROMFIL_DISKERR_MAX) return false;   /* FR_INT_ERR etc: never cleared */
   (*retries)++;
-  log_line("rom: read error, retry %u of %u", (unsigned)*retries, (unsigned)ROMFIL_DISKERR_MAX);
+  *ev |= ROMFIL_EV_RETRY;
   fp->err = 0;   /* drop the latch; the fastseek table stays valid */
   return rf_once(fp, off, dst, len, true) == FR_OK;
 }
