@@ -67,6 +67,16 @@ pin("4310 refusal sits after the resync call and before `if (repacked)`",
     dh,
     lambda t: before(t, "pdna_bank_serial_resync(stored_max)", REF) and before(t, REF, "if (repacked)"),
     lambda t: t.replace(REF, "/*X*/", 1).replace("if (collided) {", REF + " return recs; }\n    if (collided) {", 1))
+def hoist(t):
+    s = t.index(REF); e = t.index("}\n", t.index("return recs;", s)) + 2
+    u = t.index("if (unpacked) {")
+    return t[:u] + t[s:e] + "    " + t[u:s] + t[e:]
+
+
+pin("4310 refusal sits after the repack (a rolled-back counter is repaired, not refused)",
+    dh,
+    lambda t: before(t, "repacked = true;", REF),
+    hoist)
 pin("4310 refusal sits before `if (collided)` (not moved below the clash check)",
     dh,
     lambda t: before(t, REF, "if (collided) {"),
