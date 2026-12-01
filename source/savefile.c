@@ -201,7 +201,10 @@ static FileMatch file_matches(const char* path, const uint8_t* buf, uint32_t len
  * Removal is done by the caller (f_unlink_keep_chain) and the pass re-run, at most SF_HEAL_MAX times:
  * every removal deletes one group member, so the loop makes progress and the bound is a hard cap. */
 #define SF_HEAL_MAX 8
-static uint32_t EWRAM_BSS s_heal_last;      /* FNV-1a of the keeper healed last (0 = none) -- D7 */
+#define SF_HEAL_SEEN 4
+static uint16_t EWRAM_BSS s_heal_seen[SF_HEAL_SEEN];   /* D7: 16-bit FNV-1a of (victim, keeper) for each repair that COMPLETED, newest first (0 = empty slot). A hash
+                                                        * collision can only refuse a write (safe side); a pair is one (file, operation), so a repaired .bak never
+                                                        * locks out the save's own repair. */
 
 typedef struct { DWORD vc; int n; bool kfound; bool orphan; } HealInfo;
 
@@ -210,11 +213,18 @@ static bool name_eq(const char* a, const char* b) {
   while (*a && *b) { if (lc_ascii(*a) != lc_ascii(*b)) return false; a++; b++; }
   return *a == 0 && *b == 0;
 }
-static uint32_t fnv_lc(const char* s) {
+/* The D7 key of one repair: FNV-1a over victim, a separator, keeper, folded to 16 bits (never 0). */
+static uint16_t heal_key(const char* victim, const char* keeper) {
   uint32_t h = 2166136261u;
-  while (*s) { h ^= (uint8_t)lc_ascii(*s++); h *= 16777619u; }
-  return h ? h : 1u;
+  while (*victim) { h ^= (uint8_t)lc_ascii(*victim++); h *= 16777619u; }
+  h ^= '|'; h *= 16777619u;
+  while (*keeper) { h ^= (uint8_t)lc_ascii(*keeper++); h *= 16777619u; }
+  h = (h >> 16) ^ (h & 0xFFFFu);
+  return h ? (uint16_t)h : (uint16_t)1u;
 }
+static bool heal_seen(uint16_t k) { int i; for (i = 0; i < SF_HEAL_SEEN; i++) if (s_heal_seen[i] == k) return true; return false; }
+static void heal_note(uint16_t k) { int i; for (i = SF_HEAL_SEEN - 1; i > 0; i--) s_heal_seen[i] = s_heal_seen[i - 1]; s_heal_seen[0] = k; }
+
 /* Index of the last '/' in `path`, or -1. */
 static int last_slash(const char* path) {
   int i, at = -1;
@@ -255,7 +265,7 @@ static int heal_pass(char* p, unsigned dlen, const char* vbase, const char* kbas
   return rc;
 }
 
-void sf_alias_heal_session_reset(void) { s_heal_last = 0; }
+void sf_alias_heal_session_reset(void) { int i; for (i = 0; i < SF_HEAL_SEEN; i++) s_heal_seen[i] = 0; }
 
 __attribute__((noinline))
 SfStatus sf_alias_heal(const char* victim, const char* keeper) {
@@ -263,12 +273,13 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
   HealInfo hi;
   int dl, kdl, rounds, r;
   unsigned dlen;
-  uint32_t h;
+  uint16_t hk;
   const char* kbase = NULL;
   bool orphan = false;
   int removed = 0;
   FRESULT fv;
   if (!victim || !keeper) return SF_ERR_LAYOUT;
+  hk = heal_key(victim, keeper);                           /* the ORIGINAL pair: orphan mode swaps `victim` below */
   fv = f_stat(victim, 0);
   if (fv != FR_OK && fv != FR_NO_FILE && fv != FR_NO_PATH) return SF_ERR_OPEN;   /* a read refusal is not "absent": the caller would free a chain another name owns */
   if (fv != FR_OK) {
@@ -294,8 +305,7 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
   if (hi.vc == 0) return SF_OK;                            /* an empty file owns no cluster */
   if (heal_pass(p, dlen, victim + dl + 1, kbase, 1, &hi) < 0) return SF_ERR_OPEN;
   if (hi.n < 2) return SF_OK;                              /* no twin */
-  h = fnv_lc(keeper);
-  if (h == s_heal_last) {                                  /* D7: a repair of this keeper already COMPLETED this session */
+  if (heal_seen(hk)) {                                     /* D7 (fix once, then refuse): a repair of this very (name, keeper) already COMPLETED this session */
     log_line("write: %s has a second name AGAIN - refusing the write", keeper);
     return SF_ERR_ALIAS;
   }
@@ -308,7 +318,7 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
     removed++;
     p[dlen] = 0;                                           /* back to the folder path for the next pass */
   }
-  if (removed) s_heal_last = h;                                        /* D7 counts a finished repair only: a card hiccup mid-repair may retry */
+  if (removed) heal_note(hk);                              /* D7 counts a COMPLETED repair only: a card hiccup (SF_ERR_OPEN) before this line arms nothing */
   return SF_OK;
 }
 

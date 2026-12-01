@@ -515,6 +515,59 @@ static void t_f1_read_refusal_one(int fi, int which) {
 }
 static void t_f1_read_refusal(int fi) { t_f1_read_refusal_one(fi, 0); t_f1_read_refusal_one(fi, 1); }
 
+/* P8 A3 F4 (D7: fix once, then refuse): the lockout key is the (name, keeper) PAIR of one repair, armed only by a repair
+ * that COMPLETED. (a) a repaired backup alias does not lock out the save's own repair; (b) another file is independent;
+ * (c) the SAME pair twice refuses; (d) a read refusal mid-heal arms nothing: the retry repairs. */
+#define Q "/d/box08.box.dat"
+static void f4_setup(int fi) {
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr(P, s_a, N); fx_wr(Q, s_a, N);
+  fx_remount(); sf_alias_heal_session_reset();
+}
+static void t_f4_key(int fi) {
+  SfStatus st;
+  f4_setup(fi);
+  alias_to(fi, P ".baktmp", P);
+  st = sf_alias_heal(P ".baktmp", P);
+  CHECK(st == SF_OK && !fx_exists(P ".baktmp"), "%s F4: first repair of .baktmp -> %s", fx_name[fi], sf_status_str(st));
+  alias_to(fi, P ".tmp", P);
+  st = sf_alias_heal(P ".tmp", P);
+  CHECK(st == SF_OK && !fx_exists(P ".tmp"), "%s F4a: a backup repair must not lock out the save's repair (%s)", fx_name[fi], sf_status_str(st));
+  alias_to(fi, Q ".tmp", Q);
+  st = sf_alias_heal(Q ".tmp", Q);
+  CHECK(st == SF_OK && !fx_exists(Q ".tmp"), "%s F4b: another file's repair is independent (%s)", fx_name[fi], sf_status_str(st));
+  alias_to(fi, P ".tmp", P);
+  st = sf_alias_heal(P ".tmp", P);
+  CHECK(st == SF_ERR_ALIAS && fx_exists(P ".tmp"), "%s F4c: the SAME pair twice refuses and touches nothing (%s)", fx_name[fi], sf_status_str(st));
+  alias_to(fi, P ".baktmp", P);
+  st = sf_alias_heal(P ".baktmp", P);
+  CHECK(st == SF_ERR_ALIAS, "%s F4c: .baktmp repeated refuses too (%s)", fx_name[fi], sf_status_str(st));
+}
+static void t_f4_refusal(int fi) {
+  unsigned long k, r0, span;
+  int armed = 0, repaired = 0;
+  f4_setup(fi);
+  alias_to(fi, P ".tmp", P);
+  sf_alias_heal_session_reset();
+  rd_snapshot();
+  fx_knobs_off(); r0 = rd_reads; (void)sf_alias_heal(P ".tmp", P); span = rd_reads - r0;
+  for (k = 0; k <= span + 2; k++) {
+    SfStatus s1, s2; XcheckReport r;
+    rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+    rd_fail_read_at = (long)k;
+    s1 = sf_alias_heal(P ".tmp", P);
+    fx_knobs_off(); fx_remount();
+    s2 = sf_alias_heal(P ".tmp", P);
+    r = fx_xcheck("F4 refusal");
+    if (s1 == SF_OK) continue;                      /* the refusal missed the heal (or came after): nothing to prove here */
+    repaired++;
+    if (s2 != SF_OK || r.crosslinks != 0 || fx_exists(P ".tmp")) { armed++; printf("    %s F4 k=%lu: first %s, retry %s, crosslinks=%d\n", fx_name[fi], k, sf_status_str(s1), sf_status_str(s2), (int)r.crosslinks); }
+  }
+  printf("  %s F4 read refusal inside the heal: %d refused points, %d left the retry blocked\n", fx_name[fi], repaired, armed);
+  CHECK(repaired >= 1, "%s F4d: no refused point found (the test cannot go RED)", fx_name[fi]);
+  CHECK(armed == 0, "%s F4d: %d refusals left the retry blocked or the alias in place", fx_name[fi], armed);
+}
+
 /* F2e mode switch: a rolling backup aliased on .baktmp, then a full shelf, and the reverse. */
 static void t_f2e_modes(int fi) {
   XcheckReport r;
@@ -565,6 +618,8 @@ int main(void) {
     t_f2e_modes(fi);
     t_delete_site(fi);
     t_f1_read_refusal(fi);
+    t_f4_key(fi);
+    t_f4_refusal(fi);
     t_log(fi, 1);
     t_log(fi, 0);
     t_bank_meta(fi);
