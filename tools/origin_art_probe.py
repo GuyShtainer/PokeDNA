@@ -50,7 +50,7 @@ def build_inputs(image: Path, roms: Path) -> dict:
     run(helper, "put", OUT / "fr_tmp.sav", OUT / "fr81.bin", 0, 2, OUT / "fr_with_em.sav")         # slot1 Em-origin, slot2 FR-origin
     imgs = {}
     for rom in ("Emerald", "FireRed"):
-        run("python3", HERE / "fuse_rom.py", image, roms / f"{rom}.gba", "-o", OUT / f"rom_{rom}.gba")
+        run("python3", HERE / "fuse_rom.py", image, roms / f"{rom}.gba", "-o", OUT / f"rom_{rom}.gba", "--yes")
         for sess, sav in (("E", "em_with_fr"), ("F", "fr_with_em")):
             out = OUT / f"{sess}_{rom}.gba"
             run("python3", HERE / "fuse_sav.py", OUT / f"rom_{rom}.gba", OUT / f"{sav}.sav", "-o", out)
