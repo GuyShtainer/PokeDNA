@@ -380,6 +380,9 @@ static void legacy(Cfg* c, unsigned poke) {
 /* ---- P470-FF2 D1: a FAT-chained folder whose last cluster is the last entry of a FAT sector (cluster 127, 512 B FAT sectors).
  * The create that stretches the folder into 128 writes 127->128 and 128's EOC in two different FAT sectors; the EOC must be on
  * the card first. Cut at every write (torn 0 and 256), then 40 later creates in the folder must succeed. */
+/* tear offsets: bytes of the torn sector that still land (P470-FF2 D2: not only 0 and 256 -- a 32 B entry can sit on either side of any of them) */
+static const int TEARS[5] = { 0, 128, 224, 256, 384 };
+#define NTEAR 5
 static unsigned long n_fatsec = 0;
 static DWORD fat_at(DWORD c) { unsigned char* f = rd_sector((unsigned)g_fs.fatbase + (unsigned)(c * 4 / 512)); unsigned o = (c * 4) % 512; return f[o] | (f[o+1] << 8) | (f[o+2] << 16) | ((DWORD)f[o+3] << 24); }
 static int fatsec_build(unsigned stretch_to) {   /* leaves the volume one create short of stretching /d into cluster stretch_to */
@@ -406,11 +409,11 @@ static void fatsec_probe(void) {
   { unsigned long w0; knobs_off(); rd_snapshot(); w0 = rd_writes = 0; (void)w0;
     { char n2[96]; snprintf(n2, sizeof n2, DIRP "/g%08u", 999u); (void)wr(n2, NULL, 0); } W = (long)rd_writes; }
   if (W < 1) { printf("FAIL: fatsec op wrote nothing\n"); fails++; return; }
-  for (tear = 0; tear < 2; tear++) for (k = 0; k <= W; k++) {
+  for (tear = 0; tear < NTEAR; tear++) for (k = 0; k <= W; k++) {
     rd_restore(); knobs_off(); remount();
-    rd_cut_sectors = k; rd_cut_torn = tear ? 256 : 0;
+    rd_cut_sectors = k; rd_cut_torn = TEARS[tear];
     snprintf(nm, sizeof nm, DIRP "/g%08u", 999u); (void)wr(nm, NULL, 0);
-    knobs_off(); snprintf(g_where, sizeof g_where, "[fatsec127 k=%ld tear=%d]", k, tear);
+    knobs_off(); snprintf(g_where, sizeof g_where, "[fatsec127 k=%ld tear=%d]", k, TEARS[tear]);
     if (!remount()) { CHECK(0, "remount %s", g_where); continue; }
     xcheck_fs(&g_fs, &r, NULL);
     CHECK(r.errors == 0, "fatsec xcheck '%s' %s", r.first, g_where);
@@ -420,23 +423,50 @@ static void fatsec_probe(void) {
   }
 }
 
+
+/* ---- P470-FF2 D2: a rename whose old and new sets share ONE sector (cs 2048). Before D2 a single-sector new set was written
+ * live (0x85) in the same write as the old set's removal, so a sub-sector tear could lose both names. ---- */
+static unsigned long n_samesec = 0;
+static void samesec_probe(void) {
+  long W, k; unsigned t, i; char nm[48], a[96], b[96]; unsigned char d[60];
+  if (!mkvol(2048) || f_mkdir(DIRP) != FR_OK) { printf("FAIL: samesec build\n"); fails++; return; }
+  tname(nm, 11, 'A'); dpath(a, nm); pat(d, 60, 7);
+  if (!wr(a, d, 60)) { printf("FAIL: samesec seed\n"); fails++; return; }
+  tname(nm, 35, 'D'); dpath(b, nm); pat(s_pat, 40, 9);
+  if (!wr(b, s_pat, 40)) { printf("FAIL: samesec dummy\n"); fails++; return; }
+  tname(nm, 11, 'B'); dpath(b, nm);
+  knobs_off(); remount(); rd_snapshot(); rd_writes = 0; (void)f_rename(a, b); W = (long)rd_writes;
+  if (W < 1) { printf("FAIL: samesec rename wrote nothing\n"); fails++; return; }
+  for (t = 0; t < NTEAR; t++) for (k = 0; k <= W; k++) {
+    unsigned char dd[60]; int ha, hb;
+    rd_restore(); knobs_off(); remount();
+    rd_cut_sectors = k; rd_cut_torn = TEARS[t];
+    (void)f_rename(a, b);
+    knobs_off(); snprintf(g_where, sizeof g_where, "[samesec k=%ld tear=%d]", k, TEARS[t]);
+    if (!remount()) { CHECK(0, "remount %s", g_where); continue; }
+    pat(dd, 60, 7); ha = holds(a, dd, 60); hb = holds(b, dd, 60);
+    CHECK(ha || hb, "samesec BOTH NAMES LOST %s", g_where);
+    (void)i; n_samesec++;
+  }
+}
+
 static unsigned long sweep(Cfg* c) {
   long W, k; int tear; unsigned long runs = 0;
   if (!build(c)) { printf("FAIL: build %s cs=%u frag=%u B=%u j=%u L=%u\n", op_name[c->op], c->cs, c->frag, c->B, c->j, c->L); fails++; return 0; }
   rd_snapshot();
   rd_writes = 0; do_op(c); W = (long)rd_writes; g_W = W;
   if (W < 1) { printf("FAIL: op wrote nothing %s tgt=%s nd=%u p=%u\n", op_name[c->op], c->tgt, g_nd, c->p); fails++; return 0; }
-  for (tear = 0; tear < 2; tear++) {
+  for (tear = 0; tear < NTEAR; tear++) {
     for (k = 0; k <= W; k++) {
       rd_restore(); knobs_off(); remount();
       if (c->op == OP_SF) { sf_remount_session_reset(); sf_alias_heal_session_reset(); }
-      rd_cut_sectors = k; rd_cut_torn = tear ? 256 : 0;
+      rd_cut_sectors = k; rd_cut_torn = TEARS[tear];
       do_op(c);
       if (rd_cut_fired) n_cut_fired++;
       raw_scan(c->op);
       if (getenv("TEAR_DUMP") && (k == 3 || k == W)) { unsigned q; unsigned char* fb = rd_sector((unsigned)g_fs.fatbase); printf("k=%ld fat(csize %u fatbase %lu db %lu):", k, g_fs.csize, (unsigned long)g_fs.fatbase, (unsigned long)g_fs.database); for (q = 2; q < 46; q++) printf(" %u:%x", q, (unsigned)(fb[q*4]|(fb[q*4+1]<<8)|(fb[q*4+2]<<16)|((unsigned)fb[q*4+3]<<24))); printf("\n"); { DIR dd; f_opendir(&dd, DIRP); printf("dir sclust %u stat %u objsize %lu\n", (unsigned)dd.obj.sclust, dd.obj.stat, (unsigned long)dd.obj.objsize); } }
       if (getenv("TEAR_TRACE")) { unsigned ch2[64], n2 = rd_changed(ch2, 64), q; printf("k=%ld tear=%d changed:", k, tear); for (q = 0; q < n2 && q < 64; q++) printf(" %u", ch2[q]); printf("\n"); }
-      oracle(c, k, tear);
+      oracle(c, k, TEARS[tear]);
       runs++; op_runs[c->op]++;
     }
   }
@@ -466,6 +496,7 @@ int main(void) {
   }
   { unsigned poke; for (cs = 0; cs < 2; cs++) for (fr = 0; fr < 2; fr++) for (bi = 0; bi < 2; bi++) for (li = 0; li < 3; li++) for (j = 1; j < nents(LL[li]); j++) for (poke = 0; poke < 4; poke++) {
     Cfg c; memset(&c, 0, sizeof c); c.cs = CS[cs]; c.frag = fr; c.B = BB[bi]; c.j = j; c.L = LL[li]; legacy(&c, poke); } }
+  samesec_probe(); printf("samesec rename probe: %lu cut cases\n", n_samesec);
   fatsec_probe(); printf("fatsec probe (cluster 127 -> 128): %lu cut cases\n", n_fatsec);
   printf("legacy torn sets (older writer): %lu cases\n", n_legacy);
   /* coverage: the sweep must have reached the windows it claims to cover */

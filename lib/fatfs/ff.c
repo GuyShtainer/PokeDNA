@@ -2278,22 +2278,21 @@ static FRESULT store_xdir (
 )
 {
 	FRESULT res;
-	UINT nent, nall;
+	UINT nent;
 	FATFS *fs = dp->obj.fs;
 	BYTE *dirb = fs->dirbuf;	/* Pointer to the directory entry block 85+C0+C1s */
-	int fresh = 0;				/* 1: a NEW set that spans two or more sectors */
+	int fresh = 0;				/* 1: a NEW set (primary slot not in use) */
 
 	/* Create set sum (over the FINAL 0x85 primary) */
 	st_word(dirb + XDIR_SetSum, xdir_sum(dirb));
-	nall = nent = dirb[XDIR_NumSec] + 1;
+	nent = dirb[XDIR_NumSec] + 1;
 
-	/* P470-FF2: a new set (its slot's primary is not in use) that straddles a sector boundary goes down with the primary
-	 * NOT in use (0x05), so a cut between its sectors leaves a free slot plus orphan secondaries, never a live primary
-	 * with a missing tail. The primary sector is rewritten last, alone, to switch it on. */
+	/* P470-FF2: EVERY new set (its slot's primary is not in use), one sector or several, goes down with the primary NOT in
+	 * use (0x05), so a cut (or a sub-sector tear) leaves a free slot plus orphan secondaries, never a live primary with a
+	 * missing tail. The tail sectors are synced, then the primary sector is rewritten alone to switch it on. */
 	res = dir_sdi(dp, dp->blk_ofs);
 	if (res == FR_OK) res = move_window(fs, dp->sect);
-	if (res == FR_OK && (dp->dir[XDIR_Type] & 0x80) == 0 &&
-		(dp->blk_ofs + (nall - 1) * SZDIRE) / SS(fs) != dp->blk_ofs / SS(fs)) {
+	if (res == FR_OK && (dp->dir[XDIR_Type] & 0x80) == 0) {
 		fresh = 1;
 		dirb[XDIR_Type] = ET_FILEDIR & 0x7F;
 	}
@@ -2312,7 +2311,8 @@ static FRESULT store_xdir (
 	if (fresh) {
 		dirb[XDIR_Type] = ET_FILEDIR;
 		if (res == FR_OK) res = dir_sdi(dp, dp->blk_ofs);
-		if (res == FR_OK) res = move_window(fs, dp->sect);	/* flushes the last secondary sector first */
+		if (res == FR_OK) res = sync_window(fs);			/* the 0x05 set is on the card before the switch-on (one sector: its own write) */
+		if (res == FR_OK) res = move_window(fs, dp->sect);
 		if (res == FR_OK) {
 			dp->dir[XDIR_Type] = ET_FILEDIR;			/* switch the set on: one single-sector write */
 			fs->wflag = 1;
