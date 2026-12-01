@@ -79,6 +79,14 @@ pin("the Fuse row opens the writer screen", main,
     lambda t: "else if (a == 5) { fuse_write_screen(); return; }" in t,
     lambda t: t.replace("else if (a == 5) { fuse_write_screen(); return; }", "else if (a == 5) { return; }", 1))
 
+# P451 review F3: pass 3 runs after the swap, so B must neither cancel it nor be advertised there.
+pin("fuse_progress: B only cancels before pass 3", main,
+    lambda t: "if (pass < 2 && key_hit(KEY_B)) c->cancel = 1;" in t,
+    lambda t: t.replace("if (pass < 2 && key_hit(KEY_B)) c->cancel = 1;", "if (key_hit(KEY_B)) c->cancel = 1;", 1))
+pin("fuse_progress: no 'B  cancel' footer in pass 3", main,
+    lambda t: 'pass < 2 ? "B  cancel" : "final check: please wait"' in t,
+    lambda t: t.replace('pass < 2 ? "B  cancel" : "final check: please wait"', '"B  cancel"', 1))
+
 # The firmware must hold the record magic exactly ONCE (the g_pdna_fuse initialiser): tools/fuse_rom.py refuses an
 # image with two. fuse_rec_pack's copy once slipped in as a plain array and made every real build unfusable.
 def magic_free(text):
