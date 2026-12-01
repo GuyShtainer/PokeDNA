@@ -105,11 +105,57 @@ static int order_undo_case(void){
   return fail;
 }
 
+/* P460 #4240: byte-exact raw dex snapshot. Catch ALL (every species owned+seen, National on) -> raw put
+ * must give back EVERY SB1/SB2 byte of the pre-image, including states no per-species loop can reach. */
+static uint8_t raw_pre1[1<<16], raw_pre2[1<<13], raw_snap[G3_DEX_RAW_BYTES];
+static void raw_prep(PkGame g, int mode){
+  uint32_t x = 0x1234567u + (uint32_t)g * 77u + (uint32_t)mode;
+  for (size_t i=0;i<sizeof nsb1;i++){ x = x*1664525u + 1013904223u; nsb1[i]=(uint8_t)(x>>24); }
+  for (size_t i=0;i<sizeof nsb2;i++){ x = x*1664525u + 1013904223u; nsb2[i]=(uint8_t)(x>>24); }
+  int s1 = g==PK_EMERALD ? 0x988 : 0x5F8, s2 = g==PK_EMERALD ? 0x3B24 : 0x3A18;
+  for (int b=0;b<49;b++){ nsb2[0x28+b]=0; nsb2[0x5C+b]=0; nsb1[s1+b]=0; nsb1[s2+b]=0; }
+  pk_dex_set_seen(nsb1,nsb2,g,217,true);                           /* seen2 #217 ... */
+  nsb2[0x5C+27] &= (uint8_t)~1u; nsb1[s1+27] &= (uint8_t)~1u;      /* ... with seenA and seen1 clear */
+  pk_dex_set_owned(nsb2,25,true);                                  /* owned without seen */
+  pk_dex_set_seen(nsb1,nsb2,g,7,true);
+  pk_dex_set_national(nsb1,nsb2,g,false);                          /* trio fully off, then per mode */
+  int magic_off = g==PK_FRLG ? 0x1B : 0x1A; uint8_t magic = g==PK_FRLG ? 0xB9 : 0xDA;
+  int var_off = g==PK_FRLG ? 0x1000+0x4E*2 : g==PK_EMERALD ? 0x139C+0x46*2 : 0x1340+0x46*2;
+  if (mode==0){ nsb2[magic_off]=magic; nsb1[var_off]=0; nsb1[var_off+1]=0;   /* magic on, var 0, flag off */
+                nsb2[0x18]=3; nsb2[0x19]= g==PK_EMERALD ? 1 : 0; }         /* order 3, Emerald view 1 */
+  else        { nsb2[0x18]=5; nsb2[0x19]=0; }                              /* fully locked, order 5 */
+}
+static int raw_case(const char* tag, PkGame g, int mode){
+  int fail=0;
+  raw_prep(g,mode);
+  memcpy(raw_pre1,nsb1,sizeof nsb1); memcpy(raw_pre2,nsb2,sizeof nsb2);
+  pk_dex_raw_get(nsb1,nsb2,g,raw_snap);
+  for (int n=1;n<=G3_DEX_NAT_MAX;n++){ pk_dex_set_owned(nsb2,(uint16_t)n,true); pk_dex_set_seen(nsb1,nsb2,g,(uint16_t)n,true); }
+  pk_dex_set_national(nsb1,nsb2,g,true);
+  if (!memcmp(raw_pre1,nsb1,sizeof nsb1) && !memcmp(raw_pre2,nsb2,sizeof nsb2)){ printf("  %s: Catch ALL changed nothing (test is vacuous)\n",tag); fail++; }
+  pk_dex_raw_put(nsb1,nsb2,g,raw_snap);
+  int d1=memcmp(raw_pre1,nsb1,sizeof nsb1), d2=memcmp(raw_pre2,nsb2,sizeof nsb2);
+  printf("  %s mode %d: SB1 %s, SB2 %s\n",tag,mode,d1?"DIFFERS":"identical",d2?"DIFFERS":"identical");
+  if (d1||d2) fail++;
+  return fail;
+}
+static int raw_dex_case(void){
+  int fail=0;
+  printf("Raw dex snapshot (#4240):\n");
+  fail += raw_case("EM  ",PK_EMERALD,0); fail += raw_case("EM  ",PK_EMERALD,1);
+  fail += raw_case("FRLG",PK_FRLG,0);    fail += raw_case("FRLG",PK_FRLG,1);
+  fail += raw_case("RS  ",PK_RS,0);      fail += raw_case("RS  ",PK_RS,1);
+  pk_dex_raw_get(NULL,nsb2,PK_EMERALD,raw_snap); pk_dex_raw_put(nsb1,NULL,PK_EMERALD,raw_snap);
+  printf("%s\n\n", fail?"raw dex (#4240): FAIL":"raw dex (#4240): OK");
+  return fail;
+}
+
 int main(int c, char** v){
   int fail=0;
   fail += natl_roundtrip();
   fail += natl_view_case();
   fail += order_undo_case();
+  fail += raw_dex_case();
   for (int a=1;a<c;a++){
     FILE* f=fopen(v[a],"rb"); if(!f)continue; size_t n=fread(save,1,sizeof save,f); fclose(f);
     Gen3SaveInfo info; if(!gen3_parse(save,(uint32_t)n,&info)){printf("%s parse fail\n",v[a]);fail++;continue;}

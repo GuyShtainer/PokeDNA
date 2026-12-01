@@ -1,3 +1,4 @@
+#include <string.h>
 #include "gen3_dex.h"
 #include "gen3_flags.h"   /* pk_flag_get / pk_flag_set for FLAG_SYS_NATIONAL_DEX */
 
@@ -97,4 +98,34 @@ uint8_t pk_dex_order_get(const uint8_t* sb2, PkGame g) {
 }
 void pk_dex_order_set(uint8_t* sb2, PkGame g, uint8_t v) {
   if (sb2 && g == PK_EMERALD) sb2[DEX_POKEDEX + 0x00] = v;
+}
+
+/* P460 #4240: byte-exact dex snapshot/restore, see gen3_dex.h. 49 = ceil(386 / 8). */
+#define DEX_ARR 49
+void pk_dex_raw_get(const uint8_t* sb1, const uint8_t* sb2, PkGame g, uint8_t out[G3_DEX_RAW_BYTES]) {
+  if (!sb1 || !sb2 || !out) return;
+  int s1, s2; dex_sb1_seen(g, &s1, &s2);
+  NatlParams p = natl_params(g);
+  memcpy(out,               sb2 + DEX_OWNED, DEX_ARR);
+  memcpy(out + DEX_ARR,     sb2 + DEX_SEENA, DEX_ARR);
+  memcpy(out + 2 * DEX_ARR, sb1 + s1,        DEX_ARR);
+  memcpy(out + 3 * DEX_ARR, sb1 + s2,        DEX_ARR);
+  memcpy(out + 4 * DEX_ARR, sb2 + DEX_POKEDEX, 4);
+  out[4 * DEX_ARR + 4] = sb1[p.var_off];
+  out[4 * DEX_ARR + 5] = sb1[p.var_off + 1];
+  out[4 * DEX_ARR + 6] = pk_flag_get(sb1, g, p.flag) ? 1 : 0;
+}
+
+void pk_dex_raw_put(uint8_t* sb1, uint8_t* sb2, PkGame g, const uint8_t in[G3_DEX_RAW_BYTES]) {
+  if (!sb1 || !sb2 || !in) return;
+  int s1, s2; dex_sb1_seen(g, &s1, &s2);
+  NatlParams p = natl_params(g);
+  memcpy(sb2 + DEX_OWNED, in,               DEX_ARR);
+  memcpy(sb2 + DEX_SEENA, in + DEX_ARR,     DEX_ARR);
+  memcpy(sb1 + s1,        in + 2 * DEX_ARR, DEX_ARR);
+  memcpy(sb1 + s2,        in + 3 * DEX_ARR, DEX_ARR);
+  memcpy(sb2 + DEX_POKEDEX, in + 4 * DEX_ARR, 4);
+  sb1[p.var_off]     = in[4 * DEX_ARR + 4];
+  sb1[p.var_off + 1] = in[4 * DEX_ARR + 5];
+  pk_flag_set(sb1, g, p.flag, in[4 * DEX_ARR + 6] != 0);
 }
