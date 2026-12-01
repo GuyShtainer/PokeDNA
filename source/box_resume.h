@@ -45,10 +45,12 @@ int bres_gen_ok(int known, uint16_t stored, uint16_t cur_after_acquire);
 int bres_slot_skip(int kept_occ, uint16_t kept_species, uint8_t kept_form, uint8_t kept_egg,
                    uint16_t new_species, uint8_t new_form, int new_egg);
 
-/* A skipped slot whose pose cache was lost: what `cheap` to hand finish_slot_pose.
- * 1 = cheap source (pose_ok, no cache), 0 = cached source (refetch frame 1),
- * pose_ok 0 (a non-cheap source with no swap cache, or a pose fetch that failed) -> 0: the icon is still
- * kept and finish_slot_pose re-derives exactly what the full path would (a bob, or a fresh cache fill). */
+/* A skipped slot whose swap cache is NOT still ours (the borrow was used by another screen): what `cheap` to
+ * hand finish_slot_pose, or -1 = take the full per-slot path.
+ *   pose_ok 1, cache_bit 0 -> 1  (a cheap cart source: finish_slot_pose re-reads frame 1 with a memcpy)
+ *   pose_ok 1, cache_bit 1 -> -1 (a cached SD/ROM source whose cache is gone: refilling it is a verified SD
+ *                                 fetch per slot, which only the planned full path batches -- reload it)
+ *   pose_ok 0              ->  0 (no pose to restore: a source with no swap cache, or a fetch that failed) */
 int bres_skip_cheap(int pose_ok, int cache_bit);
 
 /* ---- A2: the decoded-wallpaper cache in the g_entries tail ---- */
