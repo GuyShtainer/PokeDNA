@@ -57,7 +57,7 @@ PY_TESTS = ["tests/host_maplist_borrow_sites_test.py", "tests/host_pickex_contra
             "tests/host_lift_why_gate_test.py", "tests/host_first_lift_repage_test.py",
             "tests/host_gb_carry_session_exit_test.py",
             "tests/host_gb_move_pick_test.py", "tests/host_box_resume_test.py",
-            "tests/host_browser_parity_test.py",
+            "tests/host_browser_parity_test.py", "tests/host_cfg_stack_pin_test.py",
             "tests/host_gb_grid_ops_test.py",
             "tests/host_gb_item_pick_test.py", "tests/host_zt_item_list_test.py",
             "tests/host_gb_grid_blocked_test.py", "tests/host_gb_visitors_note_sites_test.py", "tests/host_bank_move_step_name_test.py", "tests/host_settings_close_saves_test.py",
