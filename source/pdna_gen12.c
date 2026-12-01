@@ -3338,7 +3338,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
       if (cand.state == XR_STATE_PENDING) {
         /* P470-PASTE step 4 (F5a): a PENDING entry is never removable (S11.8) -- it is what a double failure left
          * (the paste failed AND its undo failed). Name the leftover instead of the AMBIG wording, which would
-         * read as another live Pokemon; the Transfers panel offers the way out. Nothing is removed or rewritten. */
+         * read as another live Pokemon. Nothing in the app clears this leftover yet (the Transfers panel gives G3_HOME rows no
+         * action); see backlog B468 (item 4680). Nothing is removed or rewritten. */
         log_line("gen12: paste refused: PENDING leftover entry %d in %s", paste_collide, path);
         snd_deny();
         msg_wait(PDNA_SIDECAR_PENDING_TITLE, UI_WARN, PDNA_SIDECAR_PENDING_L1, PDNA_SIDECAR_PENDING_L2);
