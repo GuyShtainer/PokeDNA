@@ -9,8 +9,8 @@
 import os, re, sys
 R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "source")
 rd = lambda n: open(os.path.join(R, n)).read()
-box, art = rd("pdna_box.c"), rd("pdna_origin_art.c")
-def checks(b, a):
+box, art, oam = rd("pdna_box.c"), rd("pdna_origin_art.c"), rd("box_oam.c")
+def checks(b, a, o=oam):
     return {
      "H1 wait wakes on owed+released": "while (!k && !cev && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)))" in b,
      "H2 flush draws the owed cell": "draw_left(&g_box[s_hover_cur]);\n      continue;" in b,
@@ -18,6 +18,8 @@ def checks(b, a):
      "H4 debt cleared on entry": "s_hover_owed = 0;                           /* P452-A3: no portrait owed" in b,
      "M1 memo key": all(x in a for x in ("s_pmemo.epoch == artbuf_epoch", "s_pmemo.species == m->species", "s_pmemo.ctx == ctx", "s_pmemo.back == (back", "&& s_romsprite_on)", "s_pmemo.form == m->form")),
      "M2 memo dropped on set_romsprite, stored only for mon_decomp": "s_pmemo.on = 0;                                   /* P452-A3: a (re)registered" in a and "if (px == mon_decomp)" in a,
+     "E1 wallpaper cache hit keyed on g_rom_epoch (P452-D F4)": "bres_wp_hit(h, g_rom_epoch, (uint16_t)wp," in b,
+     "E2 first-load allow keyed on g_rom_epoch (P452-D F4)": "bres_first_load_allow(&s_resume, g_rom_epoch, sum)" in o,
     }
 base = checks(box, art)
 bad = [k for k, v in base.items() if not v]
@@ -28,14 +30,17 @@ muts = [
  ("H3", "box", "if (!defer) draw_left_portrait(p);", "draw_left_portrait(p);"),
  ("H4", "box", "  s_hover_owed = 0;                           /* P452-A3", "  /* P452-A3"),
  ("M1", "art", "s_pmemo.epoch == artbuf_epoch", "1"),
+ ("E1", "box", "bres_wp_hit(h, g_rom_epoch, (uint16_t)wp,", "bres_wp_hit(h, h->epoch, (uint16_t)wp,"),
+ ("E1", "box", "bres_wp_hit(h, g_rom_epoch, (uint16_t)wp,", "bres_wp_hit(h, g_rom_epoch, h->wp,"),
+ ("E2", "oam", "bres_first_load_allow(&s_resume, g_rom_epoch, sum)", "bres_first_load_allow(&s_resume, s_resume.epoch, sum)"),
  ("M2", "art", "s_pmemo.on = 0;                                   /* P452-A3", "/* P452-A3"),
 ]
 for tag, which, a, b in muts:
-    src = box if which == "box" else art
+    src = {"box": box, "art": art, "oam": oam}[which]
     if src.count(a) < 1:
         print("FAIL mutant target not found:", tag); bad.append(tag); continue
     m = src.replace(a, b, 1)
-    r = checks(m, art) if which == "box" else checks(box, m)
+    r = checks(m, art) if which == "box" else checks(box, m) if which == "art" else checks(box, art, m)
     red = [k for k, v in r.items() if not v]
     ok = any(k.startswith(tag) for k in red)
     print(("ok   " if ok else "FAIL ") + f"mutant {tag}: red={red}")
