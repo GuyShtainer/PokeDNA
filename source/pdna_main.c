@@ -829,6 +829,12 @@ static bool __attribute__((noinline)) rom_welcome_asked(void) {
   char v[4];
   return cfg_read_raw_key("romask", v, (int)sizeof v) && v[0] == '1';
 }
+/* P452-D1: "icdecl=1" = the user declined the icons.bin extraction offer (extract-now confirm answered B). Same on-demand
+ * pattern as romask: no resident flag, round-tripped by cfg_save_ex, cleared when a ROM is (re)registered. */
+static bool __attribute__((noinline)) icons_declined(void) {
+  char v[4];
+  return cfg_read_raw_key("icdecl", v, (int)sizeof v) && v[0] == '1';
+}
 #endif
 
 /* Persist the browser state so the next launch reopens the same folder with the
@@ -873,9 +879,9 @@ static bool __attribute__((noinline)) rom_welcome_asked(void) {
  * other unreadable dir_* key already does here (round-trips as absent, next write
  * drops it) -- nothing here is safety-critical (cfg_save_ex's own header comment). */
 #define CFG_DIRKEY_SCAN_BYTES 1024
-static void __attribute__((noinline)) cfg_read_old_dirkeys(char* dirrom, char* dirgb, char* dirgbsav, bool* romask) {
+static void __attribute__((noinline)) cfg_read_old_dirkeys(char* dirrom, char* dirgb, char* dirgbsav, bool* romask, bool* icdecl) {
   dirrom[0] = dirgb[0] = dirgbsav[0] = 0;
-  *romask = false;
+  *romask = false; *icdecl = false;
   FIL f;
   if (f_open(&f, CFG_PATH, FA_READ) != FR_OK) return;
   char buf[CFG_DIRKEY_SCAN_BYTES];
@@ -890,6 +896,7 @@ static void __attribute__((noinline)) cfg_read_old_dirkeys(char* dirrom, char* d
    * resident flag is needed (no new static): an absent key stays absent, a present one survives every other cfg_save(). */
   char ask[4];
   *romask = find_key_in_text(buf, br, "romask", ask, (int)sizeof ask) && ask[0] == '1';
+  *icdecl = find_key_in_text(buf, br, "icdecl", ask, (int)sizeof ask) && ask[0] == '1';   /* P452-D1 */
 }
 
 /* D1 (fix pass, review-caught real regression): `dir_val`, when non-NULL, is what
@@ -906,8 +913,8 @@ static void cfg_save_ex(const char* active_key, const char* active_val, const ch
   char old_dirrom[GB_ROM_PATH_MAX];
   char old_dirgb[GB_ROM_PATH_MAX];
   char old_dirgbsav[GB_ROM_PATH_MAX];
-  bool romask = false;
-  cfg_read_old_dirkeys(old_dirrom, old_dirgb, old_dirgbsav, &romask);
+  bool romask = false, icdecl = false;
+  cfg_read_old_dirkeys(old_dirrom, old_dirgb, old_dirgbsav, &romask, &icdecl);
 
   char buf[CFG_BUF_BYTES];   /* built fresh below -- the OLD file's bytes never touch this one */
   const char* dirrom = old_dirrom;
@@ -918,6 +925,7 @@ static void cfg_save_ex(const char* active_key, const char* active_val, const ch
     else if (!strcmp(active_key, "dir_gb"))    dirgb = active_val;
     else if (!strcmp(active_key, "dir_gbsav")) dirgbsav = active_val;
     else if (!strcmp(active_key, "romask"))    romask = (active_val[0] == '1');
+    else if (!strcmp(active_key, "icdecl"))    icdecl = (active_val[0] == '1');
   }
 
   int n = sniprintf(buf, sizeof buf,
@@ -930,6 +938,10 @@ static void cfg_save_ex(const char* active_key, const char* active_val, const ch
   /* #438: written only once the welcome was answered, so an old config.cfg round-trips byte-for-byte until then. */
   if (romask && !truncated) {
     int w = sniprintf(buf + n, sizeof(buf) - (size_t)n, "romask=1\n");
+    if (w < 0 || w >= (int)(sizeof(buf) - (size_t)n)) truncated = true; else n += w;
+  }
+  if (icdecl && !truncated) {   /* P452-D1: written only while declined, so an old config.cfg round-trips unchanged */
+    int w = sniprintf(buf + n, sizeof(buf) - (size_t)n, "icdecl=1\n");
     if (w < 0 || w >= (int)(sizeof(buf) - (size_t)n)) truncated = true; else n += w;
   }
 
@@ -1032,6 +1044,7 @@ static void cfg_load(void) {
       else if (!strcmp(k, "yard"))   g_yard_visitors = (v[0] == '1');
       else if (!strcmp(k, "romoff")) g_rom_art_off = (v[0] == '1');
       else if (!strcmp(k, "gbscale")) gb_scale_mode = (v[0] == '1') ? 1 : 0;
+      else if (!strcmp(k, "icdecl")) { /* P452-D1: re-read on demand by icons_declined() */ }
       else if (!strcmp(k, "romask")) { /* #438: no resident flag -- rom_welcome_asked() re-reads it on demand */ }
       else if (!strcmp(k, "bak"))    { int m = v[0] - '0'; if (m >= 0 && m <= 2) g_backup_mode = m; }
       else if (!strcmp(k, "anim"))   { unsigned m = 0; for (const char* d = v; *d >= '0' && *d <= '9'; d++) m = m * 10 + (unsigned)(*d - '0'); g_anim_mask = m & (((1u << ANIM_COUNT) - 1u) | (3u << HIST_CAP_SHIFT)); }
@@ -3253,7 +3266,7 @@ static RomChromePokeblock s_pb_chrome;
 #endif
 
 #ifndef PDNA_DELTA
-static void art_extract_screen(void); /* forward: defined below, offered from
+static bool art_extract_screen(void); /* forward: defined below, offered from
                                           app_register_rom() (Phase 2, DESIGN.md
                                           Sec 3.1's second entry point) and from
                                           Settings' Extract-art row */
@@ -3983,6 +3996,7 @@ static void app_register_rom(void) {
    * table present, Omega for the write) and is not already done this session.
    * art_extract_screen() asks its own "extract now?" confirm -- one confirm dialog,
    * shared by both entry points, not two stacked ones. */
+  if (icons_declined()) cfg_save_ex("icdecl", "0", NULL);   /* P452-D1: a (re)registration is a new decision */
   if (s_iconrom.ok && active_flashcart == EZ_FLASH_OMEGA &&
       !art_session_icons_ready_memoized())
     art_extract_screen();
@@ -9214,14 +9228,17 @@ out:
   return ok;
 }
 
-static void art_extract_screen(void) {
+static bool art_extract_screen(void) {
   char kb[24];
   /* Icons alone: ~441 KB (ART_ICONS_TOTAL_BYTES/1024). The confirm names ONLY what
    * this phase actually extracts -- never the whole 9-kind design total, which does
    * not exist yet. */
   siprintf(kb, "%lu KB", (unsigned long)(ART_ICONS_TOTAL_BYTES / 1024u));
   char l1[40]; siprintf(l1, "Icons, about %s, ~30s.", kb);
-  if (!app_confirm("Extract art from ROM?", l1)) return;
+  if (!app_confirm("Extract art from ROM?", l1)) {
+    cfg_save_ex("icdecl", "1", NULL);   /* P452-D1: a "no" is remembered -- the save-open re-offer never asks again */
+    return false;
+  }
 
   /* THE EXTRACTION LATCH -- mandatory, and the single most dangerous invariant this
    * change adds. icon_store holds icons.bin OPEN for the whole session, and FF_FS_LOCK
@@ -9264,6 +9281,7 @@ static void art_extract_screen(void) {
     snd_error();
     msg_wait("EXTRACT FAILED", UI_WARN, "Nothing was written (see log).", 0);
   }
+  return true;
 }
 
 /* The Gen 1/2 ROM row's own action (E3 review item 6): "Change" when nothing is set
@@ -12419,6 +12437,23 @@ static void __attribute__((noinline)) save_slot_warn(void) {
 
 /* Load the picked save and show it: start in the PC boxes; SELECT toggles to the
  * party list and back; B from either returns to the file browser. */
+#ifndef PDNA_DELTA  /* P452-B */
+/* P452-D1: re-offer the icons.bin extraction ONCE per power-on when a Gen-3 save opens, the ROM is open and icons.bin is
+ * absent (the first offer after registering was declined, or the file was deleted). Omega + SD + s_iconrom.ok only;
+ * a stored "no" (icdecl=1, written by art_extract_screen's decline) is never asked again until a ROM is re-registered.
+ * noinline leaf; no wait after a registration, no forced prompt on EverDrive (app_can_edit is false there). */
+static void __attribute__((noinline)) icons_reoffer(void) {
+  if (s_iokey.offered || !s_iconrom.ok || g_rom_art_off || active_flashcart != EZ_FLASH_OMEGA || !app_can_edit()) return;
+  FILINFO fi;
+  if (f_stat(ART_DIR "/icons.bin", &fi) == FR_OK) return;          /* the file is there: nothing to offer */
+  if (icons_declined()) return;
+  s_iokey.offered = 1;                                              /* once per boot, answered either way */
+  hb_pause(); perf_span_pause();
+  art_extract_screen();                                             /* its confirm: B stores icdecl=1 */
+  perf_span_resume(); hb_resume();
+}
+#endif
+
 static void view_save(const char* path) {
   /* THE span: SD read + Gen-3 parse + art/ROM open + the first full paint. It closes
    * in app_crumb_shown() (the box screen's first paint) or, for a save with no PC
@@ -12914,6 +12949,9 @@ static void view_save(const char* path) {
   } else {
     app_src_readonly_clear();
   }
+#ifndef PDNA_DELTA  /* P452-B */
+  icons_reoffer();   /* P452-D1: after the banner, before the fuse note / registration offer */
+#endif
   /* P451: a fused image whose data failed its check runs as the plain artless build. Say so
    * once per boot (a wait on the user, so out of the `perf boot` span like the banner above). */
   { static bool fuse_told = false;
