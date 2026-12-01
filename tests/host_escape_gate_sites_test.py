@@ -934,6 +934,7 @@ CLEAR_SLOTS_RE  = re.compile(r"app_bank_clear_slots\(")
 # on the helper's own body (it clears via app_bank_clear_slots(, never defers).
 CONSUME_CALL_RE = re.compile(r"\bbank_down_consume\(")
 DEFER_DELETE_RE = re.compile(r"app_bank_defer_delete\(")
+BD_CLEAR_RE = re.compile(r"app_bank_gbdrop_clear\(")   # P8 4450: the consume helper clears through the Game Boy drop queue
 
 
 def landed_tail_block(dh_body: list[str]) -> list[str]:
@@ -1815,8 +1816,8 @@ def main() -> int:
     # queue; (bd3) drop_held_down_g3's tail also calls it. ----
     sc, ec = extract_function(box_lines, r"^static bool __attribute__\(\(noinline\)\) bank_down_consume\(")
     cons_body = box_lines[sc:ec]
-    check(any(CLEAR_SLOTS_RE.search(ln) for ln in cons_body),
-          "bank_down_consume: no app_bank_clear_slots( call -- the Bank slot would never be consumed")
+    check(any(BD_CLEAR_RE.search(ln) for ln in cons_body),
+          "bank_down_consume: no app_bank_gbdrop_clear( call -- the Bank slot would never be consumed")
     check(not any(DEFER_DELETE_RE.search(ln) for ln in cons_body),
           "bank_down_consume: contains app_bank_defer_delete( -- a Game Boy session never runs the Gen-3 "
           "exit-save flush a deferred delete waits for (merged-tree review F2)")
@@ -2660,14 +2661,14 @@ def self_test_mutation_detection(box_lines: list[str], gen12_lines: list[str],
     # MUT BD1/BD2 (#286/y12): the shared consume helper loses its immediate clear / re-adds a deferred delete.
     sc, ec = extract_function(box_lines, r"^static bool __attribute__\(\(noinline\)\) bank_down_consume\(")
     cons_real = box_lines[sc:ec]
-    mut_bd1 = [ln for ln in cons_real if not CLEAR_SLOTS_RE.search(ln)]
-    check(not any(CLEAR_SLOTS_RE.search(ln) for ln in mut_bd1) and any(CLEAR_SLOTS_RE.search(ln) for ln in cons_real),
+    mut_bd1 = [ln for ln in cons_real if not BD_CLEAR_RE.search(ln)]
+    check(not any(BD_CLEAR_RE.search(ln) for ln in mut_bd1) and any(BD_CLEAR_RE.search(ln) for ln in cons_real),
           "MUT BD1: could not delete the real app_bank_clear_slots( line -- fix this test")
-    mut_bd2 = [CLEAR_SLOTS_RE.sub("app_bank_defer_delete(", ln) for ln in cons_real]
+    mut_bd2 = [BD_CLEAR_RE.sub("app_bank_defer_delete(", ln) for ln in cons_real]
     check(any(DEFER_DELETE_RE.search(ln) for ln in mut_bd2),
           "MUT BD2: substitution did not produce app_bank_defer_delete( -- fix this test")
     print("  MUT BD1/BD2 demonstration -- bank_down_consume's clear deleted / turned into a deferred delete: "
-          "the (bd1) `any(CLEAR_SLOTS_RE)` and (bd2) `not any(DEFER_DELETE_RE)` predicates both fail on those copies")
+          "the (bd1) `any(BD_CLEAR_RE)` and (bd2) `not any(DEFER_DELETE_RE)` predicates both fail on those copies")
 
     # MUT X / MUT Y (the lift-restore ordering demonstrations) retired by #280 with checks (x)/(y).
 

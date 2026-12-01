@@ -331,15 +331,15 @@ static bool flush_site_checked(const char* body) {
  * be the one inside `return box_save();` (nothing else may fire-and-discard it), and
  * the pre-fix `if (g_dirty) box_save();` shape must still be absent. */
 static bool clear_slots_site_checked(const char* body) {
-  const char* flush = strstr(body, "if (g_dirty && !box_save_or_keep_dirty()) return false;");
+  const char* flush = strstr(body, "if (g_dirty && !box_save_or_keep_dirty()) return CLR_REFUSED;");
   const char* load = strstr(body, "box_load(box)");
   if (!flush || !load || flush > load) return false;           /* flush must precede page-in */
   if (strstr(body, "if (g_dirty) box_save();") != NULL) return false;
-  if (strstr(body, "return box_save();") == NULL) return false; /* tail must consume the verdict */
+  if (strstr(body, "return box_save() ? CLR_OK : CLR_SAVEFAIL;") == NULL) return false; /* tail must consume the verdict */
   int bare = 0;
   const char* p = body;
   while ((p = strstr(p, "box_save();")) != NULL) { bare++; p += 1; }
-  return bare == 1;                                             /* only the tail's box_save(); may remain */
+  return bare == 0;                                             /* only the tail's box_save(); may remain */
 }
 
 static void t_flush_callers_check_the_return(void) {
@@ -362,9 +362,10 @@ static void t_flush_callers_check_the_return(void) {
                         flush_body, sizeof flush_body) != NULL,
         "structural: pdna_bank_flush_deletions( not found in source/pdna_bank.c");
   CHECK(slice_function(stripped,
+                        "static ClrResult clear_slots_ex(int box, const uint8_t* slots, "
+                        "const uint8_t (*recs80)[80], int n) {",
                         "bool pdna_bank_clear_slots(int box, const uint8_t* slots, "
                         "const uint8_t (*recs80)[80], int n) {",
-                        "int pdna_bank_flush_deletions(void) {",
                         clear_slots_body, sizeof clear_slots_body) != NULL,
         "structural: pdna_bank_clear_slots( not found in source/pdna_bank.c");
   CHECK(slice_function(stripped,
@@ -416,7 +417,7 @@ static void t_flush_callers_check_the_return(void) {
    * catches it too -- this is the one BACKLOG #163 left unchecked, so its own
    * mutation demonstration is the whole point of this ticket, not an afterthought. */
   {
-    const char* real_line = "if (g_dirty && !box_save_or_keep_dirty()) return false;";
+    const char* real_line = "if (g_dirty && !box_save_or_keep_dirty()) return CLR_REFUSED;";
     CHECK(strstr(clear_slots_body, real_line) != NULL,
           "MUT (BACKLOG #181 M1): the real pdna_bank_clear_slots() line has drifted -- "
           "update this test's expected shape before trusting the mutation demonstration");
@@ -440,7 +441,7 @@ static void t_flush_callers_check_the_return(void) {
    * own result unconditionally, exactly the silent-discard bug BACKLOG #163/#181 exist
    * to kill, yet the old substring-only check let it through. */
   {
-    const char* tail = "return box_save();";
+    const char* tail = "return box_save() ? CLR_OK : CLR_SAVEFAIL;";
     CHECK(strstr(clear_slots_body, tail) != NULL,
           "MUT (BACKLOG #181 M4): the real pdna_bank_clear_slots() tail has drifted -- "
           "update this test's expected shape before trusting the mutation demonstration");
@@ -464,8 +465,8 @@ static void t_flush_callers_check_the_return(void) {
    * moved), so the old substring-only check let this through too, even though it pages
    * away from the box before ever trying to save it. */
   {
-    const char* flush_line = "if (g_dirty && !box_save_or_keep_dirty()) return false;";
-    const char* load_line = "if (!box_load(box)) return false;";
+    const char* flush_line = "if (g_dirty && !box_save_or_keep_dirty()) return CLR_REFUSED;";
+    const char* load_line = "if (!box_load(box)) return CLR_REFUSED;";
     const char* fpos = strstr(clear_slots_body, flush_line);
     const char* lpos = fpos ? strstr(fpos, load_line) : NULL;
     CHECK(fpos != NULL && lpos != NULL && fpos < lpos,
