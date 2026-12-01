@@ -1605,7 +1605,9 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 				obj->n_frag = obj->n_frag ? obj->n_frag + 1 : 2;	/* Increment size of last framgent */
 			} else {				/* New fragment */
 				if (obj->n_frag == 0) obj->n_frag = 1;
-				res = fill_last_frag(obj, clst, ncl);	/* Fill last fragment on the FAT and link it to new one */
+				res = put_fat(fs, ncl, 0xFFFFFFFF);		/* P470-FF2: the new cluster's EOC reaches the card BEFORE the link to it (as the FAT arm below does), */
+				if (res == FR_OK) res = sync_window(fs);	/* else a cut leaves the chain ending in a FREE cluster and the folder refuses every create */
+				if (res == FR_OK) res = fill_last_frag(obj, clst, ncl);	/* Fill last fragment on the FAT and link it to new one */
 				if (res == FR_OK) obj->n_frag = 1;
 			}
 		}
@@ -2312,6 +2314,7 @@ static FRESULT store_xdir (
 		if (res == FR_OK) {
 			dp->dir[XDIR_Type] = ET_FILEDIR;			/* switch the set on: one single-sector write */
 			fs->wflag = 1;
+			res = sync_window(fs);	/* land it NOW: a later change to this sector (f_rename's removal of the old set) must be a separate write */
 		}
 	}
 	return (res == FR_OK || res == FR_DISK_ERR) ? res : FR_INT_ERR;
@@ -2556,9 +2559,9 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 
 		if (dp->obj.stat & 4) {			/* Has the directory been stretched by new allocation? */
 			dp->obj.stat &= ~4;
-			res = fill_first_frag(&dp->obj);	/* Fill the first fragment on the FAT if needed */
+			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed (P470-FF2: FIRST, so a FAT link never points at a cluster whose own entry is still free) */
 			if (res != FR_OK) return res;
-			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed */
+			res = fill_first_frag(&dp->obj);	/* Fill the first fragment on the FAT if needed */
 			if (res != FR_OK) return res;
 			if (dp->obj.sclust != 0) {		/* Is it a sub-directory? */
 				DIR dj;
