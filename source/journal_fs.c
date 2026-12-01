@@ -211,7 +211,7 @@ const JrnFs jrn_fatfs = {
 /* ---- Settings > Clear history (slice 4): the ONE place this module removes files ------------------------------------ */
 int jrnfs_clear_key(const char* root, uint64_t key) {
   char dir[JRN_PATH_MAX], p[JRN_PATH_MAX + 12], hex[17];
-  uint32_t n = 0, i;
+  uint32_t n = 0, i, rl;
   unsigned s;
   int removed = 0;
   FRESULT fr;
@@ -219,6 +219,7 @@ int jrnfs_clear_key(const char* root, uint64_t key) {
   jrn_key_hex(key, hex);
   while (root[n] && n < JRN_PATH_MAX - 18u) { dir[n] = root[n]; n++; }
   if (root[n]) return JRN_E_ARG;                                  /* the root does not fit: never a truncated path */
+  rl = n;                                                         /* <= JRN_PATH_MAX - 18: the owner path below (root + 28 bytes) always fits p */
   dir[n++] = '/';
   for (i = 0; i < 16u; i++) dir[n++] = hex[i];
   dir[n] = 0;
@@ -233,8 +234,8 @@ int jrnfs_clear_key(const char* root, uint64_t key) {
     else if (fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;   /* a card error: stop, the journal is whatever it still is */
   }
   { /* 4250: the owner record (<root>/r/<hex>.pdo, outside the ring folder) goes with the history, with its .tmp (best effort) */
-    uint32_t m = 0;
-    while (root[m] && m < JRN_PATH_MAX - 28u) { p[m] = root[m]; m++; }
+    uint32_t m = rl;                                              /* the whole root, never a silently shortened one (N3) */
+    memcpy(p, root, rl);
     memcpy(p + m, "/r/", 3); m += 3u;
     memcpy(p + m, hex, 16); m += 16u;
     memcpy(p + m, ".pdo", 5);                                     /* incl. the NUL */

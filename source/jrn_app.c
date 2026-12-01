@@ -44,7 +44,6 @@ static void ja_event(const char* what, int rc) { s_ev_what = what; s_ev_rc = rc;
  * legacy behaviour). Read and written ONLY after the write_ok gate of the opens (an Everdrive never writes it). The writer is
  * sf_write_verified (.tmp, byte-compare, swap); it runs before the session's first record reaches the card (flush / chain). */
 #define JA_OWN_EXT    ".pdo"
-#define JA_OWN_DIR    JA_ROOT "/r"
 #define JA_OWN_LEN    36u
 #define JA_OWN_CRCOFF 32u
 enum { JA_OWN_NONE = 0, JA_OWN_SAME = 1, JA_OWN_OTHER = 2 };
@@ -152,7 +151,6 @@ static int ja_own_sync(void) {
   if (s_own.st == JA_OWN_SAME || s_j.readonly) return 1;
   if (ja_own_build(mine) != 0) return 1;
   ja_own_path(p);
-  (void)f_mkdir(JA_OWN_DIR);                                  /* a journal older than <root>/r: FR_EXIST / failure surfaces in the write */
   while (s_own.st != JA_OWN_SAME && s_own.tries < 3u) {
     s_own.tries++;
     if (sf_write_verified(p, mine, JA_OWN_LEN) == SF_OK) s_own.st = JA_OWN_SAME;

@@ -230,7 +230,7 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
         "S8 Settings: Clear history behind the Omega gate and a destructive confirm":
             bool(st) and order(st, "sel == S_HCLEAR", "cart_writable()", "app_history_bound()", "imgf_exit_prompt(&g_img)", '"SAVE FIRST"', "app_confirm(PDNA_SET_HCLEAR_TITLE", "app_history_clear()")
             and "S_HIST" in st and "HIST_CAP_SHIFT" in st,
-        "S8b the ONLY f_unlink in the journal is jrnfs_clear_key (slots, <root>/o/<hex>.pdo + .tmp 4250, directory), reached from jrnapp_clear alone":
+        "S8b the ONLY f_unlink in the journal is jrnfs_clear_key (slots, <root>/r/<hex>.pdo + .tmp 4250, directory), reached from jrnapp_clear alone":
             strip_comments(T["journal.c"]).count("f_unlink") == 0 and strip_comments(T["journal_undo.c"]).count("f_unlink") == 0
             and strip_comments(T["jrn_app.c"]).count("f_unlink") == 0
             and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 4 and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 4

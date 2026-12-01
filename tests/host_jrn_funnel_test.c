@@ -716,6 +716,19 @@ static void t_owner_clear_resets_tries(void) {
   CHECK(jrnapp_state(&RA) == JA_OK && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "N1: the journal is on and the owner record is written again (state %d)", jrnapp_state(&RA));
 }
 
+/* N4: a journal made before <root>/r existed has no r/. ja_own_sync used to f_mkdir it; measured dead (the open/flush path makes r/ itself,
+ * the mutant without the mkdir survived), so it was removed. This pins the behaviour that made it dead: a journal without r/ still records. */
+static void t_owner_legacy_journal_without_r(void) {
+  char op[80];
+  FILINFO fi;
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc); card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+  CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "legacy: X session");
+  CHECK(own_path(op) && f_unlink(op) == FR_OK && f_unlink(ROOT "/r") == FR_OK && f_stat(ROOT "/r", &fi) != FR_OK, "legacy: the owner record and r/ are removed (a journal from before r/)");
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+  CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900) && jrnapp_flush() == JRN_OK, "legacy: the next flush succeeds");
+  CHECK(jrnapp_state(&RA) == JA_OK && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "N4: ja_own_sync made r/ and wrote the owner record (state %d)", jrnapp_state(&RA));
+}
+
 /* F5: the SAME base name in another folder is another file (the hash covers the whole path). */
 static void t_owner_same_name_other_folder(void) {
   uint32_t av = 99, total;
@@ -2542,6 +2555,7 @@ int main(int argc, char** argv) {
     CHECK(app_world(file), "app world"); t_owner_three_tries();
     CHECK(app_world(file), "app world"); t_owner_after_clear();
     CHECK(app_world(file), "app world"); t_owner_clear_resets_tries();
+    CHECK(app_world(file), "app world"); t_owner_legacy_journal_without_r();
     CHECK(app_world(file), "app world"); t_owner_same_name_other_folder();
     CHECK(app_world(file), "app world"); t_owner_cut_sweep();
     CHECK(app_world(file), "app world"); t_owner_cut_sweep_edge();
