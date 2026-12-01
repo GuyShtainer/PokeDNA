@@ -1523,8 +1523,8 @@ static FRESULT remove_chain (	/* FR_OK(0):succeeded, !=0:error */
 
 /*-----------------------------------------------------------------------*/
 /* PokeDNA local divergence (P8 B462 + B464): directory stretch order.   */
-/* dir_next passes zero_dir=1 (no other caller does). Then, for a        */
-/* stretched DIRECTORY only:                                             */
+/* dir_next passes zero_dir=1 (no other caller does): a stretched       */
+/* DIRECTORY is zeroed first (B462). B464 covers every FAT stretch.      */
 /*  B462: the new cluster is ZEROED (csize disk_write()s straight from   */
 /*   fs->win, after sync_window) BEFORE anything marks or links it       */
 /*   (FAT put_fat / exFAT change_bitmap). Nothing refers to the cluster  */
@@ -1532,12 +1532,16 @@ static FRESULT remove_chain (	/* FR_OK(0):succeeded, !=0:error */
 /*   and unreachable, never a directory tail of stale bytes (phantom     */
 /*   names, an old end marker hiding later entries), and a failed zero   */
 /*   write leaves no dirty link in the window. Zero static RAM.          */
-/*  B464: the new cluster's EOC is flushed to the card BEFORE the link   */
-/*   that points to it. A FAT sector torn at 256 B could land the link   */
-/*   but not the EOC (same sector), and the next allocation then handed  */
-/*   the cluster to a file: directory and file cross-linked. File data   */
-/*   growth keeps the stock single-window write (performance; its chain  */
-/*   tail is not read before the size is updated, see the B464 notes).   */
+/*  B464 (EVERY FAT stretch, directory or file data): the new cluster's */
+/*   EOC is flushed to the card BEFORE the link that points to it. A FAT */
+/*   sector torn at 256 B could land the link but not the EOC (same      */
+/*   sector), and the next allocation then handed the cluster to a file: */
+/*   cross-linked. A file's chain tail IS read before its size is        */
+/*   updated: the next append's create_chain follows an existing link,   */
+/*   and remove_chain walks the whole chain; log.txt and the journal     */
+/*   files grow through create_chain. Cost: one FAT sector write per     */
+/*   cluster when EOC and link share a sector; f_expand (saves) and      */
+/*   exFAT are unaffected.                                               */
 /*-----------------------------------------------------------------------*/
 static FRESULT cc_zero (	/* FR_OK or FR_DISK_ERR; nothing links ncl yet */
 	FATFS* fs,
@@ -1559,7 +1563,7 @@ static FRESULT cc_zero (	/* FR_OK or FR_DISK_ERR; nothing links ncl yet */
 static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:Disk error, >=2:New cluster# */
 	FFOBJID* obj,		/* Corresponding object */
 	DWORD clst,			/* Cluster# to stretch, 0:Create a new chain */
-	int zero_dir		/* 1: a stretched directory (dir_next only): zero the cluster first, EOC before link */
+	int zero_dir		/* 1: a stretched directory (dir_next only): zero the cluster first */
 )
 {
 	DWORD cs, ncl, scl;
@@ -1637,7 +1641,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 		if (zero_dir && cc_zero(fs, ncl) != FR_OK) return 0xFFFFFFFF;	/* zero BEFORE EOC/link */
 		res = put_fat(fs, ncl, 0xFFFFFFFF);		/* Mark the new cluster 'EOC' */
 		if (res == FR_OK && clst != 0) {
-			if (zero_dir) res = sync_window(fs);	/* B464: the EOC reaches the card before the link */
+			res = sync_window(fs);	/* B464: the EOC reaches the card before ANY link (dirs and file data) */
 			if (res == FR_OK) res = put_fat(fs, clst, ncl);	/* Link it from the previous one if needed */
 		}
 	}
