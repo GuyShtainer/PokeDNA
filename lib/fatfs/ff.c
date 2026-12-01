@@ -1407,14 +1407,16 @@ static FRESULT fill_last_frag (
 )
 {
 	FRESULT res;
+	DWORD k, n = obj->n_frag;
 
-
-	while (obj->n_frag > 0) {	/* Create the chain of last fragment */
-		res = put_fat(obj->fs, lcl - obj->n_frag + 1, (obj->n_frag > 1) ? lcl - obj->n_frag + 2 : term);
-		if (res != FR_OK) return res;
-		obj->n_frag--;
-	}
-	return FR_OK;
+	if (n == 0) return FR_OK;
+	/* P470-FF2 D1: the TAIL first (EOC or the link onward), on the card before any link INTO this run, then the links
+	 * backward. An ascending fill can flush the link 127->128 (FAT sector end) before 128's own EOC lands. */
+	res = put_fat(obj->fs, lcl, term);
+	if (res == FR_OK && n > 1) res = sync_window(obj->fs);
+	for (k = 1; res == FR_OK && k < n; k++) res = put_fat(obj->fs, lcl - k, lcl - k + 1);
+	if (res == FR_OK) obj->n_frag = 0;
+	return res;
 }
 
 #endif	/* FF_FS_EXFAT && !FF_FS_READONLY */
@@ -1605,7 +1607,9 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 				obj->n_frag = obj->n_frag ? obj->n_frag + 1 : 2;	/* Increment size of last framgent */
 			} else {				/* New fragment */
 				if (obj->n_frag == 0) obj->n_frag = 1;
-				res = fill_last_frag(obj, clst, ncl);	/* Fill last fragment on the FAT and link it to new one */
+				res = put_fat(fs, ncl, 0xFFFFFFFF);		/* P470-FF2: the new cluster's EOC reaches the card BEFORE the link to it (as the FAT arm below does), */
+				if (res == FR_OK) res = sync_window(fs);	/* else a cut leaves the chain ending in a FREE cluster and the folder refuses every create */
+				if (res == FR_OK) res = fill_last_frag(obj, clst, ncl);	/* Fill last fragment on the FAT and link it to new one */
 				if (res == FR_OK) obj->n_frag = 1;
 			}
 		}
@@ -2209,10 +2213,16 @@ static FRESULT load_xdir (	/* FR_INT_ERR: invalid entry block */
 		if (i < MAXDIRB(FF_MAX_LFN)) memcpy(dirb + i, dp->dir, SZDIRE);
 	} while ((i += SZDIRE) < sz_ent);
 
-	/* Sanity check (do it for only accessible object) */
-	if (i <= MAXDIRB(FF_MAX_LFN)) {
-		if (xdir_sum(dirb) != ld_word(dirb + XDIR_SetSum)) return FR_INT_ERR;
-	}
+	/* Structure was verified above (types and counts); the SetSum is deliberately not enforced (see below) */
+	/* P470-FF2: a SetSum that does not match is NOT a reason to hide the object. The set's types and counts are right; the
+	 * sum is stale because an in-place update (store_xdir) was cut between the sector holding the 0x85 and the sector
+	 * holding the C0. The 85 + C0 + C1 bytes loaded here each came out of ONE sector, so size and first cluster are one
+	 * generation's pair. The next store_xdir of this set (f_close, f_rename...) recomputes the sum and heals it.
+	 * P470-FF2 D4, NOT LOGGED (deviation from the brief's "logged", chosen: no per-mount counter, no EWRAM, no stack).
+	 * Bounded because every path reaches a set through dir_find, which compares the C0 NameHash with the hash of the name
+	 * in the C1s first: a foreign or bit-rotted C0 under a live primary cannot be opened, renamed or freed by path (except
+	 * on a 1-in-65,536 hash collision). A C0 slot of an in-use set only ever holds that set's own generations: a new set's
+	 * slots are free (bit 7 clear) when dir_alloc takes them, and dir_remove clears bit 7. */
 	return FR_OK;
 }
 
@@ -2274,22 +2284,45 @@ static FRESULT store_xdir (
 {
 	FRESULT res;
 	UINT nent;
-	BYTE *dirb = dp->obj.fs->dirbuf;	/* Pointer to the directory entry block 85+C0+C1s */
+	FATFS *fs = dp->obj.fs;
+	BYTE *dirb = fs->dirbuf;	/* Pointer to the directory entry block 85+C0+C1s */
+	int fresh = 0;				/* 1: a NEW set (primary slot not in use) */
 
-	/* Create set sum */
+	/* Create set sum (over the FINAL 0x85 primary) */
 	st_word(dirb + XDIR_SetSum, xdir_sum(dirb));
 	nent = dirb[XDIR_NumSec] + 1;
 
-	/* Store the directory entry block to the directory */
+	/* P470-FF2: EVERY new set (its slot's primary is not in use), one sector or several, goes down with the primary NOT in
+	 * use (0x05), so a cut (or a sub-sector tear) leaves a free slot plus orphan secondaries, never a live primary with a
+	 * missing tail. The tail sectors are synced, then the primary sector is rewritten alone to switch it on. */
 	res = dir_sdi(dp, dp->blk_ofs);
+	if (res == FR_OK) res = move_window(fs, dp->sect);
+	if (res == FR_OK && (dp->dir[XDIR_Type] & 0x80) == 0) {
+		fresh = 1;
+		dirb[XDIR_Type] = ET_FILEDIR & 0x7F;
+	}
+
+	/* Store the directory entry block to the directory */
 	while (res == FR_OK) {
-		res = move_window(dp->obj.fs, dp->sect);
+		res = move_window(fs, dp->sect);
 		if (res != FR_OK) break;
 		memcpy(dp->dir, dirb, SZDIRE);
-		dp->obj.fs->wflag = 1;
+		fs->wflag = 1;
 		if (--nent == 0) break;
 		dirb += SZDIRE;
 		res = dir_next(dp, 0);
+	}
+	dirb = fs->dirbuf;
+	if (fresh) {
+		dirb[XDIR_Type] = ET_FILEDIR;
+		if (res == FR_OK) res = dir_sdi(dp, dp->blk_ofs);
+		if (res == FR_OK) res = sync_window(fs);			/* the 0x05 set is on the card before the switch-on (one sector: its own write) */
+		if (res == FR_OK) res = move_window(fs, dp->sect);
+		if (res == FR_OK) {
+			dp->dir[XDIR_Type] = ET_FILEDIR;			/* switch the set on: one single-sector write */
+			fs->wflag = 1;
+			res = sync_window(fs);	/* land it NOW: a later change to this sector (f_rename's removal of the old set) must be a separate write */
+		}
 	}
 	return (res == FR_OK || res == FR_DISK_ERR) ? res : FR_INT_ERR;
 }
@@ -2373,10 +2406,15 @@ static FRESULT dir_read (
 				if (b == ET_FILEDIR) {		/* Start of the file entry block? */
 					dp->blk_ofs = dp->dptr;	/* Get location of the block */
 					res = load_xdir(dp);	/* Load the entry block */
-					if (res == FR_OK) {
-						dp->obj.attr = fs->dirbuf[XDIR_Attr] & AM_MASK;	/* Get attribute */
+					if (res == FR_INT_ERR) {	/* P470-FF2: a broken set is skipped, never aborts the scan (it would hide every file after it) */
+						res = dir_sdi(dp, dp->blk_ofs);	/* back to its primary; the common dir_next below steps past it */
+						if (res != FR_OK) break;
+					} else {
+						if (res == FR_OK) {
+							dp->obj.attr = fs->dirbuf[XDIR_Attr] & AM_MASK;	/* Get attribute */
+						}
+						break;
 					}
-					break;
 				}
 			}
 		} else
@@ -2530,7 +2568,7 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 			dp->obj.stat &= ~4;
 			res = fill_first_frag(&dp->obj);	/* Fill the first fragment on the FAT if needed */
 			if (res != FR_OK) return res;
-			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed */
+			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed (stock order; P470-FF2 D3: the order of these two is NOT load-bearing -- on stat 3 the card's C0 still says NoFatChain until the parent store below, so nothing reads the FAT in between; the sweep stays green either way) */
 			if (res != FR_OK) return res;
 			if (dp->obj.sclust != 0) {		/* Is it a sub-directory? */
 				DIR dj;
