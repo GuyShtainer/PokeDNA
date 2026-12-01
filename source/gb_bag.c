@@ -427,5 +427,5 @@ GbBagOpStatus gbb_insert_and_write(GbSession* s, GbBagPocket pocket, uint8_t id,
   if (!gbb_read(s, &bag)) return GBB_ERR_ARG;
   GbBagOpStatus ist = gbb_insert(gbb_game_of(s), &bag, pocket, id, qty);
   if (ist != GBB_OK) return ist;
-  return (gbb_write(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_ARG;
+  return (gbb_write(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;
 }

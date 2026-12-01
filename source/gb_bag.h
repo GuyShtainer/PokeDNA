@@ -92,7 +92,9 @@ typedef enum {
   GBB_ERR_NOT_PRESENT,  /* this game does not have this pocket (gbb_field_present)    */
   GBB_ERR_FULL,         /* the pocket has no free slot and no matching id to merge into*/
   GBB_ERR_BADID,        /* id is 0x00, 0xFF, or past this game's item-id range        */
-  GBB_ERR_QTY           /* quantity outside [1, GBB_QTY_CAP] (or TM/HM count > CAP)   */
+  GBB_ERR_QTY,          /* quantity outside [1, GBB_QTY_CAP] (or TM/HM count > CAP)   */
+  GBB_ERR_WRITE         /* gbb_insert_and_write only: gbb_write failed -- the image may
+                           hold SOME of the pocket writes (P470-PASTE 2590/F4)        */
 } GbBagOpStatus;
 
 /* Does `game` have `pocket` at all? Mirrors gbf_off(game, field) != 0 for the
@@ -224,8 +226,10 @@ GbBagOpStatus gbb_insert(GbGame game, GbBag* bag, GbBagPocket pocket,
  * ONLY place a Gen-3 record's held item is placed into a live Game Boy bag). Same
  * partial-write contract as every other session write here: on any non-GBB_OK return
  * the caller rolls back the whole image from its own pristine copy, this function
- * does not. GBB_ERR_ARG for a NULL/unopened session, or when gbb_write's own
- * GbsStatus failure has no closer GbBagOpStatus match. */
+ * does not. GBB_ERR_ARG for a NULL/unopened session or a failed gbb_read (nothing
+ * touched); GBB_ERR_FULL/BADID/NOT_PRESENT/QTY come from gbb_insert before any session
+ * write (the image is UNTOUCHED); GBB_ERR_WRITE when gbb_write itself failed (the image
+ * may be partly written -- the caller must roll the whole image back). */
 GbBagOpStatus gbb_insert_and_write(GbSession* s, GbBagPocket pocket, uint8_t id, uint8_t qty);
 
 /* Remove the occupied slot at `slot` (0-based, < list->count) from `pocket`,

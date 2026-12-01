@@ -3223,7 +3223,8 @@ gb_ledger_absent_heal(const char* path, uint64_t key, uint8_t* buf, uint32_t* le
  * only BAG/PC insert `g1_item` into the resident image, see below. */
 static bool __attribute__((noinline))
 gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
-               G3GbItemOutcome item_outcome, uint8_t g1_item) {
+               G3GbItemOutcome item_outcome, uint8_t g1_item, bool* item_stayed) {
+  if (item_stayed) *item_stayed = false;   /* P470-PASTE 2590: set only when a BAG/PC insert was refused cleanly and the item stayed behind */
   uint8_t dv4[4] = {
     gb_get_dv(mon, GB_ATK), gb_get_dv(mon, GB_DEF),
     gb_get_dv(mon, GB_SPE), gb_get_dv(mon, GB_SPC)
@@ -3366,7 +3367,13 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   if (item_outcome == G3GB_ITEM_BAG || item_outcome == G3GB_ITEM_PC) {
     GbBagPocket pocket = (item_outcome == G3GB_ITEM_BAG) ? GBB_POCKET_ITEMS : GBB_POCKET_PC;
     GbBagOpStatus bst = gbb_insert_and_write(&g_ed->s, pocket, g1_item, 1);
-    if (bst != GBB_OK) {
+    if (bst == GBB_ERR_FULL || bst == GBB_ERR_BADID || bst == GBB_ERR_NOT_PRESENT || bst == GBB_ERR_QTY) {
+      /* P470-PASTE 2590: gbb_insert refused BEFORE any session write (it works on a local GbBag), so the
+       * image holds the mon and nothing else changed: the item stays behind and the mon still lands. The
+       * item is NOT lost -- it is in orig80, which the ledger entry written above keeps (original80). */
+      log_line("gen12: paste item (id 0x%02X, pocket %d) stays behind: %d", g1_item, (int)pocket, (int)bst);
+      if (item_stayed) *item_stayed = true;
+    } else if (bst != GBB_OK) {   /* GBB_ERR_ARG (a failed read) or GBB_ERR_WRITE (a partly written image) */
       gb_rollback();
       log_line("gen12: paste item insert (id 0x%02X, pocket %d) refused: %d",
                g1_item, (int)pocket, (int)bst);
@@ -4878,7 +4885,12 @@ BankDownResult gb_bank_down_g3(int dst_box, const uint8_t cell80[80]) {
     if (ch == GB_XFER_MAKE_LEGAL && fix) gb_set_level(&mon, fix_to);
   }
 
-  bool wok = gb_paste_write(&mon, dst_box, cell80, loss.item_outcome, g1_item); /* 6-8 */
+  bool item_stayed = false;
+  bool wok = gb_paste_write(&mon, dst_box, cell80, loss.item_outcome, g1_item, &item_stayed); /* 6-8 */
+  if (wok && item_stayed) {   /* P470-PASTE 2590: the mon landed, the bag had no room -- say so (no boxoam bracket: the caller's covers this call) */
+    snd_deny();
+    msg_wait(PDNA_SIDECAR_ITEMSTAY_TITLE, UI_WARN, PDNA_SIDECAR_ITEMSTAY_L1, PDNA_SIDECAR_ITEMSTAY_L2);
+  }
   return wok ? BANK_DOWN_LANDED : BANK_DOWN_REFUSED;
 }
 
