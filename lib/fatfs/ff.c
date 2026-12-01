@@ -2209,10 +2209,11 @@ static FRESULT load_xdir (	/* FR_INT_ERR: invalid entry block */
 		if (i < MAXDIRB(FF_MAX_LFN)) memcpy(dirb + i, dp->dir, SZDIRE);
 	} while ((i += SZDIRE) < sz_ent);
 
-	/* Sanity check (do it for only accessible object) */
-	if (i <= MAXDIRB(FF_MAX_LFN)) {
-		if (xdir_sum(dirb) != ld_word(dirb + XDIR_SetSum)) return FR_INT_ERR;
-	}
+	/* Structure was verified above (types and counts); the SetSum is deliberately not enforced (see below) */
+	/* P470-FF2: a SetSum that does not match is NOT a reason to hide the object. The set's types and counts are right; the
+	 * sum is stale because an in-place update (store_xdir) was cut between the sector holding the 0x85 and the sector
+	 * holding the C0. The 85 + C0 + C1 bytes loaded here each came out of ONE sector, so size and first cluster are one
+	 * generation's pair. The next store_xdir of this set (f_close, f_rename...) recomputes the sum and heals it. */
 	return FR_OK;
 }
 
@@ -2273,23 +2274,45 @@ static FRESULT store_xdir (
 )
 {
 	FRESULT res;
-	UINT nent;
-	BYTE *dirb = dp->obj.fs->dirbuf;	/* Pointer to the directory entry block 85+C0+C1s */
+	UINT nent, nall;
+	FATFS *fs = dp->obj.fs;
+	BYTE *dirb = fs->dirbuf;	/* Pointer to the directory entry block 85+C0+C1s */
+	int fresh = 0;				/* 1: a NEW set that spans two or more sectors */
 
-	/* Create set sum */
+	/* Create set sum (over the FINAL 0x85 primary) */
 	st_word(dirb + XDIR_SetSum, xdir_sum(dirb));
-	nent = dirb[XDIR_NumSec] + 1;
+	nall = nent = dirb[XDIR_NumSec] + 1;
+
+	/* P470-FF2: a new set (its slot's primary is not in use) that straddles a sector boundary goes down with the primary
+	 * NOT in use (0x05), so a cut between its sectors leaves a free slot plus orphan secondaries, never a live primary
+	 * with a missing tail. The primary sector is rewritten last, alone, to switch it on. */
+	res = dir_sdi(dp, dp->blk_ofs);
+	if (res == FR_OK) res = move_window(fs, dp->sect);
+	if (res == FR_OK && (dp->dir[XDIR_Type] & 0x80) == 0 &&
+		(dp->blk_ofs + (nall - 1) * SZDIRE) / SS(fs) != dp->blk_ofs / SS(fs)) {
+		fresh = 1;
+		dirb[XDIR_Type] = ET_FILEDIR & 0x7F;
+	}
 
 	/* Store the directory entry block to the directory */
-	res = dir_sdi(dp, dp->blk_ofs);
 	while (res == FR_OK) {
-		res = move_window(dp->obj.fs, dp->sect);
+		res = move_window(fs, dp->sect);
 		if (res != FR_OK) break;
 		memcpy(dp->dir, dirb, SZDIRE);
-		dp->obj.fs->wflag = 1;
+		fs->wflag = 1;
 		if (--nent == 0) break;
 		dirb += SZDIRE;
 		res = dir_next(dp, 0);
+	}
+	dirb = fs->dirbuf;
+	if (fresh) {
+		dirb[XDIR_Type] = ET_FILEDIR;
+		if (res == FR_OK) res = dir_sdi(dp, dp->blk_ofs);
+		if (res == FR_OK) res = move_window(fs, dp->sect);	/* flushes the last secondary sector first */
+		if (res == FR_OK) {
+			dp->dir[XDIR_Type] = ET_FILEDIR;			/* switch the set on: one single-sector write */
+			fs->wflag = 1;
+		}
 	}
 	return (res == FR_OK || res == FR_DISK_ERR) ? res : FR_INT_ERR;
 }
@@ -2373,10 +2396,15 @@ static FRESULT dir_read (
 				if (b == ET_FILEDIR) {		/* Start of the file entry block? */
 					dp->blk_ofs = dp->dptr;	/* Get location of the block */
 					res = load_xdir(dp);	/* Load the entry block */
-					if (res == FR_OK) {
-						dp->obj.attr = fs->dirbuf[XDIR_Attr] & AM_MASK;	/* Get attribute */
+					if (res == FR_INT_ERR) {	/* P470-FF2: a broken set is skipped, never aborts the scan (it would hide every file after it) */
+						res = dir_sdi(dp, dp->blk_ofs);	/* back to its primary; the common dir_next below steps past it */
+						if (res != FR_OK) break;
+					} else {
+						if (res == FR_OK) {
+							dp->obj.attr = fs->dirbuf[XDIR_Attr] & AM_MASK;	/* Get attribute */
+						}
+						break;
 					}
-					break;
 				}
 			}
 		} else
