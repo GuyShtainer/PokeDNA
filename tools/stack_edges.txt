@@ -622,6 +622,9 @@ dex_setnat_call argsites=1 -> dex_set_national
 # BACKLOG #380: the sort-order pair, same wrapper technique (one indirect call site each).
 dex_getord_call argsites=1 -> dex_get_order
 dex_setord_call argsites=1 -> dex_set_order
+# P460-F2 #4240: the raw dex snapshot pair, same one-call-site-per-hook shape.
+dex_rawget_call argsites=1 -> dex_raw_get
+dex_rawput_call argsites=1 -> dex_raw_put
 # BACKLOG #124: dex_cell_grid()'s NEW call (the GB-session cell-art override) does not
 # dispatch through s_cell_art.fn directly -- review ruling: it goes through ONE
 # noinline wrapper, dex_cell_art_call() (pdna_pick.c), so this dispatch compiles to
