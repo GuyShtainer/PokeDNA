@@ -3,7 +3,9 @@
 
   d1     the D1 re-offer: prompt shown, B stores icdecl=1, never asked again (second open AND a reboot), Yes extracts,
          the second open keeps the ROM open ("kept open") and shows the same art
-  reg    B2 pin: registering a DIFFERENT ROM file for the same game must NOT take the skip ("streaming from SD <new>")
+  reg    B2 pin: registering a DIFFERENT ROM file for the same game must NOT take the skip ("streaming from SD <new>");
+         P452-C D-1: the registration's extract confirm answered B stores NO icdecl line (the stored "no" is the save-open
+         offer's alone), the same power-on does not ask a second time (offered), and a reboot shows the re-offer
 
 usage: p452b_vsd.py {d1|reg} --vehicle X.gba --elf X.elf [--out DIR] ; exit 0 only when every check holds.
 Every check is a line `CHECK ok|FAIL <what>`; PNGs land in --out with a per-tap trace in trace.txt."""
@@ -168,6 +170,18 @@ def scn_reg(env):
     env.shot(rig, "rg_09_after", "save re-opened on the newly registered ROM")
     after = env.lines[n2:]
     check(not any("streaming from SD /Emerald.gba" in l for l in after), "B2 pin: the old path is never reopened")
+    # P452-C D-1: the registration decline stored nothing, and the same power-on never asks twice
+    rig.s.vsd_flush()
+    cfg = pv.fatget(img, "POKEDNA/CONFIG.CFG").decode("latin1")
+    check("icdecl" not in cfg, "D-1: a decline at the REGISTRATION confirm stores no icdecl line in config.cfg")
+    check("romem=/Emerald2.gba" in cfg, "D-1: the new registration itself is in config.cfg (the card is the one we think)")
+    check(not any("Extract art from ROM" in l for l in after),
+          "D-1: the save re-open in the same power-on shows no second ask (registration set offered)")
+    env.shot(rig, "rg_10_same_boot", "same power-on after the registration decline: no second prompt", absent=["Extract art"])
+    # reboot on the same card: nothing was declined for good, so the save-open re-offer asks
+    rig2 = env.boot(img, "rg2_"); rig2.img = img
+    env.shot(rig2, "rg_11_reboot_reoffer", "reboot after the registration decline: the save-open re-offer", claim=["Extract art"])
+    check(prompt_up(env, rig2), "D-1: after a reboot the save-open re-offer is shown (the registration decline did not store the no)")
 
 
 if __name__ == "__main__":
