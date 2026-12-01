@@ -43,4 +43,13 @@ void pk_dex_set_national(uint8_t* sb1, uint8_t* sb2, PkGame g, bool on);
 uint8_t pk_dex_order_get(const uint8_t* sb2, PkGame g);
 void    pk_dex_order_set(uint8_t* sb2, PkGame g, uint8_t v);
 
+/* P460 #4240: a BYTE-EXACT snapshot of every dex byte a Catch ALL (or any bulk op) can move, so its Undo
+ * restores the save to the identical bytes. Layout (203 B): owned 49 | seenA 49 | seen1 49 | seen2 49 |
+ * pokedex head 4 (SB2+0x18..0x1B: order, view, RS/E magic +2, FRLG magic +3) | VAR_NATIONAL_DEX 2 (LE) |
+ * the National flag as 1 B (0/1). get fills `out`; put writes every one of those bytes back (the flag via
+ * pk_flag_set, so no other flag bit moves). NULL pointers are ignored. */
+#define G3_DEX_RAW_BYTES 203
+void pk_dex_raw_get(const uint8_t* sb1, const uint8_t* sb2, PkGame g, uint8_t out[G3_DEX_RAW_BYTES]);
+void pk_dex_raw_put(uint8_t* sb1, uint8_t* sb2, PkGame g, const uint8_t in[G3_DEX_RAW_BYTES]);
+
 #endif /* GEN3_DEX_H */

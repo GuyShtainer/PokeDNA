@@ -30,9 +30,10 @@
  *      were deleted -- they asserted the state this LOCAL sequence is constructed to
  *      be in at that point regardless of whether the real wrapper's bug exists, so
  *      they passed on both a fixed and a broken pdna_main.c: decoration, not proof.)
- *   C. deposit+undo does not restore the original SLOT (retail-parity note, D1's own
- *      comment): the recovered mon lands at the new tail (index 5), not back at index 0 --
- *      slots 1..5 shifted down by party_release, unaffected by the append.
+ *   C. (P460 #4260, rewritten) the undo on the REAL gen3_clip.c code: (a) exact -> the mon returns to its
+ *      index with the whole 600 B party block byte-identical (HP below max and a status included), (b) a cell
+ *      off by one byte -> not exact -> the rebuilt record is appended and the cell zeroed, (c) a full party ->
+ *      PDU_LEFT with nothing touched, (d) party_insert_at over 0..n and its refusals, plus party_dep_exact.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,9 +110,6 @@ int main(void) {
     }
     CHECK(party_count(sb1, frlg) == 6, "B: party starts full (6)");
 
-    /* snapshot slot 0's identity (GUY's mon 0, species[0]) before anything moves */
-    PkMon before0;
-    CHECK(pk_decode_mon(pk_party_slot(sb1, frlg, 0), true, &before0), "B: slot 0 decodes before deposit");
 
     /* app_party_full_deposit_offer()'s own sequence: party_to_box(chosen) -> [land it in a
      * PC box slot] -> party_release(chosen). */
@@ -132,17 +130,95 @@ int main(void) {
     CHECK(party_count(sb1, frlg) == 6, "B (post-undo): party count restored to 6");
     bool cell_occupied_post = (pc_cell[0] | pc_cell[1] | pc_cell[2] | pc_cell[3]) != 0;
     CHECK(!cell_occupied_post, "B (post-undo): PC cell zeroed, nothing left on the card");
+  }
 
-    /* ---- C: the recovered mon lands at the tail (index 5), retail-parity note from
-     * D1's own comment -- this does NOT restore the original party ORDER. ---- */
-    PkMon tail;
-    CHECK(pk_decode_mon(pk_party_slot(sb1, frlg, 5), true, &tail), "C: slot 5 decodes after undo");
-    CHECK(tail.species == before0.species && tail.personality == before0.personality,
-          "C: the undone mon is the SAME mon (species+personality), now at the tail, not slot 0");
-    PkMon new_slot0;
-    CHECK(pk_decode_mon(pk_party_slot(sb1, frlg, 0), true, &new_slot0), "C: slot 0 decodes after undo");
-    CHECK(new_slot0.species == species[1],
-          "C: slot 0 is now the ORIGINAL slot 1 mon (party_release compacted down, append never restores order)");
+  /* ---- C: P460 #4260 -- the REAL gen3_clip.c undo, exact / fallback / full / insert_at ---- */
+  {
+    static uint8_t sb1[G3_SAVEBLOCK1_BYTES], pre[600];
+    memset(sb1, 0, sizeof sb1);
+    uint8_t box80[6][80];
+    for (int i = 0; i < 6; i++) {
+      uint8_t p100[100];
+      gen3_build_mon((uint16_t)(1 + i * 3), 50, 0x20000000u + (uint32_t)i, 0x55556666u, "GUY", 3, box80[i]);
+      t_box_to_party(box80[i], p100);
+      CHECK(party_append(sb1, frlg, p100), "C: fill");
+    }
+    /* slot 0 goes in damaged: HP below max + a status, bytes a box round trip would lose (full HP, no status) */
+    uint8_t* s0 = pk_party_slot(sb1, frlg, 0);
+    s0[0x50] = 0x07;                                     /* status: asleep (u32 @ 0x50) */
+    s0[0x56] = 3; s0[0x57] = 0;                          /* current HP 3 (u16 @ 0x56), max stays */
+    memcpy(pre, sb1 + 0x0238, 600);                      /* the 600 B party block before the deposit */
+    uint8_t saved[100]; memcpy(saved, s0, 100);
+
+    /* (a) deposit slot 0, then an exact undo */
+    uint8_t cell[80], expect[80];
+    t_party_to_box(saved, expect); memcpy(cell, expect, 80);
+    { uint8_t rt[100]; t_box_to_party(expect, rt);
+      CHECK(memcmp(rt, saved, 100) != 0, "C(a): precondition -- a box round trip LOSES the damage (else (a) proves nothing)"); }
+    party_release(sb1, frlg, 0);
+    CHECK(party_count(sb1, frlg) == 5, "C(a): deposit leaves 5");
+    CHECK(party_dep_exact(cell, expect), "C(a): untouched cell is exact");
+    PduOutcome o = party_dep_undo_apply(sb1, frlg, cell, true, 0, saved);
+    CHECK(o == PDU_EXACT, "C(a): outcome PDU_EXACT");
+    CHECK(party_count(sb1, frlg) == 6, "C(a): count back to 6");
+    CHECK(memcmp(sb1 + 0x0238, pre, 600) == 0, "C(a): the 600 B party block is byte-identical (damaged mon back at index 0)");
+    uint8_t zero[80] = {0};
+    CHECK(memcmp(cell, zero, 80) == 0, "C(a): cell zeroed");
+
+    /* (b) cell off by one byte -> not exact -> appended rebuilt record, cell zeroed */
+    party_release(sb1, frlg, 0);
+    memcpy(cell, expect, 80); cell[10] ^= 1;
+    CHECK(!party_dep_exact(cell, expect), "C(b): a one-byte difference is not exact");
+    { uint8_t c2[80]; memcpy(c2, expect, 80); c2[79] ^= 1;
+      CHECK(!party_dep_exact(c2, expect), "C(b): a difference in the LAST byte is not exact");
+      memcpy(c2, expect, 80); c2[0] ^= 1;
+      CHECK(!party_dep_exact(c2, expect), "C(b): a difference in the FIRST byte is not exact"); }
+    uint8_t rebuilt[100]; t_box_to_party(cell, rebuilt);
+    o = party_dep_undo_apply(sb1, frlg, cell, false, 0, rebuilt);
+    CHECK(o == PDU_APPENDED, "C(b): outcome PDU_APPENDED");
+    CHECK(memcmp(pk_party_slot(sb1, frlg, 5), rebuilt, 100) == 0, "C(b): the rebuilt record sits at the tail");
+    CHECK(memcmp(cell, zero, 80) == 0, "C(b): cell zeroed on success");
+
+    /* (c) party full -> PDU_LEFT, party and cell untouched, both exact and not */
+    memcpy(cell, expect, 80);
+    memcpy(pre, sb1 + 0x0238, 600);
+    for (int ex = 0; ex < 2; ex++) {
+      o = party_dep_undo_apply(sb1, frlg, cell, ex != 0, 2, saved);
+      CHECK(o == PDU_LEFT, "C(c): full party -> PDU_LEFT");
+      CHECK(memcmp(cell, expect, 80) == 0, "C(c): cell NOT zeroed on failure (never destroy)");
+      CHECK(party_count(sb1, frlg) == 6 && memcmp(sb1 + 0x0238, pre, 600) == 0, "C(c): party untouched");
+    }
+
+    /* (d) party_insert_at over 0..n, refused at n = 6 / idx > n */
+    party_release(sb1, frlg, 3); party_release(sb1, frlg, 3);     /* n = 4 */
+    for (int idx = 0; idx <= 4; idx++) {
+      static uint8_t t[G3_SAVEBLOCK1_BYTES];
+      memcpy(t, sb1, sizeof t);
+      uint8_t before[600]; memcpy(before, t + 0x0238, 600);
+      uint8_t mark[100]; memset(mark, 0xA0 + idx, 100);
+      CHECK(party_insert_at(t, frlg, idx, mark), "C(d): insert_at 0..n succeeds");
+      CHECK(party_count(t, frlg) == 5, "C(d): count n+1");
+      CHECK(memcmp(pk_party_slot(t, frlg, idx), mark, 100) == 0, "C(d): the record sits AT idx");
+      CHECK(memcmp(before, t + 0x0238, 100 * (size_t)idx) == 0, "C(d): slots before idx unchanged");
+      CHECK(memcmp(before + 100 * idx, pk_party_slot(t, frlg, idx + 1), 100 * (size_t)(4 - idx)) == 0, "C(d): slots idx.. shifted up one");
+    }
+    /* (e) exact but idx beyond the party (n = 4, idx 5): insert refused -> falls back to append, cell zeroed */
+    { memcpy(cell, expect, 80);
+      CHECK(party_count(sb1, frlg) == 4, "C(e): precondition n = 4");
+      o = party_dep_undo_apply(sb1, frlg, cell, true, 5, saved);
+      CHECK(o == PDU_APPENDED, "C(e): outcome PDU_APPENDED");
+      CHECK(party_count(sb1, frlg) == 5, "C(e): count 5");
+      CHECK(memcmp(pk_party_slot(sb1, frlg, 4), saved, 100) == 0, "C(e): saved record at the tail");
+      CHECK(memcmp(cell, zero, 80) == 0, "C(e): cell zeroed");
+      party_release(sb1, frlg, 4); }
+    { uint8_t mark[100]; memset(mark, 0xEE, 100); uint8_t before[600]; memcpy(before, sb1 + 0x0238, 600);
+      CHECK(!party_insert_at(sb1, frlg, 5, mark), "C(d): idx > n refused");
+      CHECK(!party_insert_at(sb1, frlg, -1, mark), "C(d): idx < 0 refused");
+      CHECK(party_count(sb1, frlg) == 4 && memcmp(before, sb1 + 0x0238, 600) == 0, "C(d): refusals touch nothing");
+      party_append(sb1, frlg, mark); party_append(sb1, frlg, mark);          /* n = 6 */
+      CHECK(!party_insert_at(sb1, frlg, 0, mark), "C(d): n = 6 refused");
+      CHECK(!party_dep_exact(NULL, expect) && !party_dep_exact(cell, NULL), "C(d): NULL -> not exact");
+    }
   }
 
   printf("host_party_deposit_undo_test: %s\n", g_fail ? "FAIL" : "PASS");

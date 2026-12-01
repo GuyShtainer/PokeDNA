@@ -48,7 +48,7 @@ def check_380(pick, main, gbdex):
     if "s_dex_ord.setord = (ord && can_edit) ? ord->setord : NULL" not in pick: f.append("setord is not can_edit-gated")
     if not re.search(r"pdna_dex_screen\(dex_state, dex_set_state, dex_get_national, dex_set_national,\s*&k_dex_ord, app_can_edit\(\)\)", main):
         f.append("pdna_main.c does not pass &k_dex_ord")
-    if "k_dex_ord = { dex_get_order, dex_set_order }" not in main: f.append("k_dex_ord does not wire dex_get_order/dex_set_order")
+    if "k_dex_ord = { dex_get_order, dex_set_order, dex_raw_get, dex_raw_put }" not in main: f.append("k_dex_ord does not wire dex_get_order/dex_set_order")
     if gbdex.count("gbdex_shim_set, NULL, NULL, NULL, can_edit)") != 2: f.append("GB callers do not pass NULL ord hooks")
     return f
 

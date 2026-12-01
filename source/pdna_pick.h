@@ -106,7 +106,12 @@ typedef uint8_t (*DexGetOrd)(void);
 typedef void    (*DexSetOrd)(uint8_t v);
 /* ...handed to the screen as ONE pointer (NULL for every non-Emerald caller): a sixth+seventh scalar
  * parameter put a stack-argument slot pair on main's frame, which is on the deepest stack chain. */
-typedef struct { DexGetOrd getord; DexSetOrd setord; } DexOrdHooks;
+/* P460 #4240: the raw dex snapshot pair (203 B, gen3_dex.h pk_dex_raw_get/put). When BOTH are present the bulk-op
+ * Undo restores the dex byte for byte through them and skips the per-species / National / order restore; rawput is
+ * dropped on a read-only save, which falls back to that old path. NULL for every GB caller. */
+typedef void (*DexRawGet)(uint8_t* out);
+typedef void (*DexRawPut)(const uint8_t* in);
+typedef struct { DexGetOrd getord; DexSetOrd setord; DexRawGet rawget; DexRawPut rawput; } DexOrdHooks;
 
 /* Run the Pokedex screen. Three views (Grid / List / by-Type), the species-grid
  * filters (Gen/type/legendary) + a caught/seen/unseen status filter + name search,

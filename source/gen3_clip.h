@@ -64,4 +64,15 @@ uint8_t* pk_party_slot(uint8_t* sb1, bool frlg, int idx);
 bool     party_append (uint8_t* sb1, bool frlg, const uint8_t rec100[100]); /* false if full (6) */
 void     party_release(uint8_t* sb1, bool frlg, int idx);  /* shift the rest down + count-- */
 
+/* P460 #4260: undoing a declined party-full deposit puts the mon back where it was. insert_at shifts slots
+ * idx..n-1 up one and writes rec at idx (false, nothing touched, if n >= 6 or idx is outside 0..n).
+ * dep_exact: is the PC cell still byte-identical (80 B) to what the deposit wrote (NULL -> false)? apply:
+ * exact -> insert the SAVED 100 B record at idx; otherwise (the cell was edited or converted since) append
+ * the record rebuilt from the cell. Success zeroes the cell; failure leaves cell AND party untouched. */
+typedef enum { PDU_EXACT = 0, PDU_APPENDED = 1, PDU_LEFT = 2 } PduOutcome;
+bool       party_insert_at(uint8_t* sb1, bool frlg, int idx, const uint8_t rec100[100]);
+bool       party_dep_exact(const uint8_t* cell80, const uint8_t* expect80);
+PduOutcome party_dep_undo_apply(uint8_t* sb1, bool frlg, uint8_t* cell80, bool exact, int idx,
+                                const uint8_t rec100[100]);
+
 #endif /* GEN3_CLIP_H */
