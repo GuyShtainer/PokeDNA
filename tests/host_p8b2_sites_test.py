@@ -131,6 +131,49 @@ pin("risk 5: the bank-down landing persists through gb_persist (the crossed step
     lambda t: 'return gb_persist("bank-down");' in t,
     lambda t: t.replace('return gb_persist("bank-down");', 'return gb_hold_commit("bank-down");'))
 
+# P8-F B460 (end-review finding 1): a pending (hidden) Bank slot opens NO action menu. The raw cell still holds the mon
+# that already moved to the Game Boy save, and app_mon_menu decodes the raw cell, so MOVE / TO GAME / DUPLICATE would clone it.
+G_MAIN = "if (src->is_bank && app_bank_slot_pending(box, cur)) { snd_deny(); continue; }   /* B460"
+G_POP = "} else if (src->is_bank && app_bank_slot_pending(box, gcur)) {\n          snd_deny();"
+
+
+def before(t, guard, menu):
+    g = t.find(guard)
+    m = t.find(menu)
+    return 0 <= g < m and t.count(guard) == 1
+
+
+pin("B460: the grid A press refuses a pending Bank slot before app_mon_menu opens", box,
+    lambda t: before(t, G_MAIN, "app_mon_menu(rec, false, src->is_bank"),
+    lambda t: t.replace(G_MAIN, "", 1))
+pin("B460: the grid refusal tests the real pending queue, not a constant", box,
+    lambda t: G_MAIN in t,
+    lambda t: t.replace("app_bank_slot_pending(box, cur)) { snd_deny(); continue; }", "false) { snd_deny(); continue; }", 1))
+pin("B460: the grid refusal beeps and skips the menu (continue)", box,
+    lambda t: G_MAIN in t,
+    lambda t: t.replace("{ snd_deny(); continue; }", "{ snd_deny(); }", 1))
+pin("B460: the party-strip popup refuses a pending Bank slot before its app_mon_menu", box,
+    lambda t: before(t, G_POP, "app_mon_menu(recs + (uint32_t)gcur * 80"),
+    lambda t: t.replace(G_POP, "} else if (0) {\n          snd_deny();", 1))
+# every other key path reads the BLANKED g_box (hide_pending zeroes .species), so a pending slot is empty to it:
+pin("B460: hide_pending blanks the species the grab / item / multi-select gates read", bank,
+    lambda t: "g[g_bank_del[i].slot].species = 0;" in body(t, "pdna_bank_hide_pending"),
+    lambda t: t.replace("g[g_bank_del[i].slot].species = 0;", ";", 1))
+pin("B460: the single-tap grab still needs a displayed species", box,
+    lambda t: "if (g_box[anchor].species && start_carry(src, recs, box, anchor))" in t,
+    lambda t: t.replace("if (g_box[anchor].species && start_carry(", "if (start_carry(", 1))
+pin("B460: the item pick-up and give need a displayed species", box,
+    lambda t: "else if (g_box[cur].species && g_box[cur].heldItem) {" in t and "if (g_box[cur].species) {\n          uint16_t old = g_box[cur].heldItem;" in t,
+    lambda t: t.replace("else if (g_box[cur].species && g_box[cur].heldItem) {", "else if (g_box[cur].heldItem) {", 1))
+
+# P8-F B460 (finding 2): exact-line pins for two sweep mutants the substring pin let through.
+pin("B460: the sweep loads gbdrop.pnd once per session (M7: drop the bgd_load call)", bank,
+    lambda t: "    (void)bgd_load(q, GBDROP_PATH);\n" in body(t, "gbdrop_sweep"),
+    lambda t: t.replace("    (void)bgd_load(q, GBDROP_PATH);\n", "", 1))
+pin("B460: the sweep keeps entries on an unread box (M5: disable the g_box_unread check)", bank,
+    lambda t: "    if (g_box_unread || g_loaded != box) continue;" in body(t, "gbdrop_sweep"),
+    lambda t: t.replace("if (g_box_unread || g_loaded != box) continue;", "if (0 && g_box_unread || g_loaded != box) continue;", 1))
+
 if fails:
     print("FAIL host_p8b2_sites_test:")
     for f in fails:

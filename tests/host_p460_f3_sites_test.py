@@ -112,6 +112,26 @@ pin("4310 refusal names the card for the non-packing legs and the packing text f
     lambda t: "resynced && !unpacked" in ref_block(t) and "PDNA_XFER_LIFT_CARD_L1" in ref_block(t) and "PDNA_XFER_LIFT_REFUSED_L1" in ref_block(t),
     lambda t: t.replace("resynced && !unpacked", "0", 1))
 
+# P8 B459: the counter saturates; a full counter is refused and blamed on the counter, not the card.
+bank = strip_comments(rd("pdna_bank.c"))
+pin("B459 resync computes the next serial with the saturating helper",
+    bank,
+    lambda t: "bank_serial_after(stored_max)" in body(t, "pdna_bank_serial_resync") and "stored_max + 1" not in body(t, "pdna_bank_serial_resync"),
+    lambda t: t.replace("bank_serial_after(stored_max)", "stored_max + 1", 1))
+pin("B459 next_serial refuses (0) on an exhausted counter before it writes",
+    bank,
+    lambda t: 0 <= body(t, "pdna_bank_next_serial").find("if (bank_serial_exhausted(g_bank_serial)) return 0;") < body(t, "pdna_bank_next_serial").find("meta_save()"),
+    lambda t: t.replace("if (bank_serial_exhausted(g_bank_serial)) return 0;", "", 1))
+pin("B459 the refusal panel names the counter FIRST when stored_max is exhausted",
+    dh,
+    lambda t: "if (bank_serial_exhausted(stored_max)) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CTR_L1, PDNA_XFER_LIFT_CTR_L2);" in ref_block(t)
+    and before(ref_block(t), "bank_serial_exhausted(stored_max)", "resynced && !unpacked"),
+    lambda t: t.replace("PDNA_XFER_LIFT_CTR_L1", "PDNA_XFER_LIFT_CARD_L1", 1))
+pin("B459 the counter panel is not shadowed by the card text",
+    dh,
+    lambda t: before(ref_block(t), "bank_serial_exhausted(stored_max)", "PDNA_XFER_LIFT_CARD_L1"),
+    lambda t: t.replace("if (bank_serial_exhausted(stored_max)) msg_wait", "if (0) msg_wait", 1))
+
 g12 = strip_comments(rd("pdna_gen12.c"))
 g3 = body(g12, "gb_bank_down_gen3")
 assert g3, "gb_bank_down_gen3 not found"

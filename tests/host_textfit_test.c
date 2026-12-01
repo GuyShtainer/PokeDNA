@@ -1094,6 +1094,8 @@ int main(void) {
   PF(PDNA_XFER_LIFT_REFUSED_TITLE, 28, 184);
   PF(PDNA_XFER_LIFT_CARD_L1, 28, 184);
   PF(PDNA_XFER_LIFT_CARD_L2, 28, 184);
+  PF(PDNA_XFER_LIFT_CTR_L1, 28, 184);   /* P8 B459: the counter-full refusal */
+  PF(PDNA_XFER_LIFT_CTR_L2, 28, 184);
   /* BACKLOG #372a: the MOVE-mode grab-refusal toast is drawn with ui_ptext_fit(WP_X + 2 = 80, .., WP_W - 4 = 158). */
   PF(PDNA_GB_LIFT_WHY_FLOOR, 80, 158);
   PF(PDNA_GB_LIFT_WHY_MAIL,  80, 158);

@@ -349,6 +349,20 @@ int main(void) {
     CHECK(bank_up_serial_ok(c, mx), "4310: LE high byte counted");
   }
 
+  /* ---- P8 B459: the serial counter saturates, never wraps (stored_max 0xFFFFFFFF used to resync to serial 0) ---- */
+  {
+    CHECK(bank_serial_after(0u) == 1u, "B459: after(0) is 1");
+    CHECK(bank_serial_after(41u) == 42u, "B459: after(41) is 42");
+    CHECK(bank_serial_after(0xFFFFFFFEu) == 0xFFFFFFFFu, "B459: after(max-1) reaches the top");
+    CHECK(bank_serial_after(0xFFFFFFFFu) == 0xFFFFFFFFu, "B459: after(0xFFFFFFFF) saturates (never wraps to 0)");
+    CHECK(bank_serial_after(0xFFFFFFFFu) != 0u, "B459: a resynced counter is never 0");
+    CHECK(bank_serial_exhausted(0xFFFFFFFFu), "B459: the top is exhausted");
+    CHECK(!bank_serial_exhausted(0xFFFFFFFEu) && !bank_serial_exhausted(0u), "B459: below the top is not exhausted");
+    uint8_t c[80]; memset(c, 0, sizeof c);
+    for (int k = 0; k < 4; k++) c[BC_OFF_BANK_SERIAL + k] = 0xFF;
+    CHECK(!bank_up_serial_ok(c, 0xFFFFFFFFu), "B459: with stored_max 0xFFFFFFFF no serial is above it, so the lift is refused");
+  }
+
   printf("bank_collision: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
 }

@@ -202,6 +202,7 @@ static FileMatch file_matches(const char* path, const uint8_t* buf, uint32_t len
  * every removal deletes one group member, so the loop makes progress and the bound is a hard cap. */
 #define SF_HEAL_MAX 8
 #define SF_HEAL_SEEN 4
+static uint32_t EWRAM_BSS s_heal_runs;                  /* P8 B461: heals that COMPLETED (removed a name) this session; past 2*SF_HEAL_MAX the card is cross-linking too often to keep fixing */
 static uint32_t EWRAM_BSS s_heal_seen[SF_HEAL_SEEN];   /* D7: 32-bit FNV-1a of (victim, keeper) for each repair that COMPLETED, newest first (0 = empty slot). A hash
                                                         * collision can only refuse a write (safe side); a pair is one (file, operation), so a repaired .bak never
                                                         * locks out the save's own repair. */
@@ -264,7 +265,7 @@ static int heal_pass(char* p, unsigned dlen, const char* vbase, const char* kbas
   return rc;
 }
 
-void sf_alias_heal_session_reset(void) { int i; for (i = 0; i < SF_HEAL_SEEN; i++) s_heal_seen[i] = 0; }
+void sf_alias_heal_session_reset(void) { int i; s_heal_runs = 0; for (i = 0; i < SF_HEAL_SEEN; i++) s_heal_seen[i] = 0; }
 
 __attribute__((noinline))
 SfStatus sf_alias_heal(const char* victim, const char* keeper) {
@@ -304,6 +305,10 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
   if (hi.vc == 0) return SF_OK;                            /* an empty file owns no cluster */
   if (heal_pass(p, dlen, victim + dl + 1, kbase, 1, &hi) < 0) return SF_ERR_OPEN;
   if (hi.n < 2) return SF_OK;                              /* no twin */
+  if (s_heal_runs >= 2u * SF_HEAL_MAX) {                  /* B461: the FIFO of 4 forgets old pairs, so a card that loops through more pairs would heal forever */
+    log_line("write: %s: too many repairs this session - refusing the write", keeper);
+    return SF_ERR_ALIAS;
+  }
   if (heal_seen(hk)) {                                     /* D7 (fix once, then refuse): a repair of this very (name, keeper) already COMPLETED this session */
     log_line("write: %s has a second name AGAIN - refusing the write", keeper);
     return SF_ERR_ALIAS;
@@ -317,7 +322,7 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
     removed++;
     p[dlen] = 0;                                           /* back to the folder path for the next pass */
   }
-  if (removed) heal_note(hk);                              /* D7 counts a COMPLETED repair only: a card hiccup (SF_ERR_OPEN) before this line arms nothing */
+  if (removed) { heal_note(hk); s_heal_runs++; }                              /* D7 counts a COMPLETED repair only: a card hiccup (SF_ERR_OPEN) before this line arms nothing */
   return SF_OK;
 }
 

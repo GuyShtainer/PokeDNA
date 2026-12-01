@@ -1766,7 +1766,8 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
      * bc_unpack failed) is a CARD failure, not a clash: refuse before the clash scan can title it. */
     if (!bank_up_serial_ok(packed, stored_max)) {
       snd_error();
-      if (resynced && !unpacked) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_REFUSED_L1, PDNA_XFER_LIFT_REFUSED_L2);
+      if (bank_serial_exhausted(stored_max)) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CTR_L1, PDNA_XFER_LIFT_CTR_L2);   /* P8 B459: the counter is full, not the card */
+      else if (resynced && !unpacked) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_REFUSED_L1, PDNA_XFER_LIFT_REFUSED_L2);
       else msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CARD_L1, PDNA_XFER_LIFT_CARD_L2);
       boxoam_resume();
       log_line("bank: up box %d slot %d -> bank box %d slot %d: stale serial (resync %d unpack %d), refusing", s_orig_box, s_orig_slot, box, cur, (int)resynced, (int)unpacked);
@@ -4270,6 +4271,8 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
            * reached through) -- PC/Bank-only, so start_carry always returns true here. */
           (void)start_carry(src, recs, box, gcur);
           play_grab_anim(src, box, gcur);
+        } else if (src->is_bank && app_bank_slot_pending(box, gcur)) {
+          snd_deny();                       /* P8 B460: a hidden pending Bank cell opens no menu (its raw bytes are the moved mon) */
         } else if (g_box[gcur].species || app_src_empty_action_offered()) {   /* GRAB / PASTE (GB):
                                             * the box's own action menu, same call the
                                             * outer loop's NORMAL-mode A already makes.
@@ -5447,6 +5450,7 @@ int pdna_box(BoxSource* src) {
       } else snd_deny();                                 /* empty slot or no item */
     }
     else if (k & KEY_A) {
+      if (src->is_bank && app_bank_slot_pending(box, cur)) { snd_deny(); continue; }   /* B460: its raw cell is a mon that already moved; the menu would clone it */
       /* BACKLOG #200 F3: defensive backstop -- F2 already keeps the cursor off
        * every blocked cell, so this should be unreachable, but A on one (index
        * >= cap) must never open the EMPTY/CREATE/CANCEL menu: there is no real
