@@ -39,13 +39,14 @@
 #define BAK   SAV ".bak"
 #define BAKTMP SAV ".baktmp"
 #define SAVE_BYTES 131072u
+#define BIG_BYTES  451096u   /* the largest file sf_copy is asked to carry (a Gen-1/2-era .sav + slack; #84a-tests-2) */
 
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
 
 static FATFS s_fs;
 static BYTE  s_work[FF_MAX_SS * 2];
-static unsigned char s_old[SAVE_BYTES], s_new[SAVE_BYTES], s_rd[SAVE_BYTES];
+static unsigned char s_old[BIG_BYTES], s_new[BIG_BYTES], s_rd[BIG_BYTES];
 
 static void fill(unsigned char* p, unsigned n, unsigned seed) {
   unsigned i;
@@ -86,7 +87,7 @@ static long slurp(const char* path, unsigned char* out, unsigned cap) {
 
 /* Does `path` hold exactly `want`(n)? */
 static int holds(const char* path, const unsigned char* want, unsigned n) {
-  long got = slurp(path, s_rd, SAVE_BYTES);
+  long got = slurp(path, s_rd, BIG_BYTES);
   return got == (long)n && memcmp(s_rd, want, n) == 0;
 }
 
@@ -470,6 +471,19 @@ static void t_small_file_like_config(void) {
   (void)saw_ok;
 }
 
+/* Full-card fixtures for t_latch_never_sticks: a card with room for the save but not a second
+ * copy, and the shared "latch released" check -- a fresh card + sf_copy must succeed. */
+static void latch_full_setup(void) {
+  fresh_card(400);
+  CHECK(write_raw(SAV, s_old, SAVE_BYTES), "latch: full-card setup");
+}
+
+static void latch_after(const char* what) {
+  fresh_card(4096);
+  CHECK(write_raw(SAV, s_old, SAVE_BYTES), "latch: recreate SAV after %s", what);
+  CHECK(sf_copy(SAV, "/PokeDNA/probe.sav") == SF_OK, "latch: after %s", what);
+}
+
 /* The static FIL latch s_fil_busy must release on every fault path, otherwise the next
  * sf_copy (or sf_backup or sf_backup_rolling) that tries to use s_fil will hit
  * SF_ERR_LAYOUT instead of proceeding. This test sweeps faults across sf_backup,
@@ -509,7 +523,10 @@ static void t_latch_never_sticks(void) {
     CHECK(write_raw(SAV, s_old, SAVE_BYTES), "latch: recreate SAV after missing");
     CHECK(sf_copy(SAV, "/PokeDNA/probe.sav") == SF_OK, "latch: after backup+missing");
 
-    /* full card (skip - setup itself would fail to write the save) */
+    /* full card: room for the save, not for a second copy (fresh_card(400), as t_full_card) */
+    latch_full_setup();
+    CHECK(sf_backup(SAV, bak, sizeof bak) != SF_OK, "latch: backup on a full card reported success");
+    latch_after("backup+full");
   }
 
   /* Test 2: sf_backup_rolling with various faults */
@@ -544,7 +561,11 @@ static void t_latch_never_sticks(void) {
     CHECK(write_raw(SAV, s_old, SAVE_BYTES), "latch: recreate SAV after rolling+missing");
     CHECK(sf_copy(SAV, "/PokeDNA/probe.sav") == SF_OK, "latch: after rolling+missing");
 
-    /* full card (skip - setup itself would fail to write the save) */
+    /* full card */
+    latch_full_setup();
+    bak[0] = 0;
+    CHECK(sf_backup_rolling(SAV, bak, sizeof bak) != SF_OK, "latch: rolling backup on a full card reported success");
+    latch_after("rolling+full");
   }
 
   /* Test 3: sf_copy with various faults */
@@ -576,7 +597,33 @@ static void t_latch_never_sticks(void) {
     CHECK(write_raw(SAV, s_old, SAVE_BYTES), "latch: recreate SAV after copy+missing");
     CHECK(sf_copy(SAV, "/PokeDNA/probe.sav") == SF_OK, "latch: after copy+missing");
 
-    /* full card (skip - setup itself would fail to write the save) */
+    /* full card */
+    latch_full_setup();
+    CHECK(sf_copy(SAV, "/PokeDNA/copy.sav") != SF_OK, "latch: copy on a full card reported success");
+    latch_after("copy+full");
+  }
+
+  /* Test 4: a transient READ failure at every sector k, in each of the three entry points.
+   * The latch must never stick: right after the fault (card healthy again) a fresh sf_copy
+   * to a new name must succeed on the SAME card, not merely on a fresh one. */
+  {
+    long k;
+    int which;
+    for (which = 0; which < 3; which++) {
+      for (k = 0; k < 48; k++) {
+        fresh_card(4096);
+        CHECK(write_raw(SAV, s_old, SAVE_BYTES), "latch: read-sweep setup w=%d k=%ld", which, k);
+        remount();
+        rd_fail_read_at = k;
+        bak[0] = 0;
+        if (which == 0) (void)sf_backup(SAV, bak, sizeof bak);
+        else if (which == 1) (void)sf_backup_rolling(SAV, bak, sizeof bak);
+        else (void)sf_copy(SAV, "/PokeDNA/copy.sav");
+        rd_fail_read_at = -1;
+        CHECK(sf_copy(SAV, "/PokeDNA/probe.sav") != SF_ERR_LAYOUT,
+              "latch: STUCK after a read failure at sector k=%ld in entry point %d", k, which);
+      }
+    }
   }
 }
 
@@ -584,7 +631,7 @@ static void t_latch_never_sticks(void) {
  * boundaries, and full 128 KiB. Each file is copied and compared byte-for-byte. */
 static void t_odd_sizes(void) {
   static const unsigned sizes[] = {
-    0, 1, 513, 1023, 1024, 1025, 1537, 32769, 131072
+    0, 1, 513, 1023, 1024, 1025, 1537, 32769, 131072, 131073, 451096
   };
   int i;
 
