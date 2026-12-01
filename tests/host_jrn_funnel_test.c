@@ -574,10 +574,12 @@ static void t_owner_refused_write(void) {
 /* mE: the owner write is tried at most 3 times per session. rd_fail_write_in = n refuses the first n sector writes then heals; the
  * smallest n that turns the journal off is exactly the writes consumed by TWO failed tries (the third then lands). Pinned to the
  * measured number so a 2- or 4-try bound goes RED. */
+static uint32_t g_own_xtip;
 static int own_off_at(long n) {
   memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
   card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
   if (!(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK)) return -1;
+  g_own_xtip = jrnapp_tip();                                   /* R2: X's journal as the copy found it */
   memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
   if (!(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900))) return -1;
   rd_fail_write_in = n;
@@ -591,6 +593,18 @@ static void t_owner_three_tries(void) {
   CHECK(first_off > 0, "the journal turns off once enough writes are refused (first n = %ld)", first_off);
   printf("  owner tries: the journal first turns off at n = %ld refused writes\n", first_off);
   CHECK(first_off == OWN_FIRST_OFF, "mE: exactly 3 owner-write tries per session (first_off %ld, expected %d)", first_off, OWN_FIRST_OFF);
+  /* R2: when the gate turns the journal off it must also return 0: the flush then writes NO record, so the original's ring is untouched
+   * (a gate that set JA_ERROR but returned 1 would append the copy's step to X's journal with no owner: the F2 leak). */
+  {
+    uint32_t av = 0, tot;
+    char stop[25];
+    CHECK(own_off_at(first_off) == 1, "R2: the journal is off at n = %ld", first_off);
+    memcpy(sv, orig, sizeof sv);
+    CHECK(app_reopen_path("/PokeDNA/X.sav"), "R2: X reopens after the copy's refused flush");
+    tot = jrnapp_offer(&av, stop);
+    CHECK(jrnapp_tip() == g_own_xtip, "R2: X's journal tip is unchanged by the copy's refused flush (%u vs %u)", (unsigned)jrnapp_tip(), (unsigned)g_own_xtip);
+    CHECK(tot == 1, "R2: X is offered its own 1 step and nothing from the copy (total %u)", (unsigned)tot);
+  }
 }
 
 /* F3: Clear history deletes the owner record with the history; the next flush must write it again, so a copy is not offered the
