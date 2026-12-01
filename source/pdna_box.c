@@ -1771,6 +1771,7 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
       boxoam_resume();
       log_line("bank: up box %d slot %d -> bank box %d slot %d: stale serial (resync %d unpack %d), refusing", s_orig_box, s_orig_slot, box, cur, (int)resynced, (int)unpacked);
       app_log_flush();
+      recs = src->records(box);                           /* the scan re-paged the shared Bank buffer */
       return recs;                                        /* still holding */
     }
     /* re-serialising changes ident32 BY CONSTRUCTION (bc_pack folds bank_serial
@@ -1793,6 +1794,7 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
       boxoam_resume();
       log_line("bank: up box %d slot %d -> bank box %d slot %d: ident32 collision at box %d slot %d, refusing", s_orig_box, s_orig_slot, box, cur, coll_box, coll_slot);
       app_log_flush();
+      recs = src->records(box);                           /* the scan re-paged the shared Bank buffer */
       return recs;                                        /* still holding */
     }
     if (pdna_bank_serial_trusted()) s_up_scan_done = true;   /* review B1: a scan forced by an untrusted serial never latches -- the next lift re-scans until a session started trusted */

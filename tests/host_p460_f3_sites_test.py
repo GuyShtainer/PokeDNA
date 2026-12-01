@@ -85,6 +85,24 @@ pin("4310 refusal returns recs (still holding), resumes the sprites, flushes the
     dh,
     lambda t: (lambda b: "boxoam_resume();" in b and "app_log_flush();" in b and b.endswith("return recs;"))(ref_block(t)),
     lambda t: t.replace(ref_block(t), ref_block(t).replace("return recs;", "return NULL;")))
+REPAGE = "recs = src->records(box);"
+CLASH = "if (collided) {"
+
+
+def clash_block(t):
+    i = t.find(CLASH, t.find(REF))
+    j = t.find("return recs;", i)
+    return t[i:j + 12] if i >= 0 and j > 0 else ""
+
+
+pin("4310 refusal re-pages the Bank buffer before `return recs;` (review D2)",
+    dh,
+    lambda t: ref_block(t).rstrip().endswith(REPAGE + "\n      return recs;") or re.search(re.escape(REPAGE) + r"[^\n]*\n\s*return recs;$", ref_block(t)) is not None,
+    lambda t: t.replace(ref_block(t), ref_block(t).replace(REPAGE, "", 1), 1))
+pin("clash refusal re-pages the Bank buffer before `return recs;` (review D2)",
+    dh,
+    lambda t: re.search(re.escape(REPAGE) + r"[^\n]*\n\s*return recs;$", clash_block(t)) is not None,
+    lambda t: t.replace(clash_block(t), clash_block(t).replace(REPAGE, "", 1), 1))
 pin("4310 refusal deleted",
     dh,
     lambda t: REF in t,
