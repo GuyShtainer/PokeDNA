@@ -1,3 +1,4 @@
+# NOTE: with this patch applied, 'make delta-artless' exceeds the 975,000 B artless ceiling and exits 2, but it still writes a working .gba (the Makefile ceiling is unchanged).
 diff --git a/source/art_icons_cache.c b/source/art_icons_cache.c
 index 1b70fc75..5a831ca0 100644
 --- a/source/art_icons_cache.c
