@@ -51,11 +51,11 @@ pin("iconrom_reopen re-arms fastseek and is keyed on the slot's app_rom_path",
     main, lambda t: "app_rom_path((PkGame)(s_iconrom_game - 1))" in body(t, "iconrom_reopen") and "fastseek_arm(&s_iconrom_fil" in body(t, "iconrom_reopen"),
     lambda t: t.replace("fastseek_arm(&s_iconrom_fil, s_iconrom_clmt, sizeof s_iconrom_clmt / sizeof s_iconrom_clmt[0], \"rom\");\n  return true;", "return true;", 1))
 pin("both open sites reset the retry counter (exactly 2)",
-    main, lambda t: len(re.findall(r"s_iconrom_derr = 0;", t)) == 2,
-    lambda t: t.replace("s_iconrom_derr = 0;", "", 1))
+    main, lambda t: len(re.findall(r"iconrom_open_note\(", t)) == 3 and "s_iconrom_derr = 0;" in body(t, "iconrom_open_note"),
+    lambda t: t.replace("iconrom_open_note(0);", "", 1))
 pin("the loop open site keys the reopen on order[i]",
-    main, lambda t: "s_iconrom_game = (int)order[i] + 1;" in t,
-    lambda t: t.replace("s_iconrom_game = (int)order[i] + 1;", "", 1))
+    main, lambda t: "iconrom_open_note((int)order[i] + 1);" in t,
+    lambda t: t.replace("iconrom_open_note((int)order[i] + 1);", "", 1))
 
 pin("the art events are drained in the browser loop (log_line stays off the gated chain)",
     main, lambda t: "app_iconrom_log_drain();" in t[t.index("for (;;) {\n    char path[PATH_MAX];"):] and "log_line" not in open(str(ROOT/"source"/"rom_fil_read.c")).read(),
