@@ -99,7 +99,8 @@ static SfStatus files_equal(const char* a, const char* b, bool* equal) {
 }
 
 /* Copy src -> dst in 1 KiB chunks. */
-static SfStatus copy_file(const char* src, const char* dst) {
+static SfStatus copy_file(const char* src, const char* dst, bool* dst_opened) {
+  if (dst_opened) *dst_opened = false;       /* P8 4430: true once dst exists on the card (so a failure may leave a partial one) */
   SF_FIL_ACQUIRE("copy_file");
   FIL* fs = &s_fil[0];
   FIL* fd = &s_fil[1];
@@ -109,6 +110,7 @@ static SfStatus copy_file(const char* src, const char* dst) {
     SF_FIL_RELEASE();
     return SF_ERR_OPEN;
   }
+  if (dst_opened) *dst_opened = true;
   SfStatus st = SF_OK;
   for (;;) {
     UINT br = 0, bw = 0;
@@ -125,6 +127,18 @@ static SfStatus copy_file(const char* src, const char* dst) {
 static bool file_exists(const char* path) {
   FILINFO fno;
   return f_stat(path, &fno) == FR_OK;
+}
+
+/* P8 4430: what a backup slot holds, WITHOUT mistaking a read glitch for "free". file_exists() maps ANY f_stat
+ * error to "absent", so a glitch picked an occupied slot and the copy then truncated a good backup. */
+typedef enum { SLOT_ABSENT, SLOT_EMPTY, SLOT_PRESENT, SLOT_IOERR } SlotState;
+__attribute__((noinline))
+static SlotState slot_state(const char* path) {
+  FILINFO fno;
+  FRESULT fr = f_stat(path, &fno);
+  if (fr == FR_NO_FILE || fr == FR_NO_PATH) return SLOT_ABSENT;
+  if (fr != FR_OK) return SLOT_IOERR;
+  return fno.fsize == 0 && !(fno.fattrib & AM_DIR) ? SLOT_EMPTY : SLOT_PRESENT;   /* D5: a 0-byte backup is a free slot */
 }
 
 /* THE STACK RULE FOR THIS FILE. FatFs' FIL carries a 512-byte sector buffer (~560 bytes)
@@ -327,7 +341,7 @@ static SfStatus backup_swap(const char* src, const char* bak, const char* tmp, c
   long want = file_size_on_card(src);            /* for the read-back after the swap */
   SfStatus st = sf_alias_heal(tmp, src);         /* P8 4330: copy_file's CREATE_ALWAYS frees tmp's chain */
   if (st != SF_OK) { log_line("%s: alias heal: %s", tag, sf_status_str(st)); return st == SF_ERR_ALIAS ? st : SF_ERR_BACKUP; }
-  st = copy_file(src, tmp);
+  st = copy_file(src, tmp, NULL);
   if (st != SF_OK) { f_unlink(tmp); log_line("%s: copy failed (%s)", tag, sf_status_str(st)); return SF_ERR_BACKUP; }
   bool eq = false;
   st = files_equal(src, tmp, &eq);
@@ -387,18 +401,23 @@ SfStatus sf_backup(const char* src_path, char* out_bak, unsigned out_bak_cap) {
   for (int n = 0; n <= 20 && !chosen; n++) {
     if (n == 0) siprintf(bak, "%s.bak", src_path);
     else        siprintf(bak, "%s.bak%d", src_path, n);
-    if (!file_exists(bak)) chosen = true; /* never overwrite an existing backup */
+    SlotState ss = slot_state(bak);
+    if (ss == SLOT_IOERR) { log_line("backup: could not read the state of %s", bak); return SF_ERR_BACKUP; }
+    if (ss != SLOT_PRESENT) chosen = true;       /* never overwrite an existing backup; a 0-byte one is free (D5) */
   }
   if (!chosen) return backup_full_shelf(src_path, out_bak, out_bak_cap);
 
-  SfStatus st = copy_file(src_path, bak);
+  bool dst_opened = false;
+  SfStatus st = copy_file(src_path, bak, &dst_opened);
   if (st != SF_OK) {
+    if (dst_opened) f_unlink(bak);               /* P8 4430: a partial copy is not a backup */
     log_line("backup: copy failed (%s)", sf_status_str(st));
     return SF_ERR_BACKUP;
   }
   bool eq = false;
   st = files_equal(src_path, bak, &eq);
   if (st != SF_OK || !eq) {
+    f_unlink(bak);                               /* known-bad: never leave it to pass for a backup */
     log_line("backup: verify failed");
     return SF_ERR_BACKUP;
   }
@@ -427,7 +446,7 @@ SfStatus sf_backup_rolling(const char* src_path, char* out_bak, unsigned out_bak
 }
 
 SfStatus sf_copy(const char* src_path, const char* dst_path) {
-  SfStatus st = copy_file(src_path, dst_path);
+  SfStatus st = copy_file(src_path, dst_path, NULL);
   if (st != SF_OK) { log_line("copy: failed (%s)", sf_status_str(st)); return st; }
   bool eq = false;
   st = files_equal(src_path, dst_path, &eq);
