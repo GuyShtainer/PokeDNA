@@ -2191,7 +2191,7 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
     }
     found = xr_resolve_home(buf, len, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon));
     if (found < 0) return 0;                        /* no G3_HOME entry for this mon */
-    if (!gbsc_get(buf, len, found, &e) || e.state != XR_STATE_NONE) return 0;   /* only a plain entry restores */
+    if (!gbsc_get(buf, len, found, &e) || (e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING)) return 0;   /* a plain entry restores; so does a paste entry whose settle never landed (P470: the mon IS in this GB save) */
     if (!app_xfer_pending() || attempt == 1) break;
     /* An unpromoted transfer is pending: the same SAVE NOW? wall gb_bank_down_gen3's
      * 16(g) shows -- and the only thing keeping one entry from restoring twice pre-flush. */

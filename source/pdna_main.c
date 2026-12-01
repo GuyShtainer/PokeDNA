@@ -2378,7 +2378,7 @@ bool __attribute__((noinline)) app_xfer_promote(void) {
    * now -- removed, the file unlinked when it was the last one (gb_release_g3home's old
    * semantics, design 2.5). A failed write keeps the key so a later save retries. */
   if (gbsc_get(s_promote_buf, len, g_xd_idx, &e) && e.kind == XR_KIND_G3_HOME &&
-      e.state == XR_STATE_NONE) {
+      (e.state == XR_STATE_NONE || e.state == XR_STATE_PENDING)) {
     if (gbsc_remove(s_promote_buf, &len, g_xd_idx) != 0) {
       log_line("xfer: promote: g3home consume: remove failed in %s", path);
       return false;
