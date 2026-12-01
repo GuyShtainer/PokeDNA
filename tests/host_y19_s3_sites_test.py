@@ -155,7 +155,8 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
                           r"perf_span_resume\(\);\s*hb_resume\(\);\s*\}", body(main, "save_slot_warn")) is not None
             and vsv.count("DAMAGED SAVE") == 0 and body(main, "save_slot_warn").count("DAMAGED SAVE") == 2
             and body(main, "save_slot_warn").count("SAVE MISMATCH") == 1 and "gen3_slot_consistent" not in vsv
-            and vsv.count("save_slot_warn();") == 1
+            and vsv.count("save_slot_warn();") == 2   # the post-parse call + the D-1 exact-size lock (g_game known)
+            and before(vsv, "gen3_slot_exact_ok(", "ours_rejected = true; g_vinfo.game_loads_other = true; save_slot_warn();")
             and before(vsv, "gen3_parse_into(g_save, sz, &g_vinfo", "save_slot_warn();")
             and before(vsv, "save_slot_warn();", "pk_read_party_auto(")
             and re.search(r"__attribute__\(\(noinline\)\)\s*save_slot_warn\(void\)", strip_comments(main)) is not None
