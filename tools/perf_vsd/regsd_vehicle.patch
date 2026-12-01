@@ -1,3 +1,5 @@
+diff --git a/source/art_icons_cache.c b/source/art_icons_cache.c
+index 1b70fc75..5a831ca0 100644
 --- a/source/art_icons_cache.c
 +++ b/source/art_icons_cache.c
 @@ -1,3 +1,5 @@
@@ -6,7 +8,7 @@
  /* art_icons_cache.c — see art_icons_cache.h. Format knowledge only: no handle, no
   * cache, no static storage. */
  #include "art_icons_cache.h"
-@@ -18,6 +20,7 @@
+@@ -18,6 +20,7 @@ bool art_icons_meta_read_fp(FIL* fp, uint8_t pal_ids[ART_ICONS_ROWS],
     * static: this module holds nothing, and 536 B in one shallow frame is the same
     * order savefile.c already spends on its FIL locals. */
    uint8_t tail[ART_ICONS_PAL_IDS_BYTES + ART_ICONS_PALS * ART_ICONS_PAL_BYTES];
@@ -14,7 +16,7 @@
    if (f_lseek(fp, ART_ICONS_PAL_IDS_OFF) != FR_OK) return false;
    UINT br = 0;
    if (f_read(fp, tail, sizeof tail, &br) != FR_OK || br != sizeof tail) return false;
-@@ -40,6 +43,7 @@
+@@ -40,6 +43,7 @@ bool art_icons_read_rows_fp(FIL* fp, uint16_t first, uint16_t n, void* dst) {
    uint32_t len = (uint32_t)n * ART_ICONS_ROW_BYTES;
    /* Seek only when the pointer is not already there -- a sequential sweep (which is
     * what icon_store's sorted plan produces) then costs no seek at all. */
@@ -22,6 +24,8 @@
    if (off != fp->fptr && f_lseek(fp, off) != FR_OK) return false;
    UINT br = 0;
    if (f_read(fp, dst, (UINT)len, &br) != FR_OK || br != len) return false;
+diff --git a/source/gb_art_source.c b/source/gb_art_source.c
+index 7aeebd07..ce3b2dd4 100644
 --- a/source/gb_art_source.c
 +++ b/source/gb_art_source.c
 @@ -1,3 +1,8 @@
@@ -42,7 +46,7 @@
  #include "perf.h"             /* perf_ticks/perf_ms: the timeout clock (runs with IRQs off) */
  #include "rmbl.h"             /* rmbl_pause/resume around every SD read (rmbl.h contract)  */
  #else
-@@ -103,7 +108,7 @@
+@@ -103,7 +108,7 @@ static const uint16_t* gb_art_batch_icon(GbArtBatchImpl* b, uint8_t gen, uint16_
   * EWRAM_BSS, 66 B. state: 0 empty, 1 found (text valid), 2 known miss. */
  static EWRAM_BSS struct { uint8_t id, state, pin; char text[ROM_GBITEM_DESC_MAX]; } s_idesc;   /* pin: #403b, 0 = unknown else matched-pin index + 1 */
  
@@ -51,7 +55,7 @@
  
  /* ---- the location cache file: /PokeDNA/gbart1.loc / gbart2.loc ---------------------
   * One RomGbSpriteLoc (~260 B) per gen slot, so rom_gbsprite_open_loc() can skip the
-@@ -239,6 +244,9 @@
+@@ -239,6 +244,9 @@ bool gb_art_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
    FRESULT fr = FR_OK;
    /* rmbl.h's contract: no cue may toggle the cart bus mid-transfer. Same per-read
     * bracket pdna_main.c's iconrom_fatfs_read uses; a no-op when nothing is armed. */
@@ -61,7 +65,7 @@
    rmbl_pause();
    if ((FSIZE_t)off != io->f->fptr) fr = f_lseek(io->f, (FSIZE_t)off);
    if (fr == FR_OK) fr = f_read(io->f, buf, (UINT)len, &br);
-@@ -1236,7 +1244,7 @@
+@@ -1236,7 +1244,7 @@ void gb_art_boot_register(GbArtProgressFn progress, void* progress_ctx) {
    static const PdnaGbArtSource src = { gb_art_pic_cb, gb_art_have_cb, gb_art_icon_cb, 0 };
    pdna_origin_art_register(&src);
    pdna_origin_art_set_stack_room_hook(gb_art_stack_room);
@@ -70,6 +74,8 @@
    for (uint8_t gen = PDNA_GEN1; gen <= PDNA_GEN2; gen++) {
      const char* p = app_gb_rom_path(gen);
      if (p && p[0]) {
+diff --git a/source/log.c b/source/log.c
+index d4df7f74..910df3cc 100644
 --- a/source/log.c
 +++ b/source/log.c
 @@ -30,7 +30,11 @@
@@ -84,6 +90,8 @@
  /* Stop appending past this MANY BYTES OF THIS RUN. A stuck loop logging every frame
   * must not fill the user's card; one line in the file says why it stopped.
   *
+diff --git a/source/pdna_gbmap.c b/source/pdna_gbmap.c
+index 9e7fd920..bf7899a3 100644
 --- a/source/pdna_gbmap.c
 +++ b/source/pdna_gbmap.c
 @@ -1,9 +1,13 @@
@@ -101,7 +109,7 @@
  #include "ff.h"               /* FIL, f_open/f_lseek/f_read/f_close, FA_READ   */
  #endif
  
-@@ -39,7 +43,7 @@
+@@ -39,7 +43,7 @@ static void s_msg(const char* title, u16 ink, const char* l1, const char* l2) {
  }
  
  /* ---------------------------------------------------------------- ROM I/O */
@@ -110,7 +118,7 @@
  static bool gbmap_sd_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
    FIL* f = (FIL*)ctx;
    UINT br = 0;
-@@ -337,7 +341,7 @@
+@@ -337,7 +341,7 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
    GbMapState st;
    memset(&st, 0, sizeof st);
  
@@ -119,7 +127,7 @@
    char path[GB_ROM_PATH_MAX];
    FIL fil; memset(&fil, 0, sizeof fil);
    bool fil_open = gbmap_resolve_path(path, (int)sizeof path) &&
-@@ -356,7 +360,7 @@
+@@ -356,7 +360,7 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
    bool map_ok = rom_ok && rgm1_header(&st.g, map_id, &st.hdr) &&
                  rgm1_tileset(&st.g, st.hdr.tileset_id, &st.ts);
  
@@ -128,7 +136,7 @@
    if (fil_open) f_close(&fil); /* even when rgm1_open failed (m1 re-verify N4); rgm1_open's own reads are all done by now -- the
                                   * viewport/tile decode below re-opens per read via
                                   * st.g.ctx, which now dangles: reopen before use  */
-@@ -380,7 +384,7 @@
+@@ -380,7 +384,7 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
     * is already closed and its lifetime is over by this point -- reused here
     * instead of a second FIL (608 B) so only one is ever live on the stack
     * (m1 review D5). */
@@ -137,7 +145,7 @@
    memset(&fil, 0, sizeof fil);
    if (f_open(&fil, path, FA_READ) != FR_OK) {
      gbscr_close(&gs);
-@@ -575,7 +579,7 @@
+@@ -575,7 +579,7 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
      }
    }
  
@@ -146,6 +154,8 @@
    f_close(&fil);
  #endif
    gbscr_close(&gs);
+diff --git a/source/pdna_gbmap2.c b/source/pdna_gbmap2.c
+index 88209ac1..a060e858 100644
 --- a/source/pdna_gbmap2.c
 +++ b/source/pdna_gbmap2.c
 @@ -1,3 +1,7 @@
@@ -165,7 +175,7 @@
  #include "ff.h"               /* FIL, f_open/f_lseek/f_read/f_close, FA_READ   */
  #endif
  
-@@ -38,7 +42,7 @@
+@@ -38,7 +42,7 @@ static void s_msg(const char* title, u16 ink, const char* l1, const char* l2) {
  }
  
  /* ---------------------------------------------------------------- ROM I/O */
@@ -174,7 +184,7 @@
  static bool gbmap2_sd_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
    FIL* f = (FIL*)ctx;
    UINT br = 0;
-@@ -274,7 +278,7 @@
+@@ -274,7 +278,7 @@ void pdna_gbmap_gen2(GbSession* s) {
    bool title_ok = false;          /* the ROM's own header title matches the save's game */
    bool located = false;           /* rgm2_open() succeeded */
  
@@ -183,7 +193,7 @@
    char path[GB_ROM_PATH_MAX];
    FIL fil; memset(&fil, 0, sizeof fil);
    bool fil_open = gbmap2_resolve_path(path, (int)sizeof path) &&
-@@ -295,7 +299,7 @@
+@@ -295,7 +299,7 @@ void pdna_gbmap_gen2(GbSession* s) {
    bool map_ok = located && rgm2_map(&st.g, group, number, &st.map) &&
                  rgm2_tileset(&st.g, st.map.tileset_id, &st.ts);
  
@@ -192,7 +202,7 @@
    if (fil_open) f_close(&fil);
  #endif
  
-@@ -313,7 +317,7 @@
+@@ -313,7 +317,7 @@ void pdna_gbmap_gen2(GbSession* s) {
      return;
    }
  
@@ -201,7 +211,7 @@
    memset(&fil, 0, sizeof fil);
    if (f_open(&fil, path, FA_READ) != FR_OK) {
      gbscr_close(&gs);
-@@ -348,7 +352,7 @@
+@@ -348,7 +352,7 @@ void pdna_gbmap_gen2(GbSession* s) {
                   st.g.read(st.g.ctx, st.ts.meta_off, meta_cache, st.ts.meta_len);
  
    if (gfx_len == 0 || !meta_ok) {
@@ -210,7 +220,7 @@
      f_close(&fil);
  #endif
      gbscr_close(&gs);
-@@ -405,7 +409,7 @@
+@@ -405,7 +409,7 @@ void pdna_gbmap_gen2(GbSession* s) {
      }
    }
  
@@ -219,6 +229,8 @@
    f_close(&fil);
  #endif
    gbscr_close(&gs);
+diff --git a/source/pdna_gbscreen.c b/source/pdna_gbscreen.c
+index 3e7b728d..49867af7 100644
 --- a/source/pdna_gbscreen.c
 +++ b/source/pdna_gbscreen.c
 @@ -1,3 +1,7 @@
@@ -238,7 +250,7 @@
  #include "gb_art_io.h"         /* BACKLOG #148: GbArtIo/gb_art_read/gb_reg_progress -- the   *
                                  * SD leg only; the delta leg has no FIL to guard             */
  #endif
-@@ -500,7 +504,7 @@
+@@ -500,7 +504,7 @@ static const char* const kReasonOpen    = PDNA_GBSCR_REASON_OPEN;
  static const char* const kReasonOpenDetail = PDNA_GBSCR_REASON_OPEN_DETAIL;
  static const char* const kReasonBadGen  = PDNA_GBSCR_REASON_BAD_GEN;
  static const char* const kReasonNoTail  = PDNA_GBSCR_REASON_NO_TAIL;
@@ -247,7 +259,7 @@
  /* BACKLOG #148: gb_scan_guard.h stop reasons for gbscr_open_inner()'s widened
   * scan (SD leg only -- the delta leg has no guard, no SD, nothing to cancel). */
  static const char* const kReasonCancelled = PDNA_GBSCR_REASON_CANCELLED;
-@@ -535,7 +539,7 @@
+@@ -535,7 +539,7 @@ static const char* const kReasonAmbiguousRom = PDNA_GBSCR_REASON_AMBIGUOUS_ROM;
  static const char* const kReasonOrphanedRom  = PDNA_GBSCR_REASON_ORPHANED_ROM;
  #endif
  
@@ -256,7 +268,7 @@
  /* ---- SD build: FIL-backed I/O, the /PokeDNA/gbui<gen>.loc cache -----------
   * BACKLOG #148: the plain, unguarded gbscr_sd_read() shim that used to live
   * here (seek+read, nothing else) is gone -- gb_art_source.h's gb_art_read()
-@@ -626,7 +630,7 @@
+@@ -626,7 +630,7 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
      return false;
    }
  
@@ -265,7 +277,7 @@
    char path[GB_ROM_PATH_MAX];
    if (!gbscr_resolve_path(gen, path, (int)sizeof path)) { if (reason) *reason = kReasonNoRom; return false; }
  
-@@ -809,7 +813,7 @@
+@@ -809,7 +813,7 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
    GbSpriteInfo info;
    GbSpriteErr err;
  
@@ -274,6 +286,8 @@
    char path[GB_ROM_PATH_MAX];
    if (!gbscr_resolve_path(gs->gen, path, (int)sizeof path)) return false;
    FIL fil;
+diff --git a/source/pdna_main.c b/source/pdna_main.c
+index 18a6a7c8..3abcb22a 100644
 --- a/source/pdna_main.c
 +++ b/source/pdna_main.c
 @@ -1,3 +1,8 @@
@@ -285,7 +299,16 @@
  /*
   * PokeDNA — entry point (milestone M0).
   *
-@@ -822,7 +827,7 @@
+@@ -216,7 +221,7 @@ static uint16_t g_box_swap_gen = 0;
+  * change all funnel there), so anything the box hub keeps across a visit (VRAM icon skip, wallpaper cache,
+  * hover memo) is stale the moment it moves. 2 B, wraps harmlessly (checked together with a content sum). */
+ uint16_t EWRAM_BSS g_rom_epoch;
+-#ifndef PDNA_DELTA  /* P452-B */
++#if !defined(PDNA_DELTA) || defined(EMU_REGSD)  /* P452-B */
+ /* P452-B2: what the last SUCCESSFUL SD-rung app_icon_rom_open() opened, so the next open can be skipped when nothing it
+  * depends on moved. The key stores the SLOT (not the path: no 128 B copy) -- the skip f_stats app_rom_path(slot).
+  * valid: 1 only after a full open that reached the icon-table success return (never a chrome-only return). Cleared by
+@@ -822,7 +827,7 @@ static bool cfg_read_raw_key(const char* key, char* out, int cap) {
    return find_key_in_text(buf, br, key, out, cap);
  }
  
@@ -294,7 +317,16 @@
  /* #438: has the first-launch ROM welcome been answered (either way)? The key is read on demand -- no resident flag,
   * no new static; cfg_save_ex() round-trips it. noinline: the CFG_BUF_BYTES read buffer lives only for this call. */
  static bool __attribute__((noinline)) rom_welcome_asked(void) {
-@@ -2625,7 +2630,7 @@
+@@ -2601,7 +2606,7 @@ bool app_rom_path_set(PkGame game, const char* path) {
+   if (i < 0 || i >= 3) return false;
+   if (!path) path = "";
+   if (strlen(path) >= (size_t)GB_ROM_PATH_MAX) return false;
+-#ifndef PDNA_DELTA  /* P452-B */
++#if !defined(PDNA_DELTA) || defined(EMU_REGSD)  /* P452-B */
+   s_iokey.valid = 0;               /* P452-B2: a changed registration can never be skipped over (map.c clears/sets paths too) */
+ #endif
+   int k = 0;
+@@ -2625,7 +2630,7 @@ bool app_any_rom_registered(void) {
  
  /* ---- per-generation Game Boy ROM path (slice E3, pdna_app.h has the full contract) */
  const char* app_gb_rom_path(uint8_t gen) {
@@ -303,7 +335,7 @@
    /* BACKLOG #62: no SD, no file browser here -- the only ROM a delta-gb build can ever
     * have for a generation is whatever tools/fuse_gb.py fused in. This pseudo-path is
     * DISPLAY-ONLY (Settings' "Gen N ROM: fused" row): every real reader that used to
-@@ -2658,7 +2663,19 @@
+@@ -2658,7 +2663,19 @@ bool app_gb_rom_registered(uint8_t gen) { return gb_art_have(gen); }
  bool app_rom_art_off(void) { return g_rom_art_off; }
  
  /* ---- the currently open save (view_save() sets g_path the moment it opens one) --- */
@@ -323,15 +355,16 @@
  bool app_current_save_is_gb(void) { return pdna_gen12_size_is_gb(g_save_size); }
  
  /* ---- E4: sprite-era plumbing (pdna_app.h) ---------------------------------------- */
-@@ -3265,14 +3282,14 @@
+@@ -3265,7 +3282,7 @@ static RomChrome s_romchrome;
  static RomChromePokeblock s_pb_chrome;
  #endif
  
 -#ifndef PDNA_DELTA
 +#if !defined(PDNA_DELTA) || defined(EMU_REGSD)
- static bool art_extract_screen(void); /* forward: defined below, offered from
-                                           app_register_rom() (Phase 2, DESIGN.md
-                                           Sec 3.1's second entry point) and from
+ /* P452-C D-1: art_extract_screen's verdict -- a decline (user answered B) is NOT a failed extraction. */
+ enum { AX_DECLINED = -1, AX_FAILED = 0, AX_OK = 1 };
+ static int art_extract_screen(void); /* forward: defined below, offered from
+@@ -3274,7 +3291,7 @@ static int art_extract_screen(void); /* forward: defined below, offered from
                                            Settings' Extract-art row */
  #endif
  
@@ -340,7 +373,7 @@
  /* The SD-file icon source: the user's registered .gba, held open read-only for the
   * whole session (FF_FS_LOCK is 0, so the map opening the same file is fine). The
   * FIL's ~600 B sector buffer lives in EWRAM like the map's. Every read brackets
-@@ -3303,6 +3320,9 @@
+@@ -3305,6 +3322,9 @@ static bool iconrom_fatfs_read(void* ctx, uint32_t off, void* dst, uint32_t len)
    if (!s_iconrom_fil_open) return false;
    bool ok = true;
    UINT br = 0;
@@ -350,7 +383,7 @@
    rmbl_pause();
    if (off != s_iconrom_fil.fptr && f_lseek(&s_iconrom_fil, off) != FR_OK) ok = false;
    if (ok && (f_read(&s_iconrom_fil, dst, (UINT)len, &br) != FR_OK || br != len)) ok = false;
-@@ -3332,6 +3352,9 @@
+@@ -3334,6 +3354,9 @@ static bool g3x_fatfs_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
    FIL* f = (FIL*)ctx;
    bool ok = true;
    UINT br = 0;
@@ -360,7 +393,7 @@
    rmbl_pause();
    if (off != f->fptr && f_lseek(f, off) != FR_OK) ok = false;
    if (ok && (f_read(f, dst, (UINT)len, &br) != FR_OK || br != len)) ok = false;
-@@ -3462,7 +3485,7 @@
+@@ -3464,7 +3487,7 @@ static void icon_rung_log(const RomCtx* rc_ok, bool resolved) {
             : rc_ok        ? "cross-checked"
                            : "not cross-checked");
    if (!ready) log_line("icons: no cache - %s", resolved ? art_session_why() : "not resolved this open");
@@ -369,7 +402,25 @@
    else {
      FILINFO fi;
      if (f_stat(art_session_icons_path(), &fi) == FR_OK)
-@@ -3630,7 +3653,7 @@
+@@ -3550,7 +3573,7 @@ static void app_icon_cache_resolve(const RomCtx* rc_ok, bool deep) {
+   icon_rung_log(rc_ok, true);
+ }
+ 
+-#ifndef PDNA_DELTA  /* P452-B */
++#if !defined(PDNA_DELTA) || defined(EMU_REGSD)  /* P452-B */
+ /* Which game's ROM the PC grid wants icons from this open: a concrete registered Gen-3 era for the PC place wins,
+  * anything else falls back to the save's own game (g_game); a GB save kind never guesses (E6 D7). Factored out of
+  * app_icon_rom_open (P452-B2) so the skip test and the open compute the SAME answer. noinline: its SeRoms stays off
+@@ -3605,7 +3628,7 @@ static void __attribute__((noinline)) icon_open_key_arm(PkGame slot, PkGame want
+ 
+ static void app_icon_rom_open(void) {
+   g_rom_epoch++;                  /* P452-A: MUST stay the first statement (box-hub keep/skip caches key on it) */
+-#ifndef PDNA_DELTA  /* P452-B */
++#if !defined(PDNA_DELTA) || defined(EMU_REGSD)  /* P452-B */
+   /* P452-B2: the SECOND statement. Same SD ROM, same save game, same art switch -> keep the open handle and every
+    * registration it made (no f_close/f_open/fastseek, no memsets, no artbuf_claim); the cache verdict is still
+    * re-resolved because icons.bin may have been re-extracted since. */
+@@ -3633,7 +3656,7 @@ static void app_icon_rom_open(void) {
    pdna_origin_art_set_romsprite(0);
    pdna_trainer_set_romchrome(0);
    pdna_bag_set_romchrome(0);
@@ -378,7 +429,7 @@
    /* Hoisted above the detach check (was only done inside the SD-candidate loop
     * below) so a detach mid-session still releases the SD file handle instead of
     * leaking it across the flip -- the loop's own close-if-open below is now the
-@@ -3708,7 +3731,7 @@
+@@ -3711,7 +3734,7 @@ static void app_icon_rom_open(void) {
      }
      log_line("icons: fused %s has no icon tables (unpinned R/S revision) - trying SD", rom_kind_name(s_iconrom_ctx.kind));
    }
@@ -387,7 +438,7 @@
    if (s_iconrom_fil_open) { f_close(&s_iconrom_fil); s_iconrom_fil_open = false; }
    static const PkGame k_try[3] = { PK_EMERALD, PK_FRLG, PK_RS };
    /* E4 (sprite-era): the PC grid's box ICONS (boxoam's per-species OBJ icons, a
-@@ -3923,7 +3946,7 @@
+@@ -3926,7 +3949,7 @@ const char* app_ability_desc(uint16_t id) {
    return desc_or_fallback(ROM_TEXT_ABILITY, id, b, sizeof b, pk_ability_desc(id));
  }
  
@@ -396,7 +447,7 @@
  /* Settings > Game ROM / the first-run offer: browse for a .gba, identify it, and
   * remember it under ITS OWN game's slot (the same romrs/romem/romfr keys the map
   * uses, so registering here lights the map up too, and vice versa). */
-@@ -9062,7 +9085,7 @@
+@@ -9067,7 +9090,7 @@ static void rumble_settings(void) {
   * heartbeat hb_arm/hb_off already defined above in THIS file, so no new coupling).
   * Omega-only (writes) -- the caller gates on active_flashcart before ever showing
   * this row as selectable. */
@@ -405,7 +456,7 @@
  /* This screen used to start and stop its OWN TIMER0/TIMER1 pair. perf.c now owns that
   * pair for the whole session (perf.h), so a second owner here would zero the session
   * clock every time the user extracted art. Every readout below is a DELTA from the t0
-@@ -9621,7 +9644,7 @@
+@@ -9623,7 +9646,7 @@ static void sprite_settings(void) {
    }
  }
  
@@ -414,7 +465,7 @@
  /* Settings > Game ROM, once something is registered: a small menu instead of jumping
   * straight to browse-for-ROM, so item 7's detach switch lives ON this same row (not
   * a new one) rather than needing its own PDNA_SET_ROWS slot. "Cancel" mirrors
-@@ -9859,7 +9882,7 @@
+@@ -9861,7 +9884,7 @@ static void pdna_settings(void) {
          } else g_yard_visitors = !g_yard_visitors;
        }
        else if (sel == S_ROM) {
@@ -423,7 +474,7 @@
          /* No SD => nothing to browse or register; the only live sub-screen of this
           * row in the emulator build is the E4 Sprites grid, so go straight there. */
          if (vsd_attached()) fuse_write_screen(); else sprite_settings();   /* P451 B: the VSD shot build reaches the fuse screen */
-@@ -9871,7 +9894,7 @@
+@@ -9873,7 +9896,7 @@ static void pdna_settings(void) {
  #endif
        }
        else if (sel == S_ART) {
@@ -432,7 +483,25 @@
          snd_deny(); msg_wait("NO SD HERE", UI_DIM, "Extraction needs a real card;", "not available in this build.");
  #else
          if (!art_selectable) {
-@@ -13194,7 +13217,7 @@
+@@ -12439,7 +12462,7 @@ static void __attribute__((noinline)) save_slot_warn(void) {
+ 
+ /* Load the picked save and show it: start in the PC boxes; SELECT toggles to the
+  * party list and back; B from either returns to the file browser. */
+-#ifndef PDNA_DELTA  /* P452-B */
++#if !defined(PDNA_DELTA) || defined(EMU_REGSD)  /* P452-B */
+ /* P452-D1: re-offer the icons.bin extraction ONCE per power-on when a Gen-3 save opens, the ROM is open and icons.bin is
+  * absent (the first offer after registering was declined, or the file was deleted). Omega + SD + s_iconrom.ok only;
+  * a stored "no" (icdecl=1, written here when art_extract_screen returns AX_DECLINED) is never asked again until a ROM is re-registered.
+@@ -12951,7 +12974,7 @@ static void view_save(const char* path) {
+   } else {
+     app_src_readonly_clear();
+   }
+-#ifndef PDNA_DELTA  /* P452-B */
++#if !defined(PDNA_DELTA) || defined(EMU_REGSD)  /* P452-B */
+   icons_reoffer();   /* P452-D1: after the banner, before the fuse note / registration offer */
+ #endif
+   /* P451: a fused image whose data failed its check runs as the plain artless build. Say so
+@@ -13196,7 +13219,7 @@ static void view_save(const char* path) {
    }
  }
  
@@ -441,7 +510,7 @@
  /* BACKLOG #438: the first-launch ROM welcome. Shown ONCE per card, after cfg_load() and before the first save picker, when
   * the card is writable (Omega), no Gen-3 and no Game Boy ROM is registered, and config.cfg has no romask= key. EITHER
   * answer writes romask=1 (through the verified cfg_save_ex path, before any menu so a cancel keeps it), so it never
-@@ -13311,11 +13334,16 @@
+@@ -13313,11 +13336,16 @@ int main(void) {
     * the browser/cfg/perf machinery below it. Step A1's throwaway probe (a raw
     * sector-0 read for the now-deleted tools/vsd_spike.py) is replaced by this. */
    FATFS fs;                    /* lives forever (main never returns), delta branch only */
@@ -458,7 +527,7 @@
        perf_fs_facts(&fs);   /* BACKLOG #179 A3 review D4: the shipped success-path call
                                * (pdna_main.c's own #else boot makes it right after
                                * "SD mounted OK" -- cluster size is the ceiling on any
-@@ -13345,6 +13373,7 @@
+@@ -13347,6 +13375,7 @@ int main(void) {
          msg_wait("LOG NOT SAVING", UI_WARN, m, why);
        }
        app_ledger_heal_boot();   /* BACKLOG #389: the shipped boot's own call (below), so a --vsd pull sweep reaches it too */
@@ -466,7 +535,7 @@
      }
    }
    /* ---- emulator build: no flashcart, no microSD, no file browser. -------------
-@@ -13360,14 +13389,35 @@
+@@ -13362,14 +13391,35 @@ int main(void) {
      ui_text(6, 100, UI_DIM, "Emulator save type wrong?");
      ui_text(6, 116, UI_DIM, "Set it to Flash 1Mbit.");
    }
@@ -502,6 +571,8 @@
    snd_boot();
    for (;;) view_save("");                    /* B just re-enters: there is nowhere to go back to */
    return 0;
+diff --git a/source/perf.c b/source/perf.c
+index c1f6d8ed..c7350184 100644
 --- a/source/perf.c
 +++ b/source/perf.c
 @@ -1,3 +1,8 @@
@@ -513,7 +584,7 @@
  /* perf.c — see perf.h for what this is and why the log is the only instrument. */
  
  /* Include order matters, exactly as pdna_main.c documents: <tonc.h> FIRST so its
-@@ -161,6 +166,7 @@
+@@ -161,6 +166,7 @@ void perf_span_begin(const char* name) {
    s_span.name     = name ? name : "?";
    s_span.t0       = perf_ticks();
    s_span.sd0      = perf_sd;
@@ -521,7 +592,7 @@
    s_span.ic0      = perf_icons;
    s_span.active   = 1;
    s_span.unclosed = 0;
-@@ -230,6 +236,7 @@
+@@ -230,6 +236,7 @@ void perf_span_end(void) {
             (unsigned long)(perf_icons.rom_pal  - s_span.ic0.rom_pal),
             (unsigned long)(perf_icons.null_ans - s_span.ic0.null_ans),
             s_span.unclosed ? " !unclosed" : "");
@@ -529,7 +600,7 @@
    s_span.unclosed = 0;
    perf_sd_totals(false);      /* prints only if a batching high-water mark moved */
    flush_rate_limited();
-@@ -266,6 +273,7 @@
+@@ -266,6 +273,7 @@ void perf_rep_begin(int slot, const char* name) {
    r->miss0 = perf_icons.mru_miss;
    r->null0 = perf_icons.null_ans;
    r->running = 1;
@@ -537,7 +608,7 @@
  }
  
  void perf_rep_end(int slot) {
-@@ -285,6 +293,7 @@
+@@ -285,6 +293,7 @@ void perf_rep_end(int slot) {
    r->sum_hit  += perf_icons.mru_hit  - r->hit0;
    r->sum_miss += perf_icons.mru_miss - r->miss0;
    r->sum_null += perf_icons.null_ans - r->null0;
@@ -545,7 +616,7 @@
  }
  
  void perf_rep_flush(int slot) {
-@@ -296,6 +305,7 @@
+@@ -296,6 +305,7 @@ void perf_rep_flush(int slot) {
               (unsigned)r->worst_ms, (unsigned long)r->sum_rd,
               (unsigned long)r->sum_sect, (unsigned long)r->sum_hit,
               (unsigned long)r->sum_miss, (unsigned long)r->sum_null);
@@ -553,7 +624,7 @@
      perf_sd_totals(false);
      /* RATE-LIMITED, not unconditional. "Once per screen EXIT and therefore rare" was
       * wrong about the screen that matters most: boxoam_exit() calls this on all ~9 of
-@@ -309,6 +319,7 @@
+@@ -309,6 +319,7 @@ void perf_rep_flush(int slot) {
      flush_rate_limited();
    }
    memset(r, 0, sizeof *r);
