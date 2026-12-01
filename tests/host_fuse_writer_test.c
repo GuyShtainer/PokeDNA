@@ -5,7 +5,7 @@
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
  *      tests/host_fuse_writer_test.c source/fuse_write.c source/fuse_core.c source/savefile.c source/rom_map.c source/pdna_romver.c \
- *      source/icon_store.c source/art_icons_cache.c source/fastseek.c source/rom_mon.c source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hfw && /tmp/hfw
+ *      source/icon_store.c source/rom_fil_read.c source/art_icons_cache.c source/fastseek.c source/rom_mon.c source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hfw && /tmp/hfw
  *
  * Pins (docs/FUSE-DESIGN.md section 10, lane B):
  *   - identity: the writer's file is cmp-identical to tools/fuse_rom.py's, at full size;

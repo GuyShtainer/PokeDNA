@@ -5068,6 +5068,7 @@ void gb_discard_staged(void) {
     app_gb_dirty_clear();
     return;
   }
+  log_line("gb exit: discarded, card re-read (%lu B)", (unsigned long)got);   /* P8 4440: the success is logged too */
   gb_relatch();
   app_gb_discarded();
 #endif

@@ -126,6 +126,7 @@ _Static_assert(ART_ICONS_ROW_BYTES <= SF_STREAM_CHUNK_MAX, "icon extraction stre
 #include "savefile.h"
 #include "log.h"
 #include "fastseek.h"     /* FIL cluster link maps -- the ONE cltbl owner */
+#include "rom_fil_read.h"  /* P8 4350/D3: FR_DISK_ERR retry + stale-handle reopen for the ROM FIL */
 #include "art_icons_cache.h" /* art_icons_row_for -- species -> icon-store row         */
 #include "icon_store.h"    /* THE icon row cache -- reset from app_icon_cache_resolve */
 #include "pdna_romcheck.h"  /* sampled high-ROM self-check: the incomplete-SD-load guard */
@@ -3303,16 +3304,48 @@ static bool s_iconrom_fil_open = false;
  * EWRAM_BSS is a REQUIREMENT, not a preference -- see fastseek.h rule 3. */
 static DWORD EWRAM_BSS s_iconrom_clmt[FASTSEEK_ITEMS_FOR(64)];
 
+/* P8 4350/D3: the PkGame whose app_rom_path() s_iconrom_fil was opened from (0 = a transient
+ * handle with no registered slot: a stale one is then not reopenable), and the per-session count of
+ * FR_DISK_ERR retries. Both reset at the two open sites. EWRAM_BSS, +8 B. */
+static int     EWRAM_BSS s_iconrom_game;   /* PkGame + 1; 0 = none (.sbss takes zero initialisers only) */
+static uint8_t EWRAM_BSS s_iconrom_derr;
+static uint8_t EWRAM_BSS s_iconrom_ev;     /* ROMFIL_EV_* not yet logged (drained by app_iconrom_log_drain) */
+
+/* Called at both open sites: the reopen key (PkGame + 1, 0 = none) and a fresh FR_DISK_ERR retry budget. noinline so the
+ * two stores do not widen app_register_rom's frame (the deepest stack chain runs through it). */
+static void __attribute__((noinline)) iconrom_open_note(int game_plus1) {
+  s_iconrom_game = game_plus1;
+  s_iconrom_derr = 0;
+}
+
+/* Reopen after a card re-mount: fs->id moved, so FatFs refuses the held handle (FR_INVALID_OBJECT). */
+static bool iconrom_reopen(void* rctx) {
+  (void)rctx;
+  if (s_iconrom_game <= 0) return false;
+  const char* path = app_rom_path((PkGame)(s_iconrom_game - 1));
+  if (!path || !path[0]) return false;
+  s_iconrom_fil.cltbl = 0;
+  if (f_open(&s_iconrom_fil, path, FA_READ) != FR_OK) return false;
+  fastseek_arm(&s_iconrom_fil, s_iconrom_clmt, sizeof s_iconrom_clmt / sizeof s_iconrom_clmt[0], "rom");
+  return true;
+}
+
 static bool iconrom_fatfs_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
   (void)ctx;
   if (!s_iconrom_fil_open) return false;
-  bool ok = true;
-  UINT br = 0;
   rmbl_pause();
-  if (off != s_iconrom_fil.fptr && f_lseek(&s_iconrom_fil, off) != FR_OK) ok = false;
-  if (ok && (f_read(&s_iconrom_fil, dst, (UINT)len, &br) != FR_OK || br != len)) ok = false;
+  bool ok = rom_fil_read(&s_iconrom_fil, off, dst, len, &s_iconrom_derr, &s_iconrom_ev, iconrom_reopen, 0);
   rmbl_resume();
   return ok;
+}
+
+/* Log what rom_fil_read reported, from a SHALLOW frame (the read itself runs under the party-strip gated
+ * stack subtree and must not carry log_line's printf tail). Called at the top of the browser loop. */
+static void __attribute__((noinline)) app_iconrom_log_drain(void) {
+  uint8_t ev = s_iconrom_ev;
+  s_iconrom_ev = 0;
+  if (ev & ROMFIL_EV_REOPEN) log_line("rom: reopen after card re-mount");
+  if (ev & ROMFIL_EV_RETRY) log_line("rom: read error, cleared and retried (%u of %u)", (unsigned)s_iconrom_derr, (unsigned)ROMFIL_DISKERR_MAX);
 }
 
 /* ---- E4: the cross-game Gen-3 art rung (pdna_origin_art.h's PdnaG3CrossSource) ----
@@ -3770,6 +3803,7 @@ static void app_icon_rom_open(void) {
     if (!path || !path[0]) continue;
     if (f_open(&s_iconrom_fil, path, FA_READ) != FR_OK) continue;
     s_iconrom_fil_open = true;
+    iconrom_open_note((int)order[i] + 1);   /* P8 4350/D3: reopen key + retry cap, per open */
     fastseek_arm(&s_iconrom_fil, s_iconrom_clmt, sizeof s_iconrom_clmt / sizeof s_iconrom_clmt[0], "rom");
     uint32_t sz = (uint32_t)f_size(&s_iconrom_fil);
     bool sd_ok = rom_open(&s_iconrom_ctx, iconrom_fatfs_read, 0, sz);
@@ -3962,6 +3996,7 @@ static void app_register_rom(void) {
   f_close(&f);
   if (f_open(&s_iconrom_fil, path, FA_READ) != FR_OK) { msg_wait("CAN'T OPEN", UI_WARN, "File unreadable.", 0); return; }
   s_iconrom_fil_open = true;
+  iconrom_open_note(0);   /* P8 4350/D3: a picked path, no slot yet; app_icon_rom_open reopens it by slot */
   fastseek_arm(&s_iconrom_fil, s_iconrom_clmt, sizeof s_iconrom_clmt / sizeof s_iconrom_clmt[0], "rom");
   uint32_t sz = (uint32_t)f_size(&s_iconrom_fil);
   RomCtx rc;
@@ -10751,6 +10786,7 @@ static void app_discard_staged(void) {
   }
 #endif
   if (!ok) log_line("discard: re-read failed - g_save may be partial; RAM only, never written (browser next, reload on open)");
+  else log_line("discard: card re-read (%lu B)", (unsigned long)g_save_size);   /* P8 4440: the success is logged too */
   gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc);     /* revert PC moves */
   imgf_clear(&g_img);                                   /* nothing staged, nothing pending */
   if (ok) imgf_partial_clear(&g_img);                   /* D10/9.2: the card's image is back in full -- the ONLY thing that clears the PARTIAL latch */
@@ -13529,6 +13565,7 @@ int main(void) {
     perf_sd_sample(cand, g_save, (uint32_t)sizeof g_save); }
   for (;;) {
     char path[PATH_MAX];
+    app_iconrom_log_drain();                  /* P8 4350/D3: the art handle's reopen/retry events, from a shallow frame */
     if (browse_pick(path, sizeof(path))) view_save(path);
   }
   return 0;
