@@ -3,7 +3,9 @@
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
  *      -I tests/hostfat -I lib/fatfs -I source \
  *      tests/host_ff_dirgrow_test.c tests/hostfat/xcheck.c \
- *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hffdg && /tmp/hffdg
+ *      lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hffdg && /tmp/hffdg
+ *
+ * (ff.c is #included below, not linked: the G1 case calls the static cc_zero directly.)
  *
  * A folder whose first cluster is full of live entries; one more file is created, so dir_next stretches the
  * directory into a free cluster. That free cluster holds STALE bytes (variant A: a verbatim copy of the live
@@ -17,7 +19,7 @@
  * cannot be a sweep that never reached the stretch). */
 #include <stdio.h>
 #include <string.h>
-#include "ff.h"
+#include "ff.c"   /* the real FatFs, textually included so the G1 case can call the static cc_zero */
 #include "ramdisk.h"
 #include "fatfix.h"
 
@@ -244,11 +246,68 @@ static void filegrow(int fi) {
   CHECK(pts >= 1, "%s filegrow: no target cluster reachable (sweep vacuous)", lay_name[fi]);
 }
 
+/* P470-ENDFIX-A (end-review G1): cc_zero's pre-sync (ff.c, `sync_window(fs)` before the zeroing memset). A file H held open
+ * and written across a cluster boundary leaves its FAT link DIRTY in the shared window (no f_sync, no f_close yet). The next
+ * f_open that creates a file in a FULL folder stretches that folder: create_chain -> cc_zero reuses the window as the zero
+ * buffer. Without the pre-sync the dirty link is thrown away (winsect = -1 discards it), H's chain stays one cluster long and
+ * its bytes past it are lost although every call returned OK. The test must be RED when that sync is dropped. */
+static void heldopen_stretch(int fi) {
+  unsigned npre = find_stretch(fi, 1), cs, hn, i; char p[32]; FIL h, g; UINT bw = 0; XcheckReport r;
+  static unsigned char hb[CL_MAX + 16];
+  CHECK(npre >= 3, "%s held-open: no stretching create found", lay_name[fi]);
+  if (npre < 3 || !build(fi, npre)) { CHECK(npre < 3, "%s held-open: build", lay_name[fi]); return; }
+  cs = (unsigned)fx_fs.csize * 512u;
+  if (cs + 8u > CL_MAX) return;
+  hn = cs + 8u;                                                  /* one cluster and a bit: the write crosses ONE boundary, so ONE link is made */
+  for (i = 0; i < hn; i++) hb[i] = (unsigned char)(i * 7u + 11u);
+  CHECK(f_open(&h, "/H.dat", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK, "%s held-open: open H", lay_name[fi]);
+  CHECK(f_write(&h, hb, hn, &bw) == FR_OK && bw == hn, "%s held-open: write H across the boundary", lay_name[fi]);
+  body(npre); fname(p, npre);                                    /* H still open and unsynced: the folder stretch happens NOW */
+  CHECK(f_open(&g, p, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK, "%s held-open: the stretching create", lay_name[fi]);
+  CHECK(f_write(&g, s_buf, FSZ, &bw) == FR_OK && bw == FSZ, "%s held-open: write the new file", lay_name[fi]);
+  CHECK(f_close(&g) == FR_OK, "%s held-open: close the new file", lay_name[fi]);
+  CHECK(f_close(&h) == FR_OK, "%s held-open: close H", lay_name[fi]);
+  fx_knobs_off(); fx_remount();
+  CHECK(fx_holds("/H.dat", hb, hn, s_cl2), "%s held-open: H lost its second cluster (a dirty FAT link was dropped by the folder stretch)", lay_name[fi]);
+  CHECK(fx_holds(p, s_buf, FSZ, s_rd), "%s held-open: the new file holds its bytes", lay_name[fi]);
+  r = fx_xcheck("held-open");
+  CHECK(r.errors == 0 && r.crosslinks == 0, "%s held-open: xcheck %ld errors, %ld cross-links (%s)", lay_name[fi], r.errors, r.crosslinks, r.first);
+  printf("%s held-open file + folder stretch: H %u bytes over a cluster of %u, checked\n", lay_name[fi], hn, cs);
+}
+
+/* G1, direct. Instrumenting every cc_zero call of this whole file (3,116 calls) shows the window is NEVER dirty at entry through the
+ * public API: the directory scan and get_fat move the window first, which flushes it. So the pre-sync is defence in depth that no
+ * f_* sequence can exercise, and heldopen_stretch above cannot go RED on its own. This case makes the dirty window explicit: H's
+ * link is dirty in the window (wflag set, asserted), then cc_zero zeroes an unrelated free cluster. Dropping the pre-sync discards
+ * that link (winsect = -1 never flushes it), H keeps one cluster, and its tail is lost. */
+static void cczero_dirty_window(int fi) {
+  unsigned cs, hn, i; FIL h; UINT bw = 0; DWORD far_clst; XcheckReport r;
+  static unsigned char hb[CL_MAX + 16];
+  if (!lay_fresh(fi)) { CHECK(0, "%s cc_zero: fresh", lay_name[fi]); return; }
+  cs = (unsigned)fx_fs.csize * 512u;
+  if (cs + 8u > CL_MAX) return;
+  hn = cs + 8u;
+  for (i = 0; i < hn; i++) hb[i] = (unsigned char)(i * 5u + 9u);
+  CHECK(f_open(&h, "/H.dat", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK, "%s cc_zero: open H", lay_name[fi]);
+  CHECK(f_write(&h, hb, hn, &bw) == FR_OK && bw == hn, "%s cc_zero: write H across the boundary", lay_name[fi]);
+  CHECK(fx_fs.wflag != 0, "%s cc_zero: the setup left the window dirty (H's link) -- else this case proves nothing", lay_name[fi]);
+  far_clst = fx_fs.last_clst + 5u;                                /* free, and reading its sector number touches no window */
+  CHECK(cc_zero(&fx_fs, far_clst) == FR_OK, "%s cc_zero: zeroing an unrelated free cluster", lay_name[fi]);
+  CHECK(fx_fs.wflag == 0, "%s cc_zero: the dirty window was not flushed before it became the zero buffer", lay_name[fi]);
+  fx_fs.wflag = 0;                                               /* RED only: a window still dirty at winsect -1 would write past the RAM disk */
+  CHECK(f_close(&h) == FR_OK, "%s cc_zero: close H", lay_name[fi]);
+  fx_knobs_off(); fx_remount();
+  CHECK(fx_holds("/H.dat", hb, hn, s_cl2), "%s cc_zero: H lost its second cluster (cc_zero dropped the dirty window it reused as the zero buffer)", lay_name[fi]);
+  r = fx_xcheck("cc_zero");
+  CHECK(r.errors == 0 && r.crosslinks == 0, "%s cc_zero: xcheck %ld errors, %ld cross-links (%s)", lay_name[fi], r.errors, r.crosslinks, r.first);
+  printf("%s cc_zero over a dirty window: H %u bytes checked\n", lay_name[fi], hn);
+}
+
 int main(void) {
   int fi, v, pass, fg_fails = 0; unsigned nth;
   for (fi = 0; fi < NLAY; fi++) {
     g_fi = fi;
-    if (fi != L_EXFAT) { int b0 = fails_fs[fi]; filegrow(fi); fg_fails += fails_fs[fi] - b0; }
+    if (fi != L_EXFAT) { int b0 = fails_fs[fi]; filegrow(fi); fg_fails += fails_fs[fi] - b0; heldopen_stretch(fi); cczero_dirty_window(fi); }
     /* nth 1: the first stretch (contiguous on exFAT). nth 2: an already fragmented directory stretched again (stock
      * exFAT is RED here: its FAT chain is read, so a stale 0x85 in the linked cluster poisons load_xdir; and the
      * shorn 256-byte tear of the FAT sector is the B464 sweep: link landed, EOC not, next create cross-links). */
