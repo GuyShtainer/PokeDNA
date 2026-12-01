@@ -52,6 +52,8 @@ def find_handoffs() -> tuple[Path, ...]:
     """Return every handoff file: the one HANDOFF.md in the in-progress folder of the title being worked on."""
     return tuple(sorted(STATUS.glob(f"*/{HANDOFF_STATE}/{HANDOFF_NAME}")))
 DONE, PARKED, WAITING = "5-done", "6-parked", "3-waiting-on-guy"
+# Cart-check asks (hundreds, none blocking) sit in this subfolder so listing a state folder stays cheap (2026-12-01).
+STATE_SUBFOLDERS = ("cart",)
 ID_PREFIX = {"pokedna": ("P", "B", "ask-")}  # phases P<n>, backlog items B<number>, asks ask-<x>
 GOALS_NAME = "GOALS.md"
 GOAL_RE = re.compile(r"^- (\S+) \| ([^|]*) \| ([^|]*) \| (.*)$")
@@ -301,6 +303,22 @@ def load_goals(title: Title) -> tuple[Goal, ...]:
     return tuple(goals)
 
 
+def state_files(state_folder: Path) -> list[Path]:
+    """Return the entries of one state folder, with the files of its allowed subfolders (cart checks) in place of them.
+
+    Raises StatusError for any other subfolder. The subfolder only shortens a listing; its files keep the folder's state.
+    """
+    entries: list[Path] = []
+    for path in sorted(state_folder.glob("*")):
+        if path.is_dir():
+            if path.name not in STATE_SUBFOLDERS:
+                raise StatusError(f"{rel(path)}: the only subfolders allowed in a state folder are {', '.join(STATE_SUBFOLDERS)}")
+            entries.extend(sorted(path.glob("*")))
+        else:
+            entries.append(path)
+    return entries
+
+
 def load_items(titles: tuple[Title, ...]) -> tuple[Item, ...]:
     """Read every status file of every title; the folder is the state."""
     items: list[Item] = []
@@ -310,7 +328,7 @@ def load_items(titles: tuple[Title, ...]) -> tuple[Item, ...]:
             if child.is_dir() and child.name not in STATE_NAMES:
                 raise StatusError(f"{rel(child)}: not a state folder; the states are {', '.join(STATE_NAMES)}")
         for state in STATE_NAMES:
-            for path in sorted((folder / state).glob("*")):
+            for path in state_files(folder / state):
                 if path.suffix != ".md" or not path.is_file():
                     raise StatusError(f"{rel(path)}: a state folder holds item files (.md) only")
                 if state == HANDOFF_STATE and path.name == HANDOFF_NAME:
