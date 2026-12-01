@@ -49,13 +49,13 @@ THE LOCATOR RECORD (16 bytes, 4-byte aligned, defined by the C side)
 In an unfused PokeDNA build both offset and size are 0, which is how the C side
 knows there is no fused ROM and falls back to the SD path.
 
-    python3 tools/fuse_rom.py <pokedna.gba> <pokemon.gba> [-o <fused.gba>] [--yes]
+    python3 tools/fuse_rom.py <pokedna.gba> <pokemon.gba> [--yes]
     python3 tools/fuse_rom.py --check <fused.gba>
 
-Without -o the file is written to the current folder as PokeDNA-<CODE>-<8hex>.gba, where
-<8hex> is the trailer's own CRC (it covers the base and the game, so two dumps of one
-game never share a name). Never rename a fused file: the flashcart kernel's /PATCH cache
-keys on the name.
+The file is written to the current folder as PokeDNA-<CODE>-r<rev>-<8hex>.gba, where <rev>
+is the game's header revision and <8hex> the CRC32 of the PokeDNA part (so the name says
+nothing about the game's own bytes). Never rename a fused file (do not use -o for a custom
+name): the flashcart kernel's /PATCH cache keys on the name.
 
 !!  LEGAL  !!
 The output contains a verbatim copy of a commercial Nintendo/Game Freak game
@@ -229,12 +229,13 @@ def unpack_trailer(t: bytes) -> dict | None:
                 name_crc=struct.unpack_from("<I", t, 60)[0])
 
 
-def fused_name(code: bytes, name_crc: int) -> str:
+def fused_name(code: bytes, rev: int, base_crc: int) -> str:
+    """PokeDNA-<CODE>-r<rev>-<8hex of the BASE CRC>.gba: never a function of the game's hash."""
     text = code.decode("ascii", "replace")
     if len(code) != 4 or not all(c.isascii() and (c.isupper() or c.isdigit()) for c in text):
         raise FuseError(f"game code {code!r} is not four characters A-Z / 0-9, so it "
                         "cannot be used in a file name")
-    return f"PokeDNA-{text}-{name_crc:08X}.gba"
+    return f"PokeDNA-{text}-r{rev}-{base_crc:08X}.gba"
 
 
 def layout(base_len: int, game_len: int) -> tuple[int, int, int]:
@@ -288,9 +289,12 @@ def build_fused(base: bytes, game: bytes, force: bool = False,
     base_crc = zlib.crc32(bytes(buf)) & 0xFFFFFFFF
     game_crc, game_fnv = game_hashes(game)
     code, rev = bytes(game[HDR_CODE_OFF:HDR_CODE_OFF + 4]), game[0xBC]
+    if code not in GEN3_CODES:
+        raise FuseError(f"game code {code!r} is not one of the five Gen-3 games "
+                        f"({', '.join(c.decode() for c in GEN3_CODES)}); the cart refuses it too")
     trailer = pack_trailer(code, rev, len(game), game_crc, game_fnv, base_crc, total)
     t = unpack_trailer(trailer)
-    name = fused_name(code, t["name_crc"])
+    name = fused_name(code, rev, base_crc)
     buf.extend(game)
     buf.extend(trailer)
     buf.extend(b"\xff" * TAIL_PAD)
@@ -341,18 +345,6 @@ def describe_gba_header(blob: bytes) -> tuple[bool, str]:
             f"fixed[0xB2]=0x{fixed:02X}"
             + (f" -> Pokemon {game}" if game else ""))
     return (ok_fixed and game is not None), desc
-
-
-def warn_if_not_gen3(blob: bytes, path: str) -> None:
-    ok, desc = describe_gba_header(blob)
-    if ok:
-        print(f"  appended ROM: {desc}")
-        return
-    print(f"  WARNING: {os.path.basename(path)} does not look like a Gen-3 "
-          f"Pokemon ROM ({desc}).", file=sys.stderr)
-    print(f"  WARNING: expected header byte 0xB2 == 0x96 and a game code at "
-          f"0xAC in {'/'.join(c.decode() for c in GEN3_CODES)}. "
-          "Fusing anyway.", file=sys.stderr)
 
 
 # --------------------------------------------------------------------------
@@ -417,7 +409,7 @@ def fuse(pokedna_path: str, pokemon_path: str, out_path: str | None,
     if problems:
         raise FuseError("VERIFY FAILED on the written file:\n  - " + "\n  - ".join(problems))
 
-    warn_if_not_gen3(game, pokemon_path)
+    print(f"  appended ROM: {describe_gba_header(game)[1]}")
     print()
     print(f"FUSED -> {out_path}")
     print(f"  total size   : {info['total']:,} bytes ({info['total']/2**20:.2f} MiB)")
@@ -486,7 +478,7 @@ def check_only(path: str) -> int:
         ok, desc = describe_gba_header(blob[off:off + size])
         print(f"  payload: {desc}")
         print(f"  trailer: code {t['code'].decode('ascii', 'replace')} rev {t['rev']} "
-              f"total {t['total']:,}, name PokeDNA-{t['code'].decode()}-{t['name_crc']:08X}.gba")
+              f"total {t['total']:,}, name {fused_name(t['code'], t['rev'], t['base_crc'])}")
     problems = check_blob(blob)
     if problems:
         raise FuseError("fused image is INCONSISTENT:\n  - " + "\n  - ".join(problems))
@@ -503,7 +495,7 @@ def main(argv=None) -> int:
     ap.add_argument("pokedna", nargs="?", help="the PokeDNA .gba build")
     ap.add_argument("pokemon", nargs="?", help="the Pokemon .gba to append")
     ap.add_argument("-o", "--output",
-                    help="fused output .gba (default: PokeDNA-<CODE>-<8hex>.gba here)")
+                    help="output path (tests/tools only; leave it off so the file gets its proper name)")
     ap.add_argument("--check", metavar="FUSED.GBA",
                     help="verify a fused image: record, trailer and every hash")
     ap.add_argument("--force", action="store_true",
@@ -518,7 +510,7 @@ def main(argv=None) -> int:
                 ap.error("--check takes no other arguments")
             return check_only(a.check)
         if not (a.pokedna and a.pokemon):
-            ap.error("need <pokedna.gba> <pokemon.gba> [-o <fused.gba>] "
+            ap.error("need <pokedna.gba> <pokemon.gba> "
                      "(or --check <fused.gba>)")
         return fuse(a.pokedna, a.pokemon, a.output, force=a.force, yes=a.yes)
     except FuseError as exc:

@@ -65,7 +65,7 @@ static int do_info(const char* fp, uint32_t game_bytes) {
     Mem g; g.p = b + r.offset; g.n = r.size;
     if (!fuse_game_crc_read(mread, &g, r.size, scratch, sizeof scratch, &crc)) return 7;
     if (!fuse_game_fnv_read(mread, &g, r.size, &fnv)) return 7;
-    if (!fuse_name(t.code, fuse_trailer_name_crc(b + r.offset + r.size), name, sizeof name)) return 7;
+    if (!fuse_name(t.code, t.rev, t.base_crc, name, sizeof name)) return 7;
     printf("verdict=%s crc=%08X fnv=%08X trailer_crc=%08X trailer_fnv=%08X base_crc=%08X name=%s\n", fuse_verdict_name(v),
            crc, fnv, t.game_crc, t.game_fnv, t.base_crc, name);
   } else printf("verdict=%s\n", fuse_verdict_name(v));

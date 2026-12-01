@@ -106,9 +106,11 @@ static void t_trailer(void) {
   /* a forged trailer whose reserved bytes are non-zero but whose self-CRC is valid is refused too */
   memcpy(m, b, 64); m[50] = 7; w32(m + 60, crc_plain(m, 60)); CHECK(!fuse_trailer_unpack(m, &u));
   memcpy(m, b, 64); m[18] = 7; w32(m + 60, crc_plain(m, 60)); CHECK(!fuse_trailer_unpack(m, &u));
-  CHECK(fuse_name("BPEE", 0x1A2B3C4Du, nm, sizeof nm) && strcmp(nm, "PokeDNA-BPEE-1A2B3C4D.gba") == 0);
-  CHECK(fuse_name("AXVE", 0x0000000Au, nm, sizeof nm) && strcmp(nm, "PokeDNA-AXVE-0000000A.gba") == 0);
-  CHECK(!fuse_name("bpee", 1, nm, sizeof nm) && !fuse_name("BP/E", 1, nm, sizeof nm) && !fuse_name("BPEE", 1, nm, 25));
+  CHECK(fuse_name("BPEE", 0, 0x1A2B3C4Du, nm, sizeof nm) && strcmp(nm, "PokeDNA-BPEE-r0-1A2B3C4D.gba") == 0);
+  CHECK(fuse_name("AXVE", 1, 0x0000000Au, nm, sizeof nm) && strcmp(nm, "PokeDNA-AXVE-r1-0000000A.gba") == 0);
+  CHECK(fuse_name("BPRE", 255, 0xFFFFFFFFu, nm, sizeof nm) && strcmp(nm, "PokeDNA-BPRE-r255-FFFFFFFF.gba") == 0);
+  CHECK(fuse_name("BPGE", 42, 1, nm, sizeof nm) && strcmp(nm, "PokeDNA-BPGE-r42-00000001.gba") == 0);
+  CHECK(!fuse_name("bpee", 0, 1, nm, sizeof nm) && !fuse_name("BP/E", 0, 1, nm, sizeof nm) && !fuse_name("BPEE", 0, 1, nm, 25));
 }
 
 static void t_canon(void) {
@@ -255,7 +257,11 @@ static void t_clean_vs_fused_base(void) {
   uint32_t total, O, name; uint8_t* f = build_fused(947892, "BPRE", 1, &total, &O, &name);
   uint8_t* z = malloc(O); uint32_t c_fused, c_clean;
   FuseTrailer t; CHECK(fuse_trailer_unpack(f + O + FUSE_GAME_BYTES, &t));
-  memcpy(z, f, O); memset(z + REC_AT + 8, 0, 8); c_fused = crc_plain(z, O);
+  CHECK(r32(f + REC_AT + 8) == O && r32(f + REC_AT + 12) == FUSE_GAME_BYTES);       /* the fused record is set */
+  memcpy(z, f, O); memset(z + REC_AT + 8, 0, 8);
+  { static const uint8_t want[16] = { 'P','D','N','A','F','U','S','E', 0,0,0,0,0,0,0,0 };
+    CHECK(memcmp(z + REC_AT, want, 16) == 0); }                                      /* "record zeroed" = magic kept, offset+size 0 */
+  c_fused = crc_plain(z, O);
   memset(z + REC_AT + 8, 0, 8); c_clean = crc_plain(z, O);
   CHECK(c_fused == c_clean && c_clean == t.base_crc);
   { uint8_t* b2 = malloc(O); memcpy(b2, f, O); memset(b2 + REC_AT + 8, 0, 8); b2[O - 1] ^= 1;

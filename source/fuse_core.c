@@ -204,7 +204,7 @@ bool fuse_trailer_unpack(const uint8_t in[FUSE_TRAILER_BYTES], FuseTrailer* out)
   return true;
 }
 
-bool fuse_name(const char code[4], uint32_t name_crc, char* out, uint32_t cap) {
+bool fuse_name(const char code[4], uint8_t rev, uint32_t base_crc, char* out, uint32_t cap) {
   static const char hex[] = "0123456789ABCDEF";
   static const char pre[] = "PokeDNA-";
   uint32_t i, n = 0;
@@ -215,8 +215,12 @@ bool fuse_name(const char code[4], uint32_t name_crc, char* out, uint32_t cap) {
   }
   for (i = 0; pre[i]; i++) out[n++] = pre[i];
   for (i = 0; i < 4; i++) out[n++] = code[i];
+  out[n++] = '-'; out[n++] = 'r';
+  if (rev >= 100u) out[n++] = (char)('0' + rev / 100u);
+  if (rev >= 10u) out[n++] = (char)('0' + (rev / 10u) % 10u);
+  out[n++] = (char)('0' + rev % 10u);
   out[n++] = '-';
-  for (i = 0; i < 8; i++) out[n++] = hex[(name_crc >> (28u - 4u * i)) & 0xFu];
+  for (i = 0; i < 8; i++) out[n++] = hex[(base_crc >> (28u - 4u * i)) & 0xFu];
   out[n++] = '.'; out[n++] = 'g'; out[n++] = 'b'; out[n++] = 'a';
   out[n] = 0;
   return true;

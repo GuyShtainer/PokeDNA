@@ -137,8 +137,19 @@ def main():
             check(inf["verdict"] == "OK" and int(inf["crc"], 16) == gc and int(inf["fnv"], 16) == gf and
                   int(inf["trailer_crc"], 16) == gc, f"[{n}] C recomputes the Python hashes")
             tr = fr.unpack_trailer(fused[len(fused) - fr.TAIL_PAD - 64:len(fused) - fr.TAIL_PAD])
-            check(inf["name"] == fr.fused_name(code, tr["name_crc"]) and inf["name"].startswith(f"PokeDNA-{code.decode()}-"),
-                  f"[{n}] file name PokeDNA-<CODE>-<8hex>.gba agrees")
+            want = f"PokeDNA-{code.decode()}-r{rev}-{tr['base_crc']:08X}.gba"
+            check(inf["name"] == want == fr.fused_name(code, rev, tr["base_crc"]),
+                  f"[{n}] file name PokeDNA-<CODE>-r<rev>-<8hex base CRC>.gba agrees in C and Python")
+            check(f"{tr['game_crc']:08X}" not in want and f"{tr['name_crc']:08X}" not in want,
+                  f"[{n}] the name carries nothing of the game's own hash")
+            # "record zeroed" = the magic kept, offset and size 0: exactly MAGIC + 8 zero bytes
+            import zlib
+            ro, so = fr.read_record(fused, fr.locate_record(fused, "x"))
+            z = bytearray(fused[:ro]); rp = fr.locate_record(fused, "x")
+            z[rp:rp + 16] = b"PDNAFUSE" + bytes(8)
+            check(zlib.crc32(bytes(z)) & 0xFFFFFFFF == tr["base_crc"], f"[{n}] base CRC is over the record as PDNAFUSE + 8 zero bytes")
+            z[rp:rp + 8] = bytes(8)
+            check(zlib.crc32(bytes(z)) & 0xFFFFFFFF != tr["base_crc"], f"[{n}] ...and not over a record whose magic was erased too")
             if irq:        # canonical rule is live: hashing the RAW game would differ
                 import zlib
                 check(zlib.crc32(g) & 0xFFFFFFFF != gc, f"[{n}] the canonical CRC differs from the raw one")
@@ -185,7 +196,14 @@ def refusals(td, probe, base_p, game_p, out_p, fused, rng):
     wr(big, make_base(rng, 5 * 2**20))
     r = run(big, game_p, "-o", o, "--yes")
     check(r.returncode == 1 and "20 MiB" in r.stderr and not os.path.exists(o), "a base that pushes the file past 20 MiB is refused")
+    # a game code outside the five Gen-3 ones is refused (the cart refuses it too)
+    odd = bytearray(g); odd[0xAC:0xB0] = b"ZZZZ"
+    wr(bad_p, bytes(odd))
+    r = run(base_p, bad_p, "-o", o, "--yes")
+    check(r.returncode == 1 and "five Gen-3" in r.stderr and not os.path.exists(o), "an unknown game code is refused")
+    # --help shows no -o example
     r = run("--help")
+    check("-o" not in "".join(l for l in (fr.__doc__ or "").splitlines() if "python3 tools/fuse_rom.py" in l), "the usage example has no -o")
     check("do not share or upload it" in r.stdout, "--help carries the notice")
 
 

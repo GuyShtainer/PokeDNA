@@ -32,7 +32,7 @@
 #define FUSE_GAME_BYTES     0x01000000u     /* the cart and the PC script accept exactly this */
 #define FUSE_LIMIT          0x01400000u     /* the whole file must end below 20 MiB           */
 #define FUSE_MIN_GAME       0x00020000u     /* the 16 FNV windows must not overlap           */
-#define FUSE_NAME_BYTES     32u             /* "PokeDNA-BPEE-1A2B3C4D.gba" + NUL fits        */
+#define FUSE_NAME_BYTES     32u             /* "PokeDNA-BPEE-r255-1A2B3C4D.gba" + NUL fits   */
 
 #define FUSE_FMT            1u
 #define FUSE_FNV_WINDOWS    16u
@@ -99,11 +99,13 @@ typedef struct {
 void     fuse_trailer_pack(const FuseTrailer* t, uint8_t out[FUSE_TRAILER_BYTES]);
 /* False on a wrong magic, fmt, len, a non-zero reserved byte or a bad self-CRC. */
 bool     fuse_trailer_unpack(const uint8_t in[FUSE_TRAILER_BYTES], FuseTrailer* out);
-/* The +60 self-CRC: the <8hex> of the file name. */
+/* The +60 self-CRC of the trailer. */
 uint32_t fuse_trailer_name_crc(const uint8_t in[FUSE_TRAILER_BYTES]);
-/* "PokeDNA-<code>-<8 upper hex>.gba"; false when `cap` is below FUSE_NAME_BYTES or the
- * code has a byte outside A-Z / 0-9. */
-bool     fuse_name(const char code[4], uint32_t name_crc, char* out, uint32_t cap);
+/* "PokeDNA-<code>-r<rev decimal>-<8 upper hex of the BASE CRC>.gba". The name never
+ * depends on the game's own hash (that could identify a known-good dump); code + revision
+ * already keep retail revisions apart for the kernel's /PATCH cache. False when `cap` is
+ * below FUSE_NAME_BYTES or the code has a byte outside A-Z / 0-9. */
+bool     fuse_name(const char code[4], uint8_t rev, uint32_t base_crc, char* out, uint32_t cap);
 
 /* ---- boot validation ----------------------------------------------------------- */
 typedef enum {
