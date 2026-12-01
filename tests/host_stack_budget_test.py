@@ -3163,6 +3163,349 @@ def test_b230_discriminator_is_actually_active():
     check("D1: an ABS symbol never claims address 0 (review D3)", 0 not in isa)
 
 
+def _denied_fixture():
+    """main -> pdna_bank_show -> pdna_box -> pcp_open (heavy) and main -> pc_entry -> pdna_box:
+    the nullable-field shape (the PC source sets the opener, the Bank leaves it NULL) as the
+    context-free call graph sees it -- one shared pdna_box, two entry paths."""
+    edges = {"main": {"pdna_bank_show", "pc_entry"}, "pdna_bank_show": {"pdna_box"},
+             "pc_entry": {"pdna_box"}, "pdna_box": {"pcp_open", "other"},
+             "pcp_open": {"leaf"}, "other": set(), "leaf": set()}
+    sizes = {"main": 10, "pdna_bank_show": 128, "pc_entry": 8, "pdna_box": 400,
+             "pcp_open": 100, "other": 20, "leaf": 500}
+    return edges, sizes
+
+
+def _path_names(path):
+    return [n for n, _b, _s in path]
+
+
+def test_p470_denied_from_drops_bank_path_keeps_pc_path():
+    edges, sizes = _denied_fixture()
+    est = {}
+    # the Bank branch alone, as top_n_chains would walk it
+    bank_plain, bpath, _ = sb.deepest_from("pdna_bank_show", edges, sizes, est)
+    check("no rule: the Bank path counts pcp_open (128+400+100+500)",
+          bank_plain == 1128 and "pcp_open" in _path_names(bpath))
+    applied = set()
+    rules = [("pdna_bank_show", "pcp_open")]
+    bank_d, bpath2, _ = sb.deepest_from("pdna_bank_show", edges, sizes, est,
+                                         denied=rules, denied_applied=applied)
+    check("rule: the Bank path no longer includes pcp_open", "pcp_open" not in _path_names(bpath2)
+          and bank_d == 128 + 400 + 20)
+    check("the applied denial is recorded (ancestor, caller, callee)",
+          applied == {("pdna_bank_show", "pdna_box", "pcp_open")})
+    # PC path through the SAME shared pdna_box is still counted (memo keyed per active rule set)
+    top = sb.top_n_chains("main", edges, sizes, est, n=2, denied=rules, denied_applied=set())
+    pc = [c for c in top if "pc_entry" in _path_names(c[1])][0]
+    bk = [c for c in top if "pdna_bank_show" in _path_names(c[1])][0]
+    check("PC chain still counts pcp_open+leaf (10+8+400+100+500)",
+          pc[0] == 1018 and "pcp_open" in _path_names(pc[1]))
+    check("Bank chain excludes pcp_open (10+128+400+20)",
+          bk[0] == 558 and "pcp_open" not in _path_names(bk[1]))
+
+
+def test_p470_denied_from_mutant_without_the_rule_brings_the_bank_chain_back():
+    edges, sizes = _denied_fixture()
+    top = sb.top_n_chains("main", edges, sizes, {}, n=2, denied=None)   # MUTANT: rule ignored
+    bk = [c for c in top if "pdna_bank_show" in _path_names(c[1])][0]
+    check("MUTANT (rule ignored): the Bank chain counts pcp_open again -> the property test is RED",
+          "pcp_open" in _path_names(bk[1]))
+
+
+def test_p470_denied_from_dead_rule_is_reported():
+    edges, sizes = _denied_fixture()
+    applied = set()
+    sb.top_n_chains("main", edges, sizes, {}, n=2,
+                    denied=[("pdna_bank_show", "nowhere_fn"), ("pdna_bank_show", "pcp_open")],
+                    denied_applied=applied)
+    dead = sb.dead_denied_rules([("pdna_bank_show", "nowhere_fn"), ("pdna_bank_show", "pcp_open")],
+                                applied)
+    check("a rule whose callee is on no chain is a dead rule; the live one is not",
+          dead == ["pdna_bank_show -> nowhere_fn"])
+    check("MUTANT: dead_denied_rules fed a fake 'applied' for it would hide it (so applied must be real)",
+          sb.dead_denied_rules([("a", "b")], {("a", "x", "b")}) == [])
+
+
+def test_p470_denied_from_proofs_missing_token_or_file_fail_loudly():
+    import tempfile, os as _os
+    d = tempfile.mkdtemp()
+    _os.makedirs(_os.path.join(d, "source"))
+    with open(_os.path.join(d, "source", "g.c"), "w") as f:
+        f.write("int x;\n  if (src->is_bank) { snd_deny(); return; }\n")
+    ok = [("a", "c", "v", 1, "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; }")]
+    check("proof line present with its token -> no problems", sb.verify_denied_proofs(ok, d) == [])
+    mut = [("a", "c", "v", 1, "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; } // GONE")]
+    check("MUTANT: guard token removed/changed -> FATAL problem", len(sb.verify_denied_proofs(mut, d)) == 1)
+    check("line moved (token on another line) -> FATAL problem",
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 1, ok[0][6])], d)) == 1)
+    check("line past EOF -> FATAL problem",
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 99, ok[0][6])], d)) == 1)
+    check("missing proof file -> FATAL problem",
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/none.c", 1, "x")], d)) == 1)
+
+
+def test_p470_denied_from_parses_and_malformed_line_is_an_error():
+    import tempfile, os as _os
+    d = tempfile.mkdtemp(); ef = _os.path.join(d, "e.txt")
+    with open(ef, "w") as f:
+        f.write("denied-from A B via=V sites=2 proof=source/x.c:12 token=if (q) { r; }\n")
+    r = sb.load_denied_from(ef)
+    check("parses ancestor/callee/file/line/token",
+          r == [("A", "B", "V", 2, "source/x.c", 12, "if (q) { r; }")])
+    check("load_extra_edges skips it instead of calling it unrecognized",
+          sb.load_extra_edges(ef) is not None)
+    with open(ef, "w") as f:
+        f.write("denied-from A B via=V sites=2 proof=source/x.c token=x\n")
+    try:
+        sb.load_denied_from(ef); bad = False
+    except ValueError:
+        bad = True
+    check("a denied-from line with no proof line number is a ValueError, never skipped", bad)
+    for label, line in (("no via=/sites= (the pre-fix grammar)", "denied-from A B proof=source/x.c:1 token=x\n"),
+                        ("sites= not a number or guarded-callee", "denied-from A B via=V sites=many proof=source/x.c:1 token=x\n")):
+        with open(ef, "w") as f:
+            f.write(line)
+        try:
+            sb.load_denied_from(ef); bad = False
+        except ValueError:
+            bad = True
+        check(f"{label} is a ValueError (review D1)", bad)
+    with open(ef, "w") as f:
+        f.write("denied-from A B via=V sites=1 proof=source/x.c:1 token=x\n"
+                "denied-from A B via=W sites=1 proof=source/y.c:1 token=y\n")
+    try:
+        sb.load_denied_from(ef); bad = False
+    except ValueError:
+        bad = True
+    check("one pair declared with two different via= is a ValueError", bad)
+
+
+def test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold():
+    import os as _os
+    root = _os.path.join(_os.path.dirname(__file__), "..")
+    rules = sb.load_denied_from(_os.path.join(root, "tools", "stack_edges.txt"))
+    pairs = sorted({(r[0], r[1]) for r in rules})
+    check("exactly the two Bank party-strip pairs are denied (pcp_open_party_strip, party_strip_overlay.part.0)",
+          pairs == [("pdna_bank_show", "party_strip_overlay.part.0"),
+                    ("pdna_bank_show", "pcp_open_party_strip")])
+    check("every proof line in the real source holds today",
+          sb.verify_denied_proofs(rules, root) == [])
+
+
+
+def test_p470_memo_key_is_per_active_rule_set_and_denials_credit_only_path_ancestors():
+    """Review D3 (memo key (fn, active) is load-bearing) and D5 (an applied denial is credited only
+    to an ancestor on the current path)."""
+    E = {"R": {"a_anc", "z_pc"}, "a_anc": {"box"}, "z_pc": {"box"}, "box": {"strip"}, "strip": set()}
+    S = {"R": 10, "a_anc": 10, "z_pc": 10, "box": 100, "strip": 1000}
+    tot, path, _c = sb.deepest_from("R", E, S, {}, denied=[("a_anc", "strip")])
+    check("memo keyed per active rule set: the PC path through the shared box keeps strip (a key by fn alone gives 120)",
+          tot == 1120, tot)
+    check("the printed path follows the PC branch through box to strip (path key matches the memo key)",
+          _path_names(path) == ["R", "z_pc", "box", "strip"], _path_names(path))
+    check("the denied branch alone drops strip (10+100)",
+          sb.deepest_from("a_anc", E, S, {}, denied=[("a_anc", "strip")])[0] == 110)
+    E4 = {"a_anc": {"box", "big"}, "box": {"strip"}, "strip": set(), "big": set()}
+    S4 = {"a_anc": 10, "box": 100, "strip": 1000, "big": 500}
+    t4, p4, _c4 = sb.deepest_from("a_anc", E4, S4, {}, denied=[("a_anc", "strip")])
+    check("a path that stays inside the denied region is printed whole (path key = memo key): a_anc > big",
+          t4 == 510 and _path_names(p4) == ["a_anc", "big"], (t4, _path_names(p4)))
+    # the same shape inside a declared recursive SCC {s1, s2}: the denied callee hangs off s2
+    E2 = {"R": {"a_anc", "z_pc"}, "a_anc": {"s1"}, "z_pc": {"s1"}, "s1": {"s2"}, "s2": {"s1", "strip"},
+          "strip": set()}
+    S2 = {"R": 10, "a_anc": 10, "z_pc": 10, "s1": 50, "s2": 50, "strip": 1000}
+    scc = {"s1": (200, frozenset({"s1", "s2"})), "s2": (200, frozenset({"s1", "s2"}))}
+    tot2, path2, _c2 = sb.deepest_from("R", E2, S2, {}, scc_of=scc, denied=[("a_anc", "strip")])
+    check("SCC memo keyed per active rule set: the PC path keeps strip through the component (10+10+200+1000)",
+          tot2 == 1220, tot2)
+    check("SCC: the denied branch alone drops strip (10+200)",
+          sb.deepest_from("a_anc", E2, S2, {}, scc_of=scc, denied=[("a_anc", "strip")])[0] == 210)
+    check("SCC: the printed path reaches strip on the PC branch", "strip" in _path_names(path2), _path_names(path2))
+    # D5: two rules name one callee from different ancestors; only A is on a path to it
+    E3 = {"main": {"A", "B"}, "A": {"X"}, "X": {"C"}, "B": set(), "C": set()}
+    S3 = {"main": 8, "A": 8, "X": 8, "B": 8, "C": 8}
+    rules = [("A", "C"), ("B", "C")]
+    applied = set()
+    sb.top_n_chains("main", E3, S3, {}, n=3, denied=rules, denied_applied=applied)
+    check("D5: the denial is credited to A only (X -> C under A), never to B",
+          applied == {("A", "X", "C")}, applied)
+    check("D5: the dead rule (B, C) is therefore reported dead",
+          sb.dead_denied_rules(rules, applied) == ["B -> C"], sb.dead_denied_rules(rules, applied))
+
+
+def _scope_fixture():
+    """main -> bank -> box -> strip and main -> pc -> box: the denial `bank` hides `strip`, whose ONE
+    guarded call site sits in `box` (one `bl <strip>`)."""
+    edges = {"main": {"bank", "pc"}, "bank": {"box"}, "pc": {"box"}, "box": {"strip"}, "strip": set()}
+    rules = [("bank", "strip", "box", 1, "source/b.c", 1, "tok")]
+    insns = {"box": [(0x10, "push\t{r4, lr}"), (0x12, "bl\t8000100 <strip>"), (0x16, "pop\t{r4}")]}
+    return edges, rules, insns
+
+
+def test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site():
+    """Review D1: a denial must not hide a second, unguarded call or a new path to the via function."""
+    edges, rules, insns = _scope_fixture()
+    applied = {("bank", "box", "strip")}
+    check("today's shape: via=box, one bl <strip>, only `bank` reaches box under bank -> no problems",
+          sb.verify_denied_scope(rules, applied, edges, insns) == [])
+    two = {"box": insns["box"] + [(0x20, "bl\t8000100 <strip>")]}
+    probs = sb.verify_denied_scope(rules, applied, edges, two)
+    check("MUTANT: a planted second (unguarded) call to the callee in via -> RED (call-site count 2 != 1)",
+          len(probs) == 1 and "2 call site" in probs[0], probs)
+    check("a tail `b <strip>` counts as a call site too",
+          len(sb.verify_denied_scope(rules, applied, edges,
+                {"box": insns["box"] + [(0x20, "b.n\t8000100 <strip>")]})) == 1)
+    check("a call to a DIFFERENT function with the callee as a prefix is not counted",
+          sb.verify_denied_scope(rules, applied, edges,
+                {"box": insns["box"] + [(0x20, "bl\t8000200 <strip_other>")]}) == [])
+    check("the denial applied at a caller other than via= -> RED",
+          len(sb.verify_denied_scope(rules, {("bank", "other", "strip")}, edges, insns)) == 1)
+    edges2 = {k: set(v) for k, v in edges.items()}
+    edges2["bank"].add("mid"); edges2["mid"] = {"box"}
+    probs = sb.verify_denied_scope(rules, applied, edges2, insns)
+    check("MUTANT: a new path bank -> mid -> box (box reached under the ancestor by another function) -> RED",
+          len(probs) == 1 and "mid" in probs[0], probs)
+    gr = [("bank", "strip", "box", "guarded-callee", "source/b.c", 1, "tok")]
+    check("sites=guarded-callee: the guard is inside the callee, so no call-site count (2 calls pass)",
+          sb.verify_denied_scope(gr, applied, edges, two) == [])
+    check("sites=guarded-callee still checks the via reachability",
+          len(sb.verify_denied_scope(gr, applied, edges2, two)) == 1)
+
+
+def _real_elf_paths():
+    here = os.path.dirname(os.path.abspath(__file__))
+    elf = os.path.join(here, "..", "PokeDNA-artless.elf")
+    builddir = os.path.join(here, "..", "build-artless")
+    if os.path.exists(elf) and os.path.isdir(builddir):
+        return os.path.abspath(elf), os.path.abspath(builddir)
+    return None
+
+
+def _run_main_on_edges(elf, builddir, edit, root="snd_deny", margin=None, skip_source=()):
+    """Run the REAL sb.main() on the real ELF against a tmp copy of tools/stack_edges.txt that
+    `edit(text) -> text` has changed. The two proof sources are copied next to it (the proofs
+    resolve against dirname(dirname(edges_file))). Returns (rc, stdout+stderr text)."""
+    import contextlib, io, shutil, tempfile
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    d = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(d, "tools")); os.makedirs(os.path.join(d, "source"))
+        for f in ("pdna_box.c", "pdna_bank.c"):
+            if f not in skip_source:
+                shutil.copy(os.path.join(here, "source", f), os.path.join(d, "source", f))
+        ef = os.path.join(d, "tools", "stack_edges.txt")
+        with open(os.path.join(here, "tools", "stack_edges.txt")) as f:
+            text = f.read()
+        with open(ef, "w") as f:
+            f.write(edit(text))
+        argv = ["--elf", elf, "--builddir", builddir, "--root", root, "--top", "1",
+                "--variant", "nor", "--artless", "--edges-file", ef]
+        if margin is not None:
+            argv += ["--margin", str(margin)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = sb.main(argv)
+        return rc, out.getvalue()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_p470_main_fatal_wiring_on_the_real_elf():
+    """Review D2: every FATAL branch of main()'s denied-from / heavy-merge wiring, driven through
+    the real main() on the real artless ELF (each is RED on its removed-wiring mutant)."""
+    paths = _real_elf_paths()
+    if paths is None:
+        print("  (skip) PokeDNA-artless.elf/build-artless not found from this working directory")
+        return
+    elf, bd = paths
+    tok = "if (src->is_bank) { snd_deny(); return; }"
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t)
+    check("baseline: the unmodified edges file on the real ELF -> rc 0 (the other cases differ by one edit)",
+          rc == 0 and "STACK ok" in out, out[-300:])
+    base_out = out
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace(tok, tok + " // GONE", 1))
+    check("proof token changed -> rc 1 DENIED-FROM PROOF FAILED (main() must return the verifier's failure)",
+          rc == 1 and "DENIED-FROM PROOF FAILED" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("source/pdna_box.c:4744", "source/pdna_box.c:99999", 1))
+    check("proof line past EOF -> rc 1 DENIED-FROM PROOF FAILED", rc == 1 and "past the end" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t, skip_source=("pdna_box.c",))
+    check("proof file missing -> rc 1 DENIED-FROM PROOF FAILED", rc == 1 and "unreadable" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\ndenied-from A B\n")
+    check("malformed denied-from line -> rc 1 (never swallowed)", rc == 1 and "malformed denied-from" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\ndenied-from pdna_bank_show no_such_fn via=pdna_box sites=guarded-callee "
+                                  "proof=source/pdna_bank.c:1108 token=s.is_bank\n", root="main")
+    check("a rule whose callee is on no chain -> rc 1 DEAD denied-from RULE (on the --root main walk)",
+          rc == 1 and "DEAD denied-from" in out and "no_such_fn" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("via=pdna_box sites=1 ", "via=pdna_box sites=2 "))
+    check("sites= disagrees with the disassembly (the planted second call, as a count) -> rc 1 SCOPE FAILED",
+          rc == 1 and "SCOPE FAILED" in out and "call site" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("pdna_bank_show party_strip_overlay.part.0 via=pdna_box",
+                                                              "pdna_bank_show party_strip_overlay.part.0 via=pcp_open_party_strip_inner"))
+    check("via= names a function that is not the one reached under the ancestor -> rc 1 SCOPE FAILED",
+          rc == 1 and "SCOPE FAILED" in out, (rc, out[-200:]))
+    # heavy-merge result dropped: a small root whose budget fits only WITHOUT a heavy exemption.
+    import re as _re
+    m = _re.search(r"STACK ok: deepest ([\d,]+) of ([\d,]+)", base_out)
+    g, room = (int(x.replace(",", "")) for x in m.groups())
+    tight = room - g - 8
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t, margin=tight)
+    check("heavy-merge fixture sanity: with no exemption the tight budget passes", rc == 0, out[-200:])
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\naddrtaken-ok pdna_bank_show\n", margin=tight)
+    check("a heavy addrtaken-ok whose chain exceeds the budget -> rc 1 (main() must budget the MERGED figure)",
+          rc == 1 and "HEAVY addrtaken-ok pdna_bank_show" in out and "STACK BUDGET EXCEEDED" in out, (rc, out[-300:]))
+
+
+# The whole-program GUARDED deepest (deepest chain + ISR_BYTES) of the real artless ELF, exact in both
+# directions. The main loop updates this constant at every merge that moves STACK; a lane
+# that moves it without touching this line fails here, and a denied-from rule deleted or
+# widened moves it too (the false Bank chain returns, or the PC chain is cut).
+REAL_ARTLESS_GUARDED_DEEPEST = 12496
+
+
+def test_p470_real_artless_guarded_deepest_is_pinned_exactly():
+    """Step 5: one exact constant for the real artless ELF's `STACK ok: deepest N`."""
+    paths = _real_elf_paths()
+    if paths is None:
+        print("  (skip) PokeDNA-artless.elf/build-artless not found from this working directory")
+        return
+    import re as _re
+    elf, bd = paths
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t, root="main")
+    m = _re.search(r"STACK ok: deepest ([\d,]+) of", out)
+    got = int(m.group(1).replace(",", "")) if m else None
+    check(f"real artless guarded deepest == {REAL_ARTLESS_GUARDED_DEEPEST} exactly (both directions)",
+          rc == 0 and got == REAL_ARTLESS_GUARDED_DEEPEST, (rc, got))
+
+
+def test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest():
+    """B230 fix (b): a 600 B `addrtaken-ok` chain (over the 256 B cap) is counted as an
+    independent root through max(); the deepest never goes DOWN, and rises only when the
+    exempted chain really is the heaviest."""
+    edges = {"heavy_shim": {"heavy_leaf"}, "heavy_leaf": set()}
+    sizes = {"heavy_shim": 200, "heavy_leaf": 400}
+    own, _p, _c = sb.deepest_from("heavy_shim", edges, sizes, {})
+    check("fixture: the exempted chain is 600 B, over EXEMPT_MAX_DEEPEST", own == 600 and own > sb.EXEMPT_MAX_DEEPEST)
+    d, notes = sb.merge_heavy_exemptions(500, [("heavy_shim", own)])
+    check("600 B heavy chain over a 500 B deepest: the deepest becomes 600 (max in effect)", d == 600)
+    check("the merge is printed (note names the function and the size)",
+          len(notes) == 1 and "heavy_shim" in notes[0] and "600" in notes[0] and "RAISES" in notes[0])
+    d2, notes2 = sb.merge_heavy_exemptions(13152, [("heavy_shim", own)])
+    check("600 B heavy chain under a 13,152 B deepest: the deepest is unchanged (never rises)",
+          d2 == 13152 and "does not raise" in notes2[0])
+    check("no heavy exemptions: identity", sb.merge_heavy_exemptions(13152, []) == (13152, []))
+    # MUTANT: a merge that skips the max() -- must be caught by the 600-over-500 check above
+    def mutant_merge(deepest, heavy):          # the real function with its max() removed
+        return deepest, []
+    md, _mn = mutant_merge(500, [("heavy_shim", own)])
+    check("MUTANT (max skipped): it returns 500, so the 'deepest becomes 600' property is RED on it",
+          md != 600 and d == 600)
+    gt, gnotes = sb.guarded_total(500, [("heavy_shim", own)])
+    check("guarded_total (the figure main() budgets) = merged deepest + ISR_BYTES, notes passed through",
+          gt == 600 + sb.ISR_BYTES and len(gnotes) == 1)
+    check("guarded_total with no heavy chain = deepest + ISR_BYTES",
+          sb.guarded_total(13152, []) == (13152 + sb.ISR_BYTES, []))
+
+
 def main():
     print("host_stack_budget_test.py")
     test_a_estimator_no_explosion()
@@ -3269,6 +3612,17 @@ def main():
     test_b167_key_distinguishes_artless_from_plain_nor()
     test_b167_sd_variant_line_parses()
     test_b167_mutation_broken_comparison_would_never_fatal()
+    test_p470_denied_from_drops_bank_path_keeps_pc_path()
+    test_p470_denied_from_mutant_without_the_rule_brings_the_bank_chain_back()
+    test_p470_denied_from_dead_rule_is_reported()
+    test_p470_denied_from_proofs_missing_token_or_file_fail_loudly()
+    test_p470_denied_from_parses_and_malformed_line_is_an_error()
+    test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold()
+    test_p470_memo_key_is_per_active_rule_set_and_denials_credit_only_path_ancestors()
+    test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site()
+    test_p470_main_fatal_wiring_on_the_real_elf()
+    test_p470_real_artless_guarded_deepest_is_pinned_exactly()
+    test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest()
     print()
     if FAILURES:
         print(f"host_stack_budget_test: {len(FAILURES)} FAILED: {', '.join(FAILURES)}")
