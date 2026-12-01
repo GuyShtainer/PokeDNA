@@ -146,7 +146,7 @@ static void check_after_cut(int fi, unsigned npre, unsigned long k, int tear, in
   }
 }
 
-static void sweep(int fi, unsigned npre, int variant, unsigned ntear) {
+static void sweep(int fi, unsigned npre, int variant, unsigned ntear, int fail_mode) {
   static const int TEARS[2] = { 0, 256 };
   unsigned long w0, span, k; unsigned t; char p[32];
   CHECK(build(fi, npre), "%s: build", fx_name[fi]);
@@ -158,8 +158,18 @@ static void sweep(int fi, unsigned npre, int variant, unsigned ntear) {
   for (t = 0; t < ntear; t++)
     for (k = 0; k <= span + 1; k++) {
       rd_restore(); fx_knobs_off(); fx_remount();
-      rd_cut_sectors = (long)k; rd_cut_torn = TEARS[t]; rd_cut_garbage = 0;
-      (void)fx_wr(p, s_buf, FSZ);
+      if (fail_mode) {
+        /* D-2: ONE transient write error at sector k (EZ-Flash writes have no retry), power stays on. The app's next
+         * FatFs call on the SAME mount (a stat, then a cleanup unlink of the half-made file) must not flush a dirty
+         * link onto a half-zeroed cluster; check_after_cut then re-mounts and lists. */
+        rd_fail_at = (long)k;
+        (void)fx_wr(p, s_buf, FSZ);
+        (void)f_stat("/d/file000.dat", 0);
+        (void)f_unlink(p);
+      } else {
+        rd_cut_sectors = (long)k; rd_cut_torn = TEARS[t]; rd_cut_garbage = 0;
+        (void)fx_wr(p, s_buf, FSZ);
+      }
       g_points++;
       check_after_cut(fi, npre, k, TEARS[t], variant);
     }
@@ -167,27 +177,29 @@ static void sweep(int fi, unsigned npre, int variant, unsigned ntear) {
 }
 
 int main(void) {
-  int fi, v; unsigned nth;
+  int fi, v, pass; unsigned nth;
   for (fi = 0; fi < FX_NFMT; fi++) {
     g_fi = fi;
     /* nth 1: the first stretch (contiguous on exFAT). nth 2: an already fragmented directory stretched again (stock
-     * exFAT is RED here: its FAT chain is read, so a stale 0x85 in the linked cluster poisons load_xdir). The second
-     * stretch sweeps tear 0 only; the 256-byte tear of its FAT sector is the B464 sweep (torn_fat below). */
+     * exFAT is RED here: its FAT chain is read, so a stale 0x85 in the linked cluster poisons load_xdir; and the
+     * shorn 256-byte tear of the FAT sector is the B464 sweep: link landed, EOC not, next create cross-links). */
     for (nth = 1; nth <= 2; nth++) {
       unsigned npre = find_stretch(fi, nth);
       CHECK(npre >= 3, "%s stretch %u: no stretching create found (npre=%u)", fx_name[fi], nth, npre);
       if (npre < 3) continue;
-      g_points = 0; g_linked = 0;
-      memset(g_refuse, 0, sizeof g_refuse); memset(g_refuse_n, 0, sizeof g_refuse_n);
-      for (v = 2; v >= 0; v--) sweep(fi, npre, v, nth == 1 ? 2u : 1u);
-      for (v = 0; v < 2; v++) {
-        unsigned t, k;
-        for (t = 0; t < 2; t++) for (k = 0; k < 64; k++)
-          CHECK(!g_refuse[v][t][k] || g_refuse[2][t][k], "%s var%d k=%u tear=%u: refused, but the zero-cluster control did not (stale bytes caused it)", fx_name[fi], v, k, t ? 256 : 0);
+      for (pass = 0; pass < 2; pass++) {   /* pass 0: power cuts (tear 0 and 256); pass 1: one transient write error */
+        g_points = 0; g_linked = 0;
+        memset(g_refuse, 0, sizeof g_refuse); memset(g_refuse_n, 0, sizeof g_refuse_n);
+        for (v = 2; v >= 0; v--) sweep(fi, npre, v, pass ? 1u : 2u, pass);
+        for (v = 0; v < 2; v++) {
+          unsigned t, k;
+          for (t = 0; t < 2; t++) for (k = 0; k < 64; k++)
+            CHECK(!g_refuse[v][t][k] || g_refuse[2][t][k], "%s var%d k=%u tear=%u: refused, but the zero-cluster control did not (stale bytes caused it)", fx_name[fi], v, k, t ? 256 : 0);
+        }
+        if (g_refuse_n[2]) printf("  %s: %lu points leave a torn entry set the control also refuses (separate exFAT hazard, not stale bytes)\n", fx_name[fi], g_refuse_n[2]);
+        printf("%s stretch %u %s: %lu points, %lu of them leave the new file listed\n", fx_name[fi], nth, pass ? "transient error" : "power cut", g_points, g_linked);
+        CHECK(g_linked >= 1, "%s stretch %u pass %d: no point reached the after-state (sweep too short)", fx_name[fi], nth, pass);
       }
-      if (g_refuse_n[2]) printf("  %s: %lu cuts leave a torn entry set the control also refuses (separate exFAT hazard, not stale bytes)\n", fx_name[fi], g_refuse_n[2]);
-      printf("%s stretch %u: %lu cut points, %lu of them leave the new file listed\n", fx_name[fi], nth, g_points, g_linked);
-      CHECK(g_linked >= 1, "%s stretch %u: no cut point reached the after-state (sweep too short)", fx_name[fi], nth);
     }
   }
   rd_free();
