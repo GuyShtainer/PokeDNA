@@ -67,7 +67,7 @@ def magic_free(text):
     return re.search(r"'F',\s*'U',\s*'S',\s*'E'|PDNAFUSE", text) is None
 core = rd("fuse_core.c")
 pin("fuse_core.c carries no plain copy of the record magic", core, magic_free,
-    lambda t: t.replace("static const uint8_t k_fuse_rec_magic_x[8]", "static const char k_dup[8] = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };\nstatic const uint8_t k_fuse_rec_magic_x[8]", 1))
+    lambda t: t.replace("static const volatile uint8_t k_fuse_rec_magic_x[8]", "static const char k_dup[8] = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };\nstatic const volatile uint8_t k_fuse_rec_magic_x[8]", 1))
 for other in ("pdna_main.c", "pdna_map.c", "icon_store.c", "pdna_romfull.c", "fuse_write.c"):
     if not magic_free(rd(other)):
         fails.append("plain record magic in source/" + other)
