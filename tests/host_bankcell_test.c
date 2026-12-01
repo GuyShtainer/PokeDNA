@@ -518,6 +518,8 @@ static void test_gb2_item(void) {
   CHECK(bc_gb2_item(cell) == 0, "gb2_item: Gen-1 (HP byte 0x8D) -> 0");
   uint8_t g3[BC_CELL_BYTES]; memset(g3, 0x8D, sizeof g3);
   CHECK(bc_gb2_item(g3) == 0, "gb2_item: a non-cell (Gen-3-shaped) record -> 0");
+  memset(g3, 0, sizeof g3); g3[BC_OFF_GEN] = 2; g3[BC_OFF_REC_LO + 1] = 0x8D;
+  CHECK(bc_gb2_item(g3) == 0, "gb2_item: non-native record with gen byte 2 and byte 13 set -> 0");
   CHECK(bc_gb2_item(0) == 0, "gb2_item: NULL -> 0");
 }
 

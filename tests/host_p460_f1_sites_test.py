@@ -63,6 +63,10 @@ def p_4300(f: dict) -> str | None:
     osk = strip(f["osk.c"])
     if not re.search(r"else if\s*\(\s*!\s*u8w_commit_ok\(\s*buf\s*,\s*initial\s*\?\s*initial\s*:\s*\"\"\s*,\s*max_glyphs\s*\)", osk):
         return "osk.c START arm does not check u8w_commit_ok(buf, seed, max_glyphs)"
+    if not re.search(r"bool osk_input_glyphs\([^)]*\)\s*\{\s*return osk_core\(prompt, initial, out, cap, false, max_glyphs\);", osk):
+        return "osk_input_glyphs does not hand max_glyphs to osk_core"
+    if not re.search(r"U8W_OP_INSERT,\s*KB\[cr\]\[cc\],\s*max_glyphs\s*\)", osk):
+        return "osk.c KEY_A insert does not pass max_glyphs to u8w_apply_key"
     return None
 
 
@@ -72,8 +76,8 @@ def p_4320(f: dict) -> str | None:
     bt = func(box, r"^static void box_decode_to\(")
     if not bd or not bt:
         return "box_decode / box_decode_to not found"
-    if not re.search(r"s_gb_item\[\w+\]\s*=\s*bc_gb2_item\(", bd):
-        return "box_decode does not fill s_gb_item via bc_gb2_item"
+    if not re.search(r"for\s*\(int s = 0; s < G3_BOX_SLOTS; s\+\+\)\s*s_gb_item\[s\]\s*=\s*g_box\[s\]\.isBadEgg \? 0 : \(bc_is_native\(recs \+ \(uint32_t\)s \* 80\) \? bc_gb2_item\(recs \+ \(uint32_t\)s \* 80\) : pdna_gen12_item_of\(recs \+ \(uint32_t\)s \* 80\)\)", bd):
+        return "box_decode does not fill s_gb_item over all slots via bc_gb2_item / pdna_gen12_item_of with the isBadEgg guard"
     if "s_gb_item" in bt:
         return "box_decode_to touches s_gb_item (it also decodes other boxes into picker lists)"
     if not re.search(r"static uint8_t EWRAM_BSS s_gb_item\[G3_BOX_SLOTS\];", strip(box)):
@@ -87,16 +91,37 @@ def p_4320(f: dict) -> str | None:
     return None
 
 
+def p_4320gb(f: dict) -> str | None:
+    g = f["pdna_gen12.c"]
+    bs = func(g, r"^static void gb_build_slot\(")
+    if not re.search(r"m->item\[slot\]\s*=\s*in\.held_item", bs):
+        return "gb_build_slot does not record the Gen-2 held item per slot"
+    pg = func(g, r"^uint8_t\* pdna_gen12_page\(")
+    if not re.search(r"m->item\[s\]\s*=\s*0", pg):
+        return "pdna_gen12_page does not clear the per-slot item cache on page-in"
+    io = func(g, r"^uint8_t pdna_gen12_item_of\(")
+    if not io or "g_m->item[d / 80u]" not in io:
+        return "pdna_gen12_item_of missing or does not read g_m->item"
+    return None
+
+
 # (name, pin, [(file, old, new)])
 PINS = [
-    ("4320", p_4320, [("pdna_box.c", "  for (int s = 0; s < G3_BOX_SLOTS; s++) s_gb_item[s] = bc_gb2_item(recs + (uint32_t)s * 80);   /* P460 4320 */\n", ""),
+    ("4320gb", p_4320gb, [("pdna_gen12.c", "m->item[slot] = in.held_item;", "m->item[slot] = 0;"),
+                          ("pdna_gen12.c", "m->item[s] = 0; }", "}"),
+                          ("pdna_gen12.c", "return g_m->item[d / 80u];", "return 0;")]),
+    ("4320", p_4320, [("pdna_box.c", "for (int s = 0; s < G3_BOX_SLOTS; s++)\n    s_gb_item[s] = g_box[s].isBadEgg ? 0 : (", "for (int s = 0; s < G3_BOX_SLOTS - 1; s++)\n    s_gb_item[s] = g_box[s].isBadEgg ? 0 : ("),
+                      ("pdna_box.c", "g_box[s].isBadEgg ? 0 : (bc_is_native", "(bc_is_native"),
+                      ("pdna_box.c", " : pdna_gen12_item_of(recs + (uint32_t)s * 80));", " : 0);"),
                       ("pdna_box.c", "  for (int s = 0; s < G3_BOX_SLOTS; s++)\n    if (bc_is_native(", "  for (int s = 0; s < G3_BOX_SLOTS; s++) s_gb_item[s] = 0;\n  for (int s = 0; s < G3_BOX_SLOTS; s++)\n    if (bc_is_native("),
                       ("pdna_box.c", "draw_left_gb_item(s_gb_item[p - g_box]);", "ui_ptext(4, 150, UI_DIM, \"-\");")]),
     ("4300", p_4300, [("pdna_gbtrainer.c", "osk_input_glyphs(", "osk_input("),
                       ("pdna_gbflags.c", "GB_OT_GLYPHS)", "GB_NICK_GLYPHS)"),
                       ("pdna_gbedit.c", "GBE_NICK ? GB_NICK_GLYPHS : GB_OT_GLYPHS", "GBE_NICK ? GB_OT_GLYPHS : GB_OT_GLYPHS"),
                       ("pdna_gbhof.c", "osk_input_glyphs(", "osk_input("),
-                      ("osk.c", "!u8w_commit_ok(buf", "!(1 || u8w_commit_ok(buf")]),
+                      ("osk.c", "!u8w_commit_ok(buf", "!(1 || u8w_commit_ok(buf"),
+                      ("osk.c", "cap, false, max_glyphs);", "cap, false, 0);"),
+                      ("osk.c", "KB[cr][cc], max_glyphs)", "KB[cr][cc], 0)")]),
     ("4270", p_4270, [("pdna_gen12.c", "app_src_readonly_set(pdna_gen12_why_locked, 0);",
                        'app_src_readonly_set(pdna_gen12_why_locked, "Converted copy");')]),
 ]

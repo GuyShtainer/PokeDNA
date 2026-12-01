@@ -180,7 +180,10 @@ static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon ou
 static void box_decode(BoxSource* src, const uint8_t* recs, int box) {
   uint8_t hint[G3_BOX_SLOTS];
   box_decode_to(src, recs, box, g_box, hint);
-  for (int s = 0; s < G3_BOX_SLOTS; s++) s_gb_item[s] = bc_gb2_item(recs + (uint32_t)s * 80);   /* P460 4320 */
+  /* P460 4320: a native Bank cell carries its own Gen-2 item; a GB-session slot (converted record) is looked up by
+   * address in the mounted session. A damaged stand-in (isBadEgg) names no item. */
+  for (int s = 0; s < G3_BOX_SLOTS; s++)
+    s_gb_item[s] = g_box[s].isBadEgg ? 0 : (bc_is_native(recs + (uint32_t)s * 80) ? bc_gb2_item(recs + (uint32_t)s * 80) : pdna_gen12_item_of(recs + (uint32_t)s * 80));
   /* THE ERA CACHE IS FILLED FROM WHAT IS ACTUALLY ON SCREEN. This is the single point
    * where the 30 displayed records change, in the PC and in the bank alike, so it is
    * the one place that can promise "the markers describe the mons you are looking at".

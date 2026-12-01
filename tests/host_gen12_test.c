@@ -947,6 +947,10 @@ static void part4_boxsource(GbfGame game, uint32_t rtc_tail) {
       bool occ = pk_decode_mon(rec, false, &pm);
       uint8_t reason = pdna_gen12_slot_reason(&m, i);
       const char* veto = pdna_gen12_why_locked(rec);
+      /* P460 4320: the GB session's own item lookup returns the save's Gen-2 held item (Gen 1: 0). */
+      if (reason != GB12_ERR_SPECIES && reason != GB12_ERR_EMPTY)
+        CHECK_EQ(pdna_gen12_item_of(rec), m.kind == GB12_SAVE_RBY ? 0 : r[i].item,
+                 "box %d slot %d: pdna_gen12_item_of == the save's held item", box, i);
 
       if (!(r[i].flags & GBF_F_REFUSE)) {
         CHECK(occ, "box %d slot %d must be in the grid (%s)", box, i, r[i].why);

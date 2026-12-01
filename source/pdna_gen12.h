@@ -145,6 +145,8 @@ typedef struct {
   int8_t   staged;
   uint8_t  capacity;          /* slots the loaded box can hold (20 / 6)          */
   uint8_t  reason[GB12_SLOTS];/* per slot of the loaded box: a Gb12Result        */
+  uint8_t  item[GB12_SLOTS];  /* P460 4320: per slot, the Gen-2 held-item id (0 = none / Gen 1) -- the
+                               * converted 80-byte record cannot carry it, the box side panel names it */
 
   /* Whole-save census, taken once at mount (cheap: gen12_can_convert only, no PID
    * search) so the info screen can be honest before the user goes looking. */
@@ -216,6 +218,10 @@ const char* pdna_gen12_block_reason(uint8_t r);
  * so matching on contents would be a guess. Anything outside the buffer is not ours
  * and is never vetoed. */
 const char* pdna_gen12_why_locked(const uint8_t* rec80);
+
+/* P460 4320: the Gen-2 held-item id of the mounted GB session's paged slot at `rec80` (address-identified, like
+ * pdna_gen12_why_locked), else 0 -- nothing mounted, not our buffer, an empty/undecodable slot, or a Gen-1 save. */
+uint8_t pdna_gen12_item_of(const uint8_t* rec80);
 
 /* The line the user must see, in as many places as it fits. */
 const char* pdna_gen12_honest_line(void);
