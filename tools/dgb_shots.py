@@ -57,10 +57,14 @@ backlog item so a future reader does not mistake this scope cut for A5 being don
     wording named a "GAME BOY SAVE / Edits are in-session only" box (pdna_gen12.c
     gb_persist()), which is NOT what this Gen-3 chain shows. One A after the Bank-entry
     tap dismisses it and all nine frames now land where their captions say.
-  BACKLOG #237 -- run_r1_xfer()'s (--r1-xfer) own docstring needs a bespoke
-    Charizard-L20 clip-seeded fused image (an ordinary Gen-3 .sav for the boot
-    picker's row 0 PLUS an 80-byte fuse_sav.py --clip seed PLUS one GB ROM+save)
-    this lane could not reconstruct in its remaining budget.
+  BACKLOG #237 -- run_r1_xfer()'s (--r1-xfer) fused image is now REBUILDABLE:
+    tools/make_r1_fixture.py (lane p470-tool) builds the Charizard-L20 clip seed and the
+    whole image. The chain itself is STILL NOT RUNNABLE: BACKLOG #246 retired the
+    menu-driven PASTE route into a Game Boy save (pdna_gen12.c k_gb_ops_*: `.paste = 0`),
+    so an empty GB cell's menu is CREATE / CANCEL with no PASTE HERE, and run_r1_xfer's
+    PASTE HERE step never reaches the KEEP AS IS / MAKE LEGAL screen. That screen now
+    comes only from the Bank-drop arm (gb_bank_down_g3). Retire or rewrite the chain
+    as a Bank-drop chain; do not point it at the fixture as it stands.
 """
 from __future__ import annotations
 
