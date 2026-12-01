@@ -1575,6 +1575,7 @@ static bool app_rom_is_hack(PkGame g) { return (s_hack_mask & (1u << (unsigned)g
  * clamp). One thin public accessor over the identical predicate, not a third
  * wording living here. */
 bool app_rom_hack_active(void) { return g_vinfo.valid && app_rom_is_hack(g_game); }
+bool app_save_locked(void) { return g_vinfo.valid && g_vinfo.game_loads_other; }
 
 /* Review fix F1: ~20 refusal sites share the literal "Needs EZ-Flash Omega." --
  * correct for an Everdrive/pdna_romcheck_bad() refusal, a real LIE for an Omega
@@ -1583,16 +1584,27 @@ bool app_rom_hack_active(void) { return g_vinfo.valid && app_rom_is_hack(g_game)
  * This picks the honest wording for all remaining sites. */
 const char* app_readonly_why(void) {
   if (g_vinfo.valid && g_vinfo.ours_rejected) return "Game loads other copy.";
+  if (g_vinfo.valid && g_vinfo.counter_parity) return PDNA_PARITY_WHY;       /* P470 F5 */
+  if (g_vinfo.valid && g_vinfo.counter_tie) return PDNA_TIE_WHY;             /* P470 F6 */
   if (g_vinfo.valid && g_vinfo.game_loads_other) return "Game loads damaged copy.";
-  return (g_vinfo.valid && app_rom_is_hack(g_game)) ? PDNA_ROMHACK_WHY : "Needs EZ-Flash Omega.";
+  return (g_vinfo.valid && app_rom_is_hack(g_game)) ? PDNA_ROMHACK_WHY : PDNA_OMEGA_NEEDS_WHY;
 }
 
 /* Review fix F3: renamed from app_readonly_why_short() -- callers need the full
  * footer including the "  B back" hint, not just the reason fragment. */
 const char* app_readonly_footer(void) {
   if (g_vinfo.valid && g_vinfo.ours_rejected) return "mismatch: locked  B back";
+  if (g_vinfo.valid && g_vinfo.counter_parity) return PDNA_PARITY_FOOT;      /* P470 F5 */
+  if (g_vinfo.valid && g_vinfo.counter_tie) return PDNA_TIE_FOOT;            /* P470 F6 */
   if (g_vinfo.valid && g_vinfo.game_loads_other) return "damaged save: locked  B back";
   return (g_vinfo.valid && app_rom_is_hack(g_game)) ? "ROM hack: locked  B back" : "read-only (Omega)  B back";
+}
+
+/* 540 #153: the two-line "Omega DE" refusal of the app_can_edit() sites (fuse_write_screen): the Omega pair when the cart is
+ * the reason (today's text), otherwise app_readonly_why()'s honest reason over a one-line note. noinline: one caller. */
+static void __attribute__((noinline)) app_readonly_two_lines(const char** l1, const char** l2) {
+  if (g_vinfo.valid && (g_vinfo.game_loads_other || app_rom_is_hack(g_game))) { *l1 = app_readonly_why(); *l2 = PDNA_SLOT_LOCKED_L2; }
+  else { *l1 = PDNA_OMEGA_NEEDS_DE; *l2 = PDNA_OMEGA_EVERDRIVE; }
 }
 
 /* Review fix F2(b): the Game Boy sites can be read-only for a reason that is
@@ -4297,7 +4309,7 @@ static bool file_actions(const BrowseEntry* e) {
     else if (k & KEY_A) {
       if (sel == 3) return changed;
       if ((sel == 0 || sel == 1) && !cart_writable()) {
-        snd_deny(); msg_wait("READ-ONLY", UI_WARN, "Needs EZ-Flash Omega.", 0);
+        snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0);
         continue;
       }
       if (sel == 0) {                                  /* Duplicate */
@@ -4324,7 +4336,7 @@ static bool file_actions(const BrowseEntry* e) {
           snd_error(); msg_wait("RENAME FAILED", UI_WARN, "Could not rename.", 0);
         }
       } else if (sel == 2) {                            /* Delete backups */
-        if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, "Needs EZ-Flash Omega.", 0); continue; }
+        if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }
         if (app_confirm("Delete ALL backups?", "Deletes its .bak files.")) {
           int rm = sf_clear_backups(src);
           char m[40]; siprintf(m, "%d backup(s) removed.", rm);
@@ -9520,7 +9532,7 @@ static void fuse_err(FwStatus st, const FuseJob* j) {
 
 static void fuse_write_screen(void) {
   FuseJob* j; FwStatus st; FuseUi ui; bool replace = false;
-  if (!app_can_edit()) { fuse_msg(UI_DIM, "Needs EZ-Flash Omega DE.", "(EverDrive stays read-only)", 0); return; }
+  if (!app_can_edit()) { const char *w1, *w2; app_readonly_two_lines(&w1, &w2); fuse_msg(UI_DIM, w1, w2, 0); return; }
   /* ONE borrow of the PC arena for the whole visit. Refused while box edits are unsaved. */
   {
     uint8_t* mem = app_arena_acquire(FW_ARENA_BYTES);
@@ -9976,7 +9988,7 @@ static void pdna_settings(void) {
         if (!hist_noted) { hist_noted = true; msg_wait(PDNA_SET_HSIZE_TITLE, UI_OK, PDNA_SET_HSIZE_L1, PDNA_SET_HSIZE_L2); pv_valid = false; }
       }
       else if (sel == S_HCLEAR) {                     /* #234 s4: delete this save's history (Omega-only, destructive confirm) */
-        if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, "Needs EZ-Flash Omega.", 0); continue; }
+        if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }
         if (!app_history_bound()) { snd_deny(); msg_wait("HISTORY", UI_DIM, "No history is recorded", "for this save."); pv_valid = false; continue; }
         if (imgf_exit_prompt(&g_img)) { snd_deny(); msg_wait("SAVE FIRST", UI_WARN, "Unsaved edits rely on", "this history."); pv_valid = false; continue; }
         if (app_confirm(PDNA_SET_HCLEAR_TITLE, PDNA_SET_HCLEAR_L1)) {
@@ -9987,7 +9999,7 @@ static void pdna_settings(void) {
         pv_valid = false;
       }
       else if (sel == S_CLEAR) {
-        if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, "Needs EZ-Flash Omega.", 0); continue; }
+        if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }
         if (app_confirm("Delete ALL backups?", "For the loaded save only.")) {
           rmbl_pause();
           int rm = sf_clear_backups(g_path);
@@ -12518,6 +12530,10 @@ static void __attribute__((noinline)) save_slot_warn(void) {
     hb_pause(); perf_span_pause();
     if (g_vinfo.ours_rejected)
       msg_wait("SAVE MISMATCH", UI_WARN, "The game loads the other copy.", "This copy shown, read-only.");
+    else if (g_vinfo.counter_parity)                                       /* P470 F5 */
+      msg_wait(PDNA_PARITY_TITLE, UI_WARN, PDNA_PARITY_L1, PDNA_PARITY_L2);
+    else if (g_vinfo.counter_tie)                                          /* P470 F6 */
+      msg_wait(PDNA_TIE_TITLE, UI_WARN, PDNA_TIE_L1, PDNA_TIE_L2);
     else if (g_vinfo.game_loads_other)
       msg_wait("DAMAGED SAVE", UI_WARN, "Game loads the damaged copy.", "Intact copy shown, read-only.");
     else
@@ -13011,6 +13027,11 @@ static void view_save(const char* path) {
    * g_src_note/g_src_ro: this save hasn't been classified yet, and the note/ro state
    * still reflects whatever the PREVIOUS save (or GB session) left behind. */
   g_game = g_frlg ? PK_FRLG : (g_vinfo.version_guess == G3_VER_RS ? PK_RS : PK_EMERALD);
+  { /* P470 LOCK D-1: per-game exact sector sizes (ids 0/4); a mismatch means the game rejects this slot. */
+    uint16_t z0 = g_game == PK_FRLG ? 3876u : g_game == PK_RS ? 2192u : 3884u;
+    uint16_t z4 = g_game == PK_FRLG ? 3816u : g_game == PK_RS ? 3136u : 3848u;
+    if (!g_vinfo.game_loads_other && !gen3_slot_exact_ok(g_save, sz, g_vinfo.slot, z0, z4)) {
+      g_vinfo.ours_rejected = true; g_vinfo.game_loads_other = true; save_slot_warn(); } }
   g_save_kind = se_kind_from_game((int)g_game);   /* E4: app_save_kind()'s Gen-3 half */
   /* The FIRST SD access after the read: f_open of the registered game ROM (artless) or
    * a fused-ROM scan. Named apart from the decode steps because it is the only step

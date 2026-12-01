@@ -1368,6 +1368,12 @@ static bool gb_editable_hook(const uint8_t* rec80) {
  * -- called by app_mon_menu_readonly, which only ever has a record ADDRESS) end up
  * running. One rule table, not two: whoever needs the bool (gb_can_lift_hook_impl)
  * just checks this for NULL. */
+/* P470 LOCK D-3 (540 #153): why a lift is refused when !app_can_edit(). A locked Gen-3 save (damaged / parity / tie)
+ * blocks edits on ANY cart, an Omega included, so it must not read "Needs Omega". */
+static const char* gb_lift_ro_why(void) {
+  return app_save_locked() ? PDNA_GB_LIFT_WHY_SAVE : app_rom_hack_active() ? PDNA_ROMHACK_NOTE : PDNA_GB_LIFT_WHY_OMEGA;
+}
+
 /* BACKLOG #166 review F1: the panel this draws in (app_mon_menu_readonly's RO_MOVE
  * gate) is 88 px wide (PDNA_MONMENU_PROSE_W), not msg_wait's 184 -- gbs_status_text()'s
  * own wording is sized for the LATTER (gb_move_hook's own late-refusal dialog, kept
@@ -1402,10 +1408,10 @@ static const char* gb_lift_why_bs(int box, int slot) {
   if (!g_ed) {
     if (!g_m || !g_ro_path) return PDNA_GB_LIFT_WHY_VIEW;
     return app_can_edit() ? NULL
-         : (app_rom_hack_active() ? PDNA_ROMHACK_NOTE : PDNA_GB_LIFT_WHY_OMEGA);
+         : (gb_lift_ro_why());
   }
   if (!app_can_edit())                                /* cart/ROM-hack read-only */
-    return app_rom_hack_active() ? PDNA_ROMHACK_NOTE : PDNA_GB_LIFT_WHY_OMEGA;
+    return gb_lift_ro_why();
   GbsStatus wst = gbs_box_writable(&g_ed->s, box);
   if (wst != GBS_OK) return gb_lift_why_status(wst);  /* e.g. a virgin Gen-1 bank */
   GbsStatus dst = gbs_can_delete(&g_ed->s, box, slot, g_ed->list, 0);
@@ -1452,7 +1458,7 @@ static const char* gb_lift_why_hook(const uint8_t* rec80) {
    * here too, not just one call away. Redundant, not wrong: gb_lift_why_bs checks
    * the identical predicate immediately below. */
   if (!app_can_edit())
-    return app_rom_hack_active() ? PDNA_ROMHACK_NOTE : PDNA_GB_LIFT_WHY_OMEGA;
+    return gb_lift_ro_why();
   return gb_lift_why_bs(box, slot);
 }
 
