@@ -12528,7 +12528,9 @@ static void __attribute__((noinline)) save_slot_warn(void) {
   if (g_vinfo.damaged_fallback || g_vinfo.game_loads_other) {
     snd_error();
     hb_pause(); perf_span_pause();
-    if (g_vinfo.ours_rejected)
+    if (g_vinfo.ours_rejected && !g_vinfo.other_ok)                       /* P470 fix2: neither copy loads */
+      msg_wait("SAVE MISMATCH", UI_WARN, "Neither copy loads in game.", "This copy shown, read-only.");
+    else if (g_vinfo.ours_rejected)
       msg_wait("SAVE MISMATCH", UI_WARN, "The game loads the other copy.", "This copy shown, read-only.");
     else if (g_vinfo.counter_parity)                                       /* P470 F5 */
       msg_wait(PDNA_PARITY_TITLE, UI_WARN, PDNA_PARITY_L1, PDNA_PARITY_L2);
@@ -12540,6 +12542,20 @@ static void __attribute__((noinline)) save_slot_warn(void) {
       msg_wait("DAMAGED SAVE", UI_WARN, "Newer copy damaged (old bug?)", "Opened the intact copy.");
     perf_span_resume(); hb_resume();
   }
+}
+
+/* P470 LOCK D-1 + FIX 2: once g_game is known, the slot shown must pass the game's exact per-game sizes (ids 0/4) or
+ * the game rejects it: lock it. The game mapping goes through gen3_exact_ok_for (a tied-bases Emerald guess needs a
+ * positive marker). The dialog is true: "loads the other copy" only when the other slot passes the same sizes, and none
+ * when the open-time warning already showed one (damaged_fallback). Out of line to keep view_save's frame unchanged. */
+static void __attribute__((noinline)) exact_lock_check(uint32_t sz) {
+  if (g_vinfo.game_loads_other) return;
+  bool tie = g_vinfo.bases_em == g_vinfo.bases_rs;
+  if (gen3_exact_ok_for(g_save, sz, g_vinfo.slot, g_frlg, (int)g_vinfo.version_guess, tie, g_sb1, g_sb2)) return;
+  g_vinfo.other_ok = g_vinfo.other_ok &&
+      gen3_exact_ok_for(g_save, sz, 1 - g_vinfo.slot, g_frlg, (int)g_vinfo.version_guess, tie, g_sb1, g_sb2);
+  g_vinfo.ours_rejected = true; g_vinfo.game_loads_other = true;
+  if (!g_vinfo.damaged_fallback) save_slot_warn();
 }
 
 /* Load the picked save and show it: start in the PC boxes; SELECT toggles to the
@@ -13027,11 +13043,7 @@ static void view_save(const char* path) {
    * g_src_note/g_src_ro: this save hasn't been classified yet, and the note/ro state
    * still reflects whatever the PREVIOUS save (or GB session) left behind. */
   g_game = g_frlg ? PK_FRLG : (g_vinfo.version_guess == G3_VER_RS ? PK_RS : PK_EMERALD);
-  { /* P470 LOCK D-1: per-game exact sector sizes (ids 0/4); a mismatch means the game rejects this slot. */
-    uint16_t z0 = g_game == PK_FRLG ? 3876u : g_game == PK_RS ? 2192u : 3884u;
-    uint16_t z4 = g_game == PK_FRLG ? 3816u : g_game == PK_RS ? 3136u : 3848u;
-    if (!g_vinfo.game_loads_other && !gen3_slot_exact_ok(g_save, sz, g_vinfo.slot, z0, z4)) {
-      g_vinfo.ours_rejected = true; g_vinfo.game_loads_other = true; save_slot_warn(); } }
+  exact_lock_check(sz);
   g_save_kind = se_kind_from_game((int)g_game);   /* E4: app_save_kind()'s Gen-3 half */
   /* The FIRST SD access after the read: f_open of the registered game ROM (artless) or
    * a fused-ROM scan. Named apart from the decode steps because it is the only step

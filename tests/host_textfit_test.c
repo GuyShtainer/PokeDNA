@@ -2899,6 +2899,8 @@ int main(void) {
   T("mismatch: locked  B back", 4);
   PF("SAVE MISMATCH", 28, 184);
   PF("The game loads the other copy.", 28, 184);
+  PF("Neither copy loads in game.", 20, 200);        /* the wider budget the other dialogs use (x=20) */
+  PF("Neither copy loads in game.", 28, 184);        /* P470 fix2: ours rejected and the other copy fails too */
   PF("This copy shown, read-only.", 28, 184);
   PF("Game loads the damaged copy.", 28, 184);
   PF("Intact copy shown, read-only.", 28, 184);

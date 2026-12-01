@@ -148,15 +148,17 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
             and before(vsv, "pdna_gen12_show_image(path, g_save, sz", "memset(g_save + sz, 0xFF"),
         "P16 #354: view_save warns on damaged_fallback / game_loads_other behind hb+perf pauses; both app_can_edit variants lock on game_loads_other": bool(vsv)
             and re.search(r"if \(g_vinfo\.damaged_fallback \|\| g_vinfo\.game_loads_other\)\s*\{\s*snd_error\(\);\s*hb_pause\(\);\s*perf_span_pause\(\);\s*"
-                          r"if \(g_vinfo\.ours_rejected\)\s*msg_wait\(\"SAVE MISMATCH\", UI_WARN, \"The game loads the other copy\.\", \"This copy shown, read-only\.\"\);\s*"
+                          r"if \(g_vinfo\.ours_rejected && !g_vinfo\.other_ok\)\s*msg_wait\(\"SAVE MISMATCH\", UI_WARN, \"Neither copy loads in game\.\", \"This copy shown, read-only\.\"\);\s*"
+                          r"else if \(g_vinfo\.ours_rejected\)\s*msg_wait\(\"SAVE MISMATCH\", UI_WARN, \"The game loads the other copy\.\", \"This copy shown, read-only\.\"\);\s*"
                           r"else if \(g_vinfo\.counter_parity\)\s*msg_wait\(PDNA_PARITY_TITLE, UI_WARN, PDNA_PARITY_L1, PDNA_PARITY_L2\);\s*"
                           r"else if \(g_vinfo\.counter_tie\)\s*msg_wait\(PDNA_TIE_TITLE, UI_WARN, PDNA_TIE_L1, PDNA_TIE_L2\);\s*"
                           r"else if \(g_vinfo\.game_loads_other\)\s*msg_wait\(\"DAMAGED SAVE\", UI_WARN,[^;]*;\s*else\s*msg_wait\(\"DAMAGED SAVE\", UI_WARN,[^;]*;\s*"
                           r"perf_span_resume\(\);\s*hb_resume\(\);\s*\}", body(main, "save_slot_warn")) is not None
             and vsv.count("DAMAGED SAVE") == 0 and body(main, "save_slot_warn").count("DAMAGED SAVE") == 2
-            and body(main, "save_slot_warn").count("SAVE MISMATCH") == 1 and "gen3_slot_consistent" not in vsv
-            and vsv.count("save_slot_warn();") == 2   # the post-parse call + the D-1 exact-size lock (g_game known)
-            and before(vsv, "gen3_slot_exact_ok(", "ours_rejected = true; g_vinfo.game_loads_other = true; save_slot_warn();")
+            and body(main, "save_slot_warn").count("SAVE MISMATCH") == 2 and "gen3_slot_consistent" not in vsv
+            and vsv.count("save_slot_warn();") == 1   # the post-parse call; the D-1 exact-size lock moved to exact_lock_check (fix2)
+            and vsv.count("exact_lock_check(sz);") == 1
+            and "if (!g_vinfo.damaged_fallback) save_slot_warn();" in body(main, "exact_lock_check")
             and before(vsv, "gen3_parse_into(g_save, sz, &g_vinfo", "save_slot_warn();")
             and before(vsv, "save_slot_warn();", "pk_read_party_auto(")
             and re.search(r"__attribute__\(\(noinline\)\)\s*save_slot_warn\(void\)", strip_comments(main)) is not None
@@ -239,7 +241,9 @@ def main() -> int:
     mutant("M-P16g the GBA app_can_edit ignores game_loads_other", "main", " &&\n         !(g_vinfo.valid && g_vinfo.game_loads_other);", ";", "P16")
     mutant("M-P16h heartbeat not paused around the dialog", "main", "    hb_pause(); perf_span_pause();\n", "", "P16")
     mutant("M-P16j the SAVE MISMATCH dialog silenced", "main", "      msg_wait(\"SAVE MISMATCH\", UI_WARN, \"The game loads the other copy.\", \"This copy shown, read-only.\");\n", "      (void)0;\n", "P16")
-    mutant("M-P16k ours_rejected falls into the damaged-copy wording", "main", "    if (g_vinfo.ours_rejected)\n      msg_wait(\"SAVE MISMATCH\"", "    if (0)\n      msg_wait(\"SAVE MISMATCH\"", "P16")
+    mutant("M-P16k ours_rejected falls into the damaged-copy wording", "main", "    else if (g_vinfo.ours_rejected)\n      msg_wait(\"SAVE MISMATCH\"", "    else if (0)\n      msg_wait(\"SAVE MISMATCH\"", "P16")
+    mutant("M-P16p fix2 the neither-copy-loads wording dropped", "main", "ours_rejected && !g_vinfo.other_ok)", "ours_rejected && 0)", "P16")
+    mutant("M-P16q fix2 a second dialog after the open-time one (damaged_fallback)", "main", "  if (!g_vinfo.damaged_fallback) save_slot_warn();", "  save_slot_warn();", "P16")
     mutant("M-P16l the read-only reason ignores ours_rejected", "main", "  if (g_vinfo.valid && g_vinfo.ours_rejected) return \"Game loads other copy.\";\n", "", "P16")
     mutant("M-P16m the read-only footer ignores ours_rejected", "main", "  if (g_vinfo.valid && g_vinfo.ours_rejected) return \"mismatch: locked  B back\";\n", "", "P16")
     mutant("M-P16n the slot-warn helper loses noinline (main's frame +40 B, #363 stack floor)", "main", "static void __attribute__((noinline)) save_slot_warn(void) {", "static void save_slot_warn(void) {", "P16")

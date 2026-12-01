@@ -89,6 +89,7 @@ typedef struct {
   bool     damaged_fallback;/* #354: counter rule would have picked the other (damaged) slot */
   bool     game_loads_other;/* #354: the other, damaged slot passes the game's own test with a higher counter -- the GAME loads it */
   bool     ours_rejected;   /* #363: the slot shown may be rejected by the game's own test while the other one passes (implies game_loads_other) */
+  bool     other_ok;        /* P470 fix2: the other slot is signed and passes the game's own (lenient) test: the game CAN load it */
   bool     counter_parity;  /* P470 F5: the slot shown passes but its last-sector counter parity != its position: the game reads the OTHER slot (implies game_loads_other) */
   bool     counter_tie;     /* P470 F6: both slots pass and share the last-sector counter: the game's pick is uncertain (implies game_loads_other) */
   int      sections_found;  /* distinct valid section ids in current slot */
@@ -182,6 +183,11 @@ bool     gen3_slot_consistent(const uint8_t* save, uint32_t size, int slot);
 /* P470 LOCK D-1: the game's exact per-game test of one slot (ids 0/4 sizes sz0/sz4, id 13 = 2000): checksum over the
  * real size and a zero tail past it. Called once the game is known; false -> the game rejects this slot. */
 bool     gen3_slot_exact_ok(const uint8_t* save, uint32_t size, int slot, uint16_t sz0, uint16_t sz4);
+
+/* P470 LOCK FIX 2: the exact test with the game mapped from detection; a tied-bases Emerald guess needs a positive marker. */
+bool     gen3_weak_em_exact_ok(const uint8_t* save, uint32_t size, int slot, const uint8_t* sb1, const uint8_t* sb2);
+bool     gen3_exact_ok_for(const uint8_t* save, uint32_t size, int slot, bool frlg, int version_guess, bool bases_tie,
+                           const uint8_t* sb1, const uint8_t* sb2);
 
 bool     gen3_parse_into(const uint8_t* save, uint32_t size, Gen3SaveInfo* out,
                          uint8_t* sb1_scratch);
