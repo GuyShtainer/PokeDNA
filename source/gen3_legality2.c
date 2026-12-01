@@ -435,6 +435,27 @@ static void check_flags(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   }
 }
 
+/* B4 + G2. Both are SUSPECT, never INVALID: nothing in the retail code forbids them.
+ *
+ * B4: a trainer ID pair that is all-zero or all-ones is what an editor or a blank
+ * template writes. The game builds the ID as (Random() << 16) | GetGeneratedTrainerIdLower()
+ * (src/new_game.c:84-88), so an exact 0/0 or all-ones pair is a vanishing roll, but not
+ * one the code forbids: SUSPECT, and the corpus carries none.
+ *
+ * G2: the five contest-rank fields are 3 bits wide at bits 0,3,6,9,12 and
+ * GiveMonContestRibbon (src/contest_util.c) only ever stores 0..4 (none, Normal, Super,
+ * Hyper, Master), so 5..7 has no game path (gen3_contest.h documents the layout). */
+static void check_trainer_ribbons(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  if ((f->tid == 0u && f->sid == 0u) || (f->tid == 0xFFFFu && f->sid == 0xFFFFu))
+    pk2_add(R, PK2_CAT_FLAGS, PK2_SUSPECT, "Trainer ID and Secret ID blank");
+  for (int c = 0; c < 5; c++) {
+    if (((m->ribbons >> (c * 3)) & 0x7u) > 4u) {
+      pk2_add(R, PK2_CAT_FLAGS, PK2_SUSPECT, "Contest ribbon rank above Master");
+      break;   /* one row, however many fields are out of range */
+    }
+  }
+}
+
 /* ---- entry point ---------------------------------------------------------- */
 
 void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
@@ -487,6 +508,7 @@ void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
   check_met(m, &f, R);
   check_egg(m, &f, R);
   check_flags(m, &f, R);
+  check_trainer_ribbons(m, &f, R);
 
   /* Optional families. Absent ones only mark themselves in R->hooks_absent. */
   pk2_hook_moves(m, &f, R);

@@ -91,6 +91,43 @@ static void reset(void) {
 static void put(const char* t) { size_t n = strlen(t); memcpy(mem_file, t, n); mem_len = (int)n; mem_exists = true; }
 static bool asked_with(const char* t) { reset(); put(t); return rom_welcome_asked(); }
 
+
+/* P470-FF1 byte pins: the exact config.cfg bytes cfg_save_ex writes, per active_key x global state. The Python side owns the
+ * literals (PINS) and compares; this side only stages each case and dumps the file between @@CASE / @@END markers. */
+static void build_full(char* full, size_t cap) {
+  SeSetting e; memset(&e, 0, sizeof e);
+  se_config_apply(&e, "era_em_party", "rs"); se_config_apply(&e, "era_g1_sum", "g2"); se_config_apply(&e, "era_fr_bank", "em");
+  char eras[512]; bool tr = false; int en = se_config_write(&e, eras, (int)sizeof eras, &tr); eras[en] = 0;
+  snprintf(full, cap,
+    "dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=%u\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\n"
+    "romask=1\ndir_rom=/Roms\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\n"
+    "romgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\n%s", (1u << 24) | 5u, eras);
+}
+static void dump_case(const char* name) {
+  printf("@@CASE %s\n", name); fwrite(mem_file, 1, (size_t)mem_len, stdout); printf("@@END\n");
+}
+/* state D = compiled defaults, no file; state F = every key non-default, loaded from a real file (cfg_load), old dir keys harvested. */
+static void stage(int full_state) {
+  reset();
+  if (full_state) { char full[2048]; build_full(full, sizeof full); put(full); cfg_load(); }
+}
+static void pin_cases(void) {
+  static const char* const keys[6] = { NULL, "dir_rom", "dir_gb", "dir_gbsav", "romask", "icdecl" };
+  static const char* const vals[6] = { NULL, "/NewRom", "/NewGb", "/NewGbSav", "1", "1" };
+  static const char* const lab[6] = { "null", "dir_rom", "dir_gb", "dir_gbsav", "romask", "icdecl" };
+  for (int st = 0; st < 2; st++)
+    for (int k = 0; k < 6; k++) {
+      char nm[64]; snprintf(nm, sizeof nm, "%c.%s", st ? 'F' : 'D', lab[k]);
+      stage(st); cfg_save_ex(keys[k], vals[k], NULL); dump_case(nm);
+    }
+  stage(0); cfg_save_ex(NULL, NULL, "/SavDir"); dump_case("D.null.dirval");
+  stage(0); cfg_save_ex("dir_rom", "/NewRom", "/SavDir"); dump_case("D.dir_rom.dirval");
+  stage(1); cfg_save_ex("dir_gb", "/NewGb", "/SavDir"); dump_case("F.dir_gb.dirval");
+  stage(1); cfg_save_ex("romask", "0", NULL); dump_case("F.romask0");
+  stage(1); cfg_save_ex("icdecl", "0", NULL); dump_case("F.icdecl0");
+  stage(1); cfg_save_ex("dir_rom", "", NULL); dump_case("F.dir_rom_empty");
+}
+
 int main(void) {
   /* 1. welcome adds ONLY romask=1 */
   reset(); cfg_save();
@@ -141,9 +178,66 @@ int main(void) {
   /* rstr/rdur edge: out-of-range clamps, never crashes */
   reset(); put("rstr=99\nrdur=0\n"); cfg_load(); CHK(s_str == 5 && s_dur == 1, "rstr=99 clamps to 5, rdur=0 to 1");
   printf(fails ? "RESULT: %d FAILED\n" : "RESULT: ALL PASS\n", fails);
+  pin_cases();
   return fails ? 1 : 0;
 }
 '''
+
+
+# P470-FF1 step 1: exact config.cfg bytes per (global state x active_key), taken from the UNSPLIT cfg_save_ex at affd0e7c.
+# D = defaults, no file; F = every key non-default (3 Gen-3 ROM paths, romgb1/2, sprite-era lines) loaded from a file.
+PINS = {
+    'D.null':
+        'dir=/\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\n',
+    'D.dir_rom':
+        'dir=/\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\ndir_rom=/NewRom\n',
+    'D.dir_gb':
+        'dir=/\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\ndir_gb=/NewGb\n',
+    'D.dir_gbsav':
+        'dir=/\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\ndir_gbsav=/NewGbSav\n',
+    'D.romask':
+        'dir=/\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\nromask=1\n',
+    'D.icdecl':
+        'dir=/\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\nicdecl=1\n',
+    'F.null':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_rom=/Roms\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.dir_rom':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_rom=/NewRom\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.dir_gb':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_rom=/Roms\ndir_gb=/NewGb\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.dir_gbsav':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_rom=/Roms\ndir_gb=/GB\ndir_gbsav=/NewGbSav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.romask':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_rom=/Roms\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.icdecl':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\nicdecl=1\ndir_rom=/Roms\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'D.null.dirval':
+        'dir=/SavDir\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\n',
+    'D.dir_rom.dirval':
+        'dir=/SavDir\nsort=0\nrev=0\nall=0\nhidden=0\nanim=11\nrumble=0\nrstr=3\nrdur=3\npcbox=0\nyard=0\nbak=0\nromoff=0\ngbscale=0\ndir_rom=/NewRom\n',
+    'F.dir_gb.dirval':
+        'dir=/SavDir\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_rom=/Roms\ndir_gb=/NewGb\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.romask0':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\ndir_rom=/Roms\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.icdecl0':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_rom=/Roms\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+    'F.dir_rom_empty':
+        'dir=/Saves/Gen3\nsort=2\nrev=1\nall=1\nhidden=1\nanim=16777221\nrumble=21\nrstr=4\nrdur=2\npcbox=7\nyard=1\nbak=2\nromoff=1\ngbscale=1\nromask=1\ndir_gb=/GB\ndir_gbsav=/GBsav\nromrs=/Roms/Ruby.gba\nromem=/Roms/Emerald.gba\nromfr=/Roms/FireRed.gba\nromgb1=/GB/Red.gb\nromgb2=/GB/Crystal.gbc\nera_em_party=rs\nera_fr_bank=em\nera_g1_sum=g2\n',
+}
+
+
+def pin_failures(stdout):
+    got = dict(re.findall(r"@@CASE (\S+)\n(.*?)@@END\n", stdout, re.S))
+    bad = []
+    for name, want in PINS.items():
+        if name not in got:
+            bad.append(f"byte pin {name}: case missing from the harness output")
+        elif got[name] != want:
+            bad.append(f"byte pin {name}: config.cfg bytes differ (got {got[name]!r})")
+    for name in got:
+        if name not in PINS:
+            bad.append(f"byte pin {name}: harness case has no pinned literal")
+    return bad
 
 
 def extract():
@@ -183,9 +277,11 @@ def main():
         r, err = build_run(blk, tmp, "real")
         if r is None:
             print("host_romhint_cfg_test: the extracted CFG block did not compile:\n" + err); return 1
-        print(r.stdout.strip())
+        print(r.stdout.split("@@CASE")[0].strip())
         if r.returncode != 0 or "ALL PASS" not in r.stdout:
             fails.append("real source: harness not green")
+        fails.extend(pin_failures(r.stdout))
+        print(f"  byte pins: {len(PINS)} cases compared, {sum(1 for f in fails if f.startswith('byte pin'))} differ")
         for name, mb in mutants.items():
             if mb == blk:
                 fails.append("mutant is a no-op: " + name); continue
@@ -193,7 +289,7 @@ def main():
             if rm is None:
                 fails.append(f"mutant did not compile ({name}): {e2}"); continue
             red = [l for l in rm.stdout.splitlines() if l.startswith("FAIL")]
-            if rm.returncode == 0:
+            if rm.returncode == 0 and not pin_failures(rm.stdout):
                 fails.append("harness stays GREEN on mutant: " + name)
             else:
                 print(f"  RED on {name}: {len(red)} failing check(s), e.g. {red[0] if red else rm.stdout.strip().splitlines()[-1]}")
