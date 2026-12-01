@@ -267,12 +267,17 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
   const char* kbase = NULL;
   bool orphan = false;
   int removed = 0;
+  FRESULT fv;
   if (!victim || !keeper) return SF_ERR_LAYOUT;
-  if (f_stat(victim, 0) != FR_OK) {
+  fv = f_stat(victim, 0);
+  if (fv != FR_OK && fv != FR_NO_FILE && fv != FR_NO_PATH) return SF_ERR_OPEN;   /* a read refusal is not "absent": the caller would free a chain another name owns */
+  if (fv != FR_OK) {
     /* The victim name is gone. A power cut inside dir_remove (LFN entries first, the 8.3 entry last) can leave its
      * generated 8.3 alias ("BOX07~1.TMP") orphaned on the keeper's chain, where no later lookup would ever find
      * it. So look at the keeper's twins instead, and remove only a '~' alias. */
-    if (f_stat(keeper, 0) != FR_OK) return SF_OK;
+    FRESULT fk = f_stat(keeper, 0);
+    if (fk == FR_NO_FILE || fk == FR_NO_PATH) return SF_OK;
+    if (fk != FR_OK) return SF_ERR_OPEN;
     victim = keeper;
     orphan = true;
   }

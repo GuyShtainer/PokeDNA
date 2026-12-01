@@ -477,6 +477,44 @@ static void t_delete_site(int fi) {
   printf("  %s delete site: done\n", fx_name[fi]);
 }
 
+
+/* P8 A3 F1: a one-shot READ refusal (not a missing name) inside the heal must never be read as "the name is absent".
+ * Fixture: X.bak sits on X's chain (the lane fixture shape). Sweep a one-shot read refusal over the op, then write
+ * fillers (they reuse any freed cluster) and demand: X holds an intact copy, and xcheck has no error that is not the
+ * planted cross-link (no chain into a free cluster, no cluster owned twice by two files). */
+static void t_f1_read_refusal_one(int fi, int which) {
+  unsigned long r0, span, k;
+  int bad = 0, i;
+  static unsigned char tmpb[N + 8];
+  const char* what = which ? "sf_write_verified" : "sf_clear_backups";
+  if (which) { setup_write(fi); alias_to(fi, P ".bak", P); }
+  else { setup_rolling(fi); alias_to(fi, SAV ".bak", SAV); }
+  sf_alias_heal_session_reset();
+  rd_snapshot();
+  fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+  r0 = rd_reads;
+  if (which) (void)sf_write_verified(P, s_b, N); else (void)sf_clear_backups(SAV);
+  span = rd_reads - r0;
+  for (k = 0; k <= span + 2; k++) {
+    XcheckReport r;
+    const char* x = which ? P : SAV;
+    rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+    rd_fail_read_at = (long)k;
+    if (which) (void)sf_write_verified(P, s_b, N); else (void)sf_clear_backups(SAV);
+    fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+    for (i = 0; i < 6; i++) { char fp[40]; snprintf(fp, sizeof fp, "/d/fill%d.bin", i); fx_wr(fp, s_c, N); }
+    fx_remount();
+    r = fx_xcheck(what);
+    /* a refused swap legitimately leaves the verified new bytes in X.tmp with X absent (the app's where-are-the-bytes path) */
+    if (!(fx_holds(x, s_a, N, tmpb) || fx_holds(x, s_b, N, tmpb) || (which && fx_holds(P ".tmp", s_b, N, tmpb))) || r.errors - r.crosslinks != 0) {
+      bad++; printf("    %s %s k=%lu: save/volume lost (errors=%d crosslinks=%d)\n", fx_name[fi], what, k, (int)r.errors, (int)r.crosslinks);
+    }
+  }
+  printf("  %s F1 read-refusal sweep over %s: span=%lu, bad=%d\n", fx_name[fi], what, span, bad);
+  CHECK(bad == 0, "%s F1: %d read-refusal points lost the save or a backup over %s", fx_name[fi], bad, what);
+}
+static void t_f1_read_refusal(int fi) { t_f1_read_refusal_one(fi, 0); t_f1_read_refusal_one(fi, 1); }
+
 /* F2e mode switch: a rolling backup aliased on .baktmp, then a full shelf, and the reverse. */
 static void t_f2e_modes(int fi) {
   XcheckReport r;
@@ -526,6 +564,7 @@ int main(void) {
     t_f2d_rename(fi);
     t_f2e_modes(fi);
     t_delete_site(fi);
+    t_f1_read_refusal(fi);
     t_log(fi, 1);
     t_log(fi, 0);
     t_bank_meta(fi);
