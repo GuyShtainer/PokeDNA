@@ -167,7 +167,73 @@ def scn_reg(env):
     env.tap(rig, "B", "leave settings"); env.tap(rig, "B", "leave menu")
     n2 = len(env.lines)
     env.tap(rig, "B", "second save open after registering")
-    env.shot(rig, "rg_09_after", "save re-opened on the newly registered ROM")
+    env.shot(rig, "rg_09_after", "save re-opened on the newly registered ROM: no second prompt in this power-on (D-1)",
+             absent=["Extract art"])
+    after = env.lines[n2:]
+    check(not any("streaming from SD /Emerald.gba" in l for l in after), "B2 pin: the old path is never reopened")
+    # P452-C D-1: the registration decline stored nothing, and the same power-on never asks twice
+    rig.s.vsd_flush()
+    cfg = pv.fatget(img, "POKEDNA/CONFIG.CFG").decode("latin1")
+    check("icdecl" not in cfg, "D-1: a decline at the REGISTRATION confirm stores no icdecl line in config.cfg")
+    check("romem=/Emerald2.gba" in cfg, "D-1: the new registration itself is in config.cfg (the card is the one we think)")
+    # reboot on the same card
+    rig2 = env.boot(img, "d1b_"); rig2.img = img
+    env.shot(rig2, "d1_04_reboot", "reboot with icdecl=1: straight to the box grid (no prompt)", absent=["Extract art"])
+    # fresh card, answer YES
+    img2 = env.image("d1y", b"romem=/Emerald.gba\nanim=0\n")
+    rig3 = env.boot(img2, "d1c_"); rig3.img = img2
+    env.shot(rig3, "d1_05_prompt_again", "fresh card: the prompt", claim=["Extract art"])
+    TRACE.append("A (hold 3 frames, as perf_vsd) answer YES")
+    rig3.key("A", BIG)
+    rig3.s.core.set_keys(raw=gs.KEY["A"]); rig3.s.run(3); rig3.s.core.set_keys(raw=0)
+    rig3.quiet(idle=300, cap=120000)
+    env.shot(rig3, "d1_06_yes", "answered YES: extraction result screen")
+    env.tap(rig3, "A", "dismiss result")
+    env.shot(rig3, "d1_07_art", "after extraction: the box grid with real art")
+    n0 = len(env.lines)
+    env.tap(rig3, "B", "second save open (same art)")
+    env.shot(rig3, "d1_08_second_open_art", "second open: same real art, ROM kept open")
+    check(any("kept open" in l for l in env.lines[n0:]), "B2: the second open kept the ROM open")
+    rig3.s.vsd_flush()
+
+
+def scn_reg(env):
+    img = env.image("reg", b"romem=/Emerald.gba\nanim=0\nicdecl=1\n", {"/Emerald2.gba": env.rom})
+    rig = env.boot(img, "rg_"); rig.img = img
+    env.shot(rig, "rg_01_box", "boot with Emerald.gba registered, icdecl=1 (no prompt)", absent=["Extract art"])
+    n0 = len(env.lines)
+    env.tap(rig, "B", "second save open")
+    check(any("kept open" in l for l in env.lines[n0:]), "reg: the second open with an unchanged ROM is skipped (kept open)")
+    env.tap(rig, "START", "main menu")
+    for i in range(int(os.environ.get("NDOWN", "20"))):
+        TRACE.append(f"{rig.s.prefix}DOWN   menu row {i + 1}"); rig.key("DOWN")
+    env.shot(rig, "rg_02_menu", "menu at settings row")
+    env.tap(rig, "A", "open settings")
+    env.shot(rig, "rg_03_settings", "settings")
+    for i in range(int(os.environ.get("SDOWN", "3"))):
+        TRACE.append(f"{rig.s.prefix}DOWN   settings row {i + 1}"); rig.key("DOWN")
+    env.shot(rig, "rg_04_row", "settings row")
+    env.tap(rig, "A", "Game ROM row -> menu")
+    env.shot(rig, "rg_05_menu", "Game ROM menu")
+    env.tap(rig, "A", "Change ROM -> picker")
+    env.shot(rig, "rg_06_picker", "ROM picker")
+    n1 = len(env.lines)
+    env.tap(rig, "DOWN", "picker: Emerald.gba"); env.tap(rig, "DOWN", "picker: Emerald2.gba")
+    env.tap(rig, "A", "pick Emerald2.gba -> registered")
+    env.shot(rig, "rg_07_registered", "GAME ROM registered message")
+    env.tap(rig, "A", "dismiss -> extract-now confirm")
+    env.shot(rig, "rg_08_extract_confirm", "auto extract confirm after registering", claim=["Extract art"])
+    env.tap(rig, "B", "decline (no forced wait)")
+    reg = env.lines[n1:]
+    check(any("streaming from SD /Emerald2.gba" in l for l in reg),
+          "B2 pin: registering a DIFFERENT ROM file re-opens it (streaming from SD /Emerald2.gba), never 'kept open'")
+    check(not any("kept open" in l for l in reg), "B2 pin: no skip was taken during the registration")
+    # back out to the box grid and open the save again: the NEW registration is open and now skippable again
+    env.tap(rig, "B", "leave settings"); env.tap(rig, "B", "leave menu")
+    n2 = len(env.lines)
+    env.tap(rig, "B", "second save open after registering")
+    env.shot(rig, "rg_09_after", "save re-opened on the newly registered ROM: no second prompt in this power-on (D-1)",
+             absent=["Extract art"])
     after = env.lines[n2:]
     check(not any("streaming from SD /Emerald.gba" in l for l in after), "B2 pin: the old path is never reopened")
     # P452-C D-1: the registration decline stored nothing, and the same power-on never asks twice
@@ -177,11 +243,10 @@ def scn_reg(env):
     check("romem=/Emerald2.gba" in cfg, "D-1: the new registration itself is in config.cfg (the card is the one we think)")
     check(not any("Extract art from ROM" in l for l in after),
           "D-1: the save re-open in the same power-on shows no second ask (registration set offered)")
-    env.shot(rig, "rg_10_same_boot", "same power-on after the registration decline: no second prompt", absent=["Extract art"])
     # reboot on the same card: nothing was declined for good, so the save-open re-offer asks
     rig2 = env.boot(img, "rg2_"); rig2.img = img
-    env.shot(rig2, "rg_11_reboot_reoffer", "reboot after the registration decline: the save-open re-offer", claim=["Extract art"])
-    check(prompt_up(env, rig2), "D-1: after a reboot the save-open re-offer is shown (the registration decline did not store the no)")
+    env.shot(rig2, "rg_11_reboot_reoffer", "reboot after the registration decline: the save-open re-offer asks (a failed claim is a FAIL)",
+             claim=["Extract art"])
 
 
 if __name__ == "__main__":
