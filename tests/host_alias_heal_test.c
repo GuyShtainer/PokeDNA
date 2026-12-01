@@ -444,6 +444,39 @@ static void t_f2d_rename(int fi) {
   CHECK(bad == 0, "%s F2d: %d refusal points lost the file or cross-linked the volume", fx_name[fi], bad);
 }
 
+/* Delete site (P8-A2 step 4): the file manager's "Delete backups" (sf_clear_backups) unlinks .bak, .bakN, .baktmp, .bakftmp.
+ * A torn swap leaves one of those names on the SAVE's own chain (the hand-made state of setup_rolling_s1/s2); after a
+ * reboot -- no heal ran, no session memory -- the delete frees the chain the save still owns, and the next write hands
+ * those clusters to another file. The delete must drop the extra name first (chain kept). Oracle: xcheck, the save
+ * reads back intact, and a following write cannot overwrite it. */
+static void t_delete_site_one(int fi, const char* twin) {
+  XcheckReport pre, r;
+  setup_rolling(fi);
+  fx_wr(SAV ".bak1", s_a, N);
+  fx_remount();
+  alias_to(fi, twin, SAV);
+  fx_remount(); sf_alias_heal_session_reset();                     /* the reboot: no heal ran, no session memory */
+  xcheck_fs(&fx_fs, &pre, NULL);
+  CHECK(pre.crosslinks >= 1, "%s %s: the fixture must be cross-linked", fx_name[fi], twin);
+  (void)sf_clear_backups(SAV);
+  fx_remount();
+  r = fx_xcheck("delete site");
+  CHECK(r.errors == 0, "%s %s: sf_clear_backups left the volume bad (%s)", fx_name[fi], twin, r.first);
+  CHECK(!fx_exists(twin) && !fx_exists(SAV ".bak1"), "%s %s: every backup name must be gone", fx_name[fi], twin);
+  CHECK(fx_holds(SAV, s_b, N, s_t), "%s %s: the save must survive the delete", fx_name[fi], twin);
+  fx_wr("/d/after.dat", s_a, N); fx_wr("/d/after2.dat", s_a, N);    /* the next writes reuse any freed cluster */
+  fx_remount();
+  CHECK(fx_holds(SAV, s_b, N, s_t), "%s %s: a later write must not overwrite the save", fx_name[fi], twin);
+  r = fx_xcheck("delete site after writes");
+  CHECK(r.errors == 0, "%s %s: volume bad after the later writes (%s)", fx_name[fi], twin, r.first);
+}
+static void t_delete_site(int fi) {
+  t_delete_site_one(fi, SAV ".baktmp");
+  t_delete_site_one(fi, SAV ".bak");
+  t_delete_site_one(fi, SAV ".bakftmp");
+  printf("  %s delete site: done\n", fx_name[fi]);
+}
+
 /* F2e mode switch: a rolling backup aliased on .baktmp, then a full shelf, and the reverse. */
 static void t_f2e_modes(int fi) {
   XcheckReport r;
@@ -492,6 +525,7 @@ int main(void) {
     t_f2c_rotation(fi);
     t_f2d_rename(fi);
     t_f2e_modes(fi);
+    t_delete_site(fi);
     t_log(fi, 1);
     t_log(fi, 0);
     t_bank_meta(fi);

@@ -475,6 +475,22 @@ SfStatus sf_copy(const char* src_path, const char* dst_path) {
   return SF_OK;
 }
 
+/* One delete of the file manager's "Delete backups". P8 4330: the unlink frees `bak`'s chain, so a SECOND name on that
+ * chain (a cut or refused swap, then a reboot: no heal ran) is dropped first, chain kept -- else the survivor (it may be
+ * the save itself) runs into free clusters and the next write overwrites it. A name that cannot be vouched for (the heal
+ * refused: a read error, or the D7 repeat) is KEPT: never free a chain somebody else may own. Own frame: sf_alias_heal's
+ * DIR + FILINFO are a sibling of the caller's bak[]. Returns 1 removed, 0 not there, -1 kept. */
+__attribute__((noinline))
+static int clear_one(const char* bak) {
+  SlotState ss = slot_state(bak);
+  if (ss == SLOT_ABSENT) return 0;
+  if (ss == SLOT_IOERR || sf_alias_heal(bak, bak) != SF_OK) { log_line("clear: %s kept (cannot check its chain)", bak); return -1; }
+  FRESULT fr = f_unlink(bak);
+  if (fr == FR_OK) { log_line("clear: removed %s", bak); return 1; }
+  log_line("clear: %s -> fr=%d", bak, (int)fr);
+  return -1;
+}
+
 /* Delete every "<src>.bak" / ".bakN" file (and a leftover ".baktmp"). Returns the
  * count removed. Guy reported this "broken" on hardware, so it is self-diagnosing
  * now: every candidate's FRESULT is logged (a mismatch between what the writer
@@ -486,17 +502,15 @@ int sf_clear_backups(const char* src_path) {
   for (int n = 0; n <= 99 && misses < 5; n++) {
     if (n == 0) siprintf(bak, "%s.bak", src_path);
     else        siprintf(bak, "%s.bak%d", src_path, n);
-    FRESULT fr = f_unlink(bak);
-    if (fr == FR_OK) { removed++; misses = 0; log_line("clear: removed %s", bak); }
-    else {
-      if (fr != FR_NO_FILE) log_line("clear: %s -> fr=%d", bak, (int)fr);
-      misses++;
-    }
+    int r = clear_one(bak);
+    if (r > 0) { removed++; misses = 0; }
+    else if (r < 0) misses = 0;                    /* it is there, just not removed: not a hole in the numbering */
+    else misses++;
   }
   siprintf(bak, "%s.baktmp", src_path);            /* a crashed rolling backup's scratch */
-  if (f_unlink(bak) == FR_OK) { removed++; log_line("clear: removed %s", bak); }
+  if (clear_one(bak) > 0) removed++;
   siprintf(bak, "%s.bakftmp", src_path);           /* a crashed full-shelf backup's scratch */
-  if (f_unlink(bak) == FR_OK) { removed++; log_line("clear: removed %s", bak); }
+  if (clear_one(bak) > 0) removed++;
   log_line("clear: %d removed for %s", removed, src_path);
   return removed;
 }
