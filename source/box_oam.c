@@ -1255,6 +1255,7 @@ static void load_slot_full(const PkMon box[30], int s) {
 
 void boxoam_load_box(const PkMon box[30]) {
   s_frame = 0;                                       /* a fresh box always shows frame 0 */
+  s_bob = 0;                                         /* ...and the 1 px bob phase with it: an Egg is placed once at load and never nudged, so a stale s_bob parked it 1 px low (B450) */
   s_pend = 0;                                         /* void any pump half-swap the old box owed */
   /* a reload rewrites all 30 tile regions and re-shows every entry, so any borrowed
    * chunk regions / selection marks are void — the caller re-applies the chunk after */

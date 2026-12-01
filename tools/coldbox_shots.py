@@ -37,7 +37,7 @@ def session(tag):
     img = work / f"{tag}.img"; shutil.copyfile(warm, img)
     rig = pv.Rig(core_mod, image_mod, lines, fused, img, syms, tag + "_"); rig.quiet(idle=300)
     return rig
-def window(rig, name, n=24, step=5):
+def window(rig, name, n=int(os.environ.get("COLDBOX_N", "24")), step=5):
     d = {}; order = []
     for i in range(n):
         im = rig.s.screen.to_pil().convert("RGB"); h = hashlib.sha1(im.crop((0, 30, 240, 160)).tobytes()).hexdigest()[:10]
