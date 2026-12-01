@@ -58,7 +58,7 @@ ID_PREFIX = {"pokedna": ("P", "B", "ask-")}  # phases P<n>, backlog items B<numb
 GOALS_NAME = "GOALS.md"
 GOAL_RE = re.compile(r"^- (\S+) \| ([^|]*) \| ([^|]*) \| (.*)$")
 HEAD_KEYS = ("id", "title", "order", "kind", "parent", "page", "price", "figure", "stopline",
-             "hours", "calibrates", "left", "default", "blocks", "target", "before")
+             "hours", "calibrates", "left", "default", "blocks", "target", "before", "proof")
 SECTIONS = {
     "phase": ("What it is", "Exit gate", "Evidence", "Hours", "Pointers", "Lessons and notes"),
     "step": ("What it is", "Exit gate", "Evidence", "Hours", "Pointers", "Lessons and notes"),
@@ -104,6 +104,7 @@ class Item:
     blocks: str
     target: str
     sections: dict[str, str]
+    proof: str = "-"  # a closed cart check: "emulator" (proven there, Guy 2026-12-01) or "cart"
 
 
 @dataclass(frozen=True)
@@ -270,7 +271,7 @@ def parse_item(path: Path, title: str, state: str) -> Item:
         left=parse_price(head.get("left", "-"), path, "left"),
         before=number(head, "before", path) or 0.0,
         default=head.get("default", "-"), blocks=head.get("blocks", "-"), target=head.get("target", ""),
-        sections=sections)
+        sections=sections, proof=head.get("proof", "-"))
 
 
 def load_titles() -> tuple[Title, ...]:
@@ -701,6 +702,10 @@ def counts_strip(title: Title, status: Status) -> str:
     asks = sum(1 for item in status.items if item.title == title.key and item.kind == "ask" and item.state == WAITING)
     tiles = [(str(sum(1 for item in mine if item.state == name)), word) for name, word, _ in STATES]
     tiles.insert(3, (str(asks), "questions for you"))
+    emulated = sum(1 for item in status.items if item.title == title.key and item.kind == "ask"
+                   and item.state == DONE and item.proof == "emulator")
+    if emulated:  # Guy 2026-12-01: show what the emulator proved apart from what waits on him
+        tiles.insert(4, (str(emulated), "cart checks proven on emulator"))
     priced = [item for item in phases_of(title.key, status) if item.price is not None]
     if priced:
         used = sum(hours_of(item, status) for item in priced)
@@ -913,6 +918,9 @@ def entry_lists(status: Status) -> str:
             lines.append(f"- Guy must answer (blocks {item.blocks}): `{rel(item.path)}`")
         counts = ", ".join(f"{sum(1 for item in mine if item.state == state)} in `{state}/`"
                            for state in (WAITING, "4-not-started", DONE, PARKED))
+        emulated = sum(1 for item in mine if item.kind == "ask" and item.state == DONE and item.proof == "emulator")
+        if emulated:
+            counts += f" ({emulated} of the done are cart checks proven on emulator)"
         lines.append(f"- files: {counts}")
     lines.append(GEN_END)
     return "\n".join(lines)
