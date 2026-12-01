@@ -86,9 +86,13 @@ def magic_free(text):
 core = rd("fuse_core.c")
 pin("fuse_core.c carries no plain copy of the record magic", core, magic_free,
     lambda t: t.replace("static const volatile uint8_t k_fuse_rec_magic_x[8]", "static const char k_dup[8] = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };\nstatic const volatile uint8_t k_fuse_rec_magic_x[8]", 1))
+def trailer_magic_free(text):
+    return re.search(r"'F',\s*'T',\s*'R',\s*'1'|PDNAFTR1", text) is None
+pin("fuse_core.c carries no plain copy of the trailer magic", core, trailer_magic_free,
+    lambda t: t.replace("static const volatile uint8_t k_fuse_trailer_magic_x[8]", "static const char k_dup[8] = { 'P', 'D', 'N', 'A', 'F', 'T', 'R', '1' };\nstatic const volatile uint8_t k_fuse_trailer_magic_x[8]", 1))
 for other in ("pdna_main.c", "pdna_map.c", "icon_store.c", "pdna_romfull.c", "fuse_write.c"):
-    if not magic_free(rd(other)):
-        fails.append("plain record magic in source/" + other)
+    if not magic_free(rd(other)) or not trailer_magic_free(rd(other)):
+        fails.append("plain fuse magic in source/" + other)
 
 # P451 B pin 2: the post-swap re-verify reads through a FRESH window. Source-text pins (a ramdisk has no cache layer
 # to lie through, so no host test can see the window); the on-cart proof is the emulator chain + HW row FUSE-3.

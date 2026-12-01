@@ -6,7 +6,10 @@
 #define FUSE_FNV_INIT  0x811c9dc5u
 #define FUSE_FNV_PRIME 0x01000193u
 
-static const char k_fuse_trailer_magic[8] = { 'P', 'D', 'N', 'A', 'F', 'T', 'R', '1' };
+/* Trailer magic, XOR 0x5A and volatile for the same reason as the record magic below: release_guard
+ * refuses an image that holds the trailer magic in the clear, and GCC folds a plain memcpy into a literal. */
+static const volatile uint8_t k_fuse_trailer_magic_x[8] = { 'P' ^ 0x5A, 'D' ^ 0x5A, 'N' ^ 0x5A, 'A' ^ 0x5A,
+                                                   'F' ^ 0x5A, 'T' ^ 0x5A, 'R' ^ 0x5A, '1' ^ 0x5A };
 /* Stored XOR 0x5A, NOT as the plain string: the fuse tool refuses an image that holds the
  * record magic twice (it cannot tell which to patch), and a plain copy here is linked into
  * the firmware (the SAV twin of this pitfall: tools/fuse_rom.py's own error text). volatile: otherwise
@@ -171,7 +174,7 @@ static uint32_t crc_once(const uint8_t* p, uint32_t n) {
 
 void fuse_trailer_pack(const FuseTrailer* t, uint8_t out[FUSE_TRAILER_BYTES]) {
   memset(out, 0, FUSE_TRAILER_BYTES);
-  memcpy(out, k_fuse_trailer_magic, 8);
+  for (int i = 0; i < 8; i++) out[i] = (uint8_t)(k_fuse_trailer_magic_x[i] ^ 0x5A);
   out[8] = (uint8_t)FUSE_FMT; out[9] = 0;
   out[10] = (uint8_t)FUSE_TRAILER_BYTES; out[11] = 0;
   memcpy(out + 12, t->code, 4);
@@ -192,7 +195,7 @@ uint32_t fuse_trailer_name_crc(const uint8_t in[FUSE_TRAILER_BYTES]) {
 bool fuse_trailer_unpack(const uint8_t in[FUSE_TRAILER_BYTES], FuseTrailer* out) {
   uint32_t i;
   if (!in || !out) return false;
-  if (memcmp(in, k_fuse_trailer_magic, 8) != 0) return false;
+  for (int m = 0; m < 8; m++) if (in[m] != (uint8_t)(k_fuse_trailer_magic_x[m] ^ 0x5A)) return false;
   if ((uint32_t)in[8] + ((uint32_t)in[9] << 8) != FUSE_FMT) return false;
   if ((uint32_t)in[10] + ((uint32_t)in[11] << 8) != FUSE_TRAILER_BYTES) return false;
   if (crc_once(in, 60u) != rd32(in + 60)) return false;
