@@ -80,3 +80,7 @@ bool bank_up_serial_ok(const uint8_t packed[80], uint32_t stored_max) {
                  ((uint32_t)packed[BC_OFF_BANK_SERIAL + 2] << 16) | ((uint32_t)packed[BC_OFF_BANK_SERIAL + 3] << 24);
   return ser != 0 && ser > stored_max;
 }
+
+bool bank_serial_exhausted(uint32_t v) { return v == 0xFFFFFFFFu; }
+
+uint32_t bank_serial_after(uint32_t v) { return bank_serial_exhausted(v) ? v : v + 1u; }

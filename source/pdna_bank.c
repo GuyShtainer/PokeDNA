@@ -27,6 +27,7 @@
 #include "pdna_bank.h"
 #include "bank_gbdrop.h"  /* P8 4450: the Bank copy a failed GB-drop clear leaves pending */
 #include "bank_layout.h"  /* BACKLOG #371: layout_exists / meta source decisions (pure, host-tested) */
+#include "bank_collision.h" /* P8 B459: bank_serial_after (saturating) */
 #include "bank_cell.h"    /* bc_is_native -- box_save's native invariant (BACKLOG #150 S150-3) */
 #include "bank_plant.h"   /* PDNA_DELTA-only test plant (BACKLOG #150 S150-2 step 6) */
 #include "pdna_layout.h"  /* PDNA_BANKSAVE_* -- box_save's SF_ERR_RENAME switch (S150-0 F4) */
@@ -319,7 +320,8 @@ uint32_t pdna_bank_next_serial(void) {
   /* REVIEW F1: g_meta/g_bank_serial are populated ONLY by pdna_bank_show(); a GB-grid
    * lift runs first */
   meta_load();
-  uint32_t next = g_bank_serial + 1;
+  if (bank_serial_exhausted(g_bank_serial)) return 0;   /* P8 B459: never wrap; 0 = refuse the lift */
+  uint32_t next = bank_serial_after(g_bank_serial);
   uint32_t prev = g_bank_serial;
   g_bank_serial = next;
   if (!meta_save()) { g_bank_serial = prev; return 0; }
@@ -333,7 +335,8 @@ uint32_t pdna_bank_next_serial(void) {
 bool pdna_bank_serial_resync(uint32_t stored_max) {
   if (g_bank_serial > stored_max) return false;   /* already strictly ahead -- nothing to do */
   uint32_t prev = g_bank_serial;
-  uint32_t next = stored_max + 1;
+  uint32_t next = bank_serial_after(stored_max);   /* P8 B459: saturates, never wraps to 0 */
+  if (next == prev) return false;                  /* the counter already sits at the top: nothing to write */
   g_bank_serial = next;
   if (!meta_save()) { g_bank_serial = prev; return false; }
   log_line("bank: serial resynced %u -> %u", (unsigned)prev, (unsigned)next);

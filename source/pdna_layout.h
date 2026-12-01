@@ -1293,6 +1293,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* BACKLOG #372b: the lift failed because the CARD refused the first bank.meta write (not packing). */
 #define PDNA_XFER_LIFT_CARD_L1       "Could not write to the card."
 #define PDNA_XFER_LIFT_CARD_L2       "Nothing moved. Check the card."
+/* P8 B459: the Bank's serial counter sits at its top (0xFFFFFFFF): no fresh serial exists, which is not a card fault. */
+#define PDNA_XFER_LIFT_CTR_L1        "The Bank counter is full."
+#define PDNA_XFER_LIFT_CTR_L2        "Nothing moved. Not the card."
 
 /* BACKLOG #150 S150-9 decision 6/13: app_xferrestore_confirm (S150-8b review F3/D6)
  * is DELETED this commit -- its only call site (gbpc_restore_up) now shows the

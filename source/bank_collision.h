@@ -79,4 +79,10 @@ bool bank_scan_serial_and_clash(BankBoxGetter get_box, void* ctx,
  * clash. Same test dup_restamp_native uses. Pure: packed is read only. */
 bool bank_up_serial_ok(const uint8_t packed[80], uint32_t stored_max);
 
+/* P8 B459: the Bank's serial counter is a u32 and must never wrap (0 means "refuse the lift", and a wrapped
+ * counter would re-issue old serials). bank_serial_after(v) is v + 1 saturating at 0xFFFFFFFF; a counter AT
+ * the top is exhausted: no fresh serial exists, so a lift is refused and the panel blames the counter. Pure. */
+uint32_t bank_serial_after(uint32_t v);
+bool bank_serial_exhausted(uint32_t v);
+
 #endif /* BANK_COLLISION_H */

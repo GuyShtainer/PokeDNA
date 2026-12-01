@@ -1766,7 +1766,8 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
      * bc_unpack failed) is a CARD failure, not a clash: refuse before the clash scan can title it. */
     if (!bank_up_serial_ok(packed, stored_max)) {
       snd_error();
-      if (resynced && !unpacked) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_REFUSED_L1, PDNA_XFER_LIFT_REFUSED_L2);
+      if (bank_serial_exhausted(stored_max)) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CTR_L1, PDNA_XFER_LIFT_CTR_L2);   /* P8 B459: the counter is full, not the card */
+      else if (resynced && !unpacked) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_REFUSED_L1, PDNA_XFER_LIFT_REFUSED_L2);
       else msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CARD_L1, PDNA_XFER_LIFT_CARD_L2);
       boxoam_resume();
       log_line("bank: up box %d slot %d -> bank box %d slot %d: stale serial (resync %d unpack %d), refusing", s_orig_box, s_orig_slot, box, cur, (int)resynced, (int)unpacked);
