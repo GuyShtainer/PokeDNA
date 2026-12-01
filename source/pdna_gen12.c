@@ -3210,6 +3210,29 @@ gb_ledger_absent_heal(const char* path, uint64_t key, uint8_t* buf, uint32_t* le
   return 0;
 }
 
+/* P470-PASTE 2400 (Guy: "(a) Stamp, then claim"): the SETTLE of a paste's G3_HOME ledger entry. The entry is
+ * born XR_STATE_PENDING (destination unproven, never removable, S11.8) and this runs ONLY after gb_persist()
+ * really verified the Game Boy save. For a G3_HOME entry the "claim" is the settle to XR_STATE_NONE -- the state
+ * gb_g3home_restore_up (:2194) and app_xfer_promote's G3_HOME consume (pdna_main.c) expect of a landed entry.
+ * XR_STATE_CLAIMED is the Bank arm's end state for its NATIVE_HOME entries (xfer_down_claim_now) and is NOT used
+ * here: a CLAIMED G3_HOME entry would never restore. Best effort like its sibling: a failed rewrite leaves the
+ * entry PENDING (fail-safe; the next paste of the same mon says so, see gb_paste_write). `scratch`/`len`/`idx`
+ * are what the birth write left in g_ed->sidecar. */
+static void __attribute__((noinline))
+gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path) {
+  GbscEntry e;
+  if (!gbsc_get(scratch, len, idx, &e) || e.kind != XR_KIND_G3_HOME || e.state != XR_STATE_PENDING) {
+    log_line("gen12: paste settle: entry %d is not a PENDING G3_HOME", idx);
+    return;
+  }
+  if (gbsc_set_state(scratch, len, idx, XR_STATE_NONE) != 0) { log_line("gen12: paste settle: set_state failed"); return; }
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(path, scratch, len);
+  rmbl_resume();
+  if (wst != SF_OK) log_line("gen12: paste settle: rewrite failed for %s (entry stays PENDING)", path);
+  else              app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
+}
+
 /* The sidecar, then gbs_insert(), then the card -- shared by every Gen-3 -> Game Boy
  * landing (BACKLOG #246: gb_bank_down_g3 below is its only caller now; the menu-driven
  * gb_paste_hook this comment used to describe steps 6-8 of is deleted, along with the
@@ -3312,6 +3335,15 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   if (paste_collide >= 0) {
     GbscEntry cand;
     if (gbsc_get(g_ed->sidecar, len, paste_collide, &cand) && cand.species_written == paste_nowdex) {
+      if (cand.state == XR_STATE_PENDING) {
+        /* P470-PASTE step 4 (F5a): a PENDING entry is never removable (S11.8) -- it is what a double failure left
+         * (the paste failed AND its undo failed). Name the leftover instead of the AMBIG wording, which would
+         * read as another live Pokemon; the Transfers panel offers the way out. Nothing is removed or rewritten. */
+        log_line("gen12: paste refused: PENDING leftover entry %d in %s", paste_collide, path);
+        snd_deny();
+        msg_wait(PDNA_SIDECAR_PENDING_TITLE, UI_WARN, PDNA_SIDECAR_PENDING_L1, PDNA_SIDECAR_PENDING_L2);
+        return false;
+      }
       snd_deny();
       msg_wait(PDNA_SIDECAR_AMBIG_TITLE, UI_WARN, PDNA_SIDECAR_AMBIG_L1, PDNA_SIDECAR_AMBIG_L2);
       return false;
@@ -3320,6 +3352,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
 
   GbscEntry e;
   gbsc_entry_from(&e, mon, orig80, epoch);
+  e.state = XR_STATE_PENDING;   /* P470-PASTE 2400: born PENDING (here, not in gbsc_entry_from: its other callers stay NONE); settled to NONE after gb_persist */
   int idx = gbsc_add(g_ed->sidecar, &len, GBSC_FILE_MAX, &e);
   if (idx < 0) {
     snd_deny();
@@ -3390,7 +3423,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * card holds" is true of the card-write (#else) half only -- the PDNA_DELTA half
    * REFUSES but KEEPS the edit for the rest of this session (there is no card to roll
    * back to; see gb_persist's own PDNA_DELTA branch). */
-  bool ok = gb_persist("bank-down");   /* #310: the plain Gen-3 Bank->GB drop reads "Transfer down" (gb_step_name), like xferup/xferdown */
+  bool persisted = gb_persist("bank-down");
+  bool ok = persisted;   /* #310: the plain Gen-3 Bank->GB drop reads "Transfer down" (gb_step_name), like xferup/xferdown */
 #ifdef PDNA_DELTA
   /* BACKLOG #292 (delta vehicle ONLY): the wall above is "no card", not "this paste is void" -- the mon is
    * in the resident image and stays there for the session, so the drop LANDED as far as this build's image
@@ -3398,6 +3432,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * The sidecar the paste wrote is kept (it describes the mon the image now holds). */
   ok = true;
 #endif
+  /* Settle ONLY on gb_persist's real verdict, never on the PDNA_DELTA-forced ok above. */
+  if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);
   if (!ok) gb_paste_sidecar_undo(path);
   return ok;
 }

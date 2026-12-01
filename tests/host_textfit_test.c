@@ -1380,6 +1380,9 @@ int main(void) {
   PF(PDNA_SIDECAR_ITEMSTAY_TITLE,   28, 184);
   PF(PDNA_SIDECAR_ITEMSTAY_L1,      28, 184);
   PF(PDNA_SIDECAR_ITEMSTAY_L2,      28, 184);
+  PF(PDNA_SIDECAR_PENDING_TITLE,    28, 184);
+  PF(PDNA_SIDECAR_PENDING_L1,       28, 184);
+  PF(PDNA_SIDECAR_PENDING_L2,       28, 184);
 
   /* The loss screen: fixed sys8 title/footer at x=4 (gb_pick_box's own convention),
    * proportional rows fit to UI_SCR_W - 8 at x=4. */
