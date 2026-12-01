@@ -763,10 +763,12 @@ static void print_stage_table(const char* tag, const StageTable* t) {
 }
 
 /* The pinned table, measured on the real function (meta copy = 9 sectors after the 1-sector mkdir; every box
- * copy = 9 sectors; DONE marker = 5; total 42 for three boxes). Even steps: no non-monotonic accounting. */
-#define PIN_TOTAL   42
-#define PIN_FIRST   { 9, 18, 27, 36, 41 }
-#define PIN_BL      { 10, 19, 28 }
+ * copy = 11 sectors; DONE marker = 5; total 48 for three boxes). Even steps: no non-monotonic accounting.
+ * Re-pinned at the P470 notice/tool merge: ff.c's EOC-first FAT flush (B464, p8-ff f2d3fd0e) adds 2 sector writes
+ * per box file growth (was 9 per box, total 42, first {9,18,27,36,41}, box_load {10,19,28} on the old ff.c). */
+#define PIN_TOTAL   48
+#define PIN_FIRST   { 9, 20, 31, 42, 47 }
+#define PIN_BL      { 10, 21, 32 }
 
 static bool stage_table_ok(const StageTable* t) {
   static const long first[5] = PIN_FIRST;

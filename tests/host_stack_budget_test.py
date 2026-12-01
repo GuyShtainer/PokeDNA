@@ -3426,7 +3426,7 @@ def test_p470_main_fatal_wiring_on_the_real_elf():
     rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace(tok, tok + " // GONE", 1))
     check("proof token changed -> rc 1 DENIED-FROM PROOF FAILED (main() must return the verifier's failure)",
           rc == 1 and "DENIED-FROM PROOF FAILED" in out, (rc, out[-200:]))
-    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("source/pdna_box.c:4744", "source/pdna_box.c:99999", 1))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: re.sub(r"source/pdna_box\.c:\d+(?= token=if \(src->is_bank\))", "source/pdna_box.c:99999", t, count=1))
     check("proof line past EOF -> rc 1 DENIED-FROM PROOF FAILED", rc == 1 and "past the end" in out, (rc, out[-200:]))
     rc, out = _run_main_on_edges(elf, bd, lambda t: t, skip_source=("pdna_box.c",))
     check("proof file missing -> rc 1 DENIED-FROM PROOF FAILED", rc == 1 and "unreadable" in out, (rc, out[-200:]))
