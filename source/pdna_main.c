@@ -9236,9 +9236,9 @@ static void gb_rom_row_action(uint8_t gen) {
 typedef struct { FuseJob* j; u32 t0; int cancel; } FuseUi;
 
 static void fuse_notice(int y) {
-  ui_text(12, y,      UI_WARN, PDNA_FUSE_NOTICE_L1);
-  ui_text(12, y + 10, UI_WARN, PDNA_FUSE_NOTICE_L2);
-  ui_text(12, y + 20, UI_WARN, PDNA_FUSE_NOTICE_L3);
+  ui_ptext_fit(8, y, 224, UI_WARN, PDNA_FUSE_NOTICE_L1);
+  ui_ptext_fit(8, y + 10, 224, UI_WARN, PDNA_FUSE_NOTICE_L2);
+  ui_ptext_fit(8, y + 20, 224, UI_WARN, PDNA_FUSE_NOTICE_L3);
 }
 
 /* title + up to three lines, then wait for A */
