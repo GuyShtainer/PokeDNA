@@ -61,6 +61,24 @@ pin("the image check's A key runs the full fused game check", rf,
     lambda t: "fused_rom_check_begin(&fst)" in t and "if (key_hit(KEY_A)) {" in t,
     lambda t: t.replace("fused_rom_check_begin(&fst)", "FUSED_CHK_NONE"))
 
+# P451 B: the delta (VSD shot) build reaches the fuse screen from the Settings row, everything else keeps the E4 grid;
+# the Game ROM menu's row arrays are sized by one constant guarded twice.
+pin("the delta Game ROM row opens the fuse screen only when a virtual SD is attached", main,
+    lambda t: "if (vsd_attached()) fuse_write_screen(); else sprite_settings();" in t,
+    lambda t: t.replace("if (vsd_attached()) fuse_write_screen(); else sprite_settings();", "sprite_settings();", 1))
+pin("rom_row_menu: ROMROW_MAX is 7 and sizes rows[] and act[]", main,
+    lambda t: "#define ROMROW_MAX 7" in t and "const char* rows[ROMROW_MAX]; int act[ROMROW_MAX]" in t,
+    lambda t: t.replace("#define ROMROW_MAX 7", "#define ROMROW_MAX 6", 1))
+pin("rom_row_menu: the compile-time assert on ROMROW_MAX", main,
+    lambda t: "_Static_assert(ROMROW_MAX >= 7," in t,
+    lambda t: t.replace("_Static_assert(ROMROW_MAX >= 7,", "_Static_assert(ROMROW_MAX >= 1,", 1))
+pin("rom_row_menu: the runtime guard on the row count", main,
+    lambda t: "if (nr > ROMROW_MAX) return;" in t,
+    lambda t: t.replace("if (nr > ROMROW_MAX) return;", "", 1))
+pin("the Fuse row opens the writer screen", main,
+    lambda t: "else if (a == 5) { fuse_write_screen(); return; }" in t,
+    lambda t: t.replace("else if (a == 5) { fuse_write_screen(); return; }", "else if (a == 5) { return; }", 1))
+
 # The firmware must hold the record magic exactly ONCE (the g_pdna_fuse initialiser): tools/fuse_rom.py refuses an
 # image with two. fuse_rec_pack's copy once slipped in as a plain array and made every real build unfusable.
 def magic_free(text):
@@ -71,6 +89,22 @@ pin("fuse_core.c carries no plain copy of the record magic", core, magic_free,
 for other in ("pdna_main.c", "pdna_map.c", "icon_store.c", "pdna_romfull.c", "fuse_write.c"):
     if not magic_free(rd(other)):
         fails.append("plain record magic in source/" + other)
+
+# P451 B pin 2: the post-swap re-verify reads through a FRESH window. Source-text pins (a ramdisk has no cache layer
+# to lie through, so no host test can see the window); the on-cart proof is the emulator chain + HW row FUSE-3.
+sfs = rd("savefile.c")
+pin("ex_drop_window refuses a dirty window (wflag)", sfs,
+    lambda t: "if (!fs || fs->wflag) return false;" in t,
+    lambda t: t.replace("if (!fs || fs->wflag) return false;", "if (!fs) return false;", 1))
+pin("ex_drop_window invalidates the sector window", sfs,
+    lambda t: "fs->winsect = (LBA_t)0 - 1;" in t,
+    lambda t: t.replace("fs->winsect = (LBA_t)0 - 1;", ";", 1))
+pin("the final re-read of the swapped file drops the window first", sfs,
+    lambda t: re.search(r"if \(!ex_drop_window\(path\)\) \{ log_line\(\"stream ex: window drop refused\"\); return SF_ERR_UNVERIFIED; \}\s*st = ex_compare\(path,", t) is not None,
+    lambda t: t.replace('if (!ex_drop_window(path)) { log_line("stream ex: window drop refused"); return SF_ERR_UNVERIFIED; }', "", 1))
+pin("the already-made check drops the window first", sfs,
+    lambda t: "if (!ex_drop_window(path)) return SF_ERR_OPEN;\n  return ex_compare(" in t,
+    lambda t: t.replace("if (!ex_drop_window(path)) return SF_ERR_OPEN;", "", 1))
 
 if fails:
     for f in fails:
