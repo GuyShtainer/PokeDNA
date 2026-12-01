@@ -3232,48 +3232,104 @@ def test_p470_denied_from_proofs_missing_token_or_file_fail_loudly():
     _os.makedirs(_os.path.join(d, "source"))
     with open(_os.path.join(d, "source", "g.c"), "w") as f:
         f.write("int x;\n  if (src->is_bank) { snd_deny(); return; }\n")
-    ok = [("a", "c", "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; }")]
+    ok = [("a", "c", "v", 1, "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; }")]
     check("proof line present with its token -> no problems", sb.verify_denied_proofs(ok, d) == [])
-    mut = [("a", "c", "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; } // GONE")]
+    mut = [("a", "c", "v", 1, "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; } // GONE")]
     check("MUTANT: guard token removed/changed -> FATAL problem", len(sb.verify_denied_proofs(mut, d)) == 1)
     check("line moved (token on another line) -> FATAL problem",
-          len(sb.verify_denied_proofs([("a", "c", "source/g.c", 1, ok[0][4])], d)) == 1)
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 1, ok[0][6])], d)) == 1)
     check("line past EOF -> FATAL problem",
-          len(sb.verify_denied_proofs([("a", "c", "source/g.c", 99, ok[0][4])], d)) == 1)
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 99, ok[0][6])], d)) == 1)
     check("missing proof file -> FATAL problem",
-          len(sb.verify_denied_proofs([("a", "c", "source/none.c", 1, "x")], d)) == 1)
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/none.c", 1, "x")], d)) == 1)
 
 
 def test_p470_denied_from_parses_and_malformed_line_is_an_error():
     import tempfile, os as _os
     d = tempfile.mkdtemp(); ef = _os.path.join(d, "e.txt")
     with open(ef, "w") as f:
-        f.write("denied-from A B proof=source/x.c:12 token=if (q) { r; }\n")
+        f.write("denied-from A B via=V sites=2 proof=source/x.c:12 token=if (q) { r; }\n")
     r = sb.load_denied_from(ef)
     check("parses ancestor/callee/file/line/token",
-          r == [("A", "B", "source/x.c", 12, "if (q) { r; }")])
+          r == [("A", "B", "V", 2, "source/x.c", 12, "if (q) { r; }")])
     check("load_extra_edges skips it instead of calling it unrecognized",
           sb.load_extra_edges(ef) is not None)
     with open(ef, "w") as f:
-        f.write("denied-from A B proof=source/x.c token=x\n")
+        f.write("denied-from A B via=V sites=2 proof=source/x.c token=x\n")
     try:
         sb.load_denied_from(ef); bad = False
     except ValueError:
         bad = True
     check("a denied-from line with no proof line number is a ValueError, never skipped", bad)
+    for label, line in (("no via=/sites= (the pre-fix grammar)", "denied-from A B proof=source/x.c:1 token=x\n"),
+                        ("sites= not a number or guarded-callee", "denied-from A B via=V sites=many proof=source/x.c:1 token=x\n")):
+        with open(ef, "w") as f:
+            f.write(line)
+        try:
+            sb.load_denied_from(ef); bad = False
+        except ValueError:
+            bad = True
+        check(f"{label} is a ValueError (review D1)", bad)
+    with open(ef, "w") as f:
+        f.write("denied-from A B via=V sites=1 proof=source/x.c:1 token=x\n"
+                "denied-from A B via=W sites=1 proof=source/y.c:1 token=y\n")
+    try:
+        sb.load_denied_from(ef); bad = False
+    except ValueError:
+        bad = True
+    check("one pair declared with two different via= is a ValueError", bad)
 
 
 def test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold():
     import os as _os
     root = _os.path.join(_os.path.dirname(__file__), "..")
     rules = sb.load_denied_from(_os.path.join(root, "tools", "stack_edges.txt"))
-    pairs = sorted({(a, c) for a, c, _f, _l, _t in rules})
+    pairs = sorted({(r[0], r[1]) for r in rules})
     check("exactly the two Bank party-strip pairs are denied (pcp_open_party_strip, party_strip_overlay.part.0)",
           pairs == [("pdna_bank_show", "party_strip_overlay.part.0"),
                     ("pdna_bank_show", "pcp_open_party_strip")])
     check("every proof line in the real source holds today",
           sb.verify_denied_proofs(rules, root) == [])
 
+
+
+def _scope_fixture():
+    """main -> bank -> box -> strip and main -> pc -> box: the denial `bank` hides `strip`, whose ONE
+    guarded call site sits in `box` (one `bl <strip>`)."""
+    edges = {"main": {"bank", "pc"}, "bank": {"box"}, "pc": {"box"}, "box": {"strip"}, "strip": set()}
+    rules = [("bank", "strip", "box", 1, "source/b.c", 1, "tok")]
+    insns = {"box": [(0x10, "push\t{r4, lr}"), (0x12, "bl\t8000100 <strip>"), (0x16, "pop\t{r4}")]}
+    return edges, rules, insns
+
+
+def test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site():
+    """Review D1: a denial must not hide a second, unguarded call or a new path to the via function."""
+    edges, rules, insns = _scope_fixture()
+    applied = {("bank", "box", "strip")}
+    check("today's shape: via=box, one bl <strip>, only `bank` reaches box under bank -> no problems",
+          sb.verify_denied_scope(rules, applied, edges, insns) == [])
+    two = {"box": insns["box"] + [(0x20, "bl\t8000100 <strip>")]}
+    probs = sb.verify_denied_scope(rules, applied, edges, two)
+    check("MUTANT: a planted second (unguarded) call to the callee in via -> RED (call-site count 2 != 1)",
+          len(probs) == 1 and "2 call site" in probs[0], probs)
+    check("a tail `b <strip>` counts as a call site too",
+          len(sb.verify_denied_scope(rules, applied, edges,
+                {"box": insns["box"] + [(0x20, "b.n\t8000100 <strip>")]})) == 1)
+    check("a call to a DIFFERENT function with the callee as a prefix is not counted",
+          sb.verify_denied_scope(rules, applied, edges,
+                {"box": insns["box"] + [(0x20, "bl\t8000200 <strip_other>")]}) == [])
+    check("the denial applied at a caller other than via= -> RED",
+          len(sb.verify_denied_scope(rules, {("bank", "other", "strip")}, edges, insns)) == 1)
+    edges2 = {k: set(v) for k, v in edges.items()}
+    edges2["bank"].add("mid"); edges2["mid"] = {"box"}
+    probs = sb.verify_denied_scope(rules, applied, edges2, insns)
+    check("MUTANT: a new path bank -> mid -> box (box reached under the ancestor by another function) -> RED",
+          len(probs) == 1 and "mid" in probs[0], probs)
+    gr = [("bank", "strip", "box", "guarded-callee", "source/b.c", 1, "tok")]
+    check("sites=guarded-callee: the guard is inside the callee, so no call-site count (2 calls pass)",
+          sb.verify_denied_scope(gr, applied, edges, two) == [])
+    check("sites=guarded-callee still checks the via reachability",
+          len(sb.verify_denied_scope(gr, applied, edges2, two)) == 1)
 
 
 def test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest():
@@ -3298,11 +3354,11 @@ def test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepe
     md, _mn = mutant_merge(500, [("heavy_shim", own)])
     check("MUTANT (max skipped): it returns 500, so the 'deepest becomes 600' property is RED on it",
           md != 600 and d == 600)
-    import os as _os
-    src = open(_os.path.join(_os.path.dirname(__file__), "..", "tools", "stack_budget.py")).read()
-    check("main() calls the merge on the real heavy list (and no longer prints EXEMPTION TOO HEAVY)",
-          "merge_heavy_exemptions(deepest_total, heavy_exemptions)" in src
-          and "EXEMPTION TOO HEAVY: an" not in src)
+    gt, gnotes = sb.guarded_total(500, [("heavy_shim", own)])
+    check("guarded_total (the figure main() budgets) = merged deepest + ISR_BYTES, notes passed through",
+          gt == 600 + sb.ISR_BYTES and len(gnotes) == 1)
+    check("guarded_total with no heavy chain = deepest + ISR_BYTES",
+          sb.guarded_total(13152, []) == (13152 + sb.ISR_BYTES, []))
 
 
 def main():
@@ -3417,6 +3473,7 @@ def main():
     test_p470_denied_from_proofs_missing_token_or_file_fail_loudly()
     test_p470_denied_from_parses_and_malformed_line_is_an_error()
     test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold()
+    test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site()
     test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest()
     print()
     if FAILURES:
