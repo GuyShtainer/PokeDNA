@@ -7382,7 +7382,10 @@ static void dex_set_national(bool on) { pk_dex_set_national(g_sb1, g_sb2, g_game
 /* BACKLOG #380: the Emerald sort-order byte, snapshotted/restored by the dex screen's bulk-op Undo. */
 static uint8_t dex_get_order(void)    { return pk_dex_order_get(g_sb2, g_game); }
 static void dex_set_order(uint8_t v)  { pk_dex_order_set(g_sb2, g_game, v); }
-static const DexOrdHooks k_dex_ord = { dex_get_order, dex_set_order };
+/* P460 #4240: byte-exact dex snapshot for the bulk-op Undo (gen3_dex.c pk_dex_raw_get/put). */
+static void dex_raw_get(uint8_t* out)      { pk_dex_raw_get(g_sb1, g_sb2, g_game, out); }
+static void dex_raw_put(const uint8_t* in) { pk_dex_raw_put(g_sb1, g_sb2, g_game, in); }
+static const DexOrdHooks k_dex_ord = { dex_get_order, dex_set_order, dex_raw_get, dex_raw_put };
 
 /* Full Pokedex: the HGSS-style grid/list/by-type viewer in pdna_pick.c. Browsable
  * read-only on any cart; A cycles a species' state (Omega-only edit). The screen

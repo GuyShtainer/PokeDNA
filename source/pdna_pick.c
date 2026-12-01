@@ -14,6 +14,7 @@
 #include "ui.h"
 #include "pdna_layout.h"   /* list/popup geometry, shared with tests/host_textfit_test.c */
 #include "data_tables.h"
+#include "gen3_dex.h"      /* P460 #4240: G3_DEX_RAW_BYTES (the raw undo snapshot size) */
 #include "gen3_items.h"    /* pk_item_pocket / PkPocket (item-picker category filter) */
 #include "gb_item_names.h" /* gb_item_label / GBIN_GEN1 / GBIN_GEN2 (BACKLOG #195)     */
 #include "gb_art_source.h" /* gb_art_item_desc (BACKLOG #340b)                         */
@@ -727,7 +728,11 @@ void pdna_dex_set_max(int max_dex) {
  * SD until the user confirms the dex save, so this RAM revert fully restores it). */
 #define DEX_SNAP_ORD DEX_NAT_MAX   /* BACKLOG #380: one extra slot at the END of the snapshot holds the Emerald
                                     * sort-order byte (no new static: the array grows by one byte) */
-static int8_t s_dex_snap[DEX_NAT_MAX + 1];
+/* P460 #4240: the SAME storage holds either the per-species states (+ the order slot) or, when the screen has
+ * both raw hooks, the 203-byte raw dex image -- one predicate (dex_raw_live) picks the arm for Snapshot AND Undo. */
+static union { int8_t st[DEX_NAT_MAX + 1]; uint8_t raw[G3_DEX_RAW_BYTES]; } s_dex_snap_u;
+_Static_assert(sizeof s_dex_snap_u == DEX_NAT_MAX + 1, "raw dex image must fit the snapshot slot");
+#define s_dex_snap s_dex_snap_u.st
 static bool   s_dex_snap_valid = false;
 static bool   s_dex_snap_natl = false;   /* National-Dex state at snapshot time (Catch ALL flips it) */
 
@@ -758,6 +763,10 @@ static __attribute__((noinline)) void dex_setnat_call(bool on) { if (s_dex.setna
 /* BACKLOG #380: same one-indirect-call-site-per-field technique for the sort-order pair. */
 static __attribute__((noinline)) uint8_t dex_getord_call(void) { return s_dex_ord.getord ? s_dex_ord.getord() : 0; }
 static __attribute__((noinline)) void    dex_setord_call(uint8_t v) { if (s_dex_ord.setord) s_dex_ord.setord(v); }
+/* P460 #4240: same one-call-site-per-hook technique for the raw dex pair. */
+static __attribute__((noinline)) void dex_rawget_call(uint8_t* out)      { s_dex_ord.rawget(out); }
+static __attribute__((noinline)) void dex_rawput_call(const uint8_t* in) { s_dex_ord.rawput(in); }
+static inline bool dex_raw_live(void) { return s_dex_ord.rawget && s_dex_ord.rawput; }
 
 static int dstate(uint16_t internal) { return dex_dget((int)pk_national_no(internal)); }
 
@@ -962,6 +971,11 @@ static bool dex_bulk(void) {
         return true;
       }
       if (a == -1) {                                              /* Undo the last bulk op */
+        if (dex_raw_live()) {                                     /* P460 #4240: byte-exact, nothing else touched */
+          dex_rawput_call(s_dex_snap_u.raw);
+          s_dex_snap_valid = false;
+          return true;
+        }
         for (int nat = 1; nat <= s_dex_max; nat++) dex_dset(nat, s_dex_snap[nat - 1]);
         /* This is equivalent to the old setnat && getnat guard because s_dex_snap_natl
          * is seeded from dex_getnat_live() in the same session and s_dex_snap_valid
@@ -977,9 +991,12 @@ static bool dex_bulk(void) {
       { char amsg[28]; siprintf(amsg, "All %d. (Undo available.)", s_dex_max);
         if (!app_confirm(a == 2 ? "Catch every species?" : a == 1 ? "See every species?" : "Wipe the whole dex?",
                          amsg)) return false; }
-      for (int nat = 1; nat <= s_dex_max; nat++) s_dex_snap[nat - 1] = (int8_t)dex_dget(nat);   /* snapshot first */
-      s_dex_snap_natl = dex_getnat_live();                 /* incl. the National-Dex state */
-      s_dex_snap[DEX_SNAP_ORD] = (int8_t)dex_getord_call();   /* BACKLOG #380: and the Emerald sort-order byte */
+      if (dex_raw_live()) dex_rawget_call(s_dex_snap_u.raw);   /* P460 #4240: every dex byte, raw */
+      else {
+        for (int nat = 1; nat <= s_dex_max; nat++) s_dex_snap[nat - 1] = (int8_t)dex_dget(nat);   /* snapshot first */
+        s_dex_snap_natl = dex_getnat_live();               /* incl. the National-Dex state */
+        s_dex_snap[DEX_SNAP_ORD] = (int8_t)dex_getord_call();   /* BACKLOG #380: and the Emerald sort-order byte */
+      }
       s_dex_snap_valid = true;
       for (int nat = 1; nat <= s_dex_max; nat++) dex_dset(nat, a);
       /* Catching every species is meaningless without National mode (the dex caps at the
@@ -1179,6 +1196,8 @@ bool pdna_dex_screen(DexGetState get, DexSetState set,
   s_dex.getnat = getnat; s_dex.setnat = can_edit ? setnat : NULL;   /* read-only carts can't toggle it */
   s_dex_ord.getord = ord ? ord->getord : NULL;                       /* BACKLOG #380 */
   s_dex_ord.setord = (ord && can_edit) ? ord->setord : NULL;         /* same read-only gate as setnat */
+  s_dex_ord.rawget = ord ? ord->rawget : NULL;                       /* P460 #4240 */
+  s_dex_ord.rawput = (ord && can_edit) ? ord->rawput : NULL;         /* raw write NULL on read-only saves */
   s_dex_snap_valid = false;        /* fresh session: no bulk op to undo yet */
   /* Rent 32 more icon rows for the WHOLE life of this screen -- the one screen in the
    * app that can hold the borrow that long, and the reason it matters is the SCROLL.
