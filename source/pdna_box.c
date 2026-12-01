@@ -1753,12 +1753,25 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
                                                box, cur, packed, &stored_max, &coll_box, &coll_slot);
     GbEditMon rmon; BcMeta rmeta;
     bool repacked = false;
-    if (pdna_bank_serial_resync(stored_max) && bc_unpack(packed, &rmon, &rmeta)) {
+    bool resynced = pdna_bank_serial_resync(stored_max);
+    bool unpacked = resynced && bc_unpack(packed, &rmon, &rmeta);
+    if (unpacked) {
       uint32_t fresh = pdna_bank_next_serial();
       if (fresh != 0) {
         (void)bc_pack(&rmon, rmeta.flags, rmeta.origin_game, rmeta.rtc_epoch, fresh, packed);
         repacked = true;
       }
+    }
+    /* P460 F3 (4310): a cell still carrying the stale serial (resync write failed, next_serial 0, or
+     * bc_unpack failed) is a CARD failure, not a clash: refuse before the clash scan can title it. */
+    if (!bank_up_serial_ok(packed, stored_max)) {
+      snd_error();
+      if (resynced && !unpacked) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_REFUSED_L1, PDNA_XFER_LIFT_REFUSED_L2);
+      else msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CARD_L1, PDNA_XFER_LIFT_CARD_L2);
+      boxoam_resume();
+      log_line("bank: up box %d slot %d -> bank box %d slot %d: stale serial (resync %d unpack %d), refusing", s_orig_box, s_orig_slot, box, cur, (int)resynced, (int)unpacked);
+      app_log_flush();
+      return recs;                                        /* still holding */
     }
     /* re-serialising changes ident32 BY CONSTRUCTION (bc_pack folds bank_serial
      * into the hash) -- the fused pass's `collided` verdict above described the

@@ -73,3 +73,10 @@ uint32_t bank_serial_max(BankBoxGetter get_box, void* ctx, int num_boxes, int sl
                                    -1, -1, held80, &max, &cb_unused, &cs_unused);
   return max;
 }
+
+bool bank_up_serial_ok(const uint8_t packed[80], uint32_t stored_max) {
+  if (!packed) return false;   /* rule 7 */
+  uint32_t ser = (uint32_t)packed[BC_OFF_BANK_SERIAL] | ((uint32_t)packed[BC_OFF_BANK_SERIAL + 1] << 8) |
+                 ((uint32_t)packed[BC_OFF_BANK_SERIAL + 2] << 16) | ((uint32_t)packed[BC_OFF_BANK_SERIAL + 3] << 24);
+  return ser != 0 && ser > stored_max;
+}
