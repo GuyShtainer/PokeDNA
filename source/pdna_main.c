@@ -3204,7 +3204,7 @@ void app_box_resume_clear(void) { g_resume_box = -1; g_resume_cell = -1; }
 
 /* The confirm's body: B_LINE is the footer's second row ("B = no" for every plain caller; a panel whose body names
  * B's real action passes its own, so the two never disagree -- B456). */
-static bool app_confirm_b(const char* title, const char* l1, const char* b_line) {
+static inline __attribute__((always_inline)) bool app_confirm_b(const char* title, const char* l1, const char* b_line) {
   ui_clear();
   ui_panel(16, 44, 208, 74, UI_PANEL, UI_WARN);    /* framed destructive-confirm */
   /* Proportional and WRAPPED. At 8 px/glyph this panel was a 24-column budget that every
@@ -3223,7 +3223,9 @@ static bool app_confirm_b(const char* title, const char* l1, const char* b_line)
   return yes;
 }
 
+/* always_inline into BOTH so app_confirm keeps its own single frame (the deepest chain runs through it: no wrapper frame). */
 bool app_confirm(const char* title, const char* l1) { return app_confirm_b(title, l1, "B = no"); }
+static bool __attribute__((noinline)) app_confirm_discard(const char* title, const char* l1) { return app_confirm_b(title, l1, PDNA_JRN_OFFER_B_FOOT); }
 
 /* ---- phase-1 ROM-gated icons: the fused ROM as the box's icon source ---------
  * When the compiled icon art is absent (the artless build), a ROM fused into this
@@ -10937,7 +10939,7 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
   bool yes;
   if (avail) {
     siprintf(l1, "%lu recorded step%s not in this save - re-apply? B = discard them.", (unsigned long)n, n == 1 ? " is" : "s are");
-    yes = app_confirm_b("Recorded steps found", l1, PDNA_JRN_OFFER_B_FOOT);   /* B456: the footer says what the body says */
+    yes = app_confirm_discard("Recorded steps found", l1);   /* B456: the footer says what the body says */
     if (!yes) { jrnapp_decline(); log_line("journal: offer declined (%lu steps)", (unsigned long)n); return; }
     int k = jrnapp_reapply();
     log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);

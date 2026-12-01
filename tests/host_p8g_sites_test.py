@@ -13,7 +13,7 @@ import re, sys, pathlib
 S = pathlib.Path(__file__).resolve().parent.parent / "source"
 
 def body(src, name):
-    m = re.search(r'^(?:static\s+)?(?:bool|void|int)\b[^\n;]*?\b' + re.escape(name) + r'\([^;{]*\)\s*\{', src, re.M)
+    m = re.search(r'^(?:static\s+)?(?:inline\s+)?(?:__attribute__\(\([^)]*\)\)\s+)?(?:bool|void|int)\b[^\n;]*?\b' + re.escape(name) + r'\([^;{]*\)\s*\{', src, re.M)
     if not m: return None
     i = src.index('{', m.end() - 1); d = 0
     for j in range(i, len(src)):
@@ -34,9 +34,11 @@ def check_footer(f):
     if not bm: return ["offer body no longer names B's action"]
     if not bm.group(1).startswith(foot) or foot == "B = no": bad.append(f"footer {foot!r} does not match body {bm.group(1)!r}")
     if len(foot) * 8 > 184: bad.append("footer wider than the panel's 184 px")
-    if "app_confirm_b(\"Recorded steps found\", l1, PDNA_JRN_OFFER_B_FOOT)" not in ob: bad.append("the re-apply panel does not pass the footer")
+    if "app_confirm_discard(\"Recorded steps found\", l1)" not in ob: bad.append("the re-apply panel does not pass the footer")
     cb = body(m, "app_confirm_b")
     if cb is None or "ui_text(28, 106, UI_DIM, b_line)" not in cb: bad.append("app_confirm_b does not draw b_line")
+    db = body(m, "app_confirm_discard")
+    if db is None or "app_confirm_b(title, l1, PDNA_JRN_OFFER_B_FOOT)" not in db: bad.append("app_confirm_discard does not pass the footer")
     pb = body(m, "app_confirm")
     if pb is None or '"B = no"' not in pb: bad.append("plain app_confirm lost B = no")
     return bad
@@ -61,7 +63,8 @@ def main():
         ("footer", "footer back to B = no", "pdna_layout.h", '"B = discard"', '"B = no"'),
         ("footer", "footer says a different action", "pdna_layout.h", '"B = discard"', '"B = keep"'),
         ("footer", "footer too wide", "pdna_layout.h", '"B = discard"', '"B = discard them all now ok"'),
-        ("footer", "panel drops the footer arg", "pdna_main.c", 'l1, PDNA_JRN_OFFER_B_FOOT)', 'l1, "B = no")'),
+        ("footer", "discard helper drops the footer arg", "pdna_main.c", 'l1, PDNA_JRN_OFFER_B_FOOT); }', 'l1, "B = no"); }'),
+        ("footer", "panel calls the plain confirm", "pdna_main.c", 'app_confirm_discard("Recorded steps found", l1)', 'app_confirm("Recorded steps found", l1)'),
         ("footer", "plain confirm loses B = no", "pdna_main.c", 'return app_confirm_b(title, l1, "B = no");', 'return app_confirm_b(title, l1, "B");'),
         ("drain", "rest point no longer drains", "pdna_main.c", "  app_iconrom_log_drain();                      /* B457", "  /* B457"),
         ("drain", "drain moved into the read path", "pdna_main.c", "  rmbl_pause();\n  bool ok = rom_fil_read(&s_iconrom_fil", "  app_iconrom_log_drain();\n  rmbl_pause();\n  bool ok = rom_fil_read(&s_iconrom_fil"),
