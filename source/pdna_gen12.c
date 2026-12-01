@@ -4952,6 +4952,10 @@ bool gb_persist(const char* what_for_log) {
       siprintf(l1, "%.30s looks correct", nm);
       msg_wait(PDNA_GBEDIT_UNCONFIRMED_TITLE, UI_WARN, l1, PDNA_GBEDIT_UNCONFIRMED_L2);
       /* fall through: the card really holds the new image, so this is a success */
+    } else if (w == SF_WHERE_UNKNOWN) {             /* P8 4460: the card did not answer: keep RAM, stay dirty, NO rollback */
+      snd_error();
+      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, PDNA_SAVE_UNKNOWN_L2);
+      return false;
     } else {
       gb_rollback();
       snd_error();

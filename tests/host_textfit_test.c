@@ -700,6 +700,10 @@ int main(void) {
   PF(PDNA_GBEDIT_SAVELOST_BAK,      28, 184);
   PF(PDNA_GBEDIT_SAVELOST_NOBAK,    28, 184);
   PF(PDNA_GBEDIT_UNWRITABLE_HINT,   28, 184);
+  /* P8 4460: SF_WHERE_UNKNOWN, shared by all three save paths */
+  PF(PDNA_SAVE_UNKNOWN_TITLE,       28, 184);
+  PF(PDNA_SAVE_UNKNOWN_L1,          28, 184);
+  PF(PDNA_SAVE_UNKNOWN_L2,          28, 184);
 
   /* box_save's own SF_ERR_RENAME switch (source/pdna_bank.c, BACKLOG #150 S150-0
    * review F4/XFER-C1) -- same (28, .., 184) msg_wait clamp. The TMP_ONLY case's l1 is
