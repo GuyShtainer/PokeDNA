@@ -149,6 +149,8 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
         "P16 #354: view_save warns on damaged_fallback / game_loads_other behind hb+perf pauses; both app_can_edit variants lock on game_loads_other": bool(vsv)
             and re.search(r"if \(g_vinfo\.damaged_fallback \|\| g_vinfo\.game_loads_other\)\s*\{\s*snd_error\(\);\s*hb_pause\(\);\s*perf_span_pause\(\);\s*"
                           r"if \(g_vinfo\.ours_rejected\)\s*msg_wait\(\"SAVE MISMATCH\", UI_WARN, \"The game loads the other copy\.\", \"This copy shown, read-only\.\"\);\s*"
+                          r"else if \(g_vinfo\.counter_parity\)\s*msg_wait\(PDNA_PARITY_TITLE, UI_WARN, PDNA_PARITY_L1, PDNA_PARITY_L2\);\s*"
+                          r"else if \(g_vinfo\.counter_tie\)\s*msg_wait\(PDNA_TIE_TITLE, UI_WARN, PDNA_TIE_L1, PDNA_TIE_L2\);\s*"
                           r"else if \(g_vinfo\.game_loads_other\)\s*msg_wait\(\"DAMAGED SAVE\", UI_WARN,[^;]*;\s*else\s*msg_wait\(\"DAMAGED SAVE\", UI_WARN,[^;]*;\s*"
                           r"perf_span_resume\(\);\s*hb_resume\(\);\s*\}", body(main, "save_slot_warn")) is not None
             and vsv.count("DAMAGED SAVE") == 0 and body(main, "save_slot_warn").count("DAMAGED SAVE") == 2

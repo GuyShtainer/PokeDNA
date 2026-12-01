@@ -2896,6 +2896,16 @@ int main(void) {
   PF("Intact copy shown, read-only.", 28, 184);
   PF("Newer copy damaged (old bug?)", 28, 184);
   PF("Opened the intact copy.", 28, 184);
+  /* P470 LOCK: the parity / tie reasons (why lines at x=20 inside the 208 px panel, footers at x=4, dialogs at (28, 184)),
+   * the shared cart_writable() macro and the two-line Omega DE pair fuse_write_screen keeps. */
+  { const char* const w[] = { PDNA_PARITY_WHY, PDNA_TIE_WHY };
+    for (int i = 0; i < 2; i++) chk("text", 20, 208, (int)strlen(w[i]) * SYS8_W, w[i]); }
+  T(PDNA_PARITY_FOOT, 4);
+  T(PDNA_TIE_FOOT, 4);
+  T(PDNA_OMEGA_NEEDS_WHY, 6);
+  PF(PDNA_PARITY_TITLE, 28, 184); PF(PDNA_PARITY_L1, 28, 184); PF(PDNA_PARITY_L2, 28, 184);
+  PF(PDNA_TIE_TITLE, 28, 184);    PF(PDNA_TIE_L1, 28, 184);    PF(PDNA_TIE_L2, 28, 184);
+  PF(PDNA_OMEGA_NEEDS_DE, 28, 184); PF(PDNA_OMEGA_EVERDRIVE, 28, 184); PF(PDNA_SLOT_LOCKED_L2, 28, 184);
   /* M1 (BACKLOG #91) D6: the Gen-1 Map screen's own "D-PAD PAN" hint is
    * drawn with gbscr_text() (pdna_gbmap.c's gbmap_paint), the GB-screen
    * shell's own fixed one-glyph-per-cell font -- not ui_ptext/sys8 -- so the

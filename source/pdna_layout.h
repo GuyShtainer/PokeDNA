@@ -2699,6 +2699,25 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * (pdna_main.c) picks between this and the Omega message based on
  * app_rom_is_hack(g_game). PF-checked at the same (28, 184) msg_wait clamp. */
 #define PDNA_ROMHACK_WHY "ROM hack: writes locked."
+/* P470 LOCK / 540 #153: wording follows the guard. The cart_writable() sites (the SD-card-only backups/history rows)
+ * share ONE macro: that guard is "active_flashcart == EZ_FLASH_OMEGA && !pdna_romcheck_bad()", so only the cart can be
+ * the reason. The app_can_edit() sites show app_readonly_why()'s reason, which also names a hack ROM or a save the
+ * game loads differently. All PF/T-checked in tests/host_textfit_test.c beside the F1 block. */
+#define PDNA_OMEGA_NEEDS_WHY   "Needs EZ-Flash Omega."
+#define PDNA_OMEGA_NEEDS_DE    "Needs EZ-Flash Omega DE."
+#define PDNA_OMEGA_EVERDRIVE   "(EverDrive stays read-only)"
+#define PDNA_SLOT_LOCKED_L2    "(This save stays read-only)"
+/* P470 F5 / F6 (3640): the counter-parity and counter-tie locks each get their own reason, footer and open dialog. */
+#define PDNA_PARITY_WHY        "Game reads other slot."
+#define PDNA_PARITY_FOOT       "slot parity: locked  B back"
+#define PDNA_PARITY_TITLE      "SAVE MISMATCH"
+#define PDNA_PARITY_L1         "The game reads the other slot."
+#define PDNA_PARITY_L2         "This copy shown, read-only."
+#define PDNA_TIE_WHY           "Copies tie: game unsure."
+#define PDNA_TIE_FOOT          "counter tie: locked  B back"
+#define PDNA_TIE_TITLE         "COUNTER TIE"
+#define PDNA_TIE_L1            "Both copies share a counter."
+#define PDNA_TIE_L2            "Shown read-only to be safe."
 /* Review fix F2: the honest reason for the GB-only sites when the session is a
  * streamed/view-only one (pdna_gen12_resident() == false) -- neither the cart nor
  * a hack ROM caused the refusal. */

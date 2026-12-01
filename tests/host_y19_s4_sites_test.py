@@ -289,7 +289,7 @@ def text_half() -> None:
     mut("S6 the journal opens before g_ed is latched", "pdna_gen12.c", "      g_ed = ed;\n      gb_journal_session_open();", "      gb_journal_session_open();\n      g_ed = ed;", "S6")
     mut("S6b the recorder is never unbound", "pdna_gen12.c", "{ gb_flush_on_exit(); app_gb_close(); }", "{ gb_flush_on_exit(); }", "S6")
     mut("S7 the grid loop ignores code 6", "pdna_gen12.c", "    else if (r == 6) pdna_gen12_history();", "", "S7")
-    mut("S8 Clear history without the Omega gate", "pdna_main.c", "        if (!cart_writable()) { snd_deny(); msg_wait(\"READ-ONLY\", UI_WARN, \"Needs EZ-Flash Omega.\", 0); continue; }\n        if (!app_history_bound())",
+    mut("S8 Clear history without the Omega gate", "pdna_main.c", "        if (!cart_writable()) { snd_deny(); msg_wait(\"READ-ONLY\", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }\n        if (!app_history_bound())",
         "        if (!app_history_bound())", "S8")
     mut("S8 Clear history ignores unsaved staged edits", "pdna_main.c", 'if (imgf_exit_prompt(&g_img)) { snd_deny(); msg_wait("SAVE FIRST"', 'if (0) { snd_deny(); msg_wait("SAVE FIRST"', "S8")
     mut("S8 Clear history without the confirm", "pdna_main.c", "if (app_confirm(PDNA_SET_HCLEAR_TITLE, PDNA_SET_HCLEAR_L1)) {", "if (1) {", "S8")
