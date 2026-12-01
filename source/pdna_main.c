@@ -2421,6 +2421,8 @@ bool __attribute__((noinline)) app_xfer_promote(void) {
  * Returns true iff the save was verified. */
 bool app_xfer_save_now(void) {
   bool ok;
+  /* BACKLOG #442/#429: a plain edit save has no transfer to report. Captured BEFORE the failure arm drops the key. */
+  bool had_xfer = app_xfer_pending();
   if (app_commit_pc()) {
     /* BACKLOG #383: promote ONLY when this session holds a pending entry. "Nothing pending" is not a failed
      * promotion (app_xfer_promote() returns false for it) -- a plain save used to raise LEDGER NOT UPDATED
@@ -2455,7 +2457,8 @@ bool app_xfer_save_now(void) {
      * the key is safe, and the retry (another save) then still consumes it on success; a
      * dropped key would strand the restore (the entry survives, nothing can ever consume it). */
     if (!app_xfer_pending_is_g3home()) app_xfer_pending_drop();
-    msg_wait(PDNA_XFER_NOTSAVED_TITLE, UI_WARN, PDNA_XFER_NOTSAVED_L1, PDNA_XFER_NOTSAVED_L2);
+    if (had_xfer || pdna_bank_has_deletions())
+      msg_wait(PDNA_XFER_NOTSAVED_TITLE, UI_WARN, PDNA_XFER_NOTSAVED_L1, PDNA_XFER_NOTSAVED_L2);
     log_line("xfer: save-now: app_commit_pc failed -- pending key %s", app_xfer_pending() ? "kept (G3_HOME)" : "dropped");
     ok = false;
   }

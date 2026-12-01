@@ -619,6 +619,7 @@ void pdna_bank_defer_delete(int box, int slot, const uint8_t* rec80) {
   g_bank_ndel++;
 }
 void pdna_bank_clear_deletions(void) { g_bank_ndel = 0; }
+bool pdna_bank_has_deletions(void) { return g_bank_ndel > 0; }   /* #442: a Bank->PC move awaits this save */
 
 /* Is this bank slot's mon pending a deferred Bank->PC deletion? It still PHYSICALLY occupies the box
  * file (that's the mon's only on-card copy until the PC is saved), even though the display hides it. */
