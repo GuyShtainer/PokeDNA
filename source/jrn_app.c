@@ -7,6 +7,7 @@
 #include "gen3_save.h"
 #include "journal.h"
 #include "journal_fs.h"
+#include "ff.h"
 #include "journal_int.h"   /* jrn_i_locate / jrn_i_src_read: READ-ONLY record access for the #303 swap-pair predicate (the frozen engine is not touched) */
 #include "log.h"
 #include "rmbl.h"
@@ -91,6 +92,18 @@ static void ja_own_path(char out[JRN_PATH_MAX]) {
   out[n] = 0;
 }
 
+/* Read the card's owner record (exactly 36 bytes) straight through FatFs (no JrnFs function-pointer call: the stack walker
+ * cannot follow those). 1 = read, 0 = absent / wrong size / read error. The FIL is a local: nothing outlives the call. */
+static int ja_own_load(const char* p, uint8_t out[JA_OWN_LEN]) {
+  FIL f;
+  UINT br = 0;
+  int ok;
+  if (f_open(&f, p, FA_READ) != FR_OK) return 0;
+  ok = f_size(&f) == JA_OWN_LEN && f_read(&f, out, JA_OWN_LEN, &br) == FR_OK && br == JA_OWN_LEN;
+  (void)f_close(&f);
+  return ok;
+}
+
 /* Open-time read: classify the card's owner record against this save. Absent / torn / wrong CRC = NONE (legacy). */
 static void ja_own_read(void) {
   uint8_t mine[JA_OWN_LEN], have[JA_OWN_LEN];
@@ -98,8 +111,7 @@ static void ja_own_read(void) {
   s_own_st = JA_OWN_NONE; s_own_other = 0;
   if (ja_own_build(mine) != 0) return;
   ja_own_path(p);
-  if (jrn_fatfs.size(jrn_fatfs.ctx, p) != (long)JA_OWN_LEN) return;
-  if (jrn_fatfs.read(jrn_fatfs.ctx, p, 0, have, JA_OWN_LEN) != 0) return;
+  if (!ja_own_load(p, have)) return;
   if (memcmp(have, "PDOW", 4) != 0 || ja_rd32(have + JA_OWN_CRCOFF) != jrn_crc32_update(0, have, JA_OWN_CRCOFF)) return;
   if (memcmp(have + 4, mine + 4, 4) == 0) { s_own_st = JA_OWN_SAME; return; }
   s_own_st = JA_OWN_OTHER; s_own_other = 1;
@@ -126,7 +138,7 @@ bool jrnapp_owner_other(char name[25]) {
   if (!s_own_other || !s_r || !s_r->j) return false;
   if (name) {
     ja_own_path(p);
-    if (jrn_fatfs.read(jrn_fatfs.ctx, p, 0, have, JA_OWN_LEN) == 0) { memcpy(name, have + 8, 24); name[24] = 0; }
+    if (ja_own_load(p, have)) { memcpy(name, have + 8, 24); name[24] = 0; }
   }
   return true;
 }
