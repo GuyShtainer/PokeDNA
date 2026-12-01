@@ -40,6 +40,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "pdna_summary.h"
 #include "perf.h"        /* screen-enter spans + the box-load/bob rollups (telemetry) */
 #include "pdna_app.h"
+#include "jrn_app.h"      /* P470-NOTICE: jrnapp_changed_outside */
 #include "snd.h"
 #include "osk.h"
 #include "rumble.h"         /* rumble_io_suspend/resume: mute the motor while the wallpaper blit reads ROM */
@@ -4796,7 +4797,11 @@ static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bo
     return BCA_CHANGED;                                      /* the image changed under the grid: the caller re-fetches the records */
   }
   snd_deny();
-  if (rc == AUR_NOTHING) { siprintf(toast, redo ? "Nothing to redo" : "Nothing to undo"); return BCA_NONE; }
+  if (rc == AUR_NOTHING) {
+    if (jrnapp_changed_outside()) siprintf(toast, "%s", PDNA_UNDO_OUTSIDE);   /* the save was changed outside PokeDNA: say why there is nothing */
+    else siprintf(toast, redo ? "Nothing to redo" : "Nothing to undo");
+    return BCA_NONE;
+  }
   if (rc == AUR_OFF)     { siprintf(toast, "History is off"); return BCA_NONE; }
   if (rc == AUR_FLOOR) {                                     /* D6: a crossed step is a floor -- never patched, never guessed */
     siprintf(l1, redo ? "Redo stops before %.16s." : "Can't undo %.19s.", name[0] ? name : "a transfer");

@@ -1,0 +1,132 @@
+/* Host test for P470-NOTICE: jrnapp_changed_outside() -- "the save was changed outside PokeDNA". Real jrn_app.c + journal.c over
+ * the RAM card. Four scenarios, each followed by ONE recorded step and then an undo:
+ *   fresh card (no history yet)      -> flag false before and after
+ *   same image reopened              -> flag false (the image matches the last record)
+ *   offline-edited image, same file  -> flag TRUE at open, an undo says NOTHING and the flag stays; clears after the first step
+ *   foreign owner (another file)     -> flag false (the history is not this file's, so "changed outside" would be a guess)
+ *
+ *   cc -std=c11 -Wall -Wextra -Wno-unused-function -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf \
+ *      -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source tests/host_jrn_notice_test.c \
+ *      source/img_stage.c source/gen3_save.c source/journal.c source/journal_undo.c source/journal_fs.c source/jrn_app.c source/savefile.c \
+ *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hp470-notice-t && /tmp/hp470-notice-t <saves...>
+ */
+#include "jrn_harness.h"
+#include "gen3_save.h"
+#include "gen3_box.h"
+#include "img_stage.h"
+#include "jrn_app.h"
+#include "savefile.h"
+
+void log_line(const char* fmt, ...) { (void)fmt; }
+void rmbl_pause(void) {}
+void rmbl_resume(void) {}
+
+#define PCB G3_PC_BYTES
+static uint8_t sv[G3_SAVE_FILE_SIZE];
+static uint8_t pc[PCB];
+static uint8_t sb2[G3_SECTOR_DATA_SIZE];
+static int slot;
+static ImgRec RA;
+static ImgFlags F;
+
+static uint8_t* sec_of(int region) {
+  int s = gen3_find_section(sv, slot, region);
+  return s < 0 ? 0 : sv + (uint32_t)slot * G3_SLOT_BYTES + (uint32_t)s * G3_SECTOR_SIZE;
+}
+static void edit_offline(uint16_t off) {                   /* the PC edits the .sav: flip bytes in region 5, checksum kept valid */
+  uint8_t* s = sec_of(5);
+  uint16_t cs;
+  s[off] ^= 0x5A; s[off + 1] ^= 0xA5;
+  cs = gen3_checksum(s, G3_SECTOR_DATA_SIZE);
+  s[G3_OFF_CHECKSUM] = (uint8_t)cs; s[G3_OFF_CHECKSUM + 1] = (uint8_t)(cs >> 8);
+}
+static int read_pc(void) {
+  int id;
+  for (id = G3_SID_PKMN_STORAGE_START; id <= G3_SID_PKMN_STORAGE_END; id++) {
+    const uint8_t* s = sec_of(id);
+    if (!s) return 0;
+    memcpy(pc + (uint32_t)(id - G3_SID_PKMN_STORAGE_START) * G3_SECTOR_DATA_SIZE, s, G3_SECTOR_DATA_SIZE);
+  }
+  return 1;
+}
+static int open_as(const char* path) {
+  return jrnapp_open(&RA, sv, slot, sb2, false, true, path) == JA_OK && jrnapp_prepare(&RA, sb2, false) == JRN_OK && read_pc();
+}
+static int step(uint32_t off) {                            /* one recorded step, flushed */
+  uint32_t i;
+  for (i = 0; i < 6; i++) pc[off + i] = (uint8_t)(pc[off + i] ^ 0x11 ^ (uint8_t)i);
+  return img_stage_sections(&F, &RA, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc) && jrnapp_flush() == JRN_OK;
+}
+static int world(const uint8_t* file) {
+  memcpy(sv, file, G3_SAVE_FILE_SIZE);
+  card_fresh(FM_FAT);
+  rd_fattime_hook = jrn_fattime_filter;
+  imgf_clear(&F);
+  if (!sec_of(0)) return 0;
+  memcpy(sb2, sec_of(0), sizeof sb2);
+  return 1;
+}
+
+/* After the step, an undo works (the step is reachable) and the flag is false. */
+static void step_then_undo(const char* what) {
+  char nm[25];
+  CHECK(step(300), "%s: one step records", what);
+  CHECK(!jrnapp_changed_outside(), "%s: the flag is clear after the step", what);
+  CHECK(jrnapp_step(-1, nm) == JRN_OK, "%s: the undo reaches the step", what);
+  CHECK(!jrnapp_changed_outside(), "%s: and stays clear after the undo", what);
+}
+
+static void t_fresh(const uint8_t* file) {
+  CHECK(world(file) && open_as("/PokeDNA/t.sav"), "fresh: open");
+  CHECK(!jrnapp_changed_outside(), "fresh card: no history yet is NOT 'changed outside'");
+  step_then_undo("fresh");
+}
+static void t_same(const uint8_t* file) {
+  char nm[25];
+  CHECK(world(file) && open_as("/PokeDNA/t.sav") && step(900), "same: first session records A");
+  CHECK(open_as("/PokeDNA/t.sav"), "same: reopen on the unchanged image");
+  CHECK(!jrnapp_changed_outside(), "same image reopened: flag false");
+  CHECK(jrnapp_step(-1, nm) == JRN_OK, "same: the old step is undoable");
+  CHECK(!jrnapp_changed_outside(), "same: still false");
+  CHECK(open_as("/PokeDNA/t.sav"), "same: reopen once more");   /* the cursor marker may or may not have landed; either way not 'outside' */
+  step_then_undo("same");
+}
+static void t_offline(const uint8_t* file) {
+  char nm[25];
+  CHECK(world(file) && open_as("/PokeDNA/t.sav") && step(900), "offline: first session records A");
+  edit_offline(2000);                                        /* the PC edits the save between sessions */
+  CHECK(open_as("/PokeDNA/t.sav"), "offline: reopen on the edited image");
+  CHECK(jrnapp_changed_outside(), "offline-edited image: flag TRUE");
+  CHECK(jrnapp_step(-1, nm) == JRN_E_NOTHING || jrnapp_step(-1, nm) == JRN_NOOP, "offline: undo says nothing");
+  CHECK(jrnapp_changed_outside(), "offline: an undo that did nothing does not clear it");
+  CHECK(jrnapp_step(1, nm) != JRN_OK, "offline: redo says nothing too");
+  CHECK(jrnapp_changed_outside(), "offline: nor does redo");
+  step_then_undo("offline");
+}
+static void t_foreign(const uint8_t* file) {
+  CHECK(world(file) && open_as("/PokeDNA/X.sav") && step(900), "foreign: X records A");
+  edit_offline(2000);
+  CHECK(open_as("/PokeDNA/X-copy.sav") && jrnapp_owner_other(0), "foreign: the copy opens, history is X's");
+  CHECK(!jrnapp_changed_outside(), "foreign owner: flag false");
+  step_then_undo("foreign");
+}
+
+int main(int argc, char** argv) {
+  int a;
+  static uint8_t file[G3_SAVE_FILE_SIZE];
+  setvbuf(stdout, 0, _IONBF, 0);
+  for (a = 1; a < argc; a++) {
+    FILE* fp = fopen(argv[a], "rb");
+    Gen3SaveInfo info;
+    static uint8_t scratch[G3_SECTOR_DATA_SIZE * 4];
+    if (!fp) continue;
+    if (fread(file, 1, sizeof file, fp) != sizeof file) { fclose(fp); continue; }
+    fclose(fp);
+    if (!gen3_parse_into(file, sizeof file, &info, scratch)) continue;
+    slot = info.slot;
+    printf("== %s (slot %d)\n", argv[a], slot);
+    t_fresh(file); t_same(file); t_offline(file); t_foreign(file);
+  }
+  printf("%lu checks, %d failed\n", checks, fails);
+  return fails ? 1 : 0;
+}

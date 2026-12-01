@@ -106,7 +106,7 @@ static void h_say(int rc, int moved, const char* stop) {
   } else if (rc == AUR_PARTIAL) {
     msg_wait("PARTIAL STEP", UI_WARN, "A step was only partly applied:", "exit without saving it.");
   } else if (rc == AUR_NOTHING) {
-    msg_wait("HISTORY", UI_OK, "Already there.", 0);
+    msg_wait("HISTORY", UI_OK, jrnapp_changed_outside() ? PDNA_UNDO_OUTSIDE : "Already there.", 0);
   } else {
     msg_wait("HISTORY", UI_WARN, "Could not move there.", "Nothing further was changed.");
   }
