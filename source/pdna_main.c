@@ -216,6 +216,19 @@ static uint16_t g_box_swap_gen = 0;
  * change all funnel there), so anything the box hub keeps across a visit (VRAM icon skip, wallpaper cache,
  * hover memo) is stale the moment it moves. 2 B, wraps harmlessly (checked together with a content sum). */
 uint16_t EWRAM_BSS g_rom_epoch;
+#ifndef PDNA_DELTA
+/* P452-B2: what the last SUCCESSFUL SD-rung app_icon_rom_open() opened, so the next open can be skipped when nothing it
+ * depends on moved. The key stores the SLOT (not the path: no 128 B copy) -- the skip f_stats app_rom_path(slot).
+ * valid: 1 only after a full open that reached the icon-table success return (never a chrome-only return). Cleared by
+ * app_register_rom (first statement), by app_rom_path_set (any path change) and at the top of every non-skipped open.
+ * offered: the D1 re-offer was shown this power-on (once per boot; deliberately NOT cleared with valid). 16 B, EWRAM. */
+typedef struct {
+  uint32_t size;               /* f_stat fsize of app_rom_path(slot) when the open succeeded */
+  uint16_t fdate, ftime;       /* ... and its date/time stamp                                 */
+  uint8_t  valid, art_off, want, game, slot, offered;
+} IconOpenKey;
+static IconOpenKey EWRAM_BSS s_iokey;
+#endif
 static int         g_count = 0;
 static bool        EWRAM_BSS g_scan_more;                /* #411: an entry past the cap exists (FULL) */
 static char        EWRAM_BSS g_cwd[PATH_MAX];             /* current directory (set in main) */
@@ -2575,6 +2588,9 @@ bool app_rom_path_set(PkGame game, const char* path) {
   if (i < 0 || i >= 3) return false;
   if (!path) path = "";
   if (strlen(path) >= (size_t)GB_ROM_PATH_MAX) return false;
+#ifndef PDNA_DELTA
+  s_iokey.valid = 0;               /* P452-B2: a changed registration can never be skipped over (map.c clears/sets paths too) */
+#endif
   int k = 0;
   for (; path[k]; k++) g_rom_path[i][k] = path[k];
   g_rom_path[i][k] = 0;
@@ -3519,9 +3535,68 @@ static void app_icon_cache_resolve(const RomCtx* rc_ok, bool deep) {
   icon_rung_log(rc_ok, true);
 }
 
+#ifndef PDNA_DELTA
+/* Which game's ROM the PC grid wants icons from this open: a concrete registered Gen-3 era for the PC place wins,
+ * anything else falls back to the save's own game (g_game); a GB save kind never guesses (E6 D7). Factored out of
+ * app_icon_rom_open (P452-B2) so the skip test and the open compute the SAME answer. noinline: its SeRoms stays off
+ * the open's frame. */
+static PkGame __attribute__((noinline)) icon_want_game(void) {
+  if (app_save_kind() >= SE_KIND_GEN1) return g_game;
+  SeRoms eroms = app_era_roms();
+  SeEra want_era = se_store_era(&g_era, app_save_kind(), SE_PLACE_PC, &eroms);
+  return (want_era == SE_ERA_G3_RS)   ? PK_RS
+       : (want_era == SE_ERA_G3_FRLG) ? PK_FRLG : PK_EMERALD;
+}
+
+/* One f_stat of the slot's registered ROM into `k` (size, fdate, ftime). false when the slot is empty or the stat fails.
+ * noinline: FILINFO is the one big local of the skip path and is gone before anything deeper runs. */
+static bool __attribute__((noinline)) icon_slot_stat(PkGame slot, IconOpenKey* k) {
+  const char* p = app_rom_path(slot);
+  FILINFO fi;
+  if (!k || !p || !p[0] || f_stat(p, &fi) != FR_OK) return false;
+  k->size = (uint32_t)fi.fsize; k->fdate = fi.fdate; k->ftime = fi.ftime;
+  return true;
+}
+
+/* P452-B2 skip test. Means exactly: the previous open succeeded on the SD rung with icon tables, its handle is still
+ * open, ROM art is still in the same on/off state, the save game and the wanted-icon game are unchanged, and the
+ * stored slot's file has the same size and stamps. Anything else -> false (a full open). */
+static bool __attribute__((noinline)) icon_open_skip(void) {
+  if (!s_iokey.valid || !s_iconrom_fil_open || !s_iconrom.ok) return false;
+  if (s_iokey.art_off != (uint8_t)g_rom_art_off || s_iokey.game != (uint8_t)g_game) return false;
+  if (s_iokey.want != (uint8_t)icon_want_game() || s_iokey.slot > (uint8_t)PK_FRLG) return false;
+  IconOpenKey cur;
+  if (!icon_slot_stat((PkGame)s_iokey.slot, &cur)) return false;
+  return cur.size == s_iokey.size && cur.fdate == s_iokey.fdate && cur.ftime == s_iokey.ftime;
+}
+
+static void __attribute__((noinline)) icon_open_key_drop(void) {
+  s_iokey.valid = 0;
+}
+
+/* Record the key of the open that just succeeded (called right before its resolve). A failed stat leaves valid 0. */
+static void __attribute__((noinline)) icon_open_key_arm(PkGame slot, PkGame want) {
+  s_iokey.valid = 0;
+  if (!icon_slot_stat(slot, &s_iokey)) return;
+  s_iokey.art_off = (uint8_t)g_rom_art_off; s_iokey.want = (uint8_t)want;
+  s_iokey.game = (uint8_t)g_game; s_iokey.slot = (uint8_t)slot;
+  s_iokey.valid = 1;
+}
+#endif
+
 static void app_icon_rom_open(void) {
   g_rom_epoch++;                  /* P452-A: MUST stay the first statement (box-hub keep/skip caches key on it) */
-  /* P452-B: lane B's skip test goes HERE, as the second statement (after the epoch bump). */
+#ifndef PDNA_DELTA
+  /* P452-B2: the SECOND statement. Same SD ROM, same save game, same art switch -> keep the open handle and every
+   * registration it made (no f_close/f_open/fastseek, no memsets, no artbuf_claim); the cache verdict is still
+   * re-resolved because icons.bin may have been re-extracted since. */
+  if (icon_open_skip()) {
+    log_line("icons: SD rom unchanged - kept open (%s)", rom_kind_name(s_iconrom_ctx.kind));
+    app_icon_cache_resolve(&s_iconrom_ctx, false);
+    return;
+  }
+  icon_open_key_drop();
+#endif
   /* BACKLOG #103: the type-sheet memo in mon_decomp's tail (app_type_badge) is keyed by the
    * artbuf epoch and by &s_romitemart, which is the SAME address for a different ROM -- Ruby,
    * Sapphire and Emerald share the sheet layout but not the art. A (re)open is a ROM change, so
@@ -3641,11 +3716,7 @@ static void app_icon_rom_open(void) {
    * every future caller to remember the gate: fall back to today's g_game default
    * instead of guessing Emerald. */
   bool kind_is_gen3 = app_save_kind() < SE_KIND_GEN1;
-  SeRoms eroms = app_era_roms();
-  SeEra want_era = se_store_era(&g_era, app_save_kind(), SE_PLACE_PC, &eroms);
-  PkGame want_game = !kind_is_gen3 ? g_game
-                    : (want_era == SE_ERA_G3_RS)   ? PK_RS
-                    : (want_era == SE_ERA_G3_FRLG) ? PK_FRLG : PK_EMERALD;
+  PkGame want_game = icon_want_game();
   if (!kind_is_gen3)
     log_line("icons: PC-grid rebuild requested for a GB save kind -- kept %s (E5's job, not this one's)",
              g_game == PK_RS ? "RS" : g_game == PK_FRLG ? "FRLG" : "EM");
@@ -3702,6 +3773,7 @@ static void app_icon_rom_open(void) {
 #endif
         log_line("icons: streaming from SD %s (%s) %lu B", path,
                  rom_kind_name(s_iconrom_ctx.kind), (unsigned long)sz);
+        icon_open_key_arm(order[i], want_game);         /* P452-B2: the next open may skip */
         app_icon_cache_resolve(&s_iconrom_ctx, false); /* boot path: shallow (size-only) check */
         return;
       }
@@ -3840,6 +3912,7 @@ const char* app_ability_desc(uint16_t id) {
  * remember it under ITS OWN game's slot (the same romrs/romem/romfr keys the map
  * uses, so registering here lights the map up too, and vice versa). */
 static void app_register_rom(void) {
+  icon_open_key_drop();   /* P452-B2: FIRST statement -- this function closes/reopens s_iconrom_fil on the picked ROM */
   char path[PATH_MAX];
   if (!app_pick_rom(path, sizeof path)) {
     /* BACKLOG #55: app_pick_rom() now falls back to the shared art buffer when the
