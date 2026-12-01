@@ -1,7 +1,7 @@
 /* BACKLOG #354 -- prefer the coherent slot over a damaged one (saves the old #353 bug already damaged).
  *
  *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_zs354_damaged_slot_test.c \
- *      source/gen3_save.c -o /tmp/hp470-lock-zs354 && /tmp/hp470-lock-zs354
+ *      source/gen3_save.c source/gen3_mon.c -o /tmp/hp470-lock-zs354 && /tmp/hp470-lock-zs354
  *
  * Fixture: the first 64 KiB of LeafGreen.sav over Ruby.sav (what the pre-#353 build wrote). Slot B is then
  * a mix of two saves (duplicate/missing section ids, mixed counters) with the HIGHER counter, so the old
@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <glob.h>
 #include "gen3_save.h"
+#include "gen3_mon.h"
 
 #define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"
 #define TK "/Users/guyshtainer/VSCodeProjects/gba-toolkit"   /* absolute: worktree-proof (the globs once pointed into docs/) */
@@ -303,6 +304,10 @@ int main(void) {
         read++;
         if (!parse(cbuf, G3_SAVE_FILE_SIZE, &t)) { printf("  corpus %s: does not parse (not a Gen-3 save)\n", gl.gl_pathv[k]); read--; continue; }
         oracle(cbuf, &o);
+        { uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false;           /* fix2: and through the REAL detection mapping */
+          memcpy(sb2b, secp(cbuf, t.slot, gen3_find_section(cbuf, t.slot, 0)), sizeof sb2b);
+          (void)pk_read_party_auto(sb1, pm, &fr);
+          if (!gen3_exact_ok_for(cbuf, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b)) { locked++; printf("  !! false lock (real detection): %s\n", gl.gl_pathv[k]); } }
         if (t.game_loads_other || t.counter_parity || t.counter_tie /*NEW*/ || t.ours_rejected) { locked++; printf("  !! false lock: %s\n", gl.gl_pathv[k]); }
         if (!o.any || o.loaded != t.slot) { modelbad++; printf("  !! model disagrees on %s: loaded %d slot %d\n", gl.gl_pathv[k], o.loaded, t.slot); }
       }
@@ -386,6 +391,163 @@ int main(void) {
     CHECK(parse(img, G3_SAVE_FILE_SIZE, &t), "%s T2 parses", NAMES[g]);
     CHECK(t.game_loads_other, "%s T2 counter 0 vs -1: locked (slot %d)", NAMES[g], t.slot);
   }
+
+
+  /* ---- P470 LOCK FIX 2: pins THROUGH THE REAL DETECTION (parse -> pk_read_party_auto -> version_guess -> the one
+   * mapping pdna_main calls, gen3_exact_ok_for). No game is passed in. ---- */
+  g_cg = -1;
+  for (int pin = 0; pin < 2; pin++) {          /* 0 = Sapphire (tied 0/0 bases, RS), 1 = FireRed with an emptied party */
+    const int N0 = pin == 0 ? SA : FR;
+    Gen3SaveInfo in0, t;
+    parse(sav[N0], G3_SAVE_FILE_SIZE, &in0);
+    int N = in0.slot, O = 1 - N;
+    memcpy(img, sav[N0], sizeof img);
+    if (pin == 0) {                                  /* RS: Battle-Tower-like word at SB2 0xAC; newer slot gets junk the game's sizes hide */
+      for (int sl = 0; sl < 2; sl++) {
+        uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 0));
+        a[0xAC] = 0xC1; a[0xAD] = 0xCF; a[0xAE] = 0xD3; a[0xAF] = 0xFF;
+        uint16_t c = gen3_checksum(a, 2192); a[G3_OFF_CHECKSUM] = (uint8_t)c; a[G3_OFF_CHECKSUM + 1] = (uint8_t)(c >> 8);   /* the game's own sum */
+      }
+      uint8_t* a = secp(img, N, gen3_find_section(img, N, 0)); uint8_t* c4 = secp(img, N, gen3_find_section(img, N, 4));
+      a[3000] = 0x5A; c4[3500] = 0x5A; fixck(a); fixck(c4);   /* newer slot: junk past the RS sizes, sums over 3968 (the game's 2192 sum now fails) */
+    } else {                                         /* FRLG: empty party in the shown slot, junk past FRLG's 3876 in id 0, sum over 3884 */
+      uint8_t* b1 = secp(img, N, gen3_find_section(img, N, 1));
+      memset(b1 + 0x34, 0, 4); fixck(b1);
+      uint8_t* a = secp(img, N, gen3_find_section(img, N, 0));
+      a[3880] = 0x5A; { uint16_t c = gen3_checksum(a, 3884); a[G3_OFF_CHECKSUM] = (uint8_t)c; a[G3_OFF_CHECKSUM + 1] = (uint8_t)(c >> 8); }
+    }
+    (void)O;
+    memset(&t, 0, sizeof t);
+    bool ok = gen3_parse_into(img, G3_SAVE_FILE_SIZE, &t, sb1) && t.valid;
+    CHECK(ok && t.slot == N, "fix2 pin %d parses on slot %d", pin, N);
+    uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false;
+    memcpy(sb2b, secp(img, t.slot, gen3_find_section(img, t.slot, 0)), sizeof sb2b);
+    (void)pk_read_party_auto(sb1, pm, &fr);
+    bool tie = t.bases_em == t.bases_rs;
+    CHECK(!t.game_loads_other, "fix2 pin %d: nothing but the exact lock can see it (parse alone leaves it unlocked)", pin);
+    CHECK(tie && t.version_guess == G3_VER_EMERALD && !fr, "fix2 pin %d really is misdetected as Emerald (tie %d guess %d frlg %d)", pin, tie, (int)t.version_guess, fr);
+    bool xok = gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, tie, sb1, sb2b);
+    CHECK(!xok, "fix2 pin %d (%s): the exact lock LOCKS the slot the game rejects", pin, NAMES[N0]);
+    CHECK(t.other_ok, "fix2 pin %d: the other copy loads in game (other_ok)", pin);
+    /* healthy transforms still unlock: the pristine corpus save of the same game */
+    memcpy(img, sav[N0], sizeof img);
+    memset(&t, 0, sizeof t); gen3_parse_into(img, G3_SAVE_FILE_SIZE, &t, sb1);
+    memcpy(sb2b, secp(img, t.slot, gen3_find_section(img, t.slot, 0)), sizeof sb2b);
+    (void)pk_read_party_auto(sb1, pm, &fr);
+    CHECK(gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b),
+          "fix2 pin %d: pristine %s stays unlocked", pin, NAMES[N0]);
+  }
+  /* every pristine corpus save, real detection, no false lock */
+  for (int g = 0; g < NG; g++) {
+    Gen3SaveInfo t; uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false;
+    memset(&t, 0, sizeof t); gen3_parse_into(sav[g], G3_SAVE_FILE_SIZE, &t, sb1);
+    memcpy(sb2b, secp(sav[g], t.slot, gen3_find_section(sav[g], t.slot, 0)), sizeof sb2b);
+    (void)pk_read_party_auto(sb1, pm, &fr);
+    CHECK(gen3_exact_ok_for(sav[g], G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b),
+          "fix2: pristine %s: no false lock through real detection", NAMES[g]);
+  }
+
+  /* fix2 finding 3 (M5): the OTHER copy is damaged with counter 0xFFFFFFFF, the intact shown copy has counter 0: the game's
+   * own wrap rule says 0 is NEWER, so the game loads OUR copy. Dropping `!wrap_ours_newer` would call `lo >= ls` and lock. */
+  g_cg = -1;
+  for (int g = 0; g < NG; g++) {
+    Gen3SaveInfo t;
+    memcpy(img, sav[g], sizeof img);
+    for (int sl = 0; sl < 2; sl++) for (int i = 0; i < 14; i++) {
+      uint8_t* q = secp(img, sl, i); uint8_t v = sl ? 0xFF : 0x00;
+      for (int k = 0; k < 4; k++) q[G3_OFF_COUNTER + k] = v;
+    }
+    secp(img, 1, 5)[G3_OFF_COUNTER] = 7;                   /* torn sector: slot 1 is damaged, and still the higher counter */
+    CHECK(parse(img, G3_SAVE_FILE_SIZE, &t), "%s mirrored wrap parses", NAMES[g]);
+    CHECK(t.slot == 0 && t.damaged_fallback && t.other_ok, "%s mirrored wrap: shown slot %d fallback %d other_ok %d", NAMES[g], t.slot, t.damaged_fallback, t.other_ok);
+    CHECK(!t.game_loads_other, "%s mirrored wrap (ours 0, other 0xFFFFFFFF): the game loads OURS, no lock (M5)", NAMES[g]);
+  }
+
+  /* fix2 finding 4 (M8): a nonzero tail whose 16-bit-lane sum cancels (+1 / -1 in two 32-bit words), so the checksum over
+   * the section still matches the stored one. (a) the OTHER copy erased: only gen3_slot_exact_ok's zero-tail loop can see it
+   * (all five games, ids 0 and 4). (b) the other copy intact: the strict zero-tail loop of the parse locks it (Emerald/FRLG
+   * sizes sit at the strict floor 3884/3848). */
+  for (int g = 0; g < NG; g++) for (int which = 0; which < 2; which++) {
+    Gen3SaveInfo in, t;
+    g_cg = g == 0 ? 0 : g <= 2 ? 1 : 2;
+    parse(sav[g], G3_SAVE_FILE_SIZE, &in);
+    memcpy(img, sav[g], sizeof img);
+    uint8_t* a = secp(img, in.slot, gen3_find_section(img, in.slot, which ? 4 : 0));
+    uint32_t n = which ? GZ4[g_cg] : GZ0[g_cg];
+    uint16_t before = gen3_checksum(a, G3_SECTOR_DATA_SIZE);
+    a[n] = 1; a[n + 4] = 0xFF; a[n + 5] = 0xFF; a[n + 6] = 0xFF; a[n + 7] = 0xFF;
+    CHECK(gen3_checksum(a, G3_SECTOR_DATA_SIZE) == before && gen3_checksum(a, (uint16_t)n) == before, "%s id%d: the cancelling tail leaves every checksum unchanged", NAMES[g], which ? 4 : 0);
+    memset(img + (uint32_t)(1 - in.slot) * G3_SLOT_BYTES, 0xFF, G3_SLOT_BYTES);       /* (a) other copy erased */
+    CHECK(parse(img, G3_SAVE_FILE_SIZE, &t) && t.ours_rejected && t.game_loads_other && !t.other_ok,
+          "%s id%d cancelling tail, other erased: exact zero-tail locks (rej %d)", NAMES[g], which ? 4 : 0, t.ours_rejected);
+  }
+  g_cg = -1;
+
+  /* (b) the other copy intact, parse ALONE (no per-game step): the strict zero-tail loop (floor 3884 / 3848) must see it */
+  g_cg = -1;
+  for (int g = 0; g < NG; g++) for (int which = 0; which < 2; which++) {
+    Gen3SaveInfo in, t;
+    parse(sav[g], G3_SAVE_FILE_SIZE, &in);
+    memcpy(img, sav[g], sizeof img);
+    uint8_t* a = secp(img, in.slot, gen3_find_section(img, in.slot, which ? 4 : 0));
+    uint32_t n = which ? 3852u : 3888u;
+    uint16_t before = gen3_checksum(a, G3_SECTOR_DATA_SIZE);
+    a[n] = 1; a[n + 4] = 0xFF; a[n + 5] = 0xFF; a[n + 6] = 0xFF; a[n + 7] = 0xFF;
+    CHECK(gen3_checksum(a, G3_SECTOR_DATA_SIZE) == before, "%s id%d: strict-floor cancelling tail leaves the 3968 sum unchanged", NAMES[g], which ? 4 : 0);
+    CHECK(parse(img, G3_SAVE_FILE_SIZE, &t) && t.ours_rejected && t.game_loads_other && t.other_ok,
+          "%s id%d cancelling tail, other intact: the strict zero-tail loop locks (rej %d)", NAMES[g], which ? 4 : 0, t.ours_rejected);
+  }
+
+  /* 5d. fix2 finding 1, the random-image harness: 8 bases x 20,000 images, the REAL chain (parse -> pk_read_party_auto ->
+   * version_guess -> gen3_exact_ok_for, no game passed in) against the model of the game's own loader for the base's TRUE
+   * game. A "wrong unlock" = the chain leaves the image editable while the game rejects the shown slot or loads the other. */
+  { static uint8_t base8[8][G3_SAVE_FILE_SIZE];
+    static const int tg[8] = {0, 1, 1, 2, 2, 2, 2, 1};            /* true game: 0 Emerald, 1 FRLG, 2 RS */
+    static const int src[8] = {EM, FR, LG, RU, SA, RU, SA, FR};
+    for (int b = 0; b < 8; b++) {
+      memcpy(base8[b], sav[src[b]], sizeof base8[b]);
+      if (b == 5 || b == 6)                                       /* RS with a Battle-Tower-like word at 0xAC, game sums re-fixed */
+        for (int sl = 0; sl < 2; sl++) { uint8_t* a = secp(base8[b], sl, gen3_find_section(base8[b], sl, 0));
+          a[0xAC] = 0xC1; a[0xAD] = 0xCF; a[0xAE] = 0xD3; a[0xAF] = 0xFF;
+          uint16_t c = gen3_checksum(a, 2192); a[G3_OFF_CHECKSUM] = (uint8_t)c; a[G3_OFF_CHECKSUM + 1] = (uint8_t)(c >> 8); }
+      if (b == 7)                                                 /* FireRed with an emptied party (both slots) */
+        for (int sl = 0; sl < 2; sl++) { uint8_t* b1 = secp(base8[b], sl, gen3_find_section(base8[b], sl, 1)); memset(b1 + 0x34, 0, 4); fixck(b1); }
+    }
+    int wrong = 0, total = 0, locked_n = 0;
+    for (int b = 0; b < 8; b++) for (int it = 0; it < 20000; it++) {
+      g_cg = tg[b]; total++;
+      memcpy(img, base8[b], sizeof img);
+      if (tg[b] == 2) {                                           /* junk past the RS sizes the way the report's pin does, sums over 3968 */
+        int sl = (int)rnd(2);
+        if (rnd(3) == 0) { uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 0)); a[2192u + rnd(1692)] = (uint8_t)(1 + rnd(255)); fixck(a); }
+        if (rnd(3) == 0) { uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 4)); a[3136u + rnd(712)] = (uint8_t)(1 + rnd(255)); fixck(a); }
+      }
+      if (tg[b] == 1 && rnd(3) == 0) {                            /* FRLG: junk past 3876 / 3816, party emptied in a random slot */
+        int sl = (int)rnd(2);
+        uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 0)); a[3876u + rnd(8)] = (uint8_t)(1 + rnd(255)); fixck(a);
+        if (rnd(2)) { uint8_t* b1 = secp(img, sl, gen3_find_section(img, sl, 1)); memset(b1 + 0x34, 0, 4); fixck(b1); }
+      }
+      if (rnd(4) == 0) { int sl = (int)rnd(2); uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 0));   /* a random word at 0xAC, game sum re-fixed */
+        uint32_t w = rnd(2) ? 1u : (uint32_t)(rnd(1u << 24) << 8 | rnd(256)); memcpy(a + 0xAC, &w, 4);
+        if (tg[b] == 2) { uint16_t c = gen3_checksum(a, 2192); a[G3_OFF_CHECKSUM] = (uint8_t)c; a[G3_OFF_CHECKSUM + 1] = (uint8_t)(c >> 8); } else fixck(a); }
+      for (int m = (int)rnd(3); m > 0; m--) mutate(img);
+      Gen3SaveInfo t; memset(&t, 0, sizeof t);
+      if (!(gen3_parse_into(img, G3_SAVE_FILE_SIZE, &t, sb1) && t.valid)) continue;
+      bool lk = t.game_loads_other || t.counter_parity || t.counter_tie || t.ours_rejected;
+      if (!lk) {
+        uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false; int s0 = gen3_find_section(img, t.slot, 0);
+        if (s0 < 0) continue;
+        memcpy(sb2b, secp(img, t.slot, s0), sizeof sb2b);
+        (void)pk_read_party_auto(sb1, pm, &fr);
+        lk = !gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b);
+      }
+      if (lk) { locked_n++; continue; }
+      Oracle o; oracle(img, &o);
+      if (o.any && (o.loaded != t.slot || !o.ok[t.slot])) { wrong++; printf("  wrong unlock: base %d it %d slot %d loaded %d ok %d%d guess %d bases %d/%d\n", b, it, t.slot, o.loaded, o.ok[0], o.ok[1], (int)t.version_guess, t.bases_em, t.bases_rs); }
+    }
+    printf("host_zs354: P470 fix2 random-image harness (real detection): %d images, %d locked, wrong unlocks = %d\n", total, locked_n, wrong);
+    CHECK(wrong == 0, "random-image harness: %d wrong unlocks", wrong); }
+  g_cg = -1;
 
   printf("host_zs354: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
