@@ -1495,7 +1495,7 @@ impl-pending gb_paste_hook pending=slot-null-since-246
 # (a section-anchor global load, exactly _base_is_section_anchor's documented shape),
 # not an instance-field dereference. Exactly one assignment site in the whole codebase
 # (grep `app_src_readonly_set(` source/*.c): pdna_gen12.c:2543,
-# `app_src_readonly_set(pdna_gen12_why_locked, "Converted copy")`.
+# `app_src_readonly_set(pdna_gen12_why_locked, 0)` (P460 4270: note dropped).
 app_mon_menu_readonly argsites=1 -> pdna_gen12_why_locked
 # BACKLOG #157 CORRECTION: this line used to read
 # `party_list argsites=1 -> pdna_gen12_why_locked`, on the theory that

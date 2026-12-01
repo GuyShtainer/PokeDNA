@@ -498,6 +498,31 @@ static void test_serial_and_flags(void) {
 /*     path a corpus one would. */
 /* ============================================================================ */
 
+/* P460 4320: bc_gb2_item reads the Gen-2 held item (cell byte 13) from a native Gen-2 cell only. */
+static void test_gb2_item(void) {
+  GbEditMon m; uint8_t cell[BC_CELL_BYTES];
+  memset(&m, 0, sizeof m);
+  m.gen = GB_GEN2; m.rec[0] = 25; m.rec[1] = 0x8D; m.list_species = 25;   /* Pikachu holding LIGHT BALL */
+  memcpy(m.otname, "GUY\x50\x50\x50\x50\x50\x50\x50\x50", GB_NAME_BYTES);
+  memcpy(m.nick,   "PIKA\x50\x50\x50\x50\x50\x50\x50", GB_NAME_BYTES);
+  CHECK(bc_pack(&m, 0, BC_ORIGIN_GOLD, 0, 9001u, cell) == 0, "gb2_item: pack gen2");
+  CHECK(bc_gb2_item(cell) == 0x8D, "gb2_item: Gen-2 LIGHT BALL -> its id (got %u)", (unsigned)bc_gb2_item(cell));
+  m.rec[1] = 0;
+  CHECK(bc_pack(&m, 0, BC_ORIGIN_GOLD, 0, 9002u, cell) == 0, "gb2_item: pack gen2 no item");
+  CHECK(bc_gb2_item(cell) == 0, "gb2_item: Gen-2 without an item -> 0");
+  memset(&m, 0, sizeof m);
+  m.gen = GB_GEN1; m.rec[0] = 3; m.rec[1] = 0x8D; m.list_species = 3;    /* Gen-1 rec[1] is the HP high byte */
+  memcpy(m.otname, "GUY\x50\x50\x50\x50\x50\x50\x50\x50", GB_NAME_BYTES);
+  memcpy(m.nick,   "MON\x50\x50\x50\x50\x50\x50\x50\x50", GB_NAME_BYTES);
+  CHECK(bc_pack(&m, 0, BC_ORIGIN_RED, 0, 9003u, cell) == 0, "gb2_item: pack gen1");
+  CHECK(bc_gb2_item(cell) == 0, "gb2_item: Gen-1 (HP byte 0x8D) -> 0");
+  uint8_t g3[BC_CELL_BYTES]; memset(g3, 0x8D, sizeof g3);
+  CHECK(bc_gb2_item(g3) == 0, "gb2_item: a non-cell (Gen-3-shaped) record -> 0");
+  memset(g3, 0, sizeof g3); g3[BC_OFF_GEN] = 2; g3[BC_OFF_REC_LO + 1] = 0x8D;
+  CHECK(bc_gb2_item(g3) == 0, "gb2_item: non-native record with gen byte 2 and byte 13 set -> 0");
+  CHECK(bc_gb2_item(0) == 0, "gb2_item: NULL -> 0");
+}
+
 static void test_egg_and_item_directed(void) {
   /* Gen-2 egg: list byte 0xFD, record species field still the real species
    * (gen2_save.h: "the record keeps the real species"). */
@@ -1277,6 +1302,9 @@ int main(int argc, char** argv) {
 
   printf("== 2b. named regression: Crystal.sav uncaught party slots ==\n");
   regress_crystal_uncaught_box7();
+
+  printf("== 2c. P460 4320: bc_gb2_item ==\n");
+  test_gb2_item();
 
   printf("== 3. all-zero cell ==\n");
   test_zero_cell();

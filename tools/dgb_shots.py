@@ -11673,9 +11673,9 @@ def run_gbmon(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Session
     s.tap("A", settle=gb_shots.BIG_SETTLE)                  # same cell -> menu again
     s.shot("07_menu_holding_item", "#92: opening the cell's menu again already "
                                     "confirms the write on its own -- the header "
-                                    "now reads 'Converted copy / Holding an item' "
-                                    "(it read plain 'Converted copy' in shot 02, "
-                                    "before ITEM was used) -- gb_item_hook's write "
+                                    "now reads 'Holding an item' (P460 4270: the "
+                                    "old 'Converted copy' note line is gone for a "
+                                    "native GB mon; shot 02 had no such line; P460 4320: the left panel Item line names the picked item too) -- gb_item_hook's write "
                                     "landed on the in-EWRAM record, not just on the "
                                     "picker's own display")
 

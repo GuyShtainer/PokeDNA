@@ -1,6 +1,8 @@
 #ifndef UTF8_WALK_H
 #define UTF8_WALK_H
 
+#include <stdbool.h>
+
 /* Glyph-aware walking over a NUL-terminated text buffer that mixes three things a
  * PokeDNA name field can hold (BACKLOG #38):
  *
@@ -117,6 +119,11 @@ typedef enum {
  * (OSK_MAXLEN); `cap` is the caller's byte-buffer capacity, already clamped by
  * osk.c to `buf`'s real size before this is called. A key that cannot apply (the
  * buffer is full, the caret is already at an end) leaves everything unchanged. */
-void u8w_apply_key(char* buf, int* len, int* cpos, int maxlen, int cap, U8wOp op, char c);
+/* `max_glyphs` (P460 4300): 0 = no glyph limit; otherwise an INSERT is refused once u8w_count(buf) >= max_glyphs. */
+void u8w_apply_key(char* buf, int* len, int* cpos, int maxlen, int cap, U8wOp op, char c, int max_glyphs);
+
+/* May `buf` be committed? True with no limit (max_glyphs <= 0), when it holds <= max_glyphs glyphs, or when it is
+ * byte-identical to `seed` (an untouched over-long stored name comes back unchanged; an edited one is refused). */
+bool u8w_commit_ok(const char* buf, const char* seed, int max_glyphs);
 
 #endif /* UTF8_WALK_H */

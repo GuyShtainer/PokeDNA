@@ -111,14 +111,21 @@ int u8w_copy_capped(char* dst, int cap, const char* src) {
   return n;
 }
 
-void u8w_apply_key(char* buf, int* len, int* cpos, int maxlen, int cap, U8wOp op, char c) {
+bool u8w_commit_ok(const char* buf, const char* seed, int max_glyphs) {
+  if (!buf) return false;
+  if (max_glyphs <= 0) return true;                /* no glyph limit */
+  if (u8w_count(buf) <= max_glyphs) return true;
+  return seed && strcmp(buf, seed) == 0;           /* untouched over-long seed: hand it back unchanged */
+}
+
+void u8w_apply_key(char* buf, int* len, int* cpos, int maxlen, int cap, U8wOp op, char c, int max_glyphs) {
   if (!buf || !len || !cpos) return;
   switch (op) {
     case U8W_OP_INSERT:
       /* Every key on the OSK's own grid types one plain ASCII byte, which is
        * always its own whole glyph, so this never needs to split or merge a
        * sequence -- only the byte-capacity check matters. */
-      if (*len < maxlen) {
+      if (*len < maxlen && !(max_glyphs > 0 && u8w_count(buf) >= max_glyphs)) {
         int nl = u8w_insert_byte(buf, *len, cap, *cpos, c);
         if (nl >= 0) { *len = nl; (*cpos)++; }
       }

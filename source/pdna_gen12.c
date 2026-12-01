@@ -262,6 +262,7 @@ static void gb_build_slot(Gb12Mount* m, int box, int slot, uint8_t* rec, uint8_t
     *reason = (uint8_t)GB12_ERR_SPECIES;
     return;
   }
+  if (slot >= 0 && slot < GB12_SLOTS) m->item[slot] = in.held_item;   /* P460 4320 (Gen 1 leaves it 0) */
   gb12_render_rec(&in, &m->tgt, (uint32_t)box * 20u + (uint32_t)slot, rec, reason);
 }
 
@@ -401,7 +402,7 @@ uint8_t* pdna_gen12_page(Gb12Mount* m, int box) {
    * the page-in has to be a pure function of the box — never of whatever the buffer
    * happened to hold before, which is the property the determinism test pins. */
   memset(m->recs, 0, GB12_RECS_BYTES);
-  for (int s = 0; s < GB12_SLOTS; s++) m->reason[s] = (uint8_t)GB12_ERR_EMPTY;
+  for (int s = 0; s < GB12_SLOTS; s++) { m->reason[s] = (uint8_t)GB12_ERR_EMPTY; m->item[s] = 0; }
   m->loaded = box;                           /* set even if the read fails: an unreadable
                                               * box shows as empty, not as stale contents */
   int cap = 0, count = 0;
@@ -437,6 +438,15 @@ void pdna_gen12_box_name(const Gb12Mount* m, int box, char out[12]) {
    * read "GB BOX1" — two spellings for what is meant to look like the same thing. */
   put_str(out, 12, &pos, "GB BOX");
   put_uint(out, 12, &pos, (unsigned)(box + 1));
+}
+
+uint8_t pdna_gen12_item_of(const uint8_t* rec80) {
+  if (!g_m || !g_m->recs || !rec80) return 0;
+  const uint8_t* base = g_m->recs + 0x0004;
+  if (rec80 < base || rec80 >= base + (uint32_t)GB12_SLOTS * 80) return 0;
+  uint32_t d = (uint32_t)(rec80 - base);
+  if (d % 80u) return 0;
+  return g_m->item[d / 80u];
 }
 
 /* Why the record at `rec80` may not be copied, or NULL if it may.
@@ -6049,7 +6059,7 @@ static const AppSrcOps k_gb_ops_ro = {
  * run AFTER readonly_set, never before, or the ops table it just installed is wiped
  * out again. hint goes last (it depends on neither of the other two). */
 static void gb_session_ops_install(Gb12Mount* m) {
-  app_src_readonly_set(pdna_gen12_why_locked, "Converted copy");
+  app_src_readonly_set(pdna_gen12_why_locked, 0);  /* P460 4270: a native GB mon is not a converted copy; the why-line says it where it applies */
   app_src_ops_set(!g_ed ? &k_gb_ops_ro
                         : (g_ed->s.gen == GB_GEN2 ? &k_gb_ops_gen2 : &k_gb_ops_gen1));
   pdna_origin_box_set_hint(m->kind == GB12_SAVE_RBY ? PDNA_GEN1 : PDNA_GEN2);

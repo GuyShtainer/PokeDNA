@@ -440,7 +440,7 @@ static void test_edit_loop_random(void) {
       unsigned op = rnd_next(&rs) % 4;
       char c = kb[rnd_next(&rs) % (sizeof kb - 1)];
       U8wOp ops[4] = { U8W_OP_INSERT, U8W_OP_DELETE, U8W_OP_LEFT, U8W_OP_RIGHT };
-      u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, cap, ops[op], c);
+      u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, cap, ops[op], c, 0);
       if ((int)strlen(buf) != len) { len_ok = 0; if (first_bad_step < 0) first_bad_step = step; }
       if (cpos < 0 || cpos > len) { range_ok = 0; if (first_bad_step < 0) first_bad_step = step; }
       if (!on_boundary(buf, cpos)) { boundary_ok = 0; if (first_bad_step < 0) first_bad_step = step; }
@@ -459,6 +459,42 @@ static void test_edit_loop_random(void) {
   }
 }
 
+/* P460 4300: glyph limit inside the keyboard (u8w_apply_key max_glyphs + u8w_commit_ok). */
+#define TOSK_MAX 63
+static int try_insert(char* buf, int* len, int* cpos, int maxg, char c) {
+  int before = *len;
+  u8w_apply_key(buf, len, cpos, TOSK_MAX, TOSK_MAX + 1, U8W_OP_INSERT, c, maxg);
+  return *len != before;
+}
+
+static void test_glyph_limit(void) {
+  char buf[TOSK_MAX + 1]; int len, cpos;
+  /* "Abcdefg" is 7 glyphs; N=7 refuses an 8th. */
+  strcpy(buf, "Abcdefg"); len = 7; cpos = 7;
+  expect_int("N=7: 'h' refused at 7 ASCII glyphs", try_insert(buf, &len, &cpos, 7, 'h'), 0);
+  expect_str("N=7: buffer unchanged after the refusal", buf, "Abcdefg");
+  expect_int("N=0 (no limit): 'h' accepted", try_insert(buf, &len, &cpos, 0, 'h'), 1);
+  /* 7 mixed-width glyphs: e-acute, a "{5D}" escape, 5 ASCII. Bytes != glyphs. */
+  strcpy(buf, "\xC3\xA9{5D}abcde"); len = (int)strlen(buf); cpos = len;
+  expect_int("mixed seed counts 7 glyphs", u8w_count(buf), 7);
+  expect_int("N=7: mixed 7-glyph seed refuses another", try_insert(buf, &len, &cpos, 7, 'x'), 0);
+  strcpy(buf, "\xC3\xA9{5D}abcd"); len = (int)strlen(buf); cpos = len;
+  expect_int("mixed 6-glyph seed counts 6", u8w_count(buf), 6);
+  expect_int("N=7: mixed 6-glyph seed accepts one more", try_insert(buf, &len, &cpos, 7, 'x'), 1);
+  /* commit_ok: seed ABCDEFGHIJKL (12 glyphs), N=7. */
+  const char* seed = "ABCDEFGHIJKL";
+  strcpy(buf, seed); len = 12; cpos = 12;
+  expect_true("commit_ok: untouched over-long seed passes", u8w_commit_ok(buf, seed, 7));
+  u8w_apply_key(buf, &len, &cpos, TOSK_MAX, TOSK_MAX + 1, U8W_OP_DELETE, 0, 7);
+  expect_true("commit_ok: one DELETE (11 glyphs) is refused", !u8w_commit_ok(buf, seed, 7));
+  for (int i = 0; i < 4; i++) u8w_apply_key(buf, &len, &cpos, TOSK_MAX, TOSK_MAX + 1, U8W_OP_DELETE, 0, 7);
+  expect_int("down to 7 glyphs", u8w_count(buf), 7);
+  expect_true("commit_ok: 7 glyphs passes", u8w_commit_ok(buf, seed, 7));
+  expect_true("commit_ok: no limit always passes", u8w_commit_ok(seed, "", 0));
+  expect_true("commit_ok: over-long with no matching seed refused", !u8w_commit_ok(seed, "", 7));
+  expect_true("commit_ok: over-long with NULL seed refused", !u8w_commit_ok(seed, 0, 7));
+}
+
 int main(void) {
   test_ascii();
   test_utf8();
@@ -471,6 +507,7 @@ int main(void) {
   test_seed_full_and_caret_at_end();
   test_edit_loop_seed_commit();
   test_edit_loop_random();
+  test_glyph_limit();
 
   printf("\n%d/%d checks passed\n", checks - fails, checks);
   return fails ? 1 : 0;

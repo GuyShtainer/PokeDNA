@@ -186,7 +186,7 @@ static void ctr_edit_row(GbSession* s, GbGame g, int kind, bool* dirty) {
     case CTR_RIVAL: {
       char cur[GB_TEXT_MAX]; ctr_read_rival(s, g, cur);
       char b[GB_TEXT_MAX];
-      if (osk_input("RIVAL NAME", cur, b, sizeof b)) {
+      if (osk_input_glyphs("RIVAL NAME", cur, b, sizeof b, GB_OT_GLYPHS)) {
         bool changed = false;
         GbsStatus st = ctr_write_rival(s, g, b, &changed);
         if (st != GBS_OK) msg_wait("EDIT REFUSED", UI_WARN, gbs_status_text(st), 0);
