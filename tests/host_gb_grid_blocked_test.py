@@ -163,7 +163,7 @@ def check_cursor_skips_blocked(box_text: str) -> list[str]:
                            "box instead of wrapping (b200 review A1 regression)")
 
     # SWITCH_BOX clamps cur to the new box's own last real slot.
-    switch_body = code[code.find("#define SWITCH_BOX"):code.find("#define SWITCH_BOX") + 900]
+    switch_body = code[code.find("#define SWITCH_BOX"):code.find("#define SWITCH_BOX") + 1100]  # P452 M: box.flip perf_note joined the macro
     if "cap = box_cap(src, box)" not in switch_body or "cur >= cap" not in switch_body:
         violations.append("pdna_box.c: SWITCH_BOX no longer recomputes `cap` and "
                            "clamps `cur >= cap` on a box switch -- a box switch can "

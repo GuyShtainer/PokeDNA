@@ -411,7 +411,11 @@ static void draw_left(const PkMon* p) {
    * used immediately below, never stored past this function -- the shared-buffer rule
    * this file's own header (source/pdna_origin_art.c:339-347) documents. */
   PdnaArt art;
+  /* P452 M: the portrait fetch's own rollup ("perf box.hover xN"), on the MON slot, which is
+   * idle here (box.era's pass has ended; a name change flushes the old line first). */
+  perf_rep_begin(PERF_REP_MON, "box.hover");
   pdna_origin_art_portrait(p, 0, &art, 0);
+  perf_rep_end(PERF_REP_MON);
   rumble_io_resume();
   if (art.px) {
     int ax, ay;
@@ -4834,6 +4838,7 @@ int pdna_box(BoxSource* src) {
                                uint8_t* nr__ = src->records(nb__); \
                                if (!(src->is_bank && pdna_bank_box_unsaved(box))) { \
                                  box = nb__; recs = nr__; \
+                                 perf_note("box.flip", nb__); /* P452 N8: counted at the switch site */ \
                                  box_decode(src, recs, box); \
                                  cap = box_cap(src, box); \
                                  if (cur < 0 || cur >= COLS * ROWS) cur = 0; \
