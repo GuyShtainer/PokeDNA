@@ -860,14 +860,14 @@ static bool __attribute__((noinline)) icons_declined(void) {
  * byte .sav behaviour). Whichever of the three dir_* keys this call is NOT actively
  * writing is round-tripped from the file on disk rather than assumed empty, so an
  * unrelated settings change elsewhere (e.g. toggling rumble) can never erase a
- * folder memory this call didn't touch. That read reuses `buf` below (one
- * CFG_BUF_BYTES frame, not a second one from a nested helper call -- STACK ok
+ * folder memory this call didn't touch. The NEW content is built in cfg_write_file's
+ * buf (a separate noinline frame, P470-FF1), not here -- STACK ok
  * review: calling cfg_read_raw_key() three times here used to stack ITS OWN
  * CFG_BUF_BYTES frame on top of this function's, 24 B over budget). */
 /* BACKLOG #186: split out of cfg_save_ex (noinline) -- its own FIL + a CFG_BUF_BYTES
  * read buffer are only needed transiently, to harvest the 3 dir_* keys from the OLD
  * file before cfg_save_ex overwrites it; keeping them in a separate function lets the
- * compiler free that stack space before cfg_save_ex's OWN buf (used for the NEW
+ * compiler free that stack space before cfg_write_file's buf (a separate noinline frame, P470-FF1; the NEW
  * content) is even touched, instead of the two staying resident together for cfg_
  * save_ex's whole body (STACK ok review: this + browse_seed_cwd's extraction are
  * what bring the deepest chain back under budget). */
