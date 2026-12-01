@@ -589,6 +589,9 @@ static int mkdir_redirect_dir(const JrnFs* fs, const char* root) {
   int rc = mkdir_prefixes(fs, root);
   if (rc) return rc;
   if (pput(p, &n, root) || pput(p, &n, "/r")) return JRN_E_ARG;
+  if (fs_mkdir(fs, p) != 0) return JRN_E_IO;
+  n = 0;                                              /* <root>/o: the app's owner records (4250), same reason as r */
+  if (pput(p, &n, root) || pput(p, &n, "/o")) return JRN_E_ARG;
   return fs_mkdir(fs, p) == 0 ? 0 : JRN_E_IO;
 }
 
