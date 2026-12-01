@@ -473,6 +473,30 @@ static void t_magic_in_game(void) {
 }
 
 
+/* P451 review F2: DIFFERS then Replace on ONE job (the screen's loop). The compare pass uses game_pass 1; the
+ * Replace write pass must still run the in-game magic check, so it needs game_pass reset by fw_make. */
+static void t_replace_same_job_magic(void) {
+  FuseJob* j; FwStatus st; FILINFO fi; char xp[160]; static FIL f; UINT bw; uint8_t x = 0x5A;
+  make_base(0x3000, 0x1000, 51); make_game(0x40000, 52, "BPEE", 0);
+  vol_new(FM_FAT32, 2u * 40u * 2048u, 512);
+  seed_dummies(0); put_inputs();
+  expected_path(xp);
+  CHECK(session(false, &j) == FW_OK, "F2: first make");
+  CHECK(f_open(&f, xp, FA_WRITE | FA_OPEN_EXISTING) == FR_OK, "F2: open to damage");
+  f_write(&f, &x, 1, &bw); f_close(&f);                /* byte 0 flipped: full size, differs */
+  memcpy(s_game + 0x2001, "PDNAFUSE", 8);              /* the game now holds the record magic */
+  put_inputs();
+  j = fw_job_init(s_arena, sizeof s_arena, s_game_len, kind_any);
+  CHECK(fw_cleanup(j) == FW_OK, "F2: cleanup");
+  CHECK(fw_prepare(j, "/base.gba", "/game.gba") == FW_OK, "F2: prepare");
+  st = fw_make(j, false, NULL, NULL);
+  CHECK(st == FW_DIFFERS, "F2: first make expected FW_DIFFERS, got %s", fw_status_str(st));
+  st = fw_make(j, true, NULL, NULL);                   /* the SAME job, as the screen's Replace does */
+  CHECK(st == FW_ERR_MAGIC, "F2: replace on the same job expected FW_ERR_MAGIC, got %s", fw_status_str(st));
+  CHECK(f_stat(FW_TMP, &fi) == FR_NO_FILE, "F2: a tmp file is left");
+  fw_close(j);
+}
+
 /* ---- 8. icon_store keeps reading across a write --------------------------------------------- */
 static uint8_t s_icons[ART_ICONS_TOTAL_BYTES];
 static void t_icon_store(void) {
@@ -549,6 +573,7 @@ int main(void) {
   t_space_frag();
   t_already_differs();
   t_magic_in_game();
+  t_replace_same_job_magic();
   t_icon_store();
 
   printf("torn verdicts seen in the sweeps: %d\n", s_torn_seen);

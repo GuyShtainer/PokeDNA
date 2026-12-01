@@ -343,7 +343,7 @@ FwStatus fw_make(FuseJob* j, bool replace, SfProgressFn progress, void* uctx) {
   if (!j->cleaned) return FW_ERR_ORDER;
   if (!j->base.obj.fs || !j->game.obj.fs) return FW_ERR_BASE;
   j->progress = progress; j->uctx = uctx;
-  j->failed = false; j->magic_bad = false;
+  j->failed = false; j->magic_bad = false; j->game_pass = 0; j->have_tr = false;
   memset(&ex, 0, sizeof ex);
   ex.cmp = j->cmp; ex.uctx = j; ex.progress = fw_prog; ex.seen = NULL; ex.tmp = FW_TMP;
 
