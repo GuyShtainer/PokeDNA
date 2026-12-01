@@ -21,7 +21,7 @@
 #define SF_PATH_MAX 272
 
 /* The on-screen words for SF_ERR_ALIAS (D7); tests/host_textfit_test.c pins their width. */
-#define SF_ALIAS_STR "Card may be failing"
+#define SF_ALIAS_STR "Card may be failing; restart"
 
 typedef enum {
   SF_OK = 0,
@@ -40,7 +40,7 @@ typedef enum {
   SF_ERR_FRAG,     /* the pre-allocated file is in more runs than allowed    */
   SF_ERR_UNVERIFIED, /* the swap landed but the post-swap re-read could not vouch */
   /* ---- appended for P8 4330 (D7) ---- */
-  SF_ERR_ALIAS    /* a second name for one file was found AGAIN this session: write refused, "Card may be failing" */
+  SF_ERR_ALIAS    /* a second name for one file was found AGAIN this session: write refused, "Card may be failing; restart" */
 } SfStatus;
 
 const char* sf_status_str(SfStatus s);
