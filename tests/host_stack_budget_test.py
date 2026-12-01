@@ -3305,6 +3305,11 @@ def test_p470_memo_key_is_per_active_rule_set_and_denials_credit_only_path_ances
           _path_names(path) == ["R", "z_pc", "box", "strip"], _path_names(path))
     check("the denied branch alone drops strip (10+100)",
           sb.deepest_from("a_anc", E, S, {}, denied=[("a_anc", "strip")])[0] == 110)
+    E4 = {"a_anc": {"box", "big"}, "box": {"strip"}, "strip": set(), "big": set()}
+    S4 = {"a_anc": 10, "box": 100, "strip": 1000, "big": 500}
+    t4, p4, _c4 = sb.deepest_from("a_anc", E4, S4, {}, denied=[("a_anc", "strip")])
+    check("a path that stays inside the denied region is printed whole (path key = memo key): a_anc > big",
+          t4 == 510 and _path_names(p4) == ["a_anc", "big"], (t4, _path_names(p4)))
     # the same shape inside a declared recursive SCC {s1, s2}: the denied callee hangs off s2
     E2 = {"R": {"a_anc", "z_pc"}, "a_anc": {"s1"}, "z_pc": {"s1"}, "s1": {"s2"}, "s2": {"s1", "strip"},
           "strip": set()}
