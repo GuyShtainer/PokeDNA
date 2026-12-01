@@ -59,7 +59,7 @@ pin("the loop open site keys the reopen on order[i]",
 
 pin("the art events are drained in the browser loop (log_line stays off the gated chain)",
     main, lambda t: "app_iconrom_log_drain();" in t[t.index("for (;;) {\n    char path[PATH_MAX];"):] and "log_line" not in open(str(ROOT/"source"/"rom_fil_read.c")).read(),
-    lambda t: t.replace("app_iconrom_log_drain();", "", 1))
+    lambda t: (lambda k: t[:k] + t[k:].replace("app_iconrom_log_drain();", "", 1))(t.index("for (;;) {\n    char path[PATH_MAX];")))   # P8-G: the loop's own call (app_journal_rest now has one too, earlier in the file)
 
 # ---- every long-lived read-only FIL is accounted for (D3 risk 4: a new one must join this list) ----
 ic = rd("icon_store.c")
