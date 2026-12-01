@@ -3236,8 +3236,20 @@ def test_p470_denied_from_proofs_missing_token_or_file_fail_loudly():
     check("proof line present with its token -> no problems", sb.verify_denied_proofs(ok, d) == [])
     mut = [("a", "c", "v", 1, "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; } // GONE")]
     check("MUTANT: guard token removed/changed -> FATAL problem", len(sb.verify_denied_proofs(mut, d)) == 1)
-    check("line moved (token on another line) -> FATAL problem",
-          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 1, ok[0][6])], d)) == 1)
+    # P470-ENDFIX-A (end-review D2): a line that drifted is still proven when the token occurs exactly once.
+    moved_notes = []
+    check("line moved (token on another line, its ONLY occurrence) -> ok, with a re-point note",
+          sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 1, ok[0][6])], d, moved_notes) == []
+          and len(moved_notes) == 1 and "source/g.c:2" in moved_notes[0] and "re-point" in moved_notes[0])
+    check("line moved, no notes list given -> still ok (no crash)",
+          sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 1, ok[0][6])], d) == [])
+    with open(_os.path.join(d, "source", "dup.c"), "w") as f:
+        f.write("int x;\n  if (src->is_bank) { snd_deny(); return; }\n  if (src->is_bank) { snd_deny(); return; }\n")
+    dup_notes = []
+    check("MUTANT: token duplicated and off its line -> FATAL (ambiguous), no note",
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/dup.c", 1, ok[0][6])], d, dup_notes)) == 1 and dup_notes == [])
+    check("token removed from the whole file, off its line -> FATAL",
+          len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 1, "if (gone) { x; }")], d)) == 1)
     check("line past EOF -> FATAL problem",
           len(sb.verify_denied_proofs([("a", "c", "v", 1, "source/g.c", 99, ok[0][6])], d)) == 1)
     check("missing proof file -> FATAL problem",

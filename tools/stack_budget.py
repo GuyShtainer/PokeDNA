@@ -754,9 +754,13 @@ def guarded_total(deepest_total, heavy):
     return merged + ISR_BYTES, notes
 
 
-def verify_denied_proofs(rules, repo_root):
-    """Problems (strings) for every rule whose proof file/line is missing or whose line
-    does not contain its token. Empty list = every proof holds."""
+def verify_denied_proofs(rules, repo_root, notes=None):
+    """Problems (strings) for every rule whose proof file is missing or whose token is
+    gone or ambiguous. Empty list = every proof holds. A token that is not on its
+    pinned line but occurs EXACTLY ONCE in the file still proves the guard (the line
+    drifted after an edit above it): that appends a "re-point the line" note to `notes`
+    (when given) instead of a problem. A token that occurs twice or not at all stays a
+    problem: the guard was removed, or a second copy makes the proof ambiguous."""
     problems = []
     for anc, callee, _via, _sites, pf, pl, tok in rules:
         fp = os.path.join(repo_root, pf)
@@ -769,8 +773,15 @@ def verify_denied_proofs(rules, repo_root):
         if pl < 1 or pl > len(lines):
             problems.append(f"denied-from {anc} {callee}: {pf}:{pl} is past the end of the file")
         elif tok not in lines[pl - 1]:
-            problems.append(f"denied-from {anc} {callee}: {pf}:{pl} does not contain "
-                            f"token {tok!r} (the guard moved or was removed)")
+            hits = [i + 1 for i, text in enumerate(lines) if tok in text]
+            if len(hits) == 1:
+                if notes is not None:
+                    notes.append(f"denied-from {anc} {callee}: the guard token moved from {pf}:{pl} "
+                                 f"to {pf}:{hits[0]} (its only occurrence); re-point the proof line in stack_edges.txt")
+            else:
+                problems.append(f"denied-from {anc} {callee}: {pf}:{pl} does not contain "
+                                f"token {tok!r} and it occurs {len(hits)} times elsewhere in the file "
+                                f"(the guard was removed, or a second copy makes the proof ambiguous)")
     return problems
 
 
@@ -4202,7 +4213,10 @@ def main(argv):
         return 1
     if denied_rules:
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(args.edges_file)))
-        proof_problems = verify_denied_proofs(denied_rules, repo_root)
+        proof_notes = []
+        proof_problems = verify_denied_proofs(denied_rules, repo_root, proof_notes)
+        for pn in proof_notes:
+            print(f"NOTE {pn}", file=sys.stderr)
         if proof_problems:
             print("\n*** STACK_BUDGET DENIED-FROM PROOF FAILED: a `denied-from` rule's "
                   "source guard is gone or moved; refusing to hide that chain:", file=sys.stderr)
