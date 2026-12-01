@@ -10,6 +10,7 @@
 #include "log.h"
 #include "pdna_app.h"         /* app_arena_* -- the g_pc borrow Tier B rents          */
 #include "perf.h"             /* PERF_ICON -- which rung served, how expensively     */
+#include "rom_fil_read.h"    /* romfil_stale: FatFs's own mount-id test (P8 D3)    */
 #include "rom_mon.h"
 #include "rumble.h"           /* the GPIO freeze every SD/ROM read must be inside    */
 #include "sys.h"              /* EWRAM_BSS                                           */
@@ -502,6 +503,14 @@ static bool rom_fill_row(uint16_t row, uint8_t* dst, uint8_t* pal_out) {
  * same way a compiled .rodata array is. */
 static bool cache_fill_rows(uint16_t first, uint16_t n, uint8_t* dst) {
   if (s_is.suspended) return false;   /* the extraction latch outranks everything here */
+  /* P8 D3: a card re-mount (sf_remount) moves fs->id, so the held handle answers
+   * FR_INVALID_OBJECT from then on. Detect that with FatFs's own test and reopen once. This is
+   * NOT the glitch path below: it is not counted in ICON_REOPEN_MAX (a re-mount is a recovery,
+   * not a failing card) and does not spend the log rate limiter. */
+  if (s_is.fil_open && romfil_stale(&s_ic_fil)) {
+    log_line("icons: reopen after card re-mount");
+    if (!store_reopen()) return false;
+  }
   if (s_is.fil_open && art_icons_read_rows_fp(&s_ic_fil, first, n, dst)) return true;
 
   /* Either the read failed, or a previous failure already left us with no handle.

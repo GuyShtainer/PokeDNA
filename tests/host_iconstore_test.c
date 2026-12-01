@@ -3,7 +3,7 @@
  * cartridge dumps for the ROM rung.
  *
  *   cc -std=c11 -DFUSED_ROM_TEST -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
- *      tests/host_iconstore_test.c source/icon_store.c source/art_icons_cache.c \
+ *      tests/host_iconstore_test.c source/icon_store.c source/rom_fil_read.c source/art_icons_cache.c \
  *      source/fastseek.c source/rom_mon.c source/rom_map.c source/fused_rom.c source/fuse_core.c source/pdna_romver.c source/log.c lib/fatfs/ff.c \
  *      lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/his
  *
@@ -456,6 +456,30 @@ static void t_failures(void) {
   icon_store_reset(ICONS, 0);
   CHK(icon_store_rung() == ICON_RUNG_NONE, "a wrong-size icons.bin must not become a rung");
   CHK(icon_store_row(3) == 0, "...and must serve nothing");
+}
+
+/* ================= P8 D3: a card re-mount mid-session ============================ */
+/* sf_remount (f_mount of the same FATFS) moves fs->id; the held s_ic_fil then answers
+ * FR_INVALID_OBJECT. The store must notice (romfil_stale) and reopen itself, and that
+ * reopen must NOT spend the ICON_REOPEN_MAX glitch budget: five re-mounts in a row, each
+ * followed by a read of a row nothing cached, all succeed (the cap is 3). */
+static void t_remount(void) {
+  fresh_card(0);
+  build_content();
+  CHK(write_raw(ICONS, s_content, sizeof s_content), "remount: write icons.bin");
+  icon_store_reset(ICONS, 0);
+  CHK(icon_store_rung() == ICON_RUNG_CACHE, "remount: cache rung");
+  CHK(row_matches(icon_store_row(1), 1), "remount: row before the re-mount");
+  for (int i = 0; i < 5; i++) {
+    CHK(f_mount(&s_fs, "", 1) == FR_OK, "remount: re-mount %d", i);
+    uint16_t r = (uint16_t)(100 + i * 37);
+    CHK(row_matches(icon_store_row(r), r), "remount: row %u after re-mount %d must be served", r, i);
+  }
+  /* the glitch budget is intact: a one-shot read failure still gets its reopen */
+  rd_fail_read_at = 0;
+  (void)icon_store_row(300);
+  rd_fail_read_at = -1;
+  CHK(row_matches(icon_store_row(300), 300), "remount: glitch budget untouched (a later glitch still recovers)");
 }
 
 /* ================= the ROM rung, on Guy's real dumps ============================= */
@@ -1044,6 +1068,7 @@ int main(int argc, char** argv) {
   t_plan_sorted_order();
   t_plan_run_failure();
   t_failures();
+  t_remount();
   t_borrow_cache();
   t_borrow_leak();
   t_borrow_dirty();
