@@ -3163,6 +3163,119 @@ def test_b230_discriminator_is_actually_active():
     check("D1: an ABS symbol never claims address 0 (review D3)", 0 not in isa)
 
 
+def _denied_fixture():
+    """main -> pdna_bank_show -> pdna_box -> pcp_open (heavy) and main -> pc_entry -> pdna_box:
+    the nullable-field shape (the PC source sets the opener, the Bank leaves it NULL) as the
+    context-free call graph sees it -- one shared pdna_box, two entry paths."""
+    edges = {"main": {"pdna_bank_show", "pc_entry"}, "pdna_bank_show": {"pdna_box"},
+             "pc_entry": {"pdna_box"}, "pdna_box": {"pcp_open", "other"},
+             "pcp_open": {"leaf"}, "other": set(), "leaf": set()}
+    sizes = {"main": 10, "pdna_bank_show": 128, "pc_entry": 8, "pdna_box": 400,
+             "pcp_open": 100, "other": 20, "leaf": 500}
+    return edges, sizes
+
+
+def _path_names(path):
+    return [n for n, _b, _s in path]
+
+
+def test_p470_denied_from_drops_bank_path_keeps_pc_path():
+    edges, sizes = _denied_fixture()
+    est = {}
+    # the Bank branch alone, as top_n_chains would walk it
+    bank_plain, bpath, _ = sb.deepest_from("pdna_bank_show", edges, sizes, est)
+    check("no rule: the Bank path counts pcp_open (128+400+100+500)",
+          bank_plain == 1128 and "pcp_open" in _path_names(bpath))
+    applied = set()
+    rules = [("pdna_bank_show", "pcp_open")]
+    bank_d, bpath2, _ = sb.deepest_from("pdna_bank_show", edges, sizes, est,
+                                         denied=rules, denied_applied=applied)
+    check("rule: the Bank path no longer includes pcp_open", "pcp_open" not in _path_names(bpath2)
+          and bank_d == 128 + 400 + 20)
+    check("the applied denial is recorded (ancestor, caller, callee)",
+          applied == {("pdna_bank_show", "pdna_box", "pcp_open")})
+    # PC path through the SAME shared pdna_box is still counted (memo keyed per active rule set)
+    top = sb.top_n_chains("main", edges, sizes, est, n=2, denied=rules, denied_applied=set())
+    pc = [c for c in top if "pc_entry" in _path_names(c[1])][0]
+    bk = [c for c in top if "pdna_bank_show" in _path_names(c[1])][0]
+    check("PC chain still counts pcp_open+leaf (10+8+400+100+500)",
+          pc[0] == 1018 and "pcp_open" in _path_names(pc[1]))
+    check("Bank chain excludes pcp_open (10+128+400+20)",
+          bk[0] == 558 and "pcp_open" not in _path_names(bk[1]))
+
+
+def test_p470_denied_from_mutant_without_the_rule_brings_the_bank_chain_back():
+    edges, sizes = _denied_fixture()
+    top = sb.top_n_chains("main", edges, sizes, {}, n=2, denied=None)   # MUTANT: rule ignored
+    bk = [c for c in top if "pdna_bank_show" in _path_names(c[1])][0]
+    check("MUTANT (rule ignored): the Bank chain counts pcp_open again -> the property test is RED",
+          "pcp_open" in _path_names(bk[1]))
+
+
+def test_p470_denied_from_dead_rule_is_reported():
+    edges, sizes = _denied_fixture()
+    applied = set()
+    sb.top_n_chains("main", edges, sizes, {}, n=2,
+                    denied=[("pdna_bank_show", "nowhere_fn"), ("pdna_bank_show", "pcp_open")],
+                    denied_applied=applied)
+    dead = sb.dead_denied_rules([("pdna_bank_show", "nowhere_fn"), ("pdna_bank_show", "pcp_open")],
+                                applied)
+    check("a rule whose callee is on no chain is a dead rule; the live one is not",
+          dead == ["pdna_bank_show -> nowhere_fn"])
+    check("MUTANT: dead_denied_rules fed a fake 'applied' for it would hide it (so applied must be real)",
+          sb.dead_denied_rules([("a", "b")], {("a", "x", "b")}) == [])
+
+
+def test_p470_denied_from_proofs_missing_token_or_file_fail_loudly():
+    import tempfile, os as _os
+    d = tempfile.mkdtemp()
+    _os.makedirs(_os.path.join(d, "source"))
+    with open(_os.path.join(d, "source", "g.c"), "w") as f:
+        f.write("int x;\n  if (src->is_bank) { snd_deny(); return; }\n")
+    ok = [("a", "c", "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; }")]
+    check("proof line present with its token -> no problems", sb.verify_denied_proofs(ok, d) == [])
+    mut = [("a", "c", "source/g.c", 2, "if (src->is_bank) { snd_deny(); return; } // GONE")]
+    check("MUTANT: guard token removed/changed -> FATAL problem", len(sb.verify_denied_proofs(mut, d)) == 1)
+    check("line moved (token on another line) -> FATAL problem",
+          len(sb.verify_denied_proofs([("a", "c", "source/g.c", 1, ok[0][4])], d)) == 1)
+    check("line past EOF -> FATAL problem",
+          len(sb.verify_denied_proofs([("a", "c", "source/g.c", 99, ok[0][4])], d)) == 1)
+    check("missing proof file -> FATAL problem",
+          len(sb.verify_denied_proofs([("a", "c", "source/none.c", 1, "x")], d)) == 1)
+
+
+def test_p470_denied_from_parses_and_malformed_line_is_an_error():
+    import tempfile, os as _os
+    d = tempfile.mkdtemp(); ef = _os.path.join(d, "e.txt")
+    with open(ef, "w") as f:
+        f.write("denied-from A B proof=source/x.c:12 token=if (q) { r; }\n")
+    r = sb.load_denied_from(ef)
+    check("parses ancestor/callee/file/line/token",
+          r == [("A", "B", "source/x.c", 12, "if (q) { r; }")])
+    check("load_extra_edges skips it instead of calling it unrecognized",
+          sb.load_extra_edges(ef) is not None)
+    with open(ef, "w") as f:
+        f.write("denied-from A B proof=source/x.c token=x\n")
+    try:
+        sb.load_denied_from(ef); bad = False
+    except ValueError:
+        bad = True
+    check("a denied-from line with no proof line number is a ValueError, never skipped", bad)
+
+
+def test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold():
+    import os as _os
+    root = _os.path.join(_os.path.dirname(__file__), "..")
+    rules = sb.load_denied_from(_os.path.join(root, "tools", "stack_edges.txt"))
+    pairs = sorted({(a, c) for a, c, _f, _l, _t in rules})
+    check("exactly the two Bank party-strip pairs are denied (pcp_open_party_strip, party_strip_overlay.part.0)",
+          pairs == [("pdna_bank_show", "party_strip_overlay.part.0"),
+                    ("pdna_bank_show", "pcp_open_party_strip")])
+    check("every proof line in the real source holds today",
+          sb.verify_denied_proofs(rules, root) == [])
+
+
+
 def main():
     print("host_stack_budget_test.py")
     test_a_estimator_no_explosion()
@@ -3269,6 +3382,12 @@ def main():
     test_b167_key_distinguishes_artless_from_plain_nor()
     test_b167_sd_variant_line_parses()
     test_b167_mutation_broken_comparison_would_never_fatal()
+    test_p470_denied_from_drops_bank_path_keeps_pc_path()
+    test_p470_denied_from_mutant_without_the_rule_brings_the_bank_chain_back()
+    test_p470_denied_from_dead_rule_is_reported()
+    test_p470_denied_from_proofs_missing_token_or_file_fail_loudly()
+    test_p470_denied_from_parses_and_malformed_line_is_an_error()
+    test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold()
     print()
     if FAILURES:
         print(f"host_stack_budget_test: {len(FAILURES)} FAILED: {', '.join(FAILURES)}")

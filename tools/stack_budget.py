@@ -682,6 +682,12 @@ def load_denied_from(path):
     return rules
 
 
+def dead_denied_rules(pairs, applied):
+    """['anc -> callee'] for every (ancestor, callee) rule that skipped no edge at all."""
+    return [f"{a} -> {c}" for a, c in pairs
+            if not any(x == a and z == c for x, _y, z in applied)]
+
+
 def verify_denied_proofs(rules, repo_root):
     """Problems (strings) for every rule whose proof file/line is missing or whose line
     does not contain its token. Empty list = every proof holds."""
@@ -4170,8 +4176,7 @@ def main(argv):
         print(f"DENIED-FROM applied: on chains through {a}, {caller} -> {c} is not followed "
               "(proof lines verified)")
     if args.root == "main":
-        dead = [f"{a} -> {c}" for a, c in denied_pairs
-                if not any(x == a and z == c for x, _y, z in denied_applied)]
+        dead = dead_denied_rules(denied_pairs, denied_applied)
         if dead:
             print("\n*** STACK_BUDGET DEAD denied-from RULE(S): the callee is on no chain "
                   "through the ancestor, so the rule hides nothing and must be deleted: "
