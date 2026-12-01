@@ -169,8 +169,7 @@ FwStatus fw_prepare(FuseJob* j, const char* base_path, const char* game_path) {
   fw_close(j);
   if (f_open(&j->base, base_path, FA_READ) != FR_OK) return FW_ERR_BASE;
   bsize = (uint32_t)f_size(&j->base);
-  if (f_size(&j->base) < 0x100 || !fw_fil_read(&j->base, 0, hdr, sizeof hdr) ||
-      memcmp(hdr + 0xA0, "PokeDNA", 7) != 0) { fw_close(j); return FW_ERR_BASE; }
+  if (f_size(&j->base) < 0x100) { fw_close(j); return FW_ERR_BASE; }
   ff = fuse_rec_find(fw_fil_read, &j->base, bsize, j->scratch, FW_CHUNK, &j->rec_off, &rec,
                      &j->base_len);
   if (ff == FUSE_FIND_IO) { fw_close(j); return FW_ERR_IO; }
