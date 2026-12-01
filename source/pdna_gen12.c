@@ -6049,7 +6049,7 @@ static const AppSrcOps k_gb_ops_ro = {
  * run AFTER readonly_set, never before, or the ops table it just installed is wiped
  * out again. hint goes last (it depends on neither of the other two). */
 static void gb_session_ops_install(Gb12Mount* m) {
-  app_src_readonly_set(pdna_gen12_why_locked, "Converted copy");
+  app_src_readonly_set(pdna_gen12_why_locked, 0);  /* P460 4270: a native GB mon is not a converted copy; the why-line says it where it applies */
   app_src_ops_set(!g_ed ? &k_gb_ops_ro
                         : (g_ed->s.gen == GB_GEN2 ? &k_gb_ops_gen2 : &k_gb_ops_gen1));
   pdna_origin_box_set_hint(m->kind == GB12_SAVE_RBY ? PDNA_GEN1 : PDNA_GEN2);
