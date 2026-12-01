@@ -568,6 +568,77 @@ static void t_f4_refusal(int fi) {
   CHECK(armed == 0, "%s F4d: %d refusals left the retry blocked or the alias in place", fx_name[fi], armed);
 }
 
+/* P8-AN N3: the orphan-mode tests (m1c, m4d). An ORPHAN is the state a power cut inside the heal's own name removal leaves:
+ * P.tmp's long name is gone (f_stat(P.tmp) = no file) but its generated 8.3 alias ("BOX07~1.TMP") still owns P's chain.
+ * Found by cutting the heal at every sector, over 16 directory offsets (the SFN entry must land in a different sector
+ * from its LFN entries, so not every offset yields one). On success the volume IS the orphan state and rd_snapshot()
+ * holds it. FAT only: exFAT has no 8.3 alias, so no orphan. */
+static int make_orphan(int fi) {
+  int pad;
+  if (fx_fmt[fi] == FM_EXFAT) return 0;
+  for (pad = 0; pad < 16; pad++) {
+    unsigned long w0, span, k;
+    int i;
+    setup_write(fi);
+    for (i = 0; i < pad; i++) { char q[32]; snprintf(q, sizeof q, "/d/p%02d", i); fx_wr(q, s_a, 10); }
+    fx_remount(); sf_alias_heal_session_reset();
+    if (!make_alias(&OPS[0])) continue;
+    rd_snapshot(); w0 = rd_writes;
+    fx_knobs_off(); (void)sf_alias_heal(P ".tmp", P);
+    span = rd_writes - w0;
+    for (k = 0; k <= span + 1; k++) {
+      XcheckReport r;
+      rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      rd_cut_sectors = (long)k;
+      (void)sf_alias_heal(P ".tmp", P);
+      fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      xcheck_fs(&fx_fs, &r, NULL);
+      if (r.crosslinks && !fx_exists(P ".tmp")) { rd_snapshot(); return 1; }
+    }
+  }
+  return 0;
+}
+
+/* m1c: a refused KEEPER read in orphan mode must give SF_ERR_OPEN, never SF_OK. Oracle: an SF_OK answer must leave no
+ * cross-link behind (the orphan removed, or the refusal never hit). The mutant returns SF_OK with the orphan standing. */
+static void t_n3_m1c(int fi) {
+  unsigned long k, r0, span; int opens = 0, bad = 0;
+  if (!make_orphan(fi)) { CHECK(fx_fmt[fi] == FM_EXFAT, "%s N3 m1c: no orphan state found", fx_name[fi]); return; }
+  r0 = rd_reads; fx_knobs_off(); (void)sf_alias_heal(P ".tmp", P); span = rd_reads - r0;
+  for (k = 0; k <= span + 2; k++) {
+    SfStatus s1; XcheckReport r;
+    rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+    rd_fail_read_at = (long)k;
+    s1 = sf_alias_heal(P ".tmp", P);
+    fx_knobs_off(); fx_remount();
+    xcheck_fs(&fx_fs, &r, NULL);
+    if (s1 == SF_ERR_OPEN) opens++;
+    if (s1 == SF_OK && r.crosslinks) { bad++; printf("    %s N3 m1c k=%lu: SF_OK but the orphan name is still on the chain\n", fx_name[fi], k); }
+  }
+  CHECK(opens >= 1, "%s N3 m1c: no refused point gave SF_ERR_OPEN (cannot go RED)", fx_name[fi]);
+  CHECK(bad == 0, "%s N3 m1c: %d refused keeper reads answered SF_OK with the orphan standing", fx_name[fi], bad);
+}
+
+/* m4d: the lockout key is the ORIGINAL pair (P.tmp, P), taken before the orphan swap sets victim = keeper. After an
+ * orphan repair of (P.tmp, P): (a) heal(P.tmp, P) on a fresh alias is the SAME pair and must refuse (the mutant keyed it
+ * as (P, P), so it repairs); (b) heal(P, P) on a real alias is a DIFFERENT pair and must repair (the mutant refuses it;
+ * run last, since removing P by that repair ends the test). */
+static void t_n3_m4d(int fi) {
+  SfStatus st;
+  XcheckReport r;
+  if (!make_orphan(fi)) { CHECK(fx_fmt[fi] == FM_EXFAT, "%s N3 m4d: no orphan state found", fx_name[fi]); return; }
+  rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+  st = sf_alias_heal(P ".tmp", P);
+  fx_remount(); xcheck_fs(&fx_fs, &r, NULL);
+  CHECK(st == SF_OK && r.crosslinks == 0, "%s N3 m4d: the orphan repair -> %s, crosslinks=%d", fx_name[fi], sf_status_str(st), (int)r.crosslinks);
+  alias_to(fi, P ".tmp", P);
+  st = sf_alias_heal(P ".tmp", P);
+  CHECK(st == SF_ERR_ALIAS && fx_exists(P ".tmp"), "%s N3 m4d: the SAME pair (P.tmp,P) again refuses and touches nothing -> %s", fx_name[fi], sf_status_str(st));
+  alias_to(fi, P ".bak", P);
+  st = sf_alias_heal(P, P);
+  CHECK(st == SF_OK, "%s N3 m4d: heal(P,P) on a real alias after an orphan repair of (P.tmp,P) -> %s (must repair: a different pair)", fx_name[fi], sf_status_str(st));
+}
+
 /* F2e mode switch: a rolling backup aliased on .baktmp, then a full shelf, and the reverse. */
 static void t_f2e_modes(int fi) {
   XcheckReport r;
@@ -620,6 +691,8 @@ int main(void) {
     t_f1_read_refusal(fi);
     t_f4_key(fi);
     t_f4_refusal(fi);
+    t_n3_m1c(fi);
+    t_n3_m4d(fi);
     t_log(fi, 1);
     t_log(fi, 0);
     t_bank_meta(fi);
