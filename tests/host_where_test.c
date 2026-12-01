@@ -187,6 +187,39 @@ static void t_d2_log(int fi) {
   printf("  %s d2_log: found at k=%lu\n", fx_name[fi], k - 1);
 }
 
+/* F5 box-save sweep: sf_save_rolling_ok (box_save's call) with the cut at every sector of the backup + write. Whenever the
+ * write ends in SF_ERR_RENAME the where-result must be the truth a fresh mount sees (never UNKNOWN: reads work, never a
+ * false NEITHER = "BOX LOST"); then a reboot, the user's retry must succeed and xcheck must be clean. */
+static void t_f5_box_sweep(int fi) {
+  unsigned long w0, span, k;
+  int renames = 0, bad = 0, lost = 0;
+  setup(fi);
+  rd_snapshot();
+  w0 = rd_writes; { SfWhere w = (SfWhere)-1; (void)sf_save_rolling_ok(P, s_b, N, &w); } span = rd_writes - w0;
+  for (k = 0; k <= span + 1; k++) {
+    SfWhere w = (SfWhere)-1, t;
+    bool ok;
+    XcheckReport r;
+    rd_restore(); fx_knobs_off(); fx_remount(); sf_remount_session_reset(); sf_alias_heal_session_reset();
+    rd_cut_sectors = (long)k; rd_cut_torn = 0;
+    ok = sf_save_rolling_ok(P, s_b, N, &w);
+    if (w != (SfWhere)-1) {
+      renames++;
+      t = truth_now();                              /* quiet card, fresh mount (this clears the cut) */
+      if (w != t || (!ok && w == SF_WHERE_NEITHER && t != SF_WHERE_NEITHER)) { bad++; printf("    %s k=%lu: where=%s truth=%s\n", fx_name[fi], k, WN[w], WN[t]); }
+      if (w == SF_WHERE_NEITHER) lost++;
+    }
+    fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+    if (!sf_save_rolling_ok(P, s_b, N, &w) || !fx_holds(P, s_b, N, s_t)) { bad++; printf("    %s k=%lu: retry after the reboot failed\n", fx_name[fi], k); }
+    r = fx_xcheck("F5 box sweep");
+    if (r.errors) { bad++; printf("    %s k=%lu: volume bad after the retry\n", fx_name[fi], k); }
+    (void)ok;
+  }
+  CHECK(renames >= 1, "%s: no refused-rename point (F5 sweep cannot go RED)", fx_name[fi]);
+  CHECK(bad == 0, "%s F5: %d sweep points gave a wrong answer or a bad volume", fx_name[fi], bad);
+  printf("  %s F5 box sweep: span=%lu, rename-unconfirmed points=%d, LOST answers=%d (true neither), bad=%d\n", fx_name[fi], span, renames, lost, bad);
+}
+
 int main(void) {
   int fi;
   fill(s_a, N, 1); fill(s_b, N, 2);
@@ -196,6 +229,7 @@ int main(void) {
     t_where_remount(fi);
     t_remount_cap(fi);
     t_d2_log(fi);
+    t_f5_box_sweep(fi);
   }
   printf("host_where_test: %s (%d failed)\n", fails ? "FAIL" : "ok", fails);
   return fails ? 1 : 0;
