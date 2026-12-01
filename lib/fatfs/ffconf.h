@@ -56,7 +56,7 @@
 /  80 -> 84, which is still 4-aligned and so leaves lib/fatfs/diskio.c's DMA32 fast
 /  path alone. */
 
-#define FF_USE_EXPAND 0
+#define FF_USE_EXPAND 1
 /* This option switches f_expand function. (0:Disable or 1:Enable) */
 
 #define FF_USE_CHMOD 0

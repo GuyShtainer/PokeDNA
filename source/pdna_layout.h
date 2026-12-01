@@ -914,6 +914,17 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ROMWEL_L4      "Highly recommended, never required."
 #define PDNA_ROMWEL_L5      "Later: " PDNA_ROM_WHERE "."
 #define PDNA_ROMWEL_KEYS    "A = add now   B = no thanks"
+
+/* P451 lane B: Settings > Game ROM > Make fast copy (fuse). The notice is shown BEFORE the write and again on the
+ * Done screen, verbatim, in every build (the delta/VSD shot build included). One 3-line block, 5x7 text at x=12. */
+#define PDNA_FUSE_ROW        "Make fast copy (fuse)"
+#define PDNA_FUSE_TITLE      "FAST COPY"
+#define PDNA_FUSE_NOTICE_L1  "Use only a ROM you dumped from"
+#define PDNA_FUSE_NOTICE_L2  "your own cartridge. This file"
+#define PDNA_FUSE_NOTICE_L3  "contains it. Do not share it."
+#define PDNA_FUSE_DIRTY_L1   "Save or discard box changes first."
+#define PDNA_FUSE_TORN_L1    "Card needs a check on a PC"
+#define PDNA_FUSE_TORN_L2    "(chkdsk / First Aid). Nothing was deleted."
 #define PDNA_ROMWEL_PANEL_Y 22
 #define PDNA_ROMWEL_PANEL_H 108
 #define PDNA_ROMWEL_TITLE_Y 30

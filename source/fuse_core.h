@@ -132,4 +132,34 @@ FuseVerdict fuse_validate(RomReadFn read, void* ctx, uint32_t min_off,
 
 const char* fuse_verdict_name(FuseVerdict v);
 
+/* ---- lane B: locating the record in a BASE file, and the base CRC --------------- */
+/* fuse_rec_find scans a PokeDNA .gba FILE (read through `read`, `file_size` bytes) for
+ * the 16-byte locator record, the way tools/fuse_rom.py's locate_record does, but never
+ * reads more than FUSE_BASE_SCAN_MAX of it (a fused file is 17 MiB; the record is in the
+ * first ~1 MiB). Exactly ONE "PDNAFUSE" may occur in [0, bound): bound = the record's
+ * offset field when the record is non-zero (an already-fused file), else the whole file
+ * (capped). `scratch` is caller RAM (any size >= 64; 4-aligned address). */
+#define FUSE_BASE_SCAN_MAX 0x00400000u   /* 4 MiB */
+typedef enum {
+  FUSE_FIND_OK = 0,
+  FUSE_FIND_NONE,        /* no record in the file                         */
+  FUSE_FIND_MULTI,       /* two or more                                   */
+  FUSE_FIND_UNALIGNED,   /* the one hit is not 4-aligned                  */
+  FUSE_FIND_BADREC,      /* non-zero record with an insane offset / size  */
+  FUSE_FIND_IO           /* a read failed, or bad arguments               */
+} FuseFind;
+/* *rec_off = the record's file offset; *rec = its offset/size fields; *base_len = B for a
+ * clean file (the file size) or O for an already-fused one (the record's offset). */
+FuseFind fuse_rec_find(RomReadFn read, void* ctx, uint32_t file_size,
+                       void* scratch, uint32_t scratch_len,
+                       uint32_t* rec_off, FuseRec* rec, uint32_t* base_len);
+
+/* The trailer's base CRC: CRC32 of [0, O) with the record's offset and size fields set
+ * to zero (the magic kept). `data_len` bytes of the base really exist (read through
+ * `read`); the rest up to O is the 0xFF alignment pad. data_len <= O, rec_off + 16 <=
+ * data_len. `scratch`: 4-aligned, len a non-zero multiple of 4. Equals tools/fuse_rom.py's
+ * zlib.crc32 of the zero-record base + pad. */
+bool fuse_base_crc(RomReadFn read, void* ctx, uint32_t rec_off, uint32_t data_len,
+                   uint32_t O, void* scratch, uint32_t scratch_len, uint32_t* out);
+
 #endif /* FUSE_CORE_H */

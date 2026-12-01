@@ -66,6 +66,9 @@ bool browse_pick_spec(const BrowseSpec* spec, char* out, int cap);
  * the full path in out. Fails (false) when the arena is unavailable — i.e. unsaved
  * box moves are pending — as well as on cancel. Used by Settings > Game ROM. */
 bool app_pick_rom(char* out, int out_cap);
+/* The same .gba browser (and the same remembered folder) titled for choosing the PokeDNA build
+ * that Settings > GBA ROM > Make fast copy fuses a game onto. */
+bool app_pick_fuse_base(char* out, int out_cap);
 /* The same browser filtered to Game Boy battery files (.sav/.srm) for GB import. */
 bool app_pick_gb_save(char* out, int out_cap);
 /* The same browser filtered to Game Boy cartridge dumps (.gb/.gbc) — the runtime source

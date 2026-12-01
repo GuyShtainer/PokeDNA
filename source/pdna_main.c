@@ -22,6 +22,7 @@
 #include "flashsave.h"     /* emulator build: the save IS this ROM's own 128 KiB flash */
 #include "vsd.h"           /* BACKLOG #179: the harness-hosted virtual SD, spike A1    */
 #endif
+#include "fuse_write.h"    /* P451 lane B: the on-cart fused-file writer (Settings > Game ROM) */
 #include "sys.h"           /* EWRAM_BSS (idempotent; guarded)                          */
 #include "ff.h"
 #include "scan_cap.h"      /* BACKLOG #411: scan_dir's one-entry lookahead */
@@ -9225,6 +9226,193 @@ static void gb_rom_row_action(uint8_t gen) {
 
 #endif /* PDNA_DELTA */
 
+/* ===== P451 lane B: Settings > Game ROM > "Make fast copy (fuse)" (Omega only) ================
+ * Writes /PokeDNA/fused/PokeDNA-<CODE>-r<rev>-<base CRC>.gba: this build with the user's own game
+ * ROM appended, byte-identical to tools/fuse_rom.py (source/fuse_write.c is the engine; every byte
+ * of FatFs work is there, host-tested). This screen is only the flow + the words. Compiled in BOTH
+ * builds so the delta/VSD shot build can drive it; the whole job (context, both 8 KiB buffers,
+ * link map, cleanup table, the two picked paths) lives in ONE g_pc arena borrow, so the stack
+ * frame here is a handful of pointers (art_extract_screen's depth, never more). */
+typedef struct { FuseJob* j; u32 t0; int cancel; } FuseUi;
+
+static void fuse_notice(int y) {
+  ui_ptext_fit(8, y, 224, UI_WARN, PDNA_FUSE_NOTICE_L1);
+  ui_ptext_fit(8, y + 10, 224, UI_WARN, PDNA_FUSE_NOTICE_L2);
+  ui_ptext_fit(8, y + 20, 224, UI_WARN, PDNA_FUSE_NOTICE_L3);
+}
+
+/* title + up to three lines, then wait for A */
+static void fuse_msg(u16 col, const char* l1, const char* l2, const char* l3) {
+  ui_clear();
+  ui_text(4, 4, UI_TITLE, PDNA_FUSE_TITLE);
+  ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+  if (l1) ui_ptext_fit(8, 30, 224, col, l1);
+  if (l2) ui_ptext_fit(8, 44, 224, UI_TEXT, l2);
+  if (l3) ui_ptext_fit(8, 58, 224, UI_DIM, l3);
+  ui_text(8, UI_FOOTER_Y, UI_DIM, "A  OK");
+  wait_keys(KEY_A);
+}
+
+static void fuse_mb(char* out, u32 kb) {          /* "17.0 MB" */
+  siprintf(out, "%lu.%lu MB", (unsigned long)(kb / 1024u), (unsigned long)((kb % 1024u) * 10u / 1024u));
+}
+
+static bool fuse_progress(void* vctx, int pass, uint32_t done, uint32_t total) {
+  FuseUi* c = (FuseUi*)vctx;
+  if ((done & 0x1FFFFu) != 0 && done < total) return !c->cancel;     /* redraw every 128 KiB + at each end */
+  key_poll();
+  if (key_hit(KEY_B)) c->cancel = 1;
+  {
+    static const char* const k_pass[3] = { "Writing", "Checking", "Final check" };
+    char row[40]; u32 ms = perf_ms(perf_ticks() - c->t0);
+    u32 kbs10 = 0;
+    ui_clear();
+    ui_text(4, 4, UI_TITLE, PDNA_FUSE_TITLE);
+    ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+    siprintf(row, "%s   pass %d of 3", k_pass[pass < 0 ? 0 : pass > 2 ? 2 : pass], pass + 1);
+    ui_text(8, 24, UI_TEXT, row);
+    ui_panel(8, 38, 220, 12, UI_PANEL, UI_BORDER);
+    if (total) {
+      int w = (int)(((u64)done * 218u) / total);
+      if (w > 0) ui_fill_rect(9, 39, w > 218 ? 218 : w, 10, UI_OK);
+    }
+    siprintf(row, "%lu / %lu KB", (unsigned long)(done / 1024u), (unsigned long)(total / 1024u));
+    ui_text(8, 58, UI_DIM, row);
+    if (ms) kbs10 = (u32)((((u64)total * (u64)pass + done) * 10000ull) / 1024ull / ms);
+    siprintf(row, "%lu.%lu KB/s  %lu s", (unsigned long)(kbs10 / 10), (unsigned long)(kbs10 % 10), (unsigned long)(ms / 1000));
+    ui_text(8, 68, UI_DIM, row);
+    ui_text(8, UI_FOOTER_Y, UI_DIM, "B  cancel");
+  }
+  return !c->cancel;
+}
+
+/* Replace / delete with the file browser / cancel. 0 = Replace, 1 = browser, -1 = cancel. */
+static int fuse_differs_menu(void) {
+  static const char* const rows[3] = { "Replace it", "Delete it (file browser)", "Cancel" };
+  int sel = 0;
+  for (;;) {
+    int my, mh, i;
+    ui_clear();
+    ui_text(4, 4, UI_TITLE, PDNA_FUSE_TITLE);
+    ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+    ui_ptext_fit(8, 22, 224, UI_WARN, "A file with this name exists");
+    ui_ptext_fit(8, 34, 224, UI_WARN, "but it is not what we would write.");
+    ui_popup_vfit(3, 14, 18, 8, &my, &mh);
+    ui_panel(16, my + 20, 208, mh, UI_PANEL, UI_BORDER);
+    for (i = 0; i < 3; i++) {
+      int y = my + 20 + 6 + i * 14; bool s = (i == sel);
+      if (s) ui_panel(18, y - 1, 204, 13, UI_SEL, UI_TITLE);
+      ui_text(26, y, s ? UI_SELTEXT : UI_TEXT, rows[i]);
+    }
+    { u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
+      if (k & KEY_B) return -1;
+      if (k & KEY_UP)   sel = sel > 0 ? sel - 1 : 2;
+      else if (k & KEY_DOWN) sel = (sel + 1) % 3;
+      else if (k & KEY_A) return sel == 2 ? -1 : sel; }
+  }
+}
+
+static void fuse_err(FwStatus st, const FuseJob* j) {
+  char a[40], b[40];
+  switch (st) {
+    case FW_TORN:     fuse_msg(UI_WARN, PDNA_FUSE_TORN_L1, PDNA_FUSE_TORN_L2, 0); break;
+    case FW_ERR_SPACE:
+      fuse_mb(a, j->need_kb); fuse_mb(b, j->have_kb);
+      { char l[48]; siprintf(l, "need %s, have %s.", a, b);
+        fuse_msg(UI_WARN, "Not enough space:", l, 0); }
+      break;
+    case FW_ERR_FRAG: fuse_msg(UI_WARN, "Free space is too scattered.", "Copy the card's files off, format,", "copy back (or delete big files)."); break;
+    case FW_ERR_BASE: fuse_msg(UI_WARN, "Not a usable PokeDNA .gba.", 0, 0); break;
+    case FW_ERR_REC:  fuse_msg(UI_WARN, "This build cannot be fused.", "(no single locator record)", 0); break;
+    case FW_ERR_GAME: fuse_msg(UI_WARN, "Cannot read that game ROM.", "A Gen-3 ROM is exactly 16 MB.", 0); break;
+    case FW_ERR_KIND: fuse_msg(UI_WARN, "Not a retail Gen-3 ROM.", 0, 0); break;
+    case FW_ERR_TOOBIG: fuse_msg(UI_WARN, "Too large to fuse.", 0, 0); break;
+    case FW_ERR_MAGIC:  fuse_msg(UI_WARN, "The game contains the fuse marker.", "Refused.", 0); break;
+    case FW_ERR_DIR:    fuse_msg(UI_WARN, "Cannot use /PokeDNA/fused.", "(see the log)", 0); break;
+    case FW_ERR_UNVERIFIED: fuse_msg(UI_WARN, "Copy swapped in, final check failed.", "Delete it and run again (see log).", 0); break;
+    default:          fuse_msg(UI_WARN, "Write failed; nothing was replaced.", "(see the log)", 0); break;
+  }
+}
+
+static void fuse_write_screen(void) {
+  FuseJob* j; FwStatus st; FuseUi ui; bool replace = false;
+  if (!app_can_edit()) { fuse_msg(UI_DIM, "Needs EZ-Flash Omega DE.", "(EverDrive stays read-only)", 0); return; }
+  /* ONE borrow of the PC arena for the whole visit. Refused while box edits are unsaved. */
+  {
+    uint8_t* mem = app_arena_acquire(FW_ARENA_BYTES);
+    if (!mem) {
+      fuse_msg(UI_DIM, app_arena_held() ? "Close the open save first." : PDNA_FUSE_DIRTY_L1, 0, 0);
+      return;
+    }
+    j = fw_job_init(mem, FW_ARENA_BYTES, 0, 0);
+  }
+  if (!j) { app_arena_release(); return; }
+  st = fw_cleanup(j);
+  if (st != FW_OK) { fuse_err(st, j); goto out; }
+
+  fuse_msg(UI_TEXT, "Pick the PokeDNA .gba to fuse onto,", "then your own game ROM.", 0);
+  if (!app_pick_fuse_base(j->in_base, FW_IN_PATH)) goto out;
+  if (!app_pick_rom(j->in_game, FW_IN_PATH)) goto out;
+  if (f_stat(j->in_game, &j->fno) != FR_OK || j->fno.fsize != 0x01000000u) { fuse_err(FW_ERR_GAME, j); goto out; }
+  j->game_bytes = (u32)j->fno.fsize;
+
+  st = fw_prepare(j, j->in_base, j->in_game);
+  if (st != FW_OK) { fuse_err(st, j); goto out; }
+  st = fw_space(j);
+  if (st != FW_OK) { fuse_err(st, j); fw_close(j); goto out; }
+
+  {                                               /* the notice, BEFORE the write */
+    char l[40]; u16 k;
+    ui_clear();
+    ui_text(4, 4, UI_TITLE, PDNA_FUSE_TITLE);
+    ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+    ui_ptext_fit(8, 24, 224, UI_TEXT, j->name);
+    fuse_mb(l, j->need_kb); { char m[40]; siprintf(m, "Makes about %s in /PokeDNA/fused.", l); ui_ptext_fit(8, 36, 224, UI_DIM, m); }
+    fuse_notice(60);
+    ui_text(8, UI_FOOTER_Y, UI_DIM, "A  make it     B  cancel");
+    k = wait_keys(KEY_A | KEY_B);
+    if (k & KEY_B) { fw_close(j); goto out; }
+  }
+
+  for (;;) {
+    ui.j = j; ui.cancel = 0; ui.t0 = perf_ticks();
+    hb_arm(); rmbl_pause();
+    st = fw_make(j, replace, fuse_progress, &ui);
+    rmbl_resume(); hb_off();
+    if (st == FW_DIFFERS) {
+      int c = fuse_differs_menu();
+      if (c == 0) { replace = true; continue; }
+      if (c == 1) {                                /* the START menu there deletes; same folder memory */
+        fuse_msg(UI_TEXT, "Browse to /PokeDNA/fused, START >", "delete the file, then run this again.", 0);
+        (void)app_pick_rom(j->in_game, FW_IN_PATH);
+      }
+      break;
+    }
+    break;
+  }
+  if (st == FW_OK || st == FW_ALREADY) {
+    char l[48]; u32 ms = perf_ms(perf_ticks() - ui.t0);
+    snd_ok();
+    ui_clear();
+    ui_text(4, 4, UI_TITLE, st == FW_OK ? "FAST COPY DONE" : "ALREADY MADE");
+    ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+    ui_ptext_fit(8, 24, 224, UI_OK, j->name);
+    siprintf(l, st == FW_OK ? "written + verified, %lu s" : "verified byte for byte, %lu s", (unsigned long)(ms / 1000));
+    ui_ptext_fit(8, 36, 224, UI_TEXT, l);
+    fuse_notice(58);
+    ui_text(8, UI_FOOTER_Y, UI_DIM, "A  reboot now    B  back");
+    { u16 k = wait_keys(KEY_A | KEY_B);
+      fw_close(j); app_arena_release();
+      if (k & KEY_A) do_reboot();
+      return; }
+  }
+  if (st == FW_CANCELLED) { snd_back(); fuse_msg(UI_DIM, "Cancelled. Nothing was kept.", 0, 0); }
+  else if (st != FW_DIFFERS) { snd_error(); fuse_err(st, j); }
+  fw_close(j);
+out:
+  app_arena_release();
+}
+
 /* Compiled in EVERY build (outside the #ifndef PDNA_DELTA block that owns the SD-only
  * browse/register path): the emulator build reaches this screen straight from the
  * Settings "Game ROM" row, so the E4 shots can be captured there; nothing it calls
@@ -9352,7 +9540,8 @@ static inline __attribute__((always_inline)) void rom_row_menu(void) {
   char r_gb1[32], r_gb2[32];
   siprintf(r_gb1, "Gen 1 ROM: %s", app_gb_rom_path(PDNA_GEN1)[0] ? "set" : "not set");
   siprintf(r_gb2, "Gen 2 ROM: %s", app_gb_rom_path(PDNA_GEN2)[0] ? "set" : "not set");
-  const char* rows[6]; int act[6], nr = 0;
+#define ROMROW_MAX 7                                   /* Change/art/Gen1/Gen2/Sprites/Fuse/Cancel */
+  const char* rows[ROMROW_MAX]; int act[ROMROW_MAX], nr = 0;
   /* romhint F3: with no Gen-3 ROM registered there is nothing to "change" and no art to turn off -- the first row says
    * "not set" (same action: browse + register) and the art toggle is left out, parallel to the Gen 1/2 rows below. */
   const bool g3_reg = app_any_rom_registered();
@@ -9361,7 +9550,10 @@ static inline __attribute__((always_inline)) void rom_row_menu(void) {
   rows[nr] = r_gb1;                                              act[nr++] = 2;
   rows[nr] = r_gb2;                                              act[nr++] = 3;
   rows[nr] = "Sprites  >";                                       act[nr++] = 4;
+  if (app_can_edit()) { rows[nr] = PDNA_FUSE_ROW;                 act[nr++] = 5; }   /* P451 B: Omega only */
   rows[nr] = "Cancel";                                            act[nr++] = -1;
+  _Static_assert(ROMROW_MAX >= 7, "rom_row_menu: rows[]/act[] must hold every row incl. Fuse + Cancel");
+  if (nr > ROMROW_MAX) return;                                    /* runtime guard (never reached while the assert holds) */
   int sel = 0;
   for (;;) {
     int my, mh;
@@ -9412,6 +9604,7 @@ static inline __attribute__((always_inline)) void rom_row_menu(void) {
       else if (a == 2) { gb_rom_row_action(PDNA_GEN1); return; }
       else if (a == 3) { gb_rom_row_action(PDNA_GEN2); return; }
       else if (a == 4) { sprite_settings(); return; }
+      else if (a == 5) { fuse_write_screen(); return; }
       else return;                                                 /* cancel */
     }
   }
@@ -9566,7 +9759,7 @@ static void pdna_settings(void) {
 #ifdef PDNA_DELTA
         /* No SD => nothing to browse or register; the only live sub-screen of this
          * row in the emulator build is the E4 Sprites grid, so go straight there. */
-        sprite_settings();
+        if (vsd_attached()) fuse_write_screen(); else sprite_settings();   /* P451 B: the VSD shot build reaches the fuse screen */
 #else
         /* #402: a Game-Boy-only owner has no Gen-3 ROM (app_any_rom_registered() is Gen-3 by
          * design -- Yard visitors rely on that), but must still reach the Gen 1 / Gen 2 rows. */

@@ -47,6 +47,10 @@ const char* sf_status_str(SfStatus s) {
     case SF_ERR_PARSE:  return "parse/validate failed";
     case SF_ERR_RENAME: return "rename failed";
     case SF_ERR_LAYOUT: return "layout error";
+    case SF_ERR_CANCEL: return "cancelled";
+    case SF_ERR_SPACE:  return "no space";
+    case SF_ERR_FRAG:   return "too fragmented";
+    case SF_ERR_UNVERIFIED: return "not verified";
     default:            return "?";
   }
 }
@@ -468,6 +472,177 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
     return SF_ERR_RENAME;
   }
   return SF_OK;
+}
+
+/* ---- sf_write_verified_stream_ex ------------------------------------------------ */
+
+static bool ex_progress(SfStreamEx* ex, int pass, uint32_t done, uint32_t total) {
+  return !ex->progress || ex->progress(ex->uctx, pass, done, total);
+}
+
+/* Link-map run count of `path` (read-only handle: a write handle must never carry a map).
+ * Own frame (a FIL). Returns false when the map could not be built. */
+__attribute__((noinline))
+static bool ex_count_runs(const char* path, uint32_t* tbl, uint32_t items, uint32_t* runs) {
+  FIL f;
+  if (!tbl || items < 4 || f_open(&f, path, FA_READ) != FR_OK) return false;
+  tbl[0] = items;
+  f.cltbl = tbl;
+  FRESULT fr = f_lseek(&f, CREATE_LINKMAP);
+  uint32_t need = tbl[0];
+  f.cltbl = 0;
+  f_close(&f);
+  if (fr != FR_OK) return false;
+  *runs = (need >= 2) ? (need - 2) / 2 : 0;
+  return true;
+}
+
+/* Pre-allocate `tmp` to `len` bytes: f_expand (contiguous) first; failing that extend it
+ * normally and count the runs. Leaves the (full-size) tmp closed. */
+__attribute__((noinline))
+static SfStatus ex_prealloc(const char* tmp, uint32_t len, SfStreamEx* ex) {
+  FIL f;
+  ex->runs = 0; ex->contiguous = false;
+  if (f_open(&f, tmp, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return SF_ERR_OPEN;
+  FRESULT fr = f_expand(&f, (FSIZE_t)len, 1);
+  if (fr == FR_OK) {
+    ex->contiguous = true; ex->runs = 1;
+  } else {
+    /* denied: grow it the ordinary way so the chain can be counted BEFORE writing */
+    fr = f_lseek(&f, (FSIZE_t)len);
+    if (fr != FR_OK || f_tell(&f) != (FSIZE_t)len) {
+      f_close(&f); f_unlink(tmp); return SF_ERR_SPACE;
+    }
+  }
+  fr = f_sync(&f);                         /* a cut before this sync would leak the chain */
+  FRESULT fc = f_close(&f);
+  if (fr != FR_OK || fc != FR_OK) { f_unlink(tmp); return SF_ERR_WRITE; }
+  if (!ex->contiguous) {
+    if (!ex_count_runs(tmp, ex->clmt, ex->clmt_items, &ex->runs)) {
+      f_unlink(tmp); return SF_ERR_FRAG;
+    }
+    if (ex->max_runs && ex->runs > ex->max_runs) { f_unlink(tmp); return SF_ERR_FRAG; }
+  }
+  return SF_OK;
+}
+
+__attribute__((noinline))
+static SfStatus ex_write_all(const char* tmp, SfStreamFn src, void* ctx, uint32_t len,
+                             uint8_t* scratch, uint32_t chunk, SfStreamEx* ex, bool inplace) {
+  FIL f;
+  if (f_open(&f, tmp, inplace ? (FA_WRITE | FA_OPEN_EXISTING) : (FA_WRITE | FA_CREATE_ALWAYS)) != FR_OK)
+    return SF_ERR_OPEN;
+  SfStatus st = SF_OK;
+  uint32_t off = 0;
+  if (!ex_progress(ex, 0, 0, len)) st = SF_ERR_CANCEL;
+  while (st == SF_OK && off < len) {
+    uint32_t n = len - off; if (n > chunk) n = chunk;
+    if (!src(ctx, off, scratch, n)) { st = SF_ERR_READ; break; }
+    UINT bw = 0;
+    if (f_write(&f, scratch, n, &bw) != FR_OK || bw != n) { st = SF_ERR_WRITE; break; }
+    if (ex->seen) ex->seen(ex->uctx, 0, off, scratch, n);
+    off += n;
+    if (!ex_progress(ex, 0, off, len)) st = SF_ERR_CANCEL;
+  }
+  FRESULT fs = (st == SF_OK) ? f_sync(&f) : FR_OK;
+  FRESULT fc = f_close(&f);
+  if (st == SF_OK && (fs != FR_OK || fc != FR_OK)) st = SF_ERR_WRITE;
+  return st;
+}
+
+/* Compare `path` against src. pass = 1 (tmp) or 2 (final). Own frame. */
+__attribute__((noinline))
+static SfStatus ex_compare(const char* path, SfStreamFn src, void* ctx, uint32_t len,
+                           uint8_t* scratch, uint32_t chunk, SfStreamEx* ex, int pass) {
+  FIL f;
+  if (f_open(&f, path, FA_READ) != FR_OK) return SF_ERR_OPEN;
+  if (f_size(&f) != (FSIZE_t)len) { f_close(&f); return SF_ERR_VERIFY; }
+  SfStatus st = SF_OK;
+  uint32_t off = 0;
+  if (!ex_progress(ex, pass, 0, len)) st = SF_ERR_CANCEL;
+  while (st == SF_OK && off < len) {
+    uint32_t n = len - off; if (n > chunk) n = chunk;
+    if (!src(ctx, off, scratch, n)) { st = SF_ERR_READ; break; }
+    UINT br = 0;
+    if (f_read(&f, ex->cmp, n, &br) != FR_OK || br != n) { st = SF_ERR_READ; break; }
+    if (memcmp(scratch, ex->cmp, n) != 0) { st = SF_ERR_VERIFY; break; }
+    if (ex->seen) ex->seen(ex->uctx, pass, off, ex->cmp, n);
+    off += n;
+    if (!ex_progress(ex, pass, off, len)) st = SF_ERR_CANCEL;
+  }
+  f_close(&f);
+  return st;
+}
+
+/* Drop FatFs' sector window THROUGH A FRESH OPEN so the next read comes off the card.
+ * Never f_mount (that invalidates every open FIL, and icon_store/the ROM reader keep
+ * theirs open all session); never read obj.fs after f_close (it is zeroed there). */
+__attribute__((noinline))
+static bool ex_drop_window(const char* path) {
+  FIL v;
+  if (f_open(&v, path, FA_READ) != FR_OK) return false;
+  FATFS* fs = v.obj.fs;
+  f_close(&v);
+  if (!fs || fs->wflag) return false;               /* a dirty window: cannot vouch */
+  fs->winsect = (LBA_t)0 - 1;
+  return true;
+}
+
+SfStatus sf_write_verified_stream_ex(const char* path, SfStreamFn src, void* ctx,
+                                     uint32_t len, uint8_t* scratch, uint32_t chunk,
+                                     SfStreamEx* ex) {
+  if (!path || !src || !scratch || !ex || !ex->tmp || !ex->cmp || chunk == 0 || len == 0 ||
+      (((uintptr_t)scratch | (uintptr_t)ex->cmp) & 3u) || strcmp(path, ex->tmp) == 0)
+    return SF_ERR_LAYOUT;
+  const char* tmp = ex->tmp;
+  ex->runs = 0; ex->contiguous = false;
+
+  /* 0) pre-allocate, so an unaffordable file is refused before a byte is written */
+  bool inplace = false;
+  if (ex->prealloc) {
+    SfStatus pst = ex_prealloc(tmp, len, ex);
+    if (pst != SF_OK) return pst;
+    inplace = true;
+  }
+  /* 1) write pass. A failure after the tmp was created is this call's own debris. */
+  SfStatus st = ex_write_all(tmp, src, ctx, len, scratch, chunk, ex, inplace);
+  if (st != SF_OK) { if (st != SF_ERR_OPEN || inplace) f_unlink(tmp); return st; }
+
+  /* 2) compare pass: re-derive + re-read the tmp off the card */
+  st = ex_compare(tmp, src, ctx, len, scratch, chunk, ex, 1);
+  if (st != SF_OK) {
+    f_unlink(tmp);
+    return (st == SF_ERR_CANCEL) ? st : (st == SF_ERR_VERIFY ? SF_ERR_VERIFY : st);
+  }
+
+  /* 3) swap into place, then ask the card whether it landed */
+  f_unlink(path);
+  if (f_rename(tmp, path) != FR_OK) {
+    log_line("stream ex: rename %s -> %s failed; bytes kept in the tmp", tmp, path);
+    return SF_ERR_RENAME;
+  }
+  if (!swap_landed(path, tmp, len)) {
+    log_line("stream ex: card did not keep the rename - %s holds the verified bytes", tmp);
+    return SF_ERR_RENAME;
+  }
+
+  /* 4) final check: fresh window, full re-read of the FINAL file */
+  if (!ex_drop_window(path)) { log_line("stream ex: window drop refused"); return SF_ERR_UNVERIFIED; }
+  st = ex_compare(path, src, ctx, len, scratch, chunk, ex, 2);
+  if (st == SF_ERR_CANCEL) return st;       /* the file is complete and verified once already */
+  if (st != SF_OK) { log_line("stream ex: final re-read failed (%s)", sf_status_str(st)); return SF_ERR_UNVERIFIED; }
+  FILINFO fno;
+  if (f_stat(tmp, &fno) != FR_NO_FILE) return SF_ERR_UNVERIFIED;
+  return SF_OK;
+}
+
+SfStatus sf_verify_stream(const char* path, SfStreamFn src, void* ctx, uint32_t len,
+                          uint8_t* scratch, uint32_t chunk, SfStreamEx* ex) {
+  if (!path || !src || !scratch || !ex || !ex->cmp || chunk == 0 ||
+      (((uintptr_t)scratch | (uintptr_t)ex->cmp) & 3u))
+    return SF_ERR_LAYOUT;
+  if (!ex_drop_window(path)) return SF_ERR_OPEN;
+  return ex_compare(path, src, ctx, len, scratch, chunk, ex, 1);
 }
 
 /* Ask the card, do not guess. Pure reads; nothing here deletes or writes anything. */

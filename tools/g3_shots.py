@@ -737,6 +737,145 @@ def run_fuse_check(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     return s
 
 
+# ---- P451 lane B: the on-cart fuse writer (Settings > Game ROM > Make fast copy), on the virtual SD ----------------
+def _fw_raw_key(s: "Session", name: str, frames: int = 3) -> None:
+    """A key press WITHOUT tap()'s I/O quiesce (the writer streams for tens of thousands of frames)."""
+    from gb_shots import KEY
+    s.core.set_keys(raw=KEY[name])
+    s.run(frames)
+    s.core.set_keys(raw=0)
+    s.run(2)
+
+
+def _fw_has(s: "Session", text: str) -> bool:
+    return not gb_claims.check(s.screen.to_pil().convert("RGB"), claim=text)
+
+
+def _fw_to_screen(s: "Session") -> None:
+    print("  trace: START, RIGHT, DOWN x9, A (Settings), DOWN x3 (Game ROM), A")
+    s.tap("START", settle=BIG_SETTLE)
+    s.tap("RIGHT")
+    s.press_n("DOWN", 9)
+    s.tap("A", settle=BIG_SETTLE)
+    s.press_n("DOWN", 3)
+    s.tap("A", settle=BIG_SETTLE)
+
+
+def _fw_pick_both(s: "Session", tag: str) -> None:
+    s.run(60)
+    s.shot(f"{tag}01_intro", "fuse-write: the entry message (pick the PokeDNA .gba, then your own ROM)",
+           claim=["Pick the PokeDNA .gba to fuse onto,", "then your own game ROM."], allow_same=True)
+    print("  trace: A (intro -> base picker)")
+    s.tap("A", settle=BIG_SETTLE)
+    s.run(60)
+    s.shot(f"{tag}02_base_picker", "fuse-write: the base picker lists the root of the virtual card",
+           claim="Pick PokeDNA .gba:", allow_same=True)
+    print("  trace: DOWN x2 (-> PokeDNA-artless.gba), A")
+    s.press_n("DOWN", 2)
+    s.tap("A", settle=BIG_SETTLE)
+    s.run(60)
+    s.shot(f"{tag}03_game_picker", "fuse-write: the second picker (your own game ROM)",
+           claim="Pick .gba:", allow_same=True)
+    print("  trace: DOWN x1 (-> Emerald.gba), A")
+    s.press_n("DOWN", 1)
+    s.tap("A", settle=BIG_SETTLE)
+    s.run(300)
+
+
+def _fw_notice_shot(s: "Session", tag: str) -> None:
+    s.shot(f"{tag}04_notice", "fuse-write: the ONLY-own-ROM notice, the name and the size, BEFORE anything is written",
+           claim=["Use only a ROM you dumped from", "your own cartridge. This file", "contains it. Do not share it.",
+                  "PokeDNA-BPEE-r0-", "A  make it", "B  cancel"], allow_same=True)
+
+
+def run_fuse_write(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P451 lane B (docs/FUSE-DESIGN.md S5). `rom` = delta-artless fused with a save; G3_VSD = a FRESH 64 MB mkimg image
+    holding /PokeDNA-artless.gba and /Emerald.gba. Drives the whole writer, then the 'Already made' re-run."""
+    vimg = os.environ.get("G3_VSD")
+    if not vimg:
+        sys.exit("fuse-write: set G3_VSD to a mkimg image with /PokeDNA-artless.gba and /Emerald.gba patched in")
+    print("== P451 B fuse-write ==")
+    s = Session(core_mod, image_mod, rom, out_dir, "fw_", vsd_img=Path(vimg))
+    s.run(900)
+    _fw_to_screen(s)
+    _fw_pick_both(s, "")
+    _fw_notice_shot(s, "")
+    print("  trace: A (make it), then frames only (no taps) until the Done screen")
+    _fw_raw_key(s, "A")
+    seen = {}
+    frames = 0
+    while frames < 400000:
+        s.run(600)
+        frames += 600
+        for n in (1, 2, 3):
+            if n not in seen and _fw_has(s, f"pass {n} of 3"):
+                seen[n] = frames
+                s.run(900)
+                s.shot(f"05_pass{n}", f"fuse-write: progress, pass {n} of 3 (bar, KB, KB/s, elapsed, B cancel)",
+                       claim=[f"pass {n} of 3", "B  cancel"], allow_same=True)
+        if _fw_has(s, "FAST COPY DONE"):
+            break
+    print(f"  trace: passes first seen at frames {seen}, done after {frames} frames")
+    if sorted(seen) != [1, 2, 3]:
+        sys.exit(f"[FUSE-WRITE FAILED] saw passes {sorted(seen)}, want 1,2,3")
+    s.shot("06_done", "fuse-write: FAST COPY DONE, the name, written + verified, the notice again, A reboot / B back",
+           claim=["FAST COPY DONE", "PokeDNA-BPEE-r0-", "written + verified", "Use only a ROM you dumped from",
+                  "contains it. Do not share it.", "A  reboot now", "B  back"], allow_same=True)
+    print("  trace: B (back) then the same flow again for 'Already made'")
+    s.tap("B", settle=BIG_SETTLE)
+    s.shot("07_back", "fuse-write: B on the Done screen returns to the Settings list (Game ROM row selected)", allow_same=True)
+    print("  trace: A (Game ROM row again)")
+    s.tap("A", settle=BIG_SETTLE)
+    _fw_pick_both(s, "r_")
+    _fw_notice_shot(s, "r_")
+    _fw_raw_key(s, "A")
+    frames = 0
+    while frames < 400000 and not _fw_has(s, "ALREADY MADE"):
+        s.run(600)
+        frames += 600
+    print(f"  trace: ALREADY MADE after {frames} frames")
+    s.shot("08_already", "fuse-write: ALREADY MADE, verified byte for byte (nothing rewritten)",
+           claim=["ALREADY MADE", "PokeDNA-BPEE-r0-", "verified byte for byte"], allow_same=True)
+    s.vsd_flush()                                       # the card image on disk now holds /PokeDNA/fused/<name>
+    return s
+
+
+def run_fuse_write_differs(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
+    """P451 lane B: the output name already exists but one byte differs. G3_VSD = the fuse-write image with a
+    corrupted /PokeDNA/fused/<name> patched in. Verify-only finds the difference, offers Replace / Delete / Cancel;
+    Replace rewrites it and the Done screen reads FAST COPY DONE."""
+    vimg = os.environ.get("G3_VSD")
+    if not vimg:
+        sys.exit("fuse-write-differs: set G3_VSD to the image with the corrupted output file patched in")
+    print("== P451 B fuse-write-differs ==")
+    s = Session(core_mod, image_mod, rom, out_dir, "fwd_", vsd_img=Path(vimg))
+    s.run(900)
+    _fw_to_screen(s)
+    _fw_pick_both(s, "")
+    _fw_notice_shot(s, "")
+    print("  trace: A (make it) -> verify-only finds the difference")
+    _fw_raw_key(s, "A")
+    frames = 0
+    while frames < 400000 and not _fw_has(s, "A file with this name exists"):
+        s.run(600)
+        frames += 600
+    print(f"  trace: differs menu after {frames} frames")
+    s.shot("05_differs", "fuse-write-differs: the file exists but differs -> Replace it / Delete it (file browser) / Cancel",
+           claim=["A file with this name exists", "but it is not what we would write.", "Replace it",
+                  "Delete it (file browser)", "Cancel"], allow_same=True)
+    print("  trace: A (Replace it) -> rewrite")
+    _fw_raw_key(s, "A")
+    frames = 0
+    while frames < 400000 and not _fw_has(s, "FAST COPY DONE"):
+        s.run(600)
+        frames += 600
+    print(f"  trace: FAST COPY DONE after {frames} frames")
+    s.shot("06_done", "fuse-write-differs: after Replace, FAST COPY DONE (written + verified)",
+           claim=["FAST COPY DONE", "written + verified"], allow_same=True)
+    s.vsd_flush()
+    return s
+
+
 def panel_to_full(s: "Session") -> None:
     """P450-S5c: START on an empty tile now opens the see-through panel. The full-screen lists are its chooser's first line:
     SELECT (chooser), A on `View: panel` (flips to full screen), B (applies; the counts menu opens)."""
@@ -1381,7 +1520,7 @@ def main(argv=None) -> int:
                      choices=("osk", "flags", "contests", "daycare",
                               "b107-contest", "b107-contest-artless", "b218-gender-glyph",
                               "b225-party-mail", "y17-dex", "map-open", "maplists-menu", "maplists-ro", "maplists-panel", "maplists-sw", "maplist-marks",
-                              "fuse-boxes", "fuse-map", "fuse-notice", "fuse-wrong", "fuse-check"),
+                              "fuse-boxes", "fuse-map", "fuse-notice", "fuse-wrong", "fuse-check", "fuse-write", "fuse-write-differs"),
                      default=None,
                      help="run just ONE of this script's shot functions (BACKLOG #114's "
                           "pixel-parity proof uses --only daycare against a private --out "
@@ -1416,7 +1555,7 @@ def main(argv=None) -> int:
                   "maplists-panel": run_maplists_panel, "maplists-sw": run_maplists_sw,
                   "maplist-marks": run_maplist_marks,
                   "fuse-boxes": run_fuse_boxes, "fuse-map": run_fuse_map, "fuse-notice": run_fuse_notice,
-                  "fuse-wrong": run_fuse_wrong, "fuse-check": run_fuse_check}
+                  "fuse-wrong": run_fuse_wrong, "fuse-check": run_fuse_check, "fuse-write": run_fuse_write, "fuse-write-differs": run_fuse_write_differs}
     fns = (fn_by_name[a.only],) if a.only else (run_osk_rename, run_flags_sections, run_contests)
 
     ok, skipped = [], []

@@ -30,7 +30,12 @@ typedef enum {
   SF_ERR_BACKUP,   /* backup copy failed or mismatched               */
   SF_ERR_PARSE,    /* save did not validate                          */
   SF_ERR_RENAME,   /* final rename failed (temp left for recovery)   */
-  SF_ERR_LAYOUT    /* internal: bad offsets / sector math            */
+  SF_ERR_LAYOUT,   /* internal: bad offsets / sector math            */
+  /* ---- appended for the streamed-ex writer (P451); the values above never move ---- */
+  SF_ERR_CANCEL,   /* the progress callback asked to stop (nothing replaced) */
+  SF_ERR_SPACE,    /* the volume cannot hold the pre-allocation              */
+  SF_ERR_FRAG,     /* the pre-allocated file is in more runs than allowed    */
+  SF_ERR_UNVERIFIED /* the swap landed but the post-swap re-read could not vouch */
 } SfStatus;
 
 const char* sf_status_str(SfStatus s);
@@ -93,6 +98,45 @@ typedef bool (*SfStreamFn)(void* ctx, uint32_t off, uint8_t* dst, uint32_t want)
  * (see source/art_icons_extract.c). */
 SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
                                   uint32_t len, uint8_t* scratch, uint32_t chunk);
+
+/* ---- sf_write_verified_stream_ex: the big-file variant (P451 fuse writer) ----------
+ *
+ * Same invariant as sf_write_verified_stream (".tmp" -> byte-compare -> unlink -> rename ->
+ * card read-back), plus what a 17 MiB output needs:
+ *   - `chunk` up to the caller's own compare buffer (`cmp`), not SF_STREAM_CHUNK_MAX
+ *   - the tmp has a FIXED name (`tmp`) chosen by the caller
+ *   - optional pre-allocation (f_expand, then f_sync at once) and a run count: when the
+ *     card will not give one contiguous run the file is pre-extended, its runs counted with
+ *     a link map, and the call REFUSES (SF_ERR_FRAG) above `max_runs` before any byte is written
+ *   - progress + cancel per chunk, `seen` hook with every byte of each pass (for CRCs)
+ *   - a FINAL pass after the swap: the FatFs window is dropped through a FRESH open (never
+ *     f_mount: that would invalidate every open FIL), the final file is re-opened and re-read
+ *     in full against the generator. Anything short of that returns SF_ERR_UNVERIFIED.
+ * Passes reported to `progress`/`seen`: 0 = write, 1 = compare of the tmp, 2 = final check. */
+typedef bool (*SfProgressFn)(void* uctx, int pass, uint32_t done, uint32_t total);
+typedef void (*SfSeenFn)(void* uctx, int pass, uint32_t off, const uint8_t* buf, uint32_t n);
+typedef struct {
+  const char*  tmp;          /* required: the fixed tmp path                         */
+  uint8_t*     cmp;          /* required: compare buffer >= chunk, 4-aligned          */
+  bool         prealloc;     /* f_expand(len) first (contiguity) + run count          */
+  uint32_t*    clmt;         /* link-map table for the run count (needed if prealloc) */
+  uint32_t     clmt_items;   /* its capacity in DWORDs                                */
+  uint32_t     max_runs;     /* refuse above this many runs (0 = no limit)            */
+  SfProgressFn progress;     /* may be NULL; returns false to cancel                  */
+  SfSeenFn     seen;         /* may be NULL                                           */
+  void*        uctx;
+  /* outputs */
+  uint32_t     runs;         /* runs counted (1 when f_expand gave a contiguous file) */
+  bool         contiguous;   /* f_expand succeeded                                    */
+} SfStreamEx;
+SfStatus sf_write_verified_stream_ex(const char* path, SfStreamFn src, void* ctx,
+                                     uint32_t len, uint8_t* scratch, uint32_t chunk,
+                                     SfStreamEx* ex);
+/* Read-only: does `path` hold exactly the `len` bytes `src` produces? SF_OK or
+ * SF_ERR_VERIFY (differs / wrong size) / SF_ERR_OPEN / SF_ERR_READ / SF_ERR_CANCEL.
+ * Uses ex->cmp/progress/seen (pass number 1); ex->tmp is unused. */
+SfStatus sf_verify_stream(const char* path, SfStreamFn src, void* ctx, uint32_t len,
+                          uint8_t* scratch, uint32_t chunk, SfStreamEx* ex);
 
 /* After SF_ERR_RENAME: which file on the CARD actually holds buf(len)?
  *
