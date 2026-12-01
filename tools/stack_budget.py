@@ -113,9 +113,10 @@ ISR_BYTES = 64         # libtonc isr_master runs handlers on __sp_usr too (see a
 # review D2): the heaviest legitimate exemptions on file are flashcartio_activate at 248 B
 # and _EZFO_startUp at 224 B, so the real headroom under this cap is 8 B, NOT the 128 B an
 # earlier revision of this comment claimed. One added frame on that chain turns a
-# long-standing, correct exemption into an unfixable EXEMPTION TOO HEAVY -- at which point
-# #230's fix (b) (a heavy addrtaken-ok that accounts its own chain as an independent root)
-# is the answer, and it is still open. It still catches the reviewer's planted fixture: a literal
+# long-standing, correct exemption into an unfixable EXEMPTION TOO HEAVY -- P470 WALK landed
+# #230's fix (b): a heavy addrtaken-ok (own chain > this cap) is no longer a failure, its own
+# chain is max()-merged into the guarded total as an independent root (merge_heavy_exemptions),
+# so it can never hide stack. The cap is now only the "heavy" threshold. It still flags the reviewer's planted fixture: a literal
 # stored to a global then reloaded and called through a register (trap #5) whose own
 # worst chain is thousands of bytes.
 EXEMPT_MAX_DEEPEST = 256
@@ -686,6 +687,19 @@ def dead_denied_rules(pairs, applied):
     """['anc -> callee'] for every (ancestor, callee) rule that skipped no edge at all."""
     return [f"{a} -> {c}" for a, c in pairs
             if not any(x == a and z == c for x, _y, z in applied)]
+
+
+def merge_heavy_exemptions(deepest_total, heavy):
+    """(new_deepest, [note lines]): max() of the whole-program deepest and each heavy
+    `addrtaken-ok` function's own chain [(fn, own_total)]. Never lowers the deepest."""
+    notes = []
+    for fn, own_total in heavy:
+        raises = own_total > deepest_total
+        notes.append(f"HEAVY addrtaken-ok {fn}: own worst chain {format_num(own_total)} B counted "
+                     f"as an independent root (max-merge; "
+                     f"{'RAISES the deepest' if raises else 'does not raise the deepest'})")
+        deepest_total = max(deepest_total, own_total)
+    return deepest_total, notes
 
 
 def verify_denied_proofs(rules, repo_root):
@@ -4475,16 +4489,13 @@ def main(argv):
             overrides=frame_overrides, scc_of=scc_of)
         if own_total > EXEMPT_MAX_DEEPEST:
             heavy_exemptions.append((fn, own_total))
-    if heavy_exemptions:
-        print(f"\n*** STACK_BUDGET EXEMPTION TOO HEAVY: an `addrtaken-ok` exemption in "
-              f"{args.edges_file} may only cover functions whose own worst chain is <= "
-              f"{EXEMPT_MAX_DEEPEST} B (an unverified `addrtaken-ok` claim must not be "
-              "able to hide an arbitrarily heavy chain):", file=sys.stderr)
-        for fn, own_total in heavy_exemptions:
-            print(f"***   {fn}: own worst chain {format_num(own_total)} B", file=sys.stderr)
-        print("*** Fix: give it a real Struct.field @OFF in <caller> -> ... declaration.",
-              file=sys.stderr)
-        return 1
+    # P470 WALK (B230 fix (b)): a heavy `addrtaken-ok` no longer fails the run. Its own
+    # worst chain is counted as an independent root: guarded_total becomes the max() of
+    # the whole-program deepest and every such chain, so an exemption can excuse a
+    # false orphan but can never hide stack. Each merge is printed.
+    deepest_total, heavy_notes = merge_heavy_exemptions(deepest_total, heavy_exemptions)
+    for note in heavy_notes:
+        print(note)
 
     guarded_total = deepest_total + ISR_BYTES
     budget = stack_room - args.margin

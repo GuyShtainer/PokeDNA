@@ -3276,6 +3276,35 @@ def test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_pro
 
 
 
+def test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest():
+    """B230 fix (b): a 600 B `addrtaken-ok` chain (over the 256 B cap) is counted as an
+    independent root through max(); the deepest never goes DOWN, and rises only when the
+    exempted chain really is the heaviest."""
+    edges = {"heavy_shim": {"heavy_leaf"}, "heavy_leaf": set()}
+    sizes = {"heavy_shim": 200, "heavy_leaf": 400}
+    own, _p, _c = sb.deepest_from("heavy_shim", edges, sizes, {})
+    check("fixture: the exempted chain is 600 B, over EXEMPT_MAX_DEEPEST", own == 600 and own > sb.EXEMPT_MAX_DEEPEST)
+    d, notes = sb.merge_heavy_exemptions(500, [("heavy_shim", own)])
+    check("600 B heavy chain over a 500 B deepest: the deepest becomes 600 (max in effect)", d == 600)
+    check("the merge is printed (note names the function and the size)",
+          len(notes) == 1 and "heavy_shim" in notes[0] and "600" in notes[0] and "RAISES" in notes[0])
+    d2, notes2 = sb.merge_heavy_exemptions(13152, [("heavy_shim", own)])
+    check("600 B heavy chain under a 13,152 B deepest: the deepest is unchanged (never rises)",
+          d2 == 13152 and "does not raise" in notes2[0])
+    check("no heavy exemptions: identity", sb.merge_heavy_exemptions(13152, []) == (13152, []))
+    # MUTANT: a merge that skips the max() -- must be caught by the 600-over-500 check above
+    def mutant_merge(deepest, heavy):          # the real function with its max() removed
+        return deepest, []
+    md, _mn = mutant_merge(500, [("heavy_shim", own)])
+    check("MUTANT (max skipped): it returns 500, so the 'deepest becomes 600' property is RED on it",
+          md != 600 and d == 600)
+    import os as _os
+    src = open(_os.path.join(_os.path.dirname(__file__), "..", "tools", "stack_budget.py")).read()
+    check("main() calls the merge on the real heavy list (and no longer prints EXEMPTION TOO HEAVY)",
+          "merge_heavy_exemptions(deepest_total, heavy_exemptions)" in src
+          and "EXEMPTION TOO HEAVY: an" not in src)
+
+
 def main():
     print("host_stack_budget_test.py")
     test_a_estimator_no_explosion()
@@ -3388,6 +3417,7 @@ def main():
     test_p470_denied_from_proofs_missing_token_or_file_fail_loudly()
     test_p470_denied_from_parses_and_malformed_line_is_an_error()
     test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold()
+    test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest()
     print()
     if FAILURES:
         print(f"host_stack_budget_test: {len(FAILURES)} FAILED: {', '.join(FAILURES)}")
