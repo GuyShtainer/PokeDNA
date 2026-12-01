@@ -65,7 +65,7 @@ PY_TESTS = ["tests/host_maplist_borrow_sites_test.py", "tests/host_pickex_contra
             "tests/host_xfer_view_readonly_test.py", "tests/host_zc_sites_test.py",
             "tests/host_gb_claims_test.py", "tests/host_gb_open_direct_test.py",
             "tests/host_xfer_reconcile_sites_test.py", "tests/host_y9_target_restore_sites_test.py",
-            "tests/host_y10_togame_sites_test.py", "tests/host_y12_togame_gb_sites_test.py",
+            "tests/host_y10_togame_sites_test.py", "tests/host_paste_sweep_test.py", "tests/host_y12_togame_gb_sites_test.py",
             "tests/host_bank_meta_backup_sites_test.py", "tests/host_zw_sites_test.py", "tests/host_zy_fix_sites_test.py", "tests/host_p460_f1_sites_test.py",
             "tests/host_vsd_funnel_sites_test.py",
             "tests/host_clip_session_clear_test.py",

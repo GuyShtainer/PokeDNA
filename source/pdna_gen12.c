@@ -2191,7 +2191,7 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
     }
     found = xr_resolve_home(buf, len, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon));
     if (found < 0) return 0;                        /* no G3_HOME entry for this mon */
-    if (!gbsc_get(buf, len, found, &e) || e.state != XR_STATE_NONE) return 0;   /* only a plain entry restores */
+    if (!gbsc_get(buf, len, found, &e) || (e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING)) return 0;   /* a plain entry restores; so does a paste entry whose settle never landed (P470: the mon IS in this GB save) */
     if (!app_xfer_pending() || attempt == 1) break;
     /* An unpromoted transfer is pending: the same SAVE NOW? wall gb_bank_down_gen3's
      * 16(g) shows -- and the only thing keeping one entry from restoring twice pre-flush. */
@@ -3210,6 +3210,29 @@ gb_ledger_absent_heal(const char* path, uint64_t key, uint8_t* buf, uint32_t* le
   return 0;
 }
 
+/* P470-PASTE 2400 (Guy: "(a) Stamp, then claim"): the SETTLE of a paste's G3_HOME ledger entry. The entry is
+ * born XR_STATE_PENDING (destination unproven, never removable, S11.8) and this runs ONLY after gb_persist()
+ * really verified the Game Boy save. For a G3_HOME entry the "claim" is the settle to XR_STATE_NONE -- the state
+ * gb_g3home_restore_up (:2194) and app_xfer_promote's G3_HOME consume (pdna_main.c) expect of a landed entry.
+ * XR_STATE_CLAIMED is the Bank arm's end state for its NATIVE_HOME entries (xfer_down_claim_now) and is NOT used
+ * here: a CLAIMED G3_HOME entry would never restore. Best effort like its sibling: a failed rewrite leaves the
+ * entry PENDING (fail-safe; the next paste of the same mon says so, see gb_paste_write). `scratch`/`len`/`idx`
+ * are what the birth write left in g_ed->sidecar. */
+static void __attribute__((noinline))
+gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path) {
+  GbscEntry e;
+  if (!gbsc_get(scratch, len, idx, &e) || e.kind != XR_KIND_G3_HOME || e.state != XR_STATE_PENDING) {
+    log_line("gen12: paste settle: entry %d is not a PENDING G3_HOME", idx);
+    return;
+  }
+  if (gbsc_set_state(scratch, len, idx, XR_STATE_NONE) != 0) { log_line("gen12: paste settle: set_state failed"); return; }
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(path, scratch, len);
+  rmbl_resume();
+  if (wst != SF_OK) log_line("gen12: paste settle: rewrite failed for %s (entry stays PENDING)", path);
+  else              app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
+}
+
 /* The sidecar, then gbs_insert(), then the card -- shared by every Gen-3 -> Game Boy
  * landing (BACKLOG #246: gb_bank_down_g3 below is its only caller now; the menu-driven
  * gb_paste_hook this comment used to describe steps 6-8 of is deleted, along with the
@@ -3223,7 +3246,8 @@ gb_ledger_absent_heal(const char* path, uint64_t key, uint8_t* buf, uint32_t* le
  * only BAG/PC insert `g1_item` into the resident image, see below. */
 static bool __attribute__((noinline))
 gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
-               G3GbItemOutcome item_outcome, uint8_t g1_item) {
+               G3GbItemOutcome item_outcome, uint8_t g1_item, bool* item_stayed) {
+  if (item_stayed) *item_stayed = false;   /* P470-PASTE 2590: set only when a BAG/PC insert was refused cleanly and the item stayed behind */
   uint8_t dv4[4] = {
     gb_get_dv(mon, GB_ATK), gb_get_dv(mon, GB_DEF),
     gb_get_dv(mon, GB_SPE), gb_get_dv(mon, GB_SPC)
@@ -3311,6 +3335,16 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   if (paste_collide >= 0) {
     GbscEntry cand;
     if (gbsc_get(g_ed->sidecar, len, paste_collide, &cand) && cand.species_written == paste_nowdex) {
+      if (cand.state == XR_STATE_PENDING) {
+        /* P470-PASTE step 4 (F5a): a PENDING entry is never removable (S11.8) -- it is what a double failure left
+         * (the paste failed AND its undo failed). Name the leftover instead of the AMBIG wording, which would
+         * read as another live Pokemon. Nothing in the app clears this leftover yet (the Transfers panel gives G3_HOME rows no
+         * action); see backlog B468 (item 4680). Nothing is removed or rewritten. */
+        log_line("gen12: paste refused: PENDING leftover entry %d in %s", paste_collide, path);
+        snd_deny();
+        msg_wait(PDNA_SIDECAR_PENDING_TITLE, UI_WARN, PDNA_SIDECAR_PENDING_L1, PDNA_SIDECAR_PENDING_L2);
+        return false;
+      }
       snd_deny();
       msg_wait(PDNA_SIDECAR_AMBIG_TITLE, UI_WARN, PDNA_SIDECAR_AMBIG_L1, PDNA_SIDECAR_AMBIG_L2);
       return false;
@@ -3319,6 +3353,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
 
   GbscEntry e;
   gbsc_entry_from(&e, mon, orig80, epoch);
+  e.state = XR_STATE_PENDING;   /* P470-PASTE 2400: born PENDING (here, not in gbsc_entry_from: its other callers stay NONE); settled to NONE after gb_persist */
   int idx = gbsc_add(g_ed->sidecar, &len, GBSC_FILE_MAX, &e);
   if (idx < 0) {
     snd_deny();
@@ -3366,7 +3401,13 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   if (item_outcome == G3GB_ITEM_BAG || item_outcome == G3GB_ITEM_PC) {
     GbBagPocket pocket = (item_outcome == G3GB_ITEM_BAG) ? GBB_POCKET_ITEMS : GBB_POCKET_PC;
     GbBagOpStatus bst = gbb_insert_and_write(&g_ed->s, pocket, g1_item, 1);
-    if (bst != GBB_OK) {
+    if (bst == GBB_ERR_FULL || bst == GBB_ERR_BADID || bst == GBB_ERR_NOT_PRESENT || bst == GBB_ERR_QTY) {
+      /* P470-PASTE 2590: gbb_insert refused BEFORE any session write (it works on a local GbBag), so the
+       * image holds the mon and nothing else changed: the item stays behind and the mon still lands. The
+       * item is NOT lost -- it is in orig80, which the ledger entry written above keeps (original80). */
+      log_line("gen12: paste item (id 0x%02X, pocket %d) stays behind: %d", g1_item, (int)pocket, (int)bst);
+      if (item_stayed) *item_stayed = true;
+    } else if (bst != GBB_OK) {   /* GBB_ERR_ARG (a failed read) or GBB_ERR_WRITE (a partly written image) */
       gb_rollback();
       log_line("gen12: paste item insert (id 0x%02X, pocket %d) refused: %d",
                g1_item, (int)pocket, (int)bst);
@@ -3383,7 +3424,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * card holds" is true of the card-write (#else) half only -- the PDNA_DELTA half
    * REFUSES but KEEPS the edit for the rest of this session (there is no card to roll
    * back to; see gb_persist's own PDNA_DELTA branch). */
-  bool ok = gb_persist("bank-down");   /* #310: the plain Gen-3 Bank->GB drop reads "Transfer down" (gb_step_name), like xferup/xferdown */
+  bool persisted = gb_persist("bank-down");
+  bool ok = persisted;   /* #310: the plain Gen-3 Bank->GB drop reads "Transfer down" (gb_step_name), like xferup/xferdown */
 #ifdef PDNA_DELTA
   /* BACKLOG #292 (delta vehicle ONLY): the wall above is "no card", not "this paste is void" -- the mon is
    * in the resident image and stays there for the session, so the drop LANDED as far as this build's image
@@ -3391,6 +3433,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * The sidecar the paste wrote is kept (it describes the mon the image now holds). */
   ok = true;
 #endif
+  /* Settle ONLY on gb_persist's real verdict, never on the PDNA_DELTA-forced ok above. */
+  if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);
   if (!ok) gb_paste_sidecar_undo(path);
   return ok;
 }
@@ -4023,7 +4067,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   const bool copy = xg_cell_is_copy(cell80);
   if (gb_box_is_party(g_ed->s.gen, dst_box)) {
     snd_deny();
-    msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_PARTY_L1, 0);
+    boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_PARTY_L1, 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
 
@@ -4042,7 +4086,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   if (tc == 1) {                                                            /* decision 14 */
     snd_deny();
     char l1[64]; siprintf(l1, PDNA_XFER_TC_SPECIES_FMT, pk_species_name(tc_bad));
-    msg_wait(PDNA_XFER_TC_TITLE, UI_WARN, l1, 0);
+    boxoam_suspend(); msg_wait(PDNA_XFER_TC_TITLE, UI_WARN, l1, 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
   /* BACKLOG #212: `tc == 2` (the move-bound whole-cell refusal) can no longer fire --
@@ -4051,7 +4095,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
    * the loss screen, the same place gb_paste_hook applies its own fill). */
   if (g12 != GB12_OK) {                                                     /* 16(c)/(d) */
     snd_deny();
-    msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, gen12_reason_text(g12), 0);
+    boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, gen12_reason_text(g12), 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
   if (g3gb == G3GB_ERR_NEEDS_BASE) {                                        /* S5-C's own retry, verbatim shape */
@@ -4070,7 +4114,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
     if (bst == GB1BASE_NO_ROM) { snd_deny(); boxoam_suspend(); gb_gen12_norom_msg(GB_GEN1); boxoam_resume(); return BANK_DOWN_REFUSED; }
     if (bst != GB1BASE_OK) {
       snd_deny();
-      msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_GEN1_BADROM_L1, 0);
+      boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_GEN1_BADROM_L1, 0); boxoam_resume();
       return BANK_DOWN_REFUSED;
     }
     bdc_convert_gb_core(cell80, dst_gen, crystal, &g1base, &tc, &tc_bad, &g12, &g3gb, &mon, &loss,
@@ -4078,7 +4122,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   }
   if (g3gb != G3GB_OK) {
     snd_deny();
-    msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, g3gb_status_text(g3gb), 0);
+    boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, g3gb_status_text(g3gb), 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
 
@@ -4878,7 +4922,12 @@ BankDownResult gb_bank_down_g3(int dst_box, const uint8_t cell80[80]) {
     if (ch == GB_XFER_MAKE_LEGAL && fix) gb_set_level(&mon, fix_to);
   }
 
-  bool wok = gb_paste_write(&mon, dst_box, cell80, loss.item_outcome, g1_item); /* 6-8 */
+  bool item_stayed = false;
+  bool wok = gb_paste_write(&mon, dst_box, cell80, loss.item_outcome, g1_item, &item_stayed); /* 6-8 */
+  if (wok && item_stayed) {   /* P470-PASTE 2590: the mon landed, the bag had no room -- say so (no boxoam bracket: the caller's covers this call) */
+    snd_deny();
+    msg_wait(PDNA_SIDECAR_ITEMSTAY_TITLE, UI_WARN, PDNA_SIDECAR_ITEMSTAY_L1, PDNA_SIDECAR_ITEMSTAY_L2);
+  }
   return wok ? BANK_DOWN_LANDED : BANK_DOWN_REFUSED;
 }
 

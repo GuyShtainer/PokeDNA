@@ -123,6 +123,8 @@ def restore_kind_facts(body: str) -> tuple[bool, str]:
         return False, "must not touch NATIVE_HOME entries (the bridge arm's job)"
     if not re.search(r"state\s*!=\s*XR_STATE_NONE", body):
         return False, "no `state != XR_STATE_NONE` gate (only a plain entry restores)"
+    if not re.search(r"state\s*!=\s*XR_STATE_PENDING", body):
+        return False, "the gate must also let a PENDING paste entry restore (P470 D1: the settle never landed)"
     return True, "ok"
 
 
@@ -152,6 +154,8 @@ def promote_consume_facts(body: str) -> tuple[bool, str]:
         return False, "G3_HOME branch: the last entry must unlink the file"
     if "XR_STATE_NONE" not in seg:
         return False, "G3_HOME branch: must require a plain (NONE) entry"
+    if "XR_STATE_PENDING" not in seg:
+        return False, "G3_HOME branch: must also consume a PENDING paste entry (P470 D1)"
     return True, "ok"
 
 
@@ -338,6 +342,8 @@ def self_test() -> None:
          mutate(r, "app_xfer_pending_set(", "gbsc_remove(buf, &len, found); app_xfer_pending_set(")),
         ("MUT A3a: the state gate dropped", restore_kind_facts,
          re.sub(r"e\.state\s*!=\s*XR_STATE_NONE", "0", r)),
+        ("MUT D1a: restore gate drops PENDING", restore_kind_facts,
+         re.sub(r"e\.state\s*!=\s*XR_STATE_PENDING", "1", r)),
         ("MUT A3b: searches NATIVE_HOME too", restore_kind_facts, r + " XR_KIND_NATIVE_HOME"),
         # B
         ("MUT B1a: wrapper converts BEFORE the restore", wrapper_facts,
@@ -348,6 +354,8 @@ def self_test() -> None:
         # C
         ("MUT C1: consume writes before removing", promote_consume_facts,
          mutate(pr, "gbsc_remove(", "sf_write_verified(path, s_promote_buf, len); gbsc_remove(")),
+        ("MUT D1b: promote consume drops PENDING", promote_consume_facts,
+         pr.replace("XR_STATE_PENDING", "XR_STATE_NONE")),
         ("MUT C2: no G3_HOME branch", promote_consume_facts, pr.replace("XR_KIND_G3_HOME", "XR_KIND_XXX")),
         ("MUT C3: last entry not unlinked", promote_consume_facts, pr.replace("xh_unlink_ledger", "f_xunlink")),
         ("MUT C4a: the failure arm drops the key unconditionally (the #284 strand)", save_now_fail_facts,

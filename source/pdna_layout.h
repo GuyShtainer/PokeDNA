@@ -1731,6 +1731,16 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * (species/move/Egg/no-ROM) -- those already name the problem specifically; this one
  * is for the generic "it didn't land" cases only. */
 #define PDNA_SIDECAR_XFER_REFUSED_TITLE "TRANSFER REFUSED"
+/* P470-PASTE 2590: the Pokemon landed in the Game Boy save but its held item could not enter the bag (the pocket
+ * filled or the stack saturated between the loss screen and the write). The item is kept in the ledger entry. */
+#define PDNA_SIDECAR_ITEMSTAY_TITLE  "ITEM STAYED BEHIND"
+#define PDNA_SIDECAR_ITEMSTAY_L1     "The bag had no room, so the"
+#define PDNA_SIDECAR_ITEMSTAY_L2     "item stayed behind."
+/* P470-PASTE step 4: a paste whose own undo also failed leaves a PENDING ledger entry (never removable); the
+ * retry of the same Pokemon names it instead of the AMBIG wording. */
+#define PDNA_SIDECAR_PENDING_TITLE   "EARLIER TRANSFER"
+#define PDNA_SIDECAR_PENDING_L1      "An earlier transfer of this"
+#define PDNA_SIDECAR_PENDING_L2      "Pokemon did not finish."
 
 /* The transfer-down loss screen (pdna_gen12.c gb_paste_loss_screen): one short line per
  * Gen3ToGbLoss flag set, from a const {flag, text} table -- texts measured here.

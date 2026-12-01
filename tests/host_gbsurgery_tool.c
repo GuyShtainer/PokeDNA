@@ -1269,6 +1269,7 @@ static const char* bag_status_text(GbBagOpStatus st) {
     case GBB_ERR_FULL:       return "pocket is full";
     case GBB_ERR_BADID:      return "item id out of range";
     case GBB_ERR_QTY:        return "quantity out of range";
+    case GBB_ERR_WRITE:      return "bag write failed";
     default:                 return "unknown gb_bag status";
   }
 }

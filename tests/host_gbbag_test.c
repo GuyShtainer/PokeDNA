@@ -715,6 +715,19 @@ static void insert_and_write(const char* file, uint8_t expect_gen) {
   g_ran++;
   GbGame g = expect_gen == GB_GEN1 ? GBF_G_RED : GBF_G_GS; /* refined below once open */
 
+  /* P470-PASTE 2590/F4: a write failure has its own status, last in the enum, so a caller can tell "the image
+   * is untouched" (FULL/BADID/NOT_PRESENT/QTY, and ARG from a failed read) from "the image may be partly
+   * written" (GBB_ERR_WRITE). An unopened session is the ARG arm (nothing touched). The WRITE arm itself is
+   * driven by the gbb_write seam in tests/host_paste_sweep_test.py. */
+  {
+    GbSession z;
+    memset(&z, 0, sizeof z);
+    CHECKF(gbb_insert_and_write(&z, GBB_POCKET_ITEMS, 0x14u, 1) == GBB_ERR_ARG,
+           "%s: B3 an unopened session stays GBB_ERR_ARG (nothing touched)", file);
+    CHECKF(GBB_ERR_WRITE == GBB_ERR_QTY + 1 && GBB_ERR_WRITE != GBB_ERR_ARG,
+           "%s: B3 GBB_ERR_WRITE is a distinct value, last in the enum", file);
+  }
+
   /* -- success case: an id with room in Items -- */
   {
     GbSession s;
