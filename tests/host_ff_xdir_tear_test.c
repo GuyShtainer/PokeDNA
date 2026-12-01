@@ -385,27 +385,34 @@ static const int TEARS[5] = { 0, 128, 224, 256, 384 };
 #define NTEAR 5
 static unsigned long n_fatsec = 0;
 static DWORD fat_at(DWORD c) { unsigned char* f = rd_sector((unsigned)g_fs.fatbase + (unsigned)(c * 4 / 512)); unsigned o = (c * 4) % 512; return f[o] | (f[o+1] << 8) | (f[o+2] << 16) | ((DWORD)f[o+3] << 24); }
-static int fatsec_build(unsigned stretch_to) {   /* leaves the volume one create short of stretching /d into cluster stretch_to */
+static int fatsec_build(unsigned fill_to, unsigned detect, int pre) {   /* filler up to cluster fill_to; leaves the volume one create short of the one that allocates cluster `detect` to /d */
   FIL f; UINT bw; unsigned i; unsigned char b[512]; char nm[96];
   if (!mkvol(512)) { return 0; }
   if (f_mkdir(DIRP) != FR_OK) return 0;
   if (!wr(DIRP "/data1", (pat(b, 512, 3), b), 512)) return 0;            /* the folder's next stretch must fragment */
+  if (pre) {                                                               /* the folder is ALREADY FAT-chained (its first stretch done) before the filler runs */
+    DIR dd; DWORD sc;
+    if (f_opendir(&dd, DIRP) != FR_OK) return 0;
+    sc = dd.obj.sclust;
+    for (i = 0; i < 60 && fat_at(sc) == 0; i++) { snprintf(nm, sizeof nm, DIRP "/p%08u", i); if (!wr(nm, NULL, 0)) return 0; }
+    if (fat_at(sc) == 0) return 0;
+  }
   if (f_open(&f, "/filler", FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return 0;
   pat(b, 512, 5);
-  for (i = 0; i < 400 && g_fs.last_clst < stretch_to - 1; i++) if (f_write(&f, b, 512, &bw) != FR_OK || bw != 512) { f_close(&f); return 0; }
-  if (f_close(&f) != FR_OK || g_fs.last_clst != stretch_to - 1) { return 0; }
+  for (i = 0; i < 400 && g_fs.last_clst < fill_to; i++) if (f_write(&f, b, 512, &bw) != FR_OK || bw != 512) { f_close(&f); return 0; }
+  if (f_close(&f) != FR_OK || g_fs.last_clst != fill_to) { return 0; }
   for (i = 0; i < 400; i++) {                                              /* grow /d until the next create stretches into stretch_to */
     snprintf(nm, sizeof nm, DIRP "/g%08u", i);
     rd_snapshot(); rd_writes = 0;
     if (!wr(nm, NULL, 0)) { return 0; }
-    if (fat_at(stretch_to + 1) != 0) { rd_restore(); return 1; }   /* this create reached stretch_to+1 */
+    if (fat_at(detect) != 0) { rd_restore(); return 1; }   /* this create reached stretch_to+1 */
     if (i > 390) { return 0; }
   }
   return 0;
 }
-static void fatsec_probe(void) {
+static void fatsec_probe(unsigned fill_to, unsigned detect, int pre) {
   long W, k; int tear; unsigned i; XcheckReport r; char nm[96];
-  if (!fatsec_build(127)) { printf("FAIL: fatsec build\n"); fails++; return; }
+  if (!fatsec_build(fill_to, detect, pre)) { printf("FAIL: fatsec build\n"); fails++; return; }
   { unsigned long w0; knobs_off(); rd_snapshot(); w0 = rd_writes = 0; (void)w0;
     { char n2[96]; snprintf(n2, sizeof n2, DIRP "/g%08u", 999u); (void)wr(n2, NULL, 0); } W = (long)rd_writes; }
   if (W < 1) { printf("FAIL: fatsec op wrote nothing\n"); fails++; return; }
@@ -413,7 +420,7 @@ static void fatsec_probe(void) {
     rd_restore(); knobs_off(); remount();
     rd_cut_sectors = k; rd_cut_torn = TEARS[tear];
     snprintf(nm, sizeof nm, DIRP "/g%08u", 999u); (void)wr(nm, NULL, 0);
-    knobs_off(); snprintf(g_where, sizeof g_where, "[fatsec127 k=%ld tear=%d]", k, TEARS[tear]);
+    knobs_off(); snprintf(g_where, sizeof g_where, "[fatsec fill=%u new=%u k=%ld tear=%d]", fill_to, detect, k, TEARS[tear]);
     if (!remount()) { CHECK(0, "remount %s", g_where); continue; }
     xcheck_fs(&g_fs, &r, NULL);
     CHECK(r.errors == 0, "fatsec xcheck '%s' %s", r.first, g_where);
@@ -497,7 +504,8 @@ int main(void) {
   { unsigned poke; for (cs = 0; cs < 2; cs++) for (fr = 0; fr < 2; fr++) for (bi = 0; bi < 2; bi++) for (li = 0; li < 3; li++) for (j = 1; j < nents(LL[li]); j++) for (poke = 0; poke < 4; poke++) {
     Cfg c; memset(&c, 0, sizeof c); c.cs = CS[cs]; c.frag = fr; c.B = BB[bi]; c.j = j; c.L = LL[li]; legacy(&c, poke); } }
   samesec_probe(); printf("samesec rename probe: %lu cut cases\n", n_samesec);
-  fatsec_probe(); printf("fatsec probe (cluster 127 -> 128): %lu cut cases\n", n_fatsec);
+  fatsec_probe(126, 128, 0); printf("fatsec probe (FAT-chained folder, 127 -> 128 across a FAT sector end): %lu cut cases so far\n", n_fatsec);
+  fatsec_probe(63, 64, 1); printf("fatsec probe (new fragment link in a FAT sector's first 256 B, its EOC in the second): %lu cut cases total\n", n_fatsec);
   printf("legacy torn sets (older writer): %lu cases\n", n_legacy);
   /* coverage: the sweep must have reached the windows it claims to cover */
   CHECK(n_cut_fired > 1000, "cuts fired only %lu times", n_cut_fired);

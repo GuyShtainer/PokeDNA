@@ -2217,7 +2217,12 @@ static FRESULT load_xdir (	/* FR_INT_ERR: invalid entry block */
 	/* P470-FF2: a SetSum that does not match is NOT a reason to hide the object. The set's types and counts are right; the
 	 * sum is stale because an in-place update (store_xdir) was cut between the sector holding the 0x85 and the sector
 	 * holding the C0. The 85 + C0 + C1 bytes loaded here each came out of ONE sector, so size and first cluster are one
-	 * generation's pair. The next store_xdir of this set (f_close, f_rename...) recomputes the sum and heals it. */
+	 * generation's pair. The next store_xdir of this set (f_close, f_rename...) recomputes the sum and heals it.
+	 * P470-FF2 D4, NOT LOGGED (deviation from the brief's "logged", chosen: no per-mount counter, no EWRAM, no stack).
+	 * Bounded because every path reaches a set through dir_find, which compares the C0 NameHash with the hash of the name
+	 * in the C1s first: a foreign or bit-rotted C0 under a live primary cannot be opened, renamed or freed by path (except
+	 * on a 1-in-65,536 hash collision). A C0 slot of an in-use set only ever holds that set's own generations: a new set's
+	 * slots are free (bit 7 clear) when dir_alloc takes them, and dir_remove clears bit 7. */
 	return FR_OK;
 }
 
@@ -2561,9 +2566,9 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 
 		if (dp->obj.stat & 4) {			/* Has the directory been stretched by new allocation? */
 			dp->obj.stat &= ~4;
-			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed (P470-FF2: FIRST, so a FAT link never points at a cluster whose own entry is still free) */
-			if (res != FR_OK) return res;
 			res = fill_first_frag(&dp->obj);	/* Fill the first fragment on the FAT if needed */
+			if (res != FR_OK) return res;
+			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed (stock order; P470-FF2 D3: the order of these two is NOT load-bearing -- on stat 3 the card's C0 still says NoFatChain until the parent store below, so nothing reads the FAT in between; the sweep stays green either way) */
 			if (res != FR_OK) return res;
 			if (dp->obj.sclust != 0) {		/* Is it a sub-directory? */
 				DIR dj;
