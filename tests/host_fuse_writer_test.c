@@ -5,7 +5,7 @@
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
  *      tests/host_fuse_writer_test.c source/fuse_write.c source/fuse_core.c source/savefile.c source/rom_map.c source/pdna_romver.c \
- *      source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hfw && /tmp/hfw
+ *      source/icon_store.c source/art_icons_cache.c source/fastseek.c source/rom_mon.c source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hfw && /tmp/hfw
  *
  * Pins (docs/FUSE-DESIGN.md section 10, lane B):
  *   - identity: the writer's file is cmp-identical to tools/fuse_rom.py's, at full size;
@@ -15,7 +15,8 @@
  *     chain (also the FAT32 short-name-only leftover), and frees no cluster;
  *   - fuse_rec_find refuses 0 hits, 2 hits, an unaligned hit; accepts a record at any offset;
  *   - no space / fragmentation: clean refusals, nothing written;
- *   - already made / exists-but-differs; a game containing "PDNAFUSE" is refused.
+ *   - already made / exists-but-differs; a game containing "PDNAFUSE" is refused;
+ *   - an icon_store row read still succeeds after the writer ran (its held icons.bin handle survives).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,21 @@ typedef DIR HDIR;
 #include "ramdisk.h"
 #include "fuse_write.h"
 #include "log.h"
+#include "icon_store.h"
+#include "perf.h"
+#include "art_icons_cache.h"
+
+/* icon_store's seams: the GPIO motor freeze, and the PC arena -- which the writer HOLDS for the whole
+ * run, so a borrow while it runs must be refused (NULL) and the store must fall back. */
+#if PDNA_PERF
+PerfSd perf_sd;
+PerfIcons perf_icons;
+#endif
+void rumble_io_suspend(void) {}
+void rumble_io_resume(void) {}
+uint8_t* app_arena_acquire(uint32_t need) { (void)need; return NULL; }
+void app_arena_release(void) {}
+bool app_arena_held(void) { return true; }
 
 static int fails = 0, checks = 0;
 #define CHECK(c, ...) do { checks++; if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
@@ -452,6 +468,32 @@ static void t_magic_in_game(void) {
   }
 }
 
+
+/* ---- 8. icon_store keeps reading across a write --------------------------------------------- */
+static uint8_t s_icons[ART_ICONS_TOTAL_BYTES];
+static void t_icon_store(void) {
+  uint32_t r, b; FuseJob* j; FwStatus st; const uint8_t* p; int i, c;
+  for (r = 0; r < ART_ICONS_ROWS; r++)
+    for (b = 0; b < ART_ICONS_ROW_BYTES; b++) s_icons[r * ART_ICONS_ROW_BYTES + b] = (uint8_t)((r * 7 + b * 13) & 0xFF);
+  for (r = 0; r < ART_ICONS_ROWS; r++) s_icons[ART_ICONS_PAL_IDS_OFF + r] = (uint8_t)(r % 3);
+  for (i = 0; i < 3; i++) for (c = 0; c < 16; c++) {
+    uint16_t v = (uint16_t)(i * 1000 + c);
+    s_icons[ART_ICONS_PALS_OFF + i * 32 + c * 2] = (uint8_t)v; s_icons[ART_ICONS_PALS_OFF + i * 32 + c * 2 + 1] = (uint8_t)(v >> 8);
+  }
+  make_base(0x3000, 0x1000, 41); make_game(0x40000, 42, "BPEE", 0);
+  vol_new(FM_FAT32, 2u * 40u * 2048u, 512);
+  seed_dummies(0); put_inputs();
+  CHECK(put("/PokeDNA/icons.bin", s_icons, sizeof s_icons), "icons: put");
+  icon_store_reset("/PokeDNA/icons.bin", 0);
+  p = icon_store_row(25);
+  CHECK(p && memcmp(p, s_icons + 25u * ART_ICONS_ROW_BYTES, ART_ICONS_ROW_BYTES) == 0, "icons: row before the write");
+  st = session(false, &j);
+  CHECK(st == FW_OK, "icons: make (%s)", fw_status_str(st));
+  p = icon_store_row(300);
+  CHECK(p && memcmp(p, s_icons + 300u * ART_ICONS_ROW_BYTES, ART_ICONS_ROW_BYTES) == 0, "icons: an uncached row after the write");
+  icon_store_suspend();
+}
+
 /* ---- 7. the corpus pass -------------------------------------------------------------------- */
 static void t_corpus(void) {
   const char* dirp = getenv("PDNA_ROM_CORPUS");
@@ -503,6 +545,7 @@ int main(void) {
   t_space_frag();
   t_already_differs();
   t_magic_in_game();
+  t_icon_store();
 
   printf("torn verdicts seen in the sweeps: %d\n", s_torn_seen);
   CHECK(s_torn_seen > 0, "no sweep point ever produced FW_TORN (the cleanup guard is unproven)");
