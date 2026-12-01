@@ -1521,9 +1521,49 @@ static FRESULT remove_chain (	/* FR_OK(0):succeeded, !=0:error */
 /* FAT handling - Stretch a chain or Create a new chain                  */
 /*-----------------------------------------------------------------------*/
 
+/*-----------------------------------------------------------------------*/
+/* PokeDNA local divergence (P8 B462 + B464): directory stretch order.   */
+/* dir_next passes zero_dir=1 (no other caller does): a stretched       */
+/* DIRECTORY is zeroed first (B462). B464 covers every FAT stretch.      */
+/*  B462: the new cluster is ZEROED (csize disk_write()s straight from   */
+/*   fs->win, after sync_window) BEFORE anything marks or links it       */
+/*   (FAT put_fat / exFAT change_bitmap). Nothing refers to the cluster  */
+/*   yet, so a cut or a failed write inside the zeroing leaves it free   */
+/*   and unreachable, never a directory tail of stale bytes (phantom     */
+/*   names, an old end marker hiding later entries), and a failed zero   */
+/*   write leaves no dirty link in the window. Zero static RAM.          */
+/*  B464 (EVERY FAT stretch, directory or file data): the new cluster's */
+/*   EOC is flushed to the card BEFORE the link that points to it. A FAT */
+/*   sector torn at 256 B could land the link but not the EOC (same      */
+/*   sector), and the next allocation then handed the cluster to a file: */
+/*   cross-linked. A file's chain tail IS read before its size is        */
+/*   updated: the next append's create_chain follows an existing link,   */
+/*   and remove_chain walks the whole chain; log.txt and the journal     */
+/*   files grow through create_chain. Cost: one FAT sector write per     */
+/*   cluster when EOC and link share a sector; f_expand (saves) and      */
+/*   exFAT are unaffected.                                               */
+/*-----------------------------------------------------------------------*/
+static FRESULT cc_zero (	/* FR_OK or FR_DISK_ERR; nothing links ncl yet */
+	FATFS* fs,
+	DWORD ncl
+)
+{
+	LBA_t sect = clst2sect(fs, ncl);
+	UINT n;
+
+	if (sync_window(fs) != FR_OK) return FR_DISK_ERR;	/* only OLDER changes are in the window */
+	memset(fs->win, 0, sizeof fs->win);
+	fs->winsect = (LBA_t)0 - 1;						/* the window now holds zeros, not a sector */
+	for (n = 0; n < fs->csize; n++) {
+		if (disk_write(fs->pdrv, fs->win, sect + n, 1) != RES_OK) return FR_DISK_ERR;
+	}
+	return FR_OK;
+}
+
 static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:Disk error, >=2:New cluster# */
 	FFOBJID* obj,		/* Corresponding object */
-	DWORD clst			/* Cluster# to stretch, 0:Create a new chain */
+	DWORD clst,			/* Cluster# to stretch, 0:Create a new chain */
+	int zero_dir		/* 1: a stretched directory (dir_next only): zero the cluster first */
 )
 {
 	DWORD cs, ncl, scl;
@@ -1548,6 +1588,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 	if (fs->fs_type == FS_EXFAT) {	/* On the exFAT volume */
 		ncl = find_bitmap(fs, scl, 1);				/* Find a free cluster */
 		if (ncl == 0 || ncl == 0xFFFFFFFF) return ncl;	/* No free cluster or hard error? */
+		if (zero_dir && cc_zero(fs, ncl) != FR_OK) return 0xFFFFFFFF;	/* zero BEFORE the bitmap marks it */
 		res = change_bitmap(fs, ncl, 1, 1);			/* Mark the cluster 'in use' */
 		if (res == FR_INT_ERR) return 1;
 		if (res == FR_DISK_ERR) return 0xFFFFFFFF;
@@ -1597,9 +1638,11 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 				if (ncl == scl) return 0;		/* No free cluster found? */
 			}
 		}
+		if (zero_dir && cc_zero(fs, ncl) != FR_OK) return 0xFFFFFFFF;	/* zero BEFORE EOC/link */
 		res = put_fat(fs, ncl, 0xFFFFFFFF);		/* Mark the new cluster 'EOC' */
 		if (res == FR_OK && clst != 0) {
-			res = put_fat(fs, clst, ncl);		/* Link it from the previous one if needed */
+			res = sync_window(fs);	/* B464: the EOC reaches the card before ANY link (dirs and file data) */
+			if (res == FR_OK) res = put_fat(fs, clst, ncl);	/* Link it from the previous one if needed */
 		}
 	}
 
@@ -1773,11 +1816,11 @@ static FRESULT dir_next (	/* FR_OK(0):succeeded, FR_NO_FILE:End of table, FR_DEN
 					if (!stretch) {								/* If no stretch, report EOT */
 						dp->sect = 0; return FR_NO_FILE;
 					}
-					clst = create_chain(&dp->obj, dp->clust);	/* Allocate a cluster */
+					clst = create_chain(&dp->obj, dp->clust, 1);	/* Allocate a cluster (zeroed first, P8 B462) */
 					if (clst == 0) return FR_DENIED;			/* No free cluster */
 					if (clst == 1) return FR_INT_ERR;			/* Internal error */
 					if (clst == 0xFFFFFFFF) return FR_DISK_ERR;	/* Disk error */
-					if (dir_clear(fs, clst) != FR_OK) return FR_DISK_ERR;	/* Clean up the stretched table */
+					/* the stretched table was zeroed inside create_chain (P8 B462) */
 					if (FF_FS_EXFAT) dp->obj.stat |= 4;			/* exFAT: The directory has been stretched */
 #else
 					if (!stretch) dp->sect = 0;					/* (this line is to suppress compiler warning) */
@@ -4043,7 +4086,7 @@ FRESULT f_write (
 				if (fp->fptr == 0) {		/* On the top of the file? */
 					clst = fp->obj.sclust;	/* Follow from the origin */
 					if (clst == 0) {		/* If no cluster is allocated, */
-						clst = create_chain(&fp->obj, 0);	/* create a new cluster chain */
+						clst = create_chain(&fp->obj, 0, 0);	/* create a new cluster chain */
 					}
 				} else {					/* On the middle or end of the file */
 #if FF_USE_FASTSEEK
@@ -4052,7 +4095,7 @@ FRESULT f_write (
 					} else
 #endif
 					{
-						clst = create_chain(&fp->obj, fp->clust);	/* Follow or stretch cluster chain on the FAT */
+						clst = create_chain(&fp->obj, fp->clust, 0);	/* Follow or stretch cluster chain on the FAT */
 					}
 				}
 				if (clst == 0) break;		/* Could not allocate a new cluster (disk full) */
@@ -4546,7 +4589,7 @@ FRESULT f_lseek (
 				clst = fp->obj.sclust;					/* start from the first cluster */
 #if !FF_FS_READONLY
 				if (clst == 0) {						/* If no cluster chain, create a new chain */
-					clst = create_chain(&fp->obj, 0);
+					clst = create_chain(&fp->obj, 0, 0);
 					if (clst == 1) ABORT(fs, FR_INT_ERR);
 					if (clst == 0xFFFFFFFF) ABORT(fs, FR_DISK_ERR);
 					fp->obj.sclust = clst;
@@ -4563,7 +4606,7 @@ FRESULT f_lseek (
 							fp->obj.objsize = fp->fptr;
 							fp->flag |= FA_MODIFIED;
 						}
-						clst = create_chain(&fp->obj, clst);	/* Follow chain with forceed stretch */
+						clst = create_chain(&fp->obj, clst, 0);	/* Follow chain with forceed stretch */
 						if (clst == 0) {				/* Clip file size in case of disk full */
 							ofs = 0; break;
 						}
@@ -5231,7 +5274,7 @@ FRESULT f_mkdir (
 		}
 		if (res == FR_NO_FILE) {				/* It is clear to create a new directory */
 			sobj.fs = fs;						/* New object id to create a new chain */
-			dcl = create_chain(&sobj, 0);		/* Allocate a cluster for the new directory */
+			dcl = create_chain(&sobj, 0, 0);		/* Allocate a cluster for the new directory */
 			res = FR_OK;
 			if (dcl == 0) res = FR_DENIED;		/* No space to allocate a new cluster? */
 			if (dcl == 1) res = FR_INT_ERR;		/* Any insanity? */
