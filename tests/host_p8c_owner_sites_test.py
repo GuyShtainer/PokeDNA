@@ -41,10 +41,11 @@ def pins(main: str, gen12: str, app: str) -> dict:
             ja.count("ja_own_read();") == 1 and "ja_own_read();" in body(ja, "ja_open_bound")
             and op.index("!write_ok") < op.index("ja_open_bound") and ogb.index("!write_ok") < ogb.index("ja_open_bound"),
         "P6 the owner is written only before a record write (flush, chain)":
-            ja.count("ja_own_sync();") == 2
-            and body(ja, "jrnapp_flush").index("ja_own_sync();") < body(ja, "jrnapp_flush").index("jrn_flush(&s_j)")
-            and body(ja, "jrnapp_chain").index("ja_own_sync();") < body(ja, "jrnapp_chain").index("jrn_chain_record("),
-        "P7 the offer and the cut-off both honour the owner": ja.count("s_own_other) return 0") == 2,
+            ja.count("ja_own_gate()") == 2 and ja.count("ja_own_sync()") == 1   # the two call sites; the one sync call is inside the gate
+            and body(ja, "jrnapp_flush").index("!ja_own_gate()") < body(ja, "jrnapp_flush").index("jrn_flush(&s_j)")
+            and body(ja, "jrnapp_chain").index("!ja_own_gate()") < body(ja, "jrnapp_chain").index("jrn_chain_record(")
+            and "ja_own_sync()) return 1" in body(ja, "ja_own_gate"),
+        "P7 the offer and the cut-off both honour the owner": ja.count("s_own.other) return 0") == 2,
     }
 
 
@@ -57,8 +58,8 @@ def main() -> int:
         ("main", "app_can_edit(), g_path)", "app_can_edit(), 0)", "P1"),
         ("main", "app_journal_owner_log();", "", "P4"),
         ("app", "ja_own_read();                                            /* only", "/* only", "P5"),
-        ("app", "  ja_own_sync();                                             /* the owner record lands before the first record of the session */\n  rc = jrn_flush(&s_j);", "  rc = jrn_flush(&s_j);\n  ja_own_sync();", "P6"),
-        ("app", "s_own_other) return 0;   /* 4250: the history", ") return 0;   /* 4250: the history", "P7"),
+        ("app", "  if (!ja_own_gate()) { rmbl_resume(); return JRN_E_IO; }    /* the owner record lands before the first record of the session */\n  rc = jrn_flush(&s_j);", "  rc = jrn_flush(&s_j);\n  if (!ja_own_gate()) { rmbl_resume(); return JRN_E_IO; }", "P6"),
+        ("app", "s_own.other) return 0;   /* 4250: the history", ") return 0;   /* 4250: the history", "P7"),
     ]
     for which, a, b, pin in muts:
         t = {"main": main_c, "gen12": g12_c, "app": app_c}
