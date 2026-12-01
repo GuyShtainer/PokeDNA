@@ -557,8 +557,9 @@ static int edge_intact(unsigned a) {
   return 1;
 }
 /* P8-S step 3 (the C3 question: "the copy's next save was refused after 1 / 1 / 2 cuts"). Is <root>/r/ itself damaged after a torn
- * directory extension? FatFs links a new directory cluster into the chain BEFORE it clears it (dir_next: create_chain, then dir_clear);
- * a cut between leaves a chain whose tail cluster is still raw card content. FAT: lookups stop at the first 0x00 slot, so a file
+ * directory extension? STOCK FatFs links a new directory cluster into the chain BEFORE it clears it (dir_next: create_chain, then dir_clear);
+ * a cut between left a chain whose tail cluster was still raw card content. HISTORICAL for this tree: lib/fatfs/ff.c now zeroes the
+ * cluster inside create_chain before anything links it (P8 B462), so this probe is the regression guard for that order. FAT: lookups stop at the first 0x00 slot, so a file
  * created beyond it is written, closed and then NOT FOUND (and the verify of the owner .tmp fails). exFAT: the chain ends in a free
  * cluster and readdir fails (FR_INT_ERR). Returns 1 = r/ is blind (readdir fails, or a file created in it is not found), 0 = r/ works. */
 static int r_dir_blind(void) {

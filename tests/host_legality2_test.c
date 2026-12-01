@@ -163,6 +163,14 @@ static void fix_new(Fix* x, uint16_t species, uint8_t lvl) {
   gen3_build_mon(species, lvl, 0x1234ABCDu, 0x00010002u, "GUY", 3, base);
   gen3_edit_load(base, false, &x->e);
 }
+static void fix_new_ot(Fix* x, uint32_t otId) {
+  uint8_t base[80];
+  gen3_build_mon(1, 5, 0x1234ABCDu, otId, "GUY", 3, base);
+  gen3_edit_load(base, false, &x->e);
+}
+static void set_ribbons(Fix* x, uint32_t v) {
+  for (int i = 0; i < 4; i++) x->e.sub[3][8 + i] = (uint8_t)(v >> (8 * i));
+}
 static Pk2Report fix_check(Fix* x) {
   memset(x->rec, 0, sizeof x->rec);
   gen3_edit_commit(&x->e, x->rec);
@@ -470,6 +478,31 @@ static void negatives(void) {
   want_absent(CHK, "Pokerus days above the strain max", "legal pokerus");
   fix_new(&x, 1, 5); x.e.sub[3][0] = 0x20;                /* cured: strain kept, 0 days */
   want_absent(CHK, "Pokerus days but no strain", "cured pokerus");
+
+  /* B4 — blank trainer ID pair (SUSPECT, both halves equal and 0 or 0xFFFF) */
+  fix_new_ot(&x, 0x00000000u);
+  want(CHK, "Trainer ID and Secret ID blank", PK2_SUSPECT, "TID/SID 0/0");
+  fix_new_ot(&x, 0xFFFFFFFFu);
+  want(CHK, "Trainer ID and Secret ID blank", PK2_SUSPECT, "TID/SID FFFF/FFFF");
+  fix_new_ot(&x, 0x00000001u);
+  want_absent(CHK, "Trainer ID and Secret ID blank", "TID 1 SID 0");
+  fix_new_ot(&x, 0x0001FFFFu);
+  want_absent(CHK, "Trainer ID and Secret ID blank", "TID FFFF SID 1");
+  fix_new(&x, 1, 5);
+  want_absent(CHK, "Trainer ID and Secret ID blank", "ordinary TID/SID");
+
+  /* G2 — contest ribbon rank fields (3 bits each at 0,3,6,9,12; 0..4 legal). The
+   * ribbons word is the Misc substruct's bytes 8..11, little-endian. */
+  for (int c = 0; c < 5; c++) {
+    fix_new(&x, 1, 5); set_ribbons(&x, 5u << (c * 3));
+    want(CHK, "Contest ribbon rank above Master", PK2_SUSPECT, "rank 5 in each field");
+  }
+  fix_new(&x, 1, 5); set_ribbons(&x, 7u);
+  want(CHK, "Contest ribbon rank above Master", PK2_SUSPECT, "rank 7 cool");
+  fix_new(&x, 1, 5); set_ribbons(&x, 4u | (4u << 3) | (4u << 6) | (4u << 9) | (4u << 12));
+  want_absent(CHK, "Contest ribbon rank above Master", "rank 4 (Master) everywhere is legal");
+  fix_new(&x, 1, 5); set_ribbons(&x, 0x07FF8000u);                 /* named ribbons 15..26 only */
+  want_absent(CHK, "Contest ribbon rank above Master", "named ribbons alone are not a rank");
 
   /* B6 — the report itself */
   fix_new(&x, 1, 5);

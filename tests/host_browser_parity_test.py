@@ -177,15 +177,20 @@ def main() -> int:
     # folder -- cfg_save_ex()'s dir_val parameter is what fixes that, and this pins
     # both halves of the fix (the round-trip AND the write) rather than just "the
     # function still exists". -----------------------------------------------------
-    cse_m = re.search(r"static void cfg_save_ex\s*\([^)]*\)\s*\{(.*?)\n\}", main_text, re.DOTALL)
-    check(bool(cse_m), "cfg_save_ex() not found in pdna_main.c")
+    # P470-FF1: the write half now lives in cfg_write_file() (the 1,976 B buffer left cfg_save_ex's frame); cfg_save_ex keeps
+    # the old-key read + active_key resolution and MUST forward its dir_val to the callee unchanged.
+    cse_m = re.search(r"static void (?:__attribute__\(\(noinline\)\) )?cfg_write_file\s*\([^)]*\)\s*\{(.*?)\n\}", main_text, re.DOTALL)
+    check(bool(cse_m), "cfg_write_file() (the write half of cfg_save_ex) not found in pdna_main.c")
+    fwd_m = re.search(r"static void (?:__attribute__\(\(noinline\)\) )?cfg_save_ex\s*\([^)]*\)\s*\{(.*?)\n\}", main_text, re.DOTALL)
+    check(bool(fwd_m) and "cfg_write_file(dir_val, dirrom, dirgb, dirgbsav, romask, icdecl);" in fwd_m.group(1),
+          "cfg_save_ex() must forward its dir_val to cfg_write_file(dir_val, dirrom, dirgb, dirgbsav, romask, icdecl) (D1)")
     if cse_m:
         cse_body = cse_m.group(1)
         check('k_dirkey[3] = { "dir_rom", "dir_gb", "dir_gbsav" }' in re.sub(r"\s+", " ", cse_body),
-              'cfg_save_ex() must declare k_dirkey[3] = { "dir_rom", "dir_gb", "dir_gbsav" } '
+              'cfg_write_file() must declare k_dirkey[3] = { "dir_rom", "dir_gb", "dir_gbsav" } '
               '(D2: all three round-tripped keys, in this exact order)')
         check('dir_val ? dir_val : g_cwd' in re.sub(r"\s+", " ", cse_body),
-              'cfg_save_ex()\'s "dir=" line must read `dir_val ? dir_val : g_cwd` (D1 fix) -- '
+              'cfg_write_file()\'s "dir=" line must read `dir_val ? dir_val : g_cwd` (D1 fix) -- '
               "a plain `g_cwd` here is exactly the regression the review caught")
         check(main_text.count("cfg_save_for(spec, is_dir_key ? 0 : saved_cwd)") == 5,
               "all five in-picker cfg_save_for() sites must pass saved_cwd (D1) -- a site passing 0 "

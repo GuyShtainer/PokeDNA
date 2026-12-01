@@ -5601,7 +5601,7 @@ gb_create_learn(uint16_t dex, const uint8_t g1_start[4], uint8_t at_level,
                  uint8_t* out_level, uint8_t out4[4]) {
   if (!gb_learn_begin()) return -1;
   uint8_t lvl = at_level ? at_level
-                           : gb_origin_level_floor(g_ed->s.gen, dex, rom_gblearn_min_level(&g_ed->learn, dex));
+                           : gb_origin_level_floor(g_ed->s.gen, gb_session_is_crystal(&g_ed->s), dex, rom_gblearn_min_level(&g_ed->learn, dex));
   int kept = g1_start ? rom_gblearn_moves_at_seeded(&g_ed->learn, dex, lvl, g1_start, out4)
                       : rom_gblearn_moves_at(&g_ed->learn, dex, lvl, out4);
   if (kept >= 0 && out_level && !at_level) *out_level = lvl;
