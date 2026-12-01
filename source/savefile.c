@@ -195,7 +195,7 @@ static bool file_matches(const char* path, const uint8_t* buf, uint32_t len) {
 #define SF_HEAL_MAX 8
 static uint32_t EWRAM_BSS s_heal_last;      /* FNV-1a of the keeper healed last (0 = none) -- D7 */
 
-typedef struct { DWORD vc; int n; bool kfound; } HealInfo;
+typedef struct { DWORD vc; int n; bool kfound; bool orphan; } HealInfo;
 
 static char lc_ascii(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
 static bool name_eq(const char* a, const char* b) {
@@ -235,6 +235,7 @@ static int heal_pass(char* p, unsigned dlen, const char* vbase, const char* kbas
     {
       bool isv = name_eq(fi.fname, vbase), isk = kbase && name_eq(fi.fname, kbase);
       if (hi->kfound ? isk : (!isv && !kept)) { kept = true; continue; }   /* the one name that stays */
+      if (hi->orphan && !strchr(fi.fname, '~')) continue;                  /* orphan mode: only a leftover generated 8.3 alias goes */
       if (dlen + 1 + strlen(fi.fname) + 1 > SF_PATH_MAX) { rc = -1; break; }
       if (p[dlen - 1] != '/') p[dlen++] = '/';
       strcpy(p + dlen, fi.fname);
@@ -256,16 +257,26 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
   unsigned dlen;
   uint32_t h;
   const char* kbase = NULL;
+  bool orphan = false;
+  int removed = 0;
   if (!victim || !keeper) return SF_ERR_LAYOUT;
-  if (f_stat(victim, 0) != FR_OK) return SF_OK;           /* absent (or unreadable: the writer's own open says so) */
+  if (f_stat(victim, 0) != FR_OK) {
+    /* The victim name is gone. A power cut inside dir_remove (LFN entries first, the 8.3 entry last) can leave its
+     * generated 8.3 alias ("BOX07~1.TMP") orphaned on the keeper's chain, where no later lookup would ever find
+     * it. So look at the keeper's twins instead, and remove only a '~' alias. */
+    if (f_stat(keeper, 0) != FR_OK) return SF_OK;
+    victim = keeper;
+    orphan = true;
+  }
   dl = last_slash(victim);
   if (dl < 0 || (unsigned)dl >= sizeof p - 1) return SF_OK;
   dlen = dl ? (unsigned)dl : 1u;                           /* "/x" lives in the root folder "/" */
   memcpy(p, victim, dlen); p[dlen] = 0;
   kdl = last_slash(keeper);
   if (kdl == dl && strncmp(victim, keeper, (size_t)dl) == 0) kbase = keeper + kdl + 1;   /* keeper in the same folder */
-  if (kbase && name_eq(kbase, victim + dl + 1)) kbase = NULL;   /* heal(x, x): x is about to be freed, so a TWIN of x is the one that stays */
-  hi.vc = 0; hi.n = 0; hi.kfound = false;
+  if (orphan && !kbase) return SF_OK;
+  if (!orphan && kbase && name_eq(kbase, victim + dl + 1)) kbase = NULL;   /* heal(x, x): x is about to be freed, so a TWIN of x is the one that stays */
+  hi.vc = 0; hi.n = 0; hi.kfound = false; hi.orphan = orphan;
   if (heal_pass(p, dlen, victim + dl + 1, NULL, 0, &hi) < 0) return SF_ERR_OPEN;
   if (hi.vc == 0) return SF_OK;                            /* an empty file owns no cluster */
   if (heal_pass(p, dlen, victim + dl + 1, kbase, 1, &hi) < 0) return SF_ERR_OPEN;
@@ -281,9 +292,10 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
     if (r == 0) break;
     if (f_unlink_keep_chain(p) != FR_OK) { log_line("write: could not remove the second name %s", p); return SF_ERR_OPEN; }
     log_line("write: %s was a second name for %s (torn rename); name removed, data kept", p, keeper);
+    removed++;
     p[dlen] = 0;                                           /* back to the folder path for the next pass */
   }
-  s_heal_last = h;                                         /* D7 counts a finished repair only: a card hiccup mid-repair may retry */
+  if (removed) s_heal_last = h;                                        /* D7 counts a finished repair only: a card hiccup mid-repair may retry */
   return SF_OK;
 }
 

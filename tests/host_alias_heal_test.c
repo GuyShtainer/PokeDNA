@@ -290,14 +290,208 @@ static void t_bank_meta(int fi) {
   CHECK(fx_holds("/d/bank.meta", s_a, N, s_t) && !fx_exists("/d/bank.meta.tmp"), "%s: bank.meta must hold the verified bytes", fx_name[fi]);
 }
 
+/* ---- fault-matrix rows (P8 plan): every oracle ends in xcheck ---- */
+static unsigned char s_c[N];
+static void fillers_write(void) { int i; char p[48]; for (i = 0; i < 6; i++) { snprintf(p, sizeof p, "/d/fill%d.dat", i); fx_wr(p, s_c, N - i * 37); } }
+static int fillers_ok(void) { int i, ok = 1; char p[48]; for (i = 0; i < 6; i++) { snprintf(p, sizeof p, "/d/fill%d.dat", i); if (!fx_holds(p, s_c, N - i * 37, s_t)) ok = 0; } return ok; }
+
+/* F1 plant: P and P.tmp planted on one chain, then a write and six fillers: P == new, nothing damaged. */
+static void t_f1_plant(int fi) {
+  XcheckReport r;
+  SfStatus st;
+  setup_write(fi);
+  fx_wr(P, s_a, N); fx_wr(P ".tmp", s_a, N);
+  CHECK(poke_name(fi, "/d", "box07.box.dat.tmp", fx_sclust(P)), "%s F1: poke", fx_name[fi]);
+  fx_remount();
+  r = fx_xcheck("F1 pre"); CHECK(r.crosslinks >= 1, "%s F1: plant must cross-link", fx_name[fi]);
+  sf_alias_heal_session_reset();
+  st = sf_write_verified(P, s_b, N);
+  fillers_write();
+  fx_remount();
+  CHECK(st == SF_OK, "%s F1: write over a planted alias -> %s", fx_name[fi], sf_status_str(st));
+  CHECK(fx_holds(P, s_b, N, s_t) && fillers_ok(), "%s F1: P == new and the fillers intact", fx_name[fi]);
+  r = fx_xcheck("F1"); CHECK(r.errors == 0, "%s F1: volume clean (%s)", fx_name[fi], r.first);
+}
+
+/* F2 cut: power cut at every sector of the write over 16 LFN siblings, then a retry with other bytes + fillers. */
+static void t_f2_cut(int fi) {
+  unsigned long w0, span, k;
+  int bad = 0, vol = 0;
+  setup_write(fi);
+  rd_snapshot(); w0 = rd_writes;
+  sf_alias_heal_session_reset(); (void)sf_write_verified(P, s_b, N);
+  span = rd_writes - w0;
+  for (k = 0; k <= span + 1; k++) {
+    XcheckReport r;
+    SfStatus st;
+    rd_restore(); fx_knobs_off(); fx_remount();
+    sf_alias_heal_session_reset();
+    rd_cut_sectors = (long)k;
+    (void)sf_write_verified(P, s_b, N);
+    fx_knobs_off(); fx_remount();
+    sf_alias_heal_session_reset();
+    st = sf_write_verified(P, s_c, N);
+    fillers_write();
+    fx_remount();
+    if (fx_fmt[fi] == FM_EXFAT && (st == SF_ERR_OPEN)) continue;        /* pre-existing exFAT stuck scratch (see t_sweep) */
+    if (st != SF_OK || !fx_holds(P, s_c, N, s_t) || !fillers_ok()) { bad++; printf("    %s cut k=%lu: retry %s\n", fx_name[fi], k, sf_status_str(st)); }
+    r = fx_xcheck("F2 cut"); if (r.errors) vol++;
+  }
+  printf("  %s F2 cut sweep: span=%lu, bad retries=%d, bad volumes=%d\n", fx_name[fi], span, bad, vol);
+  CHECK(bad == 0, "%s F2 cut: %d retries failed", fx_name[fi], bad);
+  CHECK(vol == 0, "%s F2 cut: %d volumes failed xcheck", fx_name[fi], vol);
+}
+
+static int dir_count(const char* d) { DIR dd; FILINFO f; int n = 0; if (f_opendir(&dd, d) != FR_OK) return -1; while (f_readdir(&dd, &f) == FR_OK && f.fname[0]) n++; f_closedir(&dd); return n; }
+
+/* F2b orphan SFN: a power cut at every sector of the heal's own name removal, then the next save. */
+static void t_f2b_orphan_pad(int fi, int pad, int* straddle, int* total_bad) {
+  unsigned long w0, span, k;
+  int bad = 0, i;
+  setup_write(fi);
+  for (i = 0; i < pad; i++) { char q[32]; snprintf(q, sizeof q, "/d/p%02d", i); fx_wr(q, s_a, 10); }   /* shifts the directory offset of what follows */
+  fx_remount();
+  sf_alias_heal_session_reset();
+  if (!make_alias(&OPS[0])) { CHECK(0, "%s F2b: no alias", fx_name[fi]); return; }
+  rd_snapshot(); w0 = rd_writes;
+  (void)sf_alias_heal(P ".tmp", P);
+  span = rd_writes - w0;
+  for (k = 0; k <= span + 1; k++) {
+    XcheckReport r;
+    SfStatus st;
+    rd_restore(); fx_knobs_off(); fx_remount();
+    sf_alias_heal_session_reset();
+    rd_cut_sectors = (long)k;
+    (void)sf_alias_heal(P ".tmp", P);
+    fx_knobs_off(); fx_remount();
+    sf_alias_heal_session_reset();
+    st = sf_write_verified(P, s_c, N);
+    fx_remount();
+    r = fx_xcheck("F2b");
+    if (fx_fmt[fi] == FM_EXFAT && st == SF_ERR_OPEN) continue;
+    if (st != SF_OK || !fx_holds(P, s_c, N, s_t) || r.errors || dir_count("/d") != 16 + pad) {
+      bad++; printf("    %s F2b pad=%d k=%lu: write %s errors=%ld entries=%d\n", fx_name[fi], pad, k, sf_status_str(st), r.errors, dir_count("/d"));
+    }
+  }
+  if (span >= 2) (*straddle)++;
+  *total_bad += bad;
+}
+static void t_f2b_orphan(int fi) {
+  int pad, straddle = 0, bad = 0;
+  for (pad = 0; pad < 16; pad++) t_f2b_orphan_pad(fi, pad, &straddle, &bad);
+  printf("  %s F2b orphan sweep: 16 directory offsets, %d where the name removal spans 2+ sector writes, bad=%d\n", fx_name[fi], straddle, bad);
+  CHECK(bad == 0, "%s F2b: %d cut points left an orphan name / bad volume", fx_name[fi], bad);
+  CHECK(fx_fmt[fi] == FM_EXFAT || straddle >= 1, "%s F2b: no directory offset made the removal straddle two sectors (cannot show an orphan)", fx_name[fi]);
+}
+
+/* F2c rotation: power cut at every sector of a boot's rotation, then two more boots. */
+static int slurp_has(const char* p, const char* needle) { FIL f; UINT br = 0; static char b[2048]; if (f_open(&f, p, FA_READ) != FR_OK) return 0; f_read(&f, b, sizeof b - 1, &br); f_close(&f); b[br] = 0; return strstr(b, needle) != NULL; }
+static void boot_once(const char* tag) { char l[40]; snprintf(l, sizeof l, "=== %s ===", tag); log_clear(); log_begin_run("/d/log.txt"); log_line("%s", l); (void)log_flush_to_sd("/d/log.txt"); }
+static void t_f2c_rotation(int fi) {
+  unsigned long w0, span, k;
+  int bad = 0;
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr("/d/log.txt", s_b, 700); fx_wr("/d/log.prev1.txt", s_a, 900); fx_wr("/d/log.prev2.txt", s_c, 800);
+  fx_remount(); rd_snapshot(); w0 = rd_writes;
+  sf_alias_heal_session_reset(); boot_once("bootA");
+  span = rd_writes - w0;
+  for (k = 0; k <= span + 1; k++) {
+    XcheckReport r;
+    rd_restore(); fx_knobs_off(); fx_remount();
+    sf_alias_heal_session_reset();
+    rd_cut_sectors = (long)k;
+    boot_once("bootA");
+    fx_knobs_off(); fx_remount();
+    sf_alias_heal_session_reset();
+    boot_once("bootB"); boot_once("bootC");
+    fx_remount();
+    r = fx_xcheck("F2c");
+    /* log CRC rule here: after two clean boots the newest file holds bootC and the previous holds bootB */
+    if (r.errors || !slurp_has("/d/log.txt", "bootC") || !slurp_has("/d/log.prev1.txt", "bootB")) {
+      bad++; printf("    %s F2c k=%lu: errors=%ld newest=%d prev=%d\n", fx_name[fi], k, r.errors, slurp_has("/d/log.txt", "bootC"), slurp_has("/d/log.prev1.txt", "bootB"));
+    }
+  }
+  printf("  %s F2c rotation cut sweep: span=%lu, bad=%d\n", fx_name[fi], span, bad);
+  CHECK(bad == 0, "%s F2c: %d cut points left the log or the volume wrong", fx_name[fi], bad);
+}
+
+/* F2d user rename: the file manager's rename (f_rename, then heal(dst, src) on failure), refused at every sector,
+ * then one name deleted: the other name must stay intact. */
+static void t_f2d_rename(int fi) {
+  unsigned long w0, span, k;
+  int bad = 0;
+  setup_write(fi);
+  rd_snapshot(); w0 = rd_writes;
+  (void)f_rename("/d/box03.box.dat", "/d/renamed.dat");
+  span = rd_writes - w0;
+  for (k = 0; k <= span + 1; k++) {
+    XcheckReport r;
+    int src_there, dst_there;
+    rd_restore(); fx_knobs_off(); fx_remount();
+    sf_alias_heal_session_reset();
+    rd_fail_at = (long)k;
+    if (f_rename("/d/box03.box.dat", "/d/renamed.dat") != FR_OK) (void)sf_alias_heal("/d/renamed.dat", "/d/box03.box.dat");   /* pdna_main.c's rename-failed path */
+    fx_knobs_off(); fx_remount();
+    src_there = fx_exists("/d/box03.box.dat"); dst_there = fx_exists("/d/renamed.dat");
+    if (src_there && dst_there) f_unlink("/d/box03.box.dat");            /* the user deletes one of the two names */
+    fx_remount();
+    r = fx_xcheck("F2d");
+    if (!(fx_holds("/d/renamed.dat", s_a, N, s_t) || fx_holds("/d/box03.box.dat", s_a, N, s_t)) || r.errors) {
+      bad++; printf("    %s F2d k=%lu: src=%d dst=%d errors=%ld\n", fx_name[fi], k, src_there, dst_there, r.errors);
+    }
+  }
+  printf("  %s F2d user-rename sweep: span=%lu, bad=%d\n", fx_name[fi], span, bad);
+  CHECK(bad == 0, "%s F2d: %d refusal points lost the file or cross-linked the volume", fx_name[fi], bad);
+}
+
+/* F2e mode switch: a rolling backup aliased on .baktmp, then a full shelf, and the reverse. */
+static void t_f2e_modes(int fi) {
+  XcheckReport r;
+  int i;
+  SfStatus st;
+  char p[64];
+  /* rolling aliased, then shelf */
+  setup_rolling(fi);
+  sf_alias_heal_session_reset();
+  (void)make_alias(&OPS[2]);                  /* OPS[2] = sf_backup_rolling; some formats have no aliasing k */
+  fx_remount();
+  for (i = 1; i <= 20; i++) { snprintf(p, sizeof p, SAV ".bak%d", i); fx_wr(p, s_a, N); }
+  fx_remount();
+  sf_alias_heal_session_reset();
+  st = sf_backup(SAV, p, sizeof p);
+  CHECK(st == SF_OK && fx_holds(SAV ".bak20", s_b, N, s_t) && fx_holds(SAV ".bak19", s_a, N, s_t), "%s F2e: shelf after an aliased rolling backup -> %s", fx_name[fi], sf_status_str(st));
+  sf_alias_heal_session_reset();
+  st = sf_backup_rolling(SAV, p, sizeof p);
+  CHECK(st == SF_OK || (fx_fmt[fi] == FM_EXFAT), "%s F2e: rolling again -> %s", fx_name[fi], sf_status_str(st));
+  r = fx_xcheck("F2e a"); CHECK(r.errors == 0, "%s F2e: clean after the mode switch (%s)", fx_name[fi], r.first);
+  /* shelf aliased, then rolling */
+  setup_shelf(fi);
+  sf_alias_heal_session_reset();
+  (void)make_alias(&OPS[3]);
+  fx_remount();
+  sf_alias_heal_session_reset();
+  st = sf_backup_rolling(SAV, p, sizeof p);
+  CHECK(st == SF_OK || (fx_fmt[fi] == FM_EXFAT), "%s F2e: rolling after an aliased shelf -> %s", fx_name[fi], sf_status_str(st));
+  sf_alias_heal_session_reset();
+  st = sf_backup(SAV, p, sizeof p);
+  CHECK(st == SF_OK || (fx_fmt[fi] == FM_EXFAT), "%s F2e: shelf again -> %s", fx_name[fi], sf_status_str(st));
+  r = fx_xcheck("F2e b"); CHECK(r.errors == 0, "%s F2e: clean after the reverse switch (%s)", fx_name[fi], r.first);
+}
+
 int main(void) {
   int fi;
   unsigned i;
-  fill(s_a, N, 1); fill(s_b, N, 2);
+  fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
   for (fi = 0; fi < FX_NFMT; fi++) {
     for (i = 0; i < sizeof OPS / sizeof OPS[0]; i++) t_sweep(fi, &OPS[i]);
     t_d2_d7(fi, &OPS[0]);
     t_d2_d7(fi, &OPS[1]);
+    t_f1_plant(fi);
+    t_f2_cut(fi);
+    t_f2b_orphan(fi);
+    t_f2c_rotation(fi);
+    t_f2d_rename(fi);
+    t_f2e_modes(fi);
     t_log(fi, 1);
     t_log(fi, 0);
     t_bank_meta(fi);
