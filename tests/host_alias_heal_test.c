@@ -673,6 +673,35 @@ static void t_f2e_modes(int fi) {
   r = fx_xcheck("F2e b"); CHECK(r.errors == 0, "%s F2e: clean after the reverse switch (%s)", fx_name[fi], r.first);
 }
 
+/* P8 B461 (design a): the D7 memory is a FIFO of 4 pairs, so a card that cross-links 17 DIFFERENT pairs in one session would be
+ * healed forever. The session counter stops it: heals 1..16 run, the 17th is refused (SF_ERR_ALIAS, the alias panel) and
+ * touches nothing; a session reset lifts it. */
+static void t_heal_cap(int fi) {
+  int i, n, ok = 0;
+  SfStatus st = SF_OK;
+  char f[32], tmp[32];
+  XcheckReport r;
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  sf_alias_heal_session_reset();
+  for (i = 0, n = 0; i < 40 && n < 17; i++) {          /* the exFAT poke occasionally misses a name: only a pair that really shares a chain counts */
+    snprintf(f, sizeof f, "/d/c%02d.dat", i); snprintf(tmp, sizeof tmp, "/d/c%02d.tmp", i);
+    fx_wr(f, s_a, N);
+    alias_to(fi, tmp, f);
+    if (fx_sclust(tmp) != fx_sclust(f)) continue;
+    st = sf_alias_heal(tmp, f);
+    if (n < 16) { CHECK(st == SF_OK, "%s B461: heal %d -> %s", fx_name[fi], n + 1, sf_status_str(st)); if (st == SF_OK && !fx_exists(tmp)) ok++; }
+    n++;
+  }
+  CHECK(n == 17, "%s B461: could only build %d aliased pairs", fx_name[fi], n);
+  CHECK(ok == 16, "%s B461: heals 1..16 must each remove the twin (%d did)", fx_name[fi], ok);
+  CHECK(st == SF_ERR_ALIAS, "%s B461: the 17th heal in a session must refuse (got %s)", fx_name[fi], sf_status_str(st));
+  CHECK(fx_exists(tmp) && fx_exists(f), "%s B461: a refused heal removes nothing", fx_name[fi]);
+  sf_alias_heal_session_reset();
+  st = sf_alias_heal(tmp, f);
+  CHECK(st == SF_OK && !fx_exists(tmp), "%s B461: a session reset lifts the cap (%s)", fx_name[fi], sf_status_str(st));
+  r = fx_xcheck("B461"); CHECK(r.errors == 0, "%s B461: volume clean (%s)", fx_name[fi], r.first);
+}
+
 int main(void) {
   int fi;
   unsigned i;
@@ -698,6 +727,7 @@ int main(void) {
     t_bank_meta(fi);
     t_backup_handmade(fi, 0);
     t_backup_handmade(fi, 1);
+    t_heal_cap(fi);
   }
   printf(fails ? "host_alias_heal_test: %d FAILED\n" : "host_alias_heal_test: all passed\n", fails);
   return fails ? 1 : 0;
