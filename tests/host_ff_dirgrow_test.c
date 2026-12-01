@@ -21,8 +21,8 @@
 #include "ramdisk.h"
 #include "fatfix.h"
 
-static int fails = 0;
-#define CHECK(c, ...) do { if (!(c)) { if (fails < 40) { printf("FAIL: " __VA_ARGS__); printf("\n"); } fails++; } } while (0)
+static int fails = 0, g_fi = 0, fails_fs[3];   /* g_fi: the FS type under test, for the per-type count */
+#define CHECK(c, ...) do { if (!(c)) { fails_fs[g_fi]++; if (fails < 40) { printf("FAIL: " __VA_ARGS__); printf("\n"); } fails++; } } while (0)
 
 #define FSZ 100u
 static unsigned char s_buf[FSZ], s_rd[FSZ + 8];
@@ -41,16 +41,16 @@ static int build(int fi, unsigned n) {
   return 1;
 }
 
-/* the index of the file whose creation stretches /d: every file costs one data cluster, a stretch costs one more */
-static unsigned find_stretch(int fi) {
-  unsigned i; char p[32]; DWORD nf = 0; FATFS* pf = 0; DWORD before, after;
+/* the index of the file whose creation makes the nth stretch of /d (1 = first, 2 = the already fragmented one): every file costs one data cluster, a stretch costs one more */
+static unsigned find_stretch(int fi, unsigned nth) {
+  unsigned i, hits = 0; char p[32]; DWORD nf = 0; FATFS* pf = 0; DWORD before, after;
   if (!fx_fresh(fi) || f_mkdir("/d") != FR_OK) return 0;
   f_getfree("", &nf, &pf);
   for (i = 0; i < 4000; i++) {
     before = fx_fs.free_clst; body(i); fname(p, i);
     if (!fx_wr(p, s_buf, FSZ)) return 0;
     after = fx_fs.free_clst;
-    if (before - after >= 2) return i;
+    if (before - after >= 2 && ++hits == nth) return i;
   }
   return 0;
 }
@@ -76,7 +76,7 @@ static void stale_fill(int variant) {
   (void)c;
 }
 
-typedef struct { int seen[512]; unsigned total, dup, foreign; } Listing;
+typedef struct { int seen[512]; int fill[256]; unsigned total, dup, foreign; } Listing;
 static void list_dir(Listing* L, unsigned npre) {
   DIR d; FILINFO fi; unsigned k;
   memset(L, 0, sizeof *L);
@@ -87,11 +87,34 @@ static void list_dir(Listing* L, unsigned npre) {
     L->total++;
     if (sscanf(fi.fname, "file%03u.dat%c", &idx, &tail) == 1 && idx <= npre && strlen(fi.fname) == 11) {
       if (L->seen[idx]++) L->dup++;
+    } else if (sscanf(fi.fname, "fill%03u.dat%c", &idx, &tail) == 1 && idx < 256 && strlen(fi.fname) == 11) {
+      if (L->fill[idx]++) L->dup++;
     } else if (strcmp(fi.fname, "post.dat") == 0) {
       L->seen[500]++;
     } else L->foreign++;
   }
   f_closedir(&d);
+}
+
+/* D-1 deep fill (review p8-ff): a zero SECTOR 0 puts an end marker at slot 0, so one create never reaches the stale
+ * sectors 1..csize-1 of a half-cleared cluster. Create enough files to fill the whole stretched cluster, re-mount,
+ * then list (no phantom, no duplicate, every fill file listed once) and read every file back. */
+static void deep_fill(int fi, unsigned npre, unsigned long k, int tear, int variant) {
+  Listing L; unsigned j, i, nf = (unsigned)fx_fs.csize * 16u / (fi == 2 ? 3u : 1u) + 2u; char q[32], p[32];
+  if (nf > 200u) nf = 200u;
+  for (j = 0; j < nf; j++) { snprintf(q, 32, "/d/fill%03u.dat", j); body(1000u + j); if (!fx_wr(q, s_buf, FSZ)) break; }
+  fx_remount(); list_dir(&L, npre);
+  CHECK(fi == 2 || j == nf, "%s var%d k=%lu tear=%d: deep fill stopped at %u of %u creates", fx_name[fi], variant, k, tear, j, nf);
+  CHECK(L.foreign == 0 && L.dup == 0, "%s var%d k=%lu tear=%d: after %u more creates %u phantom %u dup", fx_name[fi], variant, k, tear, j, L.foreign, L.dup);
+  for (i = 0; i < j; i++) {
+    CHECK(fi == 2 ? L.fill[i] <= 1 : L.fill[i] == 1,   /* exFAT: a torn entry set (B463) can end the listing early */
+           "%s var%d k=%lu tear=%d: fill%03u listed %d times", fx_name[fi], variant, k, tear, i, L.fill[i]);
+    body(1000u + i); snprintf(q, 32, "/d/fill%03u.dat", i);
+    CHECK(fx_holds(q, s_buf, FSZ, s_rd), "%s var%d k=%lu tear=%d: %s lost or changed", fx_name[fi], variant, k, tear, q);
+  }
+  for (i = 0; i < npre; i++) { body(i); fname(p, i); CHECK(fx_holds(p, s_buf, FSZ, s_rd), "%s var%d k=%lu tear=%d: %s lost after deep fill", fx_name[fi], variant, k, tear, p); }
+  for (i = 0; i < j; i++) { snprintf(q, 32, "/d/fill%03u.dat", i); (void)f_unlink(q); }
+  fx_remount();
 }
 
 static unsigned long g_points, g_linked, g_refuse_n[3];
@@ -108,6 +131,7 @@ static void check_after_cut(int fi, unsigned npre, unsigned long k, int tear, in
     CHECK(fx_holds(p, s_buf, FSZ, s_rd), "%s var%d k=%lu tear=%d: %s lost or changed", fx_name[fi], variant, k, tear, p);
   }
   if (L.seen[npre]) g_linked++;
+  deep_fill(fi, npre, k, tear, variant);
   /* still usable: a new file lands and lists exactly once */
   if (fx_wr("/d/post.dat", s_buf, FSZ)) {
     fx_remount(); list_dir(&L, npre);
@@ -122,7 +146,7 @@ static void check_after_cut(int fi, unsigned npre, unsigned long k, int tear, in
   }
 }
 
-static void sweep(int fi, unsigned npre, int variant) {
+static void sweep(int fi, unsigned npre, int variant, unsigned ntear) {
   static const int TEARS[2] = { 0, 256 };
   unsigned long w0, span, k; unsigned t; char p[32];
   CHECK(build(fi, npre), "%s: build", fx_name[fi]);
@@ -131,7 +155,7 @@ static void sweep(int fi, unsigned npre, int variant) {
   body(npre); fname(p, npre);
   w0 = rd_writes; (void)fx_wr(p, s_buf, FSZ); span = rd_writes - w0;
   CHECK(span >= 3, "%s var%d: the stretching create wrote only %lu sectors", fx_name[fi], variant, span);
-  for (t = 0; t < 2; t++)
+  for (t = 0; t < ntear; t++)
     for (k = 0; k <= span + 1; k++) {
       rd_restore(); fx_knobs_off(); fx_remount();
       rd_cut_sectors = (long)k; rd_cut_torn = TEARS[t]; rd_cut_garbage = 0;
@@ -143,25 +167,31 @@ static void sweep(int fi, unsigned npre, int variant) {
 }
 
 int main(void) {
-  int fi, v;
+  int fi, v; unsigned nth;
   for (fi = 0; fi < FX_NFMT; fi++) {
-    unsigned npre = find_stretch(fi);
-    CHECK(npre >= 3, "%s: no stretching create found (npre=%u)", fx_name[fi], npre);
-    if (npre < 3) continue;
-    g_points = 0; g_linked = 0;
-    memset(g_refuse, 0, sizeof g_refuse); memset(g_refuse_n, 0, sizeof g_refuse_n);
-    for (v = 2; v >= 0; v--) sweep(fi, npre, v);
-    for (v = 0; v < 2; v++) {
-      unsigned t, k;
-      for (t = 0; t < 2; t++) for (k = 0; k < 64; k++)
-        CHECK(!g_refuse[v][t][k] || g_refuse[2][t][k], "%s var%d k=%u tear=%u: refused, but the zero-cluster control did not (stale bytes caused it)", fx_name[fi], v, k, t ? 256 : 0);
+    g_fi = fi;
+    /* nth 1: the first stretch (contiguous on exFAT). nth 2: an already fragmented directory stretched again (stock
+     * exFAT is RED here: its FAT chain is read, so a stale 0x85 in the linked cluster poisons load_xdir). The second
+     * stretch sweeps tear 0 only; the 256-byte tear of its FAT sector is the B464 sweep (torn_fat below). */
+    for (nth = 1; nth <= 2; nth++) {
+      unsigned npre = find_stretch(fi, nth);
+      CHECK(npre >= 3, "%s stretch %u: no stretching create found (npre=%u)", fx_name[fi], nth, npre);
+      if (npre < 3) continue;
+      g_points = 0; g_linked = 0;
+      memset(g_refuse, 0, sizeof g_refuse); memset(g_refuse_n, 0, sizeof g_refuse_n);
+      for (v = 2; v >= 0; v--) sweep(fi, npre, v, nth == 1 ? 2u : 1u);
+      for (v = 0; v < 2; v++) {
+        unsigned t, k;
+        for (t = 0; t < 2; t++) for (k = 0; k < 64; k++)
+          CHECK(!g_refuse[v][t][k] || g_refuse[2][t][k], "%s var%d k=%u tear=%u: refused, but the zero-cluster control did not (stale bytes caused it)", fx_name[fi], v, k, t ? 256 : 0);
+      }
+      if (g_refuse_n[2]) printf("  %s: %lu cuts leave a torn entry set the control also refuses (separate exFAT hazard, not stale bytes)\n", fx_name[fi], g_refuse_n[2]);
+      printf("%s stretch %u: %lu cut points, %lu of them leave the new file listed\n", fx_name[fi], nth, g_points, g_linked);
+      CHECK(g_linked >= 1, "%s stretch %u: no cut point reached the after-state (sweep too short)", fx_name[fi], nth);
     }
-    if (g_refuse_n[2]) printf("  %s: %lu cuts leave a torn entry set the control also refuses (separate exFAT hazard, not stale bytes)\n", fx_name[fi], g_refuse_n[2]);
-    printf("%s: %lu cut points, %lu of them leave the new file listed\n", fx_name[fi], g_points, g_linked);
-    CHECK(g_linked >= 1, "%s: no cut point reached the after-state (sweep too short)", fx_name[fi]);
   }
   rd_free();
-  if (fails) { printf("host_ff_dirgrow_test: %d FAILED\n", fails); return 1; }
+  if (fails) { printf("host_ff_dirgrow_test: %d FAILED (FAT16 %d, FAT32 %d, exFAT %d)\n", fails, fails_fs[0], fails_fs[1], fails_fs[2]); return 1; }
   printf("host_ff_dirgrow_test: all passed\n");
   return 0;
 }
