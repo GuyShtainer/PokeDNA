@@ -1988,6 +1988,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
   X(PDNA_SET_ROM_NOTSET) X(PDNA_SET_ROM_ARTOFF) X(PDNA_SET_ROM_GBONLY) X(PDNA_SET_ROM_MAPONLY) X(PDNA_SET_ROM_LONGEST_KIND)
 /* #397: the History screen's discarded-branch wording (pdna_hist.c h_row). FORK row: "<+|-> <n> discarded branch(es)" fitted into 150 px at x=13;
  * a sibling row's right label is "discarded" (right-aligned at UI_SCR_W-6, never wider than the "other branch" it replaces). */
+#define PDNA_UNDO_OUTSIDE     "Save edited elsewhere."   /* P470-NOTICE: 22 chars: the toast / History line when the history cannot reach this save's state */
 #define PDNA_HIST_DISC        "discarded"
 #define PDNA_HIST_DISC_FORK_WORST "- 999 discarded branches"
 #define PDNA_SET_ROW_CLEAR   "Clear backups (this save)"

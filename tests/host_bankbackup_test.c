@@ -610,6 +610,188 @@ static void t_marker_never_outlives_g_dirty(void) {
   }
 }
 
+
+/* ---- BACKLOG #245 (P470-TOOL): the per-stage SECTOR TABLE of bank_backup_v1 ------------------
+ * pdna_bank.c is not host-linkable, so this test cuts the REAL bank_backup_v1 out of the source file
+ * (path in $PDNA_BANK_SRC, default source/pdna_bank.c -- a scratch copy is how the mutants run),
+ * wraps it in a generated harness (the real #define lines and box_path/meta_path, a stub box_load that
+ * reads the real file, app_can_edit/log stubs), compiles it against the REAL savefile.c + lib/fatfs on
+ * the RAM disk, and runs it. The harness counts sectors with the ramdisk write counter (rd_writes):
+ *   - a clean run: the cumulative sectors landed when each box_load fires, and the total;
+ *   - a sweep rd_fail_at = 0..total: after each run, which backup-v1 artefacts exist (bank.meta copy,
+ *     each box copy, DONE). FIRST_K[a] = the smallest failure budget at which artefact a exists.
+ * Pinned: the artefact ORDER (meta, box00, box03, box07, DONE), the exact FIRST_K row and the total,
+ * and that the artefact sets only ever grow with the budget (monotonic). rd_fail_at counts SECTORS but
+ * fails a whole multi-sector disk_write call when its budget is smaller than the call, so a budget
+ * lands on a call boundary: that granularity, not the function, is why #245's probe saw "jumps".
+ * A reordering of the stages (the meta copy after the box loop, say) changes ORDER and FIRST_K. */
+static const char* const HARNESS_HEAD[] = {
+  "#include <stdio.h>", "#include <stdlib.h>", "#include <string.h>", "#include <stdint.h>",
+  "#include <stdbool.h>", "#include \"ff.h\"", "#include \"savefile.h\"", "#include \"ramdisk.h\"",
+  "#include \"gen3_box.h\"", "#define PDNA_BANK_DIR \"/PokeDNA/bank\"", "#define EWRAM_BSS", 0 };
+static const char* const HARNESS_STUBS[] = {
+  "static uint8_t g_buf[BOX_BYTES + 4];",
+  "static bool g_dirty = false; static int g_loaded = -1;",
+  "static unsigned long g_bl_w[64]; static int g_bl_n; static int g_bl_box[64];",
+  "static bool app_can_edit(void) { return true; }",
+  "static void app_log_flush(void) {}",
+  "void log_line(const char* fmt, ...);",
+  "static uint8_t* box_recs(void) { return g_buf; }",
+  "static bool box_save_or_keep_dirty(void) { return true; }",
+  "static bool box_load(int b) {",
+  "  char p[SF_PATH_MAX]; FIL f; UINT br = 0; FILINFO fi; box_path(b, p);",
+  "  if (f_stat(p, &fi) != FR_OK) return false;",
+  "  if (g_bl_n < 64) { g_bl_w[g_bl_n] = rd_writes; g_bl_box[g_bl_n++] = b; }",
+  "  if (f_open(&f, p, FA_READ) != FR_OK) return false;",
+  "  f_read(&f, g_buf, BOX_BYTES, &br); f_close(&f); g_loaded = b; return br == BOX_BYTES; }",
+  "static FATFS fs; static BYTE work[FF_MAX_SS * 2];",
+  "static void put(const char* path, unsigned n) {",
+  "  static uint8_t b[BOX_BYTES]; FIL f; UINT bw; unsigned i;",
+  "  for (i = 0; i < n; i++) b[i] = (uint8_t)(i * 7u + 3u);",
+  "  if (n >= 6) memcpy(b, META_MAGIC, 6);",
+  "  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) exit(3);",
+  "  if (f_write(&f, b, n, &bw) != FR_OK || bw != n) exit(3);",
+  "  f_close(&f); }",
+  "static void setup(void) {",
+  "  MKFS_PARM opt = { FM_FAT | FM_SFD, 1, 1, 0, 0 };",
+  "  f_mount(0, \"\", 0); rd_init(4096);",
+  "  if (f_mkfs(\"\", &opt, work, sizeof work) != FR_OK) exit(3);",
+  "  if (f_mount(&fs, \"\", 1) != FR_OK) exit(3);",
+  "  f_mkdir(\"/PokeDNA\"); f_mkdir(PDNA_BANK_DIR);",
+  "  put(PDNA_BANK_DIR \"/bank.meta\", META_BYTES);",
+  "  put(PDNA_BANK_DIR \"/box00.box\", BOX_BYTES); put(PDNA_BANK_DIR \"/box03.box\", BOX_BYTES);",
+  "  put(PDNA_BANK_DIR \"/box07.box\", BOX_BYTES);",
+  "  g_dirty = false; g_loaded = -1; g_bl_n = 0; }",
+  0 };
+static const char* const HARNESS_MAIN[] = {
+  "static const char* const ART[5] = { PDNA_BANK_DIR \"/backup-v1/bank.meta\", PDNA_BANK_DIR \"/backup-v1/box00.box\",",
+  "  PDNA_BANK_DIR \"/backup-v1/box03.box\", PDNA_BANK_DIR \"/backup-v1/box07.box\", PDNA_BANK_DIR \"/backup-v1/DONE\" };",
+  "static unsigned mask_now(void) { unsigned m = 0; int a; FILINFO fi;",
+  "  for (a = 0; a < 5; a++) if (f_stat(ART[a], &fi) == FR_OK) m |= 1u << a; return m; }",
+  "int main(void) {",
+  "  unsigned long base, total; long k; int a, i, mono = 1; long first[5] = { -1, -1, -1, -1, -1 }; unsigned prev = 0;",
+  "  setup(); base = rd_writes; bool ok = bank_backup_v1(); total = rd_writes - base;",
+  "  printf(\"CLEAN ok=%d total=%lu mask=%u\\n\", (int)ok, total, mask_now());",
+  "  for (i = 0; i < g_bl_n; i++) printf(\"BOXLOAD box=%d at=%lu\\n\", g_bl_box[i], g_bl_w[i] - base);",
+  "  for (k = 0; k <= (long)total + 1; k++) {",
+  "    setup(); rd_fail_at = k; bool r = bank_backup_v1(); unsigned m = mask_now();",
+  "    if ((m & prev) != prev) mono = 0;",
+  "    prev = m;",
+  "    for (a = 0; a < 5; a++) if (first[a] < 0 && (m & (1u << a))) first[a] = k;",
+  "    (void)r; }",
+  "  for (a = 0; a < 5; a++) printf(\"FIRST %d %ld\\n\", a, first[a]);",
+  "  printf(\"MONO %d\\n\", mono);",
+  "  return 0; }",
+  0 };
+
+/* Copy the #define line that starts with `prefix` (e.g. "#define BOX_BYTES") from the raw source. */
+static bool copy_line(FILE* out, const char* raw, const char* prefix) {
+  const char* at = strstr(raw, prefix);
+  if (!at) return false;
+  const char* nl = strchr(at, '\n');
+  fwrite(at, 1, nl ? (size_t)(nl - at) : strlen(at), out);
+  fputc('\n', out);
+  return true;
+}
+
+static void put_lines(FILE* out, const char* const* lines) {
+  for (; *lines; lines++) { fputs(*lines, out); fputc('\n', out); }
+}
+
+extern char* mkdtemp(char* tmpl);   /* POSIX; not declared under -std=c11 */
+
+/* Runs the harness built from `src_path`; fills the parsed table. Returns false on any build/run problem. */
+typedef struct { long total, first[5], boxload[8], nbl; int mono, ok; } StageTable;
+static bool run_stage_harness(const char* src_path, StageTable* t) {
+  static char raw[262144];
+  memset(t, 0, sizeof *t);
+  FILE* f = fopen(src_path, "rb");
+  if (!f) return false;
+  size_t n = fread(raw, 1, sizeof raw - 1, f);
+  fclose(f);
+  raw[n] = 0;
+  const char* fn = strstr(raw, "static bool __attribute__((noinline)) bank_backup_v1(void) {");
+  const char* end = fn ? strstr(fn, "bool pdna_bank_prepare_native(void)") : NULL;
+  if (!fn || !end) return false;
+  char dir[] = "/tmp/pdna-bbstage-XXXXXX";
+  if (!mkdtemp(dir)) return false;
+  char c_path[300], bin_path[300], out_path[300], cmd[2048];
+  snprintf(c_path, sizeof c_path, "%s/h.c", dir);
+  snprintf(bin_path, sizeof bin_path, "%s/h", dir);
+  snprintf(out_path, sizeof out_path, "%s/out.txt", dir);
+  FILE* h = fopen(c_path, "wb");
+  if (!h) return false;
+  put_lines(h, HARNESS_HEAD);
+  bool defs = copy_line(h, raw, "#define BANK_BOXES") && copy_line(h, raw, "#define BOX_RECS") &&
+              copy_line(h, raw, "#define REC_BYTES") && copy_line(h, raw, "#define BOX_BYTES") &&
+              copy_line(h, raw, "#define META_MAGIC") && copy_line(h, raw, "#define META_HDR") &&
+              copy_line(h, raw, "#define META_BYTES") &&
+              copy_line(h, raw, "static void box_path(int box, char* out)") &&
+              copy_line(h, raw, "static const char* meta_path(void)");
+  put_lines(h, HARNESS_STUBS);
+  fwrite(fn, 1, (size_t)(end - fn), h);                 /* the REAL function, byte for byte */
+  put_lines(h, HARNESS_MAIN);
+  fclose(h);
+  if (!defs) return false;
+  snprintf(cmd, sizeof cmd,
+           "cc -std=c11 -w -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf "
+           "-I tests/hostfat -I lib/fatfs -I source %s source/savefile.c source/log.c lib/fatfs/ff.c "
+           "lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o %s 2>%s/cc.err && %s > %s",
+           c_path, bin_path, dir, bin_path, out_path);
+  if (system(cmd) != 0) { printf("  stage harness build/run failed, see %s\n", dir); return false; }
+  FILE* o = fopen(out_path, "rb");
+  if (!o) return false;
+  char line[200]; int box, a; long v;
+  while (fgets(line, sizeof line, o)) {
+    int okv; unsigned long tot; unsigned mk;
+    if (sscanf(line, "CLEAN ok=%d total=%lu mask=%u", &okv, &tot, &mk) == 3) { t->ok = okv; t->total = (long)tot; }
+    else if (sscanf(line, "BOXLOAD box=%d at=%ld", &box, &v) == 2) { if (t->nbl < 8) t->boxload[t->nbl++] = v; }
+    else if (sscanf(line, "FIRST %d %ld", &a, &v) == 2) { if (a >= 0 && a < 5) t->first[a] = v; }
+    else if (sscanf(line, "MONO %d", &t->mono) == 1) { }
+  }
+  fclose(o);
+  snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+  (void)system(cmd);
+  return true;
+}
+
+static void print_stage_table(const char* tag, const StageTable* t) {
+  printf("  %s: clean ok=%d total=%ld sectors; first-landing budget meta=%ld box00=%ld box03=%ld box07=%ld DONE=%ld; "
+         "box_load at %ld,%ld,%ld; monotonic=%d\n", tag, t->ok, t->total, t->first[0], t->first[1], t->first[2],
+         t->first[3], t->first[4], t->nbl > 0 ? t->boxload[0] : -1, t->nbl > 1 ? t->boxload[1] : -1,
+         t->nbl > 2 ? t->boxload[2] : -1, t->mono);
+}
+
+/* The pinned table, measured on the real function (meta copy = 9 sectors after the 1-sector mkdir; every box
+ * copy = 11 sectors; DONE marker = 5; total 48 for three boxes). Even steps: no non-monotonic accounting.
+ * Re-pinned at the P470 notice/tool merge: ff.c's EOC-first FAT flush (B464, p8-ff f2d3fd0e) adds 2 sector writes
+ * per box file growth (was 9 per box, total 42, first {9,18,27,36,41}, box_load {10,19,28} on the old ff.c). */
+#define PIN_TOTAL   48
+#define PIN_FIRST   { 9, 20, 31, 42, 47 }
+#define PIN_BL      { 10, 21, 32 }
+
+static bool stage_table_ok(const StageTable* t) {
+  static const long first[5] = PIN_FIRST;
+  static const long bl[3] = PIN_BL;
+  int a;
+  if (!t->ok || t->total != PIN_TOTAL || t->mono != 1 || t->nbl != 3) return false;
+  for (a = 0; a < 5; a++) if (t->first[a] != first[a]) return false;
+  for (a = 0; a < 3; a++) if (t->boxload[a] != bl[a]) return false;
+  for (a = 1; a < 5; a++) if (t->first[a] <= t->first[a - 1]) return false;   /* the ORDER: meta, box00, box03, box07, DONE */
+  return true;
+}
+
+static void t_bank_backup_stage_table(void) {
+  const char* src = getenv("PDNA_BANK_SRC");
+  StageTable t;
+  if (!src || !*src) src = "source/pdna_bank.c";
+  CHECK(run_stage_harness(src, &t), "stage table: the harness built from %s did not build/run", src);
+  print_stage_table("stage table", &t);
+  CHECK(stage_table_ok(&t),
+        "stage table: bank_backup_v1's per-stage sector table moved (order, per-stage sectors, total or "
+        "monotonicity) -- update the PIN_ constants only for a deliberate change to the function");
+}
+
 int main(void) {
   t_virgin_box_first_write();
   t_present_box_backs_up();
@@ -619,6 +801,7 @@ int main(void) {
   t_verdict_matches_the_card();
   t_flush_callers_check_the_return();
   t_marker_never_outlives_g_dirty();
+  t_bank_backup_stage_table();
   printf("\n%s: %d failure(s)\n", fails ? "FAIL" : "OK", fails);
   return fails ? 1 : 0;
 }

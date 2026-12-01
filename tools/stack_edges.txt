@@ -2211,3 +2211,18 @@ fuse_base_crc argsites=1 -> fw_fil_read
 # walker needs one declared target: game_read (fuse_core.c, the address-taken RomReadFn shim, frame 8) is the only kind-hook-adjacent address-taken function in the image (the real default kind_default is inlined and direct-called). fw_prog forwards to the screen's callback.
 fw_prepare argsites=1 -> game_read
 fw_prog argsites=1 -> fuse_progress
+
+# P470 WALK (B134): the Bank can never open the party strip. The walker is context-free, so
+# main > pdna_bank_show > pdna_box > pcp_open_party_strip > ... > gb_art_fetch (11,888-12,024 B)
+# was counted although the runtime refuses it. Proofs (both must hold): pdna_bank_show builds
+# its source with is_bank = true (pdna_bank.c, the only pdna_box call under it), and
+# pcp_open_party_strip's first statement returns on is_bank (pdna_box.c). The PC path
+# (main > ... > pdna_box > pcp_open_party_strip, is_bank false) is NOT under pdna_bank_show
+# and stays counted. If either line moves the walker fails loudly: update the line number.
+denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_box.c:4745 token=if (src->is_bank) { snd_deny(); return; }
+denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_bank.c:1108 token=s.is_bank    = true;
+# Second false Bank edge, same pattern: pdna_box's carry-mode PARTY-tab A press opens
+# party_strip_overlay directly (pdna_box.c, the call right under this guard), and the guard
+# requires !src->is_bank. Same pdna_bank.c proof (the Bank's source is_bank = true).
+denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5168 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
+denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_bank.c:1108 token=s.is_bank    = true;
