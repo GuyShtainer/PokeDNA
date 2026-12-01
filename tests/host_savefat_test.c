@@ -610,7 +610,12 @@ static void t_latch_never_sticks(void) {
     long k;
     int which;
     for (which = 0; which < 3; which++) {
-      for (k = 0; k < 48; k++) {
+      int consumed_all = 0;
+      /* Sweep k until the fault no longer fires (every read of the entry point has been
+       * failed once): one entry point reads ~800 sectors, so a fixed k < 48 never left the
+       * copy pass and the verify pass's read-failure paths (files_equal) were never hit. */
+      for (k = 0; k < 4096; k++) {
+        long left;
         fresh_card(4096);
         CHECK(write_raw(SAV, s_old, SAVE_BYTES), "latch: read-sweep setup w=%d k=%ld", which, k);
         remount();
@@ -619,10 +624,13 @@ static void t_latch_never_sticks(void) {
         if (which == 0) (void)sf_backup(SAV, bak, sizeof bak);
         else if (which == 1) (void)sf_backup_rolling(SAV, bak, sizeof bak);
         else (void)sf_copy(SAV, "/PokeDNA/copy.sav");
+        left = rd_fail_read_at;       /* >= 0: the fault never fired, every read was swept */
         rd_fail_read_at = -1;
         CHECK(sf_copy(SAV, "/PokeDNA/probe.sav") != SF_ERR_LAYOUT,
               "latch: STUCK after a read failure at sector k=%ld in entry point %d", k, which);
+        if (left >= 0) { consumed_all = 1; break; }
       }
+      CHECK(consumed_all, "latch: read sweep for entry point %d never ran past the last read", which);
     }
   }
 }
