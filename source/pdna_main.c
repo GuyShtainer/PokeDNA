@@ -1575,6 +1575,7 @@ static bool app_rom_is_hack(PkGame g) { return (s_hack_mask & (1u << (unsigned)g
  * clamp). One thin public accessor over the identical predicate, not a third
  * wording living here. */
 bool app_rom_hack_active(void) { return g_vinfo.valid && app_rom_is_hack(g_game); }
+bool app_save_locked(void) { return g_vinfo.valid && g_vinfo.game_loads_other; }
 
 /* Review fix F1: ~20 refusal sites share the literal "Needs EZ-Flash Omega." --
  * correct for an Everdrive/pdna_romcheck_bad() refusal, a real LIE for an Omega

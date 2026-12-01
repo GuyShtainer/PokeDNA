@@ -43,8 +43,8 @@ def order(b, *needles):
     return all(p >= 0 for p in pos) and pos == sorted(pos)
 
 
-def checks(main, gen3):
-    m, g = strip_comments(main), strip_comments(gen3)
+def checks(main, gen3, gen12):
+    m, g, g12 = strip_comments(main), strip_comments(gen3), strip_comments(gen12)
     out = {}
     # W1: each !cart_writable() guard that opens a refusal is followed (<= 160 chars) by msg_wait(..., PDNA_OMEGA_NEEDS_WHY
     guards = [x.start() for x in re.finditer(r"!cart_writable\(\)\)\s*(\{\s*snd_deny\(\);|\{\s*\n\s*snd_deny\(\);)", m)]
@@ -74,25 +74,37 @@ def checks(main, gen3):
         re.search(r"counter_parity\s*=\s*ours_len\s*&&\s*\(\(ll & 1u\) != \(uint32_t\)slot\)", g) is not None
         and re.search(r"counter_tie\s*=\s*other_ok && ours_ok && lo == ls", g) is not None
         and re.search(r"if \(strict && \(id == 0 \|\| id == 4 \|\| id == 13\)\)\s*\{[^}]*3884u[^}]*3848u[^}]*2000u[^}]*if \(sec\[t\] != 0\) return false;", g, re.S) is not None)
+    # W7 (D-3): the 3 GB-lift refusal sites say the true reason through gb_lift_ro_why(); the helper puts a locked save first.
+    helper = body(g12, "gb_lift_ro_why")
+    out["W7 gb lift: 3 sites use gb_lift_ro_why, locked save first, no bare Omega fallback"] = (
+        g12.count("gb_lift_ro_why()") == 3 and order(helper, "app_save_locked()", "PDNA_GB_LIFT_WHY_SAVE", "app_rom_hack_active()", "PDNA_GB_LIFT_WHY_OMEGA")
+        and g12.count("PDNA_GB_LIFT_WHY_OMEGA") == 1
+        and "bool app_save_locked(void) { return g_vinfo.valid && g_vinfo.game_loads_other; }" in m)
+    # W8 (D-1): once g_game is known, the exact per-game sizes (RS 2192/3136, FRLG 3876/3816, Emerald 3884/3848) lock the slot
+    out["W8 exact per-game sector lock after g_game"] = (
+        re.search(r"g_game = g_frlg[^;]*;[^{]*\{[^}]*z0 = g_game == PK_FRLG \? 3876u : g_game == PK_RS \? 2192u : 3884u;"
+                  r"[^}]*z4 = g_game == PK_FRLG \? 3816u : g_game == PK_RS \? 3136u : 3848u;"
+                  r"[^}]*gen3_slot_exact_ok\(g_save, sz, g_vinfo.slot, z0, z4\)[^}]*ours_rejected = true; g_vinfo.game_loads_other = true; save_slot_warn\(\);", m, re.S) is not None)
     return out
 
 
 def main():
     main_t = (ROOT / "source/pdna_main.c").read_text()
     gen3_t = (ROOT / "source/gen3_save.c").read_text()
+    gen12_t = (ROOT / "source/pdna_gen12.c").read_text()
     bad = 0
-    base = checks(main_t, gen3_t)
+    base = checks(main_t, gen3_t, gen12_t)
     for k, v in base.items():
         print(("  ok   " if v else "  FAIL ") + k)
         bad += 0 if v else 1
 
     def mutant(label, which, old, new, expect):
         nonlocal bad
-        src = main_t if which == "main" else gen3_t
+        src = {"main": main_t, "gen3": gen3_t, "gen12": gen12_t}[which]
         if old not in src:
             print("  FAIL mutant %s: anchor text not found" % label); bad += 1; return
         mm = src.replace(old, new, 1)
-        r = checks(mm, gen3_t) if which == "main" else checks(main_t, mm)
+        r = checks(mm if which == "main" else main_t, mm if which == "gen3" else gen3_t, mm if which == "gen12" else gen12_t)
         red = [k for k, v in r.items() if not v]
         hit = any(k.startswith(expect) for k in red)
         print(("  ok   " if hit else "  FAIL ") + "mutant %s -> %s RED (red: %s)" % (label, expect, [k[:2] for k in red]))
@@ -113,6 +125,10 @@ def main():
            "!s_iconrom.ok ? \"Register your game ROM first\" : app_readonly_why()", "W5")
     mutant("parity term dropped", "gen3", "counter_parity = ours_len && ((ll & 1u) != (uint32_t)slot);", "counter_parity = false;", "W6")
     mutant("zero-tail check dropped", "gen3", "if (sec[t] != 0) return false;", "if (sec[t] != 0) continue;", "W6")
+    mutant("a GB-lift site back to the bare Omega fallback", "gen12", "    return gb_lift_ro_why();\n  GbsStatus", "    return app_rom_hack_active() ? PDNA_ROMHACK_NOTE : PDNA_GB_LIFT_WHY_OMEGA;\n  GbsStatus", "W7")
+    mutant("locked-save term dropped from the helper", "gen12", "app_save_locked() ? PDNA_GB_LIFT_WHY_SAVE : ", "", "W7")
+    mutant("RS id-4 size wrong in the exact lock", "main", "g_game == PK_RS ? 3136u : 3848u", "g_game == PK_RS ? 3848u : 3848u", "W8")
+    mutant("exact lock call dropped", "main", "!gen3_slot_exact_ok(g_save, sz, g_vinfo.slot, z0, z4)", "false", "W8")
     print("host_omega_wording_sites_test: %s" % ("all pins hold, every mutant red" if not bad else "%d FAILED" % bad))
     return 1 if bad else 0
 

@@ -2739,7 +2739,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GB_LIFT_WHY_BOX   "Box not writable"       /* 80px: GBS_ERR_UNWRITABLE/BOX/STRUCT */
 #define PDNA_GB_LIFT_WHY_OTHER "Lift refused"           /* 62px: every other refusal status */
 #define PDNA_GB_LIFT_WHY_VIEW  "View-only"              /* 46px: no open edit session (!g_ed) */
-#define PDNA_GB_LIFT_WHY_OMEGA "Needs Omega"             /* 63px: !app_can_edit(), not a hack ROM */
+#define PDNA_GB_LIFT_WHY_OMEGA "Needs Omega"             /* 63px: !app_can_edit(), not a hack ROM, save not locked */
+#define PDNA_GB_LIFT_WHY_SAVE  "Save locked"             /* D-3: !app_can_edit() because the save is locked (damaged/parity/tie), any cart */
 /* Review fix F3: rule 1d (rom_identify()) also catches genuine non-US retail carts
  * (AXVD/BPEJ/BPES/... -- a real (code, version) pair simply absent from k_versions,
  * which only pins the 11 US builds) as ROM_ID_HACK with kind == ROM_NONE. Calling a

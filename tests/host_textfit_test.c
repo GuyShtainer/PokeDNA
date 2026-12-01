@@ -513,6 +513,7 @@ int main(void) {
   PF(PDNA_GB_LIFT_WHY_OTHER, RO_PROSE_X, RO_PROSE_W);
   PF(PDNA_GB_LIFT_WHY_VIEW,  RO_PROSE_X, RO_PROSE_W);
   PF(PDNA_GB_LIFT_WHY_OMEGA, RO_PROSE_X, RO_PROSE_W);
+  PF(PDNA_GB_LIFT_WHY_SAVE,  RO_PROSE_X, RO_PROSE_W);
   chk("ro menu row", RO_ROW_X, PDNA_MONMENU_ROW_W,
       (int)strlen(PDNA_LBL_LEGALITY) * SYS8_W, PDNA_LBL_LEGALITY);
   chk("ro menu row", RO_ROW_X, PDNA_MONMENU_ROW_W,
@@ -1103,6 +1104,7 @@ int main(void) {
   PF(PDNA_GB_LIFT_WHY_OTHER, 80, 158);
   PF(PDNA_GB_LIFT_WHY_VIEW,  80, 158);
   PF(PDNA_GB_LIFT_WHY_OMEGA, 80, 158);
+  PF(PDNA_GB_LIFT_WHY_SAVE,  80, 158);
   /* BACKLOG #150 S150-12 decision 16: drop_held's UP branch, read-only-mount COPY
    * shape -- msg_wait's own (28, .., 184) clamp. */
   PF(PDNA_XFER_COPIED_TITLE, 28, 184);

@@ -51,6 +51,8 @@ const char* app_readonly_footer(void);
  * app_readonly_why()'s two strings verbatim (both sized for msg_wait's 184 px, not
  * the 88 px read-only mon menu prose this draws in). */
 bool app_rom_hack_active(void);
+/* P470 LOCK D-3: the loaded Gen-3 save is locked read-only (the game would load another slot / reject this one). */
+bool app_save_locked(void);
 
 /* Game Boy (Gen-1/2) variants: also honest about a streamed/view-only session,
  * which is neither the cart nor a hack ROM (review fix F2). */
