@@ -1028,7 +1028,8 @@ def load_count_only_max_decls(path):
 
 _STRUCT_FIELD_RE = re.compile(r'\(\*(\w+)\)\(')
 _KNOWN_PTR_TYPEDEFS = {"AppCommitFn", "GbReadFn", "Gb12ReadFn", "G2ReadFn", "Gen1ReadFn",
-                        "ArtReadFn", "G2WriteFn", "RomReadFn", "ArtIconsProgressFn"}
+                        "ArtReadFn", "G2WriteFn", "RomReadFn", "ArtIconsProgressFn",
+                        "SfStreamFn", "SfProgressFn", "SfSeenFn"}
 _KNOWN_VALUE_TYPES = {"bool": 1, "int": 4, "int32_t": 4, "uint32_t": 4, "int16_t": 2,
                        "uint16_t": 2, "int8_t": 1, "uint8_t": 1, "char": 1}
 
@@ -1588,7 +1589,9 @@ STRUCT_HEADERS = {
     "G2Writer": "gen2_write.h",
     "RomCtx": "rom_map.h",
     "ArtIconsGen": "art_icons_extract.h",
+    "GameWin": "fuse_core.c",     # P451 lane B: game_read's one RomReadFn dispatch (read @0)
     "LpCtx": "pdna_pick.c",   # BACKLOG #107: list_pick's ctx struct for pick_rows()
+    "SfStreamEx": "savefile.h",   # P451 lane B: progress@24 / seen@28 hooks (fuse_write.c)
     "GbArtIo": "gb_art_io.h",   # BACKLOG #148: moved out of gb_art_source.c into its own
                                 # header so source/pdna_gbscreen.c can reuse it; its `fn`
                                 # progress callback is the one indirect call there

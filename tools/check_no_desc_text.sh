@@ -72,7 +72,8 @@ fi
 # Size ceiling: the artless ROM is ~919 KB; a 50 KB+ jump is an art array leaking in
 # (the daycare render added 52 KB without tripping the text checks). Raise deliberately.
 # 2026-11-30 P450-S5c: the list panel (+4.2 KB of code, 937,796 -> 942,028) raised it 940000 -> 950000: still far under a 50 KB leak.
-MAX_GBA_BYTES=950000
+# 2026-12-01 P451 lanes A+B: the fuse reader (+~5 KB, 953,068) and the fuse writer + its screens (+~9 KB, 962,456) raised it 950000 -> 975000: still under a 50 KB leak.
+MAX_GBA_BYTES=975000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

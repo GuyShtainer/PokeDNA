@@ -30,6 +30,7 @@
 #define FW_CLMT_ITEMS   (2u * FW_RUNS_MAX + 4u)   /* link-map DWORDs: 2 per run + head/end */
 #define FW_DIR_CAP      64u                       /* files in /PokeDNA/fused the cleanup can compare */
 #define FW_PATH_MAX     96u
+#define FW_IN_PATH      256u                      /* the app's PATH_MAX */
 
 typedef enum {
   FW_OK = 0,
@@ -68,6 +69,7 @@ typedef struct FuseJob {
   char      code[4]; uint8_t rev;
   char      name[FUSE_NAME_BYTES];
   char      path[FW_PATH_MAX];
+  char      in_base[FW_IN_PATH], in_game[FW_IN_PATH];   /* the two picks (the screen's, kept off its stack) */
   /* generator state */
   FuseGameHash gh;
   uint32_t  next_off, game_pass, game_pos;

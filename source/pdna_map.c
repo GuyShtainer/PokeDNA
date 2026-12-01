@@ -2480,6 +2480,22 @@ bool app_pick_rom(char* out, int out_cap) {
   return ok;
 }
 
+/* The fuse writer's base picker: the same .gba browser and the same remembered folder
+ * (dir_rom -- no new config key), only the title says what is being chosen. */
+bool app_pick_fuse_base(char* out, int out_cap) {
+  int cap; bool from_artbuf;
+  BrowseEntry* ents = pick_mem_acquire(&cap, &from_artbuf);
+  if (!ents) return false;
+  const BrowseSpec spec = {
+    .title = "Pick PokeDNA .gba", .filter_label = ".gba", .root_hint = "Open the folder with PokeDNA.",
+    .match_mode = BR_MATCH_SUFFIX, .exts = k_rom_exts, .cfg_key = "dir_rom", .menu_extra = false,
+    .entries = ents, .cap = cap,
+  };
+  bool ok = browse_pick_spec(&spec, out, out_cap);
+  pick_mem_release(from_artbuf);
+  return ok;
+}
+
 /* Same browser, Game Boy battery files: a Gen-1/2 save is 32 KiB (+ an optional RTC
  * tail) and carries no signature in its NAME, so the extension filter is deliberately
  * loose and pdna_gen12_mount does the real identification. */
