@@ -50,16 +50,21 @@ completion): A5 asked to convert THREE conversion chains to --vsd -- --s150-8,
 (see its own docstring below). The other two were NOT converted, each blocked by a
 pre-existing problem this lane diagnosed but did not fix, now filed as its own
 backlog item so a future reader does not mistake this scope cut for A5 being done:
-  BACKLOG #236 -- run_s150_8_gen3_arm()'s (--s150-8) own enter_bank() helper is
-    missing the dismiss tap its sibling run_s150_8_bridge()'s boot_to_grid() already
-    has for the "GAME BOY SAVE / Edits are in-session only in the emulator build."
-    msg_wait (source/pdna_gen12.c:4422, gb_persist()'s unconditional #ifdef
-    PDNA_DELTA refusal -- NOT the VSD seam). Fixing it moves non-vsd frames, which
-    the A4 parity sweep this same lane wrote forbids touching mid-lane.
-  BACKLOG #237 -- run_r1_xfer()'s (--r1-xfer) own docstring needs a bespoke
-    Charizard-L20 clip-seeded fused image (an ordinary Gen-3 .sav for the boot
-    picker's row 0 PLUS an 80-byte fuse_sav.py --clip seed PLUS one GB ROM+save)
-    this lane could not reconstruct in its remaining budget.
+  BACKLOG #236 -- FIXED (lane p470-tool): run_s150_8_gen3_arm()'s enter_bank() lacked a
+    dismiss tap. On the current no-SD vehicle the Bank's box 0 page-in is a read error, so
+    the Bank opens on a "BOX NOT READ / Box could not be read." msg_wait
+    (source/pdna_bank.c box_unread_notice()), which swallowed the next taps; the old
+    wording named a "GAME BOY SAVE / Edits are in-session only" box (pdna_gen12.c
+    gb_persist()), which is NOT what this Gen-3 chain shows. One A after the Bank-entry
+    tap dismisses it and all nine frames now land where their captions say.
+  BACKLOG #237 -- run_r1_xfer()'s (--r1-xfer) fused image is now REBUILDABLE:
+    tools/make_r1_fixture.py (lane p470-tool) builds the Charizard-L20 clip seed and the
+    whole image. The chain itself is STILL NOT RUNNABLE: BACKLOG #246 retired the
+    menu-driven PASTE route into a Game Boy save (pdna_gen12.c k_gb_ops_*: `.paste = 0`),
+    so an empty GB cell's menu is CREATE / CANCEL with no PASTE HERE, and run_r1_xfer's
+    PASTE HERE step never reaches the KEEP AS IS / MAKE LEGAL screen. That screen now
+    comes only from the Bank-drop arm (gb_bank_down_g3). Retire or rewrite the chain
+    as a Bank-drop chain; do not point it at the fixture as it stands.
 """
 from __future__ import annotations
 
@@ -8568,6 +8573,10 @@ def run_s150_8_gen3_arm(core_mod, image_mod, rom_emerald: Path, out_dir: Path) -
         s.run(700)
         s.tap("START", settle=80)
         s.tap("DOWN", settle=60)
+        s.tap("A", settle=150)
+        # BACKLOG #236 (P470-TOOL): this no-SD vehicle's box 0 page-in is a READ ERROR, so the Bank opens on a
+        # "BOX NOT READ / Box could not be read." msg_wait (pdna_bank.c box_unread_notice(), B382). It swallowed the next
+        # tap and left the chain on the wrong screen; one A dismisses it, then frame 00 is the Bank grid itself.
         s.tap("A", settle=150)
 
     def pick_up_item_cell(s: gb_shots.Session) -> None:
