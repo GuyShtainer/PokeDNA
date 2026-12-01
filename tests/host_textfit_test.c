@@ -1385,6 +1385,9 @@ int main(void) {
   PF(PDNA_SIDECAR_PENDING_TITLE,    28, 184);
   PF(PDNA_SIDECAR_PENDING_L1,       28, 184);
   PF(PDNA_SIDECAR_PENDING_L2,       28, 184);
+  /* P470-ENDFIX-A: the not-in-history line at both of its budgets: History's msg_wait (28, 184) and the Box footer toast (ui_ptext_fit WP_X+2=80, WP_W-4=158) */
+  PF(PDNA_UNDO_OUTSIDE,             28, 184);
+  PF(PDNA_UNDO_OUTSIDE,             80, 158);
 
   /* The loss screen: fixed sys8 title/footer at x=4 (gb_pick_box's own convention),
    * proportional rows fit to UI_SCR_W - 8 at x=4. */
