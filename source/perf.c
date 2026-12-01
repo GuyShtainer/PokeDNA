@@ -317,6 +317,8 @@ void perf_rep_flush(int slot) {
  * Both marks are monotonic and bounded by the cluster size, so this converges. */
 static uint16_t PERF_EWRAM s_rdmax_said, s_wrmax_said;
 
+void perf_note(const char* what, int v) { log_line("perf %s %d", what, v); }
+
 void perf_phase(int step) {
   log_line("perf phase %d: %lu ms sd %lur/%lus/%lum %luw/%lus", step,
            (unsigned long)perf_ms(perf_ticks()),

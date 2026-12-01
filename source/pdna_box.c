@@ -4838,6 +4838,7 @@ int pdna_box(BoxSource* src) {
                                uint8_t* nr__ = src->records(nb__); \
                                if (!(src->is_bank && pdna_bank_box_unsaved(box))) { \
                                  box = nb__; recs = nr__; \
+                                 perf_note("box.flip", nb__); /* P452 N8: counted at the switch site */ \
                                  box_decode(src, recs, box); \
                                  cap = box_cap(src, box); \
                                  if (cur < 0 || cur >= COLS * ROWS) cur = 0; \
