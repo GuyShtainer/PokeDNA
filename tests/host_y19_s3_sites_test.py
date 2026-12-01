@@ -114,7 +114,7 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
     gbi = strip_comments(gbe)
     gid = body(gart, "gb_art_item_desc")          # #360
     return {
-        "P1 box loop feeds chord_frame and wakes on the chord": bool(pb) and "chord_frame(&chord" in pb and "while (!k && !cev)" in pb,
+        "P1 box loop feeds chord_frame and wakes on the chord": bool(pb) and "chord_frame(&chord" in pb and "while (!k && !cev" in pb,   # P452-A3: the condition gained a hover-owed term
         "P2 summary loop feeds chord_frame": "chord_frame(&chord" in ps,
         "P3 carrying is refused before the engine": bool(bca) and before(bca, "s_holding", "app_undo_redo(") and "s_ch_hold" in bca and "s_item_held" in bca,
         "P4 the arena loan is refused before the engine (T5)": bool(aur) and before(aur, "app_arena_held()", "jrnapp_step_pair(") and "imgf_arena_ok" in aur,
@@ -213,7 +213,7 @@ def main() -> int:
             fails.append(tag)
 
     print("mutants (each must turn its pin RED):")
-    mutant("M-P1 loop does not wake on the chord", "box", "while (!k && !cev);", "while (!k);", "P1")
+    mutant("M-P1 loop does not wake on the chord", "box", "while (!k && !cev && ", "while (!k && ", "P1")
     mutant("M-P2 summary bypasses the chord", "summ", "(void)chord_frame(&chord,", "(void)0; (void)(&chord,", "P2")
     mutant("M-P3 carrying check moved after the engine", "box", "  if (s_holding || s_ch_hold || s_item_held) {", "  rc = app_undo_redo(redo ? 1 : -1, name);\n  if (s_holding || s_ch_hold || s_item_held) {", "P3")
     mutant("M-P4 T5 check dropped", "main", "if (!gb && (app_arena_held() || imgf_arena_ok(&g_img) == false)) return AUR_ARENA;   /* T5: g_pc is a loan / ahead of the image */", "", "P4")

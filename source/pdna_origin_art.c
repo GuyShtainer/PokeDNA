@@ -12,6 +12,7 @@
  */
 #include <string.h>
 
+#include "sys.h"             /* EWRAM_BSS (P452-A3 memo) */
 #include "pdna_origin_art.h"
 #include "gen12_convert.h"   /* gen12_hp_dv, gen12_is_shiny, gen12_nature, GEN12_IV_LOW_BIT */
 #include "mon_front.h"       /* mon_front_for_form, mon_front_egg (weak in art_fallbacks.c) */
@@ -454,11 +455,15 @@ static const uint16_t* fetch_pic(uint8_t gen, uint16_t dex, uint8_t form,
  * into it), exactly like PdnaGbArtSource above. No EWRAM here either: mon_decomp is
  * artbuf.c's, not this module's. */
 static RomSprite s_romsprite;
+/* P452-A3: the portrait memo's state (the logic is rom_portrait_memo below). 12 B of plain .bss. */
+typedef struct { uint32_t epoch; uint16_t species, ctx; uint8_t form, shiny, back, on; } PortraitMemo;
+static PortraitMemo EWRAM_BSS s_pmemo;
 static int       s_romsprite_on = 0;
 
 void pdna_origin_art_set_romsprite(const RomSprite* rs) {
   if (rs && rs->ok) { s_romsprite = *rs; s_romsprite_on = 1; }
   else { memset(&s_romsprite, 0, sizeof s_romsprite); s_romsprite_on = 0; }
+  s_pmemo.on = 0;                                   /* P452-A3: a (re)registered ROM drops the portrait memo */
 }
 
 /* Decode straight into mon_decomp and expand it to RGB15 IN PLACE
@@ -468,7 +473,10 @@ void pdna_origin_art_set_romsprite(const RomSprite* rs) {
  * form this cart cannot show, or a read that failed verification -- every one of
  * those must degrade to "no art" here exactly like an absent compiled sprite does.
  *
- * DELIBERATELY NOT MEMOISED, unlike fetch_pic() above. mon_decomp is shared with
+ * (P452-A3 note: gen3_ladder now keeps a one-entry memo of THIS decode, guarded by artbuf_epoch, so the
+ * hazard below is closed by the claim rule instead of by never remembering -- see rom_portrait_memo.)
+ *
+ * DELIBERATELY NOT MEMOISED INSIDE THIS FUNCTION, unlike fetch_pic() above. mon_decomp is shared with
  * item icons and type badges (app_item_icon/app_type_badge, pdna_main.c), and
  * pdna_summary.c's draw_left draws its type badges AFTER fetching (and blitting) the
  * portrait but BEFORE the summary's animation setup fetches it a SECOND time for the
@@ -506,10 +514,36 @@ static const uint16_t* rom_portrait(const PkMon* m, int back) {
  * fallback (art_fallbacks.c's weak NULLs) still has the last word when neither has an
  * answer. Kept in one place so "nothing registered => no visible change" is a
  * property of the code and not of two files agreeing. */
-static void gen3_ladder(const PkMon* m, int back, PdnaArt* out) {
+/* P452-A3: a ONE-entry memo of the ROM rung's decode, so a repaint of the SAME mon's portrait (the box
+ * hover panel redrawn by render_full / a flip back onto the cell / the release flush) does not LZ77-decode
+ * and palette-expand it again. Unlike the hazard the comment on rom_portrait_sf describes, this memo is
+ * guarded by artbuf_epoch: every writer of mon_decomp calls artbuf_claim() FIRST (artbuf.h THE RULE), so a
+ * type badge / item icon / GB art / cache stream decoded in between moves the epoch and the memo misses --
+ * it can never hand back a pointer whose buffer was overwritten. It also dies with a ROM change
+ * (app_icon_rom_open claims the epoch itself, and pdna_origin_art_set_romsprite clears it). The key carries
+ * the pixel inputs AND the origin/era context the caller resolved (`ctx`), so a mon whose era changed never
+ * reuses a picture chosen under the old one. Only a successful ROM-rung decode is remembered (px ==
+ * mon_decomp); compiled art is a plain pointer and needs none. 12 B of plain .bss. */
+
+static const uint16_t* rom_portrait_memo(const PkMon* m, int back, uint16_t ctx) {
+  if (s_pmemo.on && s_pmemo.epoch == artbuf_epoch && s_pmemo.species == m->species &&
+      s_pmemo.form == m->form && s_pmemo.shiny == (m->isShiny ? 1u : 0u) &&
+      s_pmemo.back == (back ? 1u : 0u) && s_pmemo.ctx == ctx && s_romsprite_on)
+    return mon_decomp;
+  const uint16_t* px = rom_portrait(m, back);
+  if (px == mon_decomp) {
+    s_pmemo.on = 1; s_pmemo.epoch = artbuf_epoch; s_pmemo.species = m->species; s_pmemo.form = m->form;
+    s_pmemo.shiny = m->isShiny ? 1u : 0u; s_pmemo.back = back ? 1u : 0u; s_pmemo.ctx = ctx;
+  } else {
+    s_pmemo.on = 0;
+  }
+  return px;
+}
+
+static void gen3_ladder(const PkMon* m, int back, PdnaArt* out, uint16_t ctx) {
   const uint16_t* spr = back ? mon_back_for_form(m->species, m->isShiny, m->form) : 0;
   if (!spr) spr = mon_front_for_form(m->species, m->isShiny, m->form);
-  if (!spr) spr = rom_portrait(m, back);
+  if (!spr) spr = rom_portrait_memo(m, back, ctx);
   out->px = spr;
   out->w = MON_FRONT_W; out->h = MON_FRONT_H;
   out->gen = PDNA_GEN3;
@@ -608,7 +642,7 @@ int pdna_origin_art_portrait(const PkMon* m, int back, PdnaArt* out, PdnaOrigin*
      * so the tag keeps telling the truth even though the pixels do not. */
   }
 
-  gen3_ladder(m, back, out);
+  gen3_ladder(m, back, out, (uint16_t)(o->gen | ((unsigned)era << 4) | ((unsigned)o->verdict << 8)));
   return out->px != 0;
 }
 

@@ -737,6 +737,10 @@ void app_pc_queue_note(int bank_box);
  * slots to the existing 1 px positional bob, exactly as it did before this cache
  * existed. */
 #define APP_BOX_SWAP_BYTES (30u * 512u)             /* == 15360 */
+/* P452-A: box_oam.c acquires the pose cache PLUS a 4,080 B tail (the decoded ROM wallpaper, see
+ * box_resume.h WpCacheHdr): 15,360 + 4,080 = 19,440 B, i.e. the whole buffer minus the 16-B canary --
+ * the same ask the map-list borrower makes. */
+#define APP_BOX_SWAP_ACQUIRE_BYTES (APP_BOX_SWAP_BYTES + 4080u)
 uint8_t* app_box_swap_acquire(uint32_t need);  /* NULL: too big, or already held */
 void     app_box_swap_release(void);
 /* The borrow's generation (P450-S5a, MAP-LISTS-DESIGN 3): bumped by every successful acquire and by every
@@ -745,6 +749,8 @@ void     app_box_swap_release(void);
  * acquire; at its next acquire the data is still its own iff stored + 1 == app_box_swap_gen() (only its own
  * acquire happened in between). 16-bit, wraps. */
 uint16_t app_box_swap_gen(void);
+/* P452-A: ROM-art epoch (pdna_main.c), bumped first in app_icon_rom_open. */
+extern uint16_t g_rom_epoch;
 /* MAP-LISTS borrower (pdna_map.c map_view, P450-S5a): asks for 19,440 B (the whole buffer minus the 16-B
  * canary tail). Acquired right AFTER the map loads (so the "MAP LOAD FAILED" return never holds it) and
  * released after moam_shutdown()/mgfx_exit(), in the order fastseek_disarm, app_box_swap_canary_ok,

@@ -37,6 +37,7 @@
 #include "pdna_app.h"       /* app_log_flush: anomaly evidence must survive a power-off */
 #include "snd.h"            /* snd_deny: zero-I/O audible+haptic canary-trip cue */
 #include "perf.h"           /* PERF_ICON -- this ladder's rung counters (telemetry only) */
+#include "box_resume.h"    /* P452-A: pure keep/skip decisions (host-pinned) */
 
 /* ---- hardware A/B switch for the borrowed-cache pose-swap crash (2026-08-23) --------
  * boxoam_enter()'s own comment (below) has the incident writeup. Every test run so far
@@ -217,6 +218,13 @@ static int      s_any_pose = 0;         /* any occupied slot can pose-swap      
  * every use of it is guarded, so a failed acquire degrades to the pre-existing bob. */
 static uint8_t* s_swapcache = 0;
 static uint8_t  s_cache_ok[30];         /* 1 = s_swapcache's slot s holds a verified frame */
+/* P452-A: what the box hub keeps between boxoam_exit and the next visit's first boxoam_load_box --
+ * 16 B, see box_resume.h. s_my_gen is the borrow generation right after THIS visit's own acquire;
+ * s_unver = an unverified tick-time swap (cheap-ROM / compiled) wrote the icon VRAM this visit. */
+static BoxResume EWRAM_BSS s_resume;
+static uint16_t EWRAM_BSS s_my_gen;
+static uint8_t  EWRAM_BSS s_unver;
+static uint8_t  EWRAM_BSS s_wp_fresh;      /* P452-A: the wallpaper tail was written this visit */
 #if PDNA_POSE_EXPERIMENT == 2 || PDNA_POSE_EXPERIMENT == 3
 /* Dedicated buffer -- see the PDNA_POSE_EXPERIMENT block above for why this is
  * SEPARATE from s_stage. Under 'B' it holds slot 0's real other-pose frame (content
@@ -876,8 +884,14 @@ static void load_regb_item(uint16_t carried_item, bool full, int tid) {
 
 void boxoam_enter(void) {
   oam_init(s_shadow, 128);                         /* clears shadow to hidden     */
-  for (int i = 0; i < 30; i++) { s_occupied[i] = 0; s_iconbank[i] = 0;
+  /* P452-A: a settled, epoch-current snapshot keeps the occupancy + palette banks so the first
+   * boxoam_load_box can skip the icon uploads that are provably already in VRAM (it re-hashes the
+   * VRAM before trusting it). Anything else is today's clean slate. */
+  const int keep = bres_enter_keep(&s_resume, g_rom_epoch);
+  for (int i = 0; i < 30; i++) { if (!keep) { s_occupied[i] = 0; s_iconbank[i] = 0; }
                                  s_selmark[i] = 0; s_covered[i] = 0; s_cache_ok[i] = 0; }
+  if (keep) s_any_pose = 0;                        /* no tick swap until the first load re-derives it */
+  else s_resume.valid = 0;
   /* Borrow g_entries for the SD/cache-sourced pose-swap cache -- see pdna_app.h's
    * app_box_swap_acquire comment. boxoam_exit() (every one of pdna_box()'s return
    * paths already calls it) always releases this, so the borrow cannot outlive a box
@@ -911,7 +925,10 @@ void boxoam_enter(void) {
   /* The borrow ships again. The 2026-08-23 hardware A/B settled the question this was
    * disabled for: variant 'A' took this exact acquire and did this exact fill, and ran
    * CLEAN. The borrow was never the crash -- the transport was (see swap_cache_slot). */
-  s_swapcache = app_box_swap_acquire(APP_BOX_SWAP_BYTES);
+  s_wp_fresh = 0;
+  s_swapcache = app_box_swap_acquire(APP_BOX_SWAP_ACQUIRE_BYTES);
+  if (s_swapcache) s_my_gen = app_box_swap_gen();          /* P452-A: our own acquire's generation */
+  s_resume.gen_ok = (uint8_t)(s_swapcache ? bres_gen_ok(s_resume.gen_known, s_resume.gen, s_my_gen) : 0);
 #if PDNA_POSE_EXPERIMENT == 2
   s_expb_ok = 0;
 #endif
@@ -1021,7 +1038,29 @@ void boxoam_enter(void) {
   REG_DISPCNT |= DCNT_OBJ | DCNT_OBJ_1D;           /* enable OBJ, 1D tile mapping  */
 }
 
+/* P452-A: park the pose animation on frame 0 and record what the icon VRAM now holds, so the next
+ * visit can skip the uploads. Runs at the very top of boxoam_exit (the borrow is still held, the
+ * cache swaps are pure RAM<->VRAM). Drain an owed odd half FIRST: set_frame(0) with one outstanding
+ * would double-swap those slots (swap_cache_slot is a blind exchange). The snapshot is taken only
+ * when bres_exit_valid says the VRAM is exactly "every occupied slot at frame 0, verified". */
+static void resume_snapshot(void) {
+  if (s_pend) boxoam_pose_pump();
+  if (s_frame != 0) { (void)boxoam_set_frame(0); boxoam_pose_pump(); }
+  int any_cov = 0; uint32_t cm = 0;
+  for (int s = 0; s < 30; s++) { if (s_covered[s]) any_cov = 1; if (s_cache_ok[s]) cm |= 1u << s; }
+  s_resume.valid = (uint8_t)bres_exit_valid(s_frame, s_pend, s_chunk_on, any_cov, s_unver);
+  s_resume.cmask = cm;
+  s_resume.epoch = g_rom_epoch;
+  s_resume.gen = s_my_gen;
+  s_resume.gen_known = (uint8_t)(s_swapcache != 0);
+  s_resume.gen_ok = 0;
+  if (s_resume.valid)
+    s_resume.sum = bres_sum((const uint32_t*)((const uint8_t*)tile_mem_obj[0] + (uint32_t)TID_ICON0 * 32u),
+                            (uint32_t)(30 * MON_ICON_OAM_TILES * MON_ICON_OAM_TILE_BYTES) / 4u);
+}
+
 void boxoam_exit(void) {
+  resume_snapshot();
   REG_DISPCNT &= ~DCNT_OBJ;                         /* OBJ off for every other screen */
   REG_BLDCNT = 0;                                   /* drop any ITEM-mode blend     */
   REG_BG2CNT &= ~3;                                 /* restore BG2 priority 0       */
@@ -1037,6 +1076,10 @@ void boxoam_exit(void) {
   perf_rep_flush(PERF_REP_BOB);
   perf_rep_flush(PERF_REP_MON);   /* BACKLOG #263: pdna_box.c's "box.era" rollup */
 }
+
+uint8_t* boxoam_wp_cache(void) { return s_swapcache ? s_swapcache + APP_BOX_SWAP_BYTES : 0; }
+int      boxoam_wp_cache_trusted(void) { return s_swapcache && (s_wp_fresh || s_resume.gen_ok); }
+void     boxoam_wp_cache_written(void) { s_wp_fresh = 1; }
 
 void boxoam_suspend(void) { REG_DISPCNT &= ~DCNT_OBJ; REG_BLDCNT = 0; }
 void boxoam_resume(void)  { REG_DISPCNT |= DCNT_OBJ | DCNT_OBJ_1D; }
@@ -1148,19 +1191,66 @@ static void finish_slot_pose(int s, uint16_t species, uint8_t form, bool egg,
  * ARTLESS ONLY: with mon_icons.c linked, icon_tiles' compiled-OAM branch answers every
  * slot and never reaches the store, so a plan here would stream up to 30 KiB off the
  * card for a paint that ignores it (dex_declare_page's reasoning, same gate). */
-static void boxoam_declare_box(const PkMon box[30]) {
+static void boxoam_declare_box(const PkMon box[30], uint32_t skipmask) {
 #if PDNA_MON_ICONS_ART_COMPILED
-  (void)box;
+  (void)box; (void)skipmask;
 #else
   uint16_t rows[30];
   int n = 0;
   for (int s = 0; s < 30; s++) {
     bool egg = box[s].isEgg && !box[s].isBadEgg;
     if (!egg && !box[s].species) continue;           /* an empty slot asks for no icon */
+    if (skipmask & (1u << s)) continue;               /* P452-A: its icon is already in VRAM */
     rows[n++] = art_icons_row_for(egg ? 412 : box[s].species, egg ? 0 : box[s].form);
   }
   icon_store_plan(rows, n);
 #endif
+}
+
+/* P452-A: which slots of this box may keep the icon the last visit left in VRAM. Only the FIRST load
+ * after an enter that kept a snapshot, and only when the VRAM still hashes to what exit saw. Returns
+ * the skip mask; *gen_ok = the pose cache is still ours too; *cm = the cache bits at exit. */
+static uint32_t resume_plan(const PkMon box[30], int* gen_ok, uint32_t* cm) {
+  *gen_ok = 0; *cm = 0;
+  if (!s_resume.valid) return 0;
+  const uint32_t sum = bres_sum((const uint32_t*)((const uint8_t*)tile_mem_obj[0] + (uint32_t)TID_ICON0 * 32u),
+                                (uint32_t)(30 * MON_ICON_OAM_TILES * MON_ICON_OAM_TILE_BYTES) / 4u);
+  const int allow = bres_first_load_allow(&s_resume, g_rom_epoch, sum);
+  s_resume.valid = 0;                                /* one use: a mid-visit reload is a full upload */
+  if (!allow) return 0;
+  *gen_ok = s_resume.gen_ok; *cm = s_resume.cmask;
+  uint32_t mask = 0;
+  for (int s = 0; s < 30; s++) {
+    const int egg = box[s].isEgg && !box[s].isBadEgg;
+    if (!bres_slot_skip(s_occupied[s], s_species[s], s_form[s], s_isegg[s], box[s].species, box[s].form, egg)) continue;
+    if (!*gen_ok && !egg && bres_skip_cheap(s_pose_ok[s], (int)((*cm >> s) & 1u)) < 0) continue;  /* cache lost, SD refill: full path */
+    mask |= 1u << s;
+  }
+  return mask;
+}
+
+/* The pre-P452 per-slot body, unchanged: fetch, verified upload, pose cache fill, place. A single call
+ * site (noinline) keeps boxoam_load_box's one declared memcpy32 argsite in tools/stack_edges.txt true. */
+__attribute__((noinline))
+static void load_slot_full(const PkMon box[30], int s) {
+  bool egg = box[s].isEgg && !box[s].isBadEgg;
+  int bank, from_rom, cheap;
+  const uint8_t* tiles = icon_tiles(box[s].species, box[s].form, 0, egg, &bank, &from_rom, &cheap);
+  if ((egg || box[s].species) && tiles) {
+    upload_icon(TID_ICON0 + s * MON_ICON_OAM_TILES, tiles, from_rom);
+    s_occupied[s] = 1; s_isegg[s] = egg ? 1 : 0; s_iconbank[s] = (uint8_t)bank;
+    s_species[s] = box[s].species; s_form[s] = box[s].form;
+    /* frame0 is 0 here (s_frame was just reset above) -- finish_slot_pose fetches
+     * frame 1 verified and, off a non-cheap source with the swap cache held, caches
+     * it so this slot's tick-time swap needs no SD I/O (MUST-FIX 2 follow-up,
+     * 2026-08-22 review). */
+    finish_slot_pose(s, box[s].species, box[s].form, egg, 0, cheap);
+    if (s_pose_ok[s]) s_any_pose = 1;
+    place_grid_slot(s);
+  } else {
+    s_occupied[s] = 0; s_isegg[s] = 0; s_pose_ok[s] = 0; s_cache_ok[s] = 0;
+    hide(OE_ICON0 + s);
+  }
 }
 
 void boxoam_load_box(const PkMon box[30]) {
@@ -1171,26 +1261,22 @@ void boxoam_load_box(const PkMon box[30]) {
   s_chunk_valid = 0;
   for (int s = 0; s < 30; s++) { s_covered[s] = 0; s_selmark[s] = 0; s_cache_ok[s] = 0; }
   s_any_pose = 0;
-  boxoam_declare_box(box);                           /* the whole page, before the paint */
+  s_unver = 0;
+  int gen_ok; uint32_t cm;
+  const uint32_t skipmask = resume_plan(box, &gen_ok, &cm);
+  boxoam_declare_box(box, skipmask);                 /* the whole page (minus kept icons), before the paint */
   for (int s = 0; s < 30; s++) {
-    int bank, from_rom, cheap;
     bool egg = box[s].isEgg && !box[s].isBadEgg;
-    const uint8_t* tiles = icon_tiles(box[s].species, box[s].form, 0, egg, &bank, &from_rom, &cheap);
-    if ((egg || box[s].species) && tiles) {
-      upload_icon(TID_ICON0 + s * MON_ICON_OAM_TILES, tiles, from_rom);
-      s_occupied[s] = 1; s_isegg[s] = egg ? 1 : 0; s_iconbank[s] = (uint8_t)bank;
-      s_species[s] = box[s].species; s_form[s] = box[s].form;
-      /* frame0 is 0 here (s_frame was just reset above) -- finish_slot_pose fetches
-       * frame 1 verified and, off a non-cheap source with the swap cache held, caches
-       * it so this slot's tick-time swap needs no SD I/O (MUST-FIX 2 follow-up,
-       * 2026-08-22 review). */
-      finish_slot_pose(s, box[s].species, box[s].form, egg, 0, cheap);
+    if (skipmask & (1u << s)) {                      /* P452-A: icon + palette bank already in place */
+      s_isegg[s] = egg ? 1 : 0; s_species[s] = box[s].species; s_form[s] = box[s].form;
+      if (gen_ok && !egg) s_cache_ok[s] = (uint8_t)((cm >> s) & 1u);   /* the cache still holds frame 1 */
+      else finish_slot_pose(s, box[s].species, box[s].form, egg, 0,
+                            egg ? 1 : bres_skip_cheap(s_pose_ok[s], (int)((cm >> s) & 1u)));
       if (s_pose_ok[s]) s_any_pose = 1;
       place_grid_slot(s);
-    } else {
-      s_occupied[s] = 0; s_isegg[s] = 0; s_pose_ok[s] = 0; s_cache_ok[s] = 0;
-      hide(OE_ICON0 + s);
+      continue;
     }
+    load_slot_full(box, s);
   }
 }
 
@@ -1357,6 +1443,7 @@ static void pose_swap_rom_slot(int s, uint8_t frame) {
   if (s == 0 && s_expb_ok) { swap_expb_slot(); return; }
 #endif
   if (!s_rom_cheap || !rom_icon_pose_frame(s_species[s], s_form[s], frame, &b)) return;
+  s_unver = 1;                                    /* P452-A: an unverified tick-time fetch lands in VRAM */
   upload_tiles(TID_ICON0 + s * MON_ICON_OAM_TILES, s_stage,
               MON_ICON_OAM_TILES * MON_ICON_OAM_TILE_BYTES);
 }
@@ -1434,6 +1521,7 @@ int boxoam_set_frame(int frame) {
     }
     const uint8_t* t; int b;
     if (mon_icon_oam_for_form_frame(s_species[s], s_form[s], (uint8_t)frame, &t, &b)) {
+      s_unver = 1;                              /* P452-A: plain (unverified) ROM copy into VRAM */
       upload_tiles(TID_ICON0 + s * MON_ICON_OAM_TILES, t,
                    MON_ICON_OAM_TILES * MON_ICON_OAM_TILE_BYTES);   /* compiled: always now */
       continue;

@@ -159,7 +159,7 @@ box = rd("pdna_box.c")
 pin("romhint2 #448a the box PKMN DATA pane draws the pointer in its own 66-px checker frame when no icon exists (ui_sprite(NULL) draws nothing)",
     box,
     lambda t: re.search(r'const uint16_t\* ic = mon_icon_for_form\(p->species, p->form\);\s*if \(ic\) ui_sprite\(22, 32, MON_ICON_W, MON_ICON_H, ic\);\s*'
-                        r'else pdna_summary_noart_pointer_in\(PDNA_BOX_NOART_FX, PDNA_BOX_NOART_FW, PDNA_BOX_NOART_DY\);', body(t, "draw_left")) is not None
+                        r'else pdna_summary_noart_pointer_in\(PDNA_BOX_NOART_FX, PDNA_BOX_NOART_FW, PDNA_BOX_NOART_DY\);', body(t, "draw_left_portrait")) is not None   # P452-A3: the portrait block moved out of draw_left
               and _def("PDNA_BOX_NOART_FX") == 5 and _def("PDNA_BOX_NOART_FW") == 66 and _def("PDNA_BOX_NOART_DY") == 2,
     lambda t: t.replace('else pdna_summary_noart_pointer_in(PDNA_BOX_NOART_FX, PDNA_BOX_NOART_FW, PDNA_BOX_NOART_DY);', ';', 1))
 pin("romhint2 #447 the START>Party entry repaints at once when the strip (or its READ-ONLY refusal) set need_full (the key wait ran first)",
