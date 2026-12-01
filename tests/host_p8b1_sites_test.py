@@ -48,14 +48,14 @@ pin("iconrom_fatfs_read keeps the rmbl_pause bracket",
     main, lambda t: "rmbl_pause();" in body(t, "iconrom_fatfs_read") and "rmbl_resume();" in body(t, "iconrom_fatfs_read"),
     lambda t: t.replace("rmbl_pause();", "", 1) if False else re.sub(r"(static bool iconrom_fatfs_read[^{]*\{.*?)rmbl_pause\(\);", r"\1", t, count=1, flags=re.S))
 pin("iconrom_reopen re-arms fastseek and is keyed on the slot's app_rom_path",
-    main, lambda t: "app_rom_path((PkGame)s_iconrom_game)" in body(t, "iconrom_reopen") and "fastseek_arm(&s_iconrom_fil" in body(t, "iconrom_reopen"),
+    main, lambda t: "app_rom_path((PkGame)(s_iconrom_game - 1))" in body(t, "iconrom_reopen") and "fastseek_arm(&s_iconrom_fil" in body(t, "iconrom_reopen"),
     lambda t: t.replace("fastseek_arm(&s_iconrom_fil, s_iconrom_clmt, sizeof s_iconrom_clmt / sizeof s_iconrom_clmt[0], \"rom\");\n  return true;", "return true;", 1))
 pin("both open sites reset the retry counter (exactly 2)",
     main, lambda t: len(re.findall(r"s_iconrom_derr = 0;", t)) == 2,
     lambda t: t.replace("s_iconrom_derr = 0;", "", 1))
 pin("the loop open site keys the reopen on order[i]",
-    main, lambda t: "s_iconrom_game = (int)order[i];" in t,
-    lambda t: t.replace("s_iconrom_game = (int)order[i];", "", 1))
+    main, lambda t: "s_iconrom_game = (int)order[i] + 1;" in t,
+    lambda t: t.replace("s_iconrom_game = (int)order[i] + 1;", "", 1))
 
 # ---- every long-lived read-only FIL is accounted for (D3 risk 4: a new one must join this list) ----
 ic = rd("icon_store.c")

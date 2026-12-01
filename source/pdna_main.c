@@ -3301,17 +3301,17 @@ static bool s_iconrom_fil_open = false;
  * EWRAM_BSS is a REQUIREMENT, not a preference -- see fastseek.h rule 3. */
 static DWORD EWRAM_BSS s_iconrom_clmt[FASTSEEK_ITEMS_FOR(64)];
 
-/* P8 4350/D3: the PkGame whose app_rom_path() s_iconrom_fil was opened from (-1 = a transient
+/* P8 4350/D3: the PkGame whose app_rom_path() s_iconrom_fil was opened from (0 = a transient
  * handle with no registered slot: a stale one is then not reopenable), and the per-session count of
  * FR_DISK_ERR retries. Both reset at the two open sites. EWRAM_BSS, +8 B. */
-static int     EWRAM_BSS s_iconrom_game = -1;
+static int     EWRAM_BSS s_iconrom_game;   /* PkGame + 1; 0 = none (.sbss takes zero initialisers only) */
 static uint8_t EWRAM_BSS s_iconrom_derr;
 
 /* Reopen after a card re-mount: fs->id moved, so FatFs refuses the held handle (FR_INVALID_OBJECT). */
 static bool iconrom_reopen(void* rctx) {
   (void)rctx;
-  if (s_iconrom_game < 0) return false;
-  const char* path = app_rom_path((PkGame)s_iconrom_game);
+  if (s_iconrom_game <= 0) return false;
+  const char* path = app_rom_path((PkGame)(s_iconrom_game - 1));
   if (!path || !path[0]) return false;
   s_iconrom_fil.cltbl = 0;
   if (f_open(&s_iconrom_fil, path, FA_READ) != FR_OK) return false;
@@ -3783,7 +3783,7 @@ static void app_icon_rom_open(void) {
     if (!path || !path[0]) continue;
     if (f_open(&s_iconrom_fil, path, FA_READ) != FR_OK) continue;
     s_iconrom_fil_open = true;
-    s_iconrom_game = (int)order[i]; s_iconrom_derr = 0;   /* P8 4350/D3: reopen key + retry cap, per open */
+    s_iconrom_game = (int)order[i] + 1; s_iconrom_derr = 0;   /* P8 4350/D3: reopen key + retry cap, per open */
     fastseek_arm(&s_iconrom_fil, s_iconrom_clmt, sizeof s_iconrom_clmt / sizeof s_iconrom_clmt[0], "rom");
     uint32_t sz = (uint32_t)f_size(&s_iconrom_fil);
     bool sd_ok = rom_open(&s_iconrom_ctx, iconrom_fatfs_read, 0, sz);
@@ -3976,7 +3976,7 @@ static void app_register_rom(void) {
   f_close(&f);
   if (f_open(&s_iconrom_fil, path, FA_READ) != FR_OK) { msg_wait("CAN'T OPEN", UI_WARN, "File unreadable.", 0); return; }
   s_iconrom_fil_open = true;
-  s_iconrom_game = -1; s_iconrom_derr = 0;   /* P8 4350/D3: a picked path, no slot yet; app_icon_rom_open reopens it by slot */
+  s_iconrom_game = 0; s_iconrom_derr = 0;   /* P8 4350/D3: a picked path, no slot yet; app_icon_rom_open reopens it by slot */
   fastseek_arm(&s_iconrom_fil, s_iconrom_clmt, sizeof s_iconrom_clmt / sizeof s_iconrom_clmt[0], "rom");
   uint32_t sz = (uint32_t)f_size(&s_iconrom_fil);
   RomCtx rc;
