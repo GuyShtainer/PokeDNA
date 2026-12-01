@@ -745,6 +745,8 @@ void     app_box_swap_release(void);
  * acquire; at its next acquire the data is still its own iff stored + 1 == app_box_swap_gen() (only its own
  * acquire happened in between). 16-bit, wraps. */
 uint16_t app_box_swap_gen(void);
+/* P452-A: ROM-art epoch (pdna_main.c), bumped first in app_icon_rom_open. */
+extern uint16_t g_rom_epoch;
 /* MAP-LISTS borrower (pdna_map.c map_view, P450-S5a): asks for 19,440 B (the whole buffer minus the 16-B
  * canary tail). Acquired right AFTER the map loads (so the "MAP LOAD FAILED" return never holds it) and
  * released after moam_shutdown()/mgfx_exit(), in the order fastseek_disarm, app_box_swap_canary_ok,

@@ -212,6 +212,10 @@ static BrowseEntry EWRAM_BSS g_entries[MAX_ENTRIES];      /* current-dir listing
  * (2 B, no EWRAM static). Wraps harmlessly: a 65,536-bump coincidence costs one wrong reuse check
  * that the ROM-identity fields in the header would still have to agree with. */
 static uint16_t g_box_swap_gen = 0;
+/* P452-A: the ROM-art epoch. Bumped FIRST in every app_icon_rom_open (a ROM / era / register / ROM-art-off
+ * change all funnel there), so anything the box hub keeps across a visit (VRAM icon skip, wallpaper cache,
+ * hover memo) is stale the moment it moves. 2 B, wraps harmlessly (checked together with a content sum). */
+uint16_t EWRAM_BSS g_rom_epoch;
 static int         g_count = 0;
 static bool        EWRAM_BSS g_scan_more;                /* #411: an entry past the cap exists (FULL) */
 static char        EWRAM_BSS g_cwd[PATH_MAX];             /* current directory (set in main) */
@@ -3516,6 +3520,8 @@ static void app_icon_cache_resolve(const RomCtx* rc_ok, bool deep) {
 }
 
 static void app_icon_rom_open(void) {
+  g_rom_epoch++;                  /* P452-A: MUST stay the first statement (box-hub keep/skip caches key on it) */
+  /* P452-B: lane B's skip test goes HERE, as the second statement (after the epoch bump). */
   /* BACKLOG #103: the type-sheet memo in mon_decomp's tail (app_type_badge) is keyed by the
    * artbuf epoch and by &s_romitemart, which is the SAME address for a different ROM -- Ruby,
    * Sapphire and Emerald share the sheet layout but not the art. A (re)open is a ROM change, so
