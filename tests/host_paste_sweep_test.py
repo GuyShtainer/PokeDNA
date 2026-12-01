@@ -20,15 +20,17 @@ gb_ledger_absent_heal (sliced); gb_bag.c (gbb_insert_and_write, one call-site se
 gb_sidecar.c, xfer_rec.c, xfer_io.c, xfer_heal.c, savefile.c (sf_write_verified, sf_read_full), lib/fatfs on
 tests/hostfat/ramdisk.c, the Gen-1/2 save codecs.
 STUBBED: the UI (msg_wait records its title; snd_*; rmbl_*), log_line (captured), the RTC, app_can_edit, gb_rollback (a
-memcpy pristine -> img, as the real one restores), and gb_persist (a faithful MINI copy: sf_backup is skipped; it does the
-real sf_write_verified of the whole image, gb_rollback on failure, and the SF_ERR_RENAME 'bytes are on the card' rule; under
--DPDNA_DELTA it refuses and keeps the edit like the real delta branch). SEAM: gb_bag.c is compiled from a scratch copy in which
+memcpy pristine -> img, as the real one restores). gb_persist itself is the REAL sliced body (P470 D2; both #ifdef halves: the
+sweep compiles without PDNA_DELTA, the delta driver with it); its callees are stubbed, sf_backup_rolling with a fault mode.
+D1: every run that ends card-new + entry PENDING also evaluates the REAL restore gate (gb_g3home_restore_up) and promote
+consume condition (app_xfer_promote), extracted from source, and must RESTORE / CONSUME. SEAM: gb_bag.c is compiled from a scratch copy in which
 gbb_insert_and_write's one `gbb_write(s, &bag)` call goes through gbb_write_seam(), which can write the pocket (a PARTLY
 written image) and then report failure -- the only way to reach GBB_ERR_WRITE.
 
 MUTANTS of the shipped slices (each must be RED): M1 the early refusal restored on FULL (2590); M2 GBB_ERR_WRITE routed to
 stays-behind (F4); M3 the settle call skipped; M4 NONE at birth (PENDING never stamped); M5 the settle keyed on `ok` instead of
-`persisted` (-DPDNA_DELTA build); M6 the PENDING-leftover refusal replaced by the old AMBIG one; M7 the settle before persist.
+`persisted` (-DPDNA_DELTA build); M6 the PENDING-leftover refusal replaced by the old AMBIG one; M7 the settle before persist; M8/M9 the old NONE-only restore / promote gates (D1); M10-M12 the real gb_persist
+returning true on a failed write / failed backup, or skipping the backup (D2).
 Skips (exit 0) when no C compiler or the GB corpus saves are absent.
 """
 import re
@@ -80,10 +82,10 @@ def _skip_lit(t: str, i: int) -> int:
 
 
 def slice_fn(text: str, name: str) -> str:
-    m = re.search(r"^(?:static[^\n(]*\b)?" + re.escape(name) + r"\s*\([^;{]*\)\s*\{", text, re.M)
+    m = re.search(r"^(?:(?:static|bool)[^\n(]*\b)?" + re.escape(name) + r"\s*\([^;{]*\)\s*\{", text, re.M)
     assert m, f"slice: {name} not found"
     start = m.start()
-    if not text[start:].startswith("static"):               # signature on the line after `static ... noinline`
+    if not text[start:].startswith(("static", "bool")):     # signature on the line after `static ... noinline`
         start = text.rfind("\n", 0, start - 1) + 1
         assert text[start:m.start()].startswith("static"), name
     i = text.index("{", m.end() - 1)
@@ -107,6 +109,7 @@ def mutate(body: str, old: str, new: str) -> str:
 
 # ---- the C harness ---------------------------------------------------------------------------
 PRE = r'''
+#define sf_backup_rolling hs_backup_rolling   /* the harness stub below; savefile.o keeps the real one for nobody to call */
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -171,24 +174,26 @@ static void gb_rollback(void) { memcpy(g_ed->img, g_ed->pristine, g_ed->len); }
 '''
 
 MID = r'''
-static bool gb_persist(const char* what) {
-  (void)what;
-#ifdef PDNA_DELTA
-  memcpy(g_ed->pristine, g_ed->img, g_ed->len);   /* the real delta branch: the edit is kept in-session, no card */
-  return false;
-#else
-  rmbl_pause();
-  SfStatus wst = sf_write_verified(g_ed->path, g_ed->img, g_ed->len);
-  rmbl_resume();
-  if (wst == SF_ERR_RENAME) {
-    SfWhere w = sf_where_are_the_bytes(g_ed->path, g_ed->img, g_ed->len);
-    if (w == SF_WHERE_TARGET) wst = SF_OK;
-  }
-  if (wst != SF_OK) { gb_rollback(); return false; }
-  memcpy(g_ed->pristine, g_ed->img, g_ed->len);
-  return true;
-#endif
-}
+/* stubs for gb_persist's callees (the real gb_persist is SLICED in after this block) */
+typedef struct { int loaded; } Gb12Mount;
+static Gb12Mount* g_m = NULL;
+static int g_bakfail = 0, g_nbackup = 0;     /* backup-fault mode: sf_backup_rolling reports a failure, writes nothing */
+static bool app_partial_refuse(void) { return false; }
+static const char* app_readonly_why(void) { return "ro"; }
+static const char* app_gb_readonly_why(void) { return "ro"; }
+SfStatus sf_backup_rolling(const char* src, char* out, unsigned cap) { (void)src; (void)cap; g_nbackup++; out[0] = 0;
+  return g_bakfail ? SF_ERR_BACKUP : SF_OK; }
+static void s_busy(const char* l) { (void)l; }
+static void app_log_flush(void) {}
+static bool app_gb_hold_live(void) { return false; }
+static bool app_gb_stage(const uint8_t* a, const uint8_t* b, const char* n, bool x) { (void)a; (void)b; (void)n; (void)x; return true; }
+static void app_gb_saved(void) {}
+static void gb_census(Gb12Mount* m) { (void)m; }
+static const char* gb_step_name(const char* w) { return w; }
+static void snd_save(void) {}
+%UNK%
+%PERSIST%
+%GATES%
 '''
 
 DRIVER = r'''
@@ -231,6 +236,7 @@ static int ledger(GbscEntry* e, char* pathout) {
   return n;
 }
 
+static int g_pending_landed;
 static int g_item_mode; static uint8_t g_item_id;
 typedef struct { bool ret, stayed; int ndlg; } Run;
 
@@ -262,8 +268,10 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
   rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0;
   if (!fresh_session()) { CHK(0, "session open"); return false; }
   g_seam_partial = (bagmode == 3);
+  g_nbackup = 0; g_bakfail = (mode == 3);
   if (mode == 1) rd_cut_sectors = k; if (mode == 2) rd_fail_at = k;
   Run r = do_paste();
+  g_bakfail = 0;
   bool fired = (mode == 1) ? (rd_cut_fired != 0) : (mode == 2) ? (rd_fail_at < 0) : false;
   rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0;
   remount();
@@ -276,7 +284,6 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
   CHK(cn != 0xFFFFFFFFu || fired, "the save file vanished with no fault");
   if (cn != 0xFFFFFFFFu) CHK(card_old || card_new, "the card save is neither old nor new (torn/lost)");
   if (r.ret) {
-    CHK(memcmp(g_ed->img, g_ed->pristine, g_n) != 0 || mode == 1 || 1, "");
     CHK(r.stayed == ref_stay, "stayed=%d expected %d", r.stayed, ref_stay);
     if (r.stayed) CHK(bag_bytes_eq(g_ed->img, g_card0), "item stayed behind but the bag bytes changed (torn bag in the image)");
     if (bagmode == 0) { GbSession s2; uint8_t sc[GBS_SCRATCH_BYTES]; static uint8_t im[65536]; memcpy(im, g_ed->img, g_n);
@@ -298,7 +305,25 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
     if (card_new && r.ret && strstr(g_log, "paste settle: rewrite failed") == NULL && !strstr(g_log, "settle: entry") && mode == 0)
       CHK(le.state == XR_STATE_NONE, "a clean success must end NONE (landed), got %d", le.state);
     if (card_new && r.ret) CHK(le.state == XR_STATE_NONE || le.state == XR_STATE_PENDING, "success state %d", le.state);
+    if (card_new && le.state == XR_STATE_PENDING) {   /* P470 D1: the mon IS on the card; bringing it back up must RESTORE the Gen-3 original */
+      static uint8_t lb2[GBSC_FILE_MAX]; uint32_t l2 = 0; char lp2[GBSC_PATH_MAX]; (void)ledger(NULL, lp2);
+      uint32_t rr = read_file(lp2, lb2, sizeof lb2); l2 = (rr == 0xFFFFFFFFu) ? 0 : rr;
+      int found = xr_resolve_home(lb2, l2, &g_mon, XR_KIND_G3_HOME, gb_get_species_dex(&g_mon));
+      g_pending_landed++;
+      CHK(found >= 0, "landed+PENDING: bring-back-up finds no G3_HOME entry");
+      if (found >= 0) {
+        CHK(restore_gate(lb2, l2, found) == 1, "landed+PENDING: the bring-back-up decision REFUSES to restore (the Gen-3 original, incl. a held item, is stranded)");
+        CHK(promote_gate(lb2, l2, found) == 1, "landed+PENDING: the promote does not consume the entry");
+      }
+    }
   }
+  if (mode == 3 && ref_ret) {   /* a backup fault: nothing written, the paste fails, its undo clears the entry */
+    CHK(g_nbackup == 1, "backup-fault: gb_persist called sf_backup_rolling %d times", g_nbackup);
+    CHK(!r.ret, "backup-fault: the paste reported success with no backup");
+    CHK(card_old, "backup-fault: the card changed");
+    CHK(ln <= 0, "backup-fault: the ledger kept %d entries", ln);
+  }
+  if (mode == 0 && ref_ret) CHK(g_nbackup == 1, "a clean paste must take exactly one backup, got %d", g_nbackup);
   if (mode == 0) {
     CHK(r.ret == ref_ret, "ret %d expected %d", r.ret, ref_ret);
     if (ref_ret) { CHK(ln == 1, "ledger count %d", ln); CHK(card_new, "card does not hold the ref image"); }
@@ -392,7 +417,10 @@ int main(void) {
     (void)one(gen, bagmode, 0, 0, refimg, ref.ret, ref.stayed, true); total_runs++;
     for (int mode = 1; mode <= 2; mode++)
       for (long k = 0; k < 400; k++) { bool fired = one(gen, bagmode, mode, k, refimg, ref.ret, ref.stayed, true); total_runs++; if (!fired) break; }
+    (void)one(gen, bagmode, 3, 0, refimg, ref.ret, ref.stayed, true); total_runs++;
   }
+  CHK(g_pending_landed > 0, "no landed+PENDING run was enumerated (the D1 check never ran)");
+  printf("landed+PENDING runs checked for restore: %d\n", g_pending_landed);
   printf("  per-gen runs done; ");
   printf("paste sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);
   return g_failn ? 1 : 0;
@@ -445,11 +473,33 @@ int main(void) {
 '''
 
 
+def gate_funcs(restore_if: str, promote_if: str) -> str:
+    """The two REAL bring-back-up decisions, as C functions: 1 = the entry is restored / consumed."""
+    return ("static int restore_gate(const uint8_t* buf, uint32_t len, int found) { GbscEntry e; "
+            + restore_if + " return 1; }\n"
+            "static int promote_gate(const uint8_t* s_promote_buf, uint32_t len, int g_xd_idx) { GbscEntry e; "
+            + promote_if + " return 1; return 0; }\n")
+
+
+def real_gates() -> tuple[str, str]:
+    """Extract (from the shipped source) the G3_HOME state gate of gb_g3home_restore_up and the promote consume condition."""
+    body = GEN12.read_text()
+    assert body.count("if (!gbsc_get(buf, len, found, &e) ||") == 1, "restore gate anchor not unique"
+    m = re.search(r"if \(!gbsc_get\(buf, len, found, &e\) \|\|.*?return 0;", body)
+    assert m, "restore gate not found"
+    mm = re.search(r"(if \(gbsc_get\(s_promote_buf, len, g_xd_idx, &e\) && e\.kind == XR_KIND_G3_HOME &&.*?\))\s*\{\n\s*if \(gbsc_remove",
+                   (SRC / "pdna_main.c").read_text(), re.S)
+    assert mm, "promote consume condition not found"
+    return m.group(0), mm.group(1)
+
+
 def build(variant: str, slices: dict, delta: bool = False) -> Path:
     """Compile the harness around the (possibly mutated) slices; returns the binary path."""
     d = WORK / variant
     d.mkdir(parents=True, exist_ok=True)
-    body = (PRE + slices["heal"] + slices["undo"] + slices["settle"] + MID.replace("%X", "") +
+    mid = (MID.replace("%UNK%", slices["unk"]).replace("%PERSIST%", slices["persist"])
+           .replace("%GATES%", gate_funcs(slices["gate_restore"], slices["gate_promote"])))
+    body = (PRE + slices["heal"] + slices["undo"] + slices["settle"] + mid +
             slices["write"] + DRIVER.replace("%CORPUS%", str(CORPUS)))
     c = d / "harness.c"
     c.write_text(body)
@@ -501,11 +551,13 @@ def main() -> int:
     build_libs()
     text = GEN12.read_text()
     sl = {k: slice_fn(text, n) for k, n in (("heal", "gb_ledger_absent_heal"), ("undo", "gb_paste_sidecar_undo"),
-                                            ("settle", "gb_paste_settle"), ("write", "gb_paste_write"))}
+                                            ("settle", "gb_paste_settle"), ("write", "gb_paste_write"),
+                                            ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist"))}
+    sl["gate_restore"], sl["gate_promote"] = real_gates()
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
     for line in out.splitlines():
-        if line.startswith("  FAIL") or line.startswith("  SKIP") or line.startswith("  ("):
+        if line.startswith(("  FAIL", "  SKIP", "  (", "landed+PENDING")):
             print(line)
     check(rc == 0, "the sweep on the REAL slices must pass:\n" + out[-1500:])
     m = re.search(r"(\d+) runs, (\d+) checks", out)
@@ -529,6 +581,18 @@ def main() -> int:
          mutate(mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);", ""),
                 "bool persisted = gb_persist(\"bank-down\");",
                 "gb_paste_settle(g_ed->sidecar, len, idx, path);\n  bool persisted = gb_persist(\"bank-down\");"), False),
+        ("M8 D1: the old NONE-only restore gate", "gate_restore",
+         mutate(sl["gate_restore"], "(e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING)", "e.state != XR_STATE_NONE"), False),
+        ("M9 D1: the old NONE-only promote consume", "gate_promote",
+         mutate(sl["gate_promote"], "(e.state == XR_STATE_NONE || e.state == XR_STATE_PENDING)", "e.state == XR_STATE_NONE"), False),
+        ("M10 D2: the REAL gb_persist returns true on a failed write", "persist",
+         mutate(sl["persist"], "sf_status_str(wst), PDNA_GBEDIT_DISCARDED_L2);\n    return false;",
+                "sf_status_str(wst), PDNA_GBEDIT_DISCARDED_L2);\n    return true;"), False),
+        ("M11 D2: the REAL gb_persist returns true on a failed backup", "persist",
+         mutate(sl["persist"], "sf_status_str(bst), PDNA_GBEDIT_DISCARDED_L2);\n    return false;",
+                "sf_status_str(bst), PDNA_GBEDIT_DISCARDED_L2);\n    return true;"), False),
+        ("M12 D2: the REAL gb_persist skips the backup", "persist",
+         mutate(sl["persist"], "SfStatus bst = sf_backup_rolling(g_ed->path, bak, sizeof bak);", "SfStatus bst = SF_OK;"), False),
     ]
     for label, key, body, delta in muts:
         s2 = dict(sl)
