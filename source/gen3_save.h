@@ -179,6 +179,10 @@ typedef struct {
  * all 14 counters are equal. False for a slot that does not fit in `size`. */
 bool     gen3_slot_consistent(const uint8_t* save, uint32_t size, int slot);
 
+/* P470 LOCK D-1: the game's exact per-game test of one slot (ids 0/4 sizes sz0/sz4, id 13 = 2000): checksum over the
+ * real size and a zero tail past it. Called once the game is known; false -> the game rejects this slot. */
+bool     gen3_slot_exact_ok(const uint8_t* save, uint32_t size, int slot, uint16_t sz0, uint16_t sz4);
+
 bool     gen3_parse_into(const uint8_t* save, uint32_t size, Gen3SaveInfo* out,
                          uint8_t* sb1_scratch);
 

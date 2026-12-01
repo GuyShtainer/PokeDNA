@@ -13026,6 +13026,11 @@ static void view_save(const char* path) {
    * g_src_note/g_src_ro: this save hasn't been classified yet, and the note/ro state
    * still reflects whatever the PREVIOUS save (or GB session) left behind. */
   g_game = g_frlg ? PK_FRLG : (g_vinfo.version_guess == G3_VER_RS ? PK_RS : PK_EMERALD);
+  { /* P470 LOCK D-1: per-game exact sector sizes (ids 0/4); a mismatch means the game rejects this slot. */
+    uint16_t z0 = g_game == PK_FRLG ? 3876u : g_game == PK_RS ? 2192u : 3884u;
+    uint16_t z4 = g_game == PK_FRLG ? 3816u : g_game == PK_RS ? 3136u : 3848u;
+    if (!g_vinfo.game_loads_other && !gen3_slot_exact_ok(g_save, sz, g_vinfo.slot, z0, z4)) {
+      g_vinfo.ours_rejected = true; g_vinfo.game_loads_other = true; save_slot_warn(); } }
   g_save_kind = se_kind_from_game((int)g_game);   /* E4: app_save_kind()'s Gen-3 half */
   /* The FIRST SD access after the read: f_open of the registered game ROM (artless) or
    * a fused-ROM scan. Named apart from the decode steps because it is the only step

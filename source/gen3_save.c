@@ -477,6 +477,24 @@ static bool slot_game_ok(const uint8_t* save, uint32_t size, int slot, uint32_t*
   return true;
 }
 
+/* P470 LOCK D-1: exact per-game sizes for ids 0/4 (id 13 is 2000 everywhere). The game sums only n bytes, so
+ * the checksum is taken over n AND every byte past n must be zero (genuine writers zero the whole sector first). */
+bool gen3_slot_exact_ok(const uint8_t* save, uint32_t size, int slot, uint16_t sz0, uint16_t sz4) {
+  if (save == NULL || slot < 0 || slot >= G3_NUM_SLOTS) return false;
+  uint32_t base = (uint32_t)slot * G3_SLOT_BYTES;
+  if (base + (uint32_t)G3_SLOT_BYTES > size) return false;
+  for (int s = 0; s < G3_SECTORS_PER_SLOT; s++) {
+    const uint8_t* sec = save + base + (uint32_t)s * G3_SECTOR_SIZE;
+    uint16_t id = rd16(sec + G3_OFF_ID);
+    if (id != 0 && id != 4 && id != 13) continue;
+    uint16_t n = (id == 0) ? sz0 : (id == 4) ? sz4 : 2000u;
+    if (gen3_checksum(sec, n) != rd16(sec + G3_OFF_CHECKSUM)) return false;
+    for (uint32_t t = n; t < (uint32_t)G3_SECTOR_DATA_SIZE; t++)
+      if (sec[t] != 0) return false;
+  }
+  return true;
+}
+
 bool gen3_parse_into(const uint8_t* save, uint32_t size, Gen3SaveInfo* out,
                      uint8_t* sb1_scratch) {
   memset(out, 0, sizeof(*out));
@@ -523,7 +541,9 @@ bool gen3_parse_into(const uint8_t* save, uint32_t size, Gen3SaveInfo* out,
   { uint32_t lo = 0, ls = 0; int o = 1 - slot;
     bool other_ok = out->slot_valid[o] && slot_game_ok(save, size, o, &lo, false);
     bool ours_ok  = slot_game_ok(save, size, slot, &ls, true);
-    out->game_loads_other = other_ok && (!ours_ok || lo >= ls);   /* a tie is uncertain -> lock; genuine slots never tie */
+    /* D-2: the game's own 0 / 0xFFFFFFFF rule (a counter of -1 is OLDER than 0, wrapped); a plain tie stays a lock. */
+    bool wrap_other_newer = (lo == 0u && ls == 0xFFFFFFFFu), wrap_ours_newer = (ls == 0u && lo == 0xFFFFFFFFu);
+    out->game_loads_other = other_ok && (!ours_ok || wrap_other_newer || (!wrap_ours_newer && lo >= ls));
     out->ours_rejected    = other_ok && !ours_ok;
     /* P470 LOCK F5 (3640): the game reads the slot gSaveCounter % 2 (pret CopySaveSlotData), the counter being the
      * last-sector counter of the slot it picked. A slot whose counter parity differs from its position is read from
