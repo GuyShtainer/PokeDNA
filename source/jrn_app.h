@@ -56,6 +56,11 @@ void jrnapp_close(ImgRec* r);
 int  jrnapp_prepare(ImgRec* r, const uint8_t* sb2, bool frlg);
 /* The engine's cursor and tip (for the load log line only). */
 bool jrnapp_stopped(void);   /* #339: the engine latched a failed write/verify; every later step returns JRN_E_STOPPED */
+/* P470-NOTICE: true while this open re-rooted (JRN_ANCHOR_NEWROOT) because the image matched NO record of a NON-EMPTY journal
+ * of THIS file -- the save was changed outside PokeDNA -- and no step has been recorded since. False for a fresh card (anchor
+ * EMPTY), a matching image, a journal recorded on another file (owner), a stopped/off journal. No state: it reads the engine's
+ * anchor and tip, so it clears by itself when the first step is recorded. */
+bool jrnapp_changed_outside(void);
 uint32_t jrnapp_cursor(void);
 uint32_t jrnapp_tip(void);
 /* True while the FIRST fill of the ring is still owed (the caller shows one status line before it). */

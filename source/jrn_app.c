@@ -358,6 +358,11 @@ int jrnapp_state(const ImgRec* r) {
  * (JRN_E_STOPPED), so no second undo/redo press can follow. jrnapp_state() does NOT show it on the step path. */
 bool jrnapp_stopped(void) { return s_j.stopped != 0; }
 
+/* NEWROOT is set ONLY when the walk saw records (sc->have) and none matched; no records at all is JRN_ANCHOR_EMPTY (journal.c anchor_cursor). */
+bool jrnapp_changed_outside(void) {
+  return s_state == JA_OK && s_own.other == 0 && s_j.anchor == JRN_ANCHOR_NEWROOT && jrn_tip(&s_j) == 0;
+}
+
 uint32_t jrnapp_cursor(void) { return jrn_cursor(&s_j); }
 uint32_t jrnapp_tip(void) { return jrn_tip(&s_j); }
 
