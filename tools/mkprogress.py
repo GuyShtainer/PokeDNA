@@ -873,6 +873,25 @@ def check_script() -> None:
 
 # ----------------------------------------------------------------------------- the entry file
 
+STEP_LINE = 118  # packed step lines stay inside the entry file's readable width
+
+
+def packed_steps(folder: str, label: str, numbers: list[str]) -> list[str]:
+    """Return the step files of one state folder as file-number lines, several per line, so a wide batch of steps
+    costs the entry file a few lines instead of one each (its line budget is ENTRY_BUDGET)."""
+    if not numbers:
+        return []
+    head = f"- {label} steps in `{folder}` (file numbers): "
+    lines, line = [], head
+    for number in numbers:
+        if len(line) + len(number) + 2 > STEP_LINE and line != head:
+            lines.append(line.rstrip())
+            line = "  "
+        line += number + ", "
+    lines.append(line.rstrip(", "))
+    return lines
+
+
 def entry_lists(status: Status) -> str:
     """Return the generated part of docs/status/README.md: where each open item is, what waits on Guy."""
     lines = [GEN_BEGIN]
@@ -881,8 +900,10 @@ def entry_lists(status: Status) -> str:
         lines.append(f"### {title.name} (`docs/status/{title.key}/`)")
         for state in ("1-in-progress", "2-next"):
             for item in mine:
-                if item.state == state and item.kind != "ask":
+                if item.state == state and item.kind == "phase":
                     lines.append(f"- {state[2:]}: `{rel(item.path)}`")
+            steps = [item.path.stem.split("-", 1)[0] for item in mine if item.state == state and item.kind == "step"]
+            lines.extend(packed_steps(f"docs/status/{title.key}/{state}/", state[2:], steps))
         waiting = [item for item in mine if item.state == WAITING]
         for item in waiting:
             if item.kind != "ask":
