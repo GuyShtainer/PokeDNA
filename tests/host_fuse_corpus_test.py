@@ -58,6 +58,7 @@ def main():
         rng = random.Random(7)
         base = bytearray(rng.randbytes(947892))
         base[0x1000:0x1010] = fr.MAGIC + bytes(8)
+        base[0xA0:0xA7] = b"PokeDNA"
         base_p = os.path.join(td, "base.gba")
         with open(base_p, "wb") as fh:
             fh.write(base)

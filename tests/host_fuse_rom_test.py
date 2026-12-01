@@ -42,6 +42,7 @@ def check(cond, what):
 def make_base(rng, length, rec_at=0x1000):
     b = bytearray(rng.randbytes(length))
     b[rec_at:rec_at + 16] = fr.MAGIC + bytes(8)
+    b[0xA0:0xA7] = b"PokeDNA"
     return bytes(b)
 
 
@@ -192,6 +193,13 @@ def refusals(td, probe, base_p, game_p, out_p, fused, rng):
     check(r.returncode == 1 and "--yes" in r.stderr and not os.path.exists(o), "no --yes on a closed stdin is refused")
     r = run(base_p, game_p, "-o", base_p, "--yes")
     check(r.returncode == 1 and "overwrite" in r.stderr, "an output that would overwrite an input is refused")
+    # P451 review F6: a base whose header title is not PokeDNA (e.g. a game ROM) is refused with the cart's words
+    nob = os.path.join(td, "notpdna.gba")
+    nb = bytearray(rd(base_p)); nb[0xA0:0xA7] = b"Emerald"
+    wr(nob, bytes(nb))
+    r = run(nob, game_p, "-o", o, "--yes")
+    check(r.returncode == 1 and "Not a usable PokeDNA .gba." in r.stderr and not os.path.exists(o),
+          "a base whose title does not start PokeDNA is refused")
     big = os.path.join(td, "bigbase.gba")
     wr(big, make_base(rng, 5 * 2**20))
     r = run(big, game_p, "-o", o, "--yes")

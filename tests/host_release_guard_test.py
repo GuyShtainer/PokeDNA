@@ -40,6 +40,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pdna_guard_") as td:
         base = bytearray(rng.randbytes(200000))
         base[0x1000:0x1010] = MAGIC + bytes(8)
+        base[0xA0:0xA7] = b"PokeDNA"
         base_p = os.path.join(td, "clean.gba")
         open(base_p, "wb").write(base)
         game = bytearray(rng.randbytes(16 * 2**20))
