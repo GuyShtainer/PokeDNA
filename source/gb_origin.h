@@ -2,6 +2,7 @@
 #define GB_ORIGIN_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 /*
  * BACKLOG #266: the lowest LEGAL level a freshly created Gen-1/2 Pokemon may start at,
@@ -17,10 +18,12 @@
  *
  * Gen 1 rows (level = the literal level of the object_event in the game's own map
  * data, identical in Red/Blue/Yellow): Articuno/Zapdos/Moltres 50, Mewtwo 70.
- * Deliberately NOT here: Mew (no in-game placement exists in Gen 1 -- there is nothing
- * to derive a level from, so it keeps the ordinary floor), and every Gen-2 legendary
- * (their placements are not in the reference data this tree carries, and a guessed
- * level would be a false legality claim -- the exact thing this module exists to stop).
+ * Gen 2 rows: only the ROAMERS, level 40 from InitRoamMons (Gold/Silver: Raikou, Entei,
+ * Suicune; Crystal: Raikou, Entei). `crystal` picks the table. Deliberately NOT here:
+ * Mew (no in-game placement exists in Gen 1), and every other Gen-2 static or wild
+ * minimum (their map scripts are not in the reference data this tree carries, and a
+ * guessed level would be a false legality claim -- the exact thing this module exists
+ * to stop).
  *
  * Gen 1/2 records carry no met location or ball, so unlike Gen 3 there is nothing else
  * for the table to decide; Gen 2's caught-data stays 0 for a created mon (gb_new_mon.h).
@@ -32,10 +35,10 @@
  * fallback 5). Returns max(floor, the species' static-encounter level in `gen`), or
  * `floor` unchanged when `dex` has no static-only origin there. `gen` is GB_GEN1/2
  * (gb_edit.h's numbering: 1 or 2); any other value, or dex 0, returns `floor`. */
-uint8_t gb_origin_level_floor(uint8_t gen, uint16_t dex, uint8_t floor);
+uint8_t gb_origin_level_floor(uint8_t gen, bool crystal, uint16_t dex, uint8_t floor);
 
 /* The static-encounter level for `dex` in `gen`, or 0 when it has none. Exposed for
  * tests and for a future "why this level" line. */
-uint8_t gb_origin_static_level(uint8_t gen, uint16_t dex);
+uint8_t gb_origin_static_level(uint8_t gen, bool crystal, uint16_t dex);
 
 #endif /* GB_ORIGIN_H */
