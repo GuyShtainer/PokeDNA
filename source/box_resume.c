@@ -33,7 +33,7 @@ int bres_slot_skip(int kept_occ, uint16_t kept_species, uint8_t kept_form, uint8
 }
 
 int bres_skip_cheap(int pose_ok, int cache_bit) {
-  if (!pose_ok) return -1;
+  if (!pose_ok) return 0;
   return cache_bit ? 0 : 1;
 }
 

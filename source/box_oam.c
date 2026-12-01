@@ -1223,7 +1223,6 @@ static uint32_t resume_plan(const PkMon box[30], int* gen_ok, uint32_t* cm) {
   for (int s = 0; s < 30; s++) {
     const int egg = box[s].isEgg && !box[s].isBadEgg;
     if (!bres_slot_skip(s_occupied[s], s_species[s], s_form[s], s_isegg[s], box[s].species, box[s].form, egg)) continue;
-    if (!*gen_ok && !egg && bres_skip_cheap(s_pose_ok[s], (int)((*cm >> s) & 1u)) < 0) continue;  /* failed fetch: redo */
     mask |= 1u << s;
   }
   return mask;

@@ -64,7 +64,7 @@ int main(void) {
   /* a skipped slot whose pose cache was lost */
   PIN("lost cache, cheap source", bres_skip_cheap(1, 0) == 1);
   PIN("lost cache, cached source (refetch frame 1)", bres_skip_cheap(1, 1) == 0);
-  PIN("pose_ok 0 (failed fetch) -> full path", bres_skip_cheap(0, 0) == -1);
+  PIN("pose_ok 0 (no cheap pose) -> cheap 0, icon still kept", bres_skip_cheap(0, 0) == 0 && bres_skip_cheap(0, 1) == 0);
 
   /* A2 wallpaper cache key */
   { WpCacheHdr h; memset(&h, 0, sizeof h); h.magic = BRES_WP_MAGIC; h.epoch = 7; h.wp = 5; h.fnv = 99;

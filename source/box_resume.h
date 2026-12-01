@@ -47,7 +47,8 @@ int bres_slot_skip(int kept_occ, uint16_t kept_species, uint8_t kept_form, uint8
 
 /* A skipped slot whose pose cache was lost: what `cheap` to hand finish_slot_pose.
  * 1 = cheap source (pose_ok, no cache), 0 = cached source (refetch frame 1),
- * -1 = pose_ok was 0 (egg or a failed fetch): take today's full upload path. */
+ * pose_ok 0 (a non-cheap source with no swap cache, or a pose fetch that failed) -> 0: the icon is still
+ * kept and finish_slot_pose re-derives exactly what the full path would (a bob, or a fresh cache fill). */
 int bres_skip_cheap(int pose_ok, int cache_bit);
 
 /* ---- A2: the decoded-wallpaper cache in the g_entries tail ---- */
