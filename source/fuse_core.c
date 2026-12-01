@@ -281,3 +281,81 @@ FuseVerdict fuse_validate(RomReadFn read, void* ctx, uint32_t min_off,
     return FUSE_BAD_HASH;
   return FUSE_OK;
 }
+
+/* ---- lane B: record find + base CRC -------------------------------------------- */
+FuseFind fuse_rec_find(RomReadFn read, void* ctx, uint32_t file_size,
+                       void* scratch, uint32_t scratch_len,
+                       uint32_t* rec_off, FuseRec* rec, uint32_t* base_len) {
+  uint8_t* buf = (uint8_t*)scratch;
+  uint32_t limit, pos = 0, hits = 0, first = 0, bound;
+  uint8_t rb[FUSE_REC_BYTES];
+  if (!read || !buf || !rec_off || !rec || !base_len || scratch_len < 64u) return FUSE_FIND_IO;
+  limit = file_size < FUSE_BASE_SCAN_MAX ? file_size : FUSE_BASE_SCAN_MAX;
+  bound = limit;
+  /* Windows overlap by 7 bytes so a hit straddling two reads is seen once. */
+  while (pos + 8u <= bound) {
+    uint32_t n = bound - pos, i;
+    if (n > scratch_len) n = scratch_len;
+    if (!read(ctx, pos, buf, n)) return FUSE_FIND_IO;
+    for (i = 0; i + 8u <= n && pos + i + 8u <= bound; i++) {
+      if (buf[i] == 'P' && memcmp(buf + i, k_fuse_rec_magic, 8) == 0) {
+        if (hits == 0u) {
+          first = pos + i;
+          hits = 1u;
+          /* The first hit decides the scan bound: O when the record is non-zero. */
+          if (first + FUSE_REC_BYTES > limit || !read(ctx, first, rb, FUSE_REC_BYTES))
+            return FUSE_FIND_IO;
+          rec->offset = rd32(rb + 8);
+          rec->size = rd32(rb + 12);
+          if (rec->offset || rec->size) {
+            if (!rec->offset || !rec->size || (rec->offset % FUSE_ALIGN) ||
+                rec->offset < first + FUSE_REC_BYTES || rec->offset > limit)
+              return FUSE_FIND_BADREC;
+            bound = rec->offset;
+          }
+        } else {
+          return FUSE_FIND_MULTI;
+        }
+      }
+    }
+    if (pos + n >= bound) break;
+    pos += n - 7u;                     /* keep 7 bytes of overlap */
+  }
+  if (hits == 0u) return FUSE_FIND_NONE;
+  if (first & 3u) return FUSE_FIND_UNALIGNED;
+  *rec_off = first;
+  *base_len = (rec->offset || rec->size) ? rec->offset : file_size;
+  if (*base_len > FUSE_BASE_SCAN_MAX) return FUSE_FIND_BADREC;
+  return FUSE_FIND_OK;
+}
+
+bool fuse_base_crc(RomReadFn read, void* ctx, uint32_t rec_off, uint32_t data_len,
+                   uint32_t O, void* scratch, uint32_t scratch_len, uint32_t* out) {
+  FuseCrc c;
+  uint8_t* buf = (uint8_t*)scratch;
+  uint32_t pos = 0;
+  if (!read || !buf || !out || !scratch_len || (scratch_len & 3u) || ((uintptr_t)scratch & 3u) ||
+      data_len > O || rec_off + FUSE_REC_BYTES > data_len)
+    return false;
+  fuse_crc_begin(&c);
+  while (pos < data_len) {
+    uint32_t n = data_len - pos, i;
+    if (n > scratch_len) n = scratch_len;
+    if (!read(ctx, pos, buf, n)) return false;
+    /* zero the record's offset+size fields (bytes rec_off+8 .. rec_off+15) */
+    for (i = 0; i < n; i++)
+      if (pos + i >= rec_off + 8u && pos + i < rec_off + FUSE_REC_BYTES) buf[i] = 0;
+    fuse_crc_feed(&c, buf, n);
+    pos += n;
+  }
+  /* the 0xFF alignment pad */
+  memset(buf, 0xFF, scratch_len);
+  while (pos < O) {
+    uint32_t n = O - pos;
+    if (n > scratch_len) n = scratch_len;
+    fuse_crc_feed(&c, buf, n);
+    pos += n;
+  }
+  *out = fuse_crc_end(&c);
+  return true;
+}
