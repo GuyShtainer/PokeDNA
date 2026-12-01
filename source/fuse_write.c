@@ -4,7 +4,6 @@
 #include "fuse_write.h"
 #include "log.h"
 
-static const uint8_t k_magic[8] = { 'P', 'D', 'N', 'A', 'F', 'U', 'S', 'E' };
 
 const char* fw_status_str(FwStatus s) {
   switch (s) {
@@ -220,8 +219,9 @@ static bool gen_fail(FuseJob* j) { j->failed = true; return false; }
 
 /* A fuse magic anywhere in the game (any alignment, across chunk seams). Pass 1 only. */
 static bool magic_in(FuseJob* j, const uint8_t* p, uint32_t n) {
-  uint8_t t[16];
+  uint8_t t[16], k_magic[FUSE_REC_BYTES];   /* built, never stored: the plain magic must not be linked twice */
   uint32_t c = j->carry_n_, m = n < 7u ? n : 7u, i;
+  fuse_rec_pack(k_magic, 0, 0);
   memcpy(t, j->carry, c);
   memcpy(t + c, p, m);
   for (i = 0; i + 8u <= c + m; i++) if (memcmp(t + i, k_magic, 8) == 0) return true;

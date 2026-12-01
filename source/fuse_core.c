@@ -9,8 +9,9 @@
 static const char k_fuse_trailer_magic[8] = { 'P', 'D', 'N', 'A', 'F', 'T', 'R', '1' };
 /* Stored XOR 0x5A, NOT as the plain string: the fuse tool refuses an image that holds the
  * record magic twice (it cannot tell which to patch), and a plain copy here is linked into
- * the firmware (the SAV twin of this pitfall: tools/fuse_rom.py's own error text). */
-static const uint8_t k_fuse_rec_magic_x[8] = { 'P' ^ 0x5A, 'D' ^ 0x5A, 'N' ^ 0x5A, 'A' ^ 0x5A,
+ * the firmware (the SAV twin of this pitfall: tools/fuse_rom.py's own error text). volatile: otherwise
+ * GCC unrolls an inlined fuse_rec_pack and emits the plain 8 bytes as a literal (P451 B did). */
+static const volatile uint8_t k_fuse_rec_magic_x[8] = { 'P' ^ 0x5A, 'D' ^ 0x5A, 'N' ^ 0x5A, 'A' ^ 0x5A,
                                                'F' ^ 0x5A, 'U' ^ 0x5A, 'S' ^ 0x5A, 'E' ^ 0x5A };
 
 static void wr32(uint8_t* p, uint32_t v) {
