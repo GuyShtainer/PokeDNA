@@ -202,7 +202,7 @@ static FileMatch file_matches(const char* path, const uint8_t* buf, uint32_t len
  * every removal deletes one group member, so the loop makes progress and the bound is a hard cap. */
 #define SF_HEAL_MAX 8
 #define SF_HEAL_SEEN 4
-static uint16_t EWRAM_BSS s_heal_seen[SF_HEAL_SEEN];   /* D7: 16-bit FNV-1a of (victim, keeper) for each repair that COMPLETED, newest first (0 = empty slot). A hash
+static uint32_t EWRAM_BSS s_heal_seen[SF_HEAL_SEEN];   /* D7: 32-bit FNV-1a of (victim, keeper) for each repair that COMPLETED, newest first (0 = empty slot). A hash
                                                         * collision can only refuse a write (safe side); a pair is one (file, operation), so a repaired .bak never
                                                         * locks out the save's own repair. */
 
@@ -213,17 +213,16 @@ static bool name_eq(const char* a, const char* b) {
   while (*a && *b) { if (lc_ascii(*a) != lc_ascii(*b)) return false; a++; b++; }
   return *a == 0 && *b == 0;
 }
-/* The D7 key of one repair: FNV-1a over victim, a separator, keeper, folded to 16 bits (never 0). */
-static uint16_t heal_key(const char* victim, const char* keeper) {
+/* The D7 key of one repair: FNV-1a over victim, a separator, keeper, as 32 bits (never 0). */
+static uint32_t heal_key(const char* victim, const char* keeper) {
   uint32_t h = 2166136261u;
   while (*victim) { h ^= (uint8_t)lc_ascii(*victim++); h *= 16777619u; }
   h ^= '|'; h *= 16777619u;
   while (*keeper) { h ^= (uint8_t)lc_ascii(*keeper++); h *= 16777619u; }
-  h = (h >> 16) ^ (h & 0xFFFFu);
-  return h ? (uint16_t)h : (uint16_t)1u;
+  return h ? h : 1u;
 }
-static bool heal_seen(uint16_t k) { int i; for (i = 0; i < SF_HEAL_SEEN; i++) if (s_heal_seen[i] == k) return true; return false; }
-static void heal_note(uint16_t k) { int i; for (i = SF_HEAL_SEEN - 1; i > 0; i--) s_heal_seen[i] = s_heal_seen[i - 1]; s_heal_seen[0] = k; }
+static bool heal_seen(uint32_t k) { int i; for (i = 0; i < SF_HEAL_SEEN; i++) if (s_heal_seen[i] == k) return true; return false; }
+static void heal_note(uint32_t k) { int i; for (i = SF_HEAL_SEEN - 1; i > 0; i--) s_heal_seen[i] = s_heal_seen[i - 1]; s_heal_seen[0] = k; }
 
 /* Index of the last '/' in `path`, or -1. */
 static int last_slash(const char* path) {
@@ -273,7 +272,7 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
   HealInfo hi;
   int dl, kdl, rounds, r;
   unsigned dlen;
-  uint16_t hk;
+  uint32_t hk;
   const char* kbase = NULL;
   bool orphan = false;
   int removed = 0;
