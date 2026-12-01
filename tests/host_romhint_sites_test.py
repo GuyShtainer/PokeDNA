@@ -70,6 +70,10 @@ pin("#438 cfg_save_ex round-trips the old key (an unrelated save never erases th
               and "cfg_read_old_dirkeys(old_dirrom, old_dirgb, old_dirgbsav, &romask, &icdecl);" in t,
     lambda t: t.replace("*romask = find_key_in_text(buf, br, \"romask\", ask, (int)sizeof ask) && ask[0] == '1';", "*romask = false;", 1)
               if "*romask = find_key_in_text" in t else t.replace('"romask", ask', '"romaskX", ask', 1))
+pin("P470-FF1 cfg_save_ex hands romask and icdecl to the write half in that order (a swap writes the wrong key)",
+    mn,
+    lambda t: re.search(r"__attribute__\(\(noinline\)\) cfg_save_ex\([^)]*\) \{.*?\n  cfg_write_file\(dir_val, dirrom, dirgb, dirgbsav, romask, icdecl\);\n\}", t, re.S) is not None,
+    lambda t: t.replace("cfg_write_file(dir_val, dirrom, dirgb, dirgbsav, romask, icdecl);", "cfg_write_file(dir_val, dirrom, dirgb, dirgbsav, icdecl, romask);", 1))
 pin("#438 the active_key path sets it from the caller's value",
     mn,
     lambda t: 'else if (!strcmp(active_key, "romask"))    romask = (active_val[0] == \'1\');' in t,
