@@ -232,6 +232,9 @@ int jrnfs_clear_key(const char* root, uint64_t key) {
     if (fr == FR_OK) removed++;
     else if (fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;   /* a card error: stop, the journal is whatever it still is */
   }
+  memcpy(p, dir, n);                                              /* 4250: the owner record goes with the history (best effort) */
+  memcpy(p + n, "/owner.pdo", 11);
+  (void)f_unlink(p);
   (void)f_unlink(dir);                                            /* best effort: a stray file keeps it, and that is harmless */
   return removed;
 }

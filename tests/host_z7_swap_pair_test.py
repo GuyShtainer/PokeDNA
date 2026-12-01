@@ -64,12 +64,12 @@ def build_run(core: Path, which: str, tag: str) -> tuple[int, str]:
     tail = [str(ROOT / "lib/fatfs/ff.c"), str(ROOT / "lib/fatfs/ffunicode.c"), str(ROOT / "tests/hostfat/ramdisk.c"), "-o", str(exe)]
     if which == "funnel":
         srcs = [str(ROOT / "tests/host_jrn_funnel_test.c"), str(core / "img_stage.c"), str(S / "gen3_save.c"), str(S / "journal.c"),
-                str(S / "journal_undo.c"), str(S / "journal_fs.c"), str(core / "jrn_app.c")]
+                str(S / "journal_undo.c"), str(S / "journal_fs.c"), str(core / "jrn_app.c"), str(S / "savefile.c")]
         args = [str(p) for p in SAVES]
     else:
         names = ("gb_trainer gb_fields gb_session gb_edit gen1_save gen1_write gen2_save gen2_write data_tables item_map_g2g3 "
                  "item_map_g1g2 gb_item_names gb_bag gen3_to_gb gb_sidecar bank_cell gen3_edit gen3_mon gen3_box gen3_save "
-                 "gen3_daycare journal journal_undo journal_fs").split()
+                 "gen3_daycare journal journal_undo journal_fs savefile").split()
         srcs = [str(ROOT / "tests/host_jrn_gb_test.c"), str(ROOT / "tests/gen12_fixture.c"), str(core / "img_stage.c"),
                 str(core / "gb_jkey.c"), str(core / "jrn_app.c")] + [str(S / f"{n}.c") for n in names]
         args = []

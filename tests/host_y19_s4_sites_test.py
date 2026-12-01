@@ -87,7 +87,7 @@ def build_and_run(core: Path, tag: str) -> tuple[int, str]:
     files = ("img_stage.c gb_jkey.c gb_trainer.c gb_fields.c gb_session.c gb_edit.c gen1_save.c gen1_write.c gen2_save.c "
              "gen2_write.c data_tables.c item_map_g2g3.c item_map_g1g2.c gb_item_names.c gb_bag.c gen3_to_gb.c gb_sidecar.c "
              "bank_cell.c gen3_edit.c gen3_mon.c gen3_box.c gen3_save.c gen3_daycare.c journal.c journal_undo.c journal_fs.c "
-             "jrn_app.c").split()
+             "jrn_app.c savefile.c").split()
     cmd = ["cc", "-std=c11", "-Wall", "-Wextra", "-Wno-unused-function", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf",
            "-Dsniprintf=snprintf", "-Dvsniprintf=vsnprintf", "-I", str(core), "-I", str(ROOT / "tests" / "hostfat"),
            "-I", str(ROOT / "lib" / "fatfs"), "-I", str(SRC), "-I", str(ROOT / "tests"),
@@ -230,10 +230,10 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
         "S8 Settings: Clear history behind the Omega gate and a destructive confirm":
             bool(st) and order(st, "sel == S_HCLEAR", "cart_writable()", "app_history_bound()", "imgf_exit_prompt(&g_img)", '"SAVE FIRST"', "app_confirm(PDNA_SET_HCLEAR_TITLE", "app_history_clear()")
             and "S_HIST" in st and "HIST_CAP_SHIFT" in st,
-        "S8b the ONLY f_unlink in the journal is jrnfs_clear_key, reached from jrnapp_clear alone":
+        "S8b the ONLY f_unlink in the journal is jrnfs_clear_key (slots, owner.pdo 4250, directory), reached from jrnapp_clear alone":
             strip_comments(T["journal.c"]).count("f_unlink") == 0 and strip_comments(T["journal_undo.c"]).count("f_unlink") == 0
             and strip_comments(T["jrn_app.c"]).count("f_unlink") == 0
-            and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 2 and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 2
+            and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 3 and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 3
             and "jrnfs_clear_key(" in jc
             and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 1
             and sum(strip_comments(t).count("jrnapp_clear(") for n, t in T.items() if n not in ("jrn_app.c",)) == 1,

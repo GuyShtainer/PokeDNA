@@ -10,6 +10,7 @@
 #include "journal_int.h"   /* jrn_i_locate / jrn_i_src_read: READ-ONLY record access for the #303 swap-pair predicate (the frozen engine is not touched) */
 #include "log.h"
 #include "rmbl.h"
+#include "savefile.h"   /* sf_write_verified: the 4250 owner record */
 #include "sys.h"   /* EWRAM_BSS */
 
 #define JA_ROOT "/PokeDNA/journal"
@@ -33,6 +34,102 @@ typedef struct { uint8_t* save; int slot; } JaImg;
 static JaImg EWRAM_BSS s_ai;   /* the image accessor's context */
 
 static void ja_event(const char* what, int rc) { s_ev_what = what; s_ev_rc = rc; s_ev_new = 1; }
+
+/* ---- #425 / 4250 (D1): which save file the history belongs to --------------------------------------------------------
+ * An owner record <root>/<key dir>/owner.pdo: "PDOW", FNV-1a 32 of the full path (ASCII case-folded), the 24-char base name
+ * (NUL padded; only for the log line), CRC32 of the preceding 32 bytes. A torn / foreign / short file reads as "no owner" (the
+ * legacy behaviour). Read and written ONLY after the write_ok gate of the opens (an Everdrive never writes it). The writer is
+ * sf_write_verified (.tmp, byte-compare, swap); it runs before the session's first record reaches the card (flush / chain). */
+#define JA_OWN_NAME   "owner.pdo"
+#define JA_OWN_LEN    36u
+#define JA_OWN_CRCOFF 32u
+enum { JA_OWN_NONE = 0, JA_OWN_SAME = 1, JA_OWN_OTHER = 2 };
+static const char* EWRAM_BSS s_own_path;    /* the save's path (the caller's buffer; cleared by every open/close)      */
+static uint8_t     EWRAM_BSS s_own_st;      /* JA_OWN_*: what the card's owner record said at open (SAME after a write)  */
+static uint8_t     EWRAM_BSS s_own_other;   /* sticky for the session: the history was recorded on ANOTHER file         */
+static uint8_t     EWRAM_BSS s_own_tries;   /* owner writes attempted this session (a failing card is not hammered)     */
+
+static uint32_t ja_fnv32_path(const char* p) {
+  uint32_t h = 2166136261u;
+  uint32_t i;
+  for (i = 0; p[i] && i < 255u; i++) {
+    uint8_t c = (uint8_t)p[i];
+    if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + ('a' - 'A'));
+    h = (h ^ c) * 16777619u;
+  }
+  return h;
+}
+
+static void ja_wr32(uint8_t* b, uint32_t v) { b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24); }
+static uint32_t ja_rd32(const uint8_t* b) { return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24); }
+
+/* Build this save's record into out[36]. 0 = ok, -1 = no path. */
+static int ja_own_build(uint8_t out[JA_OWN_LEN]) {
+  const char* base;
+  uint32_t i;
+  if (!s_own_path || !s_own_path[0]) return -1;
+  memset(out, 0, JA_OWN_LEN);
+  memcpy(out, "PDOW", 4);
+  ja_wr32(out + 4, ja_fnv32_path(s_own_path));
+  base = strrchr(s_own_path, '/');
+  base = base ? base + 1 : s_own_path;
+  for (i = 0; i < 24u && base[i]; i++) out[8 + i] = (uint8_t)base[i];
+  ja_wr32(out + JA_OWN_CRCOFF, jrn_crc32_update(0, out, JA_OWN_CRCOFF));
+  return 0;
+}
+
+static void ja_own_path(char out[JRN_PATH_MAX]) {
+  char hex[17];
+  uint32_t n = 0;
+  const char* r = JA_ROOT;
+  jrn_key_hex(s_j.key, hex);
+  while (*r) out[n++] = *r++;
+  out[n++] = '/';
+  memcpy(out + n, hex, 16); n += 16u;
+  r = "/" JA_OWN_NAME;
+  while (*r) out[n++] = *r++;
+  out[n] = 0;
+}
+
+/* Open-time read: classify the card's owner record against this save. Absent / torn / wrong CRC = NONE (legacy). */
+static void ja_own_read(void) {
+  uint8_t mine[JA_OWN_LEN], have[JA_OWN_LEN];
+  char p[JRN_PATH_MAX];
+  s_own_st = JA_OWN_NONE; s_own_other = 0;
+  if (ja_own_build(mine) != 0) return;
+  ja_own_path(p);
+  if (jrn_fatfs.size(jrn_fatfs.ctx, p) != (long)JA_OWN_LEN) return;
+  if (jrn_fatfs.read(jrn_fatfs.ctx, p, 0, have, JA_OWN_LEN) != 0) return;
+  if (memcmp(have, "PDOW", 4) != 0 || ja_rd32(have + JA_OWN_CRCOFF) != jrn_crc32_update(0, have, JA_OWN_CRCOFF)) return;
+  if (memcmp(have + 4, mine + 4, 4) == 0) { s_own_st = JA_OWN_SAME; return; }
+  s_own_st = JA_OWN_OTHER; s_own_other = 1;
+}
+
+/* Before the session's first record write: make the card's owner record this save's (only when it differs). Best effort and
+ * bounded: a failed write is logged and retried at most twice more; recording is never blocked by it. */
+static void ja_own_sync(void) {
+  uint8_t mine[JA_OWN_LEN];
+  char p[JRN_PATH_MAX];
+  if (s_own_st == JA_OWN_SAME || s_own_tries >= 3u || s_j.readonly) return;
+  if (ja_own_build(mine) != 0) return;
+  ja_own_path(p);
+  s_own_tries++;
+  if (sf_write_verified(p, mine, JA_OWN_LEN) == SF_OK) s_own_st = JA_OWN_SAME;
+  else ja_event("owner record write failed", -1);
+}
+
+/* True when the history was recorded on ANOTHER file (the offer is withheld); name = that file's base name for the log. */
+bool jrnapp_owner_other(char name[25]) {
+  uint8_t have[JA_OWN_LEN];
+  char p[JRN_PATH_MAX];
+  if (name) name[0] = 0;
+  if (!s_own_other || !s_r || !s_r->j) return false;
+  if (name) {
+    ja_own_path(p);
+    if (jrn_fatfs.read(jrn_fatfs.ctx, p, 0, have, JA_OWN_LEN) == 0) { memcpy(name, have + 8, 24); name[24] = 0; }
+  }
+  return true;
+}
 
 /* ---- the image accessor: regions are section IDs, spans are inside a section's 3,968 data bytes -- */
 static uint8_t* ja_sec(int region) {
@@ -120,13 +217,15 @@ static int ja_open_bound(ImgRec* r) {
   r->chain = jrnapp_chain;
   r->state = IREC_OK;
   s_state = JA_OK;
+  ja_own_read();                                            /* only reachable past the write_ok gate of both opens */
   return JA_OK;
 }
 
-int jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frlg, bool write_ok) {
+int jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frlg, bool write_ok, const char* path) {
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
+  s_own_path = path; s_own_st = JA_OWN_NONE; s_own_other = 0; s_own_tries = 0;
   s_ai.save = save; s_ai.slot = slot;
   if (!write_ok || !save || !sb2 || slot < 0) return JA_OFF;   /* Everdrive / hack ROM / no image: never opens, never says "recorded" */
   s_key = ja_key(sb2, frlg);
@@ -135,10 +234,11 @@ int jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frl
 
 /* Slice 4: a Game Boy image. `key` = gb_journal_key() of the loaded save's identity; `cap` = the Settings retention cap in
  * segments (0 = the engine default). Everdrive / read-only: never opens. */
-int jrnapp_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint8_t cap, bool write_ok) {
+int jrnapp_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint8_t cap, bool write_ok, const char* path) {
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
+  s_own_path = path; s_own_st = JA_OWN_NONE; s_own_other = 0; s_own_tries = 0;
   s_ai.save = img; s_ai.slot = -1;
   if (!write_ok || !img) return JA_OFF;
   s_key = key;
@@ -156,17 +256,17 @@ int jrnapp_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint8_t cap, bool writ
  * image (NEWROOT = another save that shares the old truncated key), an empty, foreign or unreadable journal is NOT adopted and
  * the journal opens fresh under `key`. An adopted journal keeps s_key = the old directory key, so the next safe moment
  * (jrnapp_prepare_key(r, key)) writes the redirect new -> old through ja_redirect_key, exactly the identity-edit path. */
-int jrnapp_open_gb_compat(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, uint8_t cap, bool write_ok) {
+int jrnapp_open_gb_compat(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, uint8_t cap, bool write_ok, const char* path) {
   int st;
   if (!r) return JA_OFF;
-  st = jrnapp_open_gb(r, img, key, cap, write_ok);
+  st = jrnapp_open_gb(r, img, key, cap, write_ok, path);
   if (st != JA_OK || !legacy || legacy == key || s_j.ring != 0) return st;   /* found under the new key (or no old key to look for) */
   s_key = legacy;                                                            /* probe the old key's journal over the same image */
   if (ja_open_bound(r) == JA_OK && s_j.ring != 0 && (s_j.anchor == JRN_ANCHOR_MATCH || s_j.anchor == JRN_ANCHOR_BRANCH)) {
     ja_event("gb: continuing the old-key journal (a redirect follows)", 0);
     return JA_OK;
   }
-  return jrnapp_open_gb(r, img, key, cap, write_ok);                         /* not this save's: a fresh journal under the new key */
+  return jrnapp_open_gb(r, img, key, cap, write_ok, path);                   /* not this save's: a fresh journal under the new key */
 }
 
 /* Settings > Clear history: delete this save's slot files + directory (rumble paused; Omega-only is the caller's gate),
@@ -196,6 +296,7 @@ void jrnapp_close(ImgRec* r) {
   if (r) { r->j = 0; r->state = IREC_OFF; r->depth = 0; r->mask = 0; }
   s_state = JA_OFF;
   s_ai.save = 0; s_ai.slot = 0;
+  s_own_path = 0; s_own_st = JA_OWN_NONE; s_own_other = 0;
 }
 
 int jrnapp_state(const ImgRec* r) {
@@ -251,6 +352,7 @@ static int jrnapp_chain(const char* name, int crossed, const JrnBlk* blk, uint8_
   int rc;
   if (!s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
   rmbl_pause();
+  ja_own_sync();                                              /* the owner record lands before the first record of the session */
   rc = jrn_chain_record(&s_j, name, crossed, blk, nblk);
   rmbl_resume();
   if (rc != JRN_OK && rc != JRN_NOOP && rc != JRN_E_TOOBIG && rc != JRN_E_FULL && rc != JRN_E_DIVERGED) ja_event("chained step failed", rc);
@@ -263,6 +365,7 @@ int jrnapp_flush(void) {
   if (!s_r || !s_r->j || s_state != JA_OK) return 0;
   if (!jrn_pending(&s_j)) return 0;
   rmbl_pause();                                              /* no motor on the cart bus mid-transfer */
+  ja_own_sync();                                             /* the owner record lands before the first record of the session */
   rc = jrn_flush(&s_j);
   rmbl_resume();
   if (rc) {
@@ -319,7 +422,7 @@ static int ja_cut_tail(uint32_t av, uint32_t total, uint32_t* cut) {
 /* How many trailing half-swap steps the offer is holding back (0 = none). Only meaningful after jrnapp_offer returned 0: the load turns it into the "cut off" note. */
 uint32_t jrnapp_cutoff(void) {
   uint32_t av = 0, total = 0, cut = 0;
-  if (!s_r || !s_r->j || s_state != JA_OK) return 0;
+  if (!s_r || !s_r->j || s_state != JA_OK || s_own_other) return 0;           /* 4250: another file's steps are never discarded from here */
   if (jrn_tip(&s_j) == jrn_cursor(&s_j) && !jrn_offer(&s_j)) return 0;       /* the same test as jrnapp_offer, spelled differently on purpose: host_g3_stage_sites_test mutates the offer's line */
   if (jrn_redo_info(&s_j, &av, &total, 0) < 0 || ja_cut_tail(av, total, &cut) != 0 || cut != total) return 0;   /* only when the cut is ALL there is: an offer that read 0 under a fault must not discard real steps */
   return cut;
@@ -331,7 +434,7 @@ uint32_t jrnapp_offer(uint32_t* avail, char stop[25]) {
   int rc;
   if (avail) *avail = 0;
   if (stop) stop[0] = 0;
-  if (!s_r || !s_r->j || s_state != JA_OK) return 0;
+  if (!s_r || !s_r->j || s_state != JA_OK || s_own_other) return 0;   /* 4250: the history belongs to another file: no offer */
   if (!jrn_offer(&s_j) && jrn_tip(&s_j) == jrn_cursor(&s_j)) return 0;   /* an UNDONE tail (cursor < tip) is offered too */
   memset(&st, 0, sizeof st);
   rc = jrn_redo_info(&s_j, &av, &total, &st);

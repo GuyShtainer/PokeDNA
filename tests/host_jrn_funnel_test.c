@@ -10,7 +10,7 @@
  *
  *   cc -std=c11 -Wall -Wextra -Wno-unused-function -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf \
  *      -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source tests/host_jrn_funnel_test.c \
- *      source/img_stage.c source/gen3_save.c source/journal.c source/journal_undo.c source/journal_fs.c source/jrn_app.c \
+ *      source/img_stage.c source/gen3_save.c source/journal.c source/journal_undo.c source/journal_fs.c source/jrn_app.c source/savefile.c \
  *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hjf && /tmp/hjf <saves...>
  *
  * tests/host_g3_stage_sites_test.py recompiles this against mutated copies of img_stage.c and requires
@@ -328,12 +328,12 @@ static int app_world(const uint8_t* file) {
   imgf_clear(&F);
   if (!sec_of(0)) return 0;
   memcpy(sb2, sec_of(0), sizeof sb2);
-  if (jrnapp_open(&RA, sv, slot, sb2, false, true) != JA_OK) return 0;
+  if (jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/t.sav") != JA_OK) return 0;
   if (jrnapp_prepare(&RA, sb2, false) != JRN_OK) return 0;
   return read_pc(pc);
 }
 static int app_world_reset(void);
-static int app_reopen(void) { return jrnapp_open(&RA, sv, slot, sb2, false, true) == JA_OK; }
+static int app_reopen(void) { return jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/t.sav") == JA_OK; }
 static int stageA(uint32_t off) {
   poke(off, 6, 0x11);
   return img_stage_sections(&F, &RA, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc);
@@ -372,6 +372,74 @@ static void t_crossed_still_floors_app_offer(void) {
   { int mv = -1, jr; char st2[25];                            /* re-verify-zd-2: no lone half -> no budget; the redo itself reports the floor */
     jr = jrnapp_jump(jrnapp_tip(), st2, &mv);
     CHECK(jr == JRN_E_CROSSED && mv == 1 && st2[0] != 0, "#410 re-verify-2: a History jump across a crossed floor stops AT it and names it (rc %d, moved %d, stop '%s')", jr, mv, safe(st2)); }
+}
+
+/* 4250 (D1): the history knows which save FILE it was recorded on. A copy (same identity, other path) is never offered the
+ * original's edits; a PC rename loses the offer until the renamed file is edited (and never offers a wrong history). */
+static int app_reopen_path(const char* path) { return jrnapp_open(&RA, sv, slot, sb2, false, true, path) == JA_OK; }
+static int own_path(char out[80]) {                          /* <ROOT>/<the one key dir>/owner.pdo ("r" is the redirect dir) */
+  DIR d; FILINFO fi;
+  out[0] = 0;
+  if (f_opendir(&d, ROOT) != FR_OK) return 0;
+  while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    if ((fi.fattrib & AM_DIR) && strlen(fi.fname) == 16) { snprintf(out, 80, "%s/%s/owner.pdo", ROOT, fi.fname); break; }
+  }
+  f_closedir(&d);
+  return out[0] != 0;
+}
+static void t_owner_copy_not_offered(void) {
+  uint32_t av = 99, total;
+  char stop[25], who[25], op[80];
+  FILINFO fi;
+  CHECK(app_reopen_path("/PokeDNA/X.sav"), "open X");
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK, "prepare");
+  CHECK(stageA(300) && stageA(900), "stage A, B on X");
+  CHECK(jrnapp_flush() == JRN_OK, "flush");
+  CHECK(own_path(op) && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "the owner record (36 B) landed before the first flush");
+  memcpy(sv, orig, sizeof sv);                              /* the card still holds the ORIGINAL image: both X and its copy */
+  CHECK(app_reopen_path("/PokeDNA/X-copy.sav"), "open the COPY");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0 && av == 0, "4250: a copy is NOT offered the original's edits (total %u avail %u)", (unsigned)total, (unsigned)av);
+  CHECK(jrnapp_cutoff() == 0, "and the cut-off note never discards the other file's steps");
+  CHECK(jrnapp_owner_other(who) && strcmp(who, "X.sav") == 0, "the log names the owner: '%s'", safe(who));
+  CHECK(app_reopen_path("/PokeDNA/X.sav"), "open X again");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total >= 1 && av >= 1 && !jrnapp_owner_other(0), "X is still offered its own edits: total %u avail %u", (unsigned)total, (unsigned)av);
+  CHECK(app_reopen_path("/POKEDNA/x.SAV"), "open X, other case");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total >= 1, "the path is case-folded (FAT is case-insensitive): total %u", (unsigned)total);
+  { FIL f; UINT bw; uint8_t b = 0x5A;                      /* a torn owner record reads as NO owner = legacy behaviour (offered) */
+    CHECK(f_open(&f, op, FA_WRITE | FA_OPEN_EXISTING) == FR_OK && f_lseek(&f, 10) == FR_OK && f_write(&f, &b, 1, &bw) == FR_OK, "tear the record");
+    f_close(&f); }
+  CHECK(app_reopen_path("/PokeDNA/X-copy.sav"), "open the copy over a torn owner");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total >= 1 && !jrnapp_owner_other(0), "a torn owner reads as no owner: the legacy offer (total %u)", (unsigned)total);
+}
+
+static void t_owner_rename_loses_offer_once(void) {
+  uint32_t av = 99, total;
+  char stop[25];
+  CHECK(app_reopen_path("/PokeDNA/old.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK, "open old.sav");
+  CHECK(stageA(300) && jrnapp_flush() == JRN_OK, "edit + flush on old.sav");
+  memcpy(sv, orig, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/new.sav"), "the PC renamed it: open new.sav");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0, "a renamed save loses the offer (total %u), never a wrong one", (unsigned)total);
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900) && jrnapp_flush() == JRN_OK, "an edit on new.sav takes the history over");
+  memcpy(sv, orig, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/new.sav") && !jrnapp_owner_other(0), "new.sav now owns it");
+  CHECK(app_reopen_path("/PokeDNA/old.sav") && jrnapp_owner_other(0), "and old.sav is the other file now");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0, "old.sav is not offered new.sav's history (total %u)", (unsigned)total);
+}
+
+static void t_owner_everdrive_never_writes(void) {
+  FILINFO fi;
+  card_fresh(FM_FAT);
+  CHECK(jrnapp_open(&RA, sv, slot, sb2, false, false, "/PokeDNA/X.sav") == JA_OFF, "Everdrive (write_ok false): JA_OFF");
+  CHECK(f_stat(ROOT, &fi) != FR_OK, "no journal directory, so no owner file");
+  CHECK(jrnapp_flush() == 0, "flush on a closed journal writes nothing");
+  CHECK(f_stat(ROOT, &fi) != FR_OK, "still no directory after the flush");
 }
 
 /* ---- #303: a swap's two halves are one chord press. The staging below is EXACTLY what drop_held does to the PC image:
@@ -1353,6 +1421,20 @@ static void t_swap_cutoff(void) {
   CHECK(jrnapp_reapply() == 0 && memcmp(sv, snapS, sizeof sv) == 0, "#406 party: nothing applied");
 }
 
+/* 4250: the cut-off note's discard (jrnapp_decline) must never run on ANOTHER file's lone swap half: a copy keeps the steps. */
+static void t_owner_copy_keeps_swap_half(void) {
+  uint32_t av = 99, tot;
+  char stop[25];
+  g_cut = 1;
+  CHECK(app_world_reset() && stage_swap(10, 11, 12), "owner+cut: stage Setup, Swap (flushed), Box move (pending) on t.sav");
+  g_cut = 0;
+  memcpy(sv, snapS, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/t-copy.sav"), "open the copy");
+  tot = jrnapp_offer(&av, stop);
+  CHECK(tot == 0u && jrnapp_cutoff() == 0u, "4250: the copy gets neither an offer nor the cut-off note (total %u cutoff %u)", (unsigned)tot, (unsigned)jrnapp_cutoff());
+  CHECK(app_reopen_path("/PokeDNA/t.sav") && jrnapp_offer(&av, stop) == 0u && jrnapp_cutoff() == 1u, "the original still sees its lone half (cutoff %u): the copy discarded nothing", (unsigned)jrnapp_cutoff());
+}
+
 /* za review A3: a journal recorded BEFORE #314a (main's drop_held never renamed drop 1: both halves "Box move", as stage_pc()
  * writes them) stays per-step: plain History labels, one step per press both ways, a plain chained swap too, and the load-time
  * offer still restores a stranded half byte-exact. */
@@ -2166,6 +2248,10 @@ int main(int argc, char** argv) {
     CHECK(world(file), "world"); t_identical_and_null();
     CHECK(app_world(file), "app world"); t_undone_tail_is_offered();
     CHECK(app_world(file), "app world"); t_crossed_still_floors_app_offer();
+    CHECK(app_world(file), "app world"); t_owner_copy_not_offered();
+    CHECK(app_world(file), "app world"); t_owner_rename_loses_offer_once();
+    CHECK(app_world(file), "app world"); t_owner_everdrive_never_writes();
+    CHECK(app_world(file), "app world"); t_owner_copy_keeps_swap_half();
     CHECK(app_world(file), "app world"); t_swap_pair_chords();
     CHECK(app_world(file), "app world"); t_swap_pair_straddle();
     CHECK(app_world(file), "app world"); t_swap_pair_mid_history();

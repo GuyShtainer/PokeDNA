@@ -28,7 +28,11 @@ enum {
 /* Bind the recorder to the image and open the journal for this save. Call at load, BEFORE any reconcile
  * stages a step. `sb2` = SaveBlock2 (the identity for the key); `write_ok` = app_can_edit(). Never
  * creates files: the first fill is jrnapp_prepare(). Returns the JA_* state. */
-int  jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frlg, bool write_ok);
+int  jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frlg, bool write_ok, const char* path);
+/* 4250 (D1): `path` = the save file's full path; it must outlive the session (the caller's buffer). The history remembers which
+ * file it was recorded on (owner.pdo beside the segments): opening a DIFFERENT path never offers it (jrnapp_offer / _cutoff
+ * return 0); no owner record (legacy) keeps the old behaviour. The record is written (verified) before the session's first
+ * record flush; a PC rename therefore loses the offer until the renamed file is next edited. */
 int  jrnapp_state(const ImgRec* r);
 
 /* ---- slice 4: a Game Boy image on the SAME engine (design D8) ------------------------------------------------ */
@@ -36,9 +40,9 @@ int  jrnapp_state(const ImgRec* r);
  * journaled as 8 regions of 4,096 bytes over its first 32,768 bytes (the RTC tail is never edited); undo/redo patch the
  * bytes raw, checksums included (a step's spans carry them). `key` = gb_journal_key(); `cap` = the retention cap in
  * segments (0 = the engine default, 16; clamped to 16). Never creates files (jrnapp_prepare_key does). */
-int  jrnapp_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint8_t cap, bool write_ok);
+int  jrnapp_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint8_t cap, bool write_ok, const char* path);
 /* #308: jrnapp_open_gb + the old-key duty. `legacy` = gb_journal_key_legacy() (0 = none). See jrn_app.c for the mechanism. */
-int  jrnapp_open_gb_compat(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, uint8_t cap, bool write_ok);
+int  jrnapp_open_gb_compat(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, uint8_t cap, bool write_ok, const char* path);
 /* The Game Boy safe-moment work: the ring/tail/spare, plus the redirect when the identity key moved. */
 int  jrnapp_prepare_key(ImgRec* r, uint64_t key);
 /* Settings > Clear history (see jrn_app.c): delete this save's journal files, reopen empty under `cap`. Files removed or < 0. */
@@ -69,6 +73,8 @@ void jrnapp_log_events(ImgRec* r);
 /* Steps the journal holds that the loaded image does not: 0 = no offer. *avail = how many of them come
  * BEFORE the first crossed record (re-apply stops there); *stop = that crossed step's name ("" = none). */
 uint32_t jrnapp_offer(uint32_t* avail, char stop[25]);
+/* 4250: true when this save's history was recorded on ANOTHER file (the offer is withheld); name = that file's base name. */
+bool jrnapp_owner_other(char name[25]);
 /* Re-apply up to `avail` steps through the cursor rule, patching the image via the accessor. Returns
  * the number applied, or a negative JRN_E_* (nothing half-applied: the engine verifies each step
  * against the image before it touches a byte) -- EXCEPT JRN_E_TORN (z9): a chained step failed part way AND
