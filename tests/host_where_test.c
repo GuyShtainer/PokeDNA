@@ -220,6 +220,23 @@ static void t_f5_box_sweep(int fi) {
   printf("  %s F5 box sweep: span=%lu, rename-unconfirmed points=%d, LOST answers=%d (true neither), bad=%d\n", fx_name[fi], span, renames, lost, bad);
 }
 
+/* P8 A3 F3: a FIL opened before a re-mount is dead after it (FR_INVALID_OBJECT); sf_fil_revive re-opens it once and
+ * leaves a healthy FIL (and its position) alone. This is the read-only GB session's arena FIL across a Bank visit. */
+static void t_fil_revive(int fi) {
+  FIL f; UINT br = 0; static unsigned char rb[N + 8];
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr(P, s_a, N); fx_remount();
+  CHECK(f_open(&f, P, FA_READ) == FR_OK, "%s revive: open", fx_name[fi]);
+  CHECK(sf_fil_revive(&f, P) && f_lseek(&f, 10) == FR_OK && f.fptr == 10, "%s revive: a healthy FIL is left alone (same position)", fx_name[fi]);
+  CHECK(f.fptr == 10, "%s revive: a healthy FIL kept its position", fx_name[fi]);
+  fx_remount();                                              /* the re-mount that sf_where's second pass does */
+  CHECK(f_lseek(&f, 0) == FR_INVALID_OBJECT, "%s revive: the held FIL must be dead after a re-mount (the defect)", fx_name[fi]);
+  CHECK(sf_fil_revive(&f, P), "%s revive: a stale FIL re-opens", fx_name[fi]);
+  CHECK(f_lseek(&f, 0) == FR_OK && f_read(&f, rb, N, &br) == FR_OK && br == N && memcmp(rb, s_a, N) == 0, "%s revive: the re-opened FIL reads the file", fx_name[fi]);
+  (void)f_close(&f);
+  CHECK(!sf_fil_revive(&f, "/d/nope.bin"), "%s revive: a missing file reports false", fx_name[fi]);
+}
+
 int main(void) {
   int fi;
   fill(s_a, N, 1); fill(s_b, N, 2);
@@ -230,6 +247,7 @@ int main(void) {
     t_remount_cap(fi);
     t_d2_log(fi);
     t_f5_box_sweep(fi);
+    t_fil_revive(fi);
   }
   printf("host_where_test: %s (%d failed)\n", fails ? "FAIL" : "ok", fails);
   return fails ? 1 : 0;

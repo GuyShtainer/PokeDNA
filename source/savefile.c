@@ -894,6 +894,17 @@ static bool sf_remount(void) {
   return true;                                        /* even a failed mount: the pass reads (FatFs mounts by itself) */
 }
 
+/* FatFs's own validate() test (ff.c): the object is live while its volume is mounted under the same mount id. */
+bool sf_fil_revive(void* fil, const char* path) {
+  FIL* f = (FIL*)fil;
+  if (!f || !path) return false;
+  if (f->obj.fs && f->obj.fs->fs_type && f->obj.id == f->obj.fs->id) return true;   /* still valid: untouched */
+  (void)f_close(f);                                    /* a stale object: FR_INVALID_OBJECT, nothing to release */
+  memset(f, 0, sizeof *f);
+  if (f_open(f, path, FA_READ) != FR_OK) { log_line("sd: re-open after a re-mount failed"); return false; }
+  return true;
+}
+
 SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t len) {
   char tmp[SF_PATH_MAX];
   siprintf(tmp, "%s.tmp", path);

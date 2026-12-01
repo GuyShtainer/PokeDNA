@@ -73,6 +73,16 @@ def check_one_mount(files):
     if rb is None or "f_mount(s_vol" not in rb: bad.append("the one f_mount is not in sf_remount on s_vol")
     return bad
 
+def check_fil_revive(files):
+    """P8 A3 F3: every long-lived FIL that can outlive a re-mount is revived. The read-only GB session's arena FIL is
+    revived right after the Bank visit (gb_bank_visit); a new long-lived FIL must join this list."""
+    bad = []
+    bb = body(files["pdna_gen12.c"], "gb_bank_visit")
+    if bb is None or "sf_fil_revive(" not in bb or "g_ro_path" not in bb: bad.append("gb_bank_visit does not revive the read-only session FIL")
+    sb = body(files["savefile.c"], "sf_fil_revive")
+    if sb is None or "obj.id == f->obj.fs->id" not in sb or "f_open(" not in sb: bad.append("sf_fil_revive lost the FatFs validity test or the re-open")
+    return bad
+
 def check_wording(files):
     return [] if "rename unconfirmed; copy is in .bak or .baktmp" in files["savefile.c"] else ["wording missing"]
 
@@ -81,7 +91,7 @@ def load():
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -95,6 +105,8 @@ def main():
         ("mounts", "first mount site unregistered", "pdna_main.c", "      sf_set_volume(&fs);                                       /* P8 D3", "      /* P8 D3"),
         ("mounts", "second mount site unregistered", "pdna_main.c", "  sf_set_volume(&fs);     /* P8 D3", "  /* P8 D3"),
         ("one f_mount", "a second f_mount in savefile.c", "savefile.c", "static bool sf_remount(void) {", "static bool sf_remount(void) {\n  f_mount(0, \"\", 0);"),
+        ("fil revive", "the Bank visit no longer revives the FIL", "pdna_gen12.c", "(void)sf_fil_revive(", "(void)("),
+        ("fil revive", "revive without the validity test", "savefile.c", "obj.id == f->obj.fs->id", "1"),
         ("wording", "old wording", "savefile.c", "rename unconfirmed; copy is in .bak or .baktmp", "rename failed; verified copy kept in"),
     ]
     fnmap = dict(checks)

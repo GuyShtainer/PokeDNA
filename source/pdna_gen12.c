@@ -6104,6 +6104,12 @@ static void gb_bank_visit(Gb12Mount* m, bool from_hop) {
                                          * the START-menu entry must land where the Gen-3 twin does */                      /* bank opens at the bottom row (unless carrying) */
   int br = pdna_bank_show();
   if (br == 5) app_box_start_set(1);         /* bank dropped off the bottom -> PC tabs */
+#ifndef PDNA_DELTA
+  /* P8 A3 F3: a Bank save may have re-mounted the card (sf_where's one bounded re-mount), which kills every held FIL.
+   * The read-only session's arena FIL (right after the Gb12Mount, see pdna_gen12_show) is one: revive it, or every
+   * later GB read fails. g_ed is NULL only in that session; the edit session holds no FIL. */
+  if (g_ro_path && !g_ed) (void)sf_fil_revive((uint8_t*)m + GB12_A4(sizeof(Gb12Mount)), g_ro_path);
+#endif
   gb_session_ops_install(m);                 /* re-install readonly -> ops -> hint, in order */
 }
 

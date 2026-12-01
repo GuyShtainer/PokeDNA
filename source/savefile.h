@@ -178,6 +178,10 @@ typedef enum {
 void sf_set_volume(void* fatfs);
 unsigned sf_remount_count(void);          /* test seam: re-mounts so far (never above the cap) */
 void sf_remount_session_reset(void);      /* test seam */
+/* P8 A3 F3: a FIL that stays open across a possible re-mount (the read-only Game Boy session's arena FIL) goes stale
+ * when sf_remount runs (FatFs: obj.id != fs->id). sf_fil_revive(FIL*, path): a healthy FIL is left alone (true);
+ * a stale one is closed and re-opened FA_READ once (true when it reads again). The caller re-seeks. `fil` is a FIL*. */
+bool sf_fil_revive(void* fil, const char* path);
 SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t len);
 
 /* A rolling-backup write for callers whose file (unlike a .sav) may not exist yet:
