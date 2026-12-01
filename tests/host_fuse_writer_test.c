@@ -74,6 +74,7 @@ static void make_base(uint32_t len, uint32_t rec_at, uint32_t seed) {
   rfill(s_base, len, seed);
   memset(s_base + rec_at, 0, 16);
   memcpy(s_base + rec_at, "PDNAFUSE", 8);
+  memcpy(s_base + 0xA0, "PokeDNA", 7);        /* design 5.1: the base title check */
 }
 static void make_game(uint32_t len, uint32_t seed, const char* code, uint8_t rev) {
   free(s_game); s_game = malloc(len); s_game_len = len;
@@ -497,6 +498,41 @@ static void t_replace_same_job_magic(void) {
   fw_close(j);
 }
 
+/* P451 review F4: a fused file picked as the base must be refused (it is the output path; Replace would
+ * unlink the base the job holds open). Case-insensitive, with or without the "0:" drive prefix. */
+static void t_base_is_output(void) {
+  FuseJob* j; FwStatus st; char xp[160], up[160]; size_t i;
+  make_base(0x3000, 0x1000, 71); make_game(0x40000, 72, "BPEE", 0);
+  vol_new(FM_FAT32, 2u * 40u * 2048u, 512);
+  seed_dummies(0); put_inputs();
+  expected_path(xp);
+  CHECK(session(false, &j) == FW_OK, "F4: first make");
+  make_game(0x40000, 73, "BPEE", 0);                   /* a different dump, same header */
+  CHECK(put("/game.gba", s_game, s_game_len), "F4: put game2");
+  for (i = 0; i < 3; i++) {
+    if (i == 0) snprintf(up, sizeof up, "%s", xp);
+    else if (i == 1) { size_t k; snprintf(up, sizeof up, "%s", xp); for (k = 0; up[k]; k++) if (up[k] >= 'a' && up[k] <= 'z') up[k] = (char)(up[k] - 32); }
+    else snprintf(up, sizeof up, "0:%s", xp);
+    j = fw_job_init(s_arena, sizeof s_arena, s_game_len, kind_any);
+    CHECK(fw_cleanup(j) == FW_OK, "F4: cleanup");
+    st = fw_prepare(j, up, "/game.gba");
+    CHECK(st == FW_ERR_BASE, "F4: base==output (%s) expected FW_ERR_BASE, got %s", up, fw_status_str(st));
+    fw_close(j);
+  }
+}
+
+/* P451 review F6: the base must carry the header title "PokeDNA" (design 5.1); a game or any other .gba is
+ * FW_ERR_BASE, not "no single locator record". */
+static void t_base_title(void) {
+  FuseJob* j; FwStatus st;
+  make_base(0x3000, 0x1000, 81); make_game(0x40000, 82, "BPEE", 0);
+  memcpy(s_base + 0xA0, "Emerald", 7);
+  vol_new(FM_FAT32, 2u * 40u * 2048u, 512);
+  seed_dummies(0); put_inputs();
+  st = session(false, &j);
+  CHECK(st == FW_ERR_BASE, "F6: a non-PokeDNA base expected FW_ERR_BASE, got %s", fw_status_str(st));
+}
+
 /* ---- 8. icon_store keeps reading across a write --------------------------------------------- */
 static uint8_t s_icons[ART_ICONS_TOTAL_BYTES];
 static void t_icon_store(void) {
@@ -574,6 +610,8 @@ int main(void) {
   t_already_differs();
   t_magic_in_game();
   t_replace_same_job_magic();
+  t_base_is_output();
+  t_base_title();
   t_icon_store();
 
   printf("torn verdicts seen in the sweeps: %d\n", s_torn_seen);

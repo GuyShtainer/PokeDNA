@@ -157,6 +157,23 @@ static bool kind_default(FuseJob* j) {
   return rom_open(&j->rc, fw_fil_read, &j->game, j->game_bytes);
 }
 
+/* ASCII case-insensitive path compare that skips a leading "0:" drive prefix (FAT names fold case). */
+static const char* fw_skip_drive(const char* p) {
+  return (p[0] == '0' && p[1] == ':') ? p + 2 : p;
+}
+static bool fw_path_eq(const char* a, const char* b) {
+  size_t i;
+  a = fw_skip_drive(a); b = fw_skip_drive(b);
+  for (i = 0; i < FF_MAX_LFN + 8u; i++) {
+    char ca = a[i], cb = b[i];
+    if (ca >= 'a' && ca <= 'z') ca = (char)(ca - 'a' + 'A');
+    if (cb >= 'a' && cb <= 'z') cb = (char)(cb - 'a' + 'A');
+    if (ca != cb) return false;
+    if (ca == 0) return true;
+  }
+  return false;
+}
+
 FwStatus fw_prepare(FuseJob* j, const char* base_path, const char* game_path) {
   uint8_t hdr[0xC0];
   FuseFind ff;
@@ -169,6 +186,9 @@ FwStatus fw_prepare(FuseJob* j, const char* base_path, const char* game_path) {
   if (f_open(&j->base, base_path, FA_READ) != FR_OK) return FW_ERR_BASE;
   bsize = (uint32_t)f_size(&j->base);
   if (f_size(&j->base) < 0x100) { fw_close(j); return FW_ERR_BASE; }
+  /* design 5.1: only a PokeDNA build can be a base (header title starts "PokeDNA") (review F6). */
+  if (!fw_fil_read(&j->base, 0xA0, hdr, 12u)) { fw_close(j); return FW_ERR_IO; }
+  if (memcmp(hdr, "PokeDNA", 7) != 0) { fw_close(j); return FW_ERR_BASE; }
   ff = fuse_rec_find(fw_fil_read, &j->base, bsize, j->scratch, FW_CHUNK, &j->rec_off, &rec,
                      &j->base_len);
   if (ff == FUSE_FIND_IO) { fw_close(j); return FW_ERR_IO; }
@@ -192,6 +212,8 @@ FwStatus fw_prepare(FuseJob* j, const char* base_path, const char* game_path) {
   d = strlen(FW_DIR); n = strlen(j->name);
   if (d + 1u + n + 1u > sizeof j->path) { fw_close(j); return FW_ERR_DIR; }
   memcpy(j->path, FW_DIR, d); j->path[d] = '/'; memcpy(j->path + d + 1u, j->name, n + 1u);
+  /* Re-fusing a fused copy would unlink the base this job still holds open (review F4). */
+  if (fw_path_eq(base_path, j->path)) { fw_close(j); return FW_ERR_BASE; }
   j->have_tr = false;
   j->game_pass = 0;
   log_line("fuse: base=%lu rec=%lu O=%lu total=%lu name=%s", (unsigned long)j->base_len,
