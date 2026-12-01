@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MAIN = ROOT / "source" / "pdna_main.c"
 BOX = ROOT / "source" / "pdna_box.c"
 CONV = ROOT / "source" / "bank_down_convert.c"
+GEN12 = ROOT / "source" / "pdna_gen12.c"
 
 checks = 0
 fails: list[str] = []
@@ -311,6 +312,33 @@ def dispatch_facts(box: str, conv: str) -> tuple[bool, str]:
     return True, "ok"
 
 
+# ---- F. gb_bank_down_bridge's refusal dialogs are bracketed (P470-PASTE 2890) ----------------
+BRIDGE_ARMS = (  # (name, the dialog call that arm draws)
+    ("party", "msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_PARTY_L1, 0);"),
+    ("tc==1", "msg_wait(PDNA_XFER_TC_TITLE, UI_WARN, l1, 0);"),
+    ("g12", "msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, gen12_reason_text(g12), 0);"),
+    ("NO_ROM", "gb_gen12_norom_msg(GB_GEN1);"),
+    ("BADROM", "msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_GEN1_BADROM_L1, 0);"),
+    ("g3gb", "msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, g3gb_status_text(g3gb), 0);"),
+)
+
+
+def bridge_arm_facts(body: str, arm: str, call: str) -> tuple[bool, str]:
+    """The arm's dialog sits as `boxoam_suspend(); <dialog> boxoam_resume();` -- the box-OAM sprites must be
+    parked while a dialog draws over the grid, and brought back before the arm returns."""
+    if not body:
+        return False, "gb_bank_down_bridge not found"
+    i = body.find(call)
+    if i < 0 or body.count(call) != 1:
+        return False, f"arm {arm}: its dialog call was not found exactly once"
+    pre, post = body[:i].rstrip(), body[i + len(call):].lstrip()
+    if not pre.endswith("boxoam_suspend();"):
+        return False, f"arm {arm}: the dialog is not directly preceded by boxoam_suspend();"
+    if not post.startswith("boxoam_resume();"):
+        return False, f"arm {arm}: the dialog is not directly followed by boxoam_resume();"
+    return True, "ok"
+
+
 def real_texts():
     main, box = MAIN.read_text(), BOX.read_text()
     menu = function_body(main, "app_mon_menu")
@@ -322,6 +350,7 @@ def real_texts():
         pc_src=function_body(main, "pc_box_source"),
         pcsrc_note=function_body(main, "pcsrc_note_add"),
         box=box, conv=CONV.read_text(),
+        bridge=function_body(GEN12.read_text(), "gb_bank_down_bridge"),
     )
 
 
@@ -342,6 +371,10 @@ def run_real() -> None:
         check(ok, f"{label}: {d}")
     ok, d = parity_facts(t["drop"], t["togame"], t["pc_src"], t["pcsrc_note"])
     check(ok, f"D parity: {d}")
+    check(bool(t["bridge"]), "bridge: body not found")
+    for arm, call in BRIDGE_ARMS:
+        ok, d = bridge_arm_facts(t["bridge"], arm, call)
+        check(ok, f"F bridge {arm}: {d}")
 
 
 def mutate(body: str, old: str, new: str) -> str:
@@ -405,6 +438,16 @@ def self_test() -> None:
         ("MUT E: bank_down_dispatch is static again", dispatch_facts,
          (mutate(box, "BankDownResult __attribute__((noinline))\nbank_down_dispatch(", "static BankDownResult __attribute__((noinline))\nbank_down_dispatch("), t["conv"])),
     ]
+    br = t["bridge"]
+    for arm, call in BRIDGE_ARMS:
+        # one mutant per arm: drop that arm's boxoam_resume() (and, second, its suspend)
+        i = br.find(call)
+        j = br.find("boxoam_resume();", i)
+        muts.append((f"MUT F bridge {arm}: resume dropped", lambda b, a=arm, c=call: bridge_arm_facts(b, a, c),
+                     br[:j] + br[j + len("boxoam_resume();"):]))
+        k = br.rfind("boxoam_suspend();", 0, i)
+        muts.append((f"MUT F bridge {arm}: suspend dropped", lambda b, a=arm, c=call: bridge_arm_facts(b, a, c),
+                     br[:k] + br[k + len("boxoam_suspend();"):]))
     for label, fn, arg in muts:
         ok, d = fn(*arg) if isinstance(arg, tuple) else fn(arg)
         check(not ok, f"{label} should have been caught but was not")

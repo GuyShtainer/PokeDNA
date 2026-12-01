@@ -4023,7 +4023,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   const bool copy = xg_cell_is_copy(cell80);
   if (gb_box_is_party(g_ed->s.gen, dst_box)) {
     snd_deny();
-    msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_PARTY_L1, 0);
+    boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_PARTY_L1, 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
 
@@ -4042,7 +4042,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   if (tc == 1) {                                                            /* decision 14 */
     snd_deny();
     char l1[64]; siprintf(l1, PDNA_XFER_TC_SPECIES_FMT, pk_species_name(tc_bad));
-    msg_wait(PDNA_XFER_TC_TITLE, UI_WARN, l1, 0);
+    boxoam_suspend(); msg_wait(PDNA_XFER_TC_TITLE, UI_WARN, l1, 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
   /* BACKLOG #212: `tc == 2` (the move-bound whole-cell refusal) can no longer fire --
@@ -4051,7 +4051,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
    * the loss screen, the same place gb_paste_hook applies its own fill). */
   if (g12 != GB12_OK) {                                                     /* 16(c)/(d) */
     snd_deny();
-    msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, gen12_reason_text(g12), 0);
+    boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, gen12_reason_text(g12), 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
   if (g3gb == G3GB_ERR_NEEDS_BASE) {                                        /* S5-C's own retry, verbatim shape */
@@ -4070,7 +4070,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
     if (bst == GB1BASE_NO_ROM) { snd_deny(); boxoam_suspend(); gb_gen12_norom_msg(GB_GEN1); boxoam_resume(); return BANK_DOWN_REFUSED; }
     if (bst != GB1BASE_OK) {
       snd_deny();
-      msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_GEN1_BADROM_L1, 0);
+      boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, PDNA_SIDECAR_GEN1_BADROM_L1, 0); boxoam_resume();
       return BANK_DOWN_REFUSED;
     }
     bdc_convert_gb_core(cell80, dst_gen, crystal, &g1base, &tc, &tc_bad, &g12, &g3gb, &mon, &loss,
@@ -4078,7 +4078,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   }
   if (g3gb != G3GB_OK) {
     snd_deny();
-    msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, g3gb_status_text(g3gb), 0);
+    boxoam_suspend(); msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, g3gb_status_text(g3gb), 0); boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
 
