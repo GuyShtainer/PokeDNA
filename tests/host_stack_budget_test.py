@@ -3332,6 +3332,89 @@ def test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site():
           len(sb.verify_denied_scope(gr, applied, edges2, two)) == 1)
 
 
+def _real_elf_paths():
+    here = os.path.dirname(os.path.abspath(__file__))
+    elf = os.path.join(here, "..", "PokeDNA-artless.elf")
+    builddir = os.path.join(here, "..", "build-artless")
+    if os.path.exists(elf) and os.path.isdir(builddir):
+        return os.path.abspath(elf), os.path.abspath(builddir)
+    return None
+
+
+def _run_main_on_edges(elf, builddir, edit, root="snd_deny", margin=None, skip_source=()):
+    """Run the REAL sb.main() on the real ELF against a tmp copy of tools/stack_edges.txt that
+    `edit(text) -> text` has changed. The two proof sources are copied next to it (the proofs
+    resolve against dirname(dirname(edges_file))). Returns (rc, stdout+stderr text)."""
+    import contextlib, io, shutil, tempfile
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    d = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(d, "tools")); os.makedirs(os.path.join(d, "source"))
+        for f in ("pdna_box.c", "pdna_bank.c"):
+            if f not in skip_source:
+                shutil.copy(os.path.join(here, "source", f), os.path.join(d, "source", f))
+        ef = os.path.join(d, "tools", "stack_edges.txt")
+        with open(os.path.join(here, "tools", "stack_edges.txt")) as f:
+            text = f.read()
+        with open(ef, "w") as f:
+            f.write(edit(text))
+        argv = ["--elf", elf, "--builddir", builddir, "--root", root, "--top", "1",
+                "--variant", "nor", "--artless", "--edges-file", ef]
+        if margin is not None:
+            argv += ["--margin", str(margin)]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = sb.main(argv)
+        return rc, out.getvalue()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_p470_main_fatal_wiring_on_the_real_elf():
+    """Review D2: every FATAL branch of main()'s denied-from / heavy-merge wiring, driven through
+    the real main() on the real artless ELF (each is RED on its removed-wiring mutant)."""
+    paths = _real_elf_paths()
+    if paths is None:
+        print("  (skip) PokeDNA-artless.elf/build-artless not found from this working directory")
+        return
+    elf, bd = paths
+    tok = "if (src->is_bank) { snd_deny(); return; }"
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t)
+    check("baseline: the unmodified edges file on the real ELF -> rc 0 (the other cases differ by one edit)",
+          rc == 0 and "STACK ok" in out, out[-300:])
+    base_out = out
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace(tok, tok + " // GONE", 1))
+    check("proof token changed -> rc 1 DENIED-FROM PROOF FAILED (main() must return the verifier's failure)",
+          rc == 1 and "DENIED-FROM PROOF FAILED" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("source/pdna_box.c:4744", "source/pdna_box.c:99999", 1))
+    check("proof line past EOF -> rc 1 DENIED-FROM PROOF FAILED", rc == 1 and "past the end" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t, skip_source=("pdna_box.c",))
+    check("proof file missing -> rc 1 DENIED-FROM PROOF FAILED", rc == 1 and "unreadable" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\ndenied-from A B\n")
+    check("malformed denied-from line -> rc 1 (never swallowed)", rc == 1 and "malformed denied-from" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\ndenied-from pdna_bank_show no_such_fn via=pdna_box sites=guarded-callee "
+                                  "proof=source/pdna_bank.c:1108 token=s.is_bank\n", root="main")
+    check("a rule whose callee is on no chain -> rc 1 DEAD denied-from RULE (on the --root main walk)",
+          rc == 1 and "DEAD denied-from" in out and "no_such_fn" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("via=pdna_box sites=1 ", "via=pdna_box sites=2 "))
+    check("sites= disagrees with the disassembly (the planted second call, as a count) -> rc 1 SCOPE FAILED",
+          rc == 1 and "SCOPE FAILED" in out and "call site" in out, (rc, out[-200:]))
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("pdna_bank_show party_strip_overlay.part.0 via=pdna_box",
+                                                              "pdna_bank_show party_strip_overlay.part.0 via=pcp_open_party_strip_inner"))
+    check("via= names a function that is not the one reached under the ancestor -> rc 1 SCOPE FAILED",
+          rc == 1 and "SCOPE FAILED" in out, (rc, out[-200:]))
+    # heavy-merge result dropped: a small root whose budget fits only WITHOUT a heavy exemption.
+    import re as _re
+    m = _re.search(r"STACK ok: deepest ([\d,]+) of ([\d,]+)", base_out)
+    g, room = (int(x.replace(",", "")) for x in m.groups())
+    tight = room - g - 8
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t, margin=tight)
+    check("heavy-merge fixture sanity: with no exemption the tight budget passes", rc == 0, out[-200:])
+    rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\naddrtaken-ok pdna_bank_show\n", margin=tight)
+    check("a heavy addrtaken-ok whose chain exceeds the budget -> rc 1 (main() must budget the MERGED figure)",
+          rc == 1 and "HEAVY addrtaken-ok pdna_bank_show" in out and "STACK BUDGET EXCEEDED" in out, (rc, out[-300:]))
+
+
 def test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest():
     """B230 fix (b): a 600 B `addrtaken-ok` chain (over the 256 B cap) is counted as an
     independent root through max(); the deepest never goes DOWN, and rises only when the
@@ -3474,6 +3557,7 @@ def main():
     test_p470_denied_from_parses_and_malformed_line_is_an_error()
     test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold()
     test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site()
+    test_p470_main_fatal_wiring_on_the_real_elf()
     test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest()
     print()
     if FAILURES:
