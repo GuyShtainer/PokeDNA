@@ -160,7 +160,7 @@ def funnel(core: Path, tag: str) -> tuple[int, str]:
     cmd = ["cc", "-std=c11", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf", "-Dvsniprintf=vsnprintf",
            "-I", str(core), "-I", str(ROOT / "tests" / "hostfat"), "-I", str(ROOT / "lib" / "fatfs"), "-I", str(S),
            str(ROOT / "tests" / "host_jrn_funnel_test.c"), str(S / "img_stage.c"), str(S / "gen3_save.c"), str(S / "journal.c"),
-           str(S / "journal_undo.c"), str(S / "journal_fs.c"), str(core / "jrn_app.c"),
+           str(S / "journal_undo.c"), str(S / "journal_fs.c"), str(core / "jrn_app.c"), str(S / "savefile.c"),
            str(ROOT / "lib" / "fatfs" / "ff.c"), str(ROOT / "lib" / "fatfs" / "ffunicode.c"), str(ROOT / "tests" / "hostfat" / "ramdisk.c"), "-o", str(exe)]
     b = subprocess.run(cmd, capture_output=True, text=True)
     if b.returncode != 0:

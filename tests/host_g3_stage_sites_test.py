@@ -87,7 +87,7 @@ def build_and_run_funnel(core_dir: Path, tag: str) -> tuple[int, str]:
            str(ROOT / "tests" / "host_jrn_funnel_test.c"), str(core_dir / "img_stage.c"),
            str(ROOT / "source" / "gen3_save.c"), str(ROOT / "source" / "journal.c"),
            str(ROOT / "source" / "journal_undo.c"), str(ROOT / "source" / "journal_fs.c"),
-           str(core_dir / "jrn_app.c"),
+           str(core_dir / "jrn_app.c"), str(ROOT / "source" / "savefile.c"),
            str(ROOT / "lib" / "fatfs" / "ff.c"), str(ROOT / "lib" / "fatfs" / "ffunicode.c"),
            str(ROOT / "tests" / "hostfat" / "ramdisk.c"), "-o", str(exe)]
     b = subprocess.run(cmd, capture_output=True, text=True)

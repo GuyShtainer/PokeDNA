@@ -194,7 +194,7 @@ def funnel_with(flags_text: str, tag: str) -> tuple[int, str]:
         (d / "img_flags.h").write_text(flags_text)
         exe = Path(tempfile.gettempdir()) / f"hz9_{tag}_{os.getpid()}"
         srcs = [str(ROOT / "tests/host_jrn_funnel_test.c"), str(d / "img_stage.c"), str(S / "gen3_save.c"), str(S / "journal.c"),
-                str(S / "journal_undo.c"), str(S / "journal_fs.c"), str(d / "jrn_app.c"),
+                str(S / "journal_undo.c"), str(S / "journal_fs.c"), str(d / "jrn_app.c"), str(S / "savefile.c"),
                 str(ROOT / "lib/fatfs/ff.c"), str(ROOT / "lib/fatfs/ffunicode.c"), str(ROOT / "tests/hostfat/ramdisk.c")]
         inc = ["-I", str(d), "-I", str(ROOT / "tests" / "hostfat"), "-I", str(ROOT / "lib" / "fatfs"), "-I", str(S), "-I", str(ROOT / "tests")]
         b = subprocess.run(COMMON + inc + srcs + ["-o", str(exe)], capture_output=True, text=True, cwd=ROOT)

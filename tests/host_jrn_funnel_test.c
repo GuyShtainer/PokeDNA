@@ -10,7 +10,7 @@
  *
  *   cc -std=c11 -Wall -Wextra -Wno-unused-function -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf \
  *      -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source tests/host_jrn_funnel_test.c \
- *      source/img_stage.c source/gen3_save.c source/journal.c source/journal_undo.c source/journal_fs.c source/jrn_app.c \
+ *      source/img_stage.c source/gen3_save.c source/journal.c source/journal_undo.c source/journal_fs.c source/jrn_app.c source/savefile.c \
  *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hjf && /tmp/hjf <saves...>
  *
  * tests/host_g3_stage_sites_test.py recompiles this against mutated copies of img_stage.c and requires
@@ -328,12 +328,12 @@ static int app_world(const uint8_t* file) {
   imgf_clear(&F);
   if (!sec_of(0)) return 0;
   memcpy(sb2, sec_of(0), sizeof sb2);
-  if (jrnapp_open(&RA, sv, slot, sb2, false, true) != JA_OK) return 0;
+  if (jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/t.sav") != JA_OK) return 0;
   if (jrnapp_prepare(&RA, sb2, false) != JRN_OK) return 0;
   return read_pc(pc);
 }
 static int app_world_reset(void);
-static int app_reopen(void) { return jrnapp_open(&RA, sv, slot, sb2, false, true) == JA_OK; }
+static int app_reopen(void) { return jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/t.sav") == JA_OK; }
 static int stageA(uint32_t off) {
   poke(off, 6, 0x11);
   return img_stage_sections(&F, &RA, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc);
@@ -372,6 +372,374 @@ static void t_crossed_still_floors_app_offer(void) {
   { int mv = -1, jr; char st2[25];                            /* re-verify-zd-2: no lone half -> no budget; the redo itself reports the floor */
     jr = jrnapp_jump(jrnapp_tip(), st2, &mv);
     CHECK(jr == JRN_E_CROSSED && mv == 1 && st2[0] != 0, "#410 re-verify-2: a History jump across a crossed floor stops AT it and names it (rc %d, moved %d, stop '%s')", jr, mv, safe(st2)); }
+}
+
+/* 4250 (D1): the history knows which save FILE it was recorded on. A copy (same identity, other path) is never offered the
+ * original's edits; a PC rename loses the offer until the renamed file is edited (and never offers a wrong history). */
+static int app_reopen_path(const char* path) { return jrnapp_open(&RA, sv, slot, sb2, false, true, path) == JA_OK; }
+static int own_path(char out[80]) {                          /* <ROOT>/r/<the one key's 16 hex>.pdo: OUTSIDE the ring folder (F1) */
+  DIR d; FILINFO fi;
+  out[0] = 0;
+  if (f_opendir(&d, ROOT) != FR_OK) return 0;
+  while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
+    if ((fi.fattrib & AM_DIR) && strlen(fi.fname) == 16) { snprintf(out, 80, "%s/r/%s.pdo", ROOT, fi.fname); break; }
+  }
+  f_closedir(&d);
+  return out[0] != 0;
+}
+static void t_owner_copy_not_offered(void) {
+  uint32_t av = 99, total;
+  char stop[25], who[25], op[80];
+  FILINFO fi;
+  CHECK(app_reopen_path("/PokeDNA/X.sav"), "open X");
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK, "prepare");
+  CHECK(stageA(300) && stageA(900), "stage A, B on X");
+  CHECK(jrnapp_flush() == JRN_OK, "flush");
+  CHECK(own_path(op) && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "the owner record (36 B) landed before the first flush");
+  memcpy(sv, orig, sizeof sv);                              /* the card still holds the ORIGINAL image: both X and its copy */
+  CHECK(app_reopen_path("/PokeDNA/X-copy.sav"), "open the COPY");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0 && av == 0, "4250: a copy is NOT offered the original's edits (total %u avail %u)", (unsigned)total, (unsigned)av);
+  CHECK(jrnapp_cutoff() == 0, "and the cut-off note never discards the other file's steps");
+  CHECK(jrnapp_owner_other(who) && strcmp(who, "X.sav") == 0, "the log names the owner: '%s'", safe(who));
+  CHECK(app_reopen_path("/PokeDNA/X.sav"), "open X again");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total >= 1 && av >= 1 && !jrnapp_owner_other(0), "X is still offered its own edits: total %u avail %u", (unsigned)total, (unsigned)av);
+  CHECK(app_reopen_path("/POKEDNA/x.SAV"), "open X, other case");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total >= 1, "the path is case-folded (FAT is case-insensitive): total %u", (unsigned)total);
+  { FIL f; UINT bw; uint8_t b = 0x5A;                      /* a torn owner record reads as NO owner = legacy behaviour (offered) */
+    CHECK(f_open(&f, op, FA_WRITE | FA_OPEN_EXISTING) == FR_OK && f_lseek(&f, 10) == FR_OK && f_write(&f, &b, 1, &bw) == FR_OK, "tear the record");
+    f_close(&f); }
+  CHECK(app_reopen_path("/PokeDNA/X-copy.sav"), "open the copy over a torn owner");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total >= 1 && !jrnapp_owner_other(0), "a torn owner reads as no owner: the legacy offer (total %u)", (unsigned)total);
+}
+
+static void t_owner_rename_loses_offer_once(void) {
+  uint32_t av = 99, total;
+  char stop[25];
+  CHECK(app_reopen_path("/PokeDNA/old.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK, "open old.sav");
+  CHECK(stageA(300) && jrnapp_flush() == JRN_OK, "edit + flush on old.sav");
+  memcpy(sv, orig, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/new.sav"), "the PC renamed it: open new.sav");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0, "a renamed save loses the offer (total %u), never a wrong one", (unsigned)total);
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900) && jrnapp_flush() == JRN_OK, "an edit on new.sav takes the history over");
+  memcpy(sv, orig, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/new.sav") && !jrnapp_owner_other(0), "new.sav now owns it");
+  CHECK(app_reopen_path("/PokeDNA/old.sav") && jrnapp_owner_other(0), "and old.sav is the other file now");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0, "old.sav is not offered new.sav's history (total %u)", (unsigned)total);
+}
+
+/* 4250 fault row (F10 + the owner write): power is cut at EVERY sector of the first flush a different file makes (the owner
+ * record swap runs first, then the segment records). Oracle per cut: the volume mounts; owner.pdo is byte-equal to the OLD record
+ * (X), the NEW one (copy) or ABSENT (the swap's window: reads as "no owner"); never a mixed file; a record that names the copy never
+ * lets X be offered anything; X (owner old/absent) still gets its edits offered. xcheck (lane A's cluster-ownership checker)
+ * is not on this branch: owed at merge. Three formats. */
+static int own_read(const char* op, uint8_t out[36]) {
+  FIL f; UINT br = 0; FRESULT fr = f_open(&f, op, FA_READ);
+  if (fr != FR_OK) return 0;
+  fr = f_read(&f, out, 36, &br);
+  f_close(&f);
+  return fr == FR_OK && br == 36 ? 1 : -1;
+}
+static int own_tmp_valid(const char* op) {                    /* the final record is absent and <hex>.pdo.tmp is a complete record */
+  char tp[100]; uint8_t b[36];
+  snprintf(tp, sizeof tp, "%s.tmp", op);
+  return own_read(tp, b) == 1;
+}
+static void t_owner_cut_sweep_one(unsigned fi, unsigned cap) {
+  static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
+  {
+    uint8_t oldr[36], newr[36], cur[36];
+    char op[80], stop[25];
+    unsigned long w0, W, k;
+    long bad = 0, absent = 0, kept_old = 0, took_new = 0, opened = 0, lost_once = 0, copy_checked = 0;
+    uint32_t av, tot, tip0;
+    int r;
+    memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+    card_fresh(fmts[fi]);
+    rd_fattime_hook = jrn_fattime_filter;
+    imgf_clear(&F);
+    CHECK(app_reopen_path("/PokeDNA/X.sav"), "fmt %u cap %u: open X", fi, cap);
+    if (cap != 16u) CHECK(jrnapp_clear(&RA, (uint8_t)cap) >= 0, "fmt %u: the ring is sized to cap %u (%u slots)", fi, cap, cap + 1u);
+    CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "fmt %u cap %u: X session, owner = X", fi, cap);
+    tip0 = jrnapp_tip();
+    CHECK(own_path(op) && own_read(op, oldr) == 1, "fmt %u: the old record is on the card", fi);
+    rd_snapshot();
+    memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+    CHECK(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK, "fmt %u: the copy session opens", fi);
+    w0 = rd_writes;
+    CHECK(stageA(900) && jrnapp_flush() == JRN_OK, "fmt %u: the copy's first flush", fi);
+    W = rd_writes - w0;
+    CHECK(own_read(op, newr) == 1 && memcmp(newr, oldr, 36) != 0, "fmt %u: the flush swapped the owner to the copy (%lu sectors in all)", fi, W);
+    for (k = 0; k <= W; k++) {
+      rd_restore(); card_remount();
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+      if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900)) { bad++; continue; }
+      rd_cut_sectors = (long)k; rd_cut_torn = 0;
+      (void)jrnapp_flush();
+      rd_cut_sectors = -1; rd_cut_fired = 0;
+      f_mount(0, "", 0);
+      if (f_mount(&s_fs, "", 1) != FR_OK) { bad++; continue; }
+      r = own_read(op, cur);
+      if (r == 0) absent++;
+      else if (r == 1 && memcmp(cur, oldr, 36) == 0) kept_old++;
+      else if (r == 1 && memcmp(cur, newr, 36) == 0) took_new++;
+      else { bad++; printf("FAIL: fmt %u cut %lu: owner.pdo is neither old, new nor absent\n", fi, k); continue; }
+      memcpy(sv, orig, sizeof sv);
+      if (!app_reopen_path("/PokeDNA/X.sav")) { bad++; printf("FAIL: fmt %u cap %u cut %lu: the journal does not reopen (F1: the owner write tore the ring folder)\n", fi, cap, k); continue; }
+      opened++;
+      if (jrnapp_tip() > tip0 && !(r == 1 && memcmp(cur, newr, 36) == 0)) { bad++; printf("FAIL: fmt %u cut %lu: the copy's record landed BEFORE its owner record\n", fi, k); }
+      tot = jrnapp_offer(&av, stop);
+      if (r == 1 && memcmp(cur, newr, 36) == 0 && tot != 0) { bad++; printf("FAIL: fmt %u cut %lu: X offered the COPY's history (%u)\n", fi, k, (unsigned)tot); }
+      if (r == 0 && own_tmp_valid(op)) lost_once++;            /* 4250 R1: only the copy's .tmp is on the card: X loses its offer ONCE (accepted), never the copy a wrong one */
+      else if (!(r == 1 && memcmp(cur, newr, 36) == 0) && tot < 1) { bad++; printf("FAIL: fmt %u cut %lu: X lost its own offer (owner %s)\n", fi, k, r ? "old" : "absent"); }
+      if (!(r == 1 && memcmp(cur, newr, 36) == 0)) {          /* 4250 R1: the copy's record has not landed: the COPY must not be offered X's steps */
+        memcpy(sv, orig, sizeof sv);
+        if (!app_reopen_path("/PokeDNA/X-copy.sav")) { bad++; printf("FAIL: fmt %u cap %u cut %lu: the copy does not reopen\n", fi, cap, k); continue; }
+        tot = jrnapp_offer(&av, stop);
+        if (tot != 0) { bad++; printf("FAIL: fmt %u cap %u cut %lu: the COPY is offered %u of X's steps (owner %s)\n", fi, cap, k, (unsigned)tot, r ? "old" : "absent"); }
+        copy_checked++;
+      }
+    }
+    CHECK(bad == 0, "fmt %u cap %u owner cut sweep (%lu cuts): %ld bad", fi, cap, W + 1, bad);
+    CHECK(opened == (long)(W + 1), "fmt %u cap %u: the journal reopened after EVERY cut (%ld of %lu)", fi, cap, opened, W + 1);
+    CHECK(copy_checked > 0, "fmt %u cap %u: the copy's offer was checked at %ld cuts (%ld cuts left only the .tmp)", fi, cap, copy_checked, lost_once);
+    CHECK(kept_old > 0 && took_new > 0, "fmt %u: the sweep saw both the old and the new record (old %ld new %ld absent %ld opened %ld)", fi, kept_old, took_new, absent, opened);
+    printf("  owner cut sweep fmt %u cap %u: %lu cuts, old %ld, new %ld, absent %ld, journal opened %ld, bad %ld\n", fi, cap, W + 1, kept_old, took_new, absent, opened, bad);
+  }
+}
+
+static void t_owner_cut_sweep(void) {
+  static const unsigned caps[3] = { 4, 8, 16 };
+  unsigned fi, ci;
+  for (fi = 0; fi < 3; fi++) for (ci = 0; ci < 3; ci++) t_owner_cut_sweep_one(fi, caps[ci]);
+}
+
+/* 4250 R3: the owner swap with <root>/r/ at a CLUSTER EDGE and the half-sector tear (rd_cut_torn = 256). The test card's clusters are
+ * 512 B (16 directory entries), so a = 0..12 stand-in redirect files ahead of the owner records walk the .tmp create over every
+ * alignment of "the next entry set needs a new cluster". ACCEPTED RESIDUAL (documented in the 4250 item): FatFs' exFAT directory
+ * extension order can leave r/'s cluster chain running into a free cluster after a torn extension; the journal then reads as
+ * damaged (the open fails / writes refuse, the journal is OFF for the session) and is not repaired. That is counted and printed,
+ * never a failure. What MUST hold on every cut, on every format: no file outside r/'s own owner records is lost or altered: the
+ * save file, and every stand-in redirect read back byte for byte. */
+#define EDGE_FILES 12u
+static void edge_name(unsigned i, char out[40]) { snprintf(out, 40, "/PokeDNA/journal/r/%016x.pdr", 0x1000u + i); }
+static int edge_fill(unsigned a) {
+  unsigned i;
+  uint8_t b[16];
+  for (i = 0; i < a; i++) {
+    char nm[40]; FIL f; UINT bw = 0; unsigned j;
+    for (j = 0; j < sizeof b; j++) b[j] = (uint8_t)(i * 17u + j);
+    edge_name(i, nm);
+    if (f_open(&f, nm, FA_WRITE | FA_CREATE_NEW) != FR_OK) return 0;
+    if (f_write(&f, b, sizeof b, &bw) != FR_OK || bw != sizeof b) { f_close(&f); return 0; }
+    if (f_close(&f) != FR_OK) return 0;
+  }
+  return 1;
+}
+static int edge_intact(unsigned a) {
+  unsigned i, j;
+  for (i = 0; i < a; i++) {
+    char nm[40]; FIL f; UINT br = 0; uint8_t b[16]; int ok;
+    edge_name(i, nm);
+    if (f_open(&f, nm, FA_READ) != FR_OK) return 0;
+    ok = f_read(&f, b, sizeof b, &br) == FR_OK && br == sizeof b;
+    f_close(&f);
+    if (!ok) return 0;
+    for (j = 0; j < sizeof b; j++) if (b[j] != (uint8_t)(i * 17u + j)) return 0;
+  }
+  return 1;
+}
+static void t_owner_cut_sweep_edge(void) {
+  static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
+  unsigned fi, a;
+  for (fi = 0; fi < 3; fi++) {
+    long bad = 0, cuts = 0, jr_off = 0, cp_off = 0;
+    for (a = 0; a <= EDGE_FILES; a++) {
+      unsigned long w0, W, k;
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+      card_fresh(fmts[fi]); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+      CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "edge fmt %u a %u: X session", fi, a);
+      CHECK(edge_fill(a), "edge fmt %u a %u: the stand-in redirects are written", fi, a);
+      rd_snapshot();
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+      CHECK(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK, "edge: the copy opens");
+      w0 = rd_writes;
+      CHECK(stageA(900) && jrnapp_flush() == JRN_OK, "edge fmt %u a %u: the copy's first flush", fi, a);
+      W = rd_writes - w0;
+      for (k = 0; k <= W; k++) {
+        rd_restore(); card_remount();
+        memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+        if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900)) { bad++; continue; }
+        rd_cut_sectors = (long)k; rd_cut_torn = 256;
+        (void)jrnapp_flush();
+        rd_cut_sectors = -1; rd_cut_torn = 0; rd_cut_fired = 0;
+        f_mount(0, "", 0);
+        if (f_mount(&s_fs, "", 1) != FR_OK) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: the card does not mount\n", fi, a, k); continue; }
+        cuts++;
+        if (!edge_intact(a)) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: a stand-in redirect is lost or altered\n", fi, a, k); }
+        if (!sav_intact()) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: the .sav is not intact\n", fi, a, k); }
+        memcpy(sv, orig, sizeof sv);
+        if (!app_reopen_path("/PokeDNA/X.sav")) jr_off++;      /* the accepted residual: the journal reads as damaged and stays off */
+        memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+        if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900) || jrnapp_flush() != JRN_OK) cp_off++;
+        if (!edge_intact(a) || !sav_intact()) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: a later save damaged a stand-in redirect or the .sav\n", fi, a, k); }
+      }
+    }
+    CHECK(bad == 0, "R3 fmt %u: r/ at the cluster edge, torn 256: %ld cuts, no .sav / redirect lost (%ld bad)", fi, cuts, bad);
+    printf("  owner edge sweep fmt %u: %ld cuts, journal unreadable after %ld, the copy's next save refused after %ld (accepted residual: journal off, nothing lost; the count is not separated by cause), bad %ld\n", fi, cuts, jr_off, cp_off, bad);
+  }
+}
+
+static void t_owner_everdrive_never_writes(void) {
+  FILINFO fi;
+  card_fresh(FM_FAT);
+  CHECK(jrnapp_open(&RA, sv, slot, sb2, false, false, "/PokeDNA/X.sav") == JA_OFF, "Everdrive (write_ok false): JA_OFF");
+  CHECK(f_stat(ROOT, &fi) != FR_OK, "no journal directory, so no owner file");
+  CHECK(jrnapp_flush() == 0, "flush on a closed journal writes nothing");
+  CHECK(f_stat(ROOT, &fi) != FR_OK, "still no directory after the flush");
+}
+
+/* F2: a refused owner write must never let the copy's records land under X's name. Sweep ONE transient refused sector over every
+ * write of the copy's first flush (k = 0..W): afterwards X, reopened, must never re-apply the COPY's edit (sv must end as the original
+ * or as X's own edit, never carry the copy's 900). Then a card that refuses EVERYTHING: the flush fails and the journal is OFF. */
+#define OWN_FIRST_OFF 5   /* measured: 3 tries; the first two consume 4 refused sector writes */
+static void t_owner_refused_write(void) {
+  static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
+  static uint8_t snapX[sizeof sv];
+  unsigned fi;
+  long k, leaks = 0, runs = 0;
+  uint32_t av, tot;
+  char stop[25];
+  for (fi = 0; fi < 3; fi++) {
+    int fired;
+    for (k = 0; k < 40; k++) {
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+      card_fresh(fmts[fi]); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+      CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "refused: X session");
+      memcpy(snapX, sv, sizeof sv);
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+      CHECK(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900), "refused: the copy stages");
+      rd_fail_at = k;
+      (void)jrnapp_flush();
+      fired = rd_fail_at < 0; rd_fail_at = -1;
+      memcpy(sv, orig, sizeof sv);
+      CHECK(app_reopen_path("/PokeDNA/X.sav"), "refused: X reopens (fmt %u k %ld)", fi, k);
+      tot = jrnapp_offer(&av, stop);
+      if (tot > 0) (void)jrnapp_reapply();                      /* the app only re-applies what the offer counted */
+      runs++;
+      if (!(memcmp(sv, orig, sizeof sv) == 0 || memcmp(sv, snapX, sizeof sv) == 0)) { leaks++; printf("FAIL: fmt %u k %ld: X received the COPY's edit\n", fi, k); }
+      if (!fired) break;                                       /* k is past the last write of the flush: the sweep is complete */
+    }
+  }
+  CHECK(leaks == 0 && runs > 12, "F2: one refused sector at every point of the copy's first flush never leaks the copy's edit to X (%ld runs, %ld leaks)", runs, leaks);
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc); card_fresh(FM_FAT); imgf_clear(&F);
+  CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "refuse-all: X session");
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+  CHECK(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900), "refuse-all: the copy stages");
+  rd_fail_all_writes = 1;
+  CHECK(jrnapp_flush() != JRN_OK, "refuse-all: the flush reports the failure");
+  rd_fail_all_writes = 0;
+  CHECK(jrnapp_state(&RA) == JA_ERROR && RA.j == 0, "F2: the owner could not be written, so the journal is OFF for the session (state %d)", jrnapp_state(&RA));
+}
+
+/* mE: the owner write is tried at most 3 times per session. rd_fail_write_in = n refuses the first n sector writes then heals; the
+ * smallest n that turns the journal off is exactly the writes consumed by TWO failed tries (the third then lands). Pinned to the
+ * measured number so a 2- or 4-try bound goes RED. */
+static uint32_t g_own_xtip;
+static int own_off_at(long n) {
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+  card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+  if (!(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK)) return -1;
+  g_own_xtip = jrnapp_tip();                                   /* R2: X's journal as the copy found it */
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+  if (!(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900))) return -1;
+  rd_fail_write_in = n;
+  (void)jrnapp_flush();
+  rd_fail_write_in = 0;
+  return jrnapp_state(&RA) == JA_ERROR;
+}
+static void t_owner_three_tries(void) {
+  long n, first_off = -1;
+  for (n = 1; n <= 40 && first_off < 0; n++) { int r = own_off_at(n); if (r < 0) { first_off = -2; break; } if (r) first_off = n; }
+  CHECK(first_off > 0, "the journal turns off once enough writes are refused (first n = %ld)", first_off);
+  printf("  owner tries: the journal first turns off at n = %ld refused writes\n", first_off);
+  CHECK(first_off == OWN_FIRST_OFF, "mE: exactly 3 owner-write tries per session (first_off %ld, expected %d)", first_off, OWN_FIRST_OFF);
+  /* R2: when the gate turns the journal off it must also return 0: the flush then writes NO record, so the original's ring is untouched
+   * (a gate that set JA_ERROR but returned 1 would append the copy's step to X's journal with no owner: the F2 leak). */
+  {
+    uint32_t av = 0, tot;
+    char stop[25];
+    CHECK(own_off_at(first_off) == 1, "R2: the journal is off at n = %ld", first_off);
+    memcpy(sv, orig, sizeof sv);
+    CHECK(app_reopen_path("/PokeDNA/X.sav"), "R2: X reopens after the copy's refused flush");
+    tot = jrnapp_offer(&av, stop);
+    CHECK(jrnapp_tip() == g_own_xtip, "R2: X's journal tip is unchanged by the copy's refused flush (%u vs %u)", (unsigned)jrnapp_tip(), (unsigned)g_own_xtip);
+    CHECK(tot == 1, "R2: X is offered its own 1 step and nothing from the copy (total %u)", (unsigned)tot);
+  }
+}
+
+/* F3: Clear history deletes the owner record with the history; the next flush must write it again, so a copy is not offered the
+ * original's NEXT edits either. */
+static void t_owner_after_clear(void) {
+  uint32_t av = 99, total;
+  char stop[25], op[80];
+  FILINFO fi;
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc); card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+  CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "clear: X session");
+  CHECK(own_path(op) && f_stat(op, &fi) == FR_OK, "clear: the owner record is on the card");
+  CHECK(jrnapp_clear(&RA, 16) >= 0, "clear history");
+  CHECK(f_stat(op, &fi) != FR_OK, "clear: the owner record went with the history");
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900) && jrnapp_flush() == JRN_OK, "clear: an edit after the clear is recorded");
+  CHECK(f_stat(op, &fi) == FR_OK && fi.fsize == 36, "F3: the owner record is written again by the first flush after the clear");
+  memcpy(sv, orig, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/X-copy.sav"), "clear: open the copy");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0 && av == 0 && jrnapp_owner_other(0), "F3: the copy is NOT offered X's post-clear edit (total %u)", (unsigned)total);
+}
+
+/* N1: Clear history resets the owner-write try count. After a session that spent all 3 tries (two refused, the third landed) the
+ * clear deletes the owner record; the next flush must write it again. With the count left at 3 the gate skips the write and the
+ * journal turns off (F2) -- a clear that reset only the state would pass every other test. */
+static void t_owner_clear_resets_tries(void) {
+  char op[80];
+  FILINFO fi;
+  CHECK(own_off_at(OWN_FIRST_OFF - 1) == 0, "N1: two refused tries then the third lands: the journal stays on");
+  CHECK(own_path(op) && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "N1: the copy's owner record landed on the third try");
+  CHECK(jrnapp_clear(&RA, 16) >= 0, "N1: clear history");
+  CHECK(f_stat(op, &fi) != FR_OK, "N1: the owner record went with the history");
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(700) && jrnapp_flush() == JRN_OK, "N1: the first flush after the clear succeeds (the try count was reset)");
+  CHECK(jrnapp_state(&RA) == JA_OK && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "N1: the journal is on and the owner record is written again (state %d)", jrnapp_state(&RA));
+}
+
+/* N4: a journal made before <root>/r existed has no r/. ja_own_sync used to f_mkdir it; measured dead (the open/flush path makes r/ itself,
+ * the mutant without the mkdir survived), so it was removed. This pins the behaviour that made it dead: a journal without r/ still records. */
+static void t_owner_legacy_journal_without_r(void) {
+  char op[80];
+  FILINFO fi;
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc); card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+  CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "legacy: X session");
+  CHECK(own_path(op) && f_unlink(op) == FR_OK && f_unlink(ROOT "/r") == FR_OK && f_stat(ROOT "/r", &fi) != FR_OK, "legacy: the owner record and r/ are removed (a journal from before r/)");
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+  CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900) && jrnapp_flush() == JRN_OK, "legacy: the next flush succeeds");
+  CHECK(jrnapp_state(&RA) == JA_OK && f_stat(op, &fi) == FR_OK && fi.fsize == 36, "N4: ja_own_sync made r/ and wrote the owner record (state %d)", jrnapp_state(&RA));
+}
+
+/* F5: the SAME base name in another folder is another file (the hash covers the whole path). */
+static void t_owner_same_name_other_folder(void) {
+  uint32_t av = 99, total;
+  char stop[25], who[25];
+  memcpy(sv, orig, sizeof sv); (void)read_pc(pc); card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+  CHECK(app_reopen_path("/PokeDNA/a/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "same-name: /a/X.sav session");
+  memcpy(sv, orig, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/b/X.sav"), "same-name: open /b/X.sav");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0 && av == 0 && jrnapp_owner_other(who), "F5: /b/X.sav is NOT offered /a/X.sav's edits (total %u)", (unsigned)total);
+  CHECK(app_reopen_path("/PokeDNA/a/X.sav") && jrnapp_offer(&av, stop) >= 1, "same-name: /a/X.sav still is");
 }
 
 /* ---- #303: a swap's two halves are one chord press. The staging below is EXACTLY what drop_held does to the PC image:
@@ -1353,6 +1721,20 @@ static void t_swap_cutoff(void) {
   CHECK(jrnapp_reapply() == 0 && memcmp(sv, snapS, sizeof sv) == 0, "#406 party: nothing applied");
 }
 
+/* 4250: the cut-off note's discard (jrnapp_decline) must never run on ANOTHER file's lone swap half: a copy keeps the steps. */
+static void t_owner_copy_keeps_swap_half(void) {
+  uint32_t av = 99, tot;
+  char stop[25];
+  g_cut = 1;
+  CHECK(app_world_reset() && stage_swap(10, 11, 12), "owner+cut: stage Setup, Swap (flushed), Box move (pending) on t.sav");
+  g_cut = 0;
+  memcpy(sv, snapS, sizeof sv);
+  CHECK(app_reopen_path("/PokeDNA/t-copy.sav"), "open the copy");
+  tot = jrnapp_offer(&av, stop);
+  CHECK(tot == 0u && jrnapp_cutoff() == 0u, "4250: the copy gets neither an offer nor the cut-off note (total %u cutoff %u)", (unsigned)tot, (unsigned)jrnapp_cutoff());
+  CHECK(app_reopen_path("/PokeDNA/t.sav") && jrnapp_offer(&av, stop) == 0u && jrnapp_cutoff() == 1u, "the original still sees its lone half (cutoff %u): the copy discarded nothing", (unsigned)jrnapp_cutoff());
+}
+
 /* za review A3: a journal recorded BEFORE #314a (main's drop_held never renamed drop 1: both halves "Box move", as stage_pc()
  * writes them) stays per-step: plain History labels, one step per press both ways, a plain chained swap too, and the load-time
  * offer still restores a stranded half byte-exact. */
@@ -2166,6 +2548,18 @@ int main(int argc, char** argv) {
     CHECK(world(file), "world"); t_identical_and_null();
     CHECK(app_world(file), "app world"); t_undone_tail_is_offered();
     CHECK(app_world(file), "app world"); t_crossed_still_floors_app_offer();
+    CHECK(app_world(file), "app world"); t_owner_copy_not_offered();
+    CHECK(app_world(file), "app world"); t_owner_rename_loses_offer_once();
+    CHECK(app_world(file), "app world"); t_owner_everdrive_never_writes();
+    CHECK(app_world(file), "app world"); t_owner_refused_write();
+    CHECK(app_world(file), "app world"); t_owner_three_tries();
+    CHECK(app_world(file), "app world"); t_owner_after_clear();
+    CHECK(app_world(file), "app world"); t_owner_clear_resets_tries();
+    CHECK(app_world(file), "app world"); t_owner_legacy_journal_without_r();
+    CHECK(app_world(file), "app world"); t_owner_same_name_other_folder();
+    CHECK(app_world(file), "app world"); t_owner_cut_sweep();
+    CHECK(app_world(file), "app world"); t_owner_cut_sweep_edge();
+    CHECK(app_world(file), "app world"); t_owner_copy_keeps_swap_half();
     CHECK(app_world(file), "app world"); t_swap_pair_chords();
     CHECK(app_world(file), "app world"); t_swap_pair_straddle();
     CHECK(app_world(file), "app world"); t_swap_pair_mid_history();

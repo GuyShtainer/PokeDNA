@@ -10975,16 +10975,23 @@ static void __attribute__((noinline)) app_journal_cutoff_note(void) {
   msg_wait("LAST MOVE CUT OFF", UI_WARN, "A swap was cut off half way.", "Nothing to re-apply.");
 }
 
+/* 4250: the history belongs to another file (a copy, or a save renamed on a PC): the offer was withheld; say so in the log. */
+static void __attribute__((noinline)) app_journal_owner_log(void) {
+  char who[25];
+  if (jrnapp_owner_other(who)) log_line("journal: steps recorded on %s, no re-apply offered here", who);
+}
+
 /* View_save, BEFORE any reconcile stages a step: bind the recorder, anchor the journal, offer the re-apply, then the
  * safe-moment work (first fill of the ring: one status line, no dialog). Never fatal: any failure leaves the journal
  * off and the UI silent about it ("recorded" is only ever said for JA_OK). Everdrive / hack ROM: never opens. */
 static void __attribute__((noinline)) app_journal_load(void) {
-  int st = jrnapp_open(&g_rec, g_save, g_vinfo.slot, g_sb2, g_frlg, app_can_edit());
+  int st = jrnapp_open(&g_rec, g_save, g_vinfo.slot, g_sb2, g_frlg, app_can_edit(), g_path);
   if (st == JA_OK) {
     uint32_t avail = 0;
     char stop[25];
     uint32_t n = jrnapp_offer(&avail, stop);
     log_line("journal: open cursor %lu tip %lu offer %lu", (unsigned long)jrnapp_cursor(), (unsigned long)jrnapp_tip(), (unsigned long)n);
+    app_journal_owner_log();
     if (n) { hb_pause(); perf_span_pause(); app_journal_offer(n, avail, stop); perf_span_resume(); hb_resume(); }
     else { hb_pause(); perf_span_pause(); app_journal_cutoff_note(); perf_span_resume(); hb_resume(); }
     if (jrnapp_first_fill_owed()) busy_panel("Preparing undo history...");
@@ -11019,17 +11026,18 @@ static void app_journal_rest(void) {
  * pdna_gen12.c owns the GB image, its baseline (`pristine`, the last STAGED state) and the session; this file owns the one
  * recorder (g_rec), the dirty flags (g_img) and the offer dialog. The GB image is edited in place and journaled as a
  * flat 8 x 4,096-byte image (jrn_app.c). Everdrive / read-only never opens (the same write_ok gate as Gen 3). */
-bool app_gb_journal_open(uint8_t* img, uint64_t key, uint64_t legacy_key) {
+bool app_gb_journal_open(uint8_t* img, uint64_t key, uint64_t legacy_key, const char* path) {
   int st;
   imgf_clear(&g_img);                                      /* a Game Boy session starts clean: nothing staged, nothing pending */
   imgf_partial_clear(&g_img);                              /* D10/9.2 */
   s_jrn_prepare_owed = false;
-  st = jrnapp_open_gb_compat(&g_rec, img, key, legacy_key, app_history_cap(), app_can_edit());   /* #308 */
+  st = jrnapp_open_gb_compat(&g_rec, img, key, legacy_key, app_history_cap(), app_can_edit(), path);   /* #308 */
   if (st == JA_OK) {
     uint32_t avail = 0;
     char stop[25];
     uint32_t n = jrnapp_offer(&avail, stop);
     log_line("journal(gb): open cursor %lu tip %lu offer %lu", (unsigned long)jrnapp_cursor(), (unsigned long)jrnapp_tip(), (unsigned long)n);
+    app_journal_owner_log();
     if (n) { hb_pause(); perf_span_pause(); app_journal_offer(n, avail, stop); perf_span_resume(); hb_resume(); }
     else { hb_pause(); perf_span_pause(); app_journal_cutoff_note(); perf_span_resume(); hb_resume(); }
     if (jrnapp_first_fill_owed()) busy_panel("Preparing undo history...");
