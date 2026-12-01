@@ -393,13 +393,26 @@ static void draw_tab(int x, int w, const char* label, bool active) {
 
 static const char* gender_str(uint8_t g) { return g == 0 ? " M" : g == 1 ? " F" : ""; }
 
-static void draw_left(const PkMon* p) {
-  ui_panel(0, 0, PANEL_W, 160, UI_PANEL, UI_BORDER);
-  /* checkered "monitor" backdrop behind the front sprite, like the real PKMN DATA window */
-  draw_checker(5, 15, 66, 66, RGB15(23, 23, 25), RGB15(28, 28, 30));
-  m3_frame(4, 14, 71, 81, UI_BORDER);
-  if (!p || p->species == 0) { ui_text(16, 92, UI_DIM, "(empty)"); return; }
+/* P452-A3: the hover portrait is the one expensive part of this panel (an LZ77 decode + palette expand off
+ * the ROM per cursor step). While a direction key is HELD the cursor scrolls past cells faster than anyone
+ * reads a portrait, so the scrolling sites paint the panel's text and leave the picture box empty
+ * (draw_left_defer), remember what is owed, and the wait loop paints the portrait once the d-pad is
+ * released (a single tap shows it within 2 frames). Any ordinary draw_left clears the debt. */
+static uint8_t EWRAM_BSS s_hover_owed;       /* 1 = the portrait of g_box[s_hover_cur] is owed (painted on d-pad release) */
+static uint8_t EWRAM_BSS s_hover_cur;
+static bool EWRAM_BSS s_hover_defer;      /* draw_left_art's switch: paint everything but the portrait */
+static void draw_left(const PkMon* p);
+static void draw_left_defer(const PkMon* p, int cur) {
+  s_hover_defer = true;
+  draw_left(p);
+  s_hover_defer = false;
+  s_hover_owed = (p && p->species) ? 1 : 0;       /* an empty cell fetches nothing: nothing owed */
+  s_hover_cur = (uint8_t)cur;
+}
 
+/* The portrait box of draw_left: fetch + place + the no-art fallbacks. Split out (P452-A3) so the held-key
+ * path can skip exactly this and nothing else. */
+static inline __attribute__((always_inline)) void draw_left_portrait(const PkMon* p) {
   rumble_io_suspend();   /* the fetch LZ77-decompresses the portrait from ROM */
   /* pdna_origin_art_portrait() is the SAME unified ladder the summary screen's own
    * draw_left uses (compiled art -> the mon's own GB-origin art, if that era's ROM is
@@ -432,6 +445,18 @@ static void draw_left(const PkMon* p) {
     if (ic) ui_sprite(22, 32, MON_ICON_W, MON_ICON_H, ic);
     else pdna_summary_noart_pointer_in(PDNA_BOX_NOART_FX, PDNA_BOX_NOART_FW, PDNA_BOX_NOART_DY);
   }
+}
+
+static void draw_left(const PkMon* p) {
+  const bool defer = s_hover_defer;
+  if (!defer) s_hover_owed = 0;
+  ui_panel(0, 0, PANEL_W, 160, UI_PANEL, UI_BORDER);
+  /* checkered "monitor" backdrop behind the front sprite, like the real PKMN DATA window */
+  draw_checker(5, 15, 66, 66, RGB15(23, 23, 25), RGB15(28, 28, 30));
+  m3_frame(4, 14, 71, 81, UI_BORDER);
+  if (!p || p->species == 0) { ui_text(16, 92, UI_DIM, "(empty)"); return; }
+
+  if (!defer) draw_left_portrait(p);              /* held d-pad: owed, painted on release */
 
   /* Names are drawn with the PROPORTIONAL face. At 8 px/glyph this panel held nine
    * characters, so `JIGGLYPUFF` printed as `JIGGLYPU~` and every berry collapsed to
@@ -2914,7 +2939,7 @@ static void move_cursor(BoxSource* src, int box, int old_cur, bool old_title,
     draw_box_banner(src, box, on_title);
     draw_footer(src->is_bank, footer_undo(src), on_title, false);
   }
-  draw_left(on_title ? 0 : &g_box[cur]);              /* the selected mon changed */
+  draw_left_defer(on_title ? 0 : &g_box[cur], cur);   /* the selected mon changed (portrait owed while a key is held) */
   if (!on_title && !old_title) cursor_slide(src, box, old_cur, cur, false);
   oam_sync(cur, on_title, box, src->is_bank);         /* reposition cursor sprite */
 }
@@ -2922,7 +2947,7 @@ static void move_cursor(BoxSource* src, int box, int old_cur, bool old_title,
 /* Update while CARRYING a mon (move-mode): just reposition the carry sprites and the
  * left panel. The GPU composites; nothing to erase. */
 static void carry_move(BoxSource* src, int box, int old_cur, int cur) {
-  draw_left(&g_box[cur]);                             /* panel follows the destination cell */
+  draw_left_defer(&g_box[cur], cur);                  /* panel follows the destination cell (portrait owed while held) */
   cursor_slide(src, box, old_cur, cur, true);
   oam_sync(cur, false, box, src->is_bank);           /* moves OE_CARRY + OE_GRAB sprites */
 }
@@ -4798,6 +4823,7 @@ int pdna_box(BoxSource* src) {
   int toast_t = 0;                            /* frames the toast still has to live (0 = none) */
   const bool chord_live = box_undo_scope(src) && app_can_edit();
   boxoam_enter();                             /* enable OBJ; upload hand/grab + palettes */
+  s_hover_owed = 0;                           /* P452-A3: no portrait owed from a previous visit */
   s_oam_reload = true;                        /* first paint uploads the box's icon tiles */
   uint8_t* recs = src->records(box);          /* current box's 30*80 records */
   box_decode(src, recs, box);
@@ -5020,7 +5046,11 @@ int pdna_box(BoxSource* src) {
          fresh = key_hit(KEY_FULL);
          { u16 cf = (u16)fresh;                  /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
            cev = chord_frame(&chord, (u16)key_curr_state(), (u16)fresh, chord_live, &cf); fresh = cf; }
-         k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev);
+         k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
+    if (!k && !cev) {                          /* P452-A3: the d-pad just came up -- the owed portrait, once */
+      draw_left(&g_box[s_hover_cur]);
+      continue;
+    }
     if (cev) {
       int cr = box_chord_action(cev, toast, &need_full);
       if (cr == BCA_HISTORY) { app_box_resume_note(box, cur); boxoam_exit(); return 6; }   /* D5: diverged -> the History screen (opened by the home loop) */
@@ -5196,7 +5226,7 @@ int pdna_box(BoxSource* src) {
       else if (k & KEY_UP)    { if (cur >= COLS) cur -= COLS; }
       else if (k & KEY_DOWN)  { if (cur < COLS * (ROWS - 1)) cur += COLS; }
       /* carried item + cursor are sprites: just reposition them (no BG repaint) */
-      if (!need_full && cur != old_cur) { draw_left(&g_box[cur]); oam_sync(cur, false, box, src->is_bank); }
+      if (!need_full && cur != old_cur) { draw_left_defer(&g_box[cur], cur); oam_sync(cur, false, box, src->is_bank); }
       continue;                                      /* item-carry swallows all other keys */
     }
 

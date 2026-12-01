@@ -222,9 +222,9 @@ static uint8_t  s_cache_ok[30];         /* 1 = s_swapcache's slot s holds a veri
  * 16 B, see box_resume.h. s_my_gen is the borrow generation right after THIS visit's own acquire;
  * s_unver = an unverified tick-time swap (cheap-ROM / compiled) wrote the icon VRAM this visit. */
 static BoxResume EWRAM_BSS s_resume;
-static uint16_t s_my_gen;
-static uint8_t  s_unver;
-static uint8_t  s_wp_fresh;      /* P452-A: the wallpaper tail was written this visit */
+static uint16_t EWRAM_BSS s_my_gen;
+static uint8_t  EWRAM_BSS s_unver;
+static uint8_t  EWRAM_BSS s_wp_fresh;      /* P452-A: the wallpaper tail was written this visit */
 #if PDNA_POSE_EXPERIMENT == 2 || PDNA_POSE_EXPERIMENT == 3
 /* Dedicated buffer -- see the PDNA_POSE_EXPERIMENT block above for why this is
  * SEPARATE from s_stage. Under 'B' it holds slot 0's real other-pose frame (content
