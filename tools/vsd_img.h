@@ -36,4 +36,9 @@ int vsdimg_list(const char* img_path, FILE* out);
  * `src_file`'s host bytes in full, f_close, dump the volume back over `img_path`. */
 int vsdimg_patch(const char* img_path, const char* target_path, const char* src_file);
 
+/* P8: mount `img_path` and run tests/hostfat/xcheck.c over it (cluster ownership, chain integrity,
+ * exFAT NoFatChain chains counted by size). 0 = clean; 1 = a cross-link, a broken chain, or a load failure.
+ * Needs tests/hostfat/xcheck.c in the cc line. */
+int vsdimg_xcheck(const char* img_path, FILE* out);
+
 #endif /* VSD_IMG_H */

@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Guy Shtainer
+"""host_p8_where_sites_test.py -- structural pins for P8 lane A (4460 + D3), pure text, no build:
+
+  (a) the three SfWhere consumers (app_save_finalize in pdna_main.c, gb_persist in pdna_gen12.c,
+      box_save_rename_triage in pdna_bank.c) each have an SF_WHERE_UNKNOWN arm whose text shows the shared
+      PDNA_SAVE_UNKNOWN_* strings and never a LOST string or gb_rollback().
+  (b) pdna_main.c calls sf_set_volume(&fs) right after BOTH f_mount(&fs, ...) sites.
+  (c) savefile.c has exactly ONE f_mount( call (inside sf_remount), and it is on the registered volume.
+  (d) savefile.c: the rename-unconfirmed log line is worded "rename unconfirmed; copy is in .bak or .baktmp".
+Each check is run on the real source (must pass) and on an in-memory mutation (must fail)."""
+import re, sys, pathlib
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+S = ROOT / "source"
+
+def body(src, name):
+    m = re.search(r'^(?:static\s+)?(?:bool|void|int|SfStatus)\b[^\n;(]*\b' + re.escape(name) + r'\([^;{]*\)\s*\{', src, re.M)
+    if not m: return None
+    i = src.index('{', m.end() - 1); d = 0
+    for j in range(i, len(src)):
+        if src[j] == '{': d += 1
+        elif src[j] == '}':
+            d -= 1
+            if d == 0: return src[i:j + 1]
+    return None
+
+def unknown_arm(fb):
+    """text from SF_WHERE_UNKNOWN to the end of its arm (next `case`/`default`/`else`/closing brace of the arm)"""
+    i = fb.find('SF_WHERE_UNKNOWN')
+    if i < 0: return None
+    j = i
+    m = re.search(r'\n\s*(case SF_WHERE_|default:|\} else)', fb[i + 20:])
+    return fb[i:i + 20 + m.start()] if m else fb[i:]
+
+def check_arms(files):
+    bad = []
+    for fn, f in (("app_save_finalize", "pdna_main.c"), ("gb_persist", "pdna_gen12.c"), ("box_save_rename_triage", "pdna_bank.c")):
+        fb = body(files[f], fn)
+        if fb is None: bad.append(f"{fn}: not found"); continue
+        arm = unknown_arm(fb)
+        if arm is None: bad.append(f"{fn}: no SF_WHERE_UNKNOWN arm"); continue
+        if "PDNA_SAVE_UNKNOWN_TITLE" not in arm or "PDNA_SAVE_UNKNOWN_L2" not in arm: bad.append(f"{fn}: UNKNOWN arm does not show the UNKNOWN strings")
+        if fn == "gb_persist":     # P8 A3 F2: the cross-save tags must roll back (the callers undo their other side on false)
+            if "gb_unknown_rolls_back(what_for_log)" not in arm or "if (xs) gb_rollback();" not in arm:
+                bad.append("gb_persist: UNKNOWN arm does not roll back for the cross-save tags")
+            hb = body(files[f], "gb_unknown_rolls_back")
+            for tag in ("xferup", "xferdown", "bank-down"):
+                if hb is None or f'"{tag}"' not in hb: bad.append(f"gb_unknown_rolls_back misses the tag {tag}")
+            for tag in set(re.findall(r'gb_persist\("((?:xfer|bank)[^"]*)"\)', files[f])):
+                if hb is None or f'"{tag}"' not in hb: bad.append(f"persist tag {tag} is not covered by gb_unknown_rolls_back")
+        elif "gb_rollback" in arm: bad.append(f"{fn}: UNKNOWN arm rolls back")
+        if "LOST" in arm or "NEITHER" in arm: bad.append(f"{fn}: UNKNOWN arm falls into a LOST string")
+    return bad
+
+def check_mounts(files):
+    s = files["pdna_main.c"]; bad = []
+    sites = [m.start() for m in re.finditer(r'f_mount\(&fs, "", 1\)', s)]
+    if len(sites) != 2: bad.append(f"expected 2 f_mount(&fs) sites, found {len(sites)}")
+    for k, p in enumerate(sites):
+        # the registration follows the mount within the same success path (next 25 lines)
+        tail = "\n".join(s[p:].splitlines()[:25])
+        if "sf_set_volume(&fs)" not in tail: bad.append(f"mount site {k + 1}: no sf_set_volume(&fs) within 25 lines")
+    return bad
+
+def check_one_mount(files):
+    s = re.sub(r'/\*.*?\*/', '', files["savefile.c"], flags=re.S)
+    s = re.sub(r'//[^\n]*', '', s)
+    hits = [m.start() for m in re.finditer(r'\bf_mount\(', s)]
+    bad = []
+    if len(hits) != 1: bad.append(f"savefile.c has {len(hits)} f_mount( calls, expected 1")
+    rb = body(s, "sf_remount")
+    if rb is None or "f_mount(s_vol" not in rb: bad.append("the one f_mount is not in sf_remount on s_vol")
+    return bad
+
+def check_fil_revive(files):
+    """P8 A3 F3: every long-lived FIL that can outlive a re-mount is revived. The read-only GB session's arena FIL is
+    revived right after the Bank visit (gb_bank_visit); a new long-lived FIL must join this list."""
+    bad = []
+    bb = body(files["pdna_gen12.c"], "gb_bank_visit")
+    if bb is None or "sf_fil_revive(" not in bb or "g_ro_path" not in bb: bad.append("gb_bank_visit does not revive the read-only session FIL")
+    sb = body(files["savefile.c"], "sf_fil_revive")
+    if sb is None or "obj.id == f->obj.fs->id" not in sb or "f_open(" not in sb: bad.append("sf_fil_revive lost the FatFs validity test or the re-open")
+    return bad
+
+def check_wording(files):
+    return [] if "rename unconfirmed; copy is in .bak or .baktmp" in files["savefile.c"] else ["wording missing"]
+
+def load():
+    return {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c")}
+
+def main():
+    files = load(); rc = 0
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive)]
+    for name, fn in checks:
+        b = fn(files)
+        print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
+        rc |= bool(b)
+    muts = [
+        ("arms", "gb_persist UNKNOWN arm: no rollback for transfers", "pdna_gen12.c", "if (xs) gb_rollback();", ""),
+        ("arms", "helper misses xferdown", "pdna_gen12.c", 'strcmp(tag, "xferdown") == 0 || ', ""),
+        ("arms", "a new transfer tag not covered", "pdna_gen12.c", 'gb_persist("xferup");', 'gb_persist("xferupx");'),
+        ("arms", "main UNKNOWN arm dropped", "pdna_main.c", "case SF_WHERE_UNKNOWN:", "case 77:"),
+        ("arms", "bank UNKNOWN arm shows LOST", "pdna_bank.c", "case SF_WHERE_UNKNOWN:", "case SF_WHERE_UNKNOWN: /* LOST */ msg_wait(PDNA_BANKSAVE_LOST_TITLE);"),
+        ("mounts", "first mount site unregistered", "pdna_main.c", "      sf_set_volume(&fs);                                       /* P8 D3", "      /* P8 D3"),
+        ("mounts", "second mount site unregistered", "pdna_main.c", "  sf_set_volume(&fs);     /* P8 D3", "  /* P8 D3"),
+        ("one f_mount", "a second f_mount in savefile.c", "savefile.c", "static bool sf_remount(void) {", "static bool sf_remount(void) {\n  f_mount(0, \"\", 0);"),
+        ("fil revive", "the Bank visit no longer revives the FIL", "pdna_gen12.c", "(void)sf_fil_revive(", "(void)("),
+        ("fil revive", "revive without the validity test", "savefile.c", "obj.id == f->obj.fs->id", "1"),
+        ("wording", "old wording", "savefile.c", "rename unconfirmed; copy is in .bak or .baktmp", "rename failed; verified copy kept in"),
+    ]
+    fnmap = dict(checks)
+    for chk, label, f, old, new in muts:
+        m = dict(files)
+        if old not in m[f]:
+            print(f"MUTANT {label}: anchor missing"); rc = 1; continue
+        m[f] = m[f].replace(old, new, 1)
+        red = bool(fnmap[chk](m))
+        print(f"mutant {label}: {'RED' if red else 'SURVIVED'}")
+        rc |= (not red)
+    print("host_p8_where_sites_test:", "ok" if not rc else "FAIL")
+    return rc
+sys.exit(main())

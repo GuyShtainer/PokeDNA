@@ -18,6 +18,9 @@
  *   vsd_img mkimg OUT.img SIZE_MB [TEMPLATE_DIR]
  *   vsd_img list IMG
  *   vsd_img patch IMG PATH FILE
+ *   vsd_img xcheck IMG      (P8: cross-link checker; exit 0 = no cluster owned twice, no broken chain)
+ *
+ * The cc line above also needs tests/hostfat/xcheck.c.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +33,7 @@
 #include "pdna_romver.h"
 #include "host_walk.h"
 #include "vsd_img.h"
+#include "xcheck.h"
 
 /* One volume mounted at a time -- this tool never needs two. Matches every existing
  * hostfat test's own s_fs/s_work statics (tests/host_savefat_test.c:44-45). */
@@ -355,6 +359,21 @@ int vsdimg_patch(const char* img_path, const char* target_path, const char* src_
   return dump_image(img_path, (unsigned)sectors);
 }
 
+/* ============================= xcheck ============================================ */
+
+/* P8 lane A: the independent cluster-ownership checker (tests/hostfat/xcheck.c) over a raw image.
+ * Prints xcheck's lines to `out`; returns 0 clean, 1 on any cross-link / broken chain / load failure.
+ * Lost clusters are printed but are not a failure (a power cut inside a free legitimately leaks). */
+int vsdimg_xcheck(const char* img_path, FILE* out) {
+  if (load_image(img_path) < 0) return 1;
+  FRESULT fr = f_mount(&s_fs, "", 1);
+  if (fr != FR_OK) { fprintf(stderr, "vsd_img: f_mount %s failed (fr=%d)\n", img_path, fr); return 1; }
+  XcheckReport rep;
+  long errs = xcheck_fs(&s_fs, &rep, out);
+  f_mount(0, "", 0);
+  return errs ? 1 : 0;
+}
+
 /* ============================= CLI =============================================== */
 
 #ifndef VSD_IMG_NO_MAIN
@@ -363,8 +382,9 @@ static void usage(const char* argv0) {
     "usage:\n"
     "  %s mkimg OUT.img SIZE_MB [TEMPLATE_DIR]\n"
     "  %s list IMG\n"
-    "  %s patch IMG PATH FILE\n",
-    argv0, argv0, argv0);
+    "  %s patch IMG PATH FILE\n"
+    "  %s xcheck IMG\n",
+    argv0, argv0, argv0, argv0);
 }
 
 int main(int argc, char** argv) {
@@ -382,6 +402,10 @@ int main(int argc, char** argv) {
   if (strcmp(argv[1], "patch") == 0) {
     if (argc != 5) { usage(argv[0]); return 2; }
     return vsdimg_patch(argv[2], argv[3], argv[4]) ? 1 : 0;
+  }
+  if (strcmp(argv[1], "xcheck") == 0) {
+    if (argc != 3) { usage(argv[0]); return 2; }
+    return vsdimg_xcheck(argv[2], stdout);
   }
   usage(argv[0]);
   return 2;

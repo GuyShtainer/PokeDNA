@@ -503,6 +503,9 @@ static void box_save_rename_triage(const char* path, SfWhere w, bool ok, bool ba
         msg_wait(PDNA_BANKSAVE_TMPONLY_TITLE, UI_WARN, l1, PDNA_BANKSAVE_TMPONLY_L2);
         break;
       }
+      case SF_WHERE_UNKNOWN:              /* P8 4460: the card did not answer; the box stays in memory and dirty (box_save: g_dirty = !ok) */
+        msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, PDNA_SAVE_UNKNOWN_L2);
+        break;
       case SF_WHERE_TMP_AND_OLD:          /* old box intact; edit not applied */
         msg_wait(PDNA_BANKSAVE_TMPANDOLD_TITLE, UI_WARN,
                   PDNA_BANKSAVE_TMPANDOLD_L1, PDNA_BANKSAVE_TMPANDOLD_L2);

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "ff.h"
+#include "savefile.h"  /* sf_alias_heal (P8 4330) */
 #include "sys.h"  /* EWRAM_BSS */
 
 /* The RAM ring's capacity -- it bounds UNFLUSHED text only, never the file.
@@ -272,6 +273,7 @@ static int rot_name(char* out, unsigned cap, const char* path, int n) {
 static FRESULT rot_move(const char* from, const char* to) {
   FRESULT fr = f_rename(from, to);
   if (fr == FR_EXIST) {
+    if (sf_alias_heal(to, to) != SF_OK) return FR_DENIED;   /* P8 4330: a second name on `to`'s chain would be double-freed; D7 keys on `to` */
     f_unlink(to);
     fr = f_rename(from, to);
   }
@@ -297,7 +299,7 @@ void log_begin_run(const char* path) {
    * EverDrive / read-only / full card: FR_DISK_ERR or FR_DENIED). All are fine: a
    * failed rotation just means this run appends to the existing file, and the
    * "=== PokeDNA (M0) ===" header line marks the boundary between runs. */
-  f_unlink(p2);
+  if (sf_alias_heal(p2, p2) == SF_OK) f_unlink(p2);   /* P8 4330: never free a chain another name owns */
   rot_move(p1, p2);
   fr = rot_move(path, p1);
   if (fr == FR_OK) {

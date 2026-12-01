@@ -76,7 +76,7 @@ PY_TESTS = ["tests/host_maplist_borrow_sites_test.py", "tests/host_pickex_contra
             "tests/host_gen3gb_m3m4_test.py",
             "tests/host_xfer_registered_rom_test.py",
             "tests/host_native_menu_test.py",
-            "tests/host_gb1base_scratch_test.py",
+            "tests/host_gb1base_scratch_test.py", "tests/host_p8_where_sites_test.py",
             "tests/host_g3_stage_sites_test.py",
             "tests/host_y19_s3_sites_test.py", "tests/host_y19_s4_sites_test.py",
             "tests/host_b185_caption_test.py", "tests/host_z7_swap_pair_test.py", "tests/host_z9_torn_pin_test.py",

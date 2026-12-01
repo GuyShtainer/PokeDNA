@@ -20,6 +20,9 @@
  * so internal buffers are sized SF_PATH_MAX. */
 #define SF_PATH_MAX 272
 
+/* The on-screen words for SF_ERR_ALIAS (D7); tests/host_textfit_test.c pins their width. */
+#define SF_ALIAS_STR "Card may be failing; restart"
+
 typedef enum {
   SF_OK = 0,
   SF_ERR_OPEN,     /* could not open a file                          */
@@ -35,10 +38,25 @@ typedef enum {
   SF_ERR_CANCEL,   /* the progress callback asked to stop (nothing replaced) */
   SF_ERR_SPACE,    /* the volume cannot hold the pre-allocation              */
   SF_ERR_FRAG,     /* the pre-allocated file is in more runs than allowed    */
-  SF_ERR_UNVERIFIED /* the swap landed but the post-swap re-read could not vouch */
+  SF_ERR_UNVERIFIED, /* the swap landed but the post-swap re-read could not vouch */
+  /* ---- appended for P8 4330 (D7) ---- */
+  SF_ERR_ALIAS    /* a second name for one file was found AGAIN this session: write refused, "Card may be failing; restart" */
 } SfStatus;
 
 const char* sf_status_str(SfStatus s);
+
+/* P8 4330: two directory entries that own ONE cluster chain (a refused or torn f_rename leaves the new name
+ * AND the old one) turn the next free of either name into a double free. Call this BEFORE any operation that frees
+ * `victim`'s chain (an FA_CREATE_ALWAYS open, an f_unlink, an f_rename onto it). One pass over victim's folder
+ * collects every entry whose non-zero start cluster equals victim's (orphan 8.3 entries included). No twin: SF_OK.
+ * Twins: every name in the group except ONE keeper is removed with f_unlink_keep_chain (the chain stays with the
+ * keeper); keeper = `keeper` if it is in the group, else the first twin that is not victim. Logged, SF_OK (D2).
+ * D7: a SECOND heal of the same keeper in one session removes nothing and returns SF_ERR_ALIAS ("Card may be
+ * failing"). A directory read error: SF_ERR_OPEN, nothing removed. Only start clusters are compared (a mid-chain
+ * cross-link from an older build is not found). */
+SfStatus sf_alias_heal(const char* victim, const char* keeper);
+/* Forget the D7 "already healed this keeper" memory (a test seam; the cartridge never calls it). */
+void sf_alias_heal_session_reset(void);
 
 /* Read an entire file into buf (<= cap). Reports byte count via *out_size. */
 SfStatus sf_read_full(const char* path, uint8_t* buf, uint32_t cap,
@@ -110,7 +128,7 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
  *     a link map, and the call REFUSES (SF_ERR_FRAG) above `max_runs` before any byte is written
  *   - progress + cancel per chunk, `seen` hook with every byte of each pass (for CRCs)
  *   - a FINAL pass after the swap: the FatFs window is dropped through a FRESH open (never
- *     f_mount: that would invalidate every open FIL), the final file is re-opened and re-read
+ *     f_mount here: that would invalidate every open FIL; only sf_remount, inside sf_where_are_the_bytes), the final file is re-opened and re-read
  *     in full against the generator. Anything short of that returns SF_ERR_UNVERIFIED.
  * Passes reported to `progress`/`seen`: 0 = write, 1 = compare of the tmp, 2 = final check. */
 typedef bool (*SfProgressFn)(void* uctx, int pass, uint32_t done, uint32_t total);
@@ -148,8 +166,22 @@ typedef enum {
   SF_WHERE_NEITHER = 0,  /* neither name holds it — fall back to the backup       */
   SF_WHERE_TMP_ONLY,     /* "<path>.tmp" holds it and `path` is GONE (the bad one) */
   SF_WHERE_TMP_AND_OLD,  /* "<path>.tmp" holds it, `path` still holds the OLD save */
-  SF_WHERE_TARGET        /* `path` holds it after all — the swap did land          */
+  SF_WHERE_TARGET,       /* `path` holds it after all — the swap did land          */
+  /* P8 4460: the card could not be read (twice: a first failed pass is followed by ONE bounded re-mount and a
+   * second pass). NOT "neither": the caller keeps RAM, stays dirty, never rolls back, never says LOST. */
+  SF_WHERE_UNKNOWN
 } SfWhere;
+
+/* P8 4460 / D3: register the ONE FATFS main mounted, after BOTH mount sites. sf_where_are_the_bytes re-mounts that
+ * same object (f_mount(fs, "", 1)) at most SF_REMOUNT_MAX (3) times per session, and only after a first UNKNOWN
+ * pass; never flashcartio_activate. Without a registered volume it never re-mounts. `fatfs` is a FATFS*. */
+void sf_set_volume(void* fatfs);
+unsigned sf_remount_count(void);          /* test seam: re-mounts so far (never above the cap) */
+void sf_remount_session_reset(void);      /* test seam */
+/* P8 A3 F3: a FIL that stays open across a possible re-mount (the read-only Game Boy session's arena FIL) goes stale
+ * when sf_remount runs (FatFs: obj.id != fs->id). sf_fil_revive(FIL*, path): a healthy FIL is left alone (true);
+ * a stale one is closed and re-opened FA_READ once (true when it reads again). The caller re-seeks. `fil` is a FIL*. */
+bool sf_fil_revive(void* fil, const char* path);
 SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t len);
 
 /* A rolling-backup write for callers whose file (unlike a .sav) may not exist yet:

@@ -322,6 +322,8 @@ FRESULT f_findfirst(DIR* dp,
 FRESULT f_findnext(DIR* dp, FILINFO* fno); /* Find next file */
 FRESULT f_mkdir(const TCHAR* path);        /* Create a sub directory */
 FRESULT f_unlink(const TCHAR* path); /* Delete an existing file or directory */
+FRESULT f_unlink_keep_chain(const TCHAR* path); /* PokeDNA (P8): delete ONE file entry, free NO clusters */
+FRESULT f_readdir_sclust(DIR* dp, FILINFO* fno, DWORD* sclust); /* PokeDNA (P8): f_readdir + the entry's start cluster */
 FRESULT f_rename(const TCHAR* path_old,
                  const TCHAR* path_new); /* Rename/Move a file or directory */
 FRESULT f_stat(const TCHAR* path, FILINFO* fno); /* Get file status */

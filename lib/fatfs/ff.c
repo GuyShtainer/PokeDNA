@@ -4739,6 +4739,52 @@ FRESULT f_readdir (
 
 
 
+/*-----------------------------------------------------------------------*/
+/* PokeDNA local divergence (P8 4330): f_readdir that also returns the   */
+/* entry's START CLUSTER, captured BEFORE dir_next (FAT: ld_clust of the */
+/* SFN entry in the window; exFAT: XDIR_FstClus of fs->dirbuf). Used to  */
+/* find two directory entries that own one cluster chain. f_readdir      */
+/* itself is untouched.                                                  */
+/*-----------------------------------------------------------------------*/
+
+FRESULT f_readdir_sclust (
+	DIR* dp,			/* Pointer to the open directory object */
+	FILINFO* fno,		/* Pointer to file information to return (required) */
+	DWORD* sclust		/* Start cluster of the entry returned (0: none / empty) */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	DEF_NAMBUF
+
+
+	if (!fno || !sclust) return FR_INVALID_PARAMETER;
+	*sclust = 0;
+	res = validate(&dp->obj, &fs);	/* Check validity of the directory object */
+	if (res == FR_OK) {
+		INIT_NAMBUF(fs);
+		res = DIR_READ_FILE(dp);		/* Read an item */
+		if (res == FR_NO_FILE) res = FR_OK;	/* Ignore end of directory */
+		if (res == FR_OK) {				/* A valid entry is found */
+			get_fileinfo(dp, fno);		/* Get the object information */
+#if FF_FS_EXFAT
+			if (fs->fs_type == FS_EXFAT) {
+				if (fno->fname[0]) *sclust = ld_dword(fs->dirbuf + XDIR_FstClus);
+			} else
+#endif
+			{
+				if (fno->fname[0]) *sclust = ld_clust(fs, dp->dir);
+			}
+			res = dir_next(dp, 0);		/* Increment index for next */
+			if (res == FR_NO_FILE) res = FR_OK;	/* Ignore end of directory now */
+		}
+		FREE_NAMBUF();
+	}
+	LEAVE_FF(fs, res);
+}
+
+
+
 #if FF_USE_FIND
 /*-----------------------------------------------------------------------*/
 /* Find Next File                                                        */
@@ -5055,6 +5101,97 @@ FRESULT f_unlink (
 					res = remove_chain(&dj.obj, dclst, 0);
 #endif
 				}
+				if (res == FR_OK) res = sync_fs(fs);
+			}
+		}
+		FREE_NAMBUF();
+	}
+
+	LEAVE_FF(fs, res);
+}
+
+
+
+
+/*-----------------------------------------------------------------------*/
+/* PokeDNA local divergence (P8 4330): f_unlink MINUS remove_chain.      */
+/* Removes ONE directory entry (all its LFN entries) and frees nothing,  */
+/* because a second entry owns the same cluster chain (a torn f_rename). */
+/* Files only. f_unlink itself is untouched.                             */
+/*-----------------------------------------------------------------------*/
+
+FRESULT f_unlink_keep_chain (
+	const TCHAR* path		/* Pointer to the file or directory path */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	DIR dj, sdj;
+	DWORD dclst = 0;
+#if FF_FS_EXFAT
+	FFOBJID obj;
+#endif
+	DEF_NAMBUF
+
+
+	/* Get logical drive */
+	res = mount_volume(&path, &fs, FA_WRITE);
+	if (res == FR_OK) {
+		dj.obj.fs = fs;
+		INIT_NAMBUF(fs);
+		res = follow_path(&dj, path);		/* Follow the file path */
+		if (FF_FS_RPATH && res == FR_OK && (dj.fn[NSFLAG] & NS_DOT)) {
+			res = FR_INVALID_NAME;			/* Cannot remove dot entry */
+		}
+#if FF_FS_LOCK
+		if (res == FR_OK) res = chk_share(&dj, 2);	/* Check if it is an open object */
+#endif
+		if (res == FR_OK) {					/* The object is accessible */
+			if (dj.fn[NSFLAG] & NS_NONAME) {
+				res = FR_INVALID_NAME;		/* Cannot remove the origin directory */
+			} else {
+				if (dj.obj.attr & (AM_RDO | AM_DIR)) {
+					res = FR_DENIED;		/* Cannot remove R/O object; PokeDNA: files only (a directory's chain is never shared) */
+				}
+			}
+			if (res == FR_OK) {
+#if FF_FS_EXFAT
+				obj.fs = fs;
+				if (fs->fs_type == FS_EXFAT) {
+					init_alloc_info(fs, &obj);
+					dclst = obj.sclust;
+				} else
+#endif
+				{
+					dclst = ld_clust(fs, dj.dir);
+				}
+				if (dj.obj.attr & AM_DIR) {			/* Is it a sub-directory? */
+#if FF_FS_RPATH != 0
+					if (dclst == fs->cdir) {	 	/* Is it the current directory? */
+						res = FR_DENIED;
+					} else
+#endif
+					{
+						sdj.obj.fs = fs;			/* Open the sub-directory */
+						sdj.obj.sclust = dclst;
+#if FF_FS_EXFAT
+						if (fs->fs_type == FS_EXFAT) {
+							sdj.obj.objsize = obj.objsize;
+							sdj.obj.stat = obj.stat;
+						}
+#endif
+						res = dir_sdi(&sdj, 0);
+						if (res == FR_OK) {
+							res = DIR_READ_FILE(&sdj);			/* Test if the directory is empty */
+							if (res == FR_OK) res = FR_DENIED;	/* Not empty? */
+							if (res == FR_NO_FILE) res = FR_OK;	/* Empty? */
+						}
+					}
+				}
+			}
+			if (res == FR_OK) {
+				res = dir_remove(&dj);			/* Remove the directory entry */
+				/* PokeDNA: the chain is NOT freed -- another entry owns it (see the banner above). */
 				if (res == FR_OK) res = sync_fs(fs);
 			}
 		}

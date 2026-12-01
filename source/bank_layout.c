@@ -90,6 +90,7 @@ bool __attribute__((noinline)) bml_meta_heal_tmp(const char* dir, uint32_t len) 
   if (!dir || len == 0 || strlen(dir) > BML_DIR_MAX) return false;
   siprintf(m, "%s/bank.meta", dir);
   siprintf(t, "%s/bank.meta.tmp", dir);
+  if (sf_alias_heal(m, m) != SF_OK) return false;    /* P8 4330: the unlink frees m's chain; no second name may own it */
   FRESULT ur = f_unlink(m);                          /* a corrupt primary must make way for the rename */
   if (ur != FR_OK && ur != FR_NO_FILE && ur != FR_NO_PATH) return false;
   if (f_rename(t, m) != FR_OK) return false;         /* the verified .tmp stays where it is */

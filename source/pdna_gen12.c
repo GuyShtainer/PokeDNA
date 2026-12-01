@@ -24,6 +24,14 @@
 #include "bank_cell.h"    /* bc_unpack -- gb_native_summary_open (BACKLOG #150 S150-2 step 5) */
 #include "pdna_layout.h"  /* PDNA_SIDECAR_LOSS_ITEMSECRET -- loss_item_text below, host-testable */
 
+/* P8 A3 F2: the cross-save persist tags. gb_persist's contract (pdna_gen12.h) is that EVERY non-DELTA refusal leaves
+ * the resident image at the card's bytes, because these callers (xferup / xferdown / Bank -> GB drop) undo their OTHER
+ * side on a false return. A refusal that keeps the edit in RAM would leave the mon in both saves. Pure, so the host
+ * test can check every tag the callers pass. */
+bool gb_unknown_rolls_back(const char* tag) {
+  return tag && (strcmp(tag, "xferup") == 0 || strcmp(tag, "xferdown") == 0 || strcmp(tag, "bank-down") == 0);
+}
+
 /* F3/F5 (xfer-items fix pass): loss_item_text lives here, ABOVE the PDNA_GEN12_HOST
  * guard, on purpose -- it is pure C (pk_item_name + strcpy/strcat, no tonc, no
  * siprintf/newlib) despite building a string gb_paste_loss_screen (below the guard)
@@ -3255,8 +3263,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
     while (path[bp] && bp < GBSC_PATH_MAX - 1) { badpath[bp] = path[bp]; bp++; }
     badpath[bp++] = '.'; badpath[bp++] = 'b'; badpath[bp++] = 'a'; badpath[bp++] = 'd';
     badpath[bp] = 0;
-    f_unlink(badpath);
-    FRESULT rr = f_rename(path, badpath);
+    FRESULT rr = sf_alias_heal(badpath, badpath) == SF_OK ? (f_unlink(badpath), f_rename(path, badpath)) : FR_DENIED;   /* P8 4330 */
     log_line("gen12: sidecar %s failed its CRC, renamed to %s (%s)",
              path, badpath, rr == FR_OK ? "OK" : "FAILED");
     if (rr != FR_OK) {
@@ -3510,8 +3517,7 @@ xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written
     while (path_out[bp] && bp < GBSC_PATH_MAX - 1) { badpath[bp] = path_out[bp]; bp++; }
     badpath[bp++] = '.'; badpath[bp++] = 'b'; badpath[bp++] = 'a'; badpath[bp++] = 'd';
     badpath[bp] = 0;
-    f_unlink(badpath);
-    FRESULT rr = f_rename(path_out, badpath);
+    FRESULT rr = sf_alias_heal(badpath, badpath) == SF_OK ? (f_unlink(badpath), f_rename(path_out, badpath)) : FR_DENIED;   /* P8 4330 */
     log_line("gen12: xfer_down %s failed its CRC, renamed to %s (%s)",
              path_out, badpath, rr == FR_OK ? "OK" : "FAILED");
     if (rr != FR_OK) {
@@ -4964,6 +4970,13 @@ bool gb_persist(const char* what_for_log) {
       siprintf(l1, "%.30s looks correct", nm);
       msg_wait(PDNA_GBEDIT_UNCONFIRMED_TITLE, UI_WARN, l1, PDNA_GBEDIT_UNCONFIRMED_L2);
       /* fall through: the card really holds the new image, so this is a success */
+    } else if (w == SF_WHERE_UNKNOWN) {             /* P8 4460: the card did not answer. An in-file edit stays in RAM and dirty; a cross-save
+                                                     * transfer rolls back (P8 A3 F2) because its caller undoes the other side on false */
+      const bool xs = gb_unknown_rolls_back(what_for_log);
+      if (xs) gb_rollback();
+      snd_error();
+      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_UNCHANGED_L2 : PDNA_SAVE_UNKNOWN_L2);
+      return false;
     } else {
       gb_rollback();
       snd_error();
@@ -6101,6 +6114,12 @@ static void gb_bank_visit(Gb12Mount* m, bool from_hop) {
                                          * the START-menu entry must land where the Gen-3 twin does */                      /* bank opens at the bottom row (unless carrying) */
   int br = pdna_bank_show();
   if (br == 5) app_box_start_set(1);         /* bank dropped off the bottom -> PC tabs */
+#ifndef PDNA_DELTA
+  /* P8 A3 F3: a Bank save may have re-mounted the card (sf_where's one bounded re-mount), which kills every held FIL.
+   * The read-only session's arena FIL (right after the Gb12Mount, see pdna_gen12_show) is one: revive it, or every
+   * later GB read fails. g_ed is NULL only in that session; the edit session holds no FIL. */
+  if (g_ro_path && !g_ed) (void)sf_fil_revive((uint8_t*)m + GB12_A4(sizeof(Gb12Mount)), g_ro_path);
+#endif
   gb_session_ops_install(m);                 /* re-install readonly -> ops -> hint, in order */
 }
 

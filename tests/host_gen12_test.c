@@ -1129,6 +1129,17 @@ static void part7_loss_item_text(void) {
   }
 }
 
+/* P8 A3 F2: the UNKNOWN arm of gb_persist rolls back for exactly the cross-save tags (xferup, xferdown, bank-down), so
+ * a transfer + "card did not answer" cannot leave the mon in both saves. Every other persist tag keeps its edit. */
+static void part8_unknown_rolls_back(void) {
+  static const char* const xs[] = { "xferup", "xferdown", "bank-down" };
+  static const char* const ed[] = { "boxname", "move", "exit", "gbflags", "release", "edit", "" };
+  unsigned i;
+  for (i = 0; i < sizeof xs / sizeof xs[0]; i++) CHECK(gb_unknown_rolls_back(xs[i]), "F2: UNKNOWN on '%s' must roll back (the caller undoes the other save)", xs[i]);
+  for (i = 0; i < sizeof ed / sizeof ed[0]; i++) CHECK(!gb_unknown_rolls_back(ed[i]), "F2: UNKNOWN on '%s' keeps the edit in memory", ed[i]);
+  CHECK(!gb_unknown_rolls_back(0), "F2: a NULL tag does not roll back");
+}
+
 int main(void) {
   printf("== gen 1/2 import: synthetic saves + conversion ==\n");
   part0_oracles();
@@ -1144,6 +1155,7 @@ int main(void) {
   part5_rejection();
   part6_unown_dv_for_letter();
   part7_loss_item_text();
+  part8_unknown_rolls_back();
 
   printf("\n%s: %d checks, %d failure(s)\n", g_fail ? "FAIL" : "OK", g_checks, g_fail);
   return g_fail ? 1 : 0;

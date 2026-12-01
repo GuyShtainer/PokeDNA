@@ -7,7 +7,7 @@
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -DVSD_IMG_NO_MAIN -Dsiprintf=sprintf \
  *      -I tests/hostfat -I lib/fatfs -I source -I tools \
- *      tests/host_vsdimg_test.c tools/vsd_img.c tools/host_walk.c source/pdna_romver.c \
+ *      tests/host_vsdimg_test.c tools/vsd_img.c tools/host_walk.c source/pdna_romver.c tests/hostfat/xcheck.c \
  *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hvsdimg && /tmp/hvsdimg
  */
 #include <stdio.h>

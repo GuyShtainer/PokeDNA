@@ -821,6 +821,13 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_SAVELOST_BAK      "Restore the .bak on a PC."
 #define PDNA_GBEDIT_SAVELOST_NOBAK    "No backup was made!"
 
+/* P8 4460: SF_WHERE_UNKNOWN -- the card did not answer the post-save check (twice: a re-mount came between). It is
+ * NOT "neither copy": RAM keeps the edit and it stays dirty, no rollback, no LOST text. Shared by the Gen-3 save
+ * (pdna_main.c app_save_finalize), the Game Boy save (pdna_gen12.c gb_persist) and the box save (pdna_bank.c). */
+#define PDNA_SAVE_UNKNOWN_TITLE       "COULD NOT CHECK"
+#define PDNA_SAVE_UNKNOWN_L1          "The card did not answer."
+#define PDNA_SAVE_UNKNOWN_L2          "Edit kept in memory."
+
 /* box_save's SF_ERR_RENAME switch (source/pdna_bank.c, BACKLOG #150 S150-0 review
  * F4/XFER-C1): same shape as app_commit/gb_persist's own triage above, but box_save
  * names the file only in the TMP_ONLY case (boxNN.box.tmp, siprintf'd from the box's

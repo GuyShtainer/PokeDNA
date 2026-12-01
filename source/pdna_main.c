@@ -2177,6 +2177,9 @@ static bool app_save_finalize(void) {
         siprintf(l1, "Edit is in %.28s.tmp", nm);
         msg_wait("NOT SAVED", UI_WARN, l1, "Old save intact. Try saving again.");
         break;
+      case SF_WHERE_UNKNOWN:                       /* P8 4460: the card did not answer; RAM keeps the edit, still dirty */
+        msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, PDNA_SAVE_UNKNOWN_L2);
+        break;
       case SF_WHERE_TARGET:                        /* it IS on the card; only unconfirmed */
         siprintf(l1, "%.30s looks correct", nm);
         msg_wait("UNCONFIRMED", UI_WARN, l1, "Could not re-check the card. Verify it.");
@@ -4264,7 +4267,10 @@ static bool file_actions(const BrowseEntry* e) {
         if (f_rename(src, dst) == FR_OK) {
           log_line("rename %s -> %s", src, dst);
           snd_ok(); msg_wait("RENAMED", UI_OK, "Now named:", nn); return true;   /* src path stale: re-scan */
-        } else { snd_error(); msg_wait("RENAME FAILED", UI_WARN, "Could not rename.", 0); }
+        } else {
+          (void)sf_alias_heal(dst, src);               /* P8 4330: a refused rename may have left src on dst's chain: drop the extra name now */
+          snd_error(); msg_wait("RENAME FAILED", UI_WARN, "Could not rename.", 0);
+        }
       } else if (sel == 2) {                            /* Delete backups */
         if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, "Needs EZ-Flash Omega.", 0); continue; }
         if (app_confirm("Delete ALL backups?", "Deletes its .bak files.")) {
@@ -13336,6 +13342,7 @@ int main(void) {
   FATFS fs;                    /* lives forever (main never returns), delta branch only */
   if (vsd_attach()) {
     if (f_mount(&fs, "", 1) == FR_OK) {
+      sf_set_volume(&fs);                                       /* P8 D3: the one FATFS sf_where may re-mount */
       f_mkdir(PDNA_DIR);                                        /* the shipped line */
       if (active_flashcart == EZ_FLASH_OMEGA) log_begin_run(LOG_PATH); /* Omega-gated, shipped */
       app_log_flush();                                          /* Omega-gated, shipped */
@@ -13452,6 +13459,7 @@ int main(void) {
     halt_msg(m);
   }
   log_line("SD mounted OK");
+  sf_set_volume(&fs);     /* P8 D3: the one FATFS sf_where may re-mount (same object, after the retries settled) */
   perf_fs_facts(&fs);     /* cluster size is the ceiling on any batched read (see perf.c) */
   /* The stack low-water mark this early, not only after a save parse: a run that never
    * reaches a save still leaves the figure behind, and the two together bracket the
