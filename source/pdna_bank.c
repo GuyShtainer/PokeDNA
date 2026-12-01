@@ -25,6 +25,7 @@
 #include "pdna_app.h"     /* app_can_edit, app_confirm */
 #include "pdna_pk.h"      /* PDNA_BANK_DIR */
 #include "pdna_bank.h"
+#include "bank_gbdrop.h"  /* P8 4450: the Bank copy a failed GB-drop clear leaves pending */
 #include "bank_layout.h"  /* BACKLOG #371: layout_exists / meta source decisions (pure, host-tested) */
 #include "bank_cell.h"    /* bc_is_native -- box_save's native invariant (BACKLOG #150 S150-3) */
 #include "bank_plant.h"   /* PDNA_DELTA-only test plant (BACKLOG #150 S150-2 step 6) */
@@ -64,6 +65,12 @@ static bool g_dirty  = false;              /* loaded box has unsaved deferred mo
 static int8_t g_box_unsaved_box = -1;
 bool pdna_bank_box_unsaved(int box) { return box >= 0 && box == g_box_unsaved_box; }
 static struct { uint8_t name[9]; uint8_t wp; } g_meta[BANK_BOXES];
+
+/* P8 4450 (D4=b): Bank slots whose mon was dropped into a Game Boy save but whose clear could not be saved. Hidden and
+ * counted occupied (slot_pending / hide_pending) until a later box_save or the Bank-open sweep removes the record; mirrored
+ * on the card as gbdrop.pnd. It is NOT g_bank_del: that queue is dropped on a save switch or a cancelled move. 84 B. */
+static BgdQueue EWRAM_BSS g_bank_gbdel;
+#define GBDROP_PATH PDNA_BANK_DIR "/gbdrop.pnd"
 
 static uint8_t* box_recs(void) { return g_bankbuf + 0x0004; }
 
@@ -525,6 +532,30 @@ static void box_save_rename_triage(const char* path, SfWhere w, bool ok, bool ba
   REG_DISPCNT = dc;
 }
 
+/* P8 4450: write gbdrop.pnd to match g_bank_gbdel (an empty queue unlinks it). Its own frame: the verified write sits
+ * beside file_matches under box_save / the drop's clear, and the file buffer must not ride on either. */
+static bool __attribute__((noinline)) gbdel_persist(void) {
+  if (!app_can_edit()) return false;
+  rmbl_pause();
+  bool ok = bgd_persist(&g_bank_gbdel, GBDROP_PATH);
+  rmbl_resume();
+  return ok;
+}
+/* The box `box` just saved clean: every pending entry of it is done (cleared by the re-clear, or the slot already holds
+ * another mon / is empty -> nothing to delete). Bank box FIRST, then the file: a cut between the two leaves a stale entry
+ * that no longer matches, which the next sweep drops. */
+static void gbdel_dropped(int box) {
+  log_line("bank: gb-drop cleanup box %d dropped (slot holds another mon)", box);
+  (void)bgd_drop_box(&g_bank_gbdel, box);
+  (void)gbdel_persist();
+}
+static void __attribute__((noinline)) gbdel_box_saved(int box) {
+  int gone = bgd_drop_box(&g_bank_gbdel, box);
+  if (!gone) return;
+  log_line("bank: gb-drop cleanup box %d done on retry (%d)", box, gone);
+  (void)gbdel_persist();   /* a stale entry left by a failed rewrite no longer matches; the next sweep drops it */
+}
+
 static bool box_save(void) {                    /* write the loaded box's records */
   if (g_loaded < 0) return false;
   if (g_box_unread) {
@@ -538,6 +569,9 @@ static bool box_save(void) {                    /* write the loaded box's record
    * independently already be false from an unrelated path, and the two facts came
    * apart). Setting both together here is the whole point of F1's invariant: marker set
    * implies g_dirty true, always. */
+  /* P8 4450: finish a pending Game Boy drop for THIS box inside the write we are about to make (zeroing is exempt from
+   * the native invariant below). Identity-checked: a different mon now in the slot is never touched. */
+  if (g_bank_gbdel.n && bgd_reclear(&g_bank_gbdel, g_loaded, box_recs()) > 0) g_dirty = true;
   if (!native_invariant_ok()) { g_box_unsaved_box = g_loaded; g_dirty = true; return false; }
   char path[SF_PATH_MAX]; box_path(g_loaded, path);
   /* Mirrors sf_save_rolling's own probe (savefile.c): a box file that already exists is
@@ -560,6 +594,7 @@ static bool box_save(void) {                    /* write the loaded box's record
   /* review F1's invariant: g_box_unsaved_box set <=> g_dirty true, for the SAME box. */
   g_box_unsaved_box = ok ? -1 : g_loaded;
   g_dirty = !ok;
+  if (ok && g_bank_gbdel.n) gbdel_box_saved(g_loaded);
   return ok;
 }
 
@@ -626,7 +661,7 @@ bool pdna_bank_has_deletions(void) { return g_bank_ndel > 0; }   /* #442: a Bank
 bool pdna_bank_slot_pending(int box, int slot) {
   for (int i = 0; i < g_bank_ndel; i++)
     if (g_bank_del[i].box == box && g_bank_del[i].slot == slot) return true;
-  return false;
+  return bgd_pending(&g_bank_gbdel, box, slot);   /* P8 4450: a dropped-to-GB copy awaiting its clear */
 }
 
 /* Display-only: blank the DECODED entries of slots pending a Bank->PC deletion, so a mon the user
@@ -636,6 +671,9 @@ void pdna_bank_hide_pending(int box, PkMon g[BOX_RECS]) {
   for (int i = 0; i < g_bank_ndel; i++)
     if (g_bank_del[i].box == box && g_bank_del[i].slot < BOX_RECS)
       g[g_bank_del[i].slot].species = 0;
+  for (int i = 0; i < g_bank_gbdel.n && i < BGD_MAX; i++)
+    if (g_bank_gbdel.e[i].box == box && g_bank_gbdel.e[i].slot < BOX_RECS)
+      g[g_bank_gbdel.e[i].slot].species = 0;
 }
 
 /* Clear identity-matched `slots` in bank `box` and persist it (verified). For the cross-box MOVE —
@@ -645,20 +683,15 @@ void pdna_bank_hide_pending(int box, PkMon g[BOX_RECS]) {
  * rolling .bak (box_save's sf_save_rolling, BACKLOG #150 S150-0), not an immutable backup — there
  * is no earlier generation to fall back past that one file.
  * Returning false leaves the file untouched => the move degrades to a safe, recoverable DUPLICATE. */
-bool pdna_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n) {
-  if (box < 0 || box >= BANK_BOXES || n <= 0) return false;
+typedef enum { CLR_OK, CLR_NOMATCH, CLR_REFUSED, CLR_SAVEFAIL } ClrResult;
+/* REFUSED: nothing changed (flush of the box being left refused, or the page-in failed). NOMATCH: the box is paged in and
+ * no slot holds the identity. SAVEFAIL: the slots ARE zeroed in the RAM box, which stays dirty with its marker set. */
+static ClrResult clear_slots_ex(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n) {
+  if (box < 0 || box >= BANK_BOXES || n <= 0) return CLR_REFUSED;
   if (g_loaded != box) {
-    /* BACKLOG #181: same discipline banksrc_records / pdna_bank_flush_deletions already
-     * got from BACKLOG #163 -- the box being LEFT must actually be saved before this
-     * pages away from it. The old `if (g_dirty) box_save();` fired the flush and moved
-     * on regardless of its verdict, so a failed flush's edits were gone the instant
-     * box_load(box) below overwrote the one shared buffer, with only a log line to show
-     * for it. box_save_or_keep_dirty() already leaves g_dirty (and the marker) set
-     * exactly as box_save()'s own verdict would on failure -- refusing here just means
-     * this function's own false (every caller already treats it as a safe D7 duplicate,
-     * pdna_box.c:1153/1268/2216) instead of silently discarding the OLD box's edits. */
-    if (g_dirty && !box_save_or_keep_dirty()) return false;
-    if (!box_load(box)) return false;                           /* page-in must be COMPLETE */
+    /* BACKLOG #181: the box being LEFT must actually be saved before this pages away from it (see box_save_or_keep_dirty). */
+    if (g_dirty && !box_save_or_keep_dirty()) return CLR_REFUSED;
+    if (!box_load(box)) return CLR_REFUSED;                     /* page-in must be COMPLETE */
   }
   int cleared = 0;
   for (int i = 0; i < n; i++) {
@@ -668,9 +701,64 @@ bool pdna_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80
     memset(p, 0, REC_BYTES);
     cleared++;
   }
-  if (!cleared) return false;                                  /* nothing matched -> do NOT rewrite the box */
+  if (!cleared) return CLR_NOMATCH;                            /* nothing matched -> do NOT rewrite the box */
   g_dirty = true;
-  return box_save();
+  return box_save() ? CLR_OK : CLR_SAVEFAIL;
+}
+bool pdna_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n) {
+  return clear_slots_ex(box, slots, recs80, n) == CLR_OK;
+}
+
+/* P8 4450 (D4=b): the Bank-side clear after a drop into a Game Boy save. The Game Boy copy is committed, so a clear that
+ * cannot be saved is queued (hidden, retried silently) instead of ending in a duplicate that a later save eats unseen.
+ * PDNA_GBDROP_PANEL only when the cleanup can be neither saved on the card nor kept in RAM, once per session. */
+int pdna_bank_gbdrop_clear(int box, int slot, const uint8_t rec80[80]) {
+  if (box < 0 || box >= BANK_BOXES || slot < 0 || slot >= BOX_RECS || !rec80) return PDNA_GBDROP_PANEL;
+  uint8_t s1 = (uint8_t)slot;
+  ClrResult r = clear_slots_ex(box, &s1, (const uint8_t (*)[80])rec80, 1);
+  if (r == CLR_OK) return PDNA_GBDROP_DONE;
+  if (r == CLR_NOMATCH) {                                       /* the Bank no longer holds this mon: no duplicate exists */
+    log_line("bank: gb-drop cleanup box %d dropped (slot holds another mon)", box);
+    return PDNA_GBDROP_DONE;
+  }
+  log_line("bank: gb-drop cleanup box %d slot %d pending (where %d)", box, slot, (int)r);
+  if (!bgd_add(&g_bank_gbdel, box, slot, rec80)) return PDNA_GBDROP_PANEL;   /* queue full: nothing can hide the slot */
+  if (gbdel_persist()) return PDNA_GBDROP_PENDING;
+  log_line("bank: gbdrop.pnd write failed, pending in RAM only");
+  if (g_bank_gbdel.flags & BGD_F_PANELED) return PDNA_GBDROP_PENDING;
+  g_bank_gbdel.flags |= BGD_F_PANELED;
+  return PDNA_GBDROP_PANEL;
+}
+
+/* P8 4450: the Bank-open sweep. Reads gbdrop.pnd once per session (merging what RAM holds) and, on the Omega only, finishes
+ * every pending cleanup under pdna_bank_flush_deletions' paging rules: never page away from a dirty box, keep an entry on
+ * g_box_unread, delete nothing unless the slot still holds the identity. No re-entry. */
+static void __attribute__((noinline)) gbdrop_sweep(void) {
+  BgdQueue* q = &g_bank_gbdel;
+  if (!app_can_edit() || (q->flags & BGD_F_BUSY)) return;
+  q->flags |= BGD_F_BUSY;
+  if (!(q->flags & BGD_F_LOADED)) {
+    q->flags |= BGD_F_LOADED;
+    (void)bgd_load(q, GBDROP_PATH);
+    if (q->n) log_line("bank: %d gb-drop cleanups pending", (int)q->n);
+  }
+  uint16_t seen = 0;                                            /* boxes already handled this sweep (bounds the loop) */
+  for (int k = 0; k < BGD_MAX && !g_dirty; k++) {               /* an earlier box failed to save: never page away from it */
+    int i = 0;
+    while (i < q->n && ((seen >> q->e[i].box) & 1u)) i++;
+    if (i >= q->n) break;
+    int box = q->e[i].box;
+    seen |= (uint16_t)(1u << box);
+    if (g_loaded != box) (void)box_load(box);
+    if (g_box_unread || g_loaded != box) continue;              /* keep the entries; a later box_save or open retries */
+    if (bgd_reclear(q, box, box_recs()) == 0) {                 /* the slot holds another mon (or is empty): nothing to delete */
+      gbdel_dropped(box);
+      continue;
+    }
+    g_dirty = true;
+    (void)box_save();                                           /* writes the cleared slots; drops the entries when it lands */
+  }
+  q->flags &= (uint8_t)~BGD_F_BUSY;
 }
 
 /* BACKLOG #150 S150-8 decision 10/G-M3: KEEP failures queued instead of silently
@@ -1003,6 +1091,7 @@ int pdna_bank_show(void) {
    * unsaved marker from any PRIOR session must not survive to describe a box this one
    * has not touched yet. */
   g_loaded = -1; g_dirty = false; g_box_unsaved_box = -1;
+  gbdrop_sweep();   /* P8 4450: finish any Bank copy a Game Boy drop left behind (Omega only) */
 
   app_xfer_reconcile_bank_open();   /* BACKLOG #150 S150-11 decision 4/§11.8 */
 

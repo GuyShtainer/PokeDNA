@@ -2974,6 +2974,7 @@ bool app_bank_slot_pending(int box, int slot) { return app_src_readonly() ? fals
 bool app_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n) {
   return pdna_bank_clear_slots(box, slots, recs80, n);
 }
+int app_bank_gbdrop_clear(int box, int slot, const uint8_t rec80[80]) { return pdna_bank_gbdrop_clear(box, slot, rec80); }
 
 /* Emerald "Walda" secret-wallpaper pattern (the graphic shown by box wallpaper 16),
  * stored in SaveBlock1. -1 / no-op on the other games. */
