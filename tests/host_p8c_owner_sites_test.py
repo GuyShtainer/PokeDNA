@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""P8-C / 4250 wiring pins (text): both journal callers hand the save's path to the journal and log a withheld offer; the owner
+record is read/written only past the write_ok gate and before the first record write. The behaviour is pinned by
+host_jrn_funnel_test.c / host_jrn_gb_test.c; this file pins the call sites those tests cannot see. Each pin is also run
+against a mutated copy of the text and must go RED."""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "source"
+
+
+def strip(t: str) -> str:
+    t = re.sub(r"/\*.*?\*/", "", t, flags=re.S)
+    return re.sub(r"//[^\n]*", "", t)
+
+
+def body(t: str, name: str) -> str:
+    m = re.search(r"\b" + re.escape(name) + r"\([^;{]*\)\s*\{", t)
+    if not m:
+        return ""
+    i, d = m.end(), 1
+    while d and i < len(t):
+        d += (t[i] == "{") - (t[i] == "}")
+        i += 1
+    return t[m.start():i]
+
+
+def pins(main: str, gen12: str, app: str) -> dict:
+    ma, g12, ja = strip(main), strip(gen12), strip(app)
+    load, gbo = body(ma, "app_journal_load"), body(ma, "app_gb_journal_open")
+    op, ogb = body(ja, "jrnapp_open"), body(ja, "jrnapp_open_gb")
+    return {
+        "P1 the Gen-3 caller passes the save's path": "app_can_edit(), g_path)" in load,
+        "P2 the GB caller hands its path on to the compat open": "app_can_edit(), path)" in gbo,
+        "P3 the GB session passes g_ed->path": "gb_journal_key_legacy(&g_ed->s), g_ed->path)" in g12,
+        "P4 both callers log a withheld offer": "app_journal_owner_log();" in load and "app_journal_owner_log();" in gbo,
+        "P5 the owner is read only in ja_open_bound, past both write_ok gates":
+            ja.count("ja_own_read();") == 1 and "ja_own_read();" in body(ja, "ja_open_bound")
+            and op.index("!write_ok") < op.index("ja_open_bound") and ogb.index("!write_ok") < ogb.index("ja_open_bound"),
+        "P6 the owner is written only before a record write (flush, chain)":
+            ja.count("ja_own_sync();") == 2
+            and body(ja, "jrnapp_flush").index("ja_own_sync();") < body(ja, "jrnapp_flush").index("jrn_flush(&s_j)")
+            and body(ja, "jrnapp_chain").index("ja_own_sync();") < body(ja, "jrnapp_chain").index("jrn_chain_record("),
+        "P7 the offer and the cut-off both honour the owner": ja.count("s_own_other) return 0") == 2,
+    }
+
+
+def main() -> int:
+    main_c, g12_c, app_c = [(SRC / n).read_text(errors="replace") for n in ("pdna_main.c", "pdna_gen12.c", "jrn_app.c")]
+    bad = [k for k, v in pins(main_c, g12_c, app_c).items() if not v]
+    for k in bad:
+        print("FAIL", k)
+    muts = [
+        ("main", "app_can_edit(), g_path)", "app_can_edit(), 0)", "P1"),
+        ("main", "app_journal_owner_log();", "", "P4"),
+        ("app", "ja_own_read();                                            /* only", "/* only", "P5"),
+        ("app", "  ja_own_sync();                                             /* the owner record lands before the first record of the session */\n  rc = jrn_flush(&s_j);", "  rc = jrn_flush(&s_j);\n  ja_own_sync();", "P6"),
+        ("app", "s_own_other) return 0;   /* 4250: the history", ") return 0;   /* 4250: the history", "P7"),
+    ]
+    for which, a, b, pin in muts:
+        t = {"main": main_c, "gen12": g12_c, "app": app_c}
+        if a not in t[which]:
+            print("FAIL mutation anchor missing", pin)
+            bad.append(pin)
+            continue
+        t[which] = t[which].replace(a, b, 1)
+        red = [k for k, v in pins(t["main"], t["gen12"], t["app"]).items() if not v]
+        print(("ok   " if any(k.startswith(pin) for k in red) else "FAIL ") + f"mutant {pin} -> RED: {red}")
+        if not any(k.startswith(pin) for k in red):
+            bad.append(pin)
+    print("host_p8c_owner_sites_test:", "FAILED" if bad else "all pins hold and every mutant is caught")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

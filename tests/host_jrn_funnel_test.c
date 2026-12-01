@@ -433,6 +433,70 @@ static void t_owner_rename_loses_offer_once(void) {
   CHECK(total == 0, "old.sav is not offered new.sav's history (total %u)", (unsigned)total);
 }
 
+/* 4250 fault row (F10 + the owner write): power is cut at EVERY sector of the first flush a different file makes (the owner
+ * record swap runs first, then the segment records). Oracle per cut: the volume mounts; owner.pdo is byte-equal to the OLD record
+ * (X), the NEW one (copy) or ABSENT (the swap's window: reads as "no owner"); never a mixed file; a record that names the copy never
+ * lets X be offered anything; X (owner old/absent) still gets its edits offered. xcheck (lane A's cluster-ownership checker)
+ * is not on this branch: owed at merge. Three formats. */
+static int own_read(const char* op, uint8_t out[36]) {
+  FIL f; UINT br = 0; FRESULT fr = f_open(&f, op, FA_READ);
+  if (fr != FR_OK) return 0;
+  fr = f_read(&f, out, 36, &br);
+  f_close(&f);
+  return fr == FR_OK && br == 36 ? 1 : -1;
+}
+static void t_owner_cut_sweep(void) {
+  static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
+  unsigned fi;
+  for (fi = 0; fi < 3; fi++) {
+    uint8_t oldr[36], newr[36], cur[36];
+    char op[80], stop[25];
+    unsigned long w0, W, k;
+    long bad = 0, absent = 0, kept_old = 0, took_new = 0, opened = 0;
+    uint32_t av, tot, tip0;
+    int r;
+    memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+    card_fresh(fmts[fi]);
+    rd_fattime_hook = jrn_fattime_filter;
+    imgf_clear(&F);
+    CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "fmt %u: X session, owner = X", fi);
+    tip0 = jrnapp_tip();
+    CHECK(own_path(op) && own_read(op, oldr) == 1, "fmt %u: the old record is on the card", fi);
+    rd_snapshot();
+    memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
+    CHECK(app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK, "fmt %u: the copy session opens", fi);
+    w0 = rd_writes;
+    CHECK(stageA(900) && jrnapp_flush() == JRN_OK, "fmt %u: the copy's first flush", fi);
+    W = rd_writes - w0;
+    CHECK(own_read(op, newr) == 1 && memcmp(newr, oldr, 36) != 0, "fmt %u: the flush swapped the owner to the copy (%lu sectors in all)", fi, W);
+    for (k = 0; k <= W; k++) {
+      rd_restore(); card_remount();
+      memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+      if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900)) { bad++; continue; }
+      rd_cut_sectors = (long)k; rd_cut_torn = 0;
+      (void)jrnapp_flush();
+      rd_cut_sectors = -1; rd_cut_fired = 0;
+      f_mount(0, "", 0);
+      if (f_mount(&s_fs, "", 1) != FR_OK) { bad++; continue; }
+      r = own_read(op, cur);
+      if (r == 0) absent++;
+      else if (r == 1 && memcmp(cur, oldr, 36) == 0) kept_old++;
+      else if (r == 1 && memcmp(cur, newr, 36) == 0) took_new++;
+      else { bad++; printf("FAIL: fmt %u cut %lu: owner.pdo is neither old, new nor absent\n", fi, k); continue; }
+      memcpy(sv, orig, sizeof sv);
+      if (!app_reopen_path("/PokeDNA/X.sav")) continue;                 /* a deeper journal cut: the journal sweeps own that */
+      opened++;
+      if (jrnapp_tip() > tip0 && !(r == 1 && memcmp(cur, newr, 36) == 0)) { bad++; printf("FAIL: fmt %u cut %lu: the copy's record landed BEFORE its owner record\n", fi, k); }
+      tot = jrnapp_offer(&av, stop);
+      if (r == 1 && memcmp(cur, newr, 36) == 0 && tot != 0) { bad++; printf("FAIL: fmt %u cut %lu: X offered the COPY's history (%u)\n", fi, k, (unsigned)tot); }
+      if (!(r == 1 && memcmp(cur, newr, 36) == 0) && tot < 1) { bad++; printf("FAIL: fmt %u cut %lu: X lost its own offer (owner %s)\n", fi, k, r ? "old" : "absent"); }
+    }
+    CHECK(bad == 0, "fmt %u owner cut sweep (%lu cuts): %ld bad", fi, W + 1, bad);
+    CHECK(kept_old > 0 && took_new > 0, "fmt %u: the sweep saw both the old and the new record (old %ld new %ld absent %ld opened %ld)", fi, kept_old, took_new, absent, opened);
+    printf("  owner cut sweep fmt %u: %lu cuts, old %ld, new %ld, absent %ld, journal opened %ld, bad %ld\n", fi, W + 1, kept_old, took_new, absent, opened, bad);
+  }
+}
+
 static void t_owner_everdrive_never_writes(void) {
   FILINFO fi;
   card_fresh(FM_FAT);
@@ -2251,6 +2315,7 @@ int main(int argc, char** argv) {
     CHECK(app_world(file), "app world"); t_owner_copy_not_offered();
     CHECK(app_world(file), "app world"); t_owner_rename_loses_offer_once();
     CHECK(app_world(file), "app world"); t_owner_everdrive_never_writes();
+    CHECK(app_world(file), "app world"); t_owner_cut_sweep();
     CHECK(app_world(file), "app world"); t_owner_copy_keeps_swap_half();
     CHECK(app_world(file), "app world"); t_swap_pair_chords();
     CHECK(app_world(file), "app world"); t_swap_pair_straddle();
