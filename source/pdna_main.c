@@ -216,7 +216,7 @@ static uint16_t g_box_swap_gen = 0;
  * change all funnel there), so anything the box hub keeps across a visit (VRAM icon skip, wallpaper cache,
  * hover memo) is stale the moment it moves. 2 B, wraps harmlessly (checked together with a content sum). */
 uint16_t EWRAM_BSS g_rom_epoch;
-#ifndef PDNA_DELTA
+#ifndef PDNA_DELTA  /* P452-B */
 /* P452-B2: what the last SUCCESSFUL SD-rung app_icon_rom_open() opened, so the next open can be skipped when nothing it
  * depends on moved. The key stores the SLOT (not the path: no 128 B copy) -- the skip f_stats app_rom_path(slot).
  * valid: 1 only after a full open that reached the icon-table success return (never a chrome-only return). Cleared by
@@ -2588,7 +2588,7 @@ bool app_rom_path_set(PkGame game, const char* path) {
   if (i < 0 || i >= 3) return false;
   if (!path) path = "";
   if (strlen(path) >= (size_t)GB_ROM_PATH_MAX) return false;
-#ifndef PDNA_DELTA
+#ifndef PDNA_DELTA  /* P452-B */
   s_iokey.valid = 0;               /* P452-B2: a changed registration can never be skipped over (map.c clears/sets paths too) */
 #endif
   int k = 0;
@@ -3535,7 +3535,7 @@ static void app_icon_cache_resolve(const RomCtx* rc_ok, bool deep) {
   icon_rung_log(rc_ok, true);
 }
 
-#ifndef PDNA_DELTA
+#ifndef PDNA_DELTA  /* P452-B */
 /* Which game's ROM the PC grid wants icons from this open: a concrete registered Gen-3 era for the PC place wins,
  * anything else falls back to the save's own game (g_game); a GB save kind never guesses (E6 D7). Factored out of
  * app_icon_rom_open (P452-B2) so the skip test and the open compute the SAME answer. noinline: its SeRoms stays off
@@ -3572,6 +3572,7 @@ static bool __attribute__((noinline)) icon_open_skip(void) {
 
 static void __attribute__((noinline)) icon_open_key_drop(void) {
   s_iokey.valid = 0;
+  art_session_set_rom_token(0);   /* P452-B5: the ROM identity is unknown now -- no memoized hash may be reused */
 }
 
 /* Record the key of the open that just succeeded (called right before its resolve). A failed stat leaves valid 0. */
@@ -3581,12 +3582,14 @@ static void __attribute__((noinline)) icon_open_key_arm(PkGame slot, PkGame want
   s_iokey.art_off = (uint8_t)g_rom_art_off; s_iokey.want = (uint8_t)want;
   s_iokey.game = (uint8_t)g_game; s_iokey.slot = (uint8_t)slot;
   s_iokey.valid = 1;
+  /* P452-B5: identity token of the open ROM file = hash of the slot + size + stamps (never 0) */
+  art_session_set_rom_token(art_fnv1a(art_fnv1a(0x811C9DC5u, &s_iokey, 8), &s_iokey.slot, 1) | 1u);
 }
 #endif
 
 static void app_icon_rom_open(void) {
   g_rom_epoch++;                  /* P452-A: MUST stay the first statement (box-hub keep/skip caches key on it) */
-#ifndef PDNA_DELTA
+#ifndef PDNA_DELTA  /* P452-B */
   /* P452-B2: the SECOND statement. Same SD ROM, same save game, same art switch -> keep the open handle and every
    * registration it made (no f_close/f_open/fastseek, no memsets, no artbuf_claim); the cache verdict is still
    * re-resolved because icons.bin may have been re-extracted since. */
@@ -9176,7 +9179,9 @@ static bool art_extract_run(u32* out_elapsed_ms, u32* out_kbs10, bool* out_cance
    * just finished verifying, never one still in flight. */
   {
     uint32_t rom_fnv = 0;
-    if (!art_rom_fnv(s_iconrom_ctx.read, s_iconrom_ctx.ctx, s_iconrom_ctx.size, &rom_fnv)) {
+    artbuf_claim();   /* P452-B5: art_rom_fnv fills mon_decomp, one 4 KiB window per read */
+    if (!art_rom_fnv(s_iconrom_ctx.read, s_iconrom_ctx.ctx, s_iconrom_ctx.size, &rom_fnv,
+                     (uint8_t*)mon_decomp, ART_ROM_FNV_WINDOW_BYTES)) {
       log_line("art extract: could not hash the rom for art.idx");
       goto out;
     }

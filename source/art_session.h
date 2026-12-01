@@ -70,4 +70,10 @@ const char* art_session_why(void);
 
 void art_session_invalidate(void);
 
+/* P452-B5: tell the resolver which ROM file is open (a nonzero identity token the caller derives from the file's slot,
+ * size and stamps; 0 = never memoize). The resolver then keeps the ROM's sampled FNV VALUE across resolves so a second
+ * save open does not re-read the ROM; art.idx is still read and compared on every resolve, and a call with a DIFFERENT
+ * token (a registration passes 0) drops the stored value. Pure memo of a number, never of a verdict. */
+void art_session_set_rom_token(uint32_t token);
+
 #endif /* ART_SESSION_H */

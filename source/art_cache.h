@@ -86,6 +86,8 @@ typedef struct {
 /* ---- FNV-1a (32-bit, the standard offset basis / prime) ------------------------- */
 #define ART_FNV1A_INIT 0x811c9dc5u
 uint32_t art_fnv1a(uint32_t seed, const void* data, uint32_t len);
+#define ART_ROM_FNV_WINDOWS 16u
+#define ART_ROM_FNV_WINDOW_BYTES 4096u
 
 /* FNV-1a over 16 sampled 4 KiB windows spread evenly across the ROM — the same idea
  * tools/stamp_rom_windows.py + pdna_romver.c use for sampled-window stamping (a
@@ -96,7 +98,10 @@ uint32_t art_fnv1a(uint32_t seed, const void* data, uint32_t len);
  * to. Returns false (leaving *out unset) if any window's read fails or rom_size is
  * too small to hold even one 4 KiB window — callers must treat that as "cannot
  * stamp/verify this ROM", never as a hash of zero. */
-bool art_rom_fnv(RomReadFn read, void* ctx, uint32_t rom_size, uint32_t* out);
+bool art_rom_fnv(RomReadFn read, void* ctx, uint32_t rom_size, uint32_t* out, uint8_t* buf, uint32_t buflen);
+/* P452-B5: `buf`/`buflen` is the caller's scratch (a window is read in pieces of at most buflen;
+ * the GBA passes the claimed 8 KiB mon_decomp so each window is ONE multi-sector f_read instead of
+ * 16 pieces of 256 B). The value does not depend on buflen. buf == NULL or buflen == 0 -> false. */
 
 /* Pack/unpack exactly ART_IDX_HEAD_BYTES / ART_IDX_KIND_BYTES bytes, little-endian. */
 void art_idx_head_write(const ArtIdxHead* h, uint8_t out[ART_IDX_HEAD_BYTES]);

@@ -22,6 +22,7 @@
 
 #include "art_cache.h"
 
+static uint8_t hbuf[4096];
 static int fails = 0, checks = 0;
 #define CHK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 
@@ -67,7 +68,7 @@ static uint32_t build_one_kind_idx(uint8_t* buf, const char rom_code[4], uint8_t
 static void t_good(void) {
   fill_rom(1);
   uint32_t rfnv;
-  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv), "good: rom fnv failed");
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv, hbuf, 256), "good: rom fnv failed");
 
   uint8_t buf[ART_IDX_HEAD_BYTES + ART_IDX_KIND_BYTES];
   uint32_t len = build_one_kind_idx(buf, "BPEE", 0, 1 /*ROM_EMERALD*/, FAKE_ROM_SIZE, rfnv,
@@ -200,20 +201,20 @@ static void t_index_disagrees_with_payload(void) {
 static void t_rom_fnv(void) {
   fill_rom(7);
   uint32_t a, b;
-  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &a), "romfnv: first call failed");
-  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &b), "romfnv: second call failed");
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &a, hbuf, 256), "romfnv: first call failed");
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &b, hbuf, 256), "romfnv: second call failed");
   CHK(a == b, "romfnv: not deterministic (%08x vs %08x)", a, b);
 
   /* flip one byte inside a sampled window (offset 0 is always sampled: anchor for
    * w=0 is 0) and the hash must change — "same game, different dump" must be caught. */
   s_rom[10] ^= 0xFF;
   uint32_t c;
-  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &c), "romfnv: third call failed");
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &c, hbuf, 256), "romfnv: third call failed");
   CHK(c != a, "romfnv: a changed byte in a sampled window went undetected");
 
   /* too-small ROM: fails closed rather than hashing a short/garbage window */
   uint32_t d;
-  CHK(!art_rom_fnv(rom_read, 0, 100, &d), "romfnv: a ROM smaller than one window must fail");
+  CHK(!art_rom_fnv(rom_read, 0, 100, &d, hbuf, 256), "romfnv: a ROM smaller than one window must fail");
 }
 
 int main(void) {

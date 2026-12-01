@@ -7,12 +7,26 @@
 #include "artbuf.h"  /* mon_decomp — the shared 8 KiB scratch, reused for FNV streaming */
 #include "rmbl.h"    /* rmbl_pause/resume — freeze the motor across every SD transfer   */
 #include "log.h"
+#include "sys.h"    /* EWRAM_BSS */
 
 /* One memo slot per kind: 0 = not yet checked this epoch, 1 = checked, ready to
  * serve, -1 = checked, refused. IWRAM .bss, ART_KIND_COUNT (8) bytes — well inside
  * the "no new IWRAM buffer over ~256 B" guidance (DESIGN.md Sec 4.2's own ceiling
  * for its OWN suggested additions; this is 8 B). */
 static int8_t s_verdict[ART_KIND_COUNT];
+
+/* P452-B5: the memoized ROM FNV VALUE (never a verdict). kind_ready re-reads art.idx and re-compares every time, so a fresh
+ * extraction or a different art.idx is seen at once; only the 16-window hash of the SAME ROM file is kept, so a second
+ * save open does not re-read 64 KiB of ROM. s_rom_tok: bit 31 = s_rom_fnv holds a value, bits 0-30 = the caller's identity
+ * token for the open ROM (0 = no memo allowed). 8 B, EWRAM. The value is stored only after art_idx_matches_rom passed. */
+#define ROM_TOK_HAVE 0x80000000u
+static uint32_t EWRAM_BSS s_rom_tok;
+static uint32_t EWRAM_BSS s_rom_fnv;
+
+void art_session_set_rom_token(uint32_t token) {
+  token &= ~ROM_TOK_HAVE;
+  if (token != (s_rom_tok & ~ROM_TOK_HAVE)) s_rom_tok = token;   /* a different identity (or 0) drops the stored value */
+}
 
 /* WHY the last kind_ready() answered the way it did, as a short phrase for the log.
  * Every failure below already wrote a distinct log line EXCEPT the two most common
@@ -119,17 +133,22 @@ static bool kind_ready(ArtKind k, const RomCtx* rc, bool deep) {
     if (!row) { s_why = "this kind was never extracted"; break; }
 
     if (rc && rc->kind != ROM_NONE) {
-      uint32_t rom_fnv;
-      if (!art_rom_fnv(rc->read, rc->ctx, rc->size, &rom_fnv)) {
-        s_why = "could not hash the open rom";
-        log_line("art cache: could not hash the open rom to cross-check art.idx");
-        break;
+      uint32_t rom_fnv = s_rom_fnv;
+      bool memo = (s_rom_tok & ROM_TOK_HAVE) != 0 && (s_rom_tok & ~ROM_TOK_HAVE) != 0;
+      if (!memo) {
+        artbuf_claim();   /* P452-B5: the hash below fills mon_decomp, one 4 KiB window per read */
+        if (!art_rom_fnv(rc->read, rc->ctx, rc->size, &rom_fnv, (uint8_t*)mon_decomp, ART_ROM_FNV_WINDOW_BYTES)) {
+          s_why = "could not hash the open rom";
+          log_line("art cache: could not hash the open rom to cross-check art.idx");
+          break;
+        }
       }
       if (!art_idx_matches_rom(&head, rc, rom_fnv)) {
         s_why = "art.idx is for a DIFFERENT rom";
         log_line("art cache: art.idx does not match the currently open rom");
         break;
       }
+      if (!memo && (s_rom_tok & ~ROM_TOK_HAVE) != 0) { s_rom_fnv = rom_fnv; s_rom_tok |= ROM_TOK_HAVE; }
     }
     /* No rc: no ROM is open this session, so there is nothing to cross-check
      * against — the cache is trusted on ITS OWN validity alone (DESIGN.md Sec 4.1:

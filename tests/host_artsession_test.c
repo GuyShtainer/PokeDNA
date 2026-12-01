@@ -34,6 +34,7 @@
 void rmbl_pause(void) {}
 void rmbl_resume(void) {}
 
+static uint8_t hbuf[4096];
 static int fails = 0, checks = 0;
 #define CHK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 
@@ -109,7 +110,7 @@ static void t_good_with_matching_rom(void) {
   fresh_card();
   fill_rom(1);
   uint32_t rfnv;
-  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv), "good/rom: rom fnv failed");
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv, hbuf, 256), "good/rom: rom fnv failed");
   for (uint32_t i = 0; i < ICONS_BYTES; i++) s_icons[i] = (uint8_t)(i * 5 + 2);
   CHK(write_raw(ART_DIR "/icons.bin", s_icons, ICONS_BYTES), "good/rom: icons.bin write failed");
   write_good_idx("BPEE", 2, 1, FAKE_ROM_SIZE, rfnv);
@@ -123,7 +124,7 @@ static void t_good_with_matching_rom(void) {
 static void t_wrong_rom(void) {
   fill_rom(2);
   uint32_t rfnv;
-  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv), "wrong_rom: rom fnv failed");
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv, hbuf, 256), "wrong_rom: rom fnv failed");
   RomCtx base; memset(&base, 0, sizeof base);
   base.read = rom_read; base.ctx = 0; base.size = FAKE_ROM_SIZE;
   memcpy(base.code, "BPEE", 5); base.version = 1; base.kind = 1;
@@ -246,6 +247,61 @@ static void t_shallow_skips_content_check(void) {
       "deep: the SAME tampered file must still be refused by the full FNV check");
 }
 
+/* ---- P452-B5: only the hash VALUE is memoized, never a verdict ---------------------- */
+static unsigned s_rom_reads;
+static bool rom_read_counted(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  s_rom_reads++;
+  return rom_read(ctx, off, dst, len);
+}
+static void t_b5_memo(void) {
+  fill_rom(3);
+  uint32_t rfnv, rfnv_small;
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv, hbuf, 4096), "b5: 4K-window hash failed");
+  CHK(art_rom_fnv(rom_read, 0, FAKE_ROM_SIZE, &rfnv_small, hbuf, 256), "b5: 256B-chunk hash failed");
+  CHK(rfnv == rfnv_small, "b5: 4 KiB windows and 256 B chunks must hash identically");
+  RomCtx rc; memset(&rc, 0, sizeof rc);
+  rc.read = rom_read_counted; rc.ctx = 0; rc.size = FAKE_ROM_SIZE;
+  memcpy(rc.code, "BPEE", 5); rc.version = 2; rc.kind = 1;
+
+  /* token 0: never memoized, every resolve re-reads the ROM */
+  fresh_card(); art_session_set_rom_token(0);
+  for (uint32_t i = 0; i < ICONS_BYTES; i++) s_icons[i] = (uint8_t)(i * 7 + 3);
+  CHK(write_raw(ART_DIR "/icons.bin", s_icons, ICONS_BYTES), "b5: icons.bin");
+  write_good_idx("BPEE", 2, 1, FAKE_ROM_SIZE, rfnv);
+  s_rom_reads = 0;
+  CHK(art_session_icons_ready(&rc), "b5: token 0 first resolve must be ready");
+  unsigned first = s_rom_reads;
+  CHK(first == 16, "b5: expected 16 window reads, got %u", first);
+  art_session_invalidate(); s_rom_reads = 0;
+  CHK(art_session_icons_ready(&rc), "b5: token 0 second resolve must be ready");
+  CHK(s_rom_reads == 16, "b5: token 0 must re-hash every time (%u)", s_rom_reads);
+
+  /* a token: the second resolve does NOT read the ROM */
+  art_session_set_rom_token(0x1234u); art_session_invalidate(); s_rom_reads = 0;
+  CHK(art_session_icons_ready(&rc), "b5: token resolve 1 ready");
+  CHK(s_rom_reads == 16, "b5: first tokened resolve hashes once (%u)", s_rom_reads);
+  art_session_invalidate(); s_rom_reads = 0;
+  CHK(art_session_icons_ready(&rc), "b5: token resolve 2 ready");
+  CHK(s_rom_reads == 0, "b5: second tokened resolve must reuse the value (%u reads)", s_rom_reads);
+
+  /* the same token re-armed keeps it; a DIFFERENT token drops it */
+  art_session_set_rom_token(0x1234u); art_session_invalidate(); s_rom_reads = 0;
+  CHK(art_session_icons_ready(&rc) && s_rom_reads == 0, "b5: same token keeps the value");
+  art_session_set_rom_token(0x4321u); art_session_invalidate(); s_rom_reads = 0;
+  CHK(art_session_icons_ready(&rc) && s_rom_reads == 16, "b5: a different token must re-hash (%u)", s_rom_reads);
+
+  /* NO stale verdict: art.idx removed -> not ready even with a memoized value; re-written -> ready again */
+  f_unlink(ART_IDX_PATH); art_session_invalidate(); s_rom_reads = 0;
+  CHK(!art_session_icons_ready(&rc), "b5: art.idx gone must be NOT ready despite the memo");
+  write_good_idx("BPEE", 2, 1, FAKE_ROM_SIZE, rfnv); art_session_invalidate();
+  CHK(art_session_icons_ready(&rc), "b5: a fresh extraction must be seen (ready)");
+
+  /* a fresh art.idx stamped for ANOTHER rom is refused against the memoized value (compare happens every time) */
+  write_good_idx("BPEE", 2, 1, FAKE_ROM_SIZE, rfnv ^ 1u); art_session_invalidate();
+  CHK(!art_session_icons_ready(&rc), "b5: art.idx of another ROM must be refused with the memo present");
+  art_session_set_rom_token(0);
+}
+
 int main(void) {
   t_good_no_rom();
   t_good_with_matching_rom();
@@ -255,6 +311,7 @@ int main(void) {
   t_no_idx_at_all();
   t_memoization();
   t_shallow_skips_content_check();
+  t_b5_memo();
   printf("%d checks, %d fail%s\n", checks, fails, fails == 1 ? "" : "s");
   return fails ? 1 : 0;
 }
