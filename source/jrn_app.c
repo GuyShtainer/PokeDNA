@@ -37,13 +37,14 @@ static JaImg EWRAM_BSS s_ai;   /* the image accessor's context */
 static void ja_event(const char* what, int rc) { s_ev_what = what; s_ev_rc = rc; s_ev_new = 1; }
 
 /* ---- #425 / 4250 (D1): which save file the history belongs to --------------------------------------------------------
- * An owner record <root>/o/<16 hex key>.pdo (OUTSIDE the ring folder: the ring directory never changes after its first fill,
- * journal.h:22-28; <root>/o is made with <root>/r at the first fill, journal.c mkdir_redirect_dir): "PDOW", FNV-1a 32 of the full path (ASCII case-folded), the 24-char base name
+ * An owner record <root>/r/<16 hex key>.pdo (OUTSIDE the ring folder: the ring directory never changes after its first fill,
+ * journal.h:22-28; it lives beside the redirects in <root>/r, made at the first fill: a NEW directory in <root> or a change to
+ * the first-fill sequence of the frozen engine is worse, see host_journal_cut_test): "PDOW", FNV-1a 32 of the full path (ASCII case-folded), the 24-char base name
  * (NUL padded; only for the log line), CRC32 of the preceding 32 bytes. A torn / foreign / short file reads as "no owner" (the
  * legacy behaviour). Read and written ONLY after the write_ok gate of the opens (an Everdrive never writes it). The writer is
  * sf_write_verified (.tmp, byte-compare, swap); it runs before the session's first record reaches the card (flush / chain). */
 #define JA_OWN_EXT    ".pdo"
-#define JA_OWN_DIR    JA_ROOT "/o"
+#define JA_OWN_DIR    JA_ROOT "/r"
 #define JA_OWN_LEN    36u
 #define JA_OWN_CRCOFF 32u
 enum { JA_OWN_NONE = 0, JA_OWN_SAME = 1, JA_OWN_OTHER = 2 };
@@ -88,7 +89,7 @@ static int ja_own_build(uint8_t out[JA_OWN_LEN]) {
 static void ja_own_path(char out[JRN_PATH_MAX]) {
   char hex[17];
   uint32_t n = 0;
-  const char* r = JA_ROOT "/o/";
+  const char* r = JA_ROOT "/r/";
   jrn_key_hex(s_j.key, hex);
   while (*r) out[n++] = *r++;
   memcpy(out + n, hex, 16); n += 16u;
@@ -131,7 +132,7 @@ static int ja_own_sync(void) {
   if (s_own.st == JA_OWN_SAME || s_j.readonly) return 1;
   if (ja_own_build(mine) != 0) return 1;
   ja_own_path(p);
-  (void)f_mkdir(JA_OWN_DIR);                                  /* a journal older than <root>/o: FR_EXIST / failure surfaces in the write */
+  (void)f_mkdir(JA_OWN_DIR);                                  /* a journal older than <root>/r: FR_EXIST / failure surfaces in the write */
   while (s_own.st != JA_OWN_SAME && s_own.tries < 3u) {
     s_own.tries++;
     if (sf_write_verified(p, mine, JA_OWN_LEN) == SF_OK) s_own.st = JA_OWN_SAME;

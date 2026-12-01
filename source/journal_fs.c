@@ -232,10 +232,10 @@ int jrnfs_clear_key(const char* root, uint64_t key) {
     if (fr == FR_OK) removed++;
     else if (fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;   /* a card error: stop, the journal is whatever it still is */
   }
-  { /* 4250: the owner record (<root>/o/<hex>.pdo, outside the ring folder) goes with the history, with its .tmp (best effort) */
+  { /* 4250: the owner record (<root>/r/<hex>.pdo, outside the ring folder) goes with the history, with its .tmp (best effort) */
     uint32_t m = 0;
     while (root[m] && m < JRN_PATH_MAX - 28u) { p[m] = root[m]; m++; }
-    memcpy(p + m, "/o/", 3); m += 3u;
+    memcpy(p + m, "/r/", 3); m += 3u;
     memcpy(p + m, hex, 16); m += 16u;
     memcpy(p + m, ".pdo", 5);                                     /* incl. the NUL */
     (void)f_unlink(p);

@@ -377,12 +377,12 @@ static void t_crossed_still_floors_app_offer(void) {
 /* 4250 (D1): the history knows which save FILE it was recorded on. A copy (same identity, other path) is never offered the
  * original's edits; a PC rename loses the offer until the renamed file is edited (and never offers a wrong history). */
 static int app_reopen_path(const char* path) { return jrnapp_open(&RA, sv, slot, sb2, false, true, path) == JA_OK; }
-static int own_path(char out[80]) {                          /* <ROOT>/o/<the one key's 16 hex>.pdo: OUTSIDE the ring folder (F1) */
+static int own_path(char out[80]) {                          /* <ROOT>/r/<the one key's 16 hex>.pdo: OUTSIDE the ring folder (F1) */
   DIR d; FILINFO fi;
   out[0] = 0;
   if (f_opendir(&d, ROOT) != FR_OK) return 0;
   while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) {
-    if ((fi.fattrib & AM_DIR) && strlen(fi.fname) == 16) { snprintf(out, 80, "%s/o/%s.pdo", ROOT, fi.fname); break; }
+    if ((fi.fattrib & AM_DIR) && strlen(fi.fname) == 16) { snprintf(out, 80, "%s/r/%s.pdo", ROOT, fi.fname); break; }
   }
   f_closedir(&d);
   return out[0] != 0;

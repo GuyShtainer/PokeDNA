@@ -194,7 +194,7 @@ static void t_owner_copy_not_offered(void) {
   edit(0x0900, 6, 0x11, "Bag", 0);
   CHECK(jrnapp_flush() == JRN_OK, "flush");
   jrn_key_hex(gb_journal_key(&S), hex);
-  snprintf(op, sizeof op, ROOT "/o/%s.pdo", hex);
+  snprintf(op, sizeof op, ROOT "/r/%s.pdo", hex);
   CHECK(f_stat(op, &fi) == FR_OK && fi.fsize == 36, "the owner record (36 B) landed");
   memcpy(img, orig, sizeof img);
   CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, true, "/PokeDNA/t-copy.gb") == JA_OK, "open the COPY");
