@@ -463,6 +463,15 @@ static bool slot_game_ok(const uint8_t* save, uint32_t size, int slot, uint32_t*
      * resolves toward READ-ONLY. The lenient call (the OTHER slot) stays exempt so it never claims a rejection. */
     if ((strict || (id != 0 && id != 4 && id != 13)) &&
         gen3_checksum(sec, G3_SECTOR_DATA_SIZE) != rd16(sec + G3_OFF_CHECKSUM)) return false;
+    /* P470 LOCK F7 (3640): the game sums only the per-id size (3884 / 3848 / 2000 for ids 0 / 4 / 13, the largest
+     * per-game sizes), so a sector relabelled id 0/4/13 that really holds a longer block (an id-swapped SB1 sector)
+     * passes the 3968-byte sum above yet fails the game's. Genuine sectors have zero bytes past those sizes, so
+     * in strict mode demand them: a nonzero tail only ever resolves toward READ-ONLY. */
+    if (strict && (id == 0 || id == 4 || id == 13)) {
+      uint32_t from = (id == 0) ? 3884u : (id == 4) ? 3848u : 2000u;
+      for (uint32_t t = from; t < (uint32_t)G3_SECTOR_DATA_SIZE; t++)
+        if (sec[t] != 0) return false;
+    }
     *last = rd32(sec + G3_OFF_COUNTER);
   }
   return true;
@@ -515,7 +524,20 @@ bool gen3_parse_into(const uint8_t* save, uint32_t size, Gen3SaveInfo* out,
     bool other_ok = out->slot_valid[o] && slot_game_ok(save, size, o, &lo, false);
     bool ours_ok  = slot_game_ok(save, size, slot, &ls, true);
     out->game_loads_other = other_ok && (!ours_ok || lo >= ls);   /* a tie is uncertain -> lock; genuine slots never tie */
-    out->ours_rejected    = other_ok && !ours_ok; }
+    out->ours_rejected    = other_ok && !ours_ok;
+    /* P470 LOCK F5 (3640): the game reads the slot gSaveCounter % 2 (pret CopySaveSlotData), the counter being the
+     * last-sector counter of the slot it picked. A slot whose counter parity differs from its position is read from
+     * the OTHER slot, so editing this one edits a copy the game does not load. PokeDNA writes slots in place and
+     * never touches G3_OFF_COUNTER, so this cannot lock a genuine (or PokeDNA-written) save.
+     * The term uses the LENIENT pass (ours_len, a superset of ours_ok): the brief's `ours_ok &&` left 4 fuzz residuals
+     * where only the strict tail test failed; a lenient pass is exactly "the game probably accepts it". */
+    uint32_t ll = 0;
+    bool ours_len = ours_ok || slot_game_ok(save, size, slot, &ll, false);
+    if (ours_ok) ll = ls;
+    out->counter_parity = ours_len && ((ll & 1u) != (uint32_t)slot);
+    if (out->counter_parity) out->game_loads_other = true;
+    /* P470 LOCK F6 (3640): both slots pass and share the last-sector counter -> the game's pick is uncertain. */
+    out->counter_tie = other_ok && ours_ok && lo == ls; }
 
   /* Count distinct valid sections in the chosen slot. */
   for (int id = 0; id < G3_SECTORS_PER_SLOT; id++)
