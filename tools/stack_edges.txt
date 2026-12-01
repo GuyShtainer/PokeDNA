@@ -41,27 +41,29 @@
 #   nboxes=0 last_box_is_party=4 start_box=8 is_bank=12 has_start=13 wp_count=16
 #   records=20 menu_block=24 get_name=28 set_name=32 get_wp=36 set_wp=40 can_edit=44
 #   commit=48 mark_dirty=52 note_add=56 note_box=60 capacity=64
+#   (P470 WALK appends open_party_strip=108; the offsets between 64 and 108 are declared by
+#   their own BoxSource.<field> @N lines below.)
 #
 # Assignment sites (grep that reproduces this list: `grep -rn "\.records *=\|\.get_name *=\|
 # \.set_name *=\|\.get_wp *=\|\.set_wp *=\|\.can_edit *=\|\.commit *=\|\.mark_dirty *=\|
-# \.note_add *=\|\.note_box *=\|\.capacity *=" source/` finds exactly these and no others --
+# \.note_add *=\|\.note_box *=\|\.capacity *=\|\.open_party_strip *=" source/` finds exactly these and no others --
 # checked against source/pdna_bank.c, source/pdna_gen12.c, source/pdna_main.c, the only
 # three files that ever populate a BoxSource):
-#   records    -> pdna_bank.c:295 pdna_gen12.c:565 pdna_main.c:8509  (3 sources)
-#   get_name   -> pdna_bank.c:297 pdna_gen12.c:567 pdna_main.c:8511
-#   set_name   -> pdna_bank.c:298 pdna_gen12.c:568 pdna_main.c:8512
-#   get_wp     -> pdna_bank.c:299 pdna_gen12.c:569 pdna_main.c:8513
-#   set_wp     -> pdna_bank.c:300 pdna_gen12.c:570 pdna_main.c:8514
-#   can_edit   -> pdna_bank.c:301 pdna_gen12.c:571 pdna_main.c:8515
-#   commit     -> pdna_bank.c:302 pdna_gen12.c:572 pdna_main.c:8516
-#   mark_dirty -> pdna_bank.c:303 pdna_gen12.c:573 pdna_main.c:8517
-#   note_add   -> pdna_main.c:8518 (pcsrc_note_add; the bank leaves it NULL, the GB source
+#   records    -> pdna_bank.c:1114 pdna_gen12.c:711 pdna_main.c:10748  (3 sources)
+#   get_name   -> pdna_bank.c:1116 pdna_gen12.c:713 pdna_main.c:10750
+#   set_name   -> pdna_bank.c:1117 pdna_gen12.c:714 pdna_main.c:10751
+#   get_wp     -> pdna_bank.c:1118 pdna_gen12.c:723 pdna_main.c:10752
+#   set_wp     -> pdna_bank.c:1119 pdna_gen12.c:724 pdna_main.c:10753
+#   can_edit   -> pdna_bank.c:1120 pdna_gen12.c:725 pdna_main.c:10754
+#   commit     -> pdna_bank.c:1121 pdna_gen12.c:737 pdna_main.c:10755
+#   mark_dirty -> pdna_bank.c:1122 pdna_gen12.c:738 pdna_main.c:10756
+#   note_add   -> pdna_main.c:10757 (pcsrc_note_add; the bank leaves it NULL, the GB source
 #                 sets it to 0 explicitly, pdna_gen12.c:574 -- every call site in pdna_box.c
 #                 is `if (src->note_add) src->note_add(...)`, so only the one live
 #                 implementation matters)
-#   note_box   -> pdna_gen12.c:575 (gbsrc_note_box; guarded the same way, only the GB
+#   note_box   -> pdna_gen12.c:740 (gbsrc_note_box; guarded the same way, only the GB
 #                 source sets it -- pdna_bank.c/pdna_main.c never do)
-#   capacity   -> pdna_gen12.c:576 (gbsrc_capacity; guarded the same way)
+#   capacity   -> pdna_gen12.c:741 (gbsrc_capacity; guarded the same way)
 #
 # `AppSrcOps`/`g_src_ops` (k_gb_ops/k_gb_ops_ro, pdna_gen12.c:2429/2452) is a SEPARATE
 # dispatch table but is not reached from any function on the top-5 chains today
@@ -276,6 +278,12 @@ BoxSource.can_enter_move @100 in pdna_box -> gbsrc_can_enter_move
 # second predecessor, so this does not hit the multi-predecessor struct-field-load
 # blind spot the can_rename/can_boxops family has tripped elsewhere.
 BoxSource.box_names_supported @104 in pdna_box -> gbsrc_box_names_supported
+# BACKLOG #134 (P470 WALK): BoxSource.open_party_strip, appended at the struct's NEW END
+# (pdna_box.h, same offset-stability rule) -- offset 108, box_names_supported@104 (a
+# pointer, the previous last field) + 4 = 108. Only pc_box_source() (pdna_main.c:10758)
+# assigns it (pcp_open_party_strip); the Bank and GB sources leave it NULL (memset), and
+# pdna_box.c's two PARTY-tab call sites run it only `if (src->open_party_strip)`.
+BoxSource.open_party_strip @108 in pdna_box -> pcp_open_party_strip
 # 2026-09-14 (the "stuck choosing the .gbc" cart fix): gb_art_source.c's SD read shim
 # calls its GbArtIo.fn progress callback between reads. pdna_main.c's gb_reg_progress
 # is the ONLY implementation ever stored there (app_register_gb_rom, its restore

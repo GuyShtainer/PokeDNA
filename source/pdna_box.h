@@ -98,7 +98,7 @@ typedef struct {
   bool (*move_within)(int box, int slot, int dst_box);                      /* (GB,GB) different-box drop = a within-save move */
 } BoxXferOps;
 
-typedef struct {
+typedef struct BoxSource {
   int  nboxes;
   bool last_box_is_party;    /* GB sources expose the party as one extra pseudo-box at
                               * nboxes-1 ("GB PARTY"); it has no ordinal, so the banner
@@ -211,7 +211,16 @@ typedef struct {
    * Appended at the END, same offset-stability rule can_rename/can_boxops/
    * can_enter_move above document (tools/stack_edges.txt is keyed by byte offset). */
   bool (*box_names_supported)(void);
+  /* BACKLOG #134 (P470 WALK): the PARTY-tab strip opener. Set ONLY by the Gen-3 PC source
+   * (pc_box_source -> pcp_open_party_strip); the Bank and the GB source leave it NULL, so
+   * pdna_box.c's two call sites run it only through this pointer when non-NULL. Appended
+   * at the END (offset 108), same offset-stability rule as box_names_supported above. */
+  void (*open_party_strip)(struct BoxSource* src, int box, int* cur, bool* need_full);
 } BoxSource;
+
+/* The PC's party-strip opener (pdna_box.c); installed into BoxSource.open_party_strip by
+ * pc_box_source() in pdna_main.c. Refuses a Bank source itself (belt and braces). */
+void pcp_open_party_strip(BoxSource* src, int box, int* cur, bool* need_full);
 
 /* Game-faithful box screen over `src`: a left PKMN DATA panel + a 6x5 icon grid on
  * a wallpaper, with a ◄ box-name ► banner. D-pad moves the cursor, L/R (and LEFT/

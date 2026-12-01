@@ -10755,6 +10755,7 @@ static BoxSource pc_box_source(void) {
   s.commit     = app_commit_pc;
   s.mark_dirty = app_mark_pc_dirty;
   s.note_add   = pcsrc_note_add;            /* a mon dropped into the PC auto-registers in the dex */
+  s.open_party_strip = pcp_open_party_strip;   /* B134: PC only; Bank/GB leave it NULL */
   return s;
 }
 
