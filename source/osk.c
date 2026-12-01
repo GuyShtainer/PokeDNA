@@ -152,7 +152,7 @@ static void osk_render(const char* prompt, const char* buf, int len, int cpos,
   pv->valid = true;
 }
 
-static bool osk_core(const char* prompt, const char* initial, char* out, int cap, bool allow_empty) {
+static bool osk_core(const char* prompt, const char* initial, char* out, int cap, bool allow_empty, int max_glyphs) {
   char buf[OSK_MAXLEN + 1];
   int len = 0;
   buf[0] = 0;
@@ -197,6 +197,7 @@ static bool osk_core(const char* prompt, const char* initial, char* out, int cap
     if (k & KEY_SELECT) { snd_back(); key_repeat_mask(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); return false; }
     else if (k & KEY_START) {
       if (len < 1 && !allow_empty) { snd_deny(); warn = "Name cannot be empty"; }
+      else if (!u8w_commit_ok(buf, initial ? initial : "", max_glyphs)) { snd_deny(); warn = "Too many letters"; }
       else {
         snd_ok();
         /* Glyph-boundary-safe by construction (u8w_copy_capped), not just a plain
@@ -213,10 +214,10 @@ static bool osk_core(const char* prompt, const char* initial, char* out, int cap
      * this logic to drift out of sync with what ships. `icap`, not `cap`, bounds
      * the write: `buf`'s own storage is what must never overflow, and `icap` is
      * already the tighter of `buf`'s real size and the caller's `cap`. */
-    else if (k & KEY_A) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_INSERT, KB[cr][cc]); }
-    else if (k & KEY_B) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_DELETE, 0); }
-    else if (k & KEY_L) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_LEFT,   0); }
-    else if (k & KEY_R) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_RIGHT,  0); }
+    else if (k & KEY_A) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_INSERT, KB[cr][cc], max_glyphs); }
+    else if (k & KEY_B) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_DELETE, 0, max_glyphs); }
+    else if (k & KEY_L) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_LEFT,   0, max_glyphs); }
+    else if (k & KEY_R) { u8w_apply_key(buf, &len, &cpos, OSK_MAXLEN, icap, U8W_OP_RIGHT,  0, max_glyphs); }
     else if (k & KEY_UP)    { cr = (cr == 0) ? OSK_ROWS - 1 : cr - 1; }
     else if (k & KEY_DOWN)  { cr = (cr + 1) % OSK_ROWS; }
     else if (k & KEY_LEFT)  { int rl = rowlen(cr); cc = (cc == 0) ? rl - 1 : cc - 1; }
@@ -224,9 +225,12 @@ static bool osk_core(const char* prompt, const char* initial, char* out, int cap
   }
 }
 
+bool osk_input_glyphs(const char* prompt, const char* initial, char* out, int cap, int max_glyphs) {
+  return osk_core(prompt, initial, out, cap, false, max_glyphs);
+}
 bool osk_input(const char* prompt, const char* initial, char* out, int cap) {
-  return osk_core(prompt, initial, out, cap, false);
+  return osk_core(prompt, initial, out, cap, false, 0);
 }
 bool osk_search(const char* prompt, const char* initial, char* out, int cap) {
-  return osk_core(prompt, initial, out, cap, true);
+  return osk_core(prompt, initial, out, cap, true, 0);
 }

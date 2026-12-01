@@ -255,7 +255,7 @@ static bool hof_species_editor(uint8_t gen, uint16_t* dex) {
  * contract), so this only needs to copy a non-empty result back. */
 static bool hof_nick_editor(char* nick, int cap) {
   char out[GBH_NICK_CAP];
-  if (!osk_input("NICKNAME", nick, out, sizeof out)) return false;
+  if (!osk_input_glyphs("NICKNAME", nick, out, sizeof out, GB_NICK_GLYPHS)) return false;
   int n = cap - 1;
   if (n > (int)sizeof out - 1) n = (int)sizeof out - 1;
   int i = 0;

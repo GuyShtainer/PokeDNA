@@ -284,7 +284,8 @@ void gbedit_press(GbEditMon* e, int f, bool has_sidecar, bool* dv_warned) {
   if (kind == GBE_K_TEXT) {
     char cur[GB_TEXT_MAX], out[GB_TEXT_MAX], bad[GB_GLYPH_MAX];
     gbe_value(e, f, cur, sizeof cur);
-    if (!osk_input(gbe_label_of(e, f), cur, out, sizeof out)) return;
+    if (!osk_input_glyphs(gbe_label_of(e, f), cur, out, sizeof out,
+                          f == GBE_NICK ? GB_NICK_GLYPHS : GB_OT_GLYPHS)) return;
     if (gbe_set_text(e, f, out, bad)) { snd_edit(); return; }
     snd_deny();
     if (bad[0]) msg_wait(PDNA_GBEDIT_BADCHARSET_TITLE, UI_WARN, PDNA_GBEDIT_BADCHARSET_L1, bad);

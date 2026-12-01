@@ -296,7 +296,7 @@ static void gbtr_edit_row(GbTrainer* t, bool gen1, int kind) {
       char b[GB_TEXT_MAX];        /* t.name is char[GB_TEXT_MAX]; UTF-8 decoded,
                                     * a truncated buffer here silently drops glyphs
                                     * (P1b review D1) */
-      if (osk_input("TRAINER NAME", t->name, b, sizeof b)) {
+      if (osk_input_glyphs("TRAINER NAME", t->name, b, sizeof b, GB_OT_GLYPHS)) {
         bool renamed = strcmp(t->name, b) != 0;   /* same text = untouched record (keeps the no-op memcmp honest) */
         strcpy(t->name, b);
         /* #366 D3/D4: both real cards (g1card_paint / g2card_paint_upper) draw name_raw, the GB-encoded

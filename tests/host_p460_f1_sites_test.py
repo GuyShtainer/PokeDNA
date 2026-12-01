@@ -4,6 +4,7 @@
 
 Text-level pins on the REAL source (pdna_gen12.c / pdna_gbtrainer.c / ... do not compile on the host).
 Every pin has a MUTANT: the same text with the fix reverted must make the pin fail.
+  4300 the four name-entry sites call osk_input_glyphs with 7 / 7 / (nick 10 | ot 7) / 10; osk START arm calls u8w_commit_ok.
   4270 gb_session_ops_install passes note 0 to app_src_readonly_set (a native GB mon is not a "Converted copy").
 """
 from __future__ import annotations
@@ -48,8 +49,29 @@ def p_4270(f: dict) -> str | None:
     return None
 
 
+def p_4300(f: dict) -> str | None:
+    want = [("pdna_gbtrainer.c", r'osk_input_glyphs\(\s*"TRAINER NAME"[^;]*?,\s*GB_OT_GLYPHS\s*\)'),
+            ("pdna_gbflags.c", r'osk_input_glyphs\(\s*"RIVAL NAME"[^;]*?,\s*GB_OT_GLYPHS\s*\)'),
+            ("pdna_gbedit.c", r'osk_input_glyphs\([^;]*?f\s*==\s*GBE_NICK\s*\?\s*GB_NICK_GLYPHS\s*:\s*GB_OT_GLYPHS\s*\)'),
+            ("pdna_gbhof.c", r'osk_input_glyphs\(\s*"NICKNAME"[^;]*?,\s*GB_NICK_GLYPHS\s*\)')]
+    for fn, rx in want:
+        if not re.search(rx, strip(f[fn]), flags=re.S):
+            return f"{fn}: name entry does not call osk_input_glyphs with the glyph limit"
+    if re.search(r"\bosk_input\(", strip(f["pdna_gbtrainer.c"]) + strip(f["pdna_gbflags.c"]) + strip(f["pdna_gbedit.c"]) + strip(f["pdna_gbhof.c"])):
+        return "a GB name site still calls the unlimited osk_input"
+    osk = strip(f["osk.c"])
+    if not re.search(r"else if\s*\(\s*!\s*u8w_commit_ok\(\s*buf\s*,\s*initial\s*\?\s*initial\s*:\s*\"\"\s*,\s*max_glyphs\s*\)", osk):
+        return "osk.c START arm does not check u8w_commit_ok(buf, seed, max_glyphs)"
+    return None
+
+
 # (name, pin, [(file, old, new)])
 PINS = [
+    ("4300", p_4300, [("pdna_gbtrainer.c", "osk_input_glyphs(", "osk_input("),
+                      ("pdna_gbflags.c", "GB_OT_GLYPHS)", "GB_NICK_GLYPHS)"),
+                      ("pdna_gbedit.c", "GBE_NICK ? GB_NICK_GLYPHS : GB_OT_GLYPHS", "GBE_NICK ? GB_OT_GLYPHS : GB_OT_GLYPHS"),
+                      ("pdna_gbhof.c", "osk_input_glyphs(", "osk_input("),
+                      ("osk.c", "!u8w_commit_ok(buf", "!(1 || u8w_commit_ok(buf")]),
     ("4270", p_4270, [("pdna_gen12.c", "app_src_readonly_set(pdna_gen12_why_locked, 0);",
                        'app_src_readonly_set(pdna_gen12_why_locked, "Converted copy");')]),
 ]
@@ -69,7 +91,7 @@ def main() -> int:
     files = {n: rd(n) for n in {m[0] for p in PINS for m in p[2]} | {"pdna_gen12.c"}}
     for name, fn, muts in PINS:
         files = {n: rd(n) for n in {"pdna_gen12.c", "pdna_gbtrainer.c", "pdna_gbflags.c", "pdna_gbedit.c",
-                                    "pdna_gbhof.c", "pdna_box.c"}}
+                                    "pdna_gbhof.c", "pdna_box.c", "osk.c"}}
         err = fn(files)
         check(err is None, f"{name}: {err}")
         for k, (fname, old, new) in enumerate(muts):
