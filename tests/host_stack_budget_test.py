@@ -3293,6 +3293,41 @@ def test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_pro
 
 
 
+def test_p470_memo_key_is_per_active_rule_set_and_denials_credit_only_path_ancestors():
+    """Review D3 (memo key (fn, active) is load-bearing) and D5 (an applied denial is credited only
+    to an ancestor on the current path)."""
+    E = {"R": {"a_anc", "z_pc"}, "a_anc": {"box"}, "z_pc": {"box"}, "box": {"strip"}, "strip": set()}
+    S = {"R": 10, "a_anc": 10, "z_pc": 10, "box": 100, "strip": 1000}
+    tot, path, _c = sb.deepest_from("R", E, S, {}, denied=[("a_anc", "strip")])
+    check("memo keyed per active rule set: the PC path through the shared box keeps strip (a key by fn alone gives 120)",
+          tot == 1120, tot)
+    check("the printed path follows the PC branch through box to strip (path key matches the memo key)",
+          _path_names(path) == ["R", "z_pc", "box", "strip"], _path_names(path))
+    check("the denied branch alone drops strip (10+100)",
+          sb.deepest_from("a_anc", E, S, {}, denied=[("a_anc", "strip")])[0] == 110)
+    # the same shape inside a declared recursive SCC {s1, s2}: the denied callee hangs off s2
+    E2 = {"R": {"a_anc", "z_pc"}, "a_anc": {"s1"}, "z_pc": {"s1"}, "s1": {"s2"}, "s2": {"s1", "strip"},
+          "strip": set()}
+    S2 = {"R": 10, "a_anc": 10, "z_pc": 10, "s1": 50, "s2": 50, "strip": 1000}
+    scc = {"s1": (200, frozenset({"s1", "s2"})), "s2": (200, frozenset({"s1", "s2"}))}
+    tot2, path2, _c2 = sb.deepest_from("R", E2, S2, {}, scc_of=scc, denied=[("a_anc", "strip")])
+    check("SCC memo keyed per active rule set: the PC path keeps strip through the component (10+10+200+1000)",
+          tot2 == 1220, tot2)
+    check("SCC: the denied branch alone drops strip (10+200)",
+          sb.deepest_from("a_anc", E2, S2, {}, scc_of=scc, denied=[("a_anc", "strip")])[0] == 210)
+    check("SCC: the printed path reaches strip on the PC branch", "strip" in _path_names(path2), _path_names(path2))
+    # D5: two rules name one callee from different ancestors; only A is on a path to it
+    E3 = {"main": {"A", "B"}, "A": {"X"}, "X": {"C"}, "B": set(), "C": set()}
+    S3 = {"main": 8, "A": 8, "X": 8, "B": 8, "C": 8}
+    rules = [("A", "C"), ("B", "C")]
+    applied = set()
+    sb.top_n_chains("main", E3, S3, {}, n=3, denied=rules, denied_applied=applied)
+    check("D5: the denial is credited to A only (X -> C under A), never to B",
+          applied == {("A", "X", "C")}, applied)
+    check("D5: the dead rule (B, C) is therefore reported dead",
+          sb.dead_denied_rules(rules, applied) == ["B -> C"], sb.dead_denied_rules(rules, applied))
+
+
 def _scope_fixture():
     """main -> bank -> box -> strip and main -> pc -> box: the denial `bank` hides `strip`, whose ONE
     guarded call site sits in `box` (one `bl <strip>`)."""
@@ -3556,6 +3591,7 @@ def main():
     test_p470_denied_from_proofs_missing_token_or_file_fail_loudly()
     test_p470_denied_from_parses_and_malformed_line_is_an_error()
     test_p470_real_edges_denied_rules_are_the_two_bank_party_strip_pairs_and_proofs_hold()
+    test_p470_memo_key_is_per_active_rule_set_and_denials_credit_only_path_ancestors()
     test_p470_denied_from_scope_ties_the_rule_to_its_one_guarded_call_site()
     test_p470_main_fatal_wiring_on_the_real_elf()
     test_p470_heavy_exemption_is_max_merged_not_fatal_and_never_lowers_the_deepest()
