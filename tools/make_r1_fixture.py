@@ -21,10 +21,10 @@ from a real corpus record instead of hand-building 80 encrypted bytes:
      it re-decodes the result and fails unless species == 6, level == 20 and the checksum holds.
      Every other field (PID, OT id/name, IVs, EVs, met data) is the donor's own, unchanged.
 
-STATUS (lane p470-tool, 2026-12-01): the image rebuilds, but dgb_shots.py --r1-xfer cannot use it yet:
-BACKLOG #246 retired the PASTE HERE route into a Game Boy save, so the chain never reaches the
-KEEP AS IS / MAKE LEGAL screen (now only reached via the Bank-drop arm). Keep this as the recipe for
-the Charizard-L20 seed; rewrite the chain before wiring it.
+STATUS (lane p470-endfix-b, 2026-12-02): dgb_shots.py --r1-xfer is now a BANK-DROP chain (BACKLOG #246 retired the
+PASTE HERE route): it plants this seed as /PokeDNA/bank/box02.box slot 0 in a --vsd image, carries it from the Bank onto a
+Gold box and reaches KEEP AS IS / MAKE LEGAL through gb_bank_down_g3. It needs only the seed (`--seed-only`, `--level 40`
+builds the sweep's L40 mutant seed); the fused image (Gold + Emerald row) is the vehicle.
 
 THE FUSE COMMANDS (fuse_sav.py first, then fuse_gb.py: fuse_gb appends its directory last):
 
@@ -120,7 +120,7 @@ def cc(out: Path, main_c: Path) -> None:
         + [str(SOURCE / name) for name in CORE_SOURCES] + ["-o", str(out)])
 
 
-def build_seed(work: Path, emerald_sav: Path) -> Path:
+def build_seed(work: Path, emerald_sav: Path, level: int = LEVEL) -> Path:
     save_copy = work / "Emerald.sav"
     shutil.copyfile(emerald_sav, save_copy)
     extract = work / "extract_gen3_record"
@@ -132,7 +132,7 @@ def build_seed(work: Path, emerald_sav: Path) -> Path:
     donor = work / "donor80.bin"
     run([str(extract), str(save_copy), str(donor), "--item", "0"])
     seed = work / "r1_seed80.bin"
-    run([str(helper), str(donor), str(seed), str(CHARIZARD), str(LEVEL)] + [str(m) for m in MOVES])
+    run([str(helper), str(donor), str(seed), str(CHARIZARD), str(level)] + [str(m) for m in MOVES])
     if seed.stat().st_size != 80:
         sys.exit(f"{seed}: expected exactly 80 bytes")
     return seed
@@ -140,18 +140,26 @@ def build_seed(work: Path, emerald_sav: Path) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--vehicle", type=Path, required=True, help="pokedna-delta-artless.gba (UNFUSED)")
+    ap.add_argument("--vehicle", type=Path, help="pokedna-delta-artless.gba (UNFUSED); not needed with --seed-only")
     ap.add_argument("--emerald-sav", type=Path, required=True, help="any ordinary Gen-3 .sav (copied, never opened rw)")
-    ap.add_argument("--gold-rom", type=Path, required=True)
-    ap.add_argument("--gold-sav", type=Path, required=True)
+    ap.add_argument("--gold-rom", type=Path)
+    ap.add_argument("--gold-sav", type=Path)
     ap.add_argument("--work", type=Path, required=True, help="scratch dir (created)")
-    ap.add_argument("--out", type=Path, required=True, help="the fused r1-xfer.gba to write")
+    ap.add_argument("--out", type=Path, help="the fused r1-xfer.gba to write")
+    ap.add_argument("--level", type=int, default=LEVEL, help="seed level (default 20; 40 is the sweep's L40 mutant)")
+    ap.add_argument("--seed-only", action="store_true", help="write only <work>/r1_seed80.bin (the Bank-drop chain plants it)")
     a = ap.parse_args(argv)
-    for p in (a.vehicle, a.emerald_sav, a.gold_rom, a.gold_sav):
-        if not p.is_file():
+    need = [a.emerald_sav] if a.seed_only else [a.vehicle, a.emerald_sav, a.gold_rom, a.gold_sav]
+    for p in need:
+        if p is None or not p.is_file():
             sys.exit(f"{p}: not a file")
+    if not a.seed_only and a.out is None:
+        sys.exit("--out is required unless --seed-only")
     a.work.mkdir(parents=True, exist_ok=True)
-    seed = build_seed(a.work, a.emerald_sav)
+    seed = build_seed(a.work, a.emerald_sav, a.level)
+    if a.seed_only:
+        print(f"seed  sha256 {sha256(seed)}  ({seed})")
+        return 0
     mid = a.work / "r1-sav.gba"
     run([sys.executable, "-I", str(TOOLS / "fuse_sav.py"), str(a.vehicle), str(a.work / "Emerald.sav"),
          "--clip", str(seed), "-o", str(mid)])

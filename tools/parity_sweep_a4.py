@@ -155,7 +155,8 @@ REGISTRY = [
     ("--b88-flags-d6", ["run_b88_flags_d6"], "full", [], None),
     ("--b114-yard", ["run_b114_yard"], "full", [], ["red", "gold"]),
     # UPDATE (lane p470-tool): the fixture is rebuildable (tools/make_r1_fixture.py) but the chain is dead
-# since #246 (no PASTE HERE on a GB cell); this row stays a shallow parity proof until it is rewritten.
+# since #246 (no PASTE HERE on a GB cell). --r1-xfer was rewritten as a Bank-drop chain (see SKIPPED_FLAGS);
+# --r1-xfer-red below still drives the retired PASTE route: still dead, not part of this lane.
 # CAVEAT (found during lane s179-a4's own A5 work): --r1-xfer's own docstring
     # requires a BESPOKE fused image (an ordinary Gen-3 .sav for the boot picker's row
     # 0 PLUS an 80-byte fuse_sav.py --clip Charizard-L20 seed PLUS one GB ROM+save) --
@@ -167,7 +168,6 @@ REGISTRY = [
     # rows that complete their full frame set. Not re-derived here (building the
     # exact Charizard-L20 clip needs either a hand-built 80-byte record or a real
     # save slot matching it, neither available inside this sweep's budget).
-    ("--r1-xfer", ["run_r1_xfer"], "full", [], None),
     ("--r1-xfer-red", ["run_r1_xfer_red"], "full", [], None),
     ("--s150-10", ["run_s150_10"], "full", [], None),
     ("--s150-10-two-bad", ["run_s150_10_two_bad"], "full", [], None),
@@ -249,6 +249,10 @@ REGISTRY.append(("--s150-8", ["run_s150_8_gen3_arm"], "full", [], None))
 # Flags SKIPPED outright: need a bespoke fixture pair this sweep does not attempt to
 # reconstruct (each reason is specific, not a blanket excuse).
 SKIPPED_FLAGS = [
+    ("--r1-xfer", ["run_r1_xfer"],
+     "P470-ENDFIX-B: now a Bank-drop chain that needs --r1-seed (tools/make_r1_fixture.py --seed-only) and builds its own "
+     "--vsd image; its own gate is the claim check (an L40 seed makes the KEEP AS IS / MAKE LEGAL claim fail, rc 1), not a "
+     "main-vs-lane PNG parity."),
     ("--s150-8-party", ["run_s150_8_party_vsd"],
      "raises RuntimeError with no --vsd attached (a PRIOR lane's own conversion, "
      "BACKLOG #174/#175 s150-8cd) -- A4 runs every flag WITHOUT --vsd by design, so "
