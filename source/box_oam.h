@@ -50,6 +50,15 @@ void boxoam_resume(void);
  * box contents. */
 void boxoam_load_box(const PkMon box[30]);
 
+/* P452-A: the decoded-wallpaper cache's home -- the 4,080 B of the g_entries borrow past the pose cache.
+ * boxoam_wp_cache() is NULL when the borrow isn't held (then pdna_box.c decodes exactly as before).
+ * boxoam_wp_cache_trusted(): the bytes there are ours -- written this visit, or no other borrower touched
+ * g_entries since our last exit (generation rule). boxoam_wp_cache_written(): the caller just stored a
+ * verified decode, so later hits THIS visit are trusted whatever the generation says. */
+uint8_t* boxoam_wp_cache(void);
+int      boxoam_wp_cache_trusted(void);
+void     boxoam_wp_cache_written(void);
+
 /* Phase-1 ROM-gated icons: the app registers an open RomMon on the user's own ROM
  * (fused, or a registered SD file) and the box streams the real 32x32 icons from it
  * whenever the compiled icon art is absent. NULL clears (cheap_reads then ignored).

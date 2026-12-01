@@ -56,12 +56,18 @@ typedef struct {
   uint16_t epoch;      /* g_rom_epoch when written                                          */
   uint16_t wp;         /* wallpaper id                                                      */
   uint16_t tbytes;     /* decoded tile bytes                                                */
-  uint32_t fnv;        /* FNV over map + palette + tiles as stored                          */
-  uint16_t first, cols, rows, used;   /* RomWpBase                                          */
-  uint8_t  rs;
-  uint8_t  pad[3];
+  uint32_t fnv;        /* bres_sum over map + palette + tiles as stored                     */
+  uint16_t first;      /* RomWpBase.first                                                   */
+  uint8_t  cols, rows, used, rs;      /* RomWpBase                                          */
+  uint8_t  pad[4];     /* 24 B total: the payload (map, palette, tiles) starts 4-aligned     */
 } WpCacheHdr;
 #define BRES_WP_MAGIC 0x57C3u
+#define BRES_WP_MAP_BYTES  720u      /* == ROM_WP_MAP_BYTES  (checked by _Static_assert in pdna_box.c) */
+#define BRES_WP_PAL_BYTES  96u       /* == 3 banks x 16 x 2 B                                          */
+#define BRES_WP_TAIL_BYTES 4080u     /* g_entries 19,456 - 15,360 pose cache - 16 canary                */
+/* Largest tile blob the tail can hold beside the header, map and palette (3,240 B; the measured
+ * worst case among the standard wallpapers is 3,072 B). A bigger one is simply not cached. */
+#define BRES_WP_TILES_CAP  (BRES_WP_TAIL_BYTES - 24u - BRES_WP_MAP_BYTES - BRES_WP_PAL_BYTES)
 
 /* Hit only if the header says so AND the borrow is trusted (we wrote it this visit, or gen_ok). */
 int bres_wp_hit(const WpCacheHdr* h, uint16_t epoch, uint16_t wp, int trusted,

@@ -33,6 +33,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "mon_icons_oam.h"   /* artless probe: are the OAM icons compiled in? */
 #include "item_icons.h"     /* item_icon_for: held-item markers in ITEM mode */
 #include "box_oam.h"        /* hardware-OAM icon/cursor/carry/marker rendering */
+#include "box_resume.h"     /* P452-A: bres_sum/bres_wp_hit + the wallpaper cache header */
 #include "pdna_origin_art.h" /* THE BANK IN PARALLEL: each cell in the art of its own era */
 #include "gb_art_source.h"   /* BACKLOG #263: GbArtBatch -- one ROM open + table validation per era pass */
 #include "sprite_era.h"      /* SePlace -- pdna_origin_art_set_place() on entry (E4) */
@@ -597,9 +598,57 @@ static void wp_blit_tile(const uint16_t* t64, int bx, int by, int rows) {
  * "read is a cart-bus memcpy, cheap" already takes. */
 #define WP_ROM_RETRIES 4   /* == wp_copy_verified's own attempt count, on purpose */
 
+/* P452-A: the decoded wallpaper survives in the g_entries borrow's 4,080 B tail (box_oam.c
+ * boxoam_wp_cache), so a return from the trainer card / dex / a chunk-carry uncover re-stages from RAM
+ * instead of decoding the ROM wallpaper again (twice, for verification) every time. ONLY a decode that
+ * already passed the two-pass verify above is ever stored; a hit needs the header's magic, the ROM-art
+ * epoch, the wallpaper id and a hash of map + palette + tiles to all agree, AND the borrow to be trusted
+ * (written this visit, or no other borrower touched g_entries since our last exit). A tile blob too big
+ * for the tail is not cached. Zero new EWRAM: the tail is a part of g_entries. */
+_Static_assert(ROM_WP_MAP_BYTES == BRES_WP_MAP_BYTES, "wp cache map size");
+_Static_assert(sizeof(uint16_t) * ROM_WP_PAL_BANKS * 16 == BRES_WP_PAL_BYTES, "wp cache palette size");
+_Static_assert(sizeof(WpCacheHdr) == 24, "wp cache header size");
+
+__attribute__((noinline))
+static bool wp_cache_load(int wp, uint32_t* tiles_bytes, uint16_t pal[ROM_WP_PAL_BANKS][16], RomWpBase* bs) {
+  const uint8_t* t = boxoam_wp_cache();
+  if (!t) return false;
+  const WpCacheHdr* h = (const WpCacheHdr*)(const void*)t;
+  const uint8_t* pay = t + sizeof(WpCacheHdr);
+  const uint32_t tb = h->tbytes;
+  if (tb == 0 || tb > BRES_WP_TILES_CAP || (tb & 3u)) return false;      /* bound BEFORE hashing */
+  const uint32_t fnv = bres_sum((const uint32_t*)(const void*)pay, (BRES_WP_MAP_BYTES + BRES_WP_PAL_BYTES + tb) / 4u);
+  if (!bres_wp_hit(h, g_rom_epoch, (uint16_t)wp, boxoam_wp_cache_trusted(), fnv)) return false;
+  memcpy(s_wp_map, pay, BRES_WP_MAP_BYTES);
+  memcpy(pal, pay + BRES_WP_MAP_BYTES, BRES_WP_PAL_BYTES);
+  memcpy(mon_decomp, pay + BRES_WP_MAP_BYTES + BRES_WP_PAL_BYTES, tb);   /* the draw reads the tiles there */
+  bs->first = h->first; bs->cols = h->cols; bs->rows = h->rows; bs->used = h->used; bs->rs = h->rs;
+  *tiles_bytes = tb;
+  return true;
+}
+
+__attribute__((noinline))
+static void wp_cache_store(int wp, uint32_t tb, const uint16_t pal[ROM_WP_PAL_BANKS][16], const RomWpBase* bs) {
+  uint8_t* t = boxoam_wp_cache();
+  if (!t) return;
+  WpCacheHdr* h = (WpCacheHdr*)(void*)t;
+  h->magic = 0;                                                         /* torn / refused store = no hit */
+  if (tb == 0 || tb > BRES_WP_TILES_CAP || (tb & 3u)) return;
+  uint8_t* pay = t + sizeof(WpCacheHdr);
+  memcpy(pay, s_wp_map, BRES_WP_MAP_BYTES);
+  memcpy(pay + BRES_WP_MAP_BYTES, pal, BRES_WP_PAL_BYTES);
+  memcpy(pay + BRES_WP_MAP_BYTES + BRES_WP_PAL_BYTES, mon_decomp, tb);
+  h->epoch = g_rom_epoch; h->wp = (uint16_t)wp; h->tbytes = (uint16_t)tb;
+  h->first = bs->first; h->cols = bs->cols; h->rows = bs->rows; h->used = bs->used; h->rs = bs->rs;
+  h->fnv = bres_sum((const uint32_t*)(const void*)pay, (BRES_WP_MAP_BYTES + BRES_WP_PAL_BYTES + tb) / 4u);
+  h->magic = BRES_WP_MAGIC;
+  boxoam_wp_cache_written();
+}
+
 static bool wp_rom_stage(const RomWallpaper* rw, int wp, uint32_t* tiles_bytes,
                          uint16_t pal[ROM_WP_PAL_BANKS][16], RomWpBase* bs, int* retries_io) {
   artbuf_claim();    /* E3 review BLOCKING 2: about to borrow+overwrite mon_decomp */
+  if (wp_cache_load(wp, tiles_bytes, pal, bs)) return true;     /* P452-A: already decoded + verified */
   int ok = 0;
   for (int a = 0; a < WP_ROM_RETRIES && !ok; a++) {
     if (!rom_wallpaper_map(rw, wp, s_wp_map)) { (*retries_io)++; continue; }
@@ -633,6 +682,7 @@ static bool wp_rom_stage(const RomWallpaper* rw, int wp, uint32_t* tiles_bytes,
     if (rom_wallpaper_pal(rw, wp, pal2) && memcmp(pal, pal2, sizeof(uint16_t) * ROM_WP_PAL_BANKS * 16) == 0) ok = 1;
     else (*retries_io)++;
   }
+  if (ok) wp_cache_store(wp, na, pal, bs);
   return ok != 0;
 }
 

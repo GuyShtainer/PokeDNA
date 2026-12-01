@@ -737,6 +737,10 @@ void app_pc_queue_note(int bank_box);
  * slots to the existing 1 px positional bob, exactly as it did before this cache
  * existed. */
 #define APP_BOX_SWAP_BYTES (30u * 512u)             /* == 15360 */
+/* P452-A: box_oam.c acquires the pose cache PLUS a 4,080 B tail (the decoded ROM wallpaper, see
+ * box_resume.h WpCacheHdr): 15,360 + 4,080 = 19,440 B, i.e. the whole buffer minus the 16-B canary --
+ * the same ask the map-list borrower makes. */
+#define APP_BOX_SWAP_ACQUIRE_BYTES (APP_BOX_SWAP_BYTES + 4080u)
 uint8_t* app_box_swap_acquire(uint32_t need);  /* NULL: too big, or already held */
 void     app_box_swap_release(void);
 /* The borrow's generation (P450-S5a, MAP-LISTS-DESIGN 3): bumped by every successful acquire and by every

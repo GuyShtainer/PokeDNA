@@ -224,6 +224,7 @@ static uint8_t  s_cache_ok[30];         /* 1 = s_swapcache's slot s holds a veri
 static BoxResume EWRAM_BSS s_resume;
 static uint16_t s_my_gen;
 static uint8_t  s_unver;
+static uint8_t  s_wp_fresh;      /* P452-A: the wallpaper tail was written this visit */
 #if PDNA_POSE_EXPERIMENT == 2 || PDNA_POSE_EXPERIMENT == 3
 /* Dedicated buffer -- see the PDNA_POSE_EXPERIMENT block above for why this is
  * SEPARATE from s_stage. Under 'B' it holds slot 0's real other-pose frame (content
@@ -924,7 +925,8 @@ void boxoam_enter(void) {
   /* The borrow ships again. The 2026-08-23 hardware A/B settled the question this was
    * disabled for: variant 'A' took this exact acquire and did this exact fill, and ran
    * CLEAN. The borrow was never the crash -- the transport was (see swap_cache_slot). */
-  s_swapcache = app_box_swap_acquire(APP_BOX_SWAP_BYTES);
+  s_wp_fresh = 0;
+  s_swapcache = app_box_swap_acquire(APP_BOX_SWAP_ACQUIRE_BYTES);
   if (s_swapcache) s_my_gen = app_box_swap_gen();          /* P452-A: our own acquire's generation */
   s_resume.gen_ok = (uint8_t)(s_swapcache ? bres_gen_ok(s_resume.gen_known, s_resume.gen, s_my_gen) : 0);
 #if PDNA_POSE_EXPERIMENT == 2
@@ -1074,6 +1076,10 @@ void boxoam_exit(void) {
   perf_rep_flush(PERF_REP_BOB);
   perf_rep_flush(PERF_REP_MON);   /* BACKLOG #263: pdna_box.c's "box.era" rollup */
 }
+
+uint8_t* boxoam_wp_cache(void) { return s_swapcache ? s_swapcache + APP_BOX_SWAP_BYTES : 0; }
+int      boxoam_wp_cache_trusted(void) { return s_swapcache && (s_wp_fresh || s_resume.gen_ok); }
+void     boxoam_wp_cache_written(void) { s_wp_fresh = 1; }
 
 void boxoam_suspend(void) { REG_DISPCNT &= ~DCNT_OBJ; REG_BLDCNT = 0; }
 void boxoam_resume(void)  { REG_DISPCNT |= DCNT_OBJ | DCNT_OBJ_1D; }
