@@ -3202,7 +3202,9 @@ int  app_box_resume_take(int box) {
 }
 void app_box_resume_clear(void) { g_resume_box = -1; g_resume_cell = -1; }
 
-bool app_confirm(const char* title, const char* l1) {
+/* The confirm's body: B_LINE is the footer's second row ("B = no" for every plain caller; a panel whose body names
+ * B's real action passes its own, so the two never disagree -- B456). */
+static bool app_confirm_b(const char* title, const char* l1, const char* b_line) {
   ui_clear();
   ui_panel(16, 44, 208, 74, UI_PANEL, UI_WARN);    /* framed destructive-confirm */
   /* Proportional and WRAPPED. At 8 px/glyph this panel was a 24-column budget that every
@@ -3214,12 +3216,14 @@ bool app_confirm(const char* title, const char* l1) {
   /* 96/106, not 98/110: the panel's bottom border is at y=117 and an 8 px row at 110 ran
    * into it — the "B = no" line was drawn half inside the frame. */
   ui_text(28, 96, UI_TEXT, "A = yes");
-  ui_text(28, 106, UI_DIM, "B = no");
+  ui_text(28, 106, UI_DIM, b_line);
   u16 k; do { vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
   bool yes = (k & KEY_A) != 0;
   if (yes) snd_ok(); else snd_back();
   return yes;
 }
+
+bool app_confirm(const char* title, const char* l1) { return app_confirm_b(title, l1, "B = no"); }
 
 /* ---- phase-1 ROM-gated icons: the fused ROM as the box's icon source ---------
  * When the compiled icon art is absent (the artless build), a ROM fused into this
@@ -10933,7 +10937,7 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
   bool yes;
   if (avail) {
     siprintf(l1, "%lu recorded step%s not in this save - re-apply? B = discard them.", (unsigned long)n, n == 1 ? " is" : "s are");
-    yes = app_confirm("Recorded steps found", l1);
+    yes = app_confirm_b("Recorded steps found", l1, PDNA_JRN_OFFER_B_FOOT);   /* B456: the footer says what the body says */
     if (!yes) { jrnapp_decline(); log_line("journal: offer declined (%lu steps)", (unsigned long)n); return; }
     int k = jrnapp_reapply();
     log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);
@@ -11013,6 +11017,7 @@ static void app_journal_after_save(void) {
 /* A rest point (a screen returned to the home loop, before any SAVE): the pending records go to disk, rumble paused,
  * content-verified by the engine; a failure is folded into the state and logged from here, never mid-drop. */
 static void app_journal_rest(void) {
+  app_iconrom_log_drain();                      /* B457: the ROM handle's reopen/retry line reaches the log at this rest point (no SD transfer is live here), not only at the browser's top */
   (void)jrnapp_flush();
   if (s_jrn_prepare_owed) {                     /* a verified save happened since: the next segment + any identity redirect */
     s_jrn_prepare_owed = false;

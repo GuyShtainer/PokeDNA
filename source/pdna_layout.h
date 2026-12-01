@@ -1544,6 +1544,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_XFER_PCQ_L1_ONE_FMT "%d Pokemon. Put it in now?"      /* #392c: exactly one queued copy */
 /* #407: the load-time offer whose FIRST recorded step is crossed (a transfer / Bank move): app_confirm wraps l1 to 2 lines at 184 px. The old text (80 chars + a 14-char name) ran to
  * three lines and the last ("A = forget them.") was clipped to "A =". %.10s of the step name ("Bank move" is 9); pinned at 10 x 'W' in host_textfit_test. */
+/* B456: the load-time re-apply offer's footer; its body says "B = discard them." (pdna_main.c app_journal_offer). */
+#define PDNA_JRN_OFFER_B_FOOT   "B = discard"
 #define PDNA_JRN_CROSSED_L1_FMT "Starts at a transfer (%.10s). Redo by hand; A forgets."
 
 #define PDNA_XFER_COPY_NOBACK_L1 "No transfer record: this copy"
