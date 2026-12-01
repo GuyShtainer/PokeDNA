@@ -5112,7 +5112,7 @@ static bool party_place_held(const uint8_t* held80, int target, int orig_box, in
 
 /* P460 #4260: what the last party-full deposit moved out of the party (the exact 100 B record, its index and
  * where it landed) so a declined transfer puts it back at that index. rec is also the undo's 100 B scratch. */
-static struct { uint8_t rec[100]; int8_t idx, box, slot; bool valid; } EWRAM_BSS s_dep;
+static struct { uint8_t rec[100]; int8_t idx, box, slot; bool valid; } s_dep EWRAM_BSS;   /* attribute AFTER the name: before it binds to the anonymous struct type and lands in IWRAM */
 
 /* BACKLOG #226: Gen-3 twin of gb_accept_down_party_deposit()'s own picker
  * (source/pdna_gen12.c gb_pick_party_slot) -- same PDNA_GBEDIT_PICKBOX_* row

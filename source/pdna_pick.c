@@ -764,8 +764,8 @@ static __attribute__((noinline)) void dex_setnat_call(bool on) { if (s_dex.setna
 static __attribute__((noinline)) uint8_t dex_getord_call(void) { return s_dex_ord.getord ? s_dex_ord.getord() : 0; }
 static __attribute__((noinline)) void    dex_setord_call(uint8_t v) { if (s_dex_ord.setord) s_dex_ord.setord(v); }
 /* P460 #4240: same one-call-site-per-hook technique for the raw dex pair. */
-static __attribute__((noinline)) void dex_rawget_call(uint8_t* out)      { s_dex_ord.rawget(out); }
-static __attribute__((noinline)) void dex_rawput_call(const uint8_t* in) { s_dex_ord.rawput(in); }
+static __attribute__((noinline, noclone)) void dex_rawget_call(uint8_t* out)      { s_dex_ord.rawget(out); }
+static __attribute__((noinline, noclone)) void dex_rawput_call(const uint8_t* in) { s_dex_ord.rawput(in); }
 static inline bool dex_raw_live(void) { return s_dex_ord.rawget && s_dex_ord.rawput; }
 
 static int dstate(uint16_t internal) { return dex_dget((int)pk_national_no(internal)); }
