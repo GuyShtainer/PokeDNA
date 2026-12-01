@@ -9239,7 +9239,7 @@ static int art_extract_screen(void) {
    * this phase actually extracts -- never the whole 9-kind design total, which does
    * not exist yet. */
   siprintf(kb, "%lu KB", (unsigned long)(ART_ICONS_TOTAL_BYTES / 1024u));
-  char l1[40]; siprintf(l1, "Icons, about %s, ~30s.", kb);
+  char l1[40]; siprintf(l1, "Icons, about %s, takes a while.", kb);
   if (!app_confirm("Extract art from ROM?", l1)) return AX_DECLINED;   /* P452-C D-1: only the save-open offer stores icdecl */
 
   /* THE EXTRACTION LATCH -- mandatory, and the single most dangerous invariant this

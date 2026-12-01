@@ -12,7 +12,9 @@ WITHOUT showing stale pixels:
   P3 held RIGHT sweep then release     : mid-hold the portrait box is empty; after release it paints; equals a tap path
 Frames are grouped by pixel hash over a window that spans the pose animation; "equal" means the SET of frames
 matches (the animation phase at a given instant legitimately differs between a cold entry and a return).
-Exit 1 if any pin fails.  Usage: p452a_shots.py OUTDIR  (needs PDNA_ROMS, the vehicle in the tree root)."""
+Exit 1 if any pin fails.  Usage: p452a_shots.py OUTDIR  (needs PDNA_ROMS, the vehicle in the tree root). C2 needs a vehicle built WITHOUT the Chikorita
+plant (`make delta-artless NOPLANT=1`, see the Makefile): the plant fills box 0 slots 26-29 with extra icons. Point
+P452A_VEH at that vehicle (path prefix, no .gba)."""
 import hashlib, os, shutil, sys, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
