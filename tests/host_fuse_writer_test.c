@@ -35,6 +35,10 @@ typedef DIR HDIR;
 #include "perf.h"
 #include "art_icons_cache.h"
 
+/* icon_store.c asks the fused-ROM reader whether the base is a fused image; the writer test never runs one. */
+bool fused_rom_present(uint32_t* size);
+bool fused_rom_present(uint32_t* size) { (void)size; return false; }
+
 /* icon_store's seams: the GPIO motor freeze, and the PC arena -- which the writer HOLDS for the whole
  * run, so a borrow while it runs must be refused (NULL) and the store must fall back. */
 #if PDNA_PERF
