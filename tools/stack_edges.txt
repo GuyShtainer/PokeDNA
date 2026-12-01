@@ -191,8 +191,11 @@
 # of s_stack_room_fn (same shape as the BoxSource.can_edit @44 hack above, not a real BoxSource).
 
 # P450-S5a (2026-11-30): +1 count-only caller, ml_scan_stats' progress callback (declared below); every variant gets it.
-count-only-max 54 variant=nor artless=1
-count-only-max 54 variant=nor
+# P451 (2026-12-01): +2 count-only callers, fuse_validate and fuse_game_fnv_read (source/fuse_core.c): both dispatch
+# through a RomReadFn/FuseKindFn PARAMETER, so the register cannot be traced to a literal-pool target and the
+# declaration is checked by site count only (same shape as rom_open's own read parameter). Every variant gets +2.
+count-only-max 56 variant=nor artless=1
+count-only-max 56 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
 # variant -- nor/nor-artless/sd are untouched by this lane, hence only this one line
@@ -204,9 +207,9 @@ count-only-max 54 variant=nor
 # beyond that, dex_page_begin_call (the pre-existing delta-only site #208 already
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
-count-only-max 56 variant=delta
+count-only-max 58 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
-count-only-max 55 variant=delta artless=1
+count-only-max 57 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -798,7 +801,7 @@ scan_one.constprop.0@rom_gbicon argsites=1 -> gb_art_read fused_gb_slice_read ic
 #   pdna_map.c:1799 fused_rom_read; :1837 rom_fatfs_read
 #   pdna_main.c:2271 g3x_fatfs_read; :2468 fused_rom_read; :2566/2748 iconrom_fatfs_read
 # Site count verified against this build's disassembly (1).
-rom_open argsites=1 -> fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read
+rom_open argsites=1 -> game_read fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read
 
 # rom_map.c's OWN rom_read_at(const RomCtx* c, ...) (rom_map.c:69, `c->read(c->ctx, off,
 # dst, len)`) -- the SAME RomCtx.read field the rom_open declaration right above fills in,
@@ -1287,7 +1290,7 @@ Br.rd @0 in br_byte,br_byte.part.0 -> gb_art_read fused_gb_slice_read gb_read
 # RomGbSprite.read above (the codec always decodes bytes rom_gbsprite.c already read
 # through that same class).
 
-RomCtx.read @0 in pin_shape_once,table_shape_ok,read_entry.constprop.0,read_small,read_verified.constprop.0,stage_and_expand,mr_region_enter,mr_region_next_view,rom_mon_open,rom_sprite_open,rom_text_open,art_icons_stream,rom_read_at -> fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read
+RomCtx.read @0 in pin_shape_once,table_shape_ok,read_entry.constprop.0,read_small,read_verified.constprop.0,stage_and_expand,mr_region_enter,mr_region_next_view,rom_mon_open,rom_sprite_open,rom_text_open,art_icons_stream,rom_read_at -> game_read fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read
 # rom_read_at (rom_map.c:69, `c->read(c->ctx, off, dst, len)`) was previously declared
 # `argsites=1` for the same reason g1_bs_verify/g2_bd_verify/g2_pp_verify above were --
 # the OLD resolver's linear scan couldn't attribute its site to a clean field (BACKLOG
@@ -2170,3 +2173,17 @@ MlPanelEnv.ask @24 in ml_ask -> mlp_ask
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress
+
+# P451 (fuse_core.c / fused_rom.c): the fused-image boot verdict. fuse_validate(read, ctx, ...)
+# is handed fused_rom.c's private raw_read and, for the retail-kind check, kind_check; it
+# wraps raw_read in the file-local GameWin so the game's offset 0 is the first game byte
+# (game_read). Sites counted from the source and re-checked against this build's disassembly:
+# fuse_validate calls `read` for the trailer and `kind` for the retail check; game_read
+# calls its GameWin.read (raw_read); fuse_game_fnv_read calls its `read` parameter (game_read);
+# kind_check hands game_read to rom_open (its list above and the RomCtx.read list carry it).
+fuse_validate argsites=2 -> raw_read kind_check
+fuse_game_fnv_read argsites=1 -> game_read
+# game_read's `g->read(...)` is the file-local GameWin.read, a RomReadFn at offset 0 (GameWin is private to fuse_core.c,
+# so the walker has no header to register it under); it is declared under the same @0 field key RomCtx.read uses, with
+# the ONE implementation it is ever given (fused_rom.c's raw_read, via fuse_validate's `read` parameter).
+RomCtx.read @0 in game_read -> raw_read

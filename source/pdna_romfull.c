@@ -156,6 +156,14 @@ static void commas(char* out, uint32_t v) {
   out[j] = 0;
 }
 
+/* The fused-data check's progress line on the third row. */
+static void fz_progress(uint32_t done) {
+  char t[40];
+  siprintf(t, PDNA_RVF_FUSE_RUN, (unsigned long)(done >> 20), (unsigned long)(FUSE_GAME_BYTES >> 20));
+  ui_fill_rect(0, PDNA_RVF_ROW3_Y, UI_SCR_W, 8, UI_BG);
+  ui_ptext_fit(BAND_X, PDNA_RVF_ROW3_Y, BAND_W, UI_TEXT, t);
+}
+
 void pdna_romfull_screen(void) {
   /* ~350 bytes of stack, and not one byte of .bss in either RAM: this build crashes at
    * boot once ~1,232 bytes of new IWRAM .bss appear and EWRAM has ~1.5 KB left, so the
@@ -304,8 +312,10 @@ void pdna_romfull_screen(void) {
      * cartridge: the appended game ROM was added after stamping and has no CRCs at all.
      * Say which denominator the percentage is against, or the line overstates the scan by
      * more than half. */
-    uint32_t fsz = 0u;
-    int   fused = fused_rom_present(&fsz);
+    /* P451: any fused record counts here (even a failed one: the appended bytes are still
+     * not covered by the stamped CRCs), not only a validated one. */
+    uint32_t fsz = FUSE_GAME_BYTES;
+    int   fused = (fused_rom_verdict() != FUSE_NONE);
 
     commas(num, g.bytes_verified);
     commas(num2, d->image_bytes);
@@ -495,10 +505,57 @@ void pdna_romfull_screen(void) {
              (unsigned long)PDNA_RV_TAIL_GUARD);
   }
 
-  while (1) {
-    VBlankIntrWait();
-    snd_vblank();
-    key_poll();
-    if (key_hit(KEY_A | KEY_B | KEY_START)) break;
+  {
+    /* P451 "Check fused game data": on an image with game data appended, A runs the FULL
+     * canonical CRC32 of the 16 MiB game against the trailer (boot only samples 64 KiB) and
+     * prints the verdict on the third row. The hint replaces "B back" only when the fused
+     * record is not zero; on a plain artless image nothing changes. */
+    const FuseVerdict fv = fused_rom_verdict();
+    const bool fz = (fv != FUSE_NONE);
+    if (fz) {
+      if (fv == FUSE_OK) strcpy(l3, PDNA_RVF_FUSE_HINT);
+      else               siprintf(l3, PDNA_RVF_FUSE_HINT_BAD, fuse_verdict_name(fv));
+      ui_fill_rect(0, PDNA_RVF_ROW3_Y, UI_SCR_W, 8, UI_BG);
+      ui_ptext_fit(BAND_X, PDNA_RVF_ROW3_Y, BAND_W, fv == FUSE_OK ? UI_DIM : UI_WARN, l3);
+      log_line("  fused game data: boot verdict %s", fuse_verdict_name(fv));
+    }
+    while (1) {
+      VBlankIntrWait();
+      snd_vblank();
+      key_poll();
+      if (key_hit(KEY_B | KEY_START)) break;
+      if (key_hit(KEY_A)) {
+        if (!fz) break;
+        {
+          FusedChk fc;
+          FusedChkState fst;
+          u16 clr;
+          int stopped = 0;
+          fc = fused_rom_check_begin(&fst);
+          while (fc == FUSED_CHK_RUNNING) {
+            fz_progress(fst.h.pos);
+            fc = fused_rom_check_step(&fst);
+            key_poll();
+            if (fc == FUSED_CHK_RUNNING && key_hit(KEY_B)) { stopped = 1; break; }
+          }
+          clr = (fc == FUSED_CHK_OK && !stopped) ? UI_OK : (fc == FUSED_CHK_MISMATCH ? CLR_BAD : UI_WARN);
+          ui_fill_rect(0, PDNA_RVF_ROW3_Y, UI_SCR_W, 8, UI_BG);
+          ui_ptext_fit(BAND_X, PDNA_RVF_ROW3_Y, BAND_W, clr,
+                       fc == FUSED_CHK_OK       ? PDNA_RVF_FUSE_OK :
+                       fc == FUSED_CHK_MISMATCH ? PDNA_RVF_FUSE_DIFF :
+                       stopped                  ? PDNA_RVF_FUSE_STOP : PDNA_RVF_FUSE_NONE);
+          if (fc == FUSED_CHK_OK) snd_save(); else if (fc == FUSED_CHK_MISMATCH) snd_error(); else snd_back();
+          log_line("  fused game data: full CRC32 check %s",
+                   fc == FUSED_CHK_OK ? "OK" : fc == FUSED_CHK_MISMATCH ? "MISMATCH" :
+                   stopped ? "stopped" : "unavailable");
+        }
+        /* any further key leaves; the result stays on screen */
+        while (1) {
+          VBlankIntrWait(); snd_vblank(); key_poll();
+          if (key_hit(KEY_A | KEY_B | KEY_START)) break;
+        }
+        break;
+      }
+    }
   }
 }
