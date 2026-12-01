@@ -20,9 +20,11 @@
 #include "gen3_box.h"
 #include "img_stage.h"
 #include "jrn_app.h"
+#include "savefile.h"
 
 /* jrn_app.c is compiled in (its log/rumble deps stubbed): the load-time OFFER (jrnapp_offer) is pinned on the real source. */
-void log_line(const char* fmt, ...) { (void)fmt; }
+static int g_d7_again;                                     /* P8-S: savefile.c's D7 refusal line, counted (the log is otherwise dropped) */
+void log_line(const char* fmt, ...) { if (fmt && strstr(fmt, "AGAIN")) g_d7_again++; }
 void rmbl_pause(void) {}
 void rmbl_resume(void) {}
 
@@ -554,13 +556,56 @@ static int edge_intact(unsigned a) {
   }
   return 1;
 }
-static void t_owner_cut_sweep_edge(void) {
+/* P8-S step 3 (the C3 question: "the copy's next save was refused after 1 / 1 / 2 cuts"). Is <root>/r/ itself damaged after a torn
+ * directory extension? FatFs links a new directory cluster into the chain BEFORE it clears it (dir_next: create_chain, then dir_clear);
+ * a cut between leaves a chain whose tail cluster is still raw card content. FAT: lookups stop at the first 0x00 slot, so a file
+ * created beyond it is written, closed and then NOT FOUND (and the verify of the owner .tmp fails). exFAT: the chain ends in a free
+ * cluster and readdir fails (FR_INT_ERR). Returns 1 = r/ is blind (readdir fails, or a file created in it is not found), 0 = r/ works. */
+static int r_dir_blind(void) {
+  DIR dd; FILINFO fno; FRESULT rr; FIL w; UINT bw = 0; int blind = 0;
+  if (f_opendir(&dd, "/PokeDNA/journal/r") != FR_OK) return 1;
+  while ((rr = f_readdir(&dd, &fno)) == FR_OK && fno.fname[0]) { }
+  f_closedir(&dd);
+  if (rr != FR_OK) return 1;
+  if (f_open(&w, "/PokeDNA/journal/r/zz-probe-p8s.tmp", FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return 1;
+  (void)f_write(&w, "x", 1, &bw);
+  (void)f_close(&w);
+  if (f_stat("/PokeDNA/journal/r/zz-probe-p8s.tmp", 0) != FR_OK) blind = 1;
+  else (void)f_unlink("/PokeDNA/journal/r/zz-probe-p8s.tmp");
+  return blind;
+}
+/* FAT16 / FAT32 only: zero every cluster after the first in r/'s directory chain that still holds the card's raw 0xA5 fill (what
+ * dir_clear would have written). rd_sector pokes the card directly; the volume is remounted after. */
+static void r_dir_clear_tail(void) {
+  DIR dd; DWORD c, guard;
+  unsigned csz;
+  if (f_opendir(&dd, "/PokeDNA/journal/r") != FR_OK) return;
+  c = dd.obj.sclust; csz = s_fs.csize;
+  f_closedir(&dd);
+  for (guard = 0; guard < 64u && c >= 2u; guard++) {
+    unsigned char* fat;
+    DWORD nx;
+    if (s_fs.fs_type == FS_FAT32) { fat = rd_sector((unsigned)(s_fs.fatbase + (c * 4u) / 512u)); nx = (fat[(c * 4u) % 512u] | (fat[(c * 4u) % 512u + 1] << 8) | (fat[(c * 4u) % 512u + 2] << 16)) & 0x0FFFFFFFu; }
+    else { fat = rd_sector((unsigned)(s_fs.fatbase + (c * 2u) / 512u)); nx = fat[(c * 2u) % 512u] | (fat[(c * 2u) % 512u + 1] << 8); }
+    if (nx < 2u || nx >= 0xFFF0u) break;
+    if (rd_sector((unsigned)(s_fs.database + (nx - 2u) * csz))[0] == 0xA5) { unsigned q; for (q = 0; q < csz; q++) memset(rd_sector((unsigned)(s_fs.database + (nx - 2u) * csz + q)), 0, 512); }
+    c = nx;
+  }
+  f_mount(0, "", 0); (void)f_mount(&s_fs, "", 1);
+}
+/* `reboot` = 1: a power cut IS a reboot, so the D7 lockout ring (RAM) is cleared before each cut's reopen, as on the console. 0 = the
+ * ring survives every cut of the sweep (what the C3 sweep did by accident). The copy's refused next save is ATTRIBUTED (P8-S step 3):
+ *   d7  = the lockout ring refused an owner heal (savefile.c 'AGAIN': a heal of this pair already completed in this process)
+ *   rdr = r/ itself is damaged: readdir of the folder fails, (FR_INT_ERR from a chain that runs into a free cluster: the exFAT extension tear, R3)
+ *   oth = neither. */
+static void edge_sweep(int reboot) {
   static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
   unsigned fi, a;
   for (fi = 0; fi < 3; fi++) {
-    long bad = 0, cuts = 0, jr_off = 0, cp_off = 0;
+    long bad = 0, cuts = 0, jr_off = 0, cp_off = 0, cp_d7 = 0, cp_rdr = 0, cp_oth = 0, cp_ok_after_reset = 0, cp_cured = 0;
     for (a = 0; a <= EDGE_FILES; a++) {
       unsigned long w0, W, k;
+      int stg, d7_now;
       memcpy(sv, orig, sizeof sv); (void)read_pc(pc);
       card_fresh(fmts[fi]); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
       CHECK(app_reopen_path("/PokeDNA/X.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(300) && jrnapp_flush() == JRN_OK, "edge fmt %u a %u: X session", fi, a);
@@ -573,6 +618,7 @@ static void t_owner_cut_sweep_edge(void) {
       W = rd_writes - w0;
       for (k = 0; k <= W; k++) {
         rd_restore(); card_remount();
+        if (reboot) sf_alias_heal_session_reset();
         memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
         if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900)) { bad++; continue; }
         rd_cut_sectors = (long)k; rd_cut_torn = 256;
@@ -586,14 +632,37 @@ static void t_owner_cut_sweep_edge(void) {
         memcpy(sv, orig, sizeof sv);
         if (!app_reopen_path("/PokeDNA/X.sav")) jr_off++;      /* the accepted residual: the journal reads as damaged and stays off */
         memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
-        if (!app_reopen_path("/PokeDNA/X-copy.sav") || jrnapp_prepare(&RA, sb2, false) != JRN_OK || !stageA(900) || jrnapp_flush() != JRN_OK) cp_off++;
+        g_d7_again = 0;
+        stg = !app_reopen_path("/PokeDNA/X-copy.sav") ? 1 : jrnapp_prepare(&RA, sb2, false) != JRN_OK ? 2 : !stageA(900) ? 3 : jrnapp_flush() != JRN_OK ? 4 : 0;
+        if (stg) {
+          cp_off++;
+          d7_now = g_d7_again;
+          sf_alias_heal_session_reset();               /* the next boot: does the SAME card now take the copy's save? (no = a damage, yes = the ring) */
+          memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+          if (app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900) && jrnapp_flush() == JRN_OK) cp_ok_after_reset++;
+          if (d7_now) cp_d7++;
+          else if (r_dir_blind() != 0) {
+            cp_rdr++;                                  /* r/ itself is damaged: see r_dir_blind */
+            if (fmts[fi] != FM_EXFAT) {                /* the targeted proof: clear the extension cluster the tear skipped and the SAME card takes the save */
+              r_dir_clear_tail();
+              sf_alias_heal_session_reset();
+              memcpy(sv, orig, sizeof sv); (void)read_pc(pc); imgf_clear(&F);
+              if (app_reopen_path("/PokeDNA/X-copy.sav") && jrnapp_prepare(&RA, sb2, false) == JRN_OK && stageA(900) && jrnapp_flush() == JRN_OK) cp_cured++;
+            }
+          } else { cp_oth++; printf("FAIL: edge fmt %u a %u cut %lu: the copy's save was refused at stage %d for an UNEXPLAINED reason\n", fi, a, k, stg); }
+        }
         if (!edge_intact(a) || !sav_intact()) { bad++; printf("FAIL: edge fmt %u a %u cut %lu: a later save damaged a stand-in redirect or the .sav\n", fi, a, k); }
       }
     }
-    CHECK(bad == 0, "R3 fmt %u: r/ at the cluster edge, torn 256: %ld cuts, no .sav / redirect lost (%ld bad)", fi, cuts, bad);
-    printf("  owner edge sweep fmt %u: %ld cuts, journal unreadable after %ld, the copy's next save refused after %ld (accepted residual: journal off, nothing lost; the count is not separated by cause), bad %ld\n", fi, cuts, jr_off, cp_off, bad);
+    CHECK(bad == 0, "R3 (reboot %d) fmt %u: r/ at the cluster edge, torn 256: %ld cuts, no .sav / redirect lost (%ld bad)", reboot, fi, cuts, bad);
+    printf("  owner edge sweep (%s) fmt %u: %ld cuts, journal unreadable after %ld, the copy's next save refused after %ld = D7 ring %ld + r/ damaged %ld + other %ld; a fresh boot (ring reset) saves %ld of them; clearing the skipped extension cluster saves %ld; bad %ld\n", reboot ? "reboot at each cut" : "ring kept across cuts", fi, cuts, jr_off, cp_off, cp_d7, cp_rdr, cp_oth, cp_ok_after_reset, cp_cured, bad);
+    CHECK(cp_d7 == 0 && cp_oth == 0, "R3 (reboot %d) fmt %u: the copy's refused next saves are all r/ damage (D7 ring %ld, unexplained %ld)", reboot, fi, cp_d7, cp_oth);
+    CHECK(cp_ok_after_reset == 0, "R3 (reboot %d) fmt %u: a fresh boot must NOT cure them (%ld did): the ring is not the cause", reboot, fi, cp_ok_after_reset);
+    if (fmts[fi] != FM_EXFAT) CHECK(cp_cured == cp_rdr, "R3 (reboot %d) fmt %u: clearing the skipped directory cluster cures every FAT case (%ld of %ld)", reboot, fi, cp_cured, cp_rdr);
   }
 }
+
+static void t_owner_cut_sweep_edge(void) { edge_sweep(0); edge_sweep(1); }
 
 static void t_owner_everdrive_never_writes(void) {
   FILINFO fi;
