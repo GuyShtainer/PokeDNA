@@ -236,6 +236,8 @@ BoxSource pdna_gen12_source(Gb12Mount* m);
  * just that the row fits (host_textfit_test.c's own, separate, width-only check).
  * `cap` must be >= 48; a smaller cap writes an empty string rather than truncate. */
 void loss_item_text(const Gen3ToGbLoss* loss, char* out, int cap);
+/* P8 A3 F2: true for the cross-save persist tags whose refusals must roll the image back (see pdna_gen12.c). */
+bool gb_unknown_rolls_back(const char* tag);
 
 /* ---- GBA glue (FatFs + tonc) ---------------------------------------------- */
 #ifndef PDNA_GEN12_HOST

@@ -41,7 +41,15 @@ def check_arms(files):
         arm = unknown_arm(fb)
         if arm is None: bad.append(f"{fn}: no SF_WHERE_UNKNOWN arm"); continue
         if "PDNA_SAVE_UNKNOWN_TITLE" not in arm or "PDNA_SAVE_UNKNOWN_L2" not in arm: bad.append(f"{fn}: UNKNOWN arm does not show the UNKNOWN strings")
-        if "gb_rollback" in arm: bad.append(f"{fn}: UNKNOWN arm rolls back")
+        if fn == "gb_persist":     # P8 A3 F2: the cross-save tags must roll back (the callers undo their other side on false)
+            if "gb_unknown_rolls_back(what_for_log)" not in arm or "if (xs) gb_rollback();" not in arm:
+                bad.append("gb_persist: UNKNOWN arm does not roll back for the cross-save tags")
+            hb = body(files[f], "gb_unknown_rolls_back")
+            for tag in ("xferup", "xferdown", "bank-down"):
+                if hb is None or f'"{tag}"' not in hb: bad.append(f"gb_unknown_rolls_back misses the tag {tag}")
+            for tag in set(re.findall(r'gb_persist\("((?:xfer|bank)[^"]*)"\)', files[f])):
+                if hb is None or f'"{tag}"' not in hb: bad.append(f"persist tag {tag} is not covered by gb_unknown_rolls_back")
+        elif "gb_rollback" in arm: bad.append(f"{fn}: UNKNOWN arm rolls back")
         if "LOST" in arm or "NEITHER" in arm: bad.append(f"{fn}: UNKNOWN arm falls into a LOST string")
     return bad
 
@@ -79,7 +87,9 @@ def main():
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
         rc |= bool(b)
     muts = [
-        ("arms", "gb_persist UNKNOWN arm rolls back", "pdna_gen12.c", "} else if (w == SF_WHERE_UNKNOWN) {", "} else if (w == SF_WHERE_UNKNOWN) { gb_rollback();"),
+        ("arms", "gb_persist UNKNOWN arm: no rollback for transfers", "pdna_gen12.c", "if (xs) gb_rollback();", ""),
+        ("arms", "helper misses xferdown", "pdna_gen12.c", 'strcmp(tag, "xferdown") == 0 || ', ""),
+        ("arms", "a new transfer tag not covered", "pdna_gen12.c", 'gb_persist("xferup");', 'gb_persist("xferupx");'),
         ("arms", "main UNKNOWN arm dropped", "pdna_main.c", "case SF_WHERE_UNKNOWN:", "case 77:"),
         ("arms", "bank UNKNOWN arm shows LOST", "pdna_bank.c", "case SF_WHERE_UNKNOWN:", "case SF_WHERE_UNKNOWN: /* LOST */ msg_wait(PDNA_BANKSAVE_LOST_TITLE);"),
         ("mounts", "first mount site unregistered", "pdna_main.c", "      sf_set_volume(&fs);                                       /* P8 D3", "      /* P8 D3"),

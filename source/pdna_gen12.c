@@ -24,6 +24,14 @@
 #include "bank_cell.h"    /* bc_unpack -- gb_native_summary_open (BACKLOG #150 S150-2 step 5) */
 #include "pdna_layout.h"  /* PDNA_SIDECAR_LOSS_ITEMSECRET -- loss_item_text below, host-testable */
 
+/* P8 A3 F2: the cross-save persist tags. gb_persist's contract (pdna_gen12.h) is that EVERY non-DELTA refusal leaves
+ * the resident image at the card's bytes, because these callers (xferup / xferdown / Bank -> GB drop) undo their OTHER
+ * side on a false return. A refusal that keeps the edit in RAM would leave the mon in both saves. Pure, so the host
+ * test can check every tag the callers pass. */
+bool gb_unknown_rolls_back(const char* tag) {
+  return tag && (strcmp(tag, "xferup") == 0 || strcmp(tag, "xferdown") == 0 || strcmp(tag, "bank-down") == 0);
+}
+
 /* F3/F5 (xfer-items fix pass): loss_item_text lives here, ABOVE the PDNA_GEN12_HOST
  * guard, on purpose -- it is pure C (pk_item_name + strcpy/strcat, no tonc, no
  * siprintf/newlib) despite building a string gb_paste_loss_screen (below the guard)
@@ -4952,9 +4960,12 @@ bool gb_persist(const char* what_for_log) {
       siprintf(l1, "%.30s looks correct", nm);
       msg_wait(PDNA_GBEDIT_UNCONFIRMED_TITLE, UI_WARN, l1, PDNA_GBEDIT_UNCONFIRMED_L2);
       /* fall through: the card really holds the new image, so this is a success */
-    } else if (w == SF_WHERE_UNKNOWN) {             /* P8 4460: the card did not answer: keep RAM, stay dirty, NO rollback */
+    } else if (w == SF_WHERE_UNKNOWN) {             /* P8 4460: the card did not answer. An in-file edit stays in RAM and dirty; a cross-save
+                                                     * transfer rolls back (P8 A3 F2) because its caller undoes the other side on false */
+      const bool xs = gb_unknown_rolls_back(what_for_log);
+      if (xs) gb_rollback();
       snd_error();
-      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, PDNA_SAVE_UNKNOWN_L2);
+      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_UNCHANGED_L2 : PDNA_SAVE_UNKNOWN_L2);
       return false;
     } else {
       gb_rollback();
