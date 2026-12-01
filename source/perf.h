@@ -253,6 +253,8 @@ void     perf_boot_line(void);              /* build id + git hash + free EWRAM 
  * transfer. force=true prints unconditionally (perf_sd_sample uses it, so that every log
  * carries at least one totals line as a baseline). */
 void     perf_sd_totals(bool force);
+/* P452 M: one "perf phase N: Xms sd ..." line of CUMULATIVE counters, for load_phase_n. */
+void     perf_phase(int step);
 void     perf_fs_facts(const void* fatfs);  /* const FATFS*; ff.h stays out of here  */
 uint32_t perf_ewram_free(void);             /* bytes below 0x02040000, from the ELF  */
 
@@ -289,6 +291,7 @@ static inline void     perf_rep_end(int s) { (void)s; }
 static inline void     perf_rep_flush(int s) { (void)s; }
 static inline void     perf_boot_line(void) {}
 static inline void     perf_sd_totals(bool f) { (void)f; }
+static inline void     perf_phase(int s) { (void)s; }
 static inline void     perf_fs_facts(const void* f) { (void)f; }
 static inline uint32_t perf_ewram_free(void) { return 0; }
 static inline void     perf_sd_sample(const char* const* p, void* s, uint32_t b) {
