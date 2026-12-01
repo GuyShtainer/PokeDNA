@@ -38,10 +38,17 @@ bool pdna_bank_slot_pending(int box, int slot);
  * file untouched) if the box's page-in read was incomplete or nothing matched. Cross-box MOVE only,
  * and ONLY after the destination box is committed. */
 bool pdna_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n);
+/* P8 4450 (D4=b): the Bank-side clear after a drop into a Game Boy save (the GB copy is already committed). DONE: the
+ * Bank copy is gone (or was not there). PENDING: the cleanup could not be saved; the slot is hidden and counted occupied,
+ * retried by every later box_save and the Bank-open sweep, recorded in /PokeDNA/bank/gbdrop.pnd. PANEL: it is neither on
+ * the card nor safe in RAM (file write refused / queue full; once per session): the caller shows the DUP panel. */
+enum { PDNA_GBDROP_DONE = 0, PDNA_GBDROP_PENDING = 1, PDNA_GBDROP_PANEL = 2 };
+int  pdna_bank_gbdrop_clear(int box, int slot, const uint8_t rec80[80]);
 int  pdna_bank_flush_deletions(void);   /* apply pending deletions (call AFTER the PC is written);
                                           * BACKLOG #150 S150-8 decision 10: returns the count still
                                           * queued after a failed box_save() (0 = all flushed) */
 void pdna_bank_clear_deletions(void);   /* drop pending deletions (discard / fresh save) */
+bool pdna_bank_has_deletions(void);     /* any Bank->PC deletion queued (a transfer this save finishes) */
 
 /* BACKLOG #163: true while `box` is the one box_save() most recently refused to write --
  * cleared the moment that SAME box saves clean. pdna_box.c's Bank header painter polls

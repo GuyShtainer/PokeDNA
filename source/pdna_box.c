@@ -1272,9 +1272,10 @@ static uint8_t* clear_origin(BoxSource* src, int box) {
  * player can delete -- never a loss) and returns false; the caller's landing stays LANDED. `cell80` is the record
  * whose identity the Bank slot must still match (app_bank_clear_slots verifies it). */
 static bool __attribute__((noinline)) bank_down_consume(int orig_box, int orig_slot, const uint8_t cell80[80]) {
-  uint8_t slots1[1]; slots1[0] = (uint8_t)orig_slot;
   boxoam_suspend();                                        /* hard rule 1: SD write with OAM off */
-  bool ok = app_bank_clear_slots(orig_box, slots1, (const uint8_t (*)[80])cell80, 1);
+  /* P8 4450 (D4=b): a clear that cannot be saved is queued and retried silently (the slot reads empty meanwhile); the
+   * panel is only for a cleanup the card refused to record too. */
+  bool ok = app_bank_gbdrop_clear(orig_box, orig_slot, cell80) != PDNA_GBDROP_PANEL;
   if (!ok) {
     snd_error();
     char l2[40];

@@ -519,6 +519,7 @@ bool app_xfer_save_now(void);
 void app_bank_hide_pending(int box, PkMon g[30]);
 bool app_bank_slot_pending(int box, int slot);
 bool app_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n);
+int  app_bank_gbdrop_clear(int box, int slot, const uint8_t rec80[80]);   /* P8 4450: PDNA_GBDROP_* (pdna_bank.h) */
 
 /* Commit the loaded save's SaveBlock2 (section 0 — the trainer block) or
  * SaveBlock1 (sections 1..4 — where money lives) after an in-place edit of the

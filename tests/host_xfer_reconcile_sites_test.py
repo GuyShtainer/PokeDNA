@@ -463,8 +463,10 @@ def main() -> int:
     # copied blind.
     mutated = main_text.replace(
         "    if (!app_xfer_pending_is_g3home()) app_xfer_pending_drop();\n"   # #284: guarded by the kind
-        "    msg_wait(PDNA_XFER_NOTSAVED_TITLE, UI_WARN, PDNA_XFER_NOTSAVED_L1, PDNA_XFER_NOTSAVED_L2);\n",
-        "    msg_wait(PDNA_XFER_NOTSAVED_TITLE, UI_WARN, PDNA_XFER_NOTSAVED_L1, PDNA_XFER_NOTSAVED_L2);\n",
+        "    if (had_xfer || pdna_bank_has_deletions())\n"                      # P8 4420: panel only when a transfer or a Bank delete is at stake
+        "      msg_wait(PDNA_XFER_NOTSAVED_TITLE, UI_WARN, PDNA_XFER_NOTSAVED_L1, PDNA_XFER_NOTSAVED_L2);\n",
+        "    if (had_xfer || pdna_bank_has_deletions())\n"
+        "      msg_wait(PDNA_XFER_NOTSAVED_TITLE, UI_WARN, PDNA_XFER_NOTSAVED_L1, PDNA_XFER_NOTSAVED_L2);\n",
         1)
     if mutated == main_text:
         print("FAIL -- self-mutation (g) target not found verbatim (source drifted)")

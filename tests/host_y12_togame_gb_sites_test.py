@@ -214,9 +214,9 @@ def pick_facts(body: str) -> tuple[bool, str]:
 def consume_bracket_facts(body: str) -> tuple[bool, str]:
     if not body:
         return False, "bank_down_consume not found"
-    ok, d = ordered(body, ["boxoam_suspend", "app_bank_clear_slots", "boxoam_resume"])
+    ok, d = ordered(body, ["boxoam_suspend", "app_bank_gbdrop_clear", "boxoam_resume"])
     if not ok:
-        return False, "bank_down_consume must run boxoam_suspend -> app_bank_clear_slots -> boxoam_resume: " + d
+        return False, "bank_down_consume must run boxoam_suspend -> app_bank_gbdrop_clear -> boxoam_resume: " + d
     if len(re.findall(r"\bboxoam_suspend\s*\(", body)) != 1 or len(re.findall(r"\bboxoam_resume\s*\(", body)) != 1:
         return False, "bank_down_consume must open exactly one suspend/resume bracket"
     return True, "ok"
@@ -225,10 +225,8 @@ def consume_bracket_facts(body: str) -> tuple[bool, str]:
 def consume_origin_facts(body: str) -> tuple[bool, str]:
     if not body:
         return False, "bank_down_consume not found"
-    if not re.search(r"slots1\[0\]\s*=\s*\(uint8_t\)\s*orig_slot\s*;", body):
-        return False, "the one-slot array must be filled from orig_slot"
-    if not re.search(r"app_bank_clear_slots\(\s*orig_box\s*,\s*slots1\s*,\s*\(const uint8_t \(\*\)\[80\]\)\s*cell80\s*,\s*1\s*\)", body):
-        return False, "app_bank_clear_slots must be called with (orig_box, slots1, cell80, 1) -- the ORIGIN, never a constant or the destination"
+    if not re.search(r"app_bank_gbdrop_clear\(\s*orig_box\s*,\s*orig_slot\s*,\s*cell80\s*\)", body):
+        return False, "app_bank_gbdrop_clear must be called with (orig_box, orig_slot, cell80) -- the ORIGIN, never a constant or the destination"
     return True, "ok"
 
 
@@ -356,14 +354,14 @@ def self_test() -> None:
         ("MUT G6d: the pick reports the wrong slot", pick_facts, mutate(pk, "*out_slot = count;", "*out_slot = 0;")),
         ("MUT G7a (RM7): the consume loses its OAM suspend", consume_bracket_facts, mutate(cs, "boxoam_suspend();", "")),
         ("MUT G7b (RM7): the consume clears BEFORE it suspends", consume_bracket_facts,
-         mutate(mutate(cs, "boxoam_suspend();", ""), "(const uint8_t (*)[80])cell80, 1);", "(const uint8_t (*)[80])cell80, 1); boxoam_suspend();")),
+         mutate(mutate(cs, "boxoam_suspend();", ""), "cell80) != PDNA_GBDROP_PANEL;", "cell80) != PDNA_GBDROP_PANEL; boxoam_suspend();")),
         ("MUT G7c (RM7): the consume never resumes", consume_bracket_facts, mutate(cs, "boxoam_resume();", "")),
         ("MUT G8a (RM10): the consume clears slot 0 instead of the origin slot", consume_origin_facts,
-         mutate(cs, "slots1[0] = (uint8_t)orig_slot;", "slots1[0] = 0;")),
+         mutate(cs, "app_bank_gbdrop_clear(orig_box, orig_slot, cell80)", "app_bank_gbdrop_clear(orig_box, 0, cell80)")),
         ("MUT G8b (RM10): the consume clears the wrong box", consume_origin_facts,
-         mutate(cs, "app_bank_clear_slots(orig_box,", "app_bank_clear_slots(0,")),
-        ("MUT G8c (RM10): the consume clears a constant slot array", consume_origin_facts,
-         mutate(cs, "app_bank_clear_slots(orig_box, slots1,", "app_bank_clear_slots(orig_box, (const uint8_t[1]){0},")),
+         mutate(cs, "app_bank_gbdrop_clear(orig_box,", "app_bank_gbdrop_clear(0,")),
+        ("MUT G8c (RM10): the consume clears a constant slot", consume_origin_facts,
+         mutate(cs, "app_bank_gbdrop_clear(orig_box, orig_slot,", "app_bank_gbdrop_clear(orig_box, 0,")),
         ("MUT G9a (RM11): the Gen-3 menu path consumes directly too", native_menu_no_consume_facts,
          mutate(nt, "app_bank_defer_delete(bank_box, bank_slot, held);", "app_bank_defer_delete(bank_box, bank_slot, held); (void)bank_down_consume(bank_box, bank_slot, held);")),
         ("MUT G9b (RM11): the Gen-3 menu path swaps the deferred delete for the direct consume", native_menu_no_consume_facts,
