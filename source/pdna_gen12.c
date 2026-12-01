@@ -3698,8 +3698,14 @@ BankDownResult gb_bank_down_gen3(BoxSource* src, int dst_box, int dst_cell,
    * nickname AS WRITTEN ABROAD, not the GB bytes gbsc_entry_from() would otherwise
    * copy from `written` (the cell's own unpacked GB record). */
   if (!copy) {
+    /* P460 F3 (4340): the ledger write drew with the PC box's OBJ icons live. Panel first, sprites off,
+     * ONE resume on both outcomes (xfer_down_write itself brackets nothing; its refusal dialogs now draw
+     * with the sprites already off, as the tail of gb_bank_down_bridge does). */
+    s_busy(PDNA_GBEDIT_BUSY_WRITING);
+    boxoam_suspend();
     int idx = xfer_down_write(xr_key_g3(out80), cell80, &written, XR_DIR_ABROAD_G3,
                               out80 + 0x08, scratch, path, NULL);
+    boxoam_resume();
     if (idx < 0) return BANK_DOWN_REFUSED;
 
     app_xfer_pending_set(xr_key_g3(out80), (int16_t)idx);                   /* decision 9 */

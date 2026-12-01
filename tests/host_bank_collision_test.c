@@ -327,6 +327,28 @@ int main(void) {
     }
   }
 
+  /* ---- P460 F3 (4310): bank_up_serial_ok -- serial 0 / < max / == max / max+1 / stale serial kept by a cell
+   * bc_unpack refuses (the cell is never re-stamped, so its serial stays <= max) -> F/F/F/T/F ---- */
+  {
+    uint8_t c[80]; memset(c, 0, sizeof c);
+    const uint32_t mx = 500u;
+    uint32_t sers[5] = { 0u, mx - 1u, mx, mx + 1u, 7u };
+    bool want[5] = { false, false, false, true, false };
+    for (int i = 0; i < 5; i++) {
+      for (int k = 0; k < 4; k++) c[BC_OFF_BANK_SERIAL + k] = (uint8_t)(sers[i] >> (8 * k));
+      CHECK(bank_up_serial_ok(c, mx) == want[i], "4310: serial %u vs max %u wrong verdict", (unsigned)sers[i], (unsigned)mx);
+    }
+    CHECK(!bank_up_serial_ok(NULL, 0), "4310: NULL refused");
+    /* max 0 (empty bank): any nonzero serial passes, zero never */
+    c[BC_OFF_BANK_SERIAL] = 1; c[BC_OFF_BANK_SERIAL+1] = c[BC_OFF_BANK_SERIAL+2] = c[BC_OFF_BANK_SERIAL+3] = 0;
+    CHECK(bank_up_serial_ok(c, 0), "4310: serial 1 on an empty bank passes");
+    c[BC_OFF_BANK_SERIAL] = 0;
+    CHECK(!bank_up_serial_ok(c, 0), "4310: serial 0 on an empty bank refused");
+    /* high bytes matter (LE): serial 0x01000000 > 500 */
+    c[BC_OFF_BANK_SERIAL+3] = 1;
+    CHECK(bank_up_serial_ok(c, mx), "4310: LE high byte counted");
+  }
+
   printf("bank_collision: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
 }

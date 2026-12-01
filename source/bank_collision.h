@@ -71,4 +71,12 @@ bool bank_scan_serial_and_clash(BankBoxGetter get_box, void* ctx,
                                 const uint8_t held80[80],
                                 uint32_t* max_out, int* coll_box, int* coll_slot);
 
+/* P460 F3 (4310): may this just-lifted native cell land in the Bank? True only when its
+ * bank_serial (LE u32 at BC_OFF_BANK_SERIAL) is nonzero and strictly above stored_max, the
+ * highest serial already stored in any Bank cell (bank_scan_serial_and_clash's max_out).
+ * A failed counter resync, a next_serial of 0 or a failed re-pack all leave the stale serial
+ * in the cell, which then fails this test -- the caller refuses as a card failure, never as a
+ * clash. Same test dup_restamp_native uses. Pure: packed is read only. */
+bool bank_up_serial_ok(const uint8_t packed[80], uint32_t stored_max);
+
 #endif /* BANK_COLLISION_H */
