@@ -93,12 +93,23 @@ def check_walk_pending(files):
     if b is None: return ["gb_reconcile_walk body not found"]
     return [] if "e2.state == XR_STATE_PENDING" in b else ["walk does not skip PENDING entries (G-F1)"]
 
+def check_unown_label(files):
+    """B483: the Gen-2 bit-46 flag is labelled 'Unown flag (no effect)' in the generator, and it stays in Key events."""
+    g = files["gen_gbfields.py"]; bad = []
+    if '"EVENT_MADE_UNOWN_APPEAR_IN_RUINS": "Unown flag (no effect)"' not in g: bad.append("generator LABELS lacks the new Unown label")
+    if "Unown in the Ruins" in g: bad.append("generator still has the old Unown label")
+    m = re.search(r'^GROUPS_GEN2 = \[.*?^\]', g, re.S | re.M)
+    if not m or '"EVENT_MADE_UNOWN_APPEAR_IN_RUINS"' not in m.group(0): bad.append("GROUPS_GEN2 no longer names the Unown flag")
+    return bad
+
 def load():
-    return {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c")}
+    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c")}
+    d["gen_gbfields.py"] = (ROOT / "tools" / "gen_gbfields.py").read_text()
+    return d
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -116,6 +127,7 @@ def main():
         ("fil revive", "revive without the validity test", "savefile.c", "obj.id == f->obj.fs->id", "1"),
         ("walk skips PENDING", "a PENDING entry drives a release", "pdna_main.c", " || e2.state == XR_STATE_PENDING) continue;", ") continue;"),
         ("wording", "old wording", "savefile.c", "rename unconfirmed; copy is in .bak or .baktmp", "rename failed; verified copy kept in"),
+        ("B483 label (generator)", "old Unown label back", "gen_gbfields.py", '"Unown flag (no effect)"', '"Unown in the Ruins"'),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:
