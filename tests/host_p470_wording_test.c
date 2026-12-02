@@ -36,6 +36,10 @@ int main(void) {
     ck(strstr(box, "if (title_a_ok(src, box)) {") != NULL && strstr(box, "if (title_sel_ok(src, box)) {") != NULL, "the key handlers use the SAME predicates");
     ck(strstr(box, "\"L/R A name SEL menu\"") == NULL, "no literal full legend left in pdna_box.c");
     ck(strstr(mn, "s_card_write_failed = true;") != NULL && strstr(mn, "s_card_write_failed = false;") != NULL, "backup-failure arm latches, a verified write clears");
+    ck(strstr(mn, "{ err = sf_status_str(st); rd_failed = true; }") != NULL, "a failed read sets rd_failed");
+    ck(strstr(mn, "else s_card_write_failed = false;               /* a read that works") != NULL, "a successful read clears the latch (F1)");
+    ck(strstr(mn, "s_card_write_failed = false;                   /* shown once") != NULL, "the load-failure screen consumes the latch");
+    ck(strstr(mn, "s_card_write_failed = false;                     /* P470 B476: a verified write") != NULL, "a verified write clears the latch");
     ck(strstr(mn, "pdna_loadfail_is_write(rd_failed, s_card_write_failed)") != NULL, "load failure screen classifies through the shared function");
     ck(strstr(mn, "wfail ? PDNA_LOADFAIL_WRITE_L1 : PDNA_LOADFAIL_READ_L1") != NULL, "load failure screen draws the write title only when classified");
   }
