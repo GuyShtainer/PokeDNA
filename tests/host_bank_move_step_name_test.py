@@ -33,8 +33,8 @@ def check(cond, msg):
 for cross in ("app_bank_defer_delete", "app_pc_release_slot"):
     m = re.search(r'app_step_name\("Bank move"\);(?:\s|/\*.*?\*/)*' + cross + r"\(", src)
     check(m is not None, f'no app_step_name("Bank move") directly before {cross}() in drop_held')
-check(len(re.findall(r'app_step_begin\("Box move"\)', src)) == 2,
-      'the two plain-drop scopes are no longer both opened as "Box move"')
+check(len(re.findall(r'app_step_begin\("Box move"\)', src)) == 3,
+      'expected three "Box move" scopes: the two plain drops and the homeless-B put-away (B482)')
 check(len(re.findall(r'app_step_name\("Bank move"\)', src)) == 2,
       'expected exactly two "Bank move" rename sites (Bank->PC, PC->Bank)')
 check(len("Bank move") <= 24, "step name too long")
