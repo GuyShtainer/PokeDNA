@@ -830,7 +830,7 @@ def unf_slices(text: str) -> str:
     en = re.search(r"enum \{ UF_CANNOT = 0[^}]*\};", text).group(0)
     pre = ("static int g_loadfail;\nstatic GbsStatus seam_load(GbSession* s, int b, uint8_t* l) { return (g_loadfail && b == gbs_party_box(s)) ? GBS_ERR_BOX : gbs_load_list(s, b, l); }\n"
            "#define gbs_load_list seam_load\n")
-    return (slice_fn(text, "put_uint") + slice_fn(text, "put_str") + pre + slice_fn(text, "gb_unfinished_where") + en + "\n" +
+    return (slice_fn(text, "put_uint") + slice_fn(text, "put_str") + pre + slice_fn(text, "gb_unfinished_where") + en + "\n" + slice_fn(text, "gb_here_page") +
             slice_fn(text, "gb_unfinished_ask") + "#undef gbs_load_list\n")
 
 def build(variant: str, slices: dict, delta: bool = False, lift: bool = False, libmut: dict | None = None) -> Path:

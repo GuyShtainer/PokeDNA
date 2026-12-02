@@ -212,11 +212,17 @@ static bool one(int gen, bool copy, int mode, long k, int wf, const uint8_t* ref
   /* the retry on a healed card: exactly one CLAIMED entry for the key, the older one untouched */
   if (want_retry && (mode == 1 || mode == 2 || wf != 0) && fired) {
     if (!fresh_session()) { CHK(0, "retry open"); return fired; }
+    bool open_new = memcmp(g_ed->img, g_ref, g_n) == 0; int pre_nb = 0, pre_st = -1; { GbscEntry bb; (void)ledger_scan(g_cellB, &bb, &pre_nb); pre_st = pre_nb ? bb.state : -1; }
     int r2 = do_bridge(copy);
     snprintf(g_cur, sizeof g_cur, "gen%d %s seed%d mode%d k=%ld wf%d RETRY", gen, copy ? "copy" : "move", g_seed, mode, k, wf);
     CHK(g_oam == 0, "retry: boxoam count %d", g_oam);
-    CHK(r2 == BANK_DOWN_LANDED, "retry did not land (ret %d log=%.900s dlg0=%s)", r2, g_log, g_ndlg ? g_dlg[0] : "");
     uint8_t c2[65536]; uint32_t n2 = read_file(SAVEPATH, c2, sizeof c2);
+    if (!copy && open_new && !g_seed) {   /* P470-GBRET fix F2: the first attempt already put the mon on the card; the re-drop must NOT put a second one there (the ALREADY ON THIS SAVE page, nothing written). Not for the seeded run: an older CLAIMED entry for the SAME mon wins xr_resolve_home (first match), so the walk cannot find the newer entry's slot: the walk's pre-existing limit, reported as N3 */
+      CHK(ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && n2 == g_n && memcmp(c2, g_ref, g_n) == 0 && memcmp(g_ed->img, g_ref, g_n) == 0, "retry after a landed first attempt: here-page %d, card==one landing %d (a second copy landed?) ret %d pre-nb %d pre-state %d dlg0=%s log=%.200s", ndlg_eq(PDNA_SIDECAR_HERE_TITLE), n2 == g_n && memcmp(c2, g_ref, g_n) == 0, r2, pre_nb, pre_st, g_ndlg ? g_dlg[0] : "-", g_log);
+      GbscEntry b3; int nb3 = 0; (void)ledger_scan(g_cellB, &b3, &nb3); CHK(nb3 == 1, "retry after a landed first attempt: %d entries (want 1)", nb3);
+      return fired;
+    }
+    CHK(r2 == BANK_DOWN_LANDED, "retry did not land (ret %d log=%.900s dlg0=%s)", r2, g_log, g_ndlg ? g_dlg[0] : "");
     CHK(n2 == g_n && memcmp(c2, g_ed->img, g_n) == 0, "retry: card does not hold the retried image");
     GbscEntry b2; int nb2 = 0; int nt2 = ledger_scan(g_cellB, &b2, &nb2);
     if (copy) CHK(nb2 == 0, "retry: copy wrote an entry"); else CHK(nb2 == 1 && b2.state == XR_STATE_CLAIMED, "retry: %d entries, state %d (want exactly 1 CLAIMED)", nb2, nb2 ? b2.state : -1);
@@ -249,7 +255,7 @@ static void e2(int gen, int wf1, int how2) {
 static uint8_t g_ufimg[65536]; static int g_ufreach[8], g_virgin[3];
 static bool uf_rd(void* ctx, uint32_t off, void* buf, uint32_t n) { (void)ctx; if (off + n > g_n) return false; memcpy(buf, g_ufimg + off, n); return true; }
 static uint32_t ledger_bytes(uint8_t* out) { char p[GBSC_PATH_MAX]; (void)xr_path_for_key(p, g_key); return read_file(p, out, GBSC_FILE_MAX); }
-static int g_uf_skips, g_uf_cutruns;
+static int g_uf_skips, g_uf_cutruns, g_uf_orphnew, g_f2runs;
 static uint8_t g_ufb[65536], g_ufc0[65536], g_ufc1[65536], g_ufl0[GBSC_FILE_MAX], g_ufl1[GBSC_FILE_MAX];
 
 /* P470-GBRET part 4: after a TMP_ONLY (wf 2) or UNKNOWN (wf 5 landed, wf 4 not landed) write in THIS session the open image no longer matches the
@@ -430,13 +436,17 @@ static void uf_cuts(int gen) {
     if (nb == 1 && b.state == XR_STATE_CLAIMED) CHK(is_new, "CLAIMED but the card does not hold the mon (a lost mon)");
     if (mode == 2 && r == BANK_DOWN_LANDED) CHK(is_new, "LANDED but the card does not hold the mon");
     if (is_new && wf == 4 && mode == 2 && r == BANK_DOWN_REFUSED) CHK(nb == 1, "the card holds the mon but the entry is gone");
-    /* the healed retry: exactly one mon on the card, one CLAIMED entry (a cut inside the ledger's own swap window is the heal path's, skipped like the paste sweep) */
+    /* the healed retry: exactly one mon on the card, one CLAIMED entry (a cut inside the ledger's own swap window leaves an orphan .tmp: healed, F1) */
     char lp[GBSC_PATH_MAX]; (void)xr_path_for_key(lp, g_key); static uint8_t lbuf[GBSC_FILE_MAX]; uint32_t ll = 0;
     if (is_new && nb == 1 && b.state == XR_STATE_CLAIMED) { /* landed and claimed: nothing to retry (a second send of a CLAIMED cell is a new transfer by design) */ }
-    else if (sf_read_full(lp, lbuf, sizeof lbuf, &ll) != SF_OK) g_uf_skips++;
     else {
+      /* P470-GBRET fix F1: a ledger left only as <key>.pds.tmp (its rename lost) is NO LONGER skipped: gb_bridge_unfinished heals it first,
+       * so a card that already holds the mon shows ALREADY ON THIS SAVE and stays at one copy (the old code wrote a second one, no dialog). */
+      bool orphan = sf_read_full(lp, lbuf, sizeof lbuf, &ll) != SF_OK;
+      if (orphan) g_uf_skips++;   /* counts the orphan-ledger retries (formerly skipped) */
       if (!fresh_session()) { CHK(0, "retry open"); return; }
       g_confirm = 1; g_nconfirm = 0; int r2 = do_bridge(false);
+      if (orphan && is_new) { CHK(ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 0, "F1 orphan-.tmp retry on a card that holds the mon: here %d notdone %d (want ALREADY ON THIS SAVE)", ndlg_eq(PDNA_SIDECAR_HERE_TITLE), ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE)); g_uf_orphnew++; }
       uint32_t c2 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1); nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
       CHK(r2 == BANK_DOWN_LANDED && c2 == g_n && memcmp(g_ufc1, g_ref, g_n) == 0, "healed retry: ret %d, the card is not exactly one landing (c2 %u, old %d, img==ref %d, first ret %d, first state old=%d new=%d, dlg0 %s)", r2, c2, memcmp(g_ufc1, g_card0, g_n) == 0, memcmp(g_ed->img, g_ref, g_n) == 0, r, is_old, is_new, g_ndlg ? g_dlg[0] : "-");
       CHK(nb == 1 && b.state == XR_STATE_CLAIMED, "healed retry: %d entries, state %d", nb, nb ? b.state : -1);
@@ -444,6 +454,41 @@ static void uf_cuts(int gen) {
     (void)r; g_uf_cutruns++;
     if (!fired) break;
   }
+}
+
+/* P470-GBRET fix round. F1: the card holds the mon (wf 5, landed UNKNOWN) and the ledger's rename was lost (only <key>.pds.tmp exists); the
+ * re-drop must heal the ledger, find the PENDING entry, show ALREADY ON THIS SAVE and write NOTHING (copies stay 1). F2: PRESENT, "No" to
+ * "Clear the Bank copy?" leaves the entry CLAIMED; a re-drop of the same cell (same session, then after a reopen) must be refused, nothing written. */
+static void e4(int gen) {
+  GbscEntry b; int nb = 0;
+  snprintf(g_cur, sizeof g_cur, "F1 gen%d orphan-.tmp ledger re-drop", gen);
+  if (!make_pending(5)) { CHK(0, "F1 make_pending"); return; }
+  { char lp[GBSC_PATH_MAX], tp[GBSC_PATH_MAX + 8]; (void)xr_path_for_key(lp, g_key); snprintf(tp, sizeof tp, "%s.tmp", lp);
+    (void)f_unlink(tp); FRESULT fr = f_rename(lp, tp); CHK(fr == FR_OK, "F1: could not stage the orphan .tmp (%d)", (int)fr); }
+  if (!fresh_session()) { CHK(0, "F1 reopen"); return; }
+  uint32_t cn0 = read_file(SAVEPATH, g_ufc0, sizeof g_ufc0);
+  g_confirm = 1; g_nconfirm = 0; int r = do_bridge(false);
+  uint32_t cn1 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1); nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+  CHK(ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 0 && g_nconfirm == 1, "F1: here %d notdone %d conf %d (want ALREADY ON THIS SAVE once)", ndlg_eq(PDNA_SIDECAR_HERE_TITLE), ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE), g_nconfirm);
+  CHK(cn1 == cn0 && cn1 == g_n && memcmp(g_ufc1, g_ufc0, cn0) == 0 && memcmp(g_ufc1, g_ref, g_n) == 0 && memcmp(g_ed->img, g_ref, g_n) == 0, "F1: the save changed: copies are not 1 (card %u)", cn1);
+  CHK(nb == 1 && b.state == XR_STATE_CLAIMED && r == BANK_DOWN_LANDED, "F1: ret %d entries %d state %d (want LANDED via clear, one CLAIMED)", r, nb, nb ? b.state : -1);
+  g_uf_orphnew++;
+  snprintf(g_cur, sizeof g_cur, "F2 gen%d CLAIMED re-drop", gen);
+  for (int reopen = 0; reopen <= 1; reopen++) {
+    if (!make_pending(5) || !fresh_session()) { CHK(0, "F2 setup"); return; }
+    g_confirm = 0; g_nconfirm = 0; r = do_bridge(false);   /* PRESENT, "No" to the Bank clear: KEEP, the entry is CLAIMED */
+    CHK(r == BANK_DOWN_REFUSED && g_nconfirm == 1 && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1, "F2: the keep drop: ret %d conf %d here %d", r, g_nconfirm, ndlg_eq(PDNA_SIDECAR_HERE_TITLE));
+    nb = 0; (void)ledger_scan(g_cellB, &b, &nb); CHK(nb == 1 && b.state == XR_STATE_CLAIMED, "F2: after keep: %d entries state %d (want one CLAIMED)", nb, nb ? b.state : -1);
+    if (reopen) { remount(); if (!fresh_session()) { CHK(0, "F2 reopen"); return; } }
+    cn0 = read_file(SAVEPATH, g_ufc0, sizeof g_ufc0); uint32_t ln0 = ledger_bytes(g_ufl0);
+    g_confirm = 0; g_nconfirm = 0; r = do_bridge(false);   /* the re-drop of the same cell */
+    cn1 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1); uint32_t ln1 = ledger_bytes(g_ufl1); nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+    CHK(r == BANK_DOWN_REFUSED && g_nconfirm == 0 && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1, "F2 re-drop%s: ret %d conf %d here %d (want refused, ALREADY ON THIS SAVE)", reopen ? " after reopen" : "", r, g_nconfirm, ndlg_eq(PDNA_SIDECAR_HERE_TITLE));
+    CHK(cn1 == cn0 && memcmp(g_ufc1, g_ufc0, cn0) == 0 && memcmp(g_ufc1, g_ref, g_n) == 0 && memcmp(g_ed->img, g_ref, g_n) == 0, "F2: a second copy landed (copies != 1)");
+    CHK(ln1 == ln0 && memcmp(g_ufl1, g_ufl0, ln0) == 0 && nb == 1 && b.state == XR_STATE_CLAIMED, "F2: the ledger changed (%d entries)", nb);
+    g_f2runs++;
+  }
+  g_confirm = 1; g_nconfirm = 0;   /* the sweeps after this keep the answer uf_cuts left (yes) */
 }
 
 static bool setup(int gen) {
@@ -493,7 +538,7 @@ int main(void) {
     memcpy(g_ref, g_ed->img, g_n);
     e2(gen, 2, 1); e2(gen, 5, 1); e2(gen, 5, 2);
     e3(gen, 2, false); e3(gen, 5, false); e3(gen, 4, true);
-    uf_walk(gen); uf_scen(gen); uf_cuts(gen);
+    uf_walk(gen); uf_scen(gen); uf_cuts(gen); e4(gen);
     for (int copy = 0; copy <= 1; copy++) for (g_seed = 0; g_seed <= 1; g_seed++) {
       (void)one(gen, copy, 0, 0, 0, g_ref, true); total_runs++;
       for (int wf = 1; wf <= 5; wf++) { (void)one(gen, copy, 0, 0, wf, g_ref, true); total_runs++; }
@@ -508,6 +553,9 @@ int main(void) {
   for (int i = 0; i < 8; i++) CHK(g_ufreach[i] > 0, "B485 arm %d never reached", i);
   printf("B485 arms (PRESENT+no PRESENT+yes ABSENT+yes ABSENT+no B6 CANNOT M2 streamed): %d %d %d %d %d %d %d %d; virgin boxes red %d gold %d; cut runs %d (skipped %d)\n",
          g_ufreach[0], g_ufreach[1], g_ufreach[2], g_ufreach[3], g_ufreach[4], g_ufreach[5], g_ufreach[6], g_ufreach[7], g_virgin[1], g_virgin[2], g_uf_cutruns, g_uf_skips);
+  CHK(g_uf_orphnew > 0, "F1: the orphan-.tmp retry on a card that holds the mon never ran");
+  printf("F1 orphan-ledger retries (orphan %d, of which the card held the mon %d)\n", g_uf_skips, g_uf_orphnew);
+  CHK(g_f2runs == 4, "F2 ran %d re-drops (want 4)", g_f2runs);
   CHK(g_e2runs == 6, "E2 ran %d cases (want 6)", g_e2runs);
   CHK(g_e3runs == 4 && g_e3reopen == 2, "E3 ran %d same-session / %d reopen cases (want 4 / 2)", g_e3runs, g_e3reopen);
   printf("bridge sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);
@@ -567,7 +615,7 @@ def mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
         ("M1 undo unconditionally on !ok (= main)", "settle", ps.mutate(s, undo_guard, "if (!copy) xfer_down_undo(path, g_ed->sidecar);"), False, True),
         *uf_mutants(sl),
         ("M9 undo ignores a replaced earlier PENDING entry (drop && !prior_pending; = the c516c60e lane code)", "settle",
-         ps.mutate(s, undo_guard, "if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"), False, False),   # part 4: EQUIVALENT now (prior_pending is true only for a PENDING entry the unfinished check already settled/refused/forgot; see the report)
+         ps.mutate(s, undo_guard, "if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"), False, False),   # EQUIVALENT (part 4, and again after fix F1): prior_pending is true only for a PENDING entry the unfinished check already settled/refused/forgot, and F1 (ledger healed from its orphan .tmp first) closed the one path that reached xfer_down_write with a PENDING entry it had not walked. On the lane code (before F1) it was NOT equivalent: orphan ledger + a re-drop whose save write provably fails deleted the entry; F1m below is that lane code and is RED
         ("D1 flag never set (TMP_ONLY / UNKNOWN leave the walk trusting the rolled-back image)", "persist",
          ps.mutate(ps.mutate(p, "      g_gb_card_unsure = true;                    /* part 4: the open image may differ from the card until the save is reloaded */\n", ""),
                    "          g_gb_card_unsure = true;                    /* part 4: RAM was rolled back, the card may hold the edit */\n", ""), False, True),
@@ -597,7 +645,9 @@ def uf_mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
         ("B5 ABSENT forgets without the yes", "unf", ps.mutate(u, "return app_confirm(PDNA_SIDECAR_NOTDONE_TITLE, PDNA_SIDECAR_NOTDONE_CONFIRM) ? UF_SEND : UF_NO;", "return UF_SEND;"), False, True),
         ("B6 bridge keeps prior_pending after ABSENT", "forgot", "(void)forgot;", False, True),
         ("B7 settles on CANNOT CHECK", "unf", ps.mutate(u, "if (w < 0 || (w > 0 && !gbsc_get(g_ed->sidecar, len, idx, &e))) {", "if (w > 0 && !gbsc_get(g_ed->sidecar, len, idx, &e)) {"), False, True),
-        # B8 is EQUIVALENT today: gbs_insert reloads its own list and nothing after the walk reads g_ed->list (grep-pinned below), so no test can see it.
+        ("F1m the bridge check skips the ledger heal on SF_ERR_OPEN (= the lane code before the fix round)", "bunf", ps.mutate(bu, "if (rst == SF_ERR_OPEN) { if (!gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0; }", "if (rst == SF_ERR_OPEN) return 1;"), False, True),
+        ("F2m a CLAIMED entry's re-drop skips the walk (= the lane code before the fix round)", "bunf", ps.mutate(bu, "if (e.state == XR_STATE_CLAIMED) {", "if (e.state == 99) {"), False, True),
+        # B8 is EQUIVALENT today and no test can see it: gbs_insert reloads its own list (gb_session.c gbs_insert loads before it writes) and nothing after the walk reads g_ed->list. N1: there is NO grep pin for this (the earlier comment claimed one); the claim rests on the Opus review's read of gbs_insert.
         ("B8 destination list not reloaded after the walk (equivalent: gbs_insert reloads its list)", "unf", ps.mutate(u, "if (gbs_load_list(&g_ed->s, dst_box, g_ed->list) != GBS_OK) {", "if (0) {"), False, False),
         ("B10 every UNWRITABLE box counts as empty", "unf", ps.mutate(u, "if (resident) continue;\n      return -1;", "continue;"), False, True),
     ]

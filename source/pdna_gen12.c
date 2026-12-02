@@ -3388,6 +3388,17 @@ gb_unfinished_where(uint64_t key, int idx, int kind, uint32_t len, int* box, int
 
 enum { UF_CANNOT = 0, UF_CLEAR, UF_KEEP, UF_DIFF, UF_SEND, UF_NO };
 
+/* The ALREADY ON THIS SAVE page: "Box N, slot M" / "Party, slot M" (shared by the PENDING settle and the CLAIMED re-drop refusal). */
+static void __attribute__((noinline))
+gb_here_page(int bx, int sl) {
+  char where[24]; int pos = 0; where[0] = 0;
+  if (bx == gbs_party_box(&g_ed->s)) put_str(where, (int)sizeof where, &pos, "Party, slot ");
+  else { put_str(where, (int)sizeof where, &pos, "Box "); put_uint(where, (int)sizeof where, &pos, (unsigned)(bx + 1)); put_str(where, (int)sizeof where, &pos, ", slot "); }
+  put_uint(where, (int)sizeof where, &pos, (unsigned)(sl + 1));
+  msg_wait(PDNA_SIDECAR_HERE_TITLE, UI_WARN, where, 0);
+}
+
+
 /* The shared decision for a PENDING entry met again (paste: G3_HOME -> NONE; bridge: NATIVE_HOME -> CLAIMED). PRESENT: settle the entry
  * in ONE verified write, say where it is, and (same original80 only) offer to clear the Bank copy. ABSENT: say so and offer to
  * forget the entry and send now (the caller does the remove/replace). CANNOT CHECK: the earlier PENDING page, nothing written. */
@@ -3419,11 +3430,7 @@ gb_unfinished_ask(uint64_t key, int idx, int kind, uint32_t len, const char* pat
     return UF_KEEP;
   }
   app_xv_cache_invalidate();
-  char where[24]; int pos = 0; where[0] = 0;
-  if (bx == gbs_party_box(&g_ed->s)) put_str(where, (int)sizeof where, &pos, "Party, slot ");
-  else { put_str(where, (int)sizeof where, &pos, "Box "); put_uint(where, (int)sizeof where, &pos, (unsigned)(bx + 1)); put_str(where, (int)sizeof where, &pos, ", slot "); }
-  put_uint(where, (int)sizeof where, &pos, (unsigned)(sl + 1));
-  msg_wait(PDNA_SIDECAR_HERE_TITLE, UI_WARN, where, 0);
+  gb_here_page(bx, sl);
   if (memcmp(e.original80, orig80, 80) != 0) return UF_DIFF;
   return app_confirm(PDNA_SIDECAR_HERE_TITLE, PDNA_SIDECAR_HERE_CONFIRM) ? UF_CLEAR : UF_KEEP;
 }
@@ -4284,18 +4291,35 @@ bridge_settle(bool copy, bool prior_pending, const char* path, uint32_t wlen, in
   return BANK_DOWN_LANDED;
 }
 
-/* P470-GBRET (B485) step 9: a re-drop of a Game Boy cell whose earlier bridge write left a PENDING ledger entry. The entry is checked
- * against the OPEN save (gb_unfinished_ask). Returns 1 = go on with the normal write (no entry, or ABSENT and the user chose to send
+/* P470-GBRET (B485) step 9: a re-drop of a Game Boy cell whose earlier bridge write left a PENDING or CLAIMED ledger entry. A PENDING entry is
+ * checked against the OPEN save (gb_unfinished_ask). Returns 1 = go on with the normal write (no entry, or ABSENT and the user chose to send
  * now; *forgot says the PENDING entry is to be treated as gone), 2 = the mon is already here and the user cleared the Bank cell
- * (the entry is now CLAIMED), 0 = refused with the page already shown. A missing/unreadable ledger is left to xfer_down_write. */
+ * (the entry is now CLAIMED), 0 = refused with the page already shown. A CLAIMED entry whose mon is still on the open save (the user kept
+ * the Bank copy) is refused too, nothing written (F2: never two copies on one save, like the paste path). A ledger absent as
+ * <key>.pds is healed from its orphan .tmp first (F1), as the paste path does; other read errors are left to xfer_down_write. */
 static int __attribute__((noinline))
 gb_bridge_unfinished(uint64_t key, const uint8_t cell80[80], int dst_box, bool* forgot) {
   uint32_t len = 0;
   char path[GBSC_PATH_MAX];
   GbscEntry e;
-  if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, path) != SF_OK || gbsc_count(g_ed->sidecar, len) < 0) return 1;
+  SfStatus rst = xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, path);
+  if (rst == SF_ERR_OPEN) { if (!gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0; }
+  else if (rst != SF_OK) return 1;   /* SF_ERR_READ etc.: xfer_down_write refuses it */
+  if (gbsc_count(g_ed->sidecar, len) < 0) return 1;
   int old = gbsc_find_by_key(g_ed->sidecar, len, cell80);
-  if (old < 0 || !gbsc_get(g_ed->sidecar, len, old, &e) || e.state != XR_STATE_PENDING) return 1;
+  if (old < 0 || !gbsc_get(g_ed->sidecar, len, old, &e)) return 1;
+  if (e.state == XR_STATE_CLAIMED) {
+    int b = -1, s = -1;
+    int w = gb_unfinished_where(key, old, XR_KIND_NATIVE_HOME, len, &b, &s);
+    if (gbs_load_list(&g_ed->s, dst_box, g_ed->list) != GBS_OK) {
+      snd_deny(); msg_wait(PDNA_GBEDIT_BOXRD_TITLE, UI_WARN, "Could not re-read the box.", 0);
+      return 0;
+    }
+    if (w <= 0) return 1;   /* ABSENT (released since) or CANNOT CHECK: a new transfer, as before */
+    snd_deny(); gb_here_page(b, s);
+    return 0;
+  }
+  if (e.state != XR_STATE_PENDING) return 1;
   int uf = gb_unfinished_ask(key, old, XR_KIND_NATIVE_HOME, len, path, cell80, XR_STATE_CLAIMED, dst_box);
   if (uf == UF_SEND) { *forgot = true; return 1; }
   return uf == UF_CLEAR ? 2 : 0;
