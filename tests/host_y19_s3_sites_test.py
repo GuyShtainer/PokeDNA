@@ -168,6 +168,8 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
             and "Game loads damaged copy." in body(main, "app_readonly_why")
             and "damaged save: locked  B back" in body(main, "app_readonly_footer")
             and re.search(r"ours_rejected\)\s*return \"Game loads other copy\.\";", body(main, "app_readonly_why")) is not None
+            and re.search(r"ours_rejected && !g_vinfo\.other_ok\) return \"Neither copy loads\.\";", body(main, "app_readonly_why")) is not None
+            and before(body(main, "app_readonly_why"), "Neither copy loads.", "Game loads other copy.")
             and re.search(r"ours_rejected\)\s*return \"mismatch: locked  B back\";", body(main, "app_readonly_footer")) is not None
             and before(body(main, "app_readonly_why"), "ours_rejected", "game_loads_other")
             and before(body(main, "app_readonly_footer"), "ours_rejected", "game_loads_other"),
@@ -244,6 +246,7 @@ def main() -> int:
     mutant("M-P16k ours_rejected falls into the damaged-copy wording", "main", "    else if (g_vinfo.ours_rejected)\n      msg_wait(\"SAVE MISMATCH\"", "    else if (0)\n      msg_wait(\"SAVE MISMATCH\"", "P16")
     mutant("M-P16p fix2 the neither-copy-loads wording dropped", "main", "ours_rejected && !g_vinfo.other_ok)", "ours_rejected && 0)", "P16")
     mutant("M-P16q fix2 a second dialog after the open-time one (damaged_fallback)", "main", "  if (!g_vinfo.damaged_fallback) save_slot_warn();", "  save_slot_warn();", "P16")
+    mutant("M-P16r fix3 the neither-copy reason line dropped", "main", "  if (g_vinfo.valid && g_vinfo.ours_rejected && !g_vinfo.other_ok) return \"Neither copy loads.\";   /* P470 fix3: matches the dialog */\n", "", "P16")
     mutant("M-P16l the read-only reason ignores ours_rejected", "main", "  if (g_vinfo.valid && g_vinfo.ours_rejected) return \"Game loads other copy.\";\n", "", "P16")
     mutant("M-P16m the read-only footer ignores ours_rejected", "main", "  if (g_vinfo.valid && g_vinfo.ours_rejected) return \"mismatch: locked  B back\";\n", "", "P16")
     mutant("M-P16n the slot-warn helper loses noinline (main's frame +40 B, #363 stack floor)", "main", "static void __attribute__((noinline)) save_slot_warn(void) {", "static void save_slot_warn(void) {", "P16")

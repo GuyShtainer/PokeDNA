@@ -1583,6 +1583,7 @@ bool app_save_locked(void) { return g_vinfo.valid && g_vinfo.game_loads_other; }
  * hack-flagged (app_can_edit() now refuses for that reason too, BACKLOG #54).
  * This picks the honest wording for all remaining sites. */
 const char* app_readonly_why(void) {
+  if (g_vinfo.valid && g_vinfo.ours_rejected && !g_vinfo.other_ok) return "Neither copy loads.";   /* P470 fix3: matches the dialog */
   if (g_vinfo.valid && g_vinfo.ours_rejected) return "Game loads other copy.";
   if (g_vinfo.valid && g_vinfo.counter_parity) return PDNA_PARITY_WHY;       /* P470 F5 */
   if (g_vinfo.valid && g_vinfo.counter_tie) return PDNA_TIE_WHY;             /* P470 F6 */

@@ -2896,6 +2896,8 @@ int main(void) {
   /* #363: the OURS-rejected wording (this copy fails the game's test, the other passes) */
   { const char* w = "Game loads other copy.";
     chk("text", 20, 208, (int)strlen(w) * SYS8_W, w); }
+  { const char* w = "Neither copy loads.";                /* P470 fix3: ours rejected and the other copy fails too (19 chars = 152 px of 208) */
+    chk("text", 20, 208, (int)strlen(w) * SYS8_W, w); }
   T("mismatch: locked  B back", 4);
   PF("SAVE MISMATCH", 28, 184);
   PF("The game loads the other copy.", 28, 184);
