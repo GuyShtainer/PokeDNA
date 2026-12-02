@@ -67,10 +67,35 @@ static void edit(uint32_t off, uint32_t n, uint8_t x, const char* name, int cros
   memcpy(base, img, sizeof base);
 }
 
+/* B486: the directory key of a GB journal is (gb_journal_key, save PATH); the tests save as "/PokeDNA/t.gb" unless they say otherwise. */
+#define TP "/PokeDNA/t.gb"
+static uint64_t pk_of(const char* path) { return jrn_key_path(gb_journal_key(&S), path); }
+static void own_build(const char* path, uint8_t out[36]) {   /* test-side copy of ja_own_build's format: "PDOW", FNV-1a 32 of the folded path, 24-char base, CRC32 */
+  uint32_t h = 2166136261u, c, i;
+  const char* base = strrchr(path, '/');
+  memset(out, 0, 36);
+  memcpy(out, "PDOW", 4);
+  for (i = 0; path[i] && i < 255u; i++) { uint8_t ch = (uint8_t)path[i]; if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 32); h = (h ^ ch) * 16777619u; }
+  out[4] = (uint8_t)h; out[5] = (uint8_t)(h >> 8); out[6] = (uint8_t)(h >> 16); out[7] = (uint8_t)(h >> 24);
+  base = base ? base + 1 : path;
+  for (i = 0; i < 24u && base[i]; i++) out[8 + i] = (uint8_t)base[i];
+  c = jrn_crc32_update(0, out, 32);
+  out[32] = (uint8_t)c; out[33] = (uint8_t)(c >> 8); out[34] = (uint8_t)(c >> 16); out[35] = (uint8_t)(c >> 24);
+}
+static int own_plant(uint64_t key, const char* path) {       /* plant <root>/r/<hex key>.pdo naming `path` */
+  uint8_t b[36]; char p[96], hex[17]; FIL f; UINT bw = 0;
+  own_build(path, b); jrn_key_hex(key, hex);
+  snprintf(p, sizeof p, ROOT "/r/%s.pdo", hex);
+  (void)f_mkdir(ROOT "/r");
+  if (f_open(&f, p, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return 0;
+  if (f_write(&f, b, 36, &bw) != FR_OK || bw != 36) { f_close(&f); return 0; }
+  return f_close(&f) == FR_OK;
+}
+
 static int count_slot_files(void) {
   char hex[17], p[96];
   DIR d; FILINFO fi; int n = 0;
-  jrn_key_hex(gb_journal_key(&S), hex);
+  jrn_key_hex(pk_of(TP), hex);
   snprintf(p, sizeof p, ROOT "/%s", hex);
   if (f_opendir(&d, p) != FR_OK) return -1;
   while (f_readdir(&d, &fi) == FR_OK && fi.fname[0]) { size_t l = strlen(fi.fname); if (l > 4 && strcmp(fi.fname + l - 4, ".pdj") == 0) n++; }   /* 4250: owner.pdo is not a slot */
@@ -184,33 +209,50 @@ static void t_offer_after_power_cut(void) {
         (unsigned)total, (unsigned)av, stop);
 }
 
-/* 4250 (D1), the GB twin: a copy of a save (same identity key, other path) is never offered the original's edits. */
+/* 4250 (D1) + B486, the GB twin: a copy of a save (same identity key, other path) has its OWN history (separate ring + owner record);
+ * the OLD shared ring (legacy, path NULL) goes to its owner alone. */
 static void t_owner_copy_not_offered(void) {
   uint32_t av = 99, total;
-  char stop[25], who[25], hex[17], op[96];
+  char stop[25], hex[17], op[96];
+  uint64_t idk;
   FILINFO fi;
   CHECK(world(GBF_RBY, 0), "world");
   edit(0x0100, 4, 0x5A, "Box move", 0);
   edit(0x0900, 6, 0x11, "Bag", 0);
   CHECK(jrnapp_flush() == JRN_OK, "flush");
-  jrn_key_hex(gb_journal_key(&S), hex);
+  jrn_key_hex(pk_of(TP), hex);
   snprintf(op, sizeof op, ROOT "/r/%s.pdo", hex);
   CHECK(f_stat(op, &fi) == FR_OK && fi.fsize == 36, "the owner record (36 B) landed");
   memcpy(img, orig, sizeof img);
   CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, true, "/PokeDNA/t-copy.gb") == JA_OK, "open the COPY");
   total = jrnapp_offer(&av, stop);
-  CHECK(total == 0 && av == 0, "4250: a copy is NOT offered the original's edits (total %u)", (unsigned)total);
-  CHECK(jrnapp_cutoff() == 0 && jrnapp_owner_other(who) && strcmp(who, "t.gb") == 0, "no cut-off, the owner is named '%s'", who);
-  CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, true, "/PokeDNA/t.gb") == JA_OK, "open the original");
+  CHECK(total == 0 && av == 0, "B486: a copy has its own (empty) history, never the original's edits (total %u)", (unsigned)total);
+  CHECK(jrnapp_cutoff() == 0 && !jrnapp_owner_other(0), "no cut-off, and the copy is not told it is somebody else's");
+  CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, true, TP) == JA_OK, "open the original");
   total = jrnapp_offer(&av, stop);
   CHECK(total == 2 && av == 2, "the original is offered both steps: total %u avail %u", (unsigned)total, (unsigned)av);
-  CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, false, "/PokeDNA/t.gb") == JA_OFF, "Everdrive: never opens");
+  CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, false, TP) == JA_OFF, "Everdrive: never opens");
   CHECK(f_stat(op, &fi) == FR_OK && fi.fsize == 36, "and the existing record is untouched");
-  /* F5: the same base name in ANOTHER folder is another file (the hash covers the whole path) */
+  /* F5: the same base name in ANOTHER folder is another file (the hash covers the whole path): its own empty history */
   memcpy(img, orig, sizeof img);
   CHECK(jrnapp_open_gb(&R, img, gb_journal_key(&S), 0, true, "/PokeDNA/a/t.gb") == JA_OK, "same-name: open /PokeDNA/a/t.gb");
   total = jrnapp_offer(&av, stop);
-  CHECK(total == 0 && av == 0 && jrnapp_owner_other(who) && strcmp(who, "t.gb") == 0, "F5: /a/t.gb is NOT offered /t.gb's edits (total %u)", (unsigned)total);
+  CHECK(total == 0 && av == 0 && !jrnapp_owner_other(0), "F5: /a/t.gb has its own empty history, not /t.gb's edits (total %u)", (unsigned)total);
+  /* the OLD shared ring (legacy, path NULL) with owner t.gb: the owner adopts it, the copy never does */
+  CHECK(build(GBF_RBY), "legacy: image"); card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter; imgf_clear(&F);
+  idk = gb_journal_key(&S);
+  CHECK(jrnapp_open_gb(&R, img, idk, 0, true, 0) == JA_OK && jrnapp_prepare_key(&R, idk) == JRN_OK, "legacy: the old layout's journal (path NULL)");
+  edit(0x0100, 4, 0x5A, "Box move", 0);
+  edit(0x0900, 6, 0x11, "Bag", 0);
+  CHECK(jrnapp_flush() == JRN_OK && jrnapp_tip() == 2 && own_plant(idk, TP), "legacy: two steps, owner record names t.gb");
+  jrnapp_close(&R);
+  memcpy(img, orig, sizeof img);
+  CHECK(jrnapp_open_gb(&R, img, idk, 0, true, "/PokeDNA/t-copy.gb") == JA_OK, "legacy: open the COPY");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 0 && av == 0 && !jrnapp_owner_other(0), "4250 (kept): the copy is NOT offered the old shared ring's edits (total %u)", (unsigned)total);
+  CHECK(jrnapp_open_gb(&R, img, idk, 0, true, TP) == JA_OK, "legacy: open the owner");
+  total = jrnapp_offer(&av, stop);
+  CHECK(total == 2 && av == 2, "legacy: the owner adopts the old ring and is offered both steps (total %u)", (unsigned)total);
 }
 
 static void t_resync_hashes_the_baseline(void) {
@@ -236,7 +278,7 @@ static void t_cap_and_foreign_layout(void) {
   CHECK(world(GBF_RBY, 4), "world at cap 4");
   CHECK(count_slot_files() == 5, "G7 a cap of 4 makes a ring of 5 slot files, got %d", count_slot_files());
   memset(&c, 0, sizeof c);
-  c.fs = &jrn_fatfs; c.root = ROOT; c.key = gb_journal_key(&S); c.nreg = NREG; c.reg_size = RSZ;   /* the GEN-3 layout over a GB journal */
+  c.fs = &jrn_fatfs; c.root = ROOT; c.key = pk_of(TP); c.nreg = NREG; c.reg_size = RSZ;   /* the GEN-3 layout over a GB journal */
   im.ctx = 0; im.get = img_get; im.set = img_set;
   CHECK(jrn_open(&j3, &c, &im) == JRN_E_VERSION, "a Gen-3-layout open of a GB journal is FOREIGN (layout recorded in the header)");
 }
@@ -251,7 +293,7 @@ static void t_clear_history(void) {
   CHECK(jrnapp_flush() == JRN_OK, "flush");
   CHECK(count_slot_files() == 17, "a default ring is 17 slot files, got %d", count_slot_files());
   CHECK(jrnapp_clear(&R, 4) >= 17, "G8 Clear history removes the slot files");
-  jrn_key_hex(gb_journal_key(&S), hex);
+  jrn_key_hex(pk_of(TP), hex);
   snprintf(p, sizeof p, ROOT "/%s", hex);
   CHECK(f_stat(p, &fi) != FR_OK, "G8 the key directory is gone");
   CHECK(jrnapp_state(&R) == JA_OK && jrnapp_tip() == 0 && jrnapp_cursor() == 0, "G8 reopened EMPTY and still recording");
@@ -365,7 +407,7 @@ static void t_old_key_compat(void) {
   CHECK(world9(n1, 3, &leg, &nw), "world (a name with a '9')");
   CHECK(leg != nw, "the legacy and new keys differ for this name");
   /* an OLD build created this journal: open under the legacy key, record, flush */
-  CHECK(jrnapp_open_gb(&R, img, leg, 0, true, "/PokeDNA/t.gb") == JA_OK && jrnapp_prepare_key(&R, leg) == JRN_OK, "an old-style journal is created under the legacy key");
+  CHECK(jrnapp_open_gb(&R, img, leg, 0, true, 0) == JA_OK && jrnapp_prepare_key(&R, leg) == JRN_OK, "an old-style journal is created under the legacy key (path NULL = the old layout)");
   edit(0x0100, 4, 0x5A, "Box move", 0);
   edit(0x0900, 6, 0x11, "Bag", 0);
   CHECK(jrnapp_flush() == JRN_OK && jrnapp_tip() == 2, "two steps on disk under the legacy key");
@@ -375,7 +417,7 @@ static void t_old_key_compat(void) {
   CHECK(jrnapp_open_gb_compat(&R, img, nw, leg, 0, true, "/PokeDNA/t.gb") == JA_OK, "#308 (b) compat open");
   CHECK(jrnapp_tip() == 2 && jrnapp_cursor() == 2, "#308 (b) the OLD journal is continued (cursor %u tip %u), not a fresh empty one", (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
   CHECK(jrnapp_prepare_key(&R, nw) == JRN_OK, "prepare at the safe moment");
-  CHECK(jrn_key_resolve(&jrn_fatfs, ROOT, nw, &out) == JRN_OK && out == leg, "#308 (b) the REDIRECT new -> old now exists (the engine's own .pdr)");
+  CHECK(jrn_key_resolve(&jrn_fatfs, ROOT, jrn_key_path(nw, TP), &out) == JRN_OK && out == leg, "#308 (b) the REDIRECT (new key, path) -> old now exists (the engine's own .pdr)");
   CHECK(jrnapp_step(-1, nm) == JRN_OK && jrnapp_step(-1, nm) == JRN_OK && memcmp(img, orig, GB_LEN) == 0, "#308 (b) undo through the old-keyed journal is byte-exact");
   CHECK(jrnapp_step(1, nm) == JRN_OK && jrnapp_step(1, nm) == JRN_OK && memcmp(img, edited, GB_LEN) == 0, "#308 (b) and redo");
   CHECK(jrnapp_flush() == JRN_OK, "flush the cursor markers");
@@ -391,7 +433,7 @@ static void t_old_key_compat(void) {
   /* (c) ANOTHER save that shares the truncated legacy key (differs only after the '9'): the old journal does NOT anchor to
    * its image, so it is never adopted -- a fresh journal under the new key, no redirect, the old one untouched */
   CHECK(world9(n1, 3, &leg, &nw), "fresh card (the old-keyed journal again)");
-  CHECK(jrnapp_open_gb(&R, img, leg, 0, true, "/PokeDNA/t.gb") == JA_OK && jrnapp_prepare_key(&R, leg) == JRN_OK, "old-style journal for save 1");
+  CHECK(jrnapp_open_gb(&R, img, leg, 0, true, 0) == JA_OK && jrnapp_prepare_key(&R, leg) == JRN_OK, "old-style journal for save 1 (path NULL)");
   edit(0x0100, 4, 0x5A, "Box move", 0);
   CHECK(jrnapp_flush() == JRN_OK && jrnapp_tip() == 1, "one step");
   jrnapp_close(&R);
@@ -402,7 +444,7 @@ static void t_old_key_compat(void) {
   CHECK(jrnapp_tip() == 0 && jrnapp_cursor() == 0, "#308 (c) the wrong save's old-keyed journal is NOT adopted (cursor %u tip %u)", (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
   CHECK(jrnapp_prepare_key(&R, nw2) == JRN_OK, "prepare");
   out = 0;
-  CHECK(jrn_key_resolve(&jrn_fatfs, ROOT, nw2, &out) == JRN_OK && out == nw2, "#308 (c) no redirect to the old journal was written");
+  CHECK(jrn_key_resolve(&jrn_fatfs, ROOT, jrn_key_path(nw2, TP), &out) == JRN_OK && out == jrn_key_path(nw2, TP), "#308 (c) no redirect to the old journal was written");
   jrnapp_close(&R);
   CHECK(build(GBF_RBY), "save 1's image again");
   set_name(n1, 3);
