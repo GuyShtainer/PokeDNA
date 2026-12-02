@@ -272,12 +272,14 @@ static void t_probe_error(const uint8_t* file) {
   card_remount();
   { unsigned long r0 = rd_reads; (void)open_only(PX); total = (long)(rd_reads - r0); jrnapp_close(&RA); }
   CHECK(total > 4, "probe error: a clean open reads %ld sectors", total);
-  for (n = 0; n <= total + 2; n++) {
+  for (n = 0; n <= 2 * (total + 2); n++) {
     int st, rows;
+    int once = n > total + 2;                                 /* 2nd half: ONE transient read refusal (the card heals), 1st half: every read after n fails */
+    long at = once ? n - (total + 3) : n;
     rd_restore(); card_remount();
-    rd_fail_reads_after = n;
+    if (once) rd_fail_read_at = at; else rd_fail_reads_after = at;
     st = open_only(PX);
-    rd_fail_reads_after = -1;
+    rd_fail_reads_after = -1; rd_fail_read_at = -1;
     rows = st == JA_OK ? rows_n() : -1;
     if (st == JA_ERROR) {
       errs++;
@@ -287,7 +289,7 @@ static void t_probe_error(const uint8_t* file) {
     else { bad++; printf("FAIL: probe error n=%ld: state %d rows %d (a fresh ring over a card error)\n", n, st, rows); }
     jrnapp_close(&RA);
   }
-  CHECK(bad == 0, "probe error: %ld bad outcomes over %ld read-fault positions", bad, total + 3);
+  CHECK(bad == 0, "probe error: %ld bad outcomes over %ld read-fault positions (persistent + one transient refusal each)", bad, 2 * (total + 3));
   CHECK(errs > 0 && adopted > 0, "probe error: the sweep saw both JA_ERROR (%ld) and a clean adopt (%ld)", errs, adopted);
 }
 
