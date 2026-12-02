@@ -101,7 +101,8 @@ typedef struct {
                            * would dereference img instead goes through `rd`, and every
                            * function that would WRITE through img is refused outright
                            * (gbs_can_write() in gb_session.c). */
-  uint32_t  len;          /* file length INCLUDING any RTC tail, which is never touched */
+  uint32_t  len;          /* file length INCLUDING any RTC tail; the tail is touched only by
+                           * gbc_clear_rtc_carry (bits 7 and 6 of the two DH words) */
   uint8_t   gen;          /* GB_GEN1 / GB_GEN2 (gb_edit.h's numbering)                 */
   bool      open;
 

@@ -112,14 +112,23 @@ def check_b479(files):
     if "xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1" not in arm: bad.append("TMP_AND_OLD arm does not use xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1")
     return bad
 
+def check_b481(files):
+    """B481: the clock Clear row clears the footer's carry and persists (every held edit) when that moved a byte."""
+    fb = body(files["pdna_gbclock.c"], "gbclock_do_clear")
+    if fb is None: return ["gbclock_do_clear body not found"]
+    bad = []
+    if "gbc_clear_rtc_carry(" not in fb: bad.append("gbclock_do_clear does not call gbc_clear_rtc_carry(")
+    if 'if (carry_changed) gb_persist("gbclock clear");' not in fb: bad.append("a carry change is not persisted with gb_persist")
+    return bad
+
 def load():
-    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h")}
+    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c")}
     d["gen_gbfields.py"] = (ROOT / "tools" / "gen_gbfields.py").read_text()
     return d
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -140,6 +149,8 @@ def main():
         ("B483 label (generator)", "old Unown label back", "gen_gbfields.py", '"Unown flag (no effect)"', '"Unown in the Ruins"'),
         ("B479 wording", "old transfer wording back", "pdna_layout.h", '"May have landed. Reopen to check."', '"Transfer undone; check later."'),
         ("B479 wording", "xs switch off", "pdna_gen12.c", "xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1", "false ? PDNA_GBEDIT_XS_TMPANDOLD_L1"),
+        ("B481 clear", "carry change routed to the held commit", "pdna_gbclock.c", 'if (carry_changed) gb_persist("gbclock clear");', 'if (carry_changed) gb_hold_commit("gbclock clear");'),
+        ("B481 clear", "carry persist unconditional", "pdna_gbclock.c", 'if (carry_changed) gb_persist("gbclock clear");', 'gb_persist("gbclock clear");'),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:

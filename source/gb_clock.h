@@ -160,4 +160,10 @@ GbsStatus gbc_request_time_reset(GbSession* s);
  * GBS_ERR_ARG on a Gen-1 session or a NULL session. */
 GbsStatus gbc_clear_status_flags(GbSession* s);
 
+/* B481: clears the RTC footer's day-counter carry (bit 7) and halt (bit 6) in BOTH DH words (tail +16 live, +36 latched), keeping
+ * day bit 8. Only when the tail after the 32 KiB save is 44 or 48 bytes and the session is resident (img != NULL); otherwise
+ * GBS_OK and nothing touched. `*changed` is true only when a byte moved (the caller then persists; the footer is outside the
+ * save's checksums). GBS_ERR_ARG on a NULL/closed session or NULL `changed`. */
+GbsStatus gbc_clear_rtc_carry(GbSession* s, bool* changed);
+
 #endif /* GB_CLOCK_H */

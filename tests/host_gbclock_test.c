@@ -262,6 +262,59 @@ static void clear_flags(const char* file) {
         g_img[0x0C60]);
 }
 
+/* ---- I (B481): gbc_clear_rtc_carry clears carry+halt in both DH words of the footer, nothing else ---- */
+
+static void carry_case(uint32_t tail, uint8_t dh, uint8_t status, bool want_changed, uint8_t want_dh, const char* what) {
+  uint32_t base = load("Gold.sav");
+  if (!base) { printf("  SKIP %s (Gold.sav not present)\n", what); return; }
+  uint32_t len = G2_SAVE_SIZE + tail;
+  for (uint32_t i = 0; i < tail; i++) g_img[G2_SAVE_SIZE + i] = (uint8_t)(0x11 + i);   /* distinct filler so a stray write shows */
+  if (tail >= 44) { g_img[G2_SAVE_SIZE + 16] = dh; g_img[G2_SAVE_SIZE + 36] = dh; }
+  else g_img[G2_SAVE_SIZE + 16] = dh;
+  GbSession ps;
+  CHECKF(gbs_open(&ps, g_img, len, g_scratch, sizeof g_scratch) == GBS_OK, "%s: plant open", what);
+  GbGame pg = gbc_game(&ps);
+  CHECKF(gbs_write_field(&ps, gbf_off(pg, GBF_RTC_STATUS_FLAGS), &status, 1) == GBS_OK, "%s: plant status", what);
+  CHECKF(gbs_finish(&ps) == GBS_OK, "%s: finish after planting", what);
+  memcpy(g_orig, g_img, len);
+
+  GbSession s;
+  CHECKF(gbs_open(&s, g_img, len, g_scratch, sizeof g_scratch) == GBS_OK, "%s: open", what);
+  GbsStatus st = gbc_clear_status_flags(&s);
+  CHECKF(st == GBS_OK, "%s: clear_status_flags %s", what, gbs_status_text(st));
+  bool changed = !want_changed;
+  st = gbc_clear_rtc_carry(&s, &changed);
+  CHECKF(st == GBS_OK, "%s: clear_rtc_carry %s", what, gbs_status_text(st));
+  CHECKF(changed == want_changed, "%s: changed %d want %d", what, (int)changed, (int)want_changed);
+  GbClock c;
+  CHECKF(gbc_read(&s, &c) && c.status_flags == 0, "%s: status flags must read 0", what);
+  if (tail >= 44) {
+    CHECKF(g_img[G2_SAVE_SIZE + 16] == want_dh, "%s: live DH 0x%02X want 0x%02X", what, g_img[G2_SAVE_SIZE + 16], want_dh);
+    CHECKF(g_img[G2_SAVE_SIZE + 36] == want_dh, "%s: latched DH 0x%02X want 0x%02X", what, g_img[G2_SAVE_SIZE + 36], want_dh);
+  } else CHECKF(memcmp(g_img + G2_SAVE_SIZE, g_orig + G2_SAVE_SIZE, tail) == 0, "%s: a short tail must stay untouched", what);
+  uint32_t tail_diff = 0;
+  for (uint32_t i = G2_SAVE_SIZE; i < len; i++)
+    if (g_img[i] != g_orig[i] && i != G2_SAVE_SIZE + 16 && i != G2_SAVE_SIZE + 36) tail_diff++;
+  CHECKF(tail_diff == 0, "%s: %u footer bytes moved outside the two DH words", what, tail_diff);
+  if (tail >= 44) {
+    bool again = true;
+    CHECKF(gbc_clear_rtc_carry(&s, &again) == GBS_OK && !again, "%s: a second call must report changed=false", what);
+  }
+}
+
+static void clear_carry(void) {
+  g_ran++;
+  carry_case(48, 0xC1, 0x80, true, 0x01, "48-byte tail, DH 0xC1, status 0x80");
+  carry_case(44, 0xC1, 0x80, true, 0x01, "44-byte tail, DH 0xC1, status 0x80");
+  carry_case(48, 0xC1, 0x00, true, 0x01, "48-byte tail, DH 0xC1, status 0");
+  carry_case(48, 0x01, 0x00, false, 0x01, "48-byte tail already clean");
+  carry_case(16, 0xC1, 0x80, false, 0xC1, "16-byte tail is not the RTC footer");
+  GbSession s; bool ch = true; memset(&s, 0, sizeof s);
+  CHECKF(gbc_clear_rtc_carry(&s, &ch) == GBS_ERR_ARG && !ch, "a closed session is refused with changed=false");
+  CHECKF(gbc_clear_rtc_carry(NULL, &ch) == GBS_ERR_ARG, "a NULL session is refused");
+}
+
+
 /* ---- G: the carry chain BOTH ways -- a backward shift across midnight AND a day
  * boundary, in one call, exercising every `d_X += carry` propagation line and the
  * negative branch of wrap_add()'s ternary at all four levels (BACKLOG #86/#108,
@@ -403,6 +456,7 @@ int main(void) {
   printf("== F: clear_status_flags zeroes exactly the one byte ==\n");
   clear_flags("Gold.sav");
   clear_flags("Crystal.sav");
+  clear_carry();
 
   printf("== G: the carry chain both ways (backward, cascading through all 4 bytes) ==\n");
   shift_minus_1s_cascades("Gold.sav");
