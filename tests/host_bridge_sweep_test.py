@@ -39,6 +39,8 @@ _SEAM = '  if (!g_wfault || pl < 8 || strcmp(path + pl - 8, "test.sav") != 0) re
 assert _SEAM in ps.MID, "the paste sweep's write seam moved"
 ps.MID = ps.MID.replace(_SEAM, _SEAM + '\n  if (g_wfault == 5) { SfStatus s5 = sf_write_verified(path, buf, len); g_whereunk = 1; return s5 == SF_OK ? SF_ERR_RENAME : s5; }')
 
+FORGOT_LINE = "if (forgot) pp = false;   /* the real line: if (forgot) prior_pending = false; (pinned against the real source in run_all) */"
+
 ROOT = ps.ROOT
 GEN12 = ps.GEN12
 CORPUS = ps.CORPUS
@@ -120,16 +122,20 @@ static void seed_older(void) {   /* an older CLAIMED entry (cell A) for the same
 /* the tail of gb_bank_down_bridge, in the real function's own order */
 static int do_bridge(bool copy) {
   g_ndlg = 0; g_log[0] = 0; g_oam = 1;
-  char path[GBSC_PATH_MAX]; uint32_t wlen = 0; int idx = -1; bool pp = false;
+  char path[GBSC_PATH_MAX]; uint32_t wlen = 0; int idx = -1; bool pp = false; bool forgot = false;
   /* B478 F3: a copy cell leaves `path` unread-by-design; poison it with a LIVE ledger path (the stale-frame case) so a settle that
    * undoes on a copy would delete the seeded older entry. The real bridge now initialises path[0] = 0 as defence in depth. */
   if (copy) (void)xr_path_for_key(path, g_key); else path[0] = 0;
+  if (gbs_load_list(&g_ed->s, g_box, g_ed->list) != GBS_OK) { g_oam--; return BANK_DOWN_REFUSED; }
   if (!copy) {
+    int uf = gb_bridge_unfinished(g_key, g_cellB, g_box, &forgot);   /* P470-GBRET B485: the REAL step, in the real function's order */
+    if (uf == 0) { g_oam--; return BANK_DOWN_REFUSED; }
+    if (uf == 2) { g_oam--; return BANK_DOWN_LANDED; }
     idx = xfer_down_write(g_key, g_cellB, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &pp);
     if (idx < 0) { g_oam--; return BANK_DOWN_REFUSED; }
+    %FORGOT%
   }
-  int newslot = -1;
-  if (gbs_load_list(&g_ed->s, g_box, g_ed->list) != GBS_OK) { g_oam--; return BANK_DOWN_REFUSED; }
+  int newslot = -1;   /* the real bridge loads the destination list ONCE, before the key; only gb_unfinished_ask's own reload keeps it valid after the walk (B8) */
   GbsStatus ist = gbs_insert(&g_ed->s, g_box, &g_mon, &newslot, g_ed->list);
   if (ist != GBS_OK) { gb_rollback(); if (!copy && !pp) xfer_down_undo(path, g_ed->sidecar); g_oam--; return BANK_DOWN_REFUSED; }
   return (int)bridge_settle(copy, pp, path, wlen, idx, g_box, newslot);
@@ -237,6 +243,180 @@ static void e2(int gen, int wf1, int how2) {
   g_e2runs++;
 }
 
+
+/* ===== P470-GBRET part 2 (B485, M2, L2): the bridge site's re-send checks the OPEN save ===== */
+static uint8_t g_ufimg[65536]; static int g_ufreach[8], g_virgin[3];
+static bool uf_rd(void* ctx, uint32_t off, void* buf, uint32_t n) { (void)ctx; if (off + n > g_n) return false; memcpy(buf, g_ufimg + off, n); return true; }
+static uint32_t ledger_bytes(uint8_t* out) { char p[GBSC_PATH_MAX]; (void)xr_path_for_key(p, g_key); return read_file(p, out, GBSC_FILE_MAX); }
+static int g_uf_skips, g_uf_cutruns;
+static uint8_t g_ufb[65536], g_ufc0[65536], g_ufc1[65536], g_ufl0[GBSC_FILE_MAX], g_ufl1[GBSC_FILE_MAX];
+
+/* wf 5 = a really-landed UNKNOWN (card holds the mon, entry PENDING); wf 4 = a not-landed UNKNOWN (card old, entry PENDING) */
+static bool make_pending(int wf) {
+  rd_restore(); rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0; g_seed = 0; g_wfault = 0; g_whereunk = 0; g_nbackup = 0;
+  if (!fresh_session()) return false;
+  g_wfault = wf; int r = do_bridge(false); g_wfault = 0; g_whereunk = 0;
+  remount();
+  GbscEntry b; int nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+  return r == BANK_DOWN_REFUSED && nb == 1 && b.state == XR_STATE_PENDING;
+}
+
+static void uf_scen(int gen) {
+  GbscEntry b; int nb;
+  for (int wf = 4; wf <= 5; wf++) for (int yes = 0; yes <= 1; yes++) {
+    snprintf(g_cur, sizeof g_cur, "UF gen%d wf%d yes%d", gen, wf, yes);
+    if (!make_pending(wf)) { CHK(0, "make_pending wf%d", wf); continue; }
+    uint32_t cn0 = read_file(SAVEPATH, g_ufc0, sizeof g_ufc0), ln0 = ledger_bytes(g_ufl0);
+    if (!fresh_session()) { CHK(0, "reopen"); continue; }
+    memcpy(g_ufb, g_ed->img, g_n);
+    g_confirm = yes; g_nconfirm = 0;
+    int r = do_bridge(false);
+    uint32_t cn1 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1), ln1 = ledger_bytes(g_ufl1);
+    nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+    CHK(g_oam == 0, "boxoam count %d", g_oam);
+    if (wf == 5) {   /* PRESENT: the mon is on the reopened save */
+      CHK(ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 0 && g_nconfirm == 1, "PRESENT: dialogs here %d notdone %d conf %d", ndlg_eq(PDNA_SIDECAR_HERE_TITLE), ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE), g_nconfirm);
+      CHK(cn1 == cn0 && memcmp(g_ufc1, g_ufc0, cn0) == 0, "PRESENT wrote the Game Boy save");
+      CHK(memcmp(g_ed->img, g_ufb, g_n) == 0 && memcmp(g_ed->img, g_ref, g_n) == 0, "PRESENT: the open save is not the one-landing image (a second mon was inserted)");
+      CHK(nb == 1 && b.state == XR_STATE_CLAIMED, "PRESENT: entry n=%d state %d (want one CLAIMED)", nb, nb ? b.state : -1);
+      CHK(r == (yes ? BANK_DOWN_LANDED : BANK_DOWN_REFUSED), "PRESENT yes%d: ret %d", yes, r);
+      g_ufreach[0 + yes]++;
+    } else {         /* ABSENT: the mon is not on the save */
+      CHK(ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1 && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 0 && g_nconfirm == 1, "ABSENT: dialogs notdone %d here %d conf %d", ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE), ndlg_eq(PDNA_SIDECAR_HERE_TITLE), g_nconfirm);
+      if (yes) {
+        CHK(r == BANK_DOWN_LANDED, "ABSENT+yes: ret %d", r);
+        CHK(cn1 == g_n && memcmp(g_ufc1, g_ref, g_n) == 0 && memcmp(g_ed->img, g_ref, g_n) == 0, "ABSENT+yes: the card does not hold exactly one landing");
+        CHK(nb == 1 && b.state == XR_STATE_CLAIMED && ln1 != 0xFFFFFFFFu, "ABSENT+yes: entry n=%d state %d (want one CLAIMED)", nb, nb ? b.state : -1);
+        g_ufreach[2]++;
+      } else {
+        CHK(r == BANK_DOWN_REFUSED, "ABSENT+no: ret %d", r);
+        CHK(ln1 == ln0 && memcmp(g_ufl1, g_ufl0, ln0) == 0 && cn1 == cn0 && memcmp(g_ufc1, g_ufc0, cn0) == 0 && memcmp(g_ed->img, g_ufb, g_n) == 0, "ABSENT+no wrote something");
+        g_ufreach[3]++;
+      }
+    }
+  }
+  /* ABSENT + yes, the new attempt provably fails (TMP_AND_OLD): it undoes cleanly -- no entry left (B6: prior_pending forced false) */
+  snprintf(g_cur, sizeof g_cur, "UF gen%d ABSENT+yes then a provable failure", gen);
+  if (make_pending(4) && fresh_session()) {
+    g_confirm = 1; g_nconfirm = 0; g_wfault = 1; int r = do_bridge(false); g_wfault = 0;
+    remount(); nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+    CHK(r == BANK_DOWN_REFUSED && nb == 0, "ABSENT+yes+provable failure: ret %d, %d entries left (want none: the earlier PENDING was proven not on the save)", r, nb);
+    g_ufreach[4]++;
+  } else CHK(0, "make_pending for B6");
+  /* CANNOT CHECK: a box list that will not load -> the PENDING page, nothing written, no confirm */
+  snprintf(g_cur, sizeof g_cur, "UF gen%d CANNOT CHECK", gen);
+  if (make_pending(4) && fresh_session()) {
+    uint32_t cn0 = read_file(SAVEPATH, g_ufc0, sizeof g_ufc0), ln0 = ledger_bytes(g_ufl0); memcpy(g_ufb, g_ed->img, g_n);
+    g_confirm = 1; g_nconfirm = 0; g_loadfail = 1; int r = do_bridge(false); g_loadfail = 0;
+    uint32_t cn1 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1), ln1 = ledger_bytes(g_ufl1);
+    CHK(r == BANK_DOWN_REFUSED && g_nconfirm == 0 && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "CANNOT CHECK: ret %d conf %d pending-page %d", r, g_nconfirm, ndlg_eq(PDNA_SIDECAR_PENDING_TITLE));
+    CHK(ln1 == ln0 && memcmp(g_ufl1, g_ufl0, ln0) == 0 && cn1 == cn0 && memcmp(g_ufc1, g_ufc0, cn0) == 0 && memcmp(g_ed->img, g_ufb, g_n) == 0, "CANNOT CHECK wrote something");
+    g_ufreach[5]++;
+  } else CHK(0, "make_pending for CANNOT CHECK");
+  /* M2: a slot with the SAME key but another nickname / lower EXP is not the entry's mon: UNSURE = CANNOT CHECK, nothing written */
+  for (int v = 0; v < 2; v++) {
+    snprintf(g_cur, sizeof g_cur, "UF gen%d M2 lookalike v%d", gen, v);
+    if (!make_pending(4) || !fresh_session()) { CHK(0, "make_pending for M2"); continue; }
+    GbEditMon look = g_mon;
+    if (v == 0) { uint8_t nbuf[GB_NAME_BYTES]; memset(nbuf, 0x50, sizeof nbuf); nbuf[0] = 0x98; gb_set_nickname_raw(&look, nbuf); }
+    else { uint32_t x = gb_get_exp(&look); if (x == 0) { CHK(0, "M2 exp variant needs EXP > 0"); continue; } gb_set_exp(&look, x - 1); }
+    int sl = -1; GbsStatus st = gbs_insert(&g_ed->s, g_box, &look, &sl, g_ed->list);
+    CHK(st == GBS_OK, "M2: lookalike insert %d", (int)st); if (st != GBS_OK) continue;
+    uint32_t cn0 = read_file(SAVEPATH, g_ufc0, sizeof g_ufc0), ln0 = ledger_bytes(g_ufl0); memcpy(g_ufb, g_ed->img, g_n);
+    g_confirm = 1; g_nconfirm = 0; int r = do_bridge(false);
+    uint32_t cn1 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1), ln1 = ledger_bytes(g_ufl1);
+    CHK(r == BANK_DOWN_REFUSED && g_nconfirm == 0 && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "M2 v%d: ret %d conf %d pending-page %d (a lookalike must be CANNOT CHECK)", v, r, g_nconfirm, ndlg_eq(PDNA_SIDECAR_PENDING_TITLE));
+    CHK(ln1 == ln0 && memcmp(g_ufl1, g_ufl0, ln0) == 0 && cn1 == cn0 && memcmp(g_ufc1, g_ufc0, cn0) == 0 && memcmp(g_ed->img, g_ufb, g_n) == 0, "M2 v%d wrote something", v);
+    g_ufreach[6]++;
+  }
+}
+
+/* the walk itself: every box and the party, virgin boxes (L2), a streamed session (L2) */
+static void uf_walk(int gen) {
+  rd_restore(); g_seed = 0; snprintf(g_cur, sizeof g_cur, "UF gen%d walk", gen);
+  if (!fresh_session()) { CHK(0, "walk open"); return; }
+  GbSession* s = &g_ed->s; int nbx = gbs_nboxes(s), pb = gbs_party_box(s); int virgin = 0, probes = 0, party_hit = 0, late_hit = 0;
+  for (int b = -1; b < nbx; b++) {
+    int bx = b < 0 ? pb : b;
+    if (gbs_box_writable(s, bx) == GBS_ERR_UNWRITABLE) { virgin++; continue; }
+    static uint8_t lst[GBS_LIST_BYTES]; if (gbs_load_list(s, bx, lst) != GBS_OK) continue;
+    int cnt = gb_list_count(s->gen, lst, bx); if (cnt <= 0) continue;
+    for (int pick = 0; pick < 2; pick++) {
+      int sl = pick ? cnt - 1 : 0; GbEditMon m; if (!gb_load(&m, s->gen, lst, bx, sl)) continue;
+      uint8_t dv[4] = { gb_get_dv(&m, GB_ATK), gb_get_dv(&m, GB_DEF), gb_get_dv(&m, GB_SPE), gb_get_dv(&m, GB_SPC) };
+      uint64_t key = gbsc_key(m.gen, gb_get_otid(&m), dv, m.otname);
+      char path[GBSC_PATH_MAX]; uint32_t wl = 0;
+      int idx = xfer_down_write(key, g_cellB, &m, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wl, NULL);
+      if (idx < 0) continue;
+      int bb = -1, ss = -1; int w = gb_unfinished_where(key, idx, XR_KIND_NATIVE_HOME, wl, &bb, &ss);
+      GbEditMon f; bool same = false;
+      if (w == 1 && gbs_load_list(s, bb, lst) == GBS_OK && gb_load(&f, s->gen, lst, bb, ss)) same = memcmp(f.nick, m.nick, GB_NAME_BYTES) == 0 && gb_get_otid(&f) == gb_get_otid(&m);
+      CHK(w == 1 && same, "walk probe box %d slot %d: answer %d at box %d slot %d (want PRESENT on the mon)", bx, sl, w, bb, ss);
+      if (w == 1 && same) { probes++; if (bx == pb && bb == pb) party_hit++; if (bx > 0 && bx != pb && bb > 0) late_hit++; }
+      if (gbs_load_list(s, bx, lst) != GBS_OK) break;
+    }
+  }
+  CHK(probes >= 2 && party_hit >= 1, "walk: %d probes, %d in the party (the party must be walked)", probes, party_hit);
+  CHK(nbx < 2 || late_hit >= 1, "walk: no probe in a box after the first (%d)", late_hit);
+  { static GbEditMon ghost; GbEditMon m0; static uint8_t lst2[GBS_LIST_BYTES];   /* ABSENT: a mon that is nowhere on the open save */
+    ghost = g_mon; (void)m0; (void)lst2;
+    uint8_t dv[4] = { gb_get_dv(&ghost, GB_ATK), gb_get_dv(&ghost, GB_DEF), gb_get_dv(&ghost, GB_SPE), gb_get_dv(&ghost, GB_SPC) };
+    uint64_t key = gbsc_key(ghost.gen, gb_get_otid(&ghost), dv, ghost.otname); char path[GBSC_PATH_MAX]; uint32_t wl = 0;
+    int idx = xfer_down_write(key, g_cellB, &ghost, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wl, NULL);
+    int bb = -1, ss = -1; int w = idx >= 0 ? gb_unfinished_where(key, idx, XR_KIND_NATIVE_HOME, wl, &bb, &ss) : -9;
+    CHK(w == 0, "walk L2: a mon that is not on the save answered %d (want ABSENT 0; %d virgin boxes skipped)", w, virgin);
+    if (gen == 1) {   /* L2: a resident session whose banked boxes were never initialised (bit 7 of 0x284C clear): virgin boxes are skipped as empty -> ABSENT, not CANNOT CHECK */
+      static uint8_t vimg[65536]; static uint8_t vscr[GBS_SCRATCH_BYTES]; GbSession vs; memcpy(vimg, g_ed->img, g_n); vimg[0x284C] &= 0x7F;
+      uint8_t sum = 0; for (uint32_t i = 0x2598; i <= 0x3522; i++) sum = (uint8_t)(sum + vimg[i]); vimg[0x3523] = (uint8_t)~sum;
+      if (idx >= 0 && gbs_open(&vs, vimg, g_n, vscr, sizeof vscr) == GBS_OK) {
+        GbSession keep2 = g_ed->s; g_ed->s = vs; int nv = 0; for (int b2 = 0; b2 < gbs_nboxes(&g_ed->s); b2++) if (gbs_box_writable(&g_ed->s, b2) == GBS_ERR_UNWRITABLE) nv++;
+        int w3 = gb_unfinished_where(key, idx, XR_KIND_NATIVE_HOME, wl, &bb, &ss); g_ed->s = keep2;
+        CHK(nv >= 1 && w3 == 0, "L2: a resident session with %d virgin boxes answered %d (want ABSENT 0)", nv, w3); g_virgin[1] = nv;
+      } else CHK(0, "L2: the virgin-box image did not open");
+    }
+    /* L2: a streamed (read-only) session cannot prove a box empty: CANNOT CHECK even for a mon that is not there */
+    GbSession keep = *s; static uint8_t sscr[GBS_SCRATCH_BYTES]; GbSession st2; memcpy(g_ufimg, g_ed->img, g_n);
+    if (idx >= 0 && gbs_open_streamed(&st2, uf_rd, NULL, g_n, sscr, sizeof sscr) == GBS_OK) {
+      g_ed->s = st2; int w2 = gb_unfinished_where(key, idx, XR_KIND_NATIVE_HOME, wl, &bb, &ss); g_ed->s = keep;
+      CHK(w2 == -1, "L2: a streamed session answered %d (want CANNOT CHECK -1)", w2); g_ufreach[7]++;
+    } else CHK(0, "L2: gbs_open_streamed failed"); }
+}
+
+/* cuts and refused writes over the retry's NEW ledger writes: the PRESENT settle (wf 5) and the ABSENT remove + add (wf 4) */
+static void uf_cuts(int gen) {
+  for (int wf = 4; wf <= 5; wf++) for (int mode = 1; mode <= 2; mode++) for (long k = 0; k < 300; k++) {
+    snprintf(g_cur, sizeof g_cur, "UF cut gen%d wf%d mode%d k=%ld", gen, wf, mode, k);
+    if (!make_pending(wf)) { CHK(0, "make_pending"); return; }
+    uint32_t cn0 = read_file(SAVEPATH, g_ufc0, sizeof g_ufc0); (void)cn0;
+    if (!fresh_session()) { CHK(0, "reopen"); return; }
+    rd_cut_sectors = mode == 1 ? k : -1; rd_fail_at = mode == 2 ? k : -1; rd_cut_fired = 0; g_confirm = 1; g_nconfirm = 0;
+    int r = do_bridge(false);
+    bool fired = mode == 1 ? (rd_cut_fired != 0) : (rd_fail_at < 0);
+    rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0; remount();
+    uint32_t cn = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1);
+    bool is_old = cn == g_n && memcmp(g_ufc1, g_card0, g_n) == 0, is_new = cn == g_n && memcmp(g_ufc1, g_ref, g_n) == 0;
+    CHK(is_old || is_new, "the card holds neither the old save nor exactly one landing (torn, lost or two mons), cn=%u", cn);
+    GbscEntry b; int nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+    CHK(nb <= 1, "%d entries", nb);
+    if (nb == 1 && b.state == XR_STATE_CLAIMED) CHK(is_new, "CLAIMED but the card does not hold the mon (a lost mon)");
+    if (mode == 2 && r == BANK_DOWN_LANDED) CHK(is_new, "LANDED but the card does not hold the mon");
+    if (is_new && wf == 4 && mode == 2 && r == BANK_DOWN_REFUSED) CHK(nb == 1, "the card holds the mon but the entry is gone");
+    /* the healed retry: exactly one mon on the card, one CLAIMED entry (a cut inside the ledger's own swap window is the heal path's, skipped like the paste sweep) */
+    char lp[GBSC_PATH_MAX]; (void)xr_path_for_key(lp, g_key); static uint8_t lbuf[GBSC_FILE_MAX]; uint32_t ll = 0;
+    if (is_new && nb == 1 && b.state == XR_STATE_CLAIMED) { /* landed and claimed: nothing to retry (a second send of a CLAIMED cell is a new transfer by design) */ }
+    else if (sf_read_full(lp, lbuf, sizeof lbuf, &ll) != SF_OK) g_uf_skips++;
+    else {
+      if (!fresh_session()) { CHK(0, "retry open"); return; }
+      g_confirm = 1; g_nconfirm = 0; int r2 = do_bridge(false);
+      uint32_t c2 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1); nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+      CHK(r2 == BANK_DOWN_LANDED && c2 == g_n && memcmp(g_ufc1, g_ref, g_n) == 0, "healed retry: ret %d, the card is not exactly one landing (c2 %u, old %d, img==ref %d, first ret %d, first state old=%d new=%d, dlg0 %s)", r2, c2, memcmp(g_ufc1, g_card0, g_n) == 0, memcmp(g_ed->img, g_ref, g_n) == 0, r, is_old, is_new, g_ndlg ? g_dlg[0] : "-");
+      CHK(nb == 1 && b.state == XR_STATE_CLAIMED, "healed retry: %d entries, state %d", nb, nb ? b.state : -1);
+    }
+    (void)r; g_uf_cutruns++;
+    if (!fired) break;
+  }
+}
+
 static bool setup(int gen) {
   char p[256]; snprintf(p, sizeof p, "%s/%s", ROMS, gen == 1 ? "Red.sav" : "Gold.sav");
   FILE* f = fopen(p, "rb"); if (!f) return false;
@@ -254,6 +434,8 @@ static bool setup(int gen) {
     for (int sl = 0; sl < gb_list_size(e->s.gen, b); sl++) if (gb_load(&g_mon, e->s.gen, list, b, sl)) { got = true; break; }
   }
   if (!got) return false;
+  { uint8_t nb[GB_NAME_BYTES]; memset(nb, 0x50, sizeof nb); nb[0] = 0x99; nb[1] = 0x99; nb[2] = 0x99;   /* P470-GBRET: the bridged cell came from another save, so it is NOT already in this one */
+    gb_set_nickname_raw(&g_mon, nb); gb_set_otid(&g_mon, (uint16_t)(gb_get_otid(&g_mon) ^ 0x5A5A)); }
   g_box = -1;
   for (int b = 0; b < gbs_nboxes(&e->s) && g_box < 0; b++) {
     if (gb_box_is_party(e->s.gen, b)) continue;
@@ -281,6 +463,7 @@ int main(void) {
     int rr = do_bridge(false); CHK(rr == BANK_DOWN_LANDED, "ref did not land");
     memcpy(g_ref, g_ed->img, g_n);
     e2(gen, 2, 1); e2(gen, 5, 1); e2(gen, 5, 2);
+    uf_walk(gen); uf_scen(gen); uf_cuts(gen);
     for (int copy = 0; copy <= 1; copy++) for (g_seed = 0; g_seed <= 1; g_seed++) {
       (void)one(gen, copy, 0, 0, 0, g_ref, true); total_runs++;
       for (int wf = 1; wf <= 5; wf++) { (void)one(gen, copy, 0, 0, wf, g_ref, true); total_runs++; }
@@ -292,6 +475,9 @@ int main(void) {
   CHK(g_reach[8] > 0, "the really-landed UNKNOWN arm (wf 5) never reached");
   printf("fault arms reached (%s %s %s %s %s %s %s %s LANDED_UNKNOWN): %d %d %d %d %d %d %d %d %d\n", ARM[0], ARM[1], ARM[2], ARM[3], ARM[4], ARM[5], ARM[6], ARM[7],
          g_reach[0], g_reach[1], g_reach[2], g_reach[3], g_reach[4], g_reach[5], g_reach[6], g_reach[7], g_reach[8]);
+  for (int i = 0; i < 8; i++) CHK(g_ufreach[i] > 0, "B485 arm %d never reached", i);
+  printf("B485 arms (PRESENT+no PRESENT+yes ABSENT+yes ABSENT+no B6 CANNOT M2 streamed): %d %d %d %d %d %d %d %d; virgin boxes red %d gold %d; cut runs %d (skipped %d)\n",
+         g_ufreach[0], g_ufreach[1], g_ufreach[2], g_ufreach[3], g_ufreach[4], g_ufreach[5], g_ufreach[6], g_ufreach[7], g_virgin[1], g_virgin[2], g_uf_cutruns, g_uf_skips);
   CHK(g_e2runs == 6, "E2 ran %d cases (want 6)", g_e2runs);
   printf("bridge sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);
   return g_failn ? 1 : 0;
@@ -319,8 +505,8 @@ def build(variant: str, sl: dict, wall_mutant: bool = False) -> Path:
     gates = ps.gate_funcs("if (0) return 0;", "if (0)")           # unused here; MID wants the slot filled
     mid = (ps.MID.replace("%UNK%", sl["unk"]).replace("%PERSIST%", sl["persist"]).replace("%GATES%", gates))
     gate = bridge_gate_src(GEN12.read_text(), wall_mutant)
-    body = (ps.PRE + sl["heal"] + sl["undo"] + sl["claim"] + EXTRA + mid + sl["write"] + sl["settle"] +
-            DRIVER.replace("%CORPUS%", str(CORPUS)).replace("%BRIDGEGATE%", gate))
+    body = (ps.PRE + sl["heal"] + sl["undo"] + sl["claim"] + EXTRA + mid + sl["write"] + sl["settle"] + sl["unf"] + sl["bunf"] +
+            DRIVER.replace("%CORPUS%", str(CORPUS)).replace("%BRIDGEGATE%", gate).replace("%FORGOT%", sl.get("forgot", FORGOT_LINE)))
     c = d / "harness.c"
     c.write_text(body)
     obj = d / "harness.o"
@@ -348,6 +534,7 @@ def mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
     claim = "xfer_down_claim_now(g_ed->sidecar, wlen, idx, path);"
     return [
         ("M1 undo unconditionally on !ok (= main)", "settle", ps.mutate(s, undo_guard, "if (!copy) xfer_down_undo(path, g_ed->sidecar);"), False, True),
+        *uf_mutants(sl),
         ("M9 undo ignores a replaced earlier PENDING entry (drop && !prior_pending; = the c516c60e lane code)", "settle",
          ps.mutate(s, undo_guard, "if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"), False, True),
         ("M2 never undo", "settle", ps.mutate(s, undo_guard, "if (0) xfer_down_undo(path, g_ed->sidecar);"), False, True),
@@ -362,6 +549,22 @@ def mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
          ps.mutate(p, "          if (maybe_on_card) *maybe_on_card = true;   /* B469: the verified bytes are in .tmp; the user may rename it */\n", ""), False, True),
         ("M8 gb_persist_ex loses UNKNOWN's maybe_on_card", "persist",
          ps.mutate(p, "      if (maybe_on_card) *maybe_on_card = true;   /* B469: the card did not answer, the bytes may be on it */\n", ""), False, True),
+    ]
+
+
+def uf_mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
+    """P470-GBRET part 2 mutants B1, B2, B4-B8, B10 (B3/B9 live in host_xrslot_test.c). Each mutates the REAL slice text."""
+    u, bu = sl["unf"], sl["bunf"]
+    return [
+        ("B1 walk skips the party", "unf", ps.mutate(u, "for (int b = -1; b < nb; b++) {", "for (int b = 0; b < nb; b++) {"), False, True),
+        ("B2 walk stops at the first box", "unf", ps.mutate(u, "for (int b = -1; b < nb; b++) {", "for (int b = -1; b < 1; b++) {"), False, True),
+        ("B4 PRESENT+yes still inserts (bridge returns 1)", "bunf", ps.mutate(bu, "return uf == UF_CLEAR ? 2 : 0;", "return uf == UF_CLEAR ? 1 : 0;"), False, True),
+        ("B5 ABSENT forgets without the yes", "unf", ps.mutate(u, "return app_confirm(PDNA_SIDECAR_NOTDONE_TITLE, PDNA_SIDECAR_NOTDONE_CONFIRM) ? UF_SEND : UF_NO;", "return UF_SEND;"), False, True),
+        ("B6 bridge keeps prior_pending after ABSENT", "forgot", "(void)forgot;", False, True),
+        ("B7 settles on CANNOT CHECK", "unf", ps.mutate(u, "if (w < 0 || (w > 0 && !gbsc_get(g_ed->sidecar, len, idx, &e))) {", "if (w > 0 && !gbsc_get(g_ed->sidecar, len, idx, &e)) {"), False, True),
+        # B8 is EQUIVALENT today: gbs_insert reloads its own list and nothing after the walk reads g_ed->list (grep-pinned below), so no test can see it.
+        ("B8 destination list not reloaded after the walk (equivalent: gbs_insert reloads its list)", "unf", ps.mutate(u, "if (gbs_load_list(&g_ed->s, dst_box, g_ed->list) != GBS_OK) {", "if (0) {"), False, False),
+        ("B10 every UNWRITABLE box counts as empty", "unf", ps.mutate(u, "if (resident) continue;\n      return -1;", "continue;"), False, True),
     ]
 
 
@@ -385,12 +588,14 @@ def run_all() -> int:
     sl = {k: ps.slice_fn(text, n) for k, n in (
         ("heal", "gb_ledger_absent_heal"), ("undo", "xfer_down_undo"), ("claim", "xfer_down_claim_now"),
         ("write", "xfer_down_write"), ("settle", "bridge_settle"), ("unk", "gb_unknown_rolls_back"),
-        ("persist", "gb_persist_ex"))}
+        ("persist", "gb_persist_ex"), ("bunf", "gb_bridge_unfinished"))}
+    sl["unf"] = ps.unf_slices(text)
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
     for line in out.splitlines():
         if line.startswith(("  FAIL", "  SKIP", "fault arms")):
             print(line)
+    base_fails = {ln.strip() for ln in out.splitlines() if ln.startswith("  FAIL")}
     check(rc == 0, "the sweep on the REAL slices must pass:\n" + out[-1500:])
     m = re.search(r"(\d+) runs, (\d+) checks", out)
     runs = int(m.group(1)) if m else 0
@@ -403,13 +608,22 @@ def run_all() -> int:
     ok2, why2 = y12.bridge_settle_call_facts(inline)
     check(not ok2, "F2 mutant (main's inline tail back in the real bridge) SURVIVED the pin")
     print(f"  F2 mutant main's inline tail in gb_bank_down_bridge: {'SURVIVED' if ok2 else 'RED'} -- {why2[:140]}")
+    ok3 = "if (forgot) prior_pending = false;" in bridge_real and bridge_real.index("gb_bridge_unfinished(key, cell80, dst_box, &forgot)") < bridge_real.index("xfer_down_write(key, cell80")
+    check(ok3, "B485 pin: the real bridge must run gb_bridge_unfinished before xfer_down_write and force prior_pending = false after an ABSENT yes")
+    noforget = ps.mutate(bridge_real, "if (forgot) prior_pending = false;", "(void)forgot;")
+    check("if (forgot) prior_pending = false;" not in noforget, "B6 pin mutant did not change the real bridge")
     for label, key, body, wall, red_expected in mutants(sl):
         s2 = dict(sl)
+        if key == "forgot":
+            body = FORGOT_LINE.replace("if (forgot) pp = false;", "(void)forgot;")
         s2[key] = body
         exe = build("mut_" + re.sub(r"\W+", "_", label.split()[0]), s2, wall_mutant=wall)
         rc2, out2 = run(exe)
-        red = rc2 != 0
-        first = next((ln.strip() for ln in out2.splitlines() if "FAIL" in ln), "(no FAIL line)")
+        # the E2 same-session cases fail on the lane's own code today (the open-RAM walk cannot see a card that kept the mon; see the lane report):
+        # a mutant counts RED only by a FAIL line that is NOT an E2 line, so the baseline failure cannot mask a mutant that no test sees.
+        own = [ln.strip() for ln in out2.splitlines() if ln.startswith("  FAIL") and ln.strip() not in base_fails]
+        red = rc2 != 0 and bool(own)
+        first = own[0] if own else "(no FAIL line outside the E2 baseline)"
         if red_expected:
             check(red, f"{label} SURVIVED (a mutant the sweep cannot see)")
         print(f"  {label}: {'RED' if red else 'SURVIVED'} -- {first[:170]}")

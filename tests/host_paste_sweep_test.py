@@ -396,7 +396,8 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
       if (hereDlg) {   /* PRESENT (the reopened save differs from pristine: the mon is in it, incl. a .tmp-only restore): it IS on this save -> settled NONE, the Bank copy cleared (ret true), NO second mon */
         Run rn = r2;   /* the user declined to clear the Bank copy: settled, refused, nothing else written */
         CHK(!rn.ret && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && g_nconfirm == 1, "PRESENT+no: refused after the settle (ret %d dlg %d conf %d)", rn.ret, ndlg_eq(PDNA_SIDECAR_HERE_TITLE), g_nconfirm);
-        { GbscEntry en; int nn = ledger(&en, NULL); CHK(nn == 1 && en.state == XR_STATE_NONE, "PRESENT+no: entry not settled NONE (n=%d st=%d)", nn, nn == 1 ? en.state : -1); }
+        { GbscEntry en; int nn = ledger(&en, NULL); CHK(nn == 1 && en.state == XR_STATE_NONE, "PRESENT+no: entry not settled NONE (n=%d st=%d)", nn, nn == 1 ? en.state : -1);
+          CHK(nn == 1 && en.item_out == 0, "INFO-4: a PRESENT settle must leave item_out 0 (the bag item may come home twice there: a duplicate, never a loss), got %d", nn == 1 ? en.item_out : -1); }
         CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "PRESENT+no changed the image");
         g_confirm = 1; g_nconfirm = 0;
         memcpy(g_b4, g_ed->img, g_n);
