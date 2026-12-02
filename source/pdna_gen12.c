@@ -4066,6 +4066,29 @@ static void __attribute__((noinline)) gb_gen12_nomoves_msg(uint8_t gen) {
            UI_WARN, PDNA_SIDECAR_NOMOVES_L1, 0);
 }
 
+/* B478 (P470-BRIDGE): the persist + settle tail of gb_bank_down_bridge. Same rule as B469's gb_paste_write: the ledger entry is
+ * undone ONLY when the GB bytes provably did not land. An unproven destination (WHERE_UNKNOWN, TMP_ONLY) keeps its PENDING entry,
+ * the one state that says "may or may not have landed" (S11.8). Always resumes the box glove exactly once (the caller suspended it). */
+static BankDownResult __attribute__((noinline))
+bridge_settle(bool copy, const char* path, uint32_t wlen, int idx, int dst_box, int newslot) {
+  bool maybe_on_card = false;   /* B469/B478: set by gb_persist_ex when the GB bytes may have landed though it reports false */
+  bool ok = gb_persist_ex("xferdown", &maybe_on_card);
+#ifdef PDNA_DELTA
+  ok = true;   /* BACKLOG #292 (delta vehicle ONLY): the in-session edit stands -- see gb_paste_write's twin note */
+#endif
+  if (!ok) {
+    if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);
+    else if (!copy) log_line("gen12: down->bridge not confirmed: ledger entry %d stays PENDING in %s", idx, path);
+    boxoam_resume();
+    return BANK_DOWN_REFUSED;
+  }
+
+  if (!copy) xfer_down_claim_now(g_ed->sidecar, wlen, idx, path);           /* decision 15: CLAIMED now */
+  else       log_line("gen12: down->bridge box %d slot %d: copy cell, no ledger entry", dst_box, newslot);
+  boxoam_resume();
+  return BANK_DOWN_LANDED;
+}
+
 /* BACKLOG #150 S150-8 decision 14/15, arm 1: a native cell bridges into the
  * CURRENTLY MOUNTED Game Boy session's OTHER generation, under the time-capsule
  * rules. `dst_box` is the box the cursor is on; gbs_insert() assigns the slot
@@ -4269,20 +4292,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   }
 
   log_line("=== gen12 down->bridge -> %s box %d slot %d ===", g_ed->path, dst_box, newslot);
-  bool ok = gb_persist("xferdown");
-#ifdef PDNA_DELTA
-  ok = true;   /* BACKLOG #292 (delta vehicle ONLY): the in-session edit stands -- see gb_paste_write's twin note */
-#endif
-  if (!ok) {
-    if (!copy) xfer_down_undo(path, g_ed->sidecar);
-    boxoam_resume();
-    return BANK_DOWN_REFUSED;
-  }
-
-  if (!copy) xfer_down_claim_now(g_ed->sidecar, wlen, idx, path);           /* decision 15: CLAIMED now */
-  else       log_line("gen12: down->bridge box %d slot %d: copy cell, no ledger entry", dst_box, newslot);
-  boxoam_resume();
-  return BANK_DOWN_LANDED;
+  return bridge_settle(copy, path, wlen, idx, dst_box, newslot);
 }
 
 /* BACKLOG #150 S150-7 decision D10: the first STORAGE box (never the party) with room,
