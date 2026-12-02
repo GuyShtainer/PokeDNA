@@ -4,7 +4,9 @@
  * Known residue, printed as INFO and NOT asserted (backlog, not B475): exFAT grow (bitmap set with no f_sync, upstream semantics);
  * FAT16/FAT32 renfull xcheck errors at 1 point (torn rename, P8 4330); newdata/expand (the dir entry never lands).
  *
- *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source  *      tests/host_b475_arms_test.c source/journal.c source/journal_undo.c source/journal_fs.c  *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c tests/hostfat/xcheck.c -o /tmp/hb475arms && /tmp/hb475arms
+ *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
+ *      tests/host_b475_arms_test.c source/journal.c source/journal_undo.c source/journal_fs.c \
+ *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c tests/hostfat/xcheck.c -o /tmp/hb475arms && /tmp/hb475arms
  */
 #include "jrn_harness.h"
 #include "xcheck.h"
