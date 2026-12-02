@@ -16,8 +16,10 @@
  * through gbsc_merge_up_sel (gb_g3home_restore_up). The Bank no longer holds the mon while it is down, so the count is
  * (item on the restored Gen-3 mon) + (item still in the Game Boy bag).
  *
- * ANSWER (measured): the item is held TWICE after the return. gbsc_merge_up_sel never clears the item (it starts from original80),
- * and nothing on the restore path removes the entry that gbb_insert_and_write put in the GB bag. This test PINS that finding; if a
+ * ANSWER: the item is held TWICE after the return. Two halves, of different strength. MEASURED: gbsc_merge_up_sel keeps the item
+ * (it starts from original80); that check is load-bearing (the reviewer's mutant that clears it turned it RED). CODE-READ, NOT MEASURED: "no restore
+ * path removes the GB-bag entry" (the only gbb_* write is pdna_gen12.c:~3414); gb_bag_count == 1 below counts this test's own local
+ * bag, and nothing on the restore path runs here. This test PINS the measured half; if a
  * later change makes the return take the item back out of the GB bag, the pin below flips and must be updated deliberately. */
 #include <stdio.h>
 #include <string.h>
@@ -47,8 +49,9 @@ int main(void) {
   GbBag bag; memset(&bag, 0, sizeof bag);
   CHECK(gbb_insert(GBF_G_RED, &bag, GBB_POCKET_ITEMS, g1_item, 1) == GBB_OK, "the item goes into the Game Boy bag");
 
+  GbGen1Base g1base; memset(g1base.base, 50, sizeof g1base.base); g1base.type1 = g1base.type2 = 0x14;   /* Gen-1 needs its base row */
   GbEditMon down; Gen3ToGbLoss loss;
-  CHECK(gen3_to_gb(rec, GB_GEN2, true, NULL, &down, &loss) == G3GB_OK, "the mon converts down");
+  CHECK(gen3_to_gb(rec, GB_GEN1, true, &g1base, &down, &loss) == G3GB_OK, "the mon converts down");
   GbscEntry e; gbsc_entry_from(&e, &down, rec, 0);
   uint8_t back[80]; GbscMergeReport rep;
   CHECK(gbsc_merge_up_sel(&e, &down, 0x0F, back, &rep), "the mon merges back up");
