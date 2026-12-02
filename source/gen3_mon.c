@@ -295,17 +295,30 @@ int pk_read_party(const uint8_t* sb1, bool frlg, PkMon out[6]) {
   return read_party_at(sb1, frlg ? 0x0034 : 0x0234, frlg ? 0x0038 : 0x0238, out, NULL);
 }
 
-int pk_read_party_auto(const uint8_t* sb1, PkMon out[6], bool* is_frlg) {
-  PkMon rse[6], frlg[6];
-  int g_rse = -1, g_frlg = -1;
-  int n_rse  = read_party_at(sb1, 0x0234, 0x0238, rse, &g_rse);   /* R/S/E */
-  int n_frlg = read_party_at(sb1, 0x0034, 0x0038, frlg, &g_frlg); /* FireRed/LeafGreen */
-  if (g_frlg > g_rse) {
-    memcpy(out, frlg, sizeof(frlg));
-    if (is_frlg) *is_frlg = true;
-    return n_frlg;
+/* Goodness of one layout, counted one PkMon at a time (no 6-mon array): -1 = bad count, else the sane-mon count.
+ * Same validity test as read_party_at. */
+static int party_goodness_at(const uint8_t* sb1, uint16_t count_off, uint16_t party_off) {
+  uint8_t count = sb1[count_off];
+  int good = 0;
+  if (count == 0 || count > 6) return -1;
+  for (int i = 0; i < count; i++) {
+    PkMon m;
+    if (!pk_decode_mon(sb1 + party_off + (uint32_t)i * 100, true, &m)) continue;
+    if (!m.isBadEgg && m.species >= 1 && m.species <= 411 && m.level >= 1 && m.level <= 100) good++;
   }
-  memcpy(out, rse, sizeof(rse));
-  if (is_frlg) *is_frlg = false;
-  return n_rse;
+  return good;
+}
+
+bool pk_party_is_frlg(const uint8_t* sb1, const uint8_t* sb2_or_null) {
+  int g_rse = party_goodness_at(sb1, 0x0234, 0x0238);
+  int g_frlg = party_goodness_at(sb1, 0x0034, 0x0038);
+  if (g_frlg > g_rse && g_frlg > 0) return true;
+  if (g_rse > g_frlg && g_rse > 0) return false;
+  return gen3_frlg_marker(sb2_or_null);   /* a tie (both empty): FRLG's own marker decides */
+}
+
+int pk_read_party_auto(const uint8_t* sb1, PkMon out[6], bool* is_frlg) {
+  bool f = pk_party_is_frlg(sb1, NULL);
+  if (is_frlg) *is_frlg = f;
+  return pk_read_party(sb1, f, out);
 }
