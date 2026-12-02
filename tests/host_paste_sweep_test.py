@@ -355,6 +355,9 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
       }
     }
   }
+  if (mode == 2 && !r.ret && ln >= 1 && strstr(g_log, "gb bank-down: write "))   /* ONE transient fault is never a double failure: a kept entry must be the unproven rename */
+    CHK(strstr(g_log, "rename unconfirmed, bytes are at 1 ") || strstr(g_log, "rename unconfirmed, bytes are at 4 "),
+        "single fault: a provably-not-landed paste kept its ledger entry (log=%.300s)", g_log);
   if (mode == 3 && ref_ret) {   /* a backup fault: nothing written, the paste fails, its undo clears the entry */
     CHK(g_nbackup == 1, "backup-fault: gb_persist called sf_backup_rolling %d times", g_nbackup);
     CHK(!r.ret, "backup-fault: the paste reported success with no backup");
@@ -693,6 +696,8 @@ def _run_all() -> int:
         ("M20 B469: TMP_AND_OLD (old save intact, provably not landed) also reported as maybe-on-card", "persist",
          mutate(sl["persist"], "        case SF_WHERE_TMP_AND_OLD:                  /* old save intact; edit not applied */\n",
                 "        case SF_WHERE_TMP_AND_OLD:                  /* old save intact; edit not applied */\n          if (maybe_on_card) *maybe_on_card = true;\n"), False),
+        ("M21 F4/R3: a plain non-RENAME write failure is reported as maybe-on-card", "persist",
+         mutate(sl["persist"], "  } else if (wst != SF_OK) {\n", "  } else if (wst != SF_OK) {\n    if (maybe_on_card) *maybe_on_card = true;\n"), False),
         ("M13 F: the rename-fault switch (TMP_ONLY / TMP_AND_OLD / NEITHER) returns true", "persist",
          mutate(sl["persist"], "      }\n      return false;\n    }\n  } else if (wst != SF_OK) {",
                 "      }\n      return true;\n    }\n  } else if (wst != SF_OK) {"), False),
