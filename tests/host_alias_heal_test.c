@@ -257,7 +257,7 @@ static void t_double_fault(int fi, const Op* op) {
       /* the swap window: a cut between the unlink of P and the rename of P.tmp leaves P absent and the verified bytes in P.tmp
        * (the state sf_where_are_the_bytes exists for); that is the one place the save name may be missing, and only with P.tmp holding s_b */
       sv = save_ok(op) || (op_kind(op) == 0 && !fx_exists(P) && fx_holds(P ".tmp", s_b, N, s_t));
-      if (!sv || !slots_ok(op, "", "") || !any_holds(s_b)) {
+      if (!sv || !slots_ok(op, "", "") || !(any_holds(s_b) || (!op_clean(op) && any_holds(s_a)))) {   /* planted rows: an early k leaves no new bytes yet, the old ones must survive */
         bad++; printf("    %s %s k=%lu %s j=%lu: save/slot/verified-bytes lost (save=%d slots=%d bytes=%d; P exists=%d P.tmp exists=%d holds s_b=%d)\n", fx_name[fi], op->name, s_ak[a], mode ? "cut" : "refused", j, sv, slots_ok(op, "", ""), any_holds(s_b), fx_exists(P), fx_exists(P ".tmp"), fx_holds(P ".tmp", s_b, N, s_t));
       }
       sf_alias_heal_session_reset();     /* the reboot */
@@ -312,7 +312,7 @@ static void t_sweep(int fi, const Op* op) {
   { int a, nk = s_nak; unsigned long ks[32];
     memcpy(ks, s_ak, sizeof ks);
     for (a = 0; a < nk; a++) route_d7 += alias_routes(fi, op, ks[a]);    /* (b) every aliased state of every row */
-    if (op_clean(op)) { s_nak = nk; t_double_fault(fi, op); }
+    s_nak = nk; if (nk) t_double_fault(fi, op);
     if (nk) printf("  %s %s: %d aliased state(s) healed by sf_clear_backups and by the retry (D7 refusals on the retry: %d)\n", fx_name[fi], op->name, nk, route_d7);
   }
   /* B475 E4 applies to the ops that START clean (need_alias): the *shared* / =save rows plant their own alias in the fixture, so their count is
