@@ -2075,6 +2075,9 @@ bool app_partial_refuse(void) {
   return true;
 }
 
+/* P470 B476: latched by the backup-failure arm below, consumed by view_save's load-failure screen (pdna_layout.h
+ * pdna_loadfail_is_write): the read that fails right after a refused card write is a write problem, not a bad save. */
+static bool s_card_write_failed;
 static bool app_save_finalize(void) {
   /* Review fix F7 (defence in depth, BACKLOG #54): app_save_finalize() is the single
    * funnel every Gen-3 whole-file write passes through (app_commit_all/app_commit_sb1/
@@ -2165,6 +2168,7 @@ static bool app_save_finalize(void) {
       log_line("edit: backup failed (%s)", sf_status_str(bst));
       log_flush_to_sd(LOG_PATH);
       snd_error();
+      s_card_write_failed = true;                  /* P470 B476 */
       msg_wait("BACKUP FAILED", UI_WARN, sf_status_str(bst), "Save NOT modified.");
       return false;
     }
@@ -2217,6 +2221,7 @@ static bool app_save_finalize(void) {
     msg_wait("WRITE FAILED", UI_WARN, sf_status_str(st), "Backup kept; .tmp may remain.");
     return false;
   }
+  s_card_write_failed = false;                     /* P470 B476: a verified write proves the card is writable */
   snd_save();
   grow_in(UI_OK);                                  /* brief success flourish */
   msg_wait("SAVED", UI_OK, "Edit written + verified.", "Original backed up first.");
@@ -12609,6 +12614,7 @@ static void view_save(const char* path) {
   g_item_held = false; g_item_clip = 0;
   uint32_t sz = 0;
   const char* err = 0;
+  bool rd_failed = false;                      /* P470 B476: err came from a failed card READ (not a parse/size verdict) */
   /* Breadcrumb #1 of 3. This is the boundary the 2026-08-18 hang had no record of:
    * the browser's "scan <dir>: N entries" was the last thing in RAM, and the next
    * 128 KiB of SD reads left no trace on the card at all. */
@@ -12879,7 +12885,8 @@ static void view_save(const char* path) {
   if (flashcartio_read_retries != rt0 || flashcartio_read_failures != rf0)
     log_line("save: SD read RETRIED %lu (failed %lu) - cart/bus trouble, not the parser",
              flashcartio_read_retries - rt0, flashcartio_read_failures - rf0);
-  if (st != SF_OK) err = sf_status_str(st);
+  if (st != SF_OK) { err = sf_status_str(st); rd_failed = true; }
+  else s_card_write_failed = false;               /* a read that works proves the card answers: never carry a refused-backup latch into a later genuine read error */
 
   /* ---- THE GAME BOY FORK -------------------------------------------------------
    * A Gen-1/2 battery save is 32 KiB (+ an optional 44/48-byte RTC tail) and can
@@ -12962,8 +12969,10 @@ static void view_save(const char* path) {
       gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1) != G3_SAVEBLOCK1_BYTES) {
     hb_off();
     ui_clear();
-    ui_text(6, 60, UI_WARN, "Cannot read this save.");
-    ui_text(6, 76, UI_DIM, err ? err : "not a valid Gen-3 .sav");
+    const bool wfail = pdna_loadfail_is_write(rd_failed, s_card_write_failed);   /* P470 B476: the read failed BECAUSE a backup write was refused */
+    s_card_write_failed = false;                   /* shown once: a genuine read error later reads as one */
+    ui_text(6, 60, UI_WARN, wfail ? PDNA_LOADFAIL_WRITE_L1 : PDNA_LOADFAIL_READ_L1);
+    ui_text(6, 76, UI_DIM, wfail ? PDNA_LOADFAIL_WRITE_L2 : (err ? err : "not a valid Gen-3 .sav"));
 #ifdef PDNA_DELTA
     /* Reaching here now means BOTH sources failed: the flash chip is blank or corrupt
      * AND no usable save was fused into the image. Name the two ways out rather than

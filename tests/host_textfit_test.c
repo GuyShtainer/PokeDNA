@@ -229,6 +229,11 @@ int main(void) {
   T("A menu  SEL  L/R  B", 80);
   T("A menu  UP  SEL  B", 80);
   T("A menu  SEL+L/R undo", 80);   /* #234 s3: the PC grid footer while the undo chord is live */
+  /* P470 B472: the title-row legend variants (pdna_box.c draw_footer, x = WP_X + 2 = 80, 160 px) */
+  T(PDNA_TITLE_LEGEND_FULL, 80);  T(PDNA_TITLE_LEGEND_NO_A, 80);  T(PDNA_TITLE_LEGEND_NO_SEL, 80);  T(PDNA_TITLE_LEGEND_NONE, 80);
+  chkv("P470 B472 title legend fits the 160 px footer strip", (int)strlen(PDNA_TITLE_LEGEND_FULL) * SYS8_W, 160);
+  /* P470 B476: view_save's load-failure screen, ui_text at x=6 (lines y=60 / y=76) */
+  T(PDNA_LOADFAIL_READ_L1, 6);  T(PDNA_LOADFAIL_WRITE_L1, 6);  T(PDNA_LOADFAIL_WRITE_L2, 6);
 
   printf("\n== history screen (#234 s3): pdna_hist.c footer, drawn at x=4 ==\n");
   T("A jump  START newest  B back", 4);

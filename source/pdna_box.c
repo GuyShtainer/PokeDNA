@@ -2370,7 +2370,12 @@ static bool footer_undo(const BoxSource* src) {
   return box_undo_scope(src) && app_undo_live();
 }
 
-static void draw_footer(bool is_bank, bool undo, bool on_title, bool moving) {
+/* P470 B472: the title row's two key gates, ONE definition shared by the key handlers and the footer legend. */
+static bool title_a_ok(const BoxSource* src, int box)   { return src->can_rename ? src->can_rename() : src_can_lift(src, box, -1); }
+static bool title_sel_ok(const BoxSource* src, int box) { return src->can_boxops ? src->can_boxops(box) : src_can_lift(src, box, -1); }
+
+static void draw_footer(const BoxSource* src, int box, bool undo, bool on_title, bool moving) {
+  const bool is_bank = src->is_bank;
   const char* f;
   if (s_tab_focus >= 0)    f = tab_focus_footer(s_holding, pdna_box_carry_is_gb());
   else if (moving)         f = "A drop  B cancel";
@@ -2382,7 +2387,7 @@ static void draw_footer(bool is_bank, bool undo, bool on_title, bool moving) {
    * meaning is this row's original, most-used function and is kept; DN (title -> grid)
    * is a bare DOWN-press a player finds by exploring, same as the grid footer never
    * spelling out that L/R does nothing there. */
-  else if (on_title)       f = "L/R A name SEL menu";
+  else if (on_title)       f = pdna_title_legend(title_a_ok(src, box), title_sel_ok(src, box));
   else if (s_cur_mode == CM_MOVE) f = "MOVE A grab hold=set";
   else if (s_cur_mode == CM_ITEM) f = "ITEM  A take  SEL B";
   else if (undo) f = "A menu  SEL+L/R undo";   /* #234 s3: the short form (SEL+L undo, SEL+R redo) -- the strip is 20 columns */
@@ -2859,7 +2864,7 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
   artless_cells();
   blocked_cells(src, box);      /* BACKLOG #200 F1: mark cells past this source's capacity */
   draw_box_banner(src, box, on_title);
-  draw_footer(src->is_bank, footer_undo(src), on_title, moving);
+  draw_footer(src, box, footer_undo(src), on_title, moving);
 
   oam_sync(cur, on_title, box, src->is_bank);        /* icons + cursor + carry + markers */
 }
@@ -2982,7 +2987,7 @@ static void move_cursor(BoxSource* src, int box, int old_cur, bool old_title,
      * the columns past the map (BACKLOG #274), so no 1-px sliver remains. */
     wp_restore_rect(WP_X, WP_Y, WP_W, 16);
     draw_box_banner(src, box, on_title);
-    draw_footer(src->is_bank, footer_undo(src), on_title, false);
+    draw_footer(src, box, footer_undo(src), on_title, false);
   }
   draw_left_defer(on_title ? 0 : &g_box[cur], cur);   /* the selected mon changed (portrait owed while a key is held) */
   if (!on_title && !old_title) cursor_slide(src, box, old_cur, cur, false);
@@ -3351,7 +3356,7 @@ static uint8_t* begin_select(BoxSource* src, int box, uint8_t* recs, int cur, bo
       if (themed) render_full(src, box, anchor, false, false, false);   /* only to undo the theme */
       play_grab_anim(src, box, anchor);                 /* hand stays on screen throughout */
       carry_move(src, box, anchor, anchor);
-      draw_footer(src->is_bank, footer_undo(src), false, true);
+      draw_footer(src, box, footer_undo(src), false, true);
       *pfull = false;
     } else { snd_deny(); *pfull = true; }
     return recs;
@@ -4735,7 +4740,7 @@ static void __attribute__((noinline)) pcp_open_party_strip_inner(BoxSource* src,
     s_tab_focus = -1; s_oam_reload = true;
     render_full(src, box, *cur, false, false, true);                  /* repaint box over the popup */
     play_grab_anim(src, box, *cur); carry_move(src, box, *cur, *cur);
-    draw_footer(src->is_bank, footer_undo(src), false, true);
+    draw_footer(src, box, footer_undo(src), false, true);
     *need_full = false;                         /* already fully painted, see header comment */
   } else { s_tab_focus = -1; s_oam_reload = true; *need_full = true; } /* closed -> back to the
                                       * grid (rr==0 not holding, rr==0 still holding a
@@ -5012,7 +5017,7 @@ int pdna_box(BoxSource* src) {
     }
     u16 k, fresh; int cev = CHORD_NONE;
     do { s_vsync();
-         if (toast_t && --toast_t == 0) draw_footer(src->is_bank, footer_undo(src), on_title, false);   /* the toast expired: the real footer back */
+         if (toast_t && --toast_t == 0) draw_footer(src, box, footer_undo(src), on_title, false);   /* the toast expired: the real footer back */
          /* MUST-FIX 1 (2026-08-22 review): drain the PREVIOUS tick's deferred pose-swap
           * half FIRST, before this tick gets a chance to queue a new one. This used to
           * sit at the BOTTOM of the loop, right after boxoam_set_frame() in the SAME
@@ -5334,7 +5339,7 @@ int pdna_box(BoxSource* src) {
          * hardwires can_edit false and can_lift is S3's transfer field, neither means
          * "the box options menu may open") narrows the gate with can_boxops instead;
          * NULL falls back to src_can_lift exactly as before this field existed. */
-        if (src->can_boxops ? src->can_boxops(box) : src_can_lift(src, box, -1)) {
+        if (title_sel_ok(src, box)) {
                                boxoam_suspend(); box_options_menu(src, box); boxoam_resume();
                                recs = src->records(box); box_decode(src, recs, box);  /* Release all mutates records */
                                s_oam_reload = true; need_full = true; }
@@ -5383,7 +5388,7 @@ int pdna_box(BoxSource* src) {
          * parameter for no real gain. `cur`/`buf` are LOCAL to this block only: this
          * function's outer `cur` is the int grid cursor, so a same-named `char cur[12]`
          * here would shadow it -- named `bxname`/`bxnew` instead to keep that impossible. */
-        if (src->can_rename ? src->can_rename() : src_can_lift(src, box, -1)) {
+        if (title_a_ok(src, box)) {
           boxoam_suspend();                                              /* full-screen sub-view — own bracket, see box_oam.h */
           /* F1b: seed with the RAW stored name, not get_name()'s display string --
            * get_name() prefixes "GB " only for Gen-1's synthesized names; Gen-2 names
@@ -5515,7 +5520,7 @@ int pdna_box(BoxSource* src) {
             render_full(src, box, cur, false, false, false);             /* repaint OVER the menu, no black flash */
             play_grab_anim(src, box, cur);                               /* grab cue (OAM lift) */
             carry_move(src, box, cur, cur);                              /* lift into carry */
-            draw_footer(src->is_bank, footer_undo(src), false, true);                      /* move-mode footer */
+            draw_footer(src, box, footer_undo(src), false, true);                      /* move-mode footer */
           }
         } else if (app_take_togame_request()) {                         /* #271/y10: TO GAME on a native cell */
           togame_native_run(src, recs, box, cur);
@@ -5532,7 +5537,7 @@ int pdna_box(BoxSource* src) {
           render_full(src, box, cur, false, false, false);
           play_grab_anim(src, box, cur);
           carry_move(src, box, cur, cur);
-          draw_footer(src->is_bank, footer_undo(src), false, true);
+          draw_footer(src, box, footer_undo(src), false, true);
           }
         } else {
           int pb, ps;
@@ -5548,7 +5553,7 @@ int pdna_box(BoxSource* src) {
             render_full(src, box, cur, false, false, false);
             play_grab_anim(src, box, cur);
             carry_move(src, box, cur, cur);
-            draw_footer(src->is_bank, footer_undo(src), false, true);
+            draw_footer(src, box, footer_undo(src), false, true);
           } else {
             need_full = true;                                            /* menu may have edited -> redraw */
           }
