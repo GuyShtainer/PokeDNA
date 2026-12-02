@@ -34,6 +34,8 @@ int  jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool fr
  * return 0); no owner record (legacy) keeps the old behaviour. The record is written (verified) before the session's first
  * record flush; a PC rename therefore loses the offer until the renamed file is next edited. */
 int  jrnapp_state(const ImgRec* r);
+/* P470-STRETCH B474: true when the journal was meant to run but a card error turned it off this session (open / first-fill / owner record: JA_ERROR). False for every OFF the user or the card kind chose (JA_OFF), so a notice never fires for a history that was never wanted. */
+bool jrnapp_start_failed(const ImgRec* r);
 
 /* ---- slice 4: a Game Boy image on the SAME engine (design D8) ------------------------------------------------ */
 /* Bind the recorder to a resident Game Boy image (32,768+ bytes, edited in place) and open its journal. The image is

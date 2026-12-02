@@ -10896,6 +10896,7 @@ static int aur_from_rc(int rc) {
 
 bool app_undo_live(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_OK; }
 bool app_undo_stopped(void) { return jrnapp_stopped(); }
+bool app_history_failed(void) { return app_can_edit() && jrnapp_start_failed(&g_rec); }
 
 int app_undo_redo(int dir, char name[25]) {
   int rc, st = jrnapp_state(&g_rec);

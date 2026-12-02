@@ -1999,6 +1999,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
   X(PDNA_SET_ROM_NOTSET) X(PDNA_SET_ROM_ARTOFF) X(PDNA_SET_ROM_GBONLY) X(PDNA_SET_ROM_MAPONLY) X(PDNA_SET_ROM_LONGEST_KIND)
 /* #397: the History screen's discarded-branch wording (pdna_hist.c h_row). FORK row: "<+|-> <n> discarded branch(es)" fitted into 150 px at x=13;
  * a sibling row's right label is "discarded" (right-aligned at UI_SCR_W-6, never wider than the "other branch" it replaces). */
+#define PDNA_HIST_FAILED      "History off: card error"   /* P470-STRETCH B474: 23 chars: the Box footer toast when edit history could not start this session (the journal prepare/open hit a card error) while editing is allowed: the edits still save, only undo is gone */
 #define PDNA_UNDO_OUTSIDE     "Save not in history."   /* P470-NOTICE: 20 chars: the toast / History line when the history cannot reach this save's state (an outside edit, or a step the journal could not record: it names the reachability, not who wrote) */
 #define PDNA_HIST_DISC        "discarded"
 #define PDNA_HIST_DISC_FORK_WORST "- 999 discarded branches"

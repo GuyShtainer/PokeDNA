@@ -69,6 +69,7 @@ PY_TESTS = ["tests/host_omega_wording_sites_test.py", "tests/host_maplist_borrow
             "tests/host_bank_meta_backup_sites_test.py", "tests/host_zw_sites_test.py", "tests/host_zy_fix_sites_test.py", "tests/host_p460_f1_sites_test.py",
             "tests/host_vsd_funnel_sites_test.py",
             "tests/host_clip_session_clear_test.py",
+            "tests/host_b474_notice_sites_test.py",
             "tests/host_partymail_gate_test.py",
             "tests/host_createparty_gate_test.py",
             "tests/host_xfer_items_sites_test.py",
