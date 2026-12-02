@@ -103,8 +103,8 @@ void xrc_classify(const XrcInput* in, XrcResult* out);
 
 /* The GEN-3 copy of a NATIVE_HOME/ABROAD_G3 entry, located by `key` == xr_key_g3(rec)
  * over every non-empty party/PC/Day-Care record (decision 3(i)). `sb1` is the
- * reassembled SaveBlock1, `frlg` the party-layout selector (pk_read_party_auto's own
- * convention), `pc` the reassembled PC storage or NULL (no PC this save). `dc_base`/
+ * reassembled SaveBlock1, `frlg` the party-layout selector (pk_party_is_frlg's verdict,
+ * the layout source), `pc` the reassembled PC storage or NULL (no PC this save). `dc_base`/
  * `dc_stride` come from the caller's dc_layout() -- this module never knows `g_game`.
  * An all-zero record (first 8 bytes) is refused outright, same convention as
  * gb_reconcile_match(). Returns the match count, clamped to 2 ("2 or more"). */

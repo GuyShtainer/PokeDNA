@@ -34,7 +34,7 @@
  * (personality + OT id, both plaintext) equal `id8`.
  *
  * `sb1` is the reassembled SaveBlock1 (pdna_main.c's g_sb1); `frlg` selects the party
- * layout pk_read_party_auto() would (gen3_mon.h). `pc` is the reassembled PC storage
+ * layout pk_party_is_frlg() decides (gen3_mon.h). `pc` is the reassembled PC storage
  * (gen3_box.h's G3_PC_BYTES layout, pdna_main.c's g_pc) or NULL when this save has no
  * PC (g_have_pc false) -- a party-only save is walked over just the party.
  *
@@ -147,7 +147,7 @@ typedef struct {
  * clip_clear_box_slot() (pure C, no persistence -- the caller commits or discards
  * them through whatever layer it uses). `pc` may be NULL (no PC storage this
  * save); `frlg` selects the party layout, same convention as
- * pk_read_party_auto(). `n` is clamped to GB_RECON_MAX_HITS (golden rule 2). */
+ * pk_party_is_frlg(). `n` is clamped to GB_RECON_MAX_HITS (golden rule 2). */
 int gb_reconcile_plan(GbReconHit* hits, int n, uint8_t* sb1, bool frlg, uint8_t* pc);
 
 #endif /* GB_RECONCILE_H */

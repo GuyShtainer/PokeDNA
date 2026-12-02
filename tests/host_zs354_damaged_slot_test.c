@@ -521,7 +521,7 @@ int main(void) {
     (void)pm; fr = pk_party_is_frlg(sb1, sb2b);
     CHECK(!fr, "fix3 Emerald empty party: B470 reads it as RSE (the probe no longer misreads FRLG)");
     CHECK(gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b),
-          "fix3 Emerald empty party read as FRLG: stays EDITABLE (the intact save is no longer false-locked)");
+          "fix3 Emerald empty party read as RSE (not FRLG): stays EDITABLE (the intact save is no longer false-locked)");
   }
 
   /* 5d. fix2 finding 1, the random-image harness: 9 bases x 20,000 images, the REAL chain (parse -> pk_read_party_auto ->
