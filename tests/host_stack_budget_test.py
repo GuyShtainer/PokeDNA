@@ -3471,7 +3471,7 @@ def test_p470_main_fatal_wiring_on_the_real_elf():
 # directions. The main loop updates this constant at every merge that moves STACK; a lane
 # that moves it without touching this line fails here, and a denied-from rule deleted or
 # widened moves it too (the false Bank chain returns, or the PC chain is cut).
-REAL_ARTLESS_GUARDED_DEEPEST = 12512   # P470-FF2: fill_last_frag frame 16 -> 32 B (D1 backward fill locals)
+REAL_ARTLESS_GUARDED_DEEPEST = 12520   # P470-WORDING: draw_footer now asks the title-row gates (+8 B on the deepest chain; was 12512 after P470-FF2)
 
 
 def test_p470_real_artless_guarded_deepest_is_pinned_exactly():
