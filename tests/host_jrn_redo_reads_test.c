@@ -7,7 +7,7 @@
  *      source/img_stage.c source/gen3_save.c source/journal.c source/journal_undo.c source/journal_fs.c source/savefile.c \
  *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hjrr && /tmp/hjrr <saves...>
  *
- * Pins: (1) reads(N) <= L * (D + 2N + 8) for a redo jump of N = 11, 22, 44, 88 and for jrnapp_reapply over 44 and 88 (L = the largest
+ * Pins: (1) reads(N) <= L * (D + 2N + 8) (the jump: 2D, it measures its budget with a D-walk first) for a redo jump of N = 11, 22, 44, 88 and for jrnapp_reapply over 44 and 88 (L = the largest
  * read count of ONE jrn_find; D = the tip's depth above the cursor); (2) equivalence against the plain jrnapp_step(+1) loop (the jump)
  * and the old per-record jrn_redo loop (re-apply): image bytes, cursor, tip, moved, stop, rc. Arms: plain, FULL (the engine says
  * JRN_E_FULL at every 3rd redo call), TORN (a read fault armed inside ONE chained redo, swept over every read of it), a crossed record
@@ -51,7 +51,16 @@ static int tst_redo(Jrn* j, const JrnImage* img, JrnRec* out) {
   tst_post(j, c0);
   return rc;
 }
+static int tst_redo_child(Jrn* j, const JrnImage* img, uint32_t child, JrnRec* out) {
+  int rc;
+  uint32_t c0 = jrn_cursor(j);
+  if (tst_pre(j)) return JRN_E_FULL;
+  rc = (jrn_redo_child)(j, img, child, out);
+  tst_post(j, c0);
+  return rc;
+}
 #define jrn_redo tst_redo
+#define jrn_redo_child tst_redo_child
 #include "jrn_app.c"                                         /* the real app half, with its statics in reach */
 
 #define PCB G3_PC_BYTES
@@ -186,10 +195,10 @@ static void t_read_bound(const uint8_t* file) {
     r0 = rd_reads;
     rc = jrnapp_jump(g_seq[N], stop, &moved);
     R = rd_reads - r0;
-    bound = g_L * (88u + 2u * N + 8u);
+    bound = g_L * (2u * 88u + 2u * N + 8u);                    /* the jump's budget (jrn_redo_info) is one more D-pass before the walk's own */
     printf("  jump  N=%2u D=88: %lu reads (bound %lu, L %lu)\n", N, R, bound, g_L);
     CHECK(rc == 0 && moved == (int)N && jrnapp_cursor() == g_seq[N], "bound: the jump lands (rc %d moved %d)", rc, moved);
-    CHECK(R <= bound, "bound: redo jump of N=%u reads %lu sectors > L*(D+2N+8) = %lu (not linear in N)", N, R, bound);
+    CHECK(R <= bound, "bound: redo jump of N=%u reads %lu sectors > L*(2D+2N+8) = %lu (not linear in N)", N, R, bound);
   }
   for (k = 2; k < 4; k++) {                                  /* re-apply over an offer of 44 and of 88 */
     unsigned N = Ns[k];
@@ -205,6 +214,23 @@ static void t_read_bound(const uint8_t* file) {
     CHECK(rc == (int)N && jrnapp_cursor() == g_seq[N], "bound: the re-apply lands (rc %d)", rc);
     CHECK(R <= bound, "bound: re-apply over %u reads %lu sectors > L*(D+2N+8) = %lu (not linear in N)", N, R, bound);
   }
+}
+
+/* ---- the engine door: a child that is not directly above the cursor is refused, nothing touched ---- */
+static void t_wrong_child(const uint8_t* file) {
+  JrnRec rec;
+  uint32_t cur, tip;
+  int rc;
+  CHECK(app_world_empty(file) && build(10, 0, 0, 1), "child: build");
+  cur = jrnapp_cursor(); tip = jrnapp_tip();
+  memcpy(pre_sv, sv, sizeof sv);
+  rc = jrn_redo_child(&s_j, &s_r->img, g_seq[3], &rec);        /* two above the cursor (0): its parent is step 2, not the cursor */
+  CHECK(rc == JRN_E_STATE, "child: a grandchild is refused with JRN_E_STATE, got %d", rc);
+  rc = jrn_redo_child(&s_j, &s_r->img, g_seq[10], &rec);
+  CHECK(rc == JRN_E_STATE, "child: the tip is refused with JRN_E_STATE, got %d", rc);
+  CHECK(memcmp(sv, pre_sv, sizeof sv) == 0 && jrnapp_cursor() == cur && jrnapp_tip() == tip, "child: a refused child touches nothing");
+  rc = jrn_redo_child(&s_j, &s_r->img, g_seq[1], &rec);
+  CHECK(rc == JRN_OK && jrnapp_cursor() == g_seq[1] && rec.seq == g_seq[1], "child: the true child applies (rc %d)", rc);
 }
 
 /* ---- equivalence ---- */
@@ -291,6 +317,22 @@ static int arm(const char* what, int caller, uint32_t target, int press, uint32_
   return a.rc == JRN_E_TORN ? 2 : ok;
 }
 
+typedef struct { int rc, moved; uint32_t cur, tip, h; char stop[25]; } Tup;
+typedef struct { Tup t[512]; unsigned n; } TupSet;
+static uint32_t fnv(const uint8_t* p, size_t n) { uint32_t h = 2166136261u; while (n--) h = (h ^ *p++) * 16777619u; return h; }
+static int tup_eq(const Tup* a, const Tup* b) { return a->rc == b->rc && a->moved == b->moved && a->cur == b->cur && a->tip == b->tip && a->h == b->h && strcmp(a->stop, b->stop) == 0; }
+static int tup_has(const TupSet* s, const Tup* t) { unsigned i; for (i = 0; i < s->n; i++) if (tup_eq(&s->t[i], t)) return 1; return 0; }
+static void tup_add(TupSet* s, const Tup* t) { if (!tup_has(s, t) && s->n < 512) s->t[s->n++] = *t; }
+static void tup_run(int caller, int ref, uint32_t arm_cur, long k, Tup* t) {
+  Res r;
+  g_press = 0; g_arm_cur = arm_cur; g_arm_k = k;
+  from_snapshot();
+  if (caller == 0) run_jump(&r, img_new, ref, g_seq[30]); else run_reapply(&r, img_new, ref);
+  g_arm_k = -1; rd_fail_reads_after = -1;
+  memset(t, 0, sizeof *t);
+  t->rc = r.rc; t->moved = r.moved; t->cur = r.cur; t->tip = r.tip; t->h = fnv(r.img, sizeof sv); memcpy(t->stop, r.stop, 25);
+}
+
 static void t_equivalence(const uint8_t* file) {
   unsigned c;
   long k;
@@ -329,22 +371,38 @@ static void t_equivalence(const uint8_t* file) {
     }
     /* TORN: step 20 of 30 is a chain; a read fault is armed INSIDE its redo (cursor on step 19), swept over every read of it */
     CHECK(app_world_empty(file) && build(30, 20, 0, 1), "eq: build torn"); memcpy(pre_sv, sv, sizeof sv); rd_snapshot();
-    g_press = 0; g_arm_cur = g_seq[19]; g_arm_k = 1L << 30; g_arm_span = 0; from_snapshot();
+    Rn = 0;
     {
-      Res h;
-      if (c == 0) run_jump(&h, img_new, 0, g_seq[30]); else run_reapply(&h, img_new, 0);
-      CHECK(h.rc == (c ? 30 : 0) && h.moved == 30, "torn: the healthy run (rc %d moved %d)", h.rc, h.moved);
+      int rf;
+      for (rf = 0; rf < 2; rf++) {                           /* the reads the armed call spends, in the new walk and in the old loop (which scans from the tip first): sweep the larger */
+        Res h;
+        g_press = 0; g_arm_cur = g_seq[19]; g_arm_k = 1L << 30; g_arm_span = 0; from_snapshot();
+        if (c == 0) run_jump(&h, img_new, rf, g_seq[30]); else run_reapply(&h, img_new, rf);
+        CHECK(h.rc == (c ? 30 : 0) && h.moved == 30, "torn: the healthy %s run (rc %d moved %d)", rf ? "old" : "new", h.rc, h.moved);
+        CHECK(g_arm_span > 0, "torn: the armed chain step ran (span %lu)", g_arm_span);
+        if (g_arm_span > Rn) Rn = g_arm_span;
+        g_arm_k = -1;
+      }
     }
-    g_arm_k = -1;
-    Rn = g_arm_span;
-    CHECK(Rn > 0, "torn: the armed chain step ran (span %lu)", Rn);
-    for (k = 0; k <= (long)Rn; k++) {
-      int r = arm("TORN sweep", c, g_seq[30], 0, g_seq[19], k);
-      sweep++;
-      if (r == 2) torn_pts++;
+    /* The fault lands at the same READ INDEX in both runs, but the old redo spends its first reads scanning from the tip and the new
+     * one does not, so the same k is a different moment. The comparison is therefore of the OUTCOME SETS over the whole sweep: every
+     * distinct (rc, moved, cursor, tip, stop, image bytes) the old loop can end in is one the new walk ends in, and the reverse. */
+    {
+      TupSet na, nb;
+      unsigned x, miss_a = 0, miss_b = 0;
+      memset(&na, 0, sizeof na); memset(&nb, 0, sizeof nb);
+      for (k = 0; k <= (long)Rn; k++) {
+        Tup t;
+        tup_run(c, 0, g_seq[19], k, &t); tup_add(&na, &t); if (t.rc == JRN_E_TORN) torn_pts++;
+        tup_run(c, 1, g_seq[19], k, &t); tup_add(&nb, &t);
+      }
+      for (x = 0; x < na.n; x++) if (!tup_has(&nb, &na.t[x])) { miss_a++; printf("  %s: NEW-only outcome rc %d moved %d cur %u\n", nm, na.t[x].rc, na.t[x].moved, (unsigned)na.t[x].cur); }
+      for (x = 0; x < nb.n; x++) if (!tup_has(&na, &nb.t[x])) { miss_b++; printf("  %s: OLD-only outcome rc %d moved %d cur %u\n", nm, nb.t[x].rc, nb.t[x].moved, (unsigned)nb.t[x].cur); }
+      printf("  %s: TORN sweep over %lu reads: %u points TORN, %u distinct outcomes new / %u old\n", nm, Rn, torn_pts, na.n, nb.n);
+      CHECK(miss_a == 0 && miss_b == 0, "equivalence (%s, TORN sweep): the outcome sets differ (%u new-only, %u old-only)", nm, miss_a, miss_b);
+      CHECK(torn_pts > 0, "torn: the sweep reaches the TORN path (%s)", nm);
+      g_arm_k = -1; rd_fail_reads_after = -1;
     }
-    printf("  %s: TORN sweep over %lu reads: %u points ended TORN\n", nm, Rn, torn_pts);
-    CHECK(torn_pts > 0, "torn: the sweep reaches the TORN path (%s)", nm);
     torn_pts = 0;
   }
   (void)sweep;
@@ -365,6 +423,7 @@ int main(int argc, char** argv) {
     slot = info.slot;
     printf("== %s (slot %d)\n", argv[a], slot);
     t_read_bound(file);
+    t_wrong_child(file);
     t_equivalence(file);
     break;                                                    /* one save is enough: the journal logic does not read the mons */
   }

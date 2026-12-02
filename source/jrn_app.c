@@ -542,25 +542,96 @@ uint32_t jrnapp_offer(uint32_t* avail, char stop[25]) {
   return total;
 }
 
+/* ---- B487: the redo walk (History jump toward the tip, and the load-time re-apply) ------------------------------------------
+ * jrn_redo found the child above the cursor by walking from the tip every time (D hops a step: N steps cost N*D locates). This walks tip ->
+ * cursor ONCE per pass, keeping every 64th seq in a 64-entry ring (the 64 blocks nearest the cursor survive); then per block, cursor side
+ * first, it collects <= 64 seqs from the block's checkpoint down and redoes them cursor-side first with jrn_redo_child (which does not scan).
+ * About D + 2N locates per pass. More than 4,096 steps behind the cursor: the next pass takes the next 4,096.
+ * It stops exactly like the loops it replaces: `room` reached -> JRN_NOOP; the cursor on `target` -> 0; the tip reached first -> JRN_NOOP (the
+ * redo of jrnapp_step at the tip); any other rc stops and is returned. *moved = steps applied (a TORN step counts for the jump).
+ * Policy (the two callers differ): per_step_full_retry 1 = flush and retry JRN_E_FULL once PER STEP (jrnapp_step), 0 = once in TOTAL
+ * (jrnapp_reapply). torn_is_ok 1 = the jump's: a TORN step is counted, `nm` = "partial step", JRN_E_TORN returned; 0 = the re-apply's:
+ * JRN_E_TORN returned, not counted. Either way the image is PARTIAL: the next recorded step is a floor (img_rec_cross). */
+#define JA_CK 64u
+#define JA_CAP 4096u
+static int ja_redo_step(uint32_t child, int* retried, int per_step, int torn_is_ok, char nm[25]) {
+  JrnRec rec;
+  int rc;
+  if (per_step) *retried = 0;
+  rc = jrn_redo_child(&s_j, &s_r->img, child, &rec);
+  if (rc == JRN_E_FULL && !*retried) { *retried = 1; (void)jrnapp_flush(); rc = jrn_redo_child(&s_j, &s_r->img, child, &rec); }
+  if (rc == JRN_E_TORN) {                                    /* a chained step failed AND its rollback failed (z9): the image holds part of it */
+    img_rec_cross(s_r);
+    ja_event(torn_is_ok ? "redo: chain rollback failed, image PARTIAL" : "re-apply: a chain's rollback failed, image PARTIAL", rc);
+    if (torn_is_ok) memcpy(nm, "partial step", 13);
+    return JRN_E_TORN;
+  }
+  if (rc != JRN_OK && (rc != JRN_NOOP || !torn_is_ok)) ja_event(torn_is_ok ? "redo refused" : "re-apply stopped", rc);
+  return rc;
+}
+
+static int __attribute__((noinline)) ja_redo_walk(uint32_t target, uint32_t room, int per_step_full_retry, int torn_is_ok, int* moved, char nm[25]) {
+  uint32_t ck[JA_CK], blk[JA_CK];
+  uint32_t limit = torn_is_ok ? JA_CAP : 0xFFFFFFFFu;        /* the jump's old loop gave up after 4,096 steps (rc 0 -> JRN_E_NOTHING); the re-apply is bounded by its count */
+  int n = 0, retried = 0, rc;
+  *moved = 0;
+  for (;;) {                                                 /* one pass per iteration */
+    JrnRec w;
+    uint32_t cur0 = jrn_cursor(&s_j), t = jrn_tip(&s_j), d = 0, b, bmax, nb, first, last, m;
+    int i;
+    if (cur0 == target) return 0;
+    if ((uint32_t)n >= room || cur0 == t) return JRN_NOOP;
+    if ((uint32_t)n >= limit) return 0;
+    for (;;) {                                               /* tip -> the cursor's child: one locate per hop */
+      if (!t) return JRN_E_DIVERGED;                         /* the tip is not below the cursor */
+      if (d >= JRN_WALK_MAX) return JRN_E_LOOP;
+      rc = jrn_find(&s_j, t, &w);
+      if (rc) return rc;
+      if (d % JA_CK == 0) ck[(d / JA_CK) % JA_CK] = t;
+      d++;
+      if (w.parent == cur0) break;
+      t = w.parent;
+    }
+    bmax = (d - 1u) / JA_CK;                                 /* block b = hops [64b, 64b+63] from the tip; the highest block touches the cursor */
+    nb = bmax + 1u > JA_CK ? JA_CK : bmax + 1u;
+    for (b = bmax; nb; b--, nb--) {
+      first = b * JA_CK;
+      last = first + JA_CK - 1u;
+      if (last > d - 1u) last = d - 1u;
+      m = last - first + 1u;
+      t = ck[b % JA_CK];
+      for (i = 0; (uint32_t)i < m; i++) {
+        blk[i] = t;
+        rc = jrn_find(&s_j, t, &w);
+        if (rc) return rc;
+        t = w.parent;
+      }
+      for (i = (int)m - 1; i >= 0; i--) {                    /* the cursor-side seq first */
+        rc = ja_redo_step(blk[i], &retried, per_step_full_retry, torn_is_ok, nm);
+        if (rc == JRN_E_TORN && torn_is_ok) { n++; *moved = n; return rc; }
+        if (rc != JRN_OK) return rc;
+        n++;
+        *moved = n;
+        if (jrn_cursor(&s_j) == target) return 0;
+        if ((uint32_t)n >= room) return JRN_NOOP;
+        if ((uint32_t)n >= limit) return 0;
+      }
+    }
+  }
+}
+
 int jrnapp_reapply(void) {
-  uint32_t av = 0, total = 0, i, cut = 0;
-  int rc, n = 0, retried = 0;
+  uint32_t av = 0, total = 0, cut = 0;
+  char nm[25];
+  int rc, n = 0;
   if (!s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
   rc = jrn_redo_info(&s_j, &av, &total, 0);
   if (rc < 0) return rc;
   if (ja_cut_tail(av, total, &cut) != 0) return JRN_E_IO;      /* #406: never re-apply a swap's older half without its partner; a fault: nothing applied, NOTHING discarded */
   av -= cut;
-  for (i = 0; i < av; i++) {
-    rc = jrn_redo(&s_j, &s_r->img, 0);
-    if (rc == JRN_E_FULL && !retried) { retried = 1; (void)jrnapp_flush(); rc = jrn_redo(&s_j, &s_r->img, 0); }
-    if (rc == JRN_E_TORN) {                                  /* a chained step failed AND its rollback failed (z9): the image holds part of it */
-      img_rec_cross(s_r);                                    /* the next recorded step is a floor: the offer never re-applies across it */
-      ja_event("re-apply: a chain's rollback failed, image PARTIAL", rc);
-      return JRN_E_TORN;                                     /* NOT a count: the caller re-derives its copies AND says the image is partial */
-    }
-    if (rc != JRN_OK) { ja_event("re-apply stopped", rc); break; }
-    n++;
-  }
+  rc = ja_redo_walk(0xFFFFFFFFu, av, 0, 0, &n, nm);          /* av steps, no target (the offer's own count is the stop); JRN_NOOP at `room` is the normal end */
+  if (rc == JRN_E_TORN) return JRN_E_TORN;                   /* NOT a count: the caller re-derives its copies AND says the image is partial */
+  if (rc == JRN_NOOP && (uint32_t)n == av) rc = 0;
   if (cut && (uint32_t)n == av) jrnapp_decline();             /* #406: the held-back half is thrown away (marked discarded): redo / the next load never offers a lone half */
   return (n == 0 && rc < 0) ? rc : n;
 }
@@ -1200,10 +1271,15 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
     }
     rc = 0;
   }
-  for (hops = 0; hops < 4096u && jrn_cursor(&s_j) != target; hops++) {
+  if (dir > 0) {                                             /* B487: the redo walks tip -> cursor once, not once per step */
+    char nm[25];
+    nm[0] = 0;
+    if (s_r->depth) rc = JRN_E_STATE;                        /* a scope is open: a staged copy is mid-edit (jrnapp_step's guard) */
+    else rc = ja_redo_walk(target, room, 1, 1, &n, nm);
+  }
+  for (hops = 0; dir < 0 && hops < 4096u && jrn_cursor(&s_j) != target; hops++) {
     char nm[25];
     if (dir < 0 && jrn_cursor(&s_j) == 0) break;
-    if (dir > 0 && (uint32_t)n >= room) { rc = JRN_NOOP; break; }   /* REVIEW-ZD: a jump never lands on a lone older swap half */
     rc = jrnapp_step(dir, nm);
     if (rc != JRN_OK) break;
     n++;
