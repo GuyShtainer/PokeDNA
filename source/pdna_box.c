@@ -1668,13 +1668,16 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
        * dialog left standing. */
       snd_error();
       msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_REFUSED_L1, PDNA_XFER_LIFT_REFUSED_L2);
+    } else if (lift_rc == XG_LIFT_FULL) {                 /* B465: the Bank counter is full, not the card */
+      snd_error();
+      msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CTR_L1, PDNA_XFER_LIFT_CTR_L2);
     } else if (lift_rc == XG_LIFT_CARD) {                 /* #372b: say it is the card, not the packing */
       snd_error();
       msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CARD_L1, PDNA_XFER_LIFT_CARD_L2);
     }
     boxoam_resume();
     log_line("bank: up box %d slot %d -> bank box %d slot %d: lift %s", s_orig_box, s_orig_slot, box, cur,
-              lift_rc == XG_LIFT_CANCELLED ? "cancelled" : lift_rc == XG_LIFT_CARD ? "refused (card write)" : "refused");
+              lift_rc == XG_LIFT_CANCELLED ? "cancelled" : lift_rc == XG_LIFT_FULL ? "refused (counter full)" : lift_rc == XG_LIFT_CARD ? "refused (card write)" : "refused");
     app_log_flush();
     return recs;                                          /* still holding */
   }

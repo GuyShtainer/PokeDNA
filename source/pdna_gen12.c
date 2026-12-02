@@ -2305,7 +2305,8 @@ static int gb_lift_pack(int box, int slot, uint8_t* out80, bool copy) {
 
   uint32_t serial = pdna_bank_next_serial();
   if (!serial) {                              /* meta write failed -> refuse the lift */
-    log_line("gen12: %s lift refused: bank.meta write failed (pdna_bank_next_serial)", copy ? "copy" : "xferup");
+    log_line("gen12: %s lift refused: bank.meta write failed or counter full (pdna_bank_next_serial)", copy ? "copy" : "xferup");
+    if (pdna_bank_counter_full()) return XG_LIFT_FULL;   /* B465: the counter is at its top, not a card fault */
     return XG_LIFT_CARD;
   }
 
