@@ -3557,7 +3557,8 @@ static void xfer_down_undo(const char* path, uint8_t* scratch) {
 static int __attribute__((noinline))
 xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written,
                 uint8_t direction, const uint8_t nick_g3[10], uint8_t* scratch,
-                char path_out[GBSC_PATH_MAX], uint32_t* len_out) {
+                char path_out[GBSC_PATH_MAX], uint32_t* len_out, bool* replaced_pending) {
+  if (replaced_pending) *replaced_pending = false;
   (void)xr_path_for_key(path_out, key);
 
   FRESULT mkr = f_mkdir(PDNA_XFER_DIR);
@@ -3607,10 +3608,11 @@ xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written
    * field stores + the nick_written override this comment used to explain -- so the
    * flagship host round-trip test exercises the exact artefact this DOWN edge
    * writes, not a synthetic copy. */
-  GbscEntry e;
-  xr_entry_for_down(&e, written, cell80, epoch, direction, nick_g3);
-
   int old = gbsc_find_by_key(scratch, len, cell80);
+  GbscEntry e;
+  if (replaced_pending)   /* B478 F1: an earlier attempt's PENDING entry may describe a mon already on the card */
+    *replaced_pending = old >= 0 && gbsc_get(scratch, len, old, &e) && e.state == XR_STATE_PENDING;
+  xr_entry_for_down(&e, written, cell80, epoch, direction, nick_g3);
   if (old >= 0) gbsc_remove(scratch, &len, old);
 
   int idx = gbsc_add(scratch, &len, GBSC_FILE_MAX, &e);
@@ -3763,7 +3765,7 @@ BankDownResult gb_bank_down_gen3(BoxSource* src, int dst_box, int dst_cell,
     s_busy(PDNA_GBEDIT_BUSY_WRITING);
     boxoam_suspend();
     int idx = xfer_down_write(xr_key_g3(out80), cell80, &written, XR_DIR_ABROAD_G3,
-                              out80 + 0x08, scratch, path, NULL);
+                              out80 + 0x08, scratch, path, NULL, NULL);
     boxoam_resume();
     if (idx < 0) return BANK_DOWN_REFUSED;
 
@@ -4070,15 +4072,16 @@ static void __attribute__((noinline)) gb_gen12_nomoves_msg(uint8_t gen) {
  * undone ONLY when the GB bytes provably did not land. An unproven destination (WHERE_UNKNOWN, TMP_ONLY) keeps its PENDING entry,
  * the one state that says "may or may not have landed" (S11.8). Always resumes the box glove exactly once (the caller suspended it). */
 static BankDownResult __attribute__((noinline))
-bridge_settle(bool copy, const char* path, uint32_t wlen, int idx, int dst_box, int newslot) {
+bridge_settle(bool copy, bool prior_pending, const char* path, uint32_t wlen, int idx, int dst_box, int newslot) {
   bool maybe_on_card = false;   /* B469/B478: set by gb_persist_ex when the GB bytes may have landed though it reports false */
   bool ok = gb_persist_ex("xferdown", &maybe_on_card);
 #ifdef PDNA_DELTA
   ok = true;   /* BACKLOG #292 (delta vehicle ONLY): the in-session edit stands -- see gb_paste_write's twin note */
 #endif
   if (!ok) {
-    if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);
-    else if (!copy) log_line("gen12: down->bridge not confirmed: ledger entry %d stays PENDING in %s", idx, path);
+    if (!copy && !maybe_on_card && !prior_pending) xfer_down_undo(path, g_ed->sidecar);
+    else if (!copy) log_line("gen12: down->bridge not confirmed: ledger entry %d stays PENDING in %s (%s)", idx, path,
+                             prior_pending ? "an earlier attempt's PENDING entry was replaced" : "bytes may be on the card");
     boxoam_resume();
     return BANK_DOWN_REFUSED;
   }
@@ -4272,10 +4275,12 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
    * alone (idx == -1 is ALSO gbsc_insert's own "the ledger is full" failure shape
    * for a non-copy cell, which must still refuse the whole drop). */
   char path[GBSC_PATH_MAX];
+  path[0] = 0;   /* B478 F3: never read an uninitialised frame on a copy cell */
   uint32_t wlen = 0;
+  bool prior_pending = false;
   int idx = -1;
   if (!copy) {
-    idx = xfer_down_write(key, cell80, &mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen);
+    idx = xfer_down_write(key, cell80, &mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &prior_pending);
     if (idx < 0) { boxoam_resume(); return BANK_DOWN_REFUSED; }
   }
 
@@ -4284,7 +4289,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   if (ist != GBS_OK) {
     gb_rollback();
     log_line("gen12: down->bridge insert box %d refused: %s", dst_box, gbs_status_text(ist));
-    if (!copy) xfer_down_undo(path, g_ed->sidecar);
+    if (!copy && !prior_pending) xfer_down_undo(path, g_ed->sidecar);
     snd_error();
     msg_wait(PDNA_SIDECAR_XFER_REFUSED_TITLE, UI_WARN, gbs_status_text(ist), PDNA_GBEDIT_UNCHANGED_L2);
     boxoam_resume();
@@ -4292,7 +4297,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   }
 
   log_line("=== gen12 down->bridge -> %s box %d slot %d ===", g_ed->path, dst_box, newslot);
-  return bridge_settle(copy, path, wlen, idx, dst_box, newslot);
+  return bridge_settle(copy, prior_pending, path, wlen, idx, dst_box, newslot);
 }
 
 /* BACKLOG #150 S150-7 decision D10: the first STORAGE box (never the party) with room,

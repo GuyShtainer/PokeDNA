@@ -261,6 +261,31 @@ def bridge_tail_facts(body: str) -> tuple[bool, str]:
     return True, "ok"
 
 
+MAIN_INLINE_TAIL = ("bool ok = gb_persist(\"xferdown\");\n  if (!ok) { if (!copy) xfer_down_undo(path, g_ed->sidecar); boxoam_resume(); return BANK_DOWN_REFUSED; }\n"
+                    "  if (!copy) xfer_down_claim_now(g_ed->sidecar, wlen, idx, path);\n  boxoam_resume();\n  return BANK_DOWN_LANDED;")
+SETTLE_CALL = "return bridge_settle(copy, prior_pending, path, wlen, idx, dst_box, newslot);"
+
+
+def bridge_settle_call_facts(body: str) -> tuple[bool, str]:
+    """B478 F2: the REAL gb_bank_down_bridge (its own body, not bridge_settle's) must hand its tail to bridge_settle.
+    Without this pin main's inline tail (undo on every !ok) could be put back and every sweep stays green."""
+    if not body:
+        return False, "gb_bank_down_bridge not found"
+    i = body.find("GbsStatus ist = gbs_insert(")
+    if i < 0:
+        return False, "the bridge's gbs_insert call was not found"
+    tail = body[i:]
+    after = tail.split(SETTLE_CALL, 1)[1].strip() if SETTLE_CALL in tail else None
+    if tail.count(SETTLE_CALL) != 1 or after not in ("", "}"):
+        return False, "gb_bank_down_bridge must end in exactly one `" + SETTLE_CALL + "`"
+    for banned in ("gb_persist(", "gb_persist_ex(", "xfer_down_claim_now("):
+        if banned in body:
+            return False, f"gb_bank_down_bridge calls {banned} inline: the persist/settle tail belongs in bridge_settle (B478)"
+    if "if (!copy && !prior_pending) xfer_down_undo(path, g_ed->sidecar);" not in tail:
+        return False, "the insert-failure undo must carry !prior_pending (B478 F1)"
+    return True, "ok"
+
+
 def real_texts():
     main, box, gen12, gate = MAIN.read_text(), BOX.read_text(), GEN12.read_text(), GATE.read_text()
     return dict(main=main, menu=function_body(main, "app_mon_menu"), gate=gate,
@@ -268,12 +293,13 @@ def real_texts():
                 drop=function_body(box, "drop_held"), g3drop=function_body(box, "drop_held_down_g3"),
                 pick=function_body(gen12, "gb_togame_pick_box"),
                 consume=function_body(box, "bank_down_consume"), native=function_body(main, "app_bank_togame_native"),
+                bridge_only=function_body(gen12, "gb_bank_down_bridge"),
                 bridge=function_body(gen12, "gb_bank_down_bridge") + "\n" + function_body(gen12, "bridge_settle"))   # B478: the persist/settle tail lives in bridge_settle
 
 
 def run_real() -> None:
     t = real_texts()
-    for k in ("menu", "helper", "gb", "drop", "g3drop", "pick", "consume", "native", "bridge"):
+    for k in ("menu", "helper", "gb", "drop", "g3drop", "pick", "consume", "native", "bridge", "bridge_only"):
         check(bool(t[k]), f"{k}: body not found")
     for label, fn, arg in (("G1 rows", rows_facts, t["menu"]),
                            ("G1 writable", writable_facts, t["main"]),
@@ -285,7 +311,8 @@ def run_real() -> None:
                            ("G7 consume bracket", consume_bracket_facts, t["consume"]),
                            ("G8 consume origin", consume_origin_facts, t["consume"]),
                            ("G9 native menu no consume", native_menu_no_consume_facts, t["native"]),
-                           ("G10 bridge tail", bridge_tail_facts, t["bridge"])):
+                           ("G10 bridge tail", bridge_tail_facts, t["bridge"]),
+                           ("G10d bridge calls bridge_settle", bridge_settle_call_facts, t["bridge_only"])):
         ok, d = fn(arg)
         check(ok, f"{label}: {d}")
     ok, d = parity_facts(t["drop"], t["gb"], t["g3drop"])
@@ -296,7 +323,7 @@ def self_test() -> None:
     t = real_texts()
     menu, main, gate, hp, gb, dr, g3, pk = (t["menu"], t["main"], t["gate"], t["helper"], t["gb"], t["drop"], t["g3drop"], t["pick"])
     row = "if (xg_togame_gb_row(is_bank, app_gen3_pc_live(), togame_gb_writable())) { lab[n]=PDNA_LBL_TO_GAME; act[n++]=A_TOGAME; }"
-    cs, nt, br = t["consume"], t["native"], t["bridge"]
+    cs, nt, br, bo = t["consume"], t["native"], t["bridge"], t["bridge_only"]
     muts = [
         ("MUT G1a: the native GB row removed", rows_facts, mutate(menu, row, "", )),
         ("MUT G1b: the native GB row loses its gate", rows_facts, mutate(menu, row, "{ lab[n]=PDNA_LBL_TO_GAME; act[n++]=A_TOGAME; }")),
@@ -372,6 +399,10 @@ def self_test() -> None:
          mutate(br, "boxoam_resume();\n    return BANK_DOWN_REFUSED;\n  }\n\n  uint8_t dv4", "return BANK_DOWN_REFUSED;\n  }\n\n  uint8_t dv4")),
         ("MUT G10c (K1): the LANDED return resumes twice", bridge_tail_facts,
          mutate(br, "boxoam_resume();\n  return BANK_DOWN_LANDED;", "boxoam_resume(); boxoam_resume();\n  return BANK_DOWN_LANDED;")),
+        ("MUT G10d (B478 F2): main's inline persist/undo/claim tail back in the real bridge", bridge_settle_call_facts,
+         mutate(bo, SETTLE_CALL, MAIN_INLINE_TAIL)),
+        ("MUT G10e (B478 F2): the bridge's insert-failure undo loses !prior_pending", bridge_settle_call_facts,
+         mutate(bo, "if (!copy && !prior_pending) xfer_down_undo(path, g_ed->sidecar);", "if (!copy) xfer_down_undo(path, g_ed->sidecar);")),
     ]
     for label, fn, arg in muts:
         ok, d = fn(*arg) if isinstance(arg, tuple) else fn(arg)

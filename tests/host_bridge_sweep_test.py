@@ -31,6 +31,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_paste_sweep_test as ps  # noqa: E402  (the shared slicer / harness prelude)
+import host_y12_togame_gb_sites_test as y12  # noqa: E402  (the real-call-site pins, shared with B478 F2)
+
+# wf 5 (B478 F4): the real write LANDS at the save path, then the where-check answers UNKNOWN (the card did not say).
+# The harness's wf 4 leaves the card in the TMP_AND_OLD state, so no run had a really-landed UNKNOWN.
+_SEAM = '  if (!g_wfault || pl < 8 || strcmp(path + pl - 8, "test.sav") != 0) return sf_write_verified(path, buf, len);'
+assert _SEAM in ps.MID, "the paste sweep's write seam moved"
+ps.MID = ps.MID.replace(_SEAM, _SEAM + '\n  if (g_wfault == 5) { SfStatus s5 = sf_write_verified(path, buf, len); g_whereunk = 1; return s5 == SF_OK ? SF_ERR_RENAME : s5; }')
 
 ROOT = ps.ROOT
 GEN12 = ps.GEN12
@@ -105,7 +112,7 @@ static bool same_entry(const GbscEntry* x, const GbscEntry* y) {
 
 static void seed_older(void) {   /* an older CLAIMED entry (cell A) for the same key, written BEFORE any fault is armed */
   char path[GBSC_PATH_MAX]; uint32_t wlen = 0;
-  int idx = xfer_down_write(g_key, g_cellA, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen);
+  int idx = xfer_down_write(g_key, g_cellA, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, NULL);
   if (idx >= 0) xfer_down_claim_now(g_ed->sidecar, wlen, idx, path);
   int nm; (void)ledger_scan(g_cellA, &g_entA, &nm);
 }
@@ -113,20 +120,24 @@ static void seed_older(void) {   /* an older CLAIMED entry (cell A) for the same
 /* the tail of gb_bank_down_bridge, in the real function's own order */
 static int do_bridge(bool copy) {
   g_ndlg = 0; g_log[0] = 0; g_oam = 1;
-  char path[GBSC_PATH_MAX]; path[0] = 0; uint32_t wlen = 0; int idx = -1;
+  char path[GBSC_PATH_MAX]; uint32_t wlen = 0; int idx = -1; bool pp = false;
+  /* B478 F3: a copy cell leaves `path` unread-by-design; poison it with a LIVE ledger path (the stale-frame case) so a settle that
+   * undoes on a copy would delete the seeded older entry. The real bridge now initialises path[0] = 0 as defence in depth. */
+  if (copy) (void)xr_path_for_key(path, g_key); else path[0] = 0;
   if (!copy) {
-    idx = xfer_down_write(g_key, g_cellB, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen);
+    idx = xfer_down_write(g_key, g_cellB, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &pp);
     if (idx < 0) { g_oam--; return BANK_DOWN_REFUSED; }
   }
   int newslot = -1;
   if (gbs_load_list(&g_ed->s, g_box, g_ed->list) != GBS_OK) { g_oam--; return BANK_DOWN_REFUSED; }
   GbsStatus ist = gbs_insert(&g_ed->s, g_box, &g_mon, &newslot, g_ed->list);
-  if (ist != GBS_OK) { gb_rollback(); if (!copy) xfer_down_undo(path, g_ed->sidecar); g_oam--; return BANK_DOWN_REFUSED; }
-  return (int)bridge_settle(copy, path, wlen, idx, g_box, newslot);
+  if (ist != GBS_OK) { gb_rollback(); if (!copy && !pp) xfer_down_undo(path, g_ed->sidecar); g_oam--; return BANK_DOWN_REFUSED; }
+  return (int)bridge_settle(copy, pp, path, wlen, idx, g_box, newslot);
 }
 
 /* arms: 0 landed+claimed, 1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER, 4 UNKNOWN, 5 power cut, 6 refused write, 7 SAVE FIRST wall refusal */
-static int g_reach[8];
+static int g_reach[9];
+static int g_e2runs;
 static const char* const ARM[8] = { "LANDED_CLAIMED", "TMP_AND_OLD", "TMP_ONLY", "NEITHER", "UNKNOWN", "POWER_CUT", "WRITE_REFUSED", "SAVEFIRST_WALL" };
 
 /* mode 0 none (wf = rename outcome 0..4), 1 cut@k, 2 one refused write@k. Returns whether the injected fault fired. */
@@ -164,23 +175,26 @@ static bool one(int gen, bool copy, int mode, long k, int wf, const uint8_t* ref
     if (ret == BANK_DOWN_LANDED) {
       CHK(card_new && cn == g_n && memcmp(card, g_ed->img, g_n) == 0, "LANDED but the card does not hold the new save");
       if (!copy) { CHK(nb == 1, "LANDED but no entry (%d)", nb);
-        if (nb == 1) { bool claim_failed = strstr(g_log, "claim: rewrite failed") != NULL || strstr(g_log, "claim: ") != NULL;
+        if (nb == 1) { bool claim_failed = strstr(g_log, "xfer_down claim: ") != NULL;   /* the pre-existing exception: LANDED + PENDING only when the claim write itself failed (I4/B468) */
           CHK(b.state == XR_STATE_CLAIMED || (claim_failed && b.state == XR_STATE_PENDING), "LANDED, entry state %d is not CLAIMED", b.state); } }
       if (mode == 0 && wf == 0 && !copy) g_reach[0]++;
     } else if (!copy) {
-      bool want_pending = (wf == 2 || wf == 4) || (mode == 2 && ms != SF_OK && card_new);   /* TMP_ONLY / UNKNOWN */
+      bool want_pending = (wf == 2 || wf == 4 || wf == 5) || (mode == 2 && ms != SF_OK && card_new);   /* TMP_ONLY / UNKNOWN */
       bool persist_ran = strstr(g_log, "gb xferdown: write") != NULL;   /* a refusal inside xfer_down_write's own ledger write never reached the settle */
       if (main_old && wf != 4 && persist_ran) CHK(nb == 0, "REFUSED with the old save intact left %d entries (must be none: not landed) log=%.500s dlg0=%s", nb, g_log, g_ndlg ? g_dlg[0] : "");
       if (want_pending) { CHK(nb == 1 && b.state == XR_STATE_PENDING, "unproven refusal: entry must stay PENDING (nb=%d state=%d)", nb, nb ? b.state : -1);
         CHK(strstr(g_log, "down->bridge not confirmed") != NULL, "unproven refusal did not log the PENDING keep"); }
       else if (wf != 0 || mode == 2) CHK(strstr(g_log, "down->bridge not confirmed") == NULL || nb == 1, "keep-PENDING log with no entry");
-      if (wf >= 1 && wf <= 4) { const char* t = wf == 1 ? PDNA_GBEDIT_TMPANDOLD_TITLE : wf == 2 ? PDNA_GBEDIT_TMPONLY_TITLE : wf == 3 ? PDNA_GBEDIT_SAVELOST_TITLE : PDNA_SAVE_UNKNOWN_TITLE;
-        int hit = ndlg_eq(t); CHK(hit == 1, "arm %s: dialog expected once, got %d", ARM[wf], hit); if (hit == 1) g_reach[wf]++; }
+      if (wf >= 1 && wf <= 5) { int arm = wf == 5 ? 4 : wf;   /* wf 5 (really landed, UNKNOWN answer) shows the UNKNOWN dialog too */
+        const char* t = arm == 1 ? PDNA_GBEDIT_TMPANDOLD_TITLE : arm == 2 ? PDNA_GBEDIT_TMPONLY_TITLE : arm == 3 ? PDNA_GBEDIT_SAVELOST_TITLE : PDNA_SAVE_UNKNOWN_TITLE;
+        int hit = ndlg_eq(t); CHK(hit == 1, "arm %s: dialog expected once, got %d", ARM[arm], hit); if (hit == 1) g_reach[arm]++; }
+      if (wf == 5) { CHK(card_new, "wf 5 must leave the new save on the card (the seam did not land it)"); CHK(nb == 1 && b.state == XR_STATE_PENDING, "wf 5: a really-landed UNKNOWN must keep its entry PENDING (nb=%d)", nb); g_reach[8]++; }
       if (mode == 2 && ret == BANK_DOWN_REFUSED && main_old && nb == 0) g_reach[6]++;
     } else {
       CHK(ret == BANK_DOWN_REFUSED, "copy ret %d", ret);
     }
-    if (ret == BANK_DOWN_REFUSED) CHK(memcmp(g_ed->img, g_card0, g_n) == 0 || wf == 0 || wf == 4 || mode == 2 || 1, "-");
+    /* F4: a provably-not-landed refusal (old save intact on the card, no unknown seam) rolled the in-RAM image back (gb_rollback) */
+    if (ret == BANK_DOWN_REFUSED && !copy && main_old && wf != 4 && wf != 5) CHK(memcmp(g_ed->img, g_card0, g_n) == 0, "REFUSED on a provably-not-landed run but the RAM image is not rolled back");
   } else if (fired && !copy) g_reach[5]++;
   /* the SAVE FIRST wall: a PENDING bridge entry is refused by the REAL gate, a CLAIMED one passes it */
   if (!copy && nb == 1) {
@@ -203,6 +217,24 @@ static bool one(int gen, bool copy, int mode, long k, int wf, const uint8_t* ref
     if (g_seed) { GbscEntry a; int na; (void)ledger_scan(g_cellA, &a, &na); CHK(na == 1 && same_entry(&a, &g_entA), "retry: older entry changed"); }
   }
   return fired;
+}
+
+/* E2 (B478 F1): attempt 1 leaves the mon maybe-on-card (PENDING kept: wf1 2 TMP_ONLY, 5 landed+UNKNOWN); attempt 2 of the SAME cell in the
+ * SAME session fails provably (how2 1 = the rolling backup refused, 2 = TMP_AND_OLD). The card may hold the mon => the entry must survive. */
+static void e2(int gen, int wf1, int how2) {
+  rd_restore(); g_seed = 0; g_wfault = 0; g_whereunk = 0; g_bakfail = 0;
+  if (!fresh_session()) { CHK(0, "e2 open"); return; }
+  g_wfault = wf1; (void)do_bridge(false); g_wfault = 0; g_whereunk = 0;
+  if (how2 == 1) g_bakfail = 1; else g_wfault = 1;
+  (void)do_bridge(false); g_bakfail = 0; g_wfault = 0; g_whereunk = 0;
+  remount();
+  uint8_t card[65536]; uint32_t cn = read_file(SAVEPATH, card, sizeof card);
+  bool card_new = (cn == g_n && memcmp(card, g_ref, g_n) == 0);
+  GbscEntry b; int nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+  snprintf(g_cur, sizeof g_cur, "E2 gen%d wf1=%d how2=%d", gen, wf1, how2);
+  CHK(!card_new || nb == 1, "retry after PENDING: the card holds the mon but the ledger entry is GONE (nb=%d)", nb);
+  CHK(nb == 1 && b.state == XR_STATE_PENDING, "retry after PENDING: the entry must stay PENDING (nb=%d)", nb);
+  g_e2runs++;
 }
 
 static bool setup(int gen) {
@@ -248,16 +280,19 @@ int main(void) {
     rd_restore(); g_seed = 0; if (!fresh_session()) { CHK(0, "ref open"); continue; }
     int rr = do_bridge(false); CHK(rr == BANK_DOWN_LANDED, "ref did not land");
     memcpy(g_ref, g_ed->img, g_n);
+    e2(gen, 2, 1); e2(gen, 5, 1); e2(gen, 5, 2);
     for (int copy = 0; copy <= 1; copy++) for (g_seed = 0; g_seed <= 1; g_seed++) {
       (void)one(gen, copy, 0, 0, 0, g_ref, true); total_runs++;
-      for (int wf = 1; wf <= 4; wf++) { (void)one(gen, copy, 0, 0, wf, g_ref, true); total_runs++; }
+      for (int wf = 1; wf <= 5; wf++) { (void)one(gen, copy, 0, 0, wf, g_ref, true); total_runs++; }
       for (int mode = 1; mode <= 2; mode++)
         for (long k = 0; k < 400; k++) { bool fired = one(gen, copy, mode, k, 0, g_ref, true); total_runs++; if (!fired) break; }
     }
   }
   for (int i = 0; i < 8; i++) CHK(g_reach[i] > 0, "fault arm %s never reached", ARM[i]);
-  printf("fault arms reached (%s %s %s %s %s %s %s %s): %d %d %d %d %d %d %d %d\n", ARM[0], ARM[1], ARM[2], ARM[3], ARM[4], ARM[5], ARM[6], ARM[7],
-         g_reach[0], g_reach[1], g_reach[2], g_reach[3], g_reach[4], g_reach[5], g_reach[6], g_reach[7]);
+  CHK(g_reach[8] > 0, "the really-landed UNKNOWN arm (wf 5) never reached");
+  printf("fault arms reached (%s %s %s %s %s %s %s %s LANDED_UNKNOWN): %d %d %d %d %d %d %d %d %d\n", ARM[0], ARM[1], ARM[2], ARM[3], ARM[4], ARM[5], ARM[6], ARM[7],
+         g_reach[0], g_reach[1], g_reach[2], g_reach[3], g_reach[4], g_reach[5], g_reach[6], g_reach[7], g_reach[8]);
+  CHK(g_e2runs == 6, "E2 ran %d cases (want 6)", g_e2runs);
   printf("bridge sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);
   return g_failn ? 1 : 0;
 }
@@ -309,17 +344,19 @@ def run(exe: Path) -> tuple[int, str]:
 def mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
     """(label, slice key, mutated body, wall mutant, red expected)."""
     s, p = sl["settle"], sl["persist"]
-    undo_guard = "if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"
+    undo_guard = "if (!copy && !maybe_on_card && !prior_pending) xfer_down_undo(path, g_ed->sidecar);"
     claim = "xfer_down_claim_now(g_ed->sidecar, wlen, idx, path);"
     return [
         ("M1 undo unconditionally on !ok (= main)", "settle", ps.mutate(s, undo_guard, "if (!copy) xfer_down_undo(path, g_ed->sidecar);"), False, True),
+        ("M9 undo ignores a replaced earlier PENDING entry (drop && !prior_pending; = the c516c60e lane code)", "settle",
+         ps.mutate(s, undo_guard, "if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"), False, True),
         ("M2 never undo", "settle", ps.mutate(s, undo_guard, "if (0) xfer_down_undo(path, g_ed->sidecar);"), False, True),
         ("M3 claim-now also on !ok", "settle",
          ps.mutate(s, "  if (!ok) {\n", "  if (!ok) {\n    if (!copy) " + claim + "\n"), False, True),
         ("M4 plain gb_persist (maybe_on_card always false)", "settle",
          ps.mutate(s, 'gb_persist_ex("xferdown", &maybe_on_card)', 'gb_persist_ex("xferdown", NULL)'), False, True),
-        ("M5 drop !copy from the undo guard (no RED expected: a copy has no ledger path)", "settle",
-         ps.mutate(s, undo_guard, "if (!maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"), False, False),
+        ("M5 drop !copy from the undo guard (a copy's stale path would delete a live ledger entry)", "settle",
+         ps.mutate(s, undo_guard, "if (!maybe_on_card && !prior_pending) xfer_down_undo(path, g_ed->sidecar);"), False, True),
         ("M6 the SAVE FIRST wall removed from the restore gate", "settle", s, True, True),
         ("M7 gb_persist_ex loses TMP_ONLY's maybe_on_card", "persist",
          ps.mutate(p, "          if (maybe_on_card) *maybe_on_card = true;   /* B469: the verified bytes are in .tmp; the user may rename it */\n", ""), False, True),
@@ -358,6 +395,14 @@ def run_all() -> int:
     m = re.search(r"(\d+) runs, (\d+) checks", out)
     runs = int(m.group(1)) if m else 0
     check(runs > 100, f"the sweep ran only {runs} cases")
+    # F2: the REAL gb_bank_down_bridge must hand its tail to bridge_settle (the harness's do_bridge is a copy and proves nothing here)
+    bridge_real = y12.function_body(text, "gb_bank_down_bridge")
+    ok, why = y12.bridge_settle_call_facts(bridge_real)
+    check(ok, "F2 pin on the real gb_bank_down_bridge: " + why)
+    inline = ps.mutate(bridge_real, y12.SETTLE_CALL, y12.MAIN_INLINE_TAIL)
+    ok2, why2 = y12.bridge_settle_call_facts(inline)
+    check(not ok2, "F2 mutant (main's inline tail back in the real bridge) SURVIVED the pin")
+    print(f"  F2 mutant main's inline tail in gb_bank_down_bridge: {'SURVIVED' if ok2 else 'RED'} -- {why2[:140]}")
     for label, key, body, wall, red_expected in mutants(sl):
         s2 = dict(sl)
         s2[key] = body
