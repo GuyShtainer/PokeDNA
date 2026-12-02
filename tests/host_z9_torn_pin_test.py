@@ -122,7 +122,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     fz = body(m, "app_save_finalize") or ""
     out.append(("P3d the app_save_finalize funnel itself refuses a latched image BEFORE any write (defence in depth)",
                 before(fz, "imgf_partial(&g_img)", "flashsave_write(") and before(fz, "imgf_partial(&g_img)", "sf_write_verified(")))
-    gp = body(g, "gb_persist") or ""
+    gp = body(g, "gb_persist_ex") or ""
     out.append(("P3e gb_persist (every GB write, 'exit' included) refuses on the latch BEFORE the backup and the write",
                 before(gp, "app_partial_refuse()", "sf_backup_rolling(") and before(gp, "app_partial_refuse()", "sf_write_verified(")))
     out.append(("P3f the exit confirm's A reaches the latch: flush_on_exit -> app_xfer_save_now -> app_commit_pc",

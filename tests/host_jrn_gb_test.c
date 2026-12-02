@@ -114,9 +114,9 @@ static void t_key(void) {
     src[n] = 0;
     {
       const char* def = strstr(src, "gb_paste_write(const GbEditMon* mon");
-      const char* call = def ? strstr(def, "gb_persist(\"") : 0;
+      const char* call = def ? strstr(def, "gb_persist_ex(\"") : 0;
       CHECK(n > 0 && def && call, "#310 pin: source/pdna_gen12.c readable, paste core + its gb_persist found");
-      CHECK(call && strncmp(call, "gb_persist(\"bank-down\")", 23) == 0,
+      CHECK(call && strncmp(call, "gb_persist_ex(\"bank-down\"", 25) == 0,
             "#310 pin: the g3 DOWN paste core persists under \"bank-down\" (Transfer down), not \"paste\"");
     }
   }

@@ -138,6 +138,9 @@ PRE = r'''
  * a card does (see hs_write_verified below); the sidecar's own writes are untouched (the seam passes any other path through). */
 SfStatus hs_write_verified(const char* path, const uint8_t* buf, uint32_t len);
 #define sf_write_verified hs_write_verified
+/* P470-LEDGER B469: the card's answer to "where are the bytes" can be forced to UNKNOWN (g_whereunk), the one arm the card files alone cannot reach */
+SfWhere hs_where(const char* path, const uint8_t* buf, uint32_t len);
+#define sf_where_are_the_bytes hs_where
 
 #define UI_WARN 0
 #define PDNA_DIR "/PokeDNA"
@@ -166,7 +169,7 @@ static void  msg_wait(const char* t, unsigned c, const char* a, const char* b) {
   if (g_ndlg < 16) { strncpy(g_dlg[g_ndlg], t, 47); g_dlg[g_ndlg][47] = 0; g_ndlg++; } }
 static void snd_error(void) {} static void snd_deny(void) {}
 static void rmbl_pause(void) {} static void rmbl_resume(void) {}
-static int g_canedit = 1, g_partial = 0, g_wfault = 0;   /* run knobs: app_can_edit, app_partial_refuse, the rename fault (1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER) */
+static int g_canedit = 1, g_partial = 0, g_wfault = 0, g_whereunk = 0;   /* run knobs: app_can_edit, app_partial_refuse, the rename fault (1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER) */
 bool app_can_edit(void) { return g_canedit != 0; }
 void app_xv_cache_invalidate(void) {}
 bool gba_rtc_get(GbaRtcTime* t) { memset(t, 0, sizeof *t); t->year = 2026; t->month = 12; t->day = 1; t->hour = 20; return true; }
@@ -187,7 +190,8 @@ MID = r'''
 /* the rename-fault seam. The card ends in one of the three states sf_where_are_the_bytes tells apart, and the call reports SF_ERR_RENAME:
  *   1 TMP_AND_OLD: .tmp holds the new bytes, the save still holds the OLD ones     (the unlink never landed)
  *   2 TMP_ONLY   : .tmp holds the new bytes, the save is GONE                       (the unlink landed, the rename did not)
- *   3 NEITHER    : the save holds the OLD ones, .tmp holds something else (a torn copy) */
+ *   3 NEITHER    : the save holds the OLD ones, .tmp holds something else (a torn copy)
+ *   4 UNKNOWN    : the card state of 1, but the card's answer to "where are the bytes" is forced to SF_WHERE_UNKNOWN (B469) */
 #undef sf_write_verified
 SfStatus hs_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
   size_t pl = strlen(path);
@@ -199,9 +203,14 @@ SfStatus hs_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
   if (f_open(&f, tmp, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return SF_ERR_OPEN;
   f_write(&f, put, len, &bw); f_close(&f);
   if (g_wfault == 2) f_unlink(path);
+  g_whereunk = (g_wfault == 4);
   return SF_ERR_RENAME;
 }
 #define sf_write_verified hs_write_verified
+
+#undef sf_where_are_the_bytes
+SfWhere hs_where(const char* path, const uint8_t* buf, uint32_t len) { return g_whereunk ? SF_WHERE_UNKNOWN : sf_where_are_the_bytes(path, buf, len); }
+#define sf_where_are_the_bytes hs_where
 
 /* stubs for gb_persist's callees (the real gb_persist is SLICED in after this block) */
 typedef struct { int loaded; } Gb12Mount;
@@ -346,6 +355,9 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
       }
     }
   }
+  if (mode == 2 && !r.ret && ln >= 1 && strstr(g_log, "gb bank-down: write "))   /* ONE transient fault is never a double failure: a kept entry must be the unproven rename */
+    CHK(strstr(g_log, "rename unconfirmed, bytes are at 1 ") || strstr(g_log, "rename unconfirmed, bytes are at 4 "),
+        "single fault: a provably-not-landed paste kept its ledger entry (log=%.300s)", g_log);
   if (mode == 3 && ref_ret) {   /* a backup fault: nothing written, the paste fails, its undo clears the entry */
     CHK(g_nbackup == 1, "backup-fault: gb_persist called sf_backup_rolling %d times", g_nbackup);
     CHK(!r.ret, "backup-fault: the paste reported success with no backup");
@@ -385,15 +397,15 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
 /* P470-ENDFIX-A (paste re-check LOW 3): the refusal arms the random-fault sweep cannot reach. fm: 1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER
  * (the rename fault seam), 4 app_can_edit false, 5 app_partial_refuse true. Every one must: return false, leave the image at pristine,
  * leave NO ledger entry (the paste's own undo ran), name itself in its dialog, and leave the card as that state says. */
-static int g_reach[6];
+static int g_reach[7];
 static void one_fault(int gen, int fm) {
-  static const char* const nm[6] = { "", "TMP_AND_OLD", "TMP_ONLY", "NEITHER", "NO_CAN_EDIT", "PARTIAL_REFUSE" };
+  static const char* const nm[7] = { "", "TMP_AND_OLD", "TMP_ONLY", "NEITHER", "NO_CAN_EDIT", "PARTIAL_REFUSE", "WHERE_UNKNOWN" };
   rd_restore(); rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0;
   if (!fresh_session()) { CHK(0, "fault session open"); return; }
   g_seam_partial = 0; g_nbackup = 0; g_wfault = 0; g_canedit = 1; g_partial = 0;
-  if (fm == 4) g_canedit = 0; else if (fm == 5) g_partial = 1; else g_wfault = fm;
+  if (fm == 4) g_canedit = 0; else if (fm == 5) g_partial = 1; else g_wfault = (fm == 6) ? 4 : fm;
   Run r = do_paste();
-  g_wfault = 0; g_canedit = 1; g_partial = 0;
+  g_wfault = 0; g_canedit = 1; g_partial = 0; g_whereunk = 0;
   remount();
   snprintf(g_cur, sizeof g_cur, "gen%d fault %s", gen, nm[fm]);
   static uint8_t cardb[65536], tmpb[65536]; uint32_t cn = 0, tn = 0;
@@ -402,15 +414,24 @@ static void one_fault(int gen, int fm) {
   GbscEntry le; memset(&le, 0, sizeof le); int ln = ledger(&le, NULL);
   CHK(!r.ret, "the paste reported success (%s)", nm[fm]);
   CHK(memcmp(g_ed->img, g_card0, g_n) == 0, "the resident image is not back at pristine (%s)", nm[fm]);
-  CHK(ln <= 0, "the failed paste left %d ledger entries (%s)", ln, nm[fm]);
-  if (fm == 1 || fm == 3) CHK(cs == SF_OK && cn == g_n && memcmp(cardb, g_card0, g_n) == 0, "the save is not the OLD one (%s)", nm[fm]);
+  if (fm == 2 || fm == 6) {   /* B469: the destination is unproven (TMP_ONLY / UNKNOWN): the entry stays, PENDING, the Gen-3 original kept */
+    CHK(ln == 1, "%s: the unproven paste must keep exactly one ledger entry, found %d (the undo ran)", nm[fm], ln);
+    if (ln == 1) { CHK(le.state == XR_STATE_PENDING, "%s: entry state %d, must stay PENDING", nm[fm], le.state);
+                   CHK(le.kind == XR_KIND_G3_HOME && memcmp(le.original80, g_orig80, 80) == 0, "%s: the kept entry lost its Gen-3 original", nm[fm]); }
+  } else CHK(ln <= 0, "the failed paste left %d ledger entries (%s)", ln, nm[fm]);
+  if (fm == 1 || fm == 3 || fm == 6) CHK(cs == SF_OK && cn == g_n && memcmp(cardb, g_card0, g_n) == 0, "the save is not the OLD one (%s)", nm[fm]);
   if (fm == 2) CHK(cs != SF_OK, "TMP_ONLY: the save is not gone");
-  if (fm == 1 || fm == 2) CHK(ts == SF_OK && tn == g_n && memcmp(tmpb, g_card0, g_n) != 0, "%s: .tmp does not hold the new bytes", nm[fm]);
-  if (fm >= 4) { CHK(cs == SF_OK && cn == g_n && memcmp(cardb, g_card0, g_n) == 0, "refused but the card changed (%s)", nm[fm]); CHK(g_nbackup == 0, "a refusal took a backup (%s)", nm[fm]); }
+  if (fm == 1 || fm == 2 || fm == 6) CHK(ts == SF_OK && tn == g_n && memcmp(tmpb, g_card0, g_n) != 0, "%s: .tmp does not hold the new bytes", nm[fm]);
+  if (fm == 4 || fm == 5) { CHK(cs == SF_OK && cn == g_n && memcmp(cardb, g_card0, g_n) == 0, "refused but the card changed (%s)", nm[fm]); CHK(g_nbackup == 0, "a refusal took a backup (%s)", nm[fm]); }
   const char* want = fm == 1 ? PDNA_GBEDIT_TMPANDOLD_TITLE : fm == 2 ? PDNA_GBEDIT_TMPONLY_TITLE : fm == 3 ? PDNA_GBEDIT_SAVELOST_TITLE
-                   : fm == 4 ? PDNA_GBEDIT_READONLY_TITLE : (const char*)0;
+                   : fm == 4 ? PDNA_GBEDIT_READONLY_TITLE : fm == 6 ? PDNA_SAVE_UNKNOWN_TITLE : (const char*)0;
   if (want) { int hit = ndlg_eq(want); CHK(hit == 1, "%s: expected its dialog '%s' once, got %d (the run did not reach the arm)", nm[fm], want, hit); if (hit == 1) g_reach[fm]++; }
   else { CHK(g_ndlg == 0 || ndlg_eq(PDNA_GBEDIT_READONLY_TITLE) == 0, "PARTIAL_REFUSE: a read-only dialog (wrong arm)"); if (!r.ret && g_nbackup == 0) g_reach[fm]++; }
+  if (fm == 6 && ln == 1) {   /* the retry of the same mon names the PENDING leftover and changes nothing */
+    if (!fresh_session()) { CHK(0, "WHERE_UNKNOWN retry open"); return; }
+    Run r2 = do_paste();
+    CHK(!r2.ret && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "WHERE_UNKNOWN: the retry must be refused naming the PENDING leftover (ret %d, dlg0 '%s')", r2.ret, g_ndlg ? g_dlg[0] : "");
+  }
 }
 
 static bool setup(int gen, int bagmode) {
@@ -478,10 +499,10 @@ int main(void) {
     for (int mode = 1; mode <= 2; mode++)
       for (long k = 0; k < 400; k++) { bool fired = one(gen, bagmode, mode, k, refimg, ref.ret, ref.stayed, true); total_runs++; if (!fired) break; }
     (void)one(gen, bagmode, 3, 0, refimg, ref.ret, ref.stayed, true); total_runs++;
-    if (bagmode == 0) for (int fm = 1; fm <= 5; fm++) { one_fault(gen, fm); total_runs++; }
+    if (bagmode == 0) for (int fm = 1; fm <= 6; fm++) { one_fault(gen, fm); total_runs++; }
   }
-  for (int fm = 1; fm <= 5; fm++) CHK(g_reach[fm] == 2, "fault arm %d reached %d times, expected once per generation", fm, g_reach[fm]);
-  printf("fault arms reached (TMP_AND_OLD, TMP_ONLY, NEITHER, NO_CAN_EDIT, PARTIAL_REFUSE): %d %d %d %d %d\n", g_reach[1], g_reach[2], g_reach[3], g_reach[4], g_reach[5]);
+  for (int fm = 1; fm <= 6; fm++) CHK(g_reach[fm] == 2, "fault arm %d reached %d times, expected once per generation", fm, g_reach[fm]);
+  printf("fault arms reached (TMP_AND_OLD, TMP_ONLY, NEITHER, NO_CAN_EDIT, PARTIAL_REFUSE, WHERE_UNKNOWN): %d %d %d %d %d %d\n", g_reach[1], g_reach[2], g_reach[3], g_reach[4], g_reach[5], g_reach[6]);
   CHK(g_pending_landed > 0, "no landed+PENDING run was enumerated (the D1 check never ran)");
   printf("landed+PENDING runs checked for restore: %d\n", g_pending_landed);
   printf("  per-gen runs done; ");
@@ -623,7 +644,7 @@ def _run_all() -> int:
     text = GEN12.read_text()
     sl = {k: slice_fn(text, n) for k, n in (("heal", "gb_ledger_absent_heal"), ("undo", "gb_paste_sidecar_undo"),
                                             ("settle", "gb_paste_settle"), ("write", "gb_paste_write"),
-                                            ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist"))}
+                                            ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist_ex"))}
     sl["gate_restore"], sl["gate_promote"] = real_gates()
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
@@ -650,8 +671,8 @@ def _run_all() -> int:
          mutate(w, "if (cand.state == XR_STATE_PENDING) {", "if (0) {"), False),
         ("M7 the settle before persist", "write",
          mutate(mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);", ""),
-                "bool persisted = gb_persist(\"bank-down\");",
-                "gb_paste_settle(g_ed->sidecar, len, idx, path);\n  bool persisted = gb_persist(\"bank-down\");"), False),
+                "bool persisted = gb_persist_ex(\"bank-down\", &maybe_on_card);",
+                "gb_paste_settle(g_ed->sidecar, len, idx, path);\n  bool persisted = gb_persist_ex(\"bank-down\", &maybe_on_card);"), False),
         ("M8 D1: the old NONE-only restore gate", "gate_restore",
          mutate(sl["gate_restore"], "(e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING)", "e.state != XR_STATE_NONE"), False),
         ("M9 D1: the old NONE-only promote consume", "gate_promote",
@@ -665,6 +686,18 @@ def _run_all() -> int:
         ("M12 D2: the REAL gb_persist skips the backup", "persist",
          mutate(sl["persist"], "SfStatus bst = sf_backup_rolling(g_ed->path, bak, sizeof bak);", "SfStatus bst = SF_OK;"), False),
         # P470-ENDFIX-A (paste re-check LOW 3): the refusal arms the fault runs now reach (each must be RED)
+        # P470-LEDGER (B469): an unproven destination keeps its PENDING entry; a provably-not-landed one still undoes
+        ("M17 B469: the paste ALWAYS undoes its ledger entry (the old behaviour)", "write",
+         mutate(w, "if (!ok && !maybe_on_card) gb_paste_sidecar_undo(path);", "if (!ok) gb_paste_sidecar_undo(path);"), False),
+        ("M18 B469: TMP_ONLY is not reported as maybe-on-card", "persist",
+         mutate(sl["persist"], "          if (maybe_on_card) *maybe_on_card = true;   /* B469: the verified bytes are in .tmp; the user may rename it */\n", ""), False),
+        ("M19 B469: WHERE_UNKNOWN is not reported as maybe-on-card", "persist",
+         mutate(sl["persist"], "      if (maybe_on_card) *maybe_on_card = true;   /* B469: the card did not answer, the bytes may be on it */\n", ""), False),
+        ("M20 B469: TMP_AND_OLD (old save intact, provably not landed) also reported as maybe-on-card", "persist",
+         mutate(sl["persist"], "        case SF_WHERE_TMP_AND_OLD:                  /* old save intact; edit not applied */\n",
+                "        case SF_WHERE_TMP_AND_OLD:                  /* old save intact; edit not applied */\n          if (maybe_on_card) *maybe_on_card = true;\n"), False),
+        ("M21 F4/R3: a plain non-RENAME write failure is reported as maybe-on-card", "persist",
+         mutate(sl["persist"], "  } else if (wst != SF_OK) {\n", "  } else if (wst != SF_OK) {\n    if (maybe_on_card) *maybe_on_card = true;\n"), False),
         ("M13 F: the rename-fault switch (TMP_ONLY / TMP_AND_OLD / NEITHER) returns true", "persist",
          mutate(sl["persist"], "      }\n      return false;\n    }\n  } else if (wst != SF_OK) {",
                 "      }\n      return true;\n    }\n  } else if (wst != SF_OK) {"), False),

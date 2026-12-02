@@ -35,19 +35,19 @@ def unknown_arm(fb):
 
 def check_arms(files):
     bad = []
-    for fn, f in (("app_save_finalize", "pdna_main.c"), ("gb_persist", "pdna_gen12.c"), ("box_save_rename_triage", "pdna_bank.c")):
+    for fn, f in (("app_save_finalize", "pdna_main.c"), ("gb_persist_ex", "pdna_gen12.c"), ("box_save_rename_triage", "pdna_bank.c")):
         fb = body(files[f], fn)
         if fb is None: bad.append(f"{fn}: not found"); continue
         arm = unknown_arm(fb)
         if arm is None: bad.append(f"{fn}: no SF_WHERE_UNKNOWN arm"); continue
         if "PDNA_SAVE_UNKNOWN_TITLE" not in arm or "PDNA_SAVE_UNKNOWN_L2" not in arm: bad.append(f"{fn}: UNKNOWN arm does not show the UNKNOWN strings")
-        if fn == "gb_persist":     # P8 A3 F2: the cross-save tags must roll back (the callers undo their other side on false)
+        if fn == "gb_persist_ex":     # P8 A3 F2: the cross-save tags must roll back (the callers undo their other side on false)
             if "gb_unknown_rolls_back(what_for_log)" not in arm or "if (xs) gb_rollback();" not in arm:
                 bad.append("gb_persist: UNKNOWN arm does not roll back for the cross-save tags")
             hb = body(files[f], "gb_unknown_rolls_back")
             for tag in ("xferup", "xferdown", "bank-down"):
                 if hb is None or f'"{tag}"' not in hb: bad.append(f"gb_unknown_rolls_back misses the tag {tag}")
-            for tag in set(re.findall(r'gb_persist\("((?:xfer|bank)[^"]*)"\)', files[f])):
+            for tag in set(re.findall(r'gb_persist(?:_ex)?\("((?:xfer|bank)[^"]*)"[,)]', files[f])):
                 if hb is None or f'"{tag}"' not in hb: bad.append(f"persist tag {tag} is not covered by gb_unknown_rolls_back")
         elif "gb_rollback" in arm: bad.append(f"{fn}: UNKNOWN arm rolls back")
         if "LOST" in arm or "NEITHER" in arm: bad.append(f"{fn}: UNKNOWN arm falls into a LOST string")
@@ -86,12 +86,19 @@ def check_fil_revive(files):
 def check_wording(files):
     return [] if "rename unconfirmed; copy is in .bak or .baktmp" in files["savefile.c"] else ["wording missing"]
 
+def check_walk_pending(files):
+    src = files["pdna_main.c"]
+    m = re.search(r'^static void __attribute__\(\(noinline\)\) gb_reconcile_walk\([^;{]*\)\s*\{', src, re.M)   # body() does not know the attribute
+    b = body(src[m.start():].replace("__attribute__((noinline)) ", "", 1), "gb_reconcile_walk") if m else None
+    if b is None: return ["gb_reconcile_walk body not found"]
+    return [] if "e2.state == XR_STATE_PENDING" in b else ["walk does not skip PENDING entries (G-F1)"]
+
 def load():
     return {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c")}
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -107,6 +114,7 @@ def main():
         ("one f_mount", "a second f_mount in savefile.c", "savefile.c", "static bool sf_remount(void) {", "static bool sf_remount(void) {\n  f_mount(0, \"\", 0);"),
         ("fil revive", "the Bank visit no longer revives the FIL", "pdna_gen12.c", "(void)sf_fil_revive(", "(void)("),
         ("fil revive", "revive without the validity test", "savefile.c", "obj.id == f->obj.fs->id", "1"),
+        ("walk skips PENDING", "a PENDING entry drives a release", "pdna_main.c", " || e2.state == XR_STATE_PENDING) continue;", ") continue;"),
         ("wording", "old wording", "savefile.c", "rename unconfirmed; copy is in .bak or .baktmp", "rename failed; verified copy kept in"),
     ]
     fnmap = dict(checks)
