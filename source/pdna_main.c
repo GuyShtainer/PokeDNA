@@ -11282,7 +11282,7 @@ static void __attribute__((noinline)) gb_reconcile_walk(GbReconBuf* rb, bool app
 
     for (int i = 0; i < count && rb->nhits < GB_RECON_MAX_HITS; i++) {
       GbscEntry e2;
-      if (!gbsc_get(rb->sidecar, len, i, &e2) || e2.claimed) continue;
+      if (!gbsc_get(rb->sidecar, len, i, &e2) || e2.claimed || e2.state == XR_STATE_PENDING) continue;   /* G-F1: an unproven transfer never drives a release */
       int box = -1, slot = -1;
       int m = gb_reconcile_match(g_sb1, g_frlg, g_have_pc ? g_pc : NULL, e2.original80, &box, &slot);
       if (m != 1) {

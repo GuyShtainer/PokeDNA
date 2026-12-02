@@ -86,12 +86,19 @@ def check_fil_revive(files):
 def check_wording(files):
     return [] if "rename unconfirmed; copy is in .bak or .baktmp" in files["savefile.c"] else ["wording missing"]
 
+def check_walk_pending(files):
+    src = files["pdna_main.c"]
+    m = re.search(r'^static void __attribute__\(\(noinline\)\) gb_reconcile_walk\([^;{]*\)\s*\{', src, re.M)   # body() does not know the attribute
+    b = body(src[m.start():].replace("__attribute__((noinline)) ", "", 1), "gb_reconcile_walk") if m else None
+    if b is None: return ["gb_reconcile_walk body not found"]
+    return [] if "e2.state == XR_STATE_PENDING" in b else ["walk does not skip PENDING entries (G-F1)"]
+
 def load():
     return {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c")}
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -107,6 +114,7 @@ def main():
         ("one f_mount", "a second f_mount in savefile.c", "savefile.c", "static bool sf_remount(void) {", "static bool sf_remount(void) {\n  f_mount(0, \"\", 0);"),
         ("fil revive", "the Bank visit no longer revives the FIL", "pdna_gen12.c", "(void)sf_fil_revive(", "(void)("),
         ("fil revive", "revive without the validity test", "savefile.c", "obj.id == f->obj.fs->id", "1"),
+        ("walk skips PENDING", "a PENDING entry drives a release", "pdna_main.c", " || e2.state == XR_STATE_PENDING) continue;", ") continue;"),
         ("wording", "old wording", "savefile.c", "rename unconfirmed; copy is in .bak or .baktmp", "rename failed; verified copy kept in"),
     ]
     fnmap = dict(checks)
