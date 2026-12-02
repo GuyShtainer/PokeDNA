@@ -126,7 +126,7 @@ pin("B459 the refusal panel names the counter FIRST when stored_max is exhausted
     dh,
     lambda t: "if (bank_serial_exhausted(stored_max)) msg_wait(PDNA_XFER_LIFT_REFUSED_TITLE, UI_WARN, PDNA_XFER_LIFT_CTR_L1, PDNA_XFER_LIFT_CTR_L2);" in ref_block(t)
     and before(ref_block(t), "bank_serial_exhausted(stored_max)", "resynced && !unpacked"),
-    lambda t: t.replace("PDNA_XFER_LIFT_CTR_L1", "PDNA_XFER_LIFT_CARD_L1", 1))
+    lambda t: t.replace(ref_block(t), ref_block(t).replace("PDNA_XFER_LIFT_CTR_L1", "PDNA_XFER_LIFT_CARD_L1", 1), 1))   # B465: the ref block, not the first CTR_L1 in the function
 pin("B459 the counter panel is not shadowed by the card text",
     dh,
     lambda t: before(ref_block(t), "bank_serial_exhausted(stored_max)", "PDNA_XFER_LIFT_CARD_L1"),

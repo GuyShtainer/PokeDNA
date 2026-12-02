@@ -255,6 +255,7 @@ def _vsd_img_bin() -> Path:
            str(ROOT / "source" / "pdna_romver.c"),
            str(ROOT / "lib" / "fatfs" / "ff.c"), str(ROOT / "lib" / "fatfs" / "ffunicode.c"),
            str(ROOT / "tests" / "hostfat" / "ramdisk.c"),
+           str(ROOT / "tests" / "hostfat" / "xcheck.c"),   # B467: vsd_img.c links xcheck
            "-o", str(binp)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not binp.is_file():

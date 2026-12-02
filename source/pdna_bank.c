@@ -328,6 +328,8 @@ uint32_t pdna_bank_next_serial(void) {
   return next;
 }
 
+bool pdna_bank_counter_full(void) { return bank_serial_exhausted(g_bank_serial); }
+
 /* BACKLOG #223: see pdna_bank.h's own doc comment. g_bank_serial is populated by
  * meta_load() the same way pdna_bank_next_serial() relies on -- callers on the UP
  * path (drop_held_up) always run through the collision scan (which itself pages

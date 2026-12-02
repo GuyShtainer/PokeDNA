@@ -3848,167 +3848,77 @@ def run_b208_dexcache(core_mod, image_mod, rom: Path, out_dir: Path, which: str 
 # BACKLOG #104 R1: KEEP AS IS / MAKE LEGAL on a Gen 3 -> Game Boy paste.
 # ---------------------------------------------------------------------------------
 
+_R1_SEED: "Path | None" = None   # --r1-seed: the 80-byte Charizard record (tools/make_r1_fixture.py --seed-only)
+
+
 def run_r1_xfer(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Session:
-    """BACKLOG #104 R1 (docs/TRANSFER-ROUNDTRIP-DESIGN.md section 3c/4): the KEEP AS
-    IS / MAKE LEGAL choice gb_paste_hook now offers between the existing loss screen
-    and the box-writable check, for a paste whose species is standing below its
-    evolution's minimum level.
+    """BACKLOG #104 R1 / B237 (P470-ENDFIX-B): the KEEP AS IS / MAKE LEGAL choice, now through the BANK-DROP arm.
 
-    `rom` must be `pokedna-delta-artless.gba` fused with THREE payloads, in this
-    order (tools/fuse_sav.py then tools/fuse_gb.py, --check confirms all four
-    directory entries land): an ordinary Gen-3 .sav (any works; its own contents are
-    never read by this flow -- it only exists so the boot picker has a row 0 to skip
-    past), an 80-byte raw Gen-3 box record via `fuse_sav.py --clip` (screenshot-only
-    hook, docs already ship: "so PASTE (GB) on an empty cell reachable without a
-    Gen-3 session ever having been open") built with a REAL species standing below
-    its own evolution floor (Charizard, species 6, at level 20 -- pk_evo_min_level(6)
-    == 36, walking Charmander -> L16 Charmeleon -> L36 Charizard), and ONE Game Boy
-    ROM+save via `fuse_gb.py` ("one ROM per image" per the R1 brief).
+    BACKLOG #246 retired the menu-driven PASTE HERE route into a Game Boy save, so the choice screen is reached only by
+    dropping a Bank cell onto a Game Boy box (source/pdna_gen12.c gb_bank_down_g3: loss screen -> gb_paste_legal_screen_ex).
+    This chain does exactly that, from the same seed the old chain used:
 
-    GOLD, NOT RED -- a deliberate substitution from the brief's own "Red-only"
-    wording, found and documented rather than silently swapped: gb_paste_hook's
-    Gen-1 branch needs a base-stats ROM (`GbGen1Base`, species types/catch rate --
-    Gen-1 records carry none of that themselves), and its ONLY lookup path
-    (`gb_gen1_locate_rom`, pdna_gen12.c) is an `f_open()` for "<save's own path,
-    minus extension>.gb/.gbc" -- an SD-CARD-RELATIVE FatFs open, completely
-    independent of the fused-image ROM the box grid's own art reads. PDNA_DELTA has
-    no SD card at all, so this lookup ALWAYS fails for a Gen-1 target under this
-    harness (G3GB_ERR_NEEDS_BASE -> "NO GEN-1 ROM / Put .gb here..."), before the
-    loss screen even renders -- confirmed by actually running this flow against a
-    Red-only fused image first and hitting exactly that screen, not an R1 bug.
-    Gen 2 needs no base-stats table at all (`gen3_to_gb(..., NULL, ...)` for
-    GB_GEN2), so Gold sidesteps the gap entirely and still fully exercises R1's own
-    code (the choice/correction logic does not care which Game Boy generation the
-    target is).
+      * `--r1-seed` = the 80-byte Charizard (species 6) record tools/make_r1_fixture.py --seed-only builds (L20 =
+        underlevelled: pk_evo_min_level(6) == 36; `--level 40` builds the L40 MUTANT seed, which must NOT reach the choice).
+      * a fresh --vsd image is made from a template tree holding /PokeDNA/bank/box02.box = that record at slot 0 (the
+        Bank page-in reads it instead of the delta plant, source/pdna_bank.c box_load).
+      * `rom` = tools/make_r1_fixture.py's image (delta-artless + an Emerald row + Gold). Gold, not Red: Gen-1 needs a
+        base-stats ROM the delta vehicle cannot open from the card (G3GB_ERR_NEEDS_BASE).
 
-    Nav: boot picker (row 0 Emerald, row 1 the fused Gen-2 game -- DOWN x1 -> A ->
-    box grid (#279: no info page), same shape as run_u4_bag()'s own boot-picker
-    sequence) -> R x13 (0-based box index 12) to reach the first box with real
-    room on Guy's own Gold.sav -- 17/20, confirmed directly against the save's own
-    bytes (tests/host_gbsurgery_tool.c --list). R needs a GENEROUS 200-frame
-    settle here, not the usual SETTLE/BIG_SETTLE -- confirmed empirically: shorter
-    settles intermittently dropped/misregistered a press with no visible sign
-    anything was wrong, landing one or more boxes short of the intended one (an
-    early draft of this same probe found a near-empty box mid-search purely by
-    accident) -> cursor to slot 17 (one of this box's 3 genuinely-empty real
-    slots) -> A -> the empty-cell action menu (CREATE / PASTE HERE / CANCEL)
-    -> DOWN x1 -> A -> gen3_to_gb() runs against the clip-seeded Charizard L20 ->
-    the EXISTING loss screen (unchanged by R1) -> A (proceed) -> the NEW R1 screen
-    (gb_paste_legal_screen): "A = KEEP AS IS" / "SELECT = MAKE LEGAL (20 -> 36)" /
-    "B = cancel" -> SELECT -> gb_set_level() raises the level, gb_paste_write()
-    commits -> back to the box grid with the corrected Charizard sitting in the
-    cell -> VIEW it to show LEVEL 36 landed for real, not just claimed by the dialog.
-
-    R1's own scope note: there is no THIRD screen between the choice and the write
-    (the design's #3e "Safety" section: the write is verified/backed-up, not
-    re-confirmed a second time) -- "the choice dialog" and "the MAKE LEGAL row with
-    a concrete level" are the SAME single screen (05 below); there is no separate
-    "confirm" screen to shoot distinctly from it -- selecting SELECT commits
-    directly, matching the brief's own "additive, no new screen kind" design. The write itself is proven by the host tests (host_gen3gb_test / host_xfer_roundtrip_test); PDNA_DELTA has no SD., not just in dialog text."""
-    gb_shots.assert_vehicle(rom, "ARTLESS")  # BACKLOG #255: this chain's own docstring names a required vehicle
-    s = gb_shots.Session(core_mod, image_mod, rom, out_dir, "r1_")
-    print("== BACKLOG #104 R1: KEEP AS IS / MAKE LEGAL on a Gen 3 -> Game Boy paste ==")
+    Nav: boot picker -> Gold -> UP x3 / UP x4 into the Bank -> R x2 (Bank box 3, index 2) -> A (cell menu) -> DOWN x3
+    (MOVE) -> A (carry) -> DOWN x5 (off the Bank onto the Gold grid) -> R x13 (Gold BOX13, 17/20, the first box with room,
+    200-frame settles: shorter ones drop presses) -> A drop -> the loss screen -> A -> the choice screen -> B (cancel: the
+    hand keeps the mon) -> A -> A -> SELECT (MAKE LEGAL) -> gb_paste_write(): on this build gb_persist() refuses
+    (PDNA_DELTA has no SD for a GB image), so the WRITE itself is host-proven (tests/host_gen3gb_test.c,
+    tests/host_xfer_roundtrip_test.c, tests/host_paste_sweep_test.py), hardware/host-only, not faked here.
+    The claims are checked mechanically: the L40 mutant seed makes the choice screen absent, so claim= fails and the run
+    exits 1 (RED)."""
+    gb_shots.assert_vehicle(rom, "ARTLESS")
+    if _R1_SEED is None or not _R1_SEED.is_file() or _R1_SEED.stat().st_size != 80:
+        raise RuntimeError("--r1-xfer requires --r1-seed <80-byte record> (tools/make_r1_fixture.py --seed-only)")
+    tmp = Path(tempfile.mkdtemp(prefix="r1_bank_"))
+    tree = tmp / "tmpl"
+    (tree / "PokeDNA" / "bank").mkdir(parents=True)
+    (tree / "PokeDNA" / "bank" / "box02.box").write_bytes(_R1_SEED.read_bytes() + bytes(30 * 80 - 80))
+    img = _vsd_mkimg_from_tree(tmp / "sd16.img", tree)
+    s = gb_shots.Session(core_mod, image_mod, rom, out_dir, "r1_", vsd_img=img)
+    print("== BACKLOG #104 R1 / B237: KEEP AS IS / MAKE LEGAL through the Bank-drop arm ==")
 
     boot_to_gb_session(s, rom, which="gold")
-    s.shot("01_box_grid", "BACKLOG #104 R1: Gold's box grid, boot-picker -> standalone "
-                           "(g_clip pre-seeded with a Charizard at L20 -- fuse_sav.py "
-                           "--clip, screenshot-only, no Gen-3 session ever opened). "
-                           "BOX1, 20/20 -- no room here, see the R x13 below.")
-
-    # BOX1..BOX12 (0-based box index 0..11) are all 20/20 on Guy's own Gold.sav;
-    # BOX13 (0-based index 12) is the first with room -- count=17, slots 17..19
-    # genuinely empty within its own 20-slot capacity (confirmed directly: the host
-    # surgery tool's --list against the real Gold.sav shows "box 12: count=17,
-    # slot 0: dex=241 ... MILTANK", matching what this same R x13 lands on below,
-    # species-by-species). R needs a GENEROUS 200-frame settle here, confirmed by a
-    # direct probe against known box contents -- shorter settles (BIG_SETTLE=40, or
-    # even 80) intermittently dropped presses, landing one or more boxes short with
-    # no visible sign anything was wrong (an earlier draft of this same flow found
-    # a near-empty box mid-probe purely by accident, not by design).
+    s.shot("01_gold_grid", "R1: Gold's own box grid (boot picker row 1)")
+    s.press_n("UP", 3, settle=100)
+    s.press_n("UP", 4, settle=60)
+    s.tap("R", settle=150)
+    s.tap("R", settle=150)
+    s.shot("02_bank_box3", "R1: Bank BOX 3 (index 2): the planted Charizard seed sits at slot 0 (CHARIZARD Lv20)",
+           claim=["BANK 3", "CHARIZARD"])
+    s.tap("A", settle=150)
+    s.press_n("DOWN", 3, settle=80)
+    s.tap("A", settle=150)                                   # MOVE -> carry
+    s.press_n("DOWN", 5, settle=150)
     s.press_n("R", 13, settle=200)
-    # Same drop-prone input path as R above -- DOWN/RIGHT also need a settle well
-    # past SETTLE (12 frames): a probe at the default settle landed on slot 13
-    # (GYARADOS, still occupied) instead of the intended slot 17, one of THREE
-    # RIGHT presses having been swallowed silently. 80 frames, confirmed directly
-    # against the known slot contents (slot 16 = LAPRAS, the last occupant; slot
-    # 17 = the first empty one), is reliable.
-    s.press_n("DOWN", 2, settle=80)
-    s.press_n("RIGHT", 5, settle=80)                        # slot 17 -- empty (count=17 here)
-    s.shot("02_cursor_on_empty_cell", "BACKLOG #104 R1: BOX13 (R x13 from BOX1, "
-                                       "17/20 -- the first box with room), cursor "
-                                       "parked on an empty cell before pressing A")
-
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # empty-cell action menu
-    s.press_n("DOWN", 1, settle=80)                         # CREATE (default) -> PASTE HERE
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # PASTE HERE -> gen3_to_gb() -> loss screen
-    s.shot("03_loss_screen", "BACKLOG #104 R1: the EXISTING loss screen, unchanged -- "
-                              "what a Gen3->GB transfer drops regardless of which "
-                              "choice R1 adds after it")
-
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # proceed -> the NEW R1 screen
-    s.shot("04_legal_choice", "BACKLOG #104 R1: the KEEP AS IS / MAKE LEGAL choice, "
-                               "a SEPARATE screen (not a row squeezed onto the loss "
-                               "screen, which has no room left -- see the layout "
-                               "comment in source/pdna_layout.h). Title 'SEND TO "
-                               "GAME BOY'; D3 review row 'CHARIZARD evolves at L36; "
-                               "this one is L20.' first (Charizard's checker floor "
-                               "IS its true evolution level, so 'evolves at' is the "
-                               "honest wording here); row 'A = KEEP AS IS'; row "
-                               "'SELECT = MAKE LEGAL (20 -> 36)' -- the concrete "
-                               "level this specific underlevelled Charizard needs "
-                               "(pk_evo_min_level(6) == 36); D3 review row 'Either "
-                               "way it comes back unchanged.' in dim text; 'B = "
-                               "cancel' below. This is also the shot for 'the MAKE "
-                               "LEGAL row with a concrete level' -- same screen, "
-                               "same row.")
-
-    # D3 review: the B-cancel path the review took directly, not just claimed by the
-    # dialog's own "B = cancel" hint text -- pressing B here must return to the box
-    # grid with NO SIDECAR dialog (gb_paste_hook's own "B here cancels the whole
-    # transfer, nothing written" contract, pdna_gen12.c's own comment on this
-    # screen), and the cell must still be empty (the sidecar/gbs_insert/gb_persist
-    # sequence never ran). Re-entered immediately after so the SAME probe run also
-    # covers the MAKE LEGAL path (05/06 below) -- a screenshot session cannot resolve
-    # a single dialog instance two different ways.
-    s.tap("B", settle=gb_shots.BIG_SETTLE)                  # cancel -> back to the box grid
-    s.shot("04b_b_cancel", "BACKLOG #104 R1 review: B on the choice screen cancels "
-                            "the WHOLE transfer -- back at the box grid, cell 17 "
-                            "still the empty-cell action menu (CREATE / PASTE HERE "
-                            "/ CANCEL), no SIDECAR dialog and nothing written. "
-                            "Re-entering the same cell below to also exercise MAKE "
-                            "LEGAL (05/06) -- a single dialog instance cannot be "
-                            "resolved both ways.")
-
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # same empty cell -> action menu again
-    s.press_n("DOWN", 1, settle=80)                         # CREATE (default) -> PASTE HERE
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # PASTE HERE -> gen3_to_gb() -> loss screen (again)
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # proceed -> the R1 screen (again)
-
-    s.tap("SEL", settle=gb_shots.BIG_SETTLE)                # choose MAKE LEGAL -> gb_paste_write()
-    s.shot("05_sd_refusal_hardware_only", "BACKLOG #104 R1: SELECT registered cleanly "
-                           "(no crash, no corruption) and gb_paste_write() ran -- but "
-                           "PDNA_DELTA has NO SD card at all, so f_mkdir(PDNA_SIDECAR_DIR) "
-                           "always fails here ('SIDECAR FOLDER / Nothing transferred.') -- "
-                           "the SAME refusal ANY Gen3->GB write hits in this build, "
-                           "pre-existing and unrelated to R1 (the brief's own words: "
-                           "'the delta build's in-session refusal keep today's behaviour "
-                           "-- the dialog still shows; the refusal follows as before'). "
-                           "The actual WRITE landing with the corrected level (36, not "
-                           "20) is proven byte-for-byte by the host test instead -- "
-                           "tests/host_gen3gb_test.c section 5 and "
-                           "tests/host_xfer_roundtrip_test.c section C -- HARDWARE/HOST-"
-                           "ONLY proof, flagged per the standing convention, not faked "
-                           "here by pretending this emulator wrote to a card it does "
-                           "not have.")
-
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # dismiss -> back to the box grid
-    s.tap("A", settle=gb_shots.BIG_SETTLE)                  # the SAME cell -> still the empty-cell menu
-    s.shot("06_cell_still_empty_no_corruption", "BACKLOG #104 R1: the cell is STILL "
-                           "the empty-cell action menu (CREATE / PASTE HERE / CANCEL), "
-                           "not a half-written mon -- the refused write left nothing "
-                           "behind, matching the sidecar-first safety pattern (hard "
-                           "rule 3): a write that cannot land refuses cleanly rather "
-                           "than partially committing.")
+    s.shot("03_gold_box13_carrying", "R1: carrying the Charizard onto Gold BOX13 (17/20, room)", allow_same=True,
+           claim=["BOX13"])
+    s.tap("A", settle=gb_shots.BIG_SETTLE)                   # drop
+    s.shot("04_loss_screen", "R1: A to drop: the loss screen (gb_paste_loss_screen, LOSS_FOOT_BRIDGE)",
+           claim=["WHAT WON'T TRANSFER", "A = transfer"])
+    s.tap("A", settle=gb_shots.BIG_SETTLE)                   # proceed -> the choice
+    s.shot("05_legal_choice", "R1: the KEEP AS IS / MAKE LEGAL choice: CHARIZARD evolves at L36; this one is L20; "
+           "SELECT = MAKE LEGAL (20 -> 36). With the L40 mutant seed this screen is ABSENT and this claim fails (RED).",
+           allow_same=True, claim=["SEND TO GAME BOY", "CHARIZARD evolves at L36", "A = KEEP AS IS", "MAKE LEGAL (20 -> 36)"])
+    s.tap("B", settle=gb_shots.BIG_SETTLE)                   # cancel: nothing written, the hand keeps the mon
+    s.shot("06_b_cancel", "R1: B cancels the whole drop: back on Gold BOX13, STILL carrying, nothing written",
+           allow_same=True)
+    s.tap("A", settle=gb_shots.BIG_SETTLE)                   # drop again
+    s.tap("A", settle=gb_shots.BIG_SETTLE)                   # loss screen -> choice
+    s.tap("SEL", settle=gb_shots.BIG_SETTLE)                 # MAKE LEGAL -> gb_paste_write()
+    s.run(300)
+    s.shot("07_make_legal_delta_wall", "R1: SELECT = MAKE LEGAL registered; gb_paste_write ran and gb_persist hit the "
+           "PDNA_DELTA wall (no SD for a GB image). HOST/HARDWARE-ONLY: the corrected L36 write is proven by the host "
+           "tests, not by this emulator.", allow_same=True)
+    changed = s.vsd_report()
+    print(f"  vsd diff: {sorted(changed)}")
+    gb_shots.flush_live_vsd_sessions()
     return s
 
 
@@ -6268,6 +6178,14 @@ def _vsd_mkimg_from_template(img: Path) -> Path:
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"vsd_img mkimg {img} failed: {r.stderr.strip()[-200:]}")
+    return img
+
+
+def _vsd_mkimg_from_tree(img: Path, tree: Path) -> Path:
+    """A fresh 16 MiB vsd image holding the host directory `tree` (vsd_img mkimg IMG 16 TREE); fails loudly."""
+    r = subprocess.run([str(gb_shots._vsd_img_bin()), "mkimg", str(img), "16", str(tree)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"vsd_img mkimg {img} from {tree} failed: {r.stderr.strip()[-200:]}")
     return img
 
 
@@ -9566,6 +9484,9 @@ def _main_dispatch(argv=None) -> int:
                           "mechanics --b85-daycare already covers) -- --image MUST be "
                           "a ONE-ROM fused image matching this choice (same "
                           "single-ROM harness gap as --b85-daycare)")
+    ap.add_argument("--r1-seed", type=Path, default=None,
+                     help="B237: the 80-byte Charizard record --r1-xfer plants as Bank box 3 slot 0 "
+                          "(tools/make_r1_fixture.py --seed-only; --level 40 = the RED mutant seed)")
     ap.add_argument("--r1-xfer", action="store_true",
                      help="BACKLOG #104 R1: only run_r1_xfer() against --image -- "
                           "--image MUST be pokedna-delta-artless.gba fused with an "
@@ -10623,17 +10544,21 @@ def _main_dispatch(argv=None) -> int:
         return 0
 
     if a.r1_xfer:
+        global _R1_SEED
+        _R1_SEED = a.r1_seed
+        r1_bad = True
         try:
             sess = run_r1_xfer(core_mod, image_mod, a.image, a.out)
             ok += sess.taken
             skipped += sess.skipped
+            r1_bad = sess.any_claim_failed
         except RuntimeError as e:
             print(f"  [STOPPED] r1 xfer: {e}")
         _write_manifest(a.out, ok, skipped)
         print(f"\n{len(ok)} shot(s), {len(skipped)} skip(s)")
         for name, reason in skipped:
             print(f"  [skip] {name}: {reason}")
-        ran = True
+        return 1 if r1_bad else 0   # B237: a failed claim (the L40 mutant) or a STOPPED chain is RED
     if a.r1_xfer_red:
         try:
             sess = run_r1_xfer_red(core_mod, image_mod, a.image, a.out)

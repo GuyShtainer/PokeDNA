@@ -3445,7 +3445,7 @@ def test_p470_main_fatal_wiring_on_the_real_elf():
     rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\ndenied-from A B\n")
     check("malformed denied-from line -> rc 1 (never swallowed)", rc == 1 and "malformed denied-from" in out, (rc, out[-200:]))
     rc, out = _run_main_on_edges(elf, bd, lambda t: t + "\ndenied-from pdna_bank_show no_such_fn via=pdna_box sites=guarded-callee "
-                                  "proof=source/pdna_bank.c:1108 token=s.is_bank\n", root="main")
+                                  "proof=source/pdna_bank.c:1110 token=s.is_bank\n", root="main")
     check("a rule whose callee is on no chain -> rc 1 DEAD denied-from RULE (on the --root main walk)",
           rc == 1 and "DEAD denied-from" in out and "no_such_fn" in out, (rc, out[-200:]))
     rc, out = _run_main_on_edges(elf, bd, lambda t: t.replace("via=pdna_box sites=1 ", "via=pdna_box sites=2 "))

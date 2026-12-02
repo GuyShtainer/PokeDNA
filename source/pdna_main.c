@@ -3495,6 +3495,8 @@ static void g3cross_boot_register(void) {
 }
 #else  /* PDNA_DELTA: no SD, so no second ROM to ever open. */
 static void g3cross_boot_register(void) { }
+/* B467: delta has no SD ROM handle, so nothing to drain; the rest-point caller (app_journal_rest) is compiled in every build. */
+static void app_iconrom_log_drain(void) { }
 #endif
 
 /* WHICH RUNG IS ACTUALLY SERVING THIS SESSION -- the single most useful line in an

@@ -62,6 +62,10 @@ bool pdna_bank_box_unsaved(int box);
  * failure); otherwise non-zero and unique across every prior call that persisted. */
 uint32_t pdna_bank_next_serial(void);
 
+/* B465: after pdna_bank_next_serial() returned 0, true when the cause is the counter sitting at its top (no fresh serial
+ * exists), false when the meta write failed (the card). Reads the counter pdna_bank_next_serial() just loaded. */
+bool pdna_bank_counter_full(void);
+
 /* BACKLOG #223: after a bank.meta .bak rollback (BACKLOG #219) the recovered serial
  * counter can sit at or below serials already stored in the boxes -- every UP landing
  * then allocates a serial the collision scan refuses, burning one per retry forever.
