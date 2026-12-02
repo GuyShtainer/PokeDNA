@@ -108,6 +108,18 @@ void xr_report_from_gbsc(const GbscMergeReport* g, XrMergeReport* x);
 int xr_resolve_home(const uint8_t* buf, uint32_t len, const GbEditMon* mon,
                     int want_kind, uint16_t nowdex);
 
+/* P470-GBRET (B468/B485, review M2): does `slot` (a mon read off an OPEN Game Boy save) BE entry `idx` of the ledger `buf`?
+ * Three answers, never a bool, because xr_resolve_home falls back to the FIRST key match when no species matches and gbsc_find
+ * never compares species -- on a one-entry ledger ANY slot with the same fingerprint key binds, and a false PRESENT would let the
+ * caller drop the only copy:
+ *   XR_SLOT_NOT     the slot's key is not `file_key`, or the resolver binds it to another entry -- not this entry's mon;
+ *   XR_SLOT_PRESENT key AND resolver match AND the slot is EXACTLY what PokeDNA wrote for the entry: same species_written, same
+ *                   nick_written bytes, EXP >= exp_written (a mon only gains EXP);
+ *   XR_SLOT_UNSURE  key + resolver match but not exact (evolved, renamed, lower EXP, an entry that does not decode): the caller
+ *                   must treat it as CANNOT CHECK and write nothing. */
+enum { XR_SLOT_NOT = 0, XR_SLOT_PRESENT = 1, XR_SLOT_UNSURE = 2 };
+int xr_slot_is_entry(const uint8_t* buf, uint32_t len, int idx, int kind, uint64_t file_key, const GbEditMon* slot);
+
 /* BACKLOG #150 S150-8b, decisions 10 + 11: rebuild the NATIVE cell's Game Boy record
  * (`out`, box-shape) from its own `original80` (via bank_cell.h's bc_unpack -- the
  * home, unedited) folding in whatever changed on the GEN-3 SIDE (`g3_rec80`, the
