@@ -1588,6 +1588,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 
 #if FF_FS_EXFAT
 	if (fs->fs_type == FS_EXFAT) {	/* On the exFAT volume */
+		BYTE st0 = obj->stat; DWORD nc0 = obj->n_cont, nf0 = obj->n_frag;	/* B475: undo state */
 		ncl = find_bitmap(fs, scl, 1);				/* Find a free cluster */
 		if (ncl == 0 || ncl == 0xFFFFFFFF) return ncl;	/* No free cluster or hard error? */
 		if (zero_dir && cc_zero(fs, ncl) != FR_OK) return 0xFFFFFFFF;	/* zero BEFORE the bitmap marks it */
@@ -1611,6 +1612,10 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 				if (res == FR_OK) res = sync_window(fs);	/* else a cut leaves the chain ending in a FREE cluster and the folder refuses every create */
 				if (res == FR_OK) res = fill_last_frag(obj, clst, ncl);	/* Fill last fragment on the FAT and link it to new one */
 				if (res == FR_OK) obj->n_frag = 1;
+				if (res != FR_OK) {	/* B475: nothing may link ncl, then free it; a failed step keeps the bit (leak, never a cross-link) */
+					obj->stat = st0; obj->n_cont = nc0; obj->n_frag = nf0;
+					if (put_fat(fs, clst, 0xFFFFFFFF) == FR_OK) (void)change_bitmap(fs, ncl, 1, 0);
+				}
 			}
 		}
 	} else
@@ -1647,6 +1652,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 		if (res == FR_OK && clst != 0) {
 			res = sync_window(fs);	/* B464: the EOC reaches the card before ANY link (dirs and file data) */
 			if (res == FR_OK) res = put_fat(fs, clst, ncl);	/* Link it from the previous one if needed */
+			if (res != FR_OK) put_fat(fs, ncl, 0);
 		}
 	}
 
@@ -1826,6 +1832,7 @@ static FRESULT dir_next (	/* FR_OK(0):succeeded, FR_NO_FILE:End of table, FR_DEN
 					if (clst == 0xFFFFFFFF) return FR_DISK_ERR;	/* Disk error */
 					/* the stretched table was zeroed inside create_chain (P8 B462) */
 					if (FF_FS_EXFAT) dp->obj.stat |= 4;			/* exFAT: The directory has been stretched */
+					if (FF_FS_EXFAT && fs->fs_type == FS_EXFAT) dp->blk_ofs = (dp->blk_ofs == 0xFFFFFFFF) ? dp->clust : 1;	/* B475 stash: the old tail (1 = stretched twice) */
 #else
 					if (!stretch) dp->sect = 0;					/* (this line is to suppress compiler warning) */
 					dp->sect = 0; return FR_NO_FILE;			/* Report EOT */
@@ -2322,6 +2329,7 @@ static FRESULT store_xdir (
 			dp->dir[XDIR_Type] = ET_FILEDIR;			/* switch the set on: one single-sector write */
 			fs->wflag = 1;
 			res = sync_window(fs);	/* land it NOW: a later change to this sector (f_rename's removal of the old set) must be a separate write */
+			if (res != FR_OK) dp->dir[XDIR_Type] = ET_FILEDIR & 0x7F;	/* B475: a refused switch-on is taken back in the window: a failed store never leaves a live new set */
 		}
 	}
 	return (res == FR_OK || res == FR_DISK_ERR) ? res : FR_INT_ERR;
@@ -2543,6 +2551,19 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 /* Register an object to the directory                                   */
 /*-----------------------------------------------------------------------*/
 
+#if FF_FS_EXFAT
+static void xdir_unstretch (DIR* dp, DWORD tail)	/* B475: free the ONE cluster dir_next added; only before the parent store */
+{
+	FATFS *fs = dp->obj.fs;
+	DWORD ncl = dp->clust;
+
+	if (fs->fs_type != FS_EXFAT || tail < 2 || tail >= fs->n_fatent || ncl < 2 || ncl >= fs->n_fatent || ncl == tail) return;
+	if (put_fat(fs, tail, 0xFFFFFFFF) != FR_OK) return;	/* the old tail ends the chain again */
+	if (change_bitmap(fs, ncl, 1, 0) != FR_OK) return;	/* the move to the bitmap sector flushes that EOC first */
+	if (fs->free_clst < fs->n_fatent - 2) fs->free_clst++;
+}
+#endif
+
 static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too many SFN collision, FR_DISK_ERR:disk error */
 	DIR* dp						/* Target directory with object name to be created */
 )
@@ -2559,22 +2580,25 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 
 #if FF_FS_EXFAT
 	if (fs->fs_type == FS_EXFAT) {	/* On the exFAT volume */
+		DWORD xtail;
 		n_ent = (len + 14) / 15 + 2;	/* Number of entries to allocate (85+C0+C1s) */
+		dp->blk_ofs = 0xFFFFFFFF;		/* B475: dir_next stashes the pre-stretch tail here */
 		res = dir_alloc(dp, n_ent);		/* Allocate directory entries */
-		if (res != FR_OK) return res;
+		xtail = dp->blk_ofs;
+		if (res != FR_OK) { xdir_unstretch(dp, xtail); return res; }
 		dp->blk_ofs = dp->dptr - SZDIRE * (n_ent - 1);	/* Set the allocated entry block offset */
 
 		if (dp->obj.stat & 4) {			/* Has the directory been stretched by new allocation? */
 			dp->obj.stat &= ~4;
 			res = fill_first_frag(&dp->obj);	/* Fill the first fragment on the FAT if needed */
-			if (res != FR_OK) return res;
+			if (res != FR_OK) { xdir_unstretch(dp, xtail); return res; }
 			res = fill_last_frag(&dp->obj, dp->clust, 0xFFFFFFFF);	/* Fill the last fragment on the FAT if needed (stock order; P470-FF2 D3: the order of these two is NOT load-bearing -- on stat 3 the card's C0 still says NoFatChain until the parent store below, so nothing reads the FAT in between; the sweep stays green either way) */
-			if (res != FR_OK) return res;
+			if (res != FR_OK) { xdir_unstretch(dp, xtail); return res; }
 			if (dp->obj.sclust != 0) {		/* Is it a sub-directory? */
 				DIR dj;
 
 				res = load_obj_xdir(&dj, &dp->obj);	/* Load the object status */
-				if (res != FR_OK) return res;
+				if (res != FR_OK) { xdir_unstretch(dp, xtail); return res; }
 				dp->obj.objsize += (DWORD)fs->csize * SS(fs);		/* Increase the directory size by cluster size */
 				st_qword(fs->dirbuf + XDIR_FileSize, dp->obj.objsize);
 				st_qword(fs->dirbuf + XDIR_ValidFileSize, dp->obj.objsize);
@@ -5311,8 +5335,10 @@ FRESULT f_mkdir (
 			res = FR_INVALID_NAME;
 		}
 		if (res == FR_NO_FILE) {				/* It is clear to create a new directory */
+			memset(&sobj, 0, sizeof sobj);
 			sobj.fs = fs;						/* New object id to create a new chain */
 			dcl = create_chain(&sobj, 0, 0);		/* Allocate a cluster for the new directory */
+			sobj.sclust = dcl; sobj.objsize = (DWORD)fs->csize * SS(fs);	/* B475: exFAT remove_chain needs both */
 			res = FR_OK;
 			if (dcl == 0) res = FR_DENIED;		/* No space to allocate a new cluster? */
 			if (dcl == 1) res = FR_INT_ERR;		/* Any insanity? */
@@ -5345,6 +5371,7 @@ FRESULT f_mkdir (
 					fs->dirbuf[XDIR_GenFlags] = 3;				/* Initialize the object flag */
 					fs->dirbuf[XDIR_Attr] = AM_DIR;				/* Attribute */
 					res = store_xdir(&dj);
+					if (res != FR_OK) remove_chain(&sobj, dcl, 0);	/* B475: a failed store leaves the new set incomplete (never valid): dcl is unowned */
 				} else
 #endif
 				{
