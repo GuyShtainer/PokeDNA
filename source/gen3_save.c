@@ -521,7 +521,10 @@ bool gen3_weak_em_exact_ok(const uint8_t* save, uint32_t size, int slot, const u
  * frlg = pk_read_party_auto's verdict, version_guess = Gen3SaveInfo's; bases_tie = bases_em == bases_rs. */
 bool gen3_exact_ok_for(const uint8_t* save, uint32_t size, int slot, bool frlg, int version_guess, bool bases_tie,
                        const uint8_t* sb1, const uint8_t* sb2) {
-  if (frlg) return gen3_slot_exact_ok(save, size, slot, 3876u, 3816u);
+  /* FRLG sizes only on FRLG's own marker (SB2 0xAC = 1 at new game): pk_read_party_auto reads an RSE save with an empty
+   * party as FRLG (the probe sees mapView bytes at 0x38), and FRLG sizes would then unlock a slot the game rejects.
+   * Without the marker the verdict falls through to the version guess. The NULL test is a precondition (R5/R7). */
+  if (frlg && sb2 != NULL && rd32(sb2 + SB2_OFF_ENCRYPT_KEY) == 1u) return gen3_slot_exact_ok(save, size, slot, 3876u, 3816u);
   if (version_guess == (int)G3_VER_RS) return gen3_slot_exact_ok(save, size, slot, 2192u, 3136u);
   if (bases_tie) return gen3_weak_em_exact_ok(save, size, slot, sb1, sb2);
   return gen3_slot_exact_ok(save, size, slot, 3884u, 3848u);

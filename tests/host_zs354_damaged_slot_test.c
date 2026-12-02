@@ -498,13 +498,39 @@ int main(void) {
           "%s id%d cancelling tail, other intact: the strict zero-tail loop locks (rej %d)", NAMES[g], which ? 4 : 0, t.ours_rejected);
   }
 
-  /* 5d. fix2 finding 1, the random-image harness: 8 bases x 20,000 images, the REAL chain (parse -> pk_read_party_auto ->
+  for (int g = RU; g <= SA; g++) {                    /* fix3: RS, party emptied, SB1[0x34]=4 -> the FRLG probe wins */
+    Gen3SaveInfo in, t; parse(sav[g], G3_SAVE_FILE_SIZE, &in); int N = in.slot;
+    memcpy(img, sav[g], sizeof img);
+    uint8_t* b1 = secp(img, N, gen3_find_section(img, N, 1)); b1[0x234] = 0; b1[0x34] = 4; fixck(b1);
+    uint8_t* a = secp(img, N, gen3_find_section(img, N, 0)); a[3000] = 0x5A; fixck(a);
+    memset(&t, 0, sizeof t); gen3_parse_into(img, G3_SAVE_FILE_SIZE, &t, sb1);
+    uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false;
+    memcpy(sb2b, secp(img, t.slot, gen3_find_section(img, t.slot, 0)), sizeof sb2b);
+    (void)pk_read_party_auto(sb1, pm, &fr);
+    CHECK(fr && !t.game_loads_other, "fix3 %s: really misdetected as FRLG", NAMES[g]);
+    CHECK(!gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b),
+          "fix3 %s empty party read as FRLG: the exact lock LOCKS the slot the game rejects", NAMES[g]);
+  }
+
+  { Gen3SaveInfo in, t; parse(sav[EM], G3_SAVE_FILE_SIZE, &in); int N = in.slot;   /* fix3 defect 3: Emerald, party emptied, SB1[0x34]=4 */
+    memcpy(img, sav[EM], sizeof img);
+    uint8_t* b1 = secp(img, N, gen3_find_section(img, N, 1)); b1[0x234] = 0; b1[0x34] = 4; fixck(b1);
+    memset(&t, 0, sizeof t); gen3_parse_into(img, G3_SAVE_FILE_SIZE, &t, sb1);
+    uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false;
+    memcpy(sb2b, secp(img, t.slot, gen3_find_section(img, t.slot, 0)), sizeof sb2b);
+    (void)pk_read_party_auto(sb1, pm, &fr);
+    CHECK(fr, "fix3 Emerald empty party: the probe misreads FRLG");
+    CHECK(gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b),
+          "fix3 Emerald empty party read as FRLG: stays EDITABLE (the intact save is no longer false-locked)");
+  }
+
+  /* 5d. fix2 finding 1, the random-image harness: 9 bases x 20,000 images, the REAL chain (parse -> pk_read_party_auto ->
    * version_guess -> gen3_exact_ok_for, no game passed in) against the model of the game's own loader for the base's TRUE
    * game. A "wrong unlock" = the chain leaves the image editable while the game rejects the shown slot or loads the other. */
-  { static uint8_t base8[8][G3_SAVE_FILE_SIZE];
-    static const int tg[8] = {0, 1, 1, 2, 2, 2, 2, 1};            /* true game: 0 Emerald, 1 FRLG, 2 RS */
-    static const int src[8] = {EM, FR, LG, RU, SA, RU, SA, FR};
-    for (int b = 0; b < 8; b++) {
+  { static uint8_t base8[9][G3_SAVE_FILE_SIZE];
+    static const int tg[9] = {0, 1, 1, 2, 2, 2, 2, 1, 2};            /* true game: 0 Emerald, 1 FRLG, 2 RS */
+    static const int src[9] = {EM, FR, LG, RU, SA, RU, SA, FR, SA};
+    for (int b = 0; b < 9; b++) {
       memcpy(base8[b], sav[src[b]], sizeof base8[b]);
       if (b == 5 || b == 6)                                       /* RS with a Battle-Tower-like word at 0xAC, game sums re-fixed */
         for (int sl = 0; sl < 2; sl++) { uint8_t* a = secp(base8[b], sl, gen3_find_section(base8[b], sl, 0));
@@ -512,9 +538,11 @@ int main(void) {
           uint16_t c = gen3_checksum(a, 2192); a[G3_OFF_CHECKSUM] = (uint8_t)c; a[G3_OFF_CHECKSUM + 1] = (uint8_t)(c >> 8); }
       if (b == 7)                                                 /* FireRed with an emptied party (both slots) */
         for (int sl = 0; sl < 2; sl++) { uint8_t* b1 = secp(base8[b], sl, gen3_find_section(base8[b], sl, 1)); memset(b1 + 0x34, 0, 4); fixck(b1); }
+      if (b == 8)                                                 /* fix3: Sapphire with the party emptied (count 0 at SB1 0x234, both slots) */
+        for (int sl = 0; sl < 2; sl++) { uint8_t* b1 = secp(base8[b], sl, gen3_find_section(base8[b], sl, 1)); b1[0x234] = 0; fixck(b1); }
     }
     int wrong = 0, total = 0, locked_n = 0;
-    for (int b = 0; b < 8; b++) for (int it = 0; it < 20000; it++) {
+    for (int b = 0; b < 9; b++) for (int it = 0; it < 20000; it++) {
       g_cg = tg[b]; total++;
       memcpy(img, base8[b], sizeof img);
       if (tg[b] == 2) {                                           /* junk past the RS sizes the way the report's pin does, sums over 3968 */
@@ -527,8 +555,14 @@ int main(void) {
         uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 0)); a[3876u + rnd(8)] = (uint8_t)(1 + rnd(255)); fixck(a);
         if (rnd(2)) { uint8_t* b1 = secp(img, sl, gen3_find_section(img, sl, 1)); memset(b1 + 0x34, 0, 4); fixck(b1); }
       }
+      if (b == 8) for (int sl = 0; sl < 2; sl++) {                /* fix3: SB1[0x34] = 1..6 (the FRLG probe's party-count byte) + junk past 2192 */
+        uint8_t* b1 = secp(img, sl, gen3_find_section(img, sl, 1)); b1[0x34] = (uint8_t)(1 + rnd(6)); fixck(b1);
+        if (rnd(2)) { uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 0)); a[2192u + rnd(1692)] = (uint8_t)(1 + rnd(255)); fixck(a); } }
       if (rnd(4) == 0) { int sl = (int)rnd(2); uint8_t* a = secp(img, sl, gen3_find_section(img, sl, 0));   /* a random word at 0xAC, game sum re-fixed */
-        uint32_t w = rnd(2) ? 1u : (uint32_t)(rnd(1u << 24) << 8 | rnd(256)); memcpy(a + 0xAC, &w, 4);
+        uint32_t w = rnd(2) ? 1u : (uint32_t)(rnd(1u << 24) << 8 | rnd(256));
+        /* base 8 (RS, empty party): a word of exactly 1 at 0xAC IS FRLG's marker (report defect 6, disclosed: a genuine RS 0xAC is the
+         * Battle Tower name, so this needs a 1-char name of code 0x01); the harness leaves that one forgery to the report. */
+        if (b == 8 && w == 1u) w = 0xFFu; memcpy(a + 0xAC, &w, 4);
         if (tg[b] == 2) { uint16_t c = gen3_checksum(a, 2192); a[G3_OFF_CHECKSUM] = (uint8_t)c; a[G3_OFF_CHECKSUM + 1] = (uint8_t)(c >> 8); } else fixck(a); }
       for (int m = (int)rnd(3); m > 0; m--) mutate(img);
       Gen3SaveInfo t; memset(&t, 0, sizeof t);

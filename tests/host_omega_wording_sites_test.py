@@ -89,7 +89,7 @@ def checks(main, gen3, gen12):
         and re.search(r"if \(gen3_exact_ok_for\(g_save, sz, g_vinfo\.slot, g_frlg, \(int\)g_vinfo\.version_guess, tie, g_sb1, g_sb2\)\) return;"
                       r"[^}]*ours_rejected = true; g_vinfo\.game_loads_other = true;[^}]*if \(!g_vinfo\.damaged_fallback\) save_slot_warn\(\);", elk, re.S) is not None
         and "g_vinfo.bases_em == g_vinfo.bases_rs" in elk
-        and re.search(r"if \(frlg\) return gen3_slot_exact_ok\(save, size, slot, 3876u, 3816u\);"
+        and re.search(r"if \(frlg && sb2 != NULL && rd32\(sb2 \+ SB2_OFF_ENCRYPT_KEY\) == 1u\) return gen3_slot_exact_ok\(save, size, slot, 3876u, 3816u\);"
                       r"\s*if \(version_guess == \(int\)G3_VER_RS\) return gen3_slot_exact_ok\(save, size, slot, 2192u, 3136u\);"
                       r"\s*if \(bases_tie\) return gen3_weak_em_exact_ok\(save, size, slot, sb1, sb2\);"
                       r"\s*return gen3_slot_exact_ok\(save, size, slot, 3884u, 3848u\);", exf) is not None)
