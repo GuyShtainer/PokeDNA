@@ -53,11 +53,16 @@ int xr_slot_is_entry(const uint8_t* buf, uint32_t len, int idx, int kind, uint64
   uint8_t dv4[4] = { gb_get_dv(slot, GB_ATK), gb_get_dv(slot, GB_DEF), gb_get_dv(slot, GB_SPE), gb_get_dv(slot, GB_SPC) };
   if (gbsc_key(slot->gen, gb_get_otid(slot), dv4, slot->otname) != file_key) return XR_SLOT_NOT;
   uint16_t dex = gb_get_species_dex(slot);
-  if (xr_resolve_home(buf, len, slot, kind, dex) != idx) return XR_SLOT_NOT;
+  if (kind == XR_KIND_NATIVE_HOME) {
+    if (gbsc_find(buf, len, slot, idx, true, kind) != idx) return XR_SLOT_NOT;   /* B491: entry idx itself; the caller chose it by id8 */
+  } else if (xr_resolve_home(buf, len, slot, kind, dex) != idx) {
+    return XR_SLOT_NOT;
+  }
   GbscEntry e;
   if (!gbsc_get(buf, len, idx, &e)) return XR_SLOT_UNSURE;
   if (dex == e.species_written && memcmp(slot->nick, e.nick_written, GB_NAME_BYTES) == 0 && gb_get_exp(slot) >= e.exp_written)
     return XR_SLOT_PRESENT;
+  if (kind == XR_KIND_NATIVE_HOME && xr_resolve_home(buf, len, slot, kind, dex) != idx) return XR_SLOT_NOT;   /* F6 */
   return XR_SLOT_UNSURE;
 }
 

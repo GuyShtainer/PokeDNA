@@ -64,6 +64,15 @@ int main(void) {
   l2 = (uint32_t)gbsc_init(b2, key); gbsc_add(b2, &l2, sizeof b2, &e); gbsc_add(b2, &l2, sizeof b2, &two);
   CHECK(xr_slot_is_entry(b2, l2, 1, XR_KIND_G3_HOME, key, &down) == XR_SLOT_NOT, "the resolver binds the slot to entry 0, so entry 1 is NOT");
   CHECK(xr_slot_is_entry(b2, l2, 0, XR_KIND_G3_HOME, key, &down) == XR_SLOT_PRESENT, "entry 0 is PRESENT");
+  /* B491: NATIVE_HOME binds by entry. Two entries, same fingerprint and species, the slot exactly entry 1 -> entry 1 PRESENT */
+  GbscEntry n0 = e, n1 = e; n0.kind = n1.kind = XR_KIND_NATIVE_HOME;
+  l2 = (uint32_t)gbsc_init(b2, key); gbsc_add(b2, &l2, sizeof b2, &n0); gbsc_add(b2, &l2, sizeof b2, &n1);
+  CHECK(xr_slot_is_entry(b2, l2, 1, XR_KIND_NATIVE_HOME, key, &down) == XR_SLOT_PRESENT, "B491: a twin NATIVE entry 1 is PRESENT for its own slot");
+  /* species A at entry 0, B at entry 1, same fingerprint, the slot exactly entry 1 -> idx 0 NOT (F6), idx 1 PRESENT */
+  GbscEntry nb = n1; nb.species_written = (uint16_t)(e.species_written + 1u);
+  l2 = (uint32_t)gbsc_init(b2, key); gbsc_add(b2, &l2, sizeof b2, &nb); gbsc_add(b2, &l2, sizeof b2, &n1);
+  CHECK(xr_slot_is_entry(b2, l2, 0, XR_KIND_NATIVE_HOME, key, &down) == XR_SLOT_NOT, "B491/F6: species-B entry 0 is NOT for a species-A slot owned by entry 1");
+  CHECK(xr_slot_is_entry(b2, l2, 1, XR_KIND_NATIVE_HOME, key, &down) == XR_SLOT_PRESENT, "B491: entry 1 is PRESENT");
   printf("host_xrslot_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
 }
