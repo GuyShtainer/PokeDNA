@@ -50,7 +50,10 @@
  *                      (XR_DIR_ABROAD_GB), 1 == residence abroad is a Gen-3 save
  *                      (XR_DIR_ABROAD_G3)
  *               b5     has-written-moves (this entry's +121..+125 block is valid)
- *               b6-b7  reserved 0
+ *               b6     bank_keep (KEEP BOTH was chosen)
+ *               b7     item_out (P470 B477): the held item is in the Game Boy save's bag,
+ *                      not with original80; set only at settle after a GBB_OK BAG/PC
+ *                      insert. A pre-B477 entry has 0 here (nothing ever wrote it)
  *             A pre-#150 entry (flags byte literally 0 or 1) therefore decodes as
  *             kind=G3_HOME / direction=GB / state=NONE / has_written_moves=0 --
  *             exactly today's defaults, no version bump, no format change.
@@ -199,6 +202,8 @@ typedef struct {
    * same struct-padding reason written_level/moves_written were: a whole-struct
    * memcmp elsewhere in the tree stays valid without knowing this field exists. */
   uint8_t  bank_keep;                    /* 0/1 -- KEEP BOTH was chosen for this row */
+  uint8_t  item_out;                     /* 0/1 -- the item is in the Game Boy save, not with original80; set only at
+                                          * settle after a GBB_OK BAG/PC insert (b7). gbsc_entry_from leaves it 0. */
 } GbscEntry;
 
 /* Fills every field of `e` from the record `gen3_to_gb` just built (`written`) and the
@@ -284,7 +289,7 @@ int gbsc_evict_oldest(uint8_t* buf, uint32_t* len);
 int gbsc_set_claimed(uint8_t* buf, uint32_t len, int idx, bool claimed);
 
 /* BACKLOG #150 S150-11 decision 10 -- three in-place accessors, unfrozen for exactly
- * these three plus bit b6 (bank_keep). In-place mutation keeps every OTHER entry's
+ * these three plus bits b6 (bank_keep) and b7 (item_out). In-place mutation keeps every OTHER entry's
  * index stable within the file, which decision 9's single verified rewrite per file
  * needs -- the alternative (remove+re-add, the only way `state` could change before
  * this slice) moves an entry to the end and would invalidate every other pending
@@ -301,6 +306,10 @@ int gbsc_set_state(uint8_t* buf, uint32_t len, int idx, uint8_t state);
  * `claimed` correctly either way, because b6 lives outside EF_CLAIMED/EF_STATE_MASK/
  * EF_KIND/EF_DIR/EF_HASMOVES. */
 int gbsc_set_bank_keep(uint8_t* buf, uint32_t len, int idx, bool keep);
+
+/* P470 B477: set/clear entry `idx`'s item_out bit (b7) and rewrite its crc16; touches ONLY b7
+ * (state, claimed, b6 and the rest survive). 0 on success, -1 on a bad index / non-validating file. */
+int gbsc_set_item_out(uint8_t* buf, uint32_t len, int idx, bool out);
 
 /* The file's own fingerprint (header bytes 8..15, little-endian) -- what the
  * filename encodes, read back without re-parsing hex. 0 when the file does not

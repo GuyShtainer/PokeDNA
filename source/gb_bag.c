@@ -429,3 +429,25 @@ GbBagOpStatus gbb_insert_and_write(GbSession* s, GbBagPocket pocket, uint8_t id,
   if (ist != GBB_OK) return ist;
   return (gbb_write(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;
 }
+
+/* P470 B477: see gb_bag.h. One local GbBag, like gbb_insert_and_write. */
+GbBagOpStatus gbb_take_one_and_write(GbSession* s, GbBagPocket pocket, uint8_t id, bool* had) {
+  if (!had) return GBB_ERR_ARG;
+  *had = false;
+  if (!s || !s->open || (int)pocket < 0 || pocket >= GBB_POCKET_COUNT) return GBB_ERR_ARG;
+  GbBag bag;
+  if (!gbb_read(s, &bag)) return GBB_ERR_ARG;
+  GbBagList* l = &bag.pockets[pocket];
+  int slot = -1;
+  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)
+    if (l->entries[i].id == id) { slot = i; break; }
+  if (slot < 0) return GBB_OK;
+  GbGame g = gbb_game_of(s);
+  GbBagOpStatus st = (l->entries[slot].qty > 1u)
+      ? gbb_set_qty(g, &bag, pocket, slot, (uint8_t)(l->entries[slot].qty - 1u))
+      : gbb_remove(g, &bag, pocket, slot);
+  if (st != GBB_OK) return st;
+  if (gbb_write(s, &bag) != GBS_OK) return GBB_ERR_WRITE;
+  *had = true;
+  return GBB_OK;
+}

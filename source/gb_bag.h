@@ -232,6 +232,14 @@ GbBagOpStatus gbb_insert(GbGame game, GbBag* bag, GbBagPocket pocket,
  * may be partly written -- the caller must roll the whole image back). */
 GbBagOpStatus gbb_insert_and_write(GbSession* s, GbBagPocket pocket, uint8_t id, uint8_t qty);
 
+/* P470 B477: take ONE `id` out of `pocket` of the open session (quantity - 1, or remove the slot at
+ * quantity 1), gbb_read + edit + gbb_write in one call, same partial-write contract as
+ * gbb_insert_and_write. `*had` is set false when `id` is not in `pocket` (GBB_OK, nothing written),
+ * true when one was taken. GBB_ERR_ARG for a NULL/unopened session / failed read / NULL had (nothing
+ * touched); GBB_ERR_WRITE when gbb_write failed (the caller rolls the whole image back). Never searches
+ * any other pocket. */
+GbBagOpStatus gbb_take_one_and_write(GbSession* s, GbBagPocket pocket, uint8_t id, bool* had);
+
 /* Remove the occupied slot at `slot` (0-based, < list->count) from `pocket`,
  * compacting the remaining entries down and decrementing count. */
 GbBagOpStatus gbb_remove(GbGame game, GbBag* bag, GbBagPocket pocket, int slot);

@@ -16,11 +16,11 @@
  * through gbsc_merge_up_sel (gb_g3home_restore_up). The Bank no longer holds the mon while it is down, so the count is
  * (item on the restored Gen-3 mon) + (item still in the Game Boy bag).
  *
- * ANSWER: the item is held TWICE after the return. Two halves, of different strength. MEASURED: gbsc_merge_up_sel keeps the item
- * (it starts from original80); that check is load-bearing (the reviewer's mutant that clears it turned it RED). CODE-READ, NOT MEASURED: "no restore
- * path removes the GB-bag entry" (the only gbb_* write is pdna_gen12.c:~3414); gb_bag_count == 1 below counts this test's own local
- * bag, and nothing on the restore path runs here. This test PINS the measured half; if a
- * later change makes the return take the item back out of the GB bag, the pin below flips and must be updated deliberately. */
+ * P470-GBRET (B477) rewrite: the pure half is MEASURED, not read off a tautology. The ledger entry's item_out bit (b7, set at
+ * paste settle when a BAG/PC insert landed) makes gbsc_merge_up_sel strip the held item from the restored record; item_out = 0
+ * (the lift took the item back out of the bag, or the entry never recorded it: the PRESENT / PENDING-lift settles) keeps the
+ * original item. The bag side (the lift taking one out) is pinned by tests/host_paste_sweep_test.py over the REAL
+ * gb_release_up_hook + gb_lift_ledger + gbb_take_one_and_write. */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -42,29 +42,25 @@ int main(void) {
   PkMon pk; CHECK(pk_decode_mon(rec, false, &pk), "the built record decodes");
   CHECK(pk.heldItem == 13, "the built record holds the item (%u)", pk.heldItem);
 
-  uint8_t g1_item = 0;
-  G3GbItemOutcome oc = g3gb_item_ladder(GB_GEN1, 13, 0, 20, 0, 50, &g1_item);
-  CHECK(oc == G3GB_ITEM_BAG && g1_item != 0, "an empty Gen-1 bag takes the item (outcome %d id %u)", (int)oc, g1_item);
-
-  GbBag bag; memset(&bag, 0, sizeof bag);
-  CHECK(gbb_insert(GBF_G_RED, &bag, GBB_POCKET_ITEMS, g1_item, 1) == GBB_OK, "the item goes into the Game Boy bag");
-
   GbGen1Base g1base; memset(g1base.base, 50, sizeof g1base.base); g1base.type1 = g1base.type2 = 0x14;   /* Gen-1 needs its base row */
   GbEditMon down; Gen3ToGbLoss loss;
   CHECK(gen3_to_gb(rec, GB_GEN1, true, &g1base, &down, &loss) == G3GB_OK, "the mon converts down");
   GbscEntry e; gbsc_entry_from(&e, &down, rec, 0);
-  uint8_t back[80]; GbscMergeReport rep;
-  CHECK(gbsc_merge_up_sel(&e, &down, 0x0F, back, &rep), "the mon merges back up");
-  PkMon pb; CHECK(pk_decode_mon(back, false, &pb), "the restored record decodes");
+  CHECK(e.item_out == 0, "gbsc_entry_from leaves item_out 0 (only the paste settle sets it)");
 
-  int gb_bag_count = 0;
-  for (int i = 0; i < bag.pockets[GBB_POCKET_ITEMS].count; i++)
-    if (bag.pockets[GBB_POCKET_ITEMS].entries[i].id == g1_item) gb_bag_count += bag.pockets[GBB_POCKET_ITEMS].entries[i].qty;
-  int bank_count = (pb.heldItem == 13) ? 1 : 0;
-  printf("item count after the round trip: Gen-3 mon %d + Game Boy bag %d = %d\n", bank_count, gb_bag_count, bank_count + gb_bag_count);
-  CHECK(bank_count == 1, "the restored mon holds the item (original80 keeps it)");
-  CHECK(gb_bag_count == 1, "the Game Boy bag still holds the item");
-  CHECK(bank_count + gb_bag_count == 2, "PIN (finding): the item is held twice after the BAG round trip");
+  uint8_t back[80]; GbscMergeReport rep; PkMon pb;
+  e.item_out = 0;
+  CHECK(gbsc_merge_up_sel(&e, &down, 0x0F, back, &rep), "item_out 0: the mon merges back up");
+  CHECK(pk_decode_mon(back, false, &pb) && pb.heldItem == 13, "item_out 0: the restored mon keeps its item (%u)", pb.heldItem);
+
+  e.item_out = 1;
+  memset(back, 0, sizeof back);
+  CHECK(gbsc_merge_up_sel(&e, &down, 0x0F, back, &rep), "item_out 1: the mon merges back up");
+  CHECK(pk_decode_mon(back, false, &pb) && pb.heldItem == 0, "item_out 1: the restored mon holds NO item (%u): the item is in the bag", pb.heldItem);
+  CHECK(pk.heldItem == 13, "the ledger's own original80 still holds the item (the strip is on the merge, not the record)");
+  uint8_t probe[80];
+  CHECK(gbsc_merge_up_sel(&e, &down, 0, probe, NULL) && pk_decode_mon(probe, false, &pb) && pb.heldItem == 0,
+        "item_out 1: the accept-nothing probe (gb_g3home_restore_up's) also reads no item");
   printf("host_item_twice_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
 }

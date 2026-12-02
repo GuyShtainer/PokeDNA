@@ -2367,6 +2367,81 @@ static int gb_lift_copy_hook(int box, int slot, uint8_t* out80) {
   return gb_lift_pack(box, slot, out80, true);
 }
 
+/* P470 B477 (Guy: "Taking it from the bag unless its not there (used or put in pc)"): the LIFT half of the
+ * round trip. gb_g3home_restore_up hands the mon home WITH the item only when the ledger says the item is no
+ * longer in the Game Boy bag (item_out = 0); so a lift that finds the paste's item still in the ITEMS pocket
+ * takes one back out and clears item_out, and the mon comes home with its item once. Items pocket ONLY (a stack
+ * moved to the Item PC, or used, is "not there": the mon then goes home without the item and the bag is left alone).
+ *
+ * FAULT ORDER (design2 report s2): the ledger write (item_out = 0) goes FIRST, the bag take SECOND, the one GB
+ * persist LAST. A cut after the ledger write leaves the item in the bag AND item_out = 0 (the item can come back
+ * twice: a duplicate, never a loss); the rewrite to 1 below closes that when the lift provably did not land. The
+ * other order (bag first) could lose the item: a cut between them would hold item_out = 1 with the item gone.
+ * Every non-landing exit with a taken item rewrites item_out = 1 (best effort); UNKNOWN (maybe_on_card) does not. */
+static bool __attribute__((noinline))
+gb_lift_bag_has(uint8_t id) {
+  GbBag bag;
+  if (!gbb_read(&g_ed->s, &bag)) return false;
+  const GbBagList* l = &bag.pockets[GBB_POCKET_ITEMS];
+  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)
+    if (l->entries[i].id == id) return true;
+  return false;
+}
+
+/* Opens the ledger of `have`, resolves its G3_HOME entry into g_ed->sidecar; returns the index (>= 0) or -1. */
+static int __attribute__((noinline))
+gb_lift_open(const GbEditMon* have, uint32_t* len, char* path, GbscEntry* e) {
+  uint8_t dv4[4] = {
+    gb_get_dv(have, GB_ATK), gb_get_dv(have, GB_DEF), gb_get_dv(have, GB_SPE), gb_get_dv(have, GB_SPC)
+  };
+  uint64_t key = gbsc_key(have->gen, gb_get_otid(have), dv4, have->otname);
+  if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, len, path) != SF_OK || gbsc_count(g_ed->sidecar, *len) < 0) return -1;
+  int idx = xr_resolve_home(g_ed->sidecar, *len, have, XR_KIND_G3_HOME, gb_get_species_dex(have));
+  if (idx < 0 || !gbsc_get(g_ed->sidecar, *len, idx, e)) return -1;
+  return idx;
+}
+
+/* Sets item_out on `have`'s G3_HOME entry (one verified ledger write). True = the write landed. */
+static bool __attribute__((noinline))
+gb_lift_set_item_out(const GbEditMon* have, bool out) {
+  uint32_t len = 0; char path[GBSC_PATH_MAX]; GbscEntry e;
+  int idx = gb_lift_open(have, &len, path, &e);
+  if (idx < 0 || gbsc_set_item_out(g_ed->sidecar, len, idx, out) != 0) return false;
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);
+  rmbl_resume();
+  if (wst != SF_OK) { log_line("gen12: lift: item_out rewrite failed for %s", path); return false; }
+  app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
+  return true;
+}
+
+/* Called by gb_release_up_hook after gbs_delete succeeded, before the persist. false = refuse the lift (the image
+ * was rolled back). *took = one item was taken out of the Items pocket (the caller rewrites item_out = 1 if the lift
+ * then provably does not land). Not in the pocket / no entry / ledger unreadable -> no write at all. */
+static bool __attribute__((noinline))
+gb_lift_ledger(const GbEditMon* have, bool* took) {
+  *took = false;
+  if (!g_ed || have->gen != GB_GEN1) return true;
+  uint32_t len = 0; char path[GBSC_PATH_MAX]; GbscEntry e;
+  if (gb_lift_open(have, &len, path, &e) < 0 || e.kind != XR_KIND_G3_HOME || !e.item_out) return true;
+  PkMon orig;
+  if (!pk_decode_mon(e.original80, false, &orig)) return true;
+  uint8_t id = g3gb_item_to_gb1(orig.heldItem);
+  if (orig.heldItem == 0 || id == 0 || !gb_lift_bag_has(id)) return true;   /* used / in the Item PC / never there */
+  if (!gb_lift_set_item_out(have, false)) return true;   /* ledger write refused: nothing taken; item_out stays 1, the item stays in the bag */
+  bool had = false;
+  GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);
+  if (bst != GBB_OK) {
+    gb_rollback();
+    log_line("gen12: xferup lift: bag take refused: %d", (int)bst);
+    (void)gb_lift_set_item_out(have, true);   /* best effort: the item is still in the bag on the card */
+    return false;
+  }
+  if (!had) { (void)gb_lift_set_item_out(have, true); return true; }
+  *took = true;
+  return true;
+}
+
 /* BoxXferOps.release_up (BACKLOG #150 S150-4 decision 7): RE-VERIFIES before it
  * deletes. Between the lift and the drop the user walked to another screen; deleting
  * (box, slot) blind could delete a bystander -- so this reloads the slot and refuses
@@ -2417,7 +2492,12 @@ static bool gb_release_up_hook(int box, int slot, const uint8_t cell80[80]) {
     return false;
   }
 
-  return gb_persist("xferup");
+  bool took = false;
+  if (!gb_lift_ledger(&have, &took)) return false;
+  bool maybe_on_card = false;   /* P470 B477: UNKNOWN (maybe_on_card) keeps item_out = 0; a provable non-landing puts it back to 1 */
+  bool ok = gb_persist_ex("xferup", &maybe_on_card);
+  if (!ok && !maybe_on_card && took) (void)gb_lift_set_item_out(&have, true);
+  return ok;
 }
 
 /* BACKLOG #93: DUPLICATE on the read-only mon menu. Once-per-visit warning when the
@@ -3229,13 +3309,16 @@ gb_ledger_absent_heal(const char* path, uint64_t key, uint8_t* buf, uint32_t* le
  * entry PENDING (fail-safe; the next paste of the same mon says so, see gb_paste_write). `scratch`/`len`/`idx`
  * are what the birth write left in g_ed->sidecar. */
 static void __attribute__((noinline))
-gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path) {
+gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path, bool item_given) {
   GbscEntry e;
   if (!gbsc_get(scratch, len, idx, &e) || e.kind != XR_KIND_G3_HOME || e.state != XR_STATE_PENDING) {
     log_line("gen12: paste settle: entry %d is not a PENDING G3_HOME", idx);
     return;
   }
   if (gbsc_set_state(scratch, len, idx, XR_STATE_NONE) != 0) { log_line("gen12: paste settle: set_state failed"); return; }
+  /* P470 B477: the same ONE write that moves PENDING -> NONE also sets item_out (b7) when a BAG/PC insert really
+   * landed in the verified image -- never on a PENDING entry, never before the persist. */
+  if (item_given && gbsc_set_item_out(scratch, len, idx, true) != 0) { log_line("gen12: paste settle: set_item_out failed"); return; }
   rmbl_pause();
   SfStatus wst = sf_write_verified(path, scratch, len);
   rmbl_resume();
@@ -3409,6 +3492,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * caller (gb_bank_down_g3) already confirmed room a moment ago; gbb_insert_and_write
    * re-checks for real (never trusts a stale decision) and refuses cleanly if the
    * bag changed out from under it between that check and this write. */
+  bool item_given = false;   /* P470 B477: true ONLY after a GBB_OK BAG/PC insert; every other path leaves it false */
   if (item_outcome == G3GB_ITEM_BAG || item_outcome == G3GB_ITEM_PC) {
     GbBagPocket pocket = (item_outcome == G3GB_ITEM_BAG) ? GBB_POCKET_ITEMS : GBB_POCKET_PC;
     GbBagOpStatus bst = gbb_insert_and_write(&g_ed->s, pocket, g1_item, 1);
@@ -3427,6 +3511,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
       msg_wait(PDNA_SIDECAR_XFER_REFUSED_TITLE, UI_WARN, "Item could not be placed",
                PDNA_GBEDIT_UNCHANGED_L2);
       return false;
+    } else {
+      item_given = true;   /* bst == GBB_OK */
     }
   }
 
@@ -3446,7 +3532,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   ok = true;
 #endif
   /* Settle ONLY on gb_persist's real verdict, never on the PDNA_DELTA-forced ok above. */
-  if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);
+  if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path, item_given);
   /* B469: undo ONLY when the GB bytes provably did not land. An unproven destination (WHERE_UNKNOWN, TMP_ONLY) keeps its PENDING
    * entry -- the one state that says "may or may not have landed" (S11.8); the next paste names the leftover. */
   if (!ok && !maybe_on_card) gb_paste_sidecar_undo(path);

@@ -424,6 +424,46 @@ static void test_format(void) {
   }
   /* ==== END BACKLOG #150 S150-11 decision 10 ==================================== */
 
+  /* ==== P470 B477: item_out (b7) -- round trip, independence from the other flag bits, survives remove + re-add ==== */
+  {
+    uint8_t sb[GBSC_FILE_MAX];
+    uint32_t slen = (uint32_t)gbsc_init(sb, 0xBEEFu);
+    GbscEntry se; memset(&se, 0, sizeof se);
+    se.gen = GB_GEN1; se.otid16 = 0x3333; se.state = XR_STATE_PENDING; se.kind = XR_KIND_G3_HOME;
+    memcpy(se.otname_written, otname, GB_NAME_BYTES); memcpy(se.dv4, dv4, 4);
+    CHECK(gbsc_add(sb, &slen, sizeof sb, &se) == 0, "b477: entry added with item_out 0");
+    GbscEntry g0; CHECK(gbsc_get(sb, slen, 0, &g0) && g0.item_out == 0, "b477: a fresh entry has item_out 0");
+    uint8_t before[GBSC_ENTRY]; memcpy(before, sb + GBSC_HEADER, GBSC_ENTRY);
+    CHECK(gbsc_set_bank_keep(sb, slen, 0, true) == 0 && gbsc_set_claimed(sb, slen, 0, true) == 0, "b477: b6 and b0 set first");
+    CHECK(gbsc_set_item_out(sb, slen, 0, true) == 0, "b477: set_item_out(true)");
+    CHECK(gbsc_count(sb, slen) == 1, "b477: the file still validates (entry crc rewritten)");
+    GbscEntry g1;
+    CHECK(gbsc_get(sb, slen, 0, &g1) && g1.item_out == 1 && g1.bank_keep == 1 && g1.claimed == 1 &&
+          g1.state == XR_STATE_PENDING && g1.kind == XR_KIND_G3_HOME, "b477: b7 reads back, b6/b0/state/kind untouched");
+    CHECK((sb[GBSC_HEADER + 1] & 0x80u) != 0, "b477: it is bit 7 of the flags byte");
+    /* every byte but the flags byte (+1) and the entry crc (+126,+127) is unchanged by the three setters */
+    uint8_t after[GBSC_ENTRY]; memcpy(after, sb + GBSC_HEADER, GBSC_ENTRY);
+    int other = 0; for (int i = 0; i < GBSC_ENTRY; i++) if (i != 1 && i != 126 && i != 127 && before[i] != after[i]) other++;
+    CHECK(other == 0, "b477: no byte outside the flags byte and the crc changed (%d)", other);
+    CHECK(gbsc_set_state(sb, slen, 0, XR_STATE_NONE) == 0 && gbsc_get(sb, slen, 0, &g1) && g1.item_out == 1 && g1.bank_keep == 1,
+          "b477: set_state keeps b7 and b6");
+    CHECK(gbsc_set_bank_keep(sb, slen, 0, false) == 0 && gbsc_get(sb, slen, 0, &g1) && g1.item_out == 1 && g1.bank_keep == 0,
+          "b477: set_bank_keep keeps b7");
+    CHECK(gbsc_set_item_out(sb, slen, 9, true) == -1, "b477: out-of-range index refused");
+    /* remove + re-add (xfer_down_claim_now's shape) keeps b6 AND b7 (review INFO-6) */
+    CHECK(gbsc_set_bank_keep(sb, slen, 0, true) == 0, "b477: b6 on again");
+    GbscEntry keep; CHECK(gbsc_get(sb, slen, 0, &keep), "b477: read for re-add");
+    CHECK(gbsc_remove(sb, &slen, 0) == 0 && gbsc_add(sb, &slen, sizeof sb, &keep) == 0, "b477: remove + re-add");
+    GbscEntry g2; CHECK(gbsc_get(sb, slen, 0, &g2) && g2.item_out == 1 && g2.bank_keep == 1, "b477: re-add keeps b6 AND b7");
+    CHECK(gbsc_set_item_out(sb, slen, 0, false) == 0 && gbsc_get(sb, slen, 0, &g2) && g2.item_out == 0 && g2.bank_keep == 1,
+          "b477: set_item_out(false) clears b7 only");
+    GbscEntry fr; GbEditMon wm; memset(&wm, 0, sizeof wm); wm.gen = GB_GEN1;
+    uint8_t o80[80]; memset(o80, 0, sizeof o80);
+    gbsc_entry_from(&fr, &wm, o80, 0);
+    CHECK(fr.item_out == 0, "b477: gbsc_entry_from leaves item_out 0");
+  }
+  /* ==== END P470 B477 ==== */
+
   /* remove entry 3, check compaction */
   uint32_t len2 = len;
   CHECK(gbsc_remove(buf, &len2, 3) == 0, "gbsc_remove(3)");
