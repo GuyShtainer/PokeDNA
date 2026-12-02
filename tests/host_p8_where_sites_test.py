@@ -102,14 +102,24 @@ def check_unown_label(files):
     if not m or '"EVENT_MADE_UNOWN_APPEAR_IN_RUINS"' not in m.group(0): bad.append("GROUPS_GEN2 no longer names the Unown flag")
     return bad
 
+def check_b479(files):
+    """B479: no 'Transfer undone' wording; the TMP_AND_OLD arm swaps in the transfer line for the cross-save tags."""
+    bad = []
+    if "Transfer undone" in files["pdna_layout.h"]: bad.append("pdna_layout.h still says 'Transfer undone'")
+    fb = body(files["pdna_gen12.c"], "gb_persist_ex")
+    i = fb.find("case SF_WHERE_TMP_AND_OLD") if fb else -1
+    arm = fb[i:i + 700] if i >= 0 else ""
+    if "xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1" not in arm: bad.append("TMP_AND_OLD arm does not use xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1")
+    return bad
+
 def load():
-    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c")}
+    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h")}
     d["gen_gbfields.py"] = (ROOT / "tools" / "gen_gbfields.py").read_text()
     return d
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -128,6 +138,8 @@ def main():
         ("walk skips PENDING", "a PENDING entry drives a release", "pdna_main.c", " || e2.state == XR_STATE_PENDING) continue;", ") continue;"),
         ("wording", "old wording", "savefile.c", "rename unconfirmed; copy is in .bak or .baktmp", "rename failed; verified copy kept in"),
         ("B483 label (generator)", "old Unown label back", "gen_gbfields.py", '"Unown flag (no effect)"', '"Unown in the Ruins"'),
+        ("B479 wording", "old transfer wording back", "pdna_layout.h", '"May have landed. Reopen to check."', '"Transfer undone; check later."'),
+        ("B479 wording", "xs switch off", "pdna_gen12.c", "xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1", "false ? PDNA_GBEDIT_XS_TMPANDOLD_L1"),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:

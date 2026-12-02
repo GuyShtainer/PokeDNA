@@ -816,6 +816,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_TMPONLY_L2        "Card dropped it. Rename .tmp on a PC."
 #define PDNA_GBEDIT_TMPANDOLD_TITLE   "NOT SAVED"
 #define PDNA_GBEDIT_TMPANDOLD_L2      "Old save intact. Try saving again."
+#define PDNA_GBEDIT_XS_TMPANDOLD_L1   "Transfer not applied."   /* B479: a transfer's other side is already undone, so never point at the .tmp */
 #define PDNA_GBEDIT_SAVELOST_TITLE    "SAVE LOST"
 #define PDNA_GBEDIT_SAVELOST_L1       "Card kept neither copy."
 #define PDNA_GBEDIT_SAVELOST_BAK      "Restore the .bak on a PC."
@@ -962,7 +963,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_NOVERIFY_L1    "The record did not verify."
 #define PDNA_GBEDIT_NOTHING_L2     "Nothing was written."
 #define PDNA_GBEDIT_UNCHANGED_L2   "Save unchanged."
-#define PDNA_GBEDIT_XS_UNKNOWN_L2  "Transfer undone; check later."   /* P8-AN N5: the UNKNOWN panel of a cross-save transfer (the card could not confirm "unchanged") */
+#define PDNA_GBEDIT_XS_UNKNOWN_L2  "May have landed. Reopen to check."   /* P8-AN N5: the UNKNOWN panel of a cross-save transfer (the card could not confirm "unchanged") */
 #define PDNA_GBEDIT_BACKUPFAIL_TITLE "BACKUP FAILED"
 #define PDNA_GBEDIT_WRITEFAIL_TITLE  "WRITE FAILED"
 #define PDNA_GBEDIT_DISCARDED_L2   "Save NOT modified; edit discarded."
