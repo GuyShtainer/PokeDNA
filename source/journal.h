@@ -336,6 +336,8 @@ int  jrn_mark_discarded(Jrn* j);          /* the user declined the re-apply: cur
  * are recorded for disk steps; a still-pending step is simply popped (no SD I/O). */
 int  jrn_undo(Jrn* j, const JrnImage* img, JrnRec* undone);   /* JRN_OK, or a JRN_E_* */
 int  jrn_redo(Jrn* j, const JrnImage* img, JrnRec* redone);   /* JRN_OK / JRN_NOOP (nothing) / JRN_E_* */
+/* jrn_redo for a caller that already holds the child's seq (the History walk): JRN_E_STATE when `child` is not directly above the cursor. */
+int  jrn_redo_child(Jrn* j, const JrnImage* img, uint32_t child, JrnRec* redone);
 /* How many steps the redo / re-apply chain from the cursor to the tip holds (*total), how many
  * of them come BEFORE the first crossed record (*avail: redo and re-apply STOP there), and,
  * when non-NULL, that first crossed record (*stop). Returns 1 when a crossed record cuts the

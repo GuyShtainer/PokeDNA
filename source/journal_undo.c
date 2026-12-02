@@ -237,26 +237,46 @@ static int child_toward_tip(Jrn* j, JrnRec* out, JrnSrc* s) {
   return JRN_E_LOOP;
 }
 
+/* The apply half of a redo: the record `r` (the child of the cursor on the way to the tip, located into `s`). */
+static int redo_apply(Jrn* j, const JrnImage* img, JrnSrc* s, JrnRec* r, JrnRec* redone) {
+  uint32_t pre;
+  int rc;
+  if (r->crossed) return JRN_E_CROSSED;                     /* redo STOPS before a crossed record */
+  if (!jrn_i_marker_room(j)) { j->flush_wanted = 1; return JRN_E_FULL; }
+  pre = jrn_hash(j);
+  rc = r->aux ? chain_apply(j, img, s, r, 1) : apply_record(j, img, s, r, 1);
+  if (rc) return rc;
+  j->cursor = r->seq;
+  if (j->cursor == j->tip) j->offer = 0;                    /* the offer is fully applied */
+  rc = jrn_i_marker(j, JRN_KIND_CURSOR, j->cursor, j->tip, pre, jrn_hash(j), "redo");
+  if (rc) return rc;
+  if (redone) *redone = *r;
+  return JRN_OK;
+}
+
 int jrn_redo(Jrn* j, const JrnImage* img, JrnRec* redone) {
   JrnRec r;
   JrnSrc s;
-  uint32_t pre;
   int rc = guard_args(j, img);
   if (rc) return rc;
   if (j->cursor == j->tip) return JRN_NOOP;
   rc = child_toward_tip(j, &r, &s);
   if (rc) return rc;
-  if (r.crossed) return JRN_E_CROSSED;                      /* redo STOPS before a crossed record */
-  if (!jrn_i_marker_room(j)) { j->flush_wanted = 1; return JRN_E_FULL; }
-  pre = jrn_hash(j);
-  rc = r.aux ? chain_apply(j, img, &s, &r, 1) : apply_record(j, img, &s, &r, 1);
+  return redo_apply(j, img, &s, &r, redone);
+}
+
+/* The same redo when the caller already knows the child (a walk down from the tip found it): no scan from the tip. The child must
+ * sit directly above the cursor, or JRN_E_STATE. */
+int jrn_redo_child(Jrn* j, const JrnImage* img, uint32_t child, JrnRec* redone) {
+  JrnRec r;
+  JrnSrc s;
+  int rc = guard_args(j, img);
   if (rc) return rc;
-  j->cursor = r.seq;
-  if (j->cursor == j->tip) j->offer = 0;                    /* the offer is fully applied */
-  rc = jrn_i_marker(j, JRN_KIND_CURSOR, j->cursor, j->tip, pre, jrn_hash(j), "redo");
+  if (j->cursor == j->tip) return JRN_NOOP;
+  rc = jrn_i_locate(j, child, &r, &s);
   if (rc) return rc;
-  if (redone) *redone = r;
-  return JRN_OK;
+  if (r.parent != j->cursor) return JRN_E_STATE;            /* not the cursor's child: nothing is touched */
+  return redo_apply(j, img, &s, &r, redone);
 }
 
 int jrn_redo_info(Jrn* j, uint32_t* avail, uint32_t* total, JrnRec* stop) {
