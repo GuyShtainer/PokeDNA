@@ -132,6 +132,8 @@ PRE = r'''
 #include "gb_bag.h"
 #include "gba_rtc.h"
 #include "gen3_to_gb.h"
+#include "gen3_mon.h"
+#include "bank_cell.h"
 #include "pdna_layout.h"
 
 /* P470-ENDFIX-A (paste re-check LOW 3): gb_persist's ONE card write goes through this seam, so a run can fault the final swap the way
@@ -168,6 +170,8 @@ void log_line(const char* fmt, ...) { va_list ap; va_start(ap, fmt); size_t n = 
 static void  msg_wait(const char* t, unsigned c, const char* a, const char* b) { (void)c; (void)a; (void)b;
   if (g_ndlg < 16) { strncpy(g_dlg[g_ndlg], t, 47); g_dlg[g_ndlg][47] = 0; g_ndlg++; } }
 static void snd_error(void) {} static void snd_deny(void) {}
+static int g_confirm = 1, g_nconfirm = 0;   /* P470-GBRET: the scripted app_confirm answer, its call count, the box-list load seam */
+bool app_confirm(const char* t, const char* l1) { (void)t; (void)l1; g_nconfirm++; return g_confirm != 0; }
 static void rmbl_pause(void) {} static void rmbl_resume(void) {}
 static int g_canedit = 1, g_partial = 0, g_wfault = 0, g_whereunk = 0;   /* run knobs: app_can_edit, app_partial_refuse, the rename fault (1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER) */
 bool app_can_edit(void) { return g_canedit != 0; }
@@ -184,6 +188,7 @@ GbsStatus gbb_write_seam(GbSession* s, const GbBag* in) {
 }
 
 static void gb_rollback(void) { memcpy(g_ed->img, g_ed->pristine, g_ed->len); }
+static bool g_gb_card_unsure = false;   /* P470-GBRET part 4: the real flag is a file static in pdna_gen12.c; the mount clears it (fresh_session mirrors that) */
 '''
 
 MID = r'''
@@ -193,8 +198,10 @@ MID = r'''
  *   3 NEITHER    : the save holds the OLD ones, .tmp holds something else (a torn copy)
  *   4 UNKNOWN    : the card state of 1, but the card's answer to "where are the bytes" is forced to SF_WHERE_UNKNOWN (B469) */
 #undef sf_write_verified
+int g_nled;   /* P470-GBRET part 3: how many ledger (.pds) writes went through the seam */
 SfStatus hs_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
   size_t pl = strlen(path);
+  if (pl >= 4 && strcmp(path + pl - 4, ".pds") == 0) g_nled++;
   if (!g_wfault || pl < 8 || strcmp(path + pl - 8, "test.sav") != 0) return sf_write_verified(path, buf, len);
   char tmp[160]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
   FIL f; UINT bw = 0; static uint8_t torn[65536];
@@ -274,13 +281,14 @@ static int ledger(GbscEntry* e, char* pathout) {
   return n;
 }
 
-static int g_pending_landed;
+static int g_pending_landed, g_retry_skipped;
 static int g_item_mode; static uint8_t g_item_id;
 typedef struct { bool ret, stayed; int ndlg; } Run;
 
+static int g_outcome = G3GB_ITEM_BAG;
 static Run do_paste(void) {
   Run r; g_ndlg = 0; g_log[0] = 0; bool stayed = false;
-  G3GbItemOutcome out = G3GB_ITEM_BAG;
+  G3GbItemOutcome out = (G3GbItemOutcome)g_outcome;
   r.ret = gb_paste_write(&g_mon, g_box, g_orig80, out, g_item_id, &stayed);
   r.stayed = stayed; r.ndlg = g_ndlg; return r;
 }
@@ -288,6 +296,7 @@ static Run do_paste(void) {
 /* open the card's save into g_ed, set up pristine, pick up the mon */
 static bool fresh_session(void) {
   uint32_t n = read_file(SAVEPATH, g_a, sizeof g_a); if (n == 0xFFFFFFFFu) return false;
+  g_gb_card_unsure = false;   /* the real mount clears the flag */
   memcpy(g_b, g_a, n); g_ed->pristine = g_b;
   return gb_session_open_on(g_ed, g_a, n);
 }
@@ -378,13 +387,41 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
     uint8_t before[GBSC_FILE_MAX]; uint32_t bl = 0; bool had; char lp[GBSC_PATH_MAX]; (void)ledger(NULL, lp);
     { uint32_t r = read_file(lp, before, sizeof before); had = (r != 0xFFFFFFFFu); bl = had ? r : 0; }
     memcpy(g_b4, g_ed->img, g_n);
+    bool here = memcmp(g_ed->img, g_card0, g_n) != 0;   /* the reopened save already holds the mon (also a .tmp-only restore) */
+    g_confirm = leftover ? 0 : 1; g_nconfirm = 0;   /* a leftover retry first answers NO to the confirm, so the refusal is what is checked */
     Run r2 = do_paste();
-    if (leftover) {
-      CHK(!r2.ret, "retry after a double failure must NOT land");
-      CHK(ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "retry after a double failure must name the leftover (dialogs=%d first='%s')", g_ndlg, g_ndlg ? g_dlg[0] : "");
-      uint8_t after[GBSC_FILE_MAX]; uint32_t al = read_file(lp, after, sizeof after);
-      CHK(had && al == bl && memcmp(before, after, bl) == 0, "the PENDING entry was removed or rewritten by the retry");
-      CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "the refused retry changed the image");
+    uint32_t dn = 0; static uint8_t dtmp[GBSC_FILE_MAX];
+    bool ledger_intact = (sf_read_full(lp, dtmp, sizeof dtmp, &dn) == SF_OK);   /* a cut inside the LEDGER's own swap window leaves only a .tmp: the heal path owns that (not this retry) */
+    if (leftover && !ledger_intact) g_retry_skipped++;
+    else if (leftover) {   /* P470-GBRET: the retry of a PENDING leftover checks the open save instead of refusing blind */
+      bool hereDlg = ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1, notDlg = ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1;
+      CHK(hereDlg != notDlg, "leftover retry: exactly one of ALREADY-HERE / NOT-FINISHED must show (here %d notdone %d d0 '%s')", hereDlg, notDlg, g_ndlg ? g_dlg[0] : "");
+      CHK(!here || hereDlg, "the open save holds the mon but the retry did not say so");
+      if (hereDlg) {   /* PRESENT (the reopened save differs from pristine: the mon is in it, incl. a .tmp-only restore): it IS on this save -> settled NONE, the Bank copy cleared (ret true), NO second mon */
+        Run rn = r2;   /* the user declined to clear the Bank copy: settled, refused, nothing else written */
+        CHK(!rn.ret && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && g_nconfirm == 1, "PRESENT+no: refused after the settle (ret %d dlg %d conf %d)", rn.ret, ndlg_eq(PDNA_SIDECAR_HERE_TITLE), g_nconfirm);
+        { GbscEntry en; int nn = ledger(&en, NULL); CHK(nn == 1 && en.state == XR_STATE_NONE, "PRESENT+no: entry not settled NONE (n=%d st=%d)", nn, nn == 1 ? en.state : -1);
+          CHK(nn == 1 && en.item_out == 0, "INFO-4: a PRESENT settle must leave item_out 0 (the bag item may come home twice there: a duplicate, never a loss), got %d", nn == 1 ? en.item_out : -1); }
+        CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "PRESENT+no changed the image");
+        g_confirm = 1; g_nconfirm = 0;
+        memcpy(g_b4, g_ed->img, g_n);
+        Run ry = do_paste();   /* the entry is NONE now and the same species collides: today's AMBIG wall, nothing lands */
+        CHK(!ry.ret && memcmp(g_ed->img, g_b4, g_n) == 0, "PRESENT settled then re-sent: a second mon landed (ret %d)", ry.ret);
+      } else {          /* ABSENT: NOT FINISHED -> forget + send (yes) lands once; no refuses with the ledger bytes unchanged */
+        Run rn = r2;
+        uint8_t aft[GBSC_FILE_MAX]; uint32_t al = read_file(lp, aft, sizeof aft);
+        CHK(!rn.ret && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1 && g_nconfirm == 1, "ABSENT+no: refused (ret %d dlg %d conf %d d0 %s lestate %d log %.200s)", rn.ret, ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE), g_nconfirm, g_ndlg ? g_dlg[0] : "-", le.state, g_log);
+        CHK(had && al == bl && memcmp(before, aft, bl) == 0, "ABSENT+no rewrote the ledger");
+        CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "ABSENT+no changed the image");
+        g_loadfail = 1; g_confirm = 1; g_nconfirm = 0;   /* CANNOT CHECK: a box list that will not load -> the PENDING page, nothing written */
+        Run rc = do_paste(); g_loadfail = 0;
+        al = read_file(lp, aft, sizeof aft);
+        CHK(!rc.ret && g_nconfirm == 0 && had && al == bl && memcmp(before, aft, bl) == 0 && memcmp(g_ed->img, g_b4, g_n) == 0, "CANNOT CHECK wrote something or landed (ret %d conf %d)", rc.ret, g_nconfirm);
+        g_confirm = 1; g_nconfirm = 0;
+        Run ry = do_paste();
+        GbscEntry en; int nn = ledger(&en, NULL);
+        CHK(ry.ret && nn == 1 && en.state == XR_STATE_NONE && memcmp(g_ed->img, g_b4, g_n) != 0, "ABSENT+yes: ret %d n %d (the retry must land once, entry NONE)", ry.ret, nn);
+      }
     } else {
       bool want = true;   /* the fault was transient: a healed card + bag lands on retry */
       CHK(r2.ret == want, "retry of a clean refusal: ret %d expected %d (ln=%d dlg0='%s' log=%.300s)", r2.ret, want, ln, g_ndlg ? g_dlg[0] : "", g_log);
@@ -429,8 +466,11 @@ static void one_fault(int gen, int fm) {
   else { CHK(g_ndlg == 0 || ndlg_eq(PDNA_GBEDIT_READONLY_TITLE) == 0, "PARTIAL_REFUSE: a read-only dialog (wrong arm)"); if (!r.ret && g_nbackup == 0) g_reach[fm]++; }
   if (fm == 6 && ln == 1) {   /* the retry of the same mon names the PENDING leftover and changes nothing */
     if (!fresh_session()) { CHK(0, "WHERE_UNKNOWN retry open"); return; }
+    g_confirm = 1; g_nconfirm = 0;   /* P470-GBRET: not landed -> ABSENT -> NOT FINISHED -> yes: forget + send, lands once, entry NONE */
     Run r2 = do_paste();
-    CHK(!r2.ret && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "WHERE_UNKNOWN: the retry must be refused naming the PENDING leftover (ret %d, dlg0 '%s')", r2.ret, g_ndlg ? g_dlg[0] : "");
+    { GbscEntry en; int nn = ledger(&en, NULL);
+      CHK(r2.ret && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1 && g_nconfirm == 1 && nn == 1 && en.state == XR_STATE_NONE,
+          "WHERE_UNKNOWN: the retry must forget the ABSENT entry and land (ret %d, dlg0 '%s', n %d)", r2.ret, g_ndlg ? g_dlg[0] : "", nn); }
   }
 }
 
@@ -465,6 +505,8 @@ static bool setup(int gen, int bagmode) {
     for (int sl = 0; sl < gb_list_size(e->s.gen, b); sl++) if (gb_load(&g_mon, e->s.gen, list, b, sl)) { got = true; break; }
   }
   if (!got) return false;
+  { uint8_t nb[GB_NAME_BYTES]; memset(nb, 0x50, sizeof nb); nb[0] = 0x99; nb[1] = 0x99; nb[2] = 0x99;   /* P470-GBRET: the pasted mon came from a Gen-3 save, so it is NOT already in this save: a distinct nickname */
+    gb_set_nickname_raw(&g_mon, nb); gb_set_otid(&g_mon, (uint16_t)(gb_get_otid(&g_mon) ^ 0x5A5A)); }   /* and a distinct key (OT id) */
   g_box = -1;
   for (int b = 0; b < gbs_nboxes(&e->s) && g_box < 0; b++) {
     if (gb_box_is_party(e->s.gen, b)) continue;
@@ -481,6 +523,7 @@ static bool setup(int gen, int bagmode) {
   return true;
 }
 
+#ifndef LIFT_MAIN
 int main(void) {
   int total_runs = 0;
   for (int gen = 1; gen <= 2; gen++) for (int bagmode = 0; bagmode <= 3; bagmode++) {
@@ -509,6 +552,7 @@ int main(void) {
   printf("paste sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);
   return g_failn ? 1 : 0;
 }
+#endif
 #else
 /* ======================= the PDNA_DELTA build: settle must key on gb_persist's REAL verdict =======================*/
 #define SAVEPATH "/PokeDNA/test.sav"
@@ -556,6 +600,210 @@ int main(void) {
 #endif
 '''
 
+LIFT_CODE = r"""
+#ifdef LIFT_MAIN
+/* ===== P470-GBRET (B477): the LIFT sweep over the REAL gb_release_up_hook + gb_lift_ledger + gb_bag.c's gbb_take_one_and_write ===== */
+#include "gen3_edit.h"
+static int bagn(const uint8_t* img, GbBagPocket pk, uint8_t id) {
+  static uint8_t im[65536]; GbSession s2; uint8_t sc[GBS_SCRATCH_BYTES]; GbBag bg; memcpy(im, img, g_n);
+  if (gbs_open(&s2, im, g_n, sc, sizeof sc) != GBS_OK || !gbb_read(&s2, &bg)) return -1000;
+  int n = 0; for (int i = 0; i < bg.pockets[pk].count; i++) if (bg.pockets[pk].entries[i].id == id) n += bg.pockets[pk].entries[i].qty;
+  return n;
+}
+static int boxcount(const uint8_t* img) {   /* how many slots of g_box hold g_mon's exact bytes */
+  static uint8_t im[65536]; GbSession s2; uint8_t sc[GBS_SCRATCH_BYTES]; uint8_t lst[GBS_LIST_BYTES]; memcpy(im, img, g_n);
+  if (gbs_open(&s2, im, g_n, sc, sizeof sc) != GBS_OK || gbs_load_list(&s2, g_box, lst) != GBS_OK) return -1;
+  int c = 0, cnt = gb_list_count(s2.gen, lst, g_box);
+  for (int sl = 0; sl < cnt; sl++) { GbEditMon m; if (gb_load(&m, s2.gen, lst, g_box, sl) && m.rec_len == g_mon.rec_len && memcmp(m.rec, g_mon.rec, m.rec_len) == 0) c++; }
+  return c;
+}
+static int lastslot(void) {
+  int last = -1, cnt = gb_list_count(g_ed->s.gen, g_ed->list, g_box);
+  for (int sl = 0; sl < cnt; sl++) { GbEditMon m; if (gb_load(&m, g_ed->s.gen, g_ed->list, g_box, sl) && m.rec_len == g_mon.rec_len && memcmp(m.rec, g_mon.rec, m.rec_len) == 0) last = sl; }
+  return last;
+}
+static void build_orig(uint8_t out[80], int item) {
+  uint8_t rec[80]; memset(rec, 0, sizeof rec); EditMon em; gen3_edit_load(rec, false, &em);
+  em_set_species(&em, 25); em_set_level(&em, 20); em_set_item(&em, (uint16_t)item); gen3_edit_commit(&em, out);
+}
+/* the restored mon's held item (0/1), as the restore path computes it: merge the ledger entry back up */
+static int restored_held(int* item_out) {
+  GbscEntry le; memset(&le, 0, sizeof le); if (ledger(&le, NULL) < 1) return -1;
+  if (item_out) *item_out = le.item_out;
+  uint8_t o[80]; PkMon pk;
+  if (!gbsc_merge_up_sel(&le, &g_mon, 0, o, NULL) || !pk_decode_mon(o, false, &pk)) return -1;
+  return pk.heldItem != 0;
+}
+static int g_var;   /* 0 bag item, 1 qty 3, 2 used, 3 moved to the Item PC, 4 PC placement, 5 Gen 2 */
+static int g_pre_boxn;
+static uint8_t g_cell[80];
+
+static bool lift_setup(int var) {
+  g_var = var; int gen = (var == 5 || var == 7) ? 2 : 1;
+  if (!setup(gen, 0)) return false;
+  g_outcome = (var == 4) ? G3GB_ITEM_PC : (var == 5 || var == 7) ? G3GB_ITEM_NONE : G3GB_ITEM_BAG;
+  if (gen == 1) g_item_id = g3gb_item_to_gb1(13);
+  build_orig(g_orig80, gen == 1 ? 13 : 0);
+  rd_restore(); if (!fresh_session()) return false;
+  g_ndlg = 0; bool st = false;
+  if (!gb_paste_write(&g_mon, g_box, g_orig80, (G3GbItemOutcome)g_outcome, g_item_id, &st)) return false;
+  /* the image on the card now is the post-paste image; adjust the bag for the variant, write it to the card, snapshot the volume */
+  if (!fresh_session()) return false;
+  GbBag bg; if (!gbb_read(&g_ed->s, &bg)) return false;
+  GbGame game = (g_ed->s.gen == GB_GEN1) ? GBF_G_RED : GBF_G_GS;
+  if (var == 1) { if (gbb_insert(game, &bg, GBB_POCKET_ITEMS, g_item_id, 2) != GBB_OK) return false; }
+  if (var == 2 || var == 3) {
+    GbBagList* l = &bg.pockets[GBB_POCKET_ITEMS]; int at = -1;
+    for (int i = 0; i < l->count; i++) if (l->entries[i].id == g_item_id) at = i;
+    if (at < 0 || gbb_remove(game, &bg, GBB_POCKET_ITEMS, at) != GBB_OK) return false;
+    if (var == 3 && gbb_insert(game, &bg, GBB_POCKET_PC, g_item_id, 1) != GBB_OK) return false;
+  }
+  if (var >= 1 && var <= 3) { if (gbb_write(&g_ed->s, &bg) != GBS_OK) return false; if (sf_write_verified(SAVEPATH, g_ed->img, g_n) != SF_OK) return false; }
+  memcpy(g_card0, g_ed->img, g_n);
+  rd_snapshot();
+  return true;
+}
+static int total_now(const uint8_t* card, int* io, int* heldp) {   /* Items + Item PC + the restored mon's item */
+  int h = restored_held(io); if (heldp) *heldp = h;
+  return bagn(card, GBB_POCKET_ITEMS, g_item_id) + bagn(card, GBB_POCKET_PC, g_item_id) + (h > 0 ? h : 0);
+}
+/* mode: 0 none, 1 cut@k, 2 failat@k, 3 wfault (k = 1..4) */
+static bool lift_once(int mode, long k, int exp_total, bool want_clean, bool* ret_out) {
+  rd_restore(); rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0; g_wfault = 0; g_whereunk = 0; g_nbackup = 0; g_bakfail = 0; g_canedit = 1;
+  if (!fresh_session()) { CHK(0, "lift: session open"); return false; }
+  if (gbs_load_list(&g_ed->s, g_box, g_ed->list) != GBS_OK) { CHK(0, "lift: load list"); return false; }
+  int slot = lastslot(); GbEditMon have;
+  if (slot < 0 || !gb_load(&have, g_ed->s.gen, g_ed->list, g_box, slot)) { CHK(0, "lift: the pasted mon is not on the card"); return false; }
+  if (bc_pack(&have, 0, 1, 0, 1, g_cell) != 0) { CHK(0, "lift: bc_pack"); return false; }
+  int before = boxcount(g_card0);
+  if (mode == 1) rd_cut_sectors = k; if (mode == 2) rd_fail_at = k; if (mode == 3) g_wfault = (int)k;
+  g_log[0] = 0; g_ndlg = 0;
+  bool ret = gb_release_up_hook(g_box, slot, g_cell);
+  bool fired = (mode == 1) ? (rd_cut_fired != 0) : (mode == 2) ? (rd_fail_at < 0) : (mode == 3);
+  rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0; g_wfault = 0; g_whereunk = 0;
+  remount();
+  snprintf(g_cur, sizeof g_cur, "lift var%d mode%d k=%ld", g_var, mode, k);
+  static uint8_t card[65536]; uint32_t cn = read_file(SAVEPATH, card, sizeof card);
+  bool card_old = (cn == g_n && memcmp(card, g_card0, g_n) == 0);
+  CHK(cn != 0xFFFFFFFFu, "the save vanished");
+  if (cn == 0xFFFFFFFFu) return fired;
+  int after = boxcount(card);
+  int io = -1, held = -1; int total = total_now(card, &io, &held);
+  CHK(after == before || after == before - 1, "the mon count in the box went %d -> %d", before, after);
+  if (ret) CHK(after == before - 1, "the lift reported success but the mon is still on the card (%d -> %d)", before, after);
+  if (!ret && card_old) CHK(after == before, "card old but the box changed");
+  CHK(held >= 0, "the ledger entry is unreadable after the lift (held=%d)", held);
+  CHK(total >= exp_total && total <= exp_total + 1, "item count %d, expected %d or %d (bag %d+%d, held %d, item_out %d)", total, exp_total, exp_total + 1,
+      bagn(card, GBB_POCKET_ITEMS, g_item_id), bagn(card, GBB_POCKET_PC, g_item_id), held, io);
+  /* A4: a lift that PROVABLY did not land (the card still holds the old save, the fault is not the UNKNOWN rename) must leave the item
+   * counted once: the bag item taken is put back by item_out = 1 (the rewrite), so no duplicate. */
+  if (!ret && card_old && mode != 1 && !(mode == 3 && k == 4)) CHK(total == exp_total, "not-landed lift left a duplicate: count %d, expected exactly %d (item_out %d)", total, exp_total, io);
+  if (mode == 0 && want_clean) {
+    CHK(ret, "the clean lift was refused (log=%.200s)", g_log);
+    CHK(total == exp_total, "clean lift: item count %d, expected exactly %d", total, exp_total);
+    if (g_var == 0 || g_var == 1) {
+      CHK(io == 0, "clean lift of a bag item: item_out %d (must be cleared)", io);
+      CHK(held == 1, "clean lift of a bag item: the mon does not come home with its item (%d)", held);
+      CHK(bagn(card, GBB_POCKET_ITEMS, g_item_id) == (g_var == 0 ? 0 : 2), "clean lift: bag count %d", bagn(card, GBB_POCKET_ITEMS, g_item_id));
+    }
+    if (g_var >= 2 && g_var <= 4) {
+      CHK(io == 1, "item gone from the Items pocket: item_out %d must stay 1", io);
+      CHK(held == 0, "item gone from the Items pocket: the mon must come home WITHOUT it (%d)", held);
+      CHK(bagn(card, GBB_POCKET_ITEMS, g_item_id) == bagn(g_card0, GBB_POCKET_ITEMS, g_item_id), "the Items pocket changed");
+      CHK(bagn(card, GBB_POCKET_PC, g_item_id) == bagn(g_card0, GBB_POCKET_PC, g_item_id), "the Item PC changed (a PC stack must never be touched)");
+    }
+    if (g_var == 5) { CHK(io == 0 && held == 0, "gen 2: ledger/bag unchanged (io %d held %d)", io, held); CHK(bag_bytes_eq(card, g_card0), "gen 2: the bag changed"); }
+  }
+  if (ret_out) *ret_out = ret;
+  return fired;
+}
+
+/* ===== P470-GBRET part 3 (bridge review I4): a lift of a mon whose ledger entry is still PENDING settles it in the SAME single write ===== */
+/* var 6: Gen 1 G3_HOME entry forced PENDING (item in the bag); var 7: Gen 2 G3_HOME PENDING; var 8: Gen 1 NATIVE_HOME/ABROAD_GB PENDING (the bridge twin) */
+static int settle_prep(int var) {
+  char path[GBSC_PATH_MAX]; GbscEntry le; if (ledger(&le, path) < 1) return -1;
+  static uint8_t lb[GBSC_FILE_MAX]; uint32_t ln = read_file(path, lb, sizeof lb); if (ln == 0xFFFFFFFFu) return -1;
+  if (var == 8) { le.kind = XR_KIND_NATIVE_HOME; le.state = XR_STATE_PENDING; le.direction = XR_DIR_ABROAD_GB;
+    gbsc_remove(lb, &ln, 0); if (gbsc_add(lb, &ln, sizeof lb, &le) < 0) return -1; }
+  else if (gbsc_set_state(lb, ln, 0, XR_STATE_PENDING) != 0) return -1;
+  if (sf_write_verified(path, lb, ln) != SF_OK) return -1;
+  rd_snapshot();
+  return 0;
+}
+static bool settle_once(int var, int mode, long k, bool bystander, bool* ret_out) {
+  rd_restore(); rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0; g_wfault = 0; g_whereunk = 0; g_nbackup = 0; g_bakfail = 0; g_canedit = 1;
+  if (!fresh_session()) { CHK(0, "settle: session open"); return false; }
+  if (gbs_load_list(&g_ed->s, g_box, g_ed->list) != GBS_OK) { CHK(0, "settle: load list"); return false; }
+  int slot = lastslot(); GbEditMon have;
+  if (slot < 0 || !gb_load(&have, g_ed->s.gen, g_ed->list, g_box, slot)) { CHK(0, "settle: the pasted mon is not on the card"); return false; }
+  if (bc_pack(&have, 0, 1, 0, 1, g_cell) != 0) { CHK(0, "settle: bc_pack"); return false; }
+  if (bystander) { g_cell[0] ^= 0xFF; g_cell[1] ^= 0x5A; }
+  if (mode == 1) rd_cut_sectors = k; if (mode == 2) rd_fail_at = k; if (mode == 3) g_wfault = (int)k;
+  g_log[0] = 0; g_ndlg = 0; g_nled = 0;
+  bool ret = gb_release_up_hook(g_box, slot, g_cell);
+  bool fired = (mode == 1) ? (rd_cut_fired != 0) : (mode == 2) ? (rd_fail_at < 0) : (mode == 3);
+  int nled = g_nled;
+  rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0; g_wfault = 0; g_whereunk = 0;
+  remount();
+  snprintf(g_cur, sizeof g_cur, "settle var%d mode%d k=%ld%s", var, mode, k, bystander ? " bystander" : "");
+  static uint8_t card[65536]; uint32_t cn = read_file(SAVEPATH, card, sizeof card);
+  bool card_old = (cn == g_n && memcmp(card, g_card0, g_n) == 0);
+  char lp[GBSC_PATH_MAX]; GbscEntry le; memset(&le, 0, sizeof le);
+  int n = ledger(&le, lp);
+  uint8_t target = (var == 8) ? XR_STATE_CLAIMED : XR_STATE_NONE;
+  CHK(n == 1, "settle: ledger holds %d entries", n);
+  if (n != 1) return fired;
+  CHK(le.state == XR_STATE_PENDING || le.state == target, "settle: state %d is neither PENDING nor the target %d", le.state, target);
+  CHK(nled <= (var == 6 ? 2 : 1), "settle: %d ledger writes in one lift (the settle and item_out are ONE write; 2 only for the item_out rewrite after a not-landed lift)", nled);
+  if (bystander) {
+    CHK(!ret, "bystander: the lift was not refused");
+    CHK(nled == 0, "bystander: %d ledger writes (a refused lift writes nothing)", nled);
+    CHK(le.state == XR_STATE_PENDING, "bystander: the entry changed to %d", le.state);
+    CHK(card_old, "bystander: the card changed");
+  }
+  if (!bystander && mode == 0) {
+    CHK(ret, "settle: the clean lift was refused (log=%.200s)", g_log);
+    CHK(nled == 1, "settle: the clean lift made %d ledger writes, must be exactly 1", nled);
+    CHK(le.state == target, "settle: the clean lift left the entry %d, must be %d (the bridge restore wall is state PENDING)", le.state, target);
+    if (var == 6) CHK(le.item_out == 0 && bagn(card, GBB_POCKET_ITEMS, g_item_id) == 0, "settle var6: item_out %d bag %d (the item must come home through the merge)", le.item_out, bagn(card, GBB_POCKET_ITEMS, g_item_id));
+    if (var == 8) CHK(bagn(card, GBB_POCKET_ITEMS, g_item_id) == bagn(g_card0, GBB_POCKET_ITEMS, g_item_id), "settle var8: a bridge entry touched the bag");
+  }
+  /* the GB write provably fails after the ledger write landed (TMP_AND_OLD, the old save intact): the settle STAYS */
+  if (!bystander && mode == 3 && k == 1) {
+    CHK(!ret && card_old, "settle: TMP_AND_OLD lift ret %d card_old %d", ret, card_old);
+    CHK(le.state == target, "settle: the GB write failed and the settle did not stay (state %d, want %d)", le.state, target);
+  }
+  if (ret_out) *ret_out = ret;
+  return fired;
+}
+int main(void) {
+  int total_runs = 0; long reds = 0;
+  for (int var = 0; var <= 5; var++) {
+    if (!lift_setup(var)) { printf("  SKIP lift var%d (setup)\n", var); continue; }
+    int io0 = -1, h0 = -1; int exp_total = total_now(g_card0, &io0, &h0);
+    snprintf(g_cur, sizeof g_cur, "lift var%d pre", var);
+    CHK(h0 >= 0 && ((var == 5) ? io0 == 0 : io0 == 1), "var %d: item_out %d after the paste (b477 settle)", var, io0);
+    (void)lift_once(0, 0, exp_total, true, NULL); total_runs++;
+    for (int mode = 1; mode <= 2; mode++)
+      for (long k = 0; k < 600; k++) { bool f = lift_once(mode, k, exp_total, false, NULL); total_runs++; if (!f) break; reds++; }
+    for (int fm = 1; fm <= 4; fm++) { (void)lift_once(3, fm, exp_total, false, NULL); total_runs++; }
+    rd_restore(); g_canedit = 1;
+  }
+  for (int var = 6; var <= 8; var++) {
+    if (!lift_setup(var) || settle_prep(var) != 0) { printf("  SKIP settle var%d (setup)\n", var); CHK(0, "settle var%d setup", var); continue; }
+    (void)settle_once(var, 0, 0, false, NULL); total_runs++;
+    (void)settle_once(var, 0, 0, true, NULL); total_runs++;
+    for (int mode = 1; mode <= 2; mode++)
+      for (long k = 0; k < 600; k++) { bool f = settle_once(var, mode, k, false, NULL); total_runs++; if (!f) break; reds++; }
+    for (int fm = 1; fm <= 4; fm++) { (void)settle_once(var, 3, fm, false, NULL); total_runs++; }
+    rd_restore(); g_canedit = 1;
+  }
+  printf("lift sweep: %d runs, %ld faulted runs, %d checks, %d failed\n", total_runs, reds, g_checks, g_failn);
+  return g_failn ? 1 : 0;
+}
+#endif
+"""
+
 
 def gate_funcs(restore_if: str, promote_if: str) -> str:
     """The two REAL bring-back-up decisions, as C functions: 1 = the entry is restored / consumed."""
@@ -577,23 +825,40 @@ def real_gates() -> tuple[str, str]:
     return m.group(0), mm.group(1)
 
 
-def build(variant: str, slices: dict, delta: bool = False) -> Path:
+def unf_slices(text: str) -> str:
+    """P470-GBRET: put_uint/put_str, the UF_ enum, gb_unfinished_where/ask (REAL source) behind a box-list load seam."""
+    en = re.search(r"enum \{ UF_CANNOT = 0[^}]*\};", text).group(0)
+    pre = ("static int g_loadfail;\nstatic GbsStatus seam_load(GbSession* s, int b, uint8_t* l) { return (g_loadfail && b == gbs_party_box(s)) ? GBS_ERR_BOX : gbs_load_list(s, b, l); }\n"
+           "#define gbs_load_list seam_load\n")
+    return (slice_fn(text, "put_uint") + slice_fn(text, "put_str") + pre + slice_fn(text, "gb_unfinished_where") + en + "\n" + slice_fn(text, "gb_here_page") +
+            slice_fn(text, "gb_unfinished_ask") + "#undef gbs_load_list\n")
+
+def build(variant: str, slices: dict, delta: bool = False, lift: bool = False, libmut: dict | None = None) -> Path:
     """Compile the harness around the (possibly mutated) slices; returns the binary path."""
     d = WORK / variant
     d.mkdir(parents=True, exist_ok=True)
     mid = (MID.replace("%UNK%", slices["unk"]).replace("%PERSIST%", slices["persist"])
            .replace("%GATES%", gate_funcs(slices["gate_restore"], slices["gate_promote"])))
-    body = (PRE + slices["heal"] + slices["undo"] + slices["settle"] + mid +
-            slices["write"] + DRIVER.replace("%CORPUS%", str(CORPUS)))
+    body = (PRE + slices["heal"] + slices["undo"] + slices["settle"] + mid + slices["unf"] +
+            slices["write"] + (slices["lift"] if lift else "") + DRIVER.replace("%CORPUS%", str(CORPUS)) + (LIFT_CODE if lift else ""))
     c = d / "harness.c"
     c.write_text(body)
     obj = d / "harness.o"
-    flags = CFLAGS + (["-DPDNA_DELTA"] if delta else [])
+    flags = CFLAGS + (["-DPDNA_DELTA"] if delta else []) + (["-DLIFT_MAIN"] if lift else [])
     r = subprocess.run([CC, *flags, "-c", str(c), "-o", str(obj)], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit("harness compile failed (" + variant + "):\n" + r.stderr[-3000:])
     exe = d / "run"
-    r = subprocess.run([CC, str(obj), *[str(WORK / "obj" / f"{n}.o") for n in LIBS], str(WORK / "obj/gb_bag_seam.o"),
+    libobj = {n: str(WORK / "obj" / f"{n}.o") for n in LIBS}
+    bagobj = str(WORK / "obj/gb_bag_seam.o")
+    for name, text in (libmut or {}).items():   # a mutated LIBRARY source (gb_sidecar.c / gb_bag.c), compiled privately
+        src = d / (name + "_mut.c"); src.write_text(text); out = d / (name + "_mut.o")
+        rr = subprocess.run([CC, *CFLAGS, "-c", str(src), "-o", str(out)], capture_output=True, text=True)
+        if rr.returncode:
+            raise SystemExit("mutant lib compile failed (" + name + "):\n" + rr.stderr[-2000:])
+        if name == "gb_bag": bagobj = str(out)
+        else: libobj[name] = str(out)
+    r = subprocess.run([CC, str(obj), *libobj.values(), bagobj,
                         *[str(WORK / "obj" / (Path(p).stem + ".o")) for p in FF], "-o", str(exe)],
                        capture_output=True, text=True)
     if r.returncode:
@@ -624,6 +889,62 @@ def run(exe: Path) -> tuple[int, str]:
     return r.returncode, r.stdout + r.stderr
 
 
+def lift_phase(sl: dict) -> None:
+    """B477: the lift sweep + its mutants (A1..A7)."""
+    rc, out = run(build("lift_real", sl, lift=True))
+    last = out.strip().splitlines()[-1] if out.strip() else "(no output)"
+    print(last)
+    for line in out.splitlines():
+        if line.startswith(("  FAIL", "  SKIP")):
+            print(line)
+    check(rc == 0, "the lift sweep on the REAL slices must pass:\n" + out[-1500:])
+    check("SKIP" not in out, "a lift variant skipped (setup)")
+    m = re.search(r"(\d+) runs, (\d+) faulted", out)
+    check(bool(m) and int(m.group(1)) > 100 and int(m.group(2)) > 50, "the lift sweep ran too few cases: " + last)
+    gl, ho = sl["lift"], sl["lift"]
+    bagsrc = (SRC / "gb_bag.c").read_text()
+    scsrc = (SRC / "gb_sidecar.c").read_text()
+    def lift_with(old, new):
+        s2 = dict(sl); s2["lift"] = mutate(sl["lift"], old, new); return dict(s=s2)
+    muts = [
+        ("A1 the merge ignores item_out (= main's behaviour: the item comes home twice)", None, {"gb_sidecar": mutate(scsrc, "if (e->item_out) em_set_item(&em, 0);", "")}),
+        ("A2 the bag is taken BEFORE the ledger write", sl["lift"],
+         {"__lift": (("  rmbl_pause();\n  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle and item_out together */",
+                      "  bool had = false; GbBagOpStatus bst = GBB_OK; if (item) bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);\n  rmbl_pause();\n  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle and item_out together */")),
+          "__lift2": (("  bool had = false;\n  GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);\n  if (bst != GBB_OK) {\n    gb_rollback();", "  if (bst != GBB_OK) {\n    gb_rollback();"))}),
+        ("C1 the PENDING settle removed (the entry is never settled by a lift)", sl["lift"],
+         {"__lift": (("const bool settle = (e.state == XR_STATE_PENDING);", "const bool settle = false;"))}),
+        ("C2 the settle is a SECOND ledger write", sl["lift"],
+         {"__lift": (("  if (wst != SF_OK) { log_line(\"gen12: lift: ledger write failed for %s\", path); return true; }",
+                      "  if (settle) (void)sf_write_verified(path, g_ed->sidecar, len);\n  if (wst != SF_OK) { log_line(\"gen12: lift: ledger write failed for %s\", path); return true; }"))}),
+        ("A4 no rewrite to 1 on a provably-not-landed lift", sl["lift"],
+         {"__lift": (("  if (!ok && !maybe_on_card && took) (void)gb_lift_set_item_out(&have, true);", ""))}),
+        ("A5 the rewrite to 1 also on UNKNOWN", sl["lift"],
+         {"__lift": (("if (!ok && !maybe_on_card && took)", "if (!ok && took)"))}),
+        ("A6 takes the whole stack", None, {"gb_bag": mutate(bagsrc, "(l->entries[slot].qty > 1u)", "(0)")}),
+        ("A7 also searches the Item PC", sl["lift"],
+         {"__lift": (("const GbBagList* l = &bag.pockets[GBB_POCKET_ITEMS];\n  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)\n    if (l->entries[i].id == id) return true;",
+                      "for (int p = 0; p < 2; p++) { const GbBagList* l = &bag.pockets[p ? GBB_POCKET_PC : GBB_POCKET_ITEMS];\n  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)\n    if (l->entries[i].id == id) return true; }")),
+          "__lift2": (("GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);", "GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);\n  if (bst == GBB_OK && !had) bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_PC, id, &had);"))}),
+    ]
+    for label, _, spec in muts:
+        s2 = dict(sl); lm = {}
+        for k, v in spec.items():
+            if k == "__lift": s2["lift"] = mutate(sl["lift"], v[0], v[1])
+            elif k == "__lift2": s2["lift"] = mutate(s2["lift"], v[0], v[1])
+            else: lm[k] = v
+        if "A6" in label:   # the seam copy of gb_bag.c carries the gbb_write_seam call; mutate THAT file's text, then re-apply the seam
+            seam = lm["gb_bag"]
+            seam = seam.replace("return (gbb_write(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;", "return (gbb_write_seam(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;")
+            seam = seam.replace("GbBagOpStatus gbb_insert_and_write(", "extern GbsStatus gbb_write_seam(GbSession* s, const GbBag* in);\nGbBagOpStatus gbb_insert_and_write(", 1)
+            lm["gb_bag"] = seam
+        tag = re.sub(r"\W+", "_", label.split()[0])
+        rc2, out2 = run(build("lmut_" + tag, s2, lift=True, libmut=lm or None))
+        first = next((ln.strip() for ln in out2.splitlines() if "FAIL" in ln), "(no FAIL line)")
+        check(rc2 != 0, f"{label} SURVIVED")
+        print(f"  {label}: {'RED' if rc2 else 'SURVIVED'} -- {first[:170]}")
+
+
 def main() -> int:
     global WORK
     if not CC:
@@ -646,6 +967,8 @@ def _run_all() -> int:
                                             ("settle", "gb_paste_settle"), ("write", "gb_paste_write"),
                                             ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist_ex"))}
     sl["gate_restore"], sl["gate_promote"] = real_gates()
+    sl["unf"] = unf_slices(text)
+    sl["lift"] = "".join(slice_fn(text, n) for n in ("gb_lift_bag_has", "gb_lift_open", "gb_lift_set_item_out", "gb_lift_ledger", "gb_release_up_hook"))
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
     for line in out.splitlines():
@@ -662,17 +985,25 @@ def _run_all() -> int:
         ("M2 GBB_ERR_WRITE routed to stays-behind (F4)", "write",
          mutate(w, "|| bst == GBB_ERR_QTY) {", "|| bst == GBB_ERR_QTY || bst == GBB_ERR_WRITE) {"), False),
         ("M3 the settle call skipped", "write",
-         mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);", ""), False),
+         mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path, item_given);", ""), False),
         ("M4 NONE at birth (PENDING never stamped)", "write",
          mutate(w, "e.state = XR_STATE_PENDING;", ""), False),
         ("M5 the settle keyed on ok, not persisted (PDNA_DELTA build)", "write",
          mutate(w, "if (persisted) gb_paste_settle(", "if (ok) gb_paste_settle("), True),
+        ("U1 B468: a box list that will not load is skipped as empty (not CANNOT CHECK)", "unf",
+         mutate(sl["unf"], "if (gbs_load_list(s, bx, g_ed->list) != GBS_OK) return -1;", "if (gbs_load_list(s, bx, g_ed->list) != GBS_OK) continue;"), False),
+        ("U2 B468: a present Pokemon is never recognised (always ABSENT)", "unf",
+         mutate(sl["unf"], "if (r == XR_SLOT_PRESENT) {", "if (r == XR_SLOT_PRESENT && 0) {"), False),
+        ("U3 B468: PRESENT does not settle the ledger entry", "unf",
+         mutate(sl["unf"], "if (gbsc_set_state(g_ed->sidecar, len, idx, (uint8_t)settle_to) != 0) return UF_KEEP;", ""), False),
+        ("U4 B468: ABSENT sends without asking", "unf",
+         mutate(sl["unf"], "return app_confirm(PDNA_SIDECAR_NOTDONE_TITLE, PDNA_SIDECAR_NOTDONE_CONFIRM) ? UF_SEND : UF_NO;", "return UF_SEND;"), False),
         ("M6 the PENDING-leftover refusal replaced by the old AMBIG one", "write",
          mutate(w, "if (cand.state == XR_STATE_PENDING) {", "if (0) {"), False),
         ("M7 the settle before persist", "write",
-         mutate(mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);", ""),
+         mutate(mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path, item_given);", ""),
                 "bool persisted = gb_persist_ex(\"bank-down\", &maybe_on_card);",
-                "gb_paste_settle(g_ed->sidecar, len, idx, path);\n  bool persisted = gb_persist_ex(\"bank-down\", &maybe_on_card);"), False),
+                "gb_paste_settle(g_ed->sidecar, len, idx, path, item_given);\n  bool persisted = gb_persist_ex(\"bank-down\", &maybe_on_card);"), False),
         ("M8 D1: the old NONE-only restore gate", "gate_restore",
          mutate(sl["gate_restore"], "(e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING)", "e.state != XR_STATE_NONE"), False),
         ("M9 D1: the old NONE-only promote consume", "gate_promote",
@@ -721,6 +1052,7 @@ def _run_all() -> int:
         first = next((ln.strip() for ln in out2.splitlines() if "FAIL" in ln), "(no FAIL line)")
         check(red, f"{label} SURVIVED (a mutant the sweep cannot see)")
         print(f"  {label}: {'RED' if red else 'SURVIVED'} -- {first[:170]}")
+    lift_phase(sl)
     # the delta-build GREEN control: the real slices must pass the delta driver too
     exe = build("delta_real", sl, delta=True)
     rc3, out3 = run(exe)

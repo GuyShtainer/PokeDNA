@@ -106,7 +106,7 @@ def main():
     muts = [
         ("arms", "gb_persist UNKNOWN arm: no rollback for transfers", "pdna_gen12.c", "if (xs) gb_rollback();", ""),
         ("arms", "helper misses xferdown", "pdna_gen12.c", 'strcmp(tag, "xferdown") == 0 || ', ""),
-        ("arms", "a new transfer tag not covered", "pdna_gen12.c", 'gb_persist("xferup");', 'gb_persist("xferupx");'),
+        ("arms", "a new transfer tag not covered", "pdna_gen12.c", 'gb_persist_ex("xferup", &maybe_on_card);', 'gb_persist_ex("xferupx", &maybe_on_card);'),
         ("arms", "main UNKNOWN arm dropped", "pdna_main.c", "case SF_WHERE_UNKNOWN:", "case 77:"),
         ("arms", "bank UNKNOWN arm shows LOST", "pdna_bank.c", "case SF_WHERE_UNKNOWN:", "case SF_WHERE_UNKNOWN: /* LOST */ msg_wait(PDNA_BANKSAVE_LOST_TITLE);"),
         ("mounts", "first mount site unregistered", "pdna_main.c", "      sf_set_volume(&fs);                                       /* P8 D3", "      /* P8 D3"),

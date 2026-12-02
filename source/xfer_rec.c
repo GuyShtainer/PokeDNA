@@ -47,6 +47,20 @@ int xr_resolve_home(const uint8_t* buf, uint32_t len, const GbEditMon* mon,
   return (species_match >= 0) ? species_match : first;
 }
 
+/* P470-GBRET: see xfer_rec.h. */
+int xr_slot_is_entry(const uint8_t* buf, uint32_t len, int idx, int kind, uint64_t file_key, const GbEditMon* slot) {
+  if (!buf || !slot || idx < 0) return XR_SLOT_NOT;
+  uint8_t dv4[4] = { gb_get_dv(slot, GB_ATK), gb_get_dv(slot, GB_DEF), gb_get_dv(slot, GB_SPE), gb_get_dv(slot, GB_SPC) };
+  if (gbsc_key(slot->gen, gb_get_otid(slot), dv4, slot->otname) != file_key) return XR_SLOT_NOT;
+  uint16_t dex = gb_get_species_dex(slot);
+  if (xr_resolve_home(buf, len, slot, kind, dex) != idx) return XR_SLOT_NOT;
+  GbscEntry e;
+  if (!gbsc_get(buf, len, idx, &e)) return XR_SLOT_UNSURE;
+  if (dex == e.species_written && memcmp(slot->nick, e.nick_written, GB_NAME_BYTES) == 0 && gb_get_exp(slot) >= e.exp_written)
+    return XR_SLOT_PRESENT;
+  return XR_SLOT_UNSURE;
+}
+
 /* Same constants gb_sidecar.c's gbsc_key() uses (source/gb_sidecar.h:68-70). */
 uint64_t xr_key_g3(const uint8_t rec80[80]) {
   uint64_t h = 14695981039346656037ULL;   /* FNV-1a-64 offset basis */

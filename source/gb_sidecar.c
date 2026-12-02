@@ -129,17 +129,20 @@ enum {
   EF_KIND     = 0x08u,           /* b3 */
   EF_DIR      = 0x10u,           /* b4 */
   EF_HASMOVES = 0x20u,           /* b5 */
-  EF_BANKKEEP = 0x40u            /* b6 -- BACKLOG #150 S150-11 decision 7 */
+  EF_BANKKEEP = 0x40u,           /* b6 -- BACKLOG #150 S150-11 decision 7 */
+  EF_ITEMOUT  = 0x80u            /* b7 -- P470 B477 */
 };
 
 static uint8_t ef_compose(uint8_t claimed, uint8_t state, uint8_t kind, uint8_t dir,
-                          uint8_t has_moves) {
+                          uint8_t has_moves, uint8_t bank_keep, uint8_t item_out) {
   uint8_t f = 0;
   if (claimed) f |= EF_CLAIMED;
   f |= (uint8_t)((state & EF_STATE_MASK) << EF_STATE_SH);
   if (kind) f |= EF_KIND;
   if (dir) f |= EF_DIR;
   if (has_moves) f |= EF_HASMOVES;
+  if (bank_keep) f |= EF_BANKKEEP;
+  if (item_out) f |= EF_ITEMOUT;
   return f;
 }
 
@@ -195,7 +198,7 @@ int gbsc_add(uint8_t* buf, uint32_t* len, uint32_t cap, const GbscEntry* e) {
   memset(dst, 0, GBSC_ENTRY);
   dst[E_GEN] = e->gen;
   dst[E_CLAIMED] = ef_compose(e->claimed, e->state, e->kind, e->direction,
-                              e->has_written_moves);
+                              e->has_written_moves, e->bank_keep, e->item_out);
   wr16(dst + E_SPECIES, e->species_written);
   wr16(dst + E_OTID, e->otid16);
   memcpy(dst + E_DV4, e->dv4, 4);
@@ -243,6 +246,7 @@ bool gbsc_get(const uint8_t* buf, uint32_t len, int idx, GbscEntry* out) {
   out->direction       = (uint8_t)((flags & EF_DIR) ? 1 : 0);
   out->has_written_moves = (uint8_t)((flags & EF_HASMOVES) ? 1 : 0);
   out->bank_keep        = (uint8_t)((flags & EF_BANKKEEP) ? 1 : 0);
+  out->item_out         = (uint8_t)((flags & EF_ITEMOUT) ? 1 : 0);
   out->species_written = rd16(e + E_SPECIES);
   out->otid16          = rd16(e + E_OTID);
   memcpy(out->dv4, e + E_DV4, 4);
@@ -337,6 +341,17 @@ int gbsc_set_bank_keep(uint8_t* buf, uint32_t len, int idx, bool keep) {
   uint8_t* e = buf + GBSC_HEADER + (uint32_t)idx * GBSC_ENTRY;
   if (keep) e[E_CLAIMED] |= EF_BANKKEEP;
   else      e[E_CLAIMED] &= (uint8_t)~EF_BANKKEEP;   /* bit 6 ONLY */
+  wr16(e + E_CRC, crc16(e, GBSC_ENTRY - 2));
+  return 0;
+}
+
+/* P470 B477 -- same shape as gbsc_set_bank_keep, bit b7 only. */
+int gbsc_set_item_out(uint8_t* buf, uint32_t len, int idx, bool out) {
+  int count = gbsc_count(buf, len);
+  if (count < 0 || idx < 0 || idx >= count) return -1;
+  uint8_t* e = buf + GBSC_HEADER + (uint32_t)idx * GBSC_ENTRY;
+  if (out) e[E_CLAIMED] |= EF_ITEMOUT;
+  else     e[E_CLAIMED] &= (uint8_t)~EF_ITEMOUT;   /* bit 7 ONLY */
   wr16(e + E_CRC, crc16(e, GBSC_ENTRY - 2));
   return 0;
 }
@@ -646,6 +661,11 @@ bool gbsc_merge_up_sel(const GbscEntry* e, const GbEditMon* now, uint8_t accept,
 
   EditMon em;
   gen3_edit_load(e->original80, false, &em);
+  /* P470 B477: item_out = the held item went into the Game Boy bag at paste settle (and the lift took it
+   * back if it was still there), so the restored mon must not carry it a second time. item_out is NOT
+   * set by the B468 PRESENT settle nor the lift's PENDING settle (a mon whose paste never settled): there
+   * the item can come back twice -- a duplicate, never a loss. */
+  if (e->item_out) em_set_item(&em, 0);
 
   PkMon orig;
   bool have_orig = pk_decode_mon(e->original80, false, &orig);

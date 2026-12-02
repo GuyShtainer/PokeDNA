@@ -1742,6 +1742,14 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_SIDECAR_PENDING_TITLE   "EARLIER TRANSFER"
 #define PDNA_SIDECAR_PENDING_L1      "An earlier transfer of this"
 #define PDNA_SIDECAR_PENDING_L2      "Pokemon may not have finished."
+/* P470-GBRET (B468/B485): a re-send of an unfinished transfer checks the OPEN Game Boy save. PRESENT = the Pokemon is on it (the
+ * earlier transfer finished); ABSENT = it is not on it (the earlier transfer did not finish). Confirm lines are the app_confirm body. */
+#define PDNA_SIDECAR_HERE_TITLE      "ALREADY ON THIS SAVE"
+#define PDNA_SIDECAR_HERE_CONFIRM    "Clear the Bank copy?"
+#define PDNA_SIDECAR_NOTDONE_TITLE   "NOT FINISHED"
+#define PDNA_SIDECAR_NOTDONE_L1      "It is not on this save."
+#define PDNA_SIDECAR_NOTDONE_L2      "Sent to another save? Open it."
+#define PDNA_SIDECAR_NOTDONE_CONFIRM "Forget it and send now?"
 
 /* The transfer-down loss screen (pdna_gen12.c gb_paste_loss_screen): one short line per
  * Gen3ToGbLoss flag set, from a const {flag, text} table -- texts measured here.

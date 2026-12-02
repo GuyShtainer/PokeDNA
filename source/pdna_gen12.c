@@ -2367,6 +2367,103 @@ static int gb_lift_copy_hook(int box, int slot, uint8_t* out80) {
   return gb_lift_pack(box, slot, out80, true);
 }
 
+/* P470 B477 (Guy: "Taking it from the bag unless its not there (used or put in pc)"): the LIFT half of the
+ * round trip. gb_g3home_restore_up hands the mon home WITH the item only when the ledger says the item is no
+ * longer in the Game Boy bag (item_out = 0); so a lift that finds the paste's item still in the ITEMS pocket
+ * takes one back out and clears item_out, and the mon comes home with its item once. Items pocket ONLY (a stack
+ * moved to the Item PC, or used, is "not there": the mon then goes home without the item and the bag is left alone).
+ *
+ * FAULT ORDER (design2 report s2): the ledger write (item_out = 0) goes FIRST, the bag take SECOND, the one GB
+ * persist LAST. A cut after the ledger write leaves the item in the bag AND item_out = 0 (the item can come back
+ * twice: a duplicate, never a loss); the rewrite to 1 below closes that when the lift provably did not land. The
+ * other order (bag first) could lose the item: a cut between them would hold item_out = 1 with the item gone.
+ * Every non-landing exit with a taken item rewrites item_out = 1 (best effort); UNKNOWN (maybe_on_card) does not. */
+static bool __attribute__((noinline))
+gb_lift_bag_has(uint8_t id) {
+  GbBag bag;
+  if (!gbb_read(&g_ed->s, &bag)) return false;
+  const GbBagList* l = &bag.pockets[GBB_POCKET_ITEMS];
+  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)
+    if (l->entries[i].id == id) return true;
+  return false;
+}
+
+/* Opens the ledger of `have`, resolves its `kind` entry (G3_HOME, or the NATIVE_HOME bridge entry) into g_ed->sidecar; returns the index (>= 0) or -1. */
+static int __attribute__((noinline))
+gb_lift_open(const GbEditMon* have, int kind, uint32_t* len, char* path, GbscEntry* e) {
+  uint8_t dv4[4] = {
+    gb_get_dv(have, GB_ATK), gb_get_dv(have, GB_DEF), gb_get_dv(have, GB_SPE), gb_get_dv(have, GB_SPC)
+  };
+  uint64_t key = gbsc_key(have->gen, gb_get_otid(have), dv4, have->otname);
+  if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, len, path) != SF_OK || gbsc_count(g_ed->sidecar, *len) < 0) return -1;
+  int idx = xr_resolve_home(g_ed->sidecar, *len, have, kind, gb_get_species_dex(have));
+  if (idx < 0 || !gbsc_get(g_ed->sidecar, *len, idx, e)) return -1;
+  return idx;
+}
+
+/* Sets item_out on `have`'s G3_HOME entry (one verified ledger write). True = the write landed. */
+static bool __attribute__((noinline))
+gb_lift_set_item_out(const GbEditMon* have, bool out) {
+  uint32_t len = 0; char path[GBSC_PATH_MAX]; GbscEntry e;
+  int idx = gb_lift_open(have, XR_KIND_G3_HOME, &len, path, &e);
+  if (idx < 0 || gbsc_set_item_out(g_ed->sidecar, len, idx, out) != 0) return false;
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);
+  rmbl_resume();
+  if (wst != SF_OK) { log_line("gen12: lift: item_out rewrite failed for %s", path); return false; }
+  app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
+  return true;
+}
+
+/* Called by gb_release_up_hook after gbs_delete succeeded, before the persist. false = refuse the lift (the image
+ * was rolled back). *took = one item was taken out of the Items pocket (the caller rewrites item_out = 1 if the lift
+ * then provably does not land). Not in the pocket / no entry / ledger unreadable -> no write at all.
+ * P470-GBRET part 3 (bridge-review I4): the mon was in hand on THIS save, so an earlier transfer that left its entry PENDING
+ * (the settle/claim write failed) DID land: the same single ledger write settles it (G3_HOME -> NONE, a NATIVE_HOME/ABROAD_GB
+ * bridge entry -> CLAIMED) together with item_out. The settle stays even if the GB write then fails. A refused lift never gets here. */
+static bool __attribute__((noinline))
+gb_lift_ledger(const GbEditMon* have, bool* took) {
+  *took = false;
+  if (!g_ed) return true;
+  uint32_t len = 0; char path[GBSC_PATH_MAX]; GbscEntry e;
+  int kind = XR_KIND_G3_HOME;
+  int idx = gb_lift_open(have, kind, &len, path, &e);
+  if (idx < 0) {   /* a bridged mon: the NATIVE_HOME entry gb_bank_down_bridge wrote */
+    kind = XR_KIND_NATIVE_HOME;
+    idx = gb_lift_open(have, kind, &len, path, &e);
+    if (idx >= 0 && e.direction != XR_DIR_ABROAD_GB) idx = -1;
+  }
+  if (idx < 0) return true;
+  const bool settle = (e.state == XR_STATE_PENDING);
+  uint8_t id = 0;
+  bool item = false;   /* Gen 1 only, a G3_HOME entry with item_out set, the item still in the Items pocket */
+  PkMon orig;
+  if (kind == XR_KIND_G3_HOME && have->gen == GB_GEN1 && e.item_out && pk_decode_mon(e.original80, false, &orig) && orig.heldItem != 0) {
+    id = g3gb_item_to_gb1(orig.heldItem);
+    item = id != 0 && gb_lift_bag_has(id);   /* else used / in the Item PC / never there */
+  }
+  if (!settle && !item) return true;
+  if (settle && gbsc_set_state(g_ed->sidecar, len, idx, kind == XR_KIND_G3_HOME ? XR_STATE_NONE : XR_STATE_CLAIMED) != 0) return true;
+  if (item && gbsc_set_item_out(g_ed->sidecar, len, idx, false) != 0) return true;
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle and item_out together */
+  rmbl_resume();
+  if (wst != SF_OK) { log_line("gen12: lift: ledger write failed for %s", path); return true; }   /* nothing taken; entry unchanged, the item stays in the bag */
+  app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
+  if (!item) return true;
+  bool had = false;
+  GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);
+  if (bst != GBB_OK) {
+    gb_rollback();
+    log_line("gen12: xferup lift: bag take refused: %d", (int)bst);
+    (void)gb_lift_set_item_out(have, true);   /* best effort: the item is still in the bag on the card */
+    return false;
+  }
+  if (!had) { (void)gb_lift_set_item_out(have, true); return true; }
+  *took = true;
+  return true;
+}
+
 /* BoxXferOps.release_up (BACKLOG #150 S150-4 decision 7): RE-VERIFIES before it
  * deletes. Between the lift and the drop the user walked to another screen; deleting
  * (box, slot) blind could delete a bystander -- so this reloads the slot and refuses
@@ -2417,7 +2514,12 @@ static bool gb_release_up_hook(int box, int slot, const uint8_t cell80[80]) {
     return false;
   }
 
-  return gb_persist("xferup");
+  bool took = false;
+  if (!gb_lift_ledger(&have, &took)) return false;
+  bool maybe_on_card = false;   /* P470 B477: UNKNOWN (maybe_on_card) keeps item_out = 0; a provable non-landing puts it back to 1 */
+  bool ok = gb_persist_ex("xferup", &maybe_on_card);
+  if (!ok && !maybe_on_card && took) (void)gb_lift_set_item_out(&have, true);
+  return ok;
 }
 
 /* BACKLOG #93: DUPLICATE on the read-only mon menu. Once-per-visit warning when the
@@ -3229,18 +3331,108 @@ gb_ledger_absent_heal(const char* path, uint64_t key, uint8_t* buf, uint32_t* le
  * entry PENDING (fail-safe; the next paste of the same mon says so, see gb_paste_write). `scratch`/`len`/`idx`
  * are what the birth write left in g_ed->sidecar. */
 static void __attribute__((noinline))
-gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path) {
+gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path, bool item_given) {
   GbscEntry e;
   if (!gbsc_get(scratch, len, idx, &e) || e.kind != XR_KIND_G3_HOME || e.state != XR_STATE_PENDING) {
     log_line("gen12: paste settle: entry %d is not a PENDING G3_HOME", idx);
     return;
   }
   if (gbsc_set_state(scratch, len, idx, XR_STATE_NONE) != 0) { log_line("gen12: paste settle: set_state failed"); return; }
+  /* P470 B477: the same ONE write that moves PENDING -> NONE also sets item_out (b7) when a BAG/PC insert really
+   * landed in the verified image -- never on a PENDING entry, never before the persist. */
+  if (item_given && gbsc_set_item_out(scratch, len, idx, true) != 0) { log_line("gen12: paste settle: set_item_out failed"); return; }
   rmbl_pause();
   SfStatus wst = sf_write_verified(path, scratch, len);
   rmbl_resume();
   if (wst != SF_OK) log_line("gen12: paste settle: rewrite failed for %s (entry stays PENDING)", path);
   else              app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
+}
+
+/* P470-GBRET part 4: set when a Game Boy save write in this session ended with the bytes maybe on the card but the RAM image rolled back
+ * or unproven (TMP_ONLY, UNKNOWN). The open RAM image no longer matches the card, so gb_unfinished_where must not answer ABSENT from it.
+ * Cleared only when the save is reloaded from the card (the mount, or a discard that re-reads the file). */
+static bool g_gb_card_unsure = false;
+
+/* P470-GBRET (B468/B485) steps 7-8: is an unfinished transfer's Pokemon on the OPEN Game Boy save? Walks every box and the party
+ * with the exact matcher (xr_slot_is_entry: species, nickname and EXP >= the written ones, never a bare key hit). 1 = PRESENT
+ * (box and slot set), 0 = ABSENT, -1 = CANNOT CHECK (a list that will not load, a slot that answers UNSURE). A box is skipped as
+ * empty ONLY for a resident-image session whose box is a virgin Gen-1 bank (GBS_ERR_UNWRITABLE); on a streamed session that
+ * same answer is CANNOT CHECK. Clobbers g_ed->list: every caller reloads its destination list (gb_unfinished_ask does). */
+static int __attribute__((noinline))
+gb_unfinished_where(uint64_t key, int idx, int kind, uint32_t len, int* box, int* slot) {
+  GbSession* s = &g_ed->s;
+  if (g_gb_card_unsure) return -1;   /* part 4: the RAM image is not the card's bytes after a TMP_ONLY / UNKNOWN write: CANNOT CHECK */
+  bool resident = s->open && s->img != NULL;
+  int nb = gbs_nboxes(s), pb = gbs_party_box(s);
+  bool unsure = false;
+  GbEditMon m;
+  for (int b = -1; b < nb; b++) {
+    int bx = b < 0 ? pb : b;
+    GbsStatus w = gbs_box_writable(s, bx);
+    if (w == GBS_ERR_UNWRITABLE) {
+      if (resident) continue;
+      return -1;
+    }
+    if (gbs_load_list(s, bx, g_ed->list) != GBS_OK) return -1;
+    int cnt = gb_list_count(s->gen, g_ed->list, bx);
+    if (cnt < 0) return -1;
+    for (int sl = 0; sl < cnt; sl++) {
+      if (!gb_load(&m, s->gen, g_ed->list, bx, sl)) return -1;
+      int r = xr_slot_is_entry(g_ed->sidecar, len, idx, kind, key, &m);
+      if (r == XR_SLOT_PRESENT) { *box = bx; *slot = sl; return 1; }
+      if (r == XR_SLOT_UNSURE) unsure = true;
+    }
+  }
+  return unsure ? -1 : 0;
+}
+
+enum { UF_CANNOT = 0, UF_CLEAR, UF_KEEP, UF_DIFF, UF_SEND, UF_NO };
+
+/* The ALREADY ON THIS SAVE page: "Box N, slot M" / "Party, slot M" (shared by the PENDING settle and the CLAIMED re-drop refusal). */
+static void __attribute__((noinline))
+gb_here_page(int bx, int sl) {
+  char where[24]; int pos = 0; where[0] = 0;
+  if (bx == gbs_party_box(&g_ed->s)) put_str(where, (int)sizeof where, &pos, "Party, slot ");
+  else { put_str(where, (int)sizeof where, &pos, "Box "); put_uint(where, (int)sizeof where, &pos, (unsigned)(bx + 1)); put_str(where, (int)sizeof where, &pos, ", slot "); }
+  put_uint(where, (int)sizeof where, &pos, (unsigned)(sl + 1));
+  msg_wait(PDNA_SIDECAR_HERE_TITLE, UI_WARN, where, 0);
+}
+
+
+/* The shared decision for a PENDING entry met again (paste: G3_HOME -> NONE; bridge: NATIVE_HOME -> CLAIMED). PRESENT: settle the entry
+ * in ONE verified write, say where it is, and (same original80 only) offer to clear the Bank copy. ABSENT: say so and offer to
+ * forget the entry and send now (the caller does the remove/replace). CANNOT CHECK: the earlier PENDING page, nothing written. */
+static int __attribute__((noinline))
+gb_unfinished_ask(uint64_t key, int idx, int kind, uint32_t len, const char* path, const uint8_t orig80[80],
+                  int settle_to, int dst_box) {
+  int bx = -1, sl = -1;
+  int w = gb_unfinished_where(key, idx, kind, len, &bx, &sl);
+  GbscEntry e;
+  if (gbs_load_list(&g_ed->s, dst_box, g_ed->list) != GBS_OK) {
+    snd_deny(); msg_wait(PDNA_GBEDIT_BOXRD_TITLE, UI_WARN, "Could not re-read the box.", 0);
+    return UF_CANNOT;
+  }
+  if (w < 0 || (w > 0 && !gbsc_get(g_ed->sidecar, len, idx, &e))) {
+    log_line("gen12: unfinished transfer: cannot check (%d)", w);
+    snd_deny(); msg_wait(PDNA_SIDECAR_PENDING_TITLE, UI_WARN, PDNA_SIDECAR_PENDING_L1, PDNA_SIDECAR_PENDING_L2);
+    return UF_CANNOT;
+  }
+  if (w == 0) {
+    snd_deny(); msg_wait(PDNA_SIDECAR_NOTDONE_TITLE, UI_WARN, PDNA_SIDECAR_NOTDONE_L1, PDNA_SIDECAR_NOTDONE_L2);
+    return app_confirm(PDNA_SIDECAR_NOTDONE_TITLE, PDNA_SIDECAR_NOTDONE_CONFIRM) ? UF_SEND : UF_NO;
+  }
+  if (gbsc_set_state(g_ed->sidecar, len, idx, (uint8_t)settle_to) != 0) return UF_KEEP;
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);
+  rmbl_resume();
+  if (wst != SF_OK) {   /* the entry stays PENDING on the card: refuse, nothing else changed */
+    snd_error(); msg_wait(PDNA_SIDECAR_NOTWRITTEN_TITLE, UI_WARN, sf_status_str(wst), PDNA_SIDECAR_NOTWRITTEN_L2);
+    return UF_KEEP;
+  }
+  app_xv_cache_invalidate();
+  gb_here_page(bx, sl);
+  if (memcmp(e.original80, orig80, 80) != 0) return UF_DIFF;
+  return app_confirm(PDNA_SIDECAR_HERE_TITLE, PDNA_SIDECAR_HERE_CONFIRM) ? UF_CLEAR : UF_KEEP;
 }
 
 /* The sidecar, then gbs_insert(), then the card -- shared by every Gen-3 -> Game Boy
@@ -3342,23 +3534,27 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * silently swapping the two originals on a later restore. */
   uint16_t paste_nowdex = gb_get_species_dex(mon);
   int paste_collide = xr_resolve_home(g_ed->sidecar, len, mon, XR_KIND_G3_HOME, paste_nowdex);
+  bool forgot = false;   /* P470-GBRET: the user chose to forget an ABSENT PENDING entry (already removed from the buffer) */
   if (paste_collide >= 0) {
     GbscEntry cand;
     if (gbsc_get(g_ed->sidecar, len, paste_collide, &cand) && cand.species_written == paste_nowdex) {
       if (cand.state == XR_STATE_PENDING) {
-        /* P470-PASTE step 4 (F5a): a PENDING entry is never removable (S11.8) -- it is what a failed settle left (the
-         * paste landed, the settle write failed) or what a double failure left (the paste failed AND its undo failed):
-         * it may or may not have landed, so the line says "may not have finished". Name the leftover instead of the
-         * AMBIG wording, which would read as another live Pokemon. Nothing in the app clears this leftover yet (the Transfers panel gives G3_HOME rows no
-         * action); see backlog B468 (item 4680). Nothing is removed or rewritten. */
-        log_line("gen12: paste refused: PENDING leftover entry %d in %s", paste_collide, path);
-        snd_deny();
-        msg_wait(PDNA_SIDECAR_PENDING_TITLE, UI_WARN, PDNA_SIDECAR_PENDING_L1, PDNA_SIDECAR_PENDING_L2);
-        return false;
+        /* P470-PASTE step 4 (F5a) + P470-GBRET (B468): a PENDING entry (a failed settle / a double failure left it) is checked against the
+         * OPEN save: PRESENT settles it NONE and offers to clear the Bank copy; ABSENT offers to forget it and send now; otherwise the
+         * "may not have finished" page, nothing written. */
+        log_line("gen12: paste: PENDING entry %d in %s: checking the open save", paste_collide, path);
+        int uf = gb_unfinished_ask(key, paste_collide, XR_KIND_G3_HOME, len, path, orig80, XR_STATE_NONE, box);
+        if (uf == UF_CLEAR) return true;   /* already on this save and settled: no second mon, the caller clears the Bank cell */
+        if (uf == UF_SEND) {
+          if (gbsc_remove(g_ed->sidecar, &len, paste_collide) != 0) return false;   /* rides the one verified write below */
+          forgot = true;
+        } else if (uf != UF_DIFF) return false;
       }
+      if (!forgot) {
       snd_deny();
       msg_wait(PDNA_SIDECAR_AMBIG_TITLE, UI_WARN, PDNA_SIDECAR_AMBIG_L1, PDNA_SIDECAR_AMBIG_L2);
       return false;
+      }
     }
   }
 
@@ -3409,6 +3605,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * caller (gb_bank_down_g3) already confirmed room a moment ago; gbb_insert_and_write
    * re-checks for real (never trusts a stale decision) and refuses cleanly if the
    * bag changed out from under it between that check and this write. */
+  bool item_given = false;   /* P470 B477: true ONLY after a GBB_OK BAG/PC insert; every other path leaves it false */
   if (item_outcome == G3GB_ITEM_BAG || item_outcome == G3GB_ITEM_PC) {
     GbBagPocket pocket = (item_outcome == G3GB_ITEM_BAG) ? GBB_POCKET_ITEMS : GBB_POCKET_PC;
     GbBagOpStatus bst = gbb_insert_and_write(&g_ed->s, pocket, g1_item, 1);
@@ -3427,6 +3624,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
       msg_wait(PDNA_SIDECAR_XFER_REFUSED_TITLE, UI_WARN, "Item could not be placed",
                PDNA_GBEDIT_UNCHANGED_L2);
       return false;
+    } else {
+      item_given = true;   /* bst == GBB_OK */
     }
   }
 
@@ -3446,7 +3645,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   ok = true;
 #endif
   /* Settle ONLY on gb_persist's real verdict, never on the PDNA_DELTA-forced ok above. */
-  if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);
+  if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path, item_given);
   /* B469: undo ONLY when the GB bytes provably did not land. An unproven destination (WHERE_UNKNOWN, TMP_ONLY) keeps its PENDING
    * entry -- the one state that says "may or may not have landed" (S11.8); the next paste names the leftover. */
   if (!ok && !maybe_on_card) gb_paste_sidecar_undo(path);
@@ -4092,6 +4291,40 @@ bridge_settle(bool copy, bool prior_pending, const char* path, uint32_t wlen, in
   return BANK_DOWN_LANDED;
 }
 
+/* P470-GBRET (B485) step 9: a re-drop of a Game Boy cell whose earlier bridge write left a PENDING or CLAIMED ledger entry. A PENDING entry is
+ * checked against the OPEN save (gb_unfinished_ask). Returns 1 = go on with the normal write (no entry, or ABSENT and the user chose to send
+ * now; *forgot says the PENDING entry is to be treated as gone), 2 = the mon is already here and the user cleared the Bank cell
+ * (the entry is now CLAIMED), 0 = refused with the page already shown. A CLAIMED entry whose mon is still on the open save (the user kept
+ * the Bank copy) is refused too, nothing written (F2: never two copies on one save, like the paste path). A ledger absent as
+ * <key>.pds is healed from its orphan .tmp first (F1), as the paste path does; other read errors are left to xfer_down_write. */
+static int __attribute__((noinline))
+gb_bridge_unfinished(uint64_t key, const uint8_t cell80[80], int dst_box, bool* forgot) {
+  uint32_t len = 0;
+  char path[GBSC_PATH_MAX];
+  GbscEntry e;
+  SfStatus rst = xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, path);
+  if (rst == SF_ERR_OPEN) { if (!gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0; }
+  else if (rst != SF_OK) return 1;   /* SF_ERR_READ etc.: xfer_down_write refuses it */
+  if (gbsc_count(g_ed->sidecar, len) < 0) return 1;
+  int old = gbsc_find_by_key(g_ed->sidecar, len, cell80);
+  if (old < 0 || !gbsc_get(g_ed->sidecar, len, old, &e)) return 1;
+  if (e.state == XR_STATE_CLAIMED) {
+    int b = -1, s = -1;
+    int w = gb_unfinished_where(key, old, XR_KIND_NATIVE_HOME, len, &b, &s);
+    if (gbs_load_list(&g_ed->s, dst_box, g_ed->list) != GBS_OK) {
+      snd_deny(); msg_wait(PDNA_GBEDIT_BOXRD_TITLE, UI_WARN, "Could not re-read the box.", 0);
+      return 0;
+    }
+    if (w <= 0) return 1;   /* ABSENT (released since) or CANNOT CHECK: a new transfer, as before */
+    snd_deny(); gb_here_page(b, s);
+    return 0;
+  }
+  if (e.state != XR_STATE_PENDING) return 1;
+  int uf = gb_unfinished_ask(key, old, XR_KIND_NATIVE_HOME, len, path, cell80, XR_STATE_CLAIMED, dst_box);
+  if (uf == UF_SEND) { *forgot = true; return 1; }
+  return uf == UF_CLEAR ? 2 : 0;
+}
+
 /* BACKLOG #150 S150-8 decision 14/15, arm 1: a native cell bridges into the
  * CURRENTLY MOUNTED Game Boy session's OTHER generation, under the time-capsule
  * rules. `dst_box` is the box the cursor is on; gbs_insert() assigns the slot
@@ -4279,9 +4512,14 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
   uint32_t wlen = 0;
   bool prior_pending = false;
   int idx = -1;
+  bool forgot = false;
   if (!copy) {
+    int uf = gb_bridge_unfinished(key, cell80, dst_box, &forgot);   /* P470-GBRET B485: a PENDING entry is checked against the open save */
+    if (uf == 0) { boxoam_resume(); return BANK_DOWN_REFUSED; }
+    if (uf == 2) { boxoam_resume(); return BANK_DOWN_LANDED; }   /* already on this save, entry CLAIMED, the caller clears the Bank cell */
     idx = xfer_down_write(key, cell80, &mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &prior_pending);
     if (idx < 0) { boxoam_resume(); return BANK_DOWN_REFUSED; }
+    if (forgot) prior_pending = false;   /* proven not on the card: the replaced entry is no longer a "may be there" */
   }
 
   int newslot = -1;
@@ -5064,6 +5302,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
                                                      * transfer rolls back (P8 A3 F2) because its caller undoes the other side on false */
       const bool xs = gb_unknown_rolls_back(what_for_log);
       if (maybe_on_card) *maybe_on_card = true;   /* B469: the card did not answer, the bytes may be on it */
+      g_gb_card_unsure = true;                    /* part 4: the open image may differ from the card until the save is reloaded */
       if (xs) gb_rollback();
       snd_error();
       msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2);
@@ -5074,6 +5313,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
       switch (w) {
         case SF_WHERE_TMP_ONLY:                     /* the loud one: no .sav on the card */
           if (maybe_on_card) *maybe_on_card = true;   /* B469: the verified bytes are in .tmp; the user may rename it */
+          g_gb_card_unsure = true;                    /* part 4: RAM was rolled back, the card may hold the edit */
           siprintf(l1, "Edit is in %.28s.tmp", nm);
           msg_wait(PDNA_GBEDIT_TMPONLY_TITLE, UI_WARN, l1, PDNA_GBEDIT_TMPONLY_L2);
           break;
@@ -5161,6 +5401,7 @@ void gb_discard_staged(void) {
     return;
   }
   log_line("gb exit: discarded, card re-read (%lu B)", (unsigned long)got);   /* P8 4440: the success is logged too */
+  g_gb_card_unsure = false;   /* P470-GBRET part 4: RAM is the card's bytes again */
   gb_relatch();
   app_gb_discarded();
 #endif
@@ -6782,6 +7023,7 @@ int pdna_gen12_show_image(const char* path, uint8_t* img, uint32_t len,
    * here is news worth logging — and the session simply stays read-only. */
   g_ed = 0;
   g_tail_lent = false;      /* U2b review 0b: a fresh visit never starts on loan */
+  g_gb_card_unsure = false; /* P470-GBRET part 4: the image was just read from the card */
   if (pristine && path) {
     memcpy(pristine, img, len);
     GbsStatus st = gbs_open(&ed->s, img, len, ed->scratch, sizeof ed->scratch);

@@ -282,7 +282,7 @@ def text_half() -> None:
     mut("S3b the plain edit still asks", "pdna_gbedit.c", "  if (gb_hold_live() && pdna_summary_quiet()) {\n    GbIssues iss;", "  if (0) {\n    GbIssues iss;", "S3b")
     mut("S3c the GB quiet confirm skips without the summary posture", "pdna_gbedit.c", "gb_hold_live() && pdna_summary_quiet()", "gb_hold_live()", "S3c")
     mut("S3c the create summary forgets to set quiet", "pdna_gen12.c", "  pdna_summary_quiet_save(true);            /* #234 s4: a resident-session edit is held */\n", "", "S3c")
-    mut("S4 a transfer wall holds instead of writing", "pdna_gen12.c", '  return gb_persist("xferup");', '  return gb_hold_commit("xferup");', "S4")
+    mut("S4 a transfer wall holds instead of writing", "pdna_gen12.c", '  bool ok = gb_persist_ex("xferup", &maybe_on_card);', '  bool ok = gb_hold_commit("xferup"); (void)maybe_on_card;', "S4")
     mut("S4b a plain edit writes at once", "pdna_gen12.c", '  return gb_hold_commit("move");', '  return gb_persist("move");', "S4")
     mut("S5 the exit forgets the pending records", "pdna_gen12.c", "  if (!g_ed) return;\n  app_gb_rest();\n  if (!app_gb_dirty()) return;", "  if (!g_ed) return;\n  if (!app_gb_dirty()) return;", "S5")
     mut("S5b B no longer re-reads the card", "pdna_gen12.c", "sf_read_full(g_ed->path, g_ed->img, g_ed->len, &got)", "SF_OK; (void)got", "S5")
