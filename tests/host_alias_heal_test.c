@@ -175,7 +175,10 @@ static void t_sweep(int fi, const Op* op) {
   printf("  %s %s: span=%lu, one-shot refusal points that alias=%d, bad retries=%d, bad volumes=%d, D7 refusals=%d%s\n",
          fx_name[fi], op->name, span, aliased, retry_bad, vol_bad, d7, exfat_open ? " (+ exFAT stuck-scratch retries, pre-existing)" : "");
   if (exfat_open) printf("    exFAT: %d retries could not reopen the scratch name (FR_INT_ERR, pre-existing at 6a115d69)\n", exfat_open);
-  CHECK(!op->need_alias || aliased >= 1, "%s %s: no aliasing refusal point found (test cannot go RED)", fx_name[fi], op->name);
+  /* B475 E4 applies to the ops that START clean (need_alias): the *shared* / =save rows plant their own alias in the fixture, so their count is
+   * the fixture, and exFAT sf_backup (shelf) still aliases at 1 point (INFO above; found by P470-FFLEAK, backlog, not asserted). */
+  if (fx_fmt[fi] == FM_EXFAT && op->need_alias) CHECK(aliased == 0, "%s %s: exFAT one refused write aliased (B475 E4)", fx_name[fi], op->name);
+  else if (fx_fmt[fi] != FM_EXFAT) CHECK(!op->need_alias || aliased >= 1, "%s %s: no aliasing refusal point found (test cannot go RED)", fx_name[fi], op->name);
   CHECK(retry_bad == 0, "%s %s: %d retries failed after a refused write", fx_name[fi], op->name, retry_bad);
   CHECK(vol_bad == 0, "%s %s: %d volumes failed xcheck after the retry", fx_name[fi], op->name, vol_bad);
 }
@@ -192,6 +195,14 @@ static int make_alias(const Op* op) {
   for (k = 0; k <= span + 1; k++) {
     rd_restore(); fx_knobs_off(); fx_remount();
     rd_fail_at = (long)k;
+    (void)op->op();
+    fx_knobs_off(); fx_remount();
+    xcheck_fs(&fx_fs, &r, NULL);
+    if (r.crosslinks) return 1;
+  }
+  for (k = 0; k <= span + 1; k++) {   /* B475 E4: exFAT no longer aliases on one refused write; a power cut between the new name's switch-on and the old name's removal still does */
+    rd_restore(); fx_knobs_off(); fx_remount();
+    rd_cut_sectors = (long)k;
     (void)op->op();
     fx_knobs_off(); fx_remount();
     xcheck_fs(&fx_fs, &r, NULL);
