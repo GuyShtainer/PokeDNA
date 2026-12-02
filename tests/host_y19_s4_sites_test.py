@@ -156,7 +156,7 @@ HOLD = {"boxname", "move", "release", "release-all", "dup", "daycare-put", "crea
 def tags(texts: dict[str, str], fn: str) -> set[str]:
     out: set[str] = set()
     for t in texts.values():
-        for m in re.finditer(r"\b" + fn + r'\(\s*"([^"]+)"\s*\)', strip_comments(t)):
+        for m in re.finditer(r"\b" + fn + r'(?:_ex)?\(\s*"([^"]+)"\s*[,)]', strip_comments(t)):
             out.add(m.group(1))
     return out
 
@@ -165,7 +165,7 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
     g12 = T["pdna_gen12.c"]
     main = T["pdna_main.c"]
     hc = body(g12, "gb_hold_commit")
-    gp = body(g12, "gb_persist")
+    gp = body(g12, "gb_persist_ex")
     fo = body(g12, "gb_flush_on_exit")
     ds = body(g12, "gb_discard_staged")
     so = body(g12, "pdna_gen12_show_image")
