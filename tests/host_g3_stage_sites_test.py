@@ -228,9 +228,9 @@ def slice2_wiring(text: str, disk: str, jrnapp: str) -> list[str]:
     gf = fbody(disk, "get_fattime")
     if "jrn_stamp_held()" not in gf or gf.count("jrn_fattime_filter(") < 3:
         bad.append("W7 get_fattime does not honour the held stamp / filter every return")
-    for fn in ("jrnapp_open", "jrnapp_open_gb"):          # slice 4: the Game Boy open shares the gate (Everdrive never opens)
+    for fn in ("jrnapp_open", "ja_open_gb"):              # slice 4: the Game Boy open shares the gate (Everdrive never opens); P470-HIST: jrnapp_open_gb(_compat) are thin calls to ja_open_gb
         jo = fbody(jrnapp, fn)
-        if "!write_ok" not in jo or "return JA_OFF" not in jo or jo.find("!write_ok") > jo.find("ja_open_bound("):
+        if "!write_ok" not in jo or "return JA_OFF" not in jo or jo.find("!write_ok") > jo.find("ja_open_adopt("):
             bad.append(f"W8 the journal can open without write access ({fn})")
     if "app_can_edit()" not in b["app_journal_load"]:
         bad.append("W8 app_journal_load does not pass app_can_edit()")
