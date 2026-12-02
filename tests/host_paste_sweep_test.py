@@ -188,6 +188,7 @@ GbsStatus gbb_write_seam(GbSession* s, const GbBag* in) {
 }
 
 static void gb_rollback(void) { memcpy(g_ed->img, g_ed->pristine, g_ed->len); }
+static bool g_gb_card_unsure = false;   /* P470-GBRET part 4: the real flag is a file static in pdna_gen12.c; the mount clears it (fresh_session mirrors that) */
 '''
 
 MID = r'''
@@ -295,6 +296,7 @@ static Run do_paste(void) {
 /* open the card's save into g_ed, set up pristine, pick up the mon */
 static bool fresh_session(void) {
   uint32_t n = read_file(SAVEPATH, g_a, sizeof g_a); if (n == 0xFFFFFFFFu) return false;
+  g_gb_card_unsure = false;   /* the real mount clears the flag */
   memcpy(g_b, g_a, n); g_ed->pristine = g_b;
   return gb_session_open_on(g_ed, g_a, n);
 }

@@ -91,6 +91,7 @@ static bool gb_session_open_on(Ed* e, uint8_t* img, uint32_t len) {
 }
 static bool fresh_session(void) {
   uint32_t n = read_file(SAVEPATH, g_a, sizeof g_a); if (n == 0xFFFFFFFFu) return false;
+  %FRESHCLR%   /* the real mount clears the flag (pdna_gen12.c; pinned in run_all) */
   memcpy(g_b, g_a, n); g_ed->pristine = g_b;
   return gb_session_open_on(g_ed, g_a, n);
 }
@@ -250,6 +251,34 @@ static bool uf_rd(void* ctx, uint32_t off, void* buf, uint32_t n) { (void)ctx; i
 static uint32_t ledger_bytes(uint8_t* out) { char p[GBSC_PATH_MAX]; (void)xr_path_for_key(p, g_key); return read_file(p, out, GBSC_FILE_MAX); }
 static int g_uf_skips, g_uf_cutruns;
 static uint8_t g_ufb[65536], g_ufc0[65536], g_ufc1[65536], g_ufl0[GBSC_FILE_MAX], g_ufl1[GBSC_FILE_MAX];
+
+/* P470-GBRET part 4: after a TMP_ONLY (wf 2) or UNKNOWN (wf 5 landed, wf 4 not landed) write in THIS session the open image no longer matches the
+ * card: the next walk must say CANNOT CHECK (the PENDING page), ask nothing, write nothing. Reopening the save (fresh_session = the mount) clears it. */
+static uint8_t g_e3c0[65536], g_e3c1[65536], g_e3l0[GBSC_FILE_MAX], g_e3l1[GBSC_FILE_MAX];
+static int g_e3runs, g_e3reopen;
+static void e3(int gen, int wf, bool reopen) {
+  rd_restore(); g_seed = 0; g_wfault = 0; g_whereunk = 0; g_bakfail = 0; g_nbackup = 0;
+  snprintf(g_cur, sizeof g_cur, "E3 gen%d wf%d %s", gen, wf, reopen ? "reopen" : "same session");
+  if (!fresh_session()) { CHK(0, "e3 open"); return; }
+  g_wfault = wf; (void)do_bridge(false); g_wfault = 0; g_whereunk = 0;
+  if (reopen) { remount(); if (!fresh_session()) { CHK(0, "e3 reopen"); return; } }
+  uint32_t cn0 = read_file(SAVEPATH, g_e3c0, sizeof g_e3c0), ln0 = ledger_bytes(g_e3l0);
+  memcpy(g_ufb, g_ed->img, g_n);
+  g_confirm = 0; g_nconfirm = 0;
+  int r = do_bridge(false);
+  uint32_t cn1 = read_file(SAVEPATH, g_e3c1, sizeof g_e3c1), ln1 = ledger_bytes(g_e3l1);
+  if (!reopen) {
+    CHK(r == BANK_DOWN_REFUSED && g_nconfirm == 0 && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1 && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 0,
+        "same session after wf%d: ret %d conf %d pending-page %d notdone %d (want CANNOT CHECK)", wf, r, g_nconfirm, ndlg_eq(PDNA_SIDECAR_PENDING_TITLE), ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE));
+    CHK(ln1 == ln0 && memcmp(g_e3l1, g_e3l0, ln0) == 0 && cn1 == cn0 && memcmp(g_e3c1, g_e3c0, cn0) == 0 && memcmp(g_ed->img, g_ufb, g_n) == 0, "same session wrote something");
+    g_e3runs++;
+  } else {   /* a true ABSENT (wf 4: the old save is on the card) is ABSENT again once the save is reloaded */
+    CHK(g_nconfirm == 1 && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1 && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 0, "after reopen: conf %d notdone %d pending %d (want ABSENT)", g_nconfirm, ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE), ndlg_eq(PDNA_SIDECAR_PENDING_TITLE));
+    CHK(r == BANK_DOWN_REFUSED && ln1 == ln0 && cn1 == cn0, "ABSENT+no after reopen wrote something");
+    g_e3reopen++;
+  }
+}
+
 
 /* wf 5 = a really-landed UNKNOWN (card holds the mon, entry PENDING); wf 4 = a not-landed UNKNOWN (card old, entry PENDING) */
 static bool make_pending(int wf) {
@@ -463,6 +492,7 @@ int main(void) {
     int rr = do_bridge(false); CHK(rr == BANK_DOWN_LANDED, "ref did not land");
     memcpy(g_ref, g_ed->img, g_n);
     e2(gen, 2, 1); e2(gen, 5, 1); e2(gen, 5, 2);
+    e3(gen, 2, false); e3(gen, 5, false); e3(gen, 4, true);
     uf_walk(gen); uf_scen(gen); uf_cuts(gen);
     for (int copy = 0; copy <= 1; copy++) for (g_seed = 0; g_seed <= 1; g_seed++) {
       (void)one(gen, copy, 0, 0, 0, g_ref, true); total_runs++;
@@ -479,6 +509,7 @@ int main(void) {
   printf("B485 arms (PRESENT+no PRESENT+yes ABSENT+yes ABSENT+no B6 CANNOT M2 streamed): %d %d %d %d %d %d %d %d; virgin boxes red %d gold %d; cut runs %d (skipped %d)\n",
          g_ufreach[0], g_ufreach[1], g_ufreach[2], g_ufreach[3], g_ufreach[4], g_ufreach[5], g_ufreach[6], g_ufreach[7], g_virgin[1], g_virgin[2], g_uf_cutruns, g_uf_skips);
   CHK(g_e2runs == 6, "E2 ran %d cases (want 6)", g_e2runs);
+  CHK(g_e3runs == 4 && g_e3reopen == 2, "E3 ran %d same-session / %d reopen cases (want 4 / 2)", g_e3runs, g_e3reopen);
   printf("bridge sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);
   return g_failn ? 1 : 0;
 }
@@ -506,7 +537,7 @@ def build(variant: str, sl: dict, wall_mutant: bool = False) -> Path:
     mid = (ps.MID.replace("%UNK%", sl["unk"]).replace("%PERSIST%", sl["persist"]).replace("%GATES%", gates))
     gate = bridge_gate_src(GEN12.read_text(), wall_mutant)
     body = (ps.PRE + sl["heal"] + sl["undo"] + sl["claim"] + EXTRA + mid + sl["write"] + sl["settle"] + sl["unf"] + sl["bunf"] +
-            DRIVER.replace("%CORPUS%", str(CORPUS)).replace("%BRIDGEGATE%", gate).replace("%FORGOT%", sl.get("forgot", FORGOT_LINE)))
+            DRIVER.replace("%CORPUS%", str(CORPUS)).replace("%BRIDGEGATE%", gate).replace("%FORGOT%", sl.get("forgot", FORGOT_LINE)).replace("%FRESHCLR%", sl.get("freshclr", "g_gb_card_unsure = false;")))
     c = d / "harness.c"
     c.write_text(body)
     obj = d / "harness.o"
@@ -536,7 +567,11 @@ def mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
         ("M1 undo unconditionally on !ok (= main)", "settle", ps.mutate(s, undo_guard, "if (!copy) xfer_down_undo(path, g_ed->sidecar);"), False, True),
         *uf_mutants(sl),
         ("M9 undo ignores a replaced earlier PENDING entry (drop && !prior_pending; = the c516c60e lane code)", "settle",
-         ps.mutate(s, undo_guard, "if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"), False, True),
+         ps.mutate(s, undo_guard, "if (!copy && !maybe_on_card) xfer_down_undo(path, g_ed->sidecar);"), False, False),   # part 4: EQUIVALENT now (prior_pending is true only for a PENDING entry the unfinished check already settled/refused/forgot; see the report)
+        ("D1 flag never set (TMP_ONLY / UNKNOWN leave the walk trusting the rolled-back image)", "persist",
+         ps.mutate(ps.mutate(p, "      g_gb_card_unsure = true;                    /* part 4: the open image may differ from the card until the save is reloaded */\n", ""),
+                   "          g_gb_card_unsure = true;                    /* part 4: RAM was rolled back, the card may hold the edit */\n", ""), False, True),
+        ("D2 flag never cleared on reopen", "freshclr", "(void)0;", False, True),
         ("M2 never undo", "settle", ps.mutate(s, undo_guard, "if (0) xfer_down_undo(path, g_ed->sidecar);"), False, True),
         ("M3 claim-now also on !ok", "settle",
          ps.mutate(s, "  if (!ok) {\n", "  if (!ok) {\n    if (!copy) " + claim + "\n"), False, True),
@@ -612,6 +647,9 @@ def run_all() -> int:
     check(ok3, "B485 pin: the real bridge must run gb_bridge_unfinished before xfer_down_write and force prior_pending = false after an ABSENT yes")
     noforget = ps.mutate(bridge_real, "if (forgot) prior_pending = false;", "(void)forgot;")
     check("if (forgot) prior_pending = false;" not in noforget, "B6 pin mutant did not change the real bridge")
+    # part 4 pins on the REAL source: the walk answers CANNOT CHECK on the flag; the flag is set at both persist sites and cleared at the mount and the discard re-read
+    check(re.search(r"gb_unfinished_where\([^)]*\) \{\n  GbSession\* s = &g_ed->s;\n  if \(g_gb_card_unsure\) return -1;", text) is not None, "part 4 pin: gb_unfinished_where must return -1 first on the flag")
+    check(text.count("g_gb_card_unsure = true;") == 2 and text.count("g_gb_card_unsure = false;") == 3, "part 4 pin: set/clear sites moved (want 2 set, 3 false incl. the declaration)")
     for label, key, body, wall, red_expected in mutants(sl):
         s2 = dict(sl)
         if key == "forgot":
@@ -619,8 +657,7 @@ def run_all() -> int:
         s2[key] = body
         exe = build("mut_" + re.sub(r"\W+", "_", label.split()[0]), s2, wall_mutant=wall)
         rc2, out2 = run(exe)
-        # the E2 same-session cases fail on the lane's own code today (the open-RAM walk cannot see a card that kept the mon; see the lane report):
-        # a mutant counts RED only by a FAIL line that is NOT an E2 line, so the baseline failure cannot mask a mutant that no test sees.
+        # a mutant counts RED only by a FAIL line that the unmutated sweep did not print (base_fails is empty since part 4).
         own = [ln.strip() for ln in out2.splitlines() if ln.startswith("  FAIL") and ln.strip() not in base_fails]
         red = rc2 != 0 and bool(own)
         first = own[0] if own else "(no FAIL line outside the E2 baseline)"

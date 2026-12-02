@@ -3348,6 +3348,11 @@ gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path, bool 
   else              app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
 }
 
+/* P470-GBRET part 4: set when a Game Boy save write in this session ended with the bytes maybe on the card but the RAM image rolled back
+ * or unproven (TMP_ONLY, UNKNOWN). The open RAM image no longer matches the card, so gb_unfinished_where must not answer ABSENT from it.
+ * Cleared only when the save is reloaded from the card (the mount, or a discard that re-reads the file). */
+static bool g_gb_card_unsure = false;
+
 /* P470-GBRET (B468/B485) steps 7-8: is an unfinished transfer's Pokemon on the OPEN Game Boy save? Walks every box and the party
  * with the exact matcher (xr_slot_is_entry: species, nickname and EXP >= the written ones, never a bare key hit). 1 = PRESENT
  * (box and slot set), 0 = ABSENT, -1 = CANNOT CHECK (a list that will not load, a slot that answers UNSURE). A box is skipped as
@@ -3356,6 +3361,7 @@ gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path, bool 
 static int __attribute__((noinline))
 gb_unfinished_where(uint64_t key, int idx, int kind, uint32_t len, int* box, int* slot) {
   GbSession* s = &g_ed->s;
+  if (g_gb_card_unsure) return -1;   /* part 4: the RAM image is not the card's bytes after a TMP_ONLY / UNKNOWN write: CANNOT CHECK */
   bool resident = s->open && s->img != NULL;
   int nb = gbs_nboxes(s), pb = gbs_party_box(s);
   bool unsure = false;
@@ -5272,6 +5278,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
                                                      * transfer rolls back (P8 A3 F2) because its caller undoes the other side on false */
       const bool xs = gb_unknown_rolls_back(what_for_log);
       if (maybe_on_card) *maybe_on_card = true;   /* B469: the card did not answer, the bytes may be on it */
+      g_gb_card_unsure = true;                    /* part 4: the open image may differ from the card until the save is reloaded */
       if (xs) gb_rollback();
       snd_error();
       msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2);
@@ -5282,6 +5289,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
       switch (w) {
         case SF_WHERE_TMP_ONLY:                     /* the loud one: no .sav on the card */
           if (maybe_on_card) *maybe_on_card = true;   /* B469: the verified bytes are in .tmp; the user may rename it */
+          g_gb_card_unsure = true;                    /* part 4: RAM was rolled back, the card may hold the edit */
           siprintf(l1, "Edit is in %.28s.tmp", nm);
           msg_wait(PDNA_GBEDIT_TMPONLY_TITLE, UI_WARN, l1, PDNA_GBEDIT_TMPONLY_L2);
           break;
@@ -5369,6 +5377,7 @@ void gb_discard_staged(void) {
     return;
   }
   log_line("gb exit: discarded, card re-read (%lu B)", (unsigned long)got);   /* P8 4440: the success is logged too */
+  g_gb_card_unsure = false;   /* P470-GBRET part 4: RAM is the card's bytes again */
   gb_relatch();
   app_gb_discarded();
 #endif
@@ -6990,6 +6999,7 @@ int pdna_gen12_show_image(const char* path, uint8_t* img, uint32_t len,
    * here is news worth logging — and the session simply stays read-only. */
   g_ed = 0;
   g_tail_lent = false;      /* U2b review 0b: a fresh visit never starts on loan */
+  g_gb_card_unsure = false; /* P470-GBRET part 4: the image was just read from the card */
   if (pristine && path) {
     memcpy(pristine, img, len);
     GbsStatus st = gbs_open(&ed->s, img, len, ed->scratch, sizeof ed->scratch);
