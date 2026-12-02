@@ -208,6 +208,7 @@ is a desktop GUI. Export on the cart, render on the PC, share the video.
   screen — never as a success.
 - A save the tool recognises as damaged (a 64 KiB dump that grew, two slots that disagree) opens
   on its intact slot and says so.
+- A save slot whose sections do not match the game's own sizes opens read-only (the game would not load it either).
 - All of PokeDNA's files live in **one folder**, `/PokeDNA/` (config, log, bank, journal, transfer
   ledger, battle exports, art cache). Uninstalling is deleting one folder.
 - **Keep your own backups anyway.** Editing save data can corrupt it.
