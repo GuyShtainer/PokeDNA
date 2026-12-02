@@ -31,7 +31,7 @@ def body(t: str, name: str) -> str:
 def pins(main: str, gen12: str, app: str) -> dict:
     ma, g12, ja = strip(main), strip(gen12), strip(app)
     load, gbo = body(ma, "app_journal_load"), body(ma, "app_gb_journal_open")
-    op, ogb = body(ja, "jrnapp_open"), body(ja, "jrnapp_open_gb")
+    op, ogb = body(ja, "jrnapp_open"), body(ja, "ja_open_gb")   # P470-HIST: jrnapp_open_gb(_compat) are thin calls to ja_open_gb
     return {
         "P1 the Gen-3 caller passes the save's path": "app_can_edit(), g_path)" in load,
         "P2 the GB caller hands its path on to the compat open": "app_can_edit(), path)" in gbo,
@@ -39,11 +39,12 @@ def pins(main: str, gen12: str, app: str) -> dict:
         "P4 both callers log a withheld offer": "app_journal_owner_log();" in load and "app_journal_owner_log();" in gbo,
         "P5 the owner is read only in ja_open_bound, past both write_ok gates":
             ja.count("ja_own_read();") == 1 and "ja_own_read();" in body(ja, "ja_open_bound")
-            and op.index("!write_ok") < op.index("ja_open_bound") and ogb.index("!write_ok") < ogb.index("ja_open_bound"),
+            and op.index("!write_ok") < op.index("ja_open_adopt") and ogb.index("!write_ok") < ogb.index("ja_open_adopt"),
         "P6 the owner is written only before a record write (flush, chain)":
-            ja.count("ja_own_gate()") == 2 and ja.count("ja_own_sync()") == 1   # the two call sites; the one sync call is inside the gate
+            ja.count("ja_own_gate()") == 3 and ja.count("ja_own_sync()") == 1   # the three call sites (flush, chain, the adoption prepare); the one sync call is inside the gate
             and body(ja, "jrnapp_flush").index("!ja_own_gate()") < body(ja, "jrnapp_flush").index("jrn_flush(&s_j)")
             and body(ja, "jrnapp_chain").index("!ja_own_gate()") < body(ja, "jrnapp_chain").index("jrn_chain_record(")
+            and body(ja, "ja_prepare").index("!ja_own_gate()") < body(ja, "ja_prepare").index("ja_redirect_key(nk)")   # P470-HIST: owner record BEFORE the redirect
             and "ja_own_sync()) return 1" in body(ja, "ja_own_gate") and "return 0;" in body(ja, "ja_own_gate"),
         "P7 the offer and the cut-off both honour the owner": ja.count("s_own.other) return 0") == 2,
     }
@@ -59,6 +60,7 @@ def main() -> int:
         ("main", "app_journal_owner_log();", "", "P4"),
         ("app", "ja_own_read();                                            /* only", "/* only", "P5"),
         ("app", "  if (!ja_own_gate()) { rmbl_resume(); return JRN_E_IO; }    /* the owner record lands before the first record of the session */\n  rc = jrn_flush(&s_j);", "  rc = jrn_flush(&s_j);\n  if (!ja_own_gate()) { rmbl_resume(); return JRN_E_IO; }", "P6"),
+        ("app", "    if (!ja_own_gate()) { rmbl_resume(); return JRN_E_IO; }\n    s_own.adopt = 0;\n  }\n  if (rc == JRN_OK && have_key) ja_redirect_key(nk);", "    s_own.adopt = 0;\n  }\n  if (rc == JRN_OK && have_key) ja_redirect_key(nk);\n  if (rc == JRN_OK && have_key && !ja_own_gate()) return JRN_E_IO;", "P6"),   # M6: the redirect lands before the owner record
         ("app", "s_own.other) return 0;   /* 4250: the history", ") return 0;   /* 4250: the history", "P7"),
         ("app", "  s_state = JA_ERROR;\n  return 0;\n}", "  s_state = JA_ERROR;\n  return 1;\n}", "P6"),   # R2: the gate turns the journal off but lets the record through
     ]

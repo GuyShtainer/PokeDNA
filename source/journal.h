@@ -108,7 +108,8 @@
  * THE KEY (jrn_key64): FNV-1a 64 over the CANONICAL name bytes -- everything before the first 0xFF Gen-3
  * terminator, so the 0xFF padding of the name field and garbage after the terminator never move the key --
  * then TID, SID (u16 LE each), gender and frlg as BOOLEANS (0 or non-zero, hashed as 0 / 1). frlg = 0 is the
- * Ruby/Sapphire/Emerald layout, 1 the FireRed/LeafGreen layout: the two layouts never share a journal. */
+ * Ruby/Sapphire/Emerald layout, 1 the FireRed/LeafGreen layout: the two layouts never share a journal.
+ * THE DIRECTORY KEY is jrn_key_path(identity key, save path): the identity key folded with the save's path (see jrn_key_path). */
 
 /* Record: [0..3] 'PDJR' | [4..5] len | [6] flags (bit0 crossed, bits4-5 kind) |
  * [7] nspans | [8..11] seq | [12..15] parent | [16..19] aux | [20..23] pre_hash |
@@ -258,6 +259,9 @@ uint32_t jrn_crc32_update(uint32_t crc, const void* data, uint32_t n); /* chaina
  * arguments only. */
 uint64_t jrn_key64(const uint8_t* name, uint8_t name_len, uint16_t tid, uint16_t sid,
                    uint8_t gender, uint8_t frlg);
+/* The DIRECTORY key (P470-HIST, B486): jrn_key_path(identity key, save path) -- each save file keeps its own history. NULL / "" path =
+ * the identity key unchanged. Case-folded, 255 bytes at most. */
+uint64_t jrn_key_path(uint64_t key, const char* path);
 void     jrn_key_hex(uint64_t key, char out[17]);        /* 16 lowercase hex digits + NUL */
 
 /* The frozen-timestamp hook. GBA get_fattime (slice 2) and the host RAM disk both return

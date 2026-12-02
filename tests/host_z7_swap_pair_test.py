@@ -213,8 +213,8 @@ def main() -> int:
     G = "gb_jkey.c"
     must_fail("gb", "A10", "GB guard dropped", [(J, "if (s_ai.slot < 0) return 0;                                /* Game Boy: no 80-byte slots, swaps are refused outright */", ""), (J, "return s_ai.slot >= 0 && r->kind", "return r->kind")])
     must_fail("gb", "B1", "no 0xFF escape", [(G, "if (legacy || !has_ff) {", "if (1) {")])
-    must_fail("gb", "B2", "compat never probes the old key", [(J, "legacy == key || s_j.ring != 0) return st;", "legacy == key || s_j.ring != 0 || 1) return st;")])
-    must_fail("gb", "B3", "adopt without the anchor check", [(J, " && (s_j.anchor == JRN_ANCHOR_MATCH || s_j.anchor == JRN_ANCHOR_BRANCH)) {", ") {")])
+    must_fail("gb", "B2", "compat never probes the old key", [(J, "if (pr == 0 && legacy && legacy != id) pr = ja_probe(r, legacy);", "if (0 && pr == 0 && legacy && legacy != id) pr = ja_probe(r, legacy);")])
+    must_fail("gb", "B3", "adopt without the anchor check", [(J, "  return (s_j.anchor == JRN_ANCHOR_MATCH && jrn_cursor(&s_j) != 0) || s_j.anchor == JRN_ANCHOR_BRANCH;", "  return 1;")])
     must_fail("gb", "B4", "escaped-name flag dropped", [(G, "(uint16_t)(GBJ_SID_MARK + (unsigned)g), has_ff, 0);", "(uint16_t)(GBJ_SID_MARK + (unsigned)g), 0, 0);")])
     must_fail("gb", "B5", "redirect never written", [(J, "  if (nk == s_key) return;\n  rc = jrn_redirect_write", "  if (1) return;\n  rc = jrn_redirect_write")])
     run_queue()

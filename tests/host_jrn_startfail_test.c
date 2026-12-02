@@ -43,11 +43,11 @@ static int read_pc(void) {
   }
   return 1;
 }
-/* the journal directory key exactly as jrn_app.c's ja_key derives it (Gen 3, not FRLG) */
+/* the journal directory key exactly as jrn_app.c derives it (P470-HIST: identity key folded with the save path; Gen 3, not FRLG) */
 static uint64_t key_of(void) {
   uint16_t tid = (uint16_t)(sb2[SB2_OFF_TRAINER_ID] | (sb2[SB2_OFF_TRAINER_ID + 1] << 8));
   uint16_t sid = (uint16_t)(sb2[SB2_OFF_TRAINER_ID + 2] | (sb2[SB2_OFF_TRAINER_ID + 3] << 8));
-  return jrn_key64(sb2 + SB2_OFF_PLAYER_NAME, 8, tid, sid, sb2[SB2_OFF_GENDER], 0u);
+  return jrn_key_path(jrn_key64(sb2 + SB2_OFF_PLAYER_NAME, 8, tid, sid, sb2[SB2_OFF_GENDER], 0u), "/PokeDNA/t.sav");
 }
 /* a segment header a newer build would have left: valid magic + crc, unknown version (the journal_test t_version_foreign shape) */
 static void plant_foreign(uint64_t key, unsigned seg) {

@@ -111,6 +111,19 @@ uint64_t jrn_key64(const uint8_t* name, uint8_t name_len, uint16_t tid, uint16_t
   return h;
 }
 
+/* The directory key of one save FILE: continue the FNV-1a 64 of the identity key over the path bytes (ASCII 'A'..'Z' folded: FAT
+ * names are case-insensitive), at most 255 bytes. NULL / "" = the identity key unchanged (the old one-ring-per-trainer layout). */
+uint64_t jrn_key_path(uint64_t key, const char* path) {
+  uint32_t i;
+  if (!path) return key;
+  for (i = 0; i < 255u && path[i]; i++) {
+    uint8_t c = (uint8_t)path[i];
+    if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + ('a' - 'A'));
+    key = fnv_byte(key, c);
+  }
+  return key;
+}
+
 void jrn_key_hex(uint64_t key, char out[17]) {
   static const char hx[] = "0123456789abcdef";
   int i;
