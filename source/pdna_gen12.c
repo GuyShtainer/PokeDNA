@@ -2388,15 +2388,15 @@ gb_lift_bag_has(uint8_t id) {
   return false;
 }
 
-/* Opens the ledger of `have`, resolves its G3_HOME entry into g_ed->sidecar; returns the index (>= 0) or -1. */
+/* Opens the ledger of `have`, resolves its `kind` entry (G3_HOME, or the NATIVE_HOME bridge entry) into g_ed->sidecar; returns the index (>= 0) or -1. */
 static int __attribute__((noinline))
-gb_lift_open(const GbEditMon* have, uint32_t* len, char* path, GbscEntry* e) {
+gb_lift_open(const GbEditMon* have, int kind, uint32_t* len, char* path, GbscEntry* e) {
   uint8_t dv4[4] = {
     gb_get_dv(have, GB_ATK), gb_get_dv(have, GB_DEF), gb_get_dv(have, GB_SPE), gb_get_dv(have, GB_SPC)
   };
   uint64_t key = gbsc_key(have->gen, gb_get_otid(have), dv4, have->otname);
   if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, len, path) != SF_OK || gbsc_count(g_ed->sidecar, *len) < 0) return -1;
-  int idx = xr_resolve_home(g_ed->sidecar, *len, have, XR_KIND_G3_HOME, gb_get_species_dex(have));
+  int idx = xr_resolve_home(g_ed->sidecar, *len, have, kind, gb_get_species_dex(have));
   if (idx < 0 || !gbsc_get(g_ed->sidecar, *len, idx, e)) return -1;
   return idx;
 }
@@ -2405,7 +2405,7 @@ gb_lift_open(const GbEditMon* have, uint32_t* len, char* path, GbscEntry* e) {
 static bool __attribute__((noinline))
 gb_lift_set_item_out(const GbEditMon* have, bool out) {
   uint32_t len = 0; char path[GBSC_PATH_MAX]; GbscEntry e;
-  int idx = gb_lift_open(have, &len, path, &e);
+  int idx = gb_lift_open(have, XR_KIND_G3_HOME, &len, path, &e);
   if (idx < 0 || gbsc_set_item_out(g_ed->sidecar, len, idx, out) != 0) return false;
   rmbl_pause();
   SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);
@@ -2417,18 +2417,40 @@ gb_lift_set_item_out(const GbEditMon* have, bool out) {
 
 /* Called by gb_release_up_hook after gbs_delete succeeded, before the persist. false = refuse the lift (the image
  * was rolled back). *took = one item was taken out of the Items pocket (the caller rewrites item_out = 1 if the lift
- * then provably does not land). Not in the pocket / no entry / ledger unreadable -> no write at all. */
+ * then provably does not land). Not in the pocket / no entry / ledger unreadable -> no write at all.
+ * P470-GBRET part 3 (bridge-review I4): the mon was in hand on THIS save, so an earlier transfer that left its entry PENDING
+ * (the settle/claim write failed) DID land: the same single ledger write settles it (G3_HOME -> NONE, a NATIVE_HOME/ABROAD_GB
+ * bridge entry -> CLAIMED) together with item_out. The settle stays even if the GB write then fails. A refused lift never gets here. */
 static bool __attribute__((noinline))
 gb_lift_ledger(const GbEditMon* have, bool* took) {
   *took = false;
-  if (!g_ed || have->gen != GB_GEN1) return true;
+  if (!g_ed) return true;
   uint32_t len = 0; char path[GBSC_PATH_MAX]; GbscEntry e;
-  if (gb_lift_open(have, &len, path, &e) < 0 || e.kind != XR_KIND_G3_HOME || !e.item_out) return true;
+  int kind = XR_KIND_G3_HOME;
+  int idx = gb_lift_open(have, kind, &len, path, &e);
+  if (idx < 0) {   /* a bridged mon: the NATIVE_HOME entry gb_bank_down_bridge wrote */
+    kind = XR_KIND_NATIVE_HOME;
+    idx = gb_lift_open(have, kind, &len, path, &e);
+    if (idx >= 0 && e.direction != XR_DIR_ABROAD_GB) idx = -1;
+  }
+  if (idx < 0) return true;
+  const bool settle = (e.state == XR_STATE_PENDING);
+  uint8_t id = 0;
+  bool item = false;   /* Gen 1 only, a G3_HOME entry with item_out set, the item still in the Items pocket */
   PkMon orig;
-  if (!pk_decode_mon(e.original80, false, &orig)) return true;
-  uint8_t id = g3gb_item_to_gb1(orig.heldItem);
-  if (orig.heldItem == 0 || id == 0 || !gb_lift_bag_has(id)) return true;   /* used / in the Item PC / never there */
-  if (!gb_lift_set_item_out(have, false)) return true;   /* ledger write refused: nothing taken; item_out stays 1, the item stays in the bag */
+  if (kind == XR_KIND_G3_HOME && have->gen == GB_GEN1 && e.item_out && pk_decode_mon(e.original80, false, &orig) && orig.heldItem != 0) {
+    id = g3gb_item_to_gb1(orig.heldItem);
+    item = id != 0 && gb_lift_bag_has(id);   /* else used / in the Item PC / never there */
+  }
+  if (!settle && !item) return true;
+  if (settle && gbsc_set_state(g_ed->sidecar, len, idx, kind == XR_KIND_G3_HOME ? XR_STATE_NONE : XR_STATE_CLAIMED) != 0) return true;
+  if (item && gbsc_set_item_out(g_ed->sidecar, len, idx, false) != 0) return true;
+  rmbl_pause();
+  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle and item_out together */
+  rmbl_resume();
+  if (wst != SF_OK) { log_line("gen12: lift: ledger write failed for %s", path); return true; }   /* nothing taken; entry unchanged, the item stays in the bag */
+  app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
+  if (!item) return true;
   bool had = false;
   GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);
   if (bst != GBB_OK) {
