@@ -80,11 +80,19 @@ def checks(main, gen3, gen12):
         g12.count("gb_lift_ro_why()") == 3 and order(helper, "app_save_locked()", "PDNA_GB_LIFT_WHY_SAVE", "app_rom_hack_active()", "PDNA_GB_LIFT_WHY_OMEGA")
         and g12.count("PDNA_GB_LIFT_WHY_OMEGA") == 1
         and "bool app_save_locked(void) { return g_vinfo.valid && g_vinfo.game_loads_other; }" in m)
-    # W8 (D-1): once g_game is known, the exact per-game sizes (RS 2192/3136, FRLG 3876/3816, Emerald 3884/3848) lock the slot
+    # W8 (D-1 + fix2): once g_game is known, the exact per-game sizes (RS 2192/3136, FRLG 3876/3816, Emerald 3884/3848) lock the slot;
+    # the mapping lives in ONE pure helper (gen3_exact_ok_for, tested through real detection in zs354) and pdna_main only calls it.
+    elk = body(m, "exact_lock_check")
+    exf = body(g, "gen3_exact_ok_for")
     out["W8 exact per-game sector lock after g_game"] = (
-        re.search(r"g_game = g_frlg[^;]*;[^{]*\{[^}]*z0 = g_game == PK_FRLG \? 3876u : g_game == PK_RS \? 2192u : 3884u;"
-                  r"[^}]*z4 = g_game == PK_FRLG \? 3816u : g_game == PK_RS \? 3136u : 3848u;"
-                  r"[^}]*gen3_slot_exact_ok\(g_save, sz, g_vinfo.slot, z0, z4\)[^}]*ours_rejected = true; g_vinfo.game_loads_other = true; save_slot_warn\(\);", m, re.S) is not None)
+        re.search(r"g_game = g_frlg[^;]*;[^{]*exact_lock_check\(sz\);", m, re.S) is not None
+        and re.search(r"if \(gen3_exact_ok_for\(g_save, sz, g_vinfo\.slot, g_frlg, \(int\)g_vinfo\.version_guess, tie, g_sb1, g_sb2\)\) return;"
+                      r"[^}]*ours_rejected = true; g_vinfo\.game_loads_other = true;[^}]*if \(!g_vinfo\.damaged_fallback\) save_slot_warn\(\);", elk, re.S) is not None
+        and "g_vinfo.bases_em == g_vinfo.bases_rs" in elk
+        and re.search(r"if \(frlg && sb2 != NULL && rd32\(sb2 \+ SB2_OFF_ENCRYPT_KEY\) == 1u\) return gen3_slot_exact_ok\(save, size, slot, 3876u, 3816u\);"
+                      r"\s*if \(version_guess == \(int\)G3_VER_RS\) return gen3_slot_exact_ok\(save, size, slot, 2192u, 3136u\);"
+                      r"\s*if \(bases_tie\) return gen3_weak_em_exact_ok\(save, size, slot, sb1, sb2\);"
+                      r"\s*return gen3_slot_exact_ok\(save, size, slot, 3884u, 3848u\);", exf) is not None)
     return out
 
 
@@ -127,8 +135,9 @@ def main():
     mutant("zero-tail check dropped", "gen3", "if (sec[t] != 0) return false;", "if (sec[t] != 0) continue;", "W6")
     mutant("a GB-lift site back to the bare Omega fallback", "gen12", "    return gb_lift_ro_why();\n  GbsStatus", "    return app_rom_hack_active() ? PDNA_ROMHACK_NOTE : PDNA_GB_LIFT_WHY_OMEGA;\n  GbsStatus", "W7")
     mutant("locked-save term dropped from the helper", "gen12", "app_save_locked() ? PDNA_GB_LIFT_WHY_SAVE : ", "", "W7")
-    mutant("RS id-4 size wrong in the exact lock", "main", "g_game == PK_RS ? 3136u : 3848u", "g_game == PK_RS ? 3848u : 3848u", "W8")
-    mutant("exact lock call dropped", "main", "!gen3_slot_exact_ok(g_save, sz, g_vinfo.slot, z0, z4)", "false", "W8")
+    mutant("RS id-4 size wrong in the exact lock", "gen3", "(int)G3_VER_RS) return gen3_slot_exact_ok(save, size, slot, 2192u, 3136u);", "(int)G3_VER_RS) return gen3_slot_exact_ok(save, size, slot, 2192u, 3848u);", "W8")
+    mutant("exact lock call dropped", "main", "if (gen3_exact_ok_for(g_save, sz, g_vinfo.slot, g_frlg, (int)g_vinfo.version_guess, tie, g_sb1, g_sb2)) return;", "return;", "W8")
+    mutant("tied-bases weak-Emerald step dropped", "gen3", "  if (bases_tie) return gen3_weak_em_exact_ok(save, size, slot, sb1, sb2);\n", "", "W8")
     print("host_omega_wording_sites_test: %s" % ("all pins hold, every mutant red" if not bad else "%d FAILED" % bad))
     return 1 if bad else 0
 

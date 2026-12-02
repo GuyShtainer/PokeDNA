@@ -495,6 +495,41 @@ bool gen3_slot_exact_ok(const uint8_t* save, uint32_t size, int slot, uint16_t s
   return true;
 }
 
+/* P470 LOCK FIX 2 (finding 1): version_guess falls back to "key != 0 -> Emerald" on tied secret-base counts, which a Ruby/
+ * Sapphire save with Battle Tower data at SB2 0xAC (or an FRLG save with an empty party) trips. So Emerald's sizes
+ * (3884/3848) are used for the lock only on a POSITIVE Emerald marker: Emerald XORs money (SB1 0x490, u32) and coins
+ * (0x494, u16) with the SB2 key, so a raw value past its game cap that decodes in range is Emerald. Otherwise demand RS
+ * sizes, or FRLG sizes when FRLG's own marker holds (key word 1 at 0xAC, money at SB1 0x290 XOR the key at SB2 0xF20).
+ * Numbers from the pret/PKHeX layouts; no code taken. */
+bool gen3_weak_em_exact_ok(const uint8_t* save, uint32_t size, int slot, const uint8_t* sb1, const uint8_t* sb2) {
+  if (save == NULL || sb1 == NULL || sb2 == NULL) return false;
+  uint32_t key = rd32(sb2 + SB2_OFF_ENCRYPT_KEY), money = rd32(sb1 + 0x490);
+  uint16_t coins = rd16(sb1 + 0x494);
+  /* Both decodes must be in range (a genuine Emerald always decodes both), and at least one RAW value must be out of
+   * range (else a plain RS save with a tiny key word would pass). The report's either-marker form let a stray 0xAC
+   * word plus an FRLG coins field of 0xFFFF fake a marker (random-image harness, 1 wrong unlock in 160k). */
+  bool em_sure = (money ^ key) <= 999999u && (uint16_t)(coins ^ (uint16_t)key) <= 9999u &&
+                 (money > 999999u || coins > 9999u);
+  if (em_sure) return gen3_slot_exact_ok(save, size, slot, 3884u, 3848u);
+  uint32_t fkey = rd32(sb2 + 0xF20), fmoney = rd32(sb1 + 0x290);
+  bool fr_sure = key == 1u && (fmoney ^ fkey) <= 999999u && fmoney > 999999u;
+  return gen3_slot_exact_ok(save, size, slot, 2192u, 3136u) ||
+         (fr_sure && gen3_slot_exact_ok(save, size, slot, 3876u, 3816u));
+}
+
+/* The one place the game is mapped to the exact sizes (pdna_main calls it; zs354 pins it through real detection).
+ * frlg = pk_read_party_auto's verdict, version_guess = Gen3SaveInfo's; bases_tie = bases_em == bases_rs. */
+bool gen3_exact_ok_for(const uint8_t* save, uint32_t size, int slot, bool frlg, int version_guess, bool bases_tie,
+                       const uint8_t* sb1, const uint8_t* sb2) {
+  /* FRLG sizes only on FRLG's own marker (SB2 0xAC = 1 at new game): pk_read_party_auto reads an RSE save with an empty
+   * party as FRLG (the probe sees mapView bytes at 0x38), and FRLG sizes would then unlock a slot the game rejects.
+   * Without the marker the verdict falls through to the version guess. The NULL test is a precondition (R5/R7). */
+  if (frlg && sb2 != NULL && rd32(sb2 + SB2_OFF_ENCRYPT_KEY) == 1u) return gen3_slot_exact_ok(save, size, slot, 3876u, 3816u);
+  if (version_guess == (int)G3_VER_RS) return gen3_slot_exact_ok(save, size, slot, 2192u, 3136u);
+  if (bases_tie) return gen3_weak_em_exact_ok(save, size, slot, sb1, sb2);
+  return gen3_slot_exact_ok(save, size, slot, 3884u, 3848u);
+}
+
 bool gen3_parse_into(const uint8_t* save, uint32_t size, Gen3SaveInfo* out,
                      uint8_t* sb1_scratch) {
   memset(out, 0, sizeof(*out));
@@ -543,6 +578,7 @@ bool gen3_parse_into(const uint8_t* save, uint32_t size, Gen3SaveInfo* out,
     bool ours_ok  = slot_game_ok(save, size, slot, &ls, true);
     /* D-2: the game's own 0 / 0xFFFFFFFF rule (a counter of -1 is OLDER than 0, wrapped); a plain tie stays a lock. */
     bool wrap_other_newer = (lo == 0u && ls == 0xFFFFFFFFu), wrap_ours_newer = (ls == 0u && lo == 0xFFFFFFFFu);
+    out->other_ok         = other_ok;
     out->game_loads_other = other_ok && (!ours_ok || wrap_other_newer || (!wrap_ours_newer && lo >= ls));
     out->ours_rejected    = other_ok && !ours_ok;
     /* P470 LOCK F5 (3640): the game reads the slot gSaveCounter % 2 (pret CopySaveSlotData), the counter being the
