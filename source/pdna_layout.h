@@ -1736,11 +1736,12 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_SIDECAR_ITEMSTAY_TITLE  "ITEM STAYED BEHIND"
 #define PDNA_SIDECAR_ITEMSTAY_L1     "The bag had no room, so the"
 #define PDNA_SIDECAR_ITEMSTAY_L2     "item stayed behind."
-/* P470-PASTE step 4: a paste whose own undo also failed leaves a PENDING ledger entry (never removable); the
- * retry of the same Pokemon names it instead of the AMBIG wording. */
+/* P470-PASTE step 4: a PENDING ledger entry (never removable) is left by a paste whose settle or whose own undo write failed; the
+ * paste may or may not have landed. The retry of the same Pokemon names it instead of the AMBIG wording (P470-ENDFIX-A: and does
+ * not claim the first transfer failed). */
 #define PDNA_SIDECAR_PENDING_TITLE   "EARLIER TRANSFER"
 #define PDNA_SIDECAR_PENDING_L1      "An earlier transfer of this"
-#define PDNA_SIDECAR_PENDING_L2      "Pokemon did not finish."
+#define PDNA_SIDECAR_PENDING_L2      "Pokemon may not have finished."
 
 /* The transfer-down loss screen (pdna_gen12.c gb_paste_loss_screen): one short line per
  * Gen3ToGbLoss flag set, from a const {flag, text} table -- texts measured here.
@@ -1998,7 +1999,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
   X(PDNA_SET_ROM_NOTSET) X(PDNA_SET_ROM_ARTOFF) X(PDNA_SET_ROM_GBONLY) X(PDNA_SET_ROM_MAPONLY) X(PDNA_SET_ROM_LONGEST_KIND)
 /* #397: the History screen's discarded-branch wording (pdna_hist.c h_row). FORK row: "<+|-> <n> discarded branch(es)" fitted into 150 px at x=13;
  * a sibling row's right label is "discarded" (right-aligned at UI_SCR_W-6, never wider than the "other branch" it replaces). */
-#define PDNA_UNDO_OUTSIDE     "Save edited elsewhere."   /* P470-NOTICE: 22 chars: the toast / History line when the history cannot reach this save's state */
+#define PDNA_UNDO_OUTSIDE     "Save not in history."   /* P470-NOTICE: 20 chars: the toast / History line when the history cannot reach this save's state (an outside edit, or a step the journal could not record: it names the reachability, not who wrote) */
 #define PDNA_HIST_DISC        "discarded"
 #define PDNA_HIST_DISC_FORK_WORST "- 999 discarded branches"
 #define PDNA_SET_ROW_CLEAR   "Clear backups (this save)"

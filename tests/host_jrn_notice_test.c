@@ -1,9 +1,11 @@
 /* Host test for P470-NOTICE: jrnapp_changed_outside() -- "the save was changed outside PokeDNA". Real jrn_app.c + journal.c over
- * the RAM card. Four scenarios, each followed by ONE recorded step and then an undo:
+ * the RAM card. Five scenarios, each followed by ONE recorded step and then an undo:
  *   fresh card (no history yet)      -> flag false before and after
  *   same image reopened              -> flag false (the image matches the last record)
  *   offline-edited image, same file  -> flag TRUE at open, an undo says NOTHING and the flag stays; clears after the first step
  *   foreign owner (another file)     -> flag false (the history is not this file's, so "changed outside" would be a guess)
+ *   own step whose flush FAILED      -> flag TRUE on reopen: the flag is about REACHABILITY, not authorship, so the text must not say
+ *                                       who wrote it (END-REVIEW D1: PDNA_UNDO_OUTSIDE read "Save edited elsewhere." about PokeDNA's own edit)
  *
  *   cc -std=c11 -Wall -Wextra -Wno-unused-function -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf \
  *      -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source tests/host_jrn_notice_test.c \
@@ -16,6 +18,7 @@
 #include "img_stage.h"
 #include "jrn_app.h"
 #include "savefile.h"
+#include "pdna_layout.h"
 
 void log_line(const char* fmt, ...) { (void)fmt; }
 void rmbl_pause(void) {}
@@ -111,6 +114,24 @@ static void t_foreign(const uint8_t* file) {
   step_then_undo("foreign");
 }
 
+/* END-REVIEW D1: PokeDNA's own step whose journal flush fails (the app drops the rc at pdna_main.c `(void)jrnapp_flush()` and still writes the
+ * .sav). The next open reports the flag TRUE although nothing was edited elsewhere, so the wording is pinned to a claim that stays true. */
+static void t_ownfail(const uint8_t* file) {
+  uint32_t i;
+  CHECK(world(file) && open_as("/PokeDNA/t.sav") && step(900), "ownfail: session 1 records A");
+  CHECK(open_as("/PokeDNA/t.sav"), "ownfail: session 2 opens");
+  for (i = 0; i < 6; i++) pc[1500 + i] = (uint8_t)(pc[1500 + i] ^ 0x22 ^ (uint8_t)i);
+  CHECK(img_stage_sections(&F, &RA, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc), "ownfail: the step stages");
+  rd_fail_all_writes = 1;
+  (void)jrnapp_flush();                                      /* the flush fails; the app goes on and writes the save regardless */
+  rd_fail_all_writes = 0;
+  CHECK(open_as("/PokeDNA/t.sav"), "ownfail: session 3 reopens on PokeDNA's own image");
+  CHECK(jrnapp_changed_outside(), "ownfail: the flag is TRUE (it means 'the history cannot reach this save', whoever wrote it)");
+  CHECK(strstr(PDNA_UNDO_OUTSIDE, "elsewhere") == 0 && strstr(PDNA_UNDO_OUTSIDE, "outside") == 0 && strstr(PDNA_UNDO_OUTSIDE, "edited") == 0,
+        "ownfail: the wording does not blame another party (%s)", PDNA_UNDO_OUTSIDE);
+  CHECK(strcmp(PDNA_UNDO_OUTSIDE, "Save not in history.") == 0, "ownfail: the wording is pinned");
+}
+
 int main(int argc, char** argv) {
   int a;
   static uint8_t file[G3_SAVE_FILE_SIZE];
@@ -125,7 +146,7 @@ int main(int argc, char** argv) {
     if (!gen3_parse_into(file, sizeof file, &info, scratch)) continue;
     slot = info.slot;
     printf("== %s (slot %d)\n", argv[a], slot);
-    t_fresh(file); t_same(file); t_offline(file); t_foreign(file);
+    t_fresh(file); t_same(file); t_offline(file); t_foreign(file); t_ownfail(file);
   }
   printf("%lu checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;

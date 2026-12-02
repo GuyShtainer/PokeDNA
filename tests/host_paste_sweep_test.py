@@ -27,6 +27,9 @@ consume condition (app_xfer_promote), extracted from source, and must RESTORE / 
 gbb_insert_and_write's one `gbb_write(s, &bag)` call goes through gbb_write_seam(), which can write the pocket (a PARTLY
 written image) and then report failure -- the only way to reach GBB_ERR_WRITE.
 
+P470-ENDFIX-A: gb_persist's one card write goes through a seam (hs_write_verified) so the sweep also reaches the rename outcomes
+SF_WHERE_TMP_AND_OLD / TMP_ONLY / NEITHER, and app_can_edit / app_partial_refuse are knobs, so those refusal arms run too (one run each per
+generation, every one asserting: false, image at pristine, no ledger entry, its own dialog, the card as that state says). M13-M16 prove them.
 MUTANTS of the shipped slices (each must be RED): M1 the early refusal restored on FULL (2590); M2 GBB_ERR_WRITE routed to
 stays-behind (F4); M3 the settle call skipped; M4 NONE at birth (PENDING never stamped); M5 the settle keyed on `ok` instead of
 `persisted` (-DPDNA_DELTA build); M6 the PENDING-leftover refusal replaced by the old AMBIG one; M7 the settle before persist; M8/M9 the old NONE-only restore / promote gates (D1); M10-M12 the real gb_persist
@@ -37,13 +40,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "source"
 GEN12 = SRC / "pdna_gen12.c"
 CORPUS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb")
-WORK = Path("/tmp/hp470-paste-sweep")          # private scratch (never shared with another lane's binaries)
+WORK = Path("/nonexistent")                    # set in main(): a private tempfile.mkdtemp, so two lanes (or two runs) never share binaries
 CC = shutil.which("cc")
 
 LIBS = ["xfer_io", "xfer_heal", "xfer_rec", "savefile", "gb_sidecar", "gb_session", "gb_edit", "gb_fields",
@@ -130,6 +134,11 @@ PRE = r'''
 #include "gen3_to_gb.h"
 #include "pdna_layout.h"
 
+/* P470-ENDFIX-A (paste re-check LOW 3): gb_persist's ONE card write goes through this seam, so a run can fault the final swap the way
+ * a card does (see hs_write_verified below); the sidecar's own writes are untouched (the seam passes any other path through). */
+SfStatus hs_write_verified(const char* path, const uint8_t* buf, uint32_t len);
+#define sf_write_verified hs_write_verified
+
 #define UI_WARN 0
 #define PDNA_DIR "/PokeDNA"
 #define PDNA_XFER_DIR PDNA_DIR "/xfer"
@@ -157,7 +166,8 @@ static void  msg_wait(const char* t, unsigned c, const char* a, const char* b) {
   if (g_ndlg < 16) { strncpy(g_dlg[g_ndlg], t, 47); g_dlg[g_ndlg][47] = 0; g_ndlg++; } }
 static void snd_error(void) {} static void snd_deny(void) {}
 static void rmbl_pause(void) {} static void rmbl_resume(void) {}
-bool app_can_edit(void) { return true; }
+static int g_canedit = 1, g_partial = 0, g_wfault = 0;   /* run knobs: app_can_edit, app_partial_refuse, the rename fault (1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER) */
+bool app_can_edit(void) { return g_canedit != 0; }
 void app_xv_cache_invalidate(void) {}
 bool gba_rtc_get(GbaRtcTime* t) { memset(t, 0, sizeof *t); t->year = 2026; t->month = 12; t->day = 1; t->hour = 20; return true; }
 static const char* sf_status_str_(SfStatus s) { return s == SF_OK ? "ok" : "fail"; }
@@ -174,11 +184,30 @@ static void gb_rollback(void) { memcpy(g_ed->img, g_ed->pristine, g_ed->len); }
 '''
 
 MID = r'''
+/* the rename-fault seam. The card ends in one of the three states sf_where_are_the_bytes tells apart, and the call reports SF_ERR_RENAME:
+ *   1 TMP_AND_OLD: .tmp holds the new bytes, the save still holds the OLD ones     (the unlink never landed)
+ *   2 TMP_ONLY   : .tmp holds the new bytes, the save is GONE                       (the unlink landed, the rename did not)
+ *   3 NEITHER    : the save holds the OLD ones, .tmp holds something else (a torn copy) */
+#undef sf_write_verified
+SfStatus hs_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
+  size_t pl = strlen(path);
+  if (!g_wfault || pl < 8 || strcmp(path + pl - 8, "test.sav") != 0) return sf_write_verified(path, buf, len);
+  char tmp[160]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  FIL f; UINT bw = 0; static uint8_t torn[65536];
+  const uint8_t* put = buf;
+  if (g_wfault == 3) { memcpy(torn, buf, len); torn[0] ^= 0xFF; torn[len / 2] ^= 0x5A; put = torn; }
+  if (f_open(&f, tmp, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return SF_ERR_OPEN;
+  f_write(&f, put, len, &bw); f_close(&f);
+  if (g_wfault == 2) f_unlink(path);
+  return SF_ERR_RENAME;
+}
+#define sf_write_verified hs_write_verified
+
 /* stubs for gb_persist's callees (the real gb_persist is SLICED in after this block) */
 typedef struct { int loaded; } Gb12Mount;
 static Gb12Mount* g_m = NULL;
 static int g_bakfail = 0, g_nbackup = 0;     /* backup-fault mode: sf_backup_rolling reports a failure, writes nothing */
-static bool app_partial_refuse(void) { return false; }
+static bool app_partial_refuse(void) { return g_partial != 0; }
 static const char* app_readonly_why(void) { return "ro"; }
 static const char* app_gb_readonly_why(void) { return "ro"; }
 SfStatus sf_backup_rolling(const char* src, char* out, unsigned cap) { (void)src; (void)cap; g_nbackup++; out[0] = 0;
@@ -353,6 +382,37 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
   return fired;
 }
 
+/* P470-ENDFIX-A (paste re-check LOW 3): the refusal arms the random-fault sweep cannot reach. fm: 1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER
+ * (the rename fault seam), 4 app_can_edit false, 5 app_partial_refuse true. Every one must: return false, leave the image at pristine,
+ * leave NO ledger entry (the paste's own undo ran), name itself in its dialog, and leave the card as that state says. */
+static int g_reach[6];
+static void one_fault(int gen, int fm) {
+  static const char* const nm[6] = { "", "TMP_AND_OLD", "TMP_ONLY", "NEITHER", "NO_CAN_EDIT", "PARTIAL_REFUSE" };
+  rd_restore(); rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0;
+  if (!fresh_session()) { CHK(0, "fault session open"); return; }
+  g_seam_partial = 0; g_nbackup = 0; g_wfault = 0; g_canedit = 1; g_partial = 0;
+  if (fm == 4) g_canedit = 0; else if (fm == 5) g_partial = 1; else g_wfault = fm;
+  Run r = do_paste();
+  g_wfault = 0; g_canedit = 1; g_partial = 0;
+  remount();
+  snprintf(g_cur, sizeof g_cur, "gen%d fault %s", gen, nm[fm]);
+  static uint8_t cardb[65536], tmpb[65536]; uint32_t cn = 0, tn = 0;
+  SfStatus cs = sf_read_full(SAVEPATH, cardb, sizeof cardb, &cn);
+  SfStatus ts = sf_read_full(SAVEPATH ".tmp", tmpb, sizeof tmpb, &tn);
+  GbscEntry le; memset(&le, 0, sizeof le); int ln = ledger(&le, NULL);
+  CHK(!r.ret, "the paste reported success (%s)", nm[fm]);
+  CHK(memcmp(g_ed->img, g_card0, g_n) == 0, "the resident image is not back at pristine (%s)", nm[fm]);
+  CHK(ln <= 0, "the failed paste left %d ledger entries (%s)", ln, nm[fm]);
+  if (fm == 1 || fm == 3) CHK(cs == SF_OK && cn == g_n && memcmp(cardb, g_card0, g_n) == 0, "the save is not the OLD one (%s)", nm[fm]);
+  if (fm == 2) CHK(cs != SF_OK, "TMP_ONLY: the save is not gone");
+  if (fm == 1 || fm == 2) CHK(ts == SF_OK && tn == g_n && memcmp(tmpb, g_card0, g_n) != 0, "%s: .tmp does not hold the new bytes", nm[fm]);
+  if (fm >= 4) { CHK(cs == SF_OK && cn == g_n && memcmp(cardb, g_card0, g_n) == 0, "refused but the card changed (%s)", nm[fm]); CHK(g_nbackup == 0, "a refusal took a backup (%s)", nm[fm]); }
+  const char* want = fm == 1 ? PDNA_GBEDIT_TMPANDOLD_TITLE : fm == 2 ? PDNA_GBEDIT_TMPONLY_TITLE : fm == 3 ? PDNA_GBEDIT_SAVELOST_TITLE
+                   : fm == 4 ? PDNA_GBEDIT_READONLY_TITLE : (const char*)0;
+  if (want) { int hit = ndlg_eq(want); CHK(hit == 1, "%s: expected its dialog '%s' once, got %d (the run did not reach the arm)", nm[fm], want, hit); if (hit == 1) g_reach[fm]++; }
+  else { CHK(g_ndlg == 0 || ndlg_eq(PDNA_GBEDIT_READONLY_TITLE) == 0, "PARTIAL_REFUSE: a read-only dialog (wrong arm)"); if (!r.ret && g_nbackup == 0) g_reach[fm]++; }
+}
+
 static bool setup(int gen, int bagmode) {
   char p[256]; snprintf(p, sizeof p, "%s/%s", ROMS, gen == 1 ? "Red.sav" : "Gold.sav");
   FILE* f = fopen(p, "rb"); if (!f) return false;
@@ -418,7 +478,10 @@ int main(void) {
     for (int mode = 1; mode <= 2; mode++)
       for (long k = 0; k < 400; k++) { bool fired = one(gen, bagmode, mode, k, refimg, ref.ret, ref.stayed, true); total_runs++; if (!fired) break; }
     (void)one(gen, bagmode, 3, 0, refimg, ref.ret, ref.stayed, true); total_runs++;
+    if (bagmode == 0) for (int fm = 1; fm <= 5; fm++) { one_fault(gen, fm); total_runs++; }
   }
+  for (int fm = 1; fm <= 5; fm++) CHK(g_reach[fm] == 2, "fault arm %d reached %d times, expected once per generation", fm, g_reach[fm]);
+  printf("fault arms reached (TMP_AND_OLD, TMP_ONLY, NEITHER, NO_CAN_EDIT, PARTIAL_REFUSE): %d %d %d %d %d\n", g_reach[1], g_reach[2], g_reach[3], g_reach[4], g_reach[5]);
   CHK(g_pending_landed > 0, "no landed+PENDING run was enumerated (the D1 check never ran)");
   printf("landed+PENDING runs checked for restore: %d\n", g_pending_landed);
   printf("  per-gen runs done; ");
@@ -541,13 +604,21 @@ def run(exe: Path) -> tuple[int, str]:
 
 
 def main() -> int:
+    global WORK
     if not CC:
         print("host_paste_sweep_test: no C compiler, skipped")
         return 0
     if not (CORPUS / "Red.sav").exists() or not (CORPUS / "Gold.sav").exists():
         print("host_paste_sweep_test: GB corpus saves absent, skipped")
         return 0
-    shutil.rmtree(WORK, ignore_errors=True)
+    WORK = Path(tempfile.mkdtemp(prefix="hp470-paste-sweep-"))
+    try:
+        return _run_all()
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
+
+
+def _run_all() -> int:
     build_libs()
     text = GEN12.read_text()
     sl = {k: slice_fn(text, n) for k, n in (("heal", "gb_ledger_absent_heal"), ("undo", "gb_paste_sidecar_undo"),
@@ -557,7 +628,7 @@ def main() -> int:
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
     for line in out.splitlines():
-        if line.startswith(("  FAIL", "  SKIP", "  (", "landed+PENDING")):
+        if line.startswith(("  FAIL", "  SKIP", "  (", "landed+PENDING", "fault arms")):
             print(line)
     check(rc == 0, "the sweep on the REAL slices must pass:\n" + out[-1500:])
     m = re.search(r"(\d+) runs, (\d+) checks", out)
@@ -593,6 +664,19 @@ def main() -> int:
                 "sf_status_str(bst), PDNA_GBEDIT_DISCARDED_L2);\n    return true;"), False),
         ("M12 D2: the REAL gb_persist skips the backup", "persist",
          mutate(sl["persist"], "SfStatus bst = sf_backup_rolling(g_ed->path, bak, sizeof bak);", "SfStatus bst = SF_OK;"), False),
+        # P470-ENDFIX-A (paste re-check LOW 3): the refusal arms the fault runs now reach (each must be RED)
+        ("M13 F: the rename-fault switch (TMP_ONLY / TMP_AND_OLD / NEITHER) returns true", "persist",
+         mutate(sl["persist"], "      }\n      return false;\n    }\n  } else if (wst != SF_OK) {",
+                "      }\n      return true;\n    }\n  } else if (wst != SF_OK) {"), False),
+        ("M14 F2: the rename-fault arms skip the rollback", "persist",
+         mutate(sl["persist"], "    } else {\n      gb_rollback();\n      snd_error();\n      switch (w) {",
+                "    } else {\n      snd_error();\n      switch (w) {"), False),
+        ("M15 G2: the app_can_edit refusal in gb_persist returns true", "persist",
+         mutate(sl["persist"], "msg_wait(PDNA_GBEDIT_READONLY_TITLE, UI_WARN, app_gb_readonly_why(), 0);\n    return false;",
+                "msg_wait(PDNA_GBEDIT_READONLY_TITLE, UI_WARN, app_gb_readonly_why(), 0);\n    return true;"), False),
+        ("M16 G3: the app_partial_refuse refusal in gb_persist returns true", "persist",
+         mutate(sl["persist"], "    gb_rollback();\n    return false;\n  }\n  if (!app_can_edit()) {",
+                "    gb_rollback();\n    return true;\n  }\n  if (!app_can_edit()) {"), False),
     ]
     for label, key, body, delta in muts:
         s2 = dict(sl)
