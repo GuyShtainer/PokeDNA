@@ -2785,4 +2785,30 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_HINT_STARS_FIX    "fix = A restores museum flags"  /* pdna_trainer.c card stars, x=4, y=82: 232 px of 236 (#422) */
 #define PDNA_HINT_STARS_NOART  "n/a: needs generated art data"  /* pdna_trainer.c card stars, x=4: 29 gl = 236 px (was 34) */
 
+/* ---- P470 B472: the box-title footer offers only the keys the title row will act on ----
+ * pdna_box.c draw_footer(), x = WP_X + 2 = 80, 160 px budget (20 glyphs). A = rename (title_a_ok), SELECT = box menu
+ * (title_sel_ok): the SAME two predicates the key handlers test. L/R (box flip) always works. */
+#define PDNA_TITLE_LEGEND_FULL   "L/R A name SEL menu"
+#define PDNA_TITLE_LEGEND_NO_A   "L/R SEL menu"
+#define PDNA_TITLE_LEGEND_NO_SEL "L/R A name"
+#define PDNA_TITLE_LEGEND_NONE   "L/R box"
+static inline const char* pdna_title_legend(int a_ok, int sel_ok) {
+  if (a_ok && sel_ok) return PDNA_TITLE_LEGEND_FULL;
+  if (sel_ok)         return PDNA_TITLE_LEGEND_NO_A;
+  if (a_ok)           return PDNA_TITLE_LEGEND_NO_SEL;
+  return PDNA_TITLE_LEGEND_NONE;
+}
+
+/* ---- P470 B476: the load screen after a failed card WRITE names a write problem ----
+ * view_save's "Cannot read this save." (ui_text x=6) is also what a read that FAILS BECAUSE the card refused a write
+ * a moment earlier (BACKUP FAILED on a locked card: FatFs's dirty window flush fails on the next open) used to show.
+ * card_write_failed = the backup-failure arm of app_save_finalize latched it since the last good card access. A genuine
+ * read error (flag clear) keeps "Cannot read this save." + the status text. */
+#define PDNA_LOADFAIL_READ_L1    "Cannot read this save."
+#define PDNA_LOADFAIL_WRITE_L1   "Cannot write to the card."
+#define PDNA_LOADFAIL_WRITE_L2   "Is it locked or full?"
+static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed) {
+  return read_failed && card_write_failed;
+}
+
 #endif /* PDNA_LAYOUT_H */
