@@ -12882,6 +12882,7 @@ static void view_save(const char* path) {
     log_line("save: SD read RETRIED %lu (failed %lu) - cart/bus trouble, not the parser",
              flashcartio_read_retries - rt0, flashcartio_read_failures - rf0);
   if (st != SF_OK) { err = sf_status_str(st); rd_failed = true; }
+  else s_card_write_failed = false;               /* a read that works proves the card answers: never carry a refused-backup latch into a later genuine read error */
 
   /* ---- THE GAME BOY FORK -------------------------------------------------------
    * A Gen-1/2 battery save is 32 KiB (+ an optional 44/48-byte RTC tail) and can
