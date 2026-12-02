@@ -170,6 +170,8 @@ void log_line(const char* fmt, ...) { va_list ap; va_start(ap, fmt); size_t n = 
 static void  msg_wait(const char* t, unsigned c, const char* a, const char* b) { (void)c; (void)a; (void)b;
   if (g_ndlg < 16) { strncpy(g_dlg[g_ndlg], t, 47); g_dlg[g_ndlg][47] = 0; g_ndlg++; } }
 static void snd_error(void) {} static void snd_deny(void) {}
+static int g_confirm = 1, g_nconfirm = 0;   /* P470-GBRET: the scripted app_confirm answer, its call count, the box-list load seam */
+bool app_confirm(const char* t, const char* l1) { (void)t; (void)l1; g_nconfirm++; return g_confirm != 0; }
 static void rmbl_pause(void) {} static void rmbl_resume(void) {}
 static int g_canedit = 1, g_partial = 0, g_wfault = 0, g_whereunk = 0;   /* run knobs: app_can_edit, app_partial_refuse, the rename fault (1 TMP_AND_OLD, 2 TMP_ONLY, 3 NEITHER) */
 bool app_can_edit(void) { return g_canedit != 0; }
@@ -276,7 +278,7 @@ static int ledger(GbscEntry* e, char* pathout) {
   return n;
 }
 
-static int g_pending_landed;
+static int g_pending_landed, g_retry_skipped;
 static int g_item_mode; static uint8_t g_item_id;
 typedef struct { bool ret, stayed; int ndlg; } Run;
 
@@ -381,13 +383,40 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
     uint8_t before[GBSC_FILE_MAX]; uint32_t bl = 0; bool had; char lp[GBSC_PATH_MAX]; (void)ledger(NULL, lp);
     { uint32_t r = read_file(lp, before, sizeof before); had = (r != 0xFFFFFFFFu); bl = had ? r : 0; }
     memcpy(g_b4, g_ed->img, g_n);
+    bool here = memcmp(g_ed->img, g_card0, g_n) != 0;   /* the reopened save already holds the mon (also a .tmp-only restore) */
+    g_confirm = leftover ? 0 : 1; g_nconfirm = 0;   /* a leftover retry first answers NO to the confirm, so the refusal is what is checked */
     Run r2 = do_paste();
-    if (leftover) {
-      CHK(!r2.ret, "retry after a double failure must NOT land");
-      CHK(ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "retry after a double failure must name the leftover (dialogs=%d first='%s')", g_ndlg, g_ndlg ? g_dlg[0] : "");
-      uint8_t after[GBSC_FILE_MAX]; uint32_t al = read_file(lp, after, sizeof after);
-      CHK(had && al == bl && memcmp(before, after, bl) == 0, "the PENDING entry was removed or rewritten by the retry");
-      CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "the refused retry changed the image");
+    uint32_t dn = 0; static uint8_t dtmp[GBSC_FILE_MAX];
+    bool ledger_intact = (sf_read_full(lp, dtmp, sizeof dtmp, &dn) == SF_OK);   /* a cut inside the LEDGER's own swap window leaves only a .tmp: the heal path owns that (not this retry) */
+    if (leftover && !ledger_intact) g_retry_skipped++;
+    else if (leftover) {   /* P470-GBRET: the retry of a PENDING leftover checks the open save instead of refusing blind */
+      bool hereDlg = ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1, notDlg = ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1;
+      CHK(hereDlg != notDlg, "leftover retry: exactly one of ALREADY-HERE / NOT-FINISHED must show (here %d notdone %d d0 '%s')", hereDlg, notDlg, g_ndlg ? g_dlg[0] : "");
+      CHK(!here || hereDlg, "the open save holds the mon but the retry did not say so");
+      if (hereDlg) {   /* PRESENT (the reopened save differs from pristine: the mon is in it, incl. a .tmp-only restore): it IS on this save -> settled NONE, the Bank copy cleared (ret true), NO second mon */
+        Run rn = r2;   /* the user declined to clear the Bank copy: settled, refused, nothing else written */
+        CHK(!rn.ret && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && g_nconfirm == 1, "PRESENT+no: refused after the settle (ret %d dlg %d conf %d)", rn.ret, ndlg_eq(PDNA_SIDECAR_HERE_TITLE), g_nconfirm);
+        { GbscEntry en; int nn = ledger(&en, NULL); CHK(nn == 1 && en.state == XR_STATE_NONE, "PRESENT+no: entry not settled NONE (n=%d st=%d)", nn, nn == 1 ? en.state : -1); }
+        CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "PRESENT+no changed the image");
+        g_confirm = 1; g_nconfirm = 0;
+        memcpy(g_b4, g_ed->img, g_n);
+        Run ry = do_paste();   /* the entry is NONE now and the same species collides: today's AMBIG wall, nothing lands */
+        CHK(!ry.ret && memcmp(g_ed->img, g_b4, g_n) == 0, "PRESENT settled then re-sent: a second mon landed (ret %d)", ry.ret);
+      } else {          /* ABSENT: NOT FINISHED -> forget + send (yes) lands once; no refuses with the ledger bytes unchanged */
+        Run rn = r2;
+        uint8_t aft[GBSC_FILE_MAX]; uint32_t al = read_file(lp, aft, sizeof aft);
+        CHK(!rn.ret && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1 && g_nconfirm == 1, "ABSENT+no: refused (ret %d dlg %d conf %d d0 %s lestate %d log %.200s)", rn.ret, ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE), g_nconfirm, g_ndlg ? g_dlg[0] : "-", le.state, g_log);
+        CHK(had && al == bl && memcmp(before, aft, bl) == 0, "ABSENT+no rewrote the ledger");
+        CHK(memcmp(g_ed->img, g_b4, g_n) == 0, "ABSENT+no changed the image");
+        g_loadfail = 1; g_confirm = 1; g_nconfirm = 0;   /* CANNOT CHECK: a box list that will not load -> the PENDING page, nothing written */
+        Run rc = do_paste(); g_loadfail = 0;
+        al = read_file(lp, aft, sizeof aft);
+        CHK(!rc.ret && g_nconfirm == 0 && had && al == bl && memcmp(before, aft, bl) == 0 && memcmp(g_ed->img, g_b4, g_n) == 0, "CANNOT CHECK wrote something or landed (ret %d conf %d)", rc.ret, g_nconfirm);
+        g_confirm = 1; g_nconfirm = 0;
+        Run ry = do_paste();
+        GbscEntry en; int nn = ledger(&en, NULL);
+        CHK(ry.ret && nn == 1 && en.state == XR_STATE_NONE && memcmp(g_ed->img, g_b4, g_n) != 0, "ABSENT+yes: ret %d n %d (the retry must land once, entry NONE)", ry.ret, nn);
+      }
     } else {
       bool want = true;   /* the fault was transient: a healed card + bag lands on retry */
       CHK(r2.ret == want, "retry of a clean refusal: ret %d expected %d (ln=%d dlg0='%s' log=%.300s)", r2.ret, want, ln, g_ndlg ? g_dlg[0] : "", g_log);
@@ -432,8 +461,11 @@ static void one_fault(int gen, int fm) {
   else { CHK(g_ndlg == 0 || ndlg_eq(PDNA_GBEDIT_READONLY_TITLE) == 0, "PARTIAL_REFUSE: a read-only dialog (wrong arm)"); if (!r.ret && g_nbackup == 0) g_reach[fm]++; }
   if (fm == 6 && ln == 1) {   /* the retry of the same mon names the PENDING leftover and changes nothing */
     if (!fresh_session()) { CHK(0, "WHERE_UNKNOWN retry open"); return; }
+    g_confirm = 1; g_nconfirm = 0;   /* P470-GBRET: not landed -> ABSENT -> NOT FINISHED -> yes: forget + send, lands once, entry NONE */
     Run r2 = do_paste();
-    CHK(!r2.ret && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 1, "WHERE_UNKNOWN: the retry must be refused naming the PENDING leftover (ret %d, dlg0 '%s')", r2.ret, g_ndlg ? g_dlg[0] : "");
+    { GbscEntry en; int nn = ledger(&en, NULL);
+      CHK(r2.ret && ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1 && g_nconfirm == 1 && nn == 1 && en.state == XR_STATE_NONE,
+          "WHERE_UNKNOWN: the retry must forget the ABSENT entry and land (ret %d, dlg0 '%s', n %d)", r2.ret, g_ndlg ? g_dlg[0] : "", nn); }
   }
 }
 
@@ -468,6 +500,8 @@ static bool setup(int gen, int bagmode) {
     for (int sl = 0; sl < gb_list_size(e->s.gen, b); sl++) if (gb_load(&g_mon, e->s.gen, list, b, sl)) { got = true; break; }
   }
   if (!got) return false;
+  { uint8_t nb[GB_NAME_BYTES]; memset(nb, 0x50, sizeof nb); nb[0] = 0x99; nb[1] = 0x99; nb[2] = 0x99;   /* P470-GBRET: the pasted mon came from a Gen-3 save, so it is NOT already in this save: a distinct nickname */
+    gb_set_nickname_raw(&g_mon, nb); gb_set_otid(&g_mon, (uint16_t)(gb_get_otid(&g_mon) ^ 0x5A5A)); }   /* and a distinct key (OT id) */
   g_box = -1;
   for (int b = 0; b < gbs_nboxes(&e->s) && g_box < 0; b++) {
     if (gb_box_is_party(e->s.gen, b)) continue;
@@ -718,13 +752,21 @@ def real_gates() -> tuple[str, str]:
     return m.group(0), mm.group(1)
 
 
+def unf_slices(text: str) -> str:
+    """P470-GBRET: put_uint/put_str, the UF_ enum, gb_unfinished_where/ask (REAL source) behind a box-list load seam."""
+    en = re.search(r"enum \{ UF_CANNOT = 0[^}]*\};", text).group(0)
+    pre = ("static int g_loadfail;\nstatic GbsStatus seam_load(GbSession* s, int b, uint8_t* l) { return (g_loadfail && b == gbs_party_box(s)) ? GBS_ERR_BOX : gbs_load_list(s, b, l); }\n"
+           "#define gbs_load_list seam_load\n")
+    return (slice_fn(text, "put_uint") + slice_fn(text, "put_str") + pre + slice_fn(text, "gb_unfinished_where") + en + "\n" +
+            slice_fn(text, "gb_unfinished_ask") + "#undef gbs_load_list\n")
+
 def build(variant: str, slices: dict, delta: bool = False, lift: bool = False, libmut: dict | None = None) -> Path:
     """Compile the harness around the (possibly mutated) slices; returns the binary path."""
     d = WORK / variant
     d.mkdir(parents=True, exist_ok=True)
     mid = (MID.replace("%UNK%", slices["unk"]).replace("%PERSIST%", slices["persist"])
            .replace("%GATES%", gate_funcs(slices["gate_restore"], slices["gate_promote"])))
-    body = (PRE + slices["heal"] + slices["undo"] + slices["settle"] + mid +
+    body = (PRE + slices["heal"] + slices["undo"] + slices["settle"] + mid + slices["unf"] +
             slices["write"] + (slices["lift"] if lift else "") + DRIVER.replace("%CORPUS%", str(CORPUS)) + (LIFT_CODE if lift else ""))
     c = d / "harness.c"
     c.write_text(body)
@@ -846,6 +888,7 @@ def _run_all() -> int:
                                             ("settle", "gb_paste_settle"), ("write", "gb_paste_write"),
                                             ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist_ex"))}
     sl["gate_restore"], sl["gate_promote"] = real_gates()
+    sl["unf"] = unf_slices(text)
     sl["lift"] = "".join(slice_fn(text, n) for n in ("gb_lift_bag_has", "gb_lift_open", "gb_lift_set_item_out", "gb_lift_ledger", "gb_release_up_hook"))
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
@@ -868,6 +911,14 @@ def _run_all() -> int:
          mutate(w, "e.state = XR_STATE_PENDING;", ""), False),
         ("M5 the settle keyed on ok, not persisted (PDNA_DELTA build)", "write",
          mutate(w, "if (persisted) gb_paste_settle(", "if (ok) gb_paste_settle("), True),
+        ("U1 B468: a box list that will not load is skipped as empty (not CANNOT CHECK)", "unf",
+         mutate(sl["unf"], "if (gbs_load_list(s, bx, g_ed->list) != GBS_OK) return -1;", "if (gbs_load_list(s, bx, g_ed->list) != GBS_OK) continue;"), False),
+        ("U2 B468: a present Pokemon is never recognised (always ABSENT)", "unf",
+         mutate(sl["unf"], "if (r == XR_SLOT_PRESENT) {", "if (r == XR_SLOT_PRESENT && 0) {"), False),
+        ("U3 B468: PRESENT does not settle the ledger entry", "unf",
+         mutate(sl["unf"], "if (gbsc_set_state(g_ed->sidecar, len, idx, (uint8_t)settle_to) != 0) return UF_KEEP;", ""), False),
+        ("U4 B468: ABSENT sends without asking", "unf",
+         mutate(sl["unf"], "return app_confirm(PDNA_SIDECAR_NOTDONE_TITLE, PDNA_SIDECAR_NOTDONE_CONFIRM) ? UF_SEND : UF_NO;", "return UF_SEND;"), False),
         ("M6 the PENDING-leftover refusal replaced by the old AMBIG one", "write",
          mutate(w, "if (cand.state == XR_STATE_PENDING) {", "if (0) {"), False),
         ("M7 the settle before persist", "write",

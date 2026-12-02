@@ -3328,7 +3328,7 @@ gb_paste_settle(uint8_t* scratch, uint32_t len, int idx, const char* path, bool 
 
 /* P470-GBRET (B468/B485) steps 7-8: is an unfinished transfer's Pokemon on the OPEN Game Boy save? Walks every box and the party
  * with the exact matcher (xr_slot_is_entry: species, nickname and EXP >= the written ones, never a bare key hit). 1 = PRESENT
- * (*box/*slot set), 0 = ABSENT, -1 = CANNOT CHECK (a list that will not load, a slot that answers UNSURE). A box is skipped as
+ * (box and slot set), 0 = ABSENT, -1 = CANNOT CHECK (a list that will not load, a slot that answers UNSURE). A box is skipped as
  * empty ONLY for a resident-image session whose box is a virgin Gen-1 bank (GBS_ERR_UNWRITABLE); on a streamed session that
  * same answer is CANNOT CHECK. Clobbers g_ed->list: every caller reloads its destination list (gb_unfinished_ask does). */
 static int __attribute__((noinline))
