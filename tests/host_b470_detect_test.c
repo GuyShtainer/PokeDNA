@@ -87,6 +87,14 @@ int main(void) {
     printf("  %-9s empty party: frlg=%d marker=%d\n", NAMES[g], pk_party_is_frlg(sb1, sb2), gen3_frlg_marker(sb2));
   }
 
+  for (int g = FR; g <= LG; g++) {                            /* (f) FRLG count bad (-1), RSE count 1 over a blank mon (goodness 0): not >0, so the marker decides */
+    Gen3SaveInfo in, t; load(sav[g], &in); int N = in.slot;
+    memcpy(img, sav[g], sizeof img);
+    uint8_t* b1 = sb1_sec1(N); b1[0x34] = 0; b1[0x234] = 1; memset(b1 + 0x238, 0, 100); fixck(b1);
+    CHECK(load(img, &t) == N, "(f) %s reloads", NAMES[g]);
+    CHECK(pk_party_is_frlg(sb1, sb2) && !pk_party_is_frlg(sb1, NULL), "(f) %s: rse goodness 0 vs frlg -1 falls to the marker", NAMES[g]);
+  }
+
   for (int g = EM; g <= SA; g++) {                            /* (b) RS / Emerald, party emptied, SB1[0x34] = 1..6 */
     if (g == FR || g == LG) continue;
     Gen3SaveInfo in, t; load(sav[g], &in); int N = in.slot;
