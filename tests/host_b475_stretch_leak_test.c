@@ -1,8 +1,7 @@
-/* REPRODUCTION, RED on purpose, NOT in the host suite (name has no host_ prefix): the leak is in vendored lib/fatfs/ff.c create_chain
- * (B475 stops there, main loop decides). B475: a card write fault during the journal-folder stretch must not leave a lost (allocated, unowned) cluster.
+/* GREEN, in the host suite: B475 is fixed in vendored lib/fatfs/ff.c (P470-FFLEAK: create_chain / dir stretch / f_mkdir free the cluster a refused write left unowned). B475: a card write fault during the journal-folder stretch must not leave a lost (allocated, unowned) cluster.
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
- *      tests/repro_b475_stretch_leak.c source/journal.c source/journal_undo.c source/journal_fs.c \
+ *      tests/host_b475_stretch_leak_test.c source/journal.c source/journal_undo.c source/journal_fs.c \
  *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c tests/hostfat/xcheck.c -o /tmp/hjst && /tmp/hjst
  *
  * The journal folder /PokeDNA/journal/<key>/ is planted with empty files until its directory cluster is exactly full

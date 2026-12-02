@@ -135,6 +135,7 @@ static void count_lost(Xc* x) {
       used = s ? ((s[(bit / 8) % 512] >> (bit & 7)) & 1) : 0;
     } else used = fat_get(x, c) != 0;
     if (used && !x->owner[c]) x->r->lost++;
+    if (!used && x->owner[c] && fs->fs_type == FS_EXFAT) xc_err(x, 0, "<bitmap>", "owned cluster is FREE in the exFAT bitmap", c);
   }
 }
 
