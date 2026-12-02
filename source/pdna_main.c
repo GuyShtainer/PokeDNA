@@ -10896,6 +10896,8 @@ static int aur_from_rc(int rc) {
 
 bool app_undo_live(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_OK; }
 bool app_undo_stopped(void) { return jrnapp_stopped(); }
+static bool EWRAM_BSS s_hist_told;   /* B474: the history-off notice was already shown for this save open (cleared by both opens) */
+bool app_history_failed(void) { if (s_hist_told || !app_can_edit() || !jrnapp_start_failed(&g_rec)) return false; s_hist_told = true; return true; }
 
 int app_undo_redo(int dir, char name[25]) {
   int rc, st = jrnapp_state(&g_rec);
@@ -11013,6 +11015,7 @@ static void __attribute__((noinline)) app_journal_owner_log(void) {
  * safe-moment work (first fill of the ring: one status line, no dialog). Never fatal: any failure leaves the journal
  * off and the UI silent about it ("recorded" is only ever said for JA_OK). Everdrive / hack ROM: never opens. */
 static void __attribute__((noinline)) app_journal_load(void) {
+  s_hist_told = false;
   int st = jrnapp_open(&g_rec, g_save, g_vinfo.slot, g_sb2, g_frlg, app_can_edit(), g_path);
   if (st == JA_OK) {
     uint32_t avail = 0;
@@ -11060,6 +11063,7 @@ bool app_gb_journal_open(uint8_t* img, uint64_t key, uint64_t legacy_key, const 
   imgf_clear(&g_img);                                      /* a Game Boy session starts clean: nothing staged, nothing pending */
   imgf_partial_clear(&g_img);                              /* D10/9.2 */
   s_jrn_prepare_owed = false;
+  s_hist_told = false;
   st = jrnapp_open_gb_compat(&g_rec, img, key, legacy_key, app_history_cap(), app_can_edit(), path);   /* #308 */
   if (st == JA_OK) {
     uint32_t avail = 0;

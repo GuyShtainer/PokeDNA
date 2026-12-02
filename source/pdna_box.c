@@ -4873,6 +4873,7 @@ int pdna_box(BoxSource* src) {
   char toast[26]; toast[0] = 0;               /* #234 s3: the footer toast text, drawn after a repaint */
   int toast_t = 0;                            /* frames the toast still has to live (0 = none) */
   const bool chord_live = box_undo_scope(src) && app_can_edit();
+  if (box_undo_scope(src) && app_history_failed()) siprintf(toast, "%s", PDNA_HIST_FAILED);   /* P470-STRETCH B474: edit starts with the history off because the card refused it: say so once, in the footer */
   boxoam_enter();                             /* enable OBJ; upload hand/grab + palettes */
   s_hover_owed = 0;                           /* P452-A3: no portrait owed from a previous visit */
   s_oam_reload = true;                        /* first paint uploads the box's icon tiles */

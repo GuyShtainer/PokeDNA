@@ -346,6 +346,8 @@ void jrnapp_close(ImgRec* r) {
   s_own.path = 0; s_own.st = JA_OWN_NONE; s_own.other = 0;
 }
 
+bool jrnapp_start_failed(const ImgRec* r) { return jrnapp_state(r) == JA_ERROR; }
+
 int jrnapp_state(const ImgRec* r) {
   if (s_state != JA_OK) return s_state;
   if (!r || !r->j) return JA_OFF;
