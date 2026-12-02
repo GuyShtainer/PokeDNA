@@ -328,6 +328,78 @@ static void t_clear_adopted(const uint8_t* file) {
   jrnapp_close(&RA);
 }
 
+/* R1 (review F1): a FOREIGN or ERROR identity probe leaves the recorder UNBOUND (the img_stage.h contract: IREC_OFF = never opened).
+ * The path-key open succeeded first and bound it; the probe's failure must undo that. Planted FOREIGN header + the read-fault sweep. */
+static int r1_bound_bad(const char* what, long n) {
+  int st = jrnapp_state(&RA);
+  if ((st == JA_ERROR || st == JA_FOREIGN) && (RA.j != NULL || RA.state != IREC_OFF)) {
+    printf("FAIL: R1 %s n=%ld: state %d left the recorder bound (RA.j=%p RA.state=%d)\n", what, n, st, (void*)RA.j, (int)RA.state);
+    return 1;
+  }
+  return 0;
+}
+static void t_r1_unbound(const uint8_t* file) {
+  uint8_t h[JRN_SEG_HDR]; uint32_t c; uint64_t id; long n, total, bad = 0, errs = 0;
+  CHECK(world(file, FM_FAT) && legacy_two_steps(), "R1: stage");
+  id = id_key(sb2);
+  jrnapp_close(&RA);
+  CHECK(own_set(id, PX), "R1: owner = X");
+  rd_snapshot();
+  card_remount();
+  { unsigned long r0 = rd_reads; (void)open_only(PX); total = (long)(rd_reads - r0); jrnapp_close(&RA); }
+  for (n = 0; n <= total + 2; n++) {
+    rd_restore(); card_remount();
+    rd_fail_reads_after = n;
+    (void)open_only(PX);
+    rd_fail_reads_after = -1;
+    if (jrnapp_state(&RA) == JA_ERROR) errs++;
+    bad += r1_bound_bad("error sweep", n);
+    jrnapp_close(&RA);
+  }
+  CHECK(bad == 0 && errs > 0, "R1: JA_ERROR leaves the recorder unbound (%ld bad, %ld error opens)", bad, errs);
+  rd_restore(); card_remount();
+  memset(h, 0, sizeof h);
+  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, 3); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
+  h[12] = NREG; jrn_wr16(h + 14, RSZ);
+  c = jrn_crc32_update(0, h, 28); jrn_wr32(h + 28, c);
+  CHECK(raw_write(id, 1, 0, h, sizeof h) == 0, "R1: plant a foreign header on hex(id)");
+  card_remount();
+  (void)open_only(PX);
+  CHECK(jrnapp_state(&RA) == JA_FOREIGN, "R1: foreign state (got %d)", jrnapp_state(&RA));
+  CHECK(r1_bound_bad("foreign", 0) == 0 && RA.j == NULL && RA.state == IREC_OFF, "R1: JA_FOREIGN leaves RA.j == NULL and RA.state == IREC_OFF");
+  jrnapp_close(&RA);
+}
+
+/* R2 (review F2): Settings > Clear history on an adopted journal whose first prepare FAILED (the claim never ran). A byte copy
+ * opened before and after X records sees 0 rows; X lists its own row. Pins existing behaviour. */
+static void t_r2_clear_unclaimed(const uint8_t* file) {
+  int pre = 0, k, found = -1, y0;
+  CHECK(world(file, FM_FAT) && legacy_two_steps(), "R2: stage");
+  jrnapp_close(&RA);
+  rd_snapshot();
+  for (k = 0; k < 24 && found < 0; k++) {                    /* fail every card read from position k of the first prepare: find the one that fails it with the tail kept */
+    rd_restore(); card_remount();
+    if (open_only(PX) != JA_OK) { jrnapp_close(&RA); continue; }
+    rd_fail_reads_after = k;
+    pre = jrnapp_prepare(&RA, sb2, false);
+    rd_fail_reads_after = -1;
+    if (pre != JRN_OK && jrnapp_state(&RA) == JA_OK && RA.j != NULL) found = k;
+    else jrnapp_close(&RA);
+  }
+  CHECK(found >= 0, "R2: a first prepare fails with the journal still bound and the claim owed (write %d, rc %d)", found, pre);
+  if (found < 0) return;
+  CHECK(jrnapp_clear(&RA, 0) >= 0, "R2: clear before the claim");
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && read_pc(), "R2: prepare after the clear");
+  jrnapp_close(&RA);
+  CHECK(open_only(PY) == JA_OK, "R2: copy opens");
+  y0 = rows_n(); jrnapp_close(&RA);
+  CHECK(y0 == 0, "R2: the copy sees 0 rows before X records (%d)", y0);
+  CHECK(open_p(PX) && step(300, "Box move") && rows_n() == 1, "R2: X records and lists its own row");
+  jrnapp_close(&RA);
+  CHECK(open_only(PY) == JA_OK && rows_n() == 0, "R2: the copy sees 0 rows after X recorded (%d)", rows_n());
+  jrnapp_close(&RA);
+}
+
 /* ---- the cut sweeps over the adoption prepare ---- */
 typedef struct { long cuts, bad, readopt, tmp_cuts, tmp_readopt, copy_fresh, alias, healed, persist; } SweepN;
 static const char* fmt_name(unsigned fi) { return fi == 0 ? "FAT16" : fi == 1 ? "FAT32" : "exFAT"; }
@@ -433,7 +505,7 @@ int main(int argc, char** argv) {
     printf("== %s (slot %d)\n", argv[a], slot);
     t_copy_own_history(file); t_case_and_fresh(file);
     t_legacy_same(file); t_legacy_none(file); t_legacy_other(file); t_probe_foreign(file); t_probe_error(file);
-    t_identity_edit(file); t_clear_adopted(file);
+    t_identity_edit(file); t_clear_adopted(file); t_r1_unbound(file); t_r2_clear_unclaimed(file);
     if (a == 1) t_adopt_sweep(file);                        /* the sweeps run on the first save only (they are long) */
   }
   CHECK(checks > 0, "no saves given");

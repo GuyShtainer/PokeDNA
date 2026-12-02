@@ -294,7 +294,8 @@ static int ja_probe(ImgRec* r, uint64_t k) {
 }
 
 /* The one open both formats use. Open under pk (the file's own ring); only when that finds no journal at all, probe the identity-key
- * journal an older build shared between copies (GB: then the #308 legacy key) and adopt it by ja_adoptable. EVERY outcome except
+ * journal an older build shared between copies (GB: then the #308 legacy key) and adopt it by ja_adoptable. The GB legacy key is probed
+ * whenever the identity probe returns 0: that is "no ring" AND "a ring exists but is not adoptable" (OTHER owner, cursor 0). EVERY outcome except
  * adopted / FOREIGN / ERROR ends bound to pk (review L1: a fresh save must never leave s_key = id, or its ring would be made under
  * hex(id) and the next prepare would redirect pk -> id: the shared ring by a side door). */
 static int ja_open_adopt(ImgRec* r, uint64_t pk, uint64_t id, uint64_t legacy) {
@@ -305,7 +306,7 @@ static int ja_open_adopt(ImgRec* r, uint64_t pk, uint64_t id, uint64_t legacy) {
   pr = ja_probe(r, id);
   if (pr == 0 && legacy && legacy != id) pr = ja_probe(r, legacy);
   if (pr == 1) { if (legacy && s_key == legacy) ja_event("gb: continuing the old-key journal (a redirect follows)", 0); return JA_OK; }
-  if (pr < 0) return pr == -1 ? JA_FOREIGN : JA_ERROR;
+  if (pr < 0) { r->j = 0; r->state = IREC_OFF; return pr == -1 ? JA_FOREIGN : JA_ERROR; }   /* as a failed open: never bound */
   s_key = pk;                                               /* nothing adopted: a fresh ring under the file's own key */
   return ja_open_bound(r);
 }
