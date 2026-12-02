@@ -88,6 +88,28 @@ static void setup_renfull(BYTE fmt) {
   f_open(&f, D "/OLD.TMP", FA_WRITE | FA_CREATE_NEW); f_write(&f, b, sizeof b, &bw); f_close(&f);
   card_remount();
 }
+static unsigned g_nc;
+static void plant_chain(unsigned n) {   /* a blocker makes D's 1st stretch fragment it (FAT-chained on the card), then n files */
+  char p[64]; unsigned i; FIL f; UINT bw; static BYTE b[512];
+  card_fresh(FM_EXFAT); f_mkdir(D);
+  { DWORD nf; FATFS* pf; f_getfree("", &nf, &pf); }
+  memset(b, 0x42, sizeof b);
+  f_open(&f, "/BLOCK.BIN", FA_WRITE | FA_CREATE_NEW); f_write(&f, b, sizeof b, &bw); f_close(&f);
+  for (i = 0; i < n; i++) { snprintf(p, sizeof p, D "/Z%05u.DAT", i); if (f_open(&f, p, FA_WRITE | FA_CREATE_NEW) == FR_OK) f_close(&f); }
+}
+static unsigned probe_chain(void) {     /* files until the SECOND stretch of D */
+  char p[64]; unsigned i, st = 0; FIL f; DWORD before;
+  plant_chain(0);
+  for (i = 0; i < 8192; i++) {
+    before = s_fs.free_clst;
+    snprintf(p, sizeof p, D "/Z%05u.DAT", i);
+    if (f_open(&f, p, FA_WRITE | FA_CREATE_NEW) != FR_OK) return 0;
+    f_close(&f);
+    if (s_fs.free_clst != before && ++st == 2) return i;
+  }
+  return 0;
+}
+static void setup_chain(BYTE fmt) { (void)fmt; plant_chain(g_nc); card_remount(); }
 typedef struct { const char* nm; void (*setup)(BYTE); FRESULT (*act)(void); } Arm;
 
 /* want_lost / want_err: 1 = assert zero, 0 = INFO only */
@@ -124,6 +146,10 @@ int main(void) {
     { "grow", setup_grow, act_grow }, { "newdata", setup_plain, act_newdata }, { "expand", setup_plain, act_expand }, { "rename", setup_ren, act_ren }, { "renfull", setup_renfull, act_ren },
   };
   unsigned fi, ai; setvbuf(stdout, NULL, _IONBF, 0);
+  { static const Arm ca[2] = { { "chainstr", setup_chain, act_create }, { "chainmkd", setup_chain, act_mkdir } };
+    DIR d; g_nc = probe_chain(); CHECK(g_nc > 0, "chained probe found no second stretch");
+    plant_chain(g_nc); card_remount(); CHECK(f_opendir(&d, D) == FR_OK && d.obj.stat == 0, "chained D is not FAT-chained (stat %u)", d.obj.stat); f_closedir(&d);
+    sweep(&ca[0], FM_EXFAT, "exFAT", 1, 1); sweep(&ca[1], FM_EXFAT, "exFAT", 1, 1); }
   for (fi = 0; fi < 3; fi++) {
     card_fresh(fm[fi]); f_mkdir(D); { DWORD nf; FATFS* pf; f_getfree("", &nf, &pf); } g_np = fill_full();
     for (ai = 0; ai < sizeof arms / sizeof arms[0]; ai++) {
