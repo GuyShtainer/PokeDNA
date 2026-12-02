@@ -561,7 +561,9 @@ static void __attribute__((noinline)) gbdel_box_saved(int box) {
   (void)gbdel_persist();   /* a stale entry left by a failed rewrite no longer matches; the next sweep drops it */
 }
 
-static bool box_save(void) {                    /* write the loaded box's records */
+/* B473: quiet = the caller queues a failure itself (the gb-drop clear, D4=b), so an UNCONFIRMED rename outcome (TMP_AND_OLD,
+ * UNKNOWN) is only logged; TMP_ONLY and NEITHER stay loud because the user must act there. */
+static bool box_save_ex(bool quiet) {            /* write the loaded box's records */
   if (g_loaded < 0) return false;
   if (g_box_unread) {
     log_line("bank: box %02d was not read (card error) or its heal failed - refusing to write over it", g_loaded);
@@ -594,7 +596,11 @@ static bool box_save(void) {                    /* write the loaded box's record
   rmbl_pause();
   bool ok = sf_save_rolling_ok(path, box_recs(), BOX_BYTES, &w);
   rmbl_resume();
-  if (w != (SfWhere)-1) box_save_rename_triage(path, w, ok, backed_up);
+  if (w != (SfWhere)-1) {
+    if (quiet && !ok && (w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN))
+      log_line("bank: gb-drop clear not saved (where %d), queued", (int)w);
+    else box_save_rename_triage(path, w, ok, backed_up);
+  }
   else if (!ok) { log_line("bank: box save failed"); app_log_flush(); }
   /* review F1's invariant: g_box_unsaved_box set <=> g_dirty true, for the SAME box. */
   g_box_unsaved_box = ok ? -1 : g_loaded;
@@ -602,6 +608,7 @@ static bool box_save(void) {                    /* write the loaded box's record
   if (ok && g_bank_gbdel.n) gbdel_box_saved(g_loaded);
   return ok;
 }
+static bool box_save(void) { return box_save_ex(false); }
 
 /* BACKLOG #163: box_save()'s own refusal (native-invariant OR the backup/rename triage)
  * used to be discarded silently by both dirty-flush callers below -- the UI kept going as
@@ -691,7 +698,7 @@ void pdna_bank_hide_pending(int box, PkMon g[BOX_RECS]) {
 typedef enum { CLR_OK, CLR_NOMATCH, CLR_REFUSED, CLR_SAVEFAIL } ClrResult;
 /* REFUSED: nothing changed (flush of the box being left refused, or the page-in failed). NOMATCH: the box is paged in and
  * no slot holds the identity. SAVEFAIL: the slots ARE zeroed in the RAM box, which stays dirty with its marker set. */
-static ClrResult clear_slots_ex(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n) {
+static ClrResult clear_slots_ex(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n, bool quiet) {
   if (box < 0 || box >= BANK_BOXES || n <= 0) return CLR_REFUSED;
   if (g_loaded != box) {
     /* BACKLOG #181: the box being LEFT must actually be saved before this pages away from it (see box_save_or_keep_dirty). */
@@ -708,10 +715,10 @@ static ClrResult clear_slots_ex(int box, const uint8_t* slots, const uint8_t (*r
   }
   if (!cleared) return CLR_NOMATCH;                            /* nothing matched -> do NOT rewrite the box */
   g_dirty = true;
-  return box_save() ? CLR_OK : CLR_SAVEFAIL;
+  return box_save_ex(quiet) ? CLR_OK : CLR_SAVEFAIL;
 }
 bool pdna_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80)[80], int n) {
-  return clear_slots_ex(box, slots, recs80, n) == CLR_OK;
+  return clear_slots_ex(box, slots, recs80, n, false) == CLR_OK;
 }
 
 /* P8 4450 (D4=b): the Bank-side clear after a drop into a Game Boy save. The Game Boy copy is committed, so a clear that
@@ -720,7 +727,7 @@ bool pdna_bank_clear_slots(int box, const uint8_t* slots, const uint8_t (*recs80
 int pdna_bank_gbdrop_clear(int box, int slot, const uint8_t rec80[80]) {
   if (box < 0 || box >= BANK_BOXES || slot < 0 || slot >= BOX_RECS || !rec80) return PDNA_GBDROP_PANEL;
   uint8_t s1 = (uint8_t)slot;
-  ClrResult r = clear_slots_ex(box, &s1, (const uint8_t (*)[80])rec80, 1);
+  ClrResult r = clear_slots_ex(box, &s1, (const uint8_t (*)[80])rec80, 1, true);
   if (r == CLR_OK) return PDNA_GBDROP_DONE;
   if (r == CLR_NOMATCH) {                                       /* the Bank no longer holds this mon: no duplicate exists */
     log_line("bank: gb-drop cleanup box %d dropped (slot holds another mon)", box);
@@ -761,7 +768,7 @@ static void __attribute__((noinline)) gbdrop_sweep(void) {
       continue;
     }
     g_dirty = true;
-    (void)box_save();                                           /* writes the cleared slots; drops the entries when it lands */
+    (void)box_save_ex(true);                                    /* quiet (D4=b: retried silently); writes the cleared slots; drops the entries when it lands */
   }
   q->flags &= (uint8_t)~BGD_F_BUSY;
 }

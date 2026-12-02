@@ -46,7 +46,7 @@ static void fresh_card(void) {
   f_mkdir(DIR1); f_mkdir(DIR2);
 }
 static void reboot(void) {            /* power back on: RAM gone, the card kept what it landed */
-  rd_cut_sectors = -1; rd_cut_fired = 0; rd_protect = 0; rd_fail_at = -1;
+  rd_cut_sectors = -1; rd_cut_fired = 0; rd_protect = 0; rd_fail_at = -1; rd_lie_writes = 0; rd_lie_after = -1;
   f_mount(0, "", 0); f_mount(&s_fs, "", 1);
   memset(&g_q, 0, sizeof g_q); memset(g_buf, 0, sizeof g_buf); g_loaded = -1; g_dirty = 0;
 }
@@ -55,21 +55,31 @@ static int  box_load(int box) { uint32_t sz = 0; memset(g_buf, 0, sizeof g_buf);
 static void card_box(uint8_t* out) { uint32_t sz = 0; memset(out, 0xEE, BOXB); (void)bml_box_read(BOXP, out, BOXB, &sz); }
 static int  file_present(const char* p) { FILINFO fi; return f_stat(p, &fi) == FR_OK; }
 
-/* pdna_bank.c box_save + gbdel_box_saved */
-static int m_box_save(void) {
+/* pdna_bank.c box_save_ex(quiet) + gbdel_box_saved. B473: a quiet save logs TMP_AND_OLD / UNKNOWN; every other rename outcome
+ * (and every non-quiet save) runs box_save_rename_triage, which shows a panel (counted in g_panels). */
+static int g_heal_after_save = 0;
+static int g_panels = 0, g_quiet_logs = 0, g_last_w = -1;
+static int m_box_save_ex(int quiet) {
   if (g_q.n && bgd_reclear(&g_q, g_loaded, g_buf) > 0) g_dirty = 1;
   SfWhere w = (SfWhere)-1;
   int ok = sf_save_rolling_ok(BOXP, g_buf, BOXB, &w);
+  g_last_w = (int)w;
+  if (w != (SfWhere)-1) {
+    if (quiet && !ok && (w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN)) g_quiet_logs++;
+    else g_panels++;
+  }
   g_dirty = !ok;
   if (ok && g_q.n && bgd_drop_box(&g_q, g_loaded)) (void)bgd_persist(&g_q, PND);
   return ok;
 }
-/* pdna_bank_gbdrop_clear (clear_slots_ex + queue) */
+static int m_box_save(void) { return m_box_save_ex(0); }
+/* pdna_bank_gbdrop_clear (clear_slots_ex(..., quiet=true) + queue) */
 static int m_gbdrop_clear(int box, int slot, const uint8_t* rec80) {
   if (g_loaded != box && !box_load(box)) goto pending;
   if (memcmp(g_buf + slot * 80, rec80, 8) != 0) return DONE;              /* NOMATCH */
   memset(g_buf + slot * 80, 0, 80); g_dirty = 1;
-  if (m_box_save()) return DONE;
+  if (m_box_save_ex(1)) return DONE;
+  if (g_heal_after_save) { rd_lie_writes = 0; rd_lie_after = -1; }     /* the card answers again for the queue file */
 pending:
   if (!bgd_add(&g_q, box, slot, rec80)) return PANEL;
   if (bgd_persist(&g_q, PND)) return PENDING;
@@ -90,7 +100,7 @@ static void m_sweep(void) {
     int box = g_q.e[i].box; seen |= 1u << box;
     if (g_loaded != box) (void)box_load(box);
     if (bgd_reclear(&g_q, box, g_buf) == 0) { (void)bgd_drop_box(&g_q, box); (void)bgd_persist(&g_q, PND); continue; }
-    g_dirty = 1; (void)m_box_save();
+    g_dirty = 1; (void)m_box_save_ex(1);
   }
   g_q.flags &= (uint8_t)~BGD_F_BUSY;
 }
@@ -168,6 +178,40 @@ static void t_power_off_sweep(void) {
   CHECK(pend > 3, "no PENDING case reached the power-off check (%d)", pend);
 }
 
+/* B473: a clear whose save hits a rename refusal with the old file intact (TMP_AND_OLD) is queued SILENTLY: PENDING, no panel;
+ * the next healthy save finishes it and leaves exactly one copy (the Bank slot empty). The same cut under a NON-quiet save is
+ * the control: it does show the panel, so the quiet path is what keeps it silent. */
+static void t_quiet_rename_refusal(void) {
+  int quiet_cases = 0, control_panels = 0;
+  for (long k = 0; k < 80; k++) {
+    fresh_card(); seed_card(); reboot(); box_load(0);
+    g_panels = g_quiet_logs = 0; g_last_w = -1;
+    rd_lie_after = k; g_heal_after_save = 1;     /* the rename after a passing read-back is swallowed: TMP_AND_OLD */
+    int r = m_gbdrop_clear(0, 3, X);
+    g_heal_after_save = 0;
+    if (r == DONE || g_last_w != (int)SF_WHERE_TMP_AND_OLD) continue;
+    quiet_cases++;
+    CHECK(r == PENDING, "k=%ld: TMP_AND_OLD refusal must queue (PENDING), got %d", k, r);
+    CHECK(g_panels == 0 && g_quiet_logs == 1, "k=%ld: the quiet clear recorded %d panel(s), %d log(s)", k, g_panels, g_quiet_logs);
+    CHECK(bgd_pending(&g_q, 0, 3), "k=%ld: slot not hidden", k);
+    rd_lie_writes = 0; rd_lie_after = -1;
+    f_mount(0, "", 0); f_mount(&s_fs, "", 1);
+    CHECK(m_box_save(), "k=%ld: the next healthy save failed", k);
+    card_box(got);
+    CHECK(memcmp(got + 3 * 80, "\0\0\0\0\0\0\0\0", 8) == 0 && memcmp(got + 5 * 80, Y, 80) == 0 && g_q.n == 0,
+          "k=%ld: not exactly one copy after the healthy save (slot 3 must be empty, Y kept)", k);
+    /* control: the same cut through a non-quiet save */
+    fresh_card(); seed_card(); reboot(); box_load(0);
+    memset(g_buf + 3 * 80, 0, 80); g_dirty = 1; g_panels = 0; rd_lie_after = k;
+    (void)m_box_save_ex(0);
+    if (g_last_w == (int)SF_WHERE_TMP_AND_OLD && g_panels == 1) control_panels++;
+    rd_lie_writes = 0; rd_lie_after = -1;
+  }
+  CHECK(quiet_cases > 0, "no cut point produced a TMP_AND_OLD refusal");
+  CHECK(control_panels == quiet_cases, "control: non-quiet save showed the panel in %d of %d cases", control_panels, quiet_cases);
+  printf("  quiet TMP_AND_OLD cases: %d (control panels %d)\n", quiet_cases, control_panels);
+}
+
 /* A different mon now in the slot: kept, the entry dropped, nothing rewritten. */
 static void t_bystander(void) {
   fresh_card(); seed_card(); reboot(); mon(Z, 3);
@@ -210,6 +254,7 @@ int main(void) {
   t_cut_then_good_save();
   t_power_off_sweep();
   t_bystander();
+  t_quiet_rename_refusal();
   t_file_refused();
   t_torn_file();
   printf(fails ? "host_bank_gbdrop_test: %d FAILED\n" : "host_bank_gbdrop_test: all cases pass\n", fails);

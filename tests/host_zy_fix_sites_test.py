@@ -62,7 +62,7 @@ def p_d1(bank: str, box: str) -> str | None:
     # zz #382(b): the assignment became a kind code (READ ERROR -> 1, a failed heal -> 2); the READ ERROR term is the D1 pin.
     if not re.search(r"g_box_unread\s*=\s*\(bsrc\s*==\s*BML_BOX_READ_ERROR\)\s*\?\s*BOX_UNREAD_ERR[^;]*;\s*\n\s*g_loaded\s*=\s*box\s*;", bl):
         return "box_load: no `g_box_unread = (bsrc == BML_BOX_READ_ERROR) ? BOX_UNREAD_ERR ...;` right before `g_loaded = box;`"
-    bs = func(bank, r"^static bool box_save\(void\) \{")
+    bs = func(bank, r"^static bool box_save_ex\(bool quiet\) \{")
     m = re.search(r"if\s*\(\s*g_box_unread\s*\)\s*\{[^}]*return false;\s*\}", bs)
     if not m or bs.find("sf_save_rolling_ok") < m.start():
         return "box_save: no `if (g_box_unread) { ... return false; }` ahead of the write"
