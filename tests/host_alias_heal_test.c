@@ -140,10 +140,143 @@ static const Op OPS[] = {
   { "shelf, .bak20=save",      setup_shelf_s2,   op_shelf,   ver_shelf,   0 },
 };
 
+
+/* ---- B484 (p470-swapfix): what exactly a refused write leaves aliased, and that every route out of it heals ---- */
+typedef struct { char n[64][40]; DWORD c[64]; int cnt; } DirSnap;
+static void dir_snap(DirSnap* d) {
+  DIR dd; FILINFO f; char p[64];
+  d->cnt = 0;
+  if (f_opendir(&dd, "/d") != FR_OK) return;
+  while (d->cnt < 64 && f_readdir(&dd, &f) == FR_OK && f.fname[0]) { strncpy(d->n[d->cnt], f.fname, 39); d->n[d->cnt][39] = 0; d->cnt++; }
+  f_closedir(&dd);
+  for (int i = 0; i < d->cnt; i++) { snprintf(p, sizeof p, "/d/%s", d->n[i]); d->c[i] = fx_sclust(p); }
+}
+/* every pair of names that start on one cluster; returns the count, first `max` pairs as indices */
+static int alias_pairs(const DirSnap* d, int pr[][2], int max) {
+  int np = 0;
+  for (int i = 0; i < d->cnt; i++) for (int j = i + 1; j < d->cnt; j++)
+    if (d->c[i] && d->c[i] == d->c[j]) { if (np < max) { pr[np][0] = i; pr[np][1] = j; } np++; }
+  return np;
+}
+static int op_kind(const Op* op) {   /* 0 write (P), 1 rolling backup, 2 shelf */
+  if (op->setup == setup_write || op->setup == setup_write_hm) return 0;
+  if (op->setup == setup_rolling || op->setup == setup_rolling_hm || op->setup == setup_rolling_s1 || op->setup == setup_rolling_s2) return 1;
+  return 2;
+}
+static int op_clean(const Op* op) { return op >= &OPS[0] && op < &OPS[4]; }   /* the four rows that start with no planted alias */
+static const char* op_save(const Op* op) { return op_kind(op) == 0 ? P : SAV; }
+static int ends_with(const char* s, const char* suf) { size_t a = strlen(s), b = strlen(suf); return a >= b && strcmp(s + a - b, suf) == 0; }
+/* is {a,b} (file names under /d) the scratch/target pair this op's refusal can leave? */
+static int pair_expected(const Op* op, const char* a, const char* b) {
+  const char *sc, *tg;
+  for (int sw = 0; sw < 2; sw++) {
+    sc = sw ? b : a; tg = sw ? a : b;
+    switch (op_kind(op)) {
+      case 0: if (strcmp(sc, "box07.box.dat.tmp") == 0 && strcmp(tg, "box07.box.dat") == 0) return 1; break;
+      case 1: if (strcmp(sc, "s.sav.baktmp") == 0 && strcmp(tg, "s.sav.bak") == 0) return 1; break;
+      default:
+        if (strcmp(sc, "s.sav.bakftmp") == 0 && strncmp(tg, "s.sav.bak", 9) == 0 && (tg[9] == 0 || (tg[9] >= '0' && tg[9] <= '9')) && !ends_with(tg, "tmp")) return 1;
+    }
+  }
+  return 0;
+}
+static int save_ok(const Op* op) { return op_kind(op) == 0 ? (fx_holds(P, s_a, N, s_t) || fx_holds(P, s_b, N, s_t)) : fx_holds(SAV, s_b, N, s_t); }
+/* every slot the op must not touch still holds its old bytes (names in skip[] excepted) */
+static int slots_ok(const Op* op, const char* skip0, const char* skip1) {
+  char p[64]; int ok = 1;
+  if (op_kind(op) == 0) for (int i = 0; i < 16; i++) { snprintf(p, sizeof p, "/d/box%02d.box.dat", i); if (i != 7 && !fx_holds(p, s_a, N, s_t)) ok = 0; }
+  if (op_kind(op) == 2 && strcmp("s.sav.bak19", skip0) != 0 && strcmp("s.sav.bak19", skip1) != 0 && !fx_holds(SAV ".bak19", s_a, N, s_t)) ok = 0;
+  return ok;
+}
+/* the refused-write state at one-shot point k, rebuilt from the sweep's snapshot slot (session reset first: one boot) */
+static void rebuild(const Op* op, unsigned long k) {
+  rd_restore(); fx_knobs_off(); fx_remount();
+  sf_alias_heal_session_reset();
+  rd_fail_at = (long)k;
+  (void)op->op();
+  fx_knobs_off(); fx_remount();
+}
+static int any_holds(const unsigned char* want) {
+  DirSnap d; char p[64]; int hit = 0;
+  dir_snap(&d);
+  for (int i = 0; i < d.cnt; i++) { snprintf(p, sizeof p, "/d/%s", d.n[i]); if (fx_holds(p, want, N, s_t)) hit = 1; }
+  return hit;
+}
+/* (a) the aliased state of a clean-start op is exactly one pair, {scratch, target}, on one start cluster, both holding the verified bytes */
+static int pair_state(int fi, const Op* op, unsigned long k, char* na, char* nb) {
+  DirSnap d; int pr[8][2]; char pa[64], pb[64];
+  int np, ok;
+  dir_snap(&d); np = alias_pairs(&d, pr, 8);
+  CHECK(np == 1, "%s %s k=%lu: %d aliased pairs, want exactly 1", fx_name[fi], op->name, k, np);
+  if (np != 1) return 0;
+  strcpy(na, d.n[pr[0][0]]); strcpy(nb, d.n[pr[0][1]]);
+  snprintf(pa, sizeof pa, "/d/%s", na); snprintf(pb, sizeof pb, "/d/%s", nb);
+  ok = pair_expected(op, na, nb);
+  CHECK(ok, "%s %s k=%lu: aliased pair {%s,%s} is not {scratch,target}", fx_name[fi], op->name, k, na, nb);
+  CHECK(fx_sclust(pa) == fx_sclust(pb) && fx_sclust(pa) != 0, "%s %s k=%lu: pair sclust differ", fx_name[fi], op->name, k);
+  CHECK(fx_holds(pa, s_b, N, s_t) && fx_holds(pb, s_b, N, s_t), "%s %s k=%lu: pair {%s,%s} does not hold the verified bytes", fx_name[fi], op->name, k, na, nb);
+  CHECK(save_ok(op) && slots_ok(op, na, nb), "%s %s k=%lu: save or an untouched slot damaged at the aliased state", fx_name[fi], op->name, k);
+  return ok;
+}
+/* (b) from an aliased state: clear_backups then a retry, each from a rebuilt state. Returns D7 refusals seen. */
+static int alias_routes(int fi, const Op* op, unsigned long k) {
+  XcheckReport r; SfStatus st; int d7 = 0, stuck;
+  rebuild(op, k);
+  (void)sf_clear_backups(op_save(op));
+  r = fx_xcheck(op->name);
+  CHECK(save_ok(op), "%s %s k=%lu: save damaged by sf_clear_backups from the aliased state", fx_name[fi], op->name, k);
+  if (op_kind(op) != 0) CHECK(r.errors == 0, "%s %s k=%lu: xcheck not clean after sf_clear_backups (%s)", fx_name[fi], op->name, k, r.first);
+  rebuild(op, k);
+  st = op->op();
+  if (st == SF_ERR_ALIAS) { d7++; sf_alias_heal_session_reset(); st = op->op(); }
+  stuck = fx_fmt[fi] == FM_EXFAT && (st == SF_ERR_OPEN || st == SF_ERR_BACKUP);
+  if (stuck) printf("    %s %s k=%lu: retry from the aliased state hit the pre-existing exFAT stuck scratch (%s)\n", fx_name[fi], op->name, k, sf_status_str(st));
+  CHECK(stuck || (st == SF_OK && op->verify()), "%s %s k=%lu: retry from the aliased state -> %s", fx_name[fi], op->name, k, sf_status_str(st));
+  r = fx_xcheck(op->name);
+  CHECK(stuck || r.errors == 0, "%s %s k=%lu: xcheck not clean after the retry (%s)", fx_name[fi], op->name, k, r.first);
+  CHECK(stuck || slots_ok(op, "", ""), "%s %s k=%lu: a backup slot moved during the retry", fx_name[fi], op->name, k);
+  return d7;
+}
+
+static unsigned long s_ak[32];   /* the one-shot refusal points the last t_sweep found aliasing (clean-start rows only) */
+static int s_nak;
+/* (d) a SECOND fault, refused or power-cut, at every write of the retry from each aliased state */
+static void t_double_fault(int fi, const Op* op) {
+  int cases = 0, bad = 0;
+  for (int a = 0; a < s_nak; a++) {
+    unsigned long w0, span, j;
+    rebuild(op, s_ak[a]);
+    w0 = rd_writes; (void)op->op(); span = rd_writes - w0;
+    for (int mode = 0; mode < 2; mode++) for (j = 0; j <= span + 1; j++) {
+      XcheckReport r; SfStatus st; int stuck, sv;
+      rebuild(op, s_ak[a]);
+      if (mode == 0) rd_fail_at = (long)j; else rd_cut_sectors = (long)j;
+      (void)op->op();
+      fx_knobs_off(); fx_remount();
+      cases++;
+      /* the swap window: a cut between the unlink of P and the rename of P.tmp leaves P absent and the verified bytes in P.tmp
+       * (the state sf_where_are_the_bytes exists for); that is the one place the save name may be missing, and only with P.tmp holding s_b */
+      sv = save_ok(op) || (op_kind(op) == 0 && !fx_exists(P) && fx_holds(P ".tmp", s_b, N, s_t));
+      if (!sv || !slots_ok(op, "", "") || !any_holds(s_b)) {
+        bad++; printf("    %s %s k=%lu %s j=%lu: save/slot/verified-bytes lost (save=%d slots=%d bytes=%d; P exists=%d P.tmp exists=%d holds s_b=%d)\n", fx_name[fi], op->name, s_ak[a], mode ? "cut" : "refused", j, sv, slots_ok(op, "", ""), any_holds(s_b), fx_exists(P), fx_exists(P ".tmp"), fx_holds(P ".tmp", s_b, N, s_t));
+      }
+      sf_alias_heal_session_reset();     /* the reboot */
+      st = op->op();
+      stuck = fx_fmt[fi] == FM_EXFAT && (st == SF_ERR_OPEN || st == SF_ERR_BACKUP);
+      r = fx_xcheck(op->name);
+      if (!stuck && (st != SF_OK || !op->verify() || r.errors)) { bad++; printf("    %s %s k=%lu %s j=%lu: final retry %s verify=%d xcheck errors=%ld\n", fx_name[fi], op->name, s_ak[a], mode ? "cut" : "refused", j, sf_status_str(st), op->verify(), r.errors); }
+    }
+  }
+  printf("  %s %s double fault: %d aliasing k, %d (k,j,refused|cut) cases, bad=%d\n", fx_name[fi], op->name, s_nak, cases, bad);
+  CHECK(bad == 0, "%s %s: %d double-fault cases failed", fx_name[fi], op->name, bad);
+}
+
 /* From the snapshot: one-shot refusal at every k, then the user's retry. */
 static void t_sweep(int fi, const Op* op) {
   unsigned long w0, span, k;
-  int aliased = 0, retry_bad = 0, vol_bad = 0, exfat_open = 0, d7 = 0;
+  int aliased = 0, retry_bad = 0, vol_bad = 0, exfat_open = 0, d7 = 0, route_d7 = 0, hit;
+  char pa[40], pb[40];
+  s_nak = 0;
   op->setup(fi);
   rd_snapshot();
   w0 = rd_writes;
@@ -158,7 +291,8 @@ static void t_sweep(int fi, const Op* op) {
     rd_fail_at = (long)k;
     (void)op->op();
     fx_knobs_off(); fx_remount();
-    { XcheckReport pre; xcheck_fs(&fx_fs, &pre, NULL); if (pre.crosslinks) aliased++; }
+    { XcheckReport pre; xcheck_fs(&fx_fs, &pre, NULL); hit = pre.crosslinks != 0; if (hit) aliased++; }
+    if (hit) { if (s_nak < 32) s_ak[s_nak++] = k; if (op_clean(op)) (void)pair_state(fi, op, k, pa, pb); }
     st = op->op();                                   /* the user's retry */
     if (st == SF_ERR_ALIAS) {   /* D7: a SECOND alias of this keeper in one session (the fixture's own + the refusal's): refused, nothing touched */
       d7++;
@@ -175,9 +309,17 @@ static void t_sweep(int fi, const Op* op) {
   printf("  %s %s: span=%lu, one-shot refusal points that alias=%d, bad retries=%d, bad volumes=%d, D7 refusals=%d%s\n",
          fx_name[fi], op->name, span, aliased, retry_bad, vol_bad, d7, exfat_open ? " (+ exFAT stuck-scratch retries, pre-existing)" : "");
   if (exfat_open) printf("    exFAT: %d retries could not reopen the scratch name (FR_INT_ERR, pre-existing at 6a115d69)\n", exfat_open);
+  { int a, nk = s_nak; unsigned long ks[32];
+    memcpy(ks, s_ak, sizeof ks);
+    for (a = 0; a < nk; a++) route_d7 += alias_routes(fi, op, ks[a]);    /* (b) every aliased state of every row */
+    if (op_clean(op)) { s_nak = nk; t_double_fault(fi, op); }
+    if (nk) printf("  %s %s: %d aliased state(s) healed by sf_clear_backups and by the retry (D7 refusals on the retry: %d)\n", fx_name[fi], op->name, nk, route_d7);
+  }
   /* B475 E4 applies to the ops that START clean (need_alias): the *shared* / =save rows plant their own alias in the fixture, so their count is
-   * the fixture, and exFAT sf_backup (shelf) still aliases at 1 point (INFO above; found by P470-FFLEAK, backlog, not asserted). */
+   * the fixture. exFAT sf_backup (shelf) (B484, found by P470-FFLEAK) still aliases at exactly 1 refusal point: asserted below, and (a) above
+   * proved that point's pair is {.bakftmp, .bakN}. */
   if (fx_fmt[fi] == FM_EXFAT && op->need_alias) CHECK(aliased == 0, "%s %s: exFAT one refused write aliased (B475 E4)", fx_name[fi], op->name);
+  else if (fx_fmt[fi] == FM_EXFAT && op == &OPS[3]) CHECK(aliased == 1, "%s %s: exFAT shelf aliasing points = %d, want exactly 1 (B484)", fx_name[fi], op->name, aliased);
   else if (fx_fmt[fi] != FM_EXFAT) CHECK(!op->need_alias || aliased >= 1, "%s %s: no aliasing refusal point found (test cannot go RED)", fx_name[fi], op->name);
   CHECK(retry_bad == 0, "%s %s: %d retries failed after a refused write", fx_name[fi], op->name, retry_bad);
   CHECK(vol_bad == 0, "%s %s: %d volumes failed xcheck after the retry", fx_name[fi], op->name, vol_bad);
