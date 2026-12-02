@@ -18,6 +18,8 @@
 #include "img_stage.h"
 #include "jrn_app.h"
 #include "savefile.h"
+#include "journal_int.h"
+#include "pdna_layout.h"
 #include "pdna_layout.h"
 
 void log_line(const char* fmt, ...) { (void)fmt; }
@@ -106,11 +108,39 @@ static void t_offline(const uint8_t* file) {
   CHECK(jrnapp_changed_outside(), "offline: nor does redo");
   step_then_undo("offline");
 }
+/* B486: a copy no longer reaches X's history at all (own ring per path), so "foreign owner" now means the owner record OF THIS FILE'S OWN
+ * ring names another file (a path-hash twin or a hand-planted record): the history is not this file's, so "changed outside" would still
+ * be a guess. The record is planted by hand (36 B: "PDOW", FNV-1a 32 of the folded path, 24-char base, CRC32 of the first 32). */
+static void own_build(const char* path, uint8_t out[36]) {
+  uint32_t h = 2166136261u, c, i;
+  const char* base = strrchr(path, '/');
+  memset(out, 0, 36);
+  memcpy(out, "PDOW", 4);
+  for (i = 0; path[i] && i < 255u; i++) { uint8_t ch = (uint8_t)path[i]; if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 32); h = (h ^ ch) * 16777619u; }
+  out[4] = (uint8_t)h; out[5] = (uint8_t)(h >> 8); out[6] = (uint8_t)(h >> 16); out[7] = (uint8_t)(h >> 24);
+  base = base ? base + 1 : path;
+  for (i = 0; i < 24u && base[i]; i++) out[8 + i] = (uint8_t)base[i];
+  c = jrn_crc32_update(0, out, 32);
+  out[32] = (uint8_t)c; out[33] = (uint8_t)(c >> 8); out[34] = (uint8_t)(c >> 16); out[35] = (uint8_t)(c >> 24);
+}
+static int own_plant_for(const char* savepath, const char* names) {   /* overwrite <root>/r/<hex of savepath's key>.pdo with a record naming `names` */
+  uint16_t tid = (uint16_t)(sb2[SB2_OFF_TRAINER_ID] | (sb2[SB2_OFF_TRAINER_ID + 1] << 8));
+  uint16_t sid = (uint16_t)(sb2[SB2_OFF_TRAINER_ID + 2] | (sb2[SB2_OFF_TRAINER_ID + 3] << 8));
+  uint64_t key = jrn_key_path(jrn_key64(sb2 + SB2_OFF_PLAYER_NAME, 8, tid, sid, sb2[SB2_OFF_GENDER], 0u), savepath);
+  uint8_t b[36]; char p[96], hex[17]; FIL f; UINT bw = 0;
+  own_build(names, b); jrn_key_hex(key, hex);
+  snprintf(p, sizeof p, "/PokeDNA/journal/r/%s.pdo", hex);
+  if (f_open(&f, p, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return 0;
+  if (f_write(&f, b, 36, &bw) != FR_OK || bw != 36) { f_close(&f); return 0; }
+  return f_close(&f) == FR_OK;
+}
 static void t_foreign(const uint8_t* file) {
   CHECK(world(file) && open_as("/PokeDNA/X.sav") && step(900), "foreign: X records A");
+  CHECK(own_plant_for("/PokeDNA/X.sav", "/PokeDNA/Z.sav"), "foreign: X's own owner record is made to name another file");
   edit_offline(2000);
-  CHECK(open_as("/PokeDNA/X-copy.sav") && jrnapp_owner_other(0), "foreign: the copy opens, history is X's");
+  CHECK(jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/X.sav") == JA_OK && jrnapp_owner_other(0), "foreign: X opens, the history is another file's");
   CHECK(!jrnapp_changed_outside(), "foreign owner: flag false");
+  CHECK(jrnapp_prepare(&RA, sb2, false) == JRN_OK && read_pc(), "foreign: prepare");
   step_then_undo("foreign");
 }
 
