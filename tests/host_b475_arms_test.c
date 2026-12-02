@@ -1,6 +1,6 @@
 /* P470-FFLEAK B475: lost-cluster sweep over every create_chain arm. One refused write at every sector k of the act, heal, a healthy
- * retry on the SAME mount, remount, xcheck. Asserted: 0 lost clusters for stretch/mkdirful/mkdir (all formats) and grow (FAT16/FAT32);
- * 0 xcheck errors for rename/renfull (exFAT) and rename (FAT). Each arm's control (k = -1) is 0 lost, 0 errors.
+ * retry on the SAME mount, remount, xcheck. Asserted: 0 lost clusters for every arm except the named residue below; 0 xcheck errors for
+ * every arm except FAT renfull. Each arm's control (k = -1) is 0 lost, 0 errors.
  * Known residue, printed as INFO and NOT asserted (backlog, not B475): exFAT grow (bitmap set with no f_sync, upstream semantics);
  * FAT16/FAT32 renfull xcheck errors at 1 point (torn rename, P8 4330); newdata/expand (the dir entry never lands).
  *
@@ -154,8 +154,8 @@ int main(void) {
     card_fresh(fm[fi]); f_mkdir(D); { DWORD nf; FATFS* pf; f_getfree("", &nf, &pf); } g_np = fill_full();
     for (ai = 0; ai < sizeof arms / sizeof arms[0]; ai++) {
       const char* an = arms[ai].nm; int ex = (fm[fi] == FM_EXFAT);
-      int wl = !strcmp(an, "stretch") || !strcmp(an, "mkdirful") || !strcmp(an, "mkdir") || (!strcmp(an, "grow") && !ex);
-      int we = !strcmp(an, "rename") || (!strcmp(an, "renfull") && ex);
+      int wl = strcmp(an, "newdata") && strcmp(an, "expand") && !(ex && !strcmp(an, "grow"));   /* lost==0 everywhere but the named residue */
+      int we = ex || strcmp(an, "renfull");                                                         /* errs==0 everywhere but FAT renfull (P8 4330) */
       sweep(&arms[ai], fm[fi], nm[fi], wl, we);
     }
   }
