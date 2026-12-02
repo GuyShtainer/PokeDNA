@@ -254,7 +254,7 @@ AppSrcOps.export_one @44 in app_mon_menu_readonly -> gb_export_hook
 # them (gbsrc_can_boxops/gbsrc_export_all/gbsrc_release_all); pcsrc/banksrc leave
 # all three NULL, so pdna_box.c's own `? :` gates fall back to their pre-#93
 # behaviour there, unchanged.
-BoxSource.can_boxops  @88 in pdna_box,draw_footer -> gbsrc_can_boxops
+BoxSource.can_boxops  @88 in pdna_box -> gbsrc_can_boxops
 BoxSource.export_all  @92 in box_options_menu -> gbsrc_export_all
 BoxSource.release_all @96 in box_options_menu -> gbsrc_release_all
 
@@ -304,7 +304,7 @@ BoxSource.set_wp     @40 in box_options_menu -> banksrc_set_wp gbsrc_set_wp pcsr
 # below (search "BoxSource.can_edit @44 in pdna_origin_art_portrait"): src_can_lift
 # (pdna_box.c), the `can_lift ? can_lift(...) : src->can_edit()` wrapper every lift-gate
 # caller in that file goes through.
-BoxSource.can_edit   @44 in src_can_lift,draw_footer -> banksrc_can_edit gbsrc_can_edit app_can_edit
+BoxSource.can_edit   @44 in src_can_lift -> banksrc_can_edit gbsrc_can_edit app_can_edit
 # BACKLOG #166: offset 48 is now ALSO AppSrcOps.lift_why (source/pdna_app.h's 13th
 # field, appended after export_one @44) -- D5a requires every declaration at a
 # shared offset to be qualified `in <caller>` the moment a second struct.field
@@ -435,7 +435,7 @@ BoxSource.get_raw_name @72 in box_options_menu,pdna_box -> gbsrc_get_raw_name
 # 11,896 of 15,048 (artless, margin 3,160 -> 3,152) / 15,584 (normal), GATED still 4,
 # and the count-only list is BYTE-IDENTICAL, same 48 names in the same order -- no new
 # BLIND SPOT, no row needed here beyond this note.
-BoxSource.can_lift @80 in src_can_lift,draw_footer -> gb_can_lift_hook
+BoxSource.can_lift @80 in src_can_lift -> gb_can_lift_hook
 
 # BACKLOG #150 S150-4 step 3/5: BoxXferOps's two live members, once the real k_gb_xfer
 # table (pdna_gen12.c) replaces the marker-only k_gb_xfer_s2 as the session-wide xfer
@@ -2226,3 +2226,7 @@ denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-calle
 # requires !src->is_bank. Same pdna_bank.c proof (the Bank's source is_bank = true).
 denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5171 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
 denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_bank.c:1110 token=s.is_bank    = true;
+
+# P470-WORDING B472: draw_footer's title legend asks the same gates the key handlers do (title_a_ok / title_sel_ok, inlined):
+# can_rename, can_boxops, and src_can_lift's can_lift / can_edit -- 5 register-dispatch sites in the one function.
+draw_footer argsites=5 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
