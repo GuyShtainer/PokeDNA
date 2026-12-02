@@ -275,28 +275,29 @@ bool pk_decode_mon(const uint8_t* mon, bool is_party, PkMon* out) {
   return true;
 }
 
-static int read_party_at(const uint8_t* sb1, uint16_t count_off, uint16_t party_off,
-                         PkMon out[6], int* goodness) {
+/* The one sanity test for a decoded party mon: not a bad egg, species 1..411, level 1..100. */
+static bool party_mon_sane(const PkMon* m) {
+  return !m->isBadEgg && m->species >= 1 && m->species <= 411 && m->level >= 1 && m->level <= 100;
+}
+
+static int read_party_at(const uint8_t* sb1, uint16_t count_off, uint16_t party_off, PkMon out[6]) {
   uint8_t count = sb1[count_off];
-  int good = 0, kept = 0;
-  if (count == 0 || count > 6) { if (goodness) *goodness = -1; return 0; }
+  int kept = 0;
+  if (count == 0 || count > 6) return 0;
   for (int i = 0; i < count; i++) {
     PkMon m;
     if (!pk_decode_mon(sb1 + party_off + (uint32_t)i * 100, true, &m)) continue;
     out[kept++] = m;
-    if (!m.isBadEgg && m.species >= 1 && m.species <= 411 && m.level >= 1 && m.level <= 100)
-      good++;
   }
-  if (goodness) *goodness = good;
   return kept;
 }
 
 int pk_read_party(const uint8_t* sb1, bool frlg, PkMon out[6]) {
-  return read_party_at(sb1, frlg ? 0x0034 : 0x0234, frlg ? 0x0038 : 0x0238, out, NULL);
+  return read_party_at(sb1, frlg ? 0x0034 : 0x0234, frlg ? 0x0038 : 0x0238, out);
 }
 
 /* Goodness of one layout, counted one PkMon at a time (no 6-mon array): -1 = bad count, else the sane-mon count.
- * Same validity test as read_party_at. */
+ * Uses party_mon_sane, the one shared validity test. */
 static int party_goodness_at(const uint8_t* sb1, uint16_t count_off, uint16_t party_off) {
   uint8_t count = sb1[count_off];
   int good = 0;
@@ -304,7 +305,7 @@ static int party_goodness_at(const uint8_t* sb1, uint16_t count_off, uint16_t pa
   for (int i = 0; i < count; i++) {
     PkMon m;
     if (!pk_decode_mon(sb1 + party_off + (uint32_t)i * 100, true, &m)) continue;
-    if (!m.isBadEgg && m.species >= 1 && m.species <= 411 && m.level >= 1 && m.level <= 100) good++;
+    if (party_mon_sane(&m)) good++;
   }
   return good;
 }

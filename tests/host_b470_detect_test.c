@@ -95,6 +95,18 @@ int main(void) {
     CHECK(pk_party_is_frlg(sb1, sb2) && !pk_party_is_frlg(sb1, NULL), "(f) %s: rse goodness 0 vs frlg -1 falls to the marker", NAMES[g]);
   }
 
+  for (int g = EM; g <= SA; g++) {                            /* (g) RSE, party emptied; FRLG slot holds the save's own first mon flagged bad egg: not sane, so not FRLG */
+    if (g == FR || g == LG) continue;
+    Gen3SaveInfo in, t; load(sav[g], &in); int N = in.slot;
+    memcpy(img, sav[g], sizeof img);
+    uint8_t* b1 = sb1_sec1(N);
+    uint8_t mon0[100]; memcpy(mon0, b1 + 0x238, sizeof mon0);
+    b1[0x234] = 0; b1[0x34] = 1; memcpy(b1 + 0x38, mon0, sizeof mon0);
+    b1[0x38 + 0x13] |= 1; fixck(b1);                          /* plaintext flags byte: bad egg; the substruct checksum is unaffected */
+    CHECK(load(img, &t) == N, "(g) %s reloads", NAMES[g]);
+    CHECK(!pk_party_is_frlg(sb1, sb2), "(g) %s: a bad-egg mon in the FRLG slot does not make the save FRLG", NAMES[g]);
+  }
+
   for (int g = EM; g <= SA; g++) {                            /* (b) RS / Emerald, party emptied, SB1[0x34] = 1..6 */
     if (g == FR || g == LG) continue;
     Gen3SaveInfo in, t; load(sav[g], &in); int N = in.slot;
