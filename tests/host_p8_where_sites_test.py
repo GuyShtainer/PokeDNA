@@ -35,19 +35,19 @@ def unknown_arm(fb):
 
 def check_arms(files):
     bad = []
-    for fn, f in (("app_save_finalize", "pdna_main.c"), ("gb_persist", "pdna_gen12.c"), ("box_save_rename_triage", "pdna_bank.c")):
+    for fn, f in (("app_save_finalize", "pdna_main.c"), ("gb_persist_ex", "pdna_gen12.c"), ("box_save_rename_triage", "pdna_bank.c")):
         fb = body(files[f], fn)
         if fb is None: bad.append(f"{fn}: not found"); continue
         arm = unknown_arm(fb)
         if arm is None: bad.append(f"{fn}: no SF_WHERE_UNKNOWN arm"); continue
         if "PDNA_SAVE_UNKNOWN_TITLE" not in arm or "PDNA_SAVE_UNKNOWN_L2" not in arm: bad.append(f"{fn}: UNKNOWN arm does not show the UNKNOWN strings")
-        if fn == "gb_persist":     # P8 A3 F2: the cross-save tags must roll back (the callers undo their other side on false)
+        if fn == "gb_persist_ex":     # P8 A3 F2: the cross-save tags must roll back (the callers undo their other side on false)
             if "gb_unknown_rolls_back(what_for_log)" not in arm or "if (xs) gb_rollback();" not in arm:
                 bad.append("gb_persist: UNKNOWN arm does not roll back for the cross-save tags")
             hb = body(files[f], "gb_unknown_rolls_back")
             for tag in ("xferup", "xferdown", "bank-down"):
                 if hb is None or f'"{tag}"' not in hb: bad.append(f"gb_unknown_rolls_back misses the tag {tag}")
-            for tag in set(re.findall(r'gb_persist\("((?:xfer|bank)[^"]*)"\)', files[f])):
+            for tag in set(re.findall(r'gb_persist(?:_ex)?\("((?:xfer|bank)[^"]*)"[,)]', files[f])):
                 if hb is None or f'"{tag}"' not in hb: bad.append(f"persist tag {tag} is not covered by gb_unknown_rolls_back")
         elif "gb_rollback" in arm: bad.append(f"{fn}: UNKNOWN arm rolls back")
         if "LOST" in arm or "NEITHER" in arm: bad.append(f"{fn}: UNKNOWN arm falls into a LOST string")

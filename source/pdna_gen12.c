@@ -1290,6 +1290,9 @@ void gb_rollback(void) {
  * the one-word tag ("edit"/"move"/"release") each hook's own detailed log line already
  * named, so this function's own lines stay generic. */
 bool __attribute__((noinline)) gb_persist(const char* what_for_log);
+/* P470-LEDGER B469: gb_persist's body. *maybe_on_card (NULL ok) is set true ONLY when the write failed at the final swap and the
+ * card could not rule the new bytes out (SF_WHERE_UNKNOWN, or SF_WHERE_TMP_ONLY: the verified bytes sit in <save>.tmp). */
+static bool __attribute__((noinline)) gb_persist_ex(const char* what_for_log, bool* maybe_on_card);
 
 /* The address-only half of gb_locate: `rec80`'s ADDRESS inside the paged box (exactly
  * like pdna_gen12_why_locked) resolves to a (box, slot) in the GB session's own
@@ -3432,7 +3435,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * card holds" is true of the card-write (#else) half only -- the PDNA_DELTA half
    * REFUSES but KEEPS the edit for the rest of this session (there is no card to roll
    * back to; see gb_persist's own PDNA_DELTA branch). */
-  bool persisted = gb_persist("bank-down");
+  bool maybe_on_card = false;   /* B469: set by gb_persist_ex when the GB bytes may have landed though it reports false */
+  bool persisted = gb_persist_ex("bank-down", &maybe_on_card);
   bool ok = persisted;   /* #310: the plain Gen-3 Bank->GB drop reads "Transfer down" (gb_step_name), like xferup/xferdown */
 #ifdef PDNA_DELTA
   /* BACKLOG #292 (delta vehicle ONLY): the wall above is "no card", not "this paste is void" -- the mon is
@@ -3443,7 +3447,10 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
 #endif
   /* Settle ONLY on gb_persist's real verdict, never on the PDNA_DELTA-forced ok above. */
   if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path);
-  if (!ok) gb_paste_sidecar_undo(path);
+  /* B469: undo ONLY when the GB bytes provably did not land. An unproven destination (WHERE_UNKNOWN, TMP_ONLY) keeps its PENDING
+   * entry -- the one state that says "may or may not have landed" (S11.8); the next paste names the leftover. */
+  if (!ok && !maybe_on_card) gb_paste_sidecar_undo(path);
+  else if (!ok) log_line("gen12: paste not confirmed: ledger entry %d stays PENDING in %s", idx, path);
   return ok;
 }
 
@@ -4947,6 +4954,11 @@ BankDownResult gb_bank_down_g3(int dst_box, const uint8_t cell80[80]) {
  * "paste") the calling hook already logged its own detailed line under, just here to
  * keep THIS function's lines identifiable too. */
 bool gb_persist(const char* what_for_log) {
+  return gb_persist_ex(what_for_log, NULL);
+}
+
+static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* noinline: see the declaration above */
+  if (maybe_on_card) *maybe_on_card = false;
 #ifdef PDNA_DELTA
   /* BACKLOG #62: this build's whole "save" is its own 128 KiB flash chip (already
    * holding the fused Gen-3 save, or blank) -- there is no SD path a GB image could
@@ -5036,6 +5048,7 @@ bool gb_persist(const char* what_for_log) {
     } else if (w == SF_WHERE_UNKNOWN) {             /* P8 4460: the card did not answer. An in-file edit stays in RAM and dirty; a cross-save
                                                      * transfer rolls back (P8 A3 F2) because its caller undoes the other side on false */
       const bool xs = gb_unknown_rolls_back(what_for_log);
+      if (maybe_on_card) *maybe_on_card = true;   /* B469: the card did not answer, the bytes may be on it */
       if (xs) gb_rollback();
       snd_error();
       msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2);
@@ -5045,6 +5058,7 @@ bool gb_persist(const char* what_for_log) {
       snd_error();
       switch (w) {
         case SF_WHERE_TMP_ONLY:                     /* the loud one: no .sav on the card */
+          if (maybe_on_card) *maybe_on_card = true;   /* B469: the verified bytes are in .tmp; the user may rename it */
           siprintf(l1, "Edit is in %.28s.tmp", nm);
           msg_wait(PDNA_GBEDIT_TMPONLY_TITLE, UI_WARN, l1, PDNA_GBEDIT_TMPONLY_L2);
           break;
