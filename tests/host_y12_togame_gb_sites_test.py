@@ -268,7 +268,7 @@ def real_texts():
                 drop=function_body(box, "drop_held"), g3drop=function_body(box, "drop_held_down_g3"),
                 pick=function_body(gen12, "gb_togame_pick_box"),
                 consume=function_body(box, "bank_down_consume"), native=function_body(main, "app_bank_togame_native"),
-                bridge=function_body(gen12, "gb_bank_down_bridge"))
+                bridge=function_body(gen12, "gb_bank_down_bridge") + "\n" + function_body(gen12, "bridge_settle"))   # B478: the persist/settle tail lives in bridge_settle
 
 
 def run_real() -> None:
