@@ -335,7 +335,7 @@ static bool clear_slots_site_checked(const char* body) {
   const char* load = strstr(body, "box_load(box)");
   if (!flush || !load || flush > load) return false;           /* flush must precede page-in */
   if (strstr(body, "if (g_dirty) box_save();") != NULL) return false;
-  if (strstr(body, "return box_save() ? CLR_OK : CLR_SAVEFAIL;") == NULL) return false; /* tail must consume the verdict */
+  if (strstr(body, "return box_save_ex(quiet) ? CLR_OK : CLR_SAVEFAIL;") == NULL) return false; /* tail must consume the verdict */
   int bare = 0;
   const char* p = body;
   while ((p = strstr(p, "box_save();")) != NULL) { bare++; p += 1; }
@@ -363,7 +363,7 @@ static void t_flush_callers_check_the_return(void) {
         "structural: pdna_bank_flush_deletions( not found in source/pdna_bank.c");
   CHECK(slice_function(stripped,
                         "static ClrResult clear_slots_ex(int box, const uint8_t* slots, "
-                        "const uint8_t (*recs80)[80], int n) {",
+                        "const uint8_t (*recs80)[80], int n, bool quiet) {",
                         "bool pdna_bank_clear_slots(int box, const uint8_t* slots, "
                         "const uint8_t (*recs80)[80], int n) {",
                         clear_slots_body, sizeof clear_slots_body) != NULL,
@@ -441,7 +441,7 @@ static void t_flush_callers_check_the_return(void) {
    * own result unconditionally, exactly the silent-discard bug BACKLOG #163/#181 exist
    * to kill, yet the old substring-only check let it through. */
   {
-    const char* tail = "return box_save() ? CLR_OK : CLR_SAVEFAIL;";
+    const char* tail = "return box_save_ex(quiet) ? CLR_OK : CLR_SAVEFAIL;";
     CHECK(strstr(clear_slots_body, tail) != NULL,
           "MUT (BACKLOG #181 M4): the real pdna_bank_clear_slots() tail has drifted -- "
           "update this test's expected shape before trusting the mutation demonstration");
@@ -556,7 +556,7 @@ static void t_marker_never_outlives_g_dirty(void) {
                         "static bool __attribute__((noinline)) native_invariant_ok(void) {",
                         load_body, sizeof load_body) != NULL,
         "invariant: box_load( not found in source/pdna_bank.c");
-  CHECK(slice_function(stripped, "static bool box_save(void) {",
+  CHECK(slice_function(stripped, "static bool box_save_ex(bool quiet) {",
                         "bool pdna_bank_defer_full(void)",
                         save_body, sizeof save_body) != NULL,
         "invariant: box_save( not found in source/pdna_bank.c");

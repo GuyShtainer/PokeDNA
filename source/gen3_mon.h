@@ -109,9 +109,11 @@ bool gen3_decode_2byte_accent(uint8_t b, char out2[2]);
  * to the start of SaveBlock1 (count@0x034/data@0x038) vs R/S/E (0x234/0x238). */
 int  pk_read_party(const uint8_t* sb1, bool frlg, PkMon out[6]);
 
-/* Auto-detect the party layout (R/S/E 0x234/0x238 vs FRLG 0x034/0x038) by
- * decoding at both offsets and keeping whichever yields valid mons. Robust where
- * SaveBlock2-size game detection is ambiguous. Sets *is_frlg if non-NULL. */
+/* Party layout verdict (R/S/E 0x234/0x238 vs FRLG 0x034/0x038): the layout with sane mons wins; on a tie (empty
+ * party) FRLG's SB2 marker decides (gen3_frlg_marker), NULL sb2 => not FRLG. */
+bool pk_party_is_frlg(const uint8_t* sb1, const uint8_t* sb2_or_null);
+
+/* Test/tool helper: pk_party_is_frlg(sb1, NULL) then pk_read_party. Sets *is_frlg if non-NULL. */
 int  pk_read_party_auto(const uint8_t* sb1, PkMon out[6], bool* is_frlg);
 
 /* Derivations (pure, no data tables). */

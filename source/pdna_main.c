@@ -5327,7 +5327,7 @@ void app_party_deposit_undo(int box, int slot) {
 int app_party_n(void) { return party_count(g_sb1, g_frlg); }
 
 int app_party_read(PkMon out[6]) {
-  int n = pk_read_party_auto(g_sb1, out, &g_frlg);
+  int n = pk_read_party(g_sb1, g_frlg, out);
   for (int i = 0; i < n; i++) pk_resolve(&out[i]);
   return n;
 }
@@ -5370,7 +5370,7 @@ void app_party_remove_at(int idx) {
   party_release(g_sb1, g_frlg, idx);
   app_mark_pc_dirty();        /* a party->box move also changed g_pc; both staged, one save */
   app_stage_sb1();            /* party lives in SaveBlock1 */
-  g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+  g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
   for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
 }
 
@@ -5774,7 +5774,7 @@ static int app_party_overlay_inner(const uint8_t* held, int orig_box, int orig_s
     int addslot = (held && n < 6) ? n : -1;          /* PLACE: cell n is the "+ add" target */
     int lastSel = (addslot >= 0) ? addslot : (n - 1); /* last slot before BACK, in UP/DOWN order */
     if (sel != BACK && sel >= n && sel != addslot) sel = n - 1;   /* clamp after a release */
-    PkMon pm[6]; pk_read_party_auto(g_sb1, pm, &g_frlg);
+    PkMon pm[6]; pk_read_party(g_sb1, g_frlg, pm);
     for (int i = 0; i < n; i++) pk_resolve(&pm[i]);
 
     /* WHY A SCALAR SHADOW IS ENOUGH, NO PkMon[6] SNAPSHOT. Every path that can change
@@ -7036,7 +7036,7 @@ static int party_list(void) {
       uint16_t doff = g_frlg ? 0x0038 : 0x0238;
       uint8_t* rec = g_sb1 + doff + (uint32_t)sel * 100;     /* party lives in SaveBlock1 (ids 1..4) */
       if (app_mon_menu(rec, true, false, app_commit_sb1, g_sb1, -1, sel, UI_FOOTER_Y)) {   /* party -> editor -> commit */
-        g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+        g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
         for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
         if (sel >= g_nparty) sel = g_nparty ? g_nparty - 1 : 0;
       }
@@ -10882,7 +10882,7 @@ static void app_journal_rederive(void) {
   if (pdna_gen12_resident()) { gb_relatch(); return; }     /* #234 s4: a Game Boy session re-latches its session over the patched image */
   reload_saveblocks();
   if (g_have_pc && !g_arena_held) g_have_pc = (gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc) == G3_PC_BYTES);
-  g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+  g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
   for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
 }
 
@@ -13001,9 +13001,14 @@ static void view_save(const char* path) {
   save_slot_warn();
   app_log_flush();
 
+  /* B470's FRLG tie-break reads the SB2 marker, so SaveBlock2 must be loaded before the party read. */
+  int s0 = gen3_find_section(g_save, g_vinfo.slot, 0);
+  if (s0 >= 0)
+    memcpy(g_sb2, g_save + (uint32_t)g_vinfo.slot * G3_SLOT_BYTES + (uint32_t)s0 * G3_SECTOR_SIZE,
+           G3_SECTOR_DATA_SIZE);
   load_phase_n(6, "party");
-  g_frlg = false;
-  g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+  g_frlg = pk_party_is_frlg(g_sb1, g_sb2);
+  g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
   for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
   load_phase_n(7, "pc storage");
   g_have_pc = (gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc) == G3_PC_BYTES);
@@ -13047,10 +13052,6 @@ static void view_save(const char* path) {
 
   /* SaveBlock2 (section 0) for the trainer card + per-game layout for stats */
   load_phase_n(8, "saveblock2");
-  int s0 = gen3_find_section(g_save, g_vinfo.slot, 0);
-  if (s0 >= 0)
-    memcpy(g_sb2, g_save + (uint32_t)g_vinfo.slot * G3_SLOT_BYTES + (uint32_t)s0 * G3_SECTOR_SIZE,
-           G3_SECTOR_DATA_SIZE);
   /* Review fix F8 (info, BACKLOG #54): the ROM-hack banner/note set-or-clear below
    * (app_icon_rom_open() then the app_rom_is_hack(g_game) branch) sits AFTER this
    * point in view_save() -- four earlier `return;`s above (today: the truncated-read,
@@ -13141,7 +13142,7 @@ static void view_save(const char* path) {
    * the user cycle to any forme. Re-decode the party so a Deoxys picks up its forme sprite. */
   load_phase_n(10, "party (forme)");
   pk_set_deoxys_form(g_game == PK_RS ? 0 : g_game == PK_EMERALD ? 3 : 1);
-  g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+  g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
   for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
 
   /* S5-C Part B2: g_sb1/g_pc/g_party are all freshly parsed and unedited (nothing has
@@ -13177,7 +13178,7 @@ static void view_save(const char* path) {
    * after pdna_bank_show() below), so re-derive now rather than let the party
    * screen show a slot that was just released. A no-op, cheap re-decode when
    * reconcile touched nothing. */
-  g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+  g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
   for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
 
   load_phase_n(12, "box source");
@@ -13219,7 +13220,7 @@ static void view_save(const char* path) {
       app_box_start_set(2);                       /* bank opens at the bottom row (unless carrying) */
       int br = pdna_bank_show();
       if (br == 5) app_box_start_set(1);          /* bank dropped off the bottom -> PC opens on its tabs */
-      g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+      g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
       for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
     }
     if (r == 6) pdna_history_screen();           /* #234 s3: SEL+L/R found the history diverged -> the History screen (the box screen released its borrow) */
@@ -13326,7 +13327,7 @@ static void view_save(const char* path) {
        * stale "yes" -- see icon_store.h. */
       icon_store_borrow(false);
       if (refresh_party) {
-        g_nparty = pk_read_party_auto(g_sb1, g_party, &g_frlg);
+        g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
         for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
       }
     }

@@ -511,20 +511,25 @@ bool gen3_weak_em_exact_ok(const uint8_t* save, uint32_t size, int slot, const u
   bool em_sure = (money ^ key) <= 999999u && (uint16_t)(coins ^ (uint16_t)key) <= 9999u &&
                  (money > 999999u || coins > 9999u);
   if (em_sure) return gen3_slot_exact_ok(save, size, slot, 3884u, 3848u);
+  /* INFO (defect 6): this weak rule reads FRLG's key at SB2 0xF20, not the 0xAC marker gen3_frlg_marker uses; left as is. */
   uint32_t fkey = rd32(sb2 + 0xF20), fmoney = rd32(sb1 + 0x290);
   bool fr_sure = key == 1u && (fmoney ^ fkey) <= 999999u && fmoney > 999999u;
   return gen3_slot_exact_ok(save, size, slot, 2192u, 3136u) ||
          (fr_sure && gen3_slot_exact_ok(save, size, slot, 3876u, 3816u));
 }
 
+/* FRLG's own marker: SB2 0xAC == 1 as a 32-bit little-endian word (the new-game value). The one definition (B470). */
+bool gen3_frlg_marker(const uint8_t* sb2) { return sb2 != NULL && rd32(sb2 + SB2_OFF_ENCRYPT_KEY) == 1u; }
+
 /* The one place the game is mapped to the exact sizes (pdna_main calls it; zs354 pins it through real detection).
- * frlg = pk_read_party_auto's verdict, version_guess = Gen3SaveInfo's; bases_tie = bases_em == bases_rs. */
+ * frlg = pk_party_is_frlg's verdict, version_guess = Gen3SaveInfo's; bases_tie = bases_em == bases_rs. */
 bool gen3_exact_ok_for(const uint8_t* save, uint32_t size, int slot, bool frlg, int version_guess, bool bases_tie,
                        const uint8_t* sb1, const uint8_t* sb2) {
-  /* FRLG sizes only on FRLG's own marker (SB2 0xAC = 1 at new game): pk_read_party_auto reads an RSE save with an empty
-   * party as FRLG (the probe sees mapView bytes at 0x38), and FRLG sizes would then unlock a slot the game rejects.
+  /* FRLG sizes only on FRLG's own marker (SB2 0xAC = 1 at new game): a bare layout probe could once read an RSE save with an
+   * empty party as FRLG (it sees mapView bytes at 0x38); pk_party_is_frlg (B470) no longer does, and the marker stays the
+   * second guard so FRLG sizes never unlock a slot the game rejects.
    * Without the marker the verdict falls through to the version guess. The NULL test is a precondition (R5/R7). */
-  if (frlg && sb2 != NULL && rd32(sb2 + SB2_OFF_ENCRYPT_KEY) == 1u) return gen3_slot_exact_ok(save, size, slot, 3876u, 3816u);
+  if (frlg && gen3_frlg_marker(sb2)) return gen3_slot_exact_ok(save, size, slot, 3876u, 3816u);
   if (version_guess == (int)G3_VER_RS) return gen3_slot_exact_ok(save, size, slot, 2192u, 3136u);
   if (bases_tie) return gen3_weak_em_exact_ok(save, size, slot, sb1, sb2);
   return gen3_slot_exact_ok(save, size, slot, 3884u, 3848u);

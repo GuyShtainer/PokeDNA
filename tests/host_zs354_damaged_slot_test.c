@@ -506,8 +506,8 @@ int main(void) {
     memset(&t, 0, sizeof t); gen3_parse_into(img, G3_SAVE_FILE_SIZE, &t, sb1);
     uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false;
     memcpy(sb2b, secp(img, t.slot, gen3_find_section(img, t.slot, 0)), sizeof sb2b);
-    (void)pk_read_party_auto(sb1, pm, &fr);
-    CHECK(fr && !t.game_loads_other, "fix3 %s: really misdetected as FRLG", NAMES[g]);
+    (void)pm; fr = true;   /* B470: the detector no longer produces this verdict (host_b470_detect_test pins that); feed it straight in */
+    CHECK(!pk_party_is_frlg(sb1, sb2b) && !t.game_loads_other, "fix3 %s: B470 detector says RSE, not FRLG", NAMES[g]);
     CHECK(!gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b),
           "fix3 %s empty party read as FRLG: the exact lock LOCKS the slot the game rejects", NAMES[g]);
   }
@@ -518,10 +518,10 @@ int main(void) {
     memset(&t, 0, sizeof t); gen3_parse_into(img, G3_SAVE_FILE_SIZE, &t, sb1);
     uint8_t sb2b[G3_SECTOR_DATA_SIZE]; PkMon pm[6]; bool fr = false;
     memcpy(sb2b, secp(img, t.slot, gen3_find_section(img, t.slot, 0)), sizeof sb2b);
-    (void)pk_read_party_auto(sb1, pm, &fr);
-    CHECK(fr, "fix3 Emerald empty party: the probe misreads FRLG");
+    (void)pm; fr = pk_party_is_frlg(sb1, sb2b);
+    CHECK(!fr, "fix3 Emerald empty party: B470 reads it as RSE (the probe no longer misreads FRLG)");
     CHECK(gen3_exact_ok_for(img, G3_SAVE_FILE_SIZE, t.slot, fr, (int)t.version_guess, t.bases_em == t.bases_rs, sb1, sb2b),
-          "fix3 Emerald empty party read as FRLG: stays EDITABLE (the intact save is no longer false-locked)");
+          "fix3 Emerald empty party read as RSE (not FRLG): stays EDITABLE (the intact save is no longer false-locked)");
   }
 
   /* 5d. fix2 finding 1, the random-image harness: 9 bases x 20,000 images, the REAL chain (parse -> pk_read_party_auto ->

@@ -160,7 +160,7 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
             and vsv.count("exact_lock_check(sz);") == 1
             and "if (!g_vinfo.damaged_fallback) save_slot_warn();" in body(main, "exact_lock_check")
             and before(vsv, "gen3_parse_into(g_save, sz, &g_vinfo", "save_slot_warn();")
-            and before(vsv, "save_slot_warn();", "pk_read_party_auto(")
+            and before(vsv, "save_slot_warn();", "pk_party_is_frlg(")
             and re.search(r"__attribute__\(\(noinline\)\)\s*save_slot_warn\(void\)", strip_comments(main)) is not None
             and re.search(r"__attribute__\(\(noinline\)\)\s*pdna_mirage\(void\)", strip_comments(main)) is not None
             and re.search(r"__attribute__\(\(noinline\)\)\s*pdna_secretbase\(void\)", strip_comments(main)) is not None

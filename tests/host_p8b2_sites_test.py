@@ -72,7 +72,7 @@ gen12 = rd("pdna_gen12.c")
 
 
 def bs(t):
-    i = t.find("static bool box_save(void) {")
+    i = t.find("static bool box_save_ex(bool quiet) {")
     return t[i:t.find("\n}\n", i)] if i >= 0 else ""
 
 
@@ -173,6 +173,35 @@ pin("B460: the sweep loads gbdrop.pnd once per session (M7: drop the bgd_load ca
 pin("B460: the sweep keeps entries on an unread box (M5: disable the g_box_unread check)", bank,
     lambda t: "    if (g_box_unread || g_loaded != box) continue;" in body(t, "gbdrop_sweep"),
     lambda t: t.replace("if (g_box_unread || g_loaded != box) continue;", "if (0 && g_box_unread || g_loaded != box) continue;", 1))
+
+# P470-DETECT B473: the gb-drop clear's box save is quiet on an unconfirmed rename (D4=b); TMP_ONLY/NEITHER stay loud.
+pin("B473: pdna_bank_gbdrop_clear passes quiet=true to clear_slots_ex", bank,
+    lambda t: re.search(r"clear_slots_ex\(box, &s1, [^;]*, 1, true\)", body(t, "pdna_bank_gbdrop_clear")) is not None,
+    lambda t: t.replace("(const uint8_t (*)[80])rec80, 1, true)", "(const uint8_t (*)[80])rec80, 1, false)", 1))
+pin("B473: pdna_bank_clear_slots passes quiet=false", bank,
+    lambda t: re.search(r"clear_slots_ex\(box, slots, recs80, n, false\)", body(t, "pdna_bank_clear_slots")) is not None,
+    lambda t: t.replace("clear_slots_ex(box, slots, recs80, n, false)", "clear_slots_ex(box, slots, recs80, n, true)", 1))
+pin("B473: clear_slots_ex saves the paged-in box with box_save_ex(quiet); the box being left stays loud", bank,
+    lambda t: "return box_save_ex(quiet) ? CLR_OK : CLR_SAVEFAIL;" in body(t, "clear_slots_ex")
+    and "box_save_or_keep_dirty()" in body(t, "clear_slots_ex"),
+    lambda t: t.replace("return box_save_ex(quiet) ? CLR_OK", "return box_save() ? CLR_OK", 1))
+pin("B473: the gbdrop sweep saves quietly (retried silently)", bank,
+    lambda t: "(void)box_save_ex(true);" in body(t, "gbdrop_sweep") and "box_save()" not in body(t, "gbdrop_sweep"),
+    lambda t: t.replace("(void)box_save_ex(true);", "(void)box_save();", 1))
+QUIET_RE = (r"if \(quiet && !ok && \(w == SF_WHERE_TMP_AND_OLD \|\| w == SF_WHERE_UNKNOWN\)\)\s*"
+            r"log_line\(\"bank: gb-drop clear not saved \(where %d\), queued\", \(int\)w\);\s*"
+            r"else box_save_rename_triage\(path, w, ok, backed_up\);")
+pin("B473: the quiet branch REPLACES the triage panel (if/else) for exactly TMP_AND_OLD and UNKNOWN", bank,
+    lambda t: re.search(QUIET_RE, body(t, "box_save_ex")) is not None,
+    lambda t: t.replace("    else box_save_rename_triage(path, w, ok, backed_up);",
+                        "    box_save_rename_triage(path, w, ok, backed_up);", 1))
+pin("B473: TMP_ONLY stays loud", bank,
+    lambda t: re.search(QUIET_RE, body(t, "box_save_ex")) is not None,
+    lambda t: t.replace("w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN",
+                        "w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN || w == SF_WHERE_TMP_ONLY", 1))
+pin("B473: the plain box_save is box_save_ex(false)", bank,
+    lambda t: "static bool box_save(void) { return box_save_ex(false); }" in t,
+    lambda t: t.replace("return box_save_ex(false);", "return box_save_ex(true);", 1))
 
 if fails:
     print("FAIL host_p8b2_sites_test:")

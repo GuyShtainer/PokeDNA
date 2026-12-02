@@ -186,6 +186,8 @@ bool     gen3_slot_exact_ok(const uint8_t* save, uint32_t size, int slot, uint16
 
 /* P470 LOCK FIX 2: the exact test with the game mapped from detection; a tied-bases Emerald guess needs a positive marker. */
 bool     gen3_weak_em_exact_ok(const uint8_t* save, uint32_t size, int slot, const uint8_t* sb1, const uint8_t* sb2);
+/* True iff SB2 0xAC reads exactly 1 (FRLG's new-game marker); NULL => false. */
+bool     gen3_frlg_marker(const uint8_t* sb2);
 bool     gen3_exact_ok_for(const uint8_t* save, uint32_t size, int slot, bool frlg, int version_guess, bool bases_tie,
                            const uint8_t* sb1, const uint8_t* sb2);
 
