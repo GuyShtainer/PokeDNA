@@ -188,9 +188,17 @@ pin("B473: clear_slots_ex saves the paged-in box with box_save_ex(quiet); the bo
 pin("B473: the gbdrop sweep saves quietly (retried silently)", bank,
     lambda t: "(void)box_save_ex(true);" in body(t, "gbdrop_sweep") and "box_save()" not in body(t, "gbdrop_sweep"),
     lambda t: t.replace("(void)box_save_ex(true);", "(void)box_save();", 1))
-pin("B473: the quiet test names exactly TMP_AND_OLD and UNKNOWN", bank,
-    lambda t: "if (quiet && !ok && (w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN))" in body(t, "box_save_ex"),
-    lambda t: t.replace("w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN", "w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN || w == SF_WHERE_TMP_ONLY", 1))
+QUIET_RE = (r"if \(quiet && !ok && \(w == SF_WHERE_TMP_AND_OLD \|\| w == SF_WHERE_UNKNOWN\)\)\s*"
+            r"log_line\(\"bank: gb-drop clear not saved \(where %d\), queued\", \(int\)w\);\s*"
+            r"else box_save_rename_triage\(path, w, ok, backed_up\);")
+pin("B473: the quiet branch REPLACES the triage panel (if/else) for exactly TMP_AND_OLD and UNKNOWN", bank,
+    lambda t: re.search(QUIET_RE, body(t, "box_save_ex")) is not None,
+    lambda t: t.replace("    else box_save_rename_triage(path, w, ok, backed_up);",
+                        "    box_save_rename_triage(path, w, ok, backed_up);", 1))
+pin("B473: TMP_ONLY stays loud", bank,
+    lambda t: re.search(QUIET_RE, body(t, "box_save_ex")) is not None,
+    lambda t: t.replace("w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN",
+                        "w == SF_WHERE_TMP_AND_OLD || w == SF_WHERE_UNKNOWN || w == SF_WHERE_TMP_ONLY", 1))
 pin("B473: the plain box_save is box_save_ex(false)", bank,
     lambda t: "static bool box_save(void) { return box_save_ex(false); }" in t,
     lambda t: t.replace("return box_save_ex(false);", "return box_save_ex(true);", 1))
