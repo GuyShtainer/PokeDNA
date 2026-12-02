@@ -47,12 +47,13 @@ static void ja_event(const char* what, int rc) { s_ev_what = what; s_ev_rc = rc;
 #define JA_OWN_LEN    36u
 #define JA_OWN_CRCOFF 32u
 enum { JA_OWN_NONE = 0, JA_OWN_SAME = 1, JA_OWN_OTHER = 2 };
-/* NAMED struct + one EWRAM_BSS object: 8 B (four separate statics padded to 16). */
+/* NAMED struct + one EWRAM_BSS object: 8 B (ptr + four u8; four separate statics padded to 16). */
 typedef struct {
   const char* path;     /* the save's path (the caller's buffer; cleared by every open/close)                      */
   uint8_t     st;       /* JA_OWN_*: what the card's owner record said at open (SAME after a write)                */
   uint8_t     other;    /* sticky for the session: the history was recorded on ANOTHER file                       */
   uint8_t     tries;    /* owner writes attempted this session (a failing card is not hammered)                    */
+  uint8_t     adopt;    /* an older shared journal was adopted: its owner record, then the redirect, are owed at prepare */
 } JaOwn;
 static JaOwn EWRAM_BSS s_own;
 
@@ -127,9 +128,7 @@ static int ja_own_get(uint8_t have[JA_OWN_LEN], char p[JRN_PATH_MAX]) {
 }
 
 /* Open-time read: classify the card's owner record against this save. Absent / torn / wrong CRC = NONE (legacy). A lone .tmp
- * (the cut window) always means OTHER: a final record existed before the swap began, so the history belongs to the file that
- * record named, which was not the .tmp's writer; the writer (the copy) must not be offered it, and the original loses its offer
- * once (it is not lost: the steps stay in the journal and its next save rewrites the owner). */
+ * (the cut window of sf_write_verified) naming ANOTHER file means OTHER; one naming THIS file means NONE (H1, see below). */
 static void ja_own_read(void) {
   uint8_t mine[JA_OWN_LEN], have[JA_OWN_LEN];
   char p[JRN_PATH_MAX];
@@ -138,7 +137,9 @@ static void ja_own_read(void) {
   if (ja_own_build(mine) != 0) return;
   src = ja_own_get(have, p);
   if (src == 0) return;
-  if (src == 1 && memcmp(have + 4, mine + 4, 4) == 0) { s_own.st = JA_OWN_SAME; return; }
+  /* A lone .tmp naming THIS file is its own interrupted adoption owner write (P470-HIST): it reads NONE and goes through the normal
+   * adoption test (ja_own_sync rewrites the final record). A .tmp naming another file stays OTHER. */
+  if (memcmp(have + 4, mine + 4, 4) == 0) { s_own.st = (src == 1) ? JA_OWN_SAME : JA_OWN_NONE; return; }
   s_own.st = JA_OWN_OTHER; s_own.other = 1;
 }
 
@@ -234,6 +235,9 @@ static uint64_t ja_key(const uint8_t* sb2, bool frlg) {
   return jrn_key64(sb2 + SB2_OFF_PLAYER_NAME, 8, tid, sid, sb2[SB2_OFF_GENDER], frlg ? 1u : 0u);
 }
 
+/* P470-HIST (B486): the directory key of THIS save file = the identity key folded with the save's path (each file keeps its own history). */
+static uint64_t ja_pkey(uint64_t id) { return jrn_key_path(id, s_own.path); }
+
 static int ja_do_open(ImgRec* r) {
   JrnCfg c;
   memset(&c, 0, sizeof c);
@@ -267,52 +271,82 @@ static int ja_open_bound(ImgRec* r) {
   return JA_OK;
 }
 
+/* May THIS file adopt the older shared journal ja_open_bound just opened (state in s_own.st / s_j)? Owner SAME: it is this file's own
+ * history. NONE (a pre-owner journal): only when this image can undo there -- MATCH past cursor 0 (cursor 0 = before every root: a
+ * redo only) or BRANCH. OTHER: never. "Last writer keeps it": the one adopter claims it at prepare (owner record, then redirect). */
+static int ja_adoptable(void) {
+  if (s_own.st == JA_OWN_SAME) return 1;
+  if (s_own.st != JA_OWN_NONE) return 0;
+  return (s_j.anchor == JRN_ANCHOR_MATCH && jrn_cursor(&s_j) != 0) || s_j.anchor == JRN_ANCHOR_BRANCH;
+}
+
+/* Probe the older journal under key k over the same image. 1 = adopted (s_key = k, s_own.adopt set), 0 = none there or not adoptable,
+ * -1 = JA_FOREIGN (read-only, state kept), -2 = JA_ERROR (journal off: never a fresh ring under the path key). */
+static int ja_probe(ImgRec* r, uint64_t k) {
+  int st;
+  s_key = k;
+  st = ja_open_bound(r);
+  if (st == JA_FOREIGN) return -1;
+  if (st != JA_OK) return -2;
+  if (s_j.ring == 0 || !ja_adoptable()) return 0;
+  s_own.adopt = 1;
+  return 1;
+}
+
+/* The one open both formats use. Open under pk (the file's own ring); only when that finds no journal at all, probe the identity-key
+ * journal an older build shared between copies (GB: then the #308 legacy key) and adopt it by ja_adoptable. EVERY outcome except
+ * adopted / FOREIGN / ERROR ends bound to pk (review L1: a fresh save must never leave s_key = id, or its ring would be made under
+ * hex(id) and the next prepare would redirect pk -> id: the shared ring by a side door). */
+static int ja_open_adopt(ImgRec* r, uint64_t pk, uint64_t id, uint64_t legacy) {
+  int st, pr;
+  s_key = pk;
+  st = ja_open_bound(r);
+  if (st != JA_OK || s_j.ring != 0 || id == pk) return st;
+  pr = ja_probe(r, id);
+  if (pr == 0 && legacy && legacy != id) pr = ja_probe(r, legacy);
+  if (pr == 1) { if (legacy && s_key == legacy) ja_event("gb: continuing the old-key journal (a redirect follows)", 0); return JA_OK; }
+  if (pr < 0) return pr == -1 ? JA_FOREIGN : JA_ERROR;
+  s_key = pk;                                               /* nothing adopted: a fresh ring under the file's own key */
+  return ja_open_bound(r);
+}
+
 int jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frlg, bool write_ok, const char* path) {
+  uint64_t id;
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
-  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0;
+  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0;
   s_ai.save = save; s_ai.slot = slot;
   if (!write_ok || !save || !sb2 || slot < 0) return JA_OFF;   /* Everdrive / hack ROM / no image: never opens, never says "recorded" */
-  s_key = ja_key(sb2, frlg);
-  return ja_open_bound(r);
+  id = ja_key(sb2, frlg);
+  return ja_open_adopt(r, ja_pkey(id), id, 0);
 }
 
 /* Slice 4: a Game Boy image. `key` = gb_journal_key() of the loaded save's identity; `cap` = the Settings retention cap in
- * segments (0 = the engine default). Everdrive / read-only: never opens. */
-int jrnapp_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint8_t cap, bool write_ok, const char* path) {
+ * segments (0 = the engine default). Everdrive / read-only: never opens. `legacy` = see jrnapp_open_gb_compat (0 = none). */
+static int ja_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, uint8_t cap, bool write_ok, const char* path) {
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
-  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0;
+  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0;
   s_ai.save = img; s_ai.slot = -1;
   if (!write_ok || !img) return JA_OFF;
-  s_key = key;
   s_j.max_segs = cap;                                       /* ja_do_open reads it (the engine clamps to 16, 0 = default) */
-  return ja_open_bound(r);
+  return ja_open_adopt(r, ja_pkey(key), key, legacy);
+}
+
+int jrnapp_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint8_t cap, bool write_ok, const char* path) {
+  return ja_open_gb(r, img, key, 0, cap, write_ok, path);
 }
 
 /* #308: the Game Boy open with the OLD-key compatibility duty. `key` = gb_journal_key() (new), `legacy` = gb_journal_key_legacy()
- * (the key every earlier build used; equal to `key` for names without a '9', 0 = none). A journal created under the old key
- * must still be found and continued. MECHANISM = REDIRECT (the engine's own .pdr, the same one an identity edit writes), never a
- * copy or a rename: open under `key` (the engine resolves existing redirects, so a save that was adopted once re-opens
- * straight through its redirect); ONLY when that finds no journal at all (ring 0: no directory under the new key and no
- * redirect to one) and the old key differs, probe the old key's journal. It is adopted ONLY when its anchor says THIS image sits
- * on its history (JRN_ANCHOR_MATCH: the last cursor path, or BRANCH: an older record -- the same save lineage); an unrecognized
- * image (NEWROOT = another save that shares the old truncated key), an empty, foreign or unreadable journal is NOT adopted and
- * the journal opens fresh under `key`. An adopted journal keeps s_key = the old directory key, so the next safe moment
- * (jrnapp_prepare_key(r, key)) writes the redirect new -> old through ja_redirect_key, exactly the identity-edit path. */
+ * (the key every earlier build used; equal to `key` for names without a '9', 0 = none). Under P470-HIST the file's directory key is
+ * pkey(key) and the older journals are probed through ja_open_adopt in the order identity key, then `legacy`, by the one rule
+ * ja_adoptable (owner SAME, or NONE and this image can undo there; OTHER never). MECHANISM = REDIRECT (the engine's own .pdr, the
+ * one an identity edit writes), never a copy or a rename: an adopted journal keeps s_key = the old directory key, so the next
+ * safe moment (jrnapp_prepare_key(r, key)) claims it (owner record, then the redirect pkey -> old directory). */
 int jrnapp_open_gb_compat(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, uint8_t cap, bool write_ok, const char* path) {
-  int st;
-  if (!r) return JA_OFF;
-  st = jrnapp_open_gb(r, img, key, cap, write_ok, path);
-  if (st != JA_OK || !legacy || legacy == key || s_j.ring != 0) return st;   /* found under the new key (or no old key to look for) */
-  s_key = legacy;                                                            /* probe the old key's journal over the same image */
-  if (ja_open_bound(r) == JA_OK && s_j.ring != 0 && (s_j.anchor == JRN_ANCHOR_MATCH || s_j.anchor == JRN_ANCHOR_BRANCH)) {
-    ja_event("gb: continuing the old-key journal (a redirect follows)", 0);
-    return JA_OK;
-  }
-  return jrnapp_open_gb(r, img, key, cap, write_ok, path);                   /* not this save's: a fresh journal under the new key */
+  return ja_open_gb(r, img, key, legacy, cap, write_ok, path);
 }
 
 /* Settings > Clear history: delete this save's slot files + directory (rumble paused; Omega-only is the caller's gate),
@@ -334,7 +368,7 @@ int jrnapp_clear(ImgRec* r, uint8_t cap) {
   rmbl_resume();
   if (rc != JRN_OK) { r->j = 0; r->state = IREC_OFF; s_state = JA_ERROR; ja_event("re-open after clear failed", rc); return rc; }
   s_saved = jrn_cursor(&s_j);
-  s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0;   /* the owner went with the history: the next flush rewrites it (F3) */
+  s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0;   /* the owner went with the history: the next flush rewrites it (F3) */
   return n;
 }
 
@@ -343,7 +377,7 @@ void jrnapp_close(ImgRec* r) {
   if (r) { r->j = 0; r->state = IREC_OFF; r->depth = 0; r->mask = 0; }
   s_state = JA_OFF;
   s_ai.save = 0; s_ai.slot = 0;
-  s_own.path = 0; s_own.st = JA_OWN_NONE; s_own.other = 0;
+  s_own.path = 0; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.adopt = 0;
 }
 
 bool jrnapp_start_failed(const ImgRec* r) { return jrnapp_state(r) == JA_ERROR; }
@@ -383,6 +417,12 @@ static int ja_prepare(ImgRec* r, uint64_t nk, bool have_key) {
   if (!r || !r->j || s_state != JA_OK || s_j.readonly || s_j.stopped) return 0;
   rmbl_pause();
   rc = jrn_prepare(&s_j);
+  if (rc == JRN_OK && have_key && s_own.adopt && nk != s_key) {
+    /* Adopted older journal: the owner record FIRST, then the redirect. A cut between them leaves a journal only this file can
+     * re-adopt (SAME); the reverse order would leave a redirect with no owner that the next byte copy could adopt (NONE). */
+    if (!ja_own_gate()) { rmbl_resume(); return JRN_E_IO; }
+    s_own.adopt = 0;
+  }
   if (rc == JRN_OK && have_key) ja_redirect_key(nk);
   rmbl_resume();
   if (rc != JRN_OK) {                                        /* no tail segment: recording cannot work this session */
@@ -393,12 +433,12 @@ static int ja_prepare(ImgRec* r, uint64_t nk, bool have_key) {
 }
 
 int jrnapp_prepare(ImgRec* r, const uint8_t* sb2, bool frlg) {
-  return ja_prepare(r, sb2 ? ja_key(sb2, frlg) : 0u, sb2 != 0);
+  return ja_prepare(r, sb2 ? ja_pkey(ja_key(sb2, frlg)) : 0u, sb2 != 0);
 }
 
 /* Slice 4: the same safe-moment work for a Game Boy image; `key` = gb_journal_key() of the CURRENT identity (a trainer
  * rename / ID edit moves it: the redirect keeps the history). */
-int jrnapp_prepare_key(ImgRec* r, uint64_t key) { return ja_prepare(r, key, true); }
+int jrnapp_prepare_key(ImgRec* r, uint64_t key) { return ja_prepare(r, ja_pkey(key), true); }
 
 /* The funnel's chain hook (z9, D10): a step beyond one record, recorded straight to the tail segment as a chain. Rumble paused for the card
  * transfers (this can retire + re-activate the spare, or make one); a card error stops recording exactly as a failed flush does. */
