@@ -1614,7 +1614,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 				if (res == FR_OK) obj->n_frag = 1;
 				if (res != FR_OK) {	/* B475: nothing may link ncl, then free it; a failed step keeps the bit (leak, never a cross-link) */
 					obj->stat = st0; obj->n_cont = nc0; obj->n_frag = nf0;
-					if (put_fat(fs, clst, 0xFFFFFFFF) == FR_OK) (void)change_bitmap(fs, ncl, 1, 0);
+					if (put_fat(fs, clst, 0xFFFFFFFF) == FR_OK) (void)change_bitmap(fs, ncl, 1, 0);	/* defensive, unprovable: every failure reaching here never wrote the clst->ncl link, so this EOC is cheap defence only */
 				}
 			}
 		}
@@ -1652,7 +1652,7 @@ static DWORD create_chain (	/* 0:No free cluster, 1:Internal error, 0xFFFFFFFF:D
 		if (res == FR_OK && clst != 0) {
 			res = sync_window(fs);	/* B464: the EOC reaches the card before ANY link (dirs and file data) */
 			if (res == FR_OK) res = put_fat(fs, clst, ncl);	/* Link it from the previous one if needed */
-			if (res != FR_OK) put_fat(fs, ncl, 0);
+			if (res != FR_OK) (void)put_fat(fs, ncl, 0);	/* B475 best effort: on failure ncl keeps EOC with nothing linking it (a leak, never a cross-link) */
 		}
 	}
 
@@ -2551,6 +2551,16 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 /* Register an object to the directory                                   */
 /*-----------------------------------------------------------------------*/
 
+/*-----------------------------------------------------------------------*/
+/* PokeDNA local divergence (P470 B475): a write the card refuses late   */
+/* must never leave a cluster unowned or aliased. Sites: create_chain    */
+/* FAT rollback (put_fat ncl 0) and exFAT undo (stat/n_cont/n_frag, tail */
+/* EOC, bitmap clear); dir_next blk_ofs stash; xdir_unstretch + its 4    */
+/* uses in dir_register; f_mkdir remove_chain on a failed store_xdir;    */
+/* store_xdir 0x05 take-back. Order rule: the disown (EOC / 0x05) sits   */
+/* dirty in win[] and change_bitmap's move_window flushes it BEFORE the  */
+/* bitmap clear; a failed flush keeps the bit (leak, never a free).      */
+/*-----------------------------------------------------------------------*/
 #if FF_FS_EXFAT
 static void xdir_unstretch (DIR* dp, DWORD tail)	/* B475: free the ONE cluster dir_next added; only before the parent store */
 {
@@ -5371,7 +5381,7 @@ FRESULT f_mkdir (
 					fs->dirbuf[XDIR_GenFlags] = 3;				/* Initialize the object flag */
 					fs->dirbuf[XDIR_Attr] = AM_DIR;				/* Attribute */
 					res = store_xdir(&dj);
-					if (res != FR_OK) remove_chain(&sobj, dcl, 0);	/* B475: a failed store leaves the new set incomplete (never valid): dcl is unowned */
+					if (res != FR_OK) (void)remove_chain(&sobj, dcl, 0);	/* B475 best effort: a failure keeps the bit (leak); a failed store leaves the new set incomplete (never valid): dcl is unowned */
 				} else
 #endif
 				{
