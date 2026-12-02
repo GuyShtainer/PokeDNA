@@ -14,6 +14,7 @@
 #include "gen3_save.h"
 #include "gen3_box.h"
 #include "img_stage.h"
+#include "journal_int.h"
 #include "jrn_app.h"
 #include "savefile.h"
 #include "pdna_layout.h"
@@ -26,6 +27,37 @@ static uint8_t sv[G3_SAVE_FILE_SIZE];
 static uint8_t sb2[G3_SECTOR_DATA_SIZE];
 static int slot;
 static ImgRec RA;
+static ImgFlags F;
+static uint8_t pc[G3_PC_BYTES];
+
+static uint8_t* sec_of(int region) {
+  int s = gen3_find_section(sv, slot, region);
+  return s < 0 ? 0 : sv + (uint32_t)slot * G3_SLOT_BYTES + (uint32_t)s * G3_SECTOR_SIZE;
+}
+static int read_pc(void) {
+  int id;
+  for (id = G3_SID_PKMN_STORAGE_START; id <= G3_SID_PKMN_STORAGE_END; id++) {
+    const uint8_t* s = sec_of(id);
+    if (!s) return 0;
+    memcpy(pc + (uint32_t)(id - G3_SID_PKMN_STORAGE_START) * G3_SECTOR_DATA_SIZE, s, G3_SECTOR_DATA_SIZE);
+  }
+  return 1;
+}
+/* the journal directory key exactly as jrn_app.c's ja_key derives it (Gen 3, not FRLG) */
+static uint64_t key_of(void) {
+  uint16_t tid = (uint16_t)(sb2[SB2_OFF_TRAINER_ID] | (sb2[SB2_OFF_TRAINER_ID + 1] << 8));
+  uint16_t sid = (uint16_t)(sb2[SB2_OFF_TRAINER_ID + 2] | (sb2[SB2_OFF_TRAINER_ID + 3] << 8));
+  return jrn_key64(sb2 + SB2_OFF_PLAYER_NAME, 8, tid, sid, sb2[SB2_OFF_GENDER], 0u);
+}
+/* a segment header a newer build would have left: valid magic + crc, unknown version (the journal_test t_version_foreign shape) */
+static void plant_foreign(uint64_t key, unsigned seg) {
+  uint8_t h[JRN_SEG_HDR]; uint32_t c;
+  memset(h, 0, sizeof h);
+  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, 3); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
+  h[12] = NREG; jrn_wr16(h + 14, RSZ);
+  c = jrn_crc32_update(0, h, 28); jrn_wr32(h + 28, c);
+  CHECK(raw_write(key, seg, 0, h, sizeof h) == 0, "plant foreign header");
+}
 
 static int world(const uint8_t* file) {
   int s;
@@ -62,6 +94,32 @@ static void t_all(const uint8_t* file) {
   jrnapp_open(&RA, sv, slot, sb2, false, false, "/PokeDNA/t.sav");
   CHECK(!jrnapp_start_failed(&RA) && jrnapp_state(&RA) == JA_OFF, "read-only open: history never wanted, no notice (state %d)", jrnapp_state(&RA));
   jrnapp_close(&RA);
+  /* B474-FIX: the silent states. A foreign-version journal is JA_FOREIGN (4), never the card-error notice. */
+  CHECK(world(file), "world 4");
+  CHECK(jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/t.sav") == JA_OK && jrnapp_prepare(&RA, sb2, false) == JRN_OK, "foreign: a first journal exists");
+  jrnapp_close(&RA);
+  plant_foreign(key_of(), 1);
+  card_remount();
+  CHECK(jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/t.sav") == JA_FOREIGN, "foreign: open says JA_FOREIGN");
+  CHECK(jrnapp_state(&RA) == JA_FOREIGN && !jrnapp_start_failed(&RA), "foreign journal: state 4, no card-error notice (state %d)", jrnapp_state(&RA));
+  jrnapp_close(&RA);
+
+  /* a flush whose verify fails (the card lies about its writes) leaves a gap / stopped journal: history is off, but not a start failure */
+  CHECK(world(file), "world 5");
+  imgf_clear(&F);
+  CHECK(jrnapp_open(&RA, sv, slot, sb2, false, true, "/PokeDNA/t.sav") == JA_OK && jrnapp_prepare(&RA, sb2, false) == JRN_OK && read_pc(), "gap: healthy start");
+  { uint32_t i; for (i = 0; i < 6; i++) pc[300 + i] = (uint8_t)(pc[300 + i] ^ 0x11 ^ (uint8_t)i); }
+  CHECK(img_stage_sections(&F, &RA, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc) && jrnapp_flush() == JRN_OK, "gap: a first step records (the owner record lands, so the lie hits the step, not the start)");
+  { uint32_t i; for (i = 0; i < 6; i++) pc[900 + i] = (uint8_t)(pc[900 + i] ^ 0x22 ^ (uint8_t)i); }
+  (void)img_stage_sections(&F, &RA, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc);
+  rd_lie_writes = 1;
+  rc = jrnapp_flush();
+  rd_lie_writes = 0;
+  CHECK(rc != JRN_OK, "gap: the lying card's flush fails (rc %d)", rc);
+  CHECK(jrnapp_state(&RA) == JA_GAP || jrnapp_state(&RA) == JA_STOPPED, "gap: state is GAP or STOPPED (%d)", jrnapp_state(&RA));
+  CHECK(!jrnapp_start_failed(&RA), "gap/stopped: not a start failure, no card-error notice (state %d)", jrnapp_state(&RA));
+  jrnapp_close(&RA);
+
   CHECK(strcmp(PDNA_HIST_FAILED, "History off: card error") == 0 && strlen(PDNA_HIST_FAILED) <= 25, "wording pinned, fits the 26-byte toast");
 }
 
