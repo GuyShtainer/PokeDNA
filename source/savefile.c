@@ -427,7 +427,7 @@ const char* const SF_SCRATCH_DIRS[] = {
 _Static_assert(sizeof SF_SCRATCH_DIRS / sizeof SF_SCRATCH_DIRS[0] == SF_SCRATCH_NDIRS, "SF_SCRATCH_NDIRS");
 
 /* The card could not vouch for `p`: keep it, say so, report "kept". */
-static int wip_keep(const char* p) { log_line("scratch: %s kept (card unsure)", p); return 0; }
+SF_SMALL static int wip_keep(const char* p) { log_line("scratch: %s kept (card unsure)", p); return 0; }
 
 /* Judge one `.wip` whose full path is in `p` (a SF_PATH_MAX buffer, length `L`): keep it when it is the only card copy
  * of the newest edit (base absent, base.tmp present) or when the card cannot vouch; else drop its name (a twin keeps the
@@ -474,7 +474,7 @@ static int tmp_judge(char* p, size_t L) {
   if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (fw != FR_OK && fw != FR_NO_FILE && fw != FR_NO_PATH)) return 0;
   if (fb != FR_OK && fw == FR_OK) return 0;                    /* base absent, a .wip waits on this .tmp */
   if (f_unlink(p) != FR_OK) return 0;
-  log_line("scratch: removed empty %s", p);
+  log_line("scratch: %s removed", p);
   return 1;
 }
 
@@ -501,7 +501,7 @@ static int wip_sweep_dir(const char* dir) {
     ist = name_ends(fi.fname, 't', 'm', 'p');
     if ((fi.fattrib & AM_DIR) || !(isw || ist)) continue;
     if (ist && fi.fsize != 0) continue;
-    if (ist && sc != 0) { log_line("scratch: %s/%s: 0 bytes but owns a chain, kept", dir, fi.fname); continue; }
+    if (ist && sc != 0) { log_line("scratch: %s/%s: chain, kept", dir, fi.fname); continue; }
     if (strlen(fi.fname) >= sizeof w[0]) { log_line("scratch: %s/%s: long, kept", dir, fi.fname); continue; }
     if (nw < 8u) { if (ist) tm |= 1u << nw; strcpy(w[nw++], fi.fname); }
   }
