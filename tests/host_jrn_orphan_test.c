@@ -215,12 +215,14 @@ static void t_pdp_record(const uint8_t* file) {
 /* The basic sweep on one format: X orphan, everything else untouched. */
 static void t_sweep_basic(const uint8_t* file, unsigned fi) {
   const char* PL = "/Live.sav";           /* the OPEN save: its path is absent on purpose */
-  uint64_t kx, ky, kz, kn, kb, km, kd, kg, kl, kfake;
+  uint64_t kx, ky, kz, kn, kb, km, kd, kg, kl, kfake, kdn;
   uint32_t py, pz, pn, pb, pm, pd, pg, pl;
   uint8_t b[300]; UINT n; char p[96], q[96];
   CHECK(world(file, FMTS[fi]), "%s basic: world", fmt_name(fi));
   kx = pk_of("/Renamed.sav"); ky = pk_of("/Y.sav"); kz = pk_of("/Z.sav"); kn = pk_of("/N.sav"); kb = pk_of("/B.sav");
   km = pk_of("/M.sav"); kd = pk_of("/D.sav"); kg = pk_of("/G.sav"); kl = pk_of(PL); kfake = pk_of("/Other.sav");
+  kdn = pk_of("/Denied.sav");
+  CHECK(mk_ring("/Denied.sav", 1), "basic: the denied orphan's ring");
   CHECK(mk_ring("/Renamed.sav", 2) && mk_ring("/Y.sav", 1) && mk_ring("/Z.sav", 1) && mk_ring("/N.sav", 1) && mk_ring("/B.sav", 1) &&
         mk_ring("/M.sav", 1) && mk_ring("/D.sav", 1) && mk_ring("/G.sav", 1) && mk_ring(PL, 2), "%s basic: nine rings", fmt_name(fi));
   CHECK(nslots(kx) == (int)NSLOT && pdp_names(kx, "/Renamed.sav"), "%s basic: X has %d slots and its .pdp", fmt_name(fi), (int)NSLOT);
@@ -232,12 +234,16 @@ static void t_sweep_basic(const uint8_t* file, unsigned fi) {
   rpath(kd, ".pdo", p); CHECK(f_unlink(p) == FR_OK, "basic: D has its ring but no .pdo");
   rpath(kg, ".pdo", p); { UINT hn; CHECK(read_file(p, b, sizeof b, &hn) && hn == 36, "basic: read G's .pdo"); b[35] ^= 0x01; CHECK(put(p, b, hn), "basic: G's .pdo CRC is bad"); }
   (void)kfake;
+  { FIL jf; UINT jw = 0; char jp[160]; dpath(kdn, jp); strcat(jp, "/junk.txt");
+    CHECK(f_open(&jf, jp, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK && f_write(&jf, "x", 1, &jw) == FR_OK && f_close(&jf) == FR_OK, "basic: a foreign file in the denied orphan's ring dir"); }
   py = ring_print(ky); pz = ring_print(kz); pn = ring_print(kn); pb = ring_print(kb); pm = ring_print(km); pd = ring_print(kd); pg = ring_print(kg); pl = ring_print(kl);
   CHECK(open_only(PL) == JA_OK, "basic: the live save is open");
   rpath(kl, ".pdo", q);
   sweep_now();
   jrnapp_close(&RA);
   CHECK(ring_gone(kx), "%s basic: X (its save was renamed) is gone: dir, slots, .pdo, .pdp (slots left %d)", fmt_name(fi), nslots(kx));
+  CHECK(dir_there(kdn) && rec_there(kdn, ".pdo") && rec_there(kdn, ".pdp") && nslots(kdn) == 0,
+        "basic: an orphan whose ring dir the card refuses to remove (FR_DENIED) keeps its .pdo and .pdp, with 0 slots (slots %d)", nslots(kdn));
   CHECK(ring_print(ky) == py && nslots(ky) == (int)NSLOT, "basic: Y (file present) is byte-identical");
   CHECK(ring_print(kz) == pz, "basic: Z (only the .tmp exists) is byte-identical");
   CHECK(ring_print(kn) == pn, "basic: N (no .pdp) is byte-identical");
@@ -270,6 +276,25 @@ static void t_bounded(const uint8_t* file) {
   CHECK(nslots(ky) == (int)NSLOT && nslots(kl) == (int)NSLOT, "bounded: Y and the live ring kept");
   jrnapp_close(&RA);
   CHECK(vol_clean(), "bounded: xcheck clean");
+}
+
+/* P470 review F2: one card read error at any read of the sweep never removes a ring whose save exists (the "card error stops the sweep" rule). */
+static void t_readfault(const uint8_t* file) {
+  uint64_t ky, kl, kx; uint32_t py, pl; unsigned long r0, R, k; long bad = 0;
+  CHECK(world(file, FM_FAT), "rf: world");
+  ky = pk_of("/Y.sav"); kl = pk_of("/Live.sav"); kx = pk_of("/Renamed.sav");
+  CHECK(mk_ring("/Y.sav", 1) && touch("/Y.sav") && mk_ring("/Live.sav", 1) && mk_ring("/Renamed.sav", 1), "rf: rings");
+  py = ring_print(ky); pl = ring_print(kl);
+  rd_snapshot();
+  CHECK(open_only("/Live.sav") == JA_OK, "rf: live"); r0 = rd_read_calls; sweep_now(); R = rd_read_calls - r0; jrnapp_close(&RA);
+  CHECK(ring_gone(kx), "rf: an unfaulted sweep removes the orphan (%lu read calls)", R);
+  for (k = 0; k <= R; k++) {
+    rd_restore(); card_remount(); memcpy(sv, orig, sizeof sv);
+    if (open_only("/Live.sav") != JA_OK) { bad++; continue; }
+    rd_fail_read_at = (long)k; sweep_now(); rd_fail_read_at = -1; jrnapp_close(&RA);
+    if (ring_print(ky) != py || nslots(ky) != (int)NSLOT || ring_print(kl) != pl) { bad++; printf("FAIL: rf k %lu: Y or Live touched\n", k); }
+  }
+  CHECK(bad == 0, "rf: one read error at any read of the sweep never removes a ring whose save exists (%ld bad)", bad);
 }
 
 /* The completion rule: the sweep's own order, cut right after the .pdo unlink. */
@@ -385,6 +410,7 @@ int main(int argc, char** argv) {
     t_pdp_record(file);
     for (fi = 0; fi < 3; fi++) t_sweep_basic(file, fi);
     t_bounded(file); t_completion(file);
+    if (a == 1) t_readfault(file);
     if (a == 1) t_cut_sweeps(file);                        /* the cut sweeps run on the first save only (they are long) */
   }
   CHECK(checks > 0, "no saves given");
