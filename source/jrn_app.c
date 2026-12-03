@@ -182,7 +182,7 @@ static __attribute__((noinline)) int ja_own_gate(void) {
 #define JA_SW_ENT    256u      /* directory entries read */
 #define JA_SW_PDP    16u       /* .pdp files examined */
 #define JA_SW_CAND   4u        /* rings removed per boot */
-typedef struct { uint8_t pdp; uint8_t swept; uint16_t pad; } JaRest;   /* NAMED: 4 B, the only new EWRAM; pdp resets at open/close/clear, swept lasts the boot */
+typedef struct { uint8_t pdp; uint8_t swept; uint8_t wip; uint8_t pad; } JaRest;   /* NAMED: 4 B, the only new EWRAM; pdp resets at open/close/clear, swept lasts the boot */
 static JaRest EWRAM_BSS s_rest;
 
 /* Read a .pdp: the path length (1..254) and the NUL-terminated path at b + 5, or 0 for absent / torn / wrong CRC. */
@@ -313,10 +313,12 @@ static __attribute__((noinline)) void ja_sweep(void) {
 void jrnapp_rest_tasks(bool can_edit) {
   if (!can_edit) return;
   ja_pdp_sync();
+  if (!s_rest.wip && s_own.path) { s_rest.wip = 1; rmbl_pause(); sf_scratch_drop(s_own.path); rmbl_resume(); }   /* B233: the open save's own .wip */
   if (s_rest.swept) return;
   s_rest.swept = 1;
   rmbl_pause();
   ja_sweep();
+  (void)sf_scratch_sweep(SF_SCRATCH_DIRS, SF_SCRATCH_NDIRS);   /* B233: leftover <x>.wip in the /PokeDNA folders */
   rmbl_resume();
 }
 
@@ -469,7 +471,7 @@ int jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frl
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
-  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0; s_rest.pdp = 0;
+  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0; s_rest.pdp = 0; s_rest.wip = 0;
   s_ai.save = save; s_ai.slot = slot;
   if (!write_ok || !save || !sb2 || slot < 0) return JA_OFF;   /* Everdrive / hack ROM / no image: never opens, never says "recorded" */
   id = ja_key(sb2, frlg);
@@ -482,7 +484,7 @@ static int ja_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, ui
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
-  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0; s_rest.pdp = 0;
+  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0; s_rest.pdp = 0; s_rest.wip = 0;
   s_ai.save = img; s_ai.slot = -1;
   if (!write_ok || !img) return JA_OFF;
   s_j.max_segs = cap;                                       /* ja_do_open reads it (the engine clamps to 16, 0 = default) */
@@ -532,7 +534,7 @@ void jrnapp_close(ImgRec* r) {
   if (r) { r->j = 0; r->state = IREC_OFF; r->depth = 0; r->mask = 0; }
   s_state = JA_OFF;
   s_ai.save = 0; s_ai.slot = 0;
-  s_own.path = 0; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.adopt = 0; s_rest.pdp = 0;
+  s_own.path = 0; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.adopt = 0; s_rest.pdp = 0; s_rest.wip = 0;
 }
 
 bool jrnapp_start_failed(const ImgRec* r) { return jrnapp_state(r) == JA_ERROR; }

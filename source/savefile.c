@@ -372,6 +372,134 @@ static bool swap_landed(const char* path, const char* tmp, uint32_t len) {
   return true;
 }
 
+/* ---- B233: unverified scratch is `<x>.wip`; a `.tmp` is only ever a verified copy ------------------------------
+ * Both verified writers write `<x>.wip`, byte-compare it, and only then promote it. A lying card that swallows the
+ * cleanup unlink therefore leaves a `.wip` (swept at rest), never an empty `.tmp` that might be the user's last copy. */
+
+/* Turn "<x>.wip" into "<x>.tmp" or back, in place. */
+static void wip_suffix(char* nm, const char* ext3) {
+  size_t n = strlen(nm);
+  if (n >= 4) memcpy(nm + n - 3, ext3, 3);
+}
+
+/* Promote the verified `nm` (<x>.wip). Route (a): `.tmp` absent or `path` present: drop the old .tmp, rename .wip ->
+ * .tmp, and leave `nm` as "<x>.tmp" for the writer's own swap. Route (b): `.tmp` present and `path` absent (the TMP_ONLY
+ * recovery state): the old .tmp may be the only copy, so the .wip goes straight to `path`, and the old .tmp is only
+ * dropped once that landed. Own frame: one name buffer, no FILINFO (the f_stat calls take a NULL), swap_landed stays a
+ * sibling call. Never calls sf_alias_heal: the writer healed both names before it wrote. */
+__attribute__((noinline))
+static SfStatus wip_promote(char* nm, const char* path, uint32_t len, bool* landed) {
+  char to[SF_PATH_MAX];
+  FRESULT fp, ft;
+  size_t n = strlen(nm);
+  *landed = false;
+  if (n < 4 || n >= sizeof to) return SF_ERR_LAYOUT;
+  memcpy(to, nm, n + 1);
+  wip_suffix(to, "tmp");
+  fp = f_stat(path, NULL);
+  ft = f_stat(to, NULL);
+  if ((fp != FR_OK && fp != FR_NO_FILE && fp != FR_NO_PATH) ||
+      (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) return SF_ERR_OPEN;
+  if (ft == FR_OK && fp != FR_OK) {                 /* (b) TMP_ONLY */
+    if (f_rename(nm, path) != FR_OK || !swap_landed(path, nm, len)) {
+      log_line("write: %s holds the newest bytes; %s still holds the older copy", nm, to);
+      return SF_ERR_RENAME;
+    }
+    if (f_unlink(to) != FR_OK) log_line("write: could not drop the old %s", to);
+    *landed = true;
+    return SF_OK;
+  }
+  if (ft == FR_OK && f_unlink(to) != FR_OK) return SF_ERR_WRITE;      /* (a): path holds the last good copy */
+  if (f_rename(nm, to) != FR_OK || !swap_landed(to, nm, len)) return SF_ERR_WRITE;
+  wip_suffix(nm, "tmp");
+  return SF_OK;
+}
+
+const char* const SF_SCRATCH_DIRS[] = {
+  "/PokeDNA", "/PokeDNA/bank", "/PokeDNA/xfer", "/PokeDNA/journal/r", "/PokeDNA/sidecar", "/PokeDNA/art",
+};
+_Static_assert(sizeof SF_SCRATCH_DIRS / sizeof SF_SCRATCH_DIRS[0] == SF_SCRATCH_NDIRS, "SF_SCRATCH_NDIRS");
+
+/* Judge one `.wip` whose full path is in `p` (a SF_PATH_MAX buffer, length `L`): keep it when it is the only card copy
+ * of the newest edit (base absent, base.tmp present) or when the card cannot vouch; else drop its name (a twin keeps the
+ * chain) and unlink it. Returns 1 deleted, 0 kept. */
+__attribute__((noinline))
+static int wip_judge(char* p, size_t L) {
+  char sfx[5];
+  FRESULT fb, ft;
+  if (L < 5 || L >= SF_PATH_MAX) return 0;
+  memcpy(sfx, p + L - 4, 5);                       /* ".wip" in whatever case, plus the NUL */
+  p[L - 4] = 0;
+  fb = f_stat(p, NULL);
+  memcpy(p + L - 4, ".tmp", 5);
+  ft = f_stat(p, NULL);
+  memcpy(p + L - 4, sfx, 5);
+  if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) {
+    log_line("scratch: %s kept (the card cannot vouch)", p);
+    return 0;
+  }
+  if (fb != FR_OK && ft == FR_OK) { log_line("scratch: %s kept (newest edit; older copy in .tmp)", p); return 0; }
+  if (sf_alias_heal(p, p) != SF_OK) { log_line("scratch: %s kept (heal refused)", p); return 0; }
+  if (f_stat(p, NULL) == FR_OK && f_unlink(p) != FR_OK) return 0;
+  return 1;
+}
+
+static bool name_is_wip(const char* nm) {
+  size_t n = strlen(nm);
+  return n > 4 && nm[n - 4] == '.' && (nm[n - 3] | 32) == 'w' && (nm[n - 2] | 32) == 'i' && (nm[n - 1] | 32) == 'p';
+}
+
+/* One folder. Collect first (the directory handle is closed before anything is deleted). */
+__attribute__((noinline))
+static int wip_sweep_dir(const char* dir) {
+  DIR d;
+  FILINFO fi;
+  char w[8][40];
+  char p[SF_PATH_MAX];
+  unsigned nw = 0, i, seen = 0;
+  size_t dl = strlen(dir);
+  int gone = 0;
+  if (dl + 42 >= sizeof p || f_opendir(&d, dir) != FR_OK) return 0;
+  for (;;) {
+    if (seen >= 1024u) { log_line("scratch: %s: 1024 entries read, rest left", dir); break; }
+    if (f_readdir(&d, &fi) != FR_OK) { (void)f_closedir(&d); return 0; }   /* a read error deletes nothing */
+    if (!fi.fname[0]) break;
+    seen++;
+    if ((fi.fattrib & AM_DIR) || !name_is_wip(fi.fname)) continue;
+    if (strlen(fi.fname) >= sizeof w[0]) { log_line("scratch: %s/%s: name too long, skipped", dir, fi.fname); continue; }
+    if (nw < 8u) strcpy(w[nw++], fi.fname);
+  }
+  (void)f_closedir(&d);
+  for (i = 0; i < nw; i++) {
+    memcpy(p, dir, dl);
+    p[dl] = '/';
+    strcpy(p + dl + 1, w[i]);
+    gone += wip_judge(p, strlen(p));
+  }
+  return gone;
+}
+
+int sf_scratch_sweep(const char* const* dirs, unsigned n) {
+  unsigned i;
+  int gone = 0;
+  if (!dirs) return 0;
+  for (i = 0; i < n; i++) gone += wip_sweep_dir(dirs[i]);
+  if (gone) log_line("scratch: %d leftover .wip removed", gone);
+  return gone;
+}
+
+void sf_scratch_drop(const char* path) {
+  char p[SF_PATH_MAX];
+  size_t n;
+  if (!path) return;
+  n = strlen(path);
+  if (n + 5 > sizeof p) return;
+  memcpy(p, path, n);
+  memcpy(p + n, ".wip", 5);
+  if (f_stat(p, NULL) != FR_OK) return;
+  (void)wip_judge(p, n + 4);
+}
+
 /* The verified swap both rolling and full-shelf backups end in: copy src -> tmp, byte-compare, heal any second
  * name before a chain is freed, unlink bak, rename tmp -> bak, read the card back. A noinline sibling: its
  * callers' bak/tmp buffers are already live, and it keeps none of its own. `tag` prefixes the log lines. */
@@ -569,11 +697,21 @@ SfStatus sf_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
    * touched yet, so a refusal is a plain failed write). */
   SfStatus hst = sf_alias_heal(tmp, path);
   if (hst != SF_OK) return hst;
+  /* B233: the unverified bytes go to `<x>.wip`, never to `.tmp`. A `.wip` is never a recovery copy, so every failure
+   * below deletes it (even SF_ERR_OPEN: the old .tmp is untouched now), and a `.tmp` only ever comes from a verified
+   * `.wip`. Heal the `.wip` name too: a torn earlier `.wip -> .tmp` rename can leave it on `.tmp`'s chain. */
+  wip_suffix(tmp, "wip");
+  hst = sf_alias_heal(tmp, tmp);
+  if (hst != SF_OK) return hst;
   SfStatus wst = write_all(tmp, buf, len);
-  if (wst != SF_OK) { if (wst != SF_ERR_OPEN) f_unlink(tmp); return wst; }
+  if (wst != SF_OK) { f_unlink(tmp); return wst; }
 
   /* 2) re-read temp and byte-compare to the intended buffer */
   if (file_matches(tmp, buf, len) != FILE_MATCH) { f_unlink(tmp); return SF_ERR_VERIFY; }
+  bool landed;
+  wst = wip_promote(tmp, path, len, &landed);       /* tmp is "<x>.tmp" again on SF_OK */
+  if (wst != SF_OK) return wst;
+  if (landed) return SF_OK;
 
   /* 3) swap into place (original only disappears once temp is verified). The unlink frees path's chain:
    * nobody else may own it (4330). tmp holds the verified bytes, so a refusal here is a RENAME-class
@@ -657,14 +795,21 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
    * all that .tmp can hold, and deleting it is safe. */
   SfStatus hst = sf_alias_heal(tmp, path);   /* P8 4330: see sf_write_verified */
   if (hst != SF_OK) return hst;
+  wip_suffix(tmp, "wip");                    /* B233: see sf_write_verified */
+  hst = sf_alias_heal(tmp, tmp);
+  if (hst != SF_OK) return hst;
   SfStatus wst = stream_write_all(tmp, src, ctx, len, scratch, chunk);
-  if (wst != SF_OK) { if (wst != SF_ERR_OPEN) f_unlink(tmp); return wst; }
+  if (wst != SF_OK) { f_unlink(tmp); return wst; }
 
   /* 2) re-derive + re-read, chunk by chunk */
   if (!stream_file_matches(tmp, src, ctx, len, scratch, chunk)) {
     f_unlink(tmp);
     return SF_ERR_VERIFY;
   }
+  bool landed;
+  wst = wip_promote(tmp, path, len, &landed);
+  if (wst != SF_OK) return wst;
+  if (landed) return SF_OK;
 
   /* 3) swap into place — identical to sf_write_verified */
   hst = sf_alias_heal(path, path);
