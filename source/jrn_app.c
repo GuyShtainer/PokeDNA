@@ -451,14 +451,16 @@ static int ja_probe(ImgRec* r, uint64_t k) {
 /* B498: the file's own key holds slot files but no live header (a first fill that never finished, or a cut inside a clear): clear it, so the
  * probes run as for a fresh save and a fresh ring is made. The owner and path state go with it, as in jrnapp_clear (the .pdo/.pdp went too).
  * Omega-only: both opens return before ja_open_adopt when !write_ok. */
-static void ja_stale_clear(void) {
-  int n;
+static int ja_stale_clear(ImgRec* r) {
+  int n, st = ja_open_bound(r);                             /* B501: open once more first: a header the card read badly once must never count as absent */
+  if (st != JA_OK || !s_j.stale) return st;                 /* the second look found the ring (or failed): nothing is cleared */
   rmbl_pause();
   n = jrnfs_clear_key(JA_ROOT, s_j.key);
   rmbl_resume();
   s_j.stale = 0;
   s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0; s_rest.pdp = 0;
   if (n < 0) ja_event("stale ring: clear failed", n);
+  return st;
 }
 
 /* The one open both formats use. Open under pk (the file's own ring); only when that finds no journal at all, probe the identity-key
@@ -470,7 +472,7 @@ static int ja_open_adopt(ImgRec* r, uint64_t pk, uint64_t id, uint64_t legacy) {
   int st, pr;
   s_key = pk;
   st = ja_open_bound(r);
-  if (st == JA_OK && s_j.stale) ja_stale_clear();           /* B498: only at the file's own key, never inside ja_probe */
+  if (st == JA_OK && s_j.stale) st = ja_stale_clear(r);       /* B498: only at the file's own key, never inside ja_probe */
   if (st != JA_OK || s_j.ring != 0 || id == pk) return st;
   pr = ja_probe(r, id);
   if (pr == 0 && legacy && legacy != id) pr = ja_probe(r, legacy);

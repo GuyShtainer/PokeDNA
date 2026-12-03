@@ -17,6 +17,9 @@ long rd_fail_at = -1;
 long rd_fail_reads_after = -1;
 long rd_fail_read_at = -1;
 unsigned long rd_writes = 0, rd_reads = 0, rd_lied = 0, rd_read_fails = 0;
+unsigned long rd_flip_sec[32], rd_flip_seen = 0;
+long rd_flip_left[32];
+int rd_flip_n = 0;
 unsigned long rd_read_calls = 0, rd_read_back = 0, rd_read_last = 0, rd_write_calls = 0;
 
 long rd_cut_sectors = -1;
@@ -41,6 +44,7 @@ void rd_init(unsigned sectors) {
   rd_fattime_now = 0; rd_fattime_hook = 0;
   rd_writes = rd_reads = rd_lied = rd_read_fails = 0;
   rd_read_calls = rd_read_back = rd_read_last = 0; rd_write_calls = 0;
+  rd_flip_n = 0; rd_flip_seen = 0;
 }
 
 void rd_free(void) {
@@ -107,6 +111,12 @@ DRESULT disk_read(BYTE pdrv, BYTE* buff, LBA_t sector, UINT count) {
     rd_fail_read_at -= (long)count;
   }
   memcpy(buff, s_mem + (size_t)sector * FF_MAX_SS, (size_t)count * FF_MAX_SS);
+  if (rd_flip_n > 0) {                           /* silent read corruption of chosen sectors: the first byte is inverted for that sector's first rd_flip_left[k] reads */
+    UINT i; int k;
+    for (i = 0; i < count; i++)
+      for (k = 0; k < rd_flip_n && k < 32; k++)
+        if (rd_flip_sec[k] == (unsigned long)(sector + i)) { rd_flip_seen++; if (rd_flip_left[k] > 0) { buff[(size_t)i * FF_MAX_SS] ^= 0xFFu; rd_flip_left[k]--; } }
+  }
   rd_reads += count;
   rd_read_calls++;
   if ((unsigned long)sector < rd_read_last) rd_read_back++;
