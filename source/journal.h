@@ -247,6 +247,10 @@ typedef struct Jrn {
   uint16_t     bld_len;        /* bytes of the record under construction (0 = none) */
   uint8_t      nreg, max_segs, pend_n, nspans;
   uint8_t      readonly, stopped, flush_wanted, anchor, offer, foreign;   /* foreign: JRN_SEG_VER rule above */
+  uint8_t      stale;          /* B498: set ONLY by a clean jrn_open return that found slot files and NO live header (a half-made
+                        * ring). Errors return earlier and never set it: an unreadable header is not an absent one. Valid only while a
+                        * mature ring always keeps its tail header live; a torn exFAT entry set that hides live segments makes the
+                        * visible free slots read stale (release note) */
   uint8_t      pend[JRN_PEND_CAP];
 } Jrn;
 

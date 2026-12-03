@@ -963,7 +963,7 @@ int jrn_open(Jrn* j, const JrnCfg* cfg, const JrnImage* img) {
     return JRN_E_VERSION;
   }
   if (rc < 0) return rc;
-  if (!rc) { j->anchor = JRN_ANCHOR_EMPTY; return JRN_OK; }
+  if (!rc) { j->anchor = JRN_ANCHOR_EMPTY; j->stale = 1; return JRN_OK; }   /* B498: slot files (d.hi != 0), no live header: a half-made ring */
   rc = scan_prefix(j, jrn_hash(j), &sc);
   if (rc) return rc;
   rc = repair_tail(j);
