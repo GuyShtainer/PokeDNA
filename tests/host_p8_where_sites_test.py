@@ -126,14 +126,37 @@ def check_b481(files):
         bad.append("the Clear confirm does not say 'saves now' when the footer write will save every held edit")
     return bad
 
+def check_b492(d):
+    bad = []
+    bk, bx, mn, hd = d["pdna_bank.c"], d["pdna_box.c"], d["pdna_main.c"], d["pdna_bank.h"]
+    m = re.search(r"case SF_WHERE_UNKNOWN:[^\n]*\n\s*msg_wait\([^\n]*\);", bk)
+    if not m or "g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2" not in m.group(0):
+        bad.append("the Bank UNKNOWN arm does not pick the 'May have landed' line from g_commit_reverts")
+    m = re.search(r"static bool banksrc_commit\(void\) \{.*?\n\}", bk, re.S)
+    if not m or not re.search(r"box_save\(\);.*g_commit_reverts = false;", m.group(0), re.S):
+        bad.append("banksrc_commit does not clear g_commit_reverts after box_save()")
+    setter = "if (src->is_bank) pdna_bank_next_commit_reverts();"
+    if bx.count(setter) != 4: bad.append(f"pdna_box.c has {bx.count(setter)} setters, expected 4")
+    for m in re.finditer(re.escape(setter), bx):
+        if "src->commit()" not in bx[m.end():m.end() + 160]: bad.append("a pdna_box.c setter is not followed by src->commit() within 160 chars")
+    ms = "if (commit) pdna_bank_next_commit_reverts();"
+    if mn.count(ms) != 1: bad.append(f"pdna_main.c has {mn.count(ms)} commit setters, expected 1")
+    else:
+        i = mn.index(ms)
+        h = mn.rfind("app_native_cell_edit(uint8_t* rec", 0, i)
+        if h < 0 or i - h > 1500 or "if (!commit || !commit()) {" not in mn[i + len(ms):i + len(ms) + 160]:
+            bad.append("the pdna_main.c setter is not inside app_native_cell_edit right before its commit")
+    if not re.search(r"void pdna_bank_next_commit_reverts\(void\);", hd): bad.append("setter not declared in pdna_bank.h")
+    return bad
+
 def load():
-    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c")}
+    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c", "pdna_box.c", "pdna_bank.h")}
     d["gen_gbfields.py"] = (ROOT / "tools" / "gen_gbfields.py").read_text()
     return d
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -159,6 +182,12 @@ def main():
         ("B481 clear", "confirm text switch off", "pdna_gbclock.c", "saves_now ? PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1", "false ? PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1"),
         ("B481 clear", "saves_now ignores the hold", "pdna_gbclock.c", "gbc_rtc_carry_pending(s) && gb_hold_live()", "gbc_rtc_carry_pending(s)"),
         ("B479 wording", "xs inverted", "pdna_gen12.c", "UI_WARN, xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1", "UI_WARN, !xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1"),
+        ("B492 wording", "ternary off", "pdna_bank.c", "g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2", "false ? PDNA_GBEDIT_XS_UNKNOWN_L2"),
+        ("B492 wording", "setter dropped in drop_held_up", "pdna_box.c", "if (src->is_bank) pdna_bank_next_commit_reverts();\n  bool ok = src->commit();                                 /* verified bank box_save */", "bool ok = src->commit();                                 /* verified bank box_save */"),
+        ("B492 wording", "clear dropped in banksrc_commit", "pdna_bank.c", "  g_commit_reverts = false;", ""),
+        ("B492 wording", "ternary strings swapped", "pdna_bank.c", "g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2", "g_commit_reverts ? PDNA_SAVE_UNKNOWN_L2 : PDNA_GBEDIT_XS_UNKNOWN_L2"),
+        ("B492 wording", "is_bank guard dropped at one site", "pdna_box.c", "if (src->is_bank) pdna_bank_next_commit_reverts();", "pdna_bank_next_commit_reverts();"),
+        ("B492 wording", "main setter dropped", "pdna_main.c", "  if (commit) pdna_bank_next_commit_reverts();\n", ""),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
     ]
     fnmap = dict(checks)
