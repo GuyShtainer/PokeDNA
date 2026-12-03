@@ -112,7 +112,9 @@ int xr_resolve_home(const uint8_t* buf, uint32_t len, const GbEditMon* mon,
  * Three answers, never a bool, because xr_resolve_home falls back to the FIRST key match when no species matches and gbsc_find
  * never compares species -- on a one-entry ledger ANY slot with the same fingerprint key binds, and a false PRESENT would let the
  * caller drop the only copy:
- *   XR_SLOT_NOT     the slot's key is not `file_key`, or the resolver binds it to another entry -- not this entry's mon;
+ *   XR_SLOT_NOT     the slot's key is not `file_key`, or it is not this entry's mon: a NATIVE_HOME entry binds by entry first
+ *                   (gbsc_find from `idx`), then exactness, then the resolver (so a re-dropped twin binds to its own entry);
+ *                   a G3_HOME entry binds through the resolver alone;
  *   XR_SLOT_PRESENT key AND resolver match AND the slot is EXACTLY what PokeDNA wrote for the entry: same species_written, same
  *                   nick_written bytes, EXP >= exp_written (a mon only gains EXP);
  *   XR_SLOT_UNSURE  key + resolver match but not exact (evolved, renamed, lower EXP, an entry that does not decode): the caller

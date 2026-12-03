@@ -962,7 +962,7 @@ LABELS = {
     # BACKLOG #88 additions.
     "EVENT_BEAT_ELITE_FOUR": "Beat the Elite Four",
     "EVENT_RESTORED_POWER_TO_KANTO": "Kanto power restored",
-    "EVENT_MADE_UNOWN_APPEAR_IN_RUINS": "Unown in the Ruins",
+    "EVENT_MADE_UNOWN_APPEAR_IN_RUINS": "Unown flag (no effect)",
     "EVENT_GOT_SUNNY_DAY_FROM_RADIO_TOWER": "Sunny Day (radio)",
     "EVENT_GOT_GS_BALL_FROM_GOLDENROD_POKEMON_CENTER": "Got the GS Ball",
 }
