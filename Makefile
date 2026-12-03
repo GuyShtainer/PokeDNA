@@ -303,6 +303,8 @@ CFLAGS += -DJRN_EWRAM_BSS='__attribute__((section(".sbss")))'
 # #302: the journal's CRC32 byte kernel runs from IWRAM in ARM state (one cycle per instruction; from ROM each table
 # load stalls the code prefetch). ~50 B of IWRAM: the STACK guard's denominators shrink by the same (docs/briefs).
 CFLAGS += -DJRN_IWRAM_CODE='__attribute__((section(".iwram"), long_call, target("arm"), optimize("Os")))'
+# P470 review F1: the journal's card-side modules are I/O bound; -Os on these two objects saves 2,732 B of ROM.
+jrn_app.o journal_fs.o: CFLAGS += -Os
 ifeq ($(PDNA_TARGET),sd)
 CFLAGS += -DPDNA_STREAM_SPRITES      # SD build: mon_front/mon_back stream shiny+back from the card
 endif
