@@ -400,6 +400,101 @@ static void t_where_remount(int fi) {
   printf("  %s F1b where-after-remount: re-mount reached at %lu, .wip-read fault at %lu of 12 read-fault points\n", fx_name[fi], reached, wipio);
 }
 
+/* B496: the three folders added to the boot sweep (battles, art, sidecar), each over the real SF_SCRATCH_DIRS list: a cut
+ * `.wip` is dropped when its target verifies, and kept when it is the only copy (base absent, base.tmp present). */
+static void t_newdirs(int fi) {
+  static const char* const nd[] = { "/PokeDNA/battles", "/PokeDNA/art", "/PokeDNA/sidecar" };
+  char a[64], b[64], c[64], d[64];
+  unsigned i;
+  XcheckReport r;
+  CHECK(SF_SCRATCH_NDIRS == 7u, "%s B496: SF_SCRATCH_NDIRS is %u", fx_name[fi], (unsigned)SF_SCRATCH_NDIRS);
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/PokeDNA");
+  for (i = 0; i < 3; i++) {
+    f_mkdir(nd[i]);
+    snprintf(a, sizeof a, "%s/v.sav", nd[i]); snprintf(b, sizeof b, "%s/v.sav.wip", nd[i]);
+    snprintf(c, sizeof c, "%s/o.sav.tmp", nd[i]); snprintf(d, sizeof d, "%s/o.sav.wip", nd[i]);
+    fx_wr(a, s_a, N); fx_wr(b, s_b, N);                       /* target verifies: the .wip goes */
+    fx_wr(c, s_a, N); fx_wr(d, s_b, N);                       /* base absent, .tmp present: the only copy, kept */
+  }
+  fx_remount(); sf_alias_heal_session_reset();
+  (void)sf_scratch_sweep(SF_SCRATCH_DIRS, SF_SCRATCH_NDIRS);
+  fx_remount();
+  for (i = 0; i < 3; i++) {
+    snprintf(a, sizeof a, "%s/v.sav", nd[i]); snprintf(b, sizeof b, "%s/v.sav.wip", nd[i]);
+    snprintf(c, sizeof c, "%s/o.sav.tmp", nd[i]); snprintf(d, sizeof d, "%s/o.sav.wip", nd[i]);
+    CHECK(fx_holds(a, s_a, N, s_t) && !fx_exists(b), "%s B496 %s: the .wip of a verified target survived (or the target changed)", fx_name[fi], nd[i]);
+    CHECK(fx_holds(c, s_a, N, s_t) && fx_holds(d, s_b, N, s_t), "%s B496 %s: the only-copy .wip/.tmp pair was touched", fx_name[fi], nd[i]);
+  }
+  r = fx_xcheck("newdirs");
+  CHECK(r.errors == 0, "%s B496: volume bad (%s)", fx_name[fi], r.first);
+  printf("  %s B496 new sweep folders: done\n", fx_name[fi]);
+}
+
+/* B495: backup scratch judged by BYTE EQUALITY, for both suffixes. Per-open (sf_scratch_bakdrop) and the boot sweep over
+ * /PokeDNA/bank. (a) equal: removed, x identical  (b) differs: kept  (c) x absent: kept  (d) a read refused at every sector
+ * inside the judge: a differing scratch is always kept  (e) a 0-byte .bak plus a differing scratch: kept  (f) the Bank sweep
+ * (g) a scratch cross-linked onto x's chain: the heal drops that second name (plan said "kept"; the heal removes it, x
+ * keeps the chain), x intact and the volume clean. */
+static void t_bak(int fi, const char* sfx) {
+  char sc[64], bx[64], bk[64];
+  static const char* const bn = "/PokeDNA/bank/box03.dat";
+  unsigned long span, k, bad = 0;
+  XcheckReport r;
+  snprintf(sc, sizeof sc, "%s%s", P, sfx);
+  snprintf(bx, sizeof bx, "%s%s", bn, sfx);
+  snprintf(bk, sizeof bk, "%s.bak", P);
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d"); f_mkdir("/PokeDNA"); f_mkdir("/PokeDNA/bank");
+  fx_wr(P, s_a, N); fx_wr(sc, s_a, N);                                       /* (a) */
+  fx_remount(); sf_alias_heal_session_reset();
+  sf_scratch_bakdrop(P); fx_remount();
+  CHECK(!fx_exists(sc) && fx_holds(P, s_a, N, s_t), "%s B495 (a) %s: equal scratch not removed / x changed", fx_name[fi], sfx);
+  fx_wr(P, s_a, N); fx_wr(bk, s_a, N); fx_wr(sc, s_b, N);                    /* (b) a .bak is present, the scratch differs */
+  fx_remount(); sf_alias_heal_session_reset();
+  sf_scratch_bakdrop(P); fx_remount();
+  f_unlink(bk);
+  CHECK(fx_holds(sc, s_b, N, s_t) && fx_holds(P, s_a, N, s_t), "%s B495 (b) %s: a differing scratch went / x changed", fx_name[fi], sfx);
+  f_unlink(P); fx_wr(sc, s_a, N);                                            /* (c) */
+  fx_remount(); sf_alias_heal_session_reset();
+  sf_scratch_bakdrop(P); fx_remount();
+  CHECK(fx_holds(sc, s_a, N, s_t) && !fx_exists(P), "%s B495 (c) %s: the only copy (x absent) was touched", fx_name[fi], sfx);
+  fx_wr(P, s_a, N); fx_wr(sc, s_b, N);                                       /* (d) */
+  fx_remount(); sf_alias_heal_session_reset(); rd_snapshot();
+  k = rd_reads; sf_scratch_bakdrop(P); span = rd_reads - k;
+  CHECK(span > 0, "%s B495 (d) %s: the judge read nothing", fx_name[fi], sfx);
+  for (k = 0; k <= span + 1; k++) {
+    rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+    rd_fail_read_at = (long)k;
+    sf_scratch_bakdrop(P);
+    fx_knobs_off(); fx_remount();
+    if (!fx_holds(sc, s_b, N, s_t) || !fx_holds(P, s_a, N, s_t)) bad++;
+  }
+  CHECK(bad == 0, "%s B495 (d) %s: %lu of %lu read-fault points lost a differing scratch or changed x", fx_name[fi], sfx, bad, span + 2);
+  fx_wr(P, s_a, N); fx_wr(bk, s_a, 0); fx_wr(sc, s_b, N);                    /* (e) */
+  fx_remount(); sf_alias_heal_session_reset();
+  sf_scratch_bakdrop(P); fx_remount();
+  CHECK(fx_holds(sc, s_b, N, s_t) && fx_holds(P, s_a, N, s_t), "%s B495 (e) %s: 0-byte .bak + differing scratch: scratch went", fx_name[fi], sfx);
+  f_unlink(bk); f_unlink(sc);
+  fx_wr(P, s_a, N); fx_wr(sc, s_a, N);                                       /* the bak sweep leaves the other names alone */
+  fx_wr(bn, s_a, N); fx_wr(bx, s_a, N);                                      /* (f) equal box scratch */
+  fx_wr("/PokeDNA/bank/box04.dat", s_b, N);
+  snprintf(bk, sizeof bk, "/PokeDNA/bank/box04.dat%s", sfx); fx_wr(bk, s_c, N);   /* differing */
+  fx_remount(); sf_alias_heal_session_reset();
+  (void)sf_scratch_sweep(SF_SCRATCH_DIRS, SF_SCRATCH_NDIRS); fx_remount();
+  CHECK(!fx_exists(bx) && fx_holds(bn, s_a, N, s_t), "%s B495 (f) %s: equal Bank scratch not removed", fx_name[fi], sfx);
+  CHECK(fx_holds(bk, s_c, N, s_t) && fx_holds("/PokeDNA/bank/box04.dat", s_b, N, s_t), "%s B495 (f) %s: differing Bank scratch went", fx_name[fi], sfx);
+  CHECK(fx_exists(sc), "%s B495 (f) %s: /d is not a swept folder, its scratch must stay", fx_name[fi], sfx);
+  f_unlink(sc);
+  fx_wr(P, s_a, N); fx_wr(sc, s_b, N);                                       /* (g) cross-linked */
+  CHECK(poke_name(fi, "/d", strrchr(sc, '/') + 1, fx_sclust(P)) != 0, "%s B495 (g) %s: could not poke", fx_name[fi], sfx);
+  fx_remount(); sf_alias_heal_session_reset();
+  sf_scratch_bakdrop(P); fx_remount();
+  CHECK(fx_holds(P, s_a, N, s_t), "%s B495 (g) %s: x changed under a cross-linked scratch", fx_name[fi], sfx);
+  CHECK(!fx_exists(sc), "%s B495 (g) %s: a cross-linked scratch name survived the heal", fx_name[fi], sfx);
+  r = fx_xcheck("bak");
+  CHECK(r.errors == 0, "%s B495 (g) %s: volume bad (%s)", fx_name[fi], sfx, r.first);
+  printf("  %s B495 %s: done (d span=%lu)\n", fx_name[fi], sfx, span);
+}
+
 int main(void) {
   int fi, s;
   fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
@@ -411,6 +506,9 @@ int main(void) {
     t_alias_write(fi, 0);
     t_empty_tmp(fi);
     t_empty_tmp_fault(fi);
+    t_newdirs(fi);
+    t_bak(fi, ".baktmp");
+    t_bak(fi, ".bakftmp");
   }
   for (s = S1; s <= S4; s++) t_sweep(0, (Scn)s, 1);
   t_alias_write(0, 1);

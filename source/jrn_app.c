@@ -313,7 +313,7 @@ static __attribute__((noinline)) void ja_sweep(void) {
 void jrnapp_rest_tasks(bool can_edit) {
   if (!can_edit) return;
   ja_pdp_sync();
-  if (!s_rest.wip && s_own.path) { s_rest.wip = 1; rmbl_pause(); sf_scratch_drop(s_own.path); rmbl_resume(); }   /* B233: the open save's own .wip */
+  if (!s_rest.wip && s_own.path) { s_rest.wip = 1; rmbl_pause(); sf_scratch_drop(s_own.path); sf_scratch_bakdrop(s_own.path); rmbl_resume(); }   /* B233: the open save's own .wip */
   if (s_rest.swept) return;
   s_rest.swept = 1;
   rmbl_pause();

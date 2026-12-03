@@ -445,6 +445,13 @@ bool app_party_mon_menu(int slot, int footer_y, bool allow_move_to_box,
  * screen's error/info popups; exposed here so party_strip_overlay (pdna_box.c) can show
  * the same read-only-cart denial app_party_overlay shows. */
 void msg_wait(const char* title, uint16_t col, const char* l1, const char* l2);
+/* B494: commit-watch (pdna_main.c). begin arms, notes accumulate only while armed, end returns the bits and clears. */
+enum { CW_ARMED = 1, CW_PANEL = 2, CW_KEEP = 4, CW_STAGED = 8 };
+void app_commit_watch_begin(void);
+void app_commit_note(uint8_t b);
+uint8_t app_commit_watch_end(void);
+/* B494: a failed PC release put the box back: record "Release undone" so the journal matches the card. */
+void app_pc_release_undone(void);
 /* Bank->PC / Bank->party carry: record the bank source slot AND the carried 80-byte record to
  * delete at the save phase (true move; matched by record so a re-arrange can't delete the wrong mon). */
 void app_bank_defer_delete(int box, int slot, const uint8_t* rec80);
