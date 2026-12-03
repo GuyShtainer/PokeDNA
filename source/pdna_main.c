@@ -3074,6 +3074,7 @@ static bool __attribute__((noinline)) app_native_cell_edit(uint8_t* rec, AppComm
   uint8_t snapshot[80];
   memcpy(snapshot, rec, 80);
   memcpy(rec, cell, 80);
+  if (commit) pdna_bank_next_commit_reverts();
   if (!commit || !commit()) {
     memcpy(rec, snapshot, 80);                                /* decision 7: restore, do NOT re-key */
     return false;
