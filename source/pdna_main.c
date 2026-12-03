@@ -11055,6 +11055,7 @@ static void app_journal_rest(void) {
     if (pdna_gen12_resident()) (void)jrnapp_prepare_live_key(&g_rec, pdna_gen12_journal_key());   /* #234 s4: the Game Boy identity key */
     else (void)jrnapp_prepare_live(&g_rec, g_sb2, g_frlg);
   }
+  jrnapp_rest_tasks(app_can_edit());            /* B490b: the path record of this save's ring, then the bounded orphan-ring sweep (once per boot) */
   jrnapp_log_events(&g_rec);
 }
 

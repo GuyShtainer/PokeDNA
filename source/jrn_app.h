@@ -97,6 +97,11 @@ int  jrnapp_reapply(void);
 uint32_t jrnapp_cutoff(void);
 /* #406(b): call after a step closes -- when it completed a swap pair (Swap + Box move / Party add) the pair is flushed to the card at once. */
 void jrnapp_pair_flush(void);
+/* B490b: the rest-point tasks (Omega only: pass app_can_edit()). Writes the open save's path record (<root>/r/<hex>.pdp, once per session,
+ * when its ring exists and the owner is SAME), then runs the bounded orphan-ring sweep (once per boot: at most 4 rings whose save file no
+ * longer exists, each verified against its .pdp and .pdo first). Nothing happens when !can_edit. */
+void jrnapp_rest_tasks(bool can_edit);
+
 /* The user declined: write the discarded marker (and flush it). */
 void jrnapp_decline(void);
 /* The exit-B discard put the card's image back: re-anchor and mark the thrown-away steps discarded. */

@@ -230,13 +230,20 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
         "S8 Settings: Clear history behind the Omega gate and a destructive confirm":
             bool(st) and order(st, "sel == S_HCLEAR", "cart_writable()", "app_history_bound()", "imgf_exit_prompt(&g_img)", '"SAVE FIRST"', "app_confirm(PDNA_SET_HCLEAR_TITLE", "app_history_clear()")
             and "S_HIST" in st and "HIST_CAP_SHIFT" in st,
-        "S8b the ONLY f_unlink in the journal is jrnfs_clear_key (slots, <root>/r/<hex>.pdo + .tmp 4250, directory), reached from jrnapp_clear alone":
+        "S8b the journal's only f_unlink calls are in journal_fs.c: jrnfs_clear_key (reached from jrnapp_clear alone) and jrnfs_sweep_key (reached from the rest-task sweep ja_sweep alone)":
             strip_comments(T["journal.c"]).count("f_unlink") == 0 and strip_comments(T["journal_undo.c"]).count("f_unlink") == 0
             and strip_comments(T["jrn_app.c"]).count("f_unlink") == 0
-            and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 4 and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 4
+            and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 4
+            and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jrnfs_sweep_key").count("f_unlink(") == 1
+            and body(T["journal_fs.c"], "jfs_rm_slots").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jfs_rm_rec").count("f_unlink(") == 1
             and "jrnfs_clear_key(" in jc
             and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 1
-            and sum(strip_comments(t).count("jrnapp_clear(") for n, t in T.items() if n not in ("jrn_app.c",)) == 1,
+            and sum(strip_comments(t).count("jrnapp_clear(") for n, t in T.items() if n not in ("jrn_app.c",)) == 1
+            and strip_comments(T["jrn_app.c"]).count("jrnfs_sweep_key(") == 1 and "jrnfs_sweep_key(" in body(T["jrn_app.c"], "ja_sweep")
+            and sum(strip_comments(t).count("jrnfs_sweep_key(") for n, t in T.items() if n not in ("journal_fs.c", "jrn_app.c")) == 0
+            and strip_comments(T["jrn_app.c"]).count("ja_sweep()") == 1 and "ja_sweep()" in body(T["jrn_app.c"], "jrnapp_rest_tasks")
+            and sum(strip_comments(t).count("jrnapp_rest_tasks(") for n, t in T.items() if n not in ("jrn_app.c",)) == 1
+            and "jrnapp_rest_tasks(app_can_edit())" in body(main, "app_journal_rest"),
         "S9 the retention cap survives config.cfg (the anim mask keeps bits 24-25)":
             "| (3u << HIST_CAP_SHIFT)" in strip_comments(main).replace("(3u<<HIST_CAP_SHIFT)", "(3u << HIST_CAP_SHIFT)") and "app_history_cap()" in body(main, "app_gb_journal_open"),
         "S10 a GB identity edit is a crossed step (trainer name / ID)":
