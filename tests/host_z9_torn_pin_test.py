@@ -84,6 +84,11 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
                 "gb_discard_staged()" in torn and re.search(r"app_discard_staged\(\);\s*app_journal_rederive\(\);", torn) is not None))
     out.append(("P1c the dialog says what happened ('Save left as it was.')", 'Save left as it was.' in strip_comments(m) and "return;" in torn and torn.rfind("return;") > torn.find("discard_staged")))
     out.append(("P1d no return between the latch and the discard", "return" not in torn[:torn.find("discard_staged")]))
+    offc = strip_comments(off)
+    mk = re.search(r'if\s*\(k\s*<\s*0\)\s*log_line\("journal: re-apply stopped rc %d', offc)
+    me = re.search(r'else\s*log_line\("journal: re-applied %d', offc)
+    out.append(("P1f B480: a negative re-apply result logs 'stopped rc', never 're-applied -N of'",
+                mk is not None and me is not None and mk.start() < me.start()))
     ds = body(m, "app_discard_staged") or ""
     out.append(("P2a app_discard_staged clears the latch ONLY on a successful re-read (if (ok) imgf_partial_clear)",
                 re.search(r"if\s*\(ok\)\s*imgf_partial_clear\(&g_img\)", ds) is not None))
@@ -155,6 +160,10 @@ TEXT_MUTANTS: list[tuple[str, str, str, str, str]] = [
     ("D3 drop the Gen-3 re-derive after the discard", "pdna_main.c", DISCARD_LINE, "if (pdna_gen12_resident()) gb_discard_staged(); else { app_discard_staged(); }", "P1b"),
     ("D4 return before the discard", "pdna_main.c", 'msg_wait("PARTIAL RE-APPLY", UI_WARN, "A step was only partly re-applied:", "Save left as it was.");',
      'msg_wait("PARTIAL RE-APPLY", UI_WARN, "A step was only partly re-applied:", "Save left as it was."); return;', "P1d"),
+    ("B480a restore the single re-applied line", "pdna_main.c",
+     '    if (k < 0) log_line("journal: re-apply stopped rc %d (%lu step(s) offered)", k, (unsigned long)n);   /* B480: a JRN_E_* is never a count */\n    else       log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);\n',
+     '    log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);\n', "P1f"),
+    ("B480b k < 0 becomes k < -100", "pdna_main.c", "if (k < 0) log_line(\"journal: re-apply stopped", "if (k < -100) log_line(\"journal: re-apply stopped", "P1f"),
     ("D5 latch AFTER the dialog (a failed discard would not stay latched)", "pdna_main.c",
      "imgf_partial_set(&g_img);                               /* latched until", "/* latched until", "P1a"),
     ("L1 app_commit_block drops its latch consult", "pdna_main.c", "if (app_partial_refuse()) return false;           /* D10/9.2: sb1/sb2/pc all route here */", "", "P3b app_commit_block"),

@@ -10971,7 +10971,8 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
     yes = app_confirm_discard("Recorded steps found", l1);   /* B456: the footer says what the body says */
     if (!yes) { jrnapp_decline(); log_line("journal: offer declined (%lu steps)", (unsigned long)n); return; }
     int k = jrnapp_reapply();
-    log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);
+    if (k < 0) log_line("journal: re-apply stopped rc %d (%lu step(s) offered)", k, (unsigned long)n);   /* B480: a JRN_E_* is never a count */
+    else       log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);
     if (k == JRN_E_TORN) {                                    /* z9: never a silent partial step (D10) */
       app_journal_rederive();
       imgf_partial_set(&g_img);                               /* latched until the discard below re-reads the card in full (a failed re-read stays latched) */
