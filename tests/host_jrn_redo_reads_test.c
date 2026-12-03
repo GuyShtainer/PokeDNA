@@ -317,20 +317,22 @@ static int arm(const char* what, int caller, uint32_t target, int press, uint32_
   return a.rc == JRN_E_TORN ? 2 : ok;
 }
 
-typedef struct { int rc, moved; uint32_t cur, tip, h; char stop[25]; } Tup;
+typedef struct { int rc, moved; uint32_t cur, tip, h, ep; char stop[25]; } Tup;
 typedef struct { Tup t[512]; unsigned n; } TupSet;
 static uint32_t fnv(const uint8_t* p, size_t n) { uint32_t h = 2166136261u; while (n--) h = (h ^ *p++) * 16777619u; return h; }
-static int tup_eq(const Tup* a, const Tup* b) { return a->rc == b->rc && a->moved == b->moved && a->cur == b->cur && a->tip == b->tip && a->h == b->h && strcmp(a->stop, b->stop) == 0; }
+static int tup_eq(const Tup* a, const Tup* b) { return a->rc == b->rc && a->moved == b->moved && a->cur == b->cur && a->tip == b->tip && a->h == b->h && a->ep == b->ep && strcmp(a->stop, b->stop) == 0; }
 static int tup_has(const TupSet* s, const Tup* t) { unsigned i; for (i = 0; i < s->n; i++) if (tup_eq(&s->t[i], t)) return 1; return 0; }
 static void tup_add(TupSet* s, const Tup* t) { if (!tup_has(s, t) && s->n < 512) s->t[s->n++] = *t; }
+static uint32_t g_e0;
 static void tup_run(int caller, int ref, uint32_t arm_cur, long k, Tup* t) {
   Res r;
   g_press = 0; g_arm_cur = arm_cur; g_arm_k = k;
-  from_snapshot();
+  from_snapshot(); g_e0 = RA.epoch;
   if (caller == 0) run_jump(&r, img_new, ref, g_seq[30]); else run_reapply(&r, img_new, ref);
   g_arm_k = -1; rd_fail_reads_after = -1;
   memset(t, 0, sizeof *t);
   t->rc = r.rc; t->moved = r.moved; t->cur = r.cur; t->tip = r.tip; t->h = fnv(r.img, sizeof sv); memcpy(t->stop, r.stop, 25);
+  t->ep = RA.epoch - g_e0;                                  /* review F3: the crossing (img_rec_cross) bumps the epoch; TORN and OK must cross alike */
 }
 
 static void t_equivalence(const uint8_t* file) {
