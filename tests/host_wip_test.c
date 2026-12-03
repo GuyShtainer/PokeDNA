@@ -369,12 +369,44 @@ static void t_fuse(void) {
   CHECK(bad == 0, "S7: %lu fuse points left fusing.tmp/.wip or a cleanup refusal", bad);
 }
 
+/* F1b: the FIRST where pass cannot decide (one refused read -> UNKNOWN), the re-mount pass then reads a healthy card and
+ * finds neither name while <x>.wip holds the new bytes: the final answer must be UNKNOWN, never NEITHER. */
+static void t_where_remount(int fi) {
+  long k;
+  unsigned long reached = 0, wipio = 0;
+  for (k = 0; k < 12; k++) {
+    SfWhere w;
+    unsigned long rf0;
+    fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+    fx_wr(W, s_b, N);
+    fx_remount(); sf_alias_heal_session_reset();
+    sf_set_volume(&fx_fs); sf_remount_session_reset();
+    rd_fail_read_at = k; rf0 = rd_read_fails;
+    w = sf_where_are_the_bytes(P, s_b, N);
+    fx_knobs_off();
+    if (sf_remount_count() == 0) {                   /* no re-mount: either the fault missed everything, or it hit the .wip open/read itself */
+      if (rd_read_fails > rf0) { wipio++; CHECK(w == SF_WHERE_UNKNOWN, "%s F1c k=%ld: an unreadable .wip gave where=%d, want UNKNOWN", fx_name[fi], k, (int)w); }
+      continue;
+    }
+    reached++;
+    CHECK(w != SF_WHERE_NEITHER, "%s F1b k=%ld: where=NEITHER (remounts=%u) but .wip holds the new bytes", fx_name[fi], k, sf_remount_count());
+  }
+  CHECK(reached > 0, "%s F1b: no refused read ever drove the re-mount pass", fx_name[fi]);
+  CHECK(wipio > 0, "%s F1c: no refused read ever hit the .wip open/read", fx_name[fi]);
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d"); fx_remount(); sf_set_volume(&fx_fs); sf_remount_session_reset();
+  CHECK(sf_where_are_the_bytes(P, s_b, N) == SF_WHERE_NEITHER, "%s F1c control: no .wip, no fault must stay NEITHER", fx_name[fi]);
+  fx_wr(W, s_a, N); fx_remount();
+  CHECK(sf_where_are_the_bytes(P, s_b, N) == SF_WHERE_NEITHER, "%s F1c control: a .wip of other bytes must stay NEITHER", fx_name[fi]);
+  printf("  %s F1b where-after-remount: re-mount reached at %lu, .wip-read fault at %lu of 12 read-fault points\n", fx_name[fi], reached, wipio);
+}
+
 int main(void) {
   int fi, s;
   fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
   for (fi = 0; fi < FX_NFMT; fi++) {
     for (s = S1; s <= S4; s++) t_sweep(fi, (Scn)s, 0);
     t_decoys(fi);
+    t_where_remount(fi);
     t_alias(fi);
     t_alias_write(fi, 0);
     t_empty_tmp(fi);
