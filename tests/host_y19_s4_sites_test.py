@@ -230,14 +230,15 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
         "S8 Settings: Clear history behind the Omega gate and a destructive confirm":
             bool(st) and order(st, "sel == S_HCLEAR", "cart_writable()", "app_history_bound()", "imgf_exit_prompt(&g_img)", '"SAVE FIRST"', "app_confirm(PDNA_SET_HCLEAR_TITLE", "app_history_clear()")
             and "S_HIST" in st and "HIST_CAP_SHIFT" in st,
-        "S8b the journal's only f_unlink calls are in journal_fs.c: jrnfs_clear_key (reached from jrnapp_clear alone) and jrnfs_sweep_key (reached from the rest-task sweep ja_sweep alone)":
+        "S8b the journal's only f_unlink calls are in journal_fs.c: jrnfs_clear_key (reached from jrnapp_clear and the failed first fill) and jrnfs_sweep_key (reached from the rest-task sweep ja_sweep alone)":
             strip_comments(T["journal.c"]).count("f_unlink") == 0 and strip_comments(T["journal_undo.c"]).count("f_unlink") == 0
             and strip_comments(T["jrn_app.c"]).count("f_unlink") == 0
             and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 4
             and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jrnfs_sweep_key").count("f_unlink(") == 1
             and body(T["journal_fs.c"], "jfs_rm_slots").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jfs_rm_rec").count("f_unlink(") == 1
             and "jrnfs_clear_key(" in jc
-            and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 1
+            and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 2
+            and "jrnfs_clear_key(" in body(T["jrn_app.c"], "jrnapp_fill_flush")
             and sum(strip_comments(t).count("jrnapp_clear(") for n, t in T.items() if n not in ("jrn_app.c",)) == 1
             and strip_comments(T["jrn_app.c"]).count("jrnfs_sweep_key(") == 1 and "jrnfs_sweep_key(" in body(T["jrn_app.c"], "ja_sweep")
             and sum(strip_comments(t).count("jrnfs_sweep_key(") for n, t in T.items() if n not in ("journal_fs.c", "jrn_app.c")) == 0
