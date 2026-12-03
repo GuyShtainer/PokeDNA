@@ -1811,6 +1811,7 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
   }
   }   /* BACKLOG #246 review F5 fix: closes the bc_is_native(packed) wrap above */
   memcpy(recs + (uint32_t)cur * 80, packed, 80);
+  if (src->is_bank) pdna_bank_next_commit_reverts();
   bool ok = src->commit();                                 /* verified bank box_save */
   if (!ok) {
     memset(recs + (uint32_t)cur * 80, 0, 80);
@@ -2146,6 +2147,7 @@ static uint8_t* drop_held(BoxSource* src, int box, int cur, uint8_t* recs, bool*
      * Boy PC (drop_held_down_g3 -> gbpc_restore_up). */
     memcpy(recs + (uint32_t)cur * 80, s_held, 80);
     boxoam_suspend();
+    if (src->is_bank) pdna_bank_next_commit_reverts();
     bool ok = src->commit();                                 /* verified bank box_save (banksrc_commit) */
     boxoam_resume();
     if (!ok) { memset(recs + (uint32_t)cur * 80, 0, 80); snd_error(); return recs; }   /* keep holding */
@@ -3119,6 +3121,7 @@ static uint8_t* drop_chunk_pc_to_bank(BoxSource* src, int box, uint8_t* recs, co
   }
   PkMon last; pk_decode_mon(s_ch_rec[s_ch.n - 1], false, &last); pk_resolve(&last);
   pdna_progress_frame("SEND TO BANK", &last, s_ch.n, s_ch.n, "Saving to card...");
+  if (src->is_bank) pdna_bank_next_commit_reverts();
   bool ok = src->commit();                             /* verified bank box_save (banksrc_commit) */
   if (ok) {
     for (int i = 0; i < s_ch.n; i++) app_pc_release_slot(s_ch_box, s_ch.src[i], s_ch_rec[i]);
@@ -3159,6 +3162,7 @@ static uint8_t* drop_chunk_bank_cross(BoxSource* src, int box, const uint8_t* tg
   }
   PkMon last; pk_decode_mon(s_ch_rec[s_ch.n - 1], false, &last); pk_resolve(&last);
   pdna_progress_frame("MOVE IN BANK", &last, s_ch.n, s_ch.n, "Saving...");
+  if (src->is_bank) pdna_bank_next_commit_reverts();
   if (!src->commit()) {                              /* persist the DEST box (verified) */
     for (int i = 0; i < s_ch.n; i++) memset(recs + (uint32_t)tgt[i] * 80, 0, 80);   /* revert (were empty) */
     snd_error();

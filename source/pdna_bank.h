@@ -23,6 +23,7 @@ int pdna_bank_show(void);   /* returns the box exit code (5 = dropped off the bo
  * drop them on discard. The record is matched at flush time so a re-arrange of the bank can't
  * delete the wrong mon (a mismatch is skipped, leaving a harmless duplicate). */
 void pdna_bank_defer_delete(int box, int slot, const uint8_t* rec80);
+void pdna_bank_next_commit_reverts(void);  /* B492: the next banksrc commit's caller reverts on failure (UNKNOWN panel wording) */
 bool pdna_bank_defer_full(void);        /* deletion queue full -> refuse further Bank->PC MOVEs */
 bool pdna_bank_defer_room(int n);       /* room for n more deferred deletions (a whole chunk)? */
 void pdna_bank_defer_pop(int n);        /* undo the last n queued deletions (a failed/immediate move) */
