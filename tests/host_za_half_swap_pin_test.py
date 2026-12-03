@@ -145,6 +145,11 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
                 re.search(r"ja_sig_newest\(const JrnRec\* r\)\s*\{[^}]*ja_sig_make\(r, 1\)", jc) is not None))
     out.append(("P2c ... the party prefix is the whole 80-byte box record (JA_PARTY_PREFIX == JA_MON_BYTES) and a landing may not touch the PC",
                 "#define JA_PARTY_PREFIX JA_MON_BYTES" in ja and bool(re.search(r"sp\.region >= JA_PC_FIRST && sp\.region <= JA_PC_LAST\) return 0", jc))))
+    ia = bx.find("if (xg_native_escape_denied(s_held, src->scope)) { snd_deny(); }\n          else {")
+    hb = bx[ia:bx.find("s_oam_reload = true;", ia)] if ia >= 0 else ""
+    out.append(("B1 (#482) the homeless-B put-away is one scoped step: app_step_begin(\"Box move\") before the memcpy, app_step_end() after mark_dirty and box_decode",
+                bool(hb) and before(hb, 'app_step_begin("Box move")', "memcpy(recs + (uint32_t)fs * 80, s_held, 80)")
+                and before(hb, "src->mark_dirty()", "box_decode(src, recs, box);") and before(hb, "box_decode(src, recs, box);", "app_step_end()")))
     ar = body(m, "aur_from_rc") or ""
     hs = body(src["pdna_hist.c"], "h_say") or ""
     jj = body(ja, "jrnapp_jump") or ""
@@ -198,6 +203,8 @@ MUTANTS: list[tuple[str, str, str, str, str]] = [
     ("M26 the party prefix shrinks", "jrn_app.c", "#define JA_PARTY_PREFIX JA_MON_BYTES", "#define JA_PARTY_PREFIX 79u", "P2c"),
     ("M30 the jump probe swallows a read fault", "jrn_app.c", "    if (rc == JRN_E_IO) { ja_event(\"history jump: a read fault in the direction probe, the jump is refused\", rc); return rc; }", "", "K2"),
     ("M31 a JRN_E_IO mapping sends the jump to a different dialog", "pdna_main.c", "  if (rc == JRN_E_TORN) return AUR_PARTIAL;       /* z9", "  if (rc == JRN_E_IO) return AUR_NOTHING;\n  if (rc == JRN_E_TORN) return AUR_PARTIAL;       /* z9", "K1"),
+    ("M32 the homeless-B put-away never closes its step", "pdna_box.c", "box_decode(src, recs, box); app_step_end(); s_oam_reload = true; need_full = true; }\n          }", "box_decode(src, recs, box); s_oam_reload = true; need_full = true; }\n          }", "B1"),
+    ("M33 the homeless-B put-away never opens its step", "pdna_box.c", 'else { app_step_begin("Box move"); memcpy(recs + (uint32_t)fs * 80, s_held, 80); src->mark_dirty();', 'else { memcpy(recs + (uint32_t)fs * 80, s_held, 80); src->mark_dirty();', "B1"),
     ("M9 a too-wide second line", "pdna_box.c", '"Press again, or check the card."', '"Press again, or check the card and the cart slot."', "H5"),
 ]
 
