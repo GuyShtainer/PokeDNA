@@ -37,6 +37,25 @@ static int jfs_read(void* ctx, const char* path, uint32_t off, void* buf, uint32
   return (f_close(&f) == FR_OK && ok) ? 0 : -1;
 }
 
+/* ONE f_open for a slot header: the size (same codes as jfs_size) and, when the file holds at least n bytes, the first n.
+ * An open error is never read as absent unless FatFs says the file or path is not there. */
+static int jfs_read_hdr(void* ctx, const char* path, void* buf, uint32_t n, long* size) {
+  FIL f;
+  UINT br = 0;
+  FRESULT fr;
+  int ok = 1;
+  (void)ctx;
+  if (!path || !buf || !size) return -2;
+  fr = f_open(&f, path, FA_READ | FA_OPEN_EXISTING);
+  if (fr == FR_NO_FILE || fr == FR_NO_PATH) { *size = -1L; return 0; }
+  if (fr == FR_INT_ERR) { *size = -3L; return -3; }
+  if (fr != FR_OK) { *size = -2L; return -2; }
+  *size = (long)f_size(&f);
+  if ((uint32_t)*size >= n) ok = f_read(&f, buf, n, &br) == FR_OK && br == n;
+  if (f_close(&f) != FR_OK) ok = 0;
+  return ok ? 0 : -2;
+}
+
 /* IN PLACE: opens the existing file, refuses to extend it (the FAT chain must never grow
  * mid-session), writes, syncs. The directory entry it rewrites is byte-identical when the
  * caller holds the timestamp (jrn_fattime_filter). */
@@ -205,7 +224,7 @@ static uint32_t jfs_stamp(void* ctx, const char* path) {
 
 const JrnFs jrn_fatfs = {
   0, jfs_mkdir, jfs_size, jfs_read, jfs_write, jfs_alloc, jfs_zero, jfs_create_zero,
-  jfs_list, jfs_scan, jfs_stamp
+  jfs_list, jfs_scan, jfs_stamp, jfs_read_hdr
 };
 
 /* ---- the journal's removals: the ONE place this module unlinks files -------------------------------------------------- */

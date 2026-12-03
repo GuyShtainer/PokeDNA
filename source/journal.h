@@ -197,6 +197,11 @@ typedef struct JrnFs {
    * error. */
   int      (*scan)(void* ctx, const char* path, uint32_t start, uint32_t limit, JrnScanFn cb, void* arg);
   uint32_t (*stamp)(void* ctx, const char* path);                    /* file's FAT stamp */
+  /* ONE open for a slot header (B497; vtable offset 44, REQUIRED by open_validate). `*size` takes the same values
+   * as size(): -1 absent, -2 I/O, -3 FR_INT_ERR. The `n` bytes from offset 0 are read into buf only when the file is
+   * at least `n` long (a 0-byte or short slot is "free", not an I/O error). Returns 0 ok (including absent), or -2/-3
+   * on an error (a short read or a read error is -2). */
+  int      (*read_hdr)(void* ctx, const char* path, void* buf, uint32_t n, long* size);
 } JrnFs;
 
 /* ---- the image accessor: the engine never owns the image ---------------------------- */
@@ -242,6 +247,10 @@ typedef struct Jrn {
   uint16_t     bld_len;        /* bytes of the record under construction (0 = none) */
   uint8_t      nreg, max_segs, pend_n, nspans;
   uint8_t      readonly, stopped, flush_wanted, anchor, offer, foreign;   /* foreign: JRN_SEG_VER rule above */
+  uint8_t      stale;          /* B498: set ONLY by a clean jrn_open return that found slot files and NO live header (a half-made
+                        * ring). Errors return earlier and never set it: an unreadable header is not an absent one. Valid only while a
+                        * mature ring always keeps its tail header live; a torn exFAT entry set that hides live segments makes the
+                        * visible free slots read stale (release note) */
   uint8_t      pend[JRN_PEND_CAP];
 } Jrn;
 

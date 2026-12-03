@@ -1025,6 +1025,16 @@ static void t_discard_marker(void) {
   CHECK(j.anchor == JRN_ANCHOR_MATCH, "anchor still matches after the marker (%d)", j.anchor);
 }
 
+/* B497: slot_hdr's one-open read is REQUIRED (no fallback): a seam without read_hdr is refused at open. */
+static void t_read_hdr_required(void) {
+  Jrn j; JrnFs f = jrn_fatfs; JrnCfg c = cfg_for(K, 0, 0);
+  card_fresh(FM_FAT); img_fill(1); rd_fattime_hook = jrn_fattime_filter;
+  c.fs = &f;
+  CHECK(jrn_open(&j, &c, &IMG) == JRN_OK, "a complete seam opens");
+  f.read_hdr = 0;
+  CHECK(jrn_open(&j, &c, &IMG) == JRN_E_ARG, "a seam without read_hdr is refused (JRN_E_ARG)");
+}
+
 int main(void) {
   t_crc_and_keys();
   t_format();
@@ -1062,6 +1072,7 @@ int main(void) {
   t_dup_index();
   t_seg_max();
   t_layout_and_names();
+  t_read_hdr_required();
   if (fails) { printf("host_journal_test: %d FAILED of %lu checks\n", fails, checks); return 1; }
   printf("host_journal_test: all %lu checks passed (real lib/fatfs over a RAM disk)\n", checks);
   return 0;
