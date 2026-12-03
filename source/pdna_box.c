@@ -5215,9 +5215,9 @@ int pdna_box(BoxSource* src) {
           else {
           int fs = -1; for (int s = 0; s < COLS * ROWS; s++) if (!g_box[s].species) { fs = s; break; }
           if (fs < 0) { snd_deny(); }                /* box full: keep holding */
-          else { memcpy(recs + (uint32_t)fs * 80, s_held, 80); src->mark_dirty();
+          else { app_step_begin("Box move"); memcpy(recs + (uint32_t)fs * 80, s_held, 80); src->mark_dirty();
                  snd_back(); s_holding = false; s_orig_slot = -1; s_orig_box = -1; s_orig_scope = BOXSCOPE_PC; s_held_dup = false; s_orig_party = false;
-                 box_decode(src, recs, box); s_oam_reload = true; need_full = true; }
+                 box_decode(src, recs, box); app_step_end(); s_oam_reload = true; need_full = true; }
           }
         } else {                                     /* origin keeps it (party / box / dup) -> nothing to place */
           snd_back(); s_holding = false; s_orig_slot = -1; s_orig_box = -1; s_orig_scope = BOXSCOPE_PC; s_held_dup = false; s_orig_party = false;

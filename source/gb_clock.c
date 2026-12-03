@@ -174,3 +174,32 @@ GbsStatus gbc_clear_status_flags(GbSession* s) {
   if (st != GBS_OK) return st;
   return changed ? gbs_finish(s) : GBS_OK;
 }
+
+/* B481: the MBC3 footer's two DH words (+16 live, +36 latched) carry bit 7 (day-counter carry) and bit 6 (halt); the game raises
+ * "time may be wrong" from the carry. Clear both, keep bit 0 (day bit 8). Touches the footer only when the tail is the 44- or
+ * 48-byte RTC footer after the 32 KiB save. */
+#define GBC_TAIL_BASE   0x8000u
+#define GBC_TAIL_DH_LIVE    16u
+#define GBC_TAIL_DH_LATCHED 36u
+bool gbc_rtc_carry_pending(const GbSession* s) {
+  if (!s || !s->open || !s->img || s->len < GBC_TAIL_BASE) return false;
+  const uint32_t tail = s->len - GBC_TAIL_BASE;
+  if (tail != 44u && tail != 48u) return false;
+  return ((s->img[GBC_TAIL_BASE + GBC_TAIL_DH_LIVE] | s->img[GBC_TAIL_BASE + GBC_TAIL_DH_LATCHED]) & 0xC0u) != 0;
+}
+
+GbsStatus gbc_clear_rtc_carry(GbSession* s, bool* changed) {
+  if (!changed) return GBS_ERR_ARG;
+  *changed = false;
+  if (!s || !s->open) return GBS_ERR_ARG;
+  if (!s->img || s->len < GBC_TAIL_BASE) return GBS_OK;
+  const uint32_t tail = s->len - GBC_TAIL_BASE;
+  if (tail != 44u && tail != 48u) return GBS_OK;
+  uint8_t* dh_live = &s->img[GBC_TAIL_BASE + GBC_TAIL_DH_LIVE];
+  uint8_t* dh_latched = &s->img[GBC_TAIL_BASE + GBC_TAIL_DH_LATCHED];
+  const uint8_t was_live = *dh_live, was_latched = *dh_latched;
+  *dh_live = (uint8_t)(was_live & 0x3Fu);
+  *dh_latched = (uint8_t)(was_latched & 0x3Fu);
+  *changed = (*dh_live != was_live) || (*dh_latched != was_latched);
+  return GBS_OK;
+}

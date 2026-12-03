@@ -217,7 +217,7 @@ static bool one(int gen, bool copy, int mode, long k, int wf, const uint8_t* ref
     snprintf(g_cur, sizeof g_cur, "gen%d %s seed%d mode%d k=%ld wf%d RETRY", gen, copy ? "copy" : "move", g_seed, mode, k, wf);
     CHK(g_oam == 0, "retry: boxoam count %d", g_oam);
     uint8_t c2[65536]; uint32_t n2 = read_file(SAVEPATH, c2, sizeof c2);
-    if (!copy && open_new && !g_seed) {   /* P470-GBRET fix F2: the first attempt already put the mon on the card; the re-drop must NOT put a second one there (the ALREADY ON THIS SAVE page, nothing written). Not for the seeded run: an older CLAIMED entry for the SAME mon wins xr_resolve_home (first match), so the walk cannot find the newer entry's slot: the walk's pre-existing limit, reported as N3 */
+    if (!copy && open_new) {   /* P470-GBRET fix F2: the first attempt already put the mon on the card; the re-drop must NOT put a second one there (the ALREADY ON THIS SAVE page, nothing written). B491: a NATIVE entry binds by entry, so this holds for the seeded run too */
       CHK(ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1 && n2 == g_n && memcmp(c2, g_ref, g_n) == 0 && memcmp(g_ed->img, g_ref, g_n) == 0, "retry after a landed first attempt: here-page %d, card==one landing %d (a second copy landed?) ret %d pre-nb %d pre-state %d dlg0=%s log=%.200s", ndlg_eq(PDNA_SIDECAR_HERE_TITLE), n2 == g_n && memcmp(c2, g_ref, g_n) == 0, r2, pre_nb, pre_st, g_ndlg ? g_dlg[0] : "-", g_log);
       GbscEntry b3; int nb3 = 0; (void)ledger_scan(g_cellB, &b3, &nb3); CHK(nb3 == 1, "retry after a landed first attempt: %d entries (want 1)", nb3);
       return fired;
@@ -491,6 +491,54 @@ static void e4(int gen) {
   g_confirm = 1; g_nconfirm = 0;   /* the sweeps after this keep the answer uf_cuts left (yes) */
 }
 
+/* P470-GBFIX B491. (1) two CLAIMED entries for one mon (cells A, B): a NATIVE entry binds by entry, so the re-drop of B finds its own landing
+ * and is refused ALREADY ON THIS SAVE (copies stay 1); the old resolver bound the slot to entry A and wrote a second copy. (2) F6: the card
+ * holds an EVOLVED copy that belongs to entry 1 (cell A); a PENDING re-drop of entry 0 (cell B) must read it as not-this-entry (ABSENT:
+ * lands, copies right), never CANNOT CHECK. */
+static void e5(int gen) {
+  GbscEntry b; int nb = 0; uint32_t cn0, cn1;
+  snprintf(g_cur, sizeof g_cur, "B491 gen%d two CLAIMED entries re-drop", gen);
+  rd_restore(); rd_cut_sectors = -1; rd_fail_at = -1; rd_cut_fired = 0; g_wfault = 0; g_whereunk = 0; g_nbackup = 0; g_seed = 0;
+  if (!fresh_session()) { CHK(0, "B491 open"); return; }
+  seed_older();
+  g_confirm = 1; g_nconfirm = 0; int r = do_bridge(false);
+  remount();
+  (void)ledger_scan(g_cellB, &b, &nb);
+  CHK(r == BANK_DOWN_LANDED && nb == 1 && b.state == XR_STATE_CLAIMED && ledger_scan(g_cellA, &b, &nb) == 2, "B491 setup: ret %d (want LANDED with cells A and B both CLAIMED)", r);
+  if (!fresh_session()) { CHK(0, "B491 reopen"); return; }
+  cn0 = read_file(SAVEPATH, g_ufc0, sizeof g_ufc0); uint32_t ln0 = ledger_bytes(g_ufl0);
+  g_confirm = 0; g_nconfirm = 0; r = do_bridge(false);
+  cn1 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1); uint32_t ln1 = ledger_bytes(g_ufl1);
+  CHK(r == BANK_DOWN_REFUSED && g_nconfirm == 0 && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 1, "B491 re-drop: ret %d conf %d here %d (want refused, ALREADY ON THIS SAVE)", r, g_nconfirm, ndlg_eq(PDNA_SIDECAR_HERE_TITLE));
+  CHK(cn1 == cn0 && memcmp(g_ufc1, g_ufc0, cn0) == 0 && memcmp(g_ufc1, g_ref, g_n) == 0 && memcmp(g_ed->img, g_ref, g_n) == 0, "B491: a second copy landed (copies != 1)");
+  CHK(ln1 == ln0 && memcmp(g_ufl1, g_ufl0, ln0) == 0, "B491: the ledger changed");
+  g_f2runs++;
+
+  snprintf(g_cur, sizeof g_cur, "B491/F6 gen%d evolved copy belongs to entry 1", gen);
+  if (!make_pending(4) || !fresh_session()) { CHK(0, "F6 setup"); return; }
+  GbEditMon evo = g_mon; GbGen1Base b1; memset(b1.base, 50, sizeof b1.base); b1.type1 = b1.type2 = 0x14;
+  uint16_t d0 = gb_get_species_dex(&g_mon);
+  CHK(gb_set_species(&evo, (uint16_t)(d0 == 25 ? 26 : 25), gen == 1 ? &b1 : NULL), "F6: evolved copy species");
+  char lpath[GBSC_PATH_MAX]; uint32_t wlen = 0;
+  int idx = xfer_down_write(g_key, g_cellA, &evo, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, lpath, &wlen, NULL);
+  CHK(idx == 1, "F6: entry 1 written at %d", idx); if (idx < 0) return;
+  xfer_down_claim_now(g_ed->sidecar, wlen, idx, lpath);
+  int sl = -1; CHK(gbs_insert(&g_ed->s, g_box, &evo, &sl, g_ed->list) == GBS_OK, "F6: evolved copy insert");
+  CHK(sf_write_verified(SAVEPATH, g_ed->img, g_n) == SF_OK, "F6: evolved save write");
+  static uint8_t expimg[65536]; GbSession s2; uint8_t sc[GBS_SCRATCH_BYTES]; uint8_t lst[GBS_LIST_BYTES]; int sl2 = -1;
+  memcpy(expimg, g_ed->img, g_n);
+  CHK(gbs_open(&s2, expimg, g_n, sc, sizeof sc) == GBS_OK && gbs_insert(&s2, g_box, &g_mon, &sl2, lst) == GBS_OK, "F6: expected-image build");
+  remount();
+  if (!fresh_session()) { CHK(0, "F6 reopen"); return; }
+  g_confirm = 1; g_nconfirm = 0; r = do_bridge(false);
+  cn1 = read_file(SAVEPATH, g_ufc1, sizeof g_ufc1); nb = 0; (void)ledger_scan(g_cellB, &b, &nb);
+  CHK(ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE) == 1 && ndlg_eq(PDNA_SIDECAR_PENDING_TITLE) == 0 && ndlg_eq(PDNA_SIDECAR_HERE_TITLE) == 0 && g_nconfirm == 1, "F6: notdone %d pending-page %d here %d conf %d (want ABSENT, never CANNOT CHECK)", ndlg_eq(PDNA_SIDECAR_NOTDONE_TITLE), ndlg_eq(PDNA_SIDECAR_PENDING_TITLE), ndlg_eq(PDNA_SIDECAR_HERE_TITLE), g_nconfirm);
+  CHK(r == BANK_DOWN_LANDED && cn1 == g_n && memcmp(g_ufc1, expimg, g_n) == 0, "F6: ret %d, the card is not the evolved copy plus exactly one landing", r);
+  CHK(nb == 1 && b.state == XR_STATE_CLAIMED, "F6: entry n=%d state %d (want one CLAIMED)", nb, nb ? b.state : -1);
+  g_f2runs++;
+  g_confirm = 1; g_nconfirm = 0;
+}
+
 static bool setup(int gen) {
   char p[256]; snprintf(p, sizeof p, "%s/%s", ROMS, gen == 1 ? "Red.sav" : "Gold.sav");
   FILE* f = fopen(p, "rb"); if (!f) return false;
@@ -538,7 +586,7 @@ int main(void) {
     memcpy(g_ref, g_ed->img, g_n);
     e2(gen, 2, 1); e2(gen, 5, 1); e2(gen, 5, 2);
     e3(gen, 2, false); e3(gen, 5, false); e3(gen, 4, true);
-    uf_walk(gen); uf_scen(gen); uf_cuts(gen); e4(gen);
+    uf_walk(gen); uf_scen(gen); uf_cuts(gen); e4(gen); e5(gen);
     for (int copy = 0; copy <= 1; copy++) for (g_seed = 0; g_seed <= 1; g_seed++) {
       (void)one(gen, copy, 0, 0, 0, g_ref, true); total_runs++;
       for (int wf = 1; wf <= 5; wf++) { (void)one(gen, copy, 0, 0, wf, g_ref, true); total_runs++; }
@@ -555,7 +603,7 @@ int main(void) {
          g_ufreach[0], g_ufreach[1], g_ufreach[2], g_ufreach[3], g_ufreach[4], g_ufreach[5], g_ufreach[6], g_ufreach[7], g_virgin[1], g_virgin[2], g_uf_cutruns, g_uf_skips);
   CHK(g_uf_orphnew > 0, "F1: the orphan-.tmp retry on a card that holds the mon never ran");
   printf("F1 orphan-ledger retries (orphan %d, of which the card held the mon %d)\n", g_uf_skips, g_uf_orphnew);
-  CHK(g_f2runs == 4, "F2 ran %d re-drops (want 4)", g_f2runs);
+  CHK(g_f2runs == 8, "F2/B491 ran %d re-drops (want 8)", g_f2runs);
   CHK(g_e2runs == 6, "E2 ran %d cases (want 6)", g_e2runs);
   CHK(g_e3runs == 4 && g_e3reopen == 2, "E3 ran %d same-session / %d reopen cases (want 4 / 2)", g_e3runs, g_e3reopen);
   printf("bridge sweep: %d runs, %d checks, %d failed\n", total_runs, g_checks, g_failn);

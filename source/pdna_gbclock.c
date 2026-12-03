@@ -116,13 +116,20 @@ static void gbclock_do_reset(GbSession* s) {
 /* ---- Row 3: "Clear the clock-error flag" -- gbc_clear_status_flags() ------------
  * Same before/after no-op gate as the reset row above. */
 static void gbclock_do_clear(GbSession* s) {
-  if (!app_confirm(PDNA_GBCLOCK_CONFIRM_CLEAR_TITLE, PDNA_GBCLOCK_CONFIRM_CLEAR_L1)) return;
+  const bool saves_now = gbc_rtc_carry_pending(s) && gb_hold_live();
+  if (!app_confirm(PDNA_GBCLOCK_CONFIRM_CLEAR_TITLE,
+                   saves_now ? PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1 : PDNA_GBCLOCK_CONFIRM_CLEAR_L1)) return;
   GbClock before; if (!gbc_read(s, &before)) return;
   GbsStatus st = gbc_clear_status_flags(s);
   if (st != GBS_OK) { msg_wait("REFUSED", UI_WARN, gbs_status_text(st), 0); return; }
-  GbClock after; if (!gbc_read(s, &after)) return;
-  if (after.status_flags == before.status_flags) { snd_back(); return; }   /* already clear */
-  gb_hold_commit("gbclock clear");
+  bool carry_changed = false;   /* B481: the footer's carry/halt bits, outside the checksums */
+  st = gbc_clear_rtc_carry(s, &carry_changed);
+  if (st != GBS_OK) { msg_wait("REFUSED", UI_WARN, gbs_status_text(st), 0); return; }
+  GbClock after; if (!gbc_read(s, &after)) { gb_rollback(); return; }
+  /* (void): a failed persist already shows its own result screen and rolls back; nothing more to do here */
+  if (carry_changed) (void)gb_persist("gbclock clear");   /* a footer change writes every held GB edit at once, like a transfer */
+  else if (after.status_flags != before.status_flags) (void)gb_hold_commit("gbclock clear");
+  else snd_back();   /* already clear */
 }
 
 /* ---- Row 2: "Shift the clock" -- gbc_shift() -------------------------------------

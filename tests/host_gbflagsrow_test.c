@@ -54,8 +54,42 @@ static void check_row_fmt_literals(void) {
 
 static const char* GAME_NAME[GBF_G_COUNT] = { "RED", "YELLOW", "GS", "CRYSTAL" };
 
+/* B483: the Gen-2 flag at bit 46 is labelled for what it is (no visible effect), and the old
+ * "Unown in the Ruins" wording is gone from every row and every flag entry of every game. */
+static void check_unown_label(void) {
+  static const char NEW_LABEL[] = "Unown flag (no effect)";
+  static const char OLD_LABEL[] = "Unown in the Ruins";
+  static const GbGame gen2[2] = { GBF_G_GS, GBF_G_CRYSTAL };
+  for (int k = 0; k < 2; k++) {
+    GbGame g = gen2[k];
+    int n = gbfl_row_count(g);
+    if (n == 0) continue;
+    bool found = false;
+    for (int i = 0; i < n; i++) {
+      GbFlagRow row;
+      if (!gbfl_row_at(g, i, &row) || row.index != 46) continue;
+      found = true;
+      CHECK(strcmp(row.label, NEW_LABEL) == 0, "%s row 46 label '%s', want '%s'", GAME_NAME[g], row.label, NEW_LABEL);
+    }
+    CHECK(found, "%s has no row with index 46", GAME_NAME[g]);
+    const char* nm = gbfl_name(g, 46);
+    CHECK(nm && strcmp(nm, NEW_LABEL) == 0, "%s gbfl_name(46) is '%s'", GAME_NAME[g], nm ? nm : "(null)");
+  }
+  for (int g = 0; g < GBF_G_COUNT; g++) {
+    for (int i = 0; i < gbfl_row_count((GbGame)g); i++) {
+      GbFlagRow row;
+      if (gbfl_row_at((GbGame)g, i, &row)) CHECK(strstr(row.label, OLD_LABEL) == NULL, "%s row %d still says '%s'", GAME_NAME[g], i, OLD_LABEL);
+    }
+    for (int i = 0; i < gbfl_count((GbGame)g); i++) {
+      uint16_t f; const char* lab;
+      if (gbfl_at((GbGame)g, i, &f, &lab)) CHECK(strstr(lab, OLD_LABEL) == NULL, "%s entry %d still says '%s'", GAME_NAME[g], i, OLD_LABEL);
+    }
+  }
+}
+
 int main(void) {
   check_row_fmt_literals();
+  check_unown_label();
   int total_rows = 0;
   size_t longest = 0;
   const char* longest_row_desc = "(none)";

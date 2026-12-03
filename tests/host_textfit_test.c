@@ -708,6 +708,7 @@ int main(void) {
   PF(PDNA_GBEDIT_TMPONLY_L2,        28, 184);
   PF(PDNA_GBEDIT_TMPANDOLD_TITLE,   28, 184);
   PF(PDNA_GBEDIT_TMPANDOLD_L2,      28, 184);
+  PF(PDNA_GBEDIT_XS_TMPANDOLD_L1,   28, 184);   /* B479: line 1 of a transfer's NOT SAVED panel */
   PF(PDNA_GBEDIT_SAVELOST_TITLE,    28, 184);
   PF(PDNA_GBEDIT_SAVELOST_L1,       28, 184);
   PF(PDNA_GBEDIT_SAVELOST_BAK,      28, 184);
@@ -2886,6 +2887,12 @@ int main(void) {
     if (!ok) fails++;
     printf("  %-4s %-46.46s          lines=%-4d limit=%-4d %s\n",
            ok ? "ok" : "FAIL", PDNA_GBCLOCK_CONFIRM_CLEAR_L1, ln, 2, "ptext_wrap"); }
+  checks++;
+  { int ln = wrap_lines(PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1, 184);
+    int ok = (ln <= 2);
+    if (!ok) fails++;
+    printf("  %-4s %-46.46s          lines=%-4d limit=%-4d %s\n",
+           ok ? "ok" : "FAIL", PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1, ln, 2, "ptext_wrap"); }
   /* The three row labels are drawn with tonc's fixed sys8 face (ui_text), not the
    * proportional face -- T() (this file's own fixed-width checker) at x=6, the same
    * column pdna_mirage()'s own party rows use (source/pdna_main.c). */

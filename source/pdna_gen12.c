@@ -5317,10 +5317,12 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
           siprintf(l1, "Edit is in %.28s.tmp", nm);
           msg_wait(PDNA_GBEDIT_TMPONLY_TITLE, UI_WARN, l1, PDNA_GBEDIT_TMPONLY_L2);
           break;
-        case SF_WHERE_TMP_AND_OLD:                  /* old save intact; edit not applied */
-          siprintf(l1, "Edit is in %.28s.tmp", nm);
-          msg_wait(PDNA_GBEDIT_TMPANDOLD_TITLE, UI_WARN, l1, PDNA_GBEDIT_TMPANDOLD_L2);
+        case SF_WHERE_TMP_AND_OLD: {                /* old save intact; edit not applied */
+          const bool xs = gb_unknown_rolls_back(what_for_log);   /* B479: a transfer's other side is already undone: never point at the .tmp */
+          if (!xs) siprintf(l1, "Edit is in %.28s.tmp", nm);
+          msg_wait(PDNA_GBEDIT_TMPANDOLD_TITLE, UI_WARN, xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1 : l1, PDNA_GBEDIT_TMPANDOLD_L2);
           break;
+        }
         default:                                    /* neither name matches: use the backup */
           msg_wait(PDNA_GBEDIT_SAVELOST_TITLE, UI_WARN, PDNA_GBEDIT_SAVELOST_L1,
                    bak[0] ? PDNA_GBEDIT_SAVELOST_BAK : PDNA_GBEDIT_SAVELOST_NOBAK);
