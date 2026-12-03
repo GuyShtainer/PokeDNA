@@ -400,6 +400,36 @@ static void t_where_remount(int fi) {
   printf("  %s F1b where-after-remount: re-mount reached at %lu, .wip-read fault at %lu of 12 read-fault points\n", fx_name[fi], reached, wipio);
 }
 
+/* B496: the three folders added to the boot sweep (battles, art, sidecar), each over the real SF_SCRATCH_DIRS list: a cut
+ * `.wip` is dropped when its target verifies, and kept when it is the only copy (base absent, base.tmp present). */
+static void t_newdirs(int fi) {
+  static const char* const nd[] = { "/PokeDNA/battles", "/PokeDNA/art", "/PokeDNA/sidecar" };
+  char a[64], b[64], c[64], d[64];
+  unsigned i;
+  XcheckReport r;
+  CHECK(SF_SCRATCH_NDIRS == 7u, "%s B496: SF_SCRATCH_NDIRS is %u", fx_name[fi], (unsigned)SF_SCRATCH_NDIRS);
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/PokeDNA");
+  for (i = 0; i < 3; i++) {
+    f_mkdir(nd[i]);
+    snprintf(a, sizeof a, "%s/v.sav", nd[i]); snprintf(b, sizeof b, "%s/v.sav.wip", nd[i]);
+    snprintf(c, sizeof c, "%s/o.sav.tmp", nd[i]); snprintf(d, sizeof d, "%s/o.sav.wip", nd[i]);
+    fx_wr(a, s_a, N); fx_wr(b, s_b, N);                       /* target verifies: the .wip goes */
+    fx_wr(c, s_a, N); fx_wr(d, s_b, N);                       /* base absent, .tmp present: the only copy, kept */
+  }
+  fx_remount(); sf_alias_heal_session_reset();
+  (void)sf_scratch_sweep(SF_SCRATCH_DIRS, SF_SCRATCH_NDIRS);
+  fx_remount();
+  for (i = 0; i < 3; i++) {
+    snprintf(a, sizeof a, "%s/v.sav", nd[i]); snprintf(b, sizeof b, "%s/v.sav.wip", nd[i]);
+    snprintf(c, sizeof c, "%s/o.sav.tmp", nd[i]); snprintf(d, sizeof d, "%s/o.sav.wip", nd[i]);
+    CHECK(fx_holds(a, s_a, N, s_t) && !fx_exists(b), "%s B496 %s: the .wip of a verified target survived (or the target changed)", fx_name[fi], nd[i]);
+    CHECK(fx_holds(c, s_a, N, s_t) && fx_holds(d, s_b, N, s_t), "%s B496 %s: the only-copy .wip/.tmp pair was touched", fx_name[fi], nd[i]);
+  }
+  r = fx_xcheck("newdirs");
+  CHECK(r.errors == 0, "%s B496: volume bad (%s)", fx_name[fi], r.first);
+  printf("  %s B496 new sweep folders: done\n", fx_name[fi]);
+}
+
 int main(void) {
   int fi, s;
   fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
@@ -411,6 +441,7 @@ int main(void) {
     t_alias_write(fi, 0);
     t_empty_tmp(fi);
     t_empty_tmp_fault(fi);
+    t_newdirs(fi);
   }
   for (s = S1; s <= S4; s++) t_sweep(0, (Scn)s, 1);
   t_alias_write(0, 1);
