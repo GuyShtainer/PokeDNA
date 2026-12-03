@@ -3604,9 +3604,15 @@ static void release_box_all(BoxSource* src, int box) {
                                                        * leave RAM matching the card ("Nothing changed.") */
   memcpy(bak, recs, sizeof bak);
   for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species) memset(recs + (uint32_t)s * 80, 0, 80);
+  app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */
   bool ok = src->commit();                            /* PC: verified g_pc write (+ backup); bank: box file */
-  if (!ok) memcpy(recs, bak, sizeof bak);             /* revert: EZ writes have no retry — never leave the
+  const uint8_t cw = app_commit_watch_end();
+  if (!ok && !(cw & CW_KEEP)) {                       /* revert: EZ writes have no retry — never leave the
                                                        * zeroed box live for a later save to persist */
+    memcpy(recs, bak, sizeof bak);
+    if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();
+  }
+  if (!ok && (cw & CW_PANEL)) return;                 /* the save panel already told the user */
   if (ok) snd_save(); else snd_error();
   ui_clear();
   ui_panel(20, 54, 200, 56, UI_PANEL, ok ? UI_OK : UI_WARN);
