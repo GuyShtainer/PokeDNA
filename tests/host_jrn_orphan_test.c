@@ -297,6 +297,45 @@ static void t_readfault(const uint8_t* file) {
   CHECK(bad == 0, "rf: one read error at any read of the sweep never removes a ring whose save exists (%ld bad)", bad);
 }
 
+/* P470 review F6: a directory read error in the sweep deletes nothing collected so far. The orphan's records come first, then enough foreign
+ * files that the listing needs a second sector read. One read error at every read of the sweep: after the first fault the sweep absorbs
+ * (a best-effort path-record rewrite), the orphan must survive every fault of the collection phase (33 reads; the mutant that deletes what
+ * it collected before a directory error leaves only 22 in a row). */
+static void t_dirfault(const uint8_t* file) {
+  uint64_t kx; unsigned long r0, R, k, run = 0, best = 0; long i; char nm[64]; FIL f; UINT bw = 0;
+  CHECK(world(file, FM_FAT), "df: world");
+  kx = pk_of("/Renamed.sav");
+  CHECK(mk_ring("/Renamed.sav", 1), "df: orphan ring");
+  for (i = 0; i < 24; i++) { snprintf(nm, sizeof nm, ROOT "/r/foreign-file-%02ld.txt", i); CHECK(f_open(&f, nm, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK && f_write(&f, "x", 1, &bw) == FR_OK && f_close(&f) == FR_OK, "df: filler %ld", i); }
+  CHECK(mk_ring("/Live.sav", 1), "df: live ring");
+  rd_snapshot();
+  CHECK(open_only("/Live.sav") == JA_OK, "df: live"); r0 = rd_read_calls; sweep_now(); R = rd_read_calls - r0; jrnapp_close(&RA);
+  CHECK(ring_gone(kx), "df: an unfaulted sweep removes the orphan (%lu read calls)", R);
+  for (k = 0; k <= R; k++) {
+    int intact;
+    rd_restore(); card_remount(); memcpy(sv, orig, sizeof sv);
+    if (open_only("/Live.sav") != JA_OK) { run = 0; continue; }
+    rd_fail_read_at = (long)k; sweep_now(); rd_fail_read_at = -1; jrnapp_close(&RA);
+    intact = nslots(kx) == (int)NSLOT && rec_there(kx, ".pdo");
+    run = intact ? run + 1 : 0;
+    if (run > best) best = run;
+  }
+  CHECK(best >= 33, "df: one read error anywhere in the collection phase leaves the orphan whole (longest intact run %lu of %lu reads, want >= 33)", best, R + 1);
+}
+
+/* P470 review F7: a save name component of 252-253 characters has no room for ".tmp"; that probe's INVALID_NAME means "absent", so the
+ * orphan is swept (it used to stop every boot's sweep at that entry). */
+static void t_longname(const uint8_t* file) {
+  char path[300]; uint64_t kx; int i;
+  CHECK(world(file, FM_FAT), "ln: world");
+  path[0] = '/'; for (i = 1; i <= 252; i++) path[i] = (char)('a' + (i % 20)); path[253] = 0;
+  kx = pk_of(path);
+  CHECK(mk_ring(path, 1) && mk_ring("/Live.sav", 1) && rec_there(kx, ".pdp"), "ln: a 252-character save name has a ring and a .pdp");
+  CHECK(open_only("/Live.sav") == JA_OK, "ln: live open");
+  sweep_now(); jrnapp_close(&RA);
+  CHECK(ring_gone(kx), "ln: the orphan with a 252-character name is swept");
+}
+
 /* The completion rule: the sweep's own order, cut right after the .pdo unlink. */
 static void t_completion(const uint8_t* file) {
   uint64_t kx; char p[96], d[96]; unsigned s;
@@ -411,6 +450,8 @@ int main(int argc, char** argv) {
     for (fi = 0; fi < 3; fi++) t_sweep_basic(file, fi);
     t_bounded(file); t_completion(file);
     if (a == 1) t_readfault(file);
+    if (a == 1) t_dirfault(file);
+    t_longname(file);
     if (a == 1) t_cut_sweeps(file);                        /* the cut sweeps run on the first save only (they are long) */
   }
   CHECK(checks > 0, "no saves given");
