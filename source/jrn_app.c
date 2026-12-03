@@ -895,7 +895,7 @@ int jrnapp_step(int dir, char name[25]) {
  *   drop 1  step N  : the held mon X lands on the occupied PC slot B (slot B: Y -> X), the source slot A is cleared
  *                     (A: X -> 0), the displaced Y goes into the RAM hand (it is in NO image);
  *   drop 2  step N+1: Y is placed into an EMPTY slot C (C: 0 -> Y) -- by the A press (a "Box move" scope) or by the B put-
- *                     away (unscoped; the funnel's default name for a PC-only mask is also "Box move").
+ *                     away (B482: one scoped "Box move" step, like the A press).
  * Both steps are named "Box move" and carry no other name or scope tag, so the NAME alone cannot pair them (two plain moves
  * in a row look identical). The SPANS can: step N+1 is a swap's second half iff, in the PC regions (sections 5..13,
  * 80-byte mon slots from byte 4 of the reassembled PC buffer):
@@ -954,8 +954,8 @@ static int ja_mon_at(const JaSpan* sp, uint16_t i, uint32_t* slot, uint8_t* q) {
 }
 
 /* A record that may be a pair's half: a plain step (not crossed, not a chain head: aux != 0 holds only part of the spans, D10) on a Gen-3 image.
- * The NEWER half is named "Box move" (the drop-2 scope or the unscoped put-away default); the OLDER half carries the name drop_held's SWAP tail
- * gives it ("Swap", #314a) -- the name that separates a real swap from two same-shaped unscoped commits (the R1 mislabel). */
+ * The NEWER half is named "Box move" (the drop-2 scope: the A press and, since B482, the B put-away); the OLDER half carries the name drop_held's SWAP tail
+ * gives it ("Swap", #314a) -- the name that separates a real swap from two same-shaped plain commits (the R1 mislabel). */
 static int ja_plain_step(const JrnRec* r) {
   return s_ai.slot >= 0 && r->kind == JRN_KIND_STEP && !r->aux && !r->crossed;
 }
