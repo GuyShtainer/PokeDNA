@@ -485,6 +485,10 @@ static bool __attribute__((noinline)) native_invariant_ok(void) {
   return true;
 }
 
+/* B492: set by a caller that reverts its RAM edit when the commit fails; read by the UNKNOWN panel in
+ * box_save_rename_triage, cleared by banksrc_commit right after box_save. */
+static bool EWRAM_BSS g_commit_reverts;
+void pdna_bank_next_commit_reverts(void) { g_commit_reverts = true; }
 /* The bytes were written AND read back byte-for-byte -- it is the final swap the card
  * did not keep, a different piece of news from "the write failed". Ask the card which
  * file the user is actually holding rather than guessing, same triage as gb_persist
@@ -515,8 +519,8 @@ static void box_save_rename_triage(const char* path, SfWhere w, bool ok, bool ba
         msg_wait(PDNA_BANKSAVE_TMPONLY_TITLE, UI_WARN, l1, PDNA_BANKSAVE_TMPONLY_L2);
         break;
       }
-      case SF_WHERE_UNKNOWN:              /* P8 4460: the card did not answer; the box stays in memory and dirty (box_save: g_dirty = !ok) */
-        msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, PDNA_SAVE_UNKNOWN_L2);
+      case SF_WHERE_UNKNOWN:              /* P8 4460: the card did not answer; box stays dirty (g_dirty = !ok); B492: L2 says "May have landed" when the caller reverts */
+        msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2);
         break;
       case SF_WHERE_TMP_AND_OLD:          /* old box intact; edit not applied */
         msg_wait(PDNA_BANKSAVE_TMPANDOLD_TITLE, UI_WARN,
@@ -1068,6 +1072,7 @@ static void banksrc_set_wp(int box, int wp) {
 static bool banksrc_can_edit(void) { return app_can_edit(); }
 static bool banksrc_commit(void) {               /* immediate edits: persist box + meta */
   bool ok = box_save();
+  g_commit_reverts = false;                        /* B492: the flag covers exactly one commit */
   /* Zy D4: a refused/failed meta write used to be silent (state 2 after a card read error refuses outright,
    * and the box write is refused too then -- nothing at all appeared on screen). */
   if (!meta_save())
