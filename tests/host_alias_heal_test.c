@@ -189,10 +189,11 @@ static int slots_ok(const Op* op, const char* skip0, const char* skip1) {
   return ok;
 }
 /* the refused-write state at one-shot point k, rebuilt from the sweep's snapshot slot (session reset first: one boot) */
+static int s_cutmode;
 static void rebuild(const Op* op, unsigned long k) {
   rd_restore(); fx_knobs_off(); fx_remount();
   sf_alias_heal_session_reset();
-  rd_fail_at = (long)k;
+  if (s_cutmode) rd_cut_sectors = (long)k; else rd_fail_at = (long)k;
   (void)op->op();
   fx_knobs_off(); fx_remount();
 }
@@ -244,12 +245,15 @@ static int s_nak;
 static void t_double_fault(int fi, const Op* op) {
   int cases = 0, bad = 0;
   for (int a = 0; a < s_nak; a++) {
-    unsigned long w0, span, j;
+    unsigned long w0, span, j; int d7;
     rebuild(op, s_ak[a]);
-    w0 = rd_writes; (void)op->op(); span = rd_writes - w0;
+    w0 = rd_writes; d7 = op->op() == SF_ERR_ALIAS;
+    if (d7) { rebuild(op, s_ak[a]); (void)op->op(); sf_alias_heal_session_reset(); w0 = rd_writes; (void)op->op(); }
+    span = rd_writes - w0;
     for (int mode = 0; mode < 2; mode++) for (j = 0; j <= span + 1; j++) {
       XcheckReport r; SfStatus st; int stuck, sv;
       rebuild(op, s_ak[a]);
+      if (d7) { (void)op->op(); sf_alias_heal_session_reset(); }   /* the D7 refusal writes nothing; the reboot; then the faulted retry */
       if (mode == 0) rd_fail_at = (long)j; else rd_cut_sectors = (long)j;
       (void)op->op();
       fx_knobs_off(); fx_remount();
@@ -308,12 +312,27 @@ static void t_sweep(int fi, const Op* op) {
   }
   printf("  %s %s: span=%lu, one-shot refusal points that alias=%d, bad retries=%d, bad volumes=%d, D7 refusals=%d%s\n",
          fx_name[fi], op->name, span, aliased, retry_bad, vol_bad, d7, exfat_open ? " (+ exFAT stuck-scratch retries, pre-existing)" : "");
+  CHECK(aliased <= 32, "%s %s: %d aliasing k, the double-fault list holds 32", fx_name[fi], op->name, aliased);
   if (exfat_open) printf("    exFAT: %d retries could not reopen the scratch name (FR_INT_ERR, pre-existing at 6a115d69)\n", exfat_open);
   { int a, nk = s_nak; unsigned long ks[32];
     memcpy(ks, s_ak, sizeof ks);
     for (a = 0; a < nk; a++) route_d7 += alias_routes(fi, op, ks[a]);    /* (b) every aliased state of every row */
     s_nak = nk; if (nk) t_double_fault(fi, op);
     if (nk) printf("  %s %s: %d aliased state(s) healed by sf_clear_backups and by the retry (D7 refusals on the retry: %d)\n", fx_name[fi], op->name, nk, route_d7);
+  }
+  { int nk = 0, rd = 0; unsigned long ks[32];   /* the same routes from every POWER-CUT aliased state (review F3) */
+    for (k = 0; k <= span + 1; k++) {
+      XcheckReport pre;
+      rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      rd_cut_sectors = (long)k; (void)op->op(); fx_knobs_off(); fx_remount();
+      xcheck_fs(&fx_fs, &pre, NULL);
+      if (pre.crosslinks) { CHECK(nk < 32, "%s %s: more than 32 power-cut aliasing k", fx_name[fi], op->name); if (nk < 32) ks[nk++] = k; }
+    }
+    s_cutmode = 1;
+    for (int a = 0; a < nk; a++) rd += alias_routes(fi, op, ks[a]);
+    memcpy(s_ak, ks, sizeof ks); s_nak = nk; if (nk) t_double_fault(fi, op);
+    s_cutmode = 0;
+    printf("  CUT %s %s: %d cut-aliased state(s) (D7 %d)\n", fx_name[fi], op->name, nk, rd);
   }
   /* B475 E4 applies to the ops that START clean (need_alias): the *shared* / =save rows plant their own alias in the fixture, so their count is
    * the fixture. exFAT sf_backup (shelf) (B484, found by P470-FFLEAK) still aliases at exactly 1 refusal point: asserted below, and (a) above
