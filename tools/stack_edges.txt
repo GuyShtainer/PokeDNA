@@ -2129,8 +2129,7 @@ JrnFs.scan @36 in seg_scan.constprop.0 -> jfs_scan
 JrnFs.stamp @40 in seg_write,seg_zero -> jfs_stamp
 JrnFs.write @16 in seg_write -> jfs_write
 JrnFs.zero @24 in seg_zero -> jfs_zero
-JrnFs.size @8 in slot_hdr -> jfs_size
-JrnFs.read @12 in slot_hdr -> jfs_read
+JrnFs.read_hdr @44 in slot_hdr -> jfs_read_hdr
 JrnImage.get @4 in span_walk -> ja_get
 JrnImage.set @8 in span_walk -> ja_set
 

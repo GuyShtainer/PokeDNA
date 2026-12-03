@@ -277,10 +277,10 @@ static int slot_hdr(const Jrn* j, uint16_t slot, uint32_t* idx, uint16_t* ring) 
   long sz;
   int rc;
   if (p_slot(j->root, j->key, slot, p)) return 0;
-  sz = j->fs->size(j->fs->ctx, p);
+  rc = j->fs->read_hdr(j->fs->ctx, p, h, JRN_SEG_HDR, &sz);   /* ONE open (B497): the size and, when the file is long enough, the header */
   if (sz < -1) return JRN_E_IO;
   if (sz != (long)JRN_SEG_SIZE) return 0;
-  if (j->fs->read(j->fs->ctx, p, 0, h, JRN_SEG_HDR) != 0) return JRN_E_IO;
+  if (rc != 0) return JRN_E_IO;
   rc = hdr_parse(h, idx, ring, &nreg, &rsz);
   if (rc == 1 && (nreg != j->nreg || rsz != j->reg_size)) return SLOT_FOREIGN;   /* another region layout: detectable, never a silent NEWROOT */
   return rc;
@@ -898,7 +898,7 @@ static int open_validate(const JrnCfg* c, const JrnImage* img) {
   if (!c || !img || !img->get || !c->fs || !c->root) return JRN_E_ARG;
   f = c->fs;
   if (!f->mkdir || !f->size || !f->read || !f->write || !f->alloc || !f->zero || !f->create_zero ||
-      !f->list || !f->stamp) return JRN_E_ARG;
+      !f->list || !f->stamp || !f->read_hdr) return JRN_E_ARG;
   if (!c->nreg || c->nreg > JRN_NREG_MAX || !c->reg_size) return JRN_E_ARG;
   return 0;
 }

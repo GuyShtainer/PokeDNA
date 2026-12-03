@@ -557,11 +557,103 @@ static void t_sweep_giveback(unsigned long stride) {
   }
 }
 
+/* B497: sector reads for one GB open on a 17-slot ring. The figure below was measured on main f7b85936 (two path walks per slot). */
+#define RD_READS_F7B85936 233ul
+static unsigned long open_reads(void) {
+  unsigned long r0;
+  CHECK(gb_world(FM_FAT) && gb_open_live(0) && gb_step(0x1234, "Box move"), "reads: world + a ring");
+  jrnapp_close(&RA);
+  r0 = rd_reads;
+  CHECK(gb_open(0), "reads: reopen with a ring");
+  r0 = rd_reads - r0;
+  CHECK(slot_files(gpk()) == 17, "reads: a 17-slot ring");
+  jrnapp_close(&RA);
+  return r0;
+}
+static void t_rd_reads(void) {
+  unsigned long r = open_reads();
+  printf("  rd_reads for one GB open on a 17-slot ring: %lu (f7b85936: %lu)\n", r, (unsigned long)RD_READS_F7B85936);
+  CHECK(r + 17ul <= RD_READS_F7B85936, "B497: at least 17 fewer sector reads than f7b85936 (%lu now, %lu then)", r, (unsigned long)RD_READS_F7B85936);
+}
+
+/* ---- B497: the slot-header classification (slot_hdr's ONE open per slot) ---------------------------------------------- */
+#define SK 0x5A5A1234ull
+static void slot_put(uint64_t key, unsigned slot, uint32_t size, const uint8_t* hdr) {   /* a slot file of `size` bytes, hdr (32 bytes or NULL = zeros) first */
+  char p[96], hex[17]; FIL f; UINT bw; static uint8_t z[512]; uint32_t left = size;
+  jrn_key_hex(key, hex);
+  snprintf(p, sizeof p, ROOT "/%s/%04u.pdj", hex, slot);
+  CHECK(f_open(&f, p, FA_CREATE_ALWAYS | FA_WRITE) == FR_OK, "slot_put: create %s", p);
+  if (hdr && left >= 32u) { (void)f_write(&f, hdr, 32, &bw); left -= 32u; }
+  while (left) { UINT n = left > sizeof z ? (UINT)sizeof z : (UINT)left; (void)f_write(&f, z, n, &bw); left -= n; }
+  CHECK(f_close(&f) == FR_OK, "slot_put: close");
+}
+static void mk_hdr(uint8_t h[32], uint32_t idx, uint16_t ring, uint16_t ver) {
+  memset(h, 0, 32); memcpy(h, "PDJS", 4); jrn_wr16(h + 4, ver); jrn_wr16(h + 6, ring); jrn_wr32(h + 8, idx);
+  h[12] = NREG; jrn_wr16(h + 14, RSZ); jrn_wr32(h + 28, jrn_crc32_update(0, h, 28));
+}
+static void key_dir_fresh(uint64_t key) {
+  char p[96], hex[17];
+  card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter;
+  (void)f_mkdir("/PokeDNA"); (void)f_mkdir(ROOT);
+  jrn_key_hex(key, hex); snprintf(p, sizeof p, ROOT "/%s", hex); (void)f_mkdir(p);
+}
+static int slot_open(Jrn* j) { JrnCfg c = cfg_for(SK, 0, 1); return jrn_open(j, &c, &IMG); }
+
+static void t_slot_table(void) {
+  static const struct { int kind; const char* what; } T[] = {
+    { 0, "absent" }, { 1, "0-byte" }, { 2, "short" }, { 3, "full size, zero header" }, { 4, "live" }, { 5, "foreign layout" } };
+  unsigned k; uint8_t h[32]; Jrn j;
+  for (k = 0; k < sizeof T / sizeof T[0]; k++) {
+    int rc;
+    key_dir_fresh(SK);
+    slot_put(SK, 2, 0u, NULL);                              /* a later slot file, so the directory scan reaches slot 1 */
+    if (T[k].kind == 1) slot_put(SK, 1, 0u, NULL);
+    if (T[k].kind == 2) slot_put(SK, 1, 100u, NULL);
+    if (T[k].kind == 3) slot_put(SK, 1, JRN_SEG_SIZE, NULL);
+    if (T[k].kind == 4) { mk_hdr(h, 1, 17, 1); slot_put(SK, 1, JRN_SEG_SIZE, h); }
+    if (T[k].kind == 5) { mk_hdr(h, 1, 17, 3); slot_put(SK, 1, JRN_SEG_SIZE, h); }
+    rc = slot_open(&j);
+    if (T[k].kind == 5) CHECK(rc == JRN_E_VERSION && j.foreign, "slot %s: JRN_E_VERSION (%d)", T[k].what, rc);
+    else if (T[k].kind == 4) CHECK(rc == JRN_OK && j.ring == 17 && j.seg_first == 1, "slot %s: a ring of 17 (rc %d ring %u)", T[k].what, rc, (unsigned)j.ring);
+    else CHECK(rc == JRN_OK && j.ring == 0, "slot %s: FREE, no ring (rc %d ring %u)", T[k].what, rc, (unsigned)j.ring);
+  }
+  /* the seam's own contract (read_hdr): the size, and the n bytes only when the file holds them */
+  { char p[96], hex[17]; uint8_t b[32]; long sz; int rc; unsigned i;
+    key_dir_fresh(SK); jrn_key_hex(SK, hex);
+    mk_hdr(h, 1, 17, 1);
+    slot_put(SK, 1, 0u, NULL); slot_put(SK, 2, 20u, NULL); slot_put(SK, 3, 32u, h); slot_put(SK, 4, JRN_SEG_SIZE, h);
+    for (i = 1; i <= 5; i++) {
+      snprintf(p, sizeof p, ROOT "/%s/%04u.pdj", hex, i); memset(b, 0xEE, sizeof b); sz = 77;
+      rc = jrn_fatfs.read_hdr(0, p, b, 32, &sz);
+      if (i == 1) CHECK(rc == 0 && sz == 0 && b[0] == 0xEE, "read_hdr 0-byte: rc 0 size 0, buffer untouched (rc %d size %ld)", rc, sz);
+      if (i == 2) CHECK(rc == 0 && sz == 20 && b[0] == 0xEE, "read_hdr short: rc 0 size 20, buffer untouched (rc %d size %ld)", rc, sz);
+      if (i == 3 || i == 4) CHECK(rc == 0 && sz >= 32 && memcmp(b, h, 32) == 0, "read_hdr %u: the 32 header bytes (rc %d size %ld)", i, rc, sz);
+      if (i == 5) CHECK(rc == 0 && sz == -1, "read_hdr absent: rc 0 size -1 (rc %d size %ld)", rc, sz);
+    }
+  }
+  /* an unreadable header is NEVER absent/free: fail each read of the open in turn on a card that holds a live slot 1 */
+  { unsigned long R, r0, i; unsigned io = 0, wrong = 0;
+    key_dir_fresh(SK); slot_put(SK, 2, 0u, NULL); slot_put(SK, 3, 0u, NULL); mk_hdr(h, 1, 17, 1); slot_put(SK, 1, JRN_SEG_SIZE, h);
+    card_remount(); r0 = rd_reads; CHECK(slot_open(&j) == JRN_OK && j.ring == 17, "refuse sweep: the clean open sees the ring"); R = rd_reads - r0;
+    for (i = 0; i <= R + 1; i++) {
+      int rc;
+      card_remount(); rd_fail_read_at = (long)i;
+      rc = slot_open(&j);
+      rd_fail_read_at = -1;
+      if (rc == JRN_E_IO) io++;
+      else if (!(rc == JRN_OK && j.ring == 17)) wrong++;   /* ring 0 / stale: the refused read was taken for an absent or free slot */
+    }
+    CHECK(io > 0 && wrong == 0, "refuse sweep: a refused read is JRN_E_IO or the true ring, never absent/free (%u IO, %u wrong, of %lu points)", io, wrong, R + 2);
+  }
+}
+
 int main(int argc, char** argv) {
   int a;
   static uint8_t file[G3_SAVE_FILE_SIZE];
   setvbuf(stdout, 0, _IONBF, 0);
   t_text_pin();
+  t_rd_reads();
+  t_slot_table();
   t_first_step_gb();
   t_small_card();
   t_bound_fail();
