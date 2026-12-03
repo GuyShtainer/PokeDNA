@@ -127,14 +127,17 @@ def check_b481(files):
     return bad
 
 def check_b492(d):
+    """B492: the Bank UNKNOWN panel says 'May have landed' only when the caller reverts. Pins the arm's ternary, the
+    unconditional one-shot clear right after box_save(), the setter body, and the setters' guard and call sites."""
     bad = []
     bk, bx, mn, hd = d["pdna_bank.c"], d["pdna_box.c"], d["pdna_main.c"], d["pdna_bank.h"]
-    m = re.search(r"case SF_WHERE_UNKNOWN:[^\n]*\n\s*msg_wait\([^\n]*\);", bk)
-    if not m or "g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2" not in m.group(0):
+    if not re.search(r"case SF_WHERE_UNKNOWN:[^\n]*\n\s*msg_wait\(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, "
+                     r"g_commit_reverts \? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2\);", bk):
         bad.append("the Bank UNKNOWN arm does not pick the 'May have landed' line from g_commit_reverts")
-    m = re.search(r"static bool banksrc_commit\(void\) \{.*?\n\}", bk, re.S)
-    if not m or not re.search(r"box_save\(\);.*g_commit_reverts = false;", m.group(0), re.S):
-        bad.append("banksrc_commit does not clear g_commit_reverts after box_save()")
+    if not re.search(r"static bool banksrc_commit\(void\) \{[^\n]*\n  bool ok = box_save\(\);\n  g_commit_reverts = false;", bk):
+        bad.append("banksrc_commit does not clear g_commit_reverts unconditionally on the line after box_save()")
+    if "void pdna_bank_next_commit_reverts(void) { g_commit_reverts = true; }" not in bk:
+        bad.append("the setter does not set g_commit_reverts")
     setter = "if (src->scope == BOXSCOPE_BANK) pdna_bank_next_commit_reverts();"
     if bx.count(setter) != 4: bad.append(f"pdna_box.c has {bx.count(setter)} setters, expected 4")
     for m in re.finditer(re.escape(setter), bx):
@@ -187,6 +190,9 @@ def main():
         ("B492 wording", "clear dropped in banksrc_commit", "pdna_bank.c", "  g_commit_reverts = false;", ""),
         ("B492 wording", "ternary strings swapped", "pdna_bank.c", "g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2", "g_commit_reverts ? PDNA_SAVE_UNKNOWN_L2 : PDNA_GBEDIT_XS_UNKNOWN_L2"),
         ("B492 wording", "BANK-scope guard dropped at one site", "pdna_box.c", "if (src->scope == BOXSCOPE_BANK) pdna_bank_next_commit_reverts();", "pdna_bank_next_commit_reverts();"),
+        ("B492 wording", "condition inverted", "pdna_bank.c", "g_commit_reverts ? PDNA_GBEDIT", "!g_commit_reverts ? PDNA_GBEDIT"),
+        ("B492 wording", "clear only on success", "pdna_bank.c", "  g_commit_reverts = false;", "  if (ok) g_commit_reverts = false;"),
+        ("B492 wording", "setter body empty", "pdna_bank.c", "{ g_commit_reverts = true; }", "{ }"),
         ("B492 wording", "main setter dropped", "pdna_main.c", "  if (commit) pdna_bank_next_commit_reverts();\n", ""),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
     ]
