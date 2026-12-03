@@ -376,8 +376,15 @@ static bool swap_landed(const char* path, const char* tmp, uint32_t len) {
  * Both verified writers write `<x>.wip`, byte-compare it, and only then promote it. A lying card that swallows the
  * cleanup unlink therefore leaves a `.wip` (swept at rest), never an empty `.tmp` that might be the user's last copy. */
 
+/* B233 budget ruling: the scratch code is I/O bound, so it is built for size (host clang ignores it). */
+#if defined(__GNUC__) && !defined(__clang__)
+#define SF_SMALL __attribute__((optimize("Os")))
+#else
+#define SF_SMALL
+#endif
+
 /* Turn "<x>.wip" into "<x>.tmp" or back, in place. */
-static void wip_suffix(char* nm, const char* ext3) {
+SF_SMALL static void wip_suffix(char* nm, const char* ext3) {
   size_t n = strlen(nm);
   if (n >= 4) memcpy(nm + n - 3, ext3, 3);
 }
@@ -388,7 +395,7 @@ static void wip_suffix(char* nm, const char* ext3) {
  * recovery state): the old .tmp may be the only copy, so the .wip goes straight to `path`, and the old .tmp is only
  * dropped once that landed. Own frame: one name buffer, no FILINFO (the f_stat calls take a NULL), swap_landed stays a
  * sibling call. Never calls sf_alias_heal: the writer healed both names before it wrote. */
-__attribute__((noinline))
+__attribute__((noinline)) SF_SMALL
 static int wip_promote(char* nm, const char* path, uint32_t len) {
   char to[SF_PATH_MAX];
   FRESULT fp, ft;
@@ -422,7 +429,7 @@ _Static_assert(sizeof SF_SCRATCH_DIRS / sizeof SF_SCRATCH_DIRS[0] == SF_SCRATCH_
 /* Judge one `.wip` whose full path is in `p` (a SF_PATH_MAX buffer, length `L`): keep it when it is the only card copy
  * of the newest edit (base absent, base.tmp present) or when the card cannot vouch; else drop its name (a twin keeps the
  * chain) and unlink it. Returns 1 deleted, 0 kept. */
-__attribute__((noinline))
+__attribute__((noinline)) SF_SMALL
 static int wip_judge(char* p, size_t L) {
   char sfx[5];
   FRESULT fb, ft;
@@ -434,22 +441,24 @@ static int wip_judge(char* p, size_t L) {
   ft = f_stat(p, NULL);
   memcpy(p + L - 4, sfx, 5);
   if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) {
-    log_line("scratch: %s kept (the card cannot vouch)", p);
-    return 0;
+    goto keep;
   }
   if (fb != FR_OK && ft == FR_OK) return 0;                    /* the only card copy of the newest edit */
-  if (sf_alias_heal(p, p) != SF_OK) { log_line("scratch: %s kept (heal refused)", p); return 0; }
+  if (sf_alias_heal(p, p) != SF_OK) goto keep;
   if (f_stat(p, NULL) == FR_OK && f_unlink(p) != FR_OK) return 0;
   return 1;
+keep:
+  log_line("scratch: %s kept (card unsure)", p);
+  return 0;
 }
 
-static bool name_is_wip(const char* nm) {
+SF_SMALL static bool name_is_wip(const char* nm) {
   size_t n = strlen(nm);
   return n > 4 && nm[n - 4] == '.' && (nm[n - 3] | 32) == 'w' && (nm[n - 2] | 32) == 'i' && (nm[n - 1] | 32) == 'p';
 }
 
 /* One folder. Collect first (the directory handle is closed before anything is deleted). */
-__attribute__((noinline))
+__attribute__((noinline)) SF_SMALL
 static int wip_sweep_dir(const char* dir) {
   DIR d;
   FILINFO fi;
@@ -460,12 +469,12 @@ static int wip_sweep_dir(const char* dir) {
   int gone = 0;
   if (dl + 42 >= sizeof p || f_opendir(&d, dir) != FR_OK) return 0;
   for (;;) {
-    if (seen >= 1024u) { log_line("scratch: %s: 1024 entries read, rest left", dir); break; }
+    if (seen >= 1024u) { log_line("scratch: %s: bound hit", dir); break; }
     if (f_readdir(&d, &fi) != FR_OK) { (void)f_closedir(&d); return 0; }   /* a read error deletes nothing */
     if (!fi.fname[0]) break;
     seen++;
     if ((fi.fattrib & AM_DIR) || !name_is_wip(fi.fname)) continue;
-    if (strlen(fi.fname) >= sizeof w[0]) { log_line("scratch: %s/%s: name too long, skipped", dir, fi.fname); continue; }
+    if (strlen(fi.fname) >= sizeof w[0]) { log_line("scratch: %s/%s: long, kept", dir, fi.fname); continue; }
     if (nw < 8u) strcpy(w[nw++], fi.fname);
   }
   (void)f_closedir(&d);
@@ -478,7 +487,7 @@ static int wip_sweep_dir(const char* dir) {
   return gone;
 }
 
-int sf_scratch_sweep(const char* const* dirs, unsigned n) {
+SF_SMALL int sf_scratch_sweep(const char* const* dirs, unsigned n) {
   unsigned i;
   int gone = 0;
   if (!dirs) return 0;
@@ -486,7 +495,7 @@ int sf_scratch_sweep(const char* const* dirs, unsigned n) {
   return gone;
 }
 
-void sf_scratch_drop(const char* path) {
+SF_SMALL void sf_scratch_drop(const char* path) {
   char p[SF_PATH_MAX];
   size_t n;
   if (!path) return;
