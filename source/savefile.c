@@ -881,7 +881,7 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
 
 /* ---- sf_write_verified_stream_ex ------------------------------------------------ */
 
-static bool ex_progress(SfStreamEx* ex, int pass, uint32_t done, uint32_t total) {
+static inline __attribute__((always_inline)) bool ex_progress(SfStreamEx* ex, int pass, uint32_t done, uint32_t total) {
   return !ex->progress || ex->progress(ex->uctx, pass, done, total);
 }
 
