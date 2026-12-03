@@ -208,41 +208,90 @@ const JrnFs jrn_fatfs = {
   jfs_list, jfs_scan, jfs_stamp
 };
 
-/* ---- Settings > Clear history (slice 4): the ONE place this module removes files ------------------------------------ */
-int jrnfs_clear_key(const char* root, uint64_t key) {
-  char dir[JRN_PATH_MAX], p[JRN_PATH_MAX + 12], hex[17];
-  uint32_t n = 0, i, rl;
-  unsigned s;
-  int removed = 0;
-  FRESULT fr;
+/* ---- the journal's removals: the ONE place this module unlinks files -------------------------------------------------- */
+typedef struct { char dir[JRN_PATH_MAX]; char hex[17]; uint32_t n; uint32_t rl; } JfsKey;   /* <root>/<hex>, the hex, its length, the root's length */
+
+/* 0 = filled, JRN_E_ARG = no root / the root does not fit (never a truncated path). */
+static int jfs_key(const char* root, uint64_t key, JfsKey* k) {
+  uint32_t n = 0, i;
   if (!root) return JRN_E_ARG;
-  jrn_key_hex(key, hex);
-  while (root[n] && n < JRN_PATH_MAX - 18u) { dir[n] = root[n]; n++; }
-  if (root[n]) return JRN_E_ARG;                                  /* the root does not fit: never a truncated path */
-  rl = n;                                                         /* <= JRN_PATH_MAX - 18: the owner path below (root + 28 bytes) always fits p */
-  dir[n++] = '/';
-  for (i = 0; i < 16u; i++) dir[n++] = hex[i];
-  dir[n] = 0;
+  jrn_key_hex(key, k->hex);
+  while (root[n] && n < JRN_PATH_MAX - 18u) { k->dir[n] = root[n]; n++; }
+  if (root[n]) return JRN_E_ARG;
+  k->rl = n;                                                      /* <= JRN_PATH_MAX - 18: the owner path below (root + 28 bytes) always fits */
+  k->dir[n++] = '/';
+  for (i = 0; i < 16u; i++) k->dir[n++] = k->hex[i];
+  k->dir[n] = 0;
+  k->n = n;
+  return 0;
+}
+
+/* Remove <root>/<hex>/NNNN.pdj for every slot. *removed += the files removed. 0, or JRN_E_IO on a card error (stop: the journal is whatever it still is). */
+static int jfs_rm_slots(const JfsKey* k, int* removed) {
+  char p[JRN_PATH_MAX + 12];
+  unsigned s;
+  FRESULT fr;
   for (s = 1; s <= JRN_RING_MAX; s++) {                           /* bounded: the ring has at most JRN_RING_MAX slot files */
-    memcpy(p, dir, n);
-    p[n] = '/';
-    p[n + 1] = (char)('0' + (s / 1000u) % 10u); p[n + 2] = (char)('0' + (s / 100u) % 10u);
-    p[n + 3] = (char)('0' + (s / 10u) % 10u);   p[n + 4] = (char)('0' + s % 10u);
-    memcpy(p + n + 5, ".pdj", 5);                                 /* incl. the NUL */
+    memcpy(p, k->dir, k->n);
+    p[k->n] = '/';
+    p[k->n + 1] = (char)('0' + (s / 1000u) % 10u); p[k->n + 2] = (char)('0' + (s / 100u) % 10u);
+    p[k->n + 3] = (char)('0' + (s / 10u) % 10u);   p[k->n + 4] = (char)('0' + s % 10u);
+    memcpy(p + k->n + 5, ".pdj", 5);                              /* incl. the NUL */
     fr = f_unlink(p);
-    if (fr == FR_OK) removed++;
-    else if (fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;   /* a card error: stop, the journal is whatever it still is */
+    if (fr == FR_OK) (*removed)++;
+    else if (fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;
   }
-  { /* 4250: the owner record (<root>/r/<hex>.pdo, outside the ring folder) goes with the history, with its .tmp (best effort) */
-    uint32_t m = rl;                                              /* the whole root, never a silently shortened one (N3) */
-    memcpy(p, root, rl);
-    memcpy(p + m, "/r/", 3); m += 3u;
-    memcpy(p + m, hex, 16); m += 16u;
-    memcpy(p + m, ".pdo", 5);                                     /* incl. the NUL */
-    (void)f_unlink(p);
-    memcpy(p + m, ".pdo.tmp", 9);
-    (void)f_unlink(p);
-  }
+  return 0;
+}
+
+/* Unlink <root>/r/<hex><ext> (ext incl. the dot, <= 8 chars). The FatFs answer. The whole root, never a silently shortened one (N3). */
+static FRESULT jfs_rm_rec(const char* root, const JfsKey* k, const char* ext) {
+  char p[JRN_PATH_MAX + 12];
+  uint32_t m = k->rl;
+  memcpy(p, root, m);
+  memcpy(p + m, "/r/", 3); m += 3u;
+  memcpy(p + m, k->hex, 16); m += 16u;
+  memcpy(p + m, ext, strlen(ext) + 1u);
+  return f_unlink(p);
+}
+
+/* ---- Settings > Clear history (slice 4) ---------------------------------------------------------------------------------- */
+int jrnfs_clear_key(const char* root, uint64_t key) {
+  JfsKey k;
+  const char* dir;
+  int removed = 0, rc;
+  rc = jfs_key(root, key, &k);
+  if (rc) return rc;
+  if (jfs_rm_slots(&k, &removed) != 0) return JRN_E_IO;
+  /* 4250: the owner record (<root>/r/<hex>.pdo, outside the ring folder) goes with the history, with its .tmp, and B490b's path record
+   * (.pdp) with its .tmp (best effort) */
+  (void)jfs_rm_rec(root, &k, ".pdo");
+  (void)jfs_rm_rec(root, &k, ".pdo.tmp");
+  (void)jfs_rm_rec(root, &k, ".pdp");
+  (void)jfs_rm_rec(root, &k, ".pdp.tmp");
+  dir = k.dir;
   (void)f_unlink(dir);                                            /* best effort: a stray file keeps it, and that is harmless */
   return removed;
+}
+
+/* ---- B490b: the orphan sweep's delete (rest tasks only). Order: slots, the ring directory, .pdo.tmp, .pdo, .pdp.tmp, .pdp -- the .pdp
+ * LAST, so a cut anywhere leaves either the whole record set or a ring the next boot's sweep still recognises (a .pdp alone is finished by
+ * the completion rule). A directory that will not go (FR_DENIED: a stray file) stops THIS ring with .pdo and .pdp kept. */
+int jrnfs_sweep_key(const char* root, uint64_t key) {
+  static const char* const ext[4] = { ".pdo.tmp", ".pdo", ".pdp.tmp", ".pdp" };
+  JfsKey k;
+  int removed = 0, rc;
+  unsigned i;
+  FRESULT fr;
+  rc = jfs_key(root, key, &k);
+  if (rc) return rc;
+  if (jfs_rm_slots(&k, &removed) != 0) return JRN_E_IO;
+  fr = f_unlink(k.dir);
+  if (fr == FR_DENIED) return 0;
+  if (fr != FR_OK && fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;
+  for (i = 0; i < 4u; i++) {
+    fr = jfs_rm_rec(root, &k, ext[i]);
+    if (fr != FR_OK && fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;
+  }
+  return 1;
 }

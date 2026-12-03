@@ -11030,8 +11030,7 @@ static void __attribute__((noinline)) app_journal_load(void) {
     app_journal_owner_log();
     if (n) { hb_pause(); perf_span_pause(); app_journal_offer(n, avail, stop); perf_span_resume(); hb_resume(); }
     else { hb_pause(); perf_span_pause(); app_journal_cutoff_note(); perf_span_resume(); hb_resume(); }
-    if (jrnapp_first_fill_owed()) busy_panel("Preparing undo history...");
-    (void)jrnapp_prepare(&g_rec, g_sb2, g_frlg);
+    (void)jrnapp_prepare_live(&g_rec, g_sb2, g_frlg);   /* B490a: the ring is made at the first recorded step */
   }
   jrnapp_log_events(&g_rec);
   log_line("journal: state %d", jrnapp_state(&g_rec));
@@ -11053,9 +11052,10 @@ static void app_journal_rest(void) {
   (void)jrnapp_flush();
   if (s_jrn_prepare_owed) {                     /* a verified save happened since: the next segment + any identity redirect */
     s_jrn_prepare_owed = false;
-    if (pdna_gen12_resident()) (void)jrnapp_prepare_key(&g_rec, pdna_gen12_journal_key());   /* #234 s4: the Game Boy identity key */
-    else (void)jrnapp_prepare(&g_rec, g_sb2, g_frlg);
+    if (pdna_gen12_resident()) (void)jrnapp_prepare_live_key(&g_rec, pdna_gen12_journal_key());   /* #234 s4: the Game Boy identity key */
+    else (void)jrnapp_prepare_live(&g_rec, g_sb2, g_frlg);
   }
+  jrnapp_rest_tasks(app_can_edit());            /* B490b: the path record of this save's ring, then the bounded orphan-ring sweep (once per boot) */
   jrnapp_log_events(&g_rec);
 }
 
@@ -11078,8 +11078,7 @@ bool app_gb_journal_open(uint8_t* img, uint64_t key, uint64_t legacy_key, const 
     app_journal_owner_log();
     if (n) { hb_pause(); perf_span_pause(); app_journal_offer(n, avail, stop); perf_span_resume(); hb_resume(); }
     else { hb_pause(); perf_span_pause(); app_journal_cutoff_note(); perf_span_resume(); hb_resume(); }
-    if (jrnapp_first_fill_owed()) busy_panel("Preparing undo history...");
-    (void)jrnapp_prepare_key(&g_rec, key);
+    (void)jrnapp_prepare_live_key(&g_rec, key);
   }
   jrnapp_log_events(&g_rec);
   log_line("journal(gb): state %d", jrnapp_state(&g_rec));
@@ -11118,9 +11117,8 @@ bool app_history_bound(void) { return jrnapp_state(&g_rec) != JA_OFF && jrnapp_s
 int app_history_clear(void) {
   int n = jrnapp_clear(&g_rec, app_history_cap());
   if (n < 0) { jrnapp_log_events(&g_rec); return n; }
-  busy_panel("Preparing undo history...");
-  if (pdna_gen12_resident()) (void)jrnapp_prepare_key(&g_rec, pdna_gen12_journal_key());
-  else (void)jrnapp_prepare(&g_rec, g_sb2, g_frlg);
+  if (pdna_gen12_resident()) (void)jrnapp_prepare_live_key(&g_rec, pdna_gen12_journal_key());
+  else (void)jrnapp_prepare_live(&g_rec, g_sb2, g_frlg);
   jrnapp_log_events(&g_rec);
   log_line("journal: history cleared (%d file(s)), state %d", n, jrnapp_state(&g_rec));
   return n;

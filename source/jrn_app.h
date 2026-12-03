@@ -56,6 +56,10 @@ void jrnapp_close(ImgRec* r);
  * write a redirect if the identity changed this session. Returns 0 or a JRN_E_*; a first-fill failure
  * leaves the journal off (state JA_ERROR) so the UI never claims what is not recorded. */
 int  jrnapp_prepare(ImgRec* r, const uint8_t* sb2, bool frlg);
+/* B490a: the app's prepare. Returns 0 at once while the first fill is still owed (the ring is made by the first recorded step);
+ * otherwise exactly jrnapp_prepare / jrnapp_prepare_key. The plain ones fill at once (host tests, and the fill itself). */
+int  jrnapp_prepare_live(ImgRec* r, const uint8_t* sb2, bool frlg);
+int  jrnapp_prepare_live_key(ImgRec* r, uint64_t key);
 /* The engine's cursor and tip (for the load log line only). */
 bool jrnapp_stopped(void);   /* #339: the engine latched a failed write/verify; every later step returns JRN_E_STOPPED */
 /* P470-NOTICE: true while this open re-rooted (JRN_ANCHOR_NEWROOT) because the image matched NO record of a NON-EMPTY journal
@@ -93,6 +97,11 @@ int  jrnapp_reapply(void);
 uint32_t jrnapp_cutoff(void);
 /* #406(b): call after a step closes -- when it completed a swap pair (Swap + Box move / Party add) the pair is flushed to the card at once. */
 void jrnapp_pair_flush(void);
+/* B490b: the rest-point tasks (Omega only: pass app_can_edit()). Writes the open save's path record (<root>/r/<hex>.pdp, once per session,
+ * when its ring exists and the owner is SAME), then runs the bounded orphan-ring sweep (once per boot: at most 4 rings whose save file no
+ * longer exists, each verified against its .pdp and .pdo first). Nothing happens when !can_edit. */
+void jrnapp_rest_tasks(bool can_edit);
+
 /* The user declined: write the discarded marker (and flush it). */
 void jrnapp_decline(void);
 /* The exit-B discard put the card's image back: re-anchor and mark the thrown-away steps discarded. */

@@ -4665,7 +4665,17 @@ out:
  * (hardware-testing-protocol; the emulator cannot prove a stack-overflow refusal is
  * correct on real silicon, only that the code path the refusal message takes is
  * reachable and renders). */
-#define PDNA_PARTY_STRIP_NEED 7536   /* RE-DERIVED 2026-10-01 (z9, BACKLOG #301 v2 / #307, chained journal steps): a NEW #1 chain, through the staging
+#define PDNA_PARTY_STRIP_NEED 8208   /* RE-DERIVED 2026-12-03 (B490a, the history ring made at the first recorded step): the funnel's first flush now
+                                     * fills the ring, so a NEW #1 chain runs under the party strip -- ... -> stage_now -> rec_step -> jrnapp_fill_flush ->
+                                     * ja_prepare -> jrn_prepare -> jrn_prepare_first -> seg_activate -> seg_zero -> jfs_zero (1,656: FIL + two 512 B blocks)
+                                     * -> f_open -> FatFs. Measured 8,144 artless, + 64 B ISR = 8,208:
+                                     *   python3 tools/stack_budget.py --elf PokeDNA-artless.elf --builddir "$(pwd)/build-artless" \
+                                     *       --root pcp_open_party_strip_inner --top 1 --variant artless --artless
+                                     * The deepest static entry into this gate is 3,152 B (main -> pdna_gen12_show_image -> gb_session_core -> pdna_box ->
+                                     * pcp_open_party_strip), so the room at the check is >= 14,968 - 3,152 = 11,816 B: still a tripwire, never a live
+                                     * refusal (it would need an entry deeper than 14,968 - 8,208 = 6,760 B).
+                                     *
+                                     * Previously 7,536, RE-DERIVED 2026-10-01 (z9, BACKLOG #301 v2 / #307, chained journal steps): a NEW #1 chain, through the staging
                                       * funnel -- party_strip_overlay -> app_party_mon_menu -> app_mon_menu -> app_paste_gb_merge -> app_commit_all ->
                                       * app_save_finalize -> img_fold_pc -> stage_range -> stage_now -> rec_step -> rec_chain_g3 (168, its JrnBlk table) ->
                                       * jrnapp_chain (40) -> jrn_chain_record (200) -> ch_verify_all (216, the 128-B verify chunk) -> seg_read -> jfs_read -> FatFs.

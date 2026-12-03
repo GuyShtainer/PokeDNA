@@ -115,6 +115,7 @@ static void rec_step(ImgRec* r, const uint8_t* save, int slot, uint16_t mask, co
     if (rc == JRN_E_TOOBIG) rc = fp ? rec_chain_flat(r, name, crossed, fp) : rec_chain_g3(r, name, crossed, save, slot, mask, blk);   /* > one record: a chain, or (beyond JRN_CHAIN_MAX) the honest gap below */
     if (rc == JRN_OK) { r->epoch_seen = r->epoch; return; }
     if (rc == JRN_NOOP) return;                                  /* nothing changed: nothing to record */
+    if (rc == JRN_E_NOSEG && r->flush && attempt == 0) { if (r->flush() != 0) break; continue; }   /* no ring yet (B490a): the hook makes it, then re-stage once; a failed fill leaves the journal off and the step lost */
     if (rc == JRN_E_FULL) { if (r->flush) (void)r->flush(); continue; }   /* flush, then re-stage in a clear buffer */
     if (rc == JRN_E_DIVERGED) {                                  /* a write outside the funnel moved g_save */
       if (fp) {

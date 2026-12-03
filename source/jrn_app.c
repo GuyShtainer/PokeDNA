@@ -86,17 +86,19 @@ static int ja_own_build(uint8_t out[JA_OWN_LEN]) {
   return 0;
 }
 
-static void ja_own_path(char out[JRN_PATH_MAX]) {
+/* <root>/r/<16 hex key><ext> (ext = ".pdo", ".pdp" ...; the longest, ".pdp.tmp", is 43 bytes with the root). */
+static void ja_rpath(char out[JRN_PATH_MAX], uint64_t key, const char* ext) {
   char hex[17];
   uint32_t n = 0;
   const char* r = JA_ROOT "/r/";
-  jrn_key_hex(s_j.key, hex);
+  jrn_key_hex(key, hex);
   while (*r) out[n++] = *r++;
   memcpy(out + n, hex, 16); n += 16u;
-  r = JA_OWN_EXT;
-  while (*r) out[n++] = *r++;
+  while (*ext) out[n++] = *ext++;
   out[n] = 0;
 }
+
+static void ja_own_path(char out[JRN_PATH_MAX]) { ja_rpath(out, s_j.key, JA_OWN_EXT); }
 
 /* Read the card's owner record (exactly 36 bytes) straight through FatFs (no JrnFs function-pointer call: the stack walker
  * cannot follow those). 1 = read, 0 = absent / wrong size / read error. The FIL is a local: nothing outlives the call. */
@@ -166,6 +168,156 @@ static __attribute__((noinline)) int ja_own_gate(void) {
   if (s_r) { s_r->j = 0; s_r->state = IREC_OFF; }
   s_state = JA_ERROR;
   return 0;
+}
+
+/* ---- B490b: the path record (.pdp) and the orphan sweep ------------------------------------------------------------------
+ * The owner record keeps only a hash of the save's path, so a ring whose save was renamed or deleted could never be told apart from a
+ * live one. <root>/r/<hex>.pdp = "PDOP", u8 len (1..254), the full path (no NUL), CRC32 of everything before it. It is written (verified,
+ * through .pdp.tmp) once per session, after the ring exists and the owner is SAME. The sweep (a rest task, Omega only, once per boot)
+ * removes up to JA_SW_CAND rings whose .pdp names a path that is gone (and whose .pdp/.pdo agree on it). No .pdp (an older build) or an
+ * unreadable one: never swept. Every unlink is in journal_fs.c (jrnfs_sweep_key). */
+#define JA_PDP_EXT   ".pdp"
+#define JA_PDP_MAX   255u      /* a path of this many characters or more gets no record (the length is one byte, and the .tmp name must fit) */
+#define JA_PDP_BUF   272u      /* "PDOP" + len + 254 + CRC = 263, then ".tmp" + NUL appended after the path in the sweep */
+#define JA_SW_ENT    256u      /* directory entries read */
+#define JA_SW_PDP    16u       /* .pdp files examined */
+#define JA_SW_CAND   4u        /* rings removed per boot */
+typedef struct { uint8_t pdp; uint8_t swept; uint16_t pad; } JaRest;   /* NAMED: 4 B, the only new EWRAM; pdp resets at open/close/clear, swept lasts the boot */
+static JaRest EWRAM_BSS s_rest;
+
+/* Read a .pdp: the path length (1..254) and the NUL-terminated path at b + 5, or 0 for absent / torn / wrong CRC. */
+static uint32_t ja_pdp_load(const char* p, uint8_t b[JA_PDP_BUF]) {
+  FIL f;
+  UINT br = 0;
+  uint32_t sz, len;
+  int ok;
+  if (f_open(&f, p, FA_READ) != FR_OK) return 0;
+  sz = (uint32_t)f_size(&f);
+  ok = sz >= 10u && sz <= 263u && f_read(&f, b, (UINT)sz, &br) == FR_OK && br == sz;
+  (void)f_close(&f);
+  if (!ok || memcmp(b, "PDOP", 4) != 0) return 0;
+  len = b[4];
+  if (len == 0 || sz != len + 9u || ja_rd32(b + 5 + len) != jrn_crc32_update(0, b, 5u + len)) return 0;
+  b[5 + len] = 0;
+  return strlen((const char*)b + 5) == len ? len : 0;
+}
+
+/* The rest-point half: write this session's path record when the ring exists and the owner is SAME (once per session). */
+static __attribute__((noinline)) void ja_pdp_sync(void) {
+  uint8_t b[JA_PDP_BUF];
+  char p[JRN_PATH_MAX];
+  size_t n;
+  if (s_rest.pdp || !s_r || !s_r->j || s_state != JA_OK || s_j.readonly || s_j.stopped || !s_j.ring || s_own.st != JA_OWN_SAME || !s_own.path) return;
+  s_rest.pdp = 1;
+  n = strlen(s_own.path);
+  if (n == 0 || n >= JA_PDP_MAX) return;
+  ja_rpath(p, s_j.key, JA_PDP_EXT);
+  if (ja_pdp_load(p, b) == n && memcmp(b + 5, s_own.path, n) == 0) return;   /* already there, naming this path */
+  memcpy(b, "PDOP", 4);
+  b[4] = (uint8_t)n;
+  memcpy(b + 5, s_own.path, n);
+  ja_wr32(b + 5 + n, jrn_crc32_update(0, b, 5u + (uint32_t)n));
+  rmbl_pause();
+  (void)sf_write_verified(p, b, (uint32_t)n + 9u);                           /* best effort: a failed write leaves the ring un-swept, which is the safe side */
+  rmbl_resume();
+}
+
+/* 1 = absent, 0 = present, -1 = any other answer (a card error: the whole sweep stops). */
+static int ja_gone(const char* p) {
+  FRESULT fr = f_stat(p, 0);
+  if (fr == FR_OK) return 0;
+  return (fr == FR_NO_FILE || fr == FR_NO_PATH) ? 1 : -1;
+}
+
+/* Judge one .pdp (loaded in b, path at b + 5, `len` long) for the ring `key`. 1 = sweep it, 0 = leave it, -1 = stop the sweep. */
+static __attribute__((noinline)) int ja_orphan(uint64_t key, uint8_t b[JA_PDP_BUF], uint32_t len) {
+  uint8_t have[JA_OWN_LEN];
+  char p[JRN_PATH_MAX], hex[17];
+  int own_gone, dir_gone, g;
+  uint32_t fnv;
+  if (key == s_j.key) return 0;                                              /* the open save's own ring, whatever its path says */
+  fnv = ja_fnv32_path((const char*)b + 5);
+  ja_rpath(p, key, JA_OWN_EXT);
+  own_gone = ja_gone(p);
+  jrn_key_hex(key, hex);
+  memcpy(p, JA_ROOT "/", sizeof JA_ROOT);                                    /* root + the slash (sizeof JA_ROOT = root + 1) */
+  memcpy(p + sizeof JA_ROOT, hex, 17);
+  dir_gone = ja_gone(p);
+  if (own_gone < 0 || dir_gone < 0) return -1;
+  if (!(own_gone && dir_gone)) {                                             /* the FULL rule: the owner record must exist, hold, and agree with the .pdp */
+    ja_rpath(p, key, JA_OWN_EXT);
+    if (own_gone || !ja_own_load(p, have) || memcmp(have, "PDOW", 4) != 0 ||
+        ja_rd32(have + JA_OWN_CRCOFF) != jrn_crc32_update(0, have, JA_OWN_CRCOFF) || ja_rd32(have + 4) != fnv) return 0;
+  }                                                                          /* else the COMPLETION rule: a cut sweep that already took the ring and the .pdo */
+  g = ja_gone((const char*)b + 5);                                           /* the save itself ... */
+  if (g != 1) return g;
+  memcpy(b + 5 + len, ".tmp", 5);
+  if (f_stat((const char*)b + 5, 0) == FR_INVALID_NAME) return 1;            /* a name too long for ".tmp" cannot have one (252-253 chars) */
+  return ja_gone((const char*)b + 5);                                        /* ... and its .tmp (a half-finished verified write holds the user's bytes) */
+}
+
+/* The key in "<16 lowercase hex>.pdp", or 0 for any other name. */
+static int ja_pdp_name(const char* nm, uint64_t* key) {
+  uint64_t k = 0;
+  uint32_t i;
+  for (i = 0; i < 16u; i++) {
+    char c = nm[i];
+    uint32_t v = (c >= '0' && c <= '9') ? (uint32_t)(c - '0') : (c >= 'a' && c <= 'f') ? (uint32_t)(c - 'a' + 10) : 16u;
+    if (v > 15u) return 0;
+    k = (k << 4) | v;
+  }
+  if (strcmp(nm + 16, JA_PDP_EXT) != 0) return 0;
+  *key = k;
+  return 1;
+}
+
+/* The sweep: scan <root>/r (reads and f_stat only), collect up to JA_SW_CAND orphans, close the directory, THEN delete (a delete under an
+ * open f_readdir would move the entries it walks). DIR, FILINFO and the record buffer are this frame's locals. */
+static __attribute__((noinline)) void ja_sweep(void) {
+  DIR d;
+  FILINFO fi;
+  uint8_t b[JA_PDP_BUF];
+  char p[JRN_PATH_MAX];
+  uint64_t cand[JA_SW_CAND], k;
+  uint32_t seen, exam = 0, nc = 0, i, len;
+  int v = 0, rc = 0, done = 0;
+  if (f_opendir(&d, JA_ROOT "/r") != FR_OK) return;
+  for (seen = 0; seen < JA_SW_ENT && exam < JA_SW_PDP && nc < JA_SW_CAND; seen++) {
+    size_t n;
+    if (f_readdir(&d, &fi) != FR_OK) { v = -1; break; }                      /* a directory read error deletes nothing collected so far */
+    if (!fi.fname[0]) break;
+    n = strlen(fi.fname);
+    if (n < 4u || strcmp(fi.fname + n - 4u, JA_PDP_EXT) != 0) continue;
+    exam++;
+    if (!ja_pdp_name(fi.fname, &k)) continue;
+    ja_rpath(p, k, JA_PDP_EXT);
+    len = ja_pdp_load(p, b);
+    if (!len) continue;                                                      /* unreadable: never swept */
+    v = ja_orphan(k, b, len);
+    if (v < 0) break;
+    if (v) cand[nc++] = k;
+  }
+  (void)f_closedir(&d);
+  if (v < 0) { ja_event("orphan sweep: card error", v); return; }          /* any other answer stops the whole sweep: nothing is deleted */
+  for (i = 0; i < nc; i++) {
+    rc = jrnfs_sweep_key(JA_ROOT, cand[i]);
+    if (rc < 0) break;
+    done += rc;
+  }
+  if (rc < 0) ja_event("orphan sweep stopped", rc);
+  else if (done && !s_ev_new) ja_event("orphan history swept", done);
+}
+
+/* B490b: the rest-point tasks (app_journal_rest, Omega only): the path record of the open save's ring, then the bounded orphan sweep
+ * (once per boot). Never inside a staging chain: a rest point is outside every step. */
+void jrnapp_rest_tasks(bool can_edit) {
+  if (!can_edit) return;
+  ja_pdp_sync();
+  if (s_rest.swept) return;
+  s_rest.swept = 1;
+  rmbl_pause();
+  ja_sweep();
+  rmbl_resume();
 }
 
 /* True when the history was recorded on ANOTHER file (the offer is withheld); name = that file's base name for the log. */
@@ -251,6 +403,7 @@ static int ja_do_open(ImgRec* r) {
 }
 
 static int jrnapp_chain(const char* name, int crossed, const JrnBlk* blk, uint8_t nblk);   /* the funnel's chain hook (below) */
+static int jrnapp_fill_flush(void);                                                        /* the funnel's flush hook: the first fill, then the flush (below) */
 
 /* The shared tail of both opens: the accessor is bound and s_key is set; open (rumble paused: a torn tail is zeroed in
  * place, an SD write), then bind the recorder. */
@@ -263,7 +416,7 @@ static int ja_open_bound(ImgRec* r) {
   if (rc != JRN_OK) { s_state = JA_ERROR; ja_event("open failed, journal off", rc); return JA_ERROR; }
   r->j = &s_j;
   s_saved = jrn_cursor(&s_j);                               /* the loaded image IS the card's: its anchor is the saved point */
-  r->flush = jrnapp_flush;
+  r->flush = jrnapp_fill_flush;                             /* B490a: the first fill of the ring is owed to the first recorded step */
   r->chain = jrnapp_chain;
   r->state = IREC_OK;
   s_state = JA_OK;
@@ -316,7 +469,7 @@ int jrnapp_open(ImgRec* r, uint8_t* save, int slot, const uint8_t* sb2, bool frl
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
-  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0;
+  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0; s_rest.pdp = 0;
   s_ai.save = save; s_ai.slot = slot;
   if (!write_ok || !save || !sb2 || slot < 0) return JA_OFF;   /* Everdrive / hack ROM / no image: never opens, never says "recorded" */
   id = ja_key(sb2, frlg);
@@ -329,7 +482,7 @@ static int ja_open_gb(ImgRec* r, uint8_t* img, uint64_t key, uint64_t legacy, ui
   if (!r) return JA_OFF;
   memset(r, 0, sizeof *r);
   s_r = r; s_state = JA_OFF; s_ev_new = 0;
-  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0;
+  s_own.path = path; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0; s_rest.pdp = 0;
   s_ai.save = img; s_ai.slot = -1;
   if (!write_ok || !img) return JA_OFF;
   s_j.max_segs = cap;                                       /* ja_do_open reads it (the engine clamps to 16, 0 = default) */
@@ -370,6 +523,7 @@ int jrnapp_clear(ImgRec* r, uint8_t cap) {
   if (rc != JRN_OK) { r->j = 0; r->state = IREC_OFF; s_state = JA_ERROR; ja_event("re-open after clear failed", rc); return rc; }
   s_saved = jrn_cursor(&s_j);
   s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.tries = 0; s_own.adopt = 0;   /* the owner went with the history: the next flush rewrites it (F3) */
+  s_rest.pdp = 0;                                                                /* B490b R3: so does the path record (.pdp): the next rest point after the new ring writes it */
   return n;
 }
 
@@ -378,7 +532,7 @@ void jrnapp_close(ImgRec* r) {
   if (r) { r->j = 0; r->state = IREC_OFF; r->depth = 0; r->mask = 0; }
   s_state = JA_OFF;
   s_ai.save = 0; s_ai.slot = 0;
-  s_own.path = 0; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.adopt = 0;
+  s_own.path = 0; s_own.st = JA_OWN_NONE; s_own.other = 0; s_own.adopt = 0; s_rest.pdp = 0;
 }
 
 bool jrnapp_start_failed(const ImgRec* r) { return jrnapp_state(r) == JA_ERROR; }
@@ -441,6 +595,18 @@ int jrnapp_prepare(ImgRec* r, const uint8_t* sb2, bool frlg) {
  * rename / ID edit moves it: the redirect keeps the history). */
 int jrnapp_prepare_key(ImgRec* r, uint64_t key) { return ja_prepare(r, ja_pkey(key), true); }
 
+/* B490a: what the app calls at an open, a rest point and Clear history. While the ring's first fill is still owed (nothing was ever
+ * recorded for this file) it does NOTHING: the ring is made by the first recorded step (jrnapp_fill_flush), so a save that is only
+ * viewed leaves no 1.1 MB history on the card. Every other state (an existing ring, an adopted journal) runs the plain prepare. */
+int jrnapp_prepare_live(ImgRec* r, const uint8_t* sb2, bool frlg) {
+  if (jrnapp_first_fill_owed()) return 0;
+  return jrnapp_prepare(r, sb2, frlg);
+}
+int jrnapp_prepare_live_key(ImgRec* r, uint64_t key) {
+  if (jrnapp_first_fill_owed()) return 0;
+  return jrnapp_prepare_key(r, key);
+}
+
 /* The funnel's chain hook (z9, D10): a step beyond one record, recorded straight to the tail segment as a chain. Rumble paused for the card
  * transfers (this can retire + re-activate the spare, or make one); a card error stops recording exactly as a failed flush does. */
 static int jrnapp_chain(const char* name, int crossed, const JrnBlk* blk, uint8_t nblk) {
@@ -468,6 +634,17 @@ int jrnapp_flush(void) {
     if (s_j.stopped) s_r->state = IREC_STOPPED;              /* the UI must never say "recorded" again */
   }
   return rc;
+}
+
+/* The funnel's flush hook (B490a). The funnel calls it when a record is refused JRN_E_NOSEG (no ring yet: the first recorded step) and
+ * when a record is refused FULL. For the first it makes the ring first (the fresh key: no adoption, no redirect to write), then flushes.
+ * A fill that put the journal OFF returns its rc: the step is lost, never recorded into nothing (F8). */
+static int jrnapp_fill_flush(void) {
+  if (jrnapp_first_fill_owed()) {
+    int rc = ja_prepare(s_r, s_key, true);
+    if (rc != JRN_OK && (!s_r || !s_r->j)) return rc;
+  }
+  return jrnapp_flush();
 }
 
 void jrnapp_idle(void) {
@@ -542,25 +719,96 @@ uint32_t jrnapp_offer(uint32_t* avail, char stop[25]) {
   return total;
 }
 
+/* ---- B487: the redo walk (History jump toward the tip, and the load-time re-apply) ------------------------------------------
+ * jrn_redo found the child above the cursor by walking from the tip every time (D hops a step: N steps cost N*D locates). This walks tip ->
+ * cursor ONCE per pass, keeping every 64th seq in a 64-entry ring (the 64 blocks nearest the cursor survive); then per block, cursor side
+ * first, it collects <= 64 seqs from the block's checkpoint down and redoes them cursor-side first with jrn_redo_child (which does not scan).
+ * About D + 2N locates per pass. More than 4,096 steps behind the cursor: the next pass takes the next 4,096.
+ * It stops exactly like the loops it replaces: `room` reached -> JRN_NOOP; the cursor on `target` -> 0; the tip reached first -> JRN_NOOP (the
+ * redo of jrnapp_step at the tip); any other rc stops and is returned. *moved = steps applied (a TORN step counts for the jump).
+ * Policy (the two callers differ): per_step_full_retry 1 = flush and retry JRN_E_FULL once PER STEP (jrnapp_step), 0 = once in TOTAL
+ * (jrnapp_reapply). torn_is_ok 1 = the jump's: a TORN step is counted, `nm` = "partial step", JRN_E_TORN returned; 0 = the re-apply's:
+ * JRN_E_TORN returned, not counted. Either way the image is PARTIAL: the next recorded step is a floor (img_rec_cross). */
+#define JA_CK 64u
+#define JA_CAP 4096u
+static int ja_redo_step(uint32_t child, int* retried, int per_step, int torn_is_ok, char nm[25]) {
+  JrnRec rec;
+  int rc;
+  if (per_step) *retried = 0;
+  rc = jrn_redo_child(&s_j, &s_r->img, child, &rec);
+  if (rc == JRN_E_FULL && !*retried) { *retried = 1; (void)jrnapp_flush(); rc = jrn_redo_child(&s_j, &s_r->img, child, &rec); }
+  if (rc == JRN_E_TORN) {                                    /* a chained step failed AND its rollback failed (z9): the image holds part of it */
+    img_rec_cross(s_r);
+    ja_event(torn_is_ok ? "redo: chain rollback failed, image PARTIAL" : "re-apply: a chain's rollback failed, image PARTIAL", rc);
+    if (torn_is_ok) memcpy(nm, "partial step", 13);
+    return JRN_E_TORN;
+  }
+  if (rc != JRN_OK && (rc != JRN_NOOP || !torn_is_ok)) ja_event(torn_is_ok ? "redo refused" : "re-apply stopped", rc);
+  return rc;
+}
+
+static int __attribute__((noinline)) ja_redo_walk(uint32_t target, uint32_t room, int per_step_full_retry, int torn_is_ok, int* moved, char nm[25]) {
+  uint32_t ck[JA_CK], blk[JA_CK];
+  uint32_t limit = torn_is_ok ? JA_CAP : 0xFFFFFFFFu;        /* the jump's old loop gave up after 4,096 steps (rc 0 -> JRN_E_NOTHING); the re-apply is bounded by its count */
+  int n = 0, retried = 0, rc;
+  *moved = 0;
+  for (;;) {                                                 /* one pass per iteration */
+    JrnRec w;
+    uint32_t cur0 = jrn_cursor(&s_j), t = jrn_tip(&s_j), d = 0, b, bmax, nb, first, last, m;
+    int i;
+    if (cur0 == target) return 0;
+    if ((uint32_t)n >= room || cur0 == t) return JRN_NOOP;
+    if ((uint32_t)n >= limit) return 0;
+    for (;;) {                                               /* tip -> the cursor's child: one locate per hop */
+      if (!t) return JRN_E_DIVERGED;                         /* the tip is not below the cursor */
+      if (d >= JRN_WALK_MAX) return JRN_E_LOOP;
+      rc = jrn_find(&s_j, t, &w);
+      if (rc) return rc;
+      if (d % JA_CK == 0) ck[(d / JA_CK) % JA_CK] = t;
+      d++;
+      if (w.parent == cur0) break;
+      t = w.parent;
+    }
+    bmax = (d - 1u) / JA_CK;                                 /* block b = hops [64b, 64b+63] from the tip; the highest block touches the cursor */
+    nb = bmax + 1u > JA_CK ? JA_CK : bmax + 1u;
+    for (b = bmax; nb; b--, nb--) {
+      first = b * JA_CK;
+      last = first + JA_CK - 1u;
+      if (last > d - 1u) last = d - 1u;
+      m = last - first + 1u;
+      t = ck[b % JA_CK];
+      for (i = 0; (uint32_t)i < m; i++) {
+        blk[i] = t;
+        rc = jrn_find(&s_j, t, &w);
+        if (rc) return rc;
+        t = w.parent;
+      }
+      for (i = (int)m - 1; i >= 0; i--) {                    /* the cursor-side seq first */
+        rc = ja_redo_step(blk[i], &retried, per_step_full_retry, torn_is_ok, nm);
+        if (rc == JRN_E_TORN && torn_is_ok) { n++; *moved = n; return rc; }
+        if (rc != JRN_OK) return rc;
+        n++;
+        *moved = n;
+        if (jrn_cursor(&s_j) == target) return 0;
+        if ((uint32_t)n >= room) return JRN_NOOP;
+        if ((uint32_t)n >= limit) return 0;
+      }
+    }
+  }
+}
+
 int jrnapp_reapply(void) {
-  uint32_t av = 0, total = 0, i, cut = 0;
-  int rc, n = 0, retried = 0;
+  uint32_t av = 0, total = 0, cut = 0;
+  char nm[25];
+  int rc, n = 0;
   if (!s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
   rc = jrn_redo_info(&s_j, &av, &total, 0);
   if (rc < 0) return rc;
   if (ja_cut_tail(av, total, &cut) != 0) return JRN_E_IO;      /* #406: never re-apply a swap's older half without its partner; a fault: nothing applied, NOTHING discarded */
   av -= cut;
-  for (i = 0; i < av; i++) {
-    rc = jrn_redo(&s_j, &s_r->img, 0);
-    if (rc == JRN_E_FULL && !retried) { retried = 1; (void)jrnapp_flush(); rc = jrn_redo(&s_j, &s_r->img, 0); }
-    if (rc == JRN_E_TORN) {                                  /* a chained step failed AND its rollback failed (z9): the image holds part of it */
-      img_rec_cross(s_r);                                    /* the next recorded step is a floor: the offer never re-applies across it */
-      ja_event("re-apply: a chain's rollback failed, image PARTIAL", rc);
-      return JRN_E_TORN;                                     /* NOT a count: the caller re-derives its copies AND says the image is partial */
-    }
-    if (rc != JRN_OK) { ja_event("re-apply stopped", rc); break; }
-    n++;
-  }
+  rc = ja_redo_walk(0xFFFFFFFFu, av, 0, 0, &n, nm);          /* av steps, no target (the offer's own count is the stop); JRN_NOOP at `room` is the normal end */
+  if (rc == JRN_E_TORN) return JRN_E_TORN;                   /* NOT a count: the caller re-derives its copies AND says the image is partial */
+  if (rc == JRN_NOOP && (uint32_t)n == av) rc = 0;
   if (cut && (uint32_t)n == av) jrnapp_decline();             /* #406: the held-back half is thrown away (marked discarded): redo / the next load never offers a lone half */
   return (n == 0 && rc < 0) ? rc : n;
 }
@@ -649,7 +897,7 @@ int jrnapp_step(int dir, char name[25]) {
  *   drop 1  step N  : the held mon X lands on the occupied PC slot B (slot B: Y -> X), the source slot A is cleared
  *                     (A: X -> 0), the displaced Y goes into the RAM hand (it is in NO image);
  *   drop 2  step N+1: Y is placed into an EMPTY slot C (C: 0 -> Y) -- by the A press (a "Box move" scope) or by the B put-
- *                     away (unscoped; the funnel's default name for a PC-only mask is also "Box move").
+ *                     away (B482: one scoped "Box move" step, like the A press).
  * Both steps are named "Box move" and carry no other name or scope tag, so the NAME alone cannot pair them (two plain moves
  * in a row look identical). The SPANS can: step N+1 is a swap's second half iff, in the PC regions (sections 5..13,
  * 80-byte mon slots from byte 4 of the reassembled PC buffer):
@@ -708,8 +956,8 @@ static int ja_mon_at(const JaSpan* sp, uint16_t i, uint32_t* slot, uint8_t* q) {
 }
 
 /* A record that may be a pair's half: a plain step (not crossed, not a chain head: aux != 0 holds only part of the spans, D10) on a Gen-3 image.
- * The NEWER half is named "Box move" (the drop-2 scope or the unscoped put-away default); the OLDER half carries the name drop_held's SWAP tail
- * gives it ("Swap", #314a) -- the name that separates a real swap from two same-shaped unscoped commits (the R1 mislabel). */
+ * The NEWER half is named "Box move" (the drop-2 scope: the A press and, since B482, the B put-away); the OLDER half carries the name drop_held's SWAP tail
+ * gives it ("Swap", #314a) -- the name that separates a real swap from two same-shaped plain commits (the R1 mislabel). */
 static int ja_plain_step(const JrnRec* r) {
   return s_ai.slot >= 0 && r->kind == JRN_KIND_STEP && !r->aux && !r->crossed;
 }
@@ -1200,10 +1448,15 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
     }
     rc = 0;
   }
-  for (hops = 0; hops < 4096u && jrn_cursor(&s_j) != target; hops++) {
+  if (dir > 0) {                                             /* B487: the redo walks tip -> cursor once, not once per step */
+    char nm[25];
+    nm[0] = 0;
+    if (s_r->depth) rc = JRN_E_STATE;                        /* a scope is open: a staged copy is mid-edit (jrnapp_step's guard) */
+    else rc = ja_redo_walk(target, room, 1, 1, &n, nm);
+  }
+  for (hops = 0; dir < 0 && hops < 4096u && jrn_cursor(&s_j) != target; hops++) {
     char nm[25];
     if (dir < 0 && jrn_cursor(&s_j) == 0) break;
-    if (dir > 0 && (uint32_t)n >= room) { rc = JRN_NOOP; break; }   /* REVIEW-ZD: a jump never lands on a lone older swap half */
     rc = jrnapp_step(dir, nm);
     if (rc != JRN_OK) break;
     n++;
