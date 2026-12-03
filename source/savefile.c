@@ -452,37 +452,70 @@ keep:
   return 0;
 }
 
-SF_SMALL static bool name_is_wip(const char* nm) {
+/* Does `nm` end in ".<a><b><c>" (any case, the dot at n-4)? */
+SF_SMALL static bool name_ends(const char* nm, char a, char b, char c) {
   size_t n = strlen(nm);
-  return n > 4 && nm[n - 4] == '.' && (nm[n - 3] | 32) == 'w' && (nm[n - 2] | 32) == 'i' && (nm[n - 1] | 32) == 'p';
+  return n > 4 && nm[n - 4] == '.' && (nm[n - 3] | 32) == a && (nm[n - 2] | 32) == b && (nm[n - 1] | 32) == c;
 }
 
-/* One folder. Collect first (the directory handle is closed before anything is deleted). */
+/* Judge one EMPTY `<x>.tmp` (full path in `p`, length `L`; the caller saw size 0 and start cluster 0): it owns no chain,
+ * so it has no twin and the unlink frees nothing. Remove it when `<x>` is present, or `<x>` and `<x>.wip` are both
+ * absent. Never when `<x>` is absent but `<x>.wip` stands: the .wip keep rule holds that .wip only while a `.tmp`
+ * exists. Any unclear f_stat answer keeps it. Returns 1 removed, 0 kept. */
+__attribute__((noinline)) SF_SMALL
+static int tmp_judge(char* p, size_t L) {
+  char sfx[5];
+  FRESULT fb, fw;
+  if (L < 5 || L >= SF_PATH_MAX) return 0;
+  memcpy(sfx, p + L - 4, 5);
+  p[L - 4] = 0;
+  fb = f_stat(p, NULL);
+  memcpy(p + L - 4, ".wip", 5);
+  fw = f_stat(p, NULL);
+  memcpy(p + L - 4, sfx, 5);
+  if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (fw != FR_OK && fw != FR_NO_FILE && fw != FR_NO_PATH)) return 0;
+  if (fb != FR_OK && fw == FR_OK) return 0;                    /* base absent, a .wip waits on this .tmp */
+  if (f_unlink(p) != FR_OK) return 0;
+  log_line("scratch: removed empty %s", p);
+  return 1;
+}
+
+/* One folder. Collect first (the directory handle is closed before anything is deleted): `.wip` names, and empty
+ * `.tmp` names (size 0 AND start cluster 0). The `.wip` pass runs first, then the empty-`.tmp` pass. */
 __attribute__((noinline)) SF_SMALL
 static int wip_sweep_dir(const char* dir) {
   DIR d;
   FILINFO fi;
   char w[8][40];
   char p[SF_PATH_MAX];
-  unsigned nw = 0, i, seen = 0;
+  unsigned nw = 0, i, seen = 0, tm = 0, pass;
+  DWORD sc = 0;
   size_t dl = strlen(dir);
   int gone = 0;
   if (dl + 42 >= sizeof p || f_opendir(&d, dir) != FR_OK) return 0;
   for (;;) {
+    bool isw, ist;
     if (seen >= 1024u) { log_line("scratch: %s: bound hit", dir); break; }
-    if (f_readdir(&d, &fi) != FR_OK) { (void)f_closedir(&d); return 0; }   /* a read error deletes nothing */
+    if (f_readdir_sclust(&d, &fi, &sc) != FR_OK) { (void)f_closedir(&d); return 0; }   /* a read error deletes nothing */
     if (!fi.fname[0]) break;
     seen++;
-    if ((fi.fattrib & AM_DIR) || !name_is_wip(fi.fname)) continue;
+    isw = name_ends(fi.fname, 'w', 'i', 'p');
+    ist = name_ends(fi.fname, 't', 'm', 'p');
+    if ((fi.fattrib & AM_DIR) || !(isw || ist)) continue;
+    if (ist && fi.fsize != 0) continue;
+    if (ist && sc != 0) { log_line("scratch: %s/%s: 0 bytes but owns a chain, kept", dir, fi.fname); continue; }
     if (strlen(fi.fname) >= sizeof w[0]) { log_line("scratch: %s/%s: long, kept", dir, fi.fname); continue; }
-    if (nw < 8u) strcpy(w[nw++], fi.fname);
+    if (nw < 8u) { if (ist) tm |= 1u << nw; strcpy(w[nw++], fi.fname); }
   }
   (void)f_closedir(&d);
-  for (i = 0; i < nw; i++) {
-    memcpy(p, dir, dl);
-    p[dl] = '/';
-    strcpy(p + dl + 1, w[i]);
-    gone += wip_judge(p, strlen(p));
+  for (pass = 0; pass < 2; pass++) {
+    for (i = 0; i < nw; i++) {
+      if (((tm >> i) & 1u) != pass) continue;
+      memcpy(p, dir, dl);
+      p[dl] = '/';
+      strcpy(p + dl + 1, w[i]);
+      gone += pass ? tmp_judge(p, strlen(p)) : wip_judge(p, strlen(p));
+    }
   }
   return gone;
 }

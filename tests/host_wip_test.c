@@ -2,7 +2,8 @@
  * sweeps `.wip`. Real source/savefile.c (+ fuse_write.c for S7) over the real lib/fatfs on a RAM disk, FAT16 / FAT32 /
  * exFAT. 4 KiB writes, a fault at EVERY sector write (stride 1; no stride was needed).
  *   S1 normal (path=A, write B)   S2 TMP_ONLY start (path absent, .tmp=A, write B)   S3 TMP_AND_OLD (path=A, .tmp=B, write C)
- *   S4 new file                   S5 decoys                S6 a .wip on a verified .tmp's chain       S7 the fuse writer is unchanged
+ *   S4 new file                   S5 decoys (empty e.tmp goes)  S6 a .wip on a verified .tmp's chain       S7 the fuse writer is unchanged
+ *   S8 the empty-`.tmp` sweep rule (F2)
  *   S1-S4 also through sf_write_verified_stream on FAT16. Faults per sector: power cut, one refused write, lie-after-k.
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
@@ -171,13 +172,91 @@ static void t_decoys(int fi) {
   fx_remount();
   (void)sf_scratch_sweep(k_dirs, 1);
   fx_remount();
-  CHECK(fx_exists("/d/notes.tmp") && fx_exists(P ".tmp") && fx_exists("/d/a.wipe") && fx_exists("/d/e.tmp"), "%s S5: a decoy file went", fx_name[fi]);
+  CHECK(fx_exists("/d/notes.tmp") && fx_exists(P ".tmp") && fx_exists("/d/a.wipe"), "%s S5: a decoy file went", fx_name[fi]);
+  CHECK(!fx_exists("/d/e.tmp"), "%s S5: the empty e.tmp (no base, no .wip) survived the sweep", fx_name[fi]);
   CHECK(fx_exists("/d/wip") && fx_exists("/d/x.wip"), "%s S5: a folder went", fx_name[fi]);
   CHECK(!fx_exists("/d/b.wip"), "%s S5: b.wip survived", fx_name[fi]);
   CHECK(!fx_exists("/d/A.WIP"), "%s S5: A.WIP (upper case) survived", fx_name[fi]);
   r = fx_xcheck("decoys");
   CHECK(r.errors == 0, "%s S5: volume bad (%s)", fx_name[fi], r.first);
   printf("  %s S5 decoys: done\n", fx_name[fi]);
+}
+
+static int poke_name(int fi, const char* dir, const char* name, DWORD to);
+/* S8 (F2): the sweep also removes an old EMPTY `.tmp` (size 0 and start cluster 0), under the base-or-no-.wip rule. */
+static void t_empty_tmp(int fi) {
+  XcheckReport r;
+  int pass;
+  static const char fz[] = "/PokeDNA/fused/fusing.tmp";
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d"); f_mkdir("/PokeDNA"); f_mkdir("/PokeDNA/fused");
+  fx_wr("/d/e.sav", s_a, N); fx_wr("/d/e.sav.tmp", s_a, 0);              /* base present: gone */
+  fx_wr("/d/E2", s_a, N); fx_wr("/d/E2.TMP", s_a, 0);                    /* base present, upper case: gone */
+  fx_wr("/d/n.tmp", s_a, 0);                                             /* no base, no .wip: gone */
+  fx_wr("/d/k.tmp", s_a, 0); fx_wr("/d/k.wip", s_b, N);                  /* no base, a .wip waits: both stay */
+  fx_wr("/d/notes.tmp", s_a, N);                                         /* non-empty: untouched */
+  fx_wr("/d/x.sav.tmp", s_a, N);                                         /* TMP_ONLY: untouched */
+  f_mkdir("/d/d.tmp");                                                   /* a folder */
+  fx_wr("/d/a.baktmp", s_a, 0);                                          /* not ".tmp" */
+  fx_wr(fz, s_a, 0);                                                     /* outside the swept folders */
+  fx_remount();
+  for (pass = 0; pass < 2; pass++) {
+    (void)sf_scratch_sweep(k_dirs, 1);
+    fx_remount();
+    if (pass == 0) {
+      CHECK(!fx_exists("/d/e.sav.tmp") && fx_exists("/d/e.sav"), "%s S8: empty e.sav.tmp (base present) not removed", fx_name[fi]);
+      CHECK(!fx_exists("/d/E2.TMP") && fx_exists("/d/E2"), "%s S8: empty E2.TMP (upper case) not removed", fx_name[fi]);
+      CHECK(!fx_exists("/d/n.tmp"), "%s S8: empty n.tmp (no base, no .wip) not removed", fx_name[fi]);
+    }
+    CHECK(fx_exists("/d/k.tmp") && fx_holds("/d/k.wip", s_b, N, s_t), "%s S8 sweep %d: k.tmp/k.wip pair lost", fx_name[fi], pass + 1);
+    CHECK(fx_holds("/d/notes.tmp", s_a, N, s_t), "%s S8 sweep %d: non-empty notes.tmp changed", fx_name[fi], pass + 1);
+    CHECK(fx_holds("/d/x.sav.tmp", s_a, N, s_t), "%s S8 sweep %d: TMP_ONLY x.sav.tmp changed", fx_name[fi], pass + 1);
+    CHECK(fx_exists("/d/d.tmp"), "%s S8 sweep %d: folder d.tmp went", fx_name[fi], pass + 1);
+    CHECK(fx_exists("/d/a.baktmp"), "%s S8 sweep %d: empty a.baktmp went", fx_name[fi], pass + 1);
+    CHECK(fx_exists(fz), "%s S8 sweep %d: /PokeDNA/fused/fusing.tmp went", fx_name[fi], pass + 1);
+  }
+  r = fx_xcheck("emptytmp");
+  CHECK(r.errors == 0, "%s S8: volume bad (%s)", fx_name[fi], r.first);
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");                            /* size 0 but a start cluster: owns a chain, kept */
+  fx_wr("/d/c.dat", s_a, N); fx_wr("/d/e.sav", s_a, N); fx_wr("/d/z.sav.tmp", s_a, 0); fx_wr("/d/y.sav.tmp", s_b, N);
+  CHECK(poke_name(fi, "/d", "z.sav.tmp", fx_sclust("/d/c.dat")) != 0, "%s S8: could not poke z.sav.tmp", fx_name[fi]);
+  CHECK(poke_name(fi, "/d", "y.sav.tmp", 0) != 0, "%s S8: could not poke y.sav.tmp", fx_name[fi]);   /* size N, start cluster 0: size alone keeps it */
+  fx_remount();
+  (void)sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  CHECK(fx_exists("/d/y.sav.tmp"), "%s S8: a .tmp with size > 0 (start cluster 0) was removed", fx_name[fi]);
+  CHECK(fx_exists("/d/z.sav.tmp") && fx_holds("/d/c.dat", s_a, N, s_t), "%s S8: a 0-byte .tmp that owns a chain was removed", fx_name[fi]);
+  printf("  %s S8 empty .tmp: done\n", fx_name[fi]);
+}
+
+/* S8b: a cut or refusal at every sector over the sweep: no non-empty file may change. */
+static void t_empty_tmp_fault(int fi) {
+  unsigned long w0, span, k, bad = 0, runs = 0;
+  int kind;
+  XcheckReport r;
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr("/d/e.sav", s_a, N); fx_wr("/d/e.sav.tmp", s_a, 0); fx_wr("/d/n.tmp", s_a, 0);
+  fx_wr("/d/notes.tmp", s_b, N); fx_wr("/d/x.sav.tmp", s_c, N); fx_wr("/d/k.tmp", s_a, 0); fx_wr("/d/k.wip", s_b, N);
+  fx_remount();
+  rd_snapshot();
+  w0 = rd_writes; (void)sf_scratch_sweep(k_dirs, 1); span = rd_writes - w0;
+  for (kind = 0; kind < 3; kind++) {
+    for (k = 0; k <= span + 1; k++) {
+      rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      if (kind == 0) { rd_cut_sectors = (long)k; rd_cut_torn = 0; } else if (kind == 1) rd_fail_at = (long)k; else rd_lie_after = (long)k;
+      (void)sf_scratch_sweep(k_dirs, 1);
+      fx_knobs_off(); fx_remount();
+      r = fx_xcheck("emptytmpf");
+      runs++;
+      if (!fx_holds("/d/e.sav", s_a, N, s_t) || !fx_holds("/d/notes.tmp", s_b, N, s_t) || !fx_holds("/d/x.sav.tmp", s_c, N, s_t) ||
+          !fx_holds("/d/k.wip", s_b, N, s_t) || !fx_exists("/d/k.tmp") || r.errors) {
+        if (bad < 4) printf("    %s S8b kind %d k=%lu: a non-empty file changed (errors=%ld)\n", fx_name[fi], kind, k, r.errors);
+        bad++;
+      }
+    }
+  }
+  CHECK(span > 0, "%s S8b: the sweep wrote nothing", fx_name[fi]);
+  CHECK(bad == 0, "%s S8b: %lu of %lu fault points changed a non-empty file", fx_name[fi], bad, runs);
+  printf("  %s S8b: span=%lu runs=%lu bad=%lu\n", fx_name[fi], span, runs, bad);
 }
 
 static int poke_name(int fi, const char* dir, const char* name, DWORD to) {
@@ -298,6 +377,8 @@ int main(void) {
     t_decoys(fi);
     t_alias(fi);
     t_alias_write(fi, 0);
+    t_empty_tmp(fi);
+    t_empty_tmp_fault(fi);
   }
   for (s = S1; s <= S4; s++) t_sweep(0, (Scn)s, 1);
   t_alias_write(0, 1);
