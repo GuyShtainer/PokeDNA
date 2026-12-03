@@ -135,7 +135,7 @@ def check_b492(d):
     m = re.search(r"static bool banksrc_commit\(void\) \{.*?\n\}", bk, re.S)
     if not m or not re.search(r"box_save\(\);.*g_commit_reverts = false;", m.group(0), re.S):
         bad.append("banksrc_commit does not clear g_commit_reverts after box_save()")
-    setter = "if (src->is_bank) pdna_bank_next_commit_reverts();"
+    setter = "if (src->scope == BOXSCOPE_BANK) pdna_bank_next_commit_reverts();"
     if bx.count(setter) != 4: bad.append(f"pdna_box.c has {bx.count(setter)} setters, expected 4")
     for m in re.finditer(re.escape(setter), bx):
         if "src->commit()" not in bx[m.end():m.end() + 160]: bad.append("a pdna_box.c setter is not followed by src->commit() within 160 chars")
@@ -183,10 +183,10 @@ def main():
         ("B481 clear", "saves_now ignores the hold", "pdna_gbclock.c", "gbc_rtc_carry_pending(s) && gb_hold_live()", "gbc_rtc_carry_pending(s)"),
         ("B479 wording", "xs inverted", "pdna_gen12.c", "UI_WARN, xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1", "UI_WARN, !xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1"),
         ("B492 wording", "ternary off", "pdna_bank.c", "g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2", "false ? PDNA_GBEDIT_XS_UNKNOWN_L2"),
-        ("B492 wording", "setter dropped in drop_held_up", "pdna_box.c", "if (src->is_bank) pdna_bank_next_commit_reverts();\n  bool ok = src->commit();                                 /* verified bank box_save */", "bool ok = src->commit();                                 /* verified bank box_save */"),
+        ("B492 wording", "setter dropped in drop_held_up", "pdna_box.c", "if (src->scope == BOXSCOPE_BANK) pdna_bank_next_commit_reverts();\n  bool ok = src->commit();                                 /* verified bank box_save */", "bool ok = src->commit();                                 /* verified bank box_save */"),
         ("B492 wording", "clear dropped in banksrc_commit", "pdna_bank.c", "  g_commit_reverts = false;", ""),
         ("B492 wording", "ternary strings swapped", "pdna_bank.c", "g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2", "g_commit_reverts ? PDNA_SAVE_UNKNOWN_L2 : PDNA_GBEDIT_XS_UNKNOWN_L2"),
-        ("B492 wording", "is_bank guard dropped at one site", "pdna_box.c", "if (src->is_bank) pdna_bank_next_commit_reverts();", "pdna_bank_next_commit_reverts();"),
+        ("B492 wording", "BANK-scope guard dropped at one site", "pdna_box.c", "if (src->scope == BOXSCOPE_BANK) pdna_bank_next_commit_reverts();", "pdna_bank_next_commit_reverts();"),
         ("B492 wording", "main setter dropped", "pdna_main.c", "  if (commit) pdna_bank_next_commit_reverts();\n", ""),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
     ]
