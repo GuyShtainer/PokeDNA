@@ -445,6 +445,39 @@ static void sweep_run(unsigned fi, int kind, int mode, unsigned long k, SweepN* 
   jrnapp_close(&RA);
 }
 
+/* (h) F4: the first fill makes segment 1 and then a write is refused (segment 2, the spare): ja_prepare fails but the journal STAYS bound
+ * (tail_seg != 0). The give-back must NOT run: the live ring, its dir and slot 1 stay, the state is still OK and the next step records.
+ * Swept over a refused write at every sector of the first edit on a roomy card; at least one point must reach the bound-journal state. */
+static void t_bound_fail(void) {
+  unsigned long w0, W, k, bound = 0, bad = 0; XcheckReport xr;
+  CHECK(gb_world(FM_FAT) && gb_open_live(0), "(h) world + open");
+  rd_snapshot();
+  w0 = rd_writes; gb_edit(0x1234, 8, "Box move"); W = rd_writes - w0; jrnapp_close(&RA);
+  CHECK(W > 4, "(h) the uncut first edit writes %lu sectors", W);
+  for (k = 0; k <= W + 1; k++) {
+    int rc, fired;
+    rd_restore(); card_remount(); imgf_clear(&F);
+    if (!gb_open_live(0)) { bad++; continue; }
+    rd_fail_at = (long)k;
+    gb_edit(0x1234, 8, "Box move");
+    fired = rd_fail_at < 0;                               /* the one refusal was spent inside this edit */
+    rd_fail_at = -1;
+    if (!(fired && RA.j != NULL)) { jrnapp_close(&RA); continue; }   /* the journal went off, or no refusal: not this state */
+    bound++;
+    if (slot_files(gpk()) != 17) { bad++; printf("FAIL: (h) k %lu: the ring has %d slot files\n", k, slot_files(gpk())); }
+    if (jrnapp_state(&RA) != JA_OK) { bad++; printf("FAIL: (h) k %lu: state %d, not JA_OK\n", k, jrnapp_state(&RA)); }
+    if (!dir_exists(gpk())) { bad++; printf("FAIL: (h) k %lu: the live ring dir was deleted under a bound journal\n", k); }
+    gb_edit(0x1234, 8, "Box move 2");
+    rc = jrnapp_flush();
+    if (rc != JRN_OK || RA.state != IREC_OK) { bad++; printf("FAIL: (h) k %lu: the next step did not record (rc %d state %d)\n", k, rc, RA.state); }
+    jrnapp_close(&RA);
+    card_remount();
+    if (xcheck_fs(&s_fs, &xr, NULL) != 0 && xr.errors != xr.crosslinks) { bad++; printf("FAIL: (h) k %lu: xcheck: %s\n", k, xr.first); }
+  }
+  printf("  (h) bound-journal refusal points: %lu of %lu\n", bound, W + 2);
+  CHECK(bound > 0, "(h) no fault point reached the bound-journal failure (swept %lu)", W + 2);
+  CHECK(bad == 0, "(h) %lu bad of %lu bound-journal points", bad, bound);
+}
 static void t_sweeps(const uint8_t* file, int kind, unsigned long stride) {
   static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
   unsigned fi; int mode;
@@ -531,6 +564,7 @@ int main(int argc, char** argv) {
   t_text_pin();
   t_first_step_gb();
   t_small_card();
+  t_bound_fail();
   for (a = 1; a < argc; a++) {
     FILE* fp = fopen(argv[a], "rb");
     Gen3SaveInfo info;
