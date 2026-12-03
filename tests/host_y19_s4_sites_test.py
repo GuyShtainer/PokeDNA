@@ -230,15 +230,17 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
         "S8 Settings: Clear history behind the Omega gate and a destructive confirm":
             bool(st) and order(st, "sel == S_HCLEAR", "cart_writable()", "app_history_bound()", "imgf_exit_prompt(&g_img)", '"SAVE FIRST"', "app_confirm(PDNA_SET_HCLEAR_TITLE", "app_history_clear()")
             and "S_HIST" in st and "HIST_CAP_SHIFT" in st,
-        "S8b the journal's only f_unlink calls are in journal_fs.c: jrnfs_clear_key (reached from jrnapp_clear and the failed first fill) and jrnfs_sweep_key (reached from the rest-task sweep ja_sweep alone)":
+        "S8b the journal's only f_unlink calls are in journal_fs.c: jrnfs_clear_key (reached from jrnapp_clear, the failed first fill and B498's ja_stale_clear, which only ja_open_adopt calls) and jrnfs_sweep_key (reached from the rest-task sweep ja_sweep alone)":
             strip_comments(T["journal.c"]).count("f_unlink") == 0 and strip_comments(T["journal_undo.c"]).count("f_unlink") == 0
             and strip_comments(T["jrn_app.c"]).count("f_unlink") == 0
             and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 4
             and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jrnfs_sweep_key").count("f_unlink(") == 1
             and body(T["journal_fs.c"], "jfs_rm_slots").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jfs_rm_rec").count("f_unlink(") == 1
             and "jrnfs_clear_key(" in jc
-            and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 2
+            and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 3
             and "jrnfs_clear_key(" in body(T["jrn_app.c"], "jrnapp_fill_flush")
+            and "jrnfs_clear_key(" in body(T["jrn_app.c"], "ja_stale_clear")
+            and strip_comments(T["jrn_app.c"]).count("ja_stale_clear()") == 1 and "ja_stale_clear()" in body(T["jrn_app.c"], "ja_open_adopt")
             and sum(strip_comments(t).count("jrnapp_clear(") for n, t in T.items() if n not in ("jrn_app.c",)) == 1
             and strip_comments(T["jrn_app.c"]).count("jrnfs_sweep_key(") == 1 and "jrnfs_sweep_key(" in body(T["jrn_app.c"], "ja_sweep")
             and sum(strip_comments(t).count("jrnfs_sweep_key(") for n, t in T.items() if n not in ("journal_fs.c", "jrn_app.c")) == 0
@@ -297,6 +299,7 @@ def text_half() -> None:
     mut("S6 the journal opens before g_ed is latched", "pdna_gen12.c", "      g_ed = ed;\n      gb_journal_session_open();", "      gb_journal_session_open();\n      g_ed = ed;", "S6")
     mut("S6b the recorder is never unbound", "pdna_gen12.c", "{ gb_flush_on_exit(); app_gb_close(); }", "{ gb_flush_on_exit(); }", "S6")
     mut("S7 the grid loop ignores code 6", "pdna_gen12.c", "    else if (r == 6) pdna_gen12_history();", "", "S7")
+    mut("S8b the stale-ring clear no longer calls jrnfs_clear_key", "jrn_app.c", "n = jrnfs_clear_key(JA_ROOT, s_j.key);\n  rmbl_resume();\n  s_j.stale = 0;", "n = 0;\n  rmbl_resume();\n  s_j.stale = 0;", "S8b")
     mut("S8 Clear history without the Omega gate", "pdna_main.c", "        if (!cart_writable()) { snd_deny(); msg_wait(\"READ-ONLY\", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }\n        if (!app_history_bound())",
         "        if (!app_history_bound())", "S8")
     mut("S8 Clear history ignores unsaved staged edits", "pdna_main.c", 'if (imgf_exit_prompt(&g_img)) { snd_deny(); msg_wait("SAVE FIRST"', 'if (0) { snd_deny(); msg_wait("SAVE FIRST"', "S8")
