@@ -146,7 +146,7 @@ static SlotState slot_state(const char* path) {
  * d95202f is what one careless frame there costs. So sf_write_verified keeps NOTHING big
  * of its own (just the 272-byte scratch path) and each step -- write, compare, read-back --
  * borrows its buffer in a SIBLING frame that is gone before the next one starts. Measured
- * with -fstack-usage (-O2, thumb): sf_write_verified's own frame fell 904 -> 296, and the
+ * with -fstack-usage (-Os, thumb; Makefile savefile.o): sf_write_verified's own frame fell 904 -> 296, and the
  * deepest nesting on the write path is now 296 + 624 (file_matches) = 920 bytes against
  * the old 904 -- sixteen bytes, for three steps that are each read back. */
 
@@ -467,12 +467,13 @@ __attribute__((noinline)) SF_SMALL
 static int bak_judge(char* p, size_t L, size_t sl) {
   char x[SF_PATH_MAX];
   bool eq = false;
-  if (sl > 8u || L <= sl || L >= SF_PATH_MAX) return 0;
+  if (sl < 7u || sl > 8u || L <= sl || L >= SF_PATH_MAX) return 0;
   memcpy(x, p, L - sl);
   x[L - sl] = 0;
+  if (strcmp(x, p) == 0) return wip_keep(p);
   if (f_stat(x, NULL) != FR_OK) return wip_keep(p);
   if (sf_alias_heal(p, x) != SF_OK) return wip_keep(p);
-  if (f_stat(p, NULL) == FR_NO_FILE) { log_line("scratch: %s removed (was a second name for the save)", p); return 1; }   /* the heal dropped a cross-linked twin of <x>: same chain, nothing lost */
+  if (f_stat(p, NULL) == FR_NO_FILE) { log_line("scratch: %s removed (was a second name for another file)", p); return 1; }   /* the heal dropped a cross-linked twin of <x>: same chain, nothing lost */
   if (files_equal(p, x, &eq) != SF_OK || !eq) return wip_keep(p);
   if (f_unlink(p) != FR_OK) return wip_keep(p);
   log_line("scratch: %s removed", p);
