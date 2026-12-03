@@ -1006,6 +1006,19 @@ static void t_version_foreign(void) {
   plant_hdr(K, 1, 1, 17, 3);
   { uint8_t z = 0x55; CHECK(raw_write(K, 1, 30, &z, 1) == 0, "break the crc"); }
   CHECK(jopen(&j, K) == JRN_OK && j.foreign == 0, "a bad-crc header is a free slot, not foreign");
+  /* B501 finding 7: a slot file of ANOTHER segment size that still carries a header this build parses is a ring of another build:
+   * FOREIGN (read-only, untouched), never a free slot (B498 would call the ring stale and clear it). A short file with a zero header stays free. */
+  world(&j, FM_FAT);
+  CHECK(stage(&j, "a", 0, 1, 10, 4, fresh_val(1, 10)) == JRN_OK && jrn_flush(&j) == JRN_OK, "B501: a live ring");
+  {
+    char p[96], hex[17]; FIL f;
+    jrn_key_hex(K, hex); snprintf(p, sizeof p, ROOT "/%s/%04u.pdj", hex, 1u);
+    CHECK(f_open(&f, p, FA_WRITE) == FR_OK && f_lseek(&f, JRN_SEG_SIZE - 512u) == FR_OK && f_truncate(&f) == FR_OK && f_close(&f) == FR_OK, "B501: slot 1 cut to another size, header kept");
+    card_remount();
+    CHECK(jopen(&j, K) == JRN_E_VERSION && j.foreign == 1 && j.readonly == 1 && !j.stale, "B501: another segment size with a parseable header: FOREIGN, not free/stale (rc, foreign %u stale %u)", (unsigned)j.foreign, (unsigned)j.stale);
+    { uint8_t z[JRN_SEG_HDR]; memset(z, 0, sizeof z); CHECK(raw_write(K, 1, 0, z, sizeof z) == 0, "B501: zero the header");
+      card_remount(); CHECK(jopen(&j, K) == JRN_OK && j.foreign == 0, "B501: the same short file with a ZERO header is free"); }
+  }
 }
 
 static void t_discard_marker(void) {

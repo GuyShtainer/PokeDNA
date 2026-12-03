@@ -279,7 +279,11 @@ static int slot_hdr(const Jrn* j, uint16_t slot, uint32_t* idx, uint16_t* ring) 
   if (p_slot(j->root, j->key, slot, p)) return 0;
   rc = j->fs->read_hdr(j->fs->ctx, p, h, JRN_SEG_HDR, &sz);   /* ONE open (B497): the size and, when the file is long enough, the header */
   if (sz < -1) return JRN_E_IO;
-  if (sz != (long)JRN_SEG_SIZE) return 0;
+  if (sz != (long)JRN_SEG_SIZE) {
+    /* B501: another segment size with a header this build can parse is a ring of another build: FOREIGN, never a free slot (the stale-ring clear would delete it) */
+    uint32_t i2; uint16_t r2, z2; uint8_t n2;
+    return (sz >= (long)JRN_SEG_HDR && rc == 0 && hdr_parse(h, &i2, &r2, &n2, &z2) != 0) ? SLOT_FOREIGN : 0;
+  }
   if (rc != 0) return JRN_E_IO;
   rc = hdr_parse(h, idx, ring, &nreg, &rsz);
   if (rc == 1 && (nreg != j->nreg || rsz != j->reg_size)) return SLOT_FOREIGN;   /* another region layout: detectable, never a silent NEWROOT */
