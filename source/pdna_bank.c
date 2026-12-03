@@ -520,6 +520,7 @@ static void box_save_rename_triage(const char* path, SfWhere w, bool ok, bool ba
         break;
       }
       case SF_WHERE_UNKNOWN:              /* P8 4460: the card did not answer; box stays dirty (g_dirty = !ok); B492: L2 says "May have landed" when the caller reverts */
+        app_commit_note(CW_KEEP);
         msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, g_commit_reverts ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2);
         break;
       case SF_WHERE_TMP_AND_OLD:          /* old box intact; edit not applied */

@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 S = ROOT / "source"
 
 def body(src, name):
-    m = re.search(r'^(?:static\s+)?(?:bool|void|int|SfStatus)\b[^\n;(]*\b' + re.escape(name) + r'\([^;{]*\)\s*\{', src, re.M)
+    m = re.search(r'^(?:static\s+)?(?:bool|void|int|uint8_t|SfStatus)\b[^\n;(]*\b' + re.escape(name) + r'\([^;{]*\)\s*\{', src, re.M)
     if not m: return None
     i = src.index('{', m.end() - 1); d = 0
     for j in range(i, len(src)):
@@ -131,7 +131,7 @@ def check_b492(d):
     unconditional one-shot clear right after box_save(), the setter body, and the setters' guard and call sites."""
     bad = []
     bk, bx, mn, hd = d["pdna_bank.c"], d["pdna_box.c"], d["pdna_main.c"], d["pdna_bank.h"]
-    if not re.search(r"case SF_WHERE_UNKNOWN:[^\n]*\n\s*msg_wait\(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, "
+    if not re.search(r"case SF_WHERE_UNKNOWN:[^\n]*\n(?:\s*app_commit_note\(CW_KEEP\);\n)?\s*msg_wait\(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, "
                      r"g_commit_reverts \? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2\);", bk):
         bad.append("the Bank UNKNOWN arm does not pick the 'May have landed' line from g_commit_reverts")
     if not re.search(r"static bool banksrc_commit\(void\) \{[^\n]*\n  bool ok = box_save\(\);\n  g_commit_reverts = false;", bk):
@@ -152,6 +152,50 @@ def check_b492(d):
     if not re.search(r"void pdna_bank_next_commit_reverts\(void\);", hd): bad.append("setter not declared in pdna_bank.h")
     return bad
 
+def check_b494(d):
+    """B494 (lane p470-release): release-all keeps ONE rule on PC, Bank and Game Boy. Pins the commit-watch state, the 4 KEEP
+    sites, the STAGED note's order, the revert step, and release_box_all's begin/commit/end + guards."""
+    bad = []
+    mn, bk, bx = d["pdna_main.c"], d["pdna_bank.c"], d["pdna_box.c"]
+    nb = body(mn, "app_commit_note")                                    # L1.1
+    if nb is None or "s_cw & CW_ARMED" not in nb: bad.append("app_commit_note does not test CW_ARMED")
+    eb = body(mn, "app_commit_watch_end")
+    if eb is None or "s_cw = 0;" not in eb: bad.append("app_commit_watch_end does not clear s_cw")
+    bb = body(mn, "app_commit_watch_begin")
+    if bb is None or "s_cw = CW_ARMED;" not in bb: bad.append("app_commit_watch_begin does not arm")
+    mb = body(mn, "msg_wait")
+    if mb is None or not mb.lstrip("{ \n").startswith("app_commit_note(CW_PANEL);"): bad.append("msg_wait does not note CW_PANEL first")
+    fb = body(mn, "app_save_finalize") or ""                            # L1.2
+    ua = unknown_arm(fb) or ""
+    if "app_commit_note(CW_KEEP);" not in ua: bad.append("PC UNKNOWN arm lacks CW_KEEP")
+    ti = fb.find("case SF_WHERE_TARGET")
+    if ti < 0 or "app_commit_note(CW_KEEP);" not in fb[ti:fb.find("default:", ti)]: bad.append("PC TARGET arm lacks CW_KEEP")
+    fi = fb.find('"FLASH WRITE FAILED"')
+    if fi < 0 or "app_commit_note(CW_KEEP);" not in fb[max(0, fi - 120):fi]: bad.append("the flash-fail branch lacks CW_KEEP")
+    bu = unknown_arm(body(bk, "box_save_rename_triage") or "") or ""
+    if "app_commit_note(CW_KEEP);" not in bu: bad.append("Bank UNKNOWN arm lacks CW_KEEP")
+    n = 0
+    for f in (mn, bk, bx):
+        n += f.count("app_commit_note(CW_KEEP);")
+    if n != 4: bad.append(f"CW_KEEP at {n} sites, expected exactly 4")
+    for w in ("SF_WHERE_TMP_AND_OLD", "SF_WHERE_TMP_ONLY"):             # never in the revert arms
+        i = fb.find("case " + w)
+        if i >= 0 and "CW_KEEP" in fb[i:fb.find("break;", i)]: bad.append(f"CW_KEEP in {w}")
+    cb = body(mn, "app_commit_pc") or ""                                # L1.3
+    a, b, c = cb.find("app_partial_refuse()"), cb.find("xg_inject_refuse("), cb.find("app_commit_note(CW_STAGED);")
+    e = cb.find("= app_commit_block(")
+    if not (0 <= a < c and 0 <= b < c < e): bad.append("CW_STAGED is not between the refusals and app_commit_block")
+    ub = body(mn, "app_pc_release_undone") or ""                        # L1.4
+    if not re.search(r'app_step_begin\("Release undone"\);\s*app_mark_pc_dirty\(\);\s*app_step_end\(\);\s*\(void\)jrnapp_flush\(\);', ub):
+        bad.append("app_pc_release_undone is not begin/mark/end/flush")
+    rb = body(bx, "release_box_all") or ""                              # L1.5
+    i1, i2, i3 = rb.find("app_commit_watch_begin();"), rb.find("src->commit()"), rb.find("app_commit_watch_end()")
+    if not (0 <= i1 < i2 < i3): bad.append("release_box_all: begin/commit/end out of order")
+    if "if (!ok && !(cw & CW_KEEP)) {" not in rb or rb.find("memcpy(recs, bak", i3) < 0: bad.append("the memcpy is not guarded by CW_KEEP")
+    if "if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();" not in rb: bad.append("the re-stage is not PC-scope + CW_STAGED")
+    if "if (!ok && (cw & CW_PANEL)) return;" not in rb or rb.find("RELEASE FAILED") < rb.find("CW_PANEL)) return"): bad.append("the RELEASE FAILED panel is not guarded by CW_PANEL")
+    return bad
+
 def load():
     d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c", "pdna_box.c", "pdna_bank.h")}
     d["gen_gbfields.py"] = (ROOT / "tools" / "gen_gbfields.py").read_text()
@@ -159,7 +203,7 @@ def load():
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492), ("B494 release", check_b494)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -194,6 +238,19 @@ def main():
         ("B492 wording", "clear only on success", "pdna_bank.c", "  g_commit_reverts = false;", "  if (ok) g_commit_reverts = false;"),
         ("B492 wording", "setter body empty", "pdna_bank.c", "{ g_commit_reverts = true; }", "{ }"),
         ("B492 wording", "main setter dropped", "pdna_main.c", "  if (commit) pdna_bank_next_commit_reverts();\n", ""),
+        ("B494 release", "note without the ARMED test", "pdna_main.c", "if (s_cw & CW_ARMED) s_cw |= b;", "s_cw |= b;"),
+        ("B494 release", "watch_end without the clear", "pdna_main.c", "uint8_t v = s_cw; s_cw = 0; return v;", "uint8_t v = s_cw; return v;"),
+        ("B494 release", "msg_wait stops noting the panel", "pdna_main.c", "  app_commit_note(CW_PANEL);\n  ui_clear();", "  ui_clear();"),
+        ("B494 release", "KEEP added to TMP_AND_OLD", "pdna_main.c", '        siprintf(l1, "Edit is in %.28s.tmp", nm);\n        msg_wait("NOT SAVED"', '        siprintf(l1, "Edit is in %.28s.tmp", nm); app_commit_note(CW_KEEP);\n        msg_wait("NOT SAVED"'),
+        ("B494 release", "KEEP dropped from PC UNKNOWN", "pdna_main.c", "        app_commit_note(CW_KEEP);\n        msg_wait(PDNA_SAVE_UNKNOWN_TITLE", "        msg_wait(PDNA_SAVE_UNKNOWN_TITLE"),
+        ("B494 release", "KEEP dropped from Bank UNKNOWN", "pdna_bank.c", "        app_commit_note(CW_KEEP);\n", ""),
+        ("B494 release", "KEEP dropped from flash fail", "pdna_main.c", "    app_commit_note(CW_KEEP);\n    msg_wait(\"FLASH WRITE FAILED\"", "    msg_wait(\"FLASH WRITE FAILED\""),
+        ("B494 release", "STAGED note above the refusals", "pdna_main.c", "  app_commit_note(CW_STAGED);\n  bool ok = app_commit_block(", "  bool ok = app_commit_block("),
+        ("B494 release", "re-stage dropped", "pdna_box.c", "if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();", ""),
+        ("B494 release", "CW_PANEL guard dropped", "pdna_box.c", "  if (!ok && (cw & CW_PANEL)) return;", ""),
+        ("B494 release", "memcpy unguarded", "pdna_box.c", "if (!ok && !(cw & CW_KEEP)) {", "if (!ok) {"),
+        ("B494 release", "revert step without the flush", "pdna_main.c", "  app_step_end();\n  (void)jrnapp_flush();\n}\n\n/* ---- borrowed", "  app_step_end();\n}\n\n/* ---- borrowed"),
+        ("B494 release", "watch begun after the commit", "pdna_box.c", "  app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */\n  bool ok = src->commit();", "  bool ok = src->commit();\n  app_commit_watch_begin();"),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
     ]
     fnmap = dict(checks)

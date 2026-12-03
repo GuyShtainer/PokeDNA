@@ -1970,7 +1970,16 @@ void app_crumb_shown(void) {
 
 /* Not static: party_strip_overlay (pdna_box.c) shows the same read-only-cart denial
  * app_party_overlay shows below — see the prototype in pdna_app.h. */
+/* B494: commit-watch. release_box_all arms it around src->commit(); every failure panel on the commit
+ * paths is a msg_wait, so CW_PANEL = "the user has been told"; CW_KEEP = the release stays in RAM
+ * (UNKNOWN/TARGET/flash fail); CW_STAGED = app_commit_pc got past its refusals. Notes outside the armed window are dropped. */
+static uint8_t EWRAM_BSS s_cw;
+void app_commit_watch_begin(void) { s_cw = CW_ARMED; }
+void app_commit_note(uint8_t b) { if (s_cw & CW_ARMED) s_cw |= b; }
+uint8_t app_commit_watch_end(void) { uint8_t v = s_cw; s_cw = 0; return v; }
+
 void msg_wait(const char* title, u16 col, const char* l1, const char* l2) {
+  app_commit_note(CW_PANEL);
   ui_clear();
   ui_panel(16, 48, 208, 70, UI_PANEL, col);        /* framed so it reads as a dialog */
   /* Same reason as app_confirm: clamp INSIDE the dialog so no caller can overflow it. */
@@ -2136,6 +2145,7 @@ static bool app_save_finalize(void) {
   log_line("edit: flash write %s", fok ? "OK" : "FAILED");
   if (!fok) {
     snd_error();
+    app_commit_note(CW_KEEP);
     msg_wait("FLASH WRITE FAILED", UI_WARN, "Save may be damaged.", "Restore your .sav copy.");
     return false;
   }
@@ -2203,10 +2213,12 @@ static bool app_save_finalize(void) {
         msg_wait("NOT SAVED", UI_WARN, l1, "Old save intact. Try saving again.");
         break;
       case SF_WHERE_UNKNOWN:                       /* P8 4460: the card did not answer; RAM keeps the edit, still dirty */
+        app_commit_note(CW_KEEP);
         msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, PDNA_SAVE_UNKNOWN_L2);
         break;
       case SF_WHERE_TARGET:                        /* it IS on the card; only unconfirmed */
         siprintf(l1, "%.30s looks correct", nm);
+        app_commit_note(CW_KEEP);
         msg_wait("UNCONFIRMED", UI_WARN, l1, "Could not re-check the card. Verify it.");
         break;
       default:                                     /* neither name matches: use the backup */
@@ -2317,6 +2329,14 @@ bool app_hold_sb12(const char* name) {
 void app_mark_pc_dirty(void) {
   bool can_stage = g_vinfo.valid && !app_arena_held();
   img_pc_edited(&g_img, &g_rec, g_save, g_vinfo.slot, g_pc, can_stage);
+}
+
+/* B494: the release's step was flushed before the failed write; this records the revert as its own durable step. */
+void app_pc_release_undone(void) {
+  app_step_begin("Release undone");
+  app_mark_pc_dirty();
+  app_step_end();
+  (void)jrnapp_flush();
 }
 
 /* ---- borrowed EWRAM arena (see pdna_app.h for why g_pc is the donor) -------- */
@@ -2847,6 +2867,7 @@ bool app_commit_pc(void)  {
     log_line("BUG: app_commit_pc with no live Gen-3 PC - refused");
     return false;
   }
+  app_commit_note(CW_STAGED);
   bool ok = app_commit_block(G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, g_pc);
   return ok;                                        /* success: finalize cleared the flags (the write persisted everything) */
 }
