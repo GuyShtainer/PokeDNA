@@ -85,7 +85,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     out.append(("P1c the dialog says what happened ('Save left as it was.')", 'Save left as it was.' in strip_comments(m) and "return;" in torn and torn.rfind("return;") > torn.find("discard_staged")))
     out.append(("P1d no return between the latch and the discard", "return" not in torn[:torn.find("discard_staged")]))
     offc = strip_comments(off)
-    mk = re.search(r'if\s*\(k\s*<\s*0\)\s*log_line\("journal: re-apply stopped rc %d', offc)
+    mk = re.search(r'if\s*\(k\s*<\s*0\)\s*log_line\("journal: re-apply stopped rc %d \(%lu step\(s\) offered\)", k, \(unsigned long\)n\)', offc)
     me = re.search(r'else\s*log_line\("journal: re-applied %d', offc)
     out.append(("P1f B480: a negative re-apply result logs 'stopped rc', never 're-applied -N of'",
                 mk is not None and me is not None and mk.start() < me.start()))
@@ -164,6 +164,7 @@ TEXT_MUTANTS: list[tuple[str, str, str, str, str]] = [
      '    if (k < 0) log_line("journal: re-apply stopped rc %d (%lu step(s) offered)", k, (unsigned long)n);   /* B480: a JRN_E_* is never a count */\n    else       log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);\n',
      '    log_line("journal: re-applied %d of %lu step(s)", k, (unsigned long)n);\n', "P1f"),
     ("B480b k < 0 becomes k < -100", "pdna_main.c", "if (k < 0) log_line(\"journal: re-apply stopped", "if (k < -100) log_line(\"journal: re-apply stopped", "P1f"),
+    ("B480c rc dropped", "pdna_main.c", 'stopped rc %d (%lu step(s) offered)", k, (unsigned long)n);', 'stopped rc %d (%lu step(s) offered)", 0, (unsigned long)n);', "P1f"),
     ("D5 latch AFTER the dialog (a failed discard would not stay latched)", "pdna_main.c",
      "imgf_partial_set(&g_img);                               /* latched until", "/* latched until", "P1a"),
     ("L1 app_commit_block drops its latch consult", "pdna_main.c", "if (app_partial_refuse()) return false;           /* D10/9.2: sb1/sb2/pc all route here */", "", "P3b app_commit_block"),
