@@ -7,7 +7,8 @@
  *   (e) an existing ring: open + _live still runs the prepare; (f) adoption: the claim order is unchanged
  *   (g) a GB open on a card too small for the ring: the first edit's fill fails, journal OFF, step lost, never "recorded"; B493: the
  *       failed fill gives its clusters back (g1 space, g2 no ring dir) and the edit's own save write succeeds (g3)
- *   sweeps: a power cut and one refused write at every sector over (open, first step) on FAT16 / FAT32 / exFAT
+ *   sweeps: a power cut and one refused write at every sector over (open, first step) on FAT16 / FAT32 / exFAT; kind 2 (B493): the same
+ *       over the failed first fill + give-back of the GB world on the ~300 KiB-free card
  *
  *   cc -std=c11 -Wall -Wextra -Wno-unused-function -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf \
  *      -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source tests/host_jrn_defer_test.c \
@@ -468,6 +469,61 @@ static void t_sweeps(const uint8_t* file, int kind, unsigned long stride) {
   }
 }
 
+/* kind 2 (B493): the GB world on the ~300 KiB-free card; a power cut / one refused write at every sector over the FIRST EDIT (the failed
+ * fill and its give-back). After each remount: the card is clean (xcheck), the .sav is byte-identical, a reopen lists no rows (state OK with
+ * the first fill owed, or ERROR), and a clean second first edit ends with the free space within 8 KiB of the pre-edit figure. */
+static void t_sweep_giveback(unsigned long stride) {
+  static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
+  unsigned fi; int mode;
+  for (fi = 0; fi < 3; fi++) for (mode = 0; mode < 2; mode++) {
+    long runs = 0, bad = 0, alias = 0, gave = 0, kept = 0, freed_leak = 0; unsigned long w0, W, k, kb0;
+    CHECK(gb_world(fmts[fi]) && fill_card_to(300ul * 1024ul), "%s give-back sweep: world", fmt_name(fi));
+    rd_snapshot(); kb0 = free_kib();
+    CHECK(gb_open_live(0), "%s give-back sweep: open", fmt_name(fi));
+    w0 = rd_writes; gb_edit(0x1234, 8, "Box move"); W = rd_writes - w0; jrnapp_close(&RA);
+    CHECK(W > 0 && jrnapp_state(&RA) != JA_OK, "%s give-back sweep: the uncut first edit fails its fill and writes (%lu sectors)", fmt_name(fi), W);
+    for (k = 0; k <= W + (mode ? 2u : 0u); k++) {
+      XcheckReport xr; int st, rows = 0, left; unsigned long kb_r; const char* mn = mode ? "refuse" : "cut";
+      if (stride > 1 && k > 24 && k + 24 < W && (k % stride) != 0) continue;
+      rd_restore(); card_remount(); imgf_clear(&F);
+      if (!gb_open_live(0)) { bad++; printf("FAIL: %s %s k %lu: GB open\n", fmt_name(fi), mn, k); runs++; jrnapp_close(&RA); continue; }
+      if (mode == 0) { rd_cut_sectors = (long)k; rd_cut_torn = 0; } else rd_fail_at = (long)k;
+      gb_edit(0x1234, 8, "Box move");
+      rd_cut_sectors = -1; rd_cut_fired = 0; rd_fail_at = -1;
+      jrnapp_close(&RA); runs++;
+      f_mount(0, "", 0);
+      if (f_mount(&s_fs, "", 1) != FR_OK) { bad++; printf("FAIL: %s %s k %lu: the card does not mount\n", fmt_name(fi), mn, k); continue; }
+      if (xcheck_fs(&s_fs, &xr, NULL) != 0) {
+        if (fi == 2 && xr.crosslinks == xr.errors && strstr(xr.first, ".pdo")) alias++;
+        else { bad++; printf("FAIL: %s %s k %lu: xcheck: %s\n", fmt_name(fi), mn, k, xr.first); }
+      }
+      sf_alias_heal_session_reset();
+      if (!sav_intact()) { bad++; printf("FAIL: %s %s k %lu: the .sav changed\n", fmt_name(fi), mn, k); }
+      st = gb_open(0) ? JA_OK : jrnapp_state(&RA);
+      rows = st == JA_OK ? rows_n() : 0;
+      if (!((st == JA_OK && rows == 0 && jrnapp_first_fill_owed()) || st == JA_ERROR)) { bad++; printf("FAIL: %s %s k %lu: the reopen shows state %d rows %d\n", fmt_name(fi), mn, k, st, rows); }
+      jrnapp_close(&RA);
+      left = dir_exists(gpk()); kb_r = free_kib();
+      if (gb_open_live(0)) {
+        unsigned long kb1 = kb_r, kb2;
+        gb_edit(0x1234, 8, "Box move"); kb2 = free_kib();
+        if (!left) {                                        /* no ring dir survived: the give-back (or the cut before any ring) left a clean card */
+          if (kb1 + 8 >= kb0 && kb2 + 8 >= kb0 && kb2 <= kb0 + 8) gave++;
+          else if (xr.lost > 0 && kb2 + 8 >= kb1) freed_leak++;   /* a fault inside the give-back's own chain free: xcheck reports the lost clusters (the known, allowed leak) */
+          else { bad++; printf("FAIL: %s %s k %lu: no leftover, but %lu KiB free after remount, %lu after a second first edit, was %lu\n", fmt_name(fi), mn, k, kb1, kb2, kb0); }
+        } else if (kb2 + 8 >= kb1) kept++;                  /* a cut / refused write INSIDE the fill left a partial ring: it is not leaked further */
+        else { bad++; printf("FAIL: %s %s k %lu: leftover ring, and the second first edit lost %lu KiB more (%lu -> %lu)\n", fmt_name(fi), mn, k, kb1 - kb2, kb1, kb2); }
+      } else if (jrnapp_state(&RA) == JA_ERROR) gave++;
+      else { bad++; printf("FAIL: %s %s k %lu: the second open\n", fmt_name(fi), mn, k); }
+      jrnapp_close(&RA);
+    }
+    CHECK(bad == 0, "GB %s %s give-back sweep: %ld bad of %ld", fmt_name(fi), mode ? "refused-write" : "power-cut", bad, runs);
+    CHECK(runs > 0 && gave + kept + freed_leak == runs - bad && gave > 0, "GB %s %s give-back: every run is clean (within 8 KiB of the pre-edit space: %ld) or a partial ring kept (%ld) or lost clusters from a fault in the give-back's own chain free (%ld), never leaked further, of %ld", fmt_name(fi), mode ? "refuse" : "cut", gave, kept, freed_leak, runs);
+    printf("  give-back sweep GB %s %s: %lu writes, %ld runs, space back within 8 KiB %ld, partial ring left by a fault inside the fill %ld, lost clusters from a fault in the give-back's chain free %ld (neither leaked further), exFAT swap-window cross-links %ld, bad %ld (stride %lu)\n",
+           fmt_name(fi), mode ? "refuse" : "cut", W, runs, gave, kept, freed_leak, alias, bad, stride);
+  }
+}
+
 int main(int argc, char** argv) {
   int a;
   static uint8_t file[G3_SAVE_FILE_SIZE];
@@ -486,7 +542,7 @@ int main(int argc, char** argv) {
     slot = info.slot;
     printf("== %s (slot %d)\n", argv[a], slot);
     t_fresh_no_ring(file); t_first_step_makes_ring(file); t_first_step_chain(file); t_existing_ring(file); t_adoption(file);
-    if (a == 1) { t_sweeps(file, 0, 61); t_sweeps(file, 1, 5); }   /* the sweeps run on the first save only: every sector of the first and last 24, then every 61st (Gen-3, a 17-slot ring) / 5th (GB, a 3-slot ring) */
+    if (a == 1) { t_sweeps(file, 0, 61); t_sweeps(file, 1, 5); t_sweep_giveback(1); }   /* the sweeps run on the first save only: every sector of the first and last 24, then every 61st (Gen-3, a 17-slot ring) / 5th (GB, a 3-slot ring) */
   }
   CHECK(checks > 0, "no saves given");
   printf("%lu checks, %d failed\n", checks, fails);
