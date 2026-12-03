@@ -382,37 +382,36 @@ static void wip_suffix(char* nm, const char* ext3) {
   if (n >= 4) memcpy(nm + n - 3, ext3, 3);
 }
 
-/* Promote the verified `nm` (<x>.wip). Route (a): `.tmp` absent or `path` present: drop the old .tmp, rename .wip ->
+/* Returns 0 (route a: the writer continues), 1 (route b: the whole swap landed), or -SfStatus on failure.
+ * Promote the verified `nm` (<x>.wip). Route (a): `.tmp` absent or `path` present: drop the old .tmp, rename .wip ->
  * .tmp, and leave `nm` as "<x>.tmp" for the writer's own swap. Route (b): `.tmp` present and `path` absent (the TMP_ONLY
  * recovery state): the old .tmp may be the only copy, so the .wip goes straight to `path`, and the old .tmp is only
  * dropped once that landed. Own frame: one name buffer, no FILINFO (the f_stat calls take a NULL), swap_landed stays a
  * sibling call. Never calls sf_alias_heal: the writer healed both names before it wrote. */
 __attribute__((noinline))
-static SfStatus wip_promote(char* nm, const char* path, uint32_t len, bool* landed) {
+static int wip_promote(char* nm, const char* path, uint32_t len) {
   char to[SF_PATH_MAX];
   FRESULT fp, ft;
   size_t n = strlen(nm);
-  *landed = false;
-  if (n < 4 || n >= sizeof to) return SF_ERR_LAYOUT;
+  if (n < 4 || n >= sizeof to) return -(int)SF_ERR_LAYOUT;
   memcpy(to, nm, n + 1);
   wip_suffix(to, "tmp");
   fp = f_stat(path, NULL);
   ft = f_stat(to, NULL);
   if ((fp != FR_OK && fp != FR_NO_FILE && fp != FR_NO_PATH) ||
-      (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) return SF_ERR_OPEN;
+      (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) return -(int)SF_ERR_OPEN;
   if (ft == FR_OK && fp != FR_OK) {                 /* (b) TMP_ONLY */
     if (f_rename(nm, path) != FR_OK || !swap_landed(path, nm, len)) {
       log_line("write: %s holds the newest bytes; %s still holds the older copy", nm, to);
-      return SF_ERR_RENAME;
+      return -(int)SF_ERR_RENAME;
     }
     if (f_unlink(to) != FR_OK) log_line("write: could not drop the old %s", to);
-    *landed = true;
-    return SF_OK;
+    return 1;
   }
-  if (ft == FR_OK && f_unlink(to) != FR_OK) return SF_ERR_WRITE;      /* (a): path holds the last good copy */
-  if (f_rename(nm, to) != FR_OK || !swap_landed(to, nm, len)) return SF_ERR_WRITE;
+  if (ft == FR_OK && f_unlink(to) != FR_OK) return -(int)SF_ERR_WRITE;      /* (a): path holds the last good copy */
+  if (f_rename(nm, to) != FR_OK || !swap_landed(to, nm, len)) return -(int)SF_ERR_WRITE;
   wip_suffix(nm, "tmp");
-  return SF_OK;
+  return 0;
 }
 
 const char* const SF_SCRATCH_DIRS[] = {
@@ -708,10 +707,9 @@ SfStatus sf_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
 
   /* 2) re-read temp and byte-compare to the intended buffer */
   if (file_matches(tmp, buf, len) != FILE_MATCH) { f_unlink(tmp); return SF_ERR_VERIFY; }
-  bool landed;
-  wst = wip_promote(tmp, path, len, &landed);       /* tmp is "<x>.tmp" again on SF_OK */
-  if (wst != SF_OK) return wst;
-  if (landed) return SF_OK;
+  int pr = wip_promote(tmp, path, len);             /* 0: tmp is "<x>.tmp" again */
+  if (pr < 0) return (SfStatus)-pr;
+  if (pr > 0) return SF_OK;
 
   /* 3) swap into place (original only disappears once temp is verified). The unlink frees path's chain:
    * nobody else may own it (4330). tmp holds the verified bytes, so a refusal here is a RENAME-class
@@ -806,10 +804,9 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
     f_unlink(tmp);
     return SF_ERR_VERIFY;
   }
-  bool landed;
-  wst = wip_promote(tmp, path, len, &landed);
-  if (wst != SF_OK) return wst;
-  if (landed) return SF_OK;
+  int pr = wip_promote(tmp, path, len);
+  if (pr < 0) return (SfStatus)-pr;
+  if (pr > 0) return SF_OK;
 
   /* 3) swap into place — identical to sf_write_verified */
   hst = sf_alias_heal(path, path);
