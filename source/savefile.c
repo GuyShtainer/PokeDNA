@@ -426,6 +426,9 @@ const char* const SF_SCRATCH_DIRS[] = {
 };
 _Static_assert(sizeof SF_SCRATCH_DIRS / sizeof SF_SCRATCH_DIRS[0] == SF_SCRATCH_NDIRS, "SF_SCRATCH_NDIRS");
 
+/* The card could not vouch for `p`: keep it, say so, report "kept". */
+static int wip_keep(const char* p) { log_line("scratch: %s kept (card unsure)", p); return 0; }
+
 /* Judge one `.wip` whose full path is in `p` (a SF_PATH_MAX buffer, length `L`): keep it when it is the only card copy
  * of the newest edit (base absent, base.tmp present) or when the card cannot vouch; else drop its name (a twin keeps the
  * chain) and unlink it. Returns 1 deleted, 0 kept. */
@@ -440,16 +443,11 @@ static int wip_judge(char* p, size_t L) {
   memcpy(p + L - 4, ".tmp", 5);
   ft = f_stat(p, NULL);
   memcpy(p + L - 4, sfx, 5);
-  if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) {
-    goto keep;
-  }
+  if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) return wip_keep(p);
   if (fb != FR_OK && ft == FR_OK) return 0;                    /* the only card copy of the newest edit */
-  if (sf_alias_heal(p, p) != SF_OK) goto keep;
+  if (sf_alias_heal(p, p) != SF_OK) return wip_keep(p);
   if (f_stat(p, NULL) == FR_OK && f_unlink(p) != FR_OK) return 0;
   return 1;
-keep:
-  log_line("scratch: %s kept (card unsure)", p);
-  return 0;
 }
 
 /* Does `nm` end in ".<a><b><c>" (any case, the dot at n-4)? */
@@ -708,30 +706,10 @@ SfStatus sf_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
 
   /* 1) write temp. Clean up only what THIS call put there.
    *
-   * write_all can fail in exactly two ways, and they differ in whether f_open ran:
-   *
-   *   SF_ERR_WRITE — f_open SUCCEEDED, so FA_CREATE_ALWAYS truncated the file to zero
-   *     before the first byte went out. Whatever sits under the .tmp name now is this
-   *     call's own partial output; no earlier copy can still be in it. Delete it.
-   *
-   *   SF_ERR_OPEN  — f_open FAILED, so in the ordinary case nothing was truncated and the
-   *     .tmp still holds exactly what it held a moment ago (a refused mount, a
-   *     write-protected volume, FR_DENIED, FR_LOCKED, or a disk error while walking the
-   *     directory all return before the truncation). On a card that has just swallowed a
-   *     rename, that file is a COMPLETE, byte-for-byte VERIFIED copy of the user's save
-   *     and the .sav may already be gone — sf_where_are_the_bytes calls that state
-   *     SF_WHERE_TMP_ONLY and the UI tells the user, in those words, that their bytes are
-   *     in the .tmp. Unlinking it here is a FAILING WRITE THROWING AWAY THE LAST GOOD
-   *     COPY: the same rule sf_backup_rolling states, broken by the refactor that
-   *     introduced this shared cleanup (before it, the open failure returned early and
-   *     deleted nothing). If no .tmp existed the skipped unlink was a no-op anyway.
-   *
-   * The one sub-case that does NOT leave an intact .tmp: f_open can fail INSIDE the
-   * truncation, after it has zeroed the directory entry and while remove_chain is walking
-   * the FAT. Keeping the file is still never worse there — it is already empty, so
-   * file_matches rejects it, sf_where_are_the_bytes reports it as no copy at all, and the
-   * next write truncates it again. That asymmetry is the whole argument: keeping costs at
-   * most a stale zero-length scratch, deleting can cost the save. */
+   * B233: the write goes to `<path>.wip`, never to `.tmp`. write_all fails with SF_ERR_OPEN (f_open failed) or SF_ERR_WRITE
+   * (it ran); either way only this call's own `.wip` is unlinked, so a `.tmp` (a verified copy, possibly the only one of the
+   * user's bytes) is never truncated or deleted by a failing write. (The older rule "keep the .tmp on an open failure" is
+   * history: the CREATE_ALWAYS truncation it guarded against now lands on the `.wip`.) */
   /* P8 4330: write_all's FA_CREATE_ALWAYS frees tmp's old chain. If a refused or torn rename left tmp and
    * `path` on ONE chain, that free hands path's clusters out -- remove the extra name first (nothing is
    * touched yet, so a refusal is a plain failed write). */
@@ -829,11 +807,8 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
   char tmp[SF_PATH_MAX];
   siprintf(tmp, "%s.wip", path);
 
-  /* 1) write pass — same cleanup-ownership reasoning as sf_write_verified: an OPEN
-   * that failed leaves whatever .tmp already existed untouched (never delete a
-   * possibly-good copy on a failing open); a write/read failure AFTER a successful
-   * CREATE_ALWAYS truncated it, so THIS call's own (partial, untrusted) output is
-   * all that .tmp can hold, and deleting it is safe. */
+  /* 1) write pass — same cleanup-ownership reasoning as sf_write_verified (B233): every failure here unlinks only this
+   * call's own `.wip`; a `.tmp` is only ever a verified copy and is never touched by a failing write pass. */
   SfStatus hst = sf_alias_heal(tmp, tmp);    /* B233: the .wip first, then P8 4330's .tmp heal; see sf_write_verified */
   if (hst != SF_OK) return hst;
   wip_suffix(tmp, "tmp");
