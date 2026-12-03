@@ -457,6 +457,36 @@ SF_SMALL static bool name_ends(const char* nm, char a, char b, char c) {
   return n > 4 && nm[n - 4] == '.' && (nm[n - 3] | 32) == a && (nm[n - 2] | 32) == b && (nm[n - 1] | 32) == c;
 }
 
+/* B495: judge one rolling-backup scratch (`<x>.baktmp`, suffix length 7, or `<x>.bakftmp`, 8) whose full path is in `p`
+ * (a SF_PATH_MAX buffer, length `L`). It goes ONLY when it is byte-equal to `<x>` (it then adds nothing the save does not
+ * hold): `<x>` must stat FR_OK (absent: the scratch may be the only copy), the chain must heal, and files_equal must answer
+ * SF_OK with equal. Anything else keeps it. Returns 1 removed, 0 kept. */
+__attribute__((noinline)) SF_SMALL
+static int bak_judge(char* p, size_t L, size_t sl) {
+  char x[SF_PATH_MAX];
+  bool eq = false;
+  if (sl > 8u || L <= sl || L >= SF_PATH_MAX) return 0;
+  memcpy(x, p, L - sl);
+  x[L - sl] = 0;
+  if (f_stat(x, NULL) != FR_OK) return wip_keep(p);
+  if (sf_alias_heal(p, p) != SF_OK) return wip_keep(p);
+  if (f_stat(p, NULL) == FR_NO_FILE) { log_line("scratch: %s removed (was a second name for the save)", p); return 1; }   /* the heal dropped a cross-linked twin of <x>: same chain, nothing lost */
+  if (files_equal(p, x, &eq) != SF_OK || !eq) return wip_keep(p);
+  if (f_unlink(p) != FR_OK) return wip_keep(p);
+  log_line("scratch: %s removed", p);
+  return 1;
+}
+
+/* Length of a rolling-backup scratch suffix at the end of `nm` (any case): 7 for ".baktmp", 8 for ".bakftmp", else 0. */
+SF_SMALL static size_t bak_sfx(const char* nm) {
+  static const char k7[] = ".baktmp", k8[] = ".bakftmp";
+  size_t n = strlen(nm), i;
+  bool m7 = n > 7u, m8 = n > 8u;
+  for (i = 0; i < 7u && m7; i++) if ((nm[n - 7u + i] | 32) != k7[i]) m7 = false;
+  for (i = 0; i < 8u && m8; i++) if ((nm[n - 8u + i] | 32) != k8[i]) m8 = false;
+  return m7 ? 7u : (m8 ? 8u : 0u);
+}
+
 /* Judge one EMPTY `<x>.tmp` (full path in `p`, length `L`; the caller saw size 0 and start cluster 0): it owns no chain,
  * so it has no twin and the unlink frees nothing. Remove it when `<x>` is present, or `<x>` and `<x>.wip` are both
  * absent. Never when `<x>` is absent but `<x>.wip` stands: the .wip keep rule holds that .wip only while a `.tmp`
@@ -487,33 +517,35 @@ static int wip_sweep_dir(const char* dir) {
   FILINFO fi;
   char w[8][40];
   char p[SF_PATH_MAX];
-  unsigned nw = 0, i, seen = 0, tm = 0, pass;
+  unsigned nw = 0, i, seen = 0, tm = 0, bm = 0, pass;
   DWORD sc = 0;
   size_t dl = strlen(dir);
   int gone = 0;
   if (dl + 42 >= sizeof p || f_opendir(&d, dir) != FR_OK) return 0;
   for (;;) {
-    bool isw, ist;
+    bool isw, ist, isb;
     if (seen >= 1024u) { log_line("scratch: %s: bound hit", dir); break; }
     if (f_readdir_sclust(&d, &fi, &sc) != FR_OK) { (void)f_closedir(&d); return 0; }   /* a read error deletes nothing */
     if (!fi.fname[0]) break;
     seen++;
     isw = name_ends(fi.fname, 'w', 'i', 'p');
     ist = name_ends(fi.fname, 't', 'm', 'p');
-    if ((fi.fattrib & AM_DIR) || !(isw || ist)) continue;
+    isb = bak_sfx(fi.fname) != 0;
+    if ((fi.fattrib & AM_DIR) || !(isw || ist || isb)) continue;
     if (ist && fi.fsize != 0) continue;
     if (ist && sc != 0) { log_line("scratch: %s/%s: chain, kept", dir, fi.fname); continue; }
     if (strlen(fi.fname) >= sizeof w[0]) { log_line("scratch: %s/%s: long, kept", dir, fi.fname); continue; }
-    if (nw < 8u) { if (ist) tm |= 1u << nw; strcpy(w[nw++], fi.fname); }
+    if (nw < 8u) { if (ist) tm |= 1u << nw; if (isb) bm |= 1u << nw; strcpy(w[nw++], fi.fname); }
   }
   (void)f_closedir(&d);
-  for (pass = 0; pass < 2; pass++) {
+  for (pass = 0; pass < 3; pass++) {                       /* .wip, then empty .tmp, then .baktmp/.bakftmp (B495) */
     for (i = 0; i < nw; i++) {
-      if (((tm >> i) & 1u) != pass) continue;
+      if ((((bm >> i) & 1u) ? 2u : (((tm >> i) & 1u) ? 1u : 0u)) != pass) continue;
       memcpy(p, dir, dl);
       p[dl] = '/';
       strcpy(p + dl + 1, w[i]);
-      gone += pass ? tmp_judge(p, strlen(p)) : wip_judge(p, strlen(p));
+      if (pass == 2) gone += bak_judge(p, strlen(p), bak_sfx(w[i]));
+      else gone += pass ? tmp_judge(p, strlen(p)) : wip_judge(p, strlen(p));
     }
   }
   return gone;
@@ -1138,4 +1170,21 @@ bool sf_save_rolling_ok(const char* path, const void* buf, uint32_t len, SfWhere
   SfWhere w = sf_where_are_the_bytes(path, (const uint8_t*)buf, len);
   if (out_where) *out_where = w;
   return w == SF_WHERE_TARGET;
+}
+
+/* B495: the rolling-backup scratch of one open save (`<path>.baktmp`, `<path>.bakftmp`), judged by byte equality. */
+SF_SMALL void sf_scratch_bakdrop(const char* path) {
+  static const char* const sfx[2] = { ".baktmp", ".bakftmp" };
+  char p[SF_PATH_MAX];
+  size_t n, sl, k;
+  if (!path) return;
+  n = strlen(path);
+  for (k = 0; k < 2; k++) {
+    sl = strlen(sfx[k]);
+    if (n + sl + 1 > sizeof p) continue;
+    memcpy(p, path, n);
+    memcpy(p + n, sfx[k], sl + 1);
+    if (f_stat(p, NULL) != FR_OK) continue;
+    (void)bak_judge(p, n + sl, sl);
+  }
 }
