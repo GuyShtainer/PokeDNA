@@ -437,7 +437,7 @@ static int wip_judge(char* p, size_t L) {
     log_line("scratch: %s kept (the card cannot vouch)", p);
     return 0;
   }
-  if (fb != FR_OK && ft == FR_OK) { log_line("scratch: %s kept (newest edit; older copy in .tmp)", p); return 0; }
+  if (fb != FR_OK && ft == FR_OK) return 0;                    /* the only card copy of the newest edit */
   if (sf_alias_heal(p, p) != SF_OK) { log_line("scratch: %s kept (heal refused)", p); return 0; }
   if (f_stat(p, NULL) == FR_OK && f_unlink(p) != FR_OK) return 0;
   return 1;
@@ -483,7 +483,6 @@ int sf_scratch_sweep(const char* const* dirs, unsigned n) {
   int gone = 0;
   if (!dirs) return 0;
   for (i = 0; i < n; i++) gone += wip_sweep_dir(dirs[i]);
-  if (gone) log_line("scratch: %d leftover .wip removed", gone);
   return gone;
 }
 
