@@ -685,6 +685,36 @@ static void t_stale(const uint8_t* file) {
   CHECK(own_set(pk_of(PX), PX), "(g7) a .pdo");
   CHECK(open_only(PX) == JA_OK && own_names(pk_of(PX), PX) && dir_exists(pk_of(PX)), "(g7) a key dir with no slot files keeps its .pdo and dir");
   jrnapp_close(&RA);
+  /* (g8) B501 findings 8-9: no path (id == pk): a stale first ring is still cleared, and the open ends clean (owner state NONE) */
+  CHECK(world(file, FM_FAT), "(g8) world");
+  half_ring(id_key(sb2), 5);
+  CHECK(open_only(NULL) == JA_OK && !dir_exists(id_key(sb2)) && jrnapp_first_fill_owed(), "(g8) a stale ring under the identity key (no path) is cleared, first fill owed (%d slots)", slot_files(id_key(sb2)));
+  CHECK(jrnapp_owner_other(NULL) == false, "(g8) the owner state is not OTHER after the clear");
+  jrnapp_close(&RA);
+  /* (g9) B501 finding 8: every header read bad once (a silent read corruption), fine on the re-open: the ring is KEPT. Twice bad: cleared. */
+  CHECK(world(file, FM_FAT) && open_live(PX) && step(300, "Box move"), "(g9) a live ring");
+  jrnapp_close(&RA);
+  {
+    char sp[96]; FIL ff; long n17; int k, m;
+    unsigned long hsec[32]; int nh = 0;
+    hexdir(pk_of(PX), sp); m = (int)strlen(sp);
+    for (k = 1; k <= 17; k++) {                             /* the header sector of every slot file */
+      snprintf(sp + m, sizeof sp - (size_t)m, "/%04d.pdj", k);
+      if (f_open(&ff, sp, FA_READ) != FR_OK) continue;
+      hsec[nh++] = (unsigned long)(s_fs.database + (LBA_t)s_fs.csize * (ff.obj.sclust - 2u));
+      (void)f_close(&ff);
+    }
+    n17 = slot_files(pk_of(PX));
+    CHECK(nh == 17 && n17 == 17, "(g9) 17 slot files (%d, %ld)", nh, n17);
+    rd_snapshot();
+    for (k = 0; k < nh; k++) { rd_flip_sec[k] = hsec[k]; rd_flip_left[k] = 100; } rd_flip_n = nh; rd_flip_seen = 0;
+    CHECK(open_only(PX) == JA_OK && slot_files(pk_of(PX)) <= 0 && rd_flip_seen >= 34, "(g9) two bad looks: the ring is stale and cleared (%d of %ld slots left, %lu header reads)", slot_files(pk_of(PX)), n17, rd_flip_seen);
+    rd_flip_n = 0; jrnapp_close(&RA);
+    rd_restore(); card_remount();
+    for (k = 0; k < nh; k++) { rd_flip_sec[k] = hsec[k]; rd_flip_left[k] = 1; } rd_flip_n = nh; rd_flip_seen = 0;
+    CHECK(open_only(PX) == JA_OK && slot_files(pk_of(PX)) == n17 && RA.j && RA.j->ring != 0 && rd_flip_seen >= 17, "(g9) the first look bad, the re-open fine: the ring is kept (%d of %ld slots, ring %u, %lu header reads)", slot_files(pk_of(PX)), n17, RA.j ? (unsigned)RA.j->ring : 0u, rd_flip_seen);
+    rd_flip_n = 0; jrnapp_close(&RA);
+  }
   /* M7 pin: the probe opens (identity key) never clear: a stale ring dir under the identity key is left alone */
   CHECK(world(file, FM_FAT), "(probe) world");
   half_ring(id_key(sb2), 3);

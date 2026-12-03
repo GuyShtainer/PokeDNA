@@ -194,6 +194,9 @@ def check_b494(d):
     if "if (!ok && !(cw & CW_KEEP)) {" not in rb or rb.find("memcpy(recs, bak", i3) < 0: bad.append("the memcpy is not guarded by CW_KEEP")
     if "if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();" not in rb: bad.append("the re-stage is not PC-scope + CW_STAGED")
     if "if (!ok && (cw & CW_PANEL)) return;" not in rb or rb.find("RELEASE FAILED") < rb.find("CW_PANEL)) return"): bad.append("the RELEASE FAILED panel is not guarded by CW_PANEL")
+    sb = body(bk, "banksrc_commit") or ""                               # B501 finding 2
+    if not re.search(r"if \(!meta_save\(\)\) \{[^}]*?const uint8_t cw = app_commit_watch_end\(\);\s*msg_wait\(PDNA_BANK_META_TITLE[^\n]*\n\s*if \(cw\) \{ app_commit_watch_begin\(\); app_commit_note\(cw\); \}", sb):
+        bad.append("banksrc_commit: the NAMES NOT SAVED panel is not shown outside the commit watch (watch_end / msg_wait / re-begin + note)")
     return bad
 
 def load():
@@ -251,6 +254,8 @@ def main():
         ("B494 release", "memcpy unguarded", "pdna_box.c", "if (!ok && !(cw & CW_KEEP)) {", "if (!ok) {"),
         ("B494 release", "revert step without the flush", "pdna_main.c", "  app_step_end();\n  (void)jrnapp_flush();\n}\n\n/* ---- borrowed", "  app_step_end();\n}\n\n/* ---- borrowed"),
         ("B494 release", "watch begun after the commit", "pdna_box.c", "  app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */\n  bool ok = src->commit();", "  bool ok = src->commit();\n  app_commit_watch_begin();"),
+        ("B494 release", "meta panel back inside the watch", "pdna_bank.c", "    const uint8_t cw = app_commit_watch_end();\n    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);\n    if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", "    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);"),
+        ("B494 release", "meta panel shown but watch never re-armed", "pdna_bank.c", " if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", ""),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
     ]
     fnmap = dict(checks)
