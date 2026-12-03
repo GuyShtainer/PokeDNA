@@ -369,12 +369,35 @@ static void t_fuse(void) {
   CHECK(bad == 0, "S7: %lu fuse points left fusing.tmp/.wip or a cleanup refusal", bad);
 }
 
+/* F1b: the FIRST where pass cannot decide (one refused read -> UNKNOWN), the re-mount pass then reads a healthy card and
+ * finds neither name while <x>.wip holds the new bytes: the final answer must be UNKNOWN, never NEITHER. */
+static void t_where_remount(int fi) {
+  long k;
+  unsigned long reached = 0;
+  for (k = 0; k < 12; k++) {
+    SfWhere w;
+    fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+    fx_wr(W, s_b, N);
+    fx_remount(); sf_alias_heal_session_reset();
+    sf_set_volume(&fx_fs); sf_remount_session_reset();
+    rd_fail_read_at = k;
+    w = sf_where_are_the_bytes(P, s_b, N);
+    fx_knobs_off();
+    if (sf_remount_count() == 0) continue;           /* the fault missed the first pass (or hit the .wip read itself): not this case */
+    reached++;
+    CHECK(w != SF_WHERE_NEITHER, "%s F1b k=%ld: where=NEITHER (remounts=%u) but .wip holds the new bytes", fx_name[fi], k, sf_remount_count());
+  }
+  CHECK(reached > 0, "%s F1b: no refused read ever drove the re-mount pass", fx_name[fi]);
+  printf("  %s F1b where-after-remount: re-mount reached at %lu of 12 read-fault points\n", fx_name[fi], reached);
+}
+
 int main(void) {
   int fi, s;
   fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
   for (fi = 0; fi < FX_NFMT; fi++) {
     for (s = S1; s <= S4; s++) t_sweep(fi, (Scn)s, 0);
     t_decoys(fi);
+    t_where_remount(fi);
     t_alias(fi);
     t_alias_write(fi, 0);
     t_empty_tmp(fi);

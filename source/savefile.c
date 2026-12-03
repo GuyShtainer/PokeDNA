@@ -1084,13 +1084,12 @@ SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t le
   char tmp[SF_PATH_MAX];
   siprintf(tmp, "%s.tmp", path);
   SfWhere w = where_pass(path, tmp, buf, len);
-  if (w == SF_WHERE_NEITHER) {                        /* B233: a refused route-(b) promote leaves the newest bytes in <path>.wip */
+  if (w == SF_WHERE_UNKNOWN && sf_remount()) w = where_pass(path, tmp, buf, len);   /* one more try, once; the second answer is final */
+  if (w == SF_WHERE_NEITHER) {                        /* B233: a refused route-(b) promote leaves the newest bytes in <path>.wip; test the FINAL answer */
     wip_suffix(tmp, "wip");
-    return file_matches(tmp, buf, len) == FILE_MATCH ? SF_WHERE_UNKNOWN : w;
+    if (file_matches(tmp, buf, len) == FILE_MATCH) return SF_WHERE_UNKNOWN;
   }
-  if (w != SF_WHERE_UNKNOWN) return w;
-  if (!sf_remount()) return w;                        /* one more try, once; the second answer is final */
-  return where_pass(path, tmp, buf, len);
+  return w;
 }
 
 /* noinline: bak[SF_PATH_MAX] (272 B) is dead the instant sf_backup_rolling returns, same
