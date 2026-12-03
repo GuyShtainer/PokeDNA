@@ -642,7 +642,11 @@ int jrnapp_flush(void) {
 static int jrnapp_fill_flush(void) {
   if (jrnapp_first_fill_owed()) {
     int rc = ja_prepare(s_r, s_key, true);
-    if (rc != JRN_OK && (!s_r || !s_r->j)) return rc;
+    if (rc != JRN_OK && (!s_r || !s_r->j)) {
+      int n; rmbl_pause(); n = jrnfs_clear_key(JA_ROOT, s_j.key); rmbl_resume();   /* B493: a failed FIRST fill (fresh key, nothing adopted) gives its clusters back */
+      if (n < 0) ja_event("first fill: give-back failed", n);
+      return rc;
+    }
   }
   return jrnapp_flush();
 }
