@@ -1076,6 +1076,10 @@ SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t le
   char tmp[SF_PATH_MAX];
   siprintf(tmp, "%s.tmp", path);
   SfWhere w = where_pass(path, tmp, buf, len);
+  if (w == SF_WHERE_NEITHER) {                        /* B233: a refused route-(b) promote leaves the newest bytes in <path>.wip */
+    wip_suffix(tmp, "wip");
+    return file_matches(tmp, buf, len) == FILE_MATCH ? SF_WHERE_UNKNOWN : w;
+  }
   if (w != SF_WHERE_UNKNOWN) return w;
   if (!sf_remount()) return w;                        /* one more try, once; the second answer is final */
   return where_pass(path, tmp, buf, len);

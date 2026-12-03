@@ -49,10 +49,12 @@ static void fill(unsigned char* p, unsigned n, unsigned seed) { unsigned i; for 
 static bool stream_src(void* ctx, uint32_t off, uint8_t* dst, uint32_t want) { memcpy(dst, (const unsigned char*)ctx + off, want); return true; }
 static int g_stream;
 static const unsigned char* g_new;
+static SfStatus g_st;                         /* what the last do_write returned */
+static unsigned long g_where_pts;             /* F1: fault points where a refused promote left the newest bytes in .wip */
 static void do_write(void) {
   uint8_t scratch[512];
-  if (g_stream) (void)sf_write_verified_stream(P, stream_src, (void*)g_new, N, scratch, sizeof scratch);
-  else (void)sf_write_verified(P, g_new, N);
+  if (g_stream) g_st = sf_write_verified_stream(P, stream_src, (void*)g_new, N, scratch, sizeof scratch);
+  else g_st = sf_write_verified(P, g_new, N);
 }
 
 /* what is under `p`: 0 absent, 1 A, 2 B, 3 C, 9 something else (0 bytes, torn) */
@@ -134,6 +136,11 @@ static void t_sweep(int fi, Scn s, int stream) {
       do_write();
       fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
       g_prepa = what(P); g_pret = what(T); g_prew = what(W);
+      if (s == S2 && g_st == SF_ERR_RENAME && g_prew == 2) {       /* F1: the bytes ARE on the card: never "neither copy" */
+        g_where_pts++;
+        if (sf_where_are_the_bytes(P, g_new, N) == SF_WHERE_NEITHER) { if (bad < 6) printf("    %s S2 kind %d k=%lu: where=NEITHER but .wip holds the new bytes\n", fx_name[fi], kind, k); bad++; }
+        fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      }
       (void)sf_scratch_sweep(k_dirs, 1);
       fx_remount();
       runs++;
@@ -150,6 +157,7 @@ static void t_sweep(int fi, Scn s, int stream) {
       }
     }
   }
+  if (s == S2 && !stream) CHECK(g_where_pts > 0, "%s S2: F1 pin never reached a refused promote", fx_name[fi]);
   printf("  %s %s%s: span=%lu runs=%lu bad=%lu (card-unremovable .wip so far %lu, benign twin cross-links %lu)\n", fx_name[fi], scn_name[s], stream ? " (stream)" : "", span, runs, bad, g_unrem, g_benign_x);
   CHECK(bad == 0, "%s %s%s: %lu of %lu fault points broke an oracle", fx_name[fi], scn_name[s], stream ? " stream" : "", bad, runs);
 }
