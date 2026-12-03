@@ -252,6 +252,7 @@ static __attribute__((noinline)) int ja_orphan(uint64_t key, uint8_t b[JA_PDP_BU
   g = ja_gone((const char*)b + 5);                                           /* the save itself ... */
   if (g != 1) return g;
   memcpy(b + 5 + len, ".tmp", 5);
+  if (f_stat((const char*)b + 5, 0) == FR_INVALID_NAME) return 1;            /* a name too long for ".tmp" cannot have one (252-253 chars) */
   return ja_gone((const char*)b + 5);                                        /* ... and its .tmp (a half-finished verified write holds the user's bytes) */
 }
 
@@ -283,7 +284,8 @@ static __attribute__((noinline)) void ja_sweep(void) {
   if (f_opendir(&d, JA_ROOT "/r") != FR_OK) return;
   for (seen = 0; seen < JA_SW_ENT && exam < JA_SW_PDP && nc < JA_SW_CAND; seen++) {
     size_t n;
-    if (f_readdir(&d, &fi) != FR_OK || !fi.fname[0]) break;
+    if (f_readdir(&d, &fi) != FR_OK) { v = -1; break; }                      /* a directory read error deletes nothing collected so far */
+    if (!fi.fname[0]) break;
     n = strlen(fi.fname);
     if (n < 4u || strcmp(fi.fname + n - 4u, JA_PDP_EXT) != 0) continue;
     exam++;
