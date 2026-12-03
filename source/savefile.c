@@ -436,17 +436,19 @@ SF_SMALL static int wip_keep(const char* p) { log_line("scratch: %s kept (card u
 __attribute__((noinline)) SF_SMALL
 static int wip_judge(char* p, size_t L) {
   char sfx[5];
+  char x[SF_PATH_MAX];                             /* the base name: the heal keeps it by name (B501 finding 1) */
   FRESULT fb, ft;
   if (L < 5 || L >= SF_PATH_MAX) return 0;
   memcpy(sfx, p + L - 4, 5);                       /* ".wip" in whatever case, plus the NUL */
   p[L - 4] = 0;
+  memcpy(x, p, L - 3);
   fb = f_stat(p, NULL);
   memcpy(p + L - 4, ".tmp", 5);
   ft = f_stat(p, NULL);
   memcpy(p + L - 4, sfx, 5);
   if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) return wip_keep(p);
   if (fb != FR_OK && ft == FR_OK) return 0;                    /* the only card copy of the newest edit */
-  if (sf_alias_heal(p, p) != SF_OK) return wip_keep(p);
+  if (sf_alias_heal(p, x) != SF_OK) return wip_keep(p);
   if (f_stat(p, NULL) == FR_OK && f_unlink(p) != FR_OK) return 0;
   return 1;
 }
@@ -469,7 +471,7 @@ static int bak_judge(char* p, size_t L, size_t sl) {
   memcpy(x, p, L - sl);
   x[L - sl] = 0;
   if (f_stat(x, NULL) != FR_OK) return wip_keep(p);
-  if (sf_alias_heal(p, p) != SF_OK) return wip_keep(p);
+  if (sf_alias_heal(p, x) != SF_OK) return wip_keep(p);
   if (f_stat(p, NULL) == FR_NO_FILE) { log_line("scratch: %s removed (was a second name for the save)", p); return 1; }   /* the heal dropped a cross-linked twin of <x>: same chain, nothing lost */
   if (files_equal(p, x, &eq) != SF_OK || !eq) return wip_keep(p);
   if (f_unlink(p) != FR_OK) return wip_keep(p);

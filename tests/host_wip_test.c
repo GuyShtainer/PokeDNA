@@ -495,6 +495,29 @@ static void t_bak(int fi, const char* sfx) {
   printf("  %s B495 %s: done (d span=%lu)\n", fx_name[fi], sfx, span);
 }
 
+/* B501 finding 1: a THREE-way cross-link {x.bak, x, scratch} with .bak FIRST in directory order. The heal must keep the
+ * base `x` by name (heal(p, x)); heal(p, p) keeps the first twin that is not p, i.e. the .bak, and unlinks the save's name.
+ * `sc_sfx` is ".baktmp"/".bakftmp" (bak_judge, per-open) or ".wip" (wip_judge, boot sweep). */
+static void t_x3(int fi, const char* sc_sfx) {
+  char sc[64], bk[64];
+  XcheckReport r;
+  bool wip = strcmp(sc_sfx, ".wip") == 0;
+  snprintf(sc, sizeof sc, "%s%s", P, sc_sfx);
+  snprintf(bk, sizeof bk, "%s.bak", P);
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr(bk, s_a, N); fx_wr(P, s_a, N); fx_wr(sc, s_b, N);                    /* .bak listed first */
+  CHECK(poke_name(fi, "/d", "x.sav", fx_sclust(bk)) != 0, "%s B501 x3 %s: could not poke x", fx_name[fi], sc_sfx);
+  CHECK(poke_name(fi, "/d", strrchr(sc, '/') + 1, fx_sclust(bk)) != 0, "%s B501 x3 %s: could not poke scratch", fx_name[fi], sc_sfx);
+  fx_remount(); sf_alias_heal_session_reset();
+  if (wip) (void)sf_scratch_sweep(k_dirs, 1); else sf_scratch_bakdrop(P);
+  fx_remount();
+  CHECK(fx_holds(P, s_a, N, s_t), "%s B501 x3 %s: the save's NAME x.sav is gone (heal kept the .bak, not the base)", fx_name[fi], sc_sfx);
+  CHECK(!fx_exists(sc), "%s B501 x3 %s: the cross-linked scratch name survived", fx_name[fi], sc_sfx);
+  r = fx_xcheck("x3");
+  CHECK(r.errors == 0 || r.errors == r.crosslinks, "%s B501 x3 %s: volume bad (%s)", fx_name[fi], sc_sfx, r.first);
+  printf("  %s B501 x3 %s: done\n", fx_name[fi], sc_sfx);
+}
+
 int main(void) {
   int fi, s;
   fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
@@ -509,6 +532,9 @@ int main(void) {
     t_newdirs(fi);
     t_bak(fi, ".baktmp");
     t_bak(fi, ".bakftmp");
+    t_x3(fi, ".baktmp");
+    t_x3(fi, ".bakftmp");
+    t_x3(fi, ".wip");
   }
   for (s = S1; s <= S4; s++) t_sweep(0, (Scn)s, 1);
   t_alias_write(0, 1);
