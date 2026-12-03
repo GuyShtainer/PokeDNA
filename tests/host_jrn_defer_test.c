@@ -69,6 +69,8 @@ static int world(const uint8_t* file, BYTE fmt) {
   card_fresh(fmt);
   rd_fattime_hook = jrn_fattime_filter;
   imgf_clear(&F);
+  (void)jrnapp_open_gb(&RA, gimg, GKEY, 0, true, TP);       /* jrnapp_open keeps the cap an earlier open set: the GB sweeps use cap 2, so reset it to the default */
+  jrnapp_close(&RA);
   if (!sec_of(0)) return 0;
   memcpy(sb2, sec_of(0), sizeof sb2);
   return read_pc();
