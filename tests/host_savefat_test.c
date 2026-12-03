@@ -394,6 +394,10 @@ static void t_open_failure_keeps_the_tmp(void) {
     rd_fail_read_at = -1;
     remount();
 
+    /* B233: at EVERY k the card still holds s_new under the save name or under the verified .tmp (route (b)'s kept state also
+     * leaves the new bytes under .wip, with the older copy in .tmp): the write never leaves the user with none. */
+    CHECK(holds(SAV, s_new, SAVE_BYTES) || holds(TMP, s_new, SAVE_BYTES) || holds(SAV ".wip", s_new, SAVE_BYTES),
+          "open k=%ld: neither the save, its .tmp nor its .wip holds the bytes (status %d)", k, (int)st);
     if (st == SF_ERR_OPEN) {
       if (!saw_open_fail) first_open_fail = k;
       saw_open_fail = 1;
@@ -412,7 +416,8 @@ static void t_open_failure_keeps_the_tmp(void) {
      * rewriting the very file this card is starting from, with the same bytes, and the
      * caller still holds them in RAM. Demanding a recoverable copy from those positions
      * would be demanding a second scratch name, which is a different change. What IS
-     * pinned above is the only part the cleanup controls. */
+     * pinned above is the only part the cleanup controls. (B233 is that second scratch name: the unverified bytes now go to
+     * <x>.wip, and the check at the top of the loop asserts the card holds s_new under SAV or TMP at every k.) */
   }
   CHECK(saw_open_fail,
         "open: no position ever made f_open fail -- the sweep never reaches the branch it "

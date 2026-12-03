@@ -723,8 +723,11 @@ static void edge_sweep(int reboot) {
     }
     CHECK(bad == 0, "R3 (reboot %d) fmt %u: r/ at the cluster edge, torn 256: %ld cuts, no .sav / redirect lost (%ld bad)", reboot, fi, cuts, bad);
     printf("  owner edge sweep (%s) fmt %u: %ld cuts, journal unreadable after %ld, the copy's next save refused after %ld = D7 ring %ld + r/ damaged %ld + other %ld; a fresh boot (ring reset) saves %ld of them; clearing the skipped extension cluster saves %ld; bad %ld\n", reboot ? "reboot at each cut" : "ring kept across cuts", fi, cuts, jr_off, cp_off, cp_d7, cp_rdr, cp_oth, cp_ok_after_reset, cp_cured, bad);
-    CHECK(cp_d7 == 0 && cp_oth == 0, "R3 (reboot %d) fmt %u: the copy's refused next saves are all r/ damage (D7 ring %ld, unexplained %ld)", reboot, fi, cp_d7, cp_oth);
-    CHECK(cp_ok_after_reset == 0, "R3 (reboot %d) fmt %u: a fresh boot must NOT cure them (%ld did): the ring is not the cause", reboot, fi, cp_ok_after_reset);
+    /* B233: a cut can now leave the benign {<x>.wip, <x>.tmp} twin, whose heal is a COMPLETED repair of one (name, keeper) key. Without a reboot
+     * between cuts (reboot 0, unrealistic: a power cut is a reboot) the ring then refuses the NEXT cut's twin of the same key (D7, by design).
+     * So with reboot 0 the ring may explain refusals, but a fresh boot must cure EXACTLY those and nothing else; with a reboot at each cut none. */
+    CHECK((reboot ? cp_d7 == 0 : 1) && cp_oth == 0, "R3 (reboot %d) fmt %u: the copy's refused next saves are all r/ damage (D7 ring %ld, unexplained %ld)", reboot, fi, cp_d7, cp_oth);
+    CHECK(cp_ok_after_reset == (reboot ? 0 : cp_d7), "R3 (reboot %d) fmt %u: a fresh boot cures exactly the ring's refusals (%ld did, ring %ld)", reboot, fi, cp_ok_after_reset, cp_d7);
     if (fmts[fi] != FM_EXFAT) CHECK(cp_cured == cp_rdr, "R3 (reboot %d) fmt %u: clearing the skipped directory cluster cures every FAT case (%ld of %ld)", reboot, fi, cp_cured, cp_rdr);
   }
 }

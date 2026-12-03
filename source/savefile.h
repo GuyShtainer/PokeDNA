@@ -77,6 +77,12 @@ int sf_clear_backups(const char* src_path);
  * overwritten if it exists, so callers that must not clobber choose a free name. */
 SfStatus sf_copy(const char* src_path, const char* dst_path);
 
+/* B233: the folders whose leftover `<x>.wip` (unverified scratch of the two verified writers) the rest point sweeps. */
+#define SF_SCRATCH_NDIRS 4u
+extern const char* const SF_SCRATCH_DIRS[];
+int  sf_scratch_sweep(const char* const* dirs, unsigned n);   /* returns how many files it removed (.wip, and old EMPTY .tmp) */
+void sf_scratch_drop(const char* path);                       /* the same keep rule + heal + removal for <path>.wip alone */
+
 /* Write buf(len) to path safely:
  *   write "<path>.tmp" -> re-read & byte-compare to buf -> unlink(path)
  *   -> rename(tmp -> path) -> READ THE CARD BACK to confirm the swap landed.

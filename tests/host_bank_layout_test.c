@@ -238,7 +238,9 @@ static void msweep_one(int heal_by_write, long k) {
   rd_lie_after = k;
   BmlSource r = rd(out);
   CHECK(r == BML_LAST_RESORT_ABSENT, "D3 sweep k=%ld: pre-read r=%d", k, (int)r);
-  if (heal_by_write) { (void)sf_write_verified(META, out, NEED); }
+  /* B233: sf_write_verified itself now keeps the only .tmp until its .wip landed (route b), so it no longer loses the names;
+   * the PRE-FIX sequence is re-enacted by hand: truncate the .tmp, write over it, then swap it in. */
+  if (heal_by_write) { put(TMP, out, NEED); f_unlink(META); (void)f_rename(TMP, META); }
   else { (void)bml_meta_heal_tmp(DIR_, NEED); }
   bool backed;
   (void)sf_save_rolling(META, g2, NEED, &backed);            /* the next ordinary names edit */

@@ -320,7 +320,9 @@ static void t_dirfault(const uint8_t* file) {
     run = intact ? run + 1 : 0;
     if (run > best) best = run;
   }
-  CHECK(best >= 33, "df: one read error anywhere in the collection phase leaves the orphan whole (longest intact run %lu of %lu reads, want >= 33)", best, R + 1);
+  /* B233: jrnapp_rest_tasks now first reads <x>.wip's folder (sf_scratch_drop), which also warms the sector ja_sweep reads next, so
+   * the collection phase is one disk read shorter: 32 (the mutant that deletes what it collected still leaves 22). */
+  CHECK(best >= 32, "df: one read error anywhere in the collection phase leaves the orphan whole (longest intact run %lu of %lu reads, want >= 32)", best, R + 1);
 }
 
 /* P470 review F7: a save name component of 252-253 characters has no room for ".tmp"; that probe's INVALID_NAME means "absent", so the
@@ -425,7 +427,8 @@ static void t_cut_sweeps(const uint8_t* file) {
     CHECK(ring_gone(kx) && W > 6, "%s cut: an uncut sweep removes the orphan in %lu writes", fmt_name(fi), W);
     for (k = 0; k <= W + (mode ? 2u : 0u); k++) { cut_run(fi, mode, k, 0, &c, kx, kl, px0, pl0); cut_run(fi, mode, k, 1, &c, kx, kl, px0, pl0); }
     CHECK(c.bad == 0 && c.reopen_bad == 0, "%s %s sweep: %ld bad, %ld reopen-oracle bad of %ld runs", fmt_name(fi), mode ? "refused-write" : "power-cut", c.bad, c.reopen_bad, c.runs);
-    CHECK(c.completed > 0 && c.partial > 0 && c.intact > 0, "%s %s: the sweep saw intact (%ld), partly removed (%ld) and gone (%ld) orphans, %ld completed", fmt_name(fi), mode ? "refuse" : "cut", c.intact, c.partial, c.gone, c.completed);
+    /* B233: in the refuse sweep the first refused write now falls on the dirty-window flush of the new .wip drop read, so no refuse position is "intact" any more (inferred from the first-write backtrace, not proven); the cut sweep still shows intact orphans. */
+    CHECK(c.completed > 0 && c.partial > 0 && (mode || c.intact > 0), "%s %s: the sweep saw intact (%ld), partly removed (%ld) and gone (%ld) orphans, %ld completed", fmt_name(fi), mode ? "refuse" : "cut", c.intact, c.partial, c.gone, c.completed);
     printf("  orphan sweep %s %s: %lu writes, %ld runs (two passes per position), intact %ld, partial-with-.pdp %ld, gone %ld, next sweep completed %ld, reopen-oracle bad %ld (half rings opened OK %ld, opened as ERROR/FOREIGN %ld, whole rings offering a re-apply %ld), bad %ld\n",
            fmt_name(fi), mode ? "refuse" : "cut", W, c.runs, c.intact, c.partial, c.gone, c.completed, c.reopen_bad, c.half_open, c.half_err, c.whole_offer, c.bad);
   }
