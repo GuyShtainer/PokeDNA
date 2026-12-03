@@ -240,7 +240,7 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
             and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 3
             and "jrnfs_clear_key(" in body(T["jrn_app.c"], "jrnapp_fill_flush")
             and "jrnfs_clear_key(" in body(T["jrn_app.c"], "ja_stale_clear")
-            and strip_comments(T["jrn_app.c"]).count("ja_stale_clear()") == 1 and "ja_stale_clear()" in body(T["jrn_app.c"], "ja_open_adopt")
+            and strip_comments(T["jrn_app.c"]).count("ja_stale_clear(r)") == 1 and "ja_stale_clear(r)" in body(T["jrn_app.c"], "ja_open_adopt")
             and sum(strip_comments(t).count("jrnapp_clear(") for n, t in T.items() if n not in ("jrn_app.c",)) == 1
             and strip_comments(T["jrn_app.c"]).count("jrnfs_sweep_key(") == 1 and "jrnfs_sweep_key(" in body(T["jrn_app.c"], "ja_sweep")
             and sum(strip_comments(t).count("jrnfs_sweep_key(") for n, t in T.items() if n not in ("journal_fs.c", "jrn_app.c")) == 0
