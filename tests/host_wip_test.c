@@ -1,0 +1,255 @@
+/* B233 (P470-cardfix part 2): unverified scratch is `<x>.wip`, a `.tmp` is only ever a verified copy, the rest point
+ * sweeps `.wip`. Real source/savefile.c (+ fuse_write.c for S7) over the real lib/fatfs on a RAM disk, FAT16 / FAT32 /
+ * exFAT. 4 KiB writes, a fault at EVERY sector write (stride 1; no stride was needed).
+ *   S1 normal (path=A, write B)   S2 TMP_ONLY start (path absent, .tmp=A, write B)   S3 TMP_AND_OLD (path=A, .tmp=B, write C)
+ *   S4 new file                   S5 decoys                S6 a .wip on a verified .tmp's chain       S7 the fuse writer is unchanged
+ *   S1-S4 also through sf_write_verified_stream on FAT16. Faults per sector: power cut, one refused write, lie-after-k.
+ *
+ *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
+ *      tests/host_wip_test.c source/fuse_write.c source/fuse_core.c source/savefile.c source/rom_map.c source/pdna_romver.c \
+ *      source/icon_store.c source/rom_fil_read.c source/art_icons_cache.c source/fastseek.c source/rom_mon.c source/log.c \
+ *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c tests/hostfat/xcheck.c -o /tmp/hwip && /tmp/hwip
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ff.h"
+#include "savefile.h"
+#include "fuse_write.h"
+#include "log.h"
+#include "ramdisk.h"
+#include "xcheck.h"
+#include "fatfix.h"
+#include "perf.h"
+
+static int fails = 0;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+bool fused_rom_present(uint32_t* size) { (void)size; return false; }
+#if PDNA_PERF
+PerfSd perf_sd;
+PerfIcons perf_icons;
+#endif
+void rumble_io_suspend(void) {}
+void rumble_io_resume(void) {}
+/* icon_store.c (linked for fuse_write.c) wants the app arena; this test never borrows it */
+uint8_t* app_arena_acquire(uint32_t need) { (void)need; return NULL; }
+void app_arena_release(void) {}
+bool app_arena_held(void) { return true; }
+
+#define N 4096u
+#define P "/d/x.sav"
+#define T P ".tmp"
+#define W P ".wip"
+static unsigned char s_a[N], s_b[N], s_c[N], s_t[N + 8];
+static const char* const k_dirs[] = { "/d" };
+static void fill(unsigned char* p, unsigned n, unsigned seed) { unsigned i; for (i = 0; i < n; i++) p[i] = (unsigned char)(i * 31u + seed * 7u + (i >> 9)); }
+
+static bool stream_src(void* ctx, uint32_t off, uint8_t* dst, uint32_t want) { memcpy(dst, (const unsigned char*)ctx + off, want); return true; }
+static int g_stream;
+static const unsigned char* g_new;
+static void do_write(void) {
+  uint8_t scratch[512];
+  if (g_stream) (void)sf_write_verified_stream(P, stream_src, (void*)g_new, N, scratch, sizeof scratch);
+  else (void)sf_write_verified(P, g_new, N);
+}
+
+/* what is under `p`: 0 absent, 1 A, 2 B, 3 C, 9 something else (0 bytes, torn) */
+static int what(const char* p) {
+  if (!fx_exists(p)) return 0;
+  if (fx_holds(p, s_a, N, s_t)) return 1;
+  if (fx_holds(p, s_b, N, s_t)) return 2;
+  if (fx_holds(p, s_c, N, s_t)) return 3;
+  return 9;
+}
+
+typedef enum { S1, S2, S3, S4 } Scn;
+static const char* const scn_name[] = { "S1", "S2", "S3", "S4" };
+
+static void scn_setup(int fi, Scn s) {
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  if (s == S1 || s == S3) fx_wr(P, s_a, N);
+  if (s == S2) fx_wr(T, s_a, N);
+  if (s == S3) fx_wr(T, s_b, N);
+  fx_remount();
+  g_new = (s == S3) ? s_c : s_b;
+}
+
+static int g_prepa, g_pret, g_prew;           /* what the card held just BEFORE the sweep */
+static unsigned long g_unrem, g_benign_x;     /* .wip files the CARD refuses to unlink (exFAT torn entry set); benign twin cross-links */
+
+/* Judge the card after the sweep. Returns NULL when fine, else a reason. A `.wip` may remain only where the keep rule
+ * says so (path absent, `.tmp` present: the sweep cannot tell a verified `.wip` from a partial one) or where the card
+ * itself refuses the unlink (the same refusal the writer's own cleanup meets). */
+static const char* judge(Scn s) {
+  int pa = what(P), t = what(T), w = what(W), nw = (s == S3) ? 3 : 2;
+  if (pa == 9 || t == 9) return "path or .tmp holds something that is neither A, B nor C (0 bytes or torn)";
+  if (w && !(pa == 0 && t)) {
+    if (f_unlink(W) == FR_OK) return ".wip left behind by the sweep";
+    g_unrem++;
+    w = 0;
+  }
+  switch (s) {
+    case S1: case S3:
+      if (pa == 0 && t != nw) return "path gone and .tmp is not the new bytes";
+      if (pa && pa != 1 && pa != nw) return "path is neither old nor new";
+      if (t && t != (s == S1 ? 1 : 2) && t != nw) return ".tmp is neither the old copy nor the new bytes";
+      return NULL;
+    case S2:
+      if (g_prepa == 0 && g_pret == 1 && g_prew == nw && pa != nw && w != nw && what(W) != nw)
+        return "the sweep deleted a complete .wip while path was gone: the newest edit is lost";
+      if (pa == nw) return (t == 0 || t == 1 || t == nw) ? NULL : ".tmp not A/B";
+      if (pa == 0 && t == 1) return NULL;                         /* A under .tmp; B kept under .wip, or never verified */
+      return "S2 end state";
+    default:
+      if (pa && pa != nw) return "path is not B";
+      if (t && t != nw) return ".tmp is not B (0 bytes?)";
+      return NULL;
+  }
+}
+
+static void t_sweep(int fi, Scn s, int stream) {
+  unsigned long w0, span, k, bad = 0, runs = 0;
+  int kind;
+  static const char* const kn[] = { "cut", "refuse", "lie" };
+  g_stream = stream;
+  scn_setup(fi, s);
+  rd_snapshot();
+  fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+  w0 = rd_writes; do_write(); span = rd_writes - w0;
+  CHECK(span > 4, "%s %s: clean run wrote only %lu sectors", fx_name[fi], scn_name[s], span);
+  for (kind = 0; kind < 3; kind++) {
+    for (k = 0; k <= span + 1; k++) {
+      const char* why;
+      XcheckReport r;
+      rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      g_new = (s == S3) ? s_c : s_b;
+      if (kind == 0) { rd_cut_sectors = (long)k; rd_cut_torn = 0; } else if (kind == 1) rd_fail_at = (long)k; else rd_lie_after = (long)k;
+      do_write();
+      fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      g_prepa = what(P); g_pret = what(T); g_prew = what(W);
+      (void)sf_scratch_sweep(k_dirs, 1);
+      fx_remount();
+      runs++;
+      why = judge(s);
+      r = fx_xcheck("wip");
+      if (!why && r.errors && r.errors == r.crosslinks) {      /* a torn rename left two names on one chain: same bytes, healed by the next write */
+        int pa = what(P), t = what(T), w = what(W);
+        if ((pa && pa == t) || (t && t == w)) { g_benign_x++; r.errors = 0; }
+      }
+      if (why || r.errors) {
+        if (bad < 6) printf("    %s %s%s %s k=%lu: %s (P=%d T=%d W=%d errors=%ld %s)\n", fx_name[fi], scn_name[s], stream ? "s" : "", kn[kind], k,
+                            why ? why : "xcheck", what(P), what(T), what(W), r.errors, r.errors ? r.first : "");
+        bad++;
+      }
+    }
+  }
+  printf("  %s %s%s: span=%lu runs=%lu bad=%lu (card-unremovable .wip so far %lu, benign twin cross-links %lu)\n", fx_name[fi], scn_name[s], stream ? " (stream)" : "", span, runs, bad, g_unrem, g_benign_x);
+  CHECK(bad == 0, "%s %s%s: %lu of %lu fault points broke an oracle", fx_name[fi], scn_name[s], stream ? " stream" : "", bad, runs);
+}
+
+static void t_decoys(int fi) {
+  XcheckReport r;
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr("/d/notes.tmp", s_a, N); fx_wr(P ".tmp", s_a, N); fx_wr("/d/a.wipe", s_a, N); fx_wr("/d/e.tmp", s_a, 0);
+  f_mkdir("/d/wip"); f_mkdir("/d/x.wip");
+  fx_wr("/d/b.wip", s_b, N); fx_wr("/d/A.WIP", s_b, N);
+  fx_remount();
+  (void)sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  CHECK(fx_exists("/d/notes.tmp") && fx_exists(P ".tmp") && fx_exists("/d/a.wipe") && fx_exists("/d/e.tmp"), "%s S5: a decoy file went", fx_name[fi]);
+  CHECK(fx_exists("/d/wip") && fx_exists("/d/x.wip"), "%s S5: a folder went", fx_name[fi]);
+  CHECK(!fx_exists("/d/b.wip"), "%s S5: b.wip survived", fx_name[fi]);
+  CHECK(!fx_exists("/d/A.WIP"), "%s S5: A.WIP (upper case) survived", fx_name[fi]);
+  r = fx_xcheck("decoys");
+  CHECK(r.errors == 0, "%s S5: volume bad (%s)", fx_name[fi], r.first);
+  printf("  %s S5 decoys: done\n", fx_name[fi]);
+}
+
+static int poke_name(int fi, const char* dir, const char* name, DWORD to) {
+  char n11[12];
+  DIR d; FILINFO f;
+  if (fx_fmt[fi] == FM_EXFAT) return fx_poke_sclust(fi, "", name, to);
+  memset(n11, ' ', 11); n11[11] = 0;
+  if (f_opendir(&d, dir) != FR_OK) return 0;
+  while (f_readdir(&d, &f) == FR_OK && f.fname[0]) {
+    if (strcmp(f.fname, name) == 0) {
+      const char* an = f.altname[0] ? f.altname : f.fname;
+      const char* dot = strchr(an, '.');
+      size_t j, e;
+      for (j = 0; j < 8 && an[j] && an[j] != '.'; j++) n11[j] = (char)((an[j] >= 'a' && an[j] <= 'z') ? an[j] - 32 : an[j]);
+      if (dot) for (e = 0; e < 3 && dot[1 + e]; e++) n11[8 + e] = (char)((dot[1 + e] >= 'a' && dot[1 + e] <= 'z') ? dot[1 + e] - 32 : dot[1 + e]);
+      break;
+    }
+  }
+  f_closedir(&d);
+  return fx_poke_sclust(fi, n11, "", to);
+}
+
+static void t_alias(int fi) {
+  XcheckReport pre, r;
+  SfStatus st;
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr(P, s_a, N); fx_wr(T, s_b, N); fx_wr(W, s_a, N);
+  poke_name(fi, "/d", "x.sav.wip", fx_sclust(T));                 /* the torn .wip -> .tmp rename: two names, one chain */
+  fx_remount(); sf_alias_heal_session_reset();
+  xcheck_fs(&fx_fs, &pre, NULL);
+  CHECK(pre.crosslinks >= 1, "%s S6: the fixture must be cross-linked", fx_name[fi]);
+  (void)sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  CHECK(!fx_exists(W), "%s S6: the .wip name must go", fx_name[fi]);
+  CHECK(fx_holds(T, s_b, N, s_t), "%s S6: the verified .tmp must stay intact", fx_name[fi]);
+  r = fx_xcheck("alias");
+  CHECK(r.errors == 0, "%s S6: volume bad after the sweep (%s)", fx_name[fi], r.first);
+  st = sf_write_verified("/d/other.sav", s_c, N);
+  CHECK(st == SF_OK, "%s S6: an unrelated write after the sweep heal returned %d", fx_name[fi], (int)st);
+  st = sf_write_verified(P, s_c, N);
+  CHECK(st == SF_OK && fx_holds(P, s_c, N, s_t), "%s S6: the save write after the sweep heal returned %d", fx_name[fi], (int)st);
+  r = fx_xcheck("alias after write");
+  CHECK(r.errors == 0, "%s S6: volume bad after the writes (%s)", fx_name[fi], r.first);
+  printf("  %s S6 alias: done\n", fx_name[fi]);
+}
+
+/* S7: the fuse writer keeps its fixed FW_TMP and fw_cleanup still sweeps it; no .wip appears */
+static unsigned char s_arena[40000] __attribute__((aligned(4)));
+static unsigned char s_cmp7[512] __attribute__((aligned(4)));
+static void t_fuse(void) {
+  unsigned long w0, span, k, bad = 0;
+  uint8_t scratch[512];
+  SfStreamEx ex;
+  FuseJob* j;
+  fx_knobs_off(); fx_fresh(0); f_mkdir("/PokeDNA"); f_mkdir(FW_DIR);
+  rd_snapshot(); fx_remount();
+  memset(&ex, 0, sizeof ex); ex.tmp = FW_TMP; ex.cmp = s_cmp7;
+  w0 = rd_writes; (void)sf_write_verified_stream_ex(FW_DIR "/f.gba", stream_src, s_b, N, scratch, 512, &ex); span = rd_writes - w0;
+  CHECK(span > 4, "S7: clean run wrote %lu sectors", span);
+  for (k = 0; k <= span + 1; k++) {
+    rd_restore(); fx_knobs_off(); fx_remount();
+    memset(&ex, 0, sizeof ex); ex.tmp = FW_TMP; ex.cmp = s_cmp7;
+    rd_lie_after = (long)k;
+    (void)sf_write_verified_stream_ex(FW_DIR "/f.gba", stream_src, s_b, N, scratch, 512, &ex);
+    fx_knobs_off(); fx_remount();
+    j = fw_job_init(s_arena, sizeof s_arena, 0x1000u, NULL);
+    if (!j || fw_cleanup(j) != FW_OK || fx_exists(FW_TMP) || fx_exists(FW_DIR "/fusing.wip")) {
+      if (bad < 4) printf("    S7 k=%lu: cleanup left tmp=%d wip=%d\n", k, fx_exists(FW_TMP), fx_exists(FW_DIR "/fusing.wip"));
+      bad++;
+    }
+  }
+  printf("  S7 fuse: span=%lu bad=%lu\n", span, bad);
+  CHECK(bad == 0, "S7: %lu fuse points left fusing.tmp/.wip or a cleanup refusal", bad);
+}
+
+int main(void) {
+  int fi, s;
+  fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
+  for (fi = 0; fi < FX_NFMT; fi++) {
+    for (s = S1; s <= S4; s++) t_sweep(fi, (Scn)s, 0);
+    t_decoys(fi);
+    t_alias(fi);
+  }
+  for (s = S1; s <= S4; s++) t_sweep(0, (Scn)s, 1);
+  t_fuse();
+  printf("host_wip_test: %s (%d failure(s))\n", fails ? "FAIL" : "ok", fails);
+  return fails ? 1 : 0;
+}
