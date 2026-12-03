@@ -1087,7 +1087,7 @@ SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t le
   if (w == SF_WHERE_UNKNOWN && sf_remount()) w = where_pass(path, tmp, buf, len);   /* one more try, once; the second answer is final */
   if (w == SF_WHERE_NEITHER) {                        /* B233: a refused route-(b) promote leaves the newest bytes in <path>.wip; test the FINAL answer */
     wip_suffix(tmp, "wip");
-    if (file_matches(tmp, buf, len) == FILE_MATCH) return SF_WHERE_UNKNOWN;
+    if (file_matches(tmp, buf, len) != FILE_MISMATCH) return SF_WHERE_UNKNOWN;   /* only a confirmed absent-or-different .wip keeps NEITHER */
   }
   return w;
 }
