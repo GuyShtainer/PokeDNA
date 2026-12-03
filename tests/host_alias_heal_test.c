@@ -172,7 +172,9 @@ static int pair_expected(const Op* op, const char* a, const char* b) {
   for (int sw = 0; sw < 2; sw++) {
     sc = sw ? b : a; tg = sw ? a : b;
     switch (op_kind(op)) {
-      case 0: if (strcmp(sc, "box07.box.dat.tmp") == 0 && strcmp(tg, "box07.box.dat") == 0) return 1; break;
+      case 0: if (strcmp(sc, "box07.box.dat.tmp") == 0 && strcmp(tg, "box07.box.dat") == 0) return 1;
+              /* B233: the writer's scratch is <x>.wip; the torn rename .wip -> .tmp leaves {wip (scratch), tmp (target)} */
+              if (strcmp(sc, "box07.box.dat.wip") == 0 && strcmp(tg, "box07.box.dat.tmp") == 0) return 1; break;
       case 1: if (strcmp(sc, "s.sav.baktmp") == 0 && strcmp(tg, "s.sav.bak") == 0) return 1; break;
       default:
         if (strcmp(sc, "s.sav.bakftmp") == 0 && strncmp(tg, "s.sav.bak", 9) == 0 && (tg[9] == 0 || (tg[9] >= '0' && tg[9] <= '9')) && !ends_with(tg, "tmp")) return 1;
@@ -278,7 +280,7 @@ static void t_double_fault(int fi, const Op* op) {
 /* From the snapshot: one-shot refusal at every k, then the user's retry. */
 static void t_sweep(int fi, const Op* op) {
   unsigned long w0, span, k;
-  int aliased = 0, retry_bad = 0, vol_bad = 0, exfat_open = 0, d7 = 0, route_d7 = 0, hit;
+  int aliased = 0, wip_twin = 0, retry_bad = 0, vol_bad = 0, exfat_open = 0, d7 = 0, route_d7 = 0, hit;
   char pa[40], pb[40];
   s_nak = 0;
   op->setup(fi);
@@ -295,7 +297,9 @@ static void t_sweep(int fi, const Op* op) {
     rd_fail_at = (long)k;
     (void)op->op();
     fx_knobs_off(); fx_remount();
-    { XcheckReport pre; xcheck_fs(&fx_fs, &pre, NULL); hit = pre.crosslinks != 0; if (hit) aliased++; }
+    { XcheckReport pre; xcheck_fs(&fx_fs, &pre, NULL); hit = pre.crosslinks != 0; if (hit) aliased++;
+      /* B233: a refused sync of the .wip -> .tmp rename (exFAT) leaves the benign twin {wip,tmp}; not B475 E4's {tmp,path} alias */
+      if (hit && op_kind(op) == 0) { DirSnap dw; int pw[8][2]; dir_snap(&dw); if (alias_pairs(&dw, pw, 8) == 1 && pair_expected(op, dw.n[pw[0][0]], dw.n[pw[0][1]]) && (strstr(dw.n[pw[0][0]], ".wip") || strstr(dw.n[pw[0][1]], ".wip"))) wip_twin++; } }
     if (hit) { if (s_nak < 32) s_ak[s_nak++] = k; if (op_clean(op)) (void)pair_state(fi, op, k, pa, pb); }
     st = op->op();                                   /* the user's retry */
     if (st == SF_ERR_ALIAS) {   /* D7: a SECOND alias of this keeper in one session (the fixture's own + the refusal's): refused, nothing touched */
@@ -337,7 +341,7 @@ static void t_sweep(int fi, const Op* op) {
   /* B475 E4 applies to the ops that START clean (need_alias): the *shared* / =save rows plant their own alias in the fixture, so their count is
    * the fixture. exFAT sf_backup (shelf) (B484, found by P470-FFLEAK) still aliases at exactly 1 refusal point: asserted below, and (a) above
    * proved that point's pair is {.bakftmp, .bakN}. */
-  if (fx_fmt[fi] == FM_EXFAT && op->need_alias) CHECK(aliased == 0, "%s %s: exFAT one refused write aliased (B475 E4)", fx_name[fi], op->name);
+  if (fx_fmt[fi] == FM_EXFAT && op->need_alias) CHECK(aliased - wip_twin == 0, "%s %s: exFAT one refused write aliased (B475 E4)", fx_name[fi], op->name);
   else if (fx_fmt[fi] == FM_EXFAT && op == &OPS[3]) CHECK(aliased == 1, "%s %s: exFAT shelf aliasing points = %d, want exactly 1 (B484)", fx_name[fi], op->name, aliased);
   else if (fx_fmt[fi] != FM_EXFAT) CHECK(!op->need_alias || aliased >= 1, "%s %s: no aliasing refusal point found (test cannot go RED)", fx_name[fi], op->name);
   CHECK(retry_bad == 0, "%s %s: %d retries failed after a refused write", fx_name[fi], op->name, retry_bad);
@@ -359,7 +363,8 @@ static int make_alias(const Op* op) {
     (void)op->op();
     fx_knobs_off(); fx_remount();
     xcheck_fs(&fx_fs, &r, NULL);
-    if (r.crosslinks) return 1;
+    /* B233: a write's earlier alias is {.wip,.tmp}; the heal tests (F2b, N3) need the {P.tmp,P} one */
+    if (r.crosslinks && (op_kind(op) != 0 || (fx_sclust(P) != 0 && fx_sclust(P) == fx_sclust(P ".tmp")))) return 1;
   }
   for (k = 0; k <= span + 1; k++) {   /* B475 E4: exFAT no longer aliases on one refused write; a power cut between the new name's switch-on and the old name's removal still does */
     rd_restore(); fx_knobs_off(); fx_remount();
@@ -367,7 +372,8 @@ static int make_alias(const Op* op) {
     (void)op->op();
     fx_knobs_off(); fx_remount();
     xcheck_fs(&fx_fs, &r, NULL);
-    if (r.crosslinks) return 1;
+    /* B233: a write's earlier alias is {.wip,.tmp}; the heal tests (F2b, N3) need the {P.tmp,P} one */
+    if (r.crosslinks && (op_kind(op) != 0 || (fx_sclust(P) != 0 && fx_sclust(P) == fx_sclust(P ".tmp")))) return 1;
   }
   return 0;
 }

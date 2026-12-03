@@ -671,7 +671,7 @@ int sf_clear_backups(const char* src_path) {
 
 SfStatus sf_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
   char tmp[SF_PATH_MAX];
-  siprintf(tmp, "%s.tmp", path);
+  siprintf(tmp, "%s.wip", path);
 
   /* 1) write temp. Clean up only what THIS call put there.
    *
@@ -702,14 +702,16 @@ SfStatus sf_write_verified(const char* path, const uint8_t* buf, uint32_t len) {
   /* P8 4330: write_all's FA_CREATE_ALWAYS frees tmp's old chain. If a refused or torn rename left tmp and
    * `path` on ONE chain, that free hands path's clusters out -- remove the extra name first (nothing is
    * touched yet, so a refusal is a plain failed write). */
-  SfStatus hst = sf_alias_heal(tmp, path);
-  if (hst != SF_OK) return hst;
   /* B233: the unverified bytes go to `<x>.wip`, never to `.tmp`. A `.wip` is never a recovery copy, so every failure
    * below deletes it (even SF_ERR_OPEN: the old .tmp is untouched now), and a `.tmp` only ever comes from a verified
-   * `.wip`. Heal the `.wip` name too: a torn earlier `.wip -> .tmp` rename can leave it on `.tmp`'s chain. */
-  wip_suffix(tmp, "wip");
-  hst = sf_alias_heal(tmp, tmp);
+   * `.wip`. Heal the `.wip` name FIRST: a torn earlier `.wip -> .tmp` rename leaves {wip,tmp} on one chain, and the
+   * `.tmp` heal below would drop the `.tmp` name too, losing the verified copy. */
+  SfStatus hst = sf_alias_heal(tmp, tmp);
   if (hst != SF_OK) return hst;
+  wip_suffix(tmp, "tmp");
+  hst = sf_alias_heal(tmp, path);
+  if (hst != SF_OK) return hst;
+  wip_suffix(tmp, "wip");
   SfStatus wst = write_all(tmp, buf, len);
   if (wst != SF_OK) { f_unlink(tmp); return wst; }
 
@@ -792,18 +794,19 @@ SfStatus sf_write_verified_stream(const char* path, SfStreamFn src, void* ctx,
                                   uint32_t len, uint8_t* scratch, uint32_t chunk) {
   if (!src || !scratch || chunk == 0 || chunk > sizeof(s_cmp)) return SF_ERR_LAYOUT;
   char tmp[SF_PATH_MAX];
-  siprintf(tmp, "%s.tmp", path);
+  siprintf(tmp, "%s.wip", path);
 
   /* 1) write pass — same cleanup-ownership reasoning as sf_write_verified: an OPEN
    * that failed leaves whatever .tmp already existed untouched (never delete a
    * possibly-good copy on a failing open); a write/read failure AFTER a successful
    * CREATE_ALWAYS truncated it, so THIS call's own (partial, untrusted) output is
    * all that .tmp can hold, and deleting it is safe. */
-  SfStatus hst = sf_alias_heal(tmp, path);   /* P8 4330: see sf_write_verified */
+  SfStatus hst = sf_alias_heal(tmp, tmp);    /* B233: the .wip first, then P8 4330's .tmp heal; see sf_write_verified */
   if (hst != SF_OK) return hst;
-  wip_suffix(tmp, "wip");                    /* B233: see sf_write_verified */
-  hst = sf_alias_heal(tmp, tmp);
+  wip_suffix(tmp, "tmp");
+  hst = sf_alias_heal(tmp, path);
   if (hst != SF_OK) return hst;
+  wip_suffix(tmp, "wip");
   SfStatus wst = stream_write_all(tmp, src, ctx, len, scratch, chunk);
   if (wst != SF_OK) { f_unlink(tmp); return wst; }
 

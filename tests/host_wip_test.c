@@ -109,6 +109,11 @@ static const char* judge(Scn s) {
   }
 }
 
+static void do_write_c(uint8_t* scratch) {
+  if (g_stream) (void)sf_write_verified_stream(P, stream_src, s_c, N, scratch, 512);
+  else (void)sf_write_verified(P, s_c, N);
+}
+
 static void t_sweep(int fi, Scn s, int stream) {
   unsigned long w0, span, k, bad = 0, runs = 0;
   int kind;
@@ -211,6 +216,43 @@ static void t_alias(int fi) {
   printf("  %s S6 alias: done\n", fx_name[fi]);
 }
 
+/* S6b: the WRITER's own step-2 heal. A torn `.wip -> path` rename (route (b)) leaves `.wip` on the save's own chain; the next
+ * write (no sweep has run) creates `.wip` with CREATE_ALWAYS, which frees the save's chain: it must heal the name first.
+ * Visible only when the write FAILS part way, so a fault at every sector: path=B, .tmp=A, .wip aliased on path; write C. */
+static void t_alias_write(int fi, int stream) {
+  unsigned long w0, span, k, bad = 0, runs = 0;
+  int kind;
+  uint8_t scratch[512];
+  g_stream = stream;
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr(P, s_b, N); fx_wr(T, s_a, N); fx_wr(W, s_a, N);
+  poke_name(fi, "/d", "x.sav.wip", fx_sclust(P));
+  fx_remount(); sf_alias_heal_session_reset();
+  rd_snapshot();
+  w0 = rd_writes; do_write_c(scratch); span = rd_writes - w0;
+  for (kind = 0; kind < 2; kind++) {
+    for (k = 0; k <= span + 1; k++) {
+      XcheckReport r;
+      int pa, t;
+      rd_restore(); fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      if (kind == 0) { rd_cut_sectors = (long)k; rd_cut_torn = 0; } else rd_fail_at = (long)k;
+      do_write_c(scratch);
+      fx_knobs_off(); fx_remount(); sf_alias_heal_session_reset();
+      (void)sf_scratch_sweep(k_dirs, 1);
+      fx_remount();
+      pa = what(P); t = what(T);
+      r = fx_xcheck("alias write");
+      runs++;
+      if (!(pa == 2 || pa == 3 || (pa == 0 && t == 3)) || (r.errors && r.errors != r.crosslinks)) {
+        if (bad < 4) printf("    %s S6b%s kind %d k=%lu: P=%d T=%d errors=%ld %s\n", fx_name[fi], stream ? "s" : "", kind, k, pa, t, r.errors, r.first);
+        bad++;
+      }
+    }
+  }
+  printf("  %s S6b alias write%s: span=%lu runs=%lu bad=%lu\n", fx_name[fi], stream ? " (stream)" : "", span, runs, bad);
+  CHECK(bad == 0, "%s S6b: %lu of %lu fault points lost the save over a .wip on its chain", fx_name[fi], bad, runs);
+}
+
 /* S7: the fuse writer keeps its fixed FW_TMP and fw_cleanup still sweeps it; no .wip appears */
 static unsigned char s_arena[40000] __attribute__((aligned(4)));
 static unsigned char s_cmp7[512] __attribute__((aligned(4)));
@@ -247,8 +289,10 @@ int main(void) {
     for (s = S1; s <= S4; s++) t_sweep(fi, (Scn)s, 0);
     t_decoys(fi);
     t_alias(fi);
+    t_alias_write(fi, 0);
   }
   for (s = S1; s <= S4; s++) t_sweep(0, (Scn)s, 1);
+  t_alias_write(0, 1);
   t_fuse();
   printf("host_wip_test: %s (%d failure(s))\n", fails ? "FAIL" : "ok", fails);
   return fails ? 1 : 0;
