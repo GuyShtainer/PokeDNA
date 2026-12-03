@@ -109,7 +109,9 @@ def check_b479(files):
     fb = body(files["pdna_gen12.c"], "gb_persist_ex")
     i = fb.find("case SF_WHERE_TMP_AND_OLD") if fb else -1
     arm = fb[i:i + 700] if i >= 0 else ""
-    if "xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1" not in arm: bad.append("TMP_AND_OLD arm does not use xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1")
+    if "msg_wait(PDNA_GBEDIT_TMPANDOLD_TITLE, UI_WARN, xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1 : l1, PDNA_GBEDIT_TMPANDOLD_L2);" not in arm \
+       or re.search(r"[!\w]xs \? PDNA_GBEDIT_XS_TMPANDOLD_L1", arm) or 'if (!xs) siprintf(l1, "Edit is in %.28s.tmp", nm);' not in arm:
+        bad.append("TMP_AND_OLD arm: transfer line / .tmp line not chosen by xs exactly")
     return bad
 
 def check_b481(files):
@@ -118,7 +120,10 @@ def check_b481(files):
     if fb is None: return ["gbclock_do_clear body not found"]
     bad = []
     if "gbc_clear_rtc_carry(" not in fb: bad.append("gbclock_do_clear does not call gbc_clear_rtc_carry(")
-    if 'if (carry_changed) gb_persist("gbclock clear");' not in fb: bad.append("a carry change is not persisted with gb_persist")
+    if 'if (carry_changed) (void)gb_persist("gbclock clear");' not in fb: bad.append("a carry change is not persisted with gb_persist")
+    if "saves_now ? PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1 : PDNA_GBCLOCK_CONFIRM_CLEAR_L1" not in fb \
+       or "const bool saves_now = gbc_rtc_carry_pending(s) && gb_hold_live();" not in fb:
+        bad.append("the Clear confirm does not say 'saves now' when the footer write will save every held edit")
     return bad
 
 def load():
@@ -149,8 +154,12 @@ def main():
         ("B483 label (generator)", "old Unown label back", "gen_gbfields.py", '"Unown flag (no effect)"', '"Unown in the Ruins"'),
         ("B479 wording", "old transfer wording back", "pdna_layout.h", '"May have landed. Reopen to check."', '"Transfer undone; check later."'),
         ("B479 wording", "xs switch off", "pdna_gen12.c", "xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1", "false ? PDNA_GBEDIT_XS_TMPANDOLD_L1"),
-        ("B481 clear", "carry change routed to the held commit", "pdna_gbclock.c", 'if (carry_changed) gb_persist("gbclock clear");', 'if (carry_changed) gb_hold_commit("gbclock clear");'),
-        ("B481 clear", "carry persist unconditional", "pdna_gbclock.c", 'if (carry_changed) gb_persist("gbclock clear");', 'gb_persist("gbclock clear");'),
+        ("B481 clear", "carry change routed to the held commit", "pdna_gbclock.c", 'if (carry_changed) (void)gb_persist("gbclock clear");', 'if (carry_changed) (void)gb_hold_commit("gbclock clear");'),
+        ("B481 clear", "carry persist unconditional", "pdna_gbclock.c", 'if (carry_changed) (void)gb_persist("gbclock clear");', '(void)gb_persist("gbclock clear");'),
+        ("B481 clear", "confirm text switch off", "pdna_gbclock.c", "saves_now ? PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1", "false ? PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1"),
+        ("B481 clear", "saves_now ignores the hold", "pdna_gbclock.c", "gbc_rtc_carry_pending(s) && gb_hold_live()", "gbc_rtc_carry_pending(s)"),
+        ("B479 wording", "xs inverted", "pdna_gen12.c", "UI_WARN, xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1", "UI_WARN, !xs ? PDNA_GBEDIT_XS_TMPANDOLD_L1"),
+        ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:
