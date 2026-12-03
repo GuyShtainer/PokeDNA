@@ -341,22 +341,34 @@ static int fill_card_to(unsigned long keep_bytes) {         /* leave about keep_
   if (f_lseek(&f, want) != FR_OK || f_tell(&f) != want) { f_close(&f); return 0; }
   return f_close(&f) == FR_OK;
 }
+static unsigned long free_kib(void) {
+  FATFS* fsp; DWORD fc = 0;
+  if (f_getfree("", &fc, &fsp) != FR_OK) return 99999999ul;
+  return (unsigned long)fc * (unsigned long)fsp->csize / 2ul;
+}
 static void t_small_card(void) {
-  unsigned long l0;
+  unsigned long l0, kb0, kb1; SfStatus wr;
   CHECK(gb_world(FM_FAT) && fill_card_to(300ul * 1024ul), "(g) a card with about 300 KiB free (the ring needs 1.1 MB)");
   CHECK(gb_open_live(0), "(g) the GB open reads OK and _live returns OK (hold live)");
   CHECK(jrnapp_state(&RA) == JA_OK && RA.j != NULL, "(g) before the first edit: state OK, journal bound");
   g_real_flush = RA.flush; g_flush_rc = 0; g_flush_calls = 0;
   CHECK(g_real_flush != NULL, "(g) the recorder has a flush hook");
   RA.flush = flush_spy;
-  l0 = RA.lost;
+  l0 = RA.lost; kb0 = free_kib();
   gb_edit(0x1234, 8, "Box move");
+  kb1 = free_kib();
   CHECK(g_flush_calls >= 1 && g_flush_rc != 0, "(g) the flush hook returned the fill's rc (calls %d rc %d)", g_flush_calls, g_flush_rc);
   CHECK(jrnapp_state(&RA) != JA_OK, "(g) jrnapp_state is not JA_OK afterwards (so app_gb_hold_live() is false): %d", jrnapp_state(&RA));
   CHECK(RA.j == NULL, "(g) r->j == NULL: the journal went off");
   CHECK(RA.lost > l0 || RA.state == IREC_OFF, "(g) the step is lost and never says recorded (lost %u state %d)", (unsigned)RA.lost, RA.state);
   CHECK(RA.state != IREC_OK, "(g) the recorder state is not IREC_OK (%d)", RA.state);
   CHECK(sav_intact(), "(g) the .sav is untouched");
+  /* P470 review F4: the measured outcome. The failed first fill keeps the clusters it took, so the card is left with no room: the
+   * edit's own verified write is REFUSED and the .sav is never touched (the fill fault predates the lane). */
+  CHECK(kb0 >= 250 && kb0 <= 350 && kb1 == 0, "(g) the failed first fill leaves the card full: %lu KiB free before, %lu after", kb0, kb1);
+  wr = sf_write_verified(TP, gimg, GB_LEN);
+  CHECK(wr != SF_OK, "(g) the next save write on the full card is refused (status %d)", (int)wr);
+  CHECK(sav_intact(), "(g) the refused write left the .sav byte-identical");
   jrnapp_close(&RA);
 }
 
