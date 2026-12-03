@@ -5,7 +5,8 @@
  *   (b) the first recorded step makes the ring (17 slot files), the owner record names the file, undo restores the bytes
  *   (c) a first step that is a CHAIN; (d) the same for a Game Boy flat image
  *   (e) an existing ring: open + _live still runs the prepare; (f) adoption: the claim order is unchanged
- *   (g) a GB open on a card too small for the ring: the first edit's fill fails, journal OFF, step lost, never "recorded"
+ *   (g) a GB open on a card too small for the ring: the first edit's fill fails, journal OFF, step lost, never "recorded"; B493: the
+ *       failed fill gives its clusters back (g1 space, g2 no ring dir) and the edit's own save write succeeds (g3)
  *   sweeps: a power cut and one refused write at every sector over (open, first step) on FAT16 / FAT32 / exFAT
  *
  *   cc -std=c11 -Wall -Wextra -Wno-unused-function -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf \
@@ -363,12 +364,16 @@ static void t_small_card(void) {
   CHECK(RA.lost > l0 || RA.state == IREC_OFF, "(g) the step is lost and never says recorded (lost %u state %d)", (unsigned)RA.lost, RA.state);
   CHECK(RA.state != IREC_OK, "(g) the recorder state is not IREC_OK (%d)", RA.state);
   CHECK(sav_intact(), "(g) the .sav is untouched");
-  /* P470 review F4: the measured outcome. The failed first fill keeps the clusters it took, so the card is left with no room: the
-   * edit's own verified write is REFUSED and the .sav is never touched (the fill fault predates the lane). */
-  CHECK(kb0 >= 250 && kb0 <= 350 && kb1 == 0, "(g) the failed first fill leaves the card full: %lu KiB free before, %lu after", kb0, kb1);
+  /* B493: the failed first fill (a fresh key, nothing adopted) gives its clusters back: the card keeps only the mkdir'd /PokeDNA/journal
+   * and r/, no ring dir and no slot file, and the edit's own verified write goes through. */
+  { char d[80]; FILINFO fno; hexdir(gpk(), d);
+    CHECK(kb0 >= 250 && kb0 <= 350 && kb1 + 8 >= kb0, "(g1) the failed first fill gives its space back: %lu KiB free before, %lu after", kb0, kb1);
+    CHECK(f_stat(d, &fno) == FR_NO_FILE, "(g2) the key's ring dir is gone (no slot file, no ring dir)"); }
   wr = sf_write_verified(TP, gimg, GB_LEN);
-  CHECK(wr != SF_OK, "(g) the next save write on the full card is refused (status %d)", (int)wr);
-  CHECK(sav_intact(), "(g) the refused write left the .sav byte-identical");
+  CHECK(wr == SF_OK, "(g3) the next save write on the card succeeds (status %d)", (int)wr);
+  { static uint8_t rb[GB_LEN]; FIL f; UINT br = 0; int ok = f_open(&f, TP, FA_READ) == FR_OK;
+    if (ok) { ok = f_read(&f, rb, GB_LEN, &br) == FR_OK && br == GB_LEN; f_close(&f); }
+    CHECK(ok && memcmp(rb, gimg, GB_LEN) == 0, "(g3) the .sav reads back as the edited image"); }
   jrnapp_close(&RA);
 }
 
