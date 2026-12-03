@@ -181,6 +181,13 @@ GbsStatus gbc_clear_status_flags(GbSession* s) {
 #define GBC_TAIL_BASE   0x8000u
 #define GBC_TAIL_DH_LIVE    16u
 #define GBC_TAIL_DH_LATCHED 36u
+bool gbc_rtc_carry_pending(const GbSession* s) {
+  if (!s || !s->open || !s->img || s->len < GBC_TAIL_BASE) return false;
+  const uint32_t tail = s->len - GBC_TAIL_BASE;
+  if (tail != 44u && tail != 48u) return false;
+  return ((s->img[GBC_TAIL_BASE + GBC_TAIL_DH_LIVE] | s->img[GBC_TAIL_BASE + GBC_TAIL_DH_LATCHED]) & 0xC0u) != 0;
+}
+
 GbsStatus gbc_clear_rtc_carry(GbSession* s, bool* changed) {
   if (!changed) return GBS_ERR_ARG;
   *changed = false;

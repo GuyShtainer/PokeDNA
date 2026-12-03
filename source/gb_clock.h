@@ -165,5 +165,7 @@ GbsStatus gbc_clear_status_flags(GbSession* s);
  * GBS_OK and nothing touched. `*changed` is true only when a byte moved (the caller then persists; the footer is outside the
  * save's checksums). GBS_ERR_ARG on a NULL/closed session or NULL `changed`. */
 GbsStatus gbc_clear_rtc_carry(GbSession* s, bool* changed);
+/* B481: would gbc_clear_rtc_carry change a byte? (resident 44/48-byte footer with DH bit 7 or 6 set in either word). Read-only. */
+bool gbc_rtc_carry_pending(const GbSession* s);
 
 #endif /* GB_CLOCK_H */

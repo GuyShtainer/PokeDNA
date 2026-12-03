@@ -216,7 +216,7 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
             and 'gb_hold_live() ? "Moved from the box." : "Moved from the box. Saved."' in strip_comments(T["pdna_gbdaycare.c"])
             and 'gb_hold_live() ? "Moved from the box." : "Moved from the box. Saved."' in strip_comments(T["pdna_gen12.c"])
             and re.search(r"if\s*\(\s*persisted\s*\)\s*\{\s*if\s*\(\s*!gb_hold_live\(\)\s*\)\s*snd_save\(\);", strip_comments(T["pdna_gen12.c"])) is not None,
-        "S4 the STAY list is exactly the transfer walls; every plain edit holds":
+        "S4 the STAY list is exactly the transfer walls and the clock footer Clear; every plain edit holds":
             tags(T, "gb_persist") == STAY and tags(T, "gb_hold_commit") == HOLD,
         "S5 the exit: pending records first, ONE confirm, discard re-reads the card":
             bool(fo) and order(fo, "app_gb_rest();", 'app_confirm("Save changes?"', 'gb_persist("exit")', "gb_discard_staged();")

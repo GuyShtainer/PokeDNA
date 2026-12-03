@@ -2659,6 +2659,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBCLOCK_CONFIRM_CLEAR_L1 \
   "Dismisses the banner; a dead battery raises it again next boot."
 
+#define PDNA_GBCLOCK_CONFIRM_CLEAR_SAVE_L1 \
+  "Also fixes the clock chip. Saves now, with all edits."
+
 #define PDNA_GBCLOCK_CONFIRM_SHIFT_TITLE "Shift the clock by this much?"
 
 /* Gen 1 / a GS-without-the-field fallback (nav_avail already keeps this row out of
