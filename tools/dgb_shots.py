@@ -6328,8 +6328,8 @@ def run_y19_s4(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
 
     s.run(700)
     s.vsd_snapshot()
-    SHOT("boot", "boot: the FIRST fill of the ring ('Saving - do not power off / Preparing undo history...') over a fresh card",
-         claim=["Preparing undo history"])
+    SHOT("boot", "boot: a fresh card, the save only opened: NO 'Preparing undo history...' panel (B490a: the ring is made at the first recorded step, not at open)",
+         claim_absent=["Preparing undo history"])
     s.run(2500)
     SHOT("grid", "the Gold save's box 1 (BANK tab above): the journal is open, no dialog", claim_absent=["Preparing undo history"])
 
@@ -6339,6 +6339,8 @@ def run_y19_s4(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
     T("A", "(a) ITEM: the item picker", settle=300)
     T("DOWN", "(a) DOWN: item #1", settle=60)
     T("A", "(a) A: give item #1 -- NO 'Save ...?' prompt appears (the grid preview does not draw the held item; the Item line is read in (c))", settle=300, claim_absent=["Save ", "Save the"])
+    SHOT("first_step", "(a) the first recorded step (B490a): the ring is made right there, with NO 'Preparing undo history...' panel; the History row proof is (d) nav_history below",
+         claim_absent=["Preparing undo history"])
     T("B", "(a) B: leave the box editor", settle=300)
     T("B", "(a) B: dismiss the exit report -> the ONE exit confirm", settle=300, claim=["Save changes"])
     POWER_CYCLE("(b) POWER CUT at the exit prompt (no save): reload -> the offer must be up", claim=["Recorded steps found"])
@@ -6365,8 +6367,8 @@ def run_y19_s4(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
     s.tap("START", settle=200)
     s.tap("RIGHT", settle=20)
     s.press_n("DOWN", 8, settle=12)
-    SHOT("nav_history", "(d) nav menu, cursor on 'History' (it was NAV_COMING_SOON on a Game Boy save before this slice)",
-         claim=["History"])
+    SHOT("nav_history", "(d) nav menu, cursor on 'History' (it was NAV_COMING_SOON on a Game Boy save before this slice); the History row is there after the first recorded step (B490a), no panel",
+         claim=["History"], claim_absent=["Preparing undo history"])
     T("A", "(d) A: the HISTORY screen -- rows of this Game Boy save's steps", settle=300, claim=["HISTORY"])
     T("B", "(d) B: back to the grid", settle=300)
 

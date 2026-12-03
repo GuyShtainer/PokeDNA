@@ -251,6 +251,7 @@ static int ja_do_open(ImgRec* r) {
 }
 
 static int jrnapp_chain(const char* name, int crossed, const JrnBlk* blk, uint8_t nblk);   /* the funnel's chain hook (below) */
+static int jrnapp_fill_flush(void);                                                        /* the funnel's flush hook: the first fill, then the flush (below) */
 
 /* The shared tail of both opens: the accessor is bound and s_key is set; open (rumble paused: a torn tail is zeroed in
  * place, an SD write), then bind the recorder. */
@@ -263,7 +264,7 @@ static int ja_open_bound(ImgRec* r) {
   if (rc != JRN_OK) { s_state = JA_ERROR; ja_event("open failed, journal off", rc); return JA_ERROR; }
   r->j = &s_j;
   s_saved = jrn_cursor(&s_j);                               /* the loaded image IS the card's: its anchor is the saved point */
-  r->flush = jrnapp_flush;
+  r->flush = jrnapp_fill_flush;                             /* B490a: the first fill of the ring is owed to the first recorded step */
   r->chain = jrnapp_chain;
   r->state = IREC_OK;
   s_state = JA_OK;
@@ -441,6 +442,18 @@ int jrnapp_prepare(ImgRec* r, const uint8_t* sb2, bool frlg) {
  * rename / ID edit moves it: the redirect keeps the history). */
 int jrnapp_prepare_key(ImgRec* r, uint64_t key) { return ja_prepare(r, ja_pkey(key), true); }
 
+/* B490a: what the app calls at an open, a rest point and Clear history. While the ring's first fill is still owed (nothing was ever
+ * recorded for this file) it does NOTHING: the ring is made by the first recorded step (jrnapp_fill_flush), so a save that is only
+ * viewed leaves no 1.1 MB history on the card. Every other state (an existing ring, an adopted journal) runs the plain prepare. */
+int jrnapp_prepare_live(ImgRec* r, const uint8_t* sb2, bool frlg) {
+  if (jrnapp_first_fill_owed()) return 0;
+  return jrnapp_prepare(r, sb2, frlg);
+}
+int jrnapp_prepare_live_key(ImgRec* r, uint64_t key) {
+  if (jrnapp_first_fill_owed()) return 0;
+  return jrnapp_prepare_key(r, key);
+}
+
 /* The funnel's chain hook (z9, D10): a step beyond one record, recorded straight to the tail segment as a chain. Rumble paused for the card
  * transfers (this can retire + re-activate the spare, or make one); a card error stops recording exactly as a failed flush does. */
 static int jrnapp_chain(const char* name, int crossed, const JrnBlk* blk, uint8_t nblk) {
@@ -468,6 +481,17 @@ int jrnapp_flush(void) {
     if (s_j.stopped) s_r->state = IREC_STOPPED;              /* the UI must never say "recorded" again */
   }
   return rc;
+}
+
+/* The funnel's flush hook (B490a). The funnel calls it when a record is refused JRN_E_NOSEG (no ring yet: the first recorded step) and
+ * when a record is refused FULL. For the first it makes the ring first (the fresh key: no adoption, no redirect to write), then flushes.
+ * A fill that put the journal OFF returns its rc: the step is lost, never recorded into nothing (F8). */
+static int jrnapp_fill_flush(void) {
+  if (jrnapp_first_fill_owed()) {
+    int rc = ja_prepare(s_r, s_key, true);
+    if (rc != JRN_OK && (!s_r || !s_r->j)) return rc;
+  }
+  return jrnapp_flush();
 }
 
 void jrnapp_idle(void) {

@@ -23,10 +23,6 @@
 #include "savefile.h"
 #include "pdna_layout.h"
 
-/* STEP-1 STUB (RED run on part 1's code): the _live prepares do not exist yet; they are the plain prepares. Removed at step 4. */
-#define jrnapp_prepare_live jrnapp_prepare
-#define jrnapp_prepare_live_key jrnapp_prepare_key
-
 void log_line(const char* fmt, ...) { (void)fmt; }
 void rmbl_pause(void) {}
 void rmbl_resume(void) {}
