@@ -1076,8 +1076,13 @@ static bool banksrc_commit(void) {               /* immediate edits: persist box
   g_commit_reverts = false;                        /* B492: the flag covers exactly one commit */
   /* Zy D4: a refused/failed meta write used to be silent (state 2 after a card read error refuses outright,
    * and the box write is refused too then -- nothing at all appeared on screen). */
-  if (!meta_save())
+  if (!meta_save()) {
+    /* B501: shown OUTSIDE the commit watch, so a silent box_save failure still reaches release_box_all's own
+     * "RELEASE FAILED / Nothing changed." (msg_wait inside the watch would note CW_PANEL and hide it). */
+    const uint8_t cw = app_commit_watch_end();
     msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);
+    if (cw) { app_commit_watch_begin(); app_commit_note(cw); }
+  }
   return ok;
 }
 static void banksrc_mark_dirty(void) { g_dirty = true; }   /* moves: deferred to box-switch/exit */
