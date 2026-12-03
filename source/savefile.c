@@ -416,7 +416,7 @@ static SfStatus wip_promote(char* nm, const char* path, uint32_t len, bool* land
 }
 
 const char* const SF_SCRATCH_DIRS[] = {
-  "/PokeDNA", "/PokeDNA/bank", "/PokeDNA/xfer", "/PokeDNA/journal/r", "/PokeDNA/sidecar", "/PokeDNA/art",
+  "/PokeDNA", "/PokeDNA/bank", "/PokeDNA/xfer", "/PokeDNA/journal/r",
 };
 _Static_assert(sizeof SF_SCRATCH_DIRS / sizeof SF_SCRATCH_DIRS[0] == SF_SCRATCH_NDIRS, "SF_SCRATCH_NDIRS");
 

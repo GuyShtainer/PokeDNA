@@ -84,7 +84,7 @@ SfStatus sf_copy(const char* src_path, const char* dst_path);
  * corrupts it. SF_ERR_RENAME means the swap could not be confirmed: nothing was
  * deleted, and sf_where_are_the_bytes() says what the user is left holding. */
 /* B233: the folders whose leftover `<x>.wip` (unverified scratch of the two verified writers) the rest point sweeps. */
-#define SF_SCRATCH_NDIRS 6u
+#define SF_SCRATCH_NDIRS 4u
 extern const char* const SF_SCRATCH_DIRS[];
 int  sf_scratch_sweep(const char* const* dirs, unsigned n);   /* returns how many .wip it removed */
 void sf_scratch_drop(const char* path);                       /* the same keep rule + heal + removal for <path>.wip alone */
