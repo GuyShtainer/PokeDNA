@@ -191,7 +191,7 @@ static void t_rename_target_counts_as_success(void) {
   int saw_rename_target = 0;
   fill(s_old, BOX_BYTES, 6);
   fill(s_new, BOX_BYTES, 7);
-  for (k = 0; k < 40; k++) {
+  for (k = 0; k < 80; k++) {
     fresh_card(4096);
     CHECK(write_raw(BOX, s_old, BOX_BYTES), "renametarget k=%ld: setup", k);
     remount();
@@ -765,10 +765,12 @@ static void print_stage_table(const char* tag, const StageTable* t) {
 /* The pinned table, measured on the real function (meta copy = 9 sectors after the 1-sector mkdir; every box
  * copy = 11 sectors; DONE marker = 5; total 48 for three boxes). Even steps: no non-monotonic accounting.
  * Re-pinned at the P470 notice/tool merge: ff.c's EOC-first FAT flush (B464, p8-ff f2d3fd0e) adds 2 sector writes
- * per box file growth (was 9 per box, total 42, first {9,18,27,36,41}, box_load {10,19,28} on the old ff.c). */
-#define PIN_TOTAL   48
-#define PIN_FIRST   { 9, 20, 31, 42, 47 }
-#define PIN_BL      { 10, 21, 32 }
+ * per box file growth (was 9 per box, total 42, first {9,18,27,36,41}, box_load {10,19,28} on the old ff.c).
+ * Re-pinned at B233 (p470-cardfix): every sf_write_verified now also promotes its .wip to .tmp (one more directory-sector
+ * write per save: meta 10, every box copy 12, DONE marker 6; total 53, first {10,22,34,46,52}, box_load {11,23,35}). */
+#define PIN_TOTAL   53
+#define PIN_FIRST   { 10, 22, 34, 46, 52 }
+#define PIN_BL      { 11, 23, 35 }
 
 static bool stage_table_ok(const StageTable* t) {
   static const long first[5] = PIN_FIRST;

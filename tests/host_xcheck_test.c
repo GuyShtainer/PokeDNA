@@ -101,7 +101,7 @@ static void probe_setup(int fi) {
 }
 static void t_probe_scenario(int fi) {
   unsigned long w0, span, k;
-  int aliased = 0, cut = 0;   /* the review's pinned write index (13/15/13) is not a property: B464's extra EOC flush shifts it (FAT16 14, FAT32 18) */
+  int aliased = 0, cut = 0, wip_twin = 0;   /* the review's pinned write index (13/15/13) is not a property: B464's extra EOC flush shifts it (FAT16 14, FAT32 18) */
   fill(s_b, N, 2);
   probe_setup(fi);
   rd_snapshot();
@@ -117,13 +117,18 @@ static void t_probe_scenario(int fi) {
     /* as the app does: a refused swap is followed by the where-are-my-bytes reads (they retry the dirty window) */
     if (sf_write_verified(P, s_b, N) == SF_ERR_RENAME) (void)sf_where_are_the_bytes(P, s_b, N);
     r = fx_xcheck("probe");
-    if (r.crosslinks) { aliased++; printf("    alias at one-shot k=%lu\n", k); }
+    /* B233: a refused sync of the .wip -> .tmp rename (exFAT) leaves the benign twin {wip,tmp}; the old {tmp,path} swap
+     * alias is what B475 E4 forbids. (SF_ERR_WRITE there, so no where-are-my-bytes reads flush the window.) */
+    if (r.crosslinks) {
+      if (fx_sclust(P ".wip") != 0 && fx_sclust(P ".wip") == fx_sclust(P ".tmp")) { wip_twin++; printf("    wip/tmp twin at one-shot k=%lu\n", k); }
+      else { aliased++; printf("    alias at one-shot k=%lu\n", k); }
+    }
   }
   { for (k = 0; k <= span + 1; k++) { XcheckReport r; rd_restore(); fx_knobs_off(); fx_remount(); rd_cut_sectors = (long)k;
       (void)sf_write_verified(P, s_b, N); fx_knobs_off(); fx_remount(); r = fx_xcheck("cut"); if (r.crosslinks) cut++; }
     printf("  %s: power-cut aliases at %d points\n", fx_name[fi], cut); }
   printf("  %s: span=%lu writes, one-shot refusal aliases at %d points\n", fx_name[fi], span, aliased);
-  CHECK(aliased + cut >= 1, "%s: the p8probe scenario produced no cross-link (one refused write or power cut) -- xcheck cannot be shown RED", fx_name[fi]);
+  CHECK(aliased + cut + wip_twin >= 1, "%s: the p8probe scenario produced no cross-link (one refused write or power cut) -- xcheck cannot be shown RED", fx_name[fi]);
   CHECK(fx_fmt[fi] != FM_EXFAT || aliased == 0, "%s: exFAT one refused write aliased (B475 E4)", fx_name[fi]);
 }
 
