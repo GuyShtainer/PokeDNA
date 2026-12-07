@@ -966,6 +966,22 @@ static void t_seg_max(void) {
   g_jopen_segs = 0;
 }
 
+/* B502 pin: the open's sector-read count on a one-step journal (FAT), measured on the p6-core tree. The open zeroes/scans a ZWINDOW past the
+ * tail (a whole 16-record chain), so a window change shows up here as a number. */
+#define OPEN_READS_PIN 170ul
+static void t_open_read_count(void) {
+  Jrn j; unsigned long r0, w0, reads, writes;
+  card_fresh(FM_FAT); img_fill(1); rd_fattime_hook = jrn_fattime_filter;
+  CHECK(jopen(&j, K) == JRN_OK && jrn_prepare(&j) == JRN_OK, "open read-count: open + prepare");
+  CHECK(stage(&j, "a", 0, 1, 10, 4, fresh_val(1, 10)) == JRN_OK && jrn_flush(&j) == JRN_OK, "open read-count: one step");
+  card_remount();
+  r0 = rd_reads; w0 = rd_writes;
+  CHECK(jopen(&j, K) == JRN_OK, "open read-count: the open");
+  reads = rd_reads - r0; writes = rd_writes - w0;
+  CHECK(reads == OPEN_READS_PIN && writes == 0ul, "open read-count: %lu reads (want %lu), %lu writes (want 0)", reads, OPEN_READS_PIN, writes);
+  printf("  open of a one-step journal: %lu sector reads, %lu writes\n", reads, writes);
+}
+
 /* THE VERSION RULE (bounce ruling 4): a valid-magic + valid-crc header this build does not know is
  * FOREIGN. The whole journal opens read-only with JRN_E_VERSION and nothing is ever zeroed: a v1
  * reader must not treat a v2 slot as free and recycle it. */
@@ -1078,7 +1094,7 @@ int main(void) {
   t_verify_stops();
   t_readonly();
   t_discard_marker();
-  t_version_foreign();
+  t_version_foreign(); t_open_read_count();
   t_header_sector_alone();
   t_staged_first_fill();
   t_window_edges();
