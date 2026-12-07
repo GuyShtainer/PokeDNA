@@ -42,6 +42,7 @@
 #include "data_tables.h"     /* pk_item_name / pk_item_desc */
 #include "item_icons.h"
 #include "pdna_pick.h"       /* pick_item */
+#include "pdna_layout.h"     /* PDNA_P471_PCITEMS strings */
 #include "rom_chrome_gate.h"
 #include "rom_chrome.h"      /* the ROM rung: rom_chrome_bag_have/_load */
 #include "artbuf.h"          /* mon_decomp -- the shared 8 KiB decode buffer */
@@ -219,6 +220,20 @@ static void pocket_anim(BgFrame bg, const BagLayout* L,
   bag_rest(L, g, female, pocket);             /* the new pocket springs open */
 }
 
+/* P471-F: a sixth, pseudo pocket after the five bag pockets = the PC item storage (pk_pc_*). It is
+ * only a view index here; POCKET_COUNT in gen3_items.h stays 5 for every other caller. */
+#define POCKET_PC POCKET_COUNT
+static int bagv_cap(PkGame g, int p)  { return p == POCKET_PC ? pk_pc_cap(g) : pk_pocket_cap(g, p); }
+static uint16_t bagv_item(const uint8_t* sb1, PkGame g, int p, int sl) {
+  return p == POCKET_PC ? pk_pc_item(sb1, g, sl) : pk_bag_item(sb1, g, p, sl);
+}
+static uint16_t bagv_qty(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int p, int sl) {
+  return p == POCKET_PC ? pk_pc_qty(sb1, g, sl) : pk_bag_qty(sb1, sb2, g, p, sl);
+}
+static const char* bagv_name(int p) { return p == POCKET_PC ? PDNA_P471_PCITEMS : pk_pocket_name(p); }
+/* the bag sprite has no PC frame: show the Items pocket open */
+static int bagv_sprite(int p) { return p == POCKET_PC ? POCKET_ITEMS : p; }
+
 /* pocket-name banner + (Emerald) the 5 switch dots, current pocket in red.
  * The restore rect is the layout's pkt_r* box — wider than the text window
  * where the banner graphic needs it ("Poke Balls" = 10 cols) and tall enough
@@ -226,8 +241,8 @@ static void pocket_anim(BgFrame bg, const BagLayout* L,
 static void draw_header(BgFrame bg, const BagLayout* L, int pocket) {
   bg_restore(bg, L->pkt_rx, L->pkt_ry, L->pkt_rw, L->pkt_rh);
   /* proportional face: the 8-px cell face made "Poke Balls"/"TMs & HMs" overrun the baked pill (#332/#327) */
-  ui_ptext(L->pkt_tx, L->pkt_ty + 1, BINK, pk_pocket_name(pocket));
-  if (L->dot_x)
+  ui_ptext(L->pkt_tx, L->pkt_ty + 1, BINK, bagv_name(pocket));
+  if (L->dot_x && pocket < POCKET_COUNT)
     ui_fill_rect(L->dot_x - 1 + pocket * 8, L->dot_y - 1, 4, 4, BCUR);
 }
 
@@ -263,11 +278,11 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
                       const uint8_t* sb2, PkGame g, int pocket, int top, int sel) {
   bg_restore(bg, L->list_x0, L->list_y0,
                 L->list_x1 - L->list_x0, L->list_y1 - L->list_y0);
-  int cap = pk_pocket_cap(g, pocket);
+  int cap = bagv_cap(g, pocket);
   int nx = L->list_x0 + BAG_NAME_DX;             /* name column, just past the '>' */
   for (int i = 0; i < BROWS(L) && top + i < cap; i++) {
     int sl = top + i, y = L->list_y0 + 1 + i * 9;
-    uint16_t id = pk_bag_item(sb1, g, pocket, sl);
+    uint16_t id = bagv_item(sb1, g, pocket, sl);
     if (id) {
       /* The quantity is right-aligned and measured FIRST, so the name gets every
        * pixel the number does not need. Retail does the same, which is how a row
@@ -275,7 +290,7 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
        * on every row for a width almost nothing uses. */
       int right = L->list_x1 - 3;
       if (pocket != POCKET_KEY) {
-        char q[8]; siprintf(q, "x%u", (unsigned)pk_bag_qty(sb1, sb2, g, pocket, sl));
+        char q[8]; siprintf(q, "x%u", (unsigned)bagv_qty(sb1, sb2, g, pocket, sl));
         right = ui_ptext_right(right, y, BINK, q) - 4;
       }
       char nm[48];
@@ -336,7 +351,7 @@ static void draw_desc(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
   if (L->icon_x | L->icon_y)                     /* the game's icon slot */
     bg_restore(bg, L->icon_x, L->icon_y, ITEM_ICON_W, ITEM_ICON_H);
   s_desc_pages = 1;
-  uint16_t id = pk_bag_item(sb1, g, pocket, sel);
+  uint16_t id = bagv_item(sb1, g, pocket, sel);
   if (!id) { ui_text(L->desc_x0 + 6, L->desc_y0 + 18, BDIM, "(empty slot)"); return; }
   if (L->icon_x | L->icon_y)                     /* NULL icon data = no-op */
     ui_sprite(L->icon_x, L->icon_y, ITEM_ICON_W, ITEM_ICON_H, app_item_icon(id));
@@ -367,6 +382,21 @@ static void draw_desc(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
  * art rung is a cheap, stateless lookup, so this costs nothing extra when
  * PDNA_BAG_ART_COMPILED; the ROM rung genuinely redecodes every time, which is
  * the price of correctness against the interleaved item-icon decoder. */
+/* One A press on a PC-items row. Key items are refused (they stay in the Bag); id 0 clears + compacts; the
+ * store is pk_pc_set (qty 1..999, no gaps). Returns true when the list changed. */
+static bool pc_edit(uint8_t* sb1, PkGame game, int sel) {
+  uint16_t id = pick_item(pk_pc_item(sb1, game, sel));
+  if (id == 0) return pk_pc_set(sb1, game, sel, 0, 0);
+  if (id == 0xFFFF) return false;
+  if (pk_item_pocket(id) == POCKET_KEY) { snd_deny(); bag_msg(PDNA_P471_PCITEMS, UI_WARN, PDNA_P471_PCITEMS_KEY, 0); return false; }
+  uint16_t cq = pk_pc_qty(sb1, game, sel);
+  uint32_t q = bag_number("QUANTITY", (cq >= 1 && cq <= PK_PC_MAX_QTY) ? cq : 1, PK_PC_MAX_QTY);
+  if (q == 0) return false;
+  bool ok = pk_pc_set(sb1, game, sel, id, (uint16_t)q);
+  if (!ok) { snd_deny(); bag_msg(PDNA_P471_PCITEMS, UI_WARN, "Cannot store that.", 0); }
+  return ok;
+}
+
 bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
   if (game < 0 || game > 2 || !bag_bg(game, female).blob) return false; /* defensive: callers gate on bag_bg() */
   const BagLayout* L = &BAG_LAYOUTS[game];
@@ -378,14 +408,14 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
   perf_span_begin("bag");
 
   for (;;) {
-    int cap = pk_pocket_cap(game, pocket);
+    int cap = bagv_cap(game, pocket);
     if (sel >= cap) sel = cap - 1;
     if (sel < top)             { top = sel; list = true; }
     if (sel >= top + BROWS(L)) { top = sel - (BROWS(L) - 1); list = true; }
 
     if (full) {                                  /* whole chrome (entry / after picker+dialogs) */
       bg_restore(bag_bg(game, female), 0, 0, BAG_BG_W, BAG_BG_H);   /* 20 LZ77 pages ROM->VRAM */
-      bag_rest(L, game, female, pocket);         /* bg bakes the CLOSED bag; show the pocket open */
+      bag_rest(L, game, female, bagv_sprite(pocket));         /* bg bakes the CLOSED bag; show the pocket open */
       if (L->foot_y) {                           /* only where the chrome leaves a free strip */
         /* 1-row backing strip (#333): the hints sit on the wall's stripes otherwise */
         ui_fill_rect(L->foot_x - 2, L->foot_y - 1, 26 * 8 + 4, 9, UI_PANEL);
@@ -426,14 +456,17 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
     else if (k & KEY_DOWN) sel++;                /* clamped to cap-1 above */
     else if (k & (KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT)) {   /* switch POCKET (game: d-pad too) */
       snd_tab();
-      pocket = (pocket + ((k & (KEY_R | KEY_RIGHT)) ? 1 : POCKET_COUNT - 1)) % POCKET_COUNT;
+      pocket = (pocket + ((k & (KEY_R | KEY_RIGHT)) ? 1 : POCKET_PC)) % (POCKET_PC + 1);
       sel = top = 0; prev_sel = -1; list = true;
       /* BACKLOG #103 (speed): a pocket switch is a screen-enter in miniature (pocket anim +
        * header + list + desc), so it gets its own span, closed by the same first-paint hook
        * once the repaint below the loop top has run. */
       perf_first_paint = true; perf_span_begin("bag.pocket");
-      pocket_anim(bag_bg(game, female), L, game, female, pocket);  /* closed bag pops + the pocket opens */
+      pocket_anim(bag_bg(game, female), L, game, female, bagv_sprite(pocket));  /* closed bag pops + the pocket opens */
       draw_header(bag_bg(game, female), L, pocket);
+    } else if ((k & KEY_A) && pocket == POCKET_PC) {   /* PC items: same picker + quantity, plaintext store */
+      if (pc_edit(sb1, game, sel)) dirty = true;
+      full = true;
     } else if (k & KEY_A) {                      /* the plain tab's edit powers, verbatim */
       uint16_t cur = pk_bag_item(sb1, game, pocket, sel);
       uint16_t id = pick_item(cur);
