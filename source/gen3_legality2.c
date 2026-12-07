@@ -103,6 +103,12 @@ __attribute__((weak)) void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f,
   (void)m; (void)f; if (R) R->hooks_absent |= PK2_HOOK_EVO;
 }
 
+/* Availability family (E7 hatched coherence, E8 obtainable in origin game). Absent is
+ * silent: it does not set hooks_absent, the core rows already stand on their own. */
+__attribute__((weak)) void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  (void)m; (void)f; (void)R;
+}
+
 /* ---- small helpers -------------------------------------------------------- */
 
 /* Visible length of a Gen-3 name field: glyphs before the 0xFF terminator.
@@ -514,6 +520,7 @@ void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
   pk2_hook_moves(m, &f, R);
   pk2_hook_encounter(m, &f, R);
   pk2_hook_evolution(m, &f, R);
+  pk2_hook_avail(m, &f, R);
   if (flags & PK2_RUN_PIDIV) pk2_hook_pidiv(m, &f, R);
 
   R->grade = R->n_invalid ? PK2_ILLEGAL : R->n_suspect ? PK2_QUESTIONABLE : PK2_LEGAL;
