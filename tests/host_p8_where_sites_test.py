@@ -192,15 +192,18 @@ def check_b494(d):
     ua = unknown_arm(fb) or ""
     if "app_commit_note(CW_KEEP);" not in ua: bad.append("PC UNKNOWN arm lacks CW_KEEP")
     ti = fb.find("case SF_WHERE_TARGET")
-    if ti < 0 or "app_commit_note(CW_KEEP);" not in fb[ti:fb.find("default:", ti)]: bad.append("PC TARGET arm lacks CW_KEEP")
+    if ti < 0 or "app_commit_note(CW_KEEP | CW_TARGET);" not in fb[ti:fb.find("default:", ti)]: bad.append("PC TARGET arm lacks CW_KEEP | CW_TARGET")
+    if "CW_TARGET" in ua: bad.append("CW_TARGET in the PC UNKNOWN arm")
     fi = fb.find('"FLASH WRITE FAILED"')
     if fi < 0 or "app_commit_note(CW_KEEP);" not in fb[max(0, fi - 120):fi]: bad.append("the flash-fail branch lacks CW_KEEP")
+    if fi >= 0 and "CW_TARGET" in fb[max(0, fi - 120):fi]: bad.append("CW_TARGET before the FLASH WRITE FAILED panel")
     bu = unknown_arm(body(bk, "box_save_rename_triage") or "") or ""
     if "app_commit_note(CW_KEEP);" not in bu: bad.append("Bank UNKNOWN arm lacks CW_KEEP")
     n = 0
     for f in (mn, bk, bx):
         n += f.count("app_commit_note(CW_KEEP);")
-    if n != 4: bad.append(f"CW_KEEP at {n} sites, expected exactly 4")
+    n2 = sum(f.count("app_commit_note(CW_KEEP | CW_TARGET);") for f in (mn, bk, bx))
+    if n != 3 or n2 != 1: bad.append(f"CW_KEEP at {n} sites (expected exactly 3) and CW_KEEP | CW_TARGET at {n2} (expected exactly 1)")
     for w in ("SF_WHERE_TMP_AND_OLD", "SF_WHERE_TMP_ONLY"):             # never in the revert arms
         i = fb.find("case " + w)
         if i >= 0 and "CW_KEEP" in fb[i:fb.find("break;", i)]: bad.append(f"CW_KEEP in {w}")
@@ -215,6 +218,9 @@ def check_b494(d):
     i1, i2, i3 = rb.find("app_commit_watch_begin();"), rb.find("src->commit()"), rb.find("app_commit_watch_end()")
     if not (0 <= i1 < i2 < i3): bad.append("release_box_all: begin/commit/end out of order")
     if "if (!ok && !(cw & CW_KEEP)) {" not in rb or rb.find("memcpy(recs, bak", i3) < 0: bad.append("the memcpy is not guarded by CW_KEEP")
+    t = rb.find("if (cw & CW_TARGET) ok = true;")
+    if not (rb.find("app_pc_release_undone();") < t < rb.find("if (!ok && (cw & CW_PANEL)) return;")): bad.append("B503: `if (cw & CW_TARGET) ok = true;` is not after the revert block and before the CW_PANEL return")
+    if "else if (!(cw & CW_TARGET)) snd_save();" not in rb: bad.append("B503: the sound is not guarded by CW_TARGET")
     if "if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();" not in rb: bad.append("the re-stage is not PC-scope + CW_STAGED")
     if "if (!ok && (cw & CW_PANEL)) return;" not in rb or rb.find("RELEASE FAILED") < rb.find("CW_PANEL)) return"): bad.append("the RELEASE FAILED panel is not guarded by CW_PANEL")
     sb = body(bk, "banksrc_commit") or ""                               # B501 finding 2
@@ -284,6 +290,11 @@ def main():
         ("B504 read-error panel", "IO -> DIVERGED", "pdna_main.c", "k == JRN_E_IO || k == JRN_E_VERIFY", "k == JRN_E_DIVERGED || k == JRN_E_VERIFY"),
         ("B504 read-error panel", "STOPPED dropped", "pdna_main.c", " || k == JRN_E_STOPPED) {   /* B504", ") {   /* B504"),
         ("B504 read-error panel", "arm strings back to NOFIT", "pdna_main.c", "PDNA_REAPPLY_IO_L1, PDNA_REAPPLY_IO_L2", "PDNA_REAPPLY_NOFIT_L1, PDNA_REAPPLY_NOFIT_L2"),
+        ("B494 release", "CW_TARGET added to the UNKNOWN note", "pdna_main.c", "        app_commit_note(CW_KEEP);\n        msg_wait(PDNA_SAVE_UNKNOWN_TITLE", "        app_commit_note(CW_KEEP | CW_TARGET);\n        msg_wait(PDNA_SAVE_UNKNOWN_TITLE"),
+        ("B494 release", "CW_TARGET added to the flash-fail note", "pdna_main.c", "    app_commit_note(CW_KEEP);\n    msg_wait(\"FLASH WRITE FAILED\"", "    app_commit_note(CW_KEEP | CW_TARGET);\n    msg_wait(\"FLASH WRITE FAILED\""),
+        ("B494 release", "TARGET note back to plain KEEP", "pdna_main.c", "app_commit_note(CW_KEEP | CW_TARGET);", "app_commit_note(CW_KEEP);"),
+        ("B494 release", "ok = true above the revert block", "pdna_box.c", "  if (!ok && !(cw & CW_KEEP)) {", "  if (cw & CW_TARGET) ok = true;\n  if (!ok && !(cw & CW_KEEP)) {"),
+        ("B494 release", "sound guard back to else snd_save", "pdna_box.c", "else if (!(cw & CW_TARGET)) snd_save();", "else snd_save();"),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:

@@ -2218,7 +2218,7 @@ static bool app_save_finalize(void) {
         break;
       case SF_WHERE_TARGET:                        /* it IS on the card; only unconfirmed */
         siprintf(l1, "%.30s looks correct", nm);
-        app_commit_note(CW_KEEP);
+        app_commit_note(CW_KEEP | CW_TARGET);
         msg_wait("UNCONFIRMED", UI_WARN, l1, PDNA_GBEDIT_UNCONFIRMED_L2);
         break;
       default:                                     /* neither name matches: use the backup */

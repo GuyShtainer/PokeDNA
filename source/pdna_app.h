@@ -446,7 +446,8 @@ bool app_party_mon_menu(int slot, int footer_y, bool allow_move_to_box,
  * the same read-only-cart denial app_party_overlay shows. */
 void msg_wait(const char* title, uint16_t col, const char* l1, const char* l2);
 /* B494: commit-watch (pdna_main.c). begin arms, notes accumulate only while armed, end returns the bits and clears. */
-enum { CW_ARMED = 1, CW_PANEL = 2, CW_KEEP = 4, CW_STAGED = 8 };
+/* TARGET: the PC save is on the card, only unconfirmed: release_box_all shows RELEASED after UNCONFIRMED */
+enum { CW_ARMED = 1, CW_PANEL = 2, CW_KEEP = 4, CW_STAGED = 8, CW_TARGET = 16 };
 void app_commit_watch_begin(void);
 void app_commit_note(uint8_t b);
 uint8_t app_commit_watch_end(void);

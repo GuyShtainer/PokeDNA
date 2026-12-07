@@ -3612,8 +3612,9 @@ static void release_box_all(BoxSource* src, int box) {
     memcpy(recs, bak, sizeof bak);
     if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();
   }
+  if (cw & CW_TARGET) ok = true;                     /* B503: the bytes are on the card; the PC stays dirty, so the next save rewrites them */
   if (!ok && (cw & CW_PANEL)) return;                 /* the save panel already told the user */
-  if (ok) snd_save(); else snd_error();
+  if (!ok) snd_error(); else if (!(cw & CW_TARGET)) snd_save();   /* B503: the UNCONFIRMED panel already played snd_error (pdna_main.c:2205) */
   ui_clear();
   ui_panel(20, 54, 200, 56, UI_PANEL, ok ? UI_OK : UI_WARN);
   ui_text(30, 64, ok ? UI_OK : UI_WARN, ok ? "RELEASED" : "RELEASE FAILED");
