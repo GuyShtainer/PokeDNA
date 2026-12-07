@@ -411,6 +411,15 @@ static void t_chain_versions(void) {
   CHECK(jrn_chain_record(&j, "Twelve", 0, blk, NREG) == JRN_OK && j.tail_seg == 3u && hdr_ver_of(3) == JRN_SEG_VER3 && hdr_ver_of(2) == JRN_SEG_VER2, "(d) the 12-record chain re-stamped the empty spare v3 and skipped the v2 tail: tail %u vers %u/%u", j.tail_seg, hdr_ver_of(2), hdr_ver_of(3));
   card_remount();
   CHECK(jopen(&j, K) == JRN_OK && !j.foreign && j.tail_seg == 3u, "(d) reopens live");
+  /* (e) the boundary: 8 records fit v2, 9 need v3 (M1 mutant: `need = n > JRN_CHAIN_V2_MAX + 1u`) */
+  world(&j);
+  gen_runs(1, 8u * 225u, 6); mkblk(blk);
+  CHECK(jrn_chain_record(&j, "Eight", 0, blk, NREG) == JRN_OK && j.tail_seg == 2u && hdr_ver_of(2) == JRN_SEG_VER2,
+        "(e) an 8-record chain stamps the v1 spare v2: ver %u", hdr_ver_of(2));
+  world(&j);
+  gen_runs(1, 8u * 225u + 1u, 6); mkblk(blk);
+  CHECK(jrn_chain_record(&j, "Nine", 0, blk, NREG) == JRN_OK && j.tail_seg == 2u && hdr_ver_of(2) == JRN_SEG_VER3,
+        "(e) a 9-record chain stamps the v1 spare v3: ver %u", hdr_ver_of(2));
 }
 
 /* ---- step 3: undo / redo of a chain --------------------------------------------------------------------------------------------- */
