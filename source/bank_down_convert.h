@@ -16,7 +16,11 @@
  * writes straight into the Gen-3 PC box through `src`; bank_down_convert_gb writes
  * straight into the mounted Game Boy session through gbs_insert/gb_persist) -- the
  * caller's only remaining job is to consume the Bank origin (pdna_box.c decision 11). */
-typedef enum { BANK_DOWN_REFUSED = 0, BANK_DOWN_LANDED = 1, BANK_DOWN_CONVERTED = 2 } BankDownResult;
+/* P471 B1: BANK_DOWN_NEEDS_TARGET -- gb_bank_down_g3 returns it having written NOTHING (no card byte,
+ * no ledger entry, no bag change): the held item needs a Bank Pokemon to be given to first. The box
+ * screen then picks a Bank Pokemon and re-issues the drop. No caller handles it yet (B2-2 wires it). */
+typedef enum { BANK_DOWN_REFUSED = 0, BANK_DOWN_LANDED = 1, BANK_DOWN_CONVERTED = 2,
+               BANK_DOWN_NEEDS_TARGET = 3 } BankDownResult;
 
 /* ============================================================================
  * PURE cores -- no FatFs, no tonc/sys.h, host-testable (tests/host_xferdown_test.c).

@@ -806,3 +806,17 @@ bool gen3_edit_roundtrip_ok(const uint8_t* rec, bool is_party) {
   gen3_edit_commit(&e, out);
   return memcmp(rec, out, is_party ? 100 : 80) == 0;
 }
+
+/* P471 B1: see gen3_edit.h. pk_decode_mon() is the one validity rule (it returns false for an empty
+ * slot and flags a checksum failure as a Bad Egg), so a record it will not show as a real mon is
+ * never rewritten. */
+bool g3_rec_set_held_item(uint8_t rec80[80], uint16_t item) {
+  PkMon pm;
+  if (rec80 == NULL) return false;
+  if (!pk_decode_mon(rec80, false, &pm) || pm.isBadEgg) return false;
+  EditMon em;
+  gen3_edit_load(rec80, false, &em);
+  em_set_item(&em, item);
+  gen3_edit_commit(&em, rec80);
+  return true;
+}

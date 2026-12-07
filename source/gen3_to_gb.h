@@ -97,6 +97,27 @@ G3GbItemOutcome g3gb_item_ladder(uint8_t dst_gen, uint16_t g3_item,
                                  int items_count, int items_cap,
                                  int pc_count, int pc_cap, uint8_t* g1_item_out);
 
+/* P471 B1: the destination ROWS a held item can be sent to when its Gen-3 mon is dropped on a Game
+ * Boy save (plan 4.B). `listed` = rows shown, `enabled` = the subset that can be chosen (a row that
+ * is listed but not enabled is shown greyed: bag/PC full, no parcel room, Mail, no Bank target).
+ * gb_item = the Game Boy item id for KEEP / BAG / PC (0 when no counterpart exists).
+ * NOTE: the two functions are DEFINED in item_home.c (not gen3_to_gb.c): g3_item_is_mail lives in
+ * gen3_clip.c, and ~30 host tests link gen3_to_gb.c without it. */
+enum {
+  ITEMDST_KEEP = 1u << 0,    /* stays on the Gen-2 mon (case A) */
+  ITEMDST_BAG = 1u << 1,     /* the Game Boy bag */
+  ITEMDST_PC = 1u << 2,      /* the Game Boy item PC */
+  ITEMDST_BANKMON = 1u << 3, /* held by a Bank Pokemon */
+  ITEMDST_G3PCMON = 1u << 4, /* given to a Gen-3 PC mon (via the parcel) */
+  ITEMDST_G3BAG = 1u << 5,   /* the Gen-3 bag (via the parcel) */
+  ITEMDST_G3PC = 1u << 6     /* the Gen-3 item PC (via the parcel) */
+};
+typedef struct { uint8_t listed, enabled; uint8_t gb_item; } G3GbItemDests;
+G3GbItemDests g3gb_item_dests(uint8_t dst_gen, uint16_t g3_item, bool bag_room, bool pc_room,
+                              bool parcel_room, bool bank_has_target);
+/* rows[] gets the ITEMDST_* bit of each listed row in display order; returns the count (0..7). */
+int g3gb_item_dest_rows(const G3GbItemDests* d, uint8_t rows[7]);
+
 typedef enum {
   G3GB_OK = 0,
   G3GB_ERR_ARG,          /* NULL pointer or an unrecognised `gen`                      */

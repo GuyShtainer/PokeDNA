@@ -79,6 +79,10 @@ void gen3_build_mon(uint16_t species, uint8_t lvl, uint32_t pid, uint32_t otId,
 bool gen3_species_can_hatch(uint16_t species);
 void em_set_species(EditMon* e, uint16_t species);           /* re-derive stats; caller re-checks gender/ability */
 void em_set_item(EditMon* e, uint16_t item);
+/* P471 B1: set the held item on one 80-byte box record in place (load + em_set_item + commit,
+ * so the per-mon checksum is recomputed). Returns false and leaves rec80 UNTOUCHED when the record
+ * does not decode: checksum failure, all-zero (empty) or a Bad Egg. */
+bool g3_rec_set_held_item(uint8_t rec80[80], uint16_t item);
 void em_set_move(EditMon* e, int i, uint16_t move);          /* also sets PP to the move's base PP,
                                                               * and clears the slot's PP Ups */
 void em_set_pp(EditMon* e, int i, uint8_t pp);               /* CURRENT PP, raw (see the .c) */
