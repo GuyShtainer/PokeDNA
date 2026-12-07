@@ -204,12 +204,95 @@ static void test_set_held_item(void) {
   CHECK(!g3_rec_set_held_item(bad, 13) && memcmp(bad, keep, 80) == 0, "Bad Egg flag -> false, untouched");
 }
 
+/* ---- P471 B1 step 2: g3gb_item_dests / g3gb_item_dest_rows ------------------ */
+
+static int rows_eq(const G3GbItemDests* d, const uint8_t* want, int n) {
+  uint8_t rows[7] = {0};
+  int got = g3gb_item_dest_rows(d, rows);
+  if (got != n) return 0;
+  for (int i = 0; i < n; i++) if (rows[i] != want[i]) return 0;
+  return 1;
+}
+
+static void test_dests(void) {
+  printf("-- 6. g3gb_item_dests: plan 4.B rows (P471 B1) --\n");
+  uint16_t a = 0, b1 = 0, e2 = 0, mail_a = 0;   /* case A, Gen-1-travels, Gen-2 E (no g2), mail */
+  for (uint16_t it = 1; it < 400; it++) {
+    if (g3_item_is_mail(it)) { if (!mail_a && item_g3_to_g2(it)) mail_a = it; continue; }
+    if (!a && item_g3_to_g2(it) && g3gb_item_to_gb1(it)) a = it;
+    if (!e2 && item_g3_to_g2(it) == 0) e2 = it;
+  }
+  b1 = a;
+  CHECK(a && e2, "found a case-A item (%u) and a no-counterpart item (%u)", a, e2);
+  if (mail_a == 0) mail_a = 121;                /* ORANGE MAIL: the pure Mail predicate is what is under test */
+  CHECK(g3_item_is_mail(mail_a), "mail probe %u is Mail", mail_a);
+
+  /* case A (Gen 2): KEEP, BAG, PC, BANKMON, G3PCMON; all enabled with room */
+  G3GbItemDests d = g3gb_item_dests(GB_GEN2, a, true, true, true, true);
+  static const uint8_t rowsA[5] = { ITEMDST_KEEP, ITEMDST_BAG, ITEMDST_PC, ITEMDST_BANKMON, ITEMDST_G3PCMON };
+  CHECK(rows_eq(&d, rowsA, 5), "case A rows are KEEP,BAG,PC,BANKMON,G3PCMON");
+  CHECK(d.listed == d.enabled && d.gb_item == item_g3_to_g2(a), "case A: all enabled, gb_item = the Gen-2 id (%u)", d.gb_item);
+
+  /* Gen 1 with a counterpart: no KEEP */
+  d = g3gb_item_dests(GB_GEN1, b1, true, true, true, true);
+  static const uint8_t rowsB[4] = { ITEMDST_BAG, ITEMDST_PC, ITEMDST_BANKMON, ITEMDST_G3PCMON };
+  CHECK(rows_eq(&d, rowsB, 4) && d.gb_item == g3gb_item_to_gb1(b1), "Gen-1 rows are BAG,PC,BANKMON,G3PCMON, gb_item = Gen-1 id");
+
+  /* case E: Gen 2 no counterpart, and Gen 1 for the same */
+  d = g3gb_item_dests(GB_GEN2, e2, true, true, true, true);
+  static const uint8_t rowsE[4] = { ITEMDST_G3BAG, ITEMDST_G3PC, ITEMDST_G3PCMON, ITEMDST_BANKMON };
+  CHECK(rows_eq(&d, rowsE, 4) && d.listed == d.enabled && d.gb_item == 0, "case E (Gen 2): G3BAG,G3PC,G3PCMON,BANKMON");
+  d = g3gb_item_dests(GB_GEN1, e2, true, true, true, true);
+  CHECK(rows_eq(&d, rowsE, 4), "case E (Gen 1): same rows");
+  /* Gen-2 item with a g2 id but none in Gen 1: Gen-1 E */
+  for (uint16_t it = 1; it < 400; it++)
+    if (!g3_item_is_mail(it) && item_g3_to_g2(it) && !g3gb_item_to_gb1(it)) {
+      d = g3gb_item_dests(GB_GEN1, it, true, true, true, true);
+      CHECK(rows_eq(&d, rowsE, 4), "Gen-1 E with a Gen-2 id (%u): E rows", it);
+      break;
+    }
+
+  /* bag full / pc full: still listed, not enabled */
+  d = g3gb_item_dests(GB_GEN2, a, false, true, true, true);
+  CHECK((d.listed & ITEMDST_BAG) && !(d.enabled & ITEMDST_BAG) && (d.enabled & ITEMDST_PC), "bag full: BAG listed, not enabled");
+  d = g3gb_item_dests(GB_GEN2, a, true, false, true, true);
+  CHECK((d.listed & ITEMDST_PC) && !(d.enabled & ITEMDST_PC) && (d.enabled & ITEMDST_BAG), "pc full: PC listed, not enabled");
+  /* parcel full: G3* disabled, case A unaffected, case E G3 rows greyed */
+  d = g3gb_item_dests(GB_GEN2, e2, true, true, false, true);
+  CHECK(!(d.enabled & (ITEMDST_G3BAG | ITEMDST_G3PC | ITEMDST_G3PCMON)) && (d.enabled & ITEMDST_BANKMON) && (d.listed & ITEMDST_G3BAG), "parcel full: G3* disabled, BANKMON still on");
+  d = g3gb_item_dests(GB_GEN2, a, true, true, false, true);
+  CHECK(!(d.enabled & ITEMDST_G3PCMON) && (d.enabled & ITEMDST_KEEP), "parcel full (case A): G3PCMON off, KEEP on");
+  /* no Bank target */
+  d = g3gb_item_dests(GB_GEN2, a, true, true, true, false);
+  CHECK((d.listed & ITEMDST_BANKMON) && !(d.enabled & ITEMDST_BANKMON), "no Bank target: BANKMON listed, disabled");
+  /* mail disables BANKMON and G3PCMON */
+  d = g3gb_item_dests(GB_GEN2, mail_a, true, true, true, true);
+  CHECK(!(d.enabled & (ITEMDST_BANKMON | ITEMDST_G3PCMON)), "mail: BANKMON and G3PCMON disabled");
+  d = g3gb_item_dests(GB_GEN2, 122, true, true, true, true);
+  CHECK(!(d.enabled & (ITEMDST_BANKMON | ITEMDST_G3PCMON)) && (d.listed & ITEMDST_BANKMON), "mail 122 (E path): BANKMON/G3PCMON disabled, still listed");
+  /* no item / unknown generation */
+  d = g3gb_item_dests(GB_GEN2, 0, true, true, true, true);
+  CHECK(d.listed == 0 && d.enabled == 0 && g3gb_item_dest_rows(&d, (uint8_t[7]){0}) == 0, "no item: no rows");
+  d = g3gb_item_dests(7, a, true, true, true, true);
+  CHECK(d.listed == 0, "unknown generation: no rows");
+  /* enabled is always a subset of listed */
+  int sub = 1;
+  for (uint16_t it = 0; it < 400; it++)
+    for (int m = 0; m < 16; m++)
+      for (uint8_t g = 1; g <= 2; g++) {
+        d = g3gb_item_dests(g, it, m & 1, m & 2, m & 4, m & 8);
+        if (d.enabled & (uint8_t)~d.listed) sub = 0;
+      }
+  CHECK(sub, "enabled is a subset of listed for every item/room combination");
+}
+
 int main(void) {
   test_known_pairs();
   test_full_reexpansion();
   test_key_items_never_returned();
   test_ladder();
   test_set_held_item();
+  test_dests();
 
   /* F6 (xfer-items fix pass review): mutation M5 ("drop the reverse g2_count
    * ambiguity check in item_g2_to_g1") used to be a printed claim here, not a test --
