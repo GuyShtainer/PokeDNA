@@ -11012,8 +11012,10 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
       if (stop && stop[0]) { siprintf(l2, "Stops at %.20s: redo by hand.", stop); }
       else siprintf(l2, "Save on exit to keep them.");
       msg_wait("RE-APPLIED", UI_OK, l1, l2);
+    } else if (k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED) {   /* B504: a card fault, nothing applied and nothing discarded (jrn_app.c:829, :835): the next open offers the steps again */
+      msg_wait("NOT RE-APPLIED", UI_WARN, PDNA_REAPPLY_IO_L1, PDNA_REAPPLY_IO_L2);
     } else {
-      msg_wait("NOT RE-APPLIED", UI_WARN, "The saved steps no longer fit", "this save. Nothing changed.");
+      msg_wait("NOT RE-APPLIED", UI_WARN, PDNA_REAPPLY_NOFIT_L1, PDNA_REAPPLY_NOFIT_L2);
     }
     return;
   }

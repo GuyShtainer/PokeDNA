@@ -152,6 +152,29 @@ def check_b492(d):
     if not re.search(r"void pdna_bank_next_commit_reverts\(void\);", hd): bad.append("setter not declared in pdna_bank.h")
     return bad
 
+def check_b504(d):
+    """B504 (lane p6-ui): a card fault at the load-time re-apply (IO / VERIFY / STOPPED: nothing applied, nothing discarded) says
+    "Could not read the card." and not "no longer fit"; the NOFIT pair stays for the generic arm, after it."""
+    bad = []
+    mn = d["pdna_main.c"]
+    m = re.search(r'app_journal_offer\(uint32_t n, uint32_t avail, const char\* stop\) \{', mn)
+    if not m: return ["app_journal_offer not found"]
+    i = mn.index('{', m.end() - 1); dp = 0; end = None
+    for j in range(i, len(mn)):
+        if mn[j] == '{': dp += 1
+        elif mn[j] == '}':
+            dp -= 1
+            if dp == 0: end = j; break
+    fb = mn[i:end + 1]
+    a = fb.find("k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED")
+    if a < 0: return ["the read-error arm (k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED) is missing"]
+    nx = fb.find("} else {", a)
+    if "PDNA_REAPPLY_IO_L1, PDNA_REAPPLY_IO_L2" not in fb[a:nx if nx >= 0 else len(fb)]: bad.append("the read-error arm does not show PDNA_REAPPLY_IO_L1/L2")
+    f = fb.find("PDNA_REAPPLY_NOFIT_L1")
+    if f < 0 or f < a: bad.append("the NOFIT msg_wait is missing or comes before the read-error arm")
+    if "The saved steps no longer fit" in mn: bad.append("the literal NOFIT wording is back in pdna_main.c")
+    return bad
+
 def check_b494(d):
     """B494 (lane p470-release): release-all keeps ONE rule on PC, Bank and Game Boy. Pins the commit-watch state, the 4 KEEP
     sites, the STAGED note's order, the revert step, and release_box_all's begin/commit/end + guards."""
@@ -206,7 +229,7 @@ def load():
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492), ("B494 release", check_b494)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492), ("B494 release", check_b494), ("B504 read-error panel", check_b504)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -257,6 +280,10 @@ def main():
         ("B494 release", "meta panel back inside the watch", "pdna_bank.c", "    const uint8_t cw = app_commit_watch_end();\n    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);\n    if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", "    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);"),
         ("B494 release", "meta panel shown but watch never re-armed", "pdna_bank.c", " if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", ""),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
+        ("B504 read-error panel", "arm deleted", "pdna_main.c", "    } else if (k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED) {", "    } else if (0) {"),
+        ("B504 read-error panel", "IO -> DIVERGED", "pdna_main.c", "k == JRN_E_IO || k == JRN_E_VERIFY", "k == JRN_E_DIVERGED || k == JRN_E_VERIFY"),
+        ("B504 read-error panel", "STOPPED dropped", "pdna_main.c", " || k == JRN_E_STOPPED) {   /* B504", ") {   /* B504"),
+        ("B504 read-error panel", "arm strings back to NOFIT", "pdna_main.c", "PDNA_REAPPLY_IO_L1, PDNA_REAPPLY_IO_L2", "PDNA_REAPPLY_NOFIT_L1, PDNA_REAPPLY_NOFIT_L2"),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:

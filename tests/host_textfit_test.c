@@ -206,6 +206,11 @@ int main(void) {
   /* pdna_main.c — post-export toast: msg_wait draws l2 via ui_ptext_fit(28, 92, 184, ..) */
   PF("rec2mp4 (PC) renders it to MP4.", 28, 184);
   PF(SF_ALIAS_STR, 28, 184);   /* msg_wait line 2: a refused write names the failing card (P8 4330, D7) */
+  /* p6-ui B504: the re-apply panels (app_journal_offer msg_wait) */
+  PF(PDNA_REAPPLY_IO_L1, 28, 184);  PF(PDNA_REAPPLY_IO_L2, 28, 184);
+  PF(PDNA_REAPPLY_NOFIT_L1, 28, 184);  PF(PDNA_REAPPLY_NOFIT_L2, 28, 184);
+  /* p6-ui B500: History no-rows lines (pdna_hist.c, x=8) */
+  PF(PDNA_HIST_GAP_L1, 8, 232);  PF(PDNA_HIST_GAP_L2, 8, 232);
   /* pdna_pk.c msg(): line 2 must be drawn proportionally fitted (184 px). The same 28 chars in sys8 are 252 px (P8-AN D1). */
   chkv_min("D1 sys8 draw of SF_ALIAS_STR would overflow (so the fit call is load-bearing)", 28 + (int)strlen(SF_ALIAS_STR) * SYS8_W, SCR_W + 1);
   { char src[16384]; size_t n = 0; FILE* pf = fopen("source/pdna_pk.c", "rb");
