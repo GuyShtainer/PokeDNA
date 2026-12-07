@@ -240,7 +240,7 @@ static void t_gap_is_a_floor(void) {
   poke(100, 4, 0x5A);                                                     /* A: region 5 */
   CHECK(img_stage_sections(&F, &R, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc), "A");
   CHECK(jrn_flush(&J) == JRN_OK, "flush A");
-  poke(G3_SECTOR_DATA_SIZE, 2300, 0x33);                                  /* B: 2,300 contiguous bytes = 11 records > JRN_CHAIN_MAX */
+  poke(G3_SECTOR_DATA_SIZE, (JRN_CHAIN_MAX + 1u) * 225u, 0x33);          /* B: 3,825 contiguous bytes = 17 records > JRN_CHAIN_MAX */
   (void)img_stage_sections(&F, &R, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc);
   CHECK(R.state == IREC_GAP, "B could not be recorded: state %d", R.state);
   poke(2u * G3_SECTOR_DATA_SIZE + 50, 4, 0x77);                           /* C: region 7 */
@@ -2000,6 +2000,24 @@ static void t_bulk_chain_funnel(void) {
   CHECK(jrn_undo(&J, &R.img, 0) == JRN_E_NOTHING, "nothing below the chain");
 }
 
+/* P470 B500 A: a full-box Release all (30 x 80 B = 2,400 changed bytes, a chain of 9..16 records) is ONE recorded, undoable step. */
+static void t_full_box_release(void) {
+  JrnRec rec;
+  uint8_t filled[PCB];
+  uint32_t i;
+  for (i = 0; i < 2400u; i++) pc[4u + i] = (uint8_t)(1u + i % 251u);
+  CHECK(img_stage_sections(&F, &R, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc), "stage the full box");
+  CHECK(jrn_flush(&J) == JRN_OK && R.state == IREC_OK, "the filled box is recorded: state %d", R.state);
+  memcpy(filled, pc, sizeof filled);
+  memset(pc + 4, 0, 2400);                                                /* Release all: 30 slots x 80 B back to zero */
+  CHECK(img_stage_sections(&F, &R, sv, slot, G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, pc), "stage Release all");
+  CHECK(R.state == IREC_OK && R.state != IREC_GAP && R.lost == 0, "Release all IS recorded (not a GAP): state %d lost %u", R.state, (unsigned)R.lost);
+  CHECK(jrn_find(&J, jrn_tip(&J), &rec) == 0 && rec.kind == JRN_KIND_STEP && rec.aux >= 9u && rec.aux <= JRN_CHAIN_MAX, "the tip is a chain head with aux in 9..16 (aux %u)", (unsigned)rec.aux);
+  CHECK(pc_equals(pc), "the zeros are in the image");
+  CHECK(jrn_undo(&J, &R.img, 0) == JRN_OK && pc_equals(filled), "ONE undo restores the 2,400 bytes byte-equal");
+  CHECK(jrn_redo(&J, &R.img, 0) == JRN_OK && pc_equals(pc), "ONE redo gives the zeros again");
+}
+
 /* The same through the app half (jrnapp, which binds R.chain = the rumble-paused hook): History shows the chain as ONE row, undo/redo press
  * once per chain, and after a power cut the load-time offer counts and re-applies it as ONE step. */
 static void t_chain_through_app(void) {
@@ -2682,6 +2700,7 @@ int main(int argc, char** argv) {
     CHECK(world(file), "world"); t_crossed_floors_offer();
     CHECK(world(file), "world"); t_gap_is_a_floor();
     CHECK(world(file), "world"); t_bulk_chain_funnel();
+    CHECK(world(file), "world"); t_full_box_release();
     CHECK(world(file), "world"); t_diverged_is_a_floor();
     CHECK(world(file), "world"); t_diverged_untouched_region();
     CHECK(world(file), "world"); t_scope_is_one_step();
