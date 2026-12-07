@@ -3605,7 +3605,9 @@ static void release_box_all(BoxSource* src, int box) {
   memcpy(bak, recs, sizeof bak);
   for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species) memset(recs + (uint32_t)s * 80, 0, 80);
   app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */
+  if (src->scope == BOXSCOPE_PC) app_step_name("Release all"); /* P470 p6-fix F3: History/undo toast say "Release all", not "Box move" (one-shot, cleared in stage_now) */
   bool ok = src->commit();                            /* PC: verified g_pc write (+ backup); bank: box file */
+  app_step_name(NULL);                                /* guards the failure path: the name must not leak into the next step */
   const uint8_t cw = app_commit_watch_end();
   if (!ok && !(cw & CW_KEEP)) {                       /* revert: EZ writes have no retry — never leave the
                                                        * zeroed box live for a later save to persist */

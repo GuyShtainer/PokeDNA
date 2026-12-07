@@ -229,6 +229,8 @@ def check_b494(d):
     rb = body(bx, "release_box_all") or ""                              # L1.5
     i1, i2, i3 = rb.find("app_commit_watch_begin();"), rb.find("src->commit()"), rb.find("app_commit_watch_end()")
     if not (0 <= i1 < i2 < i3): bad.append("release_box_all: begin/commit/end out of order")
+    j1, j2 = rb.find('if (src->scope == BOXSCOPE_PC) app_step_name("Release all");'), rb.find("app_step_name(NULL);")
+    if not (0 <= i1 < j1 < i2 < j2 < i3): bad.append('F3: release_box_all lacks app_step_name("Release all") before and app_step_name(NULL) after the commit')
     if "if (!ok && !(cw & CW_KEEP)) {" not in rb or rb.find("memcpy(recs, bak", i3) < 0: bad.append("the memcpy is not guarded by CW_KEEP")
     t = rb.find("if (cw & CW_TARGET) ok = true;")
     if not (rb.find("app_pc_release_undone();") < t < rb.find("if (!ok && (cw & CW_PANEL)) return;")): bad.append("B503: `if (cw & CW_TARGET) ok = true;` is not after the revert block and before the CW_PANEL return")
@@ -292,9 +294,10 @@ def main():
         ("B494 release", "STAGED note above the refusals", "pdna_main.c", "  app_commit_note(CW_STAGED);\n  bool ok = app_commit_block(", "  bool ok = app_commit_block("),
         ("B494 release", "re-stage dropped", "pdna_box.c", "if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();", ""),
         ("B494 release", "CW_PANEL guard dropped", "pdna_box.c", "  if (!ok && (cw & CW_PANEL)) return;", ""),
+        ("B494 release", "Release all label dropped", "pdna_box.c", '  if (src->scope == BOXSCOPE_PC) app_step_name("Release all");', ""),
         ("B494 release", "memcpy unguarded", "pdna_box.c", "if (!ok && !(cw & CW_KEEP)) {", "if (!ok) {"),
         ("B494 release", "revert step without the flush", "pdna_main.c", "  app_step_end();\n  (void)jrnapp_flush();\n}\n\n/* ---- borrowed", "  app_step_end();\n}\n\n/* ---- borrowed"),
-        ("B494 release", "watch begun after the commit", "pdna_box.c", "  app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */\n  bool ok = src->commit();", "  bool ok = src->commit();\n  app_commit_watch_begin();"),
+        ("B494 release", "watch begun after the commit", "pdna_box.c", "  app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */\n  if (src->scope == BOXSCOPE_PC) app_step_name(\"Release all\");", "  if (src->scope == BOXSCOPE_PC) app_step_name(\"Release all\");\n  app_commit_watch_begin();"),
         ("B494 release", "meta panel back inside the watch", "pdna_bank.c", "    const uint8_t cw = app_commit_watch_end();\n    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);\n    if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", "    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);"),
         ("B494 release", "meta panel shown but watch never re-armed", "pdna_bank.c", " if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", ""),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
