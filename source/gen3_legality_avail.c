@@ -1,0 +1,106 @@
+/* Availability checks for the Legality V2 catalogue (pure C, no tonc/FatFs).
+ *
+ *  E7  hatched coherence: Pk2Facts.is_hatched, but every species of the evolution
+ *      family is egg group 15 Undiscovered in both groups, so nothing could have
+ *      laid the egg. The family is walked to its base first: a baby (Pichu) or a
+ *      middle stage (Nidorina) is Undiscovered on its own and still hatches.
+ *  E8  obtainable in the origin game: for a whole-family-Undiscovered species
+ *      (legendaries, Unown), metGame must be a game that wild-encounters or script-places
+ *      it. Only judged where the ROM-generated tables hold positive evidence for the
+ *      species in SOME retail game: Mew, Celebi, Jirachi, Deoxys, Lugia, Ho-oh and the
+ *      Raikou trio have no wild or script row anywhere (events / C-code roamers), and
+ *      Latias / Latios roam in Emerald and FRLG by CreateRoamerMon, which no table
+ *      lists. Those are never accused. */
+#include "gen3_legality2.h"
+#include "gen3_daycare.h"
+#include "evolutions.h"
+#include "encounters.h"
+#include "statics.h"
+#include "data_tables.h"
+
+#define AV_FAMILY_MAX   16   /* largest real family is 9 (Eevee); the cap bounds every loop */
+#define AV_EGG_UNDISC   15
+#define AV_MET_MARKER   0xFD /* 0xFD special egg, 0xFE in-game trade, 0xFF fateful */
+#define AV_GAME_FIRST   1
+#define AV_GAME_LAST    5
+#define AV_NAT_LATIAS   380
+#define AV_NAT_LATIOS   381
+
+static bool av_undisc(uint16_t sp) {
+  return pk_egg_group(sp, 0) == AV_EGG_UNDISC && pk_egg_group(sp, 1) == AV_EGG_UNDISC;
+}
+
+/* Base form of `sp`: follow links that evolve INTO the species, at most 8 hops. */
+static uint16_t av_base(uint16_t sp) {
+  const int n = pk_evo_count();
+  for (int hop = 0; hop < 8; hop++) {
+    uint16_t up = 0;
+    for (int i = 0; i < n; i++) {
+      const PkEvoLink* r = pk_evo_row(i);
+      if (r && r->into == sp) { up = r->from; break; }
+    }
+    if (!up) return sp;
+    sp = up;
+  }
+  return sp;
+}
+
+/* True iff every species descending from `base` (inclusive) is Undiscovered. Iterative
+ * walk over a fixed stack; a family larger than the cap answers false (never accuse). */
+static bool av_family_undisc(uint16_t base) {
+  uint16_t stack[AV_FAMILY_MAX];
+  int top = 0;
+  int seen = 0;
+  stack[top++] = base;
+  while (top > 0) {
+    uint16_t sp = stack[--top];
+    if (++seen > AV_FAMILY_MAX) return false;
+    if (!av_undisc(sp)) return false;
+    const PkEvoLink* out = 0;
+    int k = pk_evo_list(sp, &out);
+    for (int i = 0; i < k; i++) {
+      if (top >= AV_FAMILY_MAX) return false;
+      stack[top++] = out[i].into;
+    }
+  }
+  return true;
+}
+
+static bool av_game_has(uint8_t g, uint16_t sp) {
+  uint8_t unk = 0;
+  uint8_t w = pk_wild_games(sp, &unk);
+  return ((w >> (g - 1)) & 1u) || pk_static_any(g, sp) == PK_STATIC_YES;
+}
+
+static bool av_any_evidence(uint16_t sp) {
+  for (uint8_t g = AV_GAME_FIRST; g <= AV_GAME_LAST; g++)
+    if (av_game_has(g, sp)) return true;
+  return false;
+}
+
+static void av_hatched(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  if (!f->is_hatched || f->is_gc) return;
+  if (m->metGame < AV_GAME_FIRST || m->metGame > AV_GAME_LAST) return;
+  if (av_family_undisc(av_base(m->species)))
+    pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Hatched, but it cannot breed.");
+}
+
+static void av_origin(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  if (f->is_egg || f->is_hatched || f->is_gc || f->fateful) return;
+  if (m->metLocation >= AV_MET_MARKER) return;
+  if (m->metGame < AV_GAME_FIRST || m->metGame > AV_GAME_LAST) return;
+  if (!pk_wild_have_data() || !pk_static_have_data()) return;
+  if (!av_family_undisc(av_base(m->species))) return;
+  uint16_t nat = pk_national_no(m->species);
+  if (nat == AV_NAT_LATIAS || nat == AV_NAT_LATIOS) return;   /* roamers: C code */
+  if (!av_any_evidence(m->species)) return;                   /* event-only: no data */
+  if (!av_game_has(m->metGame, m->species))
+    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not found in its origin game.");
+}
+
+void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  if (!m || !f || !R) return;
+  if (!f->species_ok || !pk_evo_have_data()) return;
+  av_hatched(m, f, R);
+  av_origin(m, f, R);
+}

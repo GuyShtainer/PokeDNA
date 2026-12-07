@@ -178,5 +178,9 @@ void pk2_hook_pidiv(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
  * source/evolutions.h (git-ignored generated table), which is why it is a hook and
  * not a core check — a build without the table must go SILENT, not clean. */
 void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
+/* pk2_hook_avail (source/gen3_legality_avail.c): E7 a mon that claims to be hatched
+ * but whose whole evolution family is egg group Undiscovered, and E8 a legendary-class
+ * species the origin game never hands out. Both PK2_SUSPECT, both silent without data. */
+void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
 
 #endif /* GEN3_LEGALITY2_H */

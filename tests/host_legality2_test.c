@@ -1,7 +1,8 @@
 /* Host test for the Legality V2 check catalogue (gen3_legality2.c).
  *   cc -std=c11 -I source tests/host_legality2_test.c source/gen3_save.c source/gen3_mon.c \
- *      source/gen3_box.c source/gen3_legality2.c source/gen3_edit.c source/gen3_daycare.c source/data_tables.c \
- *      -o /tmp/hl2
+ *      source/gen3_box.c source/gen3_legality2.c source/gen3_legality_avail.c source/evolutions.c \
+ *      source/encounters.c source/statics.c source/gen3_edit.c source/gen3_daycare.c source/data_tables.c \
+ *      source/ui_font.c -o /tmp/hl2
  *   /tmp/hl2 /path/to/Emerald.sav /path/to/Ruby.sav ...
  *
  * Every argument is a save to check; with none it falls back to one fixture.
@@ -29,6 +30,7 @@
 #include "gen3_edit.h"
 #include "gen3_legality2.h"
 #include "data_tables.h"
+#include "ui_font.h"
 
 static int g_fail = 0;
 #define CHECK(c, msg) do { if (!(c)) { printf("  !! FAIL: %s\n", msg); g_fail++; } } while (0)
@@ -518,6 +520,51 @@ static void negatives(void) {
     CHECK(strlen(R.row[i].text) < PK2_TEXT_LEN, "every row fits the fixed buffer");
 }
 
+
+/* ---- E7 / E8 pins (source/gen3_legality_avail.c) --------------------------- */
+#define E7_TEXT "Hatched, but it cannot breed."
+#define E8_TEXT "Not found in its origin game."
+#define AV_MAX_PX 184   /* budget from the brief; the legality line is measured in the report */
+
+static int text_px(const char* t) {
+  int w = 0;
+  for (; *t; t++) w += ui_font_w[(unsigned char)*t - 32];
+  return w;
+}
+static uint16_t internal_of(uint16_t nat) {
+  for (uint16_t s = 1; s <= 411; s++) if (pk_national_no(s) == nat) return s;
+  return 0;
+}
+/* a mon of national species `nat`, met at level `lvl` in game `game`, location 0x10 */
+static Pk2Report avail_check(Fix* x, uint16_t nat, uint8_t lvl, uint8_t game) {
+  uint16_t sp = internal_of(nat);
+  CHECK(sp != 0, "national species resolves to an internal id");
+  fix_new(x, sp, 50);
+  em_set_metlevel(&x->e, lvl);
+  em_set_metgame(&x->e, game);
+  em_set_metloc(&x->e, 0x10);
+  return fix_check(x);
+}
+static void avail_pins(void) {
+  Fix x; Pk2Report R;
+  printf("  E7/E8 widths: E7 %d px, E8 %d px\n", text_px(E7_TEXT), text_px(E8_TEXT));
+  CHECK(text_px(E7_TEXT) <= AV_MAX_PX && text_px(E8_TEXT) <= AV_MAX_PX, "E7/E8 literals fit the pixel budget");
+  CHECK(text_px(E7_TEXT) == 147 && text_px(E8_TEXT) == 136, "E7/E8 widths match the brief");
+  R = avail_check(&x, 150, 0, 3); want(&R, E7_TEXT, PK2_SUSPECT, "hatched Mewtwo");
+  R = avail_check(&x, 172, 0, 3); want_absent(&R, E7_TEXT, "hatched Pichu (baby, family walk)");
+  R = avail_check(&x, 31, 0, 3);  want_absent(&R, E7_TEXT, "hatched Nidoqueen (family has Nidoran)");
+  R = avail_check(&x, 150, 30, 3); want_absent(&R, E7_TEXT, "caught Mewtwo is not hatched");
+  R = avail_check(&x, 382, 45, 4); want(&R, E8_TEXT, PK2_SUSPECT, "Kyogre met in FireRed");
+  CHECK(R.n_invalid == 0, "E8 is never INVALID");
+  R = avail_check(&x, 383, 45, 2); want_absent(&R, E8_TEXT, "Groudon from Ruby static");
+  R = avail_check(&x, 201, 25, 4); want_absent(&R, E8_TEXT, "Unown wild in FireRed");
+  R = avail_check(&x, 201, 25, 3); want(&R, E8_TEXT, PK2_SUSPECT, "Unown met in Emerald");
+  R = avail_check(&x, 151, 30, 3); want_absent(&R, E8_TEXT, "Mew has no table row: never accused");
+  R = avail_check(&x, 381, 40, 3); want_absent(&R, E8_TEXT, "Latios roams in Emerald: never accused");
+  fix_new(&x, internal_of(382), 45); em_set_metlevel(&x.e, 45); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, 0xFE);
+  R = fix_check(&x); want_absent(&R, E8_TEXT, "in-game trade marker is exempt");
+}
+
 /* ---- main ----------------------------------------------------------------- */
 
 int main(int argc, char** argv) {
@@ -551,6 +598,12 @@ int main(int argc, char** argv) {
 
   printf("\n== negative tests (deliberately broken records) ==\n");
   negatives();
+  printf("\n== E7/E8 availability pins ==\n");
+  avail_pins();
+  for (int i = 0; i < g_ntally; i++) {
+    CHECK(strcmp(g_tally[i].text, E7_TEXT) != 0, "golden gate: zero E7 on the corpus");
+    CHECK(strcmp(g_tally[i].text, E8_TEXT) != 0, "golden gate: zero E8 on the corpus");
+  }
 
   printf("\n%s: %d failure(s)\n", g_fail ? "FAIL" : "OK", g_fail);
   return g_fail ? 1 : 0;
