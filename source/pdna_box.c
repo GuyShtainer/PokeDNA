@@ -179,6 +179,28 @@ static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon ou
     if (bc_is_native(recs + (uint32_t)s * 80)) pdna_native_cell_decode(recs + (uint32_t)s * 80, &out[s], hint ? &hint[s] : 0);
   if (src->is_bank) app_bank_hide_pending(box, out);              /* LAST — pdna_main.c:2158 */
 }
+/* P471 A (2880): the cell class of one raw record. A native Bank cell is never BAD/DMG (it decodes through
+ * its own stand-in), so only a plain Gen-3 cell is classified. */
+static G3CellClass box_cell_class(const uint8_t* rec80) {
+  return bc_is_native(rec80) ? G3C_MON : g3_cell_class(rec80);
+}
+
+/* P471 A: box_decode marks each displayed cell's class in g_box[].nameFlags (bits the decoder never sets), so
+ * the panel and the cell chip read it without decoding again. Only a cell that decodes as empty or bad is
+ * re-classified; a valid mon costs nothing. */
+#define BOXF_BAD 0x40u
+#define BOXF_DMG 0x80u
+static void box_mark_classes(const uint8_t* recs) {
+  for (int s = 0; s < G3_BOX_SLOTS; s++) {
+    g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG));
+    if (g_box[s].species && !g_box[s].isBadEgg) continue;
+    G3CellClass c = box_cell_class(recs + (uint32_t)s * 80);
+    if (c == G3C_BAD) g_box[s].nameFlags |= BOXF_BAD;
+    else if (c == G3C_DMG) g_box[s].nameFlags |= BOXF_DMG;
+  }
+}
+static bool box_cell_protected(int s) { return (g_box[s].nameFlags & (BOXF_BAD | BOXF_DMG)) != 0; }
+
 static void box_decode(BoxSource* src, const uint8_t* recs, int box) {
   uint8_t hint[G3_BOX_SLOTS];
   box_decode_to(src, recs, box, g_box, hint);
@@ -219,28 +241,6 @@ static void box_occupancy(BoxSource* src, int box, const uint8_t* recs, uint8_t 
     occ[s] = (!g3_cell_writable(recs + (uint32_t)s * 80) || bc_is_native(recs + (uint32_t)s * 80) ||
              (src->is_bank && app_bank_slot_pending(box, s))) ? 1 : 0;
 }
-
-/* P471 A (2880): the cell class of one raw record. A native Bank cell is never BAD/DMG (it decodes through
- * its own stand-in), so only a plain Gen-3 cell is classified. */
-static G3CellClass box_cell_class(const uint8_t* rec80) {
-  return bc_is_native(rec80) ? G3C_MON : g3_cell_class(rec80);
-}
-
-/* P471 A: box_decode marks each displayed cell's class in g_box[].nameFlags (bits the decoder never sets), so
- * the panel and the cell chip read it without decoding again. Only a cell that decodes as empty or bad is
- * re-classified; a valid mon costs nothing. */
-#define BOXF_BAD 0x40u
-#define BOXF_DMG 0x80u
-static void box_mark_classes(const uint8_t* recs) {
-  for (int s = 0; s < G3_BOX_SLOTS; s++) {
-    g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG));
-    if (g_box[s].species && !g_box[s].isBadEgg) continue;
-    G3CellClass c = box_cell_class(recs + (uint32_t)s * 80);
-    if (c == G3C_BAD) g_box[s].nameFlags |= BOXF_BAD;
-    else if (c == G3C_DMG) g_box[s].nameFlags |= BOXF_DMG;
-  }
-}
-static bool box_cell_protected(int s) { return (g_box[s].nameFlags & (BOXF_BAD | BOXF_DMG)) != 0; }
 
 /* P471 A: a drop (or a pick) onto a Bad Egg / damaged slot is refused BEFORE anything is written, with the
  * reason on screen. Returns true when refused. */
