@@ -200,6 +200,12 @@ static void box_mark_classes(const uint8_t* recs) {
   }
 }
 static bool box_cell_protected(int s) { return (g_box[s].nameFlags & (BOXF_BAD | BOXF_DMG)) != 0; }
+/* P471 A: the same predicate straight from a record (release-all decodes into its own list, not g_box). */
+static bool box_rec_protected(const uint8_t* rec) {
+  if (bc_is_native(rec)) return false;
+  const G3CellClass c = g3_cell_class(rec);
+  return c == G3C_BAD || c == G3C_DMG;
+}
 
 static void box_decode(BoxSource* src, const uint8_t* recs, int box) {
   uint8_t hint[G3_BOX_SLOTS];
@@ -2468,10 +2474,10 @@ static bool box_set_held(uint8_t* recs, int slot, uint16_t item) {
  * box_set_held() would then have to refuse the put-back and strand the item on
  * the cursor mid-carry. */
 static int item_home(const uint8_t* recs) {
-  if (s_item_from >= 0 && g_box[s_item_from].species && !g_box[s_item_from].heldItem &&
+  if (s_item_from >= 0 && g_box[s_item_from].species && !g_box[s_item_from].heldItem && !box_cell_protected(s_item_from) &&
       !bc_is_native(recs + (uint32_t)s_item_from * 80)) return s_item_from;
   for (int s = 0; s < 30; s++)
-    if (g_box[s].species && !g_box[s].heldItem && !bc_is_native(recs + (uint32_t)s * 80)) return s;
+    if (g_box[s].species && !g_box[s].heldItem && !box_cell_protected(s) && !bc_is_native(recs + (uint32_t)s * 80)) return s;
   return -1;
 }
 
@@ -3146,7 +3152,7 @@ static void update_select(int a, int b) {
   uint8_t sel[G3_BOX_SLOTS]; int cnt = 0;
   for (int s = 0; s < G3_BOX_SLOTS; s++) sel[s] = 0;
   for (int r = r0; r <= r1; r++) for (int c = c0; c <= c1; c++)
-    if (g_box[g3_slot(r, c)].species) { sel[g3_slot(r, c)] = 1; cnt++; }
+    if (g_box[g3_slot(r, c)].species && !box_cell_protected(g3_slot(r, c))) { sel[g3_slot(r, c)] = 1; cnt++; }   /* P471 A: a Bad Egg / damaged slot is never swept */
   boxoam_select_mark(sel);
   draw_select_footer(cnt);
 }
@@ -3636,7 +3642,7 @@ static void release_box_all(BoxSource* src, int box) {
   PkMon list[G3_BOX_SLOTS];
   box_decode_to(src, recs, box, list, 0);
   int total = 0;
-  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species) total++;
+  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species && !box_rec_protected(recs + (uint32_t)s * 80)) total++;   /* P471 A: never a Bad Egg / damaged slot */
   if (total == 0) {
     snd_deny();
     ui_clear();
@@ -3651,7 +3657,7 @@ static void release_box_all(BoxSource* src, int box) {
   static uint8_t EWRAM_BSS bak[G3_BOX_SLOTS][80];     /* pre-clear snapshot: a failed commit must
                                                        * leave RAM matching the card ("Nothing changed.") */
   memcpy(bak, recs, sizeof bak);
-  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species) memset(recs + (uint32_t)s * 80, 0, 80);
+  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species && !box_rec_protected(recs + (uint32_t)s * 80)) memset(recs + (uint32_t)s * 80, 0, 80);
   app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */
   if (src->scope == BOXSCOPE_PC) app_step_name("Release all"); /* P470 p6-fix F3: History/undo toast say "Release all", not "Box move" (one-shot, cleared in stage_now) */
   bool ok = src->commit();                            /* PC: verified g_pc write (+ backup); bank: box file */

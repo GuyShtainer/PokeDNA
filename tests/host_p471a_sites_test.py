@@ -15,8 +15,8 @@ Checks:
      `dstrec[0] | dstrec[1]`.
   3. drop_held calls box_refuse_protected( BEFORE its first 80-byte memcpy (so before the swap, the GEN3 arm
      dispatch and the Bank arms); the CM_MOVE pick and the tap-grab refuse a protected cell before start_carry.
-  4. release-all and select keep skipping species-0 cells (their `list[s].species` / `g_box[...].species` tests
-     are untouched: a Bad Egg or damaged slot is deleted only from its own menu).
+  4. release-all, select and item-give skip every protected cell via box_rec_protected / box_cell_protected,
+     including a Bad Egg with a non-zero garbage species: it is deleted only from its own menu.
   5. app_mon_menu classifies with g3_cell_class and whitelists RELEASE/CANCEL for a protected cell; app_release
      asks the Bad Egg / damaged-slot question.
 """
@@ -122,9 +122,13 @@ def check_all(box, main, gen12):
     need(g12 is not None and "g3_cell_writable(dstrec)" in g12.group(1), "gen12 16(h) does not use g3_cell_writable(dstrec)")
     need("dstrec[0] | dstrec[1]" not in gen12, "gen12 still has the species-only `dstrec[0] | dstrec[1]` test")
 
-    # release-all / select keep skipping species-0 cells
-    need(re.search(r"if\s*\(list\[s\]\.species\)\s*memset\(recs", box) is not None, "release-all no longer skips species-0 cells")
-    need(re.search(r"if\s*\(g_box\[g3_slot\(r,\s*c\)\]\.species\)\s*\{\s*sel\[", box) is not None, "select no longer skips species-0 cells")
+    # release-all, select and item-give skip every protected cell (a Bad Egg is deleted only when the user chooses it)
+    need(re.search(r"if\s*\(list\[s\]\.species\s*&&\s*!box_rec_protected\(recs[^;]*?\)\)\s*total\+\+", box) is not None, "release-all counts a protected cell")
+    need(re.search(r"if\s*\(list\[s\]\.species\s*&&\s*!box_rec_protected\(recs[^;]*?\)\)\s*memset\(recs", box) is not None, "release-all clears a protected cell")
+    need(re.search(r"g_box\[g3_slot\(r,\s*c\)\]\.species\s*&&\s*!box_cell_protected\(g3_slot\(r,\s*c\)\)\)\s*\{\s*sel\[", box) is not None, "select takes a protected cell")
+    ih = body(box, "item_home")
+    need(ih.count("box_cell_protected(") >= 2, "item-give can pick a protected cell")
+    need("box_rec_protected" in box and "g3_cell_class(rec)" in body(box, "box_rec_protected"), "box_rec_protected is not the shared g3_cell_class predicate")
 
     mm = body(main, "app_mon_menu")
     need("g3_cell_class(rec)" in mm, "app_mon_menu does not classify with g3_cell_class")
@@ -147,6 +151,12 @@ def main():
 
     # self-mutation: each mutant must be reported
     mutants = [
+        ("release-all sweeps a protected cell",
+         lambda b, m, g: (b.replace("if (list[s].species && !box_rec_protected(recs + (uint32_t)s * 80)) memset(", "if (list[s].species) memset(", 1), m, g)),
+        ("select takes a protected cell",
+         lambda b, m, g: (b.replace(" && !box_cell_protected(g3_slot(r, c))", "", 1), m, g)),
+        ("item-give picks a protected cell",
+         lambda b, m, g: (b.replace(" && !box_cell_protected(s) && !bc_is_native(", " && !bc_is_native(", 1), m, g)),
         ("box_occupancy reverted to species ||",
          lambda b, m, g: (b.replace("occ[s] = (!g3_cell_writable(recs + (uint32_t)s * 80) ||",
                                     "occ[s] = (g_box[s].species ||", 1), m, g)),

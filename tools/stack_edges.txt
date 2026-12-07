@@ -494,7 +494,8 @@ BoxXferOps.accept_down @12 in bank_down_dispatch,bank_down_dispatch.constprop.0,
 # function), so it is declared by SITE COUNT instead of by offset: app_mon_menu has 3
 # distinct `commit(...)` call sites today (artless/normal: 3; delta-artless disassembles to 4 -- hence `delta-artless=4`, P450 F1) (the A_TAKEITEM/A_GIVEITEM cases plus one more
 # app_commit_with_dex instantiation the compiler didn't merge); app_paste_gb_merge has 1.
-app_mon_menu argsites=3 delta-artless=4 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
+# P471 A: GCC inlining variance of app_commit_with_dex copies, no new commit() path.
+app_mon_menu argsites=3 nor-artless=4 delta-artless=5 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 app_paste_gb_merge argsites=1 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 
 # BACKLOG #54 review fix F2: the new app_mon_menu_readonly() call site F2 added to
