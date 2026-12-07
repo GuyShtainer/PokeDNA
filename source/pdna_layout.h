@@ -2824,4 +2824,12 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
   return read_failed && card_write_failed;
 }
 
+/* ---- P470 p6-ui: B504 read-error re-apply panel, B500 History gap state (msg_wait x=28 clamp 184; History rows x=8 clamp 232) ---- */
+#define PDNA_REAPPLY_IO_L1     "Could not read the card."
+#define PDNA_REAPPLY_IO_L2     "Nothing changed. Reopen to retry."
+#define PDNA_REAPPLY_NOFIT_L1  "The saved steps no longer fit"
+#define PDNA_REAPPLY_NOFIT_L2  "this save. Nothing changed."
+#define PDNA_HIST_GAP_L1       "One step could not be recorded."
+#define PDNA_HIST_GAP_L2       "Edits after it are recorded here."
+
 #endif /* PDNA_LAYOUT_H */

@@ -2218,7 +2218,7 @@ static bool app_save_finalize(void) {
         break;
       case SF_WHERE_TARGET:                        /* it IS on the card; only unconfirmed */
         siprintf(l1, "%.30s looks correct", nm);
-        app_commit_note(CW_KEEP);
+        app_commit_note(CW_KEEP | CW_TARGET);
         msg_wait("UNCONFIRMED", UI_WARN, l1, PDNA_GBEDIT_UNCONFIRMED_L2);
         break;
       default:                                     /* neither name matches: use the backup */
@@ -10922,6 +10922,7 @@ static int aur_from_rc(int rc) {
 }
 
 bool app_undo_live(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_OK; }
+bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_GAP; }   /* B500: a step could not be recorded; the chord still works (app_undo_redo allows JA_GAP) */
 bool app_undo_stopped(void) { return jrnapp_stopped(); }
 static bool EWRAM_BSS s_hist_told;   /* B474: the history-off notice was already shown for this save open (cleared by both opens) */
 bool app_history_failed(void) { if (s_hist_told || !app_can_edit() || !jrnapp_start_failed(&g_rec)) return false; s_hist_told = true; return true; }
@@ -11012,8 +11013,10 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
       if (stop && stop[0]) { siprintf(l2, "Stops at %.20s: redo by hand.", stop); }
       else siprintf(l2, "Save on exit to keep them.");
       msg_wait("RE-APPLIED", UI_OK, l1, l2);
+    } else if (k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED) {   /* B504: a card fault, nothing applied and nothing discarded (jrn_app.c:829, :835): the next open offers the steps again */
+      msg_wait("NOT RE-APPLIED", UI_WARN, PDNA_REAPPLY_IO_L1, PDNA_REAPPLY_IO_L2);
     } else {
-      msg_wait("NOT RE-APPLIED", UI_WARN, "The saved steps no longer fit", "this save. Nothing changed.");
+      msg_wait("NOT RE-APPLIED", UI_WARN, PDNA_REAPPLY_NOFIT_L1, PDNA_REAPPLY_NOFIT_L2);
     }
     return;
   }

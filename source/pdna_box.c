@@ -2369,7 +2369,7 @@ static bool box_undo_scope(const BoxSource* src) {   /* #234 s4: also the RESIDE
   return src && ((src->scope == BOXSCOPE_PC && !src->is_bank) || (src->scope == BOXSCOPE_GB && pdna_gen12_resident()));
 }
 static bool footer_undo(const BoxSource* src) {
-  return box_undo_scope(src) && app_undo_live();
+  return box_undo_scope(src) && (app_undo_live() || app_undo_gap());
 }
 
 /* P470 B472: the title row's two key gates, ONE definition shared by the key handlers and the footer legend. */
@@ -3612,8 +3612,9 @@ static void release_box_all(BoxSource* src, int box) {
     memcpy(recs, bak, sizeof bak);
     if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();
   }
+  if (cw & CW_TARGET) ok = true;                     /* B503: the bytes are on the card; the PC stays dirty, so the next save rewrites them */
   if (!ok && (cw & CW_PANEL)) return;                 /* the save panel already told the user */
-  if (ok) snd_save(); else snd_error();
+  if (!ok) snd_error(); else if (!(cw & CW_TARGET)) snd_save();   /* B503: the UNCONFIRMED panel already played snd_error (pdna_main.c:2205) */
   ui_clear();
   ui_panel(20, 54, 200, 56, UI_PANEL, ok ? UI_OK : UI_WARN);
   ui_text(30, 64, ok ? UI_OK : UI_WARN, ok ? "RELEASED" : "RELEASE FAILED");
@@ -4840,8 +4841,8 @@ static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bo
     return BCA_CHANGED;                                      /* the image DID change (app_undo_redo re-derived + latched it): the caller re-fetches */
   } else if (rc == AUR_HALF) {                               /* #315: a refused rollback left HALF a swap -- a consistent state, a WARNING, never the success toast */
     /* #339: a second press only helps while the journal can still step. A write fault that stopped it (app_undo_stopped, or the
-     * recorder off/stopped via app_undo_live) makes every later press "History is off" -- so the line must not promise one. */
-    const bool retry = app_undo_live() && !app_undo_stopped();
+     * recorder off/stopped via app_undo_live, or in the gap state) makes every later press "History is off" -- so the line must not promise one. */
+    const bool retry = (app_undo_live() || app_undo_gap()) && !app_undo_stopped();
     chord_refuse("HALF A SWAP", "Only half of the swap moved.", retry ? "Press again, or check the card." : "History is off: check the card.");
     *need_full = true; s_oam_reload = true;
     return BCA_CHANGED;                                      /* the image DID change, but it is a CONSISTENT half state (not a TORN: no latch): the caller re-fetches */

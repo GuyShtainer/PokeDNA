@@ -446,7 +446,8 @@ bool app_party_mon_menu(int slot, int footer_y, bool allow_move_to_box,
  * the same read-only-cart denial app_party_overlay shows. */
 void msg_wait(const char* title, uint16_t col, const char* l1, const char* l2);
 /* B494: commit-watch (pdna_main.c). begin arms, notes accumulate only while armed, end returns the bits and clears. */
-enum { CW_ARMED = 1, CW_PANEL = 2, CW_KEEP = 4, CW_STAGED = 8 };
+/* TARGET: the PC save is on the card, only unconfirmed: release_box_all shows RELEASED after UNCONFIRMED */
+enum { CW_ARMED = 1, CW_PANEL = 2, CW_KEEP = 4, CW_STAGED = 8, CW_TARGET = 16 };
 void app_commit_watch_begin(void);
 void app_commit_note(uint8_t b);
 uint8_t app_commit_watch_end(void);
@@ -570,6 +571,7 @@ void app_step_name(const char* name);
 enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF };
 int  app_undo_redo(int dir, char name[25]);
 bool app_undo_live(void);
+bool app_undo_gap(void);   /* B500: recorder in the GAP state (a step could not be recorded; later edits are) */
 bool app_history_failed(void);   /* P470-STRETCH B474: editing is allowed but the history could not start (a card error): the Box footer says so once */
 bool app_undo_stopped(void);   /* #339: the journal latched a failed write -- no second undo/redo press can succeed (HALF dialog wording) */
 /* The history screen's jump: undo/redo along the current branch to `target` (0 = before the first step), stopping at

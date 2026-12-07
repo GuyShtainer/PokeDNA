@@ -152,6 +152,41 @@ def check_b492(d):
     if not re.search(r"void pdna_bank_next_commit_reverts\(void\);", hd): bad.append("setter not declared in pdna_bank.h")
     return bad
 
+def check_b504(d):
+    """B504 (lane p6-ui): a card fault at the load-time re-apply (IO / VERIFY / STOPPED: nothing applied, nothing discarded) says
+    "Could not read the card." and not "no longer fit"; the NOFIT pair stays for the generic arm, after it."""
+    bad = []
+    mn = d["pdna_main.c"]
+    m = re.search(r'app_journal_offer\(uint32_t n, uint32_t avail, const char\* stop\) \{', mn)
+    if not m: return ["app_journal_offer not found"]
+    i = mn.index('{', m.end() - 1); dp = 0; end = None
+    for j in range(i, len(mn)):
+        if mn[j] == '{': dp += 1
+        elif mn[j] == '}':
+            dp -= 1
+            if dp == 0: end = j; break
+    fb = mn[i:end + 1]
+    a = fb.find("k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED")
+    if a < 0: return ["the read-error arm (k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED) is missing"]
+    nx = fb.find("} else {", a)
+    if "PDNA_REAPPLY_IO_L1, PDNA_REAPPLY_IO_L2" not in fb[a:nx if nx >= 0 else len(fb)]: bad.append("the read-error arm does not show PDNA_REAPPLY_IO_L1/L2")
+    f = fb.find("PDNA_REAPPLY_NOFIT_L1")
+    if f < 0 or f < a: bad.append("the NOFIT msg_wait is missing or comes before the read-error arm")
+    if "The saved steps no longer fit" in mn: bad.append("the literal NOFIT wording is back in pdna_main.c")
+    return bad
+
+def check_b500_gap(d):
+    """B500 B (lane p6-ui): the GAP state says so in History, keeps the footer hint, and the HALF A SWAP line may promise a retry."""
+    bad = []
+    h, bx, mn = d["pdna_hist.c"], d["pdna_box.c"], d["pdna_main.c"]
+    if "gp = app_undo_gap()" not in h: bad.append("pdna_hist.c does not read gp = app_undo_gap()")
+    if "gp ? PDNA_HIST_GAP_L1" not in h: bad.append("History line 1 lacks gp ? PDNA_HIST_GAP_L1")
+    if "gp ? PDNA_HIST_GAP_L2" not in h: bad.append("History line 2 lacks gp ? PDNA_HIST_GAP_L2")
+    if "const bool retry = (app_undo_live() || app_undo_gap()) && !app_undo_stopped();" not in bx: bad.append("HALF A SWAP retry line lacks (app_undo_live() || app_undo_gap()) && !app_undo_stopped()")
+    g = body(mn, "app_undo_gap")
+    if g is None or "JA_GAP" not in g: bad.append("app_undo_gap does not test JA_GAP")
+    return bad
+
 def check_b494(d):
     """B494 (lane p470-release): release-all keeps ONE rule on PC, Bank and Game Boy. Pins the commit-watch state, the 4 KEEP
     sites, the STAGED note's order, the revert step, and release_box_all's begin/commit/end + guards."""
@@ -169,15 +204,18 @@ def check_b494(d):
     ua = unknown_arm(fb) or ""
     if "app_commit_note(CW_KEEP);" not in ua: bad.append("PC UNKNOWN arm lacks CW_KEEP")
     ti = fb.find("case SF_WHERE_TARGET")
-    if ti < 0 or "app_commit_note(CW_KEEP);" not in fb[ti:fb.find("default:", ti)]: bad.append("PC TARGET arm lacks CW_KEEP")
+    if ti < 0 or "app_commit_note(CW_KEEP | CW_TARGET);" not in fb[ti:fb.find("default:", ti)]: bad.append("PC TARGET arm lacks CW_KEEP | CW_TARGET")
+    if "CW_TARGET" in ua: bad.append("CW_TARGET in the PC UNKNOWN arm")
     fi = fb.find('"FLASH WRITE FAILED"')
     if fi < 0 or "app_commit_note(CW_KEEP);" not in fb[max(0, fi - 120):fi]: bad.append("the flash-fail branch lacks CW_KEEP")
+    if fi >= 0 and "CW_TARGET" in fb[max(0, fi - 120):fi]: bad.append("CW_TARGET before the FLASH WRITE FAILED panel")
     bu = unknown_arm(body(bk, "box_save_rename_triage") or "") or ""
     if "app_commit_note(CW_KEEP);" not in bu: bad.append("Bank UNKNOWN arm lacks CW_KEEP")
     n = 0
     for f in (mn, bk, bx):
         n += f.count("app_commit_note(CW_KEEP);")
-    if n != 4: bad.append(f"CW_KEEP at {n} sites, expected exactly 4")
+    n2 = sum(f.count("app_commit_note(CW_KEEP | CW_TARGET);") for f in (mn, bk, bx))
+    if n != 3 or n2 != 1: bad.append(f"CW_KEEP at {n} sites (expected exactly 3) and CW_KEEP | CW_TARGET at {n2} (expected exactly 1)")
     for w in ("SF_WHERE_TMP_AND_OLD", "SF_WHERE_TMP_ONLY"):             # never in the revert arms
         i = fb.find("case " + w)
         if i >= 0 and "CW_KEEP" in fb[i:fb.find("break;", i)]: bad.append(f"CW_KEEP in {w}")
@@ -192,6 +230,9 @@ def check_b494(d):
     i1, i2, i3 = rb.find("app_commit_watch_begin();"), rb.find("src->commit()"), rb.find("app_commit_watch_end()")
     if not (0 <= i1 < i2 < i3): bad.append("release_box_all: begin/commit/end out of order")
     if "if (!ok && !(cw & CW_KEEP)) {" not in rb or rb.find("memcpy(recs, bak", i3) < 0: bad.append("the memcpy is not guarded by CW_KEEP")
+    t = rb.find("if (cw & CW_TARGET) ok = true;")
+    if not (rb.find("app_pc_release_undone();") < t < rb.find("if (!ok && (cw & CW_PANEL)) return;")): bad.append("B503: `if (cw & CW_TARGET) ok = true;` is not after the revert block and before the CW_PANEL return")
+    if "else if (!(cw & CW_TARGET)) snd_save();" not in rb: bad.append("B503: the sound is not guarded by CW_TARGET")
     if "if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();" not in rb: bad.append("the re-stage is not PC-scope + CW_STAGED")
     if "if (!ok && (cw & CW_PANEL)) return;" not in rb or rb.find("RELEASE FAILED") < rb.find("CW_PANEL)) return"): bad.append("the RELEASE FAILED panel is not guarded by CW_PANEL")
     sb = body(bk, "banksrc_commit") or ""                               # B501 finding 2
@@ -200,13 +241,13 @@ def check_b494(d):
     return bad
 
 def load():
-    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c", "pdna_box.c", "pdna_bank.h")}
+    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c", "pdna_box.c", "pdna_bank.h", "pdna_hist.c")}
     d["gen_gbfields.py"] = (ROOT / "tools" / "gen_gbfields.py").read_text()
     return d
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492), ("B494 release", check_b494)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492), ("B494 release", check_b494), ("B504 read-error panel", check_b504), ("B500 gap state", check_b500_gap)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -257,6 +298,18 @@ def main():
         ("B494 release", "meta panel back inside the watch", "pdna_bank.c", "    const uint8_t cw = app_commit_watch_end();\n    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);\n    if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", "    msg_wait(PDNA_BANK_META_TITLE, UI_WARN, PDNA_BANK_META_L1, PDNA_BANK_META_L2);"),
         ("B494 release", "meta panel shown but watch never re-armed", "pdna_bank.c", " if (cw) { app_commit_watch_begin(); app_commit_note(cw); }", ""),
         ("B479 wording", "siprintf guard inverted", "pdna_gen12.c", 'if (!xs) siprintf(l1, "Edit is in', 'if (xs) siprintf(l1, "Edit is in'),
+        ("B504 read-error panel", "arm deleted", "pdna_main.c", "    } else if (k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED) {", "    } else if (0) {"),
+        ("B504 read-error panel", "IO -> DIVERGED", "pdna_main.c", "k == JRN_E_IO || k == JRN_E_VERIFY", "k == JRN_E_DIVERGED || k == JRN_E_VERIFY"),
+        ("B504 read-error panel", "STOPPED dropped", "pdna_main.c", " || k == JRN_E_STOPPED) {   /* B504", ") {   /* B504"),
+        ("B504 read-error panel", "arm strings back to NOFIT", "pdna_main.c", "PDNA_REAPPLY_IO_L1, PDNA_REAPPLY_IO_L2", "PDNA_REAPPLY_NOFIT_L1, PDNA_REAPPLY_NOFIT_L2"),
+        ("B494 release", "CW_TARGET added to the UNKNOWN note", "pdna_main.c", "        app_commit_note(CW_KEEP);\n        msg_wait(PDNA_SAVE_UNKNOWN_TITLE", "        app_commit_note(CW_KEEP | CW_TARGET);\n        msg_wait(PDNA_SAVE_UNKNOWN_TITLE"),
+        ("B494 release", "CW_TARGET added to the flash-fail note", "pdna_main.c", "    app_commit_note(CW_KEEP);\n    msg_wait(\"FLASH WRITE FAILED\"", "    app_commit_note(CW_KEEP | CW_TARGET);\n    msg_wait(\"FLASH WRITE FAILED\""),
+        ("B494 release", "TARGET note back to plain KEEP", "pdna_main.c", "app_commit_note(CW_KEEP | CW_TARGET);", "app_commit_note(CW_KEEP);"),
+        ("B494 release", "ok = true above the revert block", "pdna_box.c", "  if (!ok && !(cw & CW_KEEP)) {", "  if (cw & CW_TARGET) ok = true;\n  if (!ok && !(cw & CW_KEEP)) {"),
+        ("B494 release", "sound guard back to else snd_save", "pdna_box.c", "else if (!(cw & CW_TARGET)) snd_save();", "else snd_save();"),
+        ("B500 gap state", "gap line 1 removed", "pdna_hist.c", "gp ? PDNA_HIST_GAP_L1 : ", ""),
+        ("B500 gap state", "retry OR dropped at HALF A SWAP", "pdna_box.c", "const bool retry = (app_undo_live() || app_undo_gap())", "const bool retry = app_undo_live()"),
+        ("B500 gap state", "JA_GAP -> JA_OK", "pdna_main.c", "bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_GAP;", "bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_OK;"),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:

@@ -131,8 +131,9 @@ void pdna_history_screen_rows(JaHist* rows, int max) {
       ui_clear();
       ui_text(4, 2, UI_TITLE, "HISTORY");
       ui_hline(0, 13, UI_SCR_W, UI_BORDER);
-      ui_ptext(8, 40, UI_TEXT, app_undo_live() ? "Nothing recorded in this save yet." : "History is off for this save.");
-      ui_ptext(8, 54, UI_DIM, app_undo_live() ? "Edits you make are recorded here." : "(read-only card, or no journal.)");
+      { const bool lv = app_undo_live(), gp = app_undo_gap();
+        ui_ptext(8, 40, UI_TEXT, lv ? "Nothing recorded in this save yet." : gp ? PDNA_HIST_GAP_L1 : "History is off for this save.");
+        ui_ptext(8, 54, UI_DIM, lv ? "Edits you make are recorded here." : gp ? PDNA_HIST_GAP_L2 : "(read-only card, or no journal.)"); }
       ui_text(4, 152, UI_DIM, "B back");
       (void)h_wait(KEY_B, false);
       return;

@@ -121,7 +121,7 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
         "P5 undo never uses the funnel; re-derives + dirties on success": bool(aur) and "app_stage_sections" not in aur and "img_stage" not in aur
             and "app_journal_rederive()" in aur and "imgf_staged(&g_img)" in aur,
         "P6 pending records are flushed before an undo": bool(jst) and before(jst, "jrn_pending(&s_j)", "jrn_undo("),
-        "P7 footer/chord live only on a Gen-3 PC grid or a resident Game Boy grid": bool(fu) and "box_undo_scope(src)" in fu and "app_undo_live()" in fu
+        "P7 footer/chord live only on a Gen-3 PC grid or a resident Game Boy grid": bool(fu) and "box_undo_scope(src)" in fu and "app_undo_live()" in fu and "app_undo_gap()" in fu
             and bool(us) and "BOXSCOPE_PC" in us and "!src->is_bank" in us and "BOXSCOPE_GB" in us and "pdna_gen12_resident()" in us
             and re.search(r"chord_live\s*=\s*box_undo_scope\(src\)\s*&&\s*app_can_edit\(\)", strip_comments(box)) is not None,
         "P8 History row in the nav table + dispatched": "X(NV_HISTORY" in lay and "case NV_HISTORY:" in main,
@@ -228,7 +228,8 @@ def main() -> int:
     mutant("M-P6 flush-before-undo removed", "jrn", "if (dir < 0 && jrn_pending(&s_j)) (void)jrnapp_flush();", "", "P6")
     mutant("M-P7 chord live on every source", "box", "const bool chord_live = box_undo_scope(src) && app_can_edit();", "const bool chord_live = app_can_edit();", "P7")
     mutant("M-P7b the chord goes live on a read-only Game Boy mount", "box", "(src->scope == BOXSCOPE_GB && pdna_gen12_resident())", "(src->scope == BOXSCOPE_GB)", "P7")
-    mutant("M-P7c the footer hint ignores the journal state", "box", "return box_undo_scope(src) && app_undo_live();", "return box_undo_scope(src);", "P7")
+    mutant("M-P7c the footer hint ignores the journal state", "box", "return box_undo_scope(src) && (app_undo_live() || app_undo_gap());", "return box_undo_scope(src);", "P7")
+    mutant("M-P7d the footer hint ignores the gap state", "box", "(app_undo_live() || app_undo_gap());", "app_undo_live();", "P7")
     mutant("M-P8 History row not dispatched", "main", "case NV_HISTORY: pdna_history_screen(); break;", "", "P8")
     mutant("M-P9 home loop ignores code 6", "main", "if (r == 6) pdna_history_screen();", "", "P9")
     mutant("M-P10 chord_swallow removed", "box", "chord_swallow(&chord);", "", "P10")
