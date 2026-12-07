@@ -57,6 +57,8 @@ const char* sf_status_str(SfStatus s);
 SfStatus sf_alias_heal(const char* victim, const char* keeper);
 /* Forget the D7 "already healed this keeper" memory (a test seam; the cartridge never calls it). */
 void sf_alias_heal_session_reset(void);
+/* Set the session's completed-heal count (a test seam; the cartridge never calls it). */
+void sf_alias_heal_runs_set(uint32_t n);
 
 /* Read an entire file into buf (<= cap). Reports byte count via *out_size. */
 SfStatus sf_read_full(const char* path, uint8_t* buf, uint32_t cap,
