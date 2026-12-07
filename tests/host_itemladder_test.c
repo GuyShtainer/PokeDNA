@@ -9,6 +9,7 @@
  *      source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_save.c \
  *      source/gen3_mon.c source/gen3_box.c source/gen3_edit.c source/gen3_daycare.c \
  *      source/data_tables.c source/evolutions.c source/gb_moves_legal.c \
+ *      source/gen3_clip.c source/item_home.c \
  *      -o /tmp/hitemladder && /tmp/hitemladder
  *
  * No corpus needed -- every case here is a pure decision over the two shipped item
@@ -23,6 +24,10 @@
 #include "gb_bag.h"
 #include "gen3_to_gb.h"
 #include "gb_edit.h"   /* GB_GEN1/GB_GEN2 */
+#include "gen3_edit.h"  /* g3_rec_set_held_item, gen3_build_mon */
+#include "gen3_clip.h"  /* g3_item_is_mail */
+#include "item_home.h"
+#include "item_map_g2g3.h"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \
@@ -164,11 +169,47 @@ static void test_ladder(void) {
   }
 }
 
+/* ---- P471 B1 step 1: g3_rec_set_held_item ---------------------------------- */
+
+static void test_set_held_item(void) {
+  printf("-- 5. g3_rec_set_held_item (P471 B1) --\n");
+  uint8_t rec[80], orig[80];
+  gen3_build_mon(25 /* Pikachu */, 20, 0x11112222u, 0xAAAA0002u, "ITEMTEST", 3, rec);
+  memcpy(orig, rec, 80);
+  uint16_t items[3] = { 0, 13, 0x1FF };
+  for (int k = 0; k < 3; k++) {
+    uint8_t r[80]; memcpy(r, orig, 80);
+    CHECK(g3_rec_set_held_item(r, items[k]), "item %u: a valid record accepts the set", items[k]);
+    PkMon pm;
+    CHECK(pk_decode_mon(r, false, &pm) && !pm.isBadEgg, "item %u: result decodes with a valid checksum", items[k]);
+    CHECK(pm.heldItem == items[k], "item %u: held item reads back (got %u)", items[k], pm.heldItem);
+    EditMon a, b;
+    gen3_edit_load(orig, false, &a); gen3_edit_load(r, false, &b);
+    bool same = true;
+    for (int sb = 0; sb < 4; sb++)
+      for (int i = 0; i < 12; i++) {
+        if (sb == 0 && (i == 2 || i == 3)) continue;   /* the held item word itself */
+        if (a.sub[sb][i] != b.sub[sb][i]) same = false;
+      }
+    CHECK(same, "item %u: every other decrypted byte unchanged", items[k]);
+    CHECK(memcmp(r, orig, 0x1C) == 0 && memcmp(r + 0x1E, orig + 0x1E, 2) == 0, "item %u: plaintext header unchanged", items[k]);
+  }
+  /* bad records: checksum failure, all-zero, Bad Egg flag -> false, untouched */
+  uint8_t bad[80], keep[80];
+  memcpy(bad, orig, 80); bad[0x1C] ^= 0x55; memcpy(keep, bad, 80);
+  CHECK(!g3_rec_set_held_item(bad, 13) && memcmp(bad, keep, 80) == 0, "checksum failure -> false, untouched");
+  memset(bad, 0, 80); memset(keep, 0, 80);
+  CHECK(!g3_rec_set_held_item(bad, 13) && memcmp(bad, keep, 80) == 0, "all-zero -> false, untouched");
+  memcpy(bad, orig, 80); bad[0x13] |= 0x01; memcpy(keep, bad, 80);
+  CHECK(!g3_rec_set_held_item(bad, 13) && memcmp(bad, keep, 80) == 0, "Bad Egg flag -> false, untouched");
+}
+
 int main(void) {
   test_known_pairs();
   test_full_reexpansion();
   test_key_items_never_returned();
   test_ladder();
+  test_set_held_item();
 
   /* F6 (xfer-items fix pass review): mutation M5 ("drop the reverse g2_count
    * ambiguity check in item_g2_to_g1") used to be a printed claim here, not a test --
