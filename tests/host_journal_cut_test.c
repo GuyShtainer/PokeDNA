@@ -224,6 +224,14 @@ static int chain_diff_op(unsigned runs, unsigned len, unsigned region0, const ch
 }
 static int op_chain_a(void) { return chain_diff_op(5, 150, 2, "Bulk edit"); }
 static int op_chain_b(void) { return chain_diff_op(6, 140, 4, "Bulk two"); }
+static int op_chain_big(void) {   /* one run of 2,700 B = 12 records (a full-box Release all is 9..16): the v3 band */
+  Jrn j; uint32_t seq0; int rc = jopen(&j, K);
+  if (rc) return rc;
+  seq0 = j.next_seq;
+  rc = chain_diff_op(1, 12u * 225u, 2, "Release all");
+  if (rc == JRN_OK) CHECK(jopen(&j, K) == JRN_OK && j.next_seq - seq0 >= 9u && j.next_seq - seq0 <= JRN_CHAIN_MAX, "the big chain is 9..16 records: next_seq delta %u", (unsigned)(j.next_seq - seq0));
+  return rc;
+}
 static void su_v2tail(void) { Jrn j; open_prep(&j); CHECK(chain_diff_op(4, 120, 3, "setup chain") == JRN_OK && jopen(&j, K) == JRN_OK && j.tail_seg == 2, "setup: a chain landed in the (v2) segment 2"); }
 static void su_v2full(void) {
   Jrn j; unsigned g;
@@ -235,6 +243,12 @@ static void su_v2full(void) {
 static void mid_retired_spare(uint32_t* out, int* n) {   /* the spare was retired (header zeroed) but not yet re-activated: one intermediate state */
   uint8_t z[JRN_SEG_HDR]; memset(z, 0, sizeof z);
   CHECK(raw_write(K, 2, 0, z, sizeof z) == 0, "mid: zero the spare's header");
+  out[(*n)++] = jr_fingerprint(K, 0, 0);
+}
+
+static void mid_retired_spare3(uint32_t* out, int* n) {   /* the same for spare slot 3 (behind a v2 tail in segment 2) */
+  uint8_t z[JRN_SEG_HDR]; memset(z, 0, sizeof z);
+  CHECK(raw_write(K, 3, 0, z, sizeof z) == 0, "mid: zero spare 3's header");
   out[(*n)++] = jr_fingerprint(K, 0, 0);
 }
 
@@ -258,6 +272,8 @@ static const Scn SCN[] = {
   { "chain -> v1 spare, made v2",   su_prepared,    op_chain_a,       st_default,  0, 0, mid_retired_spare },
   { "chain appended to a v2 tail",  su_v2tail,      op_chain_b,       st_default,  0, 0, 0 },
   { "chain rolls v2 tail -> spare", su_v2full,      op_chain_a,       st_default,  0, 0, 0 },
+  { "big chain -> v1 spare, made v3",      su_prepared, op_chain_big, st_default, 0, 0, mid_retired_spare },
+  { "big chain rolls a v2 tail -> spare made v3", su_v2full, op_chain_big, st_default, 0, 0, mid_retired_spare3 },
   { "undo of a chain (marker)",     su_v2tail,      op_undo_marker,   st_default,  0, 0, 0 },
 };
 #define NSCN ((int)(sizeof SCN / sizeof SCN[0]))

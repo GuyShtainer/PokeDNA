@@ -966,13 +966,30 @@ static void t_seg_max(void) {
   g_jopen_segs = 0;
 }
 
+/* B502 pin: the open's sector-read count on a one-step journal (FAT), measured on the p6-core tree. The open zeroes/scans a ZWINDOW past the
+ * tail (a whole 16-record chain), so a window change shows up here as a number. */
+#define OPEN_READS_PIN 170ul
+static void t_open_read_count(void) {
+  Jrn j; unsigned long r0, w0, reads, writes;
+  card_fresh(FM_FAT); img_fill(1); rd_fattime_hook = jrn_fattime_filter;
+  CHECK(jopen(&j, K) == JRN_OK && jrn_prepare(&j) == JRN_OK, "open read-count: open + prepare");
+  CHECK(stage(&j, "a", 0, 1, 10, 4, fresh_val(1, 10)) == JRN_OK && jrn_flush(&j) == JRN_OK, "open read-count: one step");
+  card_remount();
+  r0 = rd_reads; w0 = rd_writes;
+  CHECK(jopen(&j, K) == JRN_OK, "open read-count: the open");
+  reads = rd_reads - r0; writes = rd_writes - w0;
+  CHECK(reads == OPEN_READS_PIN && writes == 0ul, "open read-count: %lu reads (want %lu), %lu writes (want 0)", reads, OPEN_READS_PIN, writes);
+  printf("  open of a one-step journal: %lu sector reads, %lu writes\n", reads, writes);
+}
+
 /* THE VERSION RULE (bounce ruling 4): a valid-magic + valid-crc header this build does not know is
  * FOREIGN. The whole journal opens read-only with JRN_E_VERSION and nothing is ever zeroed: a v1
  * reader must not treat a v2 slot as free and recycle it. */
+#define JRN_VER_FOREIGN (JRN_SEG_VER3 + 1u)
 static void t_version_foreign(void) {
   Jrn j; uint8_t rec0[64], rec1[64], mark[16], back[16]; unsigned long wr; unsigned k;
   static const struct { uint32_t idx; uint16_t ring, ver; const char* what; } F[] = {
-    { 1, 17, 3, "a v3 header (v2 is live since z9)" }, { 0, 17, 1, "index 0" }, { 10000, 17, 1, "index past SEG_MAX" },
+    { 1, 17, JRN_VER_FOREIGN, "a header one past the newest version" }, { 0, 17, 1, "index 0" }, { 10000, 17, 1, "index past SEG_MAX" },
     { 1, 1, 1, "ring 1" }, { 1, 300, 1, "a ring bigger than this build's" } };
   for (k = 0; k < sizeof F / sizeof F[0]; k++) {
     world(&j, FM_FAT);
@@ -991,19 +1008,25 @@ static void t_version_foreign(void) {
     CHECK(raw_read(K, 1, JRN_REC_BASE, rec1, sizeof rec1) == 0 && memcmp(rec0, rec1, sizeof rec0) == 0, "%s: the foreign slot's records are untouched (NOT zero-filled)", F[k].what);
     CHECK(raw_read(K, 2, 4096, back, sizeof back) == 0 && memcmp(mark, back, sizeof mark) == 0, "%s: no other slot was zeroed", F[k].what);
   }
+  /* a v3 header is LIVE (this build's newest version) */
+  world(&j, FM_FAT);
+  CHECK(stage(&j, "a", 0, 1, 10, 4, fresh_val(1, 10)) == JRN_OK && jrn_flush(&j) == JRN_OK, "one step");
+  plant_hdr(K, 1, 1, 17, JRN_SEG_VER3);
+  card_remount();
+  CHECK(jopen(&j, K) == JRN_OK && j.foreign == 0 && j.readonly == 0, "a v3 header reopens live");
   /* second line of defence: the journal opened fine, then a newer build activates the NEXT slot behind
    * our back; activating it must refuse instead of zeroing the newer build's segment */
   card_fresh(FM_FAT); img_fill(1); rd_fattime_hook = jrn_fattime_filter;
   CHECK(jopen(&j, K) == JRN_OK && jrn_prepare_first(&j) == JRN_OK, "first segment only");
   memset(mark, 0xEE, sizeof mark);
   CHECK(raw_write(K, 2, 4096, mark, sizeof mark) == 0, "mark slot 2");
-  plant_hdr(K, 2, 2, 17, 3);
+  plant_hdr(K, 2, 2, 17, JRN_VER_FOREIGN);
   CHECK(jrn_prepare(&j) == JRN_E_VERSION && j.foreign == 1, "activating over a foreign slot refuses");
   CHECK(raw_read(K, 2, 4096, back, sizeof back) == 0 && memcmp(mark, back, sizeof mark) == 0, "the newer build's slot was NOT zeroed");
   CHECK(jrn_flush(&j) == JRN_OK, "the session's own tail still flushes nothing pending");
   /* a bad-crc header is FREE, not foreign (a torn write never reads as somebody else's data) */
   world(&j, FM_FAT);
-  plant_hdr(K, 1, 1, 17, 3);
+  plant_hdr(K, 1, 1, 17, JRN_VER_FOREIGN);
   { uint8_t z = 0x55; CHECK(raw_write(K, 1, 30, &z, 1) == 0, "break the crc"); }
   CHECK(jopen(&j, K) == JRN_OK && j.foreign == 0, "a bad-crc header is a free slot, not foreign");
   /* B501 finding 7: a slot file of ANOTHER segment size that still carries a header this build parses is a ring of another build:
@@ -1071,7 +1094,7 @@ int main(void) {
   t_verify_stops();
   t_readonly();
   t_discard_marker();
-  t_version_foreign();
+  t_version_foreign(); t_open_read_count();
   t_header_sector_alone();
   t_staged_first_fill();
   t_window_edges();

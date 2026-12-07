@@ -10,7 +10,7 @@
 
 #define SEG_VER        JRN_SEG_VER
 #define SLOT_FOREIGN   (-1)     /* slot_hdr / hdr_parse: valid magic + crc, but not a header this build understands */
-#define ZWINDOW        (JRN_CHAIN_MAX * JRN_REC_MAX)   /* the most a cut can leave past the tail (a chain's orphan parts: <= 8 x 512); the most we zero */
+#define ZWINDOW        (JRN_CHAIN_MAX * JRN_REC_MAX)   /* the most a cut can leave past the tail (a whole chain's worth, 16 x 512 = 8 KiB); the most we zero */
 #define RCHUNK         128u    /* streaming chunk for CRC / verify (stack)                */
 #define SEG_MAX        9999u   /* logical segment index cap (the slot files are a fixed ring) */
 #define RING_MAX       JRN_RING_MAX   /* slot files in the ring (max_segs + 1, max_segs <= JRN_MAX_SEGS) */
@@ -263,7 +263,7 @@ static int hdr_parse(const uint8_t* h, uint32_t* idx, uint16_t* ring, uint8_t* n
   if (h[0] != 'P' || h[1] != 'D' || h[2] != 'J' || h[3] != 'S') return 0;
   if (jrn_crc32_update(0, h, 28) != jrn_rd32(h + 28)) return 0;
   *idx = jrn_rd32(h + 8); *ring = jrn_rd16(h + 6); *nreg = h[12]; *reg_size = jrn_rd16(h + 14);
-  if ((jrn_rd16(h + 4) != SEG_VER && jrn_rd16(h + 4) != JRN_SEG_VER2) || *idx < 1u || *idx > SEG_MAX || *ring < 2u || *ring > RING_MAX) return SLOT_FOREIGN;
+  if ((jrn_rd16(h + 4) != SEG_VER && jrn_rd16(h + 4) != JRN_SEG_VER2 && jrn_rd16(h + 4) != JRN_SEG_VER3) || *idx < 1u || *idx > SEG_MAX || *ring < 2u || *ring > RING_MAX) return SLOT_FOREIGN;
   if (!*nreg || *nreg > JRN_NREG_MAX || !*reg_size) return SLOT_FOREIGN;
   return 1;
 }
@@ -1346,16 +1346,17 @@ static int seg_rehead(Jrn* j, uint16_t idx, uint16_t ver) {
 static int ch_place(Jrn* j, uint8_t n, uint32_t total, uint16_t* seg, uint32_t* off) {
   int v, rc;
   uint16_t s;
+  const int need = n > JRN_CHAIN_V2_MAX ? (int)JRN_SEG_VER3 : (int)JRN_SEG_VER2;
   v = seg_ver(j, j->tail_seg);
   if (v < 0) return v;
-  if ((n < 2u || v == (int)JRN_SEG_VER2) && j->tail_off + total <= JRN_SEG_SIZE) { *seg = j->tail_seg; *off = j->tail_off; return JRN_OK; }
+  if ((n < 2u || v >= need) && j->tail_off + total <= JRN_SEG_SIZE) { *seg = j->tail_seg; *off = j->tail_off; return JRN_OK; }
   if (j->seg_last == j->tail_seg) return JRN_E_FULL;                   /* no spare to roll into: never made here */
   s = (uint16_t)(j->tail_seg + 1u);
   v = seg_ver(j, s);
   if (v < 0) return v;
-  if (n >= 2u && v != (int)JRN_SEG_VER2) {                             /* an empty v1 spare: re-stamp it v2 */
+  if (n >= 2u && v < need) {                                           /* an empty older spare: re-stamp it v2 or v3 */
     if (idx_get(j, s)) return JRN_E_STATE;                             /* the spare holds records: never touched */
-    rc = seg_rehead(j, s, JRN_SEG_VER2);
+    rc = seg_rehead(j, s, (uint16_t)need);
     if (rc) { j->seg_last = j->tail_seg; idx_set(j, s, 0); return rc; }  /* the spare is gone (or unknowable): a later prepare re-makes it, the next open re-reads the ring */
   }
   *seg = s; *off = JRN_REC_BASE;

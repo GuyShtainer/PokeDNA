@@ -248,7 +248,7 @@ static void t_probe_foreign(const uint8_t* file) {
   id = id_key(sb2); pk = pk_of(PX);
   jrnapp_close(&RA);
   memset(h, 0, sizeof h);                                   /* a header a newer build would have left: valid magic + crc, unknown version */
-  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, 3); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
+  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, JRN_SEG_VER3 + 1u); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
   h[12] = NREG; jrn_wr16(h + 14, RSZ);
   c = jrn_crc32_update(0, h, 28); jrn_wr32(h + 28, c);
   CHECK(raw_write(id, 1, 0, h, sizeof h) == 0, "foreign: plant a foreign header in the legacy ring");
@@ -359,7 +359,7 @@ static void t_r1_unbound(const uint8_t* file) {
   CHECK(bad == 0 && errs > 0, "R1: JA_ERROR leaves the recorder unbound (%ld bad, %ld error opens)", bad, errs);
   rd_restore(); card_remount();
   memset(h, 0, sizeof h);
-  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, 3); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
+  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, JRN_SEG_VER3 + 1u); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
   h[12] = NREG; jrn_wr16(h + 14, RSZ);
   c = jrn_crc32_update(0, h, 28); jrn_wr32(h + 28, c);
   CHECK(raw_write(id, 1, 0, h, sizeof h) == 0, "R1: plant a foreign header on hex(id)");

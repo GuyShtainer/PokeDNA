@@ -266,6 +266,7 @@ static int heal_pass(char* p, unsigned dlen, const char* vbase, const char* kbas
 }
 
 void sf_alias_heal_session_reset(void) { int i; s_heal_runs = 0; for (i = 0; i < SF_HEAL_SEEN; i++) s_heal_seen[i] = 0; }
+void sf_alias_heal_runs_set(uint32_t n) { s_heal_runs = n; }
 
 __attribute__((noinline))
 SfStatus sf_alias_heal(const char* victim, const char* keeper) {
@@ -448,7 +449,7 @@ static int wip_judge(char* p, size_t L) {
   memcpy(p + L - 4, sfx, 5);
   if ((fb != FR_OK && fb != FR_NO_FILE && fb != FR_NO_PATH) || (ft != FR_OK && ft != FR_NO_FILE && ft != FR_NO_PATH)) return wip_keep(p);
   if (fb != FR_OK && ft == FR_OK) return 0;                    /* the only card copy of the newest edit */
-  if (sf_alias_heal(p, x) != SF_OK) return wip_keep(p);
+  if (s_heal_runs >= SF_HEAL_MAX || sf_alias_heal(p, x) != SF_OK) return wip_keep(p);   /* B502: sweeps stop healing at SF_HEAL_MAX, so real saves keep 8 of the 2*SF_HEAL_MAX the session allows */
   if (f_stat(p, NULL) == FR_OK && f_unlink(p) != FR_OK) return 0;
   return 1;
 }
@@ -472,7 +473,7 @@ static int bak_judge(char* p, size_t L, size_t sl) {
   x[L - sl] = 0;
   if (strcmp(x, p) == 0) return wip_keep(p);
   if (f_stat(x, NULL) != FR_OK) return wip_keep(p);
-  if (sf_alias_heal(p, x) != SF_OK) return wip_keep(p);
+  if (s_heal_runs >= SF_HEAL_MAX || sf_alias_heal(p, x) != SF_OK) return wip_keep(p);   /* B502: sweeps stop healing at SF_HEAL_MAX, so real saves keep 8 of the 2*SF_HEAL_MAX the session allows */
   if (f_stat(p, NULL) == FR_NO_FILE) { log_line("scratch: %s removed (was a second name for another file)", p); return 1; }   /* the heal dropped a cross-linked twin of <x>: same chain, nothing lost */
   if (files_equal(p, x, &eq) != SF_OK || !eq) return wip_keep(p);
   if (f_unlink(p) != FR_OK) return wip_keep(p);
@@ -512,44 +513,58 @@ static int tmp_judge(char* p, size_t L) {
   return 1;
 }
 
-/* One folder. Collect first (the directory handle is closed before anything is deleted): `.wip` names, and empty
- * `.tmp` names (size 0 AND start cluster 0). The `.wip` pass runs first, then the empty-`.tmp` pass. */
+/* One folder, in rounds (B502). Collect first (the directory handle is closed before anything is deleted): a window of 8
+ * `.wip` names, empty `.tmp` names (size 0 AND start cluster 0) and rolling-backup scratches. The `.wip` pass runs first,
+ * then the empty-`.tmp` pass, then the backups. Names a round judged and KEPT are skipped by the next round, so they never
+ * starve the rest; a round that removes nothing new (a card whose deletes do not happen) stops the sweep. */
 __attribute__((noinline)) SF_SMALL
 static int wip_sweep_dir(const char* dir) {
   DIR d;
   FILINFO fi;
   char w[8][40];
   char p[SF_PATH_MAX];
-  unsigned nw = 0, i, seen = 0, tm = 0, bm = 0, pass;
+  unsigned nw, i, seen, tm, bm, pass, cand, rem, round, skip = 0, prev = ~0u;
   DWORD sc = 0;
   size_t dl = strlen(dir);
-  int gone = 0;
-  if (dl + 42 >= sizeof p || f_opendir(&d, dir) != FR_OK) return 0;
-  for (;;) {
-    bool isw, ist, isb;
-    if (seen >= 1024u) { log_line("scratch: %s: bound hit", dir); break; }
-    if (f_readdir_sclust(&d, &fi, &sc) != FR_OK) { (void)f_closedir(&d); return 0; }   /* a read error deletes nothing */
-    if (!fi.fname[0]) break;
-    seen++;
-    isw = name_ends(fi.fname, 'w', 'i', 'p');
-    ist = name_ends(fi.fname, 't', 'm', 'p');
-    isb = bak_sfx(fi.fname) != 0;
-    if ((fi.fattrib & AM_DIR) || !(isw || ist || isb)) continue;
-    if (ist && fi.fsize != 0) continue;
-    if (ist && sc != 0) { log_line("scratch: %s/%s: chain, kept", dir, fi.fname); continue; }
-    if (strlen(fi.fname) >= sizeof w[0]) { log_line("scratch: %s/%s: long, kept", dir, fi.fname); continue; }
-    if (nw < 8u) { if (ist) tm |= 1u << nw; if (isb) bm |= 1u << nw; strcpy(w[nw++], fi.fname); }
-  }
-  (void)f_closedir(&d);
-  for (pass = 0; pass < 3; pass++) {                       /* .wip, then empty .tmp, then .baktmp/.bakftmp (B495) */
-    for (i = 0; i < nw; i++) {
-      if ((((bm >> i) & 1u) ? 2u : (((tm >> i) & 1u) ? 1u : 0u)) != pass) continue;
-      memcpy(p, dir, dl);
-      p[dl] = '/';
-      strcpy(p + dl + 1, w[i]);
-      if (pass == 2) gone += bak_judge(p, strlen(p), bak_sfx(w[i]));
-      else gone += pass ? tmp_judge(p, strlen(p)) : wip_judge(p, strlen(p));
+  int gone = 0, g;
+  if (dl + 42 >= sizeof p) return 0;
+  for (round = 0; round < 128u; round++) {          /* B502: windows of 8; names already judged and kept are skipped, so they never starve the rest */
+    nw = 0; seen = 0; tm = 0; bm = 0; cand = 0;
+    if (f_opendir(&d, dir) != FR_OK) return gone;
+    for (;;) {
+      bool isw, ist, isb;
+      if (seen >= 1024u) { if (!round) log_line("scratch: %s: bound hit", dir); break; }
+      if (f_readdir_sclust(&d, &fi, &sc) != FR_OK) { (void)f_closedir(&d); return gone; }   /* a read error deletes nothing more */
+      if (!fi.fname[0]) break;
+      seen++;
+      isw = name_ends(fi.fname, 'w', 'i', 'p');
+      ist = name_ends(fi.fname, 't', 'm', 'p');
+      isb = bak_sfx(fi.fname) != 0;
+      if ((fi.fattrib & AM_DIR) || !(isw || ist || isb)) continue;
+      if (ist && fi.fsize != 0) continue;
+      if (ist && sc != 0) { if (!round) log_line("scratch: %s/%s: chain, kept", dir, fi.fname); continue; }
+      if (strlen(fi.fname) >= sizeof w[0]) { if (!round) log_line("scratch: %s/%s: long, kept", dir, fi.fname); continue; }
+      if (cand++ < skip) continue;
+      if (nw < 8u) { if (ist) tm |= 1u << nw; if (isb) bm |= 1u << nw; strcpy(w[nw++], fi.fname); }
     }
+    (void)f_closedir(&d);
+    rem = cand > skip ? cand - skip : 0u;
+    if (rem == 0u || rem >= prev) { if (rem) log_line("scratch: %s: no progress, stopped", dir); break; }   /* a lying card: deletes that do not happen */
+    prev = rem;
+    g = 0;
+    for (pass = 0; pass < 3; pass++) {                       /* .wip, then empty .tmp, then .baktmp/.bakftmp (B495) */
+      for (i = 0; i < nw; i++) {
+        if ((((bm >> i) & 1u) ? 2u : (((tm >> i) & 1u) ? 1u : 0u)) != pass) continue;
+        memcpy(p, dir, dl);
+        p[dl] = '/';
+        strcpy(p + dl + 1, w[i]);
+        if (pass == 2) g += bak_judge(p, strlen(p), bak_sfx(w[i]));
+        else g += pass ? tmp_judge(p, strlen(p)) : wip_judge(p, strlen(p));
+      }
+    }
+    gone += g;
+    if (rem <= nw) break;
+    skip += nw - (unsigned)g;                         /* the kept ones of this window stay ahead of the next */
   }
   return gone;
 }

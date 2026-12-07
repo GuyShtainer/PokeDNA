@@ -616,7 +616,7 @@ static void t_slot_table(void) {
     if (T[k].kind == 2) slot_put(SK, 1, 100u, NULL);
     if (T[k].kind == 3) slot_put(SK, 1, JRN_SEG_SIZE, NULL);
     if (T[k].kind == 4) { mk_hdr(h, 1, 17, 1); slot_put(SK, 1, JRN_SEG_SIZE, h); }
-    if (T[k].kind == 5) { mk_hdr(h, 1, 17, 3); slot_put(SK, 1, JRN_SEG_SIZE, h); }
+    if (T[k].kind == 5) { mk_hdr(h, 1, 17, JRN_SEG_VER3 + 1u); slot_put(SK, 1, JRN_SEG_SIZE, h); }
     rc = slot_open(&j);
     if (T[k].kind == 5) CHECK(rc == JRN_E_VERSION && j.foreign, "slot %s: JRN_E_VERSION (%d)", T[k].what, rc);
     else if (T[k].kind == 4) CHECK(rc == JRN_OK && j.ring == 17 && j.seg_first == 1, "slot %s: a ring of 17 (rc %d ring %u)", T[k].what, rc, (unsigned)j.ring);

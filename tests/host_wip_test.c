@@ -40,6 +40,7 @@ void app_arena_release(void) {}
 bool app_arena_held(void) { return true; }
 
 #define N 4096u
+#define SF_HEAL_MAX_TEST 8u   /* savefile.c's SF_HEAL_MAX */
 #define P "/d/x.sav"
 #define T P ".tmp"
 #define W P ".wip"
@@ -518,6 +519,89 @@ static void t_x3(int fi, const char* sc_sfx) {
   printf("  %s B501 x3 %s: done\n", fx_name[fi], sc_sfx);
 }
 
+/* B502: the sweep works in windows of 8; names a round judged and kept are skipped by the next, so they never starve the rest. */
+static void mk_twin(const char* sfx, unsigned i, int keep) {   /* /d/fNN.sav + /d/fNN.sav<sfx>; keep != 0: the twin differs */
+  char b[40], t[48];
+  snprintf(b, sizeof b, "/d/f%02u.sav", i);
+  snprintf(t, sizeof t, "%s%s", b, sfx);
+  fx_wr(b, s_a, 512);
+  fx_wr(t, keep ? s_b : s_a, 512);
+}
+
+static void t_sweep_window(int fi) {
+  unsigned i, k = 0;
+  int g;
+  char t[48];
+  static const char order[] = "SSSSKKKKSSSSK";           /* S1-S4, K1-K4, S5-S8, K5 */
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  for (i = 0; i < 13; i++) mk_twin(".baktmp", i, order[i] == 'K');
+  fx_remount(); sf_alias_heal_session_reset();
+  g = sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  for (i = 0; i < 13; i++) { snprintf(t, sizeof t, "/d/f%02u.sav.baktmp", i); if (fx_exists(t)) k++; CHECK(fx_exists(t) == (order[i] == 'K'), "%s B502 (a): twin %u %s", fx_name[fi], i, fx_exists(t) ? "kept" : "gone"); }
+  CHECK(g == 8 && k == 5, "%s B502 (a): swept %d (want 8), %u kept (want 5)", fx_name[fi], g, k);
+  printf("  %s B502 (a): swept %d kept %u\n", fx_name[fi], g, k);
+
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");           /* (b) 9 differing .baktmp, then a stray .wip */
+  for (i = 0; i < 9; i++) mk_twin(".baktmp", i, 1);
+  mk_twin(".wip", 9, 0);
+  fx_remount(); sf_alias_heal_session_reset();
+  g = sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  for (i = 0, k = 0; i < 9; i++) { snprintf(t, sizeof t, "/d/f%02u.sav.baktmp", i); if (fx_exists(t)) k++; }
+  CHECK(g == 1 && k == 9 && !fx_exists("/d/f09.sav.wip"), "%s B502 (b): swept %d (want 1), %u kept (want 9), wip %s", fx_name[fi], g, k, fx_exists("/d/f09.sav.wip") ? "stays" : "gone");
+  printf("  %s B502 (b): swept %d kept %u\n", fx_name[fi], g, k);
+
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");           /* (c) 10 only-copy .wip (a non-empty .tmp beside each, no base), then a stray */
+  for (i = 0; i < 10; i++) {
+    snprintf(t, sizeof t, "/d/g%02u.sav.tmp", i); fx_wr(t, s_a, 512);
+    snprintf(t, sizeof t, "/d/g%02u.sav.wip", i); fx_wr(t, s_b, 512);
+  }
+  mk_twin(".wip", 20, 0);
+  fx_remount(); sf_alias_heal_session_reset();
+  g = sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  for (i = 0, k = 0; i < 10; i++) { snprintf(t, sizeof t, "/d/g%02u.sav.wip", i); if (fx_exists(t)) k++; }
+  CHECK(g == 1 && k == 10 && !fx_exists("/d/f20.sav.wip"), "%s B502 (c): swept %d (want 1), %u kept (want 10)", fx_name[fi], g, k);
+  printf("  %s B502 (c): swept %d kept %u\n", fx_name[fi], g, k);
+}
+
+static void t_sweep_lie(int fi) {
+  unsigned i;
+  int g;
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  for (i = 0; i < 13; i++) mk_twin(".baktmp", i, 0);
+  fx_remount(); sf_alias_heal_session_reset();
+  rd_lie_writes = 1;
+  g = sf_scratch_sweep(k_dirs, 1);
+  rd_lie_writes = 0;
+  CHECK(g <= 16, "%s B502 lie: a card whose deletes do not happen swept %d (want <= 16)", fx_name[fi], g);
+  printf("  %s B502 lie: swept %d\n", fx_name[fi], g);
+}
+
+static void t_sweep_heal_cap(int fi) {
+  char sc[64];
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");           /* (a) a stray .wip cross-linked onto its base's twin */
+  fx_wr(P, s_a, N); fx_wr(T, s_b, N); fx_wr(W, s_a, N);
+  poke_name(fi, "/d", "x.sav.wip", fx_sclust(T));
+  fx_remount(); sf_alias_heal_session_reset(); sf_alias_heal_runs_set(SF_HEAL_MAX_TEST);
+  (void)sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  CHECK(fx_exists(W), "%s B502 heal (a): the cross-linked .wip was healed at the cap", fx_name[fi]);
+  CHECK(sf_alias_heal(W, P) == SF_OK, "%s B502 heal (c): a direct heal at the cap returned not OK", fx_name[fi]);
+
+  snprintf(sc, sizeof sc, "%s.baktmp", P);               /* (b) a .baktmp cross-linked onto its base */
+  fx_knobs_off(); fx_fresh(fi); f_mkdir("/d");
+  fx_wr(P, s_a, N); fx_wr(sc, s_b, N);
+  CHECK(poke_name(fi, "/d", "x.sav.baktmp", fx_sclust(P)) != 0, "%s B502 heal (b): could not poke", fx_name[fi]);
+  fx_remount(); sf_alias_heal_session_reset(); sf_alias_heal_runs_set(SF_HEAL_MAX_TEST);
+  (void)sf_scratch_sweep(k_dirs, 1);
+  fx_remount();
+  CHECK(fx_exists(sc), "%s B502 heal (b): the cross-linked .baktmp was healed at the cap", fx_name[fi]);
+  sf_alias_heal_runs_set(0);
+  printf("  %s B502 heal cap: kept\n", fx_name[fi]);
+}
+
 int main(void) {
   int fi, s;
   fill(s_a, N, 1); fill(s_b, N, 2); fill(s_c, N, 3);
@@ -535,6 +619,9 @@ int main(void) {
     t_x3(fi, ".baktmp");
     t_x3(fi, ".bakftmp");
     t_x3(fi, ".wip");
+    t_sweep_window(fi);
+    t_sweep_lie(fi);
+    t_sweep_heal_cap(fi);
   }
   for (s = S1; s <= S4; s++) t_sweep(0, (Scn)s, 1);
   t_alias_write(0, 1);

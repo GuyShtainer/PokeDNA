@@ -55,7 +55,7 @@ static void set_hdr_ver(uint16_t ver) {   /* rewrite slot 1's header version in 
 /* One chain of 3 records over regions 3 and 4, laid down raw after step 1 (seq 1). *tail = where step 1 ended, *total = the
  * chain's byte length; g_img is left at I1 (the chain's post state) and I0 is saved in `i0`. */
 #define NPART 3u
-#define MAXREC 9u
+#define MAXREC (JRN_CHAIN_MAX + 1u)
 typedef struct { uint8_t rec[MAXREC][JRN_REC_MAX]; uint32_t len[MAXREC]; uint32_t tail, total; uint32_t pre, post; } Chain;
 static uint8_t g_i0[NREG][RSZ];
 
@@ -91,7 +91,7 @@ static void lay_chain(const Chain* c, unsigned nrec) {
 }
 
 static int window_zero(uint32_t from, uint32_t n) {
-  static uint8_t buf[4096];
+  static uint8_t buf[JRN_CHAIN_MAX * JRN_REC_MAX];
   uint32_t i;
   if (n > sizeof buf) n = sizeof buf;
   if (raw_read(K, 1, from, buf, n) != 0) return 0;
@@ -126,13 +126,13 @@ static void t_reader_incomplete(void) {
   static const Cut cuts[] = {
     { "head alone (parts never landed)", 1, 0 }, { "head + 1 of 2 parts", 2, 0 }, { "a part with a flipped CRC bit", 3, 1 },
     { "a part with the wrong index", 3, 2 }, { "a part with the wrong parent", 3, 3 }, { "a part with a crossed flag", 3, 4 },
-    { "a part whose seq is not consecutive", 3, 5 }, { "a head whose part count is 9 (> JRN_CHAIN_MAX)", 3, 6 },
+    { "a part whose seq is not consecutive", 3, 5 }, { "a head whose part count is JRN_CHAIN_MAX + 1", 3, 6 },
     { "a head whose part count is 1", 3, 7 }, { "a head that claims 4 parts, 3 exist", 3, 8 }, { "a bare part with no head, seq in line", 1, 9 } };
   unsigned i;
   for (i = 0; i < sizeof cuts / sizeof cuts[0]; i++) {
     Jrn j; Chain c;
     world(&j);
-    build_chain(&j, &c, cuts[i].mut == 6 ? 9u : cuts[i].mut == 7 ? 1u : cuts[i].mut == 8 ? 4u : 3u);
+    build_chain(&j, &c, cuts[i].mut == 6 ? JRN_CHAIN_MAX + 1u : cuts[i].mut == 7 ? 1u : cuts[i].mut == 8 ? 4u : 3u);
     /* re-derive records for the mutation (the builder wrote them correct): flip bytes, then re-CRC where only the VALUE is wrong */
     if (cuts[i].mut == 1) c.rec[2][60] ^= 1;
     else if (cuts[i].mut >= 2 && cuts[i].mut <= 5) {
@@ -164,18 +164,18 @@ static void t_reader_incomplete(void) {
 static void t_reader_oversize(void) {
   Jrn j; Chain c;
   world(&j);
-  build_chain_n(&j, &c, 9, 9);
-  set_hdr_ver(2);
-  lay_chain(&c, 9);
+  build_chain_n(&j, &c, JRN_CHAIN_MAX + 1u, JRN_CHAIN_MAX + 1u);
+  set_hdr_ver(JRN_SEG_VER3);
+  lay_chain(&c, JRN_CHAIN_MAX + 1u);
   card_remount();
-  CHECK(jopen(&j, K) == JRN_OK && j.next_seq == 2u && j.tail_off == c.tail, "a whole 9-record chain is refused: next_seq %u tail %u (want 2 / %u)", (unsigned)j.next_seq, (unsigned)j.tail_off, (unsigned)c.tail);
+  CHECK(jopen(&j, K) == JRN_OK && j.next_seq == 2u && j.tail_off == c.tail, "a whole JRN_CHAIN_MAX + 1 record chain is refused on its count: next_seq %u tail %u (want 2 / %u)", (unsigned)j.next_seq, (unsigned)j.tail_off, (unsigned)c.tail);
   CHECK(c.total > JRN_REC_MAX && window_zero(c.tail, c.total), "the open zeroed ALL %u stale bytes of the refused chain (more than one record's 512: the window is a whole chain's worth)", (unsigned)c.total);
   world(&j);
-  build_chain_n(&j, &c, 8, 8);
-  set_hdr_ver(2);
-  lay_chain(&c, 8);
+  build_chain_n(&j, &c, JRN_CHAIN_MAX, JRN_CHAIN_MAX);
+  set_hdr_ver(JRN_SEG_VER3);
+  lay_chain(&c, JRN_CHAIN_MAX);
   card_remount();
-  CHECK(jopen(&j, K) == JRN_OK && j.next_seq == 10u && j.tail_off == c.tail + c.total, "a whole 8-record chain (JRN_CHAIN_MAX) is accepted: next_seq %u", (unsigned)j.next_seq);
+  CHECK(jopen(&j, K) == JRN_OK && j.next_seq == 2u + JRN_CHAIN_MAX && j.tail_off == c.tail + c.total, "a whole JRN_CHAIN_MAX-record chain is accepted: next_seq %u", (unsigned)j.next_seq);
 }
 
 /* A v1 segment that holds only plain steps reads exactly as before (the version stamp is the only thing a v2 reader adds). */
@@ -281,9 +281,9 @@ static void t_writer_reassembly(void) {
 }
 
 /* The record-boundary edges. One run of L bytes costs 6 + 2L, so a record holds 225 of its bytes: N = ceil(L / 225), N = 1 is a PLAIN step
- * (aux 0, any segment version, the tail), N = 2..8 a chain, L = 1801 is the first TOOBIG. A TOOBIG chain writes NOTHING. */
+ * (aux 0, any segment version, the tail), N = 2..16 a chain, L = 3601 is the first TOOBIG. A TOOBIG chain writes NOTHING. */
 static void t_writer_edges(void) {
-  static const unsigned L[] = { 1, 224, 225, 226, 449, 450, 451, 674, 675, 676, 1799, 1800, 1801, 1802, 3000 };
+  static const unsigned L[] = { 1, 224, 225, 226, 449, 450, 451, 674, 675, 676, 1799, 1800, 1801, 1802, 3000, 3599, 3600, 3601, 3602 };
   unsigned c;
   for (c = 0; c < sizeof L / sizeof L[0]; c++) {
     Jrn j; JrnBlk blk[NREG]; RecAt recs[JRN_CHAIN_MAX + 1]; unsigned n, want = (L[c] + 224u) / 225u, nsp, bad; int rc;
@@ -370,6 +370,47 @@ static void t_writer_session(void) {
           "a fresh open reads the whole mixed journal: next_seq %u/%u cursor %u/%u tail %u@%u / %u@%u", (unsigned)j.next_seq, (unsigned)nxt, (unsigned)j.cursor, (unsigned)cur, j.tail_seg, (unsigned)j.tail_off, ts, (unsigned)toff); }
   CHECK(jrn_prepare(&j) == JRN_OK, "prepare");
   CHECK(raw_read(K, j.seg_last, 0, h, 32) == 0 && h[4] == 2, "the next spare INHERITS v2 (a journal that went v2 stays v2): seg %u ver %u", j.seg_last, h[4]);
+}
+
+/* B500 A: the version a chain stamps, and what a new spare inherits. Raw header version = the u16 at byte 4 of the segment's first block. */
+static unsigned hdr_ver_of(unsigned seg) {
+  uint8_t h[32];
+  CHECK(raw_read(K, seg, 0, h, 32) == 0, "read hdr of seg %u", seg);
+  return jrn_rd16(h + 4);
+}
+static void t_chain_versions(void) {
+  Jrn j; JrnBlk blk[NREG]; unsigned i; uint32_t head, nxt;
+  /* (a) a 2-record chain into a v1 spare stamps v2 */
+  world(&j);
+  gen_runs(1, 226, 6); mkblk(blk);
+  CHECK(hdr_ver_of(2) == 1u, "(a) the spare starts v1");
+  CHECK(jrn_chain_record(&j, "Two", 0, blk, NREG) == JRN_OK && j.tail_seg == 2u && hdr_ver_of(2) == JRN_SEG_VER2, "(a) a 2-record chain stamps the v1 spare v2: ver %u", hdr_ver_of(2));
+  /* (b) a 12-record chain into a v1 spare stamps v3 and reopens live with every record */
+  world(&j);
+  gen_runs(1, 12u * 225u, 6); mkblk(blk);
+  head = j.next_seq;
+  CHECK(jrn_chain_record(&j, "Twelve", 0, blk, NREG) == JRN_OK && j.tail_seg == 2u && hdr_ver_of(2) == JRN_SEG_VER3, "(b) a 12-record chain stamps the v1 spare v3: ver %u", hdr_ver_of(2));
+  nxt = j.next_seq;
+  CHECK(nxt == head + 12u, "(b) twelve records: next_seq %u head %u", (unsigned)nxt, (unsigned)head);
+  memcpy(g_img, g_new, sizeof g_img);
+  card_remount();
+  CHECK(jopen(&j, K) == JRN_OK && !j.foreign && !j.readonly && j.next_seq == nxt && j.cursor == head && j.tip == head, "(b) reopens live with every record: next_seq %u/%u cursor %u/%u", (unsigned)j.next_seq, (unsigned)nxt, (unsigned)j.cursor, (unsigned)head);
+  /* (c) inheritance: the next spare is v3, and a 2-record chain lands in the v3 tail with no re-stamp */
+  CHECK(jrn_prepare(&j) == JRN_OK && j.seg_last == 3u && hdr_ver_of(3) == JRN_SEG_VER3, "(c) the next spare inherits v3: ver %u", hdr_ver_of(3));
+  gen_runs(1, 226, 5); mkblk(blk);
+  { unsigned long w0 = rd_writes;
+    CHECK(jrn_chain_record(&j, "Two", 0, blk, NREG) == JRN_OK && j.tail_seg == 2u && hdr_ver_of(2) == JRN_SEG_VER3 && hdr_ver_of(3) == JRN_SEG_VER3, "(c) a 2-record chain lands in the v3 tail: tail %u", j.tail_seg);
+    CHECK(rd_writes - w0 <= 2u * 2u + 2u, "(c) no re-stamp (writes %lu)", rd_writes - w0); }
+  /* (d) a v2 tail with room: a 12-record chain re-stamps an empty spare v3, the v2 tail is not used */
+  world(&j);
+  gen_runs(1, 226, 6); mkblk(blk);
+  CHECK(jrn_chain_record(&j, "Two", 0, blk, NREG) == JRN_OK && hdr_ver_of(2) == JRN_SEG_VER2, "(d) seg 2 is a v2 tail");
+  memcpy(g_img, g_new, sizeof g_img);
+  CHECK(jrn_prepare(&j) == JRN_OK && j.seg_last == 3u && hdr_ver_of(3) == JRN_SEG_VER2, "(d) the spare inherits v2: ver %u", hdr_ver_of(3));
+  gen_runs(1, 12u * 225u, 6); mkblk(blk);
+  CHECK(jrn_chain_record(&j, "Twelve", 0, blk, NREG) == JRN_OK && j.tail_seg == 3u && hdr_ver_of(3) == JRN_SEG_VER3 && hdr_ver_of(2) == JRN_SEG_VER2, "(d) the 12-record chain re-stamped the empty spare v3 and skipped the v2 tail: tail %u vers %u/%u", j.tail_seg, hdr_ver_of(2), hdr_ver_of(3));
+  card_remount();
+  CHECK(jopen(&j, K) == JRN_OK && !j.foreign && j.tail_seg == 3u, "(d) reopens live");
 }
 
 /* ---- step 3: undo / redo of a chain --------------------------------------------------------------------------------------------- */
@@ -596,6 +637,7 @@ int main(void) {
   t_writer_edges();
   t_writer_verify();
   t_writer_session();
+  t_chain_versions();
   t_apply_roundtrip();
   t_apply_mixed();
   t_apply_faults();
