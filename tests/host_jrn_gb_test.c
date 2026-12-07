@@ -553,9 +553,19 @@ static void t_shifting_beyond_chain(void) {
   uint16_t lost0;
   CHECK(world(GBF_RBY, 0), "world");
   lost0 = R.lost;
-  { unsigned i; for (i = 0; i < 3000u; i++) img[0x3000 + i] ^= 0x5A; }       /* 3,000 changed bytes in one region: 14 records > JRN_CHAIN_MAX */
+  { unsigned i; for (i = 0; i < (JRN_CHAIN_MAX + 1u) * 225u; i++) img[0x3000 + i] ^= 0x5A; }   /* 3,825 changed bytes in one region: 17 records > JRN_CHAIN_MAX */
   (void)img_rec_flat(&R, base, img, 8, 4096, "Box move");
   CHECK(R.lost == lost0 + 1u && R.state == IREC_GAP, "beyond JRN_CHAIN_MAX records the step is an honest GAP (the hold fallback applies): lost %u state %d", (unsigned)R.lost, R.state);
+  /* positive: a 3,000-byte shift (14 records) is within the cap: ONE step, one undo restores it byte-equal */
+  { static uint8_t pre[GB_LEN]; char nm[25]; unsigned i;
+    CHECK(world(GBF_RBY, 0), "world 2");
+    lost0 = R.lost;
+    memcpy(pre, img, GB_LEN);
+    for (i = 0; i < 3000u; i++) img[0x3000 + i] ^= 0x5A;
+    (void)img_rec_flat(&R, base, img, 8, 4096, "Box move");
+    CHECK(jrnapp_state(&R) == JA_OK && R.lost == lost0, "a 3,000-byte shift is recorded (IREC_OK): state %d lost %u", jrnapp_state(&R), (unsigned)R.lost);
+    CHECK(jrnapp_flush() == JRN_OK && jrnapp_tip() == 1u, "ONE step recorded, tip %u", (unsigned)jrnapp_tip());
+    CHECK(jrnapp_step(-1, nm) == JRN_OK && memcmp(img, pre, GB_LEN) == 0, "one undo restores the 3,000 bytes byte-equal"); }
 }
 
 int main(void) {
