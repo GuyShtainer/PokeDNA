@@ -53,7 +53,7 @@ static uint64_t key_of(void) {
 static void plant_foreign(uint64_t key, unsigned seg) {
   uint8_t h[JRN_SEG_HDR]; uint32_t c;
   memset(h, 0, sizeof h);
-  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, 3); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
+  memcpy(h, "PDJS", 4); jrn_wr16(h + 4, JRN_SEG_VER3 + 1u); jrn_wr16(h + 6, 17); jrn_wr32(h + 8, 1);
   h[12] = NREG; jrn_wr16(h + 14, RSZ);
   c = jrn_crc32_update(0, h, 28); jrn_wr32(h + 28, c);
   CHECK(raw_write(key, seg, 0, h, sizeof h) == 0, "plant foreign header");
