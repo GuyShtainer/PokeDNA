@@ -2832,4 +2832,81 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_HIST_GAP_L1       "One step could not be recorded."
 #define PDNA_HIST_GAP_L2       "Edits after it are recorded here."
 
+/* ---- P471 (plan docs/P471-lanes/plan.md) ----
+ * Budgets: M = message line ui_ptext_fit(28, y, 184); P = box left panel name, x=4, PDNA_BOX_PANEL_LABEL_W px;
+ * C = cell chip 18 px; R = mon-menu popup row 88 px; F = box footer at x=80, 160 px (also strlen*8 in sys8). */
+#define PDNA_BOX_PANEL_LABEL_W 68   /* pdna_box.c name draw: ui_ptext_fit(4, 96, TW = PANEL_W - 8) (the x=2 item label gets 72) */
+/* Lane A: Bad Egg / damaged slot */
+#define PDNA_P471_CHIP_BAD       "BAD"
+#define PDNA_P471_CHIP_DMG       "DMG"
+#define PDNA_P471_BADEGG         "Bad Egg"
+#define PDNA_P471_DMGSLOT        "Damaged slot"
+#define PDNA_P471_DMG_NOTE       "Not a Bad Egg; it stays safe."
+#define PDNA_P471_BAD_DELQ       "Delete this Bad Egg?"
+#define PDNA_P471_DMG_DELQ       "Delete this damaged slot?"
+#define PDNA_P471_BAD_INFO_L1    "Bad Egg: a damaged record."
+#define PDNA_P471_BAD_INFO_L2    "It can only be deleted."
+#define PDNA_P471_BAD_DROP_L1    "That slot holds a Bad Egg."
+#define PDNA_P471_DMG_DROP_L1    "That slot is damaged."
+#define PDNA_P471_DROP_L2        "Delete it from its menu first."
+/* Lane K */
+#define PDNA_XFER_SAVEFIRST_GB_L1 "Open the Gen-3 save in PokeDNA"
+#define PDNA_XFER_SAVEFIRST_GB_L2 "and save it, then try again."
+/* Lane C */
+#define PDNA_P471_XRC_PARKED     "Parked: Gen-3 original"
+#define PDNA_P471_MENU_G3ORIG    "GEN-3 ORIGINAL"
+#define PDNA_P471_G3ORIG_L1      "View only. It returns"
+#define PDNA_P471_G3ORIG_L2      "when the Pokemon comes back."
+#define PDNA_P471_G3ORIG_NONE    "No Gen-3 original found."
+/* Lanes B2-1 / B2-2 */
+#define PDNA_P471_ITEM_RETURN    "Returns without its item."
+#define PDNA_P471_IDST_TITLE     "WHERE DOES ITS ITEM GO?"
+#define PDNA_P471_IDST_KEEP      "Keep holding it"
+#define PDNA_P471_IDST_BAG       "Bag"
+#define PDNA_P471_IDST_BAG_FULL  "Bag (Full)"
+#define PDNA_P471_IDST_PC        "PC"
+#define PDNA_P471_IDST_PC_FULL   "PC (Full)"
+#define PDNA_P471_IDST_BANKMON   "Bank Pokemon"
+#define PDNA_P471_IDST_G3PCMON   "Gen-3 PC Pokemon"
+#define PDNA_P471_IDST_G3BAG     "Gen-3 Bag"
+#define PDNA_P471_IDST_G3PC      "Gen-3 item PC"
+#define PDNA_P471_IDST_NOTE_L1   "Gen-3 rows wait for your next"
+#define PDNA_P471_IDST_NOTE_L2   "Gen-3 save. Nothing is lost."
+#define PDNA_P471_IDST_BAGFULL   "Bag is full."
+#define PDNA_P471_IDST_PCFULL    "PC is full."
+#define PDNA_P471_IDST_PICK      "Pick where the item goes."
+#define PDNA_P471_IDST_PFULL_L1  "16 items wait already."
+#define PDNA_P471_IDST_PFULL_L2  "Deliver them in a Gen-3 save."
+#define PDNA_P471_IDST_MAIL      "Mail cannot go to a Pokemon."
+#define PDNA_P471_IDST_TWICE_L1  "Item placed twice: one copy"
+#define PDNA_P471_IDST_TWICE_L2  "is still in the Bank."
+/* Lane B3 */
+#define PDNA_P471_GIVE_TITLE     "Give it to which Pokemon?"
+#define PDNA_P471_GIVE_FOOT      "ITEM  A give  B back"
+#define PDNA_P471_GIVE_HELD      "That Pokemon holds an item."
+#define PDNA_P471_GIVE_PICK      "Pick a Gen-3 Pokemon."
+/* Lane H */
+#define PDNA_P471_PCL_TITLE1     "ITEM WAITING"
+#define PDNA_P471_PCL_TITLEN     "ITEMS WAITING"
+#define PDNA_P471_PCL_FROM_FMT   "%s from a transfer."
+#define PDNA_P471_PCL_WHERE      "Where should it go?"
+#define PDNA_P471_PCL_ITEMPC     "Item PC"
+#define PDNA_P471_PCL_PCMON      "A Pokemon in the PC"
+#define PDNA_P471_PCL_LATER      "Later"
+#define PDNA_P471_PCL_GIVE_L1    "Give it to a Pokemon in the PC."
+#define PDNA_P471_PCL_GIVE_L2    "B keeps it waiting."
+#define PDNA_P471_PCL_FAIL_L1    "Item not placed."
+#define PDNA_P471_PCL_FAIL_L2    "Nothing was moved."
+#define PDNA_P471_PCL_STEP       "Item arrived"
+/* Lane F */
+#define PDNA_P471_PCITEMS        "PC ITEMS"
+#define PDNA_P471_PCITEMS_KEY    "Key items stay in the Bag."
+/* Lanes G (NV_DECOR is NOT here: lane G2-2 owns the nav row) */
+#define PDNA_P471_DECOR_NAV      "Decor"
+#define PDNA_P471_DECOR_PUTAWAY  "Put away"
+#define PDNA_P471_DECOR_USED_FMT "Used %d/%d"
+#define PDNA_P471_DECOR_ALLPLACED_L1 "All copies are placed."
+#define PDNA_P471_DECOR_ALLPLACED_L2 "Put one away first."
+#define PDNA_P471_DECOR_CATS     { "Desk", "Chair", "Plant", "Ornament", "Mat", "Poster", "Doll", "Cushion" }
+
 #endif /* PDNA_LAYOUT_H */
