@@ -86,12 +86,16 @@
 #define JRN_SEG_VER2       2u   /* v2 (z9, D10): the segment MAY hold chained steps (kind 3 parts + a step aux >= 2). A reader
                                  * of THIS build reads v1 and v2; a v1-only (older) build meets v2 as FOREIGN: "no history", read-only,
                                  * nothing zeroed. A journal may mix v1 and v2 segments (an old journal continued). */
-#define JRN_CHAIN_MAX      8u   /* records in one chained step (head + <= 7 parts): capacity ~3.6 KiB of span bytes */
+#define JRN_SEG_VER3       3u   /* v3 (p6-core, B500 A): a segment MAY hold a chain of 9..16 records; a v1/v2-only build meets v3 as
+                                 * FOREIGN: no history, read-only, nothing zeroed. A new spare inherits the last segment's version (prepare_spare),
+                                 * so once one v3 segment exists every later segment is v3 until Clear history. */
+#define JRN_CHAIN_V2_MAX   8u   /* the largest chain a v2 segment may hold */
+#define JRN_CHAIN_MAX      16u  /* records in one chained step: one record carries 225 changed bytes, so 16 records cover 3,600 changed bytes */
 #define JRN_PDR_VER        1u   /* the .pdr redirect layout version (byte 3) */
 
 /* THE SEGMENT HEADER (sector 0, 32 bytes at offset 0; the rest of the sector is zero and never written):
  *   [0..3]  'PDJS'                    magic          reader: bad magic = FREE slot
- *   [4..5]  version u16 (JRN_SEG_VER or JRN_SEG_VER2)               reader: unknown = FOREIGN  (the version rule above)
+ *   [4..5]  version u16 (JRN_SEG_VER, JRN_SEG_VER2 or JRN_SEG_VER3)               reader: unknown = FOREIGN  (the version rule above)
  *   [6..7]  ring u16, 2..JRN_RING_MAX               reader: outside = FOREIGN
  *   [8..11] logical index u32, 1..9999              reader: outside = FOREIGN (the cap is part of the format)
  *   [12]    nreg u8      regions of the image       reader: 0 / > JRN_NREG_MAX = FOREIGN; != cfg.nreg = FOREIGN
@@ -327,7 +331,7 @@ void jrn_step_abort(Jrn* j);
  * JRN_CHAIN_MAX records: nothing was written), JRN_E_DIVERGED (an old block does not hash to the tracked crc), JRN_E_FULL (no room /
  * nothing-pending violated), JRN_E_IO / JRN_E_VERIFY (a card error; only a VERIFY mismatch stops recording -- a read error during the
  * post-write verify reports JRN_E_IO without stopping, exactly like jrn_flush), or the step_begin refusals.
- * A chain of >= 2 records needs a v2 segment: the tail if it is v2 and has room, else the EXISTING spare, re-stamped v2 on demand (a retire +
+ * A chain of 2..8 records needs a v2 (or later) segment, 9..16 need v3: the tail if it is new enough and has room, else the EXISTING spare, re-stamped v2/v3 on demand (a retire +
  * a header write: no body zero-fill, never a segment that holds records; a v1 header is never rewritten in place -- a tear would free the slot).
  * It never CREATES a spare (a zero-filled activation is a safe-moment job, jrn_prepare, which inherits the last segment's version): no spare ->
  * JRN_E_FULL and nothing written. The HEAD is written LAST: a cut leaves no chain, and an incomplete chain is never read as a step. */
