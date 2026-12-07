@@ -18,12 +18,12 @@
  *
  * Gen 1 rows (level = the literal level of the object_event in the game's own map
  * data, identical in Red/Blue/Yellow): Articuno/Zapdos/Moltres 50, Mewtwo 70.
- * Gen 2 rows: only the ROAMERS, level 40 from InitRoamMons (Gold/Silver: Raikou, Entei,
- * Suicune; Crystal: Raikou, Entei). `crystal` picks the table. Deliberately NOT here:
- * Mew (no in-game placement exists in Gen 1), and every other Gen-2 static or wild
- * minimum (their map scripts are not in the reference data this tree carries, and a
- * guessed level would be a false legality claim -- the exact thing this module exists
- * to stop).
+ * Gen 2 rows (G/S/C share them; each is the minimum over all three games plus Gen-1
+ * trade-ins): roamers Raikou/Entei/Suicune 40, Lugia/Ho-Oh 40, and the Gen-1 legendaries
+ * Articuno/Zapdos/Moltres 50, Mewtwo 70. `crystal` picks the table. Deliberately NOT here:
+ * Mew, Celebi, and any species breedable or evolvable at a lower level (Snorlax,
+ * Sudowoodo, Lapras ...): a floor RAISES the lowest level CREATE allows, so such a row
+ * would be a false refusal.
  *
  * Gen 1/2 records carry no met location or ball, so unlike Gen 3 there is nothing else
  * for the table to decide; Gen 2's caught-data stays 0 for a created mon (gb_new_mon.h).

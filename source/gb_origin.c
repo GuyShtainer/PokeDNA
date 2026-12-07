@@ -12,18 +12,35 @@ static const GbOriginRow k_gen1[] = {
 };
 #define K_GEN1_N ((int)(sizeof k_gen1 / sizeof k_gen1[0]))
 
-/* Gen 2 roamers (national dex numbers). InitRoamMons sets wRoamMon{1,2,3}Level to 40:
- * pokegold engine/overworld/wildmons.asm:488-504 (Raikou, Entei, Suicune), pokecrystal
- * same file :493-506 (Raikou, Entei only; Suicune is a fixed Tin Tower/Cerulean
- * encounter there, which this tree does not hold, so it has no row in Crystal). */
+/* Gen 2 rows (national dex numbers). A Gen-2 save may hold a mon from Gold, Silver or
+ * Crystal (or traded in from Gen 1), so each row is the MINIMUM over all of them and
+ * k_gs and k_crystal carry the same rows.  Roamers: InitRoamMons sets level 40 (pokegold
+ * engine/overworld/wildmons.asm:488-504).  Lugia/Ho-Oh: scripted L40 in Gold/Silver
+ * (Crystal L60); Suicune: scripted L40 in Crystal's Tin Tower.  Articuno/Zapdos/Moltres
+ * 50 and Mewtwo 70: no wild source in G/S/C, only a Gen-1 trade-in at the Gen-1 level.
+ * tools/p471_gb_static_levels.py prints the scripted pairs; the Silver-only script
+ * levels are not in the probed corpus (Gold.gbc carries both GS variants). */
 static const GbOriginRow k_gs[] = {
+  { 144, 50 },   /* Articuno (Gen-1 trade-in) */
+  { 145, 50 },   /* Zapdos   (Gen-1 trade-in) */
+  { 146, 50 },   /* Moltres  (Gen-1 trade-in) */
+  { 150, 70 },   /* Mewtwo   (Gen-1 trade-in) */
   { 243, 40 },   /* Raikou  */
   { 244, 40 },   /* Entei   */
   { 245, 40 },   /* Suicune */
+  { 249, 40 },   /* Lugia   (Crystal 60) */
+  { 250, 40 },   /* Ho-Oh   (Crystal 60) */
 };
 static const GbOriginRow k_crystal[] = {
-  { 243, 40 },   /* Raikou  */
-  { 244, 40 },   /* Entei   */
+  { 144, 50 },
+  { 145, 50 },
+  { 146, 50 },
+  { 150, 70 },
+  { 243, 40 },
+  { 244, 40 },
+  { 245, 40 },   /* Tin Tower L40 */
+  { 249, 40 },   /* GS L40 trades in */
+  { 250, 40 },
 };
 #define K_GS_N ((int)(sizeof k_gs / sizeof k_gs[0]))
 #define K_CRYSTAL_N ((int)(sizeof k_crystal / sizeof k_crystal[0]))
