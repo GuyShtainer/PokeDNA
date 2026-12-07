@@ -175,6 +175,18 @@ def check_b504(d):
     if "The saved steps no longer fit" in mn: bad.append("the literal NOFIT wording is back in pdna_main.c")
     return bad
 
+def check_b500_gap(d):
+    """B500 B (lane p6-ui): the GAP state says so in History, keeps the footer hint, and the HALF A SWAP line may promise a retry."""
+    bad = []
+    h, bx, mn = d["pdna_hist.c"], d["pdna_box.c"], d["pdna_main.c"]
+    if "gp = app_undo_gap()" not in h: bad.append("pdna_hist.c does not read gp = app_undo_gap()")
+    if "gp ? PDNA_HIST_GAP_L1" not in h: bad.append("History line 1 lacks gp ? PDNA_HIST_GAP_L1")
+    if "gp ? PDNA_HIST_GAP_L2" not in h: bad.append("History line 2 lacks gp ? PDNA_HIST_GAP_L2")
+    if "const bool retry = (app_undo_live() || app_undo_gap()) && !app_undo_stopped();" not in bx: bad.append("HALF A SWAP retry line lacks (app_undo_live() || app_undo_gap()) && !app_undo_stopped()")
+    g = body(mn, "app_undo_gap")
+    if g is None or "JA_GAP" not in g: bad.append("app_undo_gap does not test JA_GAP")
+    return bad
+
 def check_b494(d):
     """B494 (lane p470-release): release-all keeps ONE rule on PC, Bank and Game Boy. Pins the commit-watch state, the 4 KEEP
     sites, the STAGED note's order, the revert step, and release_box_all's begin/commit/end + guards."""
@@ -229,13 +241,13 @@ def check_b494(d):
     return bad
 
 def load():
-    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c", "pdna_box.c", "pdna_bank.h")}
+    d = {f: (S / f).read_text() for f in ("pdna_main.c", "pdna_gen12.c", "pdna_bank.c", "savefile.c", "pdna_layout.h", "pdna_gbclock.c", "pdna_box.c", "pdna_bank.h", "pdna_hist.c")}
     d["gen_gbfields.py"] = (ROOT / "tools" / "gen_gbfields.py").read_text()
     return d
 
 def main():
     files = load(); rc = 0
-    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492), ("B494 release", check_b494), ("B504 read-error panel", check_b504)]
+    checks = [("arms", check_arms), ("mounts", check_mounts), ("one f_mount", check_one_mount), ("wording", check_wording), ("fil revive", check_fil_revive), ("walk skips PENDING", check_walk_pending), ("B483 label (generator)", check_unown_label), ("B479 wording", check_b479), ("B481 clear", check_b481), ("B492 wording", check_b492), ("B494 release", check_b494), ("B504 read-error panel", check_b504), ("B500 gap state", check_b500_gap)]
     for name, fn in checks:
         b = fn(files)
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
@@ -295,6 +307,9 @@ def main():
         ("B494 release", "TARGET note back to plain KEEP", "pdna_main.c", "app_commit_note(CW_KEEP | CW_TARGET);", "app_commit_note(CW_KEEP);"),
         ("B494 release", "ok = true above the revert block", "pdna_box.c", "  if (!ok && !(cw & CW_KEEP)) {", "  if (cw & CW_TARGET) ok = true;\n  if (!ok && !(cw & CW_KEEP)) {"),
         ("B494 release", "sound guard back to else snd_save", "pdna_box.c", "else if (!(cw & CW_TARGET)) snd_save();", "else snd_save();"),
+        ("B500 gap state", "gap line 1 removed", "pdna_hist.c", "gp ? PDNA_HIST_GAP_L1 : ", ""),
+        ("B500 gap state", "retry OR dropped at HALF A SWAP", "pdna_box.c", "const bool retry = (app_undo_live() || app_undo_gap())", "const bool retry = app_undo_live()"),
+        ("B500 gap state", "JA_GAP -> JA_OK", "pdna_main.c", "bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_GAP;", "bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_OK;"),
     ]
     fnmap = dict(checks)
     for chk, label, f, old, new in muts:
