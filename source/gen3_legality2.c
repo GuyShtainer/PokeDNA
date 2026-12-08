@@ -319,8 +319,9 @@ static void check_met_place(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * Mauville (0x09). So a hatched mon passes if ANY game can write that place. */
   if (f->is_hatched)
     ok = ((k_mapsec_rs[byte] | k_mapsec_e[byte] | k_mapsec_frlg[byte]) & bit) != 0;
-  if (!ok)
-    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Met where its game has no place.");
+  if (!ok)   /* a hatched mon is judged against every game, so "its game" would be wrong for it */
+    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT,
+            f->is_hatched ? "Hatched where no game can." : "Its game has no such place.");
 
   if (m->metGame >= 4 && m->species == SPECIES_UNOWN &&
       m->metLocation >= MAPSEC_TANOBY_FIRST &&

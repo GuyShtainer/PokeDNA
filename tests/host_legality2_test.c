@@ -121,7 +121,7 @@ static void visit(PkMon* m) {
              m->metGame, R.row[i].text);
     } else {
       tally(&R.row[i]);
-      if (strncmp(R.row[i].text, "Met where", 9) == 0 || strncmp(R.row[i].text, "Wrong Unown", 11) == 0)
+      if (strncmp(R.row[i].text, "Its game has", 12) == 0 || strncmp(R.row[i].text, "Hatched where", 13) == 0 || strncmp(R.row[i].text, "Wrong Unown", 11) == 0)
         printf("    E1/E6 SUSPECT: L%d metL%d ball%d otid %08X egg%d nick %s %-11s met %d game %d pid %08X\n", m->level, m->metLevel, m->pokeball, (unsigned)m->otId, m->isEgg, m->nickname, pk_species_name(m->species),
                m->metLocation, m->metGame, (unsigned)m->personality);
     }
@@ -597,7 +597,8 @@ static void avail_pins(void) {
 }
 
 /* ---- E1 / E6 pins: per-game met place + Tanoby Unown letter ---------------- */
-#define E1_TEXT "Met where its game has no place."
+#define E1_TEXT "Its game has no such place."
+#define E1H_TEXT "Hatched where no game can."
 #define E6_TEXT "Wrong Unown for this chamber."
 /* a PID whose Unown letter (low 2 bits of each byte, % 28) is `l`; the 0x40 bits are inert */
 static uint32_t pid_letter(unsigned l) {
@@ -620,8 +621,9 @@ static Pk2Report e6_check(Fix* x, uint8_t game, uint8_t loc, unsigned letter) {
 }
 static void met_place_pins(void) {
   Fix x; Pk2Report R;
-  printf("  E1/E6 widths: E1 %d px, E6 %d px\n", text_px(E1_TEXT), text_px(E6_TEXT));
-  CHECK(text_px(E1_TEXT) <= AV_MAX_PX && text_px(E6_TEXT) <= AV_MAX_PX, "E1/E6 literals fit 184 px");
+  printf("  E1/E6 widths: E1 %d px, E1 hatched %d px, E6 %d px\n", text_px(E1_TEXT), text_px(E1H_TEXT), text_px(E6_TEXT));
+  CHECK(text_px(E1_TEXT) <= AV_MAX_PX && text_px(E1H_TEXT) <= AV_MAX_PX && text_px(E6_TEXT) <= AV_MAX_PX,
+        "E1/E6 literals fit 184 px");
   /* E1: per-game set (0x58 Pallet Town is FRLG-only; 0x3A is Ruby Battle Tower = Emerald Battle Frontier) */
   R = e1_check(&x, 1, 3, 0x58, 10); want(&R, E1_TEXT, PK2_SUSPECT, "Emerald mon met in Pallet Town");
   CHECK(R.n_invalid == 0, "E1 is never INVALID");
@@ -644,7 +646,11 @@ static void met_place_pins(void) {
   R = fix_check(&x); want_absent(&R, E1_TEXT, "fateful mon is exempt");
   /* hatched mon: origin = the game that laid the egg, hatched anywhere (measured: corpus Tyranitar) */
   R = e1_check(&x, 1, 4, 0x09, 0); want_absent(&R, E1_TEXT, "FireRed-laid egg hatched in Mauville");
-  R = e1_check(&x, 1, 3, 0xD5, 0); want(&R, E1_TEXT, PK2_SUSPECT, "hatched at a place no game writes (0xD5)");
+  want_absent(&R, E1H_TEXT, "FireRed-laid egg hatched in Mauville (hatched wording)");
+  R = e1_check(&x, 1, 3, 0xD5, 0); want(&R, E1H_TEXT, PK2_SUSPECT, "hatched at a place no game writes (0xD5)");
+  want_absent(&R, E1_TEXT, "a hatched mon never gets the non-hatched wording");
+  R = e1_check(&x, 1, 3, 0x58, 10); want(&R, E1_TEXT, PK2_SUSPECT, "caught mon gets the non-hatched wording");
+  want_absent(&R, E1H_TEXT, "a caught mon never gets the hatched wording");
   /* E6: Liptoo (0xBD) holds C D H U O; Monean (0xBC) holds A ?; Viapois (0xC2) holds Z ! */
   R = e6_check(&x, 4, 0xBD, 2);  want_absent(&R, E6_TEXT, "FireRed Unown C in Liptoo");
   R = e6_check(&x, 4, 0xBD, 1);  want(&R, E6_TEXT, PK2_SUSPECT, "FireRed Unown B in Liptoo");
@@ -729,6 +735,7 @@ int main(int argc, char** argv) {
   picker_pins();
   for (int i = 0; i < g_ntally; i++) {
     CHECK(strcmp(g_tally[i].text, E1_TEXT) != 0, "golden gate: zero E1 on the corpus");
+    CHECK(strcmp(g_tally[i].text, E1H_TEXT) != 0, "golden gate: zero hatched E1 on the corpus");
     CHECK(strcmp(g_tally[i].text, E6_TEXT) != 0, "golden gate: zero E6 on the corpus");
     CHECK(strcmp(g_tally[i].text, E7_TEXT) != 0, "golden gate: zero E7 on the corpus");
     CHECK(strcmp(g_tally[i].text, E8_TEXT) != 0, "golden gate: zero E8 on the corpus");
