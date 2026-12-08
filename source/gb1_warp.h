@@ -4,6 +4,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "rom_gbmap.h"     /* P472-X3: RomGbMap1 / RomGbMap1X for the cross-map build */
+#include "gb_session.h"    /* P472-X3: GbSession / GbsStatus for the cross-map apply  */
+
 /*
  * Gen-1 (Red/Blue/Yellow) in-map teleport -- BACKLOG #91 M3 (Gen 1 half).
  * docs/GB-MAP-DESIGN.md §7, as corrected by its "Grilling 2026-09-10" section's
@@ -91,5 +94,81 @@ uint8_t gb1warp_coord(int16_t block);
  * independently re-validated here (golden rule 7), even though every real call site
  * already ran them through gb1warp_check(). */
 bool gb1warp_viewptr(uint16_t width, int16_t bx, int16_t by, uint16_t* out);
+
+/* ======================================================================
+ * P472-X3: Gen-1 CROSS-MAP write (Red/Blue/Yellow). The in-map functions above move the
+ * player inside the map the save already holds; these rebuild the whole saved map state
+ * for ANOTHER map, because Continue runs the header cache the SAVE holds (it only
+ * reloads tile blocks/tileset by pointer): docs/P472-lanes/tr/trace-xmap.md "Gen 1".
+ *
+ * Two steps, nothing hidden between them:
+ *   gb1xwarp_build  ROM + target -> a Gb1XBuild (pure: reads the ROM only, writes nothing)
+ *   gb1xwarp_apply  snapshot, write the Gb1XBuild, one gbs_finish; gb1xwarp_restore undoes.
+ * Both structs are CALLER-OWNED (the map screen keeps them in its arena tail): ~0.9 KB and
+ * ~1.0 KB, never statics. Written set per game: the 475-byte header-cache span 0x2607-0x27e1
+ * (only the fields named below change), the two wild blocks 0x2b33/0x2b50 (21 B each), the
+ * 512-byte sprite state 0x2d2c, Yellow's 0x26dc/0x26dd, and the checksum 0x3523.
+ * ====================================================================== */
+
+enum {
+  GB1XW_OK = 0,
+  GB1XW_ARG,          /* NULL argument / reader table not ok / session not an open Gen-1 */
+  GB1XW_BAD_MAP,      /* target map id outside the ROM table or its header unreadable    */
+  GB1XW_OUT_OF_BOUNDS,/* the block is outside the target map (bx == width included)       */
+  GB1XW_VIEWPTR,      /* the view pointer does not derive inside wOverworldMap            */
+  GB1XW_HEADER,       /* raw header / tileset row unreadable or disagrees with the parse  */
+  GB1XW_OBJECTS,      /* object block unreadable, or more than 15 people                  */
+  GB1XW_SONG,         /* music row unreadable                                              */
+  GB1XW_WILD,         /* wild data unreadable                                              */
+  GB1XW_SPRITESET,    /* outdoor map whose sprite set cannot be derived                    */
+  GB1XW_SNAPSHOT,     /* apply: the snapshot read failed, nothing written                  */
+  GB1XW_WRITE         /* apply: a write was refused; the snapshot was put back (st_out)    */
+};
+
+#define GB1X_CACHE_LEN  475u    /* GBF_G1_MAPHDR_CACHE: 0x2607 .. 0x27e1 */
+#define GB1X_HDR_LEN    54u     /* 0x2613 .. 0x2648: tileset,h,w,3 ptrs,mask,4 x 11 connection headers */
+#define GB1X_BGW_LEN    131u    /* 0x2659 .. 0x26db: bg tile, nwarps, 32 x 4 warps, wDestinationWarpID */
+#define GB1X_OBJ_LEN    118u    /* 0x275c .. 0x27d1: signs, wNumSprites, sprite data+extra, Height2/Width2 */
+#define GB1X_WILD_LEN   21u
+#define GB1X_SPR_LEN    512u
+
+typedef struct {
+  uint8_t target_map;
+  uint8_t outdoor_maps;      /* x->outdoor_maps: ids below it are outdoor (the sprite-set rule) */
+  uint8_t flags;             /* bit 0: Yellow (Pikachu bytes), bit 1: target is an outdoor map  */
+  uint8_t valid;             /* 1 only when every part below was built                           */
+  uint8_t music[2];          /* 0x2607 wMapMusicSoundID, 0x2608 wMapMusicROMBank                  */
+  uint8_t pos[7];            /* 0x260a wCurMap, viewptr (lo,hi), Y, X, YBlock 0, XBlock 0         */
+  uint8_t hdr[GB1X_HDR_LEN]; /* 0x2613 ..                                                          */
+  uint8_t spriteset[12];     /* 0x2649 wSpriteSet + wSpriteSetID (outdoor targets only)           */
+  uint8_t bgwarp[GB1X_BGW_LEN];
+  uint8_t objs[GB1X_OBJ_LEN];
+  uint8_t tsrow[11];         /* 0x27d7 wTilesetBank .. wGrassTile                                  */
+  uint8_t wild_grass[GB1X_WILD_LEN];
+  uint8_t wild_water[GB1X_WILD_LEN];
+  uint8_t sprites[GB1X_SPR_LEN];
+} Gb1XBuild;
+
+typedef struct {
+  uint8_t valid;
+  uint8_t cache[GB1X_CACHE_LEN];
+  uint8_t wild_grass[GB1X_WILD_LEN];
+  uint8_t wild_water[GB1X_WILD_LEN];
+  uint8_t sprites[GB1X_SPR_LEN];
+} Gb1XSnap;
+
+/* Compose the new map state. `old_sprite_state` = the save's current 512 sprite-state bytes
+ * (slot 0, the player, is carried over). Every reader failure, a block outside the target or a
+ * view pointer that does not derive returns a GB1XW_* code with `out->valid == 0`. */
+int gb1xwarp_build(const RomGbMap1* g, const RomGbMap1X* x, uint8_t target_map,
+                   int16_t bx, int16_t by, const uint8_t* old_sprite_state, Gb1XBuild* out);
+
+/* Snapshot the write set into `snap`, write `b`, then one gbs_finish. On a refused write the
+ * snapshot is put back (best effort) and GB1XW_WRITE is returned with the failing status in
+ * *st_out (st_out may be NULL). Needs an open, resident Gen-1 session. */
+int gb1xwarp_apply(GbSession* s, const Gb1XBuild* b, Gb1XSnap* snap, GbsStatus* st_out);
+
+/* Write a snapshot taken by gb1xwarp_apply back, byte for byte, and gbs_finish. */
+GbsStatus gb1xwarp_restore(GbSession* s, const Gb1XSnap* snap);
 
 #endif /* GB1_WARP_H */
