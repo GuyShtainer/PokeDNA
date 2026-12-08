@@ -22,14 +22,20 @@ enum { ROW_BAG = 0, ROW_PC, ROW_MON, ROW_LATER, ROW_N };
 /* Valid in the opened game: the same table edge pk_pc_set uses. */
 static bool item_in_game(PkGame g, uint16_t id) { return id != 0 && id <= ((g == PK_RS) ? 346 : 376); }
 
-static uint16_t slot_cap(int pocket) { return pocket == POCKET_KEY ? 1 : (pocket == POCKET_TMHM ? 99 : 999); }
+/* P471 BFIX-A F4: Ruby/Sapphire/Emerald cap every Bag pocket but Berries at 99 (MAX_BAG_ITEM_CAPACITY); FireRed/LeafGreen
+ * allow 999. A delivery never builds a stack the game itself would not (the Item PC's 999 is pk_pc_qty's own rule). */
+static uint16_t slot_cap(PkGame g, int pocket) {
+  if (pocket == POCKET_KEY) return 1;
+  if (pocket == POCKET_TMHM) return 99;
+  return (g == PK_FRLG || pocket == POCKET_BERRIES) ? 999 : 99;
+}
 
 /* Bag slot for one more of `id`: a same-id stack below the cap, else the first empty slot; -1 = none. */
 static int bag_target(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int pocket, uint16_t id) {
   int cap = pk_pocket_cap(g, pocket), empty = -1;
   for (int s = 0; s < cap; s++) {
     uint16_t it = pk_bag_item(sb1, g, pocket, s);
-    if (it == id && pk_bag_qty(sb1, sb2, g, pocket, s) < slot_cap(pocket)) return s;
+    if (it == id && pk_bag_qty(sb1, sb2, g, pocket, s) < slot_cap(g, pocket)) return s;
     if (it == 0 && empty < 0) empty = s;
   }
   return empty;
