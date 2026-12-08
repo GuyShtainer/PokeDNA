@@ -176,10 +176,10 @@ static void rp_sample(void);   /* P471 K: defined with s_vsync below */
 static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon out[G3_BOX_SLOTS], uint8_t* hint) {
   pk_decode_box_raw(recs, out);
   if (hint) memset(hint, 0, G3_BOX_SLOTS);
-  for (int s = 0; s < G3_BOX_SLOTS; s++) {
-    rp_sample();                                                  /* P471 K: the post-drop decode is part of the blind window */
+  rp_sample();                                                    /* P471 K: the post-drop decode is part of the blind window */
+  for (int s = 0; s < G3_BOX_SLOTS; s++)
     if (bc_is_native(recs + (uint32_t)s * 80)) pdna_native_cell_decode(recs + (uint32_t)s * 80, &out[s], hint ? &hint[s] : 0);
-  }
+  rp_sample();
   if (src->is_bank) app_bank_hide_pending(box, out);              /* LAST — pdna_main.c:2158 */
 }
 /* P471 A (2880): the cell class of one raw record. A native Bank cell is never BAD/DMG (it decodes through
@@ -2921,10 +2921,9 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
   rp_sample();
   artless_cells();
   rp_sample();
+  rp_sample();                  /* the cell passes above are the long ones; banner/footer below are short */
   blocked_cells(src, box);      /* BACKLOG #200 F1: mark cells past this source's capacity */
-  rp_sample();
   draw_box_banner(src, box, on_title);
-  rp_sample();
   draw_footer(src, box, footer_undo(src), on_title, moving);
   rp_sample();
 

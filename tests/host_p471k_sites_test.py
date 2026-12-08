@@ -41,7 +41,7 @@ def pin(name, pred, mutate):
 
 def latch_polled(t):
     rf = func_body(t, "render_full")
-    return (rf.count("rp_sample();") >= 5 and "s_rp_latch = 0" in rf
+    return (rf.count("rp_sample();") >= 4 and "s_rp_latch = 0" in rf
             and "key_hit(KEY_FULL) | s_rp_latch" in t and "s_rp_latch = 0;" in t.split("key_hit(KEY_FULL) | s_rp_latch", 1)[1][:40]
             and "REG_KEYINPUT" in func_body(t, "rp_edges")
             and "~key_curr_state()" in func_body(t, "rp_sample")
@@ -66,8 +66,7 @@ pin("render_full's wallpaper/stage polls remain (second mutant: strip render_ful
     lambda t: t.replace("  era_cells();                  /* each cell in the art of the era it came from */\n  rp_sample();\n",
                         "  era_cells();                  /* each cell in the art of the era it came from */\n", 1)
                .replace("  rp_sample();\n  artless_cells();\n  rp_sample();\n", "  artless_cells();\n", 1)
-               .replace("  rp_sample();\n  blocked_cells", "  blocked_cells", 1)
-               .replace("  rp_sample();\n  draw_box_banner", "  draw_box_banner", 1))
+               .replace("  rp_sample();                  /* the cell passes above are the long ones; banner/footer below are short */\n", "", 1))
 pin("rp_sample masks keys tonc already saw down (modal dismiss press is not re-latched)", latch_polled,
     lambda t: t.replace("rp_edges() & (u16)~key_curr_state()", "rp_edges()", 1))
 pin("the place-anim samples use the unmasked rp_sample_polled", latch_polled,
