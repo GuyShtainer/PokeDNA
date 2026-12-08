@@ -2544,7 +2544,6 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBSCR_ACT_OK    "OK"
 #define PDNA_GBSCR_ACT_BACK  "BACK"
 #define PDNA_GBSCR_ACT_SIZE  "SIZE"
-#define PDNA_GBSCR_ACT_POCKET "POCKET"   /* P472 FX2 F1: the bag/pack shells' SEL (Gen 3's pocket key); SIZE moves to L/R there */
 #define PDNA_GBSCR_ACT_PLACE "PLACE"
 
 /* M1 (BACKLOG #91) Gen-1 Map screen: L/R are the shell's own SIZE toggle

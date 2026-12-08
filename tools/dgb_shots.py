@@ -974,11 +974,15 @@ def run_u4_bag(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> gb_
                              "3 -- the design doc's own 'wMaxMenuItem=2' guess was "
                              "wrong), cursor on row 1 (the first entry)")
 
-    s.tap("L", settle=60)                                       # P472 FX2 F1: L/R = the shell's size toggle here (SEL = pocket, as Gen 3)
-    s.shot("01b_stretched", "U4: L stretches the same list to 240x160 -- the "
-                             "shell's own scale toggle (SEL is the pocket key, as in Gen 3)")
-    s.tap("L", settle=60)                                       # back to 1:1
-    s.shot("01c_1to1_again", "U4: L again returns to 1:1")
+    s.tap("SEL", settle=60)                                     # SELECT = the shell's size toggle (P472 FX2 fix round: Guy 2026-12-08)
+    s.shot("01b_stretched", "U4: SELECT stretches the same list to 240x160 -- the "
+                             "shell's own scale toggle (pockets are LEFT/RIGHT and L/R, as Gen 3)")
+    s.tap("SEL", settle=60)                                     # back to 1:1
+    s.shot("01c_1to1_again", "U4: SELECT again returns to 1:1")
+    s.tap("R", settle=gb_shots.BIG_SETTLE)                      # L/R switch the pocket (Items -> PC store)
+    s.shot("01d_pocket_R", "U4: R switches the pocket (Items -> the PC item store), as LEFT/RIGHT do")
+    s.tap("L", settle=gb_shots.BIG_SETTLE)                      # and back
+    s.shot("01e_pocket_L", "U4: L switches the pocket back to Items")
 
     if which == "red":
         s.tap("DOWN", settle=gb_shots.SETTLE)
@@ -1718,10 +1722,14 @@ def run_u5_pack(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> gb
                         "static header/nameplate art (the derived PACKMENU "
                         "block), 5 item rows visible, cursor on row 1")
 
-    s.tap("L", settle=60)                                       # P472 FX2 F1: L/R = size toggle (SEL = pocket, as Gen 3)
-    s.shot("01b_stretched", "U5: L stretches the same list to 240x160")
-    s.tap("L", settle=60)
-    s.shot("01c_1to1_again", "U5: L again returns to 1:1")
+    s.tap("SEL", settle=60)                                     # SELECT = size toggle (P472 FX2 fix round: Guy 2026-12-08)
+    s.shot("01b_stretched", "U5: SELECT stretches the same list to 240x160")
+    s.tap("SEL", settle=60)
+    s.shot("01c_1to1_again", "U5: SELECT again returns to 1:1")
+    s.tap("R", settle=gb_shots.BIG_SETTLE)                      # L/R switch the pocket (Items -> Balls)
+    s.shot("01d_pocket_R", "U5: R switches the pocket (Items -> Balls), as RIGHT does")
+    s.tap("L", settle=gb_shots.BIG_SETTLE)
+    s.shot("01e_pocket_L", "U5: L switches the pocket back to Items")
 
     s.tap("RIGHT", settle=gb_shots.BIG_SETTLE)              # Items -> Balls
     s.shot("02_balls", "U5: RIGHT cycles to the BALLS pocket -- a different "

@@ -121,11 +121,11 @@ static bool pdna_gbbag_plain(GbBag* bag, bool can_edit, const char* header, cons
     for (int i = 0; i < vis && top + i < n; i++)
       gbbag_row_paint(bag, pocket, top + i, row_y0 + i * 9, top + i == sel);
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, can_edit ? "A edit  SEL pocket  B save" : app_gb_readonly_footer());
+    ui_text(4, 152, UI_DIM, can_edit ? "A edit  L/R pocket  B save" : app_gb_readonly_footer());
 
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_A | KEY_B);
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B);
     if (k & KEY_B) return true;
-    if (k & (KEY_LEFT | KEY_RIGHT | KEY_SELECT)) {
+    if (k & (KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R)) {   /* Gen 3 bag: LEFT/RIGHT and L/R change the pocket, never SELECT (Guy 2026-12-08) */
       pocket = (pocket == GBB_POCKET_ITEMS) ? GBB_POCKET_PC : GBB_POCKET_ITEMS;
       sel = 0; top = 0; continue;
     }
@@ -471,7 +471,7 @@ static bool gbbag_start_menu(GbBag* bag, GbBagPocket pocket, int* sel, int* top,
 __attribute__((noinline))
 static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
   static const char* const kLegendEdit[4] = {
-    PDNA_GBTR_ACT_EDIT, PDNA_GBTR_ACT_SAVE, PDNA_GBSCR_ACT_POCKET, PDNA_GBTR_ACT_MORE
+    PDNA_GBTR_ACT_EDIT, PDNA_GBTR_ACT_SAVE, PDNA_GBSCR_ACT_SIZE, PDNA_GBTR_ACT_MORE
   };
   /* D10 (review): the KEY_START handler below only calls gbbag_start_menu()
    * when can_edit -- in view mode START is a dead key (`continue`, no
@@ -479,7 +479,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
    * player could act on for nothing; drop it the same way row 0 (A) is
    * already 0 here for "nothing to do read-only". */
   static const char* const kLegendView[4] = {
-    0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_POCKET, 0
+    0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_SIZE, 0
   };
   gbscr_set_legend(gs, can_edit ? kLegendEdit : kLegendView);
 
@@ -515,7 +515,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
     else if (k & KEY_A) snd_ok();
     else if (k & KEY_B) snd_back();
 
-    if (k & (KEY_L | KEY_R)) { gbscr_toggle_scale(gs); continue; }   /* SIZE: Gen 3's bag leaves L/R free beside SEL pocket */
+    if (k & KEY_SELECT) { gbscr_toggle_scale(gs); continue; }   /* SIZE: SELECT is the shell's 1:1 <-> stretched toggle; the pocket keys are LEFT/RIGHT and L/R like Gen 3's bag */
     if (k & KEY_B) {
       /* D10: B cancels an armed SWAP mark without leaving the screen --
        * only when nothing is armed does B fall through to "leave". */
@@ -530,7 +530,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
 
     const GbBagList* l = &bag->pockets[pocket];
     int total = l->count + 1;   /* D3: + the CANCEL row */
-    if (k & (KEY_LEFT | KEY_RIGHT | KEY_SELECT)) {
+    if (k & (KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R)) {   /* pocket: LEFT/RIGHT and L/R, as Gen 3's bag (pdna_bag.c) */
       pocket = (pocket == GBB_POCKET_ITEMS) ? GBB_POCKET_PC : GBB_POCKET_ITEMS;
       sel = 0; top = 0;
       g1_swap_active = false;   /* a mark from the OTHER pocket makes no sense */

@@ -656,7 +656,6 @@ int main(void) {
     PF(PDNA_GBSCR_ACT_OK,    0, right_budget);
     PF(PDNA_GBSCR_ACT_BACK,  0, right_budget);
     PF(PDNA_GBSCR_ACT_SIZE,  0, right_budget);
-    PF(PDNA_GBSCR_ACT_POCKET, 0, right_budget);
     PF(PDNA_GBTR_ACT_EDIT,   0, right_budget);
     PF(PDNA_GBTR_ACT_SAVE,   0, right_budget);
     PF(PDNA_GBTR_ACT_MORE,   0, right_budget);
@@ -671,7 +670,7 @@ int main(void) {
   T(PDNA_GBTR_FALLBACK_TITLE, 4);
   /* P472 FX-S: plain bag/pack footer and right-aligned pocket title
    * (ui_ptext_right at 236; must start clear of the left title, ~x=108). */
-  T("A edit  SEL pocket  B save", 4);
+  T("A edit  L/R pocket  B save", 4);
   PF("PC ITEM STORE (999)", 108, 236 - 108);
   PF("KEY ITEMS (999)", 108, 236 - 108);
   PF("TM/HM (999)", 108, 236 - 108);
