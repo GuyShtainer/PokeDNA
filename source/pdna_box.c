@@ -100,18 +100,21 @@ static int s_item_from_box = -1;      /* box the carried item came from (for put
 #define GIVE_NONE   0
 #define GIVE_DROP   1                 /* the carried drop onto a Game Boy grid */
 #define GIVE_TOGAME 2                 /* the TO GAME menu action on a Bank cell */
-static uint8_t s_give = GIVE_NONE;    /* give mode live (Bank grid) */
+/* BFIX-B F7: the give/hand statics live in EWRAM (standing rule 4: IWRAM holds the stack). They are zero-initialised, which is
+ * their "none": s_give_obox/_oslot are written by give_arm before give_pick reads them, s_give_tbox/_tcur are written beside
+ * give_arm and read only under s_give_go, and s_hand_parcel is written by pdna_box_item_hand_set before the result reads it. */
+static uint8_t EWRAM_BSS s_give;      /* GIVE_NONE (0) / GIVE_DROP / GIVE_TOGAME: give mode live (Bank grid) */
 static const char k_give_step[] = "Box move";
-static bool s_give_go = false;        /* a carried drop is re-issued at the next Game Boy grid entry */
-static uint16_t s_give_item = 0;      /* the Gen-3 item being given */
-static int s_give_obox = -1, s_give_oslot = -1;   /* the mon's own Bank cell: never a target */
-static int s_give_tbox = -1, s_give_tcur = -1;    /* the drop's Game Boy target (box, cell) */
+static bool EWRAM_BSS s_give_go;      /* a carried drop is re-issued at the next Game Boy grid entry */
+static uint16_t EWRAM_BSS s_give_item;      /* the Gen-3 item being given */
+static int EWRAM_BSS s_give_obox, s_give_oslot;   /* the mon's own Bank cell: never a target */
+static int EWRAM_BSS s_give_tbox, s_give_tcur;    /* the drop's Game Boy target (box, cell); valid only while s_give_go */
 extern ItemHomeReq g_item_home_req;   /* defined EWRAM_BSS in pdna_gen12.c (P471 B2-2) */
 /* P471 B3 (plan 4.H): the ITEM HAND for lane H. Set arms the next pdna_box open in ITEM mode carrying `item` with no source
  * cell; the result is true once, only after the give's verified commit. */
-static bool s_hand_armed = false, s_hand_active = false, s_hand_given = false;
-static uint16_t s_hand_item = 0;
-static int s_hand_parcel = -1;        /* the parcel entry that holds the item (kept beside s_item_from/_box) */
+static bool EWRAM_BSS s_hand_armed, s_hand_active, s_hand_given;
+static uint16_t EWRAM_BSS s_hand_item;
+static int EWRAM_BSS s_hand_parcel;   /* the parcel entry that holds the item (kept beside s_item_from/_box) */
 
 static PkMon EWRAM_BSS g_box[30];
 /* P460 4320: the Gen-2 held-item id of each displayed cell (0 = none / not a Gen-2 cell), filled in box_decode
