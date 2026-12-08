@@ -1,0 +1,77 @@
+#ifndef GB_MAPLIST1_H
+#define GB_MAPLIST1_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#include "rom_gbmap.h"
+#include "rom_maplist.h"   /* MlRow, MlMap, ML_LIST_*, ML_C_*, ML_MASK_BYTES: Gen 3's own row types, reused as they are */
+
+/*
+ * P472-M2-A: the Gen-1 (Red / Blue / Yellow) whole-game map lists. Pure C (no tonc, no FatFs): every read goes
+ * through rom_gbmap's GbReadFn, so tests/host_gbmaplist1_test.c runs this exact code on the PC. The twin of
+ * gb_maplist2 (Gen 2): gbml1_scan walks every real map of the user's own ROM once and writes Gen 3's MlRow rows
+ * (10 B) and MlMap table (3 B) into ONE caller buffer.
+ *
+ * Lists: Items (an item ball whose toggle entry is its hide flag), Hidden (hidden items and hidden coins), Trainers
+ * (the trainer header's own beaten flag, located by rgm1x_trainer_flag; a trainer whose header does not locate
+ * keeps a row with flag space GBML1_FS_UNKNOWN and flag 0: the screen shows "?" and never flips it), People (every
+ * other object that has a toggle entry, and a trainer's own toggle too: a trainer that appears or disappears with
+ * the story is also a person). Classes: all ML_C_PLAIN. Row fields: map = index in the map table (MlMap: group 0,
+ * num = the map id); flag = the bit INSIDE its region; id = item id / (trainer class << 8 | trainer set) / 0;
+ * idx = the object index (hidden: the entry's index in the map's hidden-event list); shared = how many OTHER rows
+ * carry the same (region, flag).
+ *
+ * THE FLAG REGION rides in MlRow.pack bits 5-7 (ML_ROW_FS): GBML1_FS_EVENT 0 = GBF_EVENT_FLAGS (320 B, a trainer's
+ * beaten bit), GBML1_FS_TOGGLE 1 = GBF_TOGGLE_OBJ_FLAGS (the toggle id), GBML1_FS_HIDDEN_ITEM 2 =
+ * GBF_HIDDEN_ITEM_FLAGS, GBML1_FS_HIDDEN_COIN 3 = GBF_HIDDEN_COIN_FLAGS, GBML1_FS_UNKNOWN 7 = no flag located.
+ *
+ * Maps the scan skips: an id whose header does not parse, whose object block breaks the game's own caps, or that
+ * points at the header of a lower id (the unused aliases; the warps of the real maps name the lowest id).
+ *
+ * Buffer layout (4-aligned, from gbml1_layout): rows | maps | lrows (u16 x rowcap) | idx (u16 x rowcap) | mask.
+ * No heap, no statics.
+ */
+#define GBML1_MAX_MAPS   256u    /* map ids are one byte */
+#define GBML1_MIN_ROWS   768u    /* the shared-flag tally borrows lrows+idx: 2 x 768 x 2 B >= GBML1_TALLY */
+#define GBML1_FS_EVENT        0u
+#define GBML1_FS_TOGGLE       1u
+#define GBML1_FS_HIDDEN_ITEM  2u
+#define GBML1_FS_HIDDEN_COIN  3u
+#define GBML1_FS_UNKNOWN      7u
+#define GBML1_FS_SHIFT        5u
+#define ML_ROW_FS(r)   ((unsigned)(((r)->pack >> GBML1_FS_SHIFT) & 7u))
+/* Flags per region: event 2560 bits, toggles 256, hidden items 112, hidden coins 16 (one counter byte each). */
+#define GBML1_TALLY_EVENT   ROM_GBMAP1_EVENT_BITS
+#define GBML1_TALLY_TOGGLE  256u
+#define GBML1_TALLY (GBML1_TALLY_EVENT + GBML1_TALLY_TOGGLE + ROM_GBMAP1_HIDDEN_ITEMS_MAX + ROM_GBMAP1_HIDDEN_COINS_MAX)
+
+typedef struct {
+  MlRow*    rows;
+  MlMap*    maps;
+  uint16_t* lrows;       /* list position -> row index */
+  uint16_t* idx;         /* the lists screen's index buffer */
+  uint8_t*  mask;        /* ML_MASK_BYTES: the visit's touched flags */
+  uint16_t  rowcap;
+  uint16_t  mapcap;
+  uint16_t  nrows, nmaps;
+  uint16_t  flag_oob;    /* rows dropped: flag outside its region */
+  uint8_t   laid;        /* set by gbml1_layout: lrows+idx hold >= GBML1_TALLY bytes, whatever rowcap a caller later lowers */
+} GbMl1;
+
+/* Carves `buf` (cap bytes, 4-aligned) into the parts above and zeroes the mask. false = too small (< GBML1_MIN_ROWS rows). */
+bool gbml1_layout(GbMl1* L, uint8_t* buf, uint32_t cap);
+
+/* Scans the whole ROM into L. Returns the row count, or -1 when the rows overflowed (nothing past the cap is
+ * written), the locators are not up (g->ok, x->ok) or L was not laid out by gbml1_layout. progress(done, total, ctx) runs after every
+ * map id (may be NULL). A ROM whose hidden-object tables did not locate still scans: it simply has no Hidden rows and
+ * every trainer row is unknown (x->hid_ok = 0). */
+int gbml1_scan(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, void (*progress)(int done, int total, void* ctx), void* pctx);
+
+/* Rows in `list`. */
+int gbml1_count(const GbMl1* L, int list);
+
+/* Rows in `list` whose flag region is unknown (trainers). */
+int gbml1_count_unknown(const GbMl1* L, int list);
+
+#endif /* GB_MAPLIST1_H */

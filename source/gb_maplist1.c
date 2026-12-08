@@ -1,0 +1,151 @@
+/* P472-M2-A: Gen-1 whole-game map lists (see gb_maplist1.h). Pure C. */
+#include <string.h>
+
+#include "gb_maplist1.h"
+
+#define GBML1_CLASS_SHIFT 2u
+#define GBML1_TOGGLES_MAX 32u    /* toggle entries of one map: the object list holds 16 */
+#define GBML1_HIDDEN_MAX  24u    /* hidden events of one map: the real maximum is 12 coins + 5 items */
+
+_Static_assert(sizeof(MlRow) == 10, "MlRow is 10 bytes");
+_Static_assert(sizeof(MlMap) == 3, "MlMap is 3 bytes");
+_Static_assert(GBML1_MIN_ROWS * 4u >= GBML1_TALLY, "the tally fits the two index arrays");
+_Static_assert(GBML1_MAX_MAPS * 4u <= GBML1_MIN_ROWS * 2u, "the header-offset table fits the lrows array");
+
+bool gbml1_layout(GbMl1* L, uint8_t* buf, uint32_t cap) {
+  if (!L || !buf) return false;
+  memset(L, 0, sizeof *L);
+  uintptr_t a = (uintptr_t)buf;
+  if (a & 3u) return false;
+  uint32_t fixed = ((GBML1_MAX_MAPS * 3u + 3u) & ~3u) + ML_MASK_BYTES;
+  if (cap < fixed + GBML1_MIN_ROWS * 14u) return false;
+  uint32_t rowcap = (cap - fixed) / 14u;          /* 10 B row + two u16 index entries */
+  if (rowcap > 0xFFFFu) rowcap = 0xFFFFu;
+  uint32_t off = 0;
+  L->rows = (MlRow*)(void*)(buf + off);            off += rowcap * (uint32_t)sizeof(MlRow);
+  off = (off + 3u) & ~3u;
+  L->maps = (MlMap*)(void*)(buf + off);            off += (GBML1_MAX_MAPS * 3u + 3u) & ~3u;
+  L->lrows = (uint16_t*)(void*)(buf + off);        off += rowcap * 2u;
+  L->idx = (uint16_t*)(void*)(buf + off);          off += rowcap * 2u;
+  off = (off + 3u) & ~3u;
+  L->mask = buf + off;                             off += ML_MASK_BYTES;
+  L->rowcap = (uint16_t)rowcap;
+  L->mapcap = (uint16_t)GBML1_MAX_MAPS;
+  L->laid = 1;
+  if (off > cap) { memset(L, 0, sizeof *L); return false; }
+  memset(L->mask, 0, ML_MASK_BYTES);
+  return true;
+}
+
+static uint32_t region_bits(unsigned fs) {
+  switch (fs) {
+    case GBML1_FS_EVENT: return GBML1_TALLY_EVENT;
+    case GBML1_FS_TOGGLE: return GBML1_TALLY_TOGGLE;
+    case GBML1_FS_HIDDEN_ITEM: return ROM_GBMAP1_HIDDEN_ITEMS_MAX;
+    case GBML1_FS_HIDDEN_COIN: return ROM_GBMAP1_HIDDEN_COINS_MAX;
+    default: return 0;
+  }
+}
+
+static bool add_row(GbMl1* L, uint16_t map, int list, unsigned fs, uint16_t flag, uint16_t id, uint8_t idx) {
+  if (fs != GBML1_FS_UNKNOWN && flag >= region_bits(fs)) { L->flag_oob++; return true; }   /* outside its region: dropped */
+  if (L->nrows >= L->rowcap) return false;
+  MlRow* r = &L->rows[L->nrows++];
+  memset(r, 0, sizeof *r);
+  r->map = map; r->flag = flag; r->id = id; r->idx = idx;
+  r->pack = (uint8_t)((uint32_t)list | ((uint32_t)ML_C_PLAIN << GBML1_CLASS_SHIFT) | ((uint32_t)fs << GBML1_FS_SHIFT));
+  return true;
+}
+
+/* The toggle entry of object `i` (0-based; the toggle table counts from 1, sprite slot 0 is the player). */
+static bool toggle_of(const GbMap1Toggle* t, uint8_t nt, uint8_t i, uint8_t* id) {
+  for (uint8_t k = 0; k < nt; k++) if (t[k].obj == (uint8_t)(i + 1u)) { *id = t[k].toggle_id; return true; }
+  return false;
+}
+
+/* One map into rows. false = the rows overflowed. */
+static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t mi, uint8_t map_id,
+                     const GbMap1Header* hdr, const GbMap1Objects* ob) {
+  GbMap1Toggle tg[GBML1_TOGGLES_MAX]; uint8_t nt = 0;
+  GbMap1Hidden hd[GBML1_HIDDEN_MAX]; uint8_t nh = 0;
+  (void)g;
+  if (!rgm1x_toggles(x, map_id, tg, GBML1_TOGGLES_MAX, &nt)) nt = 0;
+  for (uint8_t i = 0; i < ob->nobjs; i++) {
+    uint8_t tid = 0;
+    bool has = toggle_of(tg, nt, i, &tid);
+    if (ob->obj[i].kind == GBMAP1_OBJ_ITEM) {
+      if (has && !add_row(L, mi, ML_LIST_ITEMS, GBML1_FS_TOGGLE, tid, ob->obj[i].raw[6], i)) return false;
+      continue;
+    }
+    if (ob->obj[i].kind == GBMAP1_OBJ_TRAINER) {
+      uint16_t f;
+      uint16_t id = (uint16_t)(((uint16_t)ob->obj[i].raw[6] << 8) | ob->obj[i].raw[7]);
+      bool ok = rgm1x_trainer_flag(x, hdr, (uint8_t)(ob->obj[i].raw[5] & 0x3Fu), &f);
+      if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i)) return false;
+    }
+    if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, 0, i)) return false;   /* people, and a trainer's own hide flag */
+  }
+  if (rgm1x_hidden(x, map_id, hd, GBML1_HIDDEN_MAX, &nh)) {
+    for (uint8_t k = 0; k < nh; k++)
+      if (!add_row(L, mi, ML_LIST_HIDDEN, hd[k].region, hd[k].bit, hd[k].item, hd[k].idx)) return false;
+  }
+  return true;
+}
+
+/* shared = other rows carrying the same flag of the same region. The tally borrows lrows+idx (adjacent, >= GBML1_TALLY B). */
+static void tally_shared(GbMl1* L) {
+  uint8_t* cnt = (uint8_t*)(void*)L->lrows;
+  const uint32_t base[4] = { 0, GBML1_TALLY_EVENT, GBML1_TALLY_EVENT + GBML1_TALLY_TOGGLE,
+                             GBML1_TALLY_EVENT + GBML1_TALLY_TOGGLE + ROM_GBMAP1_HIDDEN_ITEMS_MAX };
+  memset(cnt, 0, GBML1_TALLY);
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    unsigned fs = ML_ROW_FS(&L->rows[i]);
+    if (fs > 3u) continue;
+    uint8_t* c = &cnt[base[fs] + L->rows[i].flag];
+    if (*c < 255u) (*c)++;
+  }
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    unsigned fs = ML_ROW_FS(&L->rows[i]);
+    L->rows[i].shared = (fs > 3u) ? 0u : (uint8_t)(cnt[base[fs] + L->rows[i].flag] - 1u);
+  }
+  memset(cnt, 0, GBML1_TALLY);
+}
+
+int gbml1_scan(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, void (*progress)(int done, int total, void* ctx), void* pctx) {
+  if (!g || !x || !L || !L->rows || !L->laid || !g->ok || !x->ok) return -1;
+  L->nrows = 0; L->nmaps = 0; L->flag_oob = 0;
+  uint32_t nm = g->num_maps > GBML1_MAX_MAPS ? GBML1_MAX_MAPS : g->num_maps;
+  uint32_t* hoff = (uint32_t*)(void*)L->lrows;              /* header offset per id; 0 = unreadable (borrowed, rewritten by the tally) */
+  for (uint32_t id = 0; id < nm; id++) {
+    GbMap1Header h;
+    hoff[id] = rgm1_header(g, (uint8_t)id, &h) ? h.hdr_off : 0u;
+  }
+  for (uint32_t id = 0; id < nm; id++) {
+    GbMap1Header hdr; GbMap1Objects ob;
+    bool real = hoff[id] != 0u;
+    for (uint32_t j = 0; j < id && real; j++) if (hoff[j] == hoff[id]) real = false;   /* a later id on an earlier id's header is an unused alias (the warps name the first) */
+    if (real && rgm1_header(g, (uint8_t)id, &hdr) && rgm1_objects(g, &hdr, &ob)) {
+      uint16_t mi = L->nmaps++;
+      L->maps[mi].group = 0; L->maps[mi].num = (uint8_t)id; L->maps[mi].section = 0;
+      if (!scan_map(g, x, L, mi, (uint8_t)id, &hdr, &ob)) return -1;
+    }
+    if (progress) progress((int)id + 1, (int)nm, pctx);
+  }
+  tally_shared(L);
+  return (int)L->nrows;
+}
+
+int gbml1_count(const GbMl1* L, int list) {
+  int n = 0;
+  if (!L || !L->rows) return 0;
+  for (uint16_t i = 0; i < L->nrows; i++) if (ML_ROW_LIST(&L->rows[i]) == list) n++;
+  return n;
+}
+
+int gbml1_count_unknown(const GbMl1* L, int list) {
+  int n = 0;
+  if (!L || !L->rows) return 0;
+  for (uint16_t i = 0; i < L->nrows; i++)
+    if (ML_ROW_LIST(&L->rows[i]) == list && ML_ROW_FS(&L->rows[i]) == GBML1_FS_UNKNOWN) n++;
+  return n;
+}
