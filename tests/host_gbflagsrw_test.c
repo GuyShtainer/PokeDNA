@@ -132,6 +132,13 @@ static void check_game(const char* file, GbGame g, bool gen1) {
   CHECK(gbfl_set(0, g, 0, true) == GBS_ERR_ARG, "%s: gbfl_set(NULL session) refuses", file);
 }
 
+static bool rd_img(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  (void)ctx;
+  if (off > sizeof g_img || len > sizeof g_img - off) return false;
+  memcpy(dst, g_img + off, len);
+  return true;
+}
+
 /* P472-M2 step 1: gbfl_get_in / gbfl_set_in over the Gen-1 toggle / hidden-item / hidden-coin regions. */
 static void check_regions(const char* file, GbGame g) {
   uint32_t n = load(file);
@@ -167,6 +174,16 @@ static void check_regions(const char* file, GbGame g) {
     CHECK(gbfl_set_in(&s, g, f, bits, true) == GBS_ERR_ARG, "%s: region %d bit len*8 refused", file, i);
     CHECK(gbfl_get_in(&s, g, f, bits) == false, "%s: region %d bit len*8 reads false", file, i);
     CHECK(memcmp(before, g_img, n) == 0, "%s: region %d refused write left image intact", file, i);
+  }
+  /* A no-op never reaches the write layer: on a streamed (read-only) session it still says OK, a real flip says UNWRITABLE. */
+  {
+    GbSession rs;
+    uint8_t rscratch[GBS_SCRATCH_BYTES];
+    if (gbs_open_streamed(&rs, rd_img, 0, n, rscratch, sizeof rscratch) == GBS_OK) {
+      bool cur = gbfl_get_in(&rs, g, GBF_TOGGLE_OBJ_FLAGS, 3);
+      CHECK(gbfl_set_in(&rs, g, GBF_TOGGLE_OBJ_FLAGS, 3, cur) == GBS_OK, "%s: streamed no-op set is OK (never writes)", file);
+      CHECK(gbfl_set_in(&rs, g, GBF_TOGGLE_OBJ_FLAGS, 3, !cur) == GBS_ERR_UNWRITABLE, "%s: streamed real flip is UNWRITABLE", file);
+    } else CHECK(0, "%s: streamed open", file);
   }
   /* the wrappers are the event-region case */
   CHECK(gbfl_get(&s, g, 5) == gbfl_get_in(&s, g, GBF_EVENT_FLAGS_BASE, 5), "%s: gbfl_get == get_in(event)", file);
