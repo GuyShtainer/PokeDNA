@@ -45,15 +45,13 @@ place, view, undo, entry = (body("gbmap2_do_place"), body("gbmap2_view"),
 check(all((place, view, undo, entry)), "gbmap2_do_place, gbmap2_view, gbmap2_undo_offer, pdna_gbmap_gen2 all exist")
 
 # --- the can_edit gates -------------------------------------------------------------------------
-check(re.search(r"kLegendEdit\[4\]\s*=\s*\{\s*PDNA_GBSCR_ACT_PLACE", view) is not None,
-      "the edit legend carries PLACE")
-check(re.search(r"kLegendView\[4\]\s*=\s*\{\s*0,", view) is not None, "the view-only legend has no PLACE slot")
-check("kLegendPlain = can_edit ? kLegendEdit : kLegendView" in view, "the plain legend is picked by can_edit")
+check(re.search(r"kLegendPlain\[4\]\s*=\s*\{\s*can_edit \? PDNA_GBSCR_ACT_PLACE : 0,", view) is not None,
+      "the plain legend carries PLACE only when can_edit (P472-M1: one array, PLACE gated)")
 check(re.search(r"if \(k & KEY_A\) \{\s*if \(!can_edit\) \{ snd_deny\(\); continue; \}\s*placing = true;", view)
       is not None, "A enters placing only after the can_edit gate")
-check("if (k & (KEY_SELECT | KEY_L | KEY_R)) continue;" in view and
-      before(view, "placing = true;", "if (k & (KEY_SELECT | KEY_L | KEY_R)) continue;"),
-      "SIZE (SELECT/L/R) is inert while placing")
+check("if (k & (KEY_L | KEY_R)) continue;" in view and
+      before(view, "placing = true;", "if (k & (KEY_L | KEY_R)) continue;"),
+      "zoom (L/R) is inert while placing")
 check("gbscr_set_legend(&gs, kLegendPlacing)" in view and "PDNA_GBSCR_ACT_SIZE" not in
       re.search(r"kLegendPlacing\[4\][^;]*;", view).group(0), "the placing legend drops SIZE")
 check(re.search(r"gb2warp_apply|gbs_write_field|gb2warp_restore|gbs_finish", view) is None,
