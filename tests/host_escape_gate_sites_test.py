@@ -1232,20 +1232,16 @@ def arm_derived_once_above_dispatch(dh_body: list[str]) -> tuple[bool, str]:
 
 
 def restore_savenow_key_facts(body: list[str], label: str) -> tuple[bool, str]:
-    """(as) BACKLOG #175c review D2: the SAVE NOW? offer inside a restore site's
-    2-attempt loop must be gated by app_xfer_pending_is( (the RAM key comparison),
-    on the SAME line as the loop's `attempt == 1` break test -- not the bare
-    app_xfer_pending() a caller cannot use to tell "this session's own unpromoted
-    transfer" apart from "some earlier session left an entry PENDING on disk"
-    (app_xfer_promote() only ever acts on the former; offering on the latter runs a
-    real verified write and then reports a false NOT SAVED). MUT AS drops the
-    `|| !app_xfer_pending_is(key)` clause and must be caught."""
-    break_i = first_match_line(body, 0, len(body), re.compile(r"attempt == 1"))
-    if break_i is None:
-        return False, f"{label}: no `attempt == 1` loop-break line found"
-    if not APP_XFER_PENDING_IS_RE.search(body[break_i]):
-        return False, (f"{label}: the `attempt == 1` break line (line {break_i + 1}) does "
-                        f"not also test app_xfer_pending_is( -- {body[break_i].strip()}")
+    """(as) P471 K (2810, supersedes BACKLOG #175c review D2): gbpc_restore_up runs only in a Game Boy
+    session, where a SAVE NOW? offer could never promote the PENDING entry (only the Gen-3 save can), so
+    the offer arm is GONE: no attempt loop, no SAVENOW string, no app_xfer_save_now( / app_confirm(, and the
+    PENDING refusal is the only path, worded with PDNA_XFER_SAVEFIRST_GB_L1/_L2. MUT AS re-adds an offer."""
+    text = "\n".join(body)
+    for pat in (r"SAVENOW", r"app_xfer_save_now\(", r"app_confirm\(", r"attempt\s*(==|<)"):
+        if re.search(pat, text):
+            return False, f"{label}: the removed SAVE NOW? offer is back ({pat})"
+    if "PDNA_XFER_SAVEFIRST_GB_L1" not in text or "PDNA_XFER_SAVEFIRST_GB_L2" not in text:
+        return False, f"{label}: the PENDING refusal does not use PDNA_XFER_SAVEFIRST_GB_L1/_L2"
     return True, "ok"
 
 
@@ -2995,27 +2991,13 @@ def self_test_mutation_detection(box_lines: list[str], gen12_lines: list[str],
         print(f"  MUT AR demonstration -- app_xfer_save_now( line moved after "
               f"xfer_down_write( in gb_bank_down_gen3: {detail}")
 
-    # MUT AS (BACKLOG #175c review D2, check (as)'s own demonstration): drop the
-    # `|| !app_xfer_pending_is(key)` clause from site 1's `attempt == 1` break line.
-    # Site 2 (gb_lift_restore) no longer has this loop at all -- BACKLOG #226 D1-R
-    # deleted it because its `key` compared a different key space than g_xd_key and
-    # the gate was unreachable by construction (see (as)'s comment above).
-    for lines, sig, label in (
-        (box_lines, r"^gbpc_restore_up\(", "gbpc_restore_up"),
-    ):
-        s, e = extract_function(lines, sig)
-        body_real = lines[s:e]
-        brk_i = first_match_line(body_real, 0, len(body_real), re.compile(r"attempt == 1"))
-        check(brk_i is not None, f"MUT AS: could not locate the `attempt == 1` break "
-                                  f"line in {label}'s real source -- fix this test")
-        if brk_i is not None:
-            mut_as = list(body_real)
-            mut_as[brk_i] = re.sub(r"\s*\|\|\s*!app_xfer_pending_is\(key\)", "", mut_as[brk_i])
-            ok_as, detail = restore_savenow_key_facts(mut_as, f"{label} (MUT AS)")
-            check(not ok_as, f"MUT AS ({label}'s app_xfer_pending_is(key) clause "
-                              f"dropped) should have been caught but was not: {detail}")
-            print(f"  MUT AS demonstration -- {label}'s app_xfer_pending_is(key) "
-                  f"clause dropped from the attempt==1 break line: {detail}")
+    # MUT AS (P471 K, check (as)'s own demonstration): put one offer line back into gbpc_restore_up.
+    s, e = extract_function(box_lines, r"^gbpc_restore_up\(")
+    mut_as = list(box_lines[s:e])
+    mut_as.insert(len(mut_as) // 2, "    bool ok = app_xfer_save_now();")
+    ok_as, detail = restore_savenow_key_facts(mut_as, "gbpc_restore_up (MUT AS)")
+    check(not ok_as, f"MUT AS (an app_xfer_save_now( line re-added) should have been caught but was not: {detail}")
+    print(f"  MUT AS demonstration -- offer line re-added to gbpc_restore_up: {detail}")
 
     # MUT AU (BACKLOG #226 review D1(a), check (au)'s own demonstration): move
     # app_party_full_deposit_offer( ABOVE both hoisted pre-checks -- (au) must fail.
