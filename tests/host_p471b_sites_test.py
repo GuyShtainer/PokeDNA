@@ -80,6 +80,9 @@ def pin(name, text, pred, mutate):
 g12 = rd("pdna_gen12.c")
 pcl = rd("pdna_parcel.c")   # P471 H1: the parcel reader moved here
 main = rd("pdna_main.c")
+bank = rd("pdna_bank.c")
+boxc = rd("pdna_box.c")
+gbsc = rd("gb_sidecar.c")
 xrc = rd("xfer_rec.c")
 xrh = rd("xfer_rec.h")
 BD = "BankDownResult gb_bank_down_g3(int dst_box"
@@ -169,6 +172,74 @@ pin("the ITEM_RETURN row exists in both merge directions", main, item_return_row
 pin("the merge report carries item_taken_off", xrc,
     lambda t: "x->item_taken_off = g->item_taken_off;" in t and "bool item_taken_off;" in xrh,
     lambda t: t.replace("x->item_taken_off = g->item_taken_off;", "", 1))
+
+# ---- P471 BFIX-A F8: pins for the eight survivors of the as-built review (M8-M10, M12-M14; M15 = h-sites F4, M16 = host_parcel_fs) ----
+SWAP = "bool pdna_bank_swap_cell(int box, int slot, const uint8_t expect80[80], const uint8_t new80[80])"
+
+
+def mut_after(t, marker, a, b):
+    """Replace the first `a` AFTER `marker` (so the mutant lands in the pinned function, not an earlier twin)."""
+    at = t.find(marker)
+    return t if at < 0 else t[:at] + t[at:].replace(a, b, 1)
+
+
+def first_stmt_gate(t, marker, gate):
+    b = fbody(t, marker)
+    if b is None:
+        return False
+    c = blank(b)
+    return c.lstrip("{ \n\t").startswith(gate)
+
+
+pin("M9: pdna_bank_swap_cell opens with the app_can_edit gate", bank,
+    lambda t: first_stmt_gate(t, SWAP, "if (!app_can_edit()) return false;"),
+    lambda t: mut_after(t, SWAP, "  if (!app_can_edit()) return false;\n", ""))
+pin("M10: gb_bank_down_g3 opens with the app_can_edit gate", g12,
+    lambda t: first_stmt_gate(t, BD, "if (!app_can_edit() || !g_ed)"),
+    lambda t: mut_after(t, BD, "if (!app_can_edit() || !g_ed)", "if (!g_ed)"))
+pin("M8: hand_give opens with the app_can_edit gate", boxc,
+    lambda t: first_stmt_gate(t, "static bool __attribute__((noinline)) hand_give(BoxSource* src, uint8_t* recs, int box, int cur)", "if (!app_can_edit() ||"),
+    lambda t: mut_after(t, "hand_give(BoxSource* src, uint8_t* recs, int box, int cur) {", "  if (!app_can_edit() || !give_cell_ok(src, recs, box, cur, false, s_hand_item) ||", "  if (!give_cell_ok(src, recs, box, cur, false, s_hand_item) ||"))
+
+
+def swap_cas(t):
+    b = blank(fbody(t, SWAP) or "")
+    i, j, k = b.find("memcmp(p, expect80, REC_BYTES) != 0"), b.find("memcpy(p, new80, REC_BYTES)"), b.find("box_save_ex(true)")
+    return 0 < i < j < k and "return false" in b[i:j]
+
+
+pin("M12: swap_cell compares the cell to expect80 before it writes", bank, swap_cas,
+    lambda t: t.replace("if (memcmp(p, expect80, REC_BYTES) != 0) return false;", "", 1))
+
+
+def swap_revert(t):
+    b = blank(fbody(t, SWAP) or "")
+    m = re.search(r"if \(!box_save_ex\(true\)\) \{\s*memcpy\(p, expect80, REC_BYTES\);\s*return false;\s*\}", b)
+    return m is not None
+
+
+pin("M13: a failed swap_cell save puts the old cell back", bank, swap_revert,
+    lambda t: t.replace("    memcpy(p, expect80, REC_BYTES);\n    return false;\n  }\n  return true;", "    return false;\n  }\n  return true;", 1))
+
+
+def never_on_gb_real(t):
+    c = blank(t)
+    return "const bool never_on_gb = have_orig && orig.heldItem != 0 && item_g3_to_g2(orig.heldItem) == 0;" in t \
+        and "if (!never_on_gb) {" in c and "(never_on_gb || held == 0)) rep->gb_item_lost = true;" in t
+
+
+pin("M14: never_on_gb is computed from the original (not forced false)", gbsc, never_on_gb_real,
+    lambda t: t.replace("const bool never_on_gb = have_orig && orig.heldItem != 0 && item_g3_to_g2(orig.heldItem) == 0;", "const bool never_on_gb = false;", 1))
+
+
+def f1_refusals(t):
+    return t.count("rep.gb_item_lost") + t.count("rep->gb_item_lost") >= 1 and "PDNA_P471_ITEM_TAKEOFF_L1" in t
+
+
+pin("F1: the restore-up probe refuses on gb_item_lost", g12, lambda t: "if (rep.gb_item_lost) {" in t and "PDNA_P471_ITEM_TAKEOFF_L1" in t and "return -2;" in t[t.find("if (rep.gb_item_lost) {"):t.find("if (rep.gb_item_lost) {") + 400],
+    lambda t: t.replace("if (rep.gb_item_lost) {", "if (false) {", 1))
+pin("F1: the paste-up lookup refuses on gb_item_lost", main, lambda t: "if (rep->gb_item_lost) {" in t and "PDNA_P471_ITEM_TAKEOFF_L1" in t,
+    lambda t: t.replace("if (rep->gb_item_lost) {", "if (false) {", 1))
 
 if fails:
     print("host_p471b_sites_test: %d FAILED" % len(fails))

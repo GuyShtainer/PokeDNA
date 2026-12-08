@@ -124,6 +124,10 @@ int main(void) {
     CHECK(gbsc_merge_up_sel(&ec, &g2, 0x0F, out, &r) && !r.gb_item_lost, "F1 control: a mappable item returns, no flag");
     GbEditMon none = g2; (void)gb_set_held_item(&none, 0);
     CHECK(gbsc_merge_up_sel(&ea, &none, 0x0F, out, &r) && !r.gb_item_lost, "F1 control: nothing held, no flag");
+    /* M14: a never_on_gb original keeps its own Gen-3 item when Gold holds nothing (the ledger's item stays) */
+    GbscEntry ed; gbsc_entry_from(&ed, &none, nb, 0);
+    CHECK(gbsc_merge_up_sel(&ed, &none, 0x0F, out, &r) && pk_decode_mon(out, false, &pb) && pb.heldItem == 5 && !r.gb_item_lost && !r.item_taken_off,
+        "M14: a never_on_gb original keeps its item (%u), no flag, no taken-off note", pb.heldItem);
   }
   printf("host_item_twice_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
