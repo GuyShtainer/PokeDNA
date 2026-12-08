@@ -383,6 +383,11 @@ int main(void) {
   PF("Name too long for a JP-language mon", 14, 218);
   PF("Pokerus strain 8 cannot be rolled", 14, 218);
   PF("Mew/Deoxys lacks the event flag", 14, 218);
+  /* E6 met-place wording (F5): the legality row budget and the 184 px message budget */
+  PF("Its game has no such place.", 14, 218);  PF("Its game has no such place.", 14, 184);
+  PF("Hatched where no game can.", 14, 218);  PF("Hatched where no game can.", 14, 184);
+  /* create-a-mon "not found in this game" dialog (pdna_main.c create_warn_not_in_game): msg_wait lines */
+  PF("Not found in this game.", 28, 184);  PF("May be flagged.", 28, 184);
 
   printf("\n== legality report: footers + busy panels ==\n");
   P("PokeDNA only reads here. Nothing is changed.", 4);

@@ -1,6 +1,6 @@
 /* Host test for the Legality V2 check catalogue (gen3_legality2.c).
  *   cc -std=c11 -DPDNA_HOST_TEST -I source tests/host_legality2_test.c source/gen3_save.c source/gen3_mon.c \
- *      source/gen3_box.c source/gen3_legality2.c source/gen3_legality_avail.c source/evolutions.c \
+ *      source/gen3_box.c source/gen3_legality2.c source/gen3_legality_avail.c source/gen3_places.c source/evolutions.c \
  *      source/encounters.c source/statics.c source/gen3_edit.c source/gen3_daycare.c source/data_tables.c \
  *      source/ui_font.c -o /tmp/hl2
  *   /tmp/hl2 /path/to/Emerald.sav /path/to/Ruby.sav ...
@@ -28,6 +28,7 @@
 #include "gen3_mon.h"
 #include "gen3_box.h"
 #include "gen3_edit.h"
+#include "gen3_places.h"
 #include "gen3_legality2.h"
 #include "data_tables.h"
 #include "ui_font.h"
@@ -120,7 +121,7 @@ static void visit(PkMon* m) {
              m->metGame, R.row[i].text);
     } else {
       tally(&R.row[i]);
-      if (strncmp(R.row[i].text, "Met where", 9) == 0 || strncmp(R.row[i].text, "Wrong Unown", 11) == 0)
+      if (strncmp(R.row[i].text, "Its game has", 12) == 0 || strncmp(R.row[i].text, "Hatched where", 13) == 0 || strncmp(R.row[i].text, "Wrong Unown", 11) == 0)
         printf("    E1/E6 SUSPECT: L%d metL%d ball%d otid %08X egg%d nick %s %-11s met %d game %d pid %08X\n", m->level, m->metLevel, m->pokeball, (unsigned)m->otId, m->isEgg, m->nickname, pk_species_name(m->species),
                m->metLocation, m->metGame, (unsigned)m->personality);
     }
@@ -548,7 +549,8 @@ static Pk2Report avail_check(Fix* x, uint16_t nat, uint8_t lvl, uint8_t game) {
   em_set_metloc(&x->e, 0x10);
   return fix_check(x);
 }
-extern uint8_t g_av_test_hide;   /* gen3_legality_avail.c host seam (PDNA_HOST_TEST) */
+extern uint8_t g_av_test_hide_wild;     /* gen3_legality_avail.c host seams (PDNA_HOST_TEST) */
+extern uint8_t g_av_test_hide_static;
 static void avail_pins(void) {
   Fix x; Pk2Report R;
   printf("  E7/E8 widths: E7 %d px, E8 %d px\n", text_px(E7_TEXT), text_px(E8_TEXT));
@@ -565,6 +567,12 @@ static void avail_pins(void) {
   R = avail_check(&x, 201, 25, 3); want(&R, E8_TEXT, PK2_SUSPECT, "Unown met in Emerald");
   R = avail_check(&x, 151, 30, 3); want_absent(&R, E8_TEXT, "Mew has no table row: never accused");
   R = avail_check(&x, 381, 40, 3); want_absent(&R, E8_TEXT, "Latios roams in Emerald: never accused");
+  /* F1: the roamer exemption is RSE only; FRLG roams just the Raikou trio */
+  R = avail_check(&x, 381, 40, 4); want(&R, E8_TEXT, PK2_SUSPECT, "Latios met in FireRed is flagged");
+  R = avail_check(&x, 380, 40, 5); want(&R, E8_TEXT, PK2_SUSPECT, "Latias met in LeafGreen is flagged");
+  R = avail_check(&x, 380, 40, 1); want_absent(&R, E8_TEXT, "Latias roams in Sapphire: never accused");
+  R = avail_check(&x, 380, 40, 2); want_absent(&R, E8_TEXT, "Latias roams in Ruby: never accused");
+  R = avail_check(&x, 380, 40, 3); want_absent(&R, E8_TEXT, "Latias roams in Emerald: never accused");
   fix_new(&x, internal_of(382), 45); em_set_metlevel(&x.e, 45); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, 0xFE);
   R = fix_check(&x); want_absent(&R, E8_TEXT, "in-game trade marker is exempt");
   /* E8-2: the fateful bit exempts the verdict (event mon, origin game proves nothing) */
@@ -572,17 +580,62 @@ static void avail_pins(void) {
   x.e.sub[3][11] = 0x80;                                  /* ribbons bit 31 = fateful */
   R = fix_check(&x); want_absent(&R, E8_TEXT, "fateful Kyogre met in FireRed is exempt");
   /* E8-1: a game whose tables were not generated (builder lacks that ROM) yields no verdict */
-  g_av_test_hide = 1u << 4;                               /* LeafGreen tables "missing" */
-  R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown met in LeafGreen, LeafGreen table unknown");
-  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno met in LeafGreen, LeafGreen table unknown");
+  /* each half of the guard alone: Unown is a wild species (FRLG wild table), Articuno a static one */
+  g_av_test_hide_wild = 1u << 4;                          /* LeafGreen WILD table "missing" */
+  R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown met in LeafGreen, wild table unknown");
+  g_av_test_hide_wild = 0;
+  g_av_test_hide_static = 1u << 4;                        /* LeafGreen STATIC table "missing" */
+  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno met in LeafGreen, static table unknown");
   R = avail_check(&x, 382, 45, 4); want(&R, E8_TEXT, PK2_SUSPECT, "other games still judged (Kyogre in FireRed)");
-  g_av_test_hide = 0;
+  g_av_test_hide_static = 0;
+  g_av_test_hide_wild = 1u << 4;
+  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno met in LeafGreen, wild table unknown (static present)");
+  R = avail_check(&x, 382, 45, 4); want(&R, E8_TEXT, PK2_SUSPECT, "other games still judged, wild half");
+  g_av_test_hide_wild = 0;
   R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown wild in LeafGreen (tables present)");
   R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno static in LeafGreen (tables present)");
 }
 
+/* F7: the create-a-mon warning's condition is the SAME predicate E8 uses. */
+static bool has_text(const Pk2Report* R, const char* t) {
+  for (int i = 0; i < R->n; i++) if (strcmp(R->row[i].text, t) == 0) return true;
+  return false;
+}
+static void create_warn_pins(void) {
+  Fix x; Pk2Report R;
+  /* named cases: a Regi on FireRed warns, on Emerald it does not */
+  CHECK(pk2_avail_missing(internal_of(377), 4), "Regirock cannot be met in FireRed: warn");
+  CHECK(pk2_avail_missing(internal_of(378), 5), "Regice cannot be met in LeafGreen: warn");
+  CHECK(!pk2_avail_missing(internal_of(377), 3), "Regirock is in Emerald: no warning");
+  CHECK(pk2_avail_missing(internal_of(382), 4), "Kyogre cannot be met in FireRed: warn");
+  CHECK(!pk2_avail_missing(internal_of(144), 4), "Articuno is in FireRed: no warning");
+  CHECK(pk2_avail_missing(internal_of(144), 3), "Articuno cannot be met in Emerald: warn");
+  CHECK(!pk2_avail_missing(internal_of(151), 3), "Mew has no table row: never warned");
+  CHECK(!pk2_avail_missing(internal_of(381), 3) && pk2_avail_missing(internal_of(381), 4), "Latios: RSE roams, FRLG warns");
+  CHECK(!pk2_avail_missing(internal_of(1), 4), "Bulbasaur (breeds) never warns");
+  CHECK(!pk2_avail_missing(internal_of(382), 0) && !pk2_avail_missing(internal_of(382), 15) && !pk2_avail_missing(internal_of(382), 6),
+        "no verdict for origin 0, Colosseum/XD or garbage");
+  CHECK(!pk2_avail_missing(0, 3) && !pk2_avail_missing(412, 3), "species 0 / out of range never warns");
+  /* the sweep: helper == "the legality screen says Not found in its origin game." */
+  int agree = 0, warned = 0;
+  for (uint16_t nat = 1; nat <= 386; nat++) {
+    uint16_t sp = internal_of(nat);
+    for (uint8_t g = 1; g <= 5; g++) {
+      R = avail_check(&x, nat, 25, g);
+      bool row = has_text(&R, E8_TEXT);
+      bool pred = pk2_avail_missing(sp, g);
+      if (row == pred) agree++;
+      warned += pred;
+    }
+  }
+  printf("  create warning: %d of 1930 species x game pairs warn (sweep agrees on %d)\n", warned, agree);
+  CHECK(agree == 386 * 5, "pk2_avail_missing == the E8 row for every species x origin game");
+  CHECK(warned > 0, "the sweep exercised at least one warning");
+}
+
 /* ---- E1 / E6 pins: per-game met place + Tanoby Unown letter ---------------- */
-#define E1_TEXT "Met where its game has no place."
+#define E1_TEXT "Its game has no such place."
+#define E1H_TEXT "Hatched where no game can."
 #define E6_TEXT "Wrong Unown for this chamber."
 /* a PID whose Unown letter (low 2 bits of each byte, % 28) is `l`; the 0x40 bits are inert */
 static uint32_t pid_letter(unsigned l) {
@@ -605,8 +658,9 @@ static Pk2Report e6_check(Fix* x, uint8_t game, uint8_t loc, unsigned letter) {
 }
 static void met_place_pins(void) {
   Fix x; Pk2Report R;
-  printf("  E1/E6 widths: E1 %d px, E6 %d px\n", text_px(E1_TEXT), text_px(E6_TEXT));
-  CHECK(text_px(E1_TEXT) <= AV_MAX_PX && text_px(E6_TEXT) <= AV_MAX_PX, "E1/E6 literals fit 184 px");
+  printf("  E1/E6 widths: E1 %d px, E1 hatched %d px, E6 %d px\n", text_px(E1_TEXT), text_px(E1H_TEXT), text_px(E6_TEXT));
+  CHECK(text_px(E1_TEXT) <= AV_MAX_PX && text_px(E1H_TEXT) <= AV_MAX_PX && text_px(E6_TEXT) <= AV_MAX_PX,
+        "E1/E6 literals fit 184 px");
   /* E1: per-game set (0x58 Pallet Town is FRLG-only; 0x3A is Ruby Battle Tower = Emerald Battle Frontier) */
   R = e1_check(&x, 1, 3, 0x58, 10); want(&R, E1_TEXT, PK2_SUSPECT, "Emerald mon met in Pallet Town");
   CHECK(R.n_invalid == 0, "E1 is never INVALID");
@@ -623,13 +677,24 @@ static void met_place_pins(void) {
   R = e1_check(&x, 1, 4, 0x09, 10); want(&R, E1_TEXT, PK2_SUSPECT, "FireRed mon CAUGHT in Mauville");
   R = e1_check(&x, 1, 15, 0x58, 10); want_absent(&R, E1_TEXT, "Colosseum/XD origin is exempt");
   R = e1_check(&x, 1, 3, 0xFE, 10); want_absent(&R, E1_TEXT, "0xFE in-game trade marker is exempt");
+  /* F8: an unhatched egg is exempt whatever its met place says (it is stamped at hatch time) */
+  fix_new(&x, 1, 5); em_set_egg(&x.e, true); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0xD5); em_set_metlevel(&x.e, 0);
+  R = fix_check(&x); want_absent(&R, E1_TEXT, "an egg with a nonsense met place gets no E6 row");
+  want_absent(&R, E1H_TEXT, "an egg is not judged by the hatched wording either");
+  fix_new(&x, 1, 5); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0xD5); em_set_metlevel(&x.e, 5);
+  R = fix_check(&x); want(&R, E1_TEXT, PK2_SUSPECT, "the same place on a non-egg IS flagged (the egg pin is not vacuous)");
+  R = e1_check(&x, 1, 15, 0x58, 10); want_absent(&R, E1_TEXT, "Colosseum/XD stays exempt without the old is_gc guard");
   R = e1_check(&x, 1, 3, 0xFD, 0);  want_absent(&R, E1_TEXT, "0xFD special egg marker is exempt");
   fix_new(&x, 1, 50); em_set_metlevel(&x.e, 10); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0x58);
   x.e.sub[3][11] = 0x80;
   R = fix_check(&x); want_absent(&R, E1_TEXT, "fateful mon is exempt");
   /* hatched mon: origin = the game that laid the egg, hatched anywhere (measured: corpus Tyranitar) */
   R = e1_check(&x, 1, 4, 0x09, 0); want_absent(&R, E1_TEXT, "FireRed-laid egg hatched in Mauville");
-  R = e1_check(&x, 1, 3, 0xD5, 0); want(&R, E1_TEXT, PK2_SUSPECT, "hatched at a place no game writes (0xD5)");
+  want_absent(&R, E1H_TEXT, "FireRed-laid egg hatched in Mauville (hatched wording)");
+  R = e1_check(&x, 1, 3, 0xD5, 0); want(&R, E1H_TEXT, PK2_SUSPECT, "hatched at a place no game writes (0xD5)");
+  want_absent(&R, E1_TEXT, "a hatched mon never gets the non-hatched wording");
+  R = e1_check(&x, 1, 3, 0x58, 10); want(&R, E1_TEXT, PK2_SUSPECT, "caught mon gets the non-hatched wording");
+  want_absent(&R, E1H_TEXT, "a caught mon never gets the hatched wording");
   /* E6: Liptoo (0xBD) holds C D H U O; Monean (0xBC) holds A ?; Viapois (0xC2) holds Z ! */
   R = e6_check(&x, 4, 0xBD, 2);  want_absent(&R, E6_TEXT, "FireRed Unown C in Liptoo");
   R = e6_check(&x, 4, 0xBD, 1);  want(&R, E6_TEXT, PK2_SUSPECT, "FireRed Unown B in Liptoo");
@@ -646,6 +711,31 @@ static void met_place_pins(void) {
   R = e6_check(&x, 4, 0xC0, 6);  want_absent(&R, E6_TEXT, "Unown G in Scufib");
   R = e6_check(&x, 4, 0x58, 1);  want_absent(&R, E6_TEXT, "Unown met outside the chambers is not judged");
   R = e6_check(&x, 3, 0xBD, 1);  want_absent(&R, E6_TEXT, "Emerald Unown: E6 is FRLG only");
+}
+
+/* F4: the editor's place picker (g3_place_in_game, via the game filter its picker opens on) and
+ * the E6 check share one lookup, so every ordinary place the picker offers a mon of game g
+ * passes E6 for that game. Left out of the walk: NONE (213) and the EGG/TRADE/FATEFUL markers,
+ * which the picker offers for every game by design. */
+static void picker_pins(void) {
+  Fix x; Pk2Report R;
+  int offered[6] = {0};
+  for (uint8_t g = 1; g <= 5; g++) {
+    int gf = g3_game_filter_for(g);
+    for (unsigned loc = 0; loc < 213; loc++) {
+      if (!g3_place_in_game((uint16_t)loc, gf)) continue;
+      offered[g]++;
+      R = e1_check(&x, 1, g, (uint8_t)loc, 10);
+      want_absent(&R, E1_TEXT, "a place the picker offers passes the met-place check");
+    }
+    CHECK(offered[g] > 40, "the picker still offers a real list of places per game");
+  }
+  /* the ids the review found offered-but-flagged are gone */
+  CHECK(!g3_place_in_game(0x40, G3_PGAME_EMERALD) && !g3_place_in_game(0x47, G3_PGAME_RS), "Emerald 0x40 / RS 0x47 not offered");
+  CHECK(!g3_place_in_game(0x63, G3_PGAME_FRLG) && !g3_place_in_game(0xB8, G3_PGAME_FRLG), "FRLG 0x63 / 0xB8 not offered");
+  CHECK(g3_place_in_game(0x42, G3_PGAME_RS) && !g3_place_in_game(0x42, G3_PGAME_EMERALD),
+        "0x42 is Ruby/Sapphire's, not Emerald's: each filter reads its own game's table");
+  CHECK(g3_place_in_game(0x3A, G3_PGAME_EMERALD) && g3_place_in_game(0xBD, G3_PGAME_FRLG), "Battle Frontier / Liptoo still offered");
 }
 
 /* ---- main ----------------------------------------------------------------- */
@@ -685,8 +775,13 @@ int main(int argc, char** argv) {
   avail_pins();
   printf("\n== E1/E6 met-place pins ==\n");
   met_place_pins();
+  printf("\n== F4: picker offers only places E6 accepts ==\n");
+  picker_pins();
+  printf("\n== F7: create-a-mon warning predicate ==\n");
+  create_warn_pins();
   for (int i = 0; i < g_ntally; i++) {
     CHECK(strcmp(g_tally[i].text, E1_TEXT) != 0, "golden gate: zero E1 on the corpus");
+    CHECK(strcmp(g_tally[i].text, E1H_TEXT) != 0, "golden gate: zero hatched E1 on the corpus");
     CHECK(strcmp(g_tally[i].text, E6_TEXT) != 0, "golden gate: zero E6 on the corpus");
     CHECK(strcmp(g_tally[i].text, E7_TEXT) != 0, "golden gate: zero E7 on the corpus");
     CHECK(strcmp(g_tally[i].text, E8_TEXT) != 0, "golden gate: zero E8 on the corpus");

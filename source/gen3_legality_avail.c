@@ -8,9 +8,10 @@
  *      (legendaries, Unown), metGame must be a game that wild-encounters or script-places
  *      it. Only judged where the ROM-generated tables hold positive evidence for the
  *      species in SOME retail game: Mew, Celebi, Jirachi, Deoxys, Lugia, Ho-oh and the
- *      Raikou trio have no wild or script row anywhere (events / C-code roamers), and
- *      Latias / Latios roam in Emerald and FRLG by CreateRoamerMon, which no table
- *      lists. Those are never accused. */
+ *      Raikou trio have no wild or script row anywhere (events / C-code roamers).
+ *      Latias / Latios roam in Ruby, Sapphire and Emerald by CreateRoamerMon, which no
+ *      table lists, so they are never accused there; FRLG roams only the Raikou trio, so a
+ *      FireRed / LeafGreen Latias or Latios IS judged. */
 #include "gen3_legality2.h"
 #include "gen3_daycare.h"
 #include "evolutions.h"
@@ -21,8 +22,10 @@
 #define AV_FAMILY_MAX   16   /* largest real family is 9 (Eevee); the cap bounds every loop */
 #define AV_EGG_UNDISC   15
 #define AV_MET_MARKER   0xFD /* 0xFD special egg, 0xFE in-game trade, 0xFF fateful */
+#define AV_MAX_SPECIES  411  /* internal index; 412 entries incl. slot 0 */
 #define AV_GAME_FIRST   1
 #define AV_GAME_LAST    5
+#define AV_GAME_EMERALD 3    /* origin bytes 1 Sapphire, 2 Ruby, 3 Emerald */
 #define AV_NAT_LATIAS   380
 #define AV_NAT_LATIOS   381
 
@@ -67,21 +70,25 @@ static bool av_family_undisc(uint16_t base) {
 }
 
 #ifdef PDNA_HOST_TEST
-uint8_t g_av_test_hide;   /* host test seam: bit (g-1) simulates "game g's tables were not generated" */
+/* host test seams (the GBA build never defines PDNA_HOST_TEST): bit (g-1) simulates "game g's
+ * wild table / static table was not generated". Two switches so each half of the unknown
+ * guard is pinned alone. */
+uint8_t g_av_test_hide_wild;
+uint8_t g_av_test_hide_static;
 #endif
 
 /* The table queries, as one place so the host test can simulate a missing game table. */
 static uint8_t av_wild(uint16_t sp, uint8_t* unk) {
   uint8_t w = pk_wild_games(sp, unk);
 #ifdef PDNA_HOST_TEST
-  w = (uint8_t)(w & ~g_av_test_hide);
-  if (unk) *unk = (uint8_t)(*unk | g_av_test_hide);
+  w = (uint8_t)(w & ~g_av_test_hide_wild);
+  if (unk) *unk = (uint8_t)(*unk | g_av_test_hide_wild);
 #endif
   return w;
 }
 static int av_static(uint8_t g, uint16_t sp) {
 #ifdef PDNA_HOST_TEST
-  if ((g_av_test_hide >> (g - 1)) & 1u) return PK_STATIC_NO_DATA;
+  if ((g_av_test_hide_static >> (g - 1)) & 1u) return PK_STATIC_NO_DATA;
 #endif
   return pk_static_any(g, sp);
 }
@@ -107,23 +114,32 @@ static bool av_any_evidence(uint16_t sp) {
 }
 
 static void av_hatched(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
-  if (!f->is_hatched || f->is_gc) return;
+  if (!f->is_hatched) return;   /* Colosseum/XD (metGame 15) falls to the 1..5 range test below */
   if (m->metGame < AV_GAME_FIRST || m->metGame > AV_GAME_LAST) return;
   if (av_family_undisc(av_base(m->species)))
     pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Hatched, but it cannot breed.");
 }
 
+/* Would E8 accuse a CAUGHT, non-fateful mon of `sp` whose origin game is `game`? One answer
+ * for the check below and for the create-a-mon warning (pdna_main.c app_create_mon), so the
+ * warning is shown exactly when the legality screen would later say "Not found in its origin game." */
+bool pk2_avail_missing(uint16_t sp, uint8_t game) {
+  if (sp == 0 || sp > AV_MAX_SPECIES) return false;
+  if (game < AV_GAME_FIRST || game > AV_GAME_LAST) return false;
+  if (!pk_evo_have_data() || !pk_wild_have_data() || !pk_static_have_data()) return false;
+  if (!av_family_undisc(av_base(sp))) return false;
+  uint16_t nat = pk_national_no(sp);
+  if ((nat == AV_NAT_LATIAS || nat == AV_NAT_LATIOS) && game <= AV_GAME_EMERALD)
+    return false;                                             /* RSE roamers: C code */
+  if (!av_any_evidence(sp)) return false;                     /* event-only: no data */
+  if (av_game_unknown(game, sp)) return false;                /* table absent: no verdict */
+  return !av_game_has(game, sp);
+}
+
 static void av_origin(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
-  if (f->is_egg || f->is_hatched || f->is_gc || f->fateful) return;
+  if (f->is_egg || f->is_hatched || f->fateful) return;   /* origin 15 is outside 1..5 in the helper */
   if (m->metLocation >= AV_MET_MARKER) return;
-  if (m->metGame < AV_GAME_FIRST || m->metGame > AV_GAME_LAST) return;
-  if (!pk_wild_have_data() || !pk_static_have_data()) return;
-  if (!av_family_undisc(av_base(m->species))) return;
-  uint16_t nat = pk_national_no(m->species);
-  if (nat == AV_NAT_LATIAS || nat == AV_NAT_LATIOS) return;   /* roamers: C code */
-  if (!av_any_evidence(m->species)) return;                   /* event-only: no data */
-  if (av_game_unknown(m->metGame, m->species)) return;       /* table absent: no verdict */
-  if (!av_game_has(m->metGame, m->species))
+  if (pk2_avail_missing(m->species, m->metGame))
     pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not found in its origin game.");
 }
 

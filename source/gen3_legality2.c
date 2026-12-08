@@ -44,15 +44,16 @@
 #define MAPSEC_SAFARI_RSE   0x39
 #define MAPSEC_SAFARI_FRLG  0x88
 
-/* E1 — which MAPSEC ids each game can WRITE as a met location. A caught or hatched mon
- * takes the region_map_section of the map the player stands on, so the writable set is
- * the set of sections used by that game's maps. One bit per id 0x00..0xD5 (28 bytes
- * each); built from the decomp map tables [C]: pokeruby data/maps/<map>/map.json
- * "region_map_section" with ids from src/data/region_map/region_map_sections.json order
- * (RS), pokeemerald include/constants/region_map_sections.h (E), pokefirered
- * region_map_sections.json order (FRLG; Pallet Town 0x58, Safari 0x88). Committed as
- * numbers: tools/gen_legality.py reads decomp excerpts, not the ROM, and these sets are
- * not ROM-derived. RS covers both Ruby and Sapphire (one map table). */
+/* E1 — which MAPSEC ids each game can WRITE as a met location. A caught or hatched mon takes the
+ * region_map_section of the map the player stands on, so the writable set is the set of
+ * sections used by that game's maps. One bit per id 0x00..0xD5 (28 bytes each). Derivation:
+ * the regionMapSectionId byte (map header offset 0x14) of every map header in the retail ROMs,
+ * walked through gMapGroups, unioned per game; the decomp trees under assets/upstream were
+ * read as REFERENCE ONLY to find the table addresses (their .sym files) and cross-check the
+ * ids, and no decomp code or text is copied here. The sets are facts, committed as numbers.
+ * tests/host_legality_romtab_test.c re-derives all three from the ROMs and compares them byte
+ * for byte (it SKIPs when a ROM is absent), so this claim stays true. RS covers both Ruby
+ * and Sapphire (identical sets). */
 static const uint8_t k_mapsec_rs[28] = {
   0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0xD7, 0xFF, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
@@ -290,24 +291,39 @@ static void check_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * compatibility, egg-move-only moves) is the moves hook's job — doc §3 C. */
 }
 
-/* E1 + E6 (SUSPECT only). Skipped: Colosseum/XD, fateful (event) mons, unhatched eggs, and
+/* The one per-game lookup: the E6 check below and the editor's place picker
+ * (gen3_places.c g3_place_in_game) both ask it, so the picker offers only places E6 accepts. */
+const uint8_t* g3_mapsec_set(uint8_t metgame) {
+  if (metgame == 1 || metgame == 2) return k_mapsec_rs;
+  if (metgame == 3)                 return k_mapsec_e;
+  if (metgame == 4 || metgame == 5) return k_mapsec_frlg;
+  return 0;
+}
+
+bool g3_mapsec_writable(uint8_t metgame, uint8_t loc) {
+  const uint8_t* set = g3_mapsec_set(metgame);
+  if (!set || loc > MAPSEC_MAX_WRITABLE) return false;
+  return (set[loc >> 3] & (uint8_t)(1u << (loc & 7))) != 0;
+}
+
+/* E1 + E6 (SUSPECT only). Skipped: Colosseum/XD (is_gc is metGame 15, which the 1..5 range test
+ * below already rejects; the former is_gc guard was unreachable and is gone), fateful (event) mons, unhatched eggs, and
  * the 0xFD/0xFE/0xFF markers. A hatched mon IS checked, against every game's set (see below). */
 static void check_met_place(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!m || !f || !R) return;
-  if (f->is_gc || f->fateful || f->is_egg || m->metLocation > MAPSEC_MAX_WRITABLE) return;
+  if (f->fateful || f->is_egg || m->metLocation > MAPSEC_MAX_WRITABLE) return;
   if (m->metGame < 1 || m->metGame > 5) return;       /* "Unusual origin game" owns it */
-  const uint8_t* set = (m->metGame >= 4) ? k_mapsec_frlg
-                     : (m->metGame == 3) ? k_mapsec_e : k_mapsec_rs;
   uint8_t byte = (uint8_t)(m->metLocation >> 3), bit = (uint8_t)(1u << (m->metLocation & 7));
-  bool ok = (set[byte] & bit) != 0;
+  bool ok = g3_mapsec_writable(m->metGame, m->metLocation);
   /* A HATCHED mon's origin game is the game that LAID the egg; the egg can be traded and
    * hatched in any game, and the hatch takes the hatching map's section (egg_hatch.c
    * :388-389). Measured: Guy's Ruby save holds a FireRed-origin Tyranitar hatched in
    * Mauville (0x09). So a hatched mon passes if ANY game can write that place. */
   if (f->is_hatched)
     ok = ((k_mapsec_rs[byte] | k_mapsec_e[byte] | k_mapsec_frlg[byte]) & bit) != 0;
-  if (!ok)
-    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Met where its game has no place.");
+  if (!ok)   /* a hatched mon is judged against every game, so "its game" would be wrong for it */
+    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT,
+            f->is_hatched ? "Hatched where no game can." : "Its game has no such place.");
 
   if (m->metGame >= 4 && m->species == SPECIES_UNOWN &&
       m->metLocation >= MAPSEC_TANOBY_FIRST &&
