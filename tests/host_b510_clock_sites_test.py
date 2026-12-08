@@ -23,7 +23,7 @@ check(src.count('clock_stage("Clock fix", &live)') == 1 and src.count('clock_sta
 check('app_hold_sb2("Clock' not in src, "no clock path stages SaveBlock2 alone")
 # B511: the clock screen shows the third record (VAR_DAYS) as a date, epoch-0 = dday - 1, and its
 # shadow string always carries dday so a change in it repaints the screen.
-check('"Daily day   %04d-%02d-%02d (events)"' in src and "gen3_days_to_date(dday - 1 > 36524 ? 36524 : dday - 1" in src,
+check('"Daily day   %04d-%02d-%02d"' in src and "gen3_days_to_date(dday - 1 > 36524 ? 36524 : dday - 1" in src,
       "clock screen prints the daily-event day from dday - 1, clamped")
 check('siprintf(t5, "|%d", dday);' in src, "clock shadow string always includes dday")
 print(f"host_b510_clock_sites_test: {'all checks passed' if not fails else str(fails) + ' FAILED'}")

@@ -9195,11 +9195,11 @@ static void pdna_clock(void) {
       if (have) { siprintf(b, "Cart clock  %04u-%02u-%02u %02u:%02u",
                            live.year, live.month, live.day, live.hour, live.minute); ui_text(6, 22, UI_TEXT, b); }
       else ui_text(6, 22, UI_WARN, "Cart clock not available.");
-      if (have) { siprintf(b, "Save clock  %04d-%02d-%02d  (in-game)", ci.ly, ci.lm, ci.ld); ui_text(6, 32, UI_TEXT, b); }
+      if (have) { siprintf(b, "Save clock  %04d-%02d-%02d", ci.ly, ci.lm, ci.ld); ui_text(6, 32, UI_TEXT, b); }
       else        ui_text(6, 32, UI_DIM, "Save clock  --");
       /* B511: the third record -- the day the daily events last reset (VAR_DAYS, 1-based). */
       if (dday >= 1) { int ey, em, ed; gen3_days_to_date(dday - 1 > 36524 ? 36524 : dday - 1, &ey, &em, &ed);
-                       siprintf(b, "Daily day   %04d-%02d-%02d (events)", ey, em, ed);
+                       siprintf(b, "Daily day   %04d-%02d-%02d", ey, em, ed);
                        ui_text(6, 42, stuck ? UI_WARN : UI_TEXT, b); }
       else             ui_text(6, 42, UI_DIM, "Daily day   --");
 
@@ -9217,9 +9217,9 @@ static void pdna_clock(void) {
       if (stuck && ci.verdict == 0) { vmsg = "Clock ok; daily events stuck."; vcol = UI_WARN; }   /* B510 */
       ui_text(6, 54, vcol, vmsg);
       if (have) {
-        if      (ci.verdict == 2) siprintf(b, "Behind by %d day(s): events frozen.", -ci.delta);
+        if      (ci.verdict == 2) siprintf(b, "Behind %d day(s): frozen.", -ci.delta);
         else if (ci.verdict == 3) siprintf(b, "Offset %dd, berry day %d.", ci.off_days, ci.berry_days);
-        else if (ci.delta > 0)    siprintf(b, "%d day(s) will pass when you play.", ci.delta);
+        else if (ci.delta > 0)    siprintf(b, "+%d day(s) on next play.", ci.delta);
         else                      strcpy(b, "Up to date - nothing pending.");
         ui_text(6, 66, UI_DIM, b);
         if (stuck) {   /* B510: 29 columns at x=6 */
