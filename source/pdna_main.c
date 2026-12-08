@@ -5932,6 +5932,15 @@ int app_party_overlay(const uint8_t* held, int orig_box, int orig_slot, bool ori
   return r;
 }
 
+#include "gen3_legality2.h"  /* pk2_avail_missing: the create-a-mon "not found in this game" warning (F7) */
+
+/* The created mon's origin game cannot have met this species (E8's own predicate): warn once,
+ * next to the no-egg-route note. Both lines fit msg_wait's 184 px (tests/host_textfit_test.c). */
+static void create_warn_not_in_game(uint16_t sp, uint8_t mg) {
+  if (pk2_avail_missing(sp, mg))
+    msg_wait("NOT IN THIS GAME", UI_WARN, "Not found in this game.", "May be flagged.");
+}
+
 /* CREATE a Pokémon from nothing into the empty slot `rec`: pick a species, build a
  * default valid record (Lv5, the save's OT/TID, Poké Ball), open the SIX-CARD SUMMARY
  * to customise, then write + commit. Returns true if the user kept it. Omega-only.
@@ -6023,6 +6032,7 @@ static bool app_create_mon(uint8_t* rec, bool is_party, AppCommitFn commit, uint
      * origin and MEW everywhere still grade QUESTIONABLE with a matched PID/IV pair. */
     msg_wait("NO EGG ROUTE", UI_WARN, "Nothing breeds this one - it says",
              "it was met here. May be flagged.");
+    create_warn_not_in_game(sp, mg);   /* e.g. a Regi on FireRed: its game has no such place */
   }
 
   uint8_t out[100];                                  /* 100 to match the other pdna_inspect call
@@ -6074,6 +6084,7 @@ static bool app_create_mon(uint8_t* rec, bool is_party, AppCommitFn commit, uint
     gen3_edit_commit(&e, out);
     msg_wait("NO EGG ROUTE", UI_WARN, "Nothing breeds this one - it says",
              "it was met here. May be flagged.");
+    create_warn_not_in_game(fin.species, fin.metGame);
   }
 
   if (is_party) {

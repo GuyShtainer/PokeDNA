@@ -183,6 +183,11 @@ void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
  * species the origin game never hands out. Both PK2_SUSPECT, both silent without data. */
 void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
 
+/* True when E8 would flag a caught, non-fateful mon of internal species `sp` whose origin game is
+ * `game` (1..5): the species is in an all-Undiscovered family with table evidence somewhere, and
+ * this game's tables prove it is absent. False whenever the tables cannot prove it. */
+bool pk2_avail_missing(uint16_t sp, uint8_t game);
+
 /* Which MAPSEC ids an origin game (metGame 1..5) can write as a met location: one bit per id
  * 0x00..0xD5, 28 bytes, or NULL for any other origin. g3_mapsec_writable() is the bit lookup
  * (false for an unknown game or an id above 0xD5). Shared by the E6 check and the place picker. */

@@ -596,6 +596,43 @@ static void avail_pins(void) {
   R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno static in LeafGreen (tables present)");
 }
 
+/* F7: the create-a-mon warning's condition is the SAME predicate E8 uses. */
+static bool has_text(const Pk2Report* R, const char* t) {
+  for (int i = 0; i < R->n; i++) if (strcmp(R->row[i].text, t) == 0) return true;
+  return false;
+}
+static void create_warn_pins(void) {
+  Fix x; Pk2Report R;
+  /* named cases: a Regi on FireRed warns, on Emerald it does not */
+  CHECK(pk2_avail_missing(internal_of(377), 4), "Regirock cannot be met in FireRed: warn");
+  CHECK(pk2_avail_missing(internal_of(378), 5), "Regice cannot be met in LeafGreen: warn");
+  CHECK(!pk2_avail_missing(internal_of(377), 3), "Regirock is in Emerald: no warning");
+  CHECK(pk2_avail_missing(internal_of(382), 4), "Kyogre cannot be met in FireRed: warn");
+  CHECK(!pk2_avail_missing(internal_of(144), 4), "Articuno is in FireRed: no warning");
+  CHECK(pk2_avail_missing(internal_of(144), 3), "Articuno cannot be met in Emerald: warn");
+  CHECK(!pk2_avail_missing(internal_of(151), 3), "Mew has no table row: never warned");
+  CHECK(!pk2_avail_missing(internal_of(381), 3) && pk2_avail_missing(internal_of(381), 4), "Latios: RSE roams, FRLG warns");
+  CHECK(!pk2_avail_missing(internal_of(1), 4), "Bulbasaur (breeds) never warns");
+  CHECK(!pk2_avail_missing(internal_of(382), 0) && !pk2_avail_missing(internal_of(382), 15) && !pk2_avail_missing(internal_of(382), 6),
+        "no verdict for origin 0, Colosseum/XD or garbage");
+  CHECK(!pk2_avail_missing(0, 3) && !pk2_avail_missing(412, 3), "species 0 / out of range never warns");
+  /* the sweep: helper == "the legality screen says Not found in its origin game." */
+  int agree = 0, warned = 0;
+  for (uint16_t nat = 1; nat <= 386; nat++) {
+    uint16_t sp = internal_of(nat);
+    for (uint8_t g = 1; g <= 5; g++) {
+      R = avail_check(&x, nat, 25, g);
+      bool row = has_text(&R, E8_TEXT);
+      bool pred = pk2_avail_missing(sp, g);
+      if (row == pred) agree++;
+      warned += pred;
+    }
+  }
+  printf("  create warning: %d of 1930 species x game pairs warn (sweep agrees on %d)\n", warned, agree);
+  CHECK(agree == 386 * 5, "pk2_avail_missing == the E8 row for every species x origin game");
+  CHECK(warned > 0, "the sweep exercised at least one warning");
+}
+
 /* ---- E1 / E6 pins: per-game met place + Tanoby Unown letter ---------------- */
 #define E1_TEXT "Its game has no such place."
 #define E1H_TEXT "Hatched where no game can."
@@ -733,6 +770,8 @@ int main(int argc, char** argv) {
   met_place_pins();
   printf("\n== F4: picker offers only places E6 accepts ==\n");
   picker_pins();
+  printf("\n== F7: create-a-mon warning predicate ==\n");
+  create_warn_pins();
   for (int i = 0; i < g_ntally; i++) {
     CHECK(strcmp(g_tally[i].text, E1_TEXT) != 0, "golden gate: zero E1 on the corpus");
     CHECK(strcmp(g_tally[i].text, E1H_TEXT) != 0, "golden gate: zero hatched E1 on the corpus");
