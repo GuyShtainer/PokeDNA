@@ -75,4 +75,11 @@ bool       party_dep_exact(const uint8_t* cell80, const uint8_t* expect80);
 PduOutcome party_dep_undo_apply(uint8_t* sb1, bool frlg, uint8_t* cell80, bool exact, int idx,
                                 const uint8_t rec100[100]);
 
+/* P471 A (2880): placement and cell classes. A cell is WRITABLE only when all 80 bytes are zero (what
+ * ZeroBoxMonData and clip_clear_box_slot leave): a Bad Egg or a damaged slot is not empty even though it
+ * decodes as species 0. Callers must test bc_is_native() first; a native Bank cell is not a Gen-3 record. */
+typedef enum { G3C_FREE = 0, G3C_MON = 1, G3C_BAD = 2, G3C_DMG = 3 } G3CellClass;
+bool        g3_cell_writable(const uint8_t rec80[80]);
+G3CellClass g3_cell_class(const uint8_t rec80[80]);   /* FREE all zero; BAD isBadEgg (flags bit0 or checksum); DMG checksum ok, species 0, a byte set; else MON */
+
 #endif /* GEN3_CLIP_H */

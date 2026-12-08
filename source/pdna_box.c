@@ -24,6 +24,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "gen3_mon.h"
 #include "gen3_box.h"
 #include "gen3_edit.h"      /* em_set_item: held-item moves in ITEM cursor mode */
+#include "gen3_clip.h"      /* P471 A: g3_cell_writable / g3_cell_class -- a Bad Egg or damaged slot is never "empty" */
 #include "data_tables.h"
 #include "mon_front.h"
 #include "mon_icons.h"
@@ -178,9 +179,38 @@ static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon ou
     if (bc_is_native(recs + (uint32_t)s * 80)) pdna_native_cell_decode(recs + (uint32_t)s * 80, &out[s], hint ? &hint[s] : 0);
   if (src->is_bank) app_bank_hide_pending(box, out);              /* LAST — pdna_main.c:2158 */
 }
+/* P471 A (2880): the cell class of one raw record. A native Bank cell is never BAD/DMG (it decodes through
+ * its own stand-in), so only a plain Gen-3 cell is classified. */
+static G3CellClass box_cell_class(const uint8_t* rec80) {
+  return bc_is_native(rec80) ? G3C_MON : g3_cell_class(rec80);
+}
+
+/* P471 A: box_decode marks each displayed cell's class in g_box[].nameFlags (bits the decoder never sets), so
+ * the panel and the cell chip read it without decoding again. Only a cell that decodes as empty or bad is
+ * re-classified; a valid mon costs nothing. */
+#define BOXF_BAD 0x40u
+#define BOXF_DMG 0x80u
+static void box_mark_classes(const uint8_t* recs) {
+  for (int s = 0; s < G3_BOX_SLOTS; s++) {
+    g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG));
+    if (g_box[s].species && !g_box[s].isBadEgg) continue;
+    G3CellClass c = box_cell_class(recs + (uint32_t)s * 80);
+    if (c == G3C_BAD) g_box[s].nameFlags |= BOXF_BAD;
+    else if (c == G3C_DMG) g_box[s].nameFlags |= BOXF_DMG;
+  }
+}
+static bool box_cell_protected(int s) { return (g_box[s].nameFlags & (BOXF_BAD | BOXF_DMG)) != 0; }
+/* P471 A: the same predicate straight from a record (release-all decodes into its own list, not g_box). */
+static bool box_rec_protected(const uint8_t* rec) {
+  if (bc_is_native(rec)) return false;
+  const G3CellClass c = g3_cell_class(rec);
+  return c == G3C_BAD || c == G3C_DMG;
+}
+
 static void box_decode(BoxSource* src, const uint8_t* recs, int box) {
   uint8_t hint[G3_BOX_SLOTS];
   box_decode_to(src, recs, box, g_box, hint);
+  box_mark_classes(recs);
   /* P460 4320: a native Bank cell carries its own Gen-2 item; a GB-session slot (converted record) is looked up by
    * address in the mounted session. A damaged stand-in (isBadEgg) names no item. */
   for (int s = 0; s < G3_BOX_SLOTS; s++)
@@ -214,8 +244,21 @@ static void box_decode(BoxSource* src, const uint8_t* recs, int box) {
  * for this exact box and must pass it in. */
 static void box_occupancy(BoxSource* src, int box, const uint8_t* recs, uint8_t occ[G3_BOX_SLOTS]) {
   for (int s = 0; s < G3_BOX_SLOTS; s++)
-    occ[s] = (g_box[s].species || bc_is_native(recs + (uint32_t)s * 80) ||
+    occ[s] = (!g3_cell_writable(recs + (uint32_t)s * 80) || bc_is_native(recs + (uint32_t)s * 80) ||
              (src->is_bank && app_bank_slot_pending(box, s))) ? 1 : 0;
+}
+
+/* P471 A: a drop (or a pick) onto a Bad Egg / damaged slot is refused BEFORE anything is written, with the
+ * reason on screen. Returns true when refused. */
+static bool __attribute__((noinline)) box_refuse_protected(const uint8_t* recs, int cur) {
+  G3CellClass c = box_cell_class(recs + (uint32_t)cur * 80);
+  if (c != G3C_BAD && c != G3C_DMG) return false;
+  boxoam_suspend();
+  snd_deny();
+  msg_wait(c == G3C_BAD ? PDNA_P471_BADEGG : PDNA_P471_DMGSLOT, UI_WARN,
+           c == G3C_BAD ? PDNA_P471_BAD_DROP_L1 : PDNA_P471_DMG_DROP_L1, PDNA_P471_DROP_L2);
+  boxoam_resume();
+  return true;
 }
 
 /* Mon-in-hand carry (move mode). The carried mon lives in s_held (a copy); its ORIGIN
@@ -415,7 +458,7 @@ static void draw_left_defer(const PkMon* p, int cur) {
   s_hover_defer = true;
   draw_left(p);
   s_hover_defer = false;
-  s_hover_owed = (p && p->species) ? 1 : 0;       /* an empty cell fetches nothing: nothing owed */
+  s_hover_owed = (p && p->species && !(p->nameFlags & (BOXF_BAD | BOXF_DMG))) ? 1 : 0;       /* an empty cell fetches nothing: nothing owed */
   s_hover_cur = (uint8_t)cur;
 }
 
@@ -477,6 +520,10 @@ static void draw_left(const PkMon* p) {
   /* checkered "monitor" backdrop behind the front sprite, like the real PKMN DATA window */
   draw_checker(5, 15, 66, 66, RGB15(23, 23, 25), RGB15(28, 28, 30));
   m3_frame(4, 14, 71, 81, UI_BORDER);
+  if (p && (p->nameFlags & (BOXF_BAD | BOXF_DMG))) {           /* P471 A: a Bad Egg / damaged slot is named, never "(empty)" or a garbage species */
+    ui_ptext_fit(4, 96, PDNA_BOX_PANEL_LABEL_W, UI_TEXT, (p->nameFlags & BOXF_BAD) ? PDNA_P471_BADEGG : PDNA_P471_DMGSLOT);
+    return;
+  }
   if (!p || p->species == 0) { ui_text(16, 92, UI_DIM, "(empty)"); return; }
 
   if (!defer) draw_left_portrait(p);              /* held d-pad: owed, painted on release */
@@ -1960,8 +2007,9 @@ static uint8_t* drop_held(BoxSource* src, int box, int cur, uint8_t* recs, bool*
    * destination this call site is about to refuse anyway, which would otherwise
    * orphan an XR_PENDING entry AND leave decision 9's g_xd_key/g_xd_idx pointing at
    * a transfer nothing will ever complete. */
-  bool occupied = g_box[cur].species != 0 || bc_is_native(recs + (uint32_t)cur * 80) ||
+  bool occupied = !g3_cell_writable(recs + (uint32_t)cur * 80) || bc_is_native(recs + (uint32_t)cur * 80) ||
                  (src->scope == BOXSCOPE_BANK && app_bank_slot_pending(box, cur));   /* the REAL Bank's deferred-delete queue, never a GB box index (S1 review D1) */
+  if (box_refuse_protected(recs, cur)) return recs;          /* P471 A: a Bad Egg / damaged slot is never a drop target (no swap, no GEN3/Bank arm) */
   uint8_t conv[80]; bool converted = false;
   /* The arm is pure and cheap; derive it ONCE here. The `occupied` refusal (S150-8
    * review F7: never let the Gen-3 arm write a ledger entry for a drop this site is
@@ -2426,10 +2474,10 @@ static bool box_set_held(uint8_t* recs, int slot, uint16_t item) {
  * box_set_held() would then have to refuse the put-back and strand the item on
  * the cursor mid-carry. */
 static int item_home(const uint8_t* recs) {
-  if (s_item_from >= 0 && g_box[s_item_from].species && !g_box[s_item_from].heldItem &&
+  if (s_item_from >= 0 && g_box[s_item_from].species && !g_box[s_item_from].heldItem && !box_cell_protected(s_item_from) &&
       !bc_is_native(recs + (uint32_t)s_item_from * 80)) return s_item_from;
   for (int s = 0; s < 30; s++)
-    if (g_box[s].species && !g_box[s].heldItem && !bc_is_native(recs + (uint32_t)s * 80)) return s;
+    if (g_box[s].species && !g_box[s].heldItem && !box_cell_protected(s) && !bc_is_native(recs + (uint32_t)s * 80)) return s;
   return -1;
 }
 
@@ -2693,7 +2741,10 @@ static bool cell_damaged(int s) { return g_box[s].species == 252 && g_box[s].isB
 
 static void era_cell_draw(int slot) {
   int cx = GRID_X + (slot % COLS) * CELL_W, cy = GRID_Y + (slot / COLS) * CELL_H;
-  if (cell_damaged(slot)) {
+  if (cell_damaged(slot) || box_cell_protected(slot)) {
+    /* P471 A: a Bad Egg wears BAD, a damaged slot (checksum ok, species 0, data) wears DMG -- the same chip the
+     * native DAMAGED stand-in below has always worn. Both are real data: never drawn as an empty cell. */
+    const char* chip = (g_box[slot].nameFlags & BOXF_BAD) ? PDNA_P471_CHIP_BAD : PDNA_P471_CHIP_DMG;
     /* CELL_W - 2 = 22 px wide with 18 px of label room (ui.c's chip_label(t, name,
      * w - 4)) -- "DAMAGED" would be cut mid-word, so the chip says DMG (3 glyphs,
      * exactly like the shipped EGG chip above) and the full word rides in the
@@ -2701,7 +2752,7 @@ static void era_cell_draw(int slot) {
      * the cell. Same bookkeeping era_cell_blit does (s_era_drawn + boxoam_hide_slot)
      * so artless_cells() skips this cell and a later repaint hands the OBJ icon
      * back correctly (era_cell_icon_back / era_hides_apply). */
-    ui_name_chip(cx, cy + 5, CELL_W - 2, 12, UI_WARN, 0x0000, "DMG");
+    ui_name_chip(cx, cy + 5, CELL_W - 2, 12, UI_WARN, 0x0000, chip);
     s_era_drawn |= 1u << slot;
     boxoam_hide_slot(slot);
     return;
@@ -2731,7 +2782,7 @@ static void era_cell_draw(int slot) {
  * needs its OWN 30-cell scan, or a box whose only native cell is damaged would never
  * reach era_cell_draw() and the DMG chip would never paint. */
 static bool any_damaged(void) {
-  for (int i = 0; i < G3_BOX_SLOTS; i++) if (cell_damaged(i)) return true;
+  for (int i = 0; i < G3_BOX_SLOTS; i++) if (cell_damaged(i) || box_cell_protected(i)) return true;
   return false;
 }
 
@@ -3101,7 +3152,7 @@ static void update_select(int a, int b) {
   uint8_t sel[G3_BOX_SLOTS]; int cnt = 0;
   for (int s = 0; s < G3_BOX_SLOTS; s++) sel[s] = 0;
   for (int r = r0; r <= r1; r++) for (int c = c0; c <= c1; c++)
-    if (g_box[g3_slot(r, c)].species) { sel[g3_slot(r, c)] = 1; cnt++; }
+    if (g_box[g3_slot(r, c)].species && !box_cell_protected(g3_slot(r, c))) { sel[g3_slot(r, c)] = 1; cnt++; }   /* P471 A: a Bad Egg / damaged slot is never swept */
   boxoam_select_mark(sel);
   draw_select_footer(cnt);
 }
@@ -3356,7 +3407,10 @@ static uint8_t* begin_select(BoxSource* src, int box, uint8_t* recs, int cur, bo
      * moved that to drop_held_up, the Bank-UP drop), so its return is always true for
      * a real cell. The check stays: cheap, and start_carry()'s own contract comment
      * still asks every call site to check it. */
-    if (g_box[anchor].species && start_carry(src, recs, box, anchor)) {
+    if (g_box[anchor].species && box_cell_protected(anchor)) {
+      (void)box_refuse_protected(recs, anchor);          /* P471 A: never lifted; delete it from its menu */
+      *pfull = true;
+    } else if (g_box[anchor].species && start_carry(src, recs, box, anchor)) {
       if (themed) render_full(src, box, anchor, false, false, false);   /* only to undo the theme */
       play_grab_anim(src, box, anchor);                 /* hand stays on screen throughout */
       carry_move(src, box, anchor, anchor);
@@ -3588,7 +3642,7 @@ static void release_box_all(BoxSource* src, int box) {
   PkMon list[G3_BOX_SLOTS];
   box_decode_to(src, recs, box, list, 0);
   int total = 0;
-  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species) total++;
+  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species && !box_rec_protected(recs + (uint32_t)s * 80)) total++;   /* P471 A: never a Bad Egg / damaged slot */
   if (total == 0) {
     snd_deny();
     ui_clear();
@@ -3603,7 +3657,7 @@ static void release_box_all(BoxSource* src, int box) {
   static uint8_t EWRAM_BSS bak[G3_BOX_SLOTS][80];     /* pre-clear snapshot: a failed commit must
                                                        * leave RAM matching the card ("Nothing changed.") */
   memcpy(bak, recs, sizeof bak);
-  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species) memset(recs + (uint32_t)s * 80, 0, 80);
+  for (int s = 0; s < G3_BOX_SLOTS; s++) if (list[s].species && !box_rec_protected(recs + (uint32_t)s * 80)) memset(recs + (uint32_t)s * 80, 0, 80);
   app_commit_watch_begin();                           /* B494: one rule for PC, Bank and Game Boy */
   if (src->scope == BOXSCOPE_PC) app_step_name("Release all"); /* P470 p6-fix F3: History/undo toast say "Release all", not "Box move" (one-shot, cleared in stage_now) */
   bool ok = src->commit();                            /* PC: verified g_pc write (+ backup); bank: box file */
@@ -4273,6 +4327,8 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
           /* else: SWAP -> still holding the displaced occupant; loop continues, exactly
            * like the outer loop's own swap handling (drop_held already reset the
            * origin to -1 for it — a RAM-only carry, never crosses save scopes) */
+        } else if (s_cur_mode == CM_MOVE && g_box[gcur].species && box_cell_protected(gcur)) {
+          (void)box_refuse_protected(recs, gcur);   /* P471 A: a Bad Egg / damaged slot is never lifted; delete it from its menu */
         } else if (s_cur_mode == CM_MOVE && g_box[gcur].species) {
           /* 2026-08-23 ("grab pokemon from party to pc and back, intuitively"):
            * this cell IS a box grid cell (CHANGE 2 only restricts WHICH columns
@@ -5226,7 +5282,7 @@ int pdna_box(BoxSource* src) {
            * discard, the same fail-safe as the box-full `fs < 0` case right below. */
           if (xg_native_escape_denied(s_held, src->scope)) { snd_deny(); }
           else {
-          int fs = -1; for (int s = 0; s < COLS * ROWS; s++) if (!g_box[s].species) { fs = s; break; }
+          int fs = -1; for (int s = 0; s < COLS * ROWS; s++) if (g3_cell_writable(recs + (uint32_t)s * 80)) { fs = s; break; }
           if (fs < 0) { snd_deny(); }                /* box full: keep holding */
           else { app_step_begin("Box move"); memcpy(recs + (uint32_t)fs * 80, s_held, 80); src->mark_dirty();
                  snd_back(); s_holding = false; s_orig_slot = -1; s_orig_box = -1; s_orig_scope = BOXSCOPE_PC; s_held_dup = false; s_orig_party = false;

@@ -38,6 +38,27 @@ bool pk3_validate(const uint8_t rec80[80]) {
   return m.species >= 1 && m.species <= 411;
 }
 
+bool g3_cell_writable(const uint8_t rec80[80]) {
+  if (!rec80) return false;
+  for (int i = 0; i < 80; i++)
+    if (rec80[i] != 0) return false;
+  return true;
+}
+
+/* The decode (a PkMon on the frame) stays out of every caller's frame. */
+static G3CellClass __attribute__((noinline)) cell_class_decoded(const uint8_t* rec80) {
+  PkMon m;
+  bool occupied = pk_decode_mon(rec80, false, &m);
+  if (m.isBadEgg) return G3C_BAD;      /* flags bit0 or a failed checksum */
+  if (!occupied) return G3C_DMG;       /* checksum ok, species 0, not an egg, yet not all zero */
+  return G3C_MON;
+}
+
+G3CellClass g3_cell_class(const uint8_t rec80[80]) {
+  if (!rec80 || g3_cell_writable(rec80)) return G3C_FREE;
+  return cell_class_decoded(rec80);
+}
+
 bool g3_item_is_mail(uint16_t item) {
   return item >= G3_ITEM_MAIL_LO && item <= G3_ITEM_MAIL_HI;
 }

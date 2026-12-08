@@ -4381,9 +4381,9 @@ static bool file_actions(const BrowseEntry* e) {
 /* first empty (decodes-as-empty) slot in a box, or -1 if the box is full */
 static int box_free_slot(const uint8_t* pc, int box) {
   for (int s = 0; s < G3_IN_BOX; s++) {
-    PkMon m;
-    if (bc_is_native(pk_box_slot((uint8_t*)pc, box, s))) continue;   /* #271: a GBC1 cell is occupied (pk_decode_mon can misread it as empty) */
-    if (!pk_decode_mon(pk_box_slot((uint8_t*)pc, box, s), false, &m)) return s;
+    /* P471 A (2880): free == ALL 80 BYTES ZERO. A GBC1 cell (#271), a Bad Egg and a damaged slot all decode
+     * as "empty" yet hold data; only an all-zero cell may take a mon. */
+    if (g3_cell_writable(pk_box_slot((uint8_t*)pc, box, s))) return s;
   }
   return -1;
 }
@@ -4999,6 +4999,12 @@ static bool app_duplicate(uint8_t* rec, bool is_party, AppCommitFn commit, uint8
   return app_commit_with_dex(rec, is_party, commit, block);   /* auto-register the duplicated species */
 }
 
+/* P471 A: what a Bad Egg / damaged slot is, shown when its menu opens (the menu itself offers RELEASE + CANCEL). */
+static void __attribute__((noinline)) app_protected_info(G3CellClass c) {
+  if (c == G3C_BAD) msg_wait(PDNA_P471_BADEGG, UI_WARN, PDNA_P471_BAD_INFO_L1, PDNA_P471_BAD_INFO_L2);
+  else              msg_wait(PDNA_P471_DMGSLOT, UI_WARN, PDNA_P471_DMG_NOTE, 0);
+}
+
 static bool app_release(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t* block, int box, int slot) {
   if (is_party && party_count(block, g_frlg) <= 1) {
     snd_deny();
@@ -5016,7 +5022,10 @@ static bool app_release(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t
     msg_wait("CAN'T RELEASE", UI_WARN, PDNA_XFER_PARTYFULL_MAIL_L1, PDNA_XFER_PARTYFULL_MAIL_L2);
     return false;
   }
-  if (!app_confirm("Release this Pokemon?", "Deleted permanently.")) return false;
+  /* P471 A: a Bad Egg / damaged slot is deleted only here, from its own menu, with its own question. */
+  const G3CellClass rcls = (is_party || bc_is_native(rec)) ? G3C_MON : g3_cell_class(rec);
+  const char* rq = rcls == G3C_BAD ? PDNA_P471_BAD_DELQ : rcls == G3C_DMG ? PDNA_P471_DMG_DELQ : "Release this Pokemon?";
+  if (!app_confirm(rq, "Deleted permanently.")) return false;
   if (is_party) party_release(block, g_frlg, slot);
   else          clip_clear_box_slot(block, box, slot);
   return commit ? commit() : false;
@@ -6469,6 +6478,15 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
    * is_party (a native cell only ever lives in a Bank box), so `native` mirrors the
    * gate right above verbatim. */
   const bool native = !is_party && bc_is_native(rec);
+  /* P471 A (2880): a Bad Egg or a damaged slot is not an empty cell (pk_decode_mon says "empty" for the
+   * damaged slot): it takes its own menu, never CREATE / PASTE. */
+  const G3CellClass pcls = (is_party || native) ? G3C_MON : g3_cell_class(rec);
+  const bool prot = pcls == G3C_BAD || pcls == G3C_DMG;
+  if (prot) {
+    occupied = true;
+    app_protected_info(pcls);
+    if (!app_can_edit() || g_src_ro) return false;       /* read-only: shown, nothing to offer */
+  }
 
   if (!app_can_edit()) {                                 /* read-only carts: view only */
     /* Review fix F2 (BACKLOG #54): a hack-flagged Gen-3 game's OWN box/party grid
@@ -6584,6 +6602,8 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
      * Bank grid runs the drop's own DOWN arm into the first box of the loaded game with room (bank_togame_gb). */
     if (xg_togame_gb_row(is_bank, app_gen3_pc_live(), togame_gb_writable())) { lab[n]=PDNA_LBL_TO_GAME; act[n++]=A_TOGAME; }
     lab[n]=PDNA_LBL_RELEASE; act[n++]=A_RELEASE;
+  } else if (prot) {
+    lab[n]=PDNA_LBL_RELEASE; act[n++]=A_RELEASE;       /* P471 A: RELEASE + CANCEL only */
   } else if (occupied) {
     lab[n]=PDNA_LBL_VIEW_EDIT; act[n++]=A_SUMMARY;     /* opens the editable summary (moves edited there) */
     lab[n]=PDNA_LBL_ITEM;    act[n++]=A_ITEM;
@@ -6695,7 +6715,9 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
     if (sel < top) top = sel;
     if (sel >= top + vis) top = sel - vis + 1;
     ui_panel(mx, my, mw, mh, UI_PANEL, UI_BORDER);
-    ui_text(mx + PDNA_MONMENU_PAD, my + 4, UI_TITLE, title);
+    if (prot) ui_ptext_fit(mx + PDNA_MONMENU_PAD, my + 4, mw - 2 * PDNA_MONMENU_PAD, UI_TITLE,
+                           pcls == G3C_BAD ? PDNA_P471_BADEGG : PDNA_P471_DMGSLOT);   /* "Damaged slot" is 12 glyphs: sys8 would cut it */
+    else      ui_text(mx + PDNA_MONMENU_PAD, my + 4, UI_TITLE, title);
     ui_hline(mx + 2, my + 15, mw - 4, UI_BORDER);
     for (int i = 0; i < vis && top + i < n; i++) {
       int y = my + PDNA_MONMENU_HEAD + i * PDNA_MONMENU_ROW_H; bool s = (top + i == sel);
@@ -6713,6 +6735,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
        * the row build above since it whitelists the exact same four actions. Refuses
        * anything else outright before the switch even runs. */
       if (native && act[sel] != A_SUMMARY && act[sel] != A_LEGAL && act[sel] != A_MOVE && act[sel] != A_DUP && act[sel] != A_EXPORT && act[sel] != A_TOGAME && act[sel] != A_RELEASE && act[sel] != A_CANCEL) { snd_deny(); return false; }
+      if (prot && act[sel] != A_RELEASE && act[sel] != A_CANCEL) { snd_deny(); return false; }   /* P471 A: whitelist, same shape as `native` */
       switch (act[sel]) {
         case A_SUMMARY: return is_party ? party_browse(slot, commit)                  /* party: scroll mons */
                                         : app_box_browse(block, box, slot, commit);   /* box: scroll mons */

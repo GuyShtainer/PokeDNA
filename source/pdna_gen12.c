@@ -18,6 +18,7 @@
 #include "gen3_box.h"      /* G3_BOX_WALLPAPER_COUNT, G3_IN_BOX */
 #include "gen3_edit.h"     /* gen3_build_mon, em_set_egg, em_set_nickname */
 #include "gen3_mon.h"
+#include "gen3_clip.h"     /* g3_cell_writable (P471 A: a Bad Egg / damaged slot is not an empty destination) */
 #include "data_tables.h"   /* pk_species_name (report list) */
 #include "evolutions.h"    /* pk_evo_floor/pk_evo_min_level -- BACKLOG #104 R1 D3 */
 #include "gb12_render.h"  /* the display ladder: GB_SHOW_*, gb12_presentation, gb12_render_rec */
@@ -3915,7 +3916,7 @@ BankDownResult gb_bank_down_gen3(BoxSource* src, int dst_box, int dst_cell,
     if (!ok) { snd_deny(); return BANK_DOWN_REFUSED; }        /* the helper/confirm already said why */
   }
 
-  bool occ = (dstrec[0] | dstrec[1] | dstrec[2] | dstrec[3]) != 0 || bc_is_native(dstrec);
+  bool occ = !g3_cell_writable(dstrec) || bc_is_native(dstrec);
   if (occ) { snd_deny(); return BANK_DOWN_REFUSED; }                        /* 16(h) */
 
   bool travels = (g3item != 0);
