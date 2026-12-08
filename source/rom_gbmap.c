@@ -390,10 +390,49 @@ static bool rdx(const RomGbMap1X* x, uint32_t off, void* dst, uint32_t len) {
   return x->read(x->ctx, off, dst, len) ? true : false;
 }
 
+enum { XK_SONG = 0, XK_WILD, XK_TOGG, XK_SET_R, XK_SET_Y, XK_SPLIT, XK_SPR_R, XK_SPR_Y, XK_CNT_Y };
+/* Direct dispatch: no function pointers, so the stack proof sees plain calls. */
+static int xmatch(uint32_t k, const uint8_t* w) {
+  switch (k) {
+    case XK_SONG: return cb_song(w);
+    case XK_WILD: return cb_wild(w);
+    case XK_TOGG: return cb_togg(w);
+    case XK_SET_R: return cb_set_r(w);
+    case XK_SET_Y: return cb_set_y(w);
+    case XK_SPLIT: return cb_split(w);
+    case XK_SPR_R: return cb_spr_r(w);
+    case XK_SPR_Y: return cb_spr_y(w);
+    case XK_CNT_Y: return cb_cnt_y(w);
+    default: return 0;
+  }
+}
+
+/* X2's own windowed scan (a separate symbol so rom_gbmap.c's original scan_one keeps
+ * its constprop-only shape: stack_edges.txt qualifies it by that name). */
+static uint32_t xscan(const Scan* s, uint32_t kind, uint32_t look,
+                      uint32_t* out, uint32_t cap) {
+  uint8_t* w = s->scratch;
+  uint32_t wcap = s->scratch_len;
+  uint32_t n = 0;
+  if (!w || wcap < look + 16u || s->size < look) return 0;
+  uint32_t step = wcap - look + 1u;
+  for (uint32_t base = 0; base + look <= s->size; base += step) {
+    uint32_t take = s->size - base; if (take > wcap) take = wcap;
+    if (!rd(s, base, w, take)) return n;
+    uint32_t lim = take - look;
+    for (uint32_t i = 0; i <= lim; i++) {
+      if (!xmatch(kind, w + i)) continue;
+      out[n++] = base + i;
+      if (n >= cap) return n;   /* stops at the cap: also keeps this body distinct from scan_one (no ICF merge) */
+    }
+  }
+  return n;
+}
+
 /* One required hit; copies `look` bytes at it to w. */
-static bool one_hit(const Scan* s, ScanCb cb, uint32_t look, uint8_t* w, uint32_t* hit) {
+static bool one_hit(const Scan* s, uint32_t kind, uint32_t look, uint8_t* w, uint32_t* hit) {
   uint32_t h[2];
-  if (scan_one(s, cb, look, h, 2) != 1) return false;
+  if (xscan(s, kind, look, h, 2) != 1) return false;
   if (!rd(s, h[0], w, look)) return false;
   *hit = h[0];
   return true;
@@ -409,14 +448,14 @@ static bool x_fail(RomGbMap1X* x) {
 static bool x_locate_sprites(RomGbMap1X* x, const Scan* s) {
   uint8_t w[SPL_LOOK]; uint32_t hit;
   /* sprite-set rows */
-  if (one_hit(s, cb_set_r, 18, w, &hit)) {
+  if (one_hit(s, XK_SET_R, 18, w, &hit)) {
     x->spsets_off = fileoff(hit / GB_BANK, rd16(w + 12));
-  } else if (one_hit(s, cb_set_y, 19, w, &hit)) {
+  } else if (one_hit(s, XK_SET_Y, 19, w, &hit)) {
     if (w[5] != ROM_GBMAP1_SPSET_LEN || w[16] != ROM_GBMAP1_SPSET_LEN) return false;
     x->spsets_off = fileoff(hit / GB_BANK, rd16(w + 7));
   } else return false;
   /* split table + the hand-coded map's rule */
-  if (!one_hit(s, cb_split, SPL_LOOK, w, &hit)) return false;
+  if (!one_hit(s, XK_SPLIT, SPL_LOOK, w, &hit)) return false;
   uint32_t k = spl_tail_at(w);
   if (k == 0) return false;
   x->split_off = fileoff(hit / GB_BANK, rd16(w + 5));
@@ -426,17 +465,17 @@ static bool x_locate_sprites(RomGbMap1X* x, const Scan* s) {
   x->r20[2] = w[k + 37]; x->r20[3] = w[k + 39];
   x->r20[4] = w[k + 43]; x->r20[5] = w[k + 45]; x->r20[6] = w[k + 49];
   /* MapSpriteSets + outdoor map count */
-  if (one_hit(s, cb_spr_r, 17, w, &hit)) {
+  if (one_hit(s, XK_SPR_R, 17, w, &hit)) {
     x->outdoor_maps = w[4];
     x->mapsprite_off = fileoff(hit / GB_BANK, rd16(w + 7));
     return true;
   }
   uint32_t yhit;
   uint8_t yw[16];
-  if (!one_hit(s, cb_spr_y, 16, yw, &yhit)) return false;
+  if (!one_hit(s, XK_SPR_Y, 16, yw, &yhit)) return false;
   x->mapsprite_off = fileoff(yhit / GB_BANK, rd16(yw + 4));
-  uint32_t ch[8];
-  uint32_t cn = scan_one(s, cb_cnt_y, 10, ch, 8);
+  uint32_t ch[9];
+  uint32_t cn = xscan(s, XK_CNT_Y, 10, ch, 9);
   if (cn == 0 || cn > 8) return false;
   for (uint32_t i = 0; i < cn; i++) {
     uint8_t cw[10];
@@ -453,17 +492,17 @@ bool rgm1x_open(RomGbMap1X* x, const RomGbMap1* g, uint8_t* scratch, uint32_t sc
   Scan s = { g->read, g->ctx, g->size, scratch, scratch_len };
   uint8_t w[SPL_LOOK]; uint32_t hit;
 
-  if (!one_hit(&s, cb_song, SONG_PRE + 14u, w, &hit)) return x_fail(x);
+  if (!one_hit(&s, XK_SONG, SONG_PRE + 14u, w, &hit)) return x_fail(x);
   {
     uint8_t bank = (w[0] == 0x3E) ? w[1] : w[3];
     x->song_off = fileoff(bank, rd16(w + SONG_PRE + 1));
   }
-  if (!one_hit(&s, cb_wild, 28, w, &hit)) return x_fail(x);
+  if (!one_hit(&s, XK_WILD, 28, w, &hit)) return x_fail(x);
   x->wild_ptr_off = fileoff(hit / GB_BANK, rd16(w + 1));
   x->wild_bank = hit / GB_BANK;
   x->wild_len = w[26];
   if (x->wild_len != ROM_GBMAP1_WILD_MAX) return x_fail(x);
-  if (!one_hit(&s, cb_togg, 15, w, &hit)) return x_fail(x);
+  if (!one_hit(&s, XK_TOGG, 15, w, &hit)) return x_fail(x);
   x->toggle_off = fileoff(hit / GB_BANK, rd16(w + 1));
   if (!x_locate_sprites(x, &s)) return x_fail(x);
   if (x->outdoor_maps == 0 || x->outdoor_maps > x->num_maps) return x_fail(x);
