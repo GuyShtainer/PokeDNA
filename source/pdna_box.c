@@ -2568,7 +2568,9 @@ static bool __attribute__((noinline)) hand_give(BoxSource* src, uint8_t* recs, i
   app_journal_cross();   /* P471 H2: the give is an undo floor; an undo after the parcel drop would lose or duplicate the item */
   box_decode(src, recs, box);
   src->mark_dirty();
-  if (src->commit && src->commit()) { s_hand_given = true; return true; }
+  boxoam_suspend();   /* BFIX-B F5: SD write + the SAVED panel with the cursor/item sprites off, as every other box commit */
+  if (src->commit && src->commit()) { boxoam_resume(); s_hand_given = true; return true; }
+  boxoam_resume();
   if (box_set_held(recs, cur, 0)) { box_decode(src, recs, box); src->mark_dirty(); }
   snd_deny();
   return false;
@@ -2978,7 +2980,7 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
    * banner is the thing that keeps saying it every time this box is drawn. Same rect,
    * same draw_banner() call, so it is guaranteed to fit (pinned by
    * tests/host_textfit_test.c) and can never drift out of sync with the normal row. */
-  if (give_live(src))   /* P471 B3: give mode names its question where the box name sits */
+  if (give_live(src) || s_hand_active)   /* P471 B3 / BFIX-B F6: give mode AND the PC item hand name the question where the box name sits */
     draw_banner(WP_X + 2, 13, WP_W - 4, 0, PDNA_P471_GIVE_TITLE);
   else if (src->is_bank && pdna_bank_box_unsaved(box))
     draw_banner(WP_X + 2, 13, WP_W - 4, 0, PDNA_BANK_UNSAVED_BANNER);
