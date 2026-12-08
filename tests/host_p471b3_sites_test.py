@@ -132,13 +132,13 @@ def hand_after_commit(t):
     h = blank(fbody(t, "static bool __attribute__((noinline)) hand_give(BoxSource* src, uint8_t* recs, int box, int cur) {"))
     set_at = h.find("s_hand_given = true;")
     com_at = h.find("src->commit()")
-    return set_at > 0 and com_at > 0 and set_at > com_at and "if (src->commit && src->commit()) { s_hand_given = true;" in h \
+    return set_at > 0 and com_at > 0 and set_at > com_at and "if (src->commit && src->commit()) { boxoam_resume(); s_hand_given = true;" in h \
         and t.count("s_hand_given = true;") == 1
 
 
 pin("the hand result is set only after the verified commit", box, hand_after_commit,
-    lambda t: t.replace("  box_decode(src, recs, box);\n  src->mark_dirty();\n  if (src->commit && src->commit()) { s_hand_given = true; return true; }",
-                        "  s_hand_given = true;\n  box_decode(src, recs, box);\n  src->mark_dirty();\n  if (src->commit && src->commit()) { return true; }", 1))
+    lambda t: t.replace("  box_decode(src, recs, box);\n  src->mark_dirty();\n  boxoam_suspend();",
+                        "  s_hand_given = true;\n  box_decode(src, recs, box);\n  src->mark_dirty();\n  boxoam_suspend();", 1))
 
 
 def flag_on(t):
