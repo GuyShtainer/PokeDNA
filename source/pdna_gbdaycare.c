@@ -640,7 +640,8 @@ static void gbdc_paint(const GbDaycare* dc, int sel, const GbdcBoard* board,
   if (!sel_has_icon && sel < nslots) {
     /* selected slot is empty -- no icon to point at; name it instead */
     char line[40];
-    siprintf(line, "%s (empty)  A menu  B back", dc->gen1 ? "Boarder" : (sel == 0 ? "Man" : "Lady"));
+    siprintf(line, "%s (empty)  %s", dc->gen1 ? "Boarder" : (sel == 0 ? "Man" : "Lady"),
+             dc->gen1 ? "A menu  B back" : PDNA_DCY_HINT_PAIR);   /* Gen 2: the same L/R slot hint as the occupied footer */
     ui_ptext(4, PDNA_DCY_FOOTER_Y, UI_DIM, line);
   } else if (!dc->gen1 && dc->has_egg && sel == 2) {
     ui_ptext(4, PDNA_DCY_FOOTER_Y, UI_OK, "Egg ready  A take  B back");

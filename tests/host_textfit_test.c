@@ -339,6 +339,8 @@ int main(void) {
   chk("yard note", PDNA_DCY_TEXT_X, DC_PANEL_W, pwidth("Both Day-Care slots are full."), "Both Day-Care slots are full.");
   chk("yard note", PDNA_DCY_TEXT_X, DC_PANEL_W, pwidth("The Day-Care holds 2 Pokemon."), "The Day-Care holds 2 Pokemon.");
   P(PDNA_DCY_HINT_PAIR, 4);
+  P("Lady (empty)  " PDNA_DCY_HINT_PAIR, 4);          /* F5: the empty-slot footer, worst slot name */
+  P("Boarder (empty)  A menu  B back", 4);
   P(PDNA_DCY_HINT_PUT, 4);
   /* the Settings screen's own one-liner about them (drawn there, checked here with
    * its neighbours) */

@@ -65,6 +65,8 @@ check({"KEY_LEFT", "KEY_RIGHT", "KEY_L", "KEY_R", "KEY_UP", "KEY_DOWN"} <= mk,
 check(re.search(r"\(k & \(KEY_LEFT \| KEY_RIGHT \| KEY_L \| KEY_R\)\) && !dc->gen1 && sel < 2\) \{ sel \^= 1;", dcy)
       is not None, "L/R flips the slot on Gen 2 only, never from the egg row")
 check('dc->gen1 ? "A menu  B back" : PDNA_DCY_HINT_PAIR' in dcy, "footer: Gen 1 'A menu  B back', Gen 2 PDNA_DCY_HINT_PAIR")
+check('dc->gen1 ? "Boarder" : (sel == 0 ? "Man" : "Lady"),' in dcy and re.search(r'siprintf\(line, "%s \(empty\)  %s",[^;]*dc->gen1 \? "A menu  B back" : PDNA_DCY_HINT_PAIR\);', dcy) is not None,
+      "F5: the empty-slot footer carries PDNA_DCY_HINT_PAIR on Gen 2 and 'A menu  B back' on Gen 1")
 check('"A menu  U/D move  B back"' not in dcy, "the old 'U/D move' footer is gone")
 lay = (SRC / "pdna_layout.h").read_text()
 check('#define PDNA_DCY_HINT_PAIR "A menu  L/R your 2  B back"' in lay, "PDNA_DCY_HINT_PAIR is Gen 3's 'A menu  L/R your 2  B back'")
