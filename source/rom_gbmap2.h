@@ -175,4 +175,35 @@ bool rgm2_colour_palette(const RomGbMap2Colour* c, GbReadFn read, void* ctx, uin
 bool rgm2_colour_roof(const RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32_t size,
                        uint8_t environment, uint8_t group, uint16_t out_day[2]);
 
+/* ======================================================================
+ * P472-X2: a map's EVENTS block (warps, coord events, bg events, object
+ * events), read from the attributes' events pointer. GbMap2Map is NOT grown
+ * (it sits in the map screen's frame); this is a separate caller-owned
+ * struct. Layout walked: 2 header bytes, then count + 5 B warps, count +
+ * 8 B coord events, count + 5 B bg events, count + 13 B object events.
+ * Caps: every count is one byte in the game (wCurMap*EventCount), so 255
+ * for warps/coord/bg; objects 15 (wMap1Object..wMap15Object; slot 0 is the
+ * player). A count over its cap, or a list past the end of the ROM, is a
+ * false return.
+ * ====================================================================== */
+#define ROM_GBMAP2_MAX_EVENTS  255u
+#define ROM_GBMAP2_MAX_OBJECTS 15u
+#define ROM_GBMAP2_WARP_LEN   5u
+#define ROM_GBMAP2_COORD_LEN  8u
+#define ROM_GBMAP2_BG_LEN     5u
+#define ROM_GBMAP2_OBJ_LEN    13u
+typedef struct {
+  uint32_t events_off;                 /* file offset of the block         */
+  uint32_t warps_off, coords_off, bgs_off, objs_off;   /* first element of each list */
+  uint16_t obj_ptr;                    /* 0x4000 + (objs_off % 0x4000): wCurMapObjectEventsPointer */
+  uint8_t  obj_bank;                   /* objs_off / 0x4000                */
+  uint8_t  n_warps, n_coords, n_bgs, n_objs;
+} GbMap2Events;
+
+bool rgm2_events(const RomGbMap2* g, uint8_t group, uint8_t number, GbMap2Events* out);
+/* Raw bytes of object event / bg event `i` (< its count). Warps and coord events
+ * are addressed by warps_off / coords_off and their counts. */
+bool rgm2_object_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t out13[ROM_GBMAP2_OBJ_LEN]);
+bool rgm2_bg_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t out5[ROM_GBMAP2_BG_LEN]);
+
 #endif /* ROM_GBMAP2_H */
