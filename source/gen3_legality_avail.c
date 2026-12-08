@@ -66,10 +66,38 @@ static bool av_family_undisc(uint16_t base) {
   return true;
 }
 
+#ifdef PDNA_HOST_TEST
+uint8_t g_av_test_hide;   /* host test seam: bit (g-1) simulates "game g's tables were not generated" */
+#endif
+
+/* The table queries, as one place so the host test can simulate a missing game table. */
+static uint8_t av_wild(uint16_t sp, uint8_t* unk) {
+  uint8_t w = pk_wild_games(sp, unk);
+#ifdef PDNA_HOST_TEST
+  w = (uint8_t)(w & ~g_av_test_hide);
+  if (unk) *unk = (uint8_t)(*unk | g_av_test_hide);
+#endif
+  return w;
+}
+static int av_static(uint8_t g, uint16_t sp) {
+#ifdef PDNA_HOST_TEST
+  if ((g_av_test_hide >> (g - 1)) & 1u) return PK_STATIC_NO_DATA;
+#endif
+  return pk_static_any(g, sp);
+}
+
 static bool av_game_has(uint8_t g, uint16_t sp) {
   uint8_t unk = 0;
-  uint8_t w = pk_wild_games(sp, &unk);
-  return ((w >> (g - 1)) & 1u) || pk_static_any(g, sp) == PK_STATIC_YES;
+  uint8_t w = av_wild(sp, &unk);
+  return ((w >> (g - 1)) & 1u) || av_static(g, sp) == PK_STATIC_YES;
+}
+
+/* True when game g's wild or static table is absent: a clear bit then proves nothing
+ * (encounters.h: callers MUST NOT read a clear bit as "not obtainable" while unknown). */
+static bool av_game_unknown(uint8_t g, uint16_t sp) {
+  uint8_t unk = 0;
+  (void)av_wild(sp, &unk);
+  return ((unk >> (g - 1)) & 1u) || av_static(g, sp) == PK_STATIC_NO_DATA;
 }
 
 static bool av_any_evidence(uint16_t sp) {
@@ -94,6 +122,7 @@ static void av_origin(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   uint16_t nat = pk_national_no(m->species);
   if (nat == AV_NAT_LATIAS || nat == AV_NAT_LATIOS) return;   /* roamers: C code */
   if (!av_any_evidence(m->species)) return;                   /* event-only: no data */
+  if (av_game_unknown(m->metGame, m->species)) return;       /* table absent: no verdict */
   if (!av_game_has(m->metGame, m->species))
     pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not found in its origin game.");
 }

@@ -163,8 +163,8 @@ pin("B460: the single-tap grab still needs a displayed species", box,
     lambda t: "if (g_box[anchor].species && start_carry(src, recs, box, anchor))" in t,
     lambda t: t.replace("if (g_box[anchor].species && start_carry(", "if (start_carry(", 1))
 pin("B460: the item pick-up and give need a displayed species", box,
-    lambda t: "else if (g_box[cur].species && g_box[cur].heldItem) {" in t and "if (g_box[cur].species) {\n          uint16_t old = g_box[cur].heldItem;" in t,
-    lambda t: t.replace("else if (g_box[cur].species && g_box[cur].heldItem) {", "else if (g_box[cur].heldItem) {", 1))
+    lambda t: "else if (g_box[cur].species && g_box[cur].heldItem && !box_cell_protected(cur)) {" in t and "if (g_box[cur].species && !box_cell_protected(cur)) {\n          uint16_t old = g_box[cur].heldItem;" in t,
+    lambda t: t.replace("else if (g_box[cur].species && g_box[cur].heldItem && !box_cell_protected(cur)) {", "else if (g_box[cur].heldItem) {", 1))
 
 # P8-F B460 (finding 2): exact-line pins for two sweep mutants the substring pin let through.
 pin("B460: the sweep loads gbdrop.pnd once per session (M7: drop the bgd_load call)", bank,
