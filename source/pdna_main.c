@@ -6138,6 +6138,10 @@ static const char* (*g_src_why)(const uint8_t* rec80);
 static const char*  g_src_note;
 static bool         g_src_ro;
 static const AppSrcOps* g_src_ops;
+/* P472-L2: the box context RO_LEGAL reads (set around the one read-only call in app_mon_menu, cleared
+ * after it; NULL = no context = the single report). */
+static const uint8_t* g_ro_leg_block;
+static int            g_ro_leg_box, g_ro_leg_slot;
 
 void app_src_readonly_set(const char* (*why_locked)(const uint8_t* rec80), const char* note) {
   g_src_why = why_locked; g_src_note = note; g_src_ro = true; g_src_ops = 0;
@@ -6394,7 +6398,10 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
         case RO_ITEM:    return (g_src_ops && g_src_ops->item)    ? g_src_ops->item(rec)    : false;
         case RO_MOVE:    return (g_src_ops && g_src_ops->move)    ? g_src_ops->move(rec)    : false;
         case RO_RELEASE: return (g_src_ops && g_src_ops->release) ? g_src_ops->release(rec) : false;
-        case RO_LEGAL: pdna_legality_show(m0); return false;
+        case RO_LEGAL: { int cap = (g_ro_leg_block && !ro_native) ? app_gb_block_capacity(g_ro_leg_block) : 0;
+                         if (cap > 0) (void)pdna_legality_show_box_n(m0, g_ro_leg_block, g_ro_leg_box, g_ro_leg_slot, cap);
+                         else pdna_legality_show(m0);
+                         return false; }
         case RO_G3ORIG: g3orig_show(rec, ro_native); return false;   /* P471 C: nothing written */
         case RO_COPY:  return app_copy(rec, is_party);
         case RO_PASTE:  return (g_src_ops && g_src_ops->paste)  ? g_src_ops->paste(rec)   : false;
@@ -6650,7 +6657,12 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
         return app_mon_menu_readonly(rec, is_party, &m0, true);
       return false;                                       /* nothing to create or paste into */
     }
-    return app_mon_menu_readonly(rec, is_party, &m0, false);
+    /* P472-L2: hand the box context to RO_LEGAL through a file-static (no new parameters on the
+     * deep chain): a GB box's LEGALITY then offers the same R sweep Gen 3 has, sized to the box. */
+    g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;
+    bool ro_changed = app_mon_menu_readonly(rec, is_party, &m0, false);
+    g_ro_leg_block = 0;
+    return ro_changed;
   }
 
   enum { A_SUMMARY, A_ITEM, A_MOVES, A_LEGAL, A_ORIGINAL, A_G3ORIG, A_MOVE, A_TOBOX, A_COPY, A_PASTE, A_DUP, A_EXPORT, A_TOGAME, A_DAYCARE, A_RELEASE, A_TAKEITEM, A_GIVEITEM, A_CREATE, A_HATCH, A_CANCEL };
