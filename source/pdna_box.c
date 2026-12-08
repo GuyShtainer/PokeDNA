@@ -101,6 +101,7 @@ static int s_item_from_box = -1;      /* box the carried item came from (for put
 #define GIVE_DROP   1                 /* the carried drop onto a Game Boy grid */
 #define GIVE_TOGAME 2                 /* the TO GAME menu action on a Bank cell */
 static uint8_t s_give = GIVE_NONE;    /* give mode live (Bank grid) */
+static const char k_give_step[] = "Box move";
 static bool s_give_go = false;        /* a carried drop is re-issued at the next Game Boy grid entry */
 static uint16_t s_give_item = 0;      /* the Gen-3 item being given */
 static int s_give_obox = -1, s_give_oslot = -1;   /* the mon's own Bank cell: never a target */
@@ -1967,9 +1968,10 @@ bank_down_g3_run(int box, const uint8_t held80[80], int orig_box, int orig_slot)
   }
   boxoam_resume();
   if (bd == BANK_DOWN_NEEDS_TARGET) return bd;               /* the item wants a Bank Pokemon: nothing written, still holding */
-  if (bd != BANK_DOWN_LANDED) {
+  const bool landed = (bd == BANK_DOWN_LANDED);
+  if (!landed) {
     log_line("gen12: g3-down box %d slot %d -> gb box %d: refused/not landed", orig_box, orig_slot, box);
-    return BANK_DOWN_REFUSED;                                /* still holding -- the arm already said why */
+    return false;                                            /* == BANK_DOWN_REFUSED (0): still holding -- the arm already said why */
   }
   (void)bank_down_consume(orig_box, orig_slot, held80);      /* D7: a failed consume already said "duplicate"; the landing stands */
   if (rc == 1) gbpc_restore_done(held80);   /* entry marked LAST, after the verified GB write landed */
@@ -5183,7 +5185,7 @@ int pdna_box(BoxSource* src) {
     s_give_go = false;
     if (s_holding && src->scope == BOXSCOPE_GB && box == s_give_tbox && s_give_tcur >= 0 && s_give_tcur < cap) {
       bool done; cur = s_give_tcur;
-      app_step_begin("Box move"); recs = drop_held(src, box, cur, recs, &done); app_step_end();
+      app_step_begin(k_give_step); recs = drop_held(src, box, cur, recs, &done); app_step_end();   /* "Box move": the same drop */
       (void)done;
       box_decode(src, recs, box);
       memset(&g_item_home_req, 0, sizeof g_item_home_req);
