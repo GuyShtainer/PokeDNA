@@ -114,7 +114,7 @@ static bool av_any_evidence(uint16_t sp) {
 }
 
 static void av_hatched(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
-  if (!f->is_hatched || f->is_gc) return;
+  if (!f->is_hatched) return;   /* Colosseum/XD (metGame 15) falls to the 1..5 range test below */
   if (m->metGame < AV_GAME_FIRST || m->metGame > AV_GAME_LAST) return;
   if (av_family_undisc(av_base(m->species)))
     pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Hatched, but it cannot breed.");
@@ -137,7 +137,7 @@ bool pk2_avail_missing(uint16_t sp, uint8_t game) {
 }
 
 static void av_origin(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
-  if (f->is_egg || f->is_hatched || f->is_gc || f->fateful) return;
+  if (f->is_egg || f->is_hatched || f->fateful) return;   /* origin 15 is outside 1..5 in the helper */
   if (m->metLocation >= AV_MET_MARKER) return;
   if (pk2_avail_missing(m->species, m->metGame))
     pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not found in its origin game.");

@@ -306,11 +306,12 @@ bool g3_mapsec_writable(uint8_t metgame, uint8_t loc) {
   return (set[loc >> 3] & (uint8_t)(1u << (loc & 7))) != 0;
 }
 
-/* E1 + E6 (SUSPECT only). Skipped: Colosseum/XD, fateful (event) mons, unhatched eggs, and
+/* E1 + E6 (SUSPECT only). Skipped: Colosseum/XD (is_gc is metGame 15, which the 1..5 range test
+ * below already rejects; the former is_gc guard was unreachable and is gone), fateful (event) mons, unhatched eggs, and
  * the 0xFD/0xFE/0xFF markers. A hatched mon IS checked, against every game's set (see below). */
 static void check_met_place(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!m || !f || !R) return;
-  if (f->is_gc || f->fateful || f->is_egg || m->metLocation > MAPSEC_MAX_WRITABLE) return;
+  if (f->fateful || f->is_egg || m->metLocation > MAPSEC_MAX_WRITABLE) return;
   if (m->metGame < 1 || m->metGame > 5) return;       /* "Unusual origin game" owns it */
   uint8_t byte = (uint8_t)(m->metLocation >> 3), bit = (uint8_t)(1u << (m->metLocation & 7));
   bool ok = g3_mapsec_writable(m->metGame, m->metLocation);

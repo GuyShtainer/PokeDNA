@@ -677,6 +677,13 @@ static void met_place_pins(void) {
   R = e1_check(&x, 1, 4, 0x09, 10); want(&R, E1_TEXT, PK2_SUSPECT, "FireRed mon CAUGHT in Mauville");
   R = e1_check(&x, 1, 15, 0x58, 10); want_absent(&R, E1_TEXT, "Colosseum/XD origin is exempt");
   R = e1_check(&x, 1, 3, 0xFE, 10); want_absent(&R, E1_TEXT, "0xFE in-game trade marker is exempt");
+  /* F8: an unhatched egg is exempt whatever its met place says (it is stamped at hatch time) */
+  fix_new(&x, 1, 5); em_set_egg(&x.e, true); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0xD5); em_set_metlevel(&x.e, 0);
+  R = fix_check(&x); want_absent(&R, E1_TEXT, "an egg with a nonsense met place gets no E6 row");
+  want_absent(&R, E1H_TEXT, "an egg is not judged by the hatched wording either");
+  fix_new(&x, 1, 5); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0xD5); em_set_metlevel(&x.e, 5);
+  R = fix_check(&x); want(&R, E1_TEXT, PK2_SUSPECT, "the same place on a non-egg IS flagged (the egg pin is not vacuous)");
+  R = e1_check(&x, 1, 15, 0x58, 10); want_absent(&R, E1_TEXT, "Colosseum/XD stays exempt without the old is_gc guard");
   R = e1_check(&x, 1, 3, 0xFD, 0);  want_absent(&R, E1_TEXT, "0xFD special egg marker is exempt");
   fix_new(&x, 1, 50); em_set_metlevel(&x.e, 10); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0x58);
   x.e.sub[3][11] = 0x80;
