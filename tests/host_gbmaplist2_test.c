@@ -1,0 +1,146 @@
+/* Host test for P472-M1 part B: the Gen-2 whole-game map lists (gb_maplist2) on the user's REAL Gold and Crystal
+ * dumps, plus Gen 3's own ml_filter / ml_state_word / ml_sw_kind run unchanged on the rows. A missing ROM SKIPs.
+ * Counts are pinned to the independent symbol-file oracle of host_romgbmap2_test.c (138 balls / 319 trainers /
+ * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal).
+ * RUN_HOST_TESTS: no argv
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c source/gb_maplist2.c source/rom_gbmap2.c \
+ *      source/rom_gbmap.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c \
+ *      source/data_tables.c source/gen3_flags.c source/gen3_items.c -o /tmp/hgbml2 && /tmp/hgbml2
+ */
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include "gb_maplist2.h"
+
+#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ARENA 23712u   /* GB12_ARENA_TAIL_SLACK: the lists borrow the whole arena tail */
+
+static int g_fail = 0, g_check = 0, g_ran = 0;
+static void chk(const char* who, const char* what, int cond) {
+  g_check++;
+  if (!cond) { printf("  !! FAIL [%s] %s\n", who, what); g_fail++; }
+}
+
+typedef struct { uint8_t* buf; uint32_t len; } Mem;
+static bool rd_mem(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  Mem* m = (Mem*)ctx;
+  if (off >= m->len || len > m->len - off) return false;
+  memcpy(dst, m->buf + off, len);
+  return true;
+}
+static Mem load_file(const char* path) {
+  Mem m = { 0, 0 };
+  FILE* f = fopen(path, "rb");
+  if (!f) return m;
+  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+  m.buf = (uint8_t*)malloc((size_t)n);
+  if (m.buf && fread(m.buf, 1, (size_t)n, f) == (size_t)n) m.len = (uint32_t)n; else { free(m.buf); m.buf = 0; }
+  fclose(f);
+  return m;
+}
+
+static int g_prog_calls, g_prog_last, g_prog_total;
+static void prog(int done, int total, void* ctx) { (void)ctx; g_prog_calls++; g_prog_last = done; g_prog_total = total; }
+
+static bool flag_env(void* ctx, uint16_t flag) { return ((const uint8_t*)ctx)[flag >> 3] >> (flag & 7) & 1; }
+
+static void test_game(const char* rom_file, const char* name, int maps, int balls, int hidden, int trainers, int people) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch)) { chk(name, "open", 0); free(m.buf); return; }
+
+  static uint8_t arena[ARENA + 64] __attribute__((aligned(4)));
+  memset(arena, 0xA5, sizeof arena);
+  GbMl2 L;
+  chk(name, "layout", gbml2_layout(&L, arena, ARENA));
+  chk(name, "map total", gbml2_map_total(&g) == maps);
+  g_prog_calls = g_prog_last = g_prog_total = 0;
+  int n = gbml2_scan(&g, &L, prog, 0);
+  int used = (int)((uint8_t*)L.mask + ML_MASK_BYTES - arena);
+  printf("  [%s] rows %d (items %d hidden %d trainers %d people %d)  maps %u  rowcap %u  arena used %d of %u B  min rows B %u\n", name, n,
+         gbml2_count(&L, ML_LIST_ITEMS), gbml2_count(&L, ML_LIST_HIDDEN), gbml2_count(&L, ML_LIST_TRAINERS), gbml2_count(&L, ML_LIST_PEOPLE),
+         L.nmaps, L.rowcap, used, ARENA, (unsigned)(n * 14));
+  chk(name, "scan rows", n == balls + hidden + trainers + people && n == (int)L.nrows);
+  chk(name, "items == pin", gbml2_count(&L, ML_LIST_ITEMS) == balls);
+  chk(name, "hidden == pin", gbml2_count(&L, ML_LIST_HIDDEN) == hidden);
+  chk(name, "trainers == pin", gbml2_count(&L, ML_LIST_TRAINERS) == trainers);
+  chk(name, "people == pin", gbml2_count(&L, ML_LIST_PEOPLE) == people);
+  chk(name, "map table == total", (int)L.nmaps == maps);
+  chk(name, "progress once per map, ends at total", g_prog_calls == maps && g_prog_last == maps && g_prog_total == maps);
+  chk(name, "nothing flag-out-of-range", L.flag_oob == 0);
+  chk(name, "arena guard untouched past the layout", memcmp(arena + used, "\xA5\xA5\xA5\xA5", 4) == 0 || used >= (int)ARENA);
+
+  int bad_class = 0, bad_map = 0, bad_flag = 0, bad_shared = 0, shared_rows = 0;
+  for (int i = 0; i < n; i++) {
+    const MlRow* r = &L.rows[i];
+    if (ML_ROW_CLASS(r) != ML_C_PLAIN) bad_class++;
+    if (r->map >= L.nmaps) bad_map++;
+    if (r->flag >= GBML2_FLAGS) bad_flag++;
+    int same = 0;
+    for (int j = 0; j < n; j++) if (L.rows[j].flag == r->flag) same++;
+    if (r->shared != (same - 1 > 255 ? 255 : same - 1)) bad_shared++;
+    if (r->shared) shared_rows++;
+  }
+  chk(name, "every row is ML_C_PLAIN", bad_class == 0);
+  chk(name, "every row's map is in the table", bad_map == 0);
+  chk(name, "every flag inside the save's region", bad_flag == 0);
+  chk(name, "shared == other rows with the same flag (brute force)", bad_shared == 0);
+  printf("  [%s] rows that share a flag: %d\n", name, shared_rows);
+  int ordered = 1;
+  for (int i = 1; i < (int)L.nmaps; i++)
+    if (L.maps[i].group < L.maps[i - 1].group || (L.maps[i].group == L.maps[i - 1].group && L.maps[i].num <= L.maps[i - 1].num)) ordered = 0;
+  chk(name, "map table ascending by group, number", ordered && L.maps[0].group == 1 && L.maps[0].num == 1);
+
+  /* Gen 3's filter, state word and switch kind run unchanged on these rows */
+  uint8_t flags[256]; memset(flags, 0, sizeof flags);
+  const MlRow* ball = 0;
+  for (int i = 0; i < n && !ball; i++) if (ML_ROW_LIST(&L.rows[i]) == ML_LIST_ITEMS) ball = &L.rows[i];
+  chk(name, "a ball row", ball != 0);
+  if (ball) flags[ball->flag >> 3] |= (uint8_t)(1u << (ball->flag & 7));
+  MlFilter all = { 0, 0, 0, 0 }, done = { ML_SHOW_DONE, 0, 0, 0 }, open = { ML_SHOW_OPEN, 0, 0, 0 };
+  MlFilterEnv env = { flag_env, flags };
+  int na = ml_filter(L.rows, n, ML_LIST_ITEMS, &all, -1, &env, L.lrows, L.rowcap);
+  int nd = ml_filter(L.rows, n, ML_LIST_ITEMS, &done, -1, &env, L.lrows, L.rowcap);
+  int no = ml_filter(L.rows, n, ML_LIST_ITEMS, &open, -1, &env, L.lrows, L.rowcap);
+  chk(name, "ml_filter all/done/open on items", na == balls && nd >= 1 && nd + no == na);
+  MlFilter here = { 0, 0, 0, ML_WHERE_MAP };
+  int nm = ml_filter(L.rows, n, ML_LIST_ITEMS, &here, ball ? ball->map : 0, &env, L.lrows, L.rowcap);
+  chk(name, "ml_filter Where this map", nm >= 1 && nm < na);
+  chk(name, "ml_state_word items", ball && strcmp(ml_state_word(ML_LIST_ITEMS, ML_C_PLAIN, true), ml_state_word(ML_LIST_ITEMS, ML_C_PLAIN, false)) != 0);
+  chk(name, "ml_sw_kind: items/hidden/trainers free, people warn",
+      ml_sw_kind(ML_LIST_ITEMS, ML_C_PLAIN, false) == ML_SW_FREE && ml_sw_kind(ML_LIST_HIDDEN, ML_C_PLAIN, true) == ML_SW_FREE &&
+      ml_sw_kind(ML_LIST_TRAINERS, ML_C_PLAIN, true) == ML_SW_FREE && ml_sw_kind(ML_LIST_PEOPLE, ML_C_PLAIN, false) == ML_SW_WARN_PEOPLE);
+
+  /* the mask: a flip and its undo cancel */
+  chk(name, "mask starts empty", !ml_mask_any(L.mask));
+  chk(name, "mask flip", ball && ml_mask_flip(L.mask, ball->flag) && ml_mask_any(L.mask));
+  chk(name, "mask flip undo", ball && ml_mask_flip(L.mask, ball->flag) && !ml_mask_any(L.mask));
+
+  /* overflow: a buffer whose row capacity (512) is smaller than the ROM's rows says so and writes nothing past it */
+  static uint8_t small[14u * 512u + 1500u + 64u] __attribute__((aligned(4)));
+  uint32_t scap = 14u * 512u + 1200u + 300u + 8u;
+  memset(small, 0xC3, sizeof small);
+  GbMl2 S;
+  chk(name, "small layout", gbml2_layout(&S, small, scap));
+  int ns = gbml2_scan(&g, &S, 0, 0);
+  chk(name, "overflow -> -1", ns == -1 && S.rowcap < n);
+  chk(name, "overflow writes nothing past the buffer", small[scap] == 0xC3 && small[scap + 15] == 0xC3);
+  GbMl2 T;
+  chk(name, "a too-small buffer is refused", !gbml2_layout(&T, small, 2000u) && T.rows == 0);
+  chk(name, "a misaligned buffer is refused", !gbml2_layout(&T, small + 1, scap));
+  free(m.buf);
+}
+
+int main(void) {
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 250);
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 297);
+  if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }
+  printf("host_gbmaplist2_test: %d checks, %d failed\n", g_check, g_fail);
+  return g_fail ? 1 : 0;
+}

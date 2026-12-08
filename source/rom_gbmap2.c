@@ -686,6 +686,9 @@ bool rgm2_trainer(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_
   if (tid) *tid = 0;
   if (!g || !ev || !flag || !tgroup || !tid || !rgm2_object_event(g, ev, i, o)) return false;
   if ((o[7] & 0x0Fu) != ROM_GBMAP2_TYPE_TRAINER) return false;
+  /* A trainer-typed object whose script is a home-bank routine (the Burned Tower rival's generic ObjectEvent) has no
+   * trainer header: refused, so the caller can treat it as a person. */
+  if (rd16(o + 9) < GB_WIN_LO) return false;
   if (!rdg(g, fileoff(ev->obj_bank, rd16(o + 9)), h, sizeof h)) return false;
   uint16_t f = rd16(h);
   if (f == ROM_GBMAP2_NOFLAG) return false;

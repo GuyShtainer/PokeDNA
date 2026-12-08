@@ -220,7 +220,8 @@ bool rgm2_bg_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_
 #define ROM_GBMAP2_NOFLAG       0xFFFFu
 /* Object `i` is an item ball with its own flag: its item (script data byte 0) and the flag that hides it. */
 bool rgm2_itemball(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t* item, uint16_t* flag);
-/* Object `i` is a trainer: its beaten flag (the first dw of the trainer header its script pointer names). */
+/* Object `i` is a trainer: its beaten flag (the first dw of the trainer header its script pointer names). A trainer-typed
+ * object whose script pointer is below 0x4000 (a home-bank routine, e.g. the Burned Tower rival) has no header: false. */
 bool rgm2_trainer_flag(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag);
 /* Same, also the trainer's group and id (header bytes 2 and 3). */
 bool rgm2_trainer(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag, uint8_t* tgroup, uint8_t* tid);

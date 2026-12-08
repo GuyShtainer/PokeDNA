@@ -701,7 +701,7 @@ static OracleCounts oracle_counts(const Mem* m, const char* sympath) {
       unsigned t = o[7] & 0x0Fu;
       unsigned fl = o[11] | ((unsigned)o[12] << 8);
       if (t == 1u && fl != 0xFFFFu) c.balls++;
-      else if (t == 2u) c.trainers++;
+      else if (t == 2u && (o[9] | (o[10] << 8)) >= 0x4000) c.trainers++;   /* a home-bank script has no trainer header */
       else if (t != 1u && fl != 0xFFFFu) c.people++;
     }
     c.blocks++;
@@ -725,7 +725,7 @@ static void reader_counts(const RomGbMap2* g, Mem* m, ReaderCounts* rc,
       for (uint8_t i = 0; i < ev.n_objs; i++) {
         if (rgm2_itemball(g, &ev, i, &item, &fl)) rc->balls++;
         else if (rgm2_trainer(g, &ev, i, &fl, &tg, &ti)) rc->trainers++;
-        else if (rgm2_object_flag(g, &ev, i, &fl, &ty) && ty != 1u && ty != 2u && fl != 0xFFFFu) rc->people++;
+        else if (rgm2_object_flag(g, &ev, i, &fl, &ty) && ty != 1u && fl != 0xFFFFu) rc->people++;   /* incl. a trainer-typed object with no header */
       }
       for (uint8_t i = 0; i < ev.n_bgs; i++) if (rgm2_hidden_item(g, &ev, i, &item, &fl)) rc->hidden++;
       if (each) each(u, g, (uint8_t)(gi + 1), (uint8_t)n, &ev);
