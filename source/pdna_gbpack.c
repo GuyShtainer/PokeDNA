@@ -150,15 +150,23 @@ static bool pdna_gbpack_plain(GbBag* bag, GbGame game, bool can_edit, const char
     int row_y0  = header2 ? 23 : 14;
     char title[24]; siprintf(title, "%s", header ? header : kPocketNames[in_pc ? 4 : pcyc]);
     ui_text(4, 2, UI_TITLE, title);
+    char pk[32]; siprintf(pk, "%s (%d)", kPocketNames[in_pc ? 4 : pcyc], total > 0 ? total - 1 : 0);   /* P472 FX-S: which pocket, like Gen 3's "Items (30)"; total counts the CANCEL row */
+    ui_ptext_right(236, 2, UI_DIM, pk);
     if (header2) ui_ptext_fit(4, 11, GBTR_HEADER2_MAXW, UI_DIM, header2);
     ui_hline(0, hline_y, UI_SCR_W, UI_BORDER);
     for (int i = 0; i < vis && top + i < total; i++)
       gbpack_row_paint(bag, pocket, top + i, row_y0 + i * 9, top + i == sel);
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, can_edit ? "A edit  L/R pocket  B save" : app_gb_readonly_footer());
+    ui_text(4, 152, UI_DIM, can_edit ? "A edit  SEL pocket  B save" : app_gb_readonly_footer());
 
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B | KEY_START);
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_A | KEY_B | KEY_START);
     if (k & KEY_B) return true;
+    if (k & KEY_SELECT) {   /* Gen 3 order: the four pockets, then the PC, then round */
+      if (in_pc) { in_pc = false; pcyc = 0; }
+      else if (pcyc == 3) in_pc = true;
+      else pcyc++;
+      sel = 0; top = 0; continue;
+    }
     if (k & KEY_START) { in_pc = !in_pc; sel = 0; top = 0; continue; }
     if (k & (KEY_LEFT | KEY_RIGHT)) {
       if (!in_pc) pcyc = (k & KEY_RIGHT) ? (pcyc + 1) % 4 : (pcyc + 3) % 4;

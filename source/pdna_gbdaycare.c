@@ -645,7 +645,7 @@ static void gbdc_paint(const GbDaycare* dc, int sel, const GbdcBoard* board,
   } else if (!dc->gen1 && dc->has_egg && sel == 2) {
     ui_ptext(4, PDNA_DCY_FOOTER_Y, UI_OK, "Egg ready  A take  B back");
   } else {
-    ui_ptext(4, PDNA_DCY_FOOTER_Y, UI_DIM, "A menu  U/D move  B back");
+    ui_ptext(4, PDNA_DCY_FOOTER_Y, UI_DIM, dc->gen1 ? "A menu  B back" : PDNA_DCY_HINT_PAIR);
   }
 }
 
@@ -760,18 +760,19 @@ void pdna_gbdaycare(GbSession* s, int cur_box, bool can_edit) {
         ctr = 0; frame ^= 1;
         gbdc_bob(&board, sel, frame);
       }
-      fresh = key_hit(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
+      fresh = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B);
       k = fresh;
     } while (!k);
     app_icons_drop();   /* idle loop over -- see the comment above app_icons_hold() */
 
-    if      (fresh & (KEY_UP | KEY_DOWN)) snd_move();
+    if      (fresh & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R)) snd_move();
     else if (fresh & KEY_A) snd_ok();
     else if (fresh & KEY_B) snd_back();
 
     if (k & KEY_B) break;
     else if (k & KEY_UP)   { sel = (sel > 0) ? sel - 1 : nrows - 1; redraw = true; }
     else if (k & KEY_DOWN) { sel = (sel + 1) % nrows; redraw = true; }
+    else if ((k & (KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R)) && !dc->gen1 && sel < 2) { sel ^= 1; redraw = true; }   /* Gen 3: L/R = the other of the 2 slots */
     else if (k & KEY_A) {
       if (!dc->gen1 && dc->has_egg && sel == 2) {
         if (!can_edit) { snd_deny(); msg_wait("EGG", UI_WARN, app_gb_readonly_why(), 0); }

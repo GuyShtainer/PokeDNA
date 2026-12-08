@@ -49,7 +49,7 @@
  * future view-only caller and is currently unreached (b90 review D8). Commits via
  * gb_persist() (pdna_gen12.h) on B, only when at least one bit actually changed.
  *
- * D4: START asks "Mark all destinations?" then sets every NON-spawn-only row not
+ * D4: START asks "Mark all towns visited?" then sets every NON-spawn-only row not
  * already ON (never a story-order confirm per-row, same one-shot shape as
  * pdna_fly.c's own START); the four Gen-2 spawn-only rows (spn tag) are always left
  * untouched, matching the fact the real Fly menu never lists them either. */

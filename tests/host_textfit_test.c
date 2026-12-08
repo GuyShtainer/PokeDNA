@@ -666,6 +666,13 @@ int main(void) {
    * below); every refusal reason is its OWN line 2 (ui_ptext_fit,
    * proportional face) at x=4 against GBTR_HEADER2_MAXW. */
   T(PDNA_GBTR_FALLBACK_TITLE, 4);
+  /* P472 FX-S: plain bag/pack footer and right-aligned pocket title
+   * (ui_ptext_right at 236; must start clear of the left title, ~x=108). */
+  T("A edit  SEL pocket  B save", 4);
+  PF("PC ITEM STORE (999)", 108, 236 - 108);
+  PF("KEY ITEMS (999)", 108, 236 - 108);
+  PF("TM/HM (999)", 108, 236 - 108);
+  PF("ITEMS (999)", 108, 236 - 108);
   PF(PDNA_GBSCR_REASON_NO_ROM,      4, GBTR_HEADER2_MAXW);
   PF(PDNA_GBSCR_REASON_NO_STACK,    4, GBTR_HEADER2_MAXW);
   PF(PDNA_GBSCR_REASON_OPEN,        4, GBTR_HEADER2_MAXW);
@@ -2399,6 +2406,8 @@ int main(void) {
     PF(PDNA_ITEM_NO_DESC_NOROM_GEN1, 0, 232);
     PF(PDNA_ITEM_NO_DESC_UNREAD,     0, 232);
     PF("Add a Gen-3 ROM: " PDNA_ROM_WHERE, PDNA_DCY_TEXT_X, 232 - PDNA_DCY_TEXT_X);    /* gbd_visitors_note, ui_ptext (does not clip) */
+    PF("Visitors need ROM art (turn it back on)", PDNA_DCY_TEXT_X, 232 - PDNA_DCY_TEXT_X);   /* gbd_visitors_note, art-off line (P472 FX-S) */
+    PF("Turn on Yard visitors in Settings", PDNA_DCY_TEXT_X, 232 - PDNA_DCY_TEXT_X);         /* gbd_visitors_note, setting-off line */
     PF("Moves need a ROM: " PDNA_ROM_WHERE, 8 + 8, 224 - 16);                          /* pdna_dc_grow_panel's no_rom line */
     /* the welcome: notice-dialog standard (panel 4..235, text x=12) */
 #define ROMWEL_ONE(s) PF(s, PDNA_NOTICE_TEXT_X, PDNA_ROMWEL_W);
@@ -2912,7 +2921,7 @@ int main(void) {
            "(long form expected over-budget)"); }
   /* D4: the mark-all confirm + result panel text -- app_confirm's own fit rules
    * (same ptext_fit/ptext_wrap split documented below for the Gen-2 Clock screen). */
-  T("Mark all destinations?", 4);
+  T("Mark all towns visited?", 4);
   T("Skips story order.", 4);
   T("Spawn-only rows untouched.", 4);
 
