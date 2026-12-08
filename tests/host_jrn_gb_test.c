@@ -126,6 +126,9 @@ static void t_key(void) {
   CHECK(k2 != 0 && k2 != k1, "G2 a Gen-2 save of the same trainer name + ID never shares a Gen-1 journal");
   CHECK(strcmp(gb_step_name("move"), "Box move") == 0 && strcmp(gb_step_name("nonsense"), "Edit") == 0 &&
         strcmp(gb_step_name(0), "Edit") == 0, "step names map, unknown = Edit");
+  /* P472 L1 (AU1-24): display names follow Gen 3's step names (pdna_main.c "Edit mon", pdna_map.c "Map flags"); the keys are unchanged. */
+  CHECK(strcmp(gb_step_name("edit"), "Edit mon") == 0 && strcmp(gb_step_name("view"), "Edit mon") == 0, "AU1-24 edit/view -> Edit mon");
+  CHECK(strcmp(gb_step_name("map flags"), "Map flags") == 0, "AU1-24 map flags -> Map flags");
   /* #310: GB crossings read "Transfer up/down"; the plain Gen-3 Bank->GB drop records under "bank-down". */
   CHECK(strcmp(gb_step_name("xferup"), "Transfer up") == 0, "#310 xferup -> Transfer up");
   CHECK(strcmp(gb_step_name("xferdown"), "Transfer down") == 0, "#310 xferdown -> Transfer down");

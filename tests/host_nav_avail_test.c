@@ -187,8 +187,8 @@ static void test_every_row_covered(void) {
    * not NAV_COMING_SOON, since the row was wired and deliberately removed rather
    * than never built. */
   static const int coming_soon_both[] = {
-    NV_PARTY,   /* NV_FLY (#90), NV_DATA (#88), NV_BATTLEREC (#89), NV_DEX (#87),
-                 * NV_MAP (#91 M1-G2) and NV_BANK (#120 S2) all moved to ok_both below */
+    /* NV_PARTY moved to ok_both (P472 L1 AU1-03); NV_FLY (#90), NV_DATA (#88), NV_BATTLEREC (#89), NV_DEX (#87),
+     * NV_MAP (#91 M1-G2) and NV_BANK (#120 S2) moved too */
     NV_XFER   /* BACKLOG #150 S150-11: the TRANSFERS screen only reads a Gen-3 PC
               * (app_gen3_pc_live()), which a raw Game Boy session never has --
               * same "open it from the other side" shape as NV_GB above */
@@ -214,7 +214,8 @@ static void test_every_row_covered(void) {
   static const int ok_both[] = { NV_TRAINER, NV_SETTINGS, NV_BACK, NV_BAG, NV_DAYCARE, NV_FLY, NV_DATA,
                                  NV_BATTLEREC /* BACKLOG #89: the Hall of Fame */, NV_DEX /* BACKLOG #87 */,
                                  NV_MAP /* BACKLOG #91 M1-G2 */, NV_BANK /* BACKLOG #120 S2 */,
-                                 NV_HISTORY /* #234 s4: the journal runs over a Game Boy save too */ };
+                                 NV_HISTORY /* #234 s4: the journal runs over a Game Boy save too */,
+                                 NV_PARTY /* P472 L1 AU1-03: opens the grid on the party pseudo-box, as Gen 3 opens its party */ };
   for (int i = 0; i < (int)(sizeof ok_both / sizeof ok_both[0]); i++) {
     CHECK(nav_avail(ok_both[i], SE_KIND_GEN1) == NAV_OK, "Gen 1: Trainer/Settings/Back/Bag/Daycare/Fly/Data/Records/Dex/Map/Bank are NAV_OK");
     CHECK(nav_avail(ok_both[i], SE_KIND_GEN2) == NAV_OK, "Gen 2: Trainer/Settings/Back/Pack/Daycare/Fly/Data/Records/Dex/Map/Bank are NAV_OK");
@@ -223,6 +224,8 @@ static void test_every_row_covered(void) {
    * but names the row directly rather than only via the shared array. */
   CHECK(nav_avail(NV_BANK, SE_KIND_GEN1) == NAV_OK, "Bank: reachable from a GB session (BACKLOG #120 S2)");
   CHECK(nav_avail(NV_BANK, SE_KIND_GEN2) == NAV_OK, "Bank: reachable from a GB session (BACKLOG #120 S2)");
+  CHECK(nav_avail(NV_PARTY, SE_KIND_GEN1) == NAV_OK, "Party: NAV_OK on Gen 1 (P472 L1 AU1-03, was COMING_SOON)");
+  CHECK(nav_avail(NV_PARTY, SE_KIND_GEN2) == NAV_OK, "Party: NAV_OK on Gen 2 (P472 L1 AU1-03, was COMING_SOON)");
 
   /* 7 NOT_IN_GAME (gen1-list, Clock counted once, + BACKLOG #60's NV_CONTEST --
    * BACKLOG #89 dropped this from 8 to 7 when NV_BATTLEREC moved to ok_both) + the

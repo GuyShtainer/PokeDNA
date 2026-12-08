@@ -50,7 +50,7 @@ uint64_t gb_journal_key_legacy(const GbSession* s) { return gbj_key(s, 1); }
 
 typedef struct { const char* tag; const char* name; } GbStepName;
 static const GbStepName k_names[] = {
-  { "edit", "Pokemon edit" },     { "view", "Pokemon edit" },     { "item", "Held item" },
+  { "edit", "Edit mon" },         { "view", "Edit mon" },             { "item", "Held item" },
   { "move", "Box move" },         { "release", "Release" },       { "release-all", "Release box" },
   { "boxname", "Box name" },      { "bag", "Bag" },               { "trainer", "Trainer" },
   { "dex", "Pokedex" },           { "gbflags", "Flags and counters" }, { "fly", "Fly destinations" },
@@ -61,6 +61,7 @@ static const GbStepName k_names[] = {
   { "hof add", "Hall of Fame" },  { "hof delete", "Hall of Fame" },
   { "paste", "Paste" },           { "dup", "Duplicate" },         { "create", "Create" },
   { "xferup", "Transfer up" },    { "xferdown", "Transfer down" }, { "bank-down", "Transfer down" },
+  { "map flags", "Map flags" },   /* P472 L1 (AU1-24): the Gen-3 twin is app_hold_sb1("Map flags"), pdna_map.c; M1 records this tag */
   { "exit", "Save" }
 };
 

@@ -52,8 +52,8 @@ static const NavCell GB_TABLE[NV_COUNT][2] = {
   /* Review D1: party VIEW/EDIT already works in a Game Boy session -- the party is the
    * grid's last box (pdna_gen12.c last_box_is_party) -- so this row must not claim the
    * capability is missing; it points at where it lives instead. */
-  [NV_PARTY]     = { { NAV_COMING_SOON, "The party is the last box." },
-                     { NAV_COMING_SOON, "The party is the last box." } },
+  [NV_PARTY]     = { { NAV_OK, "OK" },
+                     { NAV_OK, "OK" } },   /* P472 L1 (AU1-03): Gen 3 opens the party from this row; the GB START menu now opens the grid on the party pseudo-box */
   [NV_BANK]      = { { NAV_OK, "OK" },
                      { NAV_OK, "OK" } },
   /* BACKLOG #85: gb_daycare.c (the pure core) is merged on main; this UI slice wires

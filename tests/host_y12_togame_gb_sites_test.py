@@ -337,7 +337,7 @@ def self_test() -> None:
         ("MUT G1f: the predicate drops !pc_live (both rows on one cell)", predicate_facts,
          mutate(gate, "return is_bank && !pc_live && gb_writable;", "return is_bank && gb_writable;")),
         ("MUT G1g: TO GAME leaks onto an EMPTY cell", rows_facts,
-         mutate(menu, "if (n == 0) { snd_deny(); return false; }", "lab[n]=PDNA_LBL_TO_GAME; act[n++]=A_TOGAME; if (n == 0) { snd_deny(); return false; }")),
+         mutate(menu, "if (n == 0) {", "lab[n]=PDNA_LBL_TO_GAME; act[n++]=A_TOGAME; if (n == 0) {")),
         ("MUT G2a: a Gen-3 cell in a GB session injects into the Gen-3 save", action_facts,
          mutate(menu, "case A_TOGAME:  if (native || xg_togame_gb_row(", "case A_TOGAME:  if (native || 0 && xg_togame_gb_row(")),
         ("MUT G2b: the request is never set", action_facts, mutate(menu, "g_togame_req = true; return false; }   ", "return false; }   ")),
