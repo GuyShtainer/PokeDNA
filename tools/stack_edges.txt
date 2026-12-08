@@ -194,7 +194,9 @@
 # P451 (2026-12-01): lane A +2 count-only callers (fuse_validate, fuse_game_fnv_read), lane B +5 (ex_compare, ex_write_all, fuse_rec_find, fw_prepare, fw_prog -- declared at the file end); every variant.
 # P460-F2 (2026-12-01): +2 count-only callers on every variant, the raw dex hooks (dex_rawget_call/dex_rawput_call, declared with the sort-order pair below); each of the four max lines +2.
 # P470-WORDING (2026-12-02): +1 count-only caller on every variant, draw_footer (the title legend asks can_rename/can_boxops/can_lift/can_edit, declared as its own argsites line at the end of this file); each of the four max lines +1.
-count-only-max 64 variant=nor artless=1
+# P472-M1 (2026-12-08): the Gen-1/Gen-2 info fill + view split add 3 count-only callers (gbmap1_view, rgm1_objects, gbmap2_info/rgm2_events net); artless 64 -> 67 (measured 67), delta artless 66 -> 70. The plain nor line is left (not built here).
+# P472-M1 part B (2026-12-08): +2 count-only declarations, gbml2_scan's progress callback and rgm2_trainer's two register-dispatch read sites (both declared at the file end); artless 67 -> 69 (measured).
+count-only-max 69 variant=nor artless=1
 count-only-max 64 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
@@ -210,7 +212,8 @@ count-only-max 64 variant=nor
 count-only-max 66 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
-count-only-max 66 variant=delta artless=1
+# P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
+count-only-max 72 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -1233,7 +1236,7 @@ ScanJob.cb @0 in scan_multi -> g1_bs_cb g1_dex_cb g1_mew_cb g2_bd_cb g2_pal_cb g
 # rgm1_header/rgm1_tileset/rgm1_block/rgm1_tile2bpp already use. Implementations,
 # from every rgm1_open() call site (grepped pdna_gbmap.c): gbmap_sd_read (SD/artless
 # build) and fused_gb_slice_read (delta build, #ifdef PDNA_DELTA).
-RomGbMap1.read @0 in rgm1_header,rgm1_header.part.0,rgm1_tileset,rgm1_block,rgm1_tile2bpp,rgm1_block_walkable,gbmap_load_viewport_blocks,pdna_gbmap_gen1 -> gbmap_sd_read fused_gb_slice_read
+RomGbMap1.read @0 in rgm1_header,rgm1_header.part.0,rgm1_tileset,rgm1_block,rgm1_tile2bpp,rgm1_block_walkable,gbmap_load_viewport_blocks,pdna_gbmap_gen1,rgm1_objects,gbmap1_view,gbmap1_info -> gbmap_sd_read fused_gb_slice_read
 # rgm1_open's OWN scan (rom_gbmap.c's file-local `rd()`/`scan_one()`, both inlined into
 # rgm1_open -- no separate symbol) dispatches through a LOCAL `Scan.read` struct built
 # on rgm1_open's own stack frame, not a heap/argument struct field the walker can key an
@@ -1263,7 +1266,9 @@ scan_one.constprop.0@rom_gbmap argsites=1 -> cb_banks cb_hdr cb_ts
 # field (a RomGbMap2, embedded at GbMap2State offset 0 -- same struct, same field
 # offset 0). Implementations, from every rgm2_open() call site (grepped
 # pdna_gbmap2.c): gbmap2_sd_read (SD/artless build) and fused_gb_slice_read (delta).
-RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable -> gbmap2_sd_read fused_gb_slice_read
+RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info -> gbmap2_sd_read fused_gb_slice_read
+# P472-M1 part B: the Gen-2 flag readers (rom_gbmap2.c) and the lists' row scanner (gb_maplist2.c) read through the same RomGbMap2.read.
+RomGbMap2.read @0 in rgm2_itemball,rgm2_trainer_flag,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0 -> gbmap2_sd_read fused_gb_slice_read
 # rom_gbmap2.c's OWN file-local `scan_one()` (called 3 times inside rgm2_open, for the
 # 3 code anchors) is NOT inlined/constprop'd per callback here (unlike rom_gbmap.c's
 # 3 constprop clones) -- one shared `scan_one` symbol dispatches through its own
@@ -2148,29 +2153,48 @@ RomGbItem.read @0 in rom_gbitem_rd -> gb_art_read fused_gb_slice_read
 # The scan's progress callback (ml_scan_stats -> ml3_progress) and pick_rows' row-text callback
 # (-> menu_row / list_row) are declared below as argsites.
 MlOps.prepare @0 in maplist_open -> ml3_prepare
+MlOps.prepare @0 in maplist_open -> gml_prepare
 MlOps.count @4 in maplist_open -> ml3_count
+MlOps.count @4 in maplist_open -> gml_count
 MlOps.marked @8 in maplist_open -> ml3_marked
+MlOps.marked @8 in maplist_open -> gml_marked
 MlOps.open_list @12 in maplist_open -> ml3_open_list
+MlOps.open_list @12 in maplist_open -> gml_open_list
 MlOps.idx_buf @16 in maplist_open -> ml3_idx_buf
+MlOps.idx_buf @16 in maplist_open -> gml_idx_buf
 MlOps.row_text @20 in list_row -> ml3_row_text
+MlOps.row_text @20 in list_row -> gml_row_text
 # P450-S5b: jump=24 (A on a list row; list_screens is inlined into maplist_open). The filter's flag callback is
 # MlFilterEnv.flag @0, called once in ml_filter (row_passes is inlined into it); pdna_map.c's ml3_flag.
 MlOps.jump @24 in maplist_open -> ml3_jump
+MlOps.jump @24 in maplist_open -> gml_jump
 MlFilterEnv.flag @0 in ml_filter -> ml3_flag
+MlFilterEnv.flag @0 in ml_filter -> gml_flag
 # P450-S5c: maplist_panel (pdna_maplist.c; ml_begin, the pnl_* drawers and the chooser are inlined into it) calls MlOps
 # (same offsets as above) AND MlPanelEnv (pdna_maplist.h): frame=0 follow=4 place=8 leave=12 back=16 widen=20. The only
 # implementations are pdna_map.c's ml3_* set and mlp_*.
 MlOps.prepare @0 in maplist_panel -> ml3_prepare
+MlOps.prepare @0 in maplist_panel -> gml_prepare
 MlOps.count @4 in maplist_panel -> ml3_count
+MlOps.count @4 in maplist_panel -> gml_count
 MlOps.marked @8 in maplist_panel -> ml3_marked
+MlOps.marked @8 in maplist_panel -> gml_marked
 MlOps.open_list @12 in maplist_panel -> ml3_open_list
+MlOps.open_list @12 in maplist_panel -> gml_open_list
 MlOps.idx_buf @16 in maplist_panel -> ml3_idx_buf
+MlOps.idx_buf @16 in maplist_panel -> gml_idx_buf
 MlOps.row_text @20 in maplist_panel -> ml3_row_text
+MlOps.row_text @20 in maplist_panel -> gml_row_text
 MlOps.prepare @0 in ml_begin -> ml3_prepare
+MlOps.prepare @0 in ml_begin -> gml_prepare
 MlOps.count @4 in ml_begin -> ml3_count
+MlOps.count @4 in ml_begin -> gml_count
 MlOps.marked @8 in ml_begin -> ml3_marked
+MlOps.marked @8 in ml_begin -> gml_marked
 MlOps.row_text @20 in pnl_bar.constprop.0 -> ml3_row_text
+MlOps.row_text @20 in pnl_bar.constprop.0 -> gml_row_text
 MlOps.row_text @20 in pnl_row.constprop.0 -> ml3_row_text
+MlOps.row_text @20 in pnl_row.constprop.0 -> gml_row_text
 MlPanelEnv.frame @0 in maplist_panel -> mlp_frame
 MlPanelEnv.follow @4 in maplist_panel -> mlp_follow
 MlPanelEnv.place @8 in maplist_panel -> mlp_place
@@ -2181,16 +2205,26 @@ MlPanelEnv.widen @20 in maplist_panel -> mlp_widen
 # callers (the compiler renames them; each name the walker reports is declared). Implementations: pdna_map.c ml3_can_edit,
 # ml3_why, ml3_sw_kind, ml3_flip and mlp_ask.
 MlOps.can_edit @28 in ml_switch.constprop.0.isra.0 -> ml3_can_edit
+MlOps.can_edit @28 in ml_switch.constprop.0.isra.0 -> gml_can_edit
 MlOps.can_edit @28 in pnl_bar.constprop.0 -> ml3_can_edit
+MlOps.can_edit @28 in pnl_bar.constprop.0 -> gml_can_edit
 MlOps.can_edit @28 in maplist_open -> ml3_can_edit
+MlOps.can_edit @28 in maplist_open -> gml_can_edit
 MlOps.why @32 in ml_switch.constprop.0.isra.0 -> ml3_why
+MlOps.why @32 in ml_switch.constprop.0.isra.0 -> gml_why
 MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> ml3_sw_kind
+MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> gml_sw_kind
 MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> ml3_flip
+MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> gml_flip
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> ml3_marked
+MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> gml_marked
 MlPanelEnv.ask @24 in ml_ask -> mlp_ask
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress
+gbml2_scan argsites=1 -> gml_progress
+# rgm2_trainer reads its header through a register-held RomGbMap2 read (two sites): the same two implementations.
+rgm2_trainer argsites=2 -> gbmap2_sd_read fused_gb_slice_read
 
 # P451 (fuse_core.c / fused_rom.c): the fused-image boot verdict. fuse_validate(read, ctx, ...)
 # is handed fused_rom.c's private raw_read and, for the retail-kind check, kind_check; it
@@ -2247,5 +2281,11 @@ BoxSource.can_edit  @44 in draw_footer -> banksrc_can_edit gbsrc_can_edit app_ca
 BoxSource.can_boxops @88 in draw_footer -> gbsrc_can_boxops
 BoxSource.can_lift  @80 in draw_footer -> gb_can_lift_hook
 draw_footer argsites=5 nor-artless=0 delta-artless=0 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
+# P472-M1: gbmap1_view / rgm1_objects dispatch the reader through a parameter (the page-first split made gbmap1_view its own frame).
+gbmap1_view argsites=1 -> gbmap_sd_read fused_gb_slice_read
+rgm1_objects argsites=1 -> gbmap_sd_read fused_gb_slice_read
+gbmap2_info argsites=1 -> gbmap2_sd_read fused_gb_slice_read
+rgm2_events argsites=4 -> gbmap2_sd_read fused_gb_slice_read
+
 # P472-T2: gbmap2_view's two ROM-read dispatches (the walkability probe), both gbmap2_sd_read in the SD build and fused_gb_slice_read in delta.
 gbmap2_view argsites=2 -> gbmap2_sd_read fused_gb_slice_read

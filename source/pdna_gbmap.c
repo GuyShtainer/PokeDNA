@@ -12,6 +12,7 @@
 #include "gb1_warp.h"         /* gb1warp_check/gb1warp_coord (BACKLOG #91 M3) */
 #include "gb_fields.h"
 #include "pdna_gbscreen.h"
+#include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gen12.h"       /* gb12_arena_tail/gb12_arena_tail_release, gb_persist */
 #include "pdna_origin_art.h"  /* PDNA_GEN1                                    */
 #include "pdna_app.h"         /* msg_wait, app_gb_rom_path, app_current_save_*, app_confirm */
@@ -70,6 +71,7 @@ static bool gbmap_resolve_path(char* out, int cap) {
                  * row are simply never iterated)                            */
 #define MAPTILE_CACHE_TILES 256
 #define MAPTILE_CACHE_BYTES (MAPTILE_CACHE_TILES * 16u)   /* 4,096 -- design's own budget */
+#define GBMAP_ZOOM_HINT_COL 10   /* "D-PAD PAN" takes columns 0..8, "L/R ZOOM" 10..17 of 20 */
 
 typedef struct {
   RomGbMap1     g;
@@ -78,6 +80,7 @@ typedef struct {
   int           vbx, vby;      /* viewport origin, in BLOCKS               */
   uint8_t       block_ids[VBW * VBH];   /* this viewport's own block ids    */
   uint8_t       tile_seen[MAPTILE_CACHE_TILES];   /* decoded-this-visit set */
+  bool          placing;       /* P472-M1: L/R zoom is inert while placing, so the hint hides */
 } GbMapState;
 
 /* Read the VBW*VBH block ids for the CURRENT viewport into st->block_ids
@@ -128,10 +131,11 @@ static void gbmap_paint(GbScreen* gs, GbMapState* st, uint8_t* maptiles) {
       gbscr_cell(gs, sx, sy, GBSCR_SRC_MAPTILES, tile_id);
     }
   }
-  /* L/R are this screen's SIZE toggle, not a pan key (m1 review D6) -- there
-   * is no legend slot for that, so the hint lives in the map's own body,
-   * overlaid on the last row every repaint. */
+  /* The pan hint and (P472-M1) the L/R zoom hint live in the map's own body, overlaid on the
+   * last row every repaint: the legend's four slots are A/B/SEL/START. L/R zoom does nothing
+   * while the place cursor owns the D-pad, so its hint is left off then. */
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
+  if (!st->placing) gbscr_text(gs, GBMAP_ZOOM_HINT_COL, GBSCR_ROWS - 1, PDNA_GBMAP_HINT_ZOOM);
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -291,8 +295,68 @@ static void gbmap_do_place(GbSession* s, uint8_t map_id, uint16_t width, uint16_
   }
 }
 
-void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
-  if (!s || s->gen != GB_GEN1) return;
+/* P472-M1: what the view hands back when A confirmed a place target. The confirm dialog and
+ * the write run in the caller, after the view's frame (and the shell) are gone. */
+typedef struct {
+  bool     want;
+  uint8_t  map_id;
+  uint16_t width, height;
+  int      bx, by;
+  bool     not_walkable;
+} Gb1Pick;
+
+/* Move the viewport to (nvbx,nvby), clamped to the map, and repaint when it changed.
+ * Returns true when the viewport moved. */
+static bool gbmap_pan_to(GbScreen* gs, GbMapState* st, uint8_t* maptiles, int nvbx, int nvby) {
+  nvbx = clampi(nvbx, 0, st->hdr.width  > VBW ? st->hdr.width  - VBW : 0);
+  nvby = clampi(nvby, 0, st->hdr.height > VBH ? st->hdr.height - VBH : 0);
+  if (nvbx == st->vbx && nvby == st->vby) return false;
+  st->vbx = nvbx; st->vby = nvby;
+  gbmap_load_viewport_blocks(st);
+  gbmap_paint(gs, st, maptiles);
+  gbscr_mark_all_dirty(gs);
+  return true;
+}
+
+/* P472-M1: L/R step the shell's two scales the way Gen 3's zoom steps (R in = stretched, L out =
+ * 1:1); at an end the key is refused. */
+static void gbmap_zoom(GbScreen* gs, bool zoom_in) {
+  if (zoom_in == (gb_scale_mode != 0)) { snd_deny(); return; }
+  gbscr_toggle_scale(gs);
+  snd_tab();
+}
+
+/* P472-M1: SEL, the home/away jump of pdna_map.c (:1996-2021). `home` is where the player is (the
+ * view origin that centres it, or the player's own block while placing); `away` is wherever the
+ * view/cursor was last left. The first press (view away from home) remembers where it was and goes
+ * home; the next press goes back. At home with nothing remembered it is refused. */
+typedef struct { int home_x, home_y, away_x, away_y; bool at_home, have_away; } GbJump;
+static bool gbjump_next(GbJump* j, int cx, int cy, int* tx, int* ty) {
+  if (j->at_home) {
+    if (!j->have_away) { snd_deny(); return false; }
+    *tx = j->away_x; *ty = j->away_y;
+  } else {
+    j->have_away = true;
+    *tx = j->home_x; *ty = j->home_y;
+  }
+  j->away_x = cx; j->away_y = cy;
+  j->at_home = !j->at_home;
+  snd_tab();
+  return true;
+}
+
+/* Pan just enough to keep the block (cx,cy) inside the viewport. */
+static void gbmap_follow(GbScreen* gs, GbMapState* st, uint8_t* maptiles, int cx, int cy) {
+  int nvbx = st->vbx, nvby = st->vby;
+  if (cx < st->vbx)             nvbx = cx;
+  else if (cx >= st->vbx + VBW) nvbx = cx - VBW + 1;
+  if (cy < st->vby)             nvby = cy;
+  else if (cy >= st->vby + VBH) nvby = cy - VBH + 1;
+  (void)gbmap_pan_to(gs, st, maptiles, nvbx, nvby);
+}
+
+static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, Gb1Pick* pick) {
+  if (!s || s->gen != GB_GEN1 || !pick) return;
 
   /* Player's current map + position -- same GBF_MAP_ID/POS_X/POS_Y offsets
    * gb_fields.c already carries for every other Gen-1 screen (Red/Yellow
@@ -411,12 +475,14 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
    * below (see the KEY_A handler's own comment for why). */
   bool placing = false, want_place = false;
   int cur_bx = block_px, cur_by = block_py;
+  GbJump cjump = { block_px, block_py, 0, 0, true, false };   /* SEL while placing: the cursor's own home/away */
 
+  GbJump jump = { st.vbx, st.vby, 0, 0, true, false };   /* the view opens centred on the player */
+  /* P472-M1: A PLACE (only when can_edit), B BACK, SEL JUMP; L/R zoom is the hint in the body. */
   const char* const kLegendPlain[4] = { can_edit ? PDNA_GBSCR_ACT_PLACE : 0,
-                                         PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_SIZE, 0 };
+                                         PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_JUMP, 0 };
   /* map-gen1 review D7: while placing, the D-pad moves the CURSOR, not the
-   * viewport -- SELECT/L/R's SIZE toggle does nothing there, so the legend
-   * must not advertise it (it used to stay on kLegendPlain the whole visit). */
+   * viewport -- the zoom and jump keys are not advertised there. */
   const char* const kLegendPlacing[4] = { PDNA_GBSCR_ACT_PLACE, PDNA_GBSCR_ACT_BACK, 0, 0 };
   gbscr_set_legend(&gs, kLegendPlain);
 
@@ -447,24 +513,28 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
       }
     }
 
-    u16 move_mask = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | (placing ? 0 : (KEY_L | KEY_R));
+    /* Only the D-pad sounds like movement; L/R/SEL play their own tab blip or the refusal. */
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R |
-                   KEY_B | KEY_SELECT | KEY_A, move_mask);
+                   KEY_B | KEY_SELECT | KEY_A, KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
 
     if (!placing) {
       if (k & KEY_B) break;
-      /* L/R are the shell's own SIZE toggle here (same as SELECT), matching
-       * the shell-wide "L/R or SELECT" scale convention every other GB screen
-       * uses -- the D-pad ALONE pans this screen, not a separate mode (m1
-       * review D6; pdna_map.c's L/R zoom-out/in is Guy's own Gen-3 mapping
-       * and stays exactly as-is, this is Gen-1's own screen). */
-      if (k & (KEY_SELECT | KEY_L | KEY_R)) { gbscr_toggle_scale(&gs); continue; }
+      /* P472-M1: L zooms out, R zooms in (pdna_map.c :1745-1800); SEL jumps home/away (:1996-2021).
+       * Before this lane L/R/SEL all toggled SIZE. */
+      if (k & (KEY_L | KEY_R)) { gbmap_zoom(&gs, (k & KEY_R) != 0); continue; }
+      if (k & KEY_SELECT) {
+        int tx, ty;
+        if (gbjump_next(&jump, st.vbx, st.vby, &tx, &ty)) (void)gbmap_pan_to(&gs, &st, maptiles, tx, ty);
+        continue;
+      }
 
       if (k & KEY_A) {
         if (!can_edit) { snd_deny(); continue; }
-        placing = true;
+        placing = true; st.placing = true;
         cur_bx = block_px; cur_by = block_py;   /* start the cursor on the player */
-        gbscr_set_legend(&gs, kLegendPlacing);   /* D7: SIZE is inert while placing */
+        cjump = (GbJump){ block_px, block_py, 0, 0, true, false };
+        gbmap_paint(&gs, &st, maptiles);        /* drop the L/R zoom hint */
+        gbscr_set_legend(&gs, kLegendPlacing);   /* D7: zoom/jump are not advertised while placing */
         gbscr_mark_all_dirty(&gs);   /* the cursor frame is new pixels m3_frame()
                                       * draws directly on the framebuffer -- a
                                       * dirty-tile repaint is the only thing that
@@ -478,14 +548,8 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
       if (k & KEY_RIGHT) nvbx++;
       if (k & KEY_UP)    nvby--;
       if (k & KEY_DOWN)  nvby++;
-      nvbx = clampi(nvbx, 0, st.hdr.width  > VBW ? st.hdr.width  - VBW : 0);
-      nvby = clampi(nvby, 0, st.hdr.height > VBH ? st.hdr.height - VBH : 0);
-      if (nvbx != st.vbx || nvby != st.vby) {
-        st.vbx = nvbx; st.vby = nvby;
-        gbmap_load_viewport_blocks(&st);
-        gbmap_paint(&gs, &st, maptiles);
-        gbscr_mark_all_dirty(&gs);
-      }
+      if (gbmap_pan_to(&gs, &st, maptiles, nvbx, nvby))
+        jump.at_home = (st.vbx == jump.home_x && st.vby == jump.home_y);   /* panned off (or back onto) the player */
       continue;
     }
 
@@ -506,8 +570,9 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
      * Gen-3 screen's mgfx_exit()/mgfx_enter() dance -- this shell's fix is to
      * simply not re-enter it, not to reproduce that dance). */
     if (k & KEY_B) {
-      placing = false;
-      gbscr_set_legend(&gs, kLegendPlain);   /* D7: restore the SIZE slot */
+      placing = false; st.placing = false;
+      gbmap_paint(&gs, &st, maptiles);       /* the L/R zoom hint is back */
+      gbscr_set_legend(&gs, kLegendPlain);   /* D7: restore the plain legend */
       snd_back();
       gbscr_mark_all_dirty(&gs);   /* erase the now-stale cursor frame (see the
                                     * KEY_A handler's own comment above) */
@@ -516,20 +581,28 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
     if (k & KEY_A) {
       if (cur_bx == block_px && cur_by == block_py) {   /* no-op: already there */
         snd_back();
-        placing = false;
-        gbscr_set_legend(&gs, kLegendPlain);   /* D7: restore the SIZE slot */
+        placing = false; st.placing = false;
+        gbmap_paint(&gs, &st, maptiles);
+        gbscr_set_legend(&gs, kLegendPlain);   /* D7: restore the plain legend */
         gbscr_mark_all_dirty(&gs);   /* same erase as the KEY_B path above */
         continue;
       }
       want_place = true;
       break;
     }
-    /* map-gen1 review D7: SELECT/L/R have no meaning while placing (SIZE is a
-     * plain-view-only toggle -- the legend above no longer even advertises it
-     * here) -- explicit no-op rather than an implicit fall-through into the
-     * D-pad cursor-move code below, which happened to no-op for these bits
-     * anyway but left s_wait()'s own move sound as the only feedback. */
-    if (k & (KEY_SELECT | KEY_L | KEY_R)) continue;
+    /* L/R zoom is inert while placing (as before this lane). SEL does what Gen 3's does while
+     * grabbing: the cursor jumps between the player's block and where it was last left, and the
+     * viewport follows it. */
+    if (k & (KEY_L | KEY_R)) continue;
+    if (k & KEY_SELECT) {
+      int tx, ty;
+      if (gbjump_next(&cjump, cur_bx, cur_by, &tx, &ty)) {
+        cur_bx = clampi(tx, 0, st.hdr.width - 1); cur_by = clampi(ty, 0, st.hdr.height - 1);
+        gbmap_follow(&gs, &st, maptiles, cur_bx, cur_by);
+        gbscr_mark_all_dirty(&gs);
+      }
+      continue;
+    }
 
     int ncx = cur_bx, ncy = cur_by;
     if (k & KEY_LEFT)  ncx--;
@@ -540,19 +613,8 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
     ncy = clampi(ncy, 0, st.hdr.height - 1);
     if (ncx == cur_bx && ncy == cur_by) continue;
     cur_bx = ncx; cur_by = ncy;
-
-    int nvbx = st.vbx, nvby = st.vby;
-    if (cur_bx < st.vbx)          nvbx = cur_bx;
-    else if (cur_bx >= st.vbx + VBW) nvbx = cur_bx - VBW + 1;
-    if (cur_by < st.vby)          nvby = cur_by;
-    else if (cur_by >= st.vby + VBH) nvby = cur_by - VBH + 1;
-    nvbx = clampi(nvbx, 0, st.hdr.width  > VBW ? st.hdr.width  - VBW : 0);
-    nvby = clampi(nvby, 0, st.hdr.height > VBH ? st.hdr.height - VBH : 0);
-    if (nvbx != st.vbx || nvby != st.vby) {
-      st.vbx = nvbx; st.vby = nvby;
-      gbmap_load_viewport_blocks(&st);
-      gbmap_paint(&gs, &st, maptiles);
-    }
+    cjump.at_home = (cur_bx == block_px && cur_by == block_py);
+    gbmap_follow(&gs, &st, maptiles, cur_bx, cur_by);
     gbscr_mark_all_dirty(&gs);   /* the cursor moved -- its frame's own pixel rect
                                   * changed even when the viewport itself did not
                                   * pan (a plain repaint of the SAME tiles is what
@@ -581,15 +643,104 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
   gbscr_close(&gs);
   gb12_arena_tail_release();
 
-  /* ---- M3: the confirm dialog + write + persist, entirely AFTER the shell
-   * is closed (see the KEY_A comment above for why). `map_id` never changes
-   * (this screen's own scope is the CURRENT map only, gb1_warp.h's own top
-   * comment) -- the bounds check is still run for real, not skipped, because
-   * a hand-carried (map_id,bx,by) triple must never be trusted just because
-   * it usually agrees with itself (design §7: "never trust a hand-typed
-   * pair"). Extracted to gbmap_do_place() (map-gen1 review D8) -- see that
-   * function's own comment. */
+  /* ---- M3: the confirm dialog + write + persist run in the caller (pdna_gbmap_gen1), entirely
+   * AFTER the shell is closed and this frame is gone (see the KEY_A comment above for why).
+   * `map_id` never changes (this screen's own scope is the CURRENT map only, gb1_warp.h's own top
+   * comment) -- the bounds check is still run for real in gbmap_do_place(), because a hand-carried
+   * (map_id,bx,by) triple must never be trusted just because it usually agrees with itself
+   * (design §7: "never trust a hand-typed pair"). */
   if (want_place) {
-    gbmap_do_place(s, map_id, st.hdr.width, st.hdr.height, cur_bx, cur_by, not_walkable);
+    pick->want = true;
+    pick->map_id = map_id;
+    pick->width = st.hdr.width; pick->height = st.hdr.height;
+    pick->bx = cur_bx; pick->by = cur_by;
+    pick->not_walkable = not_walkable;
+  }
+}
+
+#ifndef PDNA_DELTA
+/* The file name after the last '/', clipped to cap-1 bytes. */
+static void gbmap_base_name(const char* path, char* out, int cap) {
+  const char* b = path;
+  for (const char* p = path; *p; p++) if (*p == '/') b = p + 1;
+  int i = 0;
+  for (; b[i] && i < cap - 1; i++) out[i] = b[i];
+  out[i] = 0;
+}
+#endif
+
+/* P472-M1: fill the info page. Reads the saved position, opens the ROM (scratch from the arena
+ * tail, released before returning) and counts what the saved map holds. Everything is read here,
+ * then the page is drawn from the result (never interleaved). noinline: its frame (a FIL and the
+ * object block) is gone before the view's frame exists. */
+static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) {
+  memset(out, 0, sizeof *out);
+  out->gen = 1;
+  out->err = PDNA_GBSCR_REASON_UNAVAILABLE;
+  if (!s || s->gen != GB_GEN1) return;
+
+  uint32_t moff = gbf_off(GBF_G_RED, GBF_MAP_ID);
+  uint32_t xoff = gbf_off(GBF_G_RED, GBF_POS_X);
+  uint32_t yoff = gbf_off(GBF_G_RED, GBF_POS_Y);
+  if (!moff || gbs_read_field(s, moff, &out->num, 1) != GBS_OK ||
+      !xoff || gbs_read_field(s, xoff, &out->x, 1) != GBS_OK ||
+      !yoff || gbs_read_field(s, yoff, &out->y, 1) != GBS_OK) {
+    out->err = "Could not read the position.";   /* S0-MOVE */
+    return;
+  }
+  uint8_t* scratch = gb12_arena_tail(ROM_GBMAP_SCRATCH_MIN);
+  if (!scratch) return;
+
+  RomGbMap1 g; memset(&g, 0, sizeof g);
+  GbMap1Header hdr;
+  bool rom_ok = false;
+#ifndef PDNA_DELTA
+  char path[GB_ROM_PATH_MAX];
+  FIL fil; memset(&fil, 0, sizeof fil);
+  if (gbmap_resolve_path(path, (int)sizeof path) && f_open(&fil, path, FA_READ) == FR_OK) {
+    FSIZE_t fsz = f_size(&fil);
+    rom_ok = rgm1_open(&g, gbmap_sd_read, &fil, (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz,
+                       scratch, ROM_GBMAP_SCRATCH_MIN);
+    gbmap_base_name(path, out->rom, (int)sizeof out->rom);
+  }
+#else
+  const uint8_t* base = 0; uint32_t romsz = 0;
+  FusedGbSlice slice = { 0, 0 };
+  if (fused_gb_rom(PDNA_GEN1, &base, &romsz)) {
+    slice.base = base; slice.size = romsz;
+    rom_ok = rgm1_open(&g, fused_gb_slice_read, &slice, romsz, scratch, ROM_GBMAP_SCRATCH_MIN);
+  }
+#endif
+  if (rom_ok) {
+    out->maps = g.num_maps;
+    out->ok = rgm1_header(&g, out->num, &hdr);
+    if (out->ok) {
+      out->w = (uint8_t)hdr.width; out->h = (uint8_t)hdr.height;
+      GbMap1Objects ob;   /* ~340 B; one of these per page visit */
+      if (rgm1_objects(&g, &hdr, &ob)) { out->people = ob.nobjs; out->warps = ob.nwarps; out->signs = ob.nsigns; }
+    } else {
+      out->err = 0;   /* the drawer shows its own "Could not read this map." */
+    }
+  }
+#ifndef PDNA_DELTA
+  if (fil.obj.fs) f_close(&fil);
+#endif
+  gb12_arena_tail_release();
+}
+
+void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
+  if (!s || s->gen != GB_GEN1) return;
+  /* P472-M1: the info page first (as Gen 3's); A opens the view, B in the view returns here, B on
+   * the page leaves. START has no lists on Gen 1 yet (the page refuses it). The bound is a guard,
+   * not a limit anyone reaches: each pass waits on a keypress. */
+  for (int visit = 0; visit < 1000; visit++) {
+    GbMapInfo info;
+    gbmap1_info(s, &info);
+    if (gbmapinfo_page(&info) != GBMAPINFO_VIEW) return;
+    Gb1Pick pick;
+    memset(&pick, 0, sizeof pick);
+    gbmap1_view(s, can_edit, &pick);
+    if (pick.want)
+      gbmap_do_place(s, pick.map_id, pick.width, pick.height, pick.bx, pick.by, pick.not_walkable);
   }
 }

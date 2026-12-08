@@ -206,4 +206,28 @@ bool rgm2_events(const RomGbMap2* g, uint8_t group, uint8_t number, GbMap2Events
 bool rgm2_object_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t out13[ROM_GBMAP2_OBJ_LEN]);
 bool rgm2_bg_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t out5[ROM_GBMAP2_BG_LEN]);
 
+
+/* P472-M1 part B: the three save-flag readers behind the map lists. Byte layouts (numbers only, from the
+ * decomp's object_event / bg_event / trainer / hiddenitem macros): an object event is 13 B -- byte 7's LOW
+ * nibble is its type (0 script, 1 item ball, 2 trainer), bytes 9-10 the script pointer (little endian, in the
+ * events' own bank), bytes 11-12 the object's event flag (0xFFFF = always shown); a bg event is 5 B -- byte 2
+ * is its function (7 = hidden item), bytes 3-4 its script pointer; a hidden item's data is 3 B (flag lo, flag
+ * hi, item) and a trainer header starts with its beaten flag (dw), then group and id. Every read is bounds
+ * checked; false = not that kind, no flag, or unreadable (outputs zeroed). */
+#define ROM_GBMAP2_TYPE_BALL    1u
+#define ROM_GBMAP2_TYPE_TRAINER 2u
+#define ROM_GBMAP2_BG_ITEM      7u
+#define ROM_GBMAP2_NOFLAG       0xFFFFu
+/* Object `i` is an item ball with its own flag: its item (script data byte 0) and the flag that hides it. */
+bool rgm2_itemball(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t* item, uint16_t* flag);
+/* Object `i` is a trainer: its beaten flag (the first dw of the trainer header its script pointer names). A trainer-typed
+ * object whose script pointer is below 0x4000 (a home-bank routine, e.g. the Burned Tower rival) has no header: false. */
+bool rgm2_trainer_flag(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag);
+/* Same, also the trainer's group and id (header bytes 2 and 3). */
+bool rgm2_trainer(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag, uint8_t* tgroup, uint8_t* tid);
+/* Bg event `i` is a hidden item: its item and its found-it flag (read through the script pointer). */
+bool rgm2_hidden_item(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t* item, uint16_t* flag);
+/* Object `i`'s own event flag and type (any object; flag 0xFFFF when it always shows). */
+bool rgm2_object_flag(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag, uint8_t* type);
+
 #endif /* ROM_GBMAP2_H */

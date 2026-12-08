@@ -1,0 +1,144 @@
+/* P472-M1 part B: Gen-2 whole-game map lists (see gb_maplist2.h). Pure C. */
+#include <string.h>
+
+#include "gb_maplist2.h"
+
+#define GBML2_MAX_GROUPS 64u
+#define GBML2_MAX_PER_GROUP 200u
+
+static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+
+bool gbml2_layout(GbMl2* L, uint8_t* buf, uint32_t cap) {
+  if (!L || !buf) return false;
+  memset(L, 0, sizeof *L);
+  uintptr_t a = (uintptr_t)buf;
+  if (a & 3u) return false;
+  uint32_t fixed = ((GBML2_MAX_MAPS * 3u + 3u) & ~3u) + ML_MASK_BYTES;
+  if (cap < fixed + 512u * 14u) return false;
+  uint32_t rowcap = (cap - fixed) / 14u;          /* 10 B row + two u16 index entries */
+  if (rowcap > 0xFFFFu) rowcap = 0xFFFFu;
+  uint32_t off = 0;
+  L->rows = (MlRow*)(void*)(buf + off);            off += rowcap * (uint32_t)sizeof(MlRow);
+  off = (off + 3u) & ~3u;
+  L->maps = (MlMap*)(void*)(buf + off);            off += (GBML2_MAX_MAPS * 3u + 3u) & ~3u;
+  L->lrows = (uint16_t*)(void*)(buf + off);        off += rowcap * 2u;
+  L->idx = (uint16_t*)(void*)(buf + off);          off += rowcap * 2u;
+  off = (off + 3u) & ~3u;
+  L->mask = buf + off;                             off += ML_MASK_BYTES;
+  L->rowcap = (uint16_t)rowcap;
+  L->mapcap = (uint16_t)GBML2_MAX_MAPS;
+  if (off > cap) { memset(L, 0, sizeof *L); return false; }
+  memset(L->mask, 0, ML_MASK_BYTES);
+  return true;
+}
+
+/* Maps in group `gi` (0-based): every group but the highest-addressed one ends where the next group's pointer begins
+ * (9-byte records); the highest is counted by asking rgm2_map until it refuses. -1 = unreadable. */
+static int group_maps(const RomGbMap2* g, const uint16_t* ptr, uint16_t n, uint16_t gi) {
+  uint32_t gap = 0xFFFFFFFFu;
+  for (uint16_t j = 0; j < n; j++)
+    if (ptr[j] > ptr[gi] && (uint32_t)(ptr[j] - ptr[gi]) / 9u < gap) gap = (uint32_t)(ptr[j] - ptr[gi]) / 9u;
+  if (gap != 0xFFFFFFFFu) return gap > GBML2_MAX_PER_GROUP ? (int)GBML2_MAX_PER_GROUP : (int)gap;
+  GbMap2Map m;
+  int c = 0;
+  while (c < (int)GBML2_MAX_PER_GROUP && rgm2_map(g, (uint8_t)(gi + 1), (uint8_t)(c + 1), &m)) c++;
+  return c;
+}
+
+static bool group_ptrs(const RomGbMap2* g, uint16_t* ptr, uint16_t* n) {
+  uint8_t p2[2];
+  uint16_t ng = g->n_groups > GBML2_MAX_GROUPS ? (uint16_t)GBML2_MAX_GROUPS : g->n_groups;
+  if (!g->ok || !g->read || ng == 0) return false;
+  for (uint16_t i = 0; i < ng; i++) {
+    if (g->groups_off >= g->size || g->size - g->groups_off < (uint32_t)i * 2u + 2u) return false;
+    if (!g->read(g->ctx, g->groups_off + (uint32_t)i * 2u, p2, 2)) return false;
+    ptr[i] = rd16(p2);
+  }
+  *n = ng;
+  return true;
+}
+
+int gbml2_map_total(const RomGbMap2* g) {
+  uint16_t ptr[GBML2_MAX_GROUPS], n = 0;
+  if (!g || !group_ptrs(g, ptr, &n)) return 0;
+  int total = 0;
+  for (uint16_t i = 0; i < n; i++) {
+    int c = group_maps(g, ptr, n, i);
+    if (c > 0) total += c;
+  }
+  return total;
+}
+
+static bool add_row(GbMl2* L, uint16_t map, int list, uint16_t flag, uint16_t id, uint8_t idx) {
+  if (flag >= GBML2_FLAGS) { L->flag_oob++; return true; }       /* the flag is outside the save's region: dropped */
+  if (L->nrows >= L->rowcap) return false;
+  MlRow* r = &L->rows[L->nrows++];
+  memset(r, 0, sizeof *r);
+  r->map = map; r->flag = flag; r->id = id; r->idx = idx;
+  r->pack = (uint8_t)((uint32_t)list | ((uint32_t)ML_C_PLAIN << 2));
+  return true;
+}
+
+/* One map's events into rows. false = the rows overflowed. */
+static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Events* ev) {
+  for (uint8_t i = 0; i < ev->n_objs; i++) {
+    uint16_t flag; uint8_t item, type, tg, ti;
+    if (!rgm2_object_flag(g, ev, i, &flag, &type)) continue;
+    const uint16_t own = flag;                             /* the object's own flag (the readers below clear *flag on a miss) */
+    if (type == ROM_GBMAP2_TYPE_BALL) {
+      if (rgm2_itemball(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_ITEMS, flag, item, i)) return false;
+    } else if (type == ROM_GBMAP2_TYPE_TRAINER) {
+      if (rgm2_trainer(g, ev, i, &flag, &tg, &ti)) {
+        if (!add_row(L, mi, ML_LIST_TRAINERS, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i)) return false;
+      } else if (own != ROM_GBMAP2_NOFLAG) {             /* a trainer-typed object with no header (home-bank script): a person */
+        if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;
+      }
+    } else if (own != ROM_GBMAP2_NOFLAG) {
+      if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;
+    }
+  }
+  for (uint8_t i = 0; i < ev->n_bgs; i++) {
+    uint16_t flag; uint8_t item;
+    if (rgm2_hidden_item(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_HIDDEN, flag, item, i)) return false;
+  }
+  return true;
+}
+
+/* shared = other rows carrying the same flag. The per-flag tally borrows the two index arrays (>= 2 KB for 512+ rows). */
+static void tally_shared(GbMl2* L) {
+  uint8_t* cnt = (uint8_t*)(void*)L->lrows;
+  memset(cnt, 0, GBML2_FLAGS);
+  for (uint16_t i = 0; i < L->nrows; i++)
+    if (cnt[L->rows[i].flag] < 255u) cnt[L->rows[i].flag]++;
+  for (uint16_t i = 0; i < L->nrows; i++) L->rows[i].shared = (uint8_t)(cnt[L->rows[i].flag] - 1u);
+  memset(cnt, 0, GBML2_FLAGS);
+}
+
+int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int total, void* ctx), void* pctx) {
+  uint16_t ptr[GBML2_MAX_GROUPS], ng = 0;
+  if (!g || !L || !L->rows || L->rowcap < 512u || !group_ptrs(g, ptr, &ng)) return -1;
+  L->nrows = 0; L->nmaps = 0; L->flag_oob = 0;
+  int total = gbml2_map_total(g), done = 0;
+  for (uint16_t gi = 0; gi < ng; gi++) {
+    int cnt = group_maps(g, ptr, ng, gi);
+    for (int n = 1; n <= cnt; n++) {
+      GbMap2Events ev;
+      if (L->nmaps >= L->mapcap) return -1;
+      if (!rgm2_events(g, (uint8_t)(gi + 1), (uint8_t)n, &ev)) { done++; continue; }
+      uint16_t mi = L->nmaps++;
+      L->maps[mi].group = (uint8_t)(gi + 1); L->maps[mi].num = (uint8_t)n; L->maps[mi].section = 0;
+      if (!scan_map(g, L, mi, &ev)) return -1;
+      done++;
+      if (progress) progress(done, total, pctx);
+    }
+  }
+  tally_shared(L);
+  return (int)L->nrows;
+}
+
+int gbml2_count(const GbMl2* L, int list) {
+  int n = 0;
+  if (!L || !L->rows) return 0;
+  for (uint16_t i = 0; i < L->nrows; i++) if (ML_ROW_LIST(&L->rows[i]) == list) n++;
+  return n;
+}

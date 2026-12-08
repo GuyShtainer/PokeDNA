@@ -1,0 +1,244 @@
+/* P472-M1 part B: the Gen-2 map lists screen. See pdna_gbmaplist.h. Mode 3 (the shared UI): no drawing while a ROM
+ * read is in flight -- every draw below happens between reads, and the lists screens themselves are pdna_maplist.c's. */
+#include <tonc.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "pdna_gbmaplist.h"
+#include "pdna_maplist.h"      /* maplist_open / MlOps                         */
+#include "gb_maplist2.h"       /* the row scanner (pure C)                     */
+#include "gb_flags_rw.h"       /* gbfl_get / gbfl_set                          */
+#include "gb_fields.h"
+#include "gb_item_names.h"     /* gb_item_label / GBIN_GEN2                    */
+#include "pdna_gen12.h"        /* gb12_arena_tail / gb_rollback / gb_hold_*    */
+#include "pdna_app.h"          /* msg_wait / app_confirm / app_gb_readonly_why */
+#include "pdna_layout.h"       /* PDNA_ML_*, PDNA_GBFLIP_*                     */
+#include "ui.h"
+#include "snd.h"
+#include "log.h"
+
+/* S0-MOVE: row text (widths pinned in tests/host_p472m1_sites_test.py). */
+static const char k_gml_trainer_fmt[] = "Trainer %u-%u";   /* S0-MOVE: trainer class group - id (Gen 2 has no name table in the ROM we read) */
+static const char k_gml_person_fmt[]  = "Person %u";       /* S0-MOVE */
+static const char k_gml_item_fmt[]    = "ITEM-%u";         /* S0-MOVE: an item id outside the name table */
+static const char k_gml_place_fmt[]   = "Map %u.%u";       /* S0-MOVE: group.number (no map-name table in the Gen-2 ROM path) */
+static const char k_gml_edit_t[]      = "EDIT REFUSED";    /* S0-MOVE */
+static const char k_gml_save_t[]      = "Save data changes?";            /* S0-MOVE */
+static const char k_gml_save_l[]      = "Edits write immediately.";      /* S0-MOVE */
+static const char k_gml_full_t[]      = "MAP LISTS";       /* S0-MOVE */
+static const char k_gml_full_1[]      = "List full: too many";            /* S0-MOVE */
+static const char k_gml_full_2[]      = "entries in this ROM.";           /* S0-MOVE */
+static const char k_gml_log_flip[]    = "gbmaplist: flip flag %u -> %s (list %d row %d)";   /* S0-MOVE */
+
+typedef struct {
+  GbSession*    s;
+  const RomGbMap2* g;
+  GbGame        game;
+  bool          can_edit;
+  bool          region_ok;     /* the event-flag region reads: without it nothing flips */
+  bool          warned;        /* the CAUTION showed once this visit */
+  GbMl2         L;
+  int           ln;            /* length of the open list */
+  int           this_map;      /* map table index of the map the player looks at, -1 if none */
+  uint8_t       cur_group, cur_num;
+  GbMlAim       aim;
+} Gml;
+
+static void gml_progress(int done, int total, void* vp) {
+  (void)vp;
+  char l[48];
+  siprintf(l, PDNA_ML_PROGRESS_FMT, done, total);
+  ui_fill_rect(0, PDNA_ML_PROG_Y - 1, UI_SCR_W, 11, UI_BG);
+  (void)ui_ptext_fit(PDNA_ML_TEXT_X, PDNA_ML_PROG_Y, PDNA_ML_TEXT_W, UI_TEXT, l);
+}
+
+static bool gml_prepare(void* vc) {
+  Gml* c = (Gml*)vc;
+  if (c->L.nrows == 0) {                                  /* first open of the visit: scan */
+    ui_clear();
+    ui_text(4, 4, UI_TITLE, PDNA_ML_TITLE);
+    ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+    int n = gbml2_scan(c->g, &c->L, gml_progress, 0);
+    if (n < 0) {
+      c->L.nrows = 0;
+      msg_wait(k_gml_full_t, UI_WARN, k_gml_full_1, k_gml_full_2);
+      return false;
+    }
+  }
+  c->this_map = -1;
+  for (int i = 0; i < c->L.nmaps; i++)
+    if (c->L.maps[i].group == c->cur_group && c->L.maps[i].num == c->cur_num) { c->this_map = i; break; }
+  return c->L.nrows > 0;
+}
+
+static int gml_count(void* vc, int list) { return gbml2_count(&((const Gml*)vc)->L, list); }
+
+static bool gml_rowflag(const Gml* c, const MlRow* r) { return gbfl_get(c->s, c->game, r->flag); }
+
+static int gml_marked(void* vc, int list) {
+  const Gml* c = (const Gml*)vc;
+  int n = 0;
+  for (int i = 0; i < c->L.nrows; i++)
+    if (ML_ROW_LIST(&c->L.rows[i]) == list && gml_rowflag(c, &c->L.rows[i])) n++;
+  return n;
+}
+
+static bool gml_flag(void* vc, uint16_t flag) { const Gml* c = (const Gml*)vc; return gbfl_get(c->s, c->game, flag); }
+
+/* The row's name (no "!" marker: every Gen-2 row is plain) and its place. Pure reads of the scanned rows. */
+static void gml_name(const MlRow* r, int list, char* dst, int cap) {
+  if (cap <= 0) return;
+  if (list == ML_LIST_ITEMS || list == ML_LIST_HIDDEN) {
+    if (!gb_item_label(GBIN_GEN2, (uint8_t)r->id, dst, cap)) siprintf(dst, k_gml_item_fmt, (unsigned)r->id);
+  } else if (list == ML_LIST_TRAINERS) {
+    siprintf(dst, k_gml_trainer_fmt, (unsigned)(r->id >> 8), (unsigned)(r->id & 0xFFu));
+  } else {
+    siprintf(dst, k_gml_person_fmt, (unsigned)r->idx + 1u);
+  }
+  dst[cap - 1] = 0;
+}
+
+static void gml_place(const Gml* c, const MlRow* r, char* dst, int cap) {
+  if (cap <= 0) return;
+  dst[0] = 0;
+  if (r->map < c->L.nmaps) siprintf(dst, k_gml_place_fmt, (unsigned)c->L.maps[r->map].group, (unsigned)c->L.maps[r->map].num);
+  dst[cap - 1] = 0;
+}
+
+static int gml_open_list(void* vc, int list, const MlFilter* f, const char* search) {
+  Gml* c = (Gml*)vc;
+  MlFilterEnv env = { gml_flag, c };
+  int n = ml_filter(c->L.rows, c->L.nrows, list, f, c->this_map, &env, c->L.lrows, c->L.rowcap);
+  if (search && search[0] && n > 0) {                      /* the name search needs no ROM read: names come from the rows */
+    int kept = 0;
+    char nm[32], pl[16];
+    for (int k = 0; k < n; k++) {
+      const MlRow* r = &c->L.rows[c->L.lrows[k]];
+      gml_name(r, list, nm, (int)sizeof nm);
+      gml_place(c, r, pl, (int)sizeof pl);
+      if (ml_ci_contains(nm, search) || ml_ci_contains(pl, search)) c->L.lrows[kept++] = c->L.lrows[k];
+    }
+    n = kept;
+  }
+  c->ln = n;
+  return n;
+}
+
+static uint16_t* gml_idx_buf(void* vc, int* cap) { Gml* c = (Gml*)vc; *cap = c->L.rowcap; return c->L.idx; }
+
+static void gml_row_text(void* vc, int list, int k, char* name, int ncap, char* place, int pcap, char* state, int scap) {
+  Gml* c = (Gml*)vc;
+  if (k < 0 || k >= c->ln) return;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  gml_place(c, r, place, pcap);
+  gml_name(r, list, name, ncap);
+  const char* sw = ml_state_word(list, ML_ROW_CLASS(r), gml_rowflag(c, r));
+  if (scap > 0) {
+    if (r->shared) siprintf(state, "%s +%d", sw, (int)r->shared);
+    else { strncpy(state, sw, (size_t)scap - 1); }
+    state[scap - 1] = 0;
+  }
+}
+
+/* START: aim at the row's own cell. The one ROM read the lists make after the scan (the caller keeps the file open). */
+static bool gml_jump(void* vc, int list, int k) {
+  Gml* c = (Gml*)vc;
+  if (k < 0 || k >= c->ln) return false;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (r->map >= c->L.nmaps) return false;
+  uint8_t grp = c->L.maps[r->map].group, num = c->L.maps[r->map].num;
+  GbMap2Events ev;
+  uint8_t b[ROM_GBMAP2_OBJ_LEN];
+  int x, y;
+  if (!rgm2_events(c->g, grp, num, &ev)) return false;
+  if (list == ML_LIST_HIDDEN) {                            /* bg event: y, x (no border offset) */
+    if (!rgm2_bg_event(c->g, &ev, r->idx, b)) return false;
+    y = b[0]; x = b[1];
+  } else {                                                 /* object event: y+4, x+4 */
+    if (!rgm2_object_event(c->g, &ev, r->idx, b)) return false;
+    y = (int)b[1] - 4; x = (int)b[2] - 4;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+  }
+  c->aim.set = true; c->aim.group = grp; c->aim.num = num;
+  c->aim.x = (uint8_t)x; c->aim.y = (uint8_t)y;
+  return true;
+}
+
+static bool gml_can_edit(void* vc) { const Gml* c = (const Gml*)vc; return c->can_edit; }
+static const char* gml_why(void* vc) { (void)vc; return app_gb_readonly_why(); }
+
+static int gml_sw_kind(void* vc, int list, int k, int* shared) {
+  const Gml* c = (const Gml*)vc;
+  if (k < 0 || k >= c->ln || !shared) return -1;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  *shared = (int)r->shared;
+  return ml_sw_kind(list, ML_ROW_CLASS(r), gml_rowflag(c, r));
+}
+
+/* The ONE flag switch: the live session's bit through gbfl_set, and the same bit in the visit's mask (a switch and its
+ * undo cancel; a net-zero visit writes nothing). Refused (false, nothing changed) without can_edit, on an unreadable
+ * flag region, or when gbfl_set / the mask refuse. The save itself is finished and committed once, at close. */
+static bool gml_flip(void* vc, int list, int k) {
+  Gml* c = (Gml*)vc;
+  if (!c->can_edit) return false;                          /* the gate sits here too, not only in the dialogs */
+  if (k < 0 || k >= c->ln) return false;
+  if (!c->region_ok) {
+    msg_wait(k_gml_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);
+    return false;
+  }
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (!c->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2); c->warned = true; }
+  bool was = gbfl_get(c->s, c->game, r->flag);
+  if (gbfl_set(c->s, c->game, r->flag, !was) != GBS_OK) { snd_deny(); return false; }
+  if (!ml_mask_flip(c->L.mask, r->flag)) {                 /* cannot track it: put it back at once */
+    (void)gbfl_set(c->s, c->game, r->flag, was);
+    return false;
+  }
+  log_line(k_gml_log_flip, (unsigned)r->flag, was ? "clear" : "set", list, k);
+  return true;
+}
+
+static const MlOps k_gml_ops = { gml_prepare, gml_count, gml_marked, gml_open_list, gml_idx_buf, gml_row_text, gml_jump,
+                                 gml_can_edit, gml_why, gml_sw_kind, gml_flip };
+
+/* The save's own flags are untouched until the first flip; every flip is in the image already. On close: ONE gbs_finish
+ * for the whole visit; a refusal rolls the image back (gb_rollback) and says so; a decline of the plain-write confirm
+ * also rolls back. A net-zero visit (mask empty) does nothing at all. */
+static void __attribute__((noinline)) gml_close_commit(Gml* c) {
+  if (!ml_mask_any(c->L.mask)) return;
+  if (!gb_hold_live() && !app_confirm(k_gml_save_t, k_gml_save_l)) { gb_rollback(); ml_mask_clear(c->L.mask); return; }
+  GbsStatus st = gbs_finish(c->s);
+  if (st != GBS_OK) {
+    gb_rollback();
+    snd_error();
+    msg_wait(k_gml_edit_t, UI_WARN, gbs_status_text(st), PDNA_GBFLIP_NOCHANGE_L2);
+  } else {
+    gb_hold_commit("map flags");
+  }
+  ml_mask_clear(c->L.mask);
+}
+
+bool gbmaplist_run(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur_group, uint8_t cur_num,
+                   bool fresh, GbMlAim* aim) {
+  if (aim) memset(aim, 0, sizeof *aim);
+  if (!s || s->gen != GB_GEN2 || !g || !g->ok) return false;
+  uint8_t* tail = gb12_arena_tail(GB12_ARENA_TAIL_SLACK);
+  if (!tail) return false;
+  Gml c;
+  memset(&c, 0, sizeof c);
+  c.s = s; c.g = g; c.can_edit = can_edit;
+  c.game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
+  c.cur_group = cur_group; c.cur_num = cur_num;
+  { uint8_t probe = 0; uint32_t fo = gbf_off(c.game, GBF_EVENT_FLAGS_BASE_G2);
+    c.region_ok = fo && gbs_read_field(s, fo, &probe, 1) == GBS_OK; }
+  bool jumped = false;
+  if (gbml2_layout(&c.L, tail, GB12_ARENA_TAIL_SLACK)) {
+    if (fresh) maplist_reset();
+    jumped = maplist_open(&k_gml_ops, &c);
+    gml_close_commit(&c);
+  }
+  gb12_arena_tail_release();
+  if (jumped && aim && c.aim.set) *aim = c.aim; else jumped = false;
+  return jumped;
+}

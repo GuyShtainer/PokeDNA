@@ -3034,6 +3034,12 @@ def run_game(name, info, rom, sav, scratch, binary, python, vendor, paste_rec_pa
     # WRAM anchor per game, Table FLAGS_CASE_INDEX/EVENT_FLAGS_WRAM above) ----
     run_flags_case(name, info, rom, sav, work, binary, python, vendor, tally)
 
+    # ---- 2k2. P472-M1 — the Gen-2 map lists' flag flip (gml_flip -> gbfl_set)
+    # survives a real Continue; Gen 1 skips inside. Function-local import:
+    # gb_mlflip_case imports this module at its top (circular otherwise). ----
+    import gb_mlflip_case
+    gb_mlflip_case.run_mlflip_case(name, info, rom, sav, work, binary, python, vendor, tally)
+
     # ---- 2l. D6 (BACKLOG #88 review) — the COUNTERS tab's lucky-number show flag,
     # Gen 2 only (run_counter_case itself skips Gen 1) ----
     run_counter_case(name, info, rom, sav, work, binary, python, vendor, tally)
