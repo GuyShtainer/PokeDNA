@@ -1,8 +1,6 @@
 /* Gen-2 in-map teleport -- see gb2_warp.h. Pure C, no tonc, no GBA headers. */
 #include "gb2_warp.h"
 #include "gb_fields.h"
-#include "gb_flags_rw.h"
-
 #include <string.h>
 
 #define GB2W_NFIELDS 10
@@ -188,12 +186,22 @@ int gb2xwarp_build(const RomGbMap2* g, uint8_t game, uint8_t group, uint8_t numb
   return GB2W_OK;
 }
 
+/* Event flag `n` of the open Gen-2 save (the same bit addressing as gbfl_get: byte base + n/8, bit n&7),
+ * read straight through the session so this core links nothing beyond gb_fields. False when out of range. */
+static bool event_flag_set(GbSession* s, GbGame g, uint16_t n) {
+  uint32_t base = gbf_off(g, GBF_EVENT_FLAGS_BASE_G2);
+  uint8_t v = 0;
+  if (base == 0 || (uint32_t)n >= (uint32_t)gbf_len(g, GBF_EVENT_FLAGS_BASE_G2) * 8u) return false;
+  if (gbs_read_field(s, base + (uint32_t)(n >> 3), &v, 1) != GBS_OK) return false;
+  return ((v >> (n & 7u)) & 1u) != 0;
+}
+
 /* LoadObjectMasks, per slot: sprite 0 -> masked; event flag $ffff -> shown; a flag whose high byte is
  * $ff but low byte is not -> masked (the game's own compare); else masked exactly when the flag is set. */
-static uint8_t mask_of(const GbSession* s, uint8_t game, uint8_t sprite, uint16_t flag) {
+static uint8_t mask_of(GbSession* s, uint8_t sprite, uint16_t flag) {
   if (sprite == 0) return 0xFFu;
   if ((flag >> 8) == 0xFFu) return (flag & 0xFFu) == 0xFFu ? 0u : 0xFFu;
-  return gbfl_get(s, (GbGame)game, flag) ? 0xFFu : 0u;
+  return event_flag_set(s, game_of(s), flag) ? 0xFFu : 0u;
 }
 
 typedef struct { uint32_t pos[GB2W_NFIELDS], objs, masks, structs, count, ptr, scene, cmdq; } XOff;
@@ -279,7 +287,7 @@ int gb2xwarp_apply(GbSession* s, const Gb2XBuild* b, Gb2XSnap* snap, GbsStatus* 
 
   masks[0] = 0;   /* the player's own slot */
   for (uint32_t i = 0; i < GB2X_MAX_OBJ; i++)
-    masks[i + 1u] = mask_of(s, b->game, b->objs[i * GB2X_OBJ_LEN + GB2X_FILL_SPRITE_OFF], b->flag[i]);
+    masks[i + 1u] = mask_of(s, b->objs[i * GB2X_OBJ_LEN + GB2X_FILL_SPRITE_OFF], b->flag[i]);
   snap->valid = 1;
   XVals v = { b->pos, b->objs, masks, b->ptr, NULL, NULL, NULL, b->nobj };
   st = put_ranges(s, &o, &v);
