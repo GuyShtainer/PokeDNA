@@ -69,21 +69,25 @@ static bool av_family_undisc(uint16_t base) {
 }
 
 #ifdef PDNA_HOST_TEST
-uint8_t g_av_test_hide;   /* host test seam: bit (g-1) simulates "game g's tables were not generated" */
+/* host test seams (the GBA build never defines PDNA_HOST_TEST): bit (g-1) simulates "game g's
+ * wild table / static table was not generated". Two switches so each half of the unknown
+ * guard is pinned alone. */
+uint8_t g_av_test_hide_wild;
+uint8_t g_av_test_hide_static;
 #endif
 
 /* The table queries, as one place so the host test can simulate a missing game table. */
 static uint8_t av_wild(uint16_t sp, uint8_t* unk) {
   uint8_t w = pk_wild_games(sp, unk);
 #ifdef PDNA_HOST_TEST
-  w = (uint8_t)(w & ~g_av_test_hide);
-  if (unk) *unk = (uint8_t)(*unk | g_av_test_hide);
+  w = (uint8_t)(w & ~g_av_test_hide_wild);
+  if (unk) *unk = (uint8_t)(*unk | g_av_test_hide_wild);
 #endif
   return w;
 }
 static int av_static(uint8_t g, uint16_t sp) {
 #ifdef PDNA_HOST_TEST
-  if ((g_av_test_hide >> (g - 1)) & 1u) return PK_STATIC_NO_DATA;
+  if ((g_av_test_hide_static >> (g - 1)) & 1u) return PK_STATIC_NO_DATA;
 #endif
   return pk_static_any(g, sp);
 }

@@ -548,7 +548,8 @@ static Pk2Report avail_check(Fix* x, uint16_t nat, uint8_t lvl, uint8_t game) {
   em_set_metloc(&x->e, 0x10);
   return fix_check(x);
 }
-extern uint8_t g_av_test_hide;   /* gen3_legality_avail.c host seam (PDNA_HOST_TEST) */
+extern uint8_t g_av_test_hide_wild;     /* gen3_legality_avail.c host seams (PDNA_HOST_TEST) */
+extern uint8_t g_av_test_hide_static;
 static void avail_pins(void) {
   Fix x; Pk2Report R;
   printf("  E7/E8 widths: E7 %d px, E8 %d px\n", text_px(E7_TEXT), text_px(E8_TEXT));
@@ -578,11 +579,18 @@ static void avail_pins(void) {
   x.e.sub[3][11] = 0x80;                                  /* ribbons bit 31 = fateful */
   R = fix_check(&x); want_absent(&R, E8_TEXT, "fateful Kyogre met in FireRed is exempt");
   /* E8-1: a game whose tables were not generated (builder lacks that ROM) yields no verdict */
-  g_av_test_hide = 1u << 4;                               /* LeafGreen tables "missing" */
-  R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown met in LeafGreen, LeafGreen table unknown");
-  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno met in LeafGreen, LeafGreen table unknown");
+  /* each half of the guard alone: Unown is a wild species (FRLG wild table), Articuno a static one */
+  g_av_test_hide_wild = 1u << 4;                          /* LeafGreen WILD table "missing" */
+  R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown met in LeafGreen, wild table unknown");
+  g_av_test_hide_wild = 0;
+  g_av_test_hide_static = 1u << 4;                        /* LeafGreen STATIC table "missing" */
+  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno met in LeafGreen, static table unknown");
   R = avail_check(&x, 382, 45, 4); want(&R, E8_TEXT, PK2_SUSPECT, "other games still judged (Kyogre in FireRed)");
-  g_av_test_hide = 0;
+  g_av_test_hide_static = 0;
+  g_av_test_hide_wild = 1u << 4;
+  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno met in LeafGreen, wild table unknown (static present)");
+  R = avail_check(&x, 382, 45, 4); want(&R, E8_TEXT, PK2_SUSPECT, "other games still judged, wild half");
+  g_av_test_hide_wild = 0;
   R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown wild in LeafGreen (tables present)");
   R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno static in LeafGreen (tables present)");
 }
