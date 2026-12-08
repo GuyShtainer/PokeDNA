@@ -101,6 +101,30 @@ int main(void) {
     CHECK(gbsc_merge_up_sel(&kb, &off, 0x0F, back, &rep) && pk_decode_mon(back, false, &pb) && pb.heldItem == 0 && !rep.item_taken_off,
         "Gen 2 Bag dest: returns holding nothing, no note");
   }
+  /* ===== P471 BFIX-A F1: a Game Boy item the return cannot carry is REFUSED (flag), never dropped silently ===== */
+  {
+    GbEditMon g2; Gen3ToGbLoss l2;
+    CHECK(gen3_to_gb(rec, GB_GEN2, true, NULL, &g2, &l2) == G3GB_OK, "F1: the mon converts down to Gen 2");
+    uint8_t ok_item = gb_get_held_item(&g2);
+    /* (a) the original held nothing, Gold gives PSNCUREBERRY 0x4A (no Gen-3 counterpart) */
+    uint8_t blank[80]; memcpy(blank, rec, 80); (void)g3_rec_set_held_item(blank, 0);
+    GbscEntry ea; gbsc_entry_from(&ea, &g2, blank, 0);
+    GbEditMon gold = g2; CHECK(gb_set_held_item(&gold, 0x4A), "F1(a): Gold holds 0x4A");
+    CHECK(item_g2_to_g3(0x4A) == 0, "F1(a): 0x4A has no Gen-3 counterpart");
+    uint8_t out[80]; GbscMergeReport r;
+    CHECK(gbsc_merge_up_sel(&ea, &gold, 0x0F, out, &r) && r.gb_item_lost, "F1(a): unmappable Gold item on an empty original sets gb_item_lost");
+    /* (b) never_on_gb: the original's Gen-3 item has no Gen-2 id (Gen-3 item 5), Gold gives a mappable item */
+    uint8_t nb[80]; memcpy(nb, rec, 80); (void)g3_rec_set_held_item(nb, 5);
+    GbscEntry eb; gbsc_entry_from(&eb, &g2, nb, 0);
+    CHECK(item_g3_to_g2(5) == 0, "F1(b): Gen-3 item 5 has no Gen-2 id");
+    GbEditMon gold2 = g2; CHECK(gb_set_held_item(&gold2, ok_item), "F1(b): Gold holds a mappable item");
+    CHECK(gbsc_merge_up_sel(&eb, &gold2, 0x0F, out, &r) && r.gb_item_lost, "F1(b): never_on_gb original + a Gold item sets gb_item_lost");
+    /* controls: a mappable item on a plain original, and an empty Gold hand, never set the flag */
+    GbscEntry ec; gbsc_entry_from(&ec, &g2, rec, 0);
+    CHECK(gbsc_merge_up_sel(&ec, &g2, 0x0F, out, &r) && !r.gb_item_lost, "F1 control: a mappable item returns, no flag");
+    GbEditMon none = g2; (void)gb_set_held_item(&none, 0);
+    CHECK(gbsc_merge_up_sel(&ea, &none, 0x0F, out, &r) && !r.gb_item_lost, "F1 control: nothing held, no flag");
+  }
   printf("host_item_twice_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
 }

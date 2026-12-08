@@ -702,6 +702,9 @@ bool gbsc_merge_up_sel(const GbscEntry* e, const GbEditMon* now, uint8_t accept,
     /* An original item with no Gen-2 counterpart never lived on the Game Boy record (the ladder cannot KEEP it), so the
      * Game Boy record says nothing about it: the ledger's own item stays (an older paste; a new paste cleared it at the dest). */
     const bool never_on_gb = have_orig && orig.heldItem != 0 && item_g3_to_g2(orig.heldItem) == 0;
+    /* P471 BFIX-A F1: a Game Boy item the return cannot carry (no Gen-3 counterpart, or the original's own item stays)
+     * would be dropped with the native cell: flag it so the callers REFUSE instead of losing it silently. */
+    if (gb_get_held_item(now) != 0 && (never_on_gb || held == 0)) rep->gb_item_lost = true;
     if (!never_on_gb) {
       em_set_item(&em, held);
       if (have_orig && orig.heldItem != 0 && held == 0 && !e->item_out) rep->item_taken_off = true;
