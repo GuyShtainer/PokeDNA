@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include "item_parcel.h"
 #include "item_home.h"
+#include "gen3_to_gb.h"   /* ITEMDST_* */
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \
@@ -85,8 +86,29 @@ static void test_target(void) {
   CHECK(sizeof(ItemHomeReq) == 8, "ItemHomeReq is 8 bytes");
 }
 
+static void test_entry_ok(void) {
+  printf("-- ip_entry_ok --\n");
+  IpEntry e = { 13, ITEMDST_G3BAG, 3, 0 };
+  CHECK(ip_entry_ok(&e), "item + Bag bit is sane");
+  e.dest = ITEMDST_G3PC;    CHECK(ip_entry_ok(&e), "item + Item PC bit is sane");
+  e.dest = ITEMDST_G3PCMON; CHECK(ip_entry_ok(&e), "item + PC Pokemon bit is sane");
+  e.dest = ITEMDST_G3BAG; e.item = 0; CHECK(!ip_entry_ok(&e), "item 0 refused");
+  e.item = 13; e.dest = 0;  CHECK(!ip_entry_ok(&e), "dest 0 refused");
+  e.dest = ITEMDST_G3BAG | ITEMDST_G3PC; CHECK(!ip_entry_ok(&e), "two bits refused");
+  e.dest = ITEMDST_G3BAG | ITEMDST_G3PCMON; CHECK(!ip_entry_ok(&e), "two bits (Bag + PC mon) refused");
+  e.dest = ITEMDST_G3PC | ITEMDST_G3PCMON; CHECK(!ip_entry_ok(&e), "two bits (PC + PC mon) refused");
+  for (unsigned b = 0; b < 8; b++) {
+    uint8_t d = (uint8_t)(1u << b);
+    e.dest = d;
+    bool want = d == ITEMDST_G3BAG || d == ITEMDST_G3PC || d == ITEMDST_G3PCMON;
+    CHECK(ip_entry_ok(&e) == want, "single bit 0x%02x: only the three Gen-3 parcel bits pass", d);
+  }
+  CHECK(!ip_entry_ok(NULL), "NULL refused");
+}
+
 int main(void) {
   test_codec();
+  test_entry_ok();
   test_target();
   printf(g_fail ? "FAIL: %d check(s), %d failure(s)\n" : "PASS: %d check(s), %d failure(s)\n", g_check, g_fail);
   return g_fail ? 1 : 0;

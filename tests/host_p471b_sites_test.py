@@ -78,6 +78,7 @@ def pin(name, text, pred, mutate):
 
 
 g12 = rd("pdna_gen12.c")
+pcl = rd("pdna_parcel.c")   # P471 H1: the parcel reader moved here
 main = rd("pdna_main.c")
 xrc = rd("xfer_rec.c")
 xrh = rd("xfer_rec.h")
@@ -139,19 +140,22 @@ pin("a GB bag/PC FULL or BADID at commit rolls the whole transfer back", g12, fu
 
 def req_validated(t):
     rq = blank(fbody(t, "static bool item_req_ok(const ItemHomeReq* r, uint16_t item)") or "")
-    ent = blank(fbody(t, "static bool item_entry_ok(uint16_t item, uint8_t dest)") or "")
     one = blank(fbody(t, "static bool item_dest_is_one(uint8_t dest)") or "")
     pk = blank(fbody(t, PICK) or "")
-    rd_ = blank(fbody(t, "static int __attribute__((noinline)) gb_parcel_read(ItemParcel* p, bool* bad)") or "")
     return ("r->item == 0" in rq and "item_dest_is_one(r->dest)" in rq and "dest != 0" in one
-            and "(dest & (uint8_t)(dest - 1u)) == 0" in one and "item != 0" in ent and "item_dest_is_one(dest)" in ent
-            and "!item_req_ok(rq, item)" in pk and "item_entry_ok(t.e[i].item, t.e[i].dest)" in rd_)
+            and "(dest & (uint8_t)(dest - 1u)) == 0" in one 
+            and "!item_req_ok(rq, item)" in pk)
 
 
 pin("the give request and every parsed parcel entry are validated (item != 0, one dest bit)", g12, req_validated,
     lambda t: t.replace("  if (!item_dest_is_one(r->dest)) return false;\n", "", 1))
-pin("the parsed parcel is validated entry by entry", g12, req_validated,
-    lambda t: t.replace("if (!item_entry_ok(t.e[i].item, t.e[i].dest)) ok = false;", "", 1))
+def entries_validated(t):   # P471 H1: pcl_read (pdna_parcel.c) runs the pure ip_entry_ok on every parsed entry
+    rd_ = blank(fbody(t, "int __attribute__((noinline)) pcl_read(ItemParcel* p, bool* bad)") or "")
+    return "ip_entry_ok(&e)" in rd_
+
+
+pin("the parsed parcel is validated entry by entry", pcl, entries_validated,
+    lambda t: t.replace("if (!ip_entry_ok(&e)) ok = false;", "", 1))
 
 
 def item_return_row(t):
