@@ -1,0 +1,209 @@
+/*
+ * Decor screen (P471 G2-1): the secret-base decoration inventory editor. Pure logic lives in
+ * gen3_decor.c (add/remove/put-away, id -> category); this file is only the plain Mode-3 UI over
+ * it. Static state is EWRAM_BSS and small (names cache 2 KiB); nothing here touches the SD card
+ * or reads the ROM while one is busy.
+ */
+#include <tonc.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "pdna_decor.h"
+#include "gen3_decor.h"
+#include "gen3_sbdecor.h"
+#include "gen3_mon.h"        /* gen3_decode_name */
+#include "pdna_layout.h"     /* PDNA_P471_DECOR_* strings */
+#include "ui.h"
+#include "snd.h"
+
+#define DC_ENTRY_BYTES 32    /* gDecorations entry: id, name[16] at +1 ... */
+#define DC_NAME_LEN    16
+#define DC_MAX_IDS     40    /* largest list: a category's held ids (cap 40) */
+#define DC_ROWS        12
+#define DC_ROW_H       10
+
+enum { K_CATS, K_HELD, K_ACT, K_ADD, K_AWAY };
+enum { R_BACK = -1, R_PREV = -2, R_NEXT = -3 };
+
+typedef struct {
+  uint8_t*       sb1;
+  PkGame         g;
+  const RomCtx*  rc;
+  uint32_t       table;               /* gDecorations ROM address, 0 = no names */
+  bool           dirty;
+  int            cat;
+  int            n;                   /* entries in ids[] */
+  uint8_t        ids[DC_MAX_IDS];
+} DcS;
+
+static DcS s EWRAM_BSS;
+static char s_nm[121][DC_NAME_LEN + 1] EWRAM_BSS;   /* "" = not cached yet */
+static const char* const kCat[DC_CATS] = PDNA_P471_DECOR_CATS;
+static const char* const kAct[3] = { "Add", "Remove one", PDNA_P471_DECOR_PUTAWAY };
+
+static void d_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
+
+static void d_msg(u16 col, const char* l1, const char* l2) {
+  ui_clear();
+  ui_panel(16, 48, 208, 70, UI_PANEL, col);
+  ui_text(28, 58, col, PDNA_P471_DECOR_NAV);
+  if (l1) ui_text(28, 80, UI_TEXT, l1);
+  if (l2) ui_text(28, 92, UI_DIM, l2);
+  ui_text(28, 104, UI_DIM, "Press A");
+  u16 k;
+  do { d_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
+}
+
+/* The decoration's name: the ROM's own when resolvable, else "No. N". Cached per id. */
+static const char* d_name(uint8_t id) {
+  if (id == 0 || id > 120) return "?";
+  char* o = s_nm[id];
+  if (o[0]) return o;
+  uint8_t raw[DC_NAME_LEN];
+  if (s.table && s.rc && rom_read_at(s.rc, s.table + (uint32_t)id * DC_ENTRY_BYTES + 1, raw, sizeof raw)) {
+    gen3_decode_name(o, DC_NAME_LEN + 1, raw, DC_NAME_LEN);
+  }
+  if (!o[0]) siprintf(o, "No. %u", (unsigned)id);
+  return o;
+}
+
+/* Row text for list `kind`, entry i. */
+static void d_row(int kind, int i, char* l, int lc, char* r, int rc_) {
+  l[0] = r[0] = 0;
+  if (kind == K_CATS) {
+    siprintf(l, "%s", kCat[i]);
+    siprintf(r, PDNA_P471_DECOR_USED_FMT, dc_used(s.sb1, s.g, i), dc_cap(s.g, i));
+  } else if (kind == K_ACT) {
+    siprintf(l, "%s", kAct[i]);
+  } else {
+    uint8_t id = s.ids[i];
+    siprintf(l, "%s", d_name(id));
+    if (kind == K_HELD) siprintf(r, "x%d  placed %d", dc_held(s.sb1, s.g, id), dc_placed(s.sb1, s.g, id));
+    else if (kind == K_ADD) siprintf(r, "x%d", dc_held(s.sb1, s.g, id));
+  }
+  (void)lc; (void)rc_;
+}
+
+static void d_draw(int kind, const char* title, const char* foot, int n, int sel, int top) {
+  char l[32], r[32];
+  ui_clear();
+  ui_ptext(8, 5, UI_TITLE, title);
+  ui_hline(4, 17, 232, UI_BORDER);
+  if (n == 0) ui_ptext(12, 24, UI_DIM, "(none)");
+  for (int i = 0; i < DC_ROWS && top + i < n; i++) {
+    int y = 22 + i * DC_ROW_H, e = top + i;
+    bool on = (e == sel);
+    if (on) ui_fill_rect(4, y - 1, 232, DC_ROW_H, UI_SEL);
+    d_row(kind, e, l, (int)sizeof l, r, (int)sizeof r);
+    u16 ink = on ? UI_SELTEXT : UI_TEXT;
+    ui_ptext_fit(10, y, 130, ink, l);
+    if (r[0]) ui_ptext_right(232, y, on ? UI_SELTEXT : UI_DIM, r);
+  }
+  ui_hline(4, 144, 232, UI_BORDER);
+  ui_ptext(8, 148, UI_DIM, foot);
+}
+
+/* One list screen. Returns the chosen entry (A), R_BACK (B), or R_PREV/R_NEXT (L/R, when lr). */
+static int d_list(int kind, const char* title, const char* foot, int n, int* sel, bool lr) {
+  int top = 0;
+  const u16 mask = KEY_UP | KEY_DOWN | KEY_A | KEY_B | (lr ? (KEY_L | KEY_R) : 0);
+  for (int guard = 0; guard < 100000; guard++) {
+    if (*sel >= n) *sel = n - 1;
+    if (*sel < 0) *sel = 0;
+    if (*sel < top) top = *sel;
+    if (*sel >= top + DC_ROWS) top = *sel - (DC_ROWS - 1);
+    d_draw(kind, title, foot, n, *sel, top);
+    u16 k, fresh;
+    do {
+      d_vsync();
+      fresh = key_hit(mask);
+      k = fresh | key_repeat(mask & (KEY_UP | KEY_DOWN));
+    } while (!k);
+    if (fresh & (KEY_UP | KEY_DOWN)) snd_move();
+    if (k & KEY_B) { snd_back(); return R_BACK; }
+    if (k & KEY_A) { if (n > 0 || kind == K_HELD) { snd_ok(); return *sel; } }
+    else if (k & KEY_L) { snd_tab(); return R_PREV; }
+    else if (k & KEY_R) { snd_tab(); return R_NEXT; }
+    else if (k & KEY_UP)   { if (*sel > 0) (*sel)--; }
+    else if (k & KEY_DOWN) { if (*sel + 1 < n) (*sel)++; }
+  }
+  return R_BACK;
+}
+
+/* Unique held ids of the current category, in slot order. */
+static void d_fill_held(void) {
+  s.n = 0;
+  for (int i = 0; i < dc_cap(s.g, s.cat); i++) {
+    uint8_t id = dc_get(s.sb1, s.g, s.cat, i);
+    bool seen = false;
+    for (int k = 0; k < s.n; k++) if (s.ids[k] == id) seen = true;
+    if (id && !seen && s.n < DC_MAX_IDS) s.ids[s.n++] = id;
+  }
+}
+
+static void d_add(void) {
+  int sel = 0;
+  s.n = 0;
+  for (int id = 1; id <= 120; id++)
+    if (dc_id_category((uint8_t)id) == s.cat && s.n < DC_MAX_IDS) s.ids[s.n++] = (uint8_t)id;
+  int r = d_list(K_ADD, kCat[s.cat], "A add  B back", s.n, &sel, false);
+  if (r < 0) return;
+  if (dc_add(s.sb1, s.g, s.cat, s.ids[r])) s.dirty = true;
+  else { snd_deny(); d_msg(UI_WARN, "No room in this category.", 0); }
+}
+
+static void d_remove(uint8_t id) {
+  for (int i = 0; i < dc_cap(s.g, s.cat); i++) {
+    if (dc_get(s.sb1, s.g, s.cat, i) != id) continue;
+    if (dc_remove(s.sb1, s.g, s.cat, i)) { s.dirty = true; snd_ok(); }
+    else { snd_deny(); d_msg(UI_WARN, PDNA_P471_DECOR_ALLPLACED_L1, PDNA_P471_DECOR_ALLPLACED_L2); }
+    return;
+  }
+}
+
+static void d_away(void) {
+  int sel = 0;
+  for (int guard = 0; guard < 64; guard++) {
+    s.n = dc_placed_list(s.sb1, s.g, s.ids);
+    int r = d_list(K_AWAY, PDNA_P471_DECOR_PUTAWAY, "A put away  B back", s.n, &sel, false);
+    if (r < 0) return;
+    if (dc_put_away(s.sb1, s.g, r)) s.dirty = true;
+  }
+}
+
+static void d_actions(int sel_row) {
+  int sel = 0;
+  uint8_t id = (s.n > 0 && sel_row < s.n) ? s.ids[sel_row] : 0;
+  int r = d_list(K_ACT, kCat[s.cat], "A choose  B back", 3, &sel, false);
+  if (r == 0) d_add();
+  else if (r == 1 && id) d_remove(id);
+  else if (r == 2) d_away();
+}
+
+static void d_category(int cat) {
+  int sel = 0;
+  s.cat = cat;
+  for (int guard = 0; guard < 100000; guard++) {
+    d_fill_held();
+    int r = d_list(K_HELD, kCat[s.cat], "A actions  L/R category  B back", s.n, &sel, true);
+    if (r == R_BACK) return;
+    if (r == R_PREV || r == R_NEXT) { s.cat = dc_cat_step(s.g, s.cat, r == R_NEXT ? 1 : -1); sel = 0; }
+    else d_actions(r);
+    if (s.cat < 0) return;
+  }
+}
+
+bool decor_screen(uint8_t* sb1, PkGame game, const RomCtx* rc) {
+  if (!sb1 || dc_cat_count(game) == 0) return false;
+  memset(&s, 0, sizeof s);
+  memset(s_nm, 0, sizeof s_nm);
+  s.sb1 = sb1; s.g = game; s.rc = rc;
+  s.table = rc ? sbdecor_table(rc) : 0;
+  int sel = 0;
+  for (int guard = 0; guard < 100000; guard++) {
+    int r = d_list(K_CATS, PDNA_P471_DECOR_NAV, "A open  B done", dc_cat_count(game), &sel, false);
+    if (r < 0) break;
+    d_category(r);
+  }
+  return s.dirty;
+}
