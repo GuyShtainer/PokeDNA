@@ -128,7 +128,13 @@ static void drop_entry(ItemParcel* p, int i) {
 void __attribute__((noinline)) deliver_waiting(BoxSource* pcs, uint8_t* sb1, const uint8_t* sb2, PkGame game, bool have_pc) {
   ItemParcel p; bool bad = false;
   if (pcs == NULL || sb1 == NULL || sb2 == NULL) return;
-  if (pcl_read(&p, &bad) != 1 || bad || p.count == 0) return;
+  const int rrc = pcl_read(&p, &bad);
+  if (rrc < 0) {                         /* P471 BFIX-A F2: a read error is not "no parcel": say so, write nothing */
+    snd_deny();
+    msg_wait(PDNA_P471_PCL_TITLEN, UI_WARN, PDNA_P471_PCL_READ_L1, PDNA_P471_PCL_READ_L2);
+    return;
+  }
+  if (rrc != 1 || bad || p.count == 0) return;
   for (int pass = 0, from = 0; pass < DLV_MAX_PASSES; pass++) {
     while (from < (int)p.count && !item_in_game(game, p.e[from].item)) from++;     /* not valid here: kept */
     if (from >= (int)p.count) return;
