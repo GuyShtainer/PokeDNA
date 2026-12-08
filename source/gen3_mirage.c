@@ -116,3 +116,17 @@ void mirage_solve(uint16_t target_hi, uint16_t target_lo, int steps,
   if (out_hi) *out_hi = (uint16_t)(v >> 16);
   if (out_lo) *out_lo = (uint16_t)(v & 0xFFFFu);
 }
+
+int gen3_daily_day_get(const uint8_t* sb1, PkGame game) {
+  uint32_t m, d;
+  if (!sb1 || !off_for(game, &m, &d)) return -1;
+  return (int)rd16(sb1 + d);
+}
+
+bool gen3_daily_day_repair(uint8_t* sb1, PkGame game, int today) {
+  uint32_t m, d;
+  if (!sb1 || !off_for(game, &m, &d) || today < 1 || today > 0xFFFF) return false;
+  if ((int)rd16(sb1 + d) <= today) return false;
+  wr16(sb1 + d, (uint16_t)(today - 1));
+  return true;
+}

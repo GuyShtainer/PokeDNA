@@ -8942,6 +8942,19 @@ static void ck_field_paint(int i, const char* lbl, int v, bool wide4, bool s) {
  * field (pv_f) + valid/gen. Each keypress diffs both value AND selection per field, so
  * a step redraws exactly the field that changed (plus a field-switch redraws the two
  * fields whose highlight flipped even though neither's VALUE moved). */
+/* B510: a Clock fix rewrites SaveBlock2's two clock fields, but the game's once-a-day events key off a THIRD
+ * record, VAR_DAYS in SaveBlock1. If it sits after the new in-game day, every daily event stays frozen (Guy's
+ * Emerald, 2026-12-08: VAR_DAYS ~2027-10-10). Pull it back, and stage both blocks as one step when it moved. */
+static void clock_stage(const char* name, const GbaRtcTime* live) {
+  Gen3ClockInfo c2;
+  gen3_clock_read(g_sb2, gen3_rtc_days(live->year, live->month, live->day),
+                  live->hour * 3600 + live->minute * 60 + live->second, 1, &c2);
+  bool dfix = gen3_daily_day_repair(g_sb1, g_game, c2.local_days + 1);   /* game day = epoch-0 + 1 */
+  bool ok = dfix ? app_hold_sb12(name) : app_hold_sb2(name);   /* #234: staged; the exit save writes it */
+  log_line("clock: %s staged %s, daily day %s", name, ok ? "OK" : "FAILED", dfix ? "pulled back" : "kept");
+  if (ok && dfix) msg_wait("DAILY EVENTS FIXED", UI_OK, "They run again next", "time the game loads.");
+}
+
 static void clock_manual_entry(GbaRtcTime live) {
   enum { F_Y, F_MO, F_D, F_H, F_MI, F_N };
   static const char* const LBL[F_N] = { "Year", "Month", "Day", "Hour", "Minute" };
@@ -8987,7 +9000,7 @@ static void clock_manual_entry(GbaRtcTime live) {
       if (app_confirm("Set in-game clock?", l1)) {
         if (gen3_clock_manual(g_sb2, live.year, live.month, live.day, live.hour, live.minute, live.second,
                               y, mo, d, h, mi, 0))
-          (void)app_hold_sb2("Clock fix");   /* #234: staged; the write waits for the exit save */
+          clock_stage("Clock fix", &live);   /* #234 staged; B510 also pulls a future VAR_DAYS back */
         else
           msg_wait("OUT OF RANGE", UI_WARN, "Cart year is way off.", "Fix the cart TIME first.");
         return;
@@ -9160,6 +9173,9 @@ static void pdna_clock(void) {
     int rtc_days = have ? gen3_rtc_days(live.year, live.month, live.day) : 0;
     int rtc_sec  = have ? (live.hour * 3600 + live.minute * 60 + live.second) : 0;
     Gen3ClockInfo ci; gen3_clock_read(g_sb2, rtc_days, rtc_sec, have, &ci);
+    /* B510: VAR_DAYS (1-based game day) after the in-game today freezes every daily event. */
+    int dday = gen3_daily_day_get(g_sb1, g_game);
+    bool stuck = have && dday > ci.local_days + 1;
 
     char txt[176];
     if (have) siprintf(txt, "%04u-%02u-%02u %02u:%02u", live.year, live.month, live.day, live.hour, live.minute);
@@ -9169,6 +9185,7 @@ static void pdna_clock(void) {
     { char t3[48]; siprintf(t3, "|%d", ci.verdict); strncat(txt, t3, sizeof(txt) - strlen(txt) - 1); }
     if (have) { char t4[48]; siprintf(t4, "|%d|%d|%d", ci.delta, ci.off_days, ci.berry_days);
                 strncat(txt, t4, sizeof(txt) - strlen(txt) - 1); }
+    { char t5[16]; siprintf(t5, "|%d", stuck ? dday : 0); strncat(txt, t5, sizeof(txt) - strlen(txt) - 1); }
 
     bool full = !valid || gen != ui_clear_gen() || strcmp(txt, pv_txt) != 0;
     if (full) {
@@ -9193,6 +9210,7 @@ static void pdna_clock(void) {
         case 3: vmsg = "Clock data looks wrong.";                                    vcol = UI_WARN; break;
         default: vmsg = "Enable GAME RTC on the cart.";                              vcol = UI_DIM;  break;
       }
+      if (stuck && ci.verdict <= 1) { vmsg = "Clock ok; daily events stuck."; vcol = UI_WARN; }   /* B510 */
       ui_text(6, 50, vcol, vmsg);
       if (have) {
         if      (ci.verdict == 2) siprintf(b, "Behind by %d day(s): events frozen.", -ci.delta);
@@ -9200,8 +9218,15 @@ static void pdna_clock(void) {
         else if (ci.delta > 0)    siprintf(b, "%d day(s) will pass when you play.", ci.delta);
         else                      strcpy(b, "Up to date - nothing pending.");
         ui_text(6, 64, UI_DIM, b);
-        ui_text(6, 78, UI_DIM, "(Save clock = in-game time;");
-        ui_text(6, 88, UI_DIM, " it need not match today.)");
+        if (stuck) {   /* B510: 29 columns at x=6 */
+          int sy, sm, sd; gen3_days_to_date(dday - 1, &sy, &sm, &sd);
+          ui_text(6, 78, UI_WARN, "Daily events locked until");
+          siprintf(b, " %04d-%02d-%02d; a sync fixes it.", sy, sm, sd);
+          ui_text(6, 88, UI_WARN, b);
+        } else {
+          ui_text(6, 78, UI_DIM, "(Save clock = in-game time;");
+          ui_text(6, 88, UI_DIM, " it need not match today.)");
+        }
       }
 
       if (!have) {
@@ -9225,7 +9250,7 @@ static void pdna_clock(void) {
     else if (k & KEY_A) {
       if (app_confirm("Sync to cart clock?", "Game clock = cart clock.")) {
         if (gen3_clock_autosync(g_sb2, live.year, live.month, live.day, live.hour, live.minute, live.second))
-          (void)app_hold_sb2("Clock sync");   /* #234: staged; the write waits for the exit save */
+          clock_stage("Clock sync", &live);   /* #234 staged; B510 also pulls a future VAR_DAYS back */
         else
           msg_wait("CAN'T SYNC", UI_WARN, "Cart year out of range.", "Set the cart TIME first.");
       }

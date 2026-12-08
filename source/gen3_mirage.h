@@ -85,4 +85,18 @@ void mirage_advance(uint16_t hi, uint16_t lo, int steps, uint16_t* out_hi, uint1
  * game with no Mirage Island. */
 bool mirage_set(uint8_t* sb1, PkGame game, uint16_t hi, uint16_t lo);
 
+/* VAR_DAYS: the last in-game day (the game's 1-BASED day count) on which the game ran its
+ * once-a-day events (UpdatePerDay: daily flags such as the Berry Master's wife, lottery, Mirage,
+ * tides). The game's guard is `VAR_DAYS != today && VAR_DAYS <= today`, so a VAR_DAYS in the
+ * FUTURE freezes every daily event until the calendar catches up -- the Clock fix's two
+ * SaveBlock2 fields do not touch it (B510, Guy's Emerald 2026-12-08: VAR_DAYS ~2027-10-10).
+ * Returns the stored value, or -1 on a game without it (FRLG). */
+int  gen3_daily_day_get(const uint8_t* sb1, PkGame game);
+
+/* If VAR_DAYS is after `today` (1-based game day count of the in-game clock AFTER any clock
+ * edit), set it to today - 1 so the next load runs exactly one day of daily events and then
+ * resumes normally. A VAR_DAYS at or before today is left alone (the game catches up itself).
+ * Edits sb1 in RAM only; the caller stages/commits. Returns true iff it changed a byte. */
+bool gen3_daily_day_repair(uint8_t* sb1, PkGame game, int today);
+
 #endif /* GEN3_MIRAGE_H */
