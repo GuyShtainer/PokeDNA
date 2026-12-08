@@ -128,6 +128,12 @@ def check_all(box, main, gen12):
     need(re.search(r"g_box\[g3_slot\(r,\s*c\)\]\.species\s*&&\s*!box_cell_protected\(g3_slot\(r,\s*c\)\)\)\s*\{\s*sel\[", box) is not None, "select takes a protected cell")
     ih = body(box, "item_home")
     need(ih.count("box_cell_protected(") >= 2, "item-give can pick a protected cell")
+    need(re.search(r"g_box\[cur\]\.species\s*&&\s*!box_cell_protected\(cur\)\)\s*\{\s*uint16_t\s+old\s*=", box) is not None,
+         "CM_ITEM give/swap writes a protected cell (needs !box_cell_protected(cur))")
+    need(re.search(r"g_box\[cur\]\.heldItem\s*&&\s*!box_cell_protected\(cur\)\)", box) is not None,
+         "CM_ITEM take reads a protected cell (needs !box_cell_protected(cur))")
+    need(re.search(r"occ\[s\]\s*=\s*\(!box_cell_protected\(s\)\s*&&\s*g_box\[s\]\.species\)", body(box, "begin_select")) is not None,
+         "begin_select chunk occ[] lifts a protected cell (needs !box_cell_protected(s) first)")
     need("box_rec_protected" in box and "g3_cell_class(rec)" in body(box, "box_rec_protected"), "box_rec_protected is not the shared g3_cell_class predicate")
 
     mm = body(main, "app_mon_menu")
@@ -166,6 +172,12 @@ def main():
         ("box_free_slot back to decode-only",
          lambda b, m, g: (b, m.replace("if (g3_cell_writable(pk_box_slot((uint8_t*)pc, box, s))) return s;",
                                        "PkMon mm; if (!pk_decode_mon(pk_box_slot((uint8_t*)pc, box, s), false, &mm)) return s;", 1), g)),
+        ("item give drops the protected guard",
+         lambda b, m, g: (b.replace("g_box[cur].species && !box_cell_protected(cur)) {", "g_box[cur].species) {", 1), m, g)),
+        ("item take drops the protected guard",
+         lambda b, m, g: (b.replace("g_box[cur].heldItem && !box_cell_protected(cur)) {", "g_box[cur].heldItem) {", 1), m, g)),
+        ("chunk occ drops the protected guard",
+         lambda b, m, g: (b.replace("occ[s] = (!box_cell_protected(s) && g_box[s].species)", "occ[s] = (g_box[s].species)", 1), m, g)),
         ("gen12 16(h) reverted",
          lambda b, m, g: (b, m, g.replace("!g3_cell_writable(dstrec) ||", "(dstrec[0] | dstrec[1] | dstrec[2] | dstrec[3]) != 0 ||", 1))),
     ]
