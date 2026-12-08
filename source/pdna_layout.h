@@ -2860,6 +2860,9 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_P471_G3ORIG_NONE    "No Gen-3 original found."
 /* Lanes B2-1 / B2-2 */
 #define PDNA_P471_ITEM_RETURN    "Returns without its item."
+#define PDNA_P471_ITEM_TAKEOFF_T  "ITEM CANNOT RETURN"
+#define PDNA_P471_ITEM_TAKEOFF_L1 "Its Game Boy item cannot come."
+#define PDNA_P471_ITEM_TAKEOFF_L2 "Take it off in Gold first."
 #define PDNA_P471_IDST_TITLE     "WHERE DOES ITS ITEM GO?"
 #define PDNA_P471_IDST_KEEP      "Keep holding it"
 #define PDNA_P471_IDST_BAG       "Bag"
@@ -2895,6 +2898,8 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_P471_PCL_LATER      "Later"
 #define PDNA_P471_PCL_GIVE_L1    "Give it to a Pokemon in the PC."
 #define PDNA_P471_PCL_GIVE_L2    "B keeps it waiting."
+#define PDNA_P471_PCL_READ_L1    "Waiting items unreadable."
+#define PDNA_P471_PCL_READ_L2    "Nothing was changed."
 #define PDNA_P471_PCL_FAIL_L1    "Item not placed."
 #define PDNA_P471_PCL_FAIL_L2    "Nothing was moved."
 #define PDNA_P471_PCL_STEP       "Item arrived"

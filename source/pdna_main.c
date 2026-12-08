@@ -4826,6 +4826,12 @@ static bool app_paste_gb_lookup(uint8_t* buf, uint32_t* len, const char* path,
     msg_wait(PDNA_SIDECAR_MERGEFAIL_TITLE, UI_WARN, PDNA_SIDECAR_MERGEFAIL_L1, 0);
     return false;
   }
+  if (rep->gb_item_lost) {   /* P471 BFIX-A F1: refuse, never drop the Game Boy item silently */
+    *handled = true;
+    snd_deny();
+    msg_wait(PDNA_P471_ITEM_TAKEOFF_T, UI_WARN, PDNA_P471_ITEM_TAKEOFF_L1, PDNA_P471_ITEM_TAKEOFF_L2);
+    return false;
+  }
   *idx = found;
   return true;
 }

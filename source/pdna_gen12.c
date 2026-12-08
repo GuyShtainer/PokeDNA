@@ -2229,6 +2229,13 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
     boxoam_resume();
     return -2;
   }
+  if (rep.gb_item_lost) {                           /* P471 BFIX-A F1: never drop the Game Boy item silently */
+    log_line("gen12: g3home restore: refused, the Game Boy item cannot return");
+    boxoam_suspend(); snd_deny();
+    msg_wait(PDNA_P471_ITEM_TAKEOFF_T, UI_WARN, PDNA_P471_ITEM_TAKEOFF_L1, PDNA_P471_ITEM_TAKEOFF_L2);
+    boxoam_resume();
+    return -2;
+  }
   XrMergeReport xrep;
   xr_report_from_gbsc(&rep, &xrep);
   uint8_t accept = 0;

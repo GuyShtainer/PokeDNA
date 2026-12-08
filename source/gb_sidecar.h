@@ -358,6 +358,8 @@ typedef struct {
                             * it into this merge and into the DOWN edge.              */
   bool item_taken_off;    /* P471 B2-1: a Gen-2 mon's ledger held an item the player took off in Gold; it returns
                             * holding nothing (show PDNA_P471_ITEM_RETURN once, a note not a refusal)            */
+  bool gb_item_lost;      /* P471 BFIX-A F1: the Game Boy mon holds an item the return cannot carry (no Gen-3 id, or the
+                            * original's own item stays): the callers refuse the return (PDNA_P471_ITEM_TAKEOFF_L1/L2) */
   uint8_t level_from, level_to;  /* S150-9 decision 5 -- baseline / abroad level, 0/0
                                   * when there is no level row                        */
 } GbscMergeReport;

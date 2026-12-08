@@ -46,6 +46,14 @@ def check_all(dlv, box, main):
     need(dw.count("done = true;") == 1 and dw.find("done = true;") > dw.find("pdna_box_item_hand_result("),
          "done = true is set outside the hand-result branch")
 
+    # P471 BFIX-A F4: R/S/E Bag pockets cap at 99 (only Berries and FRLG reach 999); bag_target passes the game
+    sc = body(dlv, "slot_cap")
+    need("g == PK_FRLG || pocket == POCKET_BERRIES) ? 999 : 99" in sc, "slot_cap: only FRLG / Berries may reach 999, every other pocket is 99")
+    need("slot_cap(g, pocket)" in body(dlv, "bag_target"), "bag_target does not pass the game to slot_cap")
+
+    need("if (rrc < 0)" in dw and "PDNA_P471_PCL_READ_L1" in dw and dw.find("PDNA_P471_PCL_READ_L1") < dw.find("pcl_write(") if "pcl_write(" in dw else "PDNA_P471_PCL_READ_L1" in dw,
+         "deliver_waiting does not say so when the parcel is unreadable (F2)")
+
     vs = body(main, "view_save")
     d = vs.find("deliver_waiting(")
     need(d > 0, "view_save does not call deliver_waiting")
@@ -80,6 +88,9 @@ def main():
         ("hand_give: delete the cross", lambda d, b, m: (d, b.replace("app_journal_cross();", "", 1), m)),
         ("hand_give: cross after the commit", lambda d, b, m: (d, b.replace("app_journal_cross();", "", 1).replace(
             "if (src->commit && src->commit()) { s_hand_given", "if (src->commit && src->commit()) { app_journal_cross(); s_hand_given", 1), m)),
+        ("F2: unreadable parcel is silent", lambda d, b, m: (d.replace("PDNA_P471_PCL_READ_L1", "PDNA_P471_PCL_FAIL_L1", 1), b, m)),
+        ("F4: slot_cap 999 everywhere", lambda d, b, m: (d.replace("(g == PK_FRLG || pocket == POCKET_BERRIES) ? 999 : 99", "999", 1), b, m)),
+        ("F4: bag_target ignores the game", lambda d, b, m: (d.replace("slot_cap(g, pocket)", "slot_cap(PK_FRLG, pocket)", 1), b, m)),
         ("put_bag touches the parcel", lambda d, b, m: (d.replace("  if (app_commit_sb1()) return true;\n  pk_bag_set", "  if (app_commit_sb1()) { pcl_write(0, 0); return true; }\n  pk_bag_set", 1), b, m)),
     ]
     for name, fn in muts:

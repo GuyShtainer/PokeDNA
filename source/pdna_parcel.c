@@ -18,8 +18,12 @@ int __attribute__((noinline)) pcl_read(ItemParcel* p, bool* bad) {
   uint32_t len = 0;
   *bad = false;
   memset(p, 0, sizeof *p);
+  /* P471 BFIX-A F2: only a file that is truly absent is an empty parcel. Any other error (a busy or failing card) is
+   * -1: the callers fail the append/delivery and never overwrite items.pdp with an empty image. */
+  FRESULT fs = f_stat(ITEM_PARCEL_PATH, NULL);
+  if (fs == FR_NO_FILE || fs == FR_NO_PATH) return 1;
+  if (fs != FR_OK) return -1;
   SfStatus st = sf_read_full(ITEM_PARCEL_PATH, s_pcl_buf, sizeof s_pcl_buf, &len);
-  if (st == SF_ERR_OPEN) return 1;
   if (st != SF_OK) return -1;
   ItemParcel t;
   bool ok = ip_parse(s_pcl_buf, len, &t);
@@ -32,12 +36,26 @@ int __attribute__((noinline)) pcl_read(ItemParcel* p, bool* bad) {
   return 1;
 }
 
+/* P471 BFIX-A F9: the name a bad file is set aside under: items.pdp.bad, else .bad1 .. .bad9 (the first free one). An older
+ * set-aside file is never replaced. False = all ten are taken: the caller refuses and leaves the bad file where it is. */
+static bool pcl_aside_name(char out[sizeof ITEM_PARCEL_PATH ".bad9"]) {
+  for (int n = 0; n < 10; n++) {
+    if (n == 0) strcpy(out, ITEM_PARCEL_PATH ".bad");
+    else { strcpy(out, ITEM_PARCEL_PATH ".bad"); out[sizeof ITEM_PARCEL_PATH ".bad" - 1] = (char)('0' + n); out[sizeof ITEM_PARCEL_PATH ".bad"] = 0; }
+    FRESULT fs = f_stat(out, NULL);
+    if (fs == FR_NO_FILE) return true;
+    if (fs != FR_OK) return false;
+  }
+  return false;
+}
+
 bool __attribute__((noinline)) pcl_write(const ItemParcel* p, bool bad_aside) {
   FRESULT mk = f_mkdir(PDNA_XFER_DIR);
   if (mk != FR_OK && mk != FR_EXIST) return false;
   if (bad_aside) {
-    FRESULT rr = sf_alias_heal(ITEM_PARCEL_PATH ".bad", ITEM_PARCEL_PATH ".bad") == SF_OK
-                   ? (f_unlink(ITEM_PARCEL_PATH ".bad"), f_rename(ITEM_PARCEL_PATH, ITEM_PARCEL_PATH ".bad")) : FR_DENIED;
+    char aside[sizeof ITEM_PARCEL_PATH ".bad9"];
+    FRESULT rr = FR_DENIED;
+    if (pcl_aside_name(aside) && sf_alias_heal(aside, aside) == SF_OK) rr = f_rename(ITEM_PARCEL_PATH, aside);
     log_line("parcel: bad file set aside (%d)", (int)rr);
     if (rr != FR_OK) return false;
   }

@@ -22,14 +22,20 @@ enum { ROW_BAG = 0, ROW_PC, ROW_MON, ROW_LATER, ROW_N };
 /* Valid in the opened game: the same table edge pk_pc_set uses. */
 static bool item_in_game(PkGame g, uint16_t id) { return id != 0 && id <= ((g == PK_RS) ? 346 : 376); }
 
-static uint16_t slot_cap(int pocket) { return pocket == POCKET_KEY ? 1 : (pocket == POCKET_TMHM ? 99 : 999); }
+/* P471 BFIX-A F4: Ruby/Sapphire/Emerald cap every Bag pocket but Berries at 99 (MAX_BAG_ITEM_CAPACITY); FireRed/LeafGreen
+ * allow 999. A delivery never builds a stack the game itself would not (the Item PC's 999 is pk_pc_qty's own rule). */
+static uint16_t slot_cap(PkGame g, int pocket) {
+  if (pocket == POCKET_KEY) return 1;
+  if (pocket == POCKET_TMHM) return 99;
+  return (g == PK_FRLG || pocket == POCKET_BERRIES) ? 999 : 99;
+}
 
 /* Bag slot for one more of `id`: a same-id stack below the cap, else the first empty slot; -1 = none. */
 static int bag_target(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int pocket, uint16_t id) {
   int cap = pk_pocket_cap(g, pocket), empty = -1;
   for (int s = 0; s < cap; s++) {
     uint16_t it = pk_bag_item(sb1, g, pocket, s);
-    if (it == id && pk_bag_qty(sb1, sb2, g, pocket, s) < slot_cap(pocket)) return s;
+    if (it == id && pk_bag_qty(sb1, sb2, g, pocket, s) < slot_cap(g, pocket)) return s;
     if (it == 0 && empty < 0) empty = s;
   }
   return empty;
@@ -122,7 +128,13 @@ static void drop_entry(ItemParcel* p, int i) {
 void __attribute__((noinline)) deliver_waiting(BoxSource* pcs, uint8_t* sb1, const uint8_t* sb2, PkGame game, bool have_pc) {
   ItemParcel p; bool bad = false;
   if (pcs == NULL || sb1 == NULL || sb2 == NULL) return;
-  if (pcl_read(&p, &bad) != 1 || bad || p.count == 0) return;
+  const int rrc = pcl_read(&p, &bad);
+  if (rrc < 0) {                         /* P471 BFIX-A F2: a read error is not "no parcel": say so, write nothing */
+    snd_deny();
+    msg_wait(PDNA_P471_PCL_TITLEN, UI_WARN, PDNA_P471_PCL_READ_L1, PDNA_P471_PCL_READ_L2);
+    return;
+  }
+  if (rrc != 1 || bad || p.count == 0) return;
   for (int pass = 0, from = 0; pass < DLV_MAX_PASSES; pass++) {
     while (from < (int)p.count && !item_in_game(game, p.e[from].item)) from++;     /* not valid here: kept */
     if (from >= (int)p.count) return;
