@@ -3427,7 +3427,7 @@ static uint8_t* begin_select(BoxSource* src, int box, uint8_t* recs, int cur, bo
   if (src->scope == BOXSCOPE_GB) { snd_deny(); return recs; }
   /* build the chunk from the OCCUPIED cells inside the rectangle */
   uint8_t occ[G3_BOX_SLOTS];
-  for (int s = 0; s < G3_BOX_SLOTS; s++) occ[s] = g_box[s].species ? 1 : 0;
+  for (int s = 0; s < G3_BOX_SLOTS; s++) occ[s] = (!box_cell_protected(s) && g_box[s].species) ? 1 : 0;
   if (chunk_build(&s_ch, occ, anchor, corner) == 0) { snd_deny(); return recs; }
   /* BACKLOG #150 S150-3 decision 5: a native cell never enters a chunk in v1 -- a lift has
    * no destination yet, so this checks bc_is_native() directly against the RAW bytes still
@@ -5344,7 +5344,7 @@ int pdna_box(BoxSource* src) {
         else snd_deny();
       }
       else if (k & KEY_A) {                          /* give / swap onto the cursor mon */
-        if (g_box[cur].species) {
+        if (g_box[cur].species && !box_cell_protected(cur)) {
           uint16_t old = g_box[cur].heldItem;        /* swap: take this mon's old item */
           if (box_set_held(recs, cur, (uint16_t)s_item_held)) {
             box_decode(src, recs, box);
@@ -5527,7 +5527,7 @@ int pdna_box(BoxSource* src) {
     }
     else if ((k & KEY_A) && s_cur_mode == CM_ITEM) {     /* transparent hand: pick up the held item */
       if (!src_can_lift(src, box, cur)) snd_deny();
-      else if (g_box[cur].species && g_box[cur].heldItem) {
+      else if (g_box[cur].species && g_box[cur].heldItem && !box_cell_protected(cur)) {
         /* BACKLOG #150 S150-3 review F1: structurally unreachable on a native cell
          * already (it always decodes heldItem == 0), but box_set_held is still the
          * gate of record -- read the item BEFORE the write attempt, same ordering
