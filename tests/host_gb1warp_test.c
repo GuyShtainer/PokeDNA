@@ -3,7 +3,17 @@
  * why this stays confined to the CURRENT map.
  *
  * Build + run (from the repo root):
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gb1warp_test.c source/gb1_warp.c -o /tmp/hgb1w && /tmp/hgb1w
+ *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gb1warp_test.c \
+ *      source/gb1_warp.c source/rom_gbmap.c source/gb_session.c source/gb_fields.c \
+ *      source/gb_editor.c source/gb_edit.c source/gen1_save.c source/gen1_write.c \
+ *      source/gen2_save.c source/gen2_write.c source/data_tables.c source/gb_sprite_codec.c \
+ *      source/rom_gbsprite.c source/rom_gbbase.c source/rom_gblearn.c source/gb_new_mon.c \
+ *      source/gb_trainer.c source/gb_bag.c source/gb_daycare.c source/gb_clock.c source/gb_fly.c \
+ *      source/gb_boxnames.c source/gb_flags.c source/gb_flags_rw.c source/gb_hof.c source/gb_dex.c \
+ *      source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gen3_to_gb.c \
+ *      source/gb_moves_legal.c source/gen3_mon.c source/gen3_box.c source/evolutions.c \
+ *      source/gen3_save.c source/gen3_edit.c source/gen3_daycare.c \
+ *      -o /tmp/hgb1w && /tmp/hgb1w
  */
 #include <stdio.h>
 #include <stdint.h>
