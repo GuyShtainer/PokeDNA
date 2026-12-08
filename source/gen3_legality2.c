@@ -290,16 +290,29 @@ static void check_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * compatibility, egg-move-only moves) is the moves hook's job — doc §3 C. */
 }
 
+/* The one per-game lookup: the E6 check below and the editor's place picker
+ * (gen3_places.c g3_place_in_game) both ask it, so the picker offers only places E6 accepts. */
+const uint8_t* g3_mapsec_set(uint8_t metgame) {
+  if (metgame == 1 || metgame == 2) return k_mapsec_rs;
+  if (metgame == 3)                 return k_mapsec_e;
+  if (metgame == 4 || metgame == 5) return k_mapsec_frlg;
+  return 0;
+}
+
+bool g3_mapsec_writable(uint8_t metgame, uint8_t loc) {
+  const uint8_t* set = g3_mapsec_set(metgame);
+  if (!set || loc > MAPSEC_MAX_WRITABLE) return false;
+  return (set[loc >> 3] & (uint8_t)(1u << (loc & 7))) != 0;
+}
+
 /* E1 + E6 (SUSPECT only). Skipped: Colosseum/XD, fateful (event) mons, unhatched eggs, and
  * the 0xFD/0xFE/0xFF markers. A hatched mon IS checked, against every game's set (see below). */
 static void check_met_place(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!m || !f || !R) return;
   if (f->is_gc || f->fateful || f->is_egg || m->metLocation > MAPSEC_MAX_WRITABLE) return;
   if (m->metGame < 1 || m->metGame > 5) return;       /* "Unusual origin game" owns it */
-  const uint8_t* set = (m->metGame >= 4) ? k_mapsec_frlg
-                     : (m->metGame == 3) ? k_mapsec_e : k_mapsec_rs;
   uint8_t byte = (uint8_t)(m->metLocation >> 3), bit = (uint8_t)(1u << (m->metLocation & 7));
-  bool ok = (set[byte] & bit) != 0;
+  bool ok = g3_mapsec_writable(m->metGame, m->metLocation);
   /* A HATCHED mon's origin game is the game that LAID the egg; the egg can be traded and
    * hatched in any game, and the hatch takes the hatching map's section (egg_hatch.c
    * :388-389). Measured: Guy's Ruby save holds a FireRed-origin Tyranitar hatched in

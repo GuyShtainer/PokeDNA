@@ -183,4 +183,11 @@ void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
  * species the origin game never hands out. Both PK2_SUSPECT, both silent without data. */
 void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
 
+/* Which MAPSEC ids an origin game (metGame 1..5) can write as a met location: one bit per id
+ * 0x00..0xD5, 28 bytes, or NULL for any other origin. g3_mapsec_writable() is the bit lookup
+ * (false for an unknown game or an id above 0xD5). Shared by the E6 check and the place picker. */
+#define G3_MAPSEC_SET_BYTES 28
+const uint8_t* g3_mapsec_set(uint8_t metgame);
+bool g3_mapsec_writable(uint8_t metgame, uint8_t loc);
+
 #endif /* GEN3_LEGALITY2_H */
