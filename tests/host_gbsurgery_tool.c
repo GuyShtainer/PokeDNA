@@ -282,6 +282,9 @@ static void usage(const char* prog) {
     "                               are BLOCK coords on the save's own current map;\n"
     "                               needs --rom (the map's bounds). Refused on a saved\n"
     "                               wSpawnAfterChampion != 0. Gen 2 only.\n"
+    "  --op warp2pa BX BY           P472-T2: warp2p with GB2W_ACCEPT_SPAWN -- writes the\n"
+    "                               position set even over a saved wSpawnAfterChampion\n"
+    "                               != 0 (the flag byte is never touched).\n"
     "  --op statusflags BYTE        BACKLOG #96 D10: GBF_STATUS_FLAGS (0..255), Gen 2\n"
     "                               only -- bit 0 is STATUSFLAGS_POKEDEX_F.\n"
     "  --op gender 0|1              BACKLOG #96 Kris: GBF_GENDER, Crystal only (0 M,\n"
@@ -353,6 +356,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"dexset", 2},     /* BACKLOG #87 item 6 retail-gate case: DEX STATE (0/1/2) */
     {"unownreset", 0}, /* BACKLOG #87 D4 retail-gate setup: force the Unown-dex gate clear */
     {"warp2", 4},      /* M1-G2 fix-pass shot-retake gate: GROUP NUMBER X Y, Gen 2 only */
+    {"warp2pa", 2},    /* P472-T2: warp2p with GB2W_ACCEPT_SPAWN (the place screen's PLACE ANYWAY) */
     {"warp2p", 2},     /* P472-T1: in-map teleport through gb2warp_apply: BX BY, needs --rom */
     {"spawnflag", 1},  /* P472-T1 retail gate: wSpawnAfterChampion 0..255, Gen 2 only */
     {"hofnick", 3},    /* BACKLOG #198 item 7: TEAM_IDX MON_IDX TEXT, via gbh_set_mon */
@@ -685,13 +689,14 @@ static int do_warp2(GbSession* s, const char* group_tok, const char* number_tok,
  * screen also calls, so the retail proof tests the real write set, not a copy of it. The
  * save's own current group/number are read back, the map's bounds come from --rom. */
 static bool tool_rom_read(void* ctx, uint32_t off, void* dst, uint32_t len);   /* defined below */
-static int do_warp2p(GbSession* s, const char* bx_tok, const char* by_tok) {
-  if (s->gen != GB_GEN2) return refuse("warp2p is Gen 2 only");
+static int do_warp2p(GbSession* s, const char* bx_tok, const char* by_tok, uint8_t accept) {
+  const char* nm = accept ? "warp2pa" : "warp2p";
+  if (s->gen != GB_GEN2) return refuse("warp2p/warp2pa is Gen 2 only");
   int bx = resolve_uint(bx_tok, "warp2p bx");
   int by = resolve_uint(by_tok, "warp2p by");
   if (bx < 0 || by < 0) return 2;
-  if (bx > 127 || by > 127) { fprintf(stderr, "warp2p BX/BY must be 0..127\n"); return 2; }
-  if (!g_rom_path) { fprintf(stderr, "--op warp2p needs --rom PATH\n"); return 2; }
+  if (bx > 127 || by > 127) { fprintf(stderr, "%s BX/BY must be 0..127\n", nm); return 2; }
+  if (!g_rom_path) { fprintf(stderr, "--op %s needs --rom PATH\n", nm); return 2; }
 
   GbGame game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
   uint8_t group = 0, number = 0;
@@ -716,11 +721,11 @@ static int do_warp2p(GbSession* s, const char* bx_tok, const char* by_tok) {
   Gb2Warp w = { group, number, (int16_t)bx, (int16_t)by };
   Gb2WarpSnap snap;
   GbsStatus st = GBS_OK;
-  int rc = gb2warp_apply(s, &b, &w, &snap, &st);
+  int rc = gb2warp_apply(s, &b, &w, accept, &snap, &st);
   if (rc == GB2W_OK) return 0;
   if (rc == GB2W_WRITE_FAIL) return refuse(gbs_status_text(st));
-  fprintf(stderr, "warp2p refused: gb2warp code %d (1 bad map, 2 out of bounds, 3 spawn flag, "
-          "4 cross map, 5 no field)\n", rc);
+  fprintf(stderr, "%s refused: gb2warp code %d (1 bad map, 2 out of bounds, 3 spawn flag, "
+          "4 cross map, 5 no field)\n", nm, rc);
   return 1;
 }
 
@@ -1704,7 +1709,10 @@ static int apply_op(GbSession* s, const Op* o) {
     return do_warp2(s, o->a[0], o->a[1], o->a[2], o->a[3]);
   }
   if (!strcmp(o->kind, "warp2p")) {
-    return do_warp2p(s, o->a[0], o->a[1]);
+    return do_warp2p(s, o->a[0], o->a[1], 0);
+  }
+  if (!strcmp(o->kind, "warp2pa")) {
+    return do_warp2p(s, o->a[0], o->a[1], GB2W_ACCEPT_SPAWN);
   }
   if (!strcmp(o->kind, "spawnflag")) {
     return do_spawnflag(s, o->a[0]);

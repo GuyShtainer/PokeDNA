@@ -71,7 +71,7 @@ static int read_all(GbSession* s, const uint32_t off[GB2W_NFIELDS], uint8_t val[
 }
 
 int gb2warp_apply(GbSession* s, const Gb2MapBounds* b, const Gb2Warp* w,
-                  Gb2WarpSnap* snap, GbsStatus* st_out) {
+                  uint8_t accept, Gb2WarpSnap* snap, GbsStatus* st_out) {
   uint32_t off[GB2W_NFIELDS];
   uint8_t cur[GB2W_NFIELDS], val[GB2W_NFIELDS];
   if (!s || !snap || !b || !w) return GB2W_BAD_MAP;
@@ -85,7 +85,7 @@ int gb2warp_apply(GbSession* s, const Gb2MapBounds* b, const Gb2Warp* w,
   if (rst != GBS_OK) return fail_st(rst, st_out);
   int rc = read_all(s, off, cur, st_out);   /* the raw snapshot, before any write */
   if (rc != GB2W_OK) return rc;
-  rc = gb2warp_check(b, w, cur[0], cur[1], spawn);
+  rc = gb2warp_check(b, w, cur[0], cur[1], (accept & GB2W_ACCEPT_SPAWN) ? 0 : spawn);
   if (rc != GB2W_OK) return rc;
 
   uint8_t y = gb2warp_coord(w->by), x = gb2warp_coord(w->bx);
@@ -104,4 +104,15 @@ int gb2warp_restore(GbSession* s, const Gb2WarpSnap* snap, GbsStatus* st_out) {
   if (!s->open || s->gen != GB_GEN2) return GB2W_BAD_MAP;
   if (!resolve(s, off)) return GB2W_NO_FIELD;
   return write_all(s, off, snap->raw, st_out);
+}
+
+int gb2warp_spawn_flag(GbSession* s, uint8_t* out) {
+  if (!s || !out) return GB2W_BAD_MAP;
+  if (!s->open || s->gen != GB_GEN2) return GB2W_BAD_MAP;
+  uint32_t off = gbf_off(game_of(s), GBF_SPAWN_AFTER_CHAMPION);
+  if (off == 0) return GB2W_NO_FIELD;
+  uint8_t v = 0;
+  if (gbs_read_field(s, off, &v, 1) != GBS_OK) return GB2W_WRITE_FAIL;
+  *out = v;
+  return GB2W_OK;
 }

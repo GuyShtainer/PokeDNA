@@ -2098,6 +2098,7 @@ def run_teleport_case(name, info, rom, sav, work, binary, python, vendor, tally)
 #           rebuilds wXCoord from the player struct after a step; a stale struct lands on 14).
 #   WRAM:   wMapGroup..wXCoord (4 bytes), wPlayerStruct+0x10 (MAP_X,MAP_Y,LAST_X,LAST_Y) and
 #           wPlayerObject+2 (Y,X) from assets/upstream/<repo>/symbols/<repo>.sym.
+SPAWN_FLAG_OFF = 0x2043   # wSpawnAfterChampion in sGameData, Gold and Crystal alike (gb_fields.c)
 T2_MAP = (24, 4)
 T2_DIMS = (10, 9)
 T2_TARGET = (3, 5)
@@ -2198,6 +2199,35 @@ def run_teleport2_case(name, info, rom, sav, work, binary, python, vendor, tally
                  f"verdict={rep2.get('verdict')} flagged boot map/Y/X={sp_map} (written block was "
                  f"{[y0, x0]}: the flag must win) warp2p on the flagged save rc={rc3} "
                  f"msg={err3.strip()!r}")
+
+    # 4. P472-T2: the place screen's PLACE ANYWAY path. On the flag-1 copy `warp2pa` writes; the
+    #    result is byte-identical to `flagged` (the same position set written first, flag set
+    #    after), so the SRAM diff against the flag-only baseline is exactly the position set,
+    #    the flag byte (0x2043) is the same 1, and the boot lands at the spawn, not the block.
+    base1 = work / "t2_flag_only.sav"
+    accepted = work / "teleport2_accept.sav"
+    rc_a, _, err_a = run_surgery(binary, sav, base1, [["spawnflag", "1"]], rom=rom)
+    rc_b, _, err_b = run_surgery(binary, base1, accepted, [["warp2pa", str(bx), str(by)]], rom=rom)
+    if rc_a != 0 or rc_b != 0:
+        tally.record(case + " accepted spawn", False,
+                     f"setup/warp2pa refused: {err_a.strip()!r} {err_b.strip()!r}")
+        return
+    b1, ba, bf = base1.read_bytes(), accepted.read_bytes(), flagged.read_bytes()
+    diff = [i for i in range(min(len(b1), len(ba))) if b1[i] != ba[i]]
+    flag_same = len(b1) == len(ba) and b1[SPAWN_FLAG_OFF] == ba[SPAWN_FLAG_OFF] == 1
+    rc4, rep4, _, err4 = boot(python, rom, accepted, work / "teleport2_accept", vendor,
+                              work / "teleport2_accept.json",
+                              extra_args=["--expect", "accept", "--no-party",
+                                          "--read-mem", f"{w['map']:#06x}:4"])
+    ac_map = _b(rep4.get("mem") or {}, w["map"], 4)
+    acc_ok = (flag_same and ba == bf and bool(diff) and SPAWN_FLAG_OFF not in diff
+              and rc4 == 0 and ac_map is not None and ac_map[:2] == list(T2_MAP)
+              and ac_map[2:] != [y0, x0])
+    tally.record(case + " accepted spawn", acc_ok,
+                 f"warp2pa on the flag-1 copy: {len(diff)} bytes differ from the flag-only baseline, "
+                 f"flag byte {SPAWN_FLAG_OFF:#06x} unchanged={flag_same}, identical to the "
+                 f"position-then-flag copy={ba == bf}; boot map/Y/X={ac_map} (written block "
+                 f"{[y0, x0]} must NOT be where the game lands) verdict={rep4.get('verdict')}")
 
 
 def _dex_popcount(hexstr):

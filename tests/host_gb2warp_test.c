@@ -121,7 +121,7 @@ static void test_apply(const Case* c) {
   Gb2Warp w = { at(c, 0), at(c, 1), 9, 11 };
   Gb2WarpSnap snap;
   GbsStatus st = GBS_OK;
-  CHECK(gb2warp_apply(&s, &b, &w, &snap, &st) == GB2W_OK, "apply in-map succeeds");
+  CHECK(gb2warp_apply(&s, &b, &w, 0, &snap, &st) == GB2W_OK, "apply in-map succeeds");
   CHECK(snap.valid, "snapshot is valid after apply");
   CHECK(snap.raw[3] == 13 && snap.raw[4] == 17, "snapshot holds the raw odd bytes");
   CHECK(at(c, 0) == b.group && at(c, 1) == b.number, "group/number unchanged (in-map)");
@@ -137,9 +137,9 @@ static void test_apply(const Case* c) {
   /* out of bounds / cross map: refused, nothing written */
   Gb2Warp wo = { b.group, b.number, 30, 0 }, wx = { b.group, (uint8_t)(b.number + 1), 1, 1 };
   Gb2MapBounds bx = { b.group, (uint8_t)(b.number + 1), 30, 30, true };
-  CHECK(gb2warp_apply(&s, &b, &wo, &snap, &st) == GB2W_OUT_OF_BOUNDS && !snap.valid &&
+  CHECK(gb2warp_apply(&s, &b, &wo, 0, &snap, &st) == GB2W_OUT_OF_BOUNDS && !snap.valid &&
         memcmp(g_img, g_orig, len) == 0, "bx == width refused, nothing written");
-  CHECK(gb2warp_apply(&s, &bx, &wx, &snap, &st) == GB2W_CROSS_MAP &&
+  CHECK(gb2warp_apply(&s, &bx, &wx, 0, &snap, &st) == GB2W_CROSS_MAP &&
         memcmp(g_img, g_orig, len) == 0, "other map refused, nothing written");
 
   /* spawn flag 1 and 2: refused, nothing written (the write would be discarded by Continue) */
@@ -147,8 +147,27 @@ static void test_apply(const Case* c) {
     CHECK(gbs_write_field(&s, c->off[10], &f, 1) == GBS_OK && gbs_finish(&s) == GBS_OK, "set spawn flag");
     uint8_t before[G2_SAVE_SIZE + G2_MAX_RTC_TAIL];
     memcpy(before, g_img, len);
-    CHECK(gb2warp_apply(&s, &b, &w, &snap, &st) == GB2W_SPAWN_FLAG && !snap.valid &&
-          memcmp(g_img, before, len) == 0, "spawn flag != 0 refused, nothing written");
+    uint8_t rd = 99;
+    CHECK(gb2warp_spawn_flag(&s, &rd) == GB2W_OK && rd == f, "gb2warp_spawn_flag reads the saved byte");
+    CHECK(gb2warp_apply(&s, &b, &w, 0, &snap, &st) == GB2W_SPAWN_FLAG && !snap.valid &&
+          memcmp(g_img, before, len) == 0, "spawn flag != 0, accept 0: refused, nothing written");
+    CHECK(gb2warp_apply(&s, &b, &w, 0x02u, &snap, &st) == GB2W_SPAWN_FLAG && memcmp(g_img, before, len) == 0,
+          "an unrelated accept bit does not accept the spawn warning");
+    /* accepted: the position set is written, the flag byte is not */
+    CHECK(gb2warp_apply(&s, &b, &w, GB2W_ACCEPT_SPAWN, &snap, &st) == GB2W_OK && snap.valid,
+          "spawn flag != 0 with ACCEPT_SPAWN: written");
+    CHECK(at(c, 3) == 18 && at(c, 2) == 22 && at(c, 4) == 22 && at(c, 5) == 26 &&
+          at(c, 6) == 22 && at(c, 7) == 26 && at(c, 8) == 26 && at(c, 9) == 22,
+          "accepted write: the whole position set landed");
+    CHECK(at(c, 10) == f, "accepted write leaves the spawn flag byte unchanged");
+    CHECK(gb2warp_restore(&s, &snap, &st) == GB2W_OK && at(c, 10) == f,
+          "restore after an accepted write also leaves the flag byte");
+    CHECK(memcmp(g_img, before, len) == 0, "restore returns the flagged image bit-identical");
+  }
+  {
+    uint8_t rd = 0;
+    CHECK(gb2warp_spawn_flag(NULL, &rd) == GB2W_BAD_MAP && gb2warp_spawn_flag(&s, NULL) == GB2W_BAD_MAP,
+          "gb2warp_spawn_flag validates its arguments");
   }
 }
 
