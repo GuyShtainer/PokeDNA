@@ -11595,6 +11595,39 @@ static void __attribute__((noinline)) gb_reconcile_on_load(void) {
  * `bank_open` is unused here (the informational degrade it names, decision 6's
  * "plus" clause, is consulted by the CALLER after classification, not by the walk
  * itself) -- kept as a parameter for the brief's own signature. */
+/* P471 C (2855): which rb->xrc[] slot a new entry of `kind` takes, or -1 to skip it. NATIVE_HOME rows are the actionable
+ * ones and win over the passive G3_HOME (parked original) rows: a native entry that meets a full table overwrites a passive
+ * row. The table is partitioned natives-first at the end of the walk (xrc_partition). */
+_Static_assert(XRC_ROW_CAP == GB_RECON_MAX_HITS, "xrc_row_admit's cap is the table size");
+static int __attribute__((noinline)) xrc_walk_slot(const GbReconBuf* rb, uint8_t kind) {
+  if (xrc_row_admit(kind, rb->nxrc)) return rb->nxrc;
+  if (kind != XR_KIND_NATIVE_HOME) return -1;
+  for (int i = rb->nxrc - 1; i >= 0; i--) if (rb->xrc[i].kind == XR_KIND_G3_HOME) return i;
+  return -1;
+}
+
+/* True while the table can still take a row: free space, or a passive row a native entry could replace. */
+static bool __attribute__((noinline)) xrc_walk_room(const GbReconBuf* rb) {
+  if (rb->nxrc < GB_RECON_MAX_HITS) return true;
+  for (int i = 0; i < rb->nxrc; i++) if (rb->xrc[i].kind == XR_KIND_G3_HOME) return true;
+  return false;
+}
+
+/* Stable partition by xrc_row_rank: every native row before every passive one. Adjacent bytewise swaps -- no XrcHit-sized
+ * temporary on the stack; at most 64 rows, so at most 64*63/2 swaps. */
+static void __attribute__((noinline)) xrc_partition(GbReconBuf* rb) {
+  for (int pass = 0; pass < rb->nxrc; pass++) {
+    bool moved = false;
+    for (int i = 0; i + 1 < rb->nxrc; i++) {
+      if (xrc_row_rank(rb->xrc[i].kind) <= xrc_row_rank(rb->xrc[i + 1].kind)) continue;
+      uint8_t* a = (uint8_t*)&rb->xrc[i]; uint8_t* b = (uint8_t*)&rb->xrc[i + 1];
+      for (unsigned k = 0; k < sizeof(XrcHit); k++) { uint8_t t = a[k]; a[k] = b[k]; b[k] = t; }
+      moved = true;
+    }
+    if (!moved) break;
+  }
+}
+
 static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int cap_files,
                                                            bool bank_open) {
   (void)bank_open;
@@ -11616,7 +11649,7 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
   for (int pass = 0; pass < 2; pass++) {
   if (pass == 1) { if (!legacy_ok) break; }
   if (f_opendir(&dir, pass == 0 ? PDNA_XFER_DIR : PDNA_SIDECAR_DIR) != FR_OK) continue;
-  while (rb->nxrc < GB_RECON_MAX_HITS && rb->nfiles < GB_RECON_MAX_FILES &&
+  while (xrc_walk_room(rb) && rb->nfiles < GB_RECON_MAX_FILES &&
         rb->nfiles < cap_files && examined < GB_RECON_MAX_EXAMINE &&
         f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
     examined++;
@@ -11666,11 +11699,13 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
       continue;
     }
 
-    for (int i = 0; i < count && rb->nxrc < GB_RECON_MAX_HITS; i++) {
+    for (int i = 0; i < count; i++) {
       GbscEntry e2;
-      if (!gbsc_get(rb->sidecar, len, i, &e2) || e2.kind != XR_KIND_NATIVE_HOME) continue;
+      if (!gbsc_get(rb->sidecar, len, i, &e2)) continue;
+      int slot_i = xrc_walk_slot(rb, e2.kind);   /* P471 C: native rows, then passive G3_HOME rows; else skipped */
+      if (slot_i < 0) continue;
 
-      XrcHit* h = &rb->xrc[rb->nxrc];
+      XrcHit* h = &rb->xrc[slot_i];
       memset(h, 0, sizeof *h);
       h->file_idx = (uint8_t)fidx; h->entry_idx = (uint8_t)i;
       h->kind = e2.kind; h->state = e2.state; h->direction = e2.direction;
@@ -11684,7 +11719,8 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
       memcpy(h->orig8, e2.original80, 8);
       memcpy(h->orig_serial, e2.original80 + BC_OFF_BANK_SERIAL, 4);
 
-      if (e2.direction == XR_DIR_ABROAD_G3) {
+      if (e2.kind == XR_KIND_G3_HOME) h->bank_matches = 2;   /* passive row: phase 2 never scans the Bank for it */
+      if (e2.kind == XR_KIND_NATIVE_HOME && e2.direction == XR_DIR_ABROAD_G3) {
         int wb, ws;
         int gk = xrc_g3_match_key(g_sb1, g_frlg, g_have_pc ? g_pc : NULL, dc_base, dc_stride,
                                   file_key, &wb, &ws);
@@ -11698,13 +11734,14 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
           if (gi == 1) { h->g3_box = (int8_t)iwb; h->g3_slot = (int8_t)iws; }
         }
       }
-      rb->nxrc++;
+      if (slot_i == rb->nxrc) rb->nxrc++;
     }
   }
   f_closedir(&dir);
   if (pass == 1 && legacy_n)
     log_line("xfer: reconcile: %d legacy /sidecar record(s)", legacy_n);
   }
+  xrc_partition(rb);
 }
 
 /* Phase 2 (decision 3(ii)/(iii)/5/19): pages every Bank box ONCE and, for each box,
@@ -11726,6 +11763,7 @@ static void __attribute__((noinline)) xfer_reconcile_bank_phase2(GbReconBuf* rb)
     log_line("xfer: reconcile: box %d paged", box);
     for (int i = 0; i < rb->nxrc; i++) {
       XrcHit* h = &rb->xrc[i];
+      if (h->kind == XR_KIND_G3_HOME) continue;   /* P471 C: a passive row has no Bank question */
       if (h->direction == XR_DIR_ABROAD_G3 && h->bank_g3_matches < 2) {
         int g = h->bank_g3_matches + xrc_bank_g3_match(recs, h->file_key);
         h->bank_g3_matches = (int8_t)(g > 2 ? 2 : g);
@@ -11993,7 +12031,8 @@ static void xrc_cache_invalidate(void) {
  * miss: only the SD decode of species/origin is ever skipped. */
 /* #414: the row text, with the status slot reading "draft" for a row sourced from an orphan <key>.pds.tmp. */
 static void xrc_text_of(const GbReconBuf* rb, const XrcHit* h, const char* sp, const char* game, char out[40]) {
-  if (xrc_draft_name(rb->names[h->file_idx], NULL)) xrc_row_text_draft(sp, game, out);
+  if (h->row_kind == XRC_G3HOME) xrc_row_text_passive(sp, PDNA_P471_XRC_PARKED, out);   /* P471 C: no action, no origin game */
+  else if (xrc_draft_name(rb->names[h->file_idx], NULL)) xrc_row_text_draft(sp, game, out);
   else xrc_row_text((XrcRowKind)h->row_kind, sp, game, out);
 }
 
