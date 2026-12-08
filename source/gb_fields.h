@@ -153,6 +153,14 @@ typedef enum {
    * unobserved on one map. Red/Yellow only; Gen 2 has no equivalent byte. */
   GBF_DEST_WARP_ID,
 
+  /* P472-T1, appended (same API-id rule): the Gen-2 in-map teleport's extra bytes.
+   * PLAYER_MAP_X/Y + LAST_MAP_X/Y = the player struct's +0x10..+0x13 (coord + 4 after
+   * the game's own RefreshPlayerCoords); PLAYER_OBJ_Y/X = the player map object's
+   * [2],[3] (coord + 4); SPAWN_AFTER_CHAMPION = Gold $D1DB / Crystal $D4B5, nonzero
+   * makes Continue warp to New Bark. Gold/Crystal only; Gen 1 ABSENT. */
+  GBF_PLAYER_MAP_X, GBF_PLAYER_MAP_Y, GBF_PLAYER_LAST_MAP_X, GBF_PLAYER_LAST_MAP_Y,
+  GBF_PLAYER_OBJ_Y, GBF_PLAYER_OBJ_X, GBF_SPAWN_AFTER_CHAMPION,
+
   GBF_FIELD_COUNT
 } GbField;
 

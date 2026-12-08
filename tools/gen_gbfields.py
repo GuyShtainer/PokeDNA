@@ -669,6 +669,30 @@ FIELDS = [
       "RED": D("main_data", "wDestinationWarpID", 0x26DB),
       "YELLOW": D("main_data", "wDestinationWarpID", 0x26DB),
       "GS": ABSENT, "CRYSTAL": ABSENT}),
+
+  # P472-T1 (Gen-2 in-map place), appended (same API-id rule). RefreshPlayerCoords
+  # (not run by Continue) writes the player struct's MAP_X/MAP_Y and LAST_MAP_X/Y
+  # (+0x10..+0x13) and the player map-object Y/X = wXCoord/wYCoord + 4; an in-map
+  # teleport must write them too or collision desyncs. Offsets derive from the .sym.
+  ("PLAYER_MAP_X", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_1", "wPlayerMapX", 0x2075), "CRYSTAL": D("player_data", "wPlayerMapX", 0x2074)}),
+  ("PLAYER_MAP_Y", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_1", "wPlayerMapY", 0x2076), "CRYSTAL": D("player_data", "wPlayerMapY", 0x2075)}),
+  ("PLAYER_LAST_MAP_X", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_1", "wPlayerLastMapX", 0x2077), "CRYSTAL": D("player_data", "wPlayerLastMapX", 0x2076)}),
+  ("PLAYER_LAST_MAP_Y", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_1", "wPlayerLastMapY", 0x2078), "CRYSTAL": D("player_data", "wPlayerLastMapY", 0x2077)}),
+  ("PLAYER_OBJ_Y", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_2", "wPlayerObjectYCoord", 0x22AF),
+      "CRYSTAL": D("player_data", "wPlayerObjectYCoord", 0x22AE)}),
+  ("PLAYER_OBJ_X", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_2", "wPlayerObjectXCoord", 0x22B0),
+      "CRYSTAL": D("player_data", "wPlayerObjectXCoord", 0x22AF)}),
+  # wSpawnAfterChampion: Continue warps to New Bark when != 0 (intro_menu), discarding
+  # a teleport. Gold $D1DB (player_data_1), Crystal $D4B5 (player_data).
+  ("SPAWN_AFTER_CHAMPION", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_1", "wSpawnAfterChampion", 0x2043),
+      "CRYSTAL": D("player_data", "wSpawnAfterChampion", 0x2043)}),
 ]
 
 
