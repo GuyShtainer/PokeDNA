@@ -810,6 +810,7 @@ BoxSource pdna_gen12_source(Gb12Mount* m) {
 #include "gb_bag.h"        /* BACKLOG #249: gbb_read/gbb_pocket_cap/gbb_insert_and_write */
 #include "item_home.h"     /* P471 B2-2: ItemHomeReq */
 #include "item_parcel.h"   /* P471 B2-2: the /PokeDNA/xfer/items.pdp codec */
+#include "pdna_parcel.h"   /* P471 H1: the parcel file module (read/write/room/append) */
 #include "rom_gbsprite.h"  /* S5-C: locates BaseStats in the user's own Gen-1 ROM      */
 #include "rom_gblearn.h"   /* BACKLOG #50: level-up learnsets + min-level for CREATE   */
 #include "gb_origin.h"     /* BACKLOG #266: static-encounter level floor for CREATE   */
@@ -4937,60 +4938,16 @@ ItemHomeReq EWRAM_BSS g_item_home_req;
  * B3 flips it to true; the NEEDS_TARGET return path in gb_bank_down_g3 is already wired behind it. */
 static const bool k_itemhome_b3_bank_give_ready = true;
 
-#define ITEM_PARCEL_PATH   PDNA_XFER_DIR "/items.pdp"
 #define ITEMHOME_G3_DESTS  (ITEMDST_G3BAG | ITEMDST_G3PC | ITEMDST_G3PCMON)   /* the destinations that travel in the parcel */
 
-/* ip_parse does not validate fields (item_parcel.h): an entry is sane when it names an item and ONE parcel destination. */
+/* P471 H1: the parcel file itself (read/verified write/append/remove) lives in pdna_parcel.c; the entry rule is ip_entry_ok. */
 static bool item_dest_is_one(uint8_t dest) { return dest != 0 && (dest & (uint8_t)(dest - 1u)) == 0; }
-static bool item_entry_ok(uint16_t item, uint8_t dest) {
-  return item != 0 && item_dest_is_one(dest) && (dest & ITEMHOME_G3_DESTS) != 0;
-}
 /* The same for a give request from B3 (any single bit; a Bank target must name a real cell). */
 static bool item_req_ok(const ItemHomeReq* r, uint16_t item) {
   if (r->item == 0 || r->item != item) return false;
   if (!item_dest_is_one(r->dest)) return false;
   if (r->dest == ITEMDST_BANKMON && (r->box >= PDNA_BANK_BOXES || r->slot >= 30)) return false;
   return true;
-}
-
-/* The parcel, read through g_ed->sidecar (1042 B, idle until gb_paste_write). 1 = *p filled (an absent file is an empty parcel),
- * 0 = the file exists but does not parse or holds an entry that is not sane: read as NO parcel, *bad set, the file kept (the
- * writer renames it aside, never deletes it), -1 = the read itself failed (nothing is known: Gen-3 rows stay off). */
-static int __attribute__((noinline)) gb_parcel_read(ItemParcel* p, bool* bad) {
-  uint32_t len = 0;
-  *bad = false;
-  memset(p, 0, sizeof *p);
-  SfStatus st = sf_read_full(ITEM_PARCEL_PATH, g_ed->sidecar, IP_FILE_MAX + 1u, &len);
-  if (st == SF_ERR_OPEN) return 1;
-  if (st != SF_OK) return -1;
-  ItemParcel t;
-  bool ok = ip_parse(g_ed->sidecar, len, &t);
-  for (int i = 0; ok && i < (int)t.count && i < IP_MAX; i++)
-    if (!item_entry_ok(t.e[i].item, t.e[i].dest)) ok = false;
-  if (!ok) { *bad = true; return 0; }
-  *p = t;
-  return 1;
-}
-
-/* Verified write of the parcel. A bad file is renamed to items.pdp.bad first (never deleted); a parcel that became empty is
- * written as a 0-entry file, not unlinked. */
-static bool __attribute__((noinline)) gb_parcel_write(const ItemParcel* p, bool bad_aside) {
-  FRESULT mk = f_mkdir(PDNA_XFER_DIR);
-  if (mk != FR_OK && mk != FR_EXIST) return false;
-  if (bad_aside) {
-    FRESULT rr = sf_alias_heal(ITEM_PARCEL_PATH ".bad", ITEM_PARCEL_PATH ".bad") == SF_OK
-                   ? (f_unlink(ITEM_PARCEL_PATH ".bad"), f_rename(ITEM_PARCEL_PATH, ITEM_PARCEL_PATH ".bad")) : FR_DENIED;
-    log_line("gen12: item parcel bad (%d)", (int)rr);
-    if (rr != FR_OK) return false;
-  }
-  uint32_t n = ip_serialize(p, g_ed->sidecar);
-  if (n == 0) return false;
-  rmbl_pause();
-  SfStatus st = sf_write_verified(ITEM_PARCEL_PATH, g_ed->sidecar, n);
-  rmbl_resume();
-  if (st != SF_OK) log_line("gen12: item parcel %s", sf_status_str(st));
-  app_xv_cache_invalidate();
-  return st == SF_OK;
 }
 
 static uint32_t gb_rtc_epoch(void) {   /* the same packed stamp gb_paste_write puts on a ledger entry; 0 when the RTC is absent */
@@ -5000,26 +4957,11 @@ static uint32_t gb_rtc_epoch(void) {   /* the same packed stamp gb_paste_write p
          ((uint32_t)t.hour << 12) | ((uint32_t)t.minute << 6) | (uint32_t)t.second;
 }
 
-/* Is there room for one more parcel entry? Unreadable = no. */
-static bool __attribute__((noinline)) gb_parcel_room(void) {
-  ItemParcel p; bool bad;
-  return gb_parcel_read(&p, &bad) >= 0 && p.count < IP_MAX;
-}
-
 /* put: append {item, dest}; else: remove the LAST matching entry (the revert of a put). */
 static bool __attribute__((noinline)) gb_parcel_edit(bool put, uint16_t item, uint8_t dest) {
-  ItemParcel p; bool bad;
-  if (!item_entry_ok(item, dest) || gb_parcel_read(&p, &bad) < 0) return false;
-  if (put) {
-    IpEntry e = { item, dest, g_ed->s.gen, gb_rtc_epoch() };
-    if (!ip_append(&p, &e)) return false;
-  } else {
-    int at = -1;
-    for (int i = 0; i < (int)p.count && i < IP_MAX; i++) if (p.e[i].item == item && p.e[i].dest == dest) at = i;
-    if (at < 0 || bad) return true;          /* nothing of ours is in the file: the revert is already done */
-    if (!ip_remove(&p, at)) return false;
-  }
-  return gb_parcel_write(&p, bad);
+  if (!put) return pcl_remove_last(item, dest);
+  IpEntry e = { item, dest, g_ed->s.gen, gb_rtc_epoch() };
+  return pcl_append(&e);
 }
 
 /* Bank Pokemon: set (to_item) the held item of the Bank cell box/slot, which must hold `from_item` right now (0 = nothing).
@@ -5131,7 +5073,7 @@ gb_item_home_pick(uint16_t item, uint8_t* dest, uint8_t* gb_item, ItemHomeReq* r
   uint8_t gbi = g3gb_item_to_gb1(item);
   if (g_ed->s.gen == GB_GEN2) gbi = item_g3_to_g2(item);
   gb_item_rooms(gbi, &bag_room, &pc_room);
-  bool proom = gb_parcel_room();
+  bool proom = pcl_room();
   G3GbItemDests d = g3gb_item_dests(g_ed->s.gen, item, bag_room, pc_room, proom, k_itemhome_b3_bank_give_ready);
   *gb_item = d.gb_item;
   if (d.listed == 0) return IHP_REFUSED;

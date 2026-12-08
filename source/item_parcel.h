@@ -23,4 +23,7 @@ bool ip_parse(const uint8_t* buf, uint32_t len, ItemParcel* out);
 bool ip_append(ItemParcel* p, const IpEntry* e);        /* false when already IP_MAX entries */
 bool ip_remove(ItemParcel* p, int idx);                 /* keeps order; false when idx is out of range */
 uint32_t ip_serialize(const ItemParcel* p, uint8_t out[IP_FILE_MAX]);   /* returns the byte length */
+/* P471 H1: an entry is sane when it names an item (!= 0) and EXACTLY ONE of ITEMDST_G3BAG | ITEMDST_G3PC | ITEMDST_G3PCMON.
+ * ip_parse does not validate fields; the parcel reader runs this on every entry (any miss = a bad file). */
+bool ip_entry_ok(const IpEntry* e);
 #endif

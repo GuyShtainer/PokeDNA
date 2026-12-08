@@ -1,5 +1,6 @@
 /* P471 B1: item parcel codec (see item_parcel.h). Pure C. */
 #include "item_parcel.h"
+#include "gen3_to_gb.h"   /* ITEMDST_* */
 #include <stddef.h>
 #include <string.h>
 
@@ -70,4 +71,11 @@ uint32_t ip_serialize(const ItemParcel* p, uint8_t out[IP_FILE_MAX]) {
   uint32_t n = IP_HEADER_BYTES + (uint32_t)p->count * IP_ENTRY_BYTES;
   wr16(out + 6, crc16(out + IP_HEADER_BYTES, n - IP_HEADER_BYTES));
   return n;
+}
+
+bool ip_entry_ok(const IpEntry* e) {
+  if (e == NULL || e->item == 0) return false;
+  uint8_t d = e->dest;
+  if (d == 0 || (d & (uint8_t)(d - 1u)) != 0) return false;   /* exactly one bit */
+  return (d & (ITEMDST_G3BAG | ITEMDST_G3PC | ITEMDST_G3PCMON)) != 0;
 }
