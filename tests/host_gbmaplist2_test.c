@@ -92,6 +92,13 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   chk(name, "every flag inside the save's region", bad_flag == 0);
   chk(name, "shared == other rows with the same flag (brute force)", bad_shared == 0);
   printf("  [%s] rows that share a flag: %d\n", name, shared_rows);
+  /* Route 29 (group 24, map 3): its Potion ball carries EVENT_ROUTE_29_POTION = bit 1709, the index
+   * the retail gate's mlflip case flips (pinned from constants/event_flags.asm, const_next aware). */
+  int r29 = 0;
+  for (int i = 0; i < n; i++)
+    if (L.maps[L.rows[i].map].group == 24 && L.maps[L.rows[i].map].num == 3 &&
+        ML_ROW_LIST(&L.rows[i]) == ML_LIST_ITEMS && L.rows[i].flag == 1709) r29++;
+  chk(name, "Route 29 has an item ball on flag 1709 (EVENT_ROUTE_29_POTION)", r29 == 1);
   int ordered = 1;
   for (int i = 1; i < (int)L.nmaps; i++)
     if (L.maps[i].group < L.maps[i - 1].group || (L.maps[i].group == L.maps[i - 1].group && L.maps[i].num <= L.maps[i - 1].num)) ordered = 0;
