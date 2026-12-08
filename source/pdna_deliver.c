@@ -80,6 +80,7 @@ static int __attribute__((noinline)) dlv_panel(uint16_t item, int nwait, int sel
   char line[44];
   static const char* const k_lab[ROW_N] = { PDNA_P471_IDST_BAG, PDNA_P471_PCL_ITEMPC, PDNA_P471_PCL_PCMON, PDNA_P471_PCL_LATER };
   siprintf(line, PDNA_P471_PCL_FROM_FMT, pk_item_name(item));
+  key_poll();   /* prime: a key already held when the panel opens (after the long load) is not a fresh hit */
   for (int guard = 0; guard < 2000; guard++) {
     ui_clear();
     ui_text(4, 3, UI_TITLE, nwait > 1 ? PDNA_P471_PCL_TITLEN : PDNA_P471_PCL_TITLE1);
