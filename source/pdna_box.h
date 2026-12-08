@@ -238,4 +238,13 @@ void pdna_box_xfer_set(const BoxXferOps* ops);
  * yet (S2 wires `gb_session_core`'s exit hook). */
 bool pdna_box_carry_is_gb(void);
 
+/* P471 B3 (plan 4.H): the ITEM HAND for lane H. pdna_box_item_hand_set arms the NEXT pdna_box open (a Gen-3 PC or Bank grid;
+ * never a Game Boy grid, never while a carry is up) in ITEM mode carrying `item` with no source cell. `parcel_idx` is H's
+ * parcel entry that holds the item; it is only remembered. A on a Gen-3 mon that holds nothing (not an egg, not Mail, not
+ * native) gives the item and runs the box's own verified commit; the box then closes (returns 0). B drops the hand with no
+ * put-back (the parcel still holds the item) and closes. pdna_box_item_hand_result is true ONCE, and only after the give's
+ * commit returned true: *parcel_idx is then the entry H must remove. After a failed commit or a B it stays false. */
+void pdna_box_item_hand_set(uint16_t item, int parcel_idx);
+bool pdna_box_item_hand_result(int* parcel_idx);
+
 #endif /* PDNA_BOX_H */
