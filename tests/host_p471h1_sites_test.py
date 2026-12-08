@@ -126,7 +126,7 @@ def main():
         ("reader skips ip_entry_ok", lambda g, p, i: (g, p.replace("ip_entry_ok(&e)", "1"), i)),
         ("writer unlinks the older .bad", lambda g, p, i: (g, p.replace("FRESULT rr = FR_DENIED;", 'FRESULT rr = FR_DENIED; f_unlink(ITEM_PARCEL_PATH ".bad");', 1), i)),
         ("reader maps an open error to empty", lambda g, p, i: (g, p.replace("if (st != SF_OK) return -1;", "if (st == SF_ERR_OPEN) return 1;\n  if (st != SF_OK) return -1;", 1), i)),
-        ("reader drops the f_stat gate", lambda g, p, i: (g, p.replace("f_stat(ITEM_PARCEL_PATH", "f_stat(ITEM_PARCEL_PATHX", 1), i)),
+        ("reader drops the f_stat gate", lambda g, p, i: (g, p.replace("f_stat(", "f_statx(", 1), i)),
         ("ip_entry_ok accepts two bits", lambda g, p, i: (g, p, i.replace("(d & (uint8_t)(d - 1u)) != 0", "0"))),
         ("ip_entry_ok accepts item 0", lambda g, p, i: (g, p, i.replace("e->item == 0", "0"))),
     ]
