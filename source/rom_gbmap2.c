@@ -654,3 +654,57 @@ bool rgm2_bg_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_
   if (!ev || !out5 || i >= ev->n_bgs) return false;
   return rdg(g, ev->bgs_off + (uint32_t)i * ROM_GBMAP2_BG_LEN, out5, ROM_GBMAP2_BG_LEN);
 }
+
+/* ---- P472-M1 part B: the save-flag readers ---------------------------------- */
+bool rgm2_object_flag(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag, uint8_t* type) {
+  uint8_t o[ROM_GBMAP2_OBJ_LEN];
+  if (flag) *flag = 0;
+  if (type) *type = 0;
+  if (!g || !flag || !type || !rgm2_object_event(g, ev, i, o)) return false;
+  *flag = rd16(o + 11);
+  *type = (uint8_t)(o[7] & 0x0Fu);
+  return true;
+}
+
+bool rgm2_itemball(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t* item, uint16_t* flag) {
+  uint8_t o[ROM_GBMAP2_OBJ_LEN], it;
+  if (item) *item = 0;
+  if (flag) *flag = 0;
+  if (!g || !ev || !item || !flag || !rgm2_object_event(g, ev, i, o)) return false;
+  if ((o[7] & 0x0Fu) != ROM_GBMAP2_TYPE_BALL) return false;
+  uint16_t f = rd16(o + 11);
+  if (f == ROM_GBMAP2_NOFLAG) return false;                 /* nothing hides it */
+  if (!rdg(g, fileoff(ev->obj_bank, rd16(o + 9)), &it, 1)) return false;
+  *item = it; *flag = f;
+  return true;
+}
+
+bool rgm2_trainer(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag, uint8_t* tgroup, uint8_t* tid) {
+  uint8_t o[ROM_GBMAP2_OBJ_LEN], h[4];
+  if (flag) *flag = 0;
+  if (tgroup) *tgroup = 0;
+  if (tid) *tid = 0;
+  if (!g || !ev || !flag || !tgroup || !tid || !rgm2_object_event(g, ev, i, o)) return false;
+  if ((o[7] & 0x0Fu) != ROM_GBMAP2_TYPE_TRAINER) return false;
+  if (!rdg(g, fileoff(ev->obj_bank, rd16(o + 9)), h, sizeof h)) return false;
+  uint16_t f = rd16(h);
+  if (f == ROM_GBMAP2_NOFLAG) return false;
+  *flag = f; *tgroup = h[2]; *tid = h[3];
+  return true;
+}
+
+bool rgm2_trainer_flag(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag) {
+  uint8_t tg, ti;
+  return rgm2_trainer(g, ev, i, flag, &tg, &ti);
+}
+
+bool rgm2_hidden_item(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t* item, uint16_t* flag) {
+  uint8_t b[ROM_GBMAP2_BG_LEN], d[3];
+  if (item) *item = 0;
+  if (flag) *flag = 0;
+  if (!g || !ev || !item || !flag || !rgm2_bg_event(g, ev, i, b)) return false;
+  if (b[2] != ROM_GBMAP2_BG_ITEM) return false;
+  if (!rdg(g, fileoff(ev->obj_bank, rd16(b + 3)), d, sizeof d)) return false;
+  *flag = rd16(d); *item = d[2];
+  return true;
+}

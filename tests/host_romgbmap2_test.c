@@ -640,6 +640,202 @@ static void test_x2_game(const char* rom_file, const char* name, const char* sym
   free(m.buf);
 }
 
+
+/* ===================== P472-M1 part B: the save-flag readers ===================== *
+ * ORACLE (independent of rgm2_events and of the readers): every `<Name>_MapEvents` label of the decomp's symbol file
+ * is one map's events block (368 on Gold, 388 on Crystal = the map_const lines of constants/map_constants.asm);
+ * this test decodes each block with its OWN byte walk (2 header bytes, then count + 5 B warps, count + 8 B coords,
+ * count + 5 B bg events, count + 13 B objects) and counts item balls / trainers / hidden items from the bytes.
+ * Flag numbers come from counting constants/event_flags.asm (const +1, const_skip +1, const_next N = N). */
+static bool sym_next(FILE* f, uint32_t* off, char* name, size_t ncap) {
+  char line[256];
+  while (fgets(line, sizeof line, f)) {
+    unsigned bank, addr; char nm[128];
+    if (sscanf(line, "%x:%x %127s", &bank, &addr, nm) != 3) continue;
+    *off = (addr < 0x4000u) ? addr : bank * 0x4000u + (addr - 0x4000u);
+    snprintf(name, ncap, "%s", nm);
+    return true;
+  }
+  return false;
+}
+
+static int flag_num(const char* asmpath, const char* want) {
+  FILE* f = fopen(asmpath, "r");
+  char line[256];
+  int v = 0, hit = -1;
+  if (!f) return -1;
+  size_t wl = strlen(want);
+  while (fgets(line, sizeof line, f)) {
+    const char* p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!strncmp(p, "const_skip", 10)) { v++; continue; }
+    if (!strncmp(p, "const_next ", 11)) { v = atoi(p + 11); continue; }
+    if (strncmp(p, "const ", 6)) continue;
+    p += 6;
+    if (!strncmp(p, want, wl) && (p[wl] == 0 || p[wl] == '\n' || p[wl] == ' ' || p[wl] == ';' || p[wl] == '\r')) hit = v;
+    v++;
+  }
+  fclose(f);
+  return hit;
+}
+
+typedef struct { int blocks, balls, trainers, hidden, people; } OracleCounts;
+
+static OracleCounts oracle_counts(const Mem* m, const char* sympath) {
+  OracleCounts c; memset(&c, 0, sizeof c);
+  FILE* f = fopen(sympath, "r");
+  uint32_t off; char name[128];
+  if (!f) return c;
+  while (sym_next(f, &off, name, sizeof name)) {
+    size_t n = strlen(name);
+    if (n < 10 || strcmp(name + n - 10, "_MapEvents") != 0) continue;
+    uint32_t p = off + 2u;
+    uint32_t nw = m->buf[p++]; p += nw * 5u;
+    uint32_t nc = m->buf[p++]; p += nc * 8u;
+    uint32_t nb = m->buf[p++];
+    for (uint32_t i = 0; i < nb; i++) if (m->buf[p + i * 5u + 2u] == 7u) c.hidden++;
+    p += nb * 5u;
+    uint32_t no = m->buf[p++];
+    for (uint32_t i = 0; i < no; i++) {
+      const uint8_t* o = m->buf + p + i * 13u;
+      unsigned t = o[7] & 0x0Fu;
+      unsigned fl = o[11] | ((unsigned)o[12] << 8);
+      if (t == 1u && fl != 0xFFFFu) c.balls++;
+      else if (t == 2u) c.trainers++;
+      else if (t != 1u && fl != 0xFFFFu) c.people++;
+    }
+    c.blocks++;
+  }
+  fclose(f);
+  return c;
+}
+
+/* Walk every map the located tables define; calls back per map with its events. */
+typedef struct { int balls, trainers, hidden, people; } ReaderCounts;
+
+static void reader_counts(const RomGbMap2* g, Mem* m, ReaderCounts* rc,
+                          void (*each)(void* u, const RomGbMap2* g, uint8_t gr, uint8_t nu, const GbMap2Events* ev), void* u) {
+  uint32_t counts[64];
+  memset(rc, 0, sizeof *rc);
+  derive_group_counts(m, g, counts);
+  for (uint32_t gi = 0; gi < g->n_groups; gi++)
+    for (uint32_t n = 1; n <= counts[gi]; n++) {
+      GbMap2Events ev; uint8_t item, tg, ti, ty; uint16_t fl;
+      if (!rgm2_events(g, (uint8_t)(gi + 1), (uint8_t)n, &ev)) continue;
+      for (uint8_t i = 0; i < ev.n_objs; i++) {
+        if (rgm2_itemball(g, &ev, i, &item, &fl)) rc->balls++;
+        else if (rgm2_trainer(g, &ev, i, &fl, &tg, &ti)) rc->trainers++;
+        else if (rgm2_object_flag(g, &ev, i, &fl, &ty) && ty != 1u && ty != 2u && fl != 0xFFFFu) rc->people++;
+      }
+      for (uint8_t i = 0; i < ev.n_bgs; i++) if (rgm2_hidden_item(g, &ev, i, &item, &fl)) rc->hidden++;
+      if (each) each(u, g, (uint8_t)(gi + 1), (uint8_t)n, &ev);
+    }
+}
+
+typedef struct {
+  uint32_t want_events_off;   /* Route 29 / Route 30 events block (sym) */
+  int ball_flag, trainer_flag, hidden_flag;
+  uint32_t ball_item_off, trainer_hdr_off, hidden_data_off;
+  int found_ball, found_trainer, found_hidden, ball_in_route29;
+  uint8_t ball_item, hid_item;
+} Spot;
+
+static void spot_each(void* u, const RomGbMap2* g, uint8_t gr, uint8_t nu, const GbMap2Events* ev) {
+  Spot* sp = (Spot*)u;
+  (void)gr; (void)nu;
+  for (uint8_t i = 0; i < ev->n_objs; i++) {
+    uint8_t it, tg, ti, o[13]; uint16_t fl;
+    if (rgm2_itemball(g, ev, i, &it, &fl) && (int)fl == sp->ball_flag) {
+      sp->found_ball++; sp->ball_item = it;
+      if (ev->events_off == sp->want_events_off) sp->ball_in_route29 = 1;
+      if (rgm2_object_event(g, ev, i, o)) {
+        uint32_t so = (uint32_t)ev->obj_bank * 0x4000u + (uint32_t)((o[9] | (o[10] << 8)) - 0x4000u);
+        if (so != sp->ball_item_off) sp->found_ball += 100;   /* script pointer must land on the sym label */
+      }
+    }
+    if (rgm2_trainer(g, ev, i, &fl, &tg, &ti) && (int)fl == sp->trainer_flag) {
+      sp->found_trainer++;
+      if (rgm2_object_event(g, ev, i, o)) {
+        uint32_t so = (uint32_t)ev->obj_bank * 0x4000u + (uint32_t)((o[9] | (o[10] << 8)) - 0x4000u);
+        if (so != sp->trainer_hdr_off) sp->found_trainer += 100;
+      }
+    }
+  }
+  for (uint8_t i = 0; i < ev->n_bgs; i++) {
+    uint8_t it, b[5]; uint16_t fl;
+    if (rgm2_hidden_item(g, ev, i, &it, &fl) && (int)fl == sp->hidden_flag) {
+      sp->found_hidden++; sp->hid_item = it;
+      if (rgm2_bg_event(g, ev, i, b)) {
+        uint32_t so = (uint32_t)ev->obj_bank * 0x4000u + (uint32_t)((b[3] | (b[4] << 8)) - 0x4000u);
+        if (so != sp->hidden_data_off) sp->found_hidden += 100;
+      }
+    }
+  }
+}
+
+static void test_p472_flags(const char* rom_file, const char* name, const char* sympath,
+                            const char* flagspath, const char* mapconstpath, int want_maps) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch)) { chk(name, "open", 0); free(m.buf); return; }
+
+  /* map count: the structural walk, the symbol file's _MapEvents labels and the decomp's map_const lines agree */
+  uint32_t gc[64];
+  uint32_t total_maps = derive_group_counts(&m, &g, gc);
+  int mapconst = 0;
+  { FILE* f = fopen(mapconstpath, "r"); char line[256];
+    if (f) { while (fgets(line, sizeof line, f)) if (!strncmp(line, "\tmap_const ", 11)) mapconst++; fclose(f); } }
+  OracleCounts oc = oracle_counts(&m, sympath);
+  printf("  [%s] maps: rom walk %u, _MapEvents labels %d, map_const lines %d\n", name, total_maps, oc.blocks, mapconst);
+  chk(name, "map count == the _MapEvents labels", (int)total_maps == oc.blocks);
+  chk(name, "map count == map_const lines", (int)total_maps == mapconst);
+  chk(name, "map count == the pinned total", (int)total_maps == want_maps);
+
+  /* totals */
+  Spot sp; memset(&sp, 0, sizeof sp);
+  sp.ball_flag = flag_num(flagspath, "EVENT_ROUTE_29_POTION");
+  sp.trainer_flag = flag_num(flagspath, "EVENT_BEAT_YOUNGSTER_JOEY");
+  sp.hidden_flag = flag_num(flagspath, "EVENT_ROUTE_30_HIDDEN_POTION");
+  chk(name, "flag numbers found in event_flags.asm", sp.ball_flag > 0 && sp.trainer_flag > 0 && sp.hidden_flag > 0);
+  chk(name, "route29 events sym", sym_off(sympath, "Route29_MapEvents", &sp.want_events_off));
+  chk(name, "route29 potion sym", sym_off(sympath, "Route29Potion", &sp.ball_item_off));
+  chk(name, "joey trainer sym", sym_off(sympath, "TrainerYoungsterJoey", &sp.trainer_hdr_off));
+  chk(name, "route30 hidden potion sym", sym_off(sympath, "Route30HiddenPotion", &sp.hidden_data_off));
+  ReaderCounts rc;
+  reader_counts(&g, &m, &rc, spot_each, &sp);
+  printf("  [%s] item balls %d (oracle %d)  trainers %d (%d)  hidden %d (%d)  people %d (%d)\n", name,
+         rc.balls, oc.balls, rc.trainers, oc.trainers, rc.hidden, oc.hidden, rc.people, oc.people);
+  chk(name, "item balls == oracle count", rc.balls == oc.balls && rc.balls > 50);
+  chk(name, "trainers == oracle count", rc.trainers == oc.trainers && rc.trainers > 100);
+  chk(name, "hidden items == oracle count", rc.hidden == oc.hidden && rc.hidden > 30);
+  chk(name, "people == oracle count", rc.people == oc.people && rc.people > 100);
+
+  /* spot rows: Route 29's Potion ball, Youngster Joey, Route 30's hidden Potion: flag, script pointer, item */
+  chk(name, "spot item ball: one row, flag EVENT_ROUTE_29_POTION, in Route 29, script ptr on its label",
+      sp.found_ball == 1 && sp.ball_in_route29);
+  chk(name, "spot item ball: item == the label's data byte", sp.ball_item == m.buf[sp.ball_item_off] && sp.ball_item != 0);
+  chk(name, "spot trainer: flag EVENT_BEAT_YOUNGSTER_JOEY, header on its label",
+      sp.found_trainer == 1 && (m.buf[sp.trainer_hdr_off] | (m.buf[sp.trainer_hdr_off + 1] << 8)) == sp.trainer_flag);
+  chk(name, "spot hidden item: flag EVENT_ROUTE_30_HIDDEN_POTION, bg script ptr on its label, item == data byte 2",
+      sp.found_hidden == 1 && sp.hid_item == m.buf[sp.hidden_data_off + 2]);
+
+  /* refusals */
+  GbMap2Events ev; uint8_t it = 7; uint16_t fl = 7, fl2; uint8_t ty;
+  chk(name, "events (24,4)", rgm2_events(&g, 24, 4, &ev));
+  chk(name, "no item ball past the object count", !rgm2_itemball(&g, &ev, ev.n_objs, &it, &fl) && it == 0 && fl == 0);
+  chk(name, "no hidden item past the bg count", !rgm2_hidden_item(&g, &ev, ev.n_bgs, &it, &fl));
+  chk(name, "no trainer past the object count", !rgm2_trainer_flag(&g, &ev, ev.n_objs, &fl));
+  chk(name, "NBT object 0 is not a ball, trainer", !rgm2_itemball(&g, &ev, 0, &it, &fl) && !rgm2_trainer_flag(&g, &ev, 0, &fl));
+  chk(name, "NBT object 0 type read", rgm2_object_flag(&g, &ev, 0, &fl2, &ty));
+  chk(name, "NBT bg 0 is not a hidden item", ev.n_bgs > 0 && !rgm2_hidden_item(&g, &ev, 0, &it, &fl));
+  chk(name, "NULL guards", !rgm2_itemball(&g, 0, 0, &it, &fl) && !rgm2_trainer_flag(&g, &ev, 0, 0) && !rgm2_hidden_item(0, &ev, 0, &it, &fl));
+  free(m.buf);
+}
+
 int main(void) {
   test_one_rom("Gold.gbc", "Gold", 0x940ed, 0x156be, 26, 29, 368);
   test_one_rom("Crystal.gbc", "Crystal", 0x94000, 0x4d596, 26, 37, 388);
@@ -656,6 +852,11 @@ int main(void) {
   test_walkable("Crystal.gbc", "Crystal");
   test_colour("Gold.gbc", "Gold", 0x0b6ce, 0x0b75e, 0x02, 0x8010);
   test_colour("Crystal.gbc", "Crystal", 0x0b279, 0x0b319, 0x13, 0x4c011);
+
+  test_p472_flags("Gold.gbc", "Gold", "assets/upstream/pokegold/symbols/pokegold.sym",
+                  "assets/upstream/pokegold/constants/event_flags.asm", "assets/upstream/pokegold/constants/map_constants.asm", 368);
+  test_p472_flags("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/symbols/pokecrystal.sym",
+                  "assets/upstream/pokecrystal/constants/event_flags.asm", "assets/upstream/pokecrystal/constants/map_constants.asm", 388);
 
   if (!g_ran) { printf("host_romgbmap2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_romgbmap2_test: %d checks, %d failed\n", g_check, g_fail);
