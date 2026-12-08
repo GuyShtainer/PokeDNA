@@ -43,7 +43,10 @@ def latch_polled(t):
     rf = func_body(t, "render_full")
     return (rf.count("rp_sample();") >= 5 and "s_rp_latch = 0" in rf
             and "key_hit(KEY_FULL) | s_rp_latch" in t and "s_rp_latch = 0;" in t.split("key_hit(KEY_FULL) | s_rp_latch", 1)[1][:40]
-            and "REG_KEYINPUT" in func_body(t, "rp_sample"))
+            and "REG_KEYINPUT" in func_body(t, "rp_edges")
+            and "~key_curr_state()" in func_body(t, "rp_sample")
+            and "~key_curr_state()" not in func_body(t, "rp_sample_polled")
+            and t.count("s_vsync(); rp_sample_polled();") == 2)
 
 
 def restore_up_clean(t):
@@ -65,6 +68,10 @@ pin("render_full's wallpaper/stage polls remain (second mutant: strip render_ful
                .replace("  rp_sample();\n  artless_cells();\n  rp_sample();\n", "  artless_cells();\n", 1)
                .replace("  rp_sample();\n  blocked_cells", "  blocked_cells", 1)
                .replace("  rp_sample();\n  draw_box_banner", "  draw_box_banner", 1))
+pin("rp_sample masks keys tonc already saw down (modal dismiss press is not re-latched)", latch_polled,
+    lambda t: t.replace("rp_edges() & (u16)~key_curr_state()", "rp_edges()", 1))
+pin("the place-anim samples use the unmasked rp_sample_polled", latch_polled,
+    lambda t: t.replace("s_vsync(); rp_sample_polled();", "s_vsync(); rp_sample();"))
 pin("gbpc_restore_up has no SAVENOW / app_xfer_save_now and uses the GB SAVE FIRST lines", restore_up_clean,
     lambda t: t.replace("  GbscEntry e;\n  XrRestorePick pick = XR_PICK_NONE;",
                         "  GbscEntry e;\n  XrRestorePick pick = XR_PICK_NONE;\n  (void)PDNA_XFER_SAVENOW_L1; /* SAVENOW */\n", 1))

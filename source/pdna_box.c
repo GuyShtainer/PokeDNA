@@ -347,11 +347,17 @@ static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
  * latch into `fresh` and clears it. Two u16 statics, no allocation. */
 static u16 s_rp_latch, s_rp_prev;
 static bool s_rp_armed;   /* a drop armed the latch: the whole post-drop sequence (anim, commit, decode, repaint) is one blind window */
-static void __attribute__((noinline)) rp_sample(void) {
+static u16 rp_edges(void) {
   u16 now = (u16)(~REG_KEYINPUT & KEY_FULL);
-  s_rp_latch |= (u16)(now & (u16)~s_rp_prev);
+  u16 e = (u16)(now & (u16)~s_rp_prev);
   s_rp_prev = now;
+  return e;
 }
+/* A sample inside the blind window (no key_poll runs between samples): a key tonc's last poll already saw down belongs to
+ * a modal panel that ran inside the drop (its dismiss press), not to a blind press -- latching it re-fired the drop. */
+static void __attribute__((noinline)) rp_sample(void) { s_rp_latch |= (u16)(rp_edges() & (u16)~key_curr_state()); }
+/* A sample right after our own s_vsync (the place anims): that poll consumed the tonc edge, so latch it unmasked. */
+static void __attribute__((noinline)) rp_sample_polled(void) { s_rp_latch |= rp_edges(); }
 
 /* ---- procedural Emerald-PC chrome (colors decoded from the real wallpapers) ---- */
 
@@ -2935,7 +2941,7 @@ static void play_place_anim_down(BoxSource* src, int box, int slot) {
   for (int d = 0; d <= 8; d++) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync(); rp_sample();
+    boxoam_commit(); s_vsync(); rp_sample_polled();
   }
 }
 static void play_place_anim_up(BoxSource* src, int box, int slot) {
@@ -2944,7 +2950,7 @@ static void play_place_anim_up(BoxSource* src, int box, int slot) {
   for (int d = 8; d >= 0; d--) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync(); rp_sample();
+    boxoam_commit(); s_vsync(); rp_sample_polled();
   }
   boxoam_hand_pose(BOXOAM_POSE_NORMAL);
   boxoam_cursor_dy(0);
