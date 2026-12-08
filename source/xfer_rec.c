@@ -20,6 +20,7 @@ void xr_report_from_gbsc(const GbscMergeReport* g, XrMergeReport* x) {
   x->renamed = g->renamed;
   x->rename_refused = g->rename_refused;
   x->gb_item_ignored = g->gb_item_ignored;
+  x->item_taken_off = g->item_taken_off;   /* P471 B2-2 */
   x->level_from = g->level_from;
   x->level_to = g->level_to;
 }

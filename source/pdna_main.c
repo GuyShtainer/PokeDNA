@@ -4604,6 +4604,11 @@ static int xfermerge_build_rows(const XrMergeReport* rep, uint8_t dir, XferMerge
       xfermerge_setrow(rows[n].text, sizeof rows[n].text, PDNA_XFERMERGE_RO_ITEM_BACK);
       n++;
     }
+    if (rep->item_taken_off && n < XFERMERGE_MAX_ROWS) {   /* P471 B2-2: taken off in Gold; the Gen-3 mon returns without it */
+      rows[n].toggle = false;
+      xfermerge_setrow(rows[n].text, sizeof rows[n].text, PDNA_P471_ITEM_RETURN);
+      n++;
+    }
     if (n < XFERMERGE_MAX_ROWS) {   /* decision 7: always shown for XR_MERGE_UP */
       rows[n].toggle = false;
       xfermerge_setrow(rows[n].text, sizeof rows[n].text, PDNA_SIDECAR_L_EVS);
@@ -4642,6 +4647,11 @@ static int xfermerge_build_rows(const XrMergeReport* rep, uint8_t dir, XferMerge
     } else if (rep->gb_item_ignored && n < XFERMERGE_MAX_ROWS) {
       rows[n].toggle = false;
       xfermerge_setrow(rows[n].text, sizeof rows[n].text, PDNA_XFERMERGE_RO_ITEM_BACK);
+      n++;
+    }
+    if (rep->item_taken_off && n < XFERMERGE_MAX_ROWS) {   /* P471 B2-2 */
+      rows[n].toggle = false;
+      xfermerge_setrow(rows[n].text, sizeof rows[n].text, PDNA_P471_ITEM_RETURN);
       n++;
     }
     bool any_move_refused = rep->move_refused[0] || rep->move_refused[1] ||

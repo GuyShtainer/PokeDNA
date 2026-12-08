@@ -121,4 +121,8 @@ bool pdna_bank_serial_trusted(void);
  * re-zeroed on that path so a retry starts from the same state). */
 bool pdna_bank_put_cell(int box, int slot, const uint8_t cell80[80]);
 
+/* P471 B2-2: verified compare-and-swap of one Bank cell (see pdna_bank.c). True only when the slot held `expect80` and
+ * `new80` is saved on the card; false leaves the cell as it was (nothing changed, or the buffer reverted). */
+bool pdna_bank_swap_cell(int box, int slot, const uint8_t expect80[80], const uint8_t new80[80]);
+
 #endif /* PDNA_BANK_H */
