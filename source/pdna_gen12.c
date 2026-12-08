@@ -2103,6 +2103,7 @@ static bool gb_move_within_hook(int box, int slot, int dst_box) {
  * -- same "noinline sheds the big locals" reasoning as gb_persist's split for
  * bak[SF_PATH_MAX]. Decodes the mon's OWN GB nickname (never the converted Gen-3
  * record the grid shows -- the design forbids editing off of that). */
+static const char k_gb_release_perm[] = " - deleted permanently.";   /* S0-MOVE: P472 L1 AU1-15, width pinned in tests/host_p472l1_sites_test.py */
 static bool __attribute__((noinline))
 gb_release_confirm(uint8_t gen, const uint8_t* list, int box, int slot) {
   char name[GB_TEXT_MAX], l1[64];
@@ -2119,6 +2120,10 @@ gb_release_confirm(uint8_t gen, const uint8_t* list, int box, int slot) {
    * ASCII fallback (PDNA_GBEDIT_RELEASE_FALLBACK) is exactly 12 characters and never
    * needs the cut. */
   ui_truncate(l1, name[0] ? name : PDNA_GBEDIT_RELEASE_FALLBACK, 12);
+  /* P472 L1 (AU1-15): Gen 3's release confirm says "Deleted permanently." (pdna_main.c app_release); the name stays and the
+   * permanence rides the same wrapped line (the 2 x 184 px panel wraps a 12-column name + this tail onto two lines). */
+  _Static_assert(sizeof(l1) >= 12 + sizeof(k_gb_release_perm), "l1 holds a 12-column name plus the permanence tail");
+  strcat(l1, k_gb_release_perm);
   return app_confirm(PDNA_GBEDIT_RELEASE_TITLE, l1);
 }
 
@@ -5605,7 +5610,7 @@ static void __attribute__((noinline)) gb_flush_on_exit(void) {
 void pdna_gen12_history(void) {
   JaHist* rows = g_ed ? (JaHist*)(void*)gb12_arena_tail(sizeof(JaHist) * GB_HIST_ROWS) : 0;
   if (!rows) {
-    msg_wait("HISTORY", UI_WARN, g_ed ? "Not enough memory right now." : "History is off for this save.", g_ed ? 0 : "(read-only mount.)");
+    msg_wait("HISTORY", UI_WARN, g_ed ? "Not enough memory right now." : "History is off for this save.", g_ed ? 0 : "(read-only card, or no journal.)");   /* P472 L1 (AU1-16): the Gen-3 screen's own second line (pdna_hist.c) */
     return;
   }
   pdna_history_screen_rows(rows, GB_HIST_ROWS);
@@ -6701,6 +6706,11 @@ static void gb_nav_from_start(Gb12Mount* m, GbSession* ro) {
      * NV_TRAINER/NV_BAG/NV_CLOCK sibling literal). */
     if (gs) pdna_gbdex(gs, ed && app_can_edit());
     else    (void)gb_info_page(m);
+  } else if (nv == NV_PARTY) {
+    /* P472 L1 (AU1-03): the Gen-3 Party row opens the party over the PC box; the GB twin
+     * re-opens the grid on the party pseudo-box (the last box). gb_session_core re-derives
+     * the BoxSource from m->ui_box right after this menu returns, so setting it is the whole job. */
+    m->ui_box = m->party_box;
   } else if (nv == NV_BANK) {
     /* BACKLOG #120 S2: the Bank is reachable from the START menu too, not only the
      * bank_edge UP hop -- no g_ed needed (unlike every real-art screen above, the

@@ -6793,7 +6793,13 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
     /* BACKLOG #120 S2 F1: an empty Bank cell in a GB session now legitimately has
      * n == 0 (neither CREATE nor PASTE HERE offered) -- deny audibly so A is not a
      * silent no-op, matching every other refused action in this tree. */
-    if (n == 0) { snd_deny(); return false; }             /* empty party slot, nothing to paste */
+    if (n == 0) {                                          /* empty party slot, nothing to paste */
+      snd_deny();
+      /* P472 L1 (AU1-06): a GB session says why, so A is not a silent no-op; the Gen-3 path (app_save_kind() < SE_KIND_GEN1)
+       * never gets here with a CREATE row, and an empty Gen-3 party slot stays silent as before. */
+      if (app_save_kind() >= SE_KIND_GEN1) msg_wait(PDNA_EMPTY_GBBANK_TITLE, UI_DIM, PDNA_EMPTY_GBBANK_L1, PDNA_EMPTY_GBBANK_L2);
+      return false;
+    }
   }
   lab[n]=PDNA_LBL_CANCEL; act[n++]=A_CANCEL;
 
@@ -10935,6 +10941,8 @@ void app_nav_settings(void) { pdna_settings(); }
  * dialog TITLE reads badly wrapped, so this is a tighter self-imposed budget, same as
  * every other short title this screen family already uses ("READ-ONLY", "NO ROOM",
  * ...). The reason line is nav_avail_why()'s own <= 30-char string (host-tested). */
+_Static_assert(SE_KIND_RS == 0 && SE_KIND_EM == 1 && SE_KIND_FRLG == 2 && SE_KIND_GEN1 == 3 && SE_KIND_GEN2 == 4,
+               "app_nav_refuse k_nav_title is indexed by SeSaveKind");
 void app_nav_refuse(int nv_item, int save_kind) {
   NavAvail av = nav_avail(nv_item, save_kind);
   const char* why = nav_avail_why(nv_item, save_kind);
@@ -10942,7 +10950,7 @@ void app_nav_refuse(int nv_item, int save_kind) {
     /* Review D3: both callers only get here having already decided they cannot
      * dispatch, so NAV_OK / a missing table entry means "I have no message", never
      * "fine". Silence is the exact bug #58 fixed -- say something generic instead. */
-    snd_deny(); msg_wait("COMING SOON", UI_DIM, "Not available here yet.", 0); return;
+    snd_deny(); msg_wait(PDNA_NAV_T_SOON, UI_DIM, PDNA_NAV_SOON_L1, 0); return;
   }
   if (av == NAV_BANK_ONLY) {
     /* BACKLOG #239: this row was wired and was deliberately removed (a concurrent
@@ -10953,21 +10961,16 @@ void app_nav_refuse(int nv_item, int save_kind) {
      * the menu itself (NAV_ALL_AVAILABLE, nav_menu() never dims this row) -- only
      * pressing A shows this, exactly the #58 fix this must not regress. */
     snd_deny();
-    msg_wait("BANK ONLY", UI_DIM, "Open the GB save on its own,", "send it to the Bank, come back.");
+    msg_wait(PDNA_NAV_T_BANK, UI_DIM, PDNA_NAV_BANK_L1, PDNA_NAV_BANK_L2);
     return;
   }
-  const char* title;
-  if (av == NAV_COMING_SOON) {
-    title = "COMING SOON";
-  } else {
-    switch (save_kind) {
-      case SE_KIND_GEN1: title = "NOT IN GEN 1"; break;
-      case SE_KIND_GEN2: title = "NOT IN GEN 2"; break;
-      case SE_KIND_FRLG: title = "NOT IN FRLG";  break;
-      case SE_KIND_RS:   title = "NOT IN RS";    break;
-      case SE_KIND_EM:   title = "NOT IN EM";    break;
-      default:           title = "UNAVAILABLE";  break;
-    }
+  const char* title = PDNA_NAV_T_SOON;
+  if (av != NAV_COMING_SOON) {
+    /* P472 L1 (AU1-07): the one kind -> title table; indexed by SeSaveKind (RS, EM, FRLG, GEN1, GEN2). */
+    static const char* const k_nav_title[] = { PDNA_NAV_T_NOT_RS, PDNA_NAV_T_NOT_EM, PDNA_NAV_T_NOT_FRLG,
+                                               PDNA_NAV_T_NOT_G1, PDNA_NAV_T_NOT_G2 };
+    title = (save_kind >= 0 && save_kind < (int)(sizeof k_nav_title / sizeof k_nav_title[0]))
+          ? k_nav_title[save_kind] : PDNA_NAV_T_UNAVAIL;
   }
   snd_deny();
   msg_wait(title, UI_DIM, why, 0);
