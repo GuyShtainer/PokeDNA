@@ -172,11 +172,14 @@ void __attribute__((noinline)) pdna_native_cell_decode(const uint8_t* cell, PkMo
  * Bank->PC deferred delete must still draw BLANK, exactly like a plain Gen-3 mon does,
  * which only holds if hide_pending sees (and can blank) the slot the native pass just
  * wrote. `hint` may be NULL. */
+static void rp_sample(void);   /* P471 K: defined with s_vsync below */
 static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon out[G3_BOX_SLOTS], uint8_t* hint) {
   pk_decode_box_raw(recs, out);
   if (hint) memset(hint, 0, G3_BOX_SLOTS);
+  rp_sample();                                                    /* P471 K: the post-drop decode is part of the blind window */
   for (int s = 0; s < G3_BOX_SLOTS; s++)
     if (bc_is_native(recs + (uint32_t)s * 80)) pdna_native_cell_decode(recs + (uint32_t)s * 80, &out[s], hint ? &hint[s] : 0);
+  rp_sample();
   if (src->is_bank) app_bank_hide_pending(box, out);              /* LAST — pdna_main.c:2158 */
 }
 /* P471 A (2880): the cell class of one raw record. A native Bank cell is never BAD/DMG (it decodes through
@@ -192,6 +195,7 @@ static G3CellClass box_cell_class(const uint8_t* rec80) {
 #define BOXF_DMG 0x80u
 static void box_mark_classes(const uint8_t* recs) {
   for (int s = 0; s < G3_BOX_SLOTS; s++) {
+    rp_sample();
     g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG));
     if (g_box[s].species && !g_box[s].isBadEgg) continue;
     G3CellClass c = box_cell_class(recs + (uint32_t)s * 80);
@@ -335,6 +339,25 @@ void pdna_box_clear_carry(void) {
 }
 
 static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
+
+/* P471 K (3410): the box repaint (render_full and what it calls) is CPU-bound for ~31 frames with NO s_vsync, so no
+ * key_poll runs and a press that begins and ends inside it is never seen (B after a swap drop was lost). rp_sample()
+ * reads REG_KEYINPUT directly (NOT key_poll: that would consume the tonc prev/curr edges, e.g. a SELECT release the
+ * chord logic acts on) and latches every key that goes up->down since the previous sample; the box main loop ORs the
+ * latch into `fresh` and clears it. Two u16 statics, no allocation. */
+static u16 s_rp_latch, s_rp_prev;
+static bool s_rp_armed;   /* a drop armed the latch: the whole post-drop sequence (anim, commit, decode, repaint) is one blind window */
+static u16 rp_edges(void) {
+  u16 now = (u16)(~REG_KEYINPUT & KEY_FULL);
+  u16 e = (u16)(now & (u16)~s_rp_prev);
+  s_rp_prev = now;
+  return e;
+}
+/* A sample inside the blind window (no key_poll runs between samples): a key tonc's last poll already saw down belongs to
+ * a modal panel that ran inside the drop (its dismiss press), not to a blind press -- latching it re-fired the drop. */
+static void __attribute__((noinline)) rp_sample(void) { s_rp_latch |= (u16)(rp_edges() & (u16)~key_curr_state()); }
+/* A sample right after our own s_vsync (the place anims): that poll consumed the tonc edge, so latch it unmasked. */
+static void __attribute__((noinline)) rp_sample_polled(void) { s_rp_latch |= rp_edges(); }
 
 /* ---- procedural Emerald-PC chrome (colors decoded from the real wallpapers) ---- */
 
@@ -944,6 +967,7 @@ static void draw_wallpaper(int wp, int x, int y, int w, int h) {
     int last_idx = -1;                 /* consecutive same-tile cells skip the re-stage */
     for (int ty = 0; ty < 18 && !dirty; ty++)
       for (int tx = 0; tx < 20; tx++) {
+        rp_sample();                   /* P471 K: one sample per tile of the 360-tile repaint */
         int idx = s_wp_map[ty * 20 + tx];
         if (idx != last_idx) {
           int r = wp_copy_verified(s_wp_tile, tiles + (uint32_t)idx * 64, 64);
@@ -1481,18 +1505,16 @@ gbpc_restore_up(const uint8_t g3_rec80[80], uint8_t target_gen, uint8_t out_cell
   uint32_t len = 0;
   uint64_t key = xr_key_g3(g3_rec80);
 
-  /* BACKLOG #206 review R1: pick loop + RESTORED/PENDING refusals moved to
+  /* BACKLOG #206 review R1: pick + RESTORED/PENDING refusals moved to
    * source/xfer_rec.c's xr_restore_pick_basic (see its contract comment) --
    * behaviour byte-identical, same S150-9 decision 8 tiebreak/order.
-   * BACKLOG #175c: bounded 2-attempt loop (golden rule 2's provable bound) --
-   * attempt 0 may offer SAVE NOW? on a PENDING pick and re-read once (attempt 1)
-   * so a successful promotion falls through into the SAME restore flow below
-   * instead of a second copy of it; attempt 1 never offers again (decision 9:
-   * only one unpromoted transfer can ever exist, so a re-read that is STILL
-   * PENDING after a verified save-now is a real refusal, not a retry loop). */
+   * P471 K (2810): the lookup runs ONCE. This function runs only in a Game Boy session
+   * (drop_held_down_g3 passes app_gb_session_gen()), where a PENDING entry's promotion
+   * needs the GEN-3 save open -- a SAVE NOW? here could not promote it (the offer was dead);
+   * the PENDING refusal below is the only path and says so. */
   GbscEntry e;
   XrRestorePick pick = XR_PICK_NONE;
-  for (int attempt = 0; attempt < 2; attempt++) {
+  {
     SfStatus rst = xr_open(key, buf, sizeof buf, &len, NULL);
     if (rst == SF_ERR_OPEN) return 0;         /* no ledger entry -- an ordinary Gen-3 mon */
     if (rst != SF_OK) {
@@ -1502,29 +1524,9 @@ gbpc_restore_up(const uint8_t g3_rec80[80], uint8_t target_gen, uint8_t out_cell
     int count = gbsc_count(buf, len);
     if (count < 0) { log_line("bank: restore lookup: ledger file failed to validate"); return -1; }
     /* #270: only an original of the TARGET save's generation may come home -- checked
-     * before ANY screen (a Gen-1 original must not raise SAVE NOW? or a wall for a
-     * Gen-2 drop); a mismatch is the plain conversion. */
+     * before ANY screen; a mismatch is the plain conversion. */
     if (xr_home_gen(buf, len, count) != target_gen) return 0;
     pick = xr_restore_pick_basic(buf, len, count, &e);
-    /* BACKLOG #175c review D2: only offer SAVE NOW? when THIS session's own
-     * unpromoted transfer (g_xd_key/g_xd_idx) is the entry blocking us -- a PENDING
-     * entry left by an EARLIER session can never be promoted (app_xfer_promote()
-     * only ever acts on the RAM key), so offering here would run a real verified
-     * app_commit_pc() and then report PDNA_XFER_NOTSAVED_* regardless. Falling
-     * through with pick still XR_PICK_REFUSE_PENDING reaches the honest SAVE FIRST
-     * wall below instead. */
-    if (pick != XR_PICK_REFUSE_PENDING || attempt == 1 || !app_xfer_pending_is(key)) break;
-    log_line("bank: restore: entry still PENDING -- offering SAVE NOW? instead of the flat wall");
-    boxoam_suspend();
-    char l1[64];
-    siprintf(l1, "%s %s", PDNA_XFER_SAVENOW_L1, PDNA_XFER_SAVENOW_L2);
-    bool yes = app_confirm(PDNA_XFER_SAVENOW_TITLE, l1);       /* A = save now, B = no */
-    bool ok  = yes && app_xfer_save_now();  /* the helper shows its own NOTSAVED on failure */
-    boxoam_resume();
-    if (!ok) { snd_deny(); return -2; }     /* the helper/confirm already said why */
-    /* saved -- loop once more to re-read the now-promoted entry (crosses the SAME
-     * xr_open()/xr_restore_pick_basic() this function already used, never a second
-     * implementation). */
   }
   if (pick == XR_PICK_NONE) return 0;         /* only Gen-3-home entries (or none) -- already exact */
   if (pick == XR_PICK_REFUSE_RESTORED) {
@@ -1535,13 +1537,12 @@ gbpc_restore_up(const uint8_t g3_rec80[80], uint8_t target_gen, uint8_t out_cell
     return 0;
   }
   if (pick == XR_PICK_REFUSE_PENDING) {
-    /* BACKLOG #175c: still PENDING after a VERIFIED save-now -- decision 9 says
-     * this cannot be the same entry (one unpromoted transfer at a time), so this
-     * is a genuine second refusal, not the flat wall this lane replaced. */
-    log_line("bank: restore: entry still PENDING after save-now -- refusing");
+    /* P471 K (2810): the original's transfer is still unsaved and only the Gen-3 save can
+     * promote it, which a Game Boy session cannot do: the wall names that route. */
+    log_line("bank: restore: entry still PENDING -- refusing (open the Gen-3 save and save it)");
     boxoam_suspend();
     snd_deny();
-    msg_wait(PDNA_XFER_SAVEFIRST_TITLE, UI_WARN, PDNA_XFER_SAVEFIRST_L1, PDNA_XFER_SAVEFIRST_L2);
+    msg_wait(PDNA_XFER_SAVEFIRST_TITLE, UI_WARN, PDNA_XFER_SAVEFIRST_GB_L1, PDNA_XFER_SAVEFIRST_GB_L2);
     boxoam_resume();
     return -2;
   }
@@ -2498,6 +2499,7 @@ static void artless_cells(void) {
    * fetch failed (stack gate refusal, an undecodable species) leaves its s_era_drawn
    * bit clear and still gets the chip below, same as before this fix. */
   for (int i = 0; i < 30; i++) {
+    rp_sample();
     if (!g_box[i].species) continue;
     if (s_era_drawn & (1u << i)) continue;  /* era_cells() already drew a real picture here */
     int cx = GRID_X + (i % COLS) * CELL_W, cy = GRID_Y + (i / COLS) * CELL_H;
@@ -2819,7 +2821,7 @@ static void era_cells(void) {
      * that no longer has art to show — an empty cell holding a real Pokemon. Handing every
      * marked cell back to the OAM layer up front makes that unrepresentable. */
     for (int i = 0; i < G3_BOX_SLOTS; i++) era_cell_icon_back(i);
-    for (int i = 0; i < G3_BOX_SLOTS; i++) era_cell_draw(i);
+    for (int i = 0; i < G3_BOX_SLOTS; i++) { era_cell_draw(i); rp_sample(); }
     gb_art_batch_end(&bt);
     perf_rep_end(PERF_REP_MON);
   }
@@ -2847,7 +2849,7 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
   char bn[12], bnocc[24], bnum[6];
   src->get_name(box, bn);
   int occ = 0;
-  for (int s = 0; s < 30; s++) if (g_box[s].species) occ++;
+  for (int s = 0; s < 30; s++) if (g_box[s].species || box_cell_protected(s)) occ++;   /* P471 K (A-6): a Bad Egg / damaged cell is occupied */
   /* box+1: this file's `box` is the zero-based index everywhere, and this banner is
    * the ONLY box identifier on screen (there is no box-select screen in this app), so
    * the ordinal it shows has to be right. The one slot with no ordinal at all is the
@@ -2897,11 +2899,13 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
  * by the GPU — so `moving` only affects the footer/sprite state, not the BG. With
  * clear=false it repaints OVER the current screen (no black flash) to wipe a modal. */
 static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, bool clear) {
+  if (!s_rp_armed) { s_rp_latch = 0; s_rp_prev = (u16)key_curr_state(); }   /* P471 K: a plain repaint's blind window starts here; a drop's started earlier */
   if (clear) ui_clear();
   draw_tab(0, PANEL_W + 1, "PKMN DATA", s_tab_focus < 0 || s_tab_focus == 0);
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
   draw_tab(PANEL_W + 93, UI_SCR_W - (PANEL_W + 93), "SAVE", s_tab_focus == 2);
   draw_left((on_title && s_tab_focus < 0) ? 0 : &g_box[cur]);   /* see draw_box_banner */
+  rp_sample();
 
 #ifdef PDNA_DELTA
   /* BACKLOG #292 (delta vehicle ONLY): the 2 px gutter between the panel (0..PANEL_W-1) and the wallpaper
@@ -2914,10 +2918,14 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
    * first so s_era_drawn is populated for THIS box before artless_cells() reads it
    * to decide, per cell, whether the chip is still needed. */
   era_cells();                  /* each cell in the art of the era it came from */
+  rp_sample();
   artless_cells();
+  rp_sample();
+  rp_sample();                  /* the cell passes above are the long ones; banner/footer below are short */
   blocked_cells(src, box);      /* BACKLOG #200 F1: mark cells past this source's capacity */
   draw_box_banner(src, box, on_title);
   draw_footer(src, box, footer_undo(src), on_title, moving);
+  rp_sample();
 
   oam_sync(cur, on_title, box, src->is_bank);        /* icons + cursor + carry + markers */
 }
@@ -2932,7 +2940,7 @@ static void play_place_anim_down(BoxSource* src, int box, int slot) {
   for (int d = 0; d <= 8; d++) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync();
+    boxoam_commit(); s_vsync(); rp_sample_polled();
   }
 }
 static void play_place_anim_up(BoxSource* src, int box, int slot) {
@@ -2941,7 +2949,7 @@ static void play_place_anim_up(BoxSource* src, int box, int slot) {
   for (int d = 8; d >= 0; d--) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync();
+    boxoam_commit(); s_vsync(); rp_sample_polled();
   }
   boxoam_hand_pose(BOXOAM_POSE_NORMAL);
   boxoam_cursor_dy(0);
@@ -5179,7 +5187,7 @@ int pdna_box(BoxSource* src) {
                            if (!s_holding)
                              boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr)); }
          boxoam_commit();                       /* flush the OAM shadow in the vblank window */
-         fresh = key_hit(KEY_FULL);
+         fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0; s_rp_armed = false;   /* P471 K: presses the blind window saw */
          { u16 cf = (u16)fresh;                  /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
            cev = chord_frame(&chord, (u16)key_curr_state(), (u16)fresh, chord_live, &cf); fresh = cf; }
          k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
@@ -5294,12 +5302,16 @@ int pdna_box(BoxSource* src) {
         }
       }
       else if (k & KEY_A) {                          /* drop / swap onto the cursor cell */
+        s_rp_latch = 0; s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_armed = true;   /* P471 K (3410): the drop's blind window starts */
         play_place_anim_down(src, box, cur);         /* fist + mon settle onto the cell */
-        bool done; app_step_begin("Box move"); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
+        bool done; app_step_begin("Box move"); rp_sample(); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
         (void)done;                                  /* a cross-scope copy may have shown a confirm dialog */
+        rp_sample();
         box_decode(src, recs, box); s_oam_reload = true;
+        rp_sample();
         play_place_anim_up(src, box, cur);           /* open hand (or swapped mon) rises */
         app_step_end();                              /* #300: the deferred stage runs AFTER the animation, not mid-drop */
+        rp_sample();
         need_full = true; paint_over = true;         /* repaint OVER: no black flash */
       }
       else if ((k & (KEY_L | KEY_R)) && nb > 1) {    /* carry to the next/prev box (even a FULL one) */

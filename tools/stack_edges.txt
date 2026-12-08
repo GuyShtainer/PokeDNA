@@ -492,7 +492,7 @@ BoxXferOps.accept_down @12 in bank_down_dispatch,bank_down_dispatch.constprop.0,
 # 4107-4118/4431-4432) is the SAME AppCommitFn class as BoxSource.commit above, but it is
 # NOT a struct-field load (it's a parameter carried in a register/stack slot across the
 # function), so it is declared by SITE COUNT instead of by offset: app_mon_menu has 3
-# distinct `commit(...)` call sites today (artless/normal: 3; delta-artless disassembles to 4 -- hence `delta-artless=4`, P450 F1) (the A_TAKEITEM/A_GIVEITEM cases plus one more
+# distinct `commit(...)` call sites today (declared argsites=3; the normal-artless build disassembles to 4 and delta-artless to 5 -- hence `nor-artless=4 delta-artless=5`, P450 F1 / P471 A) (the A_TAKEITEM/A_GIVEITEM cases plus one more
 # app_commit_with_dex instantiation the compiler didn't merge); app_paste_gb_merge has 1.
 # P471 A: GCC inlining variance of app_commit_with_dex copies, no new commit() path.
 app_mon_menu argsites=3 nor-artless=4 delta-artless=5 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
@@ -2225,12 +2225,12 @@ fw_prog argsites=1 -> fuse_progress
 # pcp_open_party_strip's first statement returns on is_bank (pdna_box.c). The PC path
 # (main > ... > pdna_box > pcp_open_party_strip, is_bank false) is NOT under pdna_bank_show
 # and stays counted. If either line moves the walker fails loudly: update the line number.
-denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_box.c:4776 token=if (src->is_bank) { snd_deny(); return; }
+denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_box.c:4830 token=if (src->is_bank) { snd_deny(); return; }
 denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_bank.c:1128 token=s.is_bank    = true;
 # Second false Bank edge, same pattern: pdna_box's carry-mode PARTY-tab A press opens
 # party_strip_overlay directly (pdna_box.c, the call right under this guard), and the guard
 # requires !src->is_bank. Same pdna_bank.c proof (the Bank's source is_bank = true).
-denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5200 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
+denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5254 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
 denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_bank.c:1128 token=s.is_bank    = true;
 
 # P470-WORDING B472: draw_footer's title legend asks the same gates the key handlers do (title_a_ok / title_sel_ok, inlined):
