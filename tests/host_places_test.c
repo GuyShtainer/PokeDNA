@@ -109,7 +109,9 @@ int main(void) {
     for (unsigned i = 253; i <= 255; i++)
       for (int g = 0; g < G3_PGAME_COUNT; g++)
         CHECK(g3_place_in_game((uint16_t)i, g), "EGG/TRADE/FATEFUL exist for every game");
-    CHECK(g3_place_in_game(213, G3_PGAME_FRLG), "NONE exists for every game");
+    for (int g = 0; g < G3_PGAME_COUNT; g++)
+      CHECK(!g3_place_in_game(213, g), "BFIX-B: the picker never offers NONE (E6 flags it), for any game filter");
+    CHECK(g3_place_valid(213), "a mon already stored at NONE still names it");
     /* a hole id is offered to nobody */
     for (int g = 0; g < G3_PGAME_COUNT; g++)
       CHECK(!g3_place_in_game(230, g), "a hole id is in no game");
@@ -119,7 +121,7 @@ int main(void) {
   {
     int all = g3_place_list(idx, G3_PLACE_MAX, -1, G3_PGAME_ALL, "", G3_PSORT_ID);
     printf("(4) all=%d", all);
-    CHECK(all == G3_PLACE_MAX, "unfiltered list is every valid id");
+    CHECK(all == G3_PLACE_MAX - 1, "unfiltered list is every valid id except NONE");
     for (int i = 1; i < all; i++) CHECK(idx[i] > idx[i - 1], "PSORT_ID is ascending");
 
     int hoenn = g3_place_list(idx, G3_PLACE_MAX, G3_RGN_HOENN, G3_PGAME_ALL, "", G3_PSORT_ID);
@@ -130,7 +132,7 @@ int main(void) {
     CHECK(hoenn == 88 + 16, "Hoenn = 0..87 plus the 16 Emerald extras");
     CHECK(kanto == 55,      "Kanto = 88..142");
     CHECK(sevii == 54,      "Sevii = 143..196");
-    CHECK(spec  == 4,       "Special = NONE + EGG + TRADE + FATEFUL");
+    CHECK(spec  == 3,       "Special = EGG + TRADE + FATEFUL (NONE is not offered)");
     CHECK(hoenn + kanto + sevii + spec == all, "the regions partition the id space");
 
     /* the picker's default for a FireRed record: no Hoenn at all */
@@ -138,9 +140,9 @@ int main(void) {
                                    g3_game_filter_for(4), "", G3_PSORT_ID);
     CHECK(frlg_hoenn == 0, "a FireRed record is offered no Hoenn place");
     int rs_all = g3_place_list(idx, G3_PLACE_MAX, -1, G3_PGAME_RS, "", G3_PSORT_ID);
-    CHECK(rs_all == 88 + 4, "Ruby/Sapphire sees 0..87 plus the four markers");
+    CHECK(rs_all == 88 + 3, "Ruby/Sapphire sees 0..87 plus the three markers");
     for (int i = 0; i < rs_all; i++)
-      CHECK(idx[i] <= 87 || idx[i] >= 213, "nothing outside RS's own range leaks in");
+      CHECK(idx[i] <= 87 || idx[i] >= 253, "nothing outside RS's own range leaks in");
 
     /* cap is honoured (a caller with a short array must not be overrun) */
     static uint16_t small[8];
@@ -151,13 +153,13 @@ int main(void) {
   /* (5) sorting. */
   {
     int n = g3_place_list(idx, G3_PLACE_MAX, -1, G3_PGAME_ALL, "", G3_PSORT_NAME);
-    CHECK(n == G3_PLACE_MAX, "name sort keeps every entry");
+    CHECK(n == G3_PLACE_MAX - 1, "name sort keeps every entry");
     for (int i = 1; i < n; i++) {
       int c = strcmp(pk_location_name(idx[i - 1]), pk_location_name(idx[i]));
       CHECK(c < 0 || (c == 0 && idx[i - 1] < idx[i]), "PSORT_NAME is A-Z, ties by id");
     }
     n = g3_place_list(idx, G3_PLACE_MAX, -1, G3_PGAME_ALL, "", G3_PSORT_REGION);
-    CHECK(n == G3_PLACE_MAX, "region sort keeps every entry");
+    CHECK(n == G3_PLACE_MAX - 1, "region sort keeps every entry");
     for (int i = 1; i < n; i++) {
       int ra = g3_region_of(idx[i - 1]), rb = g3_region_of(idx[i]);
       CHECK(ra < rb || (ra == rb && idx[i - 1] < idx[i]), "PSORT_REGION groups then ids");
@@ -200,8 +202,8 @@ int main(void) {
       uint16_t dn = g3_place_step((uint16_t)i, -1, -1, G3_PGAME_ALL);
       CHECK(g3_place_valid(up) && g3_place_valid(dn), "stepping stays on valid ids");
     }
-    CHECK(g3_place_step(213, +1, -1, G3_PGAME_ALL) == 253, "up from NONE skips the hole");
-    CHECK(g3_place_step(253, -1, -1, G3_PGAME_ALL) == 213, "down from EGG skips the hole");
+    CHECK(g3_place_step(213, +1, -1, G3_PGAME_ALL) == 253, "up from a stored NONE skips the hole");
+    CHECK(g3_place_step(253, -1, -1, G3_PGAME_ALL) == 212, "down from EGG skips the hole and NONE");
     CHECK(g3_place_step(255, +1, -1, G3_PGAME_ALL) == 0,   "up from FATEFUL wraps to 0");
     CHECK(g3_place_step(0, -1, -1, G3_PGAME_ALL) == 255,   "down from 0 wraps to FATEFUL");
     /* scoped stepping stays inside its scope */
@@ -220,7 +222,7 @@ int main(void) {
     CHECK(g3_place_first(G3_RGN_HOENN,   G3_PGAME_RS,      0xFFFF) == 0,   "Hoenn/RS -> 0");
     CHECK(g3_place_first(G3_RGN_KANTO,   G3_PGAME_FRLG,    0xFFFF) == 88,  "Kanto/FRLG -> 88");
     CHECK(g3_place_first(G3_RGN_SEVII,   G3_PGAME_FRLG,    0xFFFF) == 143, "Sevii/FRLG -> 143");
-    CHECK(g3_place_first(G3_RGN_SPECIAL, G3_PGAME_ALL,     0xFFFF) == 213, "Special -> NONE");
+    CHECK(g3_place_first(G3_RGN_SPECIAL, G3_PGAME_ALL,     0xFFFF) == 253, "Special -> EGG (NONE is not offered)");
     CHECK(g3_place_first(G3_RGN_HOENN,   G3_PGAME_FRLG,    0x1234) == 0x1234,
           "an empty region returns the caller's fallback");
     printf("(8) first-of-region ok\n");
