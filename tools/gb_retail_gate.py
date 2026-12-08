@@ -2087,6 +2087,119 @@ def run_teleport_case(name, info, rom, sav, work, binary, python, vendor, tally)
     tally.record("teleport (BACKLOG #91 M3)", ok, detail)
 
 
+# P472-T1 -- the Gen-2 in-map teleport (source/gb2_warp.c via --op warp2p).
+# Everything below is pinned independently of the code under test:
+#   dims:   New Bark Town is 10x9 blocks (constants/map_constants.asm map_const NEW_BARK_TOWN,
+#           10, 9; Gold = same), the map the corpus Gold.sav and Crystal.sav both sit on (24,4).
+#   target: block (3,5) = coordinate (6,10). Its collision grid (read off the ROM's own
+#           tileset, host_romgbmap2_test.c pins the same blocks) leaves (7,10) open to the
+#           east, and the corpus position (13,6) is a different tile entirely, so a step
+#           east that lands on x=7 can only start from a correct struct (RefreshPlayerCoords
+#           rebuilds wXCoord from the player struct after a step; a stale struct lands on 14).
+#   WRAM:   wMapGroup..wXCoord (4 bytes), wPlayerStruct+0x10 (MAP_X,MAP_Y,LAST_X,LAST_Y) and
+#           wPlayerObject+2 (Y,X) from assets/upstream/<repo>/symbols/<repo>.sym.
+T2_MAP = (24, 4)
+T2_DIMS = (10, 9)
+T2_TARGET = (3, 5)
+T2_WRAM = {
+    "gold":    {"map": 0xDA00, "struct": 0xD20D, "obj": 0xD445 + 2},
+    "crystal": {"map": 0xDCB5, "struct": 0xD4E6, "obj": 0xD71E + 2},
+}
+
+
+def run_teleport2_case(name, info, rom, sav, work, binary, python, vendor, tally):
+    """P472-T1: Gen-2 in-map teleport (--op warp2p) proven on a real Continue boot, the
+    decisive step check, and the spawn-flag trap. Gold + Crystal only (Gen 1 has its own
+    case above)."""
+    case = "teleport2 (P472-T1)"
+    if info["gen"] != 2:
+        tally.skip_case(case, "Gen 1 has run_teleport_case")
+        return
+    w = T2_WRAM[name]
+    bx, by = T2_TARGET
+    x0, y0 = bx * 2, by * 2
+
+    # 1. dims pinned by behaviour: the op's own bounds must refuse one past each edge and
+    #    accept the far corner (literal 10x9, never read back from the locator).
+    dummy = work / "t2_dims.sav"
+    for tbx, tby, want_ok in ((T2_DIMS[0], 0, False), (0, T2_DIMS[1], False),
+                              (T2_DIMS[0] - 1, T2_DIMS[1] - 1, True)):
+        rc, out, err = run_surgery(binary, sav, dummy, [["warp2p", str(tbx), str(tby)]], rom=rom)
+        if (rc == 0) != want_ok:
+            tally.record(case, False,
+                         f"dims pin: warp2p {tbx} {tby} rc={rc} (want {'0' if want_ok else 'refusal'}) "
+                         f"vs the independent {T2_DIMS[0]}x{T2_DIMS[1]} New Bark | {err.strip()!r}")
+            return
+
+    # 2. write + boot + step east.
+    edited = work / "teleport2.sav"
+    rc, out, err = run_surgery(binary, sav, edited, [["warp2p", str(bx), str(by)]], rom=rom)
+    if rc != 0:
+        tally.record(case, False, f"surgery refused: {err.strip()}")
+        return
+    if edited.read_bytes() == sav.read_bytes():
+        tally.record(case, False, "surgery wrote 0 bytes (gate-D6-style check)")
+        return
+    rc, rep, out, err = boot(python, rom, edited, work / "teleport2", vendor,
+                             work / "teleport2.json",
+                             extra_args=["--expect", "accept", "--no-party",
+                                         "--read-mem", f"{w['map']:#06x}:4",
+                                         "--read-mem", f"{w['struct']:#06x}:4",
+                                         "--read-mem", f"{w['obj']:#06x}:2",
+                                         "--hold", "RIGHT:20:30"])
+    mem, aft = rep.get("mem") or {}, rep.get("mem_after") or {}
+
+    def _b(m, addr, n):
+        h = m.get(f"{addr:#06x}")
+        return list(bytes.fromhex(h)) if isinstance(h, str) and len(h) == 2 * n else None
+
+    got_map, got_st, got_obj = _b(mem, w["map"], 4), _b(mem, w["struct"], 4), _b(mem, w["obj"], 2)
+    a_map, a_st = _b(aft, w["map"], 4), _b(aft, w["struct"], 4)
+    want_map = [T2_MAP[0], T2_MAP[1], y0, x0]
+    want_st = [x0 + 4, y0 + 4, x0 + 4, y0 + 4]
+    want_obj = [y0 + 4, x0 + 4]
+    want_after = [T2_MAP[0], T2_MAP[1], y0, x0 + 1]          # one step east
+    want_st_after = [x0 + 5, y0 + 4, x0 + 5, y0 + 4]          # MAP_X == wXCoord + 4
+    # A text box would put letters in the window rows; the overworld rows read blank.
+    screen = rep.get("after_hold_screen")
+    no_text = isinstance(screen, list) and not any(r.strip() for r in screen)
+    svbk_ok = bool(mem.get("svbk_ok", True)) and bool(aft.get("svbk_ok", True))
+    after_ok = a_map == want_after and a_st is not None and a_st[:2] == want_st_after[:2]
+    ok = (rc == 0 and svbk_ok and got_map == want_map and got_st == want_st
+          and got_obj == want_obj and after_ok and no_text)
+    detail = (f"verdict={rep.get('verdict')} svbk_ok={svbk_ok} map/Y/X={got_map}(want {want_map}) "
+              f"struct={got_st}(want {want_st}) obj[2,3]={got_obj}(want {want_obj}) | after RIGHT: "
+              f"map/Y/X={a_map}(want {want_after}) struct={a_st}(want MAP_X/Y {want_st_after[:2]}) "
+              f"no_text_box={no_text} shot={work / 'teleport2' / '06-after-hold.png'}")
+    if not ok:
+        tail = stderr_tail(err)
+        if tail:
+            detail += " | stderr: " + tail
+    tally.record(case, ok, detail)
+
+    # 3. spawn flag: the same block with wSpawnAfterChampion=1 boots to New Bark's spawn (the
+    #    trap the op exists to refuse) and warp2p refuses a save that already has the flag.
+    flagged = work / "teleport2_spawn.sav"
+    rc, out, err = run_surgery(binary, sav, flagged,
+                               [["warp2p", str(bx), str(by)], ["spawnflag", "1"]], rom=rom)
+    if rc != 0:
+        tally.record(case + " spawn flag", False, f"setup refused: {err.strip()}")
+        return
+    rc2, rep2, out2, err2 = boot(python, rom, flagged, work / "teleport2_spawn", vendor,
+                                 work / "teleport2_spawn.json",
+                                 extra_args=["--expect", "accept", "--no-party",
+                                             "--read-mem", f"{w['map']:#06x}:4"])
+    sp_map = _b(rep2.get("mem") or {}, w["map"], 4)
+    rc3, out3, err3 = run_surgery(binary, flagged, work / "t2_refused.sav",
+                                  [["warp2p", "4", "4"]], rom=rom)
+    spawn_ok = (rc2 == 0 and sp_map is not None and sp_map[:2] == list(T2_MAP)
+                and sp_map[2:] != [y0, x0] and rc3 != 0 and "gb2warp code 3" in err3)
+    tally.record(case + " spawn flag", spawn_ok,
+                 f"verdict={rep2.get('verdict')} flagged boot map/Y/X={sp_map} (written block was "
+                 f"{[y0, x0]}: the flag must win) warp2p on the flagged save rc={rc3} "
+                 f"msg={err3.strip()!r}")
+
+
 def _dex_popcount(hexstr):
     return bin(int(hexstr, 16)).count("1") if hexstr else 0
 
@@ -2701,6 +2814,8 @@ def run_game(name, info, rom, sav, scratch, binary, python, vendor, paste_rec_pa
     # ---- 2i1. BACKLOG #91 M3 — the Gen-1 in-map teleport write, proven on a real
     # boot (run_teleport_case itself skips Gen 2 -- a different lane's own scope) ----
     run_teleport_case(name, info, rom, sav, work, binary, python, vendor, tally)
+    # ---- 2i1b. P472-T1 -- the Gen-2 in-map teleport + the spawn-flag trap ----
+    run_teleport2_case(name, info, rom, sav, work, binary, python, vendor, tally)
 
     # ---- 2i2. BACKLOG #87 item 6 — the Pokedex owned/seen core, both directions ----
     run_dexset_case(name, info, rom, sav, work, binary, python, vendor, tally)

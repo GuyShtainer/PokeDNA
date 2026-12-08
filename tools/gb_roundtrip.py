@@ -818,7 +818,7 @@ def read_party(gb, rep, out, log=print):
 
 def roundtrip(rom, sav, out, want_party=True, dump_save=None,
               max_frames=4000, log=print, vendor=None, rtc=None,
-              dump_keep_rtc=False, read_mem=None):
+              dump_keep_rtc=False, read_mem=None, hold=None):
     """Drive one save through one game and return (report, driver).
 
     The SRAM diff and the optional dump run on every path, refusals included —
@@ -832,17 +832,22 @@ def roundtrip(rom, sav, out, want_party=True, dump_save=None,
     cannot see money or a fly bit, so a gate case that needs to assert on WRAM
     directly (not on what the game drew) passes addresses here instead. Empty
     (nothing read, verdict unaffected) if the run never reaches the overworld.
+
+    `hold`: optional (BUTTON, frames, settle) post-boot input (P472-T1). After the
+    first read_mem it holds BUTTON for `frames`, steps `settle` frames idle, re-reads the
+    same read_mem addresses into rep["mem_after"] and saves 06-after-hold.png (plus
+    rep["after_hold_screen"]). Default None changes nothing for any caller.
     """
     rep, gb = _drive(rom, sav, out, want_party=want_party,
                      max_frames=max_frames, log=log, vendor=vendor, rtc=rtc,
-                     read_mem=read_mem)
+                     read_mem=read_mem, hold=hold)
     _report_sram(gb, rep, dump_save, log, dump_keep_rtc=dump_keep_rtc)
     rep["screen_evidence"] = evidence_text(rep)
     return rep, gb
 
 
 def _drive(rom, sav, out, want_party=True, max_frames=4000, log=print,
-           vendor=None, rtc=None, read_mem=None):
+           vendor=None, rtc=None, read_mem=None, hold=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rep = Report()
@@ -941,6 +946,21 @@ def _drive(rom, sav, out, want_party=True, max_frames=4000, log=print,
         for addr, length in read_mem:
             mem[f"{addr:#06x}"] = gb.read_mem(addr, length).hex()
         rep["mem"] = mem
+
+    if hold:
+        # P472-T1 post-boot input hook: one held direction, then the same reads again.
+        button, frames, settle = hold
+        gb.step(frames, button)
+        gb.step(settle)
+        mem2 = {}
+        svbk2 = gb.read_mem(0xFF70, 1)[0] & 7 if gb.generation == 2 else None
+        mem2["svbk"] = svbk2
+        mem2["svbk_ok"] = (svbk2 is None) or svbk2 in (0, 1)
+        for addr, length in (read_mem or ()):
+            mem2[f"{addr:#06x}"] = gb.read_mem(addr, length).hex()
+        rep["mem_after"] = mem2
+        rep["after_hold_screen"] = clean_rows(gb.screen_rows())
+        rep.add_shot(gb.screenshot(out / "06-after-hold.png"))
 
     if want_party:
         log("phase 4: reading the party")
@@ -1686,6 +1706,10 @@ def main(argv=None):
                          "GB bus once the overworld is reached; repeatable. Stored in "
                          "the JSON report under 'mem' (plus 'mem.svbk'/'svbk_ok' on "
                          "Gen 2 — see §4.2's WRAM-banking rule in this file's docstring).")
+    ap.add_argument("--hold", metavar="BUTTON:FRAMES:SETTLE",
+                    help="after the overworld is reached and --read-mem is taken, hold "
+                         "BUTTON for FRAMES, idle SETTLE frames, and re-read --read-mem "
+                         "into the JSON 'mem_after' (plus 06-after-hold.png). Default: off.")
     ap.add_argument("--rtc", default="2004-09-06 10:00:00",
                     help="pin the cartridge clock (Gen 2 prints the day and "
                          "time on the main menu, so an unpinned clock makes "
@@ -1722,11 +1746,22 @@ def main(argv=None):
                 print(f"ERROR: --read-mem {spec!r} is not ADDR:LEN", file=sys.stderr)
                 return 2
 
+    hold = None
+    if a.hold:
+        try:
+            hb, hf, hs = a.hold.split(":")
+            hold = (hb.upper(), int(hf), int(hs))
+            if hold[0] not in BUTTONS:
+                raise ValueError(hb)
+        except ValueError:
+            print(f"ERROR: --hold {a.hold!r} is not BUTTON:FRAMES:SETTLE", file=sys.stderr)
+            return 2
+
     try:
         rep, gb = roundtrip(a.rom, a.sav, a.out, want_party=not a.no_party,
                             dump_save=a.dump_save, max_frames=a.max_frames,
                             log=log, vendor=a.mgba_vendor, rtc=rtc,
-                            dump_keep_rtc=a.dump_keep_rtc, read_mem=read_mem)
+                            dump_keep_rtc=a.dump_keep_rtc, read_mem=read_mem, hold=hold)
     except RoundtripError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
