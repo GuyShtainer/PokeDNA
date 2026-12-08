@@ -14,18 +14,17 @@
 
 /* One file image (IP_FILE_MAX + 1 = 137 B) lives in the shared 4-aligned scratch (pdna_scratch.h: never live with the
  * map's NPC-line buffer). Only this module's functions touch it, one call at a time. */
-#define s_pcl_buf g_pdna_scratch
 _Static_assert(sizeof g_pdna_scratch >= IP_FILE_MAX + 1, "parcel file image must fit the shared scratch");
 
 int __attribute__((noinline)) pcl_read(ItemParcel* p, bool* bad) {
   uint32_t len = 0;
   *bad = false;
   memset(p, 0, sizeof *p);
-  SfStatus st = sf_read_full(ITEM_PARCEL_PATH, s_pcl_buf, IP_FILE_MAX + 1, &len);
+  SfStatus st = sf_read_full(ITEM_PARCEL_PATH, g_pdna_scratch, IP_FILE_MAX + 1, &len);
   if (st == SF_ERR_OPEN) return 1;
   if (st != SF_OK) return -1;
   ItemParcel t;
-  bool ok = ip_parse(s_pcl_buf, len, &t);
+  bool ok = ip_parse(g_pdna_scratch, len, &t);
   for (int i = 0; ok && i < (int)t.count && i < IP_MAX; i++) {
     IpEntry e = t.e[i];
     if (!ip_entry_ok(&e)) ok = false;
@@ -44,10 +43,10 @@ bool __attribute__((noinline)) pcl_write(const ItemParcel* p, bool bad_aside) {
     log_line("parcel: bad file set aside (%d)", (int)rr);
     if (rr != FR_OK) return false;
   }
-  uint32_t n = ip_serialize(p, s_pcl_buf);
+  uint32_t n = ip_serialize(p, g_pdna_scratch);
   if (n == 0) return false;
   rmbl_pause();
-  SfStatus st = sf_write_verified(ITEM_PARCEL_PATH, s_pcl_buf, n);
+  SfStatus st = sf_write_verified(ITEM_PARCEL_PATH, g_pdna_scratch, n);
   rmbl_resume();
   if (st != SF_OK) log_line("parcel: write %s", sf_status_str(st));
   app_xv_cache_invalidate();
