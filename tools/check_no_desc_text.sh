@@ -76,7 +76,8 @@ fi
 # 2026-12-01 P8 save safety: lanes A, B1, the A nits and B2 (all code: heals, lockout ring, ROM FIL revive, gbdrop.pnd)
 # grew 967,272 -> 974,980 and lane C adds ~1.3 KB, so 975000 -> 990000: still far under a 50 KB leak.
 # 2026-12-07 Guy: the ceiling is an art-leak tripwire, not a load limit; 990000 -> 1000000 (still far under a 50 KB leak).
-MAX_GBA_BYTES=1000000
+# 2026-12-08 P471 G2-2 (Guy 2026-12-07 rule): Decor is reachable from the Bag; the savesd vehicle measured 1,002,996 B (stock artless 999,764 B): 1000000 -> 1010000, still trips on a 50 KB art leak.
+MAX_GBA_BYTES=1010000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

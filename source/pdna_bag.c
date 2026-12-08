@@ -386,11 +386,11 @@ static void draw_desc(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
  * store is pk_pc_set (qty 1..999, no gaps). Returns true when the list changed. */
 static bool pc_edit(uint8_t* sb1, PkGame game, int sel) {
   uint16_t id = pick_item(pk_pc_item(sb1, game, sel));
-  if (id == 0) return pk_pc_set(sb1, game, sel, 0, 0);
+  if (id == 0) return pk_pc_item(sb1, game, sel) ? pk_pc_set(sb1, game, sel, 0, 0) : false;   /* "none" on an empty slot: no change, no save prompt */
   if (id == 0xFFFF) return false;
   if (pk_item_pocket(id) == POCKET_KEY) { snd_deny(); bag_msg(PDNA_P471_PCITEMS, UI_WARN, PDNA_P471_PCITEMS_KEY, 0); return false; }
   uint16_t cq = pk_pc_qty(sb1, game, sel);
-  uint32_t q = bag_number("QUANTITY", (cq >= 1 && cq <= PK_PC_MAX_QTY) ? cq : 1, PK_PC_MAX_QTY);
+  uint32_t q = bag_number("QUANTITY", cq == 0 ? 1 : (cq > PK_PC_MAX_QTY ? PK_PC_MAX_QTY : cq), PK_PC_MAX_QTY);
   if (q == 0) return false;
   bool ok = pk_pc_set(sb1, game, sel, id, (uint16_t)q);
   if (!ok) { snd_deny(); bag_msg(PDNA_P471_PCITEMS, UI_WARN, "Cannot store that.", 0); }

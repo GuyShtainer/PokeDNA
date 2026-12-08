@@ -114,6 +114,8 @@ _Static_assert(ART_ICONS_ROW_BYTES <= SF_STREAM_CHUNK_MAX, "icon extraction stre
 #include "fused_gb.h"     /* BACKLOG #62: a whole fused GB ROM+save corpus, delta-gb only */
 #include "gen3_secretbase.h" /* Secret Base records (RS/Emerald) */
 #include "osk.h"           /* osk_search (numeric entry) */
+#include "gen3_decor.h"    /* dc_cat_count (the Bag popup gate) */
+#include "pdna_decor.h"
 #include "pdna_pick.h"   /* pick_item, pick_move (PC-menu quick editors) */
 #include "snd.h"           /* UI sound effects */
 #include "rmbl.h"          /* haptic rumble cues (per-cue toggles) */
@@ -7355,8 +7357,9 @@ static void ct_row_repaint(int top, int r, int sel) {
 /* Draw one BAG-pocket slot row at screen y. Same contract as ct_draw_row. */
 static void bg_draw_row(int pocket, int sl, int y, bool s) {
   char row[44], rt[44];
-  uint16_t id = pk_bag_item(g_sb1, g_game, pocket, sl);
-  uint16_t q  = pk_bag_qty(g_sb1, g_sb2, g_game, pocket, sl);
+  const bool pc = (pocket == POCKET_COUNT);        /* P471 G2-2: the PC ITEMS view (plaintext store) */
+  uint16_t id = pc ? pk_pc_item(g_sb1, g_game, sl) : pk_bag_item(g_sb1, g_game, pocket, sl);
+  uint16_t q  = pc ? pk_pc_qty(g_sb1, g_game, sl) : pk_bag_qty(g_sb1, g_sb2, g_game, pocket, sl);
   if (id) siprintf(row, "%-16s x%u", pk_item_name(id), q);
   else    strcpy(row, "-");
   ui_truncate(rt, row, 29);
@@ -7368,6 +7371,23 @@ static void bg_row_repaint(int pocket, int top, int sl, int sel) {
   int y = 26 + i * 9;
   ui_fill_rect(0, y - 1, UI_SCR_W, 9, UI_BG);
   bg_draw_row(pocket, sl, y, sl == sel);
+}
+
+/* One A press on a PC ITEMS row of the plain Bag tab (P471 G2-2; the ROM-art twin is pc_edit in
+ * pdna_bag.c). Key items are refused; "none" on an empty slot changes nothing (no save prompt);
+ * a stored qty over 999 starts the number entry at 999. Returns true iff the list changed. */
+static bool bg_pc_edit(int sel) {
+  if (sel < 0 || sel >= pk_pc_cap(g_game)) return false;
+  uint16_t id = pick_item(pk_pc_item(g_sb1, g_game, sel));
+  if (id == 0xFFFF) return false;
+  if (id == 0) return pk_pc_item(g_sb1, g_game, sel) ? pk_pc_set(g_sb1, g_game, sel, 0, 0) : false;
+  if (pk_item_pocket(id) == POCKET_KEY) { snd_deny(); msg_wait(PDNA_P471_PCITEMS, UI_WARN, PDNA_P471_PCITEMS_KEY, 0); return false; }
+  uint16_t cq = pk_pc_qty(g_sb1, g_game, sel);
+  uint32_t q = osk_number("QUANTITY", cq == 0 ? 1 : (cq > PK_PC_MAX_QTY ? PK_PC_MAX_QTY : cq), PK_PC_MAX_QTY);
+  if (q == 0) return false;
+  bool ok = pk_pc_set(g_sb1, g_game, sel, id, (uint16_t)q);
+  if (!ok) { snd_deny(); msg_wait(PDNA_P471_PCITEMS, UI_WARN, "Cannot store that.", 0); }
+  return ok;
 }
 
 /* `only` >= 0 locks the screen to that ONE tab. The Bag has its own menu entry now, so it is
@@ -7425,7 +7445,7 @@ static bool data_editor_tab(int only) {
         if (sel < top) top = sel; if (sel >= top + 14) top = sel - 13;
         part = c_valid && top == c_top && c_gen == ui_clear_gen();
       } else if (tab == 1) {
-        pcap = pk_pocket_cap(g_game, pocket);
+        pcap = (pocket == POCKET_COUNT) ? pk_pc_cap(g_game) : pk_pocket_cap(g_game, pocket);
         if (sel >= pcap) sel = pcap - 1;
         if (sel < top) top = sel; if (sel >= top + BAG_VIS) top = sel - (BAG_VIS - 1);
         part = b_valid && top == b_top && pocket == b_pocket && b_gen == ui_clear_gen();
@@ -7460,7 +7480,7 @@ static bool data_editor_tab(int only) {
       c_top = top; c_sel = sel; c_valid = true; c_gen = ui_clear_gen();
     } else if (tab == 1) {                       /* ---- bag ---- */
       if (!part) {
-        char hh[40]; siprintf(hh, "%s  (%d)", pk_pocket_name(pocket), pcap);
+        char hh[40]; siprintf(hh, "%s  (%d)", pocket == POCKET_COUNT ? PDNA_P471_PCITEMS : pk_pocket_name(pocket), pcap);
         ui_text(6, 15, UI_DIRCLR, hh);
         for (int i = 0; i < BAG_VIS && top + i < pcap; i++) bg_draw_row(pocket, top + i, 26 + i * 9, top + i == sel);
         ui_text(4, 152, UI_DIM, "A edit  SEL pocket  B done");
@@ -7517,7 +7537,7 @@ static bool data_editor_tab(int only) {
       }
     } else if (k & KEY_UP)   { if (sel > 0) sel--; }
     else if (k & KEY_DOWN)   sel++;
-    else if (tab == 1 && (k & KEY_SELECT)) { snd_tab(); pocket = (pocket + 1) % POCKET_COUNT; sel = top = 0; }
+    else if (tab == 1 && (k & KEY_SELECT)) { snd_tab(); pocket = (pocket + 1) % (POCKET_COUNT + 1); sel = top = 0; }
     else if (k & KEY_A) {
       if (tab == 0) {                            /* edit money (0) / coins (1) / a counter */
         if (sel == 0) {
@@ -7531,6 +7551,8 @@ static bool data_editor_tab(int only) {
           uint32_t v = osk_number("STAT VALUE", pk_game_stat(g_sb1, g_sb2, g_game, st), 0xFFFFFFFFu);
           pk_set_game_stat(g_sb1, g_sb2, g_game, st, v); dirty = true;
         }
+      } else if (tab == 1 && pocket == POCKET_COUNT) {   /* edit a PC ITEMS slot */
+        if (bg_pc_edit(sel)) dirty = true;
       } else if (tab == 1) {                     /* edit a bag slot */
         uint16_t cur = pk_bag_item(g_sb1, g_game, pocket, sel);
         uint16_t id = pick_item(cur);
@@ -7560,8 +7582,37 @@ static bool data_editor(void) { return data_editor_tab(-1); }
 
 /* Bag menu entry: the game's own bag screen when its art is present, otherwise the plain
  * list. Either way the commit is the same one data_editor_tab does on exit. */
+static int bag_choice(void) {                       /* two-row popup: 0 Bag, 1 Decor, -1 B (same shape as gb_rom_row_action) */
+  const char* rows[2] = { "Bag", PDNA_P471_DECOR_NAV };
+  int sel = 0;
+  for (;;) {
+    int my, mh;
+    ui_popup_vfit(2, 14, 18, 8, &my, &mh);
+    const int mx = 16, mw = 208;
+    ui_panel(mx, my, mw, mh, UI_PANEL, UI_BORDER);
+    ui_text(mx + 6, my + 4, UI_TITLE, "BAG");
+    ui_hline(mx + 2, my + 15, mw - 4, UI_BORDER);
+    for (int i = 0; i < 2; i++) {
+      int y = my + 18 + i * 14; bool on = (i == sel);
+      if (on) ui_panel(mx + 2, y - 1, mw - 4, 13, UI_SEL, UI_TITLE);
+      ui_text(mx + 10, y, on ? UI_SELTEXT : UI_TEXT, rows[i]);
+    }
+    u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
+    if (k & KEY_B) return -1;
+    else if (k & (KEY_UP | KEY_DOWN)) sel ^= 1;
+    else if (k & KEY_A) return sel;
+  }
+}
+
 static bool bag_entry(void) {
   bool dirty = false;
+  if (dc_cat_count(g_game) > 0) {                   /* RSE only: Decor lives behind a Bag/Decor popup */
+    int c = bag_choice();
+    if (c == 1) {
+      if (decor_screen(g_sb1, g_game, s_iconrom.ok ? &s_iconrom_ctx : 0)) return app_hold_sb1("Decor");
+      return false;
+    }
+  }
   if (!bag_screen_try(&dirty)) return data_editor_tab(1);
   if (!dirty) return false;
   return app_hold_sb1("Bag");                        /* #234: staged, no prompt */
