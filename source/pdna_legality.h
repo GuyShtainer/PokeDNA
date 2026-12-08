@@ -33,4 +33,9 @@ void pdna_legality_show(const PkMon* m);
  */
 int pdna_legality_show_box(const PkMon* m, const uint8_t* block, int box, int slot);
 
+/* Same, but the sweep covers `ncells` cells (1..30; out of range = 30). A Game Boy box
+ * holds 20, so its sweep reads "Checking N of 20", "N of 20 flagged" and the help says
+ * "all 20 cells". pdna_legality_show_box is this with 30 (Gen 3 unchanged). */
+int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int slot, int ncells);
+
 #endif /* PDNA_LEGALITY_H */

@@ -6850,8 +6850,9 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
         case A_LEGAL:   if (native) { pdna_legality_show(&m0); return false; }   /* #271: the cell's own decoded view; no Gen-3 box sweep over GBC1 cells */
                         /* pass the box context so the screen can offer the 30-cell sweep;
                          * a party mon has no box, so it gets the single-mon report */
-                        (void)pdna_legality_show_box(&m0, is_party ? NULL : block,
-                                                     is_party ? -1 : box, slot);
+                        { int cap = is_party ? 0 : app_gb_block_capacity(block);   /* P472-L2: a GB box sweeps its own 20 cells */
+                          (void)pdna_legality_show_box_n(&m0, is_party ? NULL : block,
+                                                         is_party ? -1 : box, slot, cap > 0 ? cap : G3_IN_BOX); }
                         return false;
         case A_ORIGINAL: app_view_original(rec); return false;    /* nothing written -- read-only */
         case A_G3ORIG:   g3orig_show(rec, native); return false;  /* P471 C: nothing written -- read-only */

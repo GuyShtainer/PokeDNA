@@ -862,6 +862,10 @@ bool        app_gb_rom_registered(uint8_t gen);
  * (see pdna_gen12.c's own comment on this function for why). */
 uint8_t     app_gb_session_gen(void);
 
+/* P472-L2: legality-sweep cell count for `block`: the GB box capacity (20) when `block` is the
+ * mounted GB page buffer, else 0 (Gen-3 PC, Bank, NULL, no GB session) = sweep all 30. */
+int         app_gb_block_capacity(const uint8_t* block);
+
 /* BACKLOG #47: Settings > Game ROM's "Turn ROM art OFF" switch (g_rom_art_off,
  * pdna_main.c) -- "no ROM art at all", not "no Gen-3 ROM art". Exposed here so
  * gb_art_source.c (a lower module that never reaches into pdna_main.c's statics
