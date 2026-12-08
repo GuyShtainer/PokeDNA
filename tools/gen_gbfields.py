@@ -757,6 +757,13 @@ FIELDS = [
       "RED": ABSENT, "YELLOW": ABSENT,
       "GS": D("player_data_3", "wCurMapSceneScriptsPointer", 0x27BA),
       "CRYSTAL": D("player_data", "wCurMapSceneScriptsPointer", 0x2796)}),
+  # P472-X4-A: the SINGULAR wCurMapSceneScriptPointer. Continue (MapSetupScript_Continue ->
+  # LoadMapAttributes_SkipObjects) rebuilds the plural table pointer above via ReadMapScripts but
+  # never runs GetCurrentMapSceneID, so this one stays as saved: stale after a cross-map write.
+  ("G2_SCENE_SCRIPT_PTR1", BYTES, 2, {
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wCurMapSceneScriptPointer", 0x27A9),
+      "CRYSTAL": D("player_data", "wCurMapSceneScriptPointer", 0x2785)}),
   ("G2_CMD_QUEUE", BYTES, 64, {       # wCmdQueue d405..d444 (wMapObjects follows at +64)
       "RED": ABSENT, "YELLOW": ABSENT,
       "GS": D("player_data_2", "wCmdQueue", 0x226D), "CRYSTAL": D("player_data", "wCmdQueue", 0x226C)}),
