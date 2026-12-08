@@ -175,8 +175,10 @@ void __attribute__((noinline)) pdna_native_cell_decode(const uint8_t* cell, PkMo
 static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon out[G3_BOX_SLOTS], uint8_t* hint) {
   pk_decode_box_raw(recs, out);
   if (hint) memset(hint, 0, G3_BOX_SLOTS);
-  for (int s = 0; s < G3_BOX_SLOTS; s++)
+  for (int s = 0; s < G3_BOX_SLOTS; s++) {
+    rp_sample();                                                  /* P471 K: the post-drop decode is part of the blind window */
     if (bc_is_native(recs + (uint32_t)s * 80)) pdna_native_cell_decode(recs + (uint32_t)s * 80, &out[s], hint ? &hint[s] : 0);
+  }
   if (src->is_bank) app_bank_hide_pending(box, out);              /* LAST — pdna_main.c:2158 */
 }
 /* P471 A (2880): the cell class of one raw record. A native Bank cell is never BAD/DMG (it decodes through
@@ -192,6 +194,7 @@ static G3CellClass box_cell_class(const uint8_t* rec80) {
 #define BOXF_DMG 0x80u
 static void box_mark_classes(const uint8_t* recs) {
   for (int s = 0; s < G3_BOX_SLOTS; s++) {
+    rp_sample();
     g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG));
     if (g_box[s].species && !g_box[s].isBadEgg) continue;
     G3CellClass c = box_cell_class(recs + (uint32_t)s * 80);
@@ -5295,7 +5298,7 @@ int pdna_box(BoxSource* src) {
       else if (k & KEY_A) {                          /* drop / swap onto the cursor cell */
         s_rp_latch = 0; s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_armed = true;   /* P471 K (3410): the drop's blind window starts */
         play_place_anim_down(src, box, cur);         /* fist + mon settle onto the cell */
-        bool done; app_step_begin("Box move"); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
+        bool done; app_step_begin("Box move"); rp_sample(); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
         (void)done;                                  /* a cross-scope copy may have shown a confirm dialog */
         rp_sample();
         box_decode(src, recs, box); s_oam_reload = true;
