@@ -288,6 +288,12 @@ void gen3_clock_read(const uint8_t* sb2, int rtc_now_days, int rtc_now_sec, int 
   else                       out->verdict = 0;                       /* ok        */
 }
 
+int gen3_clock_game_day(const uint8_t* sb2, int rtc_now_days, int rtc_now_sec) {
+  Gen3ClockInfo ci;
+  gen3_clock_read(sb2, rtc_now_days, rtc_now_sec, 1, &ci);
+  return ci.local_days + 1;   /* epoch-0 -> the game's ConvertDateToDayCount convention */
+}
+
 /* Write localTimeOffset + lastBerryTreeUpdate (plaintext, little-endian). Padding
  * bytes +0x05..+0x07 of each struct Time are left untouched. */
 static void clock_set(uint8_t* sb2, int off_days, int off_h, int off_m, int off_s,

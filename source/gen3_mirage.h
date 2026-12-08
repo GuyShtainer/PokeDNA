@@ -96,7 +96,8 @@ int  gen3_daily_day_get(const uint8_t* sb1, PkGame game);
 /* If VAR_DAYS is after `today` (1-based game day count of the in-game clock AFTER any clock
  * edit), set it to today - 1 so the next load runs exactly one day of daily events and then
  * resumes normally. A VAR_DAYS at or before today is left alone (the game catches up itself).
- * Edits sb1 in RAM only; the caller stages/commits. Returns true iff it changed a byte. */
+ * When the clock-set flag is on it also steps the Mirage dice back one day, so that rollover's
+ * UpdateMirageRnd(1) lands on the dice as it is now. Edits sb1 in RAM only; the caller stages/commits. Returns true iff it changed a byte. */
 bool gen3_daily_day_repair(uint8_t* sb1, PkGame game, int today);
 
 #endif /* GEN3_MIRAGE_H */

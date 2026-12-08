@@ -33,6 +33,14 @@ static bool off_for(PkGame g, uint32_t* mir, uint32_t* days) {
   return false;                                   /* FRLG has no Mirage Island at all */
 }
 
+/* UpdatePerDay only runs when the player has set the clock. flags[] base: Emerald 0x1270, RS 0x1220 -- the
+ * same bases gen3_flags.c pins. */
+static bool clock_flag_set(const uint8_t* sb1, PkGame game) {
+  int cf = (game == PK_EMERALD) ? CLOCKSET_FLAG_EM : CLOCKSET_FLAG_RS;
+  uint32_t fbase = (game == PK_EMERALD) ? 0x1270u : 0x1220u;
+  return (sb1[fbase + (uint32_t)cf / 8] >> (cf & 7)) & 1;
+}
+
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static void     wr16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 
@@ -87,11 +95,7 @@ bool mirage_present(const uint8_t* sb1, PkGame game) {
 int mirage_days_owed(const uint8_t* sb1, PkGame game, int cur_day) {
   uint32_t m, d;
   if (!sb1 || !off_for(game, &m, &d)) return 0;
-  /* UpdatePerDay only runs when the player has set the clock. */
-  int cf = (game == PK_EMERALD) ? CLOCKSET_FLAG_EM : CLOCKSET_FLAG_RS;
-  /* flags[] base: Emerald 0x1270, RS 0x1220 — the same bases gen3_flags.c pins. */
-  uint32_t fbase = (game == PK_EMERALD) ? 0x1270u : 0x1220u;
-  if (!((sb1[fbase + (uint32_t)cf / 8] >> (cf & 7)) & 1)) return 0;
+  if (!clock_flag_set(sb1, game)) return 0;
 
   int stored = (int)rd16(sb1 + d);
   int owed = cur_day - stored;
@@ -128,5 +132,13 @@ bool gen3_daily_day_repair(uint8_t* sb1, PkGame game, int today) {
   if (!sb1 || !off_for(game, &m, &d) || today < 1 || today > 0xFFFF) return false;
   if ((int)rd16(sb1 + d) <= today) return false;
   wr16(sb1 + d, (uint16_t)(today - 1));
+  /* That forced one-day rollover also runs UpdateMirageRnd(1). Step the dice back once so the island
+   * the player sees (or just set on the Mirage screen, which owed 0 days while VAR_DAYS was stuck) is
+   * the same after the game's catch-up. Only when the clock-set flag lets UpdatePerDay run at all. */
+  if (clock_flag_set(sb1, game)) {
+    uint16_t hi = rd16(sb1 + m), lo = rd16(sb1 + m + 2);
+    mirage_solve(hi, lo, 1, &hi, &lo);
+    wr16(sb1 + m, hi); wr16(sb1 + m + 2, lo);
+  }
   return true;
 }

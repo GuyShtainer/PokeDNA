@@ -8946,10 +8946,9 @@ static void ck_field_paint(int i, const char* lbl, int v, bool wide4, bool s) {
  * record, VAR_DAYS in SaveBlock1. If it sits after the new in-game day, every daily event stays frozen (Guy's
  * Emerald, 2026-12-08: VAR_DAYS ~2027-10-10). Pull it back, and stage both blocks as one step when it moved. */
 static void clock_stage(const char* name, const GbaRtcTime* live) {
-  Gen3ClockInfo c2;
-  gen3_clock_read(g_sb2, gen3_rtc_days(live->year, live->month, live->day),
-                  live->hour * 3600 + live->minute * 60 + live->second, 1, &c2);
-  bool dfix = gen3_daily_day_repair(g_sb1, g_game, c2.local_days + 1);   /* game day = epoch-0 + 1 */
+  int today = gen3_clock_game_day(g_sb2, gen3_rtc_days(live->year, live->month, live->day),
+                                  live->hour * 3600 + live->minute * 60 + live->second);
+  bool dfix = gen3_daily_day_repair(g_sb1, g_game, today);
   bool ok = dfix ? app_hold_sb12(name) : app_hold_sb2(name);   /* #234: staged; the exit save writes it */
   log_line("clock: %s staged %s, daily day %s", name, ok ? "OK" : "FAILED", dfix ? "pulled back" : "kept");
   if (ok && dfix) msg_wait("DAILY EVENTS FIXED", UI_OK, "They run again next", "time the game loads.");
@@ -9175,7 +9174,7 @@ static void pdna_clock(void) {
     Gen3ClockInfo ci; gen3_clock_read(g_sb2, rtc_days, rtc_sec, have, &ci);
     /* B510: VAR_DAYS (1-based game day) after the in-game today freezes every daily event. */
     int dday = gen3_daily_day_get(g_sb1, g_game);
-    bool stuck = have && dday > ci.local_days + 1;
+    bool stuck = have && dday > gen3_clock_game_day(g_sb2, rtc_days, rtc_sec);
 
     char txt[176];
     if (have) siprintf(txt, "%04u-%02u-%02u %02u:%02u", live.year, live.month, live.day, live.hour, live.minute);
@@ -9210,7 +9209,7 @@ static void pdna_clock(void) {
         case 3: vmsg = "Clock data looks wrong.";                                    vcol = UI_WARN; break;
         default: vmsg = "Enable GAME RTC on the cart.";                              vcol = UI_DIM;  break;
       }
-      if (stuck && ci.verdict <= 1) { vmsg = "Clock ok; daily events stuck."; vcol = UI_WARN; }   /* B510 */
+      if (stuck && ci.verdict == 0) { vmsg = "Clock ok; daily events stuck."; vcol = UI_WARN; }   /* B510 */
       ui_text(6, 50, vcol, vmsg);
       if (have) {
         if      (ci.verdict == 2) siprintf(b, "Behind by %d day(s): events frozen.", -ci.delta);
@@ -9219,8 +9218,10 @@ static void pdna_clock(void) {
         else                      strcpy(b, "Up to date - nothing pending.");
         ui_text(6, 64, UI_DIM, b);
         if (stuck) {   /* B510: 29 columns at x=6 */
-          int sy, sm, sd; gen3_days_to_date(dday - 1, &sy, &sm, &sd);
-          ui_text(6, 78, UI_WARN, "Daily events locked until");
+          /* The guard opens the day AFTER VAR_DAYS (epoch-0 index dday); clamp a garbage value so the
+           * line stays 29 columns (2099-12-31 is the last date gen3_days_to_date prints). */
+          int sy, sm, sd; gen3_days_to_date(dday > 36524 ? 36524 : dday, &sy, &sm, &sd);
+          ui_text(6, 78, UI_WARN, "Daily events resume only on");
           siprintf(b, " %04d-%02d-%02d; a sync fixes it.", sy, sm, sd);
           ui_text(6, 88, UI_WARN, b);
         } else {

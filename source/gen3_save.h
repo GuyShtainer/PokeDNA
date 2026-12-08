@@ -240,6 +240,9 @@ typedef struct {
   int verdict;            /* 0 ok, 1 large-jump, 2 backwards/frozen, 3 corrupt, 4 no-RTC */
 } Gen3ClockInfo;
 void gen3_clock_read(const uint8_t* sb2, int rtc_now_days, int rtc_now_sec, int has_rtc, Gen3ClockInfo* out);
+/* The in-game day in the GAME's 1-based count (what VAR_DAYS holds) for the save's clock now:
+ * local_days of gen3_clock_read + 1. B510: one place for the +1. */
+int gen3_clock_game_day(const uint8_t* sb2, int rtc_now_days, int rtc_now_sec);
 
 /* Fix writers — edit g_sb2 in RAM (plaintext, little-endian); the caller commits via
  * the verified SaveBlock2 write. Both re-anchor lastBerryTreeUpdate so events resume
