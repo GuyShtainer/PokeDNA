@@ -2930,9 +2930,10 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 /* Cross-map placing (B1, B2): title and format line at x 28, 184 px; Gen 1 prints the map id as 0.%u. */
 #define PDNA_GBMAP_XCONFIRM_TITLE "PLACE ON THIS MAP?"
 #define PDNA_GBMAP_XLINE_FMT      "Map %u.%u block (%d,%d)"
-/* CANNOT PLACE pairs (B1, B2): msg_wait lines, x 28, 184 px each. */
-#define PDNA_GBMAP_NOROAD_L1 "Not joined to your map"
-#define PDNA_GBMAP_NOROAD_L2 "by a road."
+/* Q7 (Guy 2026-12-08): a map not joined by road is ALLOWED with a warning. Warn+confirm pair: app_confirm(title, l1) body
+ * or msg_wait lines, x 28, 184 px each. CANNOT PLACE pairs (B1, B2) follow. */
+#define PDNA_GBMAP_NOROAD_L1 "Not joined to your map by"
+#define PDNA_GBMAP_NOROAD_L2 "a road: not checked."
 #define PDNA_GBMAP_NOROOM_L1 "No room to build that map"
 #define PDNA_GBMAP_NOROOM_L2 "right now."
 #define PDNA_GBMAP_SEAM_L1   "That spot is off the"
@@ -2946,7 +2947,15 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_GBINFO_SIZE_FMT   "Size %ux%u blocks"
 #define PDNA_GBINFO_EVENTS_FMT "People %u  warps %u  signs %u"
 #define PDNA_GBINFO_FOOT       "A view map"
-#define PDNA_GBINFO_VIEWONLY   "View only: not joined by road"
+/* Q8: GB map-list flag flips (items taken, trainers beaten) reuse the Gen-3 dialog wording already in this file:
+ * PDNA_ML_DLG_* (:473-503, drawn by pdna_maplist.c:176-205 + pdna_map.c:1402; READ-ONLY/STORY FLAG/STORY OBJECT/STORY
+ * TRAINER/READY/BEATEN/SHARED/CAN'T SWITCH lines, 28 cols, already pinned). GB-only strings, moved verbatim from the GB
+ * flags screen (pdna_gbflags.c:389 caution, :401 unreadable, :560 refused): msg_wait at x 28, 184 px. */
+#define PDNA_GBFLIP_CAUTION_T   "CAUTION"
+#define PDNA_GBFLIP_CAUTION_L1  "Toggling story flags can"
+#define PDNA_GBFLIP_CAUTION_L2  "soft-lock the save."
+#define PDNA_GBFLIP_NOSAVE_L1   "Could not read this save."
+#define PDNA_GBFLIP_NOCHANGE_L2 "Nothing was changed."
 /* Map legend (M1): right bar action words (right_budget px), hint (chars against GBSCR_COLS). */
 #define PDNA_GBSCR_ACT_JUMP    "JUMP"
 #define PDNA_GBSCR_ACT_LISTS   "LISTS"
