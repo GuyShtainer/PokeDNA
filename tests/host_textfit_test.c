@@ -657,6 +657,8 @@ int main(void) {
     PF(PDNA_GBTR_ACT_EDIT,   0, right_budget);
     PF(PDNA_GBTR_ACT_SAVE,   0, right_budget);
     PF(PDNA_GBTR_ACT_MORE,   0, right_budget);
+    PF(PDNA_GBSCR_ACT_JUMP,  0, right_budget);
+    PF(PDNA_GBSCR_ACT_LISTS, 0, right_budget);
   }
 
   /* D2 fix (U2c 2nd re-verify): the plain trainer page's fallback header
@@ -1248,6 +1250,42 @@ int main(void) {
   PF(PDNA_XFER_FLUSHFAIL_L2_ONE, 28, 184);
   PF(PDNA_GBMAP_PLACED_L1,      28, 184);
   PF(PDNA_GBMAP_PLACED_L2,      28, 184);
+  /* P472-S0: every new Game Boy parity string, pinned before any lane uses it. */
+  {
+    const char* risk[] = { PDNA_GBRISK_SPAWN, PDNA_GBRISK_SURF, PDNA_GBRISK_CONTEST, PDNA_GBRISK_SAFARI };
+    for (int i = 0; i < 4; i++)
+      chkv("P472 PDNA_GBRISK_* body wraps to <= 2 lines of 184", wrap_lines(risk[i], 184), 2);
+    PF(PDNA_GBRISK_TITLE, 28, 184);
+    PF(PDNA_GBMAP_PLACED_SPAWN_L1, 28, 184);
+    PF(PDNA_GBMAP_PLACED_SPAWN_L2, 28, 184);
+    PF(PDNA_GBMAP_XCONFIRM_TITLE, 28, 184);
+    PF(PDNA_GBMAP_NOROAD_L1, 28, 184);  PF(PDNA_GBMAP_NOROAD_L2, 28, 184);
+    PF(PDNA_GBMAP_NOROOM_L1, 28, 184);  PF(PDNA_GBMAP_NOROOM_L2, 28, 184);
+    PF(PDNA_GBMAP_SEAM_L1, 28, 184);    PF(PDNA_GBMAP_SEAM_L2, 28, 184);
+    char xl[160];
+    snprintf(xl, sizeof xl, PDNA_GBMAP_XLINE_FMT, 255u, 255u, 127, 127);
+    strcat(xl, PDNA_GBMAP_WARN_STORY); strcat(xl, PDNA_GBMAP_WARN_BIKE); strcat(xl, PDNA_GBMAP_NOT_WALKABLE);
+    chkv("P472 worst cross-map confirm line wraps to <= 2 lines of 184", wrap_lines(xl, 184), 2);
+    PF(PDNA_GBINFO_TITLE, 4, 232);
+    { char r[96];
+      snprintf(r, sizeof r, PDNA_GBINFO_ROM_FMT, "POKEMON CRYSTAL XXXX"); PF(r, 4, 232);
+      snprintf(r, sizeof r, PDNA_GBINFO_COUNT1_FMT, 255u); PF(r, 4, 232);
+      snprintf(r, sizeof r, PDNA_GBINFO_COUNT2_FMT, 255u, 255u); PF(r, 4, 232);
+      snprintf(r, sizeof r, PDNA_GBINFO_SIZE_FMT, 255u, 255u); PF(r, 4, 232);
+      snprintf(r, sizeof r, PDNA_GBINFO_EVENTS_FMT, 255u, 255u, 255u); PF(r, 4, 232); }
+    PF(PDNA_GBINFO_HERE, 4, 232);
+    PF(PDNA_GBINFO_FOOT, 4, 232);
+    PF(PDNA_GBINFO_VIEWONLY, 4, 232);
+    PF(PDNA_GBML_STATE_UNKNOWN, 4, 232);
+    PF(PDNA_NAV_T_SOON, 28, 184);     PF(PDNA_NAV_SOON_L1, 28, 184);
+    PF(PDNA_NAV_T_BANK, 28, 184);     PF(PDNA_NAV_BANK_L1, 28, 184);  PF(PDNA_NAV_BANK_L2, 28, 184);
+    PF(PDNA_NAV_T_NOT_G1, 28, 184);   PF(PDNA_NAV_T_NOT_G2, 28, 184);
+    PF(PDNA_NAV_T_NOT_FRLG, 28, 184); PF(PDNA_NAV_T_NOT_RS, 28, 184);
+    PF(PDNA_NAV_T_NOT_EM, 28, 184);   PF(PDNA_NAV_T_UNAVAIL, 28, 184);
+    PF(PDNA_EMPTY_GBBANK_TITLE, 28, 184);
+    PF(PDNA_EMPTY_GBBANK_L1, 28, 184); PF(PDNA_EMPTY_GBBANK_L2, 28, 184);
+    chkv("P472 PDNA_GBMAP_HINT_ZOOM fits GBSCR_COLS", (int)strlen(PDNA_GBMAP_HINT_ZOOM), GBSCR_COLS);
+  }
   /* BACKLOG #120 S2: app_inject_to_game()/_deferred()'s "no live Gen-3 PC" refusal
    * (pdna_main.c). Literal, like the msg_wait call sites that pass it directly. */
   PF("NO GEN-3 SAVE",              28, 184);

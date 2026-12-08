@@ -2914,4 +2914,60 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_P471_DECOR_ALLPLACED_L2 "Put one away first."
 #define PDNA_P471_DECOR_CATS     { "Desk", "Chair", "Plant", "Ornament", "Mat", "Poster", "Doll", "Cushion" }
 
+/* ---- P472: Game Boy parity (plan-addendum-1.md) ---- */
+/* Save-state warnings: app_confirm(title, l1), l1 wraps to 2 lines of 184 px at x 28 (T2, B1, B2). */
+#define PDNA_GBRISK_TITLE   "PLACE ANYWAY?"
+#define PDNA_GBRISK_SPAWN   "The game will start you at its own spawn, not here."
+#define PDNA_GBRISK_SURF    "You are surfing. Your first step onto land ends it."
+#define PDNA_GBRISK_CONTEST "The Bug Contest goes on. Its timer still ends it."
+#define PDNA_GBRISK_SAFARI  "The Safari Game goes on. Its steps still count down."
+/* Confirm-line suffixes, appended after the map line like PDNA_GBMAP_NOT_WALKABLE (B1, B2; shares the 2 x 184 px wrap). */
+#define PDNA_GBMAP_WARN_STORY " - story may skip!"
+#define PDNA_GBMAP_WARN_BIKE  " - bike road!"
+/* Placed on a spawn-flag save (T2): msg_wait lines, x 28, 184 px each. */
+#define PDNA_GBMAP_PLACED_SPAWN_L1 "Written, but this save starts"
+#define PDNA_GBMAP_PLACED_SPAWN_L2 "at its spawn point first."
+/* Cross-map placing (B1, B2): title and format line at x 28, 184 px; Gen 1 prints the map id as 0.%u. */
+#define PDNA_GBMAP_XCONFIRM_TITLE "PLACE ON THIS MAP?"
+#define PDNA_GBMAP_XLINE_FMT      "Map %u.%u block (%d,%d)"
+/* CANNOT PLACE pairs (B1, B2): msg_wait lines, x 28, 184 px each. */
+#define PDNA_GBMAP_NOROAD_L1 "Not joined to your map"
+#define PDNA_GBMAP_NOROAD_L2 "by a road."
+#define PDNA_GBMAP_NOROOM_L1 "No room to build that map"
+#define PDNA_GBMAP_NOROOM_L2 "right now."
+#define PDNA_GBMAP_SEAM_L1   "That spot is off the"
+#define PDNA_GBMAP_SEAM_L2   "next map."
+/* Map info page (M1; mirrors pdna_map.c's info page): sys8 rows at x 4, 4..236 px. 2nd foot line is PDNA_ML_INFO_FOOT. */
+#define PDNA_GBINFO_TITLE      "MAP (from your ROM)"
+#define PDNA_GBINFO_ROM_FMT    "ROM: %s"
+#define PDNA_GBINFO_COUNT1_FMT "%u maps"
+#define PDNA_GBINFO_COUNT2_FMT "%u groups, %u maps"
+#define PDNA_GBINFO_HERE       "YOU ARE HERE"
+#define PDNA_GBINFO_SIZE_FMT   "Size %ux%u blocks"
+#define PDNA_GBINFO_EVENTS_FMT "People %u  warps %u  signs %u"
+#define PDNA_GBINFO_FOOT       "A view map"
+#define PDNA_GBINFO_VIEWONLY   "View only: not joined by road"
+/* Map legend (M1): right bar action words (right_budget px), hint (chars against GBSCR_COLS). */
+#define PDNA_GBSCR_ACT_JUMP    "JUMP"
+#define PDNA_GBSCR_ACT_LISTS   "LISTS"
+#define PDNA_GBMAP_HINT_ZOOM   "L/R ZOOM"
+/* Gen-1 trainer state when the headers do not locate it (M1). */
+#define PDNA_GBML_STATE_UNKNOWN "?"
+/* Refusal table (L1, AU1-07): today's pdna_main.c literals, moved verbatim; msg_wait title + lines at x 28, 184 px. */
+#define PDNA_NAV_T_SOON     "COMING SOON"
+#define PDNA_NAV_SOON_L1    "Not available here yet."
+#define PDNA_NAV_T_BANK     "BANK ONLY"
+#define PDNA_NAV_BANK_L1    "Open the GB save on its own,"
+#define PDNA_NAV_BANK_L2    "send it to the Bank, come back."
+#define PDNA_NAV_T_NOT_G1   "NOT IN GEN 1"
+#define PDNA_NAV_T_NOT_G2   "NOT IN GEN 2"
+#define PDNA_NAV_T_NOT_FRLG "NOT IN FRLG"
+#define PDNA_NAV_T_NOT_RS   "NOT IN RS"
+#define PDNA_NAV_T_NOT_EM   "NOT IN EM"
+#define PDNA_NAV_T_UNAVAIL  "UNAVAILABLE"
+/* Empty GB Bank cell (L1, AU1-06): msg_wait title + 2 lines at x 28, 184 px. */
+#define PDNA_EMPTY_GBBANK_TITLE "NOTHING TO DO"
+#define PDNA_EMPTY_GBBANK_L1    "A Game Boy save is open, so"
+#define PDNA_EMPTY_GBBANK_L2    "CREATE and PASTE are off here."
+
 #endif /* PDNA_LAYOUT_H */
