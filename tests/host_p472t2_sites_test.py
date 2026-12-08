@@ -100,7 +100,7 @@ check("gb_hold_commit(\"gb2 teleport undo\")" in undo, "the undo is committed to
 # --- the one call site ------------------------------------------------------------------------
 check("if (gs) pdna_gbmap_gen2(gs, ed && app_can_edit());" in gen12,
       "pdna_gen12.c passes `ed && app_can_edit()` to the Gen-2 map screen")
-check(re.search(r"gbmap2_view\(s, can_edit, &pick\);\s*if \(pick\.want\) gbmap2_do_place\(s, &pick\);", entry)
-      is not None, "the entry runs the viewer, then the place tail only on a pick")
+check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0\);\s*if \(pick\.want\) gbmap2_do_place\(s, &pick\);", entry)
+      is not None, "the entry runs the viewer (view-only after a list jump), then the place tail only on a pick (P472-M1 B)")
 print(f"host_p472t2_sites_test: {'all checks passed' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)
