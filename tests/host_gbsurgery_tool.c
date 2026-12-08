@@ -1120,7 +1120,12 @@ static int do_warp1x(GbSession* s, const char* map_tok, const char* bx_tok, cons
     fclose(rf);
     return refuse("could not read the sprite state");
   }
-  int rc = gb1xwarp_build(&g, &x, (uint8_t)map, (int16_t)bx, (int16_t)by, old_sprites, &build);
+  uint8_t old_map = 0;
+  if (gbs_read_field(s, gbf_off(GBF_G_RED, GBF_MAP_ID), &old_map, 1) != GBS_OK) {
+    fclose(rf);
+    return refuse("could not read wCurMap");
+  }
+  int rc = gb1xwarp_build(&g, &x, (uint8_t)map, (int16_t)bx, (int16_t)by, old_sprites, old_map, &build);
   fclose(rf);
   if (rc != GB1XW_OK) {
     fprintf(stderr, "warp1x refused: GB1XW %d (%s)\n", rc, warp1x_reason(rc));
@@ -1133,6 +1138,7 @@ static int do_warp1x(GbSession* s, const char* map_tok, const char* bx_tok, cons
     return refuse(warp1x_reason(rc));
   }
   printf("WARP1X map %d block (%d,%d)\n", map, bx, by);
+  if (build.flags & GB1X_FLAG_LASTMAP_UNKNOWN) printf("WARP1X warning: no door map for this indoor map\n");
   return 0;
 }
 

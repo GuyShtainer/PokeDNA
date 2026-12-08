@@ -52,8 +52,17 @@ bool gb1warp_viewptr(uint16_t width, int16_t bx, int16_t by, uint16_t* out) {
 #include <string.h>
 #include "gb_fields.h"
 
-#define XW_FLAG_YELLOW   0x01u
-#define XW_FLAG_OUTDOOR  0x02u
+#define XW_FLAG_YELLOW   GB1X_FLAG_YELLOW
+#define XW_FLAG_OUTDOOR  GB1X_FLAG_OUTDOOR
+#define XW_FLAG_LASTMAP  GB1X_FLAG_LASTMAP
+#define XW_FLAG_LASTMAP_UNKNOWN GB1X_FLAG_LASTMAP_UNKNOWN
+
+/* sTileAnimations (pokered engine/menus/save.asm, in the saved main-data span 0x2598..0x3522 the
+ * checksum at 0x3523 covers): Continue loads hTileAnimations from it, and LoadPlayerSpriteGraphics
+ * resets a saved surf state when it is 0. gb_fields.c has no id for it, so it is the one literal
+ * here. Value = byte 12 of the target tileset's header row. */
+#define XW_TILE_ANIM_OFF 0x3522u
+#define XW_TSROW_ANIM    11u   /* index inside the 12-byte tileset row */
 
 /* cache-relative offsets (save address - 0x2607) */
 #define XW_O_MUSIC   0x00u   /* 0x2607 */
@@ -202,8 +211,71 @@ static int xw_build_head(const RomGbMap1* g, const RomGbMap1X* x, const GbMap1He
   return xw_fill_hdr(g, hdr, map, out->hdr);
 }
 
+/* Tileset animation byte: byte 12 of the target tileset's own header row. */
+static int xw_build_tileanim(const RomGbMap1* g, const GbMap1Header* hdr, Gb1XBuild* out) {
+  if (!g->read || g->tilesets_off >= g->size) return GB1XW_HEADER;
+  uint32_t off = g->tilesets_off + (uint32_t)hdr->tileset_id * 12u + XW_TSROW_ANIM;
+  if (off >= g->size) return GB1XW_HEADER;
+  uint8_t b = 0;
+  if (!g->read(g->ctx, off, &b, 1)) return GB1XW_HEADER;
+  out->tile_anim = b;
+  return GB1XW_OK;
+}
+
+#define XW_MAP_WORDS 32u  /* bytes of a 256-bit map bitmap */
+static int xw_bit(const uint8_t* bm, uint32_t i) { return (bm[i >> 3] >> (i & 7u)) & 1; }
+
+/* wLastMap for an INDOOR target T: the outdoor map whose door leads in. The game's LAST_MAP exit
+ * warps of T (dest map 0xFF, dest id k) land on warp k of wLastMap, so M is consistent when every
+ * such k is < M's warp count and M's warp k leads back to T. Candidates are found by reverse
+ * search: pass 0 = maps with a warp straight into T (consistency-checked), each later pass = maps
+ * with a warp into a map reached before (so nested rooms find the building's town; Silph Co 11F's
+ * own LAST_MAP id 9 indexes nothing in Saffron, so no check there). The first pass that holds an
+ * eligible OUTDOOR map decides: old_map if it is among them, else the lowest id. No recursion,
+ * a 32-byte bitmap, one GbMap1Objects live at a time, at most num_maps passes. */
+static int xw_find_lastmap(const RomGbMap1* g, const RomGbMap1X* x, uint8_t T, uint8_t old_map,
+                           uint8_t* found) {
+  uint8_t reached[XW_MAP_WORDS], fresh[XW_MAP_WORDS];
+  uint8_t ks[ROM_GBMAP1_MAX_WARPS];
+  uint32_t nk = 0;
+  GbMap1Header h;
+  GbMap1Objects o;
+  memset(reached, 0, sizeof reached);
+  reached[T >> 3] |= (uint8_t)(1u << (T & 7u));
+  if (!rgm1_header(g, T, &h) || !rgm1_objects(g, &h, &o)) return GB1XW_OBJECTS;
+  for (uint32_t i = 0; i < o.nwarps && i < ROM_GBMAP1_MAX_WARPS; i++)
+    if (o.warps[i][3] == 0xFFu) ks[nk++] = o.warps[i][2];
+  for (uint32_t pass = 0; pass < g->num_maps; pass++) {
+    int best = -1, old_ok = 0;
+    memset(fresh, 0, sizeof fresh);
+    for (uint32_t m = 0; m < g->num_maps && m < 256u; m++) {
+      if (xw_bit(reached, m)) continue;
+      if (!rgm1_header(g, (uint8_t)m, &h)) continue;           /* not a real map row */
+      if (!rgm1_objects(g, &h, &o)) continue;   /* Red 0xE7: a map whose object block the reader refuses cannot be a door map */
+      int hit = 0;
+      for (uint32_t i = 0; i < o.nwarps && i < ROM_GBMAP1_MAX_WARPS; i++)
+        if (o.warps[i][3] != 0xFFu && xw_bit(reached, o.warps[i][3])) hit = 1;
+      if (!hit) continue;
+      if (m >= x->outdoor_maps) { fresh[m >> 3] |= (uint8_t)(1u << (m & 7u)); continue; }
+      int ok = 1;
+      if (pass == 0)   /* a nested room's own LAST_MAP ids index its building, so only direct doors are checked */
+        for (uint32_t i = 0; i < nk; i++)
+          if (ks[i] >= o.nwarps || o.warps[ks[i]][3] != T) ok = 0;
+      if (!ok) continue;
+      if (best < 0) best = (int)m;
+      if (m == old_map) old_ok = 1;
+    }
+    if (best >= 0) { *found = old_ok ? old_map : (uint8_t)best; return GB1XW_OK; }
+    int grew = 0;
+    for (uint32_t i = 0; i < XW_MAP_WORDS; i++) { if (fresh[i]) grew = 1; reached[i] |= fresh[i]; }
+    if (!grew) break;
+  }
+  return GB1XW_NO_LASTMAP;
+}
+
 int gb1xwarp_build(const RomGbMap1* g, const RomGbMap1X* x, uint8_t target_map,
-                   int16_t bx, int16_t by, const uint8_t* old_sprite_state, Gb1XBuild* out) {
+                   int16_t bx, int16_t by, const uint8_t* old_sprite_state, uint8_t old_map,
+                   Gb1XBuild* out) {
   if (!out) return GB1XW_ARG;
   xw_zero((uint8_t*)out, sizeof *out);
   if (!g || !x || !old_sprite_state || !g->ok || !x->ok) return GB1XW_ARG;
@@ -223,6 +295,14 @@ int gb1xwarp_build(const RomGbMap1* g, const RomGbMap1X* x, uint8_t target_map,
   if (rc == GB1XW_OK) rc = xw_build_spriteset(x, target_map, out->pos[4], out->pos[3], out);
   if (rc == GB1XW_OK) rc = xw_build_objects(g, &hdr, old_sprite_state, out);
   if (rc == GB1XW_OK) rc = xw_build_wild(x, target_map, out);
+  if (rc == GB1XW_OK) rc = xw_build_tileanim(g, &hdr, out);
+  if (rc == GB1XW_OK && target_map >= x->outdoor_maps) {
+    uint8_t lm = 0;
+    int lr = xw_find_lastmap(g, x, target_map, old_map, &lm);
+    if (lr == GB1XW_OK) { out->last_map = lm; out->flags |= XW_FLAG_LASTMAP; }
+    else if (lr == GB1XW_NO_LASTMAP) out->flags |= XW_FLAG_LASTMAP_UNKNOWN;
+    else rc = lr;
+  }
   if (rc != GB1XW_OK) { xw_zero((uint8_t*)out, sizeof *out); return rc; }
   out->valid = 1;
   return GB1XW_OK;
@@ -244,6 +324,7 @@ static int xw_snapshot(GbSession* s, Gb1XSnap* snap) {
   if (gbs_read_field(s, gbf_off(GBF_G_RED, GBF_G1_WILD_GRASS), snap->wild_grass, GB1X_WILD_LEN) != GBS_OK) return GB1XW_SNAPSHOT;
   if (gbs_read_field(s, gbf_off(GBF_G_RED, GBF_G1_WILD_WATER), snap->wild_water, GB1X_WILD_LEN) != GBS_OK) return GB1XW_SNAPSHOT;
   if (gbs_read_field(s, gbf_off(GBF_G_RED, GBF_G1_SPRITE_STATE), snap->sprites, GB1X_SPR_LEN) != GBS_OK) return GB1XW_SNAPSHOT;
+  if (gbs_read_field(s, XW_TILE_ANIM_OFF, &snap->tile_anim, 1) != GBS_OK) return GB1XW_SNAPSHOT;
   snap->valid = 1;
   return GB1XW_OK;
 }
@@ -253,9 +334,9 @@ static GbsStatus xw_write_cache(GbSession* s, const Gb1XBuild* b, const Gb1XSnap
   uint32_t c = gbf_off(GBF_G_RED, GBF_G1_MAPHDR_CACHE);
   GbsStatus st = xw_put(s, c, XW_O_MUSIC, b->music, sizeof b->music);
   if (st == GBS_OK) st = xw_put(s, c, XW_O_CURMAP, b->pos, sizeof b->pos);
-  uint8_t old_map = snap->cache[XW_O_CURMAP];
-  if (st == GBS_OK && old_map < b->outdoor_maps && !(b->flags & XW_FLAG_OUTDOOR))
-    st = xw_put(s, c, XW_O_LASTMAP, &old_map, 1);   /* walked in from outside: the door leads back */
+  (void)snap;
+  if (st == GBS_OK && (b->flags & XW_FLAG_LASTMAP))
+    st = xw_put(s, c, XW_O_LASTMAP, &b->last_map, 1);   /* the outdoor map whose door leads in */
   if (st == GBS_OK) st = xw_put(s, c, XW_O_HDR, b->hdr, GB1X_HDR_LEN);
   if (st == GBS_OK && (b->flags & XW_FLAG_OUTDOOR)) st = xw_put(s, c, XW_O_SPSET, b->spriteset, sizeof b->spriteset);
   if (st == GBS_OK) st = xw_put(s, c, XW_O_BGW, b->bgwarp, GB1X_BGW_LEN);
@@ -287,6 +368,7 @@ int gb1xwarp_apply(GbSession* s, const Gb1XBuild* b, Gb1XSnap* snap, GbsStatus* 
   if (st == GBS_OK) st = gbs_write_field(s, gbf_off(GBF_G_RED, GBF_G1_WILD_GRASS), b->wild_grass, GB1X_WILD_LEN);
   if (st == GBS_OK) st = gbs_write_field(s, gbf_off(GBF_G_RED, GBF_G1_WILD_WATER), b->wild_water, GB1X_WILD_LEN);
   if (st == GBS_OK) st = gbs_write_field(s, gbf_off(GBF_G_RED, GBF_G1_SPRITE_STATE), b->sprites, GB1X_SPR_LEN);
+  if (st == GBS_OK) st = gbs_write_field(s, XW_TILE_ANIM_OFF, &b->tile_anim, 1);
   if (st == GBS_OK && (b->flags & XW_FLAG_YELLOW)) st = xw_write_pika(s, snap);
   if (st == GBS_OK) st = gbs_finish(s);
   if (st == GBS_OK) return GB1XW_OK;
@@ -301,6 +383,7 @@ GbsStatus gb1xwarp_restore(GbSession* s, const Gb1XSnap* snap) {
   if (st == GBS_OK) st = gbs_write_field(s, gbf_off(GBF_G_RED, GBF_G1_WILD_GRASS), snap->wild_grass, GB1X_WILD_LEN);
   if (st == GBS_OK) st = gbs_write_field(s, gbf_off(GBF_G_RED, GBF_G1_WILD_WATER), snap->wild_water, GB1X_WILD_LEN);
   if (st == GBS_OK) st = gbs_write_field(s, gbf_off(GBF_G_RED, GBF_G1_SPRITE_STATE), snap->sprites, GB1X_SPR_LEN);
+  if (st == GBS_OK) st = gbs_write_field(s, XW_TILE_ANIM_OFF, &snap->tile_anim, 1);
   if (st == GBS_OK) st = gbs_finish(s);
   return st;
 }
