@@ -11,6 +11,7 @@
 
 #include "pdna_gbmap2.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
+#include "pdna_gbmaplist.h"   /* P472-M1 part B: the Gen-2 map lists */
 #include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core */
 #include "rom_gbmap2.h"
 #include "gb_lz.h"
@@ -289,6 +290,7 @@ typedef struct {
   uint8_t  group, number;  /* the save's own current map (in-map placement only) */
   uint16_t width, height;  /* that map's size in BLOCKS (rgm2_map) */
   int      bx, by;         /* the target BLOCK coordinate */
+  bool     lists;          /* START: the view closed to open the map lists (P472-M1 part B) */
 } GbMap2Pick;
 
 /* Is the block under (bx,by) a wall? Resolved while the ROM is still open; a read failure
@@ -373,7 +375,7 @@ static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p) {
 
 /* The viewer: draws the current map, runs the placing cursor, and returns the pick (if any)
  * in `pick`. noinline so ITS frame (GbMap2State is big) is gone before the place tail runs. */
-static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, GbMap2Pick* pick) {
+static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, GbMap2Pick* pick, const GbMlAim* aim) {
   if (!s || s->gen != GB_GEN2) return;
 
   bool want_crystal = gb_session_is_crystal(s);
@@ -393,6 +395,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     s_msg("MAP", UI_WARN, "Could not read the player's", "own position.");
     return;
   }
+  if (aim && aim->set) { group = aim->group; number = aim->num; px = aim->x; py = aim->y; }   /* a lists jump: that map, view-only (the caller passes can_edit=false) */
 
   uint32_t shell_need = gbscr_tail_need(PDNA_GEN2, 0, 0);
   uint32_t scratch_len = ROM_GBMAP2_SCRATCH_MIN > GBMAP2_META_CACHE_BYTES
@@ -524,13 +527,13 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   st.vbx = clampi(block_px - VBW / 2, 0, st.map.width  > VBW ? st.map.width  - VBW : 0);
   st.vby = clampi(block_py - VBH / 2, 0, st.map.height > VBH ? st.map.height - VBH : 0);
 
-  bool placing = false, want_place = false;
+  bool placing = false, want_place = false, want_lists = false;
   int cur_bx = block_px, cur_by = block_py;
   GbJump2 jump  = { st.vbx, st.vby, 0, 0, true, false };         /* the view opens centred on the player */
   GbJump2 cjump = { block_px, block_py, 0, 0, true, false };     /* SEL while placing: the cursor's own */
   /* P472-M1: A PLACE (only when can_edit), B BACK, SEL JUMP; L/R zoom is the hint in the body. */
   const char* const kLegendPlain[4] = { can_edit ? PDNA_GBSCR_ACT_PLACE : 0,
-                                         PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_JUMP, 0 };
+                                         PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_JUMP, PDNA_GBSCR_ACT_LISTS };
   /* Zoom and jump do not apply while the cursor owns the D-pad, so the legend drops them there. */
   const char* const kLegendPlacing[4] = { PDNA_GBSCR_ACT_PLACE, PDNA_GBSCR_ACT_BACK, 0, 0 };
   gbscr_set_legend(&gs, kLegendPlain);
@@ -557,11 +560,12 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     }
 
     u16 move_mask = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT;   /* L/R/SEL play their own blip or the refusal */
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_B | KEY_SELECT | KEY_A,
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_B | KEY_SELECT | KEY_A | KEY_START,
                    move_mask);
 
     if (!placing) {
       if (k & KEY_B) break;
+      if (k & KEY_START) { want_lists = true; break; }   /* P472-M1 part B: close the view, release the tail, open the lists */
       if (k & (KEY_L | KEY_R)) { gbmap2_zoom(&gs, (k & KEY_R) != 0); continue; }
       if (k & KEY_SELECT) {
         int tx, ty;
@@ -637,6 +641,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     gbscr_mark_all_dirty(&gs);   /* the cursor moved: a repaint erases the stale outline */
   }
 
+  pick->lists = want_lists;
   if (want_place) {   /* walkability resolved while the ROM is still open (advisory only) */
     pick->want = true;
     pick->group = group; pick->number = number;
@@ -680,7 +685,22 @@ static uint16_t gbmap2_total_maps(const RomGbMap2* g) {
 
 /* P472-M1: fill the info page (the ROM is opened here, scratch from the arena tail, released before
  * returning; the page is drawn from the result afterwards, never interleaved). */
-static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out) {
+/* P472-M1 part B: the ROM-anchor scan (rgm2_open: three code anchors found by shape across the whole file) is the slow
+ * part of every open. The anchors are fixed for the ROM file, so one screen visit keeps the result in a STACK local
+ * (`cache`, owned by pdna_gbmap_gen2, dead when the screen leaves -- no static) and later opens reuse the offsets, with the
+ * live read function and file. Reused only when the file is the same size as when it was scanned; the header-title check
+ * still runs on every open. cache == NULL scans every time. */
+static bool gbmap2_open_cached(RomGbMap2* g, RomGbMap2* cache, GbReadFn rd, void* ctx, uint32_t romsz, uint8_t* scratch) {
+  if (cache && cache->ok && cache->size == romsz) {
+    *g = *cache; g->read = rd; g->ctx = ctx;
+    return true;
+  }
+  if (!scratch || !rgm2_open(g, rd, ctx, romsz, scratch, ROM_GBMAP2_SCRATCH_MIN)) return false;
+  if (cache) { *cache = *g; cache->read = 0; cache->ctx = 0; }
+  return true;
+}
+
+static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, RomGbMap2* cache) {
   memset(out, 0, sizeof *out);
   out->gen = 2;
   out->err = PDNA_GBSCR_REASON_UNAVAILABLE;
@@ -715,7 +735,7 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out) 
     FSIZE_t fsz = f_size(&fil);
     uint32_t romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
     title_ok = gbmap2_title_matches(gbmap2_sd_read, &fil, want_crystal);
-    if (title_ok) located = rgm2_open(&g, gbmap2_sd_read, &fil, romsz, scratch, ROM_GBMAP2_SCRATCH_MIN);
+    if (title_ok) located = gbmap2_open_cached(&g, cache, gbmap2_sd_read, &fil, romsz, scratch);
   }
 #else
   const uint8_t* base = 0; uint32_t romsz = 0;
@@ -724,12 +744,13 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out) 
   if (opened) {
     slice.base = base; slice.size = romsz;
     title_ok = gbmap2_title_matches(fused_gb_slice_read, &slice, want_crystal);
-    if (title_ok) located = rgm2_open(&g, fused_gb_slice_read, &slice, romsz, scratch, ROM_GBMAP2_SCRATCH_MIN);
+    if (title_ok) located = gbmap2_open_cached(&g, cache, fused_gb_slice_read, &slice, romsz, scratch);
   }
 #endif
   if (!opened)        out->err = "Could not open the ROM.";
   else if (!title_ok) out->err = PDNA_GBMAP2_WRONG_GAME;
   else if (!located)  out->err = "This ROM could not be read.";
+  out->lists = located;   /* P472-M1 part B: START opens the map lists once the ROM is located */
   if (located) {
     out->groups = g.n_groups;
     out->maps = gbmap2_total_maps(&g);
@@ -748,18 +769,76 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out) 
   gb12_arena_tail_release();
 }
 
+/* P472-M1 part B: the map lists. Opens the ROM (anchors from `cache` when it has them), runs the lists screen with the
+ * ROM file still open (a row's jump reads its cell from it), closes it. The GB-screen shell is closed and its arena tail
+ * released before this runs; the lists borrow the tail themselves. true = a row's jump was taken (*aim filled). */
+static bool __attribute__((noinline)) gbmap2_lists(GbSession* s, bool can_edit, RomGbMap2* cache, uint8_t cg, uint8_t cn,
+                                                   bool fresh, GbMlAim* aim) {
+  memset(aim, 0, sizeof *aim);
+  bool want_crystal = gb_session_is_crystal(s);
+  uint8_t* scratch = 0;
+  if (!(cache && cache->ok)) { scratch = gb12_arena_tail(ROM_GBMAP2_SCRATCH_MIN); if (!scratch) return false; }
+  RomGbMap2 g; memset(&g, 0, sizeof g);
+  bool title_ok = false, located = false, jumped = false;
+#ifndef PDNA_DELTA
+  char path[GB_ROM_PATH_MAX];
+  FIL fil; memset(&fil, 0, sizeof fil);
+  bool opened = gbmap2_resolve_path(path, (int)sizeof path) && f_open(&fil, path, FA_READ) == FR_OK;
+  if (opened) {
+    FSIZE_t fsz = f_size(&fil);
+    uint32_t romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
+    title_ok = gbmap2_title_matches(gbmap2_sd_read, &fil, want_crystal);
+    if (title_ok) located = gbmap2_open_cached(&g, cache, gbmap2_sd_read, &fil, romsz, scratch);
+  }
+  if (scratch) gb12_arena_tail_release();
+  if (located) jumped = gbmaplist_run(s, can_edit, &g, cg, cn, fresh, aim);
+  if (fil.obj.fs) f_close(&fil);
+#else
+  const uint8_t* base = 0; uint32_t romsz = 0;
+  FusedGbSlice slice = { 0, 0 };
+  if (fused_gb_rom(PDNA_GEN2, &base, &romsz)) {
+    slice.base = base; slice.size = romsz;
+    title_ok = gbmap2_title_matches(fused_gb_slice_read, &slice, want_crystal);
+    if (title_ok) located = gbmap2_open_cached(&g, cache, fused_gb_slice_read, &slice, romsz, scratch);
+  }
+  if (scratch) gb12_arena_tail_release();
+  if (located) jumped = gbmaplist_run(s, can_edit, &g, cg, cn, fresh, aim);
+#endif
+  if (!located) { snd_deny(); s_msg("MAP LISTS", UI_WARN, "This ROM could not be read.", 0); }
+  return jumped;
+}
+
 void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
   if (!s || s->gen != GB_GEN2) return;
-  /* P472-M1: the info page first (as Gen 3's); A opens the view, B in the view returns here, B on
-   * the page leaves. START has no lists on Gen 2 until the lists lane lands (the page refuses it).
-   * The bound is a guard: every pass waits on a keypress. */
+  /* P472-M1: the info page first (as Gen 3's); A opens the view, START the map lists (part B), B in the view returns
+   * here, B on the page leaves. A lists jump opens the view on the target map VIEW-ONLY (no PLACE); B from that view
+   * returns to the info page. `cache` keeps the ROM-anchor scan across returns (see gbmap2_open_cached). The bounds
+   * are guards: every pass waits on a keypress. */
+  RomGbMap2 cache; memset(&cache, 0, sizeof cache);
+  bool lists_seen = false;
   for (int visit = 0; visit < 1000; visit++) {
     GbMapInfo info;
-    gbmap2_info(s, &info);
-    if (gbmapinfo_page(&info) != GBMAPINFO_VIEW) return;
-    GbMap2Pick pick;
-    memset(&pick, 0, sizeof pick);
-    gbmap2_view(s, can_edit, &pick);
-    if (pick.want) gbmap2_do_place(s, &pick);
+    gbmap2_info(s, &info, &cache);
+    int ans = gbmapinfo_page(&info);
+    GbMlAim aim; memset(&aim, 0, sizeof aim);
+    if (ans == GBMAPINFO_LISTS) {
+      bool jumped = gbmap2_lists(s, can_edit, &cache, info.group, info.num, !lists_seen, &aim);
+      lists_seen = true;
+      if (!jumped) continue;                       /* a plain exit: back to the info page */
+    } else if (ans != GBMAPINFO_VIEW) {
+      return;
+    }
+    for (int in = 0; in < 1000; in++) {            /* the view; START in it opens the lists and comes back */
+      GbMap2Pick pick;
+      memset(&pick, 0, sizeof pick);
+      gbmap2_view(s, can_edit && !aim.set, &pick, aim.set ? &aim : 0);
+      if (pick.want) gbmap2_do_place(s, &pick);    /* only reachable with can_edit and no aim */
+      if (!pick.lists) break;
+      GbMlAim next;
+      uint8_t cg = aim.set ? aim.group : info.group, cn = aim.set ? aim.num : info.num;
+      bool jumped = gbmap2_lists(s, can_edit, &cache, cg, cn, !lists_seen, &next);
+      lists_seen = true;
+      if (jumped) aim = next;
+    }
   }
 }
