@@ -4935,7 +4935,7 @@ ItemHomeReq EWRAM_BSS g_item_home_req;
 
 /* B3's flag: false until the give mode exists, so the "Bank Pokemon" row is listed but dim (g3gb_item_dests' bank_has_target).
  * B3 flips it to true; the NEEDS_TARGET return path in gb_bank_down_g3 is already wired behind it. */
-static const bool k_itemhome_b3_bank_give_ready = false;
+static const bool k_itemhome_b3_bank_give_ready = true;
 
 #define ITEM_PARCEL_PATH   PDNA_XFER_DIR "/items.pdp"
 #define ITEMHOME_G3_DESTS  (ITEMDST_G3BAG | ITEMDST_G3PC | ITEMDST_G3PCMON)   /* the destinations that travel in the parcel */
