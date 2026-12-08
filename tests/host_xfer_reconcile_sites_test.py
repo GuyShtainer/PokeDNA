@@ -341,9 +341,11 @@ def check_o_g3home_not_listed(text: str) -> list[str]:
     body = strip_comments(extract_function_body(text, "xfer_reconcile_walk"))
     if not body:
         return ["xfer_reconcile_walk() not found in source/pdna_main.c"]
-    if not re.search(r"e2\.kind\s*!=\s*XR_KIND_NATIVE_HOME\s*\)\s*continue", body):
-        return ["xfer_reconcile_walk(): the `e2.kind != XR_KIND_NATIVE_HOME) continue` skip is gone -- "
-                "G3_HOME entries would reach the classifier/TRANSFERS"]
+    if re.search(r"e2\.kind\s*!=\s*XR_KIND_NATIVE_HOME\s*\)\s*continue", body):
+        return ["xfer_reconcile_walk(): the `e2.kind != XR_KIND_NATIVE_HOME) continue` skip is back -- "
+                "G3_HOME rows (GEN-3 ORIGINAL, #471) would be dropped from TRANSFERS (G3_HOME skip is back)"]
+    if "xrc_walk_slot(rb, e2.kind)" not in body or "e2.kind == XR_KIND_G3_HOME" not in body:
+        return ["xfer_reconcile_walk(): G3_HOME rows are no longer admitted via xrc_walk_slot (G3_HOME skip is back)"]
     return []
 
 
@@ -612,15 +614,15 @@ def main() -> int:
     for label, target, needle in (
         ("(n) xrc_bank_g3_match call", "xrc_bank_g3_match(recs, h->file_key)", "xrc_bank_g3_match(recs, h->file_key)"),
         ("(n) in.bank_g3_matches wiring", "in.bank_g3_matches = h->bank_g3_matches;", "in.bank_g3_matches = h->bank_g3_matches;"),
-        ("(o) G3_HOME skip", "e2.kind != XR_KIND_NATIVE_HOME) continue;", "the `e2.kind != XR_KIND_NATIVE_HOME) continue` skip"),
+        ("(o) G3_HOME skip restored", "int slot_i = xrc_walk_slot(rb, e2.kind);", "the restored skip"),
     ):
         if target not in main_text:
             print(f"FAIL -- self-mutation {label} target not found verbatim (source drifted)")
             fails += 1
             continue
-        repl = "0" if label.startswith("(n) xrc") else ("" if "wiring" in label else "e2.kind != 99) continue;")
+        repl = "0" if label.startswith("(n) xrc") else ("" if "wiring" in label else "if (e2.kind != XR_KIND_NATIVE_HOME) continue; int slot_i = xrc_walk_slot(rb, e2.kind);")
         v, _ = run_all(main_text.replace(target, repl, 1), bank_text)
-        if not any(("xrc_bank_g3_match" in x or "bank_g3_matches" in x or "skip is gone" in x) for x in v):
+        if not any(("xrc_bank_g3_match" in x or "bank_g3_matches" in x or "skip is back" in x) for x in v):
             print(f"FAIL -- self-mutation {label}: did NOT turn its check red")
             fails += 1
         else:
