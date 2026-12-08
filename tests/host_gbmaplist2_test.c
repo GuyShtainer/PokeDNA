@@ -1,7 +1,7 @@
 /* Host test for P472-M1 part B: the Gen-2 whole-game map lists (gb_maplist2) on the user's REAL Gold and Crystal
  * dumps, plus Gen 3's own ml_filter / ml_state_word / ml_sw_kind run unchanged on the rows. A missing ROM SKIPs.
  * Counts are pinned to the independent symbol-file oracle of host_romgbmap2_test.c (138 balls / 319 trainers /
- * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal).
+ * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal; people +71 / +74 trainer own flags = 321 / 371).
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c source/gb_maplist2.c source/rom_gbmap2.c \
  *      source/rom_gbmap.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c \
@@ -145,8 +145,8 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
 }
 
 int main(void) {
-  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 250);
-  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 297);
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321);
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371);
   if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_gbmaplist2_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
