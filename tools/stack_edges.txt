@@ -209,7 +209,8 @@ count-only-max 64 variant=nor
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
 count-only-max 66 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
-count-only-max 65 variant=delta artless=1
+# P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
+count-only-max 66 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
