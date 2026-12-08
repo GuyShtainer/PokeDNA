@@ -8,17 +8,20 @@
 #include "rmbl.h"
 #include "pdna_app.h"       /* PDNA_XFER_DIR, app_xv_cache_invalidate */
 #include "pdna_parcel.h"
+#include "pdna_scratch.h"  /* the shared call-local buffer (BFIX-B F3) */
 
 #define ITEM_PARCEL_PATH PDNA_XFER_DIR "/items.pdp"
 
-/* One file image, 4-aligned (137 B). Only the module's functions touch it, one call at a time. */
-static uint8_t EWRAM_BSS __attribute__((aligned(4))) s_pcl_buf[IP_FILE_MAX + 1];
+/* One file image (IP_FILE_MAX + 1 = 137 B) lives in the shared 4-aligned scratch (pdna_scratch.h: never live with the
+ * map's NPC-line buffer). Only this module's functions touch it, one call at a time. */
+#define s_pcl_buf g_pdna_scratch
+_Static_assert(sizeof g_pdna_scratch >= IP_FILE_MAX + 1, "parcel file image must fit the shared scratch");
 
 int __attribute__((noinline)) pcl_read(ItemParcel* p, bool* bad) {
   uint32_t len = 0;
   *bad = false;
   memset(p, 0, sizeof *p);
-  SfStatus st = sf_read_full(ITEM_PARCEL_PATH, s_pcl_buf, sizeof s_pcl_buf, &len);
+  SfStatus st = sf_read_full(ITEM_PARCEL_PATH, s_pcl_buf, IP_FILE_MAX + 1, &len);
   if (st == SF_ERR_OPEN) return 1;
   if (st != SF_OK) return -1;
   ItemParcel t;
