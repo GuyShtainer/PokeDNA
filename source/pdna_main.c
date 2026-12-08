@@ -136,6 +136,7 @@ _Static_assert(ART_ICONS_ROW_BYTES <= SF_STREAM_CHUNK_MAX, "icon extraction stre
 #include "ui.h"
 #include "pdna_layout.h"   /* screen geometry + fixed strings, shared with the host text-fit test */
 #include "nav_avail.h"     /* BACKLOG #58: per-row nav availability + honest messages */
+#include "pdna_deliver.h"  /* P471 H2: deliver_waiting */
 
 /* PDNA_DIR itself now lives in pdna_app.h (S5-B review fix #10: shared, not re-defined
  * per file) -- pdna_app.h is included above, before this point. */
@@ -13416,6 +13417,7 @@ static void view_save(const char* path) {
   pdna_box_clear_carry();                          /* no mon in hand when a save opens */
   pdna_bank_clear_deletions();                     /* no stale Bank->PC deletions from a prior save */
   app_xfer_pending_drop();                        /* BACKLOG #150 S150-11 decision 11(ii): a fresh session never inherits a pending transfer */
+  if (app_can_edit()) deliver_waiting(&pcs, g_sb1, g_sb2, g_game, g_have_pc);   /* P471 H2: waiting items, Omega only, before the first box */
   rmbl_fire(RCUE_ROOM);                            /* entering the save's home "room" */
   /* app_icon_rom_open() above may have opened the user's ROM off the SD; from here on
    * it is the box paint (wallpaper staging + 30 verified icon copies + tile uploads).
