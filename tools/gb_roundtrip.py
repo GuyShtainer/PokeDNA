@@ -818,7 +818,7 @@ def read_party(gb, rep, out, log=print):
 
 def roundtrip(rom, sav, out, want_party=True, dump_save=None,
               max_frames=4000, log=print, vendor=None, rtc=None,
-              dump_keep_rtc=False, read_mem=None, hold=None):
+              dump_keep_rtc=False, read_mem=None, hold=None, walk=None):
     """Drive one save through one game and return (report, driver).
 
     The SRAM diff and the optional dump run on every path, refusals included —
@@ -840,14 +840,14 @@ def roundtrip(rom, sav, out, want_party=True, dump_save=None,
     """
     rep, gb = _drive(rom, sav, out, want_party=want_party,
                      max_frames=max_frames, log=log, vendor=vendor, rtc=rtc,
-                     read_mem=read_mem, hold=hold)
+                     read_mem=read_mem, hold=hold, walk=walk)
     _report_sram(gb, rep, dump_save, log, dump_keep_rtc=dump_keep_rtc)
     rep["screen_evidence"] = evidence_text(rep)
     return rep, gb
 
 
 def _drive(rom, sav, out, want_party=True, max_frames=4000, log=print,
-           vendor=None, rtc=None, read_mem=None, hold=None):
+           vendor=None, rtc=None, read_mem=None, hold=None, walk=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rep = Report()
@@ -961,6 +961,22 @@ def _drive(rom, sav, out, want_party=True, max_frames=4000, log=print,
         rep["mem_after"] = mem2
         rep["after_hold_screen"] = clean_rows(gb.screen_rows())
         rep.add_shot(gb.screenshot(out / "06-after-hold.png"))
+
+    if walk:
+        # P472-X3 post-boot walk: a list of (BUTTON, frames, settle) holds; after each the
+        # same read_mem addresses are re-read into rep["mem_walk"][i] and a shot is saved
+        # (07-walk-NN.png). Default None changes nothing for any caller.
+        rep["mem_walk"] = []
+        rep["walk_screens"] = []
+        for wi, (button, frames, settle) in enumerate(walk):
+            gb.step(frames, button)
+            gb.step(settle)
+            mw = {}
+            for addr, length in (read_mem or ()):
+                mw[f"{addr:#06x}"] = gb.read_mem(addr, length).hex()
+            rep["mem_walk"].append(mw)
+            rep["walk_screens"].append(clean_rows(gb.screen_rows()))
+            rep.add_shot(gb.screenshot(out / f"07-walk-{wi + 1:02d}.png"))
 
     if want_party:
         log("phase 4: reading the party")
@@ -1710,6 +1726,10 @@ def main(argv=None):
                     help="after the overworld is reached and --read-mem is taken, hold "
                          "BUTTON for FRAMES, idle SETTLE frames, and re-read --read-mem "
                          "into the JSON 'mem_after' (plus 06-after-hold.png). Default: off.")
+    ap.add_argument("--walk", metavar="B:F:S,B:F:S,...",
+                    help="P472-X3: a comma list of BUTTON:FRAMES:SETTLE holds run after --hold; "
+                         "--read-mem is re-read after each into JSON 'mem_walk' (shots "
+                         "07-walk-NN.png). Default: off.")
     ap.add_argument("--rtc", default="2004-09-06 10:00:00",
                     help="pin the cartridge clock (Gen 2 prints the day and "
                          "time on the main menu, so an unpinned clock makes "
@@ -1757,11 +1777,24 @@ def main(argv=None):
             print(f"ERROR: --hold {a.hold!r} is not BUTTON:FRAMES:SETTLE", file=sys.stderr)
             return 2
 
+    walk = None
+    if a.walk:
+        walk = []
+        try:
+            for part in a.walk.split(","):
+                wb, wf, ws = part.split(":")
+                if wb.upper() not in BUTTONS:
+                    raise ValueError(wb)
+                walk.append((wb.upper(), int(wf), int(ws)))
+        except ValueError:
+            print(f"ERROR: --walk {a.walk!r} is not a comma list of BUTTON:FRAMES:SETTLE", file=sys.stderr)
+            return 2
+
     try:
         rep, gb = roundtrip(a.rom, a.sav, a.out, want_party=not a.no_party,
                             dump_save=a.dump_save, max_frames=a.max_frames,
                             log=log, vendor=a.mgba_vendor, rtc=rtc,
-                            dump_keep_rtc=a.dump_keep_rtc, read_mem=read_mem, hold=hold)
+                            dump_keep_rtc=a.dump_keep_rtc, read_mem=read_mem, hold=hold, walk=walk)
     except RoundtripError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

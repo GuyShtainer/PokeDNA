@@ -2087,6 +2087,147 @@ def run_teleport_case(name, info, rom, sav, work, binary, python, vendor, tally)
     tally.record("teleport (BACKLOG #91 M3)", ok, detail)
 
 
+
+# P472-X3 -- the Gen-1 CROSS-MAP place (--op warp1x), proven on real Continue boots.
+# Every expectation is pinned independently of the code under test:
+#   dims   Route 1 10x18, Viridian City 20x18, Oak's Lab 5x6 blocks (map_constants.asm, reference only).
+#   seam   Route 1's north connection -> Viridian, offset -5 blocks: x + 10, y = 2*18-1 = 35
+#          (data/maps/headers/Route1.asm connection north ... -5; Viridian height 18 blocks).
+#   door   Viridian's Pokecenter door warp (23,25) -> VIRIDIAN_POKECENTER (0x29), whose arrival is (3,7)
+#          (objects/ViridianCity.asm warp 1; ViridianPokecenter.asm exit warps are (3,7)/(4,7)).
+#   people Viridian's fisher is object 6 (index 5, at step (6,23)): sprite-state slot 6, map Y/X + 4.
+#   lab    Oak's Lab exit warps (4,11)/(5,11) are LAST_MAP: a Lab placed from Route 1 leaves to Route 1.
+XMAP_MAPS = {"route1": 12, "viridian": 1, "lab": 40, "pokecenter": 0x29}
+XMAP_DIMS = {12: (10, 18), 1: (20, 18), 40: (5, 6)}
+# the declared write set (file offsets, [start, end)); 0x3523 is the checksum. Yellow's two Pikachu
+# bytes sit inside the cache run.
+XMAP_WRITE_SET = ((0x2607, 0x2607 + 475), (0x2b33, 0x2b33 + 21), (0x2b50, 0x2b50 + 21),
+                  (0x2d2c, 0x2d2c + 512), (0x3523, 0x3524))
+XMAP_SURF_OFF = 0x29AC
+XMAP_SURF_WRAM = {"red": 0xD700}          # wWalkBikeSurfState (pokered symbols)
+XMAP_FISHER_WRAM = 0xC264                 # wSpriteStateData2 + 6*16 + 4: map Y, map X (each +4)
+XMAP_STEP = "6:40"                        # a 6-frame tap is exactly one step on both games
+
+
+def _xmap_diff_ok(orig: bytes, edited: bytes):
+    bad = [i for i in range(len(orig)) if orig[i] != edited[i]
+           and not any(lo <= i < hi for lo, hi in XMAP_WRITE_SET)]
+    return len(orig) == len(edited) and not bad, bad[:6]
+
+
+def _xmap_boot(name, rom, sav_in, ops, work, tag, python, vendor, binary, walk, extra_mem=()):
+    """Place with `ops` (a list of --op token lists), boot, walk. Returns (rc, rep, mem0, walks,
+    sram_ok, bad_offsets). mem values are lists of ints: map, y, x, fisher(Y,X), extras."""
+    edited = work / f"xmap_{tag}.sav"
+    rc, out, err = run_surgery(binary, sav_in, edited, ops, rom=rom)
+    if rc != 0:
+        return None, {"err": err.strip()}, None, None, False, []
+    sram_ok, bad = _xmap_diff_ok(sav_in.read_bytes(), edited.read_bytes())
+    w = TELEPORT_WRAM[name]
+    reads = [(w["map"], 1), (w["y"], 1), (w["x"], 1), (XMAP_FISHER_WRAM, 2)] + list(extra_mem)
+    args = ["--expect", "accept", "--no-party"]
+    for a, n in reads:
+        args += ["--read-mem", f"{a:#06x}:{n}"]
+    args += ["--walk", ",".join(f"{b}:{XMAP_STEP}" if ":" not in b else b for b in walk)]
+    rc, rep, out, err = boot(python, rom, edited, work / f"xmap_{tag}", vendor,
+                             work / f"xmap_{tag}.json", extra_args=args)
+
+    def vals(m):
+        r = []
+        for a, n in reads:
+            h = (m or {}).get(f"{a:#06x}")
+            r.append(list(bytes.fromhex(h)) if isinstance(h, str) and len(h) == 2 * n else None)
+        return r
+    return rc, rep, vals(rep.get("mem")), [vals(m) for m in rep.get("mem_walk") or []], sram_ok, bad
+
+
+def _xmap_shots(work, tag, name):
+    import os
+    dst = os.environ.get("PDNA_XMAP_SHOTS")
+    if not dst:
+        return
+    d = Path(dst)
+    d.mkdir(parents=True, exist_ok=True)
+    src = work / f"xmap_{tag}"
+    if src.exists():
+        for f in sorted(src.glob("*.png")):
+            if f.name.startswith(("05-", "07-")):
+                shutil.copy(f, d / f"{name}-{tag}-{f.name}")
+
+
+def run_xmap_case(name, info, rom, sav, work, binary, python, vendor, tally):
+    case = "xmap place (P472-X3)"
+    if info["gen"] != 1:
+        tally.skip_case(case, "Gen 1 only (Gen 2 has its own writer)")
+        return
+    # 1. dims pinned by behaviour of the locator against the independent literals.
+    for mid, (dw, dh) in XMAP_DIMS.items():
+        rc, out, err = run_surgery(binary, sav, work / "xm_dims.sav", [["mapquery", str(mid)]], rom=rom)
+        m = re.search(r"MAPQUERY (\d+) WIDTH (\d+) HEIGHT (\d+)", out)
+        if rc != 0 or not m or (int(m.group(2)), int(m.group(3))) != (dw, dh):
+            tally.record(case + " dims", False, f"map {mid}: {out.strip()!r}, want {dw}x{dh}")
+            return
+    r1, vc, lab, pc = (XMAP_MAPS[k] for k in ("route1", "viridian", "lab", "pokecenter"))
+
+    # 2. Route 1 at block (5,1): boot values, one step, then the game's own seam into Viridian.
+    rc, rep, m0, ws, sram, bad = _xmap_boot(name, rom, sav, [["warp1x", str(r1), "5", "1"]], work,
+                                            "route1", python, vendor, binary, ["UP", "UP", "UP"])
+    _xmap_shots(work, "route1", name)
+    ok = (rc == 0 and ws and len(ws) == 3 and m0[:3] == [[r1], [2], [10]]
+          and ws[0][:3] == [[r1], [1], [10]] and ws[1][:3] == [[r1], [0], [10]]
+          and ws[2][:3] == [[vc], [35], [20]] and sram)
+    tally.record(case + " Route 1", ok,
+                 f"boot map/y/x={m0 and m0[:3]} (want 12,2,10) steps={ws and [w[:3] for w in ws]} "
+                 f"(want y 1, y 0, then Viridian y35 x20) write set ok={sram} stray={[hex(i) for i in bad]}")
+
+    # 3. Viridian at block (11,13): the fisher stands where its object block puts it; step east, then
+    #    north onto the Pokecenter door.
+    rc, rep, m0, ws, sram, bad = _xmap_boot(name, rom, sav, [["warp1x", str(vc), "11", "13"]], work,
+                                            "viridian", python, vendor, binary, ["RIGHT", "UP:6:200"])
+    _xmap_shots(work, "viridian", name)
+    ok = (rc == 0 and ws and len(ws) == 2 and m0[:3] == [[vc], [26], [22]]
+          and m0[3] == [23 + 4, 6 + 4] and ws[0][:3] == [[vc], [26], [23]]
+          and ws[1][:3] == [[pc], [7], [3]] and sram)
+    tally.record(case + " Viridian", ok,
+                 f"boot map/y/x={m0 and m0[:3]} (want 1,26,22) fisher Y/X={m0 and m0[3]} (want [27,10]) "
+                 f"step east={ws and ws[0][:3]} door={ws and ws[1][:3]} (want map 41 y7 x3) "
+                 f"write set ok={sram} stray={[hex(i) for i in bad]}")
+
+    # 4. Indoor target (Q7): Route 1 first, then Oak's Lab; walk out through the door.
+    rc, rep, m0, ws, sram, bad = _xmap_boot(name, rom, sav, [["warp1x", str(r1), "5", "1"],
+                                                             ["warp1x", str(lab), "2", "5"]],
+                                            work, "lab", python, vendor, binary, ["DOWN", "DOWN:6:200"])
+    _xmap_shots(work, "lab", name)
+    ok = (rc == 0 and ws and len(ws) == 2 and m0[:3] == [[lab], [10], [4]] and ws[0][:3] == [[lab], [11], [4]]
+          and ws[1][0] == [r1] and sram)
+    tally.record(case + " Oak's Lab", ok,
+                 f"boot map/y/x={m0 and m0[:3]} (want 40,10,4) step down={ws and ws[0][:3]} door out -> map {ws and ws[1][0]} "
+                 f"(want 12 = wLastMap, Route 1) write set ok={sram} stray={[hex(i) for i in bad]}")
+
+    # 5. Surf sub-case (Red): surf state 2 on a land placement, one step, state back to 0.
+    sw = XMAP_SURF_WRAM.get(name)
+    if sw is None:
+        tally.skip_case(case + " surf", "Red only (brief)")
+        return
+    rc, rep, m0, ws, sram, bad = _xmap_boot(name, rom, sav, [["warp1x", str(r1), "5", "1"],
+                                                             ["surfstate", "2"]], work, "surf",
+                                            python, vendor, binary, ["UP"], extra_mem=[(sw, 1)])
+    _xmap_shots(work, "surf", name)
+    ok_set = True
+    edited = (work / "xmap_surf.sav").read_bytes()
+    stray = [i for i in range(len(sav.read_bytes())) if sav.read_bytes()[i] != edited[i]
+             and not any(lo <= i < hi for lo, hi in XMAP_WRITE_SET) and i != XMAP_SURF_OFF]
+    # Finding: the game normalises the saved state while loading the map (LoadPlayerSpriteGraphics,
+    # pokered home/overworld.asm:811-829, resets 2 to 0 when no tile animation runs), so the state is
+    # already 0 at the first overworld frame; the case pins the saved 2 and the 0 before and after a step.
+    ok = (rc == 0 and ws and edited[XMAP_SURF_OFF] == 2 and m0[4] == [0] and ws[0][4] == [0]
+          and ws[0][1] == [1] and not stray)
+    tally.record(case + " surf", ok,
+                 f"saved state={edited[XMAP_SURF_OFF]} (want 2) state at first frame={m0 and m0[4]} (want 0, the game "
+                 f"normalises it at map load) after one step={ws and ws[0][4]} (want 0) "
+                 f"y={ws and ws[0][1]} (want 1) stray bytes outside set+0x29ac={[hex(i) for i in stray[:6]]}")
+
+
 # P472-T1 -- the Gen-2 in-map teleport (source/gb2_warp.c via --op warp2p).
 # Everything below is pinned independently of the code under test:
 #   dims:   New Bark Town is 10x9 blocks (constants/map_constants.asm map_const NEW_BARK_TOWN,
@@ -2846,6 +2987,8 @@ def run_game(name, info, rom, sav, scratch, binary, python, vendor, paste_rec_pa
     run_teleport_case(name, info, rom, sav, work, binary, python, vendor, tally)
     # ---- 2i1b. P472-T1 -- the Gen-2 in-map teleport + the spawn-flag trap ----
     run_teleport2_case(name, info, rom, sav, work, binary, python, vendor, tally)
+    # ---- 2i1c. P472-X3 -- the Gen-1 cross-map place (--op warp1x) on real boots ----
+    run_xmap_case(name, info, rom, sav, work, binary, python, vendor, tally)
 
     # ---- 2i2. BACKLOG #87 item 6 — the Pokedex owned/seen core, both directions ----
     run_dexset_case(name, info, rom, sav, work, binary, python, vendor, tally)
@@ -3068,6 +3211,7 @@ def main(argv=None):
     ap.add_argument("--mgba-vendor", default=str(DEFAULT_VENDOR))
     ap.add_argument("--python", default=sys.executable)
     ap.add_argument("--only", choices=list(GAMES))
+    ap.add_argument("--surgery-bin", default=None, help="use a prebuilt surgery tool (mutant runs)")
     ap.add_argument("--keep", action="store_true", help="don't delete the scratch dir")
     a = ap.parse_args(argv)
 
@@ -3077,7 +3221,7 @@ def main(argv=None):
     prepare_scratch(scratch)
 
     t0 = time.time()
-    binary = build_tool(scratch)
+    binary = Path(a.surgery_bin) if a.surgery_bin else build_tool(scratch)
 
     # BACKLOG #211: one real Gen-3 corpus record, re-moved to PASTE_MOVES, built ONCE
     # (not per game -- gen3_to_gb_fixed()'s own `gen` argument is what varies the

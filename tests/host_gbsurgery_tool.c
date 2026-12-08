@@ -365,6 +365,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"warp2", 4},      /* M1-G2 fix-pass shot-retake gate: GROUP NUMBER X Y, Gen 2 only */
     {"warp2pa", 2},    /* P472-T2: warp2p with GB2W_ACCEPT_SPAWN (the place screen's PLACE ANYWAY) */
     {"warp2p", 2},     /* P472-T1: in-map teleport through gb2warp_apply: BX BY, needs --rom */
+    {"surfstate", 1},  /* P472-X3 retail gate: wWalkBikeSurfState 0..2, Gen 1 only */
     {"spawnflag", 1},  /* P472-T1 retail gate: wSpawnAfterChampion 0..255, Gen 2 only */
     {"hofnick", 3},    /* BACKLOG #198 item 7: TEAM_IDX MON_IDX TEXT, via gbh_set_mon */
     {"hofdv", 4},      /* BACKLOG #198 item 7: TEAM_IDX MON_IDX STAT V, Gen 2 only */
@@ -780,6 +781,21 @@ static int do_spawnflag(GbSession* s, const char* vtok) {
   if (v > 255) { fprintf(stderr, "bad spawnflag %s (want 0..255)\n", vtok); return 2; }
   uint8_t b = (uint8_t)v;
   GbsStatus ws = gbs_write_field(s, 0x2043u, &b, 1);
+  if (ws != GBS_OK) return refuse(gbs_status_text(ws));
+  GbsStatus fs = gbs_finish(s);
+  if (fs != GBS_OK) return refuse(gbs_status_text(fs));
+  return 0;
+}
+
+/* P472-X3: wWalkBikeSurfState (Gen 1 file offset 0x29ac, literal, same as GBF_G1_WALK_BIKE_SURF)
+ * -- the retail surf sub-case sets 2 (surfing) on a land placement. */
+static int do_surfstate(GbSession* s, const char* vtok) {
+  if (s->gen != GB_GEN1) return refuse("surfstate is Gen 1 only");
+  int v = resolve_uint(vtok, "surfstate");
+  if (v < 0) return 2;
+  if (v > 2) { fprintf(stderr, "bad surfstate %s (want 0..2)\n", vtok); return 2; }
+  uint8_t b = (uint8_t)v;
+  GbsStatus ws = gbs_write_field(s, 0x29ACu, &b, 1);
   if (ws != GBS_OK) return refuse(gbs_status_text(ws));
   GbsStatus fs = gbs_finish(s);
   if (fs != GBS_OK) return refuse(gbs_status_text(fs));
@@ -1790,6 +1806,9 @@ static int apply_op(GbSession* s, const Op* o) {
   }
   if (!strcmp(o->kind, "warp2pa")) {
     return do_warp2p(s, o->a[0], o->a[1], GB2W_ACCEPT_SPAWN);
+  }
+  if (!strcmp(o->kind, "surfstate")) {
+    return do_surfstate(s, o->a[0]);
   }
   if (!strcmp(o->kind, "spawnflag")) {
     return do_spawnflag(s, o->a[0]);
