@@ -166,7 +166,7 @@ check(re.search(r"if \(!ml_mask_flip\(c->L\.mask, r->flag\)\) \{[^}]*gbfl_set\(c
 check("c.can_edit = can_edit;" in run, "the lists take the screen's can_edit, never a constant")
 check(re.search(r"pdna_gbmap_gen2\(gs, ed && app_can_edit\(\)\)", (ROOT / "source" / "pdna_gen12.c").read_text()) is not None,
       "the GB map is opened with ed && app_can_edit()")
-check(re.search(r"if \(gbfl_set\(c->s, c->game, r->flag, !was\) != GBS_OK\) \{ gb_rollback\(\); snd_deny\(\); return false; \}", flip) is not None,
+check(re.search(r"if \(gbfl_set\(c->s, c->game, r->flag, !was\) != GBS_OK\) \{ gb_rollback\(\); ml_mask_clear\(c->L\.mask\); snd_deny\(\); return false; \}", flip) is not None,
       "a refused gbfl_set rolls the image back before it denies (M1-4)")
 check("PDNA_GBFLIP_NOSAVE_L1" in flip and flip.find("c->region_ok") < flip.find("gbfl_set("),
       "an unreadable flag region gives the could-not-read screen and no flip")

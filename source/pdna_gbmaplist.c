@@ -193,7 +193,7 @@ static bool gml_flip(void* vc, int list, int k) {
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   if (!c->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2); c->warned = true; }
   bool was = gbfl_get(c->s, c->game, r->flag);
-  if (gbfl_set(c->s, c->game, r->flag, !was) != GBS_OK) { gb_rollback(); snd_deny(); return false; }
+  if (gbfl_set(c->s, c->game, r->flag, !was) != GBS_OK) { gb_rollback(); ml_mask_clear(c->L.mask); snd_deny(); return false; }
   if (!ml_mask_flip(c->L.mask, r->flag)) {                 /* cannot track it: put it back at once */
     (void)gbfl_set(c->s, c->game, r->flag, was);
     return false;
