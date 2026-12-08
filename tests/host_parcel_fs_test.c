@@ -4,7 +4,7 @@
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
  *      -I tests/hostparcel -I tests/hostfat -I lib/fatfs -I source \
- *      tests/host_parcel_fs_test.c source/pdna_parcel.c source/item_parcel.c source/savefile.c source/log.c \
+ *      tests/host_parcel_fs_test.c source/pdna_parcel.c source/pdna_scratch.c source/item_parcel.c source/savefile.c source/log.c \
  *      lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hparcelfs && /tmp/hparcelfs
  */
 #include <stdio.h>
