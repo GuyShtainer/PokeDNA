@@ -942,6 +942,18 @@ def run_u3_trainer(core_mod, image_mod, rom: Path, out_dir: Path, which: str) ->
     return s
 
 
+_FROM_STATES = False   # set by --from-states (save-state library, tools/pdna_states.py)
+
+
+def _bag_from_state(s: gb_shots.Session, rom: Path, which: str) -> None:
+    """Put `s` on the bag screen via states/gb-bag/<which>-bag-items (made by the same walk when absent or stale)."""
+    import pdna_states
+    import pdna_states_seed
+    name, what, recipe = pdna_states_seed.gb_bag_state(which, Path(rom))
+    res = pdna_states.start_from(s, "gb-bag", name, recipe, what=what)
+    print(f"  [state] gb-bag/{name}: {'loaded' if res.loaded else 'made (' + res.reason + ')'}")
+
+
 def run_u4_bag(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> gb_shots.Session:
     """U4 (BACKLOG #67, docs/GB-GAME-SCREENS-DESIGN.md sec 1.3): Red/Yellow's OWN
     Item bag + PC store on the shared GB-screen shell. `rom` must be a ONE-Gen-1-ROM
@@ -963,11 +975,14 @@ def run_u4_bag(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> gb_
     s = gb_shots.Session(core_mod, image_mod, rom, out_dir, f"u4_{which}_")
     print(f"== U4: {which}'s own Item bag (boot picker -> standalone -> Bag) ==")
 
-    boot_to_gb_session(s, rom, which=which)
-    s.tap("START", settle=gb_shots.BIG_SETTLE)              # box grid -> nav menu
-    s.press_n("DOWN", 7)                                     # Party -> ... -> Bag (index 7)
-    s.tap("A", settle=GB_ART_COLD_SETTLE)                   # Bag -> pdna_gbbag_gen1_screen()
-                                                              # (gbscr_open's OWN cold rom_gbui scan)
+    if _FROM_STATES:
+        _bag_from_state(s, rom, which)       # --from-states: the library's state, the walk below only on a miss
+    else:
+        boot_to_gb_session(s, rom, which=which)
+        s.tap("START", settle=gb_shots.BIG_SETTLE)              # box grid -> nav menu
+        s.press_n("DOWN", 7)                                     # Party -> ... -> Bag (index 7)
+        s.tap("A", settle=GB_ART_COLD_SETTLE)                   # Bag -> pdna_gbbag_gen1_screen()
+                                                                  # (gbscr_open's OWN cold rom_gbui scan)
     s.shot("01_items_row1", f"U4: {which}'s OWN Item bag, 1:1 centred -- the TEXTBOX "
                              "block's frame tiles (25-31, not tile 0 -- U2a's own "
                              "finding, re-confirmed here), 4 item rows visible (NOT "
@@ -9399,6 +9414,9 @@ def _main_dispatch(argv=None) -> int:
                           "(Red's or Yellow's own Item bag) -- --image MUST be a "
                           "ONE-Gen-1-ROM fused image matching this choice (BACKLOG "
                           "#98's fused-image-by-generation-only harness gap)")
+    ap.add_argument("--from-states", action="store_true",
+                     help="--u4-bag only: start from the save-state library's gb-bag state instead of walking "
+                          "boot -> nav menu -> Bag (pixel-identical frames, tools/pdna_states.py)")
     ap.add_argument("--u4-empty", action="store_true",
                      help="N6(e): only run_u4_empty() against --image -- --image "
                           "MUST be fused with a Red save whose Items pocket was "
@@ -10052,6 +10070,8 @@ def _main_dispatch(argv=None) -> int:
                      help="S4.7: after N successful VSD read CALLS, every read "
                           "fails, forever (never heals).")
     a = ap.parse_args(argv)
+    global _FROM_STATES
+    _FROM_STATES = a.from_states
     a.out.mkdir(parents=True, exist_ok=True)
 
     # BACKLOG #179 Phase A step A3: wire --vsd (and any failure-injection knobs) into

@@ -39,6 +39,7 @@ from typing import Callable, Sequence, Union
 ROOT = Path(__file__).resolve().parent.parent
 MAP_COLUMNS = ("name", "what it shows", "kind", "fits", "recipe", "mGBA", "made")
 KINDS = ("retail", "own-rom")
+LOAD_REFRESH_FRAMES = 1   # frames run after a load (and after a save): the video buffer is stale until one runs
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 Step = tuple          # ("run", n) | ("tap", names, settle) | ("press", name, n, settle)
@@ -268,6 +269,7 @@ def get_or_make(session: object, set_name: str, name: str, recipe: Recipe, *, wh
         if not session.core.load_raw_state(path.read_bytes()):
             reason = "core refused the stored state"
         else:
+            session.run(LOAD_REFRESH_FRAMES)   # load_raw_state leaves the video buffer stale until a frame runs
             return StateResult(True, path, "fits")
     recipe.replay(session)
     atomic_write(path, bytes(session.core.save_raw_state()))
@@ -275,6 +277,7 @@ def get_or_make(session: object, set_name: str, name: str, recipe: Recipe, *, wh
         "name": name, "what it shows": what, "kind": kind, "fits": current,
         "recipe": recipe.describe(), "mGBA": ver,
         "made": datetime.date.today().isoformat()}, root)
+    session.run(LOAD_REFRESH_FRAMES)   # same one frame as the load path, so made and loaded callers see one frame
     return StateResult(False, path, reason)
 
 

@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as td:
     s = FakeSession(img)
     r = ps.get_or_make(s, "gb-map", "gold-map", REC, what="Gold map", mgba_ver=V, root=root, repo=td)
     check(not r.loaded and r.reason == "no MAP row", "no state yet -> recipe replayed")
-    check(len(s.log) == 4 and s.log[0] == ("run", 700) and s.log[3] == ("tap", ("A", "B"), 5), "all four steps ran, in order")
+    check(len(s.log) == 5 and s.log[0] == ("run", 700) and s.log[3] == ("tap", ("A", "B"), 5) and s.log[4] == ("run", 1), "all four steps ran in order, then the one refresh frame")
     check(r.path.read_bytes() == b"STATE%06d" % (700 + 1 + 16 + 1), "state file holds the core's state")
     row = ps.read_map("gb-map", root)["gold-map"]
     check(row["kind"] == "own-rom" and row["mGBA"] == V and "Gold.sav" in row["recipe"] and "DOWN x16" in row["recipe"],
@@ -90,13 +90,13 @@ with tempfile.TemporaryDirectory() as td:
     print("matching fingerprint loads, does not replay")
     s2 = FakeSession(img)
     r2 = ps.get_or_make(s2, "gb-map", "gold-map", REC, what="Gold map", mgba_ver=V, root=root, repo=td)
-    check(r2.loaded and s2.log == [] and s2.core.loaded == [r.path.read_bytes()], "state loaded, recipe not replayed")
+    check(r2.loaded and s2.log == [("run", 1)] and s2.core.loaded == [r.path.read_bytes()], "state loaded, one refresh frame, recipe not replayed")
 
     print("mismatch remakes")
     img.write_bytes(b"build three")
     s3 = FakeSession(img)
     r3 = ps.get_or_make(s3, "gb-map", "gold-map", REC, what="Gold map", mgba_ver=V, root=root, repo=td)
-    check(not r3.loaded and r3.reason == "fingerprint differs" and len(s3.log) == 4 and s3.core.loaded == [],
+    check(not r3.loaded and r3.reason == "fingerprint differs" and len(s3.log) == 5 and s3.core.loaded == [],
           "new image -> recipe replayed, old state not loaded")
     check(ps.read_map("gb-map", root)["gold-map"]["fits"] == ps.fingerprint("own-rom", img, repo=td), "row's fits updated")
     s4 = FakeSession(img)
@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory() as td:
     img.write_bytes(b"build four")                     # the own-ROM image moved; retail must not care
     s7 = FakeSession(img)
     r7 = ps.get_or_make(s7, "retail", "gold", REC, what="Gold", kind="retail", rom=rom, mgba_ver=V, root=root)
-    check(r7.loaded and s7.log == [], "retail state survives an image change")
+    check(r7.loaded and s7.log == [("run", 1)], "retail state survives an image change")
 
     print("atomic write")
     target = td / "a" / "x.state"
