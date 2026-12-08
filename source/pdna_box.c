@@ -172,6 +172,7 @@ void __attribute__((noinline)) pdna_native_cell_decode(const uint8_t* cell, PkMo
  * Bank->PC deferred delete must still draw BLANK, exactly like a plain Gen-3 mon does,
  * which only holds if hide_pending sees (and can blank) the slot the native pass just
  * wrote. `hint` may be NULL. */
+static void rp_sample(void);   /* P471 K: defined with s_vsync below */
 static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon out[G3_BOX_SLOTS], uint8_t* hint) {
   pk_decode_box_raw(recs, out);
   if (hint) memset(hint, 0, G3_BOX_SLOTS);
