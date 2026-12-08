@@ -1,0 +1,67 @@
+/* P472-M1: the shared Game Boy map info page. See pdna_gbmapinfo.h. */
+#include <tonc.h>
+#include <string.h>
+
+#include "pdna_gbmapinfo.h"
+#include "pdna_layout.h"    /* PDNA_GBINFO_*, PDNA_ML_INFO_FOOT */
+#include "ui.h"
+#include "snd.h"
+
+/* S0-MOVE: file-local strings that pdna_layout.h does not carry yet (28 columns of 8 px at x 4). */
+static const char k_gbi_here1[]  = "map %u  at (%u,%u)";           /* S0-MOVE */
+static const char k_gbi_here2[]  = "map %u.%u  at (%u,%u)";        /* S0-MOVE */
+static const char k_gbi_fused[]  = "(built in)";                   /* S0-MOVE */
+static const char k_gbi_foot2[]  = "B back";                       /* S0-MOVE */
+static const char k_gbi_nomap[]  = "Could not read this map.";     /* S0-MOVE */
+
+static void gbi_wait_vbl(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
+
+/* Rows of the page for a readable map. noinline + one 40-byte line buffer keeps the frame small. */
+static void __attribute__((noinline)) gbi_rows(const GbMapInfo* in) {
+  char l[40];
+  siprintf(l, PDNA_GBINFO_ROM_FMT, in->rom[0] ? in->rom : k_gbi_fused);
+  ui_text(4, 20, UI_OK, l);
+  if (in->gen == 2) siprintf(l, PDNA_GBINFO_COUNT2_FMT, (unsigned)in->groups, (unsigned)in->maps);
+  else              siprintf(l, PDNA_GBINFO_COUNT1_FMT, (unsigned)in->maps);
+  ui_text(4, 30, UI_DIM, l);
+
+  ui_hline(0, 42, UI_SCR_W, UI_BORDER);
+  ui_text(4, 46, UI_TITLE, PDNA_GBINFO_HERE);
+  if (!in->ok) {
+    ui_text(4, 70, UI_WARN, in->err ? in->err : k_gbi_nomap);
+    return;
+  }
+  if (in->gen == 2) siprintf(l, k_gbi_here2, (unsigned)in->group, (unsigned)in->num, (unsigned)in->x, (unsigned)in->y);
+  else              siprintf(l, k_gbi_here1, (unsigned)in->num, (unsigned)in->x, (unsigned)in->y);
+  ui_text(4, 58, UI_TEXT, l);
+  siprintf(l, PDNA_GBINFO_SIZE_FMT, (unsigned)in->w, (unsigned)in->h);
+  ui_text(4, 70, UI_TEXT, l);
+  siprintf(l, PDNA_GBINFO_EVENTS_FMT, (unsigned)in->people, (unsigned)in->warps, (unsigned)in->signs);
+  ui_text(4, 82, UI_TEXT, l);
+}
+
+int gbmapinfo_page(const GbMapInfo* in) {
+  if (!in) return GBMAPINFO_BACK;
+  ui_clear();
+  ui_text(4, 4, UI_TITLE, PDNA_GBINFO_TITLE);
+  ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+  gbi_rows(in);
+  ui_hline(0, 140, UI_SCR_W, UI_BORDER);
+  ui_text(4, 144, UI_DIM, PDNA_GBINFO_FOOT);
+  ui_text(4, 152, UI_DIM, in->lists ? PDNA_ML_INFO_FOOT : k_gbi_foot2);
+
+  for (int i = 0; i < 0x7FFFFFF; i++) {   /* bounded: a human takes a key long before this */
+    gbi_wait_vbl();
+    u16 k = key_hit(KEY_A | KEY_B | KEY_START);
+    if (k & KEY_B) { snd_back(); return GBMAPINFO_BACK; }
+    if (k & KEY_A) {
+      if (in->ok) return GBMAPINFO_VIEW;
+      snd_deny();
+    }
+    if (k & KEY_START) {
+      if (in->lists && in->ok) return GBMAPINFO_LISTS;
+      snd_deny();
+    }
+  }
+  return GBMAPINFO_BACK;
+}
