@@ -2246,3 +2246,5 @@ BoxSource.can_edit  @44 in draw_footer -> banksrc_can_edit gbsrc_can_edit app_ca
 BoxSource.can_boxops @88 in draw_footer -> gbsrc_can_boxops
 BoxSource.can_lift  @80 in draw_footer -> gb_can_lift_hook
 draw_footer argsites=5 nor-artless=0 delta-artless=0 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
+# P472-T2: gbmap2_view's two ROM-read dispatches (the walkability probe), both gbmap2_sd_read in the SD build and fused_gb_slice_read in delta.
+gbmap2_view argsites=2 -> gbmap2_sd_read fused_gb_slice_read
