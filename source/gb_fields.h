@@ -161,6 +161,16 @@ typedef enum {
   GBF_PLAYER_MAP_X, GBF_PLAYER_MAP_Y, GBF_PLAYER_LAST_MAP_X, GBF_PLAYER_LAST_MAP_Y,
   GBF_PLAYER_OBJ_Y, GBF_PLAYER_OBJ_X, GBF_SPAWN_AFTER_CHAMPION,
 
+  /* P472-X1, appended (same API-id rule): the cross-map write sets (trace-xmap.md sec. 1).
+   * G1_* = Red/Yellow header cache and sprite state (G1_WILD_GRASS/WATER are 21 B each,
+   * not one 42 B span); Y_PIKA_* Yellow only; G2_* = Gold/Crystal saved object block and
+   * the state bytes a cross-map move must respect. Absent games report offset 0. */
+  GBF_G1_MAPHDR_CACHE, GBF_G1_SPRITE_SET, GBF_G1_WILD_GRASS, GBF_G1_WILD_WATER,
+  GBF_G1_SPRITE_STATE, GBF_G1_WALK_BIKE_SURF, GBF_Y_PIKA_FLAGS, GBF_Y_PIKA_SPAWN,
+  GBF_G2_MAP_OBJECTS, GBF_G2_OBJECT_MASKS, GBF_G2_OBJECT_STRUCTS_1_12,
+  GBF_G2_OBJ_EVENT_COUNT, GBF_G2_OBJ_EVENT_PTR, GBF_G2_SCENE_SCRIPT_PTR, GBF_G2_CMD_QUEUE,
+  GBF_G2_STATUS_FLAGS2, GBF_G2_PLAYER_STATE,
+
   GBF_FIELD_COUNT
 } GbField;
 

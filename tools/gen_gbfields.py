@@ -248,6 +248,10 @@ def resolve_field(symtabs, game, spec, default_size):
         size = default_size if size_override is None else size_override
         _assert_off(game, sym, f"region {region_key}", off, check_off)
         _assert_len(game, sym, size, check_len)
+        game_end = max(r.file_base + r.length for r in REGIONS[game].values())
+        if off + size > game_end:   # a span may cross into the next region (file-contiguous)
+            raise AssertionError(f"{game} {sym}: span {off:#06x}+{size} runs past the end "
+                                 f"{game_end:#06x} of every tracked region")
         bank, addr = symtabs[game][sym]
         return off, size, (bank, addr)
 
@@ -693,7 +697,85 @@ FIELDS = [
   ("SPAWN_AFTER_CHAMPION", U8, 1, {"RED": ABSENT, "YELLOW": ABSENT,
       "GS": D("player_data_1", "wSpawnAfterChampion", 0x2043),
       "CRYSTAL": D("player_data", "wSpawnAfterChampion", 0x2043)}),
+
+  # P472-X1 (cross-map write sets), appended (same API-id rule). Byte RANGES the
+  # cross-map placement must rebuild; every span's start is a .sym symbol and its size
+  # is the contiguous run the trace measured (docs/P472-lanes/tr/trace-xmap.md sec. 1).
+  # The composite spans (SPAN_FIELDS) swallow inner symbols on purpose, so they skip the
+  # overrun scan and are bounded against their own region instead (resolve_field).
+  # Gen 1: the saved map-header cache (Continue runs it as saved, nothing reloads).
+  ("G1_MAPHDR_CACHE", BYTES, 475, {   # wMapMusicSoundID .. wGrassTile
+      "RED": D("main_data", "wMapMusicSoundID", 0x2607), "YELLOW": D("main_data", "wMapMusicSoundID", 0x2607),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  ("G1_SPRITE_SET", BYTES, 12, {      # wSpriteSet (11) + wSpriteSetID
+      "RED": D("main_data", "wSpriteSet", 0x2649), "YELLOW": D("main_data", "wSpriteSet", 0x2649),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  # The brief said one 42 B range at 0x2b33, but the two wild tables are 21 B each with
+  # 8 B between them (wGrassRate d887, wWaterRate d8a4; the sym has wEnemyMon1 there), so
+  # a 42 B span would overwrite enemy-party bytes and miss the water mons: two fields.
+  ("G1_WILD_GRASS", BYTES, 21, {      # wGrassRate + wGrassMons
+      "RED": D("main_data", "wGrassRate", 0x2B33), "YELLOW": D("main_data", "wGrassRate", 0x2B33),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  ("G1_WILD_WATER", BYTES, 21, {      # wWaterRate + wWaterMons
+      "RED": D("main_data", "wWaterRate", 0x2B50), "YELLOW": D("main_data", "wWaterRate", 0x2B50),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  ("G1_SPRITE_STATE", BYTES, 512, {   # wSpriteStateData1 + wSpriteStateData2 (two 256 B pages)
+      "RED": D("sprite_data", "wSpriteStateData1", 0x2D2C), "YELLOW": D("sprite_data", "wSpriteStateData1", 0x2D2C),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  ("G1_WALK_BIKE_SURF", U8, 1, {      # 0 walk, 1 bike, 2 surf
+      "RED": D("main_data", "wWalkBikeSurfState", 0x29AC), "YELLOW": D("main_data", "wWalkBikeSurfState", 0x29AC),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  ("Y_PIKA_FLAGS", U8, 1, {           # Yellow only: bit 4 = entered a connected map
+      "RED": ABSENT, "YELLOW": D("main_data", "wPikachuOverworldStateFlags", 0x26DC),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  ("Y_PIKA_SPAWN", U8, 1, {           # Yellow only: wPikachuSpawnState
+      "RED": ABSENT, "YELLOW": D("main_data", "wPikachuSpawnState", 0x26DD),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
+  # Gen 2: the saved object block (Continue skips the object events, so a cross-map write
+  # rebuilds these itself).
+  ("G2_MAP_OBJECTS", BYTES, 240, {    # wMap1Object .. wMap15Object, 15 x 16 B
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_2", "wMap1Object", 0x22BD), "CRYSTAL": D("player_data", "wMap1Object", 0x22BC)}),
+  ("G2_OBJECT_MASKS", BYTES, 16, {
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_2", "wObjectMasks", 0x23AD), "CRYSTAL": D("player_data", "wObjectMasks", 0x23AC)}),
+  ("G2_OBJECT_STRUCTS_1_12", BYTES, 480, {   # wObject1Struct .. wObject12Struct, 12 x 40 B
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_1", "wObject1Struct", 0x208D), "CRYSTAL": D("player_data", "wObject1Struct", 0x208C)}),
+  ("G2_OBJ_EVENT_COUNT", U8, 1, {
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wCurMapObjectEventCount", 0x27B6),
+      "CRYSTAL": D("player_data", "wCurMapObjectEventCount", 0x2792)}),
+  # 2 B (the .sym puts wCurMapSceneScriptCount two bytes on): the bank is not stored here.
+  ("G2_OBJ_EVENT_PTR", BYTES, 2, {
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wCurMapObjectEventsPointer", 0x27B7),
+      "CRYSTAL": D("player_data", "wCurMapObjectEventsPointer", 0x2793)}),
+  # The brief named wCurMapSceneScriptPointer; at 0x27ba/0x2796 the .sym symbol is
+  # wCurMapSceneScriptsPointer (plural, the scene table; the singular one is at 0x27a9/0x2785).
+  ("G2_SCENE_SCRIPT_PTR", BYTES, 2, {
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wCurMapSceneScriptsPointer", 0x27BA),
+      "CRYSTAL": D("player_data", "wCurMapSceneScriptsPointer", 0x2796)}),
+  ("G2_CMD_QUEUE", BYTES, 64, {       # wCmdQueue d405..d444 (wMapObjects follows at +64)
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_2", "wCmdQueue", 0x226D), "CRYSTAL": D("player_data", "wCmdQueue", 0x226C)}),
+  ("G2_STATUS_FLAGS2", U8, 1, {       # bit 1 Safari game, bit 2 Bug Contest
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wStatusFlags2", 0x23DA), "CRYSTAL": D("player_data", "wStatusFlags2", 0x23DB)}),
+  ("G2_PLAYER_STATE", U8, 1, {        # 1 bike, 4 surf, 8 surf-pikachu
+      "RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wPlayerState", 0x24EA), "CRYSTAL": D("player_data", "wPlayerState", 0x24EB)}),
 ]
+
+
+# Composite byte ranges (P472-X1): each swallows named inner symbols (struct members, union
+# overlays such as wSerialEnemyDataBlock inside the wild-grass table) on purpose, so the
+# overrun scan skips them. resolve_field still bounds each one inside the game's tracked regions.
+SPAN_FIELDS = frozenset({
+    "G1_MAPHDR_CACHE", "G1_SPRITE_SET", "G1_WILD_GRASS", "G1_WILD_WATER", "G1_SPRITE_STATE",
+    "G2_MAP_OBJECTS", "G2_OBJECT_STRUCTS_1_12", "G2_CMD_QUEUE", "G2_OBJECT_MASKS",
+})
 
 
 # ============================================================== overrun scan (D5) ==
@@ -1119,7 +1201,8 @@ def emit_fields_c(symtabs, cells_out):
                 row.append("{0, 0, GBFK_U8}")
             else:
                 row.append(f"{{{off:#06x}, {size}, {kind}}}")
-                cells_out.append((name, game, addr_info, size))
+                if name not in SPAN_FIELDS:
+                    cells_out.append((name, game, addr_info, size))
         lines.append(f"  [GBF_{name}] = {{ {', '.join(row)} }},")
     lines.append("};")
     lines.append("")
@@ -1273,6 +1356,9 @@ def main():
 
     _selftest_overrun_scan(symtabs)
     _selftest_label_budget()
+    unknown = SPAN_FIELDS - {row[0] for row in FIELDS}
+    if unknown:
+        raise AssertionError(f"SPAN_FIELDS names no FIELDS row: {sorted(unknown)}")
 
     cells = []
     emit_fields_c(symtabs, cells)
