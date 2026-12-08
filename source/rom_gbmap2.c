@@ -612,3 +612,45 @@ bool rgm2_block_walkable(const RomGbMap2* g, const GbMap2Tileset* ts, uint8_t bl
   *out = (nw == 0x00 || nw == 0x10 || nw == 0x14 || nw == 0x18 || nw == 0x1c);
   return true;
 }
+
+/* ---- P472-X2: events block ------------------------------------------ */
+bool rgm2_events(const RomGbMap2* g, uint8_t group, uint8_t number, GbMap2Events* out) {
+  GbMap2Map mp;
+  uint8_t ptr2[2], rec[9], attr[12];
+  if (!out) return false;
+  memset(out, 0, sizeof *out);
+  if (!rgm2_map(g, group, number, &mp)) return false;   /* validates group/number/attributes */
+  if (!rdg(g, g->groups_off + (uint32_t)(group - 1) * 2u, ptr2, 2)) return false;
+  uint32_t map_off = fileoff(g->groups_bank, rd16(ptr2)) + (uint32_t)(number - 1) * 9u;
+  if (!rdg(g, map_off, rec, sizeof rec)) return false;
+  if (!rdg(g, fileoff(rec[0], rd16(rec + 3)), attr, sizeof attr)) return false;
+  uint16_t ep = rd16(attr + 9);
+  if (ep < GB_WIN_LO) return false;
+  uint32_t p = fileoff(attr[6], ep);   /* the events live in the script bank */
+  out->events_off = p;
+  p += 2u;
+  uint8_t n;
+  if (!rdg(g, p++, &n, 1)) return false;
+  out->n_warps = n; out->warps_off = p; p += (uint32_t)n * ROM_GBMAP2_WARP_LEN;
+  if (!rdg(g, p++, &n, 1)) return false;
+  out->n_coords = n; out->coords_off = p; p += (uint32_t)n * ROM_GBMAP2_COORD_LEN;
+  if (!rdg(g, p++, &n, 1)) return false;
+  out->n_bgs = n; out->bgs_off = p; p += (uint32_t)n * ROM_GBMAP2_BG_LEN;
+  if (!rdg(g, p++, &n, 1) || n > ROM_GBMAP2_MAX_OBJECTS) { memset(out, 0, sizeof *out); return false; }
+  out->n_objs = n; out->objs_off = p;
+  uint32_t end = p + (uint32_t)n * ROM_GBMAP2_OBJ_LEN;
+  if (end > g->size || p >= g->size) { memset(out, 0, sizeof *out); return false; }
+  out->obj_ptr = (uint16_t)(GB_WIN_LO + (p % GB_BANK));
+  out->obj_bank = (uint8_t)(p / GB_BANK);
+  return true;
+}
+
+bool rgm2_object_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t out13[ROM_GBMAP2_OBJ_LEN]) {
+  if (!ev || !out13 || i >= ev->n_objs) return false;
+  return rdg(g, ev->objs_off + (uint32_t)i * ROM_GBMAP2_OBJ_LEN, out13, ROM_GBMAP2_OBJ_LEN);
+}
+
+bool rgm2_bg_event(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t out5[ROM_GBMAP2_BG_LEN]) {
+  if (!ev || !out5 || i >= ev->n_bgs) return false;
+  return rdg(g, ev->bgs_off + (uint32_t)i * ROM_GBMAP2_BG_LEN, out5, ROM_GBMAP2_BG_LEN);
+}

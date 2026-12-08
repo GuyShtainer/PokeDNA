@@ -421,6 +421,252 @@ static void test_id_past_table(const char* rom_file, uint8_t last_valid_id,
   fclose(fc.f);
 }
 
+/* ===================== P472-X2: cross-map ROM readers ==================== *
+ * Oracle for the located offsets is the decomp's own symbol file (numbers
+ * only, never code): file offset = bank*0x4000 + addr - 0x4000. The per-map
+ * counts are the TR lane's table (tmp/mk_tsv.py: warps = the count byte,
+ * npc/trainer/item by the text byte's bit 6 / bit 7). Hard-coded here so the
+ * test needs only the ROMs; the .sym checks run when the file is present. */
+static const struct { uint8_t id, warps, npcs, trainers, items; } X1_RED[] = {
+  {0,3,3,0,0}, {1,5,7,0,0}, {2,7,5,0,0}, {3,10,10,1,0}, {4,6,3,0,0}, {5,9,6,0,0}, {6,13,9,0,0}, {7,9,10,0,0}, {8,5,2,0,0}, {9,2,0,0,0}, {10,8,15,0,0}, {12,0,2,0,0}, {13,6,0,0,2}, {14,0,1,8,0}, {15,3,1,1,1}, {16,5,0,0,0}, {17,4,0,6,0}, {18,5,0,0,0}, {19,5,0,9,0}, {20,0,0,9,1}, {21,4,0,6,0}, {22,5,0,10,0}, {23,4,1,7,2}, {24,0,0,10,0}, {25,0,0,10,0}, {26,4,0,10,1}, {27,9,1,6,0}, {28,0,0,10,0}, {29,4,0,3,0}, {30,0,0,10,0}, {31,2,0,10,0}, {32,0,0,9,0}, {33,1,2,0,0}, {34,4,7,0,0}, {35,0,0,7,1}, {36,1,0,9,1}
+};
+static const struct { uint8_t id, warps, npcs, trainers, items; } X1_YELLOW[] = {
+  {0,3,3,0,0}, {1,5,8,0,0}, {2,7,5,0,0}, {3,10,10,1,0}, {4,6,3,0,0}, {5,9,7,0,0}, {6,13,9,0,0}, {7,9,10,0,0}, {8,5,2,0,0}, {9,2,0,0,0}, {10,8,14,0,0}, {12,0,2,0,0}, {13,7,0,0,2}, {14,0,1,8,0}, {15,3,1,1,1}, {16,5,0,0,0}, {17,4,0,6,0}, {18,5,0,0,0}, {19,5,0,9,0}, {20,0,0,9,1}, {21,4,0,6,0}, {22,5,0,10,0}, {23,4,1,7,2}, {24,0,0,10,0}, {25,0,0,10,0}, {26,4,0,10,1}, {27,9,1,6,0}, {28,0,0,10,0}, {29,4,0,3,0}, {30,1,0,10,0}, {31,2,0,10,0}, {32,0,0,9,0}, {33,1,2,0,0}, {34,4,7,0,0}, {35,0,1,7,1}, {36,1,0,9,1}
+};
+
+static bool sym_off(const char* sympath, const char* label, uint32_t* out) {
+  FILE* f = fopen(sympath, "r");
+  char line[256];
+  if (!f) return false;
+  size_t ll = strlen(label);
+  while (fgets(line, sizeof line, f)) {
+    unsigned bank, addr; char name[128];
+    if (sscanf(line, "%x:%x %127s", &bank, &addr, name) != 3) continue;
+    if (strlen(name) == ll && memcmp(name, label, ll) == 0) {
+      *out = (addr < 0x4000u) ? addr : bank * 0x4000u + (addr - 0x4000u);
+      fclose(f);
+      return true;
+    }
+  }
+  fclose(f);
+  return false;
+}
+
+static uint8_t rb(const uint8_t* rom, uint32_t o) { return rom[o]; }
+
+typedef struct {
+  const char* rom; const char* sym; const char* symname;
+  uint32_t song, wild, mss, split, sets, tog;
+} X1Want;
+
+static void conn_dir_check(const char* who, const GbMap1Header* h, uint8_t dir, uint8_t* cy, uint8_t* cx, uint8_t* mapid) {
+  static const uint8_t bit[4] = { 3, 2, 1, 0 };   /* N,S,W,E record order -> mask bit */
+  uint8_t idx = 0;
+  for (uint8_t d = 0; d < 4; d++) {
+    if (!(h->conn_mask & (1u << bit[d]))) continue;
+    if (d == dir) { *cy = h->conn[idx].y; *cx = h->conn[idx].x; *mapid = h->conn[idx].map_id; return; }
+    idx++;
+  }
+  chk(who, "connection direction exists", 0);
+}
+
+static void test_x2_game(const X1Want* w, int is_red) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, w->rom);
+  long rn = 0; uint8_t* rom = file_load(path, &rn);
+  if (!rom) { printf("  [%s] SKIP (corpus absent)\n", w->rom); return; }
+  g_ran++;
+  MemCtx m = { rom, (uint32_t)rn };
+  RomGbMap1 g; RomGbMap1X x;
+  static uint8_t sc[ROM_GBMAP_SCRATCH_MIN];
+  chk(w->rom, "rgm1_open", rgm1_open(&g, mem_read, &m, (uint32_t)rn, sc, sizeof sc));
+  chk(w->rom, "rgm1x_open", rgm1x_open(&x, &g, sc, sizeof sc));
+  printf("  [%s] sizeof(RomGbMap1X)=%zu sizeof(GbMap1Objects)=%zu sizeof(GbMap1Wild)=%zu\n", w->rom,
+         sizeof x, sizeof(GbMap1Objects), sizeof(GbMap1Wild));
+  chk(w->rom, "MapSongBanks offset", x.song_off == w->song);
+  chk(w->rom, "WildDataPointers offset", x.wild_ptr_off == w->wild);
+  chk(w->rom, "MapSpriteSets offset", x.mapsprite_off == w->mss);
+  chk(w->rom, "SplitMapSpriteSets offset", x.split_off == w->split);
+  chk(w->rom, "SpriteSets offset (real)", x.spsets_off == w->sets);
+  chk(w->rom, "ToggleableObjectStates offset", x.toggle_off == w->tog);
+  chk(w->rom, "outdoor maps 0x25", x.outdoor_maps == 0x25);
+  uint32_t so;
+  if (sym_off(w->sym, "MapSongBanks", &so)) {
+    chk(w->rom, "sym: MapSongBanks", so == x.song_off);
+    chk(w->rom, "sym: WildDataPointers", sym_off(w->sym, "WildDataPointers", &so) && so == x.wild_ptr_off);
+    chk(w->rom, "sym: MapSpriteSets", sym_off(w->sym, "MapSpriteSets", &so) && so == x.mapsprite_off);
+    chk(w->rom, "sym: SplitMapSpriteSets", sym_off(w->sym, "SplitMapSpriteSets", &so) && so == x.split_off);
+    chk(w->rom, "sym: SpriteSets", sym_off(w->sym, "SpriteSets", &so) && so == x.spsets_off);
+    chk(w->rom, "sym: ToggleableObjectStates", sym_off(w->sym, "ToggleableObjectStates", &so) && so == x.toggle_off);
+  } else printf("  [%s] (no .sym: offsets pinned by constants only)\n", w->rom);
+
+  /* ---- per-map: raw header, objects vs the TR counts --------------------- */
+  for (int i = 0; i < 36; i++) {
+    uint8_t id = is_red ? X1_RED[i].id : X1_YELLOW[i].id;
+    uint8_t ewarps = is_red ? X1_RED[i].warps : X1_YELLOW[i].warps;
+    uint8_t enpc = is_red ? X1_RED[i].npcs : X1_YELLOW[i].npcs;
+    uint8_t etr = is_red ? X1_RED[i].trainers : X1_YELLOW[i].trainers;
+    uint8_t eit = is_red ? X1_RED[i].items : X1_YELLOW[i].items;
+    char who[48]; snprintf(who, sizeof who, "%s map %u", w->rom, id);
+    GbMap1Header h;
+    if (!rgm1_header(&g, id, &h)) { chk(who, "header parses", 0); continue; }
+    uint8_t hdr[ROM_GBMAP1_HDR_MAX]; int len = -1;
+    chk(who, "header_raw ok", rgm1_header_raw(&g, id, hdr, &len));
+    chk(who, "header_raw len = 10+11n+2", len == 10 + 11 * h.nconn + 2);
+    if (len > 0) {
+      chk(who, "header_raw = ROM bytes", memcmp(hdr, rom + h.hdr_off, (size_t)len) == 0);
+      chk(who, "header_raw fields", hdr[0] == h.tileset_id && hdr[1] == h.height && hdr[2] == h.width && hdr[9] == h.conn_mask);
+      chk(who, "header_raw ends with the object pointer", len == (int)(h.obj_off - h.hdr_off) + 2);
+    }
+    GbMap1Objects o;
+    bool ok = rgm1_objects(&g, &h, &o);
+    chk(who, "objects parse", ok);
+    if (!ok) continue;
+    int n0 = 0, n1 = 0, n2 = 0;
+    for (int k = 0; k < o.nobjs; k++) {
+      if (o.obj[k].kind == GBMAP1_OBJ_NPC) { n0++; chk(who, "npc rawlen 6", o.obj[k].rawlen == 6); }
+      else if (o.obj[k].kind == GBMAP1_OBJ_ITEM) { n1++; chk(who, "item rawlen 7", o.obj[k].rawlen == 7); }
+      else { n2++; chk(who, "trainer rawlen 8", o.obj[k].rawlen == 8); }
+    }
+    chk(who, "warps == tsv", o.nwarps == ewarps);
+    chk(who, "npcs == tsv", n0 == enpc);
+    chk(who, "trainers == tsv", n2 == etr);
+    chk(who, "items == tsv", n1 == eit);
+    chk(who, "objects total", o.nobjs == enpc + etr + eit);
+  }
+  /* Pallet Town: 3 warps, 3 npcs, 0 trainers; first warp bytes plausible (dest map in range) */
+  { GbMap1Header h; GbMap1Objects o; uint8_t row[ROM_GBMAP1_TSROW];
+    chk(w->rom, "Pallet header", rgm1_header(&g, 0, &h));
+    chk(w->rom, "Pallet objects", rgm1_objects(&g, &h, &o));
+    chk(w->rom, "Pallet 3 warps", o.nwarps == 3);
+    for (int k = 0; k < o.nwarps; k++) chk(w->rom, "warp dest map < 248", o.warps[k][3] < 248);
+    /* tileset rows (decomp tileset_headers: counter tiles / grass tile) */
+    chk(w->rom, "tileset row 0", rgm1_tileset_row(&g, 0, row));
+    chk(w->rom, "OVERWORLD counter tiles FF FF FF, grass 0x52", row[7]==0xFF && row[8]==0xFF && row[9]==0xFF && row[10]==0x52);
+    chk(w->rom, "MART counter tiles 18 19 1E", rgm1_tileset_row(&g, 2, row) && row[7]==0x18 && row[8]==0x19 && row[9]==0x1E && row[10]==0xFF);
+    chk(w->rom, "FOREST grass 0x20", rgm1_tileset_row(&g, 3, row) && row[10]==0x20);
+    chk(w->rom, "PLATEAU grass 0x45", rgm1_tileset_row(&g, 23, row) && row[10]==0x45);
+  }
+
+  /* ---- independent oracle for song / wild / sprite sets / toggles --------- */
+  if (sym_off(w->sym, "MapSongBanks", &so)) {
+    uint32_t wp, ms, sp, sps, tg;
+    sym_off(w->sym, "WildDataPointers", &wp); sym_off(w->sym, "MapSpriteSets", &ms);
+    sym_off(w->sym, "SplitMapSpriteSets", &sp); sym_off(w->sym, "SpriteSets", &sps); sym_off(w->sym, "ToggleableObjectStates", &tg);
+    uint32_t wbank = wp / 0x4000u;
+    int wild_grass = 0, wild_water = 0;
+    for (uint32_t id = 0; id < g.num_maps; id++) {
+      uint8_t mu, bk; GbMap1Wild wd;
+      char who[48]; snprintf(who, sizeof who, "%s oracle map %u", w->rom, id);
+      chk(who, "song", rgm1x_song(&x, (uint8_t)id, &mu, &bk) && mu == rb(rom, so + id * 2) && bk == rb(rom, so + id * 2 + 1));
+      chk(who, "wild ok", rgm1x_wild(&x, (uint8_t)id, &wd));
+      uint32_t d = wbank * 0x4000u + (uint32_t)(rb(rom, wp + id * 2) | (rb(rom, wp + id * 2 + 1) << 8)) - 0x4000u;
+      uint8_t gr = rb(rom, d); uint32_t q = d + 1;
+      chk(who, "grass rate", wd.grass_rate == gr);
+      if (gr) { chk(who, "grass 20 B", wd.grass_n == 20 && memcmp(wd.grass, rom + q, 20) == 0); q += 20; wild_grass++; }
+      else chk(who, "no grass bytes copied when rate 0", wd.grass_n == 0 && wd.grass[0] == 0 && wd.grass[19] == 0);
+      uint8_t wr = rb(rom, q); q++;
+      chk(who, "water rate", wd.water_rate == wr);
+      if (wr) { chk(who, "water 20 B", wd.water_n == 20 && memcmp(wd.water, rom + q, 20) == 0); wild_water++; }
+      else chk(who, "no water bytes copied when rate 0", wd.water_n == 0 && wd.water[0] == 0 && wd.water[19] == 0);
+    }
+    printf("  [%s] wild maps: grass %d water %d\n", w->rom, wild_grass, wild_water);
+    chk(w->rom, "some maps have grass and water data", wild_grass > 10 && wild_water >= 3);
+    /* sprite sets: every outdoor map, both sides of every split line */
+    for (uint32_t id = 0; id < 0x25; id++) {
+      uint8_t v = rb(rom, ms + id);
+      for (int pass = 0; pass < 4; pass++) {
+        uint8_t xc = (pass & 1) ? 100 : 0, yc = (pass & 2) ? 100 : 0;
+        uint8_t out[11], sid = 0; char who[48]; snprintf(who, sizeof who, "%s spriteset map %u", w->rom, id);
+        bool ok = rgm1x_sprite_set(&x, (uint8_t)id, xc, yc, out, &sid);
+        chk(who, "resolves", ok);
+        if (!ok) continue;
+        uint8_t want = v;
+        if (v >= 0xF0 && v != 0xF8) {
+          uint32_t e = sp + (uint32_t)((v & 0x0F) - 1) * 4;
+          uint8_t c = (rb(rom, e) == 1) ? xc : yc;
+          want = (c < rb(rom, e + 1)) ? rb(rom, e + 2) : rb(rom, e + 3);
+        } else if (v == 0xF8) want = sid;   /* checked by the pins below */
+        chk(who, "set id", sid == want);
+        chk(who, "11 set bytes", memcmp(out, rom + sps + (uint32_t)(sid - 1) * 11, 11) == 0);
+      }
+    }
+    /* toggles: independent walk of the table */
+    for (uint32_t id = 0; id < g.num_maps; id++) {
+      GbMap1Toggle t[32]; uint8_t n = 0; uint8_t k = 0; int good = 1;
+      char who[48]; snprintf(who, sizeof who, "%s toggles map %u", w->rom, id);
+      chk(who, "toggles ok", rgm1x_toggles(&x, (uint8_t)id, t, 32, &n));
+      for (uint32_t i = 0; i < 255 && rb(rom, tg + i * 3) != 0xFF; i++) {
+        if (rb(rom, tg + i * 3) != id) continue;
+        if (k >= n || t[k].obj != rb(rom, tg + i * 3 + 1) || t[k].toggle_id != i) good = 0;
+        k++;
+      }
+      chk(who, "same entries", good && k == n);
+    }
+    { GbMap1Toggle t[4]; uint8_t n = 0;
+      chk(w->rom, "Pallet has the Oak toggle", rgm1x_toggles(&x, 0, t, 4, &n) && n >= 1);
+      chk(w->rom, "cap 0 refuses a map that has entries", !rgm1x_toggles(&x, 0, t, 0, &n));
+    }
+  }
+  /* ---- the split rule, pinned to the decomp's own numbers ----------------- */
+  {
+    uint8_t o[11], s_pewter, s_pallet, s_vermil, s_silence, s_fuchsia, s_lav, t, s;
+    chk(w->rom, "set refs", rgm1x_sprite_set(&x, 2, 0, 0, o, &s_pewter) && rgm1x_sprite_set(&x, 0, 0, 0, o, &s_pallet) &&
+        rgm1x_sprite_set(&x, 5, 0, 0, o, &s_vermil) && rgm1x_sprite_set(&x, 13, 0, 0, o, &t) /* route 2 */ &&
+        rgm1x_sprite_set(&x, 7, 0, 0, o, &s_fuchsia) && rgm1x_sprite_set(&x, 4, 0, 0, o, &s_lav));
+    chk(w->rom, "Route 13 set", rgm1x_sprite_set(&x, 24, 0, 0, o, &s_silence));
+    /* Route 2: north/south at Y 37: 36 -> Pewter/Cerulean set, 37 -> Pallet/Viridian set */
+    chk(w->rom, "Route 2 y=36 north", rgm1x_sprite_set(&x, 13, 0, 36, o, &s) && s == s_pewter);
+    chk(w->rom, "Route 2 y=37 south", rgm1x_sprite_set(&x, 13, 0, 37, o, &s) && s == s_pallet);
+    chk(w->rom, "Route 2 ignores X", rgm1x_sprite_set(&x, 13, 99, 36, o, &s) && s == s_pewter);
+    /* Route 11 (map 29): east/west at X 57: 56 -> Vermilion, 57 -> Silence Bridge */
+    chk(w->rom, "Route 11 x=56 west", rgm1x_sprite_set(&x, 22, 56, 0, o, &s) && s == s_vermil);
+    chk(w->rom, "Route 11 x=57 east", rgm1x_sprite_set(&x, 22, 57, 0, o, &s) && s == s_silence);
+    chk(w->rom, "Route 11 ignores Y", rgm1x_sprite_set(&x, 22, 56, 99, o, &s) && s == s_vermil);
+    /* Route 20 (map 32): x<43 Pallet; x>=62 Fuchsia; 55<=x<62 split Y at 8; 43<=x<55 split Y at 13; Y< -> Fuchsia */
+    chk(w->rom, "Route 20 x=42", rgm1x_sprite_set(&x, 31, 42, 0, o, &s) && s == s_pallet);
+    chk(w->rom, "Route 20 x=62", rgm1x_sprite_set(&x, 31, 62, 50, o, &s) && s == s_fuchsia);
+    chk(w->rom, "Route 20 x=57 y=7", rgm1x_sprite_set(&x, 31, 57, 7, o, &s) && s == s_fuchsia);
+    chk(w->rom, "Route 20 x=57 y=8", rgm1x_sprite_set(&x, 31, 57, 8, o, &s) && s == s_pallet);
+    chk(w->rom, "Route 20 x=50 y=12", rgm1x_sprite_set(&x, 31, 50, 12, o, &s) && s == s_fuchsia);
+    chk(w->rom, "Route 20 x=50 y=13", rgm1x_sprite_set(&x, 31, 50, 13, o, &s) && s == s_pallet);
+    chk(w->rom, "indoor map refused", !rgm1x_sprite_set(&x, 0x25, 0, 0, o, &s));
+    (void)s_lav;
+  }
+  /* ---- seams (trace sec. 2): conn y/x taken from the ROM records ---------- */
+  {
+    GbMap1Header src, tgt; uint8_t cy = 0, cx = 0, mid = 0, ox = 0, oy = 0;
+    char* who = "seam";
+    chk(who, "Pallet", rgm1_header(&g, 0, &src));
+    conn_dir_check(who, &src, GBMAP_SEAM_N, &cy, &cx, &mid);
+    chk(who, "Pallet N -> Route 1", mid == 12 && rgm1_header(&g, mid, &tgt));
+    chk(who, "Pallet N (8,0) -> (8,35)", gbmap_seam_land(GBMAP_SEAM_N, cy, cx, 8, 0, tgt.width, tgt.height, &ox, &oy) && ox == 8 && oy == 35);
+    chk(who, "Viridian", rgm1_header(&g, 1, &src));
+    conn_dir_check(who, &src, GBMAP_SEAM_N, &cy, &cx, &mid);
+    chk(who, "Viridian N -> Route 2", mid == 13 && rgm1_header(&g, mid, &tgt));
+    chk(who, "Viridian N (14,0) -> (4,71)", gbmap_seam_land(GBMAP_SEAM_N, cy, cx, 14, 0, tgt.width, tgt.height, &ox, &oy) && ox == 4 && oy == 71);
+    chk(who, "Pewter", rgm1_header(&g, 2, &src));
+    conn_dir_check(who, &src, GBMAP_SEAM_E, &cy, &cx, &mid);
+    chk(who, "Pewter E -> Route 3", mid == 14 && rgm1_header(&g, mid, &tgt));
+    chk(who, "Pewter E (39,10) -> (0,2)", gbmap_seam_land(GBMAP_SEAM_E, cy, cx, 39, 10, tgt.width, tgt.height, &ox, &oy) && ox == 0 && oy == 2);
+    chk(who, "W/E set X, not add (x=39 would give 39)", ox != 39);
+    chk(who, "Cerulean", rgm1_header(&g, 3, &src));
+    conn_dir_check(who, &src, GBMAP_SEAM_S, &cy, &cx, &mid);
+    chk(who, "Cerulean S -> Route 5", rgm1_header(&g, mid, &tgt));
+    chk(who, "Cerulean S x=3 lands outside", !gbmap_seam_land(GBMAP_SEAM_S, cy, cx, 3, 35, tgt.width, tgt.height, &ox, &oy));
+    chk(who, "bad dir refused", !gbmap_seam_land(4, 0, 0, 0, 0, 10, 10, &ox, &oy));
+  }
+  free(rom);
+}
+
+static void test_x2(void) {
+  static const X1Want RED = { "Red.gb", "assets/upstream/pokered/symbols/pokered.sym", "pokered",
+                              0xC04D, 0xCEEB, 0x17A64, 0x17A89, 0x17AB9, 0xCAEA };
+  static const X1Want YEL = { "Yellow.gb", "assets/upstream/pokeyellow/symbols/pokeyellow.sym", "pokeyellow",
+                              0xFC000, 0xCB95, 0x141E6, 0x1420B, 0x1423B, 0xC892 };
+  test_x2_game(&RED, 1);
+  test_x2_game(&YEL, 0);
+}
+
 int main(void) {
   for (int i = 0; i < NWANT; i++) test_locate_and_pallet(&WANT[i]);
   test_player_map("Red.gb", "Red.sav");
@@ -431,6 +677,7 @@ int main(void) {
   test_id_past_table("Red.gb", 247, 248);
   test_id_past_table("Yellow.gb", 248, 254);
   test_negative_controls();
+  test_x2();
   test_offgame_fails_closed(ROMS, "Gold.gbc");
   test_offgame_fails_closed(ROMS, "Crystal.gbc");
   test_offgame_fails_closed(ROMS "/..", "Emerald.gba");

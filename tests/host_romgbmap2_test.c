@@ -525,9 +525,126 @@ static void test_colour(const char* rom_file, const char* name,
   free(m.buf);
 }
 
+/* ===================== P472-X2: events block + seams ===================== *
+ * Per-map counts: the TR lane's table (warps, coord events, bg events, object
+ * events of every map reachable by connections), hard-coded so the test needs
+ * only the ROMs. The events block's position is pinned to the decomp symbol
+ * <Map>_MapEvents (numbers only) when the .sym is present. */
+static const struct { uint8_t group, number, warps, coords, bgs, objs; } X2_GOLD[] = {
+  {1,12,2,0,2,6}, {1,13,2,0,4,9}, {1,14,11,2,6,4}, {2,5,5,0,5,8}, {2,6,1,0,3,10}, {2,7,5,2,4,4}, {4,9,15,0,8,6}, {5,8,1,0,2,12}, {5,9,3,0,1,6}, {5,10,8,0,7,9}, {6,5,1,0,2,6}, {6,6,1,0,1,3}, {6,7,0,0,0,3}, {6,8,1,0,4,1}, {7,12,1,0,2,4}, {7,13,1,0,2,6}, {7,14,2,0,2,0}, {7,15,0,0,0,1}, {7,16,1,2,2,11}, {7,17,6,0,9,6}, {8,6,1,0,1,2}, {8,7,8,2,9,11}, {9,5,5,0,3,8}, {9,6,2,0,5,12}, {10,1,4,2,6,14}, {10,2,3,0,2,11}, {10,3,4,0,4,7}, {10,4,0,0,2,7}, {10,5,9,0,7,8}, {11,1,5,0,5,12}, {11,2,15,0,11,14}, {12,1,2,0,1,1}, {12,2,0,0,2,5}, {12,3,10,0,8,6}, {13,1,0,0,1,3}, {13,2,3,0,4,2}, {14,1,1,0,1,4}, {14,2,5,0,7,5}, {17,1,0,0,4,5}, {17,2,0,0,0,4}, {17,3,2,0,1,7}, {17,4,2,0,1,2}, {17,5,11,0,8,4}, {18,1,2,0,2,6}, {18,2,1,0,3,6}, {18,3,1,0,1,2}, {18,4,7,0,6,4}, {19,1,2,0,2,0}, {19,2,2,0,3,0}, {21,1,2,0,2,0}, {21,2,5,0,1,0}, {21,3,2,0,2,4}, {21,4,9,0,8,9}, {22,1,0,0,2,9}, {22,2,4,0,1,10}, {22,3,6,0,7,10}, {23,1,5,0,6,8}, {23,2,1,0,1,0}, {23,3,5,0,6,4}, {24,1,3,0,1,8}, {24,2,3,2,1,9}, {24,3,1,2,2,8}, {24,4,4,2,4,3}, {25,1,4,0,2,1}, {25,2,15,0,8,8}, {26,1,2,0,5,10}, {26,2,3,0,2,7}, {26,3,5,2,4,5}
+};
+static const struct { uint8_t group, number, warps, coords, bgs, objs; } X2_CRYSTAL[] = {
+  {1,12,2,0,2,7}, {1,13,2,0,4,10}, {1,14,11,2,7,4}, {2,5,5,1,5,9}, {2,6,1,0,3,11}, {2,7,5,2,4,4}, {4,9,15,0,8,7}, {5,8,1,0,2,13}, {5,9,3,0,1,6}, {5,10,8,0,7,9}, {6,5,1,0,2,6}, {6,6,1,0,1,3}, {6,7,0,0,0,3}, {6,8,1,0,4,1}, {7,12,1,0,2,4}, {7,13,1,0,2,6}, {7,14,2,0,2,0}, {7,15,0,0,0,1}, {7,16,1,2,2,11}, {7,17,6,0,9,6}, {8,6,1,0,1,3}, {8,7,8,3,9,12}, {9,5,5,0,3,8}, {9,6,2,0,5,12}, {10,1,4,2,6,14}, {10,2,3,0,2,11}, {10,3,4,2,4,9}, {10,4,0,0,2,7}, {10,5,9,0,7,8}, {11,1,5,0,5,13}, {11,2,15,0,12,15}, {12,1,2,0,1,3}, {12,2,0,0,2,5}, {12,3,10,0,8,6}, {13,1,0,0,1,3}, {13,2,3,0,4,2}, {14,1,1,0,1,4}, {14,2,5,0,7,5}, {17,1,0,0,4,5}, {17,2,0,0,0,4}, {17,3,2,0,1,7}, {17,4,2,0,1,2}, {17,5,11,0,8,4}, {18,1,2,0,2,6}, {18,2,1,0,3,6}, {18,3,1,0,1,2}, {18,4,7,0,6,4}, {19,1,2,0,2,0}, {19,2,2,0,3,0}, {21,1,2,0,2,0}, {21,2,5,0,1,0}, {21,3,2,0,2,4}, {21,4,9,0,8,9}, {22,1,1,0,2,12}, {22,2,4,0,1,10}, {22,3,7,1,8,12}, {23,1,5,0,6,8}, {23,2,1,0,1,0}, {23,3,5,0,6,4}, {24,1,3,0,1,8}, {24,2,3,2,1,9}, {24,3,1,2,2,8}, {24,4,4,2,4,3}, {25,1,4,0,2,1}, {25,2,15,0,8,8}, {26,1,2,0,5,11}, {26,2,3,0,2,7}, {26,3,5,2,4,5}
+};
+
+static bool sym_off(const char* sympath, const char* label, uint32_t* out) {
+  FILE* f = fopen(sympath, "r");
+  char line[256];
+  if (!f) return false;
+  size_t ll = strlen(label);
+  while (fgets(line, sizeof line, f)) {
+    unsigned bank, addr; char name[128];
+    if (sscanf(line, "%x:%x %127s", &bank, &addr, name) != 3) continue;
+    if (strlen(name) == ll && memcmp(name, label, ll) == 0) {
+      *out = (addr < 0x4000u) ? addr : bank * 0x4000u + (addr - 0x4000u);
+      fclose(f);
+      return true;
+    }
+  }
+  fclose(f);
+  return false;
+}
+
+static void seam_pin(const char* who, const RomGbMap2* g, const GbMap2Map* src, uint8_t dir,
+                     uint8_t sx, uint8_t sy, uint8_t want_group, uint8_t want_num, int wx, int wy) {
+  static const uint8_t bit[4] = { 3, 2, 1, 0 };
+  uint8_t idx = 0; int found = 0;
+  for (uint8_t d = 0; d < 4; d++) {
+    if (!(src->conn_mask & (1u << bit[d]))) continue;
+    if (d == dir) {
+      GbMap2Map tgt; uint8_t ox = 0, oy = 0;
+      found = 1;
+      chk(who, "target group/number", src->conn[idx].group == want_group && src->conn[idx].number == want_num);
+      chk(who, "target parses", rgm2_map(g, want_group, want_num, &tgt));
+      bool ok = gbmap_seam_land(dir, src->conn[idx].y, src->conn[idx].x, sx, sy, tgt.width, tgt.height, &ox, &oy);
+      if (wx < 0) chk(who, "landing refused (outside target)", !ok);
+      else chk(who, "landing", ok && ox == wx && oy == wy);
+    }
+    idx++;
+  }
+  chk(who, "connection exists", found);
+}
+
+static void test_x2_game(const char* rom_file, const char* name, const char* sympath,
+                         const char* nbt_label, int gold) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch)) { chk(name, "open", 0); free(m.buf); return; }
+  printf("  [%s] sizeof(GbMap2Events)=%zu\n", name, sizeof(GbMap2Events));
+  const int n = 68;
+  for (int i = 0; i < n; i++) {
+    uint8_t gr = gold ? X2_GOLD[i].group : X2_CRYSTAL[i].group, nu = gold ? X2_GOLD[i].number : X2_CRYSTAL[i].number;
+    uint8_t ew = gold ? X2_GOLD[i].warps : X2_CRYSTAL[i].warps, ec = gold ? X2_GOLD[i].coords : X2_CRYSTAL[i].coords;
+    uint8_t eb = gold ? X2_GOLD[i].bgs : X2_CRYSTAL[i].bgs, eo = gold ? X2_GOLD[i].objs : X2_CRYSTAL[i].objs;
+    char who[48]; snprintf(who, sizeof who, "%s map %u:%u", name, gr, nu);
+    GbMap2Events ev; uint8_t o13[13], b5[5];
+    if (!rgm2_events(&g, gr, nu, &ev)) { chk(who, "events parse", 0); continue; }
+    chk(who, "warps == tsv", ev.n_warps == ew);
+    chk(who, "coord events == tsv", ev.n_coords == ec);
+    chk(who, "bg events == tsv", ev.n_bgs == eb);
+    chk(who, "objects == tsv", ev.n_objs == eo);
+    chk(who, "objects <= 15", ev.n_objs <= ROM_GBMAP2_MAX_OBJECTS);
+    chk(who, "lists are contiguous 2+1+5w+1+8c+1+5b+1",
+        ev.objs_off == ev.events_off + 2u + 1u + 5u * ev.n_warps + 1u + 8u * ev.n_coords + 1u + 5u * ev.n_bgs + 1u);
+    chk(who, "obj_ptr = 0x4000 + off % 0x4000", ev.obj_ptr == 0x4000u + (ev.objs_off % 0x4000u) && ev.obj_bank == ev.objs_off / 0x4000u);
+    for (uint8_t k = 0; k < ev.n_objs; k++) {
+      chk(who, "object event reads 13 B = ROM", rgm2_object_event(&g, &ev, k, o13) && memcmp(o13, m.buf + ev.objs_off + 13u * k, 13) == 0);
+      chk(who, "object sprite id non-zero", o13[0] != 0);
+    }
+    for (uint8_t k = 0; k < ev.n_bgs; k++)
+      chk(who, "bg event reads 5 B = ROM", rgm2_bg_event(&g, &ev, k, b5) && memcmp(b5, m.buf + ev.bgs_off + 5u * k, 5) == 0);
+    chk(who, "object index past count refused", !rgm2_object_event(&g, &ev, ev.n_objs, o13));
+    chk(who, "bg index past count refused", !rgm2_bg_event(&g, &ev, ev.n_bgs, b5));
+  }
+  /* New Bark Town (24:4): the events pointer against the decomp symbol */
+  {
+    GbMap2Events ev; uint32_t so; uint8_t o13[13];
+    chk(name, "NBT events", rgm2_events(&g, 24, 4, &ev));
+    if (sym_off(sympath, nbt_label, &so)) {
+      chk(name, "NBT events block == sym <NewBarkTown_MapEvents>", ev.events_off == so);
+      uint32_t want = so + 2u + (1u + 5u * m.buf[so + 2]);
+      uint32_t nc = m.buf[want];  want += 1u + 8u * nc;
+      uint32_t nb = m.buf[want];  want += 1u + 5u * nb;
+      want += 1u;   /* the object count byte */
+      chk(name, "NBT first object == sym-derived offset", ev.objs_off == want);
+      chk(name, "NBT obj_ptr == 0x4000 + (that % 0x4000)", ev.obj_ptr == 0x4000u + (want % 0x4000u));
+      chk(name, "NBT obj_bank", ev.obj_bank == want / 0x4000u);
+    } else printf("  [%s] (no .sym: NBT pinned by count/bytes only)\n", name);
+    chk(name, "NBT first object bytes", rgm2_object_event(&g, &ev, 0, o13) && o13[0] == 0x29 && o13[1] == 0x0C && o13[2] == 0x0A);
+    chk(name, "NBT has 4 warps 2 coord 4 bg 3 objects", ev.n_warps == 4 && ev.n_coords == 2 && ev.n_bgs == 4 && ev.n_objs == 3);
+  }
+  /* seam landings (trace sec. 2), conn y/x from the ROM records; start cells on the edge row y=0 */
+  {
+    GbMap2Map nb, r29, r27, r26;
+    chk(name, "maps", rgm2_map(&g, 24, 4, &nb) && rgm2_map(&g, 24, 3, &r29) && rgm2_map(&g, 24, 2, &r27) && rgm2_map(&g, 24, 1, &r26));
+    seam_pin("NBT W -> Route 29", &g, &nb, GBMAP_SEAM_W, 0, 0, 24, 3, 59, 0);
+    seam_pin("NBT E -> Route 27", &g, &nb, GBMAP_SEAM_E, 19, 0, 24, 2, 0, 0);
+    seam_pin("Route 29 W -> Cherrygrove", &g, &r29, GBMAP_SEAM_W, 0, 0, 26, 3, 39, 0);
+    seam_pin("Route 27 E -> Route 26", &g, &r27, GBMAP_SEAM_E, 79, 0, 24, 1, 0, 90);
+    seam_pin("Route 26 W at y=0 -> outside", &g, &r26, GBMAP_SEAM_W, 0, 0, 24, 2, -1, -1);
+  }
+  free(m.buf);
+}
+
 int main(void) {
   test_one_rom("Gold.gbc", "Gold", 0x940ed, 0x156be, 26, 29, 368);
   test_one_rom("Crystal.gbc", "Crystal", 0x94000, 0x4d596, 26, 37, 388);
+  test_x2_game("Gold.gbc", "Gold", "assets/upstream/pokegold/symbols/pokegold.sym", "NewBarkTown_MapEvents", 1);
+  test_x2_game("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/symbols/pokecrystal.sym", "NewBarkTown_MapEvents", 0);
   test_live_saves();
   test_negative_controls("Gold.gbc", "Gold", 0x2cc6, 0x2dfa);
   test_negative_controls("Crystal.gbc", "Crystal", 0x2bed, 0x2d27);
