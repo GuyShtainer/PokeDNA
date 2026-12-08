@@ -124,6 +124,9 @@ SURGERY_SRCS = [
     # module -- read-only, no save bytes, used to pick a PROVEN in-bounds teleport
     # destination for run_teleport_case instead of a guessed one).
     "source/rom_gbmap.c",
+    # P472-T1: --op warp2p's own dependencies (the in-map Gen-2 teleport core + the Gen-2
+    # map reader that gives it the current map's bounds).
+    "source/rom_gbmap2.c", "source/gb2_warp.c",
 ]
 
 # gen: 1 = Gen-1 numbering (no primary/backup mirror split in gb_roundtrip's classifier,

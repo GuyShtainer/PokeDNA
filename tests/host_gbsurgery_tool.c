@@ -42,6 +42,7 @@
  *      source/gen3_edit.c \
  *      source/gen3_daycare.c \
  *      source/rom_gbmap.c \
+ *      source/rom_gbmap2.c source/gb2_warp.c \
  *      -o /tmp/hgbsurg
  *
  * (gb_fields.c is also required -- gb_trainer.c already needs it -- but was already
@@ -151,6 +152,8 @@
 #include "rom_gbbase.h"
 #include "rom_gblearn.h"
 #include "rom_gbmap.h"
+#include "gb2_warp.h"     /* P472-T1: --op warp2p */
+#include "rom_gbmap2.h"
 #include "gb1_warp.h"     /* map-gen1 review D4: gb1warp_viewptr/gb1warp_coord --
                             * the exact write shape do_warp_vp() below mirrors */
 #include "gb_new_mon.h"
@@ -272,6 +275,13 @@ static void usage(const char* prog) {
     "                               warp above (gb_fields.c's GBF_MAP_GROUP/NUMBER/\n"
     "                               POS_X/POS_Y, Gold/Silver vs Crystal columns picked\n"
     "                               via gb_session_is_crystal). Gen 2 only.\n"
+    "  --op warp2p BX BY            P472-T1 retail-gate case: the in-map Gen-2 teleport\n"
+    "                               through gb2_warp.c's gb2warp_apply -- the SAME\n"
+    "                               function the place screen calls (wXCoord/wYCoord\n"
+    "                               + player struct + map object at coord + 4). BX/BY\n"
+    "                               are BLOCK coords on the save's own current map;\n"
+    "                               needs --rom (the map's bounds). Refused on a saved\n"
+    "                               wSpawnAfterChampion != 0. Gen 2 only.\n"
     "  --op statusflags BYTE        BACKLOG #96 D10: GBF_STATUS_FLAGS (0..255), Gen 2\n"
     "                               only -- bit 0 is STATUSFLAGS_POKEDEX_F.\n"
     "  --op gender 0|1              BACKLOG #96 Kris: GBF_GENDER, Crystal only (0 M,\n"
@@ -343,6 +353,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"dexset", 2},     /* BACKLOG #87 item 6 retail-gate case: DEX STATE (0/1/2) */
     {"unownreset", 0}, /* BACKLOG #87 D4 retail-gate setup: force the Unown-dex gate clear */
     {"warp2", 4},      /* M1-G2 fix-pass shot-retake gate: GROUP NUMBER X Y, Gen 2 only */
+    {"warp2p", 2},     /* P472-T1: in-map teleport through gb2warp_apply: BX BY, needs --rom */
     {"hofnick", 3},    /* BACKLOG #198 item 7: TEAM_IDX MON_IDX TEXT, via gbh_set_mon */
     {"hofdv", 4},      /* BACKLOG #198 item 7: TEAM_IDX MON_IDX STAT V, Gen 2 only */
     {"paste80", 2},    /* BACKLOG #211: BOX REC80FILE, via gen3_to_gb_fixed + the fill */
@@ -667,6 +678,49 @@ static int do_warp2(GbSession* s, const char* group_tok, const char* number_tok,
   if ((st = gbs_write_field(s, y_off, &y_b, 1)) != GBS_OK) return refuse(gbs_status_text(st));
   if ((st = gbs_finish(s)) != GBS_OK) return refuse(gbs_status_text(st));
   return 0;
+}
+
+/* P472-T1: the in-map Gen-2 teleport, through gb2warp_apply -- the one function the place
+ * screen also calls, so the retail proof tests the real write set, not a copy of it. The
+ * save's own current group/number are read back, the map's bounds come from --rom. */
+static bool tool_rom_read(void* ctx, uint32_t off, void* dst, uint32_t len);   /* defined below */
+static int do_warp2p(GbSession* s, const char* bx_tok, const char* by_tok) {
+  if (s->gen != GB_GEN2) return refuse("warp2p is Gen 2 only");
+  int bx = resolve_uint(bx_tok, "warp2p bx");
+  int by = resolve_uint(by_tok, "warp2p by");
+  if (bx < 0 || by < 0) return 2;
+  if (bx > 127 || by > 127) { fprintf(stderr, "warp2p BX/BY must be 0..127\n"); return 2; }
+  if (!g_rom_path) { fprintf(stderr, "--op warp2p needs --rom PATH\n"); return 2; }
+
+  GbGame game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
+  uint8_t group = 0, number = 0;
+  uint32_t goff = gbf_off(game, GBF_MAP_GROUP), noff = gbf_off(game, GBF_MAP_NUMBER);
+  if (!goff || !noff || gbs_read_field(s, goff, &group, 1) != GBS_OK ||
+      gbs_read_field(s, noff, &number, 1) != GBS_OK) return refuse("cannot read the current map");
+
+  FILE* rf = fopen(g_rom_path, "rb");
+  if (!rf) return refuse("cannot open --rom file");
+  if (fseek(rf, 0, SEEK_END) != 0) { fclose(rf); return refuse("cannot seek --rom file"); }
+  long rsz = ftell(rf);
+  if (rsz <= 0) { fclose(rf); return refuse("empty --rom file"); }
+  rewind(rf);
+  RomGbMap2 g;
+  GbMap2Map mm;
+  bool mok = rgm2_open(&g, tool_rom_read, rf, (uint32_t)rsz, g_romscratch, sizeof g_romscratch) &&
+             rgm2_map(&g, group, number, &mm);
+  fclose(rf);
+  if (!mok) return refuse("rgm2: cannot resolve the save's current map from --rom");
+
+  Gb2MapBounds b = { group, number, mm.width, mm.height, true };
+  Gb2Warp w = { group, number, (int16_t)bx, (int16_t)by };
+  Gb2WarpSnap snap;
+  GbsStatus st = GBS_OK;
+  int rc = gb2warp_apply(s, &b, &w, &snap, &st);
+  if (rc == GB2W_OK) return 0;
+  if (rc == GB2W_WRITE_FAIL) return refuse(gbs_status_text(st));
+  fprintf(stderr, "warp2p refused: gb2warp code %d (1 bad map, 2 out of bounds, 3 spawn flag, "
+          "4 cross map, 5 no field)\n", rc);
+  return 1;
 }
 
 /* BACKLOG #96 D10/Kris — two more raw field writes, same "gbs_write_field + one
@@ -1630,6 +1684,9 @@ static int apply_op(GbSession* s, const Op* o) {
   }
   if (!strcmp(o->kind, "warp2")) {
     return do_warp2(s, o->a[0], o->a[1], o->a[2], o->a[3]);
+  }
+  if (!strcmp(o->kind, "warp2p")) {
+    return do_warp2p(s, o->a[0], o->a[1]);
   }
   if (!strcmp(o->kind, "statusflags")) {
     return do_statusflags(s, o->a[0]);
