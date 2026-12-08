@@ -342,6 +342,7 @@ static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
  * chord logic acts on) and latches every key that goes up->down since the previous sample; the box main loop ORs the
  * latch into `fresh` and clears it. Two u16 statics, no allocation. */
 static u16 s_rp_latch, s_rp_prev;
+static bool s_rp_armed;   /* a drop armed the latch: the whole post-drop sequence (anim, commit, decode, repaint) is one blind window */
 static void __attribute__((noinline)) rp_sample(void) {
   u16 now = (u16)(~REG_KEYINPUT & KEY_FULL);
   s_rp_latch |= (u16)(now & (u16)~s_rp_prev);
@@ -2888,7 +2889,7 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
  * by the GPU — so `moving` only affects the footer/sprite state, not the BG. With
  * clear=false it repaints OVER the current screen (no black flash) to wipe a modal. */
 static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, bool clear) {
-  s_rp_latch = 0; s_rp_prev = (u16)key_curr_state();   /* P471 K: this repaint's blind window starts here */
+  if (!s_rp_armed) { s_rp_latch = 0; s_rp_prev = (u16)key_curr_state(); }   /* P471 K: a plain repaint's blind window starts here; a drop's started earlier */
   if (clear) ui_clear();
   draw_tab(0, PANEL_W + 1, "PKMN DATA", s_tab_focus < 0 || s_tab_focus == 0);
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
@@ -2930,7 +2931,7 @@ static void play_place_anim_down(BoxSource* src, int box, int slot) {
   for (int d = 0; d <= 8; d++) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync();
+    boxoam_commit(); s_vsync(); rp_sample();
   }
 }
 static void play_place_anim_up(BoxSource* src, int box, int slot) {
@@ -2939,7 +2940,7 @@ static void play_place_anim_up(BoxSource* src, int box, int slot) {
   for (int d = 8; d >= 0; d--) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync();
+    boxoam_commit(); s_vsync(); rp_sample();
   }
   boxoam_hand_pose(BOXOAM_POSE_NORMAL);
   boxoam_cursor_dy(0);
@@ -5177,7 +5178,7 @@ int pdna_box(BoxSource* src) {
                            if (!s_holding)
                              boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr)); }
          boxoam_commit();                       /* flush the OAM shadow in the vblank window */
-         fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0;   /* P471 K: presses the repaint's blind window saw */
+         fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0; s_rp_armed = false;   /* P471 K: presses the blind window saw */
          { u16 cf = (u16)fresh;                  /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
            cev = chord_frame(&chord, (u16)key_curr_state(), (u16)fresh, chord_live, &cf); fresh = cf; }
          k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
@@ -5292,12 +5293,16 @@ int pdna_box(BoxSource* src) {
         }
       }
       else if (k & KEY_A) {                          /* drop / swap onto the cursor cell */
+        s_rp_latch = 0; s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_armed = true;   /* P471 K (3410): the drop's blind window starts */
         play_place_anim_down(src, box, cur);         /* fist + mon settle onto the cell */
         bool done; app_step_begin("Box move"); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
         (void)done;                                  /* a cross-scope copy may have shown a confirm dialog */
+        rp_sample();
         box_decode(src, recs, box); s_oam_reload = true;
+        rp_sample();
         play_place_anim_up(src, box, cur);           /* open hand (or swapped mon) rises */
         app_step_end();                              /* #300: the deferred stage runs AFTER the animation, not mid-drop */
+        rp_sample();
         need_full = true; paint_over = true;         /* repaint OVER: no black flash */
       }
       else if ((k & (KEY_L | KEY_R)) && nb > 1) {    /* carry to the next/prev box (even a FULL one) */
