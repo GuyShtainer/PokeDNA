@@ -15,6 +15,7 @@
 #include "pdna_layout.h"     /* PDNA_P471_DECOR_* strings */
 #include "ui.h"
 #include "snd.h"
+#include "artbuf.h"          /* mon_decomp, artbuf_claim */
 
 #define DC_ENTRY_BYTES 32    /* gDecorations entry: id, name[16] at +1 ... */
 #define DC_NAME_LEN    16
@@ -25,19 +26,22 @@
 enum { K_CATS, K_HELD, K_ACT, K_ADD, K_AWAY };
 enum { R_BACK = -1, R_PREV = -2, R_NEXT = -3 };
 
+/* All state lives in the shared 8 KiB mon_decomp buffer (this screen shows no art, so nothing else
+ * decodes into it while it runs): ZERO new EWRAM, the build's headroom is 744 B. */
 typedef struct {
   uint8_t*       sb1;
-  PkGame         g;
   const RomCtx*  rc;
   uint32_t       table;               /* gDecorations ROM address, 0 = no names */
+  PkGame         g;
   bool           dirty;
   int            cat;
   int            n;                   /* entries in ids[] */
   uint8_t        ids[DC_MAX_IDS];
+  char           nm[121][DC_NAME_LEN + 1];   /* "" = not cached yet */
 } DcS;
 
-static DcS s EWRAM_BSS;
-static char s_nm[121][DC_NAME_LEN + 1] EWRAM_BSS;   /* "" = not cached yet */
+_Static_assert(sizeof(DcS) <= MON_DECOMP_BYTES, "decor state fits mon_decomp");
+static DcS* s;
 static const char* const kCat[DC_CATS] = PDNA_P471_DECOR_CATS;
 static const char* const kAct[3] = { "Add", "Remove one", PDNA_P471_DECOR_PUTAWAY };
 
@@ -57,10 +61,10 @@ static void d_msg(u16 col, const char* l1, const char* l2) {
 /* The decoration's name: the ROM's own when resolvable, else "No. N". Cached per id. */
 static const char* d_name(uint8_t id) {
   if (id == 0 || id > 120) return "?";
-  char* o = s_nm[id];
+  char* o = s->nm[id];
   if (o[0]) return o;
   uint8_t raw[DC_NAME_LEN];
-  if (s.table && s.rc && rom_read_at(s.rc, s.table + (uint32_t)id * DC_ENTRY_BYTES + 1, raw, sizeof raw)) {
+  if (s->table && s->rc && rom_read_at(s->rc, s->table + (uint32_t)id * DC_ENTRY_BYTES + 1, raw, sizeof raw)) {
     gen3_decode_name(o, DC_NAME_LEN + 1, raw, DC_NAME_LEN);
   }
   if (!o[0]) siprintf(o, "No. %u", (unsigned)id);
@@ -72,14 +76,14 @@ static void d_row(int kind, int i, char* l, int lc, char* r, int rc_) {
   l[0] = r[0] = 0;
   if (kind == K_CATS) {
     siprintf(l, "%s", kCat[i]);
-    siprintf(r, PDNA_P471_DECOR_USED_FMT, dc_used(s.sb1, s.g, i), dc_cap(s.g, i));
+    siprintf(r, PDNA_P471_DECOR_USED_FMT, dc_used(s->sb1, s->g, i), dc_cap(s->g, i));
   } else if (kind == K_ACT) {
     siprintf(l, "%s", kAct[i]);
   } else {
-    uint8_t id = s.ids[i];
+    uint8_t id = s->ids[i];
     siprintf(l, "%s", d_name(id));
-    if (kind == K_HELD) siprintf(r, "x%d  placed %d", dc_held(s.sb1, s.g, id), dc_placed(s.sb1, s.g, id));
-    else if (kind == K_ADD) siprintf(r, "x%d", dc_held(s.sb1, s.g, id));
+    if (kind == K_HELD) siprintf(r, "x%d  placed %d", dc_held(s->sb1, s->g, id), dc_placed(s->sb1, s->g, id));
+    else if (kind == K_ADD) siprintf(r, "x%d", dc_held(s->sb1, s->g, id));
   }
   (void)lc; (void)rc_;
 }
@@ -132,30 +136,30 @@ static int d_list(int kind, const char* title, const char* foot, int n, int* sel
 
 /* Unique held ids of the current category, in slot order. */
 static void d_fill_held(void) {
-  s.n = 0;
-  for (int i = 0; i < dc_cap(s.g, s.cat); i++) {
-    uint8_t id = dc_get(s.sb1, s.g, s.cat, i);
+  s->n = 0;
+  for (int i = 0; i < dc_cap(s->g, s->cat); i++) {
+    uint8_t id = dc_get(s->sb1, s->g, s->cat, i);
     bool seen = false;
-    for (int k = 0; k < s.n; k++) if (s.ids[k] == id) seen = true;
-    if (id && !seen && s.n < DC_MAX_IDS) s.ids[s.n++] = id;
+    for (int k = 0; k < s->n; k++) if (s->ids[k] == id) seen = true;
+    if (id && !seen && s->n < DC_MAX_IDS) s->ids[s->n++] = id;
   }
 }
 
 static void d_add(void) {
   int sel = 0;
-  s.n = 0;
+  s->n = 0;
   for (int id = 1; id <= 120; id++)
-    if (dc_id_category((uint8_t)id) == s.cat && s.n < DC_MAX_IDS) s.ids[s.n++] = (uint8_t)id;
-  int r = d_list(K_ADD, kCat[s.cat], "A add  B back", s.n, &sel, false);
+    if (dc_id_category((uint8_t)id) == s->cat && s->n < DC_MAX_IDS) s->ids[s->n++] = (uint8_t)id;
+  int r = d_list(K_ADD, kCat[s->cat], "A add  B back", s->n, &sel, false);
   if (r < 0) return;
-  if (dc_add(s.sb1, s.g, s.cat, s.ids[r])) s.dirty = true;
+  if (dc_add(s->sb1, s->g, s->cat, s->ids[r])) s->dirty = true;
   else { snd_deny(); d_msg(UI_WARN, "No room in this category.", 0); }
 }
 
 static void d_remove(uint8_t id) {
-  for (int i = 0; i < dc_cap(s.g, s.cat); i++) {
-    if (dc_get(s.sb1, s.g, s.cat, i) != id) continue;
-    if (dc_remove(s.sb1, s.g, s.cat, i)) { s.dirty = true; snd_ok(); }
+  for (int i = 0; i < dc_cap(s->g, s->cat); i++) {
+    if (dc_get(s->sb1, s->g, s->cat, i) != id) continue;
+    if (dc_remove(s->sb1, s->g, s->cat, i)) { s->dirty = true; snd_ok(); }
     else { snd_deny(); d_msg(UI_WARN, PDNA_P471_DECOR_ALLPLACED_L1, PDNA_P471_DECOR_ALLPLACED_L2); }
     return;
   }
@@ -164,17 +168,17 @@ static void d_remove(uint8_t id) {
 static void d_away(void) {
   int sel = 0;
   for (int guard = 0; guard < 64; guard++) {
-    s.n = dc_placed_list(s.sb1, s.g, s.ids);
-    int r = d_list(K_AWAY, PDNA_P471_DECOR_PUTAWAY, "A put away  B back", s.n, &sel, false);
+    s->n = dc_placed_list(s->sb1, s->g, s->ids);
+    int r = d_list(K_AWAY, PDNA_P471_DECOR_PUTAWAY, "A put away  B back", s->n, &sel, false);
     if (r < 0) return;
-    if (dc_put_away(s.sb1, s.g, r)) s.dirty = true;
+    if (dc_put_away(s->sb1, s->g, r)) s->dirty = true;
   }
 }
 
 static void d_actions(int sel_row) {
   int sel = 0;
-  uint8_t id = (s.n > 0 && sel_row < s.n) ? s.ids[sel_row] : 0;
-  int r = d_list(K_ACT, kCat[s.cat], "A choose  B back", 3, &sel, false);
+  uint8_t id = (s->n > 0 && sel_row < s->n) ? s->ids[sel_row] : 0;
+  int r = d_list(K_ACT, kCat[s->cat], "A choose  B back", 3, &sel, false);
   if (r == 0) d_add();
   else if (r == 1 && id) d_remove(id);
   else if (r == 2) d_away();
@@ -182,28 +186,33 @@ static void d_actions(int sel_row) {
 
 static void d_category(int cat) {
   int sel = 0;
-  s.cat = cat;
+  s->cat = cat;
   for (int guard = 0; guard < 100000; guard++) {
     d_fill_held();
-    int r = d_list(K_HELD, kCat[s.cat], "A actions  L/R category  B back", s.n, &sel, true);
+    int r = d_list(K_HELD, kCat[s->cat], "A actions  L/R category  B back", s->n, &sel, true);
     if (r == R_BACK) return;
-    if (r == R_PREV || r == R_NEXT) { s.cat = dc_cat_step(s.g, s.cat, r == R_NEXT ? 1 : -1); sel = 0; }
+    if (r == R_PREV || r == R_NEXT) { s->cat = dc_cat_step(s->g, s->cat, r == R_NEXT ? 1 : -1); sel = 0; }
     else d_actions(r);
-    if (s.cat < 0) return;
+    if (s->cat < 0) return;
   }
 }
 
 bool decor_screen(uint8_t* sb1, PkGame game, const RomCtx* rc) {
   if (!sb1 || dc_cat_count(game) == 0) return false;
-  memset(&s, 0, sizeof s);
-  memset(s_nm, 0, sizeof s_nm);
-  s.sb1 = sb1; s.g = game; s.rc = rc;
-  s.table = rc ? sbdecor_table(rc) : 0;
+  if ((((uintptr_t)mon_decomp) & 3u) != 0) return false;
+  artbuf_claim();                      /* we overwrite mon_decomp: bump the epoch first */
+  s = (DcS*)(void*)mon_decomp;
+  memset(s, 0, sizeof *s);
+  s->sb1 = sb1; s->g = game; s->rc = rc;
+  s->table = rc ? sbdecor_table(rc) : 0;
   int sel = 0;
   for (int guard = 0; guard < 100000; guard++) {
     int r = d_list(K_CATS, PDNA_P471_DECOR_NAV, "A open  B done", dc_cat_count(game), &sel, false);
     if (r < 0) break;
     d_category(r);
   }
-  return s.dirty;
+  bool dirty = s->dirty;
+  artbuf_claim();                      /* leave no stale 'picture' behind */
+  s = 0;
+  return dirty;
 }
