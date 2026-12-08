@@ -2562,6 +2562,7 @@ static bool __attribute__((noinline)) give_pick(const BoxSource* src, const uint
 static bool __attribute__((noinline)) hand_give(BoxSource* src, uint8_t* recs, int box, int cur) {
   if (!app_can_edit() || !give_cell_ok(src, recs, box, cur, false, s_hand_item) ||
       !box_set_held(recs, cur, s_hand_item)) { snd_deny(); return false; }
+  app_journal_cross();   /* P471 H2: the give is an undo floor; an undo after the parcel drop would lose or duplicate the item */
   box_decode(src, recs, box);
   src->mark_dirty();
   if (src->commit && src->commit()) { s_hand_given = true; return true; }
