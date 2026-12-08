@@ -2379,16 +2379,6 @@ static int gb_lift_copy_hook(int box, int slot, uint8_t* out80) {
  * twice: a duplicate, never a loss); the rewrite to 1 below closes that when the lift provably did not land. The
  * other order (bag first) could lose the item: a cut between them would hold item_out = 1 with the item gone.
  * Every non-landing exit with a taken item rewrites item_out = 1 (best effort); UNKNOWN (maybe_on_card) does not. */
-static bool __attribute__((noinline))
-gb_lift_bag_has(uint8_t id) {
-  GbBag bag;
-  if (!gbb_read(&g_ed->s, &bag)) return false;
-  const GbBagList* l = &bag.pockets[GBB_POCKET_ITEMS];
-  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)
-    if (l->entries[i].id == id) return true;
-  return false;
-}
-
 /* Opens the ledger of `have`, resolves its `kind` entry (G3_HOME, or the NATIVE_HOME bridge entry) into g_ed->sidecar; returns the index (>= 0) or -1. */
 static int __attribute__((noinline))
 gb_lift_open(const GbEditMon* have, int kind, uint32_t* len, char* path, GbscEntry* e) {
@@ -2417,14 +2407,14 @@ gb_lift_set_item_out(const GbEditMon* have, bool out) {
 }
 
 /* Called by gb_release_up_hook after gbs_delete succeeded, before the persist. false = refuse the lift (the image
- * was rolled back). *took = one item was taken out of the Items pocket (the caller rewrites item_out = 1 if the lift
- * then provably does not land). Not in the pocket / no entry / ledger unreadable -> no write at all.
+ * was rolled back). P471 B2-1: the take-back is retired -- an item that left the mon stays where the player put it, so *took is
+ * always false (the caller's item_out rewrite is dead code kept for its signature). No entry / ledger unreadable / not PENDING -> no write.
  * P470-GBRET part 3 (bridge-review I4): the mon was in hand on THIS save, so an earlier transfer that left its entry PENDING
- * (the settle/claim write failed) DID land: the same single ledger write settles it (G3_HOME -> NONE, a NATIVE_HOME/ABROAD_GB
- * bridge entry -> CLAIMED) together with item_out. The settle stays even if the GB write then fails. A refused lift never gets here. */
+ * (the settle/claim write failed) DID land: one ledger write settles it (G3_HOME -> NONE, a NATIVE_HOME/ABROAD_GB
+ * bridge entry -> CLAIMED). The settle stays even if the GB write then fails. A refused lift never gets here. */
 static bool __attribute__((noinline))
 gb_lift_ledger(const GbEditMon* have, bool* took) {
-  *took = false;
+  *took = false;   /* P471 B2-1: the lift never takes an item back out of the Game Boy bag (it stays where the player put it) */
   if (!g_ed) return true;
   uint32_t len = 0; char path[GBSC_PATH_MAX]; GbscEntry e;
   int kind = XR_KIND_G3_HOME;
@@ -2436,32 +2426,13 @@ gb_lift_ledger(const GbEditMon* have, bool* took) {
   }
   if (idx < 0) return true;
   const bool settle = (e.state == XR_STATE_PENDING);
-  uint8_t id = 0;
-  bool item = false;   /* Gen 1 only, a G3_HOME entry with item_out set, the item still in the Items pocket */
-  PkMon orig;
-  if (kind == XR_KIND_G3_HOME && have->gen == GB_GEN1 && e.item_out && pk_decode_mon(e.original80, false, &orig) && orig.heldItem != 0) {
-    id = g3gb_item_to_gb1(orig.heldItem);
-    item = id != 0 && gb_lift_bag_has(id);   /* else used / in the Item PC / never there */
-  }
-  if (!settle && !item) return true;
-  if (settle && gbsc_set_state(g_ed->sidecar, len, idx, kind == XR_KIND_G3_HOME ? XR_STATE_NONE : XR_STATE_CLAIMED) != 0) return true;
-  if (item && gbsc_set_item_out(g_ed->sidecar, len, idx, false) != 0) return true;
+  if (!settle) return true;
+  if (gbsc_set_state(g_ed->sidecar, len, idx, kind == XR_KIND_G3_HOME ? XR_STATE_NONE : XR_STATE_CLAIMED) != 0) return true;
   rmbl_pause();
-  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle and item_out together */
+  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle */
   rmbl_resume();
-  if (wst != SF_OK) { log_line("gen12: lift: ledger write failed for %s", path); return true; }   /* nothing taken; entry unchanged, the item stays in the bag */
+  if (wst != SF_OK) { log_line("gen12: lift: ledger write failed for %s", path); return true; }   /* entry unchanged */
   app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
-  if (!item) return true;
-  bool had = false;
-  GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);
-  if (bst != GBB_OK) {
-    gb_rollback();
-    log_line("gen12: xferup lift: bag take refused: %d", (int)bst);
-    (void)gb_lift_set_item_out(have, true);   /* best effort: the item is still in the bag on the card */
-    return false;
-  }
-  if (!had) { (void)gb_lift_set_item_out(have, true); return true; }
-  *took = true;
   return true;
 }
 
