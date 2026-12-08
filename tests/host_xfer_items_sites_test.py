@@ -50,6 +50,7 @@ G3GB_ITEM_LADDER_RE = re.compile(r"\bg3gb_item_ladder\(")
 # Matched on the line the call itself appears on -- this pattern is deliberately about
 # what precedes the call on the SAME line, not a general "somewhere in this function"
 # dead-code detector (which the review's own two-line diff did not need either).
+MENU_PICK_RE = re.compile(r"\bgb_item_home_pick\(")
 DEAD_GUARD_RE = re.compile(r"if\s*\(\s*0\s*&&")
 
 checks = 0
@@ -139,15 +140,16 @@ def self_test_mutation_detection(paste_body: list[str], down_body: list[str]) ->
           "did not make the checker see the call as unreachable -- a naive presence-"
           "only grep would have missed exactly what the review found")
 
-    blanked_down = blank_first_match(down_body, G3GB_ITEM_LADDER_RE)
-    check(not has_live_call(blanked_down, G3GB_ITEM_LADDER_RE),
-          "MUT g3gb_item_ladder (deleted): blanking the call line did not make the "
-          "checker see it as absent -- the checker itself has no teeth")
-    guarded_down = if0_guard_first_match(down_body, G3GB_ITEM_LADDER_RE)
-    check(not has_live_call(guarded_down, G3GB_ITEM_LADDER_RE),
-          "MUT g3gb_item_ladder (if (0 && ...)): the review's own dead-code shape did "
-          "not make the checker see the call as unreachable -- a naive presence-only "
-          "grep would have missed exactly what the review found")
+    # P471 B2-2: the Gen-1 ladder is retired; the menu path (gb_item_home_pick) is the ONLY route.
+    blanked_down = blank_first_match(down_body, MENU_PICK_RE)
+    check(not has_live_call(blanked_down, MENU_PICK_RE),
+          "MUT gb_item_home_pick (deleted): the checker has no teeth")
+    guarded_down = if0_guard_first_match(down_body, MENU_PICK_RE)
+    check(not has_live_call(guarded_down, MENU_PICK_RE),
+          "MUT gb_item_home_pick (if (0 && ...)): the checker has no teeth")
+    restored = list(down_body) + ["  g3gb_item_ladder(x);"]
+    check(any(G3GB_ITEM_LADDER_RE.search(ln) for ln in restored),
+          "MUT restored ladder: the checker would not see the ladder back in gb_bank_down_g3")
 
 
 def main() -> int:
@@ -161,9 +163,10 @@ def main() -> int:
 
     s, e = extract_function(lines, r"^BankDownResult gb_bank_down_g3\(int dst_box")
     down_body = lines[s:e]
-    check(has_live_call(down_body, G3GB_ITEM_LADDER_RE),
-          "gb_bank_down_g3(): no LIVE g3gb_item_ladder( call in its (comment-stripped) "
-          "body -- F2's room decision is wired out or dead-guarded")
+    check(has_live_call(down_body, MENU_PICK_RE),
+          "gb_bank_down_g3(): no LIVE gb_item_home_pick( call -- the item menu is wired out or dead-guarded")
+    check(not any(G3GB_ITEM_LADDER_RE.search(ln) for ln in down_body),
+          "gb_bank_down_g3(): the retired g3gb_item_ladder( route is back -- the menu must be the only route")
 
     self_test_mutation_detection(paste_body, down_body)
 
