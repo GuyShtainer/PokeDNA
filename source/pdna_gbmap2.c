@@ -10,6 +10,7 @@
 #endif
 
 #include "pdna_gbmap2.h"
+#include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core */
 #include "rom_gbmap2.h"
 #include "gb_lz.h"
 #include "gb_fields.h"
@@ -27,11 +28,20 @@
 #endif
 
 static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
-static u16 s_wait(u16 mask) {
+/* `move_mask` is the subset of `mask` that sounds like movement: while placing, L/R do
+ * nothing (SIZE leaves the legend) and must not play the move sound. */
+static u16 s_wait(u16 mask, u16 move_mask) {
   u16 k; do { s_vsync(); k = key_hit(mask); } while (!k);
-  if      (k & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R)) snd_move();
+  if      (k & move_mask) snd_move();
   else if (k & KEY_B) snd_back();
   return k;
+}
+/* s_wait() returns on the very frame key_poll() saw the press EDGE; a dialog that hands
+ * control back to a key-reading loop must flush first or the same edge is read twice
+ * (pdna_map.c s_flush_keys documents the measured consequences). */
+static void s_flush_keys(void) {
+  do { VBlankIntrWait(); key_poll(); } while (key_curr_state() & KEY_ANY);
+  key_poll();
 }
 static void s_msg(const char* title, u16 ink, const char* l1, const char* l2) {
   msg_wait(title, ink, l1, l2);
@@ -219,7 +229,99 @@ static void gbmap2_paint(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cach
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-void pdna_gbmap_gen2(GbSession* s) {
+/* P472-T2: what the viewer hands the place tail once its shell is closed. Everything the
+ * dialogs and the write need, as plain values -- no pointer into the closed shell. */
+typedef struct {
+  bool     want;           /* A confirmed a cursor block */
+  bool     not_walkable;   /* the block's collision says a wall (advisory warning only) */
+  uint8_t  group, number;  /* the save's own current map (in-map placement only) */
+  uint16_t width, height;  /* that map's size in BLOCKS (rgm2_map) */
+  int      bx, by;         /* the target BLOCK coordinate */
+} GbMap2Pick;
+
+/* Is the block under (bx,by) a wall? Resolved while the ROM is still open; a read failure
+ * is "unknown" (no warning), never a guess either way. */
+static bool gbmap2_block_not_walkable(const GbMap2State* st, int bx, int by) {
+  uint8_t blk = 0xFF;
+  bool walkable = true;
+  if (bx < 0 || by < 0 || bx >= st->map.width || by >= st->map.height) return false;
+  if (!st->g.read(st->g.ctx, st->map.blocks_off + (uint32_t)by * st->map.width + (uint32_t)bx, &blk, 1))
+    return false;
+  return rgm2_block_walkable(&st->g, &st->ts, blk, &walkable) && !walkable;
+}
+
+/* The undo offer after PLACED: only with a valid snapshot; restore runs the same verified write. */
+static void gbmap2_undo_offer(GbSession* s, const Gb2WarpSnap* snap) {
+  if (!snap->valid) return;             /* no snapshot, no undo */
+  bool undo = app_confirm(PDNA_GBMAP_UNDO_TITLE, 0);
+  s_flush_keys();
+  if (!undo) return;
+  GbsStatus ust = GBS_OK;
+  if (gb2warp_restore(s, snap, &ust) != GB2W_OK) {
+    gb_rollback();
+    s_msg("REFUSED", UI_WARN, gbs_status_text(ust), 0);
+    s_flush_keys();
+    return;
+  }
+  if (!gb_hold_commit("gb2 teleport undo")) return;
+  s_msg("RESTORED", UI_OK, PDNA_GBMAP_RESTORED_L1, PDNA_GBMAP_RESTORED_L2);
+  s_flush_keys();
+}
+
+/* The confirm + write + persist tail, entirely AFTER the shell is closed (the Mode-3
+ * dialogs collide with the shell's Mode-0 VRAM state otherwise -- pdna_gbmap.c's KEY_A
+ * comment). Order: bounds check, spawn warning (when the save has one), the normal confirm,
+ * ONE gb2warp_apply; nothing is written before both answers. */
+static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p) {
+  Gb2MapBounds b = { p->group, p->number, p->width, p->height, true };
+  Gb2Warp w = { p->group, p->number, (int16_t)p->bx, (int16_t)p->by };
+  if (gb2warp_check(&b, &w, p->group, p->number, 0) != GB2W_OK) {
+    snd_deny();
+    s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
+    s_flush_keys();
+    return;
+  }
+  uint8_t flag = 0;
+  if (gb2warp_spawn_flag(s, &flag) != GB2W_OK) {
+    snd_deny();
+    s_msg("MAP", UI_WARN, "Could not read the save.", "Nothing was changed.");
+    s_flush_keys();
+    return;
+  }
+  bool accepted = false;
+  if (flag != 0) {
+    bool go = app_confirm(PDNA_GBRISK_TITLE, PDNA_GBRISK_SPAWN);
+    s_flush_keys();
+    if (!go) return;
+    accepted = true;
+  }
+  char l1[40];
+  siprintf(l1, "Block (%d,%d)%s", p->bx, p->by, p->not_walkable ? PDNA_GBMAP_NOT_WALKABLE : "");
+  bool yes = app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1);
+  s_flush_keys();
+  if (!yes) return;
+
+  Gb2WarpSnap snap;
+  GbsStatus wst = GBS_OK;
+  int rc = gb2warp_apply(s, &b, &w, accepted ? GB2W_ACCEPT_SPAWN : 0, &snap, &wst);
+  if (rc != GB2W_OK) {
+    gb_rollback();   /* a Gen-2 field write can leave a VALID half-edit resident in the session image */
+    snd_deny();
+    if (rc == GB2W_WRITE_FAIL) s_msg("WRITE REFUSED", UI_WARN, gbs_status_text(wst), "Nothing was changed.");
+    else s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
+    s_flush_keys();
+    return;
+  }
+  if (!gb_hold_commit("gb2 teleport")) return;   /* gb_persist already messaged + rolled back */
+  s_msg("PLACED", UI_OK, accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1,
+        accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2);
+  s_flush_keys();
+  gbmap2_undo_offer(s, &snap);
+}
+
+/* The viewer: draws the current map, runs the placing cursor, and returns the pick (if any)
+ * in `pick`. noinline so ITS frame (GbMap2State is big) is gone before the place tail runs. */
+static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, GbMap2Pick* pick) {
   if (!s || s->gen != GB_GEN2) return;
 
   bool want_crystal = gb_session_is_crystal(s);
@@ -370,8 +472,14 @@ void pdna_gbmap_gen2(GbSession* s) {
   st.vbx = clampi(block_px - VBW / 2, 0, st.map.width  > VBW ? st.map.width  - VBW : 0);
   st.vby = clampi(block_py - VBH / 2, 0, st.map.height > VBH ? st.map.height - VBH : 0);
 
-  static const char* const kLegend[4] = { 0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_SIZE, 0 };
-  gbscr_set_legend(&gs, kLegend);
+  bool placing = false, want_place = false;
+  int cur_bx = block_px, cur_by = block_py;
+  static const char* const kLegendView[4]    = { 0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_SIZE, 0 };
+  static const char* const kLegendEdit[4]    = { PDNA_GBSCR_ACT_PLACE, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_SIZE, 0 };
+  /* SIZE does nothing while the cursor owns the D-pad, so the legend drops it there. */
+  static const char* const kLegendPlacing[4] = { PDNA_GBSCR_ACT_PLACE, PDNA_GBSCR_ACT_BACK, 0, 0 };
+  const char* const* const kLegendPlain = can_edit ? kLegendEdit : kLegendView;
+  gbscr_set_legend(&gs, kLegendPlain);
 
   gbmap2_load_viewport_blocks(&st);
   gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
@@ -385,24 +493,99 @@ void pdna_gbmap_gen2(GbSession* s) {
       gbscr_cell_rect(rel_bx * 4, rel_by * 4, 4, 4, &px0, &py0, &px1, &py1);
       m3_frame(px0, py0, px1, py1, RGB15(31, 4, 4));
     }
+    if (placing) {   /* the placing cursor: a second frame, a different colour */
+      int crel_bx = cur_bx - st.vbx, crel_by = cur_by - st.vby;
+      if (crel_bx >= 0 && crel_bx < VBW && crel_by >= 0 && crel_by < VBH) {
+        int cx0, cy0, cx1, cy1;
+        gbscr_cell_rect(crel_bx * 4, crel_by * 4, 4, 4, &cx0, &cy0, &cx1, &cy1);
+        m3_frame(cx0, cy0, cx1, cy1, RGB15(4, 31, 4));
+      }
+    }
 
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_B | KEY_SELECT);
-    if (k & KEY_B) break;
-    if (k & (KEY_SELECT | KEY_L | KEY_R)) { gbscr_toggle_scale(&gs); continue; }
+    u16 move_mask = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | (placing ? 0 : (KEY_L | KEY_R));
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_B | KEY_SELECT | KEY_A,
+                   move_mask);
+
+    if (!placing) {
+      if (k & KEY_B) break;
+      if (k & (KEY_SELECT | KEY_L | KEY_R)) { gbscr_toggle_scale(&gs); continue; }
+      if (k & KEY_A) {
+        if (!can_edit) { snd_deny(); continue; }
+        placing = true;
+        cur_bx = block_px; cur_by = block_py;   /* start the cursor on the player */
+        gbscr_set_legend(&gs, kLegendPlacing);
+        gbscr_mark_all_dirty(&gs);   /* the cursor frame is direct framebuffer pixels: only a dirty repaint erases it */
+        continue;
+      }
+      int nvbx = st.vbx, nvby = st.vby;
+      if (k & KEY_LEFT)  nvbx--;
+      if (k & KEY_RIGHT) nvbx++;
+      if (k & KEY_UP)    nvby--;
+      if (k & KEY_DOWN)  nvby++;
+      nvbx = clampi(nvbx, 0, st.map.width  > VBW ? st.map.width  - VBW : 0);
+      nvby = clampi(nvby, 0, st.map.height > VBH ? st.map.height - VBH : 0);
+      if (nvbx != st.vbx || nvby != st.vby) {
+        st.vbx = nvbx; st.vby = nvby;
+        gbmap2_load_viewport_blocks(&st);
+        gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
+        gbscr_mark_all_dirty(&gs);
+      }
+      continue;
+    }
+
+    /* placing: the D-pad moves the CURSOR; the viewport pans only to keep it in view. B
+     * leaves placing; A on the player's own block is a no-op; A elsewhere freezes the
+     * target and leaves the shell (dialogs + write run in gbmap2_do_place). */
+    if (k & KEY_B) {
+      placing = false;
+      gbscr_set_legend(&gs, kLegendPlain);
+      gbscr_mark_all_dirty(&gs);
+      continue;
+    }
+    if (k & KEY_A) {
+      if (cur_bx == block_px && cur_by == block_py) {
+        snd_back();
+        placing = false;
+        gbscr_set_legend(&gs, kLegendPlain);
+        gbscr_mark_all_dirty(&gs);
+        continue;
+      }
+      want_place = true;
+      break;
+    }
+    if (k & (KEY_SELECT | KEY_L | KEY_R)) continue;   /* SIZE is inert while placing */
+
+    int ncx = cur_bx, ncy = cur_by;
+    if (k & KEY_LEFT)  ncx--;
+    if (k & KEY_RIGHT) ncx++;
+    if (k & KEY_UP)    ncy--;
+    if (k & KEY_DOWN)  ncy++;
+    ncx = clampi(ncx, 0, st.map.width  - 1);
+    ncy = clampi(ncy, 0, st.map.height - 1);
+    if (ncx == cur_bx && ncy == cur_by) continue;
+    cur_bx = ncx; cur_by = ncy;
 
     int nvbx = st.vbx, nvby = st.vby;
-    if (k & KEY_LEFT)  nvbx--;
-    if (k & KEY_RIGHT) nvbx++;
-    if (k & KEY_UP)    nvby--;
-    if (k & KEY_DOWN)  nvby++;
+    if (cur_bx < st.vbx)             nvbx = cur_bx;
+    else if (cur_bx >= st.vbx + VBW) nvbx = cur_bx - VBW + 1;
+    if (cur_by < st.vby)             nvby = cur_by;
+    else if (cur_by >= st.vby + VBH) nvby = cur_by - VBH + 1;
     nvbx = clampi(nvbx, 0, st.map.width  > VBW ? st.map.width  - VBW : 0);
     nvby = clampi(nvby, 0, st.map.height > VBH ? st.map.height - VBH : 0);
     if (nvbx != st.vbx || nvby != st.vby) {
       st.vbx = nvbx; st.vby = nvby;
       gbmap2_load_viewport_blocks(&st);
       gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
-      gbscr_mark_all_dirty(&gs);
     }
+    gbscr_mark_all_dirty(&gs);   /* the cursor moved: a repaint erases the stale outline */
+  }
+
+  if (want_place) {   /* walkability resolved while the ROM is still open (advisory only) */
+    pick->want = true;
+    pick->group = group; pick->number = number;
+    pick->width = st.map.width; pick->height = st.map.height;
+    pick->bx = cur_bx; pick->by = cur_by;
+    pick->not_walkable = gbmap2_block_not_walkable(&st, cur_bx, cur_by);
   }
 
 #ifndef PDNA_DELTA
@@ -410,4 +593,11 @@ void pdna_gbmap_gen2(GbSession* s) {
 #endif
   gbscr_close(&gs);
   gb12_arena_tail_release();
+}
+
+void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
+  GbMap2Pick pick;
+  memset(&pick, 0, sizeof pick);
+  gbmap2_view(s, can_edit, &pick);
+  if (pick.want) gbmap2_do_place(s, &pick);
 }

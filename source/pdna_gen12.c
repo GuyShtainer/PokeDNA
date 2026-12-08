@@ -6829,7 +6829,7 @@ static void gb_nav_from_start(Gb12Mount* m, GbSession* ro) {
   } else if (nv == NV_MAP && kind == SE_KIND_GEN2) {
     /* M1-G2 (BACKLOG #91): the Gen-2 twin of the branch above -- same gate,
      * same fallback. */
-    if (gs) pdna_gbmap_gen2(gs);
+    if (gs) pdna_gbmap_gen2(gs, ed && app_can_edit());
     else    (void)gb_info_page(m);
   } else if (nv == NV_HISTORY) {
     pdna_gen12_history();       /* #234 s4: the journal's tree over this Game Boy save (a plain notice on a read-only mount) */

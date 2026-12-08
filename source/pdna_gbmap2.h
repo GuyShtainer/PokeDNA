@@ -1,6 +1,7 @@
 #ifndef PDNA_GBMAP2_H
 #define PDNA_GBMAP2_H
 
+#include <stdbool.h>
 #include "gb_session.h"
 
 /*
@@ -13,9 +14,11 @@
  * whole-blockset cache, border-block fill for out-of-map cells, and the
  * wrong-game refusal guard.
  *
- * `s` is the active resident Gen-2 GbSession -- this screen only READS it,
- * never writes.
+ * `s` is the active resident Gen-2 GbSession. With `can_edit` the screen also offers
+ * PLACE (P472-T2): A starts a cursor, A again confirms an in-map teleport through
+ * gb2_warp.c (spawn-flag warning first, then the normal confirm, then one write); without
+ * it the screen only reads.
  */
-void pdna_gbmap_gen2(GbSession* s);
+void pdna_gbmap_gen2(GbSession* s, bool can_edit);
 
 #endif /* PDNA_GBMAP2_H */
