@@ -13,6 +13,36 @@
 static int g_fail = 0;
 #define CHECK(c, msg) do { if (!(c)) { printf("  !! FAIL: %s\n", msg); g_fail++; } } while (0)
 
+static uint8_t first_id(int cat) {
+  for (int id = 1; id <= 120; id++) if (dc_id_category((uint8_t)id) == cat) return (uint8_t)id;
+  return 0;
+}
+
+static void id_range(void) {
+  static uint8_t sb1[G3_SAVEBLOCK1_BYTES];
+  PkGame gs[2] = { PK_RS, PK_EMERALD };
+  for (int k = 0; k < 2; k++) {
+    PkGame g = gs[k];
+    memset(sb1, 0, sizeof sb1);
+    CHECK(!dc_add(sb1, g, 0, 0) && !dc_add(sb1, g, 0, 121) && !dc_add(sb1, g, 7, 121) &&
+          !dc_add(sb1, g, 7, 255), "dc_add refuses 0, 121, 255");
+    CHECK(!dc_add(sb1, g, 0, 10) && !dc_add(sb1, g, 1, 5) && !dc_add(sb1, g, 7, 76),
+          "dc_add refuses a wrong-category id");
+    CHECK(dc_add(sb1, g, 0, 9) && dc_add(sb1, g, 1, 10) && dc_add(sb1, g, 6, 120) &&
+          dc_add(sb1, g, 7, 110), "category edges accepted");
+  }
+  CHECK(dc_id_category(0) == -1 && dc_id_category(121) == -1 && dc_id_category(255) == -1, "invalid ids -1");
+  int cnt[DC_CATS] = {0};
+  for (int id = 1; id <= 120; id++) { int c = dc_id_category((uint8_t)id); CHECK(c >= 0 && c < DC_CATS, "id in a cat"); if (c >= 0) cnt[c]++; }
+  CHECK(cnt[0] == 9 && cnt[1] == 9 && cnt[2] == 6 && cnt[3] == 23 && cnt[4] == 18 && cnt[5] == 10 &&
+        cnt[6] == 35 && cnt[7] == 10, "category sizes 9/9/6/23/18/10/35/10");
+  CHECK(dc_cat_step(PK_EMERALD, 7, 1) == 0 && dc_cat_step(PK_EMERALD, 0, -1) == 7 &&
+        dc_cat_step(PK_RS, 7, 1) == 0 && dc_cat_step(PK_RS, 0, -1) == 7, "dc_cat_step wraps");
+  for (int c = 0; c < DC_CATS - 1; c++)
+    CHECK(dc_cat_step(PK_EMERALD, c, 1) == c + 1 && dc_cat_step(PK_EMERALD, c + 1, -1) == c, "cat step +-1");
+  CHECK(dc_cat_step(PK_FRLG, 0, 1) == -1 && dc_cat_step(PK_FRLG, 3, -1) == -1, "FRLG cat step -1");
+}
+
 static void layout_arith(PkGame g, unsigned room, unsigned next_after_pos) {
   /* each category ends where the next begins: probe by writing distinct bytes */
   static uint8_t sb1[G3_SAVEBLOCK1_BYTES];
@@ -20,8 +50,9 @@ static void layout_arith(PkGame g, unsigned room, unsigned next_after_pos) {
   unsigned tot = 0;
   for (int c = 0; c < DC_CATS; c++) {
     tot += (unsigned)dc_cap(g, c);
-    for (int i = 0; i < dc_cap(g, c); i++) CHECK(dc_add(sb1, g, c, (uint8_t)(c + 1)), "fill");
-    CHECK(!dc_add(sb1, g, c, 1), "full refuses");
+    uint8_t id = first_id(c);
+    for (int i = 0; i < dc_cap(g, c); i++) CHECK(dc_add(sb1, g, c, id), "fill");
+    CHECK(!dc_add(sb1, g, c, id), "full refuses");
   }
   /* 8 categories fill 150 contiguous bytes ending 150 bytes after the first one */
   unsigned first = next_after_pos;
@@ -57,6 +88,7 @@ int main(int argc, char** argv) {
   static uint8_t save[G3_SAVE_FILE_SIZE], sb1[G3_SAVEBLOCK1_BYTES];
   layout_arith(PK_RS, 0x2688, 0x26A0);
   layout_arith(PK_EMERALD, 0x271C, 0x2734);
+  id_range();
   crafted(PK_RS, 0x2688, 0x1A08);
   crafted(PK_EMERALD, 0x271C, 0x1A9C);
   CHECK(dc_cat_count(PK_FRLG) == 0 && dc_cap(PK_FRLG, 0) == 0 && dc_cat_count(PK_RS) == 8, "cat counts");
@@ -92,6 +124,12 @@ int main(int argc, char** argv) {
     printf("\n  placed(%d):", np);
     for (int i = 0; i < np; i++) printf(" %u", pl[i]);
     printf("\n");
+    for (int i = 0; i < np; i++) CHECK(pl[i] >= 1 && pl[i] <= 120, "placed id in 1..120");
+    for (int c = 0; c < DC_CATS; c++)
+      for (int i = 0; i < dc_cap(g, c); i++) {
+        uint8_t id = dc_get(sb1, g, c, i);
+        CHECK(id == 0 || dc_id_category(id) == c, "held id <= 120 and in its category");
+      }
     for (int id = 1; id < 256; id++)
       CHECK(dc_placed(sb1, g, (uint8_t)id) <= dc_held(sb1, g, (uint8_t)id), "placed copies <= held copies");
   }

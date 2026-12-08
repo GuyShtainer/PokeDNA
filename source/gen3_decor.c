@@ -6,6 +6,33 @@
 #define SB_OWN_DECOR_OFF  0x12   /* in the base record: decorations[16] */
 #define SB_OWN_POS_OFF    0x22   /* decorationPositions[16]             */
 
+/* gDecorations[id].category for ids 1..120 (the table has 121 entries; entry 0 is "none").
+ * [C] pokeemerald gDecorations (data/decoration) category field and DECORCAT_* order
+ * (DESK, CHAIR, PLANT, ORNAMENT, MAT, POSTER, DOLL, CUSHION); numbers only, re-read from the
+ * Ruby, Sapphire and Emerald ROMs' tables (byte 19 of each 32-byte entry), identical in all three. */
+#define DC_MAX_ID 120
+static const uint8_t kIdCat[DC_MAX_ID] = {
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2,
+  2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+  3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+  4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6,
+  6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+  7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+};
+
+int dc_id_category(uint8_t id) {
+  if (id == 0 || id > DC_MAX_ID) return -1;
+  return kIdCat[id - 1];
+}
+
+int dc_cat_step(PkGame g, int cat, int dir) {
+  int n = dc_cat_count(g);
+  if (n <= 0 || cat < 0 || cat >= n) return -1;
+  if (dir > 0) return (cat + 1 >= n) ? 0 : cat + 1;
+  if (dir < 0) return (cat == 0) ? n - 1 : cat - 1;
+  return cat;
+}
+
 static const uint8_t kCap[DC_CATS] = { 10, 10, 10, 30, 30, 10, 40, 10 };
 
 typedef struct {
@@ -60,7 +87,8 @@ int dc_placed(const uint8_t* sb1, PkGame g, uint8_t id) {
 }
 
 bool dc_add(uint8_t* sb1, PkGame g, int cat, uint8_t id) {
-  if (!sb1 || !cat_ok(g, cat) || id == 0) return false;
+  if (!sb1 || !cat_ok(g, cat) || id == 0 || id > DC_MAX_ID) return false;
+  if (dc_id_category(id) != cat) return false;
   uint8_t* p = sb1 + lay(g)->cat[cat];
   for (int i = 0; i < kCap[cat]; i++) {
     if (p[i] == 0) { p[i] = id; return true; }

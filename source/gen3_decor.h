@@ -26,13 +26,17 @@
 #define DC_PLACED_MAX   (DC_ROOM_SLOTS + DC_BASE_SLOTS)   /* 28 */
 
 int     dc_cat_count(PkGame g);                              /* 8, or 0 for FRLG */
+/* Category (0..7) of a decoration id from the game's own table; -1 for id 0 or id > 120. */
+int     dc_id_category(uint8_t id);
+/* Next/previous category, wrapping (dir > 0 forward, < 0 back); -1 for FRLG or a bad cat. */
+int     dc_cat_step(PkGame g, int cat, int dir);
 int     dc_cap(PkGame g, int cat);                           /* 0 when invalid   */
 uint8_t dc_get(const uint8_t* sb1, PkGame g, int cat, int i);/* 0 when invalid   */
 int     dc_used(const uint8_t* sb1, PkGame g, int cat);      /* non-zero entries */
 int     dc_held(const uint8_t* sb1, PkGame g, uint8_t id);   /* copies, all inventories */
 int     dc_placed(const uint8_t* sb1, PkGame g, uint8_t id); /* room + own base  */
 
-/* First empty slot of the category; false when full or id == 0. */
+/* First empty slot of the category; false when full, id == 0, id > 120, or dc_id_category(id) != cat. */
 bool    dc_add(uint8_t* sb1, PkGame g, int cat, uint8_t id);
 /* Discard entry i; false if empty, or if dc_placed(id) >= dc_held(id). Compacts the
  * category (entries above i move down one, the last used slot is zeroed). */
