@@ -32,4 +32,11 @@ bool gbfl_get(const GbSession* s, GbGame g, uint16_t n);
  * a NULL/unopened session, no event-flags region, or n out of range. */
 GbsStatus gbfl_set(GbSession* s, GbGame g, uint16_t n, bool v);
 
+/* P472-M2: the same bit read/write over ANY bitfield region f (GBF_EVENT_FLAGS_BASE(_G2),
+ * GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS): byte = gbf_off(g,f) + n/8,
+ * bit = n & 7. n >= gbf_len(g,f)*8, or a region the game lacks, reads false / returns GBS_ERR_ARG.
+ * A no-op writes nothing. gbfl_get/gbfl_set are wrappers over these for the event region. */
+bool gbfl_get_in(const GbSession* s, GbGame g, GbField f, uint16_t n);
+GbsStatus gbfl_set_in(GbSession* s, GbGame g, GbField f, uint16_t n, bool v);
+
 #endif /* GB_FLAGS_RW_H */
