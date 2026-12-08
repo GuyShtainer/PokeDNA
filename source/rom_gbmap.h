@@ -187,4 +187,111 @@ bool rgm1_tile2bpp(const RomGbMap1* g, const GbMap1Tileset* ts, uint8_t tile_id,
 bool rgm1_block_walkable(const RomGbMap1* g, const GbMap1Tileset* ts, uint8_t block_id,
                           bool* out);
 
+/* ======================================================================
+ * P472-X2: ROM readers for the cross-map writes (docs/P472-lanes/tr/
+ * trace-xmap.md sec. 1). NO existing struct above grows (they sit in the map
+ * screens' frames); every new located offset lives in RomGbMap1X, filled by
+ * its own rgm1x_open(), and every bulk output goes to a caller buffer.
+ * ====================================================================== */
+
+/* A map's full ROM header, verbatim: 10 partial-header bytes (tileset, h, w,
+ * blocks ptr, text ptr, script ptr, connection mask) + nconn * 11 connection
+ * records + the 2-byte Object pointer = the bytes the save's header cache
+ * mirrors. Max 10 + 4*11 + 2. */
+#define ROM_GBMAP1_HDR_MAX 56u
+bool rgm1_header_raw(const RomGbMap1* g, uint8_t map_id,
+                     uint8_t hdr[ROM_GBMAP1_HDR_MAX], int* len);
+
+/* One tileset row, the first 11 of its 12 ROM bytes = wTilesetBank..wGrassTile:
+ * bank, blocks ptr, gfx ptr, collision ptr, 3 talking-over tiles, grass tile. */
+#define ROM_GBMAP1_TSROW 11u
+bool rgm1_tileset_row(const RomGbMap1* g, uint8_t tileset_id, uint8_t row11[ROM_GBMAP1_TSROW]);
+
+/* Object block (Gen 1 WRAM caps, the game's own tables: 32 warp entries, 16
+ * signs, 16 sprite slots; wWarpEntries/wSignCoords/wMapSpriteData sizes). */
+#define ROM_GBMAP1_MAX_WARPS   32u
+#define ROM_GBMAP1_MAX_SIGNS   16u
+#define ROM_GBMAP1_MAX_OBJECTS 16u
+#define GBMAP1_OBJ_NPC     0u
+#define GBMAP1_OBJ_ITEM    1u   /* text byte bit 7: one extra byte (item id) */
+#define GBMAP1_OBJ_TRAINER 2u   /* text byte bit 6: two extra bytes (class, set) */
+typedef struct {
+  uint8_t border_block;
+  uint8_t nwarps, nsigns, nobjs;
+  uint8_t warps[ROM_GBMAP1_MAX_WARPS][4];   /* y, x, dest warp, dest map */
+  uint8_t signs[ROM_GBMAP1_MAX_SIGNS][3];   /* y, x, text id */
+  struct {
+    uint8_t kind;      /* GBMAP1_OBJ_* */
+    uint8_t rawlen;    /* 6, 7 (item) or 8 (trainer) */
+    uint8_t raw[8];    /* the bytes as in ROM: sprite, y, x, move, range/dir, text, extras */
+  } obj[ROM_GBMAP1_MAX_OBJECTS];
+} GbMap1Objects;
+bool rgm1_objects(const RomGbMap1* g, const GbMap1Header* hdr, GbMap1Objects* out);
+
+/* Located tables (see rgm1x_open). */
+#define ROM_GBMAP1_WILD_MAX 20u        /* bytes per rate block, read from the loader's own copy length */
+#define ROM_GBMAP1_SPSET_LEN 11u
+typedef struct {
+  GbReadFn read;
+  void*    ctx;
+  uint32_t size;
+  uint32_t song_off;        /* MapSongBanks, 2 B per map: music id, bank          */
+  uint32_t wild_ptr_off;    /* WildDataPointers, 1 dw per map                     */
+  uint32_t wild_bank;       /* bank the wild data lives in (= the loader's bank)   */
+  uint32_t mapsprite_off;   /* MapSpriteSets, 1 B per outdoor map                 */
+  uint32_t split_off;       /* SplitMapSpriteSets, 4 B per split set              */
+  uint32_t spsets_off;      /* SpriteSets, 11 B per set                           */
+  uint32_t toggle_off;      /* ToggleableObjectStates, 3 B per entry              */
+  uint16_t num_maps;        /* = RomGbMap1.num_maps                               */
+  uint8_t  outdoor_maps;    /* map ids below this have a sprite-set row           */
+  uint8_t  wild_len;        /* bytes per rate block (20)                          */
+  uint8_t  east_west;       /* the split-table direction byte meaning "use X"     */
+  uint8_t  split_route;     /* sprite-set id code of the hand-coded split map     */
+  uint8_t  r20[7];          /* hand-coded split map: x<r[0] -> set r[1]; x>=r[2] -> set r[3]; else Y < (x>=r[4] ? r[5] : r[6]) -> set r[3], else set r[1] */
+  int      ok;
+} RomGbMap1X;
+
+bool rgm1x_open(RomGbMap1X* x, const RomGbMap1* g, uint8_t* scratch, uint32_t scratch_len);
+
+/* MapSongBanks row of `map_id`. */
+bool rgm1x_song(const RomGbMap1X* x, uint8_t map_id, uint8_t* music, uint8_t* bank);
+
+/* The wild bytes the loader copies: the grass rate, its 20 bytes ONLY when
+ * the rate is non-zero, then the water rate and its 20 bytes likewise. A
+ * block whose rate is 0 has n == 0 and its bytes stay zero (not a padded copy). */
+typedef struct {
+  uint8_t grass_rate, water_rate;
+  uint8_t grass_n, water_n;                  /* 0 or ROM_GBMAP1_WILD_MAX */
+  uint8_t grass[ROM_GBMAP1_WILD_MAX];
+  uint8_t water[ROM_GBMAP1_WILD_MAX];
+} GbMap1Wild;
+bool rgm1x_wild(const RomGbMap1X* x, uint8_t map_id, GbMap1Wild* out);
+
+/* The 11-byte sprite set the game loads for an OUTDOOR map (map id below
+ * outdoor_maps), choosing a split set by the player's step coordinates
+ * (wXCoord, wYCoord): east/west splits compare X with the dividing line,
+ * north/south compare Y; coordinate < line -> the first set, else the second.
+ * false for indoor maps or an unreadable row. */
+bool rgm1x_sprite_set(const RomGbMap1X* x, uint8_t map_id, uint8_t xc, uint8_t yc,
+                      uint8_t out11[ROM_GBMAP1_SPSET_LEN], uint8_t* set_id);
+
+/* Toggleable-object entries of one map: object index (in the map's object
+ * list) and the global toggle id (= the entry's index in the whole table).
+ * Fills out[] up to `cap` and returns the true count in *n (false if more
+ * than cap, or the table is unreadable). */
+typedef struct { uint8_t obj; uint8_t toggle_id; } GbMap1Toggle;
+bool rgm1x_toggles(const RomGbMap1X* x, uint8_t map_id, GbMap1Toggle* out, uint8_t cap, uint8_t* n);
+
+/* Seam transform shared by Gen 1 and Gen 2 (trace sec. 2), in STEP
+ * coordinates. dir: N/S set Y = conn_y and X += conn_x; W/E set X = conn_x
+ * and Y += conn_y (all 8-bit wrap). false when the landing is outside the
+ * target map (0..2*w-1, 0..2*h-1) or dir is invalid. */
+#define GBMAP_SEAM_N 0u
+#define GBMAP_SEAM_S 1u
+#define GBMAP_SEAM_W 2u
+#define GBMAP_SEAM_E 3u
+bool gbmap_seam_land(uint8_t dir, uint8_t cy, uint8_t cx, uint8_t src_x, uint8_t src_y,
+                     uint8_t tgt_w_blocks, uint8_t tgt_h_blocks,
+                     uint8_t* out_x, uint8_t* out_y);
+
 #endif /* ROM_GBMAP_H */
