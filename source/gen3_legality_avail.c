@@ -8,9 +8,10 @@
  *      (legendaries, Unown), metGame must be a game that wild-encounters or script-places
  *      it. Only judged where the ROM-generated tables hold positive evidence for the
  *      species in SOME retail game: Mew, Celebi, Jirachi, Deoxys, Lugia, Ho-oh and the
- *      Raikou trio have no wild or script row anywhere (events / C-code roamers), and
- *      Latias / Latios roam in Emerald and FRLG by CreateRoamerMon, which no table
- *      lists. Those are never accused. */
+ *      Raikou trio have no wild or script row anywhere (events / C-code roamers).
+ *      Latias / Latios roam in Ruby, Sapphire and Emerald by CreateRoamerMon, which no
+ *      table lists, so they are never accused there; FRLG roams only the Raikou trio, so a
+ *      FireRed / LeafGreen Latias or Latios IS judged. */
 #include "gen3_legality2.h"
 #include "gen3_daycare.h"
 #include "evolutions.h"
@@ -23,6 +24,7 @@
 #define AV_MET_MARKER   0xFD /* 0xFD special egg, 0xFE in-game trade, 0xFF fateful */
 #define AV_GAME_FIRST   1
 #define AV_GAME_LAST    5
+#define AV_GAME_EMERALD 3    /* origin bytes 1 Sapphire, 2 Ruby, 3 Emerald */
 #define AV_NAT_LATIAS   380
 #define AV_NAT_LATIOS   381
 
@@ -120,7 +122,8 @@ static void av_origin(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!pk_wild_have_data() || !pk_static_have_data()) return;
   if (!av_family_undisc(av_base(m->species))) return;
   uint16_t nat = pk_national_no(m->species);
-  if (nat == AV_NAT_LATIAS || nat == AV_NAT_LATIOS) return;   /* roamers: C code */
+  if ((nat == AV_NAT_LATIAS || nat == AV_NAT_LATIOS) && m->metGame <= AV_GAME_EMERALD)
+    return;                                                   /* RSE roamers: C code */
   if (!av_any_evidence(m->species)) return;                   /* event-only: no data */
   if (av_game_unknown(m->metGame, m->species)) return;       /* table absent: no verdict */
   if (!av_game_has(m->metGame, m->species))

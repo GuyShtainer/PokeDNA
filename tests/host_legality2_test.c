@@ -565,6 +565,12 @@ static void avail_pins(void) {
   R = avail_check(&x, 201, 25, 3); want(&R, E8_TEXT, PK2_SUSPECT, "Unown met in Emerald");
   R = avail_check(&x, 151, 30, 3); want_absent(&R, E8_TEXT, "Mew has no table row: never accused");
   R = avail_check(&x, 381, 40, 3); want_absent(&R, E8_TEXT, "Latios roams in Emerald: never accused");
+  /* F1: the roamer exemption is RSE only; FRLG roams just the Raikou trio */
+  R = avail_check(&x, 381, 40, 4); want(&R, E8_TEXT, PK2_SUSPECT, "Latios met in FireRed is flagged");
+  R = avail_check(&x, 380, 40, 5); want(&R, E8_TEXT, PK2_SUSPECT, "Latias met in LeafGreen is flagged");
+  R = avail_check(&x, 380, 40, 1); want_absent(&R, E8_TEXT, "Latias roams in Sapphire: never accused");
+  R = avail_check(&x, 380, 40, 2); want_absent(&R, E8_TEXT, "Latias roams in Ruby: never accused");
+  R = avail_check(&x, 380, 40, 3); want_absent(&R, E8_TEXT, "Latias roams in Emerald: never accused");
   fix_new(&x, internal_of(382), 45); em_set_metlevel(&x.e, 45); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, 0xFE);
   R = fix_check(&x); want_absent(&R, E8_TEXT, "in-game trade marker is exempt");
   /* E8-2: the fateful bit exempts the verdict (event mon, origin game proves nothing) */
