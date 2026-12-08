@@ -2438,7 +2438,7 @@ def run_b90_fly(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> gb
     # sets every row not already ON (skipping Gen 2's four spawn-only rows via the
     # "spn" fly_tag() predicate), same shape as the Gen-3 Fly screen's own START.
     s.tap("START", settle=gb_shots.BIG_SETTLE)              # Fly's own START (not the box grid's)
-    s.shot("04_start_confirm", "BACKLOG #90: START -> 'Mark all destinations? "
+    s.shot("04_start_confirm", "BACKLOG #90: START -> 'Mark all towns visited? "
                                 "Skips story order.' (app_confirm), the same "
                                 "one-shot gate pdna_fly.c's own START uses")
     s.tap("A", settle=gb_shots.BIG_SETTLE)                  # confirm -> mark-all loop -> result panel

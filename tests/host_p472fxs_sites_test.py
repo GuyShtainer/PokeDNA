@@ -43,6 +43,13 @@ m = re.search(r"if \(k & KEY_SELECT\) \{(.*?)continue;\s*\}", p, re.S)
 sel = m.group(1) if m else ""
 check("if (in_pc) { in_pc = false; pcyc = 0; }" in sel and "else if (pcyc == 3) in_pc = true;" in sel
       and "else pcyc++;" in sel, "pack: SELECT cycles pocket 0..3, then the PC, then back to pocket 0")
+check("sel = 0; top = 0;" in sel, "pack: SELECT resets sel and top")
+bm = re.search(r"\(KEY_LEFT \| KEY_RIGHT \| KEY_SELECT\)\) \{(.*?)continue;", b, re.S)
+check(bm is not None and "sel = 0; top = 0;" in bm.group(1), "bag: pocket toggle resets sel and top")
+check('siprintf(pk, "%s (%d)", kPocketNames[in_pc ? 4 : pcyc], total > 0 ? total - 1 : 0);' in p and "ui_ptext_right(236, 2, UI_DIM, pk);" in p,
+      "pack: title shows the current pocket name and count")
+check('siprintf(pk, "%s (%d)", pocket == GBB_POCKET_PC ? "PC ITEM STORE" : "ITEMS", n);' in b and "ui_ptext_right(236, 2, UI_DIM, pk);" in b,
+      "bag: title shows the current pocket name and count")
 check("KEY_START" in p and "in_pc = !in_pc" in p and "KEY_LEFT | KEY_RIGHT" in p,
       "pack: START and LEFT/RIGHT still work")
 check('"A edit  SEL pocket  B save"' in b and '"A edit  SEL pocket  B save"' in p, "bag and pack footers read 'A edit  SEL pocket  B save'")
@@ -52,8 +59,8 @@ check('"Mark all towns visited?"' in fly and "Mark all destinations" not in fly 
       "Fly confirm reads 'Mark all towns visited?' / 'Skips story order.'")
 
 mask = re.search(r"fresh = key_hit\(([^;]*)\);", dcy)
-mk = mask.group(1) if mask else ""
-check(all(k in mk for k in ("KEY_LEFT", "KEY_RIGHT", "KEY_L", "KEY_R", "KEY_UP", "KEY_DOWN")),
+mk = {t.strip() for t in mask.group(1).split("|")} if mask else set()
+check({"KEY_LEFT", "KEY_RIGHT", "KEY_L", "KEY_R", "KEY_UP", "KEY_DOWN"} <= mk,
       "Day-Care main loop mask has L/R and LEFT/RIGHT beside U/D")
 check(re.search(r"\(k & \(KEY_LEFT \| KEY_RIGHT \| KEY_L \| KEY_R\)\) && !dc->gen1 && sel < 2\) \{ sel \^= 1;", dcy)
       is not None, "L/R flips the slot on Gen 2 only, never from the egg row")

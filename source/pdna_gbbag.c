@@ -114,6 +114,8 @@ static bool pdna_gbbag_plain(GbBag* bag, bool can_edit, const char* header, cons
     int hline_y = header2 ? 20 : 11;
     int row_y0  = header2 ? 23 : 14;
     ui_text(4, 2, UI_TITLE, header ? header : (pocket == GBB_POCKET_PC ? "PC ITEM STORE" : "ITEM"));
+    char pk[32]; siprintf(pk, "%s (%d)", pocket == GBB_POCKET_PC ? "PC ITEM STORE" : "ITEMS", n);   /* P472 FX-S: which pocket, like Gen 3's "Items (30)" */
+    ui_ptext_right(236, 2, UI_DIM, pk);
     if (header2) ui_ptext_fit(4, 11, GBTR_HEADER2_MAXW, UI_DIM, header2);
     ui_hline(0, hline_y, UI_SCR_W, UI_BORDER);
     for (int i = 0; i < vis && top + i < n; i++)

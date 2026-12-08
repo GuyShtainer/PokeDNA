@@ -150,6 +150,8 @@ static bool pdna_gbpack_plain(GbBag* bag, GbGame game, bool can_edit, const char
     int row_y0  = header2 ? 23 : 14;
     char title[24]; siprintf(title, "%s", header ? header : kPocketNames[in_pc ? 4 : pcyc]);
     ui_text(4, 2, UI_TITLE, title);
+    char pk[32]; siprintf(pk, "%s (%d)", kPocketNames[in_pc ? 4 : pcyc], total > 0 ? total - 1 : 0);   /* P472 FX-S: which pocket, like Gen 3's "Items (30)"; total counts the CANCEL row */
+    ui_ptext_right(236, 2, UI_DIM, pk);
     if (header2) ui_ptext_fit(4, 11, GBTR_HEADER2_MAXW, UI_DIM, header2);
     ui_hline(0, hline_y, UI_SCR_W, UI_BORDER);
     for (int i = 0; i < vis && top + i < total; i++)
