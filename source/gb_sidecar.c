@@ -699,8 +699,13 @@ bool gbsc_merge_up_sel(const GbscEntry* e, const GbEditMon* now, uint8_t accept,
      * item_taken_off = the ledger's original held an item that is no longer on the Game Boy record (a legacy
      * item_out entry moved the item to the bag on purpose, so it is not a "taken off" note). */
     uint16_t held = item_g2_to_g3(gb_get_held_item(now));
-    em_set_item(&em, held);
-    if (have_orig && orig.heldItem != 0 && held == 0 && !e->item_out) rep->item_taken_off = true;
+    /* An original item with no Gen-2 counterpart never lived on the Game Boy record (the ladder cannot KEEP it), so the
+     * Game Boy record says nothing about it: the ledger's own item stays (an older paste; a new paste cleared it at the dest). */
+    const bool never_on_gb = have_orig && orig.heldItem != 0 && item_g3_to_g2(orig.heldItem) == 0;
+    if (!never_on_gb) {
+      em_set_item(&em, held);
+      if (have_orig && orig.heldItem != 0 && held == 0 && !e->item_out) rep->item_taken_off = true;
+    }
   }
 
   gen3_edit_commit(&em, out80);
