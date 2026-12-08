@@ -73,6 +73,16 @@ static void one(const char* path) {
     CHECK(count(g) == u0 + 1, "count after removal");
   }
   memcpy(sb1, keep, sizeof keep);
+  /* P471 G2-2: the PC qty editors start a stored qty over 999 at 999 (corpus Emerald holds 0xFEFF); 999 itself must store */
+  for (int i = 0; i < used; i++) {
+    uint16_t q = pk_pc_qty(sb1, g, i);
+    if (q > PK_PC_MAX_QTY) {
+      uint16_t id = pk_pc_item(sb1, g, i);
+      CHECK(pk_pc_set(sb1, g, i, id, PK_PC_MAX_QTY) && pk_pc_qty(sb1, g, i) == PK_PC_MAX_QTY, "slot %d: over-999 qty re-stores at 999", i);
+      break;
+    }
+  }
+  memcpy(sb1, keep, sizeof keep);
   /* fill to the brim, then a further append fails */
   for (int i = count(g); i < cap; i++) (void)pk_pc_set(sb1, g, i, 13, 1);
   CHECK(count(g) == cap, "filled to cap");
