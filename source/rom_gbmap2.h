@@ -97,6 +97,13 @@ bool rgm2_map(const RomGbMap2* g, uint8_t group, uint8_t number, GbMap2Map* out)
 /* Resolve tileset_id's tileset row. false on any bounds failure. */
 bool rgm2_tileset(const RomGbMap2* g, uint8_t tileset_id, GbMap2Tileset* out);
 
+/* P472-T1 (F12): is `block_id` of `ts` walkable for a player standing on its block*2
+ * coordinate? Reads collision byte 0 (the NW tile) of the block's 4; the floor and grass
+ * families ($00,$10,$14,$18,$1c) are walkable, everything else is not. false (and *out
+ * false) when the read fails or block_id is not a block of this tileset. */
+bool rgm2_block_walkable(const RomGbMap2* g, const GbMap2Tileset* ts, uint8_t block_id,
+                          bool* out);
+
 /*
  * ---------------------------------------------------------------- colour --
  * M1-G2 colour (BACKLOG #91, design doc §7): DAY palettes + roofs, located

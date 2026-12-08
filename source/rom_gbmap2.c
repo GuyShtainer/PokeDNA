@@ -595,3 +595,20 @@ bool rgm2_colour_roof(const RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32
   out_day[1] = rd16(e8 + 2);
   return true;
 }
+
+/* P472-T1 (F12). The player stands on the block*2 coordinate, i.e. the NW tile of the
+ * block, so collision byte 0 of the block's 4 decides. Only the floor and grass families
+ * count as walkable (COLL_FLOOR $00 and its unused alias $10, COLL_LONG_GRASS $14 and
+ * $1c, COLL_TALL_GRASS $18); water, wall, warp/door, ledge, counter, hop, ice, the
+ * garbage $01.. and everything else are "not walkable" (a warning, not a refusal). */
+bool rgm2_block_walkable(const RomGbMap2* g, const GbMap2Tileset* ts, uint8_t block_id,
+                          bool* out) {
+  if (!out) return false;
+  *out = false;
+  if (!g || !ts || !g->ok) return false;
+  if ((uint32_t)block_id * 16u >= ts->meta_len) return false;   /* not a block of this set */
+  uint8_t nw;
+  if (!rdg(g, ts->coll_off + (uint32_t)block_id * 4u, &nw, 1)) return false;
+  *out = (nw == 0x00 || nw == 0x10 || nw == 0x14 || nw == 0x18 || nw == 0x1c);
+  return true;
+}

@@ -340,6 +340,42 @@ static void test_number_bound(const char* rom_file, const char* name) {
   free(m.buf);
 }
 
+/* P472-T1 (F12): rgm2_block_walkable on the Johto tileset (New Bark's own), pinned against
+ * the decomp's johto_collision.asm rows read independently (facts only): row 1 FLOOR x4,
+ * row 3 TALL_GRASS x4 (walkable); row 0 is the garbage $01, row 5 WALL, row 7 WHIRLPOOL/
+ * BUOY/WATER/BUOY, row 11 WARP_CARPET_LEFT first, row 53 WATER (not walkable); row 12 is
+ * FLOOR,FLOOR,WALL,WARP_CARPET_DOWN -- NW floor, so walkable although 2 of 4 are not (the
+ * NW-quadrant rule). Both games' rows agree. */
+static void test_walkable(const char* rom_file, const char* name) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP walkable (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  GbMap2Map nb;
+  GbMap2Tileset ts;
+  bool ok = rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch) &&
+            rgm2_map(&g, 24, 4, &nb) && rgm2_tileset(&g, nb.tileset_id, &ts);
+  chk(name, "walkable: New Bark's tileset resolves", ok);
+  if (ok) {
+    static const struct { uint8_t blk; bool want; const char* what; } t[] = {
+      { 1, true, "FLOOR block" }, { 3, true, "TALL_GRASS block" }, { 12, true, "NW FLOOR (rest wall/warp)" },
+      { 0, false, "garbage $01 block" }, { 5, false, "WALL block" }, { 7, false, "WHIRLPOOL/BUOY/WATER" },
+      { 11, false, "NW WARP_CARPET_LEFT" }, { 53, false, "WATER block" },
+    };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+      bool w = !t[i].want;
+      bool rok = rgm2_block_walkable(&g, &ts, t[i].blk, &w);
+      chk(name, t[i].what, rok && w == t[i].want);
+    }
+    bool w = true;
+    chk(name, "walkable: a block id past the tileset refuses", !rgm2_block_walkable(&g, &ts, 255, &w) && !w);
+    chk(name, "walkable: NULL out refuses", !rgm2_block_walkable(&g, &ts, 1, NULL));
+  }
+  free(m.buf);
+}
+
 /* Step 7 (BACKLOG #91) colour: both anchors hit their expected counts on
  * both ROMs and recover the expected addresses; the PalMap bank comes out
  * $02 on Gold and $13 on Crystal; palette $00 decodes identically in both
@@ -499,6 +535,8 @@ int main(void) {
   test_bank_boundary_mutation();
   test_number_bound("Gold.gbc", "Gold");
   test_number_bound("Crystal.gbc", "Crystal");
+  test_walkable("Gold.gbc", "Gold");
+  test_walkable("Crystal.gbc", "Crystal");
   test_colour("Gold.gbc", "Gold", 0x0b6ce, 0x0b75e, 0x02, 0x8010);
   test_colour("Crystal.gbc", "Crystal", 0x0b279, 0x0b319, 0x13, 0x4c011);
 
