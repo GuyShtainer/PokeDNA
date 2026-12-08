@@ -3471,7 +3471,7 @@ def test_p470_main_fatal_wiring_on_the_real_elf():
 # directions. The main loop updates this constant at every merge that moves STACK; a lane
 # that moves it without touching this line fails here, and a denied-from rule deleted or
 # widened moves it too (the false Bank chain returns, or the PC chain is cut).
-REAL_ARTLESS_GUARDED_DEEPEST = 12504   # P471 G2-2: -8 (compiler layout with decor_screen reachable; the chain does not run through it); was 12512 at P471 wave 2; P470-BAKWIP B499: -16 (savefile.o -Os, ex_progress inlined; deepest moved, margin 2,456); was 12528 at P470-FFLEAK; P470-FFLEAK: +8 (ff.c create_chain/f_mkdir rollback code; see report); was 12520 at P470-WORDING; P470-WORDING: main()'s frame +8 (view_save's B476 locals inlined; 2,368 -> 2,376), not draw_footer; was 12512 after P470-FF2
+REAL_ARTLESS_GUARDED_DEEPEST = 12496   # B510: -8 (clock_stage split out of the clock screens; compiler layout); was 12504 at P471 G2-2; P471 G2-2: -8 (compiler layout with decor_screen reachable; the chain does not run through it); was 12512 at P471 wave 2; P470-BAKWIP B499: -16 (savefile.o -Os, ex_progress inlined; deepest moved, margin 2,456); was 12528 at P470-FFLEAK; P470-FFLEAK: +8 (ff.c create_chain/f_mkdir rollback code; see report); was 12520 at P470-WORDING; P470-WORDING: main()'s frame +8 (view_save's B476 locals inlined; 2,368 -> 2,376), not draw_footer; was 12512 after P470-FF2
 
 
 def test_p470_real_artless_guarded_deepest_is_pinned_exactly():
