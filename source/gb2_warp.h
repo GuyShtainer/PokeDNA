@@ -65,12 +65,22 @@ uint8_t gb2warp_coord(int16_t block);
 int gb2warp_check(const Gb2MapBounds* b, const Gb2Warp* w,
                   uint8_t cur_group, uint8_t cur_number, uint8_t spawn_flag);
 
+/* `accept` bit: the caller showed the spawn warning and the player said yes. With it
+ * set a non-zero spawn flag no longer refuses the write (the game will then spawn at New
+ * Bark; the saved position is still written). The flag byte itself is NEVER written. */
+#define GB2W_ACCEPT_SPAWN 0x01u
+
 /* Read the saved current map + spawn flag, run gb2warp_check, snapshot, write the whole
- * set, gbs_finish. Gen 2 sessions only. `snap` (required) is filled before the first write.
+ * set, gbs_finish. Gen 2 sessions only. `accept` is 0 or GB2W_ACCEPT_SPAWN. `snap` (required) is filled before the first write.
  * On GB2W_WRITE_FAIL `*st_out` (optional) holds the session status and the caller must
  * gb_rollback(); every other non-OK code wrote NOTHING. */
 int gb2warp_apply(GbSession* s, const Gb2MapBounds* b, const Gb2Warp* w,
-                  Gb2WarpSnap* snap, GbsStatus* st_out);
+                  uint8_t accept, Gb2WarpSnap* snap, GbsStatus* st_out);
+
+/* Read-only: the saved wSpawnAfterChampion byte into *out. GB2W_OK, or BAD_MAP (closed /
+ * not Gen 2 / null), NO_FIELD (offset absent), WRITE_FAIL (read refused; nothing to roll
+ * back, st unused). The place screen warns when it is non-zero. */
+int gb2warp_spawn_flag(GbSession* s, uint8_t* out);
 
 /* Write a valid snapshot's raw bytes back and gbs_finish. Same failure contract. */
 int gb2warp_restore(GbSession* s, const Gb2WarpSnap* snap, GbsStatus* st_out);
