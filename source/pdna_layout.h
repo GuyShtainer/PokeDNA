@@ -2854,7 +2854,7 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_XFER_SAVEFIRST_GB_L2 "and save it, then try again."
 /* Lane C */
 #define PDNA_P471_XRC_PARKED     "Parked: Gen-3 original"
-#define PDNA_P471_MENU_G3ORIG    "GEN-3 ORIGINAL"
+#define PDNA_P471_MENU_G3ORIG    "G3 ORIGINAL"
 #define PDNA_P471_G3ORIG_L1      "View only. It returns"
 #define PDNA_P471_G3ORIG_L2      "when the Pokemon comes back."
 #define PDNA_P471_G3ORIG_NONE    "No Gen-3 original found."

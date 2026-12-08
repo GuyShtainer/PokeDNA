@@ -6150,6 +6150,8 @@ bool app_src_empty_action_offered(void) {
  * would either dereference a Pokemon that is not there or offer an action ("EDIT" a
  * Pokemon that does not exist) that makes no sense, so the row list collapses to just
  * that one row + CANCEL. See pdna_app.h's AppSrcOps.paste for what the row does. */
+static bool g3orig_row(const uint8_t* rec, bool native);     /* P471 C: defined with the ledger caches below */
+static void g3orig_show(const uint8_t* rec, bool native);
 static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, bool empty) {
   const char* locked = (!empty && g_src_why) ? g_src_why(rec) : 0;
   /* BACKLOG #166: the reason RO_MOVE would be refused, or NULL when it may proceed --
@@ -6166,8 +6168,8 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
    * this vtable already does. */
   const char* move_why = 0;
   enum { RO_VIEW, RO_ITEM, RO_MOVE, RO_RELEASE, RO_LEGAL, RO_COPY, RO_PASTE, RO_CREATE,
-         RO_DUP, RO_DAYCARE, RO_EXPORT, RO_CANCEL };
-  int act[PDNA_ROMENU_MAX]; const char* lab[PDNA_ROMENU_MAX]; int n = 0;
+         RO_DUP, RO_DAYCARE, RO_EXPORT, RO_G3ORIG, RO_CANCEL };
+  int act[PDNA_ROMENU_MAX + 1]; const char* lab[PDNA_ROMENU_MAX + 1]; int n = 0;   /* +1: P471 C's GEN-3 ORIGINAL row */
   /* BACKLOG #150 S150-3 review F4: a WHITELIST, not the blunt early-return decision 9
    * originally shipped here -- that refusal made S150-2's own RO_VIEW case (below,
    * `if (bc_is_native(rec)) { gb_native_summary_open(rec); ... }`) unreachable, so a
@@ -6179,6 +6181,7 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
   bool ro_native = !empty && bc_is_native(rec);
   if (ro_native) {
     lab[n] = PDNA_LBL_VIEW; act[n++] = RO_VIEW;
+    if (g3orig_row(rec, true)) { lab[n] = PDNA_P471_MENU_G3ORIG; act[n++] = RO_G3ORIG; }   /* P471 C */
   } else if (empty) {
     /* CREATE first, PASTE after -- the same order Gen-3's own empty-cell menu uses
      * (app_mon_menu's A_CREATE/A_PASTE, pdna_main.c:4288-4290). Gated on the source
@@ -6262,6 +6265,7 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
      * shown-then-refused row. */
     if (g_src_ops && g_src_ops->item) { lab[n] = PDNA_LBL_ITEM; act[n++] = RO_ITEM; }
     lab[n] = PDNA_LBL_LEGALITY; act[n++] = RO_LEGAL;
+    if (g3orig_row(rec, false)) { lab[n] = PDNA_P471_MENU_G3ORIG; act[n++] = RO_G3ORIG; }   /* P471 C: a GB grid cell with a parked original */
     /* BACKLOG #166: MOVE TO BOX used to be offered on ANY cell with a `move` hook,
      * regardless of whether THIS box/slot could actually be lifted -- a Gen-1
      * one-mon party / Mail-holding Gen-2 party / unwritable-box cell only learned
@@ -6342,7 +6346,7 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
       /* BACKLOG #150 S150-3 review F4: defence in depth, same shape as app_mon_menu's
        * own decision-9 statement -- cannot be out-of-sync with the row build above
        * since it whitelists the exact same two actions. */
-      if (ro_native && act[sel] != RO_VIEW && act[sel] != RO_CANCEL) { snd_deny(); return false; }
+      if (ro_native && act[sel] != RO_VIEW && act[sel] != RO_G3ORIG && act[sel] != RO_CANCEL) { snd_deny(); return false; }
       switch (act[sel]) {
         case RO_VIEW:
           /* BACKLOG #41: a source with its own native summary (today: GB sessions,
@@ -6361,6 +6365,7 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
         case RO_MOVE:    return (g_src_ops && g_src_ops->move)    ? g_src_ops->move(rec)    : false;
         case RO_RELEASE: return (g_src_ops && g_src_ops->release) ? g_src_ops->release(rec) : false;
         case RO_LEGAL: pdna_legality_show(m0); return false;
+        case RO_G3ORIG: g3orig_show(rec, ro_native); return false;   /* P471 C: nothing written */
         case RO_COPY:  return app_copy(rec, is_party);
         case RO_PASTE:  return (g_src_ops && g_src_ops->paste)  ? g_src_ops->paste(rec)   : false;
         case RO_CREATE: return (g_src_ops && g_src_ops->create) ? g_src_ops->create() : false;
@@ -6462,6 +6467,70 @@ static bool xv_has_original_cached(const uint8_t rec80[80]) {
   return has;
 }
 
+/* ---- P471 C (2855): the parked Gen-3 original, read-only -----------------------------------------
+ * A Gen-3 mon sent down to a Game Boy save parks its Gen-3 original in the ledger as an XR_KIND_G3_HOME entry, keyed by the
+ * GAME BOY mon's fingerprint (gbsc_key). These helpers only READ: g3orig_row answers the menu ("is there a ledger file for
+ * this mon?", one f_stat, 0 stack buffers), g3orig_load/g3orig_show open the entry on A. The "no file" answer is remembered
+ * in s_xv_miss (the existing ledger miss ring, keyed by u64 -- a gbsc key is as good a key as an xr_key_g3 one), which every
+ * ledger-write site already clears through app_xv_cache_invalidate(): the negative cache needs no new static. */
+static bool __attribute__((noinline)) g3orig_mon_of(const uint8_t* rec, bool native, GbEditMon* mon) {
+  if (!rec || !mon) return false;
+  if (native) { BcMeta meta; return bc_unpack(rec, mon, &meta); }
+  bool has_sc = false;
+  return g_src_ops && g_src_ops->copy_native && g_src_ops->copy_native(rec, mon, &has_sc);
+}
+
+static uint64_t g3orig_key(const GbEditMon* mon) {
+  uint8_t dv4[4] = { gb_get_dv(mon, GB_ATK), gb_get_dv(mon, GB_DEF), gb_get_dv(mon, GB_SPE), gb_get_dv(mon, GB_SPC) };
+  return gbsc_key(mon->gen, gb_get_otid(mon), dv4, mon->otname);
+}
+
+/* The menu row: true when a ledger file exists for this cell's Game Boy mon (the entry itself is read on A). */
+static bool __attribute__((noinline)) g3orig_row(const uint8_t* rec, bool native) {
+  GbEditMon mon;
+  if (!g3orig_mon_of(rec, native, &mon)) return false;
+  uint64_t key = g3orig_key(&mon);
+  if (xr_miss_cache_has(&s_xv_miss, key)) return false;
+  if (!s_xv_dir_checked) { s_xv_dir_absent = !xr_dir_exists(); s_xv_dir_checked = true; }
+  char path[GBSC_PATH_MAX];
+  bool has = xr_path_for_key_hint(path, key, s_xv_dir_absent);
+  if (!has) xr_miss_cache_remember(&s_xv_miss, key);
+  return has;
+}
+
+/* 1 = the parked original copied to out80; 0 = the file has no usable G3_HOME entry (consumed, wrong state);
+ * -1 = unreadable. Same checks as gb_g3home_restore_up (pdna_gen12.c), minus every write. Its 1042 B frame is released
+ * on return, before any summary opens (the two-phase shape of app_view_original). */
+static int __attribute__((noinline)) g3orig_load(const uint8_t* rec, bool native, uint8_t out80[80]) {
+  GbEditMon mon;
+  if (!out80 || !g3orig_mon_of(rec, native, &mon)) return -1;
+  uint8_t buf[GBSC_FILE_MAX];
+  uint32_t len = 0;
+  GbscEntry e;
+  SfStatus rst = xr_open(g3orig_key(&mon), buf, sizeof buf, &len, NULL);
+  if (rst == SF_ERR_OPEN) return 0;
+  if (rst != SF_OK || gbsc_count(buf, len) < 0) { log_line("g3orig: ledger open/validate failed (%s)", sf_status_str(rst)); return -1; }
+  int f = xr_resolve_home(buf, len, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon));
+  if (f < 0 || !gbsc_get(buf, len, f, &e)) return 0;
+  if (e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING) return 0;
+  memcpy(out80, e.original80, 80);
+  return 1;
+}
+
+static void __attribute__((noinline)) g3orig_show(const uint8_t* rec, bool native) {
+  uint8_t o80[80];
+  int rc = g3orig_load(rec, native, o80);
+  if (rc == 1) {
+    msg_wait(PDNA_P471_MENU_G3ORIG, UI_TEXT, PDNA_P471_G3ORIG_L1, PDNA_P471_G3ORIG_L2);
+    uint8_t d[100]; int card = 0;
+    (void)pdna_inspect(o80, false, false, d, 0, &card);   /* can_edit false: view only, nothing written */
+    return;
+  }
+  snd_deny();
+  if (rc == 0) { msg_wait(PDNA_P471_MENU_G3ORIG, UI_WARN, PDNA_P471_G3ORIG_NONE, 0); return; }
+  msg_wait(PDNA_SIDECAR_READFAIL_TITLE, UI_WARN, "Could not read the ledger.", 0);
+}
+
 bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit, uint8_t* block, int box, int slot, int footer_y) {
   PkMon m0;
   bool occupied = pk_decode_mon(rec, is_party, &m0);
@@ -6485,6 +6554,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
   if (prot) {
     occupied = true;
     app_protected_info(pcls);
+    ui_clear();                                          /* P471 C (A-5): msg_wait leaves its panel up; the menu draws over it */
     if (!app_can_edit() || g_src_ro) return false;       /* read-only: shown, nothing to offer */
   }
 
@@ -6553,7 +6623,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
     return app_mon_menu_readonly(rec, is_party, &m0, false);
   }
 
-  enum { A_SUMMARY, A_ITEM, A_MOVES, A_LEGAL, A_ORIGINAL, A_MOVE, A_TOBOX, A_COPY, A_PASTE, A_DUP, A_EXPORT, A_TOGAME, A_DAYCARE, A_RELEASE, A_TAKEITEM, A_GIVEITEM, A_CREATE, A_HATCH, A_CANCEL };
+  enum { A_SUMMARY, A_ITEM, A_MOVES, A_LEGAL, A_ORIGINAL, A_G3ORIG, A_MOVE, A_TOBOX, A_COPY, A_PASTE, A_DUP, A_EXPORT, A_TOGAME, A_DAYCARE, A_RELEASE, A_TAKEITEM, A_GIVEITEM, A_CREATE, A_HATCH, A_CANCEL };
   /* Labels come from pdna_layout.h: they are 8 px/glyph inside a 100 px panel, so their
    * WIDTH is a real constraint (host_textfit_test.c measures every one of them). */
   int act[PDNA_MONMENU_MAX]; const char* lab[PDNA_MONMENU_MAX]; int n = 0;
@@ -6590,6 +6660,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
      * arm the conversion drop uses (bank_down_dispatch: restore-or-convert), landing what a drop
      * onto the first free PC cell would land: app_bank_togame_native(). */
     lab[n]=PDNA_LBL_LEGALITY; act[n++]=A_LEGAL;
+    if (g3orig_row(rec, true)) { lab[n]=PDNA_P471_MENU_G3ORIG; act[n++]=A_G3ORIG; }   /* P471 C: a parked Gen-3 original, view only */
     if (!is_party) { lab[n]=PDNA_LBL_MOVE; act[n++]=A_MOVE; }         /* box: pick up + reposition */
     lab[n]=PDNA_LBL_DUPLICATE; act[n++]=A_DUP;
     lab[n]=PDNA_LBL_EXPORT_PK; act[n++]=A_EXPORT;
@@ -6734,7 +6805,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
       /* BACKLOG #150 S150-3 decision 9: defence in depth -- cannot be out-of-sync with
        * the row build above since it whitelists the exact same four actions. Refuses
        * anything else outright before the switch even runs. */
-      if (native && act[sel] != A_SUMMARY && act[sel] != A_LEGAL && act[sel] != A_MOVE && act[sel] != A_DUP && act[sel] != A_EXPORT && act[sel] != A_TOGAME && act[sel] != A_RELEASE && act[sel] != A_CANCEL) { snd_deny(); return false; }
+      if (native && act[sel] != A_SUMMARY && act[sel] != A_LEGAL && act[sel] != A_G3ORIG && act[sel] != A_MOVE && act[sel] != A_DUP && act[sel] != A_EXPORT && act[sel] != A_TOGAME && act[sel] != A_RELEASE && act[sel] != A_CANCEL) { snd_deny(); return false; }
       if (prot && act[sel] != A_RELEASE && act[sel] != A_CANCEL) { snd_deny(); return false; }   /* P471 A: whitelist, same shape as `native` */
       switch (act[sel]) {
         case A_SUMMARY: return is_party ? party_browse(slot, commit)                  /* party: scroll mons */
@@ -6747,6 +6818,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
                                                      is_party ? -1 : box, slot);
                         return false;
         case A_ORIGINAL: app_view_original(rec); return false;    /* nothing written -- read-only */
+        case A_G3ORIG:   g3orig_show(rec, native); return false;  /* P471 C: nothing written -- read-only */
         case A_HATCH:   return app_hatch(rec, is_party, commit, block);   /* egg -> revealed Pokemon */
         case A_MOVE:    g_move_req = true; return false;            /* box loop handles the move */
         case A_TOBOX:   g_party_tobox_req = true; return false;     /* party popup grabs it for a box */
@@ -11595,6 +11667,39 @@ static void __attribute__((noinline)) gb_reconcile_on_load(void) {
  * `bank_open` is unused here (the informational degrade it names, decision 6's
  * "plus" clause, is consulted by the CALLER after classification, not by the walk
  * itself) -- kept as a parameter for the brief's own signature. */
+/* P471 C (2855): which rb->xrc[] slot a new entry of `kind` takes, or -1 to skip it. NATIVE_HOME rows are the actionable
+ * ones and win over the passive G3_HOME (parked original) rows: a native entry that meets a full table overwrites a passive
+ * row. The table is partitioned natives-first at the end of the walk (xrc_partition). */
+_Static_assert(XRC_ROW_CAP == GB_RECON_MAX_HITS, "xrc_row_admit's cap is the table size");
+static int __attribute__((noinline)) xrc_walk_slot(const GbReconBuf* rb, uint8_t kind) {
+  if (xrc_row_admit(kind, rb->nxrc)) return rb->nxrc;
+  if (kind != XR_KIND_NATIVE_HOME) return -1;
+  for (int i = rb->nxrc - 1; i >= 0; i--) if (rb->xrc[i].kind == XR_KIND_G3_HOME) return i;
+  return -1;
+}
+
+/* True while the table can still take a row: free space, or a passive row a native entry could replace. */
+static bool __attribute__((noinline)) xrc_walk_room(const GbReconBuf* rb) {
+  if (rb->nxrc < GB_RECON_MAX_HITS) return true;
+  for (int i = 0; i < rb->nxrc; i++) if (rb->xrc[i].kind == XR_KIND_G3_HOME) return true;
+  return false;
+}
+
+/* Stable partition by xrc_row_rank: every native row before every passive one. Adjacent bytewise swaps -- no XrcHit-sized
+ * temporary on the stack; at most 64 rows, so at most 64*63/2 swaps. */
+static void __attribute__((noinline)) xrc_partition(GbReconBuf* rb) {
+  for (int pass = 0; pass < rb->nxrc; pass++) {
+    bool moved = false;
+    for (int i = 0; i + 1 < rb->nxrc; i++) {
+      if (xrc_row_rank(rb->xrc[i].kind) <= xrc_row_rank(rb->xrc[i + 1].kind)) continue;
+      uint8_t* a = (uint8_t*)&rb->xrc[i]; uint8_t* b = (uint8_t*)&rb->xrc[i + 1];
+      for (unsigned k = 0; k < sizeof(XrcHit); k++) { uint8_t t = a[k]; a[k] = b[k]; b[k] = t; }
+      moved = true;
+    }
+    if (!moved) break;
+  }
+}
+
 static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int cap_files,
                                                            bool bank_open) {
   (void)bank_open;
@@ -11616,7 +11721,7 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
   for (int pass = 0; pass < 2; pass++) {
   if (pass == 1) { if (!legacy_ok) break; }
   if (f_opendir(&dir, pass == 0 ? PDNA_XFER_DIR : PDNA_SIDECAR_DIR) != FR_OK) continue;
-  while (rb->nxrc < GB_RECON_MAX_HITS && rb->nfiles < GB_RECON_MAX_FILES &&
+  while (xrc_walk_room(rb) && rb->nfiles < GB_RECON_MAX_FILES &&
         rb->nfiles < cap_files && examined < GB_RECON_MAX_EXAMINE &&
         f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
     examined++;
@@ -11666,11 +11771,13 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
       continue;
     }
 
-    for (int i = 0; i < count && rb->nxrc < GB_RECON_MAX_HITS; i++) {
+    for (int i = 0; i < count; i++) {
       GbscEntry e2;
-      if (!gbsc_get(rb->sidecar, len, i, &e2) || e2.kind != XR_KIND_NATIVE_HOME) continue;
+      if (!gbsc_get(rb->sidecar, len, i, &e2)) continue;
+      int slot_i = xrc_walk_slot(rb, e2.kind);   /* P471 C: native rows, then passive G3_HOME rows; else skipped */
+      if (slot_i < 0) continue;
 
-      XrcHit* h = &rb->xrc[rb->nxrc];
+      XrcHit* h = &rb->xrc[slot_i];
       memset(h, 0, sizeof *h);
       h->file_idx = (uint8_t)fidx; h->entry_idx = (uint8_t)i;
       h->kind = e2.kind; h->state = e2.state; h->direction = e2.direction;
@@ -11684,7 +11791,8 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
       memcpy(h->orig8, e2.original80, 8);
       memcpy(h->orig_serial, e2.original80 + BC_OFF_BANK_SERIAL, 4);
 
-      if (e2.direction == XR_DIR_ABROAD_G3) {
+      if (e2.kind == XR_KIND_G3_HOME) h->bank_matches = 2;   /* passive row: phase 2 never scans the Bank for it */
+      if (e2.kind == XR_KIND_NATIVE_HOME && e2.direction == XR_DIR_ABROAD_G3) {
         int wb, ws;
         int gk = xrc_g3_match_key(g_sb1, g_frlg, g_have_pc ? g_pc : NULL, dc_base, dc_stride,
                                   file_key, &wb, &ws);
@@ -11698,13 +11806,14 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
           if (gi == 1) { h->g3_box = (int8_t)iwb; h->g3_slot = (int8_t)iws; }
         }
       }
-      rb->nxrc++;
+      if (slot_i == rb->nxrc) rb->nxrc++;
     }
   }
   f_closedir(&dir);
   if (pass == 1 && legacy_n)
     log_line("xfer: reconcile: %d legacy /sidecar record(s)", legacy_n);
   }
+  xrc_partition(rb);
 }
 
 /* Phase 2 (decision 3(ii)/(iii)/5/19): pages every Bank box ONCE and, for each box,
@@ -11726,6 +11835,7 @@ static void __attribute__((noinline)) xfer_reconcile_bank_phase2(GbReconBuf* rb)
     log_line("xfer: reconcile: box %d paged", box);
     for (int i = 0; i < rb->nxrc; i++) {
       XrcHit* h = &rb->xrc[i];
+      if (h->kind == XR_KIND_G3_HOME) continue;   /* P471 C: a passive row has no Bank question */
       if (h->direction == XR_DIR_ABROAD_G3 && h->bank_g3_matches < 2) {
         int g = h->bank_g3_matches + xrc_bank_g3_match(recs, h->file_key);
         h->bank_g3_matches = (int8_t)(g > 2 ? 2 : g);
@@ -11993,7 +12103,8 @@ static void xrc_cache_invalidate(void) {
  * miss: only the SD decode of species/origin is ever skipped. */
 /* #414: the row text, with the status slot reading "draft" for a row sourced from an orphan <key>.pds.tmp. */
 static void xrc_text_of(const GbReconBuf* rb, const XrcHit* h, const char* sp, const char* game, char out[40]) {
-  if (xrc_draft_name(rb->names[h->file_idx], NULL)) xrc_row_text_draft(sp, game, out);
+  if (h->row_kind == XRC_G3HOME) xrc_row_text_passive(sp, PDNA_P471_XRC_PARKED, out);   /* P471 C: no action, no origin game */
+  else if (xrc_draft_name(rb->names[h->file_idx], NULL)) xrc_row_text_draft(sp, game, out);
   else xrc_row_text((XrcRowKind)h->row_kind, sp, game, out);
 }
 

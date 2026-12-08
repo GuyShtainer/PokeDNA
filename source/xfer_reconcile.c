@@ -367,6 +367,28 @@ int xrc_row_text(XrcRowKind kind, const char* species, const char* game, char ou
   return xrc_row_fmt(xrc_status_word(kind), species, game, out);
 }
 
+int xrc_row_rank(uint8_t kind) {
+  if (kind == XR_KIND_NATIVE_HOME) return 0;
+  if (kind == XR_KIND_G3_HOME) return 1;
+  return 2;
+}
+
+bool xrc_row_admit(uint8_t kind, int have) {
+  if (have < 0 || have >= XRC_ROW_CAP) return false;
+  return xrc_row_rank(kind) <= 1;
+}
+
+int xrc_row_text_passive(const char* species, const char* status, char out[40]) {
+  if (!out) return 0;
+  int p = 0;
+  if (species) for (int i = 0; i < 10 && species[i] && p < 39; i++) out[p++] = species[i];
+  if (p < 39) out[p++] = ' ';
+  if (p < 39) out[p++] = ' ';
+  if (status) for (int i = 0; status[i] && p < 39; i++) out[p++] = status[i];
+  out[p] = 0;
+  return p;
+}
+
 /* #414: a read-only-card row sourced from an orphan <key>.pds.tmp -- same text, the status slot reads "draft". */
 int xrc_row_text_draft(const char* species, const char* game, char out[40]) {
   return xrc_row_fmt("draft", species, game, out);

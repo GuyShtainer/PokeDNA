@@ -173,6 +173,16 @@ void xrc_apply_order(uint8_t* idx, int n);
  * later slice adds to pdna_layout.h -- the row line and the detail view are different
  * text. Returns the length written (excluding NUL). */
 int xrc_row_text(XrcRowKind kind, const char* species, const char* game, char out[40]);
+/* P471 C (2855): the walk's pure row-admission rule. NATIVE_HOME rows are the Transfers screen's actionable rows;
+ * G3_HOME rows (a Gen-3 original parked in a Game Boy save) are passive rows listed AFTER every native row. `have` is the
+ * number of rows already held; XRC_ROW_CAP equals GB_RECON_MAX_HITS (asserted in pdna_main.c). Any other kind, a negative
+ * `have` or a full table is refused. */
+#define XRC_ROW_CAP 64
+bool xrc_row_admit(uint8_t kind, int have);
+/* Sort rank: NATIVE_HOME 0, G3_HOME 1 (listed after), anything else 2. The walk partitions rows by this, stable. */
+int xrc_row_rank(uint8_t kind);
+/* A passive (parked-original) row: "<SPECIES>  <status>", never exceeding 39 bytes + NUL. Returns the length written. */
+int xrc_row_text_passive(const char* species, const char* status, char out[40]);
 /* #414: same row, status slot "draft" (a read-only card's orphan <key>.pds.tmp). */
 int xrc_row_text_draft(const char* species, const char* game, char out[40]);
 /* #414: true for exactly "<16 hex>.pds.tmp" (extension case-blind); *key (may be NULL) = the 16 hex digits. */
