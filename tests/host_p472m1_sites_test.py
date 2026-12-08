@@ -143,8 +143,8 @@ lp = PL.read_text()
 flip, comm, run = body("gml_flip", lp), body("gml_close_commit", lp), body("gbmaplist_run", lp)
 check(all((flip, comm, run)), "flip, close-commit and run all exist")
 cl = re.sub(r"/\*.*?\*/|//[^\n]*", "", lp, flags=re.S)
-check(cl.count("gbs_finish(") == 1 and cl.count("gb_hold_commit(") == 1 and cl.count("gb_rollback()") == 2,
-      "ONE gbs_finish and one gb_hold_commit in the file; gb_rollback twice (a refusal, a declined confirm)")
+check(cl.count("gbs_finish(") == 1 and cl.count("gb_hold_commit(") == 1 and cl.count("gb_rollback()") == 3,
+      "ONE gbs_finish and one gb_hold_commit in the file; gb_rollback three times (a refusal, a declined confirm, a refused flip)")
 check("gbs_finish" not in flip and "gb_hold_commit" not in flip and "gb_persist" not in cl,
       "a flip commits nothing (no per-flip finish or write)")
 check(re.search(r'gb_hold_commit\("map flags"\)', comm) is not None, 'the step is named "map flags"')
@@ -163,6 +163,11 @@ check(0 <= i_can < i_cau < i_set < i_mask, "flip order: can_edit gate, one-time 
 check("c->warned = true" in flip and "if (!c->warned)" in flip, "the CAUTION shows once per visit")
 check(re.search(r"if \(!ml_mask_flip\(c->L\.mask, r->flag\)\) \{[^}]*gbfl_set\(c->s, c->game, r->flag, was\)", flip) is not None,
       "a flip the mask cannot track is put back at once")
+check("c.can_edit = can_edit;" in run, "the lists take the screen's can_edit, never a constant")
+check(re.search(r"pdna_gbmap_gen2\(gs, ed && app_can_edit\(\)\)", (ROOT / "source" / "pdna_gen12.c").read_text()) is not None,
+      "the GB map is opened with ed && app_can_edit()")
+check(re.search(r"if \(gbfl_set\(c->s, c->game, r->flag, !was\) != GBS_OK\) \{ gb_rollback\(\); snd_deny\(\); return false; \}", flip) is not None,
+      "a refused gbfl_set rolls the image back before it denies (M1-4)")
 check("PDNA_GBFLIP_NOSAVE_L1" in flip and flip.find("c->region_ok") < flip.find("gbfl_set("),
       "an unreadable flag region gives the could-not-read screen and no flip")
 i_tail, i_open, i_commit, i_rel = (run.find(x) for x in ("gb12_arena_tail(GB12_ARENA_TAIL_SLACK)", "maplist_open(", "gml_close_commit(&c)", "gb12_arena_tail_release()"))

@@ -1,5 +1,8 @@
 /* P472-M1 part B: the Gen-2 map lists screen. See pdna_gbmaplist.h. Mode 3 (the shared UI): no drawing while a ROM
- * read is in flight -- every draw below happens between reads, and the lists screens themselves are pdna_maplist.c's. */
+ * read is in flight -- every draw below happens between reads, and the lists screens themselves are pdna_maplist.c's.
+ * ARENA TAIL: gml_close_commit (gbs_finish, then the persist inside gb_hold_commit) runs while the arena tail is still
+ * lent to the lists (it is released after, in gbmaplist_run). Nothing in the write path may use the tail today; a
+ * future write-path user of the tail must release it first (pdna_gbbag.c releases before it commits). */
 #include <tonc.h>
 #include <stdio.h>
 #include <string.h>
@@ -190,7 +193,7 @@ static bool gml_flip(void* vc, int list, int k) {
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   if (!c->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2); c->warned = true; }
   bool was = gbfl_get(c->s, c->game, r->flag);
-  if (gbfl_set(c->s, c->game, r->flag, !was) != GBS_OK) { snd_deny(); return false; }
+  if (gbfl_set(c->s, c->game, r->flag, !was) != GBS_OK) { gb_rollback(); snd_deny(); return false; }
   if (!ml_mask_flip(c->L.mask, r->flag)) {                 /* cannot track it: put it back at once */
     (void)gbfl_set(c->s, c->game, r->flag, was);
     return false;
