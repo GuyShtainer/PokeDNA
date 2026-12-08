@@ -757,6 +757,7 @@ BoxSource pdna_gen12_source(Gb12Mount* m) {
 
 #include <tonc.h>
 #include <stdio.h>
+#include "sys.h"            /* EWRAM_BSS (after tonc.h): P471 B2-2 g_item_home_req */
 
 #include "ff.h"
 #include "savefile.h"      /* SF_PATH_MAX */
@@ -807,6 +808,8 @@ BoxSource pdna_gen12_source(Gb12Mount* m) {
 #include "item_map_g2g3.h" /* BACKLOG #150 S150-8: item_g2_to_g3 (bdc_convert_*_core's own use) */
 #include "item_map_g1g2.h" /* BACKLOG #249: item_g2_to_g1 (g3gb_item_ladder's own use)  */
 #include "gb_bag.h"        /* BACKLOG #249: gbb_read/gbb_pocket_cap/gbb_insert_and_write */
+#include "item_home.h"     /* P471 B2-2: ItemHomeReq */
+#include "item_parcel.h"   /* P471 B2-2: the /PokeDNA/xfer/items.pdp codec */
 #include "rom_gbsprite.h"  /* S5-C: locates BaseStats in the user's own Gen-1 ROM      */
 #include "rom_gblearn.h"   /* BACKLOG #50: level-up learnsets + min-level for CREATE   */
 #include "gb_origin.h"     /* BACKLOG #266: static-encounter level floor for CREATE   */
@@ -3407,6 +3410,21 @@ gb_unfinished_ask(uint64_t key, int idx, int kind, uint32_t len, const char* pat
   return app_confirm(PDNA_SIDECAR_HERE_TITLE, PDNA_SIDECAR_HERE_CONFIRM) ? UF_CLEAR : UF_KEEP;
 }
 
+/* P471 B2-2: which Game Boy game the open session is, for the bag/PC room test and the commit insert (the same split gbb_game_of
+ * makes inside gb_bag.c, which is static there). Gen 1: Red/Blue; Gen 2: Crystal or Gold/Silver. */
+static GbGame gb_item_game(void) {
+  if (g_ed->s.gen == GB_GEN1) return GBF_G_RED;
+  return gb_session_is_crystal(&g_ed->s) ? GBF_G_CRYSTAL : GBF_G_GS;
+}
+/* The pocket a Game Boy item `id` is inserted into: the PC store for `pc`; else Gen 1 = its one Items pocket, Gen 2 = the id's own
+ * pocket (Balls / Key / Items). GBB_POCKET_COUNT = no list pocket takes it (a Gen-2 TM/HM or an invalid id): no bag row then. */
+static GbBagPocket gb_item_pocket(bool pc, uint8_t id) {
+  if (pc) return GBB_POCKET_PC;
+  if (g_ed->s.gen == GB_GEN1) return GBB_POCKET_ITEMS;
+  GbBagPocket p = gbb_pocket_of(gb_item_game(), id);
+  return (p == GBB_POCKET_TMHM) ? GBB_POCKET_COUNT : p;
+}
+
 /* The sidecar, then gbs_insert(), then the card -- shared by every Gen-3 -> Game Boy
  * landing (BACKLOG #246: gb_bank_down_g3 below is its only caller now; the menu-driven
  * gb_paste_hook this comment used to describe steps 6-8 of is deleted, along with the
@@ -3420,8 +3438,9 @@ gb_unfinished_ask(uint64_t key, int idx, int kind, uint32_t len, const char* pat
  * only BAG/PC insert `g1_item` into the resident image, see below. */
 static bool __attribute__((noinline))
 gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
-               G3GbItemOutcome item_outcome, uint8_t g1_item, bool* item_stayed) {
-  if (item_stayed) *item_stayed = false;   /* P470-PASTE 2590: set only when a BAG/PC insert was refused cleanly and the item stayed behind */
+               G3GbItemOutcome item_outcome, uint8_t g1_item, bool* item_stayed, bool* maybe_out) {
+  if (item_stayed) *item_stayed = false;   /* P471 B2-2: never set any more -- a full bag/PC rolls the transfer back instead (kept for the legacy ITEMSTAY wall) */
+  if (maybe_out) *maybe_out = false;       /* P471 B2-2: set from gb_persist_ex's maybe_on_card; the caller reverts a home write ONLY when this stays false on a false return */
   uint8_t dv4[4] = {
     gb_get_dv(mon, GB_ATK), gb_get_dv(mon, GB_DEF),
     gb_get_dv(mon, GB_SPE), gb_get_dv(mon, GB_SPC)
@@ -3579,26 +3598,24 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * bag changed out from under it between that check and this write. */
   bool item_given = false;   /* P470 B477: true ONLY after a GBB_OK BAG/PC insert; every other path leaves it false */
   if (item_outcome == G3GB_ITEM_BAG || item_outcome == G3GB_ITEM_PC) {
-    GbBagPocket pocket = (item_outcome == G3GB_ITEM_BAG) ? GBB_POCKET_ITEMS : GBB_POCKET_PC;
+    GbBagPocket pocket = gb_item_pocket(item_outcome == G3GB_ITEM_PC, g1_item);
     GbBagOpStatus bst = gbb_insert_and_write(&g_ed->s, pocket, g1_item, 1);
-    if (bst == GBB_ERR_FULL || bst == GBB_ERR_BADID || bst == GBB_ERR_NOT_PRESENT || bst == GBB_ERR_QTY) {
-      /* P470-PASTE 2590: gbb_insert refused BEFORE any session write (it works on a local GbBag), so the
-       * image holds the mon and nothing else changed: the item stays behind and the mon still lands. The
-       * item is NOT lost -- it is in orig80, which the ledger entry written above keeps (original80). */
-      log_line("gen12: paste item (id 0x%02X, pocket %d) stays behind: %d", g1_item, (int)pocket, (int)bst);
-      if (item_stayed) *item_stayed = true;
-    } else if (bst != GBB_OK) {   /* GBB_ERR_ARG (a failed read) or GBB_ERR_WRITE (a partly written image) */
+    if (bst != GBB_OK) {
+      /* P471 B2-2 (F4 step 4): a GB bag/PC FULL or BADID at commit rolls the WHOLE transfer back (the menu said it would fit,
+       * the card says no): the mon never lands, the ledger entry is undone, the caller reverts any home write. gbb_insert
+       * works on a local GbBag, so a FULL/BADID/NOT_PRESENT/QTY refusal wrote nothing; ARG/WRITE may hold part of a pocket --
+       * gb_rollback() restores the whole image from pristine either way. */
       gb_rollback();
-      log_line("gen12: paste item insert (id 0x%02X, pocket %d) refused: %d",
-               g1_item, (int)pocket, (int)bst);
+      log_line("gen12: paste item %02X refused %d", g1_item, (int)bst);
       gb_paste_sidecar_undo(path);
       snd_error();
-      msg_wait(PDNA_SIDECAR_XFER_REFUSED_TITLE, UI_WARN, "Item could not be placed",
+      msg_wait(PDNA_SIDECAR_XFER_REFUSED_TITLE, UI_WARN,
+               bst == GBB_ERR_FULL ? (item_outcome == G3GB_ITEM_BAG ? PDNA_P471_IDST_BAGFULL : PDNA_P471_IDST_PCFULL)
+                                   : "Item could not be placed",
                PDNA_GBEDIT_UNCHANGED_L2);
       return false;
-    } else {
-      item_given = true;   /* bst == GBB_OK */
     }
+    item_given = true;
   }
 
   log_line("=== gb paste -> %s box %d slot %d ===", g_ed->path, box, newslot);
@@ -3608,6 +3625,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * back to; see gb_persist's own PDNA_DELTA branch). */
   bool maybe_on_card = false;   /* B469: set by gb_persist_ex when the GB bytes may have landed though it reports false */
   bool persisted = gb_persist_ex("bank-down", &maybe_on_card);
+  if (maybe_out) *maybe_out = maybe_on_card;
   bool ok = persisted;   /* #310: the plain Gen-3 Bank->GB drop reads "Transfer down" (gb_step_name), like xferup/xferdown */
 #ifdef PDNA_DELTA
   /* BACKLOG #292 (delta vehicle ONLY): the wall above is "no card", not "this paste is void" -- the mon is
@@ -4908,6 +4926,232 @@ gb_bridge_restore_up(int dst_box, const uint8_t cell80[80]) {
   return 1;
 }
 
+/* ================= P471 B2-2: "where does its item go?" (plan 4.B / 4.H, F3/F4) ================= */
+
+/* The give request lane B3 fills (kind != 0) before it re-issues the same drop: {box, slot} = the Bank target, dest = ONE
+ * ITEMDST_* bit, item = the Gen-3 item. gb_bank_down_g3 reads it ONCE (copies it and clears it), so a stale request can never
+ * leak into a later drop. Not static: B3's give mode (pdna_box.c) fills it. EWRAM, 8 bytes (the one static this lane adds). */
+ItemHomeReq EWRAM_BSS g_item_home_req;
+
+/* B3's flag: false until the give mode exists, so the "Bank Pokemon" row is listed but dim (g3gb_item_dests' bank_has_target).
+ * B3 flips it to true; the NEEDS_TARGET return path in gb_bank_down_g3 is already wired behind it. */
+static const bool k_itemhome_b3_bank_give_ready = false;
+
+#define ITEM_PARCEL_PATH   PDNA_XFER_DIR "/items.pdp"
+#define ITEMHOME_G3_DESTS  (ITEMDST_G3BAG | ITEMDST_G3PC | ITEMDST_G3PCMON)   /* the destinations that travel in the parcel */
+
+/* ip_parse does not validate fields (item_parcel.h): an entry is sane when it names an item and ONE parcel destination. */
+static bool item_dest_is_one(uint8_t dest) { return dest != 0 && (dest & (uint8_t)(dest - 1u)) == 0; }
+static bool item_entry_ok(uint16_t item, uint8_t dest) {
+  return item != 0 && item_dest_is_one(dest) && (dest & ITEMHOME_G3_DESTS) != 0;
+}
+/* The same for a give request from B3 (any single bit; a Bank target must name a real cell). */
+static bool item_req_ok(const ItemHomeReq* r, uint16_t item) {
+  if (r->item == 0 || r->item != item) return false;
+  if (!item_dest_is_one(r->dest)) return false;
+  if (r->dest == ITEMDST_BANKMON && (r->box >= PDNA_BANK_BOXES || r->slot >= 30)) return false;
+  return true;
+}
+
+/* The parcel, read through g_ed->sidecar (1042 B, idle until gb_paste_write). 1 = *p filled (an absent file is an empty parcel),
+ * 0 = the file exists but does not parse or holds an entry that is not sane: read as NO parcel, *bad set, the file kept (the
+ * writer renames it aside, never deletes it), -1 = the read itself failed (nothing is known: Gen-3 rows stay off). */
+static int __attribute__((noinline)) gb_parcel_read(ItemParcel* p, bool* bad) {
+  uint32_t len = 0;
+  *bad = false;
+  memset(p, 0, sizeof *p);
+  SfStatus st = sf_read_full(ITEM_PARCEL_PATH, g_ed->sidecar, IP_FILE_MAX + 1u, &len);
+  if (st == SF_ERR_OPEN) return 1;
+  if (st != SF_OK) return -1;
+  ItemParcel t;
+  bool ok = ip_parse(g_ed->sidecar, len, &t);
+  for (int i = 0; ok && i < (int)t.count && i < IP_MAX; i++)
+    if (!item_entry_ok(t.e[i].item, t.e[i].dest)) ok = false;
+  if (!ok) { *bad = true; return 0; }
+  *p = t;
+  return 1;
+}
+
+/* Verified write of the parcel. A bad file is renamed to items.pdp.bad first (never deleted); a parcel that became empty is
+ * written as a 0-entry file, not unlinked. */
+static bool __attribute__((noinline)) gb_parcel_write(const ItemParcel* p, bool bad_aside) {
+  FRESULT mk = f_mkdir(PDNA_XFER_DIR);
+  if (mk != FR_OK && mk != FR_EXIST) return false;
+  if (bad_aside) {
+    FRESULT rr = sf_alias_heal(ITEM_PARCEL_PATH ".bad", ITEM_PARCEL_PATH ".bad") == SF_OK
+                   ? (f_unlink(ITEM_PARCEL_PATH ".bad"), f_rename(ITEM_PARCEL_PATH, ITEM_PARCEL_PATH ".bad")) : FR_DENIED;
+    log_line("gen12: item parcel bad (%d)", (int)rr);
+    if (rr != FR_OK) return false;
+  }
+  uint32_t n = ip_serialize(p, g_ed->sidecar);
+  if (n == 0) return false;
+  rmbl_pause();
+  SfStatus st = sf_write_verified(ITEM_PARCEL_PATH, g_ed->sidecar, n);
+  rmbl_resume();
+  if (st != SF_OK) log_line("gen12: item parcel %s", sf_status_str(st));
+  app_xv_cache_invalidate();
+  return st == SF_OK;
+}
+
+static uint32_t gb_rtc_epoch(void) {   /* the same packed stamp gb_paste_write puts on a ledger entry; 0 when the RTC is absent */
+  GbaRtcTime t;
+  if (!gba_rtc_get(&t)) return 0;
+  return ((uint32_t)(t.year - 2000u) << 26) | ((uint32_t)t.month << 22) | ((uint32_t)t.day << 17) |
+         ((uint32_t)t.hour << 12) | ((uint32_t)t.minute << 6) | (uint32_t)t.second;
+}
+
+/* Is there room for one more parcel entry? Unreadable = no. */
+static bool __attribute__((noinline)) gb_parcel_room(void) {
+  ItemParcel p; bool bad;
+  return gb_parcel_read(&p, &bad) >= 0 && p.count < IP_MAX;
+}
+
+/* put: append {item, dest}; else: remove the LAST matching entry (the revert of a put). */
+static bool __attribute__((noinline)) gb_parcel_edit(bool put, uint16_t item, uint8_t dest) {
+  ItemParcel p; bool bad;
+  if (!item_entry_ok(item, dest) || gb_parcel_read(&p, &bad) < 0) return false;
+  if (put) {
+    IpEntry e = { item, dest, g_ed->s.gen, gb_rtc_epoch() };
+    if (!ip_append(&p, &e)) return false;
+  } else {
+    int at = -1;
+    for (int i = 0; i < (int)p.count && i < IP_MAX; i++) if (p.e[i].item == item && p.e[i].dest == dest) at = i;
+    if (at < 0 || bad) return true;          /* nothing of ours is in the file: the revert is already done */
+    if (!ip_remove(&p, at)) return false;
+  }
+  return gb_parcel_write(&p, bad);
+}
+
+/* Bank Pokemon: set (to_item) the held item of the Bank cell box/slot, which must hold `from_item` right now (0 = nothing).
+ * The cell is read, edited in a copy, and swapped in by pdna_bank_swap_cell's compare-and-swap + verified box write. */
+static bool __attribute__((noinline)) gb_item_bank_set(int box, int slot, uint16_t from_item, uint16_t to_item) {
+  if (box < 0 || box >= PDNA_BANK_BOXES || slot < 0 || slot >= 30) return false;
+  const uint8_t* all = pdna_bank_peek_box(box);
+  if (all == NULL) return false;
+  uint8_t cur[80], nw[80];
+  memcpy(cur, all + (uint32_t)slot * 80u, 80);
+  PkMon pm;
+  if (!pk_decode_mon(cur, false, &pm) || pm.isBadEgg || pm.isEgg || pm.heldItem != from_item) return false;
+  memcpy(nw, cur, 80);
+  if (!g3_rec_set_held_item(nw, to_item)) return false;
+  return pdna_bank_swap_cell(box, slot, cur, nw);
+}
+
+/* The home write (put) or its revert (!put) for a Gen-3 destination. */
+static bool __attribute__((noinline)) gb_item_home_apply(bool put, uint8_t dest, uint16_t item, const ItemHomeReq* rq) {
+  if (dest == ITEMDST_BANKMON) return put ? gb_item_bank_set(rq->box, rq->slot, 0, item)
+                                          : gb_item_bank_set(rq->box, rq->slot, item, 0);
+  return gb_parcel_edit(put, item, dest);
+}
+
+/* Bag / item-PC room for the Game Boy item `gb_item` (GbBag is ~560 B: its own frame). */
+static void __attribute__((noinline)) gb_item_rooms(uint8_t gb_item, bool* bag_room, bool* pc_room) {
+  *bag_room = false; *pc_room = false;
+  if (gb_item == 0) return;
+  GbBag bag;
+  if (!gbb_read(&g_ed->s, &bag)) return;
+  GbGame game = gb_item_game();
+  GbBagPocket bp = gb_item_pocket(false, gb_item);
+  *bag_room = bp != GBB_POCKET_COUNT && gbb_has_room_for(game, &bag, bp, gb_item);
+  *pc_room = gbb_has_room_for(game, &bag, GBB_POCKET_PC, gb_item);
+}
+
+static const char* item_dest_label(uint8_t bit, bool enabled) {
+  switch (bit) {
+    case ITEMDST_KEEP:     return PDNA_P471_IDST_KEEP;
+    case ITEMDST_BAG:      return enabled ? PDNA_P471_IDST_BAG : PDNA_P471_IDST_BAG_FULL;
+    case ITEMDST_PC:       return enabled ? PDNA_P471_IDST_PC : PDNA_P471_IDST_PC_FULL;
+    case ITEMDST_BANKMON:  return PDNA_P471_IDST_BANKMON;
+    case ITEMDST_G3PCMON:  return PDNA_P471_IDST_G3PCMON;
+    case ITEMDST_G3BAG:    return PDNA_P471_IDST_G3BAG;
+    default:               return PDNA_P471_IDST_G3PC;
+  }
+}
+
+/* A on a dim row: say why (raw refusal, then back to the menu). */
+static void __attribute__((noinline)) item_menu_refuse(uint8_t bit, bool mail, bool parcel_full) {
+  const char* l1 = PDNA_P471_IDST_PICK; const char* l2 = 0;
+  if (bit == ITEMDST_BAG) { l1 = PDNA_P471_IDST_BAGFULL; l2 = PDNA_P471_IDST_PICK; }
+  else if (bit == ITEMDST_PC) { l1 = PDNA_P471_IDST_PCFULL; l2 = PDNA_P471_IDST_PICK; }
+  else if (mail && (bit == ITEMDST_BANKMON || bit == ITEMDST_G3PCMON)) l1 = PDNA_P471_IDST_MAIL;
+  else if (parcel_full && (bit & ITEMHOME_G3_DESTS)) { l1 = PDNA_P471_IDST_PFULL_L1; l2 = PDNA_P471_IDST_PFULL_L2; }
+  snd_deny();
+  msg_wait(PDNA_P471_IDST_TITLE, UI_WARN, l1, l2);
+}
+
+/* The menu itself: plain UI, both builds. Returns the chosen ITEMDST_* bit, 0 = B (cancel, nothing written). */
+static uint8_t __attribute__((noinline))
+gb_item_menu(uint16_t item, const G3GbItemDests* d, bool mail, bool parcel_full) {
+  uint8_t rows[7];
+  int n = g3gb_item_dest_rows(d, rows);
+  if (n <= 0) return 0;
+  int sel = 0;
+  while (sel < n - 1 && !(d->enabled & rows[sel])) sel++;
+  bool any_g3 = (d->listed & ITEMHOME_G3_DESTS) != 0;
+  char line[44];
+  strcpy(line, "Item: "); strcat(line, pk_item_name(item));
+  for (int guard = 0; guard < 2000; guard++) {   /* bounded: far more keypresses than a person makes here */
+    ui_clear();
+    ui_text(4, 3, UI_TITLE, PDNA_P471_IDST_TITLE);
+    ui_hline(0, 13, UI_SCR_W, UI_BORDER);
+    ui_ptext_fit(4, 16, UI_SCR_W - 8, UI_TEXT, line);
+    for (int i = 0; i < n; i++) {
+      int y = 28 + i * PDNA_GBEDIT_PICKBOX_ROW_H;
+      bool en = (d->enabled & rows[i]) != 0;
+      if (i == sel) ui_panel(2, y - 1, UI_SCR_W - 4, PDNA_GBEDIT_PICKBOX_ROW_H, UI_SEL, UI_TITLE);
+      ui_text(4, y, !en ? UI_DIM : (i == sel ? UI_SELTEXT : UI_TEXT), item_dest_label(rows[i], en));
+    }
+    if (any_g3) {
+      ui_ptext_fit(4, 104, UI_SCR_W - 8, UI_DIM, PDNA_P471_IDST_NOTE_L1);
+      ui_ptext_fit(4, 113, UI_SCR_W - 8, UI_DIM, PDNA_P471_IDST_NOTE_L2);
+    }
+    ui_hline(0, 147, UI_SCR_W, UI_BORDER);
+    ui_text(4, 150, UI_DIM, PDNA_GBEDIT_PICKBOX_FOOT);
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
+    if (k & KEY_B) return 0;
+    if (k & KEY_UP)   sel = (sel > 0) ? sel - 1 : n - 1;
+    if (k & KEY_DOWN) sel = (sel + 1) % n;
+    if (k & KEY_A) {
+      if (d->enabled & rows[sel]) return rows[sel];
+      item_menu_refuse(rows[sel], mail, parcel_full);
+    }
+  }
+  return 0;
+}
+
+typedef enum { IHP_OK = 0, IHP_CANCEL, IHP_NEEDS_TARGET, IHP_REFUSED } IhPick;
+
+/* Decide where the item goes: from a filled request (lane B3's second call) or the menu. *dest = the chosen ITEMDST_* bit,
+ * *gb_item = the Game Boy id for KEEP / BAG / PC, *rq = the request (zero unless one was given). Writes nothing. */
+static IhPick __attribute__((noinline))
+gb_item_home_pick(uint16_t item, uint8_t* dest, uint8_t* gb_item, ItemHomeReq* rq) {
+  *rq = g_item_home_req;
+  memset(&g_item_home_req, 0, sizeof g_item_home_req);   /* consumed: one request, one call */
+  bool bag_room, pc_room;
+  uint8_t gbi = g3gb_item_to_gb1(item);
+  if (g_ed->s.gen == GB_GEN2) gbi = item_g3_to_g2(item);
+  gb_item_rooms(gbi, &bag_room, &pc_room);
+  bool proom = gb_parcel_room();
+  G3GbItemDests d = g3gb_item_dests(g_ed->s.gen, item, bag_room, pc_room, proom, k_itemhome_b3_bank_give_ready);
+  *gb_item = d.gb_item;
+  if (d.listed == 0) return IHP_REFUSED;
+  if (rq->kind != 0) {
+    if (!item_req_ok(rq, item) || !(d.enabled & rq->dest)) {
+      snd_deny();
+      msg_wait(PDNA_P471_IDST_TITLE, UI_WARN, PDNA_P471_IDST_PICK, 0);
+      memset(rq, 0, sizeof *rq);
+      return IHP_REFUSED;
+    }
+    *dest = rq->dest;
+    return IHP_OK;
+  }
+  uint8_t ch = gb_item_menu(item, &d, g3_item_is_mail(item), !proom);
+  if (ch == 0) return IHP_CANCEL;
+  if (ch == ITEMDST_BANKMON) return IHP_NEEDS_TARGET;   /* B3: the same drop is re-issued with g_item_home_req filled */
+  *dest = ch;
+  return IHP_OK;
+}
+
 /* BACKLOG #246 (#104 Phase 1): the missing arm -- a PLAIN Gen-3 Bank cell (never
  * native "GBC1") landing in THIS Game Boy save for the FIRST time. Called from
  * pdna_box.c's drop_held, its own new cross-scope branch for the pair xg_drop_denied
@@ -5043,31 +5287,25 @@ BankDownResult gb_bank_down_g3(int dst_box, const uint8_t cell80[80]) {
     return BANK_DOWN_REFUSED;
   }
 
-  /* BACKLOG #249 cases B/C/D/E: gen3_to_gb_fixed() (a pure module with no session)
-   * can only ever leave loss.item_outcome at NONE/HELD/STAYS -- for a Gen-1 target
-   * with an item that STAYS, this is the ONE place that knows both the destination
-   * save is OPEN right now (g_ed->s) and which item wants a home, so the ladder is
-   * decided here, once, off a live bag read -- gb_paste_write() re-checks for real
-   * at commit time (a decision can go stale between here and the A=transfer press),
-   * this is only what the loss screen below shows the user. */
-  uint8_t g1_item = 0;
-  if (g_ed->s.gen == GB_GEN1 && loss.item_outcome == G3GB_ITEM_STAYS && loss.g3_held_item != 0) {
-    GbBag bag;
-    if (gbb_read(&g_ed->s, &bag)) {
-      /* F2 fix: g3gb_item_ladder()'s own room test is `items_count < items_cap`, which
-       * knows nothing about stack depth -- gbb_insert() MERGES, so a pocket at its
-       * entry cap can still accept a matching stack below 99, and a pocket with free
-       * slots refuses a stack already at 99. gbb_has_room_for() is the real predicate;
-       * feed it in as an EFFECTIVE count/cap pair (0 of cap = room, cap of cap = full)
-       * so g3gb_item_ladder's own signature and every test against it stay untouched. */
-      uint8_t want = g3gb_item_to_gb1(loss.g3_held_item);
-      int icap = gbb_pocket_cap(GBF_G_RED, GBB_POCKET_ITEMS);
-      int pcap = gbb_pocket_cap(GBF_G_RED, GBB_POCKET_PC);
-      loss.item_outcome = g3gb_item_ladder(
-          GB_GEN1, loss.g3_held_item,
-          gbb_has_room_for(GBF_G_RED, &bag, GBB_POCKET_ITEMS, want) ? 0 : icap, icap,
-          gbb_has_room_for(GBF_G_RED, &bag, GBB_POCKET_PC,    want) ? 0 : pcap, pcap,
-          &g1_item);
+  /* P471 B2-2 (plan 4.B, Guy Q1/Q2): the old automatic ladder (#249 cases B/C/D/E) is replaced by the menu "WHERE DOES ITS ITEM
+   * GO?" -- one row per place the item can go; B cancels the whole transfer, nothing written. A second call with g_item_home_req
+   * filled (lane B3's Bank-Pokemon give) skips the menu. Every choice but KEEP strips the item from the converted Game Boy
+   * record here; the ledger original gets the same strip at the write (gbsc_orig_for_dest). */
+  uint8_t g1_item = 0;     /* the Game Boy item id for KEEP / BAG / PC */
+  uint8_t idest = 0;       /* the chosen ITEMDST_* bit; 0 = the Pokemon holds no item */
+  ItemHomeReq hreq;
+  memset(&hreq, 0, sizeof hreq);
+  if (loss.g3_held_item != 0) {
+    IhPick pk = gb_item_home_pick(loss.g3_held_item, &idest, &g1_item, &hreq);
+    if (pk == IHP_NEEDS_TARGET) return BANK_DOWN_NEEDS_TARGET;   /* nothing written */
+    if (pk != IHP_OK) return BANK_DOWN_REFUSED;
+    loss.item_outcome = (idest == ITEMDST_KEEP) ? G3GB_ITEM_HELD
+                      : (idest == ITEMDST_BAG)  ? G3GB_ITEM_BAG
+                      : (idest == ITEMDST_PC)   ? G3GB_ITEM_PC : G3GB_ITEM_STAYS;
+    if (idest != ITEMDST_KEEP && g_ed->s.gen == GB_GEN2 && !gb_set_held_item(&mon, 0)) {
+      snd_deny();
+      msg_wait(PDNA_SIDECAR_XFER_TITLE, UI_WARN, g3gb_status_text(G3GB_ERR_GLITCH), 0);
+      return BANK_DOWN_REFUSED;
     }
   }
 
@@ -5162,12 +5400,28 @@ BankDownResult gb_bank_down_g3(int dst_box, const uint8_t cell80[80]) {
     if (ch == GB_XFER_MAKE_LEGAL && fix) gb_set_level(&mon, fix_to);
   }
 
-  bool item_stayed = false;
-  bool wok = gb_paste_write(&mon, dst_box, cell80, loss.item_outcome, g1_item, &item_stayed); /* 6-8 */
-  if (wok && item_stayed) {   /* P470-PASTE 2590: the mon landed, the bag had no room -- say so (no boxoam bracket: the caller's covers this call) */
-    snd_deny();
-    msg_wait(PDNA_SIDECAR_ITEMSTAY_TITLE, UI_WARN, PDNA_SIDECAR_ITEMSTAY_L1, PDNA_SIDECAR_ITEMSTAY_L2);
+  /* P471 B2-2 (F4): HOME FIRST, verified. A Gen-3 destination (Bank Pokemon cell / parcel entry) is written before the Game
+   * Boy save; every choice but KEEP puts the item-cleared original in the ledger. */
+  uint8_t orig_w[80];
+  memcpy(orig_w, cell80, sizeof orig_w);
+  if (idest != 0) gbsc_orig_for_dest(orig_w, idest);
+  bool home = idest != 0 && (idest & (ITEMDST_BANKMON | ITEMHOME_G3_DESTS)) != 0;
+  if (home && !gb_item_home_apply(true, idest, loss.g3_held_item, &hreq)) {
+    log_line("gen12: item home %02X failed", (unsigned)idest);
+    snd_error();
+    msg_wait(PDNA_SIDECAR_XFER_REFUSED_TITLE, UI_WARN, "Item could not be placed", PDNA_GBEDIT_UNCHANGED_L2);
+    return BANK_DOWN_REFUSED;
   }
+  bool item_stayed = false, maybe_on_card = false;
+  bool wok = gb_paste_write(&mon, dst_box, orig_w, loss.item_outcome, g1_item, &item_stayed, &maybe_on_card); /* 6-8 */
+  if (home && !wok && !maybe_on_card && !gb_item_home_apply(false, idest, loss.g3_held_item, &hreq)) {
+    /* provably not written, and the home copy could not be taken back: the item exists twice (never lost) */
+    log_line("gen12: item revert %02X failed", (unsigned)idest);
+    snd_error();
+    msg_wait(PDNA_SIDECAR_XFER_REFUSED_TITLE, UI_WARN, PDNA_P471_IDST_TWICE_L1, PDNA_P471_IDST_TWICE_L2);
+  }
+  /* wok false with maybe_on_card true: the Game Boy bytes may have landed -- the home write is KEPT (a duplicate at worst). */
+  (void)item_stayed;   /* never set now: a full bag/PC rolls the transfer back (the old ITEMSTAY wall is gone) */
   return wok ? BANK_DOWN_LANDED : BANK_DOWN_REFUSED;
 }
 
