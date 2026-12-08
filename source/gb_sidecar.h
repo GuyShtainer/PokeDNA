@@ -356,6 +356,8 @@ typedef struct {
                             * exists (source/item_map_g2g3.h, BACKLOG #150 S150-8-CORE)
                             * but has no callers yet -- S150-8 is the slice that wires
                             * it into this merge and into the DOWN edge.              */
+  bool item_taken_off;    /* P471 B2-1: a Gen-2 mon's ledger held an item the player took off in Gold; it returns
+                            * holding nothing (show PDNA_P471_ITEM_RETURN once, a note not a refusal)            */
   uint8_t level_from, level_to;  /* S150-9 decision 5 -- baseline / abroad level, 0/0
                                   * when there is no level row                        */
 } GbscMergeReport;
@@ -382,6 +384,11 @@ typedef struct {
  * may be NULL. False only for a NULL/mismatched-generation argument, in which case
  * `out80` is untouched; otherwise the merge always succeeds and `out80` holds the
  * merged 80-byte record. */
+/* P471 B2-1: the original80 a paste stores for item destination `dest` (an ITEMDST_* bit, gen3_to_gb.h): every
+ * dest except ITEMDST_KEEP clears the held item (the item left the mon: it must not come back a second time).
+ * In place; checksum recomputed; an undecodable record is left untouched. */
+void gbsc_orig_for_dest(uint8_t orig80[80], uint8_t dest);
+
 bool gbsc_merge_up(const GbscEntry* e, const GbEditMon* now, uint8_t out80[80],
                    GbscMergeReport* rep);
 

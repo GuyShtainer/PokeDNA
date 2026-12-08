@@ -2,6 +2,8 @@
 #include "gen3_edit.h"     /* EditMon, gen3_edit_load/commit, em_set_*             */
 #include "gen3_mon.h"      /* PkMon, pk_decode_mon, PK_* stat order                */
 #include "gen3_box.h"      /* pk_resolve -- the ORIGINAL record's true level       */
+#include "gen3_to_gb.h"   /* ITEMDST_* (P471 B2-1) */
+#include "item_map_g2g3.h" /* item_g2_to_g3 (P471 B2-1) */
 #include "bank_cell.h"     /* bc_is_native -- BACKLOG #150 S150-6, G-F4/G-H6 native refusal */
 #include <string.h>
 
@@ -692,11 +694,27 @@ bool gbsc_merge_up_sel(const GbscEntry* e, const GbEditMon* now, uint8_t accept,
 
   if (now->gen == GB_GEN2) {
     em_set_friendship(&em, gb_get_friendship(now));      /* same 0..255 scale, always */
-    if (gb_get_held_item(now) != 0) rep->gb_item_ignored = true;
+    /* P471 B2-1: the Game Boy record is the truth for a Gen-2 mon's item (case A, KEEP): it returns holding the
+     * Gen-3 id the Game Boy item maps to, 0 when the player took it off in Gold. Never the item out of original80.
+     * item_taken_off = the ledger's original held an item that is no longer on the Game Boy record (a legacy
+     * item_out entry moved the item to the bag on purpose, so it is not a "taken off" note). */
+    uint16_t held = item_g2_to_g3(gb_get_held_item(now));
+    /* An original item with no Gen-2 counterpart never lived on the Game Boy record (the ladder cannot KEEP it), so the
+     * Game Boy record says nothing about it: the ledger's own item stays (an older paste; a new paste cleared it at the dest). */
+    const bool never_on_gb = have_orig && orig.heldItem != 0 && item_g3_to_g2(orig.heldItem) == 0;
+    if (!never_on_gb) {
+      em_set_item(&em, held);
+      if (have_orig && orig.heldItem != 0 && held == 0 && !e->item_out) rep->item_taken_off = true;
+    }
   }
 
   gen3_edit_commit(&em, out80);
   return true;
+}
+
+void gbsc_orig_for_dest(uint8_t orig80[80], uint8_t dest) {
+  if (orig80 == NULL || dest == ITEMDST_KEEP) return;
+  (void)g3_rec_set_held_item(orig80, 0);   /* false = an undecodable record: nothing to clear, left untouched */
 }
 
 bool gbsc_merge_up(const GbscEntry* e, const GbEditMon* now, uint8_t out80[80],

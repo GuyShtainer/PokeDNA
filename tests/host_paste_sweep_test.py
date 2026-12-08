@@ -702,9 +702,10 @@ static bool lift_once(int mode, long k, int exp_total, bool want_clean, bool* re
     CHK(ret, "the clean lift was refused (log=%.200s)", g_log);
     CHK(total == exp_total, "clean lift: item count %d, expected exactly %d", total, exp_total);
     if (g_var == 0 || g_var == 1) {
-      CHK(io == 0, "clean lift of a bag item: item_out %d (must be cleared)", io);
-      CHK(held == 1, "clean lift of a bag item: the mon does not come home with its item (%d)", held);
-      CHK(bagn(card, GBB_POCKET_ITEMS, g_item_id) == (g_var == 0 ? 0 : 2), "clean lift: bag count %d", bagn(card, GBB_POCKET_ITEMS, g_item_id));
+      /* P471 B2-1: the take-back is retired: the item stays in the Game Boy bag, the mon returns holding nothing */
+      CHK(io == 1, "clean lift of a bag item: item_out %d (must stay 1: the item is not taken back)", io);
+      CHK(held == 0, "clean lift of a bag item: the mon returns holding an item (%d): it would be twice", held);
+      CHK(bagn(card, GBB_POCKET_ITEMS, g_item_id) == (g_var == 0 ? 1 : 3), "clean lift: the bag must keep its copy, count %d", bagn(card, GBB_POCKET_ITEMS, g_item_id));
     }
     if (g_var >= 2 && g_var <= 4) {
       CHK(io == 1, "item gone from the Items pocket: item_out %d must stay 1", io);
@@ -765,7 +766,7 @@ static bool settle_once(int var, int mode, long k, bool bystander, bool* ret_out
     CHK(ret, "settle: the clean lift was refused (log=%.200s)", g_log);
     CHK(nled == 1, "settle: the clean lift made %d ledger writes, must be exactly 1", nled);
     CHK(le.state == target, "settle: the clean lift left the entry %d, must be %d (the bridge restore wall is state PENDING)", le.state, target);
-    if (var == 6) CHK(le.item_out == 0 && bagn(card, GBB_POCKET_ITEMS, g_item_id) == 0, "settle var6: item_out %d bag %d (the item must come home through the merge)", le.item_out, bagn(card, GBB_POCKET_ITEMS, g_item_id));
+    if (var == 6) CHK(le.item_out == 1 && bagn(card, GBB_POCKET_ITEMS, g_item_id) == bagn(g_card0, GBB_POCKET_ITEMS, g_item_id), "settle var6: item_out %d bag %d (P471 B2-1: the item stays in the bag, the mon returns without it)", le.item_out, bagn(card, GBB_POCKET_ITEMS, g_item_id));
     if (var == 8) CHK(bagn(card, GBB_POCKET_ITEMS, g_item_id) == bagn(g_card0, GBB_POCKET_ITEMS, g_item_id), "settle var8: a bridge entry touched the bag");
   }
   /* the GB write provably fails after the ledger write landed (TMP_AND_OLD, the old save intact): the settle STAYS */
@@ -902,30 +903,23 @@ def lift_phase(sl: dict) -> None:
     m = re.search(r"(\d+) runs, (\d+) faulted", out)
     check(bool(m) and int(m.group(1)) > 100 and int(m.group(2)) > 50, "the lift sweep ran too few cases: " + last)
     gl, ho = sl["lift"], sl["lift"]
-    bagsrc = (SRC / "gb_bag.c").read_text()
     scsrc = (SRC / "gb_sidecar.c").read_text()
     def lift_with(old, new):
         s2 = dict(sl); s2["lift"] = mutate(sl["lift"], old, new); return dict(s=s2)
     muts = [
         ("A1 the merge ignores item_out (= main's behaviour: the item comes home twice)", None, {"gb_sidecar": mutate(scsrc, "if (e->item_out) em_set_item(&em, 0);", "")}),
-        ("A2 the bag is taken BEFORE the ledger write", sl["lift"],
-         {"__lift": (("  rmbl_pause();\n  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle and item_out together */",
-                      "  bool had = false; GbBagOpStatus bst = GBB_OK; if (item) bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);\n  rmbl_pause();\n  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);   /* ONE write: the settle and item_out together */")),
-          "__lift2": (("  bool had = false;\n  GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);\n  if (bst != GBB_OK) {\n    gb_rollback();", "  if (bst != GBB_OK) {\n    gb_rollback();"))}),
         ("C1 the PENDING settle removed (the entry is never settled by a lift)", sl["lift"],
          {"__lift": (("const bool settle = (e.state == XR_STATE_PENDING);", "const bool settle = false;"))}),
         ("C2 the settle is a SECOND ledger write", sl["lift"],
          {"__lift": (("  if (wst != SF_OK) { log_line(\"gen12: lift: ledger write failed for %s\", path); return true; }",
                       "  if (settle) (void)sf_write_verified(path, g_ed->sidecar, len);\n  if (wst != SF_OK) { log_line(\"gen12: lift: ledger write failed for %s\", path); return true; }"))}),
-        ("A4 no rewrite to 1 on a provably-not-landed lift", sl["lift"],
-         {"__lift": (("  if (!ok && !maybe_on_card && took) (void)gb_lift_set_item_out(&have, true);", ""))}),
-        ("A5 the rewrite to 1 also on UNKNOWN", sl["lift"],
-         {"__lift": (("if (!ok && !maybe_on_card && took)", "if (!ok && took)"))}),
-        ("A6 takes the whole stack", None, {"gb_bag": mutate(bagsrc, "(l->entries[slot].qty > 1u)", "(0)")}),
-        ("A7 also searches the Item PC", sl["lift"],
-         {"__lift": (("const GbBagList* l = &bag.pockets[GBB_POCKET_ITEMS];\n  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)\n    if (l->entries[i].id == id) return true;",
-                      "for (int p = 0; p < 2; p++) { const GbBagList* l = &bag.pockets[p ? GBB_POCKET_PC : GBB_POCKET_ITEMS];\n  for (int i = 0; i < (int)l->count && i < GBB_CAP_MAX; i++)\n    if (l->entries[i].id == id) return true; }")),
-          "__lift2": (("GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);", "GbBagOpStatus bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had);\n  if (bst == GBB_OK && !had) bst = gbb_take_one_and_write(&g_ed->s, GBB_POCKET_PC, id, &had);"))}),
+        ("T1 P471 B2-1: the take-back arm restored (the lift takes the item out of the Game Boy bag again)", sl["lift"],
+         {"__lift": (("  const bool settle = (e.state == XR_STATE_PENDING);\n  if (!settle) return true;",
+                      "  const bool settle = (e.state == XR_STATE_PENDING);\n"
+                      "  { PkMon orig; if (kind == XR_KIND_G3_HOME && have->gen == GB_GEN1 && e.item_out && pk_decode_mon(e.original80, false, &orig) && orig.heldItem != 0) {\n"
+                      "      uint8_t id = g3gb_item_to_gb1(orig.heldItem); bool had = false;\n"
+                      "      if (id && gbb_take_one_and_write(&g_ed->s, GBB_POCKET_ITEMS, id, &had) == GBB_OK && had) { (void)gbsc_set_item_out(g_ed->sidecar, len, idx, false); (void)sf_write_verified(path, g_ed->sidecar, len); } } }\n"
+                      "  if (!settle) return true;"))}),
     ]
     for label, _, spec in muts:
         s2 = dict(sl); lm = {}
@@ -933,11 +927,6 @@ def lift_phase(sl: dict) -> None:
             if k == "__lift": s2["lift"] = mutate(sl["lift"], v[0], v[1])
             elif k == "__lift2": s2["lift"] = mutate(s2["lift"], v[0], v[1])
             else: lm[k] = v
-        if "A6" in label:   # the seam copy of gb_bag.c carries the gbb_write_seam call; mutate THAT file's text, then re-apply the seam
-            seam = lm["gb_bag"]
-            seam = seam.replace("return (gbb_write(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;", "return (gbb_write_seam(s, &bag) == GBS_OK) ? GBB_OK : GBB_ERR_WRITE;")
-            seam = seam.replace("GbBagOpStatus gbb_insert_and_write(", "extern GbsStatus gbb_write_seam(GbSession* s, const GbBag* in);\nGbBagOpStatus gbb_insert_and_write(", 1)
-            lm["gb_bag"] = seam
         tag = re.sub(r"\W+", "_", label.split()[0])
         rc2, out2 = run(build("lmut_" + tag, s2, lift=True, libmut=lm or None))
         first = next((ln.strip() for ln in out2.splitlines() if "FAIL" in ln), "(no FAIL line)")
@@ -968,7 +957,7 @@ def _run_all() -> int:
                                             ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist_ex"))}
     sl["gate_restore"], sl["gate_promote"] = real_gates()
     sl["unf"] = unf_slices(text)
-    sl["lift"] = "".join(slice_fn(text, n) for n in ("gb_lift_bag_has", "gb_lift_open", "gb_lift_set_item_out", "gb_lift_ledger", "gb_release_up_hook"))
+    sl["lift"] = "".join(slice_fn(text, n) for n in ("gb_lift_open", "gb_lift_set_item_out", "gb_lift_ledger", "gb_release_up_hook"))
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
     for line in out.splitlines():
