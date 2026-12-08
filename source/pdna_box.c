@@ -24,6 +24,8 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "gen3_mon.h"
 #include "gen3_box.h"
 #include "gen3_edit.h"      /* em_set_item: held-item moves in ITEM cursor mode */
+#include "item_home.h"      /* P471 B3: ItemHomeReq + item_give_target_ok (the give mode) */
+#include "gen3_to_gb.h"     /* P471 B3: ITEMDST_BANKMON */
 #include "gen3_clip.h"      /* P471 A: g3_cell_writable / g3_cell_class -- a Bad Egg or damaged slot is never "empty" */
 #include "data_tables.h"
 #include "mon_front.h"
@@ -91,6 +93,24 @@ static int s_item_held = 0;           /* item id carried in ITEM mode (0 = none)
 static int s_tab_focus = -1;          /* top-tab cursor: -1 none, 0 PKMN DATA, 1 PARTY SEL, 2 SAVE */
 static int s_item_from = -1;          /* slot the carried item was taken from */
 static int s_item_from_box = -1;      /* box the carried item came from (for put-back across boxes) */
+/* P471 B3 (plan 4.B): GIVE MODE. A Gen-3 Bank mon whose item has no Game Boy place asked "Bank Pokemon": the arm returned
+ * BANK_DOWN_NEEDS_TARGET having written nothing. The callers keep the mon (carried, or still in its Bank cell), set this
+ * state and never call pdna_box or the drop again from inside. The Bank grid then runs give mode; A fills g_item_home_req
+ * and the SAME drop is re-issued from the loop (GB entry for a carried drop, in place for TO GAME). */
+#define GIVE_NONE   0
+#define GIVE_DROP   1                 /* the carried drop onto a Game Boy grid */
+#define GIVE_TOGAME 2                 /* the TO GAME menu action on a Bank cell */
+static uint8_t s_give = GIVE_NONE;    /* give mode live (Bank grid) */
+static bool s_give_go = false;        /* a carried drop is re-issued at the next Game Boy grid entry */
+static uint16_t s_give_item = 0;      /* the Gen-3 item being given */
+static int s_give_obox = -1, s_give_oslot = -1;   /* the mon's own Bank cell: never a target */
+static int s_give_tbox = -1, s_give_tcur = -1;    /* the drop's Game Boy target (box, cell) */
+extern ItemHomeReq g_item_home_req;   /* defined EWRAM_BSS in pdna_gen12.c (P471 B2-2) */
+/* P471 B3 (plan 4.H): the ITEM HAND for lane H. Set arms the next pdna_box open in ITEM mode carrying `item` with no source
+ * cell; the result is true once, only after the give's verified commit. */
+static bool s_hand_armed = false, s_hand_active = false, s_hand_given = false;
+static uint16_t s_hand_item = 0;
+static int s_hand_parcel = -1;        /* the parcel entry that holds the item (kept beside s_item_from/_box) */
 
 static PkMon EWRAM_BSS g_box[30];
 /* P460 4320: the Gen-2 held-item id of each displayed cell (0 = none / not a Gen-2 cell), filled in box_decode
@@ -336,6 +356,7 @@ static BoxOamChunkMon EWRAM_BSS s_ch_cells[G3_BOX_SLOTS]; /* per-mon display inf
 void pdna_box_clear_carry(void) {
   s_holding = false; s_orig_slot = -1; s_orig_box = -1; s_orig_scope = BOXSCOPE_PC; s_held_dup = false; s_orig_party = false;
   s_ch_hold = false; s_ch_box = -1; s_ch_scope = BOXSCOPE_PC;
+  s_give = GIVE_NONE; s_give_go = false; memset(&g_item_home_req, 0, sizeof g_item_home_req);   /* P471 B3: a give never outlives its carry */
 }
 
 static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
@@ -1418,7 +1439,17 @@ bank_down_dispatch(BoxSource* src, int dst_box, int dst_cell, const uint8_t cell
   }
 }
 
-static bool bank_down_g3_run(int box, const uint8_t held80[80], int orig_box, int orig_slot);   /* defined with drop_held_down_g3 below */
+static BankDownResult bank_down_g3_run(int box, const uint8_t held80[80], int orig_box, int orig_slot);   /* defined with drop_held_down_g3 below */
+
+/* P471 B3: enter give mode (no recursion: this only sets the static state; the Bank grid runs it). `rec80` is the Gen-3
+ * record whose item wants a home; its item is read here, once. Returns false (nothing set) when the record holds no item. */
+static bool __attribute__((noinline)) give_arm(uint8_t mode, const uint8_t rec80[80], int orig_box, int orig_slot) {
+  PkMon m;
+  if (!rec80 || mode == GIVE_NONE || !pk_decode_mon(rec80, false, &m) || m.heldItem == 0) return false;
+  s_give = mode; s_give_item = m.heldItem; s_give_obox = orig_box; s_give_oslot = orig_slot;
+  s_give_go = false; memset(&g_item_home_req, 0, sizeof g_item_home_req);
+  return true;
+}
 
 /* #286/y12: TO GAME from a Bank visit inside a RESIDENT Game Boy session -- the menu twin of carrying the Bank cell
  * onto a box of the loaded game and dropping it. ONE arm, not a clone:
@@ -1456,7 +1487,12 @@ static bool __attribute__((noinline)) bank_togame_gb(int orig_box, int orig_slot
     if (landed && arm != XG_DOWN_ARM_EXACT) (void)bank_down_consume(orig_box, orig_slot, held);   /* GB_BRIDGE's immediate consume */
     if (!landed && arm == XG_DOWN_ARM_NONE) snd_deny();
   } else {
-    landed = bank_down_g3_run(dbox, held, orig_box, orig_slot);
+    const BankDownResult gr = bank_down_g3_run(dbox, held, orig_box, orig_slot);
+    if (gr == BANK_DOWN_NEEDS_TARGET) {                     /* P471 B3: the item wants a Bank Pokemon; nothing written */
+      if (!give_arm(GIVE_TOGAME, held, orig_box, orig_slot)) snd_deny();
+      return false;
+    }
+    landed = (gr == BANK_DOWN_LANDED);
   }
   if (!landed) return false;                                /* REFUSED: the arm already said why; nothing changed */
   boxoam_suspend();   /* the arm's inner boxoam_resume un-suspended the glove; suspend/resume do not nest */
@@ -1910,34 +1946,35 @@ static uint8_t* __attribute__((noinline)) drop_held_up(BoxSource* src, int box, 
  * SAME accept_down hook the EXACT drop uses. Returns true iff the record LANDED in the Game Boy save; on true the
  * Bank slot has ALREADY been consumed (bank_down_consume, immediate) and a restored ledger entry marked LAST. On
  * false nothing anywhere changed and the arm/screens already said why. */
-static bool __attribute__((noinline))
+static BankDownResult __attribute__((noinline))
 bank_down_g3_run(int box, const uint8_t held80[80], int orig_box, int orig_slot) {
   uint8_t cell80[80];
   int rc = (s_xfer_peer && s_xfer_peer->accept_down) ? gbpc_restore_up(held80, app_gb_session_gen(), cell80) : 0;
-  if (rc == -2) return false;                                /* declined/refused -- already said */
+  if (rc == -2) return BANK_DOWN_REFUSED;                    /* declined/refused -- already said */
   if (rc < 0) {                                              /* still holding, nothing written */
     snd_error();
     boxoam_suspend();
     msg_wait(PDNA_XFERREC_TITLE, UI_WARN, PDNA_XFERREC_L1, PDNA_XFERREC_L2);
     boxoam_resume();
-    return false;
+    return BANK_DOWN_REFUSED;
   }
   boxoam_suspend();
-  bool landed;
+  BankDownResult bd = BANK_DOWN_REFUSED;                     /* P471 B3: kept whole, so NEEDS_TARGET reaches the callers */
   if (rc == 1) {
-    landed = s_xfer_peer && s_xfer_peer->accept_down && s_xfer_peer->accept_down(box, cell80);
+    if (s_xfer_peer && s_xfer_peer->accept_down && s_xfer_peer->accept_down(box, cell80)) bd = BANK_DOWN_LANDED;
   } else {
-    landed = gb_bank_down_g3(box, held80) == BANK_DOWN_LANDED;
+    bd = gb_bank_down_g3(box, held80);
   }
   boxoam_resume();
-  if (!landed) {
+  if (bd == BANK_DOWN_NEEDS_TARGET) return bd;               /* the item wants a Bank Pokemon: nothing written, still holding */
+  if (bd != BANK_DOWN_LANDED) {
     log_line("gen12: g3-down box %d slot %d -> gb box %d: refused/not landed", orig_box, orig_slot, box);
-    return false;                                            /* still holding -- the arm already said why */
+    return BANK_DOWN_REFUSED;                                /* still holding -- the arm already said why */
   }
   (void)bank_down_consume(orig_box, orig_slot, held80);      /* D7: a failed consume already said "duplicate"; the landing stands */
   if (rc == 1) gbpc_restore_done(held80);   /* entry marked LAST, after the verified GB write landed */
   log_line("gen12: g3-down box %d slot %d -> gb box %d: ok", orig_box, orig_slot, box);
-  return true;
+  return BANK_DOWN_LANDED;
 }
 
 /* BACKLOG #246 (#104 Phase 1): the DOWN mirror of drop_held_up above -- a PLAIN
@@ -1961,11 +1998,16 @@ bank_down_g3_run(int box, const uint8_t held80[80], int orig_box, int orig_slot)
  * function adds none). */
 static uint8_t* __attribute__((noinline))
 drop_held_down_g3(BoxSource* src, int box, int cur, uint8_t* recs, bool* done) {
-  (void)cur;   /* BACKLOG #246 review D7: never read -- a Game Boy list always appends at
-                * its own next free slot (gbs_insert), never at the cursor cell; `cur`
-                * stays in the signature only to match drop_held_up's own sibling shape. */
+  /* BACKLOG #246 review D7: `cur` never picks the landing cell -- a Game Boy list always appends at its own next free
+   * slot (gbs_insert). P471 B3 reads it only to remember the drop's target for the re-issue after give mode. */
   /* #270 TARGET RESTORE / #246 landing / the Bank consume: ALL in bank_down_g3_run (shared with the TO GAME menu). */
-  if (!bank_down_g3_run(box, s_held, s_orig_box, s_orig_slot)) return recs;   /* still holding */
+  const BankDownResult gr = bank_down_g3_run(box, s_held, s_orig_box, s_orig_slot);
+  if (gr == BANK_DOWN_NEEDS_TARGET) {                        /* P471 B3: keep holding; the loop runs give mode on the Bank grid */
+    if (give_arm(GIVE_DROP, s_held, s_orig_box, s_orig_slot)) { s_give_tbox = box; s_give_tcur = cur; }
+    else snd_deny();
+    return recs;
+  }
+  if (gr != BANK_DOWN_LANDED) return recs;                   /* still holding */
   s_holding = false; *done = true;
   s_oam_reload = true;
   recs = src->records(box);   /* the GB list grew -- repaint from the image */
@@ -2425,12 +2467,16 @@ static bool footer_undo(const BoxSource* src) {
 static bool title_a_ok(const BoxSource* src, int box)   { return src->can_rename ? src->can_rename() : src_can_lift(src, box, -1); }
 static bool title_sel_ok(const BoxSource* src, int box) { return src->can_boxops ? src->can_boxops(box) : src_can_lift(src, box, -1); }
 
+/* P471 B3: give mode is live on the Bank grid only (the title, footer and keys all key off this one test). */
+static bool give_live(const BoxSource* src) { return s_give != GIVE_NONE && src->scope == BOXSCOPE_BANK; }
+
 static void draw_footer(const BoxSource* src, int box, bool undo, bool on_title, bool moving) {
   const bool is_bank = src->is_bank;
   const char* f;
-  if (s_tab_focus >= 0)    f = tab_focus_footer(s_holding, pdna_box_carry_is_gb());
+  if (give_live(src))      f = PDNA_P471_GIVE_FOOT;
+  else if (s_tab_focus >= 0) f = tab_focus_footer(s_holding, pdna_box_carry_is_gb());
   else if (moving)         f = "A drop  B cancel";
-  else if (s_item_held)    f = "A give  B put back";
+  else if (s_item_held)    f = s_hand_active ? PDNA_P471_GIVE_FOOT : "A give  B put back";
   /* A now renames directly and SELECT opens the box menu (Guy, BACKLOG #33) -- "L/R
    * box  A name  SEL menu  DN" (27 chars) does not fit the footer's real budget (the
    * fill/text only spans WP_W=162px at 8px/glyph => 20 columns, not the wider figure
@@ -2480,6 +2526,56 @@ static int item_home(const uint8_t* recs) {
   for (int s = 0; s < 30; s++)
     if (g_box[s].species && !g_box[s].heldItem && !box_cell_protected(s) && !bc_is_native(recs + (uint32_t)s * 80)) return s;
   return -1;
+}
+
+/* P471 B3: may `give_item` land on cell `cur` of the box on screen? One answer for the Bank give mode and the item hand
+ * (item_home.h's rule; g_box[] is the decoded grid, a pending-delete Bank cell already decodes empty). */
+static bool give_cell_ok(const BoxSource* src, const uint8_t* recs, int box, int cur, bool is_source, uint16_t give_item) {
+  if (!recs || cur < 0 || cur >= G3_BOX_SLOTS) return false;
+  const bool mon = g_box[cur].species != 0 && !box_cell_protected(cur);
+  const bool pend = src->is_bank && app_bank_slot_pending(box, cur);
+  return item_give_target_ok(mon, bc_is_native(recs + (uint32_t)cur * 80), g_box[cur].isEgg || g_box[cur].isBadEgg,
+                             g_box[cur].heldItem, pend, is_source, give_item);
+}
+
+/* Give mode, A on a cell: refuse with the reason (deny + panel) or fill the request the re-issued drop will consume.
+ * Writes nothing to any save. Returns true iff the request is filled. */
+static bool __attribute__((noinline)) give_pick(const BoxSource* src, const uint8_t* recs, int box, int cur) {
+  const bool is_src = (box == s_give_obox && cur == s_give_oslot);
+  if (!give_cell_ok(src, recs, box, cur, is_src, s_give_item)) {
+    const bool held = g_box[cur].species && g_box[cur].heldItem && !bc_is_native(recs + (uint32_t)cur * 80);
+    snd_deny();
+    boxoam_suspend();
+    msg_wait(PDNA_P471_IDST_TITLE, UI_WARN, held ? PDNA_P471_GIVE_HELD : PDNA_P471_GIVE_PICK, 0);
+    boxoam_resume();
+    return false;
+  }
+  g_item_home_req.kind = 1; g_item_home_req.box = (uint8_t)box; g_item_home_req.slot = (uint8_t)cur;
+  g_item_home_req.dest = ITEMDST_BANKMON; g_item_home_req.item = s_give_item; g_item_home_req.pad = 0;
+  return true;
+}
+
+/* P471 B3: the item hand's give. The set_held, then the box's own verified commit; the result flag is raised ONLY when that
+ * commit returned true. A failed commit puts the cell back (the parcel still holds the item) and raises nothing. */
+static bool __attribute__((noinline)) hand_give(BoxSource* src, uint8_t* recs, int box, int cur) {
+  if (!app_can_edit() || !give_cell_ok(src, recs, box, cur, false, s_hand_item) ||
+      !box_set_held(recs, cur, s_hand_item)) { snd_deny(); return false; }
+  box_decode(src, recs, box);
+  src->mark_dirty();
+  if (src->commit && src->commit()) { s_hand_given = true; return true; }
+  if (box_set_held(recs, cur, 0)) { box_decode(src, recs, box); src->mark_dirty(); }
+  snd_deny();
+  return false;
+}
+
+void pdna_box_item_hand_set(uint16_t item, int parcel_idx) {
+  s_hand_armed = item != 0; s_hand_item = item; s_hand_parcel = parcel_idx; s_hand_given = false;
+}
+bool pdna_box_item_hand_result(int* parcel_idx) {
+  if (!s_hand_given) return false;
+  if (parcel_idx) *parcel_idx = s_hand_parcel;
+  s_hand_given = false;
+  return true;
 }
 
 /* Art-free build: the 30 icon sprites don't exist, so an occupied cell would be an
@@ -2876,7 +2972,9 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
    * banner is the thing that keeps saying it every time this box is drawn. Same rect,
    * same draw_banner() call, so it is guaranteed to fit (pinned by
    * tests/host_textfit_test.c) and can never drift out of sync with the normal row. */
-  if (src->is_bank && pdna_bank_box_unsaved(box))
+  if (give_live(src))   /* P471 B3: give mode names its question where the box name sits */
+    draw_banner(WP_X + 2, 13, WP_W - 4, 0, PDNA_P471_GIVE_TITLE);
+  else if (src->is_bank && pdna_bank_box_unsaved(box))
     draw_banner(WP_X + 2, 13, WP_W - 4, 0, PDNA_BANK_UNSAVED_BANNER);
   else
     draw_banner(WP_X + 2, 13, WP_W - 4, party_slot ? 0 : bnum, bnocc);
@@ -4947,6 +5045,12 @@ int pdna_box(BoxSource* src) {
    * hand-off (the receiving screen just keeps drawing it). It's reset per-save by
    * pdna_box_clear_carry() — do NOT reset it here. */
   s_cur_mode = CM_NORMAL; s_item_held = 0; s_item_from = -1; s_item_from_box = -1;   /* fresh cursor mode each open */
+  s_hand_active = false;                       /* P471 B3: the item hand is armed for ONE open, never while a carry is up */
+  if (s_hand_armed) {
+    s_hand_armed = false;
+    if (src->scope != BOXSCOPE_GB && !s_holding && !s_ch_hold) { s_hand_active = true; s_cur_mode = CM_ITEM; s_item_held = s_hand_item; }
+  }
+  if (s_give != GIVE_NONE && src->scope != BOXSCOPE_BANK) { s_give = GIVE_NONE; memset(&g_item_home_req, 0, sizeof g_item_home_req); }   /* the Bank never opened: still holding, nothing written */
   s_tab_focus = -1;
   /* A Day-Care withdraw-to-PC parked a mon in a free slot and asked us to carry it:
    * open that box and lift the parked mon into the glove so the user places it. */
@@ -5072,6 +5176,20 @@ int pdna_box(BoxSource* src) {
                                  if (src->note_box) src->note_box(box); \
                                } \
                                s_oam_reload = true; need_full = true; paint_over = true; } while (0)
+
+  /* P471 B3: the Game Boy grid re-entered after give mode: the SAME drop, with g_item_home_req filled (A) or empty (B).
+   * gb_item_home_pick consumes it; the leftover is cleared here whatever happened. Another BANKMON pick bounces up again. */
+  if (s_give_go) {
+    s_give_go = false;
+    if (s_holding && src->scope == BOXSCOPE_GB && box == s_give_tbox && s_give_tcur >= 0 && s_give_tcur < cap) {
+      bool done; cur = s_give_tcur;
+      app_step_begin("Box move"); recs = drop_held(src, box, cur, recs, &done); app_step_end();
+      (void)done;
+      box_decode(src, recs, box);
+      memset(&g_item_home_req, 0, sizeof g_item_home_req);
+      if (s_give == GIVE_DROP) { app_box_resume_note(box, cur); boxoam_exit(); return 4; }
+    } else { memset(&g_item_home_req, 0, sizeof g_item_home_req); snd_deny(); }
+  }
 
   for (;;) {
     if (need_full) {
@@ -5249,6 +5367,29 @@ int pdna_box(BoxSource* src) {
       continue;                                      /* chunk carry swallows all other keys */
     }
 
+    /* ---- P471 B3 GIVE MODE (Bank grid): pick the Bank Pokemon that gets the item. A fills g_item_home_req, B clears it; then
+     * the SAME drop/TO GAME is re-issued (never from in here) so the arm's own menu runs once more. Never writes a save. ---- */
+    if (give_live(src)) {
+      if (k & (KEY_A | KEY_B)) {
+        if ((k & KEY_A) && !give_pick(src, recs, box, cur)) { need_full = true; paint_over = true; continue; }
+        if (s_give == GIVE_DROP) { s_give = GIVE_NONE; s_give_go = true; app_box_resume_note(box, cur); boxoam_exit(); return 5; }
+        s_give = GIVE_NONE;                          /* TO GAME: the mon never left its Bank cell; re-issue in place */
+        if (box != s_give_obox) SWITCH_BOX(s_give_obox);
+        if (box == s_give_obox) { cur = s_give_oslot; togame_native_run(src, recs, box, cur); recs = src->records(box); box_decode(src, recs, box); }
+        else snd_deny();
+        memset(&g_item_home_req, 0, sizeof g_item_home_req);
+        s_oam_reload = true; need_full = true; paint_over = true;
+        continue;
+      }
+      if ((k & (KEY_L | KEY_R)) && nb > 1) { SWITCH_BOX((k & KEY_R) ? (box + 1) % nb : (box + nb - 1) % nb); }
+      else if (k & KEY_LEFT)  cur = grid_lr_step(cur, cap, false);
+      else if (k & KEY_RIGHT) cur = grid_lr_step(cur, cap, true);
+      else if (k & KEY_UP)    { if (cur >= COLS) cur -= COLS; }
+      else if (k & KEY_DOWN)  { if (cur + COLS < cap) cur += COLS; }
+      if (!need_full && cur != old_cur) { if (s_holding) carry_move(src, box, old_cur, cur); else move_cursor(src, box, old_cur, false, cur, false); }
+      continue;                                      /* give mode swallows every other key */
+    }
+
     /* ---- MOVE MODE (mon-in-hand): the carried mon floats; place it anywhere ---- */
     if (s_holding) {
       bool homeless = (s_orig_slot < 0 && !s_held_dup);   /* a real mon displaced by a swap (RAM-only) */
@@ -5312,6 +5453,7 @@ int pdna_box(BoxSource* src) {
         play_place_anim_up(src, box, cur);           /* open hand (or swapped mon) rises */
         app_step_end();                              /* #300: the deferred stage runs AFTER the animation, not mid-drop */
         rp_sample();
+        if (s_give == GIVE_DROP && src->scope == BOXSCOPE_GB) { app_box_resume_note(box, cur); boxoam_exit(); return 4; }   /* P471 B3: give mode on the Bank grid, still holding */
         need_full = true; paint_over = true;         /* repaint OVER: no black flash */
       }
       else if ((k & (KEY_L | KEY_R)) && nb > 1) {    /* carry to the next/prev box (even a FULL one) */
@@ -5342,6 +5484,11 @@ int pdna_box(BoxSource* src) {
 
     /* ---- ITEM CARRY: holding a held item; place it / swap onto another mon ---- */
     if (s_item_held > 0) {
+      if (s_hand_active && (k & (KEY_A | KEY_B))) {  /* P471 B3 item hand: no source cell. A gives (verified commit), B drops the hand; both leave the box */
+        if ((k & KEY_A) && !hand_give(src, recs, box, cur)) { need_full = true; paint_over = true; continue; }
+        s_item_held = 0; s_hand_active = false; s_cur_mode = CM_NORMAL;
+        app_box_resume_note(box, cur); boxoam_exit(); return 0;
+      }
       if (k & KEY_B) {                               /* put it back (never lose it) */
         if (s_item_from_box >= 0 && s_item_from_box != box) SWITCH_BOX(s_item_from_box);  /* back to its box */
         int home = item_home(recs);
