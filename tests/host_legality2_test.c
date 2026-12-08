@@ -1,5 +1,5 @@
 /* Host test for the Legality V2 check catalogue (gen3_legality2.c).
- *   cc -std=c11 -I source tests/host_legality2_test.c source/gen3_save.c source/gen3_mon.c \
+ *   cc -std=c11 -DPDNA_HOST_TEST -I source tests/host_legality2_test.c source/gen3_save.c source/gen3_mon.c \
  *      source/gen3_box.c source/gen3_legality2.c source/gen3_legality_avail.c source/evolutions.c \
  *      source/encounters.c source/statics.c source/gen3_edit.c source/gen3_daycare.c source/data_tables.c \
  *      source/ui_font.c -o /tmp/hl2
@@ -545,6 +545,7 @@ static Pk2Report avail_check(Fix* x, uint16_t nat, uint8_t lvl, uint8_t game) {
   em_set_metloc(&x->e, 0x10);
   return fix_check(x);
 }
+extern uint8_t g_av_test_hide;   /* gen3_legality_avail.c host seam (PDNA_HOST_TEST) */
 static void avail_pins(void) {
   Fix x; Pk2Report R;
   printf("  E7/E8 widths: E7 %d px, E8 %d px\n", text_px(E7_TEXT), text_px(E8_TEXT));
@@ -563,6 +564,18 @@ static void avail_pins(void) {
   R = avail_check(&x, 381, 40, 3); want_absent(&R, E8_TEXT, "Latios roams in Emerald: never accused");
   fix_new(&x, internal_of(382), 45); em_set_metlevel(&x.e, 45); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, 0xFE);
   R = fix_check(&x); want_absent(&R, E8_TEXT, "in-game trade marker is exempt");
+  /* E8-2: the fateful bit exempts the verdict (event mon, origin game proves nothing) */
+  fix_new(&x, internal_of(382), 45); em_set_metlevel(&x.e, 45); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, 0x10);
+  x.e.sub[3][11] = 0x80;                                  /* ribbons bit 31 = fateful */
+  R = fix_check(&x); want_absent(&R, E8_TEXT, "fateful Kyogre met in FireRed is exempt");
+  /* E8-1: a game whose tables were not generated (builder lacks that ROM) yields no verdict */
+  g_av_test_hide = 1u << 4;                               /* LeafGreen tables "missing" */
+  R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown met in LeafGreen, LeafGreen table unknown");
+  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno met in LeafGreen, LeafGreen table unknown");
+  R = avail_check(&x, 382, 45, 4); want(&R, E8_TEXT, PK2_SUSPECT, "other games still judged (Kyogre in FireRed)");
+  g_av_test_hide = 0;
+  R = avail_check(&x, 201, 25, 5); want_absent(&R, E8_TEXT, "Unown wild in LeafGreen (tables present)");
+  R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno static in LeafGreen (tables present)");
 }
 
 /* ---- main ----------------------------------------------------------------- */
