@@ -656,6 +656,7 @@ int main(void) {
     PF(PDNA_GBSCR_ACT_OK,    0, right_budget);
     PF(PDNA_GBSCR_ACT_BACK,  0, right_budget);
     PF(PDNA_GBSCR_ACT_SIZE,  0, right_budget);
+    PF(PDNA_GBSCR_ACT_POCKET, 0, right_budget);
     PF(PDNA_GBTR_ACT_EDIT,   0, right_budget);
     PF(PDNA_GBTR_ACT_SAVE,   0, right_budget);
     PF(PDNA_GBTR_ACT_MORE,   0, right_budget);

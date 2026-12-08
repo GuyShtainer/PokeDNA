@@ -410,10 +410,10 @@ __attribute__((noinline))
 static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool can_edit,
                                     bool female, int frame) {
   static const char* const kLegendEdit[4] = {
-    PDNA_GBTR_ACT_EDIT, PDNA_GBTR_ACT_SAVE, PDNA_GBSCR_ACT_SIZE, PDNA_GBTR_ACT_MORE
+    PDNA_GBTR_ACT_EDIT, PDNA_GBTR_ACT_SAVE, PDNA_GBSCR_ACT_POCKET, PDNA_GBTR_ACT_MORE
   };
   static const char* const kLegendView[4] = {
-    0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_SIZE, 0
+    0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_POCKET, 0
   };
   gbscr_set_legend(gs, can_edit ? kLegendEdit : kLegendView);
 
@@ -434,7 +434,7 @@ static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool 
     u16 k = 0;
     for (;;) {
       s_vsync();
-      k = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B |
+      k = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B |
                   KEY_SELECT | KEY_START);
       if (k) break;
     }
@@ -442,7 +442,7 @@ static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool 
     else if (k & KEY_A) snd_ok();
     else if (k & KEY_B) snd_back();
 
-    if (k & KEY_SELECT) { gbscr_toggle_scale(gs); continue; }
+    if (k & (KEY_L | KEY_R)) { gbscr_toggle_scale(gs); continue; }   /* SIZE: Gen 3's bag leaves L/R free beside SEL pocket */
     if (k & KEY_B) {
       if (g2_pack_swap_active) {
         g2_pack_swap_active = false;
@@ -454,6 +454,19 @@ static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool 
     }
 
     int total = g2pack_row_total(bag, pocket);
+    if (k & KEY_SELECT) {   /* Gen 3 order: the four pockets, then the PC, then round (as the plain screen) */
+      if (in_pc) { in_pc = false; cyc = 0; }
+      else if (cyc == 3) in_pc = true;
+      else cyc++;
+      pocket = in_pc ? GBB_POCKET_PC : kUiPocket[cyc];
+      sel = 0; top = 0;
+      g2_pack_swap_active = false;
+      g2pack_pic_column(gs, cyc, in_pc, female);
+      g2pack_desc_label(gs, in_pc);
+      g2pack_paint_list(gs, bag, pocket, top, sel);
+      gbscr_mark_all_dirty(gs);
+      continue;
+    }
     if (k & (KEY_LEFT | KEY_RIGHT)) {
       if (!in_pc) {
         cyc = (k & KEY_RIGHT) ? (cyc + 1) % 4 : (cyc + 3) % 4;

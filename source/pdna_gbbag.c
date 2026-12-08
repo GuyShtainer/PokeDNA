@@ -471,7 +471,7 @@ static bool gbbag_start_menu(GbBag* bag, GbBagPocket pocket, int* sel, int* top,
 __attribute__((noinline))
 static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
   static const char* const kLegendEdit[4] = {
-    PDNA_GBTR_ACT_EDIT, PDNA_GBTR_ACT_SAVE, PDNA_GBSCR_ACT_SIZE, PDNA_GBTR_ACT_MORE
+    PDNA_GBTR_ACT_EDIT, PDNA_GBTR_ACT_SAVE, PDNA_GBSCR_ACT_POCKET, PDNA_GBTR_ACT_MORE
   };
   /* D10 (review): the KEY_START handler below only calls gbbag_start_menu()
    * when can_edit -- in view mode START is a dead key (`continue`, no
@@ -479,7 +479,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
    * player could act on for nothing; drop it the same way row 0 (A) is
    * already 0 here for "nothing to do read-only". */
   static const char* const kLegendView[4] = {
-    0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_SIZE, 0
+    0, PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_POCKET, 0
   };
   gbscr_set_legend(gs, can_edit ? kLegendEdit : kLegendView);
 
@@ -507,7 +507,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
         g1bag_paint_list(gs, bag, pocket, top, sel);
         gbscr_flush(gs, 0);
       }
-      k = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B |
+      k = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B |
                   KEY_SELECT | KEY_START);
       if (k) break;
     }
@@ -515,7 +515,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
     else if (k & KEY_A) snd_ok();
     else if (k & KEY_B) snd_back();
 
-    if (k & KEY_SELECT) { gbscr_toggle_scale(gs); continue; }
+    if (k & (KEY_L | KEY_R)) { gbscr_toggle_scale(gs); continue; }   /* SIZE: Gen 3's bag leaves L/R free beside SEL pocket */
     if (k & KEY_B) {
       /* D10: B cancels an armed SWAP mark without leaving the screen --
        * only when nothing is armed does B fall through to "leave". */
@@ -530,7 +530,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
 
     const GbBagList* l = &bag->pockets[pocket];
     int total = l->count + 1;   /* D3: + the CANCEL row */
-    if (k & (KEY_LEFT | KEY_RIGHT)) {
+    if (k & (KEY_LEFT | KEY_RIGHT | KEY_SELECT)) {
       pocket = (pocket == GBB_POCKET_ITEMS) ? GBB_POCKET_PC : GBB_POCKET_ITEMS;
       sel = 0; top = 0;
       g1_swap_active = false;   /* a mark from the OTHER pocket makes no sense */
