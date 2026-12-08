@@ -1,7 +1,8 @@
 /* P471 A (2880): g3_cell_writable / g3_cell_class pins.
  *   cc -std=c11 -I source tests/host_badegg_test.c source/gen3_save.c source/gen3_mon.c source/gen3_box.c \
  *      source/gen3_edit.c source/gen3_daycare.c source/gen3_clip.c source/data_tables.c -o /tmp/hbe
- *   /tmp/hbe [corpus-dir]      (default: ../../roms from the repo root; SKIP lines when a save is absent)
+ *   /tmp/hbe FireRed.sav Ruby.sav ...   (the save corpus as positional argv, exactly like every other Gen-3 host test:
+ *   run_host_tests.py hands it the five saves; a directory argument also works; SKIP lines when a save is absent)
  * Corpus cells are read from a COPY in memory; no save bytes are ever written or committed. */
 #include <stdio.h>
 #include <stdint.h>
@@ -18,11 +19,23 @@ static int g_fail = 0;
 
 static uint8_t s_save[G3_SAVE_FILE_SIZE];
 static uint8_t s_pc[G3_PC_BYTES];
+static int s_argc;
+static char** s_argv;
 
-static bool load_pc(const char* dir, const char* name) {
+static bool load_pc(const char* unused, const char* name) {
+  (void)unused;
   char path[512];
-  snprintf(path, sizeof path, "%s/%s", dir, name);
-  FILE* f = fopen(path, "rb");
+  FILE* f = NULL;
+  size_t nl = strlen(name);
+  for (int a = 1; a < s_argc && !f; a++) {
+    size_t al = strlen(s_argv[a]);
+    if (al >= nl && strcmp(s_argv[a] + al - nl, name) == 0 && (al == nl || s_argv[a][al - nl - 1] == '/'))
+      f = fopen(s_argv[a], "rb");                      /* a save path whose basename matches */
+    else {
+      snprintf(path, sizeof path, "%s/%s", s_argv[a], name);   /* a corpus directory */
+      f = fopen(path, "rb");
+    }
+  }
   if (!f) return false;
   size_t n = fread(s_save, 1, sizeof s_save, f);
   fclose(f);
@@ -85,7 +98,8 @@ static void corpus(const char* dir) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = (argc > 1) ? argv[1] : "../../roms";
+  const char* dir = "";
+  s_argc = argc; s_argv = argv;
   synthetic();
   corpus(dir);
   if (g_fail) { printf("FAIL: %d\n", g_fail); return 1; }
