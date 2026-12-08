@@ -187,7 +187,7 @@ void pdna_gb_fly(GbSession* s, bool can_edit) {
     }
 
     if (k & KEY_START) {
-      if (!app_confirm("Mark all destinations?", "Skips story order.")) continue;
+      if (!app_confirm("Mark all towns visited?", "Skips story order.")) continue;
       /* Skip the spawn-only rows via the same "spn" predicate the row/legend paint
        * uses (fly_tag): Gen 1 never tags a row, so nothing is skipped there; Gen 2's
        * four respawn-only spots (Home/Debug/Union Cave/Fast Ship) are never a real

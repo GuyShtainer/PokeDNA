@@ -155,10 +155,16 @@ static bool pdna_gbpack_plain(GbBag* bag, GbGame game, bool can_edit, const char
     for (int i = 0; i < vis && top + i < total; i++)
       gbpack_row_paint(bag, pocket, top + i, row_y0 + i * 9, top + i == sel);
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, can_edit ? "A edit  L/R pocket  B save" : app_gb_readonly_footer());
+    ui_text(4, 152, UI_DIM, can_edit ? "A edit  SEL pocket  B save" : app_gb_readonly_footer());
 
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B | KEY_START);
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_A | KEY_B | KEY_START);
     if (k & KEY_B) return true;
+    if (k & KEY_SELECT) {   /* Gen 3 order: the four pockets, then the PC, then round */
+      if (in_pc) { in_pc = false; pcyc = 0; }
+      else if (pcyc == 3) in_pc = true;
+      else pcyc++;
+      sel = 0; top = 0; continue;
+    }
     if (k & KEY_START) { in_pc = !in_pc; sel = 0; top = 0; continue; }
     if (k & (KEY_LEFT | KEY_RIGHT)) {
       if (!in_pc) pcyc = (k & KEY_RIGHT) ? (pcyc + 1) % 4 : (pcyc + 3) % 4;

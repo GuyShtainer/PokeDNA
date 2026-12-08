@@ -119,11 +119,11 @@ static bool pdna_gbbag_plain(GbBag* bag, bool can_edit, const char* header, cons
     for (int i = 0; i < vis && top + i < n; i++)
       gbbag_row_paint(bag, pocket, top + i, row_y0 + i * 9, top + i == sel);
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, can_edit ? "A edit  L/R store  B save" : app_gb_readonly_footer());
+    ui_text(4, 152, UI_DIM, can_edit ? "A edit  SEL pocket  B save" : app_gb_readonly_footer());
 
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B);
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_A | KEY_B);
     if (k & KEY_B) return true;
-    if (k & (KEY_LEFT | KEY_RIGHT)) {
+    if (k & (KEY_LEFT | KEY_RIGHT | KEY_SELECT)) {
       pocket = (pocket == GBB_POCKET_ITEMS) ? GBB_POCKET_PC : GBB_POCKET_ITEMS;
       sel = 0; top = 0; continue;
     }
