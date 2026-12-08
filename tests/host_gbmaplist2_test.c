@@ -87,6 +87,17 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
     if (r->shared != (same - 1 > 255 ? 255 : same - 1)) bad_shared++;
     if (r->shared) shared_rows++;
   }
+  /* every PEOPLE row's flag is the object's OWN flag (rgm2_object_flag), not a trainer's defeat flag (FX2 D3) */
+  int bad_people = 0, people_rows = 0;
+  for (int i = 0; i < n; i++) {
+    const MlRow* r = &L.rows[i];
+    if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) continue;
+    people_rows++;
+    GbMap2Events ev; uint16_t fl = 0; uint8_t ty = 0;
+    const MlMap* mp = &L.maps[r->map];
+    if (!rgm2_events(&g, mp->group, mp->num, &ev) || !rgm2_object_flag(&g, &ev, (uint8_t)r->idx, &fl, &ty) || fl != r->flag) bad_people++;
+  }
+  chk(name, "every PEOPLE row's flag == rgm2_object_flag of its object", bad_people == 0 && people_rows == people);
   chk(name, "every row is ML_C_PLAIN", bad_class == 0);
   chk(name, "every row's map is in the table", bad_map == 0);
   chk(name, "every flag inside the save's region", bad_flag == 0);

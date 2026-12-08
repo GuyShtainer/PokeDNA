@@ -679,7 +679,7 @@ static int flag_num(const char* asmpath, const char* want) {
   return hit;
 }
 
-typedef struct { int blocks, balls, trainers, hidden, people; } OracleCounts;
+typedef struct { int blocks, balls, trainers, hidden, people, trainer_own; } OracleCounts;
 
 static OracleCounts oracle_counts(const Mem* m, const char* sympath) {
   OracleCounts c; memset(&c, 0, sizeof c);
@@ -701,7 +701,7 @@ static OracleCounts oracle_counts(const Mem* m, const char* sympath) {
       unsigned t = o[7] & 0x0Fu;
       unsigned fl = o[11] | ((unsigned)o[12] << 8);
       if (t == 1u && fl != 0xFFFFu) c.balls++;
-      else if (t == 2u && (o[9] | (o[10] << 8)) >= 0x4000) c.trainers++;   /* a home-bank script has no trainer header */
+      else if (t == 2u && (o[9] | (o[10] << 8)) >= 0x4000) { c.trainers++; if (fl != 0xFFFFu) c.trainer_own++; }   /* a home-bank script has no trainer header; its own hide flag also lists as a person (gb_maplist2.c) */
       else if (t != 1u && fl != 0xFFFFu) c.people++;
     }
     c.blocks++;
@@ -813,6 +813,9 @@ static void test_p472_flags(const char* rom_file, const char* name, const char* 
   chk(name, "trainers == oracle count", rc.trainers == oc.trainers && rc.trainers > 100);
   chk(name, "hidden items == oracle count", rc.hidden == oc.hidden && rc.hidden > 30);
   chk(name, "people == oracle count", rc.people == oc.people && rc.people > 100);
+  /* P472 M1-1 / FX2 D3: the Gb map lists' PEOPLE total (host_gbmaplist2_test pins 321 Gold, 371 Crystal) is these two oracle counts summed */
+  printf("  [%s] oracle people + trainers' own flags = %d + %d = %d\n", name, oc.people, oc.trainer_own, oc.people + oc.trainer_own);
+  chk(name, "people + trainer own-flag == the gb map list pin (321 Gold / 371 Crystal)", oc.people + oc.trainer_own == (strcmp(name, "Gold") == 0 ? 321 : 371));
 
   /* spot rows: Route 29's Potion ball, Youngster Joey, Route 30's hidden Potion: flag, script pointer, item */
   chk(name, "spot item ball: one row, flag EVENT_ROUTE_29_POTION, in Route 29, script ptr on its label",
