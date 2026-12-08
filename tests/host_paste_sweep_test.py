@@ -30,8 +30,7 @@ written image) and then report failure -- the only way to reach GBB_ERR_WRITE.
 P470-ENDFIX-A: gb_persist's one card write goes through a seam (hs_write_verified) so the sweep also reaches the rename outcomes
 SF_WHERE_TMP_AND_OLD / TMP_ONLY / NEITHER, and app_can_edit / app_partial_refuse are knobs, so those refusal arms run too (one run each per
 generation, every one asserting: false, image at pristine, no ledger entry, its own dialog, the card as that state says). M13-M16 prove them.
-MUTANTS of the shipped slices (each must be RED): M1 the early refusal restored on FULL (2590); M2 GBB_ERR_WRITE routed to
-stays-behind (F4); M3 the settle call skipped; M4 NONE at birth (PENDING never stamped); M5 the settle keyed on `ok` instead of
+MUTANTS of the shipped slices (each must be RED): M1 (P471 B2-2) a FULL bag no longer rolls the transfer back; M2 GBB_ERR_WRITE no longer rolls back; M3 the settle call skipped; M4 NONE at birth (PENDING never stamped); M5 the settle keyed on `ok` instead of
 `persisted` (-DPDNA_DELTA build); M6 the PENDING-leftover refusal replaced by the old AMBIG one; M7 the settle before persist; M8/M9 the old NONE-only restore / promote gates (D1); M10-M12 the real gb_persist
 returning true on a failed write / failed backup, or skipping the backup (D2).
 Skips (exit 0) when no C compiler or the GB corpus saves are absent.
@@ -289,7 +288,7 @@ static int g_outcome = G3GB_ITEM_BAG;
 static Run do_paste(void) {
   Run r; g_ndlg = 0; g_log[0] = 0; bool stayed = false;
   G3GbItemOutcome out = (G3GbItemOutcome)g_outcome;
-  r.ret = gb_paste_write(&g_mon, g_box, g_orig80, out, g_item_id, &stayed);
+  r.ret = gb_paste_write(&g_mon, g_box, g_orig80, out, g_item_id, &stayed, NULL);
   r.stayed = stayed; r.ndlg = g_ndlg; return r;
 }
 
@@ -420,10 +419,11 @@ static bool one(int gen, int bagmode, int mode, long k, const uint8_t* refimg, b
         g_confirm = 1; g_nconfirm = 0;
         Run ry = do_paste();
         GbscEntry en; int nn = ledger(&en, NULL);
-        CHK(ry.ret && nn == 1 && en.state == XR_STATE_NONE && memcmp(g_ed->img, g_b4, g_n) != 0, "ABSENT+yes: ret %d n %d (the retry must land once, entry NONE)", ry.ret, nn);
+        if (bagmode == 1 || bagmode == 2) CHK(!ry.ret && nn == -1 && memcmp(g_ed->img, g_b4, g_n) == 0, "ABSENT+yes on a full bag: the retry must roll back too (ret %d n %d)", ry.ret, nn);   /* P471 B2-2 */
+        else CHK(ry.ret && nn == 1 && en.state == XR_STATE_NONE && memcmp(g_ed->img, g_b4, g_n) != 0, "ABSENT+yes: ret %d n %d (the retry must land once, entry NONE)", ry.ret, nn);
       }
     } else {
-      bool want = true;   /* the fault was transient: a healed card + bag lands on retry */
+      bool want = (bagmode != 1 && bagmode != 2);   /* P471 B2-2: a full bag/PC refuses the retry too; else the fault was transient: a healed card + bag lands on retry */
       CHK(r2.ret == want, "retry of a clean refusal: ret %d expected %d (ln=%d dlg0='%s' log=%.300s)", r2.ret, want, ln, g_ndlg ? g_dlg[0] : "", g_log);
       if (want) { GbscEntry e2; int n2 = ledger(&e2, NULL); CHK(n2 == 1 && e2.state == XR_STATE_NONE, "retry did not land NONE (n=%d)", n2); }
     }
@@ -535,7 +535,7 @@ int main(void) {
     g_seam_partial = (bagmode == 3);
     Run ref = do_paste();
     static uint8_t refimg[65536]; memcpy(refimg, g_ed->img, g_n);
-    bool want_ret = (bagmode != 3), want_stay = (bagmode == 1 || bagmode == 2);
+    bool want_ret = (bagmode == 0), want_stay = false;   /* P471 B2-2: a full/bad-id bag or PC rolls the transfer back (was: mon lands, item stays) */
     CHK(ref.ret == want_ret, "ref ret %d expected %d", ref.ret, want_ret);
     CHK(ref.stayed == want_stay, "ref stayed %d expected %d", ref.stayed, want_stay);
     (void)one(gen, bagmode, 0, 0, refimg, ref.ret, ref.stayed, true); total_runs++;
@@ -582,7 +582,7 @@ int main(void) {
   if (!got || box < 0) { printf("SKIP no mon\n"); return 0; }
   uint8_t orig80[80]; for (int i = 0; i < 80; i++) orig80[i] = (uint8_t)(0xA0 + i);
   bool stayed = false;
-  bool ret = gb_paste_write(&mon, box, orig80, G3GB_ITEM_NONE, 0, &stayed);
+  bool ret = gb_paste_write(&mon, box, orig80, G3GB_ITEM_NONE, 0, &stayed, NULL);
   uint64_t key = gbsc_key(mon.gen, gb_get_otid(&mon),
       (uint8_t[]){gb_get_dv(&mon, GB_ATK), gb_get_dv(&mon, GB_DEF), gb_get_dv(&mon, GB_SPE), gb_get_dv(&mon, GB_SPC)}, mon.otname);
   char path[GBSC_PATH_MAX]; (void)xr_path_for_key(path, key);
@@ -646,7 +646,7 @@ static bool lift_setup(int var) {
   build_orig(g_orig80, gen == 1 ? 13 : 0);
   rd_restore(); if (!fresh_session()) return false;
   g_ndlg = 0; bool st = false;
-  if (!gb_paste_write(&g_mon, g_box, g_orig80, (G3GbItemOutcome)g_outcome, g_item_id, &st)) return false;
+  if (!gb_paste_write(&g_mon, g_box, g_orig80, (G3GbItemOutcome)g_outcome, g_item_id, &st, NULL)) return false;
   /* the image on the card now is the post-paste image; adjust the bag for the variant, write it to the card, snapshot the volume */
   if (!fresh_session()) return false;
   GbBag bg; if (!gbb_read(&g_ed->s, &bg)) return false;
@@ -955,6 +955,7 @@ def _run_all() -> int:
     sl = {k: slice_fn(text, n) for k, n in (("heal", "gb_ledger_absent_heal"), ("undo", "gb_paste_sidecar_undo"),
                                             ("settle", "gb_paste_settle"), ("write", "gb_paste_write"),
                                             ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist_ex"))}
+    sl["write"] = slice_fn(text, "gb_item_game") + slice_fn(text, "gb_item_pocket") + sl["write"]   # P471 B2-2: gb_paste_write now picks its pocket through these
     sl["gate_restore"], sl["gate_promote"] = real_gates()
     sl["unf"] = unf_slices(text)
     sl["lift"] = "".join(slice_fn(text, n) for n in ("gb_lift_open", "gb_lift_set_item_out", "gb_lift_ledger", "gb_release_up_hook"))
@@ -969,10 +970,10 @@ def _run_all() -> int:
     check(runs > 100, f"the sweep ran only {runs} cases")
     w, s = sl["write"], sl["settle"]
     muts = [
-        ("M1 the early refusal restored on FULL (2590)", "write",
-         mutate(w, "if (bst == GBB_ERR_FULL || bst == GBB_ERR_BADID", "if (bst == GBB_ERR_BADID"), False),
-        ("M2 GBB_ERR_WRITE routed to stays-behind (F4)", "write",
-         mutate(w, "|| bst == GBB_ERR_QTY) {", "|| bst == GBB_ERR_QTY || bst == GBB_ERR_WRITE) {"), False),
+        ("M1 P471 B2-2: FULL no longer rolls the transfer back", "write",
+         mutate(w, "if (bst != GBB_OK) {", "if (bst != GBB_OK && bst != GBB_ERR_FULL) {"), False),
+        ("M2 P471 B2-2: GBB_ERR_WRITE no longer rolls the transfer back", "write",
+         mutate(w, "if (bst != GBB_OK) {", "if (bst != GBB_OK && bst != GBB_ERR_WRITE) {"), False),
         ("M3 the settle call skipped", "write",
          mutate(w, "if (persisted) gb_paste_settle(g_ed->sidecar, len, idx, path, item_given);", ""), False),
         ("M4 NONE at birth (PENDING never stamped)", "write",

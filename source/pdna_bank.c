@@ -1044,6 +1044,29 @@ bool pdna_bank_put_cell(int box, int slot, const uint8_t cell80[80]) {
   return true;
 }
 
+/* P471 B2-2 (F4): one verified compare-and-swap of a Bank cell -- the "home first" write of an item sent to a Bank Pokemon.
+ * Omega-only. Pages `box` in (refusing a dirty box it cannot flush, an incomplete read, or a slot that is queued for a
+ * deferred delete), swaps ONLY when the slot's 80 bytes still equal `expect80` (a changed slot is never touched), then
+ * box_save_ex(quiet): the card write is verified; on any failure the buffer's copy of the slot goes back to `expect80`
+ * (the box stays marked dirty so a later flush rewrites it) and false is returned. The revert of a placed item is the same
+ * call with the two records swapped. */
+bool pdna_bank_swap_cell(int box, int slot, const uint8_t expect80[80], const uint8_t new80[80]) {
+  if (!app_can_edit()) return false;
+  if (box < 0 || box >= BANK_BOXES || slot < 0 || slot >= BOX_RECS || !expect80 || !new80) return false;
+  if (g_dirty && !box_save_or_keep_dirty()) return false;
+  if (!box_load(box)) return false;
+  if (pdna_bank_slot_pending(box, slot)) return false;           /* a moving-out mon is not a target */
+  uint8_t* p = box_recs() + (uint32_t)slot * REC_BYTES;
+  if (memcmp(p, expect80, REC_BYTES) != 0) return false;         /* CAS: the cell is not what the caller read */
+  memcpy(p, new80, REC_BYTES);
+  g_dirty = true;
+  if (!box_save_ex(true)) {
+    memcpy(p, expect80, REC_BYTES);
+    return false;
+  }
+  return true;
+}
+
 /* ---- BoxSource hooks (singleton state) ---- */
 static uint8_t* banksrc_records(int box) {
   if (box != g_loaded) {

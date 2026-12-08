@@ -80,6 +80,7 @@ typedef struct {
   bool species_kept;          /* always true on a successful call -- decision 10       */
   uint8_t level_from, level_to; /* S150-9 decision 5 -- 0/0 when there is no level row */
   bool abroad_item_dropped;   /* S150-9 decision 2 -- xr_merge_down_gb only            */
+  bool item_taken_off;        /* P471 B2-2: a Gen-2 mon's item was taken off in Gold; it returns without it */
 } XrMergeReport;
 
 /* BACKLOG #246 D3 fix: the "two-line adapter" this file's own decision-12 comment
