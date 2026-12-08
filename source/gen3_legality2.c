@@ -44,15 +44,16 @@
 #define MAPSEC_SAFARI_RSE   0x39
 #define MAPSEC_SAFARI_FRLG  0x88
 
-/* E1 — which MAPSEC ids each game can WRITE as a met location. A caught or hatched mon
- * takes the region_map_section of the map the player stands on, so the writable set is
- * the set of sections used by that game's maps. One bit per id 0x00..0xD5 (28 bytes
- * each); built from the decomp map tables [C]: pokeruby data/maps/<map>/map.json
- * "region_map_section" with ids from src/data/region_map/region_map_sections.json order
- * (RS), pokeemerald include/constants/region_map_sections.h (E), pokefirered
- * region_map_sections.json order (FRLG; Pallet Town 0x58, Safari 0x88). Committed as
- * numbers: tools/gen_legality.py reads decomp excerpts, not the ROM, and these sets are
- * not ROM-derived. RS covers both Ruby and Sapphire (one map table). */
+/* E1 — which MAPSEC ids each game can WRITE as a met location. A caught or hatched mon takes the
+ * region_map_section of the map the player stands on, so the writable set is the set of
+ * sections used by that game's maps. One bit per id 0x00..0xD5 (28 bytes each). Derivation:
+ * the regionMapSectionId byte (map header offset 0x14) of every map header in the retail ROMs,
+ * walked through gMapGroups, unioned per game; the decomp trees under assets/upstream were
+ * read as REFERENCE ONLY to find the table addresses (their .sym files) and cross-check the
+ * ids, and no decomp code or text is copied here. The sets are facts, committed as numbers.
+ * tests/host_legality_romtab_test.c re-derives all three from the ROMs and compares them byte
+ * for byte (it SKIPs when a ROM is absent), so this claim stays true. RS covers both Ruby
+ * and Sapphire (identical sets). */
 static const uint8_t k_mapsec_rs[28] = {
   0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0xD7, 0xFF, 0x00, 0x00, 0x00,
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
