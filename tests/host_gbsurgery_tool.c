@@ -275,6 +275,13 @@ static void usage(const char* prog) {
     "                               warp above (gb_fields.c's GBF_MAP_GROUP/NUMBER/\n"
     "                               POS_X/POS_Y, Gold/Silver vs Crystal columns picked\n"
     "                               via gb_session_is_crystal). Gen 2 only.\n"
+    "  --op warp1x MAP BX BY        P472-X3 retail-gate case: the Gen-1 CROSS-MAP place\n"
+    "                               through gb1_warp.c's gb1xwarp_build + _apply -- the\n"
+    "                               SAME functions the place screen calls (header cache,\n"
+    "                               wild data, sprite state; Yellow's Pikachu bytes).\n"
+    "                               MAP is the TARGET map id, BX/BY BLOCK coords in it;\n"
+    "                               needs --rom, Gen 1 only; a refusal prints the\n"
+    "                               GB1XW_* reason and writes nothing.\n"
     "  --op warp2p BX BY            P472-T1 retail-gate case: the in-map Gen-2 teleport\n"
     "                               through gb2_warp.c's gb2warp_apply -- the SAME\n"
     "                               function the place screen calls (wXCoord/wYCoord\n"
@@ -358,12 +365,14 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"warp2", 4},      /* M1-G2 fix-pass shot-retake gate: GROUP NUMBER X Y, Gen 2 only */
     {"warp2pa", 2},    /* P472-T2: warp2p with GB2W_ACCEPT_SPAWN (the place screen's PLACE ANYWAY) */
     {"warp2p", 2},     /* P472-T1: in-map teleport through gb2warp_apply: BX BY, needs --rom */
+    {"surfstate", 1},  /* P472-X3 retail gate: wWalkBikeSurfState 0..2, Gen 1 only */
     {"spawnflag", 1},  /* P472-T1 retail gate: wSpawnAfterChampion 0..255, Gen 2 only */
     {"hofnick", 3},    /* BACKLOG #198 item 7: TEAM_IDX MON_IDX TEXT, via gbh_set_mon */
     {"hofdv", 4},      /* BACKLOG #198 item 7: TEAM_IDX MON_IDX STAT V, Gen 2 only */
     {"paste80", 2},    /* BACKLOG #211: BOX REC80FILE, via gen3_to_gb_fixed + the fill */
     {"mapquery", 1},   /* M3 (BACKLOG #91) retail-gate case: MAP, read-only, needs --rom */
     {"warpvp", 4},     /* map-gen1 review D4 retail-gate case: MAP WIDTH BX BY, Gen 1 only */
+    {"warp1x", 3},     /* P472-X3: cross-map place through gb1xwarp_build/apply: MAP BX BY, needs --rom */
   };
   *in = NULL; *out = NULL; *list_mode = false; *nops = 0;
   for (int i = 1; i < argc; i++) {
@@ -778,6 +787,21 @@ static int do_spawnflag(GbSession* s, const char* vtok) {
   return 0;
 }
 
+/* P472-X3: wWalkBikeSurfState (Gen 1 file offset 0x29ac, literal, same as GBF_G1_WALK_BIKE_SURF)
+ * -- the retail surf sub-case sets 2 (surfing) on a land placement. */
+static int do_surfstate(GbSession* s, const char* vtok) {
+  if (s->gen != GB_GEN1) return refuse("surfstate is Gen 1 only");
+  int v = resolve_uint(vtok, "surfstate");
+  if (v < 0) return 2;
+  if (v > 2) { fprintf(stderr, "bad surfstate %s (want 0..2)\n", vtok); return 2; }
+  uint8_t b = (uint8_t)v;
+  GbsStatus ws = gbs_write_field(s, 0x29ACu, &b, 1);
+  if (ws != GBS_OK) return refuse(gbs_status_text(ws));
+  GbsStatus fs = gbs_finish(s);
+  if (fs != GBS_OK) return refuse(gbs_status_text(fs));
+  return 0;
+}
+
 static int do_gender(GbSession* s, const char* vtok) {
   if (s->gen != GB_GEN2 || s->g2w.sv.version != G2_VER_CRYSTAL)
     return refuse("gender is Crystal only");
@@ -1043,6 +1067,78 @@ static int do_mapquery(const GbSession* s, const char* map_tok) {
   if (!hok) return refuse("rgm1_header: could not resolve that map id");
 
   printf("MAPQUERY %d WIDTH %u HEIGHT %u\n", map, (unsigned)hdr.width, (unsigned)hdr.height);
+  return 0;
+}
+
+/* P472-X3: the Gen-1 cross-map place, through the SAME gb1xwarp_build/gb1xwarp_apply the
+ * map screen calls. MAP is the target map id; BX/BY are block coords in it. Every GB1XW_*
+ * refusal prints its reason line and leaves the save untouched. */
+static const char* warp1x_reason(int rc) {
+  switch (rc) {
+    case GB1XW_ARG: return "bad argument or reader table not ok";
+    case GB1XW_BAD_MAP: return "target map id not in the ROM table";
+    case GB1XW_OUT_OF_BOUNDS: return "block outside the target map";
+    case GB1XW_VIEWPTR: return "view pointer does not derive";
+    case GB1XW_HEADER: return "map header or tileset row unreadable";
+    case GB1XW_OBJECTS: return "object block unreadable or too many people";
+    case GB1XW_SONG: return "music row unreadable";
+    case GB1XW_WILD: return "wild data unreadable";
+    case GB1XW_SPRITESET: return "sprite set cannot be derived";
+    case GB1XW_SNAPSHOT: return "snapshot read failed";
+    case GB1XW_WRITE: return "a write was refused (snapshot restored)";
+    default: return "unknown";
+  }
+}
+
+static int do_warp1x(GbSession* s, const char* map_tok, const char* bx_tok, const char* by_tok) {
+  if (s->gen != GB_GEN1) return refuse("warp1x is Gen 1 only");
+  int map = resolve_uint(map_tok, "warp1x map");
+  int bx = resolve_uint(bx_tok, "warp1x bx");
+  int by = resolve_uint(by_tok, "warp1x by");
+  if (map < 0 || bx < 0 || by < 0) return 2;
+  if (map > 255 || bx > 127 || by > 127) {
+    fprintf(stderr, "warp1x MAP must be 0..255, BX/BY 0..127\n");
+    return 2;
+  }
+  if (!g_rom_path) { fprintf(stderr, "--op warp1x needs --rom PATH\n"); return 2; }
+  FILE* rf = fopen(g_rom_path, "rb");
+  if (!rf) return refuse("cannot open --rom file");
+  if (fseek(rf, 0, SEEK_END) != 0) { fclose(rf); return refuse("cannot seek --rom file"); }
+  long rsz = ftell(rf);
+  if (rsz <= 0) { fclose(rf); return refuse("empty --rom file"); }
+  rewind(rf);
+
+  static RomGbMap1 g;
+  static RomGbMap1X x;
+  static Gb1XBuild build;
+  static Gb1XSnap snap;
+  uint8_t old_sprites[GB1X_SPR_LEN];
+  bool ok = rgm1_open(&g, tool_rom_read, rf, (uint32_t)rsz, g_romscratch, sizeof g_romscratch) &&
+            rgm1x_open(&x, &g, g_romscratch, sizeof g_romscratch);
+  if (!ok) { fclose(rf); return refuse("rgm1_open/rgm1x_open: no Gen-1 map tables located"); }
+  if (gbs_read_field(s, gbf_off(GBF_G_RED, GBF_G1_SPRITE_STATE), old_sprites, sizeof old_sprites) != GBS_OK) {
+    fclose(rf);
+    return refuse("could not read the sprite state");
+  }
+  uint8_t old_map = 0;
+  if (gbs_read_field(s, gbf_off(GBF_G_RED, GBF_MAP_ID), &old_map, 1) != GBS_OK) {
+    fclose(rf);
+    return refuse("could not read wCurMap");
+  }
+  int rc = gb1xwarp_build(&g, &x, (uint8_t)map, (int16_t)bx, (int16_t)by, old_sprites, old_map, &build);
+  fclose(rf);
+  if (rc != GB1XW_OK) {
+    fprintf(stderr, "warp1x refused: GB1XW %d (%s)\n", rc, warp1x_reason(rc));
+    return refuse(warp1x_reason(rc));
+  }
+  GbsStatus st = GBS_OK;
+  rc = gb1xwarp_apply(s, &build, &snap, &st);
+  if (rc != GB1XW_OK) {
+    fprintf(stderr, "warp1x refused: GB1XW %d (%s) status %s\n", rc, warp1x_reason(rc), gbs_status_text(st));
+    return refuse(warp1x_reason(rc));
+  }
+  printf("WARP1X map %d block (%d,%d)\n", map, bx, by);
+  if (build.flags & GB1X_FLAG_LASTMAP_UNKNOWN) printf("WARP1X warning: no door map for this indoor map\n");
   return 0;
 }
 
@@ -1705,6 +1801,9 @@ static int apply_op(GbSession* s, const Op* o) {
   if (!strcmp(o->kind, "mapquery")) {
     return do_mapquery(s, o->a[0]);
   }
+  if (!strcmp(o->kind, "warp1x")) {
+    return do_warp1x(s, o->a[0], o->a[1], o->a[2]);
+  }
   if (!strcmp(o->kind, "warp2")) {
     return do_warp2(s, o->a[0], o->a[1], o->a[2], o->a[3]);
   }
@@ -1713,6 +1812,9 @@ static int apply_op(GbSession* s, const Op* o) {
   }
   if (!strcmp(o->kind, "warp2pa")) {
     return do_warp2p(s, o->a[0], o->a[1], GB2W_ACCEPT_SPAWN);
+  }
+  if (!strcmp(o->kind, "surfstate")) {
+    return do_surfstate(s, o->a[0]);
   }
   if (!strcmp(o->kind, "spawnflag")) {
     return do_spawnflag(s, o->a[0]);
