@@ -5,7 +5,7 @@
 Text-level structural check (pdna_gen12.c and pdna_parcel.c need tonc and do not compile on the host). Checks:
   1. pdna_gen12.c no longer touches the parcel file itself: no sf_*( ... ITEM_PARCEL_PATH ), no ITEM_PARCEL_PATH, no
      g_ed->sidecar use inside a parcel function, and it calls pcl_room / pcl_append / pcl_remove_last.
-  2. pdna_parcel.c owns a static EWRAM_BSS, 4-aligned buffer of IP_FILE_MAX + 1 bytes and never touches g_ed->sidecar.
+  2. pdna_parcel.c uses the shared EWRAM scratch (pdna_scratch.h, >= IP_FILE_MAX + 1 bytes, size-asserted) and never touches g_ed->sidecar.
   3. pcl_read validates every entry with ip_entry_ok; the writer renames a bad file aside and never unlinks the primary
      (only items.pdp.bad is unlinked, to make room for the rename); an emptied parcel is written, not unlinked.
   4. item_parcel.c's ip_entry_ok requires item != 0 and exactly one bit (the x & (x-1) test).
@@ -83,8 +83,8 @@ def check_all(gen12, pcl, ip):
     for fn in ("pcl_room(", "pcl_append(", "pcl_remove_last("):
         need(fn in gen12, "pdna_gen12.c does not call " + fn)
 
-    need(re.search(r"static\s+uint8_t\s+EWRAM_BSS\s+__attribute__\(\(aligned\(4\)\)\)\s+\w+\s*\[\s*IP_FILE_MAX\s*\+\s*1\s*\]", pcl)
-         is not None, "pdna_parcel.c has no static EWRAM_BSS aligned(4) uint8_t buf[IP_FILE_MAX + 1]")
+    need("g_pdna_scratch" in pcl and re.search(r"sizeof\s+g_pdna_scratch\s*>=\s*IP_FILE_MAX\s*\+\s*1", pcl) is not None,
+         "pdna_parcel.c does not use the shared EWRAM scratch (BFIX-B F3) with a size assert of IP_FILE_MAX + 1")
     need("g_ed" not in pcl and "sidecar" not in pcl, "pdna_parcel.c borrows g_ed / the sidecar")
     need("ITEM_PARCEL_PATH" in pcl, "pdna_parcel.c does not own the parcel path")
 
@@ -121,7 +121,7 @@ def main():
     muts = [
         ("gen12 reads items.pdp itself", lambda g, p, i: (g + '\nstatic void x(void){ sf_read_full(PDNA_XFER_DIR "/items.pdp", 0, 0, 0); }', p, i)),
         ("gen12 keeps gb_parcel_read", lambda g, p, i: (g + "\nstatic int gb_parcel_read(void){return 0;}", p, i)),
-        ("buffer leaves EWRAM", lambda g, p, i: (g, p.replace("EWRAM_BSS", ""), i)),
+        ("buffer leaves the shared EWRAM scratch", lambda g, p, i: (g, p.replace("g_pdna_scratch", "buf"), i)),
         ("module borrows the sidecar", lambda g, p, i: (g, p + "\nvoid f(void){ g_ed->sidecar; }", i)),
         ("reader skips ip_entry_ok", lambda g, p, i: (g, p.replace("ip_entry_ok(&e)", "1"), i)),
         ("writer unlinks the older .bad", lambda g, p, i: (g, p.replace("FRESULT rr = FR_DENIED;", 'FRESULT rr = FR_DENIED; f_unlink(ITEM_PARCEL_PATH ".bad");', 1), i)),

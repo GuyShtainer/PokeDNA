@@ -13423,7 +13423,7 @@ static void view_save(const char* path) {
   pdna_box_clear_carry();                          /* no mon in hand when a save opens */
   pdna_bank_clear_deletions();                     /* no stale Bank->PC deletions from a prior save */
   app_xfer_pending_drop();                        /* BACKLOG #150 S150-11 decision 11(ii): a fresh session never inherits a pending transfer */
-  if (app_can_edit()) deliver_waiting(&pcs, g_sb1, g_sb2, g_game, g_have_pc);   /* P471 H2: waiting items, Omega only, before the first box */
+  if (app_can_edit()) { hb_pause(); deliver_waiting(&pcs, g_sb1, g_sb2, g_game, g_have_pc); hb_resume(); }   /* P471 H2: waiting items, Omega only, before the first box; the load heartbeat is paused (it waits for the user) */
   rmbl_fire(RCUE_ROOM);                            /* entering the save's home "room" */
   /* app_icon_rom_open() above may have opened the user's ROM off the SD; from here on
    * it is the box paint (wallpaper staging + 30 verified icon copies + tile uploads).

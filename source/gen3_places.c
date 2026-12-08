@@ -76,7 +76,9 @@ static uint8_t filter_origin(int gamef) {
 
 bool g3_place_in_game(uint16_t loc, int gamef) {
   if (!g3_place_valid(loc)) return false;
-  if (loc >= LOC_NONE) return true;      /* NONE + EGG/TRADE/FATEFUL travel with the mon (see gen3_places.h) */
+  if (loc == LOC_NONE) return false;     /* BFIX-B: E6 flags NONE (213) as a questionable place, so the picker no longer offers it
+                                          * (a mon already stored with it still names it: g3_place_valid/name are unchanged) */
+  if (loc > LOC_NONE) return true;       /* EGG/TRADE/FATEFUL travel with the mon (see gen3_places.h) */
   bool in_range;
   switch (gamef) {
     case G3_PGAME_RS:      in_range = loc <= HOENN_END; break;

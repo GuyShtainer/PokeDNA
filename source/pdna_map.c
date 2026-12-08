@@ -54,6 +54,7 @@
 #include "pdna_app.h"
 #include "perf.h"          /* BACKLOG #73: screen-enter span, this screen had none */
 #include "rom_maplist.h"   /* P450-S5a: the whole-game scanner (the lists live in the g_entries borrow) */
+#include "pdna_scratch.h"   /* BFIX-B F3: the shared call-local buffer */
 #include "pdna_maplist.h"  /* the lists menu + list screens (generation-neutral) */
 #include "fastseek.h"      /* P450-S5a: the scan arms the ROM handle's link map */
 #include "pdna_layout.h"   /* PDNA_ML_* strings, PDNA_MV_OFF_* */
@@ -1023,7 +1024,7 @@ static bool restore_item_ball(const RomObjectEvent* o) {
  * wrong line is worse than an admitted guess. */
 static void show_npc_dialog(const RomObjectEvent* o) {
   MapViewState* v = &s_mv;
-  static char EWRAM_BSS text[512];
+  char* const text = (char*)g_pdna_scratch;   /* shared with the parcel file image: never live together (pdna_scratch.h) */
   RomDialogRef ref;
 
   if (!o->script) {
@@ -1033,7 +1034,7 @@ static void show_npc_dialog(const RomObjectEvent* o) {
   }
   rmbl_pause();
   bool got = rom_script_find_dialog(v->rc, o->script, &ref);
-  int n = got ? rom_text_decode(v->rc, ref.text_addr, text, sizeof text, 0) : -1;
+  int n = got ? rom_text_decode(v->rc, ref.text_addr, text, PDNA_SCRATCH_SZ, 0) : -1;
   rmbl_resume();
 
   if (n <= 0) {

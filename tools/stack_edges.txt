@@ -2237,4 +2237,12 @@ denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof
 
 # P470-WORDING B472: draw_footer's title legend asks the same gates the key handlers do (title_a_ok / title_sel_ok, inlined):
 # can_rename, can_boxops, and src_can_lift's can_lift / can_edit -- 5 register-dispatch sites in the one function.
-draw_footer argsites=5 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
+# P471 bfix-b: the F5/F6/F7 edits to pdna_box.c shifted register allocation in the nor-artless and delta-artless
+# links so draw_footer now loads `src` into a callee-saved register and each of the 5 dispatches follows a plain
+# `ldr r3,[r5,#off]`, which resolve_indirect_site classifies as a struct-field site (argsite count 0 there). They are
+# declared as qualified fields below; the argsites line keeps the original count for any build that still compiles them
+# as register dispatches (a stale count on either side is FATAL, so a codegen flip back is caught, not hidden).
+BoxSource.can_edit  @44 in draw_footer -> banksrc_can_edit gbsrc_can_edit app_can_edit
+BoxSource.can_boxops @88 in draw_footer -> gbsrc_can_boxops
+BoxSource.can_lift  @80 in draw_footer -> gb_can_lift_hook
+draw_footer argsites=5 nor-artless=0 delta-artless=0 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook

@@ -57,7 +57,8 @@ def check_all(dlv, box, main):
     vs = body(main, "view_save")
     d = vs.find("deliver_waiting(")
     need(d > 0, "view_save does not call deliver_waiting")
-    need("if (app_can_edit()) deliver_waiting(" in vs, "deliver_waiting is not under app_can_edit()")
+    need("if (app_can_edit()) { hb_pause(); deliver_waiting(" in vs, "deliver_waiting is not under app_can_edit() with the load heartbeat paused")
+    need("deliver_waiting(&pcs, g_sb1, g_sb2, g_game, g_have_pc); hb_resume(); }" in vs, "the load heartbeat is not resumed after deliver_waiting")
     need(vs.find("BoxSource pcs = pc_box_source();") < d < vs.find("pdna_box(&pcs)"), "deliver_waiting is not between pcs and the first pdna_box")
 
     hg = body(box, "hand_give")
@@ -79,7 +80,8 @@ def main():
         ("remove the entry before the commit", lambda d, b, m: (d.replace("    bool done = false;", "    ip_remove(&p, from); bool done = false;", 1), b, m)),
         ("drop_entry before the done check", lambda d, b, m: (d.replace("    if (!done) {", "    drop_entry(&p, from);\n    if (!done) {", 1)
                                                                 .replace("    drop_entry(&p, from);                    /*", "    (void)0;                    /*", 1), b, m)),
-        ("drop the app_can_edit gate", lambda d, b, m: (d, b, m.replace("if (app_can_edit()) deliver_waiting(", "deliver_waiting(", 1))),
+        ("drop the app_can_edit gate", lambda d, b, m: (d, b, m.replace("if (app_can_edit()) { hb_pause(); deliver_waiting(", "{ hb_pause(); deliver_waiting(", 1))),
+        ("heartbeat not paused (glyph stamps the panel)", lambda d, b, m: (d, b, m.replace("{ hb_pause(); deliver_waiting(", "{ deliver_waiting(", 1))),
         ("deliver after the first box", lambda d, b, m: (d, b, m.replace("deliver_waiting(&pcs", "pdna_box(&pcs); deliver_waiting(&pcs", 1))),
         ("put_bag skips the cross", lambda d, b, m: (d.replace("app_journal_cross();", "", 1), b, m)),
         ("put_pc skips the cross", lambda d, b, m: (d[:d.index("put_pc")] + d[d.index("put_pc"):].replace("app_journal_cross();", "", 1), b, m)),
