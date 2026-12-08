@@ -43,7 +43,7 @@ def before(text, first, second):
     return a >= 0 and text.find(second, a + len(first)) > a
 
 
-def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False):
+def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None, zscale="zoom_in == (gb_scale_mode != 0)"):
     print(f"{tag}:")
     src = path.read_text()
     entry, view = body(f"pdna_gbmap_gen{n}", src), body(f"gbmap{n}_view", src)
@@ -68,10 +68,10 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False):
     check("_do_place(" not in view, "the view itself never runs the place tail (its frame is gone first)")
 
     # zoom
-    check(re.search(r"if \(k & \(KEY_L \| KEY_R\)\) \{ " + zoom + r"\(&gs, \(k & KEY_R\) != 0\); continue; \}", view)
-          is not None, "L/R call the zoom helper, R = in")
+    zcall = zcall or (r"if \(k & \(KEY_L \| KEY_R\)\) \{ " + zoom + r"\(&gs, \(k & KEY_R\) != 0\); continue; \}")
+    check(re.search(zcall, view) is not None, "L/R call the zoom helper, R = in")
     check("gbscr_toggle_scale" not in view, "the view never toggles the scale itself")
-    check("snd_deny()" in zfn and "gbscr_toggle_scale(gs)" in zfn and "zoom_in == (gb_scale_mode != 0)" in zfn,
+    check("snd_deny()" in zfn and "gbscr_toggle_scale(gs)" in zfn and zscale in zfn,
           "the zoom helper refuses at an end and otherwise steps the scale")
     check("PDNA_GBSCR_ACT_SIZE" not in src, "SIZE is in no legend")
     check("if (k & (KEY_L | KEY_R)) continue;" in view and before(view, "placing = true;", "if (k & (KEY_L | KEY_R)) continue;"),
@@ -94,7 +94,10 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False):
 
 
 gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_pan_to", "pan", "gbmap_follow")
-gen("Gen 2", P2, 2, "gbmap2_zoom", "gbjump2_next", "gbmap2_pan_to", "pan", "gbmap2_follow", lists=True)
+# P472-Z1-A: Gen 2's zoom helper also steps the screen-local 1/2 and 1/4 levels (pinned in host_p472z1_sites_test.py)
+gen("Gen 2", P2, 2, "gbmap2_zoom", "gbjump2_next", "gbmap2_pan_to", "pan", "gbmap2_follow", lists=True,
+    zcall=r"if \(k & \(KEY_L \| KEY_R\)\) \{[^}]*gbmap2_zoom\(&gs, &st, meta_cache, \(k & KEY_R\) != 0\);[^}]*continue;",
+    zscale="gb_scale_mode != 0")
 
 print("page:")
 pg = PI.read_text()
