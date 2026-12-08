@@ -346,6 +346,17 @@ static void case_chain(const Env* e) {
     free(b);
   }
   chk(who, "outdoor target from indoor save: wLastMap unchanged", a[F(GBF_LAST_MAP)] == e->sav[F(GBF_LAST_MAP)]);
+  /* outdoor -> outdoor keeps wLastMap too (kills "set for any target") */
+  uint8_t* oo = place(e, a, 0x01, 10, 9, GB1XW_OK, "chain outdoor-outdoor", NULL, &w);
+  if (oo) { chk(who, "outdoor -> outdoor: wLastMap unchanged", oo[F(GBF_LAST_MAP)] == a[F(GBF_LAST_MAP)]); free(oo); }
+  /* a map with wild WATER data: the water block must be written (the grass-only maps above cannot tell) */
+  { uint8_t wm = 0xFF;
+    for (unsigned m = 0; m < e->x1.outdoor_maps && wm == 0xFF; m++) {
+      GbMap1Wild ww; if (rgm1x_wild(&e->x1, (uint8_t)m, &ww) && ww.water_n) wm = (uint8_t)m;
+    }
+    chk(who, "found an outdoor map with water encounters", wm != 0xFF);
+    if (wm != 0xFF) { uint8_t* wr = place(e, e->sav, wm, 0, 0, GB1XW_OK, "chain water map", NULL, &w);
+      if (wr) { verify_state(e, wr, e->sav, wm, 0, 0, "chain water map"); free(wr); } } }
   free(a); free(w.img);
 }
 
