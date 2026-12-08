@@ -2,6 +2,7 @@
  * See gen3_places.h for where every id range comes from. Pure C. */
 #include "gen3_places.h"
 #include "data_tables.h"   /* pk_location_name — read in ROM, never copied */
+#include "gen3_legality2.h" /* g3_mapsec_writable: the per-game met-place lookup */
 
 #include <string.h>
 
@@ -55,16 +56,39 @@ int g3_game_filter_for(uint8_t metgame) {
   }
 }
 
+/* Fallback for a link without the legality module (tests/host_places_test.c): no per-game
+ * table, so every in-range id passes. The real build links gen3_legality2.c, whose strong
+ * definition wins, and the picker then offers only ids the E6 met-place check accepts. */
+__attribute__((weak)) bool g3_mapsec_writable(uint8_t metgame, uint8_t loc) {
+  (void)metgame; (void)loc;
+  return true;
+}
+
+/* The origin byte a game filter stands for (RS = Ruby/Sapphire share one table), 0 for ALL. */
+static uint8_t filter_origin(int gamef) {
+  switch (gamef) {
+    case G3_PGAME_RS:      return 2;
+    case G3_PGAME_EMERALD: return 3;
+    case G3_PGAME_FRLG:    return 4;
+    default:               return 0;
+  }
+}
+
 bool g3_place_in_game(uint16_t loc, int gamef) {
   if (!g3_place_valid(loc)) return false;
-  if (g3_region_of(loc) == G3_RGN_SPECIAL) return true;   /* markers travel with the mon */
+  if (loc >= LOC_NONE) return true;      /* NONE + EGG/TRADE/FATEFUL travel with the mon (see gen3_places.h) */
+  bool in_range;
   switch (gamef) {
-    case G3_PGAME_RS:      return loc <= HOENN_END;
-    case G3_PGAME_EMERALD: return loc <= HOENN_END ||
-                                  (loc >= EX_HOENN_LO && loc <= EX_HOENN_HI);
-    case G3_PGAME_FRLG:    return loc >= HOENN_END + 1 && loc <= SEVII_END;
+    case G3_PGAME_RS:      in_range = loc <= HOENN_END; break;
+    case G3_PGAME_EMERALD: in_range = loc <= HOENN_END ||
+                                      (loc >= EX_HOENN_LO && loc <= EX_HOENN_HI); break;
+    case G3_PGAME_FRLG:    in_range = loc >= HOENN_END + 1 && loc <= SEVII_END; break;
     default:               return true;
   }
+  /* Same lookup the E6 check uses (gen3_legality2.c): a place no map of the game carries is a
+   * QUESTIONABLE mon, so it is not offered. NONE (213) is the one id still offered although
+   * E6 flags it: tests/host_places_test.c pins "NONE exists for every game" (open decision). */
+  return in_range && g3_mapsec_writable(filter_origin(gamef), (uint8_t)loc);
 }
 
 /* ---- search: the species picker's two rules, kept in step ---- */

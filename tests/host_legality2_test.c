@@ -1,6 +1,6 @@
 /* Host test for the Legality V2 check catalogue (gen3_legality2.c).
  *   cc -std=c11 -DPDNA_HOST_TEST -I source tests/host_legality2_test.c source/gen3_save.c source/gen3_mon.c \
- *      source/gen3_box.c source/gen3_legality2.c source/gen3_legality_avail.c source/evolutions.c \
+ *      source/gen3_box.c source/gen3_legality2.c source/gen3_legality_avail.c source/gen3_places.c source/evolutions.c \
  *      source/encounters.c source/statics.c source/gen3_edit.c source/gen3_daycare.c source/data_tables.c \
  *      source/ui_font.c -o /tmp/hl2
  *   /tmp/hl2 /path/to/Emerald.sav /path/to/Ruby.sav ...
@@ -28,6 +28,7 @@
 #include "gen3_mon.h"
 #include "gen3_box.h"
 #include "gen3_edit.h"
+#include "gen3_places.h"
 #include "gen3_legality2.h"
 #include "data_tables.h"
 #include "ui_font.h"
@@ -662,6 +663,31 @@ static void met_place_pins(void) {
   R = e6_check(&x, 3, 0xBD, 1);  want_absent(&R, E6_TEXT, "Emerald Unown: E6 is FRLG only");
 }
 
+/* F4: the editor's place picker (g3_place_in_game, via the game filter its picker opens on) and
+ * the E6 check share one lookup, so every ordinary place the picker offers a mon of game g
+ * passes E6 for that game. Left out of the walk: NONE (213) and the EGG/TRADE/FATEFUL markers,
+ * which the picker offers for every game by design. */
+static void picker_pins(void) {
+  Fix x; Pk2Report R;
+  int offered[6] = {0};
+  for (uint8_t g = 1; g <= 5; g++) {
+    int gf = g3_game_filter_for(g);
+    for (unsigned loc = 0; loc < 213; loc++) {
+      if (!g3_place_in_game((uint16_t)loc, gf)) continue;
+      offered[g]++;
+      R = e1_check(&x, 1, g, (uint8_t)loc, 10);
+      want_absent(&R, E1_TEXT, "a place the picker offers passes the met-place check");
+    }
+    CHECK(offered[g] > 40, "the picker still offers a real list of places per game");
+  }
+  /* the ids the review found offered-but-flagged are gone */
+  CHECK(!g3_place_in_game(0x40, G3_PGAME_EMERALD) && !g3_place_in_game(0x47, G3_PGAME_RS), "Emerald 0x40 / RS 0x47 not offered");
+  CHECK(!g3_place_in_game(0x63, G3_PGAME_FRLG) && !g3_place_in_game(0xB8, G3_PGAME_FRLG), "FRLG 0x63 / 0xB8 not offered");
+  CHECK(g3_place_in_game(0x42, G3_PGAME_RS) && !g3_place_in_game(0x42, G3_PGAME_EMERALD),
+        "0x42 is Ruby/Sapphire's, not Emerald's: each filter reads its own game's table");
+  CHECK(g3_place_in_game(0x3A, G3_PGAME_EMERALD) && g3_place_in_game(0xBD, G3_PGAME_FRLG), "Battle Frontier / Liptoo still offered");
+}
+
 /* ---- main ----------------------------------------------------------------- */
 
 int main(int argc, char** argv) {
@@ -699,6 +725,8 @@ int main(int argc, char** argv) {
   avail_pins();
   printf("\n== E1/E6 met-place pins ==\n");
   met_place_pins();
+  printf("\n== F4: picker offers only places E6 accepts ==\n");
+  picker_pins();
   for (int i = 0; i < g_ntally; i++) {
     CHECK(strcmp(g_tally[i].text, E1_TEXT) != 0, "golden gate: zero E1 on the corpus");
     CHECK(strcmp(g_tally[i].text, E6_TEXT) != 0, "golden gate: zero E6 on the corpus");
