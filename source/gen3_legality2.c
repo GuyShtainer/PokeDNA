@@ -44,6 +44,37 @@
 #define MAPSEC_SAFARI_RSE   0x39
 #define MAPSEC_SAFARI_FRLG  0x88
 
+/* E1 — which MAPSEC ids each game can WRITE as a met location. A caught or hatched mon
+ * takes the region_map_section of the map the player stands on, so the writable set is
+ * the set of sections used by that game's maps. One bit per id 0x00..0xD5 (28 bytes
+ * each); built from the decomp map tables [C]: pokeruby data/maps/<map>/map.json
+ * "region_map_section" with ids from src/data/region_map/region_map_sections.json order
+ * (RS), pokeemerald include/constants/region_map_sections.h (E), pokefirered
+ * region_map_sections.json order (FRLG; Pallet Town 0x58, Safari 0x88). Committed as
+ * numbers: tools/gen_legality.py reads decomp excerpts, not the ROM, and these sets are
+ * not ROM-derived. RS covers both Ruby and Sapphire (one map table). */
+static const uint8_t k_mapsec_rs[28] = {
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0xD7, 0xFF, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t k_mapsec_e[28] = {
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7A, 0xD7, 0xFF, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0xFF, 0x1F, 0x00};
+static const uint8_t k_mapsec_frlg[28] = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xE7, 0xFF,
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC7, 0xFF, 0xFE, 0x1F, 0x00, 0x00, 0x00};
+#define MAPSEC_MAX_WRITABLE 0xD5
+
+/* E6 — Tanoby Ruins. FRLG picks each chamber Unown's letter per land slot
+ * (src/wild_encounter.c sUnownLetterSlots, GenerateWildMon) and builds a PID whose
+ * GET_UNOWN_LETTER matches (include/pokemon.h). One mask per chamber, bit n = letter n
+ * (0 = A .. 25 = Z, 26 = !, 27 = ?), in map order Monean, Liptoo, Weepth, Dilford,
+ * Scufib, Rixy, Viapois = MAPSEC 0xBC..0xC2 in FRLG. */
+#define MAPSEC_TANOBY_FIRST 0xBC
+#define MAPSEC_TANOBY_COUNT 7
+#define SPECIES_UNOWN       201   /* internal id == national below 252 */
+static const uint32_t k_tanoby_letters[MAPSEC_TANOBY_COUNT] = {
+  0x08000001u, 0x0010408Cu, 0x00042110u, 0x00038A00u, 0x01080460u, 0x00E01002u, 0x06000000u};
+
 /* Record offsets used for the fields PkMon does not (and should not) decode:
  * the raw nickname/OT bytes, which we need UNDECODED because the interesting
  * values are outside gen3_decode_char's Latin range. */
@@ -259,6 +290,36 @@ static void check_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * compatibility, egg-move-only moves) is the moves hook's job — doc §3 C. */
 }
 
+/* E1 + E6 (SUSPECT only). Skipped: Colosseum/XD, fateful (event) mons, unhatched eggs, and
+ * the 0xFD/0xFE/0xFF markers. A hatched mon IS checked, against every game's set (see below). */
+static void check_met_place(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  if (!m || !f || !R) return;
+  if (f->is_gc || f->fateful || f->is_egg || m->metLocation > MAPSEC_MAX_WRITABLE) return;
+  if (m->metGame < 1 || m->metGame > 5) return;       /* "Unusual origin game" owns it */
+  const uint8_t* set = (m->metGame >= 4) ? k_mapsec_frlg
+                     : (m->metGame == 3) ? k_mapsec_e : k_mapsec_rs;
+  uint8_t byte = (uint8_t)(m->metLocation >> 3), bit = (uint8_t)(1u << (m->metLocation & 7));
+  bool ok = (set[byte] & bit) != 0;
+  /* A HATCHED mon's origin game is the game that LAID the egg; the egg can be traded and
+   * hatched in any game, and the hatch takes the hatching map's section (egg_hatch.c
+   * :388-389). Measured: Guy's Ruby save holds a FireRed-origin Tyranitar hatched in
+   * Mauville (0x09). So a hatched mon passes if ANY game can write that place. */
+  if (f->is_hatched)
+    ok = ((k_mapsec_rs[byte] | k_mapsec_e[byte] | k_mapsec_frlg[byte]) & bit) != 0;
+  if (!ok)
+    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Met where its game has no place.");
+
+  if (m->metGame >= 4 && m->species == SPECIES_UNOWN &&
+      m->metLocation >= MAPSEC_TANOBY_FIRST &&
+      m->metLocation < MAPSEC_TANOBY_FIRST + MAPSEC_TANOBY_COUNT) {
+    uint32_t p = m->personality;
+    uint32_t letter = ((((p >> 24) & 3u) << 6) | (((p >> 16) & 3u) << 4) |
+                       (((p >> 8) & 3u) << 2) | (p & 3u)) % 28u;
+    if (!((k_tanoby_letters[m->metLocation - MAPSEC_TANOBY_FIRST] >> letter) & 1u))
+      pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Wrong Unown for this chamber.");
+  }
+}
+
 static void check_met(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (m->metLevel > f->level) pk2_add(R, PK2_CAT_MET, PK2_INVALID, "Met level above current level");
   if (m->metLevel > 100)      pk2_add(R, PK2_CAT_MET, PK2_INVALID, "Met level above 100");
@@ -296,6 +357,7 @@ static void check_met(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     else if (met_safari && m->pokeball != G3_BALL_SAFARI && !f->is_hatched)
       pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Safari Zone catch, wrong Ball");
   }
+  check_met_place(m, f, R);
 }
 
 /* Egg coherence — doc §3 F. Every INVALID here cites CreateEgg/SetInitialEggData
