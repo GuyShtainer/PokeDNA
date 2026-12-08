@@ -196,7 +196,8 @@
 # P470-WORDING (2026-12-02): +1 count-only caller on every variant, draw_footer (the title legend asks can_rename/can_boxops/can_lift/can_edit, declared as its own argsites line at the end of this file); each of the four max lines +1.
 # P472-M1 (2026-12-08): the Gen-1/Gen-2 info fill + view split add 3 count-only callers (gbmap1_view, rgm1_objects, gbmap2_info/rgm2_events net); artless 64 -> 67 (measured 67), delta artless 66 -> 70. The plain nor line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 count-only declarations, gbml2_scan's progress callback and rgm2_trainer's two register-dispatch read sites (both declared at the file end); artless 67 -> 69 (measured).
-count-only-max 69 variant=nor artless=1
+# P472-B1-A (2026-12-08): +2 count-only callers (rgm1_header_raw, rgm1x_open second site); artless 69 -> 71 (measured).
+count-only-max 71 variant=nor artless=1
 count-only-max 64 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
@@ -2289,3 +2290,10 @@ rgm2_events argsites=4 -> gbmap2_sd_read fused_gb_slice_read
 
 # P472-T2: gbmap2_view's two ROM-read dispatches (the walkability probe), both gbmap2_sd_read in the SD build and fused_gb_slice_read in delta.
 gbmap2_view argsites=2 -> gbmap2_sd_read fused_gb_slice_read
+# P472-B1-A (2026-12-08): the Gen-1 map screen's cross-map place reaches gb1xwarp_build (gb1_warp.c) and the rgm1x_* readers (rom_gbmap.c),
+# which read through the same RomGbMap1.read@0 the map view uses (reader = gbmap_sd_read / fused_gb_slice_read), plus the file-local
+# one_hit scan helper (Scan.read@0) and two parameter-dispatch sites (rgm1_header_raw, rgm1x_open's second site).
+RomGbMap1.read @0 in gb1xwarp_build,rgm1_tileset_row,rgm1x_open,rgm1x_song,rgm1x_sprite_set,rgm1x_wild -> gbmap_sd_read fused_gb_slice_read
+Scan.read @0 in one_hit,xscan -> gbmap_sd_read fused_gb_slice_read
+rgm1_header_raw argsites=1 -> gbmap_sd_read fused_gb_slice_read
+rgm1x_open argsites=1 -> gbmap_sd_read fused_gb_slice_read

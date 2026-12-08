@@ -78,7 +78,7 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False):
           "L/R are inert while placing")
 
     # SEL jump
-    check(re.search(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&jump, st\.vbx, st\.vby, &tx, &ty\)\) \(void\)" + jump_t, view)
+    check(re.search(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&jump, st\.vbx, st\.vby, &tx, &ty\)\) (?:\(void\))?" + jump_t, view)
           is not None, "SEL jumps the view home/away")
     check(re.search(r"if \(k & KEY_SELECT\) \{[^}]*" + jumpfn + r"\(&cjump, cur_bx, cur_by[^}]*" + follow, view, re.S)
           is not None, "SEL while placing jumps the cursor and the view follows")
@@ -93,7 +93,7 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False):
     check("PDNA_GBMAP_HINT_ZOOM" in src, "the L/R ZOOM hint is painted beside the pan hint")
 
 
-gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_pan_to", "pan", "gbmap_follow")
+gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_jump_to", "pan", "gbmap_follow")
 gen("Gen 2", P2, 2, "gbmap2_zoom", "gbjump2_next", "gbmap2_pan_to", "pan", "gbmap2_follow", lists=True)
 
 print("page:")
