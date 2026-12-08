@@ -159,3 +159,6 @@ __pycache__/
 *.sa[0-9]
 *.sav.*
 *.state
+
+# save-state library (game RAM; never published) -- docs/kb/save-state-library.md in gba-toolkit
+/states/
