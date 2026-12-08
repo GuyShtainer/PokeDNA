@@ -78,7 +78,9 @@ fi
 # 2026-12-07 Guy: the ceiling is an art-leak tripwire, not a load limit; 990000 -> 1000000 (still far under a 50 KB leak).
 # 2026-12-08 P471 G2-2 (Guy 2026-12-07 rule): Decor is reachable from the Bag; the savesd vehicle measured 1,002,996 B (stock artless 999,764 B): 1000000 -> 1010000, still trips on a 50 KB art leak.
 # 2026-12-08 P471 H: delivery panel; a 50 KB art leak still trips: 1010000 -> 1020000.
-MAX_GBA_BYTES=1020000
+# 2026-12-08 P472 W1 (S0 strings, X2 GB ROM readers +5.1 KB, X1 risky-map +0.9 KB, T2 Gen-2 place mode +2.7 KB, all code):
+# main reached ~1,020,500 B; W2-W5 add more GB screens: 1020000 -> 1040000, still trips on a 50 KB art leak.
+MAX_GBA_BYTES=1040000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
