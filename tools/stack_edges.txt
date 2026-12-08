@@ -2225,12 +2225,12 @@ fw_prog argsites=1 -> fuse_progress
 # pcp_open_party_strip's first statement returns on is_bank (pdna_box.c). The PC path
 # (main > ... > pdna_box > pcp_open_party_strip, is_bank false) is NOT under pdna_bank_show
 # and stays counted. If either line moves the walker fails loudly: update the line number.
-denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_box.c:4830 token=if (src->is_bank) { snd_deny(); return; }
+denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_box.c:4840 token=if (src->is_bank) { snd_deny(); return; }
 denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_bank.c:1128 token=s.is_bank    = true;
 # Second false Bank edge, same pattern: pdna_box's carry-mode PARTY-tab A press opens
 # party_strip_overlay directly (pdna_box.c, the call right under this guard), and the guard
 # requires !src->is_bank. Same pdna_bank.c proof (the Bank's source is_bank = true).
-denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5254 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
+denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5264 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
 denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_bank.c:1128 token=s.is_bank    = true;
 
 # P470-WORDING B472: draw_footer's title legend asks the same gates the key handlers do (title_a_ok / title_sel_ok, inlined):
