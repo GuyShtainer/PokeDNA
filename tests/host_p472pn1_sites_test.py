@@ -97,7 +97,7 @@ MUTANTS = {
     "no-viewport-restore-gen2": ("pdna_gbmap2.c", "    (void)gbmap2_pan_to(gs, st, h->meta, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */\n", ""),
     "no-viewport-restore-gen1": ("pdna_gbmap.c", "    (void)gbmap_pan_to(gs, st, h->maptiles, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */\n", ""),
     "gen3-loses-tte_erase_screen": ("pdna_maplist.c", "  else tte_erase_screen();\n", "  else {}\n"),
-    "gen3-calls-erase-hook": ("pdna_map.c", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask };", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, 0 /* erase */, 0 };"),
+    "gen3-calls-erase-hook": ("pdna_map.c", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, 0, mlp_put };", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, mlp_back, mlp_put };"),
 }
 if "--mutants" in sys.argv:
     print("mutants:")
