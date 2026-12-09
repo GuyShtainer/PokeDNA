@@ -150,7 +150,8 @@ GB_SCREENS = ["pdna_gbbag.c", "pdna_gbclock.c", "pdna_gbdaycare.c", "pdna_gbdex.
 STAY = {"xferup", "xferdown", "bank-down", "exit", "gbclock clear"}   # B481: a footer change writes every held edit at once
 HOLD = {"boxname", "move", "release", "release-all", "dup", "daycare-put", "create", "bag", "gbclock reset", "gbclock clear",
         "gbclock shift", "daycare-take", "daycare-egg", "daycare-edit", "gb1 teleport", "gb1 teleport undo", "gbflags", "fly",
-        "trainer", "dex", "hof edit", "hof clear", "hof setcount", "hof add", "hof delete"}
+        "trainer", "dex", "hof edit", "hof clear", "hof setcount", "hof add", "hof delete",
+        "map flags"}   # P472-B1-B: Gen-1 map marker flips hold and commit once per visit
 
 
 def tags(texts: dict[str, str], fn: str) -> set[str]:
