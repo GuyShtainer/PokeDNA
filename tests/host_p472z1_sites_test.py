@@ -76,7 +76,9 @@ print("steps (a tap is one block, a hold scales):")
 check(re.search(r"const int sstep = fresh \? 1 : \(1 << st\.zlv\);", view) is not None, "sstep = fresh ? 1 : 1 << level")
 check(all(re.search(p, view) for p in (r"nvbx -= sstep;", r"nvbx \+= sstep;", r"nvby -= sstep;", r"nvby \+= sstep;")),
       "the viewport pan uses sstep in all four directions")
-check(all(re.search(p, view) for p in (r"ncx -= sstep;", r"ncx \+= sstep;", r"ncy -= sstep;", r"ncy \+= sstep;")),
+check(all(re.search(p, view) for p in (r"ncx -= sstep;", r"ncx \+= sstep;", r"ncy -= sstep;", r"ncy \+= sstep;"))
+      or all(re.search(p, view) for p in (r"gbmap2_step\(cur_bx, -sstep,", r"gbmap2_step\(cur_bx, sstep,",   # P472-B2-A: seam-aware stepping
+                                           r"gbmap2_step\(cur_by, -sstep,", r"gbmap2_step\(cur_by, sstep,")),
       "the place cursor uses sstep in all four directions")
 check(not re.search(r"(nvb|ncx|ncy)[xy]?\s*(--|\+\+)", view) and not re.search(r"\b(nvbx|nvby|ncx|ncy)(--|\+\+)", view),
       "no unscaled one-block step is left in the view")

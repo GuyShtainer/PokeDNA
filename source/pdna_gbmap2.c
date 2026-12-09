@@ -12,7 +12,8 @@
 #include "pdna_gbmap2.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist.h"   /* P472-M1 part B: the Gen-2 map lists */
-#include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core */
+#include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core; P472-B2: the cross-map build/apply */
+#include "gb_riskymap.h"     /* P472-B2: the save-state warnings and the road table */
 #include "rom_gbmap2.h"
 #include "gb_lz.h"
 #include "gb_mapzoom.h"      /* P472-Z1-A: the 1/2 and 1/4 zoom-out downsample */
@@ -150,6 +151,11 @@ typedef struct {
    * violated by colour alone). */
   uint8_t         palmap[128];
   bool            placing;   /* P472-M1: the L/R zoom hint is left off while the place cursor owns the pad */
+  /* P472-B2: a seam crossing reloads the new map's tileset into the SAME arena-tail buffers. */
+  uint8_t*        meta_buf;      /* the scratch / blockset cache (scratch_len B)   */
+  uint8_t*        gfx_buf;       /* the decompressed GFX cache                    */
+  uint32_t        scratch_len;
+  bool            dead;          /* a switch failed AND the old map could not be reloaded: leave the view */
 } GbMap2State;
 #define GBMAP2_ZOOM_HINT_COL 10   /* "D-PAD PAN" takes columns 0..8, "L/R ZOOM" 10..17 of 20 */
 
@@ -254,6 +260,8 @@ static uint16_t gbmap2_zoom_tile(GbMap2State* st, uint8_t block_id, const uint8_
  * leaves a glyph of the longer text behind). While placing, L/R are inert, so only the level is named. */
 static const char k_gm2_zl_idle[3][9] = { PDNA_GBMAP_HINT_ZOOM, "L/R 1/2 ", "L/R 1/4 " };   /* S0-MOVE: level names, 8 glyphs */
 static const char k_gm2_zl_place[3][9] = { "", "ZOOM 1/2", "ZOOM 1/4" };                    /* S0-MOVE */
+/* P472-B2 (S0-MOVE): the shown map's id, Gen-2 form (group.number); at most 9 glyphs. */
+static const char k_gm2_hud_fmt[] = "MAP %u.%u";   /* S0-MOVE */
 static const char* gbmap2_zoom_label(const GbMap2State* st) {
   int z = st->zlv > GBMAP2_ZMAX ? GBMAP2_ZMAX : st->zlv;
   return st->placing ? k_gm2_zl_place[z] : k_gm2_zl_idle[z];
@@ -291,6 +299,9 @@ static void gbmap2_paint(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cach
       gbscr_cell(gs, sx, sy, GBSCR_SRC_MAPTILES, (uint8_t)(blob_tile & 0xFFu));
     }
   }
+  char hud[12];   /* P472-B2: the shown map's id (it can be a neighbour of the save's own map) */
+  siprintf(hud, k_gm2_hud_fmt, (unsigned)st->map.group, (unsigned)st->map.number);
+  gbscr_text(gs, 0, 0, hud);
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
   gbscr_text(gs, GBMAP2_ZOOM_HINT_COL, GBSCR_ROWS - 1, gbmap2_zoom_label(st));
 }
@@ -386,8 +397,9 @@ static bool gbjump2_next(GbJump2* j, int cx, int cy, int* tx, int* ty) {
 typedef struct {
   bool     want;           /* A confirmed a cursor block */
   bool     not_walkable;   /* the block's collision says a wall (advisory warning only) */
-  uint8_t  group, number;  /* the save's own current map (in-map placement only) */
-  uint16_t width, height;  /* that map's size in BLOCKS (rgm2_map) */
+  uint8_t  group, number;  /* the map the cursor stood on (the target map; a neighbour when a seam was crossed) */
+  uint8_t  save_group, save_number;   /* P472-B2: the save's own current map (the in-map / cross-map test) */
+  uint16_t width, height;  /* the target map's size in BLOCKS (rgm2_map) */
   int      bx, by;         /* the target BLOCK coordinate */
   bool     lists;          /* START: the view closed to open the map lists (P472-M1 part B) */
 } GbMap2Pick;
@@ -401,6 +413,242 @@ static bool gbmap2_block_not_walkable(const GbMap2State* st, int bx, int by) {
   if (!st->g.read(st->g.ctx, st->map.blocks_off + (uint32_t)by * st->map.width + (uint32_t)bx, &blk, 1))
     return false;
   return rgm2_block_walkable(&st->g, &st->ts, blk, &walkable) && !walkable;
+}
+
+/* ---------------------------------------------------------------- P472-B2: seams
+ * Crossing a map edge that has a connection swaps the shown map to the neighbour at the landed block
+ * (pdna_map.c :1696-1745, :424-443, as the Gen-1 screen does); an edge with none stops. */
+enum { GBSEAM2_NONE = 0, GBSEAM2_OK, GBSEAM2_OFF };
+
+/* The map's id as one number, group << 8 | number: the home / away jumps remember which map a spot is on. */
+static uint16_t gbmap2_mid(uint8_t group, uint8_t number) { return (uint16_t)(((unsigned)group << 8) | number); }
+/* Is the shown map the map (group, number)? */
+static bool gbmap2_on(const GbMap2State* st, uint8_t group, uint8_t number) {
+  return st->map.group == group && st->map.number == number;
+}
+
+/* The record index of direction `dir` (GBMAP_SEAM_*) in m->conn[], or -1 when the map has none.
+ * Records are stored N,S,W,E; the mask bits are N 3, S 2, W 1, E 0. */
+static int gbmap2_conn_index(const GbMap2Map* m, int dir) {
+  static const uint8_t bit[4] = { 3, 2, 1, 0 };
+  int idx = 0;
+  for (int d = 0; d < 4; d++) {
+    if (!(m->conn_mask & (1u << bit[d]))) continue;
+    if (d == dir) return idx < m->nconn ? idx : -1;
+    idx++;
+  }
+  return -1;
+}
+
+/* One crossing: the block (sbx,sby) of the shown map steps off its `dir` edge. On GBSEAM2_OK `nm` is the
+ * neighbour and (*lbx,*lby) the landed block, checked against the TARGET map's own size (the step-coordinate
+ * landing is 8-bit and wraps); GBSEAM2_OFF = the connection lands off the neighbour; GBSEAM2_NONE = no
+ * connection (or an unreadable neighbour): the edge stops. */
+static int gbmap2_seam_cross(const GbMap2State* st, int dir, int sbx, int sby, GbMap2Map* nm, int* lbx, int* lby) {
+  int i = gbmap2_conn_index(&st->map, dir);
+  uint8_t ox = 0, oy = 0;
+  if (i < 0 || !rgm2_map(&st->g, st->map.conn[i].group, st->map.conn[i].number, nm)) return GBSEAM2_NONE;
+  if (!gbmap_seam_land((uint8_t)dir, st->map.conn[i].y, st->map.conn[i].x, (uint8_t)(sbx * 2), (uint8_t)(sby * 2),
+                       nm->width, nm->height, &ox, &oy)) return GBSEAM2_OFF;
+  *lbx = ox >> 1; *lby = oy >> 1;
+  if (*lbx >= nm->width || *lby >= nm->height) return GBSEAM2_OFF;
+  return GBSEAM2_OK;
+}
+
+/* Load what the shown map's tileset needs into the arena-tail buffers: the whole GFX, the colour palettes (they use
+ * the scratch BEFORE the blockset overwrites it), then the blockset. false = a step failed; the caches are unusable. */
+static bool gbmap2_load_tileset(GbMap2State* st) {
+  if (st->ts.gfx_off >= st->g.size) return false;
+  uint32_t gfx_len = gb_lz_decode(st->g.read, st->g.ctx, st->ts.gfx_off, st->g.size - st->ts.gfx_off,
+                                  st->gfx_buf, GBMAP2_GFX_CACHE_BYTES);
+  st->colour_ok = gbmap2_colour_setup(st, st->meta_buf, st->scratch_len) ? 1 : 0;
+  bool meta_ok = st->ts.meta_len > 0 && st->ts.meta_len <= st->scratch_len &&
+                 st->g.read(st->g.ctx, st->ts.meta_off, st->meta_buf, st->ts.meta_len);
+  if (gfx_len == 0 || !meta_ok) return false;
+  st->gfx = st->gfx_buf; st->gfx_n = (uint16_t)(gfx_len / 16u);
+  return true;
+}
+
+/* Point the shell at the tiles of the current level and at the colour of the loaded tileset. */
+static void gbmap2_bind_tiles(GbScreen* gs, GbMap2State* st) {
+  if (st->zlv > 0) { gs->cache.maptiles = st->zc.tiles; gs->cache.maptiles_n = (uint16_t)GBMZ_MAX_TILES; }
+  else             { gs->cache.maptiles = st->gfx;      gs->cache.maptiles_n = st->gfx_n; }
+  gs->cache.maptiles_pal    = st->colour_ok ? st->colour_pal : 0;
+  gs->cache.maptiles_palidx = st->colour_ok ? st->colour_palidx : 0;
+}
+
+/* Show the map `nm`: reload its tileset in place, restart the reduced-tile cache (it holds the OLD tileset's tiles),
+ * put the viewport at the north-west corner and repaint. false = the new map could not be loaded: the OLD map is
+ * reloaded and stays up (st->dead when even that fails; the caller must then leave the view). */
+static bool gbmap2_switch_map(GbScreen* gs, GbMap2State* st, const GbMap2Map* nm) {
+  const GbMap2Map om = st->map;
+  const GbMap2Tileset ots = st->ts;
+  GbMap2Tileset nts;
+  bool ok = rgm2_tileset(&st->g, nm->tileset_id, &nts);
+  if (ok) { st->map = *nm; st->ts = nts; ok = gbmap2_load_tileset(st); }
+  if (!ok) { st->map = om; st->ts = ots; if (!gbmap2_load_tileset(st)) st->dead = true; }
+  gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, st->zlv);
+  gbmap2_bind_tiles(gs, st);
+  if (!ok) return false;
+  st->vbx = 0; st->vby = 0;
+  gbmap2_load_viewport_blocks(st);
+  gbmap2_paint(gs, st, st->meta_buf, st->ts.meta_len);
+  gbscr_mark_all_dirty(gs);
+  return true;
+}
+
+/* Step the shown map through its `dir` connection from block (sbx,sby): on GBSEAM2_OK the neighbour is up
+ * (viewport at its corner) and (*lbx,*lby) is the landed block. */
+static int gbmap2_seam_step(GbScreen* gs, GbMap2State* st, int dir, int sbx, int sby, int* lbx, int* lby) {
+  GbMap2Map nm;
+  int r = gbmap2_seam_cross(st, dir, sbx, sby, &nm, lbx, lby);
+  if (r != GBSEAM2_OK) return r;
+  return gbmap2_switch_map(gs, st, &nm) ? GBSEAM2_OK : GBSEAM2_NONE;
+}
+
+/* The direction a step off the map takes, E > W > S > N (the game's own order, pdna_map.c :1696); -1 = still on the map. */
+static int gbmap2_dir_off(int nx, int ny, const GbMap2Map* m) {
+  if (nx >= m->width)  return GBMAP_SEAM_E;
+  if (nx < 0)          return GBMAP_SEAM_W;
+  if (ny >= m->height) return GBMAP_SEAM_S;
+  if (ny < 0)          return GBMAP_SEAM_N;
+  return -1;
+}
+/* The edge a held D-pad key presses toward, same order; -1 = no direction key. */
+static int gbmap2_dir_key(u16 k) {
+  if (k & KEY_RIGHT) return GBMAP_SEAM_E;
+  if (k & KEY_LEFT)  return GBMAP_SEAM_W;
+  if (k & KEY_DOWN)  return GBMAP_SEAM_S;
+  if (k & KEY_UP)    return GBMAP_SEAM_N;
+  return -1;
+}
+
+/* The cursor's next block along one axis: `step` blocks, but a step that would leave [0, n) from inside lands on the edge
+ * block instead; from the edge block itself a step goes one block off, which the seam code answers. */
+static int gbmap2_step(int cur, int step, int n) {
+  int nx = cur + step;
+  int one = cur + (step < 0 ? -1 : 1);
+  if (nx >= 0 && nx < n) return nx;
+  if (one >= 0 && one < n) return step < 0 ? 0 : n - 1;
+  return one;
+}
+
+/* The two note rows ("That spot is off the next map."): painted over the map, wiped by the next key. */
+static void gbmap2_seam_note(GbScreen* gs) {
+  gbscr_text(gs, 0, GBSCR_ROWS - 3, PDNA_GBMAP_SEAM_L1);
+  gbscr_text(gs, 0, GBSCR_ROWS - 2, PDNA_GBMAP_SEAM_L2);
+  gbscr_mark_all_dirty(gs);
+}
+
+/* Does a press toward `dir` still move the viewport? false = it already sits at that edge of the map. */
+static bool gbmap2_pan_moves(const GbMap2State* st, int dir) {
+  switch (dir) {
+    case GBMAP_SEAM_E: return st->vbx < gbmap2_vmax_x(st);
+    case GBMAP_SEAM_W: return st->vbx > 0;
+    case GBMAP_SEAM_S: return st->vby < gbmap2_vmax_y(st);
+    default:           return st->vby > 0;
+  }
+}
+/* The block a pan crossing leaves from: the viewport's middle along the edge, the edge block across it. */
+static int gbmap2_pan_sx(const GbMap2State* st, int dir) {
+  if (dir == GBMAP_SEAM_E) return st->map.width - 1;
+  if (dir == GBMAP_SEAM_W) return 0;
+  return clampi(st->vbx + st->bw / 2, 0, st->map.width - 1);
+}
+static int gbmap2_pan_sy(const GbMap2State* st, int dir) {
+  if (dir == GBMAP_SEAM_S) return st->map.height - 1;
+  if (dir == GBMAP_SEAM_N) return 0;
+  return clampi(st->vby + st->bh / 2, 0, st->map.height - 1);
+}
+
+/* SEL: gbjump2_next picks the spot; when that spot is on another map (a seam was crossed) bring that map up first.
+ * `away_mid` is the map the away spot is on, `home_mid` the save's own. false = refused or the map could not be read. */
+static bool gbmap2_sel_jump(GbScreen* gs, GbMap2State* st, GbJump2* j, uint16_t* away_mid, uint16_t home_mid,
+                            int cx, int cy, int* tx, int* ty) {
+  const uint16_t here = gbmap2_mid(st->map.group, st->map.number);
+  const uint16_t to = j->at_home ? *away_mid : home_mid;   /* read BEFORE gbjump2_next flips the state */
+  if (!gbjump2_next(j, cx, cy, tx, ty)) return false;
+  if (to != here) {
+    GbMap2Map nm;
+    if (!rgm2_map(&st->g, (uint8_t)(to >> 8), (uint8_t)(to & 0xFFu), &nm) || !gbmap2_switch_map(gs, st, &nm)) {
+      j->at_home = !j->at_home;   /* undo gbjump2_next's flip */
+      snd_deny();
+      return false;
+    }
+  }
+  *away_mid = here;
+  return true;
+}
+
+/* ---------------------------------------------------------------- P472-B2: the place tail (after the shell closes) */
+/* S0-MOVE: file-local strings the shared layout does not hold. */
+static const char k_gm2_cantwrite_t[] = "READ-ONLY";                      /* S0-MOVE */
+static const char k_gm2_nothing_l2[]  = "Nothing was changed.";           /* S0-MOVE */
+static const char k_gm2_noread_l1[]   = "Could not read the save.";       /* S0-MOVE */
+static const char k_gm2_nobuild_l1[]  = "Could not build that map.";      /* S0-MOVE */
+static const char k_gm2_nowrite_l1[]  = "Could not start the write.";     /* S0-MOVE */
+static const char k_gm2_line_fmt[]    = "Block (%d,%d)";                  /* S0-MOVE: the in-map confirm line */
+
+/* Append `add` to the NUL-terminated `dst` (capacity `cap`), clipped. */
+static void gbm2_cat(char* dst, int cap, const char* add) {
+  int n = 0;
+  while (dst[n] && n < cap - 1) n++;
+  for (int i = 0; add[i] && n < cap - 1; i++) dst[n++] = add[i];
+  dst[n] = 0;
+}
+
+/* One PLACE ANYWAY? question; false = the user said no. */
+static bool gbmap2_ask(const char* line) {
+  bool yes = app_confirm(PDNA_GBRISK_TITLE, line);
+  s_flush_keys();
+  return yes;
+}
+
+/* The save-state warnings (Q4/Q5), one PLACE ANYWAY? per set bit: surfing, a pending New-Bark spawn, the Bug Contest.
+ * *spawn_ok = the spawn warning was confirmed (only then may the write pass GB2W_ACCEPT_SPAWN). false = the user said
+ * no, or the save could not be read; nothing is written before every answer is in. */
+static bool gbmap2_warn_state(GbSession* s, bool* spawn_ok) {
+  uint8_t mask = 0;
+  *spawn_ok = false;
+  if (gbrisky_state(s, &mask) != GBS_OK) {
+    snd_deny();
+    s_msg("MAP", UI_WARN, k_gm2_noread_l1, k_gm2_nothing_l2);
+    s_flush_keys();
+    return false;
+  }
+  if ((mask & GBRISK_ST_SURF) && !gbmap2_ask(PDNA_GBRISK_SURF)) return false;
+  if (mask & GBRISK_ST_SPAWN) {
+    if (!gbmap2_ask(PDNA_GBRISK_SPAWN)) return false;
+    *spawn_ok = true;
+  }
+  if ((mask & GBRISK_ST_CONTEST) && !gbmap2_ask(PDNA_GBRISK_CONTEST)) return false;
+  return true;
+}
+
+/* Q7: a target the road table does not know, or does not join to the save's own map, is ALLOWED: it warns and asks.
+ * Cross-map only (an in-map target is the save's own map). */
+static bool gbmap2_warn_noroad(const GbSession* s, const GbMap2Pick* p) {
+  const uint8_t game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
+  GbRiskMap rm;
+  if (gbrisky_map(game, p->group, p->number, &rm) && gbrisky_joined(game, p->save_group, p->save_number, p->group, p->number))
+    return true;
+  char body[64];
+  body[0] = 0;
+  gbm2_cat(body, (int)sizeof body, PDNA_GBMAP_NOROAD_L1);
+  gbm2_cat(body, (int)sizeof body, " ");
+  gbm2_cat(body, (int)sizeof body, PDNA_GBMAP_NOROAD_L2);
+  return gbmap2_ask(body);
+}
+
+/* The confirm line: where, then the suffixes (not walkable, story may skip, bike road). */
+static void gbmap2_confirm_line(char* l1, int cap, const GbSession* s, const GbMap2Pick* p, bool cross) {
+  const uint8_t game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
+  if (cross) siprintf(l1, PDNA_GBMAP_XLINE_FMT, (unsigned)p->group, (unsigned)p->number, p->bx, p->by);
+  else       siprintf(l1, k_gm2_line_fmt, p->bx, p->by);
+  if (p->not_walkable) gbm2_cat(l1, cap, PDNA_GBMAP_NOT_WALKABLE);
+  GbRiskMap rm;
+  if (gbrisky_map(game, p->group, p->number, &rm) && rm.cls == GBRISK_WARN)
+    gbm2_cat(l1, cap, rm.reason == GBRISK_R_BIKE_ROAD ? PDNA_GBMAP_WARN_BIKE : PDNA_GBMAP_WARN_STORY);
 }
 
 /* The undo offer after PLACED: only with a valid snapshot; restore runs the same verified write. */
@@ -421,35 +669,13 @@ static void gbmap2_undo_offer(GbSession* s, const Gb2WarpSnap* snap) {
   s_flush_keys();
 }
 
-/* The confirm + write + persist tail, entirely AFTER the shell is closed (the Mode-3
- * dialogs collide with the shell's Mode-0 VRAM state otherwise -- pdna_gbmap.c's KEY_A
- * comment). Order: bounds check, spawn warning (when the save has one), the normal confirm,
- * ONE gb2warp_apply; nothing is written before both answers. */
-static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p) {
+/* In-map place (the target is on the save's own map): the confirm, ONE gb2warp_apply, commit, undo. The bounds
+ * check and the warnings have run; nothing is written before the confirm. */
+static void gbmap2_place_in(GbSession* s, const GbMap2Pick* p, bool accepted) {
   Gb2MapBounds b = { p->group, p->number, p->width, p->height, true };
   Gb2Warp w = { p->group, p->number, (int16_t)p->bx, (int16_t)p->by };
-  if (gb2warp_check(&b, &w, p->group, p->number, 0) != GB2W_OK) {
-    snd_deny();
-    s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
-    s_flush_keys();
-    return;
-  }
-  uint8_t flag = 0;
-  if (gb2warp_spawn_flag(s, &flag) != GB2W_OK) {
-    snd_deny();
-    s_msg("MAP", UI_WARN, "Could not read the save.", "Nothing was changed.");
-    s_flush_keys();
-    return;
-  }
-  bool accepted = false;
-  if (flag != 0) {
-    bool go = app_confirm(PDNA_GBRISK_TITLE, PDNA_GBRISK_SPAWN);
-    s_flush_keys();
-    if (!go) return;
-    accepted = true;
-  }
-  char l1[40];
-  siprintf(l1, "Block (%d,%d)%s", p->bx, p->by, p->not_walkable ? PDNA_GBMAP_NOT_WALKABLE : "");
+  char l1[80];
+  gbmap2_confirm_line(l1, (int)sizeof l1, s, p, false);
   bool yes = app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1);
   s_flush_keys();
   if (!yes) return;
@@ -460,7 +686,7 @@ static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p) {
   if (rc != GB2W_OK) {
     gb_rollback();   /* a Gen-2 field write can leave a VALID half-edit resident in the session image */
     snd_deny();
-    if (rc == GB2W_WRITE_FAIL) s_msg("WRITE REFUSED", UI_WARN, gbs_status_text(wst), "Nothing was changed.");
+    if (rc == GB2W_WRITE_FAIL) s_msg("WRITE REFUSED", UI_WARN, gbs_status_text(wst), k_gm2_nothing_l2);
     else s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
     s_flush_keys();
     return;
@@ -470,6 +696,144 @@ static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p) {
         accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2);
   s_flush_keys();
   gbmap2_undo_offer(s, &snap);
+}
+
+static bool gbmap2_open_cached(RomGbMap2* g, RomGbMap2* cache, GbReadFn rd, void* ctx, uint32_t romsz, uint8_t* scratch);
+
+/* P472-B2: everything the cross-map build needs, in ONE arena-tail borrow (never a static, never the stack): the ROM
+ * tables, the build, its snapshot and the reader scratch. The apply reads the build, so the borrow is held from the
+ * build to the end of the place and released by the one wrapper below. */
+typedef struct {
+  RomGbMap2   g;
+  Gb2XBuild   build;
+  Gb2XSnap    snap;
+  uint8_t     scratch[ROM_GBMAP2_SCRATCH_MIN];
+} Gb2XMem;
+_Static_assert(sizeof(Gb2XMem) <= 23712u /* GB12_ARENA_TAIL_SLACK */, "the cross-map build must fit the arena tail slack");
+
+/* Open the ROM and run gb2xwarp_build for the pick into m->build. noinline: its FIL is gone before the dialogs.
+ * Returns a GB2W_* code (GB2W_BAD_MAP when the ROM, its title or its tables cannot be read). */
+static int __attribute__((noinline)) gbmap2_xbuild(const GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache) {
+  const bool want_crystal = gb_session_is_crystal(s);
+  const uint8_t game = want_crystal ? GBF_G_CRYSTAL : GBF_G_GS;
+  int rc = GB2W_BAD_MAP;
+  memset(&m->g, 0, sizeof m->g);
+#ifndef PDNA_DELTA
+  char path[GB_ROM_PATH_MAX];
+  FIL fil; memset(&fil, 0, sizeof fil);
+  if (gbmap2_resolve_path(path, (int)sizeof path) && f_open(&fil, path, FA_READ) == FR_OK) {
+    FSIZE_t fsz = f_size(&fil);
+    uint32_t romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
+    if (gbmap2_title_matches(gbmap2_sd_read, &fil, want_crystal) &&
+        gbmap2_open_cached(&m->g, cache, gbmap2_sd_read, &fil, romsz, m->scratch))
+      rc = gb2xwarp_build(&m->g, game, p->group, p->number, (int16_t)p->bx, (int16_t)p->by, &m->build);
+    f_close(&fil);   /* the build is done: it was the last ROM read */
+  }
+#else
+  const uint8_t* base = 0; uint32_t romsz = 0;
+  FusedGbSlice slice = { 0, 0 };
+  if (fused_gb_rom(PDNA_GEN2, &base, &romsz)) {
+    slice.base = base; slice.size = romsz;
+    if (gbmap2_title_matches(fused_gb_slice_read, &slice, want_crystal) &&
+        gbmap2_open_cached(&m->g, cache, fused_gb_slice_read, &slice, romsz, m->scratch))
+      rc = gb2xwarp_build(&m->g, game, p->group, p->number, (int16_t)p->bx, (int16_t)p->by, &m->build);
+  }
+#endif
+  return rc;
+}
+
+/* The undo offer after a cross-map PLACED: gb2xwarp_restore puts the snapshot back byte for byte. */
+static void gbmap2_undo_cross(GbSession* s, const Gb2XSnap* snap) {
+  if (!snap->valid) return;                       /* no snapshot, no undo */
+  bool undo = app_confirm(PDNA_GBMAP_UNDO_TITLE, 0);
+  s_flush_keys();
+  if (!undo) return;
+  GbsStatus ust = gb2xwarp_restore(s, snap);
+  if (ust != GBS_OK) {
+    gb_rollback();
+    s_msg("REFUSED", UI_WARN, gbs_status_text(ust), 0);
+    s_flush_keys();
+    return;
+  }
+  if (!gb_hold_commit("gb2 teleport undo")) return;
+  s_msg("RESTORED", UI_OK, PDNA_GBMAP_RESTORED_L1, PDNA_GBMAP_RESTORED_L2);
+  s_flush_keys();
+}
+
+/* Cross-map place, with the arena tail already lent as `m`: build, the confirm, ONE gb2xwarp_apply, commit, undo offer.
+ * Nothing is written before every answer is in. */
+static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {
+  int rc = gbmap2_xbuild(s, p, m, cache);
+  if (rc != GB2W_OK) {
+    snd_deny();
+    if (rc == GB2W_OUT_OF_BOUNDS) s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
+    else s_msg("MAP", UI_WARN, k_gm2_nobuild_l1, k_gm2_nothing_l2);
+    s_flush_keys();
+    return;
+  }
+  m->build.accept = accepted ? GB2W_ACCEPT_SPAWN : 0;   /* set only after the spawn warning was confirmed */
+  char l1[80];
+  gbmap2_confirm_line(l1, (int)sizeof l1, s, p, true);
+  bool yes = app_confirm(PDNA_GBMAP_XCONFIRM_TITLE, l1);
+  s_flush_keys();
+  if (!yes) return;
+
+  GbsStatus wst = GBS_OK;
+  int arc = gb2xwarp_apply(s, &m->build, &m->snap, &wst);
+  if (arc != GB2W_OK) {
+    gb_rollback();   /* a refused write may leave a VALID half-edit resident: discard it, never gbs_finish/save it */
+    snd_deny();
+    s_msg(PDNA_GBEDIT_REFUSED_TITLE, UI_WARN, arc == GB2W_WRITE_FAIL ? gbs_status_text(wst) : k_gm2_nowrite_l1, k_gm2_nothing_l2);
+    s_flush_keys();
+    return;
+  }
+  if (!gb_hold_commit("gb2 teleport")) return;   /* gb_persist already messaged + rolled back */
+  s_msg("PLACED", UI_OK, accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1,
+        accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2);
+  s_flush_keys();
+  gbmap2_undo_cross(s, &m->snap);
+}
+
+/* Lends the arena tail to gbmap2_place_cross_run and gives it back on every exit. */
+static void gbmap2_place_cross(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache, bool accepted) {
+  uint8_t* tail = gb12_arena_tail((uint32_t)sizeof(Gb2XMem));
+  if (!tail) {
+    snd_deny();
+    s_msg("MAP", UI_WARN, PDNA_GBMAP_NOROOM_L1, PDNA_GBMAP_NOROOM_L2);
+    s_flush_keys();
+    return;
+  }
+  gbmap2_place_cross_run(s, p, (Gb2XMem*)(void*)tail, cache, accepted);
+  gb12_arena_tail_release();
+}
+
+/* The place tail, entirely AFTER the shell is closed (the Mode-3 dialogs collide with the shell's Mode-0 VRAM state
+ * otherwise -- pdna_gbmap.c's KEY_A comment). Order: the Omega gate, the bounds check, the save-state warnings, the
+ * not-joined warning (cross-map), then the confirm and ONE write. A risky place WARNS and asks; it never refuses
+ * (Q4/Q5/Q7). `cache` holds the ROM anchors the view's visit already found. */
+static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache) {
+  if (!s || !p) return;
+  if (!app_can_edit()) {   /* the write-site gate: Omega only, before anything is applied */
+    snd_deny();
+    s_msg(k_gm2_cantwrite_t, UI_WARN, app_readonly_why(), 0);
+    s_flush_keys();
+    return;
+  }
+  const bool cross = p->group != p->save_group || p->number != p->save_number;
+  Gb2MapBounds b = { p->group, p->number, p->width, p->height, true };
+  Gb2Warp w = { p->group, p->number, (int16_t)p->bx, (int16_t)p->by };
+  /* the spot must be on the map the cursor stood on (an in-map target is also checked against the save's own map) */
+  if (gb2warp_check(&b, &w, cross ? p->group : p->save_group, cross ? p->number : p->save_number, 0) != GB2W_OK) {
+    snd_deny();
+    s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
+    s_flush_keys();
+    return;
+  }
+  bool accepted = false;
+  if (!gbmap2_warn_state(s, &accepted)) return;
+  if (cross && !gbmap2_warn_noroad(s, p)) return;
+  if (cross) gbmap2_place_cross(s, p, cache, accepted);
+  else       gbmap2_place_in(s, p, accepted);
 }
 
 /* P472-Z1-A: outline block (bx,by) in `colour` when it is inside the viewport; a block is 4, 2 or 1 cell(s) wide by level. */
@@ -548,6 +912,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   st.block_ids = zoom_slots + GBMZ_SLOT_BYTES;               /* GBMAP2_VB_CELLS B: the viewport's block ids */
   st.bw = VBW; st.bh = VBH; st.zlv = 0;
   gbmz_cache_reset(&st.zc, zoom_tiles, zoom_slots, 0);
+  st.meta_buf = meta_cache; st.gfx_buf = gfx_cache; st.scratch_len = scratch_len;   /* P472-B2: a seam reloads the tileset in place */
 
   bool fil_opened = false;        /* did we manage to open SOME ROM file at all */
   bool title_ok = false;          /* the ROM's own header title matches the save's game */
@@ -652,6 +1017,9 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
 
   bool placing = false, want_place = false, want_lists = false;
   int hold = 0; bool fresh = true;   /* P472-Z1-A: the D-pad glide (s_wait_glide) */
+  bool seam_note = false;            /* P472-B2: the "off the next map" rows are up and the next key wipes them */
+  const uint16_t home_mid = gbmap2_mid(group, number);   /* the save's own map; SEL jumps between it and the away spot's map */
+  uint16_t away_mid = home_mid, caway_mid = home_mid;
   int cur_bx = block_px, cur_by = block_py;
   GbJump2 jump  = { st.vbx, st.vby, 0, 0, true, false };         /* the view opens centred on the player */
   GbJump2 cjump = { block_px, block_py, 0, 0, true, false };     /* SEL while placing: the cursor's own */
@@ -666,14 +1034,20 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
 
   for (;;) {
+    if (st.dead) { want_place = false; want_lists = false; break; }   /* a seam reload failed twice: nothing valid to show */
     gbscr_flush(&gs, 0);
 
-    gbmap2_frame(&st, block_px, block_py, RGB15(31, 4, 4));
+    if (gbmap2_on(&st, group, number)) gbmap2_frame(&st, block_px, block_py, RGB15(31, 4, 4));   /* the player's own block */
     if (placing) gbmap2_frame(&st, cur_bx, cur_by, RGB15(4, 31, 4));   /* the placing cursor: a second frame, a different colour */
 
     u16 move_mask = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT;   /* L/R/SEL play their own blip or the refusal */
     u16 k = s_wait_glide(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_B | KEY_SELECT | KEY_A | KEY_START,
                          move_mask, &hold, &fresh);
+    if (seam_note) {   /* the note rows sit over the map until the next key */
+      seam_note = false;
+      gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
+      gbscr_mark_all_dirty(&gs);
+    }
     /* Gen 3 (pdna_map.c:1679): one tap moves ONE block; only a held D-pad scales its step with the zoom, so every block
      * stays reachable and the screen speed stays the same at every level. */
     const int sstep = fresh ? 1 : (1 << st.zlv);
@@ -689,7 +1063,8 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
       }
       if (k & KEY_SELECT) {
         int tx, ty;
-        if (gbjump2_next(&jump, st.vbx, st.vby, &tx, &ty)) (void)gbmap2_pan_to(&gs, &st, meta_cache, tx, ty);
+        if (gbmap2_sel_jump(&gs, &st, &jump, &away_mid, home_mid, st.vbx, st.vby, &tx, &ty))
+          (void)gbmap2_pan_to(&gs, &st, meta_cache, tx, ty);
         continue;
       }
       if (k & KEY_A) {
@@ -697,6 +1072,12 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
         placing = true; st.placing = true;
         cur_bx = block_px; cur_by = block_py;   /* start the cursor on the player */
         cjump = (GbJump2){ block_px, block_py, 0, 0, true, false };
+        caway_mid = home_mid;
+        if (!gbmap2_on(&st, group, number)) {   /* browsing a neighbour: the cursor starts on that map's middle */
+          cur_bx = st.map.width / 2; cur_by = st.map.height / 2;
+          cjump.at_home = false; caway_mid = gbmap2_mid(st.map.group, st.map.number);
+          gbmap2_follow(&gs, &st, meta_cache, cur_bx, cur_by);
+        }
         gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);   /* drop the L/R zoom hint */
         gbscr_set_legend(&gs, kLegendPlacing);
         gbscr_mark_all_dirty(&gs);   /* the cursor frame is direct framebuffer pixels: only a dirty repaint erases it */
@@ -707,10 +1088,25 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
       if (k & KEY_RIGHT) nvbx += sstep;
       if (k & KEY_UP)    nvby -= sstep;
       if (k & KEY_DOWN)  nvby += sstep;
+      const int pdir = gbmap2_dir_key(k);
+      if (pdir >= 0 && !gbmap2_pan_moves(&st, pdir)) {   /* P472-B2: already at that edge of the map: a connection crosses it */
+        int lbx = 0, lby = 0;
+        int r = gbmap2_seam_step(&gs, &st, pdir, gbmap2_pan_sx(&st, pdir), gbmap2_pan_sy(&st, pdir), &lbx, &lby);
+        if (r == GBSEAM2_OK) {
+          (void)gbmap2_pan_to(&gs, &st, meta_cache, lbx - st.bw / 2, lby - st.bh / 2);
+          jump.at_home = gbmap2_on(&st, group, number) && st.vbx == jump.home_x && st.vby == jump.home_y;
+          hold = 0;   /* or a still-held D-pad re-crosses the seam */
+          gbscr_mark_all_dirty(&gs);
+        } else {
+          snd_deny();
+          if (r == GBSEAM2_OFF) { gbmap2_seam_note(&gs); seam_note = true; }
+        }
+        continue;
+      }
       nvbx = clampi(nvbx, 0, gbmap2_vmax_x(&st));
       nvby = clampi(nvby, 0, gbmap2_vmax_y(&st));
       if (gbmap2_pan_to(&gs, &st, meta_cache, nvbx, nvby))
-        jump.at_home = (st.vbx == jump.home_x && st.vby == jump.home_y);   /* panned off (or back onto) the player */
+        jump.at_home = gbmap2_on(&st, group, number) && st.vbx == jump.home_x && st.vby == jump.home_y;   /* panned off (or back onto) the player */
       continue;
     }
 
@@ -725,7 +1121,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
       continue;
     }
     if (k & KEY_A) {
-      if (cur_bx == block_px && cur_by == block_py) {
+      if (gbmap2_on(&st, group, number) && cur_bx == block_px && cur_by == block_py) {
         snd_back();
         placing = false; st.placing = false;
         gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
@@ -739,7 +1135,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     if (k & (KEY_L | KEY_R)) continue;   /* zoom is inert while placing */
     if (k & KEY_SELECT) {   /* the cursor jumps between the player's block and where it was left */
       int tx, ty;
-      if (gbjump2_next(&cjump, cur_bx, cur_by, &tx, &ty)) {
+      if (gbmap2_sel_jump(&gs, &st, &cjump, &caway_mid, home_mid, cur_bx, cur_by, &tx, &ty)) {
         cur_bx = clampi(tx, 0, st.map.width - 1); cur_by = clampi(ty, 0, st.map.height - 1);
         gbmap2_follow(&gs, &st, meta_cache, cur_bx, cur_by);
         gbscr_mark_all_dirty(&gs);
@@ -748,15 +1144,29 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     }
 
     int ncx = cur_bx, ncy = cur_by;
-    if (k & KEY_LEFT)  ncx -= sstep;
-    if (k & KEY_RIGHT) ncx += sstep;
-    if (k & KEY_UP)    ncy -= sstep;
-    if (k & KEY_DOWN)  ncy += sstep;
-    ncx = clampi(ncx, 0, st.map.width  - 1);
-    ncy = clampi(ncy, 0, st.map.height - 1);
+    if (k & KEY_LEFT)  ncx = gbmap2_step(cur_bx, -sstep, st.map.width);
+    if (k & KEY_RIGHT) ncx = gbmap2_step(cur_bx, sstep, st.map.width);
+    if (k & KEY_UP)    ncy = gbmap2_step(cur_by, -sstep, st.map.height);
+    if (k & KEY_DOWN)  ncy = gbmap2_step(cur_by, sstep, st.map.height);
+    const int cdir = gbmap2_dir_off(ncx, ncy, &st.map);
+    if (cdir >= 0) {   /* P472-B2: off the map: a connection lands on the neighbour, none stops the cursor */
+      int lbx = 0, lby = 0;
+      int r = gbmap2_seam_step(&gs, &st, cdir, clampi(cur_bx, 0, st.map.width - 1), clampi(cur_by, 0, st.map.height - 1), &lbx, &lby);
+      if (r == GBSEAM2_OK) {
+        cur_bx = lbx; cur_by = lby;
+        (void)gbmap2_pan_to(&gs, &st, meta_cache, lbx - st.bw / 2, lby - st.bh / 2);
+        cjump.at_home = false;
+        hold = 0;
+        gbscr_mark_all_dirty(&gs);
+      } else {
+        snd_deny();
+        if (r == GBSEAM2_OFF) { gbmap2_seam_note(&gs); seam_note = true; }
+      }
+      continue;
+    }
     if (ncx == cur_bx && ncy == cur_by) continue;
     cur_bx = ncx; cur_by = ncy;
-    cjump.at_home = (cur_bx == block_px && cur_by == block_py);
+    cjump.at_home = gbmap2_on(&st, group, number) && cur_bx == block_px && cur_by == block_py;
     gbmap2_follow(&gs, &st, meta_cache, cur_bx, cur_by);
     gbscr_mark_all_dirty(&gs);   /* the cursor moved: a repaint erases the stale outline */
   }
@@ -764,7 +1174,8 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   pick->lists = want_lists;
   if (want_place) {   /* walkability resolved while the ROM is still open (advisory only) */
     pick->want = true;
-    pick->group = group; pick->number = number;
+    pick->group = st.map.group; pick->number = st.map.number;   /* the map the cursor stood on */
+    pick->save_group = group; pick->save_number = number;        /* the save's own */
     pick->width = st.map.width; pick->height = st.map.height;
     pick->bx = cur_bx; pick->by = cur_by;
     pick->not_walkable = gbmap2_block_not_walkable(&st, cur_bx, cur_by);
@@ -952,7 +1363,7 @@ void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
       GbMap2Pick pick;
       memset(&pick, 0, sizeof pick);
       gbmap2_view(s, can_edit && !aim.set, &pick, aim.set ? &aim : 0);
-      if (pick.want) gbmap2_do_place(s, &pick);    /* only reachable with can_edit and no aim */
+      if (pick.want) gbmap2_do_place(s, &pick, &cache);    /* only reachable with can_edit and no aim */
       if (!pick.lists) break;
       GbMlAim next;
       uint8_t cg = aim.set ? aim.group : info.group, cn = aim.set ? aim.num : info.num;

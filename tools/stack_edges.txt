@@ -1271,7 +1271,8 @@ scan_one.constprop.0@rom_gbmap argsites=1 -> cb_banks cb_hdr cb_ts
 # pdna_gbmap2.c): gbmap2_sd_read (SD/artless build) and fused_gb_slice_read (delta).
 RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info -> gbmap2_sd_read fused_gb_slice_read
 # P472-M1 part B: the Gen-2 flag readers (rom_gbmap2.c) and the lists' row scanner (gb_maplist2.c) read through the same RomGbMap2.read.
-RomGbMap2.read @0 in rgm2_itemball,rgm2_trainer_flag,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0 -> gbmap2_sd_read fused_gb_slice_read
+# P472-B2-A: the seam's tileset reload (gbmap2_load_tileset) and the cross-map writer's ROM reads (rgm2_object_event, rgm2_scene_ptr, reached from gbmap2_xbuild) read through the same RomGbMap2.read.
+RomGbMap2.read @0 in rgm2_itemball,rgm2_trainer_flag,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0,gbmap2_load_tileset,rgm2_object_event,rgm2_scene_ptr -> gbmap2_sd_read fused_gb_slice_read
 # rom_gbmap2.c's OWN file-local `scan_one()` (called 3 times inside rgm2_open, for the
 # 3 code anchors) is NOT inlined/constprop'd per callback here (unlike rom_gbmap.c's
 # 3 constprop clones) -- one shared `scan_one` symbol dispatches through its own

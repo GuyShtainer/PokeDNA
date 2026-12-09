@@ -59,38 +59,43 @@ check(re.search(r"gb2warp_apply|gbs_write_field|gb2warp_restore|gbs_finish", vie
 check(re.search(r"if \(pick->want\)|if \(want_place\)", view) is not None and "pick->want = true" in view,
       "a pick leaves the viewer only when A confirmed a cursor block")
 
-# --- the place tail: order ------------------------------------------------------------------------
+# --- the place tail: order (P472-B2-A: the tail is gbmap2_do_place -> gbmap2_warn_state -> gbmap2_place_in / place_cross) -----
+warn, pin = body("gbmap2_warn_state"), body("gbmap2_place_in")
+check(all((warn, pin)), "gbmap2_warn_state and gbmap2_place_in exist")
+i_gate = place.find("app_can_edit()")
 i_chk = place.find("gb2warp_check(")
-i_flag = place.find("gb2warp_spawn_flag(")
-i_risk = place.find("app_confirm(PDNA_GBRISK_TITLE, PDNA_GBRISK_SPAWN)")
-i_conf = place.find("app_confirm(PDNA_GBMAP_CONFIRM_TITLE")
-i_app = place.find("gb2warp_apply(")
-check(0 <= i_chk < i_flag < i_risk < i_conf < i_app,
-      "order: gb2warp_check, gb2warp_spawn_flag, spawn warning, normal confirm, gb2warp_apply")
-check(place.count("gb2warp_apply(") == 1 and src.count("gb2warp_apply(") == 1, "exactly ONE gb2warp_apply in the screen")
-check(re.search(r"gbs_write_field|gbs_finish|gb2warp_restore", place) is None,
-      "the place tail has no other write (undo lives in gbmap2_undo_offer)")
-check(re.search(r"if \(flag != 0\) \{.*?if \(!go\) return;\s*accepted = true;", place, re.S) is not None,
-      "accepted is set only after the warning was confirmed (B cancels the whole placement)")
-check(len(re.findall(r"\baccepted\s*=\s*true", src)) == 1, "accepted is assigned true in exactly one place")
-check(src.count("GB2W_ACCEPT_SPAWN") == 1 and "accepted ? GB2W_ACCEPT_SPAWN : 0" in place,
-      "GB2W_ACCEPT_SPAWN is passed only as `accepted ? GB2W_ACCEPT_SPAWN : 0`")
-check("if (!yes) return;" in place and before(place, "if (!yes) return;", "gb2warp_apply("),
+i_warn = place.find("gbmap2_warn_state(")
+i_in = place.find("gbmap2_place_in(")
+check(0 <= i_gate < i_chk < i_warn < i_in,
+      "order: the Omega gate, gb2warp_check, the save-state warnings, then the place")
+i_conf = pin.find("app_confirm(PDNA_GBMAP_CONFIRM_TITLE")
+i_app = pin.find("gb2warp_apply(")
+check(0 <= i_conf < i_app, "in-map: the normal confirm comes before gb2warp_apply")
+check(src.count("gb2warp_apply(") == 1, "exactly ONE gb2warp_apply in the screen")
+check(re.search(r"gbs_write_field|gbs_finish|gb2warp_restore", pin) is None,
+      "the in-map place has no other write (undo lives in gbmap2_undo_offer)")
+check(re.search(r"if \(!gbmap2_ask\(PDNA_GBRISK_SPAWN\)\) return false;\s*\*spawn_ok = true;", warn) is not None,
+      "accepted (spawn_ok) is set only after the spawn warning was confirmed (No cancels the whole placement)")
+check(len(re.findall(r"\*spawn_ok\s*=\s*true", src)) == 1 and len(re.findall(r"\baccepted\s*=\s*true", src)) == 0,
+      "the spawn acceptance is assigned true in exactly one place")
+check(src.count("GB2W_ACCEPT_SPAWN") == 2 and "accepted ? GB2W_ACCEPT_SPAWN : 0" in pin,
+      "GB2W_ACCEPT_SPAWN is passed only as `accepted ? GB2W_ACCEPT_SPAWN : 0` (in-map and cross-map)")
+check("if (!yes) return;" in pin and before(pin, "if (!yes) return;", "gb2warp_apply("),
       "a No on the normal confirm returns before the write")
-check("accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1" in place and
-      "accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2" in place,
+check("accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1" in pin and
+      "accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2" in pin,
       "PLACED says the spawn line only when the warning was accepted")
-check(place.count("s_flush_keys();") >= 6 and undo.count("s_flush_keys();") >= 2,
+check(pin.count("s_flush_keys();") >= 3 and undo.count("s_flush_keys();") >= 2,
       "every dialog is followed by a key flush")
 
 # --- rollbacks, commit, undo --------------------------------------------------------------------
-check(re.search(r"rc != GB2W_OK\) \{\s*gb_rollback\(\);", place) is not None,
+check(re.search(r"rc != GB2W_OK\) \{\s*gb_rollback\(\);", pin) is not None,
       "a refused/failed apply rolls the session back")
 check(re.search(r"gb2warp_restore\(s, snap, &ust\) != GB2W_OK\) \{\s*gb_rollback\(\);", undo) is not None,
       "a refused undo rolls the session back")
-check(src.count("gb_rollback();") == 2, "exactly two gb_rollback sites (write refused, undo refused)")
-check(re.search(r"if \(!gb_hold_commit\(\"gb2 teleport\"\)\) return;", place) is not None and
-      before(place, "gb_hold_commit(\"gb2 teleport\")", "gbmap2_undo_offer(s, &snap)"),
+check(src.count("gb_rollback();") == 4, "exactly four gb_rollback sites (in-map write + undo, cross-map write + undo)")
+check(re.search(r"if \(!gb_hold_commit\(\"gb2 teleport\"\)\) return;", pin) is not None and
+      before(pin, "gb_hold_commit(\"gb2 teleport\")", "gbmap2_undo_offer(s, &snap)"),
       "the write is committed (gb_hold_commit) before the undo is offered")
 check(re.search(r"if \(!snap->valid\) return;", undo) is not None and
       before(undo, "if (!snap->valid) return;", "app_confirm(PDNA_GBMAP_UNDO_TITLE"),
@@ -100,7 +105,7 @@ check("gb_hold_commit(\"gb2 teleport undo\")" in undo, "the undo is committed to
 # --- the one call site ------------------------------------------------------------------------
 check("if (gs) pdna_gbmap_gen2(gs, ed && app_can_edit());" in gen12,
       "pdna_gen12.c passes `ed && app_can_edit()` to the Gen-2 map screen")
-check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0\);\s*if \(pick\.want\) gbmap2_do_place\(s, &pick\);", entry)
+check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0\);\s*if \(pick\.want\) gbmap2_do_place\(s, &pick, &cache\);", entry)
       is not None, "the entry runs the viewer (view-only after a list jump), then the place tail only on a pick (P472-M1 B)")
 print(f"host_p472t2_sites_test: {'all checks passed' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

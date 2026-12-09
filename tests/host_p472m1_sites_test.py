@@ -85,9 +85,11 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
     # P472-B1-B: Gen 1 keeps a cursor in both modes (markers sit under it, as on Gen 3), so its SEL moves the cursor
     # in both modes and the view follows; the other gens jump the view while not placing.
     check(re.search(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&jump, st\.vbx, st\.vby, &tx, &ty\)\) (?:\(void\))?" + jump_t, view)
-          is not None or (n == 1 and len(re.findall(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&cjump, cur_bx, cur_by", view)) == 1 and "&jump, st.vbx" not in view),
+          is not None or "gbmap2_sel_jump(&gs, &st, &jump, &away_mid, home_mid, st.vbx, st.vby, &tx, &ty)" in view   # P472-B2-A: the seam-aware SEL
+          or (n == 1 and len(re.findall(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&cjump, cur_bx, cur_by", view)) == 1 and "&jump, st.vbx" not in view),
           "SEL jumps the view home/away (Gen 1: the cursor, in both modes)")
     check(re.search(r"if \(k & KEY_SELECT\) \{[^}]*" + jumpfn + r"\(&cjump, cur_bx, cur_by[^}]*" + follow, view, re.S)
+          is not None or re.search(r"if \(k & KEY_SELECT\) \{[^}]*gbmap2_sel_jump\(&gs, &st, &cjump, &caway_mid, home_mid, cur_bx, cur_by[^}]*" + follow, view, re.S)
           is not None, "SEL while placing jumps the cursor and the view follows")
 
     # legend + can_edit
