@@ -23,8 +23,7 @@
 #define RGT1_TILES_BYTES  256u     /* WorldMapTileGraphics: 16 tiles */
 #define RGT2_LM_N         96u      /* landmark rows */
 #define RGT2_MAP_CELLS    360u
-#define RGT2_KANTO_FIRST  47u      /* landmark rows 47..94 are Kanto's; 1..46, the special row 0 and the ship row 95 are Johto's */
-#define RGT2_KANTO_LAST   94u
+#define RGT2_KANTO_ROWS   48u      /* Kanto owns this many landmark rows, from the one named PALLET TOWN (Crystal row 47, Gold/Silver row 46) */
 
 typedef struct {
   GbReadFn read;
@@ -42,6 +41,7 @@ typedef struct {
   uint32_t lm_off;         /* Landmarks, RGT2_LM_N rows */
   uint32_t map_off[2];     /* JohtoMap, KantoMap: 360 tile ids each, a 0xFF behind each */
   uint32_t gfx_off;        /* TownMapGFX: the LZ blob (48 tiles once decompressed) */
+  uint8_t  kanto_first;    /* first Kanto landmark row, located by its name (PALLET TOWN); Kanto is kanto_first .. +RGT2_KANTO_ROWS-1 */
 } RomGbTown;
 
 /* Locate the tables for `gen` (1 or 2). scratch/scratch_len (>= RGT_SCRATCH_MIN) is used only during the call. Fail-closed:
@@ -60,8 +60,9 @@ bool rgt1_map(const RomGbTown* t, uint8_t* out);
  * the table removed) and its name pointer. */
 bool rgt2_landmark(const RomGbTown* t, uint8_t idx, int16_t* px, int16_t* py, uint16_t* name_ptr);
 
-/* Gen 2: the region (0 = Johto, 1 = Kanto) a landmark row is drawn on. Row 0 (the "special" row) is Johto's. */
-uint8_t rgt2_region_of(uint8_t idx);
+/* Gen 2: the region (0 = Johto, 1 = Kanto) a landmark row is drawn on. Row 0 (the "special" row), the ship row after Kanto and
+ * every row before kanto_first are Johto's. Gold/Silver have one Johto landmark fewer than Crystal, so the split is per ROM. */
+uint8_t rgt2_region_of(const RomGbTown* t, uint8_t idx);
 
 /* Gen 2: the 360 tile ids of region `region` (0 Johto, 1 Kanto) into out[RGT2_MAP_CELLS]. */
 bool rgt2_map(const RomGbTown* t, uint8_t region, uint8_t* out);

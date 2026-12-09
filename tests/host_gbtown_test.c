@@ -84,12 +84,14 @@ static void gen2(const Want* w, const Rom* r, const RomGbTown* t) {
   CHECK(t->lm_off == w->a && t->map_off[0] == w->b && t->map_off[1] == w->c && t->gfx_off == w->d,
         "%s: tables at %x/%x/%x/%x, want %x/%x/%x/%x", w->rom, t->lm_off, t->map_off[0], t->map_off[1], t->gfx_off, w->a, w->b, w->c, w->d);
   int16_t px, py; uint16_t np;
+  const uint8_t kf = (w->a == 0x92382u) ? 46u : 47u;   /* Gold/Silver have one Johto landmark fewer: Kanto starts a row lower */
   CHECK(rgt2_landmark(t, 0, &px, &py, &np) && px == -8 && py == -16, "%s: row 0 (%d,%d)", w->rom, px, py);
   CHECK(rgt2_landmark(t, 1, &px, &py, &np) && px == 140 && py == 100, "%s: New Bark Town (%d,%d)", w->rom, px, py);
-  CHECK(rgt2_landmark(t, 47, &px, &py, &np) && px == 52 && py == (w->a == 0x92382u ? 92 : 108), "%s: Pallet Town (%d,%d)", w->rom, px, py);   /* Gold draws Kanto 16 px higher */
+  CHECK(rgt2_landmark(t, kf, &px, &py, &np) && px == 52 && py == 108, "%s: Pallet Town (%d,%d) at the located first Kanto row", w->rom, px, py);
   CHECK(!rgt2_landmark(t, 96, &px, &py, &np), "%s: row 96 refused", w->rom);
-  CHECK(rgt2_region_of(0) == 0 && rgt2_region_of(1) == 0 && rgt2_region_of(46) == 0 && rgt2_region_of(47) == 1 &&
-        rgt2_region_of(94) == 1 && rgt2_region_of(95) == 0, "%s: region split", w->rom);
+  CHECK(t->kanto_first == kf, "%s: Kanto's first row located by name = %u (got %u)", w->rom, kf, t->kanto_first);
+  CHECK(rgt2_region_of(t, 0) == 0 && rgt2_region_of(t, 1) == 0 && rgt2_region_of(t, kf - 1u) == 0 && rgt2_region_of(t, kf) == 1 &&
+        rgt2_region_of(t, kf + 47u) == 1 && rgt2_region_of(t, kf + 48u) == 0 && rgt2_region_of(NULL, kf) == 0, "%s: region split at %u", w->rom, kf);
   uint8_t m[RGT2_MAP_CELLS];
   CHECK(rgt2_map(t, 0, m) && memcmp(m, r->d + w->b, RGT2_MAP_CELLS) == 0 && r->d[w->b + RGT2_MAP_CELLS] == 0xFF, "%s: Johto map", w->rom);
   CHECK(rgt2_map(t, 1, m) && memcmp(m, r->d + w->c, RGT2_MAP_CELLS) == 0 && r->d[w->c + RGT2_MAP_CELLS] == 0xFF, "%s: Kanto map", w->rom);
