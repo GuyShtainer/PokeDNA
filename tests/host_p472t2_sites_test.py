@@ -93,7 +93,7 @@ check(re.search(r"rc != GB2W_OK\) \{\s*gb_rollback\(\);", pin) is not None,
       "a refused/failed apply rolls the session back")
 check(re.search(r"gb2warp_restore\(s, snap, &ust\) != GB2W_OK\) \{\s*gb_rollback\(\);", undo) is not None,
       "a refused undo rolls the session back")
-flipfns = body("gbmap2_flips_commit") + body("gbmap2_flip")
+flipfns = body("gbmap2_flips_finish") + body("gbmap2_flips_commit") + body("gbmap2_flip")   # P472-PN1: the commit tail moved into gbmap2_flips_finish (shared with the panel's join)
 check(flipfns.count("gb_rollback();") == 3 and src.count("gb_rollback();") - flipfns.count("gb_rollback();") == 4,
       "exactly four place gb_rollback sites (in-map write + undo, cross-map write + undo), plus the marker switch's own three (P472-B2-B: declined confirm, refused finish, unwritable bit)")
 check(re.search(r"if \(!gb_hold_commit\(\"gb2 teleport\"\)\) return;", pin) is not None and
@@ -107,7 +107,7 @@ check("gb_hold_commit(\"gb2 teleport undo\")" in undo, "the undo is committed to
 # --- the one call site ------------------------------------------------------------------------
 check("if (gs) pdna_gbmap_gen2(gs, ed && app_can_edit());" in gen12,
       "pdna_gen12.c passes `ed && app_can_edit()` to the Gen-2 map screen")
-check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0\);\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); gbmap2_do_place\(s, &pick, &cache\); \}", entry)
+check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0, &fl\);\s*lists_seen = pick\.seen;\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); gbmap2_do_place\(s, &pick, &cache\); \}", entry)
       is not None, "the entry runs the viewer (view-only after a list jump), then the place tail only on a pick (P472-M1 B)")
 print(f"host_p472t2_sites_test: {'all checks passed' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)

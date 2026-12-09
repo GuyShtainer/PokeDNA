@@ -473,7 +473,7 @@ static bool __attribute__((noinline)) gbmap2_region_view(GbScreen* gs, GbMap2Sta
 
 /* Is the block under (bx,by) a wall? Resolved while the ROM is still open; a read failure
  * is "unknown" (no warning), never a guess either way. */
-static bool gbmap2_block_not_walkable(const GbMap2State* st, int bx, int by) {
+static bool __attribute__((noipa)) gbmap2_block_not_walkable(const GbMap2State* st, int bx, int by) {
   uint8_t blk = 0xFF;
   bool walkable = true;
   if (bx < 0 || by < 0 || bx >= st->map.width || by >= st->map.height) return false;
@@ -1292,6 +1292,12 @@ static int __attribute__((noinline)) gbmap2_panel_run(Gb2Pnl* h, bool can_edit, 
 
 /* The viewer: draws the current map, runs the placing cursor, and returns the pick (if any)
  * in `pick`. noinline so ITS frame (GbMap2State is big) is gone before the place tail runs. */
+/* P472-PN1: the view's one blockset read goes through this wrapper so the dispatch is a struct-field load (RomGbMap2.read @0) in
+ * every variant; as a bare st.g.read the compiler spilled the pointer to the stack on delta and the stack walker lost the target. */
+static bool __attribute__((noipa)) gbmap2_rd(const RomGbMap2* g, uint32_t off, void* buf, uint32_t n) {
+  return g->read(g->ctx, off, buf, n);
+}
+
 static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, GbMap2Pick* pick, const GbMlAim* aim, Gb2Flips* fl) {
   if (!s || s->gen != GB_GEN2) return;
 
@@ -1430,7 +1436,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   /* Cache the WHOLE blockset (<=2048 B) too -- block -> 16 tile ids becomes
    * a memory index, not an SD read (design §4/§9). */
   bool meta_ok = st.ts.meta_len > 0 && st.ts.meta_len <= scratch_len &&
-                 st.g.read(st.g.ctx, st.ts.meta_off, meta_cache, st.ts.meta_len);
+                 gbmap2_rd(&st.g, st.ts.meta_off, meta_cache, st.ts.meta_len);
 
   if (gfx_len == 0 || !meta_ok) {
 #ifndef PDNA_DELTA

@@ -72,7 +72,7 @@ check("PDNA_GBMAP_SEAM_L1" in body("gbmap2_seam_note") and "PDNA_GBMAP_SEAM_L2" 
       "the seam note is the shared SEAM pair")
 check("pick->group = st.map.group; pick->number = st.map.number;" in view and "pick->save_group = group;" in view,
       "the pick names the cursor's map and the save's own map")
-check("gbmap2_on(&st, group, number)) gbmap2_frame(&st, block_px, block_py" in view,
+check("gbmap2_on(st, group, number)) gbmap2_frame(st, pbx, pby" in body("gbmap2_overlay") and "gbmap2_overlay(&st, mk, group, number, block_px, block_py" in view,   # P472-PN1: one overlay shared by the view and the panel
       "the player's frame shows only on the save's own map")
 check("PDNA_GBMAP_PLACED" not in nocomment(view) and "app_confirm" not in nocomment(view) and "msg_wait" not in nocomment(view),
       "no Mode-3 dialog inside the shell view (they run after it closes)")
@@ -157,7 +157,7 @@ check(len(lines) >= 6 and all("S0-MOVE" in l for l in lines), f"every file-local
 # ---------------------------------------------------------------------------- P472-B2-B: the markers
 print("P472-B2-B: markers, the cell lines, START:")
 draw, build, objs, flip, fcommit, hud = (body("gbmk2_draw"), body("gbmk2_build"), body("gbmk2_objects"), body("gbmap2_flip"),
-                                         body("gbmap2_flips_commit"), body("gbmk2_hud_sync"))
+                                         body("gbmap2_flips_finish") + body("gbmap2_flips_commit"), body("gbmk2_hud_sync"))   # P472-PN1: the commit tail lives in gbmap2_flips_finish
 check(all((draw, build, objs, flip, fcommit, hud)), "the marker functions all exist")
 check("if (m->gone && m->kind != GBMK2_HIDDEN) continue;" in draw,
       "the hide rule: a person, trainer or ball whose flag is set is not drawn (a taken hidden item is, dimmed)")

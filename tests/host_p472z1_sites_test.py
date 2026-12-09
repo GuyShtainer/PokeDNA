@@ -55,8 +55,9 @@ ztile, load, glide = body("gbmap2_zoom_tile", raw2), body("gbmap2_load_viewport_
 check(all((zoom, setlv, paint, view, ztile, load, glide)), "zoom, set_level, paint, view, zoom_tile, load, glide all exist")
 
 print("ladder (the zoom level never touches the shell's scale):")
-check(src2.count("gbscr_toggle_scale(") == 2 and zoom.count("gbscr_toggle_scale(gs)") == 2,
-      "the scale toggle is called twice in the whole file, both in gbmap2_zoom")
+prun2 = body("gbmap2_panel_run", raw2)
+check(src2.count("gbscr_toggle_scale(") == 4 and zoom.count("gbscr_toggle_scale(gs)") == 2 and prun2.count("gbscr_toggle_scale(gs)") == 2,
+      "the scale toggle is called four times in the whole file: twice in gbmap2_zoom, and (P472-PN1) twice in gbmap2_panel_run (force 1:1 on open, put the player's choice back on close)")
 check(re.search(r"if \(zoom_in\) \{\s*if \(st->zlv > 0\) \{ gbmap2_set_level\(gs, st, meta_cache, st->zlv - 1, cx, cy\); snd_tab\(\); return; \}\s*"
                 r"if \(gb_scale_mode != 0\) \{ snd_deny\(\); return; \}[^\n]*\n\s*gbscr_toggle_scale\(gs\);", zoom) is not None,
       "R: a zoomed-out level steps in first; at 1:1 it toggles to stretched; stretched refuses")
@@ -100,10 +101,10 @@ check(re.search(r"ti > 255u \? GBSCR_SRC_MAPTILES_HI : GBSCR_SRC_MAPTILES", pain
       "tiles above 255 go through MAPTILES_HI; the palette slot follows the tile")
 check("gs->cache.maptiles = st->zc.tiles;" in setlv and "gs->cache.maptiles = st->gfx;" in setlv,
       "the shell reads the reduced tiles above level 0 and the 1:1 GFX at level 0")
-check(re.search(r"uint32_t extra = scratch_len \+ GBMAP2_GFX_CACHE_BYTES \+ GBMAP2_ZOOM_TAIL_BYTES \+ 4u \+ \(uint32_t\)sizeof\(GbMk2Buf\);", src2) is not None
+check("uint8_t* tail = gb12_arena_tail(GB12_ARENA_TAIL_SLACK);" in src2   # P472-PN1: the view asks for the whole slack (the panel's lists borrow what it does not hold)
       and "_Static_assert(GBMAP2_SHELL_NEED_MEASURED" in src2,
       "the zoom tiles are part of the one arena-tail request, and a static assert proves it fits")
-check(not re.search(r"^static (?!const|inline|bool|int|void|uint\d+_t|u16|GbJump2|__attribute__)\w", src2, re.M)
+check(not re.search(r"^static (?!const|inline|bool|int|void|uint\d+_t|u16|GbJump2|Gb2Pnl\*|__attribute__)\w", src2, re.M)   # Gb2Pnl* = the panel host accessor (a function)
       and not re.search(r"^static (?:uint|int|char|bool|u16|GbMap2State)\w*\s+\w+\s*(?:\[[^\]]*\])?\s*(?:=|;)", src2, re.M),
       "no mutable file-scope state in pdna_gbmap2.c (no new EWRAM statics)")
 zsrc = strip(PZ.read_text())
@@ -117,7 +118,8 @@ check(not re.search(r"KEY_A\) \{[^}]*gbmap2_set_level\(", view) and "gbmap2_set_
       "A does not snap to 1:1: placing works at every level (Gen 3 forces 1:1 only for its START panel)")
 check("if (k & (KEY_L | KEY_R)) continue;" in view and before(view, "placing = true;", "if (k & (KEY_L | KEY_R)) continue;"),
       "L/R stay inert while placing")
-check(re.search(r"gbmap2_frame\(&st, block_px, block_py", view) is not None and re.search(r"gbmap2_frame\(&st, cur_bx, cur_by", view) is not None
+ov2 = body("gbmap2_overlay", raw2)
+check(re.search(r"gbmap2_frame\(st, pbx, pby", ov2) is not None and re.search(r"gbmap2_frame\(st, cbx, cby", ov2) is not None   # P472-PN1: shared overlay
       and "int cs = 4 >> st->zlv;" in body("gbmap2_frame", raw2),
       "the player frame and the cursor frame scale with the level")
 check("gbmap2_home_jump" not in raw2 and "GbJump2 jump " not in view and "cjump" in view,
