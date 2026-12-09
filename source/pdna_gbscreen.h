@@ -681,6 +681,10 @@ void gbscr_set_legend(GbScreen* gs, const char* const lines[4]);
  * this shell already carries; not part of the pure host-testable half). */
 void gbscr_cell_rect(int cx, int cy, int w, int h, int* x0, int* y0, int* x1, int* y1);
 
+/* P472-PN1: the see-through list panel's darkening (GBA-only, Mode 3): a pixel rect's channels >> shift (1..3), in place. BLDY
+ * cannot do it: text and map share BG2, so BLDY would dim the panel text too. */
+void gbscr_dim_rect(int x0, int y0, int x1, int y1, int shift);
+
 /* U2a's own DEMO screen: opens the shell for `gen`, draws the located font's
  * whole 128-glyph sheet inside a text-box-tile border plus one line of text, and
  * lets A-OK/B-BACK/SELECT-toggle-scale drive it -- so the shell can be shot

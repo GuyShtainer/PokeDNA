@@ -45,6 +45,8 @@ typedef struct {
   int           this_map;      /* map table index of the map the player looks at, -1 if none */
   uint8_t       cur_group, cur_num;
   GbMlAim       aim;
+  bool          flipped;       /* P472-PN1: a row flip happened since the host last asked */
+  void*         host;          /* P472-PN1: the map view's own state, for the panel hooks (NULL in the full-screen lists) */
 } Gml;
 
 static void gml_progress(int done, int total, void* vp) {
@@ -143,9 +145,8 @@ static void gml_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   }
 }
 
-/* START: aim at the row's own cell. The one ROM read the lists make after the scan (the caller keeps the file open). */
-static bool gml_jump(void* vc, int list, int k) {
-  Gml* c = (Gml*)vc;
+/* The row's own cell: the one ROM read the lists make after the scan (the caller keeps the file open). */
+static bool gml_target(const Gml* c, int list, int k, GbMlAim* out) {
   if (k < 0 || k >= c->ln) return false;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   if (r->map >= c->L.nmaps) return false;
@@ -163,10 +164,21 @@ static bool gml_jump(void* vc, int list, int k) {
     if (x < 0) x = 0;
     if (y < 0) y = 0;
   }
-  c->aim.set = true; c->aim.group = grp; c->aim.num = num;
-  c->aim.x = (uint8_t)x; c->aim.y = (uint8_t)y;
+  out->set = true; out->group = grp; out->num = num;
+  out->x = (uint8_t)x; out->y = (uint8_t)y;
   return true;
 }
+
+/* START: aim at the row's own cell. */
+static bool gml_jump(void* vc, int list, int k) {
+  Gml* c = (Gml*)vc;
+  return gml_target(c, list, k, &c->aim);
+}
+
+/* P472-PN1: what the panel hooks (pdna_gbmap2.c) get from the ops context. */
+void* gbmaplist_host(void* vc) { return ((Gml*)vc)->host; }
+bool gbmaplist_take_flipped(void* vc) { Gml* c = (Gml*)vc; bool f = c->flipped; c->flipped = false; return f; }
+bool gbmaplist_target(void* vc, int list, int k, GbMlAim* out) { return out && gml_target((const Gml*)vc, list, k, out); }
 
 static bool gml_can_edit(void* vc) { const Gml* c = (const Gml*)vc; return c->can_edit; }
 static const char* gml_why(void* vc) { (void)vc; return app_gb_readonly_why(); }
@@ -199,6 +211,7 @@ static bool gml_flip(void* vc, int list, int k) {
     return false;
   }
   log_line(k_gml_log_flip, (unsigned)r->flag, was ? "clear" : "set", list, k);
+  c->flipped = true;
   return true;
 }
 
@@ -244,4 +257,43 @@ bool gbmaplist_run(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur_
   gb12_arena_tail_release();
   if (jumped && aim && c.aim.set) *aim = c.aim; else jumped = false;
   return jumped;
+}
+
+/* P472-PN1: the same lists as the see-through panel over the map view. `mem` (memlen bytes, 4-aligned) is the part of the
+ * view's arena tail the view lends while the panel is up; `g` is the view's own open ROM; `host` reaches the hooks' state. The
+ * first scan draws its progress line in Mode 3 between env->leave and env->back. The flips go through gml_flip (can_edit AND the
+ * write-site gate app_can_edit()). The save is NOT finished here (the view commits once, at its close, like its own marker
+ * flips): flags[0..*nflags) are the visit's net-changed flags (up to cap); more than cap = committed here at once and *nflags
+ * is -1. Returns MLP_*. */
+int gbmaplist_panel(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur_group, uint8_t cur_num, bool fresh,
+                    uint8_t* mem, uint32_t memlen, void* host, const MlPanelEnv* env,
+                    uint16_t* flags, int cap, int* nflags, bool* warned) {
+  if (nflags) *nflags = 0;
+  if (!s || !warned || s->gen != GB_GEN2 || !g || !g->ok || !mem || !env || !flags || !nflags) return MLP_FAIL;
+  Gml c;
+  memset(&c, 0, sizeof c);
+  c.s = s; c.g = g; c.can_edit = can_edit && app_can_edit();
+  c.game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
+  c.cur_group = cur_group; c.cur_num = cur_num;
+  c.host = host; c.warned = *warned;      /* the CAUTION shows once per visit, shared with the view's own marker flips */
+  { uint8_t probe = 0; uint32_t fo = gbf_off(c.game, GBF_EVENT_FLAGS_BASE_G2);
+    c.region_ok = fo && gbs_read_field(s, fo, &probe, 1) == GBS_OK; }
+  if (!gbml2_layout(&c.L, mem, memlen)) return MLP_FAIL;
+  if (fresh) maplist_reset();
+  if (c.L.nrows == 0) {                                    /* the first scan: its progress line is Mode 3 (as Gen 3's first open) */
+    env->leave(&c);
+    bool ok = gml_prepare(&c);
+    env->back(&c);
+    if (!ok) return MLP_FAIL;
+  }
+  int r = maplist_panel(&k_gml_ops, &c, env);
+  *warned = c.warned;
+  if (ml_mask_any(c.L.mask)) {
+    int n = 0;
+    for (int f = 0; f < (int)GBML2_FLAGS; f++)
+      if (c.L.mask[f >> 3] & (1u << (f & 7))) { if (n < cap) flags[n] = (uint16_t)f; n++; }
+    if (n <= cap) *nflags = n;
+    else { gml_close_commit(&c); *nflags = -1; }
+  }
+  return r;
 }
