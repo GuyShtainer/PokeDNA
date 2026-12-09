@@ -539,6 +539,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_A2_W_TODAY         "today"
 #define PDNA_A2_W_FIXED         "fixed"
 #define PDNA_ML_S_GIVEN_HUD     "given today"                     /* the map HUD's word for a daily gift row already given */
+#define PDNA_A2_NONE            "nothing here"
 #define PDNA_A2_NOSW            "A=read-only"
 /* the detail lines (<= PDNA_A2_COLS glyphs each) */
 #define PDNA_A2_D_ITEM          "Item:"

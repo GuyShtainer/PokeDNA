@@ -12,6 +12,7 @@
 #include "rom_maplist.h"
 #include "pdna_pick.h"
 #include "pdna_layout.h"
+#include "ml_panelfmt.h"
 #include "ui.h"
 #include "osk.h"
 #include "snd.h"
@@ -28,6 +29,9 @@ typedef struct {
   MlFilter     flt[PDNA_ML_LISTS];         /* each list keeps its filter for the visit */
   char         srch[PDNA_ML_LISTS][PDNA_ML_SEARCH_MAX + 1];
   int          cur[PDNA_ML_LISTS], top[PDNA_ML_LISTS];
+  uint16_t     tcount[PDNA_ML_TABS];       /* B509: the rows of each tab under the filters (the tab line skips the empty ones) */
+  uint8_t      tab;                        /* B509: the panel's tab (0..7), kept for the visit */
+  uint8_t      started;                    /* B509: the panel was opened this visit (its first open starts on THIS MAP) */
 } MlScreen;
 
 /* The screen state lives for the map visit (design: filters and search are kept after a jump); map_view calls
@@ -68,7 +72,7 @@ static void list_row(int k, int y, bool sel, void* vc) {
 }
 
 static const char* const k_list_title[PDNA_ML_LISTS] = { "ITEMS", "HIDDEN ITEMS", "TRAINERS", "PEOPLE" };
-static const char* const k_panel_title[PDNA_ML_LISTS] = { "ITEMS", "HIDDEN", "TRAINERS", "PEOPLE" };
+static const char* const k_tab_name[PDNA_ML_TABS] = { "ITEMS", "HIDDEN", "TRAINERS", "PEOPLE", "POKEMON", "TREES+ROCKS", "DOLLS", "OTHER" };
 static const char* const k_list_name[PDNA_ML_LISTS]  = { "Items", "Hidden items", "Trainers", "People" };
 
 /* ---- the chooser's value words. The numbers are the op's (Gen-3: rom_maplist.h ML_SHOW_* / ML_TYPE_* / ML_OPT_*) and
@@ -183,6 +187,16 @@ static void dlg_text(MlDlg* d, int kind, int shared) {
       d->line[0] = PDNA_ML_DLG_BEATEN_1; d->line[1] = PDNA_ML_DLG_BEATEN_2; d->line[2] = PDNA_ML_DLG_BEATEN_3; break;
     case ML_SW_FREE:                d->title = PDNA_ML_DLG_SHARED_T;
       d->line[0] = PDNA_ML_DLG_SHARED_1; d->nl = 1; break;
+    case ML_SW_GIFT_DAILY:          d->title = PDNA_ML_DLG_DAILY_T;
+      d->line[0] = PDNA_ML_DLG_DAILY_1; d->line[1] = PDNA_ML_DLG_DAILY_2; d->line[2] = PDNA_ML_DLG_DAILY_3; break;
+    case ML_SW_GIFT_ONCE:           d->title = PDNA_ML_DLG_CAUTION_T;
+      d->line[0] = PDNA_ML_DLG_ONCE_1; d->line[1] = PDNA_ML_DLG_ONCE_2; d->line[2] = PDNA_ML_DLG_ONCE_3; break;
+    case ML_SW_GIFT_MON:            d->title = PDNA_ML_DLG_CAUTION_T;
+      d->line[0] = PDNA_ML_DLG_MON_1; d->line[1] = PDNA_ML_DLG_MON_2; d->line[2] = PDNA_ML_DLG_MON_3; break;
+    case ML_SW_FIXED:               d->title = PDNA_ML_DLG_FIXED_T; d->yesno = false;
+      d->line[0] = PDNA_ML_DLG_FIXED_1; d->line[1] = PDNA_ML_DLG_FIXED_2; d->line[2] = PDNA_ML_DLG_FIXED_3; break;
+    case ML_SW_NO_GIFT:             d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
+      d->line[0] = PDNA_ML_DLG_NOGIFT_1; d->line[1] = PDNA_ML_DLG_NOGIFT_2; d->line[2] = PDNA_ML_DLG_NOGIFT_3; break;
     case ML_SW_NO_TEMP:             d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
       d->line[0] = PDNA_ML_DLG_TEMP_1; d->line[1] = PDNA_ML_DLG_TEMP_2; d->line[2] = PDNA_ML_DLG_TEMP_3; break;
     case ML_SW_NO_RESET:            d->title = PDNA_ML_DLG_NO_T; d->yesno = false;
@@ -231,7 +245,7 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
   if (kind < 0) { snd_deny(); return false; }
   MlDlg d;
   memset(&d, 0, sizeof d);
-  if (kind >= ML_SW_NO_TEMP) { dlg_text(&d, kind, 0); (void)ml_ask(&d, env, ctx); return false; }   /* an explanation: the flag stays */
+  if (kind >= ML_SW_EXPLAIN_FROM) { dlg_text(&d, kind, 0); (void)ml_ask(&d, env, ctx); return false; }   /* an explanation: the flag stays */
   if (ops->can_edit && !ops->can_edit(ctx)) {
     d.title = PDNA_ML_DLG_RO_T; d.yesno = false; d.nl = 2;
     d.line[0] = ops->why ? ops->why(ctx) : ""; d.line[1] = PDNA_ML_DLG_RO_L;
@@ -241,6 +255,13 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
   if (kind != ML_SW_FREE || shared > 0) {          /* a free row asks only when other rows share its flag */
     dlg_text(&d, kind, shared);
     if (!ml_ask(&d, env, ctx)) return false;
+  }
+  if (kind == ML_SW_GIFT_MON) {                    /* a Pokemon gift is the one flip with a second confirm */
+    MlDlg d2;
+    memset(&d2, 0, sizeof d2);
+    d2.title = PDNA_ML_DLG_SURE_T; d2.yesno = true; d2.nl = 3;
+    d2.line[0] = PDNA_ML_DLG_SURE_1; d2.line[1] = PDNA_ML_DLG_SURE_2; d2.line[2] = PDNA_ML_DLG_SURE_3;
+    if (!ml_ask(&d2, env, ctx)) return false;
   }
   if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }
   for (int l = 0; l < PDNA_ML_LISTS; l++) m->marked[l] = ops->marked(ctx, l);
@@ -259,6 +280,7 @@ static bool list_screens(MlScreen* m, int list) {
   for (int pass = 0; pass < MAX_PASS; pass++) {
     m->list = list;
     if (!keep) {
+      m->flt[list].kind = 0;                    /* the full-screen lists are the whole list; a panel tab's group does not carry over */
       n = m->ops->open_list(m->ctx, list, &m->flt[list], m->srch[list]);
       m->opens++;
     }
@@ -304,13 +326,12 @@ static bool list_screens(MlScreen* m, int list) {
   return false;
 }
 
-/* ---- P450-S5c: the see-through panel (MAP-LISTS-DESIGN 4b) ------------------------------------------------------
- * 8x8 text on BG0 (the HUD's tte): lines 0/1 are the heads, lines 2..15 the 14 rows, the bottom bar the selected row in
- * full. Row text is fetched (ROM reads, each in the op's own bracket) BEFORE anything is drawn for the row. */
+/* ---- B509-L3: the A2 see-through panel (Guy 2026-12-09: "looks very good. i approve") -------------------------------
+ * 8x8 cells, ink only: the map shows through, dimmed by the view (Gen 3: the BLDY windows; the Game Boy bitmap: `erase`).
+ * Text: ml_panelfmt.c (pure, width-pinned). Colour: env->put when the view has it (Gen 3 palette banks, the GB ink), else
+ * plain tte in the view's one ink. Row text is fetched (ROM reads, each in the op's own bracket) BEFORE anything is drawn. */
 static bool ml_begin(const MlOps* ops, void* ctx);
-#define PNL_ROWS   PDNA_ML_PANEL_ROWS
-#define PNL_BAR_Y  132                          /* the HUD's three bottom lines: 132, 141, 150 */
-#define PNL_BAR_X  4
+#define PNL_ROWS   PDNA_A2_ROWS
 
 /* tte_write treats "#{" as a code and the font has 96 glyphs, so draw through a copy that holds only 32..126. */
 static void pnl_write(int x, int y, const char* s, int w) {
@@ -323,26 +344,68 @@ static void pnl_write(int x, int y, const char* s, int w) {
   tte_write(b);
 }
 
-static void pnl_row(const MlScreen* m, int pos, int k, int n, bool sel) {
-  char name[40], place[32], state[16], out[ML_PANEL_COLS + 2];
-  name[0] = 0; place[0] = 0; state[0] = 0;
-  if (k < n) m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
-  ml_ascii_fold(name);
-  if (k < n) ml_panel_line(out, (int)sizeof out, name, state, sel ? '>' : 0);
-  else ml_panel_line(out, (int)sizeof out, "", "", 0);
-  pnl_write(0, PDNA_ML_PANEL_Y0 + pos * 8, out, ML_PANEL_COLS);
+/* One run of ink at cell (cx, cy), padded with spaces to `w` cells (so a shorter text wipes what was there); the dot is '\x7f'. */
+static __attribute__((noinline)) void pnl_put(const MlPanelEnv* env, void* ctx, int cx, int cy, const char* s, int w, int col) {
+  char b[34];
+  int n = 0;
+  for (; n < w && n < 32 && s[n]; n++) b[n] = (s[n] >= 32 && s[n] < 127) ? s[n] : (s[n] == 0x7f ? (env->put ? (char)0x7f : '*') : '?');
+  for (; n < w && n < 32; n++) b[n] = ' ';
+  b[n] = 0;
+  if (env->put) env->put(ctx, cx, cy, b, col);
+  else { for (int i = 0; b[i]; i++) if (b[i] == '#') b[i] = '?'; tte_set_pos(cx * 8, cy * 8); tte_write(b); }
 }
 
-/* The bottom bar: the full row name, its place and state word, the footer. */
-static void pnl_bar(const MlScreen* m, int k, int n) {
-  char name[40], place[32], state[16], l2[48];
+/* Is a switch possible on this cart (the legend's A word and the detail lines' A line read it). One caller of the op's can_edit/flip pair. */
+static __attribute__((noinline)) bool pnl_canedit(const MlScreen* m) {
+  return m->ops->flip && m->ops->can_edit && m->ops->can_edit(m->ctx);
+}
+
+/* A row's what-A-does kind, -1 when the op cannot say (it reads the live flag, never the ROM). */
+static __attribute__((noinline)) int pnl_swkind(const MlScreen* m, int k) {
+  int sh = 0;
+  return m->ops->sw_kind ? m->ops->sw_kind(m->ctx, m->list, k, &sh) : -1;
+}
+
+static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEnv* env, int pos, int k, int n, bool sel) {
+  const int cy = PDNA_A2_ROW0 + pos;
+  char name[24], place[4], state[16], out[MLF_LINE];
   name[0] = 0; place[0] = 0; state[0] = 0;
-  if (n > 0 && k < n) m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
-  ml_ascii_fold(name); ml_ascii_fold(place);
-  siprintf(l2, "%s%s%s", place, place[0] && state[0] ? "  " : "", state);
-  pnl_write(PNL_BAR_X, PNL_BAR_Y, name, PDNA_ML_BAR_COLS);
-  pnl_write(PNL_BAR_X, PNL_BAR_Y + 9, l2, PDNA_ML_BAR_COLS);
-  pnl_write(PNL_BAR_X, PNL_BAR_Y + 18, (m->ops->flip && m->ops->can_edit && m->ops->can_edit(m->ctx)) ? PDNA_ML_PANEL_FOOT_SW : PDNA_ML_PANEL_FOOT, PDNA_ML_BAR_COLS);
+  if (k >= n) { pnl_put(env, m->ctx, 0, cy, "", PDNA_A2_COLS, MLF_C_WHITE); return; }
+  m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
+  ml_ascii_fold(name);
+  int col = MLF_C_WHITE;
+  const char* word = mlf_state(m->list, pnl_swkind(m, k), state, &col);
+  mlf_row(out, (int)sizeof out, name, word);
+  pnl_put(env, m->ctx, 0, cy, sel ? ">" : "\x7f", 1, sel ? MLF_C_AMBER : col);
+  out[PDNA_A2_STATE_COL - 1] = 0;
+  pnl_put(env, m->ctx, 1, cy, out + 1, PDNA_A2_NAME + 1, sel ? MLF_C_AMBER : MLF_C_WHITE);
+  pnl_put(env, m->ctx, PDNA_A2_STATE_COL, cy, word, PDNA_A2_STATE, col);
+}
+
+/* The detail lines of the row under the cursor (the A word last, amber). */
+static __attribute__((noinline)) void pnl_detail(const MlScreen* m, const MlPanelEnv* env, int k, int n) {
+  char d[4][MLF_LINE];
+  if (k < n) {
+    char name[4], place[4], state[16];
+    name[0] = 0; place[0] = 0; state[0] = 0;
+    m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
+    mlf_detail(d, m->list, pnl_swkind(m, k), state, pnl_canedit(m));
+  } else { d[0][0] = d[1][0] = d[2][0] = d[3][0] = 0; }
+  for (int i = 0; i < 4; i++) pnl_put(env, m->ctx, 0, PDNA_A2_DETAIL0 + i, d[i], PDNA_A2_COLS, i == 3 ? MLF_C_AMBER : MLF_C_WHITE);
+}
+
+/* The two legend lines: keys cyan, words white; the info word when the cart is read-only. */
+static __attribute__((noinline)) void pnl_legend(const MlScreen* m, const MlPanelEnv* env, bool can_sw) {
+  void* c = m->ctx;
+  const int y = PDNA_A2_LEGEND0;
+  pnl_put(env, c, 0, y, "", PDNA_A2_LEG_COLS, MLF_C_WHITE);
+  pnl_put(env, c, 0, y + 1, "", PDNA_A2_LEG_COLS, MLF_C_WHITE);
+  pnl_put(env, c, 0, y, PDNA_A2_LEG1_A, 1, MLF_C_CYAN);   pnl_put(env, c, 2, y, can_sw ? PDNA_A2_LEG1_A_W : PDNA_A2_LEG1_A_RO, 6, MLF_C_WHITE);
+  pnl_put(env, c, 9, y, PDNA_A2_LEG1_B, 1, MLF_C_CYAN);   pnl_put(env, c, 11, y, PDNA_A2_LEG1_B_W, 4, MLF_C_WHITE);
+  pnl_put(env, c, 16, y, PDNA_A2_LEG1_S, 2, MLF_C_CYAN);  pnl_put(env, c, 19, y, PDNA_A2_LEG1_S_W, 8, MLF_C_WHITE);
+  pnl_put(env, c, 0, y + 1, PDNA_A2_LEG2_G, 2, MLF_C_CYAN);  pnl_put(env, c, 3, y + 1, PDNA_A2_LEG2_G_W, 5, MLF_C_WHITE);
+  pnl_put(env, c, 9, y + 1, PDNA_A2_LEG2_F, 3, MLF_C_CYAN);  pnl_put(env, c, 13, y + 1, PDNA_A2_LEG2_F_W, 6, MLF_C_WHITE);
+  pnl_put(env, c, 20, y + 1, PDNA_A2_LEG2_P, 3, MLF_C_CYAN); pnl_put(env, c, 24, y + 1, PDNA_A2_LEG2_P_W, 4, MLF_C_WHITE);
 }
 
 /* The map line's text. The place hook is read at the call site (always_inline, so stack_edges sees MlPanelEnv.place @8
@@ -354,28 +417,38 @@ static inline __attribute__((always_inline)) PnlPlace pnl_place(const MlPanelEnv
   return r;
 }
 
-static void pnl_heads(const MlScreen* m, PnlPlace pp, int n) {
-  char h[ML_PANEL_COLS + 2], pl[40];
+/* Lines 0..2: the tab line, "THIS MAP n here" / "WHOLE GAME n", the place. */
+static __attribute__((noinline)) void pnl_heads(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int n) {
+  char h[MLF_LINE], pl[40], cut[MLF_LINE];
+  mlf_tabline(h, (int)sizeof h, k_tab_name[m->tab & 7], m->tab + 1, PDNA_ML_TABS);
+  pnl_put(env, m->ctx, 0, 0, h, PDNA_A2_COLS, MLF_C_AMBER);
+  mlf_head(h, (int)sizeof h, m->flt[m->list].where == 1, n);
+  pnl_put(env, m->ctx, 0, 1, h, PDNA_A2_COLS, MLF_C_WHITE);
   strncpy(pl, pp.pl ? pp.pl : "", sizeof pl - 1); pl[sizeof pl - 1] = 0;
   ml_ascii_fold(pl);
-  ml_panel_head(h, (int)sizeof h, pl, pp.x, pp.y);
-  pnl_write(0, 0, h, ML_PANEL_COLS);
-  ml_panel_title(h, (int)sizeof h, k_panel_title[m->list], n, m->count[m->list]);
-  pnl_write(0, 8, h, ML_PANEL_COLS);
+  mlf_cut(cut, (int)sizeof cut, pl, PDNA_A2_COLS - 1);
+  pnl_put(env, m->ctx, 0, 2, cut, PDNA_A2_COLS, MLF_C_GREY);
 }
 
 /* The panel's wipe. Gen 3: the text layer is erased. A view whose text shares the map's bitmap (the Game Boy Mode-3 views)
  * gives `erase`, which puts the map back under the whole screen (P472-PN1). */
-static void pnl_clear(const MlPanelEnv* env, void* ctx) {
+static inline __attribute__((always_inline)) void pnl_clear(const MlPanelEnv* env, void* ctx) {
   if (env->erase) env->erase(ctx, 0, 0, 240, 160);
   else tte_erase_screen();
 }
 
+/* Everything but the wipe (a cursor move on Gen 3 only rewrites the cells it owns). */
+static void pnl_lines(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n) {
+  pnl_heads(m, env, pp, n);
+  for (int p = 0; p < PNL_ROWS; p++) pnl_row(m, env, p, top + p, n, top + p == cur);
+  if (n <= 0) { char nr[MLF_LINE]; mlf_cut(nr, (int)sizeof nr, PDNA_A2_NONE, PDNA_A2_COLS); pnl_put(env, m->ctx, 0, PDNA_A2_ROW0, nr, PDNA_A2_COLS, MLF_C_GREY); }
+  pnl_detail(m, env, cur, n);
+  pnl_legend(m, env, pnl_canedit(m));
+}
+
 static void pnl_all(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n) {
   pnl_clear(env, m->ctx);
-  pnl_heads(m, pp, n);
-  for (int p = 0; p < PNL_ROWS; p++) pnl_row(m, p, top + p, n, top + p == cur);
-  pnl_bar(m, cur, n);
+  pnl_lines(m, env, pp, top, cur, n);
 }
 
 static void pnl_vsync(const MlPanelEnv* env, void* ctx) {
@@ -400,7 +473,7 @@ static bool pnl_chooser(MlScreen* m, const MlPanelEnv* env, void* ctx, bool* ful
       pnl_write(4, 20 + i * 9, i == cur ? ">" : " ", 1);
       pnl_write(12, 20 + i * 9, line, 28);
     }
-    pnl_write(PNL_BAR_X, 150, PDNA_ML_CHOOSE_FOOT, PDNA_ML_BAR_COLS);
+    pnl_write(4, 150, PDNA_ML_CHOOSE_FOOT, PDNA_ML_BAR_COLS);
     for (;;) {
       pnl_vsync(env, ctx);
       u16 k = key_hit(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
@@ -419,19 +492,58 @@ static bool pnl_chooser(MlScreen* m, const MlPanelEnv* env, void* ctx, bool* ful
   return false;
 }
 
+/* The tab's list is built under that tab's People group (only the People list has groups). */
+static int pnl_open(MlScreen* m, int tab, const char* srch) {
+  const int list = ml_tab_list(tab);
+  m->list = list;
+  m->flt[list].kind = (uint8_t)ml_tab_kind(tab);
+  return m->ops->open_list(m->ctx, list, &m->flt[list], srch);
+}
+
+/* The rows of every tab under the lists' own filters (a name search applies to the open tab only: each search is a ROM scan). The
+ * open tab is rebuilt last, so the index buffer holds it on return; returns its length. */
+static int pnl_counts(MlScreen* m, int tab, int* cap_out) {
+  static const char none[1] = { 0 };
+  for (int t = 0; t < PDNA_ML_TABS; t++) {
+    if (t == tab) continue;
+    int c = pnl_open(m, t, none);
+    m->tcount[t] = (uint16_t)(c < 0 ? 0 : (c > 65535 ? 65535 : c));
+  }
+  int n = pnl_open(m, tab, m->srch[ml_tab_list(tab)]);
+  m->opens++;
+  m->tcount[tab] = (uint16_t)(n < 0 ? 0 : (n > 65535 ? 65535 : n));
+  (void)cap_out;
+  return n;
+}
+
 int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
   if (!ops || !env || !env->frame || !env->follow || !env->place || !env->leave || !env->back || !env->widen) return MLP_FAIL;
   if (!ml_begin(ops, ctx)) return MLP_FAIL;
   MlScreen* m = &s_ml;
+  if (!m->started) {                               /* the first panel of a visit starts on THIS MAP; the choice then stays for the visit */
+    m->started = 1;
+    for (int l = 0; l < PDNA_ML_LISTS; l++) m->flt[l].where = ML_WHERE_MAP;
+    m->tab = 3;                                    /* People: what the panel is for */
+  }
   bool full = false;
-  int list = m->list;
+  int tab = m->tab & 7;
+  bool recount = true;
   for (int pass = 0; pass < MAX_PASS; pass++) {
+    int list = ml_tab_list(tab);
+    m->tab = (uint8_t)tab;
     m->list = list;
     bool srch = m->srch[list][0] != 0;
-    if (srch) env->leave(ctx);                   /* a name search draws its progress line in Mode 3 */
-    int n = ops->open_list(ctx, list, &m->flt[list], m->srch[list]);
-    m->opens++;
+    if (srch && recount) env->leave(ctx);          /* a name search draws its progress line in Mode 3 */
+    int n;
+    if (recount) { n = pnl_counts(m, tab, 0); }
+    else { n = pnl_open(m, tab, m->srch[list]); m->opens++; m->tcount[tab] = (uint16_t)(n < 0 ? 0 : n); }
+    recount = false;
     if (srch) env->back(ctx);
+    if (m->tcount[tab] == 0) {                     /* an empty tab: move to the next one that has rows (stay when none has) */
+      int t2 = ml_tab_next(tab, 1, m->tcount);
+      if (t2 != tab) { tab = t2; recount = false; list = ml_tab_list(tab); m->tab = (uint8_t)tab; m->list = list;
+                       n = pnl_open(m, tab, m->srch[list]); m->opens++; m->tcount[tab] = (uint16_t)(n < 0 ? 0 : n); }
+    }
     int cap = 0;
     uint16_t* idx = ops->idx_buf(ctx, &cap);
     if (!idx || cap <= 0) return MLP_FAIL;
@@ -459,8 +571,8 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       if (hit & (KEY_UP | KEY_DOWN)) { hold = 0; step = (hit & KEY_UP) ? -1 : 1; }
       else if (held & (KEY_UP | KEY_DOWN)) { if (++hold > 15 && (hold & 3) == 0) step = (held & KEY_UP) ? -1 : 1; }
       else hold = 0;
-      if (hit & KEY_L) step = -15;
-      if (hit & KEY_R) step = 15;
+      if (hit & KEY_L) step = -PNL_ROWS;
+      if (hit & KEY_R) step = PNL_ROWS;
       if (hit & KEY_B) { m->cur[list] = cur; return MLP_BACK; }
       if ((hit & KEY_A) && n > 0) {                 /* S6: switch the row's flag; the list is NOT re-opened (no re-scan) */
         m->cur[list] = cur;
@@ -477,9 +589,12 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         }
         return MLP_STAY;
       }
-      if (hit & (KEY_LEFT | KEY_RIGHT)) {
+      if (hit & (KEY_LEFT | KEY_RIGHT)) {           /* the group: the next tab that has rows (the tab keeps its own place only per list) */
         m->cur[list] = cur;
-        list = (list + ((hit & KEY_LEFT) ? PDNA_ML_LISTS - 1 : 1)) % PDNA_ML_LISTS;
+        int t2 = ml_tab_next(tab, (hit & KEY_LEFT) ? -1 : 1, m->tcount);
+        if (t2 == tab) { snd_deny(); continue; }
+        if (ml_tab_list(t2) == list) m->cur[list] = 0;   /* People tabs share one list: a new group starts at its top */
+        tab = t2;
         break;
       }
       if (hit & KEY_SELECT) {
@@ -488,8 +603,9 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         m->cur[list] = cur;
         m->list = list;
         (void)pnl_chooser(m, env, ctx, &full);
-        list = m->list;
+        if (m->list != list) tab = m->list < 3 ? m->list : 3;
         saved_reset_moved(m, &sv);
+        recount = true;
         if (full) return MLP_FULL;
         break;
       }
@@ -498,15 +614,10 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         if (step == -1 || step == 1) nc = (nc + n) % n;
         else if (nc < 0) nc = 0; else if (nc >= n) nc = n - 1;
         if (nc != cur) {
-          int ot = top, old = cur;
           cur = nc;
           if (cur < top) top = cur;
           if (cur >= top + PNL_ROWS) top = cur - PNL_ROWS + 1;
           if (top < 0) top = 0;
-          if (!env->erase) {                     /* Gen 3: the panel is its own text layer; rows, follow, bar, heads */
-            if (top != ot) { for (int p = 0; p < PNL_ROWS; p++) pnl_row(m, p, top + p, n, top + p == cur); }
-            else { pnl_row(m, old - top, old, n, false); pnl_row(m, nc - top, nc, n, true); }
-          }
           int fr = env->follow(ctx, list, cur, false);
           if (fr == -2) return MLP_FAIL;
           pend = fr == 0;
@@ -515,10 +626,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
           snd_move();
           m->cur[list] = cur;
           if (env->erase) pnl_all(m, env, pnl_place(env, ctx), top, cur, n);   /* the map moved under the panel: put it back, redraw all */
-          else {
-            pnl_bar(m, cur, n);
-            pnl_heads(m, pnl_place(env, ctx), n);
-          }
+          else pnl_lines(m, env, pnl_place(env, ctx), top, cur, n);
         }
         continue;
       }
@@ -534,7 +642,10 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
   return MLP_FAIL;
 }
 
-void maplist_reset(void) { memset(&s_ml, 0, sizeof s_ml); }
+/* A new visit forgets everything: filters, searches, cursors, the tab, and that the panel was opened (so the next panel starts on
+ * THIS MAP again). map_view and the Game Boy map views call it once at entry; a jump and the re-open that follows keep them. */
+void maplist_visit_reset(void) { memset(&s_ml, 0, sizeof s_ml); }
+void maplist_reset(void) { maplist_visit_reset(); }
 
 /* prepare + the counts, for both views. */
 static bool ml_begin(const MlOps* ops, void* ctx) {

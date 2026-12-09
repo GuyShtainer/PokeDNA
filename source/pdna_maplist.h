@@ -102,6 +102,9 @@ typedef struct MlPanelEnv {
    * with space padding). A view whose text shares a bitmap with the map (the Game Boy map, Mode 3) sets it: the pixel rect
    * (x, y, w, h) must show the map again (repainted, darkened) with no text on it; the panel then draws ink only. */
   void (*erase)(void* ctx, int x, int y, int w, int h);
+  /* B509-L3: OPTIONAL (NULL = plain tte in the view's one ink). Draws the glyphs of `s` (ASCII 32..126, plus 0x7f = a round dot) starting at text
+   * cell (cx, cy) (8 px cells) in colour `col` (ml_panelfmt.h MLF_C_*). The text may be wider than the cells it replaces; it never wraps. */
+  void (*put)(void* ctx, int cx, int cy, const char* s, int col);
 } MlPanelEnv;
 
 /* How the panel ended. */
@@ -115,5 +118,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env);
 /* Forgets the per-visit state (filters, searches, cursors). map_view calls it once at entry; a jump and the
  * re-open that follows keep them (MAP-LISTS-DESIGN: kept for the visit). */
 void maplist_reset(void);
+/* B509-L3: the same, under its new name; also forgets that the panel was opened, so a new visit's first panel starts on "this map" again. */
+void maplist_visit_reset(void);
 
 #endif /* PDNA_MAPLIST_H */

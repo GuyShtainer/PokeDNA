@@ -2222,6 +2222,12 @@ MlOps.row_text @20 in pnl_bar.constprop.0 -> g1l_row_text
 MlOps.row_text @20 in pnl_row.constprop.0 -> ml3_row_text
 MlOps.row_text @20 in pnl_row.constprop.0 -> gml_row_text
 MlOps.row_text @20 in pnl_row.constprop.0 -> g1l_row_text
+# B509-L3 (A2 panel): the new drawers are noinline so the walker sees stable names; each reads one op or hook. The compiler renames them
+# (.constprop.0 / .isra.0): the names below are the ones it reported. gb1p_put is pdna_gbmap.c's; the Gen 3 one is pdna_map.c mlp_put.
+MlOps.can_edit @28 in pnl_canedit.constprop.0 -> ml3_can_edit gml_can_edit g1l_can_edit
+MlOps.row_text @20 in pnl_detail.constprop.0 -> ml3_row_text gml_row_text g1l_row_text
+MlOps.sw_kind @36 in pnl_swkind.constprop.0 -> ml3_sw_kind gml_sw_kind g1l_sw_kind
+MlPanelEnv.put @32 in pnl_put -> mlp_put gb1p_put
 MlPanelEnv.frame @0 in maplist_panel -> mlp_frame
 MlPanelEnv.follow @4 in maplist_panel -> mlp_follow
 MlPanelEnv.place @8 in maplist_panel -> mlp_place
