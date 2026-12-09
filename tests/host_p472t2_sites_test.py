@@ -10,13 +10,16 @@ Pins the order and the gates a review would otherwise have to re-derive by readi
     confirmed (the `if (!go) return;` just before it);
   * every gb_rollback (write refused, undo refused), the undo offered only with a valid snapshot;
   * pdna_gen12.c passes `ed && app_can_edit()`.
-Usage: host_p472t2_sites_test.py [pdna_gbmap2.c [pdna_gen12.c]]  (the paths are for the mutant runs)."""
-import re, sys
+  * Gb2XMem is never a stack local (it lives in the arena tail; 23 KB would break the stack budget).
+Usage: host_p472t2_sites_test.py [pdna_gbmap2.c [pdna_gen12.c]]  (the paths are for the mutant runs)
+       host_p472t2_sites_test.py --mutants                         also run every named mutant on a scratch copy (each must go RED)"""
+import re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MAP2 = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "source" / "pdna_gbmap2.c"
-GEN12 = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "source" / "pdna_gen12.c"
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+MAP2 = Path(ARGS[0]) if len(ARGS) > 0 else ROOT / "source" / "pdna_gbmap2.c"
+GEN12 = Path(ARGS[1]) if len(ARGS) > 1 else ROOT / "source" / "pdna_gen12.c"
 src = MAP2.read_text()
 gen12 = GEN12.read_text()
 fails = 0
@@ -109,5 +112,32 @@ check("if (gs) pdna_gbmap_gen2(gs, ed && app_can_edit());" in gen12,
       "pdna_gen12.c passes `ed && app_can_edit()` to the Gen-2 map screen")
 check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0, &fl\);\s*lists_seen = pick\.seen;\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); gbmap2_do_place\(s, &pick, &cache\); \}", entry)
       is not None, "the entry runs the viewer (view-only after a list jump), then the place tail only on a pick (P472-M1 B)")
+
+# --- Gb2XMem is never a stack local (F5) ----------------------------------------------------------
+_code = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", src, flags=re.S))
+check(re.search(r"\bGb2XMem\s+\w+\s*[;=\[]", _code) is None,
+      "Gb2XMem is never declared as a variable (no stack local; only the arena-tail pointer)")
+
+MUTANTS = {
+    # name: (old, new) applied to pdna_gbmap2.c; every one must go RED
+    "gb2xmem-as-stack-local": ("uint8_t* tail = gb12_arena_tail((uint32_t)sizeof(Gb2XMem));",
+                               "Gb2XMem tail_local; uint8_t* tail = (uint8_t*)&tail_local;"),
+    "app_can_edit-gate-deleted": ("if (!app_can_edit()) {   /* the write-site gate: Omega only, before anything is applied */\n    snd_deny();\n    s_msg(k_gm2_cantwrite_t",
+                                  "if (0) {   /* the write-site gate: Omega only, before anything is applied */\n    snd_deny();\n    s_msg(k_gm2_cantwrite_t"),
+    "refused-cross-write-not-rolled-back": ("    gb_rollback();   /* a refused write may leave a VALID half-edit resident: discard it, never gbs_finish/save it */\n", ""),
+}
+if "--mutants" in sys.argv:
+    print("mutants:")
+    (ROOT / "tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(ROOT / "tmp")) as td:
+        for name, (old, new) in MUTANTS.items():
+            if src.count(old) != 1:
+                check(False, f"mutant {name}: the target text occurs {src.count(old)} times")
+                continue
+            f = Path(td) / (name + ".c")
+            f.write_text(src.replace(old, new))
+            rc = subprocess.run([sys.executable, str(Path(__file__)), str(f), str(GEN12)], capture_output=True, text=True).returncode
+            check(rc == 1, f"mutant {name} -> RED (rc={rc})")
+
 print(f"host_p472t2_sites_test: {'all checks passed' if not fails else str(fails) + ' FAILED'}")
 sys.exit(1 if fails else 0)
