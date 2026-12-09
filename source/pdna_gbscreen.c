@@ -846,6 +846,7 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
 static bool gbscr_tile_pixels(const GbScreen* gs, RomGbUi* local, int idx, uint16_t out[64]) {
   GbScrSrc s = (GbScrSrc)gs->src[idx];
   uint8_t v = gs->map[idx];
+  uint16_t tv = (uint16_t)(v + (s == GBSCR_SRC_MAPTILES_HI ? 256u : 0u));   /* P472-Z1-A: MAPTILES_HI = the upper 256 tiles */
   switch (s) {
     case GBSCR_SRC_FONT:
       return rom_gbui_glyph(local, v, out) != 0;
@@ -924,6 +925,7 @@ static bool gbscr_tile_pixels(const GbScreen* gs, RomGbUi* local, int idx, uint1
       for (int i = 0; i < 64; i++) out[i] = GBSCR_BLANK_COLOR;
       return true;
     case GBSCR_SRC_MAPTILES:
+    case GBSCR_SRC_MAPTILES_HI:
       /* BACKLOG #91 M1: raw GB planar 2bpp, the SAME bit layout/shade ramp
        * rom_gbui_tile()'s own bpp==2 case uses (rom_gbui.c: bit = 7-x, idx =
        * lo-bit | hi-bit<<1, DMG_SHADE) -- duplicated inline rather than
@@ -932,8 +934,8 @@ static bool gbscr_tile_pixels(const GbScreen* gs, RomGbUi* local, int idx, uint1
        * live in gs->cache.maptiles, a caller-owned buffer this shell never
        * reads through gbscr_mem_read()). `v` out of range or no cache set
        * falls through to flat BLANK, same posture as GBSCR_SRC_PIC above. */
-      if (gs->cache.maptiles && v < gs->cache.maptiles_n) {
-        const uint8_t* td = gs->cache.maptiles + (uint32_t)v * 16u;
+      if (gs->cache.maptiles && tv < gs->cache.maptiles_n) {
+        const uint8_t* td = gs->cache.maptiles + (uint32_t)tv * 16u;
         /* M1-G2 (BACKLOG #91) colour, design §7.8: `idx` (the function
          * parameter, this cell's own GBSCR_COLS*GBSCR_ROWS index) selects
          * which caller-supplied palette this MAPTILES cell paints with, iff

@@ -240,6 +240,10 @@ typedef enum {
    * Single-tile block (index always 0), same plain rom_gbui_tile() shape as
    * every other src here. */
   GBSCR_SRC_CARDCORNER,
+  /* P472-Z1-A: the same cache as GBSCR_SRC_MAPTILES, tile index = 256 + the cell's `tile` byte. A cell's tile is one
+   * byte, but the Gen-2 map's 1/2 zoom-out level builds up to 512 reduced tiles (128 blocks x 4); this src reaches
+   * the upper half. Everything else about it is MAPTILES (same cache pointers, same palette-slot lookup). */
+  GBSCR_SRC_MAPTILES_HI,
   /* Sentinel, always last (append-only enum) -- NOT a real src, never used as a
    * cell's own GbScrSrc. Exists only so the _Static_assert below has something
    * to check: every real GBSCR_SRC_* value's ordinal is used as a `1u <<`
