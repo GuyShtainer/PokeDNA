@@ -83,7 +83,8 @@ fi
 # 2026-12-09 P472 W3 batch 1 (art-leak check: every lane gated GREEN alone with the art-symbol denylist; growth all code:
 # B1-A +5.2 KB, M2-A +2.5 KB, Z1-A +1.9 KB, X4-A +1.8 KB, FX2 +0.1 KB, so ~1,045 KB combined): 1040000 -> 1060000,
 # still trips on a 50 KB art leak.
-MAX_GBA_BYTES=1060000
+# 2026-12-09 P472 W4: B2-A (Gen-2 seams + cross-map place, +4.1 KB, lane 1,060,892 B) and Z1-C (region view) are all code: 1060000 -> 1080000 (Guy 2026-12-07: art-leak tripwire, not a load limit).
+MAX_GBA_BYTES=1080000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
