@@ -94,16 +94,24 @@ typedef struct {
   uint16_t      nrows, rowcap;
   uint16_t      flag_lim;
   uint8_t       frlg, full;
+  uint8_t       daily;         /* the game has a daily-flag range (Emerald, Ruby, Sapphire) */
+  uint8_t       hack;          /* the ROM is not a retail build: People groups come from the inanimate bit */
+  int8_t        gtab;          /* obj_group table (OG_T_*) */
 } Scan;
 
+/* Sets list and class and KEEPS the People group in bits 5-7 (B509 M1: a collapse and a RESET reclass must not lose it). */
 static void set_pack(MlRow* r, int list, int cls) {
-  r->pack = (uint8_t)((list & 3) | ((cls & 7) << 2));
+  r->pack = (uint8_t)((r->pack & 0xE0u) | (uint32_t)(list & 3) | (uint32_t)((cls & 7) << 2));
+}
+
+static void set_group(MlRow* r, int group) {
+  r->pack = (uint8_t)((r->pack & 0x1Fu) | ((uint32_t)(group & 7) << 5));
 }
 
 /* Adds a row or collapses it into the existing one (same list + flag; People temp flags are
  * also keyed by map). A collapsed row keeps the first object, counts +1 shared and keeps the
  * strongest class (numeric max: gated > story > plain, object > plain). */
-static void add_row(Scan* s, int list, int cls, int flag, int id, int map, int idx, uint32_t spare) {
+static void add_row(Scan* s, int list, int cls, int flag, int id, int map, int idx, uint32_t spare, int group) {
   if (flag < 0 || flag >= (int)s->flag_lim) { s->st->flag_oob++; return; }
   uint8_t* seen = (list == ML_LIST_TRAINERS) ? s->tseen : s->fseen;
   int key = (list == ML_LIST_TRAINERS) ? id : flag;
@@ -120,7 +128,9 @@ static void add_row(Scan* s, int list, int cls, int flag, int id, int map, int i
   if (s->nrows >= s->rowcap) { s->full = 1; return; }
   MlRow* r = &s->rows[s->nrows++];
   r->map = (uint16_t)map; r->flag = (uint16_t)flag; r->idx = (uint8_t)idx; r->shared = 0;
+  r->pack = 0;
   set_pack(r, list, cls);
+  set_group(r, group);
   if (list == ML_LIST_PEOPLE) { r->id = (uint16_t)spare; r->spare = (uint8_t)(spare >> 16); }
   else                        { r->id = (uint16_t)id;    r->spare = (uint8_t)spare; }
   bit_set(seen, key);
@@ -158,33 +168,68 @@ static void object_trainers(Scan* s, int mi, int oi, const RomObjectEvent* o) {
   s->st->trainer_refs = (uint16_t)(s->st->trainer_refs + k);
   for (int i = 0; i < k; i++) {
     int cls = (k >= 2) ? ML_C_GATED : classify_ref(s, &refs[i]);
-    add_row(s, ML_LIST_TRAINERS, cls, 0x500 + refs[i].id, refs[i].id, mi, oi, 0);
+    add_row(s, ML_LIST_TRAINERS, cls, 0x500 + refs[i].id, refs[i].id, mi, oi, 0, OG_PEOPLE);
   }
 }
 
-static uint32_t people_text(Scan* s, uint32_t script) {
+static uint32_t dialog_off(const RomCtx* c, RomScriptWin* w, uint32_t script, bool* found) {
   RomDialogRef d;
-  if (!script || !rom_script_find_dialog_w(s->c, s->w, script, &d)) return 0;
-  s->st->people_text++;
+  *found = false;
+  if (!script || !rom_script_find_dialog_w(c, w, script, &d)) return 0;
+  *found = true;
   return (d.text_addr - ROM_BASE) & 0xFFFFFFu;
+}
+
+static uint32_t people_text(Scan* s, uint32_t script) {
+  bool found;
+  uint32_t t = dialog_off(s->c, s->w, script, &found);
+  if (found) s->st->people_text++;
+  return t;
+}
+
+/* The People group of one object. A retail ROM: the id tables (obj_group.c). A hack ROM: the graphics info's
+ * "inanimate" bit alone (inanimate -> Other, else People); an invisible object is Other either way. */
+#define OEGI_FLAGS_OFF 0x0C
+#define OEGI_INANIMATE 0x40u
+static int object_group(const RomCtx* c, RomScriptWin* w, int gtab, bool hack, const RomObjectEvent* o) {
+  bool inv = o->movement_type == OG_MOVE_INVISIBLE;
+  if (!hack) return og_group(gtab, o->graphics_id, inv);
+  if (inv) return OG_OTHER;
+  uint32_t pa = c->gfx_info_ptrs + (uint32_t)o->graphics_id * 4u;
+  uint8_t t[4]; uint8_t fl;
+  if (!c->gfx_info_ptrs || !rom_script_win_read(c, w, pa, t, 4)) return OG_PEOPLE;
+  uint32_t info = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
+  if (!rom_ptr_ok(c, info + OEGI_FLAGS_OFF) || !rom_script_win_read(c, w, info + OEGI_FLAGS_OFF, &fl, 1)) return OG_PEOPLE;
+  return og_group_inanimate((fl & OEGI_INANIMATE) != 0);
+}
+
+static bool is_ball(const RomCtx* c, const RomObjectEvent* o) {
+  return o->graphics_id == (is_frlg(c) ? 92u : 59u);
 }
 
 static void object_visit(Scan* s, int mi, int oi, const RomObjectEvent* o) {
   if (o->kind != 0) { s->st->clones++; return; }
   if (o->flag_id && decor_flag(s->c, o->flag_id)) { s->st->decor++; return; }
-  if (o->graphics_id == (s->frlg ? 92u : 59u)) {            /* item ball */
+  int grp = object_group(s->c, s->w, s->gtab, s->hack, o);
+  if (is_ball(s->c, o)) {                                  /* item ball */
     if (!o->flag_id) { s->st->ball_noflag++; return; }
     if (!o->script)  { s->st->ball_script0++; return; }
     uint16_t item = rom_script_item_ball(s->c, o->script);
-    if (item) add_row(s, ML_LIST_ITEMS, ML_C_PLAIN, o->flag_id, item, mi, oi, 0);
-    else      add_row(s, ML_LIST_PEOPLE, ML_C_OBJECT, o->flag_id, 0, mi, oi, 0);
+    if (item) add_row(s, ML_LIST_ITEMS, ML_C_PLAIN, o->flag_id, item, mi, oi, 0, OG_PEOPLE);
+    else      add_row(s, ML_LIST_PEOPLE, ML_C_OBJECT, o->flag_id, 0, mi, oi, 0, grp);
     return;
   }
   if (o->script) object_trainers(s, mi, oi, o);
   if (o->flag_id) {
     s->st->people_objs++;
     add_row(s, ML_LIST_PEOPLE, o->flag_id < 0x20 ? ML_C_TEMP : ML_C_PLAIN, o->flag_id, 0, mi, oi,
-            people_text(s, o->script));
+            people_text(s, o->script), grp);
+  } else if (o->script && s->daily) {
+    uint16_t df;                                           /* B509: a person with no hide flag whose gift is locked daily */
+    if (rom_script_daily_gate(s->c, s->w, o->script, &df) && ml_is_daily(s->c->kind, df)) {
+      s->st->daily_objs++;
+      add_row(s, ML_LIST_PEOPLE, ML_C_GIFT, df, 0, mi, oi, people_text(s, o->script), grp);
+    }
   }
 }
 
@@ -193,7 +238,7 @@ static void hidden_visit(Scan* s, int mi, int bi, const RomBgEvent* b) {
   int flag, qty = 1;
   if (s->frlg) { flag = (int)((p >> 16) & 0xFFu) + 0x3E8; qty = (int)((p >> 24) & 0x7Fu); }
   else         { flag = (int)(p >> 16) + (s->c->kind == ROM_EMERALD ? 0x1F4 : 0x258); }
-  add_row(s, ML_LIST_HIDDEN, ML_C_PLAIN, flag, (int)(p & 0xFFFFu), mi, bi, (uint32_t)(qty > 255 ? 255 : qty));
+  add_row(s, ML_LIST_HIDDEN, ML_C_PLAIN, flag, (int)(p & 0xFFFFu), mi, bi, (uint32_t)(qty > 255 ? 255 : qty), OG_PEOPLE);
 }
 
 /* ------------------------------------------------------------ map-script reset bitmap */
@@ -299,6 +344,7 @@ int ml_scan_stats(const RomCtx* c, uint8_t* buf, uint32_t cap, MlStats* st,
   s.evp = (uint32_t*)(void*)(buf + L.off_events);
   s.reset = buf + L.off_reset; s.fseen = buf + L.off_fseen; s.tseen = buf + L.off_tseen;
   s.st = st; s.rowcap = rc; s.flag_lim = (uint16_t)flag_limit(c); s.frlg = is_frlg(c);
+  s.daily = ml_is_daily(c->kind, 0x920) || ml_is_daily(c->kind, 0x8C0); s.hack = c->ident != ROM_ID_RETAIL; s.gtab = (int8_t)ml_group_table(c->kind);
   int mi = 0;
   for (int g = 0; g < c->group_count && !s.full; g++)
     for (int n = 0, nm = rom_maps_in_group(c, g); n < nm && mi < L.nmaps && !s.full; n++, mi++) {
@@ -461,11 +507,13 @@ static int item_type(const MlRow* r) {
 
 static bool row_passes(const MlRow* r, int list, const MlFilter* f, int this_map, const MlFilterEnv* env) {
   if (f->where == ML_WHERE_MAP && (int)r->map != this_map) return false;
+  int cls = ML_ROW_CLASS(r);
+  if (list == ML_LIST_PEOPLE && f->kind && ML_ROW_GROUP(r) != (int)f->kind - 1) return false;
   if (f->show != ML_SHOW_ALL) {
-    bool set = env && env->flag && env->flag(env->ctx, r->flag);
+    /* A FIXED row has no flag: it is always here, so it is never "done" (B509 M5). A GIFT row's flag set = given today. */
+    bool set = cls != ML_C_FIXED && env && env->flag && env->flag(env->ctx, r->flag);
     if ((f->show == ML_SHOW_DONE) != set) return false;
   }
-  int cls = ML_ROW_CLASS(r);
   switch (list) {
     case ML_LIST_ITEMS:
     case ML_LIST_HIDDEN:
@@ -476,7 +524,7 @@ static bool row_passes(const MlRow* r, int list, const MlFilter* f, int this_map
       if (f->opt == 3) return cls == ML_C_GATED;
       return true;
     default: {
-      bool fixed = cls == ML_C_TEMP || cls == ML_C_RESET;
+      bool fixed = cls == ML_C_TEMP || cls == ML_C_RESET || cls == ML_C_FIXED;
       if (f->opt == 1) return !fixed;
       if (f->opt == 2) return fixed;
       return true;
@@ -493,6 +541,14 @@ int ml_filter(const MlRow* rows, int nrows, int list, const MlFilter* f, int thi
   return n;
 }
 
+int ml_count_kind(const MlRow* rows, int nrows, int list, int kind) {
+  if (!rows || nrows < 0 || kind < 0 || kind >= ML_KINDS) return 0;
+  int n = 0;
+  for (int i = 0; i < nrows; i++)
+    if (ML_ROW_LIST(&rows[i]) == list && (kind == 0 || list != ML_LIST_PEOPLE || ML_ROW_GROUP(&rows[i]) == kind - 1)) n++;
+  return n;
+}
+
 const char* ml_state_word(int list, int cls, bool flag_set) {
   switch (list) {
     case ML_LIST_ITEMS:
@@ -501,6 +557,8 @@ const char* ml_state_word(int list, int cls, bool flag_set) {
     default:
       if (cls == ML_C_TEMP)  return PDNA_ML_S_TEMP;
       if (cls == ML_C_RESET) return PDNA_ML_S_RESETS;
+      if (cls == ML_C_FIXED) return PDNA_ML_S_SHOWN;                       /* always here */
+      if (cls == ML_C_GIFT)  return flag_set ? PDNA_ML_S_TAKEN : PDNA_ML_S_READY;   /* given today / can give */
       return flag_set ? PDNA_ML_S_HIDDEN : PDNA_ML_S_SHOWN;
   }
 }
@@ -546,6 +604,8 @@ int ml_sw_kind(int list, int cls, bool flag_set) {
       if (cls == ML_C_OBJECT) return ML_SW_WARN_OBJECT;
       if (cls == ML_C_TEMP)   return ML_SW_NO_TEMP;
       if (cls == ML_C_RESET)  return ML_SW_NO_RESET;
+      if (cls == ML_C_GIFT)   return ML_SW_GIFT_DAILY;
+      if (cls == ML_C_FIXED)  return ML_SW_FIXED;
       return ML_SW_NO_GATE;
     default:               return ML_SW_NO_GATE;
   }
@@ -652,4 +712,60 @@ bool ml_row_xy(const RomCtx* c, const MlMap* m, const MlRow* r, int* x, int* y) 
     *x = o.x; *y = o.y;
   }
   return true;
+}
+
+/* ---- B509: daily gifts, groups and this map's extras ---- */
+bool ml_is_daily(RomKind kind, unsigned flag) {
+  if (kind == ROM_EMERALD) return flag >= 0x920u && flag <= 0x95Fu;
+  if (kind == ROM_RUBY || kind == ROM_SAPPHIRE) return flag >= 0x8C0u && flag <= 0x8FFu;
+  return false;
+}
+
+int ml_group_table(RomKind kind) {
+  switch (kind) {
+    case ROM_EMERALD:                     return OG_T_EMERALD;
+    case ROM_RUBY: case ROM_SAPPHIRE:     return OG_T_RUBY;
+    case ROM_FIRERED: case ROM_LEAFGREEN: return OG_T_FRLG;
+    default:                              return -1;
+  }
+}
+
+/* One extras row (the object's group, text and, for a daily gift, its lock). */
+static void extras_row(MlRow* r, int map, int idx, int flag, int cls, uint32_t text, int group) {
+  r->map = (uint16_t)map; r->flag = (uint16_t)flag; r->idx = (uint8_t)idx; r->shared = 0;
+  r->id = (uint16_t)text; r->spare = (uint8_t)(text >> 16);
+  r->pack = (uint8_t)(ML_LIST_PEOPLE | (cls << 2));
+  set_group(r, group);
+}
+
+int ml_map_extras(const RomCtx* c, uint8_t* buf, int map_index, int* more) {
+  MlLayout L; RomMapHeader h; RomMapEvents ev;
+  if (more) *more = 0;
+  if (!c || !buf || ((uintptr_t)buf & 3u) || !ml_layout(c, &L) || map_index < 0 || map_index >= L.nmaps) return 0;
+  const MlHeader* hd = ml_header(buf);
+  MlRow* rows = (MlRow*)(void*)(buf + L.off_rows);
+  const MlMap* mp = (const MlMap*)(const void*)(buf + L.off_maps);
+  RomScriptWin* w = (RomScriptWin*)(void*)(buf + L.off_window);
+  if (hd->magic != ML_MAGIC || hd->nrows > L.rowcap) return 0;
+  int room = (int)L.rowcap - (int)hd->nrows;
+  if (room > ML_EXTRAS_MAX) room = ML_EXTRAS_MAX;
+  if (!rom_map_header(c, mp[map_index].group, mp[map_index].num, &h) || !h.events || !rom_map_events(c, h.events, &ev)) return 0;
+  int gtab = ml_group_table(c->kind), n = 0, left = 0;
+  bool hack = c->ident != ROM_ID_RETAIL;
+  for (int i = 0; i < ev.object_count; i++) {
+    RomObjectEvent o; RomTrainerRef refs[1];
+    if (!rom_object_event(c, &ev, i, &o) || o.kind != 0 || o.flag_id || is_ball(c, &o) || o.trainer_type) continue;
+    if (o.script && rom_script_trainer_refs(c, w, o.script, refs, 1) > 0) continue;
+    if (n >= room) { left++; continue; }
+    uint16_t df; bool found;
+    uint32_t text = dialog_off(c, w, o.script, &found);
+    int grp = object_group(c, w, gtab, hack, &o);
+    if (o.script && rom_script_daily_gate(c, w, o.script, &df) && ml_is_daily(c->kind, df))
+      extras_row(&rows[hd->nrows + n], map_index, i, df, ML_C_GIFT, text, grp);
+    else
+      extras_row(&rows[hd->nrows + n], map_index, i, ML_FIXED_FLAG, ML_C_FIXED, text, grp);
+    n++;
+  }
+  if (more) *more = left;
+  return n;
 }

@@ -96,6 +96,13 @@ int rom_script_flag_writes(const RomCtx* c, RomScriptWin* w, uint32_t script,
 uint8_t rom_script_trainer_after(const RomCtx* c, RomScriptWin* w, uint32_t tb_pc, uint16_t own_flag,
                                  bool through_cond, uint8_t* end);
 
+/* ---- the first conditional (B509: daily gifts) ----------------------------
+ * Walks the entry path from `script` (follows goto/call/return, at most 24 commands; stops at a terminator, goto_if/
+ * call_if, goto_std or an unreadable opcode) up to the FIRST conditional command: a compare (0x1B-0x22), checkflag,
+ * checkitemspace/checkitem/checkitemtype/checkpcitem, checktrainerflag or checkpartymove. true iff that command is a
+ * checkflag; *flag = its operand. Reads no flag value (the caller decides what the flag means, e.g. a daily flag). */
+bool rom_script_daily_gate(const RomCtx* c, RomScriptWin* w, uint32_t script, uint16_t* flag);
+
 /* Window-routed ROM read of n bytes at addr (any n; n > 32 bypasses the window). */
 bool rom_script_win_read(const RomCtx* c, RomScriptWin* w, uint32_t addr, void* dst, uint32_t n);
 

@@ -325,6 +325,50 @@ int rom_script_flag_writes(const RomCtx* c, RomScriptWin* w, uint32_t script,
   return n;
 }
 
+/* ------------------------------------------------------------ the first conditional
+ * Opcodes that test something: the compares 0x1B-0x22, checkflag 0x2B, checkitemspace 0x46, checkitem 0x47,
+ * checkitemtype 0x48, checkpcitem 0x4A, checktrainerflag 0x60, checkpartymove 0x7C (script_cmd_table order). */
+static bool op_is_cond(uint8_t op) {
+  return (op >= 0x1B && op <= 0x22) || op == 0x2B || (op >= 0x46 && op <= 0x48) || op == 0x4A || op == 0x60 || op == 0x7C;
+}
+
+bool rom_script_daily_gate(const RomCtx* c, RomScriptWin* w, uint32_t script, uint16_t* flag) {
+  if (!c || !w || !flag || !rom_ptr_ok(c, script)) return false;
+  uint32_t pc = script, ret[MAX_DEPTH];
+  uint8_t  depth = 0;
+  for (int step = 0; step < MAX_CMDS; step++) {
+    bool ok = true;
+    if (!rom_ptr_ok(c, pc)) return false;
+    uint8_t op = rd8(c, w, pc, &ok);
+    if (!ok) return false;
+    int ln = cmd_len(c, w, pc, op);
+    if (ln < 0) return false;
+    if (op_is_cond(op)) {
+      if (op != 0x2B) return false;
+      uint16_t f = rd16(c, w, pc + 1, &ok);
+      if (!ok) return false;
+      *flag = f;
+      return true;
+    }
+    if (op == 0x05 || op == 0x04) {                       /* goto / call */
+      uint32_t d = rd32(c, w, pc + 1, &ok);
+      if (!ok || !rom_ptr_ok(c, d)) return false;
+      if (op == 0x04) {
+        if (depth >= MAX_DEPTH) return false;
+        ret[depth++] = pc + (uint32_t)ln;
+      }
+      pc = d; continue;
+    }
+    if (op == 0x06 || op == 0x07 || op == OP_END || op == 0x08 || op == 0x0C || op == 0x0D) return false;
+    if (op == OP_RET) {
+      if (!depth) return false;
+      pc = ret[--depth]; continue;
+    }
+    pc += (uint32_t)ln;
+  }
+  return false;
+}
+
 /* ------------------------------------------------------- after-battle walker
  * Same straight path as the flag-write walker, but it reports WHAT the path does instead of
  * which flags it writes. */

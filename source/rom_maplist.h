@@ -7,6 +7,7 @@
 #include "rom_script.h"
 #include "pdna_maplist.h"   /* MlFilter (a pure header: stdint/stdbool only) */
 #include "gen3_flags.h"     /* PkGame (ml_mask_rollback) */
+#include "obj_group.h"      /* OG_* (the People groups, pack bits 5-7) */
 
 /*
  * Whole-game map lists (MAP-LISTS-DESIGN 2.1-2.5, 3). Pure C: <stdint.h>, <stdbool.h>,
@@ -32,9 +33,14 @@
 
 enum { ML_LIST_ITEMS = 0, ML_LIST_HIDDEN = 1, ML_LIST_TRAINERS = 2, ML_LIST_PEOPLE = 3, ML_LISTS = 4 };
 
-/* Row classes (stored in 3 bits). Trainers: PLAIN/STORY/GATED. People: PLAIN, OBJECT (story
- * object), TEMP (flag < 0x20), RESET (a map load script rewrites it). Items/Hidden: PLAIN. */
-enum { ML_C_PLAIN = 0, ML_C_STORY = 1, ML_C_GATED = 2, ML_C_TEMP = 3, ML_C_RESET = 4, ML_C_OBJECT = 5, ML_CLASSES = 6 };
+/* Row classes (stored in 3 bits, all eight used). Trainers: PLAIN/STORY/GATED. People: PLAIN, OBJECT (story
+ * object), TEMP (flag < 0x20), RESET (a map load script rewrites it), GIFT (B509: a person whose gift is locked by a
+ * flag; daily when ml_is_daily(kind, flag), else one-time; the row's flag is that lock), FIXED (B509: an object with no
+ * hide flag, always there; its flag is ML_FIXED_FLAG and A only explains). Items/Hidden: PLAIN. */
+enum { ML_C_PLAIN = 0, ML_C_STORY = 1, ML_C_GATED = 2, ML_C_TEMP = 3, ML_C_RESET = 4, ML_C_OBJECT = 5, ML_C_GIFT = 6, ML_C_FIXED = 7,
+       ML_CLASSES = 8 };
+/* A FIXED row's flag: beyond every save-flag count, so pk_flag_get/set and map_flag_toggle ignore it (B2). */
+#define ML_FIXED_FLAG 0xFFFFu
 
 /* 24-byte header at offset 0 of the buffer. */
 typedef struct {
@@ -55,7 +61,7 @@ typedef struct {
   uint16_t flag;
   uint16_t id;          /* item id / trainer id / low 16 bits of the text offset */
   uint8_t  idx;         /* object index (or background-event index)           */
-  uint8_t  pack;        /* list (bits 0-1), class (2-4), flag space (5-7, 0)  */
+  uint8_t  pack;        /* list (bits 0-1), class (2-4), People group OG_* (5-7; Gen 3 only) */
   uint8_t  shared;      /* other objects that carry this flag/id (saturates)  */
   uint8_t  spare;
 } MlRow;
@@ -64,6 +70,7 @@ typedef struct { uint8_t group, num, section; } MlMap;       /* 3 bytes */
 
 #define ML_ROW_LIST(r)  ((int)((r)->pack & 3u))
 #define ML_ROW_CLASS(r) ((int)(((r)->pack >> 2) & 7u))
+#define ML_ROW_GROUP(r) ((int)(((r)->pack >> 5) & 7u))
 #define ML_ROW_TEXT(r)  ((uint32_t)(r)->id | ((uint32_t)(r)->spare << 16))
 
 /* Part offsets inside the buffer (every one 4-aligned) and the bytes needed. */
@@ -98,6 +105,7 @@ typedef struct {
   uint16_t raw_refs;         /* refs the walker returned, every object, unfiltered   */
   uint16_t people_objs;      /* raw People objects (one dialog lookup each)          */
   uint16_t people_text;      /* People rows that got a dialog line                   */
+  uint16_t daily_objs;       /* flag-0 objects whose first conditional is a daily checkflag (B509) */
   uint16_t story_unknown;    /* after-battle path unreadable (class falls to GATED)  */
   uint16_t story_cond;       /* plain trainers whose after path stopped at a conditional */
   uint16_t shared_rows[ML_LISTS];   /* rows that carry +N                            */
@@ -147,6 +155,9 @@ enum { ML_OPT_ALL = 0, ML_OPT_1 = 1, ML_OPT_2 = 2, ML_OPT_3 = 3 };
 /* Trainers opt: 1 plain, 2 story, 3 gated.  People opt: 1 switchable (plain, story object), 2 fixed (temp, reset). */
 enum { ML_WHERE_GAME = 0, ML_WHERE_MAP = 1 };
 
+/* MlFilter.kind (pdna_maplist.h): 0 = every group; n >= 1 = only People rows of group OG_* (n - 1). Other lists ignore it. */
+enum { ML_KIND_ANY = 0, ML_KIND_PEOPLE = 1, ML_KIND_POKEMON = 2, ML_KIND_TREES = 3, ML_KIND_DOLLS = 4, ML_KIND_OTHER = 5, ML_KINDS = 6 };
+
 /* What ml_filter asks of the caller: a row's save flag. */
 typedef struct { bool (*flag)(void* ctx, uint16_t flag); void* ctx; } MlFilterEnv;
 
@@ -155,6 +166,9 @@ typedef struct { bool (*flag)(void* ctx, uint16_t flag); void* ctx; } MlFilterEn
  * Where: this map; -1 = none). No ROM access, no name search (the name search is the op's second pass). */
 int ml_filter(const MlRow* rows, int nrows, int list, const MlFilter* f, int this_map,
               const MlFilterEnv* env, uint16_t* out, int cap);
+
+/* How many rows of `list` are in People group kind-1 (kind 0 = every row of the list). Pure. */
+int ml_count_kind(const MlRow* rows, int nrows, int list, int kind);
 
 /* Row state word (PDNA_ML_S_*): here/taken, ready/beaten/story gate, shown/hidden/temp/game resets.
  * `flag_set` = the row's save flag is set. */
@@ -204,10 +218,33 @@ int  ml_mask_rollback(const uint8_t* mask, uint8_t* sb1, PkGame game);
 /* Zeroes the mask. */
 void ml_mask_clear(uint8_t* mask);
 
-/* What A on a row does (MAP-LISTS-DESIGN 2.2 table): switch freely, switch behind a warning (which one), or explain why not. */
+/* What A on a row does (MAP-LISTS-DESIGN 2.2 table): switch freely, switch behind a warning (which one), or explain why not.
+ * B509 renumbering: the kinds below ML_SW_EXPLAIN_FROM do something (A flips the row's flag); the kinds from it up only
+ * explain. GIFT_DAILY resets today's lock; GIFT_ONCE / GIFT_MON (L4, one-time gifts) are CAUTION kinds. */
 enum { ML_SW_FREE = 0, ML_SW_WARN_PEOPLE = 1, ML_SW_WARN_OBJECT = 2, ML_SW_WARN_TRAINER_READY = 3, ML_SW_WARN_TRAINER_BEATEN = 4,
-       ML_SW_NO_TEMP = 5, ML_SW_NO_RESET = 6, ML_SW_NO_GATE = 7 };
-/* `flag_set` = the row's flag is set now (beaten): a story trainer's warning depends on the direction. Unknown class: refuse. */
+       ML_SW_GIFT_DAILY = 5, ML_SW_GIFT_ONCE = 6, ML_SW_GIFT_MON = 7,
+       ML_SW_EXPLAIN_FROM = 8,
+       ML_SW_NO_TEMP = 8, ML_SW_NO_RESET = 9, ML_SW_NO_GATE = 10, ML_SW_FIXED = 11, ML_SW_NO_GIFT = 12 };
+/* `flag_set` = the row's flag is set now (beaten): a story trainer's warning depends on the direction. Unknown class: refuse.
+ * A GIFT row answers GIFT_DAILY (L1 builds daily rows only; the one-time kinds come from L4's rom_gift_class); FIXED answers
+ * ML_SW_FIXED (explain only). */
 int ml_sw_kind(int list, int cls, bool flag_set);
+
+/* ---- B509: daily gifts and this map's extras ---- */
+/* true iff `flag` is in the game's daily-flag range (the ClearDailyFlags range): Emerald 0x920-0x95F, Ruby/Sapphire 0x8C0-0x8FF;
+ * FireRed/LeafGreen have none. */
+bool ml_is_daily(RomKind kind, unsigned flag);
+
+/* The People group table that fits a ROM kind (OG_T_*), -1 for an unknown kind. */
+int ml_group_table(RomKind kind);
+
+/* "This map" extras: every object of map-table index `map_index` that has NO hide flag and is neither an item ball nor a trainer,
+ * as one People row each, written into the row TAIL of the scanned buffer (rows[nrows ..], cap ML_EXTRAS_MAX or what is left of the
+ * borrow's row capacity). An object whose script's first conditional is a daily checkflag gives the GIFT row (flag = that daily flag, the
+ * same map/idx as the whole-game row, so a caller drops a row it already has by (map, idx)); every other object a FIXED row (flag
+ * ML_FIXED_FLAG, class FIXED). Returns how many rows were written; *more (may be NULL) = how many were left out for want of room.
+ * The rows are rebuilt on every call (the previous extras are overwritten); the header's nrows is untouched. */
+#define ML_EXTRAS_MAX 64
+int ml_map_extras(const RomCtx* c, uint8_t* buf, int map_index, int* more);
 
 #endif /* ROM_MAPLIST_H */

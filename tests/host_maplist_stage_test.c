@@ -3,7 +3,7 @@
  * saves and pins that a flip touches ONLY its flag byte and that section's checksum, and that flipping back
  * stages nothing. Emerald: Potion ball 0x3E8, trainer 0x500+615, person 0x2F9. FireRed: flag 0x28.
  *   cc -std=c11 -Wall -Wextra -I source tests/host_maplist_stage_test.c source/img_stage.c source/gen3_save.c \
- *      source/journal.c source/journal_undo.c source/gen3_flags.c source/data_tables.c source/rom_maplist.c source/rom_script.c source/rom_map.c \
+ *      source/journal.c source/journal_undo.c source/gen3_flags.c source/data_tables.c source/rom_maplist.c source/obj_group.c source/rom_script.c source/rom_map.c \
  *      source/rom_trainer.c source/gen3_items.c -o /tmp/hmls && /tmp/hmls <saves...>
  */
 #include <stdio.h>
