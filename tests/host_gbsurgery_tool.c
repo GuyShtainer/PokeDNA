@@ -282,6 +282,12 @@ static void usage(const char* prog) {
     "                               MAP is the TARGET map id, BX/BY BLOCK coords in it;\n"
     "                               needs --rom, Gen 1 only; a refusal prints the\n"
     "                               GB1XW_* reason and writes nothing.\n"
+    "  --op warp2x GROUP NUMBER BX BY  P472-X4-A: the Gen-2 CROSS-MAP place through\n"
+    "                               gb2_warp.c's gb2xwarp_build + _apply (position set,\n"
+    "                               wMap1..15Object, masks, structs, scene pointer,\n"
+    "                               wCmdQueue). BX/BY BLOCK coords on the TARGET map;\n"
+    "                               needs --rom, Gen 2 only; refused on a saved\n"
+    "                               wSpawnAfterChampion != 0; prints the GB2W_* reason.\n"
     "  --op warp2p BX BY            P472-T1 retail-gate case: the in-map Gen-2 teleport\n"
     "                               through gb2_warp.c's gb2warp_apply -- the SAME\n"
     "                               function the place screen calls (wXCoord/wYCoord\n"
@@ -373,6 +379,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"mapquery", 1},   /* M3 (BACKLOG #91) retail-gate case: MAP, read-only, needs --rom */
     {"warpvp", 4},     /* map-gen1 review D4 retail-gate case: MAP WIDTH BX BY, Gen 1 only */
     {"warp1x", 3},     /* P472-X3: cross-map place through gb1xwarp_build/apply: MAP BX BY, needs --rom */
+    {"warp2x", 4},     /* P472-X4-A: Gen-2 cross-map place through gb2xwarp_build/apply: GROUP NUMBER BX BY, needs --rom */
   };
   *in = NULL; *out = NULL; *list_mode = false; *nops = 0;
   for (int i = 1; i < argc; i++) {
@@ -1142,6 +1149,61 @@ static int do_warp1x(GbSession* s, const char* map_tok, const char* bx_tok, cons
   return 0;
 }
 
+/* P472-X4-A: the Gen-2 cross-map place, through gb2xwarp_build + gb2xwarp_apply -- the functions the
+ * map screen calls. GROUP/NUMBER is the TARGET map, BX/BY block coordinates inside it. */
+static const char* warp2x_reason(int rc) {
+  switch (rc) {
+    case GB2W_BAD_MAP:       return "bad map (not in the ROM tables, or its objects cannot be read)";
+    case GB2W_OUT_OF_BOUNDS: return "block outside the target map";
+    case GB2W_SPAWN_FLAG:    return "wSpawnAfterChampion is set (Continue would discard the place)";
+    case GB2W_CROSS_MAP:     return "cross map";
+    case GB2W_NO_FIELD:      return "a field is absent on this game";
+    case GB2W_WRITE_FAIL:    return "a session write was refused";
+    default:                 return "unknown";
+  }
+}
+
+static int do_warp2x(GbSession* s, const char* g_tok, const char* n_tok, const char* bx_tok, const char* by_tok) {
+  if (s->gen != GB_GEN2) return refuse("warp2x is Gen 2 only");
+  int grp = resolve_uint(g_tok, "warp2x group");
+  int num = resolve_uint(n_tok, "warp2x number");
+  int bx = resolve_uint(bx_tok, "warp2x bx");
+  int by = resolve_uint(by_tok, "warp2x by");
+  if (grp < 0 || num < 0 || bx < 0 || by < 0) return 2;
+  if (grp > 255 || num > 255 || bx > 127 || by > 127) {
+    fprintf(stderr, "warp2x GROUP/NUMBER must be 0..255, BX/BY 0..127\n");
+    return 2;
+  }
+  if (!g_rom_path) { fprintf(stderr, "--op warp2x needs --rom PATH\n"); return 2; }
+  FILE* rf = fopen(g_rom_path, "rb");
+  if (!rf) return refuse("cannot open --rom file");
+  if (fseek(rf, 0, SEEK_END) != 0) { fclose(rf); return refuse("cannot seek --rom file"); }
+  long rsz = ftell(rf);
+  if (rsz <= 0) { fclose(rf); return refuse("empty --rom file"); }
+  rewind(rf);
+
+  static RomGbMap2 g;
+  static Gb2XBuild build;
+  static Gb2XSnap snap;
+  bool ok = rgm2_open(&g, tool_rom_read, rf, (uint32_t)rsz, g_romscratch, sizeof g_romscratch);
+  GbGame game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
+  int rc = ok ? gb2xwarp_build(&g, (uint8_t)game, (uint8_t)grp, (uint8_t)num, (int16_t)bx, (int16_t)by, &build)
+              : GB2W_BAD_MAP;
+  fclose(rf);
+  if (rc != GB2W_OK) {
+    fprintf(stderr, "warp2x refused: GB2W %d (%s)\n", rc, warp2x_reason(rc));
+    return refuse(warp2x_reason(rc));
+  }
+  GbsStatus st = GBS_OK;
+  rc = gb2xwarp_apply(s, &build, &snap, &st);
+  if (rc != GB2W_OK) {
+    fprintf(stderr, "warp2x refused: GB2W %d (%s) status %s\n", rc, warp2x_reason(rc), gbs_status_text(st));
+    return refuse(warp2x_reason(rc));
+  }
+  printf("WARP2X map %d:%d block (%d,%d), %d people\n", grp, num, bx, by, (int)build.nobj);
+  return 0;
+}
+
 /* BACKLOG #50, retail-gate case: build a fresh mon off --rom (rom_gbbase_gen1/2 +
  * rom_gblearn, the SAME facts pdna_gen12.c's gb_create_hook assembles) and insert
  * it into `box` -- box only, gbs_insert() itself refuses the party pseudo-box, the
@@ -1812,6 +1874,9 @@ static int apply_op(GbSession* s, const Op* o) {
   }
   if (!strcmp(o->kind, "warp2pa")) {
     return do_warp2p(s, o->a[0], o->a[1], GB2W_ACCEPT_SPAWN);
+  }
+  if (!strcmp(o->kind, "warp2x")) {
+    return do_warp2x(s, o->a[0], o->a[1], o->a[2], o->a[3]);
   }
   if (!strcmp(o->kind, "surfstate")) {
     return do_surfstate(s, o->a[0]);

@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #include "gb_session.h"
+#include "rom_gbmap2.h"
 
 /*
  * Gen-2 (Gold/Silver/Crystal) in-map teleport -- P472 lane T1 (item 910).
@@ -84,5 +85,82 @@ int gb2warp_spawn_flag(GbSession* s, uint8_t* out);
 
 /* Write a valid snapshot's raw bytes back and gbs_finish. Same failure contract. */
 int gb2warp_restore(GbSession* s, const Gb2WarpSnap* snap, GbsStatus* st_out);
+
+/* ======================================================================
+ * P472-X4-A: the CROSS-MAP write (item 472). The in-map code above is untouched.
+ *
+ * Continue (MapSetupScript_Continue) reloads the map header, tile blocks and the map's
+ * object EVENTS pointer from the saved group/number, but takes the people from the SAVE:
+ * wMap1..15Object, wObjectMasks, the object structs, the object-event count/pointer and
+ * wCmdQueue. A place on another map therefore rebuilds all of those for the landing map
+ * the way the game's own map load would (ReadObjectEvents/CopyMapObjectEvents,
+ * LoadObjectMasks, ClearObjectStructs), plus T1's position set and the group/number.
+ *
+ * Scene-script pointer: ReadMapScripts runs on Continue and rewrites the PLURAL table
+ * pointer (wCurMapSceneScriptsPointer, GBF_G2_SCENE_SCRIPT_PTR), so it is left alone. The
+ * SINGULAR wCurMapSceneScriptPointer (GBF_G2_SCENE_SCRIPT_PTR1) is only set by
+ * GetCurrentMapSceneID on a warp/connection, which Continue does not run: it stays as
+ * saved, pointing at the OLD map's scene variable, so it is zeroed (CheckScenes then
+ * reports "no scene" until the next map load).
+ *
+ * Written: the ten position bytes (T1's set + group/number), wMap1..15Object 240 B,
+ * wObjectMasks 16 B, wObject1..12Struct 480 B (zeroed), the object count (1) and pointer
+ * (2), the singular scene pointer (2, zeroed), wCmdQueue 64 B (zeroed) = 815 B.
+ * NEVER written: wSpawnAfterChampion, wPlayerState, wStatusFlags2 (the screen warns).
+ *
+ * Time-of-day object masks (LoadObjectMasks' GetObjectTimeMask) are NOT modelled: the
+ * saved clock is not consulted; masks come from the object's own event flag only.
+ *
+ * Both structs are CALLER-OWNED (the map screen keeps them in its arena tail); never
+ * statics, never a big stack local in the core.
+ * ====================================================================== */
+#define GB2X_MAX_OBJ   15u
+#define GB2X_OBJ_LEN   16u     /* MAPOBJECT_LENGTH: struct id, 13 event bytes, 2 pad */
+#define GB2X_OBJS_LEN  (GB2X_MAX_OBJ * GB2X_OBJ_LEN)   /* 240 */
+#define GB2X_MASKS_LEN 16u
+#define GB2X_STRUCTS_LEN 480u
+#define GB2X_CMDQ_LEN  64u
+
+typedef struct {
+  uint8_t  valid;                 /* 1 only when every part below was built              */
+  uint8_t  game;                  /* GBF_G_GS or GBF_G_CRYSTAL                           */
+  uint8_t  group, number;         /* the landing map                                     */
+  uint8_t  nobj;                  /* object events of the landing map (<= 15)            */
+  uint8_t  accept;                /* caller sets GB2W_ACCEPT_SPAWN after the spawn warning (build leaves 0) */
+  uint8_t  pos[GB2W_SNAP_BYTES];  /* group, number, Y, X, struct X/Y, LAST X/Y, obj Y, X (T1 order) */
+  uint8_t  ptr[2];                /* wCurMapObjectEventsPointer, little endian           */
+  uint8_t  objs[GB2X_OBJS_LEN];   /* wMap1..15Object                                     */
+  uint16_t flag[GB2X_MAX_OBJ];    /* each slot's event flag (0xFFFF = always shown); apply reads the hide bit */
+} Gb2XBuild;
+
+typedef struct {
+  uint8_t valid;
+  uint8_t count;
+  uint8_t ptr[2];
+  uint8_t scene[2];               /* the singular pointer */
+  uint8_t pos[GB2W_SNAP_BYTES];
+  uint8_t masks[GB2X_MASKS_LEN];
+  uint8_t objs[GB2X_OBJS_LEN];
+  uint8_t structs[GB2X_STRUCTS_LEN];
+  uint8_t cmdq[GB2X_CMDQ_LEN];
+} Gb2XSnap;
+
+/* Compose the landing-map state from the ROM alone (pure: writes nothing). `game` is
+ * GBF_G_GS or GBF_G_CRYSTAL; bounds come from rgm2_map (bx/by are block coordinates, and
+ * block*2 + 4 must fit a byte). Errors reuse GB2W_*: BAD_MAP (reader fails, unknown map,
+ * more than 15 people, bad game/arguments), OUT_OF_BOUNDS. On any error `out->valid == 0`. */
+int gb2xwarp_build(const RomGbMap2* g, uint8_t game, uint8_t group, uint8_t number,
+                   int16_t bx, int16_t by, Gb2XBuild* out);
+
+/* Check, snapshot the whole write set into `snap` (valid before the first write), write
+ * through gbs_write_field, then ONE gbs_finish. A non-zero wSpawnAfterChampion returns
+ * GB2W_SPAWN_FLAG (nothing written) unless b->accept has GB2W_ACCEPT_SPAWN. Gen 2 only;
+ * the session must be the game the build was made for. On GB2W_WRITE_FAIL *st_out holds the
+ * status and the caller must gb_rollback(); every other non-OK code wrote NOTHING. The core
+ * never saves the session. */
+int gb2xwarp_apply(GbSession* s, const Gb2XBuild* b, Gb2XSnap* snap, GbsStatus* st_out);
+
+/* Put a valid snapshot's raw bytes back, then gbs_finish. GBS_ERR_ARG on bad arguments. */
+GbsStatus gb2xwarp_restore(GbSession* s, const Gb2XSnap* snap);
 
 #endif /* GB2_WARP_H */
