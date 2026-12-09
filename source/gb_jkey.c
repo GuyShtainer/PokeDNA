@@ -57,6 +57,7 @@ static const GbStepName k_names[] = {
   { "gbclock reset", "Clock" },   { "gbclock clear", "Clock" },   { "gbclock shift", "Clock" },
   { "daycare-take", "Day-Care" }, { "daycare-egg", "Day-Care" },  { "daycare-put", "Day-Care" },
   { "daycare-edit", "Day-Care" }, { "gb1 teleport", "Warp" },     { "gb1 teleport undo", "Warp" },
+  { "gb2 teleport", "Warp" },     { "gb2 teleport undo", "Warp" },
   { "hof edit", "Hall of Fame" }, { "hof clear", "Hall of Fame" }, { "hof setcount", "Hall of Fame" },
   { "hof add", "Hall of Fame" },  { "hof delete", "Hall of Fame" },
   { "paste", "Paste" },           { "dup", "Duplicate" },         { "create", "Create" },
