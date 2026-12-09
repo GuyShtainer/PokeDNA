@@ -24,7 +24,8 @@
  * a Show line, a Type line (Items / Hidden items only), an Opt line (Trainers: class; People: switchable) and a
  * Where line; what the numbers mean is the op's (Gen-3: rom_maplist.h ML_SHOW_* / ML_TYPE_* / ML_OPT_*). All 0 =
  * no filtering; where 0 = the whole game. */
-typedef struct MlFilter { uint8_t show, type, opt, where; } MlFilter;
+typedef struct MlFilter { uint8_t show, type, opt, where; uint8_t kind; } MlFilter;
+/* B509: `kind` picks a People group (0 = every group, n = group n - 1: rom_maplist.h ML_KIND_*). A tab is (list, kind). */
 
 typedef struct MlOps {
   /* Gets the rows ready (the scan, with its progress line, on the first open). false = nothing to
@@ -54,7 +55,19 @@ typedef struct MlOps {
   int       (*sw_kind)(void* ctx, int list, int k, int* shared);
   /* Flips the k-th row's flag in the live save block (and the visit's touched mask). Does NOT rebuild the list. */
   bool      (*flip)(void* ctx, int list, int k);
+  /* B509: how many rows of `list` are in People group kind-1 (kind 0 = the whole list); the tab line's counts. May be NULL
+   * (the tab counts then come from `count`). Appended last so older MlOps tables stay valid. */
+  int       (*count_kind)(void* ctx, int list, int kind);
 } MlOps;
+
+/* B509: the eight tabs, one const table: Items, Hidden, Trainers, People, Pokemon, Trees+rocks, Dolls, Other. A tab is
+ * (list, kind). */
+#define PDNA_ML_TABS 8
+int ml_tab_list(int tab);   /* the tab's list number (0-3), -1 for a bad tab                            */
+int ml_tab_kind(int tab);   /* the tab's MlFilter.kind (0 for the first three, 1-5 for the People tabs)  */
+/* The next tab from `cur` in direction dir (+1 / -1), wrapping, skipping tabs whose count is 0. counts[PDNA_ML_TABS] = the
+ * rows of each tab. Stays on `cur` when every other tab is empty; a bad `cur` or dir returns 0. Pure. */
+int ml_tab_next(int cur, int dir, const uint16_t counts[PDNA_ML_TABS]);
 
 /* The menu, then the list picked from it, until B on the menu. Returns true when a row's jump was taken (the
  * caller rebuilds the map at the place the op aimed it at), false on a plain exit. */

@@ -5,7 +5,7 @@
  * A missing ROM SKIPs.
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_maplist_test.c source/rom_script.c \
- *      source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/data_tables.c \
+ *      source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/obj_group.c source/data_tables.c \
  *      source/gen3_flags.c source/gen3_items.c -o /tmp/hml && /tmp/hml <rom.gba>...
  */
 #include <stdio.h>
@@ -70,14 +70,14 @@ typedef struct {
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 static const Exp k_exp[5] = {
   /* Emerald */  { k_E_story, k_E_gated, k_E_reset, N(k_E_story), N(k_E_gated), N(k_E_reset),
-                   1212, 19156, 466, 162, 112, 516, 422, 264, 11, 135, 12, 26, 46,
-                   11, 24, 360, 24, 0, 48, 1, 64, 546, 610, 582, 455, 0 },
+                   1219, 19156, 466, 162, 112, 516, 429, 264, 11, 135, 12, 26, 46,
+                   11, 24, 360, 24, 0, 48, 1, 64, 546, 610, 582, 462, 0 },
   /* Ruby */     { k_R_story, k_R_gated, k_R_reset, N(k_R_story), N(k_R_gated), N(k_R_reset),
-                   936, 15788, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
-                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
+                   943, 15788, 322, 135, 98, 360, 350, 197, 6, 134, 6, 32, 43,
+                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 385, 0 },
   /* Sapphire */ { k_S_story, k_S_gated, k_S_reset, N(k_S_story), N(k_S_gated), N(k_S_reset),
-                   936, 15788, 322, 135, 98, 360, 343, 197, 6, 134, 6, 32, 43,
-                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 378, 0 },
+                   943, 15788, 322, 135, 98, 360, 350, 197, 6, 134, 6, 32, 43,
+                   11, 24, 360, 24, 0, 0, 1, 0, 396, 396, 453, 385, 0 },
   /* FireRed */  { k_F_story, k_F_gated, k_F_reset, N(k_F_story), N(k_F_gated), N(k_F_reset),
                    1109, 16632, 406, 168, 183, 439, 319, 111, 10, 187, 11, 14, 16,
                    0, 0, 0, 0, 9, 0, 0, 0, 453, 453, 427, 355, 0 },
@@ -333,8 +333,10 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
         "pin2: %s trainers plain/story/gated %d/%d/%d want %d/%d/%d", nm, tp, ts, tg, e->plain, e->ns, e->ng);
   int pp = ml_counts(&c, buf, ML_LIST_PEOPLE, ML_C_PLAIN), po = ml_counts(&c, buf, ML_LIST_PEOPLE, ML_C_OBJECT),
       pt = ml_counts(&c, buf, ML_LIST_PEOPLE, ML_C_TEMP), pr = ml_counts(&c, buf, ML_LIST_PEOPLE, ML_C_RESET);
-  CHECK(pp == e->p_plain && po == e->p_obj && pt == e->p_temp && pr == e->p_reset && pp + po + pt + pr == cP,
+  int pg = ml_counts(&c, buf, ML_LIST_PEOPLE, ML_C_GIFT);
+  CHECK(pp == e->p_plain && po == e->p_obj && pt == e->p_temp && pr == e->p_reset && pp + po + pt + pr + pg == cP,
         "pin1: %s people plain/obj/temp/reset %d/%d/%d/%d", nm, pp, po, pt, pr);
+  CHECK(pg == (which <= 2 ? 7 : 0), "B509: %s daily GIFT rows %d want %d", nm, pg, which <= 2 ? 7 : 0);
   CHECK((int)st.shared_rows[ML_LIST_TRAINERS] == e->sh_t && (int)st.shared_rows[ML_LIST_PEOPLE] == e->sh_p &&
         st.shared_rows[0] == 0 && st.shared_rows[1] == 0, "pin1: shared T/P %u/%u", st.shared_rows[2], st.shared_rows[3]);
   CHECK(st.dup_maps == e->dup && st.secret_maps == e->secretm && st.secret_objs == e->secreto && st.decor == e->decor &&
@@ -460,7 +462,7 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
     f.opt = 1; CHECK(ml_filter(r, nrow, ML_LIST_TRAINERS, &f, -1, &env, out, 1200) == tp, "pin-f: trainers plain %d", tp);
     f.opt = 2; CHECK(ml_filter(r, nrow, ML_LIST_TRAINERS, &f, -1, &env, out, 1200) == ts, "pin-f: trainers story %d", ts);
     f.opt = 3; CHECK(ml_filter(r, nrow, ML_LIST_TRAINERS, &f, -1, &env, out, 1200) == tg, "pin-f: trainers gated %d", tg);
-    f.opt = 1; CHECK(ml_filter(r, nrow, ML_LIST_PEOPLE, &f, -1, &env, out, 1200) == pp + po, "pin-f: people switchable %d", pp + po);
+    f.opt = 1; CHECK(ml_filter(r, nrow, ML_LIST_PEOPLE, &f, -1, &env, out, 1200) == pp + po + pg, "pin-f: people switchable %d", pp + po + pg);
     f.opt = 2; CHECK(ml_filter(r, nrow, ML_LIST_PEOPLE, &f, -1, &env, out, 1200) == pt + pr, "pin-f: people fixed %d", pt + pr);
     f.opt = 0;
     /* where: this map, summed over every map, is the list once */

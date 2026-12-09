@@ -4,7 +4,7 @@
  * (pdna_map.c:108-123). rd_reads counts SECTORS delivered by disk_read. A missing ROM SKIPs.
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
- *      tests/host_maplist_reads_test.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c \
+ *      tests/host_maplist_reads_test.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/obj_group.c \
  *      source/data_tables.c source/gen3_flags.c source/gen3_items.c source/fastseek.c source/savefile.c source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c \
  *      tests/hostfat/ramdisk.c -o /tmp/hmlr && /tmp/hmlr <rom.gba>...
  */
@@ -19,8 +19,8 @@
 #include "rom_maplist.h"
 #include "rom_trainer.h"
 
-#define A4_CEIL 22400ul   /* measured 22,298 (Emerald, 4 KiB clusters, unarmed) */
-#define AF_CEIL 22450ul   /* measured 22,318 (4 KiB, >64 fragments) */
+#define A4_CEIL 23200ul   /* measured 23,074 (Emerald, 4 KiB clusters, unarmed; was 22,298 before B509 L1: the daily-gate walk, +3.5%) */
+#define AF_CEIL 23200ul   /* measured 23,097 (4 KiB, >64 fragments; was 22,318 before B509 L1) */
 static int fails = 0, checks = 0;
 #define CHK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
 
@@ -82,7 +82,7 @@ static bool run(const char* tag, bool armed, Res* out) {
   unsigned long r0 = rd_reads, k0 = rd_read_calls;
   int n = ml_scan_stats(&c, s_buf, ML_BORROW_BYTES, 0, 0, 0);
   out->scan = rd_reads - r0; out->rows = n;
-  CHK(n == 1212, "%s: scan rows %d", tag, n);
+  CHK(n == 1219, "%s: scan rows %d", tag, n);
   printf("  %s: Emerald scan = %lu sector loads in %lu transfers, %d rows\n", tag, out->scan, rd_read_calls - k0, n);
   if (armed && out->frags > 0) { /* the scan must not have disturbed the armed table (cltbl still points into the buffer) */
     CHK(s_fil.cltbl == (DWORD*)(void*)(s_buf + L.off_fastseek), "%s: cltbl intact after the scan", tag);
@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
   CHK(run("32K unarmed ", false, &a32), "32K unarmed run");
   CHK(run("32K armed   ", true, &b4), "32K armed run");
   CHK(b4.frags >= 1 && b4.frags <= 64, "32K: ROM maps in %d fragments (1..64)", b4.frags);
-  CHK(a32.scan <= 7200, "pin1: 32 KiB clusters, unarmed: scan %lu <= 7200 (measured 7128)", a32.scan);
+  CHK(a32.scan <= 7600, "pin1: 32 KiB clusters, unarmed: scan %lu <= 7600 (measured 7516; was 7128 before B509 L1, +5.4%: the daily-gate walk)", a32.scan);
   CHK(b4.scan <= a32.scan, "pin1: fastseek does not add loads (%lu vs %lu)", b4.scan, a32.scan);
   CHK(load_card(rom, n, 4096, false), "ROM onto the 4 KiB-cluster RAM disk");
   CHK(run("4K unarmed  ", false, &a4), "4K unarmed run");

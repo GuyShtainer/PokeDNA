@@ -4,7 +4,7 @@
  * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal; people +71 / +74 trainer own flags = 321 / 371).
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c source/gb_maplist2.c source/rom_gbmap2.c \
- *      source/rom_gbmap.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c \
+ *      source/rom_gbmap.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/obj_group.c \
  *      source/data_tables.c source/gen3_flags.c source/gen3_items.c -o /tmp/hgbml2 && /tmp/hgbml2
  */
 #include <stdio.h>
