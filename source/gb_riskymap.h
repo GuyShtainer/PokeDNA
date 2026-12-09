@@ -14,7 +14,7 @@
  * one where a forced scene, a story gate or a forced bike road may misbehave after a
  * placement; there is no REFUSE class (Guy's Q4): the caller shows the warning and lets
  * the user decide. Maps not in the table are not road-reachable (or unknown): the lookup
- * returns false and the caller must not place there.
+ * returns false and the caller warns "not checked" and lets the user decide (Guy's Q7).
  *
  * `comp` numbers the road-joined components of a game (Gold/Crystal 3, Red/Yellow 1); two
  * maps with the same comp are joined by map connections.
