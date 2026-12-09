@@ -47,10 +47,11 @@ typedef struct {
   const char* file;
   int maps, items, hidden, hitems, hcoins, people, people_tr, trainers, located, unknown;
   int grp[OG_GROUPS];   /* B509: People rows per group */
+  int fixed;            /* B509-L2: FIXED extras over every map */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 } },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 } },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399 },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418 },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -178,6 +179,35 @@ static void test_game(const Want* w) {
     int ok = 1;
     for (uint32_t i = 0; i < ML_MASK_BYTES; i++) if (L.mask[i]) ok = 0;
     chk(who, "mask zeroed", ok);
+  }
+
+  /* B509-L2: this map's extras: a toggle-less object that is no trainer and no real item ball -> a FIXED row, region UNKNOWN, flag 0 */
+  {
+    int total = 0, bad = 0, more_all = 0, nrows0 = (int)L.nrows;
+    for (int mi = 0; mi < (int)L.nmaps; mi++) {
+      int more = -1, ne = gbml1_map_extras(&g, &x, &L, mi, &more);
+      if (ne < 0 || more < 0 || (int)L.nrows != nrows0) bad++;
+      more_all += more;
+      GbMap1Header h; GbMap1Objects ob;
+      bool have = rgm1_header(&g, L.maps[mi].num, &h) && rgm1_objects(&g, &h, &ob);
+      for (int k = 0; k < ne; k++) {
+        const MlRow* r = &L.rows[nrows0 + k];
+        if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || ML_ROW_CLASS(r) != ML_C_FIXED || ML_ROW_FS(r) != GBML1_FS_UNKNOWN || r->flag != 0 || r->map != mi) bad++;
+        if (!have || r->idx >= ob.nobjs || ob.obj[r->idx].kind == GBMAP1_OBJ_TRAINER ||
+            (ob.obj[r->idx].kind == GBMAP1_OBJ_ITEM && ob.obj[r->idx].raw[6] != 0) ||
+            (int)r->spare != og_group(yellow ? OG_T_YELLOW : OG_T_RB, ob.obj[r->idx].raw[0], false)) bad++;
+      }
+      /* none of them is a scanned row of the same (map, idx) */
+      for (int k = 0; k < ne; k++)
+        for (int j = 0; j < nrows0; j++)
+          if (L.rows[j].map == mi && L.rows[j].idx == L.rows[nrows0 + k].idx && ML_ROW_LIST(&L.rows[j]) != ML_LIST_HIDDEN &&
+              ML_ROW_LIST(&L.rows[j]) != ML_LIST_TRAINERS) bad++;
+      total += ne;
+    }
+    printf("  [%s] FIXED extras over all maps: %d (left out %d)\n", who, total, more_all);
+    chk(who, "extras: FIXED, region UNKNOWN, flag 0, no toggle, no trainer, no ball, group from the sprite", bad == 0);
+    chk(who, "extras total pinned", total == w->fixed);
+    chk(who, "extras leave the header's rows alone", (int)L.nrows == nrows0);
   }
 
   /* the progress callback fires once per map id */

@@ -168,3 +168,30 @@ int gbml1_count_kind(const GbMl1* L, int list, int kind) {
   }
   return n;
 }
+
+int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_index, int* more) {
+  if (more) *more = 0;
+  if (!g || !x || !L || !L->rows || !g->ok || !x->ok || map_index < 0 || map_index >= (int)L->nmaps) return 0;
+  GbMap1Header hdr; GbMap1Objects ob;
+  uint8_t map_id = L->maps[map_index].num;
+  if (!rgm1_header(g, map_id, &hdr) || !rgm1_objects(g, &hdr, &ob)) return 0;
+  GbMap1Toggle tg[GBML1_TOGGLES_MAX]; uint8_t nt = 0;
+  if (!rgm1x_toggles(x, map_id, tg, GBML1_TOGGLES_MAX, &nt)) nt = 0;
+  int room = (int)L->rowcap - (int)L->nrows;
+  if (room > ML_EXTRAS_MAX) room = ML_EXTRAS_MAX;
+  int n = 0, left = 0;
+  for (uint8_t i = 0; i < ob.nobjs; i++) {
+    uint8_t tid;
+    if (toggle_of(tg, nt, i, &tid)) continue;                                         /* a toggle: a scanned People (or item) row */
+    if (ob.obj[i].kind == GBMAP1_OBJ_TRAINER) continue;
+    if (ob.obj[i].kind == GBMAP1_OBJ_ITEM && ob.obj[i].raw[6] != 0) continue;          /* a real item ball (item 0 = a person) */
+    if (n >= room) { left++; continue; }
+    MlRow* r = &L->rows[L->nrows + n++];
+    memset(r, 0, sizeof *r);
+    r->map = (uint16_t)map_index; r->flag = 0; r->idx = i; r->spare = people_group(L, ob.obj[i].raw[0]);
+    /* region UNKNOWN + the FIXED class: no reader or flip may touch flag 0 of any region */
+    r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)ML_C_FIXED << GBML1_CLASS_SHIFT) | ((uint32_t)GBML1_FS_UNKNOWN << GBML1_FS_SHIFT));
+  }
+  if (more) *more = left;
+  return n;
+}

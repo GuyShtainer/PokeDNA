@@ -82,6 +82,12 @@ void gbml1_set_game(GbMl1* L, bool yellow);
  * scanned rows only, never the this-map extras. */
 int gbml1_count_kind(const GbMl1* L, int list, int kind);
 
+/* B509-L2: "this map" extras (the Gen-1 twin of ml_map_extras): every object of map-table index `map_index` with NO toggle entry that is
+ * neither a trainer nor a real item ball, as one People row each -- region GBML1_FS_UNKNOWN, flag 0, class FIXED, spare = its group --
+ * written into the row TAIL rows[nrows ..] (header nrows untouched; rebuilt on every call). At most ML_EXTRAS_MAX or what is left of
+ * the row capacity; *more (may be NULL) = how many were left out. Returns the number written. */
+int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_index, int* more);
+
 /* Rows in `list`. */
 int gbml1_count(const GbMl1* L, int list);
 
