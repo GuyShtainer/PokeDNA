@@ -66,7 +66,8 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
               or re.search(r"else if \(ans != GBMAPINFO_VIEW\) \{\s*return;\s*\}", entry) is not None,
               "only a VIEW answer opens the view; B on the page leaves")
     check("for (int visit = 0; visit < 1000; visit++)" in entry, "the page/view loop is bounded")
-    check(re.search(r"if \(pick\.want\)\s*\n?\s*gbmap\w*_do_place", entry) is not None,
+    check(re.search(r"if \(pick\.want\)\s*\n?\s*gbmap\w*_do_place", entry) is not None
+          or re.search(r"if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); gbmap_do_place\(s, &pick\); \}", entry) is not None,  # P472-B1-B: marker flips commit first
           "the place tail runs only on a pick")
     check("_do_place(" not in view, "the view itself never runs the place tail (its frame is gone first)")
 
@@ -81,8 +82,11 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
           "L/R are inert while placing")
 
     # SEL jump
+    # P472-B1-B: Gen 1 keeps a cursor in both modes (markers sit under it, as on Gen 3), so its SEL moves the cursor
+    # in both modes and the view follows; the other gens jump the view while not placing.
     check(re.search(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&jump, st\.vbx, st\.vby, &tx, &ty\)\) (?:\(void\))?" + jump_t, view)
-          is not None, "SEL jumps the view home/away")
+          is not None or (n == 1 and len(re.findall(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&cjump, cur_bx, cur_by", view)) == 1 and "&jump, st.vbx" not in view),
+          "SEL jumps the view home/away (Gen 1: the cursor, in both modes)")
     check(re.search(r"if \(k & KEY_SELECT\) \{[^}]*" + jumpfn + r"\(&cjump, cur_bx, cur_by[^}]*" + follow, view, re.S)
           is not None, "SEL while placing jumps the cursor and the view follows")
 
@@ -96,7 +100,7 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
     check("PDNA_GBMAP_HINT_ZOOM" in src, "the L/R ZOOM hint is painted beside the pan hint")
 
 
-gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_jump_to", "pan", "gbmap_follow")
+gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_jump_to", "pan", "gbmap_follow", lists=True)  # B1-B: START LISTS in the view
 # P472-Z1-A: Gen 2's zoom helper also steps the screen-local 1/2 and 1/4 levels (pinned in host_p472z1_sites_test.py)
 gen("Gen 2", P2, 2, "gbmap2_zoom", "gbjump2_next", "gbmap2_pan_to", "pan", "gbmap2_follow", lists=True,
     zcall=r"if \(k & \(KEY_L \| KEY_R\)\) \{[^}]*gbmap2_zoom\(&gs, &st, meta_cache, \(k & KEY_R\) != 0\);[^}]*continue;",

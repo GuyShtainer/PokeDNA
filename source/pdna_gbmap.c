@@ -12,6 +12,9 @@
 #include "gb1_warp.h"         /* gb1warp_check/gb1warp_coord (BACKLOG #91 M3), P472-X3 cross-map build/apply */
 #include "gb_riskymap.h"      /* P472-B1: gbrisky_state/map/joined (every warning before the confirm) */
 #include "gb_fields.h"
+#include "gb_flags_rw.h"      /* P472-B1-B: gbfl_get_in / gbfl_set_in (the marker states and the START switch) */
+#include "gb_item_names.h"    /* P472-B1-B: gb_item_label (the HUD cell line) */
+#include "gb_maplist1.h"      /* P472-B1-B: GBML1_FS_* (the flag regions the lists use) */
 #include "pdna_gbscreen.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist1.h"   /* P472-M2-B: the Gen-1 map lists */
@@ -22,6 +25,7 @@
 #include "pdna_layout.h"      /* PDNA_GBSCR_ACT_*/
 #include "ui.h"
 #include "snd.h"
+#include "log.h"
 
 #ifdef PDNA_DELTA
 #include "fused_gb.h"
@@ -66,6 +70,37 @@ static bool gbmap_resolve_path(char* out, int cap) {
 #define MAPTILE_CACHE_BYTES (MAPTILE_CACHE_TILES * 16u)   /* 4,096 -- design's own budget */
 #define GBMAP_ZOOM_HINT_COL 10   /* "D-PAD PAN" takes columns 0..8, "L/R ZOOM" 10..17 of 20 */
 
+/* ------------------------------------------------------------ P472-B1-B: markers */
+/* What the map shows on top of the blocks, read from the user's own ROM for the shown map: people, trainers, item balls
+ * (the object block), hidden items and coins (rgm1x_hidden) and doors (the header's warps). The table lives in the arena
+ * tail beside the shell (GbMkBuf, never a static), is rebuilt whenever another map is shown, and reads each flag from the
+ * save the way the lists do: a toggle bit SET = the object is gone (a taken ball, a hidden person); a hidden-item bit SET =
+ * taken. Coordinates are player STEPS (a block = 2 x 2 steps); an object's ROM y/x carry the game's +4 border. */
+#define GBMK_HUD_W    20   /* GBSCR_COLS: one HUD line */
+#define GBMK_MAX      72u  /* 16 objects + 24 hidden entries + 32 warps, the game's own caps */
+#define GBMK_TOG_MAX  32u
+#define GBMK_HID_MAX  24u
+#define GBMK_NONE     0xFFu
+enum { GBMK_PERSON = 1, GBMK_TRAINER, GBMK_ITEM, GBMK_HIDDEN, GBMK_COIN, GBMK_DOOR };
+typedef struct {
+  uint16_t flag;       /* hidden: the bit in its region; trainer: the beaten event flag (0xFFFF = not located) */
+  uint8_t  kind, gone; /* gone: toggle bit set (person/trainer/item) or taken (hidden item/coin) */
+  uint8_t  sx, sy;     /* steps */
+  uint8_t  tid;        /* the toggle id of an object that has one, else GBMK_NONE */
+  uint8_t  arg;        /* item id / trainer class / door: the target map */
+  uint8_t  aux;        /* person: its number; trainer: its set; hidden: its region; door: the target warp */
+} GbMk;
+typedef struct {
+  RomGbMap1X    x;     /* the located tables (rgm1x_open once per view) */
+  GbMap1Objects ob;    /* the shown map's objects and warps */
+  GbMap1Toggle  tg[GBMK_TOG_MAX];
+  GbMap1Hidden  hd[GBMK_HID_MAX];
+  GbMk          mk[GBMK_MAX];
+  uint8_t       n;     /* entries in mk */
+  uint8_t       map;   /* the map the table was built for, GBMK_NONE = none yet */
+  bool          x_ok;  /* the tables located (the lists, the toggles and the hidden items need them) */
+} GbMkBuf;
+
 typedef struct {
   RomGbMap1     g;
   GbMap1Header  hdr;
@@ -74,6 +109,8 @@ typedef struct {
   uint8_t       block_ids[VBW * VBH];   /* this viewport's own block ids    */
   uint8_t       tile_seen[MAPTILE_CACHE_TILES];   /* decoded-this-visit set */
   bool          placing;       /* P472-M1: L/R zoom is inert while placing, so the hint hides */
+  char          hud_a[GBMK_HUD_W + 1], hud_b[GBMK_HUD_W + 1];   /* P472-B1-B: the cursor's cell lines (empty = none) */
+  uint8_t       hud_row;       /* the first of the two rows they sit on */
 } GbMapState;
 
 /* Read the VBW*VBH block ids for the CURRENT viewport into st->block_ids
@@ -133,11 +170,138 @@ static void gbmap_paint(GbScreen* gs, GbMapState* st, uint8_t* maptiles) {
   char hud[12];   /* P472-B1: the shown map's id (it can be a neighbour of the save's own map) */
   siprintf(hud, k_gbm_hud_fmt, (unsigned)st->hdr.map_id);
   gbscr_text(gs, 0, 0, hud);
+  if (st->hud_a[0]) gbscr_text(gs, 0, st->hud_row, st->hud_a);       /* P472-B1-B: what is under the cursor */
+  if (st->hud_b[0]) gbscr_text(gs, 0, st->hud_row + 1, st->hud_b);
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
   if (!st->placing) gbscr_text(gs, GBMAP_ZOOM_HINT_COL, GBSCR_ROWS - 1, PDNA_GBMAP_HINT_ZOOM);
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* ------------------------------------------------------------ P472-B1-B: marker table, art, HUD */
+static GbMk* gbmk_push(GbMkBuf* b, const GbMk* m) {
+  if (b->n >= GBMK_MAX) return 0;
+  b->mk[b->n] = *m;
+  return &b->mk[b->n++];
+}
+
+/* The toggle id of object `i` (0-based; the toggle table counts from 1, sprite slot 0 is the player). */
+static uint8_t gbmk_tid(const GbMkBuf* b, uint8_t nt, uint8_t i) {
+  for (uint8_t k = 0; k < nt; k++) if (b->tg[k].obj == (uint8_t)(i + 1u)) return b->tg[k].toggle_id;
+  return GBMK_NONE;
+}
+
+static void gbmk_objects(GbSession* s, const GbMapState* st, GbMkBuf* b, uint8_t nt) {
+  uint8_t n = b->ob.nobjs > ROM_GBMAP1_MAX_OBJECTS ? (uint8_t)ROM_GBMAP1_MAX_OBJECTS : b->ob.nobjs;
+  for (uint8_t i = 0; i < n; i++) {
+    const uint8_t* r = b->ob.obj[i].raw;
+    if (r[1] < 4u || r[2] < 4u) continue;              /* the game's +4 border: below it the entry is not on the map */
+    GbMk m; memset(&m, 0, sizeof m);
+    m.sy = (uint8_t)(r[1] - 4u); m.sx = (uint8_t)(r[2] - 4u);
+    m.tid = gbmk_tid(b, nt, i);
+    m.flag = 0xFFFFu;
+    m.aux = (uint8_t)(i + 1u);
+    if (b->ob.obj[i].kind == GBMAP1_OBJ_ITEM) { m.kind = GBMK_ITEM; m.arg = r[6]; }
+    else if (b->ob.obj[i].kind == GBMAP1_OBJ_TRAINER) {
+      uint16_t f = 0xFFFFu;
+      m.kind = GBMK_TRAINER; m.arg = r[6]; m.aux = r[7];
+      if (b->x_ok && rgm1x_trainer_flag(&b->x, &st->hdr, (uint8_t)(r[5] & 0x3Fu), &f)) m.flag = f;
+    } else m.kind = GBMK_PERSON;
+    m.gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ_FLAGS, m.tid)) ? 1u : 0u;   /* bit SET = gone */
+    (void)gbmk_push(b, &m);
+  }
+}
+
+static void gbmk_hidden(GbSession* s, GbMkBuf* b, uint8_t nh) {
+  for (uint8_t k = 0; k < nh && k < GBMK_HID_MAX; k++) {
+    const GbMap1Hidden* h = &b->hd[k];
+    GbMk m; memset(&m, 0, sizeof m);
+    bool coin = h->region == GBMAP1_HREG_COIN;
+    m.kind = coin ? GBMK_COIN : GBMK_HIDDEN;
+    m.sx = h->x; m.sy = h->y; m.tid = GBMK_NONE;
+    m.arg = h->item; m.aux = h->region; m.flag = h->bit;
+    m.gone = gbfl_get_in(s, GBF_G_RED, coin ? GBF_HIDDEN_COIN_FLAGS : GBF_HIDDEN_ITEM_FLAGS, h->bit) ? 1u : 0u;   /* bit SET = taken */
+    (void)gbmk_push(b, &m);
+  }
+}
+
+/* Rebuilds the table for the map the view shows (the header in st->hdr). A map whose object block cannot be read has none. */
+static void gbmk_build(GbSession* s, const GbMapState* st, GbMkBuf* b) {
+  uint8_t nt = 0, nh = 0;
+  b->n = 0; b->map = st->hdr.map_id;
+  if (!rgm1_objects(&st->g, &st->hdr, &b->ob)) return;
+  if (!b->x_ok || !rgm1x_toggles(&b->x, st->hdr.map_id, b->tg, GBMK_TOG_MAX, &nt)) nt = 0;
+  gbmk_objects(s, st, b, nt);
+  if (b->x_ok && rgm1x_hidden(&b->x, st->hdr.map_id, b->hd, GBMK_HID_MAX, &nh)) gbmk_hidden(s, b, nh);
+  for (uint8_t w = 0; w < b->ob.nwarps && w < ROM_GBMAP1_MAX_WARPS; w++) {
+    GbMk m; memset(&m, 0, sizeof m);
+    m.kind = GBMK_DOOR; m.sy = b->ob.warps[w][0]; m.sx = b->ob.warps[w][1];
+    m.tid = GBMK_NONE; m.arg = b->ob.warps[w][3]; m.aux = b->ob.warps[w][2]; m.flag = 0xFFFFu;
+    (void)gbmk_push(b, &m);
+  }
+}
+
+/* The marker START and the HUD answer to in block (bx,by): a switchable one (item, hidden item/coin) first, then a door, then a person. */
+static int gbmk_rank(uint8_t kind) { return (kind == GBMK_ITEM || kind == GBMK_HIDDEN || kind == GBMK_COIN) ? 0 : (kind == GBMK_DOOR ? 1 : 2); }
+static const GbMk* gbmk_at(const GbMkBuf* b, int bx, int by) {
+  const GbMk* best = 0;
+  int br = 9;
+  for (uint8_t i = 0; i < b->n; i++) {
+    const GbMk* m = &b->mk[i];
+    if ((int)(m->sx >> 1) != bx || (int)(m->sy >> 1) != by) continue;
+    if (gbmk_rank(m->kind) < br) { best = m; br = gbmk_rank(m->kind); }
+  }
+  return best;
+}
+
+/* Emblems, drawn in code: '#' outline, '+' the kind's fill, 'o' the accent, '.' clear. One drawing per kind, scaled to the 2 x 2 cells of a step. */
+static const char* const k_gbmk_art_person[8] = { "..####..", ".#oooo#.", ".#oooo#.", "..####..", ".######.", "#++++++#", ".#++++#.", "..#..#.." };
+static const char* const k_gbmk_art_ball[8]   = { "..####..", ".#++++#.", "#++++++#", "########", "#oooooo#", "#oooooo#", ".#oooo#.", "..####.." };
+static const char* const k_gbmk_art_hidden[8] = { "...##...", "..#++#..", ".#++++#.", "#++oo++#", "#++oo++#", ".#++++#.", "..#++#..", "...##..." };
+static const char* const k_gbmk_art_taken[8]  = { "........", "...##...", "..#++#..", ".#++++#.", ".#++++#.", "..#++#..", "...##...", "........" };
+static const char* const k_gbmk_art_door[8]   = { ".######.", "#++++++#", "#++++++#", "#++++o+#", "#++++++#", "#++++++#", "#++++++#", "########" };
+#define GBMK_EDGE   RGB15(2, 2, 5)
+#define GBMK_ACCENT RGB15(31, 31, 31)
+
+static void gbmk_emblem(const char* const art[8], COLOR fill, int x0, int y0, int x1, int y1) {
+  int w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return;
+  for (int y = 0; y < h; y++) {
+    const char* row = art[y * 8 / h];
+    for (int x = 0; x < w; x++) {
+      char c = row[x * 8 / w];
+      if (c == '.') continue;
+      m3_plot(x0 + x, y0 + y, c == '#' ? GBMK_EDGE : (c == '+' ? fill : GBMK_ACCENT));
+    }
+  }
+}
+
+/* Draws the visible markers on the framebuffer after the shell flush (like the cursor frames). A person, trainer or ball whose
+ * toggle bit is set is NOT drawn (the hide rule); a taken hidden item is drawn small and dim, a clear one bright. A marker that
+ * would sit under the HUD text is skipped while the text is up. */
+static void gbmk_draw(const GbMapState* st, const GbMkBuf* b) {
+  int hcols = 0;
+  for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
+  for (int i = 0; st->hud_b[i]; i++) if (i + 1 > hcols) hcols = i + 1;
+  for (uint8_t i = 0; i < b->n; i++) {
+    const GbMk* m = &b->mk[i];
+    if (m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN) continue;   /* the hide rule */
+    int cx = ((int)m->sx - 2 * st->vbx) * 2, cy = ((int)m->sy - 2 * st->vby) * 2;
+    if (cx < 0 || cy < 0 || cx + 2 > GBSCR_COLS || cy + 2 > GBSCR_ROWS) continue;
+    if (hcols > 0 && cy < st->hud_row + 2 && cy + 2 > st->hud_row && cx < hcols) continue;
+    int x0, y0, x1, y1;
+    gbscr_cell_rect(cx, cy, 2, 2, &x0, &y0, &x1, &y1);
+    switch (m->kind) {
+      case GBMK_PERSON:  gbmk_emblem(k_gbmk_art_person, RGB15(6, 12, 31), x0, y0, x1, y1); break;
+      case GBMK_TRAINER: gbmk_emblem(k_gbmk_art_person, RGB15(31, 6, 4), x0, y0, x1, y1); break;
+      case GBMK_ITEM:    gbmk_emblem(k_gbmk_art_ball, RGB15(31, 5, 5), x0, y0, x1, y1); break;
+      case GBMK_DOOR:    gbmk_emblem(k_gbmk_art_door, RGB15(3, 22, 8), x0, y0, x1, y1); break;
+      default:           gbmk_emblem(m->gone ? k_gbmk_art_taken : k_gbmk_art_hidden,
+                                     m->gone ? RGB15(16, 11, 18) : (m->kind == GBMK_COIN ? RGB15(31, 18, 2) : RGB15(31, 27, 3)),
+                                     x0, y0, x1, y1); break;
+    }
+  }
+}
 
 /* ------------------------------------------------------------- M3 write -- */
 /* ALL FIVE fields the boot path actually consumes, not just the two the design
@@ -245,11 +409,38 @@ typedef struct {
   uint16_t width, height;
   int      bx, by;
   bool     not_walkable;
+  /* P472-B1-B: the view's other ways out. `lists` = START opened the map lists; `act` = a marker switch the view could not run
+   * itself (it draws through the Mode-3 UI, so it runs after the shell is gone): flip flag `flag` of region `fs`, or the read-only
+   * deny. The rmap/rbx/rby triple is both ways: the view reports where its cursor stood, and is handed it back to resume there. */
+  bool     lists;
+  uint8_t  act, fs;
+  uint16_t flag;
+  bool     rvalid;
+  uint8_t  rmap;
+  int      rbx, rby;
 } Gb1Pick;
+enum { GB1ACT_NONE = 0, GB1ACT_FLIP, GB1ACT_DENY };
 
 /* P472-B1 (S0-MOVE): file-local strings the shared layout does not hold. */
 static const char k_gbm_lastmap_l1[] = "Leaving by the door may glitch; place again from here.";   /* S0-MOVE: a warn body, 2 x 184 px */
 static const char k_gbm_cantwrite_t[] = "READ-ONLY";                                              /* S0-MOVE */
+/* P472-B1-B (S0-MOVE): the cursor's cell lines, at most 20 glyphs each (the canvas is 20 cells wide). */
+static const char k_gbm_hud_person[]  = "Person";                /* S0-MOVE */
+static const char k_gbm_hud_trainer[] = "Trainer %u-%u";         /* S0-MOVE: class - set */
+static const char k_gbm_hud_item[]    = "ITEM-%u";               /* S0-MOVE: an id outside the name table */
+static const char k_gbm_hud_hidden[]  = "Hidden %s";             /* S0-MOVE: Hidden + the item's name */
+static const char k_gbm_hud_coins[]   = "Hidden coins";          /* S0-MOVE */
+static const char k_gbm_hud_door[]    = "Door to map %u";        /* S0-MOVE */
+static const char k_gbm_hud_exit[]    = "Door out";              /* S0-MOVE: the destination is the map you came from */
+static const char k_gbm_hud_here[]    = "Here. START: remove";   /* S0-MOVE */
+static const char k_gbm_hud_gone[]    = "Gone. START: restore";  /* S0-MOVE */
+static const char k_gbm_hud_taken[]   = "Taken. START:restore";  /* S0-MOVE: a hidden item/coin that was picked up */
+static const char k_gbm_hud_open[]    = "Here. START: take";     /* S0-MOVE: a hidden item still there */
+static const char k_gbm_hud_go[]      = "START: go there";       /* S0-MOVE */
+static const char k_gbm_flip_log[]    = "gbmap1: marker flip region %u flag %u -> %s";   /* S0-MOVE */
+static const char k_gbm_save_t[]      = "Save data changes?";    /* S0-MOVE */
+static const char k_gbm_save_l[]      = "Edits write immediately."; /* S0-MOVE */
+static const char k_gbm_edit_t[]      = "EDIT REFUSED";          /* S0-MOVE */
 static const char k_gbm_nothing_l2[] = "Nothing was changed.";                                    /* S0-MOVE */
 static const char k_gbm_noread_l1[] = "Could not read the save.";                                 /* S0-MOVE */
 static const char k_gbm_nobuild_l1[] = "Could not build that map.";                                  /* S0-MOVE */
@@ -477,6 +668,98 @@ static void gbmap_do_place(GbSession* s, const Gb1Pick* p) {
   gbmap_place_in(s, p);
 }
 
+/* ------------------------------------------------------------ P472-B1-B: the cursor's cell lines */
+static void gbmk_cpy(char* dst, const char* src) {
+  int i = 0;
+  for (; src[i] && i < GBMK_HUD_W; i++) dst[i] = src[i];
+  dst[i] = 0;
+}
+
+/* Fills the two HUD lines for block (cbx,cby) (empty = nothing under the cursor) and the rows they sit on (the bottom pair,
+ * or the top pair when the cursor is in the lower half). true = the text or its place changed, so the screen needs a repaint. */
+static bool __attribute__((noinline)) gbmk_hud_sync(GbMapState* st, const GbMkBuf* b, int cbx, int cby) {
+  char a[GBMK_HUD_W + 1], c[GBMK_HUD_W + 1], t[28];
+  a[0] = 0; c[0] = 0;
+  const GbMk* m = gbmk_at(b, cbx, cby);
+  if (m) {
+    switch (m->kind) {
+      case GBMK_PERSON:  gbmk_cpy(a, k_gbm_hud_person); break;
+      case GBMK_TRAINER: siprintf(t, k_gbm_hud_trainer, (unsigned)m->arg, (unsigned)m->aux); gbmk_cpy(a, t); break;
+      case GBMK_ITEM:
+        if (!gb_item_label(GBIN_GEN1, m->arg, t, (int)sizeof t)) siprintf(t, k_gbm_hud_item, (unsigned)m->arg);
+        gbmk_cpy(a, t); break;
+      case GBMK_HIDDEN:
+        if (!gb_item_label(GBIN_GEN1, m->arg, t, 16)) siprintf(t, k_gbm_hud_item, (unsigned)m->arg);
+        { char u[28]; siprintf(u, k_gbm_hud_hidden, t); gbmk_cpy(a, u); }
+        break;
+      case GBMK_COIN:    gbmk_cpy(a, k_gbm_hud_coins); break;
+      default:
+        if (m->arg == 0xFFu) gbmk_cpy(a, k_gbm_hud_exit);
+        else { siprintf(t, k_gbm_hud_door, (unsigned)m->arg); gbmk_cpy(a, t); }
+        break;
+    }
+    if (m->kind == GBMK_DOOR) gbmk_cpy(c, k_gbm_hud_go);
+    else if (m->kind == GBMK_HIDDEN || m->kind == GBMK_COIN) gbmk_cpy(c, m->gone ? k_gbm_hud_taken : k_gbm_hud_open);
+    else if (m->tid != GBMK_NONE) gbmk_cpy(c, m->gone ? k_gbm_hud_gone : k_gbm_hud_here);
+  }
+  uint8_t row = (cby - st->vby) * 4 >= GBSCR_ROWS / 2 ? 1u : (uint8_t)(GBSCR_ROWS - 3);
+  bool ch = strcmp(a, st->hud_a) != 0 || strcmp(c, st->hud_b) != 0 || row != st->hud_row;
+  memcpy(st->hud_a, a, sizeof a); memcpy(st->hud_b, c, sizeof c); st->hud_row = row;
+  return ch;
+}
+
+/* ------------------------------------------------------------ P472-B1-B: switching a marker from the view */
+#define GB1FL_MAX 16u
+typedef struct {
+  bool    warned;                 /* the CAUTION showed once this visit */
+  uint8_t n;
+  struct { uint8_t fs; uint16_t flag; bool orig; } e[GB1FL_MAX];   /* every flag touched this visit and its value before the first switch */
+} Gb1Flips;
+static const GbField k_gbm_fs_field[4] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };
+
+static bool gbmap1_flips_dirty(GbSession* s, const Gb1Flips* f) {
+  for (uint8_t i = 0; i < f->n; i++)
+    if (gbfl_get_in(s, GBF_G_RED, k_gbm_fs_field[f->e[i].fs], f->e[i].flag) != f->e[i].orig) return true;
+  return false;
+}
+
+/* The same close as the lists': ONE gbs_finish for the whole visit; a refusal rolls the image back and says so; a visit whose
+ * switches all undid each other writes nothing. */
+static void __attribute__((noinline)) gbmap1_flips_commit(GbSession* s, Gb1Flips* f) {
+  bool dirty = f->n && gbmap1_flips_dirty(s, f);
+  f->n = 0;
+  if (!dirty) return;
+  if (!gb_hold_live() && !app_confirm(k_gbm_save_t, k_gbm_save_l)) { gb_rollback(); return; }
+  GbsStatus st = gbs_finish(s);
+  if (st != GBS_OK) {
+    gb_rollback();
+    snd_error();
+    msg_wait(k_gbm_edit_t, UI_WARN, gbs_status_text(st), PDNA_GBFLIP_NOCHANGE_L2);
+  } else {
+    gb_hold_commit("map flags");
+  }
+}
+
+/* The one switch: the live session's bit through gbfl_set_in (the same call the lists use), logged so the close can tell a net
+ * change from a switch and its undo. CAUTION once per visit. */
+static void __attribute__((noinline)) gbmap1_flip(GbSession* s, Gb1Flips* f, uint8_t fs, uint16_t flag) {
+  if (fs > 3u) return;
+  uint8_t probe = 0;
+  uint32_t fo = gbf_off(GBF_G_RED, k_gbm_fs_field[fs]);
+  if (!fo || gbs_read_field(s, fo, &probe, 1) != GBS_OK) {
+    msg_wait(k_gbm_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);
+    return;
+  }
+  if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2); f->warned = true; }
+  if (f->n >= GB1FL_MAX) gbmap1_flips_commit(s, f);
+  bool was = gbfl_get_in(s, GBF_G_RED, k_gbm_fs_field[fs], flag);
+  if (gbfl_set_in(s, GBF_G_RED, k_gbm_fs_field[fs], flag, !was) != GBS_OK) { gb_rollback(); f->n = 0; snd_deny(); return; }
+  uint8_t i = 0;
+  while (i < f->n && !(f->e[i].fs == fs && f->e[i].flag == flag)) i++;
+  if (i == f->n) { f->e[i].fs = fs; f->e[i].flag = flag; f->e[i].orig = was; f->n++; }
+  log_line(k_gbm_flip_log, (unsigned)fs, (unsigned)flag, was ? "clear" : "set");
+}
+
 /* Move the viewport to (nvbx,nvby), clamped to the map, and repaint when it changed.
  * Returns true when the viewport moved. */
 static bool gbmap_pan_to(GbScreen* gs, GbMapState* st, uint8_t* maptiles, int nvbx, int nvby) {
@@ -542,13 +825,6 @@ static int gbmap_dir_off(int nx, int ny, const GbMap1Header* h) {
   if (nx < 0)          return GBMAP_SEAM_W;
   if (ny >= h->height) return GBMAP_SEAM_S;
   if (ny < 0)          return GBMAP_SEAM_N;
-  return -1;
-}
-static int gbmap_dir_key(u16 k) {
-  if (k & KEY_RIGHT) return GBMAP_SEAM_E;
-  if (k & KEY_LEFT)  return GBMAP_SEAM_W;
-  if (k & KEY_DOWN)  return GBMAP_SEAM_S;
-  if (k & KEY_UP)    return GBMAP_SEAM_N;
   return -1;
 }
 
@@ -624,10 +900,6 @@ static bool gbmap_jump_map(GbScreen* gs, GbMapState* st, uint8_t* maptiles, GbJu
   j->cur_map = j->to_map;
   return true;
 }
-static void gbmap_jump_to(GbScreen* gs, GbMapState* st, uint8_t* maptiles, GbJump* j, int tx, int ty) {
-  if (!gbmap_jump_map(gs, st, maptiles, j)) return;
-  (void)gbmap_pan_to(gs, st, maptiles, tx, ty);
-}
 
 /* P472-B1: one press = one block, holding glides (pdna_map.c :1634-1639: after 10 held frames a
  * step every 2 frames). `*hold` is the frame count; a fresh press and a seam crossing both reset it,
@@ -647,7 +919,7 @@ static u16 gbmap_wait(u16 mask, u16 move_mask, int* hold) {
   }
 }
 
-static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, Gb1Pick* pick) {
+static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, Gb1Pick* pick, const GbMlAim* aim) {
   if (!s || s->gen != GB_GEN1 || !pick) return;
 
   /* Player's current map + position -- same GBF_MAP_ID/POS_X/POS_Y offsets
@@ -674,7 +946,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
    * (locate finishes fully before the first tile decode), so they SHARE the
    * same `extra` bytes rather than summing -- `extra` is sized to the
    * larger of the two needs. */
-  uint32_t need = shell_need + extra;
+  uint32_t mk_off = (shell_need + extra + 3u) & ~3u;   /* P472-B1-B: the marker table sits after them, in the same tail */
+  uint32_t need = mk_off + (uint32_t)sizeof(GbMkBuf);
   uint8_t* tail = gb12_arena_tail(need);
 
   GbScreen gs;
@@ -689,6 +962,9 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   }
 
   uint8_t* scratch_or_cache = tail + shell_need;   /* `extra` bytes, reused  */
+  GbMkBuf* mk = (GbMkBuf*)(tail + mk_off);
+  memset(mk, 0, sizeof *mk);
+  mk->map = 0xFFu;                                  /* not built yet */
 
   GbMapState st;
   memset(&st, 0, sizeof st);
@@ -750,6 +1026,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   st.g.ctx = &fil;
 #endif
 
+  mk->x_ok = rgm1x_open(&mk->x, &st.g, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);   /* P472-B1-B: the toggles/hidden tables; the scratch is free until the tile cache takes it */
   uint8_t* maptiles = scratch_or_cache;   /* scan scratch's job is done; reuse */
   gs.cache.maptiles = maptiles;
   gs.cache.maptiles_n = MAPTILE_CACHE_TILES;
@@ -769,21 +1046,42 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   int cur_bx = block_px, cur_by = block_py;
   GbJump cjump = { block_px, block_py, 0, 0, true, false, map_id, map_id, map_id, map_id };   /* SEL while placing: the cursor's own home/away */
 
-  GbJump jump = { st.vbx, st.vby, 0, 0, true, false, map_id, map_id, map_id, map_id };   /* the view opens centred on the player */
   int  hold = 0;          /* P472-B1: held-D-pad frames (gbmap_wait) */
   bool seam_note = false; /* the "off the next map" rows are up and the next key wipes them */
   /* P472-M1: A PLACE (only when can_edit), B BACK, SEL JUMP; L/R zoom is the hint in the body. */
   const char* const kLegendPlain[4] = { can_edit ? PDNA_GBSCR_ACT_PLACE : 0,
-                                         PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_JUMP, 0 };
+                                         PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_JUMP, PDNA_GBSCR_ACT_LISTS };
   /* map-gen1 review D7: while placing, the D-pad moves the CURSOR, not the
    * viewport -- the zoom and jump keys are not advertised there. */
   const char* const kLegendPlacing[4] = { PDNA_GBSCR_ACT_PLACE, PDNA_GBSCR_ACT_BACK, 0, 0 };
   gbscr_set_legend(&gs, kLegendPlain);
 
+  /* P472-B1-B: a lists jump (view-only) or a return from a switch/lists opens on the map and block the cursor stood on. */
+  {
+    bool have = false; uint8_t rm = map_id; int rbx = 0, rby = 0;
+    if (aim && aim->set) { have = true; rm = aim->num; rbx = aim->x >> 1; rby = aim->y >> 1; }
+    else if (pick->rvalid) { have = true; rm = pick->rmap; rbx = pick->rbx; rby = pick->rby; }
+    if (have) {
+      GbMap1Header nh;
+      if (rm == st.hdr.map_id || (rgm1_header(&st.g, rm, &nh) && gbmap_switch_map(&gs, &st, maptiles, &nh))) {
+        cur_bx = clampi(rbx, 0, st.hdr.width - 1); cur_by = clampi(rby, 0, st.hdr.height - 1);
+        cjump.at_home = (st.hdr.map_id == map_id && cur_bx == block_px && cur_by == block_py);
+        cjump.cur_map = st.hdr.map_id;
+        st.vbx = clampi(cur_bx - VBW / 2, 0, st.hdr.width  > VBW ? st.hdr.width  - VBW : 0);
+        st.vby = clampi(cur_by - VBH / 2, 0, st.hdr.height > VBH ? st.hdr.height - VBH : 0);
+      }
+    }
+  }
   gbmap_load_viewport_blocks(&st);
+  gbmk_build(s, &st, mk);
+  (void)gbmk_hud_sync(&st, mk, cur_bx, cur_by);
   gbmap_paint(&gs, &st, maptiles);
+  bool want_lists = false;
+  uint8_t want_act = GB1ACT_NONE, want_fs = 0; uint16_t want_flag = 0;
 
   for (;;) {
+    if (mk->map != st.hdr.map_id) gbmk_build(s, &st, mk);   /* a seam, a jump or a door changed the shown map */
+    if (gbmk_hud_sync(&st, mk, cur_bx, cur_by)) { gbmap_paint(&gs, &st, maptiles); gbscr_mark_all_dirty(&gs); }
     gbscr_flush(&gs, 0);
 
     /* Player marker: a frame around the player's own on-screen block, iff
@@ -794,49 +1092,37 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
       gbscr_cell_rect(rel_bx * 4, rel_by * 4, 4, 4, &px0, &py0, &px1, &py1);
       m3_frame(px0, py0, px1, py1, RGB15(31, 4, 4));
     }
-    /* Teleport cursor: a SECOND frame, a different colour, only while placing
-     * and only when it is inside the loaded viewport (it always is -- the
-     * cursor-move code below re-pans the viewport to keep it in view -- this
-     * guard is belt-and-braces, not load-bearing). */
-    if (placing) {
+    gbmk_draw(&st, mk);   /* P472-B1-B: the markers sit under the cursor frame */
+    /* The cursor: a frame in a different colour (green while placing, yellow in the plain view), always inside the loaded
+     * viewport (the cursor-move code below re-pans the viewport to keep it in view -- this guard is belt-and-braces). */
+    {
       int crel_bx = cur_bx - st.vbx, crel_by = cur_by - st.vby;
       if (crel_bx >= 0 && crel_bx < VBW && crel_by >= 0 && crel_by < VBH) {
         int cx0, cy0, cx1, cy1;
         gbscr_cell_rect(crel_bx * 4, crel_by * 4, 4, 4, &cx0, &cy0, &cx1, &cy1);
-        m3_frame(cx0, cy0, cx1, cy1, RGB15(4, 31, 4));
+        m3_frame(cx0, cy0, cx1, cy1, placing ? RGB15(4, 31, 4) : RGB15(31, 29, 4));
       }
     }
 
     /* Only the D-pad sounds like movement; L/R/SEL play their own tab blip or the refusal. */
     u16 k = gbmap_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R |
-                       KEY_B | KEY_SELECT | KEY_A, KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT, &hold);
+                       KEY_B | KEY_SELECT | KEY_A | KEY_START, KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT, &hold);
     if (seam_note) {   /* the note rows sit over the map until the next key */
       seam_note = false;
       gbmap_paint(&gs, &st, maptiles);
       gbscr_mark_all_dirty(&gs);
     }
-    jump.cur_map = cjump.cur_map = st.hdr.map_id;   /* SEL answers relative to the shown map */
+    cjump.cur_map = st.hdr.map_id;   /* SEL answers relative to the shown map */
 
     if (!placing) {
       if (k & KEY_B) break;
       /* P472-M1: L zooms out, R zooms in (pdna_map.c :1745-1800); SEL jumps home/away (:1996-2021).
        * Before this lane L/R/SEL all toggled SIZE. */
       if (k & (KEY_L | KEY_R)) { gbmap_zoom(&gs, (k & KEY_R) != 0); continue; }
-      if (k & KEY_SELECT) {
-        int tx, ty;
-        if (gbjump_next(&jump, st.vbx, st.vby, &tx, &ty)) gbmap_jump_to(&gs, &st, maptiles, &jump, tx, ty);
-        continue;
-      }
 
       if (k & KEY_A) {
         if (!can_edit) { snd_deny(); continue; }
-        placing = true; st.placing = true;
-        cur_bx = block_px; cur_by = block_py;   /* start the cursor on the player */
-        if (st.hdr.map_id != map_id) {   /* a seam was crossed: start on the shown map, in the view's middle */
-          cur_bx = clampi(st.vbx + VBW / 2, 0, st.hdr.width - 1);
-          cur_by = clampi(st.vby + VBH / 2, 0, st.hdr.height - 1);
-        }
-        cjump = (GbJump){ block_px, block_py, 0, 0, st.hdr.map_id == map_id, false, map_id, map_id, st.hdr.map_id, map_id };
+        placing = true; st.placing = true;        /* the placing cursor starts where the plain one stands */
         gbmap_paint(&gs, &st, maptiles);        /* drop the L/R zoom hint */
         gbscr_set_legend(&gs, kLegendPlacing);   /* D7: zoom/jump are not advertised while placing */
         gbscr_mark_all_dirty(&gs);   /* the cursor frame is new pixels m3_frame()
@@ -846,34 +1132,44 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
                                       * precedent, gb_hof's cursor comment) */
         continue;
       }
-
-      int nvbx = st.vbx, nvby = st.vby;
-      if (k & KEY_LEFT)  nvbx--;
-      if (k & KEY_RIGHT) nvbx++;
-      if (k & KEY_UP)    nvby--;
-      if (k & KEY_DOWN)  nvby++;
-      if (gbmap_pan_to(&gs, &st, maptiles, nvbx, nvby)) {
-        jump.at_home = (st.hdr.map_id == jump.home_map && st.vbx == jump.home_x && st.vby == jump.home_y);   /* panned off (or back onto) the player */
-        continue;
+      /* P472-B1-B: START on a marker switches it (a ball or hidden item, or any toggled person) or opens the door's map; on
+       * nothing it opens the lists (Gen 2's START). The switch draws dialogs, so the view breaks out (as PLACE does) and the
+       * caller runs it after the shell is gone; read-only is the same break-out with a deny. */
+      if (k & KEY_START) {
+        const GbMk* m = gbmk_at(mk, cur_bx, cur_by);
+        if (m && m->kind == GBMK_DOOR) {
+          GbMap1Header nh;
+          if (m->arg == 0xFFu || !rgm1_header(&st.g, m->arg, &nh) || !gbmap_switch_map(&gs, &st, maptiles, &nh)) { snd_deny(); continue; }
+          snd_ok();
+          gbmk_build(s, &st, mk);
+          cur_bx = 0; cur_by = 0;
+          { uint8_t seen = 0;
+            for (uint8_t i = 0; i < mk->n; i++) {
+              if (mk->mk[i].kind != GBMK_DOOR) continue;
+              if (seen++ == m->aux) { cur_bx = mk->mk[i].sx >> 1; cur_by = mk->mk[i].sy >> 1; break; }
+            } }
+          cjump.cur_map = st.hdr.map_id;
+          cjump.at_home = false;
+          gbmap_follow(&gs, &st, maptiles, cur_bx, cur_by);
+          (void)gbmk_hud_sync(&st, mk, cur_bx, cur_by);
+          gbmap_paint(&gs, &st, maptiles);
+          gbscr_mark_all_dirty(&gs);
+          continue;
+        }
+        if (m && (m->kind == GBMK_HIDDEN || m->kind == GBMK_COIN || m->tid != GBMK_NONE)) {
+          if (!can_edit) want_act = GB1ACT_DENY;
+          else {
+            want_act = GB1ACT_FLIP;
+            want_fs = m->kind == GBMK_HIDDEN ? GBML1_FS_HIDDEN_ITEM : (m->kind == GBMK_COIN ? GBML1_FS_HIDDEN_COIN : GBML1_FS_TOGGLE);
+            want_flag = (m->kind == GBMK_HIDDEN || m->kind == GBMK_COIN) ? m->flag : m->tid;
+          }
+          break;
+        }
+        if (m) { snd_deny(); continue; }   /* a plain person: nothing to switch, and no lists on top of it */
+        want_lists = true;
+        break;
       }
-      /* The pan is stopped by the map's own edge: a connection there takes the view to the
-       * neighbour (the view's middle block is the crossing point); none = the edge stops. */
-      int dir = gbmap_dir_key(k), lbx = 0, lby = 0;
-      if (dir < 0) continue;
-      int r = gbmap_seam_step(&gs, &st, maptiles, dir,
-                              clampi(st.vbx + VBW / 2, 0, st.hdr.width - 1),
-                              clampi(st.vby + VBH / 2, 0, st.hdr.height - 1), &lbx, &lby);
-      if (r == GBSEAM_OK) {
-        (void)gbmap_pan_to(&gs, &st, maptiles, lbx - VBW / 2, lby - VBH / 2);
-        jump.at_home = false;
-        hold = 0;   /* or a still-held D-pad re-crosses the seam */
-      } else {
-        snd_deny();
-        if (r == GBSEAM_OFF) { gbmap_seam_note(&gs); seam_note = true; }
-      }
-      continue;
-    }
-
+    } else {
     /* ---- placing == true: D-pad moves the CURSOR, not the viewport -- the
      * viewport pans only when the cursor would otherwise leave it, so the
      * whole map stays reachable one block at a time (M2's stitching is not
@@ -915,7 +1211,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
      * grabbing: the cursor jumps between the player's block and where it was last left, and the
      * viewport follows it. */
     if (k & (KEY_L | KEY_R)) continue;
-    if (k & KEY_SELECT) {
+    }
+    if (k & KEY_SELECT) {   /* both modes: the cursor jumps between the player's block and where it was last left */
       int tx, ty;
       if (gbjump_next(&cjump, cur_bx, cur_by, &tx, &ty) && gbmap_jump_map(&gs, &st, maptiles, &cjump)) {
         cur_bx = clampi(tx, 0, st.hdr.width - 1); cur_by = clampi(ty, 0, st.hdr.height - 1);
@@ -984,6 +1281,9 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
    * comment) -- the bounds check is still run for real in gbmap_do_place(), because a hand-carried
    * (map_id,bx,by) triple must never be trusted just because it usually agrees with itself
    * (design §7: "never trust a hand-typed pair"). */
+  pick->lists = want_lists;
+  pick->act = want_act; pick->fs = want_fs; pick->flag = want_flag;
+  pick->rvalid = true; pick->rmap = st.hdr.map_id; pick->rbx = cur_bx; pick->rby = cur_by;
   if (want_place) {
     pick->want = true;
     pick->map_id = st.hdr.map_id;    /* the map the cursor stood on, maybe a neighbour */
@@ -1105,26 +1405,46 @@ static bool __attribute__((noinline)) gbmap1_lists(GbSession* s, bool can_edit, 
 void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
   if (!s || s->gen != GB_GEN1) return;
   /* P472-M1: the info page first (as Gen 3's); A opens the view, START the map lists (M2-B), B in the view returns
-   * here, B on the page leaves. A lists jump would open the view view-only (like Gen 2's); the Gen-1 view takes no
-   * aim yet (B1-B), so the lists refuse START and no jump arrives. The bound is a guard, not a limit anyone reaches:
-   * each pass waits on a keypress. */
+   * here, B on the page leaves. P472-B1-B: START in the view also opens the lists (on nothing) or switches the marker under
+   * the cursor; the view comes back where its cursor stood. A lists jump would open the view view-only on the target (the
+   * Gen-1 lists take no jump yet, so none arrives). The marker switches of one visit commit together when it ends. The
+   * bounds are guards, not limits anyone reaches: each pass waits on a keypress. */
   bool lists_seen = false;
+  Gb1Flips fl; memset(&fl, 0, sizeof fl);
   for (int visit = 0; visit < 1000; visit++) {
     GbMapInfo info;
     gbmap1_info(s, &info);
     int ans = gbmapinfo_page(&info);
     GbMlAim aim; memset(&aim, 0, sizeof aim);
     if (ans == GBMAPINFO_LISTS) {
-      (void)gbmap1_lists(s, can_edit, info.num, !lists_seen, &aim);
+      bool jumped = gbmap1_lists(s, can_edit, info.num, !lists_seen, &aim);
       lists_seen = true;
-      continue;                                    /* back to the info page (no jump is ever taken yet) */
+      if (!jumped) continue;                       /* a plain exit: back to the info page */
     } else if (ans != GBMAPINFO_VIEW) {
       return;
     }
     Gb1Pick pick;
     memset(&pick, 0, sizeof pick);
-    gbmap1_view(s, can_edit && !aim.set, &pick);
-    if (pick.want)
-      gbmap_do_place(s, &pick);
+    bool vonly = aim.set;                          /* a lists jump: the whole visit is view-only */
+    for (int in = 0; in < 1000; in++) {            /* the view; START in it switches a marker or opens the lists and comes back */
+      Gb1Pick back = pick;                         /* where the cursor stood, handed to the next pass */
+      memset(&pick, 0, sizeof pick);
+      pick.rvalid = back.rvalid; pick.rmap = back.rmap; pick.rbx = back.rbx; pick.rby = back.rby;
+      gbmap1_view(s, can_edit && !vonly, &pick, aim.set ? &aim : 0);
+      aim.set = false;                             /* a jump opens the view once; the cursor is carried from then on */
+      if (pick.want) { gbmap1_flips_commit(s, &fl); gbmap_do_place(s, &pick); }
+      if (pick.act == GB1ACT_FLIP) gbmap1_flip(s, &fl, pick.fs, pick.flag);
+      else if (pick.act == GB1ACT_DENY) { snd_deny(); s_msg(k_gbm_cantwrite_t, UI_WARN, app_readonly_why(), 0); }
+      if (pick.lists) {
+        GbMlAim next;
+        gbmap1_flips_commit(s, &fl);               /* the lists keep their own touched mask; commit this one first */
+        bool jumped = gbmap1_lists(s, can_edit, pick.rmap, !lists_seen, &next);
+        lists_seen = true;
+        if (jumped) { aim = next; vonly = true; continue; }   /* the view reopens on the row's cell, view-only */
+      }
+      if (!pick.act && !pick.lists && !pick.want) break;   /* B: back to the info page */
+      if (pick.want) break;                        /* a placed character: back to the info page, as before */
+    }
+    gbmap1_flips_commit(s, &fl);
   }
 }

@@ -84,7 +84,7 @@ check("c.can_edit = can_edit;" in run,
 check(re.search(r"pdna_gbmap_gen1\(gs, ed && app_can_edit\(\)\)", (ROOT / "source" / "pdna_gen12.c").read_text()) is not None,
       "the GB map is opened with ed && app_can_edit()")
 check("out->lists = true" in info, "the info page offers START on Gen 1")
-check(re.search(r"if \(ans == GBMAPINFO_LISTS\) \{\s*\(void\)gbmap1_lists\(", entry) is not None and
+check(re.search(r"if \(ans == GBMAPINFO_LISTS\) \{\s*(?:\(void\)|bool jumped = )gbmap1_lists\(", entry) is not None and
       re.search(r"else if \(ans != GBMAPINFO_VIEW\) \{\s*return;\s*\}", entry) is not None,
       "START opens the lists; only VIEW goes on; B on the page leaves")
 check("gbmaplist1_run(" in lists and before(lists, "gb12_arena_tail_release()", "gbmaplist1_run("),
