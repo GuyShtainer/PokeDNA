@@ -57,11 +57,11 @@ check(all((zoom, setlv, paint, view, ztile, load, glide)), "zoom, set_level, pai
 print("ladder (the zoom level never touches the shell's scale):")
 check(src2.count("gbscr_toggle_scale(") == 2 and zoom.count("gbscr_toggle_scale(gs)") == 2,
       "the scale toggle is called twice in the whole file, both in gbmap2_zoom")
-check(re.search(r"if \(zoom_in\) \{\s*if \(st->zlv > 0\) \{ gbmap2_set_level\(gs, st, meta_cache, st->zlv - 1\); snd_tab\(\); return; \}\s*"
+check(re.search(r"if \(zoom_in\) \{\s*if \(st->zlv > 0\) \{ gbmap2_set_level\(gs, st, meta_cache, st->zlv - 1, cx, cy\); snd_tab\(\); return; \}\s*"
                 r"if \(gb_scale_mode != 0\) \{ snd_deny\(\); return; \}[^\n]*\n\s*gbscr_toggle_scale\(gs\);", zoom) is not None,
       "R: a zoomed-out level steps in first; at 1:1 it toggles to stretched; stretched refuses")
 check(re.search(r"if \(gb_scale_mode != 0\) \{ gbscr_toggle_scale\(gs\); snd_tab\(\); return; \}[^\n]*\n\s*"
-                r"if \(st->zlv >= GBMAP2_ZMAX\) \{ snd_deny\(\); return; \}[^\n]*\n\s*gbmap2_set_level\(gs, st, meta_cache, st->zlv \+ 1\);", zoom) is not None,
+                r"if \(st->zlv >= GBMAP2_ZMAX\) \{ snd_deny\(\); return; \}[^\n]*\n\s*gbmap2_set_level\(gs, st, meta_cache, st->zlv \+ 1, cx, cy\);", zoom) is not None,
       "L: stretched returns to 1:1 first; then out a level; the far end refuses")
 check("gb_scale_mode" not in setlv and "gbscr_toggle_scale" not in setlv and "gb_scale_mode" not in paint,
       "set_level and paint never read or write gb_scale_mode")
@@ -74,8 +74,8 @@ check(re.search(r"^\s*GbMap2State st;\s*\n\s*memset\(&st, 0, sizeof st\);", view
 
 print("steps (a tap is one block, a hold scales):")
 check(re.search(r"const int sstep = fresh \? 1 : \(1 << st\.zlv\);", view) is not None, "sstep = fresh ? 1 : 1 << level")
-check(all(re.search(p, view) for p in (r"nvbx -= sstep;", r"nvbx \+= sstep;", r"nvby -= sstep;", r"nvby \+= sstep;")),
-      "the viewport pan uses sstep in all four directions")
+check(not re.search(r"nvb[xy] [-+]= sstep;", view),
+      "no viewport pan is left: the plain view moves the cursor too (P472-B2-B), so the cursor's steps below are the only ones")
 check(all(re.search(p, view) for p in (r"ncx -= sstep;", r"ncx \+= sstep;", r"ncy -= sstep;", r"ncy \+= sstep;"))
       or all(re.search(p, view) for p in (r"gbmap2_step\(cur_bx, -sstep,", r"gbmap2_step\(cur_bx, sstep,",   # P472-B2-A: seam-aware stepping
                                            r"gbmap2_step\(cur_by, -sstep,", r"gbmap2_step\(cur_by, sstep,")),
@@ -100,7 +100,7 @@ check(re.search(r"ti > 255u \? GBSCR_SRC_MAPTILES_HI : GBSCR_SRC_MAPTILES", pain
       "tiles above 255 go through MAPTILES_HI; the palette slot follows the tile")
 check("gs->cache.maptiles = st->zc.tiles;" in setlv and "gs->cache.maptiles = st->gfx;" in setlv,
       "the shell reads the reduced tiles above level 0 and the 1:1 GFX at level 0")
-check(re.search(r"uint32_t extra = scratch_len \+ GBMAP2_GFX_CACHE_BYTES \+ GBMAP2_ZOOM_TAIL_BYTES;", src2) is not None
+check(re.search(r"uint32_t extra = scratch_len \+ GBMAP2_GFX_CACHE_BYTES \+ GBMAP2_ZOOM_TAIL_BYTES \+ 4u \+ \(uint32_t\)sizeof\(GbMk2Buf\);", src2) is not None
       and "_Static_assert(GBMAP2_SHELL_NEED_MEASURED" in src2,
       "the zoom tiles are part of the one arena-tail request, and a static assert proves it fits")
 check(not re.search(r"^static (?!const|inline|bool|int|void|uint\d+_t|u16|GbJump2|__attribute__)\w", src2, re.M)
@@ -120,8 +120,8 @@ check("if (k & (KEY_L | KEY_R)) continue;" in view and before(view, "placing = t
 check(re.search(r"gbmap2_frame\(&st, block_px, block_py", view) is not None and re.search(r"gbmap2_frame\(&st, cur_bx, cur_by", view) is not None
       and "int cs = 4 >> st->zlv;" in body("gbmap2_frame", raw2),
       "the player frame and the cursor frame scale with the level")
-check("jump = gbmap2_home_jump(&st, block_px, block_py)" in view and "st.zlv != was_level" in view,
-      "SEL's home is recomputed when the level changes")
+check("gbmap2_home_jump" not in raw2 and "GbJump2 jump " not in view and "cjump" in view,
+      "SEL's home is the cursor's, one per visit (P472-B2-B: no per-level viewport home any more)")
 idle = re.search(r"k_gm2_zl_idle\[3\]\[9\] = \{([^}]*)\}", raw2)
 check(idle is not None and '"L/R 1/2 "' in idle.group(1) and '"L/R 1/4 "' in idle.group(1) and "PDNA_GBMAP_HINT_ZOOM" in idle.group(1),
       "the hint names the level: L/R ZOOM at 1:1, L/R 1/2, L/R 1/4 (each 8 glyphs)")
@@ -213,7 +213,7 @@ check("gb_scale_mode == 0 && st->zlv >= GBMAP_ZMAX && gbrgn_next_level(st->zlv, 
 check("level < GBRGN_LEVEL_REGION ? (uint8_t)(level + 1u) : GBRGN_LEVEL_REGION" in srcr and "if (level > GBRGN_LEVEL_REGION) level = GBRGN_LEVEL_REGION;" in srcr,
       "the ladder clamps at the region rung (no rung past the top)")
 check(re.search(r"gbmap_set_level\(gs, st, maptiles, GBMAP_ZMAX,", rv1) is not None
-      and "gbmap2_set_level(gs, st, meta_cache, GBMAP2_ZMAX)" in rv2,
+      and "gbmap2_set_level(gs, st, meta_cache, GBMAP2_ZMAX, cx, cy)" in rv2,
       "leaving the view restores the 1/4 level (the zoom cache bytes were borrowed)")
 check("gbregion_run(gs, 2, " in rv2 and "gbregion_run(gs, 1, " in rv1,
       "each entry names its generation to the view")

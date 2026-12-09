@@ -64,27 +64,14 @@ bool gbrgn1_node_of_map(const RomGbTown* t, const GbRgnNode* nodes, uint8_t n, u
   return false;
 }
 
-/* Gold/Silver have one Johto landmark fewer than Crystal, so every Kanto row sits one lower (Pallet Town is row 46, not 47). The
- * rom_gbtown split (47..94) is Crystal's; the shift is read from the ROM: row 46 named PALLET (8F 80 8B 8B 84 93) = a GS image. */
-static uint8_t g2_shift(const RomGbTown* t) {
-  int16_t px, py; uint16_t np; uint8_t nm[8];
-  if (!rgt2_landmark(t, 46u, &px, &py, &np) || rgt_name_raw(t, np, nm, sizeof nm) < 6u) return 0;
-  static const uint8_t pallet[6] = { 0x8Fu, 0x80u, 0x8Bu, 0x8Bu, 0x84u, 0x93u };
-  return memcmp(nm, pallet, 6) == 0 ? 1u : 0u;
-}
-
-uint8_t gbrgn2_region_of(const RomGbTown* t, uint8_t row) {
-  uint8_t sh = g2_shift(t);
-  return (row >= RGT2_KANTO_FIRST - sh && row <= RGT2_KANTO_LAST - sh) ? 1u : 0u;
-}
+uint8_t gbrgn2_region_of(const RomGbTown* t, uint8_t row) { return rgt2_region_of(t, row); }
 
 uint8_t gbrgn2_nodes(const RomGbTown* t, uint8_t region, GbRgnNode* out, uint8_t max) {
   uint8_t n = 0;
   if (!t || !out || t->gen != 2u || region > 1u) return 0;
-  const uint8_t sh = g2_shift(t);
-  for (uint8_t row = 1; row <= RGT2_KANTO_LAST - sh; row++) {
+  for (uint8_t row = 1; row < (uint8_t)(t->kanto_first + RGT2_KANTO_ROWS); row++) {
     int16_t px, py; uint16_t np;
-    if ((row >= RGT2_KANTO_FIRST - sh ? 1u : 0u) != region) continue;
+    if (rgt2_region_of(t, row) != region) continue;
     if (!rgt2_landmark(t, row, &px, &py, &np)) return 0;
     if (px < 0 || py < 0 || px >= 160 || py >= 144) continue;
     uint8_t cx = (uint8_t)(px / 8), cy = (uint8_t)(py / 8);

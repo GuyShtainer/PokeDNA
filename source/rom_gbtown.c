@@ -174,6 +174,21 @@ static bool cb_g2_gfx(const uint8_t* w) {
          w[6] == 0x01u && w[7] == 0x30u && w[9] == 0xCDu;
 }
 
+/* Kanto's first landmark row is the one named PALLET TOWN (charmap 8F 80 8B 8B 84 93 ..). Look in rows 44..49 (Crystal 47, Gold/Silver
+ * 46); it must be found exactly once there, else the table is refused. */
+static uint8_t g2_find_kanto(const RomGbTown* t) {
+  static const uint8_t pallet[6] = { 0x8Fu, 0x80u, 0x8Bu, 0x8Bu, 0x84u, 0x93u };
+  uint8_t found = 0, hits = 0;
+  for (uint8_t row = 44u; row <= 49u; row++) {
+    uint8_t r[4], nm[6];
+    if (!rd(t, t->lm_off + (uint32_t)row * 4u, r, 4)) return 0;
+    uint16_t np = rd16(r + 2);
+    if (!win_ptr(np) || !rd(t, t->bank_base + (uint32_t)(np - GB_BANK), nm, sizeof nm)) continue;
+    if (memcmp(nm, pallet, sizeof pallet) == 0) { found = row; hits++; }
+  }
+  return hits == 1u ? found : 0u;
+}
+
 static bool open2(RomGbTown* t, uint8_t* sc, uint32_t sc_len) {
   t->lm_off = scan_one(t, sc, sc_len, cb_g2_lm, G2_LM_LOOK);
   t->map_off[0] = scan_one(t, sc, sc_len, cb_g2_maps, 2u * RGT2_MAP_CELLS + 2u);
@@ -184,7 +199,8 @@ static bool open2(RomGbTown* t, uint8_t* sc, uint32_t sc_len) {
   if (!rd(t, code, w, sizeof w)) return false;
   t->gfx_off = (uint32_t)w[8] * GB_BANK + (uint32_t)(rd16(w + 1) - GB_BANK);
   t->bank_base = (t->lm_off / GB_BANK) * GB_BANK;
-  return t->gfx_off < t->size;
+  t->kanto_first = g2_find_kanto(t);
+  return t->kanto_first != 0u && t->gfx_off < t->size;
 }
 
 bool rgt2_landmark(const RomGbTown* t, uint8_t idx, int16_t* px, int16_t* py, uint16_t* name_ptr) {
@@ -194,7 +210,10 @@ bool rgt2_landmark(const RomGbTown* t, uint8_t idx, int16_t* px, int16_t* py, ui
   return true;
 }
 
-uint8_t rgt2_region_of(uint8_t idx) { return (idx >= RGT2_KANTO_FIRST && idx <= RGT2_KANTO_LAST) ? 1u : 0u; }
+uint8_t rgt2_region_of(const RomGbTown* t, uint8_t idx) {
+  if (!t || t->gen != 2 || t->kanto_first == 0u) return 0u;
+  return (idx >= t->kanto_first && idx < t->kanto_first + RGT2_KANTO_ROWS) ? 1u : 0u;
+}
 
 bool rgt2_map(const RomGbTown* t, uint8_t region, uint8_t* out) {
   if (!t || t->gen != 2 || region > 1u || !out) return false;

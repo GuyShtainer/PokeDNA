@@ -67,7 +67,8 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
               "only a VIEW answer opens the view; B on the page leaves")
     check("for (int visit = 0; visit < 1000; visit++)" in entry, "the page/view loop is bounded")
     check(re.search(r"if \(pick\.want\)\s*\n?\s*gbmap\w*_do_place", entry) is not None
-          or re.search(r"if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); gbmap_do_place\(s, &pick\); \}", entry) is not None,  # P472-B1-B: marker flips commit first
+          or re.search(r"if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); gbmap_do_place\(s, &pick\); \}", entry) is not None  # P472-B1-B: marker flips commit first
+          or re.search(r"if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); gbmap2_do_place\(s, &pick, &cache\); \}", entry) is not None,  # P472-B2-B
           "the place tail runs only on a pick")
     check("_do_place(" not in view, "the view itself never runs the place tail (its frame is gone first)")
 
@@ -86,7 +87,8 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
     # in both modes and the view follows; the other gens jump the view while not placing.
     check(re.search(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&jump, st\.vbx, st\.vby, &tx, &ty\)\) (?:\(void\))?" + jump_t, view)
           is not None or "gbmap2_sel_jump(&gs, &st, &jump, &away_mid, home_mid, st.vbx, st.vby, &tx, &ty)" in view   # P472-B2-A: the seam-aware SEL
-          or (n == 1 and len(re.findall(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&cjump, cur_bx, cur_by", view)) == 1 and "&jump, st.vbx" not in view),
+          or (n == 1 and len(re.findall(r"if \(k & KEY_SELECT\) \{\s*int tx, ty;\s*if \(" + jumpfn + r"\(&cjump, cur_bx, cur_by", view)) == 1 and "&jump, st.vbx" not in view)
+          or (n == 2 and view.count("gbmap2_sel_jump(&gs, &st, &cjump, &caway_mid, home_mid, cur_bx, cur_by, &tx, &ty)") == 1 and "&jump, st.vbx" not in view),   # P472-B2-B
           "SEL jumps the view home/away (Gen 1: the cursor, in both modes)")
     check(re.search(r"if \(k & KEY_SELECT\) \{[^}]*" + jumpfn + r"\(&cjump, cur_bx, cur_by[^}]*" + follow, view, re.S)
           is not None or re.search(r"if \(k & KEY_SELECT\) \{[^}]*gbmap2_sel_jump\(&gs, &st, &cjump, &caway_mid, home_mid, cur_bx, cur_by[^}]*" + follow, view, re.S)
@@ -107,7 +109,7 @@ gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_jump_to", "pan", "gbmap_
     zscale="gb_scale_mode != 0")
 # P472-Z1-A: Gen 2's zoom helper also steps the screen-local 1/2 and 1/4 levels (pinned in host_p472z1_sites_test.py)
 gen("Gen 2", P2, 2, "gbmap2_zoom", "gbjump2_next", "gbmap2_pan_to", "pan", "gbmap2_follow", lists=True,
-    zcall=r"if \(k & \(KEY_L \| KEY_R\)\) \{[^}]*gbmap2_zoom\(&gs, &st, meta_cache, \(k & KEY_R\) != 0\);[^}]*continue;",
+    zcall=r"if \(k & \(KEY_L \| KEY_R\)\) \{[^}]*gbmap2_zoom\(&gs, &st, meta_cache, \(k & KEY_R\) != 0, cur_bx, cur_by\);[^}]*continue;",
     zscale="gb_scale_mode != 0")
 
 print("page:")
@@ -135,7 +137,8 @@ print("part B (Gen-2 map lists):")
 src2 = P2.read_text()
 v2, ent2, lst2, inf2 = body("gbmap2_view", src2), body("pdna_gbmap_gen2", src2), body("gbmap2_lists", src2), body("gbmap2_info", src2)
 check(all((v2, ent2, lst2, inf2)), "view, entry, lists wrapper and info all exist")
-check(re.search(r"if \(k & KEY_START\) \{ want_lists = true; break; \}", v2) is not None and before(v2, "if (!placing) {", "KEY_START"),
+check(re.search(r"if \(k & KEY_START\) \{.*?if \(m\) \{ snd_deny\(\); continue; \}[^\n]*\n\s*want_lists = true;[^\n]*\n\s*break;", v2, re.S) is not None
+      and before(v2, "if (!placing) {", "KEY_START"),   # P472-B2-B: START on nothing opens the lists; on a marker it switches or goes through the door
       "START in the plain view closes it (not while placing)")
 check("pick->lists = want_lists;" in v2 and "gbmaplist_run" not in v2 and "gbmap2_lists(" not in v2,
       "the view only reports START; the lists never run inside it (its shell and tail are still held)")
