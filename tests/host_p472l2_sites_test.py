@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """host_p472l2_sites_test.py -- P472 L2 site pins (row AU1-13: the legality box sweep is sized to the box).
-Text-level (pdna_main.c / pdna_gen12.c do not build on the host). Optional argv[1] = a tree root (mutation runs)."""
-import re, sys
+Text-level (pdna_main.c / pdna_gen12.c do not build on the host). Optional argv[1] = a tree root (mutation runs).
+`--mutants` also runs every named mutant on a scratch tree under tmp/ (each must go RED)."""
+import re, shutil, subprocess, sys, tempfile
 from pathlib import Path
-ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+_ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+HERE = Path(__file__).resolve().parent.parent
+ROOT = Path(_ARGS[0]) if _ARGS else HERE
 R = ROOT / "source"
 def code(p):
     s = (R / p).read_text()
@@ -68,6 +71,34 @@ ge = (R / "gb_edit.c").read_text()
 if "return gen == GB_GEN1 ? gen1_list_capacity(box) : g2_list_capacity(box);" not in ge: fails.append("gb_list_capacity changed")
 if not re.search(r"#define G3_IN_BOX\s+30\b", (R / "gen3_box.h").read_text()):
     fails.append("G3_IN_BOX is not 30")
+MUTANTS = {
+    # name: (file, old, new); each is a key line of the sweep and must go RED
+    "sweep-loop-fixed-30": ("pdna_legality.c", "for (int s = 0; s < ncells; s++) {", "for (int s = 0; s < BOX_SLOTS; s++) {"),
+    "show_box-wrapper-not-30": ("pdna_legality.c", "return pdna_legality_show_box_n(m, block, box, slot, BOX_SLOTS);", "return pdna_legality_show_box_n(m, block, box, slot, 20);"),
+    "ncells-clamp-removed": ("pdna_legality.c", "if (ncells < 1 || ncells > BOX_SLOTS) ncells = BOX_SLOTS;", ""),
+    "capacity-getter-unguarded": ("pdna_gen12.c", "if (!g_m || !block || block != g_m->recs) return 0;", "if (!g_m || !block) return 0;"),
+    "a_legal-cap-ignores-party": ("pdna_main.c", "int cap = is_party ? 0 : app_gb_block_capacity(block);", "int cap = app_gb_block_capacity(block);"),
+    "ro_legal-ignores-native": ("pdna_main.c", "int cap = (g_ro_leg_block && !ro_native) ? app_gb_block_capacity(g_ro_leg_block) : 0;", "int cap = g_ro_leg_block ? app_gb_block_capacity(g_ro_leg_block) : 0;"),
+}
+if "--mutants" in sys.argv:
+    print("mutants:")
+    NEED = ("pdna_legality.c", "pdna_legality.h", "pdna_main.c", "pdna_gen12.c", "pdna_app.h", "gb_edit.c", "gen3_box.h")
+    (HERE / "tmp").mkdir(exist_ok=True)
+    bad = 0
+    with tempfile.TemporaryDirectory(dir=str(HERE / "tmp")) as td:
+        for name, (f, old, new) in MUTANTS.items():
+            txt = (R / f).read_text()
+            if txt.count(old) != 1:
+                print(f"  mutant {name}: target occurs {txt.count(old)} times FAIL"); bad += 1; continue
+            d = Path(td) / name / "source"
+            d.mkdir(parents=True)
+            for g in NEED:
+                (d / g).write_text(txt.replace(old, new) if g == f else (R / g).read_text())
+            rc = subprocess.run([sys.executable, str(Path(__file__)), str(d.parent)], capture_output=True, text=True).returncode
+            print(f"  mutant {name} -> {'RED' if rc == 1 else 'SURVIVED'} (rc={rc}) {'ok' if rc == 1 else 'FAIL'}")
+            bad += rc != 1
+    if bad:
+        sys.exit(1)
 if fails:
     print("FAIL"); [print(" -", f) for f in fails]; sys.exit(1)
 print("host_p472l2_sites_test: ok")

@@ -48,6 +48,10 @@ for gen, f, pre, setlvl in (("Gen 2", "pdna_gbmap2.c", "gb2p", "gbmap2_set_level
     # B / FULL / FAIL restore the opening map and cursor; STAY is the only exit that keeps the row
     check(re.search(r"if \(r != MLP_STAY\) \{", run) is not None and "MLP_BACK" not in run
           and "*h->cbx = obx; *h->cby = oby;" in run, f"{gen}: every exit but STAY restores the opening map and cursor (MLP_BACK never keeps the row)")
+    # the opening viewport is restored inside that branch (a pan that only keeps the cursor in view is not enough)
+    pan = "gbmap2_pan_to(gs, st, h->meta, ovx, ovy)" if gen == "Gen 2" else "gbmap_pan_to(gs, st, h->maptiles, ovx, ovy)"
+    i_br = run.find("if (r != MLP_STAY) {")
+    check(0 <= i_br < run.find(pan) < run.find("gbmk", i_br), f"{gen}: the viewport restore `{pan}` sits in the non-STAY branch, before the markers are rebuilt")
     # the zoom and the stretched mode are forced off before the panel, restored after
     check(re.search(r"if \(st->zlv != 0\) " + setlvl + r"\(gs, st, h->\w+, 0, obx, oby\);", run) is not None
           and run.find("gbscr_toggle_scale(gs)") < run.find("_panel(") and "if (oz != 0) " + setlvl in run
@@ -90,6 +94,8 @@ MUTANTS = {
     "flip-without-can_edit-gen1": ("pdna_gbmaplist1.c", "  if (!c->can_edit) return false;                          /* the gate sits here too", "  if (0) return false;                          /* the gate sits here too"),
     "panel-at-zoom-without-forcing-1to1-gen2": ("pdna_gbmap2.c", "  if (st->zlv != 0) gbmap2_set_level(gs, st, h->meta, 0, obx, oby);\n", ""),
     "panel-at-zoom-without-forcing-1to1-gen1": ("pdna_gbmap.c", "  if (st->zlv != 0) gbmap_set_level(gs, st, h->maptiles, 0, obx, oby);\n", ""),
+    "no-viewport-restore-gen2": ("pdna_gbmap2.c", "    (void)gbmap2_pan_to(gs, st, h->meta, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */\n", ""),
+    "no-viewport-restore-gen1": ("pdna_gbmap.c", "    (void)gbmap_pan_to(gs, st, h->maptiles, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */\n", ""),
     "gen3-loses-tte_erase_screen": ("pdna_maplist.c", "  else tte_erase_screen();\n", "  else {}\n"),
     "gen3-calls-erase-hook": ("pdna_map.c", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask };", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, 0 /* erase */, 0 };"),
 }

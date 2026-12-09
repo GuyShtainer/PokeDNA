@@ -7,9 +7,12 @@
 
 #ifndef PDNA_GBREGION_HOST_TEST
 #include <tonc.h>
+#include "gb_mapzoom.h"   /* GBMZ_TILES_BYTES */
 #include "gb_lz.h"
 #include "snd.h"
 #include "ui.h"
+
+_Static_assert(GBRGN_BUF_BYTES <= GBMZ_TILES_BYTES, "region view borrows the zoom tiles");
 #endif
 
 /* ----------------------------------------------------------------- the ladder -- */
