@@ -80,7 +80,10 @@ fi
 # 2026-12-08 P471 H: delivery panel; a 50 KB art leak still trips: 1010000 -> 1020000.
 # 2026-12-08 P472 W1 (S0 strings, X2 GB ROM readers +5.1 KB, X1 risky-map +0.9 KB, T2 Gen-2 place mode +2.7 KB, all code):
 # main reached ~1,020,500 B; W2-W5 add more GB screens: 1020000 -> 1040000, still trips on a 50 KB art leak.
-MAX_GBA_BYTES=1040000
+# 2026-12-09 P472 W3 batch 1 (art-leak check: every lane gated GREEN alone with the art-symbol denylist; growth all code:
+# B1-A +5.2 KB, M2-A +2.5 KB, Z1-A +1.9 KB, X4-A +1.8 KB, FX2 +0.1 KB, so ~1,045 KB combined): 1040000 -> 1060000,
+# still trips on a 50 KB art leak.
+MAX_GBA_BYTES=1060000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
