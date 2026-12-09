@@ -15,14 +15,17 @@ Pins what a review would otherwise re-derive by reading:
   * the hint names the level; the shell serves tiles 256..511 through MAPTILES_HI.
 P472-Z1-B adds the same pins for the Gen-1 map screen (source/pdna_gbmap.c): the ladder, the held-step scale, the
 cache key, the arena tail, the marker shrink/merge and the level-aware frames.
-Usage: host_p472z1_sites_test.py [pdna_gbmap2.c [pdna_gbscreen.c [pdna_gbmap.c]]]  (paths for the mutant runs)."""
-import re, sys
+P472-W5A (F2) adds: a region pick keeps PLACE on Gen 2 as on Gen 1 and Gen 3: only a lists jump sets the view-only flag.
+Usage: host_p472z1_sites_test.py [pdna_gbmap2.c [pdna_gbscreen.c [pdna_gbmap.c]]]  (paths for the mutant runs)
+       host_p472z1_sites_test.py --mutants                                       also run every named mutant on a scratch copy (each must go RED)."""
+import re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-P2 = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "source" / "pdna_gbmap2.c"
-PS = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "source" / "pdna_gbscreen.c"
-P1 = Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / "source" / "pdna_gbmap.c"
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+P2 = Path(ARGS[0]) if len(ARGS) > 0 else ROOT / "source" / "pdna_gbmap2.c"
+PS = Path(ARGS[1]) if len(ARGS) > 1 else ROOT / "source" / "pdna_gbscreen.c"
+P1 = Path(ARGS[2]) if len(ARGS) > 2 else ROOT / "source" / "pdna_gbmap.c"
 PH = ROOT / "source" / "pdna_gbscreen.h"
 PZ = ROOT / "source" / "gb_mapzoom.c"
 fails = 0
@@ -227,6 +230,39 @@ check(all(w in rawr for w in ('k_rg_go[]      = "GO"', 'k_rg_back[]    = "BACK"'
       rawr.count("S0-MOVE") >= 6,
       "the view's words are file-local S0-MOVE strings (legend words, GO / BACK / PLACES / SWITCH)")
 check("f_write" not in srcr and "write_" not in srcr and "flashsave" not in srcr, "the region view writes nothing")
+
+ent2 = body("pdna_gbmap_gen2", raw2)
+ent1 = body("pdna_gbmap_gen1", raw1)
+reg2 = ent2[ent2.find("if (pick.region)"):ent2.find("if (pick.lists)")]
+check(reg2.startswith("if (pick.region)") and "aim = (GbMlAim){ true, pick.rgroup" in reg2 and "vonly" not in reg2,
+      "F2 Gen 2: the region-pick branch aims the view but does not set the view-only flag (PLACE stays, as Gen 1 and Gen 3)")
+check("gbmap2_view(s, can_edit && !vonly," in ent2 and "can_edit && !aim.set" not in ent2 and len(re.findall(r"vonly = true;", ent2)) == 1
+      and re.search(r"if \(jumped\) \{ aim = next; vonly = true;", ent2) is not None,
+      "F2 Gen 2: only a lists jump sets the view-only flag; the view takes can_edit && !vonly")
+check("can_edit && !vonly" in ent1 and "A pick shows that map view-only" not in raw1,
+      "F2 Gen 1: the view-only flag is the lists jump's alone and the old false comment (a pick shows that map view-only) is gone")
+
+# ----------------------------------------------------------------------------------------------- mutants
+MUTANTS = {
+    "region-pick-sets-vonly": ("aim = (GbMlAim){ true, pick.rgroup, pick.rnum, 0, 0 };", "aim = (GbMlAim){ true, pick.rgroup, pick.rnum, 0, 0 }; vonly = true;", 2),
+    "gen2-view-gated-on-aim": ("gbmap2_view(s, can_edit && !vonly,", "gbmap2_view(s, can_edit && !aim.set,", 2),
+    "gen2-jump-not-view-only": ("if (jumped) { aim = next; vonly = true; pick.rvalid = false; }", "if (jumped) { aim = next; pick.rvalid = false; }", 2),
+    "gen1-false-comment-back": ("A pick switches the view to that map (PLACE stays, as Gen 3)", "A pick shows that map view-only", 1),
+}
+if "--mutants" in sys.argv:
+    print("mutants:")
+    (ROOT / "tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(ROOT / "tmp")) as td:
+        for name, (old, new, which) in MUTANTS.items():
+            text = raw2 if which == 2 else raw1
+            if text.count(old) != 1:
+                check(False, f"mutant {name}: the target text occurs {text.count(old)} times")
+                continue
+            mp = Path(td) / (name + ".c")
+            mp.write_text(text.replace(old, new))
+            a2, a1 = (str(mp) if which == 2 else str(P2)), (str(mp) if which == 1 else str(P1))
+            rc = subprocess.run([sys.executable, str(Path(__file__)), a2, str(PS), a1], capture_output=True, text=True).returncode
+            check(rc == 1, f"mutant {name} -> RED (rc={rc})")
 
 print("host_p472z1_sites_test:", "all checks passed" if fails == 0 else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

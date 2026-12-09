@@ -67,8 +67,8 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
               "only a VIEW answer opens the view; B on the page leaves")
     check("for (int visit = 0; visit < 1000; visit++)" in entry, "the page/view loop is bounded")
     check(re.search(r"if \(pick\.want\)\s*\n?\s*gbmap\w*_do_place", entry) is not None
-          or re.search(r"if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); gbmap_do_place\(s, &pick\); \}", entry) is not None  # P472-B1-B: marker flips commit first
-          or re.search(r"if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); gbmap2_do_place\(s, &pick, &cache\); \}", entry) is not None,  # P472-B2-B
+          or re.search(r"if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); (?:placed = )?gbmap_do_place\(s, &pick\); \}", entry) is not None  # P472-B1-B: marker flips commit first
+          or re.search(r"if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); (?:placed = )?gbmap2_do_place\(s, &pick, &cache\); \}", entry) is not None,  # P472-B2-B
           "the place tail runs only on a pick")
     check("_do_place(" not in view, "the view itself never runs the place tail (its frame is gone first)")
 
@@ -142,8 +142,8 @@ check(re.search(r"if \(k & KEY_START\) \{.*?if \(m\) \{ snd_deny\(\); continue; 
       "START in the plain view closes it (not while placing)")
 check("pick->lists = want_lists;" in v2 and "gbmaplist_run" not in v2 and "gbmap2_lists(" not in v2,
       "the view only reports START; the lists never run inside it (its shell and tail are still held)")
-check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0, &fl\);", ent2) is not None,
-      "a lists jump reopens the view with PLACE off (can_edit && !aim.set)")
+check(re.search(r"gbmap2_view\(s, can_edit && !vonly, &pick, aim\.set \? &aim : 0, &fl\);", ent2) is not None,
+      "a lists jump reopens the view with PLACE off (can_edit && !vonly; W5A: a region pick keeps PLACE)")
 check("if (aim && aim->set) { group = aim->group;" in src2, "the view takes the aimed map and cell over the save's own position")
 check(before(ent2, "gbmap2_view(", "gbmap2_lists(") and ent2.count("gbmap2_lists(") == 1,
       "the full-screen lists run from the entry in one place (the panel's FULL, P472-PN1: START opens the panel, not the lists) and never from the view")

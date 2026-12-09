@@ -14,13 +14,17 @@ Pins what a review would otherwise re-derive by reading:
   * the file-local strings carry their S0-MOVE tag with pinned text and a worst-case width.
 P472-B1-B adds: the marker hide rule, START on a marker (CAUTION once, one save at close, door opens the target map,
     read-only denies), START lists from the view (view-only after a jump) and the Gen-1 list-to-map jump (g1l_jump).
-Usage: host_p472b1_sites_test.py [pdna_gbmap.c [pdna_gbmaplist1.c]]  (the paths are for the mutant runs)."""
-import re, sys
+P472-W5A adds: the Gb1XMem arena-tail pin (no stack local), no `if (0` before the seam step, the view-only deny text (F1),
+    the write-site gate in gbmap1_flip (F3), a declined PLACE stays on the map (F4), the HUD's START words only when the visit can write.
+Usage: host_p472b1_sites_test.py [pdna_gbmap.c [pdna_gbmaplist1.c]]  (the paths are for the mutant runs)
+       host_p472b1_sites_test.py --mutants                         also run every named mutant on a scratch copy (each must go RED)."""
+import re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MAP1 = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "source" / "pdna_gbmap.c"
-LIST1 = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "source" / "pdna_gbmaplist1.c"
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+MAP1 = Path(ARGS[0]) if ARGS else ROOT / "source" / "pdna_gbmap.c"
+LIST1 = Path(ARGS[1]) if len(ARGS) > 1 else ROOT / "source" / "pdna_gbmaplist1.c"
 src = MAP1.read_text()
 lsrc = LIST1.read_text()
 fails = 0
@@ -66,6 +70,9 @@ check(re.search(r"\)\) return GBSEAM_OFF;", seam_cross) is not None and "return 
 check("memset(st->tile_seen, 0" in switch, "the seam switch drops the tile cache (it holds the old tileset's ids)")
 check("gbmap_dir_off(ncx, ncy, &st.hdr)" in view and view.count("gbmap_seam_step(") == 1,
       "view and placing share ONE cursor move: a step off the map takes the seam (no connection = the cursor stops)")
+check(re.search(r"if \(\s*0\b", nocomment(view)) is None and re.search(r"if \(\s*0\b", nocomment(seam_cross)) is None
+      and re.search(r"if \(\s*0\b[^\n]*gbmap_seam_step\(|if \(\s*0\b[^\n]*\n[^\n]*gbmap_seam_step\(", nocomment(view)) is None,
+      "no `if (0` guard disables the seam step in the view (P472-W5A F5)")
 check(view.count("hold = 0;") >= 1 and before(view, "gbmap_seam_step(&gs, &st, maptiles, dir,", "hold = 0;"),
       "the hold counter is reset on a crossing (or a held D-pad re-crosses)")
 check(len(re.findall(r"if \(r == GBSEAM_OFF\) \{ gbmap_seam_note\(&gs\); seam_note = true; \}", view)) == 1,
@@ -85,11 +92,11 @@ check(before(place, "if (!app_can_edit())", "gb1warp_check(") and before(place, 
       and before(place, "gbmap_place_cross(s, p)", "app_confirm(PDNA_GBMAP_CONFIRM_TITLE") and before(place, "app_confirm(PDNA_GBMAP_CONFIRM_TITLE", "gbmap_place_in(s, p)"),
       "order: Omega gate, bounds, save-state warnings, not-joined warning, then the confirm and the one write")
 check(place.find("app_can_edit()") < place.find("gbmap_place") and place.count("app_can_edit()") == 1
-      and re.search(r"if \(!app_can_edit\(\)\) \{[^}]*return;", place, re.S) is not None,
+      and re.search(r"if \(!app_can_edit\(\)\) \{[^}]*return false;", place, re.S) is not None,
       "the Omega gate denies and returns before anything is applied, in-map and cross-map")
-check(re.search(r"\n  if \(!gbmap_warn_state\(s\)\) return;\n", place) is not None,
+check(re.search(r"\n  if \(!gbmap_warn_state\(s\)\) return false;\n", place) is not None,
       "the save-state warnings run on BOTH paths (not only cross-map)")
-check(re.search(r"\n  if \(cross && !gbmap_warn_noroad\(p\)\) return;\n", place) is not None,
+check(re.search(r"\n  if \(cross && !gbmap_warn_noroad\(p\)\) return false;\n", place) is not None,
       "the not-joined warning is cross-map only")
 check("gbrisky_state(s, &mask)" in warn_state and "GBRISK_ST_SURF" in warn_state and "GBRISK_ST_SAFARI" in warn_state
       and warn_state.count("app_confirm(PDNA_GBRISK_TITLE") == 2 and "PDNA_GBRISK_SURF" in warn_state and "PDNA_GBRISK_SAFARI" in warn_state,
@@ -114,6 +121,8 @@ check(re.search(r"\bGb1XBuild\s+\w+\s*[;=\[]", outside) is None and re.search(r"
       and "static Gb1XMem" not in src and "static Gb1XBuild" not in src and "static Gb1XSnap" not in src
       and "RomGbMap1   g;" in src and "Gb1XBuild   build;" in src and "Gb1XSnap    snap;" in src,
       "Gb1XBuild / Gb1XSnap are fields of the arena-tail Gb1XMem only (no stack local, no static)")
+check(re.search(r"\bGb1XMem\s+\w+\s*[;=\[]", outside) is None and "static Gb1XMem" not in src and "(Gb1XMem*)(void*)tail" in xwrap,
+      "Gb1XMem itself is never a stack local or a static: it is the arena-tail cast (P472-W5A F5)")
 check("_Static_assert(sizeof(Gb1XMem) <= GB12_ARENA_TAIL_SLACK" in src, "Gb1XMem is compile-time checked against the arena tail slack")
 check("gb1xwarp_build(&m->g, &m->x, p->map_id" in xbuild and xbuild.count("gb1xwarp_build(") == 2 and "f_close(&fil);" in xbuild,
       "the build runs for the pick's map on both the SD and the fused ROM, and the file is closed before any dialog")
@@ -155,6 +164,19 @@ check("KEY_START" in view and "want_lists = true;" in view and "pick->lists = wa
 door = view[view.find("m->kind == GBMK_DOOR) {"):]
 check(re.search(r"if \(m && m->kind == GBMK_DOOR\) \{\n\s+GbMap1Header nh;", view) is not None and door.startswith("m->kind == GBMK_DOOR) {") and "rgm1_header(&st.g, m->arg, &nh)" in door[:400] and "gbmap_switch_map(&gs, &st, maptiles, &nh)" in door[:400],
       "START on a door opens the target map (header read, then the shown map switches)")
+check("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()" in caller and 'PDNA_GBMAP_VIEWONLY_WHY' in (ROOT / "source" / "pdna_layout.h").read_text(),
+      "F1: the DENY note names the view-only visit when the cart can write, the Omega reason only when it cannot")
+check(re.search(r"if \(!app_can_edit\(\)\) \{ snd_deny\(\); s_msg\(k_gbm_cantwrite_t, UI_WARN, app_readonly_why\(\), 0\); return; \}", flipf) is not None
+      and before(flipf, "app_can_edit()", "gbfl_set_in("),
+      "F3: gbmap1_flip carries its own write-site gate before the first switch")
+check("st.ed = can_edit;" in view and "!st->ed ?" in hudf and 'k_gbm_hud_vo_here[] = "Here";' in src,
+      "F1: a view-only visit's HUD carries no START: remove/take words (the cell line reads Here / Gone)")
+check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); placed = gbmap_do_place\(s, &pick\); \}", caller) is not None
+      and "if (pick.want && placed) break;" in caller and "if (pick.want) break;" not in caller
+      and "static bool __attribute__((noinline)) gbmap_do_place" not in src and re.search(r"static bool gbmap_do_place\(", src) is not None,
+      "F4: the loop leaves for the info page only after a real place; a declined question stays on the map")
+check(place.count("return true;") == 2 and re.search(r"return;", place) is None,
+      "F4: gbmap_do_place returns true only on the two place paths (cross-map, in-map)")
 check("if (!can_edit) want_act = GB1ACT_DENY;" in view and "want_act = GB1ACT_FLIP;" in view
       and "GB1ACT_DENY) { snd_deny(); s_msg(k_gbm_cantwrite_t" in caller,
       "START on a switchable marker: read-only denies (READ-ONLY note), else breaks out with the flip")
@@ -197,6 +219,33 @@ m = re.search(r'k_gbm_hud_fmt\[\]\s*=\s*"([^"]*)";', src)
 check(m is not None and m.group(1) == "MAP 0.%u" and len(m.group(1).replace("%u", "255")) <= 12, "k_gbm_hud_fmt is 'MAP 0.%u' (names the shown map)")
 lines = re.findall(r"^static const char k_gbm_\w+\[\][^\n]*", src, re.M)
 check(len(lines) >= 8 and all("S0-MOVE" in l for l in lines), f"every file-local k_gbm_ string ({len(lines)}) carries its S0-MOVE tag")
+
+# ----------------------------------------------------------------------------------------------- mutants
+MUTANTS = {
+    "Gb1XMem-as-stack-local": ("static void gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n",
+                               "static void gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n  Gb1XMem stray;\n"),
+    "if0-seam-guard": ("    if (dir >= 0) {   /* off the map: a connection", "    if (0 && dir >= 0) {   /* off the map: a connection"),
+    "drop-app_can_edit": ("  if (!app_can_edit()) {   /* the write-site gate", "  if (0) {   /* the write-site gate"),
+    "flip-skips-omega-gate": ("  if (!app_can_edit()) { snd_deny(); s_msg(k_gbm_cantwrite_t, UI_WARN, app_readonly_why(), 0); return; }   /* the write-site gate */\n", ""),
+    "deny-says-omega": ("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()", "app_readonly_why()"),
+    "decline-leaves-map": ("if (pick.want && placed) break;", "if (pick.want) break;"),
+    "do-place-true-on-decline": ("if (!app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1)) return false;", "if (!app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1)) return true;"),
+    "viewonly-hud-offers-start": ("  st.ed = can_edit;\n", "  st.ed = true;\n"),
+    "skip-in-map-risk-check": ("  if (!gbmap_warn_state(s)) return false;\n", "  if (cross && !gbmap_warn_state(s)) return false;\n"),
+    "refuse-on-unjoined": ("  return app_confirm(PDNA_GBRISK_TITLE, body);", "  app_confirm(PDNA_GBRISK_TITLE, body);\n  return false;"),
+}
+if "--mutants" in sys.argv:
+    print("mutants:")
+    (ROOT / "tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(ROOT / "tmp")) as td:
+        for name, (old, new) in MUTANTS.items():
+            if src.count(old) != 1:
+                check(False, f"mutant {name}: the target text occurs {src.count(old)} times")
+                continue
+            mp = Path(td) / (name + ".c")
+            mp.write_text(src.replace(old, new))
+            rc = subprocess.run([sys.executable, str(Path(__file__)), str(mp), str(LIST1)], capture_output=True, text=True).returncode
+            check(rc == 1, f"mutant {name} -> RED (rc={rc})")
 
 print("host_p472b1_sites_test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
 sys.exit(1 if fails else 0)

@@ -84,11 +84,11 @@ check(before(place, "if (!app_can_edit())", "gb2warp_check(") and before(place, 
       and before(place, "gbmap2_warn_noroad(s, p)", "gbmap2_place_cross(") and before(place, "gbmap2_place_cross(", "gbmap2_place_in("),
       "order: Omega gate, bounds, save-state warnings, not-joined warning, then the place")
 check(place.find("app_can_edit()") < place.find("gbmap2_place") and place.count("app_can_edit()") == 1
-      and re.search(r"if \(!app_can_edit\(\)\) \{[^}]*return;", place, re.S) is not None,
+      and re.search(r"if \(!app_can_edit\(\)\) \{[^}]*return false;", place, re.S) is not None,
       "drop-app_can_edit: the Omega gate denies and returns before anything is applied, in-map and cross-map")
-check(re.search(r"\n  if \(!gbmap2_warn_state\(s, &accepted\)\) return;\n", place) is not None,
+check(re.search(r"\n  if \(!gbmap2_warn_state\(s, &accepted\)\) return false;\n", place) is not None,
       "skip-in-map-risk-check: the save-state warnings run on BOTH paths (not only cross-map)")
-check(re.search(r"\n  if \(cross && !gbmap2_warn_noroad\(s, p\)\) return;\n", place) is not None,
+check(re.search(r"\n  if \(cross && !gbmap2_warn_noroad\(s, p\)\) return false;\n", place) is not None,
       "the not-joined warning is cross-map only")
 check("gbrisky_state(s, &mask)" in warn_state and "GBRISK_ST_SURF" in warn_state and "GBRISK_ST_SPAWN" in warn_state
       and "GBRISK_ST_CONTEST" in warn_state and warn_state.count("gbmap2_ask(") == 3
@@ -113,6 +113,8 @@ check(re.search(r"\bGb2XBuild\s+\w+\s*[;=\[]", cut) is None and re.search(r"\bGb
       and "static Gb2XMem" not in src and "static Gb2XBuild" not in src and "static Gb2XSnap" not in src
       and "Gb2XBuild   build;" in src and "Gb2XSnap    snap;" in src,
       "Gb2XBuild-as-stack-local: Gb2XBuild / Gb2XSnap are fields of the arena-tail Gb2XMem only (no stack local, no static)")
+check(re.search(r"\bGb2XMem\s+\w+\s*[;=\[]", cut) is None and "static Gb2XMem" not in src and "(Gb2XMem*)(void*)tail" in xwrap,
+      "Gb2XMem-as-stack-local: Gb2XMem itself is never a stack local or a static: it is the arena-tail cast (P472-W5A F5)")
 check("_Static_assert(sizeof(Gb2XMem) <= 23712u" in src, "Gb2XMem is compile-time checked against the arena tail slack")
 check(xbuild.count("gb2xwarp_build(&m->g, game, p->group, p->number") == 2 and "f_close(&fil);" in xbuild,
       "the build runs for the pick's map on both the SD and the fused ROM, and the file is closed before any dialog")
@@ -133,7 +135,15 @@ check(re.search(r"rc == GB2W_OUT_OF_BOUNDS\) s_msg\(\"CANNOT PLACE\"", xrun) is 
       "a build that finds the spot out of bounds shows CANNOT PLACE")
 check('gb_hold_commit("gb2 teleport")' in inplace and "gb_rollback();" in inplace and "gbs_finish" not in nocomment(inplace),
       "the in-map place keeps its verified commit and rollback")
-check("gbmap2_do_place(s, &pick, &cache);" in body("pdna_gbmap_gen2"), "the entry passes its ROM-anchor cache to the place tail")
+ent = body("pdna_gbmap_gen2")
+check("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()" in ent and "PDNA_GBMAP_VIEWONLY_WHY" in (ROOT / "source" / "pdna_layout.h").read_text(),
+      "deny-says-omega: F1: the DENY note names the view-only visit when the cart can write, the Omega reason only when it cannot")
+check("st.ed = can_edit;" in view and "!st->ed ?" in body("gbmk2_hud_sync") and 'k_gm2_hud_vo_here[] = "Here";' in src,
+      "viewonly-hud-offers-start: F1: a view-only visit's HUD carries no START: remove/take words")
+check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); placed = gbmap2_do_place\(s, &pick, &cache\); \}[^\n]*\n\s*if \(pick\.want && !placed\) continue;", ent) is not None
+      and re.search(r"static bool gbmap2_do_place\(", src) is not None and place.count("return true;") == 1 and re.search(r"return;", place) is None,
+      "decline-leaves-map: F4: a declined PLACE or warning stays on the map; do_place returns true only after a real place")
+check("gbmap2_do_place(s, &pick, &cache);" in ent, "the entry passes its ROM-anchor cache to the place tail")
 
 print("strings (S0-MOVE):")
 pins = {
@@ -191,17 +201,24 @@ MUTANTS = {
     "write-failure-as-success": ("  if (arc != GB2W_OK) {\n    gb_rollback();", "  if (arc != GB2W_OK) {\n    gbs_finish(s);"),
     "Gb2XBuild-as-stack-local": ("static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
                                  "static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XBuild stray;\n"),
-    "skip-in-map-risk-check": ("  if (!gbmap2_warn_state(s, &accepted)) return;\n", "  if (cross && !gbmap2_warn_state(s, &accepted)) return;\n"),
+    "skip-in-map-risk-check": ("  if (!gbmap2_warn_state(s, &accepted)) return false;\n", "  if (cross && !gbmap2_warn_state(s, &accepted)) return false;\n"),
     "refuse-on-unjoined": ("  return gbmap2_ask(body);\n", "  gbmap2_ask(body);\n  return false;\n"),
     "toggled-off-item-drawn": ("    if (m->gone && m->kind != GBMK2_HIDDEN) continue;   /* the hide rule */\n", ""),
     "start-flips-without-caution": ("  if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "  if (0 && !f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T"),
     "start-on-door-does-nothing": ("          if (m->a == 0xFFu || !rgm2_map(&st.g, m->a, m->b, &nm) || !gbmap2_switch_map(&gs, &st, &nm)) { snd_deny(); continue; }\n",
                                    "          (void)nm; snd_deny(); continue;\n"),
+    "Gb2XMem-as-stack-local": ("static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
+                               "static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XMem stray;\n"),
+    "deny-says-omega": ("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()", "app_readonly_why()"),
+    "viewonly-hud-offers-start": ("  st.ed = can_edit;\n", "  st.ed = true;\n"),
+    "decline-leaves-map": ("      if (pick.want && !placed) continue;", "      if (0) continue;"),
+    "do-place-true-on-decline": ("  if (!gbmap2_warn_state(s, &accepted)) return false;\n", "  if (!gbmap2_warn_state(s, &accepted)) return true;\n"),
     "flip-skips-omega-gate": ("  if (!omega) { snd_deny();", "  if (0) { snd_deny();"),
     "readonly-start-flips": ("          if (!can_edit) want_act = GB2ACT_DENY;\n          else {", "          if (0) want_act = GB2ACT_DENY;\n          else {"),
 }
 if "--mutants" in sys.argv:
     print("mutants:")
+    (ROOT / "tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=str(ROOT / "tmp")) as td:
         for name, (old, new) in MUTANTS.items():
             if src.count(old) != 1:
