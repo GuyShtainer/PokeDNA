@@ -40,7 +40,7 @@ check("if (kind >= ML_SW_EXPLAIN_FROM) { dlg_text(&d, kind, 0);" in ml, "explain
 check("if (kind == ML_SW_GIFT_MON) {" in ml and "PDNA_ML_DLG_SURE_T" in ml, "a Pokemon gift gets a second confirm")
 gb = T["pdna_gbmap.c"]
 check("gb1p_erase, gb1p_put };" in gb, "Gen 1 panel env: erase then put, in struct order")
-check("gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);" in gb and "gbscr_dim_rect(0, PDNA_A2_DIM_H, 240, 160, 3);" in gb, "Gen 1 panel dims the 128x144 block and the legend strip only")
+check("gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);" in gb and "ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));" in gb, "Gen 1 panel dims the 128x144 block and solids the legend strip only")
 
 MUTANTS = {
     "flip-ignores-read-only": ("pdna_map.c", "  if (!app_can_edit()) return false;                 /* M8", "  /* M8"),
