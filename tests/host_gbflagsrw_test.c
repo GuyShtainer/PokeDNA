@@ -132,11 +132,71 @@ static void check_game(const char* file, GbGame g, bool gen1) {
   CHECK(gbfl_set(0, g, 0, true) == GBS_ERR_ARG, "%s: gbfl_set(NULL session) refuses", file);
 }
 
+static bool rd_img(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  (void)ctx;
+  if (off > sizeof g_img || len > sizeof g_img - off) return false;
+  memcpy(dst, g_img + off, len);
+  return true;
+}
+
+/* P472-M2 step 1: gbfl_get_in / gbfl_set_in over the Gen-1 toggle / hidden-item / hidden-coin regions. */
+static void check_regions(const char* file, GbGame g) {
+  uint32_t n = load(file);
+  if (!n) { printf("  %s: corpus absent, SKIP\n", file); return; }
+  g_ran++;
+  GbSession s;
+  if (gbs_open(&s, g_img, n, g_scratch, sizeof g_scratch) != GBS_OK) { CHECK(0, "%s: open", file); return; }
+  static const GbField fs[3] = { GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };
+  static const uint16_t lens[3] = { 32, 14, 2 };
+  for (int i = 0; i < 3; i++) {
+    GbField f = fs[i];
+    uint32_t base = gbf_off(g, f);
+    uint16_t len = gbf_len(g, f);
+    CHECK(base != 0 && len == lens[i], "%s: region %d resolves (len %u)", file, i, (unsigned)len);
+    if (!base) continue;
+    uint16_t bits = (uint16_t)(len * 8u);
+    /* agreement with a direct read, every bit */
+    int bad = 0;
+    for (uint16_t b = 0; b < bits; b++) if (gbfl_get_in(&s, g, f, b) != ref_bit(base, b)) bad++;
+    CHECK(bad == 0, "%s: region %d get_in agrees with a direct read (%d bad)", file, i, bad);
+    /* the last valid bit works, len*8 is refused */
+    uint16_t last = (uint16_t)(bits - 1u);
+    bool cur = gbfl_get_in(&s, g, f, last);
+    uint8_t before[sizeof g_img]; memcpy(before, g_img, n);
+    CHECK(gbfl_set_in(&s, g, f, last, cur) == GBS_OK, "%s: region %d no-op ok", file, i);
+    CHECK(memcmp(before, g_img, n) == 0, "%s: region %d no-op writes nothing", file, i);
+    CHECK(gbfl_set_in(&s, g, f, last, !cur) == GBS_OK, "%s: region %d last-bit flip ok", file, i);
+    CHECK(gbfl_get_in(&s, g, f, last) == !cur, "%s: region %d last-bit reads flipped", file, i);
+    int diff = 0;   /* inside the region only its own byte moves (the save checksum byte lives outside it) */
+    for (uint32_t k = base; k < base + len; k++) if (g_img[k] != before[k]) diff++;
+    CHECK(diff == 1 && g_img[base + (last >> 3)] != before[base + (last >> 3)], "%s: region %d flip changes exactly its byte", file, i);
+    CHECK(gbfl_set_in(&s, g, f, last, cur) == GBS_OK && memcmp(before, g_img, n) == 0, "%s: region %d round trip", file, i);
+    CHECK(gbfl_set_in(&s, g, f, bits, true) == GBS_ERR_ARG, "%s: region %d bit len*8 refused", file, i);
+    CHECK(gbfl_get_in(&s, g, f, bits) == false, "%s: region %d bit len*8 reads false", file, i);
+    CHECK(memcmp(before, g_img, n) == 0, "%s: region %d refused write left image intact", file, i);
+  }
+  /* A no-op never reaches the write layer: on a streamed (read-only) session it still says OK, a real flip says UNWRITABLE. */
+  {
+    GbSession rs;
+    uint8_t rscratch[GBS_SCRATCH_BYTES];
+    if (gbs_open_streamed(&rs, rd_img, 0, n, rscratch, sizeof rscratch) == GBS_OK) {
+      bool cur = gbfl_get_in(&rs, g, GBF_TOGGLE_OBJ_FLAGS, 3);
+      CHECK(gbfl_set_in(&rs, g, GBF_TOGGLE_OBJ_FLAGS, 3, cur) == GBS_OK, "%s: streamed no-op set is OK (never writes)", file);
+      CHECK(gbfl_set_in(&rs, g, GBF_TOGGLE_OBJ_FLAGS, 3, !cur) == GBS_ERR_UNWRITABLE, "%s: streamed real flip is UNWRITABLE", file);
+    } else CHECK(0, "%s: streamed open", file);
+  }
+  /* the wrappers are the event-region case */
+  CHECK(gbfl_get(&s, g, 5) == gbfl_get_in(&s, g, GBF_EVENT_FLAGS_BASE, 5), "%s: gbfl_get == get_in(event)", file);
+}
+
 int main(void) {
   printf("host_gbflagsrw_test\n");
   check_game("Red.sav", GBF_G_RED, true);
   check_game("Gold.sav", GBF_G_GS, false);
   check_game("Crystal.sav", GBF_G_CRYSTAL, false);
+
+  check_regions("Red.sav", GBF_G_RED);
+  check_regions("Yellow.sav", GBF_G_YELLOW);
 
   printf("%d checks, %d failed, %d game(s) with corpus present\n", g_check, g_fail, g_ran);
   return g_fail ? 1 : 0;

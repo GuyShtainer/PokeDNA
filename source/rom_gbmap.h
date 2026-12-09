@@ -248,6 +248,18 @@ typedef struct {
   uint8_t  east_west;       /* the split-table direction byte meaning "use X"     */
   uint8_t  split_route;     /* sprite-set id code of the hand-coded split map     */
   uint8_t  r20[7];          /* hand-coded split map: x<r[0] -> set r[1]; x>=r[2] -> set r[3]; else Y < (x>=r[4] ? r[5] : r[6]) -> set r[3], else set r[1] */
+  /* P472-M2-A: the hidden-object tables (rgm1x_hidden) and the trainer headers' event-flag base
+   * (rgm1x_trainer_flag). Located by their own pass in rgm1x_open; a miss zeroes hid_ok only,
+   * never `ok`: every older reader above keeps working. */
+  uint32_t hev_off;         /* hidden-event map list: Red shape = map ids (0xFF end); Yellow shape = 3 B (map, ptr) entries */
+  uint32_t hev_ptr_off;     /* Red shape: one dw per list position; 0 = Yellow shape (the pointer rides in the entry) */
+  uint32_t hev_bank;        /* bank of the per-map event lists                     */
+  uint32_t hitem_off;       /* HiddenItemCoords: 3 B (map, y, x), 0xFF end; entry index = bit in GBF_HIDDEN_ITEM_FLAGS */
+  uint32_t hcoin_off;       /* HiddenCoinCoords, same shape; bit in GBF_HIDDEN_COIN_FLAGS */
+  uint32_t hitem_fn;        /* file offset of the hidden-item routine (what an item entry's routine field names) */
+  uint32_t hcoin_fn;        /* same for the hidden-coin routine (the slot machines share Game Corner coordinates with coin entries) */
+  uint16_t wevent;          /* WRAM address of the event-flag array (trainer headers name their flag byte by it) */
+  uint8_t  hid_ok;          /* 1 iff the hidden-event tables + wevent located      */
   int      ok;
 } RomGbMap1X;
 
@@ -281,6 +293,32 @@ bool rgm1x_sprite_set(const RomGbMap1X* x, uint8_t map_id, uint8_t xc, uint8_t y
  * than cap, or the table is unreadable). */
 typedef struct { uint8_t obj; uint8_t toggle_id; } GbMap1Toggle;
 bool rgm1x_toggles(const RomGbMap1X* x, uint8_t map_id, GbMap1Toggle* out, uint8_t cap, uint8_t* n);
+
+/* Hidden objects of one map (P472-M2-A). The map's hidden-event list holds 6-byte entries (y, x,
+ * argument, routine bank, routine address); the ones whose routine is the hidden-item routine are
+ * hidden items (argument = item id), and the ones whose routine is the hidden-coin routine are
+ * hidden coins (item = 0). An entry whose routine is neither (a slot machine) is skipped, and so is
+ * a hidden entry whose (map, y, x) is not in its coordinate table. `bit` = the entry's index in the matching
+ * coordinate table = the bit in GBF_HIDDEN_ITEM_FLAGS (region 2) / GBF_HIDDEN_COIN_FLAGS (region 3).
+ * y/x are player step coordinates (a block = coordinate >> 1); idx = the entry's index in the
+ * map's own hidden-event list. Fills out[] up to
+ * `cap`, true count in *n; false if more than cap, or the tables are unlocated/unreadable. A map
+ * with no hidden-event list is true with *n = 0. */
+#define GBMAP1_HREG_ITEM 2u
+#define GBMAP1_HREG_COIN 3u
+#define ROM_GBMAP1_HIDDEN_ITEMS_MAX 112u   /* hidden-item coordinate entries the 14-byte flag region can hold: 14 B * 8 */
+#define ROM_GBMAP1_HIDDEN_COINS_MAX 16u    /* the 2-byte coin flag region: 2 B * 8 */
+typedef struct { uint8_t item, y, x, region, bit, idx; } GbMap1Hidden;
+bool rgm1x_hidden(const RomGbMap1X* x, uint8_t map_id, GbMap1Hidden* out, uint8_t cap, uint8_t* n);
+
+/* A trainer object's own beaten flag. `text_id` = the object's text byte & 0x3F (1-based). The
+ * object's text script (word text_id-1 of the map's text-pointer table) loads its trainer header
+ * (12 B: flag bit, sight range, flag-byte WRAM address, text pointers) with `ld hl,imm16`; the
+ * header is accepted only when its shape holds (flag byte inside the event array). *flag =
+ * the event-flag number (byte*8 + bit, below ROM_GBMAP1_EVENT_BITS). False = the header does not
+ * locate (gym leaders and other hand-written scripts): the caller shows "?" and never flips it. */
+#define ROM_GBMAP1_EVENT_BITS 2560u        /* GBF_EVENT_FLAGS_BASE: 320 B */
+bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag);
 
 /* Seam transform shared by Gen 1 and Gen 2 (trace sec. 2), in STEP
  * coordinates. dir: N/S set Y = conn_y and X += conn_x; W/E set X = conn_x

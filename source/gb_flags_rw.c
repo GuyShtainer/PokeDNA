@@ -1,8 +1,7 @@
 #include "gb_flags_rw.h"
 #include "gb_edit.h"    /* GB_GEN1/GB_GEN2 (s->gen) */
 
-static bool region_off_len(const GbSession* s, GbGame g, uint32_t* off, uint16_t* len) {
-  GbField f = (s->gen == GB_GEN1) ? GBF_EVENT_FLAGS_BASE : GBF_EVENT_FLAGS_BASE_G2;
+static bool region_off_len(GbGame g, GbField f, uint32_t* off, uint16_t* len) {
   uint32_t o = gbf_off(g, f);
   uint16_t l = gbf_len(g, f);
   if (!o || !l) return false;
@@ -10,10 +9,14 @@ static bool region_off_len(const GbSession* s, GbGame g, uint32_t* off, uint16_t
   return true;
 }
 
-bool gbfl_get(const GbSession* s, GbGame g, uint16_t n) {
+static GbField event_field(const GbSession* s) {
+  return (s->gen == GB_GEN1) ? GBF_EVENT_FLAGS_BASE : GBF_EVENT_FLAGS_BASE_G2;
+}
+
+bool gbfl_get_in(const GbSession* s, GbGame g, GbField f, uint16_t n) {
   if (!s || !s->open) return false;
   uint32_t base; uint16_t len;
-  if (!region_off_len(s, g, &base, &len)) return false;
+  if (!region_off_len(g, f, &base, &len)) return false;
   if ((uint32_t)n >= (uint32_t)len * 8u) return false;
   uint8_t byte = 0;
   /* gbs_read_field takes a non-const GbSession* -- this cast is safe: the read path
@@ -23,10 +26,10 @@ bool gbfl_get(const GbSession* s, GbGame g, uint16_t n) {
   return (byte >> (n & 7)) & 1u;
 }
 
-GbsStatus gbfl_set(GbSession* s, GbGame g, uint16_t n, bool v) {
+GbsStatus gbfl_set_in(GbSession* s, GbGame g, GbField f, uint16_t n, bool v) {
   if (!s || !s->open) return GBS_ERR_ARG;
   uint32_t base; uint16_t len;
-  if (!region_off_len(s, g, &base, &len)) return GBS_ERR_ARG;
+  if (!region_off_len(g, f, &base, &len)) return GBS_ERR_ARG;
   if ((uint32_t)n >= (uint32_t)len * 8u) return GBS_ERR_ARG;
 
   uint32_t off = base + (n >> 3);
@@ -40,4 +43,14 @@ GbsStatus gbfl_set(GbSession* s, GbGame g, uint16_t n, bool v) {
 
   uint8_t nb = v ? (uint8_t)(byte | bit) : (uint8_t)(byte & ~bit);
   return gbs_write_field(s, off, &nb, 1);
+}
+
+bool gbfl_get(const GbSession* s, GbGame g, uint16_t n) {
+  if (!s) return false;
+  return gbfl_get_in(s, g, event_field(s), n);
+}
+
+GbsStatus gbfl_set(GbSession* s, GbGame g, uint16_t n, bool v) {
+  if (!s) return GBS_ERR_ARG;
+  return gbfl_set_in(s, g, event_field(s), n, v);
 }

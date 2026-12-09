@@ -390,7 +390,23 @@ static bool rdx(const RomGbMap1X* x, uint32_t off, void* dst, uint32_t len) {
   return x->read(x->ctx, off, dst, len) ? true : false;
 }
 
-enum { XK_SONG = 0, XK_WILD, XK_TOGG, XK_SET_R, XK_SET_Y, XK_SPLIT, XK_SPR_R, XK_SPR_Y, XK_CNT_Y };
+/* P472-M2-A hidden objects. CheckForHiddenEvent's map-list lookup, Red form (A: a 0xFF-terminated map
+ * list + one pointer per list position) and Yellow form (B: 3-byte map+pointer entries); and the two
+ * HiddenItems/HiddenCoins routines' shared head (F: `ld hl,coords / call FindHiddenItemOrCoinsIndex /
+ * ld [wHiddenItemOrCoinsIndex],a / ld hl,flags / ... ld c,a / ld b,2 / ld a,$10`). */
+static const int16_t P_HEV_A[] = { 0x21, WC, WC, 0x2A, 0x47, 0xFE, 0xFF, 0x28, WC, 0xFA, WC, WC, 0xB8, 0x28, 0x04, 0x13, 0x13,
+                                   0x18, WC, 0x21, WC, WC, 0x19, 0x2A, 0x66, 0x6F };
+static const int16_t P_HEV_B[] = { 0x21, WC, WC, 0x11, 0x03, 0x00, 0xFA, WC, WC, 0xCD, WC, WC, 0x30, WC, 0x23, 0x2A, 0x66, 0x6F };
+static const int16_t P_HID_F[] = { 0x21, WC, WC, 0xCD, WC, WC, 0xEA, WC, WC, 0x21, WC, 0xD6, 0xFA, WC, WC, 0x4F, 0x06, 0x02, 0x3E, 0x10 };
+#define HEV_A_LEN ((uint32_t)(sizeof P_HEV_A / sizeof P_HEV_A[0]))
+#define HEV_B_LEN ((uint32_t)(sizeof P_HEV_B / sizeof P_HEV_B[0]))
+#define HID_F_LEN ((uint32_t)(sizeof P_HID_F / sizeof P_HID_F[0]))
+#define HID_LOOK HEV_A_LEN   /* the longest of the three */
+static int cb_hid(const uint8_t* w) {
+  return pat_at(w, P_HEV_A, HEV_A_LEN) || pat_at(w, P_HEV_B, HEV_B_LEN) || pat_at(w, P_HID_F, HID_F_LEN);
+}
+
+enum { XK_SONG = 0, XK_WILD, XK_TOGG, XK_SET_R, XK_SET_Y, XK_SPLIT, XK_SPR_R, XK_SPR_Y, XK_CNT_Y, XK_HID };
 /* Direct dispatch: no function pointers, so the stack proof sees plain calls. */
 static int xmatch(uint32_t k, const uint8_t* w) {
   switch (k) {
@@ -403,6 +419,7 @@ static int xmatch(uint32_t k, const uint8_t* w) {
     case XK_SPR_R: return cb_spr_r(w);
     case XK_SPR_Y: return cb_spr_y(w);
     case XK_CNT_Y: return cb_cnt_y(w);
+    case XK_HID: return cb_hid(w);
     default: return 0;
   }
 }
@@ -485,6 +502,56 @@ static bool x_locate_sprites(RomGbMap1X* x, const Scan* s) {
   return false;
 }
 
+/* Hidden-event tables, the two coordinate tables and the event-flag base. All three patterns come out
+ * of ONE ROM pass (XK_HID): exactly one of A/B and exactly two F, else nothing is claimed.
+ * The two F hits are the item routine and the coin routine; the item one has the lower flag address and
+ * the coin flags sit HID_FLAG_GAP bytes after (14 B item region, then the 2 B coin region). The event-flag
+ * array starts HID_EVENT_GAP bytes above the item flags (a WRAM layout fact, checked here on the corpus
+ * and by the trainer headers: a header's flag byte must land inside [wevent, wevent+320)). */
+#define HID_FLAG_GAP  14u
+#define HID_EVENT_GAP 0x57u
+static bool x_locate_hidden(RomGbMap1X* x, const Scan* s) {
+  uint32_t h[5];
+  uint8_t w[HID_LOOK], hw[HID_LOOK];
+  uint32_t n = xscan(s, XK_HID, HID_LOOK, h, 5);
+  if (n != 3) return false;
+  uint32_t nf = 0, na = 0, nb = 0, fh[2] = {0, 0}, hh = 0;
+  uint16_t fc[2] = {0, 0}, fl[2] = {0, 0};
+  for (uint32_t i = 0; i < n; i++) {
+    if (!rd(s, h[i], w, HID_LOOK)) return false;
+    if (pat_at(w, P_HID_F, HID_F_LEN)) {
+      if (nf >= 2) return false;
+      fh[nf] = h[i]; fc[nf] = rd16(w + 1); fl[nf] = rd16(w + 10); nf++;
+    } else if (pat_at(w, P_HEV_A, HEV_A_LEN)) { na++; hh = h[i]; memcpy(hw, w, HID_LOOK); }
+    else if (pat_at(w, P_HEV_B, HEV_B_LEN)) { nb++; hh = h[i]; memcpy(hw, w, HID_LOOK); }
+    else return false;
+  }
+  if (nf != 2 || na + nb != 1) return false;
+  if (fl[1] < fl[0]) { uint32_t t = fh[0]; fh[0] = fh[1]; fh[1] = t; uint16_t u = fc[0]; fc[0] = fc[1]; fc[1] = u; u = fl[0]; fl[0] = fl[1]; fl[1] = u; }
+  if (fl[1] - fl[0] != HID_FLAG_GAP) return false;
+  /* the coin routine starts 10 (Red: `... ld a,b / and a / ret z`) or 11 (Yellow: `... jr z,end`) bytes before its F head */
+  uint8_t pre[11];
+  if (fh[1] < sizeof pre || !rd(s, fh[1] - (uint32_t)sizeof pre, pre, sizeof pre)) return false;
+  static const int16_t P_COIN_R[] = { 0x06, WC, 0x3E, WC, 0xCD, WC, WC, 0x78, 0xA7, 0xC8 };
+  static const int16_t P_COIN_Y[] = { 0x06, WC, 0x3E, WC, 0xCD, WC, WC, 0x78, 0xA7, 0x28, WC };
+  if (pat_at(pre + 1, P_COIN_R, 10)) x->hcoin_fn = fh[1] - 10u;
+  else if (pat_at(pre, P_COIN_Y, 11)) x->hcoin_fn = fh[1] - 11u;
+  else return false;
+  x->hitem_fn  = fh[0];
+  x->hitem_off = fileoff(fh[0] / GB_BANK, fc[0]);
+  x->hcoin_off = fileoff(fh[1] / GB_BANK, fc[1]);
+  x->wevent    = (uint16_t)(fl[0] + HID_EVENT_GAP);
+  x->hev_bank  = hh / GB_BANK;
+  x->hev_off   = fileoff(x->hev_bank, rd16(hw + 1));
+  x->hev_ptr_off = na ? fileoff(x->hev_bank, rd16(hw + 20)) : 0;
+  uint8_t t3[3];
+  if (!rdx(x, x->hev_off, t3, 1) || t3[0] >= x->num_maps) return false;
+  if (!rdx(x, x->hitem_off, t3, 3) || t3[0] >= x->num_maps) return false;
+  if (!rdx(x, x->hcoin_off, t3, 3) || t3[0] >= x->num_maps) return false;
+  x->hid_ok = 1;
+  return true;
+}
+
 bool rgm1x_open(RomGbMap1X* x, const RomGbMap1* g, uint8_t* scratch, uint32_t scratch_len) {
   memset(x, 0, sizeof *x);
   if (!g || !g->ok || !scratch || scratch_len < ROM_GBMAP_SCRATCH_MIN) return false;
@@ -510,6 +577,10 @@ bool rgm1x_open(RomGbMap1X* x, const RomGbMap1* g, uint8_t* scratch, uint32_t sc
   /* cross-check: map 0 has a song row and a wild row; map 0 is outdoor. */
   uint8_t m, b; GbMap1Wild wd; uint8_t sp[ROM_GBMAP1_SPSET_LEN], id;
   if (!rgm1x_song(x, 0, &m, &b) || !rgm1x_wild(x, 0, &wd) || !rgm1x_sprite_set(x, 0, 0, 0, sp, &id)) return x_fail(x);
+  if (!x_locate_hidden(x, &s)) {   /* a miss costs only the hidden/trainer readers */
+    x->hev_off = x->hev_ptr_off = x->hev_bank = x->hitem_off = x->hcoin_off = x->hitem_fn = x->hcoin_fn = 0;
+    x->wevent = 0; x->hid_ok = 0;
+  }
   return true;
 }
 
@@ -593,6 +664,75 @@ bool rgm1x_toggles(const RomGbMap1X* x, uint8_t map_id, GbMap1Toggle* out, uint8
   return false;   /* no terminator inside the cap */
 }
 
+#define HEV_LIST_MAX 255u     /* map ids are one byte; 0xFF ends the list */
+#define HEV_ENTRIES_MAX 64u   /* hidden events of one map, far above the real maximum */
+
+/* 1 = (map,y,x) is entry *idx of the 3-byte coordinate table, 0 = absent, -1 = unreadable / unterminated. */
+static int hid_coord_idx(const RomGbMap1X* x, uint32_t off, uint32_t max, uint8_t m, uint8_t y, uint8_t xc, uint8_t* idx) {
+  for (uint32_t i = 0; i < max; i++) {
+    uint8_t e[3];
+    if (!rdx(x, off + i * 3u, e, 3)) return -1;
+    if (e[0] == 0xFFu) return 0;
+    if (e[0] == m && e[1] == y && e[2] == xc) { *idx = (uint8_t)i; return 1; }
+  }
+  return -1;
+}
+
+/* The map's hidden-event list pointer: 1 = found (*ptr), 0 = the map has none, -1 = unreadable. */
+static int hev_find(const RomGbMap1X* x, uint8_t map_id, uint16_t* ptr) {
+  uint8_t c[24];
+  const uint32_t per = x->hev_ptr_off ? 1u : 3u;           /* bytes per list entry */
+  const uint32_t chunk = sizeof c / per;
+  for (uint32_t i = 0; i < HEV_LIST_MAX; ) {
+    uint32_t take = HEV_LIST_MAX - i < chunk ? HEV_LIST_MAX - i : chunk;
+    if (!rdx(x, x->hev_off + i * per, c, take * per)) return -1;
+    for (uint32_t k = 0; k < take; k++, i++) {
+      uint8_t m = c[k * per];
+      if (m == 0xFFu) return 0;
+      if (m != map_id) continue;
+      if (per == 3u) { *ptr = rd16(c + k * 3u + 1u); return 1; }
+      uint8_t p[2];
+      if (!rdx(x, x->hev_ptr_off + i * 2u, p, 2)) return -1;
+      *ptr = rd16(p);
+      return 1;
+    }
+  }
+  return -1;
+}
+
+bool rgm1x_hidden(const RomGbMap1X* x, uint8_t map_id, GbMap1Hidden* out, uint8_t cap, uint8_t* n) {
+  if (!n) return false;
+  *n = 0;
+  if (!x->ok || !x->hid_ok || (!out && cap)) return false;
+  uint16_t ptr = 0;
+  int f = hev_find(x, map_id, &ptr);
+  if (f < 0) return false;
+  if (f == 0) return true;
+  uint32_t p = fileoff(x->hev_bank, ptr);
+  uint32_t cnt = 0;
+  for (uint32_t i = 0; i < HEV_ENTRIES_MAX; i++, p += 6u) {
+    uint8_t e[6];
+    if (!rdx(x, p, e, 1)) return false;
+    if (e[0] == 0xFFu) { *n = (uint8_t)cnt; return cnt <= cap; }
+    if (!rdx(x, p, e, 6)) return false;
+    GbMap1Hidden hd; uint8_t bit = 0; int r;
+    hd.y = e[0]; hd.x = e[1]; hd.idx = (uint8_t)i;
+    if (fileoff(e[3], rd16(e + 4)) == x->hitem_fn) {
+      r = hid_coord_idx(x, x->hitem_off, ROM_GBMAP1_HIDDEN_ITEMS_MAX, map_id, e[0], e[1], &bit);
+      hd.region = GBMAP1_HREG_ITEM; hd.item = e[2];
+    } else if (fileoff(e[3], rd16(e + 4)) == x->hcoin_fn) {
+      r = hid_coord_idx(x, x->hcoin_off, ROM_GBMAP1_HIDDEN_COINS_MAX, map_id, e[0], e[1], &bit);
+      hd.region = GBMAP1_HREG_COIN; hd.item = 0;
+    } else continue;
+    if (r < 0) return false;
+    if (r == 0) continue;
+    hd.bit = bit;
+    if (cnt < cap) out[cnt] = hd;
+    cnt++;
+  }
+  return false;   /* no terminator inside the cap */
+}
+
 /* ---- header / tileset row / object block ---------------------------- */
 bool rgm1_header_raw(const RomGbMap1* g, uint8_t map_id, uint8_t hdr[ROM_GBMAP1_HDR_MAX], int* len) {
   GbMap1Header h;
@@ -654,4 +794,27 @@ bool gbmap_seam_land(uint8_t dir, uint8_t cy, uint8_t cx, uint8_t src_x, uint8_t
   if ((unsigned)x >= 2u * tgt_w_blocks || (unsigned)y >= 2u * tgt_h_blocks) return false;
   *out_x = x; *out_y = y;
   return true;
+}
+
+/* ---- a trainer object's own beaten flag (P472-M2-A) -------------------- */
+#define TR_SCAN 45u   /* script bytes searched for the `ld hl,header` that names the trainer header */
+bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag) {
+  uint8_t p[2], code[TR_SCAN + 2u], h[12];
+  if (!x->ok || !x->hid_ok || !hdr || !flag || text_id == 0) return false;
+  if (!rdx(x, hdr->hdr_off + 5u, p, 2)) return false;                       /* the map's text-pointer table */
+  if (!rdx(x, fileoff(hdr->bank, rd16(p)) + 2u * (uint32_t)(text_id - 1u), p, 2)) return false;
+  if (!rdx(x, fileoff(hdr->bank, rd16(p)), code, sizeof code)) return false;  /* the object's text script */
+  for (uint32_t i = 0; i < TR_SCAN; i++) {
+    if (code[i] != 0x21u) continue;                                         /* ld hl,imm16 */
+    uint16_t a = rd16(code + i + 1u);
+    if (a < GB_WIN_LO || !rdx(x, fileoff(hdr->bank, a), h, sizeof h)) continue;
+    uint16_t fa = rd16(h + 2);
+    if (fa < x->wevent || fa >= (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u)) continue;
+    if (h[0] >= 0x20u || (h[1] & 0x0Fu)) continue;                          /* bit offset; sight range is a high nibble */
+    uint32_t f = (uint32_t)(fa - x->wevent) * 8u + h[0];
+    if (f >= ROM_GBMAP1_EVENT_BITS) continue;
+    *flag = (uint16_t)f;
+    return true;
+  }
+  return false;
 }
