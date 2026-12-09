@@ -120,7 +120,7 @@ int gb2warp_spawn_flag(GbSession* s, uint8_t* out) {
 
 /* ====================================================================== cross-map */
 
-_Static_assert(sizeof(Gb2XBuild) == 288u, "Gb2XBuild size is pinned: B2 finds it in the arena tail");
+_Static_assert(sizeof(Gb2XBuild) == 366u, "Gb2XBuild size is pinned: B2 finds it in the arena tail");
 _Static_assert(sizeof(Gb2XSnap) == 816u, "Gb2XSnap size is pinned: B2 finds it in the arena tail");
 
 #define GB2X_FILL_SPRITE_OFF 1u   /* map_object byte 1 = sprite; 0 = an unused slot */
@@ -153,6 +153,7 @@ static int build_objects(const RomGbMap2* g, const GbMap2Events* ev, Gb2XBuild* 
     if (!rgm2_object_event(g, ev, i, o) || !rgm2_object_flag(g, ev, i, &f, &type)) return GB2W_BAD_MAP;
     fill_slot(slot, o);
     out->flag[i] = f;
+    if (!rgm2_sprite_move(g, o[3], out->mv[i])) return GB2W_BAD_MAP;   /* o[3] = the movement id */
   }
   out->nobj = ev->n_objs;
   out->ptr[0] = (uint8_t)(ev->obj_ptr & 0xFFu);
@@ -175,6 +176,7 @@ int gb2xwarp_build(const RomGbMap2* g, uint8_t game, uint8_t group, uint8_t numb
   if (!rgm2_events(g, group, number, &ev)) return GB2W_BAD_MAP;
   rc = build_objects(g, &ev, out);
   if (rc != GB2W_OK) { memset(out, 0, sizeof *out); return rc; }
+  if (!rgm2_scene_ptr(g, group, number, out->scene)) { memset(out, 0, sizeof *out); return GB2W_BAD_MAP; }
 
   uint8_t y = gb2warp_coord(by), x = gb2warp_coord(bx);
   uint8_t y4 = (uint8_t)(y + GB2W_STRUCT_BIAS), x4 = (uint8_t)(x + GB2W_STRUCT_BIAS);
@@ -267,6 +269,60 @@ static GbsStatus take_snap(GbSession* s, const XOff* o, Gb2XSnap* sn) {
   return st;
 }
 
+/* ---- the in-window people (InitializeVisibleSprites + CopyObjectStruct) ------------------ */
+#define GB2X_STRUCT_LEN   40u   /* OBJECT_LENGTH */
+#define GB2X_NSTRUCTS     12u   /* wObject1..12Struct */
+#define GB2X_WIN_W        12u   /* MAPOBJECT_SCREEN_WIDTH  = SCREEN_WIDTH / 2 + 2 */
+#define GB2X_WIN_H        11u   /* MAPOBJECT_SCREEN_HEIGHT = SCREEN_HEIGHT / 2 + 2 */
+
+/* The game's own test: (coord + 1 - player coord) must not borrow and must be under the window size. */
+static bool in_window(uint8_t c, uint8_t player, uint8_t size) {
+  uint8_t a = (uint8_t)(c + 1u);
+  return a >= player && (uint8_t)(a - player) < size;
+}
+
+/* One object struct, as CopyMapObjectToObjectStruct + CopyTempObjectToObjectStruct leave it.
+ * `slot` is the 16-byte map object, `mv` its SpriteMovementData row. */
+static void make_struct(uint8_t st[GB2X_STRUCT_LEN], const uint8_t* slot, uint8_t idx,
+                        const uint8_t mv[5], uint8_t xc, uint8_t yc) {
+  uint8_t ov = (uint8_t)((slot[8] >> 4) & 7u);   /* the event's palette override, if any */
+  uint8_t rad = slot[5];
+  memset(st, 0, GB2X_STRUCT_LEN);
+  st[0x00] = slot[1];                              /* sprite                           */
+  st[0x01] = idx;                                  /* map object index                 */
+  st[0x03] = slot[4];                              /* movement type                    */
+  st[0x04] = mv[2]; st[0x05] = mv[3];              /* flags 1, 2                       */
+  st[0x06] = (uint8_t)(mv[4] | ov);                /* palette flags | override         */
+  st[0x08] = (uint8_t)((mv[0] << 2) & 0x0Cu);      /* direction                        */
+  st[0x0B] = mv[1];                                /* action                           */
+  st[0x0D] = 0xFFu;                                /* facing = STANDING                */
+  st[0x10] = slot[3]; st[0x11] = slot[2];          /* MAP X, Y                         */
+  st[0x14] = slot[3]; st[0x15] = slot[2];          /* INIT X, Y                        */
+  st[0x16] = (uint8_t)(((rad + 0x10u) & 0xF0u) | ((rad + 1u) & 0x0Fu));   /* InitRadius */
+  st[0x17] = (uint8_t)(((slot[3] - xc) & 0x0Fu) << 4);   /* sprite X, Y on screen (BG offset 0) */
+  st[0x18] = (uint8_t)(((slot[2] - yc) & 0x0Fu) << 4);
+  st[0x20] = slot[9];                              /* sight range                      */
+}
+
+/* After the zeroed structs are down: struct k for each visible, unmasked person, in slot order. */
+static GbsStatus put_people(GbSession* s, const XOff* o, const Gb2XBuild* b, const uint8_t masks[GB2X_MASKS_LEN]) {
+  uint8_t st[GB2X_STRUCT_LEN];
+  uint8_t xc = b->pos[3], yc = b->pos[2];
+  uint32_t k = 1;
+  for (uint32_t i = 0; i < GB2X_MAX_OBJ && k <= GB2X_NSTRUCTS; i++) {
+    const uint8_t* slot = &b->objs[i * GB2X_OBJ_LEN];
+    if (slot[GB2X_FILL_SPRITE_OFF] == 0 || masks[i + 1u] != 0 || slot[0] != 0xFFu) continue;
+    if (!in_window(slot[3], xc, GB2X_WIN_W) || !in_window(slot[2], yc, GB2X_WIN_H)) continue;
+    make_struct(st, slot, (uint8_t)(i + 1u), b->mv[i], xc, yc);
+    uint8_t id = (uint8_t)k;
+    GbsStatus w = gbs_write_field(s, o->structs + (k - 1u) * GB2X_STRUCT_LEN, st, GB2X_STRUCT_LEN);
+    if (w == GBS_OK) w = gbs_write_field(s, o->objs + i * GB2X_OBJ_LEN, &id, 1);   /* the slot's struct id */
+    if (w != GBS_OK) return w;
+    k++;
+  }
+  return GBS_OK;
+}
+
 int gb2xwarp_apply(GbSession* s, const Gb2XBuild* b, Gb2XSnap* snap, GbsStatus* st_out) {
   XOff o;
   uint8_t masks[GB2X_MASKS_LEN];
@@ -289,8 +345,9 @@ int gb2xwarp_apply(GbSession* s, const Gb2XBuild* b, Gb2XSnap* snap, GbsStatus* 
   for (uint32_t i = 0; i < GB2X_MAX_OBJ; i++)
     masks[i + 1u] = mask_of(s, b->objs[i * GB2X_OBJ_LEN + GB2X_FILL_SPRITE_OFF], b->flag[i]);
   snap->valid = 1;
-  XVals v = { b->pos, b->objs, masks, b->ptr, NULL, NULL, NULL, b->nobj };
+  XVals v = { b->pos, b->objs, masks, b->ptr, NULL, b->scene, NULL, b->nobj };
   st = put_ranges(s, &o, &v);
+  if (st == GBS_OK) st = put_people(s, &o, b, masks);
   if (st == GBS_OK) st = gbs_finish(s);
   return st == GBS_OK ? GB2W_OK : fail_st(st, st_out);
 }

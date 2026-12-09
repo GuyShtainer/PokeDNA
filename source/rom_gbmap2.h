@@ -58,6 +58,12 @@ typedef struct {
   uint32_t tilesets_off;   /* Tilesets, file offset               */
   uint8_t  n_tilesets;     /* derived                             */
 
+  /* P472-FX3B: the two tables the cross-map writer needs, located by shape in rgm2_open.
+   * 0 = not located (rgm2_open still succeeds; the readers below then return false). */
+  uint32_t scenes_off;     /* MapScenes: 4-byte rows (group, number, dw wram), $ff ends */
+  uint32_t sprmove_off;    /* SpriteMovementData: 6-byte rows, row 0 start            */
+  uint8_t  n_sprmove;      /* rows (GetSpriteMovementFunction's own bound)            */
+
   int ok;
 } RomGbMap2;
 
@@ -93,6 +99,17 @@ bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
 /* Resolve group/number's Map + MapAttributes + connections. false on any
  * bounds/structural failure (fails closed). */
 bool rgm2_map(const RomGbMap2* g, uint8_t group, uint8_t number, GbMap2Map* out);
+
+/* P472-FX3B: GetMapSceneID. The WRAM scene-variable address of the map (little endian
+ * in out[2]), or 0000 when the map has no row (the game then leaves the pointer clear).
+ * false only when the table was not located or a read fails. */
+bool rgm2_scene_ptr(const RomGbMap2* g, uint8_t group, uint8_t number, uint8_t out[2]);
+
+/* P472-FX3B: the SpriteMovementData row of movement id `mv` (an id past the table counts as
+ * row 0, as GetSpriteMovementFunction does): facing, action, flags1, flags2, palette flags,
+ * the five bytes CopySpriteMovementData copies. false when the table was not located. */
+#define ROM_GBMAP2_SPRMOVE_LEN 5u
+bool rgm2_sprite_move(const RomGbMap2* g, uint8_t mv, uint8_t out5[ROM_GBMAP2_SPRMOVE_LEN]);
 
 /* Resolve tileset_id's tileset row. false on any bounds failure. */
 bool rgm2_tileset(const RomGbMap2* g, uint8_t tileset_id, GbMap2Tileset* out);

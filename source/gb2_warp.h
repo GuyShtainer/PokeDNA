@@ -99,13 +99,25 @@ int gb2warp_restore(GbSession* s, const Gb2WarpSnap* snap, GbsStatus* st_out);
  * Scene-script pointer: ReadMapScripts runs on Continue and rewrites the PLURAL table
  * pointer (wCurMapSceneScriptsPointer, GBF_G2_SCENE_SCRIPT_PTR), so it is left alone. The
  * SINGULAR wCurMapSceneScriptPointer (GBF_G2_SCENE_SCRIPT_PTR1) is only set by
- * GetCurrentMapSceneID on a warp/connection, which Continue does not run: it stays as
- * saved, pointing at the OLD map's scene variable, so it is zeroed (CheckScenes then
- * reports "no scene" until the next map load).
+ * GetCurrentMapSceneID on a warp/connection, which Continue does not run, so a stale one
+ * would point at the OLD map's scene variable. It is written as the game would write it: the
+ * landing map's row of the ROM MapScenes table (group, number, dw wram; found by shape in
+ * rgm2_open), or 0000 for a map with no row (Gb2XBuild.scene, from gb2xwarp_build).
+ *
+ * People: Continue does not run InitializeVisibleSprites, so anybody already inside the
+ * visible window would stay struct-less until they scrolled out and back. gb2xwarp_apply
+ * therefore creates their object structs the way InitializeVisibleSprites + CopyObjectStruct
+ * do: for every map slot 1..15 in order whose sprite is set, whose mask is clear and whose
+ * (X+1-wXCoord) < 12 and (Y+1-wYCoord) < 11 (stored coordinates carry the +4 bias), the
+ * first free struct k (1..12) gets sprite, map-object index, movement, direction/action/
+ * flags/palette flags from the ROM SpriteMovementData row, MAP/INIT X,Y, radius, sight
+ * range, and the slot's own struct id byte is set to k. Not modelled: the sprite's VRAM tile
+ * (struct +2) and its default palette (the OverworldSprites table).
  *
  * Written: the ten position bytes (T1's set + group/number), wMap1..15Object 240 B,
- * wObjectMasks 16 B, wObject1..12Struct 480 B (zeroed), the object count (1) and pointer
- * (2), the singular scene pointer (2, zeroed), wCmdQueue 64 B (zeroed) = 815 B.
+ * wObjectMasks 16 B, wObject1..12Struct 480 B (zeroed, then the in-window people), the
+ * object count (1) and pointer (2), the singular scene pointer (2), wCmdQueue 64 B
+ * (zeroed) = 815 B.
  * NEVER written: wSpawnAfterChampion, wPlayerState, wStatusFlags2 (the screen warns).
  *
  * Time-of-day object masks (LoadObjectMasks' GetObjectTimeMask) are NOT modelled: the
@@ -131,6 +143,8 @@ typedef struct {
   uint8_t  ptr[2];                /* wCurMapObjectEventsPointer, little endian           */
   uint8_t  objs[GB2X_OBJS_LEN];   /* wMap1..15Object                                     */
   uint16_t flag[GB2X_MAX_OBJ];    /* each slot's event flag (0xFFFF = always shown); apply reads the hide bit */
+  uint8_t  scene[2];              /* the landing map's MapScenes wram pointer, 0000 when it has no row  */
+  uint8_t  mv[GB2X_MAX_OBJ][5];   /* each slot's SpriteMovementData row: facing, action, flags1, flags2, palflags */
 } Gb2XBuild;
 
 typedef struct {

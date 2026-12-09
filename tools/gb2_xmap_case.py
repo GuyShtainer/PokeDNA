@@ -24,16 +24,16 @@ screen calls). Every expectation is pinned independently of the code under test:
           symbol - wGameData); every other changed byte must be the mirror copy of a declared byte
           (gen2_save.c's mirror map, copied here as literals) or one of the two checksums.
 
-FINDING recorded by this case (not asserted, reported): Continue runs MapSetupScript_Continue, which
-calls neither LoadMapObjects nor InitializeVisibleSprites, and part A zeroes object structs 1-12, so an
-NPC already inside the screen at the first frame has NO struct until the player steps and the game's
-CheckObjectEnteringVisibleRange meets it. The cases therefore start NPCs and the ball outside the
-visible range and walk them in: the game's own spawn then proves the object table, the masks and the
-positions.
+FINDING (P472-X4, fixed by P472-FX3B): Continue runs MapSetupScript_Continue, which calls neither
+LoadMapObjects nor InitializeVisibleSprites, so an NPC already inside the screen at the first frame would have
+NO struct until the player stepped away and back. gb2xwarp_apply now creates those structs (the "people" case:
+the Cherrygrove youngster is present at the first frame and stays), and writes the landing map's scene pointer
+(the "scene" case). The "npc" and "ball" cases still start their people outside the window and walk them in,
+which proves the object table, the masks and the positions through the game's own spawn.
 
-MUTANT NOTE: a stale object struct seeded into the save (see _seed_stale_structs) is wiped by the game's own
-Continue before the first frame, so the "leave structs 1-12" mutant of the writer is invisible on a retail
-boot; only tests/host_gb2xwarp_test.c catches it. The other four mutants are RED here.
+MUTANT NOTE: a stale object struct seeded into the save (see _seed_stale_structs) sits INSIDE the landing screen,
+so the game's own Continue keeps it; the "leave structs 1-12" mutant of the writer is RED here. (The first seed
+sat off screen, where the game deletes it itself, and could not fail.)
 
 Entry point: run_x4b_case(name, info, rom, sav, work, binary, python, vendor, tally), same signature as
 run_flags_case. `python3 tools/gb2_xmap_case.py --mutants` builds the mutated surgery tools and prints
@@ -150,7 +150,9 @@ class Layout:
         self.objs = a("wMapObjects")
         self.masks = a("wObjectMasks")
         self.status2 = a("wStatusFlags2")
-        self.reads = [(self.map, 4), (self.structs, NSTRUCT * STRUCT_LEN), (self.objs, 256), (self.masks, 16)]
+        self.scene = a("wCurMapSceneScriptPointer")
+        self.reads = [(self.map, 4), (self.structs, NSTRUCT * STRUCT_LEN), (self.objs, 256), (self.masks, 16),
+                      (self.scene, 2)]
 
 
 def _decode(lay, mem):
@@ -158,7 +160,7 @@ def _decode(lay, mem):
         h = (mem or {}).get(f"{addr:#06x}")
         return bytes.fromhex(h) if isinstance(h, str) and len(h) == 2 * n else None
     return {"map": list(raw(lay.map, 4) or b""), "structs": raw(lay.structs, NSTRUCT * STRUCT_LEN),
-            "objs": raw(lay.objs, 256), "masks": raw(lay.masks, 16)}
+            "objs": raw(lay.objs, 256), "masks": raw(lay.masks, 16), "scene": list(raw(lay.scene, 2) or b"")}
 
 
 def _active(st):
@@ -172,12 +174,14 @@ def _active(st):
 
 
 def _seed_stale_structs(name, sav, table, dst):
-    """A copy of `sav` whose object struct slot 1 holds a stale NPC (sprite $29, map object 1, MAP_X/MAP_Y
-    32/8) with the primary checksum redone: the place must zero it, or the boot shows a ghost."""
+    """A copy of `sav` whose object struct slot 1 holds a stale NPC (sprite $29, map object 1) INSIDE the landing
+    screen of the `warp2x 26 3 0 6` placement (MAP and LAST_MAP x,y = 6,17; the player stands at 4,16), with the
+    primary checksum redone: the place must zero it, or the boot shows a ghost. The game deletes only structs that
+    are off screen, so a seed outside the screen would be wiped by Continue itself and prove nothing."""
     data = bytearray(sav.read_bytes())
     slot1 = WRITE_BASE + table["wObject1Struct"][1] - table["wGameData"][1]
     data[slot1:slot1 + 2] = bytes((0x29, 1))
-    data[slot1 + 0x10:slot1 + 0x12] = bytes((32, 8))
+    data[slot1 + 0x10:slot1 + 0x14] = bytes((6, 17, 6, 17))
     cs_off = CHECKSUMS[name][0]
     total = sum(data[WRITE_BASE:PRIMARY_END[name] + 1]) & 0xFFFF
     data[cs_off:cs_off + 2] = total.to_bytes(2, "little")
@@ -291,18 +295,26 @@ def run_x4b_case(name, info, rom, sav, work, binary, python, vendor, tally):
     tally.record(CASE + " two seams", ok,
                  f"control boots map {st0['map'][:2]} (want {list(NEW_BARK)}); placed boot group/number/Y/X={st['map']} "
                  f"(want [26, 3, 8, 20]) rc={rc}")
+    # the singular scene pointer: the game's own GetCurrentMapSceneID would write the landing map's scene variable,
+    # wCherrygroveCitySceneID in the symbol file (Gold d6cf / Crystal d98a); the control still holds New Bark's
+    want_scene = list(table["wCherrygroveCitySceneID"][1].to_bytes(2, "little"))
+    ctl_scene = list(table["wNewBarkTownSceneID"][1].to_bytes(2, "little"))
+    tally.record(CASE + " scene", rc == 0 and st["scene"] == want_scene and st0["scene"] == ctl_scene,
+                 f"wCurMapSceneScriptPointer at the placed boot {st['scene']} (want wCherrygroveCitySceneID {want_scene}); "
+                 f"control on New Bark {st0['scene']} (want {ctl_scene})")
 
-    # 2. one step in each direction from (22,6): down, up, left, right
-    res, err, _ = place("steps", [["warp2x", "26", "3", "11", "3"]], ["DOWN", "UP", "LEFT", "RIGHT"])
+    # 2. one step in each direction from tile (14,6): down, up, left, right. (Block (11,3) = tile (22,6) was the
+    # first choice, but the youngster now exists at the first frame and wandered under it on Crystal.)
+    res, err, _ = place("steps", [["warp2x", "26", "3", "7", "3"]], ["DOWN", "UP", "LEFT", "RIGHT"])
     if res is None:
         tally.record(CASE + " steps", False, f"surgery refused: {err}")
     else:
         rc, rep, st, ws = res
-        want = [[26, 3, 7, 22], [26, 3, 6, 22], [26, 3, 6, 21], [26, 3, 6, 22]]
+        want = [[26, 3, 7, 14], [26, 3, 6, 14], [26, 3, 6, 13], [26, 3, 6, 14]]
         got = [w["map"] for w in ws]
         player_ok = all(w["structs"][0x10] == w["map"][3] + 4 and w["structs"][0x11] == w["map"][2] + 4 for w in ws)
-        tally.record(CASE + " steps", rc == 0 and st["map"] == [26, 3, 6, 22] and got == want and player_ok,
-                     f"boot {st['map']} (want [26,3,6,22]); down/up/left/right -> {got} (want {want}); "
+        tally.record(CASE + " steps", rc == 0 and st["map"] == [26, 3, 6, 14] and got == want and player_ok,
+                     f"boot {st['map']} (want [26,3,6,14]); down/up/left/right -> {got} (want {want}); "
                      f"player struct MAP_X/MAP_Y follow={player_ok}")
 
     # 3. walk off the east edge into Route 29
@@ -368,6 +380,23 @@ def run_x4b_case(name, info, rom, sav, work, binary, python, vendor, tally):
                      f"{boot_empty}; after walking it into range the game spawned (slot,sprite,idx,x,y)={found} "
                      f"(want sprite {sprite} idx {idx} at x {ox} y {oy} from the ROM table)")
 
+    # 5b. P472-FX3B: people already inside the first screen exist at the first frame and stay (the writer
+    # creates their object structs; Continue does not). Placement 26 3 10 4 = tile (20, 8); the oracle window is
+    # written the other way round from the writer's: signed ints, (X+1-wXCoord) in [0,12), (Y+1-wYCoord) in [0,11).
+    ppl = [(i + 1, o) for i, o in enumerate(cg_objs) if o[0] and 0 <= o[2] + 1 - 20 < 12 and 0 <= o[1] + 1 - 8 < 11]
+    res, err, ed5b = place("people", [["warp2x", "26", "3", "10", "4"]], ["LEFT", "LEFT", "LEFT", "RIGHT", "RIGHT", "RIGHT"])
+    if res is None or not ppl:
+        tally.record(CASE + " people", False, f"surgery refused: {err}; in-window people from the ROM: {ppl}")
+    else:
+        rc, rep, st, ws = res
+        _shot(work, "people", name, ["05-overworld.png", "07-walk-03.png", "07-walk-06.png"])
+        want = {idx: o[0] for idx, o in ppl}
+        boot_seen = {a[2]: a[1] for a in _active(st)}
+        stays = all({a[2]: a[1] for a in _active(w)}.get(idx) == spr for w in ws for idx, spr in want.items())
+        tally.record(CASE + " people", rc == 0 and boot_seen == want and stays and len(ws) == 6,
+                     f"in-window people from the ROM table (idx: sprite) {want}; structs active at the first frame "
+                     f"{boot_seen}; each still present after all six walk steps: {stays}")
+
     # 6. SRAM write set, on the Cherrygrove save
     edited = ed1.read_bytes()
     sram_ok, stray = _diff_ok(name, orig, edited, table)
@@ -420,6 +449,8 @@ MUTANTS = {
     "clear STATUS_FLAGS2": ("source/gb2_warp.c", "  return st;\n}\n\nstatic GbsStatus take_snap",
                             "  { uint8_t z = 0; if (st == GBS_OK) st = gbs_write_field(s, gbf_off(game_of(s), GBF_G2_STATUS_FLAGS2), &z, 1); }\n"
                             "  return st;\n}\n\nstatic GbsStatus take_snap"),
+    "skip people structs": ("source/gb2_warp.c", "  if (st == GBS_OK) st = put_people(s, &o, b, masks);\n", ""),
+    "zero the scene pointer": ("source/gb2_warp.c", "masks, b->ptr, NULL, b->scene, NULL, b->nobj", "masks, b->ptr, NULL, NULL, NULL, b->nobj"),
     "ignore the flag": ("source/gb2_warp.c", "return event_flag_set(s, game_of(s), flag) ? 0xFFu : 0u;", "return 0u;"),
 }
 
