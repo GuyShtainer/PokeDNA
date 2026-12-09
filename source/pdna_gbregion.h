@@ -34,6 +34,8 @@ uint8_t gbrgn1_nodes(const RomGbTown* t, GbRgnNode* out, uint8_t max);
 bool gbrgn1_node_of_map(const RomGbTown* t, const GbRgnNode* nodes, uint8_t n, uint8_t map_id, uint8_t* idx);
 
 /* Gen 2: the landmarks of `region` (0 Johto, 1 Kanto): rows 1..94 whose rgt2_region_of is `region`. */
+/* The region (0 Johto, 1 Kanto) of a landmark row on THIS ROM (Gold/Silver rows sit one lower than Crystal's from Kanto on). */
+uint8_t gbrgn2_region_of(const RomGbTown* t, uint8_t row);
 uint8_t gbrgn2_nodes(const RomGbTown* t, uint8_t region, GbRgnNode* out, uint8_t max);
 /* Gen 2: a map's landmark row (byte 5 of its 9-byte header) and, the other way, the map a landmark opens: the first outdoor
  * (town or route) map of the landmark, else its first map, in group then number order. */

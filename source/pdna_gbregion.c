@@ -64,12 +64,27 @@ bool gbrgn1_node_of_map(const RomGbTown* t, const GbRgnNode* nodes, uint8_t n, u
   return false;
 }
 
+/* Gold/Silver have one Johto landmark fewer than Crystal, so every Kanto row sits one lower (Pallet Town is row 46, not 47). The
+ * rom_gbtown split (47..94) is Crystal's; the shift is read from the ROM: row 46 named PALLET (8F 80 8B 8B 84 93) = a GS image. */
+static uint8_t g2_shift(const RomGbTown* t) {
+  int16_t px, py; uint16_t np; uint8_t nm[8];
+  if (!rgt2_landmark(t, 46u, &px, &py, &np) || rgt_name_raw(t, np, nm, sizeof nm) < 6u) return 0;
+  static const uint8_t pallet[6] = { 0x8Fu, 0x80u, 0x8Bu, 0x8Bu, 0x84u, 0x93u };
+  return memcmp(nm, pallet, 6) == 0 ? 1u : 0u;
+}
+
+uint8_t gbrgn2_region_of(const RomGbTown* t, uint8_t row) {
+  uint8_t sh = g2_shift(t);
+  return (row >= RGT2_KANTO_FIRST - sh && row <= RGT2_KANTO_LAST - sh) ? 1u : 0u;
+}
+
 uint8_t gbrgn2_nodes(const RomGbTown* t, uint8_t region, GbRgnNode* out, uint8_t max) {
   uint8_t n = 0;
   if (!t || !out || t->gen != 2u || region > 1u) return 0;
-  for (uint8_t row = 1; row <= RGT2_KANTO_LAST; row++) {
+  const uint8_t sh = g2_shift(t);
+  for (uint8_t row = 1; row <= RGT2_KANTO_LAST - sh; row++) {
     int16_t px, py; uint16_t np;
-    if (rgt2_region_of(row) != region) continue;
+    if ((row >= RGT2_KANTO_FIRST - sh ? 1u : 0u) != region) continue;
     if (!rgt2_landmark(t, row, &px, &py, &np)) return 0;
     if (px < 0 || py < 0 || px >= 160 || py >= 144) continue;
     uint8_t cx = (uint8_t)(px / 8), cy = (uint8_t)(py / 8);
@@ -149,8 +164,21 @@ bool gbrgn2_map_of_landmark(const RomGbMap2* g, uint8_t landmark, uint8_t* group
 }
 
 /* ----------------------------------------------------------------- the step -- */
+#ifndef GBRGN_SIDE_W
+#define GBRGN_SIDE_W 2u   /* sideways distance counts this much against a candidate */
+#endif
 uint8_t gbrgn_step(const GbRgnNode* nodes, uint8_t n, uint8_t cur, uint8_t dir) {
   if (!nodes || cur >= n || dir > GBRGN_DIR_RIGHT) return cur;
+  /* Places that share one tile (Gen 2: a tower beside its town) form a chain along the node order: DOWN / RIGHT walk to the next
+   * of them, UP / LEFT to the previous one, before the cursor leaves the tile; otherwise they could never be reached. */
+  {
+    const bool fwd = (dir == GBRGN_DIR_DOWN || dir == GBRGN_DIR_RIGHT);
+    for (int step = 1; step < (int)n; step++) {
+      int j = fwd ? (int)cur + step : (int)cur - step;
+      if (j < 0 || j >= (int)n) break;
+      if (nodes[j].cx == nodes[cur].cx && nodes[j].cy == nodes[cur].cy) return (uint8_t)j;
+    }
+  }
   int best = -1; uint32_t best_score = 0xFFFFFFFFu;
   for (uint8_t i = 0; i < n; i++) {
     int dx = (int)nodes[i].cx - (int)nodes[cur].cx, dy = (int)nodes[i].cy - (int)nodes[cur].cy;
@@ -162,7 +190,7 @@ uint8_t gbrgn_step(const GbRgnNode* nodes, uint8_t n, uint8_t cur, uint8_t dir) 
       default:              prim = dx;  side = dy < 0 ? -dy : dy; break;
     }
     if (prim <= 0) continue;
-    uint32_t score = (uint32_t)prim + 2u * (uint32_t)side;
+    uint32_t score = (uint32_t)prim + GBRGN_SIDE_W * (uint32_t)side;
     if (score < best_score) { best_score = score; best = (int)i; }
   }
   return best < 0 ? cur : (uint8_t)best;
@@ -310,7 +338,7 @@ static void rg_start(RgState* r, uint8_t* buf, GbReadFn read, void* ctx, uint32_
   uint8_t lm = 0;
   r->region = 0;
   bool have = g2 && gbrgn2_landmark_of_map(g2, cur_a, cur_b, &lm);
-  if (have) r->region = rgt2_region_of(lm);
+  if (have) r->region = gbrgn2_region_of(&r->t, lm);
   if (!rg_load_region(r, buf, read, ctx, size)) return;
   if (!have) return;
   for (uint8_t i = 0; i < r->n; i++)

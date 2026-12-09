@@ -7,13 +7,20 @@
  *   - Gen 2: landmark rows (pixel bias removed), the Johto/Kanto split, both 360-cell maps, the TownMapGFX offset, a name;
  *   - fail-closed: a forged second anchor, a corrupted anchor and a short scratch each make rgt_open refuse.
  * Mutant (scratch copy): landmark row size 4 -> 5 must go RED.
+ * P472-Z1-C adds the region view's pure half (source/pdna_gbregion.c): the zoom ladder stops at the region rung, Gen 1
+ * nodes (cell -> map id, the unused row, indoor ids sharing their town's cell, cursor connectivity), Gen 2 nodes per region
+ * (Johto/Kanto), landmark <-> map (New Bark = 24:4, Pallet = 13:1) and the round trip.
+ * Mutants (scratch copies, each must go RED): ladder `<` -> `<=` past the top; a Gen 1 node key + 1; the Gen 2 region filter
+ * inverted.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbtown_test.c source/rom_gbtown.c -o /tmp/hgbtown && /tmp/hgbtown */
+ *   cc -std=c11 -Wall -Wextra -DPDNA_GBREGION_HOST_TEST -I source tests/host_gbtown_test.c source/rom_gbtown.c source/pdna_gbregion.c source/rom_gbmap2.c -o /tmp/hgbtown && /tmp/hgbtown */
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rom_gbtown.h"
+#include "rom_gbmap2.h"
+#include "pdna_gbregion.h"
 
 #define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb/"
 static int g_fail = 0, g_run = 0, g_skip = 0;
@@ -120,13 +127,88 @@ static void negatives(const Want* w, Rom* r) {
   CHECK(rgt_open(&t, rd, r, r->n, w->gen, sc, sizeof sc), "%s: restored image opens again", w->rom);
 }
 
+/* ------------------------------------------------------------------ P472-Z1-C: the region view's pure half */
+static void ladder(void) {
+  CHECK(GBRGN_LEVEL_REGION == GBRGN_LEVEL_TILE_TOP + 1u, "the region rung sits directly above the 1/4 rung");
+  CHECK(gbrgn_next_level(GBRGN_LEVEL_TILE_TOP, false) == GBRGN_LEVEL_REGION, "L at 1/4 reaches the region rung");
+  CHECK(gbrgn_next_level(GBRGN_LEVEL_REGION, false) == GBRGN_LEVEL_REGION, "L at the region rung stays (no rung past the top)");
+  CHECK(gbrgn_next_level(200u, false) == GBRGN_LEVEL_REGION, "an out-of-range level clamps to the top");
+  CHECK(gbrgn_next_level(GBRGN_LEVEL_REGION, true) == GBRGN_LEVEL_TILE_TOP, "R at the region rung returns to 1/4");
+  CHECK(gbrgn_next_level(0u, true) == 0u, "R at 1:1 stays");
+}
+
+static unsigned reach(const GbRgnNode* nd, uint8_t n) {
+  uint8_t seen[GBRGN_NODES_MAX] = {0}, q[GBRGN_NODES_MAX]; unsigned h = 0, tl = 0, cnt = 0;
+  if (!n) return 0;
+  seen[0] = 1; q[tl++] = 0; cnt = 1;
+  while (h < tl) {
+    uint8_t c = q[h++];
+    for (uint8_t d = 0; d < 4; d++) { uint8_t nx = gbrgn_step(nd, n, c, d); if (!seen[nx]) { seen[nx] = 1; q[tl++] = nx; cnt++; } }
+  }
+  return cnt;
+}
+
+static void region1(const Want* w, const RomGbTown* t) {
+  GbRgnNode nd[GBRGN_NODES_MAX]; uint8_t n = gbrgn1_nodes(t, nd, GBRGN_NODES_MAX), i0 = 255, i37 = 255, i12 = 255;
+  CHECK(n >= 30u && n <= 60u, "%s: %u Gen 1 places", w->rom, n);
+  for (uint8_t a = 0; a < n; a++) {
+    CHECK(nd[a].key != 11u, "%s: the unused row 11 is not a place", w->rom);
+    for (uint8_t b = (uint8_t)(a + 1u); b < n; b++) CHECK(nd[a].cx != nd[b].cx || nd[a].cy != nd[b].cy, "%s: two places share cell (%u,%u)", w->rom, nd[a].cx, nd[a].cy);
+    uint8_t idx = 255;
+    CHECK(gbrgn1_node_of_map(t, nd, n, nd[a].key, &idx) && idx == a, "%s: place %u (map %u) maps back to itself (got %u)", w->rom, a, nd[a].key, idx);
+  }
+  CHECK(gbrgn1_node_of_map(t, nd, n, 0, &i0) && nd[i0].key == 0 && nd[i0].cx == 4 && nd[i0].cy == 12, "%s: Pallet Town = cell (4,12)", w->rom);
+  CHECK(gbrgn1_node_of_map(t, nd, n, 37, &i37) && i37 == i0, "%s: the first indoor map (37) lands on Pallet's place", w->rom);
+  CHECK(gbrgn1_node_of_map(t, nd, n, 12, &i12) && nd[i12].key == 12 && nd[i12].cx == 4 && nd[i12].cy == 11, "%s: Route 1 = cell (4,11), jump key 12", w->rom);
+  uint8_t dummy;
+  CHECK(!gbrgn1_node_of_map(t, nd, n, 11, &dummy) || nd[dummy].key != 11, "%s: map id 11 never yields a place keyed 11", w->rom);
+  CHECK(reach(nd, n) == n, "%s: the cursor reaches %u of %u places by D-pad steps", w->rom, reach(nd, n), n);
+  CHECK(nd[gbrgn_step(nd, n, i0, GBRGN_DIR_DOWN)].cy > nd[i0].cy, "%s: DOWN from Pallet goes south", w->rom);
+  CHECK(nd[gbrgn_step(nd, n, i0, GBRGN_DIR_UP)].key == 12, "%s: UP from Pallet goes to Route 1", w->rom);
+}
+
+static void region2(const Want* w, const Rom* r, const RomGbTown* t) {
+  static uint8_t scr[ROM_GBMAP2_SCRATCH_MIN]; RomGbMap2 g;
+  GbRgnNode j[GBRGN_NODES_MAX], k[GBRGN_NODES_MAX];
+  uint8_t nj = gbrgn2_nodes(t, 0, j, GBRGN_NODES_MAX), nk = gbrgn2_nodes(t, 1, k, GBRGN_NODES_MAX);
+  CHECK(nj >= 30u && nk >= 20u, "%s: Johto %u places, Kanto %u places", w->rom, nj, nk);
+  CHECK(gbrgn2_nodes(t, 2, j, GBRGN_NODES_MAX) == 0, "%s: region 2 has no places", w->rom);
+  nj = gbrgn2_nodes(t, 0, j, GBRGN_NODES_MAX);
+  const uint8_t pal = (w->a == 0x92382u) ? 46u : 47u;   /* Gold/Silver have one Johto landmark fewer: Kanto starts a row lower */
+  int has_nb = 0, has_pal = 0;
+  for (uint8_t a = 0; a < nj; a++) { CHECK(j[a].key >= 1 && j[a].key < pal, "%s: Johto place row %u is a Johto row", w->rom, j[a].key); if (j[a].key == 1) has_nb = 1; if (j[a].key == pal) has_pal = 1; }
+  CHECK(has_nb && !has_pal, "%s: Johto lists New Bark Town, not Pallet Town", w->rom);
+  has_nb = has_pal = 0;
+  for (uint8_t a = 0; a < nk; a++) { CHECK(k[a].key >= pal, "%s: Kanto place row %u is a Kanto row", w->rom, k[a].key); if (k[a].key == 1) has_nb = 1; if (k[a].key == pal) has_pal = 1; }
+  CHECK(has_pal && !has_nb, "%s: Kanto lists Pallet Town, not New Bark Town", w->rom);
+  CHECK(gbrgn2_region_of(t, pal - 1u) == 0 && gbrgn2_region_of(t, pal) == 1, "%s: the Johto/Kanto split is at row %u", w->rom, pal);
+  CHECK(reach(j, nj) == nj && reach(k, nk) == nk, "%s: the cursor reaches every place (%u/%u, %u/%u)", w->rom, reach(j, nj), nj, reach(k, nk), nk);
+  if (!rgm2_open(&g, rd, (void*)r, r->n, scr, sizeof scr)) { CHECK(0, "%s: rgm2_open", w->rom); return; }
+  uint8_t lm = 0, grp = 0, num = 0;
+  CHECK(gbrgn2_map_of_landmark(&g, 1, &grp, &num) && grp == 24 && num == 4, "%s: New Bark Town opens map 24:4 (got %u:%u)", w->rom, grp, num);
+  CHECK(gbrgn2_landmark_of_map(&g, 24, 4, &lm) && lm == 1, "%s: map 24:4 is landmark 1 (got %u)", w->rom, lm);
+  CHECK(gbrgn2_map_of_landmark(&g, pal, &grp, &num) && grp == 13 && num == 2, "%s: Pallet Town opens map 13:2 (got %u:%u)", w->rom, grp, num);
+  CHECK(gbrgn2_landmark_of_map(&g, 13, 2, &lm) && lm == pal, "%s: map 13:2 is landmark %u (got %u)", w->rom, pal, lm);
+  CHECK(!gbrgn2_landmark_of_map(&g, 99, 99, &lm), "%s: a map that does not exist has no landmark", w->rom);
+  unsigned bad = 0, total = 0;
+  for (uint8_t reg = 0; reg < 2; reg++) {
+    GbRgnNode* nd = reg ? k : j; uint8_t n = reg ? nk : nj;
+    for (uint8_t a = 0; a < n; a++) {
+      total++;
+      if (!gbrgn2_map_of_landmark(&g, nd[a].key, &grp, &num) || !gbrgn2_landmark_of_map(&g, grp, num, &lm) || lm != nd[a].key) bad++;
+    }
+  }
+  CHECK(bad <= 4u, "%s: %u of %u places fail the landmark -> map -> landmark round trip", w->rom, bad, total);
+}
+
 int main(void) {
+  ladder();
   for (int i = 0; i < 4; i++) {
     Rom r;
     if (!load(W[i].rom, &r)) { printf("  [%s] not in the corpus: skipped\n", W[i].rom); g_skip++; continue; }
     uint8_t sc[RGT_SCRATCH_MIN]; RomGbTown t;
     CHECK(rgt_open(&t, rd, &r, r.n, W[i].gen, sc, sizeof sc), "%s: rgt_open", W[i].rom);
-    if (t.gen == W[i].gen) { if (W[i].gen == 1) gen1(&W[i], &r, &t); else gen2(&W[i], &r, &t); }
+    if (t.gen == W[i].gen) { if (W[i].gen == 1) { gen1(&W[i], &r, &t); region1(&W[i], &t); } else { gen2(&W[i], &r, &t); region2(&W[i], &r, &t); } }
     negatives(&W[i], &r);
     printf("  [%s] located and checked\n", W[i].rom);
     free(r.d);

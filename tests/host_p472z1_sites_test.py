@@ -193,5 +193,34 @@ check("_Static_assert(3072u + MAPTILE_CACHE_BYTES" in raw1 and "GBMAP_ZOOM_TAIL_
 check(not re.search(r"^static (?:uint|int|char|bool|u16|GbMapState)\w*\s+\w+\s*(?:\[[^\]]*\])?\s*(?:=|;)", src1, re.M) and "static GbMapState" not in src1,
       "Gen 1: no mutable file-scope state in pdna_gbmap.c (no new EWRAM statics)")
 
+print("P472-Z1-C: the region (Town Map) rung above 1/4 (source/pdna_gbregion.c and its two entries):")
+PR = ROOT / "source" / "pdna_gbregion.c"
+rv1 = (re.search(r"gbmap_region_view\(GbScreen.*?\n}\n", raw1, re.S) or re.search("", "")).group(0)
+rv2 = (re.search(r"gbmap2_region_view\(GbScreen.*?\n}\n", raw2, re.S) or re.search("", "")).group(0)
+rawr = PR.read_text()
+srcr = strip(rawr)
+check("gbmap_at_region_rung(&st)" in src1 and re.search(r"if \(\(k & KEY_L\) && gbmap_at_region_rung\(&st\)\) \{ gbmap_region_view\(", src1) is not None
+      and before(src1, "gbmap_at_region_rung(&st)) { gbmap_region_view(", "gbmap_zoom(&gs"),
+      "Gen 1: L at the 1/4 rung opens the region view, tested BEFORE the generic L/R zoom")
+check(re.search(r"if \(\(k & KEY_L\) && gbmap2_at_region_rung\(&st\)\) \{\s*if \(gbmap2_region_view\(", src2) is not None
+      and before(src2, "gbmap2_at_region_rung(&st)", "gbmap2_zoom(&gs"),
+      "Gen 2: L at the 1/4 rung opens the region view, tested BEFORE the generic L/R zoom")
+check("gb_scale_mode == 0 && st->zlv >= GBMAP_ZMAX && gbrgn_next_level(st->zlv, false) == GBRGN_LEVEL_REGION" in src1
+      and "gb_scale_mode == 0 && st->zlv >= GBMAP2_ZMAX && gbrgn_next_level(st->zlv, false) == GBRGN_LEVEL_REGION" in src2,
+      "both entries need the 1:1-scale shell at the top zoom rung and ask the ladder function for the next rung")
+check("level < GBRGN_LEVEL_REGION ? (uint8_t)(level + 1u) : GBRGN_LEVEL_REGION" in srcr and "if (level > GBRGN_LEVEL_REGION) level = GBRGN_LEVEL_REGION;" in srcr,
+      "the ladder clamps at the region rung (no rung past the top)")
+check(re.search(r"gbmap_set_level\(gs, st, maptiles, GBMAP_ZMAX,", rv1) is not None
+      and "gbmap2_set_level(gs, st, meta_cache, GBMAP2_ZMAX)" in rv2,
+      "leaving the view restores the 1/4 level (the zoom cache bytes were borrowed)")
+check("gbregion_run(gs, 2, " in rv2 and "gbregion_run(gs, 1, " in rv1,
+      "each entry names its generation to the view")
+check(not re.search(r"^static (?:uint|int|char|bool|u16|Rg)\w*\s+\w+\s*(?:\[[^\]]*\])?\s*(?:=|;)", srcr, re.M),
+      "pdna_gbregion.c: no mutable file-scope state (no new EWRAM statics; the arena tail carries everything)")
+check(all(w in rawr for w in ('k_rg_go[]      = "GO"', 'k_rg_back[]    = "BACK"', 'k_rg_places[]  = "PLACES"', 'k_rg_switch[]  = "SWITCH"')) and
+      rawr.count("S0-MOVE") >= 6,
+      "the view's words are file-local S0-MOVE strings (legend words, GO / BACK / PLACES / SWITCH)")
+check("f_write" not in srcr and "write_" not in srcr and "flashsave" not in srcr, "the region view writes nothing")
+
 print("host_p472z1_sites_test:", "all checks passed" if fails == 0 else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
