@@ -100,7 +100,9 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
     check("PDNA_GBMAP_HINT_ZOOM" in src, "the L/R ZOOM hint is painted beside the pan hint")
 
 
-gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_jump_to", "pan", "gbmap_follow", lists=True)  # B1-B: START LISTS in the view
+gen("Gen 1", P1, 1, "gbmap_zoom", "gbjump_next", "gbmap_jump_to", "pan", "gbmap_follow", lists=True,  # B1-B: START LISTS in the view
+    zcall=r"if \(k & \(KEY_L \| KEY_R\)\) \{ gbmap_zoom\(&gs, &st, maptiles, \(k & KEY_R\) != 0, cur_bx, cur_by\); continue; \}",  # P472-Z1-B
+    zscale="gb_scale_mode != 0")
 # P472-Z1-A: Gen 2's zoom helper also steps the screen-local 1/2 and 1/4 levels (pinned in host_p472z1_sites_test.py)
 gen("Gen 2", P2, 2, "gbmap2_zoom", "gbjump2_next", "gbmap2_pan_to", "pan", "gbmap2_follow", lists=True,
     zcall=r"if \(k & \(KEY_L \| KEY_R\)\) \{[^}]*gbmap2_zoom\(&gs, &st, meta_cache, \(k & KEY_R\) != 0\);[^}]*continue;",

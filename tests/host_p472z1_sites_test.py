@@ -13,13 +13,16 @@ Pins what a review would otherwise re-derive by reading:
   * the zoom tiles live in the arena tail (no mutable file-scope state in either file);
   * A places at any level (no snap to 1:1: Gen 3 only forces 1:1 for its START panel); L/R stay inert while placing;
   * the hint names the level; the shell serves tiles 256..511 through MAPTILES_HI.
-Usage: host_p472z1_sites_test.py [pdna_gbmap2.c [pdna_gbscreen.c]]  (paths for the mutant runs)."""
+P472-Z1-B adds the same pins for the Gen-1 map screen (source/pdna_gbmap.c): the ladder, the held-step scale, the
+cache key, the arena tail, the marker shrink/merge and the level-aware frames.
+Usage: host_p472z1_sites_test.py [pdna_gbmap2.c [pdna_gbscreen.c [pdna_gbmap.c]]]  (paths for the mutant runs)."""
 import re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 P2 = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "source" / "pdna_gbmap2.c"
 PS = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "source" / "pdna_gbscreen.c"
+P1 = Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / "source" / "pdna_gbmap.c"
 PH = ROOT / "source" / "pdna_gbscreen.h"
 PZ = ROOT / "source" / "gb_mapzoom.c"
 fails = 0
@@ -133,6 +136,62 @@ check("case GBSCR_SRC_MAPTILES_HI:" in tp and "(s == GBSCR_SRC_MAPTILES_HI ? 256
 tg = body("gbscr_toggle_scale", sc)
 check(tg.replace(" ", "").replace("\n", "") == "voidgbscr_toggle_scale(GbScreen*gs){gb_scale_mode=gb_scale_mode?0:1;if(gs){gbscr_mark_all_dirty(gs);gs->scale_dirty=true;}}",
       "gbscr_toggle_scale is byte-for-byte what bag/pack/hof/trainer rely on")
+
+print("P472-Z1-B: the Gen-1 map screen (pdna_gbmap.c):")
+raw1 = P1.read_text()
+src1 = strip(raw1)
+z1, sl1, pt1, vw1, zt1 = (body(n, raw1) for n in ("gbmap_zoom", "gbmap_set_level", "gbmap_paint", "gbmap1_view", "gbmap_zoom_tile"))
+ld1, mkd, st1, wt1, sw1 = (body(n, raw1) for n in ("gbmap_load_viewport_blocks", "gbmk_draw", "gbmap_step", "gbmap_wait", "gbmap_switch_map"))
+check(all((z1, sl1, pt1, vw1, zt1, ld1, mkd, st1, wt1, sw1)), "Gen 1: zoom, set_level, paint, view, zoom_tile, load, markers, step, wait, switch all exist")
+check(src1.count("gbscr_toggle_scale(") == 2 and z1.count("gbscr_toggle_scale(gs)") == 2,
+      "Gen 1: the scale toggle is called twice in the whole file, both in gbmap_zoom (a level is never written to gb_scale_mode)")
+check(re.search(r"if \(zoom_in\) \{\s*if \(st->zlv > 0\) \{ gbmap_set_level\(gs, st, maptiles, st->zlv - 1, cbx, cby\); snd_tab\(\); return; \}\s*"
+                r"if \(gb_scale_mode != 0\) \{ snd_deny\(\); return; \}[^\n]*\n\s*gbscr_toggle_scale\(gs\);", z1) is not None
+      and re.search(r"if \(gb_scale_mode != 0\) \{ gbscr_toggle_scale\(gs\); snd_tab\(\); return; \}[^\n]*\n\s*"
+                    r"if \(st->zlv >= GBMAP_ZMAX\) \{ snd_deny\(\); return; \}[^\n]*\n\s*gbmap_set_level\(gs, st, maptiles, st->zlv \+ 1, cbx, cby\);", z1) is not None,
+      "Gen 1: the ladder stretched <-> 1:1 <-> 1/2 <-> 1/4, a refusal at both ends")
+check("gb_scale_mode" not in sl1 and "gb_scale_mode" not in pt1 and re.search(r"gb_scale_mode\s*=[^=]", src1) is None
+      and "gbscr_persist_mode" not in src1, "Gen 1: set_level and paint never touch gb_scale_mode; nothing persists the level")
+check(re.search(r"#define GBMAP_ZMAX\s+2\b", raw1) is not None, "Gen 1: the far end is level 2 (1/4)")
+check("st->bw = VBW << level;" in sl1 and re.search(r"st->bh = level == 0 \? VBH : \(level == 1 \? 9 : 18\);", sl1) is not None
+      and "const int cs = 4 >> st->zlv;" in pt1 and "sx / cs" in pt1 and "ty * cs + tx" in pt1,
+      "Gen 1: viewport (5 << level) x (5, 9, 18) blocks; a block spans 4 >> level cells")
+check("gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, (uint8_t)level)" in sl1
+      and "gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, st->zlv)" in sw1
+      and "gbmz_cache_has(&st->zc, st->zlv, block_id)" in zt1 and "gbmz_cache_build(&st->zc, st->zlv, block_id" in zt1,
+      "Gen 1: the reduced-tile cache is keyed by level and also restarts on a map switch (the old tileset's tiles)")
+check("gs->cache.maptiles = st->zc.tiles;" in sl1 and "gs->cache.maptiles = maptiles;" in sl1
+      and re.search(r"ti > 255u \? GBSCR_SRC_MAPTILES_HI : GBSCR_SRC_MAPTILES", pt1) is not None,
+      "Gen 1: the shell reads the reduced tiles above level 0 (MAPTILES_HI past 255) and the 1:1 cache at level 0")
+check("st->block_ids[by * st->bw + bx]" in pt1 and "st->block_ids[by * st->bw + bx] = id;" in ld1 and "block_ids[VBW" not in src1,
+      "Gen 1: the viewport block ids are bw wide (arena tail), not the old 5 x 5 stack array")
+check(re.search(r"const int sstep = fresh \? 1 : \(1 << st\.zlv\);", vw1) is not None
+      and all(re.search(p, vw1) for p in (r"ncx = gbmap_step\(cur_bx, -sstep, st\.hdr\.width\);", r"ncx = gbmap_step\(cur_bx, sstep, st\.hdr\.width\);",
+                                          r"ncy = gbmap_step\(cur_by, -sstep, st\.hdr\.height\);", r"ncy = gbmap_step\(cur_by, sstep, st\.hdr\.height\);"))
+      and "*fresh = false" in wt1 and "*fresh = true" in wt1 and not re.search(r"\bnc[xy]--|\bnc[xy]\+\+", vw1),
+      "Gen 1: a tap moves one block, a held D-pad scales the cursor step by 1 << level in all four directions")
+check("nx >= 0 && nx < n" in st1 and "return step < 0 ? 0 : n - 1;" in st1,
+      "Gen 1: a held step stops on the edge block instead of jumping the seam; the next step crosses it")
+check("const int cs = 4 >> st.zlv;" in vw1 and "gbscr_cell_rect(rel_bx * cs, rel_by * cs, cs, cs," in vw1
+      and "gbscr_cell_rect(crel_bx * cs, crel_by * cs, cs, cs," in vw1 and "rel_bx < st.bw" in vw1 and "crel_by < st.bh" in vw1,
+      "Gen 1: the player frame and the cursor frame scale with the level")
+check("const int cs = 4 >> st->zlv, msz = cs >> 1 ? cs >> 1 : 1;" in mkd and "gbscr_cell_rect(cx, cy, msz, msz," in mkd
+      and "(int)m->sx - 2 * st->vbx) * cs / 2" in mkd and "gbmk_at(b, m->sx >> 1, m->sy >> 1) != m" in mkd,
+      "Gen 1: markers shrink to one step per level (2, 1, then 1 cell) and merge to the block's top-ranked marker at 1/4")
+check("(4 >> st->zlv) >= GBSCR_ROWS / 2" in body("gbmk_hud_sync", raw1).replace(" * ", " * ") or "(4 >> st->zlv)" in body("gbmk_hud_sync", raw1),
+      "Gen 1: the HUD's half-screen row choice follows the level")
+check("if (k & (KEY_L | KEY_R)) continue;" in vw1 and before(vw1, "placing = true;", "if (k & (KEY_L | KEY_R)) continue;"),
+      "Gen 1: L/R stay inert while placing; A places at any level (no snap)")
+idle1 = re.search(r"k_gbm_zl_idle\[3\]\[9\] = \{([^}]*)\}", raw1)
+check(idle1 is not None and '"L/R 1/2 "' in idle1.group(1) and '"L/R 1/4 "' in idle1.group(1) and "gbmap_zoom_label(st)" in pt1,
+      "Gen 1: the hint names the level (L/R ZOOM, L/R 1/2, L/R 1/4)")
+check(".read(" not in strip(body("gbmap_zoom_tile", raw1)).replace("rgm1_block(&st->g", "") and "f_read" not in zt1,
+      "Gen 1: the zoom tile builder reads through rgm1_block/the 1:1 tile cache only (no direct ROM transfer while drawing)")
+check("_Static_assert(3072u + MAPTILE_CACHE_BYTES" in raw1 and "GBMAP_ZOOM_TAIL_BYTES" in raw1
+      and re.search(r"uint32_t need = zoom_off \+ GBMAP_ZOOM_TAIL_BYTES;", src1) is not None,
+      "Gen 1: the zoom data is part of the one arena-tail request, and a static assert proves it fits")
+check(not re.search(r"^static (?:uint|int|char|bool|u16|GbMapState)\w*\s+\w+\s*(?:\[[^\]]*\])?\s*(?:=|;)", src1, re.M) and "static GbMapState" not in src1,
+      "Gen 1: no mutable file-scope state in pdna_gbmap.c (no new EWRAM statics)")
 
 print("host_p472z1_sites_test:", "all checks passed" if fails == 0 else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
