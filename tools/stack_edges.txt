@@ -1277,7 +1277,7 @@ RomGbMap2.read @0 in rgm2_itemball,rgm2_trainer_flag,rgm2_hidden_item,rgm2_objec
 # 3 constprop clones) -- one shared `scan_one` symbol dispatches through its own
 # Scan.read@0 field AND the `cb(w + i)` ScanCb callback parameter (cb_a1/cb_a2/cb_a3).
 Scan.read @0 in scan_one -> gbmap2_sd_read fused_gb_slice_read
-scan_one argsites=1 -> cb_a1 cb_a2 cb_a3 cb_palmap cb_env1 cb_env2
+scan_one argsites=1 -> cb_a1 cb_a2 cb_a3 cb_palmap cb_env1 cb_env2 cb_scene cb_spr_copy cb_spr_fn
 
 # BACKLOG #91 M1-G2 colour (Step 7): rom_gbmap2.c's colour anchors/resolve
 # functions dispatch through their own GbReadFn `read` PARAMETER (not a
