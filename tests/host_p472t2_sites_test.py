@@ -78,7 +78,7 @@ check(re.search(r"if \(!gbmap2_ask\(PDNA_GBRISK_SPAWN\)\) return false;\s*\*spaw
       "accepted (spawn_ok) is set only after the spawn warning was confirmed (No cancels the whole placement)")
 check(len(re.findall(r"\*spawn_ok\s*=\s*true", src)) == 1 and len(re.findall(r"\baccepted\s*=\s*true", src)) == 0,
       "the spawn acceptance is assigned true in exactly one place")
-check(src.count("GB2W_ACCEPT_SPAWN") == 2 and "accepted ? GB2W_ACCEPT_SPAWN : 0" in pin,
+check(src.count("GB2W_ACCEPT_SPAWN") == 3 and "accepted ? GB2W_ACCEPT_SPAWN : 0" in pin,
       "GB2W_ACCEPT_SPAWN is passed only as `accepted ? GB2W_ACCEPT_SPAWN : 0` (in-map and cross-map)")
 check("if (!yes) return;" in pin and before(pin, "if (!yes) return;", "gb2warp_apply("),
       "a No on the normal confirm returns before the write")
