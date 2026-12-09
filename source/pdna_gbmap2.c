@@ -306,7 +306,7 @@ static const char k_gm2_hud_fmt[] = "MAP %u.%u";   /* S0-MOVE */
 
 /* P472-W5D: resolve the shown map's place name ONCE, when it loads (a ROM read, never during a draw); the number when the lookup fails. */
 static void gbmap2_place_set(GbMap2State* st) {
-  if (!gbplace_name(&st->tn, &st->g, 2, st->map.group, st->map.number, st->pl))
+  if (!gbplace_name(&st->tn, &st->g, 2, st->map.group, st->map.number, GBSCR_COLS, st->pl))
     siprintf(st->pl, k_gm2_hud_fmt, (unsigned)st->map.group, (unsigned)st->map.number);
 }
 static const char* gbmap2_zoom_label(const GbMap2State* st) {
@@ -347,7 +347,7 @@ static void gbmap2_paint(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cach
     }
   }
   gbscr_text(gs, 0, 0, st->pl);   /* P472-B2/W5D: the shown map's place (it can be a neighbour of the save's own map) */
-  if (strchr(st->pl, '~')) gbscr_cell(gs, gbscr_text_cols(PDNA_GEN2, st->pl), 0, GBSCR_SRC_FONT, 0xE8u);   /* P472-W5D: the GB font has no "~"; a cut name ends in its "." glyph */
+  if (strchr(st->pl, '~')) gbscr_cell(gs, gbscr_text_cols(PDNA_GEN2, st->pl) - 1, 0, GBSCR_SRC_FONT, 0xE8u);   /* P472-W5E: the GB font has no "~" (it encodes as a blank cell); the "." glyph overwrites that cell, so no gap */
   if (st->hud_a[0]) gbscr_text(gs, 0, st->hud_row, st->hud_a);       /* P472-B2-B: what is under the cursor */
   if (st->hud_b[0]) gbscr_text(gs, 0, st->hud_row + 1, st->hud_b);
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
