@@ -83,7 +83,7 @@ check(len(re.findall(r"\*spawn_ok\s*=\s*true", src)) == 1 and len(re.findall(r"\
       "the spawn acceptance is assigned true in exactly one place")
 check(src.count("GB2W_ACCEPT_SPAWN") == 3 and "accepted ? GB2W_ACCEPT_SPAWN : 0" in pin,
       "GB2W_ACCEPT_SPAWN is passed only as `accepted ? GB2W_ACCEPT_SPAWN : 0` (in-map and cross-map)")
-check("if (!yes) return;" in pin and before(pin, "if (!yes) return;", "gb2warp_apply("),
+check("if (!yes) return false;" in pin and before(pin, "if (!yes) return false;", "gb2warp_apply("),
       "a No on the normal confirm returns before the write")
 check("accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1" in pin and
       "accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2" in pin,
@@ -99,7 +99,7 @@ check(re.search(r"gb2warp_restore\(s, snap, &ust\) != GB2W_OK\) \{\s*gb_rollback
 flipfns = body("gbmap2_flips_finish") + body("gbmap2_flips_commit") + body("gbmap2_flip")   # P472-PN1: the commit tail moved into gbmap2_flips_finish (shared with the panel's join)
 check(flipfns.count("gb_rollback();") == 3 and src.count("gb_rollback();") - flipfns.count("gb_rollback();") == 4,
       "exactly four place gb_rollback sites (in-map write + undo, cross-map write + undo), plus the marker switch's own three (P472-B2-B: declined confirm, refused finish, unwritable bit)")
-check(re.search(r"if \(!gb_hold_commit\(\"gb2 teleport\"\)\) return;", pin) is not None and
+check(re.search(r"if \(!gb_hold_commit\(\"gb2 teleport\"\)\) return false;", pin) is not None and
       before(pin, "gb_hold_commit(\"gb2 teleport\")", "gbmap2_undo_offer(s, &snap)"),
       "the write is committed (gb_hold_commit) before the undo is offered")
 check(re.search(r"if \(!snap->valid\) return;", undo) is not None and
@@ -110,7 +110,7 @@ check("gb_hold_commit(\"gb2 teleport undo\")" in undo, "the undo is committed to
 # --- the one call site ------------------------------------------------------------------------
 check("if (gs) pdna_gbmap_gen2(gs, ed && app_can_edit());" in gen12,
       "pdna_gen12.c passes `ed && app_can_edit()` to the Gen-2 map screen")
-check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0, &fl\);\s*lists_seen = pick\.seen;\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); gbmap2_do_place\(s, &pick, &cache\); \}", entry)
+check(re.search(r"gbmap2_view\(s, can_edit && !vonly, &pick, aim\.set \? &aim : 0, &fl\);\s*lists_seen = pick\.seen;\s*bool placed = false;\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); placed = gbmap2_do_place\(s, &pick, &cache\); \}", entry)
       is not None, "the entry runs the viewer (view-only after a list jump), then the place tail only on a pick (P472-M1 B)")
 
 # --- Gb2XMem is never a stack local (F5) ----------------------------------------------------------
