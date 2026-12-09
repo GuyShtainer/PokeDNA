@@ -172,6 +172,8 @@ typedef enum {
   GBF_G2_STATUS_FLAGS2, GBF_G2_PLAYER_STATE,
   /* P472-X4-A, appended: the SINGULAR wCurMapSceneScriptPointer (G2_SCENE_SCRIPT_PTR is the plural table). */
   GBF_G2_SCENE_SCRIPT_PTR1,
+  /* B509-L2, appended: wDailyFlags1 + wDailyFlags2 (2 B, Gold/Silver and Crystal only). */
+  GBF_DAILY_FLAGS_G2,
 
   GBF_FIELD_COUNT
 } GbField;

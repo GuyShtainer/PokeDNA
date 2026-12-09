@@ -839,6 +839,55 @@ static void test_p472_flags(const char* rom_file, const char* name, const char* 
   free(m.buf);
 }
 
+/* B509-L2: the engine-flag locator + daily gate. ORACLE: wDailyFlags1's address from the decomp .sym (independent of the
+ * code-shape anchors), the 8 daily bits in order, and a pinned count of daily-gated objects over every map. */
+static void test_engine(const char* rom_file, const char* name, const char* sympath, bool crystal,
+                        unsigned want_addr, int want_rows_min, unsigned want_gated) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch)) { chk(name, "open", 0); free(m.buf); return; }
+  GbEngineFlags e;
+  chk(name, "engine locator ok", rgm2_engine_open(&g, scratch, sizeof scratch, &e) && e.ok);
+  chk(name, "wDailyFlags1 address (shape) == the .sym's", e.daily_addr == want_addr);
+  { /* the .sym oracle: bank 01 wDailyFlags1 line */
+    FILE* f = fopen(sympath, "r"); char line[256]; unsigned a = 0; int hit = 0;
+    while (f && fgets(line, sizeof line, f)) {
+      unsigned b, ad; char nm[96];
+      if (sscanf(line, "%x:%x %95s", &b, &ad, nm) == 3 && !strcmp(nm, "wDailyFlags1")) { a = ad; hit++; }
+    }
+    if (f) fclose(f);
+    chk(name, "sym has one wDailyFlags1 == shape result", hit == 1 && a == e.daily_addr);
+  }
+  chk(name, "table rows plausible", (int)e.n_rows >= want_rows_min);
+  int nbit[16] = {0}, ndaily = 0;
+  for (uint16_t i = 0; i < e.n_rows; i++) {
+    int b = rgm2_engine_daily_bit(&g, &e, i);
+    if (b >= 0) { chk(name, "daily bit in 0..15", b < 16); nbit[b & 15]++; ndaily++; }
+  }
+  int each1 = 1; for (int b = 0; b < 16; b++) if (nbit[b] > 1) each1 = 0;
+  chk(name, "no daily bit has two table rows", each1);
+  chk(name, "wDailyFlags1 bits 0..7 all present", nbit[0] && nbit[1] && nbit[2] && nbit[3] && nbit[4] && nbit[5] && nbit[6] && nbit[7]);
+  chk(name, "daily bit of an out-of-table index is -1", rgm2_engine_daily_bit(&g, &e, 60000) == -1);
+  uint32_t gc[64]; derive_group_counts(&m, &g, gc);
+  unsigned gated = 0;
+  for (uint32_t gi = 0; gi < g.n_groups; gi++)
+    for (uint32_t nu = 1; nu <= gc[gi]; nu++) {
+      GbMap2Events ev;
+      if (!rgm2_events(&g, (uint8_t)(gi + 1u), (uint8_t)nu, &ev)) continue;
+      for (uint8_t i = 0; i < ev.n_objs; i++) {
+        uint8_t bit = 99;
+        if (rgm2_daily_gate(&g, &e, &ev, i, crystal, &bit)) { gated++; chk(name, "gate bit < 16", bit < 16); }
+      }
+    }
+  printf("  [%s] daily bits in table %d, daily-gated objects %u (pin %u)\n", name, ndaily, gated, want_gated);
+  chk(name, "daily-gated object count pinned", gated == want_gated);
+  free(m.buf);
+}
+
 int main(void) {
   test_one_rom("Gold.gbc", "Gold", 0x940ed, 0x156be, 26, 29, 368);
   test_one_rom("Crystal.gbc", "Crystal", 0x94000, 0x4d596, 26, 37, 388);
@@ -860,6 +909,9 @@ int main(void) {
                   "assets/upstream/pokegold/constants/event_flags.asm", "assets/upstream/pokegold/constants/map_constants.asm", 368);
   test_p472_flags("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/symbols/pokecrystal.sym",
                   "assets/upstream/pokecrystal/constants/event_flags.asm", "assets/upstream/pokecrystal/constants/map_constants.asm", 388);
+
+  test_engine("Gold.gbc", "Gold", "assets/upstream/pokegold/symbols/pokegold.sym", false, 0xD968, 14, 3);
+  test_engine("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/symbols/pokecrystal.sym", true, 0xDC1E, 16, 3);
 
   if (!g_ran) { printf("host_romgbmap2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_romgbmap2_test: %d checks, %d failed\n", g_check, g_fail);

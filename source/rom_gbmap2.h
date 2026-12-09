@@ -247,4 +247,35 @@ bool rgm2_hidden_item(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uin
 /* Object `i`'s own event flag and type (any object; flag 0xFFFF when it always shows). */
 bool rgm2_object_flag(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint16_t* flag, uint8_t* type);
 
+/* ======================================================================
+ * B509-L2: the engine-flag table and the daily gate walk (Gold/Silver/Crystal).
+ *
+ * `checkflag <index>` tests an ENGINE flag: the index names a 3-byte row (dw WRAM address, db mask) of the game's EngineFlags
+ * table. The daily flags are the rows whose address is wDailyFlags1 / wDailyFlags1 + 1 (16 bits, cleared by the daily reset).
+ * Neither the table nor wDailyFlags1 is compiled in: ONE windowed ROM pass finds (1) the reset code `ret nc; xor a; ld hl,
+ * <wDailyFlags1>; ld [hli],a` (D0 AF 21 lo hi 22: the address) and (2) EngineFlagAction's `ld hl,<EngineFlags>; add hl,de x3;
+ * ld e,[hl]; inc hl; ld d,[hl]; inc hl; ld c,[hl]` (21 lo hi 19 19 19 5E 23 56 23 4E: the table, in the code's own bank). Each must
+ * hit EXACTLY once, and the table must hold wDailyFlags1's eight rows (address, masks 01..80 in order). Any miss -> ok = 0 (no
+ * daily rows; the scan itself carries on).
+ * ====================================================================== */
+typedef struct {
+  uint32_t tab_off;      /* file offset of EngineFlags */
+  uint16_t daily_addr;   /* wDailyFlags1 (WRAM) */
+  uint16_t n_rows;       /* rows of the table that look like engine flags (WRAM address, one-bit mask) */
+  uint8_t  ok;
+} GbEngineFlags;
+
+/* Locates both (see above). `scratch` (>= ROM_GBMAP2_SCRATCH_MIN) is used only during the call. */
+bool rgm2_engine_open(const RomGbMap2* g, uint8_t* scratch, uint32_t scratch_len, GbEngineFlags* e);
+
+/* The daily bit (0..15: wDailyFlags1 bit 0..7, wDailyFlags2 bit 0..7) the engine flag `index` stands for; -1 when the index is not a
+ * daily flag (or out of the table). */
+int rgm2_engine_daily_bit(const RomGbMap2* g, const GbEngineFlags* e, uint16_t index);
+
+/* Object `i` is a script object whose script, after any `faceplayer` / `opentext` / `closetext` / `writetext`, tests an engine
+ * flag with `checkflag` and branches on it at once (`iftrue` / `iffalse`) -- and that flag is a daily one: *bit = its daily bit
+ * (0..15). Only the FIRST conditional counts (a daily test further down a script is not looked for). `crystal` picks faceplayer's
+ * opcode (Gold/Silver 0x6A, Crystal 0x6B). false = no such gate (or unreadable). */
+bool rgm2_daily_gate(const RomGbMap2* g, const GbEngineFlags* e, const GbMap2Events* ev, uint8_t i, bool crystal, uint8_t* bit);
+
 #endif /* ROM_GBMAP2_H */
