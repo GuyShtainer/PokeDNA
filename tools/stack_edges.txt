@@ -2297,4 +2297,6 @@ gbmap2_view argsites=2 -> gbmap2_sd_read fused_gb_slice_read
 RomGbMap1.read @0 in gb1xwarp_build,rgm1_tileset_row,rgm1x_open,rgm1x_song,rgm1x_sprite_set,rgm1x_wild -> gbmap_sd_read fused_gb_slice_read
 Scan.read @0 in one_hit,xscan -> gbmap_sd_read fused_gb_slice_read
 rgm1_header_raw argsites=1 -> gbmap_sd_read fused_gb_slice_read
-rgm1x_open argsites=1 -> gbmap_sd_read fused_gb_slice_read
+# P472 W3 merge (2026-12-09): with M2-A's x_locate_hidden inlined into rgm1x_open (rgm1x_hidden/trainer readers) the
+# combined build has 4 parameter-dispatch sites in rgm1x_open, all the same RomGbMap1 reader (measured by the main gate).
+rgm1x_open argsites=4 -> gbmap_sd_read fused_gb_slice_read
