@@ -1288,8 +1288,9 @@ scan_one argsites=1 -> cb_a1 cb_a2 cb_a3 cb_palmap cb_env1 cb_env2
 # load -- same posture rom_gbmap.c's own `rgm1_open argsites=4` line
 # already documents for Gen 1. Counts match the exact blind-spot addresses
 # reported at this landing (one line per DISTINCT call site inside each
-# caller, not a guess).
-rgm2_open argsites=8 -> gbmap2_sd_read fused_gb_slice_read
+# caller, not a guess). rgm2_open 8 -> 11: locate_cross_map() (inlined) adds 3 rd() sites
+# (scene row, sprite-copy and sprite-fn windows).
+rgm2_open argsites=11 -> gbmap2_sd_read fused_gb_slice_read
 rgm2_colour_open argsites=3 -> gbmap2_sd_read fused_gb_slice_read
 rgm2_colour_palette argsites=3 -> gbmap2_sd_read fused_gb_slice_read
 rgm2_colour_nibble argsites=1 -> gbmap2_sd_read fused_gb_slice_read
