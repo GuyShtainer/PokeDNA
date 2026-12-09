@@ -10,6 +10,7 @@
 #include <string.h>
 #include "rom_maplist.h"
 #include "pdna_maplist.h"
+#include "gen3_flags.h"
 
 static int g_fail = 0, g_ran = 0;
 #define CHECK(cond, ...) do { g_ran++; if (!(cond)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)
@@ -20,6 +21,7 @@ static bool file_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
   return fread(dst, 1, len, f) == len;
 }
 static bool flag_none(void* ctx, uint16_t flag) { (void)ctx; (void)flag; return false; }
+static bool flag_all(void* ctx, uint16_t flag) { (void)ctx; (void)flag; return true; }
 
 /* ---- pure: the id tables ---- */
 static void test_tables(void) {
@@ -63,6 +65,56 @@ static void test_tabs(void) {
         ml_tab_next(0, 1, 0) == 0, "bad input gives 0");
 }
 
+/* ---- pure: rom_script_daily_gate on a synthetic script image ---- */
+static uint8_t g_img[0x1000];
+static bool mem_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  (void)ctx; if (off + len > sizeof g_img) return false; memcpy(dst, g_img + off, len); return true;
+}
+static void put_cf(uint32_t at, uint16_t f) { g_img[at] = 0x2B; g_img[at + 1] = (uint8_t)f; g_img[at + 2] = (uint8_t)(f >> 8); }
+static void put_ptr(uint32_t at, uint8_t op, uint32_t target) {
+  g_img[at] = op; uint32_t a = 0x08000000u + target; for (int i = 0; i < 4; i++) g_img[at + 1 + i] = (uint8_t)(a >> (8 * i));
+}
+static void test_gate(void) {
+  RomCtx c; memset(&c, 0, sizeof c); c.read = mem_read; c.size = sizeof g_img; c.kind = ROM_EMERALD;
+  RomScriptWin w; uint16_t fl = 0;
+#define GATE(at) (memset(&w, 0, sizeof w), fl = 0, rom_script_daily_gate(&c, &w, 0x08000000u + (at), &fl))
+  memset(g_img, 0, sizeof g_img); put_cf(0x100, 0x92D);
+  CHECK(GATE(0x100) && fl == 0x92D, "gate: checkflag first");
+  CHECK(!rom_script_daily_gate(0, &w, 0x08000100u, &fl) && !rom_script_daily_gate(&c, 0, 0x08000100u, &fl) && !rom_script_daily_gate(&c, &w, 0x08000100u, 0) &&
+        !rom_script_daily_gate(&c, &w, 0x08002000u, &fl) && !rom_script_daily_gate(&c, &w, 0x100u, &fl), "gate: bad arguments / pointers");
+  static const struct { uint8_t op; uint8_t len; } k_cond[] = { {0x1B,3},{0x1C,3},{0x1D,6},{0x1E,6},{0x1F,6},{0x20,9},{0x21,5},{0x22,5},
+                                                                {0x46,5},{0x47,5},{0x48,3},{0x4A,5},{0x60,3},{0x7C,3} };
+  for (unsigned i = 0; i < sizeof k_cond / sizeof k_cond[0]; i++) {
+    memset(g_img, 0, sizeof g_img); g_img[0x100] = k_cond[i].op; put_cf(0x100 + k_cond[i].len, 0x92E);
+    CHECK(!GATE(0x100), "gate: conditional 0x%02X before the checkflag gives false", k_cond[i].op);
+  }
+  memset(g_img, 0, sizeof g_img); put_cf(0x102, 0x930);                         /* two nops, then checkflag */
+  CHECK(GATE(0x100) && fl == 0x930, "gate: walks past plain commands");
+  memset(g_img, 0, sizeof g_img); put_cf(0x100 + 23, 0x931);
+  CHECK(GATE(0x100) && fl == 0x931, "gate: the 24th command still counts");
+  memset(g_img, 0, sizeof g_img); put_cf(0x100 + 24, 0x931);
+  CHECK(!GATE(0x100), "gate: the 25th command is out of reach");
+  memset(g_img, 0, sizeof g_img); put_ptr(0x100, 0x05, 0x200); put_cf(0x200, 0x92B);
+  CHECK(GATE(0x100) && fl == 0x92B, "gate: follows goto");
+  memset(g_img, 0, sizeof g_img); put_ptr(0x100, 0x04, 0x300); put_cf(0x105, 0xBBB); put_cf(0x300, 0xAAA);
+  CHECK(GATE(0x100) && fl == 0xAAA, "gate: follows call into the callee");
+  memset(g_img, 0, sizeof g_img); put_ptr(0x100, 0x04, 0x300); g_img[0x300] = 0x03; put_cf(0x105, 0x92C); g_img[0x301] = 0x02;
+  CHECK(GATE(0x100) && fl == 0x92C, "gate: return resumes after the call");
+  memset(g_img, 0, sizeof g_img); g_img[0x100] = 0x03;
+  CHECK(!GATE(0x100), "gate: return with an empty stack");
+  memset(g_img, 0, sizeof g_img); g_img[0x100] = 0x02; put_cf(0x101, 0x92C);
+  CHECK(!GATE(0x100), "gate: end stops the walk");
+  memset(g_img, 0, sizeof g_img); g_img[0x100] = 0x06; put_cf(0x101, 0x92C);
+  CHECK(!GATE(0x100), "gate: goto_if stops the walk");
+  for (int depth = 4; depth <= 5; depth++) {                                    /* call chain of `depth` calls, then a checkflag */
+    memset(g_img, 0, sizeof g_img);
+    for (int i = 0; i < depth; i++) put_ptr(0x100 + 0x10 * (unsigned)i, 0x04, 0x100 + 0x10 * (unsigned)(i + 1));
+    put_cf(0x100 + 0x10 * (unsigned)depth, 0x92F);
+    CHECK(GATE(0x100) == (depth == 4), "gate: a chain of %d calls", depth);
+  }
+#undef GATE
+}
+
 /* ---- pure: classes, kinds, switch words ---- */
 static void test_kinds(void) {
   CHECK(ML_CLASSES == 8 && ML_C_GIFT == 6 && ML_C_FIXED == 7, "classes");
@@ -98,6 +150,15 @@ static void test_kinds(void) {
   MlRow fx; memset(&fx, 0, sizeof fx);
   fx.pack = (uint8_t)(ML_LIST_PEOPLE | (ML_C_FIXED << 2)); fx.flag = ML_FIXED_FLAG;
   f.kind = 0; f.show = ML_SHOW_DONE; CHECK(ml_filter(&fx, 1, ML_LIST_PEOPLE, &f, -1, &env, out, 8) == 0, "FIXED never matches Done");
+  { MlFilterEnv all = { flag_all, 0 };
+    f.show = ML_SHOW_DONE; CHECK(ml_filter(&fx, 1, ML_LIST_PEOPLE, &f, -1, &all, out, 8) == 0, "FIXED is not Done even when its flag reads set");
+    f.show = ML_SHOW_OPEN; CHECK(ml_filter(&fx, 1, ML_LIST_PEOPLE, &f, -1, &all, out, 8) == 1, "FIXED stays Open when its flag reads set"); }
+  { static uint8_t sb1[16000]; memset(sb1, 0xFF, sizeof sb1);                   /* every real flag set: the FIXED flag still reads clear */
+    CHECK(ML_FIXED_FLAG >= 2400 && !pk_flag_get(sb1, PK_EMERALD, ML_FIXED_FLAG) && !pk_flag_get(sb1, PK_RS, ML_FIXED_FLAG) &&
+          !pk_flag_get(sb1, PK_FRLG, ML_FIXED_FLAG), "FIXED flag is outside every flag table");
+    memset(sb1, 0, sizeof sb1); pk_flag_set(sb1, PK_EMERALD, ML_FIXED_FLAG, true);
+    int any = 0; for (unsigned i = 0; i < sizeof sb1; i++) any |= sb1[i];
+    CHECK(!any, "pk_flag_set ignores the FIXED flag"); }
   f.show = ML_SHOW_OPEN;             CHECK(ml_filter(&fx, 1, ML_LIST_PEOPLE, &f, -1, &env, out, 8) == 1, "FIXED matches Open");
   f.show = 0; f.opt = 2;             CHECK(ml_filter(&fx, 1, ML_LIST_PEOPLE, &f, -1, &env, out, 8) == 1, "FIXED counts as 'fixed'");
   f.opt = 1;                         CHECK(ml_filter(&fx, 1, ML_LIST_PEOPLE, &f, -1, &env, out, 8) == 0, "FIXED is not 'switchable'");
@@ -180,6 +241,27 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
   CHECK(tot_fixed > 0, "%s has FIXED extras", nm);
   CHECK(ml_map_extras(&c, b2, -1, 0) == 0 && ml_map_extras(&c, b2, nmap, 0) == 0 && ml_map_extras(&c, b2, 0, 0) >= 0, "%s extras bounds", nm);
   CHECK(!memcmp(ml_rows(&c, b2, &n), r, (size_t)ml_header(b2)->nrows * sizeof *r) && ml_header(b2)->nrows == ml_header(buf)->nrows, "%s extras leave the scanned rows alone", nm);
+  { /* the cap: a header that leaves 3 rows of room gets 3 extras and a "more" for the rest; room is also capped at ML_EXTRAS_MAX */
+    MlLayout L; int mi = map_index(m, nmap, which <= 2 ? 31 : 3, 0);
+    int big = 0, bigmap = 0;
+    for (int q = 0; q < nmap; q++) { int mo = -1, kk = ml_map_extras(&c, b2, q, &mo); if (kk > big) { big = kk; bigmap = q; } }
+    (void)mi;
+    if (ml_layout(&c, &L) && big >= 5) {
+      memcpy(b2, buf, 20000);
+      ((MlHeader*)(void*)b2)->nrows = (uint16_t)(L.rowcap - 3);
+      int mo = -1, kk = ml_map_extras(&c, b2, bigmap, &mo);
+      CHECK(kk == 3 && mo == big - 3, "%s cap: %d written %d more, want 3 / %d", nm, kk, mo, big - 3);
+      ((MlHeader*)(void*)b2)->nrows = (uint16_t)L.rowcap;
+      kk = ml_map_extras(&c, b2, bigmap, &mo);
+      CHECK(kk == 0 && mo == big, "%s cap: no room gives 0 / %d more (%d/%d)", nm, big, kk, mo);
+      memcpy(b2, buf, 20000);
+      ((MlHeader*)(void*)b2)->nrows = 0;
+      kk = ml_map_extras(&c, b2, bigmap, &mo);
+      CHECK(kk == big && mo == 0, "%s cap: plenty of room %d/%d", nm, kk, mo);
+      CHECK(L.rowcap > ML_EXTRAS_MAX + 100, "%s rowcap %d", nm, (int)L.rowcap);
+      memcpy(b2, buf, 20000);
+    }
+  }
   if (which == 0) {
     int mi = map_index(m, nmap, 31, 0);
     int more = -1, k = ml_map_extras(&c, b2, mi, &more);
@@ -203,13 +285,23 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
     CHECK(hc[OG_POKEMON] == 0 && hc[OG_TREES] == 0 && hc[OG_DOLLS] == 0 && hc[OG_PEOPLE] + hc[OG_OTHER] == cnt[0] + cnt[1] + cnt[2] + cnt[3] + cnt[4],
           "%s hack: only People/Other", nm);
     CHECK(hc[OG_PEOPLE] == (which == 0 ? 252 : 134) && hc[OG_OTHER] == (which == 0 ? 177 : 185), "%s hack split %d/%d", nm, hc[0], hc[4]);
+    { int xr[OG_GROUPS] = {0}, xh[OG_GROUPS] = {0};                            /* extras of every map: retail vs hack */
+      memcpy(b2, buf, 20000); memcpy(b3, b3, 1);
+      for (int q = 0; q < nmap; q++) {
+        int kk = ml_map_extras(&c, b2, q, 0); const MlRow* er = ml_rows(&c, b2, &n);
+        for (int j = 0; j < kk; j++) xr[ML_ROW_GROUP(&er[n + j])]++;
+        kk = ml_map_extras(&h, b3, q, 0); er = ml_rows(&h, b3, &hn);
+        for (int j = 0; j < kk; j++) xh[ML_ROW_GROUP(&er[hn + j])]++;
+      }
+      printf("  extras groups retail %d/%d/%d/%d/%d hack %d/%d/%d/%d/%d\n", xr[0], xr[1], xr[2], xr[3], xr[4], xh[0], xh[1], xh[2], xh[3], xh[4]);
+      CHECK(xr[OG_POKEMON] + xr[OG_TREES] > 0 && xh[OG_POKEMON] + xh[OG_TREES] + xh[OG_DOLLS] == 0 && xh[OG_OTHER] > 0, "%s extras follow the hack fallback", nm); }
     CHECK(hc[OG_OTHER] > 0 && hc[OG_PEOPLE] > 0 && hn == n, "%s hack: both groups used, same rows", nm);
   }
   fclose(f);
 }
 
 int main(int argc, char** argv) {
-  test_tables(); test_tabs(); test_kinds();
+  test_tables(); test_tabs(); test_gate(); test_kinds();
   static uint8_t buf[20000] __attribute__((aligned(4)));
   int tested = 0;
   for (int i = 1; i < argc; i++) {
