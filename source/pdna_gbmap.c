@@ -20,6 +20,7 @@
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist1.h"   /* P472-M2-B: the Gen-1 map lists */
 #include "pdna_gen12.h"       /* gb12_arena_tail/gb12_arena_tail_release, gb_persist */
+#include "pdna_gbregion.h"     /* P472-Z1-C: the region view above the 1/4 level */
 #include "pdna_origin_art.h"  /* PDNA_GEN1                                    */
 #include "pdna_app.h"         /* msg_wait, app_gb_rom_path, app_current_save_*, app_confirm */
 #include "gb_art_source.h"    /* GB_ROM_PATH_MAX, gb_rom_path_beside          */
@@ -968,6 +969,32 @@ static bool gbjump_next(GbJump* j, int cx, int cy, int* tx, int* ty) {
   return true;
 }
 
+/* P472-Z1-C: L at the 1/4 level climbs to the region rung (Gen 3's ladder, pdna_map.c ZL): the Town Map. True when this press is
+ * that climb. The zoom ladder's own refusal at the far end stays for every other level and for the stretched view. */
+static bool gbmap_at_region_rung(const GbMapState* st) {
+  return gb_scale_mode == 0 && st->zlv >= GBMAP_ZMAX && gbrgn_next_level(st->zlv, false) == GBRGN_LEVEL_REGION;
+}
+
+/* P472-Z1-C: the region view. It borrows the zoom cache's bytes (the shell's tile source) and gives them back reset: the 1/4 level
+ * repaints on return. A pick shows that map view-only: the cursor lands on its middle block. Browsing only, nothing is written. */
+static void __attribute__((noinline)) gbmap_region_view(GbScreen* gs, GbMapState* st, uint8_t* maptiles, GbJump* cj,
+                                                          const char* const legend[4], int* cbx, int* cby) {
+  GbRgnPick pk; memset(&pk, 0, sizeof pk);
+  int r = gbregion_run(gs, 1, st->g.read, st->g.ctx, st->g.size, 0, st->hdr.map_id, 0, st->zc.tiles, &pk);
+  gbscr_set_legend(gs, legend);
+  if (r == GBRGN_FAIL) { snd_deny(); }
+  else if (r == GBRGN_JUMP) {
+    GbMap1Header nh;
+    if (pk.a == st->hdr.map_id || (rgm1_header(&st->g, pk.a, &nh) && gbmap_switch_map(gs, st, maptiles, &nh))) {
+      *cbx = st->hdr.width / 2; *cby = st->hdr.height / 2;
+      cj->cur_map = st->hdr.map_id;
+      cj->at_home = (cj->cur_map == cj->home_map && *cbx == cj->home_x && *cby == cj->home_y);
+    } else snd_deny();
+  } else snd_back();
+  gbmap_set_level(gs, st, maptiles, GBMAP_ZMAX, *cbx, *cby);   /* resets the zoom cache the region view used and repaints */
+  gbscr_mark_all_dirty(gs);
+}
+
 /* Pan just enough to keep the block (cx,cy) inside the viewport. */
 static void gbmap_follow(GbScreen* gs, GbMapState* st, uint8_t* maptiles, int cx, int cy) {
   int nvbx = st->vbx, nvby = st->vby;
@@ -1225,6 +1252,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
       if (k & KEY_B) break;
       /* P472-M1: L zooms out, R zooms in (pdna_map.c :1745-1800); SEL jumps home/away (:1996-2021).
        * Before this lane L/R/SEL all toggled SIZE. */
+      if ((k & KEY_L) && gbmap_at_region_rung(&st)) { gbmap_region_view(&gs, &st, maptiles, &cjump, kLegendPlain, &cur_bx, &cur_by); continue; }
       if (k & (KEY_L | KEY_R)) { gbmap_zoom(&gs, &st, maptiles, (k & KEY_R) != 0, cur_bx, cur_by); continue; }
 
       if (k & KEY_A) {

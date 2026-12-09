@@ -198,8 +198,9 @@
 # P472-M1 part B (2026-12-08): +2 count-only declarations, gbml2_scan's progress callback and rgm2_trainer's two register-dispatch read sites (both declared at the file end); artless 67 -> 69 (measured).
 # P472-B1-A (2026-12-08): +2 count-only callers (rgm1_header_raw, rgm1x_open second site); artless 69 -> 71 (measured).
 # P472-M2-B (2026-12-09): +1 count-only caller (the Gen-1 lists twin); artless 71 -> 72 (measured), delta artless 74 -> 75.
-count-only-max 72 variant=nor artless=1
-count-only-max 64 variant=nor
+# P472-Z1-C (2026-12-09): +2 count-only callers (rg_load_region, scan_one@rom_gbtown: both dispatch through a parameter); delta artless 75 -> 77 (measured), the other three lines +2 (inferred, not built).
+count-only-max 74 variant=nor artless=1
+count-only-max 66 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
 # variant -- nor/nor-artless/sd are untouched by this lane, hence only this one line
@@ -211,12 +212,12 @@ count-only-max 64 variant=nor
 # beyond that, dex_page_begin_call (the pre-existing delta-only site #208 already
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
-count-only-max 66 variant=delta
+count-only-max 68 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
 # P472-B1-A (2026-12-08): +2 (rgm1_header_raw, rgm1x_open second site) on the delta artless build too; 72 -> 74 (measured by make delta-artless).
-count-only-max 75 variant=delta artless=1
+count-only-max 77 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -1272,13 +1273,14 @@ scan_one.constprop.0@rom_gbmap argsites=1 -> cb_banks cb_hdr cb_ts
 RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info -> gbmap2_sd_read fused_gb_slice_read
 # P472-M1 part B: the Gen-2 flag readers (rom_gbmap2.c) and the lists' row scanner (gb_maplist2.c) read through the same RomGbMap2.read.
 # P472-B2-A: the seam's tileset reload (gbmap2_load_tileset) and the cross-map writer's ROM reads (rgm2_object_event, rgm2_scene_ptr, reached from gbmap2_xbuild) read through the same RomGbMap2.read.
-RomGbMap2.read @0 in rgm2_itemball,rgm2_trainer_flag,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0,gbmap2_load_tileset,rgm2_object_event,rgm2_scene_ptr -> gbmap2_sd_read fused_gb_slice_read
+# P472-Z1-C: the Gen-2 region view's map<->landmark lookups (g2_group_base, gbrgn2_*) read through it too (merged 2026-12-09).
+RomGbMap2.read @0 in rgm2_itemball,rgm2_trainer_flag,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0,gbmap2_load_tileset,rgm2_object_event,rgm2_scene_ptr,g2_group_base,gbrgn2_landmark_of_map,gbrgn2_map_of_landmark.part.0 -> gbmap2_sd_read fused_gb_slice_read
 # rom_gbmap2.c's OWN file-local `scan_one()` (called 3 times inside rgm2_open, for the
 # 3 code anchors) is NOT inlined/constprop'd per callback here (unlike rom_gbmap.c's
 # 3 constprop clones) -- one shared `scan_one` symbol dispatches through its own
 # Scan.read@0 field AND the `cb(w + i)` ScanCb callback parameter (cb_a1/cb_a2/cb_a3).
-Scan.read @0 in scan_one -> gbmap2_sd_read fused_gb_slice_read
-scan_one argsites=1 -> cb_a1 cb_a2 cb_a3 cb_palmap cb_env1 cb_env2 cb_scene cb_spr_copy cb_spr_fn
+Scan.read @0 in scan_one@rom_gbmap2 -> gbmap2_sd_read fused_gb_slice_read
+scan_one@rom_gbmap2 argsites=1 -> cb_a1 cb_a2 cb_a3 cb_palmap cb_env1 cb_env2 cb_scene cb_spr_copy cb_spr_fn
 
 # BACKLOG #91 M1-G2 colour (Step 7): rom_gbmap2.c's colour anchors/resolve
 # functions dispatch through their own GbReadFn `read` PARAMETER (not a
@@ -2332,3 +2334,10 @@ rgm1x_open argsites=4 -> gbmap_sd_read fused_gb_slice_read
 # P472-M2-B (2026-12-09): the Gen-1 lists scanner twin. gbml1_scan's progress callback; rgm1x_hidden (6 sites) and rgm1x_toggles (1 site) read through the register-held RomGbMap1X read.
 gbml1_scan argsites=1 -> g1l_progress
 RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles -> gbmap_sd_read fused_gb_slice_read
+
+
+# P472-Z1-C: rom_gbtown.c / pdna_gbregion.c GbReadFn dispatch (t->read / g->read / read param).
+# Same targets as RomGbMap2.read above: the SD reader or the fused slice reader.
+RomGbTown.read @0 in rd@rom_gbtown,rgt_open,rgt1_entry,rgt2_landmark,g1_rle,gbrgn1_nodes -> gbmap_sd_read gbmap2_sd_read fused_gb_slice_read
+rg_load_region.isra.0 argsites=1 -> gbmap_sd_read gbmap2_sd_read fused_gb_slice_read
+scan_one@rom_gbtown argsites=1 -> cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
