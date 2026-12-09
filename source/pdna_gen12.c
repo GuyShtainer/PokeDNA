@@ -2122,7 +2122,7 @@ gb_release_confirm(uint8_t gen, const uint8_t* list, int box, int slot) {
   ui_truncate(l1, name[0] ? name : PDNA_GBEDIT_RELEASE_FALLBACK, 12);
   /* P472 L1 (AU1-15): Gen 3's release confirm says "Deleted permanently." (pdna_main.c app_release); the name stays and the
    * permanence rides the same wrapped line (the 2 x 184 px panel wraps a 12-column name + this tail onto two lines). */
-  _Static_assert(sizeof(l1) >= 12 + sizeof(k_gb_release_perm), "l1 holds a 12-column name plus the permanence tail");
+  _Static_assert(sizeof(l1) >= 12 * 3 + sizeof(k_gb_release_perm), "l1 holds 12 UTF-8 columns (3 bytes each, worst case) plus the permanence tail");
   strcat(l1, k_gb_release_perm);
   return app_confirm(PDNA_GBEDIT_RELEASE_TITLE, l1);
 }

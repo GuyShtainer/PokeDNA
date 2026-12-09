@@ -1,7 +1,7 @@
 /* Host test for P472-M1 part B: the Gen-2 whole-game map lists (gb_maplist2) on the user's REAL Gold and Crystal
  * dumps, plus Gen 3's own ml_filter / ml_state_word / ml_sw_kind run unchanged on the rows. A missing ROM SKIPs.
  * Counts are pinned to the independent symbol-file oracle of host_romgbmap2_test.c (138 balls / 319 trainers /
- * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal).
+ * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal; people +71 / +74 trainer own flags = 321 / 371).
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c source/gb_maplist2.c source/rom_gbmap2.c \
  *      source/rom_gbmap.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c \
@@ -87,6 +87,17 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
     if (r->shared != (same - 1 > 255 ? 255 : same - 1)) bad_shared++;
     if (r->shared) shared_rows++;
   }
+  /* every PEOPLE row's flag is the object's OWN flag (rgm2_object_flag), not a trainer's defeat flag (FX2 D3) */
+  int bad_people = 0, people_rows = 0;
+  for (int i = 0; i < n; i++) {
+    const MlRow* r = &L.rows[i];
+    if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) continue;
+    people_rows++;
+    GbMap2Events ev; uint16_t fl = 0; uint8_t ty = 0;
+    const MlMap* mp = &L.maps[r->map];
+    if (!rgm2_events(&g, mp->group, mp->num, &ev) || !rgm2_object_flag(&g, &ev, (uint8_t)r->idx, &fl, &ty) || fl != r->flag) bad_people++;
+  }
+  chk(name, "every PEOPLE row's flag == rgm2_object_flag of its object", bad_people == 0 && people_rows == people);
   chk(name, "every row is ML_C_PLAIN", bad_class == 0);
   chk(name, "every row's map is in the table", bad_map == 0);
   chk(name, "every flag inside the save's region", bad_flag == 0);
@@ -145,8 +156,8 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
 }
 
 int main(void) {
-  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 250);
-  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 297);
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321);
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371);
   if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_gbmaplist2_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;

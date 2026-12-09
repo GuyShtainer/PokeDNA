@@ -90,6 +90,7 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
     } else if (type == ROM_GBMAP2_TYPE_TRAINER) {
       if (rgm2_trainer(g, ev, i, &flag, &tg, &ti)) {
         if (!add_row(L, mi, ML_LIST_TRAINERS, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i)) return false;
+        if (own != ROM_GBMAP2_NOFLAG && !add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;   /* the trainer's own hide flag, as Gen 3 lists it */
       } else if (own != ROM_GBMAP2_NOFLAG) {             /* a trainer-typed object with no header (home-bank script): a person */
         if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;
       }

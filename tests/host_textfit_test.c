@@ -339,6 +339,8 @@ int main(void) {
   chk("yard note", PDNA_DCY_TEXT_X, DC_PANEL_W, pwidth("Both Day-Care slots are full."), "Both Day-Care slots are full.");
   chk("yard note", PDNA_DCY_TEXT_X, DC_PANEL_W, pwidth("The Day-Care holds 2 Pokemon."), "The Day-Care holds 2 Pokemon.");
   P(PDNA_DCY_HINT_PAIR, 4);
+  P("Lady (empty)  " PDNA_DCY_HINT_PAIR, 4);          /* F5: the empty-slot footer, worst slot name */
+  P("Boarder (empty)  A menu  B back", 4);
   P(PDNA_DCY_HINT_PUT, 4);
   /* the Settings screen's own one-liner about them (drawn there, checked here with
    * its neighbours) */
@@ -668,7 +670,7 @@ int main(void) {
   T(PDNA_GBTR_FALLBACK_TITLE, 4);
   /* P472 FX-S: plain bag/pack footer and right-aligned pocket title
    * (ui_ptext_right at 236; must start clear of the left title, ~x=108). */
-  T("A edit  SEL pocket  B save", 4);
+  T("A edit  L/R pocket  B save", 4);
   PF("PC ITEM STORE (999)", 108, 236 - 108);
   PF("KEY ITEMS (999)", 108, 236 - 108);
   PF("TM/HM (999)", 108, 236 - 108);

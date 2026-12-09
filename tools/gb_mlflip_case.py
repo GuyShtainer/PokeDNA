@@ -14,6 +14,9 @@ proves, on the real Gold and Crystal saves, what the screen's write does to the 
   3. the game's own wEventFlags holds the new bit after a real Continue boot, and the control
      (the untouched save) reads the old value.
 
+Both directions run: the corpus save flips the way its own bit allows (the CLEAR pass when the
+flag is set), and a SET pass runs on a copy whose bit was pre-cleared by `flagset IDX 0`.
+
 NOT proven here (owed to the X4 wave-3 walk case): that the ball's object disappears when the
 player walks into Route 29. The flag-to-object link is the game's own wObjectMasks logic and is
 read by the lists screen's reader (rgm2_itemball), which the host test pins against the ROM.
@@ -24,6 +27,7 @@ signature as run_flags_case. The main loop adds the call line next to run_flags_
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import gb_retail_gate as g
 
@@ -31,51 +35,80 @@ ROUTE29_POTION_INDEX = 1709          # constants/event_flags.asm, identical in G
 CASE = "mlflip (P472-M1, EVENT_ROUTE_29_POTION)"
 
 
-def run_mlflip_case(name, info, rom, sav, work, binary, python, vendor, tally):
-    if info["gen"] != 2:
-        tally.skip_case(CASE, "Gen 1 map lists are a different lane")
-        return
-    idx = ROUTE29_POTION_INDEX
-    byte_off = g.SAV_FLAGS_FILE_BASE[name] + (idx // 8)
-    region = range(g.SAV_FLAGS_FILE_BASE[name], g.SAV_FLAGS_FILE_BASE[name] + 256)
-    bit = idx % 8
-    raw = sav.read_bytes()
-    cur = (raw[byte_off] >> bit) & 1
-    want = 0 if cur else 1               # flip the other way: never a vacuous no-op
+def _flip_pass(label: str, name: str, rom: Path, src: Path, work: Path, binary: Path, python: str,
+               vendor: Path, tally: Any, idx: int, want: int) -> None:
+    """Flip flag `idx` of `src` to `want`, check the diff is that one bit, and boot edited and control.
 
-    edited = work / "mlflip.sav"
-    rc, out, err = g.run_surgery(binary, sav, edited, [["flagset", str(idx), str(want)]])
+    Records one tally row named CASE + label. Returns nothing; every failure is a recorded FAIL.
+    The control (src) must read the old value and the edited save the new one in WRAM.
+    """
+    case = f"{CASE} {label}"
+    base = g.SAV_FLAGS_FILE_BASE[name]
+    byte_off = base + (idx // 8)
+    region = range(base, base + 256)
+    bit = idx % 8
+    raw = src.read_bytes()
+    cur = (raw[byte_off] >> bit) & 1
+    if cur == want:
+        tally.record(case, False, f"vacuous pass: the bit is already {want}")
+        return
+    edited = work / f"mlflip_{label}.sav"
+    rc, _out, err = g.run_surgery(binary, src, edited, [["flagset", str(idx), str(want)]])
     if rc != 0:
-        tally.record(CASE, False, f"surgery refused: {err.strip()}")
+        tally.record(case, False, f"surgery refused: {err.strip()}")
         return
     new = edited.read_bytes()
     if len(new) != len(raw):
-        tally.record(CASE, False, f"size changed {len(raw)} -> {len(new)}")
+        tally.record(case, False, f"size changed {len(raw)} -> {len(new)}")
         return
     diff = [i for i in range(len(raw)) if raw[i] != new[i]]
     in_region = [i for i in diff if i in region]
     one_bit = in_region == [byte_off] and (raw[byte_off] ^ new[byte_off]) == (1 << bit)
     if not diff or not one_bit or len(diff) > 8:
-        tally.record(CASE, False,
+        tally.record(case, False,
                      f"diff check: {len(diff)} bytes changed, in flag region {in_region} "
                      f"(want exactly [{byte_off:#x}] xor {1 << bit:#x}, <= 8 total incl. checksums)")
         return
 
     addr = g.EVENT_FLAGS_WRAM[name] + (idx // 8)
     results = {}
-    for label, path, expect in (("edited", edited, want), ("control", sav, cur)):
-        rc, rep, o, e = g.boot(python, rom, path, work / f"mlflip_{label}", vendor,
-                               work / f"mlflip_{label}.json",
-                               extra_args=["--expect", "accept", "--read-mem", f"{addr:#06x}:1"])
+    for tag, path, expect in (("edited", edited, want), ("control", src, cur)):
+        rc, rep, _o, e = g.boot(python, rom, path, work / f"mlflip_{label}_{tag}", vendor,
+                                work / f"mlflip_{label}_{tag}.json",
+                                extra_args=["--expect", "accept", "--read-mem", f"{addr:#06x}:1"])
         mem = rep.get("mem") or {}
         h = mem.get(f"{addr:#06x}")
         v = int(h, 16) if isinstance(h, str) else None
         got = None if v is None else (v >> bit) & 1
-        results[label] = (rc == 0 and bool(mem.get("svbk_ok", True)) and got == expect,
-                          f"{label}: verdict={rep.get('verdict')} {addr:#06x}={h!r} bit={got} want={expect}"
-                          + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
+        results[tag] = (rc == 0 and bool(mem.get("svbk_ok", True)) and got == expect,
+                        f"{tag}: verdict={rep.get('verdict')} {addr:#06x}={h!r} bit={got} want={expect}"
+                        + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
     ok = all(r[0] for r in results.values())
-    tally.record(CASE, ok,
+    tally.record(case, ok,
                  f"index={idx} file byte {byte_off:#x} bit {bit} changed bytes={len(diff)} "
                  f"(flag region: only that one) | " + " | ".join(r[1] for r in results.values())
                  + " | walk into Route 29 owed to X4 wave 3")
+
+
+def run_mlflip_case(name: str, info: dict, rom: Path, sav: Path, work: Path, binary: Path, python: str,
+                    vendor: Path, tally: Any) -> None:
+    """Run the Gen-2 map-lists flag-flip case on one game: a pass on the corpus save, then a SET pass.
+
+    Gen 1 is skipped (a different lane). The first pass flips the corpus bit the other way (never a
+    no-op); the SET pass pre-clears the bit on a copy (`flagset IDX 0`), then flips it to 1 and boots
+    both. Results go to `tally` (one record per pass); nothing is returned.
+    """
+    if info["gen"] != 2:
+        tally.skip_case(CASE, "Gen 1 map lists are a different lane")
+        return
+    idx = ROUTE29_POTION_INDEX
+    bit = idx % 8
+    raw = sav.read_bytes()
+    cur = (raw[g.SAV_FLAGS_FILE_BASE[name] + idx // 8] >> bit) & 1
+    _flip_pass("corpus", name, rom, sav, work, binary, python, vendor, tally, idx, 0 if cur else 1)
+    pre = work / "mlflip_pre.sav"
+    rc, _out, err = g.run_surgery(binary, sav, pre, [["flagset", str(idx), "0"]])
+    if rc != 0:
+        tally.record(f"{CASE} set", False, f"could not pre-clear the bit: {err.strip()}")
+        return
+    _flip_pass("set", name, rom, pre, work, binary, python, vendor, tally, idx, 1)

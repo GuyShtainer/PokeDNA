@@ -157,19 +157,16 @@ static bool pdna_gbpack_plain(GbBag* bag, GbGame game, bool can_edit, const char
     for (int i = 0; i < vis && top + i < total; i++)
       gbpack_row_paint(bag, pocket, top + i, row_y0 + i * 9, top + i == sel);
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, can_edit ? "A edit  SEL pocket  B save" : app_gb_readonly_footer());
+    ui_text(4, 152, UI_DIM, can_edit ? "A edit  L/R pocket  B save" : app_gb_readonly_footer());
 
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_A | KEY_B | KEY_START);
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B | KEY_START);
     if (k & KEY_B) return true;
-    if (k & KEY_SELECT) {   /* Gen 3 order: the four pockets, then the PC, then round */
-      if (in_pc) { in_pc = false; pcyc = 0; }
-      else if (pcyc == 3) in_pc = true;
-      else pcyc++;
-      sel = 0; top = 0; continue;
-    }
     if (k & KEY_START) { in_pc = !in_pc; sel = 0; top = 0; continue; }
-    if (k & (KEY_LEFT | KEY_RIGHT)) {
-      if (!in_pc) pcyc = (k & KEY_RIGHT) ? (pcyc + 1) % 4 : (pcyc + 3) % 4;
+    if (k & (KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R)) {   /* Gen 3's pocket cycle (pdna_bag.c): the four pockets, then the PC, then round; SELECT is not a pocket key */
+      int c5 = in_pc ? 4 : pcyc;
+      c5 = (c5 + ((k & (KEY_RIGHT | KEY_R)) ? 1 : 4)) % 5;
+      in_pc = (c5 == 4);
+      if (!in_pc) pcyc = c5;
       sel = 0; top = 0; continue;
     }
     if (total > 0 && (k & KEY_UP))        sel = (sel > 0) ? sel - 1 : total - 1;
@@ -434,7 +431,7 @@ static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool 
     u16 k = 0;
     for (;;) {
       s_vsync();
-      k = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B |
+      k = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B |
                   KEY_SELECT | KEY_START);
       if (k) break;
     }
@@ -442,7 +439,7 @@ static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool 
     else if (k & KEY_A) snd_ok();
     else if (k & KEY_B) snd_back();
 
-    if (k & KEY_SELECT) { gbscr_toggle_scale(gs); continue; }
+    if (k & KEY_SELECT) { gbscr_toggle_scale(gs); continue; }   /* SIZE: SELECT is the shell's 1:1 <-> stretched toggle; pockets are LEFT/RIGHT and L/R */
     if (k & KEY_B) {
       if (g2_pack_swap_active) {
         g2_pack_swap_active = false;
@@ -454,16 +451,18 @@ static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool 
     }
 
     int total = g2pack_row_total(bag, pocket);
-    if (k & (KEY_LEFT | KEY_RIGHT)) {
-      if (!in_pc) {
-        cyc = (k & KEY_RIGHT) ? (cyc + 1) % 4 : (cyc + 3) % 4;
-        pocket = kUiPocket[cyc];
-        sel = 0; top = 0;
-        g2_pack_swap_active = false;
-        g2pack_pic_column(gs, cyc, in_pc, female);
-        g2pack_paint_list(gs, bag, pocket, top, sel);
-        gbscr_mark_all_dirty(gs);
-      }
+    if (k & (KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R)) {   /* Gen 3's pocket cycle (pdna_bag.c): the four pockets, then the PC, then round */
+      int c5 = in_pc ? 4 : cyc;
+      c5 = (c5 + ((k & (KEY_RIGHT | KEY_R)) ? 1 : 4)) % 5;
+      in_pc = (c5 == 4);
+      if (!in_pc) cyc = c5;
+      pocket = in_pc ? GBB_POCKET_PC : kUiPocket[cyc];
+      sel = 0; top = 0;
+      g2_pack_swap_active = false;
+      g2pack_pic_column(gs, cyc, in_pc, female);
+      g2pack_desc_label(gs, in_pc);
+      g2pack_paint_list(gs, bag, pocket, top, sel);
+      gbscr_mark_all_dirty(gs);
       continue;
     }
     if (k & KEY_START) {
