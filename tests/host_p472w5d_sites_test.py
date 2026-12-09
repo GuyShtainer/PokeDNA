@@ -53,6 +53,8 @@ for gen, f, pre, sw, paint in (("Gen 1", "pdna_gbmap.c", "gbmap", "gbmap_switch_
     pbody = nocomment(body(paint, t))
     check(not pbody or not re.search(r"gbplace_name|rgt_|rgt1_|rgt2_|gbrgn2_|f_read|->read\(", pbody), f"{gen}: paint makes no ROM or name-table call")
     check("'~'" in pb and "0xE8u" in pb, f"{gen}: a truncated name ends in the dot glyph cell")
+    check(re.search(r"gbscr_text_cols\(PDNA_GEN\d, st->pl\) - 1, 0, GBSCR_SRC_FONT, 0xE8u", pb) is not None, f"{gen}: the dot overwrites the '~' blank cell (no gap)")
+    check(re.search(r"gbplace_name\([^;]*, GBSCR_COLS, st->pl\)", ps) is not None, f"{gen}: the HUD asks for its whole 20-cell row")
     check(re.search(r"return h->st->pl;", t) is not None, f"{gen}: the panel place hook returns st->pl")
     check(f"{pre}_vmin_x" in swb or f"{pre}_vmin_x(st)" in t[t.find(sw):t.find(sw) + 6000], f"{gen}: switch_map starts the viewport at vmin")
     check(re.search(pre + r"_vmin_x\(const \w+\* st\) \{ return st->zlv > 0 && st->\w+\.width\s*< st->bw \? -\(\(st->bw - st->\w+\.width\)\s*/ 2\) : 0; \}", t) is not None,
@@ -65,12 +67,17 @@ g2 = T["pdna_gbmap2.c"]
 check("uint8_t* meta_cache = tail + (shell_need - scratch_len);" in g2 and "uint8_t* meta_cache = tail;" not in g2, "meta_cache is past the shell font")
 check("GBMAP2_META_CACHE_BYTES <= ROM_GBUI_SCRATCH_MIN" in g2, "the static assert pins the cache size to the scratch")
 print("Helper:")
+H = (SRCDIR / "pdna_gbplace.h").read_text()
+check("#define GBPLACE_GLYPHS 20" in H, "GBPLACE_GLYPHS is the HUD row (20)")
+check(re.search(r"#define GBPLACE_BUF\s+(\d+)", H) is not None and int(re.search(r"#define GBPLACE_BUF\s+(\d+)", H).group(1)) >= 24, "GBPLACE_BUF holds 20 glyphs plus accents")
+check("room" in T["pdna_gbplace.c"] and "bool cut = n > room;" in T["pdna_gbplace.c"] and "n = (uint8_t)(room - 1u)" in T["pdna_gbplace.c"], "the cut is at the caller's room, not a fixed 12")
+check("n > GBPLACE_GLYPHS" not in T["pdna_gbplace.c"], "no fixed 12-glyph cut remains")
 check("0x7F" in T["pdna_gbplace.c"] and "0x1F" in T["pdna_gbplace.c"], "gbplace_name maps the Gold word gap 0x1F to a blank cell")
 
 MUTANTS = {
     "gen1-no-place-resolve-on-switch": ("pdna_gbmap.c", "gbmap_place_set(st);", "(void)0;"),
     "gen2-no-place-resolve-on-switch": ("pdna_gbmap2.c", "gbmap2_place_set(st);", "(void)0;"),
-    "gen1-hud-reads-rom-in-paint": ("pdna_gbmap.c", "gbscr_text(gs, 0, 0, st->pl)", "gbscr_text(gs, 0, 0, (gbplace_name(&st->tn, 0, 1, st->hdr.map_id, 0, st->pl), st->pl))"),
+    "gen1-hud-reads-rom-in-paint": ("pdna_gbmap.c", "gbscr_text(gs, 0, 0, st->pl)", "gbscr_text(gs, 0, 0, (gbplace_name(&st->tn, 0, 1, st->hdr.map_id, 0, GBSCR_COLS, st->pl), st->pl))"),
     "gen1-no-number-fallback": ("pdna_gbmap.c", "siprintf(st->pl, k_gbm_hud_fmt, (unsigned)st->hdr.map_id)", "(void)0"),
     "gen2-meta-cache-over-font": ("pdna_gbmap2.c", "uint8_t* meta_cache = tail + (shell_need - scratch_len);", "uint8_t* meta_cache = tail;"),
     "gen2-no-centring": ("pdna_gbmap2.c", "static int gbmap2_vmin_x(const GbMap2State* st) { return st->zlv > 0 && st->map.width  < st->bw ? -((st->bw - st->map.width)  / 2) : 0; }",
@@ -79,7 +86,12 @@ MUTANTS = {
                          "static int gbmap_vmin_x(const GbMapState* st) { return 0; }"),
     "gen2-no-hint-clip": ("pdna_gbmap2.c", "if (y1 > hy0 && y0 < hy0) y1 = hy0;", ""),
     "gen1-no-hint-clip-cursor": ("pdna_gbmap.c", "if (cy1 > hy0 && cy0 < hy0) cy1 = hy0;", ""),
-    "gen2-no-tilde-dot": ("pdna_gbmap2.c", "if (strchr(st->pl, '~')) gbscr_cell(gs, gbscr_text_cols(PDNA_GEN2, st->pl), 0, GBSCR_SRC_FONT, 0xE8u);", ""),
+    "gen1-dot-after-gap": ("pdna_gbmap.c", "gbscr_text_cols(PDNA_GEN1, st->pl) - 1, 0, GBSCR_SRC_FONT", "gbscr_text_cols(PDNA_GEN1, st->pl), 0, GBSCR_SRC_FONT"),
+    "gen2-dot-after-gap": ("pdna_gbmap2.c", "gbscr_text_cols(PDNA_GEN2, st->pl) - 1, 0, GBSCR_SRC_FONT", "gbscr_text_cols(PDNA_GEN2, st->pl), 0, GBSCR_SRC_FONT"),
+    "gen1-hud-asks-12": ("pdna_gbmap.c", "st->hdr.map_id, 0, GBSCR_COLS, st->pl)", "st->hdr.map_id, 0, 12, st->pl)"),
+    "gen2-hud-asks-12": ("pdna_gbmap2.c", "st->map.number, GBSCR_COLS, st->pl)", "st->map.number, 12, st->pl)"),
+    "helper-fixed-cut": ("pdna_gbplace.c", "bool cut = n > room;", "bool cut = n > 12u;"),
+    "gen2-no-tilde-dot": ("pdna_gbmap2.c", "if (strchr(st->pl, '~')) gbscr_cell(gs, gbscr_text_cols(PDNA_GEN2, st->pl) - 1, 0, GBSCR_SRC_FONT, 0xE8u);", ""),
 }
 if "--mutants" in sys.argv:
     print("mutants:")
