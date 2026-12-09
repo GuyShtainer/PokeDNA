@@ -14,6 +14,7 @@
 #include "gb_fields.h"
 #include "pdna_gbscreen.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
+#include "pdna_gbmaplist1.h"   /* P472-M2-B: the Gen-1 map lists */
 #include "pdna_gen12.h"       /* gb12_arena_tail/gb12_arena_tail_release, gb_persist */
 #include "pdna_origin_art.h"  /* PDNA_GEN1                                    */
 #include "pdna_app.h"         /* msg_wait, app_gb_rom_path, app_current_save_*, app_confirm */
@@ -1013,6 +1014,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   out->gen = 1;
   out->err = PDNA_GBSCR_REASON_UNAVAILABLE;
   if (!s || s->gen != GB_GEN1) return;
+  out->lists = true;   /* P472-M2-B: START opens the map lists */
 
   uint32_t moff = gbf_off(GBF_G_RED, GBF_MAP_ID);
   uint32_t xoff = gbf_off(GBF_G_RED, GBF_POS_X);
@@ -1063,18 +1065,65 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   gb12_arena_tail_release();
 }
 
+/* P472-M2-B: the map lists. Opens the ROM and its located tables (scratch from the arena tail, released before the
+ * lists borrow the tail themselves), runs the lists screen with the ROM file still open, closes it. The GB-screen shell
+ * is closed and its arena tail released before this runs. true = a row's jump was taken (*aim filled; never yet on Gen 1). */
+static bool __attribute__((noinline)) gbmap1_lists(GbSession* s, bool can_edit, uint8_t cur_map, bool fresh, GbMlAim* aim) {
+  memset(aim, 0, sizeof *aim);
+  uint8_t* scratch = gb12_arena_tail(ROM_GBMAP_SCRATCH_MIN);
+  if (!scratch) return false;
+  RomGbMap1 g; memset(&g, 0, sizeof g);
+  RomGbMap1X x; memset(&x, 0, sizeof x);
+  bool located = false, jumped = false;
+#ifndef PDNA_DELTA
+  char path[GB_ROM_PATH_MAX];
+  FIL fil; memset(&fil, 0, sizeof fil);
+  if (gbmap_resolve_path(path, (int)sizeof path) && f_open(&fil, path, FA_READ) == FR_OK) {
+    FSIZE_t fsz = f_size(&fil);
+    uint32_t romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
+    located = rgm1_open(&g, gbmap_sd_read, &fil, romsz, scratch, ROM_GBMAP_SCRATCH_MIN) &&
+              rgm1x_open(&x, &g, scratch, ROM_GBMAP_SCRATCH_MIN);
+  }
+  gb12_arena_tail_release();
+  if (located) jumped = gbmaplist1_run(s, can_edit, &g, &x, cur_map, fresh, aim);
+  if (fil.obj.fs) f_close(&fil);
+#else
+  const uint8_t* base = 0; uint32_t romsz = 0;
+  FusedGbSlice slice = { 0, 0 };
+  if (fused_gb_rom(PDNA_GEN1, &base, &romsz)) {
+    slice.base = base; slice.size = romsz;
+    located = rgm1_open(&g, fused_gb_slice_read, &slice, romsz, scratch, ROM_GBMAP_SCRATCH_MIN) &&
+              rgm1x_open(&x, &g, scratch, ROM_GBMAP_SCRATCH_MIN);
+  }
+  gb12_arena_tail_release();
+  if (located) jumped = gbmaplist1_run(s, can_edit, &g, &x, cur_map, fresh, aim);
+#endif
+  if (!located) { snd_deny(); s_msg("MAP LISTS", UI_WARN, "This ROM could not be read.", 0); }
+  return jumped;
+}
+
 void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
   if (!s || s->gen != GB_GEN1) return;
-  /* P472-M1: the info page first (as Gen 3's); A opens the view, B in the view returns here, B on
-   * the page leaves. START has no lists on Gen 1 yet (the page refuses it). The bound is a guard,
-   * not a limit anyone reaches: each pass waits on a keypress. */
+  /* P472-M1: the info page first (as Gen 3's); A opens the view, START the map lists (M2-B), B in the view returns
+   * here, B on the page leaves. A lists jump would open the view view-only (like Gen 2's); the Gen-1 view takes no
+   * aim yet (B1-B), so the lists refuse START and no jump arrives. The bound is a guard, not a limit anyone reaches:
+   * each pass waits on a keypress. */
+  bool lists_seen = false;
   for (int visit = 0; visit < 1000; visit++) {
     GbMapInfo info;
     gbmap1_info(s, &info);
-    if (gbmapinfo_page(&info) != GBMAPINFO_VIEW) return;
+    int ans = gbmapinfo_page(&info);
+    GbMlAim aim; memset(&aim, 0, sizeof aim);
+    if (ans == GBMAPINFO_LISTS) {
+      (void)gbmap1_lists(s, can_edit, info.num, !lists_seen, &aim);
+      lists_seen = true;
+      continue;                                    /* back to the info page (no jump is ever taken yet) */
+    } else if (ans != GBMAPINFO_VIEW) {
+      return;
+    }
     Gb1Pick pick;
     memset(&pick, 0, sizeof pick);
-    gbmap1_view(s, can_edit, &pick);
+    gbmap1_view(s, can_edit && !aim.set, &pick);
     if (pick.want)
       gbmap_do_place(s, &pick);
   }
