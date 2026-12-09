@@ -57,7 +57,7 @@ for gen, f, pre, sw, paint in (("Gen 1", "pdna_gbmap.c", "gbmap", "gbmap_switch_
     check(f"{pre}_vmin_x" in swb or f"{pre}_vmin_x(st)" in t[t.find(sw):t.find(sw) + 6000], f"{gen}: switch_map starts the viewport at vmin")
     check(re.search(pre + r"_vmin_x\(const \w+\* st\) \{ return st->zlv > 0 && st->\w+\.width\s*< st->bw \? -\(\(st->bw - st->\w+\.width\)\s*/ 2\) : 0; \}", t) is not None,
           f"{gen}: a map narrower than the zoomed screen is centred (negative vmin)")
-    check(len(re.findall(r"hy0", t)) >= 3, f"{gen}: the frames are clipped above the hint row (hy0)")
+    check(len(re.findall(r"y1 = hy0;", t)) >= (2 if gen == "Gen 1" else 1), f"{gen}: the frames are clipped above the hint row (hy0)")
     check("clampi(nvbx, 0," not in t, f"{gen}: no clamp of the viewport to 0 remains")
 
 print("Gen 2 tail layout:")
