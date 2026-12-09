@@ -3040,6 +3040,11 @@ def run_game(name, info, rom, sav, scratch, binary, python, vendor, paste_rec_pa
     import gb_mlflip_case
     gb_mlflip_case.run_mlflip_case(name, info, rom, sav, work, binary, python, vendor, tally)
 
+    # ---- 2k3. P472-M2-B — the Gen-1 map lists' flag flip (g1l_flip -> gbfl_set_in over the toggle
+    # region): CLEAR and SET passes on a Continue boot; Gen 2 skips inside. Function-local import (circular). ----
+    import gb1_mlflip_case
+    gb1_mlflip_case.run_mlflip1_case(name, info, rom, sav, work, binary, python, vendor, tally)
+
     # ---- 2l. D6 (BACKLOG #88 review) — the COUNTERS tab's lucky-number show flag,
     # Gen 2 only (run_counter_case itself skips Gen 1) ----
     run_counter_case(name, info, rom, sav, work, binary, python, vendor, tally)

@@ -1711,6 +1711,7 @@ STRUCT_HEADERS = {
                                   # not a struct), so struct_field_offsets()'s lazy
                                   # `typedef struct {...} NAME;` match lands on the right body.
     "RomGbMap2": "rom_gbmap2.h",   # BACKLOG #91 M1-G2 -- same shape/reason as RomGbMap1 above.
+    "RomGbMap1X": "rom_gbmap.h",   # P472-M2-B: the Gen-1 extras reader (read hook at offset 0), same shape as RomGbMap1.
     "Br": "gb_sprite_codec.c",
     # BACKLOG #106 G4: these six used to be HAND_VERIFIED (None) escapes -- the OLD
     # lazy forward regex anchored on the FIRST `typedef struct {` in the file and
