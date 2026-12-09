@@ -7530,7 +7530,7 @@ static bool data_editor_tab(int only) {
         char hh[40]; siprintf(hh, "%s  (%d)", pocket == POCKET_COUNT ? PDNA_P471_PCITEMS : pk_pocket_name(pocket), pcap);
         ui_text(6, 15, UI_DIRCLR, hh);
         for (int i = 0; i < BAG_VIS && top + i < pcap; i++) bg_draw_row(pocket, top + i, 26 + i * 9, top + i == sel);
-        ui_text(4, 152, UI_DIM, "A edit  SEL pocket  B done");
+        ui_text(4, 152, UI_DIM, "A edit  L/R pocket  B done");
       } else if (sel != b_sel) {
         bg_row_repaint(pocket, top, b_sel, sel);
         bg_row_repaint(pocket, top, sel, sel);
@@ -7551,7 +7551,7 @@ static bool data_editor_tab(int only) {
       f_valid = true; f_top = top; f_fold = s_flags_folded; f_sel = sel;
     }
 
-    u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_A | KEY_B | KEY_SELECT);
+    u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_A | KEY_B | KEY_SELECT | KEY_LEFT | KEY_RIGHT);
     if (k & KEY_B) break;
     else if (!lock && (k & (KEY_L | KEY_R))) {   /* two tabs now: COUNTERS <-> FLAGS */
       snd_tab(); tab = (tab == 0) ? 2 : 0; sel = 0; top = 0; f_valid = false;
@@ -7584,7 +7584,8 @@ static bool data_editor_tab(int only) {
       }
     } else if (k & KEY_UP)   { if (sel > 0) sel--; }
     else if (k & KEY_DOWN)   sel++;
-    else if (tab == 1 && (k & KEY_SELECT)) { snd_tab(); pocket = (pocket + 1) % (POCKET_COUNT + 1); sel = top = 0; }
+    else if (tab == 1 && (k & (KEY_L | KEY_LEFT))) { snd_tab(); pocket = (pocket + POCKET_COUNT) % (POCKET_COUNT + 1); sel = top = 0; }   /* Guy 2026-12-08: L/R/LEFT/RIGHT, not SELECT */
+    else if (tab == 1 && (k & (KEY_R | KEY_RIGHT))) { snd_tab(); pocket = (pocket + 1) % (POCKET_COUNT + 1); sel = top = 0; }
     else if (k & KEY_A) {
       if (tab == 0) {                            /* edit money (0) / coins (1) / a counter */
         if (sel == 0) {

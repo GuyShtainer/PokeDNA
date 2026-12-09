@@ -8,7 +8,7 @@ proves each pin still has teeth on every run.
 
 Pins:
   1. bag_entry reaches decor_screen only under dc_cat_count(g_game) > 0 (RSE), and the Decor path ends in app_hold_sb1.
-  2. data_editor_tab's tab-1 SELECT cycle is POCKET_COUNT + 1 views (the PC view), bg_pc_edit handles the PC view and
+  2. data_editor_tab's tab-1 pocket cycle is POCKET_COUNT + 1 views (the PC view), bg_pc_edit handles the PC view and
      refuses key items with PDNA_P471_PCITEMS_KEY, and "none" on an empty slot returns false.
   3. pc_edit (ROM-art Bag) returns false on empty + none and starts a qty over 999 at 999.
 """
@@ -45,7 +45,7 @@ def check_all(main, bag):
 
     de = body(main, "data_editor_tab")
     need(re.search(r"pocket\s*=\s*\(pocket\s*\+\s*1\)\s*%\s*\(POCKET_COUNT\s*\+\s*1\)", de) is not None,
-         "the tab-1 SELECT cycle does not include the PC view (POCKET_COUNT + 1)")
+         "the tab-1 pocket cycle does not include the PC view (POCKET_COUNT + 1)")
     need(re.search(r"pocket\s*==\s*POCKET_COUNT\)\s*\{[^}]*bg_pc_edit\(sel\)", de) is not None,
          "the PC view does not edit through bg_pc_edit")
     pe = body(main, "bg_pc_edit")
@@ -68,7 +68,7 @@ def main():
         ("drop the RSE guard",
          lambda m, b: (m.replace("if (dc_cat_count(g_game) > 0) {", "if (1) {", 1), b)),
         ("drop the PC view from the cycle",
-         lambda m, b: (m.replace("% (POCKET_COUNT + 1); sel = top = 0;", "% POCKET_COUNT; sel = top = 0;", 1), b)),
+         lambda m, b: (m.replace("% (POCKET_COUNT + 1); sel = top = 0;", "% POCKET_COUNT; sel = top = 0;"), b)),   # all cycle lines (P472-G3BAG added the L/LEFT one)
         ("Decor path loses the save hold",
          lambda m, b: (m.replace('return app_hold_sb1("Decor");', "return true;", 1), b)),
         ("pc_edit saves a none on an empty slot",
