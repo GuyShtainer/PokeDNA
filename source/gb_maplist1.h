@@ -75,6 +75,9 @@ int gbml1_scan(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, void (*progres
  * the flag region (ML_ROW_FS), so the group NEVER rides there. */
 void gbml1_set_game(GbMl1* L, bool yellow);
 
+/* B509-L2: Yellow's ROM has the 249-id map table (Red/Blue 248: rom_gbmap.h num_maps), the one structural tell the located tables give. */
+bool gbml1_is_yellow(const RomGbMap1* g);
+
 /* B509: the People group (OG_*) of a row: its spare byte (0 = OG_PEOPLE for any row that is not a People row). */
 #define GBML1_ROW_GROUP(r) ((int)(r)->spare)
 

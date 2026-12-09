@@ -11,6 +11,7 @@
 #include "pdna_maplist.h"      /* maplist_open / MlOps                         */
 #include "gb_maplist2.h"       /* the row scanner (pure C)                     */
 #include "gb_flags_rw.h"       /* gbfl_get / gbfl_set                          */
+#include "gb_mlkeys.h"          /* B509-L2: gbml2_key_get / _set / _editable (list keys) */
 #include "gb_fields.h"
 #include "gb_item_names.h"     /* gb_item_label / GBIN_GEN2                    */
 #include "pdna_gen12.h"        /* gb12_arena_tail / gb_rollback / gb_hold_*    */
@@ -39,6 +40,8 @@ typedef struct {
   GbGame        game;
   bool          can_edit;
   bool          region_ok;     /* the event-flag region reads: without it nothing flips */
+  bool          daily_ok;      /* B509-L2: the daily region reads (a daily key flips only with it) */
+  int           nextra;        /* B509-L2: this map's FIXED extras written in the row tail rows[nrows ..] */
   bool          warned;        /* the CAUTION showed once this visit */
   GbMl2         L;
   int           ln;            /* length of the open list */
@@ -57,6 +60,14 @@ static void gml_progress(int done, int total, void* vp) {
   (void)ui_ptext_fit(PDNA_ML_TEXT_X, PDNA_ML_PROG_Y, PDNA_ML_TEXT_W, UI_TEXT, l);
 }
 
+/* The regions the flips write must read first: the event region, and the daily one (key >= GBML2_FLAGS). */
+static void gml_probe(Gml* c) {
+  uint8_t probe = 0;
+  uint32_t fo = gbf_off(c->game, GBF_EVENT_FLAGS_BASE_G2), dd = gbf_off(c->game, GBF_DAILY_FLAGS_G2);
+  c->region_ok = fo && gbs_read_field(c->s, fo, &probe, 1) == GBS_OK;
+  c->daily_ok = dd && gbs_read_field(c->s, dd, &probe, 1) == GBS_OK;
+}
+
 static bool gml_prepare(void* vc) {
   Gml* c = (Gml*)vc;
   if (c->L.nrows == 0) {                                  /* first open of the visit: scan */
@@ -73,12 +84,17 @@ static bool gml_prepare(void* vc) {
   c->this_map = -1;
   for (int i = 0; i < c->L.nmaps; i++)
     if (c->L.maps[i].group == c->cur_group && c->L.maps[i].num == c->cur_num) { c->this_map = i; break; }
+  c->nextra = c->this_map >= 0 && c->L.nrows > 0 ? gbml2_map_extras(c->g, &c->L, c->this_map, 0) : 0;
   return c->L.nrows > 0;
 }
 
 static int gml_count(void* vc, int list) { return gbml2_count(&((const Gml*)vc)->L, list); }
 
-static bool gml_rowflag(const Gml* c, const MlRow* r) { return gbfl_get(c->s, c->game, r->flag); }
+/* M5: a FIXED row never reads a flag (it is "always here"); every other row reads its KEY in its own region (event or daily). */
+static bool gml_rowflag(const Gml* c, const MlRow* r) {
+  if (ML_ROW_CLASS(r) == ML_C_FIXED) return false;
+  return gbml2_key_get(c->s, c->game, r->flag);
+}
 
 static int gml_marked(void* vc, int list) {
   const Gml* c = (const Gml*)vc;
@@ -88,7 +104,7 @@ static int gml_marked(void* vc, int list) {
   return n;
 }
 
-static bool gml_flag(void* vc, uint16_t flag) { const Gml* c = (const Gml*)vc; return gbfl_get(c->s, c->game, flag); }
+static bool gml_flag(void* vc, uint16_t flag) { const Gml* c = (const Gml*)vc; return gbml2_key_get(c->s, c->game, flag); }
 
 /* The row's name (no "!" marker: every Gen-2 row is plain) and its place. Pure reads of the scanned rows. */
 static void gml_name(const MlRow* r, int list, char* dst, int cap) {
@@ -113,7 +129,19 @@ static void gml_place(const Gml* c, const MlRow* r, char* dst, int cap) {
 static int gml_open_list(void* vc, int list, const MlFilter* f, const char* search) {
   Gml* c = (Gml*)vc;
   MlFilterEnv env = { gml_flag, c };
-  int n = ml_filter(c->L.rows, c->L.nrows, list, f, c->this_map, &env, c->L.lrows, c->L.rowcap);
+  /* B509: the People group is in MlRow.spare on Gen 2 (pack bits 5-7 are not a group here), so ml_filter runs with kind 0 and the
+   * kind is applied after. The tail rows (this map's FIXED extras) join only when the filter is "this map". */
+  MlFilter ff = *f;
+  const int kind = ff.kind;
+  ff.kind = 0;
+  const int nrows = (int)c->L.nrows + (ff.where == ML_WHERE_MAP && c->this_map >= 0 ? c->nextra : 0);
+  int n = ml_filter(c->L.rows, nrows, list, &ff, c->this_map, &env, c->L.lrows, c->L.rowcap);
+  if (kind > 0 && list == ML_LIST_PEOPLE && n > 0) {
+    int kept = 0;
+    for (int k = 0; k < n; k++)
+      if (GBML2_ROW_GROUP(&c->L.rows[c->L.lrows[k]]) == kind - 1) c->L.lrows[kept++] = c->L.lrows[k];
+    n = kept;
+  }
   if (search && search[0] && n > 0) {                      /* the name search needs no ROM read: names come from the rows */
     int kept = 0;
     char nm[32], pl[16];
@@ -188,6 +216,8 @@ static int gml_sw_kind(void* vc, int list, int k, int* shared) {
   if (k < 0 || k >= c->ln || !shared) return -1;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   *shared = (int)r->shared;
+  /* a Gold/Silver DAILY row (the daily region's offset is not measured yet) only explains, like a FIXED row */
+  if (ML_ROW_CLASS(r) == ML_C_GIFT && !gbml2_key_editable(c->game, r->flag)) return ML_SW_FIXED;
   return ml_sw_kind(list, ML_ROW_CLASS(r), gml_rowflag(c, r));
 }
 
@@ -198,16 +228,18 @@ static bool gml_flip(void* vc, int list, int k) {
   Gml* c = (Gml*)vc;
   if (!c->can_edit) return false;                          /* the gate sits here too, not only in the dialogs */
   if (k < 0 || k >= c->ln) return false;
-  if (!c->region_ok) {
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (ML_ROW_CLASS(r) == ML_C_FIXED) return false;          /* B2: a FIXED row has no flag; nothing to switch (never flag 0xFFFF) */
+  if (!gbml2_key_editable(c->game, r->flag)) return false;  /* a Gold/Silver daily key until its offset is measured */
+  if (!(r->flag >= GBML2_FLAGS ? c->daily_ok : c->region_ok)) {
     msg_wait(k_gml_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);
     return false;
   }
-  const MlRow* r = &c->L.rows[c->L.lrows[k]];
   if (!c->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2); c->warned = true; }
-  bool was = gbfl_get(c->s, c->game, r->flag);
-  if (gbfl_set(c->s, c->game, r->flag, !was) != GBS_OK) { gb_rollback(); ml_mask_clear(c->L.mask); snd_deny(); return false; }
+  bool was = gbml2_key_get(c->s, c->game, r->flag);
+  if (gbml2_key_set(c->s, c->game, r->flag, !was) != GBS_OK) { gb_rollback(); ml_mask_clear(c->L.mask); snd_deny(); return false; }
   if (!ml_mask_flip(c->L.mask, r->flag)) {                 /* cannot track it: put it back at once */
-    (void)gbfl_set(c->s, c->game, r->flag, was);
+    (void)gbml2_key_set(c->s, c->game, r->flag, was);
     return false;
   }
   log_line(k_gml_log_flip, (unsigned)r->flag, was ? "clear" : "set", list, k);
@@ -215,8 +247,10 @@ static bool gml_flip(void* vc, int list, int k) {
   return true;
 }
 
+static int gml_count_kind(void* vc, int list, int kind) { return gbml2_count_kind(&((const Gml*)vc)->L, list, kind); }
+
 static const MlOps k_gml_ops = { gml_prepare, gml_count, gml_marked, gml_open_list, gml_idx_buf, gml_row_text, gml_jump,
-                                 gml_can_edit, gml_why, gml_sw_kind, gml_flip };
+                                 gml_can_edit, gml_why, gml_sw_kind, gml_flip, gml_count_kind };
 
 /* The save's own flags are untouched until the first flip; every flip is in the image already. On close: ONE gbs_finish
  * for the whole visit; a refusal rolls the image back (gb_rollback) and says so; a decline of the plain-write confirm
@@ -246,10 +280,10 @@ bool gbmaplist_run(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur_
   c.s = s; c.g = g; c.can_edit = can_edit;
   c.game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
   c.cur_group = cur_group; c.cur_num = cur_num;
-  { uint8_t probe = 0; uint32_t fo = gbf_off(c.game, GBF_EVENT_FLAGS_BASE_G2);
-    c.region_ok = fo && gbs_read_field(s, fo, &probe, 1) == GBS_OK; }
+  gml_probe(&c);
   bool jumped = false;
   if (gbml2_layout(&c.L, tail, GB12_ARENA_TAIL_SLACK)) {
+    gbml2_set_game(&c.L, c.game == GBF_G_CRYSTAL);
     if (fresh) maplist_reset();
     jumped = maplist_open(&k_gml_ops, &c);
     gml_close_commit(&c);
@@ -276,9 +310,9 @@ int gbmaplist_panel(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur
   c.game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
   c.cur_group = cur_group; c.cur_num = cur_num;
   c.host = host; c.warned = *warned;      /* the CAUTION shows once per visit, shared with the view's own marker flips */
-  { uint8_t probe = 0; uint32_t fo = gbf_off(c.game, GBF_EVENT_FLAGS_BASE_G2);
-    c.region_ok = fo && gbs_read_field(s, fo, &probe, 1) == GBS_OK; }
+  gml_probe(&c);
   if (!gbml2_layout(&c.L, mem, memlen)) return MLP_FAIL;
+  gbml2_set_game(&c.L, c.game == GBF_G_CRYSTAL);
   if (fresh) maplist_reset();
   if (c.L.nrows == 0) {                                    /* the first scan: its progress line is Mode 3 (as Gen 3's first open) */
     env->leave(&c);
@@ -289,9 +323,7 @@ int gbmaplist_panel(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur
   int r = maplist_panel(&k_gml_ops, &c, env);
   *warned = c.warned;
   if (ml_mask_any(c.L.mask)) {
-    int n = 0;
-    for (int f = 0; f < (int)GBML2_FLAGS; f++)
-      if (c.L.mask[f >> 3] & (1u << (f & 7))) { if (n < cap) flags[n] = (uint16_t)f; n++; }
+    int n = gbml2_mask_export(c.L.mask, flags, cap);        /* B1: over GBML2_KEYS, so a daily key is exported too */
     if (n <= cap) *nflags = n;
     else { gml_close_commit(&c); *nflags = -1; }
   }

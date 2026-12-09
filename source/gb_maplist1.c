@@ -57,6 +57,8 @@ static bool add_row(GbMl1* L, uint16_t map, int list, unsigned fs, uint16_t flag
   return true;
 }
 
+bool gbml1_is_yellow(const RomGbMap1* g) { return g && g->ok && g->num_maps == 249u; }
+
 void gbml1_set_game(GbMl1* L, bool yellow) {
   if (L) L->gtab = (uint8_t)((yellow ? OG_T_YELLOW : OG_T_RB) + 1);
 }

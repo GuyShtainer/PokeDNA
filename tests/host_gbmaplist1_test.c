@@ -102,6 +102,7 @@ static void test_game(const Want* w) {
   GbMl1 L; RomGbMap1 g; RomGbMap1X x;
   const bool yellow = strcmp(w->file, "Yellow.gb") == 0;
   int n = scan(&m, &L, &g, &x, yellow);
+  chk(who, "gbml1_is_yellow tells the two ROMs apart (the map-table length)", gbml1_is_yellow(&g) == yellow && !gbml1_is_yellow(NULL));
   chk(who, "scan ok", n > 0);
   Got t = tally(&L);
   chk(who, "row count = sum of the lists", n == t.nrows && n == w->items + w->hidden + w->people + w->trainers);
