@@ -6,7 +6,7 @@
  * Besides the corpus: patched copies of the dump (a trainer script unlocated, the hidden shape broken), the row
  * region bits, an independent brute-force recount of `shared`, the overflow guard and the layout guards.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist1_test.c source/gb_maplist1.c source/rom_gbmap.c \
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist1_test.c source/gb_maplist1.c source/rom_gbmap.c source/obj_group.c \
  *      -o /tmp/hgbml1 && /tmp/hgbml1
  */
 #include <stdio.h>

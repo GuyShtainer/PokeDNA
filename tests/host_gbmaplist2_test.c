@@ -3,9 +3,14 @@
  * Counts are pinned to the independent symbol-file oracle of host_romgbmap2_test.c (138 balls / 319 trainers /
  * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal; people +71 / +74 trainer own flags = 321 / 371).
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c source/gb_maplist2.c source/rom_gbmap2.c \
- *      source/rom_gbmap.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/obj_group.c \
- *      source/data_tables.c source/gen3_flags.c source/gen3_items.c -o /tmp/hgbml2 && /tmp/hgbml2
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c \
+ *     source/gb_maplist2.c source/gb_mlkeys.c source/rom_gbmap2.c source/rom_gbmap.c source/rom_script.c \
+ *     source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/obj_group.c source/data_tables.c \
+ *     source/gen3_flags.c source/gen3_items.c source/gb_flags_rw.c source/gb_session.c source/gb_edit.c \
+ *     source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/item_map_g2g3.c \
+ *     source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gen3_to_gb.c source/gb_sidecar.c \
+ *     source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c \
+ *     source/gen3_daycare.c source/gb_fields.c source/gb_flags.c -o /tmp/hgbml2 && /tmp/hgbml2
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -13,6 +18,9 @@
 #include <stdlib.h>
 
 #include "gb_maplist2.h"
+#include "gb_mlkeys.h"
+#include "gb_flags_rw.h"
+#include "gen2_save.h"
 
 #define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
 #define ARENA 23712u   /* GB12_ARENA_TAIL_SLACK: the lists borrow the whole arena tail */
@@ -227,11 +235,59 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   free(m.buf);
 }
 
+
+/* B509-L2 (B1): the key helpers over a REAL save. A daily key reads/writes the daily region (Crystal 0x27AC, Gold 0x27D0), an event
+ * key the event region, a key past GBML2_KEYS nothing; a Gold/Silver daily write is refused until the offset is measured. */
+static uint8_t k_img[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], k_orig[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], k_scr[GBS_SCRATCH_BYTES];
+static void test_keys(const char* sav, const char* name, GbGame game, uint32_t daily_off) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, sav);
+  FILE* f = fopen(path, "rb");
+  if (!f) { printf("  [%s] keys SKIP (no save)\n", name); return; }
+  uint32_t n = (uint32_t)fread(k_img, 1, sizeof k_img, f); fclose(f);
+  memcpy(k_orig, k_img, n);
+  GbSession s;
+  if (gbs_open(&s, k_img, n, k_scr, sizeof k_scr) != GBS_OK) { chk(name, "keys: gbs_open", 0); return; }
+  const uint32_t ev_off = gbf_off(game, GBF_EVENT_FLAGS_BASE_G2);
+  chk(name, "daily field offset", gbf_off(game, GBF_DAILY_FLAGS_G2) == daily_off && gbf_len(game, GBF_DAILY_FLAGS_G2) == 2);
+  int bad = 0;
+  for (int b = 0; b < GBML2_DAILY_BITS; b++)
+    if (gbml2_key_get(&s, game, (uint16_t)(GBML2_DAILY_BASE + b)) != (bool)((k_img[daily_off + (b >> 3)] >> (b & 7)) & 1)) bad++;
+  for (int k = 0; k < GBML2_FLAGS; k += 37)
+    if (gbml2_key_get(&s, game, (uint16_t)k) != (bool)((k_img[ev_off + (k >> 3)] >> (k & 7)) & 1)) bad++;
+  chk(name, "key get == a direct read of the right region (daily 0..15 and every 37th event key)", bad == 0);
+  chk(name, "a key past GBML2_KEYS reads false and refuses a write", !gbml2_key_get(&s, game, GBML2_KEYS) && gbml2_key_set(&s, game, GBML2_KEYS, true) == GBS_ERR_ARG);
+  /* an event key flips exactly one bit of the event region */
+  bool was = gbml2_key_get(&s, game, 1000);
+  chk(name, "event key set ok", gbml2_key_set(&s, game, 1000, !was) == GBS_OK && gbml2_key_get(&s, game, 1000) == !was);
+  int diff = 0; uint32_t at = 0;
+  /* the engine mirrors the written byte into the save's backup copy: the changed bytes are the primary one and (at most) its mirror,
+   * both flipped by the same single bit */
+  for (uint32_t i = 0; i < n; i++) if (k_img[i] != k_orig[i]) { if (i == ev_off + 125) at = i; diff++; if ((k_img[i] ^ k_orig[i]) != 1u) diff += 100; }
+  chk(name, "event key 1000 changed its own byte (+ its mirror) by one bit, nothing else", diff >= 1 && diff <= 2 && at == ev_off + 125);
+  (void)gbml2_key_set(&s, game, 1000, was);
+  memcpy(k_img, k_orig, n);
+  /* a daily key */
+  bool dwas = gbml2_key_get(&s, game, GBML2_DAILY_BASE + 9);
+  GbsStatus st = gbml2_key_set(&s, game, GBML2_DAILY_BASE + 9, !dwas);
+  diff = 0; at = 0;
+  for (uint32_t i = 0; i < n; i++) if (k_img[i] != k_orig[i]) { if (i == daily_off + 1) at = i; diff++; if ((k_img[i] ^ k_orig[i]) != 2u) diff += 100; }
+  if (gbml2_key_editable(game, GBML2_DAILY_BASE + 9)) {
+    chk(name, "daily key 9 set ok", st == GBS_OK && gbml2_key_get(&s, game, GBML2_DAILY_BASE + 9) == !dwas);
+    chk(name, "daily key 9 changed exactly wDailyFlags2 bit 1, no event bit", diff >= 1 && diff <= 2 && at == daily_off + 1);
+  } else {
+    chk(name, "unmeasured Gold/Silver daily key: write refused, image untouched", st == GBS_ERR_ARG && diff == 0);
+  }
+  memcpy(k_img, k_orig, n);
+  chk(name, "editable: every event key; daily only where measured", gbml2_key_editable(game, 5) && gbml2_key_editable(game, GBML2_DAILY_BASE) == (game == GBF_G_CRYSTAL || GBML2_GS_DAILY_MEASURED));
+}
+
 int main(void) {
   static const int gg[OG_GROUPS] = { 275, 32, 12, 0, 5 }, gcry[OG_GROUPS] = { 328, 29, 12, 0, 5 };
   static const int gbits[3] = { 1, 1, 6 }, cbits[3] = { 1, 1, 6 };
   test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg, 3, gbits, 636);
   test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry, 3, cbits, 659);
+  test_keys("Gold.sav", "Gold", GBF_G_GS, 0x27D0);
+  test_keys("Crystal.sav", "Crystal", GBF_G_CRYSTAL, 0x27AC);
   if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_gbmaplist2_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
