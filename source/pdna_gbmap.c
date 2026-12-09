@@ -21,6 +21,7 @@
 #include "pdna_gbmaplist1.h"   /* P472-M2-B: the Gen-1 map lists */
 #include "pdna_gen12.h"       /* gb12_arena_tail/gb12_arena_tail_release, gb_persist */
 #include "pdna_gbregion.h"     /* P472-Z1-C: the region view above the 1/4 level */
+#include "pdna_gbplace.h"      /* P472-W5D: the place name for the HUD and the panel header */
 #include "pdna_origin_art.h"  /* PDNA_GEN1                                    */
 #include "pdna_app.h"         /* msg_wait, app_gb_rom_path, app_current_save_*, app_confirm */
 #include "gb_art_source.h"    /* GB_ROM_PATH_MAX, gb_rom_path_beside          */
@@ -130,6 +131,8 @@ typedef struct {
   char          hud_a[GBMK_HUD_W + 1], hud_b[GBMK_HUD_W + 1];   /* P472-B1-B: the cursor's cell lines (empty = none) */
   uint8_t       hud_row;       /* the first of the two rows they sit on */
   bool          ed;            /* P472-W5A: the visit can write; the HUD offers START: remove/take only then */
+  RomGbTown     tn;            /* P472-W5D: the Town Map tables (located once per view); gen 0 = not located */
+  char          pl[GBPLACE_BUF];   /* P472-W5D: the shown map's place name, resolved when the map loads ("MAP 0.n" when it cannot be) */
 } GbMapState;
 /* P472-Z1-B: the whole Gen-1 map screen in the arena tail: shell (3,072 B measured for both gens), the tile cache / locate scratch
  * (4,096), the marker table, then the zoom data. */
@@ -166,6 +169,11 @@ static void gbmap_ensure_tile(GbMapState* st, uint8_t* maptiles, uint8_t tile_id
 
 /* P472-B1 (S0-MOVE): the shown map's id, Gen-1 form (group 0); at most 9 glyphs. */
 static const char k_gbm_hud_fmt[] = "MAP 0.%u";   /* S0-MOVE */
+
+/* P472-W5D: resolve the shown map's place name ONCE, when it loads (a ROM read, never during a draw); the number when the lookup fails. */
+static void gbmap_place_set(GbMapState* st) {
+  if (!gbplace_name(&st->tn, 0, 1, st->hdr.map_id, 0, st->pl)) siprintf(st->pl, k_gbm_hud_fmt, (unsigned)st->hdr.map_id);
+}
 
 /* P472-Z1-B: the reduced tile for output tile `q` of `block_id` at the current level (1/2 or 1/4), building the block into the
  * zoom cache on first use from the 1:1 tile cache (each source tile is decoded once, as at 1:1). Returns the index into the
@@ -225,9 +233,7 @@ static void gbmap_paint(GbScreen* gs, GbMapState* st, uint8_t* maptiles) {
   /* The pan hint and (P472-M1) the L/R zoom hint live in the map's own body, overlaid on the
    * last row every repaint: the legend's four slots are A/B/SEL/START. L/R zoom does nothing
    * while the place cursor owns the D-pad, so its hint is left off then. */
-  char hud[12];   /* P472-B1: the shown map's id (it can be a neighbour of the save's own map) */
-  siprintf(hud, k_gbm_hud_fmt, (unsigned)st->hdr.map_id);
-  gbscr_text(gs, 0, 0, hud);
+  gbscr_text(gs, 0, 0, st->pl);   /* P472-B1/W5D: the shown map's place (it can be a neighbour of the save's own map) */
   if (st->hud_a[0]) gbscr_text(gs, 0, st->hud_row, st->hud_a);       /* P472-B1-B: what is under the cursor */
   if (st->hud_b[0]) gbscr_text(gs, 0, st->hud_row + 1, st->hud_b);
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
@@ -902,6 +908,7 @@ static bool gbmap_switch_map(GbScreen* gs, GbMapState* st, uint8_t* maptiles, co
   GbMap1Tileset nts;
   if (!rgm1_tileset(&st->g, nh->tileset_id, &nts)) return false;
   st->hdr = *nh; st->ts = nts;
+  gbmap_place_set(st);
   memset(st->tile_seen, 0, sizeof st->tile_seen);
   gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, st->zlv);   /* P472-Z1-B: the reduced tiles belong to the old tileset too */
   st->vbx = 0; st->vby = 0;
@@ -1117,7 +1124,6 @@ typedef struct {
   uint8_t        map_id;              /* the save's own map and block (the red frame) */
   int            pbx, pby;
   bool           wide;                /* the chooser: the whole screen darker */
-  char           pl[16];
 } Gb1Pnl;
 
 static Gb1Pnl* gb1p_host(void* vc) { return (Gb1Pnl*)gbmaplist1_host(vc); }
@@ -1127,8 +1133,7 @@ static void gb1p_frame(void* vc) { (void)vc; }   /* no sprites to keep alive on 
 static const char* gb1p_place(void* vc, int* x, int* y) {
   Gb1Pnl* h = gb1p_host(vc);
   *x = *h->cbx * 2; *y = *h->cby * 2;            /* steps, as the lists' own cells are */
-  siprintf(h->pl, k_gbm_hud_fmt, (unsigned)h->st->hdr.map_id);
-  return h->pl;
+  return h->st->pl;
 }
 
 /* -1 unreadable, 0 another map (nothing done), 1 done. load=true switches the map: that reads the ROM and paints into the shell's
@@ -1344,6 +1349,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
 #endif
 
   mk->x_ok = rgm1x_open(&mk->x, &st.g, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);   /* P472-B1-B: the toggles/hidden tables; the scratch is free until the tile cache takes it */
+  (void)rgt_open(&st.tn, st.g.read, st.g.ctx, st.g.size, 1, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);   /* P472-W5D: the place names; fail-closed (the number shows) */
+  gbmap_place_set(&st);
   uint8_t* maptiles = scratch_or_cache;   /* scan scratch's job is done; reuse */
   gs.cache.maptiles = maptiles;
   gs.cache.maptiles_n = MAPTILE_CACHE_TILES;

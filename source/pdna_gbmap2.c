@@ -17,7 +17,8 @@
 #include "rom_gbmap2.h"
 #include "gb_lz.h"
 #include "gb_mapzoom.h"      /* P472-Z1-A: the 1/2 and 1/4 zoom-out downsample */
-#include "pdna_gbregion.h"    /* P472-Z1-C: the region view above the 1/4 level */
+#include "pdna_gbregion.h"
+#include "pdna_gbplace.h"      /* P472-W5D: the place name for the HUD and the panel header */    /* P472-Z1-C: the region view above the 1/4 level */
 #include "gb_fields.h"
 #include "gb_flags_rw.h"      /* P472-B2-B: gbfl_get / gbfl_set (the marker states and the START switch) */
 #include "gb_item_names.h"    /* P472-B2-B: gb_item_label (the HUD cell line) */
@@ -192,6 +193,8 @@ typedef struct {
   uint8_t*        gfx_buf;       /* the decompressed GFX cache                    */
   uint32_t        scratch_len;
   bool            dead;          /* a switch failed AND the old map could not be reloaded: leave the view */
+  RomGbTown       tn;            /* P472-W5D: the Town Map tables (located once per view); gen 0 = not located */
+  char            pl[GBPLACE_BUF];   /* P472-W5D: the shown map's place name, resolved when the map loads ("MAP g.n" when it cannot be) */
 } GbMap2State;
 #define GBMAP2_ZOOM_HINT_COL 10   /* "D-PAD PAN" takes columns 0..8, "L/R ZOOM" 10..17 of 20 */
 
@@ -298,6 +301,12 @@ static const char k_gm2_zl_idle[3][9] = { PDNA_GBMAP_HINT_ZOOM, "L/R 1/2 ", "L/R
 static const char k_gm2_zl_place[3][9] = { "", "ZOOM 1/2", "ZOOM 1/4" };                    /* S0-MOVE */
 /* P472-B2 (S0-MOVE): the shown map's id, Gen-2 form (group.number); at most 9 glyphs. */
 static const char k_gm2_hud_fmt[] = "MAP %u.%u";   /* S0-MOVE */
+
+/* P472-W5D: resolve the shown map's place name ONCE, when it loads (a ROM read, never during a draw); the number when the lookup fails. */
+static void gbmap2_place_set(GbMap2State* st) {
+  if (!gbplace_name(&st->tn, &st->g, 2, st->map.group, st->map.number, st->pl))
+    siprintf(st->pl, k_gm2_hud_fmt, (unsigned)st->map.group, (unsigned)st->map.number);
+}
 static const char* gbmap2_zoom_label(const GbMap2State* st) {
   int z = st->zlv > GBMAP2_ZMAX ? GBMAP2_ZMAX : st->zlv;
   return st->placing ? k_gm2_zl_place[z] : k_gm2_zl_idle[z];
@@ -335,9 +344,7 @@ static void gbmap2_paint(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cach
       gbscr_cell(gs, sx, sy, GBSCR_SRC_MAPTILES, (uint8_t)(blob_tile & 0xFFu));
     }
   }
-  char hud[12];   /* P472-B2: the shown map's id (it can be a neighbour of the save's own map) */
-  siprintf(hud, k_gm2_hud_fmt, (unsigned)st->map.group, (unsigned)st->map.number);
-  gbscr_text(gs, 0, 0, hud);
+  gbscr_text(gs, 0, 0, st->pl);   /* P472-B2/W5D: the shown map's place (it can be a neighbour of the save's own map) */
   if (st->hud_a[0]) gbscr_text(gs, 0, st->hud_row, st->hud_a);       /* P472-B2-B: what is under the cursor */
   if (st->hud_b[0]) gbscr_text(gs, 0, st->hud_row + 1, st->hud_b);
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
@@ -555,6 +562,7 @@ static bool gbmap2_switch_map(GbScreen* gs, GbMap2State* st, const GbMap2Map* nm
   bool ok = rgm2_tileset(&st->g, nm->tileset_id, &nts);
   if (ok) { st->map = *nm; st->ts = nts; ok = gbmap2_load_tileset(st); }
   if (!ok) { st->map = om; st->ts = ots; if (!gbmap2_load_tileset(st)) st->dead = true; }
+  gbmap2_place_set(st);
   gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, st->zlv);
   gbmap2_bind_tiles(gs, st);
   if (!ok) return false;
@@ -1184,7 +1192,6 @@ typedef struct {
   uint8_t        group, number;       /* the save's own map and block (the red frame) */
   int            pbx, pby;
   bool           wide;                /* the chooser: the whole screen darker */
-  char           pl[16];
 } Gb2Pnl;
 
 static Gb2Pnl* gb2p_host(void* vc) { return (Gb2Pnl*)gbmaplist_host(vc); }
@@ -1194,8 +1201,7 @@ static void gb2p_frame(void* vc) { (void)vc; }   /* no sprites to keep alive on 
 static const char* gb2p_place(void* vc, int* x, int* y) {
   Gb2Pnl* h = gb2p_host(vc);
   *x = *h->cbx * 2; *y = *h->cby * 2;            /* steps, as the lists' own cells are */
-  siprintf(h->pl, k_gm2_hud_fmt, (unsigned)h->st->map.group, (unsigned)h->st->map.number);
-  return h->pl;
+  return h->st->pl;
 }
 
 /* -1 unreadable, 0 another map (nothing done), 1 done, -2 the old map is gone. load=true switches the map: that reads the ROM and
@@ -1424,6 +1430,9 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   st.g.read = gbmap2_sd_read;
   st.g.ctx = &fil;
 #endif
+
+  (void)rgt_open(&st.tn, st.g.read, st.g.ctx, st.g.size, 2, meta_cache, scratch_len);   /* P472-W5D: the place names; fail-closed (the number shows); the scratch is idle here */
+  gbmap2_place_set(&st);
 
   /* Decompress the WHOLE tileset GFX ONCE, here, not lazily -- streaming is
    * impossible (design §5.4: back-references reach absolute offset 0 of the
