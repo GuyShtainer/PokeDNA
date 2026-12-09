@@ -87,7 +87,7 @@ PY_TESTS = ["tests/host_pdna_states_test.py", "tests/host_delta_link_test.py", "
             "tests/host_fuse_rom_test.py", "tests/host_fuse_corpus_test.py", "tests/host_release_guard_test.py",
             "tests/host_fuse_sites_test.py", "tests/host_p8b1_sites_test.py", "tests/host_p8b2_sites_test.py",
             "tests/host_p8c_owner_sites_test.py", "tests/host_heal_ring_sites_test.py",
-            "tests/host_p8g_sites_test.py", "tests/host_b470_sites_test.py"]
+            "tests/host_p8g_sites_test.py", "tests/host_b470_sites_test.py", "tests/host_p472g3bag_sites_test.py"]
 
 VERBOSE = "-v" in sys.argv
 
