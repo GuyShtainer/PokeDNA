@@ -73,7 +73,7 @@ static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t
   for (uint8_t i = 0; i < ob->nobjs; i++) {
     uint8_t tid = 0;
     bool has = toggle_of(tg, nt, i, &tid);
-    if (ob->obj[i].kind == GBMAP1_OBJ_ITEM) {
+    if (ob->obj[i].kind == GBMAP1_OBJ_ITEM && ob->obj[i].raw[6] != 0) {   /* item 0 = Daisy, the Town Map: people */
       if (has && !add_row(L, mi, ML_LIST_ITEMS, GBML1_FS_TOGGLE, tid, ob->obj[i].raw[6], i)) return false;
       continue;
     }
