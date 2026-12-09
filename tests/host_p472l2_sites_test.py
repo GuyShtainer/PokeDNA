@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""host_p472l2_sites_test.py -- P472 L2 site pins (row AU1-13: the legality box sweep is sized to the box).
+Text-level (pdna_main.c / pdna_gen12.c do not build on the host). Optional argv[1] = a tree root (mutation runs)."""
+import re, sys
+from pathlib import Path
+ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+R = ROOT / "source"
+def code(p):
+    s = (R / p).read_text()
+    s = re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), s, flags=re.S)
+    return re.sub(r"//[^\n]*", "", s)
+def func(src, head):
+    i = src.index(head); j = src.index("{", i); d = 0
+    for k in range(j, len(src)):
+        d += (src[k] == "{") - (src[k] == "}")
+        if d == 0: return src[i:k + 1]
+    raise SystemExit("unbalanced " + head)
+def norm(s): return re.sub(r"\s+", " ", s)
+fails = []
+leg, main, g12, app, hdr = (code(f) for f in ("pdna_legality.c", "pdna_main.c", "pdna_gen12.c", "pdna_app.h", "pdna_legality.h"))
+# 1. the sweep and its help take the cell count; no literal 30 / BOX_SLOTS bound is left in them
+sw = func(leg, "static int sweep_screen(")
+if "int ncells" not in sw.split("{")[0]: fails.append("sweep_screen has no ncells parameter")
+if not re.search(r"for \(int s = 0; s < ncells; s\+\+\)", sw): fails.append("sweep_screen: the cell loop is not bounded by ncells")
+for bad in ("BOX_SLOTS",):
+    if re.search(r"\b%s\b" % bad, re.sub(r"SwHit hit\[BOX_SLOTS\];", "", sw)): fails.append("sweep_screen still mentions " + bad)
+for want in ('"Checking %d of %d...", s + 1, ncells', "(s + 1) * 176 / ncells", '"%d of %d flagged", nhit, ncells', '"All %d cells passed the fast checks.", ncells'):
+    if want not in sw: fails.append("sweep_screen: missing " + want)
+hf = func(leg, "static void help_screen(")
+if "int ncells" not in hf.split("{")[0] or "R sweeps all %d cells of this box" not in hf or "ncells);" not in hf: fails.append("help_screen does not print ncells")
+if re.search(r"\b30 cells\b", leg): fails.append("pdna_legality.c: a literal '30 cells' is left in code")
+# 2. the _n entry point; the old one is a wrapper passing 30
+if "int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int slot, int ncells);" not in norm((R / "pdna_legality.h").read_text()):
+    fails.append("pdna_legality.h: show_box_n prototype missing")
+wf = norm(func(leg, "int pdna_legality_show_box("))
+if "return pdna_legality_show_box_n(m, block, box, slot, BOX_SLOTS);" not in wf: fails.append("show_box is not the BOX_SLOTS wrapper (Gen 3 must stay 30)")
+nf = func(leg, "int pdna_legality_show_box_n(")
+if "sweep_screen(block, box, cur_slot, &R, ncells)" not in nf or "help_screen(ncells)" not in nf: fails.append("show_box_n does not hand ncells to sweep and help")
+if not re.search(r"ncells < 1 \|\| ncells > BOX_SLOTS\) ncells = BOX_SLOTS", nf): fails.append("show_box_n does not clamp ncells to 1..30")
+if "SwHit hit[BOX_SLOTS];" not in sw: fails.append("hit[] is no longer sized for the Gen-3 maximum")
+# 3. the getter: only the GB page buffer answers; the Bank's g_bankbuf / PC / NULL answer 0
+gf = norm(func(g12, "int app_gb_block_capacity("))
+if "if (!g_m || !block || block != g_m->recs) return 0;" not in gf: fails.append("app_gb_block_capacity: not guarded to block == g_m->recs (the Bank must stay 30)")
+if "gb_list_capacity(" not in gf or "g_m->loaded" not in gf or "return cap > 0 ? cap : 0;" not in gf: fails.append("app_gb_block_capacity: not gb_list_capacity of the loaded box, 0 on failure")
+if "int app_gb_block_capacity(const uint8_t* block);" not in norm(app): fails.append("pdna_app.h: prototype missing")
+if g12.index("int app_gb_block_capacity(") < g12.index("uint8_t app_gb_session_gen(") or g12.index("int app_gb_block_capacity(") > g12.index("static bool gbsrc_can_boxops(int box)"):
+    fails.append("getter is not next to app_gb_session_gen in the GBA-only section")
+ps = g12.index("#ifndef PDNA_GEN12_HOST", g12.index("static const BoxXferOps k_gb_xfer = "))
+# 4. the caller: GB capacity for a GB block, 30 otherwise; party and native keep their single report
+af = norm(func(main, "case A_LEGAL:") if False else main[main.index("case A_LEGAL:"):main.index("case A_ORIGINAL:")])
+if "if (native) { pdna_legality_show(&m0); return false; }" not in af: fails.append("A_LEGAL: the native single report (#271) is gone")
+if "int cap = is_party ? 0 : app_gb_block_capacity(block);" not in af: fails.append("A_LEGAL: cap is not app_gb_block_capacity(block) (0 for a party mon)")
+if "pdna_legality_show_box_n(&m0, is_party ? NULL : block, is_party ? -1 : box, slot, cap > 0 ? cap : G3_IN_BOX)" not in af: fails.append("A_LEGAL: not show_box_n with cap or G3_IN_BOX")
+# 4b. the GB read-only path (the one a mounted GB session really takes: g_src_ro): the context is set, read by RO_LEGAL, cleared
+if not re.search(r"static const uint8_t\* g_ro_leg_block;\s*static int\s+g_ro_leg_box, g_ro_leg_slot;", main): fails.append("pdna_main.c: the RO_LEGAL context statics are missing")
+mf = norm(func(main, "bool app_mon_menu("))
+i = mf.find("g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;")
+j = mf.find("bool ro_changed = app_mon_menu_readonly(rec, is_party, &m0, false);")
+k = mf.find("g_ro_leg_block = 0; return ro_changed;")
+if not (0 <= i < j < k): fails.append("app_mon_menu: context is not set, then the read-only call, then cleared (in that order)")
+if mf.count("g_ro_leg_block = ") != 2: fails.append("app_mon_menu: g_ro_leg_block is assigned somewhere other than the set/clear pair")
+rl = norm(main[main.index("case RO_LEGAL:"):main.index("case RO_G3ORIG:")])
+if "int cap = (g_ro_leg_block && !ro_native) ? app_gb_block_capacity(g_ro_leg_block) : 0;" not in rl: fails.append("RO_LEGAL: cap is not guarded by context, non-native, app_gb_block_capacity")
+if "if (cap > 0) (void)pdna_legality_show_box_n(m0, g_ro_leg_block, g_ro_leg_box, g_ro_leg_slot, cap); else pdna_legality_show(m0);" not in rl: fails.append("RO_LEGAL: not show_box_n(cap) else the single report")
+# 5. a GB box is 20 on both generations; the Bank/Gen-3 constant is 30 (the numbers the arm relies on)
+ge = (R / "gb_edit.c").read_text()
+if "return gen == GB_GEN1 ? gen1_list_capacity(box) : g2_list_capacity(box);" not in ge: fails.append("gb_list_capacity changed")
+if not re.search(r"#define G3_IN_BOX\s+30\b", (R / "gen3_box.h").read_text()):
+    fails.append("G3_IN_BOX is not 30")
+if fails:
+    print("FAIL"); [print(" -", f) for f in fails]; sys.exit(1)
+print("host_p472l2_sites_test: ok")

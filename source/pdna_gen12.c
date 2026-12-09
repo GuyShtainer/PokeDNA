@@ -607,6 +607,14 @@ static const BoxXferOps k_gb_xfer_ro = {
 uint8_t app_gb_session_gen(void) {
   return g_m ? ((g_m->kind == GB12_SAVE_RBY) ? GB_GEN1 : GB_GEN2) : 0;
 }
+/* P472-L2: how many cells the legality sweep covers for `block`. Only the GB page buffer
+ * (g_m->recs) answers non-zero (20 on both generations); the Bank's 30-cell buffer, a
+ * Gen-3 PC block, NULL and "no session" all answer 0 = "use the Gen-3 30". */
+int app_gb_block_capacity(const uint8_t* block) {
+  if (!g_m || !block || block != g_m->recs) return 0;
+  int cap = gb_list_capacity((g_m->kind == GB12_SAVE_RBY) ? GB_GEN1 : GB_GEN2, g_m->loaded);
+  return cap > 0 ? cap : 0;
+}
 #endif
 static bool gbsrc_can_boxops(int box) {
 #ifndef PDNA_GEN12_HOST

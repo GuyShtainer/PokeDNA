@@ -212,7 +212,7 @@ static int help_para(int y, u16 ink, const char* s) {
   return y + ui_ptext_wrap(6, y, 228, 9, 0, ink, s) * 9 + 5;
 }
 
-static void help_screen(void) {
+static void help_screen(int ncells) {
   int page = 0;
   for (;;) {
     ui_clear();
@@ -241,9 +241,10 @@ static void help_screen(void) {
           "A runs the PID/IV RNG check on this Pokemon: it searches 65,536 seeds for "
           "one that makes both its PID and its IVs. Eggs, event and Colosseum/XD "
           "Pokemon are exempt, because no such link exists for them.");
-      y = help_para(y, UI_TEXT,
-          "R sweeps all 30 cells of this box with the fast checks only. Run the RNG "
-          "check per Pokemon from here.");
+      char sw[96];
+      siprintf(sw, "R sweeps all %d cells of this box with the fast checks only. Run the RNG "
+                   "check per Pokemon from here.", ncells);
+      y = help_para(y, UI_TEXT, sw);
     }
     ui_hline(0, 148, UI_SCR_W, UI_BORDER);
     ui_ptext(4, 151, UI_DIM, page ? "B back" : "A more   B back");
@@ -311,12 +312,12 @@ static void sweep_bar(int nhit, int top) {
   ui_fill_rect(236, by, 3, bh,  UI_BORDER);
 }
 
-static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R) {
+static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, int ncells) {
   SwHit hit[BOX_SLOTS];
   int nhit = 0;
 
   sweep_frame();
-  for (int s = 0; s < BOX_SLOTS; s++) {
+  for (int s = 0; s < ncells; s++) {
     PkMon mm;
     if (pk_decode_mon(box_rec(block, box, s), false, &mm)) {
       pk_resolve(&mm);
@@ -336,10 +337,10 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R) {
      * already full. One vsync every 6 cells paces it to ~5 frames: visible progress,
      * no invented delay. */
     char l[32];
-    siprintf(l, "Checking %d of %d...", s + 1, BOX_SLOTS);
+    siprintf(l, "Checking %d of %d...", s + 1, ncells);
     ui_fill_rect(32, 86, 176, 8, UI_PANEL);
     ui_ptext(32, 86, UI_TEXT, l);
-    ui_progress(32, 96, 176, 5, (s + 1) * 176 / BOX_SLOTS, UI_TITLE, UI_PANEL, UI_BORDER);
+    ui_progress(32, 96, 176, 5, (s + 1) * 176 / ncells, UI_TITLE, UI_PANEL, UI_BORDER);
     if (s % 6 == 5) s_vsync();
   }
   sweep_sort(hit, nhit);
@@ -361,13 +362,15 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R) {
       ui_clear();
       ui_text(4, 3, UI_TITLE, "BOX SWEEP");
       char hdr[32];
-      siprintf(hdr, "%d of %d flagged", nhit, BOX_SLOTS);
+      siprintf(hdr, "%d of %d flagged", nhit, ncells);
       ui_ptext_right(236, 4, nhit ? UI_WARN : UI_OK, hdr);
       ui_hline(0, 13, UI_SCR_W, UI_BORDER);
 
       if (!nhit) {
         ui_ptext(8, 30, UI_OK, "Nothing questionable in this box.");
-        ui_ptext(8, 44, UI_DIM, "All 30 cells passed the fast checks.");
+        char all[40];
+        siprintf(all, "All %d cells passed the fast checks.", ncells);
+        ui_ptext(8, 44, UI_DIM, all);
         ui_ptext(8, 58, UI_DIM, "The RNG check is per Pokemon (A).");
       } else {
         for (int i = 0; i < SW_VIS && top + i < nhit; i++)
@@ -473,8 +476,9 @@ static void render(const PkMon* m, const Pk2Report* R, const DispEnt* d, int nd,
   pv->valid = true;
 }
 
-int pdna_legality_show_box(const PkMon* m, const uint8_t* block, int box, int slot) {
+int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int slot, int ncells) {
   if (!m) return -1;
+  if (ncells < 1 || ncells > BOX_SLOTS) ncells = BOX_SLOTS;   /* the sweep list holds at most 30 hits */
   const bool has_box = (block != NULL && box >= 0);
 
   PkMon cur = *m;              /* copy: the sweep can re-target this screen. `raw`
@@ -504,7 +508,7 @@ int pdna_legality_show_box(const PkMon* m, const uint8_t* block, int box, int sl
     else if (k & KEY_DOWN)  top++;
     else if (k & KEY_LEFT)  top -= VIS;
     else if (k & KEY_RIGHT) top += VIS;
-    else if (k & KEY_START) { help_screen(); }
+    else if (k & KEY_START) { help_screen(ncells); }
     else if (k & KEY_A) {
       /* ~50 ms of seed search: not a stall, but not instant either — say so. */
       ui_panel(40, 62, 160, 38, UI_PANEL, UI_TITLE);
@@ -522,7 +526,7 @@ int pdna_legality_show_box(const PkMon* m, const uint8_t* block, int box, int sl
       pv.valid = false;
     }
     else if ((k & KEY_R) && has_box) {
-      int pick = sweep_screen(block, box, cur_slot, &R);   /* R is scratch in there */
+      int pick = sweep_screen(block, box, cur_slot, &R, ncells);   /* R is scratch in there */
       rmbl_fire(RCUE_ROOM);
       if (pick >= 0) {
         /* Decode into a TEMPORARY: pk_decode_mon memsets its output before it can
@@ -543,6 +547,10 @@ int pdna_legality_show_box(const PkMon* m, const uint8_t* block, int box, int sl
     else if (k & KEY_R) snd_deny();    /* no box context (party / bank single mon) */
   }
   return cur_slot;
+}
+
+int pdna_legality_show_box(const PkMon* m, const uint8_t* block, int box, int slot) {
+  return pdna_legality_show_box_n(m, block, box, slot, BOX_SLOTS);
 }
 
 void pdna_legality_show(const PkMon* m) { (void)pdna_legality_show_box(m, NULL, -1, -1); }
