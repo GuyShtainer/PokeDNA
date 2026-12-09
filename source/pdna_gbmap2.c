@@ -1114,6 +1114,8 @@ static void __attribute__((noinline)) gbmap2_flips_commit(GbSession* s, Gb2Flips
  * switch and its undo. CAUTION once per visit. */
 static void __attribute__((noinline)) gbmap2_flip(GbSession* s, Gb2Flips* f, uint16_t flag) {
   const GbGame game = gb_session_is_crystal(s) ? GBF_G_CRYSTAL : GBF_G_GS;
+  const bool omega = app_can_edit();   /* the write-site gate: Omega only, before anything is applied */
+  if (!omega) { snd_deny(); s_msg(k_gm2_cantwrite_t, UI_WARN, app_readonly_why(), 0); return; }
   uint8_t probe = 0;
   uint32_t fo = gbf_off(game, GBF_EVENT_FLAGS_BASE_G2);
   if (flag >= (uint16_t)GBML2_FLAGS || !fo || gbs_read_field(s, fo, &probe, 1) != GBS_OK) {

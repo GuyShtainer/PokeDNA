@@ -153,6 +153,35 @@ check(m is not None and m.group(1) == "MAP %u.%u" and "S0-MOVE" in m.group(2) an
 lines = re.findall(r"^static const char k_gm2_\w+\[\][^\n]*", src, re.M)
 check(len(lines) >= 6 and all("S0-MOVE" in l for l in lines), f"every file-local k_gm2_ string ({len(lines)}) carries its S0-MOVE tag")
 
+
+# ---------------------------------------------------------------------------- P472-B2-B: the markers
+print("P472-B2-B: markers, the cell lines, START:")
+draw, build, objs, flip, fcommit, hud = (body("gbmk2_draw"), body("gbmk2_build"), body("gbmk2_objects"), body("gbmap2_flip"),
+                                         body("gbmap2_flips_commit"), body("gbmk2_hud_sync"))
+check(all((draw, build, objs, flip, fcommit, hud)), "the marker functions all exist")
+check("if (m->gone && m->kind != GBMK2_HIDDEN) continue;" in draw,
+      "the hide rule: a person, trainer or ball whose flag is set is not drawn (a taken hidden item is, dimmed)")
+check("if (o[0] == 0u) continue;" in objs and "(flag >> 8) == 0xFFu && (flag & 0xFFu) != 0xFFu) continue;" in objs
+      and "m.gone = gbmk2_flag_set(s, game, flag)" in objs,
+      "the game's own mask rule: sprite 0 and the always-masked flags are left out, a set flag = gone")
+check("static GbMk2" not in nocomment(src) and "GbMk2Buf* mk = (GbMk2Buf*)" in view and "_Static_assert(GBMAP2_SHELL_NEED_MEASURED" in src
+      and "sizeof(GbMk2Buf)" in src, "the marker table sits in the arena tail past the zoom data, a static assert proves it fits")
+check(re.search(r"if \(m && m->kind == GBMK2_DOOR\) \{\s*GbMap2Map nm; GbMap2Events dev;\s*if \(m->a == 0xFFu \|\| !rgm2_map\(&st\.g, m->a, m->b, &nm\) \|\| !gbmap2_switch_map\(&gs, &st, &nm\)\) \{ snd_deny\(\); continue; \}", view),
+      "START on a door opens its target map (the exit door has none)")
+check(re.search(r"if \(m && gbmk2_switchable\(m\)\) \{\s*if \(!can_edit\) want_act = GB2ACT_DENY;\s*else \{ want_act = GB2ACT_FLIP; want_flag = m->flag; \}\s*break;", view),
+      "START on a ball or hidden item breaks out with a flip, or a deny when read-only (no write from inside the shell)")
+check("gbfl_set(" not in view and "gbs_finish" not in view and "gbs_write" not in view, "the view itself writes nothing")
+check(before(flip, "const bool omega = app_can_edit();", "gbfl_set(s, game, flag, !was)") and "if (!omega) { snd_deny();" in flip
+      and before(flip, "if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "gbfl_set(s, game, flag, !was)")
+      and "f->warned = true;" in flip,
+      "the switch: the Omega gate, then CAUTION once per visit, then the one gbfl_set")
+check("flag >= (uint16_t)GBML2_FLAGS" in flip, "a flag past the save's event region is refused, never written")
+check(fcommit.count("gbs_finish(s)") == 1 and fcommit.count("gb_rollback();") == 2 and 'gb_hold_commit("map flags")' in fcommit
+      and "if (!dirty) return;" in fcommit, "ONE gbs_finish per visit, a refusal or decline rolls back, a net-zero visit writes nothing")
+check(re.search(r"if \(pick\.act == GB2ACT_FLIP\) gbmap2_flip\(s, &fl, pick\.flag\);", entry_src := body("pdna_gbmap_gen2"))
+      and entry_src.count("gbmap2_flips_commit(s, &fl);") >= 3, "the entry runs the switch after the shell, and commits before a place, the lists and the info page")
+check("gb_item_label(GBIN_GEN2, m->a" in hud and "k_gm2_hud_door" in hud, "the cell line names the item (Gen-2 table) and the door's target map")
+
 # ----------------------------------------------------------------------------------------------- mutants
 MUTANTS = {
     "keep-clamp": ("ncx = gbmap2_step(cur_bx, -sstep, st.map.width);", "ncx = clampi(cur_bx - sstep, 0, st.map.width - 1);"),
@@ -164,6 +193,12 @@ MUTANTS = {
                                  "static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XBuild stray;\n"),
     "skip-in-map-risk-check": ("  if (!gbmap2_warn_state(s, &accepted)) return;\n", "  if (cross && !gbmap2_warn_state(s, &accepted)) return;\n"),
     "refuse-on-unjoined": ("  return gbmap2_ask(body);\n", "  gbmap2_ask(body);\n  return false;\n"),
+    "toggled-off-item-drawn": ("    if (m->gone && m->kind != GBMK2_HIDDEN) continue;   /* the hide rule */\n", ""),
+    "start-flips-without-caution": ("  if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "  if (0 && !f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T"),
+    "start-on-door-does-nothing": ("          if (m->a == 0xFFu || !rgm2_map(&st.g, m->a, m->b, &nm) || !gbmap2_switch_map(&gs, &st, &nm)) { snd_deny(); continue; }\n",
+                                   "          (void)nm; snd_deny(); continue;\n"),
+    "flip-skips-omega-gate": ("  if (!omega) { snd_deny();", "  if (0) { snd_deny();"),
+    "readonly-start-flips": ("          if (!can_edit) want_act = GB2ACT_DENY;\n          else {", "          if (0) want_act = GB2ACT_DENY;\n          else {"),
 }
 if "--mutants" in sys.argv:
     print("mutants:")
