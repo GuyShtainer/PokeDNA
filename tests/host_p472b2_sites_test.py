@@ -185,11 +185,11 @@ check(re.search(r"if \(m && m->kind == GBMK2_DOOR\) \{\s*GbMap2Map nm; GbMap2Eve
 check(re.search(r"if \(m && gbmk2_switchable\(m\)\) \{\s*if \(!can_edit\) want_act = GB2ACT_DENY;\s*else \{ want_act = GB2ACT_FLIP; want_flag = m->flag; \}\s*break;", view),
       "START on a ball or hidden item breaks out with a flip, or a deny when read-only (no write from inside the shell)")
 check("gbfl_set(" not in view and "gbs_finish" not in view and "gbs_write" not in view, "the view itself writes nothing")
-check(before(flip, "const bool omega = app_can_edit();", "gbfl_set(s, game, flag, !was)") and "if (!omega) { snd_deny();" in flip
-      and before(flip, "if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "gbfl_set(s, game, flag, !was)")
+check(before(flip, "const bool omega = app_can_edit();", "gbml2_key_set(s, game, flag, !was)") and "if (!omega) { snd_deny();" in flip
+      and before(flip, "if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "gbml2_key_set(s, game, flag, !was)")
       and "f->warned = true;" in flip,
-      "the switch: the Omega gate, then CAUTION once per visit, then the one gbfl_set")
-check("flag >= (uint16_t)GBML2_FLAGS" in flip, "a flag past the save's event region is refused, never written")
+      "the switch: the Omega gate, then CAUTION once per visit, then the one gbml2_key_set (B509-L2: region-aware)")
+check("flag >= (uint16_t)GBML2_KEYS" in flip and "!gbml2_key_editable(game, flag)" in flip, "a key past the event + daily regions (or an unmeasured one) is refused, never written")
 check(fcommit.count("gbs_finish(s)") == 1 and fcommit.count("gb_rollback();") == 2 and 'gb_hold_commit("map flags")' in fcommit
       and "if (!dirty) return;" in fcommit, "ONE gbs_finish per visit, a refusal or decline rolls back, a net-zero visit writes nothing")
 check(re.search(r"if \(pick\.act == GB2ACT_FLIP\) gbmap2_flip\(s, &fl, pick\.flag\);", entry_src := body("pdna_gbmap_gen2"))
