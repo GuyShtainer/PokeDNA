@@ -141,7 +141,11 @@ check("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()" in ent and
 check("st.ed = can_edit;" in view and "!st->ed ?" in body("gbmk2_hud_sync") and 'k_gm2_hud_vo_here[] = "Here";' in src,
       "viewonly-hud-offers-start: F1: a view-only visit's HUD carries no START: remove/take words")
 check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); placed = gbmap2_do_place\(s, &pick, &cache\); \}[^\n]*\n\s*if \(pick\.want && !placed\) continue;", ent) is not None
-      and re.search(r"static bool gbmap2_do_place\(", src) is not None and place.count("return true;") == 1 and re.search(r"return;", place) is None,
+      and re.search(r"static bool gbmap2_do_place\(", src) is not None and "return true;" not in place and re.search(r"return;", place) is None
+      and "gbmap2_place_cross(s, p, cache, accepted) : gbmap2_place_in(s, p, accepted)" in place
+      and re.search(r"bool yes = app_confirm\(PDNA_GBMAP_CONFIRM_TITLE, l1\);\s*s_flush_keys\(\);\s*if \(!yes\) return false;", inplace) is not None
+      and re.search(r"bool yes = app_confirm\(PDNA_GBMAP_XCONFIRM_TITLE, l1\);\s*s_flush_keys\(\);\s*if \(!yes\) return false;", xrun) is not None
+      and "return true;" in inplace and "return true;" in xrun,
       "decline-leaves-map: F4: a declined PLACE or warning stays on the map; do_place returns true only after a real place")
 check("gbmap2_do_place(s, &pick, &cache);" in ent, "the entry passes its ROM-anchor cache to the place tail")
 
@@ -199,20 +203,21 @@ MUTANTS = {
     "drop-target-bound-check": ("  if (*lbx >= nm->width || *lby >= nm->height) return GBSEAM2_OFF;\n", ""),
     "drop-app_can_edit": ("  if (!app_can_edit()) {", "  if (0) {"),
     "write-failure-as-success": ("  if (arc != GB2W_OK) {\n    gb_rollback();", "  if (arc != GB2W_OK) {\n    gbs_finish(s);"),
-    "Gb2XBuild-as-stack-local": ("static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
-                                 "static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XBuild stray;\n"),
+    "Gb2XBuild-as-stack-local": ("static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
+                                 "static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XBuild stray;\n"),
     "skip-in-map-risk-check": ("  if (!gbmap2_warn_state(s, &accepted)) return false;\n", "  if (cross && !gbmap2_warn_state(s, &accepted)) return false;\n"),
     "refuse-on-unjoined": ("  return gbmap2_ask(body);\n", "  gbmap2_ask(body);\n  return false;\n"),
     "toggled-off-item-drawn": ("    if (m->gone && m->kind != GBMK2_HIDDEN) continue;   /* the hide rule */\n", ""),
     "start-flips-without-caution": ("  if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "  if (0 && !f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T"),
     "start-on-door-does-nothing": ("          if (m->a == 0xFFu || !rgm2_map(&st.g, m->a, m->b, &nm) || !gbmap2_switch_map(&gs, &st, &nm)) { snd_deny(); continue; }\n",
                                    "          (void)nm; snd_deny(); continue;\n"),
-    "Gb2XMem-as-stack-local": ("static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
-                               "static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XMem stray;\n"),
+    "Gb2XMem-as-stack-local": ("static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
+                               "static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XMem stray;\n"),
     "deny-says-omega": ("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()", "app_readonly_why()"),
     "viewonly-hud-offers-start": ("  st.ed = can_edit;\n", "  st.ed = true;\n"),
     "decline-leaves-map": ("      if (pick.want && !placed) continue;", "      if (0) continue;"),
     "do-place-true-on-decline": ("  if (!gbmap2_warn_state(s, &accepted)) return false;\n", "  if (!gbmap2_warn_state(s, &accepted)) return true;\n"),
+    "in-map-decline-reports-placed": ("  if (!yes) return false;\n\n  Gb2WarpSnap snap;", "  if (!yes) return true;\n\n  Gb2WarpSnap snap;"),
     "flip-skips-omega-gate": ("  if (!omega) { snd_deny();", "  if (0) { snd_deny();"),
     "readonly-start-flips": ("          if (!can_edit) want_act = GB2ACT_DENY;\n          else {", "          if (0) want_act = GB2ACT_DENY;\n          else {"),
 }

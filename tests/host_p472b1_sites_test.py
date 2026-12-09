@@ -129,7 +129,7 @@ check("gb1xwarp_build(&m->g, &m->x, p->map_id" in xbuild and xbuild.count("gb1xw
 check(before(xrun, "gbmap_xbuild(s, p, m)", "GB1X_FLAG_LASTMAP_UNKNOWN") and before(xrun, "GB1X_FLAG_LASTMAP_UNKNOWN", "PDNA_GBMAP_XCONFIRM_TITLE")
       and before(xrun, "PDNA_GBMAP_XCONFIRM_TITLE", "gb1xwarp_apply(") and xrun.count("gb1xwarp_apply(") == 1,
       "build, then the LASTMAP warning, then the confirm, then the ONE apply")
-check(re.search(r"GB1X_FLAG_LASTMAP_UNKNOWN\) && !app_confirm\(PDNA_GBRISK_TITLE, k_gbm_lastmap_l1\)\) return;", xrun) is not None,
+check(re.search(r"GB1X_FLAG_LASTMAP_UNKNOWN\) && !app_confirm\(PDNA_GBRISK_TITLE, k_gbm_lastmap_l1\)\) return false;", xrun) is not None,
       "a LASTMAP-unknown build warns and asks (a warning, never a refusal)")
 check(re.search(r"if \(arc != GB1XW_OK\) \{\s*gb_rollback\(\);", xrun) is not None and "gbs_finish" not in nocomment(xrun) and "gbs_save" not in nocomment(xrun)
       and "arc == GB1XW_WRITE ? gbs_status_text(wst)" in xrun,
@@ -175,8 +175,11 @@ check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap1_flips_
       and "if (pick.want && placed) break;" in caller and "if (pick.want) break;" not in caller
       and "static bool __attribute__((noinline)) gbmap_do_place" not in src and re.search(r"static bool gbmap_do_place\(", src) is not None,
       "F4: the loop leaves for the info page only after a real place; a declined question stays on the map")
-check(place.count("return true;") == 2 and re.search(r"return;", place) is None,
-      "F4: gbmap_do_place returns true only on the two place paths (cross-map, in-map)")
+check(re.search(r"return;", place) is None and "return gbmap_place_cross(s, p);" in place and "return gbmap_place_in(s, p);" in place
+      and "return true;" not in place and "return true;" in xrun and "return true;" in inplace
+      and re.search(r"if \(!app_confirm\(PDNA_GBMAP_CONFIRM_TITLE, l1\)\) return false;", place) is not None
+      and re.search(r"if \(!app_confirm\(PDNA_GBMAP_XCONFIRM_TITLE, l1\)\) return false;", xrun) is not None,
+      "F4: do_place returns what the place paths report: a declined confirm is false, true only after the write committed")
 check("if (!can_edit) want_act = GB1ACT_DENY;" in view and "want_act = GB1ACT_FLIP;" in view
       and "GB1ACT_DENY) { snd_deny(); s_msg(k_gbm_cantwrite_t" in caller,
       "START on a switchable marker: read-only denies (READ-ONLY note), else breaks out with the flip")
@@ -222,14 +225,15 @@ check(len(lines) >= 8 and all("S0-MOVE" in l for l in lines), f"every file-local
 
 # ----------------------------------------------------------------------------------------------- mutants
 MUTANTS = {
-    "Gb1XMem-as-stack-local": ("static void gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n",
-                               "static void gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n  Gb1XMem stray;\n"),
+    "Gb1XMem-as-stack-local": ("static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n",
+                               "static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n  Gb1XMem stray;\n"),
     "if0-seam-guard": ("    if (dir >= 0) {   /* off the map: a connection", "    if (0 && dir >= 0) {   /* off the map: a connection"),
     "drop-app_can_edit": ("  if (!app_can_edit()) {   /* the write-site gate", "  if (0) {   /* the write-site gate"),
     "flip-skips-omega-gate": ("  if (!app_can_edit()) { snd_deny(); s_msg(k_gbm_cantwrite_t, UI_WARN, app_readonly_why(), 0); return; }   /* the write-site gate */\n", ""),
     "deny-says-omega": ("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()", "app_readonly_why()"),
     "decline-leaves-map": ("if (pick.want && placed) break;", "if (pick.want) break;"),
     "do-place-true-on-decline": ("if (!app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1)) return false;", "if (!app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1)) return true;"),
+    "cross-decline-reports-placed": ("  if (!app_confirm(PDNA_GBMAP_XCONFIRM_TITLE, l1)) return false;", "  if (!app_confirm(PDNA_GBMAP_XCONFIRM_TITLE, l1)) return true;"),
     "viewonly-hud-offers-start": ("  st.ed = can_edit;\n", "  st.ed = true;\n"),
     "skip-in-map-risk-check": ("  if (!gbmap_warn_state(s)) return false;\n", "  if (cross && !gbmap_warn_state(s)) return false;\n"),
     "refuse-on-unjoined": ("  return app_confirm(PDNA_GBRISK_TITLE, body);", "  app_confirm(PDNA_GBRISK_TITLE, body);\n  return false;"),

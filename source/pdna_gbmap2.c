@@ -709,14 +709,14 @@ static void gbmap2_undo_offer(GbSession* s, const Gb2WarpSnap* snap) {
 
 /* In-map place (the target is on the save's own map): the confirm, ONE gb2warp_apply, commit, undo. The bounds
  * check and the warnings have run; nothing is written before the confirm. */
-static void gbmap2_place_in(GbSession* s, const GbMap2Pick* p, bool accepted) {
+static bool gbmap2_place_in(GbSession* s, const GbMap2Pick* p, bool accepted) {
   Gb2MapBounds b = { p->group, p->number, p->width, p->height, true };
   Gb2Warp w = { p->group, p->number, (int16_t)p->bx, (int16_t)p->by };
   char l1[80];
   gbmap2_confirm_line(l1, (int)sizeof l1, s, p, false);
   bool yes = app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1);
   s_flush_keys();
-  if (!yes) return;
+  if (!yes) return false;
 
   Gb2WarpSnap snap;
   GbsStatus wst = GBS_OK;
@@ -727,13 +727,14 @@ static void gbmap2_place_in(GbSession* s, const GbMap2Pick* p, bool accepted) {
     if (rc == GB2W_WRITE_FAIL) s_msg("WRITE REFUSED", UI_WARN, gbs_status_text(wst), k_gm2_nothing_l2);
     else s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
     s_flush_keys();
-    return;
+    return false;
   }
-  if (!gb_hold_commit("gb2 teleport")) return;   /* gb_persist already messaged + rolled back */
+  if (!gb_hold_commit("gb2 teleport")) return false;   /* gb_persist already messaged + rolled back */
   s_msg("PLACED", UI_OK, accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1,
         accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2);
   s_flush_keys();
   gbmap2_undo_offer(s, &snap);
+  return true;
 }
 
 static bool gbmap2_open_cached(RomGbMap2* g, RomGbMap2* cache, GbReadFn rd, void* ctx, uint32_t romsz, uint8_t* scratch);
@@ -800,21 +801,21 @@ static void gbmap2_undo_cross(GbSession* s, const Gb2XSnap* snap) {
 
 /* Cross-map place, with the arena tail already lent as `m`: build, the confirm, ONE gb2xwarp_apply, commit, undo offer.
  * Nothing is written before every answer is in. */
-static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {
+static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {
   int rc = gbmap2_xbuild(s, p, m, cache);
   if (rc != GB2W_OK) {
     snd_deny();
     if (rc == GB2W_OUT_OF_BOUNDS) s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
     else s_msg("MAP", UI_WARN, k_gm2_nobuild_l1, k_gm2_nothing_l2);
     s_flush_keys();
-    return;
+    return false;
   }
   m->build.accept = accepted ? GB2W_ACCEPT_SPAWN : 0;   /* set only after the spawn warning was confirmed */
   char l1[80];
   gbmap2_confirm_line(l1, (int)sizeof l1, s, p, true);
   bool yes = app_confirm(PDNA_GBMAP_XCONFIRM_TITLE, l1);
   s_flush_keys();
-  if (!yes) return;
+  if (!yes) return false;
 
   GbsStatus wst = GBS_OK;
   int arc = gb2xwarp_apply(s, &m->build, &m->snap, &wst);
@@ -823,26 +824,28 @@ static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m
     snd_deny();
     s_msg(PDNA_GBEDIT_REFUSED_TITLE, UI_WARN, arc == GB2W_WRITE_FAIL ? gbs_status_text(wst) : k_gm2_nowrite_l1, k_gm2_nothing_l2);
     s_flush_keys();
-    return;
+    return false;
   }
-  if (!gb_hold_commit("gb2 teleport")) return;   /* gb_persist already messaged + rolled back */
+  if (!gb_hold_commit("gb2 teleport")) return false;   /* gb_persist already messaged + rolled back */
   s_msg("PLACED", UI_OK, accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1,
         accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2);
   s_flush_keys();
   gbmap2_undo_cross(s, &m->snap);
+  return true;
 }
 
 /* Lends the arena tail to gbmap2_place_cross_run and gives it back on every exit. */
-static void gbmap2_place_cross(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache, bool accepted) {
+static bool gbmap2_place_cross(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache, bool accepted) {
   uint8_t* tail = gb12_arena_tail((uint32_t)sizeof(Gb2XMem));
   if (!tail) {
     snd_deny();
     s_msg("MAP", UI_WARN, PDNA_GBMAP_NOROOM_L1, PDNA_GBMAP_NOROOM_L2);
     s_flush_keys();
-    return;
+    return false;
   }
-  gbmap2_place_cross_run(s, p, (Gb2XMem*)(void*)tail, cache, accepted);
+  const bool done = gbmap2_place_cross_run(s, p, (Gb2XMem*)(void*)tail, cache, accepted);
   gb12_arena_tail_release();
+  return done;
 }
 
 /* The place tail, entirely AFTER the shell is closed (the Mode-3 dialogs collide with the shell's Mode-0 VRAM state
@@ -870,9 +873,7 @@ static bool gbmap2_do_place(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache)
   bool accepted = false;
   if (!gbmap2_warn_state(s, &accepted)) return false;
   if (cross && !gbmap2_warn_noroad(s, p)) return false;
-  if (cross) gbmap2_place_cross(s, p, cache, accepted);
-  else       gbmap2_place_in(s, p, accepted);
-  return true;
+  return cross ? gbmap2_place_cross(s, p, cache, accepted) : gbmap2_place_in(s, p, accepted);
 }
 
 /* P472-Z1-A: outline block (bx,by) in `colour` when it is inside the viewport; a block is 4, 2 or 1 cell(s) wide by level. */
