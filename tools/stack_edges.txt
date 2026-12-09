@@ -2252,17 +2252,17 @@ MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> g1l_flip
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> ml3_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> gml_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> g1l_marked
-MlPanelEnv.ask @24 in ml_ask -> mlp_ask gb2p_ask
+MlPanelEnv.ask @24 in ml_ask -> mlp_ask gb2p_ask gb1p_ask
 # P472-PN1: the Game Boy map's own panel hooks (pdna_gbmap2.c gb2p_*) answer the same MlPanelEnv fields as Gen 3's mlp_*, and the
 # new optional erase=28 (only the Game Boy views set it; Gen 3 leaves it NULL). pnl_all / the chooser are inlined into maplist_panel.
-MlPanelEnv.frame @0 in maplist_panel -> gb2p_frame
-MlPanelEnv.follow @4 in maplist_panel -> gb2p_follow
-MlPanelEnv.place @8 in maplist_panel -> gb2p_place
-MlPanelEnv.leave @12 in maplist_panel -> gb2p_leave
-MlPanelEnv.back @16 in maplist_panel -> gb2p_back
-MlPanelEnv.widen @20 in maplist_panel -> gb2p_widen
-MlPanelEnv.erase @28 in maplist_panel -> gb2p_erase
-MlPanelEnv.erase @28 in pnl_all.constprop.0 -> gb2p_erase
+MlPanelEnv.frame @0 in maplist_panel -> gb2p_frame gb1p_frame
+MlPanelEnv.follow @4 in maplist_panel -> gb2p_follow gb1p_follow
+MlPanelEnv.place @8 in maplist_panel -> gb2p_place gb1p_place
+MlPanelEnv.leave @12 in maplist_panel -> gb2p_leave gb1p_leave
+MlPanelEnv.back @16 in maplist_panel -> gb2p_back gb1p_back
+MlPanelEnv.widen @20 in maplist_panel -> gb2p_widen gb1p_widen
+MlPanelEnv.erase @28 in maplist_panel -> gb2p_erase gb1p_erase
+MlPanelEnv.erase @28 in pnl_all.constprop.0 -> gb2p_erase gb1p_erase
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress

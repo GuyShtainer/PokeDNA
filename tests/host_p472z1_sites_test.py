@@ -147,8 +147,9 @@ src1 = strip(raw1)
 z1, sl1, pt1, vw1, zt1 = (body(n, raw1) for n in ("gbmap_zoom", "gbmap_set_level", "gbmap_paint", "gbmap1_view", "gbmap_zoom_tile"))
 ld1, mkd, st1, wt1, sw1 = (body(n, raw1) for n in ("gbmap_load_viewport_blocks", "gbmk_draw", "gbmap_step", "gbmap_wait", "gbmap_switch_map"))
 check(all((z1, sl1, pt1, vw1, zt1, ld1, mkd, st1, wt1, sw1)), "Gen 1: zoom, set_level, paint, view, zoom_tile, load, markers, step, wait, switch all exist")
-check(src1.count("gbscr_toggle_scale(") == 2 and z1.count("gbscr_toggle_scale(gs)") == 2,
-      "Gen 1: the scale toggle is called twice in the whole file, both in gbmap_zoom (a level is never written to gb_scale_mode)")
+pr1 = body("gbmap1_panel_run", raw1)
+check(src1.count("gbscr_toggle_scale(") == 4 and z1.count("gbscr_toggle_scale(gs)") == 2 and pr1.count("gbscr_toggle_scale(gs)") == 2,   # P472-PN1: the panel forces 1:1 and restores it
+      "Gen 1: the scale toggle is called twice in gbmap_zoom and twice in the panel (force 1:1, restore); a level is never written to gb_scale_mode")
 check(re.search(r"if \(zoom_in\) \{\s*if \(st->zlv > 0\) \{ gbmap_set_level\(gs, st, maptiles, st->zlv - 1, cbx, cby\); snd_tab\(\); return; \}\s*"
                 r"if \(gb_scale_mode != 0\) \{ snd_deny\(\); return; \}[^\n]*\n\s*gbscr_toggle_scale\(gs\);", z1) is not None
       and re.search(r"if \(gb_scale_mode != 0\) \{ gbscr_toggle_scale\(gs\); snd_tab\(\); return; \}[^\n]*\n\s*"
@@ -176,8 +177,9 @@ check(re.search(r"const int sstep = fresh \? 1 : \(1 << st\.zlv\);", vw1) is not
       "Gen 1: a tap moves one block, a held D-pad scales the cursor step by 1 << level in all four directions")
 check("nx >= 0 && nx < n" in st1 and "return step < 0 ? 0 : n - 1;" in st1,
       "Gen 1: a held step stops on the edge block instead of jumping the seam; the next step crosses it")
-check("const int cs = 4 >> st.zlv;" in vw1 and "gbscr_cell_rect(rel_bx * cs, rel_by * cs, cs, cs," in vw1
-      and "gbscr_cell_rect(crel_bx * cs, crel_by * cs, cs, cs," in vw1 and "rel_bx < st.bw" in vw1 and "crel_by < st.bh" in vw1,
+ov1 = body("gbmap1_overlay", raw1)
+check("const int cs = 4 >> st->zlv;" in ov1 and "gbscr_cell_rect(rel_bx * cs, rel_by * cs, cs, cs," in ov1   # P472-PN1: the shared overlay
+      and "gbscr_cell_rect(crel_bx * cs, crel_by * cs, cs, cs," in ov1 and "rel_bx < st->bw" in ov1 and "crel_by < st->bh" in ov1,
       "Gen 1: the player frame and the cursor frame scale with the level")
 check("const int cs = 4 >> st->zlv, msz = cs >> 1 ? cs >> 1 : 1;" in mkd and "gbscr_cell_rect(cx, cy, msz, msz," in mkd
       and "(int)m->sx - 2 * st->vbx) * cs / 2" in mkd and "gbmk_at(b, m->sx >> 1, m->sy >> 1) != m" in mkd,
@@ -192,7 +194,7 @@ check(idle1 is not None and '"L/R 1/2 "' in idle1.group(1) and '"L/R 1/4 "' in i
 check(".read(" not in strip(body("gbmap_zoom_tile", raw1)).replace("rgm1_block(&st->g", "") and "f_read" not in zt1,
       "Gen 1: the zoom tile builder reads through rgm1_block/the 1:1 tile cache only (no direct ROM transfer while drawing)")
 check("_Static_assert(3072u + MAPTILE_CACHE_BYTES" in raw1 and "GBMAP_ZOOM_TAIL_BYTES" in raw1
-      and re.search(r"uint32_t need = zoom_off \+ GBMAP_ZOOM_TAIL_BYTES;", src1) is not None,
+      and "uint8_t* tail = gb12_arena_tail(GB12_ARENA_TAIL_SLACK);" in src1,   # P472-PN1: the whole slack is asked for
       "Gen 1: the zoom data is part of the one arena-tail request, and a static assert proves it fits")
 check(not re.search(r"^static (?:uint|int|char|bool|u16|GbMapState)\w*\s+\w+\s*(?:\[[^\]]*\])?\s*(?:=|;)", src1, re.M) and "static GbMapState" not in src1,
       "Gen 1: no mutable file-scope state in pdna_gbmap.c (no new EWRAM statics)")
