@@ -60,7 +60,10 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
         check(re.search(r"else if \(ans != GBMAPINFO_VIEW\) \{\s*return;\s*\}", entry) is not None,
               "only a VIEW or LISTS answer goes on; B on the page leaves")
     else:
-        check(re.search(r"if \(gbmapinfo_page\(&info\) != GBMAPINFO_VIEW\) return;", entry) is not None,
+        # P472-M2-B: the Gen-1 info page also answers LISTS (dispatched in the loop, then back to the page), so the
+        # "B leaves" guard is the loop form there; Gen-1's own pins live in host_p472m2_sites_test.py.
+        check(re.search(r"if \(gbmapinfo_page\(&info\) != GBMAPINFO_VIEW\) return;", entry) is not None
+              or re.search(r"else if \(ans != GBMAPINFO_VIEW\) \{\s*return;\s*\}", entry) is not None,
               "only a VIEW answer opens the view; B on the page leaves")
     check("for (int visit = 0; visit < 1000; visit++)" in entry, "the page/view loop is bounded")
     check(re.search(r"if \(pick\.want\)\s*\n?\s*gbmap\w*_do_place", entry) is not None,
