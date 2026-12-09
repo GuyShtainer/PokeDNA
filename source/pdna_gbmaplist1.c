@@ -37,6 +37,7 @@ static const char k_g1l_log_flip[]    = "gbmaplist1: flip region %u flag %u -> %
 /* Region (MlRow.pack bits 5-7) -> the save's bitfield, and the key of its first bit in the touched mask. The mask is the
  * pure-C ml_mask's 2,400 bits too small for the 2,560 event bits, so the Gen-1 lists keep their own, one bit per
  * (region, flag): event 0.., toggle 2560.., hidden items 2816.., hidden coins 2928.. (2,944 bits). */
+#define G1L_HIDDEN_MAX 24u   /* the same cap gb_maplist1.c scans with */
 #define G1L_XMASK_BYTES 368u
 static const GbField k_fs_field[4] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };
 static const uint16_t k_fs_base[4] = { 0, 2560, 2816, 2928 };
@@ -53,6 +54,7 @@ typedef struct {
   int             ln;            /* length of the open list */
   int             this_map;      /* map table index of the map the player looks at, -1 if none */
   uint8_t         cur_map;
+  GbMlAim         aim;           /* P472-B1-B: the cell START jumped to (set only when it did) */
 } G1l;
 
 /* ---- the touched mask: one bit per (region, flag); a switch XORs it, so a switch and its undo cancel ---- */
@@ -177,8 +179,34 @@ static void g1l_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   state[scap - 1] = 0;
 }
 
-/* START: the Gen-1 map view takes no aim yet (B1-B owns that input), so a jump is refused and the lists stay up. */
-static bool g1l_jump(void* vc, int list, int k) { (void)vc; (void)list; (void)k; return false; }
+/* START: aim at the row's own cell, as Gen 2's gml_jump does. An object row: the object's y/x minus the game's +4 border. A hidden
+ * row: the entry's own (y, x) from rgm1x_hidden (step coordinates, no border). The ROM is still open under the lists. A row whose
+ * map or cell cannot be read refuses with the deny buzz and the lists stay up. */
+static bool g1l_jump(void* vc, int list, int k) {
+  G1l* c = (G1l*)vc;
+  if (k < 0 || k >= c->ln) { snd_deny(); return false; }
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (r->map >= c->L.nmaps) { snd_deny(); return false; }
+  uint8_t num = c->L.maps[r->map].num;
+  GbMap1Header hdr;
+  int x = -1, y = -1;
+  if (!rgm1_header(c->g, num, &hdr)) { snd_deny(); return false; }
+  if (list == ML_LIST_HIDDEN) {
+    GbMap1Hidden hd[G1L_HIDDEN_MAX]; uint8_t nh = 0;
+    if (!rgm1x_hidden(c->x, num, hd, G1L_HIDDEN_MAX, &nh)) { snd_deny(); return false; }
+    for (uint8_t i = 0; i < nh; i++) if (hd[i].idx == r->idx) { y = hd[i].y; x = hd[i].x; break; }
+  } else {
+    GbMap1Objects ob;
+    if (!rgm1_objects(c->g, &hdr, &ob) || r->idx >= ob.nobjs) { snd_deny(); return false; }
+    y = (int)ob.obj[r->idx].raw[1] - 4; x = (int)ob.obj[r->idx].raw[2] - 4;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+  }
+  if (x < 0 || y < 0) { snd_deny(); return false; }
+  c->aim.set = true; c->aim.group = 0; c->aim.num = num;
+  c->aim.x = (uint8_t)x; c->aim.y = (uint8_t)y;
+  return true;
+}
 
 static bool g1l_can_edit(void* vc) { const G1l* c = (const G1l*)vc; return c->can_edit; }
 static const char* g1l_why(void* vc) { (void)vc; return app_gb_readonly_why(); }
@@ -253,6 +281,7 @@ bool gbmaplist1_run(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGb
   uint8_t* tail = gb12_arena_tail(GB12_ARENA_TAIL_SLACK);
   if (!tail) return false;
   G1l c;
+  bool jumped = false;
   memset(&c, 0, sizeof c);
   c.s = s; c.g = g; c.x = x; c.can_edit = can_edit;
   c.cur_map = cur_map;
@@ -260,9 +289,10 @@ bool gbmaplist1_run(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGb
   if (gbml1_layout(&c.L, tail, GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES)) {
     g1l_xm_clear(c.xmask);
     if (fresh) maplist_reset();
-    (void)maplist_open(&k_g1l_ops, &c);   /* the jump op refuses, so this never reports a jump */
-    g1l_close_commit(&c);
+    jumped = maplist_open(&k_g1l_ops, &c);   /* true = START took a row's jump: c.aim is the cell */
+    g1l_close_commit(&c);                   /* the visit's switches commit before the view opens */
   }
   gb12_arena_tail_release();
-  return false;                            /* *aim stays cleared: no jump is ever taken */
+  if (jumped && aim && c.aim.set) { *aim = c.aim; return true; }
+  return false;
 }

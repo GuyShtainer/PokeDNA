@@ -12,13 +12,17 @@ Pins what a review would otherwise re-derive by reading:
   * the cross-map place: the build/snapshot live in the arena tail (never the stack, never a static),
     the LASTMAP-unknown warning, GB1XW_WRITE rolls back (never gbs_finish), the journal tags, the undo;
   * the file-local strings carry their S0-MOVE tag with pinned text and a worst-case width.
-Usage: host_p472b1_sites_test.py [pdna_gbmap.c]  (the path is for the mutant runs)."""
+P472-B1-B adds: the marker hide rule, START on a marker (CAUTION once, one save at close, door opens the target map,
+    read-only denies), START lists from the view (view-only after a jump) and the Gen-1 list-to-map jump (g1l_jump).
+Usage: host_p472b1_sites_test.py [pdna_gbmap.c [pdna_gbmaplist1.c]]  (the paths are for the mutant runs)."""
 import re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MAP1 = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "source" / "pdna_gbmap.c"
+LIST1 = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "source" / "pdna_gbmaplist1.c"
 src = MAP1.read_text()
+lsrc = LIST1.read_text()
 fails = 0
 
 
@@ -60,15 +64,12 @@ check("gbmap_seam_land(" in seam_cross and "conn[i].y, st->hdr.conn[i].x" in sea
 check(re.search(r"\)\) return GBSEAM_OFF;", seam_cross) is not None and "return GBSEAM_NONE;" in seam_cross,
       "a landing off the next map is GBSEAM_OFF, no connection is GBSEAM_NONE")
 check("memset(st->tile_seen, 0" in switch, "the seam switch drops the tile cache (it holds the old tileset's ids)")
-pan = view[view.find("gbmap_pan_to(&gs, &st, maptiles, nvbx, nvby)"):]
-check("gbmap_seam_step(&gs, &st, maptiles, dir," in pan and "gbmap_dir_key(k)" in pan,
-      "view mode: a blocked pan tries the seam of the pressed direction (the clamp alone is not enough)")
-check(view.count("hold = 0;") >= 2 and before(view, "gbmap_seam_step(&gs, &st, maptiles, dir,", "hold = 0;"),
-      "the hold counter is reset on a crossing, view and placing (or a held D-pad re-crosses)")
-check(len(re.findall(r"if \(r == GBSEAM_OFF\) \{ gbmap_seam_note\(&gs\); seam_note = true; \}", view)) == 2,
-      "a landing off the next map shows the SEAM note in both modes")
-check("gbmap_dir_off(ncx, ncy, &st.hdr)" in view and view.count("gbmap_seam_step(") == 2,
-      "placing: a cursor step off the map takes the seam (no connection = the cursor stops)")
+check("gbmap_dir_off(ncx, ncy, &st.hdr)" in view and view.count("gbmap_seam_step(") == 1,
+      "view and placing share ONE cursor move: a step off the map takes the seam (no connection = the cursor stops)")
+check(view.count("hold = 0;") >= 1 and before(view, "gbmap_seam_step(&gs, &st, maptiles, dir,", "hold = 0;"),
+      "the hold counter is reset on a crossing (or a held D-pad re-crosses)")
+check(len(re.findall(r"if \(r == GBSEAM_OFF\) \{ gbmap_seam_note\(&gs\); seam_note = true; \}", view)) == 1,
+      "a landing off the next map shows the SEAM note")
 check("PDNA_GBMAP_SEAM_L1" in body("gbmap_seam_note") and "PDNA_GBMAP_SEAM_L2" in body("gbmap_seam_note"),
       "the seam note is the shared SEAM pair")
 check("if (*hold" not in wait and "++*hold > 10" in wait and "*hold = 9" in wait and "*hold = 0" in wait,
@@ -133,6 +134,47 @@ check(re.search(r"GB1XW_OUT_OF_BOUNDS\) s_msg\(\"CANNOT PLACE\"", xrun) is not N
       "a build that finds the spot out of bounds shows CANNOT PLACE")
 check('gb_hold_commit("gb1 teleport")' in inplace and "gb_rollback();" in inplace and "gbs_finish" not in nocomment(inplace),
       "the in-map place keeps its verified commit and rollback")
+
+print("P472-B1-B markers, START, lists, jump:")
+draw, hudf, flipf, commitf = body("gbmk_draw"), body("gbmk_hud_sync"), body("gbmap1_flip"), body("gbmap1_flips_commit")
+caller, lj = body("pdna_gbmap_gen1"), body("g1l_jump", lsrc)
+check(all((draw, hudf, flipf, commitf, caller, lj, body("gbmk_build"), body("gbmk_at"))), "marker build/draw/HUD/flip/commit/caller/g1l_jump exist")
+hide = "if (m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN) continue;"
+check(hide in draw and before(draw, hide, "gbmk_emblem(") and before(draw, hide, "gbscr_cell_rect("),
+      "HIDE RULE: a toggled-off person/trainer/ball is skipped BEFORE it is drawn (a hidden item taken is drawn dim)")
+check("m->gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ_FLAGS, m.tid))" in src.replace("m.gone", "m->gone").replace("m->gone = (m->tid", "m->gone = (m.tid") or
+      "m.gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ_FLAGS, m.tid))" in src,
+      "an object is gone when its toggle bit in GBF_TOGGLE_OBJ_FLAGS is SET")
+check("GBF_HIDDEN_COIN_FLAGS : GBF_HIDDEN_ITEM_FLAGS" in src, "hidden items / coins read their own flag regions")
+check("gbmk_draw(&st, mk);" in view and before(view, "gbscr_flush(&gs, 0);", "gbmk_draw(&st, mk);"), "the markers draw after the shell flush")
+check("GbMkBuf* mk = (GbMkBuf*)(tail + mk_off);" in view and "static GbMkBuf" not in src and "(uint32_t)sizeof(GbMkBuf)" in view,
+      "the marker table lives in the arena tail (no static, no stack copy)")
+check("gb_item_label(GBIN_GEN1" in hudf, "the HUD names an item by the Gen-1 item table")
+check("KEY_START" in view and "want_lists = true;" in view and "pick->lists = want_lists;" in view and "PDNA_GBSCR_ACT_LISTS" in view,
+      "START on nothing breaks out to the lists; the legend says LISTS")
+door = view[view.find("m->kind == GBMK_DOOR) {"):]
+check(re.search(r"if \(m && m->kind == GBMK_DOOR\) \{\n\s+GbMap1Header nh;", view) is not None and door.startswith("m->kind == GBMK_DOOR) {") and "rgm1_header(&st.g, m->arg, &nh)" in door[:400] and "gbmap_switch_map(&gs, &st, maptiles, &nh)" in door[:400],
+      "START on a door opens the target map (header read, then the shown map switches)")
+check("if (!can_edit) want_act = GB1ACT_DENY;" in view and "want_act = GB1ACT_FLIP;" in view
+      and "GB1ACT_DENY) { snd_deny(); s_msg(k_gbm_cantwrite_t" in caller,
+      "START on a switchable marker: read-only denies (READ-ONLY note), else breaks out with the flip")
+check("PDNA_GBFLIP_CAUTION_T" in flipf and before(flipf, "PDNA_GBFLIP_CAUTION_T", "gbfl_set_in(") and "f->warned" in flipf,
+      "the CAUTION shows once per visit, BEFORE the first switch")
+check(commitf.count("gbs_finish(s)") == 1 and 'gb_hold_commit("map flags")' in commitf and "gb_rollback();" in commitf and "gbs_finish" not in nocomment(flipf),
+      "ONE gbs_finish at close with rollback on refusal; the switch itself never saves")
+check("gbmap1_flips_commit(s, &fl);" in caller and before(caller, "gbmap1_flips_commit(s, &fl);", "gbmap_do_place(s, &pick)"),
+      "pending switches commit before a place writes (no mixed save)")
+check("can_edit && !vonly" in caller and "bool vonly = aim.set;" in caller and "vonly = true;" in caller and "&next" in caller and "aim = next;" in caller,
+      "a lists jump opens the view view-only (and it stays view-only for the visit)")
+check(re.search(r"if \(!jumped\) continue;", caller) is not None, "the info page's lists fall through to the view on a jump (a plain exit still returns to the page)")
+check(re.search(r"if \(x < 0 \|\| y < 0\) \{ snd_deny\(\); return false; \}\n  c->aim.set = true;", lj) is not None and "c->aim.set = true;" in lj and "- 4" in lj and "rgm1x_hidden(c->x, num, hd" in lj and "hd[i].idx == r->idx" in lj and "return true;" in lj,
+      "g1l_jump aims at the row's own cell: object y/x minus 4, hidden y/x from rgm1x_hidden")
+check("jumped = maplist_open(&k_g1l_ops, &c);" in lsrc and "*aim = c.aim; return true;" in lsrc, "gbmaplist1_run reports the jump and fills *aim")
+for name in ("k_gbm_hud_person", "k_gbm_hud_trainer", "k_gbm_hud_item", "k_gbm_hud_hidden", "k_gbm_hud_coins", "k_gbm_hud_door", "k_gbm_hud_exit",
+             "k_gbm_hud_here", "k_gbm_hud_gone", "k_gbm_hud_taken", "k_gbm_hud_open", "k_gbm_hud_go"):
+    m = re.search(name + r'\[\]\s*=\s*"([^"]*)";([^\n]*)', src)
+    shown = m.group(1).replace("%u-%u", "255-255").replace("%u", "255").replace("%s", "XXXXXXXXXXXX") if m else ""
+    check(m is not None and "S0-MOVE" in m.group(2) and len(shown) <= 20, f"{name} is tagged S0-MOVE and fits the 20-cell line")
 
 print("strings (S0-MOVE):")
 pins = {
