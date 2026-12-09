@@ -197,7 +197,8 @@
 # P472-M1 (2026-12-08): the Gen-1/Gen-2 info fill + view split add 3 count-only callers (gbmap1_view, rgm1_objects, gbmap2_info/rgm2_events net); artless 64 -> 67 (measured 67), delta artless 66 -> 70. The plain nor line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 count-only declarations, gbml2_scan's progress callback and rgm2_trainer's two register-dispatch read sites (both declared at the file end); artless 67 -> 69 (measured).
 # P472-B1-A (2026-12-08): +2 count-only callers (rgm1_header_raw, rgm1x_open second site); artless 69 -> 71 (measured).
-count-only-max 71 variant=nor artless=1
+# P472-M2-B (2026-12-09): +1 count-only caller (the Gen-1 lists twin); artless 71 -> 72 (measured), delta artless 74 -> 75.
+count-only-max 72 variant=nor artless=1
 count-only-max 64 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
@@ -215,7 +216,7 @@ count-only-max 66 variant=delta
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
 # P472-B1-A (2026-12-08): +2 (rgm1_header_raw, rgm1x_open second site) on the delta artless build too; 72 -> 74 (measured by make delta-artless).
-count-only-max 74 variant=delta artless=1
+count-only-max 75 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -2156,47 +2157,66 @@ RomGbItem.read @0 in rom_gbitem_rd -> gb_art_read fused_gb_slice_read
 # (-> menu_row / list_row) are declared below as argsites.
 MlOps.prepare @0 in maplist_open -> ml3_prepare
 MlOps.prepare @0 in maplist_open -> gml_prepare
+MlOps.prepare @0 in maplist_open -> g1l_prepare
 MlOps.count @4 in maplist_open -> ml3_count
 MlOps.count @4 in maplist_open -> gml_count
+MlOps.count @4 in maplist_open -> g1l_count
 MlOps.marked @8 in maplist_open -> ml3_marked
 MlOps.marked @8 in maplist_open -> gml_marked
+MlOps.marked @8 in maplist_open -> g1l_marked
 MlOps.open_list @12 in maplist_open -> ml3_open_list
 MlOps.open_list @12 in maplist_open -> gml_open_list
+MlOps.open_list @12 in maplist_open -> g1l_open_list
 MlOps.idx_buf @16 in maplist_open -> ml3_idx_buf
 MlOps.idx_buf @16 in maplist_open -> gml_idx_buf
+MlOps.idx_buf @16 in maplist_open -> g1l_idx_buf
 MlOps.row_text @20 in list_row -> ml3_row_text
 MlOps.row_text @20 in list_row -> gml_row_text
+MlOps.row_text @20 in list_row -> g1l_row_text
 # P450-S5b: jump=24 (A on a list row; list_screens is inlined into maplist_open). The filter's flag callback is
 # MlFilterEnv.flag @0, called once in ml_filter (row_passes is inlined into it); pdna_map.c's ml3_flag.
 MlOps.jump @24 in maplist_open -> ml3_jump
 MlOps.jump @24 in maplist_open -> gml_jump
+MlOps.jump @24 in maplist_open -> g1l_jump
 MlFilterEnv.flag @0 in ml_filter -> ml3_flag
 MlFilterEnv.flag @0 in ml_filter -> gml_flag
+MlFilterEnv.flag @0 in ml_filter -> g1l_flag
 # P450-S5c: maplist_panel (pdna_maplist.c; ml_begin, the pnl_* drawers and the chooser are inlined into it) calls MlOps
 # (same offsets as above) AND MlPanelEnv (pdna_maplist.h): frame=0 follow=4 place=8 leave=12 back=16 widen=20. The only
 # implementations are pdna_map.c's ml3_* set and mlp_*.
 MlOps.prepare @0 in maplist_panel -> ml3_prepare
 MlOps.prepare @0 in maplist_panel -> gml_prepare
+MlOps.prepare @0 in maplist_panel -> g1l_prepare
 MlOps.count @4 in maplist_panel -> ml3_count
 MlOps.count @4 in maplist_panel -> gml_count
+MlOps.count @4 in maplist_panel -> g1l_count
 MlOps.marked @8 in maplist_panel -> ml3_marked
 MlOps.marked @8 in maplist_panel -> gml_marked
+MlOps.marked @8 in maplist_panel -> g1l_marked
 MlOps.open_list @12 in maplist_panel -> ml3_open_list
 MlOps.open_list @12 in maplist_panel -> gml_open_list
+MlOps.open_list @12 in maplist_panel -> g1l_open_list
 MlOps.idx_buf @16 in maplist_panel -> ml3_idx_buf
 MlOps.idx_buf @16 in maplist_panel -> gml_idx_buf
+MlOps.idx_buf @16 in maplist_panel -> g1l_idx_buf
 MlOps.row_text @20 in maplist_panel -> ml3_row_text
 MlOps.row_text @20 in maplist_panel -> gml_row_text
+MlOps.row_text @20 in maplist_panel -> g1l_row_text
 MlOps.prepare @0 in ml_begin -> ml3_prepare
 MlOps.prepare @0 in ml_begin -> gml_prepare
+MlOps.prepare @0 in ml_begin -> g1l_prepare
 MlOps.count @4 in ml_begin -> ml3_count
 MlOps.count @4 in ml_begin -> gml_count
+MlOps.count @4 in ml_begin -> g1l_count
 MlOps.marked @8 in ml_begin -> ml3_marked
 MlOps.marked @8 in ml_begin -> gml_marked
+MlOps.marked @8 in ml_begin -> g1l_marked
 MlOps.row_text @20 in pnl_bar.constprop.0 -> ml3_row_text
 MlOps.row_text @20 in pnl_bar.constprop.0 -> gml_row_text
+MlOps.row_text @20 in pnl_bar.constprop.0 -> g1l_row_text
 MlOps.row_text @20 in pnl_row.constprop.0 -> ml3_row_text
 MlOps.row_text @20 in pnl_row.constprop.0 -> gml_row_text
+MlOps.row_text @20 in pnl_row.constprop.0 -> g1l_row_text
 MlPanelEnv.frame @0 in maplist_panel -> mlp_frame
 MlPanelEnv.follow @4 in maplist_panel -> mlp_follow
 MlPanelEnv.place @8 in maplist_panel -> mlp_place
@@ -2208,18 +2228,25 @@ MlPanelEnv.widen @20 in maplist_panel -> mlp_widen
 # ml3_why, ml3_sw_kind, ml3_flip and mlp_ask.
 MlOps.can_edit @28 in ml_switch.constprop.0.isra.0 -> ml3_can_edit
 MlOps.can_edit @28 in ml_switch.constprop.0.isra.0 -> gml_can_edit
+MlOps.can_edit @28 in ml_switch.constprop.0.isra.0 -> g1l_can_edit
 MlOps.can_edit @28 in pnl_bar.constprop.0 -> ml3_can_edit
 MlOps.can_edit @28 in pnl_bar.constprop.0 -> gml_can_edit
+MlOps.can_edit @28 in pnl_bar.constprop.0 -> g1l_can_edit
 MlOps.can_edit @28 in maplist_open -> ml3_can_edit
 MlOps.can_edit @28 in maplist_open -> gml_can_edit
+MlOps.can_edit @28 in maplist_open -> g1l_can_edit
 MlOps.why @32 in ml_switch.constprop.0.isra.0 -> ml3_why
 MlOps.why @32 in ml_switch.constprop.0.isra.0 -> gml_why
+MlOps.why @32 in ml_switch.constprop.0.isra.0 -> g1l_why
 MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> ml3_sw_kind
 MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> gml_sw_kind
+MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> g1l_sw_kind
 MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> ml3_flip
 MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> gml_flip
+MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> g1l_flip
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> ml3_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> gml_marked
+MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> g1l_marked
 MlPanelEnv.ask @24 in ml_ask -> mlp_ask
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
@@ -2300,3 +2327,6 @@ rgm1_header_raw argsites=1 -> gbmap_sd_read fused_gb_slice_read
 # P472 W3 merge (2026-12-09): with M2-A's x_locate_hidden inlined into rgm1x_open (rgm1x_hidden/trainer readers) the
 # combined build has 4 parameter-dispatch sites in rgm1x_open, all the same RomGbMap1 reader (measured by the main gate).
 rgm1x_open argsites=4 -> gbmap_sd_read fused_gb_slice_read
+# P472-M2-B (2026-12-09): the Gen-1 lists scanner twin. gbml1_scan's progress callback; rgm1x_hidden (6 sites) and rgm1x_toggles (1 site) read through the register-held RomGbMap1X read.
+gbml1_scan argsites=1 -> g1l_progress
+RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles -> gbmap_sd_read fused_gb_slice_read

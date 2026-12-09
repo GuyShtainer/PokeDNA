@@ -306,6 +306,10 @@ static void usage(const char* prog) {
     "                               event-flag bit index (0..2559 Gen 1 / 0..2047 Gen\n"
     "                               2) -- the same primitive pdna_gbflags.c's named\n"
     "                               toggles and raw browser both call.\n"
+    "  --op flagin REGION INDEX 0|1 P472-M2-B retail-gate case: gbfl_set_in over one bit of a\n"
+    "                               Gen-1 flag region -- evt (event flags), tog (toggle-object\n"
+    "                               flags, INDEX = the toggle id) or hid (hidden-item flags) --\n"
+    "                               the primitive the Gen-1 map lists' A switch calls.\n"
     "  --op counter FIELD VALUE     BACKLOG #88 gate case: FIELD is \"safari\" (Gen 1\n"
     "                               only, GBF_SAFARI_STEPS, 0..255) or \"lucky\" (Gen 2\n"
     "                               only, GBF_LUCKY_NUMBER_SHOW_FLAG, 0 or 1).\n"
@@ -361,6 +365,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"statusflags", 1},/* BACKLOG #96 D10: GBF_STATUS_FLAGS byte, Gen 2 only */
     {"gender", 1},     /* BACKLOG #96 Kris: GBF_GENDER 0|1, Crystal only */
     {"flagset", 2},    /* BACKLOG #88: INDEX 0|1, via gbfl_set (gb_flags_rw.h) */
+    {"flagin", 3},     /* P472-M2-B: REGION INDEX 0|1, via gbfl_set_in (evt|tog|hid), Gen 1 only */
     {"counter", 2},    /* BACKLOG #88: FIELD(safari|lucky) VALUE */
     {"hofclear", 0},   /* BACKLOG #89: gbh_clear() -- erase every Hall of Fame team + count */
     {"hofcount", 1},   /* BACKLOG #89: gbh_set_count() N -- the lifetime win counter */
@@ -1667,6 +1672,28 @@ static int do_flagset(GbSession* s, const char* idx_tok, const char* val_tok) {
   return 0;
 }
 
+/* P472-M2-B retail-gate case: gbfl_set_in (source/gb_flags_rw.h) over ONE bit of a named Gen-1 flag region -- the
+ * call the Gen-1 map lists' A switch makes (pdna_gbmaplist1.c). REGION is evt (the event flags: a trainer's beaten bit),
+ * tog (the toggle-object flags: INDEX is the toggle id, bit set = the object is hidden) or hid (the hidden-item flags).
+ * One gbs_finish closes it, like do_flagset. */
+static int do_flagin(GbSession* s, const char* region_tok, const char* idx_tok, const char* val_tok) {
+  if (s->gen != GB_GEN1) return refuse("flagin is Gen 1 only");
+  GbField f;
+  if (!strcmp(region_tok, "evt")) f = GBF_EVENT_FLAGS_BASE;
+  else if (!strcmp(region_tok, "tog")) f = GBF_TOGGLE_OBJ_FLAGS;
+  else if (!strcmp(region_tok, "hid")) f = GBF_HIDDEN_ITEM_FLAGS;
+  else { fprintf(stderr, "unknown flag region %s (want evt|tog|hid)\n", region_tok); return 2; }
+  int idx = resolve_uint(idx_tok, "flag index");
+  if (idx < 0) return 2;
+  int val = resolve_uint(val_tok, "flag value");
+  if (val != 0 && val != 1) { fprintf(stderr, "bad flag value %s (want 0 or 1)\n", val_tok); return 2; }
+  GbsStatus st = gbfl_set_in(s, gbt_game(s), f, (uint16_t)idx, val != 0);
+  if (st != GBS_OK) return refuse(gbs_status_text(st));
+  GbsStatus fs = gbs_finish(s);
+  if (fs != GBS_OK) return refuse(gbs_status_text(fs));
+  return 0;
+}
+
 /* BACKLOG #88 retail-gate case: the two counters pdna_gbflags.c's COUNTERS tab adds
  * that no EXISTING --op already covers (money/coins/badges/name all have their own
  * ops above) -- both are plain U8 fields through gb_fields.h's gbf_off/len, written
@@ -1850,6 +1877,9 @@ static int apply_op(GbSession* s, const Op* o) {
   }
   if (!strcmp(o->kind, "flagset")) {
     return do_flagset(s, o->a[0], o->a[1]);
+  }
+  if (!strcmp(o->kind, "flagin")) {
+    return do_flagin(s, o->a[0], o->a[1], o->a[2]);
   }
   if (!strcmp(o->kind, "counter")) {
     return do_counter(s, o->a[0], o->a[1]);
