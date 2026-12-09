@@ -234,6 +234,7 @@ static void gbmap_paint(GbScreen* gs, GbMapState* st, uint8_t* maptiles) {
    * last row every repaint: the legend's four slots are A/B/SEL/START. L/R zoom does nothing
    * while the place cursor owns the D-pad, so its hint is left off then. */
   gbscr_text(gs, 0, 0, st->pl);   /* P472-B1/W5D: the shown map's place (it can be a neighbour of the save's own map) */
+  if (strchr(st->pl, '~')) gbscr_cell(gs, gbscr_text_cols(PDNA_GEN1, st->pl), 0, GBSCR_SRC_FONT, 0xE8u);   /* P472-W5D: the GB font has no "~"; a cut name ends in its "." glyph */
   if (st->hud_a[0]) gbscr_text(gs, 0, st->hud_row, st->hud_a);       /* P472-B1-B: what is under the cursor */
   if (st->hud_b[0]) gbscr_text(gs, 0, st->hud_row + 1, st->hud_b);
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
@@ -241,6 +242,13 @@ static void gbmap_paint(GbScreen* gs, GbMapState* st, uint8_t* maptiles) {
 }
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* P472-W5D: a map smaller than the zoomed-out screen is centred, as Gen 3 centres it: the origin goes negative by half the slack
+ * (the loaders already leave the cells outside the map blank), so the cursor, the markers and the overlay move with it. 1:1 keeps 0. */
+static int gbmap_vmin_x(const GbMapState* st) { return st->zlv > 0 && st->hdr.width  < st->bw ? -((st->bw - st->hdr.width)  / 2) : 0; }
+static int gbmap_vmin_y(const GbMapState* st) { return st->zlv > 0 && st->hdr.height < st->bh ? -((st->bh - st->hdr.height) / 2) : 0; }
+static int gbmap_vmax_x(const GbMapState* st) { return st->hdr.width  > st->bw ? st->hdr.width  - st->bw : gbmap_vmin_x(st); }
+static int gbmap_vmax_y(const GbMapState* st) { return st->hdr.height > st->bh ? st->hdr.height - st->bh : gbmap_vmin_y(st); }
 
 /* ------------------------------------------------------------ P472-B1-B: marker table, art, HUD */
 static GbMk* gbmk_push(GbMkBuf* b, const GbMk* m) {
@@ -860,8 +868,8 @@ static void __attribute__((noinline)) gbmap1_flip(GbSession* s, Gb1Flips* f, uin
 /* Move the viewport to (nvbx,nvby), clamped to the map, and repaint when it changed.
  * Returns true when the viewport moved. */
 static bool gbmap_pan_to(GbScreen* gs, GbMapState* st, uint8_t* maptiles, int nvbx, int nvby) {
-  nvbx = clampi(nvbx, 0, st->hdr.width  > st->bw ? st->hdr.width  - st->bw : 0);
-  nvby = clampi(nvby, 0, st->hdr.height > st->bh ? st->hdr.height - st->bh : 0);
+  nvbx = clampi(nvbx, gbmap_vmin_x(st), gbmap_vmax_x(st));
+  nvby = clampi(nvby, gbmap_vmin_y(st), gbmap_vmax_y(st));
   if (nvbx == st->vbx && nvby == st->vby) return false;
   st->vbx = nvbx; st->vby = nvby;
   gbmap_load_viewport_blocks(st);
@@ -911,7 +919,7 @@ static bool gbmap_switch_map(GbScreen* gs, GbMapState* st, uint8_t* maptiles, co
   gbmap_place_set(st);
   memset(st->tile_seen, 0, sizeof st->tile_seen);
   gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, st->zlv);   /* P472-Z1-B: the reduced tiles belong to the old tileset too */
-  st->vbx = 0; st->vby = 0;
+  st->vbx = gbmap_vmin_x(st); st->vby = gbmap_vmin_y(st);   /* the north-west corner (centred when the map is smaller than the zoomed screen) */
   gbmap_load_viewport_blocks(st);
   gbmap_paint(gs, st, maptiles);
   gbscr_mark_all_dirty(gs);
@@ -945,8 +953,6 @@ static void gbmap_seam_note(GbScreen* gs) {
 }
 
 /* P472-Z1-B: the viewport origin's range at the current level: it never scrolls past the map's far edge. */
-static int gbmap_vmax_x(const GbMapState* st) { return st->hdr.width  > st->bw ? st->hdr.width  - st->bw : 0; }
-static int gbmap_vmax_y(const GbMapState* st) { return st->hdr.height > st->bh ? st->hdr.height - st->bh : 0; }
 
 /* P472-Z1-B: move to zoom `level` (0..GBMAP_ZMAX): the viewport centres on the cursor block (cbx,cby), the block ids reload at
  * the new size, the zoom-tile cache restarts under the new level (its key) and the shell's tile pointer follows: the 1:1
@@ -956,8 +962,8 @@ static void gbmap_set_level(GbScreen* gs, GbMapState* st, uint8_t* maptiles, int
   st->zlv = (uint8_t)level;
   st->bw = VBW << level;
   st->bh = level == 0 ? VBH : (level == 1 ? 9 : 18);
-  st->vbx = clampi(cbx - st->bw / 2, 0, gbmap_vmax_x(st));
-  st->vby = clampi(cby - st->bh / 2, 0, gbmap_vmax_y(st));
+  st->vbx = clampi(cbx - st->bw / 2, gbmap_vmin_x(st), gbmap_vmax_x(st));
+  st->vby = clampi(cby - st->bh / 2, gbmap_vmin_y(st), gbmap_vmax_y(st));
   if (level > 0) {
     gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, (uint8_t)level);
     gs->cache.maptiles = st->zc.tiles;
@@ -1097,6 +1103,7 @@ static void gbmap1_overlay(const GbMapState* st, const GbMkBuf* mk, uint8_t map_
   if (st->hdr.map_id == map_id && rel_bx >= 0 && rel_bx < st->bw && rel_by >= 0 && rel_by < st->bh) {
     int px0, py0, px1, py1;
     gbscr_cell_rect(rel_bx * cs, rel_by * cs, cs, cs, &px0, &py0, &px1, &py1);
+  { int hy0; gbscr_cell_rect(0, GBSCR_ROWS - 1, 1, 1, 0, &hy0, 0, 0); if (py1 > hy0 && py0 < hy0) py1 = hy0; }   /* P472-W5D: the frame stops above the hint row (a block wholly on that row keeps its frame) */
     m3_frame(px0, py0, px1, py1, RGB15(31, 4, 4));
   }
   gbmk_draw(st, mk);   /* P472-B1-B: the markers sit under the cursor frame */
@@ -1106,6 +1113,7 @@ static void gbmap1_overlay(const GbMapState* st, const GbMkBuf* mk, uint8_t map_
   if (crel_bx >= 0 && crel_bx < st->bw && crel_by >= 0 && crel_by < st->bh) {
     int cx0, cy0, cx1, cy1;
     gbscr_cell_rect(crel_bx * cs, crel_by * cs, cs, cs, &cx0, &cy0, &cx1, &cy1);
+  { int hy0; gbscr_cell_rect(0, GBSCR_ROWS - 1, 1, 1, 0, &hy0, 0, 0); if (cy1 > hy0 && cy0 < hy0) cy1 = hy0; }   /* P472-W5D: the frame stops above the hint row (a block wholly on that row keeps its frame) */
     m3_frame(cx0, cy0, cx1, cy1, placing ? RGB15(4, 31, 4) : RGB15(31, 29, 4));
   }
 }
@@ -1359,8 +1367,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
                                                 * rom_gbmap.h's own gbmap_block_of()
                                                 * doc comment for why this is ONE
                                                 * halving, not two (m1 review D1). */
-  st.vbx = clampi(block_px - st.bw / 2, 0, gbmap_vmax_x(&st));
-  st.vby = clampi(block_py - st.bh / 2, 0, gbmap_vmax_y(&st));
+  st.vbx = clampi(block_px - st.bw / 2, gbmap_vmin_x(&st), gbmap_vmax_x(&st));
+  st.vby = clampi(block_py - st.bh / 2, gbmap_vmin_y(&st), gbmap_vmax_y(&st));
 
   /* M3 state -- all local to this one screen visit (rule 6: smallest scope).
    * `want_place` freezes the cursor's target and breaks the render loop the
@@ -1391,8 +1399,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
         cur_bx = clampi(rbx, 0, st.hdr.width - 1); cur_by = clampi(rby, 0, st.hdr.height - 1);
         cjump.at_home = (st.hdr.map_id == map_id && cur_bx == block_px && cur_by == block_py);
         cjump.cur_map = st.hdr.map_id;
-        st.vbx = clampi(cur_bx - st.bw / 2, 0, gbmap_vmax_x(&st));
-        st.vby = clampi(cur_by - st.bh / 2, 0, gbmap_vmax_y(&st));
+        st.vbx = clampi(cur_bx - st.bw / 2, gbmap_vmin_x(&st), gbmap_vmax_x(&st));
+        st.vby = clampi(cur_by - st.bh / 2, gbmap_vmin_y(&st), gbmap_vmax_y(&st));
       }
     }
   }
