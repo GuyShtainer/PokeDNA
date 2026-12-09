@@ -1270,7 +1270,7 @@ scan_one.constprop.0@rom_gbmap argsites=1 -> cb_banks cb_hdr cb_ts
 # field (a RomGbMap2, embedded at GbMap2State offset 0 -- same struct, same field
 # offset 0). Implementations, from every rgm2_open() call site (grepped
 # pdna_gbmap2.c): gbmap2_sd_read (SD/artless build) and fused_gb_slice_read (delta).
-RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info -> gbmap2_sd_read fused_gb_slice_read
+RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info,gbmap2_rd,gbmap2_block_not_walkable -> gbmap2_sd_read fused_gb_slice_read
 # P472-M1 part B: the Gen-2 flag readers (rom_gbmap2.c) and the lists' row scanner (gb_maplist2.c) read through the same RomGbMap2.read.
 # P472-B2-A: the seam's tileset reload (gbmap2_load_tileset) and the cross-map writer's ROM reads (rgm2_object_event, rgm2_scene_ptr, reached from gbmap2_xbuild) read through the same RomGbMap2.read.
 # P472-Z1-C: the Gen-2 region view's map<->landmark lookups (g2_group_base, gbrgn2_*) read through it too (merged 2026-12-09).
@@ -2252,7 +2252,17 @@ MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> g1l_flip
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> ml3_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> gml_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> g1l_marked
-MlPanelEnv.ask @24 in ml_ask -> mlp_ask
+MlPanelEnv.ask @24 in ml_ask -> mlp_ask gb2p_ask gb1p_ask
+# P472-PN1: the Game Boy map's own panel hooks (pdna_gbmap2.c gb2p_*) answer the same MlPanelEnv fields as Gen 3's mlp_*, and the
+# new optional erase=28 (only the Game Boy views set it; Gen 3 leaves it NULL). pnl_all / the chooser are inlined into maplist_panel.
+MlPanelEnv.frame @0 in maplist_panel -> gb2p_frame gb1p_frame
+MlPanelEnv.follow @4 in maplist_panel -> gb2p_follow gb1p_follow
+MlPanelEnv.place @8 in maplist_panel -> gb2p_place gb1p_place
+MlPanelEnv.leave @12 in maplist_panel -> gb2p_leave gb1p_leave
+MlPanelEnv.back @16 in maplist_panel -> gb2p_back gb1p_back
+MlPanelEnv.widen @20 in maplist_panel -> gb2p_widen gb1p_widen
+MlPanelEnv.erase @28 in maplist_panel -> gb2p_erase gb1p_erase
+MlPanelEnv.erase @28 in pnl_all.constprop.0 -> gb2p_erase gb1p_erase
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress
@@ -2322,7 +2332,6 @@ gbmap2_info argsites=1 -> gbmap2_sd_read fused_gb_slice_read
 rgm2_events argsites=4 -> gbmap2_sd_read fused_gb_slice_read
 
 # P472-T2: gbmap2_view's two ROM-read dispatches (the walkability probe), both gbmap2_sd_read in the SD build and fused_gb_slice_read in delta.
-gbmap2_view argsites=2 -> gbmap2_sd_read fused_gb_slice_read
 # P472-B1-A (2026-12-08): the Gen-1 map screen's cross-map place reaches gb1xwarp_build (gb1_warp.c) and the rgm1x_* readers (rom_gbmap.c),
 # which read through the same RomGbMap1.read@0 the map view uses (reader = gbmap_sd_read / fused_gb_slice_read), plus the file-local
 # one_hit scan helper (Scan.read@0) and two parameter-dispatch sites (rgm1_header_raw, rgm1x_open's second site).

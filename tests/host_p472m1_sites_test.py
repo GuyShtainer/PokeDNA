@@ -57,13 +57,13 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
     i_place = entry.find("_do_place(")
     check(0 <= i_info < i_page < i_view < i_place, "entry order: info fill, info page, view, place tail")
     if lists:
-        check(re.search(r"else if \(ans != GBMAPINFO_VIEW\) \{\s*return;\s*\}", entry) is not None,
+        check(re.search(r"else if \(ans != GBMAPINFO_VIEW\) (\{\s*)?return;", entry) is not None,
               "only a VIEW or LISTS answer goes on; B on the page leaves")
     else:
         # P472-M2-B: the Gen-1 info page also answers LISTS (dispatched in the loop, then back to the page), so the
         # "B leaves" guard is the loop form there; Gen-1's own pins live in host_p472m2_sites_test.py.
         check(re.search(r"if \(gbmapinfo_page\(&info\) != GBMAPINFO_VIEW\) return;", entry) is not None
-              or re.search(r"else if \(ans != GBMAPINFO_VIEW\) \{\s*return;\s*\}", entry) is not None,
+              or re.search(r"else if \(ans != GBMAPINFO_VIEW\) (\{\s*)?return;", entry) is not None,
               "only a VIEW answer opens the view; B on the page leaves")
     check("for (int visit = 0; visit < 1000; visit++)" in entry, "the page/view loop is bounded")
     check(re.search(r"if \(pick\.want\)\s*\n?\s*gbmap\w*_do_place", entry) is not None
@@ -137,16 +137,16 @@ print("part B (Gen-2 map lists):")
 src2 = P2.read_text()
 v2, ent2, lst2, inf2 = body("gbmap2_view", src2), body("pdna_gbmap_gen2", src2), body("gbmap2_lists", src2), body("gbmap2_info", src2)
 check(all((v2, ent2, lst2, inf2)), "view, entry, lists wrapper and info all exist")
-check(re.search(r"if \(k & KEY_START\) \{.*?if \(m\) \{ snd_deny\(\); continue; \}[^\n]*\n\s*want_lists = true;[^\n]*\n\s*break;", v2, re.S) is not None
+check(re.search(r"if \(k & KEY_START\) \{.*?if \(m\) \{ snd_deny\(\); continue; \}[^\n]*\n\s*panel_now = true;[^\n]*\n\s*continue;", v2, re.S) is not None
       and before(v2, "if (!placing) {", "KEY_START"),   # P472-B2-B: START on nothing opens the lists; on a marker it switches or goes through the door
       "START in the plain view closes it (not while placing)")
 check("pick->lists = want_lists;" in v2 and "gbmaplist_run" not in v2 and "gbmap2_lists(" not in v2,
       "the view only reports START; the lists never run inside it (its shell and tail are still held)")
-check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0\);", ent2) is not None,
+check(re.search(r"gbmap2_view\(s, can_edit && !aim\.set, &pick, aim\.set \? &aim : 0, &fl\);", ent2) is not None,
       "a lists jump reopens the view with PLACE off (can_edit && !aim.set)")
 check("if (aim && aim->set) { group = aim->group;" in src2, "the view takes the aimed map and cell over the save's own position")
-check(before(ent2, "gbmap2_view(", "gbmap2_lists(") and ent2.count("gbmap2_lists(") == 2,
-      "the lists run from the entry in two places (info page, view) and never from the view")
+check(before(ent2, "gbmap2_view(", "gbmap2_lists(") and ent2.count("gbmap2_lists(") == 1,
+      "the full-screen lists run from the entry in one place (the panel's FULL, P472-PN1: START opens the panel, not the lists) and never from the view")
 rel = [m.start() for m in re.finditer(r"gb12_arena_tail_release\(\);", lst2)]
 runs = [m.start() for m in re.finditer(r"gbmaplist_run\(", lst2)]
 check(len(runs) == 2 and len(rel) >= 2 and all(any(r < u for r in rel) for u in runs),

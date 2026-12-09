@@ -364,8 +364,15 @@ static void pnl_heads(const MlScreen* m, PnlPlace pp, int n) {
   pnl_write(0, 8, h, ML_PANEL_COLS);
 }
 
-static void pnl_all(const MlScreen* m, PnlPlace pp, int top, int cur, int n) {
-  tte_erase_screen();
+/* The panel's wipe. Gen 3: the text layer is erased. A view whose text shares the map's bitmap (the Game Boy Mode-3 views)
+ * gives `erase`, which puts the map back under the whole screen (P472-PN1). */
+static void pnl_clear(const MlPanelEnv* env, void* ctx) {
+  if (env->erase) env->erase(ctx, 0, 0, 240, 160);
+  else tte_erase_screen();
+}
+
+static void pnl_all(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n) {
+  pnl_clear(env, m->ctx);
   pnl_heads(m, pp, n);
   for (int p = 0; p < PNL_ROWS; p++) pnl_row(m, p, top + p, n, top + p == cur);
   pnl_bar(m, cur, n);
@@ -384,7 +391,7 @@ static bool pnl_chooser(MlScreen* m, const MlPanelEnv* env, void* ctx, bool* ful
   int cur = 0;
   env->widen(ctx, true);
   for (int guard = 0; guard < 100000; guard++) {
-    tte_erase_screen();
+    pnl_clear(env, m->ctx);
     pnl_write(8, 4, PDNA_ML_CHOOSE_TITLE, 28);
     for (int i = 0; i < PNL_CH_ROWS; i++) {
       char line[48];
@@ -443,7 +450,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       pend = fr == 0;
       if (pend) rest = PDNA_ML_PANEL_REST;
     }
-    pnl_all(m, pnl_place(env, ctx), top, cur, n);
+    pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
     for (uint32_t fcount = 0; fcount < 0x7fffffffu; fcount++) {
       pnl_vsync(env, ctx);
       u16 hit = key_hit(KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_START | KEY_B | KEY_A);
@@ -458,7 +465,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       if ((hit & KEY_A) && n > 0) {                 /* S6: switch the row's flag; the list is NOT re-opened (no re-scan) */
         m->cur[list] = cur;
         (void)ml_switch(m, list, cur, env);
-        pnl_all(m, pnl_place(env, ctx), top, cur, n);
+        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
         continue;
       }
       if (hit & KEY_START) {
@@ -496,8 +503,10 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
           if (cur < top) top = cur;
           if (cur >= top + PNL_ROWS) top = cur - PNL_ROWS + 1;
           if (top < 0) top = 0;
-          if (top != ot) { for (int p = 0; p < PNL_ROWS; p++) pnl_row(m, p, top + p, n, top + p == cur); }
-          else { pnl_row(m, old - top, old, n, false); pnl_row(m, nc - top, nc, n, true); }
+          if (!env->erase) {                     /* Gen 3: the panel is its own text layer; rows, follow, bar, heads */
+            if (top != ot) { for (int p = 0; p < PNL_ROWS; p++) pnl_row(m, p, top + p, n, top + p == cur); }
+            else { pnl_row(m, old - top, old, n, false); pnl_row(m, nc - top, nc, n, true); }
+          }
           int fr = env->follow(ctx, list, cur, false);
           if (fr == -2) return MLP_FAIL;
           pend = fr == 0;
@@ -505,8 +514,11 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
           if (fr < 0) snd_deny();
           snd_move();
           m->cur[list] = cur;
-          pnl_bar(m, cur, n);
-          pnl_heads(m, pnl_place(env, ctx), n);
+          if (env->erase) pnl_all(m, env, pnl_place(env, ctx), top, cur, n);   /* the map moved under the panel: put it back, redraw all */
+          else {
+            pnl_bar(m, cur, n);
+            pnl_heads(m, pnl_place(env, ctx), n);
+          }
         }
         continue;
       }
@@ -515,7 +527,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         int fr = env->follow(ctx, list, cur, true);
         if (fr == -2) return MLP_FAIL;
         if (fr < 0) snd_deny();
-        pnl_all(m, pnl_place(env, ctx), top, cur, n);
+        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
       }
     }
   }

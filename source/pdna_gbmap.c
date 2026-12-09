@@ -34,6 +34,11 @@
 #endif
 
 static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
+/* P472-PN1: a dialog that hands control back to a key-reading loop flushes first, or the same press edge is read twice. */
+static void s_flush_keys(void) {
+  do { VBlankIntrWait(); key_poll(); } while (key_curr_state() & KEY_ANY);
+  key_poll();
+}
 static void s_msg(const char* title, u16 ink, const char* l1, const char* l2) {
   msg_wait(title, ink, l1, l2);
 }
@@ -474,6 +479,8 @@ typedef struct {
   bool     rvalid;
   uint8_t  rmap;
   int      rbx, rby;
+  bool     open_panel;   /* P472-PN1 (in): the info page's START: open the panel over the view at once */
+  bool     seen;         /* P472-PN1 (in/out): the lists have been opened this visit (the filters keep their state) */
 } Gb1Pick;
 enum { GB1ACT_NONE = 0, GB1ACT_FLIP, GB1ACT_DENY };
 
@@ -781,9 +788,7 @@ static bool gbmap1_flips_dirty(GbSession* s, const Gb1Flips* f) {
 
 /* The same close as the lists': ONE gbs_finish for the whole visit; a refusal rolls the image back and says so; a visit whose
  * switches all undid each other writes nothing. */
-static void __attribute__((noinline)) gbmap1_flips_commit(GbSession* s, Gb1Flips* f) {
-  bool dirty = f->n && gbmap1_flips_dirty(s, f);
-  f->n = 0;
+static void __attribute__((noinline)) gbmap1_flips_finish(GbSession* s, bool dirty) {
   if (!dirty) return;
   if (!gb_hold_live() && !app_confirm(k_gbm_save_t, k_gbm_save_l)) { gb_rollback(); return; }
   GbsStatus st = gbs_finish(s);
@@ -793,6 +798,29 @@ static void __attribute__((noinline)) gbmap1_flips_commit(GbSession* s, Gb1Flips
     msg_wait(k_gbm_edit_t, UI_WARN, gbs_status_text(st), PDNA_GBFLIP_NOCHANGE_L2);
   } else {
     gb_hold_commit("map flags");
+  }
+}
+
+static void __attribute__((noinline)) gbmap1_flips_commit(GbSession* s, Gb1Flips* f) {
+  bool dirty = f->n && gbmap1_flips_dirty(s, f);
+  f->n = 0;
+  gbmap1_flips_finish(s, dirty);
+}
+
+/* P472-PN1: the panel's flips join the visit's log (a flag already logged keeps its first value). A flag log that cannot hold them
+ * commits first: the image carries every flip already, so ONE finish writes them all. n < 0: the panel committed itself. */
+static void gbmap1_flips_join(GbSession* s, Gb1Flips* f, const uint16_t* keys, int n) {
+  if (n < 0) { f->n = 0; return; }
+  for (int i = 0; i < n; i++) {
+    uint8_t fs = 0; uint16_t flag = 0;
+    if (!gbmaplist1_key_decode(keys[i], &fs, &flag)) continue;
+    uint8_t j = 0;
+    while (j < f->n && !(f->e[j].fs == fs && f->e[j].flag == flag)) j++;
+    if (j < f->n) continue;
+    if (f->n >= GB1FL_MAX) { f->n = 0; gbmap1_flips_finish(s, true); return; }   /* every flip is in the image: this one write holds them all */
+    f->e[f->n].fs = fs; f->e[f->n].flag = flag;
+    f->e[f->n].orig = !gbfl_get_in(s, GBF_G_RED, k_gbm_fs_field[fs], flag);
+    f->n++;
   }
 }
 
@@ -1047,7 +1075,150 @@ static u16 gbmap_wait(u16 mask, u16 move_mask, int* hold, bool* fresh) {
   }
 }
 
-static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, Gb1Pick* pick, const GbMlAim* aim) {
+/* The shell's framebuffer pixels over the map: the player's block (red), the markers, the cursor (green while placing, yellow in the
+ * plain view). Opaque and idempotent, so the panel redraws them after every repaint. */
+static void gbmap1_overlay(const GbMapState* st, const GbMkBuf* mk, uint8_t map_id, int pbx, int pby, int cbx, int cby, bool placing) {
+  const int cs = 4 >> st->zlv;   /* P472-Z1-B: cells a block spans per side */
+  int rel_bx = pbx - st->vbx, rel_by = pby - st->vby;
+  if (st->hdr.map_id == map_id && rel_bx >= 0 && rel_bx < st->bw && rel_by >= 0 && rel_by < st->bh) {
+    int px0, py0, px1, py1;
+    gbscr_cell_rect(rel_bx * cs, rel_by * cs, cs, cs, &px0, &py0, &px1, &py1);
+    m3_frame(px0, py0, px1, py1, RGB15(31, 4, 4));
+  }
+  gbmk_draw(st, mk);   /* P472-B1-B: the markers sit under the cursor frame */
+  /* The cursor is always inside the loaded viewport (the cursor-move code re-pans the viewport to keep it in view; this guard is
+   * belt-and-braces). */
+  int crel_bx = cbx - st->vbx, crel_by = cby - st->vby;
+  if (crel_bx >= 0 && crel_bx < st->bw && crel_by >= 0 && crel_by < st->bh) {
+    int cx0, cy0, cx1, cy1;
+    gbscr_cell_rect(crel_bx * cs, crel_by * cs, cs, cs, &cx0, &cy0, &cx1, &cy1);
+    m3_frame(cx0, cy0, cx1, cy1, placing ? RGB15(4, 31, 4) : RGB15(31, 29, 4));
+  }
+}
+
+/* ---------------------------------------------------------------- P472-PN1: the see-through list panel
+ * Gen 3's panel (pdna_map.c mlp_*) on the Game Boy map: see pdna_gbmap2.c for the shape (Mode 3, one bitmap shared with the text, so
+ * the panel's wipe is a full gbscr_flush from the tile cache, the overlays, and a software darkening; ink-only text). */
+typedef struct {
+  GbSession*     s;
+  GbScreen*      gs;
+  GbMapState*    st;
+  uint8_t*       maptiles;
+  GbMkBuf*       mk;
+  int*           cbx;                 /* the view's cursor block: the hooks move it */
+  int*           cby;
+  uint8_t        map_id;              /* the save's own map and block (the red frame) */
+  int            pbx, pby;
+  bool           wide;                /* the chooser: the whole screen darker */
+  char           pl[16];
+} Gb1Pnl;
+
+static Gb1Pnl* gb1p_host(void* vc) { return (Gb1Pnl*)gbmaplist1_host(vc); }
+
+static void gb1p_frame(void* vc) { (void)vc; }   /* no sprites to keep alive on this screen */
+
+static const char* gb1p_place(void* vc, int* x, int* y) {
+  Gb1Pnl* h = gb1p_host(vc);
+  *x = *h->cbx * 2; *y = *h->cby * 2;            /* steps, as the lists' own cells are */
+  siprintf(h->pl, k_gbm_hud_fmt, (unsigned)h->st->hdr.map_id);
+  return h->pl;
+}
+
+/* -1 unreadable, 0 another map (nothing done), 1 done. load=true switches the map: that reads the ROM and paints into the shell's
+ * cells only; nothing reaches the screen until the panel's erase flushes (no drawing during a transfer). */
+static int gb1p_follow(void* vc, int list, int k, bool load) {
+  Gb1Pnl* h = gb1p_host(vc);
+  GbMapState* st = h->st;
+  GbMlAim t;
+  if (!gbmaplist1_target(vc, list, k, &t)) return -1;
+  if (st->hdr.map_id != t.num) {
+    if (!load) return 0;
+    GbMap1Header nh;
+    if (!rgm1_header(&st->g, t.num, &nh) || !gbmap_switch_map(h->gs, st, h->maptiles, &nh)) return -1;
+    gbmk_build(h->s, st, h->mk);
+  }
+  *h->cbx = clampi(gbmap_block_of(t.x), 0, st->hdr.width - 1);
+  *h->cby = clampi(gbmap_block_of(t.y), 0, st->hdr.height - 1);
+  gbmap_follow(h->gs, st, h->maptiles, *h->cbx, *h->cby);
+  gbscr_mark_all_dirty(h->gs);
+  return 1;
+}
+
+static void gb1p_leave(void* vc) { (void)vc; }   /* Mode 3 already: the first scan's progress line just draws */
+static void gb1p_back(void* vc) { (void)vc; s_flush_keys(); }   /* the next erase puts the map back */
+static void gb1p_widen(void* vc, bool wide) { gb1p_host(vc)->wide = wide; }
+
+/* A modal dialog over the panel (title, up to 4 lines, the prompt): the Mode-3 UI; the next erase puts the map back. */
+static bool gb1p_ask(void* vc, const char* title, const char* const* lines, int nl, bool yesno) {
+  (void)vc;
+  ui_clear();
+  ui_text(8, 30, UI_TITLE, title);
+  for (int i = 0; i < nl && i < 4; i++) ui_text(8, 50 + i * 12, UI_TEXT, lines[i]);
+  ui_text(8, 108, UI_TEXT, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  u16 k;
+  do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
+  s_flush_keys();
+  return yesno ? (k & KEY_A) != 0 : true;
+}
+
+/* The map under the whole screen, the overlays on it, then the panel's rectangles darker (the bar's strip too: ink only needs a
+ * dark ground to read on). A flip since the last paint rebuilds the markers first (a taken ball must vanish at once). */
+static void gb1p_erase(void* vc, int x, int y, int w, int hh) {
+  (void)x; (void)y; (void)w; (void)hh;             /* Gen 3 only ever asks for the whole screen */
+  Gb1Pnl* h = gb1p_host(vc);
+  if (gbmaplist1_take_flipped(vc)) gbmk_build(h->s, h->st, h->mk);
+  h->st->hud_a[0] = 0; h->st->hud_b[0] = 0;       /* the view's cell lines sit under the panel's own text: the panel shows none (the view re-syncs them on return) */
+  gbmap_paint(h->gs, h->st, h->maptiles);
+  gbscr_mark_all_dirty(h->gs);
+  gbscr_flush(h->gs, 0);
+  gbmap1_overlay(h->st, h->mk, h->map_id, h->pbx, h->pby, *h->cbx, *h->cby, false);
+  if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);
+  else { gbscr_dim_rect(0, 0, 112, 128, 1); gbscr_dim_rect(0, 128, 240, 160, 3); }   /* the bar strip is nearly black: the view's hint line under it must not show through the bar's text */
+  tte_set_ink(RGB15(31, 31, 31));
+}
+
+static const MlPanelEnv k_gb1p_env = { gb1p_frame, gb1p_follow, gb1p_place, gb1p_leave, gb1p_back, gb1p_widen, gb1p_ask, gb1p_erase };
+enum { GB1P_STAY = 0, GB1P_FULL };
+
+/* Opens the panel over the shown map and puts the view back in order afterwards. The panel is a 1:1 view: the zoom and the
+ * stretched mode are forced off while it is up and restored after. The lists borrow everything past the marker table (the zoom
+ * data is idle at 1:1 and restarts at its next level). STAY leaves the view at the row; B, "View: full screen" and a failure
+ * return it to where it was opened. */
+static int __attribute__((noinline)) gbmap1_panel_run(Gb1Pnl* h, bool can_edit, uint8_t* lend, uint32_t lendlen, Gb1Flips* fl, bool* seen) {
+  GbMapState* st = h->st;
+  GbScreen* gs = h->gs;
+  const uint8_t om = st->hdr.map_id;
+  const int obx = *h->cbx, oby = *h->cby;
+  const uint8_t oz = st->zlv;
+  const uint8_t osc = gb_scale_mode;
+  if (gb_scale_mode != 0) gbscr_toggle_scale(gs);
+  if (st->zlv != 0) gbmap_set_level(gs, st, h->maptiles, 0, obx, oby);
+  const int ovx = st->vbx, ovy = st->vby;          /* the viewport the panel opened on (at 1:1) */
+  h->wide = false;
+  uint16_t nk[GB1FL_MAX];
+  int nn = 0;
+  int r = gbmaplist1_panel(h->s, can_edit, &st->g, &h->mk->x, om, !*seen, lend, lendlen, h, &k_gb1p_env, nk, (int)GB1FL_MAX, &nn, &fl->warned);
+  *seen = true;
+  gbmap1_flips_join(h->s, fl, nk, nn);
+  if (r != MLP_STAY) {                           /* B, full screen, nothing to show: back to where it was opened */
+    if (st->hdr.map_id != om) {
+      GbMap1Header nh;
+      if (rgm1_header(&st->g, om, &nh)) (void)gbmap_switch_map(gs, st, h->maptiles, &nh);
+    }
+    *h->cbx = obx; *h->cby = oby;
+    (void)gbmap_pan_to(gs, st, h->maptiles, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */
+  }
+  gbmk_build(h->s, st, h->mk);
+  if (oz != 0) gbmap_set_level(gs, st, h->maptiles, oz, *h->cbx, *h->cby);
+  if (osc != 0 && gb_scale_mode == 0) gbscr_toggle_scale(gs);
+  s_flush_keys();
+  if (r == MLP_FAIL) snd_deny();
+  gbmap_paint(gs, st, h->maptiles);
+  gbscr_mark_all_dirty(gs);
+  return r == MLP_FULL ? GB1P_FULL : GB1P_STAY;
+}
+
+static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, Gb1Pick* pick, const GbMlAim* aim, Gb1Flips* fl) {
   if (!s || s->gen != GB_GEN1 || !pick) return;
 
   /* Player's current map + position -- same GBF_MAP_ID/POS_X/POS_Y offsets
@@ -1074,10 +1245,16 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
    * (locate finishes fully before the first tile decode), so they SHARE the
    * same `extra` bytes rather than summing -- `extra` is sized to the
    * larger of the two needs. */
-  uint32_t mk_off = (shell_need + extra + 3u) & ~3u;   /* P472-B1-B: the marker table sits after them, in the same tail */
-  uint32_t zoom_off = (mk_off + (uint32_t)sizeof(GbMkBuf) + 3u) & ~3u;   /* P472-Z1-B: the zoom data follows the marker table */
-  uint32_t need = zoom_off + GBMAP_ZOOM_TAIL_BYTES;
-  uint8_t* tail = gb12_arena_tail(need);
+  /* P472-PN1: everything the panel needs while it is up comes first (the shell, the tile cache, the viewport's block ids, the marker
+   * table), the zoom data after it. The panel forces 1:1, so the zoom data is idle then: the lists borrow everything past the marker
+   * table. The request is the whole slack. */
+  uint32_t ids_off = (shell_need + extra + 3u) & ~3u;                    /* GBMAP_VB_CELLS B: the viewport's block ids */
+  uint32_t mk_off = (ids_off + GBMAP_VB_CELLS + 3u) & ~3u;               /* P472-B1-B: the marker table, in the same tail */
+  uint32_t lend_off = mk_off + (uint32_t)sizeof(GbMkBuf);
+  uint32_t zoom_off = (lend_off + 3u) & ~3u;                             /* P472-Z1-B: the zoom tiles and slots */
+  uint8_t* tail = gb12_arena_tail(GB12_ARENA_TAIL_SLACK);
+  uint8_t* lend = tail ? tail + lend_off : 0;
+  uint32_t lendlen = GB12_ARENA_TAIL_SLACK - lend_off;
 
   GbScreen gs;
   const char* reason = 0;
@@ -1097,7 +1274,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
 
   GbMapState st;
   memset(&st, 0, sizeof st);
-  st.block_ids = tail + zoom_off + GBMZ_TILES_BYTES + GBMZ_SLOT_BYTES;   /* GBMAP_VB_CELLS B: the viewport's block ids */
+  st.block_ids = tail + ids_off;
   st.bw = VBW; st.bh = VBH; st.zlv = 0;
   gbmz_cache_reset(&st.zc, tail + zoom_off, tail + zoom_off + GBMZ_TILES_BYTES, 0);
 
@@ -1209,6 +1386,11 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   (void)gbmk_hud_sync(&st, mk, cur_bx, cur_by);
   gbmap_paint(&gs, &st, maptiles);
   bool want_lists = false;
+  bool panel_now = pick->open_panel;   /* P472-PN1 */
+  Gb1Pnl pnl;
+  memset(&pnl, 0, sizeof pnl);
+  pnl.s = s; pnl.gs = &gs; pnl.st = &st; pnl.maptiles = maptiles; pnl.mk = mk; pnl.map_id = map_id;
+  pnl.cbx = &cur_bx; pnl.cby = &cur_by;
   uint8_t want_act = GB1ACT_NONE, want_fs = 0; uint16_t want_flag = 0;
 
   for (;;) {
@@ -1216,25 +1398,21 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
     if (gbmk_hud_sync(&st, mk, cur_bx, cur_by)) { gbmap_paint(&gs, &st, maptiles); gbscr_mark_all_dirty(&gs); }
     gbscr_flush(&gs, 0);
 
-    /* Player marker: a frame around the player's own on-screen block, iff
-     * it is inside the currently-loaded viewport. */
-    int rel_bx = block_px - st.vbx, rel_by = block_py - st.vby;
-    const int cs = 4 >> st.zlv;   /* P472-Z1-B: cells a block spans per side */
-    if (st.hdr.map_id == map_id && rel_bx >= 0 && rel_bx < st.bw && rel_by >= 0 && rel_by < st.bh) {
-      int px0, py0, px1, py1;
-      gbscr_cell_rect(rel_bx * cs, rel_by * cs, cs, cs, &px0, &py0, &px1, &py1);
-      m3_frame(px0, py0, px1, py1, RGB15(31, 4, 4));
-    }
-    gbmk_draw(&st, mk);   /* P472-B1-B: the markers sit under the cursor frame */
-    /* The cursor: a frame in a different colour (green while placing, yellow in the plain view), always inside the loaded
-     * viewport (the cursor-move code below re-pans the viewport to keep it in view -- this guard is belt-and-braces). */
-    {
-      int crel_bx = cur_bx - st.vbx, crel_by = cur_by - st.vby;
-      if (crel_bx >= 0 && crel_bx < st.bw && crel_by >= 0 && crel_by < st.bh) {
-        int cx0, cy0, cx1, cy1;
-        gbscr_cell_rect(crel_bx * cs, crel_by * cs, cs, cs, &cx0, &cy0, &cx1, &cy1);
-        m3_frame(cx0, cy0, cx1, cy1, placing ? RGB15(4, 31, 4) : RGB15(31, 29, 4));
-      }
+    /* The player's frame (iff its block is in the loaded viewport), the markers and the cursor frame. */
+    gbmap1_overlay(&st, mk, map_id, block_px, block_py, cur_bx, cur_by, placing);
+
+    if (panel_now) {   /* P472-PN1: START on an empty tile, or the info page's START (open_panel) */
+      panel_now = false;
+      pnl.pbx = block_px; pnl.pby = block_py;
+      int pr = gbmap1_panel_run(&pnl, can_edit, lend, lendlen, fl, &pick->seen);
+      cjump.at_home = (st.hdr.map_id == map_id && cur_bx == block_px && cur_by == block_py);
+      cjump.cur_map = st.hdr.map_id;
+      if (pr == GB1P_FULL) { want_lists = true; break; }   /* the chooser's "View: full screen": close the view, the full lists open */
+      (void)gbmk_hud_sync(&st, mk, cur_bx, cur_by);
+      gbmap_paint(&gs, &st, maptiles);
+      gbscr_mark_all_dirty(&gs);
+      hold = 0;
+      continue;
     }
 
     /* Only the D-pad sounds like movement; L/R/SEL play their own tab blip or the refusal. */
@@ -1301,8 +1479,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
           break;
         }
         if (m) { snd_deny(); continue; }   /* a plain person: nothing to switch, and no lists on top of it */
-        want_lists = true;
-        break;
+        panel_now = true;    /* P472-PN1: the lists as the see-through panel over the map (Gen 3's START on an empty tile) */
+        continue;
       }
     } else {
     /* ---- placing == true: D-pad moves the CURSOR, not the viewport -- the
@@ -1554,13 +1732,9 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
     gbmap1_info(s, &info);
     int ans = gbmapinfo_page(&info);
     GbMlAim aim; memset(&aim, 0, sizeof aim);
-    if (ans == GBMAPINFO_LISTS) {
-      bool jumped = gbmap1_lists(s, can_edit, info.num, !lists_seen, &aim);
-      lists_seen = true;
-      if (!jumped) continue;                       /* a plain exit: back to the info page */
-    } else if (ans != GBMAPINFO_VIEW) {
-      return;
-    }
+    bool first_panel = false;
+    if (ans == GBMAPINFO_LISTS) first_panel = true;   /* P472-PN1: START on the page opens the view with the panel up (Gen 3's own entry) */
+    else if (ans != GBMAPINFO_VIEW) return;
     Gb1Pick pick;
     memset(&pick, 0, sizeof pick);
     bool vonly = aim.set;                          /* a lists jump: the whole visit is view-only */
@@ -1568,7 +1742,10 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
       Gb1Pick back = pick;                         /* where the cursor stood, handed to the next pass */
       memset(&pick, 0, sizeof pick);
       pick.rvalid = back.rvalid; pick.rmap = back.rmap; pick.rbx = back.rbx; pick.rby = back.rby;
-      gbmap1_view(s, can_edit && !vonly, &pick, aim.set ? &aim : 0);
+      pick.open_panel = first_panel; first_panel = false;
+      pick.seen = lists_seen;
+      gbmap1_view(s, can_edit && !vonly, &pick, aim.set ? &aim : 0, &fl);
+      lists_seen = pick.seen;
       aim.set = false;                             /* a jump opens the view once; the cursor is carried from then on */
       if (pick.want) { gbmap1_flips_commit(s, &fl); gbmap_do_place(s, &pick); }
       if (pick.act == GB1ACT_FLIP) gbmap1_flip(s, &fl, pick.fs, pick.flag);

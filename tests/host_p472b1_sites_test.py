@@ -136,7 +136,7 @@ check('gb_hold_commit("gb1 teleport")' in inplace and "gb_rollback();" in inplac
       "the in-map place keeps its verified commit and rollback")
 
 print("P472-B1-B markers, START, lists, jump:")
-draw, hudf, flipf, commitf = body("gbmk_draw"), body("gbmk_hud_sync"), body("gbmap1_flip"), body("gbmap1_flips_commit")
+draw, hudf, flipf, commitf = body("gbmk_draw"), body("gbmk_hud_sync"), body("gbmap1_flip"), body("gbmap1_flips_finish") + body("gbmap1_flips_commit")   # P472-PN1: the commit tail lives in gbmap1_flips_finish
 caller, lj = body("pdna_gbmap_gen1"), body("g1l_jump", lsrc)
 check(all((draw, hudf, flipf, commitf, caller, lj, body("gbmk_build"), body("gbmk_at"))), "marker build/draw/HUD/flip/commit/caller/g1l_jump exist")
 hide = "if (m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN) continue;"
@@ -146,7 +146,7 @@ check("m->gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ
       "m.gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ_FLAGS, m.tid))" in src,
       "an object is gone when its toggle bit in GBF_TOGGLE_OBJ_FLAGS is SET")
 check("GBF_HIDDEN_COIN_FLAGS : GBF_HIDDEN_ITEM_FLAGS" in src, "hidden items / coins read their own flag regions")
-check("gbmk_draw(&st, mk);" in view and before(view, "gbscr_flush(&gs, 0);", "gbmk_draw(&st, mk);"), "the markers draw after the shell flush")
+check("gbmk_draw(st, mk);" in body("gbmap1_overlay") and before(view, "gbscr_flush(&gs, 0);", "gbmap1_overlay(&st, mk,"), "the markers draw after the shell flush")   # P472-PN1: one overlay shared by the view and the panel
 check("GbMkBuf* mk = (GbMkBuf*)(tail + mk_off);" in view and "static GbMkBuf" not in src and "(uint32_t)sizeof(GbMkBuf)" in view,
       "the marker table lives in the arena tail (no static, no stack copy)")
 check("gb_item_label(GBIN_GEN1" in hudf, "the HUD names an item by the Gen-1 item table")
@@ -166,8 +166,10 @@ check("gbmap1_flips_commit(s, &fl);" in caller and before(caller, "gbmap1_flips_
       "pending switches commit before a place writes (no mixed save)")
 check("can_edit && !vonly" in caller and "bool vonly = aim.set;" in caller and "vonly = true;" in caller and "&next" in caller and "aim = next;" in caller,
       "a lists jump opens the view view-only (and it stays view-only for the visit)")
-check(re.search(r"if \(!jumped\) continue;", caller) is not None, "the info page's lists fall through to the view on a jump (a plain exit still returns to the page)")
-check(re.search(r"if \(x < 0 \|\| y < 0\) \{ snd_deny\(\); return false; \}\n  c->aim.set = true;", lj) is not None and "c->aim.set = true;" in lj and "- 4" in lj and "rgm1x_hidden(c->x, num, hd" in lj and "hd[i].idx == r->idx" in lj and "return true;" in lj,
+check(re.search(r"if \(jumped\) \{ aim = next; vonly = true; continue; \}", caller) is not None, "the info page's lists fall through to the view on a jump (a plain exit still returns to the page)")
+lt = body("g1l_target", lsrc)   # P472-PN1: the aim maths moved to g1l_target (shared with the panel); g1l_jump only calls it
+check(re.search(r"if \(x < 0 \|\| y < 0\) return false;\n  out->set = true;", lt) is not None and "- 4" in lt and "rgm1x_hidden(c->x, num, hd" in lt and "hd[i].idx == r->idx" in lt
+      and "return true;" in lt and "g1l_target(c, list, k, &c->aim)" in lj and "snd_deny(); return false;" in lj,
       "g1l_jump aims at the row's own cell: object y/x minus 4, hidden y/x from rgm1x_hidden")
 check("jumped = maplist_open(&k_g1l_ops, &c);" in lsrc and "*aim = c.aim; return true;" in lsrc, "gbmaplist1_run reports the jump and fills *aim")
 for name in ("k_gbm_hud_person", "k_gbm_hud_trainer", "k_gbm_hud_item", "k_gbm_hud_hidden", "k_gbm_hud_coins", "k_gbm_hud_door", "k_gbm_hud_exit",

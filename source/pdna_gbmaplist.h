@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "gb_session.h"
 #include "rom_gbmap2.h"
+#include "pdna_maplist.h"      /* MlPanelEnv (P472-PN1) */
 /*
  * P472-M1 part B: the Gen-2 (Gold/Silver/Crystal) map lists screen -- Gen 3's lists menu (pdna_maplist.c) run over
  * the Gen-2 rows gb_maplist2.c scans from the user's own ROM. The A switch flips the row's save flag through gbfl_set
@@ -21,4 +22,13 @@ typedef struct {
  * Returns true when a row's jump was taken (*aim filled), false on a plain exit or when there was nothing to show. */
 bool gbmaplist_run(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur_group, uint8_t cur_num,
                    bool fresh, GbMlAim* aim);
+
+/* P472-PN1: the see-through panel (pdna_gbmap2.c's view runs it; see pdna_gbmaplist.c). Returns MLP_*. */
+int gbmaplist_panel(GbSession* s, bool can_edit, const RomGbMap2* g, uint8_t cur_group, uint8_t cur_num, bool fresh,
+                    uint8_t* mem, uint32_t memlen, void* host, const MlPanelEnv* env,
+                    uint16_t* flags, int cap, int* nflags, bool* warned);
+/* The hooks' view of the ops context: the host pointer, and the k-th row's map and own cell (one ROM read). */
+void* gbmaplist_host(void* vc);
+bool  gbmaplist_target(void* vc, int list, int k, GbMlAim* out);
+bool  gbmaplist_take_flipped(void* vc);   /* true once after each flip: the host rebuilds its markers */
 #endif /* PDNA_GBMAPLIST_H */

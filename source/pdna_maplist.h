@@ -85,6 +85,10 @@ typedef struct MlPanelEnv {
    * the prompt line); the map is hidden while it shows and back after. yesno: A = true, B = false; else A or B = true. The
    * caller redraws the panel. May be NULL: the panel then has no switch dialogs and A only says no. */
   bool (*ask)(void* ctx, const char* title, const char* const* lines, int nl, bool yesno);
+  /* P472-PN1: OPTIONAL (NULL = the Gen-3 path: tte_erase_screen on the transparent text layer, and rows overwrite themselves
+   * with space padding). A view whose text shares a bitmap with the map (the Game Boy map, Mode 3) sets it: the pixel rect
+   * (x, y, w, h) must show the map again (repainted, darkened) with no text on it; the panel then draws ink only. */
+  void (*erase)(void* ctx, int x, int y, int w, int h);
 } MlPanelEnv;
 
 /* How the panel ended. */

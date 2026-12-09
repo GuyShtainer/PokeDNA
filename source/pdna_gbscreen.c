@@ -1194,6 +1194,24 @@ void gbscr_cell_rect(int cx, int cy, int w, int h, int* x0, int* y0, int* x1, in
   if (y1) *y1 = dy1;
 }
 
+/* P472-PN1: the see-through list panel's darkening. The map and the panel text share ONE Mode-3 bitmap; the map is put back by
+ * a full gbscr_flush (tiles from the cache, no second frame buffer), then the panel's rects are darkened here. */
+/* Software dim of a pixel rect: every channel shifted right by `shift` (1..3) in place. BLDY cannot do this here, it would dim
+ * the panel text too (text and map share BG2). */
+void gbscr_dim_rect(int x0, int y0, int x1, int y1, int shift) {
+  static const u16 k_mask[4] = { 0x7FFF, 0x3DEF, 0x1CE7, 0x0C63 };
+  if (shift < 1 || shift > 3) return;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > 240) x1 = 240;
+  if (y1 > 160) y1 = 160;
+  const u16 mask = k_mask[shift];
+  for (int y = y0; y < y1; y++) {
+    u16* row = &vid_mem[(unsigned)y * 240u];
+    for (int x = x0; x < x1; x++) row[x] = (u16)((row[x] >> shift) & mask);
+  }
+}
+
 /* ---------------------------------------------------------------------------
  * U2a's own demo: font sheet + a text-box border + one text line, so the shell
  * can be shot standalone before U2b's real card exists. GbScreen is a plain

@@ -19,4 +19,15 @@
  * to show. The Gen-1 view has no aim input yet (B1-B), so the jump op refuses and this returns false for now. */
 bool gbmaplist1_run(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGbMap1X* x, uint8_t cur_map,
                     bool fresh, GbMlAim* aim);
+
+/* P472-PN1: the see-through panel (pdna_gbmap.c's view runs it; see pdna_gbmaplist1.c). Returns MLP_*. */
+int gbmaplist1_panel(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGbMap1X* x, uint8_t cur_map, bool fresh,
+                     uint8_t* mem, uint32_t memlen, void* host, const MlPanelEnv* env,
+                     uint16_t* keys, int cap, int* nkeys, bool* warned);
+/* The hooks' view of the ops context: the host pointer, the k-th row's map and own cell (one ROM read), the flip flag, and a
+ * touched-mask key split back into the region and flag. */
+void* gbmaplist1_host(void* vc);
+bool  gbmaplist1_target(void* vc, int list, int k, GbMlAim* out);
+bool  gbmaplist1_take_flipped(void* vc);
+bool  gbmaplist1_key_decode(uint16_t key, uint8_t* fs, uint16_t* flag);
 #endif /* PDNA_GBMAPLIST1_H */
