@@ -17,7 +17,8 @@
 #include "rom_gbmap2.h"
 #include "gb_lz.h"
 #include "gb_mapzoom.h"      /* P472-Z1-A: the 1/2 and 1/4 zoom-out downsample */
-#include "pdna_gbregion.h"    /* P472-Z1-C: the region view above the 1/4 level */
+#include "pdna_gbregion.h"
+#include "pdna_gbplace.h"      /* P472-W5D: the place name for the HUD and the panel header */    /* P472-Z1-C: the region view above the 1/4 level */
 #include "gb_fields.h"
 #include "gb_flags_rw.h"      /* P472-B2-B: gbfl_get / gbfl_set (the marker states and the START switch) */
 #include "gb_item_names.h"    /* P472-B2-B: gb_item_label (the HUD cell line) */
@@ -192,6 +193,8 @@ typedef struct {
   uint8_t*        gfx_buf;       /* the decompressed GFX cache                    */
   uint32_t        scratch_len;
   bool            dead;          /* a switch failed AND the old map could not be reloaded: leave the view */
+  RomGbTown       tn;            /* P472-W5D: the Town Map tables (located once per view); gen 0 = not located */
+  char            pl[GBPLACE_BUF];   /* P472-W5D: the shown map's place name, resolved when the map loads ("MAP g.n" when it cannot be) */
 } GbMap2State;
 #define GBMAP2_ZOOM_HINT_COL 10   /* "D-PAD PAN" takes columns 0..8, "L/R ZOOM" 10..17 of 20 */
 
@@ -255,14 +258,16 @@ static bool gbmap2_colour_setup(GbMap2State* st, uint8_t* scratch, uint32_t scra
  * leaves that row's span on the border block, never half-filled. */
 static void gbmap2_load_viewport_blocks(GbMap2State* st) {
   memset(st->block_ids, st->map.border_block, (size_t)(st->bw * st->bh));
-  int n = st->map.width - st->vbx;                 /* in-map blocks to the right of the origin */
-  if (n > st->bw) n = st->bw;
-  if (n <= 0 || st->vbx < 0) return;
+  const int x0 = st->vbx < 0 ? -st->vbx : 0;       /* P472-W5D: a centred small map starts that many cells in */
+  const int sx = st->vbx < 0 ? 0 : st->vbx;
+  int n = st->map.width - sx;                      /* in-map blocks to the right of the origin */
+  if (n > st->bw - x0) n = st->bw - x0;
+  if (n <= 0) return;
   for (int by = 0; by < st->bh; by++) {
     int mby = st->vby + by;
     if (mby < 0 || mby >= st->map.height) continue;
-    uint8_t* row = st->block_ids + by * st->bw;
-    if (!st->g.read(st->g.ctx, st->map.blocks_off + (uint32_t)mby * st->map.width + (uint32_t)st->vbx, row, (uint32_t)n))
+    uint8_t* row = st->block_ids + by * st->bw + x0;
+    if (!st->g.read(st->g.ctx, st->map.blocks_off + (uint32_t)mby * st->map.width + (uint32_t)sx, row, (uint32_t)n))
       memset(row, st->map.border_block, (size_t)n);
   }
 }
@@ -298,6 +303,12 @@ static const char k_gm2_zl_idle[3][9] = { PDNA_GBMAP_HINT_ZOOM, "L/R 1/2 ", "L/R
 static const char k_gm2_zl_place[3][9] = { "", "ZOOM 1/2", "ZOOM 1/4" };                    /* S0-MOVE */
 /* P472-B2 (S0-MOVE): the shown map's id, Gen-2 form (group.number); at most 9 glyphs. */
 static const char k_gm2_hud_fmt[] = "MAP %u.%u";   /* S0-MOVE */
+
+/* P472-W5D: resolve the shown map's place name ONCE, when it loads (a ROM read, never during a draw); the number when the lookup fails. */
+static void gbmap2_place_set(GbMap2State* st) {
+  if (!gbplace_name(&st->tn, &st->g, 2, st->map.group, st->map.number, st->pl))
+    siprintf(st->pl, k_gm2_hud_fmt, (unsigned)st->map.group, (unsigned)st->map.number);
+}
 static const char* gbmap2_zoom_label(const GbMap2State* st) {
   int z = st->zlv > GBMAP2_ZMAX ? GBMAP2_ZMAX : st->zlv;
   return st->placing ? k_gm2_zl_place[z] : k_gm2_zl_idle[z];
@@ -335,9 +346,8 @@ static void gbmap2_paint(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cach
       gbscr_cell(gs, sx, sy, GBSCR_SRC_MAPTILES, (uint8_t)(blob_tile & 0xFFu));
     }
   }
-  char hud[12];   /* P472-B2: the shown map's id (it can be a neighbour of the save's own map) */
-  siprintf(hud, k_gm2_hud_fmt, (unsigned)st->map.group, (unsigned)st->map.number);
-  gbscr_text(gs, 0, 0, hud);
+  gbscr_text(gs, 0, 0, st->pl);   /* P472-B2/W5D: the shown map's place (it can be a neighbour of the save's own map) */
+  if (strchr(st->pl, '~')) gbscr_cell(gs, gbscr_text_cols(PDNA_GEN2, st->pl), 0, GBSCR_SRC_FONT, 0xE8u);   /* P472-W5D: the GB font has no "~"; a cut name ends in its "." glyph */
   if (st->hud_a[0]) gbscr_text(gs, 0, st->hud_row, st->hud_a);       /* P472-B2-B: what is under the cursor */
   if (st->hud_b[0]) gbscr_text(gs, 0, st->hud_row + 1, st->hud_b);
   gbscr_text(gs, 0, GBSCR_ROWS - 1, PDNA_GBMAP_HINT);
@@ -347,13 +357,17 @@ static void gbmap2_paint(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cach
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 /* The viewport origin's range at the current level: it never scrolls past the map's far edge. */
-static int gbmap2_vmax_x(const GbMap2State* st) { return st->map.width  > st->bw ? st->map.width  - st->bw : 0; }
-static int gbmap2_vmax_y(const GbMap2State* st) { return st->map.height > st->bh ? st->map.height - st->bh : 0; }
+/* P472-W5D: a map smaller than the zoomed-out screen is centred, as Gen 3 centres it: the origin goes negative by half the slack (the
+ * loader fills the cells outside the map with the border block), so the cursor, the markers and the overlay move with it. 1:1 keeps 0. */
+static int gbmap2_vmin_x(const GbMap2State* st) { return st->zlv > 0 && st->map.width  < st->bw ? -((st->bw - st->map.width)  / 2) : 0; }
+static int gbmap2_vmin_y(const GbMap2State* st) { return st->zlv > 0 && st->map.height < st->bh ? -((st->bh - st->map.height) / 2) : 0; }
+static int gbmap2_vmax_x(const GbMap2State* st) { return st->map.width  > st->bw ? st->map.width  - st->bw : gbmap2_vmin_x(st); }
+static int gbmap2_vmax_y(const GbMap2State* st) { return st->map.height > st->bh ? st->map.height - st->bh : gbmap2_vmin_y(st); }
 
 /* Move the viewport to (nvbx,nvby), clamped to the map; repaint when it changed. */
 static bool gbmap2_pan_to(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cache, int nvbx, int nvby) {
-  nvbx = clampi(nvbx, 0, gbmap2_vmax_x(st));
-  nvby = clampi(nvby, 0, gbmap2_vmax_y(st));
+  nvbx = clampi(nvbx, gbmap2_vmin_x(st), gbmap2_vmax_x(st));
+  nvby = clampi(nvby, gbmap2_vmin_y(st), gbmap2_vmax_y(st));
   if (nvbx == st->vbx && nvby == st->vby) return false;
   st->vbx = nvbx; st->vby = nvby;
   gbmap2_load_viewport_blocks(st);
@@ -380,8 +394,8 @@ static void gbmap2_set_level(GbScreen* gs, GbMap2State* st, const uint8_t* meta_
   st->zlv = (uint8_t)level;
   st->bw = VBW << level;
   st->bh = level == 0 ? VBH : (level == 1 ? 9 : 18);
-  st->vbx = clampi(cx - st->bw / 2, 0, gbmap2_vmax_x(st));
-  st->vby = clampi(cy - st->bh / 2, 0, gbmap2_vmax_y(st));
+  st->vbx = clampi(cx - st->bw / 2, gbmap2_vmin_x(st), gbmap2_vmax_x(st));
+  st->vby = clampi(cy - st->bh / 2, gbmap2_vmin_y(st), gbmap2_vmax_y(st));
   if (level > 0) {
     gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, (uint8_t)level);
     gs->cache.maptiles = st->zc.tiles;
@@ -555,10 +569,11 @@ static bool gbmap2_switch_map(GbScreen* gs, GbMap2State* st, const GbMap2Map* nm
   bool ok = rgm2_tileset(&st->g, nm->tileset_id, &nts);
   if (ok) { st->map = *nm; st->ts = nts; ok = gbmap2_load_tileset(st); }
   if (!ok) { st->map = om; st->ts = ots; if (!gbmap2_load_tileset(st)) st->dead = true; }
+  gbmap2_place_set(st);
   gbmz_cache_reset(&st->zc, st->zc.tiles, st->zc.slot, st->zlv);
   gbmap2_bind_tiles(gs, st);
   if (!ok) return false;
-  st->vbx = 0; st->vby = 0;
+  st->vbx = gbmap2_vmin_x(st); st->vby = gbmap2_vmin_y(st);   /* the north-west corner (centred when the map is smaller than the zoomed screen) */
   gbmap2_load_viewport_blocks(st);
   gbmap2_paint(gs, st, st->meta_buf, st->ts.meta_len);
   gbscr_mark_all_dirty(gs);
@@ -883,6 +898,7 @@ static void gbmap2_frame(const GbMap2State* st, int bx, int by, u16 colour) {
   int cs = 4 >> st->zlv;
   int x0, y0, x1, y1;
   gbscr_cell_rect(rx * cs, ry * cs, cs, cs, &x0, &y0, &x1, &y1);
+  { int hy0; gbscr_cell_rect(0, GBSCR_ROWS - 1, 1, 1, 0, &hy0, 0, 0); if (y1 > hy0 && y0 < hy0) y1 = hy0; }   /* P472-W5D: the frame stops above the hint row (a block wholly on that row keeps its frame) */
   m3_frame(x0, y0, x1, y1, colour);
 }
 
@@ -1184,7 +1200,6 @@ typedef struct {
   uint8_t        group, number;       /* the save's own map and block (the red frame) */
   int            pbx, pby;
   bool           wide;                /* the chooser: the whole screen darker */
-  char           pl[16];
 } Gb2Pnl;
 
 static Gb2Pnl* gb2p_host(void* vc) { return (Gb2Pnl*)gbmaplist_host(vc); }
@@ -1194,8 +1209,7 @@ static void gb2p_frame(void* vc) { (void)vc; }   /* no sprites to keep alive on 
 static const char* gb2p_place(void* vc, int* x, int* y) {
   Gb2Pnl* h = gb2p_host(vc);
   *x = *h->cbx * 2; *y = *h->cby * 2;            /* steps, as the lists' own cells are */
-  siprintf(h->pl, k_gm2_hud_fmt, (unsigned)h->st->map.group, (unsigned)h->st->map.number);
-  return h->pl;
+  return h->st->pl;
 }
 
 /* -1 unreadable, 0 another map (nothing done), 1 done, -2 the old map is gone. load=true switches the map: that reads the ROM and
@@ -1351,7 +1365,12 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     return;
   }
 
-  uint8_t* meta_cache = tail;                              /* scratch, then blockset cache: the shell's own scan scratch bytes, free after open (the font sits past them) */
+  /* P472-W5D (F8 "Gold HUD text garbled", real bug from PN1's re-layout): gbscr_cache_plan() puts the FONT at tail[0..1,024) (ram_off 0),
+   * so the scratch / blockset cache may not start at `tail`: it overwrote the font and every HUD glyph came out as junk tiles. The free
+   * bytes are the scan scratch's remainder, tail[shell_need - scratch_len ..) up to the GFX cache at tail + shell_need (scratch_len =
+   * ROM_GBUI_SCRATCH_MIN, so that start is exactly the end of the font). */
+  _Static_assert(GBMAP2_META_CACHE_BYTES <= ROM_GBUI_SCRATCH_MIN && ROM_GBMAP2_SCRATCH_MIN <= ROM_GBUI_SCRATCH_MIN, "the blockset cache fits the scan scratch's remainder");
+  uint8_t* meta_cache = tail + (shell_need - scratch_len);   /* scratch, then blockset cache: past the font, ends at the GFX cache */
   uint8_t* gfx_cache   = tail + shell_need;                 /* decompressed GFX, held separately */
 
   GbMap2State st;
@@ -1425,6 +1444,9 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   st.g.ctx = &fil;
 #endif
 
+  (void)rgt_open(&st.tn, st.g.read, st.g.ctx, st.g.size, 2, meta_cache, scratch_len);   /* P472-W5D: the place names; fail-closed (the number shows); the scratch is idle here */
+  gbmap2_place_set(&st);
+
   /* Decompress the WHOLE tileset GFX ONCE, here, not lazily -- streaming is
    * impossible (design §5.4: back-references reach absolute offset 0 of the
    * output). This IS the tile cache from here on; panning costs zero ROM
@@ -1466,8 +1488,8 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   }
 
   int block_px = gbmap_block_of(px), block_py = gbmap_block_of(py);
-  st.vbx = clampi(block_px - st.bw / 2, 0, gbmap2_vmax_x(&st));
-  st.vby = clampi(block_py - st.bh / 2, 0, gbmap2_vmax_y(&st));
+  st.vbx = clampi(block_px - st.bw / 2, gbmap2_vmin_x(&st), gbmap2_vmax_x(&st));
+  st.vby = clampi(block_py - st.bh / 2, gbmap2_vmin_y(&st), gbmap2_vmax_y(&st));
 
   bool placing = false, want_place = false, want_lists = false;
   bool panel_now = pick->open_panel;   /* P472-PN1 */
@@ -1497,8 +1519,8 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
       cur_bx = clampi(pick->cbx, 0, st.map.width - 1); cur_by = clampi(pick->cby, 0, st.map.height - 1);
       cjump.at_home = gbmap2_on(&st, group, number) && cur_bx == block_px && cur_by == block_py;
       caway_mid = gbmap2_mid(st.map.group, st.map.number);
-      st.vbx = clampi(cur_bx - st.bw / 2, 0, gbmap2_vmax_x(&st));
-      st.vby = clampi(cur_by - st.bh / 2, 0, gbmap2_vmax_y(&st));
+      st.vbx = clampi(cur_bx - st.bw / 2, gbmap2_vmin_x(&st), gbmap2_vmax_x(&st));
+      st.vby = clampi(cur_by - st.bh / 2, gbmap2_vmin_y(&st), gbmap2_vmax_y(&st));
     }
   }
   gbmap2_load_viewport_blocks(&st);
