@@ -31,6 +31,10 @@ CheckObjectEnteringVisibleRange meets it. The cases therefore start NPCs and the
 visible range and walk them in: the game's own spawn then proves the object table, the masks and the
 positions.
 
+MUTANT NOTE: a stale object struct seeded into the save (see _seed_stale_structs) is wiped by the game's own
+Continue before the first frame, so the "leave structs 1-12" mutant of the writer is invisible on a retail
+boot; only tests/host_gb2xwarp_test.c catches it. The other four mutants are RED here.
+
 Entry point: run_x4b_case(name, info, rom, sav, work, binary, python, vendor, tally), same signature as
 run_flags_case. `python3 tools/gb2_xmap_case.py --mutants` builds the mutated surgery tools and prints
 which ones the cases catch.
@@ -165,6 +169,20 @@ def _active(st):
         if s[0]:
             out.append((i, s[0], s[1], s[0x10] - 4, s[0x11] - 4))
     return out
+
+
+def _seed_stale_structs(name, sav, table, dst):
+    """A copy of `sav` whose object struct slot 1 holds a stale NPC (sprite $29, map object 1, MAP_X/MAP_Y
+    32/8) with the primary checksum redone: the place must zero it, or the boot shows a ghost."""
+    data = bytearray(sav.read_bytes())
+    slot1 = WRITE_BASE + table["wObject1Struct"][1] - table["wGameData"][1]
+    data[slot1:slot1 + 2] = bytes((0x29, 1))
+    data[slot1 + 0x10:slot1 + 0x12] = bytes((32, 8))
+    cs_off = CHECKSUMS[name][0]
+    total = sum(data[WRITE_BASE:PRIMARY_END[name] + 1]) & 0xFFFF
+    data[cs_off:cs_off + 2] = total.to_bytes(2, "little")
+    dst.write_bytes(bytes(data))
+    return dst
 
 
 def _stage(binary, rom, sav, ops, work, tag):
@@ -331,7 +349,9 @@ def run_x4b_case(name, info, rom, sav, work, binary, python, vendor, tally):
     # 5. one NPC at its object-event position, spawned by the game itself
     idx = len(cg_objs)                               # the last object: stands outside the first screen
     sprite, oy, ox = cg_objs[idx - 1][0], cg_objs[idx - 1][1] - 4, cg_objs[idx - 1][2] - 4
-    res, err, ed5 = place("npc", [["warp2x", "26", "3", "0", "6"]], ["RIGHT"] * 4)
+    stale = _seed_stale_structs(name, sav, table, work / "x4b_stale.sav")
+    rc, err, ed5 = _stage(binary, rom, stale, [["warp2x", "26", "3", "0", "6"]], work, "npc")
+    res = None if rc != 0 else _play(python, vendor, lay, rom, ed5, work, "npc", ["RIGHT"] * 4)
     if res is None:
         tally.record(CASE + " npc", False, f"surgery refused: {err}")
     else:
@@ -404,6 +424,22 @@ MUTANTS = {
 }
 
 
+class _Quiet(g.Tally):
+    """A Tally that keeps the names of the failed lines instead of printing every line."""
+
+    def __init__(self, sav_name):
+        super().__init__(sav_name)
+        self.reds = []
+
+    def record(self, case, ok, detail=""):
+        if ok:
+            self.ok += 1
+        else:
+            self.fail += 1
+            self.reds.append(case.replace(CASE + " ", ""))
+        return ok
+
+
 def _mutant_main():
     scratch = Path(os.environ.get("X4B_MUT_DIR", PROJECT / "tmp" / "p472-x4b-work" / "mut"))
     if scratch.exists():
@@ -428,10 +464,13 @@ def _mutant_main():
         if proc.returncode != 0:
             results[label] = "BUILD FAILED: " + proc.stderr[-300:]
             continue
-        out = subprocess.run([sys.executable, str(PROJECT / "tools" / "gb_retail_gate.py"), "--only", "gold",
-                              "--surgery-bin", str(binary), "--scratch", str(d / "scratch")], capture_output=True, text=True)
-        reds = [l for l in out.stdout.splitlines() if l.startswith("[FAIL]") and "xmap2" in l]
-        results[label] = ("RED: " + "; ".join(l.split(" -- ")[0] for l in reds)) if reds else "SURVIVED"
+        info = g.GAMES["gold"]
+        tally = _Quiet("gold")
+        work = d / "scratch"
+        work.mkdir()
+        run_x4b_case("gold", info, g.DEFAULT_CORPUS / info["rom"], g.DEFAULT_CORPUS / info["sav"], work, binary,
+                     sys.executable, g.DEFAULT_VENDOR, tally)
+        results[label] = ("RED: " + "; ".join(tally.reds)) if tally.reds else "SURVIVED"
     for label, res in results.items():
         print(f"mutant {label!r}: {res}")
 
