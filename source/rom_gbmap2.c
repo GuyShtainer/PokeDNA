@@ -99,6 +99,40 @@ static int cb_a3(const uint8_t* w) {
 }
 #define A3_LOOK 28
 
+/* ---- P472-FX3B anchor 4: GetMapSceneID -> MapScenes (bank at offset 1, address at 4-5).
+ * 3E bb D7 21 lo hi | E5 2A FE FF 28 10 B8 20 06 2A B9 20 02 18 0A E1 11 04 00 19 18 EA 37 18 03 5E 23 56 E1 C1
+ * (ld a,BANK; rst Bankswitch; ld hl,MapScenes; the row loop: $ff terminator, group, number, de 4). 36 bytes. */
+static int cb_scene(const uint8_t* w) {
+  static const uint8_t tail[30] = { 0xE5,0x2A,0xFE,0xFF,0x28,0x10,0xB8,0x20,0x06,0x2A,0xB9,0x20,0x02,0x18,0x0A,
+                                    0xE1,0x11,0x04,0x00,0x19,0x18,0xEA,0x37,0x18,0x03,0x5E,0x23,0x56,0xE1,0xC1 };
+  return w[0]==0x3E && w[2]==0xD7 && w[3]==0x21 && memcmp(w + 6, tail, sizeof tail) == 0;
+}
+#define SCENE_LOOK 36
+
+/* ---- P472-FX3B anchor 5: CopySpriteMovementData -> SpriteMovementData BANK (offset 5) and
+ * the row-1 address (offset 26-27 = table + 1, the FACING column); GetSpriteMovementFunction
+ * (anchor 6) gives the table address (offset 6-7) and the row count (offset 1) and must agree.
+ * 6F F0 ?? F5 3E bb D7 7D C5 CD ?? ?? C1 F1 D7 C9 21 03 00 19 77 D5 5F 16 00 21 lo hi 19 x6
+ * FE nn 38 01 AF 21 lo hi 5F 16 00 19 x6 7E C9 */
+static int cb_spr_copy(const uint8_t* w) {
+  static const uint8_t mid[4] = { 0xD7,0x7D,0xC5,0xCD };
+  if (!(w[0]==0x6F && w[1]==0xF0 && w[3]==0xF5 && w[4]==0x3E && memcmp(w + 6, mid, 4) == 0)) return 0;
+  if (!(w[12]==0xC1 && w[13]==0xF1 && w[14]==0xD7 && w[15]==0xC9 && w[16]==0x21 && w[17]==0x03 &&
+        w[18]==0x00 && w[19]==0x19 && w[20]==0x77 && w[21]==0xD5 && w[22]==0x5F && w[23]==0x16 &&
+        w[24]==0x00 && w[25]==0x21)) return 0;
+  for (int i = 28; i < 34; i++) if (w[i] != 0x19) return 0;
+  return 1;
+}
+#define SPR_COPY_LOOK 34
+
+static int cb_spr_fn(const uint8_t* w) {
+  if (!(w[0]==0xFE && w[2]==0x38 && w[3]==0x01 && w[4]==0xAF && w[5]==0x21 && w[8]==0x5F &&
+        w[9]==0x16 && w[10]==0x00 && w[17]==0x7E && w[18]==0xC9)) return 0;
+  for (int i = 11; i < 17; i++) if (w[i] != 0x19) return 0;
+  return 1;
+}
+#define SPR_FN_LOOK 19
+
 /* Fail-closed contract (matches rom_gbmap.c's own): every `return false`
  * path zeroes every DERIVED field; read/ctx/size (the caller's own inputs)
  * are preserved. */
@@ -123,6 +157,28 @@ static int tileset_row_ok(const uint8_t row[15], uint32_t n_banks) {
   if (gfx_bank >= n_banks || meta_bank >= n_banks || coll_bank >= n_banks) return 0;
   if (reserved != 0) return 0;
   return 1;
+}
+
+/* P472-FX3B: locate MapScenes and SpriteMovementData. Each needs EXACTLY one hit; the sprite table
+ * needs its two anchors (bank + FACING column, count + base) to agree. Any miss leaves both fields 0
+ * so the cross-map writer refuses rather than guessing; the map viewer itself never needs them. */
+static void locate_cross_map(RomGbMap2* g, const Scan* s) {
+  uint32_t h[2];
+  uint8_t w[SCENE_LOOK];
+  g->scenes_off = 0; g->sprmove_off = 0; g->n_sprmove = 0;
+  if (scan_one(s, cb_scene, SCENE_LOOK, h, 2) == 1 && rd(s, h[0], w, SCENE_LOOK)) {
+    uint32_t off = fileoff(w[1], rd16(w + 4));
+    if (off < g->size) g->scenes_off = off;
+  }
+  uint32_t hc[2], hf[2];
+  if (scan_one(s, cb_spr_copy, SPR_COPY_LOOK, hc, 2) != 1 || scan_one(s, cb_spr_fn, SPR_FN_LOOK, hf, 2) != 1) return;
+  uint8_t wc[SPR_COPY_LOOK], wf[SPR_FN_LOOK];
+  if (!rd(s, hc[0], wc, sizeof wc) || !rd(s, hf[0], wf, sizeof wf)) return;
+  uint16_t base = rd16(wf + 6);
+  if (rd16(wc + 26) != (uint16_t)(base + 1u) || wf[1] == 0 || wf[1] > 128u) return;
+  uint32_t off = fileoff(wc[5], base);
+  if (off >= g->size || (uint64_t)off + (uint64_t)wf[1] * 6u > g->size) return;
+  g->sprmove_off = off; g->n_sprmove = wf[1];
 }
 
 bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
@@ -219,6 +275,7 @@ bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
   GbMap2Tileset ts0;
   if (!rgm2_tileset(g, m0.tileset_id, &ts0)) return fail_closed(g);
 
+  locate_cross_map(g, &s);   /* optional: leaves scenes_off / sprmove_off 0 when absent */
   return true;
 }
 
@@ -710,4 +767,29 @@ bool rgm2_hidden_item(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uin
   if (!rdg(g, fileoff(ev->obj_bank, rd16(b + 3)), d, sizeof d)) return false;
   *flag = rd16(d); *item = d[2];
   return true;
+}
+
+/* ---- P472-FX3B: the two readers --------------------------------------------- */
+#define SCENE_ROWS_MAX 512u   /* the retail table has ~80 rows; a hard cap so the walk always ends */
+
+bool rgm2_scene_ptr(const RomGbMap2* g, uint8_t group, uint8_t number, uint8_t out[2]) {
+  if (!out) return false;
+  out[0] = 0; out[1] = 0;
+  if (!g || !g->ok || g->scenes_off == 0) return false;
+  for (uint32_t i = 0; i < SCENE_ROWS_MAX; i++) {
+    uint8_t row[4];
+    if (!rdg(g, g->scenes_off + i * 4u, row, 4)) return false;
+    if (row[0] == 0xFFu) return true;                 /* terminator: not in the table -> 0000 */
+    if (row[0] == group && row[1] == number) { out[0] = row[2]; out[1] = row[3]; return true; }
+  }
+  out[0] = 0; out[1] = 0;
+  return false;                                       /* no terminator inside the cap: refuse */
+}
+
+bool rgm2_sprite_move(const RomGbMap2* g, uint8_t mv, uint8_t out5[ROM_GBMAP2_SPRMOVE_LEN]) {
+  if (!out5) return false;
+  memset(out5, 0, ROM_GBMAP2_SPRMOVE_LEN);
+  if (!g || !g->ok || g->sprmove_off == 0 || g->n_sprmove == 0) return false;
+  if (mv >= g->n_sprmove) mv = 0;
+  return rdg(g, g->sprmove_off + (uint32_t)mv * 6u + 1u, out5, ROM_GBMAP2_SPRMOVE_LEN) != 0;
 }

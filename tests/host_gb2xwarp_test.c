@@ -114,8 +114,40 @@ static void test_build_pure(const RomGbMap2* g, const Game* gm) {
   CHECK(b.group == 26 && b.number == 1 && b.game == (uint8_t)gm->g && b.accept == 0, "identity fields");
   CHECK(gb2xwarp_build(g, gm->g, 26, 1, 0, 0, &b) == GB2W_OK && b.pos[2] == 0 && b.pos[3] == 0 &&
         b.pos[8] == 4 && b.pos[9] == 4, "block (0,0) -> coord 0, object 4");
-  CHECK(sizeof(Gb2XBuild) == 288 && sizeof(Gb2XSnap) == 816, "struct sizes: build 288 B, snapshot 816 B");
+  CHECK(sizeof(Gb2XBuild) == 366 && sizeof(Gb2XSnap) == 816, "struct sizes: build 366 B, snapshot 816 B");
   printf("  sizeof(Gb2XBuild)=%u sizeof(Gb2XSnap)=%u\n", (unsigned)sizeof(Gb2XBuild), (unsigned)sizeof(Gb2XSnap));
+}
+
+/* P472-FX3B: GetMapSceneID -- the independent literals are the WRAM scene-variable addresses the
+ * game wrote into saved wCurMapSceneScriptPointer in the corpus (Gold d6cb / Crystal d986 for New Bark). */
+static void test_scene(const RomGbMap2* g, const Game* gm) {
+  struct { uint8_t grp, num; uint16_t gold, crys; } k[3] = {
+    { 24, 4, 0xd6cb, 0xd986 }, { 26, 3, 0xd6cf, 0xd98a }, { 24, 3, 0xd6ce, 0xd989 } };
+  Gb2XBuild b;
+  for (int i = 0; i < 3; i++) {
+    uint16_t want = gm->crystal ? k[i].crys : k[i].gold;
+    CHECK(gb2xwarp_build(g, gm->g, k[i].grp, k[i].num, 0, 0, &b) == GB2W_OK, "scene map builds");
+    CHECK((uint16_t)(b.scene[0] | (b.scene[1] << 8)) == want, "MapScenes row: New Bark / Cherrygrove / Route 29 scene variable");
+  }
+  int none = 0, some = 0;
+  for (int gp = 1; gp <= 60; gp++)
+    for (int nm = 1; nm <= 255; nm++) {
+      GbMap2Map m;
+      uint8_t sc[2];
+      if (!rgm2_map(g, gp, nm, &m)) continue;
+      CHECK(rgm2_scene_ptr(g, gp, nm, sc), "scene lookup never fails on a real map");
+      if (sc[0] | sc[1]) some++; else none++;
+    }
+  printf("  scenes: %d maps with a row, %d without\n", some, none);
+  CHECK(some > 40 && none > 100, "most maps have no scene, a few dozen do");
+  /* SpriteMovementData rows, read raw from the corpus ROM: id 0 = 00 01 02 00 00, id 1 (STILL) = 00 01 0c 00 00;
+   * an id past the table (0xFF) is row 0, as GetSpriteMovementFunction treats it */
+  uint8_t mv[5];
+  static const uint8_t r0[5] = { 0, 1, 2, 0, 0 }, r1[5] = { 0, 1, 0x0c, 0, 0 };
+  CHECK(rgm2_sprite_move(g, 1, mv) && memcmp(mv, r1, 5) == 0, "SpriteMovementData row 1 (STILL)");
+  CHECK(rgm2_sprite_move(g, 0, mv) && memcmp(mv, r0, 5) == 0, "SpriteMovementData row 0");
+  CHECK(rgm2_sprite_move(g, 0xFF, mv) && memcmp(mv, r0, 5) == 0, "an id past the table reads row 0");
+  CHECK(g->n_sprmove == 0x25 && g->scenes_off != 0, "37 movement rows; MapScenes located");
 }
 
 /* Every map the tables define: slot bytes against the RAW ROM object events. */
@@ -187,17 +219,43 @@ static bool event_flag(const Game* gm, uint16_t n) {   /* independent read of th
   return (g_img[base + n / 8u] >> (n & 7u)) & 1u;
 }
 
-static void check_applied(const Game* gm, const FieldCase* fc, const uint32_t* pos, const Gb2XBuild* b,
+static int check_applied(const Game* gm, const FieldCase* fc, const uint32_t* pos, const Gb2XBuild* b,
                           uint32_t len) {
   for (int i = 0; i < 10; i++) CHECK(g_img[pos[i]] == b->pos[i], "position cell written");
-  CHECK(memcmp(&g_img[fc->off[0]], b->objs, 240) == 0, "wMap1..15Object == the build");
+  /* the 16-byte slots equal the build except byte 0 (the struct id: $ff, or the struct that was made) */
+  uint8_t structs[480], want_st[480];
+  memcpy(structs, &g_img[fc->off[2]], 480);
+  memset(want_st, 0, sizeof want_st);
+  int k = 0;
+  for (uint32_t i = 0; i < 15; i++) {
+    const uint8_t* sl = &b->objs[i * 16];
+    const uint8_t* im = &g_img[fc->off[0] + i * 16];
+    CHECK(memcmp(sl + 1, im + 1, 15) == 0, "wMap1..15Object slot (bytes 1-15) == the build");
+    /* independent window test, signed ints: the game's (X + 1 - wXCoord) in [0,12) and (Y + 1 - wYCoord) in [0,11) */
+    int dx = (int)sl[3] + 1 - (int)b->pos[3], dy = (int)sl[2] + 1 - (int)b->pos[2];
+    bool shown = sl[1] != 0 && g_img[fc->off[1] + 1 + i] == 0 && dx >= 0 && dx < 12 && dy >= 0 && dy < 11;
+    if (shown && k < 12) {
+      k++;
+      CHECK(im[0] == k, "an in-window, unmasked person's slot names struct k (first free, slot order)");
+      uint8_t* st = &want_st[(k - 1) * 40];
+      st[0] = sl[1]; st[1] = (uint8_t)(i + 1); st[0x10] = sl[3]; st[0x11] = sl[2]; st[0x14] = sl[3]; st[0x15] = sl[2];
+      st[3] = sl[4];
+      CHECK(structs[(k - 1) * 40 + 0] == sl[1] && structs[(k - 1) * 40 + 1] == i + 1, "struct k: sprite + map-object index");
+      CHECK(structs[(k - 1) * 40 + 0x10] == sl[3] && structs[(k - 1) * 40 + 0x11] == sl[2] &&
+            structs[(k - 1) * 40 + 0x14] == sl[3] && structs[(k - 1) * 40 + 0x15] == sl[2], "struct k: MAP and INIT X,Y");
+      CHECK(structs[(k - 1) * 40 + 3] == sl[4] && structs[(k - 1) * 40 + 0x0D] == 0xFF, "struct k: movement type, facing STANDING");
+    } else {
+      CHECK(im[0] == 0xFF, "any other slot keeps struct id $ff");
+    }
+  }
+  for (int j = 0; j < 12; j++)
+    if (j >= k) CHECK(memcmp(&structs[j * 40], want_st + j * 40, 40) == 0, "structs past the made ones are zero");
   CHECK(g_img[fc->off[3]] == b->nobj && g_img[fc->off[4]] == b->ptr[0] && g_img[fc->off[4] + 1] == b->ptr[1],
         "object count + pointer written");
   uint8_t zero[480];
   memset(zero, 0, sizeof zero);
-  CHECK(memcmp(&g_img[fc->off[2]], zero, 480) == 0, "object structs 1-12 are zero");
   CHECK(memcmp(&g_img[fc->off[7]], zero, 64) == 0, "wCmdQueue is zero");
-  CHECK(memcmp(&g_img[fc->off[6]], zero, 2) == 0, "the singular scene pointer is zero");
+  CHECK(g_img[fc->off[6]] == b->scene[0] && g_img[fc->off[6] + 1] == b->scene[1], "the singular scene pointer == the build's");
   CHECK(g_img[fc->off[0] - 16 + 0] == g_orig[fc->off[0] - 16 + 0], "the player's map-object slot is not written");
   CHECK(g_img[fc->off[1]] == 0, "mask 0 (the player slot) is 0");
   for (uint32_t i = 0; i < 15; i++) {
@@ -209,6 +267,7 @@ static void check_applied(const Game* gm, const FieldCase* fc, const uint32_t* p
   CHECK(stray(len) == 0, "no byte outside the write set (and its mirror/checksums) changed");
   CHECK(g_img[fc->off[8]] == 0x04 && g_img[fc->off[9]] == 0x04 && g_img[pos[10]] == 0x00,
         "STATUS_FLAGS2 (contest), PLAYER_STATE (surf) and the spawn flag are untouched");
+  return k;
 }
 
 static void test_risk_state(GbSession* s, const FieldCase* fc, const uint32_t* pos) {
@@ -265,13 +324,20 @@ static void test_apply(const RomGbMap2* g, const Game* gm, const FieldCase* fc, 
   build_allow(gm, fc, pos);
 
   CHECK(gb2xwarp_apply(&s, &b, &snap, &st) == GB2W_OK && snap.valid, "apply (26,1) at block (5,6)");
-  check_applied(gm, fc, pos, &b, len);
+  (void)check_applied(gm, fc, pos, &b, len);
   GbSession s2;
   memcpy(g_after, g_img, len);
   CHECK(gbs_open(&s2, g_after, len, g_scr, sizeof g_scr) == GBS_OK, "edited image re-parses (checksums good)");
   CHECK(gbs_open(&s, g_img, len, g_scr, sizeof g_scr) == GBS_OK, "reopen the live session");
   CHECK(gb2xwarp_restore(&s, &snap) == GBS_OK, "restore");
   CHECK(memcmp(g_img, g_orig, len) == 0, "restore returns the image bit-identical");
+
+  /* Cherrygrove at block (10,4): people inside the window get structs (the youngster is one of them) */
+  CHECK(gb2xwarp_build(g, gm->g, 26, 3, 10, 4, &b) == GB2W_OK && gb2xwarp_apply(&s, &b, &snap, &st) == GB2W_OK, "apply Cherrygrove (10,4)");
+  int made = check_applied(gm, fc, pos, &b, len);
+  CHECK(made >= 1, "Cherrygrove (10,4): at least one person got an object struct");
+  printf("  Cherrygrove (10,4): %d structs made\n", made);
+  CHECK(gb2xwarp_restore(&s, &snap) == GBS_OK && memcmp(g_img, g_orig, len) == 0, "restore after Cherrygrove");
 
   /* every map of the sweep applies cleanly and restores bit-identical */
   int bad = 0, n = 0;
@@ -345,6 +411,7 @@ static void run_game(const Game* gm, const FieldCase* fc, const uint32_t* pos) {
   if (!load_file(gm->rom, rom, sizeof rom, &m.len)) { printf("  SKIP %s (not present)\n", gm->rom); return; }
   CHECK(rgm2_open(&g, rd_mem, &m, m.len, g_rscratch, sizeof g_rscratch), "ROM map tables locate");
   test_build_pure(&g, gm);
+  test_scene(&g, gm);
   test_sweep(&g, gm, &m);
   test_apply(&g, gm, fc, pos);
 }
