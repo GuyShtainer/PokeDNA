@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "obj_group.h"      /* OG_* People groups */
 #include "rom_gbmap2.h"
 #include "rom_maplist.h"   /* MlRow, MlMap, ML_LIST_*, ML_C_*, ML_MASK_BYTES: Gen 3's own row types, reused as they are */
 
@@ -35,10 +36,21 @@ typedef struct {
   uint16_t  mapcap;
   uint16_t  nrows, nmaps;
   uint16_t  flag_oob;    /* rows dropped: flag >= GBML2_FLAGS */
+  uint8_t   gtab;        /* B509: People group table, OG_T_GS / OG_T_CRYSTAL + 1 (0 = gbml2_set_game not called: every person is OG_PEOPLE) */
 } GbMl2;
 
 /* Carves `buf` (cap bytes, 4-aligned) into the parts above and zeroes the mask. false = too small (< 512 rows). */
 bool gbml2_layout(GbMl2* L, uint8_t* buf, uint32_t cap);
+
+/* B509: picks the People group table (Gold/Silver and Crystal number their sprites differently). Call after gbml2_layout, before
+ * gbml2_scan. Every People row then carries its group (OG_*) in MlRow.spare; the other lists keep spare 0. */
+void gbml2_set_game(GbMl2* L, bool crystal);
+
+/* B509: the People group (OG_*) of a row: its spare byte. */
+#define GBML2_ROW_GROUP(r) ((int)(r)->spare)
+
+/* B509: rows of `list` in People group kind-1 (kind 0 = every row of the list; the MlFilter.kind numbering). Scanned rows only. */
+int gbml2_count_kind(const GbMl2* L, int list, int kind);
 
 /* Scans the whole ROM into L. Returns the row count, or -1 when the rows or the map table overflowed (nothing past
  * the caps is written) or the group table cannot be read. progress(done, total, ctx) runs after every map (may be NULL). */

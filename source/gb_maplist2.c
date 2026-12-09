@@ -69,14 +69,25 @@ int gbml2_map_total(const RomGbMap2* g) {
   return total;
 }
 
-static bool add_row(GbMl2* L, uint16_t map, int list, uint16_t flag, uint16_t id, uint8_t idx) {
+static bool add_row(GbMl2* L, uint16_t map, int list, uint16_t flag, uint16_t id, uint8_t idx, uint8_t group) {
   if (flag >= GBML2_FLAGS) { L->flag_oob++; return true; }       /* the flag is outside the save's region: dropped */
   if (L->nrows >= L->rowcap) return false;
   MlRow* r = &L->rows[L->nrows++];
   memset(r, 0, sizeof *r);
-  r->map = map; r->flag = flag; r->id = id; r->idx = idx;
+  r->map = map; r->flag = flag; r->id = id; r->idx = idx; r->spare = group;
   r->pack = (uint8_t)((uint32_t)list | ((uint32_t)ML_C_PLAIN << 2));
   return true;
+}
+
+void gbml2_set_game(GbMl2* L, bool crystal) {
+  if (L) L->gtab = (uint8_t)((crystal ? OG_T_CRYSTAL : OG_T_GS) + 1);
+}
+
+/* The People group of object `i` (its sprite byte); one more 13-byte read, made only for the rows that become People. */
+static uint8_t people_group(const RomGbMap2* g, const GbMl2* L, const GbMap2Events* ev, uint8_t i) {
+  uint8_t b[ROM_GBMAP2_OBJ_LEN];
+  if (!L->gtab || !rgm2_object_event(g, ev, i, b)) return (uint8_t)OG_PEOPLE;
+  return (uint8_t)og_group((int)L->gtab - 1, b[0], false);
 }
 
 /* One map's events into rows. false = the rows overflowed. */
@@ -86,21 +97,21 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
     if (!rgm2_object_flag(g, ev, i, &flag, &type)) continue;
     const uint16_t own = flag;                             /* the object's own flag (the readers below clear *flag on a miss) */
     if (type == ROM_GBMAP2_TYPE_BALL) {
-      if (rgm2_itemball(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_ITEMS, flag, item, i)) return false;
+      if (rgm2_itemball(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_ITEMS, flag, item, i, 0)) return false;
     } else if (type == ROM_GBMAP2_TYPE_TRAINER) {
       if (rgm2_trainer(g, ev, i, &flag, &tg, &ti)) {
-        if (!add_row(L, mi, ML_LIST_TRAINERS, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i)) return false;
-        if (own != ROM_GBMAP2_NOFLAG && !add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;   /* the trainer's own hide flag, as Gen 3 lists it */
+        if (!add_row(L, mi, ML_LIST_TRAINERS, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i, 0)) return false;
+        if (own != ROM_GBMAP2_NOFLAG && !add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;   /* the trainer's own hide flag, as Gen 3 lists it */
       } else if (own != ROM_GBMAP2_NOFLAG) {             /* a trainer-typed object with no header (home-bank script): a person */
-        if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;
+        if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;
       }
     } else if (own != ROM_GBMAP2_NOFLAG) {
-      if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;
+      if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;
     }
   }
   for (uint8_t i = 0; i < ev->n_bgs; i++) {
     uint16_t flag; uint8_t item;
-    if (rgm2_hidden_item(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_HIDDEN, flag, item, i)) return false;
+    if (rgm2_hidden_item(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_HIDDEN, flag, item, i, 0)) return false;
   }
   return true;
 }
@@ -141,5 +152,15 @@ int gbml2_count(const GbMl2* L, int list) {
   int n = 0;
   if (!L || !L->rows) return 0;
   for (uint16_t i = 0; i < L->nrows; i++) if (ML_ROW_LIST(&L->rows[i]) == list) n++;
+  return n;
+}
+
+int gbml2_count_kind(const GbMl2* L, int list, int kind) {
+  int n = 0;
+  if (!L || !L->rows) return 0;
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    if (ML_ROW_LIST(&L->rows[i]) != list) continue;
+    if (kind == 0 || (list == ML_LIST_PEOPLE && GBML2_ROW_GROUP(&L->rows[i]) == kind - 1)) n++;
+  }
   return n;
 }

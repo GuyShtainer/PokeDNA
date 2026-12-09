@@ -46,7 +46,7 @@ static void prog(int done, int total, void* ctx) { (void)ctx; g_prog_calls++; g_
 
 static bool flag_env(void* ctx, uint16_t flag) { return ((const uint8_t*)ctx)[flag >> 3] >> (flag & 7) & 1; }
 
-static void test_game(const char* rom_file, const char* name, int maps, int balls, int hidden, int trainers, int people) {
+static void test_game(const char* rom_file, const char* name, int maps, int balls, int hidden, int trainers, int people, const int* grp) {
   char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
   Mem m = load_file(path);
   if (!m.buf) { printf("  [%s] SKIP (corpus absent)\n", name); return; }
@@ -59,6 +59,8 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   memset(arena, 0xA5, sizeof arena);
   GbMl2 L;
   chk(name, "layout", gbml2_layout(&L, arena, ARENA));
+  const bool crystal = strcmp(name, "Crystal") == 0;
+  gbml2_set_game(&L, crystal);
   chk(name, "map total", gbml2_map_total(&g) == maps);
   g_prog_calls = g_prog_last = g_prog_total = 0;
   int n = gbml2_scan(&g, &L, prog, 0);
@@ -98,6 +100,27 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
     if (!rgm2_events(&g, mp->group, mp->num, &ev) || !rgm2_object_flag(&g, &ev, (uint8_t)r->idx, &fl, &ty) || fl != r->flag) bad_people++;
   }
   chk(name, "every PEOPLE row's flag == rgm2_object_flag of its object", bad_people == 0 && people_rows == people);
+  /* B509: the People group rides in spare, from the object's own sprite byte through og_group (independent re-read), and the
+   * other lists keep spare 0; count_kind adds up to the People list */
+  int gc[OG_GROUPS] = { 0 }, bad_grp = 0, bad_spare0 = 0, boulders_trees = 0, boulders = 0;
+  for (int i = 0; i < n; i++) {
+    const MlRow* r = &L.rows[i];
+    if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) { if (r->spare) bad_spare0++; continue; }
+    GbMap2Events ev; uint8_t b[ROM_GBMAP2_OBJ_LEN];
+    const MlMap* mp = &L.maps[r->map];
+    int want = (rgm2_events(&g, mp->group, mp->num, &ev) && rgm2_object_event(&g, &ev, r->idx, b)) ? og_group(crystal ? OG_T_CRYSTAL : OG_T_GS, b[0], false) : -1;
+    if (want != GBML2_ROW_GROUP(r)) bad_grp++;
+    if (GBML2_ROW_GROUP(r) < OG_GROUPS) gc[GBML2_ROW_GROUP(r)]++;
+    if (want >= 0 && b[0] == 0x5A) { boulders++; if (GBML2_ROW_GROUP(r) == OG_TREES) boulders_trees++; }   /* SPRITE_BOULDER 0x5a on Gold and Crystal */
+  }
+  printf("  [%s] people groups: people %d pokemon %d trees %d dolls %d other %d  (boulders %d)\n", name, gc[0], gc[1], gc[2], gc[3], gc[4], boulders);
+  chk(name, "every People row's spare == og_group(its sprite)", bad_grp == 0);
+  chk(name, "non-People rows keep spare 0", bad_spare0 == 0);
+  chk(name, "a boulder object is in Trees, never People", boulders == boulders_trees);
+  chk(name, "count_kind(0) == the list; the five groups add up", gbml2_count_kind(&L, ML_LIST_PEOPLE, 0) == people &&
+      gbml2_count_kind(&L, ML_LIST_PEOPLE, 1) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 2) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 3) +
+      gbml2_count_kind(&L, ML_LIST_PEOPLE, 4) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 5) == people && gbml2_count_kind(&L, ML_LIST_ITEMS, 0) == balls);
+  for (int k = 0; k < OG_GROUPS; k++) chk(name, "group count == pin", gc[k] == grp[k]);
   chk(name, "every row is ML_C_PLAIN", bad_class == 0);
   chk(name, "every row's map is in the table", bad_map == 0);
   chk(name, "every flag inside the save's region", bad_flag == 0);
@@ -121,13 +144,13 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   for (int i = 0; i < n && !ball; i++) if (ML_ROW_LIST(&L.rows[i]) == ML_LIST_ITEMS) ball = &L.rows[i];
   chk(name, "a ball row", ball != 0);
   if (ball) flags[ball->flag >> 3] |= (uint8_t)(1u << (ball->flag & 7));
-  MlFilter all = { 0, 0, 0, 0 }, done = { ML_SHOW_DONE, 0, 0, 0 }, open = { ML_SHOW_OPEN, 0, 0, 0 };
+  MlFilter all = { 0, 0, 0, 0, 0 }, done = { ML_SHOW_DONE, 0, 0, 0, 0 }, open = { ML_SHOW_OPEN, 0, 0, 0, 0 };
   MlFilterEnv env = { flag_env, flags };
   int na = ml_filter(L.rows, n, ML_LIST_ITEMS, &all, -1, &env, L.lrows, L.rowcap);
   int nd = ml_filter(L.rows, n, ML_LIST_ITEMS, &done, -1, &env, L.lrows, L.rowcap);
   int no = ml_filter(L.rows, n, ML_LIST_ITEMS, &open, -1, &env, L.lrows, L.rowcap);
   chk(name, "ml_filter all/done/open on items", na == balls && nd >= 1 && nd + no == na);
-  MlFilter here = { 0, 0, 0, ML_WHERE_MAP };
+  MlFilter here = { 0, 0, 0, ML_WHERE_MAP, 0 };
   int nm = ml_filter(L.rows, n, ML_LIST_ITEMS, &here, ball ? ball->map : 0, &env, L.lrows, L.rowcap);
   chk(name, "ml_filter Where this map", nm >= 1 && nm < na);
   chk(name, "ml_state_word items", ball && strcmp(ml_state_word(ML_LIST_ITEMS, ML_C_PLAIN, true), ml_state_word(ML_LIST_ITEMS, ML_C_PLAIN, false)) != 0);
@@ -156,8 +179,9 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
 }
 
 int main(void) {
-  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321);
-  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371);
+  static const int gg[OG_GROUPS] = { 272, 32, 12, 0, 5 }, gcry[OG_GROUPS] = { 325, 29, 12, 0, 5 };
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg);
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry);
   if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_gbmaplist2_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;

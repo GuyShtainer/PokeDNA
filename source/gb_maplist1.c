@@ -47,14 +47,23 @@ static uint32_t region_bits(unsigned fs) {
   }
 }
 
-static bool add_row(GbMl1* L, uint16_t map, int list, unsigned fs, uint16_t flag, uint16_t id, uint8_t idx) {
+static bool add_row(GbMl1* L, uint16_t map, int list, unsigned fs, uint16_t flag, uint16_t id, uint8_t idx, uint8_t group) {
   if (fs != GBML1_FS_UNKNOWN && flag >= region_bits(fs)) { L->flag_oob++; return true; }   /* outside its region: dropped */
   if (L->nrows >= L->rowcap) return false;
   MlRow* r = &L->rows[L->nrows++];
   memset(r, 0, sizeof *r);
-  r->map = map; r->flag = flag; r->id = id; r->idx = idx;
+  r->map = map; r->flag = flag; r->id = id; r->idx = idx; r->spare = group;
   r->pack = (uint8_t)((uint32_t)list | ((uint32_t)ML_C_PLAIN << GBML1_CLASS_SHIFT) | ((uint32_t)fs << GBML1_FS_SHIFT));
   return true;
+}
+
+void gbml1_set_game(GbMl1* L, bool yellow) {
+  if (L) L->gtab = (uint8_t)((yellow ? OG_T_YELLOW : OG_T_RB) + 1);
+}
+
+/* The People group of object sprite id `sprite` (OG_PEOPLE until gbml1_set_game picked a table). */
+static uint8_t people_group(const GbMl1* L, uint8_t sprite) {
+  return L->gtab ? (uint8_t)og_group((int)L->gtab - 1, sprite, false) : (uint8_t)OG_PEOPLE;
 }
 
 /* The toggle entry of object `i` (0-based; the toggle table counts from 1, sprite slot 0 is the player). */
@@ -74,20 +83,20 @@ static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t
     uint8_t tid = 0;
     bool has = toggle_of(tg, nt, i, &tid);
     if (ob->obj[i].kind == GBMAP1_OBJ_ITEM && ob->obj[i].raw[6] != 0) {   /* item 0 = Daisy, the Town Map: people */
-      if (has && !add_row(L, mi, ML_LIST_ITEMS, GBML1_FS_TOGGLE, tid, ob->obj[i].raw[6], i)) return false;
+      if (has && !add_row(L, mi, ML_LIST_ITEMS, GBML1_FS_TOGGLE, tid, ob->obj[i].raw[6], i, 0)) return false;
       continue;
     }
     if (ob->obj[i].kind == GBMAP1_OBJ_TRAINER) {
       uint16_t f;
       uint16_t id = (uint16_t)(((uint16_t)ob->obj[i].raw[6] << 8) | ob->obj[i].raw[7]);
       bool ok = rgm1x_trainer_flag(x, hdr, (uint8_t)(ob->obj[i].raw[5] & 0x3Fu), &f);
-      if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i)) return false;
+      if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i, 0)) return false;
     }
-    if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, 0, i)) return false;   /* people, and a trainer's own hide flag */
+    if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, 0, i, people_group(L, ob->obj[i].raw[0]))) return false;   /* people, and a trainer's own hide flag */
   }
   if (rgm1x_hidden(x, map_id, hd, GBML1_HIDDEN_MAX, &nh)) {
     for (uint8_t k = 0; k < nh; k++)
-      if (!add_row(L, mi, ML_LIST_HIDDEN, hd[k].region, hd[k].bit, hd[k].item, hd[k].idx)) return false;
+      if (!add_row(L, mi, ML_LIST_HIDDEN, hd[k].region, hd[k].bit, hd[k].item, hd[k].idx, 0)) return false;
   }
   return true;
 }
@@ -147,5 +156,15 @@ int gbml1_count_unknown(const GbMl1* L, int list) {
   if (!L || !L->rows) return 0;
   for (uint16_t i = 0; i < L->nrows; i++)
     if (ML_ROW_LIST(&L->rows[i]) == list && ML_ROW_FS(&L->rows[i]) == GBML1_FS_UNKNOWN) n++;
+  return n;
+}
+
+int gbml1_count_kind(const GbMl1* L, int list, int kind) {
+  int n = 0;
+  if (!L || !L->rows) return 0;
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    if (ML_ROW_LIST(&L->rows[i]) != list) continue;
+    if (kind == 0 || (list == ML_LIST_PEOPLE && GBML1_ROW_GROUP(&L->rows[i]) == kind - 1)) n++;
+  }
   return n;
 }

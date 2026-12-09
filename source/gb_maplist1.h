@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #include "rom_gbmap.h"
+#include "obj_group.h"      /* OG_* People groups */
 #include "rom_maplist.h"   /* MlRow, MlMap, ML_LIST_*, ML_C_*, ML_MASK_BYTES: Gen 3's own row types, reused as they are */
 
 /*
@@ -56,6 +57,7 @@ typedef struct {
   uint16_t  mapcap;
   uint16_t  nrows, nmaps;
   uint16_t  flag_oob;    /* rows dropped: flag outside its region */
+  uint8_t   gtab;        /* B509: People group table, OG_T_RB / OG_T_YELLOW + 1 (0 = gbml1_set_game not called: every person is OG_PEOPLE) */
   uint8_t   laid;        /* set by gbml1_layout: lrows+idx hold >= GBML1_TALLY bytes, whatever rowcap a caller later lowers */
 } GbMl1;
 
@@ -67,6 +69,18 @@ bool gbml1_layout(GbMl1* L, uint8_t* buf, uint32_t cap);
  * map id (may be NULL). A ROM whose hidden-object tables did not locate still scans: it simply has no Hidden rows and
  * every trainer row is unknown (x->hid_ok = 0). */
 int gbml1_scan(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, void (*progress)(int done, int total, void* ctx), void* pctx);
+
+/* B509: picks the People group table (Yellow's sprite ids differ from Red/Blue's). Call after gbml1_layout, before gbml1_scan.
+ * Every People row then carries its group (OG_*) in MlRow.spare; the other lists keep spare 0. A Gen-1 row's pack bits 5-7 stay
+ * the flag region (ML_ROW_FS), so the group NEVER rides there. */
+void gbml1_set_game(GbMl1* L, bool yellow);
+
+/* B509: the People group (OG_*) of a row: its spare byte (0 = OG_PEOPLE for any row that is not a People row). */
+#define GBML1_ROW_GROUP(r) ((int)(r)->spare)
+
+/* B509: rows of `list` in People group kind-1 (kind 0 = every row of the list; the MlFilter.kind numbering). Counts the
+ * scanned rows only, never the this-map extras. */
+int gbml1_count_kind(const GbMl1* L, int list, int kind);
 
 /* Rows in `list`. */
 int gbml1_count(const GbMl1* L, int list);

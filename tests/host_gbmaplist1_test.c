@@ -15,6 +15,7 @@
 #include <stdlib.h>
 
 #include "gb_maplist1.h"
+#include "obj_group.h"
 
 #define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
 
@@ -45,10 +46,11 @@ static Mem load_file(const char* path) {
 typedef struct {
   const char* file;
   int maps, items, hidden, hitems, hcoins, people, people_tr, trainers, located, unknown;
+  int grp[OG_GROUPS];   /* B509: People rows per group */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24 },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24 },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 } },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 } },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -57,10 +59,11 @@ static uint8_t g_arena[40000] __attribute__((aligned(4)));
 
 typedef struct { int maps, items, hidden, hitems, hcoins, people, people_tr, trainers, located, unknown, nrows; } Got;
 
-static int scan(const Mem* m, GbMl1* L, RomGbMap1* g, RomGbMap1X* x) {
+static int scan(const Mem* m, GbMl1* L, RomGbMap1* g, RomGbMap1X* x, bool yellow) {
   if (!rgm1_open(g, rd_mem, (void*)m, m->len, g_scratch, sizeof g_scratch)) return -2;
   if (!rgm1x_open(x, g, g_scratch, sizeof g_scratch)) return -2;
   if (!gbml1_layout(L, g_arena, sizeof g_arena)) return -2;
+  gbml1_set_game(L, yellow);
   return gbml1_scan(g, x, L, NULL, NULL);
 }
 
@@ -96,7 +99,8 @@ static void test_game(const Want* w) {
   g_ran++;
   const char* who = w->file;
   GbMl1 L; RomGbMap1 g; RomGbMap1X x;
-  int n = scan(&m, &L, &g, &x);
+  const bool yellow = strcmp(w->file, "Yellow.gb") == 0;
+  int n = scan(&m, &L, &g, &x, yellow);
   chk(who, "scan ok", n > 0);
   Got t = tally(&L);
   chk(who, "row count = sum of the lists", n == t.nrows && n == w->items + w->hidden + w->people + w->trainers);
@@ -130,6 +134,32 @@ static void test_game(const Want* w) {
     int same = 0;
     for (int j = 0; j < L.nrows; j++) if (j != i && ML_ROW_FS(&L.rows[j]) == fs && L.rows[j].flag == r->flag) same++;
     if (r->shared != (uint8_t)(same > 255 ? 255 : same)) bad_shared++;
+  }
+  /* B509: the People group rides in spare (never in pack bits 5-7: that is the flag region), from the object's own sprite
+   * byte through og_group, re-read here independently; the other lists keep spare 0; boulders are Trees */
+  {
+    int gc[OG_GROUPS] = { 0 }, bad_grp = 0, bad_spare0 = 0, bad_fs = 0, boulders = 0, boulders_trees = 0, nonpeople_grp = 0;
+    const int tab = yellow ? OG_T_YELLOW : OG_T_RB;
+    for (int i = 0; i < L.nrows; i++) {
+      const MlRow* r = &L.rows[i];
+      if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) { if (r->spare) bad_spare0++; continue; }
+      GbMap1Header h; GbMap1Objects ob;
+      int want = (rgm1_header(&g, L.maps[r->map].num, &h) && rgm1_objects(&g, &h, &ob) && r->idx < ob.nobjs) ? og_group(tab, ob.obj[r->idx].raw[0], false) : -1;
+      if (want != GBML1_ROW_GROUP(r)) bad_grp++;
+      if (ML_ROW_FS(r) != GBML1_FS_TOGGLE) bad_fs++;                 /* the group left the flag region alone */
+      if (GBML1_ROW_GROUP(r) < OG_GROUPS) gc[GBML1_ROW_GROUP(r)]++;
+      if (want >= 0 && ob.obj[r->idx].raw[0] == (yellow ? 0x49 : 0x3F)) { boulders++; if (GBML1_ROW_GROUP(r) == OG_TREES) boulders_trees++; }
+      if (GBML1_ROW_GROUP(r) != OG_PEOPLE) nonpeople_grp++;
+    }
+    printf("  [%s] people groups: people %d pokemon %d trees %d dolls %d other %d (boulders %d)\n", who, gc[0], gc[1], gc[2], gc[3], gc[4], boulders);
+    chk(who, "every People row's spare == og_group(its sprite)", bad_grp == 0);
+    chk(who, "a People row's flag region stays FS_TOGGLE whatever its group", bad_fs == 0 && nonpeople_grp > 0);
+    chk(who, "non-People rows keep spare 0", bad_spare0 == 0);
+    chk(who, "boulders are Trees, not People", boulders > 0 && boulders == boulders_trees);
+    chk(who, "count_kind adds up", gbml1_count_kind(&L, ML_LIST_PEOPLE, 0) == w->people &&
+        gbml1_count_kind(&L, ML_LIST_PEOPLE, 1) + gbml1_count_kind(&L, ML_LIST_PEOPLE, 2) + gbml1_count_kind(&L, ML_LIST_PEOPLE, 3) +
+        gbml1_count_kind(&L, ML_LIST_PEOPLE, 4) + gbml1_count_kind(&L, ML_LIST_PEOPLE, 5) == w->people);
+    for (int k = 0; k < OG_GROUPS; k++) chk(who, "group count == pin", gc[k] == w->grp[k]);
   }
   chk(who, "regions per list", bad_region == 0);
   chk(who, "flags inside their region", bad_flag == 0);
@@ -194,7 +224,7 @@ static void test_game(const Want* w) {
     /* (1) hidden shape broken (the item routine's `call`): scan still runs, Hidden empty, every trainer unknown */
     m.buf[x.hitem_fn + 3u] ^= 0x01;
     GbMl1 L6; RomGbMap1 g6; RomGbMap1X x6;
-    int r = scan(&m, &L6, &g6, &x6);
+    int r = scan(&m, &L6, &g6, &x6, yellow);
     Got t6 = tally(&L6);
     chk(who, "no hidden tables: scan ok", r > 0 && x6.ok && !x6.hid_ok);
     chk(who, "no hidden tables: Hidden empty, all trainers unknown, the rest unchanged",
@@ -224,7 +254,7 @@ static void test_game(const Want* w) {
     }
     chk(who, "found a trainer script with a single header load", done);
     GbMl1 L7; RomGbMap1 g7; RomGbMap1X x7;
-    int r = scan(&m, &L7, &g7, &x7);
+    int r = scan(&m, &L7, &g7, &x7, yellow);
     Got t7 = tally(&L7);
     chk(who, "one trainer unlocated: exactly one more unknown, rows unchanged",
         r == n && t7.unknown == w->unknown + 1 && t7.located == w->located - 1 && t7.trainers == w->trainers && t7.people == w->people);
@@ -239,7 +269,7 @@ static void test_game(const Want* w) {
       if (orig[to + i * 3u] == 1) { m.buf[to + i * 3u] = 0xFE; moved = 1; }     /* map 1 (Route 2... ): some object loses its hide flag */
     }
     GbMl1 L8; RomGbMap1 g8; RomGbMap1X x8;
-    int r = scan(&m, &L8, &g8, &x8);
+    int r = scan(&m, &L8, &g8, &x8, yellow);
     chk(who, "a toggle entry removed: one row fewer", moved && r == n - 1);
     memcpy(m.buf, orig, m.len);
   }
