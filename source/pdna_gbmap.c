@@ -1212,7 +1212,7 @@ static void gb1p_put(void* vc, int cx, int cy, const char* s, int col) {
   }
 }
 
-static const MlPanelEnv k_gb1p_env = { gb1p_frame, gb1p_follow, gb1p_place, gb1p_leave, gb1p_back, gb1p_widen, gb1p_ask, gb1p_erase, 0, gb1p_put };
+static const MlPanelEnv k_gb1p_env = { gb1p_frame, gb1p_follow, gb1p_place, gb1p_leave, gb1p_back, gb1p_widen, gb1p_ask, gb1p_erase, gb1p_put };
 enum { GB1P_STAY = 0, GB1P_FULL };
 
 /* Opens the panel over the shown map and puts the view back in order afterwards. The panel is a 1:1 view: the zoom and the
