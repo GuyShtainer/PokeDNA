@@ -32,9 +32,9 @@
 #define GBML2_DAILY_BITS 16
 #define GBML2_KEYS       (GBML2_FLAGS + GBML2_DAILY_BITS)
 #define GBML2_MIN_ROWS   520u   /* the shared tally borrows lrows+idx (4 B per row) and needs GBML2_KEYS bytes */
-/* The measured Gold/Silver daily-region save offset (M3). 0 = NOT measured: a Gold/Silver DAILY row only explains and refuses to flip
- * (see gb_mlkeys.h). Crystal's is measured and always editable. */
-#define GBML2_GS_DAILY_MEASURED 0
+/* M3, MEASURED 2026-12-10: Gold's daily region is at save offset 0x27D0 (mGBA: WRAM 0xD968 poked, saved in game, the .sav changed 0x27D0).
+ * 1 = a Gold/Silver DAILY row flips like Crystal's; set 0 and it only explains and refuses to flip (see gb_mlkeys.h). */
+#define GBML2_GS_DAILY_MEASURED 1
 
 typedef struct {
   MlRow*    rows;

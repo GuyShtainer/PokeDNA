@@ -216,7 +216,7 @@ static int gml_sw_kind(void* vc, int list, int k, int* shared) {
   if (k < 0 || k >= c->ln || !shared) return -1;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   *shared = (int)r->shared;
-  /* a Gold/Silver DAILY row (the daily region's offset is not measured yet) only explains, like a FIXED row */
+  /* a Gold/Silver DAILY row (only if the daily region's offset were unmeasured; Gold's is measured) only explains, like a FIXED row */
   if (ML_ROW_CLASS(r) == ML_C_GIFT && !gbml2_key_editable(c->game, r->flag)) return ML_SW_FIXED;
   return ml_sw_kind(list, ML_ROW_CLASS(r), gml_rowflag(c, r));
 }

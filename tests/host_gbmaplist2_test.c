@@ -278,7 +278,7 @@ static void test_keys(const char* sav, const char* name, GbGame game, uint32_t d
     chk(name, "unmeasured Gold/Silver daily key: write refused, image untouched", st == GBS_ERR_ARG && diff == 0);
   }
   memcpy(k_img, k_orig, n);
-  chk(name, "editable: every event key; daily only where measured", gbml2_key_editable(game, 5) && gbml2_key_editable(game, GBML2_DAILY_BASE) == (game == GBF_G_CRYSTAL || GBML2_GS_DAILY_MEASURED));
+  chk(name, "editable: every event key; daily keys on both (Gold measured 2026-12-10, Crystal earlier)", gbml2_key_editable(game, 5) && gbml2_key_editable(game, GBML2_DAILY_BASE));
 }
 
 int main(void) {
