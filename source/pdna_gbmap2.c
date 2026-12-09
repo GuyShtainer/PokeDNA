@@ -16,6 +16,7 @@
 #include "rom_gbmap2.h"
 #include "gb_lz.h"
 #include "gb_mapzoom.h"      /* P472-Z1-A: the 1/2 and 1/4 zoom-out downsample */
+#include "pdna_gbregion.h"    /* P472-Z1-C: the region view above the 1/4 level */
 #include "gb_fields.h"
 #include "pdna_gbscreen.h"
 #include "pdna_gen12.h"       /* gb12_arena_tail/gb12_arena_tail_release      */
@@ -390,7 +391,27 @@ typedef struct {
   uint16_t width, height;  /* that map's size in BLOCKS (rgm2_map) */
   int      bx, by;         /* the target BLOCK coordinate */
   bool     lists;          /* START: the view closed to open the map lists (P472-M1 part B) */
+  bool     region;         /* P472-Z1-C: the region view picked a place: the caller reopens the view on (rgroup, rnum), view-only */
+  uint8_t  rgroup, rnum;
 } GbMap2Pick;
+
+/* P472-Z1-C: L at the 1/4 level climbs to the region rung (the Town Map, Johto and Kanto). True when this press is that climb. */
+static bool gbmap2_at_region_rung(const GbMap2State* st) {
+  return gb_scale_mode == 0 && st->zlv >= GBMAP2_ZMAX && gbrgn_next_level(st->zlv, false) == GBRGN_LEVEL_REGION;
+}
+
+/* P472-Z1-C: run the region view on the zoom cache's bytes (reset on return: the 1/4 level repaints). A pick fills `pick` and
+ * returns true: the viewer closes and its caller opens the picked map view-only. Browsing only: nothing is written. */
+static bool __attribute__((noinline)) gbmap2_region_view(GbScreen* gs, GbMap2State* st, const uint8_t* meta_cache,
+                                                           const char* const legend[4], GbMap2Pick* pick) {
+  GbRgnPick pk; memset(&pk, 0, sizeof pk);
+  int r = gbregion_run(gs, 2, st->g.read, st->g.ctx, st->g.size, &st->g, st->map.group, st->map.number, st->zc.tiles, &pk);
+  gbscr_set_legend(gs, legend);
+  if (r == GBRGN_JUMP) { pick->region = true; pick->rgroup = pk.a; pick->rnum = pk.b; return true; }
+  if (r == GBRGN_FAIL) snd_deny(); else snd_back();
+  gbmap2_set_level(gs, st, meta_cache, GBMAP2_ZMAX);
+  return false;
+}
 
 /* Is the block under (bx,by) a wall? Resolved while the ROM is still open; a read failure
  * is "unknown" (no warning), never a guess either way. */
@@ -681,6 +702,10 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     if (!placing) {
       if (k & KEY_B) break;
       if (k & KEY_START) { want_lists = true; break; }   /* P472-M1 part B: close the view, release the tail, open the lists */
+      if ((k & KEY_L) && gbmap2_at_region_rung(&st)) {
+        if (gbmap2_region_view(&gs, &st, meta_cache, kLegendPlain, pick)) break;
+        continue;
+      }
       if (k & (KEY_L | KEY_R)) {
         const uint8_t was_level = st.zlv;
         gbmap2_zoom(&gs, &st, meta_cache, (k & KEY_R) != 0);
@@ -953,6 +978,10 @@ void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
       memset(&pick, 0, sizeof pick);
       gbmap2_view(s, can_edit && !aim.set, &pick, aim.set ? &aim : 0);
       if (pick.want) gbmap2_do_place(s, &pick);    /* only reachable with can_edit and no aim */
+      if (pick.region) {                           /* P472-Z1-C: a region-view pick: that map, view-only */
+        aim = (GbMlAim){ true, pick.rgroup, pick.rnum, 0, 0 };
+        continue;
+      }
       if (!pick.lists) break;
       GbMlAim next;
       uint8_t cg = aim.set ? aim.group : info.group, cn = aim.set ? aim.num : info.num;
