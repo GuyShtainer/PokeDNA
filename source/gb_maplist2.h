@@ -25,6 +25,16 @@
  */
 #define GBML2_MAX_MAPS  400u    /* Crystal holds 388 */
 #define GBML2_FLAGS     2048    /* the Gen-2 event-flag region: 256 B x 8 */
+/* B509-L2 (review B1): a row's `flag` is a KEY. 0..2047 = a bit of the event-flag region; 2048..2063 = bit (key - 2048) of the daily
+ * region (wDailyFlags1 + wDailyFlags2, 16 bits, GBF_DAILY_FLAGS_G2). The visit's mask, the shared tally, the flip log and the panel's
+ * export all run over GBML2_KEYS, never GBML2_FLAGS: a daily key past 2047 would otherwise be silently dropped. */
+#define GBML2_DAILY_BASE 2048
+#define GBML2_DAILY_BITS 16
+#define GBML2_KEYS       (GBML2_FLAGS + GBML2_DAILY_BITS)
+#define GBML2_MIN_ROWS   520u   /* the shared tally borrows lrows+idx (4 B per row) and needs GBML2_KEYS bytes */
+/* The measured Gold/Silver daily-region save offset (M3). 0 = NOT measured: a Gold/Silver DAILY row only explains and refuses to flip
+ * (see gb_mlkeys.h). Crystal's is measured and always editable. */
+#define GBML2_GS_DAILY_MEASURED 0
 
 typedef struct {
   MlRow*    rows;
@@ -36,10 +46,12 @@ typedef struct {
   uint16_t  mapcap;
   uint16_t  nrows, nmaps;
   uint16_t  flag_oob;    /* rows dropped: flag >= GBML2_FLAGS */
+  GbEngineFlags eng;     /* B509-L2: the engine-flag table + wDailyFlags1 (eng.ok = 0: no DAILY rows) */
+  bool      crystal;     /* B509-L2: set by gbml2_set_game (faceplayer's opcode differs) */
   uint8_t   gtab;        /* B509: People group table, OG_T_GS / OG_T_CRYSTAL + 1 (0 = gbml2_set_game not called: every person is OG_PEOPLE) */
 } GbMl2;
 
-/* Carves `buf` (cap bytes, 4-aligned) into the parts above and zeroes the mask. false = too small (< 512 rows). */
+/* Carves `buf` (cap bytes, 4-aligned) into the parts above and zeroes the mask. false = too small (< GBML2_MIN_ROWS rows). */
 bool gbml2_layout(GbMl2* L, uint8_t* buf, uint32_t cap);
 
 /* B509: picks the People group table (Gold/Silver and Crystal number their sprites differently). Call after gbml2_layout, before
@@ -55,6 +67,17 @@ int gbml2_count_kind(const GbMl2* L, int list, int kind);
 /* Scans the whole ROM into L. Returns the row count, or -1 when the rows or the map table overflowed (nothing past
  * the caps is written) or the group table cannot be read. progress(done, total, ctx) runs after every map (may be NULL). */
 int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int total, void* ctx), void* pctx);
+
+/* B509-L2: "this map" extras (the Gen-2 twin of ml_map_extras): every object of map-table index `map_index` with NO hide flag, that is
+ * neither an item ball nor a trainer and is not a daily-gated one (those are whole-game GIFT rows already), as one People row
+ * each -- flag ML_FIXED_FLAG, class FIXED, spare = its group -- written into the row TAIL rows[nrows ..] (header nrows untouched;
+ * rebuilt on every call). At most ML_EXTRAS_MAX, or what is left of the row capacity; *more (may be NULL) = how many were left out.
+ * Returns the number written. */
+int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more);
+
+/* B509-L2: the visit mask's set keys (< GBML2_KEYS, daily ones included) into out[0..cap); returns how many are set (> cap: the
+ * caller commits at once instead). */
+int gbml2_mask_export(const uint8_t* mask, uint16_t* out, int cap);
 
 /* Rows in `list`. */
 int gbml2_count(const GbMl2* L, int list);

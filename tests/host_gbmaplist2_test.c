@@ -46,7 +46,7 @@ static void prog(int done, int total, void* ctx) { (void)ctx; g_prog_calls++; g_
 
 static bool flag_env(void* ctx, uint16_t flag) { return ((const uint8_t*)ctx)[flag >> 3] >> (flag & 7) & 1; }
 
-static void test_game(const char* rom_file, const char* name, int maps, int balls, int hidden, int trainers, int people, const int* grp) {
+static void test_game(const char* rom_file, const char* name, int maps, int balls, int hidden, int trainers, int people, const int* grp, int want_daily, const int* dbits, int want_fixed) {
   char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
   Mem m = load_file(path);
   if (!m.buf) { printf("  [%s] SKIP (corpus absent)\n", name); return; }
@@ -68,11 +68,14 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   printf("  [%s] rows %d (items %d hidden %d trainers %d people %d)  maps %u  rowcap %u  arena used %d of %u B  min rows B %u\n", name, n,
          gbml2_count(&L, ML_LIST_ITEMS), gbml2_count(&L, ML_LIST_HIDDEN), gbml2_count(&L, ML_LIST_TRAINERS), gbml2_count(&L, ML_LIST_PEOPLE),
          L.nmaps, L.rowcap, used, ARENA, (unsigned)(n * 14));
-  chk(name, "scan rows", n == balls + hidden + trainers + people && n == (int)L.nrows);
+  int ngift = 0;
+  for (int i = 0; i < n; i++) if (ML_ROW_CLASS(&L.rows[i]) == ML_C_GIFT) ngift++;
+  chk(name, "scan rows", n == balls + hidden + trainers + people + ngift && n == (int)L.nrows);
+  chk(name, "DAILY (GIFT) row count pinned", ngift == want_daily);
   chk(name, "items == pin", gbml2_count(&L, ML_LIST_ITEMS) == balls);
   chk(name, "hidden == pin", gbml2_count(&L, ML_LIST_HIDDEN) == hidden);
   chk(name, "trainers == pin", gbml2_count(&L, ML_LIST_TRAINERS) == trainers);
-  chk(name, "people == pin", gbml2_count(&L, ML_LIST_PEOPLE) == people);
+  chk(name, "people == pin", gbml2_count(&L, ML_LIST_PEOPLE) == people + ngift);
   chk(name, "map table == total", (int)L.nmaps == maps);
   chk(name, "progress once per map, ends at total", g_prog_calls == maps && g_prog_last == maps && g_prog_total == maps);
   chk(name, "nothing flag-out-of-range", L.flag_oob == 0);
@@ -81,9 +84,10 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   int bad_class = 0, bad_map = 0, bad_flag = 0, bad_shared = 0, shared_rows = 0;
   for (int i = 0; i < n; i++) {
     const MlRow* r = &L.rows[i];
-    if (ML_ROW_CLASS(r) != ML_C_PLAIN) bad_class++;
+    if (ML_ROW_CLASS(r) == ML_C_GIFT) { if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || r->flag < GBML2_DAILY_BASE || r->flag >= GBML2_KEYS) bad_class++; }
+    else if (ML_ROW_CLASS(r) != ML_C_PLAIN) bad_class++;
     if (r->map >= L.nmaps) bad_map++;
-    if (r->flag >= GBML2_FLAGS) bad_flag++;
+    if (r->flag >= (ML_ROW_CLASS(r) == ML_C_GIFT ? GBML2_KEYS : GBML2_FLAGS)) bad_flag++;
     int same = 0;
     for (int j = 0; j < n; j++) if (L.rows[j].flag == r->flag) same++;
     if (r->shared != (same - 1 > 255 ? 255 : same - 1)) bad_shared++;
@@ -93,7 +97,7 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   int bad_people = 0, people_rows = 0;
   for (int i = 0; i < n; i++) {
     const MlRow* r = &L.rows[i];
-    if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) continue;
+    if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || ML_ROW_CLASS(r) == ML_C_GIFT) continue;
     people_rows++;
     GbMap2Events ev; uint16_t fl = 0; uint8_t ty = 0;
     const MlMap* mp = &L.maps[r->map];
@@ -117,11 +121,23 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   chk(name, "every People row's spare == og_group(its sprite)", bad_grp == 0);
   chk(name, "non-People rows keep spare 0", bad_spare0 == 0);
   chk(name, "a boulder object is in Trees, never People", boulders == boulders_trees);
-  chk(name, "count_kind(0) == the list; the five groups add up", gbml2_count_kind(&L, ML_LIST_PEOPLE, 0) == people &&
+  chk(name, "count_kind(0) == the list; the five groups add up", gbml2_count_kind(&L, ML_LIST_PEOPLE, 0) == people + ngift &&
       gbml2_count_kind(&L, ML_LIST_PEOPLE, 1) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 2) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 3) +
-      gbml2_count_kind(&L, ML_LIST_PEOPLE, 4) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 5) == people && gbml2_count_kind(&L, ML_LIST_ITEMS, 0) == balls);
+      gbml2_count_kind(&L, ML_LIST_PEOPLE, 4) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 5) == people + ngift && gbml2_count_kind(&L, ML_LIST_ITEMS, 0) == balls);
   for (int k = 0; k < OG_GROUPS; k++) chk(name, "group count == pin", gc[k] == grp[k]);
-  chk(name, "every row is ML_C_PLAIN", bad_class == 0);
+  chk(name, "every row is PLAIN, or a People-list GIFT row on a daily key", bad_class == 0);
+  { /* the daily rows: keys = 2048 + the bit the independent gate walk reports */
+    int hit = 0, bits_ok = 0;
+    for (int i = 0; i < n; i++) {
+      const MlRow* r = &L.rows[i];
+      if (ML_ROW_CLASS(r) != ML_C_GIFT) continue;
+      for (int k = 0; k < want_daily; k++) if (r->flag == GBML2_DAILY_BASE + dbits[k]) { bits_ok++; break; }
+      hit++;
+    }
+    chk(name, "every daily key is one of the pinned bits", hit == want_daily && bits_ok == want_daily);
+    GbEngineFlags e; static uint8_t sc[2048];
+    chk(name, "engine locator ok in the scan", L.eng.ok && rgm2_engine_open(&g, sc, sizeof sc, &e) && e.daily_addr == L.eng.daily_addr);
+  }
   chk(name, "every row's map is in the table", bad_map == 0);
   chk(name, "every flag inside the save's region", bad_flag == 0);
   chk(name, "shared == other rows with the same flag (brute force)", bad_shared == 0);
@@ -163,9 +179,42 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   chk(name, "mask flip", ball && ml_mask_flip(L.mask, ball->flag) && ml_mask_any(L.mask));
   chk(name, "mask flip undo", ball && ml_mask_flip(L.mask, ball->flag) && !ml_mask_any(L.mask));
 
+  /* B509-L2: this map's extras (FIXED rows): every hide-flagless object that is neither a ball nor a trainer nor daily-gated, over every map */
+  { int total = 0, bad = 0, more_all = 0, nrows0 = (int)L.nrows;
+    for (int mi = 0; mi < (int)L.nmaps; mi++) {
+      int more = -1, ne = gbml2_map_extras(&g, &L, mi, &more);
+      if (ne < 0 || more < 0 || (int)L.nrows != nrows0) bad++;
+      more_all += more;
+      for (int k = 0; k < ne; k++) {
+        const MlRow* r = &L.rows[nrows0 + k];
+        GbMap2Events ev; uint16_t fl; uint8_t ty, b[ROM_GBMAP2_OBJ_LEN];
+        if (r->map != mi || r->flag != ML_FIXED_FLAG || ML_ROW_CLASS(r) != ML_C_FIXED || ML_ROW_LIST(r) != ML_LIST_PEOPLE) bad++;
+        if (!rgm2_events(&g, L.maps[mi].group, L.maps[mi].num, &ev) || !rgm2_object_flag(&g, &ev, r->idx, &fl, &ty) ||
+            fl != 0xFFFFu || ty == 1 || ty == 2 || !rgm2_object_event(&g, &ev, r->idx, b) ||
+            (int)r->spare != og_group(crystal ? OG_T_CRYSTAL : OG_T_GS, b[0], false)) bad++;
+      }
+      total += ne;
+    }
+    printf("  [%s] FIXED extras over all maps: %d (left out for room %d)\n", name, total, more_all);
+    chk(name, "extras: every row is a hide-flagless script object on 0xFFFF, FIXED, group from its sprite; nrows untouched", bad == 0);
+    chk(name, "extras total pinned", total == want_fixed);
+    chk(name, "extras never overwrite the header's rows", (int)L.nrows == nrows0);
+    /* a tiny row capacity: the extras stop at what is left and say so */
+    GbMl2 Z = L; Z.rowcap = (uint16_t)(L.nrows + 1);
+    int zm = -1, zn = 0, zmore = 0;
+    for (int mi = 0; mi < (int)L.nmaps && zm < 0; mi++) { zn = gbml2_map_extras(&g, &Z, mi, &zmore); if (zn + zmore >= 2) zm = mi; }
+    chk(name, "extras honour the remaining row capacity (+N more)", zm >= 0 && zn == 1 && zmore >= 1);
+  }
+  { uint8_t mk[ML_MASK_BYTES]; uint16_t out[8];
+    memset(mk, 0, sizeof mk);
+    mk[5 >> 3] |= 1u << (5 & 7); mk[2063 >> 3] |= 1u << (2063 & 7); mk[2048 >> 3] |= 1u << (2048 & 7); mk[2047 >> 3] |= 1u << (2047 & 7);
+    int ne = gbml2_mask_export(mk, out, 8);
+    chk(name, "mask export covers the daily keys (2048..2063)", ne == 4 && out[0] == 5 && out[1] == 2047 && out[2] == 2048 && out[3] == 2063);
+    chk(name, "mask export counts past cap", gbml2_mask_export(mk, out, 2) == 4);
+  }
   /* overflow: a buffer whose row capacity (512) is smaller than the ROM's rows says so and writes nothing past it */
-  static uint8_t small[14u * 512u + 1500u + 64u] __attribute__((aligned(4)));
-  uint32_t scap = 14u * 512u + 1200u + 300u + 8u;
+  static uint8_t small[14u * 520u + 1500u + 64u] __attribute__((aligned(4)));
+  uint32_t scap = 14u * 520u + 1200u + 300u + 8u;
   memset(small, 0xC3, sizeof small);
   GbMl2 S;
   chk(name, "small layout", gbml2_layout(&S, small, scap));
@@ -179,9 +228,10 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
 }
 
 int main(void) {
-  static const int gg[OG_GROUPS] = { 272, 32, 12, 0, 5 }, gcry[OG_GROUPS] = { 325, 29, 12, 0, 5 };
-  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg);
-  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry);
+  static const int gg[OG_GROUPS] = { 275, 32, 12, 0, 5 }, gcry[OG_GROUPS] = { 328, 29, 12, 0, 5 };
+  static const int gbits[3] = { 1, 1, 6 }, cbits[3] = { 1, 1, 6 };
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg, 3, gbits, 636);
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry, 3, cbits, 659);
   if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_gbmaplist2_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
