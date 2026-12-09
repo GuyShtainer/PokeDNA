@@ -1,8 +1,8 @@
 /* Host test for P472-M2-A step 4: the Gen-1 whole-game map lists (gb_maplist1) on the user's REAL Red and Yellow
  * dumps. A missing ROM SKIPs. The counts are pinned to an independent Python oracle that reads the same objects,
  * toggle table and trainer scripts through the pokered / pokeyellow symbol files (valid map = its header has a
- * `_h` label): items 106 / 111, people 120 / 122 (53 / 49 of them a trainer's own hide flag), trainers 346 / 341
- * (323 / 318 located, 23 / 23 unknown), hidden 65 / 66 (53 + 12 / 54 + 12: the oracle's 54 / 55 items less the one on the unused map 111).
+ * `_h` label): items 104 / 108 (the item-0 objects, Daisy and the Town Map, are people), people 122 / 125 (53 / 49 of them a trainer's own hide flag), trainers 346 / 341
+ * (322 / 317 located, 24 / 24 unknown; the text_asm prologue match, P472 FX3A), hidden 65 / 66 (53 + 12 / 54 + 12: the oracle's 54 / 55 items less the one on the unused map 111).
  * Besides the corpus: patched copies of the dump (a trainer script unlocated, the hidden shape broken), the row
  * region bits, an independent brute-force recount of `shared`, the overflow guard and the layout guards.
  * RUN_HOST_TESTS: no argv
@@ -47,8 +47,8 @@ typedef struct {
   int maps, items, hidden, hitems, hcoins, people, people_tr, trainers, located, unknown;
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 106, 65, 53, 12, 120, 53, 346, 323, 23 },
-  { "Yellow.gb", 224, 111, 66, 54, 12, 122, 49, 341, 318, 23 },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24 },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24 },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -218,10 +218,7 @@ static void test_game(const Want* w) {
         uint8_t sp2[2];
         rd_mem(&m, tp + 2u * (uint32_t)(tid - 1u), sp2, 2);
         uint32_t so = hdr.bank * 0x4000u + (uint32_t)((sp2[0] | (sp2[1] << 8)) - 0x4000u);
-        int n21 = 0; uint32_t at = 0;
-        for (int i = 0; i < 45; i++) if (m.buf[so + (uint32_t)i] == 0x21) { if (!n21) at = so + (uint32_t)i; n21++; }
-        if (n21 != 1) continue;                    /* want a script with exactly one `ld hl,imm16` */
-        m.buf[at] = 0x00;
+        m.buf[so + 1u] = 0x00;                     /* the prologue's `ld hl` opcode */
         done = 1;
       }
     }

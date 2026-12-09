@@ -44,7 +44,7 @@ typedef struct {
   const char* file; uint16_t nmaps, wevent;
   uint32_t hev_off, hev_ptr_off, hitem_off, hcoin_off, hitem_fn, hcoin_fn;
   uint32_t n_items, n_coins, item_sum;
-  uint32_t trainers, located, flag_sum, distinct;   /* trainers = objects on the maps that parse (the dummy ids are skipped) */
+  uint32_t trainers, located, flag_sum, distinct, silph_rocket;   /* trainers = objects on the maps that parse (the dummy ids are skipped) */
   const PerMap* per; uint32_t nper;
 } Want;
 
@@ -62,9 +62,9 @@ static const PerMap YEL_PER[] = {
 
 static const Want WANT[] = {
   { "Red.gb", 248, 0xD747, 0x46A40, 0x46A96, 0x766B8, 0x76822, 0x76688, 0x76799, 54, 12, 12497,
-    346, 323, 401873, 322, RED_PER, N(RED_PER) },
+    346, 322, 399949, 322, 1924, RED_PER, N(RED_PER) },
   { "Yellow.gb", 249, 0xD746, 0xF268D, 0, 0x75FAA, 0x7611E, 0x75F74, 0x7608E, 55, 12, 13070,
-    341, 318, 397092, 317, YEL_PER, N(YEL_PER) },
+    341, 317, 395167, 317, 1925, YEL_PER, N(YEL_PER) },
 };
 
 static uint8_t g_scratch[ROM_GBMAP_SCRATCH_MIN];
@@ -161,6 +161,18 @@ static void test_game(const Want* w) {
   chk(who, "trainer flags located", loc == w->located);
   chk(who, "trainer flag sum", fsum == w->flag_sum);
   chk(who, "trainer flags distinct", distinct == w->distinct);
+  {
+    /* Silph Co 11F (map 235): Giovanni's text_far must not read Rocket 1's header (the old 45-byte scan did) */
+    GbMap1Header h235; GbMap1Objects o235; uint32_t nloc = 0, nunk = 0, own = 0;
+    chk(who, "map 235 parses", rgm1_header(&g, 235, &h235) && rgm1_objects(&g, &h235, &o235));
+    for (uint32_t k = 0; k < o235.nobjs; k++) {
+      uint16_t f = 0;
+      if (o235.obj[k].kind != GBMAP1_OBJ_TRAINER) continue;
+      if (rgm1x_trainer_flag(&x, &h235, (uint8_t)(o235.obj[k].raw[5] & 0x3F), &f)) { nloc++; if (f == w->silph_rocket) own++; }
+      else nunk++;
+    }
+    chk(who, "Silph 11F: Giovanni unlocated, Rocket 1 keeps its own flag once", nunk == 1 && own == 1 && nloc >= 1);
+  }
   {
     uint16_t f = 0;
     chk(who, "text id 0 refused", !rgm1x_trainer_flag(&x, &(GbMap1Header){0}, 0, &f));
