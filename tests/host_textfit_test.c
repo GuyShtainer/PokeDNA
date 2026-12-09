@@ -2976,6 +2976,7 @@ int main(void) {
    * open-time dialog lines. */
   { const char* w = "Game loads damaged copy.";            /* panel right edge x=228 -> 208 px from x=20 */
     chk("text", 20, 208, (int)strlen(w) * SYS8_W, w); }
+  chk("text", 20, 208, (int)strlen(PDNA_GBMAP_VIEWONLY_WHY) * SYS8_W, PDNA_GBMAP_VIEWONLY_WHY);   /* P472-W5A F1 */
   T("damaged save: locked  B back", 4);
   /* #363: the OURS-rejected wording (this copy fails the game's test, the other passes) */
   { const char* w = "Game loads other copy.";

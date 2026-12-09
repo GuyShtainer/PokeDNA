@@ -2572,6 +2572,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * an unwalkable tile, so this is a warning line appended to the confirm dialog's
  * own l1, not a refusal. */
 #define PDNA_GBMAP_NOT_WALKABLE    " - not walkable!"
+/* P472-W5A F1: START on a marker in a view-only visit (opened from a list) on a writable cart; one s_msg line (sys8 at x=20, 208 px). */
+#define PDNA_GBMAP_VIEWONLY_WHY    "View only: from a list."
 
 /* M1-G2 (BACKLOG #91) Gen-2 Map screen: the one genuinely new silent-
  * corruption risk in this slice (design doc §10 risk 1) -- a Gold save

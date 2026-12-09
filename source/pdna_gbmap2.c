@@ -186,6 +186,7 @@ typedef struct {
   bool            placing;   /* P472-M1: the L/R zoom hint is left off while the place cursor owns the pad */
   char            hud_a[GBMK2_HUD_W + 1], hud_b[GBMK2_HUD_W + 1];   /* P472-B2-B: the cursor's cell lines (empty = none) */
   uint8_t         hud_row;   /* the first of the two rows they sit on */
+  bool            ed;        /* P472-W5A: the visit can write; the HUD offers START: remove/take only then */
   /* P472-B2: a seam crossing reloads the new map's tileset into the SAME arena-tail buffers. */
   uint8_t*        meta_buf;      /* the scratch / blockset cache (scratch_len B)   */
   uint8_t*        gfx_buf;       /* the decompressed GFX cache                    */
@@ -708,14 +709,14 @@ static void gbmap2_undo_offer(GbSession* s, const Gb2WarpSnap* snap) {
 
 /* In-map place (the target is on the save's own map): the confirm, ONE gb2warp_apply, commit, undo. The bounds
  * check and the warnings have run; nothing is written before the confirm. */
-static void gbmap2_place_in(GbSession* s, const GbMap2Pick* p, bool accepted) {
+static bool gbmap2_place_in(GbSession* s, const GbMap2Pick* p, bool accepted) {
   Gb2MapBounds b = { p->group, p->number, p->width, p->height, true };
   Gb2Warp w = { p->group, p->number, (int16_t)p->bx, (int16_t)p->by };
   char l1[80];
   gbmap2_confirm_line(l1, (int)sizeof l1, s, p, false);
   bool yes = app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1);
   s_flush_keys();
-  if (!yes) return;
+  if (!yes) return false;
 
   Gb2WarpSnap snap;
   GbsStatus wst = GBS_OK;
@@ -726,13 +727,14 @@ static void gbmap2_place_in(GbSession* s, const GbMap2Pick* p, bool accepted) {
     if (rc == GB2W_WRITE_FAIL) s_msg("WRITE REFUSED", UI_WARN, gbs_status_text(wst), k_gm2_nothing_l2);
     else s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
     s_flush_keys();
-    return;
+    return false;
   }
-  if (!gb_hold_commit("gb2 teleport")) return;   /* gb_persist already messaged + rolled back */
+  if (!gb_hold_commit("gb2 teleport")) return false;   /* gb_persist already messaged + rolled back */
   s_msg("PLACED", UI_OK, accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1,
         accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2);
   s_flush_keys();
   gbmap2_undo_offer(s, &snap);
+  return true;
 }
 
 static bool gbmap2_open_cached(RomGbMap2* g, RomGbMap2* cache, GbReadFn rd, void* ctx, uint32_t romsz, uint8_t* scratch);
@@ -799,21 +801,21 @@ static void gbmap2_undo_cross(GbSession* s, const Gb2XSnap* snap) {
 
 /* Cross-map place, with the arena tail already lent as `m`: build, the confirm, ONE gb2xwarp_apply, commit, undo offer.
  * Nothing is written before every answer is in. */
-static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {
+static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {
   int rc = gbmap2_xbuild(s, p, m, cache);
   if (rc != GB2W_OK) {
     snd_deny();
     if (rc == GB2W_OUT_OF_BOUNDS) s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
     else s_msg("MAP", UI_WARN, k_gm2_nobuild_l1, k_gm2_nothing_l2);
     s_flush_keys();
-    return;
+    return false;
   }
   m->build.accept = accepted ? GB2W_ACCEPT_SPAWN : 0;   /* set only after the spawn warning was confirmed */
   char l1[80];
   gbmap2_confirm_line(l1, (int)sizeof l1, s, p, true);
   bool yes = app_confirm(PDNA_GBMAP_XCONFIRM_TITLE, l1);
   s_flush_keys();
-  if (!yes) return;
+  if (!yes) return false;
 
   GbsStatus wst = GBS_OK;
   int arc = gb2xwarp_apply(s, &m->build, &m->snap, &wst);
@@ -822,39 +824,41 @@ static void gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m
     snd_deny();
     s_msg(PDNA_GBEDIT_REFUSED_TITLE, UI_WARN, arc == GB2W_WRITE_FAIL ? gbs_status_text(wst) : k_gm2_nowrite_l1, k_gm2_nothing_l2);
     s_flush_keys();
-    return;
+    return false;
   }
-  if (!gb_hold_commit("gb2 teleport")) return;   /* gb_persist already messaged + rolled back */
+  if (!gb_hold_commit("gb2 teleport")) return false;   /* gb_persist already messaged + rolled back */
   s_msg("PLACED", UI_OK, accepted ? PDNA_GBMAP_PLACED_SPAWN_L1 : PDNA_GBMAP_PLACED_L1,
         accepted ? PDNA_GBMAP_PLACED_SPAWN_L2 : PDNA_GBMAP_PLACED_L2);
   s_flush_keys();
   gbmap2_undo_cross(s, &m->snap);
+  return true;
 }
 
 /* Lends the arena tail to gbmap2_place_cross_run and gives it back on every exit. */
-static void gbmap2_place_cross(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache, bool accepted) {
+static bool gbmap2_place_cross(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache, bool accepted) {
   uint8_t* tail = gb12_arena_tail((uint32_t)sizeof(Gb2XMem));
   if (!tail) {
     snd_deny();
     s_msg("MAP", UI_WARN, PDNA_GBMAP_NOROOM_L1, PDNA_GBMAP_NOROOM_L2);
     s_flush_keys();
-    return;
+    return false;
   }
-  gbmap2_place_cross_run(s, p, (Gb2XMem*)(void*)tail, cache, accepted);
+  const bool done = gbmap2_place_cross_run(s, p, (Gb2XMem*)(void*)tail, cache, accepted);
   gb12_arena_tail_release();
+  return done;
 }
 
 /* The place tail, entirely AFTER the shell is closed (the Mode-3 dialogs collide with the shell's Mode-0 VRAM state
  * otherwise -- pdna_gbmap.c's KEY_A comment). Order: the Omega gate, the bounds check, the save-state warnings, the
  * not-joined warning (cross-map), then the confirm and ONE write. A risky place WARNS and asks; it never refuses
- * (Q4/Q5/Q7). `cache` holds the ROM anchors the view's visit already found. */
-static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache) {
-  if (!s || !p) return;
+ * (Q4/Q5/Q7). true = a place was made (a declined warning or a refusal stays on the map, as Gen 3). `cache` holds the ROM anchors the view's visit already found. */
+static bool gbmap2_do_place(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache) {
+  if (!s || !p) return false;
   if (!app_can_edit()) {   /* the write-site gate: Omega only, before anything is applied */
     snd_deny();
     s_msg(k_gm2_cantwrite_t, UI_WARN, app_readonly_why(), 0);
     s_flush_keys();
-    return;
+    return false;
   }
   const bool cross = p->group != p->save_group || p->number != p->save_number;
   Gb2MapBounds b = { p->group, p->number, p->width, p->height, true };
@@ -864,13 +868,12 @@ static void gbmap2_do_place(GbSession* s, const GbMap2Pick* p, RomGbMap2* cache)
     snd_deny();
     s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
     s_flush_keys();
-    return;
+    return false;
   }
   bool accepted = false;
-  if (!gbmap2_warn_state(s, &accepted)) return;
-  if (cross && !gbmap2_warn_noroad(s, p)) return;
-  if (cross) gbmap2_place_cross(s, p, cache, accepted);
-  else       gbmap2_place_in(s, p, accepted);
+  if (!gbmap2_warn_state(s, &accepted)) return false;
+  if (cross && !gbmap2_warn_noroad(s, p)) return false;
+  return cross ? gbmap2_place_cross(s, p, cache, accepted) : gbmap2_place_in(s, p, accepted);
 }
 
 /* P472-Z1-A: outline block (bx,by) in `colour` when it is inside the viewport; a block is 4, 2 or 1 cell(s) wide by level. */
@@ -896,6 +899,7 @@ static const char k_gm2_hud_gone[]    = "Gone. START: restore";  /* S0-MOVE */
 static const char k_gm2_hud_taken[]   = "Taken. START:restore";  /* S0-MOVE */
 static const char k_gm2_hud_open[]    = "Here. START: take";     /* S0-MOVE */
 static const char k_gm2_hud_go[]      = "START: go there";       /* S0-MOVE */
+static const char k_gm2_hud_vo_here[] = "Here";                  /* S0-MOVE: P472-W5A, a view-only visit offers no START switch */
 static const char k_gm2_hud_gonep[]   = "Gone";                  /* S0-MOVE: a person whose flag hides it */
 static const char k_gm2_save_t[]      = "Save data changes?";    /* S0-MOVE */
 static const char k_gm2_save_l[]      = "Edits write immediately."; /* S0-MOVE */
@@ -1071,8 +1075,8 @@ static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, const GbMk
         break;
     }
     if (m->kind == GBMK2_DOOR) gbmk2_cpy(c, k_gm2_hud_go);
-    else if (m->kind == GBMK2_HIDDEN && gbmk2_switchable(m)) gbmk2_cpy(c, m->gone ? k_gm2_hud_taken : k_gm2_hud_open);
-    else if (m->kind == GBMK2_ITEM && gbmk2_switchable(m)) gbmk2_cpy(c, m->gone ? k_gm2_hud_gone : k_gm2_hud_here);
+    else if (m->kind == GBMK2_HIDDEN && gbmk2_switchable(m)) gbmk2_cpy(c, !st->ed ? (m->gone ? k_gm2_hud_gonep : k_gm2_hud_vo_here) : m->gone ? k_gm2_hud_taken : k_gm2_hud_open);
+    else if (m->kind == GBMK2_ITEM && gbmk2_switchable(m)) gbmk2_cpy(c, !st->ed ? (m->gone ? k_gm2_hud_gonep : k_gm2_hud_vo_here) : m->gone ? k_gm2_hud_gone : k_gm2_hud_here);
     else if (m->gone) gbmk2_cpy(c, k_gm2_hud_gonep);
   }
   uint8_t row = (cby - st->vby) * (4 >> st->zlv) >= GBSCR_ROWS / 2 ? 1u : (uint8_t)(GBSCR_ROWS - 3);
@@ -1320,7 +1324,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     s_msg("MAP", UI_WARN, "Could not read the player's", "own position.");
     return;
   }
-  if (aim && aim->set) { group = aim->group; number = aim->num; px = aim->x; py = aim->y; }   /* a lists jump: that map, view-only (the caller passes can_edit=false) */
+  if (aim && aim->set) { group = aim->group; number = aim->num; px = aim->x; py = aim->y; }   /* a lists jump (view-only) or a region pick (PLACE kept): that map; the caller sets can_edit */
 
   uint32_t shell_need = gbscr_tail_need(PDNA_GEN2, 0, 0);
   uint32_t scratch_len = ROM_GBMAP2_SCRATCH_MIN > GBMAP2_META_CACHE_BYTES
@@ -1352,6 +1356,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
 
   GbMap2State st;
   memset(&st, 0, sizeof st);
+  st.ed = can_edit;
   st.block_ids = gfx_cache + GBMAP2_GFX_CACHE_BYTES;         /* GBMAP2_VB_CELLS B: the viewport's block ids */
   GbMk2Buf* mk = (GbMk2Buf*)(((uintptr_t)(st.block_ids + GBMAP2_VB_CELLS) + 3u) & ~(uintptr_t)3u);   /* P472-B2-B: 4-aligned */
   memset(mk, 0, sizeof *mk);
@@ -1833,19 +1838,22 @@ void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
     else if (ans != GBMAPINFO_VIEW) return;
     GbMap2Pick pick;
     memset(&pick, 0, sizeof pick);
+    bool vonly = false;                            /* set only by a lists jump: the rest of the visit is view-only (a region pick keeps PLACE) */
     for (int in = 0; in < 1000; in++) {            /* the view; START in it switches a marker or opens the lists and comes back */
       GbMap2Pick back = pick;                      /* where the cursor stood, handed to the next pass */
       memset(&pick, 0, sizeof pick);
       pick.open_panel = first_panel; first_panel = false;
       pick.rvalid = back.rvalid; pick.cgroup = back.cgroup; pick.cnum = back.cnum; pick.cbx = back.cbx; pick.cby = back.cby;
       pick.seen = lists_seen;
-      gbmap2_view(s, can_edit && !aim.set, &pick, aim.set ? &aim : 0, &fl);
+      gbmap2_view(s, can_edit && !vonly, &pick, aim.set ? &aim : 0, &fl);
       lists_seen = pick.seen;
-      if (pick.want) { gbmap2_flips_commit(s, &fl); gbmap2_do_place(s, &pick, &cache); }   /* only reachable with can_edit and no aim */
+      bool placed = false;
+      if (pick.want) { gbmap2_flips_commit(s, &fl); placed = gbmap2_do_place(s, &pick, &cache); }   /* only reachable with can_edit and not view-only */
+      if (pick.want && !placed) continue;          /* declined or refused: stay on the map, the cursor carried (Gen 3) */
       if (pick.act == GB2ACT_FLIP) gbmap2_flip(s, &fl, pick.flag);
-      else if (pick.act == GB2ACT_DENY) { snd_deny(); s_msg(k_gm2_cantwrite_t, UI_WARN, app_readonly_why(), 0); }
+      else if (pick.act == GB2ACT_DENY) { snd_deny(); s_msg(k_gm2_cantwrite_t, UI_WARN, app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why(), 0); }
       if (pick.region) {                           /* P472-Z1-C: a region-view pick: that map, view-only */
-        aim = (GbMlAim){ true, pick.rgroup, pick.rnum, 0, 0 };
+        aim = (GbMlAim){ true, pick.rgroup, pick.rnum, 0, 0 };   /* a region pick keeps PLACE (vonly stays as it was), as Gen 1 and Gen 3 */
         pick.rvalid = false;
         continue;
       }
@@ -1855,7 +1863,7 @@ void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
         uint8_t cg = aim.set ? aim.group : info.group, cn = aim.set ? aim.num : info.num;
         bool jumped = gbmap2_lists(s, can_edit, &cache, cg, cn, !lists_seen, &next);
         lists_seen = true;
-        if (jumped) { aim = next; pick.rvalid = false; }
+        if (jumped) { aim = next; vonly = true; pick.rvalid = false; }
         continue;
       }
       if (!pick.act) break;                        /* B, or a placed character: back to the info page */
