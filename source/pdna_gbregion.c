@@ -264,6 +264,8 @@ static bool rg_load_region(RgState* r, uint8_t* buf, GbReadFn read, void* ctx, u
 static void rg_name(const RgState* r, const GbRgnNode* nd, uint8_t* out, uint8_t cap) {
   uint8_t len = rgt_name_raw(&r->t, nd->name_ptr, out, cap);
   if (len == 0u) out[0] = 0x50u;
+  for (uint8_t i = 0; i < len && i < cap; i++)
+    if (out[i] == 0x1Fu) out[i] = 0x7Fu;   /* Gold/Silver "NEW BARK<1F>TOWN": 1F is the name's word gap (measured), drawn as a space */
 }
 
 /* Paint the whole screen: the 20 x 18 map cells, then the cursor place's name over the last row. */
@@ -279,10 +281,10 @@ static void rg_paint(GbScreen* gs, const RgState* r, const uint8_t* buf) {
 
 static void rg_frame(const GbRgnNode* nd, u16 colour) {
   int cx = nd->cx, cy = nd->cy;
-  if (cx > GBSCR_COLS - 2) cx = GBSCR_COLS - 2;
-  if (cy > GBSCR_ROWS - 2) cy = GBSCR_ROWS - 2;
+  if (cx > GBSCR_COLS - 1) cx = GBSCR_COLS - 1;
+  if (cy > GBSCR_ROWS - 1) cy = GBSCR_ROWS - 1;
   int x0, y0, x1, y1;
-  gbscr_cell_rect(cx, cy, 2, 2, &x0, &y0, &x1, &y1);
+  gbscr_cell_rect(cx, cy, 1, 1, &x0, &y0, &x1, &y1);   /* the place's own tile: the Town Map draws one square per place */
   m3_frame(x0, y0, x1, y1, colour);
 }
 
