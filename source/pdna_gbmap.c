@@ -1167,13 +1167,13 @@ static void gb1p_erase(void* vc, int x, int y, int w, int hh) {
   (void)x; (void)y; (void)w; (void)hh;             /* Gen 3 only ever asks for the whole screen */
   Gb1Pnl* h = gb1p_host(vc);
   if (gbmaplist1_take_flipped(vc)) gbmk_build(h->s, h->st, h->mk);
-  (void)gbmk_hud_sync(h->st, h->mk, *h->cbx, *h->cby);
+  h->st->hud_a[0] = 0; h->st->hud_b[0] = 0;       /* the view's cell lines sit under the panel's own text: the panel shows none (the view re-syncs them on return) */
   gbmap_paint(h->gs, h->st, h->maptiles);
   gbscr_mark_all_dirty(h->gs);
   gbscr_flush(h->gs, 0);
   gbmap1_overlay(h->st, h->mk, h->map_id, h->pbx, h->pby, *h->cbx, *h->cby, false);
   if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);
-  else { gbscr_dim_rect(0, 0, 112, 128, 1); gbscr_dim_rect(0, 128, 240, 32, 1); }
+  else { gbscr_dim_rect(0, 0, 112, 128, 1); gbscr_dim_rect(0, 128, 240, 160, 3); }   /* the bar strip is nearly black: the view's hint line under it must not show through the bar's text */
   tte_set_ink(RGB15(31, 31, 31));
 }
 
@@ -1193,6 +1193,7 @@ static int __attribute__((noinline)) gbmap1_panel_run(Gb1Pnl* h, bool can_edit, 
   const uint8_t osc = gb_scale_mode;
   if (gb_scale_mode != 0) gbscr_toggle_scale(gs);
   if (st->zlv != 0) gbmap_set_level(gs, st, h->maptiles, 0, obx, oby);
+  const int ovx = st->vbx, ovy = st->vby;          /* the viewport the panel opened on (at 1:1) */
   h->wide = false;
   uint16_t nk[GB1FL_MAX];
   int nn = 0;
@@ -1205,7 +1206,7 @@ static int __attribute__((noinline)) gbmap1_panel_run(Gb1Pnl* h, bool can_edit, 
       if (rgm1_header(&st->g, om, &nh)) (void)gbmap_switch_map(gs, st, h->maptiles, &nh);
     }
     *h->cbx = obx; *h->cby = oby;
-    gbmap_follow(gs, st, h->maptiles, obx, oby);
+    (void)gbmap_pan_to(gs, st, h->maptiles, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */
   }
   gbmk_build(h->s, st, h->mk);
   if (oz != 0) gbmap_set_level(gs, st, h->maptiles, oz, *h->cbx, *h->cby);
