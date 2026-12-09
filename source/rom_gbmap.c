@@ -797,24 +797,23 @@ bool gbmap_seam_land(uint8_t dir, uint8_t cy, uint8_t cx, uint8_t src_x, uint8_t
 }
 
 /* ---- a trainer object's own beaten flag (P472-M2-A) -------------------- */
-#define TR_SCAN 45u   /* script bytes searched for the `ld hl,header` that names the trainer header */
+/* A trainer's text is `text_asm; ld hl,TrainerHeader` (08 21 lo hi): match that prologue only. A longer scan runs into the
+ * next object's script (Silph Co 11F: Giovanni's text_far reached Rocket 1's header; P472 FX3A). */
+#define TR_CODE 4u
 bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag) {
-  uint8_t p[2], code[TR_SCAN + 2u], h[12];
+  uint8_t p[2], code[TR_CODE], h[12];
   if (!x->ok || !x->hid_ok || !hdr || !flag || text_id == 0) return false;
   if (!rdx(x, hdr->hdr_off + 5u, p, 2)) return false;                       /* the map's text-pointer table */
   if (!rdx(x, fileoff(hdr->bank, rd16(p)) + 2u * (uint32_t)(text_id - 1u), p, 2)) return false;
   if (!rdx(x, fileoff(hdr->bank, rd16(p)), code, sizeof code)) return false;  /* the object's text script */
-  for (uint32_t i = 0; i < TR_SCAN; i++) {
-    if (code[i] != 0x21u) continue;                                         /* ld hl,imm16 */
-    uint16_t a = rd16(code + i + 1u);
-    if (a < GB_WIN_LO || !rdx(x, fileoff(hdr->bank, a), h, sizeof h)) continue;
-    uint16_t fa = rd16(h + 2);
-    if (fa < x->wevent || fa >= (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u)) continue;
-    if (h[0] >= 0x20u || (h[1] & 0x0Fu)) continue;                          /* bit offset; sight range is a high nibble */
-    uint32_t f = (uint32_t)(fa - x->wevent) * 8u + h[0];
-    if (f >= ROM_GBMAP1_EVENT_BITS) continue;
-    *flag = (uint16_t)f;
-    return true;
-  }
-  return false;
+  if (code[0] != 0x08u || code[1] != 0x21u) return false;                  /* text_asm; ld hl,TrainerHeader */
+  uint16_t a = rd16(code + 2);
+  if (a < GB_WIN_LO || !rdx(x, fileoff(hdr->bank, a), h, sizeof h)) return false;
+  uint16_t fa = rd16(h + 2);
+  if (fa < x->wevent || fa >= (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u)) return false;
+  if (h[0] >= 0x20u || (h[1] & 0x0Fu)) return false;                           /* bit offset; sight range is a high nibble */
+  uint32_t f = (uint32_t)(fa - x->wevent) * 8u + h[0];
+  if (f >= ROM_GBMAP1_EVENT_BITS) return false;
+  *flag = (uint16_t)f;
+  return true;
 }
