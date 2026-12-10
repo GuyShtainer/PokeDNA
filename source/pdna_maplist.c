@@ -174,7 +174,7 @@ static void chooser(MlScreen* m) {
  * then flips. It never re-opens the list: the row repaints from the live flag, and the counts are re-read. */
 typedef struct { const char* title; const char* line[4]; int nl; bool yesno; char share[32]; } MlDlg;
 
-static void dlg_text(MlDlg* d, int kind, int shared) {
+static void dlg_text(MlDlg* d, int kind, int shared, bool done) {
   d->nl = 0; d->yesno = true;
   switch (kind) {
     case ML_SW_WARN_PEOPLE:         d->title = PDNA_ML_DLG_PEOPLE_T;
@@ -188,7 +188,8 @@ static void dlg_text(MlDlg* d, int kind, int shared) {
     case ML_SW_FREE:                d->title = PDNA_ML_DLG_SHARED_T;
       d->line[0] = PDNA_ML_DLG_SHARED_1; d->nl = 1; break;
     case ML_SW_GIFT_DAILY:          d->title = PDNA_ML_DLG_DAILY_T;
-      d->line[0] = PDNA_ML_DLG_DAILY_1; d->line[1] = PDNA_ML_DLG_DAILY_2; d->line[2] = PDNA_ML_DLG_DAILY_3; break;
+      d->line[0] = PDNA_ML_DLG_DAILY_1; d->line[1] = PDNA_ML_DLG_DAILY_2;
+      d->line[2] = done ? PDNA_ML_DLG_DAILY_3 : PDNA_ML_DLG_DAILY_3M; break;   /* B509-F1: the text follows the row's state */
     case ML_SW_GIFT_ONCE:           d->title = PDNA_ML_DLG_CAUTION_T;
       d->line[0] = PDNA_ML_DLG_ONCE_1; d->line[1] = PDNA_ML_DLG_ONCE_2; d->line[2] = PDNA_ML_DLG_ONCE_3; break;
     case ML_SW_GIFT_MON:            d->title = PDNA_ML_DLG_CAUTION_T;
@@ -208,6 +209,14 @@ static void dlg_text(MlDlg* d, int kind, int shared) {
   if (shared > 0 && d->yesno) { siprintf(d->share, PDNA_ML_DLG_SHARE, shared); d->line[d->nl++] = d->share; }
 }
 
+/* B509-F1: the dialog titles whose A re-gives (CAUTION: a one-time gift or a Pokemon; REALLY?: the second confirm) read GIVE, the rest SWITCH.
+ * The panel hooks and the full-screen dialog all take their prompt line from here. */
+const char* ml_dlg_yes(const char* title, bool yesno) {
+  if (!yesno) return PDNA_ML_DLG_OK;
+  if (title && (!strcmp(title, PDNA_ML_DLG_CAUTION_T) || !strcmp(title, PDNA_ML_DLG_SURE_T))) return PDNA_ML_DLG_GIVE;
+  return PDNA_ML_DLG_YES;
+}
+
 /* The full-screen lists' dialog (Mode 3, the shared UI). true = A. */
 static bool dlg3(const MlDlg* d) {
   int h = 32 + d->nl * 11 + 12;
@@ -216,7 +225,7 @@ static bool dlg3(const MlDlg* d) {
   ui_text(16, 38, d->yesno ? UI_WARN : UI_TITLE, d->title);
   ui_hline(12, 50, 216, UI_BORDER);
   for (int i = 0; i < d->nl; i++) (void)ui_ptext_fit(16, 55 + i * 11, 208, UI_TEXT, d->line[i]);
-  (void)ui_ptext_fit(16, 55 + d->nl * 11 + 3, 208, UI_DIM, d->yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  (void)ui_ptext_fit(16, 55 + d->nl * 11 + 3, 208, UI_DIM, ml_dlg_yes(d->title, d->yesno));
   for (int guard = 0; guard < 0x7fffff; guard++) {
     VBlankIntrWait();
     snd_vblank();
@@ -235,6 +244,15 @@ static bool ml_ask(const MlDlg* d, const MlPanelEnv* env, void* ctx) {
   return dlg3(d);
 }
 
+/* Does the k-th row's state word say the flag is already taken / given / hidden (the panel's own `done`, ml_panelfmt.c mlf_detail)? */
+static __attribute__((noinline)) bool ml_row_done(const MlOps* ops, void* ctx, int list, int k) {
+  char name[8], place[4], state[16];
+  name[0] = 0; place[0] = 0; state[0] = 0;
+  if (!ops->row_text) return false;
+  ops->row_text(ctx, list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
+  return !strcmp(state, PDNA_ML_S_TAKEN) || !strcmp(state, PDNA_ML_S_BEATEN) || !strcmp(state, PDNA_ML_S_HIDDEN);
+}
+
 /* A on the k-th row of `list`. true = the flag was flipped (the caller repaints; nothing is re-opened). */
 static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
   const MlOps* ops = m->ops;
@@ -245,7 +263,7 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
   if (kind < 0) { snd_deny(); return false; }
   MlDlg d;
   memset(&d, 0, sizeof d);
-  if (kind >= ML_SW_EXPLAIN_FROM) { dlg_text(&d, kind, 0); (void)ml_ask(&d, env, ctx); return false; }   /* an explanation: the flag stays */
+  if (kind >= ML_SW_EXPLAIN_FROM) { dlg_text(&d, kind, 0, false); (void)ml_ask(&d, env, ctx); return false; }   /* an explanation: the flag stays */
   if (ops->can_edit && !ops->can_edit(ctx)) {
     d.title = PDNA_ML_DLG_RO_T; d.yesno = false; d.nl = 2;
     d.line[0] = ops->why ? ops->why(ctx) : ""; d.line[1] = PDNA_ML_DLG_RO_L;
@@ -253,7 +271,7 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
     return false;
   }
   if (kind != ML_SW_FREE || shared > 0) {          /* a free row asks only when other rows share its flag */
-    dlg_text(&d, kind, shared);
+    dlg_text(&d, kind, shared, ml_row_done(ops, ctx, list, k));
     if (!ml_ask(&d, env, ctx)) return false;
   }
   if (kind == ML_SW_GIFT_MON) {                    /* a Pokemon gift is the one flip with a second confirm */

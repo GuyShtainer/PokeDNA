@@ -199,8 +199,9 @@
 # P472-B1-A (2026-12-08): +2 count-only callers (rgm1_header_raw, rgm1x_open second site); artless 69 -> 71 (measured).
 # P472-M2-B (2026-12-09): +1 count-only caller (the Gen-1 lists twin); artless 71 -> 72 (measured), delta artless 74 -> 75.
 # P472-Z1-C (2026-12-09): +2 count-only callers (rg_load_region, scan_one@rom_gbtown: both dispatch through a parameter); delta artless 75 -> 77 (measured), the other three lines +2 (inferred, not built).
-count-only-max 74 variant=nor artless=1
-count-only-max 66 variant=nor
+# B509-F1 (2026-12-10): +1 count-only caller on every variant, ml_row_done (the switch dialog reads the row state through row_text); each of the four max lines +1.
+count-only-max 75 variant=nor artless=1
+count-only-max 67 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
 # variant -- nor/nor-artless/sd are untouched by this lane, hence only this one line
@@ -212,12 +213,12 @@ count-only-max 66 variant=nor
 # beyond that, dex_page_begin_call (the pre-existing delta-only site #208 already
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
-count-only-max 68 variant=delta
+count-only-max 69 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
 # P472-B1-A (2026-12-08): +2 (rgm1_header_raw, rgm1x_open second site) on the delta artless build too; 72 -> 74 (measured by make delta-artless).
-count-only-max 77 variant=delta artless=1
+count-only-max 78 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -2260,6 +2261,8 @@ MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> g1l_flip
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> ml3_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> gml_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> g1l_marked
+# B509-F1: ml_row_done (the dialog text follows the row's state) reads the row's state word through row_text; the compiler hands it the function pointer as a parameter (one call site)
+ml_row_done.isra.0 argsites=1 -> ml3_row_text gml_row_text g1l_row_text
 # B509-L2: the GB ops' count_kind (@44), read by the panel's group tabs (L3 wires the call; declared here so the table slot is not UNDECLARED)
 MlOps.count_kind @44 in maplist_panel -> gml_count_kind
 MlOps.count_kind @44 in maplist_panel -> g1l_count_kind

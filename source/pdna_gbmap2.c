@@ -12,6 +12,7 @@
 #include "pdna_gbmap2.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist.h"   /* P472-M1 part B: the Gen-2 map lists */
+#include "pdna_maplist.h"     /* B509-F1: ml_dlg_yes */
 #include "ml_panelfmt.h"      /* B509-R1: MLF_COLORS for the panel colour hook */
 #include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core; P472-B2: the cross-map build/apply */
 #include "gb_riskymap.h"     /* P472-B2: the save-state warnings and the road table */
@@ -1247,7 +1248,7 @@ static bool gb2p_ask(void* vc, const char* title, const char* const* lines, int 
   ui_clear();
   ui_text(8, 30, UI_TITLE, title);
   for (int i = 0; i < nl && i < 4; i++) ui_text(8, 50 + i * 12, UI_TEXT, lines[i]);
-  ui_text(8, 108, UI_TEXT, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  ui_text(8, 108, UI_TEXT, ml_dlg_yes(title, yesno));
   u16 k;
   do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
   s_flush_keys();

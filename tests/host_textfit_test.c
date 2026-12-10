@@ -3271,6 +3271,11 @@ int main(void) {
     if ((int)strlen(PDNA_ML_DLG_GATE_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg GATE_3 > cols\n"); fails++; }
     PF(PDNA_ML_DLG_YES, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_YES) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg YES > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_GIVE, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_GIVE) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg GIVE > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_DAILY_3, 16, 208);
+    PF(PDNA_ML_DLG_DAILY_3M, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_DAILY_3M) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg DAILY_3M > cols\n"); fails++; }
     PF(PDNA_ML_DLG_OK, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_OK) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OK > cols\n"); fails++; }
     PF(PDNA_ML_DLG_SHARED_1, 16, 208);

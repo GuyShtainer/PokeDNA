@@ -25,6 +25,7 @@
 #include "pdna_origin_art.h"  /* PDNA_GEN1                                    */
 #include "pdna_app.h"         /* msg_wait, app_gb_rom_path, app_current_save_*, app_confirm */
 #include "gb_art_source.h"    /* GB_ROM_PATH_MAX, gb_rom_path_beside          */
+#include "pdna_maplist.h"     /* B509-F1: ml_dlg_yes */
 #include "ml_panelfmt.h"
 #include "pdna_layout.h"      /* PDNA_GBSCR_ACT_*/
 #include "ui.h"
@@ -1175,7 +1176,7 @@ static bool gb1p_ask(void* vc, const char* title, const char* const* lines, int 
   ui_clear();
   ui_text(8, 30, UI_TITLE, title);
   for (int i = 0; i < nl && i < 4; i++) ui_text(8, 50 + i * 12, UI_TEXT, lines[i]);
-  ui_text(8, 108, UI_TEXT, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  ui_text(8, 108, UI_TEXT, ml_dlg_yes(title, yesno));
   u16 k;
   do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
   s_flush_keys();

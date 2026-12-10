@@ -64,6 +64,8 @@ typedef struct MlOps {
 /* B509: the eight tabs, one const table: Items, Hidden, Trainers, People, Pokemon, Trees+rocks, Dolls, Other. A tab is
  * (list, kind). */
 #define PDNA_ML_TABS 8
+/* B509-F1: the prompt line under a switch dialog ("A switch", "A give again" for the re-give confirms, "A ok" when !yesno). */
+const char* ml_dlg_yes(const char* title, bool yesno);
 int ml_tab_list(int tab);   /* the tab's list number (0-3), -1 for a bad tab                            */
 int ml_tab_kind(int tab);   /* the tab's MlFilter.kind (0 for the first three, 1-5 for the People tabs)  */
 /* The next tab from `cur` in direction dir (+1 / -1), wrapping, skipping tabs whose count is 0. counts[PDNA_ML_TABS] = the

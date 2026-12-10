@@ -94,7 +94,7 @@ int main(void) {
   CHECK(w1 + 4 <= PDNA_A2_LEG_COLS && w2 + 4 <= PDNA_A2_LEG_COLS, "legend lines fit 30 cells with their gaps: %d %d", w1 + 4, w2 + 4);
   CHECK(!strcmp(PDNA_A2_LEG1_S_W, "go there") && !strcmp(PDNA_A2_LEG2_G_W, "group") && !strcmp(PDNA_A2_LEG2_F_W, "filter") && !strcmp(PDNA_A2_LEG2_P_W, "page"), "legend words");
   /* the dialogs: every line within the dialog width */
-  const char* dl[] = { PDNA_ML_DLG_DAILY_T, PDNA_ML_DLG_DAILY_1, PDNA_ML_DLG_DAILY_2, PDNA_ML_DLG_DAILY_3, PDNA_ML_DLG_CAUTION_T,
+  const char* dl[] = { PDNA_ML_DLG_DAILY_T, PDNA_ML_DLG_DAILY_1, PDNA_ML_DLG_DAILY_2, PDNA_ML_DLG_DAILY_3, PDNA_ML_DLG_DAILY_3M, PDNA_ML_DLG_YES, PDNA_ML_DLG_GIVE, PDNA_ML_DLG_CAUTION_T,
     PDNA_ML_DLG_ONCE_1, PDNA_ML_DLG_ONCE_2, PDNA_ML_DLG_ONCE_3, PDNA_ML_DLG_MON_1, PDNA_ML_DLG_MON_2, PDNA_ML_DLG_MON_3, PDNA_ML_DLG_SURE_T,
     PDNA_ML_DLG_SURE_1, PDNA_ML_DLG_SURE_2, PDNA_ML_DLG_SURE_3, PDNA_ML_DLG_FIXED_T, PDNA_ML_DLG_FIXED_1, PDNA_ML_DLG_FIXED_2,
     PDNA_ML_DLG_FIXED_3, PDNA_ML_DLG_NOGIFT_1, PDNA_ML_DLG_NOGIFT_2, PDNA_ML_DLG_NOGIFT_3 };

@@ -1507,7 +1507,7 @@ static bool mlp_ask(void* vc, const char* title, const char* const* lines, int n
     b[n] = 0;
     mlp_put(vc, 1, 6 + i, b, MLF_C_WHITE);
   }
-  mlp_put(vc, 1, 13, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK, MLF_C_GREY);
+  mlp_put(vc, 1, 13, ml_dlg_yes(title, yesno), MLF_C_GREY);
   u16 k = s_wait(KEY_A | KEY_B);
   s_flush_keys();
   dialog_done();
