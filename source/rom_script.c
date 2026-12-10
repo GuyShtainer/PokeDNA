@@ -222,7 +222,7 @@ static bool ref_known(const RomTrainerRef* out, int n, uint16_t id) {
 }
 
 /* One entry point. Returns the new ref count. `on_start` = this is the script-start entry. */
-static int trainer_entry(const RomCtx* c, RomScriptWin* w, uint32_t entry, bool on_start,
+static int __attribute__((noinline)) trainer_entry(const RomCtx* c, RomScriptWin* w, uint32_t entry, bool on_start,
                          uint32_t* alts, uint8_t* nalts, RomTrainerRef* out, int nout, int max) {
   uint32_t pc = entry, ret[MAX_DEPTH];
   uint8_t  depth = 0;
@@ -269,15 +269,15 @@ static int trainer_entry(const RomCtx* c, RomScriptWin* w, uint32_t entry, bool 
 int rom_script_trainer_refs(const RomCtx* c, RomScriptWin* w, uint32_t script,
                             RomTrainerRef* out, int max) {
   if (!c || !w || !out || max <= 0 || !rom_ptr_ok(c, script)) return 0;
-  uint32_t alts[MAX_ALTS], seen[MAX_ALTS + 1];
-  uint8_t  nalts = 0, ai = 0, nseen = 0;
+  uint32_t alts[MAX_ALTS];
+  uint8_t  nalts = 0, ai = 0;
   int      n = 0;
   uint32_t entry = script;
   bool     start = true;
   for (;;) {
-    bool dup = false;
-    for (uint8_t i = 0; i < nseen; i++) if (seen[i] == entry) dup = true;
-    if (!dup && nseen < MAX_ALTS + 1) seen[nseen++] = entry;
+    /* an entry already walked is the script itself or an earlier alt (the old seen[] held exactly those) */
+    bool dup = !start && entry == script;
+    for (uint8_t i = 0; !dup && i + 1 < ai; i++) if (alts[i] == entry) dup = true;
     if (!dup) n = trainer_entry(c, w, entry, start, alts, &nalts, out, n, max);
     if (ai >= nalts) return n;
     entry = alts[ai++];

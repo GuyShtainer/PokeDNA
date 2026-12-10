@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Guy Shtainer
+"""host_b515_frames_test.py -- B515-T (S6a): pin the stack frames of the map-list walkers.
+
+Reads the gate's artless build (build-artless/*.su, -fstack-usage) and checks each pinned function's frame against its cap, and each
+pinned pair's summed frames against a strict ceiling.  A missing .su file or symbol is a FAIL, never a SKIP: the gate builds artless
+before the host suite, so a missing frame means the pin silently stopped pinning (and a `SKIP (` line would skip the whole test).
+Override for a mutant run: PDNA_FRAMES_BUILDDIR.
+
+Measured (lane b515-t): rom_script_trainer_refs was 240 B on main 9ba508ce (trainer_entry inlined, seen[] 68 B on top of alts[] 64 B).
+To pin another function (lane G1: gbml1_map_extras <= 160) add one row to FRAMES; for a pair add one to SUMS.
+"""
+import os
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# function name -> (source file stem, max frame bytes)
+FRAMES = {
+    "rom_script_trainer_refs": ("rom_script", 160),
+    "trainer_entry":           ("rom_script", 160),   # the noinline callee: its frame must be a real one, not 0 (inlined) and bounded
+}
+# (a, b, strict ceiling): frame(a) + frame(b) must be < ceiling
+SUMS = [("rom_script_trainer_refs", "trainer_entry", 240)]
+
+SU_RE = re.compile(r"^(?P<path>.+?):\d+:\d+:(?P<name>[^\t]+)\t(?P<bytes>\d+)\t(?P<kind>\w+)\s*$")
+
+
+def read_frames(builddir: Path, stem: str):
+    """Return {function: bytes} for builddir/<stem>.su, or None when the file is missing."""
+    su = builddir / f"{stem}.su"
+    if not su.is_file():
+        return None
+    out = {}
+    for line in su.read_text().splitlines():
+        m = SU_RE.match(line)
+        if m:
+            name = re.sub(r"\.(constprop|isra|part|cold)\.\d+$", "", m.group("name"))
+            out[name] = int(m.group("bytes"))
+    return out
+
+
+def judge(builddir: Path):
+    """Return a list of failure strings (empty = green) and the measured frames."""
+    fails, got, cache = [], {}, {}
+    for fn, (stem, cap) in FRAMES.items():
+        if stem not in cache:
+            cache[stem] = read_frames(builddir, stem)
+        fr = cache[stem]
+        if fr is None:
+            fails.append(f"{builddir}/{stem}.su is missing (build artless first)")
+        elif fn not in fr:
+            fails.append(f"{fn} is not in {stem}.su (inlined away or renamed)")
+        else:
+            got[fn] = fr[fn]
+            if fr[fn] > cap:
+                fails.append(f"{fn} frame {fr[fn]} B > cap {cap} B")
+    for a, b, ceil in SUMS:
+        if a in got and b in got and got[a] + got[b] >= ceil:
+            fails.append(f"{a} + {b} = {got[a] + got[b]} B, want < {ceil} B")
+    return fails, got
+
+
+def main():
+    builddir = Path(os.environ.get("PDNA_FRAMES_BUILDDIR", ROOT / "build-artless"))
+    fails, got = judge(builddir)
+    if fails:
+        print("host_b515_frames_test: FAIL -- " + "; ".join(fails))
+        return 1
+    print("host_b515_frames_test: OK -- " + ", ".join(f"{k} {v} B" for k, v in sorted(got.items())))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

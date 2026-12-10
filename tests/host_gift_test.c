@@ -102,6 +102,23 @@ static void test_pure(const RomCtx* c, Src* s) {
   CHECK(cls(c, &w, 0, 0xD0, &why) == ML_SW_GIFT_ONCE, "callstd 0 (giveitem) with VAR_0x8000 = 20 -> ONCE");
 }
 
+/* S6a: the trainer walker's dedupe of already-walked entries (the old seen[]). A looping alt must be walked once: if it were walked
+ * at every queue hit its own goto_ifs would fill the 16-slot alt queue, and the trainer behind B's alt C would be lost.
+ * S: goto_if A. A: 8 x goto_if A, goto_if B. B: goto_if S (the script itself), goto_if C. C: trainerbattle id 0x1234. */
+static void test_trainer_alts(const RomCtx* c, Src* s) {
+  RomScriptWin w; RomTrainerRef refs[4];
+  uint8_t* p = s->ovl; int n;
+  memset(s->ovl, 0, sizeof s->ovl);
+  w_gif(p, OVL_ADDR + 0x40); p[6] = 0x02;
+  n = 0x40; for (int i = 0; i < 8; i++) n += w_gif(p + n, OVL_ADDR + 0x40); n += w_gif(p + n, OVL_ADDR + 0x90); p[n] = 0x02;
+  n = 0x90; n += w_gif(p + n, OVL_ADDR); n += w_gif(p + n, OVL_ADDR + 0xB0); p[n] = 0x02;
+  n = 0xB0; p[n] = 0x5C; p[n + 1] = 0; p[n + 2] = 0x34; p[n + 3] = 0x12; p[n + 14] = 0x02;
+  memset(&w, 0, sizeof w);
+  int k = rom_script_trainer_refs(c, &w, OVL_ADDR, refs, 4);
+  CHECK(k == 1 && refs[0].id == 0x1234 && refs[0].on_entry == 0 && refs[0].pc == OVL_ADDR + 0xB0,
+        "trainer_refs: a looping alt is walked once, the trainer behind its later alt is found (k %d)", k);
+}
+
 static int map_index(const MlMap* m, int nm, int g, int n) {
   for (int i = 0; i < nm; i++) if (m[i].group == g && m[i].num == n) return i;
   return -1;
@@ -109,6 +126,37 @@ static int map_index(const MlMap* m, int nm, int g, int n) {
 static const MlRow* find_row(const MlRow* er, int k, int idx, int flag) {
   for (int j = 0; j < k; j++) if (er[j].idx == idx && (flag < 0 || er[j].flag == flag)) return &er[j];
   return 0;
+}
+
+
+/* FNV-1a digest of every trainer-list row of the scan and, per object, the whole rom_script_trainer_refs result (the extras
+ * rows drop an object exactly when this result is non-empty). Pinned per ROM: the walker's dedupe must not move it. */
+static uint32_t fnv(uint32_t h, uint32_t v, int nbytes) {
+  for (int i = 0; i < nbytes; i++) { h ^= (v >> (8 * i)) & 0xFFu; h *= 16777619u; }
+  return h;
+}
+static void trainer_digest(const RomCtx* c, RomScriptWin* w, const MlRow* rows, int nrows, const MlMap* m, int nmap,
+                           uint32_t* dig, int* nt, int* nobj) {
+  uint32_t h = 2166136261u; int t = 0, o = 0;
+  for (int i = 0; i < nrows; i++) {
+    const MlRow* r = &rows[i];
+    if (ML_ROW_LIST(r) != ML_LIST_TRAINERS) continue;
+    h = fnv(h, r->map, 2); h = fnv(h, r->flag, 2); h = fnv(h, r->id, 2); h = fnv(h, r->idx, 1); h = fnv(h, r->pack, 1); h = fnv(h, r->shared, 1);
+    t++;
+  }
+  for (int mi = 0; mi < nmap; mi++) {
+    RomMapHeader hd; RomMapEvents ev; RomObjectEvent ob;
+    if (!rom_map_header(c, m[mi].group, m[mi].num, &hd) || !rom_map_events(c, hd.events, &ev)) continue;
+    for (int i = 0; i < ev.object_count; i++) {
+      RomTrainerRef refs[16];
+      if (!rom_object_event(c, &ev, i, &ob) || !ob.script) continue;
+      int n = rom_script_trainer_refs(c, w, ob.script, refs, 16);
+      if (n <= 0) continue;
+      o++; h = fnv(h, (uint32_t)mi, 2); h = fnv(h, (uint32_t)i, 1); h = fnv(h, (uint32_t)n, 1);
+      for (int k = 0; k < n; k++) { h = fnv(h, refs[k].id, 2); h = fnv(h, refs[k].type, 1); h = fnv(h, refs[k].on_entry, 1); h = fnv(h, refs[k].pc, 4); }
+    }
+  }
+  *dig = h; *nt = t; *nobj = o;
 }
 
 typedef struct { int g, n, idx, flag, want, why; const char* what; } Pin;
@@ -122,6 +170,12 @@ static void test_rom(const RomCtx* c, Src* s, int which, uint8_t* buf, uint8_t* 
   (void)ml_rows(c, buf, &nrows);
   memcpy(b2, buf, 20000);
   RomScriptWin w; memset(&w, 0, sizeof w);
+  { /* baseline 9ba508ce: digest, trainer-list rows, objects with trainer refs (measured before rom_script_trainer_refs lost seen[]) */
+    static const struct { uint32_t dg; int nt, no; } d_exp[5] = {
+      { 0x333D4DE5u, 516, 593 }, { 0x5E1D755Au, 360, 386 }, { 0x993EA3A7u, 360, 386 }, { 0x9C605B87u, 439, 450 }, { 0x9A98CADEu, 439, 450 } };
+    uint32_t dg; int nt, no; trainer_digest(c, &w, ml_rows(c, buf, &nrows), nrows, m, nmap, &dg, &nt, &no);
+    CHECK(dg == d_exp[which].dg && nt == d_exp[which].nt && no == d_exp[which].no,
+          "%s trainer digest 0x%08X rows %d objs %d (baseline 0x%08X %d %d)", nm, dg, nt, no, d_exp[which].dg, d_exp[which].nt, d_exp[which].no); }
   int cnt[ML_SW_NO_GIFT + 1] = {0}, plain = 0, key = 0, hm = 0, mon = 0, none = 0, bad = 0;
   for (int mi = 0; mi < nmap; mi++) {
     int more = -1, k = ml_map_extras(c, b2, mi, &more);
@@ -194,7 +248,7 @@ int main(int argc, char** argv) {
     bool ok = rom_open(&c, src_read, s, sz);
     int which = c.kind == ROM_EMERALD ? 0 : c.kind == ROM_RUBY ? 1 : c.kind == ROM_SAPPHIRE ? 2 : c.kind == ROM_FIRERED ? 3 : c.kind == ROM_LEAFGREEN ? 4 : -1;
     if (ok && which >= 0) {
-      if (!pure) { test_pure(&c, s); pure = 1; }
+      if (!pure) { test_pure(&c, s); test_trainer_alts(&c, s); pure = 1; }
       test_rom(&c, s, which, buf, b2); tested++;
     }
     fclose(s->f); free(s);
