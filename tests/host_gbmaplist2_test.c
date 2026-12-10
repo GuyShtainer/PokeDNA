@@ -54,7 +54,7 @@ static void prog(int done, int total, void* ctx) { (void)ctx; g_prog_calls++; g_
 
 static bool flag_env(void* ctx, uint16_t flag) { return ((const uint8_t*)ctx)[flag >> 3] >> (flag & 7) & 1; }
 
-static void test_game(const char* rom_file, const char* name, int maps, int balls, int hidden, int trainers, int people, const int* grp, int want_daily, const int* dbits, int want_fixed) {
+static void test_game(const char* rom_file, const char* name, int maps, int balls, int hidden, int trainers, int people, const int* grp, int want_daily, const int* dbits, int want_fixed, const int* want_once) {
   char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
   Mem m = load_file(path);
   if (!m.buf) { printf("  [%s] SKIP (corpus absent)\n", name); return; }
@@ -187,8 +187,11 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   chk(name, "mask flip", ball && ml_mask_flip(L.mask, ball->flag) && ml_mask_any(L.mask));
   chk(name, "mask flip undo", ball && ml_mask_flip(L.mask, ball->flag) && !ml_mask_any(L.mask));
 
-  /* B509-L2: this map's extras (FIXED rows): every hide-flagless object that is neither a ball nor a trainer nor daily-gated, over every map */
+  /* B509-L2: this map's extras (FIXED rows): every hide-flagless object that is neither a ball nor a trainer nor daily-gated, over every map.
+   * B509-L5: a one-time giver (checkevent F -> give -> setevent F) is a GIFT row on event key F: in place of the FIXED row (no hide flag) or
+   * as a second row (an object with a hide flag). */
   { int total = 0, bad = 0, more_all = 0, nrows0 = (int)L.nrows;
+    int nfixed = 0, gift_nohide = 0, gift_hide = 0, kinds[13] = { 0 }, dirty_rows = 0;
     for (int mi = 0; mi < (int)L.nmaps; mi++) {
       int more = -1, ne = gbml2_map_extras(&g, &L, mi, &more);
       if (ne < 0 || more < 0 || (int)L.nrows != nrows0) bad++;
@@ -196,16 +199,47 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
       for (int k = 0; k < ne; k++) {
         const MlRow* r = &L.rows[nrows0 + k];
         GbMap2Events ev; uint16_t fl; uint8_t ty, b[ROM_GBMAP2_OBJ_LEN];
-        if (r->map != mi || r->flag != ML_FIXED_FLAG || ML_ROW_CLASS(r) != ML_C_FIXED || ML_ROW_LIST(r) != ML_LIST_PEOPLE) bad++;
+        const bool is_gift = ML_ROW_CLASS(r) == ML_C_GIFT;
+        if (r->map != mi || ML_ROW_LIST(r) != ML_LIST_PEOPLE) bad++;
+        if (is_gift ? r->flag >= GBML2_FLAGS : (r->flag != ML_FIXED_FLAG || ML_ROW_CLASS(r) != ML_C_FIXED)) bad++;
         if (!rgm2_events(&g, L.maps[mi].group, L.maps[mi].num, &ev) || !rgm2_object_flag(&g, &ev, r->idx, &fl, &ty) ||
-            fl != 0xFFFFu || ty == 1 || ty == 2 || !rgm2_object_event(&g, &ev, r->idx, b) ||
+            ty == 1 || ty == 2 || !rgm2_object_event(&g, &ev, r->idx, b) ||
             (int)r->spare != og_group(crystal ? OG_T_CRYSTAL : OG_T_GS, b[0], false)) bad++;
+        if (is_gift) {
+          if (fl == 0xFFFFu) gift_nohide++; else gift_hide++;
+          int kd = gbml2_row_kind(&g, &L, r);
+          if (kd < 0 || kd > 12) bad++; else kinds[kd]++;
+          GbGift gf; if (rgm2_gift_walk(&g, &ev, (uint8_t)r->idx, crystal, &gf) && gf.dirty) dirty_rows++;
+        } else { nfixed++; if (fl != 0xFFFFu) bad++; }
       }
       total += ne;
     }
-    printf("  [%s] FIXED extras over all maps: %d (left out for room %d)\n", name, total, more_all);
-    chk(name, "extras: every row is a hide-flagless script object on 0xFFFF, FIXED, group from its sprite; nrows untouched", bad == 0);
-    chk(name, "extras total pinned", total == want_fixed);
+    printf("  [%s] extras over all maps: %d (FIXED %d, one-time GIFT %d no-hide + %d hide; ONCE %d MON %d NO_GIFT %d, dirty paths %d; left out for room %d)\n",
+           name, total, nfixed, gift_nohide, gift_hide, kinds[ML_SW_GIFT_ONCE], kinds[ML_SW_GIFT_MON], kinds[ML_SW_NO_GIFT], dirty_rows, more_all);
+    chk(name, "extras: every row is FIXED on 0xFFFF or a one-time GIFT on an event key, group from its sprite; nrows untouched", bad == 0);
+    chk(name, "extras: FIXED + hide-flagless GIFT rows == the old FIXED total (a giver replaces its FIXED row)", nfixed + gift_nohide == want_fixed);
+    chk(name, "one-time GIFT rows pinned by kind", gift_nohide + gift_hide == want_once[0] && kinds[ML_SW_GIFT_ONCE] == want_once[1] &&
+        kinds[ML_SW_GIFT_MON] == want_once[2] && kinds[ML_SW_NO_GIFT] == want_once[3]);
+    /* named one-time givers, found by their (map, object) in the real ROM */
+    { GbMap2Events ev; GbGift gf; int kd;
+      /* Elm's lab, three starter balls: a give on the flag EVENT_GOT_A_POKEMON_FROM_ELM that also writes the ball's hide flag and a scene -> explain only */
+      int elm_ok = rgm2_events(&g, 24, 5, &ev);
+      for (uint8_t o = 2; o <= 4 && elm_ok; o++) elm_ok = rgm2_gift_walk(&g, &ev, o, crystal, &gf) && gf.flag == 26 && gf.kind == RGM2_GIFT_MON && gf.dirty &&
+                                                         gbml2_gift_class(&gf, crystal) == ML_SW_NO_GIFT;
+      chk(name, "Elm's lab starter balls (24.5 objects 2-4) are NO_GIFT: they write more than their gate flag", elm_ok);
+      /* a plain TM giver: Violet gym leader's TM (flag 15, item 0xD7) -> GIFT_ONCE */
+      kd = (rgm2_events(&g, 5, 1, &ev) && rgm2_gift_walk(&g, &ev, 0, crystal, &gf) && gf.flag == 15 && gf.item == 0xD7 && !gf.dirty) ? gbml2_gift_class(&gf, crystal) : -1;
+      chk(name, "a plain TM giver (5.1 object 0, flag 15) is GIFT_ONCE", kd == ML_SW_GIFT_ONCE);
+      /* a clean givepoke path -> GIFT_MON (11.6 object 0, flag 79) */
+      kd = (rgm2_events(&g, 11, 6, &ev) && rgm2_gift_walk(&g, &ev, 0, crystal, &gf) && gf.flag == 79 && gf.kind == RGM2_GIFT_MON && !gf.dirty) ? gbml2_gift_class(&gf, crystal) : -1;
+      chk(name, "a clean give-Pokemon path (11.6 object 0, flag 79) is GIFT_MON, never the plain kind", kd == ML_SW_GIFT_MON);
+      /* a key item and an HM on real paths are refused (22.7 object 0 gives item 0x43; 22.3 object 9 gives 0xF4 = HM02) */
+      kd = (rgm2_events(&g, 22, 7, &ev) && rgm2_gift_walk(&g, &ev, 0, crystal, &gf) && gf.item == 0x43 && !gf.dirty) ? gbml2_gift_class(&gf, crystal) : -1;
+      chk(name, "a key-item giver (22.7 object 0, item 0x43) is NO_GIFT", kd == ML_SW_NO_GIFT);
+      kd = (rgm2_events(&g, 22, 3, &ev) && rgm2_gift_walk(&g, &ev, 9, crystal, &gf) && gf.item == 0xF4 && !gf.dirty) ? gbml2_gift_class(&gf, crystal) : -1;
+      chk(name, "an HM giver (22.3 object 9, item 0xF4) is NO_GIFT", kd == ML_SW_NO_GIFT);
+    }
+    chk(name, "every NO_GIFT row of a dirty path is NO_GIFT (a dirty walk never classes as a gift)", kinds[ML_SW_NO_GIFT] >= dirty_rows);
     chk(name, "extras never overwrite the header's rows", (int)L.nrows == nrows0);
     /* a tiny row capacity: the extras stop at what is left and say so */
     GbMl2 Z = L; Z.rowcap = (uint16_t)(L.nrows + 1);
@@ -266,6 +300,16 @@ static void test_keys(const char* sav, const char* name, GbGame game, uint32_t d
   chk(name, "event key 1000 changed its own byte (+ its mirror) by one bit, nothing else", diff >= 1 && diff <= 2 && at == ev_off + 125);
   (void)gbml2_key_set(&s, game, 1000, was);
   memcpy(k_img, k_orig, n);
+  /* B509-L5: a one-time gift row's key (event flag 15, the 5.1 TM giver on both ROMs) flips in the EVENT region, never the daily one */
+  { bool w15 = gbml2_key_get(&s, game, 15);
+    chk(name, "one-time key 15 set ok", gbml2_key_set(&s, game, 15, !w15) == GBS_OK && gbml2_key_get(&s, game, 15) == !w15);
+    int ev_hit = 0, other = 0, daily_hit = 0;
+    for (uint32_t i = 0; i < n; i++) if (k_img[i] != k_orig[i]) {
+      if (i == ev_off + 1 && (k_img[i] ^ k_orig[i]) == 0x80u) ev_hit++; else if (i >= daily_off && i < daily_off + 2) daily_hit++; else other++;
+    }
+    chk(name, "a one-time (event) key lands in the event region: bit 7 of event byte 1 changed, the daily region untouched", ev_hit == 1 && daily_hit == 0 && other <= 1);
+    memcpy(k_img, k_orig, n);
+  }
   /* a daily key */
   bool dwas = gbml2_key_get(&s, game, GBML2_DAILY_BASE + 9);
   GbsStatus st = gbml2_key_set(&s, game, GBML2_DAILY_BASE + 9, !dwas);
@@ -281,11 +325,57 @@ static void test_keys(const char* sav, const char* name, GbGame game, uint32_t d
   chk(name, "editable: every event key; daily keys on both (Gold measured 2026-12-10, Crystal earlier)", gbml2_key_editable(game, 5) && gbml2_key_editable(game, GBML2_DAILY_BASE));
 }
 
+static const int g_once_gold[4] = { 71, 34, 1, 36 }, g_once_cry[4] = { 72, 35, 1, 36 };   /* one-time GIFT rows: total, ONCE, MON, NO_GIFT (measured 2026-12-10) */
+
+
+/* B509-L5: the class table on synthetic walk results (pure), and source-text pins on the ARM-side ops that call it. */
+static void test_gift_class(void) {
+  GbGift it = { 100, RGM2_GIFT_ITEM, 0x01, 0 };       /* MASTER_BALL */
+  for (int cr = 0; cr < 2; cr++) {
+    const char* nm = cr ? "Crystal" : "Gold";
+    chk(nm, "class: a plain ball is GIFT_ONCE", gbml2_gift_class(&it, cr) == ML_SW_GIFT_ONCE);
+    GbGift t = it; t.item = 0xBF;                     /* TM01 */
+    chk(nm, "class: a TM is GIFT_ONCE", gbml2_gift_class(&t, cr) == ML_SW_GIFT_ONCE);
+    t.item = 0xF3;                                    /* HM01 */
+    chk(nm, "class: an HM is NO_GIFT", gbml2_gift_class(&t, cr) == ML_SW_NO_GIFT);
+    t.item = 0xF2;                                    /* TM50: the last TM, still a plain gift */
+    chk(nm, "class: TM50 (the id before HM01) is GIFT_ONCE", gbml2_gift_class(&t, cr) == ML_SW_GIFT_ONCE);
+    t.item = 0x07;                                    /* BICYCLE: key pocket */
+    chk(nm, "class: a key item (Bicycle) is NO_GIFT", gbml2_gift_class(&t, cr) == ML_SW_NO_GIFT);
+    t.item = 0;
+    chk(nm, "class: an unresolved item is NO_GIFT", gbml2_gift_class(&t, cr) == ML_SW_NO_GIFT);
+    t = it; t.dirty = 1;
+    chk(nm, "class: a dirty path is NO_GIFT", gbml2_gift_class(&t, cr) == ML_SW_NO_GIFT);
+    GbGift m = { 100, RGM2_GIFT_MON, 0, 0 };
+    chk(nm, "class: a clean givepoke is GIFT_MON", gbml2_gift_class(&m, cr) == ML_SW_GIFT_MON);
+    m.kind = RGM2_GIFT_EGG;
+    chk(nm, "class: a clean giveegg is GIFT_MON", gbml2_gift_class(&m, cr) == ML_SW_GIFT_MON);
+    m.dirty = 1;
+    chk(nm, "class: a dirty givepoke is NO_GIFT", gbml2_gift_class(&m, cr) == ML_SW_NO_GIFT);
+    GbGift z = { 100, 0, 0, 0 };
+    chk(nm, "class: no gift is NO_GIFT", gbml2_gift_class(&z, cr) == ML_SW_NO_GIFT);
+  }
+  chk("class", "a NULL walk result is NO_GIFT", gbml2_gift_class(0, 0) == ML_SW_NO_GIFT);
+  /* the ARM-side ops cannot link on the host: pin their source text */
+  FILE* f = fopen("source/pdna_gbmaplist.c", "rb");
+  if (!f) { printf("  [ops] sites SKIP (source not found)\n"); return; }
+  static char src[40000]; size_t n = fread(src, 1, sizeof src - 1, f); src[n] = 0; fclose(f);
+  const char* sk = strstr(src, "static int gml_sw_kind(");
+  const char* fl = strstr(src, "static bool gml_flip(");
+  const char* ops = strstr(src, "static const MlOps k_gml_ops");
+  chk("ops", "gml_sw_kind answers a GIFT row through gbml2_row_kind", sk && fl && sk < fl && strstr(sk, "gbml2_row_kind(") && strstr(sk, "gbml2_row_kind(") < fl);
+  const char* rc = fl ? strstr(fl, "gbml2_row_kind(") : 0;
+  chk("ops", "gml_flip re-checks the gift class itself and refuses NO_GIFT/explain kinds", rc && ops && rc < ops && strstr(rc, ">= ML_SW_EXPLAIN_FROM") && strstr(rc, ">= ML_SW_EXPLAIN_FROM") < ops);
+  const char* set = fl ? strstr(fl, "gbml2_key_set(") : 0;
+  chk("ops", "the re-check comes before the first write", rc && set && rc < set);
+}
+
 int main(void) {
   static const int gg[OG_GROUPS] = { 275, 32, 12, 0, 5 }, gcry[OG_GROUPS] = { 328, 29, 12, 0, 5 };
   static const int gbits[3] = { 1, 1, 6 }, cbits[3] = { 1, 1, 6 };
-  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg, 3, gbits, 636);
-  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry, 3, cbits, 659);
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg, 3, gbits, 636, g_once_gold);
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry, 3, cbits, 659, g_once_cry);
+  test_gift_class();
   test_keys("Gold.sav", "Gold", GBF_G_GS, 0x27D0);
   test_keys("Crystal.sav", "Crystal", GBF_G_CRYSTAL, 0x27AC);
   if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }

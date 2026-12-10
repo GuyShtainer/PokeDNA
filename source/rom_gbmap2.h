@@ -278,4 +278,24 @@ int rgm2_engine_daily_bit(const RomGbMap2* g, const GbEngineFlags* e, uint16_t i
  * opcode (Gold/Silver 0x6A, Crystal 0x6B). false = no such gate (or unreadable). */
 bool rgm2_daily_gate(const RomGbMap2* g, const GbEngineFlags* e, const GbMap2Events* ev, uint8_t i, bool crystal, uint8_t* bit);
 
+/* ======================================================================
+ * B509-L5: the one-time gift walk (Gold/Silver/Crystal).
+ *
+ * A giver's script tests an event flag (`checkevent F`), and on the side where F is CLEAR it gives something (`giveitem`,
+ * `verbosegiveitem`, `givepoke`, `givepokemail`, `giveegg`) and sets F (`setevent F`). The walk follows every path from the object's
+ * script (branches and `sjump`s, a fixed op budget, no recursion) and reports the first path that gave something and set a flag it had
+ * seen clear. Anything on that path the walk cannot account for -- another flag set, a scene or variable write, a call or special, a
+ * second give, an unknown opcode, the budget running out -- marks it `dirty`: the row is still listed, but A only explains it.
+ * ====================================================================== */
+enum { RGM2_GIFT_ITEM = 1, RGM2_GIFT_MON = 2, RGM2_GIFT_EGG = 3 };
+typedef struct {
+  uint16_t flag;    /* the event flag F (a key < 2048) */
+  uint8_t  kind;    /* RGM2_GIFT_*; 0 = no gift */
+  uint8_t  item;    /* the item id for an item gift; 0 when it cannot be resolved (verbosegiveitemvar) */
+  uint8_t  dirty;   /* the path writes something besides F, or the walk lost it */
+} GbGift;
+
+/* Object `i` is a script object whose script gives a one-time gift. false = none (out zeroed). `crystal` picks the opcode numbering. */
+bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, GbGift* out);
+
 #endif /* ROM_GBMAP2_H */

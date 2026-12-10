@@ -881,3 +881,142 @@ bool rgm2_daily_gate(const RomGbMap2* g, const GbEngineFlags* e, const GbMap2Eve
   }
   return false;
 }
+
+/* ---- B509-L5: the one-time gift walk (checkevent F -> give -> setevent F) ------------------------------------------ */
+/* Per-opcode byte: high nibble = class (GW_*), low nibble = argument bytes; 0xFF = not a command of this game. Measured from the two
+ * games' script-command lists (opcode numbers and argument sizes only, no code): Gold/Silver have no farjumptext, so every opcode
+ * from 0x52 up differs from Crystal's. givepoke's size here is its fixed part; the walk adds 4 for the trainer-data form. */
+enum { GW_NEUT = 0, GW_TAINT = 1, GW_END = 2, GW_GIVE_ITEM = 3, GW_GIVE_MON = 4, GW_GIVE_EGG = 5, GW_CHKEV = 6, GW_SETEV = 7,
+       GW_IFTRUE = 8, GW_IFFALSE = 9, GW_SJUMP = 10, GW_GIVE_UNRES = 11, GW_GIVEPOKE = 12, GW_ENDU = 13 };
+static const uint8_t k_gw_gs[162] = {
+  0x12, 0x13, 0x12, 0xA2, 0xD3, 0xD2, 0x03, 0x03, 0x92, 0x82, 0x03, 0x03,
+  0xD2, 0x02, 0x13, 0x12, 0x12, 0x02, 0x13, 0x00, 0x11, 0x01, 0x01, 0x01,
+  0x00, 0x02, 0x12, 0x13, 0x01, 0x11, 0x12, 0x32, 0x12, 0x01, 0x11, 0x11,
+  0x01, 0x12, 0x12, 0x02, 0x11, 0x11, 0x01, 0x01, 0x01, 0xC4, 0x52, 0x42,
+  0x02, 0x62, 0x12, 0x72, 0x02, 0x12, 0x12, 0x00, 0x00, 0x02, 0x03, 0x02,
+  0x04, 0x02, 0x01, 0x01, 0x02, 0x02, 0x01, 0x03, 0x03, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x01, 0x03, 0x02, 0x02, 0x00, 0x02, 0x00, 0x22, 0x22, 0x00,
+  0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x12, 0x12, 0x10, 0x00,
+  0x01, 0x01, 0x01, 0x04, 0x00, 0x00, 0x00, 0x01, 0x03, 0x02, 0x00, 0x02,
+  0x02, 0x11, 0x11, 0x02, 0x00, 0x03, 0x01, 0x01, 0x03, 0x02, 0x02, 0x01,
+  0x03, 0x03, 0x00, 0x00, 0x02, 0x01, 0x02, 0x00, 0x03, 0x00, 0x00, 0x02,
+  0x02, 0x00, 0x00, 0x00, 0x03, 0x01, 0x01, 0x01, 0x02, 0x00, 0xD2, 0x20,
+  0x20, 0x21, 0x20, 0x13, 0x12, 0x11, 0x11, 0x02, 0x10, 0x01, 0x11, 0x02,
+  0x00, 0x32, 0x12, 0x10, 0x10, 0x05,
+};
+static const uint8_t k_gw_cr[170] = {
+  0x12, 0x13, 0x12, 0xA2, 0xD3, 0xD2, 0x03, 0x03, 0x92, 0x82, 0x03, 0x03,
+  0xD2, 0x02, 0x13, 0x12, 0x12, 0x02, 0x13, 0x00, 0x11, 0x01, 0x01, 0x01,
+  0x00, 0x02, 0x12, 0x13, 0x01, 0x11, 0x12, 0x32, 0x12, 0x01, 0x11, 0x11,
+  0x01, 0x12, 0x12, 0x02, 0x11, 0x11, 0x01, 0x01, 0x01, 0xC4, 0x52, 0x42,
+  0x02, 0x62, 0x12, 0x72, 0x02, 0x12, 0x12, 0x00, 0x00, 0x02, 0x03, 0x02,
+  0x04, 0x02, 0x01, 0x01, 0x02, 0x02, 0x01, 0x03, 0x03, 0x00, 0x00, 0x00,
+  0x01, 0x00, 0x01, 0x03, 0x02, 0x02, 0x00, 0x02, 0x00, 0x22, 0x23, 0x22,
+  0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x12, 0x12, 0x10,
+  0x00, 0x01, 0x01, 0x01, 0x04, 0x00, 0x00, 0x00, 0x01, 0x03, 0x02, 0x00,
+  0x02, 0x02, 0x11, 0x11, 0x02, 0x00, 0x03, 0x01, 0x01, 0x03, 0x02, 0x02,
+  0x01, 0x03, 0x03, 0x00, 0x00, 0x02, 0x01, 0x02, 0x00, 0x03, 0x00, 0x00,
+  0x02, 0x02, 0x00, 0x00, 0x00, 0x03, 0x01, 0x01, 0x01, 0x02, 0x00, 0xD2,
+  0x20, 0x20, 0x21, 0x20, 0x13, 0x12, 0x11, 0x11, 0x02, 0x10, 0x01, 0x11,
+  0x02, 0x00, 0x32, 0xB2, 0x13, 0x10, 0x10, 0x05, 0x01, 0x02, 0x02, 0x03,
+  0x01, 0x00,
+};
+
+#define GW_STEPS  72u   /* ops decoded across every path of one script: a hard cap so the walk always ends */
+#define GW_PEND   5u    /* untaken branches held at once */
+#define GW_NONE   0xFFFFu
+
+typedef struct {
+  uint16_t pc, u0, u1;     /* script address; up to two flags known CLEAR on this path (a checkevent that fell on its "not yet" side) */
+  uint16_t hit, lastf;     /* the clear flag a setevent set; the flag of the checkevent just before */
+  uint8_t  gave, item;     /* RGM2_GIFT_* of the give op seen, its item (0 = none / unresolved) */
+  uint8_t  dirty, last;    /* other state written or unknown; 1 = last op was a checkevent, 2 = a give (its iftrue/iffalse tests the result) */
+} GwPath;
+
+static void gw_clear_add(GwPath* p, uint16_t f) {
+  if (p->u0 == f || p->u1 == f) return;
+  if (p->u0 == GW_NONE) p->u0 = f; else p->u1 = f;
+}
+
+/* A finished path: a candidate gift iff it gave something and set a flag it had seen clear. The first candidate wins. */
+static void gw_finish(const GwPath* p, GbGift* out) {
+  if (out->kind || !p->gave || p->hit == GW_NONE) return;
+  out->flag = p->hit; out->kind = p->gave; out->item = p->item; out->dirty = p->dirty;
+}
+
+bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, GbGift* out) {
+  uint8_t o[ROM_GBMAP2_OBJ_LEN], b[9];
+  if (out) memset(out, 0, sizeof *out);
+  memset(b, 0, sizeof b);
+  if (!g || !ev || !out || !rgm2_object_event(g, ev, i, o)) return false;
+  if ((o[7] & 0x0Fu) != 0u) return false;                                   /* a plain script object */
+  const uint8_t* tab = crystal ? k_gw_cr : k_gw_gs;
+  const unsigned ntab = crystal ? (unsigned)sizeof k_gw_cr : (unsigned)sizeof k_gw_gs;
+  GwPath st[GW_PEND], c;
+  unsigned sp = 0, steps = 0;
+  memset(&c, 0, sizeof c);
+  c.pc = rd16(o + 9); c.u0 = c.u1 = c.hit = c.lastf = GW_NONE;
+  for (;;) {
+    bool done = false;
+    if (steps++ >= GW_STEPS) { c.dirty = 1; done = true; }
+    else {
+      uint32_t at = fileoff(ev->obj_bank, c.pc);
+      unsigned take = sizeof b;
+      if (at >= g->size) { c.dirty = 1; done = true; }
+      else {
+        if (take > g->size - at) take = g->size - at;
+        if (!rdg(g, at, b, take)) { c.dirty = 1; done = true; }
+      }
+      uint8_t t = (!done && b[0] < ntab) ? tab[b[0]] : 0xFFu;
+      if (!done && t == 0xFFu) { c.dirty = 1; done = true; }                /* an opcode the table does not know: stop and call it unclean */
+      if (!done) {
+        unsigned cls = t >> 4, sz = t & 7u;
+        if (cls == GW_GIVEPOKE && b[4] != 0u) sz = 8u;                      /* the trainer-data form carries two more pointers */
+        if (1u + sz > take) { c.dirty = 1; done = true; }
+        else {
+          const uint16_t arg = (sz >= 2u) ? rd16(b + 1) : 0u;
+          uint8_t last = 0;
+          bool jumped = false;
+          switch (cls) {
+            case GW_TAINT: c.dirty = 1; break;
+            case GW_END: done = true; break;
+            case GW_ENDU: c.dirty = 1; done = true; break;
+            case GW_GIVE_ITEM: case GW_GIVE_UNRES: case GW_GIVE_MON: case GW_GIVEPOKE: case GW_GIVE_EGG: {
+              uint8_t k = (cls == GW_GIVE_ITEM || cls == GW_GIVE_UNRES) ? RGM2_GIFT_ITEM : (cls == GW_GIVE_EGG ? RGM2_GIFT_EGG : RGM2_GIFT_MON);
+              if (c.gave) c.dirty = 1; else { c.gave = k; c.item = (cls == GW_GIVE_ITEM) ? b[1] : 0u; }
+              last = 2; break; }
+            case GW_CHKEV: c.lastf = arg; last = 1; break;
+            case GW_SETEV:
+              if (arg == c.u0 || arg == c.u1) { if (c.hit == GW_NONE) c.hit = arg; }
+              else c.dirty = 1;                                             /* some other flag: a story write */
+              break;
+            case GW_SJUMP: c.pc = arg; jumped = true; break;
+            case GW_IFTRUE: case GW_IFFALSE:
+              if (c.last == 2) {                                            /* after a give: only the success side continues */
+                if (cls == GW_IFTRUE) { c.pc = arg; jumped = true; }
+                break;
+              }
+              if (sp < GW_PEND) {                                           /* the other side waits on the stack */
+                GwPath n = c;
+                n.pc = arg; n.last = 0;
+                if (c.last == 1) {
+                  if (cls == GW_IFFALSE) gw_clear_add(&n, c.lastf); else gw_clear_add(&c, c.lastf);
+                }
+                st[sp++] = n;
+              } else c.dirty = 1;
+              break;
+            default: break;
+          }
+          if (!done && !jumped) c.pc = (uint16_t)(c.pc + 1u + sz);
+          c.last = last;
+        }
+      }
+    }
+    if (done) {
+      gw_finish(&c, out);
+      if (sp == 0) break;
+      c = st[--sp];
+    }
+  }
+  return out->kind != 0;
+}

@@ -218,6 +218,7 @@ static int gml_sw_kind(void* vc, int list, int k, int* shared) {
   *shared = (int)r->shared;
   /* a Gold/Silver DAILY row (only if the daily region's offset were unmeasured; Gold's is measured) only explains, like a FIXED row */
   if (ML_ROW_CLASS(r) == ML_C_GIFT && !gbml2_key_editable(c->game, r->flag)) return ML_SW_FIXED;
+  if (ML_ROW_CLASS(r) == ML_C_GIFT) return gbml2_row_kind(c->g, &c->L, r);   /* B509-L5: daily, or a one-time gift re-walked from its script */
   return ml_sw_kind(list, ML_ROW_CLASS(r), gml_rowflag(c, r));
 }
 
@@ -231,6 +232,7 @@ static bool gml_flip(void* vc, int list, int k) {
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   if (ML_ROW_CLASS(r) == ML_C_FIXED) return false;          /* B2: a FIXED row has no flag; nothing to switch (never flag 0xFFFF) */
   if (!gbml2_key_editable(c->game, r->flag)) return false;  /* a Gold/Silver daily key until its offset is measured */
+  if (ML_ROW_CLASS(r) == ML_C_GIFT && gbml2_row_kind(c->g, &c->L, r) >= ML_SW_EXPLAIN_FROM) return false;   /* L5: the gift is re-checked here, not trusted from the dialog */
   if (!(r->flag >= GBML2_FLAGS ? c->daily_ok : c->region_ok)) {
     msg_wait(k_gml_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);
     return false;
