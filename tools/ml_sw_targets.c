@@ -3,7 +3,7 @@
  * flag number, shared count, map, the flag's byte offset inside SaveBlock1 and the switch kind. The chain presses DOWN k
  * times and reads the flag byte, so its expected values come from here, not from the code under test.
  *   cc -std=c11 -Wall -Wextra -I source tools/ml_sw_targets.c source/rom_script.c source/rom_map.c source/rom_trainer.c \
- *      source/rom_maplist.c source/data_tables.c source/gen3_flags.c source/gen3_items.c source/gen3_save.c -o /tmp/mlsw \
+ *      source/rom_maplist.c source/rom_gift.c source/data_tables.c source/gen3_flags.c source/gen3_items.c source/gen3_save.c -o /tmp/mlsw \
  *      && /tmp/mlsw <rom.gba> <save.sav> [per_group]
  * Output line: list k cls flagset kind shared flag sb1_byte bit group num name */
 #include <stdio.h>

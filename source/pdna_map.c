@@ -54,6 +54,7 @@
 #include "pdna_app.h"
 #include "perf.h"          /* BACKLOG #73: screen-enter span, this screen had none */
 #include "rom_maplist.h"   /* P450-S5a: the whole-game scanner (the lists live in the g_entries borrow) */
+#include "rom_gift.h"      /* B509-L4: the one-time gift classes (read on demand, again at the flip) */
 #include "pdna_scratch.h"   /* BFIX-B F3: the shared call-local buffer */
 #include "ml_panelfmt.h"   /* B509-L3: MLF_C_* (the A2 panel's colour codes) */
 #include "pdna_maplist.h"  /* the lists menu + list screens (generation-neutral) */
@@ -1166,10 +1167,10 @@ static bool ml3_prepare(void* vc) {
     rmbl_resume();
     MlRow* tail = (MlRow*)(void*)c->rows + c->nrows;
     int kept = 0;
-    for (int i = 0; i < ne; i++) {                              /* a daily gift the whole game already lists (same map and object) is not listed twice */
+    for (int i = 0; i < ne; i++) {                              /* a gift the whole game already lists (same map, object and lock) is not listed twice; one object may hold several locks (B509-L4) */
       bool dup = false;
       for (int j = 0; j < c->nrows && !dup; j++)
-        dup = c->rows[j].map == tail[i].map && c->rows[j].idx == tail[i].idx && ML_ROW_LIST(&c->rows[j]) == ML_LIST_PEOPLE;
+        dup = c->rows[j].map == tail[i].map && c->rows[j].idx == tail[i].idx && c->rows[j].flag == tail[i].flag && ML_ROW_LIST(&c->rows[j]) == ML_LIST_PEOPLE;
       if (!dup) tail[kept++] = tail[i];
     }
     c->nextras = kept;
@@ -1314,11 +1315,23 @@ static bool ml3_jump(void* vc, int list, int k) {
 static bool ml3_can_edit(void* vc) { (void)vc; return app_can_edit(); }
 static const char* ml3_why(void* vc) { (void)vc; return app_readonly_why(); }
 
+/* B509-L4: a GIFT row whose lock is not a daily flag is a one-time gift. What A does on it (a plain item, a Pokemon, or refused) is the
+ * walk's verdict, read from the ROM on demand: here for the panel's word and again at the flip, never stored per row. */
+static int __attribute__((noinline)) ml3_gift_kind(const Ml3* c, const MlRow* r) {
+  if (ml_is_daily(c->v->rc->kind, r->flag)) return ML_SW_GIFT_DAILY;
+  if (r->map >= c->nmaps) return ML_SW_NO_GIFT;
+  rmbl_pause();
+  int kind = rom_gift_row_kind(c->v->rc, c->win, c->maps[r->map].group, c->maps[r->map].num, r->idx, r->flag);
+  rmbl_resume();
+  return kind;
+}
+
 static int ml3_sw_kind(void* vc, int list, int k, int* shared) {
   const Ml3* c = (const Ml3*)vc;
   if (k < 0 || k >= c->ln || !shared) return -1;
   const MlRow* r = &c->rows[c->lrows[k]];
   *shared = (int)r->shared;
+  if (list == ML_LIST_PEOPLE && ML_ROW_CLASS(r) == ML_C_GIFT) return ml3_gift_kind(c, r);
   return ml_sw_kind(list, ML_ROW_CLASS(r), pk_flag_get(c->v->sb1, c->v->game, r->flag));
 }
 
@@ -1329,6 +1342,7 @@ static bool ml3_flip(void* vc, int list, int k) {
   if (k < 0 || k >= c->ln || !c->mask || !c->v->sb1) return false;
   const MlRow* r = &c->rows[c->lrows[k]];
   if (r->flag == ML_FIXED_FLAG || ML_ROW_CLASS(r) == ML_C_FIXED) return false;   /* B2: an always-here object has no flag to flip */
+  if (list == ML_LIST_PEOPLE && ML_ROW_CLASS(r) == ML_C_GIFT && ml3_gift_kind(c, r) >= ML_SW_EXPLAIN_FROM) return false;   /* B509-L4: the one-time re-check at the flip: a refused gift never flips, whatever the caller did before */
   if (!map_flag_toggle(c->v, c->mask, r->flag)) return false;
   c->flipped = true;
   log_line("maplist: flip flag %u (%s) list %d row %d", (unsigned)r->flag, pk_flag_get(c->v->sb1, c->v->game, r->flag) ? "set" : "clear", list, k);

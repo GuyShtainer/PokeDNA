@@ -1,7 +1,7 @@
 /* Host test for P450-S5c: the see-through panel's pure text helpers (rom_maplist.c) and the footer budget.
  * RUN_HOST_TESTS:
  *   cc -std=c11 -Wall -Wextra -I source tests/host_mlpanel_test.c source/rom_script.c source/rom_map.c \
- *      source/rom_trainer.c source/rom_maplist.c source/obj_group.c source/data_tables.c source/gen3_flags.c source/gen3_items.c \
+ *      source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/data_tables.c source/gen3_flags.c source/gen3_items.c \
  *      -o /tmp/hmlpanel && /tmp/hmlpanel
  */
 #include <stdio.h>

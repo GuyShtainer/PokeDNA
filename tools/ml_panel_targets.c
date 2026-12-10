@@ -3,7 +3,7 @@
  * ROM's event tables (rom_object_event / rom_bg_event), not through ml_row_xy, so the chain's expect_sym values are
  * independent of the code under test.
  *   cc -std=c11 -Wall -Wextra -I source tools/ml_panel_targets.c source/rom_script.c source/rom_map.c source/rom_trainer.c \
- *      source/rom_maplist.c source/data_tables.c source/gen3_flags.c source/gen3_items.c -o /tmp/mlpt && /tmp/mlpt <rom.gba> [list 0|1] [rows]
+ *      source/rom_maplist.c source/rom_gift.c source/data_tables.c source/gen3_flags.c source/gen3_items.c -o /tmp/mlpt && /tmp/mlpt <rom.gba> [list 0|1] [rows]
  * Output line: k group num x y name */
 #include <stdio.h>
 #include <stdint.h>

@@ -1,6 +1,7 @@
 /* Whole-game map-list scanner (MAP-LISTS-DESIGN 2.1-2.5). Pure C; see rom_maplist.h. */
 #include <string.h>
 #include "rom_maplist.h"
+#include "rom_gift.h"
 #include "rom_trainer.h"
 #include "data_tables.h"
 #include "gen3_items.h"
@@ -738,6 +739,38 @@ static void extras_row(MlRow* r, int map, int idx, int flag, int cls, uint32_t t
   set_group(r, group);
 }
 
+/* One object's extras. Writes up to `room` rows into out[] and returns how many; *left += the ones that did not fit.
+ * A flag-0 object gives its daily GIFT row (the first conditional is a daily checkflag), else one GIFT row per one-time gift the
+ * walk finds (rom_gift_find; the row's flag is the gift's flag F, never the hide flag), else a FIXED row. An object WITH a hide flag
+ * gives only its one-time GIFT rows. Item balls and trainers give nothing. */
+static int extras_object(const RomCtx* c, RomScriptWin* w, int gtab, bool hack, int map_index, int i, const RomObjectEvent* o,
+                         MlRow* out, int room, int* left) {
+  RomTrainerRef refs[1]; RomGift g[ROM_GIFT_MAX];
+  bool ball = is_ball(c, o);
+  if (o->kind != 0 || o->trainer_type || (ball && !o->script) || (o->flag_id && decor_flag(c, o->flag_id))) return 0;
+  if (o->script && rom_script_trainer_refs(c, w, o->script, refs, 1) > 0) return 0;
+  uint16_t df; bool found;
+  uint32_t text = dialog_off(c, w, o->script, &found);
+  int grp = object_group(c, w, gtab, hack, o);
+  bool daily = !o->flag_id && !ball && o->script && rom_script_daily_gate(c, w, o->script, &df) && ml_is_daily(c->kind, df);
+  int ng = 0, n = 0;
+  if (!daily && o->script) {
+    int nf = rom_gift_find(c, w, o->script, g, ROM_GIFT_MAX);
+    for (int k = 0; k < nf; k++) if (rom_gift_flag_ok(c->kind, g[k].flag, o->flag_id)) g[ng++] = g[k];
+  }
+  if (daily) ng = 1;
+  else if (ng == 0 && (o->flag_id || ball)) return 0;
+  else if (ng == 0) ng = -1;                                  /* the FIXED row */
+  for (int k = 0; k < (ng < 0 ? 1 : ng); k++) {
+    if (n >= room) { (*left)++; continue; }
+    if (daily)        extras_row(&out[n], map_index, i, df, ML_C_GIFT, text, grp);
+    else if (ng < 0)  extras_row(&out[n], map_index, i, ML_FIXED_FLAG, ML_C_FIXED, text, grp);
+    else              extras_row(&out[n], map_index, i, g[k].flag, ML_C_GIFT, text, grp);
+    n++;
+  }
+  return n;
+}
+
 int ml_map_extras(const RomCtx* c, uint8_t* buf, int map_index, int* more) {
   MlLayout L; RomMapHeader h; RomMapEvents ev;
   if (more) *more = 0;
@@ -753,18 +786,9 @@ int ml_map_extras(const RomCtx* c, uint8_t* buf, int map_index, int* more) {
   int gtab = ml_group_table(c->kind), n = 0, left = 0;
   bool hack = c->ident != ROM_ID_RETAIL;
   for (int i = 0; i < ev.object_count; i++) {
-    RomObjectEvent o; RomTrainerRef refs[1];
-    if (!rom_object_event(c, &ev, i, &o) || o.kind != 0 || o.flag_id || is_ball(c, &o) || o.trainer_type) continue;
-    if (o.script && rom_script_trainer_refs(c, w, o.script, refs, 1) > 0) continue;
-    if (n >= room) { left++; continue; }
-    uint16_t df; bool found;
-    uint32_t text = dialog_off(c, w, o.script, &found);
-    int grp = object_group(c, w, gtab, hack, &o);
-    if (o.script && rom_script_daily_gate(c, w, o.script, &df) && ml_is_daily(c->kind, df))
-      extras_row(&rows[hd->nrows + n], map_index, i, df, ML_C_GIFT, text, grp);
-    else
-      extras_row(&rows[hd->nrows + n], map_index, i, ML_FIXED_FLAG, ML_C_FIXED, text, grp);
-    n++;
+    RomObjectEvent o;
+    if (!rom_object_event(c, &ev, i, &o)) continue;
+    n += extras_object(c, w, gtab, hack, map_index, i, &o, &rows[hd->nrows + n], room - n, &left);
   }
   if (more) *more = left;
   return n;

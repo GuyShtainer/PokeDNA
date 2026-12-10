@@ -2,7 +2,7 @@
  * Pure checks always run; the ROM checks run on each ROM given (a missing ROM SKIPs them).
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_objgroup_test.c source/rom_script.c source/rom_map.c \
- *      source/rom_trainer.c source/rom_maplist.c source/obj_group.c source/ml_tabs.c source/data_tables.c \
+ *      source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/ml_tabs.c source/data_tables.c \
  *      source/gen3_flags.c source/gen3_items.c -o /tmp/hog && /tmp/hog <rom.gba>...
  */
 #include <stdio.h>
@@ -11,6 +11,7 @@
 #include "rom_maplist.h"
 #include "pdna_maplist.h"
 #include "gen3_flags.h"
+#include "rom_gift.h"
 
 static int g_fail = 0, g_ran = 0;
 #define CHECK(cond, ...) do { g_ran++; if (!(cond)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)
@@ -228,14 +229,14 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
       const MlRow* e = &er[n + j];
       if (ML_ROW_LIST(e) != ML_LIST_PEOPLE || e->map != mi || ML_ROW_GROUP(e) >= OG_GROUPS) groupbad++;
       if (ML_ROW_CLASS(e) == ML_C_FIXED) { tot_fixed++; if (e->flag != ML_FIXED_FLAG) groupbad++; }
-      else if (ML_ROW_CLASS(e) == ML_C_GIFT) { tot_gift++; if (!ml_is_daily(c.kind, e->flag)) groupbad++; }
+      else if (ML_ROW_CLASS(e) == ML_C_GIFT) { tot_gift++; if (!ml_is_daily(c.kind, e->flag) && !rom_gift_flag_ok(c.kind, e->flag, 0)) groupbad++; }   /* B509-L4: a daily lock or a one-time gift's flag */
       else groupbad++;
     }
     if (k > maxn) maxn = k;
     tot_more += more;
   }
   printf("  extras: fixed %d gift %d more %d max-per-map %d\n", tot_fixed, tot_gift, tot_more, maxn);
-  { static const int k_xf[5] = {1224, 937, 937, 648, 648}, k_xm[5] = {32, 32, 32, 11, 11};   /* measured: fixed extras over every map, worst map */
+  { static const int k_xf[5] = {1185, 895, 895, 625, 625}, k_xm[5] = {32, 32, 32, 11, 11};   /* measured: fixed extras over every map (B509-L4: the always-here objects that are one-time givers became GIFT rows), worst map */
     CHECK(tot_fixed == k_xf[which] && maxn == k_xm[which] && tot_more == 0, "%s extras totals fixed %d max %d more %d", nm, tot_fixed, maxn, tot_more); }
   CHECK(groupbad == 0, "%s: %d malformed extras rows", nm, groupbad);
   CHECK(tot_fixed > 0, "%s has FIXED extras", nm);

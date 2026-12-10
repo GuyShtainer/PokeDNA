@@ -3,7 +3,7 @@
  * x/y, save flag and flag state, and how many objects the save hides (flag set, not an item ball). The chain's expect_sym values
  * (s_mk_n, s_npc_n, s_hid_n) come from here, read straight off the ROM and save and NOT from the code under test.
  *   cc -std=c11 -Wall -Wextra -I source tools/ml_marks_targets.c source/rom_map.c source/rom_script.c source/rom_trainer.c \
- *      source/rom_maplist.c source/gen3_flags.c source/gen3_save.c source/data_tables.c source/gen3_items.c -o /tmp/mlmk \
+ *      source/rom_maplist.c source/rom_gift.c source/gen3_flags.c source/gen3_save.c source/data_tables.c source/gen3_items.c -o /tmp/mlmk \
  *      && /tmp/mlmk <rom.gba> <save.sav> [group num]
  * Output: "map G.N objects O hidden_items H hidden_people P" then one line per hidden item: "  item x y flag set";
  * with `list` as the last argument it prints the Hidden items list in table order instead: "k G.N x y flag set" (the row index the
