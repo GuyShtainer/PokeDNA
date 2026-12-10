@@ -3231,6 +3231,11 @@ bool app_take_pickup(int* box, int* slot) {
   if (g_pickup_slot < 0) return false;
   *box = g_pickup_box; *slot = g_pickup_slot; g_pickup_box = g_pickup_slot = -1; return true;
 }
+bool app_set_pickup(int box, int slot) {
+  if (box < 0 || box >= G3_TOTAL_BOXES || slot < 0 || slot >= G3_IN_BOX) return false;
+  g_pickup_box = box; g_pickup_slot = slot;
+  return true;
+}
 static void pdna_daycare(void);   /* forward: app_to_daycare opens it after a deposit */
 
 static int g_box_start = 0;
@@ -8966,13 +8971,23 @@ static void ck_field_paint(int i, const char* lbl, int v, bool wide4, bool s) {
 /* B510: a Clock fix rewrites SaveBlock2's two clock fields, but the game's once-a-day events key off a THIRD
  * record, VAR_DAYS in SaveBlock1. If it sits after the new in-game day, every daily event stays frozen (Guy's
  * Emerald, 2026-12-08: VAR_DAYS ~2027-10-10). Pull it back, and stage both blocks as one step when it moved. */
-static void clock_stage(const char* name, const GbaRtcTime* live) {
-  int today = gen3_clock_game_day(g_sb2, gen3_rtc_days(live->year, live->month, live->day),
-                                  live->hour * 3600 + live->minute * 60 + live->second);
-  bool dfix = gen3_daily_day_repair(g_sb1, g_game, today);
+/* D6 split: repair (VAR_DAYS vs the clock now in g_sb2) and commit (stage one undo step) are two halves so the Mirage
+ * day finder can post-check between them. clock_stage runs both, exactly as before. */
+bool clock_daily_repair(int rtc_days, int rtc_sec) {
+  return gen3_daily_day_repair(g_sb1, g_game, gen3_clock_game_day(g_sb2, rtc_days, rtc_sec));
+}
+
+bool clock_commit(const char* name, bool dfix) {
   bool ok = dfix ? app_hold_sb12(name) : app_hold_sb2(name);   /* #234: staged; the exit save writes it */
   log_line("clock: %s staged %s, daily day %s", name, ok ? "OK" : "FAILED", dfix ? "pulled back" : "kept");
   if (ok && dfix) msg_wait("DAILY EVENTS FIXED", UI_OK, "They run again next", "time the game loads.");
+  return ok;
+}
+
+static void clock_stage(const char* name, const GbaRtcTime* live) {
+  int d = gen3_rtc_days(live->year, live->month, live->day), sec = live->hour * 3600 + live->minute * 60 + live->second;
+  bool dfix = clock_daily_repair(d, sec);
+  (void)clock_commit(name, dfix);
 }
 
 static void clock_manual_entry(GbaRtcTime live) {
@@ -9111,7 +9126,7 @@ static void __attribute__((noinline)) pdna_mirage(void) {
       } else if (owed == 0) {
         ui_text(6, 34, UI_DIM, "Nothing owed - writes as-is.");
       } else {
-        siprintf(b, "Owed %d day(s): writes a seed", owed);
+        siprintf(b, "Owed %d days: writes seed", owed);   /* 28 chars at 99,999 (B512: the old text spilled at 3 digits) */
         ui_text(6, 34, UI_DIM, b);
         ui_text(6, 44, UI_DIM, "the game rolls into place.");
       }
@@ -9140,7 +9155,7 @@ static void __attribute__((noinline)) pdna_mirage(void) {
     if (k & KEY_B) return;
     /* B512 D13: R is tested before the empty-party and read-only gates: the finder only reads, so an empty party
      * or a read-only cart can still search. Repaint this screen on return (the finder cleared it). */
-    if (k & KEY_R) { pdna_mirfind(g_sb1, g_sb2, g_pc, g_game); pv_valid = false; continue; }
+    if (k & KEY_R) { pdna_mirfind(g_sb1, g_sb2, g_pc, g_game); pv_valid = false; if (g_pickup_slot >= 0) return; continue; }   /* B512: a parked PC pickup = leave so the box opens carrying it */
     if (!n) continue;
     if (k & KEY_UP)   { sel = (sel > 0) ? sel - 1 : n - 1; continue; }
     if (k & KEY_DOWN) { sel = (sel + 1) % n;               continue; }

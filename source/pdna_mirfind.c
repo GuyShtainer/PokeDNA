@@ -4,7 +4,12 @@
  * R on the Mirage Island screen opens it. READ-ONLY: it never stages or commits anything. Memory: the whole state
  * (MfState, ~13.7 KB) is borrowed from g_entries through app_box_swap_acquire and released on the ONE exit, after
  * app_box_swap_canary_ok(); this file has no static data. Walk order = owner order (party, PC, Bank). A Bank with
- * unsaved edits is skipped (the peek would flush = write it). Loops are bounded: 6 + 420 + 16 * 30 records. */
+ * unsaved edits is skipped (the peek would flush = write it). Loops are bounded: 6 + 420 + 16 * 30 records.
+ *
+ * L4 adds KEY_A on a row: set the in-game clock to 00:05 of the hit's day and bring the Pokemon. The ONLY writes are
+ * the clock fields (gen3_clock_manual), VAR_DAYS + the dice (the daily repair), both through one staged undo step
+ * (clock_commit); a failed post-check restores the snapshot taken before the first byte moved. The Pokemon itself
+ * is never moved here: a PC hit only parks a pickup (app_set_pickup) for the box grid. Omega only (app_can_edit). */
 #include <tonc.h>
 #include <stdio.h>
 #include <string.h>
@@ -158,8 +163,103 @@ static void __attribute__((noinline)) mf_draw(const MfState* s, const uint8_t* s
     ui_text(6, 68, UI_WARN, "never roll.");
   }
   if (!s->bank_on) ui_text(6, 141, UI_DIM, "Bank skipped: unsaved edits");
-  ui_text(4, 152, UI_DIM, "SEL +saves  B back");
+  ui_text(4, 152, UI_DIM, mode == MF_SHOW_TABLE ? "A use  SEL +saves  B back" : "SEL +saves  B back");
   if (s->sav_skip) { char b[16]; siprintf(b, "%d skipped", (int)s->sav_skip); ui_text(160, 152, UI_DIM, b); }
+}
+
+/* ---- L4: A on a row ---------------------------------------------------------------------------------------- */
+typedef struct { uint8_t clk[16]; int32_t var_days; uint16_t hi, lo; } MfSnap;   /* SB2 0x98..0xA7, VAR_DAYS, dice */
+
+/* pdna_main passes its own writable g_sb1/g_sb2 (the screen's const is its read-only intent, not the storage's). */
+static uint8_t* mf_rw(const uint8_t* p) { return (uint8_t*)(uintptr_t)p; }
+
+static void mf_snap_take(MfSnap* n, const uint8_t* sb1, const uint8_t* sb2, PkGame game) {
+  memcpy(n->clk, sb2 + SB2_OFF_LOCAL_TIME_OFFSET, sizeof n->clk);
+  n->var_days = gen3_daily_day_get(sb1, game);
+  (void)mirage_get(sb1, game, &n->hi, &n->lo);
+}
+
+static void mf_snap_restore(const MfSnap* n, const uint8_t* sb1, const uint8_t* sb2, PkGame game) {
+  memcpy(mf_rw(sb2) + SB2_OFF_LOCAL_TIME_OFFSET, n->clk, sizeof n->clk);
+  (void)gen3_daily_day_set(mf_rw(sb1), game, n->var_days);
+  (void)mirage_set(mf_rw(sb1), game, n->hi, n->lo);
+}
+
+/* After the repair, in RAM (a day that rolled over since the table was built fails the first test too): the clock reads today + t AND a one-key bitmap says the island shows today (t' == 0). */
+static bool __attribute__((noinline)) mf_postcheck(MfState* s, const uint8_t* sb1, const uint8_t* sb2, PkGame game, int rtc_days, int rtc_sec,
+                         int row) {
+  MirageHit h[MIRAGE_TOP];
+  uint16_t hi, lo;
+  int today = gen3_clock_game_day(sb2, rtc_days, rtc_sec);
+  if (today != s->today + s->hit[row].t) return false;
+  if (!mirage_get(sb1, game, &hi, &lo)) return false;
+  memset(s->bm, 0, sizeof s->bm);
+  (void)mirage_bm_add(s->bm, s->hit[row].key);
+  int n = mirage_find(s->bm, hi, lo, gen3_daily_day_get(sb1, game), true, today, 0, h);
+  return n == 1 && h[0].t == 0 && h[0].key == s->hit[row].key;
+}
+
+/* The confirm: the target date at 00:05, and that Pokerus may end (the daily catch-up runs for the jump). */
+static bool __attribute__((noinline)) mf_ask(const int ymd[6]) {
+  char title[28];
+  siprintf(title, "Set clock to %04d-%02d-%02d?", ymd[0], ymd[1], ymd[2]);
+  return app_confirm(title, "At 00:05. Pokerus may end.");
+}
+
+/* t >= 1: confirm, snapshot, clock, repair, post-check, commit (or restore). 1 = staged, 0 = declined (nothing
+ * touched, the table is intact), -1 = failed and restored (the post-check cleared the bitmap: leave the finder). */
+static int __attribute__((noinline)) mf_set_clock(MfState* s, const uint8_t* sb1, const uint8_t* sb2, PkGame game,
+                                                   int row, int rtc_days, int rtc_sec, const GbaRtcTime* live) {
+  MfSnap snap;
+  int ymd[6];
+  if (!mirage_clock_target(sb2, rtc_days, rtc_sec, s->hit[row].t, ymd)) return 0;   /* past 2079: mirage_horizon already caps the table */
+  if (!mf_ask(ymd)) return 0;
+  mf_snap_take(&snap, sb1, sb2, game);
+  bool ok = gen3_clock_manual(mf_rw(sb2), live->year, live->month, live->day, live->hour, live->minute, live->second,
+                              ymd[0], ymd[1], ymd[2], ymd[3], ymd[4], ymd[5]);
+  bool dfix = ok && clock_daily_repair(rtc_days, rtc_sec);
+  ok = ok && mf_postcheck(s, sb1, sb2, game, rtc_days, rtc_sec, row);
+  ok = ok && clock_commit("Mirage day", dfix);
+  if (!ok) {
+    mf_snap_restore(&snap, sb1, sb2, game);
+    log_line("mirfind: clock not staged, snapshot restored");
+    msg_wait("NOT STAGED", UI_WARN, "Nothing was changed.", 0);
+  }
+  return ok ? 1 : -1;
+}
+
+/* The bring step, by owner: text only, except a PC hit parks the pickup the box grid consumes. */
+static void mf_bring(const MfState* s, int i) {
+  char a[30];
+  const char* l2 = 0;
+  a[0] = 0;
+  switch (s->own_kind[i]) {
+    case MF_OWN_PARTY: siprintf(a, "Go to Route 130."); break;
+    case MF_OWN_PC:
+      if (app_set_pickup(s->own_a[i] - 1, s->own_b[i] - 1)) { siprintf(a, "The box opens with it:"); l2 = "put it in the party."; }
+      break;
+    case MF_OWN_BANK:
+      siprintf(a, "In Bank %d slot %d:", s->own_a[i], s->own_b[i]); l2 = "move it to the party.";
+      break;
+    default:
+      siprintf(a, "In %.14s box %d:", s->sav_owner[i], s->own_a[i]); l2 = "move it via the Bank.";
+      break;
+  }
+  msg_wait("CLOCK SET", UI_OK, a, l2);
+}
+
+/* KEY_A on row `row`. True = leave the finder. */
+static bool __attribute__((noinline)) mf_use(MfState* s, const uint8_t* sb1, const uint8_t* sb2, PkGame game, int row) {
+  GbaRtcTime live;
+  if (!app_can_edit()) { msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); return false; }
+  if (!gba_rtc_get(&live)) { msg_wait("NO CART CLOCK", UI_WARN, "Turn on GAME RTC and", "set the cart TIME."); return false; }
+  int d = gen3_rtc_days(live.year, live.month, live.day), sec = live.hour * 3600 + live.minute * 60 + live.second;
+  if (s->hit[row].t >= 1) {
+    int r = mf_set_clock(s, sb1, sb2, game, row, d, sec, &live);
+    if (r <= 0) return r < 0;
+  }
+  mf_bring(s, row);
+  return true;
 }
 
 static int mf_mode(const MfState* s, bool clock_on) {
@@ -182,8 +282,12 @@ static void __attribute__((noinline)) mf_run(MfState* s, const uint8_t* sb1, con
   if (clock_on) mf_table(s, sb1, pc);
   for (;;) {
     mf_draw(s, sb2, mf_mode(s, clock_on), sel);
-    u16 k = mf_wait(KEY_UP | KEY_DOWN | KEY_SELECT | KEY_B);
+    u16 k = mf_wait(KEY_UP | KEY_DOWN | KEY_SELECT | KEY_A | KEY_B);
     if (k & KEY_B) return;
+    if ((k & KEY_A) && mf_mode(s, clock_on) == MF_SHOW_TABLE && s->n_hit > 0) {
+      if (mf_use(s, sb1, sb2, game, sel)) return;
+      continue;
+    }
     if (k & KEY_SELECT) {
       s->sav_n = mf_sav_walk(s, MF_MODE_COLLECT);
       if (clock_on) mf_table(s, sb1, pc);

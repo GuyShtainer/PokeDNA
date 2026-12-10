@@ -307,6 +307,14 @@ bool app_bank_togame_native(int bank_box, int bank_slot, const uint8_t* cell);
  * the box grid consumes it on entry to open that box carrying the mon in the glove.
  * Returns true once and fills *box/*slot. */
 bool app_take_pickup(int* box, int* slot);
+/* B512 L4: park a pending pickup for a mon ALREADY in PC `box`/`slot` (0-based) so the box grid opens carrying it.
+ * False (nothing set) when the indices are out of range. */
+bool app_set_pickup(int box, int slot);
+/* B512 D6: the two halves of the Clock fix/sync staging. repair: pull a future VAR_DAYS back for the clock now in
+ * g_sb2 (rtc_days/rtc_sec = the cart RTC), true iff it changed a byte. commit: stage the clock block (+ SB1 when
+ * dfix) as one undo step called `name`; true iff staged. */
+bool clock_daily_repair(int rtc_days, int rtc_sec);
+bool clock_commit(const char* name, bool dfix);
 
 /* Entry-cursor hint for the next box grid: 0 default, 1 = start on the top tabs,
  * 2 = start at the bottom row (used by the PC<->Bank up/down hand-off), 3 = start with

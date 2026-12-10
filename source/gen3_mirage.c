@@ -127,6 +127,13 @@ int gen3_daily_day_get(const uint8_t* sb1, PkGame game) {
   return (int)rd16(sb1 + d);
 }
 
+bool gen3_daily_day_set(uint8_t* sb1, PkGame game, int day) {
+  uint32_t m, d;
+  if (!sb1 || !off_for(game, &m, &d) || day < 0 || day > 0xFFFF) return false;
+  wr16(sb1 + d, (uint16_t)day);
+  return true;
+}
+
 bool gen3_daily_day_repair(uint8_t* sb1, PkGame game, int today) {
   uint32_t m, d;
   if (!sb1 || !off_for(game, &m, &d) || today < 1 || today > 0xFFFF) return false;
