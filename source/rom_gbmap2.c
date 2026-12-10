@@ -923,7 +923,7 @@ static const uint8_t k_gw_cr[170] = {
 };
 
 #define GW_STEPS  72u   /* ops decoded across every path of one script: a hard cap so the walk always ends */
-#define GW_PEND   5u    /* untaken branches held at once */
+#define GW_PEND   4u    /* untaken branches held at once */
 #define GW_NONE   0xFFFFu
 
 typedef struct {
@@ -945,23 +945,22 @@ static void gw_finish(const GwPath* p, GbGift* out) {
 }
 
 bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, GbGift* out) {
-  uint8_t o[ROM_GBMAP2_OBJ_LEN], b[9];
+  uint8_t b[ROM_GBMAP2_OBJ_LEN];   /* the object record first, then one op window (9 B) of it */
   if (out) memset(out, 0, sizeof *out);
-  memset(b, 0, sizeof b);
-  if (!g || !ev || !out || !rgm2_object_event(g, ev, i, o)) return false;
-  if ((o[7] & 0x0Fu) != 0u) return false;                                   /* a plain script object */
+  if (!g || !ev || !out || !rgm2_object_event(g, ev, i, b)) return false;
+  if ((b[7] & 0x0Fu) != 0u) return false;                                   /* a plain script object */
   const uint8_t* tab = crystal ? k_gw_cr : k_gw_gs;
   const unsigned ntab = crystal ? (unsigned)sizeof k_gw_cr : (unsigned)sizeof k_gw_gs;
   GwPath st[GW_PEND], c;
   unsigned sp = 0, steps = 0;
   memset(&c, 0, sizeof c);
-  c.pc = rd16(o + 9); c.u0 = c.u1 = c.hit = c.lastf = GW_NONE;
+  c.pc = rd16(b + 9); memset(b, 0, sizeof b); c.u0 = c.u1 = c.hit = c.lastf = GW_NONE;
   for (;;) {
     bool done = false;
     if (steps++ >= GW_STEPS) { c.dirty = 1; done = true; }
     else {
       uint32_t at = fileoff(ev->obj_bank, c.pc);
-      unsigned take = sizeof b;
+      unsigned take = 9u;
       if (at >= g->size) { c.dirty = 1; done = true; }
       else {
         if (take > g->size - at) take = g->size - at;
