@@ -72,8 +72,19 @@ int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int tota
  * neither an item ball nor a trainer and is not a daily-gated one (those are whole-game GIFT rows already), as one People row
  * each -- flag ML_FIXED_FLAG, class FIXED, spare = its group -- written into the row TAIL rows[nrows ..] (header nrows untouched;
  * rebuilt on every call). At most ML_EXTRAS_MAX, or what is left of the row capacity; *more (may be NULL) = how many were left out.
+ * B509-L5: an object whose script gives a one-time gift (rgm2_gift_walk: checkevent F -> give -> setevent F) gets a GIFT row on the
+ * event key F instead -- in place of its FIXED row, or (an object with a hide flag, which already has its scanned row) as a second row.
  * Returns the number written. */
 int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more);
+
+/* B509-L5: the class table of a one-time gift: GIFT_ONCE (an item, amber CAUTION), GIFT_MON (a Pokemon or egg, red CAUTION, two
+ * confirms) or NO_GIFT (explain only: a path that writes more than F, an unresolved item, a KEY-pocket item, an HM). Pure. */
+int gbml2_gift_class(const GbGift* gf, bool crystal);
+
+/* B509-L5: what A does on a GIFT row of this list. A daily key (>= GBML2_FLAGS) answers GIFT_DAILY. A one-time key walks the object's
+ * script AGAIN (nothing is stored per row) and must find the row's own flag, then gbml2_gift_class; anything else is NO_GIFT. The flip
+ * calls this too, so a switch never runs on a stale answer. Rows of other classes: NO_GIFT. */
+int gbml2_row_kind(const RomGbMap2* g, const GbMl2* L, const MlRow* r);
 
 /* B509-L2: the visit mask's set keys (< GBML2_KEYS, daily ones included) into out[0..cap); returns how many are set (> cap: the
  * caller commits at once instead). */

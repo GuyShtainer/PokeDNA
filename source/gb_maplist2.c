@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "gb_maplist2.h"
+#include "gb_bag.h"      /* B509-L5: gbb_pocket_of / gbb_tmhm_index_of (the gift class table) */
 
 #define GBML2_MAX_GROUPS 64u
 #define GBML2_MAX_PER_GROUP 200u
@@ -176,6 +177,31 @@ int gbml2_count_kind(const GbMl2* L, int list, int kind) {
   return n;
 }
 
+/* B509-L5: what A does on a one-time gift row (the same class table as Gen 3's, with the Gen-2 key pocket and HMs). Pure: the walk
+ * result in, a kind out. Refused (NO_GIFT, explain only): a path that writes anything but F, an item that cannot be resolved, a KEY-pocket
+ * item (a second Bicycle or Rod has no use), an HM. A Pokemon or an egg is GIFT_MON (two confirms); every other item GIFT_ONCE. */
+int gbml2_gift_class(const GbGift* gf, bool crystal) {
+  if (!gf || !gf->kind || gf->dirty) return ML_SW_NO_GIFT;
+  if (gf->kind != RGM2_GIFT_ITEM) return ML_SW_GIFT_MON;
+  const GbGame game = crystal ? GBF_G_CRYSTAL : GBF_G_GS;
+  const GbBagPocket pk = gbb_pocket_of(game, gf->item);
+  if (!gf->item || pk == GBB_POCKET_COUNT || pk == GBB_POCKET_KEY) return ML_SW_NO_GIFT;
+  if (pk == GBB_POCKET_TMHM && gbb_tmhm_index_of(game, gf->item) >= 50) return ML_SW_NO_GIFT;   /* HM01-07 */
+  return ML_SW_GIFT_ONCE;
+}
+
+/* The kind of a ONE-TIME gift row (a GIFT row whose key is an event flag, not a daily key): the walk runs again from the object's script
+ * and must still find the row's own flag; anything else is NO_GIFT. The flip calls this too, so a row can never be switched on a stale
+ * answer. Daily keys answer GIFT_DAILY. */
+int gbml2_row_kind(const RomGbMap2* g, const GbMl2* L, const MlRow* r) {
+  if (!g || !L || !r || ML_ROW_CLASS(r) != ML_C_GIFT) return ML_SW_NO_GIFT;
+  if (r->flag >= GBML2_FLAGS) return ML_SW_GIFT_DAILY;
+  GbMap2Events ev; GbGift gf;
+  if (r->map >= L->nmaps || !rgm2_events(g, L->maps[r->map].group, L->maps[r->map].num, &ev)) return ML_SW_NO_GIFT;
+  if (!rgm2_gift_walk(g, &ev, (uint8_t)r->idx, L->crystal, &gf) || gf.flag != r->flag) return ML_SW_NO_GIFT;
+  return gbml2_gift_class(&gf, L->crystal);
+}
+
 int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more) {
   if (more) *more = 0;
   if (!g || !L || !L->rows || map_index < 0 || map_index >= (int)L->nmaps) return 0;
@@ -186,14 +212,21 @@ int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more) {
   int n = 0, left = 0;
   for (uint8_t i = 0; i < ev.n_objs; i++) {
     uint16_t flag; uint8_t type, bit;
-    if (!rgm2_object_flag(g, &ev, i, &flag, &type) || flag != ROM_GBMAP2_NOFLAG) continue;   /* a hide flag: a scanned People row already */
+    if (!rgm2_object_flag(g, &ev, i, &flag, &type)) continue;
     if (type == ROM_GBMAP2_TYPE_BALL || type == ROM_GBMAP2_TYPE_TRAINER) continue;
-    if (L->eng.ok && rgm2_daily_gate(g, &L->eng, &ev, i, L->crystal, &bit)) continue;   /* the whole-game GIFT row */
+    const bool hidable = flag != ROM_GBMAP2_NOFLAG;   /* a hide flag: a scanned People row already exists */
+    if (!hidable && L->eng.ok && rgm2_daily_gate(g, &L->eng, &ev, i, L->crystal, &bit)) continue;   /* the whole-game GIFT row */
+    /* B509-L5: a giver (checkevent F -> give -> setevent F) gets a one-time GIFT row keyed (object, F). A giver without a hide flag
+     * gets it INSTEAD of the FIXED row; one with a hide flag keeps its scanned row and gains this second one. */
+    GbGift gf;
+    const bool gift = rgm2_gift_walk(g, &ev, i, L->crystal, &gf) && gf.flag < GBML2_FLAGS;
+    if (hidable && !gift) continue;
     if (n >= room) { left++; continue; }
     MlRow* r = &L->rows[L->nrows + n++];
     memset(r, 0, sizeof *r);
-    r->map = (uint16_t)map_index; r->flag = ML_FIXED_FLAG; r->idx = i; r->spare = people_group(g, L, &ev, i);
-    r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)ML_C_FIXED << 2));
+    r->map = (uint16_t)map_index; r->idx = i; r->spare = people_group(g, L, &ev, i);
+    r->flag = gift ? gf.flag : (uint16_t)ML_FIXED_FLAG;
+    r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)(gift ? ML_C_GIFT : ML_C_FIXED) << 2));
   }
   if (more) *more = left;
   return n;
