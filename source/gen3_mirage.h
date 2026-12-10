@@ -119,6 +119,9 @@ bool mirage_set(uint8_t* sb1, PkGame game, uint16_t hi, uint16_t lo);
  * Returns the stored value, or -1 on a game without it (FRLG). */
 int  gen3_daily_day_get(const uint8_t* sb1, PkGame game);
 
+/* B512 L4: write VAR_DAYS back (the Mirage day finder's restore of its snapshot). False on FRLG or day outside 0..65535. */
+bool gen3_daily_day_set(uint8_t* sb1, PkGame game, int day);
+
 /* If VAR_DAYS is after `today` (1-based game day count of the in-game clock AFTER any clock
  * edit), set it to today - 1 so the next load runs exactly one day of daily events and then
  * resumes normally. A VAR_DAYS at or before today is left alone (the game catches up itself).
