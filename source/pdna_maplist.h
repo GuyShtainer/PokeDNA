@@ -51,7 +51,8 @@ typedef struct MlOps {
   bool        (*can_edit)(void* ctx);
   const char* (*why)(void* ctx);
   /* What A on the k-th row of the open list does (Gen-3: rom_maplist.h ML_SW_*), and how many OTHER rows share its flag
-   * (*shared). -1 = the row could not be read. Pure reads of the live flag: never touches the ROM. */
+   * (*shared). -1 = the row could not be read. Reads the live flag; since B509-L4 a Gen-3 GIFT row also walks the giver's script in the ROM
+   * (rom_gift_row_kind), so the op brackets that read with rmbl_pause/resume. Gen 1/2 never touch a ROM here. */
   int       (*sw_kind)(void* ctx, int list, int k, int* shared);
   /* Flips the k-th row's flag in the live save block (and the visit's touched mask). Does NOT rebuild the list. */
   bool      (*flip)(void* ctx, int list, int k);
