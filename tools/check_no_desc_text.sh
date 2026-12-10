@@ -87,7 +87,8 @@ fi
 # 2026-12-09 B509 L1: object groups, gift walkers, panel; no art (all code): 1080000 -> 1088000.
 # 2026-12-10 B509 L2+L3 merge: GB groups + the A2 panel (lanes 1,084,692 and 1,086,736 apart; ~1,090,200 merged), all code, no art: 1088000 -> 1096000. R sets the final value (merged + 2 KB).
 # 2026-12-10 B509-R1 (final for B509): merged artless image 1,094,300 B (L1-L5 + R1 code) + 2 KB = 1,096,348, rounded up to 1,000. All code, no art.
-MAX_GBA_BYTES=1097000
+# 2026-12-10 B512 W1 merge (search core + other-save reader, all code, no art): L1 lane image 1,095,580 B (L2 adds no linked code yet). Raised to merged + L3a budget 3,000 + 2 KB, rounded up to 1,000, so the W2 screen lane does not trip it by design (Guy 2026-12-07: art-leak tripwire, not a load limit): 1097000 -> 1101000.
+MAX_GBA_BYTES=1101000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
