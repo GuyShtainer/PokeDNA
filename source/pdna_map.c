@@ -55,6 +55,7 @@
 #include "perf.h"          /* BACKLOG #73: screen-enter span, this screen had none */
 #include "rom_maplist.h"   /* P450-S5a: the whole-game scanner (the lists live in the g_entries borrow) */
 #include "pdna_scratch.h"   /* BFIX-B F3: the shared call-local buffer */
+#include "ml_panelfmt.h"   /* B509-L3: MLF_C_* (the A2 panel's colour codes) */
 #include "pdna_maplist.h"  /* the lists menu + list screens (generation-neutral) */
 #include "fastseek.h"      /* P450-S5a: the scan arms the ROM handle's link map */
 #include "pdna_layout.h"   /* PDNA_ML_* strings, PDNA_MV_OFF_* */
@@ -741,17 +742,19 @@ static const char* __attribute__((noinline)) hud_state_word(const RomObjectEvent
   for (int i = 0; i < nr; i++) {
     const MlRow* r = &rows[i];
     if (r->map != mi || ML_ROW_LIST(r) != want) continue;
-    if (!trainer && r->flag != oe->flag_id) continue;
-    if (trainer) {
+    const bool gift = !trainer && oe->flag_id == 0 && ML_ROW_CLASS(r) == ML_C_GIFT;   /* B509: a daily giver has no hide flag; its row is found by position */
+    if (!trainer && !gift && r->flag != oe->flag_id) continue;
+    if (trainer || gift) {
       int px = -1, py = -1;
       rmbl_pause();
       bool ok = ml_row_xy(v->rc, &maps[mi], r, &px, &py);
       rmbl_resume();
       if (!ok || px != oe->x || py != oe->y) continue;
     }
+    if (gift) return pk_flag_get(v->sb1, v->game, r->flag) ? PDNA_ML_S_GIVEN_HUD : PDNA_ML_S_READY;   /* "given today", not "hidden" (M5) */
     return ml_state_word(want, ML_ROW_CLASS(r), pk_flag_get(v->sb1, v->game, r->flag));
   }
-  return 0;
+  return (!trainer && oe->flag_id == 0) ? PDNA_A2_W_FIXED : 0;      /* B509: no hide flag and no gift: always here, never "hidden" */
 }
 
 /* Stage the visit's switches as ONE held step, iff the mask holds any (a net-zero visit records nothing). Called in Mode 3
@@ -1101,6 +1104,7 @@ typedef struct {
   bool          trainers_ok;
   uint8_t*      mask;        /* P450-S6: the visit's touched-flag mask (borrow part, ML_MASK_BYTES) */
   bool          flipped;     /* a switch happened while these ops were up: the map's overlay is stale */
+  int           nextras;     /* B509: this map's extra People rows (daily gifts, always-here objects) in the row tail, 0 when none */
 } Ml3;
 
 /* Called by the scan after every map, with the ROM unmapped-safe: the bracket is closed around the
@@ -1154,6 +1158,22 @@ static bool ml3_prepare(void* vc) {
   c->this_map = -1;
   for (int i = 0; i < c->nmaps; i++)
     if (c->maps[i].group == v->group && c->maps[i].num == v->num) { c->this_map = i; break; }
+  c->nextras = 0;
+  if (c->this_map >= 0) {                                       /* B509: this map's objects that the whole-game lists do not hold */
+    int more = 0;
+    rmbl_pause();
+    int ne = ml_map_extras(v->rc, buf, c->this_map, &more);
+    rmbl_resume();
+    MlRow* tail = (MlRow*)(void*)c->rows + c->nrows;
+    int kept = 0;
+    for (int i = 0; i < ne; i++) {                              /* a daily gift the whole game already lists (same map and object) is not listed twice */
+      bool dup = false;
+      for (int j = 0; j < c->nrows && !dup; j++)
+        dup = c->rows[j].map == tail[i].map && c->rows[j].idx == tail[i].idx && ML_ROW_LIST(&c->rows[j]) == ML_LIST_PEOPLE;
+      if (!dup) tail[kept++] = tail[i];
+    }
+    c->nextras = kept;
+  }
   return c->cap > 0;
 }
 
@@ -1234,7 +1254,9 @@ static int __attribute__((noinline)) ml3_search(Ml3* c, int list, int n, const c
 static int ml3_open_list(void* vc, int list, const MlFilter* f, const char* search) {
   Ml3* c = (Ml3*)vc;
   MlFilterEnv env = { ml3_flag, c };
-  int n = ml_filter(c->rows, c->nrows, list, f, c->this_map, &env, c->lrows, c->cap);
+  /* the extras (the row tail) belong to "this map" of the People list only: a whole-game list never sees them */
+  const int total = c->nrows + ((f && f->where == ML_WHERE_MAP && list == ML_LIST_PEOPLE && c->this_map >= 0) ? c->nextras : 0);
+  int n = ml_filter(c->rows, total, list, f, c->this_map, &env, c->lrows, c->cap);
   if (search && search[0] && n > 0) n = ml3_search(c, list, n, search);
   c->ln = n;
   return n;
@@ -1303,8 +1325,10 @@ static int ml3_sw_kind(void* vc, int list, int k, int* shared) {
 static bool ml3_flip(void* vc, int list, int k) {
   Ml3* c = (Ml3*)vc;
   (void)list;
+  if (!app_can_edit()) return false;                 /* M8: a read-only cart never flips, whatever the caller did before */
   if (k < 0 || k >= c->ln || !c->mask || !c->v->sb1) return false;
   const MlRow* r = &c->rows[c->lrows[k]];
+  if (r->flag == ML_FIXED_FLAG || ML_ROW_CLASS(r) == ML_C_FIXED) return false;   /* B2: an always-here object has no flag to flip */
   if (!map_flag_toggle(c->v, c->mask, r->flag)) return false;
   c->flipped = true;
   log_line("maplist: flip flag %u (%s) list %d row %d", (unsigned)r->flag, pk_flag_get(c->v->sb1, c->v->game, r->flag) ? "set" : "clear", list, k);
@@ -1339,6 +1363,65 @@ static void __attribute__((noinline)) map_open_lists(void) {
 
 /* ---- P450-S5c: the see-through list panel over the map (MAP-LISTS-DESIGN 4b) ------------------------------------
  * The hooks maplist_panel() calls; its ctx is the Ml3 the ops use. The map stays loaded behind the panel. */
+/* B509-L3 (A2): the panel's colour. BG0's text is one 4bpp font; ink = (palette bank, font copy). Bank 15 is the HUD's (white at 1); banks 13 and
+ * 14 are free of tilesets but inside the palette fingerprint, so they are saved here, set, re-captured, and put back (and re-captured) at the
+ * end. The second font copy (ink 2) lives at tile 128 of the HUD charblock, in the affine-map range that is idle while the panel forces zoom 0;
+ * tile 95 (a blank glyph) is the round dot, in both copies. Mode 3 excursions (a search, the first scan) wipe VRAM, so mlp_back sets it up again. */
+#define PNL_SBB      31                         /* map_gfx.c SBB_BG0_HUD (the HUD text map)                          */
+#define PNL_CBB      3                          /* map_gfx.c CBB_HUD                                                  */
+#define PNL_COPY0    128                        /* tile of the ink-2 font copy                                        */
+#define PNL_DOT      95                         /* the dot's glyph (ASCII 0x7f)                                       */
+typedef struct { u8 bank, set; } PnlInk;
+static const PnlInk k_pnl_ink[MLF_COLORS] = { {15, 1}, {15, 2}, {14, 1}, {14, 2}, {13, 1}, {13, 2} };   /* white green amber red cyan grey */
+#define PNL_RGB(r, g, b) ((u16)((r) | ((g) << 5) | ((b) << 10)))    /* RGB15 is an inline function: not a constant initialiser */
+static const u16 k_pnl_rgb[MLF_COLORS] = { PNL_RGB(31, 31, 31), PNL_RGB(12, 28, 12), PNL_RGB(31, 23, 3), PNL_RGB(31, 9, 8), PNL_RGB(8, 27, 31), PNL_RGB(20, 20, 22) };
+
+/* `save` (5 entries) is filled on the first call of a panel and left alone (NULL) on a re-setup. */
+static void mlp_ink_setup(u16* save) {
+  if (save) { save[0] = pal_bg_mem[15 * 16 + 2]; save[1] = pal_bg_mem[14 * 16 + 1]; save[2] = pal_bg_mem[14 * 16 + 2];
+              save[3] = pal_bg_mem[13 * 16 + 1]; save[4] = pal_bg_mem[13 * 16 + 2]; }
+  for (int i = 1; i < MLF_COLORS; i++) pal_bg_mem[k_pnl_ink[i].bank * 16 + k_pnl_ink[i].set] = k_pnl_rgb[i];
+  volatile u32* src = (volatile u32*)&tile_mem[PNL_CBB][0];
+  volatile u32* dst = (volatile u32*)&tile_mem[PNL_CBB][PNL_COPY0];
+  for (int i = 0; i < 96 * 8; i++) { u32 x = src[i]; dst[i] = ((x | (x >> 1) | (x >> 2) | (x >> 3)) & 0x11111111u) << 1; }
+  static const u8 dot[8] = { 0, 0x1C, 0x3E, 0x3E, 0x3E, 0x1C, 0, 0 };   /* bit i = column i */
+  for (int r = 0; r < 8; r++) {
+    u32 w = 0;
+    for (int b = 0; b < 8; b++) if (dot[r] >> b & 1) w |= 1u << (4 * b);
+    ((volatile u32*)&tile_mem[PNL_CBB][PNL_DOT])[r] = w;
+    ((volatile u32*)&tile_mem[PNL_CBB][PNL_COPY0 + PNL_DOT])[r] = w << 1;
+  }
+}
+
+static void mlp_ink_restore(const u16* save) {
+  pal_bg_mem[15 * 16 + 2] = save[0]; pal_bg_mem[14 * 16 + 1] = save[1]; pal_bg_mem[14 * 16 + 2] = save[2];
+  pal_bg_mem[13 * 16 + 1] = save[3]; pal_bg_mem[13 * 16 + 2] = save[4];
+  for (int r = 0; r < 8; r++) ((volatile u32*)&tile_mem[PNL_CBB][PNL_DOT])[r] = 0;
+}
+
+/* Gen 3's `put`: screen entries straight into the HUD text map (16-bit stores, never 8-bit into VRAM). */
+static void mlp_put(void* vc, int cx, int cy, const char* s, int col) {
+  (void)vc;
+  if (col < 0 || col >= MLF_COLORS || cy < 0 || cy >= 20) return;
+  const PnlInk ink = k_pnl_ink[col];
+  for (int i = 0; s[i] && cx + i < 32; i++) {
+    int ch = (u8)s[i];
+    int t = ch == 0x7f ? PNL_DOT : (ch >= 32 && ch < 127 ? ch - 32 : '?' - 32);
+    if (cx + i < 0) continue;
+    se_mem[PNL_SBB][cy * 32 + cx + i] = (SCR_ENTRY)((t + (ink.set == 2 ? PNL_COPY0 : 0)) | (ink.bank << 12));
+  }
+}
+
+/* The panel's windows: the HUD's dim over the 128 x 144 panel and the two legend lines (the bottom strip is the HUD's WIN1, narrowed to
+ * lines 18 and 19 while the panel is up so the map shows between the rows and the legend). */
+static void mlp_win(int mode) {
+  mgfx_panel_win(mode);
+  if (mode == 1) {
+    REG_WIN0H = (0 << 8) | PDNA_A2_DIM_W; REG_WIN0V = (0 << 8) | PDNA_A2_DIM_H;
+    REG_WIN1V = (PDNA_A2_DIM_H << 8) | 160;
+  } else REG_WIN1V = (128 << 8) | 160;            /* the HUD's bottom bar (map_gfx.c) */
+}
+
 static void mlp_frame(void* vc) {
   (void)vc;
   sprites_follow();
@@ -1388,24 +1471,26 @@ static void mlp_back(void* vc) {
   rmbl_pause(); sprites_rearm(); rmbl_resume();
   if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;
   v->in_base = ib;
-  mgfx_panel_win(1);
+  mlp_ink_setup(0);
+  mgfx_fp_capture(&gfx, &mr, v->arena);
+  mlp_win(1);
 }
 
 /* P450-S6: a switch dialog over the panel, in the map's own Mode 0 (the same discipline as map_dialog: the map layers go off,
  * BG0's tte draws, nothing in VRAM is touched, so there is nothing to reload). Body lines are at most 28 glyphs (8 px at x=8). */
 static bool mlp_ask(void* vc, const char* title, const char* const* lines, int nl, bool yesno) {
-  (void)vc;
   REG_DISPCNT = DCNT_MODE0 | DCNT_BG0;
   tte_erase_screen();
-  tte_set_pos(8, 30); tte_write(title);
+  const int tc = !strcmp(title, PDNA_ML_DLG_SURE_T) ? MLF_C_RED : (!strcmp(title, PDNA_ML_DLG_CAUTION_T) || !strcmp(title, PDNA_ML_DLG_DAILY_T)) ? MLF_C_AMBER : MLF_C_CYAN;
+  mlp_put(vc, 1, 3, title, tc);
   for (int i = 0; i < nl && i < 4; i++) {
     char b[PDNA_ML_DLG_COLS + 1];
     int n = 0;
-    for (; n < PDNA_ML_DLG_COLS && lines[i][n]; n++) b[n] = (lines[i][n] >= 32 && lines[i][n] < 127 && lines[i][n] != '#') ? lines[i][n] : '?';
+    for (; n < PDNA_ML_DLG_COLS && lines[i][n]; n++) b[n] = (lines[i][n] >= 32 && lines[i][n] < 127) ? lines[i][n] : '?';
     b[n] = 0;
-    tte_set_pos(8, 50 + i * 12); tte_write(b);
+    mlp_put(vc, 1, 6 + i, b, MLF_C_WHITE);
   }
-  tte_set_pos(8, 108); tte_write(yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  mlp_put(vc, 1, 13, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK, MLF_C_GREY);
   u16 k = s_wait(KEY_A | KEY_B);
   s_flush_keys();
   dialog_done();
@@ -1414,7 +1499,7 @@ static bool mlp_ask(void* vc, const char* title, const char* const* lines, int n
 
 static void mlp_widen(void* vc, bool wide) {
   (void)vc;
-  mgfx_panel_win(wide ? 2 : 1);
+  mlp_win(wide ? 2 : 1);
 }
 
 /* START on an empty tile / on the info page: the panel. A first scan (no rows yet) goes through the full-screen
@@ -1445,11 +1530,16 @@ static void __attribute__((noinline)) map_open_panel_run(void) {
     mgfx_z0_show();
     sprites_follow();
   }
-  const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask };
-  mgfx_panel_win(1);
+  const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, 0, mlp_put };
+  u16 inksave[5];
+  mlp_ink_setup(inksave);
+  mgfx_fp_capture(&gfx, &mr, v->arena);
+  mlp_win(1);
   s_flush_keys();
   int r = maplist_panel(&k_ml3_ops, &c, &env);
-  mgfx_panel_win(0);
+  mlp_win(0);
+  mlp_ink_restore(inksave);
+  mgfx_fp_capture(&gfx, &mr, v->arena);
   tte_erase_screen();
   v->hud_dirty = true;
   if (v->fatal) return;
@@ -1495,7 +1585,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
                      uint8_t* sb1, uint8_t* sb2, bool open_lists) {
   MapViewState* v = &s_mv;
   memset(v, 0, sizeof *v);
-  maplist_reset();                                 /* the lists keep their filters for THIS visit only */
+  maplist_visit_reset();                           /* the lists keep their filters (and "this map") for THIS visit only */
   v->rc = rc; v->arena = arena; v->game = game; v->sb1 = sb1; v->sb2 = sb2;
   v->group = group; v->num = num;
 

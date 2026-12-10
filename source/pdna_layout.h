@@ -502,6 +502,98 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_DLG_GATE_1      "The story decides this"
 #define PDNA_ML_DLG_GATE_2      "fight, not this flag, so"
 #define PDNA_ML_DLG_GATE_3      "it can't be switched."
+/* B509-L3: the A2 panel (Guy 2026-12-09: "looks very good. i approve"; docs/B509-lanes/mockups/A2-real-res-sheet.png). No card
+ * fill: the map shows through dimmed, the text is ink only, 8x8 cells. Line 0 tab line, 1 "THIS MAP n here", 2 the place, 4..8 the
+ * rows (a dot, or the amber ">", in cell 0; the name in cells 1..9; the state word in cells 11..15), 10..13 the detail lines, 18 and 19
+ * the legend. Every width is a glyph count and is pinned by tests/host_mlpanelfmt_test.c. */
+#define PDNA_A2_COLS            16                               /* the panel's cells (128 px)                        */
+#define PDNA_A2_NAME            9                                /* name cells (cells 1..9)                           */
+#define PDNA_A2_STATE_COL       11                               /* the state word's first cell                       */
+#define PDNA_A2_STATE           5                                /* "ready" "today" "fixed" "shown" "hid"             */
+#define PDNA_A2_ROW0            4                                /* first list row (text line)                        */
+#define PDNA_A2_ROWS            5
+#define PDNA_A2_DETAIL0         10                               /* first detail line; the A word is on line 13       */
+#define PDNA_A2_ACT_LINE        13
+#define PDNA_A2_LEGEND0         18                               /* the two legend lines (text lines 18 and 19)       */
+#define PDNA_A2_DIM_W           128                              /* the dimmed rectangle: 128 x 144, then the legend strip */
+#define PDNA_A2_DIM_H           144
+#define PDNA_A2_LEG_COLS        30
+#define PDNA_A2_LEG1_A          "A"                               /* legend line 1: key, word, key, word, key, word (cyan keys)    */
+#define PDNA_A2_LEG1_A_W        "switch"
+#define PDNA_A2_LEG1_A_RO       "info"                            /* a read-only cart: A only explains                */
+#define PDNA_A2_LEG1_B          "B"
+#define PDNA_A2_LEG1_B_W        "back"
+#define PDNA_A2_LEG1_S          "ST"
+#define PDNA_A2_LEG1_S_W        "go there"
+#define PDNA_A2_LEG2_G          "<>"
+#define PDNA_A2_LEG2_G_W        "group"
+#define PDNA_A2_LEG2_F          "SEL"
+#define PDNA_A2_LEG2_F_W        "filter"
+#define PDNA_A2_LEG2_P          "L/R"
+#define PDNA_A2_LEG2_P_W        "page"
+#define PDNA_A2_HEAD_MAP        "THIS MAP %d here"
+#define PDNA_A2_HEAD_GAME       "WHOLE GAME %d"
+#define PDNA_A2_TAB_FMT         "< %s %d/%d >"
+/* the state words, <= PDNA_A2_STATE glyphs: the full-screen lists keep their long words */
+#define PDNA_A2_W_HID           "hid"
+#define PDNA_A2_W_TODAY         "today"
+#define PDNA_A2_W_FIXED         "fixed"
+#define PDNA_ML_S_GIVEN_HUD     "given today"                     /* the map HUD's word for a daily gift row already given */
+#define PDNA_A2_NONE            "nothing here"
+#define PDNA_A2_NOSW            "A=read-only"
+/* the detail lines (<= PDNA_A2_COLS glyphs each) */
+#define PDNA_A2_D_ITEM          "Item:"
+#define PDNA_A2_D_HIDDEN        "Hidden item:"
+#define PDNA_A2_D_TRAINER       "Trainer:"
+#define PDNA_A2_D_PERSON        "Person:"
+#define PDNA_A2_D_GROUND        "on the ground."
+#define PDNA_A2_D_PICKED        "picked up."
+#define PDNA_A2_D_READY         "ready to battle."
+#define PDNA_A2_D_BEATEN        "beaten."
+#define PDNA_A2_D_SHOWN         "shown."
+#define PDNA_A2_D_HIDDEN_NOW    "hidden."
+#define PDNA_A2_D_STORY         "Story-linked:"
+#define PDNA_A2_D_ASKS          "asks first."
+#define PDNA_A2_D_DAILY         "Daily gift:"
+#define PDNA_A2_D_GIVEN_TODAY   "given today."
+#define PDNA_A2_D_CAN_GIVE      "ready to give."
+#define PDNA_A2_D_ONCE          "One-time gift:"
+#define PDNA_A2_D_GIVEN         "given."
+#define PDNA_A2_D_NOT_GIVEN     "not given yet."
+#define PDNA_A2_D_TEMP          "Temp flag:"
+#define PDNA_A2_D_RESET         "Map-script flag:"
+#define PDNA_A2_D_GATE          "Story gate:"
+#define PDNA_A2_D_FIXED         "Always here:"
+#define PDNA_A2_D_STORYGIFT     "Story gift:"
+#define PDNA_A2_D_NOSWITCH      "no switch."
+#define PDNA_A2_A_SWITCH        "A=switch"
+#define PDNA_A2_A_RESET         "A=reset lock"
+#define PDNA_A2_A_MARK          "A=mark given"
+#define PDNA_A2_A_AGAIN         "A=give again"
+#define PDNA_A2_A_EXPLAIN       "A=explain"
+/* B509-L3 dialogs: <= PDNA_ML_DLG_COLS glyphs a line */
+#define PDNA_ML_DLG_DAILY_T     "DAILY GIFT"
+#define PDNA_ML_DLG_DAILY_1     "This person gives one"
+#define PDNA_ML_DLG_DAILY_2     "gift a day. A resets or"
+#define PDNA_ML_DLG_DAILY_3     "sets today's lock."
+#define PDNA_ML_DLG_CAUTION_T   "CAUTION"
+#define PDNA_ML_DLG_ONCE_1      "They will give it again."
+#define PDNA_ML_DLG_ONCE_2      "The bag gains one more."
+#define PDNA_ML_DLG_ONCE_3      "A again undoes it."
+#define PDNA_ML_DLG_MON_1       "This gives another Pokemon."
+#define PDNA_ML_DLG_MON_2       "A full party sends it to"
+#define PDNA_ML_DLG_MON_3       "the PC."
+#define PDNA_ML_DLG_SURE_T      "REALLY?"
+#define PDNA_ML_DLG_SURE_1      "One more Pokemon in your"
+#define PDNA_ML_DLG_SURE_2      "save. A again undoes it"
+#define PDNA_ML_DLG_SURE_3      "before you leave the map."
+#define PDNA_ML_DLG_FIXED_T     "ALWAYS HERE"
+#define PDNA_ML_DLG_FIXED_1     "This person has no hide"
+#define PDNA_ML_DLG_FIXED_2     "flag, so there is nothing"
+#define PDNA_ML_DLG_FIXED_3     "to switch."
+#define PDNA_ML_DLG_NOGIFT_1    "Giving this again would"
+#define PDNA_ML_DLG_NOGIFT_2    "replay or rewind part of"
+#define PDNA_ML_DLG_NOGIFT_3    "the story."
 /* Byte offsets into pdna_maplist.c's s_ml for the shot chains (asserted there against offsetof). */
 #define PDNA_ML_OFF_OPENS       0     /* u32: how many times a list was (re)built; A must not move it */
 #define PDNA_MV_OFF_SB1         116   /* MapViewState.sb1 (pointer); the sw chain reads the flag byte through it */

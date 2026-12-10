@@ -78,9 +78,9 @@ print("Gen 3 unchanged:")
 ml = T["pdna_maplist.c"]
 clear = nocomment(body("pnl_clear", ml))
 check("if (env->erase) env->erase(ctx, 0, 0, 240, 160);" in clear and "else tte_erase_screen();" in clear, "pnl_clear: a NULL erase keeps tte_erase_screen (Gen 3's path)")
-check("const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask };" in T["pdna_map.c"],
-      "pdna_map.c's panel env sets no erase hook (trailing member stays NULL)")
-check("if (!env->erase) {" in ml and "if (env->erase) pnl_all(" in ml, "the rest of the panel's erase-only branches are gated on env->erase")
+check("const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, 0, mlp_put };" in T["pdna_map.c"],
+      "pdna_map.c's panel env sets no erase hook (erase stays NULL; B509-L3 adds the put hook after it)")
+check("if (env->erase) pnl_all(" in ml and "if (env->erase) env->erase(ctx, 0, 0, 240, 160);" in ml, "the rest of the panel's erase-only branches are gated on env->erase")
 
 MUTANTS = {
     # name: (file, old, new)
@@ -97,7 +97,7 @@ MUTANTS = {
     "no-viewport-restore-gen2": ("pdna_gbmap2.c", "    (void)gbmap2_pan_to(gs, st, h->meta, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */\n", ""),
     "no-viewport-restore-gen1": ("pdna_gbmap.c", "    (void)gbmap_pan_to(gs, st, h->maptiles, ovx, ovy);   /* the opening viewport, not just a pan that keeps the cursor in view */\n", ""),
     "gen3-loses-tte_erase_screen": ("pdna_maplist.c", "  else tte_erase_screen();\n", "  else {}\n"),
-    "gen3-calls-erase-hook": ("pdna_map.c", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask };", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, 0 /* erase */, 0 };"),
+    "gen3-calls-erase-hook": ("pdna_map.c", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, 0, mlp_put };", "const MlPanelEnv env = { mlp_frame, mlp_follow, mlp_place, mlp_leave, mlp_back, mlp_widen, mlp_ask, mlp_back, mlp_put };"),
 }
 if "--mutants" in sys.argv:
     print("mutants:")

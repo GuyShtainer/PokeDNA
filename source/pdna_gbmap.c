@@ -25,6 +25,7 @@
 #include "pdna_origin_art.h"  /* PDNA_GEN1                                    */
 #include "pdna_app.h"         /* msg_wait, app_gb_rom_path, app_current_save_*, app_confirm */
 #include "gb_art_source.h"    /* GB_ROM_PATH_MAX, gb_rom_path_beside          */
+#include "ml_panelfmt.h"
 #include "pdna_layout.h"      /* PDNA_GBSCR_ACT_*/
 #include "ui.h"
 #include "snd.h"
@@ -1192,12 +1193,28 @@ static void gb1p_erase(void* vc, int x, int y, int w, int hh) {
   gbscr_mark_all_dirty(h->gs);
   gbscr_flush(h->gs, 0);
   gbmap1_overlay(h->st, h->mk, h->map_id, h->pbx, h->pby, *h->cbx, *h->cby, false);
-  if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);
-  else { gbscr_dim_rect(0, 0, 112, 128, 1); gbscr_dim_rect(0, 128, 240, 160, 3); }   /* the bar strip is nearly black: the view's hint line under it must not show through the bar's text */
+  /* B509-L3 A2: the panel is the 128x144 left block (16 cells x 18 lines) plus the legend strip under it; the map stays visible beside it. */
+  gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);
+  ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the shell's A/B/SEL/START key labels sit left of the map: the panel's text must not land on them */
+  gbscr_dim_rect(PDNA_A2_DIM_W, 0, 168, 16, 2);    /* the view's name bar runs a little past the block: tone its end down so the tab line reads */
+  ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the legend strip: solid, the view's own hint line must not ghost through it */
   tte_set_ink(RGB15(31, 31, 31));
 }
 
-static const MlPanelEnv k_gb1p_env = { gb1p_frame, gb1p_follow, gb1p_place, gb1p_leave, gb1p_back, gb1p_widen, gb1p_ask, gb1p_erase };
+#define G1P_RGB(r, g, b) ((u16)((r) | ((g) << 5) | ((b) << 10)))
+/* The panel's colours in the bitmap: one tte ink per run (same six as Gen 3), the dot a small filled square. */
+static void gb1p_put(void* vc, int cx, int cy, const char* s, int col) {
+  (void)vc;
+  static const u16 k_rgb[MLF_COLORS] = { G1P_RGB(31, 31, 31), G1P_RGB(12, 28, 12), G1P_RGB(31, 23, 3), G1P_RGB(31, 9, 8), G1P_RGB(8, 27, 31), G1P_RGB(20, 20, 22) };   /* white, green, amber, red, cyan, grey: the Gen 3 six */
+  tte_set_ink(k_rgb[(unsigned)col < MLF_COLORS ? col : 0]);
+  for (int i = 0; s[i]; i++) {
+    const int x = (cx + i) * 8, y = cy * 8;
+    if (s[i] == 0x7f) ui_fill_rect(x + 2, y + 2, 4, 4, k_rgb[(unsigned)col < MLF_COLORS ? col : 0]);
+    else if (s[i] != ' ') { char b[2] = { s[i], 0 }; if (b[0] == '#') b[0] = '?'; tte_set_pos(x, y); tte_write(b); }
+  }
+}
+
+static const MlPanelEnv k_gb1p_env = { gb1p_frame, gb1p_follow, gb1p_place, gb1p_leave, gb1p_back, gb1p_widen, gb1p_ask, gb1p_erase, gb1p_put };
 enum { GB1P_STAY = 0, GB1P_FULL };
 
 /* Opens the panel over the shown map and puts the view back in order afterwards. The panel is a 1:1 view: the zoom and the
