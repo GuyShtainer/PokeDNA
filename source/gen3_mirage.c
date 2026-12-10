@@ -142,3 +142,78 @@ bool gen3_daily_day_repair(uint8_t* sb1, PkGame game, int today) {
   }
   return true;
 }
+
+/* ---- B512 day search core ------------------------------------------------------------------ */
+
+bool mirage_bm_add(uint8_t* bm, uint16_t key) {
+  if (!bm) return false;
+  uint8_t bit = (uint8_t)(1u << (key & 7u));
+  uint8_t* b = bm + (key >> 3);
+  bool fresh = !(*b & bit);
+  *b |= bit;
+  return fresh;
+}
+
+bool mirage_bm_has(const uint8_t* bm, uint16_t key) {
+  if (!bm) return false;
+  return (bm[key >> 3] >> (key & 7u)) & 1u;
+}
+
+bool mirage_clock_on(const uint8_t* sb1, PkGame game) {
+  uint32_t m, d;
+  if (!sb1 || !off_for(game, &m, &d)) return false;
+  return clock_flag_set(sb1, game);
+}
+
+static bool hit_dup(const MirageHit* out, int n, uint16_t key) {
+  for (int i = 0; i < n; i++) if (out[i].key == key) return true;
+  return false;
+}
+
+int mirage_find(const uint8_t* bm, uint16_t hi, uint16_t lo, int var_days, bool clock_set, int today,
+                int horizon, MirageHit out[MIRAGE_TOP]) {
+  if (!bm || !out) return 0;
+  if (horizon < 0) horizon = 0;
+  if (horizon > 32767) horizon = 32767;
+  /* The game rolls (T - VAR_DAYS) times when it loads on day T (only if VAR_DAYS <= T). Today's
+   * state is the dice advanced by max(0, today - var_days); every later day adds ONE roll while
+   * the guard holds (T > var_days). Without the clock flag the dice never move. */
+  uint32_t v = ((uint32_t)hi << 16) | lo;
+  if (clock_set && today > var_days) {
+    for (int i = 0, n = today - var_days; i < n; i++) v = LCG_M * v + LCG_C;
+  }
+  int cnt = 0;
+  for (int t = 0; t <= horizon && cnt < MIRAGE_TOP; t++) {
+    int T = today + t;
+    if (t > 0) {
+      if (!clock_set) break;
+      if (T > var_days) v = LCG_M * v + LCG_C;
+    }
+    uint16_t top = (uint16_t)(v >> 16);
+    if (mirage_bm_has(bm, top) && !hit_dup(out, cnt, top)) {
+      out[cnt].key = top; out[cnt].pad = 0; out[cnt].t = t; out[cnt].game_day = T;
+      cnt++;
+    }
+  }
+  return cnt;
+}
+
+int mirage_horizon(int local_days) {
+  int h = gen3_rtc_days(2079, 12, 31) - local_days;
+  if (h < 0) h = 0;
+  if (h > 32767) h = 32767;
+  return h;
+}
+
+bool mirage_clock_target(const uint8_t* sb2, int rtc_days, int rtc_sec, int t, int out_ymdhms[6]) {
+  Gen3ClockInfo ci;
+  if (!sb2 || !out_ymdhms || t < 1) return false;
+  gen3_clock_read(sb2, rtc_days, rtc_sec, 1, &ci);
+  int des = ci.local_days + t;
+  if (des > gen3_rtc_days(2079, 12, 31)) return false;
+  int y, mo, d;
+  gen3_days_to_date(des, &y, &mo, &d);
+  out_ymdhms[0] = y; out_ymdhms[1] = mo; out_ymdhms[2] = d;
+  out_ymdhms[3] = 0; out_ymdhms[4] = 5; out_ymdhms[5] = 0;   /* always 00:05:00 of day T */
+  return true;
+}
