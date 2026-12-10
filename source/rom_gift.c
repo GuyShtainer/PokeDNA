@@ -3,31 +3,6 @@
 #include "gen3_items.h"     /* pk_item_pocket */
 #include <string.h>
 
-/* Opcode operand lengths: the same table rom_script.c uses for its walkers (script_cmd_table order; 0xFF = trainerbattle,
- * 0xFE = not a command). A copy, because that table is private to rom_script.c; rom_gift_test pins the two agree on
- * every script it walks (no unreadable opcode on a path the story walker reads). */
-#define V 0xFF
-#define X 0xFE
-static const uint8_t k_len[256] = {
-/*00*/ 0,0,0,0,4,4,5,5,1,1,2,2,0,0,1,5,
-/*10*/ 2,5,5,5,2,8,4,4,4,4,4,2,2,5,5,5,
-/*20*/ 8,4,4,4,4,2,4,0,2,2,2,2,4,0,0,2,
-/*30*/ 0,2,0,3,2,0,2,1,1,7,7,7,2,7,7,7,
-/*40*/ 7,7,4,0,4,4,4,4,2,4,4,2,2,2,2,6,
-/*50*/ 8,2,4,2,4,2,4,6,4,4,0,3,V,0,0,0,
-/*60*/ 2,2,2,6,2,3,0,4,0,0,0,0,0,0,2,4,
-/*70*/ 5,5,0,4,4,4,0,1,4,14,2,4,2,3,1,2,
-/*80*/ 3,3,3,3,3,5,4,4,4,2,3,0,0,0,0,2,
-/*90*/ 5,5,5,3,2,3,2,1,2,2,1,4,2,3,2,2,
-/*A0*/ 0,4,8,0,2,0,1,2,5,4,8,2,4,4,0,4,
-/*B0*/ 4,7,0,2,2,2,5,0,4,4,4,5,5,4,4,5,
-/*C0*/ 2,2,2,1,7,0,3,1,4,0,0,0,5,2,2,0,
-/*D0*/ 2,7,3,2,0,2,0,7,0,0,0,4,1,3,3,4,
-/*E0*/ 7,3,5,X,X,X,X,X,X,X,X,X,X,X,X,X,
-/*F0*/ X,X,X,X,X,X,X,X,X,X,X,X,X,X,X,X,
-};
-static const uint8_t k_tb[16] = { 8,12,12,4,12,8,16,12,16,8,8,8,8,X,X,X };   /* trainerbattle tail by type */
-
 #define OP_GOTO 0x05
 #define OP_CALL 0x04
 #define GIFT_CMDS  128
@@ -43,15 +18,6 @@ typedef struct {           /* one path's state (an alt carries a copy; the retur
   uint8_t  kind, taint;    /* RG_GIVE_*, RG_T_* */
   uint8_t  gave, setf;     /* a give was met; F was set after it */
 } GPath;
-
-static int cmd_len(const RomCtx* c, RomScriptWin* w, uint32_t pc, uint8_t op) {
-  if (op == 0x5C) {
-    uint8_t t;
-    if (!rom_script_win_read(c, w, pc + 1, &t, 1) || t >= 16 || k_tb[t] == X) return -1;
-    return 1 + 1 + 2 + 2 + k_tb[t];
-  }
-  return k_len[op] == X ? -1 : 1 + k_len[op];
-}
 
 static uint16_t rd16(const RomCtx* c, RomScriptWin* w, uint32_t a, bool* ok) {
   uint8_t t[2];
@@ -85,7 +51,7 @@ static void on_give(GPath* p, uint8_t kind, uint16_t item) {
 }
 
 /* One non-control command: tracks the gates, the give and the writes. */
-static void on_cmd(const RomCtx* c, RomScriptWin* w, GPath* p, uint8_t op) {
+static void __attribute__((noinline)) on_cmd(const RomCtx* c, RomScriptWin* w, GPath* p, uint8_t op) {
   bool ok = true;
   uint32_t pc = p->pc;
   if (op == 0x2B) {                                          /* checkflag */
@@ -116,15 +82,16 @@ static void on_cmd(const RomCtx* c, RomScriptWin* w, GPath* p, uint8_t op) {
   }
 }
 
+/* B509-R1: walk_path and on_cmd stay out of line so rom_gift_find's frame (cur + alts) and the walker's own never stack into one 240 B frame. */
 /* Walks one path to a terminator or the budget; pushes taken goto_if / call_if targets onto alts. */
-static void walk_path(const RomCtx* c, RomScriptWin* w, GPath* p, GPath* alts, int* pna) {
+static void __attribute__((noinline)) walk_path(const RomCtx* c, RomScriptWin* w, GPath* p, GPath* alts, int* pna) {
   uint32_t ret[GIFT_DEPTH];
   int depth = 0, na = *pna;
   for (int step = 0; step < GIFT_CMDS; step++) {
     bool ok = true;
     uint8_t op;
     if (!rom_ptr_ok(c, p->pc) || !rom_script_win_read(c, w, p->pc, &op, 1)) { p->taint |= RG_T_OPEN; break; }
-    int ln = cmd_len(c, w, p->pc, op);
+    int ln = rom_script_cmd_len(c, w, p->pc, op);
     if (ln < 0) { p->taint |= RG_T_OPEN; break; }
     if (op == OP_GOTO || op == OP_CALL) {
       uint32_t d = rd32(c, w, p->pc + 1, &ok);

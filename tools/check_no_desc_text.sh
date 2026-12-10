@@ -86,7 +86,8 @@ fi
 # 2026-12-09 P472 W4: B2-A (Gen-2 seams + cross-map place, +4.1 KB, lane 1,060,892 B) and Z1-C (region view) are all code: 1060000 -> 1080000 (Guy 2026-12-07: art-leak tripwire, not a load limit).
 # 2026-12-09 B509 L1: object groups, gift walkers, panel; no art (all code): 1080000 -> 1088000.
 # 2026-12-10 B509 L2+L3 merge: GB groups + the A2 panel (lanes 1,084,692 and 1,086,736 apart; ~1,090,200 merged), all code, no art: 1088000 -> 1096000. R sets the final value (merged + 2 KB).
-MAX_GBA_BYTES=1096000
+# 2026-12-10 B509-R1 (final for B509): merged artless image 1,094,300 B (L1-L5 + R1 code) + 2 KB = 1,096,348, rounded up to 1,000. All code, no art.
+MAX_GBA_BYTES=1097000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

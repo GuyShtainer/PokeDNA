@@ -1196,7 +1196,7 @@ static void gb1p_erase(void* vc, int x, int y, int w, int hh) {
   /* B509-L3 A2: the panel is the 128x144 left block (16 cells x 18 lines) plus the legend strip under it; the map stays visible beside it. */
   gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);
   ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the shell's A/B/SEL/START key labels sit left of the map: the panel's text must not land on them */
-  gbscr_dim_rect(PDNA_A2_DIM_W, 0, 168, 16, 2);    /* the view's name bar runs a little past the block: tone its end down so the tab line reads */
+  gbscr_dim_rect(PDNA_A2_DIM_W, 0, 240, 16, 2);    /* the view's name bar runs past the block: tone ALL of its end down (B509-R1: it stopped at x=168, so a long name left "TY" bright) */
   ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the legend strip: solid, the view's own hint line must not ghost through it */
   tte_set_ink(RGB15(31, 31, 31));
 }

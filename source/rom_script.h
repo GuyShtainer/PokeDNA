@@ -103,6 +103,10 @@ uint8_t rom_script_trainer_after(const RomCtx* c, RomScriptWin* w, uint32_t tb_p
  * checkflag; *flag = its operand. Reads no flag value (the caller decides what the flag means, e.g. a daily flag). */
 bool rom_script_daily_gate(const RomCtx* c, RomScriptWin* w, uint32_t script, uint16_t* flag);
 
+/* B509-R1: the length in bytes of the command at `pc` (opcode `op` already read), operands included; -1 for an opcode no
+ * walker can step over (0xE3.. and an unknown trainerbattle type). The one table every walker shares (rom_gift.c's copy is gone). */
+int rom_script_cmd_len(const RomCtx* c, RomScriptWin* w, uint32_t pc, uint8_t op);
+
 /* Window-routed ROM read of n bytes at addr (any n; n > 32 bypasses the window). */
 bool rom_script_win_read(const RomCtx* c, RomScriptWin* w, uint32_t addr, void* dst, uint32_t n);
 

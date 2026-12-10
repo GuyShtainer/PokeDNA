@@ -45,6 +45,9 @@ mlc = T["rom_maplist.c"]
 check("extras_row(&out[n], map_index, i, g[k].flag, ML_C_GIFT, text, grp);" in mlc and "rom_gift_flag_ok(c->kind, g[k].flag, o->flag_id)" in mlc,
       "extras: the row's flag is the gift flag (never the hide flag), and passes rom_gift_flag_ok")
 
+check("k_len" not in T["rom_gift.c"] and "rom_script_cmd_len(c, w, p->pc, op)" in T["rom_gift.c"], "B509-R1: rom_gift.c walks with rom_script.c's one opcode-length table (no copy)")
+check("noinline)) walk_path(" in T["rom_gift.c"] and "noinline)) extras_object(" in mlc and "noinline)) extras_map(" in mlc, "B509-R1: the frame cap (160 B): the walker and the extras builders stay out of line")
+
 C_CC = ["source/rom_script.c", "source/rom_map.c", "source/rom_trainer.c", "source/rom_maplist.c", "source/rom_gift.c",
         "source/obj_group.c", "source/ml_tabs.c", "source/data_tables.c", "source/gen3_flags.c", "source/gen3_items.c"]
 G = "rom_gift.c"
