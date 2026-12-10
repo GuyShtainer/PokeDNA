@@ -196,7 +196,182 @@ def cmd_days(args: list) -> int:
     return 0
 
 
-COMMANDS = {"dailyq": cmd_dailyq, "merchant": cmd_merchant, "days": cmd_days}
+EWRAM = 0x02000000
+EWRAM_LEN = 0x40000
+
+
+class Panel:
+    """The delta-artless Crystal image booted in mGBA (PokeDNA side), driven to the map panel through gb_shots.Session."""
+
+    def __init__(self, sav: Path, out: Path, tag: str) -> None:
+        import subprocess
+        import gb_shots
+        import dgb_shots
+        self.gs, self.ds = gb_shots, dgb_shots
+        out.mkdir(parents=True, exist_ok=True)
+        self.out, self.tag = out, tag
+        img = out / f"{tag}_Crystal.gba"
+        r = subprocess.run([sys.executable, str(HERE / "fuse_gb.py"), str(ROOT / "pokedna-delta-artless.gba"),
+                            str(CORPUS / "Crystal.gbc"), str(sav), "-o", str(img), "--force"],
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit("fuse failed: " + r.stderr[-400:])
+        cm, im = gb_shots.load_mgba()
+        self.s = gb_shots.Session(cm, im, img, out, tag + "_")
+        dgb_shots.boot_to_gb_session(self.s, img, which="crystal")
+
+    def shot(self, name: str, cap: str) -> None:
+        self.s.shot(name, cap, allow_same=True)
+
+    def open_panel(self) -> None:
+        s, big, cold = self.s, self.gs.BIG_SETTLE, self.ds.GB_ART_COLD_SETTLE
+        s.tap("START", settle=big)
+        s.press_n("DOWN", 16, settle=self.gs.SETTLE)
+        s.tap("A", settle=cold)
+        s.tap("A", settle=cold)
+        s.run(3000)
+        s.tap("START", settle=2)
+        s.run(2200)                             # the panel's first open scans the ROM (b509_shots PANEL_FIRST)
+
+    def key(self, k: str, n: int = 1, settle: int = 40) -> None:
+        for _ in range(n):
+            self.s.tap(k, settle=settle)
+
+    def ewram(self) -> bytes:
+        m = self.s.core.memory.u8
+        return bytes(m[EWRAM + i] for i in range(EWRAM_LEN))
+
+    def find_images(self, sav: bytes) -> list:
+        """EWRAM offsets of the resident save image and its pristine copy (both equal to the loaded .sav before a flip)."""
+        probe = sav[0x2008:0x2048]
+        ram = self.ewram()
+        hits, at = [], ram.find(probe)
+        while at >= 0:
+            hits.append(at - 0x2008)
+            at = ram.find(probe, at + 1)
+        return hits
+
+    def image(self, base: int, n: int = 0x8000) -> bytes:
+        m = self.s.core.memory.u8
+        return bytes(m[EWRAM + base + i] for i in range(n))
+
+
+def diff_lines(a: bytes, b: bytes) -> list:
+    return [f"0x{i:04X}: {x:02X} -> {y:02X}" for i, (x, y) in enumerate(zip(a, b)) if x != y]
+
+
+def cmd_panel(args: list) -> int:
+    """Explore: warp to map G N at block (BX,BY), open the panel, one frame per row of THIS MAP."""
+    g, n, bx, by = args[:4]
+    out = PROOFS / f"panel_{g}_{n}"
+    warped = out / "warped.sav"
+    out.mkdir(parents=True, exist_ok=True)
+    surgery(CORPUS / "Crystal.sav", warped, [["warp2x", g, n, bx, by]])
+    p = Panel(warped, out, "p")
+    p.open_panel()
+    p.shot("00_panel", f"Crystal {g}.{n}: panel, People, this map")
+    for i in range(int(args[4]) if len(args) > 4 else 6):
+        p.key("DOWN")
+        p.shot(f"r{i + 1:02d}", f"row {i + 1}")
+    return 0
+
+
+def flip_in_panel(p: "Panel", base_sav: bytes, downs: int, taps: int, tag: str) -> tuple:
+    """Open the panel, DOWN x`downs`, A x`taps` (CAUTION, confirm).  Returns (before image, after image, hits)."""
+    p.open_panel()
+    p.shot(f"{tag}_00_panel", f"{tag}: panel, People, this map")
+    p.key("DOWN", downs)
+    p.shot(f"{tag}_01_row", f"{tag}: the row (selected, detail line)")
+    hits = [h for h in p.find_images(base_sav) if p.image(h) == base_sav]   # the probe also matches the backup copy, shifted
+    before = {h: p.image(h) for h in hits}
+    for i in range(taps):
+        p.key("A", settle=90)
+        p.shot(f"{tag}_{2 + i:02d}_after_A{i + 1}", f"{tag}: after A press {i + 1}")
+    after = {h: p.image(h) for h in hits}
+    changed = [h for h in hits if before[h] != after[h]]
+    print(tag, "image copies at", [hex(h) for h in hits], "changed:", [hex(h) for h in changed])
+    if not changed:
+        raise SystemExit(f"{tag}: no resident image copy changed")
+    return before[changed[0]], after[changed[0]], hits
+
+
+def cmd_once(args: list) -> int:
+    """Step 4: Route 32 plain ONCE row (Person 8, 'given'): control, panel flip (diff of the resident image), re-give."""
+    bx, by, face = (args + ["5", "41", "RIGHT"])[:3]
+    out = PROOFS / "once"
+    warped = out / "warped.sav"
+    out.mkdir(parents=True, exist_ok=True)
+    surgery(CORPUS / "Crystal.sav", warped, [["warp2x", "10", "1", "5", "10"]])   # the panel opens here (not at 5,41)
+    base = warped.read_bytes()
+    p = Panel(warped, out, "flip")
+    before, after, _ = flip_in_panel(p, base, 2, 3, "flip")
+    (out / "image_before.sav").write_bytes(before)
+    (out / "image_after.sav").write_bytes(after)
+    print("pristine image == warped sav:", before == base)
+    for d in diff_lines(before, after):
+        print("DIFF", d)
+    # The resident image carries the flag change with STALE checksums (gbs_finish runs only at the close, which the
+    # delta vehicle then refuses), so the surgery tool (gbs_open) will not read it.  Rebuild the same change through the
+    # repo's own gbfl_set + gbs_finish and prove it equals the panel's diff apart from the two checksum words.
+    d = [(i, a_, b_) for i, (a_, b_) in enumerate(zip(before, after)) if a_ != b_]
+    main = [x for x in d if 0x2009 <= x[0] <= 0x2B82][0]
+    flag = (main[0] - 0x2600) * 8 + ((main[1] ^ main[2]).bit_length() - 1)
+    val = "1" if main[2] > main[1] else "0"
+    fixed = out / "after_fixed.sav"
+    surgery(warped, fixed, [["flagset", str(flag), val]])
+    fx = diff_lines(base, fixed.read_bytes())
+    print(f"event flag {flag} -> {val}; flagset result differs from the base at:", fx)
+    print("panel diff (image after - before) as sets:", sorted(set(diff_lines(before, after))))
+    for tag, src in (("control", warped), ("regive", fixed)):
+        placed = out / f"{tag}_placed.sav"
+        surgery(src, placed, [["warp2x", "10", "1", bx, by]])
+        c = Crystal(placed.read_bytes(), out, tag)
+        c.continue_game()
+        print(tag, "pos", c.mem_pos())
+        for line in c.talk(face, presses=6):
+            print("   ", line)
+        if tag == "regive":
+            print("   save:", c.save_in_game())
+            for dl in diff_lines(placed.read_bytes(), c.sram()):
+                print("SAVEDIFF", dl)
+    return 0
+
+
+
+def cmd_locate(args: list) -> int:
+    """Panel row N (0-based) of Route 32: START = go there, A = place dialog names the block of the person."""
+    out = PROOFS / "locate"
+    warped = out / "warped.sav"
+    out.mkdir(parents=True, exist_ok=True)
+    surgery(CORPUS / "Crystal.sav", warped, [["warp2x", "10", "1", "5", "10"]])
+    p = Panel(warped, out, "loc")
+    p.open_panel()
+    p.key("DOWN", int(args[0]))
+    p.key("START", settle=600)
+    p.shot("01_there", "START: the map view on the selected row")
+    p.key("A", settle=90)
+    p.shot("02_dialog", "A in the map view: the place dialog names the cell")
+    return 0
+
+
+def cmd_daily(args: list) -> int:
+    """Step 3 (panel half only): Route 35 gate, the DAILY row (bug contest, bit 1): A = mark given; diff of the resident image."""
+    taps = int(args[0]) if args else 1
+    out = PROOFS / "daily"
+    warped = out / "warped.sav"
+    out.mkdir(parents=True, exist_ok=True)
+    surgery(CORPUS / "Crystal.sav", warped, [["warp2x", "10", "15", "2", "2"]])
+    base = warped.read_bytes()
+    p = Panel(warped, out, "dly")
+    before, after, _ = flip_in_panel(p, base, 3, taps, "dly")
+    print("pristine image == warped sav:", before == base, "; daily bytes before", before[0x27AC:0x27AE].hex(),
+          "after", after[0x27AC:0x27AE].hex())
+    for d in diff_lines(before, after):
+        print("DIFF", d)
+    return 0
+
+
+COMMANDS = {"daily": cmd_daily, "locate": cmd_locate, "once": cmd_once, "panel": cmd_panel, "dailyq": cmd_dailyq, "merchant": cmd_merchant, "days": cmd_days}
 
 
 def main(argv=None) -> int:
@@ -209,3 +384,4 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
