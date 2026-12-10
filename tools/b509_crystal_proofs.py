@@ -177,12 +177,26 @@ def cmd_merchant(args: list) -> int:
         c = Crystal(sav.read_bytes(), out, tag)
         c.continue_game()
         print(tag, "daily", c.daily().hex(), "pos", c.mem_pos())
-        for line in c.talk("DOWN:1,RIGHT", presses=5):
+        for line in c.talk("UP", presses=6):
             print("   ", line)
     return 0
 
 
-COMMANDS = {"dailyq": cmd_dailyq, "merchant": cmd_merchant}
+def cmd_days(args: list) -> int:
+    """One frame per weekday (lock clear, player one step below-left of the merchant's tile): is the merchant there?"""
+    out = PROOFS / "days"
+    out.mkdir(parents=True, exist_ok=True)
+    base = PROOFS / "dailyq" / "underground.sav"
+    for d in range(7):                    # 2026-01-04 is a Sunday
+        c = Crystal(base.read_bytes(), out, f"d{d}", datetime.datetime(2026, 1, 4 + d, 10, 0, 0))
+        c.continue_game()
+        c.g.step(16 * 1 + 2, "DOWN"); c.g.step(30)
+        c.shot("here")
+        print("weekday", d, "(0=Sun) daily", c.daily().hex(), "pos", c.mem_pos())
+    return 0
+
+
+COMMANDS = {"dailyq": cmd_dailyq, "merchant": cmd_merchant, "days": cmd_days}
 
 
 def main(argv=None) -> int:
