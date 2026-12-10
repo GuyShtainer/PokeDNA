@@ -210,6 +210,8 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
           int kd = gbml2_row_kind(&g, &L, r);
           if (kd < 0 || kd > 12) bad++; else kinds[kd]++;
           GbGift gf; if (rgm2_gift_walk(&g, &ev, (uint8_t)r->idx, crystal, &gf) && gf.dirty) dirty_rows++;
+          MlRow forged = *r; forged.flag = (uint16_t)(r->flag ^ 1u);   /* the flip's re-check must see the row's OWN flag in the script */
+          if (gbml2_row_kind(&g, &L, &forged) != ML_SW_NO_GIFT) bad++;
         } else { nfixed++; if (fl != 0xFFFFu) bad++; }
       }
       total += ne;
