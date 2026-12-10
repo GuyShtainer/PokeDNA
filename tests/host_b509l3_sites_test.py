@@ -36,20 +36,36 @@ check("if (!m->started) {" in ml and "m->flt[l].where = ML_WHERE_MAP;" in ml and
 check("void maplist_visit_reset(void) { memset(&s_ml, 0, sizeof s_ml); }" in ml, "a new visit forgets filters and the started flag")
 check("maplist_visit_reset();" in T["pdna_map.c"], "map_view starts a visit fresh")
 check("m->flt[list].kind = 0;" in ml, "the full-screen lists drop a panel tab's People group")
-check("if (kind >= ML_SW_EXPLAIN_FROM) { dlg_text(&d, kind, 0);" in ml, "explain kinds (incl. FIXED) show their text and never flip")
+check("if (kind >= ML_SW_EXPLAIN_FROM) { dlg_text(&d, kind, 0, false);" in ml, "explain kinds (incl. FIXED) show their text and never flip")
 check("if (kind == ML_SW_GIFT_MON) {" in ml and "PDNA_ML_DLG_SURE_T" in ml, "a Pokemon gift gets a second confirm")
 gb = T["pdna_gbmap.c"]
 check("gb1p_erase, gb1p_put };" in gb, "Gen 1 panel env: erase then put, in struct order")
 check("gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);" in gb and "ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));" in gb, "Gen 1 panel dims the 128x144 block and solids the legend strip only")
 
-check("gbscr_dim_rect(PDNA_A2_DIM_W, 0, 240, 16, 2);" in gb, "B509-R1: Gen 1 tones the whole top row right of the block (x1 = 240), not just to x=168")
+def fn(f, sig):
+    i = T[f].index(sig)
+    return T[f][i:T[f].index("\n}\n", i)]
+
+
+e1, e2, fol = fn("pdna_gbmap.c", "static void gb1p_erase("), fn("pdna_gbmap2.c", "static void gb2p_erase("), fn("pdna_map.c", "static int mlp_follow(")
+HDR = "ui_fill_rect(0, 0, 240, 16, RGB15(1, 2, 4));"
+check(HDR in e1 and "gbscr_dim_rect(PDNA_A2_DIM_W, 0, 240, 16, 2);" not in gb, "B509-F1 F5: Gen 1 fills the header strip (0,0,240,16) solid; the dimmed name bar is gone")
+check("if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);" in e1 and "if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);" in e2, "B509-F1 F6: both GB hooks keep the chooser's full-screen dim (h->wide)")
+check("gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);" in e2 and HDR in e2 and "ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));" in e2
+      and "ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));" in e2 and "112, 128" not in e2,
+      "B509-F1 F4: Gen 2 erase is the A2 shape (128x144 block, key column, header strip, legend strip), not the pre-A2 112x128")
+check("map_switch(" in fol and "mlp_ink_setup(0);" in fol[fol.index("map_switch("):] and "mgfx_fp_capture(" in fol[fol.index("map_switch("):] and "mlp_win(1);" in fol[fol.index("map_switch("):],
+      "B509-F1 F1: mlp_follow re-sets the panel ink, capture and windows after a map switch")
+cs = fn("pdna_gbmap2.c", "static bool gbmap2_colour_setup(")
+check("if (!st->colour.ok && !rgm2_colour_open(&st->colour," in cs, "B509-F1 F2: gbmap2_colour_setup scans the ROM once per session (guarded by colour.ok)")
+check("d->line[2] = done ? PDNA_ML_DLG_DAILY_3 : PDNA_ML_DLG_DAILY_3M;" in T["pdna_maplist.c"] and "ml_dlg_yes(d->title, d->yesno)" in T["pdna_maplist.c"],
+      "B509-F1 F7: the daily dialog picks its line by the row's state; the prompt line comes from ml_dlg_yes")
 g2 = T["pdna_gbmap2.c"]
 check("gb2p_erase, gb2p_put };" in g2, "B509-R1: Gen 2 panel env: erase then put, in struct order (Gold/Crystal draw the A2 colours)")
 check("void pdna_gbmap_gen2(GbSession* s, bool can_edit) {" in g2 and "maplist_visit_reset();" in g2[g2.index("void pdna_gbmap_gen2(GbSession* s, bool can_edit) {"):][:1800],
       "B509-R1: a Gen 2 map visit starts with maplist_visit_reset()")
 
 MUTANTS = {
-    "gb1-top-row-strip-stops-at-168": ("pdna_gbmap.c", "gbscr_dim_rect(PDNA_A2_DIM_W, 0, 240, 16, 2);", "gbscr_dim_rect(PDNA_A2_DIM_W, 0, 168, 16, 2);"),
     "gb2-env-put-in-erase-slot": ("pdna_gbmap2.c", "gb2p_erase, gb2p_put };", "gb2p_erase, 0, gb2p_put };"),
     "gb2-visit-never-resets": ("pdna_gbmap2.c", "  maplist_visit_reset();                           /* B509-R1", "  /* B509-R1"),
     "flip-ignores-read-only": ("pdna_map.c", "  if (!app_can_edit()) return false;                 /* M8", "  /* M8"),
@@ -64,6 +80,12 @@ MUTANTS = {
     "fixed-opens-the-flip": ("pdna_maplist.c", "if (kind >= ML_SW_EXPLAIN_FROM) {", "if (kind > ML_SW_FIXED) {"),
     "gift-mon-one-confirm": ("pdna_maplist.c", "if (kind == ML_SW_GIFT_MON) {", "if (0) {"),
     "gb1-env-put-in-erase-slot": ("pdna_gbmap.c", "gb1p_erase, gb1p_put };", "gb1p_erase, 0, gb1p_put };"),
+    "follow-loses-ink": ("pdna_map.c", "  mlp_ink_setup(0);                                /* map_switch -> mgfx_load", "  /* map_switch -> mgfx_load"),
+    "colour-rescans": ("pdna_gbmap2.c", "if (!st->colour.ok && !rgm2_colour_open(", "if (!rgm2_colour_open("),
+    "gb2-erase-pre-a2": ("pdna_gbmap2.c", "gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);", "gbscr_dim_rect(0, 0, 112, 128, 1);"),
+    "gb1-header-dimmed": ("pdna_gbmap.c", "ui_fill_rect(0, 0, 240, 16, RGB15(1, 2, 4));", "gbscr_dim_rect(0, 0, 240, 16, 2);"),
+    "gb1-wide-lost": ("pdna_gbmap.c", "if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);   /* the chooser", "if (0) gbscr_dim_rect(0, 0, 240, 160, 3);   /* the chooser"),
+    "daily-text-ignores-state": ("pdna_maplist.c", "d->line[2] = done ? PDNA_ML_DLG_DAILY_3 : PDNA_ML_DLG_DAILY_3M;", "d->line[2] = PDNA_ML_DLG_DAILY_3;"),
     "gb1-dims-the-whole-screen": ("pdna_gbmap.c", "gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);", "gbscr_dim_rect(0, 0, 240, 160, 1);"),
 }
 if "--mutants" in sys.argv:
