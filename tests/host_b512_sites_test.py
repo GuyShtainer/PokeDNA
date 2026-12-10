@@ -99,28 +99,100 @@ def mutants(T):
     M["return inside the borrow"] = sub("mf", "  if (!app_box_swap_canary_ok())", "  if (!sb1) return;\n  if (!app_box_swap_canary_ok())")
     M["siprintf in the PC read loop"] = sub("mf", "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  for (int i = 0; i < MF_PC_RECS; i++)",
                                             "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  char q[8];\n  for (int i = 0; i < MF_PC_RECS; i++) { siprintf(q, \"%d\", i); }\n  for (int i = 0; i < MF_PC_RECS; i++)")
-    M["scan_dir in pdna_mirfind_sav.c"] = sub("sav", "  return 0;   /* no other", "  scan_dir(0);\n  return 0;   /* no other")
+    M["scan_dir in pdna_mirfind_sav.c"] = sub("sav", "  total = sv_count(", "  scan_dir(0);\n  total = sv_count(")
     M["browse_pick_x in pdna_mirfind.c"] = sub("mf", "static int mf_unowned(", "static void mf_x(void) { browse_pick_x(); }\nstatic int mf_unowned(")
     M["Bank dirty guard removed"] = sub("mf", "pdna_bank_has_dirty() ? 0u : 1u", "1u")
     M["Bank walk ungated"] = sub("mf", "  if (s->bank_on) mf_walk_bank(s, MF_MODE_COLLECT);", "  mf_walk_bank(s, MF_MODE_COLLECT);")
     M["owner pass walks a dirty Bank"] = sub("mf", "s->bank_on) mf_walk_bank(s, MF_MODE_OWNERS)", "1) mf_walk_bank(s, MF_MODE_OWNERS)")
     M["pdna_bank_has_dirty always false"] = sub("bank", "bool pdna_bank_has_dirty(void) { return g_dirty; }", "bool pdna_bank_has_dirty(void) { return false; }")
     M["static buffer added"] = sub("mf", "static void mf_vsync(void)", "static uint8_t mf_buf[16];\nstatic void mf_vsync(void)")
-    M["EWRAM_BSS added"] = sub("sav", "int mf_sav_walk(", "EWRAM_BSS int mf_z;\nint mf_sav_walk(")
+    M["EWRAM_BSS added"] = sub("sav", "int __attribute__((noinline)) mf_sav_walk(", "EWRAM_BSS int mf_z;\nint __attribute__((noinline)) mf_sav_walk(")
     M["arena assert removed"] = sub("mf", "_Static_assert(sizeof(MfState) <= APP_BOX_SWAP_ACQUIRE_BYTES", "_Static_assert(1")
     return {k: v for k, v in M.items() if v is not None}
 
 
+# ---------------------------------------------------------------- L3b: the other-saves walker (pdna_mirfind_sav.c)
+DRAW = r"\b(ui_\w+|siprintf|sprintf|snprintf|msg_wait|app_confirm|log_line|key_poll|VBlankIntrWait|sv_progress|mf_draw\w*)\("
+WRITE = r"\b(f_write|f_unlink|f_rename|f_mkdir|f_truncate|f_sync|f_expand|f_putc|f_puts|f_printf|f_chmod|f_utime|f_forward|f_mkfs|f_setlabel|sf_write\w*|sf_save\w*|sf_backup\w*|sf_copy|FA_WRITE|FA_CREATE_\w+|FA_OPEN_APPEND|FA_OPEN_ALWAYS)\b"
+
+
+def checks_l3b(T):
+    """L3b pins on pdna_mirfind_sav.c. Return (name, ok) pairs."""
+    out = []
+    def ck(name, ok): out.append((name, bool(ok)))
+    sav = T["sav"]
+    st = strip(sav)
+    ck("L3b: no write/create/rename/delete/mkdir call or flag anywhere in pdna_mirfind_sav.c (read-only on every cart)",
+       not re.search(WRITE, st))
+    fl, sc, se, sr, ra, cm, wk = (body(n, sav) for n in ("sv_file", "sv_scan", "sv_section", "sv_rec", "sv_read_at", "sv_commit", "mf_sav_walk"))
+    ck("L3b: the walker bodies were found", all((fl, sc, se, sr, ra, cm, wk)))
+    o, c = fl.find("f_open("), fl.find("f_close(")
+    ck("L3b: sv_file opens, scans, closes in that order", 0 <= o < fl.find("sv_scan(") < c)
+    ck("L3b: no drawing/log/key call in sv_file", not re.search(DRAW, fl))
+    ck("L3b: no drawing/log/key call in anything sv_file reaches (sv_scan, sv_section, sv_rec, sv_read_at)",
+       not any(re.search(DRAW, b) for b in (sc, se, sr, ra)))
+    ck("L3b: the progress line is drawn in mf_sav_walk before sv_file, and nowhere else",
+       0 <= wk.find("sv_progress(") < wk.find("sv_file(") and len(re.findall(r"\bsv_progress\(", st)) == 2)
+    ck("L3b: sv_commit is called only after the close and only if every section held",
+       re.search(r"ok = sv_scan\(s, mode, &nk\);\n\s*\(void\)f_close\(&s->sav\.f\);\n\s*if \(ok\) sv_commit\(s, mode, nk\);", fl) is not None
+       and len(re.findall(r"\bsv_commit\(", st)) == 2)
+    ck("L3b: a failed section aborts the file (sv_scan returns false, sv_section checks the checksum)",
+       "if (!sv_section(s, mode, nk, slot, sv_id(k))) return false;" in sc and "if (!ss_section_ok(s->work)) return false;" in se)
+    ck("L3b: only sv_commit touches the bitmap, the count and the owner arrays",
+       st.count("mirage_bm_add(") == 1 and "mirage_bm_add(" in cm and "s->bm" not in sr + se + sc + fl
+       and "own_kind[i] =" not in sr + se and "s->count" not in sr + se + sc + fl)
+    ck("L3b: the folder is the open save's (app_current_save_path), never g_cwd",
+       "app_current_save_path()" in body("sv_dirname", sav) and "g_cwd" not in st)
+    ck("L3b: cap 24 files (SV_MAX_FILES, in the count loop)", re.search(r"#define SV_MAX_FILES 24\b", st) is not None
+       and "n < SV_MAX_FILES && sv_next(" in body("sv_count", sav))
+    el = body("sv_eligible", sav)
+    ck("L3b: Gen-3 size gate (>= 0x1C000: Game Boy saves skipped)", re.search(r"#define SV_MIN_SIZE\s+0x1C000u", st) is not None
+       and "c->fi.fsize < SV_MIN_SIZE) return false;" in el)
+    ck("L3b: only .sav files", '".sav"' in el)
+    ck("L3b: the open save is skipped by path", re.search(r"return !\(open_path && sv_ci_eq\(c->path, open_path\)\);", el) is not None)
+    ck("L3b: nothing is allocated outside the arena (no static storage, no malloc)", not re.search(r"\b(malloc|calloc|realloc)\(", st))
+    return out
+
+
+def mutants_l3b(T):
+    def sub(k, a, b, n=1):
+        assert T[k].count(a) >= 1, (k, a)
+        U = dict(T); U[k] = T[k].replace(a, b, n); return U
+    M = {}
+    M["L3b write: f_unlink in sv_file"] = sub("sav", "  (void)f_close(&s->sav.f);", "  (void)f_close(&s->sav.f);\n  (void)f_unlink(s->sav.path);")
+    M["L3b write: FA_WRITE open"] = sub("sav", "f_open(&s->sav.f, s->sav.path, FA_READ)", "f_open(&s->sav.f, s->sav.path, FA_READ | FA_WRITE)")
+    M["L3b write: f_mkdir in the walk"] = sub("sav", "  total = sv_count(", "  (void)f_mkdir(\"/x\");\n  total = sv_count(")
+    M["L3b draw: ui_text in sv_section"] = sub("sav", "  if (!ss_section_ok(s->work)) return false;", "  ui_text(0, 0, 0, \"x\");\n  if (!ss_section_ok(s->work)) return false;")
+    M["L3b draw: siprintf in sv_rec"] = sub("sav", "  uint16_t key;\n  uint8_t* st = sv_stage(s);", "  uint16_t key; char q[4]; siprintf(q, \"%d\", box);\n  uint8_t* st = sv_stage(s);")
+    M["L3b draw: progress between open and close"] = sub("sav", "  ok = sv_scan(s, mode, &nk);", "  sv_progress(&s->sav, 1, 1);\n  ok = sv_scan(s, mode, &nk);")
+    M["L3b draw: progress inside sv_scan"] = sub("sav", "  int slot = ss_pick_slot(c->ft);", "  sv_progress(c, 1, 1);\n  int slot = ss_pick_slot(c->ft);")
+    M["L3b commit unconditional"] = sub("sav", "  if (ok) sv_commit(s, mode, nk);", "  sv_commit(s, mode, nk);")
+    M["L3b commit before the close"] = sub("sav", "  ok = sv_scan(s, mode, &nk);\n  (void)f_close(&s->sav.f);\n  if (ok) sv_commit(s, mode, nk);",
+                                           "  ok = sv_scan(s, mode, &nk);\n  if (ok) sv_commit(s, mode, nk);\n  (void)f_close(&s->sav.f);")
+    M["L3b section checksum check removed"] = sub("sav", "  if (!ss_section_ok(s->work)) return false;\n", "")
+    M["L3b sv_scan ignores a failed section"] = sub("sav", "    if (!sv_section(s, mode, nk, slot, sv_id(k))) return false;", "    (void)sv_section(s, mode, nk, slot, sv_id(k));")
+    M["L3b bitmap written straight from sv_rec"] = sub("sav", "  if (mode == MF_MODE_COLLECT) {\n    if (*nk >= SV_MAX_KEYS) return;", "  if (mode == MF_MODE_COLLECT) {\n    (void)mirage_bm_add(s->bm, key);\n    if (*nk >= SV_MAX_KEYS) return;")
+    M["L3b owner set straight from sv_rec"] = sub("sav", "    e[0] = 1; e[1] = (uint8_t)box;", "    s->own_kind[i] = MF_OWN_SAV;\n    e[0] = 1; e[1] = (uint8_t)box;")
+    M["L3b folder from g_cwd"] = sub("sav", "const char* p = app_current_save_path();\n  int last", "const char* p = g_cwd;\n  int last")
+    M["L3b cap 240"] = sub("sav", "#define SV_MAX_FILES 24", "#define SV_MAX_FILES 240")
+    M["L3b cap loop unbounded"] = sub("sav", "while (n < SV_MAX_FILES && sv_next(c)) n++;", "while (sv_next(c)) n++;")
+    M["L3b GB size gate lowered"] = sub("sav", "#define SV_MIN_SIZE  0x1C000u", "#define SV_MIN_SIZE  0x1000u")
+    M["L3b GB size gate removed"] = sub("sav", "  if (c->fi.fsize < SV_MIN_SIZE) return false;", "")
+    M["L3b open save not skipped"] = sub("sav", "return !(open_path && sv_ci_eq(c->path, open_path));", "return open_path != 0;")
+    M["L3b any extension"] = sub("sav", 'sv_ci_eq(nm + n - 4u, ".sav")', 'sv_ci_eq(nm + n - 4u, nm + n - 4u)')
+    return M
+
+
 def main():
     T = load()
-    base = checks(T)
+    base = checks(T) + checks_l3b(T)
     fails = 0
     for n, ok in base:
         print(f"  {n} {'ok' if ok else 'FAIL'}")
         fails += 0 if ok else 1
     if "--mutants" in sys.argv:
-        for name, U in mutants(T).items():
-            red = [n for n, ok in checks(U) if not ok]
+        for name, U in {**mutants(T), **mutants_l3b(T)}.items():
+            red = [n for n, ok in checks(U) + checks_l3b(U) if not ok]
             print(f"  mutant [{name}]: {'RED (' + red[0] + ')' if red else 'SURVIVED'}")
             fails += 0 if red else 1
     print(f"host_b512_sites_test: {'PASS' if not fails else 'FAIL'} ({len(base)} pins)")

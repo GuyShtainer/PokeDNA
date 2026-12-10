@@ -157,6 +157,7 @@ static void __attribute__((noinline)) mf_draw(const MfState* s, const uint8_t* s
   }
   if (!s->bank_on) ui_text(6, 141, UI_DIM, "Bank skipped: unsaved edits");
   ui_text(4, 152, UI_DIM, "SEL +saves  B back");
+  if (s->sav_skip) { char b[16]; siprintf(b, "%d skipped", (int)s->sav_skip); ui_text(160, 152, UI_DIM, b); }
 }
 
 static int mf_mode(const MfState* s, bool clock_on) {

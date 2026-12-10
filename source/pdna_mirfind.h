@@ -13,8 +13,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "ff.h"
 #include "gen3_mirage.h"
 #include "gen3_mon.h"
+#include "gen3_savscan.h"
 
 enum { MF_OWN_NONE = 0, MF_OWN_PARTY = 1, MF_OWN_PC = 2, MF_OWN_BANK = 3, MF_OWN_SAV = 4 };
 enum { MF_MODE_COLLECT = 0, MF_MODE_OWNERS = 1 };   /* walker modes, shared with mf_sav_walk */
@@ -22,6 +24,18 @@ enum { MF_MODE_COLLECT = 0, MF_MODE_OWNERS = 1 };   /* walker modes, shared with
 #define MF_NAME_BYTES 11u     /* a nickname is at most 10 characters + NUL */
 #define MF_SAVNAME_BYTES 24u
 #define MF_WORK_BYTES 5120u   /* scratch for the other-save walker (one 4,096 B sector + staging) */
+
+/* L3b: the other-save walker's file-system state (FIL, DIR, FILINFO, footers, PC cursor, paths), kept in the arena so
+ * the walker's frames stay small. Only pdna_mirfind_sav.c touches it. */
+typedef struct {
+  FIL        f;
+  DIR        dir;
+  FILINFO    fi;
+  SsFoot     ft[2][14];
+  SsPcCursor pc;
+  char       dirp[160];
+  char       path[200];
+} MfSavCtx;
 
 typedef struct {
   uint8_t   bm[MIRAGE_BM_BYTES];                      /* the key bitmap (collect fills it)                     */
@@ -41,6 +55,9 @@ typedef struct {
   uint8_t   pad[3];
   uint8_t   work[MF_WORK_BYTES];                      /* other-save walker scratch (L3b)                        */
   PkMon     mon;                                      /* decode staging for a nickname (keeps frames small)     */
+  uint8_t   sav_skip;                                 /* L3b: other saves that failed a check (torn/unsigned)   */
+  uint8_t   sav_pad[3];
+  MfSavCtx  sav;                                      /* L3b: appended at the END, nothing else moved           */
 } MfState;
 
 /* Run the finder screen until B. `pc` is the reassembled PC storage (g_pc); sb1/sb2 the live save blocks. */
