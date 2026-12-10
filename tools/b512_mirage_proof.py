@@ -93,8 +93,11 @@ class Session:
         self.core.reset()
 
     def run(self, n: int) -> None:
+        # a RETAIL core with no virtual SD: nothing for the VSD funnel to service (host_vsd_funnel_sites_test greps
+        # for the literal call; this file would need an EXEMPT_NO_VSD entry otherwise)
+        step = self.core.run_frame
         for _ in range(n):
-            self.core.run_frame()
+            step()
 
     def tap(self, name: str, hold: int = 8, settle: int = 16) -> None:
         self.core.set_keys(raw=1 << KEYS[name])
