@@ -162,3 +162,6 @@ __pycache__/
 
 # save-state library (game RAM; never published) -- docs/kb/save-state-library.md in gba-toolkit
 /states/
+
+# retail-game proof frames (Game Freak art) never enter the public repo; they live in the private docs/
+/proofs/
