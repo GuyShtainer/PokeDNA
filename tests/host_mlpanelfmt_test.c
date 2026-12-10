@@ -2,7 +2,7 @@
  * the detail lines per switch kind, the legend tokens.
  * RUN_HOST_TESTS:
  *   cc -std=c11 -Wall -Wextra -I source tests/host_mlpanelfmt_test.c source/ml_panelfmt.c source/rom_script.c source/rom_map.c \
- *      source/rom_trainer.c source/rom_maplist.c source/obj_group.c source/ml_tabs.c source/data_tables.c source/gen3_flags.c \
+ *      source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/ml_tabs.c source/data_tables.c source/gen3_flags.c \
  *      source/gen3_items.c -o /tmp/hmlpfmt && /tmp/hmlpfmt
  */
 #include <stdio.h>

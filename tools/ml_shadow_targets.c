@@ -3,7 +3,7 @@
  * "k G.N x y flag set shown_gfx G hidden_gfx G": the row index the chain presses DOWN to, and the tile the HUD then reads. Values come from the ROM and
  * the save, not from the code under test.
  *   cc -std=c11 -Wall -Wextra -I source tools/ml_shadow_targets.c source/rom_script.c source/rom_map.c source/rom_trainer.c \
- *      source/rom_maplist.c source/data_tables.c source/gen3_flags.c source/gen3_items.c source/gen3_save.c -o /tmp/mlshadow \
+ *      source/rom_maplist.c source/rom_gift.c source/data_tables.c source/gen3_flags.c source/gen3_items.c source/gen3_save.c -o /tmp/mlshadow \
  *      && /tmp/mlshadow <rom.gba> <save.sav> */
 #include <stdio.h>
 #include <stdint.h>

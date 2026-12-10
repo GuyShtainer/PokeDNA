@@ -7,7 +7,7 @@
  * usage: maplist_fixture IN.sav RICK.sav POTION.sav [RICK_BEFORE.sav POTION_BEFORE.sav]
  * The optional BEFORE pair is the same two warps with both flags SET (the 'before' of each shot pair).
  * build: cc -std=c11 -Wall -Wextra -I source tools/maplist_fixture.c source/gen3_save.c source/gen3_flags.c \
- *           source/gen3_warp.c source/gen3_mon.c source/data_tables.c source/rom_maplist.c source/rom_script.c \
+ *           source/gen3_warp.c source/gen3_mon.c source/data_tables.c source/rom_maplist.c source/rom_gift.c source/rom_script.c \
  *           source/rom_map.c source/rom_trainer.c source/gen3_items.c -o tmp/maplist_fixture */
 #include <stdio.h>
 #include <stdlib.h>

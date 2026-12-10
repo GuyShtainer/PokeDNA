@@ -5,7 +5,7 @@
  * A missing ROM SKIPs.
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_maplist_test.c source/rom_script.c \
- *      source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/obj_group.c source/data_tables.c \
+ *      source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/data_tables.c \
  *      source/gen3_flags.c source/gen3_items.c -o /tmp/hml && /tmp/hml <rom.gba>...
  */
 #include <stdio.h>
