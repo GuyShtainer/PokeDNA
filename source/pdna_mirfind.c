@@ -111,7 +111,9 @@ static void mf_owner_text(const MfState* s, int i, char* b) {
     case MF_OWN_PARTY: siprintf(b, "Party %d", s->own_a[i]); break;
     case MF_OWN_PC:    siprintf(b, "Box %d slot %d", s->own_a[i], s->own_b[i]); break;
     case MF_OWN_BANK:  siprintf(b, "Bank %d slot %d", s->own_a[i], s->own_b[i]); break;
-    case MF_OWN_SAV:   siprintf(b, "%.14s box %d", s->sav_owner[i], s->own_a[i]); break;
+    case MF_OWN_SAV:   /* own_a 0 = that save's party */
+      if (s->own_a[i]) siprintf(b, "%.14s box %d", s->sav_owner[i], s->own_a[i]); else siprintf(b, "%.14s party", s->sav_owner[i]);
+      break;
     default:           b[0] = 0; break;
   }
 }
