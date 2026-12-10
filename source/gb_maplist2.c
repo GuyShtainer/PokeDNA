@@ -14,7 +14,7 @@ bool gbml2_layout(GbMl2* L, uint8_t* buf, uint32_t cap) {
   uintptr_t a = (uintptr_t)buf;
   if (a & 3u) return false;
   uint32_t fixed = ((GBML2_MAX_MAPS * 3u + 3u) & ~3u) + ML_MASK_BYTES;
-  if (cap < fixed + 512u * 14u) return false;
+  if (cap < fixed + GBML2_MIN_ROWS * 14u) return false;
   uint32_t rowcap = (cap - fixed) / 14u;          /* 10 B row + two u16 index entries */
   if (rowcap > 0xFFFFu) rowcap = 0xFFFFu;
   uint32_t off = 0;
@@ -69,14 +69,29 @@ int gbml2_map_total(const RomGbMap2* g) {
   return total;
 }
 
-static bool add_row(GbMl2* L, uint16_t map, int list, uint16_t flag, uint16_t id, uint8_t idx) {
-  if (flag >= GBML2_FLAGS) { L->flag_oob++; return true; }       /* the flag is outside the save's region: dropped */
+static bool add_row_c(GbMl2* L, uint16_t map, int list, int cls, uint16_t flag, uint16_t id, uint8_t idx, uint8_t group) {
+  if (flag >= (cls == ML_C_GIFT ? GBML2_KEYS : GBML2_FLAGS)) { L->flag_oob++; return true; }   /* the key is outside the save's regions: dropped */
   if (L->nrows >= L->rowcap) return false;
   MlRow* r = &L->rows[L->nrows++];
   memset(r, 0, sizeof *r);
-  r->map = map; r->flag = flag; r->id = id; r->idx = idx;
-  r->pack = (uint8_t)((uint32_t)list | ((uint32_t)ML_C_PLAIN << 2));
+  r->map = map; r->flag = flag; r->id = id; r->idx = idx; r->spare = group;
+  r->pack = (uint8_t)((uint32_t)list | ((uint32_t)cls << 2));
   return true;
+}
+
+static bool add_row(GbMl2* L, uint16_t map, int list, uint16_t flag, uint16_t id, uint8_t idx, uint8_t group) {
+  return add_row_c(L, map, list, ML_C_PLAIN, flag, id, idx, group);
+}
+
+void gbml2_set_game(GbMl2* L, bool crystal) {
+  if (L) { L->gtab = (uint8_t)((crystal ? OG_T_CRYSTAL : OG_T_GS) + 1); L->crystal = crystal; }
+}
+
+/* The People group of object `i` (its sprite byte); one more 13-byte read, made only for the rows that become People. */
+static uint8_t people_group(const RomGbMap2* g, const GbMl2* L, const GbMap2Events* ev, uint8_t i) {
+  uint8_t b[ROM_GBMAP2_OBJ_LEN];
+  if (!L->gtab || !rgm2_object_event(g, ev, i, b)) return (uint8_t)OG_PEOPLE;
+  return (uint8_t)og_group((int)L->gtab - 1, b[0], false);
 }
 
 /* One map's events into rows. false = the rows overflowed. */
@@ -86,21 +101,26 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
     if (!rgm2_object_flag(g, ev, i, &flag, &type)) continue;
     const uint16_t own = flag;                             /* the object's own flag (the readers below clear *flag on a miss) */
     if (type == ROM_GBMAP2_TYPE_BALL) {
-      if (rgm2_itemball(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_ITEMS, flag, item, i)) return false;
+      if (rgm2_itemball(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_ITEMS, flag, item, i, 0)) return false;
     } else if (type == ROM_GBMAP2_TYPE_TRAINER) {
       if (rgm2_trainer(g, ev, i, &flag, &tg, &ti)) {
-        if (!add_row(L, mi, ML_LIST_TRAINERS, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i)) return false;
-        if (own != ROM_GBMAP2_NOFLAG && !add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;   /* the trainer's own hide flag, as Gen 3 lists it */
+        if (!add_row(L, mi, ML_LIST_TRAINERS, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i, 0)) return false;
+        if (own != ROM_GBMAP2_NOFLAG && !add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;   /* the trainer's own hide flag, as Gen 3 lists it */
       } else if (own != ROM_GBMAP2_NOFLAG) {             /* a trainer-typed object with no header (home-bank script): a person */
-        if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;
+        if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;
       }
     } else if (own != ROM_GBMAP2_NOFLAG) {
-      if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i)) return false;
+      if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;
     }
+    /* B509-L2: a script whose first test is a daily flag also gets a GIFT row on that daily key -- with or without a hide flag of
+     * its own (on Gold and Crystal all three such objects carry one: their People row stays, the daily row is a second row). */
+    uint8_t bit;
+    if (L->eng.ok && type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_daily_gate(g, &L->eng, ev, i, L->crystal, &bit) &&
+        !add_row_c(L, mi, ML_LIST_PEOPLE, ML_C_GIFT, (uint16_t)(GBML2_DAILY_BASE + bit), 0, i, people_group(g, L, ev, i))) return false;
   }
   for (uint8_t i = 0; i < ev->n_bgs; i++) {
     uint16_t flag; uint8_t item;
-    if (rgm2_hidden_item(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_HIDDEN, flag, item, i)) return false;
+    if (rgm2_hidden_item(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_HIDDEN, flag, item, i, 0)) return false;
   }
   return true;
 }
@@ -108,17 +128,19 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
 /* shared = other rows carrying the same flag. The per-flag tally borrows the two index arrays (>= 2 KB for 512+ rows). */
 static void tally_shared(GbMl2* L) {
   uint8_t* cnt = (uint8_t*)(void*)L->lrows;
-  memset(cnt, 0, GBML2_FLAGS);
+  memset(cnt, 0, GBML2_KEYS);
   for (uint16_t i = 0; i < L->nrows; i++)
     if (cnt[L->rows[i].flag] < 255u) cnt[L->rows[i].flag]++;
   for (uint16_t i = 0; i < L->nrows; i++) L->rows[i].shared = (uint8_t)(cnt[L->rows[i].flag] - 1u);
-  memset(cnt, 0, GBML2_FLAGS);
+  memset(cnt, 0, GBML2_KEYS);
 }
 
 int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int total, void* ctx), void* pctx) {
   uint16_t ptr[GBML2_MAX_GROUPS], ng = 0;
-  if (!g || !L || !L->rows || L->rowcap < 512u || !group_ptrs(g, ptr, &ng)) return -1;
+  if (!g || !L || !L->rows || L->rowcap < GBML2_MIN_ROWS || !group_ptrs(g, ptr, &ng)) return -1;
   L->nrows = 0; L->nmaps = 0; L->flag_oob = 0;
+  /* B509-L2: the engine-flag table, found once; lrows+idx (4 B per row, >= GBML2_MIN_ROWS) is the locator's scratch (the tally's, too) */
+  (void)rgm2_engine_open(g, (uint8_t*)(void*)L->lrows, (uint32_t)L->rowcap * 4u, &L->eng);
   int total = gbml2_map_total(g), done = 0;
   for (uint16_t gi = 0; gi < ng; gi++) {
     int cnt = group_maps(g, ptr, ng, gi);
@@ -141,5 +163,46 @@ int gbml2_count(const GbMl2* L, int list) {
   int n = 0;
   if (!L || !L->rows) return 0;
   for (uint16_t i = 0; i < L->nrows; i++) if (ML_ROW_LIST(&L->rows[i]) == list) n++;
+  return n;
+}
+
+int gbml2_count_kind(const GbMl2* L, int list, int kind) {
+  int n = 0;
+  if (!L || !L->rows) return 0;
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    if (ML_ROW_LIST(&L->rows[i]) != list) continue;
+    if (kind == 0 || (list == ML_LIST_PEOPLE && GBML2_ROW_GROUP(&L->rows[i]) == kind - 1)) n++;
+  }
+  return n;
+}
+
+int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more) {
+  if (more) *more = 0;
+  if (!g || !L || !L->rows || map_index < 0 || map_index >= (int)L->nmaps) return 0;
+  GbMap2Events ev;
+  if (!rgm2_events(g, L->maps[map_index].group, L->maps[map_index].num, &ev)) return 0;
+  int room = (int)L->rowcap - (int)L->nrows;
+  if (room > ML_EXTRAS_MAX) room = ML_EXTRAS_MAX;
+  int n = 0, left = 0;
+  for (uint8_t i = 0; i < ev.n_objs; i++) {
+    uint16_t flag; uint8_t type, bit;
+    if (!rgm2_object_flag(g, &ev, i, &flag, &type) || flag != ROM_GBMAP2_NOFLAG) continue;   /* a hide flag: a scanned People row already */
+    if (type == ROM_GBMAP2_TYPE_BALL || type == ROM_GBMAP2_TYPE_TRAINER) continue;
+    if (L->eng.ok && rgm2_daily_gate(g, &L->eng, &ev, i, L->crystal, &bit)) continue;   /* the whole-game GIFT row */
+    if (n >= room) { left++; continue; }
+    MlRow* r = &L->rows[L->nrows + n++];
+    memset(r, 0, sizeof *r);
+    r->map = (uint16_t)map_index; r->flag = ML_FIXED_FLAG; r->idx = i; r->spare = people_group(g, L, &ev, i);
+    r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)ML_C_FIXED << 2));
+  }
+  if (more) *more = left;
+  return n;
+}
+
+int gbml2_mask_export(const uint8_t* mask, uint16_t* out, int cap) {
+  int n = 0;
+  if (!mask) return 0;
+  for (int f = 0; f < (int)GBML2_KEYS; f++)
+    if (mask[f >> 3] & (1u << (f & 7))) { if (out && n < cap) out[n] = (uint16_t)f; n++; }
   return n;
 }

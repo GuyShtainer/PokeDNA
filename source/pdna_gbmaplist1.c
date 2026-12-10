@@ -51,6 +51,7 @@ typedef struct {
   bool            warned;        /* the CAUTION showed once this visit */
   GbMl1           L;
   uint8_t*        xmask;         /* G1L_XMASK_BYTES, carved from the end of the arena tail */
+  int             nextra;        /* B509-L2: this map's FIXED extras written in the row tail rows[nrows ..] */
   int             ln;            /* length of the open list */
   int             this_map;      /* map table index of the map the player looks at, -1 if none */
   uint8_t         cur_map;
@@ -97,6 +98,7 @@ static bool g1l_prepare(void* vc) {
   c->this_map = -1;
   for (int i = 0; i < c->L.nmaps; i++)
     if (c->L.maps[i].num == c->cur_map) { c->this_map = i; break; }
+  c->nextra = c->this_map >= 0 && c->L.nrows > 0 ? gbml1_map_extras(c->g, c->x, &c->L, c->this_map, 0) : 0;
   return c->L.nrows > 0;
 }
 
@@ -147,12 +149,17 @@ static int g1l_open_list(void* vc, int list, const MlFilter* f, const char* sear
   G1l* c = (G1l*)vc;
   MlFilter all = *f;
   all.show = ML_SHOW_ALL;                                  /* Show is applied below, with each row's own region */
+  const int kind = all.kind;
+  all.kind = 0;                                            /* B509: the group is MlRow.spare here (pack bits 5-7 are the flag region): applied below */
   MlFilterEnv env = { g1l_flag, c };
-  int n = ml_filter(c->L.rows, c->L.nrows, list, &all, c->this_map, &env, c->L.lrows, c->L.rowcap);
+  /* the tail rows (this map's FIXED extras) join only when the filter is "this map" */
+  const int nrows = (int)c->L.nrows + (all.where == ML_WHERE_MAP && c->this_map >= 0 ? c->nextra : 0);
+  int n = ml_filter(c->L.rows, nrows, list, &all, c->this_map, &env, c->L.lrows, c->L.rowcap);
   int kept = 0;
   char nm[32], pl[16];
   for (int k = 0; k < n; k++) {
     const MlRow* r = &c->L.rows[c->L.lrows[k]];
+    if (kind > 0 && list == ML_LIST_PEOPLE && GBML1_ROW_GROUP(r) != kind - 1) continue;
     if (f->show != ML_SHOW_ALL && ((f->show == ML_SHOW_DONE) != g1l_rowflag(c, r))) continue;
     if (search && search[0]) {                              /* the name search needs no ROM read: names come from the rows */
       g1l_name(r, list, nm, (int)sizeof nm);
@@ -174,7 +181,7 @@ static void g1l_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   g1l_place(c, r, place, pcap);
   g1l_name(r, list, name, ncap);
   if (scap <= 0) return;
-  if (!g1l_known(r)) { strncpy(state, k_g1l_unknown, (size_t)scap - 1); state[scap - 1] = 0; return; }
+  if (!g1l_known(r) && ML_ROW_CLASS(r) != ML_C_FIXED) { strncpy(state, k_g1l_unknown, (size_t)scap - 1); state[scap - 1] = 0; return; }
   const char* sw = ml_state_word(list, ML_ROW_CLASS(r), g1l_rowflag(c, r));
   if (r->shared) siprintf(state, "%s +%d", sw, (int)r->shared);
   else strncpy(state, sw, (size_t)scap - 1);
@@ -248,6 +255,7 @@ static bool g1l_flip(void* vc, int list, int k) {
   if (!c->can_edit) return false;                          /* the gate sits here too, not only in the dialogs */
   if (k < 0 || k >= c->ln) return false;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (ML_ROW_CLASS(r) == ML_C_FIXED) return false;         /* B2: a FIXED row has no flag (region UNKNOWN, flag 0): never a toggle / event bit 0 */
   if (!g1l_known(r)) return false;                         /* "?": no flag was located, nothing to switch */
   unsigned fs = ML_ROW_FS(r);
   if (!g1l_region_ok(c, fs)) {
@@ -268,8 +276,10 @@ static bool g1l_flip(void* vc, int list, int k) {
   return true;
 }
 
+static int g1l_count_kind(void* vc, int list, int kind) { return gbml1_count_kind(&((const G1l*)vc)->L, list, kind); }
+
 static const MlOps k_g1l_ops = { g1l_prepare, g1l_count, g1l_marked, g1l_open_list, g1l_idx_buf, g1l_row_text, g1l_jump,
-                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip };
+                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip, g1l_count_kind };
 
 /* The save's own flags are untouched until the first flip; every flip is in the image already. On close: ONE gbs_finish
  * for the whole visit; a refusal rolls the image back (gb_rollback) and says so; a decline of the plain-write confirm
@@ -301,6 +311,7 @@ bool gbmaplist1_run(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGb
   c.cur_map = cur_map;
   c.xmask = tail + GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES;   /* 4-aligned: the slack and 368 are both multiples of 4 */
   if (gbml1_layout(&c.L, tail, GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES)) {
+    gbml1_set_game(&c.L, gbml1_is_yellow(g));
     g1l_xm_clear(c.xmask);
     if (fresh) maplist_reset();
     jumped = maplist_open(&k_g1l_ops, &c);   /* true = START took a row's jump: c.aim is the cell */
@@ -339,6 +350,7 @@ int gbmaplist1_panel(GbSession* s, bool can_edit, const RomGbMap1* g, const RomG
   c.cur_map = cur_map; c.host = host; c.warned = *warned;   /* the CAUTION shows once per visit, shared with the view's own marker flips */
   c.xmask = mem + memlen - G1L_XMASK_BYTES;
   if (!gbml1_layout(&c.L, mem, memlen - G1L_XMASK_BYTES)) return MLP_FAIL;
+  gbml1_set_game(&c.L, gbml1_is_yellow(g));
   g1l_xm_clear(c.xmask);
   if (fresh) maplist_reset();
   if (c.L.nrows == 0) {                                    /* the first scan: its progress line is Mode 3 (as Gen 3's first open) */

@@ -173,19 +173,19 @@ check(re.search(r"if \(!gb_hold_live\(\) && !app_confirm\([^)]*\)\) \{ gb_rollba
       "a declined plain-write confirm rolls the image back")
 check(comm.rstrip().endswith("ml_mask_clear(c->L.mask);\n}") or "ml_mask_clear(c->L.mask);\n}" in comm, "the mask is cleared once the visit is committed")
 i_can = flip.find("if (!c->can_edit) return false;")
-i_set = flip.find("gbfl_set(")
+i_set = flip.find("gbml2_key_set(")
 i_cau = flip.find("PDNA_GBFLIP_CAUTION_L1")
 i_mask = flip.find("ml_mask_flip(")
-check(0 <= i_can < i_cau < i_set < i_mask, "flip order: can_edit gate, one-time CAUTION, gbfl_set, mask flip")
+check(0 <= i_can < i_cau < i_set < i_mask, "flip order: can_edit gate, one-time CAUTION, gbml2_key_set (B509-L2: region-aware), mask flip")
 check("c->warned = true" in flip and "if (!c->warned)" in flip, "the CAUTION shows once per visit")
-check(re.search(r"if \(!ml_mask_flip\(c->L\.mask, r->flag\)\) \{[^}]*gbfl_set\(c->s, c->game, r->flag, was\)", flip) is not None,
+check(re.search(r"if \(!ml_mask_flip\(c->L\.mask, r->flag\)\) \{[^}]*gbml2_key_set\(c->s, c->game, r->flag, was\)", flip) is not None,
       "a flip the mask cannot track is put back at once")
 check("c.can_edit = can_edit;" in run, "the lists take the screen's can_edit, never a constant")
 check(re.search(r"pdna_gbmap_gen2\(gs, ed && app_can_edit\(\)\)", (ROOT / "source" / "pdna_gen12.c").read_text()) is not None,
       "the GB map is opened with ed && app_can_edit()")
-check(re.search(r"if \(gbfl_set\(c->s, c->game, r->flag, !was\) != GBS_OK\) \{ gb_rollback\(\); ml_mask_clear\(c->L\.mask\); snd_deny\(\); return false; \}", flip) is not None,
-      "a refused gbfl_set rolls the image back before it denies (M1-4)")
-check("PDNA_GBFLIP_NOSAVE_L1" in flip and flip.find("c->region_ok") < flip.find("gbfl_set("),
+check(re.search(r"if \(gbml2_key_set\(c->s, c->game, r->flag, !was\) != GBS_OK\) \{ gb_rollback\(\); ml_mask_clear\(c->L\.mask\); snd_deny\(\); return false; \}", flip) is not None,
+      "a refused gbml2_key_set rolls the image back before it denies (M1-4)")
+check("PDNA_GBFLIP_NOSAVE_L1" in flip and flip.find("c->region_ok") < flip.find("gbml2_key_set(c->s, c->game, r->flag, !was)"),
       "an unreadable flag region gives the could-not-read screen and no flip")
 i_tail, i_open, i_commit, i_rel = (run.find(x) for x in ("gb12_arena_tail(GB12_ARENA_TAIL_SLACK)", "maplist_open(", "gml_close_commit(&c)", "gb12_arena_tail_release()"))
 check(0 <= i_tail < i_open < i_commit < i_rel, "run order: borrow the tail, lists, commit, release the tail")

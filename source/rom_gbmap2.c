@@ -793,3 +793,91 @@ bool rgm2_sprite_move(const RomGbMap2* g, uint8_t mv, uint8_t out5[ROM_GBMAP2_SP
   if (mv >= g->n_sprmove) mv = 0;
   return rdg(g, g->sprmove_off + (uint32_t)mv * 6u + 1u, out5, ROM_GBMAP2_SPRMOVE_LEN) != 0;
 }
+
+/* ---- B509-L2: engine flags and the daily gate ------------------------------------------------------------------ */
+#define ENG_LOOK 11u        /* the longer anchor */
+#define ENG_ROWS_MAX 512u   /* a hard cap on the table walk */
+
+static int is_wram(uint16_t a) { return a >= 0xC000u && a < 0xE000u; }
+
+bool rgm2_engine_open(const RomGbMap2* g, uint8_t* scratch, uint32_t scratch_len, GbEngineFlags* e) {
+  if (e) memset(e, 0, sizeof *e);
+  if (!g || !g->ok || !e || !scratch || scratch_len < ROM_GBMAP2_SCRATCH_MIN) return false;
+  uint32_t nreset = 0, ntab = 0, off_reset = 0, off_tab = 0;
+  uint32_t step = scratch_len - ENG_LOOK + 1u;
+  for (uint32_t base = 0; base + 6u <= g->size; base += step) {
+    uint32_t take = g->size - base; if (take > scratch_len) take = scratch_len;
+    if (!rdg(g, base, scratch, take)) return false;
+    for (uint32_t i = 0; i + 6u <= take && i < step; i++) {
+      const uint8_t* w = scratch + i;
+      if (w[0] == 0xD0 && w[1] == 0xAF && w[2] == 0x21 && w[5] == 0x22) { if (nreset++ == 0) off_reset = base + i; }
+      if (i + ENG_LOOK <= take && w[0] == 0x21 && w[3] == 0x19 && w[4] == 0x19 && w[5] == 0x19 && w[6] == 0x5E && w[7] == 0x23 &&
+          w[8] == 0x56 && w[9] == 0x23 && w[10] == 0x4E) { if (ntab++ == 0) off_tab = base + i; }
+    }
+  }
+  if (nreset != 1 || ntab != 1) return false;
+  uint8_t a[6];
+  if (!rdg(g, off_reset, a, sizeof a)) return false;
+  uint16_t daily = rd16(a + 3);
+  if (!is_wram(daily)) return false;
+  if (!rdg(g, off_tab, a, 3)) return false;
+  uint16_t taddr = rd16(a + 1);
+  uint32_t tab = (taddr < GB_WIN_LO) ? taddr : (off_tab / GB_BANK) * GB_BANK + (uint32_t)(taddr - GB_WIN_LO);
+  /* rows that look like engine flags: a WRAM address and a one-bit mask */
+  uint32_t n = 0;
+  int daily_run = -1;
+  for (; n < ENG_ROWS_MAX; n++) {
+    uint8_t r[3];
+    if (!rdg(g, tab + n * 3u, r, 3)) break;
+    uint16_t ra = rd16(r);
+    if (!is_wram(ra) || r[2] == 0 || (r[2] & (r[2] - 1u)) != 0) break;
+    if (daily_run < 0 && ra == daily && r[2] == 1u) daily_run = (int)n;
+  }
+  if (daily_run < 0 || n < (uint32_t)daily_run + 8u) return false;
+  for (int k = 0; k < 8; k++) {                 /* wDailyFlags1's own eight rows, masks 01..80 in order */
+    uint8_t r[3];
+    if (!rdg(g, tab + (uint32_t)(daily_run + k) * 3u, r, 3) || rd16(r) != daily || r[2] != (uint8_t)(1u << k)) return false;
+  }
+  e->tab_off = tab; e->daily_addr = daily; e->n_rows = (uint16_t)n; e->ok = 1;
+  return true;
+}
+
+int rgm2_engine_daily_bit(const RomGbMap2* g, const GbEngineFlags* e, uint16_t index) {
+  uint8_t r[3];
+  if (!g || !e || !e->ok || index >= e->n_rows || !rdg(g, e->tab_off + (uint32_t)index * 3u, r, 3)) return -1;
+  uint16_t ra = rd16(r);
+  if (ra != e->daily_addr && ra != (uint16_t)(e->daily_addr + 1u)) return -1;
+  int b = 0;
+  while (b < 8 && r[2] != (uint8_t)(1u << b)) b++;
+  if (b == 8) return -1;
+  return (int)(ra - e->daily_addr) * 8 + b;
+}
+
+bool rgm2_daily_gate(const RomGbMap2* g, const GbEngineFlags* e, const GbMap2Events* ev, uint8_t i, bool crystal, uint8_t* bit) {
+  uint8_t o[ROM_GBMAP2_OBJ_LEN], w[24];
+  if (bit) *bit = 0;
+  if (!g || !e || !e->ok || !ev || !bit || !rgm2_object_event(g, ev, i, o)) return false;
+  if ((o[7] & 0x0Fu) != 0u) return false;                                   /* a plain script object */
+  uint16_t sp = rd16(o + 9);
+  if (sp < GB_WIN_LO) return false;                                         /* a home-bank routine: no walk */
+  uint32_t at = fileoff(ev->obj_bank, sp);
+  uint32_t take = sizeof w;
+  if (at >= g->size) return false;
+  if (take > g->size - at) take = g->size - at;
+  if (!rdg(g, at, w, take)) return false;
+  const uint8_t face = crystal ? 0x6Bu : 0x6Au;
+  uint32_t p = 0;
+  while (p < take) {
+    uint8_t op = w[p];
+    if (op == face || op == 0x47u || op == 0x49u) { p += 1u; continue; }   /* faceplayer, opentext, closetext */
+    if (op == 0x4Cu) { p += 3u; continue; }                                 /* writetext <ptr> */
+    if (op == 0x34u && p + 4u <= take && (w[p + 3u] == 0x09u || w[p + 3u] == 0x08u)) {
+      int b = rgm2_engine_daily_bit(g, e, rd16(w + p + 1u));
+      if (b < 0) return false;
+      *bit = (uint8_t)b;
+      return true;
+    }
+    return false;                                                           /* any other first command: not a daily gate */
+  }
+  return false;
+}

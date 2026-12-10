@@ -85,7 +85,8 @@ fi
 # still trips on a 50 KB art leak.
 # 2026-12-09 P472 W4: B2-A (Gen-2 seams + cross-map place, +4.1 KB, lane 1,060,892 B) and Z1-C (region view) are all code: 1060000 -> 1080000 (Guy 2026-12-07: art-leak tripwire, not a load limit).
 # 2026-12-09 B509 L1: object groups, gift walkers, panel; no art (all code): 1080000 -> 1088000.
-MAX_GBA_BYTES=1088000
+# 2026-12-10 B509 L2+L3 merge: GB groups + the A2 panel (lanes 1,084,692 and 1,086,736 apart; ~1,090,200 merged), all code, no art: 1088000 -> 1096000. R sets the final value (merged + 2 KB).
+MAX_GBA_BYTES=1096000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

@@ -23,6 +23,7 @@
 #include "gb_flags_rw.h"      /* P472-B2-B: gbfl_get / gbfl_set (the marker states and the START switch) */
 #include "gb_item_names.h"    /* P472-B2-B: gb_item_label (the HUD cell line) */
 #include "gb_maplist2.h"      /* P472-B2-B: GBML2_FLAGS, the event-flag region the lists share */
+#include "gb_mlkeys.h"         /* B509-L2 (B1): list keys = event bits + daily bits; get/set/editable read the right region */
 #include "pdna_gbscreen.h"
 #include "pdna_gen12.h"       /* gb12_arena_tail/gb12_arena_tail_release      */
 #include "pdna_origin_art.h"  /* PDNA_GEN2                                    */
@@ -1106,12 +1107,12 @@ static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, const GbMk
 typedef struct {
   bool     warned;                /* the CAUTION showed once this visit */
   uint8_t  n;
-  struct { uint16_t flag; bool orig; } e[GB2FL_MAX];   /* every flag touched this visit and its value before the first switch */
+  struct { uint16_t flag; bool orig; } e[GB2FL_MAX];   /* every KEY (gb_maplist2.h: event bit, or 2048 + a daily bit) touched this visit and its value before the first switch */
 } Gb2Flips;
 
 static bool gbmap2_flips_dirty(const GbSession* s, GbGame game, const Gb2Flips* f) {
   for (uint8_t i = 0; i < f->n; i++)
-    if (gbfl_get(s, game, f->e[i].flag) != f->e[i].orig) return true;
+    if (gbml2_key_get(s, game, f->e[i].flag) != f->e[i].orig) return true;
   return false;
 }
 
@@ -1148,7 +1149,7 @@ static void gbmap2_flips_join(GbSession* s, Gb2Flips* f, const uint16_t* flags, 
     if (j < f->n) continue;
     if (f->n >= GB2FL_MAX) { f->n = 0; gbmap2_flips_finish(s, true); return; }   /* every flip is in the image: this one write holds them all */
     f->e[f->n].flag = flags[i];
-    f->e[f->n].orig = !gbfl_get(s, game, flags[i]);
+    f->e[f->n].orig = !gbml2_key_get(s, game, flags[i]);
     f->n++;
   }
 }
@@ -1160,15 +1161,15 @@ static void __attribute__((noinline)) gbmap2_flip(GbSession* s, Gb2Flips* f, uin
   const bool omega = app_can_edit();   /* the write-site gate: Omega only, before anything is applied */
   if (!omega) { snd_deny(); s_msg(k_gm2_cantwrite_t, UI_WARN, app_readonly_why(), 0); return; }
   uint8_t probe = 0;
-  uint32_t fo = gbf_off(game, GBF_EVENT_FLAGS_BASE_G2);
-  if (flag >= (uint16_t)GBML2_FLAGS || !fo || gbs_read_field(s, fo, &probe, 1) != GBS_OK) {
+  uint32_t fo = gbf_off(game, flag >= (uint16_t)GBML2_FLAGS ? GBF_DAILY_FLAGS_G2 : GBF_EVENT_FLAGS_BASE_G2);
+  if (flag >= (uint16_t)GBML2_KEYS || !gbml2_key_editable(game, flag) || !fo || gbs_read_field(s, fo, &probe, 1) != GBS_OK) {
     msg_wait(k_gm2_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);
     return;
   }
   if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2); f->warned = true; }
   if (f->n >= GB2FL_MAX) gbmap2_flips_commit(s, f);
-  bool was = gbfl_get(s, game, flag);
-  if (gbfl_set(s, game, flag, !was) != GBS_OK) { gb_rollback(); f->n = 0; snd_deny(); return; }
+  bool was = gbml2_key_get(s, game, flag);
+  if (gbml2_key_set(s, game, flag, !was) != GBS_OK) { gb_rollback(); f->n = 0; snd_deny(); return; }
   uint8_t i = 0;
   while (i < f->n && f->e[i].flag != flag) i++;
   if (i == f->n) { f->e[i].flag = flag; f->e[i].orig = was; f->n++; }

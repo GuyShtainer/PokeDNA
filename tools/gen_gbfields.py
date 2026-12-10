@@ -773,6 +773,10 @@ FIELDS = [
   ("G2_PLAYER_STATE", U8, 1, {        # 1 bike, 4 surf, 8 surf-pikachu
       "RED": ABSENT, "YELLOW": ABSENT,
       "GS": D("player_data_3", "wPlayerState", 0x24EA), "CRYSTAL": D("player_data", "wPlayerState", 0x24EB)}),
+  # B509-L2: wDailyFlags1 + wDailyFlags2 (16 daily engine flags, cleared by the daily reset). Crystal 0x27AC is MEASURED (an mGBA
+  # save diff); Gold's 0x27D0 is the symbol-file derivation (wEventFlags 0x261F + (0xD968 - 0xD7B7)) until the Gold diff is taken.
+  ("DAILY_FLAGS_G2", BYTES, 2, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wDailyFlags1", 0x27D0), "CRYSTAL": D("player_data", "wDailyFlags1", 0x27AC)}),
 ]
 
 
@@ -782,6 +786,7 @@ FIELDS = [
 SPAN_FIELDS = frozenset({
     "G1_MAPHDR_CACHE", "G1_SPRITE_SET", "G1_WILD_GRASS", "G1_WILD_WATER", "G1_SPRITE_STATE",
     "G2_MAP_OBJECTS", "G2_OBJECT_STRUCTS_1_12", "G2_CMD_QUEUE", "G2_OBJECT_MASKS",
+    "DAILY_FLAGS_G2",   # wDailyFlags1 + wDailyFlags2 as one 2-byte span
 })
 
 
