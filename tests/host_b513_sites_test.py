@@ -32,8 +32,8 @@ def body(f, sig, n=900):
 
 gml = body("pdna_gbmaplist.c", "static void gml_name(")
 g1l = body("pdna_gbmaplist1.c", "static void g1l_name(")
-check("or_gb_person_name(" in gml[:gml.index("\n}\n")], "gml_name calls or_gb_person_name")
-check("or_gb_person_name(" in g1l[:g1l.index("\n}\n")], "g1l_name calls or_gb_person_name")
+check("else if (!c->L.gtab || !or_gb_person_name((int)c->L.gtab - 1," in gml[:gml.index("\n}\n")], "gml_name calls or_gb_person_name (the person branch)")
+check("else if (!c->L.gtab || !or_gb_person_name((int)c->L.gtab - 1," in g1l[:g1l.index("\n}\n")], "g1l_name calls or_gb_person_name (the person branch)")
 check("siprintf(dst, k_gml_person_fmt" in gml and "siprintf(dst, k_g1l_person_fmt" in g1l, "the 'Person N' fallback stays")
 check(len(re.findall(r"gml_name\(c, r,", T["pdna_gbmaplist.c"])) == 2 and len(re.findall(r"g1l_name\(c, r,", T["pdna_gbmaplist1.c"])) == 2,
       "every gml_name / g1l_name caller (search, row_text) passes its context")

@@ -67,6 +67,12 @@ int main(void) {
   for (unsigned c = 0; c < 96; c++)
     CHECK((!or_role(OG_T_CRYSTAL, c) && !or_role(OG_T_GS, c)) || eq(or_role(OG_T_CRYSTAL, c), or_role(OG_T_GS, c)), "Crystal %u == GS %u", c, c);
   for (unsigned c = 96; c < 103; c++) CHECK(or_role(OG_T_CRYSTAL, c) != NULL, "Crystal insert %u has a role", c);
+  { static const char* const ins[7] = { "Player", "Player", "Old man", "Suicune", "Entei", "Raikou", "Youngster" };   /* the 7 Crystal-only sprites */
+    for (unsigned c = 96; c < 103; c++) CHECK(eq(or_role(OG_T_CRYSTAL, c), ins[c - 96]), "Crystal insert %u = %s", c, ins[c - 96]);
+    for (unsigned c = 103; c < og_gfx_count(OG_T_CRYSTAL); c++)
+      CHECK((!or_role(OG_T_CRYSTAL, c) && !or_role(OG_T_GS, c - 7)) || eq(or_role(OG_T_CRYSTAL, c), or_role(OG_T_GS, c - 7)), "Crystal %u == GS %u", c, c - 7);
+    CHECK(eq(or_role(OG_T_CRYSTAL, 105), "Growlithe") && eq(or_role(OG_T_GS, 98), "Growlithe"), "Crystal 105 / GS 98 Growlithe");
+  }
   /* Past each table -> NULL */
   for (int t = 0; t < OG_TABLES; t++) {
     unsigned n = og_gfx_count(t);
