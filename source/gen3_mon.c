@@ -323,3 +323,24 @@ int pk_read_party_auto(const uint8_t* sb1, PkMon out[6], bool* is_frlg) {
   if (is_frlg) *is_frlg = f;
   return pk_read_party(sb1, f, out);
 }
+
+bool pk_record_key(const uint8_t rec80[80], uint16_t* key) {
+  if (!rec80 || !key) return false;
+  uint32_t pers = rd32(rec80 + 0x00);
+  uint32_t k = pers ^ rd32(rec80 + 0x04);
+  uint8_t dec[48];                 /* duplicated 12-word loop: keeps pk_decode_mon's frame untouched */
+  uint16_t sum = 0;
+  for (int w = 0; w < 12; w++) {
+    uint32_t word = rd32(rec80 + 0x20 + (uint32_t)w * 4) ^ k;
+    dec[w * 4 + 0] = (uint8_t)word;
+    dec[w * 4 + 1] = (uint8_t)(word >> 8);
+    dec[w * 4 + 2] = (uint8_t)(word >> 16);
+    dec[w * 4 + 3] = (uint8_t)(word >> 24);
+  }
+  for (int h = 0; h < 24; h++) sum = (uint16_t)(sum + rd16(dec + h * 2));
+  if (sum != rd16(rec80 + 0x1C)) return false;
+  if (rec80[0x13] & 1) return false;
+  if (rd16(dec + (uint32_t)k_substruct_pos[pers % 24][0] * 12) == 0) return false;
+  *key = (uint16_t)(pers & 0xFFFFu);
+  return true;
+}

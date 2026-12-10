@@ -87,6 +87,12 @@ typedef struct {
  * AND eggs/bad-eggs (with isEgg/isBadEgg set) so the viewer can surface them. */
 bool pk_decode_mon(const uint8_t* mon, bool is_party, PkMon* out);
 
+/* B512: the Mirage Island donor key of one 80-byte box record: *key = personality & 0xFFFF.
+ * True iff the checksum is OK, the species is non-zero and the plaintext bad-egg flag (+0x13 bit 0)
+ * is clear. Real eggs count (they have a species). Bad eggs are left out ON PURPOSE: the game does
+ * count a bad-checksum party egg, but PokeDNA does not offer one as a donor. */
+bool pk_record_key(const uint8_t rec80[80], uint16_t* key);
+
 /* Decode a raw Gen-3 name field (nickname or otName) into UTF-8, gender signs and
  * all -- the same decoder pk_decode_mon uses for PkMon.nickname/otName, exposed so
  * a caller that only has raw bytes (not a whole decoded record) can spelling-

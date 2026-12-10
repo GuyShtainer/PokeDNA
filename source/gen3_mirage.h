@@ -81,6 +81,32 @@ void mirage_solve(uint16_t target_hi, uint16_t target_lo, int steps,
  * Host tests use it to prove solve() round-trips; the UI uses it to show what tomorrow brings. */
 void mirage_advance(uint16_t hi, uint16_t lo, int steps, uint16_t* out_hi, uint16_t* out_lo);
 
+/* ---- B512: day search core (pure C, no statics; the caller owns every buffer) ------------------
+ * A key bitmap is 65,536 bits = MIRAGE_BM_BYTES; byte key>>3, bit key&7. */
+#define MIRAGE_BM_BYTES 8192u
+#define MIRAGE_TOP 5
+typedef struct { uint16_t key; uint16_t pad; int32_t t; int32_t game_day; } MirageHit;
+
+/* Set a key's bit. True iff it was newly set. NULL bm -> false. */
+bool mirage_bm_add(uint8_t* bm, uint16_t key);
+bool mirage_bm_has(const uint8_t* bm, uint16_t key);
+
+/* True iff the game runs its daily catch-up for this save (RSE and the clock-set flag on). */
+bool mirage_clock_on(const uint8_t* sb1, PkGame game);
+
+/* The first MIRAGE_TOP distinct keys (of those in `bm`) that make the island appear on day
+ * today + t, t = 0..horizon (clamped 0..32767), sorted by t. `var_days` is VAR_DAYS, `today` the
+ * game's 1-based day. clock_set false: the dice never move, only t = 0 can hit. Returns the count. */
+int mirage_find(const uint8_t* bm, uint16_t hi, uint16_t lo, int var_days, bool clock_set, int today,
+                int horizon, MirageHit out[MIRAGE_TOP]);
+
+/* Days from `local_days` (epoch-0 in-game day) to 2079-12-31, clamped 0..32767. */
+int mirage_horizon(int local_days);
+
+/* The live-RTC-independent clock target for day today + t: in-game 00:05:00 of that day, as
+ * {y, mo, d, h, mi, s}. False if t < 1 or the date passes 2079-12-31. */
+bool mirage_clock_target(const uint8_t* sb2, int rtc_days, int rtc_sec, int t, int out_ymdhms[6]);
+
 /* Write the two u16s into SaveBlock1. Caller commits (app_commit_sb1). No-op and false on a
  * game with no Mirage Island. */
 bool mirage_set(uint8_t* sb1, PkGame game, uint16_t hi, uint16_t lo);
