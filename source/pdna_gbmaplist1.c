@@ -12,6 +12,7 @@
 #include "gb_flags_rw.h"       /* gbfl_get_in / gbfl_set_in                    */
 #include "gb_fields.h"
 #include "gb_item_names.h"     /* gb_item_label / GBIN_GEN1                    */
+#include "obj_role.h"          /* B513-N or_gb_person_name                      */
 #include "pdna_gen12.h"        /* gb12_arena_tail / gb_rollback / gb_hold_*    */
 #include "pdna_app.h"          /* msg_wait / app_confirm / app_gb_readonly_why */
 #include "pdna_layout.h"       /* PDNA_ML_*, PDNA_GBFLIP_*                     */
@@ -125,15 +126,15 @@ static int g1l_marked(void* vc, int list) {
  * (the filter itself runs with Show = all). So this callback is never asked anything that matters. */
 static bool g1l_flag(void* vc, uint16_t flag) { (void)vc; (void)flag; return false; }
 
-static void g1l_name(const MlRow* r, int list, char* dst, int cap) {
+static void g1l_name(const G1l* c, const MlRow* r, int list, char* dst, int cap) {
   if (cap <= 0) return;
   if (list == ML_LIST_ITEMS || list == ML_LIST_HIDDEN) {
     if (list == ML_LIST_HIDDEN && ML_ROW_FS(r) == GBML1_FS_HIDDEN_COIN) { strncpy(dst, k_g1l_coins, (size_t)cap - 1); dst[cap - 1] = 0; return; }
     if (!gb_item_label(GBIN_GEN1, (uint8_t)r->id, dst, cap)) siprintf(dst, k_g1l_item_fmt, (unsigned)r->id);
   } else if (list == ML_LIST_TRAINERS) {
     siprintf(dst, k_g1l_trainer_fmt, (unsigned)(r->id >> 8), (unsigned)(r->id & 0xFFu));
-  } else {
-    siprintf(dst, k_g1l_person_fmt, (unsigned)r->idx + 1u);
+  } else if (!c->L.gtab || !or_gb_person_name((int)c->L.gtab - 1, r->map < c->L.nmaps ? &c->L.maps[r->map] : NULL, r, dst, cap)) {
+    siprintf(dst, k_g1l_person_fmt, (unsigned)r->idx + 1u);   /* B513-N: a role name when the row kept its sprite */
   }
   dst[cap - 1] = 0;
 }
@@ -162,7 +163,7 @@ static int g1l_open_list(void* vc, int list, const MlFilter* f, const char* sear
     if (kind > 0 && list == ML_LIST_PEOPLE && GBML1_ROW_GROUP(r) != kind - 1) continue;
     if (f->show != ML_SHOW_ALL && ((f->show == ML_SHOW_DONE) != g1l_rowflag(c, r))) continue;
     if (search && search[0]) {                              /* the name search needs no ROM read: names come from the rows */
-      g1l_name(r, list, nm, (int)sizeof nm);
+      g1l_name(c, r, list, nm, (int)sizeof nm);
       g1l_place(c, r, pl, (int)sizeof pl);
       if (!ml_ci_contains(nm, search) && !ml_ci_contains(pl, search)) continue;
     }
@@ -179,7 +180,7 @@ static void g1l_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   if (k < 0 || k >= c->ln) return;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   g1l_place(c, r, place, pcap);
-  g1l_name(r, list, name, ncap);
+  g1l_name(c, r, list, name, ncap);
   if (scap <= 0) return;
   if (!g1l_known(r) && ML_ROW_CLASS(r) != ML_C_FIXED) { strncpy(state, k_g1l_unknown, (size_t)scap - 1); state[scap - 1] = 0; return; }
   const char* sw = ml_state_word(list, ML_ROW_CLASS(r), g1l_rowflag(c, r));

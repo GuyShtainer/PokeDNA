@@ -4,7 +4,7 @@
  * (pdna_map.c:108-123). rd_reads counts SECTORS delivered by disk_read. A missing ROM SKIPs.
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
- *      tests/host_maplist_reads_test.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c \
+ *      tests/host_maplist_reads_test.c source/rom_script.c source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/obj_role.c \
  *      source/data_tables.c source/gen3_flags.c source/gen3_items.c source/fastseek.c source/savefile.c source/log.c lib/fatfs/ff.c lib/fatfs/ffunicode.c \
  *      tests/hostfat/ramdisk.c -o /tmp/hmlr && /tmp/hmlr <rom.gba>...
  */
@@ -98,7 +98,7 @@ static bool run(const char* tag, bool armed, Res* out) {
     for (int i = 0; i < nrow; i++) {
       if (ML_ROW_LIST(&r[i]) != lst) continue;
       if (in == 0) p0 = rd_reads;
-      ml_row_name(&c, w, &r[i], "Place", ml_trainers_ok(s_buf), nb, sizeof nb);
+      ml_row_name(&c, w, NULL, &r[i], "Place", ml_trainers_ok(s_buf), nb, sizeof nb);
       cnt++;
       if (++in == 15) { if (rd_reads - p0 > worst) worst = rd_reads - p0; in = 0; }
     }
@@ -111,7 +111,7 @@ static bool run(const char* tag, bool armed, Res* out) {
     out->search_t = rd_reads - s0;
     CHK(hits >= 1 && (bm[265 >> 3] & (1u << (265 & 7))), "%s: search ROX hits %d, Roxanne's bit", tag, hits); }
   { unsigned long s0 = rd_reads;
-    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_PEOPLE) ml_row_name(&c, w, &r[i], "Place", ml_trainers_ok(s_buf), nb, sizeof nb);
+    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_PEOPLE) ml_row_name(&c, w, NULL, &r[i], "Place", ml_trainers_ok(s_buf), nb, sizeof nb);
     out->search_p = rd_reads - s0; }
   printf("  %s: worst trainer page %lu, worst People page %lu, trainer search %lu, People search %lu (%d rows)\n",
          tag, out->page_t, out->page_p, out->search_t, out->search_p, out->prow);

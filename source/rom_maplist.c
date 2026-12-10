@@ -1,6 +1,7 @@
 /* Whole-game map-list scanner (MAP-LISTS-DESIGN 2.1-2.5). Pure C; see rom_maplist.h. */
 #include <string.h>
 #include "rom_maplist.h"
+#include "obj_role.h"
 #include "rom_gift.h"
 #include "rom_trainer.h"
 #include "data_tables.h"
@@ -483,14 +484,44 @@ static bool name_person(const RomCtx* c, RomScriptWin* w, const MlRow* r, const 
   return true;
 }
 
-bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap) {
+/* B513-N: the object's graphics id and invisibility, read from its event (the object branch of ml_row_xy, kept apart so the
+ * name path does not carry a RomBgEvent). Out of line: its frame is the whole cost of the role lookup. */
+__attribute__((noinline))
+bool ml_row_gfx(const RomCtx* c, const MlMap* m, const MlRow* r, uint8_t* gfx, bool* invisible) {
+  RomMapEvents ev; uint32_t eptr;
+  if (!c || !m || !r || !gfx || !invisible) return false;
+  { RomMapHeader h;                       /* scoped: its slot is reused by `o` below (the frame cap) */
+    if (!rom_map_header(c, m->group, m->num, &h) || !h.events) return false;
+    eptr = h.events; }
+  if (!rom_map_events(c, eptr, &ev) || r->idx >= ev.object_count) return false;
+  { RomObjectEvent o;
+    if (!rom_object_event(c, &ev, r->idx, &o)) return false;
+    *gfx = o.graphics_id;
+    *invisible = o.movement_type == OG_MOVE_INVISIBLE; }
+  return true;
+}
+
+/* B513-N: a People row on a retail ROM names its role ("Teacher", "Kecleon", "Berry Master"): the override for a gift giver,
+ * else the role of the object's graphics id. false = no role (the caller falls back to the object's own first text line). */
+static bool name_role(const RomCtx* c, const MlMap* m, const MlRow* r, char* dst, int cap) {
+  const int tab = ml_group_table(c->kind);
+  uint8_t gfx; bool inv;
+  if (c->ident != ROM_ID_RETAIL || tab < 0 || ML_ROW_CLASS(r) == ML_C_OBJECT) return false;
+  const char* w = or_named(tab, m->group, m->num, (uint8_t)r->idx);
+  if (!w && ml_row_gfx(c, m, r, &gfx, &inv) && !inv) w = or_role(tab, gfx);
+  if (!w) return false;
+  put_str(dst, cap, 0, w);
+  return true;
+}
+
+bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlMap* m, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap) {
   if (!c || !w || !r || !dst || cap < 2) return false;
   dst[0] = 0;
   switch (ML_ROW_LIST(r)) {
     case ML_LIST_ITEMS:
     case ML_LIST_HIDDEN:   return name_item(r, dst, cap);
     case ML_LIST_TRAINERS: return name_trainer(c, w, r, trainers_ok, dst, cap);
-    default:               return name_person(c, w, r, place, dst, cap);
+    default:               return (m && name_role(c, m, r, dst, cap)) || name_person(c, w, r, place, dst, cap);
   }
 }
 

@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
       else { RomObjectEvent o; if (rom_object_event(&c, &ev, r->idx, &o)) { x = o.x; y = o.y; } }
     }
     char nb[48];
-    if (!ml_row_name(&c, w, r, "", ml_trainers_ok(buf), nb, (int)sizeof nb)) nb[0] = 0;
+    if (!ml_row_name(&c, w, NULL, r, "", ml_trainers_ok(buf), nb, (int)sizeof nb)) nb[0] = 0;
     printf("%d %d %d %d %d %s\n", k, m->group, m->num, x, y, nb);
   }
   (void)L;

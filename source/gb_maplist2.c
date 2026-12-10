@@ -88,17 +88,20 @@ void gbml2_set_game(GbMl2* L, bool crystal) {
   if (L) { L->gtab = (uint8_t)((crystal ? OG_T_CRYSTAL : OG_T_GS) + 1); L->crystal = crystal; }
 }
 
-/* The People group of object `i` (its sprite byte); one more 13-byte read, made only for the rows that become People. */
-static uint8_t people_group(const RomGbMap2* g, const GbMl2* L, const GbMap2Events* ev, uint8_t i) {
+/* The People group of object `i` (its sprite byte); one more 13-byte read, made only for the rows that become People.
+ * B513-N: *pid = 0x100 | sprite (bit 8 = known) for the row's id, 0 when the sprite could not be read. */
+static uint8_t people_group(const RomGbMap2* g, const GbMl2* L, const GbMap2Events* ev, uint8_t i, uint16_t* pid) {
   uint8_t b[ROM_GBMAP2_OBJ_LEN];
+  *pid = 0;
   if (!L->gtab || !rgm2_object_event(g, ev, i, b)) return (uint8_t)OG_PEOPLE;
+  *pid = (uint16_t)(0x100u | b[0]);
   return (uint8_t)og_group((int)L->gtab - 1, b[0], false);
 }
 
 /* One map's events into rows. false = the rows overflowed. */
 static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Events* ev) {
   for (uint8_t i = 0; i < ev->n_objs; i++) {
-    uint16_t flag; uint8_t item, type, tg, ti;
+    uint16_t flag, pid; uint8_t item, type, tg, ti;
     if (!rgm2_object_flag(g, ev, i, &flag, &type)) continue;
     const uint16_t own = flag;                             /* the object's own flag (the readers below clear *flag on a miss) */
     if (type == ROM_GBMAP2_TYPE_BALL) {
@@ -106,18 +109,25 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
     } else if (type == ROM_GBMAP2_TYPE_TRAINER) {
       if (rgm2_trainer(g, ev, i, &flag, &tg, &ti)) {
         if (!add_row(L, mi, ML_LIST_TRAINERS, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i, 0)) return false;
-        if (own != ROM_GBMAP2_NOFLAG && !add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;   /* the trainer's own hide flag, as Gen 3 lists it */
+        if (own != ROM_GBMAP2_NOFLAG) {
+          const uint8_t pg = people_group(g, L, ev, i, &pid);
+          if (!add_row(L, mi, ML_LIST_PEOPLE, own, pid, i, pg)) return false;
+        }   /* the trainer's own hide flag, as Gen 3 lists it */
       } else if (own != ROM_GBMAP2_NOFLAG) {             /* a trainer-typed object with no header (home-bank script): a person */
-        if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;
+        const uint8_t pg = people_group(g, L, ev, i, &pid);
+        if (!add_row(L, mi, ML_LIST_PEOPLE, own, pid, i, pg)) return false;
       }
     } else if (own != ROM_GBMAP2_NOFLAG) {
-      if (!add_row(L, mi, ML_LIST_PEOPLE, own, 0, i, people_group(g, L, ev, i))) return false;
+      const uint8_t pg = people_group(g, L, ev, i, &pid);
+      if (!add_row(L, mi, ML_LIST_PEOPLE, own, pid, i, pg)) return false;
     }
     /* B509-L2: a script whose first test is a daily flag also gets a GIFT row on that daily key -- with or without a hide flag of
      * its own (on Gold and Crystal all three such objects carry one: their People row stays, the daily row is a second row). */
     uint8_t bit;
-    if (L->eng.ok && type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_daily_gate(g, &L->eng, ev, i, L->crystal, &bit) &&
-        !add_row_c(L, mi, ML_LIST_PEOPLE, ML_C_GIFT, (uint16_t)(GBML2_DAILY_BASE + bit), 0, i, people_group(g, L, ev, i))) return false;
+    if (L->eng.ok && type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_daily_gate(g, &L->eng, ev, i, L->crystal, &bit)) {
+      const uint8_t pg = people_group(g, L, ev, i, &pid);
+      if (!add_row_c(L, mi, ML_LIST_PEOPLE, ML_C_GIFT, (uint16_t)(GBML2_DAILY_BASE + bit), pid, i, pg)) return false;
+    }
   }
   for (uint8_t i = 0; i < ev->n_bgs; i++) {
     uint16_t flag; uint8_t item;
@@ -224,7 +234,7 @@ int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more) {
     if (n >= room) { left++; continue; }
     MlRow* r = &L->rows[L->nrows + n++];
     memset(r, 0, sizeof *r);
-    r->map = (uint16_t)map_index; r->idx = i; r->spare = people_group(g, L, &ev, i);
+    r->map = (uint16_t)map_index; r->idx = i; r->spare = people_group(g, L, &ev, i, &r->id);
     r->flag = gift ? gf.flag : (uint16_t)ML_FIXED_FLAG;
     r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)(gift ? ML_C_GIFT : ML_C_FIXED) << 2));
   }

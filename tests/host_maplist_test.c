@@ -5,7 +5,7 @@
  * A missing ROM SKIPs.
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_maplist_test.c source/rom_script.c \
- *      source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/data_tables.c \
+ *      source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/obj_role.c source/data_tables.c \
  *      source/gen3_flags.c source/gen3_items.c -o /tmp/hml && /tmp/hml <rom.gba>...
  */
 #include <stdio.h>
@@ -13,6 +13,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "rom_maplist.h"
+#include "obj_role.h"
 #include "rom_trainer.h"
 #include "pdna_layout.h"
 
@@ -192,10 +193,10 @@ static void pin_bad_table(const RomCtx* c, FILE* f, uint32_t sz) {
   int nr = 0; const MlRow* r = ml_rows(&cm, buf, &nr);
   const MlRow* t = find_trainer(r, nr, 265);
   static RomScriptWin w; char nb[48]; memset(&w, 0, sizeof w);
-  CHECK(t && ml_row_name(&cm, &w, t, 0, false, nb, sizeof nb) && strcmp(nb, "Trainer 265") == 0, "pin10: bad table names 'Trainer 265' (%s)", nb);
+  CHECK(t && ml_row_name(&cm, &w, NULL, t, 0, false, nb, sizeof nb) && strcmp(nb, "Trainer 265") == 0, "pin10: bad table names 'Trainer 265' (%s)", nb);
   static uint8_t bm[128];
   CHECK(ml_search_trainers(&cm, &w, "ROX", bm, false) == -1, "pin10: bad table: search is -1");
-  CHECK(t && ml_row_name(c, &w, t, 0, true, nb, sizeof nb) && strcmp(nb, "LEADER ROXANNE") == 0, "pin10: good table names '%s'", nb);
+  CHECK(t && ml_row_name(c, &w, NULL, t, 0, true, nb, sizeof nb) && strcmp(nb, "LEADER ROXANNE") == 0, "pin10: good table names '%s'", nb);
   free(m.d);
 }
 
@@ -417,7 +418,7 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
       if (ML_ROW_LIST(&r[i]) == ML_LIST_HIDDEN && r[i].map == mi && r[i].id == 0 && r[i].spare == 10) hc = &r[i];
     CHECK(hc != 0, "pin7: FireRed (10,14) hidden COINS x10 row");
     if (hc) { static RomScriptWin w3; char nmb[48]; memset(&w3, 0, sizeof w3);
-      CHECK(ml_row_name(&c, &w3, hc, 0, ml_trainers_ok(buf), nmb, sizeof nmb) && strcmp(nmb, "COINS x10") == 0, "pin7: hidden name '%s'", nmb); }
+      CHECK(ml_row_name(&c, &w3, NULL, hc, 0, ml_trainers_ok(buf), nmb, sizeof nmb) && strcmp(nmb, "COINS x10") == 0, "pin7: hidden name '%s'", nmb); }
   }
   if (c.kind != ROM_EMERALD && c.kind != ROM_FIRERED) {
     /* one plain, one story, one gated per ROM, from the derived lists */
@@ -428,8 +429,54 @@ static void test_rom(const char* path, int which, uint8_t* buf) {
   if (c.kind == ROM_EMERALD) pin_bad_table(&c, f, sz);
   /* a row name for every trainer row never fails */
   { static RomScriptWin w4; char nb[64]; memset(&w4, 0, sizeof w4); int bad = 0;
-    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_TRAINERS && !ml_row_name(&c, &w4, &r[i], 0, ml_trainers_ok(buf), nb, sizeof nb)) bad++;
+    for (int i = 0; i < nrow; i++) if (ML_ROW_LIST(&r[i]) == ML_LIST_TRAINERS && !ml_row_name(&c, &w4, NULL, &r[i], 0, ml_trainers_ok(buf), nb, sizeof nb)) bad++;
     CHECK(bad == 0, "pin7: %d trainer rows without a name", bad); }
+
+  /* B513-N: a People row on a retail ROM names its role (obj_role.c): the gift giver's story name, else the graphics id's role;
+   * a hack-ROM context (ident forced != retail) keeps today's first text line (== the NULL-map call). Names recorded 2026-12-10. */
+  { static uint8_t b3[20000]; static RomScriptWin w5; char nb[64], hb[64], zb[64];
+    memset(&w5, 0, sizeof w5); memcpy(b3, buf, sizeof b3);
+    static const struct { uint8_t g, n, i; const char* want; } ov[] = {
+      { 0, 5, 15, "Berry man" }, { 0, 26, 16, "Berry girl" }, { 0, 29, 13, "Crush man" }, { 0, 35, 22, "Berry lady" },
+      { 17, 1, 2, "Flower girl" }, { 31, 0, 0, "Berry Master" }, { 31, 0, 1, "Berry wife" } };
+    static const struct { uint8_t g, n, i; const char* want; } plain[] = {
+      { 0, 16, 0, "Youngster" }, { 0, 15, 0, "Girl" }, { 0, 15, 1, "Fisher" }, { 0, 15, 2, "Ninja boy" } };
+    int nr3 = 0, ov_ok = 0, plain_ok = 0, hack_bad = 0, hackdiff = 0, g95 = 0, g95_ok = 0, rows = 0, bad_gfx = 0;
+    const int tab = ml_group_table(c.kind);
+    const bool rse = c.kind == ROM_EMERALD || c.kind == ROM_RUBY || c.kind == ROM_SAPPHIRE;
+    for (int mi = 0; mi < nmap; mi++) {
+      int more = -1, k = ml_map_extras(&c, b3, mi, &more);
+      const MlRow* er = ml_rows(&c, b3, &nr3); er += nr3;
+      for (int j = 0; j < k; j++) {
+        RomCtx hc = c; hc.ident = ROM_ID_RETAIL + 1;
+        if (!ml_row_name(&c, &w5, &m[mi], &er[j], "", true, nb, sizeof nb) || !ml_row_name(&hc, &w5, &m[mi], &er[j], "", true, hb, sizeof hb) ||
+            !ml_row_name(&c, &w5, NULL, &er[j], "", true, zb, sizeof zb)) { bad_gfx++; continue; }
+        rows++;
+        if (strcmp(hb, zb) != 0) hack_bad++;                    /* hack ROM == the no-map (today's) name */
+        if (strcmp(nb, hb) != 0) hackdiff++;
+        for (unsigned q = 0; q < sizeof ov / sizeof ov[0]; q++) if (ov[q].g == m[mi].group && ov[q].n == m[mi].num && ov[q].i == er[j].idx && rse) { if (!strcmp(nb, ov[q].want)) ov_ok++; else printf("  override %u.%u/%u reads '%s'\n", ov[q].g, ov[q].n, ov[q].i, nb); }
+        for (unsigned q = 0; q < sizeof plain / sizeof plain[0]; q++) if (plain[q].g == m[mi].group && plain[q].n == m[mi].num && plain[q].i == er[j].idx && rse) { if (!strcmp(nb, plain[q].want)) plain_ok++; else printf("  plain %u.%u/%u reads '%s' want '%s'\n", plain[q].g, plain[q].n, plain[q].i, nb, plain[q].want); }
+        uint8_t gfx; bool inv;
+        if (c.kind == ROM_RUBY && ML_ROW_CLASS(&er[j]) != ML_C_OBJECT && ml_row_gfx(&c, &m[mi], &er[j], &gfx, &inv) && gfx == 95 && !inv && !or_named(tab, m[mi].group, m[mi].num, er[j].idx)) { g95++; if (!strcmp(nb, "Machoke")) g95_ok++; }
+      }
+    }
+    if (c.kind == ROM_RUBY)                                     /* the scanned People rows (own hide flag) too: gfx 95 is Machoke in Ruby, Vigoroth in Emerald */
+      for (int i = 0; i < nrow; i++) {
+        uint8_t gfx; bool inv;
+        if (ML_ROW_LIST(&r[i]) != ML_LIST_PEOPLE || ML_ROW_CLASS(&r[i]) == ML_C_OBJECT || r[i].map >= nmap || !ml_row_gfx(&c, &m[r[i].map], &r[i], &gfx, &inv) || gfx != 95 || inv) continue;
+        if (!ml_row_name(&c, &w5, &m[r[i].map], &r[i], "", true, nb, sizeof nb)) continue;
+        g95++; if (!strcmp(nb, "Machoke")) g95_ok++;
+      }
+    printf("  %s: role names: %d rows, %d differ from the hack-ROM text, %d override rows right, %d plain rows right, Ruby gfx 95 rows %d\n", nm, rows, hackdiff, ov_ok, plain_ok, g95);
+    CHECK(bad_gfx == 0 && rows > 0, "B513-N: %s every extras row names (%d without)", nm, bad_gfx);
+    CHECK(hack_bad == 0, "B513-N: %s a hack-ROM context reads today's first words (%d rows differ from the no-map name)", nm, hack_bad);
+    CHECK(hackdiff > 100, "B513-N: %s the retail ROM prints role names (%d rows differ)", nm, hackdiff);
+    if (rse) {
+      CHECK(ov_ok == 7, "B513-N: %s the 7 gift / daily givers read their override (%d)", nm, ov_ok);
+      CHECK(plain_ok == 4, "B513-N: %s Oldale/Pacifidlog-area People rows read plain roles (%d of 4)", nm, plain_ok);
+    }
+    if (c.kind == ROM_RUBY) CHECK(g95 > 0 && g95 == g95_ok, "B513-N: Ruby gfx 95 reads Machoke (%d of %d)", g95_ok, g95);
+  }
 
   /* S5b filter pins (ml_filter / state words / xy / overlay cap). The flag callback is a fixed rule so the
    * expected counts are independent sums over the rows. */

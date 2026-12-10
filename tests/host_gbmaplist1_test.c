@@ -6,7 +6,7 @@
  * Besides the corpus: patched copies of the dump (a trainer script unlocated, the hidden shape broken), the row
  * region bits, an independent brute-force recount of `shared`, the overflow guard and the layout guards.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist1_test.c source/gb_maplist1.c source/rom_gbmap.c source/obj_group.c \
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist1_test.c source/gb_maplist1.c source/rom_gbmap.c source/obj_group.c source/obj_role.c \
  *      -o /tmp/hgbml1 && /tmp/hgbml1
  */
 #include <stdio.h>
@@ -16,6 +16,7 @@
 
 #include "gb_maplist1.h"
 #include "obj_group.h"
+#include "obj_role.h"
 
 #define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
 
@@ -163,6 +164,26 @@ static void test_game(const Want* w) {
         gbml1_count_kind(&L, ML_LIST_PEOPLE, 4) + gbml1_count_kind(&L, ML_LIST_PEOPLE, 5) == w->people);
     for (int k = 0; k < OG_GROUPS; k++) chk(who, "group count == pin", gc[k] == w->grp[k]);
   }
+  /* B513-N: every People row keeps its sprite (bit 8 | the object's own byte, re-read independently), so the list prints a role
+   * name instead of "Person N"; the Viridian City rows are recorded below. */
+  {
+    int bad_pid = 0, noname = 0, viridian = 0, viridian_named = 0;
+    const int tab = yellow ? OG_T_YELLOW : OG_T_RB;
+    char nm[32];
+    for (int i = 0; i < L.nrows; i++) {
+      const MlRow* r = &L.rows[i];
+      if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) continue;
+      GbMap1Header h; GbMap1Objects ob;
+      if (!(rgm1_header(&g, L.maps[r->map].num, &h) && rgm1_objects(&g, &h, &ob) && r->idx < ob.nobjs)) { bad_pid++; continue; }
+      if (r->id != (uint16_t)(0x100u | ob.obj[r->idx].raw[0])) bad_pid++;
+      const bool ok = or_gb_person_name(tab, &L.maps[r->map], r, nm, sizeof nm);
+      if (!ok) { noname++; printf("  [%s] no role: map %u obj %u sprite %02X\n", who, (unsigned)L.maps[r->map].num, (unsigned)r->idx, (unsigned)ob.obj[r->idx].raw[0]); }
+      if (L.maps[r->map].num == 1) { viridian++; if (ok) viridian_named++; printf("  [%s] Viridian People row obj %u sprite %02X -> '%s'\n", who, (unsigned)r->idx, (unsigned)ob.obj[r->idx].raw[0], ok ? nm : "(Person N)"); }
+    }
+    printf("  [%s] people rows without a role name %d; Viridian rows %d (named %d)\n", who, noname, viridian, viridian_named);
+    chk(who, "every People row's id == 0x100 | its object's sprite byte", bad_pid == 0);
+    chk(who, "Viridian City People rows all print a role name", viridian > 0 && viridian == viridian_named);
+  }
   chk(who, "regions per list", bad_region == 0);
   chk(who, "flags inside their region", bad_flag == 0);
   chk(who, "unknown trainers carry flag 0 and shared 0", bad_unknown == 0);
@@ -196,7 +217,8 @@ static void test_game(const Want* w) {
         if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || ML_ROW_CLASS(r) != ML_C_FIXED || ML_ROW_FS(r) != GBML1_FS_UNKNOWN || r->flag != 0 || r->map != mi) bad++;
         if (!have || r->idx >= ob.nobjs || ob.obj[r->idx].kind == GBMAP1_OBJ_TRAINER ||
             (ob.obj[r->idx].kind == GBMAP1_OBJ_ITEM && ob.obj[r->idx].raw[6] != 0) ||
-            (int)r->spare != og_group(yellow ? OG_T_YELLOW : OG_T_RB, ob.obj[r->idx].raw[0], false)) bad++;
+            (int)r->spare != og_group(yellow ? OG_T_YELLOW : OG_T_RB, ob.obj[r->idx].raw[0], false) ||
+            r->id != (uint16_t)(0x100u | ob.obj[r->idx].raw[0])) bad++;   /* B513-N: the extras row keeps its sprite too */
       }
       /* none of them is a scanned row of the same (map, idx) */
       for (int k = 0; k < ne; k++)

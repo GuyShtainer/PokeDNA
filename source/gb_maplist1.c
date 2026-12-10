@@ -94,7 +94,7 @@ static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t
       bool ok = rgm1x_trainer_flag(x, hdr, (uint8_t)(ob->obj[i].raw[5] & 0x3Fu), &f);
       if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i, 0)) return false;
     }
-    if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, 0, i, people_group(L, ob->obj[i].raw[0]))) return false;   /* people, and a trainer's own hide flag */
+    if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, (uint16_t)(0x100u | ob->obj[i].raw[0]), i, people_group(L, ob->obj[i].raw[0]))) return false;   /* people, and a trainer's own hide flag */
   }
   if (rgm1x_hidden(x, map_id, hd, GBML1_HIDDEN_MAX, &nh)) {
     for (uint8_t k = 0; k < nh; k++)
@@ -191,6 +191,7 @@ int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_
     MlRow* r = &L->rows[L->nrows + n++];
     memset(r, 0, sizeof *r);
     r->map = (uint16_t)map_index; r->flag = 0; r->idx = i; r->spare = people_group(L, ob.obj[i].raw[0]);
+    r->id = (uint16_t)(0x100u | ob.obj[i].raw[0]);       /* B513-N: bit 8 = the sprite is known (the person's role name) */
     /* region UNKNOWN + the FIXED class: no reader or flip may touch flag 0 of any region */
     r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)ML_C_FIXED << GBML1_CLASS_SHIFT) | ((uint32_t)GBML1_FS_UNKNOWN << GBML1_FS_SHIFT));
   }

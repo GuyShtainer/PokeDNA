@@ -1243,7 +1243,7 @@ static int __attribute__((noinline)) ml3_search(Ml3* c, int list, int n, const c
       if (!hit && bitmap) hit = (c->bm[r->id >> 3] >> (r->id & 7)) & 1;
       if (!hit && !bitmap) {
         name[0] = 0;
-        if (ml_row_name(c->v->rc, c->win, r, pn, c->trainers_ok, name, (int)sizeof name)) hit = ml_ci_contains(name, text);
+        if (ml_row_name(c->v->rc, c->win, r->map < c->nmaps ? &c->maps[r->map] : NULL, r, pn, c->trainers_ok, name, (int)sizeof name)) hit = ml_ci_contains(name, text);
       }
       if (hit) c->lrows[kept++] = c->lrows[k];     /* kept <= k: the compaction never overruns */
     }
@@ -1273,7 +1273,7 @@ static void ml3_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   bool mark = cls == ML_C_STORY || cls == ML_C_GATED || cls == ML_C_OBJECT;
   char nb[48];
   rmbl_pause();
-  bool ok = ml_row_name(c->v->rc, c->win, r, "", c->trainers_ok, nb, (int)sizeof nb);   /* "person N": the place column names the map */
+  bool ok = ml_row_name(c->v->rc, c->win, r->map < c->nmaps ? &c->maps[r->map] : NULL, r, "", c->trainers_ok, nb, (int)sizeof nb);   /* "person N": the place column names the map */
   rmbl_resume();
   if (!ok) strcpy(nb, "?");
   ml_fit_name(name, ncap, nb, mark);       /* bounded: nb is 48 B, name[] is ncap (review F1) */

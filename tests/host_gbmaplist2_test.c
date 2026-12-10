@@ -5,7 +5,7 @@
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c \
  *     source/gb_maplist2.c source/gb_mlkeys.c source/rom_gbmap2.c source/rom_gbmap.c source/rom_script.c \
- *     source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/data_tables.c \
+ *     source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/obj_role.c source/data_tables.c \
  *     source/gen3_flags.c source/gen3_items.c source/gb_flags_rw.c source/gb_session.c source/gb_edit.c \
  *     source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/item_map_g2g3.c \
  *     source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gen3_to_gb.c source/gb_sidecar.c \
@@ -18,6 +18,7 @@
 #include <stdlib.h>
 
 #include "gb_maplist2.h"
+#include "obj_role.h"
 #include "gb_mlkeys.h"
 #include "gb_flags_rw.h"
 #include "gen2_save.h"
@@ -129,6 +130,29 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   chk(name, "every People row's spare == og_group(its sprite)", bad_grp == 0);
   chk(name, "non-People rows keep spare 0", bad_spare0 == 0);
   chk(name, "a boulder object is in Trees, never People", boulders == boulders_trees);
+  /* B513-N: every People row keeps its sprite (bit 8 | the object's own byte, an independent re-read), so the list prints a
+   * role name; a GIFT row on a daily key whose giver has a story name prints that name (S5). */
+  { int bad_pid = 0, noname = 0, gift_named = 0, gift_rows = 0, newbark_rows = 0, newbark_rival = 0;
+    const int tab = crystal ? OG_T_CRYSTAL : OG_T_GS;
+    char nm[32];
+    for (int i = 0; i < n; i++) {
+      const MlRow* r = &L.rows[i];
+      if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) continue;
+      GbMap2Events ev; uint8_t b[ROM_GBMAP2_OBJ_LEN];
+      const MlMap* mp = &L.maps[r->map];
+      if (!(rgm2_events(&g, mp->group, mp->num, &ev) && rgm2_object_event(&g, &ev, r->idx, b))) { bad_pid++; continue; }
+      if (r->id != (uint16_t)(0x100u | b[0])) bad_pid++;
+      if (!or_gb_person_name(tab, mp, r, nm, sizeof nm)) { noname++; printf("  [%s] no role: map %u.%u obj %u sprite %02X\n", name, (unsigned)mp->group, (unsigned)mp->num, (unsigned)r->idx, (unsigned)b[0]); }
+      if (mp->group == 24 && mp->num == 4 && !strcmp(name, "Gold")) { newbark_rows++; if (!strcmp(nm, "Rival")) newbark_rival++; }
+      if (ML_ROW_CLASS(r) == ML_C_GIFT) { gift_rows++; if (or_named(tab, mp->group, mp->num, r->idx)) gift_named++; }
+      if (mp->group == 24 && mp->num == 4 && !strcmp(name, "Gold") && or_gb_person_name(tab, mp, r, nm, sizeof nm))
+        printf("  [Gold] New Bark People row obj %u sprite %02X -> '%s'\n", (unsigned)r->idx, (unsigned)b[0], nm);
+    }
+    printf("  [%s] people rows without a role name %d; daily GIFT rows %d, with a story name %d\n", name, noname, gift_rows, gift_named);
+    chk(name, "every People row's id == 0x100 | its object's sprite byte", bad_pid == 0);
+    if (!strcmp(name, "Gold")) chk(name, "Gold New Bark Town's one People row prints \"Rival\"", newbark_rows == 1 && newbark_rival == 1);
+    chk(name, "the daily givers all print a story name", gift_rows == want_daily && gift_named == want_daily);
+  }
   chk(name, "count_kind(0) == the list; the five groups add up", gbml2_count_kind(&L, ML_LIST_PEOPLE, 0) == people + ngift &&
       gbml2_count_kind(&L, ML_LIST_PEOPLE, 1) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 2) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 3) +
       gbml2_count_kind(&L, ML_LIST_PEOPLE, 4) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 5) == people + ngift && gbml2_count_kind(&L, ML_LIST_ITEMS, 0) == balls);

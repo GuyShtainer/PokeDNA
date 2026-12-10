@@ -144,8 +144,12 @@ int ml_search_trainers(const RomCtx* c, RomScriptWin* w, const char* text, uint8
 
 /* Row label. Items/Hidden: the item name ("COINS" for item 0, " xN" when N > 1); Trainers:
  * "CLASS NAME" ("Trainer N" when `trainers_ok` is false: the table failed its shape check); People: the first line of
- * the first dialog, else "<place> person N" / "<place> story ball". `place` may be NULL. */
-bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap);
+ * the first dialog, else "<place> person N" / "<place> story ball". `place` may be NULL.
+ * B513-N: `m` is the row's map (NULL = no role lookup). On a retail ROM a People row first names its role (obj_role.h: the
+ * gift giver's story name, else the role of its graphics id; invisible objects and story balls skip it). */
+bool ml_row_name(const RomCtx* c, RomScriptWin* w, const MlMap* m, const MlRow* r, const char* place, bool trainers_ok, char* dst, int cap);
+/* B513-N: the graphics id and invisibility of a People row's object (retail name path); false when the event cannot be read. */
+bool ml_row_gfx(const RomCtx* c, const MlMap* m, const MlRow* r, uint8_t* gfx, bool* invisible);
 
 /* ---- the filter (S5b, MAP-LISTS-DESIGN 4 "Filter menu"): MlFilter's four numbers mean, per list ---- */
 enum { ML_SHOW_ALL = 0, ML_SHOW_OPEN = 1, ML_SHOW_DONE = 2 };   /* on the ground / ready / shown ; picked up / beaten / hidden */

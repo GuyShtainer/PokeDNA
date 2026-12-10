@@ -2,7 +2,7 @@
  * address space, and the ONCE / MON / NO_GIFT rows of "this map" on the user's own ROMs (a missing ROM SKIPs those).
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gift_test.c source/rom_script.c source/rom_map.c source/rom_trainer.c \
- *      source/rom_maplist.c source/rom_gift.c source/obj_group.c source/ml_tabs.c source/data_tables.c source/gen3_flags.c \
+ *      source/rom_maplist.c source/rom_gift.c source/obj_group.c source/obj_role.c source/ml_tabs.c source/data_tables.c source/gen3_flags.c \
  *      source/gen3_items.c -o /tmp/hgift && /tmp/hgift <rom.gba>...
  */
 #include <stdio.h>

@@ -2,7 +2,7 @@
  * Pure checks always run; the ROM checks run on each ROM given (a missing ROM SKIPs them).
  * RUN_HOST_TESTS: WANTS_ROM_ARGV
  *   cc -std=c11 -Wall -Wextra -I source tests/host_objgroup_test.c source/rom_script.c source/rom_map.c \
- *      source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/ml_tabs.c source/data_tables.c \
+ *      source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/obj_role.c source/ml_tabs.c source/data_tables.c \
  *      source/gen3_flags.c source/gen3_items.c -o /tmp/hog && /tmp/hog <rom.gba>...
  */
 #include <stdio.h>
