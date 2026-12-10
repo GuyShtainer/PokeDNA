@@ -156,13 +156,13 @@ def run_berry(core_mod, image_mod, img_dir: Path, out: Path) -> Rig:
     s.tap("DOWN", settle=2); s.run(60)
     rig.shot("02_wife", "the wife's row selected (detail: Daily gift, ready to give; A=mark given)")
     s.tap("A", settle=BIG)
-    rig.shot("03_dialog_set", "A on the ready wife: the amber DAILY GIFT dialog (A resets or sets today's lock)")
+    rig.shot("03_dialog_set", "A on the ready wife: the amber DAILY GIFT dialog (the wife is ready: 'Its gift shows as given.')")
     s.tap("A", settle=BIG); s.run(40)
     rig.shot("04_given", "after A: the wife's row says today; detail 'Daily gift: given today.' and A=give again")
     save_state(rig, "g3-twins", "emerald-berry-given", "Emerald Berry Master's house panel: wife's row 'today' (given today), A=give again",
                "tools/b509_shots.py berry: emerald-berry-thismap, DOWN, A (DAILY GIFT dialog), A")
     s.tap("A", settle=BIG)
-    rig.shot("05_dialog_reset", "A on the given wife: the DAILY GIFT dialog again, the reset-today's-lock question")
+    rig.shot("05_dialog_reset", "A on the given wife: the DAILY GIFT dialog again (the wife shows given: 'They give again today.')")
     s.tap("A", settle=BIG); s.run(40)
     rig.shot("06_reset", "after the reset: the wife's row is ready again, A=mark given")
     rig.sheet("berry")
@@ -182,9 +182,14 @@ def run_tabs(core_mod, image_mod, img_dir: Path, out: Path, game: str) -> Rig:
     names = ("pokemon", "trees", "dolls", "other")
     for i, nm in enumerate(names):
         s.tap("RIGHT", settle=BIG); s.run(100)
-        rig.shot(f"{3 + 2 * i:02d}_{nm}_raw", f"{game}: tab {i + 5}/8 {nm}, whole game, straight after RIGHT (ink lost?)")
+        raw = rig.shot(f"{3 + 2 * i:02d}_{nm}_raw", f"{game}: tab {i + 5}/8 {nm}, whole game, straight after RIGHT (ink lost?)")
         rig.reopen()
-        rig.shot(f"{4 + 2 * i:02d}_{nm}", f"{game}: the same tab after START close and START reopen")
+        again = rig.shot(f"{4 + 2 * i:02d}_{nm}", f"{game}: the same tab after START close and START reopen", allow_same=True)
+        # B509-F1 (F1): since mlp_follow re-sets the ink, the raw frame IS the reopened frame; a difference is the old defect
+        same = raw.read_bytes() == again.read_bytes()
+        print(f"  [F1] {game} {nm}: raw frame {'==' if same else '!='} reopened frame")
+        if not same:
+            rig.s.any_claim_failed = True
         if nm in ("pokemon", "other"):
             save_state(rig, "g3-twins", f"{g}-tab-{nm}", f"{game} map panel, whole game, {nm} tab (reopened: inked)",
                        f"tools/b509_shots.py tabs-{g}: boot, Map view, START (panel), chooser Where=whole game, RIGHT x{i + 1}, START, step off the tile, START")
