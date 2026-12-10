@@ -1002,6 +1002,11 @@ const uint8_t* pdna_bank_peek_box(int box) {
   return box_recs();
 }
 
+/* B512: true iff the loaded Bank box holds unsaved edits, i.e. exactly the state pdna_bank_peek_box[_ex] would
+ * flush (and so WRITE) before paging another box in. The Mirage day finder reads this first and skips the Bank
+ * when it is true, so a read-only search never reaches a Bank write. No write path here. */
+bool pdna_bank_has_dirty(void) { return g_dirty; }
+
 /* #386 review: like pdna_bank_peek_box, but says WHY it returned NULL. An ABSENT box (never written,
  * BML_BOX_NONE) is empty, not unread; a read error / failed heal / refused flush proves nothing.
  * #393: a short (BML_BOX_BAD) box leaves g_box_unread 0 but its file EXISTS, so it reads "unread" too --
