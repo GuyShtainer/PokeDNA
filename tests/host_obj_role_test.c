@@ -81,6 +81,13 @@ int main(void) {
 
   CHECK(eq(or_role(OG_T_EMERALD, 96), "Zigzagoon") || or_role(OG_T_EMERALD, 96), "Emerald 96 has a role");
 
+  /* the override rows (scanned off the retail ROMs 2026-12-10): Emerald + RS givers, FRLG none, Gen 2 daily givers */
+  CHECK(eq(or_named(OG_T_EMERALD, 31, 0, 0), "Berry Master") && eq(or_named(OG_T_EMERALD, 31, 0, 1), "Berry wife"), "Emerald Berry house");
+  CHECK(eq(or_named(OG_T_RUBY, 31, 0, 0), "Berry Master") && eq(or_named(OG_T_RUBY, 0, 5, 15), "Berry man"), "RS Berry rows");
+  CHECK(or_named(OG_T_EMERALD, 31, 0, 2) == NULL && or_named(OG_T_EMERALD, 31, 0, 1 + 1) == NULL && or_named(OG_T_FRLG, 31, 0, 0) == NULL, "no override on the next idx / FRLG");
+  CHECK(eq(or_named(OG_T_GS, 3, 45, 5), "Merchant") && eq(or_named(OG_T_CRYSTAL, 3, 53, 5), "Merchant") && or_named(OG_T_GS, 3, 53, 5) == NULL, "Gen 2 merchant rows");
+  CHECK(or_named(OG_T_RB, 31, 0, 0) == NULL && or_named(-1, 31, 0, 0) == NULL, "Gen 1 / bad table: none");
+
   /* or_gb_person_name needs bit 8 */
   MlRow r; memset(&r, 0, sizeof r);
   char buf[16];

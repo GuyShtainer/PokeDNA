@@ -49,7 +49,7 @@ check("k_len" not in T["rom_gift.c"] and "rom_script_cmd_len(c, w, p->pc, op)" i
 check("noinline)) walk_path(" in T["rom_gift.c"] and "noinline)) extras_object(" in mlc and "noinline)) extras_map(" in mlc, "B509-R1: the frame cap (160 B): the walker and the extras builders stay out of line")
 
 C_CC = ["source/rom_script.c", "source/rom_map.c", "source/rom_trainer.c", "source/rom_maplist.c", "source/rom_gift.c",
-        "source/obj_group.c", "source/ml_tabs.c", "source/data_tables.c", "source/gen3_flags.c", "source/gen3_items.c"]
+        "source/obj_group.c", "source/obj_role.c", "source/ml_tabs.c", "source/data_tables.c", "source/gen3_flags.c", "source/gen3_items.c"]
 G = "rom_gift.c"
 # name: (file, [(old, new), ...], kind)   kind c = rebuild host_gift_test and expect RED; s = expect this file's pins to fail
 MUTANTS = {

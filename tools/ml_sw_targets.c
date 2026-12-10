@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
       if (cls >= ML_CLASSES || seen[cls][set] >= per) continue;
       seen[cls][set]++;
       char nb[48];
-      if (!ml_row_name(&c, w, r, "", ml_trainers_ok(buf), nb, (int)sizeof nb)) nb[0] = 0;
+      if (!ml_row_name(&c, w, NULL, r, "", ml_trainers_ok(buf), nb, (int)sizeof nb)) nb[0] = 0;
       printf("%d %d %d %d %d %d 0x%X 0x%X %d %d %d %s\n", list, k, cls, (int)set, ml_sw_kind(list, cls, set), r->shared, r->flag,
              ((g_game == PK_FRLG ? 0x0EE0 : g_game == PK_EMERALD ? 0x1270 : 0x1220) + (r->flag >> 3)), r->flag & 7, maps[r->map].group, maps[r->map].num, nb);
     }
