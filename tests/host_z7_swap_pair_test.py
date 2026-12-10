@@ -58,30 +58,95 @@ COMMON = ["cc", "-std=c11", "-Wall", "-Wextra", "-Wno-unused-function", "-DFF_US
           "-Dsniprintf=snprintf", "-Dvsniprintf=vsnprintf"]
 
 
-def build_run(core: Path, which: str, tag: str) -> tuple[int, str]:
-    exe = Path(tempfile.gettempdir()) / f"hz7_{which}_{tag}_{os.getpid()}"
-    inc = ["-I", str(core), "-I", str(ROOT / "tests" / "hostfat"), "-I", str(ROOT / "lib" / "fatfs"), "-I", str(S), "-I", str(ROOT / "tests")]
-    tail = [str(ROOT / "lib/fatfs/ff.c"), str(ROOT / "lib/fatfs/ffunicode.c"), str(ROOT / "tests/hostfat/ramdisk.c"), "-o", str(exe)]
+GB_NAMES = ("gb_trainer gb_fields gb_session gb_edit gen1_save gen1_write gen2_save gen2_write data_tables item_map_g2g3 "
+            "item_map_g1g2 gb_item_names gb_bag gen3_to_gb gb_sidecar bank_cell gen3_edit gen3_mon gen3_box gen3_save "
+            "gen3_daycare journal journal_undo journal_fs savefile").split()
+# The files a job takes from `core` (the scratch copy of FILES); every other source comes from the real tree.
+CORE_SRCS = {"funnel": ("img_stage.c", "jrn_app.c"), "gb": ("img_stage.c", "gb_jkey.c", "jrn_app.c")}
+OBJ_DIR = Path(tempfile.gettempdir()) / f"hz7obj_{os.getpid()}"   # per-run, unique per pid; removed in main()
+
+
+def _inc(core: Path) -> list[str]:
+    return ["-I", str(core), "-I", str(ROOT / "tests" / "hostfat"), "-I", str(ROOT / "lib" / "fatfs"), "-I", str(S), "-I", str(ROOT / "tests")]
+
+
+def _fixed_srcs(which: str) -> list[Path]:
+    """Sources of a job that no mutant edits (the real tree's files), in the original link order."""
     if which == "funnel":
-        srcs = [str(ROOT / "tests/host_jrn_funnel_test.c"), str(core / "img_stage.c"), str(S / "gen3_save.c"), str(S / "journal.c"),
-                str(S / "journal_undo.c"), str(S / "journal_fs.c"), str(core / "jrn_app.c"), str(S / "savefile.c")]
-        args = [str(p) for p in SAVES]
-    else:
-        names = ("gb_trainer gb_fields gb_session gb_edit gen1_save gen1_write gen2_save gen2_write data_tables item_map_g2g3 "
-                 "item_map_g1g2 gb_item_names gb_bag gen3_to_gb gb_sidecar bank_cell gen3_edit gen3_mon gen3_box gen3_save "
-                 "gen3_daycare journal journal_undo journal_fs savefile").split()
-        srcs = [str(ROOT / "tests/host_jrn_gb_test.c"), str(ROOT / "tests/gen12_fixture.c"), str(core / "img_stage.c"),
-                str(core / "gb_jkey.c"), str(core / "jrn_app.c")] + [str(S / f"{n}.c") for n in names]
-        args = []
-    b = subprocess.run(COMMON + inc + srcs + tail, capture_output=True, text=True, cwd=ROOT)
+        return [ROOT / "tests/host_jrn_funnel_test.c", S / "gen3_save.c", S / "journal.c", S / "journal_undo.c", S / "journal_fs.c", S / "savefile.c"]
+    return [ROOT / "tests/host_jrn_gb_test.c", ROOT / "tests/gen12_fixture.c"] + [S / f"{n}.c" for n in GB_NAMES]
+
+
+TAIL_SRCS = [ROOT / "lib/fatfs/ff.c", ROOT / "lib/fatfs/ffunicode.c", ROOT / "tests/hostfat/ramdisk.c"]
+
+
+def compile_obj(src: Path, core: Path, out: Path) -> tuple[int, str]:
+    """Compile one C file to an object with the original flags and include order (core first)."""
+    b = subprocess.run(COMMON + _inc(core) + ["-c", str(src), "-o", str(out)], capture_output=True, text=True, cwd=ROOT)
+    return b.returncode, b.stderr[-400:]
+
+
+def obj_path(src: Path, group: str) -> Path:
+    return OBJ_DIR / f"{group}_{src.parent.name}_{src.stem}.o"
+
+
+def build_shared(pool: ThreadPoolExecutor) -> dict[Path, tuple[int, str]]:
+    """Compile once, for the whole run, every source no job mutates: the real tree's files, and the unmutated
+    core files (the scratch copy of FILES is byte-identical to source/, so source/ stands in for core)."""
+    OBJ_DIR.mkdir(parents=True, exist_ok=True)
+    srcs = {s for w in CORE_SRCS for s in _fixed_srcs(w)} | set(TAIL_SRCS) | {S / n for w in CORE_SRCS.values() for n in w}
+    futs = {s: pool.submit(compile_obj, s, S, obj_path(s, "shared")) for s in sorted(srcs)}
+    return {s: f.result() for s, f in futs.items()}
+
+
+def _run_until_red(exe: Path, args: list[str]) -> tuple[int, str]:
+    """Run a mutant's exe and stop it at its first 'FAIL' line.
+
+    A mutant only has to be RED. The test binaries print 'FAIL: ...' (CHECK in tests/hostfat/jrn_harness.h, unbuffered)
+    and exit 1 iff at least one such line was printed, so the first FAIL line already decides the verdict; the rest of
+    the run (tens of seconds of checks) cannot change it. A crash (rc < 0) or an exit without a FAIL line is returned
+    as it came. Positive controls never use this: they run to the end.
+    """
+    with subprocess.Popen([str(exe), *args], stdout=subprocess.PIPE, text=True, cwd=ROOT, errors="replace") as proc:
+        tail = ""
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            tail = (tail + line)[-400:]
+            if line.startswith("FAIL"):
+                proc.kill()
+                return 1, tail
+        return proc.wait(), tail
+
+
+def _run_saves_parallel(exe: Path, saves: list[str]) -> tuple[int, str]:
+    """The positive control: one process per save (the funnel test treats each save independently), all to the end.
+    Returns the worst exit code and the output tail of the first failing save (else of the last)."""
+    with ThreadPoolExecutor(max_workers=len(saves)) as ex:
+        runs = list(ex.map(lambda s: subprocess.run([str(exe), s], capture_output=True, text=True, cwd=ROOT), saves))
+    bad = [r for r in runs if r.returncode != 0]
+    pick = bad[0] if bad else runs[-1]
+    return (max(r.returncode for r in runs) if bad else 0), pick.stdout[-400:]
+
+
+def link_run(which: str, tag: str, objs: list[Path], expect_pass: bool) -> tuple[int, str]:
+    exe = Path(tempfile.gettempdir()) / f"hz7_{which}_{tag}_{os.getpid()}"
+    b = subprocess.run(["cc"] + [str(o) for o in objs] + ["-o", str(exe)], capture_output=True, text=True, cwd=ROOT)
     if b.returncode != 0:
         return 99, b.stderr[-400:]
-    r = subprocess.run([str(exe), *args], capture_output=True, text=True, cwd=ROOT)
-    exe.unlink(missing_ok=True)
-    return r.returncode, r.stdout[-400:]
+    args = [str(p) for p in SAVES] if which == "funnel" else []
+    try:
+        if which == "funnel" and not expect_pass:
+            return _run_until_red(exe, args)
+        if which == "funnel":
+            return _run_saves_parallel(exe, args)
+        r = subprocess.run([str(exe), *args], capture_output=True, text=True, cwd=ROOT)
+        return r.returncode, r.stdout[-400:]
+    finally:
+        exe.unlink(missing_ok=True)
 
 
-def mutant(which: str, tag: str, edits: list[tuple[str, str, str]]) -> tuple[int, str]:
+def mutant(which: str, tag: str, edits: list[tuple[str, str, str]], shared: dict[Path, tuple[int, str]],
+           expect_pass: bool = False) -> tuple[int, str]:
     d = Path(tempfile.mkdtemp(prefix="z7mut_"))
     try:
         for f in FILES:
@@ -91,7 +156,38 @@ def mutant(which: str, tag: str, edits: list[tuple[str, str, str]]) -> tuple[int
             if old not in t:
                 return 98, f"mutation anchor missing in {f}: {old[:60]}"
             (d / f).write_text(t.replace(old, new, 1))
-        return build_run(d, which, tag)
+        edited = {f for f, _o, _n in edits}
+        # An edited header makes every object that includes it stale: then compile the whole job per run.
+        stale_all = any(f.endswith(".h") for f in edited)
+        group = f"{which}_{tag}"
+        OBJ_DIR.mkdir(parents=True, exist_ok=True)
+        core_objs: dict[str, Path] = {}
+        for n in CORE_SRCS[which]:
+            if n in edited or stale_all:
+                core_objs[n] = obj_path(d / n, group)
+                rc, err = compile_obj(d / n, d, core_objs[n])
+                if rc != 0:
+                    return 99, err
+            else:
+                core_objs[n] = obj_path(S / n, "shared")
+        if stale_all:
+            fixed = []
+            for s in _fixed_srcs(which) + TAIL_SRCS:
+                o = obj_path(s, group)
+                rc, err = compile_obj(s, d, o)
+                if rc != 0:
+                    return 99, err
+                fixed.append(o)
+        else:
+            fixed = [obj_path(s, "shared") for s in _fixed_srcs(which) + TAIL_SRCS]
+            for s in _fixed_srcs(which) + TAIL_SRCS:
+                if shared[s][0] != 0:
+                    return 99, shared[s][1]
+            for n in CORE_SRCS[which]:
+                if n not in edited and shared[S / n][0] != 0:
+                    return 99, shared[S / n][1]
+        # link order: test file(s), core files, the rest (order does not change the verdict)
+        return link_run(which, tag, fixed[:1] + list(core_objs.values()) + fixed[1:], expect_pass)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -121,7 +217,8 @@ def run_queue() -> None:
         raise SystemExit("duplicate (which, tag): exe names would collide")
     workers = max(1, int(os.environ.get("HOST_INNER_JOBS", "0") or 0) or (os.cpu_count() or 1))
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(mutant, j[0], j[1], j[3]) for j in queue]
+        shared = build_shared(ex)
+        futs = [ex.submit(mutant, j[0], j[1], j[3], shared, j[4]) for j in queue]
         for (which, tag, label, _edits, expect_pass), fut in zip(queue, futs):
             rc, out = fut.result()
             if expect_pass:
@@ -217,7 +314,10 @@ def main() -> int:
     must_fail("gb", "B3", "adopt without the anchor check", [(J, "  return (s_j.anchor == JRN_ANCHOR_MATCH && jrn_cursor(&s_j) != 0) || s_j.anchor == JRN_ANCHOR_BRANCH;", "  return 1;")])
     must_fail("gb", "B4", "escaped-name flag dropped", [(G, "(uint16_t)(GBJ_SID_MARK + (unsigned)g), has_ff, 0);", "(uint16_t)(GBJ_SID_MARK + (unsigned)g), 0, 0);")])
     must_fail("gb", "B5", "redirect never written", [(J, "  if (nk == s_key) return;\n  rc = jrn_redirect_write", "  if (1) return;\n  rc = jrn_redirect_write")])
-    run_queue()
+    try:
+        run_queue()
+    finally:
+        shutil.rmtree(OBJ_DIR, ignore_errors=True)
     print(f"{len(fails)} failed" if fails else "all ok")
     return 1 if fails else 0
 
