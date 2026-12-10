@@ -3,17 +3,19 @@
  *
  * b512_find_cli.c -- B512-L5 host tool (not in run_host_tests.py).
  *
- *   b512_find_cli <save> "<YYYY-MM-DD hh:mm>" [--party-only] [--apply T --out <save>]
+ *   b512_find_cli <save> "<YYYY-MM-DD hh:mm>" [--party-only] [--apply T] [--warp GROUP NUM X Y] [--out <save>]
  *   (the date and the time may also be two arguments)
  *
  * Prints the game day, VAR_DAYS, the dice and the first five Mirage Island hit days (t, date, key, owner) for a
  * Ruby / Sapphire / Emerald save at the given host RTC. --apply T edits a COPY: the in-game clock is set to day
  * today+T at 00:05:00 (mirage_clock_target -> gen3_clock_manual), VAR_DAYS is repaired (gen3_daily_day_repair), the
- * touched sectors are re-checksummed and the result is written to --out. The input save is never written.
+ * touched sectors are re-checksummed and the result is written to --out. --warp places the player with g3warp_apply
+ * (continueGameWarp + the SB2 flag) so Continue runs the warp; it may be used with or without --apply. --out needs
+ * one of them. The input save is never written.
  *
  *   cc -std=c11 -O1 -Wall -Wextra -I source tools/b512_find_cli.c source/gen3_mirage.c source/gen3_save.c \
  *      source/gen3_mon.c source/gen3_box.c source/gen3_edit.c source/gen3_daycare.c source/gen3_clip.c \
- *      source/data_tables.c -o tmp/b512-proof-run/b512_find_cli
+ *      source/data_tables.c source/gen3_warp.c -o tmp/b512-proof-run/b512_find_cli
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -23,6 +25,7 @@
 #include "gen3_mon.h"
 #include "gen3_box.h"
 #include "gen3_mirage.h"
+#include "gen3_warp.h"
 
 #define MAX_KEYS 460 /* 6 party + 420 box + slack */
 
@@ -83,8 +86,8 @@ static int write_partial(int slot, int id, uint16_t size) {
   return 1;
 }
 
-static int apply(const Gen3SaveInfo* info, PkGame game, int t, int ly, int lmo, int ld, int lh, int lmi,
-                 const char* out_path) {
+static int apply(const Gen3SaveInfo* info, PkGame game, int t, const G3Warp* warp, int ly, int lmo, int ld, int lh,
+                 int lmi, const char* out_path) {
   int rd = gen3_rtc_days(ly, lmo, ld), rs = lh * 3600 + lmi * 60;
   int s0 = gen3_find_section(g_save, info->slot, 0);
   uint16_t sz0, sz4;
@@ -93,12 +96,16 @@ static int apply(const Gen3SaveInfo* info, PkGame game, int t, int ly, int lmo, 
   if (s0 < 0) return 0;
   sb2 = g_save + (uint32_t)info->slot * G3_SLOT_BYTES + (uint32_t)s0 * G3_SECTOR_SIZE;
   sizes(info->version_guess, &sz0, &sz4);
-  if (!mirage_clock_target(sb2, rd, rs, t, ymd)) { fprintf(stderr, "no clock target for t=%d\n", t); return 0; }
-  if (!gen3_clock_manual(sb2, ly, lmo, ld, lh, lmi, 0, ymd[0], ymd[1], ymd[2], ymd[3], ymd[4], ymd[5])) {
+  if (t >= 0 && !mirage_clock_target(sb2, rd, rs, t, ymd)) { fprintf(stderr, "no clock target for t=%d\n", t); return 0; }
+  if (t >= 0 && !gen3_clock_manual(sb2, ly, lmo, ld, lh, lmi, 0, ymd[0], ymd[1], ymd[2], ymd[3], ymd[4], ymd[5])) {
     fprintf(stderr, "clock_manual refused\n");
     return 0;
   }
-  {
+  if (warp) {
+    if (!g3warp_apply(g_sb1, sb2, game, warp)) { fprintf(stderr, "g3warp_apply refused\n"); return 0; }
+    printf("warp: continueGameWarp = group %d num %d (%d,%d), SB2 flag set\n", warp->group, warp->num, warp->x, warp->y);
+  }
+  if (t >= 0) {
     int today = gen3_clock_game_day(sb2, rd, rs);
     int before = gen3_daily_day_get(g_sb1, game);
     int chg = gen3_daily_day_repair(g_sb1, game, today);
@@ -134,6 +141,7 @@ static int apply(const Gen3SaveInfo* info, PkGame game, int t, int ly, int lmo, 
 
 int main(int argc, char** argv) {
   int ai = 2, ly, lmo, ld, lh, lmi, party_only = 0, apply_t = -1;
+  G3Warp warp_v, *warp = NULL;
   const char *out_path = NULL, *in_path;
   char dbuf[64], tbuf[32];
   Gen3SaveInfo info;
@@ -148,10 +156,16 @@ int main(int argc, char** argv) {
   for (; ai < argc; ai++) {
     if (strcmp(argv[ai], "--party-only") == 0) party_only = 1;
     else if (strcmp(argv[ai], "--apply") == 0 && ai + 1 < argc) apply_t = atoi(argv[++ai]);
+    else if (strcmp(argv[ai], "--warp") == 0 && ai + 4 < argc) {
+      memset(&warp_v, 0, sizeof warp_v);
+      warp_v.group = (uint8_t)atoi(argv[ai + 1]); warp_v.num = (uint8_t)atoi(argv[ai + 2]);
+      warp_v.x = (int16_t)atoi(argv[ai + 3]); warp_v.y = (int16_t)atoi(argv[ai + 4]);
+      warp = &warp_v; ai += 4;
+    }
     else if (strcmp(argv[ai], "--out") == 0 && ai + 1 < argc) out_path = argv[++ai];
     else { fprintf(stderr, "bad option %s\n", argv[ai]); return 2; }
   }
-  if ((apply_t >= 0) != (out_path != NULL)) { fprintf(stderr, "--apply and --out go together\n"); return 2; }
+  if ((apply_t >= 0 || warp != NULL) != (out_path != NULL)) { fprintf(stderr, "--out goes with --apply / --warp\n"); return 2; }
   f = fopen(in_path, "rb");
   if (!f) { fprintf(stderr, "cannot open %s\n", in_path); return 1; }
   got = fread(g_save, 1, sizeof g_save, f);
@@ -185,7 +199,7 @@ int main(int argc, char** argv) {
       owner_text(hit[i].key, n, ow, sizeof ow);
       printf("  t=%d  %04d-%02d-%02d  key %04X  %s\n", (int)hit[i].t, y, m, d, hit[i].key, ow);
     }
-    if (apply_t >= 0) return apply(&info, game, apply_t, ly, lmo, ld, lh, lmi, out_path) ? 0 : 1;
+    if (out_path) return apply(&info, game, apply_t, warp, ly, lmo, ld, lh, lmi, out_path) ? 0 : 1;
   }
   return 0;
 }
