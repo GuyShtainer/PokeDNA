@@ -488,12 +488,16 @@ static bool name_person(const RomCtx* c, RomScriptWin* w, const MlRow* r, const 
  * name path does not carry a RomBgEvent). Out of line: its frame is the whole cost of the role lookup. */
 __attribute__((noinline))
 bool ml_row_gfx(const RomCtx* c, const MlMap* m, const MlRow* r, uint8_t* gfx, bool* invisible) {
-  RomMapHeader h; RomMapEvents ev; RomObjectEvent o;
+  RomMapEvents ev; uint32_t eptr;
   if (!c || !m || !r || !gfx || !invisible) return false;
-  if (!rom_map_header(c, m->group, m->num, &h) || !h.events || !rom_map_events(c, h.events, &ev)) return false;
-  if (r->idx >= ev.object_count || !rom_object_event(c, &ev, r->idx, &o)) return false;
-  *gfx = o.graphics_id;
-  *invisible = o.movement_type == OG_MOVE_INVISIBLE;
+  { RomMapHeader h;                       /* scoped: its slot is reused by `o` below (the frame cap) */
+    if (!rom_map_header(c, m->group, m->num, &h) || !h.events) return false;
+    eptr = h.events; }
+  if (!rom_map_events(c, eptr, &ev) || r->idx >= ev.object_count) return false;
+  { RomObjectEvent o;
+    if (!rom_object_event(c, &ev, r->idx, &o)) return false;
+    *gfx = o.graphics_id;
+    *invisible = o.movement_type == OG_MOVE_INVISIBLE; }
   return true;
 }
 
