@@ -26,6 +26,7 @@ import g3_shots  # noqa: E402
 import pdna_states as ps  # noqa: E402
 import gb_contact_sheet  # noqa: E402
 import gb_claims  # noqa: E402
+import dgb_shots  # noqa: E402
 
 BIG, SET = gb_shots.BIG_SETTLE, gb_shots.SETTLE
 OFF_GROUP, OFF_NUM, OFF_CX, OFF_CY = 9, 10, 68, 72     # s_mv offsets (tools/g3_shots.py run_maplists_panel)
@@ -193,7 +194,72 @@ def run_tabs(core_mod, image_mod, img_dir: Path, out: Path, game: str) -> Rig:
     return rig
 
 
-GROUPS = {"berry": run_berry,
+COLD = dgb_shots.GB_ART_COLD_SETTLE
+
+
+def gb_chooser_where(rig: Rig) -> None:
+    s = rig.s
+    s.tap("SEL", settle=BIG); s.press_n("DOWN", 4, settle=SET); s.tap("A", settle=20); s.tap("B", settle=60); s.run(300)
+
+
+def run_gb(core_mod, image_mod, img_dir: Path, out: Path, game: str) -> Rig:
+    """Gen-1/2 map view -> START: the A2 panel as the Game Boy core draws it (People, this map, then whole game, tabs)."""
+    g = game.lower()
+    img = img_dir / f"{game}.gba"
+    rig = Rig(core_mod, image_mod, img, out / f"gb-{g}", f"{g}_")
+    s = rig.s
+    dgb_shots.boot_to_gb_session(s, img, which=g)
+    s.tap("START", settle=BIG); s.press_n("DOWN", NAV_MAP, settle=SET); s.tap("A", settle=COLD)
+    s.tap("A", settle=COLD)
+    rig.shot("01_view", f"{game}: map view at the boot position")
+    s.tap("START", settle=COLD)
+    rig.shot("02_panel", f"{game}: START: the panel, People, THIS MAP (dots, state words, amber cursor row, legend)")
+    save_state(rig, "gb-map", f"{g}-a2-panel-people", f"{game} A2 map panel: People, this map, coloured rows with state words",
+               "tools/b509_shots.py gold|crystal|red: boot_to_gb_session, START, DOWN x16 (Map), A, A (view), START")
+    gb_chooser_where(rig)
+    rig.shot("03_whole", f"{game}: chooser Where=whole game, People tab")
+    for i in range(1, 5):
+        s.tap("RIGHT", settle=BIG); s.run(100)
+        rig.shot(f"{3 + i:02d}_right{i}", f"{game}: RIGHT x{i} from People", allow_same=True)
+    rig.sheet(f"gb-{g}")
+    return rig
+
+
+def run_once(core_mod, image_mod, img_dir: Path, out: Path, game: str = "Emerald", targets=None) -> Rig:
+    """One-time gift rows on THIS MAP: ONCE (amber CAUTION), a Pokemon gift (red CAUTION + REALLY?), a refused key item / HM."""
+    rig = Rig(core_mod, image_mod, img_dir / f"{game}.gba", out / f"once-{game.lower()}", f"{game.lower()}_")
+    s = rig.s
+    rig.boot_gen3_map()
+    rig.open_panel()
+    for want, idx, tag, taps, cap in targets:
+        enter_this_map(rig, want)
+        if idx < 0:                                     # scan mode: one frame per row, no key
+            for r in range(-idx):
+                rig.shot(f"{tag}_r{r:02d}", f"{game} {want[0]}.{want[1]} row {r}", allow_same=True)
+                s.tap("DOWN", settle=SET); s.run(40)
+            continue
+        s.press_n("DOWN", idx, settle=SET); s.run(60)
+        rig.shot(f"{tag}_a_row", f"{game} {want[0]}.{want[1]} row {idx}: {cap} (selected, detail line)", allow_same=True)
+        for n, k in enumerate(taps):
+            s.tap(k, settle=BIG); s.run(60)
+            rig.shot(f"{tag}_b{n}", f"{game} {want[0]}.{want[1]} row {idx}: after {k}", allow_same=True)
+        s.tap("B", settle=BIG); s.run(60)
+        rig.shot(f"{tag}_c_cancel", f"{game} {want[0]}.{want[1]} after B (nothing written)", allow_same=True)
+    rig.sheet(f"once-{game.lower()}")
+    return rig
+
+
+EMERALD_SCAN = [((0, 2), -12, "m", [], ""), ((17, 1), -3, "r104", [], ""), ((32, 1), -3, "r119", [], "")]
+EMERALD_ONCE = [((0, 2), 11, "01_once", ["A"], "ONCE gift row, 'given', A=give again (amber CAUTION expected)"),
+                ((17, 1), 2, "02_story", ["A"], "story-gift row, 'no switch' (refusal expected)"),
+                ((32, 1), 2, "03_mon", ["A", "A"], "one-time gift row (Castform?) (CAUTION, then REALLY?)")]
+
+GROUPS = {"scan-emerald": lambda c, i, d, o: run_once(c, i, d, o, "Emerald", EMERALD_SCAN),
+          "once-emerald": lambda c, i, d, o: run_once(c, i, d, o, "Emerald", EMERALD_ONCE),
+          "gold": lambda c, i, d, o: run_gb(c, i, d, o, "Gold"),
+          "crystal": lambda c, i, d, o: run_gb(c, i, d, o, "Crystal"),
+          "red": lambda c, i, d, o: run_gb(c, i, d, o, "Red"),
+          "berry": run_berry,
           "tabs-emerald": lambda c, i, d, o: run_tabs(c, i, d, o, "Emerald"),
           "tabs-firered": lambda c, i, d, o: run_tabs(c, i, d, o, "FireRed")}
 
