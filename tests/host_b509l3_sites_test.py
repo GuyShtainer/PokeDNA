@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 SRCDIR = Path(ARGS[0]) if ARGS else ROOT / "source"
-FILES = ("pdna_map.c", "pdna_maplist.c", "pdna_gbmap.c", "pdna_layout.h")
+FILES = ("pdna_map.c", "pdna_maplist.c", "pdna_gbmap.c", "pdna_gbmap2.c", "pdna_layout.h")
 T = {f: (SRCDIR / f).read_text() for f in FILES}
 fails = 0
 
@@ -42,7 +42,14 @@ gb = T["pdna_gbmap.c"]
 check("gb1p_erase, gb1p_put };" in gb, "Gen 1 panel env: erase then put, in struct order")
 check("gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);" in gb and "ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));" in gb, "Gen 1 panel dims the 128x144 block and solids the legend strip only")
 
+g2 = T["pdna_gbmap2.c"]
+check("gb2p_erase, gb2p_put };" in g2, "B509-R1: Gen 2 panel env: erase then put, in struct order (Gold/Crystal draw the A2 colours)")
+check("void pdna_gbmap_gen2(GbSession* s, bool can_edit) {" in g2 and "maplist_visit_reset();" in g2[g2.index("void pdna_gbmap_gen2(GbSession* s, bool can_edit) {"):][:1800],
+      "B509-R1: a Gen 2 map visit starts with maplist_visit_reset()")
+
 MUTANTS = {
+    "gb2-env-put-in-erase-slot": ("pdna_gbmap2.c", "gb2p_erase, gb2p_put };", "gb2p_erase, 0, gb2p_put };"),
+    "gb2-visit-never-resets": ("pdna_gbmap2.c", "  maplist_visit_reset();                           /* B509-R1", "  /* B509-R1"),
     "flip-ignores-read-only": ("pdna_map.c", "  if (!app_can_edit()) return false;                 /* M8", "  /* M8"),
     "flip-fixed-row": ("pdna_map.c", "r->flag == ML_FIXED_FLAG || ML_ROW_CLASS(r) == ML_C_FIXED) return false;", "0) return false;"),
     "hud-fixed-reads-hidden": ("pdna_map.c", "? PDNA_A2_W_FIXED : 0;", "? 0 : 0;"),

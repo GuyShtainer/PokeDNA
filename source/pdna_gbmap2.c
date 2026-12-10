@@ -1269,7 +1269,21 @@ static void gb2p_erase(void* vc, int x, int y, int w, int hh) {
   tte_set_ink(RGB15(31, 31, 31));
 }
 
-static const MlPanelEnv k_gb2p_env = { gb2p_frame, gb2p_follow, gb2p_place, gb2p_leave, gb2p_back, gb2p_widen, gb2p_ask, gb2p_erase };
+#define G2P_RGB(r, g, b) ((u16)((r) | ((g) << 5) | ((b) << 10)))
+/* B509-R1: the A2 colours in the bitmap, as Gen 1's gb1p_put: one tte ink per run (white, green, amber, red, cyan, grey), the dot a small filled square. */
+static void gb2p_put(void* vc, int cx, int cy, const char* s, int col) {
+  (void)vc;
+  static const u16 k_rgb[MLF_COLORS] = { G2P_RGB(31, 31, 31), G2P_RGB(12, 28, 12), G2P_RGB(31, 23, 3), G2P_RGB(31, 9, 8), G2P_RGB(8, 27, 31), G2P_RGB(20, 20, 22) };
+  const u16 ink = k_rgb[(unsigned)col < MLF_COLORS ? col : 0];
+  tte_set_ink(ink);
+  for (int i = 0; s[i]; i++) {
+    const int x = (cx + i) * 8, y = cy * 8;
+    if (s[i] == 0x7f) ui_fill_rect(x + 2, y + 2, 4, 4, ink);
+    else if (s[i] != ' ') { char b[2] = { s[i], 0 }; if (b[0] == '#') b[0] = '?'; tte_set_pos(x, y); tte_write(b); }
+  }
+}
+
+static const MlPanelEnv k_gb2p_env = { gb2p_frame, gb2p_follow, gb2p_place, gb2p_leave, gb2p_back, gb2p_widen, gb2p_ask, gb2p_erase, gb2p_put };
 enum { GB2P_STAY = 0, GB2P_FULL, GB2P_DEAD };
 
 /* Opens the panel over the shown map and puts the view back in order afterwards. The panel is a 1:1 view: the zoom and the
@@ -1848,6 +1862,7 @@ void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
    * here, B on the page leaves. A lists jump opens the view on the target map VIEW-ONLY (no PLACE); B from that view
    * returns to the info page. `cache` keeps the ROM-anchor scan across returns (see gbmap2_open_cached). The bounds
    * are guards: every pass waits on a keypress. */
+  maplist_visit_reset();                           /* B509-R1: the lists keep their filters (and "this map") for THIS visit only, as Gen 3's map_view */
   RomGbMap2 cache; memset(&cache, 0, sizeof cache);
   bool lists_seen = false;
   Gb2Flips fl; memset(&fl, 0, sizeof fl);
