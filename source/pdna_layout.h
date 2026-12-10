@@ -471,6 +471,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_PANEL_FOOT_SW   "A on/off ST go <> list SEL"
 #define PDNA_ML_DLG_COLS        28
 #define PDNA_ML_DLG_YES         "A switch   B cancel"
+#define PDNA_ML_DLG_GIVE        "A give again   B cancel"   /* B509-F1: the re-give confirms (CAUTION, REALLY?) */
 #define PDNA_ML_DLG_OK          "A ok"
 #define PDNA_ML_DLG_RO_T        "READ-ONLY"
 #define PDNA_ML_DLG_RO_L        "Cannot switch flags."
@@ -574,8 +575,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* B509-L3 dialogs: <= PDNA_ML_DLG_COLS glyphs a line */
 #define PDNA_ML_DLG_DAILY_T     "DAILY GIFT"
 #define PDNA_ML_DLG_DAILY_1     "This person gives one"
-#define PDNA_ML_DLG_DAILY_2     "gift a day. A resets or"
-#define PDNA_ML_DLG_DAILY_3     "sets today's lock."
+#define PDNA_ML_DLG_DAILY_2     "gift a day."
+#define PDNA_ML_DLG_DAILY_3     "They give again today."   /* the row shows given: A resets the lock */
+#define PDNA_ML_DLG_DAILY_3M    "Its gift shows as given."  /* the row shows ready: A marks it given */
 #define PDNA_ML_DLG_CAUTION_T   "CAUTION"
 #define PDNA_ML_DLG_ONCE_1      "They will give it again."
 #define PDNA_ML_DLG_ONCE_2      "The bag gains one more."

@@ -35,6 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 
 RUN_FRAME_RE = re.compile(r"\.core\.run_frame\(")
+# B509-F1 (F3): documented exemptions -- tools whose core is a RETAIL game (not the PokeDNA vehicle) with no virtual SD attached,
+# so there is no VSD request to service after a frame and nothing for the funnel to protect. The file must not mention the VSD.
+EXEMPT_NO_VSD = {"b509_retail_proofs.py": "headless retail-Emerald driver (class Retail): no PokeDNA image, no virtual SD"}
 # The two funnel-internal methods in tools/gb_shots.py that are ALLOWED to call
 # `self.core.run_frame(` directly -- everything else, in every tools/*.py file
 # (including gb_shots.py itself, outside these two methods), is a bypass.
@@ -85,6 +88,10 @@ def main() -> int:
         lines = py.read_text(encoding="utf-8").split("\n")
         for i, ln in enumerate(lines):
             if not RUN_FRAME_RE.search(ln):
+                continue
+            if py.name in EXEMPT_NO_VSD:
+                if "vsd" in py.read_text(encoding="utf-8").lower():
+                    violations.append(f"{py.name}:{i + 1}: exempt as no-VSD but it uses the VSD")
                 continue
             if py.name != "gb_shots.py":
                 violations.append(f"{py.name}:{i + 1}: {ln.strip()!r} -- outside "

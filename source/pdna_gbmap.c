@@ -25,6 +25,7 @@
 #include "pdna_origin_art.h"  /* PDNA_GEN1                                    */
 #include "pdna_app.h"         /* msg_wait, app_gb_rom_path, app_current_save_*, app_confirm */
 #include "gb_art_source.h"    /* GB_ROM_PATH_MAX, gb_rom_path_beside          */
+#include "pdna_maplist.h"     /* B509-F1: ml_dlg_yes */
 #include "ml_panelfmt.h"
 #include "pdna_layout.h"      /* PDNA_GBSCR_ACT_*/
 #include "ui.h"
@@ -1175,7 +1176,7 @@ static bool gb1p_ask(void* vc, const char* title, const char* const* lines, int 
   ui_clear();
   ui_text(8, 30, UI_TITLE, title);
   for (int i = 0; i < nl && i < 4; i++) ui_text(8, 50 + i * 12, UI_TEXT, lines[i]);
-  ui_text(8, 108, UI_TEXT, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  ui_text(8, 108, UI_TEXT, ml_dlg_yes(title, yesno));
   u16 k;
   do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
   s_flush_keys();
@@ -1193,11 +1194,14 @@ static void gb1p_erase(void* vc, int x, int y, int w, int hh) {
   gbscr_mark_all_dirty(h->gs);
   gbscr_flush(h->gs, 0);
   gbmap1_overlay(h->st, h->mk, h->map_id, h->pbx, h->pby, *h->cbx, *h->cby, false);
-  /* B509-L3 A2: the panel is the 128x144 left block (16 cells x 18 lines) plus the legend strip under it; the map stays visible beside it. */
-  gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);
-  ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the shell's A/B/SEL/START key labels sit left of the map: the panel's text must not land on them */
-  gbscr_dim_rect(PDNA_A2_DIM_W, 0, 240, 16, 2);    /* the view's name bar runs past the block: tone ALL of its end down (B509-R1: it stopped at x=168, so a long name left "TY" bright) */
-  ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the legend strip: solid, the view's own hint line must not ghost through it */
+  if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);   /* the chooser: the whole screen darker */
+  else {
+    /* B509-L3 A2: the panel is the 128x144 left block (16 cells x 18 lines) plus the legend strip under it; the map stays visible beside it. */
+    gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);
+    ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the shell's A/B/SEL/START key labels sit left of the map: the panel's text must not land on them */
+    ui_fill_rect(0, 0, 240, 16, RGB15(1, 2, 4));             /* B509-F1: the header strip solid: the view's name bar must not show under "WHOLE GAME" */
+    ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the legend strip: solid, the view's own hint line must not ghost through it */
+  }
   tte_set_ink(RGB15(31, 31, 31));
 }
 

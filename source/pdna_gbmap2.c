@@ -12,6 +12,7 @@
 #include "pdna_gbmap2.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist.h"   /* P472-M1 part B: the Gen-2 map lists */
+#include "pdna_maplist.h"     /* B509-F1: ml_dlg_yes */
 #include "ml_panelfmt.h"      /* B509-R1: MLF_COLORS for the panel colour hook */
 #include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core; P472-B2: the cross-map build/apply */
 #include "gb_riskymap.h"     /* P472-B2: the save-state warnings and the road table */
@@ -211,7 +212,7 @@ typedef struct {
  * documents. Returns false (colour_ok stays 0) on any anchor-miss -- never
  * a partial/guessed palette. */
 static bool gbmap2_colour_setup(GbMap2State* st, uint8_t* scratch, uint32_t scratch_len) {
-  if (!rgm2_colour_open(&st->colour, st->g.read, st->g.ctx, st->g.size, scratch, scratch_len))
+  if (!st->colour.ok && !rgm2_colour_open(&st->colour, st->g.read, st->g.ctx, st->g.size, scratch, scratch_len))
     return false;
   for (int p = 0; p < 8; p++) {
     uint8_t bg_idx = 0;
@@ -1247,7 +1248,7 @@ static bool gb2p_ask(void* vc, const char* title, const char* const* lines, int 
   ui_clear();
   ui_text(8, 30, UI_TITLE, title);
   for (int i = 0; i < nl && i < 4; i++) ui_text(8, 50 + i * 12, UI_TEXT, lines[i]);
-  ui_text(8, 108, UI_TEXT, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK);
+  ui_text(8, 108, UI_TEXT, ml_dlg_yes(title, yesno));
   u16 k;
   do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
   s_flush_keys();
@@ -1266,7 +1267,12 @@ static void gb2p_erase(void* vc, int x, int y, int w, int hh) {
   gbscr_flush(h->gs, 0);
   gbmap2_overlay(h->st, h->mk, h->group, h->number, h->pbx, h->pby, *h->cbx, *h->cby, false);
   if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);
-  else { gbscr_dim_rect(0, 0, 112, 128, 1); gbscr_dim_rect(0, 128, 240, 160, 3); }   /* the bar strip is nearly black: the view's hint line under it must not show through the bar's text */
+  else {   /* B509-F1: the A2 shape, as gb1p_erase: block dim, key-label column, header strip and legend strip solid */
+    gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);
+    ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));
+    ui_fill_rect(0, 0, 240, 16, RGB15(1, 2, 4));
+    ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));
+  }
   tte_set_ink(RGB15(31, 31, 31));
 }
 

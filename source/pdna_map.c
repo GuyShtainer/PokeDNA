@@ -1468,6 +1468,9 @@ static int mlp_follow(void* vc, int list, int k, bool load) {
   if (!load) return 0;
   bool ok = map_switch(g, n, x, y);
   if (v->fatal) return -2;
+  mlp_ink_setup(0);                                /* map_switch -> mgfx_load repainted the palette banks and CBB3: the panel's font copy and dot tile go back (as mlp_back) */
+  mgfx_fp_capture(&gfx, &mr, v->arena);
+  mlp_win(1);
   return ok ? 1 : -1;
 }
 
@@ -1504,7 +1507,7 @@ static bool mlp_ask(void* vc, const char* title, const char* const* lines, int n
     b[n] = 0;
     mlp_put(vc, 1, 6 + i, b, MLF_C_WHITE);
   }
-  mlp_put(vc, 1, 13, yesno ? PDNA_ML_DLG_YES : PDNA_ML_DLG_OK, MLF_C_GREY);
+  mlp_put(vc, 1, 13, ml_dlg_yes(title, yesno), MLF_C_GREY);
   u16 k = s_wait(KEY_A | KEY_B);
   s_flush_keys();
   dialog_done();
