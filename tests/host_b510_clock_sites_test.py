@@ -14,10 +14,15 @@ def check(ok, msg):
 m = re.search(r"static void clock_stage\(.*?\n}\n", src, re.S)
 body = m.group(0) if m else ""
 check(bool(m), "clock_stage exists")
-check("gen3_clock_game_day(g_sb2" in body, "game day comes from gen3_clock_game_day (the +1 lives there)")
-check(re.search(r"gen3_daily_day_repair\(g_sb1, g_game, today\)", body) is not None, "repair gets that day")
-check(re.search(r"dfix \? app_hold_sb12\(name\) : app_hold_sb2\(name\)", body) is not None,
+# B512-L4 D6: clock_stage is now clock_daily_repair (the day + the repair) then clock_commit (the one staged step),
+# so the finder's A path can run the same two halves with its post-check between them.
+mr = re.search(r"bool clock_daily_repair\(.*?\n}\n", src, re.S); mc = re.search(r"bool clock_commit\(.*?\n}\n", src, re.S)
+rbody = mr.group(0) if mr else ""; cbody = mc.group(0) if mc else ""
+check("gen3_clock_game_day(g_sb2" in rbody, "game day comes from gen3_clock_game_day (the +1 lives there)")
+check(re.search(r"gen3_daily_day_repair\(g_sb1, g_game, gen3_clock_game_day\(g_sb2, rtc_days, rtc_sec\)\)", rbody) is not None, "repair gets that day")
+check(re.search(r"dfix \? app_hold_sb12\(name\) : app_hold_sb2\(name\)", cbody) is not None,
       "VAR_DAYS moved -> SaveBlock1+2 staged as one step")
+check("clock_daily_repair(d, sec)" in body and "clock_commit(name, dfix)" in body, "clock_stage = repair then commit, nothing else stages")
 check(src.count('clock_stage("Clock fix", &live)') == 1 and src.count('clock_stage("Clock sync", &live)') == 1,
       "manual fix and sync both stage through clock_stage")
 check('app_hold_sb2("Clock' not in src, "no clock path stages SaveBlock2 alone")
