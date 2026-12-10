@@ -71,6 +71,7 @@
 #include "bank_cell.h"     /* bc_is_native -- native Bank cell interception (BACKLOG #150 S150-2) */
 #include "pdna_pk.h"     /* pdna_pk_export (.pk3) */
 #include "pdna_bank.h"   /* pdna_bank_show (bank = parallel boxes) */
+#include "pdna_mirfind.h"  /* B512: pdna_mirfind, the Mirage day finder (R on the Mirage screen) */
 #include "gen3_flags.h"    /* event flags */
 #include "flags_fold.h"    /* BACKLOG #2a: pure row-visibility math for the collapsible FLAGS list */
 #include "gen3_dex.h"      /* Pokedex seen/owned flags */
@@ -9131,12 +9132,15 @@ static void __attribute__((noinline)) pdna_mirage(void) {
 
       ui_text(6, 128, UI_DIM, "Dice only; no Pokemon edited.");
       ui_text(6, 138, UI_DIM, "Lasts one in-game day.");
-      ui_text(4, 152, UI_DIM, n ? "A appear  U/D pick  B back" : "B back");
+      ui_text(4, 152, UI_DIM, n ? "A appear  U/D  R find  B back" : "R find  B back");   /* B512: R opens the day finder */
     }
     pv_sel = sel; pv_hi = hi; pv_have = have; pv_owed = owed; pv_valid = true; pv_gen = ui_clear_gen();
 
-    u16 k = wait_keys(KEY_A | KEY_UP | KEY_DOWN | KEY_B);
+    u16 k = wait_keys(KEY_A | KEY_UP | KEY_DOWN | KEY_B | KEY_R);
     if (k & KEY_B) return;
+    /* B512 D13: R is tested before the empty-party and read-only gates: the finder only reads, so an empty party
+     * or a read-only cart can still search. Repaint this screen on return (the finder cleared it). */
+    if (k & KEY_R) { pdna_mirfind(g_sb1, g_sb2, g_pc, g_game); pv_valid = false; continue; }
     if (!n) continue;
     if (k & KEY_UP)   { sel = (sel > 0) ? sel - 1 : n - 1; continue; }
     if (k & KEY_DOWN) { sel = (sel + 1) % n;               continue; }
