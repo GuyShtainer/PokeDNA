@@ -743,7 +743,7 @@ static void extras_row(MlRow* r, int map, int idx, int flag, int cls, uint32_t t
  * A flag-0 object gives its daily GIFT row (the first conditional is a daily checkflag), else one GIFT row per one-time gift the
  * walk finds (rom_gift_find; the row's flag is the gift's flag F, never the hide flag), else a FIXED row. An object WITH a hide flag
  * gives only its one-time GIFT rows. Item balls and trainers give nothing. */
-static int extras_object(const RomCtx* c, RomScriptWin* w, int gtab, bool hack, int map_index, int i, const RomObjectEvent* o,
+static int __attribute__((noinline)) extras_object(const RomCtx* c, RomScriptWin* w, int gtab, bool hack, int map_index, int i, const RomObjectEvent* o,
                          MlRow* out, int room, int* left) {
   RomTrainerRef refs[1]; RomGift g[ROM_GIFT_MAX];
   bool ball = is_ball(c, o);
@@ -771,16 +771,15 @@ static int extras_object(const RomCtx* c, RomScriptWin* w, int gtab, bool hack, 
   return n;
 }
 
-int ml_map_extras(const RomCtx* c, uint8_t* buf, int map_index, int* more) {
-  MlLayout L; RomMapHeader h; RomMapEvents ev;
-  if (more) *more = 0;
-  if (!c || !buf || ((uintptr_t)buf & 3u) || !ml_layout(c, &L) || map_index < 0 || map_index >= L.nmaps) return 0;
+/* B509-R1 (frame cap 160 B): the per-map walk is its own frame, so the header, the events and the object (about 80 B) never sit under the
+ * layout (52 B) that ml_map_extras holds while it validates the buffer. */
+static int __attribute__((noinline)) extras_map(const RomCtx* c, uint8_t* buf, const MlLayout* L, int map_index, int* more) {
+  RomMapHeader h; RomMapEvents ev;
   const MlHeader* hd = ml_header(buf);
-  MlRow* rows = (MlRow*)(void*)(buf + L.off_rows);
-  const MlMap* mp = (const MlMap*)(const void*)(buf + L.off_maps);
-  RomScriptWin* w = (RomScriptWin*)(void*)(buf + L.off_window);
-  if (hd->magic != ML_MAGIC || hd->nrows > L.rowcap) return 0;
-  int room = (int)L.rowcap - (int)hd->nrows;
+  MlRow* rows = (MlRow*)(void*)(buf + L->off_rows);
+  const MlMap* mp = (const MlMap*)(const void*)(buf + L->off_maps);
+  RomScriptWin* w = (RomScriptWin*)(void*)(buf + L->off_window);
+  int room = (int)L->rowcap - (int)hd->nrows;
   if (room > ML_EXTRAS_MAX) room = ML_EXTRAS_MAX;
   if (!rom_map_header(c, mp[map_index].group, mp[map_index].num, &h) || !h.events || !rom_map_events(c, h.events, &ev)) return 0;
   int gtab = ml_group_table(c->kind), n = 0, left = 0;
@@ -792,4 +791,13 @@ int ml_map_extras(const RomCtx* c, uint8_t* buf, int map_index, int* more) {
   }
   if (more) *more = left;
   return n;
+}
+
+int ml_map_extras(const RomCtx* c, uint8_t* buf, int map_index, int* more) {
+  MlLayout L;
+  if (more) *more = 0;
+  if (!c || !buf || ((uintptr_t)buf & 3u) || !ml_layout(c, &L) || map_index < 0 || map_index >= L.nmaps) return 0;
+  const MlHeader* hd = ml_header(buf);
+  if (hd->magic != ML_MAGIC || hd->nrows > L.rowcap) return 0;
+  return extras_map(c, buf, &L, map_index, more);
 }

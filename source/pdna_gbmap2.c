@@ -12,6 +12,7 @@
 #include "pdna_gbmap2.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist.h"   /* P472-M1 part B: the Gen-2 map lists */
+#include "ml_panelfmt.h"      /* B509-R1: MLF_COLORS for the panel colour hook */
 #include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core; P472-B2: the cross-map build/apply */
 #include "gb_riskymap.h"     /* P472-B2: the save-state warnings and the road table */
 #include "rom_gbmap2.h"

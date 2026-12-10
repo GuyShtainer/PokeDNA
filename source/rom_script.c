@@ -83,7 +83,7 @@ static const uint8_t k_tb[16] = { 8,12,12,4,12,8,16,12,16,8,8,8,8,X,X,X };
 #define OP_END 0x02
 #define OP_RET 0x03
 
-static int cmd_len(const RomCtx* c, RomScriptWin* w, uint32_t pc, uint8_t op) {
+int rom_script_cmd_len(const RomCtx* c, RomScriptWin* w, uint32_t pc, uint8_t op) {
   if (op == 0x5C) {                       /* trainerbattle */
     bool ok = true;
     uint8_t t = rd8(c, w, pc + 1, &ok);
@@ -144,7 +144,7 @@ bool rom_script_find_dialog_w(const RomCtx* c, RomScriptWin* wp, uint32_t script
         if (!rom_ptr_ok(c, pc)) break;
         uint8_t op = rd8(c, wp, pc, &ok);
         if (!ok) break;
-        int ln = cmd_len(c, wp, pc, op);
+        int ln = rom_script_cmd_len(c, wp, pc, op);
         if (ln < 0) break;                /* unknown opcode: this path is not code */
 
         if (op == 0x0F) {                 /* loadword destIndex, value             */
@@ -232,7 +232,7 @@ static int trainer_entry(const RomCtx* c, RomScriptWin* w, uint32_t entry, bool 
     if (!rom_ptr_ok(c, pc)) break;
     uint8_t op = rd8(c, w, pc, &ok);
     if (!ok) break;
-    int ln = cmd_len(c, w, pc, op);
+    int ln = rom_script_cmd_len(c, w, pc, op);
     if (ln < 0) break;
     if (op == 0x5C) {                    /* trainerbattle: type +1, id +2 */
       uint8_t  ty = rd8(c, w, pc + 1, &ok);
@@ -301,7 +301,7 @@ int rom_script_flag_writes(const RomCtx* c, RomScriptWin* w, uint32_t script,
     if (!rom_ptr_ok(c, pc)) break;
     uint8_t op = rd8(c, w, pc, &ok);
     if (!ok) break;
-    int ln = cmd_len(c, w, pc, op);
+    int ln = rom_script_cmd_len(c, w, pc, op);
     if (ln < 0) break;
     if (op == 0x29 || op == 0x2A) {      /* setflag / clearflag */
       uint16_t f = rd16(c, w, pc + 1, &ok);
@@ -341,7 +341,7 @@ bool rom_script_daily_gate(const RomCtx* c, RomScriptWin* w, uint32_t script, ui
     if (!rom_ptr_ok(c, pc)) return false;
     uint8_t op = rd8(c, w, pc, &ok);
     if (!ok) return false;
-    int ln = cmd_len(c, w, pc, op);
+    int ln = rom_script_cmd_len(c, w, pc, op);
     if (ln < 0) return false;
     if (op_is_cond(op)) {
       if (op != 0x2B) return false;
@@ -390,7 +390,7 @@ static uint8_t story_walk(const RomCtx* c, RomScriptWin* w, uint32_t start, uint
       bool ok = true;
       if (!rom_ptr_ok(c, pc)) { bwhy = ROM_STORY_END_TERM; break; }
       uint8_t op = rd8(c, w, pc, &ok);
-      int ln = ok ? cmd_len(c, w, pc, op) : -1;
+      int ln = ok ? rom_script_cmd_len(c, w, pc, op) : -1;
       if (ln < 0) { bwhy = ROM_STORY_END_TERM; break; }
       if (op == 0x29 || op == 0x2A) {                     /* setflag / clearflag */
         uint16_t f = rd16(c, w, pc + 1, &ok);
@@ -440,7 +440,7 @@ uint8_t rom_script_trainer_after(const RomCtx* c, RomScriptWin* w, uint32_t tb_p
     start = rd32(c, w, tb_pc + (ty == 1 || ty == 2 ? 14u : 18u), &ok);
     if (!ok || !rom_ptr_ok(c, start)) return ROM_STORY_UNKNOWN;
   } else if (ty == 0 || ty == 4 || ty == 5 || ty == 7) {
-    int ln = cmd_len(c, w, tb_pc, 0x5C);
+    int ln = rom_script_cmd_len(c, w, tb_pc, 0x5C);
     if (ln < 0) return ROM_STORY_UNKNOWN;
     start = tb_pc + (uint32_t)ln;
   } else {
