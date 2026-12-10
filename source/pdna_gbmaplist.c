@@ -14,6 +14,7 @@
 #include "gb_mlkeys.h"          /* B509-L2: gbml2_key_get / _set / _editable (list keys) */
 #include "gb_fields.h"
 #include "gb_item_names.h"     /* gb_item_label / GBIN_GEN2                    */
+#include "obj_role.h"          /* B513-N or_gb_person_name                      */
 #include "pdna_gen12.h"        /* gb12_arena_tail / gb_rollback / gb_hold_*    */
 #include "pdna_app.h"          /* msg_wait / app_confirm / app_gb_readonly_why */
 #include "pdna_layout.h"       /* PDNA_ML_*, PDNA_GBFLIP_*                     */
@@ -107,14 +108,14 @@ static int gml_marked(void* vc, int list) {
 static bool gml_flag(void* vc, uint16_t flag) { const Gml* c = (const Gml*)vc; return gbml2_key_get(c->s, c->game, flag); }
 
 /* The row's name (no "!" marker: every Gen-2 row is plain) and its place. Pure reads of the scanned rows. */
-static void gml_name(const MlRow* r, int list, char* dst, int cap) {
+static void gml_name(const Gml* c, const MlRow* r, int list, char* dst, int cap) {
   if (cap <= 0) return;
   if (list == ML_LIST_ITEMS || list == ML_LIST_HIDDEN) {
     if (!gb_item_label(GBIN_GEN2, (uint8_t)r->id, dst, cap)) siprintf(dst, k_gml_item_fmt, (unsigned)r->id);
   } else if (list == ML_LIST_TRAINERS) {
     siprintf(dst, k_gml_trainer_fmt, (unsigned)(r->id >> 8), (unsigned)(r->id & 0xFFu));
-  } else {
-    siprintf(dst, k_gml_person_fmt, (unsigned)r->idx + 1u);
+  } else if (!c->L.gtab || !or_gb_person_name((int)c->L.gtab - 1, r->map < c->L.nmaps ? &c->L.maps[r->map] : NULL, r, dst, cap)) {
+    siprintf(dst, k_gml_person_fmt, (unsigned)r->idx + 1u);   /* B513-N: a role name when the row kept its sprite */
   }
   dst[cap - 1] = 0;
 }
@@ -147,7 +148,7 @@ static int gml_open_list(void* vc, int list, const MlFilter* f, const char* sear
     char nm[32], pl[16];
     for (int k = 0; k < n; k++) {
       const MlRow* r = &c->L.rows[c->L.lrows[k]];
-      gml_name(r, list, nm, (int)sizeof nm);
+      gml_name(c, r, list, nm, (int)sizeof nm);
       gml_place(c, r, pl, (int)sizeof pl);
       if (ml_ci_contains(nm, search) || ml_ci_contains(pl, search)) c->L.lrows[kept++] = c->L.lrows[k];
     }
@@ -164,7 +165,7 @@ static void gml_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   if (k < 0 || k >= c->ln) return;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   gml_place(c, r, place, pcap);
-  gml_name(r, list, name, ncap);
+  gml_name(c, r, list, name, ncap);
   const char* sw = ml_state_word(list, ML_ROW_CLASS(r), gml_rowflag(c, r));
   if (scap > 0) {
     if (r->shared) siprintf(state, "%s +%d", sw, (int)r->shared);
