@@ -9155,11 +9155,7 @@ static void __attribute__((noinline)) pdna_mirage(void) {
     if (k & KEY_B) return;
     /* B512 D13: R is tested before the empty-party and read-only gates: the finder only reads, so an empty party
      * or a read-only cart can still search. Repaint this screen on return (the finder cleared it). */
-    if (k & KEY_R) {
-      pdna_mirfind(g_sb1, g_sb2, g_pc, g_game);
-      if (g_pickup_slot >= 0) return;     /* B512: the finder parked a PC mon: leave so the box opens carrying it */
-      pv_valid = false; continue;
-    }
+    if (k & KEY_R) { pdna_mirfind(g_sb1, g_sb2, g_pc, g_game); pv_valid = false; if (g_pickup_slot >= 0) return; continue; }   /* B512: a parked PC pickup = leave so the box opens carrying it */
     if (!n) continue;
     if (k & KEY_UP)   { sel = (sel > 0) ? sel - 1 : n - 1; continue; }
     if (k & KEY_DOWN) { sel = (sel + 1) % n;               continue; }
