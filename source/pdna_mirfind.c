@@ -72,6 +72,7 @@ static void mf_walk_party(MfState* s, const uint8_t* sb1, int mode) {
 }
 
 static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {
+  if (!pc) return;                                     /* the PC did not load: no Box rows to list */
   for (int i = 0; i < MF_PC_RECS; i++)
     mf_see(s, mode, pc + MF_PC_OFF + (uint32_t)i * 80u, MF_OWN_PC, i / 30 + 1, i % 30 + 1);
 }
@@ -241,9 +242,13 @@ static void mf_bring(const MfState* s, int i) {
     case MF_OWN_BANK:
       siprintf(a, "In Bank %d slot %d:", s->own_a[i], s->own_b[i]); l2 = "move it to the party.";
       break;
-    default:
-      siprintf(a, "In %.14s box %d:", s->sav_owner[i], s->own_a[i]); l2 = "move it via the Bank.";
+    case MF_OWN_SAV:
+      if (s->own_a[i]) siprintf(a, "In %.14s box %d:", s->sav_owner[i], s->own_a[i]);
+      else siprintf(a, "In %.14s party:", s->sav_owner[i]);          /* L3b: box 0 = that save's party */
+      l2 = "move it via the Bank.";
       break;
+    default:
+      siprintf(a, "Owner not found."); break;
   }
   msg_wait("CLOCK SET", UI_OK, a, l2);
 }
@@ -301,7 +306,7 @@ static void __attribute__((noinline)) mf_run(MfState* s, const uint8_t* sb1, con
 
 void __attribute__((noinline)) pdna_mirfind(const uint8_t* sb1, const uint8_t* sb2, const uint8_t* pc, PkGame game) {
   GbaRtcTime live;
-  if (!sb1 || !sb2 || !pc) return;
+  if (!sb1 || !sb2) return;                            /* pc may be NULL: PC not loaded */
   if (!gba_rtc_get(&live)) {                           /* D11: no cart clock, no table */
     msg_wait("NO CART CLOCK", UI_WARN, "Turn on GAME RTC and", "set the cart TIME.");
     return;

@@ -97,8 +97,8 @@ def mutants(T):
     M["release removed (leaked borrow)"] = sub("mf", "  app_box_swap_release();\n}", "}")
     M["noinline dropped"] = sub("mf", "void __attribute__((noinline)) pdna_mirfind(", "void pdna_mirfind(")
     M["return inside the borrow"] = sub("mf", "  if (!app_box_swap_canary_ok())", "  if (!sb1) return;\n  if (!app_box_swap_canary_ok())")
-    M["siprintf in the PC read loop"] = sub("mf", "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  for (int i = 0; i < MF_PC_RECS; i++)",
-                                            "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  char q[8];\n  for (int i = 0; i < MF_PC_RECS; i++) { siprintf(q, \"%d\", i); }\n  for (int i = 0; i < MF_PC_RECS; i++)")
+    M["siprintf in the PC read loop"] = sub("mf", "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  if (!pc) return;                                     /* the PC did not load: no Box rows to list */\n  for (int i = 0; i < MF_PC_RECS; i++)",
+                                            "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  if (!pc) return;                                     /* the PC did not load: no Box rows to list */\n  char q[8];\n  for (int i = 0; i < MF_PC_RECS; i++) { siprintf(q, \"%d\", i); }\n  for (int i = 0; i < MF_PC_RECS; i++)")
     M["scan_dir in pdna_mirfind_sav.c"] = sub("sav", "  total = sv_count(", "  scan_dir(0);\n  total = sv_count(")
     M["browse_pick_x in pdna_mirfind.c"] = sub("mf", "static int mf_unowned(", "static void mf_x(void) { browse_pick_x(); }\nstatic int mf_unowned(")
     M["Bank dirty guard removed"] = sub("mf", "pdna_bank_has_dirty() ? 0u : 1u", "1u")
@@ -216,7 +216,7 @@ def l4_checks(T):
     ck("no mon-moving call anywhere in pdna_mirfind.c", not re.search(MON_MOVERS, strip(mf)))
     ck("the only mon hand-off is app_set_pickup, once, in mf_bring", strip(mf).count("app_set_pickup(") == 1 and "app_set_pickup(" in br)
     ck("PC hit uses 0-based box/slot", "app_set_pickup(s->own_a[i] - 1, s->own_b[i] - 1)" in br)
-    ck("owner texts: party / PC / Bank / other save", all(x in br for x in ("Go to Route 130.", "put it in the party.", "In Bank %d slot %d:", "move it to the party.", "In %.14s box %d:", "move it via the Bank.")))
+    ck("owner texts: party / PC / Bank / other save", all(x in br for x in ("Go to Route 130.", "put it in the party.", "In Bank %d slot %d:", "move it to the party.", "In %.14s box %d:", "In %.14s party:", "Owner not found.", "move it via the Bank.")))
     ck("a day that rolled over since the table fails the post-check, not the write", "today != s->today + s->hit[row].t" in pc)
     ck("footer is A use  SEL +saves  B back", '"A use  SEL +saves  B back"' in body("mf_draw", mf))
     run = body("mf_run", mf)
@@ -237,6 +237,14 @@ def l4_checks(T):
     ck("pdna_mirage leaves when the finder parked a pickup", re.search(r"pdna_mirfind\([^)]*\);[^\n]*if \(g_pickup_slot >= 0\) return;", mir) is not None)
     m = re.search(r'siprintf\(b, "(Owed[^"]*)", owed\)', mir)
     ck("Owed text <= 29 chars at 5 digits (old day(s) form spilled)", m and len(m.group(1).replace("%d", "99999")) <= 29)
+    wp = body("mf_walk_pc", mf)
+    ck("F1: mf_walk_pc returns first when pc is NULL", re.match(r"[^{]*\{\s*if \(!pc\) return;", wp) is not None)
+    ck("F1: pdna_mirfind's early return does not require pc", re.search(r"if \(!sb1 \|\| !sb2\) return;", body("pdna_mirfind", mf)) is not None)
+    ck("F1: the R key passes g_pc only when g_have_pc", "pdna_mirfind(g_sb1, g_sb2, g_have_pc ? g_pc : NULL, g_game)" in mir)
+    ck("F2: a party owner reads 'In <save> party:' (own_a == 0)", 'if (s->own_a[i]) siprintf(a, "In %.14s box %d:"' in br and 'else siprintf(a, "In %.14s party:"' in br)
+    ck("F2: only the other-save case sets a second line from default", br.count("l2 =") == 4)
+    ck("F2: no owner says 'Owner not found.' with no second line", re.search(r'default:\s*siprintf\(a, "Owner not found\."\); break;', br) is not None)
+    ck("F2: every owner string <= 29 chars at worst width", all(len(x) <= 29 for x in ("In " + "x" * 14 + " box 99:", "In " + "x" * 14 + " party:", "Owner not found.", "move it via the Bank.")))
     return out
 
 
@@ -270,6 +278,13 @@ def l4_mutants(T):
     M["L4 pickup index unchecked"] = sub("main", "slot >= G3_IN_BOX) return false;", "slot >= 99) return false;")
     M["L4 mirage keeps the parked pickup"] = sub("main", " if (g_pickup_slot >= 0) return; continue; }", " continue; }")
     M["L4 Owed text long again"] = sub("main", '"Owed %d days: writes seed"', '"Owed %d days: writes a seed"')
+    M["F1 walk_pc without the NULL guard"] = sub("mf", "  if (!pc) return;                                     /* the PC did not load: no Box rows to list */\n", "")
+    M["F1 early return requires pc again"] = sub("mf", "if (!sb1 || !sb2) return;", "if (!sb1 || !sb2 || !pc) return;")
+    M["F1 R key passes g_pc unconditionally"] = sub("main", "g_have_pc ? g_pc : NULL, g_game);", "g_pc, g_game);")
+    M["F2 party owner says box 0 again"] = sub("mf", 'else siprintf(a, "In %.14s party:", s->sav_owner[i]);', 'else siprintf(a, "In %.14s box %d:", s->sav_owner[i], s->own_a[i]);')
+    M["F2 no-owner row says In  box 0"] = sub("mf", '      siprintf(a, "Owner not found."); break;', '      siprintf(a, "In %.14s box %d:", s->sav_owner[i], s->own_a[i]); l2 = "move it via the Bank."; break;')
+    M["F2 no-owner text gets a second line"] = sub("mf", '      siprintf(a, "Owner not found."); break;', '      siprintf(a, "Owner not found."); l2 = "move it via the Bank."; break;')
+    M["F2 party text too long"] = sub("mf", '"In %.14s party:"', '"In %.14s party on that save:"')
     return M
 
 
