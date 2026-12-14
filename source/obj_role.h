@@ -24,6 +24,7 @@ bool or_gb_person_name(int table, const MlMap* m, const MlRow* r, char* dst, int
 
 /* Test hooks: sizeof of every const table here, and the word count of the pool. */
 unsigned or_table_bytes(void);
+unsigned or_over_count(void);   /* the override rows (host pin) */
 unsigned or_word_count(void);
 /* The n-th pool word (1-based); NULL past the end. */
 const char* or_word(unsigned n);

@@ -92,6 +92,12 @@ int main(void) {
   CHECK(eq(or_named(OG_T_RUBY, 31, 0, 0), "Berry Master") && eq(or_named(OG_T_RUBY, 0, 5, 15), "Berry man"), "RS Berry rows");
   CHECK(or_named(OG_T_EMERALD, 31, 0, 2) == NULL && or_named(OG_T_EMERALD, 31, 0, 1 + 1) == NULL && or_named(OG_T_FRLG, 31, 0, 0) == NULL, "no override on the next idx / FRLG");
   CHECK(eq(or_named(OG_T_GS, 3, 45, 5), "Merchant") && eq(or_named(OG_T_CRYSTAL, 3, 53, 5), "Merchant") && or_named(OG_T_GS, 3, 53, 5) == NULL, "Gen 2 merchant rows");
+  /* B520 (2026-12-14): the rival rows are Emerald only */
+  CHECK(eq(or_word(107), "Rival"), "word 107 is Rival");
+  CHECK(eq(or_named(OG_T_EMERALD, 0, 9, 6), "Rival") && !eq(or_named(OG_T_RUBY, 0, 9, 6), "Rival"), "Emerald (0,9,6) is the Rival, Ruby's is not");
+  CHECK(eq(or_named(OG_T_EMERALD, 16, 4, 1), "Rival") && eq(or_named(OG_T_EMERALD, 0, 3, 13), "Rival") && eq(or_named(OG_T_EMERALD, 0, 34, 24), "Rival"), "first, middle and last rival rows");
+  CHECK(or_named(OG_T_FRLG, 0, 9, 6) == NULL && or_named(OG_T_EMERALD, 0, 9, 7) == NULL, "no rival row on FRLG / the next idx");
+  CHECK(or_over_count() == 25, "override count 25, got %u", or_over_count());
   CHECK(or_named(OG_T_RB, 31, 0, 0) == NULL && or_named(-1, 31, 0, 0) == NULL, "Gen 1 / bad table: none");
 
   /* or_gb_person_name needs bit 8 */
