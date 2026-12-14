@@ -281,10 +281,19 @@ static void t_pop(MftWalk* w) {
   w->dir[d > 1u ? d - 1u : 1u] = 0;
 }
 
+/* Is s the folder p (lower case) or somewhere under it? */
+static bool t_ci_pre(const char* s, const char* p) {
+  while (*p) { if (t_lc(*s++) != *p++) return false; }
+  return *s == 0 || *s == '/';
+}
+
 static void t_start_root(MftWalk* w) {
   w->reads = 0; w->folders = 0;
-  if (w->root == 0u) mft_dirname(w->open_path, w->dir, MFT_PATH);
-  else { const char* r = (w->root == 1u) ? T_SAVER : T_TORII; memcpy(w->dir, r, strlen(r) + 1u); }
+  if (w->root == 0u) {
+    mft_dirname(w->open_path, w->dir, MFT_PATH);
+    /* never the Torii backups or trash, even when the open save sits there */
+    if (t_ci_pre(w->dir, "/torii/backups") || t_ci_pre(w->dir, "/torii/trash")) { w->root++; return; }
+  } else { const char* r = (w->root == 1u) ? T_SAVER : T_TORII; memcpy(w->dir, r, strlen(r) + 1u); }
   if (f_opendir(&w->d[0], w->dir) == FR_OK) w->depth = 1u;
   else w->root++;                                /* a missing root is normal: next root */
 }

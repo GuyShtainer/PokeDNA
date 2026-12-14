@@ -187,6 +187,27 @@ static void t_open_save(void) {
   expect("open in torii", w2, 2);
 }
 
+/* F2: the open save's own folder is never walked when it sits under /torii/backups or /torii/trash. */
+static void t_no_backups(void) {
+  card();
+  save("/torii/backups/GBA/Emerald.gba/Main.sav"); save("/torii/backups/GBA/Emerald.gba/Main.1.sav");
+  run("/torii/backups/GBA/Emerald.gba/Main.sav");
+  CHECK(L.n == 0, "open in backups: n %d (a sibling backup copy was listed)", L.n);
+  card();
+  save("/torii/trash/GBA/Emerald.gba/Main.sav"); save("/torii/trash/GBA/Emerald.gba/Main.1.sav");
+  run("/TORII/Trash/GBA/Emerald.gba/Main.sav");
+  CHECK(L.n == 0, "open in trash: n %d", L.n);
+  card();                                                /* /torii/backupsX is a different folder: still walked */
+  save("/torii/backupsX/Main.sav"); save("/torii/backupsX/Slot2.sav");
+  run("/torii/backupsX/Main.sav");
+  CHECK(L.n == 1, "open in backupsX: n %d, want 1 (the prefix must end at a '/')", L.n);
+  card();                                                /* a save under /torii/saves still lists its siblings */
+  save("/torii/saves/g1/Main.sav"); save("/torii/saves/g1/Slot2.sav");
+  save("/torii/backups/g1/Main.sav");
+  run("/torii/saves/g1/Main.sav");
+  CHECK(L.n == 1 && strcmp(mft_path(&L, 0), "/torii/saves/g1/Slot2.sav") == 0, "saves open: n %d", L.n);
+}
+
 static void t_starvation(void) {
   many(40);
   save("/SAVER/A.sav"); save("/SAVER/B.sav");
@@ -341,7 +362,7 @@ static void t_labels(void) {
 }
 
 int main(void) {
-  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_starvation(); t_bounded(); t_caps_flag();
+  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_no_backups(); t_starvation(); t_bounded(); t_caps_flag();
   t_badfolder(); t_pool(); t_dirs_and_missing(); t_abort(); t_dup(); t_labels();
   printf("host_mftree: %d checks, %d failed (sizeof MftWalk %zu)\n", checks, fails, sizeof W);
   return fails ? 1 : 0;
