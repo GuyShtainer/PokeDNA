@@ -31,7 +31,7 @@ bool gbml2_key_editable(GbGame g, uint16_t key);
 /* The same decision with the fruit switch passed in (the pure form the tests drive both ways). */
 bool gbml2_key_editable_m(GbGame g, uint16_t key, bool fruit_measured);
 
-/* Writes the key's bit (a no-op writes nothing). GBS_ERR_ARG for a key that is not editable or out of range. Setting a fruit key true
+/* Writes the key's bit (a no-op writes nothing; a fruit key after a daily reset leaves the reset's bytes, as the game does). GBS_ERR_ARG for a key that is not editable or out of range. Setting a fruit key true
  * when wDailyFlags1 bit 4 is clear does the game's morning reset first (zero the 4 tree bytes, set bit 4), then sets the tree bit
  * (plan Q4: both ways); setting it false clears the tree bit only. */
 GbsStatus gbml2_key_set(GbSession* s, GbGame g, uint16_t key, bool v);

@@ -1119,7 +1119,8 @@ static bool gbmap2_flips_dirty(const GbSession* s, GbGame game, const Gb2Flips* 
 }
 
 /* The same close as the lists': ONE gbs_finish for the whole visit; a refusal rolls the image back and says so; a visit whose
- * switches all undid each other writes nothing. */
+ * switches all undid each other writes nothing (a fruit key excepted: a net-zero flip after a daily reset leaves the reset's bytes in
+ * the image, which is what the game does, so "writes nothing" does not hold for it). */
 static void __attribute__((noinline)) gbmap2_flips_finish(GbSession* s, bool dirty) {
   if (!dirty) return;
   if (!gb_hold_live() && !app_confirm(k_gm2_save_t, k_gm2_save_l)) { gb_rollback(); return; }

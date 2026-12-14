@@ -179,7 +179,7 @@ int gbml1_gift_class(const GbGift1* gf) {
   if (gf->toggles != 0u) return ML_SW_NO_GIFT;
   if (gf->kind == GBGIFT1_MON) return gf->item != 0u ? ML_SW_GIFT_MON : ML_SW_NO_GIFT;
   if (gf->kind != GBGIFT1_ITEM || gf->item == 0u) return ML_SW_NO_GIFT;
-  if ((gf->item >= 0xC4u && gf->item <= 0xC8u) || gbb_is_g1_key_item(gf->item)) return ML_SW_NO_GIFT;
+  if (gbb_is_g1_key_item(gf->item)) return ML_SW_NO_GIFT;   /* HM01..HM05 (0xC4..0xC8) are key items there */
   return ML_SW_GIFT_ONCE;
 }
 

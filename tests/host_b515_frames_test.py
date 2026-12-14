@@ -24,6 +24,7 @@ FRAMES = {
     "gbml1_row_kind":          ("gb_maplist1", 160),  # B514-G2: re-reads header + object text + the walk; no GbMap1Objects
     "gbml1_map_extras":        ("gb_maplist1", 160),  # B514-G1 F10: was ~504 B with GbMap1Objects + the toggle array as locals
     "rgm1x_gift":              ("rom_gbmap", 224),    # B514-G1: the one-time-gift script walker (strict rules, Revision 2)
+    "gw_tramp":                ("rom_gbmap", 80),     # B519-B: the bank-switch hop follower (21 B window), noinline; measured 72 (the brief said 64)
     "rgm1x_give_locate":       ("rom_gbmap", 112),    # B514-G1: GiveItem / GivePokemon / Predef locators + the toggles mask
     "gv_toggles":              ("rom_gbmap", 64),     # B514-G1: the predef-table walk behind the toggles mask
     "ml_twins":                ("pdna_maplist", 416), # B520-A: the 64-hash twin pass, measured 384 B, kept noinline (+32)

@@ -61,7 +61,7 @@ typedef struct {
 } Want;
 static const Want WANT[] = {
   { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 10, 6, 1, 3, 0, "pokeyellow", 5, 0, 3, 0xe48bf909u },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 14, 8, 3, 3, 0, "pokeyellow", 7, 0, 4, 0xdb0134ceu },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -149,6 +149,32 @@ static bool walk(const Mem* m, uint8_t map, uint8_t obj, const GbGive1* gvin, Gb
 }
 static int patch(Mem* m, uint32_t off, const uint8_t* b, uint32_t n) { memcpy(m->buf + off, b, n); return (int)n; }
 
+/* B519: Yellow's gift bodies sit behind `text_asm; ld b,0x3C; ld hl,body; call Bankswitch; jp TextScriptEnd` (trampolines at 0x1926f = Viridian
+ * TM42 map 1 obj 5, 0x1c362 = Route 1 Potion, 0x5c146 = Old Amber, 0x1e260 = SS Ticket; Bankswitch body 0x3E84..0x3E98). Each case patches a copy. */
+static void yellow_hop_cases(Mem* mm, const uint8_t* orig, uint32_t len, const char* who) {
+  static const struct { uint8_t map, obj; uint32_t tramp; } H[4] = { { 1, 5, 0x1926fu }, { 12, 0, 0x1c362u }, { 52, 2, 0x5c146u }, { 88, 1, 0x1e260u } };
+  GbGift1 a; int clean = 0;
+  for (int k = 0; k < 4; k++) {
+    bool shape = orig[H[k].tramp] == 0x08 && orig[H[k].tramp + 1] == 0x06 && orig[H[k].tramp + 6] == 0xCD && orig[H[k].tramp + 7] == 0x84 && orig[H[k].tramp + 8] == 0x3E;
+    chk(who, "hop: the four gift objects are trampolines (08 06 bk 21 lo hi CD 84 3E)", shape);
+  }
+  static const uint8_t z = 0, tail[2] = { 0x00, 0x01 }, call_bs[3] = { 0xCD, 0x84, 0x3E };
+  patch(mm, 0x3E86, &z, 1);
+  for (int k = 0; k < 4; k++) clean += walk(mm, H[k].map, H[k].obj, NULL, &a);
+  chk(who, "hop: Bankswitch byte 0x3E86 changed -> none of the four trampolines walks clean", clean == 0);
+  memcpy(mm->buf, orig, len);
+  for (int k = 0; k < 4; k++) { patch(mm, H[k].tramp + 10, tail, 2); chk(who, "hop: a trampoline's tail jp -> 0x0100 (not TextScriptEnd) -> dirty", !walk(mm, H[k].map, H[k].obj, NULL, &a)); memcpy(mm->buf, orig, len); }
+  { uint32_t body = 0x3Cu * 0x4000u + (uint32_t)(orig[0x1926f + 4] | (orig[0x1926f + 5] << 8)) - 0x4000u;
+    patch(mm, body, call_bs, 3); chk(who, "hop: CD 84 3E written into the TM42 body -> dirty (one hop only)", !walk(mm, 1, 5, NULL, &a)); memcpy(mm->buf, orig, len);
+    static const uint8_t hl_far[2] = { 0xF0, 0x7F }, hl_ok[2] = { 0x00, 0x7F };
+    patch(mm, 0xF3F00u, orig + body, 48); patch(mm, 0x1926fu + 4, hl_ok, 2);
+    chk(who, "hop control: the TM42 body copied to 0x7F00 of bank 0x3C -> clean, flag 41, item 0xF2", walk(mm, 1, 5, NULL, &a) && a.flag == 41 && a.item == 0xF2); memcpy(mm->buf, orig, len);
+    patch(mm, 0xF3FF0u, orig + body, 48); patch(mm, 0x1926fu + 4, hl_far, 2);
+    chk(who, "hop: the body at 0x7FF0 of bank 0x3C (it runs on past 0x7FFF) -> the walk reads no byte past the bank -> dirty", !walk(mm, 1, 5, NULL, &a)); memcpy(mm->buf, orig, len); }
+  patch(mm, 0x3E98, &z, 1);
+  chk(who, "hop: Bankswitch's jp hl (0x3E98 E9 -> 00) changed -> dirty", !walk(mm, 12, 0, NULL, &a)); memcpy(mm->buf, orig, len);
+}
+
 static void test_gifts(const Want* w, Mem* m) {
   const char* who = w->file;
   const bool yellow = strcmp(w->file, "Yellow.gb") == 0;
@@ -189,15 +215,16 @@ static void test_gifts(const Want* w, Mem* m) {
   GbGift1 a; Mem mm = *m; uint8_t* orig = (uint8_t*)malloc(m->len); memcpy(orig, m->buf, m->len);
   if (!orig) { chk(who, "gift: alloc", 0); return; }
   /* Route 1's Oak's-aide style gift (map 12 obj 0): the rooftop-free case, on both games */
-  if (!yellow) chk(who, "Route 1: flag 960, item 0x14 (Potion), qty 1, no toggles", walk(m, 12, 0, NULL, &a) && a.flag == 960 && a.kind == GBGIFT1_ITEM && a.item == 0x14 && a.qty == 1 && a.toggles == 0);
+  chk(who, "Route 1: flag 960, item 0x14 (Potion), qty 1, no toggles", walk(m, 12, 0, NULL, &a) && a.flag == 960 && a.kind == GBGIFT1_ITEM && a.item == 0x14 && a.qty == 1 && a.toggles == 0);
   chk(who, "Viridian: 195/0 -> flag 1152, item 0xEF", walk(m, 195, 0, NULL, &a) && a.flag == 1152 && a.item == 0xEF);
+  GbGive1 gv; uint8_t sc[64]; RomGbMap1 g1; RomGbMap1X x1;
+  chk(who, "Old Amber 52/2: flag 105, item 0x1F, one toggle (HideObject)", walk(m, 52, 2, NULL, &a) && a.flag == 105 && a.item == 0x1F && a.toggles == 1);
+  chk(who, "SS Ticket 88/1: flag 1372, item 0x3F, two toggles", walk(m, 88, 1, NULL, &a) && a.flag == 1372 && a.item == 0x3F && a.toggles == 2);
+  (void)open_gx(m, &g1, &x1); (void)rgm1x_give_locate(&x1, sc, sizeof sc, &gv);
+  GbGive1 sw = gv; sw.item = gv.mon; sw.mon = gv.item;
+  chk(who, "give_item / give_mon swapped: the same script reads as a MON gift", walk(m, 12, 0, &sw, &a) && a.kind == GBGIFT1_MON);
+  if (yellow) yellow_hop_cases(&mm, orig, m->len, who);
   if (!yellow) {
-    chk(who, "Old Amber 52/2: flag 105, item 0x1F, one toggle (HideObject)", walk(m, 52, 2, NULL, &a) && a.flag == 105 && a.item == 0x1F && a.toggles == 1);
-    chk(who, "SS Ticket 88/1: flag 1372, item 0x3F, two toggles", walk(m, 88, 1, NULL, &a) && a.flag == 1372 && a.item == 0x3F && a.toggles == 2);
-    GbGive1 gv; uint8_t sc[64]; RomGbMap1 g1; RomGbMap1X x1;
-    (void)open_gx(m, &g1, &x1); (void)rgm1x_give_locate(&x1, sc, sizeof sc, &gv);
-    GbGive1 sw = gv; sw.item = gv.mon; sw.mon = gv.item;
-    chk(who, "give_item / give_mon swapped: the same script reads as a MON gift", walk(m, 12, 0, &sw, &a) && a.kind == GBGIFT1_MON);
     /* Route 1 script patches (file 0x1cab8) */
     static const uint8_t cbce[] = { 0xCB, 0xCE }, ldbc[] = { 0x01, 0x01, 0x14, 0xCD, 0x2E, 0x3E }, ev1[] = { 0x3E, 0x00, 0xEA, 0xC0, 0xD7, 0x00 }, ev2[] = { 0x3E, 0x00, 0xEA, 0x4D, 0xCC, 0x00 };
     const uint32_t R1 = 0x1cab8u;
@@ -381,6 +408,7 @@ static void test_game(const Want* w) {
         if (ML_ROW_CLASS(r) == ML_C_GIFT) {   /* B514-G2: a clean giver: the event region, its own flag, row_kind = the class the walk gives */
           GbGift1 gf; uint8_t tid; int rk = gbml1_row_kind(&g, &x, &L, r);
           ngift++; if (rk >= 0 && rk < 13) kc[rk]++;
+          printf("  [%s] GIFT row map %3u obj %2u flag %4u kind %d\n", who, (unsigned)L.maps[mi].num, (unsigned)r->idx, (unsigned)r->flag, rk);
           { MlRow fr = *r; fr.flag = (uint16_t)(r->flag ^ 1u); if (gbml1_row_kind(&g, &x, &L, &fr) != ML_SW_NO_GIFT) bad_gift++; }   /* a flag that is not the walk's -> NO_GIFT */
           if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || ML_ROW_FS(r) != GBML1_FS_EVENT || r->map != mi || r->flag >= ROM_GBMAP1_EVENT_BITS || !have ||
               !rgm1_object_text(&g, &h, (uint8_t)r->idx, &tid) || !rgm1x_gift(&x, &h, tid, &L.give, &gf) || gf.flag != r->flag || gbml1_gift_class(&gf) != rk) bad_gift++;
@@ -414,7 +442,7 @@ static void test_game(const Want* w) {
     printf("  [%s] GIFT extras rows %d: ONCE %d MON %d NO_GIFT %d (HM giver rows %d, Route 1 youngster %d)\n", who, ngift, kc[ML_SW_GIFT_ONCE], kc[ML_SW_GIFT_MON], kc[ML_SW_NO_GIFT], hm_ok, r1_ok);
     chk(who, "gift rows: every one re-walks clean with its own flag and row_kind = the walk's class", bad_gift == 0 && ngift == kc[ML_SW_GIFT_ONCE] + kc[ML_SW_GIFT_MON] + kc[ML_SW_NO_GIFT]);
     chk(who, "gift rows by kind pinned", kc[ML_SW_GIFT_ONCE] == w->k_once && kc[ML_SW_GIFT_MON] == w->k_mon && kc[ML_SW_NO_GIFT] == w->k_no);
-    chk(who, "Route 1 youngster (Red: map 12 obj 0) = GIFT, flag 960, GIFT_ONCE, Potion", r1_ok == (yellow ? 0 : 1));
+    chk(who, "Route 1 youngster (Red: map 12 obj 0) = GIFT, flag 960, GIFT_ONCE, Potion", r1_ok == 1);
     chk(who, "an HM giver row is NO_GIFT", hm_ok >= 1);
     { GbGift1 t = { 960, GBGIFT1_ITEM, 0x14, 1, 0 }; int ok = gbml1_gift_class(&t) == ML_SW_GIFT_ONCE;
       t.item = 0xC4; ok &= gbml1_gift_class(&t) == ML_SW_NO_GIFT; t.item = 0xC8; ok &= gbml1_gift_class(&t) == ML_SW_NO_GIFT;
