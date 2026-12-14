@@ -438,6 +438,11 @@ static void test_fruit_keys(const char* sav, const char* name, GbGame game, uint
       chk(name, what, fk_tree(tree_off) == 0 && ((k_img[daily_off] & 0x10u) != 0) == (bool)b4);
     }
   }
+  /* today's picks survive: bit 4 set, tree 3 picked -> picking tree 6 keeps tree 3 picked (no reset when the day marker is set) */
+  memcpy(k_img, k_orig, n);
+  fk_state(daily_off, tree_off, true, 1u << 2);
+  chk(name, "today: set tree 6 true with bit 4 set ok", gbml2_key_set(&s, game, K, true) == GBS_OK);
+  chk(name, "today: tree 3 stays picked, tree 6 now picked, no reset", fk_tree(tree_off) == ((1u << 2) | (1u << 5)) && gbml2_key_get(&s, game, (uint16_t)(GBML2_FRUIT_BASE + 2)));
   /* the stale case: bit 4 clear, other trees nonzero -> set true zeroes the other 31, every other fruit key reads false afterwards */
   memcpy(k_img, k_orig, n);
   fk_state(daily_off, tree_off, false, 0xFFFFFFFFu);

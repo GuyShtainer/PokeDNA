@@ -119,6 +119,21 @@ static void test_trainer_alts(const RomCtx* c, Src* s) {
         "trainer_refs: a looping alt is walked once, the trainer behind its later alt is found (k %d)", k);
 }
 
+/* as-built review: an alt that jumps back to the script start is not walked again (else its alts refill the queue). */
+static void test_trainer_selfloop(const RomCtx* c, Src* s) {
+  RomScriptWin w; RomTrainerRef refs[4];
+  uint8_t* p = s->ovl; int n = 0;
+  memset(s->ovl, 0, sizeof s->ovl);
+  for (int i = 0; i < 6; i++) n += w_gif(p + n, OVL_ADDR + 0x100); n += w_gif(p + n, OVL_ADDR + 0x60); p[n] = 0x02;
+  p[0x100] = 0x02;
+  n = 0x60; n += w_gif(p + n, OVL_ADDR); n += w_gif(p + n, OVL_ADDR + 0x80); p[n] = 0x02;
+  n = 0x80; n += w_gif(p + n, OVL_ADDR + 0xA0); p[n] = 0x02;
+  n = 0xA0; p[n] = 0x5C; p[n + 1] = 0; p[n + 2] = 0x78; p[n + 3] = 0x56; p[n + 14] = 0x02;
+  memset(&w, 0, sizeof w);
+  int k = rom_script_trainer_refs(c, &w, OVL_ADDR, refs, 4);
+  CHECK(k == 1 && refs[0].id == 0x5678, "trainer_refs: an alt back to the script start is not re-walked (k %d)", k);
+}
+
 static int map_index(const MlMap* m, int nm, int g, int n) {
   for (int i = 0; i < nm; i++) if (m[i].group == g && m[i].num == n) return i;
   return -1;
@@ -248,7 +263,7 @@ int main(int argc, char** argv) {
     bool ok = rom_open(&c, src_read, s, sz);
     int which = c.kind == ROM_EMERALD ? 0 : c.kind == ROM_RUBY ? 1 : c.kind == ROM_SAPPHIRE ? 2 : c.kind == ROM_FIRERED ? 3 : c.kind == ROM_LEAFGREEN ? 4 : -1;
     if (ok && which >= 0) {
-      if (!pure) { test_pure(&c, s); test_trainer_alts(&c, s); pure = 1; }
+      if (!pure) { test_pure(&c, s); test_trainer_alts(&c, s); test_trainer_selfloop(&c, s); pure = 1; }
       test_rom(&c, s, which, buf, b2); tested++;
     }
     fclose(s->f); free(s);
