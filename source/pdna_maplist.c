@@ -34,6 +34,7 @@ typedef struct {
   uint8_t      tab;                        /* B509: the panel's tab (0..7), kept for the visit */
   uint8_t      started;                    /* B509: the panel was opened this visit (its first open starts on THIS MAP) */
   uint8_t      twin[ML_TWIN_MAX / 2];      /* B520: 4-bit twin ord per row of the open list (0 unique); LAST so opens stays at offset 0 */
+  uint8_t      sl1;                        /* B520: the cursor row's slide offset + 1 while a Mode-3 view redraws it (0 = the static cut) */
 } MlScreen;
 
 /* The screen state lives for the map visit (design: filters and search are kept after a jump); map_view calls
@@ -430,7 +431,7 @@ static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEn
   ml_ascii_fold(name);
   int col = MLF_C_WHITE;
   const char* word = mlf_state(m->list, pnl_swkind(m, k), state, &col);
-  mlf_row(out, (int)sizeof out, name, word, mlf_twin_get(m->twin, k), -1);
+  mlf_row(out, (int)sizeof out, name, word, mlf_twin_get(m->twin, k), sel && m->sl1 ? (int)m->sl1 - 1 : -1);
   pnl_put(env, m->ctx, 0, cy, sel ? ">" : "\x7f", 1, sel ? MLF_C_AMBER : col);
   out[PDNA_A2_STATE_COL - 1] = 0;
   pnl_put(env, m->ctx, 1, cy, out + 1, PDNA_A2_NAME + 1, sel ? MLF_C_AMBER : MLF_C_WHITE);
@@ -441,8 +442,9 @@ static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEn
  * frame. fld = the name cells left after the " N" suffix; a name of len <= fld never moves. */
 typedef struct { char nm[24]; int len, fld, ord, off; uint32_t t; } PnlSlide;
 
-static __attribute__((noinline)) void pnl_slfill(const MlScreen* m, int cur, int n, PnlSlide* sl) {
+static __attribute__((noinline)) void pnl_slfill(MlScreen* m, int cur, int n, PnlSlide* sl) {
   char place[4], st[2];
+  m->sl1 = 0;
   sl->nm[0] = 0; place[0] = 0; st[0] = 0;
   sl->len = 0; sl->ord = 0; sl->off = 0; sl->t = 0; sl->fld = PDNA_A2_NAME;
   if (cur < 0 || cur >= n) return;
@@ -453,13 +455,17 @@ static __attribute__((noinline)) void pnl_slfill(const MlScreen* m, int cur, int
   if (sl->ord > 0) sl->fld -= sl->ord > 9 ? 3 : 2;
 }
 
-/* Only the cursor row's cells 1..9 (the dot, the state word and every other row stay as drawn); same ink as pnl_row. */
-static __attribute__((noinline)) void pnl_slide(const MlPanelEnv* env, void* ctx, int top, int cur, const PnlSlide* sl) {
+/* One slide step. Gen 3 (a transparent text layer): only the cursor row's cells 1..9 are rewritten (space padded). A Mode-3 view
+ * (env->erase: the text shares the map's bitmap and its erase is whole-screen only) redraws the panel with the row's window set. */
+static __attribute__((noinline)) void pnl_slide(MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n, const PnlSlide* sl) {
+  if (env->erase) {
+    m->sl1 = (uint8_t)(sl->off + 1);
+    pnl_all(m, env, pp, top, cur, n);
+    return;
+  }
   char cells[PDNA_A2_NAME + 1];
   (void)mlf_name_cells(cells, (int)sizeof cells, sl->nm, sl->ord, PDNA_A2_NAME, sl->off);
-  const int cy = PDNA_A2_ROW0 + (cur - top);
-  if (env->erase) env->erase(ctx, 8, cy * 8, (PDNA_A2_NAME + 1) * 8, 8);   /* Mode-3 views: put the map back under the name cells first */
-  pnl_put(env, ctx, 1, cy, cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
+  pnl_put(env, m->ctx, 1, PDNA_A2_ROW0 + (cur - top), cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
 }
 
 /* The detail lines of the row under the cursor (the A word last, amber). */
@@ -652,7 +658,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       if (!flashcartio_is_reading && sl.len > sl.fld) {          /* B520: the cursor row's long name slides back and forth */
         sl.t++;
         const int o = mlf_slide_off(sl.len, sl.fld, sl.t, PDNA_A2_SLIDE_PAUSE, PDNA_A2_SLIDE_STEP);
-        if (o != sl.off) { sl.off = o; pnl_slide(env, ctx, top, cur, &sl); }
+        if (o != sl.off) { sl.off = o; pnl_slide(m, env, pnl_place(env, ctx), top, cur, n, &sl); }
       }
       u16 hit = key_hit(KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_START | KEY_B | KEY_A);
       u16 held = key_curr_state();
