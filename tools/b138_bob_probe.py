@@ -172,15 +172,15 @@ def perf_lines(lines: list, since: int) -> list:
     return [m.strip() for m in lines[since:] if "bob.dex" in m]
 
 
-def run_probe(image: Path, game: str, out: Path, frames: int, tag: str) -> dict:
+def run_probe(image: Path, game: str, out: Path, frames: int, tag: str, suffix: str = "") -> dict:
     core_mod, image_mod, lines = perf_parity.load_mgba_capturing(VENDOR)
     out.mkdir(parents=True, exist_ok=True)
     s = gb_shots.Session(core_mod, image_mod, image, out, f"{tag}_")
     mark = len(lines)
-    res = ps.start_from(s, STATE_SET, f"{game}-dex-grid", recipe_for(game, image),
+    res = ps.start_from(s, STATE_SET, f"{game}-dex-grid{suffix}", recipe_for(game, image),
                         what=f"{game.capitalize()} Pokedex grid page 1 (delta-artless image, bob running), idle",
                         mgba_ver=ps.mgba_version())
-    print(f"state {STATE_SET}/{game}-dex-grid: loaded={res.loaded} ({res.reason})", flush=True)
+    print(f"state {STATE_SET}/{game}-dex-grid{suffix}: loaded={res.loaded} ({res.reason})", flush=True)
     images, frame_crops, grid_bytes = [], [], []
     for _ in range(frames):
         s.run(1)
@@ -222,11 +222,12 @@ def main(argv: "list[str]") -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--frames", type=int, default=220)
     ap.add_argument("--tag", default=None)
+    ap.add_argument("--state-suffix", default="", help="state name suffix for a prototype image, e.g. -fence")
     a = ap.parse_args(argv[1:])
     if not a.image.is_file():
         print(f"no image {a.image}", file=sys.stderr)
         return 2
-    rep = run_probe(a.image, a.game, a.out, a.frames, a.tag or a.game)
+    rep = run_probe(a.image, a.game, a.out, a.frames, a.tag or a.game, a.state_suffix)
     print_report(rep)
     return 0 if rep["ticks"] else 1
 
