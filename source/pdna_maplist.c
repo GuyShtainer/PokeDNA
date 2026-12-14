@@ -174,7 +174,7 @@ static void chooser(MlScreen* m) {
  * then flips. It never re-opens the list: the row repaints from the live flag, and the counts are re-read. */
 typedef struct { const char* title; const char* line[4]; int nl; bool yesno; char share[32]; } MlDlg;
 
-static void dlg_text(MlDlg* d, int kind, int shared, bool done) {
+static void dlg_text_ex(MlDlg* d, int kind, int shared, bool done, bool tree) {
   d->nl = 0; d->yesno = true;
   switch (kind) {
     case ML_SW_WARN_PEOPLE:         d->title = PDNA_ML_DLG_PEOPLE_T;
@@ -187,7 +187,13 @@ static void dlg_text(MlDlg* d, int kind, int shared, bool done) {
       d->line[0] = PDNA_ML_DLG_BEATEN_1; d->line[1] = PDNA_ML_DLG_BEATEN_2; d->line[2] = PDNA_ML_DLG_BEATEN_3; break;
     case ML_SW_FREE:                d->title = PDNA_ML_DLG_SHARED_T;
       d->line[0] = PDNA_ML_DLG_SHARED_1; d->nl = 1; break;
-    case ML_SW_GIFT_DAILY:          d->title = PDNA_ML_DLG_DAILY_T;
+    case ML_SW_GIFT_DAILY:
+      if (tree) {                                                  /* B513-R: a fruit tree, same two states */
+        d->title = PDNA_ML_DLG_TREE_T;
+        d->line[0] = PDNA_ML_DLG_TREE_1; d->line[1] = PDNA_ML_DLG_TREE_2;
+        d->line[2] = done ? PDNA_ML_DLG_TREE_3 : PDNA_ML_DLG_TREE_3M; break;
+      }
+      d->title = PDNA_ML_DLG_DAILY_T;
       d->line[0] = PDNA_ML_DLG_DAILY_1; d->line[1] = PDNA_ML_DLG_DAILY_2;
       d->line[2] = done ? PDNA_ML_DLG_DAILY_3 : PDNA_ML_DLG_DAILY_3M; break;   /* B509-F1: the text follows the row's state */
     case ML_SW_GIFT_ONCE:           d->title = PDNA_ML_DLG_CAUTION_T;
@@ -208,6 +214,9 @@ static void dlg_text(MlDlg* d, int kind, int shared, bool done) {
   if (kind != ML_SW_FREE) d->nl = 3;
   if (shared > 0 && d->yesno) { siprintf(d->share, PDNA_ML_DLG_SHARE, shared); d->line[d->nl++] = d->share; }
 }
+
+/* The person text (the explain call and every non-tree row); the tree words are dlg_text_ex(..., true). */
+static void dlg_text(MlDlg* d, int kind, int shared, bool done) { dlg_text_ex(d, kind, shared, done, false); }
 
 /* B509-F1: the dialog titles whose A re-gives (CAUTION: a one-time gift or a Pokemon; REALLY?: the second confirm) read GIVE, the rest SWITCH.
  * The panel hooks and the full-screen dialog all take their prompt line from here. */
@@ -271,7 +280,8 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
     return false;
   }
   if (kind != ML_SW_FREE || shared > 0) {          /* a free row asks only when other rows share its flag */
-    dlg_text(&d, kind, shared, ml_row_done(ops, ctx, list, k));
+    const bool tree = kind == ML_SW_GIFT_DAILY && ops->row_tree && ops->row_tree(ctx, list, k);
+    dlg_text_ex(&d, kind, shared, ml_row_done(ops, ctx, list, k), tree);
     if (!ml_ask(&d, env, ctx)) return false;
   }
   if (kind == ML_SW_GIFT_MON) {                    /* a Pokemon gift is the one flip with a second confirm */
@@ -407,7 +417,8 @@ static __attribute__((noinline)) void pnl_detail(const MlScreen* m, const MlPane
     char name[4], place[4], state[16];
     name[0] = 0; place[0] = 0; state[0] = 0;
     m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
-    mlf_detail(d, m->list, pnl_swkind(m, k), state, pnl_canedit(m));
+    const int sk = pnl_swkind(m, k);
+    mlf_detail(d, m->list, sk, state, pnl_canedit(m), sk == ML_SW_GIFT_DAILY && m->ops->row_tree && m->ops->row_tree(m->ctx, m->list, k));
   } else { d[0][0] = d[1][0] = d[2][0] = d[3][0] = 0; }
   for (int i = 0; i < 4; i++) pnl_put(env, m->ctx, 0, PDNA_A2_DETAIL0 + i, d[i], PDNA_A2_COLS, i == 3 ? MLF_C_AMBER : MLF_C_WHITE);
 }

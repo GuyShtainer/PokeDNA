@@ -70,22 +70,31 @@ int main(void) {
     for (int sk = 0; sk <= ML_SW_NO_GIFT; sk++)
       for (unsigned i = 0; i < sizeof k_states / sizeof k_states[0]; i++)
         for (int ce = 0; ce < 2; ce++) {
-          mlf_detail(d, list, sk, k_states[i], ce != 0);
+          mlf_detail(d, list, sk, k_states[i], ce != 0, false);
+          for (int l = 0; l < 4; l++) CHECK((int)strlen(d[l]) <= PDNA_A2_COLS, "detail list %d kind %d line %d is %d wide: '%s'", list, sk, l, (int)strlen(d[l]), d[l]);
+          mlf_detail(d, list, sk, k_states[i], ce != 0, true);
           for (int l = 0; l < 4; l++) CHECK((int)strlen(d[l]) <= PDNA_A2_COLS, "detail list %d kind %d line %d is %d wide: '%s'", list, sk, l, (int)strlen(d[l]), d[l]);
           CHECK(!strncmp(d[3], "A=", 2), "detail list %d kind %d: the A word is '%s'", list, sk, d[3]);
         }
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true, false);
   CHECK(!strcmp(d[0], "Daily gift:") && !strcmp(d[1], "given today.") && !strcmp(d[3], "A=give again"), "daily given: %s / %s / %s", d[0], d[1], d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, false);
   CHECK(!strcmp(d[1], "ready to give.") && !strcmp(d[3], "A=mark given"), "daily ready: %s / %s", d[1], d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, true);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, true, false);
   CHECK(!strcmp(d[0], "Always here:") && !strcmp(d[1], "no switch.") && !strcmp(d[3], "A=explain"), "fixed: %s / %s / %s", d[0], d[1], d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, false, false);
   CHECK(!strcmp(d[3], "A=read-only"), "a read-only cart says A=read-only: %s", d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, false, false);
   CHECK(!strcmp(d[3], "A=explain"), "an explain row stays A=explain on a read-only cart: %s", d[3]);
-  mlf_detail(d, ML_LIST_ITEMS, ML_SW_FREE, PDNA_ML_S_HERE, true);
+  mlf_detail(d, ML_LIST_ITEMS, ML_SW_FREE, PDNA_ML_S_HERE, true, false);
   CHECK(!strcmp(d[0], "Item:") && !strcmp(d[1], "on the ground.") && !strcmp(d[3], "A=switch"), "item here: %s / %s / %s", d[0], d[1], d[3]);
+  /* B513-R: a fruit tree row (tree = true) has its own words; a person row (tree = false) is unchanged */
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true, true);
+  CHECK(!strcmp(d[0], "Fruit tree:") && !strcmp(d[1], "picked today.") && !strcmp(d[3], "A=fruit again"), "tree picked: %s / %s / %s", d[0], d[1], d[3]);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, true);
+  CHECK(!strcmp(d[0], "Fruit tree:") && !strcmp(d[1], "has fruit.") && !strcmp(d[3], "A=mark picked"), "tree ready: %s / %s / %s", d[0], d[1], d[3]);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, true, true);
+  CHECK(!strcmp(d[0], "Person:"), "tree=true changes only a GIFT_DAILY row: %s", d[0]);
   /* the legend: 30 columns, every key token, both lines */
   const char* leg1[] = { PDNA_A2_LEG1_A, PDNA_A2_LEG1_A_W, PDNA_A2_LEG1_B, PDNA_A2_LEG1_B_W, PDNA_A2_LEG1_S, PDNA_A2_LEG1_S_W };
   const char* leg2[] = { PDNA_A2_LEG2_G, PDNA_A2_LEG2_G_W, PDNA_A2_LEG2_F, PDNA_A2_LEG2_F_W, PDNA_A2_LEG2_P, PDNA_A2_LEG2_P_W };
@@ -94,7 +103,7 @@ int main(void) {
   CHECK(w1 + 4 <= PDNA_A2_LEG_COLS && w2 + 4 <= PDNA_A2_LEG_COLS, "legend lines fit 30 cells with their gaps: %d %d", w1 + 4, w2 + 4);
   CHECK(!strcmp(PDNA_A2_LEG1_S_W, "go there") && !strcmp(PDNA_A2_LEG2_G_W, "group") && !strcmp(PDNA_A2_LEG2_F_W, "filter") && !strcmp(PDNA_A2_LEG2_P_W, "page"), "legend words");
   /* the dialogs: every line within the dialog width */
-  const char* dl[] = { PDNA_ML_DLG_DAILY_T, PDNA_ML_DLG_DAILY_1, PDNA_ML_DLG_DAILY_2, PDNA_ML_DLG_DAILY_3, PDNA_ML_DLG_DAILY_3M, PDNA_ML_DLG_YES, PDNA_ML_DLG_GIVE, PDNA_ML_DLG_CAUTION_T,
+  const char* dl[] = { PDNA_ML_DLG_DAILY_T, PDNA_ML_DLG_DAILY_1, PDNA_ML_DLG_DAILY_2, PDNA_ML_DLG_DAILY_3, PDNA_ML_DLG_DAILY_3M, PDNA_ML_DLG_TREE_T, PDNA_ML_DLG_TREE_1, PDNA_ML_DLG_TREE_2, PDNA_ML_DLG_TREE_3, PDNA_ML_DLG_TREE_3M, PDNA_A2_D_TREE, PDNA_A2_D_PICKED_TODAY, PDNA_A2_D_HAS_FRUIT, PDNA_A2_A_MARK_PICKED, PDNA_A2_A_REGROW, PDNA_ML_DLG_YES, PDNA_ML_DLG_GIVE, PDNA_ML_DLG_CAUTION_T,
     PDNA_ML_DLG_ONCE_1, PDNA_ML_DLG_ONCE_2, PDNA_ML_DLG_ONCE_3, PDNA_ML_DLG_MON_1, PDNA_ML_DLG_MON_2, PDNA_ML_DLG_MON_3, PDNA_ML_DLG_SURE_T,
     PDNA_ML_DLG_SURE_1, PDNA_ML_DLG_SURE_2, PDNA_ML_DLG_SURE_3, PDNA_ML_DLG_FIXED_T, PDNA_ML_DLG_FIXED_1, PDNA_ML_DLG_FIXED_2,
     PDNA_ML_DLG_FIXED_3, PDNA_ML_DLG_NOGIFT_1, PDNA_ML_DLG_NOGIFT_2, PDNA_ML_DLG_NOGIFT_3 };

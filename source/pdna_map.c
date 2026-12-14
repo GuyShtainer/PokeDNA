@@ -1498,7 +1498,7 @@ static void mlp_back(void* vc) {
 static bool mlp_ask(void* vc, const char* title, const char* const* lines, int nl, bool yesno) {
   REG_DISPCNT = DCNT_MODE0 | DCNT_BG0;
   tte_erase_screen();
-  const int tc = !strcmp(title, PDNA_ML_DLG_SURE_T) ? MLF_C_RED : (!strcmp(title, PDNA_ML_DLG_CAUTION_T) || !strcmp(title, PDNA_ML_DLG_DAILY_T)) ? MLF_C_AMBER : MLF_C_CYAN;
+  const int tc = !strcmp(title, PDNA_ML_DLG_SURE_T) ? MLF_C_RED : (!strcmp(title, PDNA_ML_DLG_CAUTION_T) || !strcmp(title, PDNA_ML_DLG_DAILY_T) || !strcmp(title, PDNA_ML_DLG_TREE_T)) ? MLF_C_AMBER : MLF_C_CYAN;
   mlp_put(vc, 1, 3, title, tc);
   for (int i = 0; i < nl && i < 4; i++) {
     char b[PDNA_ML_DLG_COLS + 1];
