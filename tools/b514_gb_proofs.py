@@ -134,6 +134,21 @@ def panel_flip_tree(game: str, sav_path: Path, out: Path, tag: str):
     return before, after, p
 
 
+# The Gold fruit-tree flip changes exactly these image bytes (B520 as-built review, 2026-12-14): the primary copy and its mirror
+# (primary - 0x176E): wDailyFlags1 (the pending all-trees reset), the tree byte and the two bytes after it.  Crystal has no pinned set yet.
+EXPECT_TREE_DIFF = {"gold": frozenset({0x27D0, 0x27D9, 0x27DB, 0x27DC, 0x1062, 0x106B, 0x106D, 0x106E})}
+
+
+def tree_diff_problems(game: str, before: bytes, after: bytes) -> list:
+    """Why the before/after image pair is not the expected flip: [] when exactly the pinned offsets changed (no pinned set -> one note)."""
+    changed = {i for i, (x, y) in enumerate(zip(before, after)) if x != y}
+    want = EXPECT_TREE_DIFF.get(game)
+    if want is None:
+        return [f"{game}: no pinned offset set, nothing asserted"]
+    out = [f"missing 0x{i:04X}" for i in sorted(want - changed)] + [f"unexpected 0x{i:04X}" for i in sorted(changed - want)]
+    return out
+
+
 def cmd_tree_diff(game: str) -> int:
     t = TREE[game]
     out = OUT / "b2" / game / "reset"
@@ -144,8 +159,10 @@ def cmd_tree_diff(game: str) -> int:
     for ln in _bp.diff_lines(before, after):
         print("IMG", ln)
     print(game, "differing bytes:", sum(x != y for x, y in zip(before, after)))
-    return 0
-
+    problems = tree_diff_problems(game, before, after)
+    for pr in problems:
+        print("TREE-DIFF", pr)
+    return 1 if problems and game in EXPECT_TREE_DIFF else 0
 
 
 FIXSUM_C = r"""

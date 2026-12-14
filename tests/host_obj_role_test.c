@@ -97,6 +97,15 @@ int main(void) {
   CHECK(eq(or_named(OG_T_EMERALD, 0, 9, 6), "Rival") && !eq(or_named(OG_T_RUBY, 0, 9, 6), "Rival"), "Emerald (0,9,6) is the Rival, Ruby's is not");
   CHECK(eq(or_named(OG_T_EMERALD, 16, 4, 1), "Rival") && eq(or_named(OG_T_EMERALD, 0, 3, 13), "Rival") && eq(or_named(OG_T_EMERALD, 0, 34, 24), "Rival"), "first, middle and last rival rows");
   CHECK(or_named(OG_T_FRLG, 0, 9, 6) == NULL && or_named(OG_T_EMERALD, 0, 9, 7) == NULL, "no rival row on FRLG / the next idx");
+  {  /* every rival row (B520 as-built review X1/X2): word 107 under the Emerald mask, nothing "Rival" under Ruby/Sapphire (one table) and FRLG */
+    static const uint8_t k_rival[14][3] = { {16,4,1}, {0,12,6}, {0,12,7}, {0,5,16}, {0,9,6}, {1,4,2}, {0,10,3}, {0,18,1}, {0,19,33},
+                                            {0,25,27}, {0,25,28}, {0,34,15}, {0,34,24}, {0,3,13} };
+    for (unsigned i = 0; i < 14; i++) {
+      CHECK(eq(or_named(OG_T_EMERALD, k_rival[i][0], k_rival[i][1], k_rival[i][2]), "Rival"), "Emerald rival row %u", i);
+      CHECK(!eq(or_named(OG_T_RUBY, k_rival[i][0], k_rival[i][1], k_rival[i][2]), "Rival"), "Ruby/Sapphire rival row %u is not Rival", i);
+      CHECK(!eq(or_named(OG_T_FRLG, k_rival[i][0], k_rival[i][1], k_rival[i][2]), "Rival"), "FRLG rival row %u is not Rival", i);
+    }
+  }
   CHECK(or_over_count() == 25, "override count 25, got %u", or_over_count());
   CHECK(or_named(OG_T_RB, 31, 0, 0) == NULL && or_named(-1, 31, 0, 0) == NULL, "Gen 1 / bad table: none");
 

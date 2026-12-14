@@ -100,6 +100,12 @@ int main(void) {
     CHECK(mlf_slide_off(12, 7, 120, 60, 12) == 5 && mlf_slide_off(12, 7, 179, 60, 12) == 5 && mlf_slide_off(12, 7, 240, 60, 12) == 0, "slide: span 5 held 120..179, t 240 -> 0");
   }
   mlf_name_cells(b, sizeof b, "Super nerd", 1, 9, -1);    CHECK(!strcmp(b, "Super. 1"), "cells Super nerd 1: '%s'", b);
+  mlf_name_cells(b, sizeof b, "Receptionist", 9, 9, -1);  CHECK(!strcmp(b, "Recept. 9"), "cells Receptionist 9: '%s'", b);
+  {  /* a two-digit ord: the suffix is one cell wider, so the name part is one cell narrower than for ord 9 (field 9 -> " 9" 2 cells, " 10" 3 cells) */
+    char b9[16], b10[16];
+    mlf_name_cells(b9, sizeof b9, "Receptionist", 9, 9, -1); mlf_name_cells(b10, sizeof b10, "Receptionist", 10, 9, -1);
+    CHECK(strlen(b9) == 9 && strlen(b10) == 9 && strchr(b9, ' ') - b9 == 7 && strchr(b10, ' ') - b10 == 6, "ord 10 name part is 1 cell narrower than ord 9: '%s' '%s'", b9, b10);
+  }
   mlf_name_cells(b, sizeof b, "Receptionist", 10, 9, -1); CHECK(!strcmp(b, "Recep. 10"), "cells Receptionist 10: '%s'", b);
   mlf_name_cells(b, sizeof b, "Gate officer", 1, 9, 5);   CHECK(!strcmp(b, "officer 1"), "cells Gate officer 1 at its span: '%s'", b);
   mlf_name_cells(b, sizeof b, "Gate officer", 1, 9, 0);   CHECK(!strcmp(b, "Gate of 1"), "cells Gate officer 1 at 0: '%s'", b);

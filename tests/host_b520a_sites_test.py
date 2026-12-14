@@ -59,6 +59,7 @@ def pins(src):
             check(any("pnl_slfill(m, cur, n, &sl);" in x for x in lines[max(0, i - 3):i]), f"redraw line {i}: pnl_slfill precedes the redraw")
     check(nred == 5, f"maplist_panel has 5 redraw sites (got {nred})")
     fill = fn_body(ml, "void pnl_slfill(")
+    check("sl->fld -= sl->ord > 9 ? 3 : 2;" in fill, "pnl_slfill: the field is 3 cells narrower for a two-digit ord, 2 for one digit")
     check("sl->t = 0" in fill and "sl->off = 0" in fill, "pnl_slfill resets t and off")
     lay = (Path(src) / "pdna_layout.h").read_text()
     check("PDNA_A2_SLIDE_PAUSE     60" in lay and "PDNA_A2_SLIDE_STEP      12" in lay and "PDNA_A2_NAME            9 " in lay, "layout: name 9, pause 60, step 12")
@@ -68,13 +69,17 @@ def pins(src):
     gm = (Path(src) / "pdna_gbmaplist.c").read_text()
     gp = fn_body(gm, "static void gml_place(")
     gn = fn_body(gm, "static void gml_name(")
-    check("siprintf(dst" not in gp and "siprintf(t, k_gml_place_fmt" in gp and "strncpy(dst, t, (size_t)cap - 1)" in gp, "gml_place formats into a local, copies cap - 1")
+    check("siprintf(dst" not in gp and "siprintf(t, k_gml_place_fmt" in gp and "memcpy(dst, t, n);" in gp and "if (n > (size_t)cap - 1) n = (size_t)cap - 1;" in gp, "gml_place formats into a local, copies at most cap - 1 (memcpy, explicit length)")
+    check(gp.endswith("\n  dst[cap - 1] = 0;"), "gml_place ends dst at cap - 1")
     check("siprintf(dst" not in gn and gn.count("siprintf(t,") == 3 and "strncpy(dst, t, (size_t)cap - 1)" in gn, "gml_name formats into a local, copies cap - 1")
+    check(gn.endswith("\n  dst[cap - 1] = 0;"), "gml_name ends dst at cap - 1")
     g1 = (Path(src) / "pdna_gbmaplist1.c").read_text()
     g1p = fn_body(g1, "static void g1l_place(")
     g1n = fn_body(g1, "static void g1l_name(")
-    check("siprintf(dst" not in g1p and "siprintf(t, k_g1l_place_fmt" in g1p and "strncpy(dst, t, (size_t)cap - 1)" in g1p, "g1l_place formats into a local, copies cap - 1")
+    check("siprintf(dst" not in g1p and "siprintf(t, k_g1l_place_fmt" in g1p and "memcpy(dst, t, n);" in g1p and "if (n > (size_t)cap - 1) n = (size_t)cap - 1;" in g1p, "g1l_place formats into a local, copies at most cap - 1 (memcpy, explicit length)")
+    check(g1p.endswith("\n  dst[cap - 1] = 0;"), "g1l_place ends dst at cap - 1")
     check("siprintf(dst" not in g1n and g1n.count("siprintf(t,") == 3 and "strncpy(dst, t, (size_t)cap - 1)" in g1n, "g1l_name formats into a local, copies cap - 1")
+    check(g1n.endswith("\n  dst[cap - 1] = 0;"), "g1l_name ends dst at cap - 1")
     return f
 
 
@@ -98,6 +103,11 @@ MUT = [
  ("s Mode-3 views slide again (full repaint per step)", "pdna_maplist.c", "if (!env->erase && !flashcartio_is_reading", "if (!flashcartio_is_reading", "src"),
  ("x slfill after the redraw (old order)", "pdna_maplist.c", "        pnl_slfill(m, cur, n, &sl);\n        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n      }\n    }", "        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n        pnl_slfill(m, cur, n, &sl);\n      }\n    }", "src"),
  ("y ml_twins keeps stale ords for n > 64", "pdna_maplist.c", "  if (n > ML_TWIN_MAX) { memset(m->twin, 0, sizeof m->twin); return; }   /* more rows than the hash array: no twin marks, never stale ones */\n", "", "src"),
+ ("z slfill field ignores two-digit ords", "pdna_maplist.c", "sl->fld -= sl->ord > 9 ? 3 : 2;", "sl->fld -= 2;", "src"),
+ ("aa gml_name drops the end guard", "pdna_gbmaplist.c", "{ strncpy(dst, t, (size_t)cap - 1); }\n  dst[cap - 1] = 0;\n}\n\nstatic void gml_place", "{ strncpy(dst, t, (size_t)cap - 1); }\n}\n\nstatic void gml_place", "src"),
+ ("ab gml_place drops the end guard", "pdna_gbmaplist.c", "  dst[n] = 0;\n  dst[cap - 1] = 0;\n", "  dst[n] = 0;\n", "src"),
+ ("ac g1l_name drops the end guard", "pdna_gbmaplist1.c", "  dst[cap - 1] = 0;\n}\n\nstatic void g1l_place", "}\n\nstatic void g1l_place", "src"),
+ ("ad g1l_place drops the end guard", "pdna_gbmaplist1.c", "  dst[n] = 0;\n  dst[cap - 1] = 0;\n", "  dst[n] = 0;\n", "src"),
  ("q guard removed", "pdna_maplist.c", "!flashcartio_is_reading && sl.len > sl.fld", "sl.len > sl.fld", "src"),
  ("t gml_place writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_place_fmt", "siprintf(dst, k_gml_place_fmt", "src"),
  ("u gml_name person writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_person_fmt", "siprintf(dst, k_gml_person_fmt", "src"),

@@ -148,7 +148,10 @@ static void g1l_place(const G1l* c, const MlRow* r, char* dst, int cap) {
   char t[24];                                    /* B520 fix: bounded copy ("Map 255" is 8 bytes; the panel passes 4) */
   t[0] = 0;
   if (r->map < c->L.nmaps) siprintf(t, k_g1l_place_fmt, (unsigned)c->L.maps[r->map].num);
-  strncpy(dst, t, (size_t)cap - 1);
+  size_t n = strlen(t);                          /* memcpy with an explicit length: no -Wstringop-truncation */
+  if (n > (size_t)cap - 1) n = (size_t)cap - 1;
+  memcpy(dst, t, n);
+  dst[n] = 0;
   dst[cap - 1] = 0;
 }
 
