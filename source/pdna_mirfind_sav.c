@@ -36,11 +36,12 @@ static int sv_id(unsigned k) { return k < 3u ? (int)k + 1 : (int)k + 2; }
 static uint8_t* sv_stage(MfState* s) { return s->work + SV_SECT; }
 
 static void __attribute__((noinline)) sv_progress(const char* label, int k, int n) {
-  char b[40];
+  char b[24];
   ui_clear();
-  siprintf(b, "Reading %d of %d: %.11s", k, n, label);
-  ui_text(6, 60, UI_DIM, b);
-  ui_text(6, 72, UI_DIM, "Hold B to stop");
+  siprintf(b, "Reading %d of %d:", k, n);
+  ui_text(6, 52, UI_DIM, b);
+  ui_text(6, 64, UI_DIM, label);                         /* the whole label (cap 23) on its own line */
+  ui_text(6, 84, UI_DIM, "Hold B to stop");
 }
 
 static bool sv_stop(void) { key_poll(); return key_is_down(KEY_B) != 0; }
@@ -169,20 +170,21 @@ static bool __attribute__((noinline)) mf_sav_list(MfState* s) {
 }
 
 int __attribute__((noinline)) mf_sav_walk(MfState* s, int mode) {
-  int total = 0, k = 0, ok = 0, skipped = 0;
+  int total = 0, k = 0, ok = 0, skipped = 0, seen = 0;
   if (!s || (mode != MF_MODE_COLLECT && mode != MF_MODE_OWNERS)) return 0;
   for (int i = 0; i < s->list.n && i < MFT_MAX; i++) if (s->list.tick & (1u << i)) total++;
   for (int i = 0; i < s->list.n && i < MFT_MAX; i++) {
     const char* p = mft_path(&s->list, i);
-    char lb[12];
+    char lb[24];
     if (!(s->list.tick & (1u << i)) || !p) continue;
     if (mode == MF_MODE_OWNERS && sv_all_owned(s)) break;
-    if (sv_stop()) break;
+    if (sv_stop()) { skipped += total - seen; break; }   /* Hold B: the unread ticked saves count as skipped */
+    seen++;
     if (strlen(p) >= sizeof s->sav.path) { skipped++; continue; }
     strcpy(s->sav.path, p);
     s->sav.cur = (uint8_t)i;
     k++;
-    mft_label(&s->list, i, 11, lb);
+    mft_label(&s->list, i, 23, lb);
     sv_progress(lb, k, total);                           /* between files: no file is open here */
     if (sv_file(s, mode)) ok++; else skipped++;
   }
@@ -216,7 +218,7 @@ static void __attribute__((noinline)) pk_draw(const MfState* s, int cur) {
   }
   ui_text(6, 143, UI_DIM, "L/R page  B back");
   if (s->list.full) ui_text(158, 143, UI_DIM, "+more");
-  else if (s->list.too_long) { siprintf(b, "%d too long", (int)s->list.too_long); ui_text(158, 143, UI_DIM, b); }
+  else if (s->list.too_long) { siprintf(b, "%d too long", (int)s->list.too_long); ui_text(142, 143, UI_DIM, b); }   /* 255 too long = 12 glyphs = 96 px: ends at 238 */
   ui_text(6, 152, UI_DIM, "A tick  START search");
 }
 
@@ -232,6 +234,15 @@ int __attribute__((noinline)) mf_sav_pick(MfState* s) {
   int cur = 0;
   if (!s) return 0;
   if (!s->list.listed && !mf_sav_list(s)) return 0;
+  if (s->list.n == 0 && s->list.full) {
+    ui_clear();
+    ui_text(6, 40, UI_WARN, "Search stopped early:");
+    ui_text(6, 50, UI_WARN, "too many folders or");
+    ui_text(6, 60, UI_WARN, "levels. None found yet.");
+    ui_text(6, 152, UI_DIM, "B back");
+    (void)mf_wait(KEY_B);
+    return 0;
+  }
   if (s->list.n == 0) {
     ui_clear();
     ui_text(6, 40, UI_WARN, "No other Gen-3 saves in");

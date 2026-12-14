@@ -163,9 +163,16 @@ static void __attribute__((noinline)) mf_draw(const MfState* s, const uint8_t* s
     ui_text(6, 58, UI_WARN, "first: the island dice");
     ui_text(6, 68, UI_WARN, "never roll.");
   }
-  if (!s->bank_on) ui_text(6, 141, UI_DIM, "Bank skipped: unsaved edits");
+  {
+    char b[32];
+    const char* pl = s->sav_skip == 1 ? "" : "s";
+    b[0] = 0;
+    if (s->sav_skip && !s->bank_on) siprintf(b, "Bank + %d save%s skipped", (int)s->sav_skip, pl);
+    else if (s->sav_skip) siprintf(b, "%d save%s skipped", (int)s->sav_skip, pl);
+    else if (!s->bank_on) siprintf(b, "Bank skipped: unsaved edits");
+    if (b[0]) ui_text(6, 141, UI_DIM, b);
+  }
   ui_text(4, 152, UI_DIM, mode == MF_SHOW_TABLE ? "A use  SEL +saves  B back" : "SEL +saves  B back");
-  if (s->sav_skip) { char b[16]; siprintf(b, "%d skipped", (int)s->sav_skip); ui_text(160, 152, UI_DIM, b); }
 }
 
 /* ---- L4: A on a row ---------------------------------------------------------------------------------------- */

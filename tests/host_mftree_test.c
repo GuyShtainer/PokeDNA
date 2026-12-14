@@ -82,11 +82,13 @@ static void patch_dir(const char* sfn, int mode) {
 static void hide(const char* sfn) { patch_dir(sfn, 0); }
 
 static void run(const char* open_path) {
+  unsigned long w0 = rd_writes, c0 = rd_write_calls;
   mft_begin(&W, &L, open_path);
   g_calls = 0;
   while (g_calls < 20000 && mft_step(&W, &L) == MFT_MORE) g_calls++;
   CHECK(g_calls < 20000, "walk did not end");
   CHECK(L.listed == 1, "listed");
+  CHECK(rd_writes == w0 && rd_write_calls == c0, "the walk wrote to the card (%lu sectors, %lu calls)", rd_writes - w0, rd_write_calls - c0);
 }
 
 static void expect(const char* name, const char* const* p, int n) {
@@ -157,7 +159,10 @@ static void t_full(void) {
   for (int i = 0; i < 32; i++) for (int j = i + 1; j < 32; j++) CHECK(strcmp(mft_path(&L, i), mft_path(&L, j)) != 0, "40: dup path");
   many(32);
   run("");
-  CHECK(L.n == 32 && L.tick == 0xFFFFFFFFu, "32: n %d tick %08x", L.n, (unsigned)L.tick);
+  CHECK(L.n == 32 && !L.full && L.tick == 0xFFFFFFFFu, "32: n %d full %d tick %08x", L.n, L.full, (unsigned)L.tick);
+  many(33);
+  run("");
+  CHECK(L.n == 32 && L.full == 1 && L.tick == 0xFFFFFFFFu, "33: n %d full %d (the refused 33rd sets full)", L.n, L.full);
   many(31);
   run("");
   CHECK(L.n == 31 && L.full == 0 && L.tick == 0x7FFFFFFFu, "31: n %d full %d tick %08x", L.n, L.full, (unsigned)L.tick);
@@ -185,6 +190,27 @@ static void t_open_save(void) {
   run("/torii/saves/g1/Main.sav");
   static const char* const w2[] = { "/torii/saves/g1/Slot2.sav", "/torii/saves/g2/Main.sav" };
   expect("open in torii", w2, 2);
+}
+
+/* F2: the open save's own folder is never walked when it sits under /torii/backups or /torii/trash. */
+static void t_no_backups(void) {
+  card();
+  save("/torii/backups/GBA/Emerald.gba/Main.sav"); save("/torii/backups/GBA/Emerald.gba/Main.1.sav");
+  run("/torii/backups/GBA/Emerald.gba/Main.sav");
+  CHECK(L.n == 0, "open in backups: n %d (a sibling backup copy was listed)", L.n);
+  card();
+  save("/torii/trash/GBA/Emerald.gba/Main.sav"); save("/torii/trash/GBA/Emerald.gba/Main.1.sav");
+  run("/TORII/Trash/GBA/Emerald.gba/Main.sav");
+  CHECK(L.n == 0, "open in trash: n %d", L.n);
+  card();                                                /* /torii/backupsX is a different folder: still walked */
+  save("/torii/backupsX/Main.sav"); save("/torii/backupsX/Slot2.sav");
+  run("/torii/backupsX/Main.sav");
+  CHECK(L.n == 1, "open in backupsX: n %d, want 1 (the prefix must end at a '/')", L.n);
+  card();                                                /* a save under /torii/saves still lists its siblings */
+  save("/torii/saves/g1/Main.sav"); save("/torii/saves/g1/Slot2.sav");
+  save("/torii/backups/g1/Main.sav");
+  run("/torii/saves/g1/Main.sav");
+  CHECK(L.n == 1 && strcmp(mft_path(&L, 0), "/torii/saves/g1/Slot2.sav") == 0, "saves open: n %d", L.n);
 }
 
 static void t_starvation(void) {
@@ -216,7 +242,90 @@ static void t_bounded(void) {
   save("/torii/saves/aa/Main.sav");
   run("");
   CHECK(L.n == 0, "bounded: n %d (the saves sit past the read caps)", L.n);
+  CHECK(L.full == 1, "bounded: a cap hit must set full (the screen says the search stopped early)");
   CHECK(g_calls < 1000, "bounded: %d calls", g_calls);
+}
+
+/* F1: the folder cap and the depth cap are shown, never silent. */
+static void t_caps_flag(void) {
+  char p[64];
+  card();
+  for (int i = 0; i < 70; i++) { snprintf(p, sizeof p, "/torii/saves/d%02d", i); mkdirp(p); }
+  save("/torii/saves/zEmerald/Main.sav");
+  run("");
+  CHECK(L.n == 0 && L.full == 1, "70 folders: n %d full %d (the 64-folder cap must set full)", L.n, L.full);
+  card();
+  save("/torii/saves/a/b/c/d/e/f/lvl6.sav");
+  run("");
+  CHECK(L.n == 0 && L.full == 1, "depth 6: n %d full %d (the depth cap must set full)", L.n, L.full);
+  card();
+  save("/torii/saves/a/b/c/d/e/lvl5.sav");              /* the cap is not hit: no flag */
+  run("");
+  CHECK(L.n == 1 && L.full == 0, "depth 5: n %d full %d", L.n, L.full);
+  card();
+  junk("/SAVER", 600);                                   /* a flat root past 512 reads */
+  run("");
+  CHECK(L.full == 1, "flat budget: full %d (512 reads then stop)", L.full);
+}
+
+/* F7: the per-root flat budget is 512 readdir calls: a save listed after 600 entries of junk is not reached. */
+static void t_flat_budget(void) {
+  card();
+  junk("/SAVER", 600);
+  save("/SAVER/late.sav");
+  run("");
+  CHECK(L.n == 0 && L.full == 1, "flat 600: n %d full %d (the save sits past 512 reads)", L.n, L.full);
+  card();
+  junk("/SAVER", 400);
+  save("/SAVER/early.sav");
+  run("");
+  CHECK(L.n == 1 && L.full == 0, "flat 400: n %d full %d (the save sits inside 512 reads)", L.n, L.full);
+}
+
+/* F7: the path-length gate. "/SAVER/" is 7 bytes; MFT_PATH is 200, so a name of 192 fits (path 199) and 193 does not. */
+static void t_fit_boundary(void) {
+  char nm[260], p[300];
+  card();
+  memset(nm, 'n', 188); nm[188] = 0;                     /* + ".sav" = 192 */
+  snprintf(p, sizeof p, "/SAVER/%s.sav", nm);
+  save(p);
+  run("");
+  CHECK(L.n == 1 && L.too_long == 0 && strlen(mft_path(&L, 0)) == 199, "fit 199: n %d too_long %d", L.n, L.too_long);
+  card();
+  memset(nm, 'n', 189); nm[189] = 0;                     /* + ".sav" = 193 */
+  snprintf(p, sizeof p, "/SAVER/%s.sav", nm);
+  save(p);
+  run("");
+  CHECK(L.n == 0 && L.too_long == 1, "fit 200: n %d too_long %d (a 200 byte path must be refused)", L.n, L.too_long);
+  CHECK(W.dir[MFT_PATH - 1u] == 0, "fit 200: the dir buffer end is intact");
+}
+
+/* F7: a read fault on any single sector never lists the no-signature save, never leaves a DIR open and never writes. */
+static void t_read_faults(void) {
+  static const char* const ok_paths[] = { "/SAVER/a.sav", "/SAVER/c.sav" };
+  int base, hurt = 0, tripped = 0;
+  card();
+  save("/SAVER/a.sav");
+  put("/SAVER/b.sav", 131072u, -1);                      /* no signature anywhere: must never be listed */
+  put("/SAVER/c.sav", 131072u, 14);
+  run("");
+  base = L.n;
+  CHECK(base == 2, "faults: baseline n %d", base);
+  for (long k = 0; k < 120; k++) {
+    f_mount(0, "", 0);
+    CHECK(f_mount(&s_fs, "", 1) == FR_OK, "faults: remount");
+    rd_fail_read_at = k;
+    run("");
+    if (rd_fail_read_at < 0) tripped++;                  /* the one failure fired */
+    rd_fail_read_at = -1;
+    if (L.n < base) hurt++;
+    for (int i = 0; i < L.n; i++) {
+      const char* g = mft_path(&L, i);
+      CHECK(g && (strcmp(g, ok_paths[0]) == 0 || strcmp(g, ok_paths[1]) == 0), "faults k=%ld: listed '%s'", k, g ? g : "(null)");
+    }
+    CHECK(W.depth == 0, "faults k=%ld: %d DIR still open", k, W.depth);
+  }
+  CHECK(tripped >= 20 && hurt >= 1, "faults: only %d reads failed, %d runs lost an entry (the sweep must bite)", tripped, hurt);
 }
 
 static void t_badfolder(void) {
@@ -282,6 +391,11 @@ static void t_dup(void) {
   run("");
   CHECK(L.n == 2 && L.dup[0] == 0 && L.dup[1] == 2, "dup: n %d dup %d %d", L.n, L.dup[0], L.dup[1]);
   expect_label(0, "Emerald Main"); expect_label(1, "Emerald Main 2");
+  /* equal sort labels keep the discovery order (a stable sort), so " 2" goes to the later-found save */
+  static const char* const want[] = {
+    "/torii/saves/GBA/Pokemon - Emerald Version (USA).gba/Main.sav",
+    "/torii/saves/GBA/Pokemon - Emerald Version (Japan).gba/Main.sav" };
+  expect("dup order", want, 2);
 }
 
 static void lab(const char* path, unsigned cap, const char* want) {
@@ -318,7 +432,7 @@ static void t_labels(void) {
 }
 
 int main(void) {
-  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_starvation(); t_bounded();
+  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_no_backups(); t_starvation(); t_bounded(); t_caps_flag(); t_flat_budget(); t_fit_boundary(); t_read_faults();
   t_badfolder(); t_pool(); t_dirs_and_missing(); t_abort(); t_dup(); t_labels();
   printf("host_mftree: %d checks, %d failed (sizeof MftWalk %zu)\n", checks, fails, sizeof W);
   return fails ? 1 : 0;

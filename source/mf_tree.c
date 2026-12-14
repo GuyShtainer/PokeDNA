@@ -189,7 +189,7 @@ static bool t_listed(const MftList* L, const char* p) {
   return false;
 }
 
-/* Append p; a full list (32 entries or no pool room) sets L->full. */
+/* Append p; a refused add (a 33rd entry, or no pool room) sets L->full. Exactly 32 entries is not full. */
 static void t_add(MftList* L, const char* p) {
   unsigned used = t_pool_used(L), m = (unsigned)strlen(p) + 1u;
   if (L->n >= MFT_MAX || used + m > MFT_POOL) { L->full = 1; return; }
@@ -197,7 +197,6 @@ static void t_add(MftList* L, const char* p) {
   L->off[L->n] = (uint16_t)used;
   L->dup[L->n] = 0;
   L->n++;
-  if (L->n >= MFT_MAX) L->full = 1;
 }
 
 static int __attribute__((noinline)) t_cmp(const MftList* L, int a, int b) {
@@ -281,10 +280,19 @@ static void t_pop(MftWalk* w) {
   w->dir[d > 1u ? d - 1u : 1u] = 0;
 }
 
+/* Is s the folder p (lower case) or somewhere under it? */
+static bool t_ci_pre(const char* s, const char* p) {
+  while (*p) { if (t_lc(*s++) != *p++) return false; }
+  return *s == 0 || *s == '/';
+}
+
 static void t_start_root(MftWalk* w) {
   w->reads = 0; w->folders = 0;
-  if (w->root == 0u) mft_dirname(w->open_path, w->dir, MFT_PATH);
-  else { const char* r = (w->root == 1u) ? T_SAVER : T_TORII; memcpy(w->dir, r, strlen(r) + 1u); }
+  if (w->root == 0u) {
+    mft_dirname(w->open_path, w->dir, MFT_PATH);
+    /* never the Torii backups or trash, even when the open save sits there */
+    if (t_ci_pre(w->dir, "/torii/backups") || t_ci_pre(w->dir, "/torii/trash")) { w->root++; return; }
+  } else { const char* r = (w->root == 1u) ? T_SAVER : T_TORII; memcpy(w->dir, r, strlen(r) + 1u); }
   if (f_opendir(&w->d[0], w->dir) == FR_OK) w->depth = 1u;
   else w->root++;                                /* a missing root is normal: next root */
 }
@@ -335,9 +343,10 @@ static bool t_folder_ok(const MftWalk* w) {
 /* R1 only: descend into the entry in w->fi. Returns true when a DIR was pushed. */
 static bool __attribute__((noinline)) t_push(MftWalk* w, MftList* L) {
   unsigned nlen = (unsigned)strlen(w->fi.fname), old = t_dlen(w);
-  if (w->root != 2u || w->depth >= MFT_DEPTH || !t_folder_ok(w)) return false;
+  if (w->root != 2u || !t_folder_ok(w)) return false;
+  if (w->depth >= MFT_DEPTH) { L->full = 1; return false; }              /* a cap hit is shown, never silent */
   if (!t_fits(w, nlen)) { if (L->too_long < 255u) L->too_long++; return false; }
-  if (w->folders >= MFT_FOLDERS) { t_end_root(w); return true; }
+  if (w->folders >= MFT_FOLDERS) { L->full = 1; t_end_root(w); return true; }
   w->folders++;
   t_join(w, w->fi.fname);
   if (f_opendir(&w->d[w->depth], w->dir) != FR_OK) { w->dir[old] = 0; return false; }   /* skip this folder only */
@@ -349,7 +358,7 @@ static int __attribute__((noinline)) t_scan(MftWalk* w, MftList* L) {
   unsigned cap = (w->root == 2u) ? MFT_READS : MFT_FLAT_READS;
   for (int g = 0; g < T_STEP_READS; g++) {
     if (f_readdir(&w->d[w->depth - 1u], &w->fi) != FR_OK || !w->fi.fname[0]) { t_pop(w); return MFT_MORE; }
-    if (++w->reads > cap) { t_end_root(w); return MFT_MORE; }
+    if (++w->reads > cap) { L->full = 1; t_end_root(w); return MFT_MORE; }
     if (L->full) continue;                       /* the list is full: the walk goes on, counting nothing */
     if (w->fi.fattrib & AM_DIR) { if (t_push(w, L)) return MFT_MORE; }
     else if (t_file_ok(w)) { t_candidate(w, L); return MFT_MORE; }
