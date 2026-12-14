@@ -383,7 +383,8 @@ def cmd_measure(args) -> int:
     for case in args.cases or CASES:
         state, key, _want = CASE_PLAN[case]
         out = args.out / "shots"
-        sess = load_state(core_mod, image_mod, rom, out, f"{case}_", state, args.out / "work" / f"{case}.img")
+        out.mkdir(parents=True, exist_ok=True)
+        sess = load_state(core_mod, image_mod, rom, out, "", state, args.out / "work" / f"{case}.img")
         meter = Meter(sess, syms)
         row = press_chord(sess, meter, key, case, out)
         row["band"] = cart_band_ms(row)
