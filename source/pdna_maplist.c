@@ -403,7 +403,7 @@ static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEn
   ml_ascii_fold(name);
   int col = MLF_C_WHITE;
   const char* word = mlf_state(m->list, pnl_swkind(m, k), state, &col);
-  mlf_row(out, (int)sizeof out, name, word);
+  mlf_row(out, (int)sizeof out, name, word, 0, -1);
   pnl_put(env, m->ctx, 0, cy, sel ? ">" : "\x7f", 1, sel ? MLF_C_AMBER : col);
   out[PDNA_A2_STATE_COL - 1] = 0;
   pnl_put(env, m->ctx, 1, cy, out + 1, PDNA_A2_NAME + 1, sel ? MLF_C_AMBER : MLF_C_WHITE);
