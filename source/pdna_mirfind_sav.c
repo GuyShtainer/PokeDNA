@@ -170,7 +170,7 @@ static bool __attribute__((noinline)) mf_sav_list(MfState* s) {
 }
 
 int __attribute__((noinline)) mf_sav_walk(MfState* s, int mode) {
-  int total = 0, k = 0, ok = 0, skipped = 0;
+  int total = 0, k = 0, ok = 0, skipped = 0, seen = 0;
   if (!s || (mode != MF_MODE_COLLECT && mode != MF_MODE_OWNERS)) return 0;
   for (int i = 0; i < s->list.n && i < MFT_MAX; i++) if (s->list.tick & (1u << i)) total++;
   for (int i = 0; i < s->list.n && i < MFT_MAX; i++) {
@@ -178,7 +178,8 @@ int __attribute__((noinline)) mf_sav_walk(MfState* s, int mode) {
     char lb[24];
     if (!(s->list.tick & (1u << i)) || !p) continue;
     if (mode == MF_MODE_OWNERS && sv_all_owned(s)) break;
-    if (sv_stop()) break;
+    if (sv_stop()) { skipped += total - seen; break; }   /* Hold B: the unread ticked saves count as skipped */
+    seen++;
     if (strlen(p) >= sizeof s->sav.path) { skipped++; continue; }
     strcpy(s->sav.path, p);
     s->sav.cur = (uint8_t)i;

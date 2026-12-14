@@ -100,6 +100,9 @@ def checks(T):
     lines = re.findall(r'ui_text\(6, \d+, UI_WARN, "([^"]*)"\)', full_blk)
     ck("(q) F1: n==0 && full draws a 'Search stopped early' screen before the 'No other' one", "Search stopped early" in full_blk and "mf_wait(KEY_B)" in full_blk)
     ck("(q) F1: every stopped-early line is at most 23 chars (184 px at 8 px a glyph)", lines and all(len(x) <= 23 for x in lines))
+    # (r) F4: a Hold-B stop counts every ticked save not yet handled as skipped (seen = handled, incl. too-long ones)
+    ck("(r) F4: the stop adds total - seen to skipped, then breaks", "if (sv_stop()) { skipped += total - seen; break; }" in wk)
+    ck("(r) F4: seen counts after the stop test and before the length skip", 0 <= wk.find("skipped += total - seen") < wk.find("seen++;") < wk.find("strlen(p)"))
     return out
 
 
@@ -121,7 +124,7 @@ def mutants(T):
     M["(f) label cap 14 -> 24"] = sub("sav", "s->sav.cur, 14, s->sav_owner[i]", "s->sav.cur, 24, s->sav_owner[i]")
     M["(g) %.23s -> %.24s"] = sub("sav", '"%c [%c] %.23s"', '"%c [%c] %.24s"')
     M["(h) key_is_down -> key_hit"] = sub("sav", "return key_is_down(KEY_B) != 0;", "return key_hit(KEY_B) != 0;")
-    M["(h) walk-loop stop removed"] = sub("sav", "    if (sv_stop()) break;\n", "")
+    M["(h) walk-loop stop removed"] = sub("sav", "    if (sv_stop()) { skipped += total - seen; break; }   /* Hold B: the unread ticked saves count as skipped */\n", "")
     M["(h) list-loop stop removed"] = sub("sav", "    if (sv_stop()) { mft_abort(&s->walk); return false; }\n", "")
     M["(h) key_poll dropped"] = sub("sav", "static bool sv_stop(void) { key_poll(); return", "static bool sv_stop(void) { return")
     M["(i) KEY_START -> KEY_SELECT"] = sub("sav", "KEY_L | KEY_R | KEY_START | KEY_B)", "KEY_L | KEY_R | KEY_SELECT | KEY_B)")
@@ -149,6 +152,9 @@ def mutants(T):
     M["(p) label cap back to 11"] = sub("sav", "mft_label(&s->list, i, 23, lb);\n    sv_progress", "mft_label(&s->list, i, 11, lb);\n    sv_progress")
     M["(q) F1 stopped-early screen removed"] = sub("sav", "if (s->list.n == 0 && s->list.full) {", "if (0) {")
     M["(q) F1 stopped-early line too long"] = sub("sav", '"too many folders or"', '"too many folders or levels"')
+    M["(r) F4 stop skips nothing"] = sub("sav", "{ skipped += total - seen; break; }", "break;")
+    M["(r) F4 stop counts total"] = sub("sav", "skipped += total - seen;", "skipped += total;")
+    M["(r) F4 seen counted before the stop"] = sub("sav", "if (sv_stop()) { skipped += total - seen; break; }   /* Hold B: the unread ticked saves count as skipped */\n    seen++;", "seen++;\n    if (sv_stop()) { skipped += total - seen; break; }")
     return M
 
 
