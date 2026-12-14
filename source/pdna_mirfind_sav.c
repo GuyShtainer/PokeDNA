@@ -36,11 +36,12 @@ static int sv_id(unsigned k) { return k < 3u ? (int)k + 1 : (int)k + 2; }
 static uint8_t* sv_stage(MfState* s) { return s->work + SV_SECT; }
 
 static void __attribute__((noinline)) sv_progress(const char* label, int k, int n) {
-  char b[40];
+  char b[24];
   ui_clear();
-  siprintf(b, "Reading %d of %d: %.11s", k, n, label);
-  ui_text(6, 60, UI_DIM, b);
-  ui_text(6, 72, UI_DIM, "Hold B to stop");
+  siprintf(b, "Reading %d of %d:", k, n);
+  ui_text(6, 52, UI_DIM, b);
+  ui_text(6, 64, UI_DIM, label);                         /* the whole label (cap 23) on its own line */
+  ui_text(6, 84, UI_DIM, "Hold B to stop");
 }
 
 static bool sv_stop(void) { key_poll(); return key_is_down(KEY_B) != 0; }
@@ -174,7 +175,7 @@ int __attribute__((noinline)) mf_sav_walk(MfState* s, int mode) {
   for (int i = 0; i < s->list.n && i < MFT_MAX; i++) if (s->list.tick & (1u << i)) total++;
   for (int i = 0; i < s->list.n && i < MFT_MAX; i++) {
     const char* p = mft_path(&s->list, i);
-    char lb[12];
+    char lb[24];
     if (!(s->list.tick & (1u << i)) || !p) continue;
     if (mode == MF_MODE_OWNERS && sv_all_owned(s)) break;
     if (sv_stop()) break;
@@ -182,7 +183,7 @@ int __attribute__((noinline)) mf_sav_walk(MfState* s, int mode) {
     strcpy(s->sav.path, p);
     s->sav.cur = (uint8_t)i;
     k++;
-    mft_label(&s->list, i, 11, lb);
+    mft_label(&s->list, i, 23, lb);
     sv_progress(lb, k, total);                           /* between files: no file is open here */
     if (sv_file(s, mode)) ok++; else skipped++;
   }

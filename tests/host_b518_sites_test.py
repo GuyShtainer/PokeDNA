@@ -85,6 +85,14 @@ def checks(T):
     ck("layout: MfSavCtx dropped dir/fi/dirp and has cur + pad[3]", not re.search(r"\b(dir|fi|dirp)\b\s*[;\[]|\bFILINFO\b|\bDIR\b", strip(sc)) and "uint8_t    cur;" in sc and "uint8_t    pad[3];" in sc)
     ck("pdna_mirfind.c: mf_wait is not static (the pick screen reuses it)", re.search(r"^uint16_t mf_wait\(uint16_t mask\) \{", mf, re.M) is not None)
     ck("the old SELECT early return (sav_n > 0 || sav_skip > 0) is gone", "s->sav_n > 0 || s->sav_skip > 0" not in wk)
+    # (o) footer: one string per cell; the skip count lives on line 141, never at y=152 beside the key line
+    dr = body("mf_draw", mf)
+    ck("(o) mf_draw: the only ui_text at y=152 is the key line", re.findall(r"ui_text\(\d+, 152,", dr) == ["ui_text(4, 152,"])
+    ck("(o) mf_draw: sav_skip text is drawn at y=141", "ui_text(6, 141, UI_DIM, b)" in dr and "skipped\", (int)s->sav_skip" in dr)
+    # (p) reading line: the full label, no %.11s cut, cap 23 label
+    pg = body("sv_progress", sav)
+    ck("(p) sv_progress draws the label whole (no %.Ns cut)", "ui_text(6, 64, UI_DIM, label)" in pg and not re.search(r"%\.\d+s", pg))
+    ck("(p) the progress label is built with cap 23 into a 24-byte buffer", "mft_label(&s->list, i, 23, lb);" in wk and "char lb[24];" in wk)
     return out
 
 
@@ -101,7 +109,7 @@ def mutants(T):
     M["(b) 1u << (i + 1)"] = sub("sav", "!(s->list.tick & (1u << i)) || !p) continue;", "!(s->list.tick & (1u << (i + 1))) || !p) continue;")
     M["(b) loop unbounded"] = sub("sav", "i < s->list.n && i < MFT_MAX; i++) {\n    const char* p", "i < s->list.n; i++) {\n    const char* p")
     M["(c) listed -> n"] = sub("sav", "if (!s->list.listed && !mf_sav_list(s)) return 0;", "if (!s->list.n && !mf_sav_list(s)) return 0;")
-    M["(d) mft_step in the walk loop"] = sub("sav", "    k++;\n    mft_label(&s->list, i, 11, lb);", "    k++; (void)mft_step(&s->walk, &s->list);\n    mft_label(&s->list, i, 11, lb);")
+    M["(d) mft_step in the walk loop"] = sub("sav", "    k++;\n    mft_label(&s->list, i, 23, lb);", "    k++; (void)mft_step(&s->walk, &s->list);\n    mft_label(&s->list, i, 23, lb);")
     M["(e) overlay assert removed"] = sub("sav", "_Static_assert(sizeof(MftWalk) <= MF_WORK_BYTES,", "_Static_assert(1,")
     M["(f) label cap 14 -> 24"] = sub("sav", "s->sav.cur, 14, s->sav_owner[i]", "s->sav.cur, 24, s->sav_owner[i]")
     M["(g) %.23s -> %.24s"] = sub("sav", '"%c [%c] %.23s"', '"%c [%c] %.24s"')
@@ -128,6 +136,10 @@ def mutants(T):
     M["mf_wait static again"] = sub("mf", "uint16_t mf_wait(uint16_t mask) {", "static uint16_t mf_wait(uint16_t mask) {")
     M["old early return back"] = sub("sav", "  for (int i = 0; i < s->list.n && i < MFT_MAX; i++) if (s->list.tick & (1u << i)) total++;",
                                      "  if (mode == MF_MODE_COLLECT && (s->sav_n > 0 || s->sav_skip > 0)) return s->sav_n;\n  for (int i = 0; i < s->list.n && i < MFT_MAX; i++) if (s->list.tick & (1u << i)) total++;")
+    M["(o) skip count back at x=160 y=152"] = sub("mf", "    if (b[0]) ui_text(6, 141, UI_DIM, b);\n  }", "    if (b[0]) ui_text(6, 141, UI_DIM, b);\n  }\n  if (s->sav_skip) { char z[16]; siprintf(z, \"%d skipped\", (int)s->sav_skip); ui_text(160, 152, UI_DIM, z); }")
+    M["(o) skip count moved to y=152"] = sub("mf", "if (b[0]) ui_text(6, 141, UI_DIM, b);", "if (b[0]) ui_text(6, 152, UI_DIM, b);")
+    M["(p) %.11s cut back"] = sub("sav", "ui_text(6, 64, UI_DIM, label);", "{ char z[16]; siprintf(z, \"%.11s\", label); ui_text(6, 64, UI_DIM, z); }")
+    M["(p) label cap back to 11"] = sub("sav", "mft_label(&s->list, i, 23, lb);\n    sv_progress", "mft_label(&s->list, i, 11, lb);\n    sv_progress")
     return M
 
 
