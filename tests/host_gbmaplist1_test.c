@@ -49,12 +49,14 @@ typedef struct {
   int maps, items, hidden, hitems, hcoins, people, people_tr, trainers, located, unknown;
   int grp[OG_GROUPS];   /* B509: People rows per group */
   int fixed;            /* B509-L2: FIXED extras over every map */
-  uint16_t give_item, give_mon;   /* B514-G1: the .sym addresses of GiveItem / GivePokemon (pokered.sym 3e2e/3e48, pokeyellow.sym 3e3f/3e59) */
+  uint16_t give_item, give_mon, give_predef;   /* B514-G1: the .sym addresses of GiveItem / GivePokemon / Predef (pokered.sym 3e2e/3e48/3e6d, pokeyellow.sym 3e3f/3e59/3eb4) */
+  int g_clean, g_plain, g_key, g_hm, g_mon;      /* B514-G1 R2: the clean one-time-gift walks over every NPC object, by class */
+  const char* oracle;   /* the decomp's event_constants.asm (EVENT_GOT_* = the flag oracle) */
   uint32_t xhash;       /* B514-G1: FNV-1a of every extras row (all maps), captured at a014e366 before the frame change */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x978d260cu },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x5e05b33du },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 0x978d260cu },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 10, 6, 1, 3, 0, "pokeyellow", 0x5e05b33du },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -94,6 +96,154 @@ static Got tally(const GbMl1* L) {
     }
   }
   return t;
+}
+
+
+/* ---- B514-G1: the one-time-gift walker over every NPC object, against the decomp's EVENT_GOT_* flags ---- */
+typedef struct { int n; char name[128][48]; int flag[128]; } Oracle;
+static bool oracle_load(const char* game, Oracle* o) {
+  char path[512];
+  snprintf(path, sizeof path, "assets/upstream/%s/constants/event_constants.asm", game);
+  FILE* f = fopen(path, "r");
+  if (!f) return false;
+  char ln[256]; int cur = 0; o->n = 0;
+  while (fgets(ln, sizeof ln, f)) {
+    char* q = ln; while (*q == ' ' || *q == '\t') q++;
+    if (!strncmp(q, "const_def", 9)) cur = 0;
+    else if (!strncmp(q, "const_skip", 10)) { q += 10; while (*q == ' ') q++; int k = (*q >= '0' && *q <= '9') ? atoi(q) : 1; cur += k; }
+    else if (!strncmp(q, "const_next", 10)) {
+      q += 10; while (*q == ' ') q++;
+      long v = (*q == '$') ? strtol(q + 1, &q, 16) : strtol(q, &q, 10);
+      while (*q == ' ') q++;
+      if (*q == '-') { q++; v -= strtol(q, &q, 10); }       /* `$F0 - 2`: the whole expression */
+      cur = (int)v;
+    } else if (!strncmp(q, "const ", 6)) {
+      q += 6; char* e = q; while (*e && *e != '\n' && *e != ' ' && *e != '\t' && *e != ';' && *e != '\r') e++;
+      *e = 0;
+      if (!strncmp(q, "EVENT_GOT_", 10) && o->n < 128 && strlen(q) < 48) { strcpy(o->name[o->n], q); o->flag[o->n++] = cur; }
+      cur++;
+    }
+  }
+  fclose(f);
+  return true;
+}
+static const char* oracle_name(const Oracle* o, int flag) {
+  for (int i = 0; i < o->n; i++) if (o->flag[i] == flag) return o->name[i];
+  return NULL;
+}
+static int g_gnote = 0;
+static bool open_gx(const Mem* m, RomGbMap1* g, RomGbMap1X* x) {
+  return rgm1_open(g, rd_mem, (void*)m, m->len, g_scratch, sizeof g_scratch) && rgm1x_open(x, g, g_scratch, sizeof g_scratch);
+}
+/* walk (map, obj) on the ROM in `m`, with the located routines (gvin == NULL: located from this ROM) */
+static bool walk(const Mem* m, uint8_t map, uint8_t obj, const GbGive1* gvin, GbGift1* out) {
+  static RomGbMap1 g; static RomGbMap1X x; static GbMap1Objects ob; GbMap1Header h; GbGive1 gv; uint8_t sc[64];
+  if (!open_gx(m, &g, &x) || !rgm1_header(&g, map, &h) || !rgm1_objects(&g, &h, &ob) || obj >= ob.nobjs) return false;
+  if (gvin) gv = *gvin; else if (!rgm1x_give_locate(&x, sc, sizeof sc, &gv)) return false;
+  return rgm1x_gift(&x, &h, (uint8_t)(ob.obj[obj].raw[5] & 0x3Fu), &gv, out);
+}
+static int patch(Mem* m, uint32_t off, const uint8_t* b, uint32_t n) { memcpy(m->buf + off, b, n); return (int)n; }
+
+static void test_gifts(const Want* w, Mem* m) {
+  const char* who = w->file;
+  const bool yellow = strcmp(w->file, "Yellow.gb") == 0;
+  Oracle o;
+  chk(who, "gift oracle (event_constants.asm) present (a missing oracle fails, never skips)", oracle_load(w->oracle, &o) && o.n > 20);
+  static RomGbMap1 g; static RomGbMap1X x; static GbMap1Objects ob;
+  if (!open_gx(m, &g, &x)) { chk(who, "gift: open", 0); return; }
+  GbGive1 gvall; uint8_t scall[64];
+  if (!rgm1x_give_locate(&x, scall, sizeof scall, &gvall)) { chk(who, "gift: locate", 0); return; }
+  int clean = 0, plain = 0, key = 0, hm = 0, mon = 0, badflag = 0, nbadtext = 0;
+  for (uint32_t id = 0; id < g.num_maps && id < 256u; id++) {
+    GbMap1Header h; bool real = rgm1_header(&g, (uint8_t)id, &h);
+    for (uint32_t j = 0; j < id && real; j++) { GbMap1Header h2; if (rgm1_header(&g, (uint8_t)j, &h2) && h2.hdr_off == h.hdr_off) real = false; }
+    if (!real || !rgm1_objects(&g, &h, &ob)) continue;
+    for (uint32_t i = 0; i < ob.nobjs; i++) {
+      uint8_t tid = 0;
+      if (!rgm1_object_text(&g, &h, (uint8_t)i, &tid) || tid != (uint8_t)(ob.obj[i].raw[5] & 0x3Fu)) nbadtext++;
+      if (ob.obj[i].kind != GBMAP1_OBJ_NPC) continue;
+      GbGift1 gf;
+      if (!rgm1x_gift(&x, &h, (uint8_t)(ob.obj[i].raw[5] & 0x3Fu), &gvall, &gf)) continue;
+      const char* nm = oracle_name(&o, gf.flag);
+      if (!nm) badflag++;
+      clean++;
+      if (gf.kind == GBGIFT1_MON) mon++;
+      else if (gf.item >= 0xC4 && gf.item <= 0xC8) hm++;
+      else if (gf.item == 0x1F || gf.item == 0x3F || gf.item == 0x45 || gf.item == 0x49) key++;
+      else plain++;
+      printf("  [%s] gift map %3u obj %2u flag %4u %-32s %s 0x%02X x%u toggles %u\n", who, id, i, gf.flag, nm ? nm : "(NOT IN ORACLE)", gf.kind == GBGIFT1_MON ? "mon " : "item", gf.item, gf.qty, gf.toggles);
+    }
+  }
+  printf("  [%s] clean %d plain %d key %d hm %d mon %d\n", who, clean, plain, key, hm, mon);
+  chk(who, "rgm1_object_text = raw[5] & 0x3F on every object", nbadtext == 0);
+  chk(who, "every clean walk's flag is an EVENT_GOT_* flag of the decomp's table", badflag == 0 && clean > 0);
+  chk(who, "clean/plain/key/HM/mon pinned", clean == w->g_clean && plain == w->g_plain && key == w->g_key && hm == w->g_hm && mon == w->g_mon);
+  (void)g_gnote;
+
+  GbGift1 a; Mem mm = *m; uint8_t* orig = (uint8_t*)malloc(m->len); memcpy(orig, m->buf, m->len);
+  if (!orig) { chk(who, "gift: alloc", 0); return; }
+  /* Route 1's Oak's-aide style gift (map 12 obj 0): the rooftop-free case, on both games */
+  if (!yellow) chk(who, "Route 1: flag 960, item 0x14 (Potion), qty 1, no toggles", walk(m, 12, 0, NULL, &a) && a.flag == 960 && a.kind == GBGIFT1_ITEM && a.item == 0x14 && a.qty == 1 && a.toggles == 0);
+  chk(who, "Viridian: 195/0 -> flag 1152, item 0xEF", walk(m, 195, 0, NULL, &a) && a.flag == 1152 && a.item == 0xEF);
+  if (!yellow) {
+    chk(who, "Old Amber 52/2: flag 105, item 0x1F, one toggle (HideObject)", walk(m, 52, 2, NULL, &a) && a.flag == 105 && a.item == 0x1F && a.toggles == 1);
+    chk(who, "SS Ticket 88/1: flag 1372, item 0x3F, two toggles", walk(m, 88, 1, NULL, &a) && a.flag == 1372 && a.item == 0x3F && a.toggles == 2);
+    GbGive1 gv; uint8_t sc[64]; RomGbMap1 g1; RomGbMap1X x1;
+    (void)open_gx(m, &g1, &x1); (void)rgm1x_give_locate(&x1, sc, sizeof sc, &gv);
+    GbGive1 sw = gv; sw.item = gv.mon; sw.mon = gv.item;
+    chk(who, "give_item / give_mon swapped: the same script reads as a MON gift", walk(m, 12, 0, &sw, &a) && a.kind == GBGIFT1_MON);
+    /* Route 1 script patches (file 0x1cab8) */
+    static const uint8_t cbce[] = { 0xCB, 0xCE }, ldbc[] = { 0x01, 0x01, 0x14, 0xCD, 0x2E, 0x3E }, ev1[] = { 0x3E, 0x00, 0xEA, 0xC0, 0xD7, 0x00 }, ev2[] = { 0x3E, 0x00, 0xEA, 0x4D, 0xCC, 0x00 };
+    const uint32_t R1 = 0x1cab8u;
+    patch(&mm, R1 + 6, cbce, 2);       chk(who, "patch +6 CB CE (set on HL) -> dirty", !walk(&mm, 12, 0, NULL, &a)); memcpy(mm.buf, orig, m->len);
+    patch(&mm, R1 + 10, ldbc, 6);      chk(who, "patch +10 a second give -> dirty", !walk(&mm, 12, 0, NULL, &a)); memcpy(mm.buf, orig, m->len);
+    patch(&mm, R1 + 10, ev1, 6);       chk(who, "patch +10 store into the event array -> dirty", !walk(&mm, 12, 0, NULL, &a)); memcpy(mm.buf, orig, m->len);
+    patch(&mm, R1 + 10, ev2, 6);       chk(who, "patch +10 control: store to wram outside the event array -> clean", walk(&mm, 12, 0, NULL, &a) && a.flag == 960); memcpy(mm.buf, orig, m->len);
+    /* a script with two flag sets / checks (the rooftop drink routine at 0x48492..0x484e5) */
+    {
+      /* the rooftop drink routine's two gifts, copied behind a text_asm byte over Route 1's script */
+      static const uint8_t t08 = 0x08, nop3[3] = { 0, 0, 0 };
+      static const uint8_t call_e644[3] = { 0xCD, 0xE6, 0x44 };
+      patch(&mm, R1, &t08, 1); memcpy(mm.buf + R1 + 1, orig + 0x48492u, 85);
+      chk(who, "two sets / two gives (rooftop routine, 85 B) -> dirty", !walk(&mm, 12, 0, NULL, &a));
+      for (uint32_t k = 0; k + 3u <= 85u; k++) if (!memcmp(orig + 0x48492u + k, call_e644, 3)) memcpy(mm.buf + R1 + 1 + k, nop3, 3);
+      chk(who, "the same with its CD E6 44 calls nop'd -> still dirty (two sets and two gives)", !walk(&mm, 12, 0, NULL, &a));
+      memcpy(mm.buf, orig, m->len);
+      patch(&mm, R1, &t08, 1); memcpy(mm.buf + R1 + 1, orig + 0x484b6u, 43);
+      for (uint32_t k = 0; k + 3u <= 43u; k++) if (!memcmp(orig + 0x484b6u + k, call_e644, 3)) memcpy(mm.buf + R1 + 1 + k, nop3, 3);
+      chk(who, "one drink gift (43 B), its CD E6 44 nop'd -> clean, flag 396, item 0xD5", walk(&mm, 12, 0, NULL, &a) && a.flag == 396 && a.item == 0xD5);
+      memcpy(mm.buf, orig, m->len);
+    }
+    /* Predef patches on Old Amber's script (52/2, file 0x5c256) */
+    static const uint8_t p10 = 0x10, p12 = 0x12, p15 = 0x15, p11 = 0x11, z2[] = { 0, 0 };
+    const uint32_t OA = 0x5c256u;
+    patch(&mm, OA + 33, &p10, 1);      chk(who, "predef id 0x10 (FlagAction) -> dirty", !walk(&mm, 52, 2, NULL, &a)); memcpy(mm.buf, orig, m->len);
+    patch(&mm, OA + 33, &p12, 1);      chk(who, "predef id 0x12 (IsObjectHidden) -> dirty", !walk(&mm, 52, 2, NULL, &a)); memcpy(mm.buf, orig, m->len);
+    patch(&mm, OA + 33, &p15, 1);      chk(who, "predef id 0x15 (ShowObject) -> clean", walk(&mm, 52, 2, NULL, &a) && a.flag == 105 && a.item == 0x1F); memcpy(mm.buf, orig, m->len);
+    patch(&mm, OA + 28, &p11, 1); patch(&mm, OA + 32, z2, 2);
+    chk(who, "predef with the id load separated from the call -> dirty", !walk(&mm, 52, 2, NULL, &a)); memcpy(mm.buf, orig, m->len);
+    /* the toggle-body shape broken: mask loses a bit, so a walk that needs it goes dirty */
+    static const uint8_t b47[] = { 0x47, 0xD7 };
+    patch(&mm, 0xf1d8, b47, 2);
+    {
+      GbGive1 g2; RomGbMap1 gg; RomGbMap1X xx; (void)open_gx(&mm, &gg, &xx); (void)rgm1x_give_locate(&xx, sc, sizeof sc, &g2);
+      int cl = 0;
+      static GbMap1Objects ob2;
+      for (uint32_t id = 0; id < gg.num_maps && id < 256u; id++) { GbMap1Header h; if (!rgm1_header(&gg, (uint8_t)id, &h) || !rgm1_objects(&gg, &h, &ob2)) continue; for (uint32_t i = 0; i < ob2.nobjs; i++) if (ob2.obj[i].kind == GBMAP1_OBJ_NPC && rgm1x_gift(&xx, &h, (uint8_t)(ob2.obj[i].raw[5] & 0x3Fu), &g2, &a)) cl++; }
+      chk(who, "toggle body broken (file 0xf1d8 -> 47 D7): toggles 0x0060, Old Amber and SS Ticket dirty", g2.toggles == 0x0060u && !walk(&mm, 52, 2, NULL, &a) && !walk(&mm, 88, 1, NULL, &a));
+      printf("  [%s] clean with the broken toggle body: %d\n", who, cl);
+      chk(who, "toggle body broken: 14 clean walks left", cl == 14);
+    }
+    memcpy(mm.buf, orig, m->len);
+    {
+      static const uint8_t z1 = 0;
+      patch(&mm, 0x3e75, &z1, 1);
+      GbGive1 g2; RomGbMap1 gg; RomGbMap1X xx; (void)open_gx(&mm, &gg, &xx); (void)rgm1x_give_locate(&xx, sc, sizeof sc, &g2);
+      chk(who, "Predef shape broken (file 0x3e75 F5 -> 00): predef 0xFFFF, toggles 0, 52/2 dirty", g2.predef == 0xFFFFu && g2.toggles == 0 && !walk(&mm, 52, 2, NULL, &a));
+    }
+  }
+  free(orig);
+  (void)mm;
 }
 
 static void test_game(const Want* w) {
@@ -257,17 +407,33 @@ static void test_game(const Want* w) {
       if (mi2 && o < 0x4000u) hi0++;
     }
     chk(who, "give shapes: GiveItem once in bank 0, GivePokemon once in bank 0 but 3x in the ROM (the bank limit matters)", hi0 == 1 && hm0 == 1 && hmall == 3);
+    static const uint8_t PP[15] = { 0xEA, 0, 0, 0xF0, 0, 0xEA, 0, 0, 0xF5, 0x3E, 0, 0xE0, 0, 0xEA, 0x00 };
+    static const uint8_t WP[15] = { 1, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1 };
+    int hp0 = 0, hpall = 0;
+    for (uint32_t o = 0; o + 15u <= m.len; o++) {
+      int ok = 1;
+      for (int k = 0; k < 15 && ok; k++) if (WP[k] && m.buf[o + k] != PP[k]) ok = 0;
+      if (ok) { hpall++; if (o < 0x4000u) hp0++; }
+    }
+    chk(who, "give shapes: Predef once in bank 0 and once in the ROM", hp0 == 1 && hpall == 1);
     GbMl1 L9; RomGbMap1 g9; RomGbMap1X x9;
-    chk(who, "give: relayout", scan(&m, &L9, &g9, &x9, yellow) > 0 && L9.give_item == 0 && L9.give_mon == 0);
+    chk(who, "give: relayout", scan(&m, &L9, &g9, &x9, yellow) > 0 && L9.give.item == 0 && L9.give.mon == 0);
     (void)gbml1_map_extras(&g9, &x9, &L9, 0, NULL);
-    printf("  [%s] GiveItem 0x%04x GivePokemon 0x%04x\n", who, L9.give_item, L9.give_mon);
-    chk(who, "give: located = the .sym addresses, bank 0", L9.give_item == w->give_item && L9.give_mon == w->give_mon);
-    uint16_t gi = 1, gm = 1; uint8_t sc[64];
-    chk(who, "give: any chunk size >= 30 finds the same (the overlap)", rgm1x_give_locate(&x9, sc, 30, &gi, &gm) && gi == w->give_item && gm == w->give_mon);
-    chk(who, "give: guards", !rgm1x_give_locate(&x9, sc, 29, &gi, &gm) && !rgm1x_give_locate(NULL, sc, 64, &gi, &gm) && !rgm1x_give_locate(&x9, NULL, 64, &gi, &gm));
-    for (uint32_t ln = 31; ln <= 63; ln += 3) { gi = gm = 1; if (!rgm1x_give_locate(&x9, sc, ln, &gi, &gm) || gi != w->give_item || gm != w->give_mon) chk(who, "give: chunk sweep", 0); }
-    chk(who, "give: the located pair is not 0xFFFF / 0", L9.give_item != 0xFFFFu && L9.give_mon != 0xFFFFu && L9.give_item && L9.give_mon);
+    printf("  [%s] GiveItem 0x%04x GivePokemon 0x%04x Predef 0x%04x toggles 0x%04x\n", who, L9.give.item, L9.give.mon, L9.give.predef, L9.give.toggles);
+    chk(who, "give: located = the .sym addresses, bank 0", L9.give.item == w->give_item && L9.give.mon == w->give_mon && L9.give.predef == w->give_predef);
+    chk(who, "give: toggles mask pinned 0x0062 (ids 0x11 Hide, 0x15 Show, 0x16 Show2)", L9.give.toggles == 0x0062u);
+    GbGive1 gv; uint8_t sc[64];
+    memset(&gv, 1, sizeof gv);
+    chk(who, "give: any chunk size >= 30 finds the same (the overlap)", rgm1x_give_locate(&x9, sc, 30, &gv) && gv.item == w->give_item && gv.mon == w->give_mon && gv.predef == w->give_predef && gv.toggles == 0x0062u);
+    chk(who, "give: guards", !rgm1x_give_locate(&x9, sc, 29, &gv) && !rgm1x_give_locate(NULL, sc, 64, &gv) && !rgm1x_give_locate(&x9, NULL, 64, &gv) && !rgm1x_give_locate(&x9, sc, 64, NULL));
+    for (uint32_t ln = 31; ln <= 63; ln += 3) {
+      memset(&gv, 1, sizeof gv);
+      if (!rgm1x_give_locate(&x9, sc, ln, &gv) || gv.item != w->give_item || gv.mon != w->give_mon || gv.predef != w->give_predef || gv.toggles != 0x0062u) chk(who, "give: chunk sweep", 0);
+    }
+    chk(who, "give: located addresses are not 0xFFFF / 0", L9.give.item != 0xFFFFu && L9.give.mon != 0xFFFFu && L9.give.predef != 0xFFFFu && L9.give.item && L9.give.mon && L9.give.predef);
+    chk(who, "give: not-found state is reported (item 0xFFFF)", L9.give.item != 0);
   }
+  test_gifts(w, &m);
 
   /* the progress callback fires once per map id */
   {

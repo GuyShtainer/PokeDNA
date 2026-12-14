@@ -176,9 +176,9 @@ int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_
   if (!g || !x || !L || !L->rows || !L->laid || !g->ok || !x->ok || map_index < 0 || map_index >= (int)L->nmaps) return 0;
   GbMap1Header hdr;
   uint8_t map_id = L->maps[map_index].num;
-  if (L->give_item == 0u && L->give_mon == 0u) {   /* B514-G1: locate the give routines once per visit; lrows is idle scratch here (see below) */
+  if (L->give.item == 0u) {   /* B514-G1: locate the give routines once per visit; lrows is idle scratch here (see below) */
     _Static_assert(GBML1_MIN_ROWS * 2u >= 64u, "the locator chunk fits lrows");
-    if (!rgm1x_give_locate(x, (uint8_t*)(void*)L->lrows, GBML1_MIN_ROWS * 2u, &L->give_item, &L->give_mon)) { L->give_item = 0xFFFFu; L->give_mon = 0xFFFFu; }
+    if (!rgm1x_give_locate(x, (uint8_t*)(void*)L->lrows, GBML1_MIN_ROWS * 2u, &L->give)) { L->give.item = 0xFFFFu; L->give.mon = 0xFFFFu; L->give.predef = 0xFFFFu; L->give.toggles = 0u; }
   }
   /* B514-G1: the object block and the toggle array live in the borrowed lrows scratch, not in this frame. Safe: the only
    * caller is g1l_prepare, run from ml_begin (pdna_maplist.c ops->prepare) before any open_list, so lrows/idx hold

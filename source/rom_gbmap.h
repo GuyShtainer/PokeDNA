@@ -320,19 +320,22 @@ bool rgm1x_hidden(const RomGbMap1X* x, uint8_t map_id, GbMap1Hidden* out, uint8_
 #define ROM_GBMAP1_EVENT_BITS 2560u        /* GBF_EVENT_FLAGS_BASE: 320 B */
 bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag);
 
+/* The located routines: GiveItem, GivePokemon, Predef (bank-0 addresses, 0xFFFF = none) and `toggles` = a bit per predef id
+ * 0x10..0x1F whose body only flips an object-toggle flag outside the event array (0 = none). */
+typedef struct { uint16_t item, mon, predef, toggles; } GbGive1;
 /* B514-G1: the gift routines. rgm1x_give_locate scans bank 0 (file offsets 0..0x3FFF, = GB addresses) in `len`-byte
- * chunks of `scratch` (len >= 30; the caller lends it, nothing is kept) for the GiveItem and GivePokemon shapes; a shape must hit
- * exactly once, else that address = 0xFFFF (none: no rows of that kind). false = unreadable / bad arguments. */
-bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, uint16_t* give_item, uint16_t* give_mon);
+ * chunks of `scratch` (len >= 30; the caller lends it, nothing is kept) for the GiveItem, GivePokemon and Predef shapes; a shape must hit
+ * exactly once, else that address = 0xFFFF (none: no rows of that kind), and derives `toggles` from the predef table. false = unreadable / bad arguments. */
+bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, GbGive1* out);
 
 /* B514-G1 (S2): a text script that is a clean one-time gift. flag = the event bit tested and set (below ROM_GBMAP1_EVENT_BITS),
  * kind = GBGIFT1_ITEM / GBGIFT1_MON, item = the b register at the call (item id / species), qty = c (count / level).
- * `text_id` = an object's text id (1-based, rgm1_object_text); give_item / give_mon = rgm1x_give_locate's addresses (0xFFFF = none).
+ * `text_id` = an object's text id (1-based, rgm1_object_text); gv = rgm1x_give_locate's result.
  * The walker reads one <= 96 B window of the script and returns false for anything it cannot explain (dirty or unfinished). */
 #define GBGIFT1_ITEM 0u
 #define GBGIFT1_MON  1u
-typedef struct { uint16_t flag; uint8_t kind; uint8_t item; uint8_t qty; } GbGift1;
-bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t give_item, uint16_t give_mon, GbGift1* out);
+typedef struct { uint16_t flag; uint8_t kind; uint8_t item; uint8_t qty; uint8_t toggles; } GbGift1;   /* toggles = the object hide/show predefs the walk ran */
+bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, const GbGive1* gv, GbGift1* out);
 
 /* One object's text id (its text byte & 0x3F), read from the map's object list without a GbMap1Objects. */
 bool rgm1_object_text(const RomGbMap1* g, const GbMap1Header* hdr, uint8_t i, uint8_t* text_id);
