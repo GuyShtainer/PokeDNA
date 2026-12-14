@@ -818,12 +818,6 @@ bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t te
   return true;
 }
 
-/* B514-G1: the gift locators and the script walker are cold code (one tap on a person screen); built for size, not speed
- * (-O2 made rgm1x_gift 2,244 B, -Os about a third of it). GCC only: the host's clang ignores the pragma. */
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC push_options
-#pragma GCC optimize("Os")
-#endif
 /* ---- B514-G1: the give routines, located by shape in bank 0 -------------- */
 /* GiveItem stores b (item) and c (quantity) before `ld hl,..; call`; GivePokemon stores b and c, then clears a; Predef stores
  * its id and bank. All three shapes are searched in bank 0 only (the home bank): GivePokemon's shape also occurs twice in the
@@ -1037,6 +1031,3 @@ bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, c
   out->flag = w.flag; out->kind = w.kind; out->item = w.item; out->qty = w.qty; out->toggles = w.toggles;
   return true;
 }
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC pop_options
-#endif
