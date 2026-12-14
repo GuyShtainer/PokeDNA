@@ -49,7 +49,82 @@ def wife_talk(sav: bytes, out: Path, tag: str, ec: bool) -> dict:
     return ev
 
 
+def save_in_game(r: "b.Retail") -> None:
+    """START, DOWN x5 (POKeDEX, POKeMON, BAG, POKeNAV, PLAYER, SAVE), A (ask), A (YES), A through the overwrite and the save; shots on the way."""
+    for _ in range(3):
+        r.tap("B", settle=40)
+    r.tap("START", settle=40)
+    r.shot("s19_menu")
+    for _ in range(5):
+        r.tap("DOWN", settle=8)
+    r.tap("A", settle=60)
+    r.shot("s20_save_ask")
+    r.tap("A", settle=60)
+    r.shot("s21_save_over")
+    for i in range(6):
+        r.tap("A", settle=140)
+        if i == 2:
+            r.shot("s22_saving")
+    r.shot("s23_saved")
+    r.tap("B", settle=30)
+
+
+def easychat(out: Path) -> int:
+    """B513-R B1: the two facts T left open.  (a) a retail-core state on the open Easy Chat 'Good saying' screen;
+    (b) the in-game save after the berry, diffed against the pre-talk flash.  The pre-talk flash is T's base save with flag
+    0x931 cleared, which is exactly the edit the panel flip made (T's FLIP DIFF, 2026-12-14)."""
+    import b514_gb_proofs as gp
+    out.mkdir(parents=True, exist_ok=True)
+    pre = b.flag_set(base_save(), FLAG_WIFE, 0)
+    (out / "pre_talk.sav").write_bytes(pre)
+    r = b.Retail(b.CORPUS / "Emerald.gba", pre, out, b.RTC_PIN, "ec_")
+    r.script(b.BOOT)
+    ev = {"berries_before": r.berry_total(), "flag_before": r.flag(FLAG_WIFE)}
+    r.script("s01_loaded,UP,w20,A,w120,s02_talk")
+    for _ in range(3):
+        r.tap("A", settle=70)
+    r.script("w60,s03_ec_open")
+    gp.save_retail_state(r.core, "gift-proofs", "emerald-wife-easychat", "Retail Emerald, Berry Master's wife re-give: the Easy Chat 'Good saying' screen open (RTC 2026-01-01 12:00 pinned)",
+                         "Emerald.sav (T's base: warp 31.0 (7,5), 0x931 set) with flag 0x931 cleared (the panel flip's edit): boot w600,A,w200,A,w150,A,w200,A,w400, UP, A, A x3, w60",
+                         b.CORPUS / "Emerald.gba", out / "ec_03_ec_open.png")
+    r.script("A,w40,A,w40,A,w60,RIGHT,w20,A,w40,A,w40,A,w60,s04_phrase,START,w60,s05_confirm")
+    for i in range(9):
+        r.tap("A", settle=70)
+        if i in (1, 3, 5):
+            r.shot(f"s06_text{i}")
+    r.script("w120,s07_berry")
+    ev.update(berries_after=r.berry_total(), flag_after=r.flag(FLAG_WIFE))
+    ev["berry_delta"] = ev["berries_after"] - ev["berries_before"]
+    print("EC", ev)
+    save_in_game(r)
+    r.run(60)
+    r.vf.seek(0, 0)
+    post = r.vf.read_all()
+    (out / "post_save.sav").write_bytes(post)
+    lines, diffs = b.diff_report(pre, post)
+    print("SAVE DIFF (pre-talk flash -> flash after the in-game save)\n" + "\n".join(lines))
+    return 0
+
+
+def control(out: Path) -> int:
+    """Control for easychat: the same flipped base, booted and saved in game with NO talk.  The base was never written by
+    retail, so its first retail save rewrites map-view/object bytes; the talk-vs-control diff isolates the talk."""
+    pre = b.flag_set(base_save(), FLAG_WIFE, 0)
+    r = b.Retail(b.CORPUS / "Emerald.gba", pre, out, b.RTC_PIN, "ctl_")
+    r.script(b.BOOT)
+    r.script("s01_loaded")
+    save_in_game(r)
+    r.run(60)
+    r.vf.seek(0, 0)
+    (out / "control_save.sav").write_bytes(r.vf.read_all())
+    return 0
+
+
 def main(argv: "list[str]") -> int:
+    if argv and argv[0] == "control":
+        return control(Path(argv[1]))
+    if argv and argv[0] == "easychat":
+        return easychat(Path(argv[1]))
     out = Path(argv[0])
     out.mkdir(parents=True, exist_ok=True)
     base = base_save()

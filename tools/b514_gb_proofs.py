@@ -36,6 +36,21 @@ def save_state(p: "f.Panel2", set_name: str, name: str, what: str, recipe: str) 
     b9.save_state(r, set_name, name, what, recipe)
 
 
+def save_retail_state(core, set_name: str, name: str, what: str, recipe: str, rom: Path, png=None) -> None:
+    """A retail-core state (keyed by the ROM's sha1) + its MAP row; `core` is an mgba core (core.save_raw_state)."""
+    import datetime
+    import pdna_states as ps
+    path = ps.state_path(set_name, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ps.atomic_write(path, bytes(core.save_raw_state()))
+    ps.write_map_row(set_name, {"name": name, "what it shows": what, "kind": "retail", "fits": ps.fingerprint("retail", rom),
+                                "recipe": recipe.replace("|", "/"), "mGBA": ps.mgba_version(), "made": datetime.date.today().isoformat()})
+    if png is not None:
+        import shutil
+        shutil.copyfile(png, path.with_suffix(".png"))
+    print(f"  [state] {set_name}/{name}")
+
+
 def cmd_tree_shots(game: str) -> int:
     sav = f.placed_save(game)
     p = f.Panel2(game, sav, f.OUT / game, "n")
