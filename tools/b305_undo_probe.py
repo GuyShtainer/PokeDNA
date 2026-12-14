@@ -38,7 +38,6 @@ import pdna_states as ps   # noqa: E402
 import vsd as vsd_mod   # noqa: E402
 
 SET_NAME = "undo-timing"
-FRAME_CYCLES = 280896
 CYCLES_PER_MS = 16777.216
 NM = "/opt/devkitpro/devkitARM/bin/arm-none-eabi-nm"
 SPIN_FN = "vsd_xfer"
@@ -105,23 +104,22 @@ class Meter:
     def advance(self, nframes: int, on_frame=None, keep=None) -> None:
         """Advance exactly `nframes` frame boundaries by single-stepping. `on_frame(i)` runs after each
         frame's VSD service; if it returns True the loop stops early. `keep` (a dict) collects cycles."""
+        from mgba import ffi, lib   # the vendor path is put on sys.path by gb_shots.load_mgba()
         core = self.s.core
         book = self.cyc if keep is None else keep
+        timing = ffi.addressof(core._native.timing)
         pc_prev = core.cpu.pc
-        fc_prev = core.frame_cycles
+        now_prev = lib.mTimingCurrentTime(timing) & 0xFFFFFFFF
         done = 0
         while done < nframes:
-            fc_before, f_before = fc_prev, core.frame_counter
+            f_before = core.frame_counter
             core.step()
-            fc = core.frame_cycles
-            f_now = core.frame_counter
-            if f_now != f_before:
-                cost = max(FRAME_CYCLES - fc_before, 0) + fc
-            else:
-                cost = max(fc - fc_before, 0)
+            now = lib.mTimingCurrentTime(timing) & 0xFFFFFFFF
+            cost = (now - now_prev) & 0xFFFFFFFF
             fn = self.syms.name(pc_prev)
             book[fn] = book.get(fn, 0) + cost
-            pc_prev, fc_prev = core.cpu.pc, fc
+            pc_prev, now_prev = core.cpu.pc, now
+            f_now = core.frame_counter
             if f_now != f_before:
                 self.s.vsd.service()
                 self.frame += 1
@@ -238,6 +236,7 @@ def summarize(meter: Meter, state: dict, base_frame: int, sess, tag: str) -> dic
         "toast_frames_from_press": toast,
         "toast_frames_from_sel_release": None if toast is None else toast - state["sel_up"],
         "cycles_to_toast": split_cycles(cyc_at),
+        "accounted_frames_to_toast": sum(cyc_at.values()) / 280896.0,   # sanity: ~ toast frame (+-1)
         "tx_to_toast": tx_stats(meter.tx[:n_tx_at], base_frame),
         "tx_total": tx_stats(meter.tx, base_frame),
         "top_functions_to_toast": top_functions(cyc_at),
