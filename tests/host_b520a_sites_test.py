@@ -40,6 +40,7 @@ def pins(src):
     check("mlf_twin_get(m->twin, k)" in lr and "ui_ptext_w(suf)" in lr and "PDNA_ML_NAME_W - sw" in lr, "list_row fits the name before the pinned suffix")
     sl = fn_body(ml, "void pnl_slide(")
     check(sl.count("pnl_put(") == 1 and "PDNA_A2_ROW0 + (cur - top)" in sl and "PDNA_A2_NAME" in sl, "pnl_slide draws only the cursor row's name cells")
+    check("if (env->erase) env->erase(ctx, 8, cy * 8, (PDNA_A2_NAME + 1) * 8, 8);" in sl and sl.index("env->erase(") < sl.index("pnl_put("), "pnl_slide erases the name cells first on the Mode-3 views (else glyphs pile up)")
     # the tick: after pnl_vsync, behind the reading guard, draws only when the offset changes
     a = pan.index("pnl_vsync(env, ctx);\n      if (")
     tick = pan[a:pan.index("u16 hit = key_hit(")]
@@ -79,6 +80,7 @@ MUT = [
  ("n no end pause", "ml_panelfmt.c", "if (t < p) return (int)span;", "if (0) return (int)span;", "mlpanelfmt"),
  ("o window overwrites the suffix", "ml_panelfmt.c", "for (; n < nf && name[off + n]; n++)", "for (; n < field && name[off + n]; n++)", "mlpanelfmt"),
  ("p offset not reset on cursor move", "pdna_maplist.c", "          pnl_slfill(m, cur, n, &sl);\n", "", "src"),
+ ("s slide draw skips the erase", "pdna_maplist.c", "  if (env->erase) env->erase(ctx, 8, cy * 8, (PDNA_A2_NAME + 1) * 8, 8);", "", "src"),
  ("q guard removed", "pdna_maplist.c", "!flashcartio_is_reading && sl.len > sl.fld", "sl.len > sl.fld", "src"),
  ("r redraw every frame", "pdna_maplist.c", "if (o != sl.off) { sl.off = o;", "if (1) { sl.off = o;", "src"),
 ]

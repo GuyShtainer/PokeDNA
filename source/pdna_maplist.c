@@ -457,7 +457,9 @@ static __attribute__((noinline)) void pnl_slfill(const MlScreen* m, int cur, int
 static __attribute__((noinline)) void pnl_slide(const MlPanelEnv* env, void* ctx, int top, int cur, const PnlSlide* sl) {
   char cells[PDNA_A2_NAME + 1];
   (void)mlf_name_cells(cells, (int)sizeof cells, sl->nm, sl->ord, PDNA_A2_NAME, sl->off);
-  pnl_put(env, ctx, 1, PDNA_A2_ROW0 + (cur - top), cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
+  const int cy = PDNA_A2_ROW0 + (cur - top);
+  if (env->erase) env->erase(ctx, 8, cy * 8, (PDNA_A2_NAME + 1) * 8, 8);   /* Mode-3 views: put the map back under the name cells first */
+  pnl_put(env, ctx, 1, cy, cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
 }
 
 /* The detail lines of the row under the cursor (the A word last, amber). */
