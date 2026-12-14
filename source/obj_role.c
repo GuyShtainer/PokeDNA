@@ -262,7 +262,22 @@ static const OrOver k_over[] = {
   { 32, 3, 45, 5, 178 },
   { 96, 10, 15, 2, 179 },
   { 96, 10, 17, 11, 179 },
-  { 64, 3, 53, 5, 178 }
+  { 64, 3, 53, 5, 178 },
+  /* B520: Emerald's rival (Brendan/May) on a plain sprite, word 107 "Rival"; Ruby is left to its own table (Route 111 idx 44 stays "person N") */
+  { 1u << OG_T_EMERALD, 16, 4, 1, 107 },
+  { 1u << OG_T_EMERALD, 0, 12, 6, 107 },
+  { 1u << OG_T_EMERALD, 0, 12, 7, 107 },
+  { 1u << OG_T_EMERALD, 0, 5, 16, 107 },
+  { 1u << OG_T_EMERALD, 0, 9, 6, 107 },
+  { 1u << OG_T_EMERALD, 1, 4, 2, 107 },
+  { 1u << OG_T_EMERALD, 0, 10, 3, 107 },
+  { 1u << OG_T_EMERALD, 0, 18, 1, 107 },
+  { 1u << OG_T_EMERALD, 0, 19, 33, 107 },
+  { 1u << OG_T_EMERALD, 0, 25, 27, 107 },
+  { 1u << OG_T_EMERALD, 0, 25, 28, 107 },
+  { 1u << OG_T_EMERALD, 0, 34, 15, 107 },
+  { 1u << OG_T_EMERALD, 0, 34, 24, 107 },
+  { 1u << OG_T_EMERALD, 0, 3, 13, 107 }
 };
 #define OR_NOVER ((int)(sizeof k_over / sizeof k_over[0]))
 
@@ -273,6 +288,8 @@ unsigned or_table_bytes(void) {
   return (unsigned)(sizeof k_words + sizeof k_emerald + sizeof k_ruby_exc + sizeof k_frlg + sizeof k_rb + sizeof k_yellow +
                     sizeof k_gs + sizeof k_crystal_ins + sizeof k_over);
 }
+
+unsigned or_over_count(void) { return (unsigned)OR_NOVER; }
 
 unsigned or_word_count(void) {
   unsigned n = 0;

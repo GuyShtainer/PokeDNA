@@ -16,6 +16,7 @@
 #include "ui.h"
 #include "osk.h"
 #include "snd.h"
+#include "flashcartio.h"
 
 #define MENU_ROWS PDNA_ML_LISTS   /* the four lists; the dim People note is painted under the last row */
 
@@ -32,6 +33,8 @@ typedef struct {
   uint16_t     tcount[PDNA_ML_TABS];       /* B509: the rows of each tab under the filters (the tab line skips the empty ones) */
   uint8_t      tab;                        /* B509: the panel's tab (0..7), kept for the visit */
   uint8_t      started;                    /* B509: the panel was opened this visit (its first open starts on THIS MAP) */
+  uint8_t      twin[ML_TWIN_MAX / 2];      /* B520: 4-bit twin ord per row of the open list (0 unique); LAST so opens stays at offset 0 */
+  uint8_t      sl1;                        /* B520: the cursor row's slide offset + 1 while a Mode-3 view redraws it (0 = the static cut) */
 } MlScreen;
 
 /* The screen state lives for the map visit (design: filters and search are kept after a jump); map_view calls
@@ -59,6 +62,21 @@ static void menu_row(int i, int y, bool sel, void* vc) {
   if (i == PDNA_ML_LISTS - 1) (void)ui_ptext_fit(PDNA_ML_TEXT_X, y + 9, PDNA_ML_TEXT_W, UI_DIM, PDNA_ML_PEOPLE_NOTE);
 }
 
+/* B520: number the twins of the open list (same name and place): one pass over row_text, hashed, ords packed into m->twin. Called
+ * exactly twice (maplist_panel, list_screens), never per row; noinline so its 64-hash array is not charged to the callers. */
+static __attribute__((noinline)) void ml_twins(MlScreen* m, int n) {
+  uint32_t h[ML_TWIN_MAX];
+  char name[24], place[24], st[2];
+  name[0] = 0; place[0] = 0; st[0] = 0;
+  for (int k = 0; k < n && k < ML_TWIN_MAX; k++) {
+    name[0] = 0; place[0] = 0;
+    m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, st, 0);
+    ml_ascii_fold(name);
+    h[k] = mlf_name_hash(name, place);
+  }
+  mlf_twin_ords(h, n < 0 ? 0 : n, m->twin, (int)sizeof m->twin);
+}
+
 static void list_row(int k, int y, bool sel, void* vc) {
   const MlScreen* m = (const MlScreen*)vc;
   char name[40], place[32], state[16];
@@ -66,7 +84,16 @@ static void list_row(int k, int y, bool sel, void* vc) {
   m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
   ml_bar(y, sel);
   u16 ink = sel ? UI_SELTEXT : UI_TEXT, dim = sel ? UI_SELTEXT : UI_DIM;
-  (void)ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W, ink, name);
+  const int ord = mlf_twin_get(m->twin, k);
+  if (ord > 0) {                                /* B520: twins keep " N", fitted into the name column after the name */
+    char suf[6];
+    siprintf(suf, " %d", ord);
+    const int sw = ui_ptext_w(suf);
+    const int dw = ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W - sw, ink, name);
+    (void)ui_ptext_fit(PDNA_ML_NAME_X + dw, y, sw, ink, suf);
+  } else {
+    (void)ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W, ink, name);
+  }
   (void)ui_ptext_fit(PDNA_ML_PLACE_X, y, PDNA_ML_PLACE_W, dim, place);
   (void)ui_ptext_fit(PDNA_ML_STATE_X, y, PDNA_ML_STATE_W, dim, state);
 }
@@ -311,6 +338,7 @@ static bool list_screens(MlScreen* m, int list) {
       m->flt[list].kind = 0;                    /* the full-screen lists are the whole list; a panel tab's group does not carry over */
       n = m->ops->open_list(m->ctx, list, &m->flt[list], m->srch[list]);
       m->opens++;
+      ml_twins(m, n);
     }
     keep = false;
     int cap = 0;
@@ -403,11 +431,28 @@ static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEn
   ml_ascii_fold(name);
   int col = MLF_C_WHITE;
   const char* word = mlf_state(m->list, pnl_swkind(m, k), state, &col);
-  mlf_row(out, (int)sizeof out, name, word);
+  mlf_row(out, (int)sizeof out, name, word, mlf_twin_get(m->twin, k), sel && m->sl1 ? (int)m->sl1 - 1 : -1);
   pnl_put(env, m->ctx, 0, cy, sel ? ">" : "\x7f", 1, sel ? MLF_C_AMBER : col);
   out[PDNA_A2_STATE_COL - 1] = 0;
   pnl_put(env, m->ctx, 1, cy, out + 1, PDNA_A2_NAME + 1, sel ? MLF_C_AMBER : MLF_C_WHITE);
   pnl_put(env, m->ctx, PDNA_A2_STATE_COL, cy, word, PDNA_A2_STATE, col);
+}
+
+/* B520: the cursor row's name, kept on the stack of maplist_panel: refilled after every redraw (t and off back to 0), ticked once a
+ * frame. fld = the name cells left after the " N" suffix; a name of len <= fld never moves. */
+typedef struct { char nm[24]; int len, fld, ord, off; uint32_t t; } PnlSlide;
+
+static __attribute__((noinline)) void pnl_slfill(MlScreen* m, int cur, int n, PnlSlide* sl) {
+  char place[4], st[2];
+  m->sl1 = 0;
+  sl->nm[0] = 0; place[0] = 0; st[0] = 0;
+  sl->len = 0; sl->ord = 0; sl->off = 0; sl->t = 0; sl->fld = PDNA_A2_NAME;
+  if (cur < 0 || cur >= n) return;
+  m->ops->row_text(m->ctx, m->list, cur, sl->nm, (int)sizeof sl->nm, place, (int)sizeof place, st, 0);
+  ml_ascii_fold(sl->nm);
+  sl->len = (int)strlen(sl->nm);
+  sl->ord = mlf_twin_get(m->twin, cur);
+  if (sl->ord > 0) sl->fld -= sl->ord > 9 ? 3 : 2;
 }
 
 /* The detail lines of the row under the cursor (the A word last, amber). */
@@ -478,6 +523,19 @@ static void pnl_lines(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int
 static void pnl_all(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n) {
   pnl_clear(env, m->ctx);
   pnl_lines(m, env, pp, top, cur, n);
+}
+
+/* One slide step. Gen 3 (a transparent text layer): only the cursor row's cells 1..9 are rewritten (space padded). A Mode-3 view
+ * (env->erase: the text shares the map's bitmap and its erase is whole-screen only) redraws the panel with the row's window set. */
+static __attribute__((noinline)) void pnl_slide(MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n, const PnlSlide* sl) {
+  if (env->erase) {
+    m->sl1 = (uint8_t)(sl->off + 1);
+    pnl_all(m, env, pp, top, cur, n);
+    return;
+  }
+  char cells[PDNA_A2_NAME + 1];
+  (void)mlf_name_cells(cells, (int)sizeof cells, sl->nm, sl->ord, PDNA_A2_NAME, sl->off);
+  pnl_put(env, m->ctx, 1, PDNA_A2_ROW0 + (cur - top), cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
 }
 
 static void pnl_vsync(const MlPanelEnv* env, void* ctx) {
@@ -578,6 +636,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
     if (!idx || cap <= 0) return MLP_FAIL;
     if (n < 0) n = 0;
     if (n > cap) n = cap;
+    ml_twins(m, n);
     if (m->cur[list] >= n) m->cur[list] = 0;
     int cur = m->cur[list];
     int top = cur - PNL_ROWS / 2;
@@ -592,8 +651,15 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       if (pend) rest = PDNA_ML_PANEL_REST;
     }
     pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
+    PnlSlide sl;
+    pnl_slfill(m, cur, n, &sl);
     for (uint32_t fcount = 0; fcount < 0x7fffffffu; fcount++) {
       pnl_vsync(env, ctx);
+      if (!flashcartio_is_reading && sl.len > sl.fld) {          /* B520: the cursor row's long name slides back and forth */
+        sl.t++;
+        const int o = mlf_slide_off(sl.len, sl.fld, sl.t, PDNA_A2_SLIDE_PAUSE, PDNA_A2_SLIDE_STEP);
+        if (o != sl.off) { sl.off = o; pnl_slide(m, env, pnl_place(env, ctx), top, cur, n, &sl); }
+      }
       u16 hit = key_hit(KEY_UP | KEY_DOWN | KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT | KEY_SELECT | KEY_START | KEY_B | KEY_A);
       u16 held = key_curr_state();
       int step = 0;
@@ -607,6 +673,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         m->cur[list] = cur;
         (void)ml_switch(m, list, cur, env);
         pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
+        pnl_slfill(m, cur, n, &sl);
         continue;
       }
       if (hit & KEY_START) {
@@ -656,6 +723,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
           m->cur[list] = cur;
           if (env->erase) pnl_all(m, env, pnl_place(env, ctx), top, cur, n);   /* the map moved under the panel: put it back, redraw all */
           else pnl_lines(m, env, pnl_place(env, ctx), top, cur, n);
+          pnl_slfill(m, cur, n, &sl);
         }
         continue;
       }
@@ -665,6 +733,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         if (fr == -2) return MLP_FAIL;
         if (fr < 0) snd_deny();
         pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
+        pnl_slfill(m, cur, n, &sl);
       }
     }
   }

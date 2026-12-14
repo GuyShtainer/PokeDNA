@@ -509,6 +509,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * the legend. Every width is a glyph count and is pinned by tests/host_mlpanelfmt_test.c. */
 #define PDNA_A2_COLS            16                               /* the panel's cells (128 px)                        */
 #define PDNA_A2_NAME            9                                /* name cells (cells 1..9)                           */
+#define PDNA_A2_SLIDE_PAUSE     60                               /* B520: the cursor row's long name waits 60 frames at each end */
+#define PDNA_A2_SLIDE_STEP      12                               /* ...and moves one glyph per 12 frames (Guy 2026-12-14)  */
 #define PDNA_A2_STATE_COL       11                               /* the state word's first cell                       */
 #define PDNA_A2_STATE           5                                /* "ready" "today" "fixed" "shown" "hid"             */
 #define PDNA_A2_ROW0            4                                /* first list row (text line)                        */

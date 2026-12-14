@@ -26,6 +26,8 @@ FRAMES = {
     "rgm1x_gift":              ("rom_gbmap", 224),    # B514-G1: the one-time-gift script walker (strict rules, Revision 2)
     "rgm1x_give_locate":       ("rom_gbmap", 112),    # B514-G1: GiveItem / GivePokemon / Predef locators + the toggles mask
     "gv_toggles":              ("rom_gbmap", 64),     # B514-G1: the predef-table walk behind the toggles mask
+    "ml_twins":                ("pdna_maplist", 416), # B520-A: the 64-hash twin pass, measured 384 B, kept noinline (+32)
+    "pnl_slfill":              ("pdna_maplist", 88),  # B520-A: the cursor row's name refill, measured 56 B (+32)
     "trainer_entry":           ("rom_script", 160),   # the noinline callee: its frame must be a real one, not 0 (inlined) and bounded
 }
 # (a, b, strict ceiling): frame(a) + frame(b) must be < ceiling
@@ -43,7 +45,7 @@ def read_frames(builddir: Path, stem: str):
     for line in su.read_text().splitlines():
         m = SU_RE.match(line)
         if m:
-            name = re.sub(r"\.(constprop|isra|part|cold)\.\d+$", "", m.group("name"))
+            name = re.sub(r"\.(constprop|isra|part|cold)(\.\d+)?$", "", m.group("name"))
             out[name] = int(m.group("bytes"))
     return out
 

@@ -2229,6 +2229,8 @@ MlOps.row_text @20 in pnl_row.constprop.0 -> g1l_row_text
 # (.constprop.0 / .isra.0): the names below are the ones it reported. gb1p_put is pdna_gbmap.c's; the Gen 3 one is pdna_map.c mlp_put.
 MlOps.can_edit @28 in pnl_canedit.constprop.0 -> ml3_can_edit gml_can_edit g1l_can_edit
 MlOps.row_text @20 in pnl_detail.constprop.0 -> ml3_row_text gml_row_text g1l_row_text
+MlOps.row_text @20 in ml_twins.constprop.0 -> ml3_row_text gml_row_text g1l_row_text
+MlOps.row_text @20 in pnl_slfill.constprop.0 -> ml3_row_text gml_row_text g1l_row_text
 MlOps.sw_kind @36 in pnl_swkind.constprop.0 -> ml3_sw_kind gml_sw_kind g1l_sw_kind
 # B509-R1: Gold/Crystal draw the A2 colours too (gb2p_put, pdna_gbmap2.c).
 MlPanelEnv.put @32 in pnl_put -> mlp_put gb1p_put gb2p_put
@@ -2282,6 +2284,7 @@ MlPanelEnv.back @16 in maplist_panel -> gb2p_back gb1p_back
 MlPanelEnv.widen @20 in maplist_panel -> gb2p_widen gb1p_widen
 MlPanelEnv.erase @28 in maplist_panel -> gb2p_erase gb1p_erase
 MlPanelEnv.erase @28 in pnl_all.constprop.0 -> gb2p_erase gb1p_erase
+MlPanelEnv.erase @28 in pnl_slide.constprop.0.isra.0 -> gb2p_erase gb1p_erase
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress

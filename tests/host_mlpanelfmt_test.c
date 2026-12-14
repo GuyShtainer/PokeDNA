@@ -41,15 +41,75 @@ int main(void) {
   mlf_head(b, sizeof b, false, 1219); CHECK(!strcmp(b, "WHOLE GAME 1219"), "head game: '%s'", b);
   mlf_head(b, sizeof b, false, 99999); CHECK((int)strlen(b) <= PDNA_A2_COLS, "head huge: '%s'", b);
   /* the row: 16 glyphs, cell 0 blank, name in 1..9, state from 11 */
-  mlf_row(b, sizeof b, "Old woman", "today");
+  mlf_row(b, sizeof b, "Old woman", "today", 0, -1);
   CHECK((int)strlen(b) == PDNA_A2_COLS, "row is %d wide", (int)strlen(b));
   CHECK(b[0] == ' ' && !strncmp(b + 1, "Old woman", 9) && b[10] == ' ' && !strncmp(b + PDNA_A2_STATE_COL, "today", 5), "row layout: '%s'", b);
-  mlf_row(b, sizeof b, "Lass", "hid");
+  mlf_row(b, sizeof b, "Lass", "hid", 0, -1);
   CHECK((int)strlen(b) == PDNA_A2_COLS && !strncmp(b + PDNA_A2_STATE_COL, "hid  ", 5), "row pads the state: '%s'", b);
-  mlf_row(b, sizeof b, "A very long name indeed", "shown");
+  mlf_row(b, sizeof b, "A very long name indeed", "shown", 0, -1);
   CHECK((int)strlen(b) == PDNA_A2_COLS && b[9] == '.' && b[10] == ' ', "row cuts a long name inside its 9 cells: '%s'", b);
-  mlf_row(b, sizeof b, "X", "waytoolongword");
+  mlf_row(b, sizeof b, "X", "waytoolongword", 0, -1);
   CHECK((int)strlen(b) == PDNA_A2_COLS, "row cuts a long state word: '%s'", b);
+  /* B520 twins + slide (2026-12-14): the twin ords, the slide offsets, the name cells with the pinned suffix */
+  {
+    uint32_t h[70]; uint8_t nib[ML_TWIN_MAX / 2];
+    h[0] = mlf_name_hash("Woman", "Lavaridge"); h[1] = h[0]; h[2] = h[0]; h[3] = mlf_name_hash("Mom", "Lavaridge");
+    mlf_twin_ords(h, 4, nib, sizeof nib);
+    CHECK(mlf_twin_get(nib, 0) == 1 && mlf_twin_get(nib, 1) == 2 && mlf_twin_get(nib, 2) == 3 && mlf_twin_get(nib, 3) == 0, "twin ords 1,2,3,0: %d%d%d%d",
+          mlf_twin_get(nib, 0), mlf_twin_get(nib, 1), mlf_twin_get(nib, 2), mlf_twin_get(nib, 3));
+    CHECK(mlf_name_hash("Woman", "A") != mlf_name_hash("Woman", "B"), "the hash reads the place");
+    CHECK(mlf_name_hash("ab", "c") != mlf_name_hash("a", "bc"), "the hash separates name and place");
+    h[1] = mlf_name_hash("Woman", "Petalburg");
+    mlf_twin_ords(h, 4, nib, sizeof nib);
+    CHECK(mlf_twin_get(nib, 0) == 1 && mlf_twin_get(nib, 1) == 0 && mlf_twin_get(nib, 2) == 2, "same name, other place stays unique: %d%d%d", mlf_twin_get(nib, 0), mlf_twin_get(nib, 1), mlf_twin_get(nib, 2));
+    for (int k = 0; k < 65; k++) h[k] = 7;
+    mlf_twin_ords(h, 65, nib, sizeof nib);
+    int any = 0; for (int k = 0; k < 64; k++) any |= mlf_twin_get(nib, k);
+    CHECK(any == 0, "n = 65 numbers nothing");
+    { uint8_t big[40]; memset(big, 0xff, sizeof big); mlf_twin_ords(h, 65, big, (int)sizeof big);
+      int z = 0; for (int i = 0; i < 40; i++) z |= big[i];
+      CHECK(z == 0, "n = 65 zeroes a buffer big enough for it (the ML_TWIN_MAX guard itself)"); }
+    mlf_twin_ords(h, 64, nib, sizeof nib);
+    CHECK(mlf_twin_get(nib, 0) == 1 && mlf_twin_get(nib, 1) == 2 && mlf_twin_get(nib, 63) == 15, "n = 64 numbers: 0 -> %d, 1 -> %d, 63 -> %d", mlf_twin_get(nib, 0), mlf_twin_get(nib, 1), mlf_twin_get(nib, 63));
+    mlf_twin_ords(h, 16, nib, sizeof nib);
+    CHECK(mlf_twin_get(nib, 13) == 14 && mlf_twin_get(nib, 14) == 15 && mlf_twin_get(nib, 15) == 15, "16 twins saturate at 15");
+    CHECK(mlf_twin_get(nib, 64) == 0 && mlf_twin_get(nib, -1) == 0, "twin_get bounds");
+    for (int k = 0; k < 5; k++) h[k] = (uint32_t)k;
+    mlf_twin_ords(h, 5, nib, sizeof nib);
+    any = 0; for (int k = 0; k < 5; k++) any |= mlf_twin_get(nib, k);
+    CHECK(any == 0, "singletons are not numbered");
+  }
+  CHECK(mlf_slide_off(12, 9, 0, 60, 12) == 0 && mlf_slide_off(12, 9, 59, 60, 12) == 0, "slide: start pause");
+  CHECK(mlf_slide_off(12, 9, 60, 60, 12) == 0 && mlf_slide_off(12, 9, 71, 60, 12) == 0 && mlf_slide_off(12, 9, 72, 60, 12) == 1, "slide: first step at 72");
+  CHECK(mlf_slide_off(12, 9, 95, 60, 12) == 2 && mlf_slide_off(12, 9, 96, 60, 12) == 3, "slide: reaches span 3 at 96");
+  CHECK(mlf_slide_off(12, 9, 155, 60, 12) == 3 && mlf_slide_off(12, 9, 156, 60, 12) == 3, "slide: end pause holds span");
+  CHECK(mlf_slide_off(12, 9, 60 + 36 + 59, 60, 12) == 3 && mlf_slide_off(12, 9, 60 + 36 + 60, 60, 12) == 3 && mlf_slide_off(12, 9, 60 + 36 + 72, 60, 12) == 2, "slide: fall starts after the end pause");
+  CHECK(mlf_slide_off(12, 9, 191, 60, 12) == 1 && mlf_slide_off(12, 9, 192, 60, 12) == 0 && mlf_slide_off(12, 9, 252, 60, 12) == 0 && mlf_slide_off(12, 9, 264, 60, 12) == 1, "slide: period 192 wraps");
+  for (uint32_t t = 0; t < 500; t++) CHECK(mlf_slide_off(9, 9, t, 60, 12) == 0 && mlf_slide_off(3, 9, t, 60, 12) == 0, "slide: a name that fits never moves");
+  {
+    int mx = 0, up = 0, dn = 0, last = 0;
+    for (uint32_t t = 0; t < 240; t++) {            /* Gate officer: len 12, field 7: span 5, period 240 */
+      int o = mlf_slide_off(12, 7, t, 60, 12);
+      if (o > mx) mx = o;
+      if (o > last) up++;
+      if (o < last) dn++;
+      CHECK(o >= 0 && o <= 5 && o - last <= 1 && last - o <= 1, "slide offset steps by one: t %u o %d last %d", t, o, last);
+      last = o;
+    }
+    CHECK(mx == 5 && up == 5 && dn == 4, "slide reaches span 5 and returns: up %d down %d", up, dn);
+    CHECK(mlf_slide_off(12, 7, 120, 60, 12) == 5 && mlf_slide_off(12, 7, 179, 60, 12) == 5 && mlf_slide_off(12, 7, 240, 60, 12) == 0, "slide: span 5 held 120..179, t 240 -> 0");
+  }
+  mlf_name_cells(b, sizeof b, "Super nerd", 1, 9, -1);    CHECK(!strcmp(b, "Super. 1"), "cells Super nerd 1: '%s'", b);
+  mlf_name_cells(b, sizeof b, "Receptionist", 10, 9, -1); CHECK(!strcmp(b, "Recep. 10"), "cells Receptionist 10: '%s'", b);
+  mlf_name_cells(b, sizeof b, "Gate officer", 1, 9, 5);   CHECK(!strcmp(b, "officer 1"), "cells Gate officer 1 at its span: '%s'", b);
+  mlf_name_cells(b, sizeof b, "Gate officer", 1, 9, 0);   CHECK(!strcmp(b, "Gate of 1"), "cells Gate officer 1 at 0: '%s'", b);
+  mlf_name_cells(b, sizeof b, "Old woman", 0, 9, -1);     CHECK(!strcmp(b, "Old woman"), "cells Old woman whole: '%s'", b);
+  CHECK(mlf_name_cells(b, sizeof b, "Hiker", 2, 9, -1) == 7 && !strcmp(b, "Hiker 2"), "cells short twin: '%s'", b);
+  mlf_name_cells(b, sizeof b, "Gate officer", 3, 9, 99);  CHECK(!strcmp(b, " 3"), "cells window past the end keeps the suffix: '%s'", b);
+  for (int o = -1; o < 14; o++) for (int ord = 0; ord < 16; ord++) {
+    int n = mlf_name_cells(b, 10, "Gate officer", ord, 9, o);
+    CHECK(n <= 9 && (int)strlen(b) == n, "cells never exceed the field: ord %d off %d -> '%s'", ord, o, b);
+  }
   /* state words: at most 5 glyphs, the mockup's colours */
   int col = -1;
   for (unsigned i = 0; i < sizeof k_states / sizeof k_states[0]; i++)

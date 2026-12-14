@@ -59,11 +59,83 @@ void mlf_head(char* out, int cap, bool this_map, int n) {
   put(out, cap, b);
 }
 
-void mlf_row(char* out, int cap, const char* name, const char* word) {
+uint32_t mlf_name_hash(const char* name, const char* place) {
+  uint32_t h = 2166136261u;
+  for (int i = 0; name && name[i] && i < 64; i++) { h ^= (uint8_t)name[i]; h *= 16777619u; }
+  h ^= 0x1Fu; h *= 16777619u;
+  for (int i = 0; place && place[i] && i < 64; i++) { h ^= (uint8_t)place[i]; h *= 16777619u; }
+  return h;
+}
+
+void mlf_twin_ords(const uint32_t* h, int n, uint8_t* nib, int nibcap) {
+  if (!nib || nibcap <= 0) return;
+  for (int i = 0; i < nibcap; i++) nib[i] = 0;
+  if (!h || n <= 0 || n > ML_TWIN_MAX || n > 2 * nibcap) return;
+  for (int k = 0; k < n; k++) {
+    int rank = 0, twin = 0;
+    for (int j = 0; j < n; j++) {
+      if (h[j] != h[k]) continue;
+      if (j < k) rank++;
+      if (j != k) twin = 1;
+    }
+    if (!twin) continue;
+    rank++;
+    if (rank > 15) rank = 15;
+    nib[k >> 1] = (uint8_t)(nib[k >> 1] | (rank << ((k & 1) * 4)));
+  }
+}
+
+int mlf_twin_get(const uint8_t* nib, int k) {
+  if (!nib || k < 0 || k >= ML_TWIN_MAX) return 0;
+  return (nib[k >> 1] >> ((k & 1) * 4)) & 15;
+}
+
+int mlf_slide_off(int len, int field, uint32_t t, int pause, int step) {
+  if (len <= field || field <= 0 || step <= 0 || pause < 0) return 0;
+  uint32_t span = (uint32_t)(len - field), p = (uint32_t)pause, st = (uint32_t)step;
+  uint32_t per = 2 * p + 2 * span * st;
+  t %= per;
+  if (t < p) return 0;
+  t -= p;
+  if (t < span * st) return (int)(t / st);
+  t -= span * st;
+  if (t < p) return (int)span;
+  t -= p;
+  return (int)(span - t / st);
+}
+
+int mlf_name_cells(char* out, int cap, const char* name, int ord, int field, int off) {
+  char suf[4]; int sl = 0, n = 0, len = 0, nf;
+  if (!out || cap <= 0) return 0;
+  out[0] = 0;
+  if (!name) return 0;
+  if (ord > 0) { suf[sl++] = ' '; sl += itoa_small(suf + 1, ord > 99 ? 99 : ord); }
+  suf[sl] = 0;
+  if (field > cap - 1) field = cap - 1;
+  nf = field - sl;
+  if (nf < 1) { nf = field; sl = 0; }
+  while (name[len]) len++;
+  if (off < 0) {
+    if (len <= nf) { for (; n < len; n++) out[n] = name[n]; }
+    else {
+      for (; n < nf - 1; n++) out[n] = name[n];
+      while (n > 0 && out[n - 1] == ' ') n--;
+      out[n++] = '.';
+    }
+  } else {
+    if (off > len) off = len;
+    for (; n < nf && name[off + n]; n++) out[n] = name[off + n];
+  }
+  for (int i = 0; i < sl; i++) out[n++] = suf[i];
+  out[n] = 0;
+  return n;
+}
+
+void mlf_row(char* out, int cap, const char* name, const char* word, int ord, int off) {
   char nm[PDNA_A2_NAME + 1];
   if (!out || cap < MLF_LINE) { if (out && cap > 0) out[0] = 0; return; }
   for (int i = 0; i < MLF_COLS; i++) out[i] = ' ';
-  mlf_cut(nm, (int)sizeof nm, name, PDNA_A2_NAME);
+  (void)mlf_name_cells(nm, (int)sizeof nm, name, ord, PDNA_A2_NAME, off);
   for (int i = 0; nm[i]; i++) out[1 + i] = nm[i];
   for (int i = 0; word && word[i] && i < PDNA_A2_STATE; i++) out[PDNA_A2_STATE_COL + i] = word[i];
   out[MLF_COLS] = 0;
