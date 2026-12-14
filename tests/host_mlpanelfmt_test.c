@@ -66,6 +66,9 @@ int main(void) {
     mlf_twin_ords(h, 65, nib, sizeof nib);
     int any = 0; for (int k = 0; k < 64; k++) any |= mlf_twin_get(nib, k);
     CHECK(any == 0, "n = 65 numbers nothing");
+    { uint8_t big[40]; memset(big, 0xff, sizeof big); mlf_twin_ords(h, 65, big, (int)sizeof big);
+      int z = 0; for (int i = 0; i < 40; i++) z |= big[i];
+      CHECK(z == 0, "n = 65 zeroes a buffer big enough for it (the ML_TWIN_MAX guard itself)"); }
     mlf_twin_ords(h, 64, nib, sizeof nib);
     CHECK(mlf_twin_get(nib, 0) == 1 && mlf_twin_get(nib, 1) == 2 && mlf_twin_get(nib, 63) == 15, "n = 64 numbers: 0 -> %d, 1 -> %d, 63 -> %d", mlf_twin_get(nib, 0), mlf_twin_get(nib, 1), mlf_twin_get(nib, 63));
     mlf_twin_ords(h, 16, nib, sizeof nib);
