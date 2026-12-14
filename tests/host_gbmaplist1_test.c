@@ -49,11 +49,12 @@ typedef struct {
   int maps, items, hidden, hitems, hcoins, people, people_tr, trainers, located, unknown;
   int grp[OG_GROUPS];   /* B509: People rows per group */
   int fixed;            /* B509-L2: FIXED extras over every map */
+  uint16_t give_item, give_mon;   /* B514-G1: the .sym addresses of GiveItem / GivePokemon (pokered.sym 3e2e/3e48, pokeyellow.sym 3e3f/3e59) */
   uint32_t xhash;       /* B514-G1: FNV-1a of every extras row (all maps), captured at a014e366 before the frame change */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x978d260cu },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x5e05b33du },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x978d260cu },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x5e05b33du },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -240,6 +241,32 @@ static void test_game(const Want* w) {
     chk(who, "extras: FIXED, region UNKNOWN, flag 0, no toggle, no trainer, no ball, group from the sprite", bad == 0);
     chk(who, "extras total pinned", total == w->fixed);
     chk(who, "extras leave the header's rows alone", (int)L.nrows == nrows0);
+  }
+
+  /* B514-G1 (S3): the give routines, located lazily by the first gbml1_map_extras call, exactly once in bank 0 */
+  {
+    static const uint8_t PI[15] = { 0x78, 0xEA, 0, 0, 0xEA, 0, 0, 0x79, 0xEA, 0, 0, 0x21, 0, 0, 0xCD };
+    static const uint8_t PM[10] = { 0x78, 0xEA, 0, 0, 0x79, 0xEA, 0, 0, 0xAF, 0xEA };
+    static const uint8_t WI[15] = { 1, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1 }, WM[10] = { 1, 1, 0, 0, 1, 1, 0, 0, 1, 1 };
+    int hi0 = 0, hm0 = 0, hmall = 0;                         /* independent brute-force hit counts: bank 0 / whole ROM */
+    for (uint32_t o = 0; o + 10u <= m.len; o++) {
+      int mi2 = 1, mm = 1;
+      for (int k = 0; k < 10 && mm; k++) if (WM[k] && m.buf[o + k] != PM[k]) mm = 0;
+      for (int k = 0; k < 15 && mi2; k++) if (o + 15u > m.len || (WI[k] && m.buf[o + k] != PI[k])) mi2 = 0;
+      if (mm) { hmall++; if (o < 0x4000u) hm0++; }
+      if (mi2 && o < 0x4000u) hi0++;
+    }
+    chk(who, "give shapes: GiveItem once in bank 0, GivePokemon once in bank 0 but 3x in the ROM (the bank limit matters)", hi0 == 1 && hm0 == 1 && hmall == 3);
+    GbMl1 L9; RomGbMap1 g9; RomGbMap1X x9;
+    chk(who, "give: relayout", scan(&m, &L9, &g9, &x9, yellow) > 0 && L9.give_item == 0 && L9.give_mon == 0);
+    (void)gbml1_map_extras(&g9, &x9, &L9, 0, NULL);
+    printf("  [%s] GiveItem 0x%04x GivePokemon 0x%04x\n", who, L9.give_item, L9.give_mon);
+    chk(who, "give: located = the .sym addresses, bank 0", L9.give_item == w->give_item && L9.give_mon == w->give_mon);
+    uint16_t gi = 1, gm = 1; uint8_t sc[64];
+    chk(who, "give: any chunk size >= 30 finds the same (the overlap)", rgm1x_give_locate(&x9, sc, 30, &gi, &gm) && gi == w->give_item && gm == w->give_mon);
+    chk(who, "give: guards", !rgm1x_give_locate(&x9, sc, 29, &gi, &gm) && !rgm1x_give_locate(NULL, sc, 64, &gi, &gm) && !rgm1x_give_locate(&x9, NULL, 64, &gi, &gm));
+    for (uint32_t ln = 31; ln <= 63; ln += 3) { gi = gm = 1; if (!rgm1x_give_locate(&x9, sc, ln, &gi, &gm) || gi != w->give_item || gm != w->give_mon) chk(who, "give: chunk sweep", 0); }
+    chk(who, "give: the located pair is not 0xFFFF / 0", L9.give_item != 0xFFFFu && L9.give_mon != 0xFFFFu && L9.give_item && L9.give_mon);
   }
 
   /* the progress callback fires once per map id */

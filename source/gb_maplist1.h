@@ -58,6 +58,7 @@ typedef struct {
   uint16_t  nrows, nmaps;
   uint16_t  flag_oob;    /* rows dropped: flag outside its region */
   uint8_t   gtab;        /* B509: People group table, OG_T_RB / OG_T_YELLOW + 1 (0 = gbml1_set_game not called: every person is OG_PEOPLE) */
+  uint16_t  give_item, give_mon;   /* B514-G1: bank-0 addresses of GiveItem / GivePokemon; 0 = not searched yet, 0xFFFF = none (located lazily by gbml1_map_extras) */
   uint8_t   laid;        /* set by gbml1_layout: lrows+idx hold >= GBML1_TALLY bytes, whatever rowcap a caller later lowers */
 } GbMl1;
 

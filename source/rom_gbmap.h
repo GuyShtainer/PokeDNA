@@ -320,6 +320,14 @@ bool rgm1x_hidden(const RomGbMap1X* x, uint8_t map_id, GbMap1Hidden* out, uint8_
 #define ROM_GBMAP1_EVENT_BITS 2560u        /* GBF_EVENT_FLAGS_BASE: 320 B */
 bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag);
 
+/* B514-G1: the gift routines. rgm1x_give_locate scans bank 0 (file offsets 0..0x3FFF, = GB addresses) in `len`-byte
+ * chunks of `scratch` (len >= 30; the caller lends it, nothing is kept) for the GiveItem and GivePokemon shapes; a shape must hit
+ * exactly once, else that address = 0xFFFF (none: no rows of that kind). false = unreadable / bad arguments. */
+bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, uint16_t* give_item, uint16_t* give_mon);
+
+/* One object's text id (its text byte & 0x3F), read from the map's object list without a GbMap1Objects. */
+bool rgm1_object_text(const RomGbMap1* g, const GbMap1Header* hdr, uint8_t i, uint8_t* text_id);
+
 /* Seam transform shared by Gen 1 and Gen 2 (trace sec. 2), in STEP
  * coordinates. dir: N/S set Y = conn_y and X += conn_x; W/E set X = conn_x
  * and Y += conn_y (all 8-bit wrap). false when the landing is outside the

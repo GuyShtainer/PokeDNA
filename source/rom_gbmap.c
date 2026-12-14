@@ -817,3 +817,51 @@ bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t te
   *flag = (uint16_t)f;
   return true;
 }
+
+/* ---- B514-G1: the two give routines, located by shape in bank 0 -------- */
+/* GiveItem stores b (item) and c (quantity) before `ld hl,..; call`; GivePokemon stores b and c, then clears a. Both shapes
+ * are searched in bank 0 only (the home bank): GivePokemon's shape also occurs twice in the banked code. */
+static const int16_t P_GIVE_I[] = { 0x78, 0xEA, WC, WC, 0xEA, WC, WC, 0x79, 0xEA, WC, WC, 0x21, WC, WC, 0xCD };
+static const int16_t P_GIVE_M[] = { 0x78, 0xEA, WC, WC, 0x79, 0xEA, WC, WC, 0xAF, 0xEA };
+#define GIVE_I_LEN ((uint32_t)(sizeof P_GIVE_I / sizeof P_GIVE_I[0]))
+#define GIVE_M_LEN ((uint32_t)(sizeof P_GIVE_M / sizeof P_GIVE_M[0]))
+
+bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, uint16_t* give_item, uint16_t* give_mon) {
+  if (!x || !x->ok || !scratch || !give_item || !give_mon || len < 2u * GIVE_I_LEN) return false;
+  uint32_t end = x->size < GB_BANK ? x->size : GB_BANK;      /* bank 0 only: file offset = GB address */
+  uint32_t hits_i = 0, hits_m = 0, at_i = 0, at_m = 0;
+  const uint32_t step = len - (GIVE_I_LEN - 1u);               /* chunk advance: the overlap = longest shape - 1 */
+  for (uint32_t off = 0; off + GIVE_M_LEN <= end; off += step) {
+    uint32_t n = end - off < len ? end - off : len;
+    if (!rdx(x, off, scratch, n)) return false;
+    uint32_t lim = (off + n >= end) ? n : step;                 /* a hit starting in the overlap belongs to the next chunk */
+    for (uint32_t i = 0; i + GIVE_M_LEN <= n && i < lim; i++) {
+      if (i + GIVE_I_LEN <= n && pat_at(scratch + i, P_GIVE_I, GIVE_I_LEN)) { hits_i++; at_i = off + i; }
+      if (pat_at(scratch + i, P_GIVE_M, GIVE_M_LEN)) { hits_m++; at_m = off + i; }
+    }
+    if (off + n >= end) break;
+  }
+  *give_item = hits_i == 1u ? (uint16_t)at_i : 0xFFFFu;       /* exactly one hit, else none: no rows of that kind */
+  *give_mon  = hits_m == 1u ? (uint16_t)at_m : 0xFFFFu;
+  return true;
+}
+
+/* One object's text id (raw[5] & 0x3F: bits 7/6 mark an item ball / a trainer), read straight from the object list. */
+bool rgm1_object_text(const RomGbMap1* g, const GbMap1Header* hdr, uint8_t i, uint8_t* text_id) {
+  uint8_t p2[2], n, r[6];
+  if (!g || !g->ok || !hdr || !text_id || !rdg(g, hdr->obj_off, p2, 2)) return false;
+  uint16_t ptr = rd16(p2);
+  if (ptr < GB_WIN_LO) return false;
+  uint32_t p = fileoff(hdr->bank, ptr) + 1u;                 /* past the border block */
+  if (!rdg(g, p++, &n, 1) || n > ROM_GBMAP1_MAX_WARPS) return false;
+  p += (uint32_t)n * 4u;
+  if (!rdg(g, p++, &n, 1) || n > ROM_GBMAP1_MAX_SIGNS) return false;
+  p += (uint32_t)n * 3u;
+  if (!rdg(g, p++, &n, 1) || n > ROM_GBMAP1_MAX_OBJECTS || i >= n) return false;
+  for (uint8_t k = 0; k <= i; k++) {
+    if (!rdg(g, p, r, sizeof r)) return false;
+    if (k == i) { *text_id = (uint8_t)(r[5] & 0x3Fu); return true; }
+    p += (r[5] & 0x40u) ? 8u : (r[5] & 0x80u) ? 7u : 6u;
+  }
+  return false;
+}
