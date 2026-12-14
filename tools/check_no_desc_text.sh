@@ -92,6 +92,7 @@ fi
 # 2026-12-10 B512 W3 merge (L3b + L4 + B517): merged artless 1,103,160 + 2 KB, all code, no art.
 # 2026-12-10 B513-N: role tables + code, all const data/code, no art: lane artless image 1,106,748 B (tables 2,237 B) + 2 KB, rounded up to 1,000: 1105200 -> 1109000.
 # 2026-12-10 B518-pick: other-saves tree walk + pick list, all code (mf_tree.o 2,940 B linked for the first time + pick screen): artless image 1,110,800 B + 2 KB, rounded up to 1,000: 1109000 -> 1113000.
+# 2026-12-14 B514-G1: gift walker code, no art; Guy's size-cap rule. Artless image 1,110,916 B + 2,048 rounded up to 1,000: 1109000 -> 1113000.
 MAX_GBA_BYTES=1113000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")

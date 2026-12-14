@@ -2358,7 +2358,8 @@ rgm1_header_raw argsites=1 -> gbmap_sd_read fused_gb_slice_read
 rgm1x_open argsites=4 -> gbmap_sd_read fused_gb_slice_read
 # P472-M2-B (2026-12-09): the Gen-1 lists scanner twin. gbml1_scan's progress callback; rgm1x_hidden (6 sites) and rgm1x_toggles (1 site) read through the register-held RomGbMap1X read.
 gbml1_scan argsites=1 -> g1l_progress
-RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles -> gbmap_sd_read fused_gb_slice_read
+# B514-G1 (2026-12-14): the gift locators and walker read through the same RomGbMap1X read: gv_toggles, rgm1x_give_locate, rgm1x_gift, rgm1_object_text, and rgm1x_trainer_flag (4 sites; a frame of its own since the new shared readers stopped it inlining).
+RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles,gv_toggles,rgm1x_give_locate,rgm1x_trainer_flag,rgm1x_gift,rgm1_object_text -> gbmap_sd_read fused_gb_slice_read
 
 
 # P472-Z1-C: rom_gbtown.c / pdna_gbregion.c GbReadFn dispatch (t->read / g->read / read param).

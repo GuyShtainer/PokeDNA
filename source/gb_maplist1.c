@@ -173,25 +173,35 @@ int gbml1_count_kind(const GbMl1* L, int list, int kind) {
 
 int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_index, int* more) {
   if (more) *more = 0;
-  if (!g || !x || !L || !L->rows || !g->ok || !x->ok || map_index < 0 || map_index >= (int)L->nmaps) return 0;
-  GbMap1Header hdr; GbMap1Objects ob;
+  if (!g || !x || !L || !L->rows || !L->laid || !g->ok || !x->ok || map_index < 0 || map_index >= (int)L->nmaps) return 0;
+  GbMap1Header hdr;
   uint8_t map_id = L->maps[map_index].num;
-  if (!rgm1_header(g, map_id, &hdr) || !rgm1_objects(g, &hdr, &ob)) return 0;
-  GbMap1Toggle tg[GBML1_TOGGLES_MAX]; uint8_t nt = 0;
+  if (L->give.item == 0u) {   /* B514-G1: locate the give routines once per visit; lrows is idle scratch here (see below) */
+    _Static_assert(GBML1_MIN_ROWS * 2u >= 64u, "the locator chunk fits lrows");
+    if (!rgm1x_give_locate(x, (uint8_t*)(void*)L->lrows, GBML1_MIN_ROWS * 2u, &L->give)) { L->give.item = 0xFFFFu; L->give.mon = 0xFFFFu; L->give.predef = 0xFFFFu; L->give.toggles = 0u; }
+  }
+  /* B514-G1: the object block and the toggle array live in the borrowed lrows scratch, not in this frame. Safe: the only
+   * caller is g1l_prepare, run from ml_begin (pdna_maplist.c ops->prepare) before any open_list, so lrows/idx hold
+   * nothing live (gbml1_layout sizes them >= GBML1_MIN_ROWS * 4 B whatever rowcap a caller lowers: L->laid). */
+  _Static_assert(sizeof(GbMap1Objects) + GBML1_TOGGLES_MAX * sizeof(GbMap1Toggle) <= GBML1_MIN_ROWS * 4u, "extras scratch fits lrows+idx");
+  GbMap1Objects* ob = (GbMap1Objects*)(void*)L->lrows;
+  GbMap1Toggle* tg = (GbMap1Toggle*)(void*)((uint8_t*)(void*)L->lrows + sizeof(GbMap1Objects));
+  if (!rgm1_header(g, map_id, &hdr) || !rgm1_objects(g, &hdr, ob)) return 0;
+  uint8_t nt = 0;
   if (!rgm1x_toggles(x, map_id, tg, GBML1_TOGGLES_MAX, &nt)) nt = 0;
   int room = (int)L->rowcap - (int)L->nrows;
   if (room > ML_EXTRAS_MAX) room = ML_EXTRAS_MAX;
   int n = 0, left = 0;
-  for (uint8_t i = 0; i < ob.nobjs; i++) {
+  for (uint8_t i = 0; i < ob->nobjs; i++) {
     uint8_t tid;
     if (toggle_of(tg, nt, i, &tid)) continue;                                         /* a toggle: a scanned People (or item) row */
-    if (ob.obj[i].kind == GBMAP1_OBJ_TRAINER) continue;
-    if (ob.obj[i].kind == GBMAP1_OBJ_ITEM && ob.obj[i].raw[6] != 0) continue;          /* a real item ball (item 0 = a person) */
+    if (ob->obj[i].kind == GBMAP1_OBJ_TRAINER) continue;
+    if (ob->obj[i].kind == GBMAP1_OBJ_ITEM && ob->obj[i].raw[6] != 0) continue;          /* a real item ball (item 0 = a person) */
     if (n >= room) { left++; continue; }
     MlRow* r = &L->rows[L->nrows + n++];
     memset(r, 0, sizeof *r);
-    r->map = (uint16_t)map_index; r->flag = 0; r->idx = i; r->spare = people_group(L, ob.obj[i].raw[0]);
-    r->id = (uint16_t)(0x100u | ob.obj[i].raw[0]);       /* B513-N: bit 8 = the sprite is known (the person's role name) */
+    r->map = (uint16_t)map_index; r->flag = 0; r->idx = i; r->spare = people_group(L, ob->obj[i].raw[0]);
+    r->id = (uint16_t)(0x100u | ob->obj[i].raw[0]);       /* B513-N: bit 8 = the sprite is known (the person's role name) */
     /* region UNKNOWN + the FIXED class: no reader or flip may touch flag 0 of any region */
     r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)ML_C_FIXED << GBML1_CLASS_SHIFT) | ((uint32_t)GBML1_FS_UNKNOWN << GBML1_FS_SHIFT));
   }

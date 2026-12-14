@@ -817,3 +817,217 @@ bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t te
   *flag = (uint16_t)f;
   return true;
 }
+
+/* ---- B514-G1: the give routines, located by shape in bank 0 -------------- */
+/* GiveItem stores b (item) and c (quantity) before `ld hl,..; call`; GivePokemon stores b and c, then clears a; Predef stores
+ * its id and bank. All three shapes are searched in bank 0 only (the home bank): GivePokemon's shape also occurs twice in the
+ * banked code. Each must hit exactly once, else that address = 0xFFFF. */
+static const int16_t P_GIVE_I[] = { 0x78, 0xEA, WC, WC, 0xEA, WC, WC, 0x79, 0xEA, WC, WC, 0x21, WC, WC, 0xCD };
+static const int16_t P_GIVE_M[] = { 0x78, 0xEA, WC, WC, 0x79, 0xEA, WC, WC, 0xAF, 0xEA };
+static const int16_t P_PREDEF[] = { 0xEA, WC, WC, 0xF0, WC, 0xEA, WC, WC, 0xF5, 0x3E, WC, 0xE0, WC, 0xEA, 0x00 };
+#define GIVE_I_LEN ((uint32_t)(sizeof P_GIVE_I / sizeof P_GIVE_I[0]))
+#define GIVE_M_LEN ((uint32_t)(sizeof P_GIVE_M / sizeof P_GIVE_M[0]))
+#define GIVE_P_LEN ((uint32_t)(sizeof P_PREDEF / sizeof P_PREDEF[0]))
+_Static_assert(sizeof P_PREDEF / sizeof P_PREDEF[0] == sizeof P_GIVE_I / sizeof P_GIVE_I[0], "the three shapes share one length: one overlap");
+
+/* Which predef ids are object-toggle routines. The predef table (id * 3 B: bank, address) is read through the loader's
+ * own code after Predef's `ld a,BANK; call`. A body `ld hl,flags; ld a,[wcc4d]; ld c,a; ld b,0/1; call; jp` whose flag
+ * array is clear of the event array can never reach an event byte (it writes hl + c/8, c <= 255). Bit (id - 0x10) of the result. */
+static __attribute__((noinline)) uint16_t gv_toggles(const RomGbMap1X* x, uint8_t* s, uint16_t predef) {
+  if (!rdx(x, predef, s, 19) || s[9] != 0x3Eu || s[16] != 0xCDu) return 0;
+  uint32_t bank = s[10];
+  uint16_t gpp = rd16(s + 17);
+  if (gpp < GB_WIN_LO || gpp >= 0x8000u || !rdx(x, fileoff(bank, gpp), s, 30)) return 0;
+  uint32_t hit = 0, hits = 0;
+  for (uint32_t k = 0; k <= 23u; k++)
+    if (s[k] == 0x21 && s[k + 3] == 0x11 && s[k + 4] == 0 && s[k + 5] == 0 && s[k + 6] == 0xFA) { hits++; hit = k; }
+  if (hits != 1u) return 0;
+  uint16_t table = rd16(s + hit + 1), res = 0;
+  for (uint32_t id = 0x10; id <= 0x1F; id++) {
+    uint8_t e[3];
+    if (!rdx(x, fileoff(bank, (uint16_t)(table + 3u * id)), e, 3) || !rdx(x, fileoff(e[0], rd16(e + 1)), s, 13)) continue;
+    uint16_t hl = rd16(s + 1);
+    if (s[0] == 0x21 && s[3] == 0xFA && s[6] == 0x4F && s[7] == 0x06 && s[8] <= 1u && s[9] == 0xCD && s[12] == 0xC3 &&
+        ((uint32_t)hl + 32u <= x->wevent || hl >= (uint32_t)x->wevent + ROM_GBMAP1_EVENT_BITS / 8u))
+      res |= (uint16_t)(1u << (id - 0x10u));
+  }
+  return res;
+}
+
+bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, GbGive1* out) {
+  if (!x || !x->ok || !scratch || !out || len < 2u * GIVE_I_LEN) return false;
+  uint32_t end = x->size < GB_BANK ? x->size : GB_BANK;      /* bank 0 only: file offset = GB address */
+  uint32_t hits_i = 0, hits_m = 0, hits_p = 0, at_i = 0, at_m = 0, at_p = 0;
+  const uint32_t step = len - (GIVE_I_LEN - 1u);               /* chunk advance: the overlap = longest shape - 1 */
+  for (uint32_t off = 0; off + GIVE_M_LEN <= end; off += step) {
+    uint32_t n = end - off < len ? end - off : len;
+    if (!rdx(x, off, scratch, n)) return false;
+    uint32_t lim = (off + n >= end) ? n : step;                 /* a hit starting in the overlap belongs to the next chunk */
+    for (uint32_t i = 0; i + GIVE_M_LEN <= n && i < lim; i++) {
+      bool full = i + GIVE_I_LEN <= n;
+      if (full && pat_at(scratch + i, P_GIVE_I, GIVE_I_LEN)) { hits_i++; at_i = off + i; }
+      if (pat_at(scratch + i, P_GIVE_M, GIVE_M_LEN)) { hits_m++; at_m = off + i; }
+      if (full && pat_at(scratch + i, P_PREDEF, GIVE_P_LEN)) { hits_p++; at_p = off + i; }
+    }
+    if (off + n >= end) break;
+  }
+  out->item = hits_i == 1u ? (uint16_t)at_i : 0xFFFFu;       /* exactly one hit, else none: no rows of that kind */
+  out->mon  = hits_m == 1u ? (uint16_t)at_m : 0xFFFFu;
+  out->predef = hits_p == 1u ? (uint16_t)at_p : 0xFFFFu;
+  out->toggles = hits_p == 1u ? gv_toggles(x, scratch, out->predef) : 0u;
+  return true;
+}
+
+/* One object's text id (raw[5] & 0x3F: bits 7/6 mark an item ball / a trainer), read straight from the object list. */
+bool rgm1_object_text(const RomGbMap1* g, const GbMap1Header* hdr, uint8_t i, uint8_t* text_id) {
+  uint8_t p2[2], n, r[6];
+  if (!g || !g->ok || !hdr || !text_id || !rdg(g, hdr->obj_off, p2, 2)) return false;
+  uint16_t ptr = rd16(p2);
+  if (ptr < GB_WIN_LO) return false;
+  uint32_t p = fileoff(hdr->bank, ptr) + 1u;                 /* past the border block */
+  if (!rdg(g, p++, &n, 1) || n > ROM_GBMAP1_MAX_WARPS) return false;
+  p += (uint32_t)n * 4u;
+  if (!rdg(g, p++, &n, 1) || n > ROM_GBMAP1_MAX_SIGNS) return false;
+  p += (uint32_t)n * 3u;
+  if (!rdg(g, p++, &n, 1) || n > ROM_GBMAP1_MAX_OBJECTS || i >= n) return false;
+  for (uint8_t k = 0; k <= i; k++) {
+    if (!rdg(g, p, r, sizeof r)) return false;
+    if (k == i) { *text_id = (uint8_t)(r[5] & 0x3Fu); return true; }
+    p += (r[5] & 0x40u) ? 8u : (r[5] & 0x80u) ? 7u : 6u;
+  }
+  return false;
+}
+
+/* ---- B514-G1: the one-time gift walker (S2) ---------------------------- */
+/* A text script is SM83 code after `text_asm` (0x08). The walker reads one window of it, steps instruction by instruction
+ * with a length table, and accepts it only as a clean one-time gift: the event bit F tested before the give, F set, one
+ * call of GiveItem or GivePokemon with `ld bc` known, nothing else touching the event array, every call a known one.
+ * Anything it cannot explain is dirty: a missed gift is a missing row, a wrong one is a wrong flip. */
+#define GW_WIN   96u
+#define GW_NONE  0xFFFFu
+#define GW_SCRATCH_HI 0xD000u          /* plain WRAM scratch: 0xC000..0xCFFF; the saved variables above it are never written */
+typedef struct {
+  uint16_t hl, bc;                     /* known value, 0 = unknown */
+  uint16_t flag;                       /* the event bit this script is about (GW_NONE until the first event op) */
+  uint16_t base;                       /* the script's own address */
+  const GbGive1* gv;                   /* the located routines */
+  uint8_t  gives, chk, set, kind, item, qty, dirty, toggles, a_imm, a_at;   /* a_imm = the last `ld a,n`, a_at = the offset right after it */
+  uint8_t  maxtgt;                     /* furthest forward branch target (window offset) */
+  uint8_t  tgt[GW_WIN / 8u];           /* forward branch targets, one bit per window offset */
+} GbWalk;
+
+static uint8_t sm83_len(uint8_t op) {
+  switch (op) {
+    case 0xD3: case 0xDB: case 0xDD: case 0xE3: case 0xE4: case 0xEB: case 0xEC: case 0xED: case 0xF4: case 0xFC: case 0xFD: return 0;
+    case 0xCB: case 0x10: return 2;
+    case 0x01: case 0x11: case 0x21: case 0x31: case 0x08: case 0xC2: case 0xC3: case 0xC4: case 0xCA: case 0xCC: case 0xCD:
+    case 0xD2: case 0xD4: case 0xDA: case 0xDC: case 0xEA: case 0xFA: return 3;
+    case 0x06: case 0x0E: case 0x16: case 0x1E: case 0x26: case 0x2E: case 0x36: case 0x3E: case 0x18: case 0x20: case 0x28:
+    case 0x30: case 0x38: case 0xC6: case 0xCE: case 0xD6: case 0xDE: case 0xE6: case 0xEE: case 0xF6: case 0xFE: case 0xE0:
+    case 0xF0: case 0xE8: case 0xF8: return 2;
+    default: return 1;
+  }
+}
+
+static bool gw_probe(const RomGbMap1X* x, uint16_t a, bool text_end) {   /* PrintText's prologue / TextScriptEnd's `ld hl,..; ret` */
+  uint8_t b[7];
+  if (a >= GB_WIN_LO || !rdx(x, a, b, sizeof b)) return false;
+  if (text_end) return b[0] == 0x21 && b[3] == 0xC9;
+  return b[0] == 0xE5 && b[1] == 0x3E && b[2] == 0x01 && b[3] == 0xEA && b[6] == 0xCD;
+}
+
+/* One event-array touch: t = 1 bit test, 2 res, 3 set (the CB opcode's top two bits). */
+static void gw_event(GbWalk* w, const RomGbMap1X* x, unsigned t, uint16_t addr, uint8_t bit) {
+  uint32_t f = (uint32_t)(addr - x->wevent) * 8u + bit;
+  if (w->flag == GW_NONE) w->flag = (uint16_t)f; else if (w->flag != f) w->dirty = 1;
+  if (t == 1u) { if (!w->gives) w->chk = 1; }
+  else if (t == 3u) w->set = 1;
+  else if (!w->gives) w->dirty = 1;                  /* a `res` before the give would undo the check */
+}
+
+static bool gw_in_event(const RomGbMap1X* x, uint16_t a) { return a >= x->wevent && a < (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u); }
+
+static void gw_cb(GbWalk* w, const RomGbMap1X* x, uint8_t c) {
+  unsigned r = c & 7u, t = (unsigned)c >> 6;
+  if (r == 6u) {
+    if (w->hl != 0u && gw_in_event(x, w->hl)) { if (t == 0u) w->dirty = 1; else gw_event(w, x, t, w->hl, (uint8_t)((c >> 3) & 7u)); }
+    else if (w->hl == 0u && t != 1u) w->dirty = 1;   /* a write through an unknown HL could land in the event array */
+  } else if (t != 1u && (r == 4u || r == 5u)) w->hl = 0;
+  else if (t != 1u && r < 2u) w->bc = 0;
+}
+
+static void gw_call(GbWalk* w, const RomGbMap1X* x, uint16_t a, uint32_t i) {
+  bool give_i = a == w->gv->item, give_m = a == w->gv->mon;
+  if (a == w->gv->predef) {                          /* only an object-toggle predef, its id loaded right before the call */
+    bool tgt = (w->tgt[i >> 3] >> (i & 7u)) & 1u;
+    if (w->a_at != i || tgt || w->a_imm < 0x10u || w->a_imm > 0x1Fu || !((w->gv->toggles >> (w->a_imm - 0x10u)) & 1u)) w->dirty = 1;
+    w->toggles++;
+  } else if (give_i || give_m) {
+    if (w->bc == 0u || w->gives) w->dirty = 1;       /* bc unknown, or a second give */
+    w->gives++; w->kind = give_m ? 1u : 0u; w->item = (uint8_t)(w->bc >> 8); w->qty = (uint8_t)w->bc;
+  } else if (!gw_probe(x, a, false)) w->dirty = 1;
+  w->hl = 0; w->bc = 0;                              /* a call clobbers both */
+}
+
+static void gw_branch(GbWalk* w, uint32_t cur, int32_t target, uint32_t wl) {   /* cur = this instruction's offset */
+  if (target <= (int32_t)cur || target >= (int32_t)wl) { w->dirty = 1; return; }   /* a loop, or past the window */
+  w->tgt[target >> 3] |= (uint8_t)(1u << (target & 7)); if (target > w->maxtgt) w->maxtgt = (uint8_t)target;
+}
+
+/* One non-CB instruction at window offset i (b[i+1] / imm are read only as far as `len` says); false = stop the walk (the script's end, or dirty). */
+static bool gw_step(GbWalk* w, const RomGbMap1X* x, const uint8_t* b, uint32_t i, uint32_t wl, uint8_t len, uint16_t imm) {
+  uint8_t op = b[i];
+  if (op == 0x3E) { w->a_imm = b[i + 1]; w->a_at = (uint8_t)(i + 2u); }
+  if (op == 0xC9 || (op == 0xC3 && (imm < w->base || imm >= w->base + wl))) {   /* ret / a tail jp out of the window: the end unless a forward branch lands further on */
+    if (op == 0xC3 && !gw_probe(x, imm, true) && !gw_probe(x, imm, false)) w->dirty = 1;
+    return w->maxtgt > i + len && !w->dirty;
+  }
+  if (op == 0x21) w->hl = imm;
+  else if (op == 0x01) w->bc = imm;
+  else if (op == 0xCD) gw_call(w, x, imm, i);
+  else if (op == 0xEA || op == 0x08) { if (imm >= GW_SCRATCH_HI || imm < 0xC000u) w->dirty = 1; }
+  else if (op == 0xFA && gw_in_event(x, imm) && i + 4u < wl && b[i + 3] == 0xCB && (b[i + 4] & 0xC7u) == 0x47u) gw_event(w, x, 1u, imm, (uint8_t)((b[i + 4] >> 3) & 7u));
+  else if (op == 0xFA && gw_in_event(x, imm) && i + 4u < wl && (b[i + 4] == 0x38 || b[i + 4] == 0x30) && (b[i + 3] == 0x0F || b[i + 3] == 0x07 || b[i + 3] == 0x87))
+    gw_event(w, x, 1u, imm, b[i + 3] == 0x0F ? 0u : 7u);   /* `ld a,[F]; rrca / rlca / add a,a; jr c/nc`: a bit-0 / bit-7 test */
+  else if (op == 0x18 || (op & 0xE7u) == 0x20u) gw_branch(w, i, (int32_t)(i + len) + (int8_t)b[i + 1], wl);
+  else if (op == 0xC3 || op == 0xC2 || op == 0xCA || op == 0xD2 || op == 0xDA) {
+    if (imm < w->base) w->dirty = 1; else gw_branch(w, i, (int32_t)imm - (int32_t)w->base, wl);
+  }
+  else if (op == 0xC4 || op == 0xCC || op == 0xD4 || op == 0xDC || op == 0xE9 || op == 0x76 || op == 0x10 || (op & 0xC7u) == 0xC7u || op == 0xD9 || op == 0x02 || op == 0x12) w->dirty = 1;
+  else if (op == 0x22 || op == 0x32 || op == 0x36 || op == 0x34 || op == 0x35 || (op >= 0x70 && op <= 0x75) || op == 0x77) {
+    if (w->hl == 0u || gw_in_event(x, w->hl)) w->dirty = 1;    /* a store through an unknown or event HL */
+    if (op == 0x22 || op == 0x32) w->hl = 0;
+  }
+  if (op == 0x09 || op == 0x19 || op == 0x29 || op == 0x39 || op == 0x2A || op == 0x3A || op == 0x23 || op == 0x2B || op == 0xE1 || op == 0xF8 ||
+      op == 0x24 || op == 0x25 || op == 0x26 || op == 0x2C || op == 0x2D || op == 0x2E || (op >= 0x60 && op <= 0x6F)) w->hl = 0;
+  if (op == 0x03 || op == 0x0B || op == 0xC1 || op == 0x04 || op == 0x05 || op == 0x06 || op == 0x0C || op == 0x0D || op == 0x0E || (op >= 0x40 && op <= 0x4F)) w->bc = 0;
+  return !w->dirty;
+}
+
+bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, const GbGive1* gv, GbGift1* out) {
+  uint8_t b[GW_WIN];
+  GbWalk w;
+  if (!x || !x->ok || !x->hid_ok || !hdr || !out || text_id == 0u || !gv || (gv->item == GW_NONE && gv->mon == GW_NONE)) return false;
+  memset(&w, 0, sizeof w);
+  w.flag = GW_NONE; w.gv = gv;
+  if (!rdx(x, hdr->hdr_off + 5u, b, 2)) return false;                         /* the map's text-pointer table */
+  if (!rdx(x, fileoff(hdr->bank, rd16(b)) + 2u * (uint32_t)(text_id - 1u), b, 2)) return false;
+  w.base = rd16(b);
+  uint32_t off = fileoff(hdr->bank, w.base);
+  uint32_t wl = off < x->size && x->size - off < GW_WIN ? x->size - off : GW_WIN;   /* one bounded window */
+  if (off >= x->size || w.base < 0x0100u || !rdx(x, off, b, wl) || b[0] != 0x08u) return false;
+  bool end = false;
+  for (uint32_t i = 1; i < wl && !end; ) {                                    /* every step advances by >= 1 */
+    uint8_t len = sm83_len(b[i]);
+    if (len == 0u || i + len > wl) return false;
+    for (uint32_t k = 1; k < len; k++) if (w.tgt[(i + k) >> 3] & (1u << ((i + k) & 7u))) return false;   /* a branch into the middle of an instruction */
+    if (w.tgt[i >> 3] & (1u << (i & 7u))) { w.hl = 0; w.bc = 0; }             /* a branch target: nothing is known there */
+    uint16_t imm = len == 3u ? (uint16_t)(b[i + 1] | ((uint16_t)b[i + 2] << 8)) : 0u;
+    if (b[i] == 0xCBu) gw_cb(&w, x, b[i + 1]); else end = !gw_step(&w, x, b, i, wl, len, imm);
+    if (w.dirty) return false;
+    i += len;
+  }
+  if (!end || w.gives != 1u || !w.chk || !w.set || w.flag == GW_NONE || w.flag >= ROM_GBMAP1_EVENT_BITS) return false;
+  out->flag = w.flag; out->kind = w.kind; out->item = w.item; out->qty = w.qty; out->toggles = w.toggles;
+  return true;
+}
