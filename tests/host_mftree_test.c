@@ -298,6 +298,10 @@ static void t_labels(void) {
   lab("/torii/saves/GBA/Emerald Express v2.gba/Nuzlocke.sav", 14, "Emerald Nuzloc");
   lab("/torii/saves/GBA/Emerald Express v2.gba/Nuzlocke.sav", 24, "Emerald Express v Nuzloc");
   lab("/torii/saves/GBA/Pok\xC3\xA9mon - Sapphire [!].agb/Main.sav", 14, "Sapphire Main");
+  lab("/torii/saves/GBA/Emerald.GBA/Main.sav", 14, "Emerald Main");     /* the ROM extension goes (ci) */
+  lab("/torii/saves/GBA/Sapphire.agb/Main.sav", 14, "Sapphire Main");
+  lab("/torii/saves/GBA/Ruby.bin/Slot2.sav", 14, "Ruby Slot2");
+  lab("/torii/saves/Main.sav", 14, "Main");                            /* no folder: the plain rule */
   lab("/SAVER/Caf\xC3\xA9 Red.sav", 14, "Caf? Red");
   lab("/SAVER/Pokemon Leaf Green.sav", 14, "Leaf Green");
   lab("/SAVER/Pokemon - Emerald Version.sav", 14, "Emerald");
