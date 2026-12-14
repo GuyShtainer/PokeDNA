@@ -2,6 +2,8 @@
  * dumps, plus Gen 3's own ml_filter / ml_state_word / ml_sw_kind run unchanged on the rows. A missing ROM SKIPs.
  * Counts are pinned to the independent symbol-file oracle of host_romgbmap2_test.c (138 balls / 319 trainers /
  * 87 hidden / 250 people on Gold, 178 / 332 / 85 / 297 on Crystal; people +71 / +74 trainer own flags = 321 / 371).
+ * B514-F: +30 fruit-tree GIFT rows per game (People list, group Trees 12 -> 42; scan rows 868 -> 898 Gold, 969 -> 999 Crystal) and 30 fewer
+ * FIXED extras (636 -> 606, 659 -> 629): a tree is a GIFT row now, never a FIXED one.
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c \
  *     source/gb_maplist2.c source/gb_mlkeys.c source/rom_gbmap2.c source/rom_gbmap.c source/rom_script.c \
@@ -70,6 +72,14 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   chk(name, "layout", gbml2_layout(&L, arena, ARENA));
   const bool crystal = strcmp(name, "Crystal") == 0;
   gbml2_set_game(&L, crystal);
+  { /* B514-F: the panel lends a smaller tail than the list's 23,712 B (minus the view's own struct); the full scan must still fit it */
+    static uint8_t arena2[ARENA + 64] __attribute__((aligned(4)));
+    GbMl2 P; gbml2_set_game(&P, crystal);
+    chk(name, "layout at 4 KB under the list's cap", gbml2_layout(&P, arena2, ARENA - 4096u));
+    gbml2_set_game(&P, crystal);
+    int np = gbml2_scan(&g, &P, 0, 0);
+    chk(name, "the scan, fruit rows included, fits the panel-sized arena (no overflow)", np > 0 && np == (int)P.nrows && P.rowcap >= P.nrows);
+  }
   chk(name, "map total", gbml2_map_total(&g) == maps);
   g_prog_calls = g_prog_last = g_prog_total = 0;
   int n = gbml2_scan(&g, &L, prog, 0);
@@ -80,7 +90,7 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   int ngift = 0;
   for (int i = 0; i < n; i++) if (ML_ROW_CLASS(&L.rows[i]) == ML_C_GIFT) ngift++;
   chk(name, "scan rows", n == balls + hidden + trainers + people + ngift && n == (int)L.nrows);
-  chk(name, "DAILY (GIFT) row count pinned", ngift == want_daily);
+  chk(name, "GIFT row count pinned: the daily givers + 30 fruit trees (B514-F)", ngift == want_daily + (int)RGM2_FRUIT_TREES);
   chk(name, "items == pin", gbml2_count(&L, ML_LIST_ITEMS) == balls);
   chk(name, "hidden == pin", gbml2_count(&L, ML_LIST_HIDDEN) == hidden);
   chk(name, "trainers == pin", gbml2_count(&L, ML_LIST_TRAINERS) == trainers);
@@ -144,7 +154,7 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
       if (r->id != (uint16_t)(0x100u | b[0])) bad_pid++;
       if (!or_gb_person_name(tab, mp, r, nm, sizeof nm)) { noname++; printf("  [%s] no role: map %u.%u obj %u sprite %02X\n", name, (unsigned)mp->group, (unsigned)mp->num, (unsigned)r->idx, (unsigned)b[0]); }
       if (mp->group == 24 && mp->num == 4 && !strcmp(name, "Gold")) { newbark_rows++; if (!strcmp(nm, "Rival")) newbark_rival++; }
-      if (ML_ROW_CLASS(r) == ML_C_GIFT) { gift_rows++; if (or_named(tab, mp->group, mp->num, r->idx)) gift_named++; }
+      if (ML_ROW_CLASS(r) == ML_C_GIFT && r->flag < GBML2_FRUIT_BASE) { gift_rows++; if (or_named(tab, mp->group, mp->num, r->idx)) gift_named++; }
       if (mp->group == 24 && mp->num == 4 && !strcmp(name, "Gold") && or_gb_person_name(tab, mp, r, nm, sizeof nm))
         printf("  [Gold] New Bark People row obj %u sprite %02X -> '%s'\n", (unsigned)r->idx, (unsigned)b[0], nm);
     }
@@ -162,11 +172,37 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
     int hit = 0, bits_ok = 0;
     for (int i = 0; i < n; i++) {
       const MlRow* r = &L.rows[i];
-      if (ML_ROW_CLASS(r) != ML_C_GIFT) continue;
+      if (ML_ROW_CLASS(r) != ML_C_GIFT || r->flag >= GBML2_FRUIT_BASE) continue;   /* fruit keys: the block below */
       for (int k = 0; k < want_daily; k++) if (r->flag == GBML2_DAILY_BASE + dbits[k]) { bits_ok++; break; }
       hit++;
     }
     chk(name, "every daily key is one of the pinned bits", hit == want_daily && bits_ok == want_daily);
+    /* B514-F: exactly 30 fruit rows, keys FRUIT_BASE + 0..29 each once, People-list GIFT rows on sprite 0x5D (id 0x15D), kind GIFT_DAILY, named
+     * "Fruit tree"; the object's script is re-read here with its own bank arithmetic (opcode 0x9A / 0x9B, then N == key - FRUIT_BASE + 1);
+     * no row uses the daily key 2052 (bit 4: the day marker belongs to the trees, not to a giver). */
+    { int nf = 0, bad_f = 0, seen_key[30] = { 0 }, key2052 = 0;
+      for (int i = 0; i < n; i++) {
+        const MlRow* r = &L.rows[i];
+        if (r->flag == GBML2_DAILY_BASE + 4) key2052++;
+        if (ML_ROW_CLASS(r) != ML_C_GIFT || r->flag < GBML2_FRUIT_BASE) continue;
+        nf++;
+        const int ti = (int)r->flag - GBML2_FRUIT_BASE;
+        if (ti < 0 || ti >= 30) { bad_f++; continue; }
+        seen_key[ti]++;
+        GbMap2Events ev; uint8_t o[ROM_GBMAP2_OBJ_LEN], sb[2]; char nm[32];
+        const MlMap* mp = &L.maps[r->map];
+        if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || r->id != 0x15Du || gbml2_row_kind(&g, &L, r) != ML_SW_GIFT_DAILY) bad_f++;
+        if (!or_gb_person_name(crystal ? OG_T_CRYSTAL : OG_T_GS, mp, r, nm, sizeof nm) || strcmp(nm, "Fruit tree")) bad_f++;
+        if (!rgm2_events(&g, mp->group, mp->num, &ev) || !rgm2_object_event(&g, &ev, r->idx, o) || o[0] != 0x5Du || (o[7] & 0x0Fu) != 0) { bad_f++; continue; }
+        uint32_t sp = (uint32_t)o[9] | (uint32_t)o[10] << 8;
+        uint32_t at = (uint32_t)ev.obj_bank * 0x4000u + (sp - 0x4000u);
+        if (sp < 0x4000u || sp > 0x7FFFu || !rd_mem(&m, at, sb, 2) || sb[0] != (crystal ? 0x9Bu : 0x9Au) || sb[1] != (uint8_t)(ti + 1)) bad_f++;
+      }
+      int distinct = 0; for (int k = 0; k < 30; k++) if (seen_key[k] == 1) distinct++;
+      chk(name, "exactly 30 fruit rows, keys FRUIT_BASE+0..29 each once", nf == 30 && distinct == 30);
+      chk(name, "every fruit row: People GIFT, id 0x15D, GIFT_DAILY, named Fruit tree, script 0x9A/0x9B N == key", bad_f == 0);
+      chk(name, "no row uses the daily key 2052", key2052 == 0);
+    }
     GbEngineFlags e; static uint8_t sc[2048];
     chk(name, "engine locator ok in the scan", L.eng.ok && rgm2_engine_open(&g, sc, sizeof sc, &e) && e.daily_addr == L.eng.daily_addr);
   }
@@ -222,12 +258,13 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
       more_all += more;
       for (int k = 0; k < ne; k++) {
         const MlRow* r = &L.rows[nrows0 + k];
-        GbMap2Events ev; uint16_t fl; uint8_t ty, b[ROM_GBMAP2_OBJ_LEN];
+        GbMap2Events ev; uint16_t fl; uint8_t ty, b[ROM_GBMAP2_OBJ_LEN], tn = 0; bool is_tree = false;   /* B514-F: a tree never gets an extras row */
+        (void)is_tree;
         const bool is_gift = ML_ROW_CLASS(r) == ML_C_GIFT;
         if (r->map != mi || ML_ROW_LIST(r) != ML_LIST_PEOPLE) bad++;
         if (is_gift ? r->flag >= GBML2_FLAGS : (r->flag != ML_FIXED_FLAG || ML_ROW_CLASS(r) != ML_C_FIXED)) bad++;
         if (!rgm2_events(&g, L.maps[mi].group, L.maps[mi].num, &ev) || !rgm2_object_flag(&g, &ev, r->idx, &fl, &ty) ||
-            ty == 1 || ty == 2 || !rgm2_object_event(&g, &ev, r->idx, b) ||
+            ty == 1 || ty == 2 || !rgm2_object_event(&g, &ev, r->idx, b) || (is_tree = rgm2_fruit_tree(&g, &ev, (uint8_t)r->idx, crystal, &tn)) ||
             (int)r->spare != og_group(crystal ? OG_T_CRYSTAL : OG_T_GS, b[0], false)) bad++;
         if (is_gift) {
           if (fl == 0xFFFFu) gift_nohide++; else gift_hide++;
@@ -477,10 +514,10 @@ static void test_gift_class(void) {
 }
 
 int main(void) {
-  static const int gg[OG_GROUPS] = { 275, 32, 12, 0, 5 }, gcry[OG_GROUPS] = { 328, 29, 12, 0, 5 };
+  static const int gg[OG_GROUPS] = { 275, 32, 42, 0, 5 }, gcry[OG_GROUPS] = { 328, 29, 42, 0, 5 };   /* Trees +30: the fruit-tree rows (B514-F) */
   static const int gbits[3] = { 1, 1, 6 }, cbits[3] = { 1, 1, 6 };
-  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg, 3, gbits, 636, g_once_gold);
-  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry, 3, cbits, 659, g_once_cry);
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg, 3, gbits, 606, g_once_gold);
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry, 3, cbits, 629, g_once_cry);
   test_gift_class();
   test_keys("Gold.sav", "Gold", GBF_G_GS, 0x27D0);
   test_keys("Crystal.sav", "Crystal", GBF_G_CRYSTAL, 0x27AC);
