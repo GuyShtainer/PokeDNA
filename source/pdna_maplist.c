@@ -650,9 +650,9 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       pend = fr == 0;
       if (pend) rest = PDNA_ML_PANEL_REST;
     }
-    pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
     PnlSlide sl;
     pnl_slfill(m, cur, n, &sl);
+    pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
     for (uint32_t fcount = 0; fcount < 0x7fffffffu; fcount++) {
       pnl_vsync(env, ctx);
       if (!flashcartio_is_reading && sl.len > sl.fld) {          /* B520: the cursor row's long name slides back and forth */
@@ -672,8 +672,8 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
       if ((hit & KEY_A) && n > 0) {                 /* S6: switch the row's flag; the list is NOT re-opened (no re-scan) */
         m->cur[list] = cur;
         (void)ml_switch(m, list, cur, env);
-        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
         pnl_slfill(m, cur, n, &sl);
+        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
         continue;
       }
       if (hit & KEY_START) {
@@ -721,9 +721,9 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
           if (fr < 0) snd_deny();
           snd_move();
           m->cur[list] = cur;
+          pnl_slfill(m, cur, n, &sl);                 /* B520: the new row's slide state first, so the paint below never cuts it with the old row's offset */
           if (env->erase) pnl_all(m, env, pnl_place(env, ctx), top, cur, n);   /* the map moved under the panel: put it back, redraw all */
           else pnl_lines(m, env, pnl_place(env, ctx), top, cur, n);
-          pnl_slfill(m, cur, n, &sl);
         }
         continue;
       }
@@ -732,8 +732,8 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
         int fr = env->follow(ctx, list, cur, true);
         if (fr == -2) return MLP_FAIL;
         if (fr < 0) snd_deny();
-        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
         pnl_slfill(m, cur, n, &sl);
+        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
       }
     }
   }

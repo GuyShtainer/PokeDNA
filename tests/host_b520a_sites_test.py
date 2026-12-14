@@ -53,7 +53,7 @@ def pins(src):
     for i, ln in enumerate(lines):
         if re.search(r"\bpnl_(all|lines)\(m, env", ln):
             nred += 1
-            check(any("pnl_slfill(m, cur, n, &sl);" in x for x in lines[i + 1:i + 3]), f"redraw line {i} is followed by pnl_slfill")
+            check(any("pnl_slfill(m, cur, n, &sl);" in x for x in lines[max(0, i - 3):i]), f"redraw line {i}: pnl_slfill precedes the redraw")
     check(nred == 5, f"maplist_panel has 5 redraw sites (got {nred})")
     fill = fn_body(ml, "void pnl_slfill(")
     check("sl->t = 0" in fill and "sl->off = 0" in fill, "pnl_slfill resets t and off")
@@ -91,8 +91,9 @@ MUT = [
  ("m slide stops at span-1", "ml_panelfmt.c", "if (t < p) return (int)span;", "if (t < p) return (int)span - 1;", "mlpanelfmt"),
  ("n no end pause", "ml_panelfmt.c", "if (t < p) return (int)span;", "if (0) return (int)span;", "mlpanelfmt"),
  ("o window overwrites the suffix", "ml_panelfmt.c", "for (; n < nf && name[off + n]; n++)", "for (; n < field && name[off + n]; n++)", "mlpanelfmt"),
- ("p offset not reset on cursor move", "pdna_maplist.c", "          pnl_slfill(m, cur, n, &sl);\n", "", "src"),
+ ("p offset not reset on cursor move", "pdna_maplist.c", "          pnl_slfill(m, cur, n, &sl);                 /* B520: the new row's slide state first, so the paint below never cuts it with the old row's offset */\n", "", "src"),
  ("s Mode-3 slide does not set the window", "pdna_maplist.c", "    m->sl1 = (uint8_t)(sl->off + 1);\n", "", "src"),
+ ("x slfill after the redraw (old order)", "pdna_maplist.c", "        pnl_slfill(m, cur, n, &sl);\n        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n      }\n    }", "        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n        pnl_slfill(m, cur, n, &sl);\n      }\n    }", "src"),
  ("q guard removed", "pdna_maplist.c", "!flashcartio_is_reading && sl.len > sl.fld", "sl.len > sl.fld", "src"),
  ("t gml_place writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_place_fmt", "siprintf(dst, k_gml_place_fmt", "src"),
  ("u gml_name person writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_person_fmt", "siprintf(dst, k_gml_person_fmt", "src"),
