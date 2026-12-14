@@ -310,16 +310,74 @@ def cmd_tree_states(game: str) -> int:
 
 
 def cmd_red_potion() -> int:
-    """B3: Red Route 1 Youngster (flag 960 = bit 0 of d7bf, wEventFlags d747): measure the flag's SRAM offset, talk, diff."""
-    import gb_shots  # noqa: F401  (vendor path)
+    """B3: Red Route 1 Youngster (flag 960 = bit 0 of d7bf, wEventFlags d747): clear it in WRAM, save in game (the SRAM offset of
+    the flag is measured by that diff), talk (a second Potion), save again and diff.  Game side only (G2 has not merged)."""
+    import gb_retail_gate as grg
     gr = _bp.need_gb_roundtrip()
     out = OUT / "b3"
     out.mkdir(parents=True, exist_ok=True)
-    import gb_retail_gate as grg
     binary = grg.build_tool(out)
     rom = _bp.CORPUS / "Red.gb"
     placed = out / "placed.sav"
-    rc, so, se = grg.run_surgery(binary, _bp.CORPUS / "Red.sav", placed, [["warp1x", "0", "0", "0", "0"]], rom=rom) if False else (0, "", "")
+    rc, _so, se = grg.run_surgery(binary, _bp.CORPUS / "Red.sav", placed, [["warp1x", "12", "2", "13"]], rom=rom)
+    if rc:
+        raise SystemExit("surgery: " + se)
+    base = placed.read_bytes()
+    drv = gr.GbDriver(rom, placed, vendor=_bp.VENDOR, log=lambda *a, **k: None, rtc=_bp.RTC_TUESDAY)
+    c = _bp.Crystal.__new__(_bp.Crystal)
+    c.gr, c.out, c.g, c.tag, c.n = gr, out, drv, "r", 0
+
+    def save_gen1(downs: int = 4) -> None:       # the START menu remembers its cursor: 4 downs the first time, 0 afterwards
+        drv.tap("START"); drv.step(30)
+        for _ in range(downs):                   # POKeDEX, POKeMON, ITEM, PLAYER, SAVE
+            drv.tap("DOWN"); drv.step(6)
+        drv.tap("A"); drv.step(60)
+        c.shot("save_ask")
+        drv.tap("A"); drv.step(60)
+        c.shot("save_over")
+        for _ in range(8):
+            drv.tap("A"); drv.step(120)
+            if "saved" in c.text().lower():
+                break
+        c.shot("saved")
+        drv.tap("B"); drv.step(30)
+
+    c.continue_game()
+    print("pos map", hex(drv.read_mem(0xD35E, 1)[0]), "y", drv.read_mem(0xD361, 1)[0], "x", drv.read_mem(0xD362, 1)[0])
+    flag_addr = 0xD747 + 960 // 8
+    for i in range(1, 8):                        # freeze every NPC (movement byte C2x6 = 0xFF stay) so the talk is repeatable
+        c.poke(0xC206 + 0x10 * i, 0xFF)
+    drv.step(30)
+    print("sprites (y,x screen px):", [(i, drv.read_mem(0xC104 + 0x10 * i, 1)[0], drv.read_mem(0xC106 + 0x10 * i, 1)[0], drv.read_mem(0xC102 + 0x10 * i, 1)[0]) for i in range(0, 4)])
+    before = drv.read_mem(flag_addr, 1)[0]
+    print(f"flag 960 at WRAM 0x{flag_addr:04X} = 0x{before:02X} (bit 0 = {before & 1}); Potion count before: bag n = {drv.read_mem(0xD31C, 1)[0]}")
+    c.poke(flag_addr, before & ~1)
+    save_gen1()
+    cleared = drv.save_bytes()[:0x8000]
+    (out / "cleared.sav").write_bytes(cleared)
+    d1 = [(i, x, y) for i, (x, y) in enumerate(zip(base, cleared)) if x != y and 0x2598 <= i < 0x3524]
+    print("SAVE1 data-span diff (placed -> saved with bit 0 cleared):", [f"0x{i:04X}: {x:02X}->{y:02X}" for i, x, y in d1])
+    # state: beside the Youngster, flag clear, before the talk
+    drv.step(20)
+    shot = c.shot("beside_youngster")
+    save_retail_state(drv._core, "gift-proofs", "red-route1-youngster",
+                      "Retail Red, Route 1 beside the Youngster (tile 4,26), flag 960 cleared in WRAM and saved: A talks (RIGHT first) and a second Potion arrives",
+                      "Red.sav + warp1x 12 2 13; boot, continue; poke d7bf bit 0 clear; START, DOWN x4, A (save), A, A..", rom, png=shot)
+    for _ in range(2):                           # walk up beside the (frozen) Youngster at tile 5,24
+        drv.tap("UP"); drv.step(40)
+    print("after walk: y", drv.read_mem(0xD361, 1)[0], "x", drv.read_mem(0xD362, 1)[0])
+    seen = c.talk("RIGHT", presses=9)
+    for _ in range(3):
+        drv.tap("B"); drv.step(40)
+    c.shot("after_talk")
+    for ln in seen:
+        print("   ", ln)
+    print("flag after talk", hex(drv.read_mem(flag_addr, 1)[0]), "bag n", drv.read_mem(0xD31C, 1)[0])
+    save_gen1(0)
+    post = drv.save_bytes()[:0x8000]
+    (out / "post.sav").write_bytes(post)
+    d2 = [(i, x, y) for i, (x, y) in enumerate(zip(cleared, post)) if x != y and 0x2598 <= i < 0x3524]
+    print("SAVE2 data-span diff (cleared -> after talk + save):", [f"0x{i:04X}: {x:02X}->{y:02X}" for i, x, y in d2])
     return 0
 
 
@@ -337,4 +395,6 @@ if __name__ == "__main__":
         sys.exit(cmd_tree_where(a[1]))
     if a and a[0] == "tree-states":
         sys.exit(cmd_tree_states(a[1]))
+    if a and a[0] == "red-potion":
+        sys.exit(cmd_red_potion())
     raise SystemExit(__doc__)
