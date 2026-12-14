@@ -865,3 +865,129 @@ bool rgm1_object_text(const RomGbMap1* g, const GbMap1Header* hdr, uint8_t i, ui
   }
   return false;
 }
+
+/* ---- B514-G1: the one-time gift walker (S2) ---------------------------- */
+/* A text script is SM83 code after `text_asm` (0x08). The walker reads one window of it, steps instruction by instruction
+ * with a length table, and accepts it only as a clean one-time gift: the event bit F tested before the give, F set, one
+ * call of GiveItem or GivePokemon with `ld bc` known, nothing else touching the event array, every call a known one.
+ * Anything it cannot explain is dirty: a missed gift is a missing row, a wrong one is a wrong flip. */
+#define GW_WIN   96u
+#define GW_NONE  0xFFFFu
+#define GW_SCRATCH_HI 0xD000u          /* plain WRAM scratch: 0xC000..0xCFFF; the saved variables above it are never written */
+typedef struct {
+  uint16_t hl, bc;                     /* known value, 0 = unknown */
+  uint16_t flag;                       /* the event bit this script is about (GW_NONE until the first event op) */
+  uint16_t gi, gm, base;               /* GiveItem / GivePokemon addresses; the script's own address */
+  uint8_t  gives, chk, set, kind, item, qty, dirty;
+  uint8_t  maxtgt;                     /* furthest forward branch target (window offset) */
+  uint8_t  tgt[GW_WIN / 8u];           /* forward branch targets, one bit per window offset */
+} GbWalk;
+
+static uint8_t sm83_len(uint8_t op) {
+  switch (op) {
+    case 0xD3: case 0xDB: case 0xDD: case 0xE3: case 0xE4: case 0xEB: case 0xEC: case 0xED: case 0xF4: case 0xFC: case 0xFD: return 0;
+    case 0xCB: case 0x10: return 2;
+    case 0x01: case 0x11: case 0x21: case 0x31: case 0x08: case 0xC2: case 0xC3: case 0xC4: case 0xCA: case 0xCC: case 0xCD:
+    case 0xD2: case 0xD4: case 0xDA: case 0xDC: case 0xEA: case 0xFA: return 3;
+    case 0x06: case 0x0E: case 0x16: case 0x1E: case 0x26: case 0x2E: case 0x36: case 0x3E: case 0x18: case 0x20: case 0x28:
+    case 0x30: case 0x38: case 0xC6: case 0xCE: case 0xD6: case 0xDE: case 0xE6: case 0xEE: case 0xF6: case 0xFE: case 0xE0:
+    case 0xF0: case 0xE8: case 0xF8: return 2;
+    default: return 1;
+  }
+}
+
+static bool gw_probe(const RomGbMap1X* x, uint16_t a, bool text_end) {   /* PrintText's prologue / TextScriptEnd's `ld hl,..; ret` */
+  uint8_t b[7];
+  if (a >= GB_WIN_LO || !rdx(x, a, b, sizeof b)) return false;
+  if (text_end) return b[0] == 0x21 && b[3] == 0xC9;
+  return b[0] == 0xE5 && b[1] == 0x3E && b[2] == 0x01 && b[3] == 0xEA && b[6] == 0xCD;
+}
+
+/* One event-array touch: t = 1 bit test, 2 res, 3 set (the CB opcode's top two bits). */
+static void gw_event(GbWalk* w, const RomGbMap1X* x, unsigned t, uint16_t addr, uint8_t bit) {
+  uint32_t f = (uint32_t)(addr - x->wevent) * 8u + bit;
+  if (w->flag == GW_NONE) w->flag = (uint16_t)f; else if (w->flag != f) w->dirty = 1;
+  if (t == 1u) { if (!w->gives) w->chk = 1; }
+  else if (t == 3u) w->set = 1;
+  else if (!w->gives) w->dirty = 1;                  /* a `res` before the give would undo the check */
+}
+
+static bool gw_in_event(const RomGbMap1X* x, uint16_t a) { return a >= x->wevent && a < (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u); }
+
+static void gw_cb(GbWalk* w, const RomGbMap1X* x, uint8_t c) {
+  unsigned r = c & 7u, t = (unsigned)c >> 6;
+  if (r == 6u) {
+    if (w->hl != 0u && gw_in_event(x, w->hl)) { if (t == 0u) w->dirty = 1; else gw_event(w, x, t, w->hl, (uint8_t)((c >> 3) & 7u)); }
+    else if (w->hl == 0u && t != 1u) w->dirty = 1;   /* a write through an unknown HL could land in the event array */
+  } else if (t != 1u && (r == 4u || r == 5u)) w->hl = 0;
+  else if (t != 1u && r < 2u) w->bc = 0;
+}
+
+static void gw_call(GbWalk* w, const RomGbMap1X* x, uint16_t a) {
+  bool give_i = a == w->gi, give_m = a == w->gm;
+  if (give_i || give_m) {
+    if (w->bc == 0u || w->gives) w->dirty = 1;       /* bc unknown, or a second give */
+    w->gives++; w->kind = give_m ? 1u : 0u; w->item = (uint8_t)(w->bc >> 8); w->qty = (uint8_t)w->bc;
+  } else if (!gw_probe(x, a, false)) w->dirty = 1;
+  w->hl = 0; w->bc = 0;                              /* a call clobbers both */
+}
+
+static void gw_branch(GbWalk* w, uint32_t cur, int32_t target, uint32_t wl) {   /* cur = this instruction's offset */
+  if (target <= (int32_t)cur || target >= (int32_t)wl) { w->dirty = 1; return; }   /* a loop, or past the window */
+  w->tgt[target >> 3] |= (uint8_t)(1u << (target & 7)); if (target > w->maxtgt) w->maxtgt = (uint8_t)target;
+}
+
+/* One non-CB instruction at window offset i (b[i+1] / imm are read only as far as `len` says); false = stop the walk (the script's end, or dirty). */
+static bool gw_step(GbWalk* w, const RomGbMap1X* x, const uint8_t* b, uint32_t i, uint32_t wl, uint8_t len, uint16_t imm) {
+  uint8_t op = b[i];
+  if (op == 0xC9 || (op == 0xC3 && (imm < w->base || imm >= w->base + wl))) {   /* ret / a tail jp out of the window: the end unless a forward branch lands further on */
+    if (op == 0xC3 && !gw_probe(x, imm, true) && !gw_probe(x, imm, false)) w->dirty = 1;
+    return w->maxtgt > i + len && !w->dirty;
+  }
+  if (op == 0x21) w->hl = imm;
+  else if (op == 0x01) w->bc = imm;
+  else if (op == 0xCD) gw_call(w, x, imm);
+  else if (op == 0xEA || op == 0x08) { if (imm >= GW_SCRATCH_HI || imm < 0xC000u) w->dirty = 1; }
+  else if (op == 0xFA && gw_in_event(x, imm) && i + 4u < wl && b[i + 3] == 0xCB && (b[i + 4] & 0xC7u) == 0x47u) gw_event(w, x, 1u, imm, (uint8_t)((b[i + 4] >> 3) & 7u));
+  else if (op == 0x18 || (op & 0xE7u) == 0x20u) gw_branch(w, i, (int32_t)(i + len) + (int8_t)b[i + 1], wl);
+  else if (op == 0xC3 || op == 0xC2 || op == 0xCA || op == 0xD2 || op == 0xDA) {
+    if (imm < w->base) w->dirty = 1; else gw_branch(w, i, (int32_t)imm - (int32_t)w->base, wl);
+  }
+  else if (op == 0xC4 || op == 0xCC || op == 0xD4 || op == 0xDC || op == 0xE9 || op == 0x76 || op == 0x10 || (op & 0xC7u) == 0xC7u || op == 0xD9 || op == 0x02 || op == 0x12) w->dirty = 1;
+  else if (op == 0x22 || op == 0x32 || op == 0x36 || op == 0x34 || op == 0x35 || (op >= 0x70 && op <= 0x75) || op == 0x77) {
+    if (w->hl == 0u || gw_in_event(x, w->hl)) w->dirty = 1;    /* a store through an unknown or event HL */
+    if (op == 0x22 || op == 0x32) w->hl = 0;
+  }
+  if (op == 0x09 || op == 0x19 || op == 0x29 || op == 0x39 || op == 0x2A || op == 0x3A || op == 0x23 || op == 0x2B || op == 0xE1 || op == 0xF8 ||
+      op == 0x24 || op == 0x25 || op == 0x26 || op == 0x2C || op == 0x2D || op == 0x2E || (op >= 0x60 && op <= 0x6F)) w->hl = 0;
+  if (op == 0x03 || op == 0x0B || op == 0xC1 || op == 0x04 || op == 0x05 || op == 0x06 || op == 0x0C || op == 0x0D || op == 0x0E || (op >= 0x40 && op <= 0x4F)) w->bc = 0;
+  return !w->dirty;
+}
+
+bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t give_item, uint16_t give_mon, GbGift1* out) {
+  uint8_t b[GW_WIN];
+  GbWalk w;
+  if (!x || !x->ok || !x->hid_ok || !hdr || !out || text_id == 0u || (give_item == GW_NONE && give_mon == GW_NONE)) return false;
+  memset(&w, 0, sizeof w);
+  w.flag = GW_NONE; w.gi = give_item; w.gm = give_mon;
+  if (!rdx(x, hdr->hdr_off + 5u, b, 2)) return false;                         /* the map's text-pointer table */
+  if (!rdx(x, fileoff(hdr->bank, rd16(b)) + 2u * (uint32_t)(text_id - 1u), b, 2)) return false;
+  w.base = rd16(b);
+  uint32_t off = fileoff(hdr->bank, w.base);
+  uint32_t wl = off < x->size && x->size - off < GW_WIN ? x->size - off : GW_WIN;   /* one bounded window */
+  if (off >= x->size || w.base < 0x0100u || !rdx(x, off, b, wl) || b[0] != 0x08u) return false;
+  bool end = false;
+  for (uint32_t i = 1; i < wl && !end; ) {                                    /* every step advances by >= 1 */
+    uint8_t len = sm83_len(b[i]);
+    if (len == 0u || i + len > wl) return false;
+    for (uint32_t k = 1; k < len; k++) if (w.tgt[(i + k) >> 3] & (1u << ((i + k) & 7u))) return false;   /* a branch into the middle of an instruction */
+    if (w.tgt[i >> 3] & (1u << (i & 7u))) { w.hl = 0; w.bc = 0; }             /* a branch target: nothing is known there */
+    uint16_t imm = len == 3u ? (uint16_t)(b[i + 1] | ((uint16_t)b[i + 2] << 8)) : 0u;
+    if (b[i] == 0xCBu) gw_cb(&w, x, b[i + 1]); else end = !gw_step(&w, x, b, i, wl, len, imm);
+    if (w.dirty) return false;
+    i += len;
+  }
+  if (!end || w.gives != 1u || !w.chk || !w.set || w.flag == GW_NONE || w.flag >= ROM_GBMAP1_EVENT_BITS) return false;
+  out->flag = w.flag; out->kind = w.kind; out->item = w.item; out->qty = w.qty;
+  return true;
+}

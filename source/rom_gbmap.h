@@ -325,6 +325,15 @@ bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t te
  * exactly once, else that address = 0xFFFF (none: no rows of that kind). false = unreadable / bad arguments. */
 bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, uint16_t* give_item, uint16_t* give_mon);
 
+/* B514-G1 (S2): a text script that is a clean one-time gift. flag = the event bit tested and set (below ROM_GBMAP1_EVENT_BITS),
+ * kind = GBGIFT1_ITEM / GBGIFT1_MON, item = the b register at the call (item id / species), qty = c (count / level).
+ * `text_id` = an object's text id (1-based, rgm1_object_text); give_item / give_mon = rgm1x_give_locate's addresses (0xFFFF = none).
+ * The walker reads one <= 96 B window of the script and returns false for anything it cannot explain (dirty or unfinished). */
+#define GBGIFT1_ITEM 0u
+#define GBGIFT1_MON  1u
+typedef struct { uint16_t flag; uint8_t kind; uint8_t item; uint8_t qty; } GbGift1;
+bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t give_item, uint16_t give_mon, GbGift1* out);
+
 /* One object's text id (its text byte & 0x3F), read from the map's object list without a GbMap1Objects. */
 bool rgm1_object_text(const RomGbMap1* g, const GbMap1Header* hdr, uint8_t i, uint8_t* text_id);
 
