@@ -49,10 +49,11 @@ typedef struct {
   int maps, items, hidden, hitems, hcoins, people, people_tr, trainers, located, unknown;
   int grp[OG_GROUPS];   /* B509: People rows per group */
   int fixed;            /* B509-L2: FIXED extras over every map */
+  uint32_t xhash;       /* B514-G1: FNV-1a of every extras row (all maps), captured at a014e366 before the frame change */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399 },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418 },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x978d260cu },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x5e05b33du },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -206,6 +207,7 @@ static void test_game(const Want* w) {
   /* B509-L2: this map's extras: a toggle-less object that is no trainer and no real item ball -> a FIXED row, region UNKNOWN, flag 0 */
   {
     int total = 0, bad = 0, more_all = 0, nrows0 = (int)L.nrows;
+    uint32_t xh = 2166136261u;
     for (int mi = 0; mi < (int)L.nmaps; mi++) {
       int more = -1, ne = gbml1_map_extras(&g, &x, &L, mi, &more);
       if (ne < 0 || more < 0 || (int)L.nrows != nrows0) bad++;
@@ -225,8 +227,15 @@ static void test_game(const Want* w) {
         for (int j = 0; j < nrows0; j++)
           if (L.rows[j].map == mi && L.rows[j].idx == L.rows[nrows0 + k].idx && ML_ROW_LIST(&L.rows[j]) != ML_LIST_HIDDEN &&
               ML_ROW_LIST(&L.rows[j]) != ML_LIST_TRAINERS) bad++;
+      for (int k = 0; k < ne; k++) {
+        const uint8_t* rb = (const uint8_t*)&L.rows[nrows0 + k];
+        for (unsigned q = 0; q < sizeof(MlRow); q++) { xh ^= rb[q]; xh *= 16777619u; }
+      }
+      xh ^= (uint32_t)(more + 1); xh *= 16777619u;
       total += ne;
     }
+    printf("  [%s] extras hash 0x%08x\n", who, (unsigned)xh);
+    chk(who, "extras rows + left-out counts identical to the a014e366 baseline (hash)", xh == w->xhash);
     printf("  [%s] FIXED extras over all maps: %d (left out %d)\n", who, total, more_all);
     chk(who, "extras: FIXED, region UNKNOWN, flag 0, no toggle, no trainer, no ball, group from the sprite", bad == 0);
     chk(who, "extras total pinned", total == w->fixed);

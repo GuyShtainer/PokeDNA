@@ -56,7 +56,7 @@ rn = body("rom_maplist.c", "bool ml_row_name(", 700)
 check("(m && name_role(c, m, r, dst, cap)) || name_person(" in rn, "ml_row_name: role first (only with a map), then today's name_person")
 g2, g1 = T["gb_maplist2.c"], T["gb_maplist1.c"]
 check(g2.count("0x100u | b[0]") == 1 and g2.count("&pid") >= 4 and g2.count("&r->id") == 1, "gb_maplist2: every People / GIFT / extras row sets id = 0x100 | sprite")
-check("(uint16_t)(0x100u | ob->obj[i].raw[0])" in g1 and "r->id = (uint16_t)(0x100u | ob.obj[i].raw[0]);" in g1, "gb_maplist1: the People and extras rows set id = 0x100 | sprite")
+check("(uint16_t)(0x100u | ob->obj[i].raw[0])" in g1 and "r->id = (uint16_t)(0x100u | ob->obj[i].raw[0]);" in g1, "gb_maplist1: the People and extras rows set id = 0x100 | sprite")
 
 if "--mutants" not in sys.argv:
     print("host_b513_sites_test: " + ("all checks passed" if not fails else f"{fails} FAILED"))
@@ -77,7 +77,7 @@ MUTANTS = {
     "d-hack-rom-uses-roles": ("rom_maplist.c", [("c->ident != ROM_ID_RETAIL || tab < 0", "tab < 0")], "host_maplist_test.c"),
     "e-override-idx-plus-one": ("obj_role.c", [("k_over[i].idx == idx)", "k_over[i].idx == idx + 1)")], "host_obj_role_test.c"),
     "f-gb-row-loses-bit8": ("gb_maplist2.c", [("*pid = (uint16_t)(0x100u | b[0]);", "*pid = (uint16_t)b[0];")], "host_gbmaplist2_test.c"),
-    "f2-gb1-row-loses-bit8": ("gb_maplist1.c", [("(uint16_t)(0x100u | ob->obj[i].raw[0])", "(uint16_t)ob->obj[i].raw[0]")], "host_gbmaplist1_test.c"),
+    "f2-gb1-row-loses-bit8": ("gb_maplist1.c", [("r->id = (uint16_t)(0x100u | ob->obj[i].raw[0]);", "r->id = (uint16_t)ob->obj[i].raw[0];")], "host_gbmaplist1_test.c"),
     "g-pool-word-collides": ("obj_role.c", [('"Berry wife\\0"', '"Berry Maste\\0"')], "host_obj_role_test.c"),
     "h-gml-name-ignores-roles": ("pdna_gbmaplist.c", [("!or_gb_person_name((int)c->L.gtab - 1,", "1 || !or_gb_person_name((int)c->L.gtab - 1,")], "s"),
     "i-ml-row-gfx-inlined": ("rom_maplist.c", [("__attribute__((noinline))\nbool ml_row_gfx(", "bool ml_row_gfx(")], "s"),
