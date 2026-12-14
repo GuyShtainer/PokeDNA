@@ -2267,6 +2267,10 @@ ml_row_done.isra.0 argsites=1 -> ml3_row_text gml_row_text g1l_row_text
 # B509-L2: the GB ops' count_kind (@44), read by the panel's group tabs (L3 wires the call; declared here so the table slot is not UNDECLARED)
 MlOps.count_kind @44 in maplist_panel -> gml_count_kind
 MlOps.count_kind @44 in maplist_panel -> g1l_count_kind
+# B513-R (2026-12-14): MlOps.row_tree @48 (a Gen-2 fruit tree row), read by ml_switch and pnl_detail; only the Gen-2 list implements it
+# (the Gen-1 and Gen-3 tables leave it NULL and the callers test that first).
+MlOps.row_tree @48 in ml_switch.constprop.0.isra.0 -> gml_row_tree
+MlOps.row_tree @48 in pnl_detail.constprop.0 -> gml_row_tree
 MlPanelEnv.ask @24 in ml_ask -> mlp_ask gb2p_ask gb1p_ask
 # P472-PN1: the Game Boy map's own panel hooks (pdna_gbmap2.c gb2p_*) answer the same MlPanelEnv fields as Gen 3's mlp_*, and the
 # new optional erase=28 (only the Game Boy views set it; Gen 3 leaves it NULL). pnl_all / the chooser are inlined into maplist_panel.
