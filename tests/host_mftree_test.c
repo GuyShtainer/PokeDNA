@@ -82,11 +82,13 @@ static void patch_dir(const char* sfn, int mode) {
 static void hide(const char* sfn) { patch_dir(sfn, 0); }
 
 static void run(const char* open_path) {
+  unsigned long w0 = rd_writes, c0 = rd_write_calls;
   mft_begin(&W, &L, open_path);
   g_calls = 0;
   while (g_calls < 20000 && mft_step(&W, &L) == MFT_MORE) g_calls++;
   CHECK(g_calls < 20000, "walk did not end");
   CHECK(L.listed == 1, "listed");
+  CHECK(rd_writes == w0 && rd_write_calls == c0, "the walk wrote to the card (%lu sectors, %lu calls)", rd_writes - w0, rd_write_calls - c0);
 }
 
 static void expect(const char* name, const char* const* p, int n) {
@@ -266,6 +268,66 @@ static void t_caps_flag(void) {
   CHECK(L.full == 1, "flat budget: full %d (512 reads then stop)", L.full);
 }
 
+/* F7: the per-root flat budget is 512 readdir calls: a save listed after 600 entries of junk is not reached. */
+static void t_flat_budget(void) {
+  card();
+  junk("/SAVER", 600);
+  save("/SAVER/late.sav");
+  run("");
+  CHECK(L.n == 0 && L.full == 1, "flat 600: n %d full %d (the save sits past 512 reads)", L.n, L.full);
+  card();
+  junk("/SAVER", 400);
+  save("/SAVER/early.sav");
+  run("");
+  CHECK(L.n == 1 && L.full == 0, "flat 400: n %d full %d (the save sits inside 512 reads)", L.n, L.full);
+}
+
+/* F7: the path-length gate. "/SAVER/" is 7 bytes; MFT_PATH is 200, so a name of 192 fits (path 199) and 193 does not. */
+static void t_fit_boundary(void) {
+  char nm[260], p[300];
+  card();
+  memset(nm, 'n', 188); nm[188] = 0;                     /* + ".sav" = 192 */
+  snprintf(p, sizeof p, "/SAVER/%s.sav", nm);
+  save(p);
+  run("");
+  CHECK(L.n == 1 && L.too_long == 0 && strlen(mft_path(&L, 0)) == 199, "fit 199: n %d too_long %d", L.n, L.too_long);
+  card();
+  memset(nm, 'n', 189); nm[189] = 0;                     /* + ".sav" = 193 */
+  snprintf(p, sizeof p, "/SAVER/%s.sav", nm);
+  save(p);
+  run("");
+  CHECK(L.n == 0 && L.too_long == 1, "fit 200: n %d too_long %d (a 200 byte path must be refused)", L.n, L.too_long);
+  CHECK(W.dir[MFT_PATH - 1u] == 0, "fit 200: the dir buffer end is intact");
+}
+
+/* F7: a read fault on any single sector never lists the no-signature save, never leaves a DIR open and never writes. */
+static void t_read_faults(void) {
+  static const char* const ok_paths[] = { "/SAVER/a.sav", "/SAVER/c.sav" };
+  int base, hurt = 0, tripped = 0;
+  card();
+  save("/SAVER/a.sav");
+  put("/SAVER/b.sav", 131072u, -1);                      /* no signature anywhere: must never be listed */
+  put("/SAVER/c.sav", 131072u, 14);
+  run("");
+  base = L.n;
+  CHECK(base == 2, "faults: baseline n %d", base);
+  for (long k = 0; k < 120; k++) {
+    f_mount(0, "", 0);
+    CHECK(f_mount(&s_fs, "", 1) == FR_OK, "faults: remount");
+    rd_fail_read_at = k;
+    run("");
+    if (rd_fail_read_at < 0) tripped++;                  /* the one failure fired */
+    rd_fail_read_at = -1;
+    if (L.n < base) hurt++;
+    for (int i = 0; i < L.n; i++) {
+      const char* g = mft_path(&L, i);
+      CHECK(g && (strcmp(g, ok_paths[0]) == 0 || strcmp(g, ok_paths[1]) == 0), "faults k=%ld: listed '%s'", k, g ? g : "(null)");
+    }
+    CHECK(W.depth == 0, "faults k=%ld: %d DIR still open", k, W.depth);
+  }
+  CHECK(tripped >= 20 && hurt >= 1, "faults: only %d reads failed, %d runs lost an entry (the sweep must bite)", tripped, hurt);
+}
+
 static void t_badfolder(void) {
   card();
   mkdirp("/torii/saves/bad");
@@ -329,6 +391,11 @@ static void t_dup(void) {
   run("");
   CHECK(L.n == 2 && L.dup[0] == 0 && L.dup[1] == 2, "dup: n %d dup %d %d", L.n, L.dup[0], L.dup[1]);
   expect_label(0, "Emerald Main"); expect_label(1, "Emerald Main 2");
+  /* equal sort labels keep the discovery order (a stable sort), so " 2" goes to the later-found save */
+  static const char* const want[] = {
+    "/torii/saves/GBA/Pokemon - Emerald Version (USA).gba/Main.sav",
+    "/torii/saves/GBA/Pokemon - Emerald Version (Japan).gba/Main.sav" };
+  expect("dup order", want, 2);
 }
 
 static void lab(const char* path, unsigned cap, const char* want) {
@@ -365,7 +432,7 @@ static void t_labels(void) {
 }
 
 int main(void) {
-  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_no_backups(); t_starvation(); t_bounded(); t_caps_flag();
+  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_no_backups(); t_starvation(); t_bounded(); t_caps_flag(); t_flat_budget(); t_fit_boundary(); t_read_faults();
   t_badfolder(); t_pool(); t_dirs_and_missing(); t_abort(); t_dup(); t_labels();
   printf("host_mftree: %d checks, %d failed (sizeof MftWalk %zu)\n", checks, fails, sizeof W);
   return fails ? 1 : 0;

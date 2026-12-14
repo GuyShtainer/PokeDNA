@@ -109,6 +109,15 @@ def checks(T):
     x = int(m.group(2)) if m else 999
     ck("(s) F5: 'N too long' at N=255 ends at or before x=240", m and x + wid <= 240)
     ck("(s) F5: 'N too long' starts right of the 'L/R page  B back' hint (ends x=134)", m and x >= 134 + 8)
+    # (t) F7: the guards the host RAM disk cannot reach alone (a short read, a failing f_close, an lseek past the end are
+    # redundant with the 0x1C000 size gate and FatFs's own checks there), pinned at the source. The behaviour under a
+    # read fault is the host_mftree sweep (t_read_faults); a dead guard here would only show on a card FatFs lies about.
+    sg, hs = body("t_sig_at", tree), body("t_has_sig", tree)
+    ck("(t) sig bodies found", sg and hs)
+    ck("(t) t_sig_at: lseek result and f_tell both checked", "if (f_lseek(f, at) != FR_OK || f_tell(f) != at) return false;" in sg)
+    ck("(t) t_sig_at: the f_read result and the 4-byte count both checked", "if (f_read(f, b, 4, &br) != FR_OK || br != 4u) return false;" in sg)
+    ck("(t) t_has_sig: a failing f_close voids the signature", "if (f_close(&w->f) != FR_OK) ok = false;" in hs)
+    ck("(t) t_has_sig: opens FA_READ only and closes in the same call", "f_open(&w->f, w->dir, FA_READ)" in hs and hs.count("f_close(") == 1)
     return out
 
 
@@ -164,6 +173,10 @@ def mutants(T):
     M["(s) F5 note back at x=158"] = sub("sav", "ui_text(142, 143, UI_DIM, b); }", "ui_text(158, 143, UI_DIM, b); }")
     M["(s) F5 note left over the hint"] = sub("sav", "ui_text(142, 143, UI_DIM, b); }", "ui_text(100, 143, UI_DIM, b); }")
     M["(s) F5 longer wording"] = sub("sav", '"%d too long"', '"%d entries too long"')
+    M["(t) lseek/tell check dropped"] = sub("tree", "if (f_lseek(f, at) != FR_OK || f_tell(f) != at) return false;", "(void)f_lseek(f, at);")
+    M["(t) br != 4 dropped"] = sub("tree", "if (f_read(f, b, 4, &br) != FR_OK || br != 4u) return false;", "if (f_read(f, b, 4, &br) != FR_OK) return false;")
+    M["(t) f_read result ignored"] = sub("tree", "if (f_read(f, b, 4, &br) != FR_OK || br != 4u) return false;", "(void)f_read(f, b, 4, &br); if (br != 4u) return false;")
+    M["(t) f_close result ignored"] = sub("tree", "if (f_close(&w->f) != FR_OK) ok = false;", "(void)f_close(&w->f);")
     return M
 
 
