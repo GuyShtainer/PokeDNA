@@ -32,6 +32,7 @@ typedef struct {
   uint16_t     tcount[PDNA_ML_TABS];       /* B509: the rows of each tab under the filters (the tab line skips the empty ones) */
   uint8_t      tab;                        /* B509: the panel's tab (0..7), kept for the visit */
   uint8_t      started;                    /* B509: the panel was opened this visit (its first open starts on THIS MAP) */
+  uint8_t      twin[ML_TWIN_MAX / 2];      /* B520: 4-bit twin ord per row of the open list (0 unique); LAST so opens stays at offset 0 */
 } MlScreen;
 
 /* The screen state lives for the map visit (design: filters and search are kept after a jump); map_view calls
@@ -59,6 +60,21 @@ static void menu_row(int i, int y, bool sel, void* vc) {
   if (i == PDNA_ML_LISTS - 1) (void)ui_ptext_fit(PDNA_ML_TEXT_X, y + 9, PDNA_ML_TEXT_W, UI_DIM, PDNA_ML_PEOPLE_NOTE);
 }
 
+/* B520: number the twins of the open list (same name and place): one pass over row_text, hashed, ords packed into m->twin. Called
+ * exactly twice (maplist_panel, list_screens), never per row; noinline so its 64-hash array is not charged to the callers. */
+static __attribute__((noinline)) void ml_twins(MlScreen* m, int n) {
+  uint32_t h[ML_TWIN_MAX];
+  char name[24], place[24], st[2];
+  name[0] = 0; place[0] = 0; st[0] = 0;
+  for (int k = 0; k < n && k < ML_TWIN_MAX; k++) {
+    name[0] = 0; place[0] = 0;
+    m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, st, 0);
+    ml_ascii_fold(name);
+    h[k] = mlf_name_hash(name, place);
+  }
+  mlf_twin_ords(h, n < 0 ? 0 : n, m->twin, (int)sizeof m->twin);
+}
+
 static void list_row(int k, int y, bool sel, void* vc) {
   const MlScreen* m = (const MlScreen*)vc;
   char name[40], place[32], state[16];
@@ -66,7 +82,16 @@ static void list_row(int k, int y, bool sel, void* vc) {
   m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
   ml_bar(y, sel);
   u16 ink = sel ? UI_SELTEXT : UI_TEXT, dim = sel ? UI_SELTEXT : UI_DIM;
-  (void)ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W, ink, name);
+  const int ord = mlf_twin_get(m->twin, k);
+  if (ord > 0) {                                /* B520: twins keep " N", fitted into the name column after the name */
+    char suf[6];
+    siprintf(suf, " %d", ord);
+    const int sw = ui_ptext_w(suf);
+    const int dw = ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W - sw, ink, name);
+    (void)ui_ptext_fit(PDNA_ML_NAME_X + dw, y, sw, ink, suf);
+  } else {
+    (void)ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W, ink, name);
+  }
   (void)ui_ptext_fit(PDNA_ML_PLACE_X, y, PDNA_ML_PLACE_W, dim, place);
   (void)ui_ptext_fit(PDNA_ML_STATE_X, y, PDNA_ML_STATE_W, dim, state);
 }
@@ -311,6 +336,7 @@ static bool list_screens(MlScreen* m, int list) {
       m->flt[list].kind = 0;                    /* the full-screen lists are the whole list; a panel tab's group does not carry over */
       n = m->ops->open_list(m->ctx, list, &m->flt[list], m->srch[list]);
       m->opens++;
+      ml_twins(m, n);
     }
     keep = false;
     int cap = 0;
@@ -578,6 +604,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
     if (!idx || cap <= 0) return MLP_FAIL;
     if (n < 0) n = 0;
     if (n > cap) n = cap;
+    ml_twins(m, n);
     if (m->cur[list] >= n) m->cur[list] = 0;
     int cur = m->cur[list];
     int top = cur - PNL_ROWS / 2;
