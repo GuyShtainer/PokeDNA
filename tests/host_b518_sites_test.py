@@ -103,6 +103,12 @@ def checks(T):
     # (r) F4: a Hold-B stop counts every ticked save not yet handled as skipped (seen = handled, incl. too-long ones)
     ck("(r) F4: the stop adds total - seen to skipped, then breaks", "if (sv_stop()) { skipped += total - seen; break; }" in wk)
     ck("(r) F4: seen counts after the stop test and before the length skip", 0 <= wk.find("skipped += total - seen") < wk.find("seen++;") < wk.find("strlen(p)"))
+    # (s) F5: the "N too long" note (N up to 255 = 12 glyphs at 8 px) must end inside 240 px and clear the left key hint
+    m = re.search(r'siprintf\(b, "([^"]*)", \(int\)s->list\.too_long\); ui_text\((\d+), 143,', pd)
+    wid = len(m.group(1).replace("%d", "255")) * 8 if m else 999
+    x = int(m.group(2)) if m else 999
+    ck("(s) F5: 'N too long' at N=255 ends at or before x=240", m and x + wid <= 240)
+    ck("(s) F5: 'N too long' starts right of the 'L/R page  B back' hint (ends x=134)", m and x >= 134 + 8)
     return out
 
 
@@ -155,6 +161,9 @@ def mutants(T):
     M["(r) F4 stop skips nothing"] = sub("sav", "{ skipped += total - seen; break; }", "break;")
     M["(r) F4 stop counts total"] = sub("sav", "skipped += total - seen;", "skipped += total;")
     M["(r) F4 seen counted before the stop"] = sub("sav", "if (sv_stop()) { skipped += total - seen; break; }   /* Hold B: the unread ticked saves count as skipped */\n    seen++;", "seen++;\n    if (sv_stop()) { skipped += total - seen; break; }")
+    M["(s) F5 note back at x=158"] = sub("sav", "ui_text(142, 143, UI_DIM, b); }", "ui_text(158, 143, UI_DIM, b); }")
+    M["(s) F5 note left over the hint"] = sub("sav", "ui_text(142, 143, UI_DIM, b); }", "ui_text(100, 143, UI_DIM, b); }")
+    M["(s) F5 longer wording"] = sub("sav", '"%d too long"', '"%d entries too long"')
     return M
 
 

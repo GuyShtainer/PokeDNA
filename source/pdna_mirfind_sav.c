@@ -218,7 +218,7 @@ static void __attribute__((noinline)) pk_draw(const MfState* s, int cur) {
   }
   ui_text(6, 143, UI_DIM, "L/R page  B back");
   if (s->list.full) ui_text(158, 143, UI_DIM, "+more");
-  else if (s->list.too_long) { siprintf(b, "%d too long", (int)s->list.too_long); ui_text(158, 143, UI_DIM, b); }
+  else if (s->list.too_long) { siprintf(b, "%d too long", (int)s->list.too_long); ui_text(142, 143, UI_DIM, b); }   /* 255 too long = 12 glyphs = 96 px: ends at 238 */
   ui_text(6, 152, UI_DIM, "A tick  START search");
 }
 
