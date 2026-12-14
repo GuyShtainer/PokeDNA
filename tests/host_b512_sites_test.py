@@ -29,7 +29,8 @@ def body(name, text):
 
 def load():
     return {"main": (SRC / "pdna_main.c").read_text(), "mf": (SRC / "pdna_mirfind.c").read_text(),
-            "sav": (SRC / "pdna_mirfind_sav.c").read_text(), "bank": (SRC / "pdna_bank.c").read_text()}
+            "sav": (SRC / "pdna_mirfind_sav.c").read_text(), "tree": (SRC / "mf_tree.c").read_text(),
+            "treeh": (SRC / "mf_tree.h").read_text(), "bank": (SRC / "pdna_bank.c").read_text()}
 
 
 def checks(T):
@@ -99,7 +100,7 @@ def mutants(T):
     M["return inside the borrow"] = sub("mf", "  if (!app_box_swap_canary_ok())", "  if (!sb1) return;\n  if (!app_box_swap_canary_ok())")
     M["siprintf in the PC read loop"] = sub("mf", "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  if (!pc) return;                                     /* the PC did not load: no Box rows to list */\n  for (int i = 0; i < MF_PC_RECS; i++)",
                                             "static void mf_walk_pc(MfState* s, const uint8_t* pc, int mode) {\n  if (!pc) return;                                     /* the PC did not load: no Box rows to list */\n  char q[8];\n  for (int i = 0; i < MF_PC_RECS; i++) { siprintf(q, \"%d\", i); }\n  for (int i = 0; i < MF_PC_RECS; i++)")
-    M["scan_dir in pdna_mirfind_sav.c"] = sub("sav", "  total = sv_count(", "  scan_dir(0);\n  total = sv_count(")
+    M["scan_dir in pdna_mirfind_sav.c"] = sub("sav", "  int total = 0, k = 0,", "  scan_dir(0);\n  int total = 0, k = 0,")
     M["browse_pick_x in pdna_mirfind.c"] = sub("mf", "static int mf_unowned(", "static void mf_x(void) { browse_pick_x(); }\nstatic int mf_unowned(")
     M["Bank dirty guard removed"] = sub("mf", "pdna_bank_has_dirty() ? 0u : 1u", "1u")
     M["Bank walk ungated"] = sub("mf", "  if (s->bank_on) mf_walk_bank(s, MF_MODE_COLLECT);", "  mf_walk_bank(s, MF_MODE_COLLECT);")
@@ -141,15 +142,17 @@ def checks_l3b(T):
     ck("L3b: only sv_commit touches the bitmap, the count and the owner arrays",
        st.count("mirage_bm_add(") == 1 and "mirage_bm_add(" in cm and "s->bm" not in sr + se + sc + fl
        and "own_kind[i] =" not in sr + se and "s->count" not in sr + se + sc + fl)
-    ck("L3b: the folder is the open save's (app_current_save_path), never g_cwd",
-       "app_current_save_path()" in body("sv_dirname", sav) and "g_cwd" not in st)
-    ck("L3b: cap 24 files (SV_MAX_FILES, in the count loop)", re.search(r"#define SV_MAX_FILES 24\b", st) is not None
-       and "n < SV_MAX_FILES && sv_next(" in body("sv_count", sav))
-    el = body("sv_eligible", sav)
-    ck("L3b: Gen-3 size gate (>= 0x1C000: Game Boy saves skipped)", re.search(r"#define SV_MIN_SIZE\s+0x1C000u", st) is not None
-       and "c->fi.fsize < SV_MIN_SIZE) return false;" in el)
-    ck("L3b: only .sav files", '".sav"' in el)
-    ck("L3b: the open save is skipped by path", re.search(r"return !\(open_path && sv_ci_eq\(c->path, open_path\)\);", el) is not None)
+    ck("L3b (B518): the open save's path goes to mft_begin in mf_sav_list; no g_cwd in sav or tree",
+       re.search(r"mft_begin\(&s->walk, &s->list, app_current_save_path\(\)\)", body("mf_sav_list", sav)) is not None
+       and "g_cwd" not in st and "g_cwd" not in strip(T["tree"]))
+    ck("L3b (B518): the list cap is MFT_MAX 32 and the walk loop is bounded by it",
+       re.search(r"#define MFT_MAX 32\b", strip(T["treeh"])) is not None and re.search(r"i < s->list\.n && i < MFT_MAX; i\+\+\) \{\s*const char\* p", wk) is not None)
+    tr = T["tree"]
+    ck("L3b (B518): Gen-3 size gate (>= 0x1C000: Game Boy saves skipped), in mf_tree.c",
+       re.search(r"#define T_MIN_SIZE\s+0x1C000u", tr) is not None and "w->fi.fsize < T_MIN_SIZE) return false;" in body("t_file_ok", tr))
+    ck("L3b (B518): only .sav files, in mf_tree.c", 't_ends(nm, n, ".sav")' in body("t_file_ok", tr))
+    ck("L3b (B518): the open save is skipped by path, in mf_tree.c",
+       "!t_ci_eq(w->dir, w->open_path) && !t_listed(L, w->dir)" in body("t_candidate", tr))
     ck("L3b: nothing is allocated outside the arena (no static storage, no malloc)", not re.search(r"\b(malloc|calloc|realloc)\(", st))
     return out
 
@@ -161,11 +164,11 @@ def mutants_l3b(T):
     M = {}
     M["L3b write: f_unlink in sv_file"] = sub("sav", "  (void)f_close(&s->sav.f);", "  (void)f_close(&s->sav.f);\n  (void)f_unlink(s->sav.path);")
     M["L3b write: FA_WRITE open"] = sub("sav", "f_open(&s->sav.f, s->sav.path, FA_READ)", "f_open(&s->sav.f, s->sav.path, FA_READ | FA_WRITE)")
-    M["L3b write: f_mkdir in the walk"] = sub("sav", "  total = sv_count(", "  (void)f_mkdir(\"/x\");\n  total = sv_count(")
+    M["L3b write: f_mkdir in the walk"] = sub("sav", "  int total = 0, k = 0,", "  (void)f_mkdir(\"/x\");\n  int total = 0, k = 0,")
     M["L3b draw: ui_text in sv_section"] = sub("sav", "  if (!ss_section_ok(s->work)) return false;", "  ui_text(0, 0, 0, \"x\");\n  if (!ss_section_ok(s->work)) return false;")
     M["L3b draw: siprintf in sv_rec"] = sub("sav", "  uint16_t key;\n  uint8_t* st = sv_stage(s);", "  uint16_t key; char q[4]; siprintf(q, \"%d\", box);\n  uint8_t* st = sv_stage(s);")
-    M["L3b draw: progress between open and close"] = sub("sav", "  ok = sv_scan(s, mode, &nk);", "  sv_progress(&s->sav, 1, 1);\n  ok = sv_scan(s, mode, &nk);")
-    M["L3b draw: progress inside sv_scan"] = sub("sav", "  int slot = ss_pick_slot(c->ft);", "  sv_progress(c, 1, 1);\n  int slot = ss_pick_slot(c->ft);")
+    M["L3b draw: progress between open and close"] = sub("sav", "  ok = sv_scan(s, mode, &nk);", "  sv_progress(0, 1, 1);\n  ok = sv_scan(s, mode, &nk);")
+    M["L3b draw: progress inside sv_scan"] = sub("sav", "  int slot = ss_pick_slot(c->ft);", "  sv_progress(0, 1, 1);\n  int slot = ss_pick_slot(c->ft);")
     M["L3b commit unconditional"] = sub("sav", "  if (ok) sv_commit(s, mode, nk);", "  sv_commit(s, mode, nk);")
     M["L3b commit before the close"] = sub("sav", "  ok = sv_scan(s, mode, &nk);\n  (void)f_close(&s->sav.f);\n  if (ok) sv_commit(s, mode, nk);",
                                            "  ok = sv_scan(s, mode, &nk);\n  if (ok) sv_commit(s, mode, nk);\n  (void)f_close(&s->sav.f);")
@@ -173,13 +176,14 @@ def mutants_l3b(T):
     M["L3b sv_scan ignores a failed section"] = sub("sav", "    if (!sv_section(s, mode, nk, slot, sv_id(k))) return false;", "    (void)sv_section(s, mode, nk, slot, sv_id(k));")
     M["L3b bitmap written straight from sv_rec"] = sub("sav", "  if (mode == MF_MODE_COLLECT) {\n    if (*nk >= SV_MAX_KEYS) return;", "  if (mode == MF_MODE_COLLECT) {\n    (void)mirage_bm_add(s->bm, key);\n    if (*nk >= SV_MAX_KEYS) return;")
     M["L3b owner set straight from sv_rec"] = sub("sav", "    e[0] = 1; e[1] = (uint8_t)box;", "    s->own_kind[i] = MF_OWN_SAV;\n    e[0] = 1; e[1] = (uint8_t)box;")
-    M["L3b folder from g_cwd"] = sub("sav", "const char* p = app_current_save_path();\n  int last", "const char* p = g_cwd;\n  int last")
-    M["L3b cap 240"] = sub("sav", "#define SV_MAX_FILES 24", "#define SV_MAX_FILES 240")
-    M["L3b cap loop unbounded"] = sub("sav", "while (n < SV_MAX_FILES && sv_next(c)) n++;", "while (sv_next(c)) n++;")
-    M["L3b GB size gate lowered"] = sub("sav", "#define SV_MIN_SIZE  0x1C000u", "#define SV_MIN_SIZE  0x1000u")
-    M["L3b GB size gate removed"] = sub("sav", "  if (c->fi.fsize < SV_MIN_SIZE) return false;", "")
-    M["L3b open save not skipped"] = sub("sav", "return !(open_path && sv_ci_eq(c->path, open_path));", "return open_path != 0;")
-    M["L3b any extension"] = sub("sav", 'sv_ci_eq(nm + n - 4u, ".sav")', 'sv_ci_eq(nm + n - 4u, nm + n - 4u)')
+    M["L3b folder from g_cwd"] = sub("sav", "mft_begin(&s->walk, &s->list, app_current_save_path())", "mft_begin(&s->walk, &s->list, g_cwd)")
+    M["L3b folder path dropped"] = sub("sav", "mft_begin(&s->walk, &s->list, app_current_save_path())", "mft_begin(&s->walk, &s->list, 0)")
+    M["L3b cap 64"] = sub("treeh", "#define MFT_MAX 32", "#define MFT_MAX 64")
+    M["L3b walk loop unbounded"] = sub("sav", "i < s->list.n && i < MFT_MAX; i++) {\n    const char* p", "i < s->list.n; i++) {\n    const char* p")
+    M["L3b GB size gate lowered"] = sub("tree", "#define T_MIN_SIZE   0x1C000u", "#define T_MIN_SIZE   0x1000u")
+    M["L3b GB size gate removed"] = sub("tree", " || w->fi.fsize < T_MIN_SIZE) return false;", ") return false;")
+    M["L3b open save not skipped"] = sub("tree", "!t_ci_eq(w->dir, w->open_path) && !t_listed", "1 && !t_listed")
+    M["L3b any extension"] = sub("tree", "return n >= 5u && t_ends(nm, n, \".sav\");", "return n >= 5u;")
     return M
 
 
