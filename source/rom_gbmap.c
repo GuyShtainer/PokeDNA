@@ -1004,6 +1004,25 @@ static bool gw_step(GbWalk* w, const RomGbMap1X* x, const uint8_t* b, uint32_t i
   return !w->dirty;
 }
 
+/* Yellow's bank-switch hop: a gift body far from the text pointer is reached as `text_asm; ld b,bank; ld hl,body; call Bankswitch;
+ * jp TextScriptEnd`. Follows exactly one hop: Bankswitch's own 20-byte body (the three hLoadedROMBank bytes are wildcards) + its `jp hl`
+ * (E9) must match, the tail must be TextScriptEnd, the bank must exist and hl must lie in the switchable window. On true, *base / *off
+ * are the far body's address and file offset. The bank and hl checks also fail closed through rdx bounds. */
+static __attribute__((noinline)) bool gw_tramp(const RomGbMap1X* x, const uint8_t* b, uint16_t* base, uint32_t* off) {
+  static const uint8_t k_bs[20] = {0xF0, 0, 0xF5, 0x78, 0xE0, 0, 0xEA, 0x00, 0x20, 0xCD, 0x98, 0x3E, 0xC1, 0x78, 0xE0, 0, 0xEA, 0x00, 0x20, 0xC9};
+  uint8_t s[21];
+  uint16_t tgt = rd16(b + 7), hl = rd16(b + 4);
+  if (tgt >= GB_WIN_LO || !rdx(x, tgt, s, sizeof s)) return false;
+  for (uint32_t k = 0; k < sizeof k_bs; k++) if (k != 1u && k != 5u && k != 15u && s[k] != k_bs[k]) return false;
+  if (rd16(s + 10) != (uint16_t)(tgt + 20u) || s[20] != 0xE9u) return false;
+  if (b[2] == 0u || b[2] >= x->size / GB_BANK || hl < GB_WIN_LO || hl > 0x7FFFu) return false;
+  if (!gw_probe(x, rd16(b + 10), true)) return false;
+  uint32_t o = fileoff(b[2], hl);
+  if (o >= x->size) return false;
+  *base = hl; *off = o;
+  return true;
+}
+
 bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, const GbGive1* gv, GbGift1* out) {
   uint8_t b[GW_WIN];
   GbWalk w;
@@ -1016,8 +1035,16 @@ bool rgm1x_gift(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, c
   uint32_t off = fileoff(hdr->bank, w.base);
   uint32_t wl = off < x->size && x->size - off < GW_WIN ? x->size - off : GW_WIN;   /* one bounded window */
   if (off >= x->size || w.base < 0x0100u || !rdx(x, off, b, wl) || b[0] != 0x08u) return false;
+  uint32_t i = 1;                                                             /* the walk starts after the text_asm byte */
+  if (b[1] == 0x06u && b[3] == 0x21u && b[6] == 0xCDu && b[9] == 0xC3u) {     /* Yellow's bank-switch hop: walk the far body from its first byte */
+    if (!gw_tramp(x, b, &w.base, &off)) return false;
+    wl = x->size - off < GW_WIN ? x->size - off : GW_WIN;
+    if (wl > 0x8000u - w.base) wl = 0x8000u - w.base;
+    if (!rdx(x, off, b, wl)) return false;
+    i = 0;
+  }
   bool end = false;
-  for (uint32_t i = 1; i < wl && !end; ) {                                    /* every step advances by >= 1 */
+  for (; i < wl && !end; ) {                                    /* every step advances by >= 1 */
     uint8_t len = sm83_len(b[i]);
     if (len == 0u || i + len > wl) return false;
     for (uint32_t k = 1; k < len; k++) if (w.tgt[(i + k) >> 3] & (1u << ((i + k) & 7u))) return false;   /* a branch into the middle of an instruction */

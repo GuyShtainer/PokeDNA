@@ -331,7 +331,9 @@ bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, GbGi
 /* B514-G1 (S2): a text script that is a clean one-time gift. flag = the event bit tested and set (below ROM_GBMAP1_EVENT_BITS),
  * kind = GBGIFT1_ITEM / GBGIFT1_MON, item = the b register at the call (item id / species), qty = c (count / level).
  * `text_id` = an object's text id (1-based, rgm1_object_text); gv = rgm1x_give_locate's result.
- * The walker reads one <= 96 B window of the script and returns false for anything it cannot explain (dirty or unfinished). */
+ * The walker reads one <= 96 B window of the script and returns false for anything it cannot explain (dirty or unfinished).
+ * Yellow's `text_asm; ld b,bank; ld hl,body; call Bankswitch; jp TextScriptEnd` hop is followed once (gw_tramp); its bank and hl
+ * checks fail closed through rdx bounds as well, so they are not mutant-pinned. */
 #define GBGIFT1_ITEM 0u
 #define GBGIFT1_MON  1u
 typedef struct { uint16_t flag; uint8_t kind; uint8_t item; uint8_t qty; uint8_t toggles; } GbGift1;   /* toggles = the object hide/show predefs the walk ran */
