@@ -29,6 +29,9 @@ FRAMES = {
     "gv_toggles":              ("rom_gbmap", 64),     # B514-G1: the predef-table walk behind the toggles mask
     "ml_twins":                ("pdna_maplist", 416), # B520-A: the 64-hash twin pass, measured 384 B, kept noinline (+32)
     "pnl_slfill":              ("pdna_maplist", 88),  # B520-A: the cursor row's name refill, measured 56 B (+32)
+    "pnl_slide":               ("pdna_maplist", 56),  # B520-FIX: the Gen-3 one-row slide step, measured 48 B (+8) (the as-built review measured 56 before the Mode-3 arm went)
+    "gml_place":               ("pdna_gbmaplist", 48),   # B520-FIX: the bounded place copy (local t[24] + memcpy), measured 40 B (+8)
+    "g1l_place":               ("pdna_gbmaplist1", 48),  # B520-FIX: as gml_place, measured 40 B (+8)
     "trainer_entry":           ("rom_script", 160),   # the noinline callee: its frame must be a real one, not 0 (inlined) and bounded
 }
 # (a, b, strict ceiling): frame(a) + frame(b) must be < ceiling
