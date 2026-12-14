@@ -64,6 +64,7 @@ static void menu_row(int i, int y, bool sel, void* vc) {
 /* B520: number the twins of the open list (same name and place): one pass over row_text, hashed, ords packed into m->twin. Called
  * exactly twice (maplist_panel, list_screens), never per row; noinline so its 64-hash array is not charged to the callers. */
 static __attribute__((noinline)) void ml_twins(MlScreen* m, int n) {
+  if (n > ML_TWIN_MAX) { memset(m->twin, 0, sizeof m->twin); return; }   /* more rows than the hash array: no twin marks, never stale ones */
   uint32_t h[ML_TWIN_MAX];
   char name[24], place[24], st[2];
   name[0] = 0; place[0] = 0; st[0] = 0;
