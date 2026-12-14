@@ -60,6 +60,13 @@ def pins(src):
     lay = (Path(src) / "pdna_layout.h").read_text()
     check("PDNA_A2_SLIDE_PAUSE     60" in lay and "PDNA_A2_SLIDE_STEP      12" in lay and "PDNA_A2_NAME            9 " in lay, "layout: name 9, pause 60, step 12")
     check("uint8_t      twin[ML_TWIN_MAX / 2];" in ml and ml.index("twin[ML_TWIN_MAX / 2]") > ml.index("started;"), "MlScreen.twin sits at the end")
+    # B520 finisher: gml_place / gml_name (siprintf ignores the cap) must format into a local and copy at most cap - 1, or a 4-byte caller
+    # buffer ("10.15" is 6 bytes) smashes the panel's saved registers on the Game Boy views (the DOWN-key hang)
+    gm = (Path(src) / "pdna_gbmaplist.c").read_text()
+    gp = fn_body(gm, "static void gml_place(")
+    gn = fn_body(gm, "static void gml_name(")
+    check("siprintf(dst" not in gp and "siprintf(t, k_gml_place_fmt" in gp and "strncpy(dst, t, (size_t)cap - 1)" in gp, "gml_place formats into a local, copies cap - 1")
+    check("siprintf(dst" not in gn and gn.count("siprintf(t,") == 3 and "strncpy(dst, t, (size_t)cap - 1)" in gn, "gml_name formats into a local, copies cap - 1")
     return f
 
 
@@ -82,6 +89,8 @@ MUT = [
  ("p offset not reset on cursor move", "pdna_maplist.c", "          pnl_slfill(m, cur, n, &sl);\n", "", "src"),
  ("s Mode-3 slide does not set the window", "pdna_maplist.c", "    m->sl1 = (uint8_t)(sl->off + 1);\n", "", "src"),
  ("q guard removed", "pdna_maplist.c", "!flashcartio_is_reading && sl.len > sl.fld", "sl.len > sl.fld", "src"),
+ ("t gml_place writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_place_fmt", "siprintf(dst, k_gml_place_fmt", "src"),
+ ("u gml_name person writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_person_fmt", "siprintf(dst, k_gml_person_fmt", "src"),
  ("r redraw every frame", "pdna_maplist.c", "if (o != sl.off) { sl.off = o;", "if (1) { sl.off = o;", "src"),
 ]
 CC = {
