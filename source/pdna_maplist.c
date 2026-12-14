@@ -422,6 +422,31 @@ static __attribute__((noinline)) int pnl_swkind(const MlScreen* m, int k) {
   return m->ops->sw_kind ? m->ops->sw_kind(m->ctx, m->list, k, &sh) : -1;
 }
 
+/* B520-FIX2: the Game Boy Mode-3 views slide too. Their text shares the map's bitmap, so a slide step must put the cursor row's name
+ * field back to the exact backdrop before the new window is inked. pnl_row snapshots that field (9 cells x 8 rows = 1,152 B) into
+ * VRAM 0x06013B00..0x06013F7F, AFTER the erase drew the backdrop and BEFORE the name ink. The hole: Mode 3's framebuffer ends at
+ * 0x06012BFF, lzblob.c's LZBLOB_STAGE holds 0x06012C00..0x06013AFF (3,840 B, bag / card / Pokeblock screens only, never with the
+ * map list up), lib/flashcartio.h uses 0x06013000 at BOOT only, bitmap-mode OBJ tiles start at 0x06014000 (map_gfx.c VRAM_MT_LIMIT).
+ * EWRAM is untouched (656 free, floor 600). */
+#define ML_SLIDE_STAGE_OFF 0x13B00u
+#define ML_SLIDE_STAGE ((uint16_t*)(MEM_VRAM + ML_SLIDE_STAGE_OFF))
+#define ML_SLIDE_PX    (PDNA_A2_NAME * 8)                     /* the name field: cells 1..9, 72 px wide */
+#define ML_SLIDE_BYTES (ML_SLIDE_PX * 8 * 2)                  /* x 8 rows x 2 B = 1,152 */
+_Static_assert(ML_SLIDE_STAGE_OFF + ML_SLIDE_BYTES <= 0x14000u, "the slide stage must end below the bitmap-mode OBJ tiles at 0x06014000");
+_Static_assert(ML_SLIDE_STAGE_OFF >= 0x12C00u + 3840u, "the slide stage must start above lzblob's LZBLOB_STAGE (0x12C00 + 3,840 B)");
+
+/* The cursor row's name field: framebuffer -> stage (snap), stage -> framebuffer (unsnap). Plain halfword copies (VRAM). */
+static __attribute__((noinline)) void pnl_snap(int pos) {
+  if (pos < 0 || pos >= PNL_ROWS) return;
+  const uint16_t* fb = (const uint16_t*)MEM_VRAM + (PDNA_A2_ROW0 + pos) * 8 * 240 + 8;
+  for (int y = 0; y < 8; y++) memcpy16(ML_SLIDE_STAGE + y * ML_SLIDE_PX, fb + y * 240, ML_SLIDE_PX / 2);
+}
+static __attribute__((noinline)) void pnl_unsnap(int pos) {
+  if (pos < 0 || pos >= PNL_ROWS) return;
+  uint16_t* fb = (uint16_t*)MEM_VRAM + (PDNA_A2_ROW0 + pos) * 8 * 240 + 8;
+  for (int y = 0; y < 8; y++) memcpy16(fb + y * 240, ML_SLIDE_STAGE + y * ML_SLIDE_PX, ML_SLIDE_PX / 2);
+}
+
 static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEnv* env, int pos, int k, int n, bool sel) {
   const int cy = PDNA_A2_ROW0 + pos;
   char name[24], place[4], state[16], out[MLF_LINE];
@@ -434,6 +459,7 @@ static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEn
   mlf_row(out, (int)sizeof out, name, word, mlf_twin_get(m->twin, k), -1);
   pnl_put(env, m->ctx, 0, cy, sel ? ">" : "\x7f", 1, sel ? MLF_C_AMBER : col);
   out[PDNA_A2_STATE_COL - 1] = 0;
+  if (sel && env->erase) pnl_snap(pos);          /* B520-FIX2: backdrop only, before the name ink */
   pnl_put(env, m->ctx, 1, cy, out + 1, PDNA_A2_NAME + 1, sel ? MLF_C_AMBER : MLF_C_WHITE);
   pnl_put(env, m->ctx, PDNA_A2_STATE_COL, cy, word, PDNA_A2_STATE, col);
 }
@@ -524,11 +550,11 @@ static void pnl_all(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int t
   pnl_lines(m, env, pp, top, cur, n);
 }
 
-/* One slide step (Gen 3 only: a transparent text layer): only the cursor row's name cells 1..9 are rewritten (space padded).
- * The Game Boy Mode-3 views keep the static cut: their text shares the map's bitmap, their erase is whole-screen only, and a
- * single-row restore needs a 1,152 B backdrop snapshot that the EWRAM/stack floors do not leave (B520-FIX NIGHT DECISION). */
+/* One slide step: only the cursor row's name cells 1..9 are rewritten (space padded). Gen 3 (a transparent text layer) overwrites
+ * itself; a Game Boy Mode-3 view (env->erase) first puts the field's backdrop back from the VRAM stage (no erase, no repaint). */
 static __attribute__((noinline)) void pnl_slide(const MlScreen* m, const MlPanelEnv* env, int pos, const PnlSlide* sl) {
   char cells[PDNA_A2_NAME + 1];
+  if (env->erase) pnl_unsnap(pos);
   (void)mlf_name_cells(cells, (int)sizeof cells, sl->nm, sl->ord, PDNA_A2_NAME, sl->off);
   pnl_put(env, m->ctx, 1, PDNA_A2_ROW0 + pos, cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
 }
@@ -650,7 +676,7 @@ int maplist_panel(const MlOps* ops, void* ctx, const MlPanelEnv* env) {
     pnl_all(m, env, pnl_place(env, ctx), top, cur, n);
     for (uint32_t fcount = 0; fcount < 0x7fffffffu; fcount++) {
       pnl_vsync(env, ctx);
-      if (!env->erase && !flashcartio_is_reading && sl.len > sl.fld) {          /* B520: the cursor row's long name slides back and forth */
+      if (!flashcartio_is_reading && sl.len > sl.fld) {          /* B520: the cursor row's long name slides back and forth */
         sl.t++;
         const int o = mlf_slide_off(sl.len, sl.fld, sl.t, PDNA_A2_SLIDE_PAUSE, PDNA_A2_SLIDE_STEP);
         if (o != sl.off) { sl.off = o; pnl_slide(m, env, cur - top, &sl); }
