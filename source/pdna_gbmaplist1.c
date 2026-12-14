@@ -237,6 +237,7 @@ static int g1l_sw_kind(void* vc, int list, int k, int* shared) {
   if (k < 0 || k >= c->ln || !shared) return -1;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   *shared = (int)r->shared;
+  if (ML_ROW_CLASS(r) == ML_C_GIFT) return gbml1_row_kind(c->g, c->x, &c->L, r);   /* B514-G2: a giver row re-walks its script (Gen 2 twin: gml_sw_kind) */
   return ml_sw_kind(list, ML_ROW_CLASS(r), g1l_rowflag(c, r));
 }
 
@@ -258,6 +259,7 @@ static bool g1l_flip(void* vc, int list, int k) {
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   if (ML_ROW_CLASS(r) == ML_C_FIXED) return false;         /* B2: a FIXED row has no flag (region UNKNOWN, flag 0): never a toggle / event bit 0 */
   if (!g1l_known(r)) return false;                         /* "?": no flag was located, nothing to switch */
+  if (ML_ROW_CLASS(r) == ML_C_GIFT && gbml1_row_kind(c->g, c->x, &c->L, r) >= ML_SW_EXPLAIN_FROM) return false;   /* B514-G2: the gift is re-checked here, not trusted from the dialog */
   unsigned fs = ML_ROW_FS(r);
   if (!g1l_region_ok(c, fs)) {
     msg_wait(k_g1l_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);

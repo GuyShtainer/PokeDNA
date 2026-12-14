@@ -7,6 +7,10 @@
  * region bits, an independent brute-force recount of `shared`, the overflow guard and the layout guards.
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist1_test.c source/gb_maplist1.c source/rom_gbmap.c source/obj_group.c source/obj_role.c \
+ *      source/gb_bag.c source/gb_item_names.c source/gb_fields.c source/gb_session.c source/gb_edit.c \
+ *      source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c \
+ *      source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c \
+ *      source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c \
  *      -o /tmp/hgbml1 && /tmp/hgbml1
  */
 #include <stdio.h>
@@ -52,11 +56,12 @@ typedef struct {
   uint16_t give_item, give_mon, give_predef;   /* B514-G1: the .sym addresses of GiveItem / GivePokemon / Predef (pokered.sym 3e2e/3e48/3e6d, pokeyellow.sym 3e3f/3e59/3eb4) */
   int g_clean, g_plain, g_key, g_hm, g_mon;      /* B514-G1 R2: the clean one-time-gift walks over every NPC object, by class */
   const char* oracle;   /* the decomp's event_constants.asm (EVENT_GOT_* = the flag oracle) */
-  uint32_t xhash;       /* B514-G1: FNV-1a of every extras row (all maps), captured at a014e366 before the frame change */
+  int k_once, k_mon, k_no;   /* B514-G2: the GIFT extras rows over every map, by gbml1_gift_class kind */
+  uint32_t xhash;       /* B514-G1: FNV-1a of every extras row (all maps), captured at a014e366; re-pinned B514-G2 (GIFT rows replace their FIXED ones) */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 0x978d260cu },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 10, 6, 1, 3, 0, "pokeyellow", 0x5e05b33du },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 10, 6, 1, 3, 0, "pokeyellow", 5, 0, 3, 0xe48bf909u },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -357,7 +362,7 @@ static void test_game(const Want* w) {
 
   /* B509-L2: this map's extras: a toggle-less object that is no trainer and no real item ball -> a FIXED row, region UNKNOWN, flag 0 */
   {
-    int total = 0, bad = 0, more_all = 0, nrows0 = (int)L.nrows;
+    int total = 0, bad = 0, more_all = 0, nrows0 = (int)L.nrows, ngift = 0, kc[13] = { 0 }, bad_gift = 0, r1_ok = 0, hm_ok = 0;
     uint32_t xh = 2166136261u;
     for (int mi = 0; mi < (int)L.nmaps; mi++) {
       int more = -1, ne = gbml1_map_extras(&g, &x, &L, mi, &more);
@@ -367,6 +372,17 @@ static void test_game(const Want* w) {
       bool have = rgm1_header(&g, L.maps[mi].num, &h) && rgm1_objects(&g, &h, &ob);
       for (int k = 0; k < ne; k++) {
         const MlRow* r = &L.rows[nrows0 + k];
+        if (ML_ROW_CLASS(r) == ML_C_GIFT) {   /* B514-G2: a clean giver: the event region, its own flag, row_kind = the class the walk gives */
+          GbGift1 gf; uint8_t tid; int rk = gbml1_row_kind(&g, &x, &L, r);
+          ngift++; if (rk >= 0 && rk < 13) kc[rk]++;
+          { MlRow fr = *r; fr.flag = (uint16_t)(r->flag ^ 1u); if (gbml1_row_kind(&g, &x, &L, &fr) != ML_SW_NO_GIFT) bad_gift++; }   /* a flag that is not the walk's -> NO_GIFT */
+          if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || ML_ROW_FS(r) != GBML1_FS_EVENT || r->map != mi || r->flag >= ROM_GBMAP1_EVENT_BITS || !have ||
+              !rgm1_object_text(&g, &h, (uint8_t)r->idx, &tid) || !rgm1x_gift(&x, &h, tid, &L.give, &gf) || gf.flag != r->flag || gbml1_gift_class(&gf) != rk) bad_gift++;
+          else {
+            if (L.maps[mi].num == 12 && r->idx == 0 && r->flag == 960 && rk == ML_SW_GIFT_ONCE && gf.item == 0x14u) r1_ok = 1;
+            if (rk == ML_SW_NO_GIFT && gf.kind == GBGIFT1_ITEM && gf.item >= 0xC4u && gf.item <= 0xC8u) hm_ok++;
+          }
+        } else
         if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || ML_ROW_CLASS(r) != ML_C_FIXED || ML_ROW_FS(r) != GBML1_FS_UNKNOWN || r->flag != 0 || r->map != mi) bad++;
         if (!have || r->idx >= ob.nobjs || ob.obj[r->idx].kind == GBMAP1_OBJ_TRAINER ||
             (ob.obj[r->idx].kind == GBMAP1_OBJ_ITEM && ob.obj[r->idx].raw[6] != 0) ||
@@ -386,10 +402,15 @@ static void test_game(const Want* w) {
       total += ne;
     }
     printf("  [%s] extras hash 0x%08x\n", who, (unsigned)xh);
-    chk(who, "extras rows + left-out counts identical to the a014e366 baseline (hash)", xh == w->xhash);
-    printf("  [%s] FIXED extras over all maps: %d (left out %d)\n", who, total, more_all);
+    chk(who, "extras rows + left-out counts pinned (hash; re-pinned at B514-G2: the clean givers are GIFT rows now, the total is unchanged)", xh == w->xhash);
+    printf("  [%s] extras (GIFT + FIXED) over all maps: %d (left out %d)\n", who, total, more_all);
     chk(who, "extras: FIXED, region UNKNOWN, flag 0, no toggle, no trainer, no ball, group from the sprite", bad == 0);
-    chk(who, "extras total pinned", total == w->fixed);
+    printf("  [%s] GIFT extras rows %d: ONCE %d MON %d NO_GIFT %d (HM giver rows %d, Route 1 youngster %d)\n", who, ngift, kc[ML_SW_GIFT_ONCE], kc[ML_SW_GIFT_MON], kc[ML_SW_NO_GIFT], hm_ok, r1_ok);
+    chk(who, "gift rows: every one re-walks clean with its own flag and row_kind = the walk's class", bad_gift == 0 && ngift == kc[ML_SW_GIFT_ONCE] + kc[ML_SW_GIFT_MON] + kc[ML_SW_NO_GIFT]);
+    chk(who, "gift rows by kind pinned", kc[ML_SW_GIFT_ONCE] == w->k_once && kc[ML_SW_GIFT_MON] == w->k_mon && kc[ML_SW_NO_GIFT] == w->k_no);
+    chk(who, "Route 1 youngster (Red: map 12 obj 0) = GIFT, flag 960, GIFT_ONCE, Potion", r1_ok == (yellow ? 0 : 1));
+    chk(who, "an HM giver row is NO_GIFT", hm_ok >= 1);
+    chk(who, "extras total (GIFT + FIXED) = the baseline FIXED count: a giver replaces its FIXED row", total == w->fixed);
     chk(who, "extras leave the header's rows alone", (int)L.nrows == nrows0);
   }
 

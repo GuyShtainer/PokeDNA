@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # function name -> (source file stem, max frame bytes)
 FRAMES = {
     "rom_script_trainer_refs": ("rom_script", 160),
+    "gbml1_row_kind":          ("gb_maplist1", 160),  # B514-G2: re-reads header + object text + the walk; no GbMap1Objects
     "gbml1_map_extras":        ("gb_maplist1", 160),  # B514-G1 F10: was ~504 B with GbMap1Objects + the toggle array as locals
     "rgm1x_gift":              ("rom_gbmap", 224),    # B514-G1: the one-time-gift script walker (strict rules, Revision 2)
     "rgm1x_give_locate":       ("rom_gbmap", 112),    # B514-G1: GiveItem / GivePokemon / Predef locators + the toggles mask
