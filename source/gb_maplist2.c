@@ -136,6 +136,10 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
   return true;
 }
 
+/* B514-F: the tally needs one byte per key out of the two borrowed index arrays, and the visit mask one bit per key. */
+_Static_assert(GBML2_MIN_ROWS * 4u >= GBML2_KEYS, "tally_shared: lrows+idx must hold GBML2_KEYS bytes");
+_Static_assert(ML_MASK_BYTES * 8u >= GBML2_KEYS, "the visit mask must hold GBML2_KEYS bits");
+
 /* shared = other rows carrying the same flag. The per-flag tally borrows the two index arrays (>= 2 KB for 512+ rows). */
 static void tally_shared(GbMl2* L) {
   uint8_t* cnt = (uint8_t*)(void*)L->lrows;

@@ -281,8 +281,8 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
     chk(name, "mask export counts past cap", gbml2_mask_export(mk, out, 2) == 4);
   }
   /* overflow: a buffer whose row capacity (512) is smaller than the ROM's rows says so and writes nothing past it */
-  static uint8_t small[14u * 520u + 1500u + 64u] __attribute__((aligned(4)));
-  uint32_t scap = 14u * 520u + 1200u + 300u + 8u;
+  static uint8_t small[14u * GBML2_MIN_ROWS + 1500u + 64u] __attribute__((aligned(4)));
+  uint32_t scap = 14u * GBML2_MIN_ROWS + 1200u + 300u + 8u;
   memset(small, 0xC3, sizeof small);
   GbMl2 S;
   chk(name, "small layout", gbml2_layout(&S, small, scap));
@@ -351,6 +351,86 @@ static void test_keys(const char* sav, const char* name, GbGame game, uint32_t d
   chk(name, "editable: every event key; daily keys on both (Gold measured 2026-12-10, Crystal earlier)", gbml2_key_editable(game, 5) && gbml2_key_editable(game, GBML2_DAILY_BASE));
 }
 
+/* B514-F: the fruit-tree keys (2064..2095) over a REAL save. get = tree bit AND wDailyFlags1 bit 4; set true resets first when bit 4 is
+ * clear (zero the 4 tree bytes, set bit 4); set false clears the tree bit only. Measured offsets: Gold 0x27D9, Crystal 0x27B5. */
+static void fk_state(uint32_t daily_off, uint32_t tree_off, bool bit4, uint32_t tree) {
+  k_img[daily_off] = (uint8_t)(bit4 ? (k_img[daily_off] | 0x10u) : (k_img[daily_off] & ~0x10u));
+  for (int i = 0; i < 4; i++) k_img[tree_off + i] = (uint8_t)(tree >> (8 * i));
+}
+static uint32_t fk_tree(uint32_t tree_off) {
+  return (uint32_t)k_img[tree_off] | (uint32_t)k_img[tree_off + 1] << 8 | (uint32_t)k_img[tree_off + 2] << 16 | (uint32_t)k_img[tree_off + 3] << 24;
+}
+static void test_fruit_keys(const char* sav, const char* name, GbGame game, uint32_t daily_off, uint32_t tree_off) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, sav);
+  FILE* f = fopen(path, "rb");
+  if (!f) { printf("  [%s] fruit keys SKIP (no save)\n", name); return; }
+  uint32_t n = (uint32_t)fread(k_img, 1, sizeof k_img, f); fclose(f);
+  memcpy(k_orig, k_img, n);
+  GbSession s;
+  if (gbs_open(&s, k_img, n, k_scr, sizeof k_scr) != GBS_OK) { chk(name, "fruit keys: gbs_open", 0); return; }
+  chk(name, "fruit field offset/len (measured 2026-12-14)", gbf_off(game, GBF_FRUIT_TREES_G2) == tree_off && gbf_len(game, GBF_FRUIT_TREES_G2) == 4);
+  chk(name, "key_field per range", gbml2_key_field(0) == GBF_EVENT_FLAGS_BASE_G2 && gbml2_key_field(2047) == GBF_EVENT_FLAGS_BASE_G2 &&
+      gbml2_key_field(2048) == GBF_DAILY_FLAGS_G2 && gbml2_key_field(2063) == GBF_DAILY_FLAGS_G2 &&
+      gbml2_key_field(2064) == GBF_FRUIT_TREES_G2 && gbml2_key_field(2095) == GBF_FRUIT_TREES_G2 &&
+      gbml2_key_field(GBML2_KEYS) == GBF_FIELD_COUNT && gbml2_key_field(0xFFFF) == GBF_FIELD_COUNT);
+  chk(name, "fruit key space is 2064..2095, 32 keys", GBML2_FRUIT_BASE == 2064 && GBML2_FRUIT_BITS == 32 && GBML2_KEYS == 2096);
+  const uint16_t K = (uint16_t)(GBML2_FRUIT_BASE + 5);   /* tree 6 */
+  /* truth table of get over (bit 4) x (tree bit) */
+  fk_state(daily_off, tree_off, true, 1u << 5);
+  chk(name, "get: bit4 set, tree bit set -> true", gbml2_key_get(&s, game, K));
+  fk_state(daily_off, tree_off, true, 0);
+  chk(name, "get: bit4 set, tree bit clear -> false", !gbml2_key_get(&s, game, K));
+  fk_state(daily_off, tree_off, false, 1u << 5);
+  chk(name, "get: bit4 clear, tree bit set (stale) -> false", !gbml2_key_get(&s, game, K));
+  fk_state(daily_off, tree_off, false, 0);
+  chk(name, "get: bit4 clear, tree bit clear -> false", !gbml2_key_get(&s, game, K));
+  /* set over the 4 start states x {true,false} */
+  for (int b4 = 0; b4 < 2; b4++) for (int tb = 0; tb < 2; tb++) for (int v = 0; v < 2; v++) {
+    memcpy(k_img, k_orig, n);
+    fk_state(daily_off, tree_off, b4, tb ? (1u << 5) : 0);
+    uint32_t t0 = fk_tree(tree_off);
+    (void)t0;
+    GbsStatus st = gbml2_key_set(&s, game, K, v);
+    char what[96]; snprintf(what, sizeof what, "set(%d) from bit4=%d tree=%d ok and reads back", v, b4, tb);
+    chk(name, what, st == GBS_OK && gbml2_key_get(&s, game, K) == (bool)v);
+    if (v) {
+      snprintf(what, sizeof what, "set(true) from bit4=%d tree=%d leaves bit 4 set and only tree 6 picked", b4, tb);
+      chk(name, what, (k_img[daily_off] & 0x10u) && fk_tree(tree_off) == (b4 ? ((tb ? 1u << 5 : 0) | (1u << 5)) : (1u << 5)));
+    } else {
+      snprintf(what, sizeof what, "set(false) from bit4=%d tree=%d clears the tree bit and leaves bit 4 alone", b4, tb);
+      chk(name, what, fk_tree(tree_off) == 0 && ((k_img[daily_off] & 0x10u) != 0) == (bool)b4);
+    }
+  }
+  /* the stale case: bit 4 clear, other trees nonzero -> set true zeroes the other 31, every other fruit key reads false afterwards */
+  memcpy(k_img, k_orig, n);
+  fk_state(daily_off, tree_off, false, 0xFFFFFFFFu);
+  chk(name, "stale: every fruit key reads false before the set", !gbml2_key_get(&s, game, GBML2_FRUIT_BASE) && !gbml2_key_get(&s, game, GBML2_FRUIT_BASE + 31));
+  chk(name, "stale: set true ok", gbml2_key_set(&s, game, K, true) == GBS_OK);
+  int others = 0;
+  for (int b = 0; b < GBML2_FRUIT_BITS; b++) if (b != 5 && gbml2_key_get(&s, game, (uint16_t)(GBML2_FRUIT_BASE + b))) others++;
+  chk(name, "stale: the other 31 tree bits are zeroed, every other fruit key reads false", others == 0 && fk_tree(tree_off) == (1u << 5) && gbml2_key_get(&s, game, K));
+  /* a fruit set changes only the 4 tree bytes + the daily byte (+ their mirrors: same bytes in the backup copy, found by value) */
+  memcpy(k_img, k_orig, n);
+  fk_state(daily_off, tree_off, false, 0);
+  uint8_t pre[G2_SAVE_SIZE + G2_MAX_RTC_TAIL]; memcpy(pre, k_img, n);
+  (void)gbml2_key_set(&s, game, K, true);
+  uint32_t changed = 0, outside = 0;
+  for (uint32_t i = 0; i < n; i++) if (k_img[i] != pre[i]) {
+    changed++;
+    if (!((i >= tree_off && i < tree_off + 4) || i == daily_off)) outside++;
+  }
+  chk(name, "a fruit set changes the tree byte + the daily byte (and the engine's mirrors), nothing else", changed >= 2 && changed <= 4 && outside <= 2);
+  /* editable: both ways */
+  chk(name, "editable_m(false) refuses every fruit key", !gbml2_key_editable_m(game, GBML2_FRUIT_BASE, false) && !gbml2_key_editable_m(game, GBML2_KEYS - 1, false));
+  chk(name, "editable_m(true) accepts every fruit key", gbml2_key_editable_m(game, GBML2_FRUIT_BASE, true) && gbml2_key_editable_m(game, GBML2_KEYS - 1, true));
+  chk(name, "editable_m: event and daily keys ignore the fruit switch", gbml2_key_editable_m(game, 5, false) && gbml2_key_editable_m(game, GBML2_DAILY_BASE, false));
+  chk(name, "editable_m: a key at GBML2_KEYS refuses either way", !gbml2_key_editable_m(game, GBML2_KEYS, true) && !gbml2_key_editable_m(game, GBML2_KEYS, false));
+  chk(name, "the build switch is on and gbml2_key_editable follows it", GBML2_FRUIT_MEASURED == 1 && gbml2_key_editable(game, GBML2_FRUIT_BASE));
+  /* a key at GBML2_KEYS still reads false and refuses */
+  chk(name, "a key at GBML2_KEYS reads false and refuses a write", !gbml2_key_get(&s, game, GBML2_KEYS) && gbml2_key_set(&s, game, GBML2_KEYS, true) == GBS_ERR_ARG);
+  memcpy(k_img, k_orig, n);
+}
+
 static const int g_once_gold[4] = { 71, 34, 1, 36 }, g_once_cry[4] = { 72, 35, 1, 36 };   /* one-time GIFT rows: total, ONCE, MON, NO_GIFT (measured 2026-12-10) */
 
 
@@ -404,6 +484,8 @@ int main(void) {
   test_gift_class();
   test_keys("Gold.sav", "Gold", GBF_G_GS, 0x27D0);
   test_keys("Crystal.sav", "Crystal", GBF_G_CRYSTAL, 0x27AC);
+  test_fruit_keys("Gold.sav", "Gold", GBF_G_GS, 0x27D0, 0x27D9);
+  test_fruit_keys("Crystal.sav", "Crystal", GBF_G_CRYSTAL, 0x27AC, 0x27B5);
   if (!g_ran) { printf("host_gbmaplist2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_gbmaplist2_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
