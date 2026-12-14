@@ -23,7 +23,7 @@ GAMES = {
     "crystal": ("Crystal.gbc", "Crystal.sav", 0xDC1E, 0xDC27, 0x27AC, 0x27B5),
 }
 PATTERN = bytes([0xA5, 0x5A, 0x3C, 0xC3])
-OUT = bp.MAIN / "tmp" / "b513-f" / "measure"
+OUT = bp.MAIN / "tmp" / "b513-f-out" / "measure"
 
 
 class Gen2(bp.Crystal):
