@@ -216,7 +216,30 @@ static void t_bounded(void) {
   save("/torii/saves/aa/Main.sav");
   run("");
   CHECK(L.n == 0, "bounded: n %d (the saves sit past the read caps)", L.n);
+  CHECK(L.full == 1, "bounded: a cap hit must set full (the screen says the search stopped early)");
   CHECK(g_calls < 1000, "bounded: %d calls", g_calls);
+}
+
+/* F1: the folder cap and the depth cap are shown, never silent. */
+static void t_caps_flag(void) {
+  char p[64];
+  card();
+  for (int i = 0; i < 70; i++) { snprintf(p, sizeof p, "/torii/saves/d%02d", i); mkdirp(p); }
+  save("/torii/saves/zEmerald/Main.sav");
+  run("");
+  CHECK(L.n == 0 && L.full == 1, "70 folders: n %d full %d (the 64-folder cap must set full)", L.n, L.full);
+  card();
+  save("/torii/saves/a/b/c/d/e/f/lvl6.sav");
+  run("");
+  CHECK(L.n == 0 && L.full == 1, "depth 6: n %d full %d (the depth cap must set full)", L.n, L.full);
+  card();
+  save("/torii/saves/a/b/c/d/e/lvl5.sav");              /* the cap is not hit: no flag */
+  run("");
+  CHECK(L.n == 1 && L.full == 0, "depth 5: n %d full %d", L.n, L.full);
+  card();
+  junk("/SAVER", 600);                                   /* a flat root past 512 reads */
+  run("");
+  CHECK(L.full == 1, "flat budget: full %d (512 reads then stop)", L.full);
 }
 
 static void t_badfolder(void) {
@@ -318,7 +341,7 @@ static void t_labels(void) {
 }
 
 int main(void) {
-  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_starvation(); t_bounded();
+  t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_starvation(); t_bounded(); t_caps_flag();
   t_badfolder(); t_pool(); t_dirs_and_missing(); t_abort(); t_dup(); t_labels();
   printf("host_mftree: %d checks, %d failed (sizeof MftWalk %zu)\n", checks, fails, sizeof W);
   return fails ? 1 : 0;

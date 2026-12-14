@@ -93,6 +93,13 @@ def checks(T):
     pg = body("sv_progress", sav)
     ck("(p) sv_progress draws the label whole (no %.Ns cut)", "ui_text(6, 64, UI_DIM, label)" in pg and not re.search(r"%\.\d+s", pg))
     ck("(p) the progress label is built with cap 23 into a 24-byte buffer", "mft_label(&s->list, i, 23, lb);" in wk and "char lb[24];" in wk)
+    # (q) F1: a cap hit is shown. The empty-list screen for full says so, every line fits the 184 px (23 char) width
+    i0 = pk.find("if (s->list.n == 0 && s->list.full) {")
+    i1 = pk.find("if (s->list.n == 0) {")
+    full_blk = pk[i0:i1] if 0 <= i0 < i1 else ""
+    lines = re.findall(r'ui_text\(6, \d+, UI_WARN, "([^"]*)"\)', full_blk)
+    ck("(q) F1: n==0 && full draws a 'Search stopped early' screen before the 'No other' one", "Search stopped early" in full_blk and "mf_wait(KEY_B)" in full_blk)
+    ck("(q) F1: every stopped-early line is at most 23 chars (184 px at 8 px a glyph)", lines and all(len(x) <= 23 for x in lines))
     return out
 
 
@@ -140,6 +147,8 @@ def mutants(T):
     M["(o) skip count moved to y=152"] = sub("mf", "if (b[0]) ui_text(6, 141, UI_DIM, b);", "if (b[0]) ui_text(6, 152, UI_DIM, b);")
     M["(p) %.11s cut back"] = sub("sav", "ui_text(6, 64, UI_DIM, label);", "{ char z[16]; siprintf(z, \"%.11s\", label); ui_text(6, 64, UI_DIM, z); }")
     M["(p) label cap back to 11"] = sub("sav", "mft_label(&s->list, i, 23, lb);\n    sv_progress", "mft_label(&s->list, i, 11, lb);\n    sv_progress")
+    M["(q) F1 stopped-early screen removed"] = sub("sav", "if (s->list.n == 0 && s->list.full) {", "if (0) {")
+    M["(q) F1 stopped-early line too long"] = sub("sav", '"too many folders or"', '"too many folders or levels"')
     return M
 
 

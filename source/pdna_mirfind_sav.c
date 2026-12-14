@@ -233,6 +233,15 @@ int __attribute__((noinline)) mf_sav_pick(MfState* s) {
   int cur = 0;
   if (!s) return 0;
   if (!s->list.listed && !mf_sav_list(s)) return 0;
+  if (s->list.n == 0 && s->list.full) {
+    ui_clear();
+    ui_text(6, 40, UI_WARN, "Search stopped early:");
+    ui_text(6, 50, UI_WARN, "too many folders or");
+    ui_text(6, 60, UI_WARN, "levels. None found yet.");
+    ui_text(6, 152, UI_DIM, "B back");
+    (void)mf_wait(KEY_B);
+    return 0;
+  }
   if (s->list.n == 0) {
     ui_clear();
     ui_text(6, 40, UI_WARN, "No other Gen-3 saves in");
