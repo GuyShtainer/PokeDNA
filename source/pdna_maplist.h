@@ -59,6 +59,8 @@ typedef struct MlOps {
   /* B509: how many rows of `list` are in People group kind-1 (kind 0 = the whole list); the tab line's counts. May be NULL
    * (the tab counts then come from `count`). Appended last so older MlOps tables stay valid. */
   int       (*count_kind)(void* ctx, int list, int kind);
+  /* B513-R: is the k-th row of the open list a Gen-2 fruit tree (it reads as a daily gift, but its words say fruit); NULL = never. */
+  bool      (*row_tree)(void* ctx, int list, int k);
 } MlOps;
 
 /* B509: the eight tabs, one const table: Items, Hidden, Trainers, People, Pokemon, Trees+rocks, Dolls, Other. A tab is

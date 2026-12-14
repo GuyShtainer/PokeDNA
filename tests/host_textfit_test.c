@@ -3276,6 +3276,8 @@ int main(void) {
     PF(PDNA_ML_DLG_DAILY_3, 16, 208);
     PF(PDNA_ML_DLG_DAILY_3M, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_DAILY_3M) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg DAILY_3M > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_TREE_1, 16, 184); PF(PDNA_ML_DLG_TREE_2, 16, 184); PF(PDNA_ML_DLG_TREE_3, 16, 184); PF(PDNA_ML_DLG_TREE_3M, 16, 184);
+    if ((int)strlen(PDNA_ML_DLG_TREE_1) > PDNA_ML_DLG_COLS || (int)strlen(PDNA_ML_DLG_TREE_3) > PDNA_ML_DLG_COLS || (int)strlen(PDNA_ML_DLG_TREE_3M) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg TREE > cols\n"); fails++; }
     PF(PDNA_ML_DLG_OK, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_OK) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OK > cols\n"); fails++; }
     PF(PDNA_ML_DLG_SHARED_1, 16, 208);

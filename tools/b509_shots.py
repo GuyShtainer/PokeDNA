@@ -259,12 +259,59 @@ EMERALD_ONCE = [((0, 2), 11, "01_once", ["A"], "ONCE gift row, 'given', A=give a
                 ((17, 1), 2, "02_story", ["A"], "story-gift row, 'no switch' (refusal expected)"),
                 ((32, 1), 2, "03_mon", ["A", "A"], "one-time gift row (Castform?) (CAUTION, then REALLY?)")]
 
+# ---- B513-R: the `names` group -- People panels for the games lane N did not shoot -------------------------------
+# One case = one image in --img-dir (Gen 2 cases are fused from a surgery-warped save), one panel, one full-screen People page.
+NAMES_CASES = {
+    "crystal-merchant": dict(img="Crystal-merchant.gba", gb=True, what="Crystal Goldenrod Underground (3,53): the 'Merchant' override"),
+    "crystal-gate": dict(img="Crystal-gate.gba", gb=True, what="Crystal Route 35 National Park gate (10,15): 'Gate officer' override"),
+    "yellow-boot": dict(img="Yellow.gba", gb=True, pre=("DOWN", "DOWN", "DOWN"), what="Yellow at the save's own position: plain Yellow roles"),
+    "ruby-berry": dict(img="Ruby.gba", gb=False, want=(31, 0), what="Ruby Berry Master's house 31.0: Berry Master / Berry wife"),
+    "ruby-boot": dict(img="Ruby.gba", gb=False, want=None, what="Ruby at the save's own position (RS table)"),
+    "firered-boot": dict(img="FireRed.gba", gb=False, want=None, what="FireRed at the save's own position"),
+    "leafgreen-boot": dict(img="LeafGreen.gba", gb=False, want=None, what="LeafGreen at the save's own position"),
+}
+
+
+def run_names(core_mod, image_mod, img_dir: Path, out: Path, case: str) -> Rig:
+    c = NAMES_CASES[case]
+    img = img_dir / c["img"]
+    rig = Rig(core_mod, image_mod, img, out / case, case + "_")
+    s = rig.s
+    if c["gb"]:
+        g = "crystal" if case.startswith("crystal") else "yellow"
+        dgb_shots.boot_to_gb_session(s, img, which=g)
+        s.tap("START", settle=BIG); s.press_n("DOWN", NAV_MAP, settle=SET); s.tap("A", settle=COLD)
+        s.tap("A", settle=COLD); s.run(3000)
+        for k in c.get("pre", ()):                     # step the cursor off a tile that has something on it (START there shows the tile)
+            s.tap(k, settle=SET); s.run(30)
+        s.tap("START", settle=2); s.run(PANEL_FIRST)
+        keys = "boot_to_gb_session, START, DOWN x16 (Map), A, A (view), run 3000, " + "".join(k + ", " for k in c.get("pre", ())) + "START (panel)"
+    else:
+        rig.boot_gen3_map()
+        rig.open_panel()
+        keys = "boot_gen3_map, START (panel)"
+        if c.get("want"):
+            enter_this_map(rig, c["want"])
+            keys += f", chooser Where=whole game, R pages to map {c['want'][0]}.{c['want'][1]}, START, step off, START, Where=this map"
+    rig.shot("01_panel", f"{case}: {c['what']}: People panel, THIS MAP", allow_same=True)
+    save_state(rig, "map-names", f"{case}-panel", f"{c['what']}: People panel, this map", f"tools/b509_shots.py names {case}: {keys}")
+    for i in range(3):
+        s.tap("DOWN", settle=SET); s.run(40)
+        rig.shot(f"02_row{i + 1}", f"{case}: cursor on row {i + 2}", allow_same=True)
+    s.tap("SEL", settle=BIG); s.tap("A", settle=20); s.tap("B", settle=60); s.run(2500)
+    s.press_n("DOWN", 3, settle=SET); s.tap("A", settle=BIG); s.run(2500)
+    rig.shot("03_list", f"{case}: full-screen People list page", allow_same=True)
+    rig.sheet(f"names-{case}")
+    return rig
+
+
 GROUPS = {"scan-emerald": lambda c, i, d, o: run_once(c, i, d, o, "Emerald", EMERALD_SCAN),
           "once-emerald": lambda c, i, d, o: run_once(c, i, d, o, "Emerald", EMERALD_ONCE),
           "gold": lambda c, i, d, o: run_gb(c, i, d, o, "Gold"),
           "crystal": lambda c, i, d, o: run_gb(c, i, d, o, "Crystal"),
           "red": lambda c, i, d, o: run_gb(c, i, d, o, "Red"),
           "berry": run_berry,
+          **{f"names-{k}": (lambda c, i, d, o, k=k: run_names(c, i, d, o, k)) for k in NAMES_CASES},
           "tabs-emerald": lambda c, i, d, o: run_tabs(c, i, d, o, "Emerald"),
           "tabs-firered": lambda c, i, d, o: run_tabs(c, i, d, o, "FireRed")}
 

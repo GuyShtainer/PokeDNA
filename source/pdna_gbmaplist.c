@@ -254,8 +254,17 @@ static bool gml_flip(void* vc, int list, int k) {
 
 static int gml_count_kind(void* vc, int list, int kind) { return gbml2_count_kind(&((const Gml*)vc)->L, list, kind); }
 
+/* B513-R: a Gen-2 fruit tree row (the tree key field, no name matching): its dialog and panel words say fruit, not gift. */
+static bool gml_row_tree(void* vc, int list, int k) {
+  const Gml* c = (const Gml*)vc;
+  (void)list;
+  if (!c || k < 0 || k >= c->ln) return false;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  return ML_ROW_CLASS(r) == ML_C_GIFT && gbml2_key_field(r->flag) == GBF_FRUIT_TREES_G2;
+}
+
 static const MlOps k_gml_ops = { gml_prepare, gml_count, gml_marked, gml_open_list, gml_idx_buf, gml_row_text, gml_jump,
-                                 gml_can_edit, gml_why, gml_sw_kind, gml_flip, gml_count_kind };
+                                 gml_can_edit, gml_why, gml_sw_kind, gml_flip, gml_count_kind, gml_row_tree };
 
 /* The save's own flags are untouched until the first flip; every flip is in the image already. On close: ONE gbs_finish
  * for the whole visit; a refusal rolls the image back (gb_rollback) and says so; a decline of the plain-write confirm
