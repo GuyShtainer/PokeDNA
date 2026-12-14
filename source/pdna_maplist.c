@@ -455,19 +455,6 @@ static __attribute__((noinline)) void pnl_slfill(MlScreen* m, int cur, int n, Pn
   if (sl->ord > 0) sl->fld -= sl->ord > 9 ? 3 : 2;
 }
 
-/* One slide step. Gen 3 (a transparent text layer): only the cursor row's cells 1..9 are rewritten (space padded). A Mode-3 view
- * (env->erase: the text shares the map's bitmap and its erase is whole-screen only) redraws the panel with the row's window set. */
-static __attribute__((noinline)) void pnl_slide(MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n, const PnlSlide* sl) {
-  if (env->erase) {
-    m->sl1 = (uint8_t)(sl->off + 1);
-    pnl_all(m, env, pp, top, cur, n);
-    return;
-  }
-  char cells[PDNA_A2_NAME + 1];
-  (void)mlf_name_cells(cells, (int)sizeof cells, sl->nm, sl->ord, PDNA_A2_NAME, sl->off);
-  pnl_put(env, m->ctx, 1, PDNA_A2_ROW0 + (cur - top), cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
-}
-
 /* The detail lines of the row under the cursor (the A word last, amber). */
 static __attribute__((noinline)) void pnl_detail(const MlScreen* m, const MlPanelEnv* env, int k, int n) {
   char d[4][MLF_LINE];
@@ -536,6 +523,19 @@ static void pnl_lines(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int
 static void pnl_all(const MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n) {
   pnl_clear(env, m->ctx);
   pnl_lines(m, env, pp, top, cur, n);
+}
+
+/* One slide step. Gen 3 (a transparent text layer): only the cursor row's cells 1..9 are rewritten (space padded). A Mode-3 view
+ * (env->erase: the text shares the map's bitmap and its erase is whole-screen only) redraws the panel with the row's window set. */
+static __attribute__((noinline)) void pnl_slide(MlScreen* m, const MlPanelEnv* env, PnlPlace pp, int top, int cur, int n, const PnlSlide* sl) {
+  if (env->erase) {
+    m->sl1 = (uint8_t)(sl->off + 1);
+    pnl_all(m, env, pp, top, cur, n);
+    return;
+  }
+  char cells[PDNA_A2_NAME + 1];
+  (void)mlf_name_cells(cells, (int)sizeof cells, sl->nm, sl->ord, PDNA_A2_NAME, sl->off);
+  pnl_put(env, m->ctx, 1, PDNA_A2_ROW0 + (cur - top), cells, PDNA_A2_NAME + 1, MLF_C_AMBER);
 }
 
 static void pnl_vsync(const MlPanelEnv* env, void* ctx) {
