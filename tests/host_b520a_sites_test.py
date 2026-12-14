@@ -67,6 +67,11 @@ def pins(src):
     gn = fn_body(gm, "static void gml_name(")
     check("siprintf(dst" not in gp and "siprintf(t, k_gml_place_fmt" in gp and "strncpy(dst, t, (size_t)cap - 1)" in gp, "gml_place formats into a local, copies cap - 1")
     check("siprintf(dst" not in gn and gn.count("siprintf(t,") == 3 and "strncpy(dst, t, (size_t)cap - 1)" in gn, "gml_name formats into a local, copies cap - 1")
+    g1 = (Path(src) / "pdna_gbmaplist1.c").read_text()
+    g1p = fn_body(g1, "static void g1l_place(")
+    g1n = fn_body(g1, "static void g1l_name(")
+    check("siprintf(dst" not in g1p and "siprintf(t, k_g1l_place_fmt" in g1p and "strncpy(dst, t, (size_t)cap - 1)" in g1p, "g1l_place formats into a local, copies cap - 1")
+    check("siprintf(dst" not in g1n and g1n.count("siprintf(t,") == 3 and "strncpy(dst, t, (size_t)cap - 1)" in g1n, "g1l_name formats into a local, copies cap - 1")
     return f
 
 
@@ -91,6 +96,8 @@ MUT = [
  ("q guard removed", "pdna_maplist.c", "!flashcartio_is_reading && sl.len > sl.fld", "sl.len > sl.fld", "src"),
  ("t gml_place writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_place_fmt", "siprintf(dst, k_gml_place_fmt", "src"),
  ("u gml_name person writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_person_fmt", "siprintf(dst, k_gml_person_fmt", "src"),
+ ("v g1l_place writes dst unbounded", "pdna_gbmaplist1.c", "siprintf(t, k_g1l_place_fmt", "siprintf(dst, k_g1l_place_fmt", "src"),
+ ("w g1l_name person writes dst unbounded", "pdna_gbmaplist1.c", "siprintf(t, k_g1l_person_fmt", "siprintf(dst, k_g1l_person_fmt", "src"),
  ("r redraw every frame", "pdna_maplist.c", "if (o != sl.off) { sl.off = o;", "if (1) { sl.off = o;", "src"),
 ]
 CC = {

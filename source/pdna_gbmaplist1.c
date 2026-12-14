@@ -128,21 +128,27 @@ static bool g1l_flag(void* vc, uint16_t flag) { (void)vc; (void)flag; return fal
 
 static void g1l_name(const G1l* c, const MlRow* r, int list, char* dst, int cap) {
   if (cap <= 0) return;
+  char t[24];                                    /* B520 fix (as gml_name): siprintf ignores the cap; format into t, copy at most cap - 1 */
+  t[0] = 0;
   if (list == ML_LIST_ITEMS || list == ML_LIST_HIDDEN) {
     if (list == ML_LIST_HIDDEN && ML_ROW_FS(r) == GBML1_FS_HIDDEN_COIN) { strncpy(dst, k_g1l_coins, (size_t)cap - 1); dst[cap - 1] = 0; return; }
-    if (!gb_item_label(GBIN_GEN1, (uint8_t)r->id, dst, cap)) siprintf(dst, k_g1l_item_fmt, (unsigned)r->id);
+    if (!gb_item_label(GBIN_GEN1, (uint8_t)r->id, dst, cap)) siprintf(t, k_g1l_item_fmt, (unsigned)r->id);
   } else if (list == ML_LIST_TRAINERS) {
-    siprintf(dst, k_g1l_trainer_fmt, (unsigned)(r->id >> 8), (unsigned)(r->id & 0xFFu));
+    siprintf(t, k_g1l_trainer_fmt, (unsigned)(r->id >> 8), (unsigned)(r->id & 0xFFu));
   } else if (!c->L.gtab || !or_gb_person_name((int)c->L.gtab - 1, r->map < c->L.nmaps ? &c->L.maps[r->map] : NULL, r, dst, cap)) {
-    siprintf(dst, k_g1l_person_fmt, (unsigned)r->idx + 1u);   /* B513-N: a role name when the row kept its sprite */
+    siprintf(t, k_g1l_person_fmt, (unsigned)r->idx + 1u);   /* B513-N: a role name when the row kept its sprite */
   }
+  if (t[0]) { strncpy(dst, t, (size_t)cap - 1); }
   dst[cap - 1] = 0;
 }
 
 static void g1l_place(const G1l* c, const MlRow* r, char* dst, int cap) {
   if (cap <= 0) return;
   dst[0] = 0;
-  if (r->map < c->L.nmaps) siprintf(dst, k_g1l_place_fmt, (unsigned)c->L.maps[r->map].num);
+  char t[24];                                    /* B520 fix: bounded copy ("Map 255" is 8 bytes; the panel passes 4) */
+  t[0] = 0;
+  if (r->map < c->L.nmaps) siprintf(t, k_g1l_place_fmt, (unsigned)c->L.maps[r->map].num);
+  strncpy(dst, t, (size_t)cap - 1);
   dst[cap - 1] = 0;
 }
 
