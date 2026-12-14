@@ -30,11 +30,18 @@
  * export all run over GBML2_KEYS, never GBML2_FLAGS: a daily key past 2047 would otherwise be silently dropped. */
 #define GBML2_DAILY_BASE 2048
 #define GBML2_DAILY_BITS 16
-#define GBML2_KEYS       (GBML2_FLAGS + GBML2_DAILY_BITS)
-#define GBML2_MIN_ROWS   520u   /* the shared tally borrows lrows+idx (4 B per row) and needs GBML2_KEYS bytes */
+/* B514-F: 2064..2095 = bit (key - 2064) of wFruitTreeFlags (GBF_FRUIT_TREES_G2; trees 1..30 use bits 0..29). A fruit key reads "picked"
+ * only while the tree bit AND wDailyFlags1 bit 4 are both set (the game's day-reset marker); see gb_mlkeys.h. */
+#define GBML2_FRUIT_BASE (GBML2_DAILY_BASE + GBML2_DAILY_BITS)
+#define GBML2_FRUIT_BITS 32
+#define GBML2_KEYS       (GBML2_FRUIT_BASE + GBML2_FRUIT_BITS)
+#define GBML2_MIN_ROWS   524u   /* the shared tally borrows lrows+idx (4 B per row) and needs GBML2_KEYS bytes */
 /* M3, MEASURED 2026-12-10: Gold's daily region is at save offset 0x27D0 (mGBA: WRAM 0xD968 poked, saved in game, the .sav changed 0x27D0).
  * 1 = a Gold/Silver DAILY row flips like Crystal's; set 0 and it only explains and refuses to flip (see gb_mlkeys.h). */
 #define GBML2_GS_DAILY_MEASURED 1
+/* B514-F, MEASURED 2026-12-14 (tools/b514f_fruit_measure.py): wFruitTreeFlags is at save offset 0x27D9 (Gold) / 0x27B5 (Crystal): 1 = a fruit
+ * key flips; 0 = the fruit rows only explain and refuse to flip. */
+#define GBML2_FRUIT_MEASURED 1
 
 typedef struct {
   MlRow*    rows;

@@ -174,6 +174,8 @@ typedef enum {
   GBF_G2_SCENE_SCRIPT_PTR1,
   /* B509-L2, appended: wDailyFlags1 + wDailyFlags2 (2 B, Gold/Silver and Crystal only). */
   GBF_DAILY_FLAGS_G2,
+  /* B514-F, appended: wFruitTreeFlags (4 B, one bit per Gen-2 fruit tree 1..30, Gold/Silver and Crystal only). */
+  GBF_FRUIT_TREES_G2,
 
   GBF_FIELD_COUNT
 } GbField;

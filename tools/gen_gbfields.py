@@ -777,6 +777,10 @@ FIELDS = [
   # save diff); Gold's 0x27D0 is the symbol-file derivation (wEventFlags 0x261F + (0xD968 - 0xD7B7)) until the Gold diff is taken.
   ("DAILY_FLAGS_G2", BYTES, 2, {"RED": ABSENT, "YELLOW": ABSENT,
       "GS": D("player_data_3", "wDailyFlags1", 0x27D0), "CRYSTAL": D("player_data", "wDailyFlags1", 0x27AC)}),
+  # B514-F: wFruitTreeFlags (4 B, one bit per fruit tree 1..30). MEASURED 2026-12-14 (tools/b514f_fruit_measure.py: poked
+  # A5 5A 3C C3 in mGBA, saved in game, the .sav changed 0x27D9..0x27DC on Gold and 0x27B5..0x27B8 on Crystal, plus the mirror).
+  ("FRUIT_TREES_G2", BYTES, 4, {"RED": ABSENT, "YELLOW": ABSENT,
+      "GS": D("player_data_3", "wFruitTreeFlags", 0x27D9), "CRYSTAL": D("player_data", "wFruitTreeFlags", 0x27B5)}),
 ]
 
 

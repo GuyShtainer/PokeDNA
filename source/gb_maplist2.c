@@ -123,8 +123,12 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
     }
     /* B509-L2: a script whose first test is a daily flag also gets a GIFT row on that daily key -- with or without a hide flag of
      * its own (on Gold and Crystal all three such objects carry one: their People row stays, the daily row is a second row). */
-    uint8_t bit;
-    if (L->eng.ok && type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_daily_gate(g, &L->eng, ev, i, L->crystal, &bit)) {
+    uint8_t bit, tree;
+    if (type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_fruit_tree(g, ev, i, L->crystal, &tree)) {
+      /* B514-F: a fruit tree is a GIFT row on its own key (FRUIT_BASE + N - 1); it is no daily gate, so the daily test is skipped. */
+      const uint8_t pg = people_group(g, L, ev, i, &pid);
+      if (!add_row_c(L, mi, ML_LIST_PEOPLE, ML_C_GIFT, (uint16_t)(GBML2_FRUIT_BASE + tree - 1u), pid, i, pg)) return false;
+    } else if (L->eng.ok && type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_daily_gate(g, &L->eng, ev, i, L->crystal, &bit)) {
       const uint8_t pg = people_group(g, L, ev, i, &pid);
       if (!add_row_c(L, mi, ML_LIST_PEOPLE, ML_C_GIFT, (uint16_t)(GBML2_DAILY_BASE + bit), pid, i, pg)) return false;
     }
@@ -135,6 +139,10 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
   }
   return true;
 }
+
+/* B514-F: the tally needs one byte per key out of the two borrowed index arrays, and the visit mask one bit per key. */
+_Static_assert(GBML2_MIN_ROWS * 4u >= GBML2_KEYS, "tally_shared: lrows+idx must hold GBML2_KEYS bytes");
+_Static_assert(ML_MASK_BYTES * 8u >= GBML2_KEYS, "the visit mask must hold GBML2_KEYS bits");
 
 /* shared = other rows carrying the same flag. The per-flag tally borrows the two index arrays (>= 2 KB for 512+ rows). */
 static void tally_shared(GbMl2* L) {
@@ -221,9 +229,10 @@ int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more) {
   if (room > ML_EXTRAS_MAX) room = ML_EXTRAS_MAX;
   int n = 0, left = 0;
   for (uint8_t i = 0; i < ev.n_objs; i++) {
-    uint16_t flag; uint8_t type, bit;
+    uint16_t flag; uint8_t type, bit, tree;
     if (!rgm2_object_flag(g, &ev, i, &flag, &type)) continue;
     if (type == ROM_GBMAP2_TYPE_BALL || type == ROM_GBMAP2_TYPE_TRAINER) continue;
+    if (rgm2_fruit_tree(g, &ev, i, L->crystal, &tree)) continue;   /* B514-F: a tree has its scanned GIFT row, never a FIXED/extras one */
     const bool hidable = flag != ROM_GBMAP2_NOFLAG;   /* a hide flag: a scanned People row already exists */
     if (!hidable && L->eng.ok && rgm2_daily_gate(g, &L->eng, &ev, i, L->crystal, &bit)) continue;   /* the whole-game GIFT row */
     /* B509-L5: a giver (checkevent F -> give -> setevent F) gets a one-time GIFT row keyed (object, F). A giver without a hide flag

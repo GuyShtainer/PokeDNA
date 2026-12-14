@@ -277,6 +277,9 @@ int rgm2_engine_daily_bit(const RomGbMap2* g, const GbEngineFlags* e, uint16_t i
  * (0..15). Only the FIRST conditional counts (a daily test further down a script is not looked for). `crystal` picks faceplayer's
  * opcode (Gold/Silver 0x6A, Crystal 0x6B). false = no such gate (or unreadable). */
 bool rgm2_daily_gate(const RomGbMap2* g, const GbEngineFlags* e, const GbMap2Events* ev, uint8_t i, bool crystal, uint8_t* bit);
+/* B514-F: object i's script is `fruittree N` (opcode 0x9A Gold/Silver, 0x9B Crystal; N 1..RGM2_FRUIT_TREES): *n = N. Else false, *n = 0. */
+#define RGM2_FRUIT_TREES 30u
+bool rgm2_fruit_tree(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, uint8_t* n);
 
 /* ======================================================================
  * B509-L5: the one-time gift walk (Gold/Silver/Crystal).

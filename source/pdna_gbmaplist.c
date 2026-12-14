@@ -42,6 +42,7 @@ typedef struct {
   bool          can_edit;
   bool          region_ok;     /* the event-flag region reads: without it nothing flips */
   bool          daily_ok;      /* B509-L2: the daily region reads (a daily key flips only with it) */
+  bool          fruit_ok;      /* B514-F: the fruit-tree field reads (a fruit key also needs daily_ok: bit 4 of wDailyFlags1 is part of its state) */
   int           nextra;        /* B509-L2: this map's FIXED extras written in the row tail rows[nrows ..] */
   bool          warned;        /* the CAUTION showed once this visit */
   GbMl2         L;
@@ -61,12 +62,13 @@ static void gml_progress(int done, int total, void* vp) {
   (void)ui_ptext_fit(PDNA_ML_TEXT_X, PDNA_ML_PROG_Y, PDNA_ML_TEXT_W, UI_TEXT, l);
 }
 
-/* The regions the flips write must read first: the event region, and the daily one (key >= GBML2_FLAGS). */
+/* The regions the flips write must read first: the event region, the daily one (key >= GBML2_FLAGS) and the fruit-tree one. */
 static void gml_probe(Gml* c) {
   uint8_t probe = 0;
-  uint32_t fo = gbf_off(c->game, GBF_EVENT_FLAGS_BASE_G2), dd = gbf_off(c->game, GBF_DAILY_FLAGS_G2);
+  uint32_t fo = gbf_off(c->game, GBF_EVENT_FLAGS_BASE_G2), dd = gbf_off(c->game, GBF_DAILY_FLAGS_G2), ft = gbf_off(c->game, GBF_FRUIT_TREES_G2);
   c->region_ok = fo && gbs_read_field(c->s, fo, &probe, 1) == GBS_OK;
   c->daily_ok = dd && gbs_read_field(c->s, dd, &probe, 1) == GBS_OK;
+  c->fruit_ok = ft && gbs_read_field(c->s, ft, &probe, 1) == GBS_OK;
 }
 
 static bool gml_prepare(void* vc) {
@@ -234,7 +236,7 @@ static bool gml_flip(void* vc, int list, int k) {
   if (ML_ROW_CLASS(r) == ML_C_FIXED) return false;          /* B2: a FIXED row has no flag; nothing to switch (never flag 0xFFFF) */
   if (!gbml2_key_editable(c->game, r->flag)) return false;  /* a Gold/Silver daily key until its offset is measured */
   if (ML_ROW_CLASS(r) == ML_C_GIFT && gbml2_row_kind(c->g, &c->L, r) >= ML_SW_EXPLAIN_FROM) return false;   /* L5: the gift is re-checked here, not trusted from the dialog */
-  if (!(r->flag >= GBML2_FLAGS ? c->daily_ok : c->region_ok)) {
+  if (!(r->flag >= GBML2_FRUIT_BASE ? (c->daily_ok && c->fruit_ok) : r->flag >= GBML2_FLAGS ? c->daily_ok : c->region_ok)) {
     msg_wait(k_gml_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);
     return false;
   }

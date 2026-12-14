@@ -1163,8 +1163,11 @@ static void __attribute__((noinline)) gbmap2_flip(GbSession* s, Gb2Flips* f, uin
   const bool omega = app_can_edit();   /* the write-site gate: Omega only, before anything is applied */
   if (!omega) { snd_deny(); s_msg(k_gm2_cantwrite_t, UI_WARN, app_readonly_why(), 0); return; }
   uint8_t probe = 0;
-  uint32_t fo = gbf_off(game, flag >= (uint16_t)GBML2_FLAGS ? GBF_DAILY_FLAGS_G2 : GBF_EVENT_FLAGS_BASE_G2);
-  if (flag >= (uint16_t)GBML2_KEYS || !gbml2_key_editable(game, flag) || !fo || gbs_read_field(s, fo, &probe, 1) != GBS_OK) {
+  const GbField kf = gbml2_key_field(flag);   /* B514-F: the key's own field; a fruit key also reads wDailyFlags1 (bit 4 is part of its state) */
+  const uint32_t fo = kf == GBF_FIELD_COUNT ? 0u : gbf_off(game, kf);
+  const uint32_t fd = flag >= (uint16_t)GBML2_FRUIT_BASE ? gbf_off(game, GBF_DAILY_FLAGS_G2) : fo;
+  if (flag >= (uint16_t)GBML2_KEYS || !gbml2_key_editable(game, flag) || !fo || !fd || gbs_read_field(s, fo, &probe, 1) != GBS_OK ||
+      gbs_read_field(s, fd, &probe, 1) != GBS_OK) {
     msg_wait(k_gm2_edit_t, UI_WARN, PDNA_GBFLIP_NOSAVE_L1, PDNA_GBFLIP_NOCHANGE_L2);
     return;
   }

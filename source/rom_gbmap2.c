@@ -882,6 +882,22 @@ bool rgm2_daily_gate(const RomGbMap2* g, const GbEngineFlags* e, const GbMap2Eve
   return false;
 }
 
+/* B514-F: is object `i` a fruit tree? A plain script object (type 0) whose script is one `fruittree N` command (0x9A Gold/Silver, 0x9B
+ * Crystal; N = 1..30). *n = N on true, 0 otherwise. Same read pattern as rgm2_daily_gate: no walk, a home-bank routine is refused. */
+bool rgm2_fruit_tree(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, uint8_t* n) {
+  uint8_t o[ROM_GBMAP2_OBJ_LEN], w[2];
+  if (n) *n = 0;
+  if (!g || !ev || !n || !rgm2_object_event(g, ev, i, o)) return false;
+  if ((o[7] & 0x0Fu) != 0u) return false;
+  uint16_t sp = rd16(o + 9);
+  if (sp < GB_WIN_LO) return false;
+  uint32_t at = fileoff(ev->obj_bank, sp);
+  if (at >= g->size || g->size - at < sizeof w || !rdg(g, at, w, sizeof w)) return false;
+  if (w[0] != (crystal ? 0x9Bu : 0x9Au) || w[1] < 1u || w[1] > RGM2_FRUIT_TREES) return false;
+  *n = w[1];
+  return true;
+}
+
 /* ---- B509-L5: the one-time gift walk (checkevent F -> give -> setevent F) ------------------------------------------ */
 /* Per-opcode byte: high nibble = class (GW_*), low nibble = argument bytes; 0xFF = not a command of this game. Measured from the two
  * games' script-command lists (opcode numbers and argument sizes only, no code): Gold/Silver have no farjumptext, so every opcode
