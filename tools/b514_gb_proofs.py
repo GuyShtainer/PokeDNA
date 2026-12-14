@@ -119,7 +119,7 @@ def panel_flip_tree(game: str, sav_path: Path, out: Path, tag: str):
     p.shot("01_row", f"{game}: Trees tab, Fruit tree row before the flip")
     pp = _bp.Panel.__new__(_bp.Panel)       # reuse find_images / image on this session
     pp.s = p.s
-    hits = [h for h in pp.find_images(base) if pp.image(h) == base]
+    hits = [h for h in pp.find_images(base) if pp.image(h) == base[:0x8000]]   # Gold's .sav = 0x8000 image + a 48 B RTC footer
     if not hits:
         raise SystemExit("no pristine resident image found")
     h0 = hits[0]
@@ -143,6 +143,7 @@ def cmd_tree_diff(game: str) -> int:
     print(game, "tree bytes before", before[t["trees"]:t["trees"] + 4].hex(), "daily", before[t["daily"]:t["daily"] + 1].hex())
     for ln in _bp.diff_lines(before, after):
         print("IMG", ln)
+    print(game, "differing bytes:", sum(x != y for x, y in zip(before, after)))
     return 0
 
 
