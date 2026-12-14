@@ -92,6 +92,13 @@ int gbml1_count_kind(const GbMl1* L, int list, int kind);
  * the row capacity; *more (may be NULL) = how many were left out. Returns the number written. */
 int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_index, int* more);
 
+/* B514-G2: gift rows. A no-toggle non-trainer non-ball object whose script walks as a clean one-time gift (rgm1x_gift) becomes a GIFT
+ * row (region GBML1_FS_EVENT, flag = the giver's EVENT_GOT_* bit) instead of the FIXED one. gbml1_gift_class: the ML_SW_* kind of a walk
+ * (mon -> GIFT_MON; HM / key item / unresolved / toggle predefs run -> NO_GIFT; else GIFT_ONCE). gbml1_row_kind re-walks the row's
+ * object and returns the kind (NO_GIFT unless the walk is clean and its flag equals the row's); GIFT class rows only. */
+int gbml1_gift_class(const GbGift1* gf);
+int gbml1_row_kind(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const MlRow* r);
+
 /* Rows in `list`. */
 int gbml1_count(const GbMl1* L, int list);
 

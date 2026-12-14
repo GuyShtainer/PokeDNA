@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "gb_maplist1.h"
+#include "gb_bag.h"   /* gbb_is_g1_key_item (B514-G2) */
 
 #define GBML1_CLASS_SHIFT 2u
 #define GBML1_TOGGLES_MAX 32u    /* toggle entries of one map: the object list holds 16 */
@@ -171,6 +172,34 @@ int gbml1_count_kind(const GbMl1* L, int list, int kind) {
   return n;
 }
 
+/* B514-G2: the switch kind of a clean walk. A mon -> GIFT_MON; an HM, a key item or a walk that ran object-toggle predefs (a re-give
+ * would leave the giver's objects as they are) -> NO_GIFT; any other item (TMs, plain items) -> GIFT_ONCE. */
+int gbml1_gift_class(const GbGift1* gf) {
+  if (!gf) return ML_SW_NO_GIFT;
+  if (gf->toggles != 0u) return ML_SW_NO_GIFT;
+  if (gf->kind == GBGIFT1_MON) return gf->item != 0u ? ML_SW_GIFT_MON : ML_SW_NO_GIFT;
+  if (gf->kind != GBGIFT1_ITEM || gf->item == 0u) return ML_SW_NO_GIFT;
+  if ((gf->item >= 0xC4u && gf->item <= 0xC8u) || gbb_is_g1_key_item(gf->item)) return ML_SW_NO_GIFT;
+  return ML_SW_GIFT_ONCE;
+}
+
+/* The clean one-time gift of object i (text id from the object, the located give routines of L), or false. */
+static bool gift_walk(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const GbMap1Header* hdr, uint8_t i, GbGift1* gf) {
+  uint8_t tid;
+  if (L->give.item == 0xFFFFu && L->give.mon == 0xFFFFu) return false;
+  if (!rgm1_object_text(g, hdr, i, &tid)) return false;
+  return rgm1x_gift(x, hdr, tid, &L->give, gf) && gf->flag < ROM_GBMAP1_EVENT_BITS;
+}
+
+int gbml1_row_kind(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const MlRow* r) {
+  GbMap1Header hdr;
+  GbGift1 gf;
+  if (!g || !x || !L || !r || !L->maps || ML_ROW_CLASS(r) != ML_C_GIFT || r->map >= L->nmaps) return ML_SW_NO_GIFT;
+  if (!g->ok || !x->ok || !rgm1_header(g, L->maps[r->map].num, &hdr)) return ML_SW_NO_GIFT;
+  if (!gift_walk(g, x, L, &hdr, (uint8_t)r->idx, &gf) || gf.flag != r->flag) return ML_SW_NO_GIFT;
+  return gbml1_gift_class(&gf);
+}
+
 int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_index, int* more) {
   if (more) *more = 0;
   if (!g || !x || !L || !L->rows || !L->laid || !g->ok || !x->ok || map_index < 0 || map_index >= (int)L->nmaps) return 0;
@@ -198,10 +227,16 @@ int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_
     if (ob->obj[i].kind == GBMAP1_OBJ_TRAINER) continue;
     if (ob->obj[i].kind == GBMAP1_OBJ_ITEM && ob->obj[i].raw[6] != 0) continue;          /* a real item ball (item 0 = a person) */
     if (n >= room) { left++; continue; }
+    GbGift1 gf;
+    bool gift = gift_walk(g, x, L, &hdr, i, &gf);                                     /* B514-G2: a clean one-time giver */
     MlRow* r = &L->rows[L->nrows + n++];
     memset(r, 0, sizeof *r);
-    r->map = (uint16_t)map_index; r->flag = 0; r->idx = i; r->spare = people_group(L, ob->obj[i].raw[0]);
+    r->map = (uint16_t)map_index; r->flag = gift ? gf.flag : 0u; r->idx = i; r->spare = people_group(L, ob->obj[i].raw[0]);
     r->id = (uint16_t)(0x100u | ob->obj[i].raw[0]);       /* B513-N: bit 8 = the sprite is known (the person's role name) */
+    if (gift) {   /* the GIFT class + the event region: the flag is the giver's own EVENT_GOT_* bit */
+      r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)ML_C_GIFT << GBML1_CLASS_SHIFT) | ((uint32_t)GBML1_FS_EVENT << GBML1_FS_SHIFT));
+      continue;
+    }
     /* region UNKNOWN + the FIXED class: no reader or flip may touch flag 0 of any region */
     r->pack = (uint8_t)((uint32_t)ML_LIST_PEOPLE | ((uint32_t)ML_C_FIXED << GBML1_CLASS_SHIFT) | ((uint32_t)GBML1_FS_UNKNOWN << GBML1_FS_SHIFT));
   }
