@@ -17,6 +17,7 @@
 #include "gen3_mirage.h"
 #include "gen3_mon.h"
 #include "gen3_savscan.h"
+#include "mf_tree.h"
 
 enum { MF_OWN_NONE = 0, MF_OWN_PARTY = 1, MF_OWN_PC = 2, MF_OWN_BANK = 3, MF_OWN_SAV = 4 };
 enum { MF_MODE_COLLECT = 0, MF_MODE_OWNERS = 1 };   /* walker modes, shared with mf_sav_walk */
@@ -29,12 +30,11 @@ enum { MF_MODE_COLLECT = 0, MF_MODE_OWNERS = 1 };   /* walker modes, shared with
  * the walker's frames stay small. Only pdna_mirfind_sav.c touches it. */
 typedef struct {
   FIL        f;
-  DIR        dir;
-  FILINFO    fi;
   SsFoot     ft[2][14];
   SsPcCursor pc;
-  char       dirp[160];
   char       path[200];
+  uint8_t    cur;                                     /* the list index sv_commit labels                       */
+  uint8_t    pad[3];
 } MfSavCtx;
 
 typedef struct {
@@ -53,12 +53,18 @@ typedef struct {
   uint16_t  hi, lo;                                   /* the island dice now                                    */
   uint8_t   bank_on;                                  /* 1 = the Bank was read, 0 = skipped (unsaved edits)     */
   uint8_t   pad[3];
-  uint8_t   work[MF_WORK_BYTES];                      /* other-save walker scratch (L3b)                        */
+  union {
+    uint8_t work[MF_WORK_BYTES];                      /* other-save walker scratch (L3b)                        */
+    MftWalk walk;                                     /* B518: the tree walk's state overlays it (list time)    */
+  };
   PkMon     mon;                                      /* decode staging for a nickname (keeps frames small)     */
   uint8_t   sav_skip;                                 /* L3b: other saves that failed a check (torn/unsigned)   */
   uint8_t   sav_pad[3];
   MfSavCtx  sav;                                      /* L3b: appended at the END, nothing else moved           */
+  MftList   list;                                     /* B518: the pick list, the LAST member                   */
 } MfState;
+
+uint16_t mf_wait(uint16_t mask);                      /* pdna_mirfind.c: the finder's key wait (pick screen reuses it) */
 
 /* Run the finder screen until B. `pc` is the reassembled PC storage (g_pc); sb1/sb2 the live save blocks. */
 void pdna_mirfind(const uint8_t* sb1, const uint8_t* sb2, const uint8_t* pc, PkGame game);

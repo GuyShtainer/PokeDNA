@@ -24,81 +24,26 @@
 #include "pdna_mirfind_sav.h"
 
 #define SV_SECT      4096u
-#define SV_MIN_SIZE  0x1C000u        /* 28 sectors: a Gen-3 save (a Game Boy battery file is 32 KB, never listed) */
-#define SV_MAX_FILES 24
-#define SV_MAX_ENT   4096
 #define SV_MAX_KEYS  512u            /* 6 party + 420 PC records at most; the stage holds 512 keys of 2 bytes */
 #define SV_ENT_B     14u             /* owner stage entry: set, box, slot, name[11] */
 
+_Static_assert(sizeof(MftWalk) <= MF_WORK_BYTES, "the tree walk state overlays the work area");
 _Static_assert(MF_WORK_BYTES >= SV_SECT + 2u * SV_MAX_KEYS, "the work area holds the sector plus the key stage");
-_Static_assert(SV_MIN_SIZE == 28u * SV_SECT, "a Gen-3 save is 28 sectors");
 
 /* The 12 sections read per file: ids 1,2,3 then 5..13 (id 0 = the trainer info and 4 = the team/items are never read). */
 static int sv_id(unsigned k) { return k < 3u ? (int)k + 1 : (int)k + 2; }
 
 static uint8_t* sv_stage(MfState* s) { return s->work + SV_SECT; }
 
-static char sv_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
-
-static bool sv_ci_eq(const char* a, const char* b) {
-  for (int i = 0; i < 260; i++) {
-    if (sv_lower(a[i]) != sv_lower(b[i])) return false;
-    if (!a[i]) return true;
-  }
-  return false;
-}
-
-/* The folder of the open save (never g_cwd): "/a/b/x.sav" -> "/a/b", "/x.sav" -> "/". */
-static void sv_dirname(char* out, unsigned cap) {
-  const char* p = app_current_save_path();
-  int last = -1;
-  unsigned n = 0;
-  if (!p) p = "";
-  while (p[n] && n < cap - 1u) { if (p[n] == '/') last = (int)n; n++; }
-  if (last <= 0) { out[0] = '/'; out[1] = 0; return; }
-  for (int i = 0; i < last; i++) out[i] = p[i];
-  out[last] = 0;
-}
-
-/* The directory entry in c->fi: a Gen-3-sized .sav that is not the open save? Builds c->path as a side effect. */
-static bool __attribute__((noinline)) sv_eligible(MfSavCtx* c) {
-  const char* nm = c->fi.fname;
-  unsigned n = (unsigned)strlen(nm), d = (unsigned)strlen(c->dirp);
-  if (c->fi.fattrib & (AM_DIR | AM_HID | AM_SYS)) return false;
-  if (c->fi.fsize < SV_MIN_SIZE) return false;                       /* the Game Boy saves are skipped here */
-  if (n < 5u || !sv_ci_eq(nm + n - 4u, ".sav")) return false;
-  if (d + 1u + n + 1u > sizeof c->path) return false;
-  memcpy(c->path, c->dirp, d);
-  unsigned o = d;
-  if (!(d == 1u && c->dirp[0] == '/')) c->path[o++] = '/';
-  memcpy(c->path + o, nm, n + 1u);
-  const char* open_path = app_current_save_path();
-  return !(open_path && sv_ci_eq(c->path, open_path));              /* the open save is skipped by path */
-}
-
-/* Next eligible file (c->fi, c->path filled) or false at the end of the folder. */
-static bool __attribute__((noinline)) sv_next(MfSavCtx* c) {
-  for (int g = 0; g < SV_MAX_ENT; g++) {
-    if (f_readdir(&c->dir, &c->fi) != FR_OK || !c->fi.fname[0]) return false;
-    if (sv_eligible(c)) return true;
-  }
-  return false;
-}
-
-static int __attribute__((noinline)) sv_count(MfSavCtx* c) {
-  int n = 0;
-  if (f_opendir(&c->dir, c->dirp) != FR_OK) return 0;
-  while (n < SV_MAX_FILES && sv_next(c)) n++;
-  (void)f_closedir(&c->dir);
-  return n;
-}
-
-static void __attribute__((noinline)) sv_progress(const MfSavCtx* c, int k, int n) {
-  char b[32];
+static void __attribute__((noinline)) sv_progress(const char* label, int k, int n) {
+  char b[40];
   ui_clear();
-  siprintf(b, "Reading %d of %d: %.11s", k, n, c->fi.fname);
+  siprintf(b, "Reading %d of %d: %.11s", k, n, label);
   ui_text(6, 60, UI_DIM, b);
+  ui_text(6, 72, UI_DIM, "Hold B to stop");
 }
+
+static bool sv_stop(void) { key_poll(); return key_is_down(KEY_B) != 0; }
 
 /* One raw record: collect stages its key, owners stages the owner of a hit that has none. box 0 = the party. */
 static void __attribute__((noinline)) sv_rec(MfState* s, int mode, uint32_t* nk, const uint8_t* rec, int box, int slot) {
@@ -182,9 +127,7 @@ static void __attribute__((noinline)) sv_commit(MfState* s, int mode, uint32_t n
     if (!e[0] || s->own_kind[i] != MF_OWN_NONE) continue;
     s->own_kind[i] = MF_OWN_SAV; s->own_a[i] = e[1]; s->own_b[i] = e[2];
     memcpy(s->name[i], e + 3, MF_NAME_BYTES);
-    unsigned j = 0;
-    while (j < MF_SAVNAME_BYTES - 1u && s->sav.fi.fname[j]) { s->sav_owner[i][j] = s->sav.fi.fname[j]; j++; }
-    s->sav_owner[i][j] = 0;
+    mft_label(&s->list, s->sav.cur, 14, s->sav_owner[i]);
   }
 }
 
@@ -205,21 +148,105 @@ static bool sv_all_owned(const MfState* s) {
   return true;
 }
 
-int __attribute__((noinline)) mf_sav_walk(MfState* s, int mode) {
-  int total, k = 0, ok = 0, skipped = 0;
-  if (!s || (mode != MF_MODE_COLLECT && mode != MF_MODE_OWNERS)) return 0;
-  if (mode == MF_MODE_COLLECT && (s->sav_n > 0 || s->sav_skip > 0)) return s->sav_n;   /* SELECT again: keys are in, never count twice */
-  sv_dirname(s->sav.dirp, sizeof s->sav.dirp);
-  total = sv_count(&s->sav);
-  if (total > 0 && f_opendir(&s->sav.dir, s->sav.dirp) == FR_OK) {
-    while (k < total && sv_next(&s->sav)) {
-      if (mode == MF_MODE_OWNERS && sv_all_owned(s)) break;
-      k++;
-      sv_progress(&s->sav, k, total);                      /* between files: no file is open here */
-      if (sv_file(s, mode)) ok++; else skipped++;
+/* The walk: step the tree until it is done (or B is held). Redraws only between steps, never inside one. */
+static bool __attribute__((noinline)) mf_sav_list(MfState* s) {
+  int shown_f = -1, shown_n = -1;
+  mft_begin(&s->walk, &s->list, app_current_save_path());
+  for (int g = 0; g < 20000; g++) {
+    if (mft_step(&s->walk, &s->list) == MFT_DONE) return true;
+    if (s->walk.folders != shown_f || s->list.n != shown_n) {
+      char b[40];
+      shown_f = s->walk.folders; shown_n = s->list.n;
+      ui_clear();
+      siprintf(b, "Looking: %d folders %d saves", shown_f, shown_n);
+      ui_text(6, 60, UI_DIM, b);
+      ui_text(6, 72, UI_DIM, "Hold B to stop");
     }
-    (void)f_closedir(&s->sav.dir);
+    if (sv_stop()) { mft_abort(&s->walk); return false; }
+  }
+  mft_abort(&s->walk);
+  return false;
+}
+
+int __attribute__((noinline)) mf_sav_walk(MfState* s, int mode) {
+  int total = 0, k = 0, ok = 0, skipped = 0;
+  if (!s || (mode != MF_MODE_COLLECT && mode != MF_MODE_OWNERS)) return 0;
+  for (int i = 0; i < s->list.n && i < MFT_MAX; i++) if (s->list.tick & (1u << i)) total++;
+  for (int i = 0; i < s->list.n && i < MFT_MAX; i++) {
+    const char* p = mft_path(&s->list, i);
+    char lb[12];
+    if (!(s->list.tick & (1u << i)) || !p) continue;
+    if (mode == MF_MODE_OWNERS && sv_all_owned(s)) break;
+    if (sv_stop()) break;
+    if (strlen(p) >= sizeof s->sav.path) { skipped++; continue; }
+    strcpy(s->sav.path, p);
+    s->sav.cur = (uint8_t)i;
+    k++;
+    mft_label(&s->list, i, 11, lb);
+    sv_progress(lb, k, total);                           /* between files: no file is open here */
+    if (sv_file(s, mode)) ok++; else skipped++;
   }
   if (mode == MF_MODE_COLLECT) { s->sav_skip = (uint8_t)skipped; return ok; }
   return 0;
+}
+
+/* ---- B518 pick screen ---------------------------------------------------------------------------------------- */
+#define PK_ROWS 11
+
+static int pk_ticked(const MfState* s) {
+  int c = 0;
+  for (int i = 0; i < s->list.n && i < MFT_MAX; i++) if (s->list.tick & (1u << i)) c++;
+  return c;
+}
+
+static void __attribute__((noinline)) pk_draw(const MfState* s, int cur) {
+  char b[40];
+  int n = s->list.n, page = cur / PK_ROWS, first = page * PK_ROWS, pages = (n + PK_ROWS - 1) / PK_ROWS;
+  ui_clear();
+  ui_text(6, 4, UI_TEXT, "OTHER SAVES TO SEARCH");
+  ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+  siprintf(b, "%d found  %d ticked  %d/%d", n, pk_ticked(s), page + 1, pages);
+  ui_text(6, 20, UI_DIM, b);
+  for (int r = 0; r < PK_ROWS && first + r < n; r++) {
+    int i = first + r;
+    char lb[28];
+    mft_label(&s->list, i, 23, lb);
+    siprintf(b, "%c [%c] %.23s", i == cur ? '>' : ' ', (s->list.tick & (1u << i)) ? 'x' : ' ', lb);
+    ui_text(6, 32 + r * 10, i == cur ? UI_TEXT : UI_DIM, b);
+  }
+  ui_text(6, 143, UI_DIM, "L/R page  B back");
+  if (s->list.full) ui_text(158, 143, UI_DIM, "+more");
+  else if (s->list.too_long) { siprintf(b, "%d too long", (int)s->list.too_long); ui_text(158, 143, UI_DIM, b); }
+  ui_text(6, 152, UI_DIM, "A tick  START search");
+}
+
+static int pk_move(int cur, int n, uint16_t k) {
+  if (k & KEY_UP)   cur = cur > 0 ? cur - 1 : n - 1;
+  if (k & KEY_DOWN) cur = (cur + 1) % n;
+  if (k & KEY_L)    cur = cur >= PK_ROWS ? ((cur / PK_ROWS) - 1) * PK_ROWS : ((n - 1) / PK_ROWS) * PK_ROWS;
+  if (k & KEY_R)    cur = (cur / PK_ROWS + 1) * PK_ROWS < n ? (cur / PK_ROWS + 1) * PK_ROWS : 0;
+  return cur;
+}
+
+int __attribute__((noinline)) mf_sav_pick(MfState* s) {
+  int cur = 0;
+  if (!s) return 0;
+  if (!s->list.listed && !mf_sav_list(s)) return 0;
+  if (s->list.n == 0) {
+    ui_clear();
+    ui_text(6, 40, UI_WARN, "No other Gen-3 saves in");
+    ui_text(6, 50, UI_WARN, "/torii/saves, /SAVER or this");
+    ui_text(6, 60, UI_WARN, "save's folder.");
+    ui_text(6, 152, UI_DIM, "B back");
+    (void)mf_wait(KEY_B);
+    return 0;
+  }
+  for (;;) {
+    pk_draw(s, cur);
+    uint16_t k = mf_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_L | KEY_R | KEY_START | KEY_B);
+    if (k & KEY_B) return 0;
+    if (k & KEY_START) return 1;
+    if (k & KEY_A) s->list.tick ^= 1u << cur;
+    cur = pk_move(cur, s->list.n, k);
+  }
 }

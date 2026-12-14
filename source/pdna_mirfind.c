@@ -36,7 +36,7 @@ _Static_assert(sizeof(MfState) <= APP_BOX_SWAP_ACQUIRE_BYTES, "MfState must fit 
 enum { MF_SHOW_TABLE = 0, MF_SHOW_NOHIT = 1, MF_SHOW_NOCLOCK = 2 };
 
 static void mf_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
-static u16 mf_wait(u16 mask) {
+uint16_t mf_wait(uint16_t mask) {
   u16 k, fresh;
   do { mf_vsync(); fresh = key_hit(mask); k = fresh | key_repeat(mask & (KEY_UP | KEY_DOWN)); } while (!k);
   if (fresh & KEY_B) snd_back(); else snd_move();
@@ -294,9 +294,13 @@ static void __attribute__((noinline)) mf_run(MfState* s, const uint8_t* sb1, con
       continue;
     }
     if (k & KEY_SELECT) {
-      s->sav_n = mf_sav_walk(s, MF_MODE_COLLECT);
-      if (clock_on) mf_table(s, sb1, pc);
-      sel = 0;
+      if (mf_sav_pick(s)) {
+        mf_collect(s, sb1, pc);
+        s->sav_n = 0; s->sav_skip = 0;
+        s->sav_n = mf_sav_walk(s, MF_MODE_COLLECT);
+        if (clock_on) mf_table(s, sb1, pc);
+        sel = 0;
+      }
     } else if (s->n_hit > 0 && mf_mode(s, clock_on) == MF_SHOW_TABLE) {
       if (k & KEY_UP)   sel = (sel > 0) ? sel - 1 : s->n_hit - 1;
       if (k & KEY_DOWN) sel = (sel + 1) % s->n_hit;

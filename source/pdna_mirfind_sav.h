@@ -9,6 +9,7 @@
 
 #include "pdna_mirfind.h"
 
-int mf_sav_walk(MfState* s, int mode);
+int mf_sav_walk(MfState* s, int mode);   /* reads only the ticked saves of s->list */
+int mf_sav_pick(MfState* s);             /* B518: list + pick screen. 1 = START (search), 0 = back / none */
 
 #endif /* PDNA_MIRFIND_SAV_H */
