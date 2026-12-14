@@ -62,6 +62,9 @@ def cmd_shots(argv) -> int:
     for i in range(int(argv[3])):
         q.key("DOWN")
         q.shot(f"r{i + 1:02d}", f"row {i + 1}")
+        if i + 1 == 7:
+            q.save_state("yellow-tm42-panel", "Yellow Viridian City map panel, People, cursor on the Fisher GIFT row (the TM42 giver, map 1 obj 5; not given yet, ready)",
+                         "y1.sav = Yellow.sav + warp1x 1 18 12 (fused y2_yellow.gba, delta-artless): " + boot + ", DOWN x7")
     return 0
 
 
