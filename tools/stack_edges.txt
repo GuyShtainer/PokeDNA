@@ -2284,7 +2284,6 @@ MlPanelEnv.back @16 in maplist_panel -> gb2p_back gb1p_back
 MlPanelEnv.widen @20 in maplist_panel -> gb2p_widen gb1p_widen
 MlPanelEnv.erase @28 in maplist_panel -> gb2p_erase gb1p_erase
 MlPanelEnv.erase @28 in pnl_all.constprop.0 -> gb2p_erase gb1p_erase
-MlPanelEnv.erase @28 in pnl_slide.constprop.0.isra.0 -> gb2p_erase gb1p_erase
 # The scan's progress callback: one site in ml_scan_stats (rom_maplist.c), implemented by
 # pdna_map.c's ml3_progress (draws the progress line between maps, then returns).
 ml_scan_stats argsites=1 -> ml3_progress

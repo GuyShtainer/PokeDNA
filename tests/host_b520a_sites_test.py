@@ -35,18 +35,20 @@ def pins(src):
     check(len(re.findall(r"\bml_twins\(m, n\);", pan)) == 1 and pan.index("ml_twins(m, n);") < pan.index("ops->idx_buf(") + 400, "maplist_panel calls ml_twins once, in the n block")
     check("ml_twins" not in fn_body(ml, "static int pnl_open(") and "ml_twins" not in fn_body(ml, "static int pnl_counts("), "never in pnl_open / pnl_counts")
     row = fn_body(ml, "static __attribute__((noinline)) void pnl_row(")
-    check("mlf_row(out, (int)sizeof out, name, word, mlf_twin_get(m->twin, k), sel && m->sl1 ? (int)m->sl1 - 1 : -1);" in row, "pnl_row passes the row's twin ord and a static cut")
+    check("mlf_row(out, (int)sizeof out, name, word, mlf_twin_get(m->twin, k), -1);" in row, "pnl_row passes the row's twin ord and a static cut")
+    check("sl1" not in ml, "no Mode-3 slide window state (MlScreen.sl1 is gone)")
     lr = fn_body(ml, "static void list_row(")
     check("mlf_twin_get(m->twin, k)" in lr and "ui_ptext_w(suf)" in lr and "PDNA_ML_NAME_W - sw" in lr, "list_row fits the name before the pinned suffix")
     sl = fn_body(ml, "void pnl_slide(")
-    check(sl.count("pnl_put(") == 1 and "PDNA_A2_ROW0 + (cur - top)" in sl and "PDNA_A2_NAME" in sl, "pnl_slide draws only the cursor row's name cells")
-    check("if (env->erase) {" in sl and "m->sl1 = (uint8_t)(sl->off + 1);" in sl and "pnl_all(m, env, pp, top, cur, n);" in sl and sl.index("pnl_all(") < sl.index("pnl_put("), "pnl_slide on the Mode-3 views redraws the whole panel with the window set (their erase is whole-screen)")
+    check(sl.count("pnl_put(") == 1 and "PDNA_A2_ROW0 + pos" in sl and "PDNA_A2_NAME" in sl, "pnl_slide draws only the cursor row's name cells")
+    check("env->erase" not in sl and "pnl_all(" not in sl and "pnl_lines(" not in sl and "pnl_clear(" not in sl, "pnl_slide has no whole-screen repaint arm (the Mode-3 views keep the static cut)")
     # the tick: after pnl_vsync, behind the reading guard, draws only when the offset changes
     a = pan.index("pnl_vsync(env, ctx);\n      if (")
     tick = pan[a:pan.index("u16 hit = key_hit(")]
     check("!flashcartio_is_reading && sl.len > sl.fld" in tick, "the tick is behind !flashcartio_is_reading")
+    check("if (!env->erase && " in tick, "the tick runs on Gen 3 only: a Mode-3 view (env->erase) never slides")
     check("sl.t++;" in tick and "mlf_slide_off(sl.len, sl.fld, sl.t, PDNA_A2_SLIDE_PAUSE, PDNA_A2_SLIDE_STEP)" in tick, "the tick advances t and reads the slide offset")
-    check("if (o != sl.off) { sl.off = o; pnl_slide(m, env, pnl_place(env, ctx), top, cur, n, &sl); }" in tick, "the tick draws only on an offset change")
+    check("if (o != sl.off) { sl.off = o; pnl_slide(m, env, cur - top, &sl); }" in tick, "the tick draws only on an offset change")
     # every redraw refills sl (t = off = 0)
     lines = pan.split("\n")
     nred = 0
@@ -82,7 +84,7 @@ MUT = [
  ("c ords not zeroed for n > 64", "ml_panelfmt.c", "n > ML_TWIN_MAX || ", "", "mlpanelfmt"),
  ("d call removed from maplist_panel", "pdna_maplist.c", "    if (n > cap) n = cap;\n    ml_twins(m, n);\n", "    if (n > cap) n = cap;\n", "src"),
  ("e call removed from list_screens", "pdna_maplist.c", "      ml_twins(m, n);\n    }\n    keep = false;", "    }\n    keep = false;", "src"),
- ("f pnl_row passes ord 0", "pdna_maplist.c", "name, word, mlf_twin_get(m->twin, k), sel && m->sl1", "name, word, 0, sel && m->sl1", "src"),
+ ("f pnl_row passes ord 0", "pdna_maplist.c", "name, word, mlf_twin_get(m->twin, k), -1)", "name, word, 0, -1)", "src"),
  ("g ml_twins inlined", "pdna_maplist.c", "static __attribute__((noinline)) void ml_twins(", "static void ml_twins(", "src"),
  ("h rival mask includes Ruby", "obj_role.c", "{ 1u << OG_T_EMERALD,", "{ 3u,", "obj_role"),
  ("j twin_get off by one", "ml_panelfmt.c", "return (nib[k >> 1] >> ((k & 1) * 4)) & 15;", "return (nib[(k + 1) >> 1] >> ((k & 1) * 4)) & 15;", "mlpanelfmt"),
@@ -92,7 +94,7 @@ MUT = [
  ("n no end pause", "ml_panelfmt.c", "if (t < p) return (int)span;", "if (0) return (int)span;", "mlpanelfmt"),
  ("o window overwrites the suffix", "ml_panelfmt.c", "for (; n < nf && name[off + n]; n++)", "for (; n < field && name[off + n]; n++)", "mlpanelfmt"),
  ("p offset not reset on cursor move", "pdna_maplist.c", "          pnl_slfill(m, cur, n, &sl);                 /* B520: the new row's slide state first, so the paint below never cuts it with the old row's offset */\n", "", "src"),
- ("s Mode-3 slide does not set the window", "pdna_maplist.c", "    m->sl1 = (uint8_t)(sl->off + 1);\n", "", "src"),
+ ("s Mode-3 views slide again (full repaint per step)", "pdna_maplist.c", "if (!env->erase && !flashcartio_is_reading", "if (!flashcartio_is_reading", "src"),
  ("x slfill after the redraw (old order)", "pdna_maplist.c", "        pnl_slfill(m, cur, n, &sl);\n        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n      }\n    }", "        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n        pnl_slfill(m, cur, n, &sl);\n      }\n    }", "src"),
  ("q guard removed", "pdna_maplist.c", "!flashcartio_is_reading && sl.len > sl.fld", "sl.len > sl.fld", "src"),
  ("t gml_place writes dst unbounded", "pdna_gbmaplist.c", "siprintf(t, k_gml_place_fmt", "siprintf(dst, k_gml_place_fmt", "src"),
