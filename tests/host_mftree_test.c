@@ -157,7 +157,10 @@ static void t_full(void) {
   for (int i = 0; i < 32; i++) for (int j = i + 1; j < 32; j++) CHECK(strcmp(mft_path(&L, i), mft_path(&L, j)) != 0, "40: dup path");
   many(32);
   run("");
-  CHECK(L.n == 32 && L.tick == 0xFFFFFFFFu, "32: n %d tick %08x", L.n, (unsigned)L.tick);
+  CHECK(L.n == 32 && !L.full && L.tick == 0xFFFFFFFFu, "32: n %d full %d tick %08x", L.n, L.full, (unsigned)L.tick);
+  many(33);
+  run("");
+  CHECK(L.n == 32 && L.full == 1 && L.tick == 0xFFFFFFFFu, "33: n %d full %d (the refused 33rd sets full)", L.n, L.full);
   many(31);
   run("");
   CHECK(L.n == 31 && L.full == 0 && L.tick == 0x7FFFFFFFu, "31: n %d full %d tick %08x", L.n, L.full, (unsigned)L.tick);

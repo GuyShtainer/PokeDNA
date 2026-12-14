@@ -189,7 +189,7 @@ static bool t_listed(const MftList* L, const char* p) {
   return false;
 }
 
-/* Append p; a full list (32 entries or no pool room) sets L->full. */
+/* Append p; a refused add (a 33rd entry, or no pool room) sets L->full. Exactly 32 entries is not full. */
 static void t_add(MftList* L, const char* p) {
   unsigned used = t_pool_used(L), m = (unsigned)strlen(p) + 1u;
   if (L->n >= MFT_MAX || used + m > MFT_POOL) { L->full = 1; return; }
@@ -197,7 +197,6 @@ static void t_add(MftList* L, const char* p) {
   L->off[L->n] = (uint16_t)used;
   L->dup[L->n] = 0;
   L->n++;
-  if (L->n >= MFT_MAX) L->full = 1;
 }
 
 static int __attribute__((noinline)) t_cmp(const MftList* L, int a, int b) {
