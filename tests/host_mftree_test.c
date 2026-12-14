@@ -58,9 +58,10 @@ static void put(const char* path, unsigned size, int sig) {
 }
 static void save(const char* path) { put(path, 131072u, 0); }
 
-/* FF_USE_CHMOD is 0 in the shipped config, so set AM_HID the way a card would carry it: patch the directory entry of
- * the 8.3 name `sfn` (11 bytes, space padded) on the RAM disk, then remount. */
-static void hide(const char* sfn) {
+/* FF_USE_CHMOD is 0 in the shipped config, so edit the directory entry of the 8.3 folder `sfn` (11 bytes, space
+ * padded) on the RAM disk the way a card could carry it, then remount. mode 0: set AM_HID; mode 1: a start cluster far
+ * past the volume (f_opendir then fails). */
+static void patch_dir(const char* sfn, int mode) {
   static BYTE sec[512];
   int hit = 0;
   f_mount(0, "", 0);
@@ -68,15 +69,17 @@ static void hide(const char* sfn) {
     if (disk_read(0, sec, s, 1) != RES_OK) break;
     for (unsigned o = 0; o < 512u; o += 32u) {
       if (memcmp(sec + o, sfn, 11) == 0 && (sec[o + 11] & AM_DIR)) {
-        sec[o + 11] |= AM_HID;
-        CHECK(disk_write(0, sec, s, 1) == RES_OK, "hide: write");
+        if (mode == 0) sec[o + 11] |= AM_HID;
+        else { sec[o + 20] = 0; sec[o + 21] = 0; sec[o + 26] = 0xFF; sec[o + 27] = 0x7F; }
+        CHECK(disk_write(0, sec, s, 1) == RES_OK, "patch_dir: write");
         hit++;
       }
     }
   }
-  CHECK(hit == 1, "hide: %d entries patched", hit);
-  CHECK(f_mount(&s_fs, "", 1) == FR_OK, "hide: remount");
+  CHECK(hit == 1, "patch_dir: %d entries patched", hit);
+  CHECK(f_mount(&s_fs, "", 1) == FR_OK, "patch_dir: remount");
 }
+static void hide(const char* sfn) { patch_dir(sfn, 0); }
 
 static void run(const char* open_path) {
   mft_begin(&W, &L, open_path);
@@ -216,6 +219,33 @@ static void t_bounded(void) {
   CHECK(g_calls < 1000, "bounded: %d calls", g_calls);
 }
 
+static void t_badfolder(void) {
+  card();
+  mkdirp("/torii/saves/bad");
+  save("/torii/saves/ok/Main.sav");
+  patch_dir("BAD        ", 1);
+  DIR probe;
+  CHECK(f_opendir(&probe, "/torii/saves/bad") != FR_OK, "badfolder: the corrupt folder still opens");
+  run("");
+  static const char* const w[] = { "/torii/saves/ok/Main.sav" };
+  expect("bad folder skipped, walk goes on", w, 1);
+}
+
+/* 25 saves under ~140 byte paths: the 3,072 B pool fills before the 32nd entry. */
+static void t_pool(void) {
+  char a[128], p[300];
+  card();
+  for (int i = 0; i < 25; i++) {
+    memset(a, 'a' + (i % 26), 120); a[120] = 0;
+    snprintf(p, sizeof p, "/torii/saves/%s/Main.sav", a);
+    put(p, 0x1C000u, 0);
+  }
+  run("");
+  CHECK(L.n >= 20 && L.n < 25 && L.full == 1, "pool: n %d full %d", L.n, L.full);
+  CHECK(L.tick == ((1u << L.n) - 1u), "pool: tick %08x", (unsigned)L.tick);
+  for (int i = 0; i < L.n; i++) CHECK(strlen(mft_path(&L, i)) == 142, "pool: entry %d intact", i);
+}
+
 static void t_dirs_and_missing(void) {
   card();
   mkdirp("/SAVER/x.sav");
@@ -285,7 +315,7 @@ static void t_labels(void) {
 
 int main(void) {
   t_torii(); t_skips(); t_full(); t_toolong(); t_open_save(); t_starvation(); t_bounded();
-  t_dirs_and_missing(); t_abort(); t_dup(); t_labels();
+  t_badfolder(); t_pool(); t_dirs_and_missing(); t_abort(); t_dup(); t_labels();
   printf("host_mftree: %d checks, %d failed (sizeof MftWalk %zu)\n", checks, fails, sizeof W);
   return fails ? 1 : 0;
 }
