@@ -165,3 +165,6 @@ __pycache__/
 
 # retail-game proof frames (Game Freak art) never enter the public repo; they live in the private docs/
 /proofs/
+
+# --- local scratch (worktrees, run output, proof frames) ---
+/tmp/
