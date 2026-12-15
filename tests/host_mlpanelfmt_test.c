@@ -157,8 +157,12 @@ int main(void) {
   /* B513-R: a fruit tree row (tree = true) has its own words; a person row (tree = false) is unchanged */
   mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true, true);
   CHECK(!strcmp(d[0], "Fruit tree:") && !strcmp(d[1], "picked today.") && !strcmp(d[3], "A=fruit again"), "tree picked: %s / %s / %s", d[0], d[1], d[3]);
+  CHECK(!strcmp(d[2], "Grow back daily.") && (int)strlen(d[2]) <= PDNA_A2_COLS, "B526 tree help line: '%s'", d[2]);
   mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, true);
   CHECK(!strcmp(d[0], "Fruit tree:") && !strcmp(d[1], "has fruit.") && !strcmp(d[3], "A=mark picked"), "tree ready: %s / %s / %s", d[0], d[1], d[3]);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, false);
+  CHECK(d[2][0] == 0 && !strcmp(d[0], "Daily gift:"), "B526: a non-tree daily gift (Berry Master) keeps Daily gift wording, no help line: '%s' '%s'", d[0], d[2]);
+  CHECK(!strcmp(PDNA_ML_DLG_TREE_1, "Berries grow back daily.") && !strcmp(PDNA_ML_DLG_DAILY_1, "This person gives one"), "B526: tree dialog says Berries grow back daily; the person dialog is unchanged");
   mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, true, true);
   CHECK(!strcmp(d[0], "Person:"), "tree=true changes only a GIFT_DAILY row: %s", d[0]);
   /* the legend: 30 columns, every key token, both lines */

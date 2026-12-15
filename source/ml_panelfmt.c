@@ -168,7 +168,7 @@ const char* mlf_state(int list, int swkind, const char* state, int* col) {
 }
 
 void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, bool can_edit, bool tree) {
-  const char* l0 = ""; const char* l1 = ""; const char* a = PDNA_A2_A_SWITCH;
+  const char* l0 = ""; const char* l1 = ""; const char* l2 = ""; const char* a = PDNA_A2_A_SWITCH;
   const bool done = eq(state, PDNA_ML_S_TAKEN) || eq(state, PDNA_ML_S_BEATEN) || eq(state, PDNA_ML_S_HIDDEN);
   if (swkind >= ML_SW_EXPLAIN_FROM) {
     a = PDNA_A2_A_EXPLAIN;
@@ -182,7 +182,7 @@ void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, 
   } else {
     switch (swkind) {
       case ML_SW_GIFT_DAILY: if (tree) { l0 = PDNA_A2_D_TREE; l1 = done ? PDNA_A2_D_PICKED_TODAY : PDNA_A2_D_HAS_FRUIT;
-                                         a = done ? PDNA_A2_A_REGROW : PDNA_A2_A_MARK_PICKED; break; }
+                                         l2 = PDNA_A2_D_TREE_HELP; a = done ? PDNA_A2_A_REGROW : PDNA_A2_A_MARK_PICKED; break; }
                              l0 = PDNA_A2_D_DAILY; l1 = done ? PDNA_A2_D_GIVEN_TODAY : PDNA_A2_D_CAN_GIVE;
                              a = done ? PDNA_A2_A_AGAIN : PDNA_A2_A_MARK; break;
       case ML_SW_GIFT_ONCE:
@@ -200,5 +200,5 @@ void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, 
     }
     if (!can_edit) a = PDNA_A2_NOSW;
   }
-  put(out[0], MLF_LINE, l0); put(out[1], MLF_LINE, l1); put(out[2], MLF_LINE, ""); put(out[3], MLF_LINE, a);
+  put(out[0], MLF_LINE, l0); put(out[1], MLF_LINE, l1); put(out[2], MLF_LINE, l2); put(out[3], MLF_LINE, a);
 }

@@ -582,6 +582,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_A2_D_HAS_FRUIT     "has fruit."
 #define PDNA_A2_A_MARK_PICKED   "A=mark picked"
 #define PDNA_A2_A_REGROW        "A=fruit again"
+#define PDNA_A2_D_TREE_HELP     "Grow back daily."   /* B526: the tree row's help line (16 cells, the panel width) */
 /* B509-L3 dialogs: <= PDNA_ML_DLG_COLS glyphs a line */
 #define PDNA_ML_DLG_DAILY_T     "DAILY GIFT"
 #define PDNA_ML_DLG_DAILY_1     "This person gives one"
@@ -589,8 +590,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_DLG_DAILY_3     "They give again today."   /* the row shows given: A resets the lock */
 #define PDNA_ML_DLG_DAILY_3M    "Its gift shows as given."  /* the row shows ready: A marks it given */
 #define PDNA_ML_DLG_TREE_T      "FRUIT TREE"
-#define PDNA_ML_DLG_TREE_1      "This tree grows fruit"
-#define PDNA_ML_DLG_TREE_2      "once a day."
+#define PDNA_ML_DLG_TREE_1      "Berries grow back daily."   /* B526: Guy 2026-12-15 tree wording */
+#define PDNA_ML_DLG_TREE_2      "One pick per tree a day."
 #define PDNA_ML_DLG_TREE_3      "It has fruit again today."   /* the row shows picked: A regrows it */
 #define PDNA_ML_DLG_TREE_3M     "Its fruit shows as picked."  /* the row shows ready: A marks it picked */
 #define PDNA_ML_DLG_CAUTION_T   "CAUTION"
