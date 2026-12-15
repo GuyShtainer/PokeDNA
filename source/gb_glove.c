@@ -1,0 +1,48 @@
+/* gb_glove: see gb_glove.h. OAM is written directly, right after a VBlankIntrWait
+ * (Mode-3 screens have no OAM shadow). One byte of state so hide/off while already
+ * hidden cost nothing. */
+#include <tonc.h>
+#include "gb_glove.h"
+#include "box_oam.h"
+
+#define GG_TID      512   /* first OBJ tile that exists in Mode 3 */
+#define GG_BANK_WH  13
+#define GG_BANK_OR  14
+
+static u8 s_gg_shown;   /* 1 while the sprite is visible */
+
+static void gg_put(int x, int y, int orange) {
+  u16 a0 = ATTR0_SQUARE | ATTR0_4BPP | (y & ATTR0_Y_MASK);
+  obj_set_attr(&oam_mem[0], a0, ATTR1_SIZE_32 | (x & ATTR1_X_MASK),
+               ATTR2_ID(GG_TID) | ATTR2_PRIO(0) | ATTR2_PALBANK(orange ? GG_BANK_OR : GG_BANK_WH));
+}
+
+void gbglove_on(void) {
+  /* the orange bank first, white last: the white call leaves the ROM-palette-ready
+   * flag describing bank 13, and the tile upload needs it set */
+  boxoam_glove_pal(&pal_obj_mem[GG_BANK_OR * 16], 1);
+  boxoam_glove_pal(&pal_obj_mem[GG_BANK_WH * 16], 0);
+  boxoam_glove_upload(GG_TID, 0);
+  VBlankIntrWait();
+  oam_init(oam_mem, 128);
+  s_gg_shown = 0;
+  REG_DISPCNT |= DCNT_OBJ | DCNT_OBJ_1D;
+}
+
+void gbglove_place(int tip_x, int tip_y, int orange) {
+  VBlankIntrWait();
+  gg_put(tip_x - BOXOAM_GLOVE_TIP_X, tip_y - BOXOAM_GLOVE_TIP_Y, orange);
+  s_gg_shown = 1;
+}
+
+void gbglove_hide(void) {
+  if (!s_gg_shown) return;
+  VBlankIntrWait();
+  obj_hide(&oam_mem[0]);
+  s_gg_shown = 0;
+}
+
+void gbglove_off(void) {
+  gbglove_hide();
+  REG_DISPCNT &= ~DCNT_OBJ;
+}

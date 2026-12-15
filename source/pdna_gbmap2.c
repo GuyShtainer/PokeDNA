@@ -35,6 +35,7 @@
 #include "ui.h"
 #include "snd.h"
 #include "log.h"             /* P472-B2-B: log_line (the marker switch) */
+#include "gb_glove.h"        /* B522-F: the glove sprite replaces the yellow cursor frame */
 
 #ifdef PDNA_DELTA
 #include "fused_gb.h"
@@ -1037,13 +1038,15 @@ static void gbmk2_emblem(const char* const art[8], COLOR fill, int x0, int y0, i
 
 /* Draws the visible markers on the framebuffer after the shell flush. A person, trainer or ball whose flag is set is NOT drawn
  * (the hide rule); a taken hidden item is drawn small and dim, a clear one bright. A marker under the HUD text is skipped. */
+/* The hide rule, shared by the drawing and the glove's hover colour (B522-F): everything but a hidden item is gone once toggled. */
+static bool gbmk2_drawn(const GbMk2* m) { return !(m->gone && m->kind != GBMK2_HIDDEN); }
 static void gbmk2_draw(const GbMap2State* st, const GbMk2Buf* b) {
   int hcols = 0;
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
   for (int i = 0; st->hud_b[i]; i++) if (i + 1 > hcols) hcols = i + 1;
   for (uint8_t i = 0; i < b->n; i++) {
     const GbMk2* m = &b->mk[i];
-    if (m->gone && m->kind != GBMK2_HIDDEN) continue;   /* the hide rule */
+    if (!gbmk2_drawn(m)) continue;   /* the hide rule */
     const int cs = 4 >> st->zlv, msz = cs >> 1 ? cs >> 1 : 1;
     if (st->zlv == 2 && gbmk2_at(b, m->sx >> 1, m->sy >> 1) != m) continue;
     int cx = ((int)m->sx - 2 * st->vbx) * cs / 2, cy = ((int)m->sy - 2 * st->vby) * cs / 2;
@@ -1182,13 +1185,28 @@ static void __attribute__((noinline)) gbmap2_flip(GbSession* s, Gb2Flips* f, uin
   log_line(k_gm2_flip_log, (unsigned)flag, was ? "clear" : "set");
 }
 
-/* The shell's framebuffer pixels over the map: the player's block (red), the markers, the cursor (green while placing, yellow in
- * the plain view). Opaque and idempotent, so the panel redraws them after every repaint. */
+/* The shell's framebuffer pixels over the map: the player's block (red), the markers, the green placing frame (the plain
+ * cursor is the glove sprite, B522-F). Opaque and idempotent, so the panel redraws them after every repaint. */
 static void gbmap2_overlay(const GbMap2State* st, const GbMk2Buf* mk, uint8_t group, uint8_t number, int pbx, int pby,
                            int cbx, int cby, bool placing) {
   if (gbmap2_on(st, group, number)) gbmap2_frame(st, pbx, pby, RGB15(31, 4, 4));   /* the player's own block */
   gbmk2_draw(st, mk);   /* P472-B2-B: the markers sit under the cursor frame */
-  gbmap2_frame(st, cbx, cby, placing ? RGB15(4, 31, 4) : RGB15(31, 29, 4));
+  if (placing) gbmap2_frame(st, cbx, cby, RGB15(4, 31, 4));   /* B522-F: the plain cursor is the glove sprite (gbmap2_glove) */
+}
+
+/* B522-F: the glove on the cursor block, fingertip at the block's quarter point; orange on a DRAWN marker (person, trainer, ball,
+ * hidden item, door; Gen 2 has no coins). Outside the viewport: no glove. */
+static void gbmap2_glove(const GbMap2State* st, const GbMk2Buf* mk, int cbx, int cby) {
+  int rx = cbx - st->vbx, ry = cby - st->vby;
+  if (rx < 0 || rx >= st->bw || ry < 0 || ry >= st->bh) { gbglove_hide(); return; }
+  const int cs = 4 >> st->zlv;
+  int x0, y0, x1, y1;
+  gbscr_cell_rect(rx * cs, ry * cs, cs, cs, &x0, &y0, &x1, &y1);
+  const GbMk2* m = gbmk2_at(mk, cbx, cby);
+  const bool hot = m && gbmk2_drawn(m) &&
+                   (m->kind == GBMK2_PERSON || m->kind == GBMK2_TRAINER || m->kind == GBMK2_ITEM ||
+                    m->kind == GBMK2_HIDDEN || m->kind == GBMK2_DOOR);
+  gbglove_place(x0 + (x1 - x0) / 4, y0 + (y1 - y0) / 4, hot);
 }
 
 /* ---------------------------------------------------------------- P472-PN1: the see-through list panel
@@ -1553,14 +1571,17 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   gbmk2_build(s, game, &st, mk);
   (void)gbmk2_hud_sync(&st, mk, cur_bx, cur_by);
   gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
+  gbglove_on();   /* B522-F: the glove sprite is the cursor; gbglove_off on the one exit below */
 
   for (;;) {
+    gbglove_hide();   /* B522-F: first, before any dispatch or redraw: no sub-screen draws under a stale sprite */
     if (st.dead) { want_place = false; want_lists = false; want_act = GB2ACT_NONE; break; }   /* a seam reload failed twice: nothing valid to show */
     if (mk->group != st.map.group || mk->number != st.map.number) gbmk2_build(s, game, &st, mk);   /* a seam, a jump or a door changed the shown map */
     if (gbmk2_hud_sync(&st, mk, cur_bx, cur_by)) { gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len); gbscr_mark_all_dirty(&gs); }
     gbscr_flush(&gs, 0);
 
     gbmap2_overlay(&st, mk, group, number, block_px, block_py, cur_bx, cur_by, placing);
+    gbmap2_glove(&st, mk, cur_bx, cur_by);   /* B522-F: after the overlay; the panel below keeps the glove (hover frozen) */
 
     if (panel_now) {   /* P472-PN1: START on an empty tile, or the info page's START (open_panel) */
       panel_now = false;
@@ -1580,6 +1601,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     u16 move_mask = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT;   /* L/R/SEL play their own blip or the refusal */
     u16 k = s_wait_glide(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_B | KEY_SELECT | KEY_A | KEY_START,
                          move_mask, &hold, &fresh);
+    gbglove_hide();   /* B522-F: a key was taken; the dialogs and sub-screens it opens draw without the sprite */
     if (seam_note) {   /* the note rows sit over the map until the next key */
       seam_note = false;
       gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
@@ -1712,6 +1734,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
 #ifndef PDNA_DELTA
   f_close(&fil);
 #endif
+  gbglove_off();   /* B522-F: OBJ back off before the shell closes (the box screen turns it on itself) */
   gbscr_close(&gs);
   gb12_arena_tail_release();
 }
