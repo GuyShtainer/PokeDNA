@@ -2,7 +2,7 @@
  * dumps. A missing ROM SKIPs. The counts are pinned to an independent Python oracle that reads the same objects,
  * toggle table and trainer scripts through the pokered / pokeyellow symbol files (valid map = its header has a
  * `_h` label): items 104 / 108 (the item-0 objects, Daisy and the Town Map, are people), people 122 / 125 (53 / 49 of them a trainer's own hide flag), trainers 346 / 341
- * (322 / 317 located, 24 / 24 unknown; the text_asm prologue match, P472 FX3A), hidden 65 / 66 (53 + 12 / 54 + 12: the oracle's 54 / 55 items less the one on the unused map 111).
+ * (332 / 327 located, 14 / 14 unknown after B533-A; the text_asm prologue match, P472 FX3A), hidden 65 / 66 (53 + 12 / 54 + 12: the oracle's 54 / 55 items less the one on the unused map 111).
  * Besides the corpus: patched copies of the dump (a trainer script unlocated, the hidden shape broken), the row
  * region bits, an independent brute-force recount of `shared`, the overflow guard and the layout guards.
  * RUN_HOST_TESTS: no argv
@@ -59,10 +59,12 @@ typedef struct {
   const char* oracle;   /* the decomp's event_constants.asm (EVENT_GOT_* = the flag oracle) */
   int k_once, k_mon, k_no;   /* B514-G2: the GIFT extras rows over every map, by gbml1_gift_class kind */
   uint32_t xhash;       /* B514-G1: FNV-1a of every extras row (all maps), captured at a014e366; re-pinned B514-G2 (GIFT rows replace their FIXED ones) */
+  int story, objects;   /* B533-A: trainer rows of class STORY (the script trainers) and People rows of class OBJECT (the ball sprite) */
+  uint8_t ball;         /* B533-A: the item-ball sprite id (Red 0x3D, Yellow 0x47) */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 322, 24, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 317, 24, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 14, 8, 3, 3, 0, "pokeyellow", 7, 0, 4, 0xdb0134ceu },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 332, 14, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u, 10, 14, 0x3D },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 327, 14, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 14, 8, 3, 3, 0, "pokeyellow", 7, 0, 4, 0xdb0134ceu, 10, 12, 0x47 },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -106,8 +108,8 @@ static Got tally(const GbMl1* L) {
 
 
 /* ---- B514-G1: the one-time-gift walker over every NPC object, against the decomp's EVENT_GOT_* flags ---- */
-typedef struct { int n; char name[128][48]; int flag[128]; } Oracle;
-static bool oracle_load(const char* game, Oracle* o) {
+typedef struct { int n; char name[512][56]; int flag[512]; } Oracle;
+static bool oracle_load(const char* game, const char* prefix, Oracle* o) {   /* B533-A: the EVENT_* name prefix (EVENT_GOT_ / EVENT_BEAT_) */
   char path[512];
   snprintf(path, sizeof path, "assets/upstream/%s/constants/event_constants.asm", game);
   FILE* f = fopen(path, "r");
@@ -126,7 +128,7 @@ static bool oracle_load(const char* game, Oracle* o) {
     } else if (!strncmp(q, "const ", 6)) {
       q += 6; char* e = q; while (*e && *e != '\n' && *e != ' ' && *e != '\t' && *e != ';' && *e != '\r') e++;
       *e = 0;
-      if (!strncmp(q, "EVENT_GOT_", 10) && o->n < 128 && strlen(q) < 48) { strcpy(o->name[o->n], q); o->flag[o->n++] = cur; }
+      if (!strncmp(q, prefix, strlen(prefix)) && o->n < 512 && strlen(q) < 56) { strcpy(o->name[o->n], q); o->flag[o->n++] = cur; }
       cur++;
     }
   }
@@ -179,8 +181,8 @@ static void yellow_hop_cases(Mem* mm, const uint8_t* orig, uint32_t len, const c
 static void test_gifts(const Want* w, Mem* m) {
   const char* who = w->file;
   const bool yellow = strcmp(w->file, "Yellow.gb") == 0;
-  Oracle o;
-  if (!oracle_load(w->oracle, &o)) { printf("SKIP %s gifts (no assets/upstream/%s oracle; run from the repo root)\n", who, w->oracle); return; }
+  static Oracle o;
+  if (!oracle_load(w->oracle, "EVENT_GOT_", &o)) { printf("SKIP %s gifts (no assets/upstream/%s oracle; run from the repo root)\n", who, w->oracle); return; }
   chk(who, "gift oracle (event_constants.asm) parsed (a present but empty oracle fails)", o.n > 20);
   static RomGbMap1 g; static RomGbMap1X x; static GbMap1Objects ob;
   if (!open_gx(m, &g, &x)) { chk(who, "gift: open", 0); return; }
@@ -316,7 +318,9 @@ static void test_game(const Want* w) {
   for (int i = 0; i < L.nrows; i++) {
     const MlRow* r = &L.rows[i];
     unsigned fs = ML_ROW_FS(r), list = (unsigned)ML_ROW_LIST(r);
-    if (ML_ROW_CLASS(r) != ML_C_PLAIN) bad_class++;
+    { int c = ML_ROW_CLASS(r);   /* B533-A: the allowed classes per list: trainers PLAIN/STORY (STORY only with a located flag), People PLAIN/OBJECT, the rest PLAIN */
+      bool ok = c == ML_C_PLAIN || (list == ML_LIST_TRAINERS && c == ML_C_STORY && fs == GBML1_FS_EVENT) || (list == ML_LIST_PEOPLE && c == ML_C_OBJECT);
+      if (!ok) bad_class++; }
     if (r->map >= L.nmaps) bad_map++;
     if (list == ML_LIST_ITEMS && fs != GBML1_FS_TOGGLE) bad_region++;
     if (list == ML_LIST_PEOPLE && fs != GBML1_FS_TOGGLE) bad_region++;
@@ -379,7 +383,49 @@ static void test_game(const Want* w) {
   chk(who, "flags inside their region", bad_flag == 0);
   chk(who, "unknown trainers carry flag 0 and shared 0", bad_unknown == 0);
   chk(who, "shared = the other rows with the same region+flag", bad_shared == 0);
-  chk(who, "class plain, map index in the table", bad_class == 0 && bad_map == 0);
+  chk(who, "class allowed per list (B533-A), map index in the table", bad_class == 0 && bad_map == 0);
+  /* B533-A: the story classes. STORY trainers = the script trainers (gym leaders, Giovanni x2, the Cerulean thief, the Mt Moon nerd), flags
+   * re-checked against the decomp's EVENT_BEAT_* constants; OBJECT = a People row that shows the ball sprite. */
+  {
+    static Oracle bo;
+    static const char* const BEAT[10] = { "EVENT_BEAT_BROCK", "EVENT_BEAT_MISTY", "EVENT_BEAT_LT_SURGE", "EVENT_BEAT_ERIKA", "EVENT_BEAT_KOGA", "EVENT_BEAT_SABRINA",
+      "EVENT_BEAT_VIRIDIAN_GYM_GIOVANNI", "EVENT_BEAT_ROCKET_HIDEOUT_GIOVANNI", "EVENT_BEAT_CERULEAN_ROCKET_THIEF", "EVENT_BEAT_MT_MOON_EXIT_SUPER_NERD" };
+    int story = 0, objects = 0, bad_story = 0, seen[10] = { 0 }, bad_obj = 0, balls = 0, bad_ball = 0;
+    const bool have_o = oracle_load(w->oracle, "EVENT_BEAT_", &bo);
+    for (int i = 0; i < L.nrows; i++) {
+      const MlRow* r = &L.rows[i];
+      int cls = ML_ROW_CLASS(r);
+      GbMap1Header h; GbMap1Objects ob;
+      bool have = rgm1_header(&g, L.maps[r->map].num, &h) && rgm1_objects(&g, &h, &ob) && r->idx < ob.nobjs;
+      if (ML_ROW_LIST(r) == ML_LIST_TRAINERS && cls == ML_C_STORY) {
+        story++;
+        uint16_t f; uint8_t st;
+        const uint8_t tx = have ? (uint8_t)(ob.obj[r->idx].raw[5] & 0x3Fu) : 0;
+        if (!have || !rgm1x_script_trainer(&x, &h, tx, &f, &st) || f != r->flag || !st || rgm1x_trainer_flag(&x, &h, tx, &f)) bad_story++;
+        const char* nm = have_o ? oracle_name(&bo, r->flag) : NULL;
+        for (int k = 0; k < 10 && nm; k++) if (!strcmp(nm, BEAT[k])) seen[k]++;
+      }
+      if (ML_ROW_LIST(r) == ML_LIST_PEOPLE) {
+        bool ball = have && (uint8_t)r->id == w->ball && ob.obj[r->idx].raw[0] == w->ball;
+        if (ball) balls++;
+        if (cls == ML_C_OBJECT) objects++;
+        if ((cls == ML_C_OBJECT) != ball) bad_obj++;
+      }
+    }
+    int all10 = have_o;
+    for (int k = 0; k < 10; k++) if (seen[k] != 1) all10 = 0;
+    /* the ball vote re-derived here: every real item ball in the game shows w->ball */
+    for (uint32_t id = 0; id < g.num_maps && id < 256u; id++) {
+      GbMap1Header h; GbMap1Objects ob;
+      if (!rgm1_header(&g, (uint8_t)id, &h) || !rgm1_objects(&g, &h, &ob)) continue;
+      for (uint8_t k = 0; k < ob.nobjs; k++) if (ob.obj[k].kind == GBMAP1_OBJ_ITEM && ob.obj[k].raw[6] != 0 && ob.obj[k].raw[0] != w->ball) bad_ball++;
+    }
+    printf("  [%s] B533-A: STORY trainers %d, OBJECT people %d (ball sprite 0x%02X rows %d)\n", who, story, objects, (unsigned)w->ball, balls);
+    chk(who, "STORY trainers pinned (the 10 script trainers), each re-walks with its own flag and is not a header trainer", story == w->story && bad_story == 0);
+    chk(who, "the 10 STORY flags are EVENT_BEAT_BROCK/MISTY/LT_SURGE/ERIKA/KOGA/SABRINA/Giovanni x2/thief/Mt Moon nerd of the decomp, once each", all10);
+    chk(who, "OBJECT people pinned; a People row is OBJECT iff its sprite is the ball", objects == w->objects && bad_obj == 0 && balls == objects);
+    chk(who, "every real item ball shows the one ball sprite (the whole-game vote has no conflict)", bad_ball == 0);
+  }
   {
     int prev = -1, up = 1, g0 = 1;
     for (int i = 0; i < L.nmaps; i++) { if ((int)L.maps[i].num <= prev) up = 0; prev = L.maps[i].num; if (L.maps[i].group != 0 || L.maps[i].section != 0) g0 = 0; }

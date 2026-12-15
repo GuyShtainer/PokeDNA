@@ -189,7 +189,12 @@ static void g1l_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   if (k < 0 || k >= c->ln) return;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   g1l_place(c, r, place, pcap);
-  g1l_name(c, r, list, name, ncap);
+  {   /* B533-A: a story / gated / object row's name leads with "!", as the Gen 3 list does (pdna_map.c ml3_row_text) */
+    char nb[40];
+    int cl = ML_ROW_CLASS(r);
+    g1l_name(c, r, list, nb, (int)sizeof nb);
+    ml_fit_name(name, ncap, nb, cl == ML_C_STORY || cl == ML_C_GATED || cl == ML_C_OBJECT);
+  }
   if (scap <= 0) return;
   if (!g1l_known(r) && ML_ROW_CLASS(r) != ML_C_FIXED) { strncpy(state, k_g1l_unknown, (size_t)scap - 1); state[scap - 1] = 0; return; }
   const char* sw = ml_state_word(list, ML_ROW_CLASS(r), g1l_rowflag(c, r));

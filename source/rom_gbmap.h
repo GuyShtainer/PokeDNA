@@ -320,6 +320,12 @@ bool rgm1x_hidden(const RomGbMap1X* x, uint8_t map_id, GbMap1Hidden* out, uint8_
 #define ROM_GBMAP1_EVENT_BITS 2560u        /* GBF_EVENT_FLAGS_BASE: 320 B */
 bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag);
 
+/* B533-A: a SCRIPT trainer (gym leader, Giovanni, a few others) whose text is `ld a,[ev]; bit b,a` rather than a header load.
+ * Accepted only when three byte shapes agree (see rom_gbmap.c): the text tests event bit F, the text's engage prologue sets
+ * the battling bits, and the map script (header +7, same bank) sets the same bit F. *flag = F; *story = 1 when the script
+ * writes more state after the set (a badge, an item, a call), 0 when it only sets F. False = fail closed ("?"). */
+bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag, uint8_t* story);
+
 /* The located routines: GiveItem, GivePokemon, Predef (bank-0 addresses, 0xFFFF = none) and `toggles` = a bit per predef id
  * 0x10..0x1F whose body only flips an object-toggle flag outside the event array (0 = none). */
 typedef struct { uint16_t item, mon, predef, toggles; } GbGive1;

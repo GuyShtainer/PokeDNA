@@ -668,6 +668,131 @@ static void test_x2(void) {
   test_x2_game(&YEL, 0);
 }
 
+
+/* ---- B533-A: rgm1x_script_trainer (gym leaders and the other hand-written trainers) ----------------------------------------- */
+typedef struct { MemCtx m; RomGbMap1 g; RomGbMap1X x; uint8_t* rom; } StEnv;
+static bool st_open(StEnv* e, uint8_t* rom, long rn) {
+  static uint8_t sc[ROM_GBMAP_SCRATCH_MIN];
+  e->rom = rom; e->m.buf = rom; e->m.size = (uint32_t)rn;
+  return rgm1_open(&e->g, mem_read, &e->m, (uint32_t)rn, sc, sizeof sc) && rgm1x_open(&e->x, &e->g, sc, sizeof sc);
+}
+static uint32_t st_off(uint8_t bank, uint16_t a) { return a < 0x4000u ? a : (uint32_t)bank * 0x4000u + (uint32_t)(a - 0x4000u); }
+/* the file offsets, read independently of the code under test: the trainer text `text_id` of map `id`, and the map script */
+static bool st_where(StEnv* e, uint8_t id, uint8_t text_id, GbMap1Header* h, uint32_t* text, uint32_t* script) {
+  if (!rgm1_header(&e->g, id, h)) return false;
+  const uint8_t* r = e->rom + h->hdr_off;
+  uint32_t tp = st_off(h->bank, (uint16_t)(r[5] | (r[6] << 8))) + 2u * (uint32_t)(text_id - 1u);
+  *text = st_off(h->bank, (uint16_t)(e->rom[tp] | (e->rom[tp + 1] << 8)));
+  *script = st_off(h->bank, (uint16_t)(r[7] | (r[8] << 8)));
+  return true;
+}
+static bool st_call(StEnv* e, uint8_t map, uint8_t text_id, uint16_t* f, uint8_t* story) {
+  GbMap1Header h;
+  return rgm1_header(&e->g, map, &h) && rgm1x_script_trainer(&e->x, &h, text_id, f, story);
+}
+/* every trainer object of `map` through the reader: how many are accepted */
+static int st_accepted_in(StEnv* e, uint8_t map) {
+  GbMap1Header h; GbMap1Objects ob; int n = 0; uint16_t f; uint8_t st;
+  if (!rgm1_header(&e->g, map, &h) || !rgm1_objects(&e->g, &h, &ob)) return -1;
+  for (uint8_t i = 0; i < ob.nobjs; i++)
+    if (ob.obj[i].kind == GBMAP1_OBJ_TRAINER && rgm1x_script_trainer(&e->x, &h, (uint8_t)(ob.obj[i].raw[5] & 0x3Fu), &f, &st)) n++;
+  return n;
+}
+
+static void test_script_trainer(const char* rom_file) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  long rn = 0; uint8_t* rom = file_load(path, &rn);
+  if (!rom) { printf("  [%s] SKIP script trainer (corpus absent)\n", rom_file); return; }
+  g_ran++;
+  uint8_t* orig = (uint8_t*)malloc((size_t)rn);
+  if (!orig) { free(rom); return; }
+  memcpy(orig, rom, (size_t)rn);
+  StEnv e; uint16_t f = 0; uint8_t st = 9; GbMap1Header h; uint32_t text, script;
+  chk(rom_file, "script trainer: open", st_open(&e, rom, rn));
+  /* Brock = Pewter Gym (map 54) text 1: flag 119 (EVENT_BEAT_BROCK), STORY */
+  chk(rom_file, "Brock (54/text 1): flag 119, STORY", st_call(&e, 54, 1, &f, &st) && f == 119 && st == 1);
+  /* the rival (map 40), the dojo karate master (177) and Blaine + the quiz (166) stay unknown */
+  chk(rom_file, "rival's house (40): no trainer accepted", st_accepted_in(&e, 40) == 0);
+  chk(rom_file, "karate dojo (177): no trainer accepted", st_accepted_in(&e, 177) == 0);
+  chk(rom_file, "Cinnabar gym (166): no trainer accepted", st_accepted_in(&e, 166) == 0);
+  memset(&h, 0, sizeof h);
+  chk(rom_file, "guards: null and text id 0", !rgm1x_script_trainer(NULL, &h, 1, &f, &st) && !rgm1x_script_trainer(&e.x, NULL, 1, &f, &st) &&
+      !rgm1x_script_trainer(&e.x, &h, 1, NULL, &st) && !st_call(&e, 54, 0, &f, &st));
+  chk(rom_file, "a header trainer (Pewter gym's other trainer, text 2) is not a script trainer", !st_call(&e, 54, 2, &f, &st));
+  chk(rom_file, "script trainer: where", st_where(&e, 54, 1, &h, &text, &script));
+  /* the text head must be 08 FA lo hi CB 7F (bit 7,a) and the engage + set shapes sit where the plan measured them */
+  chk(rom_file, "Brock's text head is 08 FA .. .. CB 7F", rom[text] == 0x08 && rom[text + 1] == 0xFA && rom[text + 4] == 0xCB && rom[text + 5] == 0x7F);
+  int engage = -1, set = -1;
+  for (uint32_t k = 0; k < 90u; k++) if (rom[text + k] == 0x21 && rom[text + k + 3] == 0xCB && rom[text + k + 4] == 0xF6 && rom[text + k + 5] == 0xCB && rom[text + k + 6] == 0xFE) { engage = (int)k; break; }
+  for (uint32_t k = 0; k < 0x180u; k++) if (rom[script + k] == 0x21 && rom[script + k + 1] == rom[text + 2] && rom[script + k + 2] == rom[text + 3] && rom[script + k + 3] == 0xCB && rom[script + k + 4] == 0xFE) { set = (int)k; break; }
+  chk(rom_file, "the engage prologue and the map script's set 7,[hl] are found independently", engage >= 0 && set >= 0);
+  if (engage < 0 || set < 0) { free(orig); free(rom); return; }
+  /* whole ROM: exactly 10 trainer objects are accepted, all STORY, none of them a header trainer (the two readers are disjoint) */
+  { int acc = 0, story_n = 0, both = 0;
+    static GbMap1Objects ob;
+    for (uint32_t id = 0; id < e.g.num_maps && id < 256u; id++) {
+      GbMap1Header hh; if (!rgm1_header(&e.g, (uint8_t)id, &hh) || !rgm1_objects(&e.g, &hh, &ob)) continue;
+      for (uint8_t i = 0; i < ob.nobjs; i++) {
+        if (ob.obj[i].kind != GBMAP1_OBJ_TRAINER) continue;
+        uint8_t tx = (uint8_t)(ob.obj[i].raw[5] & 0x3Fu), s2 = 0; uint16_t f1, f2;
+        bool a = rgm1x_script_trainer(&e.x, &hh, tx, &f1, &s2), b = rgm1x_trainer_flag(&e.x, &hh, tx, &f2);
+        if (a) { acc++; story_n += s2; }
+        if (a && b) both++;
+      }
+    }
+    printf("  [%s] script trainers accepted over the whole ROM: %d (STORY %d, also header trainers %d)\n", rom_file, acc, story_n, both);
+    chk(rom_file, "10 script trainers over the whole ROM, all STORY, none also a header trainer", acc == 10 && story_n == 10 && both == 0);
+  }
+  /* mutations of one byte each: the reader must refuse */
+  rom[text + engage + 4] = 0x00;
+  chk(rom_file, "engage `set 6,[hl]` zeroed -> refused (M1: the engage check is load-bearing)", !st_call(&e, 54, 1, &f, &st));
+  memcpy(rom, orig, (size_t)rn);
+  rom[text + 5] = 0x78;     /* bit 7,b */
+  chk(rom_file, "text `bit 7,b` instead of `bit 7,a` -> refused [F1]", !st_call(&e, 54, 1, &f, &st));
+  rom[text + 5] = 0xF8;     /* set 7,b */
+  chk(rom_file, "text `set 7,b` -> refused [F1]", !st_call(&e, 54, 1, &f, &st));
+  memcpy(rom, orig, (size_t)rn);
+  rom[script + set + 4] = 0xF8;   /* the map script sets 7,b */
+  chk(rom_file, "map script `set 7,b` instead of `set 7,[hl]` -> refused [F1] (M2: the map-script confirm is load-bearing)", !st_call(&e, 54, 1, &f, &st));
+  rom[script + set + 4] = 0xF6;   /* the map script sets 6,[hl]: a different bit */
+  chk(rom_file, "map script sets another bit of the same byte -> refused", !st_call(&e, 54, 1, &f, &st));
+  memcpy(rom, orig, (size_t)rn);
+  rom[text + 2] ^= 0x01;    /* the event byte moves: the script no longer sets what the text tests */
+  chk(rom_file, "text tests another byte than the script sets -> refused", !st_call(&e, 54, 1, &f, &st));
+  rom[text + 2] = 0x00; rom[text + 3] = 0x00;
+  chk(rom_file, "text tests an address outside the event array -> refused", !st_call(&e, 54, 1, &f, &st));
+  memcpy(rom, orig, (size_t)rn);
+  /* synthetic: a script that does nothing after `set F` -> PLAIN; one more state write -> STORY (M3 / M3b) */
+  { const uint8_t sy[6] = { 0x21, rom[text + 2], rom[text + 3], 0xCB, 0xFE, 0xC9 };
+    memcpy(rom + script, sy, 6);   /* the first match wins: the script's own later set is never reached */
+    chk(rom_file, "synthetic `set F; ret` -> flag 119, PLAIN [F8]", st_call(&e, 54, 1, &f, &st) && f == 119 && st == 0);
+    rom[script + 5] = 0xEA;   /* ld [nn],a */
+    chk(rom_file, "synthetic `set F; ld [nn],a` -> STORY", st_call(&e, 54, 1, &f, &st) && f == 119 && st == 1);
+    rom[script + 5] = 0xCD;   /* call */
+    chk(rom_file, "synthetic `set F; call` -> STORY", st_call(&e, 54, 1, &f, &st) && st == 1);
+    rom[script + 5] = 0xCB; rom[script + 6] = 0xC6;   /* a second set b,[hl] */
+    chk(rom_file, "synthetic `set F; set 0,[hl]` -> STORY", st_call(&e, 54, 1, &f, &st) && st == 1);
+    rom[script + 5] = 0xC3; rom[script + 6] = 0xEA;   /* a jp ends the window before the store */
+    chk(rom_file, "synthetic `set F; jp ..; ld [nn],a` -> PLAIN (the window stops at jp)", st_call(&e, 54, 1, &f, &st) && st == 0);
+    memcpy(rom, orig, (size_t)rn);
+    /* the set past the 0x180 B span is not found */
+    rom[script + set + 4] = 0xF8;   /* the real set no longer matches; the synthetic one sits past the span */
+    memcpy(rom + script + 0x180, sy, 6);
+    chk(rom_file, "the `set` 0x180 B into the script (past the span) -> refused", !st_call(&e, 54, 1, &f, &st));
+    static const uint16_t AT[] = { 0x3B, 0x3C, 0x77, 0x78, 0x17A };   /* a start offset at each read-window edge (step 60: 59 / 60, 119 / 120) and the last one in span */
+    for (unsigned k = 0; k < sizeof AT / sizeof AT[0]; k++) {
+      memcpy(rom, orig, (size_t)rn); rom[script + set + 4] = 0xF8;
+      memcpy(rom + script + AT[k], sy, 6);
+      chk(rom_file, "the `set` at a read-window edge / the span's end -> found, flag 119", st_call(&e, 54, 1, &f, &st) && f == 119);
+    }
+    memcpy(rom, orig, (size_t)rn);
+  }
+  /* a ROM whose hidden tables did not locate has no event base: no script trainer either (as rgm1x_trainer_flag) */
+  { RomGbMap1X xb = e.x; xb.hid_ok = 0; GbMap1Header hh; chk(rom_file, "hid_ok = 0 -> refused", rgm1_header(&e.g, 54, &hh) && !rgm1x_script_trainer(&xb, &hh, 1, &f, &st)); }
+  free(orig);
+  free(rom);
+}
+
 int main(void) {
   for (int i = 0; i < NWANT; i++) test_locate_and_pallet(&WANT[i]);
   test_player_map("Red.gb", "Red.sav");
@@ -679,6 +804,8 @@ int main(void) {
   test_id_past_table("Yellow.gb", 248, 254);
   test_negative_controls();
   test_x2();
+  test_script_trainer("Red.gb");
+  test_script_trainer("Yellow.gb");
   test_offgame_fails_closed(ROMS, "Gold.gbc");
   test_offgame_fails_closed(ROMS, "Crystal.gbc");
   test_offgame_fails_closed(ROMS "/..", "Emerald.gba");

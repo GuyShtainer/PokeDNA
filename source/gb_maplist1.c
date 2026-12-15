@@ -48,13 +48,13 @@ static uint32_t region_bits(unsigned fs) {
   }
 }
 
-static bool add_row(GbMl1* L, uint16_t map, int list, unsigned fs, uint16_t flag, uint16_t id, uint8_t idx, uint8_t group) {
+static bool add_row(GbMl1* L, uint16_t map, int list, unsigned fs, uint16_t flag, uint16_t id, uint8_t idx, uint8_t group, unsigned cls) {
   if (fs != GBML1_FS_UNKNOWN && flag >= region_bits(fs)) { L->flag_oob++; return true; }   /* outside its region: dropped */
   if (L->nrows >= L->rowcap) return false;
   MlRow* r = &L->rows[L->nrows++];
   memset(r, 0, sizeof *r);
   r->map = map; r->flag = flag; r->id = id; r->idx = idx; r->spare = group;
-  r->pack = (uint8_t)((uint32_t)list | ((uint32_t)ML_C_PLAIN << GBML1_CLASS_SHIFT) | ((uint32_t)fs << GBML1_FS_SHIFT));
+  r->pack = (uint8_t)((uint32_t)list | ((uint32_t)cls << GBML1_CLASS_SHIFT) | ((uint32_t)fs << GBML1_FS_SHIFT));
   return true;
 }
 
@@ -75,9 +75,25 @@ static bool toggle_of(const GbMap1Toggle* t, uint8_t nt, uint8_t i, uint8_t* id)
   return false;
 }
 
+/* B533-A: the whole-game vote for the item-ball sprite. 0 = no ball seen yet, 0xFF = two sprites disagree (no People row is a ball then). */
+static void vote_ball(uint8_t* ball, uint8_t sprite) {
+  if (*ball == 0u) *ball = sprite;
+  else if (*ball != sprite) *ball = 0xFFu;
+}
+
+/* B533-A: a People row that shows the ball sprite is an object on the ground (OBJECT class), as Gen 3 marks it. */
+static void classify_balls(GbMl1* L, uint8_t ball) {
+  if (ball == 0u || ball == 0xFFu) return;
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    MlRow* r = &L->rows[i];
+    if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || r->id != (uint16_t)(0x100u | ball)) continue;
+    r->pack = (uint8_t)((r->pack & ~(7u << GBML1_CLASS_SHIFT)) | ((uint32_t)ML_C_OBJECT << GBML1_CLASS_SHIFT));
+  }
+}
+
 /* One map into rows. false = the rows overflowed. */
 static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t mi, uint8_t map_id,
-                     const GbMap1Header* hdr, const GbMap1Objects* ob) {
+                     const GbMap1Header* hdr, const GbMap1Objects* ob, uint8_t* ball) {
   GbMap1Toggle tg[GBML1_TOGGLES_MAX]; uint8_t nt = 0;
   GbMap1Hidden hd[GBML1_HIDDEN_MAX]; uint8_t nh = 0;
   (void)g;
@@ -86,20 +102,25 @@ static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t
     uint8_t tid = 0;
     bool has = toggle_of(tg, nt, i, &tid);
     if (ob->obj[i].kind == GBMAP1_OBJ_ITEM && ob->obj[i].raw[6] != 0) {   /* item 0 = Daisy, the Town Map: people */
-      if (has && !add_row(L, mi, ML_LIST_ITEMS, GBML1_FS_TOGGLE, tid, ob->obj[i].raw[6], i, 0)) return false;
+      vote_ball(ball, ob->obj[i].raw[0]);
+      if (has && !add_row(L, mi, ML_LIST_ITEMS, GBML1_FS_TOGGLE, tid, ob->obj[i].raw[6], i, 0, ML_C_PLAIN)) return false;
       continue;
     }
     if (ob->obj[i].kind == GBMAP1_OBJ_TRAINER) {
       uint16_t f;
       uint16_t id = (uint16_t)(((uint16_t)ob->obj[i].raw[6] << 8) | ob->obj[i].raw[7]);
-      bool ok = rgm1x_trainer_flag(x, hdr, (uint8_t)(ob->obj[i].raw[5] & 0x3Fu), &f);
-      if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i, 0)) return false;
+      uint8_t tx = (uint8_t)(ob->obj[i].raw[5] & 0x3Fu), story = 0;
+      bool ok = rgm1x_trainer_flag(x, hdr, tx, &f);
+      bool sc = !ok && rgm1x_script_trainer(x, hdr, tx, &f, &story);   /* B533-A: a gym leader's own flag + class */
+      ok = ok || sc;
+      if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i, 0,
+                   sc && story ? ML_C_STORY : ML_C_PLAIN)) return false;
     }
-    if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, (uint16_t)(0x100u | ob->obj[i].raw[0]), i, people_group(L, ob->obj[i].raw[0]))) return false;   /* people, and a trainer's own hide flag */
+    if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, (uint16_t)(0x100u | ob->obj[i].raw[0]), i, people_group(L, ob->obj[i].raw[0]), ML_C_PLAIN)) return false;   /* people, and a trainer's own hide flag */
   }
   if (rgm1x_hidden(x, map_id, hd, GBML1_HIDDEN_MAX, &nh)) {
     for (uint8_t k = 0; k < nh; k++)
-      if (!add_row(L, mi, ML_LIST_HIDDEN, hd[k].region, hd[k].bit, hd[k].item, hd[k].idx, 0)) return false;
+      if (!add_row(L, mi, ML_LIST_HIDDEN, hd[k].region, hd[k].bit, hd[k].item, hd[k].idx, 0, ML_C_PLAIN)) return false;
   }
   return true;
 }
@@ -127,6 +148,7 @@ int gbml1_scan(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, void (*progres
   if (!g || !x || !L || !L->rows || !L->laid || !g->ok || !x->ok) return -1;
   L->nrows = 0; L->nmaps = 0; L->flag_oob = 0;
   uint32_t nm = g->num_maps > GBML1_MAX_MAPS ? GBML1_MAX_MAPS : g->num_maps;
+  uint8_t ball = 0;                                         /* B533-A: the ball-sprite vote */
   uint32_t* hoff = (uint32_t*)(void*)L->lrows;              /* header offset per id; 0 = unreadable (borrowed, rewritten by the tally) */
   for (uint32_t id = 0; id < nm; id++) {
     GbMap1Header h;
@@ -139,10 +161,11 @@ int gbml1_scan(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, void (*progres
     if (real && rgm1_header(g, (uint8_t)id, &hdr) && rgm1_objects(g, &hdr, &ob)) {
       uint16_t mi = L->nmaps++;
       L->maps[mi].group = 0; L->maps[mi].num = (uint8_t)id; L->maps[mi].section = 0;
-      if (!scan_map(g, x, L, mi, (uint8_t)id, &hdr, &ob)) return -1;
+      if (!scan_map(g, x, L, mi, (uint8_t)id, &hdr, &ob, &ball)) return -1;
     }
     if (progress) progress((int)id + 1, (int)nm, pctx);
   }
+  classify_balls(L, ball);
   tally_shared(L);
   return (int)L->nrows;
 }

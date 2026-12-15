@@ -818,6 +818,72 @@ bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t te
   return true;
 }
 
+/* ---- B533-A: a SCRIPT trainer's beaten flag (gym leaders and the other hand-written trainers) ---------------------------- */
+/* Their text is `text_asm; ld a,[ev]; bit b,a` (08 FA lo hi CB 47|b<<3), not the `08 21` header form. Three facts, each read from
+ * the ROM bytes, must agree before a flag is named: the text tests event bit F; the text's own engage prologue sets the two
+ * "trainer is battling" bits (21 lo hi CB F6 CB FE, which the rival and the dojo do not have); the map script sets the same
+ * bit F (21 lo hi CB 46|b<<3 = set b,[hl]). Anything else fails closed (the row stays "?"). */
+#define ST_CHUNK 64u        /* one read window: the only buffer, on the stack */
+#define ST_ENGAGE_SPAN 90u  /* the engage prologue starts within 90 B of the text (measured max 61) */
+#define ST_SCRIPT_SPAN 0x180u   /* the map script's `set` starts within 0x180 B of its head (measured max 249) */
+static const int16_t P_ENGAGE[] = { 0x21, WC, WC, 0xCB, 0xF6, 0xCB, 0xFE };
+
+/* The first offset below `span` where pat (plen <= 8) matches the ROM at off + k, or -1 (no hit or an unreadable window). */
+static int32_t st_find(const RomGbMap1X* x, uint32_t off, uint32_t span, const int16_t* pat, uint32_t plen, uint8_t* buf) {
+  const uint32_t step = ST_CHUNK - (plen - 1u);   /* the overlap = the pattern length - 1 */
+  for (uint32_t base = 0; base < span; base += step) {
+    if (!rdx(x, off + base, buf, ST_CHUNK)) return -1;
+    for (uint32_t i = 0; i < step && base + i < span; i++)
+      if (pat_at(buf + i, pat, plen)) return (int32_t)(base + i);
+  }
+  return -1;
+}
+
+/* The window after the `set` (up to its first ret / jp): 1 = it holds another state write (a second `set b,[hl]`, a store `ld [nn],a`
+ * or a call), 0 = it holds none, -1 = unreadable. */
+static int st_story(const RomGbMap1X* x, uint32_t off, uint8_t* buf) {
+  if (!rdx(x, off, buf, ST_CHUNK)) return -1;
+  for (uint32_t i = 0; i < ST_CHUNK; i++) {
+    uint8_t b = buf[i];
+    if (b == 0xC9u || b == 0xC3u) return 0;
+    if (b == 0xEAu || b == 0xCDu) return 1;
+    if (b == 0xCBu && i + 1u < ST_CHUNK && (buf[i + 1u] & 0xC7u) == 0xC6u) return 1;
+  }
+  return 0;
+}
+
+/* The event tested by the text head p[0..5] = 08 FA lo hi CB op: the flag number and its byte address + bit, or false. */
+static bool st_text_flag(const RomGbMap1X* x, const uint8_t* p, uint16_t* flag, uint16_t* ev, uint8_t* bit) {
+  if (p[0] != 0x08u || p[1] != 0xFAu || p[4] != 0xCBu || (p[5] & 0xC7u) != 0x47u) return false;   /* bit b,a only (not b,b / set) */
+  uint16_t a = rd16(p + 2);
+  if (a < x->wevent || a >= (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u)) return false;
+  uint32_t f = (uint32_t)(a - x->wevent) * 8u + ((p[5] >> 3) & 7u);
+  if (f >= ROM_GBMAP1_EVENT_BITS) return false;
+  *flag = (uint16_t)f; *ev = a; *bit = (uint8_t)((p[5] >> 3) & 7u);
+  return true;
+}
+
+bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag, uint8_t* story) {
+  uint8_t p[6], buf[ST_CHUNK];
+  uint16_t ev, f; uint8_t bit;
+  if (!x || !x->ok || !x->hid_ok || !hdr || !flag || !story || text_id == 0) return false;
+  if (!rdx(x, hdr->hdr_off + 5u, p, 4)) return false;                        /* text pointer table, map script pointer */
+  uint16_t script = rd16(p + 2);
+  if (script < GB_WIN_LO) return false;
+  if (!rdx(x, fileoff(hdr->bank, rd16(p)) + 2u * (uint32_t)(text_id - 1u), p, 2)) return false;
+  uint32_t text = fileoff(hdr->bank, rd16(p));
+  if (!rdx(x, text, p, sizeof p) || !st_text_flag(x, p, &f, &ev, &bit)) return false;
+  if (st_find(x, text, ST_ENGAGE_SPAN, P_ENGAGE, sizeof P_ENGAGE / sizeof P_ENGAGE[0], buf) < 0) return false;
+  const int16_t set[5] = { 0x21, (int16_t)(ev & 0xFFu), (int16_t)(ev >> 8), 0xCB, (int16_t)(0xC6u | ((unsigned)bit << 3)) };
+  uint32_t sbase = fileoff(hdr->bank, script);
+  int32_t at = st_find(x, sbase, ST_SCRIPT_SPAN, set, 5u, buf);
+  if (at < 0) return false;
+  int s = st_story(x, sbase + (uint32_t)at + 5u, buf);
+  if (s < 0) return false;
+  *flag = f; *story = (uint8_t)s;
+  return true;
+}
+
 /* ---- B514-G1: the give routines, located by shape in bank 0 -------------- */
 /* GiveItem stores b (item) and c (quantity) before `ld hl,..; call`; GivePokemon stores b and c, then clears a; Predef stores
  * its id and bank. All three shapes are searched in bank 0 only (the home bank): GivePokemon's shape also occurs twice in the
