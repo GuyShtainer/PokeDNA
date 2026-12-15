@@ -7,7 +7,6 @@ ROM read for its base row.
 WHY: Gen 1's Special base differs from Gen 3's SpA for 43 species and its type ids are a
 different numbering (Fire is 0x14), so source/ has no in-tree Gen-1 table (gb_edit.h says
 so). PokeDNA ships no Game Freak data; like source/data_tables.c this file is GENERATED
-import pdna_paths  # noqa: E402
 from the reference decomp on the developer's machine and GIT-IGNORED. A clone without it
 still links (source/gb1_base_fallback.c is the committed weak default: "no table"), and
 the scratch arm falls back to the ROM read it used before.
@@ -29,6 +28,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import pdna_paths  # noqa: E402
 MAIN = str(pdna_paths.main_checkout())   # lane worktrees carry no assets/upstream
 UP = os.environ.get("POKERED", os.path.join(ROOT, "assets", "upstream", "pokered"))
 if not os.path.isdir(UP):
