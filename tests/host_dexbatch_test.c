@@ -11,12 +11,13 @@
  * is pinned textually by tests/host_zd_sites_test.py, and by the mGBA frame/log in
  * docs/emu-evidence/zd/.
  *
- *   cc -std=c11 -O1 -w -I tests/hostshim -I source -I lib tests/host_dexbatch_test.c \
+ *   cc -std=c11 -O1 -w -DFUSED_GB_TEST -I tests/hostshim -I source -I lib tests/host_dexbatch_test.c \
  *      source/gb_art_source.c source/pdna_origin_art.c source/gen12_convert.c source/gen3_mon.c \
  *      source/gen3_edit.c source/gen3_daycare.c source/gen3_save.c source/gen3_box.c \
  *      source/gen1_save.c source/gen2_save.c source/data_tables.c source/rom_sprite.c \
  *      source/map_render.c source/rom_map.c source/artbuf.c source/sprite_era.c \
  *      source/rom_gbsprite.c source/rom_gbicon.c source/rom_gbitem.c source/gb_sprite_codec.c \
+ *      source/gb_art_pick.c source/fused_gb.c source/pdna_romver.c \
  *      -o /tmp/hdb && /tmp/hdb
  *
  * The ROM is Guy's own dump (outside the repo): a missing corpus SKIPS (exit 0). */
