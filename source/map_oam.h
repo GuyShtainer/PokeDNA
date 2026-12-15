@@ -138,5 +138,8 @@ void moam_drop_puff(int mx, int my);        /* start the dust puff at this tile 
 /* Advance the bob / sweat / puff animations. Call once per frame from the map loop, AFTER
  * moam_set_camera, and only when nothing is being read off the SD. */
 void moam_tick(void);
+/* B522-E: glove tint. on != 0 -> orange (the cursor is on a door/ball/NPC/marker), else white. Cheap: writes
+ * PALRAM only when the state changes; moam_init resets the cache so the next call always writes. */
+void moam_hover(int on);
 
 #endif /* MAP_OAM_H */

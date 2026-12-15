@@ -56,6 +56,7 @@
 
 #include "map_oam.h"
 #include "hand_oam.h"
+#include "box_oam.h"
 #include "map_gfx.h"     /* MGFX_HUD_BLDCNT — the puff borrows REG_BLDCNT */
 #include "gen3_flags.h"    /* pk_flag_get — an NPC is present iff its flag is CLEAR */
 #include "log.h"
@@ -66,6 +67,8 @@
                                     * 416 tiles; MEASURED worst real map needs 384.    */
 #define TID_HAND      928          /* PC hand, TWO 32x32 frames: +0 open, +16 closed   */
 #define TID_HAND_GRAB (TID_HAND + 16)
+#define TID_PAL_WHITE  1020         /* parked white glove palette (a store, never drawn) */
+#define TID_PAL_ORANGE 1021         /* parked orange (hover) glove palette */
 #define TID_PLAYER    976
 #define PLAYER_TILES   16          /* 32x32 worth; refuses anything larger          */
 /* The player block holds TWO frames when they fit: the south-facing standing pose, and
@@ -175,7 +178,13 @@ static bool     s_plr_west;        /* the WEST side pose is loaded too (carry fl
  * player icon from these tiles; only moam_init() invalidates them. */
 static bool     s_plr_have_gfx;
 static uint16_t s_plr_west_tid;
-static bool     s_hand_ok;         /* the PC grab hand is in VRAM */
+/* The glove's state, one byte (no new static): HAND_OK = the glove is in VRAM; HOVER_KNOWN = bank 13
+ * holds what s_hand_st's HOVER_ON says; HOVER_ON = bank 13 is the orange tint. moam_init clears
+ * HOVER_KNOWN so the next moam_hover always writes bank 13 (B522 review F8). */
+#define HAND_OK       1u
+#define HOVER_KNOWN   2u
+#define HOVER_ON      4u
+static uint8_t  s_hand_st;
 static bool     s_plr_shown;
 static int      s_plr_mx, s_plr_my;
 static bool     s_carry;
@@ -211,6 +220,13 @@ static void place(int oe, int sx, int sy, int w, int h, uint16_t tid,
 static void upload_pal(int bank, const uint16_t pal[16]) {
   COLOR* d = &pal_obj_mem[bank * 16];
   for (int i = 0; i < 16; i++) d[i] = pal[i];
+}
+
+/* Copy the 16-colour palette parked in OBJ tile `tid` into the glove's bank 13. */
+static void hand_pal_copy(int tid) {
+  const volatile uint16_t* src = (const volatile uint16_t*)(const void*)(0x06010000u + (uint32_t)tid * 32u);
+  COLOR* d = &pal_obj_mem[PB_HAND * 16];
+  for (int i = 0; i < 16; i++) d[i] = src[i];
 }
 
 /* Stream a raw 4bpp frame out of the ROM into OBJ tile `tid`.
@@ -581,7 +597,7 @@ static void place_sweat(int px, int py, int w, int h) {
  * it composites IN FRONT of everything else on the map, and offset so the fist sits over
  * the character's shoulders rather than floating above their head. */
 static void place_hand(void) {
-  if (!s_hand_ok || s_ppt < 16) { hide(OE_HAND); return; }
+  if (!(s_hand_st & HAND_OK) || s_ppt < 16) { hide(OE_HAND); return; }
 
   int hx, hy;
   if (s_carry && s_plr_ok && s_plr_shown) {
@@ -595,16 +611,15 @@ static void place_hand(void) {
     hx = cx + s_plr.w / 2 - 10;
     hy = cy + 2;
   } else {
-    /* Empty hand = the CURSOR, pointing at the tile the camera is centred on — which is
-     * exactly the tile START acts on. Without it "what am I about to enter?" is only
-     * implied by the middle of the screen.
-     *
-     * The art's FINGERTIP is at roughly (8,30) inside the 32x32 cell, so the cell is
-     * placed UP and slightly LEFT of the tile: that puts the fingertip on the tile while
-     * the palm floats above it. Centring the cell instead (the obvious thing) buries the
-     * tile — and the character standing on it — under a big white hand. */
-    hx = 120 - 8;
-    hy = (80 - s_ppt / 2) - 20;
+    /* Empty hand = the CURSOR, pointing at the tile the camera is centred on - exactly the
+     * tile START acts on. The glove's FINGERTIP is sprite-local (BOXOAM_GLOVE_TIP_X/Y) =
+     * (3,19) in the 32x32 cell; it is put a quarter of a tile in from the START tile's top-left
+     * corner (ppt/4), so the tip lands INSIDE that tile at every zoom while the palm floats
+     * above it. Centring the cell instead buries the tile under a big hand. */
+    int tip_x = 120 - s_ppt / 2 + s_ppt / 4;
+    int tip_y =  80 - s_ppt / 2 + s_ppt / 4;
+    hx = tip_x - BOXOAM_GLOVE_TIP_X;
+    hy = tip_y - BOXOAM_GLOVE_TIP_Y;
   }
   place(OE_HAND, hx, hy, 32, 32,
         (uint16_t)(s_carry ? TID_HAND_GRAB : TID_HAND),
@@ -716,16 +731,18 @@ bool moam_init(const RomCtx* rom) {
 
   gen_effects();                          /* pure VRAM/PALRAM — no SD access */
 
-  /* The PC grab hand — the SAME art the box screen uses to pick a Pokemon up, so grabbing
-   * your character reads as the gesture the tool already taught you. It ships in the ROM
-   * image (hand_oam.c, generated from Guy's own reconstruction), so this is a plain
-   * memcpy: no SD access and nothing to fail at runtime. */
-  memcpy32((void*)(0x06010000u + (uint32_t)TID_HAND * 32u),
-           hand_oam_cursor_tiles, sizeof(hand_oam_cursor_tiles) / 4);
-  memcpy32((void*)(0x06010000u + (uint32_t)TID_HAND_GRAB * 32u),
-           hand_oam_grab_tiles, sizeof(hand_oam_grab_tiles) / 4);
-  upload_pal(PB_HAND, hand_oam_pal);
-  s_hand_ok = true;
+  /* The glove: the SAME source the box screen uses (boxoam_glove_*), so a ROM glove shows when
+   * ROM art is on. ORDER MATTERS: boxoam_glove_pal first - it is the one place the palette is
+   * sourced and it marks the ROM glove ready, which boxoam_glove_upload's ROM path requires
+   * (review F1). The white and orange palettes are parked in OBJ VRAM tiles 1020 / 1021 (32 B
+   * each; a palette store, never drawn) so moam_hover can flip bank 13 with a 16-halfword copy.
+   * Init only: this reads the ROM, never run it during an SD transfer (R4). */
+  boxoam_glove_pal((volatile uint16_t*)(void*)(0x06010000u + (uint32_t)TID_PAL_WHITE  * 32u), 0);
+  boxoam_glove_pal((volatile uint16_t*)(void*)(0x06010000u + (uint32_t)TID_PAL_ORANGE * 32u), 1);
+  hand_pal_copy(TID_PAL_WHITE);
+  boxoam_glove_upload((uint16_t)TID_HAND, 0 /* CURSOR */);
+  boxoam_glove_upload((uint16_t)TID_HAND_GRAB, 3 /* GRAB: fist */);
+  s_hand_st = HAND_OK;      /* HOVER_KNOWN cleared: the next moam_hover rewrites bank 13 */
 
   s_active = true;
 
@@ -733,6 +750,16 @@ bool moam_init(const RomCtx* rom) {
   obj_on();
   if (!s_ready) log_line("map_oam: npc_gfx_open failed - dots only");
   return s_ready;
+}
+
+/* The glove turns orange while the cursor is on something START acts on. Writes bank 13 only when
+ * the state CHANGES (or after moam_init, which clears HOVER_KNOWN). */
+void moam_hover(int on) {
+  uint8_t want = on ? HOVER_ON : 0u;
+  if ((s_hand_st & HOVER_KNOWN) && (s_hand_st & HOVER_ON) == want) return;
+  if (!(s_hand_st & HAND_OK)) return;
+  hand_pal_copy(on ? TID_PAL_ORANGE : TID_PAL_WHITE);
+  s_hand_st = (uint8_t)((s_hand_st & HAND_OK) | HOVER_KNOWN | want);
 }
 
 void moam_shutdown(void) {
