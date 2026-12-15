@@ -634,6 +634,12 @@ def run_map_open(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     stop and a g_box_swap_held==0 check while the map is up. Needs a fused Gen-3 image carrying the ROM (fuse_rom.py)."""
     s = Session(core_mod, image_mod, rom, out_dir, "maplist_")
     print("== P450-S1: map-open ==")
+    # B535: Emerald.sav + the fused ROM boots to the ITEMS WAITING notice (BFIX-A F2); a START tap only dismissed it, so the
+    # chain never opened the nav menu and read the BOX screen's own borrow (the old "swap_held@0 got 1 want 0"). Dismiss
+    # it first, as the g3-glove recipes do (boot, run 300, A, run 200).
+    s.run(300)
+    s.tap("A", settle=BIG_SETTLE)
+    s.run(200)
     s.tap("START", settle=BIG_SETTLE)
     s.press_n("DOWN", nav_index("Map"), settle=SETTLE)
     s.tap("A", settle=BIG_SETTLE)                      # -> the map info page (pdna_map.c "A view map")
