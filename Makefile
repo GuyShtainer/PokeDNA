@@ -401,7 +401,7 @@ PDNA_GIT_DIRTY := $(shell git -C "$(CURDIR)" diff --quiet HEAD 2>/dev/null || ec
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
 
 ASFLAGS := $(ARCH) $(INCLUDE)
-LDFLAGS := $(ARCH) -Wl,--print-memory-usage,-Map,$(PROJ).map
+LDFLAGS := $(ARCH) -Wl,--print-memory-usage,-Map,$(PROJ).map -Wl,--undefined=g_pdna_gbd
 
 ifeq ($(strip $(bMB)), 1)
 	TARGET := $(PROJ).mb
