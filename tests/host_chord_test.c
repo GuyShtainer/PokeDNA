@@ -95,6 +95,41 @@ int main(void) {
   check("NULL chord is inert", chord_frame(0, 0, 0, true, &f) == CHORD_NONE);
   check("NULL out is inert", chord_frame(&c, 0, 0, true, 0) == CHORD_NONE);
 
+  /* (k) B540 hold-to-open-undo-mode: chord_arm / chord_held (0.75 s = CHORD_HOLD_TICKS) */
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 100);
+  check("hold tap: 1 tick early -> NONE", chord_held(&c, S | L, 100 + 12287u) == CHORD_NONE);
+  check("hold tap: L up at the threshold -> NONE", chord_held(&c, S, 100 + 12288u) == CHORD_NONE);
+  check("hold tap: disarmed for good", chord_held(&c, S | L, 100 + 20000u) == CHORD_NONE);
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 100);
+  check("hold: UNDO at the threshold", chord_held(&c, S | L, 100 + 12288u) == CHORD_UNDO);
+  check("hold: once only", chord_held(&c, S | L, 100 + 12289u) == CHORD_NONE);
+  chord_reset(&c); chord_arm(&c, CHORD_REDO, 100);
+  check("hold REDO early -> NONE", chord_held(&c, S | R, 100 + 12287u) == CHORD_NONE);
+  check("hold REDO at the threshold", chord_held(&c, S | R, 100 + 12288u) == CHORD_REDO);
+  check("hold REDO once only", chord_held(&c, S | R, 100 + 12289u) == CHORD_NONE);
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 100);
+  check("wrong shoulder -> NONE", chord_held(&c, S | R, 100 + 12288u) == CHORD_NONE);
+  chord_reset(&c);
+  check("never armed -> NONE", chord_held(&c, S | L, 1u << 30) == CHORD_NONE);
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 0xFFFFF000u);
+  check("tick wrap past 0", chord_held(&c, S | L, 0xFFFFF000u + 12288u) == CHORD_UNDO);
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 100);
+  (void)fr(&c, S | L | 0x0001, 0x0001, 1, &f);
+  check("a fresh key disarms", chord_held(&c, S | L, 100 + 12288u) == CHORD_NONE);
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 100); chord_arm(&c, CHORD_NONE, 100);
+  check("arm(NONE) disarms", chord_held(&c, S | L, 100 + 12288u) == CHORD_NONE);
+  /* mutant killers: the sequences the mutants in host_b540_mutants_test.py must turn RED */
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 100);
+  check("no SELECT -> NONE", chord_held(&c, L, 100 + 12288u) == CHORD_NONE);
+  chord_reset(&c); chord_arm(&c, CHORD_UNDO, 100);
+  check("no shoulder -> NONE", chord_held(&c, S, 100 + 12288u) == CHORD_NONE);
+  chord_reset(&c);
+  (void)fr(&c, S, S, 1, &f); (void)fr(&c, S | L, L, 1, &f);   /* the press that fires */
+  chord_arm(&c, CHORD_UNDO, 100);
+  (void)fr(&c, L, 0, 1, &f);                                    /* SELECT release seen */
+  (void)fr(&c, S | L, 0, 1, &f);                                /* synthetic, no edge */
+  check("SELECT release disarms in chord_frame", chord_held(&c, S | L, 100 + 12288u) == CHORD_NONE);
+
   printf("host_chord_test: %d checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
 }

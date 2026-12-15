@@ -13535,7 +13535,9 @@ static void view_save(const char* path) {
       g_nparty = pk_read_party(g_sb1, g_frlg, g_party);
       for (int i = 0; i < g_nparty; i++) pk_resolve(&g_party[i]);
     }
+    if (r == 6 || r == 7) pcs.start_box = g_pc_last_box;   /* B540: the PC grid reopens on the box it left (the History / undo-mode detour) */
     if (r == 6) pdna_history_screen();           /* #234 s3: SEL+L/R found the history diverged -> the History screen (the box screen released its borrow) */
+    if (r == 7) pdna_undo_mode();                /* B540: SEL+L/R held 0.75 s -> UNDO MODE (the grid noted box+slot and released its borrow) */
     if (r == 2) {                                /* START -> nav menu */
       int refresh_party = 0;
       int nvsel = nav_menu(NAV_ALL_AVAILABLE);

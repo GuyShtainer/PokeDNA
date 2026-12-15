@@ -87,7 +87,8 @@ PY_TESTS = ["tests/host_pdna_states_test.py", "tests/host_fusegb_test.py", "test
             "tests/host_fuse_rom_test.py", "tests/host_fuse_corpus_test.py", "tests/host_release_guard_test.py",
             "tests/host_fuse_sites_test.py", "tests/host_p8b1_sites_test.py", "tests/host_p8b2_sites_test.py",
             "tests/host_p8c_owner_sites_test.py", "tests/host_heal_ring_sites_test.py",
-            "tests/host_p8g_sites_test.py", "tests/host_b470_sites_test.py", "tests/host_p472g3bag_sites_test.py"]
+            "tests/host_p8g_sites_test.py", "tests/host_b470_sites_test.py", "tests/host_p472g3bag_sites_test.py",
+            "tests/host_umode_sites_test.py", "tests/host_b540_mutants_test.py"]   # B540 (2026-12-15): own line before the closing bracket
 
 VERBOSE = "-v" in sys.argv
 

@@ -40,6 +40,7 @@
 #include "ui_font.h"
 #include "savefile.h"      /* SF_ALIAS_STR (P8 4330) */
 #include "ui_layout.h"     /* UI_SCR_W, UI_FOOTER_Y, ui_popup_fit — as shipped */
+#include "umode.h"         /* B540: the undo mode's own strings (macros only) */
 #include "pdna_layout.h"   /* the screens' own geometry + fixed strings           */
 #include "pdna_romver.h"   /* the ROM verifier's own clamps: MAX_REGIONS, MAX_IMAGE,
                             * TAIL_GUARD — i.e. the WORST CASE the verdict band's
@@ -247,6 +248,27 @@ int main(void) {
    * the "other branch" it replaces (it shares the row with the name clip (22..130) and FLOOR (134..)). */
   PF(PDNA_HIST_DISC_FORK_WORST, 13, 150);
   chk("history sibling label", 0, pwidth("other branch"), pwidth(PDNA_HIST_DISC), PDNA_HIST_DISC);
+
+  printf("\n== B540 undo mode (umode.h; pdna_hist.c um_paint / um_row) ==\n");
+  P(UM_FOOTER, 4);                                   /* ui_ptext at (4,152): must end inside the 240 px */
+  PF(UM_FOOTER, 4, 232);
+  { char hd[32];
+    sprintf(hd, UM_HD_UNDO, 48); chk("undo mode header (right-aligned at 234)", 0, 120, pwidth(hd), hd);
+    sprintf(hd, UM_HD_REDO, 48); chk("undo mode header (right-aligned at 234)", 0, 120, pwidth(hd), hd);
+    chk("undo mode header (right-aligned at 234)", 0, 120, pwidth(UM_HD_NONE), UM_HD_NONE);
+    /* the right-hand words share the row with the name clip (13..131) and FLOOR (134..): <= 68 px, "just undone" the widest */
+    { const char* w[] = { UM_WORD_UNDO, UM_WORD_REDO, UM_WORD_JUST_U, UM_WORD_JUST_R, UM_WORD_SAVED, UM_WORD_STAYS };
+      int widest = 0;
+      for (unsigned i = 0; i < sizeof w / sizeof w[0]; i++) { chk("undo mode right word <= 68 px", 0, 68, pwidth(w[i]), w[i]); if (pwidth(w[i]) > widest) widest = pwidth(w[i]); }
+      chk("undo mode: just undone is the widest right word", 0, pwidth(UM_WORD_JUST_U), widest, UM_WORD_JUST_U); }
+    /* the deny note, ui_ptext_fit(4, 152, 232): a 24-character name must be fitted, so measure the unclipped worst case against the clamp */
+    { char note[64]; sprintf(note, UM_NOTE_FLOOR, "WWWWWWWWWWWWWWWWWWWWWWWW");
+      chk("undo mode floor note (24-char name) is clipped by ui_ptext_fit, buffer holds it", 0, 47, (int)strlen(note), note);
+      sprintf(note, UM_NOTE_FLOOR, ""); PF(note, 4, 232); }   /* the fixed part leaves room; the name itself is what ui_ptext_fit clips */
+    PF(UM_NOTE_END, 4, 232); PF(UM_NOTE_NEWEST, 4, 232); PF(UM_NOTE_DEEP, 4, 232);
+    sprintf(hd, UM_APPLYN, 48); PF(hd, 4, 232); PF(UM_APPLY1, 4, 232);
+    sprintf(hd, UM_TOAST_UNDIDN, 48); PF(hd, 4, 232); sprintf(hd, UM_TOAST_REDIDN, 48); PF(hd, 4, 232);
+    PF(UM_TOAST_UNDID1, 4, 232); PF(UM_TOAST_REDID1, 4, 232); }
 
   printf("\n== summary screen (#25) ==\n");
   /* pdna_summary.c footers, drawn at x=4 — the MACROS the screen draws, not copies of

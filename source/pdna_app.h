@@ -591,6 +591,14 @@ void pdna_history_screen(void);
 /* Slice 4: the same screen over a Game Boy session (rows borrowed from the GB arena tail by the caller). */
 struct JaHist;
 void pdna_history_screen_rows(struct JaHist* rows, int max);
+/* B540 UNDO MODE (hold SELECT+L/R on the grid): the marker screen (pdna_hist.c). pdna_undo_mode = the Gen-3 wrapper (borrows the
+ * rows like History); pdna_undo_mode_rows = the screen over caller-owned rows (the Game Boy session's arena tail).
+ * pdna_umode_note(pre): the grid hands over jrnapp_cursor() from BEFORE the press that armed the hold (for the "just undone" rows).
+ * pdna_umode_toast_take(): the one-shot result of the last A (<0 undid N steps, >0 redid N, 0 none). */
+void pdna_undo_mode(void);
+void pdna_undo_mode_rows(struct JaHist* rows, int max);
+void pdna_umode_note(uint32_t pre);
+int  pdna_umode_toast_take(void);
 
 /* ---- #234 slice 4: the Game Boy session on the same journal (pdna_main.c owns the recorder + flags) ------------------
  * app_gb_journal_open: bind the recorder to the resident GB image and open its journal (+ the load-time offer, + the ring
