@@ -89,3 +89,63 @@ def run_mlflip1_case(name, info, rom, sav, work, binary, python, vendor, tally) 
     differ = all(frames) and hashlib.sha256(frames[0]).digest() != hashlib.sha256(frames[1]).digest()
     ok = all(r[0] for r in res) and differ
     tally.record(CASE, ok, " | ".join(r[1] for r in res) + f" | frames differ={differ}")
+    run_mlflip1_brock(name, info, rom, sav, work, binary, python, vendor, tally)
+
+
+CASE_B = "mlflip1 (B533, EVENT_BEAT_BROCK)"
+BROCK_INDEX = 119                      # EVENT_BEAT_BROCK: the Gen-1 script-trainer Trainers row's flag (B533 story class)
+G1_CKSUM_OFF = 0x3523
+G1_CKSUM_FROM = 0x2598                 # the Gen-1 main checksum covers 0x2598..0x3522 (255 - the byte sum)
+
+
+def _g1_checksum(raw: bytes) -> int:
+    return (255 - sum(raw[G1_CKSUM_FROM:G1_CKSUM_OFF])) & 0xFF
+
+
+def run_mlflip1_brock(name, info, rom, sav, work, binary, python, vendor, tally) -> None:
+    """B533: flip the Red Brock row's flag (event bit 119) both ways: only that one bit changes in the
+    event region, the checksum stays valid, and a Continue boot reads the new bit from wEventFlags."""
+    if info["gen"] != 1 or name != "red":
+        tally.skip_case(CASE_B, "Red only (the plan's pinned game)")
+        return
+    base = g.SAV_FLAGS_FILE_BASE[name]
+    byte_off = base + BROCK_INDEX // 8
+    bit = BROCK_INDEX % 8
+    raw = sav.read_bytes()
+    for label, src_bytes, want in (("corpus", None, None), ("set", None, 1), ("clear", None, 0)):
+        src = sav
+        if label != "corpus":
+            pre = work / f"mlflip1b_{label}_pre.sav"
+            rc, _o, err = g.run_surgery(binary, sav, pre, [["flagset", str(BROCK_INDEX), "0" if want else "1"]])
+            if rc != 0:
+                tally.record(f"{CASE_B} {label}", False, f"could not pre-set the opposite bit: {err.strip()}")
+                continue
+            src = pre
+        cur_raw = src.read_bytes()
+        cur = (cur_raw[byte_off] >> bit) & 1
+        w = (0 if cur else 1) if want is None else want
+        if cur == w:
+            tally.record(f"{CASE_B} {label}", False, f"vacuous pass: the bit is already {w}")
+            continue
+        edited = work / f"mlflip1b_{label}.sav"
+        rc, _o, err = g.run_surgery(binary, src, edited, [["flagset", str(BROCK_INDEX), str(w)]])
+        if rc != 0:
+            tally.record(f"{CASE_B} {label}", False, f"surgery refused: {err.strip()}")
+            continue
+        new = edited.read_bytes()
+        diff = [i for i in range(len(cur_raw)) if cur_raw[i] != new[i]]
+        region = range(base, base + 320)
+        in_region = [i for i in diff if i in region]
+        ck_ok = new[G1_CKSUM_OFF] == _g1_checksum(new)
+        one_bit = in_region == [byte_off] and (cur_raw[byte_off] ^ new[byte_off]) == (1 << bit)
+        outside = [i for i in diff if i not in region]
+        addr = g.EVENT_FLAGS_WRAM[name] + BROCK_INDEX // 8
+        rc, rep, _o, e = g.boot(python, rom, edited, work / f"mlflip1b_{label}", vendor, work / f"mlflip1b_{label}.json",
+                                extra_args=["--expect", "accept", "--read-mem", f"{addr:#06x}:1"])
+        h = (rep.get("mem") or {}).get(f"{addr:#06x}")
+        got = None if not isinstance(h, str) else (int(h, 16) >> bit) & 1
+        ok = len(new) == len(cur_raw) and one_bit and ck_ok and outside in ([], [G1_CKSUM_OFF]) and rc == 0 and got == w
+        tally.record(f"{CASE_B} {label}", ok,
+                     f"bit {BROCK_INDEX} (file {byte_off:#x}.{bit}) -> {w}: changed={[hex(i) for i in diff]} only-that-bit={one_bit} "
+                     f"checksum valid={ck_ok} | boot wEventFlags bit={got} (want {w})"
+                     + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))

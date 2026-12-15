@@ -33,16 +33,18 @@ import gb_retail_gate as g
 
 ROUTE29_POTION_INDEX = 1709          # constants/event_flags.asm, identical in Gold and Crystal
 CASE = "mlflip (P472-M1, EVENT_ROUTE_29_POTION)"
+FALKNER_INDEX = 1213                 # EVENT_BEAT_FALKNER (B533 story class: the Trainers row's flag; pinned in host_gbmaplist2_test.c)
+CASE_F = "mlflip (B533, EVENT_BEAT_FALKNER)"
 
 
 def _flip_pass(label: str, name: str, rom: Path, src: Path, work: Path, binary: Path, python: str,
-               vendor: Path, tally: Any, idx: int, want: int) -> None:
+               vendor: Path, tally: Any, idx: int, want: int, case_name: str = CASE) -> None:
     """Flip flag `idx` of `src` to `want`, check the diff is that one bit, and boot edited and control.
 
     Records one tally row named CASE + label. Returns nothing; every failure is a recorded FAIL.
     The control (src) must read the old value and the edited save the new one in WRAM.
     """
-    case = f"{CASE} {label}"
+    case = f"{case_name} {label}"
     base = g.SAV_FLAGS_FILE_BASE[name]
     byte_off = base + (idx // 8)
     region = range(base, base + 256)
@@ -101,14 +103,14 @@ def run_mlflip_case(name: str, info: dict, rom: Path, sav: Path, work: Path, bin
     if info["gen"] != 2:
         tally.skip_case(CASE, "Gen 1 map lists are a different lane")
         return
-    idx = ROUTE29_POTION_INDEX
-    bit = idx % 8
-    raw = sav.read_bytes()
-    cur = (raw[g.SAV_FLAGS_FILE_BASE[name] + idx // 8] >> bit) & 1
-    _flip_pass("corpus", name, rom, sav, work, binary, python, vendor, tally, idx, 0 if cur else 1)
-    pre = work / "mlflip_pre.sav"
-    rc, _out, err = g.run_surgery(binary, sav, pre, [["flagset", str(idx), "0"]])
-    if rc != 0:
-        tally.record(f"{CASE} set", False, f"could not pre-clear the bit: {err.strip()}")
-        return
-    _flip_pass("set", name, rom, pre, work, binary, python, vendor, tally, idx, 1)
+    for idx, case_name, tag in ((ROUTE29_POTION_INDEX, CASE, ""), (FALKNER_INDEX, CASE_F, "f_")):
+        bit = idx % 8
+        raw = sav.read_bytes()
+        cur = (raw[g.SAV_FLAGS_FILE_BASE[name] + idx // 8] >> bit) & 1
+        _flip_pass(tag + "corpus", name, rom, sav, work, binary, python, vendor, tally, idx, 0 if cur else 1, case_name)
+        pre = work / f"mlflip_{tag}pre.sav"
+        rc, _out, err = g.run_surgery(binary, sav, pre, [["flagset", str(idx), "0"]])
+        if rc != 0:
+            tally.record(f"{case_name} set", False, f"could not pre-clear the bit: {err.strip()}")
+            continue
+        _flip_pass(tag + "set", name, rom, pre, work, binary, python, vendor, tally, idx, 1, case_name)
