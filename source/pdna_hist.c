@@ -21,6 +21,7 @@
 #include "pdna_app.h"
 #include "snd.h"
 #include "ui.h"
+#include "umode.h"   /* B540: the undo-mode marker core + strings */
 
 #define HH_MAX   48      /* rows in the window (the newest 48 steps of the branch)            */
 #define HH_Y0    17      /* first row's y                                                      */
@@ -184,5 +185,148 @@ void pdna_history_screen(void) {
   JaHist* rows = (JaHist*)app_box_swap_acquire(sizeof(JaHist) * HH_MAX);
   if (!rows) { msg_wait("HISTORY", UI_WARN, "Not enough memory right now.", 0); return; }
   pdna_history_screen_rows(rows, HH_MAX);
+  app_box_swap_release();
+}
+
+
+/* ---- B540: UNDO MODE (hold SELECT+L/R on the grid opens it). The marker core is umode.c (pure C, host-tested); this is the
+ * screen: L/R mark steps to undo/redo, A applies them with ONE app_history_jump, B leaves. Nothing here writes the .sav or the
+ * card except that jump (its journal reads + one cursor note). The grid hands over the pre-press cursor (pdna_umode_note) and
+ * takes back a one-shot toast count (pdna_umode_toast_take). */
+static EWRAM_BSS struct { uint32_t pre; int16_t done; uint8_t valid; } s_um;   /* 8 B */
+
+void pdna_umode_note(uint32_t pre) { s_um.pre = pre; s_um.valid = 1; }
+int  pdna_umode_toast_take(void) { int d = s_um.done; s_um.done = 0; return d; }
+
+static void um_row(const JaHist* rows, const UmState* st, int i, int top, int lit) {
+  int y = HH_Y0 + (i - top) * HH_RH;
+  const bool sel = (i == st->mark);
+  u16 ink;
+  const char* w = 0;
+  u16 wink;
+  if (i - top < 0 || i - top >= HH_VIS) return;
+  ui_fill_rect(0, y - 1, UI_SCR_W, HH_RH, UI_BG);
+  if (sel) ui_panel(1, y - 1, UI_SCR_W - 2, HH_RH, UI_SEL, UI_TITLE);
+  if (i >= st->n) {                                          /* the root pseudo row */
+    if (i == st->cur) ui_ptext(4, y, sel ? UI_SELTEXT : UI_TITLE, ">");
+    ui_ptext_fit(13, y, 200, sel ? UI_SELTEXT : UI_DIM, "-- before the first recorded step --");
+    return;
+  }
+  const JaHist* r = &rows[i];
+  if (r->kind != JH_STEP) {                                  /* a fork summary: never a stop */
+    char buf[32];
+    siprintf(buf, "+ %u other branch%s", (unsigned)r->nsib, r->nsib == 1 ? "" : "es");
+    ui_ptext_fit(13, y, 150, sel ? UI_SELTEXT : UI_DIM, buf);
+    return;
+  }
+  ink = sel ? UI_SELTEXT : (r->ahead ? UI_DIM : UI_TEXT);
+  if (r->at_cursor) ui_ptext(4, y, sel ? UI_SELTEXT : UI_TITLE, ">");
+  ui_ptext_fit(13, y, 118, ink, r->name[0] ? r->name : "(step)");
+  if (r->crossed) {
+    if (i == lit) { ui_fill_rect(133, y - 1, 34, HH_RH - 1, UI_WARN); ui_ptext(134, y, UI_BG, "FLOOR"); }
+    else ui_ptext(134, y, UI_WARN, "FLOOR");
+  }
+  switch (umode_word(st, rows, i)) {
+    case UM_W_UNDO:  w = UM_WORD_UNDO;  wink = UI_WARN; break;
+    case UM_W_REDO:  w = UM_WORD_REDO;  wink = UI_OK; break;
+    case UM_W_JUST:  w = st->pre_idx > st->cur ? UM_WORD_JUST_R : UM_WORD_JUST_U; wink = UI_TITLE; break;
+    case UM_W_SAVED: w = UM_WORD_SAVED; wink = UI_OK; break;
+    default:         w = UM_WORD_STAYS; wink = sel ? UI_SELTEXT : UI_DIM; break;
+  }
+  ui_ptext_right(UI_SCR_W - 6, y, wink, w);
+}
+
+static void um_paint(const JaHist* rows, const UmState* st, int top, int lit, const char* note, u16 note_ink) {
+  char hd[24];
+  const int net = umode_net(st);
+  ui_clear();
+  ui_text(4, 2, UI_TITLE, UM_TITLE);
+  if (net < 0) { siprintf(hd, UM_HD_UNDO, -net); ui_ptext_right(UI_SCR_W - 6, 3, UI_WARN, hd); }
+  else if (net > 0) { siprintf(hd, UM_HD_REDO, net); ui_ptext_right(UI_SCR_W - 6, 3, UI_OK, hd); }
+  else ui_ptext_right(UI_SCR_W - 6, 3, UI_DIM, UM_HD_NONE);
+  ui_hline(0, 13, UI_SCR_W, UI_BORDER);
+  for (int i = top; i < top + HH_VIS && i < st->total; i++) um_row(rows, st, i, top, lit);
+  if (note) ui_ptext_fit(4, 152, 232, note_ink, note); else ui_ptext(4, 152, UI_DIM, UM_FOOTER);
+}
+
+/* One key wait. `held` = the keys that were down on entry: each is ignored until it has been let go (no repeat from the
+ * L/R that opened the mode). L/R/UP/DOWN repeat. */
+static u16 um_wait(u16* held) {
+  u16 f, k;
+  do {
+    h_vsync();
+    *held = (u16)(*held & key_curr_state());
+    f = (u16)(key_hit(KEY_L | KEY_R | KEY_UP | KEY_DOWN | KEY_A | KEY_B) & ~*held);
+    k = (u16)(f | (key_repeat(KEY_L | KEY_R | KEY_UP | KEY_DOWN) & ~*held));
+  } while (!k);
+  if (f & KEY_A) snd_ok(); else if (f & KEY_B) snd_back(); else snd_move();
+  return k;
+}
+
+void pdna_undo_mode_rows(JaHist* rows, int max) {
+  UmState st;
+  int n, more = 0, floor_hit = 0, top = 0, lit = -1;
+  char note[48];
+  const char* nt = 0;
+  uint32_t pre;
+  u16 held = (u16)key_curr_state();                          /* the entry-key mask: the chord's L/R/SELECT are still down */
+  if (!rows || max < 1) return;
+  pre = s_um.valid ? s_um.pre : UM_PRE_NONE;
+  s_um.valid = 0; s_um.done = 0;
+  n = jrnapp_history_tree(rows, max, &more, &floor_hit, 0, 0);
+  if (n == 0) {
+    ui_clear();
+    ui_text(4, 2, UI_TITLE, UM_TITLE);
+    ui_hline(0, 13, UI_SCR_W, UI_BORDER);
+    { const bool lv = app_undo_live(), gp = app_undo_gap();
+      ui_ptext(8, 40, UI_TEXT, lv ? "Nothing recorded in this save yet." : gp ? PDNA_HIST_GAP_L1 : "History is off for this save.");
+      ui_ptext(8, 54, UI_DIM, lv ? "Edits you make are recorded here." : gp ? PDNA_HIST_GAP_L2 : "(read-only card, or no journal.)"); }
+    ui_text(4, 152, UI_DIM, "B back");
+    for (;;) { h_vsync(); held = (u16)(held & key_curr_state()); if (key_hit(KEY_B | KEY_A) & ~held) { snd_back(); return; } }
+  }
+  umode_init(&st, rows, n, !more && !floor_hit, pre);
+  if (st.mark >= HH_VIS) top = st.mark - HH_VIS / 2;
+  for (;;) {
+    u16 k;
+    if (top > st.total - HH_VIS) top = st.total - HH_VIS;
+    if (top < 0) top = 0;
+    um_paint(rows, &st, top, lit, nt, UI_WARN);
+    nt = 0; lit = -1;
+    k = um_wait(&held);
+    if (k & KEY_B) return;
+    if (k & KEY_A) {
+      if (umode_net(&st) == 0) return;
+      char stop[25];
+      int moved = 0, rc;
+      const int steps = umode_net(&st) < 0 ? -umode_net(&st) : umode_net(&st);
+      if (steps == 1) siprintf(note, "%s", UM_APPLY1); else siprintf(note, UM_APPLYN, steps);
+      um_paint(rows, &st, top, -1, note, UI_DIM);
+      rc = app_history_jump(umode_target(&st, rows), stop, &moved);
+      if (rc != AUR_DONE) h_say(rc, moved, stop);
+      s_um.done = (rc == AUR_DONE || rc == AUR_FLOOR) ? (int16_t)(umode_net(&st) < 0 ? -moved : moved) : 0;
+      return;
+    }
+    if (k & KEY_UP) { if (top > 0) top--; continue; }
+    if (k & KEY_DOWN) { if (top + HH_VIS < st.total) top++; continue; }
+    {
+      const int rcm = umode_key(&st, rows, (k & KEY_L) ? -1 : +1);
+      if (rcm == UM_MOVED) {
+        if (st.mark < top) top = st.mark;
+        if (st.mark >= top + HH_VIS) top = st.mark - HH_VIS + 1;
+      } else {
+        snd_deny();
+        if (rcm == UM_DENY_FLOOR) { siprintf(note, UM_NOTE_FLOOR, rows[st.deny].name[0] ? rows[st.deny].name : "(step)"); lit = st.deny; }
+        else if (rcm == UM_DENY_DEEP) siprintf(note, "%s", UM_NOTE_DEEP);
+        else siprintf(note, "%s", (k & KEY_L) ? UM_NOTE_END : UM_NOTE_NEWEST);
+        nt = note;
+      }
+    }
+  }
+}
+
+void pdna_undo_mode(void) {
+  JaHist* rows = (JaHist*)app_box_swap_acquire(sizeof(JaHist) * HH_MAX);
+  if (!rows) { s_um.valid = 0; msg_wait("UNDO MODE", UI_WARN, "Not enough memory right now.", 0); return; }
+  pdna_undo_mode_rows(rows, HH_MAX);
   app_box_swap_release();
 }
