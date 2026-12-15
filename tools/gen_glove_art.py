@@ -30,103 +30,83 @@ RGB_ORANGE = {1: (248, 200, 120), 2: (24, 28, 56), 3: (248, 144, 24), 11: (240, 
 # pose -> (tip (x, y) in the 32x32 cell or None, opaque bbox (x0, y0, x1, y1) inclusive in the cell).
 # The CURSOR/BOUNCE fingertip is the lowest-left outline pixel of the pointing finger and MUST be (3,19)
 # (BOXOAM_GLOVE_TIP_X/Y, source/box_oam.h). REACH has its own tip (no code reads it: grep 2026-12-15).
-TIPS = {"cursor": ((3, 19), (3, 0, 22, 20)), "bounce": ((3, 19), (3, 0, 22, 20)),
-        "reach": ((3, 20), (3, 0, 24, 21)), "grab": (None, (3, 1, 22, 19))}
+TIPS = {"cursor": ((3, 19), (3, 5, 17, 20)), "bounce": ((3, 19), (3, 5, 17, 20)),
+        "reach": ((3, 20), (3, 5, 18, 21)), "grab": (None, (4, 6, 17, 19))}
 # pose -> (dx, dy): where the grid's (0,0) goes in the cell. grab sits one row lower than the others (the press).
-OFFSET = {"cursor": (2, 0), "bounce": (2, 0), "reach": (3, 0), "grab": (2, 1)}
+OFFSET = {"cursor": (3, 5), "bounce": (3, 5), "reach": (3, 5), "grab": (3, 6)}
 ORDER = ("cursor", "reach", "bounce", "grab")  # the order art_fallbacks.c has always used
 
 GRIDS = {
     "cursor": """
-............oooo
-...........olwweoo
-.........oooomwwweo
-.......ooewwwllwwweo
-.....ooewwwwwwwlwwwlo
-....oewwwwwwwwwwmwwlo
-...owwwwwwwwwwwwwmllo
-..oewlwwwwwwwwwwwmomo
-..olmwwwwwwwwwwwwloo
-..oolwlwwwwwwwwwwlo
-...olmwwwwwwwwwwwlo
-...omllmwwwwwwwwwlo
-....olmowwwwlmwwwlo
-....omowwwwlomwwlo
-....oowwwloomlwwlo
-...oewwwlomlllllo
-..oewwwloolloooo
-.owwwwlo..oo
-.owwwlo
-.olllo
-..ooo
+........ooo....
+.......olwwo...
+.....oowwwwoo..
+...oowwwwwlwwo.
+..oewwwwwwwwlo.
+.oelwwwwwwwwlmo
+.olwwwwwwwwwlo.
+..omwwwwwwwwlo.
+..ollwwwwwwwlo.
+..olowwwwlmwlo.
+..oowwwlomlwo..
+.oewwwloooooo..
+owwwwlo........
+owwwlo.........
+olloo..........
+.oo............
 """,
     "bounce": """
-............oooo
-...........olwweoo
-.........oooomwwweo
-.......ooewwwllwwweo
-.....ooewwwwwwwlwwwlo
-....oewwwwwwwwwwmwwlo
-...owwwwwwwwwwwwwmllo
-..olwlwwwwwwwwwwwmomo
-..olmwwwwwwwwwwwwloo
-..oolwlwwwwwwwwwwlo
-...olmwwwwwwwwwwwlo
-...omllmwwwwwwwwwlo
-....olmowwwwlmwwwlo
-....omowwwwlomwwlo
-....oowwwloomlwwlo
-...oewwwlomlllllo
-..oewwwloolloooo
-.owwwwlo..oo
-.owwwlo
-.olllo
-..ooo
+........ooo....
+.......olwwo...
+.....oowwwwoo..
+...oowwwwwlwwo.
+..oewwwwwwwwlo.
+.oelwwwwwwwwlmo
+.olwwwwwwwwwlo.
+..omwwwwwwwwlo.
+..ollwwwwwwwlo.
+..olowwwwlmwlo.
+..oowwwlomlwo..
+.oewwwloooooo..
+owwwwlo........
+owwwlo.........
+olloo..........
+.oo............
 """,
     "reach": """
-.............oooo
-............olwweoo
-..........oooomwwweo
-........ooewwwllwwweo
-......ooewwwwwwwlwwwlo
-.....owwwwwwwwwwwmwwlo
-....owwwwwwwwwwwwwmllo
-...owewwwwwwwwwwwwmomo
-...olmwwwwwwwwwwwwloo
-...omwlwwwwwwwwwwwlo
-...olmwwwwwwwwwwwwlo
-...omllmwwwwwwwwwwlo
-....olmowwwwwlmwwlo
-....omowwwwloomwwlo
-....oowwwwlommlwlo
-...oewwwloomllllo
-..oewwwlo..ooooo
-.owwwwlo
-owwwwlo
-owwwlo
-olllo
-.ooo
+........oooo....
+.......oowwoo...
+.....oooolwwwo..
+...oowwwwwwwwwo.
+..owwwwwwwwwwlo.
+.owwwwwwwwwwwmoo
+.olwwwwwwwwwwlo.
+.omlwwwwwwwwwlo.
+.ollwwwwwwwwwlo.
+..olowwwwmwwwo..
+..oowwwoomwwlo..
+..owwwoomllllo..
+.owwloooooooo...
+owwlo...........
+owlo............
+ollo............
+.oo.............
 """,
     "grab": """
-............ooooo
-...........olwwweo
-........ooooomwwwwo
-......ooewwwwllwwweo
-.....oowwwwwwwwlwwwlo
-...ooowwwwwwwwwwmwwlo
-..owwowwwlwwwwwwwmllo
-..owlowwlolwwwlwwmomo
-.owwoowwwlomllowwloo
-.owlwwowwwlooomwwlo
-.owwwlmowwlomllwwlo
-.olllloolloomllllo
-..oooolloomloomlmo
-...ollllomllolomo
-...ommmomllmoloo
-....ooomllmollo
-......ommmollmo
-.......ooommmo
-..........ooo
+........oooo...
+......ooomwwo..
+....oowwwllwwo.
+...oowwwwwwwwwo
+..oowwwwwwwwmlo
+.owowwolwwlwmoo
+.owoowwoooowlo.
+.owwmowloolwlo.
+.ollooloolllo..
+..oollomooomo..
+..ommomloloo...
+...oomlmolo....
+.....ooolo.....
+.......oo......
 """,
 }
 
