@@ -51,7 +51,7 @@ def pins(src):
     check("#define LZBLOB_STAGE ((uint16_t*)(MEM_VRAM + 240 * 160 * 2))" in lz and "3840" in ml, "LZBLOB_STAGE is still 0x12C00 (the hole's lower bound)")
     check("if (sel && env->erase) pnl_snap(pos);" in row and row.index("pnl_snap(pos)") < row.index("pnl_put(env, m->ctx, 1, cy, out + 1"), "pnl_row snapshots the cursor row's backdrop before the name ink")
     check("if (env->erase) pnl_unsnap(pos);" in sl and sl.index("pnl_unsnap(pos)") < sl.index("pnl_put("), "pnl_slide restores the field from the stage, then inks")
-    check("memcpy16(ML_SLIDE_STAGE + y * ML_SLIDE_PX, fb + y * 240, ML_SLIDE_PX / 2)" in fn_body(ml, "void pnl_snap(") and "memcpy16(fb + y * 240, ML_SLIDE_STAGE + y * ML_SLIDE_PX, ML_SLIDE_PX / 2)" in fn_body(ml, "void pnl_unsnap("), "snap/unsnap copy the 72 px field row by row")
+    check("memcpy16(ML_SLIDE_STAGE + y * ML_SLIDE_PX, fb + y * 240, ML_SLIDE_PX)" in fn_body(ml, "void pnl_snap(") and "memcpy16(fb + y * 240, ML_SLIDE_STAGE + y * ML_SLIDE_PX, ML_SLIDE_PX)" in fn_body(ml, "void pnl_unsnap("), "snap/unsnap copy the 72 px field row by row")
     # the tick: after pnl_vsync, behind the reading guard, draws only when the offset changes
     a = pan.index("pnl_vsync(env, ctx);\n      if (")
     tick = pan[a:pan.index("u16 hit = key_hit(")]
@@ -114,6 +114,8 @@ MUT = [
  ("fb stage overlaps LZBLOB_STAGE", "pdna_maplist.c", "#define ML_SLIDE_STAGE_OFF 0x13B00u", "#define ML_SLIDE_STAGE_OFF 0x13000u", "src"),
  ("fc snapshot after the name ink", "pdna_maplist.c", "  if (sel && env->erase) pnl_snap(pos);          /* B520-FIX2: backdrop only, before the name ink */\n  pnl_put(env, m->ctx, 1, cy, out + 1, PDNA_A2_NAME + 1, sel ? MLF_C_AMBER : MLF_C_WHITE);", "  pnl_put(env, m->ctx, 1, cy, out + 1, PDNA_A2_NAME + 1, sel ? MLF_C_AMBER : MLF_C_WHITE);\n  if (sel && env->erase) pnl_snap(pos);", "src"),
  ("fd slide step does not restore", "pdna_maplist.c", "  if (env->erase) pnl_unsnap(pos);\n", "", "src"),
+ ("ff snap copies half a row (memcpy16 counts halfwords)", "pdna_maplist.c", "fb + y * 240, ML_SLIDE_PX);\n}\nstatic", "fb + y * 240, ML_SLIDE_PX / 2);\n}\nstatic", "src"),
+ ("fg unsnap restores half a row", "pdna_maplist.c", "ML_SLIDE_STAGE + y * ML_SLIDE_PX, ML_SLIDE_PX);\n}\n\n", "ML_SLIDE_STAGE + y * ML_SLIDE_PX, ML_SLIDE_PX / 2);\n}\n\n", "src"),
  ("fe slide step repaints everything", "pdna_maplist.c", "  if (env->erase) pnl_unsnap(pos);\n", "  if (env->erase) pnl_all(m, env, (PnlPlace){0,0,0}, 0, 0, 0);\n", "src"),
  ("x slfill after the redraw (old order)", "pdna_maplist.c", "        pnl_slfill(m, cur, n, &sl);\n        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n      }\n    }", "        pnl_all(m, env, pnl_place(env, ctx), top, cur, n);\n        pnl_slfill(m, cur, n, &sl);\n      }\n    }", "src"),
  ("y ml_twins keeps stale ords for n > 64", "pdna_maplist.c", "  if (n > ML_TWIN_MAX) { memset(m->twin, 0, sizeof m->twin); return; }   /* more rows than the hash array: no twin marks, never stale ones */\n", "", "src"),

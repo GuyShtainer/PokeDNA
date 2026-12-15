@@ -431,6 +431,7 @@ static __attribute__((noinline)) int pnl_swkind(const MlScreen* m, int k) {
 #define ML_SLIDE_STAGE_OFF 0x13B00u
 #define ML_SLIDE_STAGE ((uint16_t*)(MEM_VRAM + ML_SLIDE_STAGE_OFF))
 #define ML_SLIDE_PX    (PDNA_A2_NAME * 8)                     /* the name field: cells 1..9, 72 px wide */
+/* memcpy16 counts HALFWORDS: one row of the field is ML_SLIDE_PX halfwords (72 px x 2 B), not ML_SLIDE_PX / 2 (B520-FIX3: that copied half of every row) */
 #define ML_SLIDE_BYTES (ML_SLIDE_PX * 8 * 2)                  /* x 8 rows x 2 B = 1,152 */
 _Static_assert(ML_SLIDE_STAGE_OFF + ML_SLIDE_BYTES <= 0x14000u, "the slide stage must end below the bitmap-mode OBJ tiles at 0x06014000");
 _Static_assert(ML_SLIDE_STAGE_OFF >= 0x12C00u + 3840u, "the slide stage must start above lzblob's LZBLOB_STAGE (0x12C00 + 3,840 B)");
@@ -439,12 +440,12 @@ _Static_assert(ML_SLIDE_STAGE_OFF >= 0x12C00u + 3840u, "the slide stage must sta
 static __attribute__((noinline)) void pnl_snap(int pos) {
   if (pos < 0 || pos >= PNL_ROWS) return;
   const uint16_t* fb = (const uint16_t*)MEM_VRAM + (PDNA_A2_ROW0 + pos) * 8 * 240 + 8;
-  for (int y = 0; y < 8; y++) memcpy16(ML_SLIDE_STAGE + y * ML_SLIDE_PX, fb + y * 240, ML_SLIDE_PX / 2);
+  for (int y = 0; y < 8; y++) memcpy16(ML_SLIDE_STAGE + y * ML_SLIDE_PX, fb + y * 240, ML_SLIDE_PX);
 }
 static __attribute__((noinline)) void pnl_unsnap(int pos) {
   if (pos < 0 || pos >= PNL_ROWS) return;
   uint16_t* fb = (uint16_t*)MEM_VRAM + (PDNA_A2_ROW0 + pos) * 8 * 240 + 8;
-  for (int y = 0; y < 8; y++) memcpy16(fb + y * 240, ML_SLIDE_STAGE + y * ML_SLIDE_PX, ML_SLIDE_PX / 2);
+  for (int y = 0; y < 8; y++) memcpy16(fb + y * 240, ML_SLIDE_STAGE + y * ML_SLIDE_PX, ML_SLIDE_PX);
 }
 
 static __attribute__((noinline)) void pnl_row(const MlScreen* m, const MlPanelEnv* env, int pos, int k, int n, bool sel) {
