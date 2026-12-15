@@ -108,10 +108,16 @@ def check(src):
         bad.append("the r == 6 line is not byte-identical (found %d)" % len(idx))
     else:
         i = idx[0]
-        if not re.match(r"    if \(r == 6 \|\| r == 7\) pcs\.start_box = g_pc_last_box;", lines[i - 1]):
-            bad.append("the start_box line must sit just before the r == 6 line")
+        if not re.match(r"    if \(r == 6 \|\| r == 7\) pcs\.start_box", lines[i - 1]) is None:
+            bad.append("the start_box refresh must not be conditional on r (MINOR-5)")
         if not re.match(r"    if \(r == 7\) pdna_undo_mode\(\);", lines[i + 1]):
             bad.append("`if (r == 7) pdna_undo_mode();` must sit just after the r == 6 line")
+    # 6b. B540-fix1 MINOR-5: the box is refreshed unconditionally, immediately before the pdna_box call of the home loop
+    sb = "    pcs.start_box = g_pc_last_box;"
+    call = "    int r = g_have_pc ? pdna_box(&pcs) : party_list();"
+    ms = [i for i, l in enumerate(lines) if l.startswith(sb)]
+    if len(ms) != 1 or not lines[ms[0] + 1].startswith(call):
+        bad.append("`pcs.start_box = g_pc_last_box;` must occur once, unconditionally, right before the home loop's pdna_box call")
     # 7. gen12
     k7 = g12.find("else if (r == 7) pdna_gen12_undo_mode();")
     kel = g12.find("    else app_box_start_set(1);\n    s = pdna_gen12_source(m);")
@@ -137,7 +143,8 @@ MUTANTS = [
     ("repeat not masked", "pdna_hist.c", "(key_repeat(KEY_L | KEY_R | KEY_UP | KEY_DOWN) & ~*held)", "key_repeat(KEY_L | KEY_R | KEY_UP | KEY_DOWN)"),
     ("toast on any rc", "pdna_hist.c", "(rc == AUR_DONE || rc == AUR_FLOOR) ? (int16_t)(umode_net(&st) < 0 ? -whole : whole) : 0", "(int16_t)(umode_net(&st) < 0 ? -whole : whole)"),
     ("r == 6 line edited", "pdna_main.c", R6, R6.replace("pdna_history_screen();", "pdna_history_screen(); /* x */")),
-    ("start_box line removed", "pdna_main.c", "    if (r == 6 || r == 7) pcs.start_box = g_pc_last_box;", "    if (r == 6) pcs.start_box = g_pc_last_box;"),
+    ("start_box refresh removed", "pdna_main.c", "    pcs.start_box = g_pc_last_box;", "    (void)g_pc_last_box;"),
+    ("start_box refresh only after History / undo mode (the pre-fix shape)", "    pcs.start_box = g_pc_last_box;", "    if (r == 6 || r == 7) pcs.start_box = g_pc_last_box;"),
     ("r == 7 call missing", "pdna_main.c", "    if (r == 7) pdna_undo_mode();", "    if (r == 77) pdna_undo_mode();"),
     ("gen12 r == 7 after the catch-all", "pdna_gen12.c", "    else if (r == 7) pdna_gen12_undo_mode();", "    else if (r == 77) pdna_gen12_undo_mode();"),
     ("gen12 wrapper not noinline", "pdna_gen12.c", "void __attribute__((noinline)) pdna_gen12_undo_mode(void) {", "void pdna_gen12_undo_mode(void) {"),
