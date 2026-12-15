@@ -1109,6 +1109,55 @@ def check_level_slot(slot_idx, gen, nick, want_level):
     return _check
 
 
+UMODE_JUMP_SRCS = [
+    "tests/host_umode_jump_test.c", "tests/gen12_fixture.c", "source/umode.c", "source/img_stage.c", "source/gb_jkey.c",
+    "source/gb_trainer.c", "source/gb_fields.c", "source/gb_session.c", "source/gb_edit.c", "source/gen1_save.c", "source/gen1_write.c",
+    "source/gen2_save.c", "source/gen2_write.c", "source/data_tables.c", "source/item_map_g2g3.c", "source/item_map_g1g2.c",
+    "source/gb_item_names.c", "source/gb_bag.c", "source/gen3_to_gb.c", "source/gb_sidecar.c", "source/bank_cell.c", "source/gen3_edit.c",
+    "source/gen3_mon.c", "source/gen3_box.c", "source/gen3_save.c", "source/gen3_daycare.c", "source/journal.c", "source/journal_undo.c",
+    "source/journal_fs.c", "source/jrn_app.c", "source/savefile.c", "lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c",
+]
+
+
+def run_umode_jump_case(name, info, rom, sav, work, binary, python, vendor, tally, base_name):
+    """B540-proof: the UNDO MODE jump, booted. Three REAL nickname edits (the surgery tool, valid checksums) are recorded in the real
+    journal over a RAM card; the real umode core marks the step-1 row (L, L) and jrnapp_jump walks back there; host_umode_jump_test --gb
+    --emit writes that image. It must equal the step-1 file byte for byte (asserted inside the test), and booted in the real Crystal the
+    party slot 0 nickname must be the step-1 name (slot-anchored), with the same SRAM primary-diff gate and length guard as the other cases."""
+    if name != "crystal":
+        return
+    tally.skip_case("umode_jump emerald", "SKIP (no Gen-3 boot path in this Game Boy gate can read one box slot cheaply; the Gen-3 jump is proven byte-exact on the host by host_umode_jump_test)")
+    names = ["UMONE", "UMTWO", "UMTHREE"]
+    steps = [sav]
+    for i, nk in enumerate(names):
+        out = work / f"umj{i + 1}.sav"
+        rc, o, err = run_surgery(binary, steps[-1], out, [["nick", "party", "0", nk]])
+        if rc != 0:
+            tally.record("umode_jump", False, f"surgery refused step {i + 1}: {err.strip()}")
+            return
+        steps.append(out)
+    exe = work / "humj"
+    cmd = (["cc", "-std=c11", "-Wall", "-Wextra", "-Wno-unused-function", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
+            "-Dvsniprintf=vsnprintf", "-I", "tests/hostfat", "-I", "lib/fatfs", "-I", "source", "-I", "tests"] + UMODE_JUMP_SRCS + ["-o", str(exe)])
+    proc = subprocess.run(cmd, cwd=PROJECT_ROOT, capture_output=True, text=True)
+    if proc.returncode != 0:
+        tally.record("umode_jump", False, "host test build failed: " + (proc.stderr or proc.stdout)[:200])
+        return
+    emit = work / "umj_emit"
+    emit.mkdir(exist_ok=True)
+    proc = subprocess.run([str(exe), "--gb", *[str(x) for x in steps], "--emit", str(emit)], cwd=PROJECT_ROOT, capture_output=True, text=True)
+    jumped = emit / "umode_jump.sav"
+    if proc.returncode != 0 or not jumped.exists():
+        tally.record("umode_jump", False, "journal jump: " + "; ".join(l for l in proc.stdout.splitlines() if l.startswith("FAIL"))[:300])
+        return
+    if jumped.read_bytes() != steps[1].read_bytes():
+        tally.record("umode_jump", False, "emitted image != the step-1 file")
+        return
+    edited_case(python, vendor, work, rom, info["gen"], jumped, len(sav.read_bytes()), "umj",
+                ["--expect-party", names[0], "--expect-name", base_name], tally, "umode_jump",
+                extra_check=check_nick_slot(0, names[0]))
+
+
 def run_cafe_case(name, info, rom, sav, work, binary, python, vendor, tally, base_name, orig):
     """BACKLOG #216b: rename a Gold/Crystal party mon to "CAFé" (UTF-8 e-acute) through
     the surgery tool's --op nick -- gb_edit.c's enc_one encodes it to the real Gen-2
@@ -3094,6 +3143,7 @@ def run_game(name, info, rom, sav, scratch, binary, python, vendor, paste_rec_pa
     # ---- 3b. BACKLOG #216b — e-acute survives a real boot (Gen 2 only) ----
     if gen == 2:
         run_cafe_case(name, info, rom, sav, work, binary, python, vendor, tally, base_name, orig)
+        run_umode_jump_case(name, info, rom, sav, work, binary, python, vendor, tally, base_name)
 
     # ---- 4. level edit, party slot 0 ----
     new_level = 50 if slot0["level"] != 50 else 40
