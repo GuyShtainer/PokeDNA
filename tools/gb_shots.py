@@ -65,7 +65,6 @@ matching Gen 3's own occupied-mon-menu order, and "MOVE TO" is relabelled "MOVE 
 BOX" (Gen 3's own label for the same destination-picker shape). Without this fix
 those four shots would have silently captured the WRONG screen (a stale DOWN-count
 landing on a different, since-moved row) -- caught by re-deriving the navigation
-import pdna_paths  # noqa: E402
 from the new row order before re-running this script, not by a mismatched
 screenshot after the fact.
 
@@ -111,6 +110,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import pdna_paths  # noqa: E402
 import gb_claims  # noqa: E402 -- BACKLOG #184: claim=/claim_absent= mechanical check.
                    # No mgba import at module level in gb_claims.py (numpy/PIL only).
 import fuse_gb  # noqa: E402 -- BACKLOG #214 item 2: claim_gb= extracts the embedded GB
