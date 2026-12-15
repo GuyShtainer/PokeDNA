@@ -325,6 +325,8 @@ void gb_discard_staged(void);
 uint64_t pdna_gen12_journal_key(void);
 /* The History screen over a resident GB session (borrows its rows from the arena tail); a plain notice without one. */
 void pdna_gen12_history(void);
+/* B540: the UNDO MODE over a resident GB session (noinline; the grid returns 7 to open it). */
+void pdna_gen12_undo_mode(void);
 
 /* ---- U2b item 0: the arena TAIL, for a GB screen shell riding the resident-image
  * mount ----------------------------------------------------------------------

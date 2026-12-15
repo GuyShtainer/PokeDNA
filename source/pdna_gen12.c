@@ -5625,6 +5625,14 @@ void pdna_gen12_history(void) {
   gb12_arena_tail_release();
 }
 
+/* B540: the UNDO MODE over a resident GB session (same borrow as History above). noinline so gb_session_core's frame does not grow. */
+void __attribute__((noinline)) pdna_gen12_undo_mode(void) {
+  JaHist* rows = g_ed ? (JaHist*)(void*)gb12_arena_tail(sizeof(JaHist) * GB_HIST_ROWS) : 0;
+  if (!rows) return;
+  pdna_undo_mode_rows(rows, GB_HIST_ROWS);
+  gb12_arena_tail_release();
+}
+
 /* The session opened: bind the recorder to the resident image, open its journal (+ the load-time offer, + the ring's first
  * fill). Never fatal: any failure leaves the journal off and the UI silent about it. */
 static void __attribute__((noinline)) gb_journal_session_open(void) {
@@ -6943,6 +6951,7 @@ static void gb_session_core(Gb12Mount* m, GbSession* ro) {
     if (r == 2) gb_nav_from_start(m, ro);
     else if (r == 4) gb_bank_visit(m, true);       /* BACKLOG #120 S2: bank_edge's UP hop */
     else if (r == 6) pdna_gen12_history();         /* #234 s4: the chord found the history diverged -> the History screen (the grid released its borrow) */
+    else if (r == 7) pdna_gen12_undo_mode();       /* B540: SEL+L/R held 0.75 s -> UNDO MODE (noinline: gb_session_core's frame is on the deepest chain) */
     else app_box_start_set(1);
     s = pdna_gen12_source(m);
   }
