@@ -87,6 +87,12 @@ USAGE
 -----
     python3 tools/fuse_gb.py <pokedna.gba> PAY [PAY ...] -o <out.gba>
     python3 tools/fuse_gb.py --check <fused.gba>
+    python3 tools/fuse_gb.py <pokedna.gba> PAY -o <out.gba> --for-rom   # then fuse_rom.py
+
+--for-rom (B524-D): the output will next take a 16 MiB Gen-3 ROM from fuse_rom.py, so the
+cap is the projected FINAL size (this file, padded, + 16 MiB + trailer + tail pad), which
+must stay below 20 MiB. --limit BYTES overrides the cap. fuse_gb.py refuses an input that
+fuse_rom.py already fused: run this tool first, then fuse_rom.py.
 
 PAY is a path whose extension selects its type: .gb -> ROM_GEN1, .gbc ->
 ROM_GEN2, .sav -> SAV. Run fuse_sav.py FIRST (the Gen-3 flash-save seed) and
@@ -150,6 +156,14 @@ TRAILER_SIZE = 16                   # dir_size(4) + magic(8) + reserved(4)
 ALIGN = 256                         # every payload (and the directory) starts aligned
 CART_WINDOW = 0x02000000            # 32 MiB — the GBA cartridge address window
 CART_BASE = 0x08000000
+# B524-D (plan D9): the cart image is Emerald + ONE Game Boy ROM, fused in this order:
+# fuse_gb.py first, then fuse_rom.py. These mirror tools/fuse_rom.py (kept in sync by hand;
+# tests/host_fuse_compose_test.py pins every one against fuse_rom.py).
+FOR_ROM_LIMIT = 0x01400000          # fuse_rom.py FUSE_LIMIT: the final file ends below 20 MiB
+FUSE_GAME_BYTES = 0x01000000        # fuse_rom.py FUSE_GAME_BYTES: the Gen-3 ROM is exactly 16 MiB
+FUSE_TRAILER_BYTES = 64             # fuse_rom.py TRAILER_BYTES
+FUSE_TAIL_PAD = 16384               # fuse_rom.py TAIL_PAD
+FUSE_TRAILER_MAGIC = b"PDNAFTR1"    # fuse_rom.py TRAILER_MAGIC
 
 TYPE_ROM_GEN1 = 1
 TYPE_ROM_GEN2 = 2
@@ -392,8 +406,9 @@ def parse_directory(blob: bytes, dir_off: int, dir_size: int) -> list[dict]:
     t_dir_size, t_magic, _ = struct.unpack_from("<I8sI", block, 12 + ENTRY_SIZE * count)
     if t_magic != DIR_MAGIC or t_dir_size != dir_size:
         raise FuseError("directory trailer does not match (size or magic mismatch)")
-    # The trailer must also be the literal last 16 bytes of the file (see header doc).
-    if blob[-TRAILER_SIZE:] != block[-TRAILER_SIZE:]:
+    # The trailer must also be the literal last 16 bytes of the file (see header doc) --
+    # except in a composed image (B524-D), where fuse_rom.py appended the Gen-3 ROM after it.
+    if not ends_with_fuse_trailer(blob) and blob[-TRAILER_SIZE:] != block[-TRAILER_SIZE:]:
         raise FuseError("directory trailer is not the last 16 bytes of the file")
     entries = []
     for i in range(count):
@@ -432,9 +447,46 @@ def _append_payload(base: bytearray, entries: list[dict], t: int, name: str, dat
           f"{len(data):>9,} B  @ 0x{off:08X}  crc={crc:08X}{pair_note}")
 
 
+def ends_with_fuse_trailer(blob: bytes) -> bool:
+    """True iff fuse_rom.py's PDNAFTR1 trailer + tail pad end this file (a composed image)."""
+    t = len(blob) - FUSE_TAIL_PAD - FUSE_TRAILER_BYTES
+    return t >= 0 and blob[t:t + 8] == FUSE_TRAILER_MAGIC
+
+
+def refuse_rom_fused(base: bytes, what: str) -> None:
+    """B524-D: fuse_rom.py's trailer (PDNAFTR1 + 16 KiB tail pad) ends a ROM-fused file.
+    Appending a GB directory after it would put the directory past the Gen-3 ROM and
+    break the exact layout fuse_rom.py's base CRC and the boot check describe."""
+    if ends_with_fuse_trailer(base):
+        raise FuseError(
+            f"{what} already ends with a PDNAFTR1 fuse trailer (fuse_rom.py ran on it): "
+            "run fuse_gb.py first, then fuse_rom.py.")
+
+
+def check_cap(total: int, for_rom: bool, limit: int | None) -> None:
+    """Refuse an image over the cap: 32 MiB by default; with for_rom the projected final
+    size after fuse_rom.py (256-aligned + 16 MiB + trailer + tail pad) must stay below
+    20 MiB, the same rule as fuse_rom.py layout()."""
+    if for_rom:
+        cap = FOR_ROM_LIMIT if limit is None else limit
+        final = total + (-total) % ALIGN + FUSE_GAME_BYTES + FUSE_TRAILER_BYTES + FUSE_TAIL_PAD
+        if final >= cap:
+            raise FuseError(
+                f"fused image would be {total:,} bytes; after fuse_rom.py takes a 16 MiB "
+                f"Gen-3 ROM the file would be {final:,} bytes, over the {cap:,}-byte "
+                f"({cap / 2**20:.0f} MiB) limit. Drop a payload.")
+        return
+    cap = CART_WINDOW if limit is None else limit
+    if total > cap:
+        raise FuseError(
+            f"fused image would be {total:,} bytes ({total / 2**20:.2f} MiB) — over the "
+            f"{cap // 2**20} MiB GBA cartridge window / limit. Drop a payload.")
+
+
 def fuse(pokedna_path: str, payload_paths: list[str], out_path: str, force: bool,
-        skip_loc: bool = False) -> int:
+        skip_loc: bool = False, for_rom: bool = False, limit: int | None = None) -> int:
     base = bytearray(open(pokedna_path, "rb").read())
+    refuse_rom_fused(bytes(base), pokedna_path)
     rec_off = locate_record(bytes(base), pokedna_path)
     cur_off, cur_size = read_record(bytes(base), rec_off)
     if (cur_off or cur_size) and not force:
@@ -522,10 +574,7 @@ def fuse(pokedna_path: str, payload_paths: list[str], out_path: str, force: bool
     base.extend(directory)
 
     total = len(base)
-    if total > CART_WINDOW:
-        raise FuseError(
-            f"fused image would be {total:,} bytes ({total / 2**20:.2f} MiB) — over the "
-            f"{CART_WINDOW // 2**20} MiB GBA cartridge window. Drop a payload.")
+    check_cap(total, for_rom, limit)
 
     write_record(base, rec_off, dir_off, len(directory))
 
@@ -735,6 +784,11 @@ def main(argv=None) -> int:
                     help="BACKLOG #68b: skip computing/fusing rom_gb*_open_loc() records "
                          "for the fused ROM(s) -- used to build the cold-start comparison "
                          "image for tools/dgb_shots.py")
+    ap.add_argument("--for-rom", action="store_true",
+                    help="B524-D: the output will next take a Gen-3 ROM from fuse_rom.py; "
+                         "cap the projected final size below 20 MiB (default cap: 32 MiB)")
+    ap.add_argument("--limit", type=lambda v: int(v, 0), metavar="BYTES",
+                    help="override the size cap (with --for-rom: the cap on the FINAL file)")
     a = ap.parse_args(argv)
 
     try:
@@ -744,7 +798,8 @@ def main(argv=None) -> int:
             ap.error("need <pokedna.gba> PAY [PAY ...] -o <out.gba>, or --check FILE")
         if not os.path.isfile(a.pokedna):
             sys.exit(f"{a.pokedna}: not a file")
-        return fuse(a.pokedna, a.payloads, a.output, a.force, skip_loc=a.no_loc)
+        return fuse(a.pokedna, a.payloads, a.output, a.force, skip_loc=a.no_loc,
+                    for_rom=a.for_rom, limit=a.limit)
     except FuseError as e:
         sys.exit(str(e))
 

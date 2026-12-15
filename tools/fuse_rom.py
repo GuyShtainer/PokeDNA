@@ -34,6 +34,10 @@ THE FILE (P451, docs/FUSE-DESIGN.md section 2; the C twin is source/fuse_core.c)
                      the record zeroed, tail pad length, total length, self-CRC
     [.., +16 KiB)    0xFF tail pad (keeps the flashcart kernel's tail patch off game data)
 
+B524-D: the base may already carry a fused Game Boy payload set (fuse_gb.py --for-rom,
+run FIRST): [0, O) then includes those payloads and their directory, so the base CRC
+covers them, and the 20 MiB limit is checked on the total. fuse_gb.py refuses a file
+this tool already fused.
 The whole file must end below 20 MiB. The game is hashed CANONICALLY: every 4-aligned
 word equal to 0x03007FFC or 0x03FFFFFC counts as 0x03007FF4 and word 0 counts as zero
 (the Omega kernel rewrites those words when it loads the file).
