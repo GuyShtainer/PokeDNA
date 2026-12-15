@@ -372,16 +372,18 @@ static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
  * chord logic acts on) and latches every key that goes up->down since the previous sample; the box main loop ORs the
  * latch into `fresh` and clears it. Two u16 statics, no allocation. */
 static u16 s_rp_latch, s_rp_prev;
+static u16 s_rp_cont;   /* B540-fix1: keys seen down at EVERY sample since the window opened; only these are masked (a release + re-press is fresh) */
 static bool s_rp_armed;   /* a drop armed the latch: the whole post-drop sequence (anim, commit, decode, repaint) is one blind window */
 static u16 rp_edges(void) {
   u16 now = (u16)(~REG_KEYINPUT & KEY_FULL);
   u16 e = (u16)(now & (u16)~s_rp_prev);
   s_rp_prev = now;
+  s_rp_cont &= now;
   return e;
 }
 /* A sample inside the blind window (no key_poll runs between samples): a key tonc's last poll already saw down belongs to
  * a modal panel that ran inside the drop (its dismiss press), not to a blind press -- latching it re-fired the drop. */
-static void __attribute__((noinline)) rp_sample(void) { s_rp_latch |= (u16)(rp_edges() & (u16)~key_curr_state()); }
+static void __attribute__((noinline)) rp_sample(void) { u16 e = rp_edges(); s_rp_latch |= (u16)(e & (u16)~((u16)key_curr_state() & s_rp_cont)); }
 /* A sample right after our own s_vsync (the place anims): that poll consumed the tonc edge, so latch it unmasked. */
 static void __attribute__((noinline)) rp_sample_polled(void) { s_rp_latch |= rp_edges(); }
 
@@ -3018,7 +3020,7 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
  * by the GPU — so `moving` only affects the footer/sprite state, not the BG. With
  * clear=false it repaints OVER the current screen (no black flash) to wipe a modal. */
 static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, bool clear) {
-  if (!s_rp_armed) { s_rp_latch = 0; s_rp_prev = (u16)key_curr_state(); }   /* P471 K: a plain repaint's blind window starts here; a drop's started earlier */
+  if (!s_rp_armed) { s_rp_latch = 0; s_rp_prev = (u16)key_curr_state(); s_rp_cont = s_rp_prev; }   /* P471 K: a plain repaint's blind window starts here; a drop's started earlier */
   if (clear) ui_clear();
   draw_tab(0, PANEL_W + 1, "PKMN DATA", s_tab_focus < 0 || s_tab_focus == 0);
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
@@ -5358,6 +5360,7 @@ int pdna_box(BoxSource* src) {
                            if (!s_holding)
                              boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr)); }
          boxoam_commit();                       /* flush the OAM shadow in the vblank window */
+         rp_sample();                           /* B540-fix1: the press that lands between the repaint's last sample and this poll (tonc's prev is the stale pre-undo frame, so key_hit misses it) */
          fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0; s_rp_armed = false;   /* P471 K: presses the blind window saw */
          { u16 cf = (u16)(fresh & KEY_MASK);     /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
            /* B540: s_rp_latch carries junk bits 10-15 after every repaint (rp_edges masks with KEY_FULL = 0xFFFFFFFF); chord_frame
@@ -5503,7 +5506,7 @@ int pdna_box(BoxSource* src) {
         }
       }
       else if (k & KEY_A) {                          /* drop / swap onto the cursor cell */
-        s_rp_latch = 0; s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_armed = true;   /* P471 K (3410): the drop's blind window starts */
+        s_rp_latch = 0; s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_cont = s_rp_prev; s_rp_armed = true;   /* P471 K (3410): the drop's blind window starts */
         play_place_anim_down(src, box, cur);         /* fist + mon settle onto the cell */
         bool done; app_step_begin("Box move"); rp_sample(); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
         (void)done;                                  /* a cross-scope copy may have shown a confirm dialog */

@@ -190,7 +190,7 @@ static void t_gen3(const uint8_t* file, const char* label) {
         "%s: the swap reads 1/2 2/2: '%s' '%s' '%s' '%s'", label, rows[0].name, rows[1].name, rows[2].name, rows[3].name);
 
   /* L from the tip: the marker skips BOTH halves and rests on Setup (row 2) */
-  CHECK(st.cur == 0 && key(-1) == UM_MOVED && st.mark == 2 && umode_net(&st) == -2, "%s: L x1 -> mark 2 (Setup), net -2 (mark %d net %d)", label, (int)st.mark, umode_net(&st));
+  CHECK(st.cur == 0 && key(-1) == UM_MOVED && st.mark == 2 && umode_net(&st) == -1, "%s: L x1 -> mark 2 (Setup), net -1 (the swap = one action) (mark %d net %d)", label, (int)st.mark, umode_net(&st));
   apply_expect("L x1 (over the pair)", 2);
   CHECK(memcmp(sv, snap[3], sizeof sv) != 0, "%s: the image is NOT the mid-swap state", label);
   rc = jrnapp_jump(tip, (char[25]){0}, &(int){0});
@@ -222,7 +222,7 @@ static void t_gen3(const uint8_t* file, const char* label) {
   CHECK(key(1) == UM_MOVED && st.mark == 2, "%s: R -> Setup", label);
   apply_expect("redo to Setup", 2);
   mode_open();
-  CHECK(key(1) == UM_MOVED && st.mark == 0 && umode_net(&st) == 2, "%s: R into the pair lands on its newer half (row 0), net 2 (mark %d)", label, (int)st.mark);
+  CHECK(key(1) == UM_MOVED && st.mark == 0 && umode_net(&st) == 1, "%s: R into the pair lands on its newer half (row 0), net 1 (mark %d)", label, (int)st.mark);
   apply_expect("redo through the pair", 4);
   CHECK(jrnapp_cursor() == tip, "%s: the tip again", label);
   CHECK(jrnapp_flush() == JRN_OK, "%s: flush the cursor markers", label);
@@ -251,6 +251,14 @@ static void t_gen3(const uint8_t* file, const char* label) {
     CHECK(memcmp(sv, snap[1], sizeof sv) != 0 && memcmp(sv, snap[0], sizeof sv) != 0, "%s: the engine never crosses the floor (rc %d, image not step 1 / 0)", label, rc);
     CHECK(memcmp(sv, snap[2], sizeof sv) == 0, "%s: ...the image stayed on the after-S2 snapshot", label);
   }
+  /* B540-fix1 MINOR-3: the REDO floor. The engine cannot undo across the floor, so the cursor is moved onto S1's row (rows[2]) in the
+   * real rows the engine returned, then the mode is opened there: R into the crossed S2 row is denied, the marker does not move. */
+  CHECK(mode_open() == 3 && rows[1].crossed && rows[2].kind == JH_STEP, "%s: C rows again for the redo floor", label);
+  { int i; for (i = 0; i < nrows; i++) rows[i].at_cursor = (i == 2) ? 1 : 0; }
+  umode_init(&st, rows, nrows, has_root, UM_PRE_NONE);
+  CHECK(st.cur == 2 && st.mark == 2, "%s: redo-floor fixture: cursor and marker on S1's row (cur %d mark %d)", label, (int)st.cur, (int)st.mark);
+  rc = key(1);
+  CHECK(rc == UM_DENY_FLOOR && st.mark == 2 && st.deny == 1, "%s: R into the crossed S2 row -> DENY_FLOOR, the marker stays on S1 (rc %d mark %d deny %d)", label, rc, (int)st.mark, (int)st.deny);
 }
 
 /* Fixture A for the mutants: S1, S2, then the swap. L x1 from the tip: the snap must put the marker on S2's row (2) and the image on after-S2. */

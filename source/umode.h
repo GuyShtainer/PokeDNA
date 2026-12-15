@@ -15,7 +15,7 @@ typedef struct UmState {
   int16_t cur;      /* the row the image sits on now (the root row index n when it sits before step 1); -1 = below the window */
   int16_t mark;     /* the row the image will sit on after A (starts at cur)                           */
   int16_t pre_idx;  /* the row the image sat on before the press that opened the mode; -1 = none       */
-  int16_t net;      /* signed JH_STEP count between mark and cur (undo negative), kept up to date by umode_key */
+  int16_t net;      /* signed ACTION count (swap halves count once) between mark and cur (undo negative), kept up to date by umode_key */
   int16_t deny;     /* the row that caused the last UM_DENY_FLOOR (its name goes in the note); -1 = none */
   uint8_t has_root;
 } UmState;
@@ -26,7 +26,8 @@ enum { UM_W_STAYS = 0, UM_W_UNDO, UM_W_REDO, UM_W_JUST, UM_W_SAVED };
 
 void     umode_init(UmState* st, const JaHist* rows, int n, int has_root, uint32_t pre_seq);
 int      umode_key(UmState* st, const JaHist* rows, int dir);   /* dir < 0 = L (undo one more), dir > 0 = R (redo one more) */
-int      umode_net(const UmState* st);                           /* signed JH_STEP count between mark and cur; undo is negative */
+int      umode_net(const UmState* st);                           /* signed ACTION count (a swap's two halves = 1) between mark and cur; undo is negative */
+int      umode_whole(const UmState* st, const JaHist* rows, int moved);  /* whole actions among `moved` engine steps from cur toward mark (min 1 when moved > 0) */
 uint32_t umode_target(const UmState* st, const JaHist* rows);   /* rows[mark].seq, 0 for the root row */
 int      umode_word(const UmState* st, const JaHist* rows, int i);
 

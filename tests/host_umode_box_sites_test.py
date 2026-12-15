@@ -19,6 +19,10 @@ HELD = "hold = chord.arm ? chord_held(&chord, (u16)key_curr_state(), perf_ticks(
 EXIT = "    if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }"
 HOVER = "    if (!k && !cev) {"
 MASK = "u16 cf = (u16)(fresh & KEY_MASK);"
+RPS = "s_rp_latch |= (u16)(e & (u16)~((u16)key_curr_state() & s_rp_cont));"   # B540-fix1: mask only keys held continuously
+RPE = "s_rp_cont &= now;"
+RPO1 = "s_rp_prev = (u16)key_curr_state(); s_rp_cont = s_rp_prev; }"
+RPO2 = "s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_cont = s_rp_prev; s_rp_armed = true;"
 
 
 def code(t):
@@ -29,9 +33,11 @@ def pins(src):
     f = []
     t = (Path(src) / "pdna_box.c").read_text()
     c = code(t)
-    for tok in (ARM, PRE, CALL, HELD, EXIT, HOVER, MASK):
+    for tok in (ARM, PRE, CALL, HELD, EXIT, HOVER, MASK, RPS, RPE, RPO1, RPO2):
         if code(tok).strip() not in c:
             f.append("missing: " + tok.strip()[:60])
+    if not re.search(r"rp_sample\(\);\s*fresh = key_hit\(KEY_FULL\) \| s_rp_latch;", c):
+        f.append("a final rp_sample() must sit right before the loop's key_hit (B540-fix1)")
     if f:
         return f
     a = lambda tok: c.index(code(tok).strip())
@@ -61,6 +67,11 @@ MUTANTS = [
  ("e return 7 without the resume note", "if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }", "if (hold) { boxoam_exit(); return 7; }"),
  ("f drop pdna_umode_note", " pdna_umode_note(pre); }", " }"),
  ("i chord_frame fed the junk bits 10-15 (the hold died on the first frame)", MASK, "u16 cf = (u16)fresh;"),
+ ("j repaint catch-up compares the pre-undo snapshot (re-press masked: MAJOR-1)", RPS, "s_rp_latch |= (u16)(e & (u16)~(u16)key_curr_state());"),
+ ("k cont never narrowed (a release stays masked)", RPE, ""),
+ ("l window open forgets s_rp_cont (plain repaint)", RPO1, "s_rp_prev = (u16)key_curr_state(); }"),
+ ("m window open forgets s_rp_cont (drop)", RPO2, "s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_armed = true;"),
+ ("n no final catch-up sample before key_hit (a press between the last repaint sample and the first poll is lost)", "         rp_sample();                           /* B540-fix1: the press that lands", "         (void)0;                           /* B540-fix1: the press that lands"),
  ("g poll not gated on chord.arm", "chord.arm ? chord_held", "1 ? chord_held"),
  ("h pre,t not captured from the real calls", PRE, "      uint32_t pre = 0; uint32_t t = 0;"),
 ]
