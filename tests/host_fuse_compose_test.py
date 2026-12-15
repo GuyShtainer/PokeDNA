@@ -104,8 +104,13 @@ def main() -> int:
         check(len(blob) < fuse_rom.FUSE_LIMIT, "composed image ends below 20 MiB")
         # the base CRC covers the GB data: flip one GB payload byte -> fuse_rom --check fails
         bad = bytearray(blob)
-        bad[g1.stat().st_size // 2] ^= 1
-        # (the middle of the GB-fused base is inside the base or the payload; either breaks base_crc)
+        g1_blob = g1.read_bytes()
+        rec_off = fuse_gb.locate_record(g1_blob, "g1")
+        dir_off, dir_size = fuse_gb.read_record(g1_blob, rec_off)
+        rom_entry = next(e for e in fuse_gb.parse_directory(g1_blob, dir_off, dir_size)
+                         if e["type"] == fuse_gb.TYPE_ROM_GEN1)
+        check(rom_entry["size"] > 0x200, "the fused ROM payload is longer than the flipped offset")
+        bad[rom_entry["offset"] + 0x200] ^= 1   # a byte INSIDE the fused ROM payload, from the directory
         (tmp / "bad.gba").write_bytes(bytes(bad))
         check(run("fuse_rom.py", "--check", tmp / "bad.gba").returncode != 0,
               "base CRC covers the GB data (a flipped byte fails fuse_rom --check)")

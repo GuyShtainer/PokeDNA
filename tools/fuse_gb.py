@@ -474,7 +474,8 @@ def check_cap(total: int, for_rom: bool, limit: int | None) -> None:
             raise FuseError(
                 f"fused image would be {total:,} bytes; after fuse_rom.py takes a 16 MiB "
                 f"Gen-3 ROM the file would be {final:,} bytes, over the {cap:,}-byte "
-                f"({cap / 2**20:.0f} MiB) limit. Drop a payload.")
+                f"({cap / 2**20:.0f} MiB) limit. Fuse ONE Game Boy ROM with a Gen-3 ROM; "
+                f"the other generation reads from the SD card.")
         return
     cap = CART_WINDOW if limit is None else limit
     if total > cap:

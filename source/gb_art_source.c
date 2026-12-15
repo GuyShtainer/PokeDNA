@@ -553,6 +553,8 @@ static bool gbf_pick(uint8_t gen, FusedGbSlice* sl) {
   if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return false;
   return gbas_fused_pick(gen, s_sdth[gen], sl);
 }
+/* B524-H1: the GB screen's fused-first order (pdna_gbscreen.c) asks the SAME pick, so the title check agrees. */
+bool gb_art_fused_slice(uint8_t gen, FusedGbSlice* sl) { return gbf_pick(gen, sl); }
 
 static const uint16_t* __attribute__((noinline))
 gbf_fetch(FusedGbSlice* sl, uint8_t gen, uint16_t dex, uint8_t form, uint8_t back, uint8_t shiny,
@@ -633,8 +635,9 @@ static bool gb_art_resolve_path(uint8_t gen, char* out, int cap) {
 static const uint16_t* __attribute__((noinline))
 gb_art_fetch(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t form, uint8_t back, uint8_t shiny,
             uint8_t* out_w, uint8_t* out_h) {
-  if (bt) return gb_art_batch_pic(bt, gen, dex, form, back, shiny, out_w, out_h);   /* BACKLOG #263 */
+  /* B524-H1: a fused ROM wins even inside a batch pass (per call, no card I/O: the batch tables are the SD leg's). */
   { FusedGbSlice fs; if (gbf_pick(gen, &fs)) return gbf_fetch(&fs, gen, dex, form, back, shiny, out_w, out_h); }
+  if (bt) return gb_art_batch_pic(bt, gen, dex, form, back, shiny, out_w, out_h);   /* BACKLOG #263 */
   /* have() is re-checked in gb_art_pic_cb() (24 B own frame) now, not here (E3
    * re-verification "free partial") -- pdna_origin_art_portrait() already checked it
    * before ever reaching this call, so this was a redundant re-check paid for INSIDE
@@ -725,8 +728,8 @@ gb_art_fetch(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t form, uint8_
 static const uint16_t* __attribute__((noinline))
 gb_art_fetch_icon(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t* out_w, uint8_t* out_h) {
   if (gen != PDNA_GEN2) return 0;         /* Gen 1 has no menu icons -- rom_gbicon.h */
+  { FusedGbSlice fs; if (gbf_pick(gen, &fs)) return gbf_fetch_icon(&fs, gen, dex, out_w, out_h); }   /* B524-H1: fused wins, batch or not */
   if (bt) return gb_art_batch_icon(bt, gen, dex, out_w, out_h);   /* BACKLOG #263 */
-  { FusedGbSlice fs; if (gbf_pick(gen, &fs)) return gbf_fetch_icon(&fs, gen, dex, out_w, out_h); }
 
   char path[GB_ROM_PATH_MAX];
   if (!gb_art_resolve_path(gen, path, (int)sizeof path)) return 0;
@@ -793,35 +796,13 @@ struct GbArtBatchImpl {
   GbArtIo     io;
   RomGbSprite gs;
   RomGbIcon   gi;
-  FusedGbSlice slice;      /* B524-H1: the fused ROM of `gen` when fused=1 (then `fil`/`io` are unused) */
   uint32_t    size;
-  uint8_t     owner, gen, have_gs, have_gi, fail_gs, fail_gi, fused;
+  uint8_t     owner, gen, have_gs, have_gi, fail_gs, fail_gi;
 };
 _Static_assert(sizeof(struct GbArtBatchImpl) <= sizeof(GbArtBatch),
                "GB_ART_BATCH_BYTES (gb_art_source.h) is smaller than the SD batch layout");
 _Static_assert(_Alignof(struct GbArtBatchImpl) <= _Alignof(GbArtBatch),
                "GbArtBatch under-aligned for FIL");
-
-/* B524-H1: locate the sprite (icon=false) or icon tables of a FUSED ROM into the batch; the loc comes
- * from the fused LOC entry into a stack struct, never written anywhere. */
-static bool __attribute__((noinline))
-gbf_batch_tables(GbArtBatchImpl* b, uint8_t gen, bool icon) {
-  if (icon) {
-    RomGbIconLoc loc;
-    bool have_loc = gb_art_loc_seed(FUSED_GB_LOC_ICON, gen, b->size, &loc, (uint32_t)sizeof loc);
-    if (rom_gbicon_open_loc(&b->gi, fused_gb_slice_read, &b->slice, b->size, (uint8_t*)mon_decomp,
-                            MON_DECOMP_BYTES, have_loc ? &loc : 0, 0, 0)) { b->have_gi = 1; return true; }
-    b->fail_gi |= (uint8_t)(1u << gen);
-    return false;
-  }
-  RomGbSpriteLoc loc;
-  bool have_loc = gb_art_loc_seed(FUSED_GB_LOC_SPRITE, gen, b->size, &loc, (uint32_t)sizeof loc);
-  int ok = rom_gbsprite_open_loc(&b->gs, fused_gb_slice_read, &b->slice, b->size, (uint8_t*)mon_decomp,
-                                 MON_DECOMP_BYTES, have_loc ? &loc : 0, gen);
-  if (!ok || (uint8_t)b->gs.gen != gen) { b->fail_gs |= (uint8_t)(1u << gen); return false; }
-  b->have_gs = 1;
-  return true;
-}
 
 /* Open `gen`'s ROM into the batch if it is not the one already open, then locate/validate
  * the sprite tables (icon=false) or the icon tables (icon=true) if this pass has not yet.
@@ -831,13 +812,10 @@ static bool __attribute__((noinline))
 gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
   if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return false;
   if ((icon ? b->fail_gi : b->fail_gs) & (1u << gen)) return false;
-  if (b->gen && !b->fused && b->io.g.stop != GB_SCAN_OK) return false;   /* a read stopped this pass: no more card I/O */
+  if (b->gen && b->io.g.stop != GB_SCAN_OK) return false;   /* a read stopped this pass: no more card I/O */
   if (b->gen != gen) {
-    if (b->gen) { if (!b->fused) f_close(&b->fil); b->gen = 0; b->have_gs = b->have_gi = 0; }
-    b->fused = 0;
-    if (gbf_pick(gen, &b->slice)) {                /* B524-H1: the fused ROM first: no FIL, no card I/O */
-      b->size = b->slice.size; b->fused = 1; b->gen = gen;
-    } else {
+    if (b->gen) { f_close(&b->fil); b->gen = 0; b->have_gs = b->have_gi = 0; }
+    {
       char path[GB_ROM_PATH_MAX];
       memset(&b->fil, 0, sizeof b->fil);
       if (!gb_art_resolve_path(gen, path, (int)sizeof path) ||
@@ -853,7 +831,6 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
   }
   if (icon ? b->have_gi : b->have_gs) return true;
   artbuf_claim();                                  /* the scan window is mon_decomp */
-  if (b->fused) return gbf_batch_tables(b, gen, icon);
   if (icon) {
     RomGbIconLoc loc;
     bool have_loc = gb_icon_load_loc(&loc);
@@ -887,8 +864,7 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
 }
 
 static void gb_batch_close(GbArtBatchImpl* b) {
-  if (b->gen) { if (!b->fused) f_close(&b->fil); b->gen = 0; }
-  b->fused = 0;
+  if (b->gen) { f_close(&b->fil); b->gen = 0; }
   b->have_gs = b->have_gi = 0;
 }
 

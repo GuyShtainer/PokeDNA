@@ -27,9 +27,7 @@
 #include "gb_art_io.h"         /* BACKLOG #148: GbArtIo/gb_art_read/gb_reg_progress -- the   *
                                 * SD leg only; the delta leg has no FIL to guard             */
 #endif
-#ifdef PDNA_DELTA
-#include "fused_gb.h"
-#endif
+#include "fused_gb.h"      /* B524-H1: the cart build reads a fused ROM first too */
 #else
 /* Host-test stand-ins, just enough for the pure half below to compile/link on
  * the PC with no GBA toolchain. */
@@ -600,6 +598,27 @@ static bool gbscr_cache_fill(RomGbUi* gu, const GbscrCache* plan, uint8_t* tail,
   return true;
 }
 
+/* The ONE fused leg, shared by the delta build and the cart build's fused-first path (B524-H1).
+ * #62's own posture (fused corpus is immutable for the whole run): no EWRAM
+   * loc cache here -- this slice's memory budget forbids any new EWRAM static
+   * beyond gb_scale_mode, so a delta-build gbscr_open() always does the full
+   * scan. Rare (a screen entry, not a per-frame cost); a future slice may add
+   * an EWRAM cache the same way gb_art_source.c's #62 D1 did IF the budget is
+   * revisited. BACKLOG #148: `tail_len` (not ROM_GBUI_SCRATCH_MIN) here too, for
+   * the same reason as the SD leg above -- the whole caller-lent tail is free
+   * scan scratch before gbscr_cache_plan/_fill() ever touch it. This leg has no
+   * FIL, no guard and no progress screen (cart-space reads never block).
+ * Returns false (gs left half-filled: the caller re-zeroes it) when the fused slice is no usable Game Boy ROM. */
+static bool __attribute__((noinline)) gbscr_open_fused(uint8_t gen, GbScreen* gs, uint8_t* tail,
+                                                       uint32_t tail_len, uint32_t need_mask,
+                                                       uint32_t opt_mask, const FusedGbSlice* slice) {
+  int ok = rom_gbui_open(&gs->gu, fused_gb_slice_read, (void*)slice, slice->size, tail, tail_len);
+  if (!ok || (uint8_t)gs->gu.gen != gen) return false;
+  GbscrCache plan;
+  return gbscr_cache_plan(gen, need_mask, opt_mask, &gs->gu, tail_len, &plan) &&
+         gbscr_cache_fill(&gs->gu, &plan, tail, &gs->cache);
+}
+
 /* D1 fix (U2a review): the stack-room gate must run BEFORE this function's own
  * frame exists, not from inside it -- gating from inside measures the room LEFT
  * UNDER the frame, not the room the frame itself needs, which on the artless/SD
@@ -627,6 +646,12 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
   }
 
 #ifndef PDNA_DELTA
+  /* B524-H1: a fused ROM of this generation (title-checked against the registered SD ROM) is read FIRST,
+   * in place, with no FIL and no card I/O; any miss (or a failed open of it) falls through to the SD. */
+  { FusedGbSlice fs;
+    if (gb_art_fused_slice(gen, &fs) && gbscr_open_fused(gen, gs, tail, tail_len, need_mask, opt_mask, &fs))
+      return true;
+    memset(gs, 0, sizeof *gs); gs->gen = gen; }
   char path[GB_ROM_PATH_MAX];
   if (!gbscr_resolve_path(gen, path, (int)sizeof path)) { if (reason) *reason = kReasonNoRom; return false; }
 
@@ -714,22 +739,7 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
     return false;
   }
   FusedGbSlice slice = { base, size };
-  /* #62's own posture (fused corpus is immutable for the whole run): no EWRAM
-   * loc cache here -- this slice's memory budget forbids any new EWRAM static
-   * beyond gb_scale_mode, so a delta-build gbscr_open() always does the full
-   * scan. Rare (a screen entry, not a per-frame cost); a future slice may add
-   * an EWRAM cache the same way gb_art_source.c's #62 D1 did IF the budget is
-   * revisited. BACKLOG #148: `tail_len` (not ROM_GBUI_SCRATCH_MIN) here too, for
-   * the same reason as the SD leg above -- the whole caller-lent tail is free
-   * scan scratch before gbscr_cache_plan/_fill() ever touch it. This leg has no
-   * FIL, no guard and no progress screen (cart-space reads never block). */
-  int ok = rom_gbui_open(&gs->gu, fused_gb_slice_read, &slice, size, tail, tail_len);
-  if (!ok || (uint8_t)gs->gu.gen != gen) { if (reason) *reason = kReasonOpen; return false; }
-
-  GbscrCache plan;
-  bool cok = gbscr_cache_plan(gen, need_mask, opt_mask, &gs->gu, tail_len, &plan) &&
-             gbscr_cache_fill(&gs->gu, &plan, tail, &gs->cache);
-  if (!cok) { if (reason) *reason = kReasonOpen; return false; }
+  if (!gbscr_open_fused(gen, gs, tail, tail_len, need_mask, opt_mask, &slice)) { if (reason) *reason = kReasonOpen; return false; }
 #endif
 
   gs->ok = true;
@@ -810,6 +820,11 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
   GbSpriteErr err;
 
 #ifndef PDNA_DELTA
+  FusedGbSlice fslice;   /* B524-H1: the fused ROM first, same pick as the open */
+  if (gb_art_fused_slice(gs->gen, &fslice)) {
+    err = gb_sprite_gen1_buf(px, work, fused_gb_slice_read, &fslice, gs->gu.playerpic, &info);
+    if (err == GB_SPRITE_OK) goto have_pic;
+  }
   char path[GB_ROM_PATH_MAX];
   if (!gbscr_resolve_path(gs->gen, path, (int)sizeof path)) return false;
   FIL fil;
@@ -832,6 +847,9 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
   err = gb_sprite_gen1_buf(px, work, fused_gb_slice_read, &slice, gs->gu.playerpic, &info);
 #endif
   if (err != GB_SPRITE_OK) return false;
+#ifndef PDNA_DELTA
+have_pic:
+#endif
   if (info.wt < 1 || info.wt > 7 || info.ht < 1 || info.ht > 7) return false;
 
   gbscr_pack_pic(px, info.w, info.h, info.wt, info.ht, pic_out);

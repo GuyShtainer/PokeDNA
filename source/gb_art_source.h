@@ -251,6 +251,14 @@ GbArtRegStatus gb_art_register(uint8_t gen, const char* path, GbArtProgressFn pr
  * that could flip per save. */
 bool gb_art_have(uint8_t gen);
 
+#ifndef PDNA_DELTA
+#include "fused_gb.h"
+/* B524-H1 (cart build): the fused Game Boy ROM for `gen` when one is fused AND its title matches the ROM
+ * registered for that generation (no registration = no reference = the fused ROM is used). False = use the SD.
+ * The slice is a raw cart address: read it only with fused_gb_slice_read, never from an SD callback or IRQ. */
+bool gb_art_fused_slice(uint8_t gen, FusedGbSlice* sl);
+#endif
+
 /* Wires this module into pdna_origin_art's GB rung (pdna_origin_art_register()) and,
  * for each of romgb1/romgb2 that cfg_load() restored a non-empty path for
  * (app_gb_rom_path()), re-validates it via gb_art_register() so a fresh boot has

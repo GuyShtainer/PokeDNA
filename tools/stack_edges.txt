@@ -1143,7 +1143,7 @@ Scan.read @0 in all_blank.constprop.0,any_nonzero.constprop.0,block_eq,cardgfx_v
 # file-local helpers of that exact name (disambiguated @rom_gbui by the D5b symbol
 # census, since rom_gbicon.c/rom_gbsprite.c each define their OWN same-named statics).
 
-RomGbUi.read @0 in rom_gbui_open,rom_gbui_open.part.0,rom_gbui_open_loc,rom_gbui_tile,gbscr_open_inner,g1_keyitems_verify,g1_keyitems_verify.part.0,load_g1_keyitems_bits -> fused_gb_slice_read gb_art_read gbscr_mem_read
+RomGbUi.read @0 in rom_gbui_open,rom_gbui_open.part.0,rom_gbui_open_loc,rom_gbui_tile,gbscr_open_inner,gbscr_open_fused,g1_keyitems_verify,g1_keyitems_verify.part.0,load_g1_keyitems_bits -> fused_gb_slice_read gb_art_read gbscr_mem_read
 # g1_keyitems_verify (BACKLOG #99, source/rom_gbui.c:197) added by p84b item 4: it takes
 # `const Scan* s` but rom_gbui.c:25's Scan and RomGbUi both put `read` at offset 0
 # (D5a's contested-offset-0 note above), and g1_keyitems_verify's own `rd(s, ...)` call
