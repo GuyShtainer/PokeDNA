@@ -389,6 +389,8 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 /* List rows (9 px pitch, PR_ROWH9): name at x=6 (w=98), place at x=106 (w=72), state word at x=180 (w=58). */
 #define PDNA_ML_NAME_X          6
 #define PDNA_ML_NAME_W          94
+#define PDNA_ML_SLIDE_PX_FRAMES 2                                /* B530: the full list's cursor-row name moves 1 px per 2 frames (~ the panel's glyph per 12) */
+#define PDNA_ML_SLIDE_ROWS      8                                /* B530: the glyph box's rows (the field refill's height) */
 #define PDNA_ML_PLACE_X         102
 #define PDNA_ML_PLACE_W         70
 #define PDNA_ML_STATE_X         174

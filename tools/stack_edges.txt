@@ -200,8 +200,9 @@
 # P472-M2-B (2026-12-09): +1 count-only caller (the Gen-1 lists twin); artless 71 -> 72 (measured), delta artless 74 -> 75.
 # P472-Z1-C (2026-12-09): +2 count-only callers (rg_load_region, scan_one@rom_gbtown: both dispatch through a parameter); delta artless 75 -> 77 (measured), the other three lines +2 (inferred, not built).
 # B509-F1 (2026-12-10): +1 count-only caller on every variant, ml_row_done (the switch dialog reads the row state through row_text); each of the four max lines +1.
-count-only-max 75 variant=nor artless=1
-count-only-max 67 variant=nor
+# B530 (2026-12-15): +1 count-only caller on the plain/nor/delta variants, s_wait_t's tick dispatch (list_tick); nor artless 75 -> 76 (measured by the gate), nor 67 -> 68 and delta 69 -> 70 (inferred, not built); delta artless stays 78 (measured: 78 of 78).
+count-only-max 76 variant=nor artless=1
+count-only-max 68 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
 # variant -- nor/nor-artless/sd are untouched by this lane, hence only this one line
@@ -213,7 +214,7 @@ count-only-max 67 variant=nor
 # beyond that, dex_page_begin_call (the pre-existing delta-only site #208 already
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
-count-only-max 69 variant=delta
+count-only-max 70 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
@@ -1897,6 +1898,8 @@ addrtaken-ok _EZFO_reboot         # same false-match class, called directly (fla
 # call and pdna_contest.c's donor picker) and the b107 reviewer must be able to tell
 # which impl set belongs to which without re-deriving it.
 pick_rows argsites=4 -> lp_row_cb source_row mon_row menu_row list_row choose_row
+# B530: pick_rows' per-frame tick (PickRowsEx.tick, passed on to s_wait_t's `tick` parameter): ONE site, only the map lists' list_tick.
+s_wait_t argsites=1 -> list_tick
 pr_build argsites=3 -> lp_key_cb mon_key
 
 # list_pick's LpCtx (source/pdna_pick.c) carries name_fn through pick_rows' opaque

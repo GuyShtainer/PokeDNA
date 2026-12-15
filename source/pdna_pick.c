@@ -95,16 +95,18 @@ static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
 /* fresh presses for all keys + auto-repeat for the held d-pad (tonc key_repeat,
  * configured globally in init_system) so holding a direction keeps scrolling.
  * Also the per-file UI-sound chokepoint (fresh presses only). */
-static u16  s_wait(u16 m) {
+static u16  s_wait_t(u16 m, PickTick tick, int id, int y, void* tctx) {
   const u16 dpad = KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT;
   u16 k, fresh;
-  do { s_vsync(); fresh = key_hit(m); k = fresh | key_repeat(m & dpad); } while (!k);
+  uint32_t t = 0;                              /* B530: frames since this wait began (the row was just painted) */
+  do { s_vsync(); if (tick) tick(id, y, ++t, tctx); fresh = key_hit(m); k = fresh | key_repeat(m & dpad); } while (!k);
   if      (fresh & dpad)              snd_move();
   else if (fresh & (KEY_L | KEY_R))   snd_tab();
   else if (fresh & KEY_A)             snd_ok();
   else if (fresh & KEY_B)             snd_back();
   return k;
 }
+static inline u16 s_wait(u16 m) { return s_wait_t(m, 0, 0, 0, 0); }
 static int  clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static char up1(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c; }
@@ -1820,7 +1822,8 @@ int pick_rows(const char* title, int n, int current,
     if (find_key) mask |= KEY_SELECT;
     if (sortable) mask |= KEY_START;
     mask |= exitk;
-    u16 k = s_wait(mask);
+    const bool ticking = ex->tick && m && sel >= top && sel < top + vis;     /* B530: the cursor row ticks while we wait */
+    u16 k = ticking ? s_wait_t(mask, ex->tick, ex->idx[sel], 14 + (sel - top) * rowh, ctx) : s_wait(mask);
     if (ex->top) *ex->top = top;
     { u16 lr = (u16)(k & exitk & (KEY_LEFT | KEY_RIGHT));      /* P450-S5b F8: a list step is a FRESH press, never an auto-repeat */
       if (lr && !key_hit(lr)) { k = (u16)(k & ~lr); if (!k) continue; } }

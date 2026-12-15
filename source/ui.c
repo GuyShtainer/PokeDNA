@@ -359,7 +359,11 @@ int ui_ptext_w(const char* s) {
   return w;
 }
 
-int ui_ptext(int x, int y, u16 ink, const char* s) {
+/* B530: ui_ptext's one body, clipped to the columns [cx0, cx1) (the full-list name field slides under a window; ui_ptext is the
+ * whole-screen window). Returns the pen x after the last glyph, clipped or not. */
+int ui_ptext_clip(int x, int y, int cx0, int cx1, u16 ink, const char* s) {
+  if (cx0 < 0) cx0 = 0;
+  if (cx1 > UI_SCR_W) cx1 = UI_SCR_W;
   while (*s) {
     unsigned c = pnext(&s);
     const unsigned char* gl = PGLYPH(c);
@@ -373,12 +377,16 @@ int ui_ptext(int x, int y, u16 ink, const char* s) {
         while (!((bits >> col) & 1u)) col++;      /* lowest set bit = leftmost ink */
         bits &= ~(1u << col);
         int px = x + col;
-        if ((unsigned)px < (unsigned)UI_SCR_W) row[px] = ink;
+        if (px >= cx0 && px < cx1) row[px] = ink;
       }
     }
     x += PADV(c);
   }
   return x;
+}
+
+int ui_ptext(int x, int y, u16 ink, const char* s) {
+  return ui_ptext_clip(x, y, 0, UI_SCR_W, ink, s);
 }
 
 int ui_ptext_fit(int x, int y, int maxw, u16 ink, const char* s) {

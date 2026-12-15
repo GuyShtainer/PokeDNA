@@ -188,6 +188,8 @@ int ui_ptext_w(const char* s);
 
 /* Draw `s` at (x,y) in `ink`; returns the x the next glyph would start at. */
 int ui_ptext(int x, int y, u16 ink, const char* s);
+/* B530: ui_ptext drawn only into the pixel columns [cx0, cx1) (a sliding name under a window); same return as ui_ptext. */
+int ui_ptext_clip(int x, int y, int cx0, int cx1, u16 ink, const char* s);
 
 /* Draw `s` clamped to `maxw` pixels, ending in '~' only if it genuinely does not
  * fit. Returns the width actually drawn. */
