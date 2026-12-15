@@ -2369,7 +2369,8 @@ static int cursor_label_cx(int title_row) {
  * x+w-9, so the text always fits inside [x+14, x+w-14]: the text box is taken as WP_W-28
  * wide, centred on the banner midpoint (never narrower than the real text). 0 for the grid. */
 static int cursor_label_w(int title_row) {
-  static const char* const labels[3] = { "PKMN DATA", "PARTY", "SAVE" };
+  /* tab 1 reads "PARTY" or, on the Bank, "(BANK)": the widest is used so the glove clears both */
+  static const char* const labels[3] = { "PKMN DATA", "(BANK)", "SAVE" };
   if (title_row == 1) return WP_W - 28;
   if (title_row >= 2) return (int)strlen(labels[title_row - 2]) * 8;
   return 0;
