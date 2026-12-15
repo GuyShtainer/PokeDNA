@@ -14,7 +14,7 @@
 #
 # Usage: tools/check_no_desc_text.sh <PROJ-basename>
 #   e.g. tools/check_no_desc_text.sh PokeDNA-artless
-# Checks <basename>.gba (three verbatim Game Freak sentences, via `strings`) and
+# Checks <basename>.gba (three verbatim Game Freak sentences, found by SHA-256 of sliding windows) and
 # <basename>.elf (the three description arrays' own symbols, via `arm-none-eabi-nm`)
 # in the current directory. Exits non-zero -- failing the calling `make` recipe -- the
 # moment either check finds a hit, is missing its input, or is missing its own tool.
@@ -25,24 +25,27 @@ GBA="$BASE.gba"
 ELF="$BASE.elf"
 
 # Three fragments, one from each of the three gated tables (item/ability/move), so a
-# partial gate (e.g. only s_itemdesc caught) still fails loudly.
-FRAGMENTS=(
-  "restores HP by 60 points"
-  "Summons rain in battle"
-  "Pounds the foe with forelegs"
-)
+# partial gate (e.g. only s_itemdesc caught) still fails loudly. They are NOT stored here
+# (the repo is public): tools/desc_text_scan.py holds only their lengths + SHA-256.
+SCAN="$(dirname "$0")/desc_text_scan.py"
 
 fail=0
 
 if [ -f "$GBA" ]; then
-  for frag in "${FRAGMENTS[@]}"; do
-    n=$(strings "$GBA" | grep -c -F "$frag" || true)
-    if [ "$n" -gt 0 ]; then
-      echo "*** FATAL: $GBA still contains verbatim Game Freak description text:"
-      echo "***          \"$frag\" ($n hit(s))"
+  if [ ! -f "$SCAN" ]; then
+    echo "*** FATAL: $SCAN missing -- the strings check did NOT run, so this is not a pass" >&2
+    fail=1
+  else
+    rc=0
+    hits=$(python3 -I "$SCAN" "$GBA") || rc=$?
+    if [ "$rc" -eq 1 ]; then
+      echo "*** FATAL: $GBA still contains verbatim Game Freak description text ($(echo "$hits" | tr '\n' ' '))"
+      fail=1
+    elif [ "$rc" -ne 0 ]; then
+      echo "*** FATAL: desc_text_scan.py failed (exit $rc) -- the strings check did NOT run" >&2
       fail=1
     fi
-  done
+  fi
 else
   echo "*** FATAL: $GBA not found -- the strings check did NOT run, so this is not a pass" >&2
   fail=1
