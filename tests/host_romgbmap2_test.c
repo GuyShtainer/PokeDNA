@@ -889,6 +889,192 @@ static void test_engine(const char* rom_file, const char* name, const char* symp
   free(m.buf);
 }
 
+
+/* ===================== B533-B: script trainers (gym leaders, the Elite Four, rivals) ===================== *
+ * A script object that loads a trainer, starts the battle and sets one flag F after it. Synthetic scripts pin every refusal and the
+ * STORY / PLAIN split; the corpus pass pins the accepted set per game against constants/event_flags.asm (EVENT_BEAT_* by NAME). */
+typedef struct { uint8_t* buf; uint32_t len; } SynMem;
+static bool syn_rd(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  const SynMem* m = (const SynMem*)ctx;
+  if (off >= m->len || len > m->len - off) return false;
+  memcpy(dst, m->buf + off, len);
+  return true;
+}
+/* A 64 KB image with one object (bank 1, record at 0x4100, type byte `type`) whose script is `sc[0..n)` at 0x5000. */
+static bool syn_trainer(const uint8_t* sc, unsigned n, bool crystal, uint8_t type, uint16_t* flag, uint8_t* tg, uint8_t* ti, uint8_t* story) {
+  static uint8_t img[0x10000];
+  memset(img, 0xFF, sizeof img);
+  memset(img + 0x4100, 0, ROM_GBMAP2_OBJ_LEN);
+  img[0x4100 + 7] = type; img[0x4100 + 9] = 0x00; img[0x4100 + 10] = 0x50;
+  memcpy(img + 0x5000, sc, n);
+  SynMem sm = { img, sizeof img };
+  RomGbMap2 g; memset(&g, 0, sizeof g);
+  g.read = syn_rd; g.ctx = &sm; g.size = sizeof img; g.ok = 1;
+  GbMap2Events ev; memset(&ev, 0, sizeof ev);
+  ev.objs_off = 0x4100; ev.obj_bank = 1; ev.n_objs = 1;
+  return rgm2_script_trainer(&g, &ev, 0, crystal, flag, tg, ti, story);
+}
+static bool syn_gift(const uint8_t* sc, unsigned n, bool crystal, GbGift* gf) {
+  static uint8_t img[0x10000];
+  memset(img, 0xFF, sizeof img);
+  memset(img + 0x4100, 0, ROM_GBMAP2_OBJ_LEN);
+  img[0x4100 + 9] = 0x00; img[0x4100 + 10] = 0x50;
+  memcpy(img + 0x5000, sc, n);
+  SynMem sm = { img, sizeof img };
+  RomGbMap2 g; memset(&g, 0, sizeof g);
+  g.read = syn_rd; g.ctx = &sm; g.size = sizeof img; g.ok = 1;
+  GbMap2Events ev; memset(&ev, 0, sizeof ev);
+  ev.objs_off = 0x4100; ev.obj_bank = 1; ev.n_objs = 1;
+  return rgm2_gift_walk(&g, &ev, 0, crystal, gf);
+}
+/* tiny assembler: ops are appended into a script buffer */
+typedef struct { uint8_t b[400]; unsigned n; bool cr; } Sx;
+static void sx_b(Sx* x, unsigned v) { x->b[x->n++] = (uint8_t)v; }
+static void sx_w(Sx* x, unsigned op, unsigned a) { sx_b(x, op); sx_b(x, a & 0xFFu); sx_b(x, a >> 8); }
+static void sx_load(Sx* x, unsigned g, unsigned i) { sx_w(x, x->cr ? 0x5Eu : 0x5Du, g | (i << 8)); }
+static void sx_battle(Sx* x) { sx_b(x, x->cr ? 0x5Fu : 0x5Eu); }
+static void sx_setev(Sx* x, unsigned f) { sx_w(x, 0x33u, f); }
+static void sx_end(Sx* x) { sx_b(x, x->cr ? 0x91u : 0x90u); }
+static void sx_chk(Sx* x, unsigned f) { sx_w(x, 0x31u, f); }
+static void sx_iftrue(Sx* x, unsigned at) { sx_w(x, 0x09u, 0x5000u + at); }
+static void sx_fix(Sx* x, unsigned from) { x->b[from + 4] = (uint8_t)((0x5000u + x->n) & 0xFFu); x->b[from + 5] = (uint8_t)((0x5000u + x->n) >> 8); }   /* the iftrue at `from` jumps to the end */
+
+static void test_script_synthetic(bool crystal, const char* name) {
+  Sx x; uint16_t f; uint8_t tg, ti, st;
+  /* beat flag only -> PLAIN */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "script trainer: load, battle, setevent F, end -> accepted, F + trainer pair, PLAIN",
+      syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 1234 && tg == 7 && ti == 3 && st == 0);
+  /* an object that is not a plain script object (type 2 = trainer-typed) is not walked */
+  chk(name, "a trainer-typed object is not a script trainer", !syn_trainer(x.b, x.n, crystal, 2, &f, &tg, &ti, &st));
+  /* STORY by a flag write only (M8) */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_w(&x, 0x35u, 77); sx_end(&x);
+  chk(name, "STORY by a setflag-style write after F only", syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 1234 && st == 1);
+  /* STORY by a give only (M8) */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_w(&x, 0x1Fu, 0x0105u); sx_end(&x);
+  chk(name, "STORY by a give after F only", syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 1234 && st == 1);
+  /* STORY by a second setevent */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_setev(&x, 1235); sx_end(&x);
+  chk(name, "STORY by a second setevent; F stays the FIRST one", syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 1234 && st == 1);
+  /* setevent before startbattle (M5): before loadtrainer, and between loadtrainer and startbattle */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_setev(&x, 99); sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "REFUSED: a setevent before loadtrainer on the battle path", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 0 && tg == 0 && ti == 0 && st == 0);
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_load(&x, 7, 3); sx_setev(&x, 99); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "REFUSED: a setevent between loadtrainer and startbattle", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st));
+  /* a give between startbattle and F (M10: the Sage Li shape) */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_load(&x, 7, 3); sx_battle(&x); sx_w(&x, 0x1Fu, 0x0105u); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "REFUSED: a give between startbattle and F (F would be the gift's flag)", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st));
+  /* no loadtrainer / no F after the battle / a second loadtrainer */
+  memset(&x, 0, sizeof x); x.cr = crystal; sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "REFUSED: no battle at all", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st));
+  memset(&x, 0, sizeof x); x.cr = crystal; sx_load(&x, 7, 3); sx_battle(&x); sx_end(&x);
+  chk(name, "REFUSED: a battle with no flag after it", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st));
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_load(&x, 7, 3); sx_load(&x, 8, 1); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "REFUSED: a second loadtrainer before the battle", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st));
+  /* two paths with different F (checkevent Z; iftrue B; A: load,battle,setevent F1,end; B: load,battle,setevent F2,end) */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_chk(&x, 5); sx_iftrue(&x, 6 + 8);
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1300); sx_end(&x);
+  chk(name, "REFUSED: two paths that set different flags", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st));
+  /* two paths with the SAME F are one trainer */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_chk(&x, 5); sx_iftrue(&x, 6 + 8);
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "two paths that agree on F and the trainer are accepted", syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 1234 && st == 0);
+  /* an event written on ANOTHER branch (a chat path) does not refuse the battle path */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  sx_chk(&x, 5); sx_iftrue(&x, 6 + 8);
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  sx_setev(&x, 4321); sx_end(&x);
+  chk(name, "an event set on another branch (no battle there) leaves the battle path accepted",
+      syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 1234 && st == 0);
+  /* the step cap is 128 for a trainer walk: 100 neutral ops are fine, 140 are not */
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  for (int k = 0; k < 100; k++) sx_b(&x, 0x47u);
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "100 neutral ops then the battle: inside the 128-step cap", syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st) && f == 1234);
+  memset(&x, 0, sizeof x); x.cr = crystal;
+  for (int k = 0; k < 140; k++) sx_b(&x, 0x47u);
+  sx_load(&x, 7, 3); sx_battle(&x); sx_setev(&x, 1234); sx_end(&x);
+  chk(name, "140 neutral ops then the battle: past the cap, refused", !syn_trainer(x.b, x.n, crystal, 0, &f, &tg, &ti, &st));
+  /* gift mode is unchanged with a loadtrainer in the path: it still taints (dirty), as before B533 (M6) */
+  { GbGift gf;
+    memset(&x, 0, sizeof x); x.cr = crystal;
+    sx_chk(&x, 700); sx_iftrue(&x, 0);
+    sx_w(&x, 0x1Fu, 0x0105u); sx_setev(&x, 700); sx_load(&x, 7, 3); sx_end(&x); sx_fix(&x, 0);
+    chk(name, "gift walk: a loadtrainer on the gift path still leaves it dirty (LOADTR reads as TAINT)",
+        syn_gift(x.b, x.n, crystal, &gf) && gf.flag == 700 && gf.kind == RGM2_GIFT_ITEM && gf.dirty == 1);
+    memset(&x, 0, sizeof x); x.cr = crystal;
+    sx_chk(&x, 700); sx_iftrue(&x, 0);
+    sx_w(&x, 0x1Fu, 0x0105u); sx_setev(&x, 700); sx_battle(&x); sx_end(&x); sx_fix(&x, 0);
+    chk(name, "gift walk: a startbattle on the gift path still leaves it dirty",
+        syn_gift(x.b, x.n, crystal, &gf) && gf.flag == 700 && gf.dirty == 1);
+    memset(&x, 0, sizeof x); x.cr = crystal;
+    sx_chk(&x, 700); sx_iftrue(&x, 0);
+    sx_w(&x, 0x1Fu, 0x0105u); sx_setev(&x, 700); sx_end(&x); sx_fix(&x, 0);
+    chk(name, "gift walk: the same path without the battle op is clean",
+        syn_gift(x.b, x.n, crystal, &gf) && gf.flag == 700 && gf.kind == RGM2_GIFT_ITEM && gf.dirty == 0);
+  }
+}
+
+/* The corpus pass: every accepted script trainer of the game, named by EVENT_BEAT_* in event_flags.asm. */
+static void test_script_corpus(const char* rom_file, const char* name, const char* flagasm, bool crystal, const char* const* want, int nwant,
+                               const char* const* plain, int nplain) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP script trainers (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch)) { chk(name, "script trainers: open", 0); free(m.buf); return; }
+  int acc = 0, story = 0, hit[40] = { 0 }, plain_ok = 0, sage = 0;
+  if (flag_num(flagasm, "EVENT_BEAT_FALKNER") < 0) { printf("  [%s] SKIP script trainers (no assets/upstream oracle)\n", name); free(m.buf); return; }
+  for (unsigned gi = 1; gi <= g.n_groups; gi++)
+    for (unsigned nu = 1; nu <= 200; nu++) {
+      GbMap2Events ev;
+      if (!rgm2_events(&g, (uint8_t)gi, (uint8_t)nu, &ev)) continue;
+      for (uint8_t i = 0; i < ev.n_objs; i++) {
+        uint16_t f; uint8_t tg, ti, st;
+        if (!rgm2_script_trainer(&g, &ev, i, crystal, &f, &tg, &ti, &st)) continue;
+        acc++; story += st;
+        if (gi == 3 && nu == 3 && i == 2) sage++;
+        for (int k = 0; k < nwant && k < 40; k++) if (flag_num(flagasm, want[k]) == (int)f) hit[k]++;
+        for (int k = 0; k < nplain; k++) if (flag_num(flagasm, plain[k]) == (int)f) { if (st == 0) plain_ok++; }
+      }
+    }
+  int each = 1;
+  for (int k = 0; k < nwant; k++) if (hit[k] != 1) { each = 0; printf("  [%s] script trainer %s: hit %d\n", name, want[k], hit[k]); }
+  printf("  [%s] script trainers accepted %d (STORY %d, PLAIN %d)\n", name, acc, story, acc - story);
+  chk(name, "script trainers: the accepted set is exactly the named EVENT_BEAT_* list, each flag once", acc == nwant && each);
+  chk(name, "script trainers: STORY 23 (every leader, the Elite Four, Lance, Blue, Stanly, Kiyo), the rest PLAIN", story == 23);
+  chk(name, "script trainers: the named PLAIN ones (officers, Janine's gym trainers) read PLAIN", plain_ok == nplain);
+  chk(name, "script trainers: Sprout Tower 3.3 object 2 (Sage Li, a give before his flag) is not one", sage == 0);
+  free(m.buf);
+}
+
+static const char* const k_st_gold[] = {
+  "EVENT_BEAT_JASMINE", "EVENT_BEAT_PRYCE", "EVENT_BEAT_BLACKBELT_KIYO", "EVENT_BEAT_MORTY", "EVENT_BEAT_CLAIR", "EVENT_BEAT_BLAINE",
+  "EVENT_BEAT_MISTY", "EVENT_BEAT_BUGSY", "EVENT_BEAT_OFFICER_DIRK", "EVENT_BEAT_FALKNER", "EVENT_BEAT_OFFICER_KEITH", "EVENT_BEAT_WHITNEY",
+  "EVENT_BEAT_LTSURGE", "EVENT_BEAT_BROCK", "EVENT_BEAT_SAILOR_STANLY", "EVENT_BEAT_ELITE_4_WILL", "EVENT_BEAT_ELITE_4_KOGA",
+  "EVENT_BEAT_ELITE_4_BRUNO", "EVENT_BEAT_ELITE_4_KAREN", "EVENT_BEAT_CHAMPION_LANCE", "EVENT_BEAT_JANINE", "EVENT_BEAT_LASS_ALICE",
+  "EVENT_BEAT_LASS_LINDA", "EVENT_BEAT_PICNICKER_CINDY", "EVENT_BEAT_CAMPER_BARRY", "EVENT_BEAT_ERIKA", "EVENT_BEAT_CHUCK", "EVENT_BEAT_BLUE",
+  "EVENT_BEAT_SABRINA", "EVENT_BEAT_POKEFANF_JAIME", "EVENT_BEAT_CAMPER_QUENTIN",
+};
+static const char* const k_st_plain[] = {
+  "EVENT_BEAT_OFFICER_DIRK", "EVENT_BEAT_OFFICER_KEITH", "EVENT_BEAT_LASS_ALICE", "EVENT_BEAT_LASS_LINDA", "EVENT_BEAT_PICNICKER_CINDY",
+  "EVENT_BEAT_CAMPER_BARRY", "EVENT_BEAT_POKEFANF_JAIME", "EVENT_BEAT_CAMPER_QUENTIN",
+};
+
 int main(void) {
   test_one_rom("Gold.gbc", "Gold", 0x940ed, 0x156be, 26, 29, 368);
   test_one_rom("Crystal.gbc", "Crystal", 0x94000, 0x4d596, 26, 37, 388);
@@ -913,6 +1099,11 @@ int main(void) {
 
   test_engine("Gold.gbc", "Gold", "assets/upstream/pokegold/symbols/pokegold.sym", false, 0xD968, 14, 3);
   test_engine("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/symbols/pokecrystal.sym", true, 0xDC1E, 16, 3);
+
+  test_script_synthetic(false, "synthetic GS");
+  test_script_synthetic(true, "synthetic Crystal");
+  test_script_corpus("Gold.gbc", "Gold", "assets/upstream/pokegold/constants/event_flags.asm", false, k_st_gold, 29, k_st_plain, 6);
+  test_script_corpus("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/constants/event_flags.asm", true, k_st_gold, 31, k_st_plain, 8);
 
   if (!g_ran) { printf("host_romgbmap2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_romgbmap2_test: %d checks, %d failed\n", g_check, g_fail);

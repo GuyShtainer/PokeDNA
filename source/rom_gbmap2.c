@@ -903,7 +903,8 @@ bool rgm2_fruit_tree(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool
  * games' script-command lists (opcode numbers and argument sizes only, no code): Gold/Silver have no farjumptext, so every opcode
  * from 0x52 up differs from Crystal's. givepoke's size here is its fixed part; the walk adds 4 for the trainer-data form. */
 enum { GW_NEUT = 0, GW_TAINT = 1, GW_END = 2, GW_GIVE_ITEM = 3, GW_GIVE_MON = 4, GW_GIVE_EGG = 5, GW_CHKEV = 6, GW_SETEV = 7,
-       GW_IFTRUE = 8, GW_IFFALSE = 9, GW_SJUMP = 10, GW_GIVE_UNRES = 11, GW_GIVEPOKE = 12, GW_ENDU = 13 };
+       GW_IFTRUE = 8, GW_IFFALSE = 9, GW_SJUMP = 10, GW_GIVE_UNRES = 11, GW_GIVEPOKE = 12, GW_ENDU = 13,
+       GW_LOADTR = 14, GW_BATTLE = 15 };   /* B533-B: loadtrainer / startbattle (gift mode reads both as TAINT, as before) */
 static const uint8_t k_gw_gs[162] = {
   0x12, 0x13, 0x12, 0xA2, 0xD3, 0xD2, 0x03, 0x03, 0x92, 0x82, 0x03, 0x03,
   0xD2, 0x02, 0x13, 0x12, 0x12, 0x02, 0x13, 0x00, 0x11, 0x01, 0x01, 0x01,
@@ -912,7 +913,7 @@ static const uint8_t k_gw_gs[162] = {
   0x02, 0x62, 0x12, 0x72, 0x02, 0x12, 0x12, 0x00, 0x00, 0x02, 0x03, 0x02,
   0x04, 0x02, 0x01, 0x01, 0x02, 0x02, 0x01, 0x03, 0x03, 0x00, 0x00, 0x00,
   0x01, 0x00, 0x01, 0x03, 0x02, 0x02, 0x00, 0x02, 0x00, 0x22, 0x22, 0x00,
-  0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x12, 0x12, 0x10, 0x00,
+  0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x12, 0xE2, 0xF0, 0x00,
   0x01, 0x01, 0x01, 0x04, 0x00, 0x00, 0x00, 0x01, 0x03, 0x02, 0x00, 0x02,
   0x02, 0x11, 0x11, 0x02, 0x00, 0x03, 0x01, 0x01, 0x03, 0x02, 0x02, 0x01,
   0x03, 0x03, 0x00, 0x00, 0x02, 0x01, 0x02, 0x00, 0x03, 0x00, 0x00, 0x02,
@@ -928,7 +929,7 @@ static const uint8_t k_gw_cr[170] = {
   0x02, 0x62, 0x12, 0x72, 0x02, 0x12, 0x12, 0x00, 0x00, 0x02, 0x03, 0x02,
   0x04, 0x02, 0x01, 0x01, 0x02, 0x02, 0x01, 0x03, 0x03, 0x00, 0x00, 0x00,
   0x01, 0x00, 0x01, 0x03, 0x02, 0x02, 0x00, 0x02, 0x00, 0x22, 0x23, 0x22,
-  0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x12, 0x12, 0x10,
+  0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x12, 0xE2, 0xF0,
   0x00, 0x01, 0x01, 0x01, 0x04, 0x00, 0x00, 0x00, 0x01, 0x03, 0x02, 0x00,
   0x02, 0x02, 0x11, 0x11, 0x02, 0x00, 0x03, 0x01, 0x01, 0x03, 0x02, 0x02,
   0x01, 0x03, 0x03, 0x00, 0x00, 0x02, 0x01, 0x02, 0x00, 0x03, 0x00, 0x00,
@@ -939,15 +940,24 @@ static const uint8_t k_gw_cr[170] = {
 };
 
 #define GW_STEPS  72u   /* ops decoded across every path of one script: a hard cap so the walk always ends */
+#define GW_TSTEPS 128u  /* B533-B: the trainer walk's cap (Whitney's and Lance's scripts run past 72) */
 #define GW_PEND   4u    /* untaken branches held at once */
 #define GW_NONE   0xFFFFu
 
+/* B533-B: a trainer path's phase, in `tph`: how far loadtrainer -> startbattle -> setevent F has got; TPH_PRE = a setevent before loadtrainer. */
+enum { TPH_LOAD = 1, TPH_BATTLE = 2, TPH_FLAG = 3, TPH_MASK = 3, TPH_PRE = 4 };
+
 typedef struct {
   uint16_t pc, u0, u1;     /* script address; up to two flags known CLEAR on this path (a checkevent that fell on its "not yet" side) */
-  uint16_t hit, lastf;     /* the clear flag a setevent set; the flag of the checkevent just before */
+  uint16_t hit, lastf;     /* the clear flag a setevent set (trainer mode: the flag F set after the battle); the flag of the checkevent just before */
   uint8_t  gave, item;     /* RGM2_GIFT_* of the give op seen, its item (0 = none / unresolved) */
   uint8_t  dirty, last;    /* other state written or unknown; 1 = last op was a checkevent, 2 = a give (its iftrue/iffalse tests the result) */
+  uint8_t  tg, ti, tph;    /* B533-B trainer mode: the loadtrainer group and id, the phase (TPH_*) */
 } GwPath;
+
+/* B533-B: what a trainer walk found, over every path. bad = the object is refused (a setevent before startbattle, a give between
+ * startbattle and F, a second loadtrainer, two paths that disagree). */
+typedef struct { uint16_t flag; uint8_t tg, ti, story, found, bad; } GwTr;
 
 static void gw_clear_add(GwPath* p, uint16_t f) {
   if (p->u0 == f || p->u1 == f) return;
@@ -960,20 +970,67 @@ static void gw_finish(const GwPath* p, GbGift* out) {
   out->flag = p->hit; out->kind = p->gave; out->item = p->item; out->dirty = p->dirty;
 }
 
-bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, GbGift* out) {
+/* B533-B: a finished trainer path is a candidate iff it reached its setevent F after the battle. Two candidates must agree on F and
+ * the trainer; STORY is kept if any of them wrote more state after F. */
+static void gw_tr_finish(const GwPath* p, GwTr* t) {
+  if ((p->tph & TPH_MASK) != TPH_FLAG) return;
+  if (!t->found) { t->found = 1; t->flag = p->hit; t->tg = p->tg; t->ti = p->ti; t->story = p->dirty ? 1u : 0u; return; }
+  if (t->flag != p->hit || t->tg != p->tg || t->ti != p->ti) { t->bad = 1; return; }
+  if (p->dirty) t->story = 1;
+}
+
+static bool gw_is_give(unsigned cls) {
+  return cls == GW_GIVE_ITEM || cls == GW_GIVE_MON || cls == GW_GIVE_EGG || cls == GW_GIVE_UNRES || cls == GW_GIVEPOKE;
+}
+
+/* B533-B: the classes a trainer walk reads for itself; checkevent, the jumps and the branches stay the shared code. */
+static bool gw_tr_class(unsigned cls) {
+  return gw_is_give(cls) || cls == GW_TAINT || cls == GW_ENDU || cls == GW_LOADTR || cls == GW_BATTLE || cls == GW_SETEV;
+}
+
+/* B533-B: one op of a trainer walk (the classes whose meaning differs from the gift walk). */
+static void gw_tr_op(GwPath* c, GwTr* t, unsigned cls, const uint8_t* b) {
+  const unsigned ph = c->tph & TPH_MASK;
+  switch (cls) {
+    case GW_LOADTR:
+      if (ph != 0u || (c->tph & TPH_PRE)) t->bad = 1;                       /* a second battle, or an event written before it */
+      else { c->tg = b[1]; c->ti = b[2]; c->tph = (uint8_t)(c->tph | TPH_LOAD); }
+      break;
+    case GW_BATTLE:
+      if (ph == TPH_LOAD) c->tph = (uint8_t)((c->tph & ~TPH_MASK) | TPH_BATTLE);
+      else if (ph == TPH_FLAG) c->dirty = 1;
+      break;
+    case GW_SETEV:
+      if (ph == TPH_BATTLE) { c->hit = rd16(b + 1); c->tph = (uint8_t)((c->tph & ~TPH_MASK) | TPH_FLAG); }
+      else if (ph == TPH_FLAG) c->dirty = 1;                                /* another event after F: more than the beat flag */
+      else if (ph == TPH_LOAD) t->bad = 1;                                  /* setevent between loadtrainer and startbattle */
+      else c->tph = (uint8_t)(c->tph | TPH_PRE);
+      break;
+    case GW_GIVE_ITEM: case GW_GIVE_UNRES: case GW_GIVE_MON: case GW_GIVEPOKE: case GW_GIVE_EGG:
+      if (ph == TPH_BATTLE) t->bad = 1;                                     /* a give before F: F would be the gift's flag */
+      else if (ph == TPH_FLAG) c->dirty = 1;
+      break;
+    default:                                                                /* GW_TAINT, GW_ENDU */
+      if (ph == TPH_FLAG) c->dirty = 1;
+      break;
+  }
+}
+
+/* The one path walker. Gift mode (t == NULL): the B509-L5 walk. Trainer mode (t != NULL, B533-B): loadtrainer -> startbattle -> F. */
+static bool gw_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, GbGift* out, GwTr* t) {
   uint8_t b[ROM_GBMAP2_OBJ_LEN];   /* the object record first, then one op window (9 B) of it */
-  if (out) memset(out, 0, sizeof *out);
-  if (!g || !ev || !out || !rgm2_object_event(g, ev, i, b)) return false;
+  if (!g || !ev || !rgm2_object_event(g, ev, i, b)) return false;
   if ((b[7] & 0x0Fu) != 0u) return false;                                   /* a plain script object */
   const uint8_t* tab = crystal ? k_gw_cr : k_gw_gs;
   const unsigned ntab = crystal ? (unsigned)sizeof k_gw_cr : (unsigned)sizeof k_gw_gs;
+  const unsigned cap = t ? GW_TSTEPS : GW_STEPS;
   GwPath st[GW_PEND], c;
   unsigned sp = 0, steps = 0;
   memset(&c, 0, sizeof c);
   c.pc = rd16(b + 9); memset(b, 0, sizeof b); c.u0 = c.u1 = c.hit = c.lastf = GW_NONE;
   for (;;) {
     bool done = false;
-    if (steps++ >= GW_STEPS) { c.dirty = 1; done = true; }
+    if (steps++ >= cap) { c.dirty = 1; done = true; }
     else {
       uint32_t at = fileoff(ev->obj_bank, c.pc);
       unsigned take = 9u;
@@ -982,18 +1039,23 @@ bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool 
         if (take > g->size - at) take = g->size - at;
         if (!rdg(g, at, b, take)) { c.dirty = 1; done = true; }
       }
-      uint8_t t = (!done && b[0] < ntab) ? tab[b[0]] : 0xFFu;
-      if (!done && t == 0xFFu) { c.dirty = 1; done = true; }                /* an opcode the table does not know: stop and call it unclean */
+      uint8_t tb = (!done && b[0] < ntab) ? tab[b[0]] : 0xFFu;
+      if (!done && tb == 0xFFu) { c.dirty = 1; done = true; }               /* an opcode the table does not know: stop and call it unclean */
       if (!done) {
-        unsigned cls = t >> 4, sz = t & 7u;
+        unsigned cls = tb >> 4, sz = tb & 7u;
         if (cls == GW_GIVEPOKE && b[4] != 0u) sz = 8u;                      /* the trainer-data form carries two more pointers */
         if (1u + sz > take) { c.dirty = 1; done = true; }
         else {
           const uint16_t arg = (sz >= 2u) ? rd16(b + 1) : 0u;
           uint8_t last = 0;
           bool jumped = false;
-          switch (cls) {
-            case GW_TAINT: c.dirty = 1; break;
+          if (t && gw_tr_class(cls)) {
+            gw_tr_op(&c, t, cls, b);
+            if (cls == GW_ENDU) { c.dirty = 1; done = true; }
+            if (gw_is_give(cls)) last = 2;
+            if (t->bad) return false;                                       /* a refusal ends the walk at once */
+          } else switch (cls) {
+            case GW_TAINT: case GW_LOADTR: case GW_BATTLE: c.dirty = 1; break;
             case GW_END: done = true; break;
             case GW_ENDU: c.dirty = 1; done = true; break;
             case GW_GIVE_ITEM: case GW_GIVE_UNRES: case GW_GIVE_MON: case GW_GIVEPOKE: case GW_GIVE_EGG: {
@@ -1028,10 +1090,33 @@ bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool 
       }
     }
     if (done) {
-      gw_finish(&c, out);
+      if (t) gw_tr_finish(&c, t); else gw_finish(&c, out);
       if (sp == 0) break;
       c = st[--sp];
     }
   }
-  return out->kind != 0;
+  return true;
+}
+
+bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, GbGift* out) {
+  if (out) memset(out, 0, sizeof *out);
+  if (!out) return false;
+  return gw_walk(g, ev, i, crystal, out, 0) && out->kind != 0;
+}
+
+/* B533-B: object `i` is a script trainer (a gym leader, an Elite Four member, a rival): its script loads a trainer, starts the battle,
+ * and the first setevent after the battle is the beat flag F. *flag = F, tg and ti = the loadtrainer pair, *story = 1 when the script
+ * writes anything more after F (a flag, a give, a special, a scene). Refused: no such path; a setevent before startbattle; a give
+ * between startbattle and F; a second loadtrainer; two paths that disagree on F or on the trainer; a flag outside the save. */
+bool rgm2_script_trainer(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, uint16_t* flag, uint8_t* tg, uint8_t* ti, uint8_t* story) {
+  GwTr t;
+  memset(&t, 0, sizeof t);
+  if (flag) *flag = 0;
+  if (tg) *tg = 0;
+  if (ti) *ti = 0;
+  if (story) *story = 0;
+  if (!flag || !tg || !ti || !story) return false;
+  if (!gw_walk(g, ev, i, crystal, 0, &t) || t.bad || !t.found || t.flag == GW_NONE) return false;
+  *flag = t.flag; *tg = t.tg; *ti = t.ti; *story = t.story;
+  return true;
 }

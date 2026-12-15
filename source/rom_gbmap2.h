@@ -301,4 +301,8 @@ typedef struct {
 /* Object `i` is a script object whose script gives a one-time gift. false = none (out zeroed). `crystal` picks the opcode numbering. */
 bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, GbGift* out);
 
+/* B533-B: object `i` is a script trainer (loadtrainer -> startbattle -> setevent F). *flag = F, tg and ti = the trainer pair, *story = 1 when the
+ * script writes more state after F. false = refused (zeroed). */
+bool rgm2_script_trainer(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, uint16_t* flag, uint8_t* tg, uint8_t* ti, uint8_t* story);
+
 #endif /* ROM_GBMAP2_H */
