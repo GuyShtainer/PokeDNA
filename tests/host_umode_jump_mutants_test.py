@@ -15,6 +15,7 @@ SAVES = sorted(glob.glob("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/*.s
 MUTANTS = [
     ("no swap snap (copy of umode.c without the k/n rule)", "static int um_half(const JaHist* r) {", "static int um_half(const JaHist* r) {\n  if (1) return 0;", []),
     ("no floor check (copy of umode.c without the crossed test, undo)", "if (rows[p].crossed) {", "if (0 && rows[p].crossed) {", []),
+    ("no redo floor check (copy of umode.c without the crossed test, redo)", "if (rows[k].crossed) {", "if (0 && rows[k].crossed) {", []),
     ("off by one: jump to rows[mark + 1].seq", None, None, ["--off1"]),
 ]
 

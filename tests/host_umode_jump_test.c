@@ -251,6 +251,14 @@ static void t_gen3(const uint8_t* file, const char* label) {
     CHECK(memcmp(sv, snap[1], sizeof sv) != 0 && memcmp(sv, snap[0], sizeof sv) != 0, "%s: the engine never crosses the floor (rc %d, image not step 1 / 0)", label, rc);
     CHECK(memcmp(sv, snap[2], sizeof sv) == 0, "%s: ...the image stayed on the after-S2 snapshot", label);
   }
+  /* B540-fix1 MINOR-3: the REDO floor. The engine cannot undo across the floor, so the cursor is moved onto S1's row (rows[2]) in the
+   * real rows the engine returned, then the mode is opened there: R into the crossed S2 row is denied, the marker does not move. */
+  CHECK(mode_open() == 3 && rows[1].crossed && rows[2].kind == JH_STEP, "%s: C rows again for the redo floor", label);
+  { int i; for (i = 0; i < nrows; i++) rows[i].at_cursor = (i == 2) ? 1 : 0; }
+  umode_init(&st, rows, nrows, has_root, UM_PRE_NONE);
+  CHECK(st.cur == 2 && st.mark == 2, "%s: redo-floor fixture: cursor and marker on S1's row (cur %d mark %d)", label, (int)st.cur, (int)st.mark);
+  rc = key(1);
+  CHECK(rc == UM_DENY_FLOOR && st.mark == 2 && st.deny == 1, "%s: R into the crossed S2 row -> DENY_FLOOR, the marker stays on S1 (rc %d mark %d deny %d)", label, rc, (int)st.mark, (int)st.deny);
 }
 
 /* Fixture A for the mutants: S1, S2, then the swap. L x1 from the tip: the snap must put the marker on S2's row (2) and the image on after-S2. */
