@@ -2364,6 +2364,17 @@ static int cursor_label_cx(int title_row) {
   return 0;    /* unused for grid (title_row == 0) */
 }
 
+/* The label width boxoam_cursor/carry need (B522 tab_glove_xy: the glove sits right of it).
+ * Tabs: strlen*8, the same as draw_tab's tw. Banner: draw_banner puts its arrows at x+5 and
+ * x+w-9, so the text always fits inside [x+14, x+w-14]: the text box is taken as WP_W-28
+ * wide, centred on the banner midpoint (never narrower than the real text). 0 for the grid. */
+static int cursor_label_w(int title_row) {
+  static const char* const labels[3] = { "PKMN DATA", "PARTY", "SAVE" };
+  if (title_row == 1) return WP_W - 28;
+  if (title_row >= 2) return (int)strlen(labels[title_row - 2]) * 8;
+  return 0;
+}
+
 static void oam_sync(int cur, bool on_title, int box, bool is_bank) {
   if (s_oam_reload) {
     /* The 30-slot icon upload -- the whole cost of an L/R box page flip, and the
@@ -2388,7 +2399,7 @@ static void oam_sync(int cur, bool on_title, int box, bool is_bank) {
     boxoam_item_markers(g_box, false);
     boxoam_carry_item(cur, 0, false);
     int tr = cursor_title_row(on_title);
-    boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr));   /* the descending open hand */
+    boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr));   /* the descending open hand */
   } else if (s_holding) {
     int tr = cursor_title_row(on_title);
     /* BACKLOG #150 S150-13 / #164: a carried NATIVE Bank cell is not Gen-3-shaped, so
@@ -2400,14 +2411,14 @@ static void oam_sync(int cur, bool on_title, int box, bool is_bank) {
      * instead -- cheaper and safer than laying the badge atop pk_decode_mon()'s
      * undefined output. */
     if (bc_is_native(s_held)) {
-      boxoam_carry_held(cur, tr, cursor_label_cx(tr), 0, 0, false);
+      boxoam_carry_held(cur, tr, cursor_label_cx(tr), cursor_label_w(tr), 0, 0, false);
       uint8_t gen = bc_kind(s_held);
-      boxoam_carry_badge(cur, tr, cursor_label_cx(tr), pdna_origin_native_mark(gen),
+      boxoam_carry_badge(cur, tr, cursor_label_cx(tr), cursor_label_w(tr), pdna_origin_native_mark(gen),
                           pdna_origin_native_color(gen));
     } else {
       PkMon hm; pk_decode_mon(s_held, false, &hm);
-      boxoam_carry_held(cur, tr, cursor_label_cx(tr), hm.species, hm.form, hm.isEgg && !hm.isBadEgg);   /* held mon (or Egg) front-most + orange fist */
-      boxoam_carry_badge(cur, tr, cursor_label_cx(tr), 0, 0);   /* no badge on an ordinary Gen-3 carry */
+      boxoam_carry_held(cur, tr, cursor_label_cx(tr), cursor_label_w(tr), hm.species, hm.form, hm.isEgg && !hm.isBadEgg);   /* held mon (or Egg) front-most + orange fist */
+      boxoam_carry_badge(cur, tr, cursor_label_cx(tr), cursor_label_w(tr), 0, 0);   /* no badge on an ordinary Gen-3 carry */
     }
     if (s_orig_slot >= 0 && (s_orig_scope == BOXSCOPE_BANK) == is_bank && s_orig_box == box)
       boxoam_hide_slot(s_orig_slot);                         /* lift-hide the origin cell */
@@ -2417,7 +2428,7 @@ static void oam_sync(int cur, bool on_title, int box, bool is_bank) {
     boxoam_carry_end();                                      /* ITEM GRAB: carried item rides the cursor */
     boxoam_item_markers(g_box, true);
     int tr = cursor_title_row(on_title);
-    boxoam_cursor(cur, tr, BOXOAM_HAND_ITEM, cursor_label_cx(tr));  /* the HAND follows too — it used to stay
+    boxoam_cursor(cur, tr, BOXOAM_HAND_ITEM, cursor_label_cx(tr), cursor_label_w(tr));  /* the HAND follows too — it used to stay
                                                               * frozen on the source mon (only the item
                                                               * sprite moved with the cursor) */
     /* Small item (bottom-centre), NOT the full 32x32 that covered the mon — so the source
@@ -2432,7 +2443,7 @@ static void oam_sync(int cur, bool on_title, int box, bool is_bank) {
     else
       boxoam_carry_item(cur, 0, false);
     int tr = cursor_title_row(on_title);
-    boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr));  /* cursor hand last; restores region A */
+    boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr));  /* cursor hand last; restores region A */
   }
 }
 
@@ -3419,7 +3430,7 @@ static uint8_t* drop_chunk(BoxSource* src, int box, uint8_t* recs, bool* pfull) 
     int tr = (s_tab_focus >= 0) ? (2 + s_tab_focus) : 0;
     for (int d = 8; d >= 0; d--) {
       boxoam_cursor_dy(d);
-      boxoam_cursor(g3_slot(s_ch_tr + s_ch_fr, s_ch_tc + s_ch_fc), tr, cursor_look(), cursor_label_cx(tr));
+      boxoam_cursor(g3_slot(s_ch_tr + s_ch_fr, s_ch_tc + s_ch_fc), tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr));
       boxoam_commit(); s_vsync();
     }
     boxoam_cursor_dy(0);
@@ -3487,7 +3498,7 @@ static uint8_t* begin_select(BoxSource* src, int box, uint8_t* recs, int cur, bo
   bool themed = false;
   boxoam_hand_pose(BOXOAM_POSE_REACH);
   int tr = (s_tab_focus >= 0) ? (2 + s_tab_focus) : 0;
-  boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr));
+  boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr));
   boxoam_commit();
   for (;;) {
     s_vsync();                                          /* polls keys */
@@ -3577,7 +3588,7 @@ static uint8_t* begin_select(BoxSource* src, int box, uint8_t* recs, int cur, bo
     int tr = (s_tab_focus >= 0) ? (2 + s_tab_focus) : 0;
     for (int d = 0; d <= 8; d++) {
       boxoam_cursor_dy(d);
-      boxoam_cursor(g3_slot(s_ch_tr + s_ch_fr, s_ch_tc + s_ch_fc), tr, cursor_look(), cursor_label_cx(tr));
+      boxoam_cursor(g3_slot(s_ch_tr + s_ch_fr, s_ch_tc + s_ch_fc), tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr));
       boxoam_commit(); s_vsync();
     }
     boxoam_cursor_dy(0);
@@ -4096,6 +4107,33 @@ static void pcp_declare_party(const PkMon* pm, int n) {
 #endif
 }
 
+/* B522 D3: the glove on the party panel's selection. sel 0..rows-1 = a slot tile (the glove
+ * tip lands on its icon, the grid's own +3/-12 relation to the icon anchor pcp_draw_slot uses),
+ * sel == rows = CANCEL (tip on the pill's left third). A carried mon + fist ride the same
+ * anchor (the fist stays white). */
+static void pcp_glove(int sel, int rows) {
+  int gx, gy;
+  if (sel >= rows) {                                   /* CANCEL */
+    gx = PDNA_PCP_CANCEL_X0 + 8 - BOXOAM_GLOVE_TIP_X;
+    gy = PDNA_PCP_CANCEL_Y0 + 6 - BOXOAM_GLOVE_TIP_Y;
+  } else {
+    int x0, y0, x1, y1; pcp_pos(sel, &x0, &y0, &x1, &y1);
+    gx = x0 + PDNA_PCP_ICON_DX + 3;                    /* icon_x + 3  */
+    gy = y0 + PDNA_PCP_ICON_DY - 12;                   /* icon_y - 12 */
+  }
+  boxoam_panel_glove(gx, gy, s_holding ? BOXOAM_HAND_CARRY : cursor_look());
+  if (!s_holding) return;
+  if (bc_is_native(s_held)) {
+    uint8_t gen = bc_kind(s_held);
+    boxoam_carry_held_at(gx, gy, 0, 0, false);
+    boxoam_carry_badge_at(gx, gy, pdna_origin_native_mark(gen), pdna_origin_native_color(gen));
+  } else {
+    PkMon hm; pk_decode_mon(s_held, false, &hm);
+    boxoam_carry_held_at(gx, gy, hm.species, hm.form, hm.isEgg && !hm.isBadEgg);
+    boxoam_carry_badge_at(gx, gy, 0, 0);
+  }
+}
+
 static void pcp_draw_slot(int idx, const PkMon* p, bool addslot, bool selected) {
   int x0, y0, x1, y1; pcp_pos(idx, &x0, &y0, &x1, &y1);
   /* m3_frame's (right,bottom) are EXCLUSIVE — see ui_progress's own comment in ui.c
@@ -4369,11 +4407,11 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
                                                          * once focus==GRID and is harmless
                                                          * (immediately hidden) otherwise. */
     if (focus == PCP_FOCUS_PANEL)
-      boxoam_strip_hide_cursor();      /* MUST-FIX 2: render_full's own oam_sync() just
-                                       * positioned the box's cursor hand / carried mon
-                                       * at gcur, which the panel covers for up to 2/3 of
-                                       * the grid — suppress them while focus is on the
-                                       * PANEL (restored at `out:`, or the instant focus
+      pcp_glove(sel, rows);            /* B522: render_full's own oam_sync() just positioned the
+                                       * box's cursor hand / carried mon at gcur, which the panel
+                                       * covers for up to 2/3 of the grid: hide them and put the
+                                       * glove (and a carried mon) on the panel's own selection
+                                       * instead (restored at `out:`, or the instant focus
                                        * crosses to GRID, CHANGE 2) */
     ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);   /* SHOULD-FIX 6: replace whatever fragment of
                                        * the box's own footer survived render_full's draw
@@ -5293,7 +5331,7 @@ int pdna_box(BoxSource* src) {
               * this one. */
              if (!boxoam_set_frame(bob)) boxoam_set_bob(bob);
              int tr = cursor_title_row(on_title);
-             boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr));
+             boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr));
              perf_rep_end(PERF_REP_BOB);
            }
          } else if (bob) { bob = 0; boxoam_hand_pose(BOXOAM_POSE_NORMAL);
@@ -5311,7 +5349,7 @@ int pdna_box(BoxSource* src) {
                             * cursor/fist/badge every frame; this settle beat has nothing to
                             * do while holding. */
                            if (!s_holding)
-                             boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr)); }
+                             boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr)); }
          boxoam_commit();                       /* flush the OAM shadow in the vblank window */
          fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0; s_rp_armed = false;   /* P471 K: presses the blind window saw */
          { u16 cf = (u16)fresh;                  /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */

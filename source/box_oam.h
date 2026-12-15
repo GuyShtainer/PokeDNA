@@ -28,7 +28,7 @@
  */
 
 /* Cursor look (mirrors pdna_box's CM_NORMAL/CM_MOVE/CM_ITEM). */
-enum { BOXOAM_HAND_NORMAL = 0, BOXOAM_HAND_MOVE, BOXOAM_HAND_ITEM };
+enum { BOXOAM_HAND_NORMAL = 0, BOXOAM_HAND_MOVE, BOXOAM_HAND_ITEM, BOXOAM_HAND_CARRY /* panel only: no hand, a carry follows */ };
 
 /* Enable OBJ, init OAM, upload the hand/grab tiles + fixed palettes. Call on box
  * entry (after ui_init has set Mode 3). */
@@ -160,7 +160,15 @@ void boxoam_pose_pump(void);
 /* Position the cursor hand: on the grid (title_row=0), the box-name banner (title_row=1),
  * or a tab (title_row=2/3/4 = PKMN DATA/PARTY/SAVE). label_cx is the label's centre X
  * (banner rect midpoint or tab label centre); ignored when title_row=0. */
-void boxoam_cursor(int cur, int title_row, int mode, int label_cx);
+void boxoam_cursor(int cur, int title_row, int mode, int label_cx, int label_w);
+/* label_w = the label's (or banner text box's) width: the glove sits RIGHT of it, tip 2 px
+ * past its right edge (B522 tab_glove_xy), so no glove pixel lands on the text. */
+
+/* B522 D3: the party panel's glove at sprite position (x,y) (slot icon anchor +3/-12,
+ * the grid's own relation). Hides the box cursor/carry/item sprites first (what
+ * boxoam_strip_hide_cursor did). mode BOXOAM_HAND_CARRY places no hand: follow it with
+ * boxoam_carry_held_at / boxoam_carry_badge_at at the same (x,y). */
+void boxoam_panel_glove(int x, int y, int mode);
 
 /* Retail's grab beat is pose + motion, not blending: the hand dips 8 px at 1 px/frame
  * wide-OPEN over the mon (which stays in its cell), closes at the bottom, and rises
@@ -177,7 +185,8 @@ void boxoam_cursor_dxy(int dx, int dy); /* the 6-frame cursor slide (retail #4) 
 /* MOVE-mode carry (mon-in-hand): the held mon's icon (species/form) rides cursor cell
  * `cur` front-most in region A, an orange grab fist behind it; the cursor hand is hidden.
  * boxoam_carry_end() stops carrying; boxoam_hide_slot() lift-hides the origin cell. */
-void boxoam_carry_held(int cur, int title_row, int label_cx, uint16_t species, uint8_t form, bool egg);   /* title_row/label_cx as boxoam_cursor; egg=1 -> the Egg icon rides the glove */
+void boxoam_carry_held(int cur, int title_row, int label_cx, int label_w, uint16_t species, uint8_t form, bool egg);
+void boxoam_carry_held_at(int fx, int fy, uint16_t species, uint8_t form, bool egg);   /* fist at sprite (fx,fy), mon 4 px under it */   /* title_row/label_cx as boxoam_cursor; egg=1 -> the Egg icon rides the glove */
 void boxoam_carry_end(void);
 
 /* BACKLOG #150 S150-13: a carried NATIVE Bank cell's era digit ('1'/'2' from
@@ -185,7 +194,20 @@ void boxoam_carry_end(void);
  * other than '1'/'2') hides it. Call alongside boxoam_carry_held() from the same
  * s_holding render arm; boxoam_carry_end() already hides it on every carry-ending
  * path. */
-void boxoam_carry_badge(int cur, int title_row, int label_cx, char mark, uint16_t color);
+void boxoam_carry_badge(int cur, int title_row, int label_cx, int label_w, char mark, uint16_t color);
+void boxoam_carry_badge_at(int fx, int fy, char mark, uint16_t color);   /* badge for a fist at (fx,fy) */
+
+/* B522 D2: the glove source for other screens (the maps). The fingertip is at
+ * sprite-local (BOXOAM_GLOVE_TIP_X, BOXOAM_GLOVE_TIP_Y) in the CURSOR pose. A caller
+ * MUST call boxoam_glove_pal before boxoam_glove_upload: the palette call is the one
+ * place the glove palette is sourced (ROM palette, verified, else the fallback) and it
+ * marks the palette ready, which the ROM tile path requires. orange 0 = white, 1 = the
+ * orange (MOVE / hover) tint. frame: 0 cursor, 1 bounce, 2 reach, 3 fist; 16 tiles go
+ * to OBJ tile tid. */
+#define BOXOAM_GLOVE_TIP_X 3
+#define BOXOAM_GLOVE_TIP_Y 19
+void boxoam_glove_pal(volatile uint16_t* dst16, int orange);
+void boxoam_glove_upload(uint16_t tid, int frame);
 void boxoam_hide_slot(int s);
 void boxoam_show_slot(int s);   /* undo a lift-hide (grab-dip: mon stays visible) */
 
