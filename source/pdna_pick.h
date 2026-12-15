@@ -245,8 +245,12 @@ int pick_rows(const char* title, int n, int current,
  * `foot`       -- NULL (the classic footer, byte-identical for every other picker), or a caller-owned footer
  *                 string drawn proportional into PDNA_PICKROWS_FOOT_W (it needs a host_textfit entry).
  * `empty`      -- NULL, or a caller-owned line drawn in the first row's place when the list holds no rows (also a
- *                 host_textfit entry; P450-S5b: "No entries match this filter."). */
-typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; const char* foot; const char* empty; } PickRowsEx;
+ *                 host_textfit entry; P450-S5b: "No entries match this filter.").
+ * `tick`       -- NULL, or (B530) a per-frame callback while the picker waits for a key: tick(id, y, t, ctx) with the cursor
+ *                 row's id and text y, and t = frames since the cursor row was last painted (1, 2, ...). It may redraw inside
+ *                 that row only (the map lists slide a long name). Every other caller's init leaves it NULL. */
+typedef void (*PickTick)(int id, int y, uint32_t t, void* ctx);
+typedef struct { u16* idx; int cap; int opts; u16 exit_keys; int* top; int* key_out; const char* foot; const char* empty; PickTick tick; } PickRowsEx;
 int pick_rows_ex(const char* title, int n, int current,
              void (*row)(int i, int y, bool sel, void* ctx), void* ctx,
              const char* (*search_key)(int i, void* ctx), const PickRowsEx* ex);

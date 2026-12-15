@@ -1897,6 +1897,8 @@ addrtaken-ok _EZFO_reboot         # same false-match class, called directly (fla
 # call and pdna_contest.c's donor picker) and the b107 reviewer must be able to tell
 # which impl set belongs to which without re-deriving it.
 pick_rows argsites=4 -> lp_row_cb source_row mon_row menu_row list_row choose_row
+# B530: pick_rows' per-frame tick (PickRowsEx.tick, passed on to s_wait_t's `tick` parameter): ONE site, only the map lists' list_tick.
+s_wait_t argsites=1 -> list_tick
 pr_build argsites=3 -> lp_key_cb mon_key
 
 # list_pick's LpCtx (source/pdna_pick.c) carries name_fn through pick_rows' opaque
