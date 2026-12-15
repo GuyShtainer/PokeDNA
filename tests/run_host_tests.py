@@ -89,7 +89,8 @@ PY_TESTS = ["tests/host_pdna_states_test.py", "tests/host_fusegb_test.py", "test
             "tests/host_p8c_owner_sites_test.py", "tests/host_heal_ring_sites_test.py",
             "tests/host_p8g_sites_test.py", "tests/host_b470_sites_test.py", "tests/host_p472g3bag_sites_test.py",
             "tests/host_umode_sites_test.py", "tests/host_b540_mutants_test.py",   # B540 (2026-12-15)
-            "tests/host_b522e_sites_test.py", "tests/host_b522f_sites_test.py", "tests/host_b522g_sites_test.py"]   # B522 E/F/G (2026-12-15): own line before the closing bracket
+            "tests/host_b522e_sites_test.py", "tests/host_b522f_sites_test.py", "tests/host_b522g_sites_test.py",   # B522 E/F/G (2026-12-15): own line before the closing bracket
+            "tests/host_umode_box_sites_test.py"]   # B540 grid: SEL+L/R hold sites
 
 VERBOSE = "-v" in sys.argv
 

@@ -57,6 +57,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "gb_item_names.h"   /* gb_item_label: the Gen-2 held-item name in the side panel (P460 4320) */
 #include "pdna_gen12.h"     /* BACKLOG #150 S150-8: BankDownResult, bank_down_convert_gb/gen3 */
 #include "chord.h"          /* #234 s3: the ONE SELECT chord helper (SELECT on release; SEL+L/R = undo/redo) */
+#include "umode.h"          /* B540: the undo-mode toast strings */
 #include "gb12_render.h"    /* gb12_render_rec/GB_SHOW_* -- shared display ladder */
 #include "pdna_bank.h"      /* pdna_bank_prepare_native -- the UP drop's backup gate (BACKLOG #150 S150-4) */
 #include "bank_collision.h" /* BACKLOG #168a: drop_held's UP-branch 16-box ident32 collision scan */
