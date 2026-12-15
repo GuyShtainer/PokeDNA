@@ -32,17 +32,17 @@ typedef bool (*GbasReadFn)(void* ctx, uint32_t off, void* dst, uint32_t len);
 
 /* Where one generation's ROM bytes come from; gbas_read() dispatches on `fused`. */
 typedef struct {
-  FusedGbSlice slice;     /* valid iff fused                                  */
-  GbasReadFn   sd;        /* the FatFs-backed reader, iff !fused              */
+  GbasReadFn   sd;        /* the FatFs-backed reader, iff !fused (first: tools/stack_edges.txt pins @0) */
   void*        sd_ctx;
+  FusedGbSlice slice;     /* valid iff fused                                  */
   uint8_t      fused;     /* 1 = read the slice, 0 = call sd                  */
 } GbasSrc;
 
 /* 8-bit hash of the 11 title bytes, never 0 (0 means "no reference"). */
 uint8_t gbas_title_hash(const uint8_t t[GBAS_TITLE_LEN]);
 
-/* Read the title at 0x134 through `rd` and hash it. false when the read fails. */
-bool gbas_read_title_hash(GbasReadFn rd, void* ctx, uint8_t* out);
+/* Read the title at 0x134 through gbas_read() over `s` and hash it. false when the read fails. */
+bool gbas_src_title_hash(const GbasSrc* s, uint8_t* out);
 
 /* The fused ROM slice of `gen` iff fused_gb_rom(gen) hits AND (want_hash == 0 OR its title
  * hashes to want_hash). Never touches the SD. */
@@ -51,6 +51,9 @@ bool gbas_fused_pick(uint8_t gen, uint8_t want_hash, FusedGbSlice* out);
 /* Pick the source: the fused slice first; else, when `sd` is non-NULL, the SD reader. false
  * when neither exists (`s` is then zeroed). */
 bool gbas_choose(GbasSrc* s, uint8_t gen, uint8_t want_hash, GbasReadFn sd, void* sd_ctx);
+
+/* Bind `s` to the SD reader alone (no fused lookup): what the registration path hashes. */
+void gbas_bind_sd(GbasSrc* s, GbasReadFn sd, void* sd_ctx);
 
 /* The ONE read function: a GbasReadFn over a `const GbasSrc*` ctx. Fused: bounds-checked
  * fused_gb_slice_read(); SD: the stored reader. */

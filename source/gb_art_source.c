@@ -15,7 +15,8 @@
 #include "gb_art_source.h"
 #include "gb_art_io.h"        /* BACKLOG #148: GbArtIo/gb_art_io_init/gb_art_read moved  *
                                * here so source/pdna_gbscreen.c can reuse them            */
-#include "fused_gb.h"         /* PDNA_DELTA half: read the fuse_gb.py corpus from cart space */
+#include "fused_gb.h"         /* the fuse_gb.py corpus in cart space: the FIRST source in every build (B524-H1) */
+#include "gb_art_pick.h"      /* B524-H1: fused-first pick + the one dispatching reader (pure C core) */
 #include "gb_scan_guard.h"    /* cancel / timeout / read-error latch for the SD read shim  */
 #ifndef PDNA_DELTA
 #include "perf.h"             /* perf_ticks/perf_ms: the timeout clock (runs with IRQs off) */
@@ -103,7 +104,35 @@ static const uint16_t* gb_art_batch_icon(GbArtBatchImpl* b, uint8_t gen, uint16_
  * EWRAM_BSS, 66 B. state: 0 empty, 1 found (text valid), 2 known miss. */
 static EWRAM_BSS struct { uint8_t id, state, pin; char text[ROM_GBITEM_DESC_MAX]; } s_idesc;   /* pin: #403b, 0 = unknown else matched-pin index + 1 */
 
+/* BACKLOG #68b: seeds a loc slot (the delta build's EWRAM cache, the cart build's STACK local) from the fused corpus's own
+ * precomputed locator record (tools/fuse_gb.py + tools/gbloc_driver.c ran the
+ * SAME rom_gb*_open_loc()/save_loc() this file calls, once, on the PC, at fuse
+ * time), instead of paying the whole-ROM scan again on this session's first
+ * fetch of the generation. Purely advisory: `dst` is copied UNVALIDATED, and the
+ * caller's own rom_gb*_open_loc() still re-checks id_hash/size and every field's
+ * own structural signature before trusting it, exactly as it already does for a
+ * same-session cache hit -- a stale, hand-edited, or wrong-ROM fused record just
+ * falls back to the ordinary full scan (rom_gb*_open_loc()'s existing fallback
+ * path), never a wrong picture. The `claimed_rom_size`/`rec_len` checks here are a
+ * cheap pre-filter only (avoids handing a wrong-sized blob to memcpy); they are
+ * NOT the security boundary -- that is entirely open_loc()'s job. Returns true iff
+ * a record was copied into `dst`. */
+static bool gb_art_loc_seed(uint8_t kind, uint8_t gen, uint32_t rom_size,
+                            void* dst, uint32_t dst_size) {
+  const uint8_t* rec; uint32_t rec_len, claimed_rom_size;
+  /* id_hash intentionally not requested (NULL): it is redundant with the real
+   * validation open_loc() performs against the ROM it actually opened -- rom_size
+   * is enough of a pre-filter here to avoid handing a wrong-sized blob to memcpy. */
+  if (!fused_gb_loc(kind, gen, &rec, &rec_len, NULL, &claimed_rom_size)) return false;
+  if (claimed_rom_size != rom_size || rec_len != dst_size) return false;
+  memcpy(dst, rec, dst_size);
+  return true;
+}
+
 #ifndef PDNA_DELTA
+
+/* B524-H1: title hash (gb_art_pick.h) of the SD ROM each generation is registered with; 0 = none known. */
+static EWRAM_BSS uint8_t s_sdth[3];     /* title hash of the registered SD ROM, per gen; 0 = no reference */
 
 /* ---- the location cache file: /PokeDNA/gbart1.loc / gbart2.loc ---------------------
  * One RomGbSpriteLoc (~260 B) per gen slot, so rom_gbsprite_open_loc() can skip the
@@ -366,7 +395,7 @@ gb_art_warm_icons(GbArtIo* io, uint32_t sz, RomGbIconLoc* out_iloc, bool* out_ha
 
 static GbArtRegStatus __attribute__((noinline))
 gb_art_open_and_identify(uint8_t gen, const char* path, RomGbSpriteLoc* out_loc,
-                         RomGbIconLoc* out_iloc, bool* out_have_iloc,
+                         RomGbIconLoc* out_iloc, bool* out_have_iloc, uint8_t* out_th,
                          GbArtProgressFn fn, void* fn_ctx, GbArtRegInfo* info) {
   FIL fil;
   memset(&fil, 0, sizeof fil);
@@ -413,6 +442,12 @@ gb_art_open_and_identify(uint8_t gen, const char* path, RomGbSpriteLoc* out_loc,
   if (st == GB_ART_REG_OK) {
     rom_gbsprite_save_loc(&gs, out_loc);
     if (gen == PDNA_GEN2) st = gb_art_warm_icons(&io, sz, out_iloc, out_have_iloc);
+    /* B524-H1: the registered game's title hash, so a fused ROM of another game never overrides it. */
+    if (st == GB_ART_REG_OK) {
+      GbasSrc tsrc;
+      gbas_bind_sd(&tsrc, gb_art_read, &io);
+      if (!gbas_src_title_hash(&tsrc, out_th)) *out_th = 0;
+    }
   }
   gb_art_fill_info(info, &io);
   f_close(&fil);
@@ -425,6 +460,7 @@ GbArtRegStatus gb_art_register(uint8_t gen, const char* path, GbArtProgressFn pr
   if (info) memset(info, 0, sizeof *info);
   if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return GB_ART_REG_BAD_ROM;
   if (!path || !path[0]) {
+    s_sdth[gen] = 0;
     s_reg_have[gen] = false;
     s_reg_checked[gen] = true;
     pdna_origin_art_invalidate();  /* E3 review: unconditional -- clearing a registration
@@ -435,8 +471,10 @@ GbArtRegStatus gb_art_register(uint8_t gen, const char* path, GbArtProgressFn pr
   RomGbSpriteLoc loc;
   RomGbIconLoc iloc;
   bool have_iloc = false;
-  GbArtRegStatus st = gb_art_open_and_identify(gen, path, &loc, &iloc, &have_iloc,
+  uint8_t th = 0;
+  GbArtRegStatus st = gb_art_open_and_identify(gen, path, &loc, &iloc, &have_iloc, &th,
                                                progress, progress_ctx, info);
+  s_sdth[gen] = (st == GB_ART_REG_OK) ? th : 0;
   s_reg_have[gen] = (st == GB_ART_REG_OK);
   s_reg_checked[gen] = true;
   /* The ONLY writes, and only on success: a cancel, a timeout or a read error leaves
@@ -502,6 +540,45 @@ bool gb_rom_path_beside(const char* save_path, uint8_t gen, char* out, int cap) 
   return false;
 }
 
+/* ---- B524-H1: the fused Game Boy ROM is the FIRST source in the cart build -----------------
+ * fuse_gb.py puts ONE Game Boy ROM beside the Gen-3 ROM (the cart image is Emerald + one GB ROM; the
+ * other generation reads from the SD file, the code below it). A fused hit wins (gb_art_pick.c); a miss
+ * -- no fused entry for the generation, or a fused title that is not the game the registered ROM is
+ * (s_sdth) -- is today's SD path, unchanged. The fused path decodes through the SAME rom_gb* readers over
+ * fused_gb_slice_read(). Its loc record is copied from the fused LOC entry into a STACK struct (no EWRAM
+ * cache: the cart build has no room for the delta build's 3 x 292 B) and is NEVER written to the SD .loc
+ * cache: no gbf_* function below calls a *_save_loc or f_write (tests/host_b524h1_sites_test.py pins it).
+ * The scan window is mon_decomp (artbuf_claim first), like the SD batch, so these frames stay small. */
+static bool gbf_pick(uint8_t gen, FusedGbSlice* sl) {
+  if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return false;
+  return gbas_fused_pick(gen, s_sdth[gen], sl);
+}
+
+static const uint16_t* __attribute__((noinline))
+gbf_fetch(FusedGbSlice* sl, uint8_t gen, uint16_t dex, uint8_t form, uint8_t back, uint8_t shiny,
+          uint8_t* out_w, uint8_t* out_h) {
+  RomGbSpriteLoc loc;
+  bool have_loc = gb_art_loc_seed(FUSED_GB_LOC_SPRITE, gen, sl->size, &loc, (uint32_t)sizeof loc);
+  RomGbSprite gs;
+  artbuf_claim();
+  int ok = rom_gbsprite_open_loc(&gs, fused_gb_slice_read, sl, sl->size, (uint8_t*)mon_decomp,
+                                 MON_DECOMP_BYTES, have_loc ? &loc : 0, gen);
+  if (!ok || (uint8_t)gs.gen != gen) return 0;
+  return gb_batch_decode_pic(&gs, dex, form, back, shiny, out_w, out_h);
+}
+
+static const uint16_t* __attribute__((noinline))
+gbf_fetch_icon(FusedGbSlice* sl, uint8_t gen, uint16_t dex, uint8_t* out_w, uint8_t* out_h) {
+  RomGbIconLoc loc;
+  bool have_loc = gb_art_loc_seed(FUSED_GB_LOC_ICON, gen, sl->size, &loc, (uint32_t)sizeof loc);
+  RomGbIcon gi;
+  artbuf_claim();
+  int ok = rom_gbicon_open_loc(&gi, fused_gb_slice_read, sl, sl->size, (uint8_t*)mon_decomp,
+                               MON_DECOMP_BYTES, have_loc ? &loc : 0, 0, 0);
+  if (!ok) return 0;
+  return gb_batch_decode_icon(&gi, dex, out_w, out_h);
+}
+
 bool gb_art_have(uint8_t gen) {
   if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return false;
   /* BACKLOG #47: the detach switch means NO rom art at all, not just Gen-3's -- checked
@@ -510,6 +587,7 @@ bool gb_art_have(uint8_t gen) {
    * "is a ROM configured"). The registration itself is untouched by this -- flipping
    * the switch back on makes this function true again with no re-registration. */
   if (app_rom_art_off()) return false;
+  { FusedGbSlice sl; if (gbf_pick(gen, &sl)) return true; }   /* B524-H1: a fused ROM is the first source */
   if (s_reg_checked[gen] && s_reg_have[gen]) return true;   /* an explicit registration always wins */
   if (!app_current_save_is_gb()) return false; /* the fallback only applies to a raw GB session       */
   if (!s_fb_checked[gen]) {
@@ -556,6 +634,7 @@ static const uint16_t* __attribute__((noinline))
 gb_art_fetch(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t form, uint8_t back, uint8_t shiny,
             uint8_t* out_w, uint8_t* out_h) {
   if (bt) return gb_art_batch_pic(bt, gen, dex, form, back, shiny, out_w, out_h);   /* BACKLOG #263 */
+  { FusedGbSlice fs; if (gbf_pick(gen, &fs)) return gbf_fetch(&fs, gen, dex, form, back, shiny, out_w, out_h); }
   /* have() is re-checked in gb_art_pic_cb() (24 B own frame) now, not here (E3
    * re-verification "free partial") -- pdna_origin_art_portrait() already checked it
    * before ever reaching this call, so this was a redundant re-check paid for INSIDE
@@ -647,6 +726,7 @@ static const uint16_t* __attribute__((noinline))
 gb_art_fetch_icon(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t* out_w, uint8_t* out_h) {
   if (gen != PDNA_GEN2) return 0;         /* Gen 1 has no menu icons -- rom_gbicon.h */
   if (bt) return gb_art_batch_icon(bt, gen, dex, out_w, out_h);   /* BACKLOG #263 */
+  { FusedGbSlice fs; if (gbf_pick(gen, &fs)) return gbf_fetch_icon(&fs, gen, dex, out_w, out_h); }
 
   char path[GB_ROM_PATH_MAX];
   if (!gb_art_resolve_path(gen, path, (int)sizeof path)) return 0;
@@ -713,13 +793,35 @@ struct GbArtBatchImpl {
   GbArtIo     io;
   RomGbSprite gs;
   RomGbIcon   gi;
+  FusedGbSlice slice;      /* B524-H1: the fused ROM of `gen` when fused=1 (then `fil`/`io` are unused) */
   uint32_t    size;
-  uint8_t     owner, gen, have_gs, have_gi, fail_gs, fail_gi;
+  uint8_t     owner, gen, have_gs, have_gi, fail_gs, fail_gi, fused;
 };
 _Static_assert(sizeof(struct GbArtBatchImpl) <= sizeof(GbArtBatch),
                "GB_ART_BATCH_BYTES (gb_art_source.h) is smaller than the SD batch layout");
 _Static_assert(_Alignof(struct GbArtBatchImpl) <= _Alignof(GbArtBatch),
                "GbArtBatch under-aligned for FIL");
+
+/* B524-H1: locate the sprite (icon=false) or icon tables of a FUSED ROM into the batch; the loc comes
+ * from the fused LOC entry into a stack struct, never written anywhere. */
+static bool __attribute__((noinline))
+gbf_batch_tables(GbArtBatchImpl* b, uint8_t gen, bool icon) {
+  if (icon) {
+    RomGbIconLoc loc;
+    bool have_loc = gb_art_loc_seed(FUSED_GB_LOC_ICON, gen, b->size, &loc, (uint32_t)sizeof loc);
+    if (rom_gbicon_open_loc(&b->gi, fused_gb_slice_read, &b->slice, b->size, (uint8_t*)mon_decomp,
+                            MON_DECOMP_BYTES, have_loc ? &loc : 0, 0, 0)) { b->have_gi = 1; return true; }
+    b->fail_gi |= (uint8_t)(1u << gen);
+    return false;
+  }
+  RomGbSpriteLoc loc;
+  bool have_loc = gb_art_loc_seed(FUSED_GB_LOC_SPRITE, gen, b->size, &loc, (uint32_t)sizeof loc);
+  int ok = rom_gbsprite_open_loc(&b->gs, fused_gb_slice_read, &b->slice, b->size, (uint8_t*)mon_decomp,
+                                 MON_DECOMP_BYTES, have_loc ? &loc : 0, gen);
+  if (!ok || (uint8_t)b->gs.gen != gen) { b->fail_gs |= (uint8_t)(1u << gen); return false; }
+  b->have_gs = 1;
+  return true;
+}
 
 /* Open `gen`'s ROM into the batch if it is not the one already open, then locate/validate
  * the sprite tables (icon=false) or the icon tables (icon=true) if this pass has not yet.
@@ -729,23 +831,29 @@ static bool __attribute__((noinline))
 gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
   if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return false;
   if ((icon ? b->fail_gi : b->fail_gs) & (1u << gen)) return false;
-  if (b->gen && b->io.g.stop != GB_SCAN_OK) return false;     /* a read stopped this pass: no more card I/O */
+  if (b->gen && !b->fused && b->io.g.stop != GB_SCAN_OK) return false;   /* a read stopped this pass: no more card I/O */
   if (b->gen != gen) {
-    if (b->gen) { f_close(&b->fil); b->gen = 0; b->have_gs = b->have_gi = 0; }
-    char path[GB_ROM_PATH_MAX];
-    memset(&b->fil, 0, sizeof b->fil);
-    if (!gb_art_resolve_path(gen, path, (int)sizeof path) ||
-        f_open(&b->fil, path, FA_READ) != FR_OK) {
-      b->fail_gs |= (uint8_t)(1u << gen); b->fail_gi |= (uint8_t)(1u << gen);
-      return false;
+    if (b->gen) { if (!b->fused) f_close(&b->fil); b->gen = 0; b->have_gs = b->have_gi = 0; }
+    b->fused = 0;
+    if (gbf_pick(gen, &b->slice)) {                /* B524-H1: the fused ROM first: no FIL, no card I/O */
+      b->size = b->slice.size; b->fused = 1; b->gen = gen;
+    } else {
+      char path[GB_ROM_PATH_MAX];
+      memset(&b->fil, 0, sizeof b->fil);
+      if (!gb_art_resolve_path(gen, path, (int)sizeof path) ||
+          f_open(&b->fil, path, FA_READ) != FR_OK) {
+        b->fail_gs |= (uint8_t)(1u << gen); b->fail_gi |= (uint8_t)(1u << gen);
+        return false;
+      }
+      FSIZE_t fsz = f_size(&b->fil);
+      b->size = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
+      gb_art_io_init(&b->io, &b->fil, b->size, 0, 0, GB_ART_LOC_SPRITES, false);   /* silent, unlimited: no UI on a repaint */
+      b->gen = gen;
     }
-    FSIZE_t fsz = f_size(&b->fil);
-    b->size = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
-    gb_art_io_init(&b->io, &b->fil, b->size, 0, 0, GB_ART_LOC_SPRITES, false);   /* silent, unlimited: no UI on a repaint */
-    b->gen = gen;
   }
   if (icon ? b->have_gi : b->have_gs) return true;
   artbuf_claim();                                  /* the scan window is mon_decomp */
+  if (b->fused) return gbf_batch_tables(b, gen, icon);
   if (icon) {
     RomGbIconLoc loc;
     bool have_loc = gb_icon_load_loc(&loc);
@@ -779,7 +887,8 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
 }
 
 static void gb_batch_close(GbArtBatchImpl* b) {
-  if (b->gen) { f_close(&b->fil); b->gen = 0; }
+  if (b->gen) { if (!b->fused) f_close(&b->fil); b->gen = 0; }
+  b->fused = 0;
   b->have_gs = b->have_gi = 0;
 }
 
@@ -799,20 +908,28 @@ static bool __attribute__((noinline)) gb_art_item_desc_read(uint8_t id, char* ou
   artbuf_claim();                                  /* about to overwrite mon_decomp (artbuf.h) */
   /* FIL (64-bit FSIZE_t) wants 8-byte alignment, mon_decomp guarantees 4: round up, the slack is in the assert above. */
   GbItemDescWork* w = (GbItemDescWork*)(void*)(((uintptr_t)mon_decomp + 7u) & ~(uintptr_t)7u);
-  if (!gb_art_resolve_path(PDNA_GEN2, w->path, (int)sizeof w->path)) return false;
-  memset(&w->fil, 0, sizeof w->fil);
-  if (f_open(&w->fil, w->path, FA_READ) != FR_OK) return false;
-  FSIZE_t fsz = f_size(&w->fil);
-  uint32_t sz = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
-  gb_art_io_init(&w->io, &w->fil, sz, 0, 0, GB_ART_LOC_ICONS, false);
+  /* B524-H1: ONE reader over either source (gbas_read): the fused Gen-2 ROM first, else the SD file. */
+  GbasSrc src;
+  (void)gbas_choose(&src, PDNA_GEN2, s_sdth[PDNA_GEN2], gb_art_read, &w->io);   /* always true: sd is given */
+  uint32_t sz;
+  if (src.fused) {
+    sz = src.slice.size;
+  } else {
+    if (!gb_art_resolve_path(PDNA_GEN2, w->path, (int)sizeof w->path)) return false;
+    memset(&w->fil, 0, sizeof w->fil);
+    if (f_open(&w->fil, w->path, FA_READ) != FR_OK) return false;
+    FSIZE_t fsz = f_size(&w->fil);
+    sz = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
+    gb_art_io_init(&w->io, &w->fil, sz, 0, 0, GB_ART_LOC_ICONS, false);
+  }
   RomGbItem gi;
   /* #403b: the probe (16 chained link checks, ~40 SD reads) ran on EVERY highlighted description;
    * the pin that matched is remembered per session (reset with the other s_idesc state) and re-checked cheaply. */
-  bool op = (s_idesc.pin && rom_gbitem_open_pin(&gi, gb_art_read, &w->io, sz, (uint8_t)(s_idesc.pin - 1u))) ||
-            rom_gbitem_open(&gi, gb_art_read, &w->io, sz);
+  bool op = (s_idesc.pin && rom_gbitem_open_pin(&gi, gbas_read, &src, sz, (uint8_t)(s_idesc.pin - 1u))) ||
+            rom_gbitem_open(&gi, gbas_read, &src, sz);
   s_idesc.pin = op ? (uint8_t)(gi.pin + 1u) : 0;
   bool ok = op && rom_gbitem_desc(&gi, id, out, (int)ROM_GBITEM_DESC_MAX) > 0;
-  f_close(&w->fil);
+  if (!src.fused) f_close(&w->fil);
   return ok;
 }
 
@@ -882,31 +999,6 @@ bool gb_art_have(uint8_t gen) {
 bool gb_rom_path_beside(const char* save_path, uint8_t gen, char* out, int cap) {
   (void)save_path; (void)gen; (void)out; (void)cap;
   return false;                    /* no SD, no "beside the save" concept under PDNA_DELTA */
-}
-
-/* BACKLOG #68b: seeds an EWRAM loc cache slot from the fused corpus's own
- * precomputed locator record (tools/fuse_gb.py + tools/gbloc_driver.c ran the
- * SAME rom_gb*_open_loc()/save_loc() this file calls, once, on the PC, at fuse
- * time), instead of paying the whole-ROM scan again on this session's first
- * fetch of the generation. Purely advisory: `dst` is copied UNVALIDATED, and the
- * caller's own rom_gb*_open_loc() still re-checks id_hash/size and every field's
- * own structural signature before trusting it, exactly as it already does for a
- * same-session cache hit -- a stale, hand-edited, or wrong-ROM fused record just
- * falls back to the ordinary full scan (rom_gb*_open_loc()'s existing fallback
- * path), never a wrong picture. The `claimed_rom_size`/`rec_len` checks here are a
- * cheap pre-filter only (avoids handing a wrong-sized blob to memcpy); they are
- * NOT the security boundary -- that is entirely open_loc()'s job. Returns true iff
- * a record was copied into `dst`. */
-static bool gb_art_loc_seed(uint8_t kind, uint8_t gen, uint32_t rom_size,
-                            void* dst, uint32_t dst_size) {
-  const uint8_t* rec; uint32_t rec_len, claimed_rom_size;
-  /* id_hash intentionally not requested (NULL): it is redundant with the real
-   * validation open_loc() performs against the ROM it actually opened -- rom_size
-   * is enough of a pre-filter here to avoid handing a wrong-sized blob to memcpy. */
-  if (!fused_gb_loc(kind, gen, &rec, &rec_len, NULL, &claimed_rom_size)) return false;
-  if (claimed_rom_size != rom_size || rec_len != dst_size) return false;
-  memcpy(dst, rec, dst_size);
-  return true;
 }
 
 static const uint16_t* gb_art_fetch(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t form,

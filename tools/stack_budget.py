@@ -1731,6 +1731,7 @@ STRUCT_HEADERS = {
     "ArtIconsGen": "art_icons_extract.h",
     "LpCtx": "pdna_pick.c",   # BACKLOG #107: list_pick's ctx struct for pick_rows()
     "SfStreamEx": "savefile.h",   # P451 lane B: progress@24 / seen@28 hooks (fuse_write.c)
+    "GbasSrc": "gb_art_pick.h",   # B524-H1: the fused-first dispatching reader (sd @0)
     "GbArtIo": "gb_art_io.h",   # BACKLOG #148: moved out of gb_art_source.c into its own
                                 # header so source/pdna_gbscreen.c can reuse it; its `fn`
                                 # progress callback is the one indirect call there

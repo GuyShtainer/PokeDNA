@@ -9,11 +9,11 @@ uint8_t gbas_title_hash(const uint8_t t[GBAS_TITLE_LEN]) {
   return r ? r : 1u;
 }
 
-bool gbas_read_title_hash(GbasReadFn rd, void* ctx, uint8_t* out) {
+bool gbas_src_title_hash(const GbasSrc* s, uint8_t* out) {
   uint8_t t[GBAS_TITLE_LEN];
-  if (!rd || !out) return false;
+  if (!s || !out) return false;
   memset(t, 0, sizeof t);
-  if (!rd(ctx, GBAS_TITLE_OFF, t, GBAS_TITLE_LEN)) return false;
+  if (!gbas_read((void*)s, GBAS_TITLE_OFF, t, GBAS_TITLE_LEN)) return false;
   *out = gbas_title_hash(t);
   return true;
 }
@@ -38,6 +38,13 @@ bool gbas_choose(GbasSrc* s, uint8_t gen, uint8_t want_hash, GbasReadFn sd, void
   s->sd = sd;
   s->sd_ctx = sd_ctx;
   return true;
+}
+
+void gbas_bind_sd(GbasSrc* s, GbasReadFn sd, void* sd_ctx) {
+  if (!s) return;
+  memset(s, 0, sizeof *s);
+  s->sd = sd;
+  s->sd_ctx = sd_ctx;
 }
 
 bool gbas_read(void* ctx, uint32_t off, void* dst, uint32_t len) {

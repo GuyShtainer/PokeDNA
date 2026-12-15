@@ -154,7 +154,8 @@ int main(void) {
   CHECK(!gbas_choose(&src, 3, 0, sd_read, 0) || src.fused == 0, "gen 3 is never fused");
   CHECK(!gbas_fused_pick(0, 0, &src.slice), "gen 0 is never fused");
   build(buf, "POKEMON RED", "POKEMON_GLD", 1, 1, &dsz); point(buf, dsz);
-  CHECK(gbas_read_title_hash(sd_read, 0, b) && b[0] == H("PM_CRYSTAL"), "the SD title hash is read through the reader");
+  GbasSrc ts; gbas_bind_sd(&ts, sd_read, 0);
+  CHECK(gbas_src_title_hash(&ts, b) && b[0] == H("PM_CRYSTAL"), "the SD title hash is read through the reader");
 
   CHECK(includes_pure("source/gb_art_pick.c") == 1 && includes_pure("source/gb_art_pick.h") == 1,
         "gb_art_pick.c/.h stay pure C (no tonc/FatFs/flashcartio include)");

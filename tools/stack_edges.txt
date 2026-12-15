@@ -292,6 +292,11 @@ BoxSource.box_names_supported @104 in pdna_box -> gbsrc_box_names_supported
 # is the ONLY implementation ever stored there (app_register_gb_rom, its restore
 # call, and main()'s boot re-registration); every other GbArtIo is built with fn = 0.
 GbArtIo.fn           @0 in gb_art_read -> gb_reg_progress
+# B524-H1: gb_art_pick.c's one dispatching reader. GbasSrc = { sd @0, sd_ctx @4, FusedGbSlice slice @8, fused }:
+# gbas_read calls GbasSrc.sd, and the ONLY target ever stored there in the shipped build is gb_art_source.c's
+# gb_art_read (gb_art_item_desc_read, through gbas_choose); gbas_bind_sd is called from
+# gb_art_open_and_identify with gb_art_read alone (the host test's stub readers are never linked).
+GbasSrc.sd           @0 in gbas_read -> gb_art_read
 # BACKLOG #93: qualified per-caller now that offset 36 is shared with AppSrcOps.dup
 # (above). --dump-sites against this build shows exactly two real field-classified
 # get_wp() call sites once wp_audit/cursor_slide/box_options_menu's own get_wp calls
