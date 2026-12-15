@@ -1282,7 +1282,8 @@ RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,g
 # P472-B2-B: the marker table builder (gbmk2_build) reads the warp records through RomGbMap2.read, and rgm2_bg_event (hidden items) is the same reader as rgm2_object_event.
 # B509-L2: the engine-flag locator and the daily-gate walker read through the same RomGbMap2.read (rgm2_sprite_move is the neighbour symbol the thunk label lands on).
 # 2026-12-14 B514-F: rgm2_fruit_tree (the fruittree opcode read) reads its script's first two bytes through the same RomGbMap2.read.
-RomGbMap2.read @0 in rgm2_engine_open,rgm2_engine_daily_bit,rgm2_daily_gate,rgm2_fruit_tree,rgm2_sprite_move,gbmk2_build,rgm2_bg_event,rgm2_itemball,rgm2_trainer_flag,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0,gbmap2_load_tileset,rgm2_object_event,rgm2_scene_ptr,g2_group_base,gbrgn2_landmark_of_map,gbrgn2_map_of_landmark.part.0 -> gbmap2_rom_read fused_gb_slice_read
+# 2026-12-16 B533 B: gw_walk (the script walker, shared by the gift and trainer readers) and rgm2_script_trainer read script bytes through the same RomGbMap2.read.
+RomGbMap2.read @0 in rgm2_engine_open,rgm2_engine_daily_bit,rgm2_daily_gate,rgm2_fruit_tree,rgm2_sprite_move,gbmk2_build,rgm2_bg_event,rgm2_itemball,rgm2_trainer_flag,gw_walk,rgm2_script_trainer,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0,gbmap2_load_tileset,rgm2_object_event,rgm2_scene_ptr,g2_group_base,gbrgn2_landmark_of_map,gbrgn2_map_of_landmark.part.0 -> gbmap2_rom_read fused_gb_slice_read
 # rom_gbmap2.c's OWN file-local `scan_one()` (called 3 times inside rgm2_open, for the
 # 3 code anchors) is NOT inlined/constprop'd per callback here (unlike rom_gbmap.c's
 # 3 constprop clones) -- one shared `scan_one` symbol dispatches through its own
