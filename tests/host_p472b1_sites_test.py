@@ -148,8 +148,8 @@ print("P472-B1-B markers, START, lists, jump:")
 draw, hudf, flipf, commitf = body("gbmk_draw"), body("gbmk_hud_sync"), body("gbmap1_flip"), body("gbmap1_flips_finish") + body("gbmap1_flips_commit")   # P472-PN1: the commit tail lives in gbmap1_flips_finish
 caller, lj = body("pdna_gbmap_gen1"), body("g1l_jump", lsrc)
 check(all((draw, hudf, flipf, commitf, caller, lj, body("gbmk_build"), body("gbmk_at"))), "marker build/draw/HUD/flip/commit/caller/g1l_jump exist")
-hide = "if (m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN) continue;"
-check(hide in draw and before(draw, hide, "gbmk_emblem(") and before(draw, hide, "gbscr_cell_rect("),
+hide = "if (!gbmk_drawn(m)) continue;"   # B522-F: the rule is a shared predicate (gbmk_drawn) the glove hover also uses
+check("return !(m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN);" in body("gbmk_drawn") and hide in draw and before(draw, hide, "gbmk_emblem(") and before(draw, hide, "gbscr_cell_rect("),
       "HIDE RULE: a toggled-off person/trainer/ball is skipped BEFORE it is drawn (a hidden item taken is drawn dim)")
 check("m->gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ_FLAGS, m.tid))" in src.replace("m.gone", "m->gone").replace("m->gone = (m->tid", "m->gone = (m.tid") or
       "m.gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ_FLAGS, m.tid))" in src,

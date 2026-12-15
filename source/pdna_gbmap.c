@@ -353,7 +353,9 @@ static void gbmk_emblem(const char* const art[8], COLOR fill, int x0, int y0, in
 
 /* The hide rule, shared by the drawing and the glove's hover colour: a person, trainer or ball whose toggle bit is set is not
  * drawn; a taken hidden item or coin is (small and dim). */
-static bool gbmk_drawn(const GbMk* m) { return !(m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN); }
+static bool gbmk_drawn(const GbMk* m) {
+  return !(m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN);
+}
 
 /* Draws the visible markers on the framebuffer after the shell flush (like the cursor frames). A person, trainer or ball whose
  * toggle bit is set is NOT drawn (the hide rule); a taken hidden item is drawn small and dim, a clear one bright. A marker that

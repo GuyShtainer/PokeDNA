@@ -1039,7 +1039,9 @@ static void gbmk2_emblem(const char* const art[8], COLOR fill, int x0, int y0, i
 /* Draws the visible markers on the framebuffer after the shell flush. A person, trainer or ball whose flag is set is NOT drawn
  * (the hide rule); a taken hidden item is drawn small and dim, a clear one bright. A marker under the HUD text is skipped. */
 /* The hide rule, shared by the drawing and the glove's hover colour (B522-F): everything but a hidden item is gone once toggled. */
-static bool gbmk2_drawn(const GbMk2* m) { return !(m->gone && m->kind != GBMK2_HIDDEN); }
+static bool gbmk2_drawn(const GbMk2* m) {
+  return !(m->gone && m->kind != GBMK2_HIDDEN);
+}
 static void gbmk2_draw(const GbMap2State* st, const GbMk2Buf* b) {
   int hcols = 0;
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
