@@ -12,8 +12,14 @@ fi
 if [ "$(git -C "$root" branch --show-current)" = "main" ] && [ -f "$proj/tools/status_check.py" ]; then
   (cd "$proj" && python3 -I tools/status_check.py) || { echo "pre-commit: status_check failed (move the item files, rerun mkprogress)" >&2; exit 1; }
 fi
-# A repo without tools/public_check.sh skips this step; run it only where it exists.
-if [ -x "$root/tools/public_check.sh" ]; then
-  exec "$root/tools/public_check.sh"
+# The public repo MUST have tools/public_check.sh: a missing script fails the commit loudly
+# (it used to be skipped silently, so the check did not exist for months). The private
+# nested docs/ repo (proj != root) is not published and skips it.
+if [ "$proj" = "$root" ]; then
+  if [ ! -x "$root/tools/public_check.sh" ]; then
+    echo "pre-commit: tools/public_check.sh is missing or not executable -- refusing to commit" >&2
+    exit 1
+  fi
+  "$root/tools/public_check.sh" || exit 1
 fi
 exit 0
