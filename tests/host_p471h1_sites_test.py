@@ -91,7 +91,8 @@ def check_all(gen12, pcl, ip):
     rd = body(pcl, "pcl_read")
     need("ip_entry_ok(" in rd, "pcl_read does not validate entries with ip_entry_ok")
     # P471 BFIX-A F2: only FR_NO_FILE / FR_NO_PATH from a f_stat BEFORE the read mean "empty"; an open error is a failure
-    need("f_stat(ITEM_PARCEL_PATH" in rd and "FR_NO_FILE" in rd and "FR_NO_PATH" in rd and "return 1" in rd,
+    need(re.search(r"rp\s*=\s*ITEM_PARCEL_PATH\s*;", rd) is not None and re.search(r"f_stat\(\s*rp\s*,", rd) is not None
+         and "FR_NO_FILE" in rd and "FR_NO_PATH" in rd and "return 1" in rd,
          "pcl_read: an absent file is no longer an empty parcel (f_stat + FR_NO_FILE/FR_NO_PATH)")
     need(rd.find("f_stat(") < rd.find("sf_read_full("), "pcl_read: the f_stat does not precede the read")
     need("SF_ERR_OPEN" not in rd and "if (st != SF_OK) return -1;" in rd, "pcl_read: an open error reads as an empty parcel again")
@@ -126,7 +127,7 @@ def main():
         ("reader skips ip_entry_ok", lambda g, p, i: (g, p.replace("ip_entry_ok(&e)", "1"), i)),
         ("writer unlinks the older .bad", lambda g, p, i: (g, p.replace("FRESULT rr = FR_DENIED;", 'FRESULT rr = FR_DENIED; f_unlink(ITEM_PARCEL_PATH ".bad");', 1), i)),
         ("reader maps an open error to empty", lambda g, p, i: (g, p.replace("if (st != SF_OK) return -1;", "if (st == SF_ERR_OPEN) return 1;\n  if (st != SF_OK) return -1;", 1), i)),
-        ("reader drops the f_stat gate", lambda g, p, i: (g, p.replace("f_stat(", "f_statx("), i)),  # B529: pcl_read stats twice; drop all
+        ("reader drops the f_stat gate", lambda g, p, i: (g, p.replace("f_stat(rp", "f_statx(rp", 1), i)),
         ("ip_entry_ok accepts two bits", lambda g, p, i: (g, p, i.replace("(d & (uint8_t)(d - 1u)) != 0", "0"))),
         ("ip_entry_ok accepts item 0", lambda g, p, i: (g, p, i.replace("e->item == 0", "0"))),
     ]
