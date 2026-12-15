@@ -44,6 +44,8 @@ bool    dc_remove(uint8_t* sb1, PkGame g, int cat, int i);
 
 /* Fills out[] with the placed ids (room entries first, then the base), returns the count (<= 28). */
 int     dc_placed_list(const uint8_t* sb1, PkGame g, uint8_t out[DC_PLACED_MAX]);
+/* Count of non-zero placed bytes outside 1..120 (skipped by the list and by put-away, never modified). */
+int     dc_placed_bad(const uint8_t* sb1, PkGame g);
 /* Clears the placed_idx-th entry of dc_placed_list and its position byte. Inventory unchanged. */
 bool    dc_put_away(uint8_t* sb1, PkGame g, int placed_idx);
 

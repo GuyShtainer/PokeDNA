@@ -82,7 +82,20 @@ static void crafted(PkGame g, unsigned room, unsigned base) {
   CHECK(dc_put_away(sb1, g, 0) && sb1[room + 2] == 0 && sb1[room + 12 + 2] == 0, "room id+pos cleared");
   CHECK(!dc_put_away(sb1, g, 0) && dc_placed_list(sb1, g, pl) == 0, "nothing left");
   CHECK(dc_add(sb1, g, 0, 5) && dc_remove(sb1, g, 0, 0) && dc_used(sb1, g, 0) == 0, "add/remove round trip");
+  /* B531: out-of-range placed bytes are skipped consistently and never modified */
+  sb1[room + 1] = 121; sb1[room + 12 + 1] = 0x55;             /* room: id 121 (invalid) */
+  sb1[room + 3] = 0x21; sb1[room + 12 + 3] = 0x66;
+  sb1[base + 0x12 + 2] = 0xFF; sb1[base + 0x22 + 2] = 0x44;   /* base: id 255 (invalid) */
+  sb1[base + 0x12 + 4] = 0x20;
+  CHECK(dc_placed_list(sb1, g, pl) == 2 && pl[0] == 0x21 && pl[1] == 0x20, "list skips ids > 120");
+  CHECK(dc_placed_bad(sb1, g) == 2, "bad count");
+  CHECK(dc_put_away(sb1, g, 0) && sb1[room + 3] == 0 && sb1[room + 1] == 121 && sb1[room + 12 + 1] == 0x55,
+        "put away idx0 hits the valid entry, invalid untouched");
+  CHECK(dc_put_away(sb1, g, 0) && sb1[base + 0x12 + 4] == 0 && sb1[base + 0x12 + 2] == 0xFF && sb1[base + 0x22 + 2] == 0x44,
+        "next valid entry, invalid base untouched");
+  CHECK(!dc_put_away(sb1, g, 0) && dc_placed_list(sb1, g, pl) == 0 && dc_placed_bad(sb1, g) == 2, "only invalid left: refused");
 }
+
 
 int main(int argc, char** argv) {
   static uint8_t save[G3_SAVE_FILE_SIZE], sb1[G3_SAVEBLOCK1_BYTES];
