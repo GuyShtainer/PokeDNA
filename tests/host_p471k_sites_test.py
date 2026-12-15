@@ -44,8 +44,8 @@ def latch_polled(t):
     return (rf.count("rp_sample();") >= 4 and "s_rp_latch = 0" in rf
             and "key_hit(KEY_FULL) | s_rp_latch" in t and "s_rp_latch = 0;" in t.split("key_hit(KEY_FULL) | s_rp_latch", 1)[1][:40]
             and "REG_KEYINPUT" in func_body(t, "rp_edges")
-            and "~key_curr_state()" in func_body(t, "rp_sample")
-            and "~key_curr_state()" not in func_body(t, "rp_sample_polled")
+            and "~((u16)key_curr_state() & s_rp_cont)" in func_body(t, "rp_sample")   # B540-fix1: only keys held CONTINUOUSLY are masked
+            and "key_curr_state()" not in func_body(t, "rp_sample_polled")
             and t.count("s_vsync(); rp_sample_polled();") == 2)
 
 
@@ -68,7 +68,7 @@ pin("render_full's wallpaper/stage polls remain (second mutant: strip render_ful
                .replace("  rp_sample();\n  artless_cells();\n  rp_sample();\n", "  artless_cells();\n", 1)
                .replace("  rp_sample();                  /* the cell passes above are the long ones; banner/footer below are short */\n", "", 1))
 pin("rp_sample masks keys tonc already saw down (modal dismiss press is not re-latched)", latch_polled,
-    lambda t: t.replace("rp_edges() & (u16)~key_curr_state()", "rp_edges()", 1))
+    lambda t: t.replace("(e & (u16)~((u16)key_curr_state() & s_rp_cont))", "e", 1))
 pin("the place-anim samples use the unmasked rp_sample_polled", latch_polled,
     lambda t: t.replace("s_vsync(); rp_sample_polled();", "s_vsync(); rp_sample();"))
 pin("gbpc_restore_up has no SAVENOW / app_xfer_save_now and uses the GB SAVE FIRST lines", restore_up_clean,
