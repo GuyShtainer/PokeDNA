@@ -277,9 +277,9 @@ void ui_icon_scaled(int x, int y, int dw, int dh, const u16* src32);
  * time from the colour icon (cheap shift-only luma). */
 void ui_icon_scaled_grey(int x, int y, int dw, int dh, const u16* src32);
 
-/* Tiny ~9×9 Poké Ball glyph (the Pokedex "caught" marker) with top-left at (x,y).
+/* Tiny 11x11 DNA-helix glyph (the Pokedex "caught" marker) with top-left at (x,y).
  * Procedural — no asset, one shared draw reused on every caught cell. */
-void ui_pokeball(int x, int y);
+void ui_caught_mark(int x, int y);
 
 /* Flicker-free sprite blit: composes each row (sprite over a SOLID `bg` colour) in
  * a buffer and word-copies it to VRAM in one pass (memcpy32, not DMA — see this

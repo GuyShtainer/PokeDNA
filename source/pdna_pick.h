@@ -116,7 +116,7 @@ typedef struct { DexGetOrd getord; DexSetOrd setord; DexRawGet rawget; DexRawPut
 /* Run the Pokedex screen. Three views (Grid / List / by-Type), the species-grid
  * filters (Gen/type/legendary) + a caught/seen/unseen status filter + name search,
  * and per-state sprite rendering (greyscale unseen, colour seen, colour+bob caught
- * with a Poke-Ball marker). A opens the entry's DETAIL view (BACKLOG #203: portrait, name, No., status; L/R prev/next, B back) and inside it, when `can_edit`, A cycles a species unseen->seen->caught;
+ * with a DNA-helix marker). A opens the entry's DETAIL view (BACKLOG #203: portrait, name, No., status; L/R prev/next, B back) and inside it, when `can_edit`, A cycles a species unseen->seen->caught;
  * a "Mark all" bulk op is offered. Returns true iff any dex state changed (so
  * the caller can offer to save). */
 bool pdna_dex_screen(DexGetState get, DexSetState set,

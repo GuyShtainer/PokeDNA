@@ -581,7 +581,7 @@ uint16_t pick_species(uint16_t current) {
 /* ===================== Pokedex viewer / editor ========================= */
 /* HGSS-style Pokedex on top of the same species grid + filters. Per-state render:
  * UNSEEN greyscale, SEEN full-colour static, CAUGHT full-colour + a 2-frame bob
- * (all caught cells share one frame counter so they bob in unison) and a Poke-Ball
+ * (all caught cells share one frame counter so they bob in unison) and a DNA-helix
  * corner marker. A cycles a species unseen->seen->caught (Omega-only edit). Three
  * views (L/R), the gen/type/legendary filter + caught-status filter + name search
  * (START / SELECT). Reuses g_list + build_species: no new EWRAM. */
@@ -860,7 +860,7 @@ static void dex_declare_page(bool grid, int top, int vis) {
 }
 
 /* one grid/type cell at the icon origin: greyscale unseen, colour seen,
- * colour-at-frame-`bob` + Poke-Ball caught. */
+ * colour-at-frame-`bob` + helix caught-mark. */
 static void dex_cell_grid(int x, int y, uint16_t in, int bob) {
   int st = dstate(in);
   /* BACKLOG #124: the GB-session override, seen/caught cells only (st==0 keeps the
@@ -869,18 +869,18 @@ static void dex_cell_grid(int x, int y, uint16_t in, int bob) {
    * an unseen one). A `false` return (ROM not registered right now, stack too
    * shallow, species not servable) falls straight through to the unchanged path. */
   if (st != 0 && dex_cell_art_call(pk_national_no(in), x, y, 32, 32)) {
-    if (st == 2) ui_pokeball(x + 21, y + 21);
+    if (st == 2) ui_caught_mark(x + 21, y + 21);
     return;
   }
   if (!mon_icon_for(in)) {                                   /* art-free build */
     ui_name_chip(x, y + 9, 32, 13, UI_PANEL, st == 0 ? UI_DIM : UI_TEXT,
                  st == 0 ? "?" : pk_species_name(in));
-    if (st == 2) ui_pokeball(x + 21, y + 21);
+    if (st == 2) ui_caught_mark(x + 21, y + 21);
     return;
   }
   if (st == 0)      ui_icon_scaled_grey(x, y, 32, 32, mon_icon_for(in));
   else if (st == 1) ui_icon_scaled(x, y, 32, 32, mon_icon_for(in));
-  else { ui_icon_scaled(x, y, 32, 32, mon_icon_for_frame(in, (uint8_t)bob)); ui_pokeball(x + 21, y + 21); }
+  else { ui_icon_scaled(x, y, 32, 32, mon_icon_for_frame(in, (uint8_t)bob)); ui_caught_mark(x + 21, y + 21); }
 }
 
 /* BACKLOG #404: ONE ROM open + table validation for the whole dex PAGE pass, not one per
@@ -1366,7 +1366,7 @@ bool pdna_dex_screen(DexGetState get, DexSetState set,
           int x = x0 + (i % cols) * cw, y = y0 + (i / cols) * ch;
           { const uint16_t* ic = mon_icon_for_frame(in, (uint8_t)bob);
             if (ic) ui_blit_over(x, y, 32, 32, ic, UI_BG); }   /* art-free: static cell stays */
-          ui_pokeball(x + 21, y + 21);
+          ui_caught_mark(x + 21, y + 21);
           if (top + i == sel) m3_frame(x - 1, y - 1, x + 32, y + 32, UI_SELTEXT);
         }
         perf_rep_end(PERF_REP_BOB);

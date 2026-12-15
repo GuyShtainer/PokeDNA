@@ -233,31 +233,34 @@ void ui_icon_scaled_grey(int x, int y, int dw, int dh, const u16* src32) {
   rumble_io_resume();
 }
 
-/* 11×11 Poké Ball (region codes: 0 transparent, 1 black outline/band, 2 red top,
- * 3 white bottom, 4 white centre button). A proper ball — red dome, black equator
- * band, white bottom, small centre button. One shared procedural glyph. */
-void ui_pokeball(int x, int y) {
-  static const char B[11][12] = {
-    "...11111...",
-    "..1222221..",
-    ".122222221.",
-    "12222222221",
-    "12221112221",
-    "11111411111",
-    "13331113331",
-    "13333333331",
-    ".133333331.",
-    "..1333331..",
-    "...11111...",
+/* 11x11 DNA-helix emblem (the Pokedex "caught" marker). Region codes: '.' transparent,
+ * '1' dark outline, 'a' cyan strand (UI_TITLE), 'b' orange strand (UI_PTY_CURSOR),
+ * 'r' base-pair rung (UI_TEXT). One shared procedural glyph. */
+void ui_caught_mark(int x, int y) {
+  static const char H[11][12] = {
+    "..1a1.1b1..",
+    ".1a11111b1.",
+    ".1arrrrrb1.",
+    "..1a111b1..",
+    "...1a1b1...",
+    "....1b1....",
+    "...1b1a1...",
+    "..1b111a1..",
+    ".1brrrrra1.",
+    ".1b11111a1.",
+    "..1b1.1a1..",
   };
-  const u16 OUT = RGB15(1, 1, 2), RED = RGB15(28, 4, 4),
-            WHT = RGB15(30, 30, 31), BTN = RGB15(31, 31, 31);
+  const u16 OUT = RGB15(1, 1, 2);
   for (int j = 0; j < 11; j++)
     for (int i = 0; i < 11; i++) {
-      char c = B[j][i];
-      u16 col; switch (c) { case '1': col = OUT; break; case '2': col = RED; break;
-                            case '3': col = WHT; break; case '4': col = BTN; break;
-                            default: continue; }
+      u16 col;
+      switch (H[j][i]) {
+        case '1': col = OUT; break;
+        case 'a': col = UI_TITLE; break;
+        case 'b': col = UI_PTY_CURSOR; break;
+        case 'r': col = UI_TEXT; break;
+        default: continue;
+      }
       m3_plot(x + i, y + j, col);
     }
 }
