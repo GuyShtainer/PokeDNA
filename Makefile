@@ -662,6 +662,7 @@ delta-gb: loc-layout    # 'delta' fused with Red/Gold/Crystal (ROM+save) + Emera
 artless:               # hardware build WITHOUT the generated/git-ignored art -> PokeDNA-artless.gba
 	@$(MAKE) PDNA_ARTLESS=1 rebuild
 	@./tools/check_no_desc_text.sh PokeDNA-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
+	@python3 -I tools/check_linked_objects.py build-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
 	@echo ""
 	@echo "  PokeDNA-artless.gba built — weak fallbacks in source/art_fallbacks.c (+ the"
 	@echo "  PDNA_*_ART_COMPILED / PDNA_NO_DAYCARE_BG gates) stand in for every generated"
@@ -672,12 +673,14 @@ artless:               # hardware build WITHOUT the generated/git-ignored art ->
 delta-artless:         # emulator build, no compiled art (composes 'delta' + 'artless')
 	@$(MAKE) PDNA_TARGET=delta PDNA_ARTLESS=1 rebuild
 	@./tools/check_no_desc_text.sh pokedna-delta-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
+	@python3 -I tools/check_linked_objects.py build-delta-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
 	@echo ""
 	@echo "  pokedna-delta-artless.gba built. Same save rules as 'delta' above."
 
 sd-artless:            # SD-streaming build, no compiled art (composes 'sd' + 'artless')
 	@$(MAKE) PDNA_TARGET=sd PDNA_ARTLESS=1 rebuild
 	@./tools/check_no_desc_text.sh PokeDNA-SD-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
+	@python3 -I tools/check_linked_objects.py build-sd-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
 	@echo ""
 	@echo "  PokeDNA-SD-artless.gba built."
 
