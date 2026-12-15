@@ -44,11 +44,11 @@
  *     FireRed    0x083D2C5C            0x083CE860
  *     LeafGreen  0x083D2A28            0x083CE62C
  *
- * Ruby/Sapphire ship a DIFFERENT glove (pokeruby's own hand_cursor.png -- DESIGN.md's
- * own honest gap): searching both dumps for Emerald's exact 2,048 B sheet gets ZERO
- * hits, confirmed, not assumed. Not pinned; rom_hand_open() fails closed there, the
- * same "an address nobody verified is worse than no feature" posture rom_itemart.c
- * and rom_map.c already apply to their own unpinned revisions.
+ * Ruby (AXVE rev2) and Sapphire (AXPE rev1) ship a DIFFERENT drawing with different
+ * palette indices, so Emerald's bytes do not match; B522-G pinned them by shape (see
+ * rom_hand.c: Ruby sheet 0x083BB364 / pal 0x083BB324, Sapphire 0x083BB3C0 / 0x083BB380).
+ * Any other revision still fails closed, the same "an address nobody verified is worse
+ * than no feature" posture rom_itemart.c and rom_map.c apply to their own unpinned ones.
  *
  * ---- pose order -------------------------------------------------------------
  * The sheet is exactly 32 px wide, so its natural row-major tile order IS the GBA 1D
@@ -133,5 +133,11 @@ int rom_hand_frame(const RomHand* rh, uint8_t frame, uint8_t dst[ROM_HAND_FRAME_
 /* 16 raw RGB15 palette entries, slot 0 transparent (the format pal_obj_mem wants
  * directly -- no expansion needed). Returns 1, or 0 (dst undefined) on failure. */
 int rom_hand_pal(const RomHand* rh, uint16_t dst[16]);
+
+/* Per-pin glove anchor (B522-G): the (dx,dy) the raw pose `frame` is shifted up-left
+ * by so the CURSOR fingertip lands at sprite-local (3,19). Looked up by the opened
+ * sheet address, so RomHand needs no extra field (no EWRAM growth). An unopened
+ * handle or bad frame yields 0,0. Either out pointer may be NULL. */
+void rom_hand_anchor(const RomHand* rh, int frame, int* dx, int* dy);
 
 #endif /* ROM_HAND_H */

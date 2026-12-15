@@ -612,12 +612,7 @@ void boxoam_rom_hand(const RomHand* rh) {
  * compiled-art coordinates and nothing else. hand_xy() stays the single source of
  * truth for WHERE the hand goes; this table is the only place that knows the sheet
  * itself needs correcting before it gets there. */
-static const struct { uint8_t dx, dy; } k_hand_anchor[ROM_HAND_FRAMES] = {
-  [ROM_HAND_FRAME_CURSOR] = { 7, 4 },
-  [ROM_HAND_FRAME_BOUNCE] = { 8, 5 },
-  [ROM_HAND_FRAME_REACH]  = { 4, 6 },
-  [ROM_HAND_FRAME_GRAB]   = { 7, 7 },
-};
+/* The per-pose anchor table now lives with the pin table: rom_hand_anchor() (B522-G). */
 
 /* One raw 4bpp pixel out of a 512 B 32x32 1D-tile-order frame (4x4 tiles, row-major)
  * -- same layout rom_hand.c's internal frame_px() decodes, duplicated here (that
@@ -657,7 +652,7 @@ static void hand_anchor_shift(uint8_t* buf, int dx, int dy) {
 }
 
 /* Read one verified 512 B pose off the ROM into s_stage, re-anchor it to the
- * compiled-art crop (see k_hand_anchor above -- MUST-FIX 1), and DMA it straight to
+ * compiled-art crop (see rom_hand_anchor -- MUST-FIX 1), and DMA it straight to
  * `tid` (no extra verify at the upload step -- rom_hand_frame already fetched-twice-
  * and-compared, same "already verified RAM" contract upload_icon()'s from_rom=1 path
  * relies on for the icon-streaming rung). Returns 1 on success, 0 (nothing uploaded,
@@ -667,7 +662,9 @@ static int load_rom_hand_frame(int tid, uint8_t frame) {
   rumble_io_suspend();
   int ok = rom_hand_frame(s_romhand, frame, (uint8_t*)s_stage);
   if (!ok) { rumble_io_resume(); log_line("hand: rom frame %d unstable/unavailable", frame); return 0; }
-  hand_anchor_shift((uint8_t*)s_stage, k_hand_anchor[frame].dx, k_hand_anchor[frame].dy);
+  int adx, ady;
+  rom_hand_anchor(s_romhand, frame, &adx, &ady);
+  hand_anchor_shift((uint8_t*)s_stage, adx, ady);
   upload_tiles(tid, s_stage, ROM_HAND_FRAME_BYTES);  /* ROM/VRAM within bracket */
   rumble_io_resume();
   return 1;

@@ -16,30 +16,38 @@
 /* ---- per-revision pinned addresses -------------------------------------------
  *
  * Every row here was VERIFIED against Guy's own dump (gba-toolkit/roms/), not
- * transcribed from DESIGN.md's draft: the sheet bytes were memcmp'd identical across
- * all three games, and LeafGreen's palette (DESIGN.md flagged it "not probed") was
- * independently located by searching its image for the 32 raw bytes FireRed's
- * palette resolves to — exactly one hit, at the address below. See rom_hand.h's
- * header comment for the full method.
+ * transcribed from DESIGN.md's draft. Emerald/FireRed/LeafGreen: the sheet bytes were
+ * memcmp'd identical across all three games, and LeafGreen's palette was located by
+ * searching its image for the 32 raw bytes FireRed's palette resolves to (one hit).
  *
- * MISSING ON PURPOSE: Ruby AXVE / Sapphire AXPE. R/S ship a DIFFERENT glove
- * (pokeruby's own hand_cursor.png); searching both dumps for this exact sheet gets
- * zero hits — confirmed, not assumed. rom_map.c's precedent stands: an address
- * nobody verified is worse than no feature, so R/S fail closed here rather than
- * guess at a different asset's location. Adding pokeruby's glove later is a fresh
- * shape scan, not a copy of this table. */
+ * Ruby AXVE rev2 / Sapphire AXPE rev1 (B522-G): their glove is a DIFFERENT drawing
+ * (pokeruby's hand_cursor) with different palette indices, so it is found by SHAPE,
+ * not by Emerald's bytes: the 2,048 B sheet's four per-pose opaque masks equal
+ * Emerald's mask-for-mask (so the anchors below are Emerald's), each sheet occurs
+ * exactly once in its ROM, and its 32 B palette sits 0x40 bytes before the sheet
+ * (the second 32 B block there is an alternate palette with bit 15 set; not used).
+ * Addresses only -- no pixels are held in the repo.
+ *
+ * anchor[frame] = the (dx,dy) that box_oam's load_rom_hand_frame shifts the raw pose
+ * up-left by so the CURSOR fingertip lands at sprite-local (3,19) (see box_oam.h
+ * BOXOAM_GLOVE_TIP_X/Y). Emerald/FRLG: the numbers calibrated against the compiled
+ * art (brute-force 1024/1024 mask match, 2026-08-20); R/S: the masks are identical
+ * so the numbers are identical. */
 typedef struct {
   const char* code;    /* 4-char game code at 0xAC */
   uint8_t     version; /* revision byte at 0xBC    */
   uint32_t    sheet;
   uint32_t    pal;
+  uint8_t     anchor[ROM_HAND_FRAMES][2];   /* {dx,dy} per pose */
 } RomHandPin;
 
 static const RomHandPin k_pins[] = {
-  /*  code   rev  sheet        palette    */
-  { "BPEE", 0, 0x0857B118, 0x085724D4 },   /* Emerald   */
-  { "BPRE", 1, 0x083D2C5C, 0x083CE860 },   /* FireRed   */
-  { "BPGE", 0, 0x083D2A28, 0x083CE62C },   /* LeafGreen */
+  /*  code   rev  sheet        palette       anchor CURSOR  BOUNCE  REACH  GRAB */
+  { "BPEE", 0, 0x0857B118, 0x085724D4, { {7,4}, {8,5}, {4,6}, {7,7} } },   /* Emerald   */
+  { "BPRE", 1, 0x083D2C5C, 0x083CE860, { {7,4}, {8,5}, {4,6}, {7,7} } },   /* FireRed   */
+  { "BPGE", 0, 0x083D2A28, 0x083CE62C, { {7,4}, {8,5}, {4,6}, {7,7} } },   /* LeafGreen */
+  { "AXVE", 2, 0x083BB364, 0x083BB324, { {7,4}, {8,5}, {4,6}, {7,7} } },   /* Ruby      */
+  { "AXPE", 1, 0x083BB3C0, 0x083BB380, { {7,4}, {8,5}, {4,6}, {7,7} } },   /* Sapphire  */
 };
 #define K_NPINS ((int)(sizeof k_pins / sizeof k_pins[0]))
 
@@ -109,7 +117,7 @@ int rom_hand_open(RomHand* rh, const RomCtx* rc) {
     if (memcmp(k_pins[i].code, rc->code, 4) == 0 && k_pins[i].version == rc->version) {
       pin = &k_pins[i]; break;
     }
-  if (!pin) return 0;                   /* unpinned revision (incl. Ruby/Sapphire) */
+  if (!pin) return 0;                   /* unpinned revision */
 
   if (!ptr_ok(rc, pin->sheet, ROM_HAND_FRAMES * ROM_HAND_FRAME_BYTES) ||
       !ptr_ok(rc, pin->pal, 32)) return 0;
@@ -124,6 +132,16 @@ int rom_hand_open(RomHand* rh, const RomCtx* rc) {
 void rom_hand_set_verify(RomHand* rh, int on) { if (rh) rh->verify = on ? 1 : 0; }
 
 int rom_hand_have(const RomHand* rh) { return (rh && rh->ok) ? 1 : 0; }
+
+void rom_hand_anchor(const RomHand* rh, int frame, int* dx, int* dy) {
+  int ax = 0, ay = 0;
+  if (rom_hand_have(rh) && frame >= 0 && frame < ROM_HAND_FRAMES) {
+    for (int i = 0; i < K_NPINS; i++)
+      if (k_pins[i].sheet == rh->sheet) { ax = k_pins[i].anchor[frame][0]; ay = k_pins[i].anchor[frame][1]; break; }
+  }
+  if (dx) *dx = ax;
+  if (dy) *dy = ay;
+}
 
 int rom_hand_frame(const RomHand* rh, uint8_t frame, uint8_t dst[ROM_HAND_FRAME_BYTES]) {
   if (!rom_hand_have(rh) || !dst || frame >= ROM_HAND_FRAMES) return 0;
