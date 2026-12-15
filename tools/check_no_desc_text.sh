@@ -97,7 +97,8 @@ fi
 # 2026-12-14 B520 lane A (twin suffixes, name slide, Emerald rival overrides, bounded map-list copies) + B519 lane B (~440 B): all code, no art; Guy's size-cap rule. Lane A artless 1,119,048 B + ~440 (lane B) + 2,048 rounded up to 1,000: 1119000 -> 1122000 (recheck on the merged image).
 # 2026-12-15 B540 undo mode (marker core + screen + hooks, ~3.3 KB, all code, no art; rules.md:31, Guy 2026-12-07: art-leak tripwire, not a load limit): 1122000 -> 1126000. The merge recomputes merged image + 2,048 rounded up to 1,000.
 # 2026-12-15 B522 E/F/G + B540 core merge (map gloves, ROM-glove pins, undo mode; all code, no art; rules.md:31): merged image 1,126,416 B + 2,048, rounded up to 1,000: 1126000 -> 1129000.
-MAX_GBA_BYTES=1129000
+# 2026-12-15 B524-H2 (map readers fused-first in every build; code only, no art): artless 1,129,060 B (main 1,120,572, +8,488), +2 KB, rounded up: 1129000 -> 1133000.
+MAX_GBA_BYTES=1133000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

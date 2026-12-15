@@ -124,8 +124,8 @@ check(re.search(r"\bGb1XBuild\s+\w+\s*[;=\[]", outside) is None and re.search(r"
 check(re.search(r"\bGb1XMem\s+\w+\s*[;=\[]", outside) is None and "static Gb1XMem" not in src and "(Gb1XMem*)(void*)tail" in xwrap,
       "Gb1XMem itself is never a stack local or a static: it is the arena-tail cast (P472-W5A F5)")
 check("_Static_assert(sizeof(Gb1XMem) <= GB12_ARENA_TAIL_SLACK" in src, "Gb1XMem is compile-time checked against the arena tail slack")
-check("gb1xwarp_build(&m->g, &m->x, p->map_id" in xbuild and xbuild.count("gb1xwarp_build(") == 2 and "f_close(&fil);" in xbuild,
-      "the build runs for the pick's map on both the SD and the fused ROM, and the file is closed before any dialog")
+check("gb1xwarp_build(&m->g, &m->x, p->map_id" in xbuild and xbuild.count("gb1xwarp_build(") == 1 and "gbmap_rom_close(&rom);" in xbuild,
+      "the build runs for the pick's map through the one fused-or-SD reader, and the ROM is closed before any dialog (B524-H2)")
 check(before(xrun, "gbmap_xbuild(s, p, m)", "GB1X_FLAG_LASTMAP_UNKNOWN") and before(xrun, "GB1X_FLAG_LASTMAP_UNKNOWN", "PDNA_GBMAP_XCONFIRM_TITLE")
       and before(xrun, "PDNA_GBMAP_XCONFIRM_TITLE", "gb1xwarp_apply(") and xrun.count("gb1xwarp_apply(") == 1,
       "build, then the LASTMAP warning, then the confirm, then the ONE apply")

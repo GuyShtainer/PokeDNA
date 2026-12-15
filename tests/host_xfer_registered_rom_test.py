@@ -55,15 +55,14 @@ def func(text: str, sig: str) -> str:
 
 
 def arm(body: str) -> str:
-    sd = body[body.index("#else"):]
+    sd = body[max(body.find("#else"), 0):]   # B524-H2: no #else any more (one SD arm after the fused one)
     reg = sd.find("app_gb_rom_path(GB_GEN1)")
     base = sd.find("gb_rom_base_path()")
     return sd[reg:base] if 0 <= reg < base else ""
 
 
 def verdicts(body: str) -> tuple[bool, bool, bool]:
-    else_i = body.index("#else")
-    sd = body[else_i:]
+    sd = body[max(body.find("#else"), 0):]   # B524-H2: no #else any more
     reg = sd.find("app_gb_rom_path(GB_GEN1)")
     base = sd.find("gb_rom_base_path()")
     open_ = sd.find("GB_ROM_GEN1", reg) if reg >= 0 else -1

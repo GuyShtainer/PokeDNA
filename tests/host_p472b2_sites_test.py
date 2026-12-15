@@ -116,8 +116,8 @@ check(re.search(r"\bGb2XBuild\s+\w+\s*[;=\[]", cut) is None and re.search(r"\bGb
 check(re.search(r"\bGb2XMem\s+\w+\s*[;=\[]", cut) is None and "static Gb2XMem" not in src and "(Gb2XMem*)(void*)tail" in xwrap,
       "Gb2XMem-as-stack-local: Gb2XMem itself is never a stack local or a static: it is the arena-tail cast (P472-W5A F5)")
 check("_Static_assert(sizeof(Gb2XMem) <= 23712u" in src, "Gb2XMem is compile-time checked against the arena tail slack")
-check(xbuild.count("gb2xwarp_build(&m->g, game, p->group, p->number") == 2 and "f_close(&fil);" in xbuild,
-      "the build runs for the pick's map on both the SD and the fused ROM, and the file is closed before any dialog")
+check(xbuild.count("gb2xwarp_build(&m->g, game, p->group, p->number") == 1 and "gbmap2_rom_close(&rom);" in xbuild,
+      "the build runs for the pick's map through the one fused-or-SD reader, and the ROM is closed before any dialog (B524-H2)")
 check(before(xrun, "gbmap2_xbuild(s, p, m, cache)", "m->build.accept =") and before(xrun, "m->build.accept =", "PDNA_GBMAP_XCONFIRM_TITLE")
       and before(xrun, "PDNA_GBMAP_XCONFIRM_TITLE", "gb2xwarp_apply(") and xrun.count("gb2xwarp_apply(") == 1,
       "build, then the confirm, then the ONE apply")
