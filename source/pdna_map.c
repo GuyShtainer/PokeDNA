@@ -2186,6 +2186,18 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       /* Recomputed, NOT the cached `in_region`: that is sampled at the top of the loop, so
        * on the very iteration a zoom change happens it still holds the OLD level and the
        * HUD would paint tile data over a region map until something else dirtied it. */
+      /* B522-E: the glove is orange while the cursor is on something START acts on (a door/warp,
+       * a secret-base entrance, an NPC or item ball, a hidden-item marker) and white on bare
+       * ground or while carrying. Signs and dive/surface are excluded on purpose: a sign has no
+       * lookup the map keeps (it is only a metatile behaviour) and dive is offered from every
+       * tile, so orange there would be orange everywhere. Once per HUD recompute = once per
+       * cursor move (hud_dirty is set on every move/carry/zoom/map switch), never per frame. */
+      if (v->zoom <= MGFX_ZOOM_TILE_MAX) {
+        uint16_t hvf = 0;
+        moam_hover(!v->carrying &&
+                   (warp_at(v->cx, v->cy) || sb_entrance_at(v->cx, v->cy) ||
+                    moam_npc_at(v->cx, v->cy) != 0 || moam_marker_at(v->cx, v->cy, &hvf)));
+      }
       if (v->zoom > MGFX_ZOOM_TILE_MAX) {
         /* On the region map the cursor and the tile data mean nothing; what is useful is
          * which section you are looking at and how to get back. */
