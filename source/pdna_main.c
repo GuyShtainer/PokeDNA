@@ -3789,6 +3789,12 @@ static void app_icon_rom_open(void) {
      * which stay nested inside that gate, are reachable for them too. */
     rom_chrome_open(&s_romchrome, &s_iconrom_ctx);
     pdna_trainer_set_romchrome(&s_romchrome);
+#if !PDNA_HAND_ART_COMPILED
+    /* B522-G: the glove opens on rom_open's success alone, NOT nested under rom_mon_open --
+     * a ROM whose mon tables fail (or an unpinned R/S) still serves a pinned glove. */
+    rom_hand_open(&s_romhand, &s_iconrom_ctx);               /* Phase 3 (ROM-art): the glove */
+    boxoam_rom_hand(&s_romhand);
+#endif
     pdna_bag_set_romchrome(&s_romchrome);
     if (rom_mon_open(&s_iconrom, &s_iconrom_ctx)) {
       boxoam_rom_icons(&s_iconrom, 1);           /* fused_rom_read: cart-space memcpy, cheap */
@@ -3802,10 +3808,6 @@ static void app_icon_rom_open(void) {
       pdna_origin_art_set_romsprite(&s_romsprite);
       rom_itemart_open(&s_romitemart, &s_iconrom_ctx);
       rom_wallpaper_open(&s_romwallpaper, &s_iconrom_ctx);   /* Phase 4 (ROM-art) */
-#if !PDNA_HAND_ART_COMPILED
-      rom_hand_open(&s_romhand, &s_iconrom_ctx);             /* Phase 3 (ROM-art): the glove */
-      boxoam_rom_hand(&s_romhand);
-#endif
       log_line("icons: streaming from fused %s rev%u", rom_kind_name(s_iconrom_ctx.kind),
                s_iconrom_ctx.version);
       app_icon_cache_resolve(&s_iconrom_ctx, false); /* boot path: shallow (size-only) check */
@@ -3887,6 +3889,11 @@ static void app_icon_rom_open(void) {
       rom_chrome_open(&s_romchrome, &s_iconrom_ctx);
       pdna_trainer_set_romchrome(&s_romchrome);
       pdna_bag_set_romchrome(&s_romchrome);
+#if !PDNA_HAND_ART_COMPILED
+      /* B522-G: not nested under rom_mon_open (see the fused branch). */
+      rom_hand_open(&s_romhand, &s_iconrom_ctx);              /* Phase 3 (ROM-art): the glove */
+      boxoam_rom_hand(&s_romhand);
+#endif
       if (rom_mon_open(&s_iconrom, &s_iconrom_ctx)) {
         boxoam_rom_icons(&s_iconrom, 0);         /* iconrom_fatfs_read: real SD I/O, not cheap */
         art_fallbacks_set_rommon(&s_iconrom);    /* Phase 1.5: dex/party/picker ROM rung */
@@ -3895,10 +3902,6 @@ static void app_icon_rom_open(void) {
         pdna_origin_art_set_romsprite(&s_romsprite);
         rom_itemart_open(&s_romitemart, &s_iconrom_ctx);
         rom_wallpaper_open(&s_romwallpaper, &s_iconrom_ctx);    /* Phase 4 (ROM-art) */
-#if !PDNA_HAND_ART_COMPILED
-        rom_hand_open(&s_romhand, &s_iconrom_ctx);              /* Phase 3 (ROM-art): the glove */
-        boxoam_rom_hand(&s_romhand);
-#endif
         log_line("icons: streaming from SD %s (%s) %lu B", path,
                  rom_kind_name(s_iconrom_ctx.kind), (unsigned long)sz);
         icon_open_key_arm(order[i], want_game);         /* P452-B2: the next open may skip */
@@ -3916,6 +3919,10 @@ static void app_icon_rom_open(void) {
       }
     }
     f_close(&s_iconrom_fil); s_iconrom_fil_open = false;
+#if !PDNA_HAND_ART_COMPILED
+    memset(&s_romhand, 0, sizeof s_romhand);   /* its ctx just lost its file: no glove from a closed ROM */
+    boxoam_rom_hand(0);
+#endif
   }
 #endif
   /* No ROM at all this session (or every attempt failed) -- still try the cache with

@@ -14,7 +14,7 @@
  *
  * What it proves:
  *   1) rom_hand_open() identifies Emerald/FireRed/LeafGreen (all pinned) and FAILS
- *      CLOSED on Ruby/Sapphire (a different, unpinned glove — DESIGN.md's honest gap);
+ *      Ruby/Sapphire (B522-G: pinned by shape; their own drawing, Emerald's masks);
  *   2) all four poses read, are non-blank, and are pairwise distinct (four real
  *      poses, not four copies of one frame);
  *   3) the sheet is byte-for-byte IDENTICAL across Emerald/FireRed/LeafGreen — the
@@ -89,8 +89,9 @@ static void run_rom(const char* path, const char* name, int expect_pinned) {
 
   RomHand rh;
   int ok = rom_hand_open(&rh, &rc);
+  int is_rs = (expect_pinned == 2);        /* B522-G: Ruby/Sapphire are pinned with their own art */
   chk(name, expect_pinned ? "pinned revision opens" : "fails CLOSED (unpinned/different glove)",
-      ok == expect_pinned);
+      ok == (expect_pinned ? 1 : 0));
   if (!ok) { fclose(f); return; }
 
   /* 2) all four poses read, are non-blank, and pairwise distinct */
@@ -108,7 +109,23 @@ static void run_rom(const char* path, const char* name, int expect_pinned) {
   chk(name, "the four poses are pairwise distinct", distinct);
 
   /* 3) the sheet is byte-identical across games (rom_hand.h's provenance claim) */
-  if (!g_have_emerald) {
+  if (is_rs) {
+    /* Ruby/Sapphire draw the glove with different palette indices: bytes differ from
+     * Emerald's, but every pose's OPAQUE MASK equals Emerald's -- the fact that lets
+     * rom_hand_anchor share Emerald's per-pose shifts. */
+    int differs = 0, mask_same = 1;
+    for (int p = 0; p < ROM_HAND_FRAMES; p++) {
+      if (memcmp(g_emerald_frames[p], frames[p], ROM_HAND_FRAME_BYTES) != 0) differs = 1;
+      for (int i = 0; i < ROM_HAND_FRAME_BYTES * 2; i++) {
+        uint8_t a = g_emerald_frames[p][i >> 1], b = frames[p][i >> 1];
+        a = (i & 1) ? (uint8_t)(a >> 4) : (uint8_t)(a & 15);
+        b = (i & 1) ? (uint8_t)(b >> 4) : (uint8_t)(b & 15);
+        if ((a != 0) != (b != 0)) mask_same = 0;
+      }
+    }
+    chk(name, "R/S sheet is its own drawing (bytes differ from Emerald's)", differs);
+    chk(name, "R/S per-pose opaque masks equal Emerald's (shared anchors)", mask_same);
+  } else if (!g_have_emerald) {
     for (int p = 0; p < ROM_HAND_FRAMES; p++)
       memcpy(g_emerald_frames[p], frames[p], ROM_HAND_FRAME_BYTES);
     g_have_emerald = 1;
@@ -143,7 +160,7 @@ static void run_rom(const char* path, const char* name, int expect_pinned) {
    * rom_hand.c's k_pins to the old palette addresses turns this line red (pal[3]
    * reads 0x2D4A there), while every check above it still passes. */
   #define HAND_BODY_WHITE 0x7FFF
-  {
+  if (!is_rs) {
     int tx = 20 >> 3, ty = 6 >> 3;
     const uint8_t* t = frames[0] + (ty * 4 + tx) * 32 + (6 & 7) * 4;
     uint8_t b = t[(20 & 7) >> 1];
@@ -201,8 +218,8 @@ int main(int argc, char** argv) {
   sprintf(p, "%s/Emerald.gba", dir);   run_rom(p, "Emerald",   1);
   sprintf(p, "%s/FireRed.gba", dir);   run_rom(p, "FireRed",   1);
   sprintf(p, "%s/LeafGreen.gba", dir); run_rom(p, "LeafGreen", 1);
-  sprintf(p, "%s/Ruby.gba", dir);      run_rom(p, "Ruby",      0);
-  sprintf(p, "%s/Sapphire.gba", dir);  run_rom(p, "Sapphire",  0);
+  sprintf(p, "%s/Ruby.gba", dir);      run_rom(p, "Ruby",      2);
+  sprintf(p, "%s/Sapphire.gba", dir);  run_rom(p, "Sapphire",  2);
   printf("rom_hand test: %d checks, %d failure(s)\n", checks, fails);
   return fails ? 1 : 0;
 }
