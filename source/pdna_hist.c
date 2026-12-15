@@ -302,7 +302,7 @@ void pdna_undo_mode_rows(JaHist* rows, int max) {
       um_paint(rows, &st, top, -1, note, UI_DIM);
       rc = app_history_jump(umode_target(&st, rows), stop, &moved);
       if (rc != AUR_DONE) h_say(rc, moved, stop);
-      s_um.done = (rc == AUR_DONE || rc == AUR_FLOOR) ? (int16_t)(umode_net(&st) < 0 ? -moved : moved) : 0;
+      { const int whole = umode_whole(&st, rows, moved); s_um.done = (rc == AUR_DONE || rc == AUR_FLOOR) ? (int16_t)(umode_net(&st) < 0 ? -whole : whole) : 0; }   /* B540-fix1: whole actions, not halves */
       return;
     }
     if (k & KEY_UP) { if (top > 0) top--; continue; }

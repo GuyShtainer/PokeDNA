@@ -33,11 +33,14 @@ void umode_init(UmState* st, const JaHist* rows, int n, int has_root, uint32_t p
   for (i = 0; i < n; i++) if (rows[i].kind == JH_STEP && rows[i].seq == pre_seq) { st->pre_idx = (int16_t)i; break; }
 }
 
+/* B540-fix1 MINOR-2: a step that counts as one ACTION: a JH_STEP row that is not the older half of a swap */
+static int um_action(const JaHist* rows, int n, int i) { return um_step(rows, n, i) && !um_half(&rows[i]); }
+
 static void um_recount(UmState* st, const JaHist* rows) {
   int i, c = 0;
   if (st->cur < 0) { st->net = 0; return; }
-  if (st->mark > st->cur) { for (i = st->cur; i < st->mark; i++) if (um_step(rows, st->n, i)) c++; st->net = (int16_t)-c; return; }
-  for (i = st->mark; i < st->cur; i++) if (um_step(rows, st->n, i)) c++;
+  if (st->mark > st->cur) { for (i = st->cur; i < st->mark; i++) if (um_action(rows, st->n, i)) c++; st->net = (int16_t)-c; return; }
+  for (i = st->mark; i < st->cur; i++) if (um_action(rows, st->n, i)) c++;
   st->net = (int16_t)c;
 }
 
@@ -80,6 +83,14 @@ int umode_key(UmState* st, const JaHist* rows, int dir) {
 }
 
 int umode_net(const UmState* st) { return st->net; }
+
+int umode_whole(const UmState* st, const JaHist* rows, int moved) {
+  int i, c = 0, left = moved;
+  if (moved <= 0 || st->cur < 0) return 0;
+  if (st->mark > st->cur) { for (i = st->cur; i < st->n && left > 0; i++) if (um_step(rows, st->n, i)) { c += um_action(rows, st->n, i); left--; } }
+  else                    { for (i = st->cur - 1; i >= 0 && left > 0; i--) if (um_step(rows, st->n, i)) { c += um_action(rows, st->n, i); left--; } }
+  return c > 0 ? c : 1;                                     /* the engine moved something: never "0 steps" */
+}
 
 uint32_t umode_target(const UmState* st, const JaHist* rows) {
   if (st->mark < 0 || st->mark >= st->n) return 0;

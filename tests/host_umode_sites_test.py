@@ -59,6 +59,9 @@ def check(src):
     row = body("um_row", hist)
     if not re.search(r'"\+ %u %s branch%s".*r->disc \? PDNA_HIST_DISC : "other"', row):
         bad.append("um_row's fork row must show PDNA_HIST_DISC when r->disc (as pdna_hist.c's History does)")
+    # 1c. B540-fix1 MINOR-2: the apply toast counts whole actions (umode_whole), never the engine's raw step count
+    if not re.search(r"const int whole = umode_whole\(&st, rows, moved\);", mode):
+        bad.append("the apply toast must count whole actions via umode_whole")
     # 2. no write calls
     for fn in ("commit", "savefile", "cfg_save", "app_step_begin", "jrnapp_step", "app_commit", "f_write", "f_open"):
         if re.search(r"\b" + fn + r"\w*\s*\(", um):
@@ -123,7 +126,8 @@ def check(src):
 
 MUTANTS = [
     ("fork row ignores r->disc", "pdna_hist.c", 'siprintf(buf, "+ %u %s branch%s", (unsigned)r->nsib, r->disc ? PDNA_HIST_DISC : "other", r->nsib == 1 ? "" : "es");', 'siprintf(buf, "+ %u other branch%s", (unsigned)r->nsib, r->nsib == 1 ? "" : "es");'),
-    ("second jump in the mode", "pdna_hist.c", "      s_um.done =", "      (void)app_history_jump(0, stop, &moved);\n      s_um.done ="),
+    ("toast counts engine halves, not whole actions", "pdna_hist.c", "const int whole = umode_whole(&st, rows, moved);", "const int whole = moved;"),
+    ("second jump in the mode", "pdna_hist.c", "      { const int whole =", "      (void)app_history_jump(0, stop, &moved);\n      { const int whole ="),
     ("jump before the net == 0 return", "pdna_hist.c", "      if (umode_net(&st) == 0) return;\n", ""),
     ("a commit call in the mode", "pdna_hist.c", "      if (rc != AUR_DONE) h_say(rc, moved, stop);", "      cfg_save(); if (rc != AUR_DONE) h_say(rc, moved, stop);"),
     ("an early return after the acquire", "pdna_hist.c", "  pdna_undo_mode_rows(rows, HH_MAX);\n  app_box_swap_release();", "  if (!jrnapp_cursor()) return;\n  pdna_undo_mode_rows(rows, HH_MAX);\n  app_box_swap_release();"),
@@ -131,7 +135,7 @@ MUTANTS = [
     ("the GB wrapper forgets the release", "pdna_gen12.c", "  pdna_undo_mode_rows(rows, GB_HIST_ROWS);\n  gb12_arena_tail_release();\n}\n\n/* The session opened", "  pdna_undo_mode_rows(rows, GB_HIST_ROWS);\n}\n\n/* The session opened"),
     ("no entry-key snapshot", "pdna_hist.c", "u16 held = (u16)key_curr_state();", "u16 held = 0;"),
     ("repeat not masked", "pdna_hist.c", "(key_repeat(KEY_L | KEY_R | KEY_UP | KEY_DOWN) & ~*held)", "key_repeat(KEY_L | KEY_R | KEY_UP | KEY_DOWN)"),
-    ("toast on any rc", "pdna_hist.c", "(rc == AUR_DONE || rc == AUR_FLOOR) ? (int16_t)(umode_net(&st) < 0 ? -moved : moved) : 0", "(int16_t)(umode_net(&st) < 0 ? -moved : moved)"),
+    ("toast on any rc", "pdna_hist.c", "(rc == AUR_DONE || rc == AUR_FLOOR) ? (int16_t)(umode_net(&st) < 0 ? -whole : whole) : 0", "(int16_t)(umode_net(&st) < 0 ? -whole : whole)"),
     ("r == 6 line edited", "pdna_main.c", R6, R6.replace("pdna_history_screen();", "pdna_history_screen(); /* x */")),
     ("start_box line removed", "pdna_main.c", "    if (r == 6 || r == 7) pcs.start_box = g_pc_last_box;", "    if (r == 6) pcs.start_box = g_pc_last_box;"),
     ("r == 7 call missing", "pdna_main.c", "    if (r == 7) pdna_undo_mode();", "    if (r == 77) pdna_undo_mode();"),

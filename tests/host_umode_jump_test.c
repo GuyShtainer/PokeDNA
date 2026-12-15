@@ -190,7 +190,7 @@ static void t_gen3(const uint8_t* file, const char* label) {
         "%s: the swap reads 1/2 2/2: '%s' '%s' '%s' '%s'", label, rows[0].name, rows[1].name, rows[2].name, rows[3].name);
 
   /* L from the tip: the marker skips BOTH halves and rests on Setup (row 2) */
-  CHECK(st.cur == 0 && key(-1) == UM_MOVED && st.mark == 2 && umode_net(&st) == -2, "%s: L x1 -> mark 2 (Setup), net -2 (mark %d net %d)", label, (int)st.mark, umode_net(&st));
+  CHECK(st.cur == 0 && key(-1) == UM_MOVED && st.mark == 2 && umode_net(&st) == -1, "%s: L x1 -> mark 2 (Setup), net -1 (the swap = one action) (mark %d net %d)", label, (int)st.mark, umode_net(&st));
   apply_expect("L x1 (over the pair)", 2);
   CHECK(memcmp(sv, snap[3], sizeof sv) != 0, "%s: the image is NOT the mid-swap state", label);
   rc = jrnapp_jump(tip, (char[25]){0}, &(int){0});
@@ -222,7 +222,7 @@ static void t_gen3(const uint8_t* file, const char* label) {
   CHECK(key(1) == UM_MOVED && st.mark == 2, "%s: R -> Setup", label);
   apply_expect("redo to Setup", 2);
   mode_open();
-  CHECK(key(1) == UM_MOVED && st.mark == 0 && umode_net(&st) == 2, "%s: R into the pair lands on its newer half (row 0), net 2 (mark %d)", label, (int)st.mark);
+  CHECK(key(1) == UM_MOVED && st.mark == 0 && umode_net(&st) == 1, "%s: R into the pair lands on its newer half (row 0), net 1 (mark %d)", label, (int)st.mark);
   apply_expect("redo through the pair", 4);
   CHECK(jrnapp_cursor() == tip, "%s: the tip again", label);
   CHECK(jrnapp_flush() == JRN_OK, "%s: flush the cursor markers", label);

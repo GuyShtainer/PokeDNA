@@ -53,7 +53,8 @@ int main(void) {
   reset(); row(6, "Box move 2/2", 0); row(5, "Box move 1/2", 0); row(4, "Nick", 0); cursor(0);
   umode_init(&st, rows, nrows, 0, UM_PRE_NONE);
   check("snap: L passes the half", umode_key(&st, rows, -1) == UM_MOVED && st.mark == 2);
-  check("snap: net -2", umode_net(&st) == -2);
+  check("snap: net -1 (B540-fix1 MINOR-2: one swap = ONE action, not two halves)", umode_net(&st) == -1);
+  check("snap: toast count: 2 engine steps = 1 undone action", umode_whole(&st, rows, 2) == 1 && umode_whole(&st, rows, 1) == 1 && umode_whole(&st, rows, 0) == 0);
   check("snap: target is Nick", umode_target(&st, rows) == 4);
   check("snap: R back to the tip", umode_key(&st, rows, +1) == UM_MOVED && st.mark == 0 && umode_net(&st) == 0);
   rows[1].crossed = 1;
@@ -62,13 +63,13 @@ int main(void) {
   /* a triple */
   reset(); row(9, "Swap 3/3", 0); row(8, "Swap 2/3", 0); row(7, "Swap 1/3", 0); row(6, "Nick", 0); cursor(0);
   umode_init(&st, rows, nrows, 0, UM_PRE_NONE);
-  check("triple: L passes 3/3 2/3 1/3 -> Nick", umode_key(&st, rows, -1) == UM_MOVED && st.mark == 3 && umode_net(&st) == -3);
+  check("triple: L passes 3/3 2/3 1/3 -> Nick", umode_key(&st, rows, -1) == UM_MOVED && st.mark == 3 && umode_net(&st) == -1 && umode_whole(&st, rows, 3) == 1);
   rows[1].crossed = 1; umode_init(&st, rows, nrows, 0, UM_PRE_NONE);
   check("triple crossed middle: denied, mark 0", umode_key(&st, rows, -1) == UM_DENY_FLOOR && st.mark == 0);
   /* redo through a half: cursor on Nick, R must land after the whole group */
   reset(); row(6, "Box move 2/2", 0); row(5, "Box move 1/2", 0); row(4, "Nick", 0); cursor(2);
   umode_init(&st, rows, nrows, 0, UM_PRE_NONE);
-  check("snap redo: R passes the half to the tip", umode_key(&st, rows, +1) == UM_MOVED && st.mark == 0 && umode_net(&st) == 2);
+  check("snap redo: R passes the half to the tip", umode_key(&st, rows, +1) == UM_MOVED && st.mark == 0 && umode_net(&st) == 1 && umode_whole(&st, rows, 2) == 1);
 
   /* forks */
   reset(); row(3, "S3", 0); fork(); row(2, "S2", 0); row(1, "S1", 0); cursor(0);
