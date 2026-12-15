@@ -741,6 +741,51 @@ static void load_rega_hand(void) {
   s_rega = want;
 }
 
+/* ------- glove export (B522 D2): the map screens reuse this file's glove source -------
+ * boxoam_glove_pal is the ONE place the glove palette is sourced (the ROM's own, read
+ * verified inside the rumble bracket, else the compiled/fallback one); it also records
+ * s_romhand_pal_ready, which boxoam_glove_upload's ROM path requires. A caller MUST
+ * call boxoam_glove_pal before boxoam_glove_upload. No static RAM of its own: it stages
+ * through s_stage exactly like load_rom_hand_frame. */
+void boxoam_glove_pal(volatile uint16_t* dst16, int orange) {
+  uint16_t pal[16];
+  for (int i = 0; i < 16; i++) pal[i] = hand_oam_pal[i];
+#if !PDNA_HAND_ART_COMPILED
+  if (s_romhand) {
+    uint16_t romhandpal[16];
+    rumble_io_suspend();
+    s_romhand_pal_ready = rom_hand_pal(s_romhand, romhandpal);
+    rumble_io_resume();
+    if (s_romhand_pal_ready) { for (int i = 0; i < 16; i++) pal[i] = romhandpal[i]; }
+    else log_line("hand: rom palette unstable/unavailable");
+  } else s_romhand_pal_ready = 0;
+#endif
+  for (int i = 0; i < 16; i++) {
+    uint16_t c = pal[i];
+    if (!orange) { dst16[i] = c; continue; }
+    /* push toward orange: keep luma, bias R up / B down */
+    uint32_t r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+    uint32_t lum = (r * 2 + g * 5 + b) >> 3;
+    uint32_t nr = lum + 6; if (nr > 31) nr = 31;
+    dst16[i] = (i == 0) ? 0 : (uint16_t)(nr | (((lum * 5) >> 3) << 5) | ((lum >> 2) << 10));
+  }
+}
+
+/* Upload glove pose `frame` (0 cursor, 1 bounce, 2 reach, 3 fist) to OBJ tile `tid`,
+ * 16 tiles, in the same anchor as the box's own glove (tip at BOXOAM_GLOVE_TIP_X/Y). */
+void boxoam_glove_upload(uint16_t tid, int frame) {
+  if (frame < 0 || frame > 3) frame = 0;
+#if !PDNA_HAND_ART_COMPILED
+  if (load_rom_hand_frame(tid, (uint8_t)frame)) return;
+#endif
+  const uint8_t* t = frame == 1 ? hand_oam_bounce_tiles
+                   : frame == 2 ? hand_oam_reach_tiles
+                   : frame == 3 ? hand_oam_grab_tiles : hand_oam_cursor_tiles;
+  rumble_io_suspend();
+  upload_tiles_verified(tid, t, HAND_OAM_TILES * HAND_OAM_TILE_BYTES);
+  rumble_io_resume();
+}
+
 /* Render the FULL 24x24 RGB15 icon for `item` at native size, centred in a 16-tile
  * (32x32) 4bpp sprite at TID_CITEM with a private 16-colour palette in bank 15.
  * Used both for the carried item (grab) and the hovered holder's item preview, so it
@@ -987,37 +1032,13 @@ void boxoam_enter(void) {
       }
     } }
 
-#if !PDNA_HAND_ART_COMPILED
-  /* Phase 3 (ROM-art): the glove's own palette, read + verified ONCE per box entry
-   * (pose changes reuse it -- load_rom_hand_frame only ever swaps the tiles). Tiles
-   * and palette are used as a PAIR: this flag is what load_rega_hand/load_regb_grab
-   * gate on, so a palette that failed to read never gets paired with ROM tiles under
-   * the fallback's colours (or vice versa) -- see the s_romhand_pal_ready comment
-   * above load_regb_grab. */
-  uint16_t romhandpal[16];
+  /* hand palette -> bank 13 (normal) and an orange-tinted copy -> bank 14 (MOVE).
+   * boxoam_glove_pal is the ONE place the glove palette is sourced (ROM palette,
+   * verified, else the fallback). The white call goes last: it leaves
+   * s_romhand_pal_ready describing bank 13, which the tile loads below pair with. */
   s_romhand_pal_ready = 0;
-  if (s_romhand) {
-    rumble_io_suspend();
-    s_romhand_pal_ready = rom_hand_pal(s_romhand, romhandpal);
-    rumble_io_resume();
-    if (!s_romhand_pal_ready) log_line("hand: rom palette unstable/unavailable");
-  }
-#endif
-  /* hand palette -> bank 13 (normal) and an orange-tinted copy -> bank 14 (MOVE) */
-  for (int i = 0; i < 16; i++) {
-#if !PDNA_HAND_ART_COMPILED
-    uint16_t c = s_romhand_pal_ready ? romhandpal[i] : hand_oam_pal[i];
-#else
-    uint16_t c = hand_oam_pal[i];
-#endif
-    pal_obj_mem[PB_HAND * 16 + i] = c;
-    /* push toward orange: keep luma, bias R up / B down */
-    uint32_t r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
-    uint32_t lum = (r * 2 + g * 5 + b) >> 3;
-    uint32_t nr = lum + 6; if (nr > 31) nr = 31;
-    uint16_t o = (i == 0) ? 0 : (uint16_t)(nr | (((lum * 5) >> 3) << 5) | ((lum >> 2) << 10));
-    pal_obj_mem[PB_HANDORG * 16 + i] = o;
-  }
+  boxoam_glove_pal(&pal_obj_mem[PB_HANDORG * 16], 1);
+  boxoam_glove_pal(&pal_obj_mem[PB_HAND * 16], 0);
   /* item-marker glyph colours: bank 13 slots 4/5 (the hand art only uses 1..3, so
    * these don't collide). slot 4 = tan fill, slot 5 = dark border. */
   pal_obj_mem[PB_HAND * 16 + 4] = RGB15(28, 24, 6);
@@ -1630,8 +1651,9 @@ void boxoam_set_bob(int dy) {
 }
 
 static void hand_xy(int cur, int* hx, int* hy) {
-  /* The glove art's pointing fingertip sits at sprite-local (13,0): hx+13 =
-   * cell_x+16 -> hx = cell_x+3. The REST HEIGHT is retail's (hand at cellY-12,
+  /* The glove art's pointing fingertip sits at sprite-local (3,19) after the
+   * k_hand_anchor shift (the cuff is the top-right corner): hx = cell_x+3 and
+   * hy = cell_y-12 put the tip on the icon at (cell_x+6, cell_y+7). The REST HEIGHT is retail's (hand at cellY-12,
    * docs/retail-pickup-capture.md §1d): high enough that the grab dip (+8) puts the
    * fingers ON the mon, the fist closes at that exact spot, and the carried mon
    * rides 4 px under the fist -> floating at cellY-8, all with one anchor and no
@@ -1641,32 +1663,22 @@ static void hand_xy(int cur, int* hx, int* hy) {
   if (*hy < WP_Y) *hy = WP_Y;
 }
 
-void boxoam_cursor(int cur, int title_row, int mode, int label_cx) {
-  load_rega_hand();                                  /* region A back to the hand (a grab/carry may have borrowed it) */
-  int hx, hy;
-  /* Glove anchor: the fingertip (sprite-local 13,0) lands at (hx,hy). On the box name
-   * or tabs, centre the fingertip on the label's own centre (label_cx), 13 px left of
-   * which is the anchor. On the grid, use the hand_xy() cell-relative position. */
-  /* title_row 1: the fingertip sits on the banner text's centre, so the glove art
-   * DOES overlap the middle of "NAME  n/30". Deliberate: an earlier fix parked the
-   * glove in the left gutter for readability, and that park is exactly what Guy
-   * reported as the bug ("sticks to the left ... instead of hovering above" the box
-   * name, 2026-08-28). If the overlap reads badly on hardware, move the glove -- do
-   * not resurrect the gutter park. */
-  if (title_row == 1) { hx = label_cx - 13; hy = 13; }
-  else if (title_row >= 2) {
-    /* Tab row: re-anchor per SELECTED tab's label centre. hy lands INSIDE the tab bar's
-     * own y=0..11 band (at the label text's own y=2, ui_text(tx,2,...) in draw_tab),
-     * not one row below its bottom edge. */
-    hx = label_cx - 13;
-    hy = 2;
-  }
-  else { hand_xy(cur, &hx, &hy); hx += s_cur_dx; hy += s_cur_dy;   /* dip + slide ride the hand */
-#if !PDNA_HAND_ART_COMPILED
-         hy -= s_hand_bob;   /* MUST-FIX 2: streamed-hand BOUNCE fallback, see boxoam_hand_pose() */
-#endif
-       }
+/* Tab / banner glove anchor (B522 D3). The glove sits RIGHT of the label with its
+ * fingertip (sprite-local BOXOAM_GLOVE_TIP_X/Y) 2 px past the label's right edge at the
+ * label's mid height, so no opaque glove pixel lands on the label text (the tip is the
+ * leftmost glove column; the cuff and the rest of the hand extend right and up, and the
+ * top is clipped by the screen edge). title_row 1 = banner (label_w is the text box
+ * the caller guarantees, centred on label_cx), >= 2 = a tab label. */
+static void tab_glove_xy(int label_cx, int label_w, int title_row, int* hx, int* hy) {
+  int right = label_cx + label_w / 2;
+  int mid = (title_row == 1) ? 20 : 6;          /* banner rows 13..26; tab label rows 2..9 */
+  *hx = right + 2 - BOXOAM_GLOVE_TIP_X;
+  *hy = mid - BOXOAM_GLOVE_TIP_Y;               /* negative = clipped at the top */
+}
 
+/* Place the cursor hand sprite at (hx,hy) in `mode`: shared by the grid/tab cursor and
+ * the panel glove. */
+static void place_hand(int hx, int hy, int mode) {
   int bank = (mode == BOXOAM_HAND_MOVE) ? PB_HANDORG : PB_HAND;
   int prio = 0;
   u16 a0 = ATTR0_SQUARE | ATTR0_4BPP | (hy & ATTR0_Y_MASK);
@@ -1689,8 +1701,35 @@ void boxoam_cursor(int cur, int title_row, int mode, int label_cx) {
   obj_set_attr(oe(OE_HAND), a0,
                ATTR1_SIZE_32 | (hx & ATTR1_X_MASK),
                ATTR2_ID(TID_HAND) | ATTR2_PRIO(prio) | ATTR2_PALBANK(bank));
+}
+
+void boxoam_cursor(int cur, int title_row, int mode, int label_cx, int label_w) {
+  load_rega_hand();                                  /* region A back to the hand (a grab/carry may have borrowed it) */
+  int hx, hy;
+  /* Glove anchor: on the banner or a tab the glove sits right of the label
+   * (tab_glove_xy); on the grid, the hand_xy() cell-relative position. */
+  if (title_row >= 1) tab_glove_xy(label_cx, label_w, title_row, &hx, &hy);
+  else { hand_xy(cur, &hx, &hy); hx += s_cur_dx; hy += s_cur_dy;   /* dip + slide ride the hand */
+#if !PDNA_HAND_ART_COMPILED
+         hy -= s_hand_bob;   /* MUST-FIX 2: streamed-hand BOUNCE fallback, see boxoam_hand_pose() */
+#endif
+       }
+  place_hand(hx, hy, mode);
   /* showing the hand means we're not move-carrying: hide carry sprites */
   hide(OE_GRAB); hide(OE_CARRY);
+}
+
+/* B522 D3: the party panel's glove. Replaces boxoam_strip_hide_cursor for PANEL focus:
+ * hides the box cursor/carry/item sprites (positioned off the covered grid cell), then
+ * places the glove at sprite position (x,y) -- the caller passes the slot icon anchor
+ * +3/-12 (the grid's own relation, tip on the icon). mode BOXOAM_HAND_CARRY places no
+ * hand: the caller follows with boxoam_carry_held_at / boxoam_carry_badge_at. y may be
+ * negative (slot 2 at the column top clips; `& ATTR0_Y_MASK` wraps it). */
+void boxoam_panel_glove(int x, int y, int mode) {
+  hide(OE_HAND); hide(OE_GRAB); hide(OE_CARRY); hide(OE_CITEM);
+  if (mode == BOXOAM_HAND_CARRY) return;
+  load_rega_hand();
+  place_hand(x, y, mode);
 }
 
 /* Carry a HELD mon (move mode), mon-in-hand model. The held mon's icon is decoded into
@@ -1698,25 +1737,21 @@ void boxoam_cursor(int cur, int title_row, int mode, int label_cx) {
  * and rides FRONT-MOST (PRIO 0) above every box icon (PRIO 2). An orange, semi-transparent
  * grab fist sits BEHIND it (region B, PRIO 1). The cursor hand is hidden. species 0 -> just
  * the fist (empty hand). The caller hides the origin slot via boxoam_hide_slot(). */
-void boxoam_carry_held(int cur, int title_row, int label_cx, uint16_t species, uint8_t form, bool egg) {
-  /* RETAIL GEOMETRY (measured + decomp §1d of docs/retail-pickup-capture.md): the
-   * fist is the HAND at its rest anchor with swapped tiles — same position, so the
-   * open->fist swap never pops — drawn IN FRONT, with the carried mon riding 4 px
-   * BELOW it. +s_cur_dy is the grab/place dip driver as before. */
-  /* Non-grid rows anchor exactly like boxoam_cursor(): fingertip (sprite-local 13,0)
-   * on the label centre. UP off the PC top while holding is a first-class route (it
-   * feeds the PARTY-tab drop), so the fist and its passenger must FOLLOW the cursor
-   * there -- the first cut fell back to (0,0) and teleported both to the screen
-   * corner; before that they stayed parked on the grid, which was half of the
-   * original left-gutter complaint. Dip/slide (s_cur_dx/dy) and the WP_Y clamp are
-   * grid-only: the grab/place beat cannot run on the banner or a tab, and the clamp
-   * would shove a tab-row fist (hy=2) down into the wallpaper. */
+void boxoam_carry_held(int cur, int title_row, int label_cx, int label_w, uint16_t species, uint8_t form, bool egg) {
   int hx, hy;
-  if (title_row == 1)      { hx = label_cx - 13; hy = 13; }
-  else if (title_row >= 2) { hx = label_cx - 13; hy = 2; }
-  else                     { hand_xy(cur, &hx, &hy); }
+  if (title_row >= 1)      tab_glove_xy(label_cx, label_w, title_row, &hx, &hy);
+  else                     hand_xy(cur, &hx, &hy);
   int fx = hx, fy = hy;
   if (title_row == 0) { fx += s_cur_dx; fy += s_cur_dy; if (fy < WP_Y) fy = WP_Y; }
+  boxoam_carry_held_at(fx, fy, species, form, egg);
+}
+
+/* RETAIL GEOMETRY (measured + decomp §1d of docs/retail-pickup-capture.md): the fist
+ * is the HAND at its rest anchor (fx,fy) with swapped tiles — same position, so the
+ * open->fist swap never pops — drawn IN FRONT, with the carried mon riding 4 px BELOW
+ * it. The grab/place dip and the WP_Y clamp are applied by the caller (grid only).
+ * The panel glove calls this directly so the fist and passenger follow its anchor. */
+void boxoam_carry_held_at(int fx, int fy, uint16_t species, uint8_t form, bool egg) {
   int ix = fx - 3 + 0, iy = fy + 4;              /* mon: centred under the fist */
   load_regb_grab();                                  /* fist tiles -> region B */
   REG_BLDCNT = 0;                                    /* carried mon is opaque  */
@@ -1765,14 +1800,19 @@ static const uint8_t s150_13_badge_tiles[2 * 32] = {
  * hide it. `color` is the caller's gen tint (pdna_origin_native_color()) -- written
  * into the badge's own OBJ palette bank each call, so ONE tile pair serves both gens.
  * Position mirrors boxoam_carry_held()'s own anchor math (same title_row cases). */
-void boxoam_carry_badge(int cur, int title_row, int label_cx, char mark, uint16_t color) {
+void boxoam_carry_badge(int cur, int title_row, int label_cx, int label_w, char mark, uint16_t color) {
   if (mark != '1' && mark != '2') { hide(OE_CERABADGE); return; }
   int hx, hy;
-  if (title_row == 1)      { hx = label_cx - 13; hy = 13; }
-  else if (title_row >= 2) { hx = label_cx - 13; hy = 2; }
-  else                     { hand_xy(cur, &hx, &hy); }
+  if (title_row >= 1)      tab_glove_xy(label_cx, label_w, title_row, &hx, &hy);
+  else                     hand_xy(cur, &hx, &hy);
   int fx = hx, fy = hy;
   if (title_row == 0) { fx += s_cur_dx; fy += s_cur_dy; if (fy < WP_Y) fy = WP_Y; }
+  boxoam_carry_badge_at(fx, fy, mark, color);
+}
+
+/* The badge at the fist anchor (fx,fy); the panel glove calls this directly. */
+void boxoam_carry_badge_at(int fx, int fy, char mark, uint16_t color) {
+  if (mark != '1' && mark != '2') { hide(OE_CERABADGE); return; }
   int bx = fx + 24, by = fy + 24;                    /* bottom-right of the 32x32 fist/mon spot */
   /* Plain CPU copy (upload_tiles), not the staged-verify path (upload_tiles_verified):
    * the badge's source bytes are this ROM's own .rodata, exactly as reliable to read as
