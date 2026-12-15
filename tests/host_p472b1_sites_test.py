@@ -73,8 +73,13 @@ check("gbmap_dir_off(ncx, ncy, &st.hdr)" in view and view.count("gbmap_seam_step
 check(re.search(r"if \(\s*0\b", nocomment(view)) is None and re.search(r"if \(\s*0\b", nocomment(seam_cross)) is None
       and re.search(r"if \(\s*0\b[^\n]*gbmap_seam_step\(|if \(\s*0\b[^\n]*\n[^\n]*gbmap_seam_step\(", nocomment(view)) is None,
       "no `if (0` guard disables the seam step in the view (P472-W5A F5)")
-check(view.count("hold = 0;") >= 1 and before(view, "gbmap_seam_step(&gs, &st, maptiles, dir,", "hold = 0;"),
+check(view.count("hold = 0;") >= 1 and before(view, "gbmap_seam_step(&gs, &st, maptiles, dir,", "hold = 0;")
+      and re.search(r"if \(r == GBSEAM_OK\) \{[^}]*\bhold = 0;", view) is not None,
       "the hold counter is reset on a crossing (or a held D-pad re-crosses)")
+check(len(re.findall(r"gbmap_step\(cur_b[xy], [-]?sstep, st\.hdr\.(?:width|height)\)", view)) == 4,
+      "B534: all four held-step moves go through gbmap_step, which stops a held step on the edge block")
+check("clampi(cur_bx, 0, st.hdr.width - 1)," in view and "clampi(cur_by, 0, st.hdr.height - 1), &lbx, &lby)" in view,
+      "B534: the seam step is handed the cursor clamped onto the map (an overshoot never leaves the tile arrays)")
 check(len(re.findall(r"if \(r == GBSEAM_OFF\) \{ gbmap_seam_note\(&gs\); seam_note = true; \}", view)) == 1,
       "a landing off the next map shows the SEAM note")
 check("PDNA_GBMAP_SEAM_L1" in body("gbmap_seam_note") and "PDNA_GBMAP_SEAM_L2" in body("gbmap_seam_note"),
@@ -236,6 +241,11 @@ MUTANTS = {
     "cross-decline-reports-placed": ("  if (!app_confirm(PDNA_GBMAP_XCONFIRM_TITLE, l1)) return false;", "  if (!app_confirm(PDNA_GBMAP_XCONFIRM_TITLE, l1)) return true;"),
     "viewonly-hud-offers-start": ("  st.ed = can_edit;\n", "  st.ed = true;\n"),
     "skip-in-map-risk-check": ("  if (!gbmap_warn_state(s)) return false;\n", "  if (cross && !gbmap_warn_state(s)) return false;\n"),
+    "drop-hold-reset": ("        hold = 0;   /* or a still-held D-pad re-crosses the seam */\n", ""),
+    "step-without-clamp": ("if (k & KEY_RIGHT) ncx = gbmap_step(cur_bx, sstep, st.hdr.width);", "if (k & KEY_RIGHT) ncx = cur_bx + sstep;"),
+    "seam-arg-unclamped": ("clampi(cur_bx, 0, st.hdr.width - 1),\n                              clampi(cur_by, 0, st.hdr.height - 1), &lbx, &lby);", "cur_bx, cur_by, &lbx, &lby);"),
+    "GB1XW_WRITE-as-success": ("if (arc != GB1XW_OK) {", "if (arc != GB1XW_OK && arc != GB1XW_WRITE) {"),
+    "drop-LASTMAP-warn": ("  if ((m->build.flags & GB1X_FLAG_LASTMAP_UNKNOWN) && !app_confirm(PDNA_GBRISK_TITLE, k_gbm_lastmap_l1)) return false;\n", ""),
     "refuse-on-unjoined": ("  return app_confirm(PDNA_GBRISK_TITLE, body);", "  app_confirm(PDNA_GBRISK_TITLE, body);\n  return false;"),
 }
 if "--mutants" in sys.argv:
