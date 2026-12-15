@@ -278,9 +278,8 @@ void pdna_undo_mode_rows(JaHist* rows, int max) {
     ui_clear();
     ui_text(4, 2, UI_TITLE, UM_TITLE);
     ui_hline(0, 13, UI_SCR_W, UI_BORDER);
-    { const bool lv = app_undo_live(), gp = app_undo_gap();
-      ui_ptext(8, 40, UI_TEXT, lv ? "Nothing recorded in this save yet." : gp ? PDNA_HIST_GAP_L1 : "History is off for this save.");
-      ui_ptext(8, 54, UI_DIM, lv ? "Edits you make are recorded here." : gp ? PDNA_HIST_GAP_L2 : "(read-only card, or no journal.)"); }
+    ui_ptext(8, 40, UI_TEXT, "Nothing recorded to undo here.");   /* the grid arms only on a live journal, so this is a rare race; History says why */
+    ui_ptext(8, 54, UI_DIM, "(The History screen has the details.)");
     ui_text(4, 152, UI_DIM, "B back");
     for (;;) { h_vsync(); held = (u16)(held & key_curr_state()); if (key_hit(KEY_B | KEY_A) & ~held) { snd_back(); return; } }
   }
