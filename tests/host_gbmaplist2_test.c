@@ -104,7 +104,11 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   int bad_class = 0, bad_map = 0, bad_flag = 0, bad_shared = 0, shared_rows = 0;
   for (int i = 0; i < n; i++) {
     const MlRow* r = &L.rows[i];
+    /* B533-B: the allowed class per list: PLAIN anywhere; GIFT only a People row on a daily / fruit key; STORY only a Trainers row;
+     * OBJECT only a People row (the ball sprite). Anything else (GATED, TEMP, RESET, FIXED in the scan) is bad. */
     if (ML_ROW_CLASS(r) == ML_C_GIFT) { if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || r->flag < GBML2_DAILY_BASE || r->flag >= GBML2_KEYS) bad_class++; }
+    else if (ML_ROW_CLASS(r) == ML_C_STORY) { if (ML_ROW_LIST(r) != ML_LIST_TRAINERS) bad_class++; }
+    else if (ML_ROW_CLASS(r) == ML_C_OBJECT) { if (ML_ROW_LIST(r) != ML_LIST_PEOPLE) bad_class++; }
     else if (ML_ROW_CLASS(r) != ML_C_PLAIN) bad_class++;
     if (r->map >= L.nmaps) bad_map++;
     if (r->flag >= (ML_ROW_CLASS(r) == ML_C_GIFT ? GBML2_KEYS : GBML2_FLAGS)) bad_flag++;
@@ -168,7 +172,7 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
       gbml2_count_kind(&L, ML_LIST_PEOPLE, 1) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 2) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 3) +
       gbml2_count_kind(&L, ML_LIST_PEOPLE, 4) + gbml2_count_kind(&L, ML_LIST_PEOPLE, 5) == people + ngift && gbml2_count_kind(&L, ML_LIST_ITEMS, 0) == balls);
   for (int k = 0; k < OG_GROUPS; k++) chk(name, "group count == pin", gc[k] == grp[k]);
-  chk(name, "every row is PLAIN, or a People-list GIFT row on a daily key", bad_class == 0);
+  chk(name, "every row is PLAIN, a People-list GIFT row on a daily key, a STORY Trainers row or an OBJECT People row (B533-B)", bad_class == 0);
   { /* the daily rows: keys = 2048 + the bit the independent gate walk reports */
     int hit = 0, bits_ok = 0;
     for (int i = 0; i < n; i++) {
@@ -281,7 +285,7 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
     printf("  [%s] extras over all maps: %d (FIXED %d, one-time GIFT %d no-hide + %d hide; ONCE %d MON %d NO_GIFT %d, dirty paths %d; left out for room %d)\n",
            name, total, nfixed, gift_nohide, gift_hide, kinds[ML_SW_GIFT_ONCE], kinds[ML_SW_GIFT_MON], kinds[ML_SW_NO_GIFT], dirty_rows, more_all);
     chk(name, "extras: every row is FIXED on 0xFFFF or a one-time GIFT on an event key, group from its sprite; nrows untouched", bad == 0);
-    chk(name, "extras: FIXED + hide-flagless GIFT rows == the old FIXED total (a giver replaces its FIXED row)", nfixed + gift_nohide == want_fixed);
+    chk(name, "extras: FIXED + hide-flagless GIFT rows == the pinned total (a giver replaces its FIXED row; B533-B: a script trainer drops its FIXED row, see test_b533)", nfixed + gift_nohide == want_fixed);
     chk(name, "one-time GIFT rows pinned by kind", gift_nohide + gift_hide == want_once[0] && kinds[ML_SW_GIFT_ONCE] == want_once[1] &&
         kinds[ML_SW_GIFT_MON] == want_once[2] && kinds[ML_SW_NO_GIFT] == want_once[3]);
     /* named one-time givers, found by their (map, object) in the real ROM */
@@ -519,11 +523,167 @@ static void test_gift_class(void) {
   chk("ops", "the re-check comes before the first write", rc && set && rc < set);
 }
 
+/* ===================== B533-B: script-trainer rows, ball-sprite OBJECT rows, the dropped FIXED rows ===================== */
+static int flag_num(const char* asmpath, const char* want) {   /* a separate copy of host_romgbmap2_test.c's: const +1, const_skip +1, const_next N = N */
+  FILE* f = fopen(asmpath, "r");
+  char line[256];
+  int v = 0, hit = -1;
+  if (!f) return -1;
+  size_t wl = strlen(want);
+  while (fgets(line, sizeof line, f)) {
+    const char* p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!strncmp(p, "const_skip", 10)) { v++; continue; }
+    if (!strncmp(p, "const_next ", 11)) { v = atoi(p + 11); continue; }
+    if (strncmp(p, "const ", 6)) continue;
+    p += 6;
+    if (!strncmp(p, want, wl) && (p[wl] == 0 || p[wl] == '\n' || p[wl] == ' ' || p[wl] == ';' || p[wl] == '\r')) hit = v;
+    v++;
+  }
+  fclose(f);
+  return hit;
+}
+
+static const char* const k_b533_names[] = {
+  "EVENT_BEAT_JASMINE", "EVENT_BEAT_PRYCE", "EVENT_BEAT_BLACKBELT_KIYO", "EVENT_BEAT_MORTY", "EVENT_BEAT_CLAIR", "EVENT_BEAT_BLAINE",
+  "EVENT_BEAT_MISTY", "EVENT_BEAT_BUGSY", "EVENT_BEAT_OFFICER_DIRK", "EVENT_BEAT_FALKNER", "EVENT_BEAT_OFFICER_KEITH", "EVENT_BEAT_WHITNEY",
+  "EVENT_BEAT_LTSURGE", "EVENT_BEAT_BROCK", "EVENT_BEAT_SAILOR_STANLY", "EVENT_BEAT_ELITE_4_WILL", "EVENT_BEAT_ELITE_4_KOGA",
+  "EVENT_BEAT_ELITE_4_BRUNO", "EVENT_BEAT_ELITE_4_KAREN", "EVENT_BEAT_CHAMPION_LANCE", "EVENT_BEAT_JANINE", "EVENT_BEAT_LASS_ALICE",
+  "EVENT_BEAT_LASS_LINDA", "EVENT_BEAT_PICNICKER_CINDY", "EVENT_BEAT_CAMPER_BARRY", "EVENT_BEAT_ERIKA", "EVENT_BEAT_CHUCK", "EVENT_BEAT_BLUE",
+  "EVENT_BEAT_SABRINA", "EVENT_BEAT_POKEFANF_JAIME", "EVENT_BEAT_CAMPER_QUENTIN",
+};
+/* the PLAIN ones (no story state after the beat flag): the two officers, Janine's four gym trainers, and Crystal's two */
+static const char* const k_b533_plain[] = {
+  "EVENT_BEAT_OFFICER_DIRK", "EVENT_BEAT_OFFICER_KEITH", "EVENT_BEAT_LASS_ALICE", "EVENT_BEAT_LASS_LINDA", "EVENT_BEAT_PICNICKER_CINDY",
+  "EVENT_BEAT_CAMPER_BARRY", "EVENT_BEAT_POKEFANF_JAIME", "EVENT_BEAT_CAMPER_QUENTIN",
+};
+
+static void test_b533(const char* rom_file, const char* name, const char* flagasm, bool crystal, int want_acc, int want_dropped, int old_fixed) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] B533 SKIP (corpus absent)\n", name); return; }
+  g_ran = 1;
+  if (flag_num(flagasm, "EVENT_BEAT_FALKNER") < 0) { printf("  [%s] B533 SKIP (no assets/upstream oracle)\n", name); free(m.buf); return; }
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch)) { chk(name, "B533 open", 0); free(m.buf); return; }
+  static uint8_t arena[ARENA + 64] __attribute__((aligned(4)));
+  GbMl2 L;
+  gbml2_layout(&L, arena, ARENA);
+  gbml2_set_game(&L, crystal);
+  int n = gbml2_scan(&g, &L, 0, 0);
+  const int nnames = (int)(sizeof k_b533_names / sizeof k_b533_names[0]), nplain = (int)(sizeof k_b533_plain / sizeof k_b533_plain[0]);
+  /* (1) script-trainer rows: Trainers rows whose object is not trainer-typed */
+  int nrow = 0, story = 0, named[40] = { 0 }, plain_ok = 0, bad_id = 0, sage = 0, bad_people = 0, ahead_ok = 1;
+  for (int i = 0; i < n; i++) {
+    const MlRow* r = &L.rows[i];
+    if (ML_ROW_LIST(r) != ML_LIST_TRAINERS) continue;
+    GbMap2Events ev; uint16_t fl; uint8_t ty;
+    const MlMap* mp = &L.maps[r->map];
+    if (!rgm2_events(&g, mp->group, mp->num, &ev) || !rgm2_object_flag(&g, &ev, (uint8_t)r->idx, &fl, &ty)) { bad_id++; continue; }
+    if (ty == ROM_GBMAP2_TYPE_TRAINER) continue;
+    nrow++;
+    if (ML_ROW_CLASS(r) == ML_C_STORY) story++;
+    else if (ML_ROW_CLASS(r) != ML_C_PLAIN) bad_id++;
+    for (int k = 0; k < nnames; k++) if (flag_num(flagasm, k_b533_names[k]) == (int)r->flag) { named[k]++; }
+    for (int k = 0; k < nplain; k++) if (flag_num(flagasm, k_b533_plain[k]) == (int)r->flag && ML_ROW_CLASS(r) == ML_C_PLAIN) plain_ok++;
+    if (mp->group == 3 && mp->num == 3 && r->idx == 2) sage++;
+    if ((uint8_t)(r->id >> 8) == 0u || (uint8_t)r->id == 0u) bad_id++;
+    if (fl != ROM_GBMAP2_NOFLAG) {   /* a hide flag keeps its People row, as Gen 3 lists it (F3) */
+      int has = 0;
+      for (int j = 0; j < n; j++) if (ML_ROW_LIST(&L.rows[j]) == ML_LIST_PEOPLE && L.rows[j].map == r->map && L.rows[j].idx == r->idx && L.rows[j].flag == fl) has = 1;
+      if (!has) bad_people++;
+    }
+  }
+  int each = 1;
+  for (int k = 0; k < nnames; k++) {
+    const int want = (k < 29 || crystal) ? 1 : 0;
+    if (named[k] != want) { each = 0; printf("  [%s] script trainer %s: rows %d (want %d)\n", name, k_b533_names[k], named[k], want); }
+  }
+  printf("  [%s] script-trainer rows %d (STORY %d, PLAIN %d)\n", name, nrow, story, nrow - story);
+  chk(name, "B533 script-trainer rows: exactly the named EVENT_BEAT_* leaders, E4, rivals and gym trainers, one row each", nrow == want_acc && each);
+  chk(name, "B533 STORY on 23 (every leader, the E4, Lance, Blue, Stanly, Kiyo); the named PLAIN ones read PLAIN", story == 23 && plain_ok == nplain - (crystal ? 0 : 2));
+  chk(name, "B533 every script-trainer row has a trainer id (group, id both non-zero) and a class STORY or PLAIN", bad_id == 0);
+  chk(name, "B533 a script trainer with a hide flag keeps its People row (Jasmine, Misty, Stanly, Blue)", bad_people == 0);
+  chk(name, "B533 Sprout Tower 3.3 object 2 (Sage Li) has no Trainers row (a give before its flag)", sage == 0);
+  { /* Falkner and Lance by number: the flip's bit */
+    int fk = 0, ln = 0, fk_story = 0;
+    for (int i = 0; i < n; i++) {
+      const MlRow* r = &L.rows[i];
+      if (ML_ROW_LIST(r) != ML_LIST_TRAINERS) continue;
+      if (r->flag == 1213u && r->id == 0x0101u) { fk++; if (ML_ROW_CLASS(r) == ML_C_STORY) fk_story++; }
+      if (r->flag == (uint16_t)flag_num(flagasm, "EVENT_BEAT_CHAMPION_LANCE") && r->id == 0x1001u && ML_ROW_CLASS(r) == ML_C_STORY) ln++;
+    }
+    chk(name, "B533 Falkner: flag 1213 (EVENT_BEAT_FALKNER), trainer (1,1), STORY; Lance: his EVENT_BEAT_* flag, trainer (16,1), STORY", fk == 1 && fk_story == 1 && ln == 1 && flag_num(flagasm, "EVENT_BEAT_FALKNER") == 1213);
+    (void)ahead_ok;
+  }
+  /* (2) the OBJECT rows: the ball sprite from an independent vote over every ball-typed object, then the People rows that wear it */
+  { int ball = 0, conflict = 0, nballs = 0, nobj = 0, want_obj = 0, bad_o = 0, key_ok = 0;
+    for (unsigned gi = 1; gi <= g.n_groups; gi++)
+      for (unsigned nu = 1; nu <= 200; nu++) {
+        GbMap2Events ev;
+        if (!rgm2_events(&g, (uint8_t)gi, (uint8_t)nu, &ev)) continue;
+        for (uint8_t i = 0; i < ev.n_objs; i++) {
+          uint16_t fl; uint8_t ty, o[ROM_GBMAP2_OBJ_LEN];
+          if (!rgm2_object_flag(&g, &ev, i, &fl, &ty) || ty != ROM_GBMAP2_TYPE_BALL || !rgm2_object_event(&g, &ev, i, o)) continue;
+          nballs++;
+          if (!ball) ball = o[0]; else if (ball != o[0]) conflict = 1;
+        }
+      }
+    for (int i = 0; i < n; i++) {
+      const MlRow* r = &L.rows[i];
+      const int wears = ML_ROW_LIST(r) == ML_LIST_PEOPLE && ML_ROW_CLASS(r) != ML_C_GIFT && r->id == (uint16_t)(0x100u | ball);
+      if (wears) want_obj++;
+      if (ML_ROW_CLASS(r) == ML_C_OBJECT) {
+        nobj++;
+        if (!wears || ML_ROW_LIST(r) != ML_LIST_PEOPLE) bad_o++;
+        const MlMap* mp = &L.maps[r->map];
+        if ((mp->group == 3 && r->idx == 0 && r->flag == 1704u && mp->num == (crystal ? 81u : 73u)) || (mp->group == 24 && mp->num == 5 && r->idx >= 2 && r->idx <= 4 && r->flag == 1598u + r->idx)) key_ok++;
+      }
+    }
+    printf("  [%s] ball objects %d, sprite 0x%02X (conflict %d); OBJECT rows %d\n", name, nballs, (unsigned)ball, conflict, nobj);
+    chk(name, "B533 the ball vote: every ball object wears one sprite (0x54), no conflict", ball == 0x54 && !conflict && nballs == (crystal ? 178 : 138));
+    chk(name, "B533 OBJECT rows == the People rows that wear that sprite == 4 (Route 3x flag 1704; Elm's lab 1600-1602)", nobj == 4 && want_obj == 4 && bad_o == 0 && key_ok == 4);
+  }
+  /* (3) the dropped FIXED rows, re-derived: every hide-flagless, ball-free, trainer-free, daily-free, tree-free object WITHOUT a gift was
+   * a FIXED row; an accepted script trainer among them is dropped, and only those. */
+  { int old = 0, dropped = 0, bad_x = 0, nfixed = 0, nrows0 = (int)L.nrows;
+    for (int mi = 0; mi < (int)L.nmaps; mi++) {
+      GbMap2Events ev; int more = 0;
+      if (!rgm2_events(&g, L.maps[mi].group, L.maps[mi].num, &ev)) continue;
+      for (uint8_t i = 0; i < ev.n_objs; i++) {
+        uint16_t fl, tf; uint8_t ty, bit, tree, tg, ti, ts; GbGift gf;
+        if (!rgm2_object_flag(&g, &ev, i, &fl, &ty) || ty == ROM_GBMAP2_TYPE_BALL || ty == ROM_GBMAP2_TYPE_TRAINER) continue;
+        if (rgm2_fruit_tree(&g, &ev, i, crystal, &tree)) continue;
+        if (fl == ROM_GBMAP2_NOFLAG && L.eng.ok && rgm2_daily_gate(&g, &L.eng, &ev, i, crystal, &bit)) continue;
+        if (fl != ROM_GBMAP2_NOFLAG) continue;
+        if (rgm2_gift_walk(&g, &ev, i, crystal, &gf) && gf.flag < GBML2_FLAGS) continue;   /* a giver: GIFT row in place of the FIXED one */
+        old++;
+        if (rgm2_script_trainer(&g, &ev, i, crystal, &tf, &tg, &ti, &ts)) dropped++;
+      }
+      int ne = gbml2_map_extras(&g, &L, mi, &more);
+      for (int k = 0; k < ne; k++) {
+        const MlRow* r = &L.rows[nrows0 + k];
+        if (ML_ROW_CLASS(r) != ML_C_FIXED) continue;
+        nfixed++;
+        uint16_t tf; uint8_t tg, ti, ts;
+        if (rgm2_script_trainer(&g, &ev, (uint8_t)r->idx, crystal, &tf, &tg, &ti, &ts)) bad_x++;
+      }
+    }
+    printf("  [%s] FIXED extras: before B533 %d, dropped (script trainers without hide flag or gift) %d, now %d\n", name, old, dropped, nfixed);
+    chk(name, "B533 the dropped FIXED rows: pinned count, and no FIXED row is left on an accepted script trainer", dropped == want_dropped && bad_x == 0 && nfixed == old - dropped);
+    chk(name, "B533 the re-derived pre-B533 FIXED set + the hide-flagless gift rows (52 Gold / 50 Crystal) == the old pinned total (606 / 629)", old + (crystal ? 50 : 52) == old_fixed);
+  }
+  free(m.buf);
+}
+
 int main(void) {
   static const int gg[OG_GROUPS] = { 275, 32, 42, 0, 5 }, gcry[OG_GROUPS] = { 328, 29, 42, 0, 5 };   /* Trees +30: the fruit-tree rows (B514-F) */
   static const int gbits[3] = { 1, 1, 6 }, cbits[3] = { 1, 1, 6 };
-  test_game("Gold.gbc", "Gold", 368, 138, 87, 319, 321, gg, 3, gbits, 606, g_once_gold);
-  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 332, 371, gcry, 3, cbits, 629, g_once_cry);
+  test_game("Gold.gbc", "Gold", 368, 138, 87, 348, 321, gg, 3, gbits, 591, g_once_gold);   /* B533-B: trainers 319 + 29 script trainers; FIXED 606 - 15 */
+  test_game("Crystal.gbc", "Crystal", 388, 178, 85, 363, 371, gcry, 3, cbits, 612, g_once_cry);   /* B533-B: trainers 332 + 31; FIXED 629 - 17 */
+  test_b533("Gold.gbc", "Gold", "assets/upstream/pokegold/constants/event_flags.asm", false, 29, 15, 606);
+  test_b533("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/constants/event_flags.asm", true, 31, 17, 629);
   test_gift_class();
   test_keys("Gold.sav", "Gold", GBF_G_GS, 0x27D0);
   test_keys("Crystal.sav", "Crystal", GBF_G_CRYSTAL, 0x27AC);

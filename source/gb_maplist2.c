@@ -98,13 +98,34 @@ static uint8_t people_group(const RomGbMap2* g, const GbMl2* L, const GbMap2Even
   return (uint8_t)og_group((int)L->gtab - 1, b[0], false);
 }
 
+/* B533-B: the whole-game vote for the item-ball sprite (the first byte of a ball object). 0 = none seen yet, 0xFF = two sprites disagree
+ * (no People row is a ball then). One 13-byte read per ball object. */
+static void vote_ball(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, uint8_t* ball) {
+  uint8_t b[ROM_GBMAP2_OBJ_LEN];
+  if (!rgm2_object_event(g, ev, i, b)) return;
+  if (*ball == 0u) *ball = b[0];
+  else if (*ball != b[0]) *ball = 0xFFu;
+}
+
+/* B533-B: a People row that shows the ball sprite is an object on the ground (OBJECT class), as Gen 3 marks it. Only PLAIN rows move:
+ * a GIFT row keeps its class. */
+static void classify_balls(GbMl2* L, uint8_t ball) {
+  if (ball == 0u || ball == 0xFFu) return;
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    MlRow* r = &L->rows[i];
+    if (ML_ROW_LIST(r) != ML_LIST_PEOPLE || ML_ROW_CLASS(r) != ML_C_PLAIN || r->id != (uint16_t)(0x100u | ball)) continue;
+    r->pack = (uint8_t)((r->pack & ~(7u << 2)) | ((uint32_t)ML_C_OBJECT << 2));
+  }
+}
+
 /* One map's events into rows. false = the rows overflowed. */
-static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Events* ev) {
+static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Events* ev, uint8_t* ball) {
   for (uint8_t i = 0; i < ev->n_objs; i++) {
-    uint16_t flag, pid; uint8_t item, type, tg, ti;
+    uint16_t flag, pid; uint8_t item, type, tg, ti, story;
     if (!rgm2_object_flag(g, ev, i, &flag, &type)) continue;
     const uint16_t own = flag;                             /* the object's own flag (the readers below clear *flag on a miss) */
     if (type == ROM_GBMAP2_TYPE_BALL) {
+      vote_ball(g, ev, i, ball);
       if (rgm2_itemball(g, ev, i, &item, &flag) && !add_row(L, mi, ML_LIST_ITEMS, flag, item, i, 0)) return false;
     } else if (type == ROM_GBMAP2_TYPE_TRAINER) {
       if (rgm2_trainer(g, ev, i, &flag, &tg, &ti)) {
@@ -131,6 +152,10 @@ static bool scan_map(const RomGbMap2* g, GbMl2* L, uint16_t mi, const GbMap2Even
     } else if (L->eng.ok && type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_daily_gate(g, &L->eng, ev, i, L->crystal, &bit)) {
       const uint8_t pg = people_group(g, L, ev, i, &pid);
       if (!add_row_c(L, mi, ML_LIST_PEOPLE, ML_C_GIFT, (uint16_t)(GBML2_DAILY_BASE + bit), pid, i, pg)) return false;
+    } else if (type != ROM_GBMAP2_TYPE_BALL && type != ROM_GBMAP2_TYPE_TRAINER && rgm2_script_trainer(g, ev, i, L->crystal, &flag, &tg, &ti, &story)) {
+      /* B533-B: a script trainer (a gym leader, the Elite Four, a rival): a Trainers row on its beat flag, STORY when the script writes more
+       * state. Its People row (if it has a hide flag) was added above, as Gen 3 lists it. */
+      if (!add_row_c(L, mi, ML_LIST_TRAINERS, story ? ML_C_STORY : ML_C_PLAIN, flag, (uint16_t)(((uint16_t)tg << 8) | ti), i, 0)) return false;
     }
   }
   for (uint8_t i = 0; i < ev->n_bgs; i++) {
@@ -158,6 +183,7 @@ int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int tota
   uint16_t ptr[GBML2_MAX_GROUPS], ng = 0;
   if (!g || !L || !L->rows || L->rowcap < GBML2_MIN_ROWS || !group_ptrs(g, ptr, &ng)) return -1;
   L->nrows = 0; L->nmaps = 0; L->flag_oob = 0;
+  uint8_t ball = 0;                                        /* B533-B: the ball-sprite vote */
   /* B509-L2: the engine-flag table, found once; lrows+idx (4 B per row, >= GBML2_MIN_ROWS) is the locator's scratch (the tally's, too) */
   (void)rgm2_engine_open(g, (uint8_t*)(void*)L->lrows, (uint32_t)L->rowcap * 4u, &L->eng);
   int total = gbml2_map_total(g), done = 0;
@@ -169,11 +195,12 @@ int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int tota
       if (!rgm2_events(g, (uint8_t)(gi + 1), (uint8_t)n, &ev)) { done++; continue; }
       uint16_t mi = L->nmaps++;
       L->maps[mi].group = (uint8_t)(gi + 1); L->maps[mi].num = (uint8_t)n; L->maps[mi].section = 0;
-      if (!scan_map(g, L, mi, &ev)) return -1;
+      if (!scan_map(g, L, mi, &ev, &ball)) return -1;
       done++;
       if (progress) progress(done, total, pctx);
     }
   }
+  classify_balls(L, ball);
   tally_shared(L);
   return (int)L->nrows;
 }
@@ -240,6 +267,10 @@ int gbml2_map_extras(const RomGbMap2* g, GbMl2* L, int map_index, int* more) {
     GbGift gf;
     const bool gift = rgm2_gift_walk(g, &ev, i, L->crystal, &gf) && gf.flag < GBML2_FLAGS;
     if (hidable && !gift) continue;
+    if (!gift) {   /* B533-B: a script trainer has its Trainers row; it loses only the FIXED row (a giver keeps its GIFT row) */
+      uint16_t tf; uint8_t tg, ti, ts;
+      if (rgm2_script_trainer(g, &ev, i, L->crystal, &tf, &tg, &ti, &ts)) continue;
+    }
     if (n >= room) { left++; continue; }
     MlRow* r = &L->rows[L->nrows + n++];
     memset(r, 0, sizeof *r);

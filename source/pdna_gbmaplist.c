@@ -109,7 +109,7 @@ static int gml_marked(void* vc, int list) {
 
 static bool gml_flag(void* vc, uint16_t flag) { const Gml* c = (const Gml*)vc; return gbml2_key_get(c->s, c->game, flag); }
 
-/* The row's name (no "!" marker: every Gen-2 row is plain) and its place. Pure reads of the scanned rows. */
+/* The row's name (the "!" marker is added by gml_row_text) and its place. Pure reads of the scanned rows. */
 static void gml_name(const Gml* c, const MlRow* r, int list, char* dst, int cap) {
   if (cap <= 0) return;
   char t[24];                                    /* B520 fix: siprintf ignores the cap; format into t, copy at most cap - 1 (a 4-byte caller buffer smashed the panel's saved registers) */
@@ -176,7 +176,12 @@ static void gml_row_text(void* vc, int list, int k, char* name, int ncap, char* 
   if (k < 0 || k >= c->ln) return;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   gml_place(c, r, place, pcap);
-  gml_name(c, r, list, name, ncap);
+  {   /* B533-B: a story / gated / object row's name leads with "!", as the Gen 3 list does (pdna_map.c ml3_row_text) */
+    char nb[40];
+    const int cl = ML_ROW_CLASS(r);
+    gml_name(c, r, list, nb, (int)sizeof nb);
+    ml_fit_name(name, ncap, nb, cl == ML_C_STORY || cl == ML_C_GATED || cl == ML_C_OBJECT);
+  }
   const char* sw = ml_state_word(list, ML_ROW_CLASS(r), gml_rowflag(c, r));
   if (scap > 0) {
     if (r->shared) siprintf(state, "%s +%d", sw, (int)r->shared);
