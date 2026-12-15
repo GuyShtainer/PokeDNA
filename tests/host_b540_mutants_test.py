@@ -70,6 +70,10 @@ def run(srcname, testname, mutants, tmp):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         fails = run("chord.c", "host_chord_test.c", CHORD, tmp) + run("umode.c", "host_umode_test.c", UMODE, tmp)
+    r = subprocess.run([sys.executable, str(ROOT / "tests" / "host_umode_sites_test.py"), "--mutants"], capture_output=True, text=True)
+    print(r.stdout.strip())
+    if r.returncode != 0:
+        fails.append("host_umode_sites_test.py --mutants failed")
     for f in fails:
         print("FAIL", f)
     print("host_b540_mutants_test: %d mutants, %d failed" % (len(CHORD) + len(UMODE), len(fails)))

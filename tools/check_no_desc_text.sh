@@ -95,7 +95,8 @@ fi
 # 2026-12-14 B514-G1: gift walker code, no art; Guy's size-cap rule. Artless image 1,110,916 B + 2,048 rounded up to 1,000: 1109000 -> 1113000.
 # 2026-12-14 wave-1214b merge (B518 fix1+fix2, B514 G1 gift walker, B513 R tree wording): all code, no art; Guy's size-cap rule. Merged artless image 1,116,736 B + 2,048 rounded up to 1,000: 1113000 -> 1119000.
 # 2026-12-14 B520 lane A (twin suffixes, name slide, Emerald rival overrides, bounded map-list copies) + B519 lane B (~440 B): all code, no art; Guy's size-cap rule. Lane A artless 1,119,048 B + ~440 (lane B) + 2,048 rounded up to 1,000: 1119000 -> 1122000 (recheck on the merged image).
-MAX_GBA_BYTES=1122000
+# 2026-12-15 B540 undo mode (marker core + screen + hooks, ~3.3 KB, all code, no art; rules.md:31, Guy 2026-12-07: art-leak tripwire, not a load limit): 1122000 -> 1126000. The merge recomputes merged image + 2,048 rounded up to 1,000.
+MAX_GBA_BYTES=1126000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
