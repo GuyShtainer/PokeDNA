@@ -43,6 +43,7 @@
  * ROMs are Guy's own cartridge dumps and are never part of this repo; a missing ROM
  * SKIPS its game rather than failing, so the suite still runs without them.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -462,7 +463,7 @@ static void rom_dir_from(const char* arg, char* out, size_t cap) {
 
 int main(int argc, char** argv) {
   char dirbuf[512];
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   if (argc > 1) { rom_dir_from(argv[1], dirbuf, sizeof dirbuf); dir = dirbuf; }
   printf("== script-placement table ==\n");
   printf("  statics.c: %s (S %d / R %d / E %d / FR %d / LG %d rows)\n",

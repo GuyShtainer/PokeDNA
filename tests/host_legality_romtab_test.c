@@ -21,6 +21,7 @@
  * (or any ROM-side difference) prints the byte and goes RED; the in-test self-check proves
  * that every single-bit flip of every table is detected by the comparison used.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,7 +66,7 @@ static uint32_t rd32(const uint8_t* b, long off) {
 static FILE* open_sym(const RomId* r) {
   char p[512];
   const char* roots[3] = { "assets/upstream", getenv("PDNA_UPSTREAM"),
-                           "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/PokeDNA/assets/upstream" };
+                           PDNA_MAIN "/assets/upstream" };
   for (int i = 0; i < 3; i++) {
     if (!roots[i]) continue;
     snprintf(p, sizeof p, "%s/%s/symbols/%s.sym", roots[i], r->repo, r->sym);

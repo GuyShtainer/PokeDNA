@@ -33,14 +33,15 @@
  * ROMs are Guy's own dumps: they live OUTSIDE the repo and are never copied into
  * it, so a missing corpus SKIPS (exit 0, "NOTHING RAN").
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 #include "rom_gbicon.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
-#define GBAS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"
+#define ROMS PDNA_ROMS "/gb"
+#define GBAS PDNA_ROMS
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 static void chk(const char* who, const char* what, int cond) {

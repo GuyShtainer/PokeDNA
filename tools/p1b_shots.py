@@ -19,6 +19,7 @@ Two fused images (built by the caller, same as gb_shots.py):
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import argparse
 import json
 import sys
@@ -39,7 +40,7 @@ def load_mgba(vendor: Path | None = None):
     .../gba-toolkit/projects). --mgba-vendor (or this default) sidesteps that
     without editing gb_shots.py, which the brief for this slice says not to touch."""
     if vendor is None:
-        vendor = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor")
+        vendor = pdna_paths.rec2mp4_vendor()
     if not vendor.is_dir():
         sys.exit(f"vendor path missing: {vendor} (pass --mgba-vendor)")
     sys.path.insert(0, str(vendor))

@@ -5,13 +5,16 @@ flip's re-check; the one write path) and on rom_maplist.c (the extras dedupe/loc
 mutant applied to a scratch copy of the REAL source: the C ones are rebuilt with tests/host_gift_test.c against every ROM found
 and must go RED; the pdna_map.c / source ones must fail this file's pins.
 Usage: host_b509l4_sites_test.py [source-dir]   |   --mutants"""
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import glob, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 SRCDIR = Path(ARGS[0]) if ARGS else ROOT / "source"
-ROMS = sorted(glob.glob(os.environ.get("ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms") + "/*.gba"))
+ROMS = sorted(glob.glob(str(pdna_paths.roms_dir()) + "/*.gba"))
 FILES = ("pdna_map.c", "rom_maplist.c", "rom_gift.c")
 T = {f: (SRCDIR / f).read_text() for f in FILES}
 fails = 0

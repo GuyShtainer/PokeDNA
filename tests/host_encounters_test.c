@@ -29,6 +29,7 @@
  * an absent source/encounters.c: the weak fallbacks in encounters.h keep the link
  * working and the test then only exercises the no-data contract.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -438,7 +439,7 @@ static void api_edges(void) {
 int main(int argc, char** argv) {
   /* run_host_tests.py hands every argv[1]-reading test the .sav corpus; this one wants
    * the ROM DIRECTORY, so only accept an argument that is not a save. */
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   if (argc > 1) {
     size_t l = strlen(argv[1]);
     if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1];

@@ -17,6 +17,7 @@ mGBA's log after leaving the dex.  Never touches the SD or the corpus; run it on
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import argparse
 import json
 import sys
@@ -36,7 +37,7 @@ MAX_GAP = 3                       # frames without change that still belong to o
 EM_PAGE_DOWNS = 76                # Emerald.sav: 76 DOWN presses land on the page with 15 of 21 cells caught (pokeball template scan)
 NAV_DEX = 6                       # START menu row Pokedex (Gen 3 and Gen 1/2 mounts)
 STATE_SET = "dex-bob"
-VENDOR = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor"
+VENDOR = str(pdna_paths.rec2mp4_vendor())
 BOX_COLOUR = {"old": (255, 0, 0), "new": (0, 255, 0), "torn": (255, 255, 0)}
 
 Cell = tuple[int, int]            # (col, row)

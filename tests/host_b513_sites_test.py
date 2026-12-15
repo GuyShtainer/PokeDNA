@@ -6,13 +6,16 @@ before the role table). With --mutants every behaviour has a named mutant applie
 ones are rebuilt with the host test named in `kind` (its own header cc line) and must go RED; the source ones must fail this
 file's pins.
 Usage: host_b513_sites_test.py [source-dir]   |   --mutants"""
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import glob, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 SRCDIR = Path(ARGS[0]) if ARGS else ROOT / "source"
-ROMDIR = os.environ.get("ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms")
+ROMDIR = str(pdna_paths.roms_dir())
 ROMS = sorted(glob.glob(ROMDIR + "/*.gba"))
 FILES = ("pdna_gbmaplist.c", "pdna_gbmaplist1.c", "pdna_map.c", "rom_maplist.c", "gb_maplist1.c", "gb_maplist2.c")
 T = {f: (SRCDIR / f).read_text() for f in FILES}

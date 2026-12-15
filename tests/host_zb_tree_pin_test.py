@@ -21,6 +21,9 @@ Run: python3 tests/host_zb_tree_pin_test.py   (exit 0 = every pin holds on the r
 """
 from __future__ import annotations
 
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import os
 import re
 import subprocess
@@ -31,7 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 S = ROOT / "source"
-ROMS = Path(os.environ.get("ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"))
+ROMS = Path(str(pdna_paths.roms_dir()))
 SAVES = sorted(ROMS.glob("*.sav")) or sorted((ROOT / "tests" / "fixtures").glob("*.sav"))
 fails: list[str] = []
 

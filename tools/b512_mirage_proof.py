@@ -17,6 +17,7 @@ under tmp/b512-proof-run/ (Game Freak art never enters git).
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import datetime
 import hashlib
 import json
@@ -28,8 +29,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MAIN = ROOT.parent.parent if ROOT.parent.name == "tmp" else ROOT
 RUN = MAIN / "tmp" / "b512-proof-run"
-ROMS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms")
-VENDOR = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor"
+ROMS = pdna_paths.roms_dir()
+VENDOR = str(pdna_paths.rec2mp4_vendor())
 CLI = RUN / "b512_find_cli"
 STATES_SET = "mirage"
 KEYS = {"A": 0, "B": 1, "SELECT": 2, "START": 3, "RIGHT": 4, "LEFT": 5, "UP": 6, "DOWN": 7, "R": 8, "L": 9}

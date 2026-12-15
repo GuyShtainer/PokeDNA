@@ -30,6 +30,7 @@
  * (map_render.c is only on the link line for symmetry with the other host tests —
  *  npc_gfx deliberately depends on nothing but rom_map.)
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -343,9 +344,9 @@ static void run(const char* path, const char* sheet_dir) {
 
 int main(int argc, char** argv) {
   const char* def[3] = {
-    "/Users/guyshtainer/Desktop/swtich sd backup new/roms/gba/Pokemon - Emerald Version.gba",
-    "/Users/guyshtainer/Desktop/pokemon sav/POKEMON_RUBY_AXVE02.gba",
-    "/Users/guyshtainer/Desktop/pokemon sav/POKEMON_FIRE_BPRE01.gba",
+    PDNA_ROMS "/Emerald.gba",
+    PDNA_ROMS "/Ruby.gba",
+    PDNA_ROMS "/FireRed.gba",
   };
   const char* dir = getenv("NPCGFX_OUT");
   if (!dir) dir = "/tmp";

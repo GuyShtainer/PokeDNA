@@ -29,7 +29,7 @@ if [ -n "$staged" ]; then
 fi
 
 # A developer home path in a NEW file's added lines (split so this file does not match itself).
-needle="/Users/guy""shtainer"
+needle="/Us""ers/guy""shtainer"
 new_files="$(git -C "$ROOT" diff --cached --name-only --diff-filter=A)"
 if [ -n "$new_files" ]; then
   while IFS= read -r f; do

@@ -26,6 +26,7 @@
  *   ... or pass emerald, ruby, firered paths as argv[1..3], and a PNG output
  *   directory as argv[4] (default /tmp).
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -354,9 +355,9 @@ static void test_rom(const char* path, const char* tag, RomKind expect_kind,
 
 int main(int argc, char** argv) {
   const char* em = (argc > 1) ? argv[1]
-      : "/Users/guyshtainer/Desktop/swtich sd backup new/roms/gba/Pokemon - Emerald Version.gba";
-  const char* rb = (argc > 2) ? argv[2] : "/Users/guyshtainer/Desktop/pokemon sav/POKEMON_RUBY_AXVE02.gba";
-  const char* fr = (argc > 3) ? argv[3] : "/Users/guyshtainer/Desktop/pokemon sav/POKEMON_FIRE_BPRE01.gba";
+      : PDNA_ROMS "/Emerald.gba";
+  const char* rb = (argc > 2) ? argv[2] : PDNA_ROMS "/Ruby.gba";
+  const char* fr = (argc > 3) ? argv[3] : PDNA_ROMS "/FireRed.gba";
   if (argc > 4) g_outdir = argv[4];
 
   /* Ground truth is pret's src/data/region_map/region_map_sections.json. */

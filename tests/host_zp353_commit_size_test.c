@@ -14,13 +14,14 @@
  * Corpus: Guy's own dumps (gitignored, outside the repo). LeafGreen's first 64 KiB is the fixture because
  * its head parses as an active slot A, and a stale Ruby tail makes slot 1 (counters [8,9]) win in the OLD world.
  * A missing corpus SKIPS. */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include "gen3_save.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"
+#define ROMS PDNA_ROMS
 #define HEAD 0x10000u
 
 static int g_fail = 0, g_check = 0;

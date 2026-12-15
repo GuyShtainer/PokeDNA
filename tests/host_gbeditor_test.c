@@ -22,6 +22,7 @@
  *
  * The saves are read only; every mutation happens on a stack copy. */
 
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -37,7 +38,7 @@
                             * data (source/ui_font.c), no GBA headers, so it dual-compiles
                             * here same as it does in tests/host_textfit_test.c. */
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_check, g_fail;
 #define CHECK(c, msg) do { g_check++; if (!(c)) { printf("  !! FAIL: %s\n", (msg)); g_fail++; } } while (0)

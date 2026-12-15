@@ -7,6 +7,7 @@
  * 16-byte map_object layout is spelled out, nothing is read back from gb2_warp.c. A missing
  * corpus SKIPS; a present one must pass. Needs the generated source/gb_fields.c.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -22,7 +23,7 @@
 #include "gen2_write.h"
 #include <stdlib.h>
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0;
 #define CHECK(c, msg) do { g_check++; if (!(c)) { printf("  !! FAIL: %s\n", msg); g_fail++; } } while (0)

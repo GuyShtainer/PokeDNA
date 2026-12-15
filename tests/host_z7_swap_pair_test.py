@@ -32,6 +32,9 @@ pin can be decoration. The real tree is never touched (scratch dir).
 """
 from __future__ import annotations
 
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import os
 import shutil
 import subprocess
@@ -41,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROMS = Path(os.environ.get("ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"))
+ROMS = Path(str(pdna_paths.roms_dir()))
 SAVES = sorted(ROMS.glob("*.sav")) or sorted((ROOT / "tests" / "fixtures").glob("*.sav"))
 fails: list[str] = []
 S = ROOT / "source"

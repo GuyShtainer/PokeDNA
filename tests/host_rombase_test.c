@@ -11,7 +11,7 @@
  *      source/gen3_daycare.c source/data_tables.c \
  *      source/gb_edit.c source/gb_session.c source/gen1_save.c source/gen1_write.c \
  *      source/gen2_save.c source/gen2_write.c source/gb_sidecar.c source/bank_cell.c -o /tmp/hrombase
- *   /tmp/hrombase /Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/ (.sav files)
+ *   /tmp/hrombase $PDNA_ROMS/ (.sav files)
  *
  * Coverage:
  *   1) rom_gbbase_gen1 over EVERY dex 1..151, in Red.gb AND Yellow.gb: the row's own
@@ -47,6 +47,7 @@
  * ROMs are Guy's own dumps: they live OUTSIDE the repo and are never copied into it,
  * so a missing corpus SKIPs rather than fails.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -65,7 +66,7 @@
 #include "gb_session.h"
 #include "gb_sidecar.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

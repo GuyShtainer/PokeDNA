@@ -44,6 +44,7 @@
  * ROMs are Guy's own dumps: outside the repo, gitignored, never copied in. A
  * missing corpus SKIPs rather than fails.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -55,7 +56,7 @@
 #include "rom_gbsprite.h"
 #include "data_tables.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

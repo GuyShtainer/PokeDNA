@@ -35,6 +35,9 @@ MUTANTS of the shipped slices (each must be RED): M1 (P471 B2-2) a FULL bag no l
 returning true on a failed write / failed backup, or skipping the backup (D2).
 Skips (exit 0) when no C compiler or the GB corpus saves are absent.
 """
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import re
 import shutil
 import subprocess
@@ -45,7 +48,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "source"
 GEN12 = SRC / "pdna_gen12.c"
-CORPUS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb")
+CORPUS = pdna_paths.roms_dir() / "gb"
 WORK = Path("/nonexistent")                    # set in main(): a private tempfile.mkdtemp, so two lanes (or two runs) never share binaries
 CC = shutil.which("cc")
 

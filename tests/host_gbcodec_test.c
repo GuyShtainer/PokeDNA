@@ -42,6 +42,7 @@
  *      touching a byte outside the picture;
  *   6) the CRC check has teeth — flipping one pixel of a real decode changes it.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -615,7 +616,7 @@ int main(void) {
   synthetic();
 
   const char *dir = getenv("GBROMS");
-  if (!dir) dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb";
+  if (!dir) dir = PDNA_ROMS "/gb";
 
   struct { const char *file, *title, *who; } gen1[] = {
     { "Red.gb",    "POKEMON RED",    "Red"    },

@@ -41,6 +41,7 @@
  * removed, the same apply returns OK and the corruption reaches the image (only the
  * later content assertions fail). The gate is what stops a bad build from ever landing.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -53,7 +54,7 @@
 /* Guy's cartridge dumps. Opened "rb" and copied into RAM — this file never opens a
  * corpus save for writing, and every edit happens on the in-memory copy. Override with
  * PKDNA_GB_CORPUS to point at a scratch directory. */
-#define ROMS_DEFAULT "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS_DEFAULT PDNA_ROMS "/gb"
 static const char* roms_dir(void) {
   const char* e = getenv("PKDNA_GB_CORPUS");
   return (e && *e) ? e : ROMS_DEFAULT;

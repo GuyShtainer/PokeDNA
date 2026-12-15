@@ -27,6 +27,7 @@
  * with the statics it tested: this module holds nothing now. That caching moved to
  * source/icon_store.c and is tested by tests/host_iconstore_test.c.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -268,7 +269,7 @@ int main(int argc, char** argv) {
   t_wrong_size();
   t_out_of_range();
   t_bulk_equals_singles();
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   if (argc > 1) {
     size_t l = strlen(argv[1]);
     if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1];

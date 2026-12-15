@@ -18,6 +18,7 @@ Gen-2 panel flip writes no .sav in the emulator; the panel-side proofs (steps 3 
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import datetime
 import sys
 from pathlib import Path
@@ -25,9 +26,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-CORPUS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb")
-VENDOR = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor"
-MAIN = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/PokeDNA")
+CORPUS = pdna_paths.roms_dir() / "gb"
+VENDOR = str(pdna_paths.rec2mp4_vendor())
+MAIN = pdna_paths.main_checkout()
 PROOFS = MAIN / "tmp" / "b509-r2c-proofs"
 
 SAV_DAILY = 0x27AC          # wDailyFlags1 / wDailyFlags2 in the Crystal save (2 bytes), mirror copy follows the checksum span

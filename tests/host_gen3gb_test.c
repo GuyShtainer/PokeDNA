@@ -14,7 +14,7 @@
  * correction) needs it linked in to exercise a real evolution floor; every other
  * section still runs (evolutions.h's own weak fallbacks answer "no data") if it is
  * absent, section 5 SKIPping rather than failing.
- *   /tmp/hg3gb /Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/ (.sav files)
+ *   /tmp/hg3gb $PDNA_ROMS/ (.sav files)
  *
  * Two independent corpora, exactly like the modules under test:
  *   - the Gen-3 saves (Guy's own cartridge dumps) come in as argv, the same way every
@@ -30,6 +30,7 @@
  * in precisely the field that DID change otherwise, leaving every other byte alone.
  * That is what section 2 and section 3 below measure, over the whole real corpus.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -47,7 +48,7 @@
 #include "gen1_write.h"
 #include "gb_moves_legal.h"
 
-#define GB_ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define GB_ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

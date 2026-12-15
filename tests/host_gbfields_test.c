@@ -19,6 +19,7 @@
  * gba-toolkit/roms/gb/) and are only ever read here, so a missing corpus SKIPS rather
  * than fails — but a corpus that IS present must decode plausibly.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -29,7 +30,7 @@
 #include "gen1_save.h"
 #include "gen2_save.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 #define CHECK(c, ...) do { g_check++; if (!(c)) { \

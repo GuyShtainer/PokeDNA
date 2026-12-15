@@ -11,6 +11,7 @@
  * round-trip (pack -> unpack -> record/OT/nick byte-identical, sizes 55/54, egg
  * refusal) over every occupied slot of the corpus Red/Gold/Crystal saves.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -19,7 +20,7 @@
 #include "gb_pk.h"
 #include "gb_session.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 #define CHECKF(c, ...) do { g_check++; if (!(c)) { printf("  !! FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)

@@ -20,6 +20,7 @@
  *   cc -std=c11 -I source tests/host_render_test.c source/map_render.c source/rom_map.c \
  *      -o /tmp/hr && /tmp/hr "<rom.gba>"
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -202,7 +203,7 @@ static const char* gen_or_find_truth_dir(const char* rom_path) {
 
 int main(int argc, char** argv) {
   const char* rom_path = (argc > 1) ? argv[1]
-      : "/Users/guyshtainer/Desktop/pokemon sav/POKEMON_EMER_BPEE00.gba";
+      : PDNA_ROMS "/Emerald.gba";
   FILE* f = fopen(rom_path, "rb");
   if (!f) { printf("SKIP (no ROM at %s)\n", rom_path); return 0; }
   fseek(f, 0, SEEK_END);

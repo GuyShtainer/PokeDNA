@@ -17,6 +17,7 @@
  *   4. Bounds/argument safety: NULL, a too-short buffer, and the windowed entry point
  *      called with `len` under GEN1_YELLOW_WIN_LEN all return -1, never crash, never 1.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +26,7 @@
 
 #include "gen1_save.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

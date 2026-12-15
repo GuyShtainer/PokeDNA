@@ -59,6 +59,7 @@ tool, not a gate) unless the images/vendor cannot be loaded at all.
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import argparse
 import statistics
 import sys
@@ -70,7 +71,7 @@ from gb_shots import Session, HOLD, SETTLE, BIG_SETTLE  # noqa: E402 (sibling im
 
 # MACHINE-SPECIFIC, matching the Makefile's retail-gate target -- see this file's own
 # docstring. Overridable with --vendor for a different checkout.
-VENDOR_DIR_DEFAULT = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor"
+VENDOR_DIR_DEFAULT = str(pdna_paths.rec2mp4_vendor())
 
 FLUSH_SETTLE = 150   # frames run after an action so perf's 1500ms rate-limited flush lands
                       # (150 frames @ ~59.7 fps ~= 2.5s of emulated time -- comfortably over

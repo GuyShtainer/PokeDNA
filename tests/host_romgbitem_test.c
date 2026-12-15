@@ -19,6 +19,7 @@
  *      before the LAST described entry) makes open() refuse; a broken terminator before ONE
  *      entry makes only that id refuse.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -184,7 +185,7 @@ static void run_game(const char* dir, const Game* g) {
 
 int main(void) {
   const char* dir = getenv("ROMS");
-  if (!dir) dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  if (!dir) dir = PDNA_ROMS;
   for (unsigned i = 0; i < sizeof k_games / sizeof k_games[0]; i++) run_game(dir, &k_games[i]);
   /* Red (Gen 1): no description table -- must refuse */
   {

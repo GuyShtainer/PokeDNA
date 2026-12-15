@@ -14,6 +14,7 @@
  *     source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c \
  *     source/gen3_daycare.c source/gb_fields.c source/gb_flags.c -o /tmp/hgbml2 && /tmp/hgbml2
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -25,7 +26,7 @@
 #include "gb_flags_rw.h"
 #include "gen2_save.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 #define ARENA 23712u   /* GB12_ARENA_TAIL_SLACK: the lists borrow the whole arena tail */
 
 static int g_fail = 0, g_check = 0, g_ran = 0;

@@ -4,8 +4,9 @@ walk around Lilycove Museum 2F and save PNG frames. usage: g3_retail_walk.py ROM
 script = comma list of steps: 'wN' wait N frames, 'A','B','START','UP','DOWN','LEFT','RIGHT' tap (held 8 frames + 16 settle),
 'holdDIR:N' hold a direction N frames (16 frames per tile), 'sNAME' shot.
 Note: the Lilycove Museum 2F curator's first-visit speech needs ~30 slow B taps (B,w45) -- 14 fast taps leave it on screen."""
+import pdna_paths  # noqa: E402
 import sys, os
-sys.path.insert(0, "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor")
+sys.path.insert(0, str(pdna_paths.rec2mp4_vendor()))
 import mgba.core, mgba.image, mgba.log, mgba.vfs
 from PIL import Image
 mgba.log.silence()

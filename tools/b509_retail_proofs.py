@@ -12,14 +12,15 @@ in the named flag plus checksums.  The real ROMs/saves come from the read-only c
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import os
 import struct
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CORPUS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms")
-VENDOR = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor"
+CORPUS = pdna_paths.roms_dir()
+VENDOR = str(pdna_paths.rec2mp4_vendor())
 
 # ---------------------------------------------------------------- Gen-3 save framing (Emerald) --------------------
 SECT = 0x1000

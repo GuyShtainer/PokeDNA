@@ -10,6 +10,7 @@
  * Corpus: Guy's own cartridge dumps (gitignored, gba-toolkit/roms/gb/). A missing
  * corpus SKIPS rather than fails.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -18,7 +19,7 @@
 #include "gb_daycare.h"
 #include "pdna_layout.h"   /* PDNA_ROM_WHERE (#437) */
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 #define CHECKF(c, ...) do { g_check++; if (!(c)) { printf("  !! FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)

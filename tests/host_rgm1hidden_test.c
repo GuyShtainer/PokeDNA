@@ -6,6 +6,7 @@
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_rgm1hidden_test.c source/rom_gbmap.c -o /tmp/hrgm1h && /tmp/hrgm1h
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -13,7 +14,7 @@
 
 #include "rom_gbmap.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 static void chk(const char* who, const char* what, int cond) {

@@ -27,6 +27,7 @@
  *      pdna_pick.c:1010). This is host_textfit_test.c's rule applied to strings that
  *      only exist at runtime, so it has to live here rather than there.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -591,7 +592,7 @@ static void cache_tests(const char* dir) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   /* run_host_tests.py hands every argv[1]-reading test the .sav corpus -- this test
    * wants the ROM DIRECTORY, so only accept an argument that is one. */
   if (argc > 1) { size_t l = strlen(argv[1]); if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1]; }

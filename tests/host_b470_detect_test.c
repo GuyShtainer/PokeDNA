@@ -4,6 +4,7 @@
  *      source/gen3_save.c source/gen3_mon.c -o /tmp/hp470-b470 && /tmp/hp470-b470
  *
  * Corpus (Guy's own dumps, outside the repo): a missing corpus SKIPS. */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +12,7 @@
 #include "gen3_save.h"
 #include "gen3_mon.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"
+#define ROMS PDNA_ROMS
 #define NG 5
 static int g_fail = 0, g_check = 0;
 #define CHECK(c, ...) do { g_check++; if (!(c)) { printf("  !! FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)

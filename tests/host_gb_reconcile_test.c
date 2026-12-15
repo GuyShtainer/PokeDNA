@@ -7,7 +7,7 @@
  *      source/gb_reconcile.c source/gen3_clip.c source/gen3_box.c source/gen3_mon.c \
  *      source/gen3_save.c source/gen3_edit.c source/gen3_daycare.c \
  *      source/data_tables.c -o /tmp/hgbrec
- *   /tmp/hgbrec /Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/ (.sav files)
+ *   /tmp/hgbrec $PDNA_ROMS/ (.sav files)
  *
  * Over Guy's real 5-game corpus:
  *   1) every occupied party slot's own first-8-bytes identity matches itself exactly
@@ -51,6 +51,7 @@
  *      "N POKEMON TRANSFERRED" or the post-release shortfall check; and a PC hit
  *      whose box/slot is OUT OF RANGE is refused before ever indexing `pc`.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>

@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """B540-proof mutants: recompile tests/host_umode_jump_test.c (its own cc line) against copies of umode.c with one rule removed, and once
 with --off1 (the jump goes to rows[mark+1]). The unmutated build must pass; every mutant must fail. A replacement that does not apply is an error."""
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import glob
 import re
 import subprocess
@@ -11,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST = ROOT / "tests" / "host_umode_jump_test.c"
-SAVES = sorted(glob.glob("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/*.sav")) or sorted(glob.glob(str(ROOT / "tests/fixtures/*.sav")))
+SAVES = sorted(glob.glob(str(pdna_paths.roms_dir() / "*.sav"))) or sorted(glob.glob(str(ROOT / "tests/fixtures/*.sav")))
 MUTANTS = [
     ("no swap snap (copy of umode.c without the k/n rule)", "static int um_half(const JaHist* r) {", "static int um_half(const JaHist* r) {\n  if (1) return 0;", []),
     ("no floor check (copy of umode.c without the crossed test, undo)", "if (rows[p].crossed) {", "if (0 && rows[p].crossed) {", []),

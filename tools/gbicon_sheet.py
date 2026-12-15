@@ -45,13 +45,14 @@ up as the "e5-icons" feature.
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import json
 from pathlib import Path
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-ROMS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb")
+ROMS = pdna_paths.roms_dir() / "gb"
 OUT_DIR = ROOT / "docs" / "shots" / "gb"
 MANIFEST = OUT_DIR / "manifest.json"
 

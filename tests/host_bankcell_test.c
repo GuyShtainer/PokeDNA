@@ -49,6 +49,7 @@
  *      two cells differing in bytes 0..7; the SAME bank_serial with a different flags
  *      or rtc_epoch leaves bytes 0..7 unchanged (G-M4).
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -68,7 +69,7 @@
 #include "gb_sidecar.h"
 #include "gb_session.h"   /* gbs_open/gbs_load_list -- S150-4-5b section 11 (raw bytes) */
 
-#define GB_ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define GB_ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

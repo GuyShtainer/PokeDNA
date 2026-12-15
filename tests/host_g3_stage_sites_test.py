@@ -33,6 +33,9 @@ run (the mutants are built in a scratch dir; the real tree is never touched):
 """
 from __future__ import annotations
 
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import os
 import re
 import shutil
@@ -47,7 +50,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import check_gsave_writes as guard  # noqa: E402
 
 MAIN = (ROOT / "source" / "pdna_main.c").read_text(errors="replace")
-ROMS = Path(os.environ.get("ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"))
+ROMS = Path(str(pdna_paths.roms_dir()))
 SAVES = sorted(ROMS.glob("*.sav")) or sorted((ROOT / "tests" / "fixtures").glob("*.sav"))
 fails: list[str] = []
 

@@ -26,6 +26,7 @@
  *      fails closed on a persistent one, the same exposure/cover pair
  *      host_rommon_test.c already proves for rom_mon's verified locate.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -212,7 +213,7 @@ static void run_rom(const char* path, const char* name, int expect_pinned) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   if (argc > 1) { size_t l = strlen(argv[1]); if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1]; }
   char p[512];
   sprintf(p, "%s/Emerald.gba", dir);   run_rom(p, "Emerald",   1);

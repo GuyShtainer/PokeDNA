@@ -65,6 +65,7 @@ matching Gen 3's own occupied-mon-menu order, and "MOVE TO" is relabelled "MOVE 
 BOX" (Gen 3's own label for the same destination-picker shape). Without this fix
 those four shots would have silently captured the WRONG screen (a stale DOWN-count
 landing on a different, since-moved row) -- caught by re-deriving the navigation
+import pdna_paths  # noqa: E402
 from the new row order before re-running this script, not by a mismatched
 screenshot after the fact.
 
@@ -268,7 +269,7 @@ def _vsd_img_bin() -> Path:
 def load_mgba():
     candidates = [Path(os.environ["PDNA_MGBA_VENDOR"])] if os.environ.get("PDNA_MGBA_VENDOR") else \
         [ROOT.parent / "rec2mp4" / "vendor",
-         Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor")]
+         pdna_paths.rec2mp4_vendor()]
     vendor = next((c for c in candidates if c.is_dir()), None)
     if vendor is None:
         sys.exit(f"vendor path missing (tried {[str(c) for c in candidates]}); set PDNA_MGBA_VENDOR "

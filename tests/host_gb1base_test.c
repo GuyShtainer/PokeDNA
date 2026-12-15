@@ -14,6 +14,7 @@
  * on false"). The ROMs are Guy's own dumps outside the repo: absent -> that half SKIPs.
  * The whole test SKIPs (not passes) when the generated table is not linked.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -23,7 +24,7 @@
 #include "rom_gbbase.h"
 #include "rom_gbsprite.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { g_check++; if (!(c)) { \

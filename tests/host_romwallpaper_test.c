@@ -33,6 +33,7 @@
  *
  * ROMs are the user's own dumps, never part of the repo; missing ROMs SKIP.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -225,7 +226,7 @@ static void run_rom(const char* path, const char* name, int expect_open) {
 int main(void) {
   const char* dir = getenv("ROMS");
   char p[512];
-#define RP(g) (sprintf(p, "%s/%s.gba", dir ? dir : "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms", g), p)
+#define RP(g) (sprintf(p, "%s/%s.gba", dir ? dir : PDNA_ROMS, g), p)
   run_rom(RP("Emerald"),   "Emerald",   1);
   run_rom(RP("FireRed"),   "FireRed",   1);
   run_rom(RP("LeafGreen"), "LeafGreen", 1);

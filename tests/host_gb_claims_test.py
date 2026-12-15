@@ -27,6 +27,9 @@ Registered in tests/run_host_tests.py's PY_TESTS list (BACKLOG #184).
 """
 from __future__ import annotations
 
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import os
 import sys
 from pathlib import Path
@@ -40,7 +43,7 @@ import gb_claims  # noqa: E402
 # Same corpus convention tests/run_host_tests.py itself uses (BACKLOG #214's
 # claim_gb= self-test): overridable via $ROMS, defaulting to Guy's own
 # machine-local dump directory -- READ-ONLY, never opened for write.
-ROMS = Path(os.environ.get("ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"))
+ROMS = Path(str(pdna_paths.roms_dir()))
 
 # BACKLOG #254: docs/ is gitignored in every PokeDNA worktree (see
 # docs/worktree_setup.sh's own copy list, which does not include docs/shots), so a
@@ -48,7 +51,7 @@ ROMS = Path(os.environ.get("ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolki
 # "hardcoded machine-local default, overridable, skip cleanly if absent" shape as
 # ROMS right above, not a new convention.
 SHOTS_GB = Path(os.environ.get(
-    "SHOTS_GB", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/PokeDNA/docs/shots/gb"))
+    "SHOTS_GB", str(pdna_paths.main_checkout() / "docs" / "shots" / "gb")))
 
 
 def make_noisy_frame(rng, h=160, w=240, palette_size=24):

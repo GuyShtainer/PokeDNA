@@ -9,7 +9,7 @@
  *      source/xfer_rec.c source/bank_restore.c source/item_map_g2g3.c \
  *      source/gb_moves_legal.c \
  *      -o /tmp/hxfer
- *   /tmp/hxfer /Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/ (.sav files)
+ *   /tmp/hxfer $PDNA_ROMS/ (.sav files)
  *
  * source/evolutions.c is GENERATED and gitignored (BACKLOG #104 R1's own MAKE LEGAL
  * edge case, section C below, needs a real evolution floor; evolutions.h's own weak
@@ -57,6 +57,7 @@
  *      before the import. That gap is what docs/TRANSFER-ROUNDTRIP-DESIGN.md's R2
  *      phase exists to close.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,7 +84,7 @@
 /* Same convention as host_gen3gb_test.c/host_gbsession_test.c: the Game Boy corpus
  * lives OUTSIDE the repo at a fixed path (gitignored, never published), not on argv
  * -- only the Gen-3 corpus is argv-driven (run_host_tests.py hands that over). */
-#define GB_ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define GB_ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

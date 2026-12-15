@@ -14,6 +14,7 @@ keyed by the ROM's sha1.
 Emerald.gba (fuse_sav.py then fuse_rom.py).  Each state also gets a first-frame PNG beside it (<name>.png)."""
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import argparse
 import functools
 import sys
@@ -24,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import pdna_states as ps  # noqa: E402
 
-CORPUS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms")
+CORPUS = pdna_paths.roms_dir()
 COLD = 22500          # frames a cold ROM scan needs (dgb_shots.GB_ART_COLD_SETTLE)
 BIG = 40              # gb_shots.BIG_SETTLE
 SET = 12              # gb_shots.SETTLE

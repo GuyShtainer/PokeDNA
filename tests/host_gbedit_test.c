@@ -27,6 +27,7 @@
  * A missing corpus SKIPS (the files are Guy's and are not in the repo); a corpus that is
  * present must pass perfectly.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -39,7 +40,7 @@
 #include "gb_edit.h"
 #include "data_tables.h"
 
-#define ROMSGB "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMSGB PDNA_ROMS "/gb"
 
 /* Big enough for the largest list blob EITHER generation has. Gen 1's box is the bigger
  * of the two at 0x462 = 1122 bytes (20 x 33-byte records), where Gen 2's is 1102 — so

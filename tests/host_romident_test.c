@@ -10,6 +10,7 @@
  * fingerprint window) exists to avoid. Skips cleanly when the corpus is absent (this
  * runs on any machine, not just Guy's).
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include "rom_map.h"
@@ -123,7 +124,7 @@ int main(void) {
   /* ---- the BLOCKING anti-false-positive proof: all five corpus ROMs -> RETAIL ---- */
   {
     static const char* names[] = { "Emerald", "Ruby", "Sapphire", "FireRed", "LeafGreen" };
-    const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+    const char* dir = PDNA_ROMS;
     char path[512];
     int seen = 0;
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {

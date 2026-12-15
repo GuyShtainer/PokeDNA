@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Measure Gen-3 tileset sizes (compressed + decompressed), metatile tables and
 metatile layer-type distribution in a real retail ROM. No invented numbers."""
+import pdna_paths  # noqa: E402
 import sys, struct, collections
 
-ROM = sys.argv[1] if len(sys.argv) > 1 else "/Users/guyshtainer/Desktop/pokemon sav/POKEMON_EMER_BPEE00.gba"
+ROM = sys.argv[1] if len(sys.argv) > 1 else str(pdna_paths.roms_dir() / "Emerald.gba")
 d = open(ROM, "rb").read()
 print("file", ROM, "size", len(d))
 code = d[0xAC:0xB0].decode()

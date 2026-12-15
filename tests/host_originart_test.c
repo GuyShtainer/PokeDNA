@@ -73,6 +73,7 @@
  *      and the registration survives the flip untouched. gb_art_source.c and
  *      pdna_main.c themselves stay untested here (see part_j's own comment for why).
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -95,7 +96,7 @@
 
 /* Guy's Game Boy dumps live outside the repo and are never copied into it, so part E
  * skips rather than fails when they are absent (same contract as host_gbreal_test.c). */
-#define GBROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define GBROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_checks = 0;
 
@@ -889,7 +890,7 @@ static bool grom_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
 
 static void part_g(void) {
   printf("G. the ROM rung (gen3_ladder's third source)\n");
-  const char* path = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/Emerald.gba";
+  const char* path = PDNA_ROMS "/Emerald.gba";
   FILE* f = fopen(path, "rb");
   if (!f) { printf("    (no %s -- SKIPPED)\n", path); return; }
   fseek(f, 0, SEEK_END); long sz = ftell(f);

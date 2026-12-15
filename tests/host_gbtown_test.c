@@ -14,6 +14,7 @@
  * inverted.
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -DPDNA_GBREGION_HOST_TEST -I source tests/host_gbtown_test.c source/rom_gbtown.c source/pdna_gbregion.c source/rom_gbmap2.c -o /tmp/hgbtown && /tmp/hgbtown */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@
 #include "rom_gbmap2.h"
 #include "pdna_gbregion.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb/"
+#define ROMS PDNA_ROMS "/gb/"
 static int g_fail = 0, g_run = 0, g_skip = 0;
 #define CHECK(c, ...) do { g_run++; if (!(c)) { g_fail++; printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 

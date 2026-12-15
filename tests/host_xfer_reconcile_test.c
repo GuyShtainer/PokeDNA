@@ -8,7 +8,7 @@
  *      source/gen2_write.c source/gen12_convert.c source/gen3_clip.c source/gen3_box.c \
  *      source/gen3_mon.c source/gen3_save.c source/gen3_edit.c source/gen3_daycare.c \
  *      source/data_tables.c source/item_map_g2g3.c -o /tmp/hxrc
- *   /tmp/hxrc /Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/ (.sav files)
+ *   /tmp/hxrc $PDNA_ROMS/ (.sav files)
  *
  * ADMIT-1 (#419): xrc_walk_admit, the walk's pure name decision. Mutations: drop the is_dir guard -> the directory case fails;
  *   bound widened to >= 21 -> the 21-char case fails; lower bound dropped -> the 4-char case fails; case-sensitive extension -> ".PDS" fails; ignore allow_draft ->
@@ -47,6 +47,7 @@
  *   ascending order fails the very next assertion.
  * ROW-1: xrc_row_text() never exceeds 39 bytes + NUL for the worst species/game pair.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>

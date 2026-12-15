@@ -21,6 +21,7 @@
  *      -o /tmp/hdb && /tmp/hdb
  *
  * The ROM is Guy's own dump (outside the repo): a missing corpus SKIPS (exit 0). */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -31,9 +32,9 @@
 #include "pdna_origin_art.h"
 #include "pdna_app.h"
 
-#define ROM_FILE "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb/Crystal.gbc"
+#define ROM_FILE PDNA_ROMS "/gb/Crystal.gbc"
 #define ROM_PATH "/Crystal.gbc"
-#define ROM1_FILE "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb/Red.gb"
+#define ROM1_FILE PDNA_ROMS "/gb/Red.gb"
 #define ROM1_PATH "/Red.gb"
 
 static int g_fail = 0, g_checks = 0;

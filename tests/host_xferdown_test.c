@@ -36,6 +36,7 @@
  *   F. the time-capsule refusal: a Gen-2 cell with dex 152 and one with a move > 165
  *      both refuse before any ledger entry is built.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,7 +58,7 @@
 #include "gen3_mon.h"    /* R2 (review): pk_decode_mon -- the re-lifted-Gen-1 friendship check */
 #include "gen3_box.h"    /* R2 (review): pk_resolve -- computes .friendship/.level from EXP */
 
-#define GB_ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define GB_ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

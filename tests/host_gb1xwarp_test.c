@@ -19,6 +19,7 @@
  * gb1xwarp_build. The build is also checked against the one map state the game itself wrote:
  * the corpus save's own saved map, rebuilt at its own position.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -28,7 +29,7 @@
 #include "gb_fields.h"
 #include "gen1_save.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 static void chk(const char* who, const char* what, int cond) {

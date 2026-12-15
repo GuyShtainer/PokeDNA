@@ -2,7 +2,7 @@
  *
  * GENERATED, not hand-typed: pasted verbatim from a one-off run of the SAME
  * scanner (rom_gbsprite_open(), GB_ROM_NONE) this file already ships, against
- * Guy's own four corpus ROMs (/Users/guyshtainer/VSCodeProjects/gba-toolkit/
+ * Guy's own four corpus ROMs (<toolkit>/
  * roms/gb/{Red.gb,Yellow.gb,Gold.gbc,Crystal.gbc} -- never committed, never
  * read by anything except this one-off generator and the tests). NO address
  * here was copied from a decomp or typed by hand -- see

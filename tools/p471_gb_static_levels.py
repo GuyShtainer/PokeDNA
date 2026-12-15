@@ -6,10 +6,11 @@ script command is `op species level`.  The opcode is found by calibration: the
 one byte that precedes BOTH known pairs (Lugia, Ho-Oh) of that ROM, so no
 opcode number is assumed.  Usage: p471_gb_static_levels.py [ROM_DIR]
 """
+import pdna_paths  # noqa: E402
 import sys
 from pathlib import Path
 
-DEFAULT_DIR = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb")
+DEFAULT_DIR = pdna_paths.roms_dir() / "gb"
 # ROM file, calibration pairs (species, level).
 ROMS = (
     ("Gold.gbc", ((249, 40), (249, 70), (250, 40), (250, 70))),

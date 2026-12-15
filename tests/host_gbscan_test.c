@@ -29,6 +29,7 @@
  *    scanner measures (545 / 4,132 / 6 at 8 KB), so a regression to the old pattern
  *    fails by an order of magnitude, not by a flaky margin.
  */
+#include "pdna_paths.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -43,7 +44,7 @@
 #include "ff.h"
 #include "ramdisk.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb/"
+#define ROMS PDNA_ROMS "/gb/"
 
 static int g_fail = 0, g_check = 0;
 static void chk(const char* who, const char* what, int cond) {

@@ -168,3 +168,7 @@ __pycache__/
 
 # --- local scratch (worktrees, run output, proof frames) ---
 /tmp/
+
+# machine-local folder lookup, written by tools/pdna_paths.py
+/tests/pdna_paths_local.h
+/tests/.pdna_paths_local.*.tmp

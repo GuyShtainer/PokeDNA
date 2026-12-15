@@ -27,6 +27,9 @@ should also pass before being called done.
 """
 from __future__ import annotations
 
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import atexit
 import glob
 import os
@@ -41,8 +44,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROMS = Path(os.environ.get(
-    "ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"))
+ROMS = Path(str(pdna_paths.roms_dir()))
+os.environ.setdefault("PDNA_ROMS", str(ROMS))   # children (python tests, spawned cc runs) see the same folder
 FIXTURES = ROOT / "tests" / "fixtures"
 
 # BACKLOG #130: host_stack_budget_test.py is a pure-Python unit test of a pure-Python

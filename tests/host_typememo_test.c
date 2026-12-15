@@ -14,6 +14,7 @@
  *   cc -std=c11 -I source tests/host_typememo_test.c source/rom_itemart.c source/rom_map.c \
  *      source/map_render.c -o /tmp/htmemo && /tmp/htmemo
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -60,7 +61,7 @@ static int same(const uint16_t* px, const uint16_t* ref) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   if (argc > 1) { size_t l = strlen(argv[1]); if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1]; }
   char pe[512], pr[512];
   snprintf(pe, sizeof pe, "%s/Emerald.gba", dir);

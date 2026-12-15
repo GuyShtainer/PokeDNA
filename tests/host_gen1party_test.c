@@ -27,6 +27,7 @@
  * Checks 2/3/5 use tests/gen12_fixture.c's synthetic images (deterministic, no corpus
  * dependency) rather than Guy's real saves, so they always run.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -39,7 +40,7 @@
 #include "rom_gbbase.h"
 #include "rom_gbsprite.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_check = 0, g_fail = 0;
 #define CHECK(c, ...) do { \

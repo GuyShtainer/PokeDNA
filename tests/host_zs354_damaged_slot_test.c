@@ -6,6 +6,7 @@
  * Fixture: the first 64 KiB of LeafGreen.sav over Ruby.sav (what the pre-#353 build wrote). Slot B is then
  * a mix of two saves (duplicate/missing section ids, mixed counters) with the HIGHER counter, so the old
  * counter rule opened a foreign trainer. Corpus (Guy's own dumps, outside the repo): a missing corpus SKIPS. */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,8 +15,8 @@
 #include "gen3_save.h"
 #include "gen3_mon.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"
-#define TK "/Users/guyshtainer/VSCodeProjects/gba-toolkit"   /* absolute: worktree-proof (the globs once pointed into docs/) */
+#define ROMS PDNA_ROMS
+#define TK PDNA_TOOLKIT   /* absolute: worktree-proof (the globs once pointed into docs/) */
 #define HEAD 0x10000u
 #define NG 5
 

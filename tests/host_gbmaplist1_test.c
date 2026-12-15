@@ -13,6 +13,7 @@
  *      source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c \
  *      -o /tmp/hgbml1 && /tmp/hgbml1
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -22,7 +23,7 @@
 #include "obj_group.h"
 #include "obj_role.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 static void chk(const char* who, const char* what, int cond) {

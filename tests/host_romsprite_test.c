@@ -31,6 +31,7 @@
  *      (and sails through when verification is switched off — proving it is the
  *      verification doing the catching).
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -668,7 +669,7 @@ static void run_rs_pins(const char* path, const char* name, uint32_t front, uint
   chk(name, "pin path: normal-palette row 300 tag != index -> fails closed", rs_open_slice(img, (uint32_t)n, &rs) == 0);
   img[no + 300 * 8 + 4] = keep;
   chk(name, "pin path: restored image opens again", rs_open_slice(img, (uint32_t)n, &rs) == 1);
-  int em = rs_matches_emerald(img, (uint32_t)n, "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/Emerald.gba");
+  int em = rs_matches_emerald(img, (uint32_t)n, PDNA_ROMS "/Emerald.gba");
   if (em >= 0) chk(name, "pin path: Bulbasaur front/back equal Emerald's (front/back not swapped)", em == 1);
 }
 
@@ -738,7 +739,7 @@ static void run_synth(const char* path) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   /* run_host_tests.py hands every argv[1]-reading test the .sav corpus — this test
    * wants the ROM DIRECTORY, so only accept an argument that is one. */
   if (argc > 1) { size_t l = strlen(argv[1]); if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1]; }

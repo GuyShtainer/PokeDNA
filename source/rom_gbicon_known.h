@@ -4,7 +4,7 @@
  * GENERATED, not hand-typed: pasted verbatim from a one-off run of the SAME
  * scanner (rom_gbicon_open(), before this table existed) this file already
  * ships, against Guy's own two Gen-2 corpus ROMs
- * (/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb/{Gold.gbc,Crystal.gbc}
+ * (<toolkit>/roms/gb/{Gold.gbc,Crystal.gbc}
  * -- never committed, never read by anything except this one-off generator and
  * the tests). NO address here was copied from a decomp or typed by hand -- see
  * tests/host_gbicon_test.c's part_f2_known_table() (BACKLOG #201), which

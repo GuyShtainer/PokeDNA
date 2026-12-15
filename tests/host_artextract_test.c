@@ -24,6 +24,7 @@
  * ROMs are Guy's own dumps, never part of the repo; missing ones SKIP, matching every
  * other host_rom*_test.c in this suite.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -209,7 +210,7 @@ static void run_rom(const char* path, const char* name, int expect_header) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   /* run_host_tests.py hands every argv[1]-reading test the .sav corpus (it detects
    * `argv[` textually, not what the arg means) -- this test wants the ROM DIRECTORY,
    * so only accept an argument that is not one of those .sav paths. Same guard

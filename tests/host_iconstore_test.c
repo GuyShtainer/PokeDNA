@@ -35,6 +35,7 @@
  * path the per-call cost (24 fixed halfword cart writes, IRQs off, plus a card-latency
  * poll per 4-sector chunk) is the part that does not scale with size.
  */
+#include "pdna_paths.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1058,7 +1059,7 @@ static void t_plan_edges(void) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   if (argc > 1) { size_t l = strlen(argv[1]); if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1]; }
 
   t_bulk();

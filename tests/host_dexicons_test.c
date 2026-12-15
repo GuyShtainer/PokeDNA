@@ -17,6 +17,7 @@
  * ROMs are the user's own dumps, never part of the repo; missing ROMs SKIP.
  *   cc -std=c11 -I source tests/host_dexicons_test.c source/rom_mon.c source/rom_map.c source/data_tables.c -o /tmp/hdi && /tmp/hdi
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -288,7 +289,7 @@ static void run_rom(const char* path, const char* name) {
 }
 
 int main(int argc, char** argv) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   if (argc > 1) { size_t l = strlen(argv[1]); if (l < 4 || strcmp(argv[1] + l - 4, ".sav") != 0) dir = argv[1]; }
   char p[512];
   sprintf(p, "%s/Emerald.gba", dir); run_rom(p, "Emerald");

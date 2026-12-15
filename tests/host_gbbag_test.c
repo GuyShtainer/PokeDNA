@@ -33,6 +33,7 @@
  * caller-visible knob makes a single field write fail without editing production
  * code, so (d) is skipped rather than forced.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -42,7 +43,7 @@
 #include "gb_bag.h"
 #include "gen3_to_gb.h"   /* F2 regression: g3gb_item_ladder/g3gb_item_to_gb1 */
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 #define CHECK(c, msg) do { g_check++; if (!(c)) { printf("  !! FAIL: %s\n", msg); g_fail++; } } while (0)

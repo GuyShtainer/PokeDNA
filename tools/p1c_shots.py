@@ -42,6 +42,7 @@ boot/settle helpers from tools/dgb_shots.py rather than duplicating either harne
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import argparse
 import json
 import sys
@@ -59,7 +60,7 @@ def load_mgba(vendor: Path | None = None):
     p1b_shots.py's docstring for why this worktree needs its own vendor default
     (ROOT.parent is /tmp under `git worktree add`, not .../projects)."""
     if vendor is None:
-        vendor = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor")
+        vendor = pdna_paths.rec2mp4_vendor()
     if not vendor.is_dir():
         sys.exit(f"vendor path missing: {vendor} (pass --mgba-vendor)")
     sys.path.insert(0, str(vendor))

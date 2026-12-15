@@ -66,6 +66,7 @@ What this gate does NOT run through run_host_tests.py's default loop: a full pas
 """
 from __future__ import annotations
 
+import pdna_paths  # noqa: E402
 import argparse
 import json
 import os
@@ -83,9 +84,9 @@ ROUNDTRIP = HERE / "gb_roundtrip.py"
 sys.path.insert(0, str(HERE))
 import gb_roundtrip as grt   # noqa: E402 — needs sys.path set first; split_rtc_tail only, no mgba import at module load
 
-DEFAULT_CORPUS = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb")
+DEFAULT_CORPUS = pdna_paths.roms_dir() / "gb"
 DEFAULT_SCRATCH = Path("/tmp/gb_retail_gate")
-DEFAULT_VENDOR = Path("/Users/guyshtainer/VSCodeProjects/gba-toolkit/projects/rec2mp4/vendor")
+DEFAULT_VENDOR = pdna_paths.rec2mp4_vendor()
 
 SURGERY_SRCS = [
     "tests/host_gbsurgery_tool.c", "source/gb_session.c", "source/gb_editor.c",

@@ -44,6 +44,7 @@
  *     male banks), and on FRLG specifically banks 1-2 stay byte-identical
  *     across gender (the override is bank-0-only, not a bank-1 recolour).
  */
+#include "pdna_paths.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -766,7 +767,7 @@ static void measure_counts(const char* emerald_path) {
 }
 
 int main(void) {
-  const char* dir = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms";
+  const char* dir = PDNA_ROMS;
   char emerald[256], ruby[256], sapphire[256], firered[256], leafgreen[256];
   snprintf(emerald, sizeof emerald, "%s/Emerald.gba", dir);
   snprintf(ruby, sizeof ruby, "%s/Ruby.gba", dir);

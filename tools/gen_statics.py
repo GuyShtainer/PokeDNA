@@ -82,13 +82,14 @@ Output source/statics.c is git-ignored (generate-locally policy, same as
 source/encounters.c / source/learnsets2.c). The API it implements is the COMMITTED
 source/statics.h.
 """
+import pdna_paths  # noqa: E402
 import argparse
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_ROMS = "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms"
+DEFAULT_ROMS = str(pdna_paths.roms_dir())
 DEFAULT_DECOMP = os.path.join(ROOT, "daycare map", "pokeemerald")
 OUT = os.path.join(ROOT, "source", "statics.c")
 

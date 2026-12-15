@@ -16,6 +16,7 @@
  * reset() (asks the game to re-run its own clock-set prompt) and gbc_clear_status_
  * flags() (dismisses the error banner only). See gb_clock.h's header note.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -23,7 +24,7 @@
 
 #include "gb_clock.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 #define CHECKF(c, ...) do { g_check++; if (!(c)) { printf("  !! FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)

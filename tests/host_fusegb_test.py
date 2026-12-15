@@ -13,6 +13,9 @@ run_host_tests.py, which only builds/runs the C host suite. Run directly:
 
     python3 tests/host_fusegb_test.py
 """
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
+import pdna_paths  # noqa: E402
 import os
 import struct
 import subprocess
@@ -222,8 +225,7 @@ def main():
         # payload path (tools/gbloc_driver.c, compiled on demand). Uses the local
         # corpus if present; skips (not a failure) on a machine without it, same
         # posture tests/run_host_tests.py takes for its own .sav corpus.
-        corpus = os.environ.get(
-            "ROMS", "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms")
+        corpus = str(pdna_paths.roms_dir())
         red_gb = os.path.join(corpus, "gb", "Red.gb")
         if os.path.isfile(red_gb):
             pokedna4 = os.path.join(td, "fake4.gba")

@@ -10,6 +10,7 @@
  *     header's. (c) gbrisky_state on the corpus saves = 0, then on copies with each byte set.
  * The save offsets in (c) are independent literals. A missing corpus SKIPS the ROM/save parts.
  */
+#include "pdna_paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -21,7 +22,7 @@
 #include "rom_gbmap.h"
 #include "rom_gbmap2.h"
 
-#define ROMS "/Users/guyshtainer/VSCodeProjects/gba-toolkit/roms/gb"
+#define ROMS PDNA_ROMS "/gb"
 
 static int g_fail = 0, g_check = 0, g_rom_ran = 0, g_sav_ran = 0;
 #define CHECK(c, msg) do { g_check++; if (!(c)) { printf("  !! FAIL: %s\n", msg); g_fail++; } } while (0)
