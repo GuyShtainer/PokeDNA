@@ -149,8 +149,8 @@ check(before(ent2, "gbmap2_view(", "gbmap2_lists(") and ent2.count("gbmap2_lists
       "the full-screen lists run from the entry in one place (the panel's FULL, P472-PN1: START opens the panel, not the lists) and never from the view")
 rel = [m.start() for m in re.finditer(r"gb12_arena_tail_release\(\);", lst2)]
 runs = [m.start() for m in re.finditer(r"gbmaplist_run\(", lst2)]
-check(len(runs) == 2 and len(rel) >= 2 and all(any(r < u for r in rel) for u in runs),
-      "the scratch tail is released before gbmaplist_run in both the SD and the fused branch")
+check(len(runs) == 1 and len(rel) >= 1 and all(any(r < u for r in rel) for u in runs),
+      "the scratch tail is released before gbmaplist_run (B524-H2: one path for the fused and the SD ROM)")
 check(inf2.find("gbmap2_title_matches(") < inf2.find("gbmap2_open_cached(") and "cache->size == romsz" in src2 and "cache->ok" in src2,
       "the anchor scan is reused only for the same file size, and the title check runs first on every open")
 check(re.search(r"RomGbMap2 cache; memset\(&cache, 0, sizeof cache\);", ent2) is not None and "static RomGbMap2" not in src2,
