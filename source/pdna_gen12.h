@@ -7,6 +7,8 @@
 #include "gen1_save.h"
 #include "gen2_save.h"
 #include "gen12_convert.h"
+#include "gb_session.h"      /* B524-H2: GbSession (gb12_rom_want) */
+#include "gb_romtitle.h"     /* B524-H2: GbRomTitleWant */
 #include "dc_learn.h"        /* DcLearn (BACKLOG #373) */
 #include "pdna_box.h"        /* BoxSource */
 #include "bank_down_convert.h"  /* BankDownResult -- BACKLOG #150 S150-8 */
@@ -367,6 +369,12 @@ void pdna_gen12_undo_mode(void);
  * has the one that proves its own DEXCACHE_NEED still fits under it. */
 #define GB12_ARENA_TAIL_SLACK 23712u
 uint8_t* gb12_arena_tail(uint32_t need);
+
+/* B524-H2: which Game Boy ROM title a FUSED ROM must carry to serve this open session (gb_romtitle.h): Gen 1 reads the
+ * save's 128-byte Yellow window (Yellow when the detector says so, Red/Blue otherwise), Gen 2 asks gb_session_is_crystal.
+ * false = cannot tell (not a Gen-1/2 session, or the window will not read): the caller treats that as a fused MISS and
+ * falls through to the SD file. */
+bool gb12_rom_want(GbSession* s, GbRomTitleWant* out);
 
 /* Give the slice back (U2b review item 0b). Safe to call even when nothing was
  * ever lent this visit -- a plain no-op, same posture as app_arena_release()

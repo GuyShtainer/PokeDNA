@@ -831,6 +831,7 @@ BoxSource pdna_gen12_source(Gb12Mount* m) {
 #include "pdna_origin_art.h"  /* BACKLOG #53a: pdna_origin_box_set_hint, PDNA_GEN1/GEN2 */
 #include "icon_store.h"    /* E6 D4: icon_store_borrow(false), the every-exit backstop */
 #include "fused_gb.h"       /* BACKLOG #62: delta-gb's cart-space ROM in gb_create_locate_rom */
+#include "gb_romtitle.h"    /* B524-H2: the fused ROM must be the open save's game */
 
 /* S5-B review fix #10: PDNA_SIDECAR_DIR now lives in pdna_app.h (included above), not
  * duplicated as a local literal here. */
@@ -899,16 +900,15 @@ static bool gb_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
   return br == len;
 }
 
-#ifdef PDNA_DELTA
-/* BACKLOG #62: CREATE's own ROM lookup (gb_create_locate_rom/base1/base2/learn below)
- * reads a fused Game Boy ROM out of cartridge space instead of a FatFs FIL under
- * PDNA_DELTA (no SD there at all). One slice, set once by gb_create_locate_rom and
- * read by every later call in the same CREATE run -- mirrors how g_ed->romspath/
- * romfil persist across gb_create_base1/base2/gb_create_learn on the SD path, just
- * without a filesystem underneath. File-scope (not in the arena): a plain {pointer,
- * length} pair costs nothing worth budgeting against EWRAM either way. */
-static FusedGbSlice s_gb_create_slice;
-#endif
+/* BACKLOG #62 / B524-H2: the ROM lookups (gb_gen1_locate_rom, gb_create_locate_rom and the base1/base2/learn reads
+ * behind them) try a FUSED Game Boy ROM first in EVERY build (the cart build fuses one beside Emerald, delta fuses
+ * both), and only on a miss open the SD file. One slice, set by whichever locate last succeeded on the fused ROM, and
+ * read by every later call while s_gb_rom_fused says so -- mirrors how g_ed->romspath/romfil persist on the SD arm.
+ * Every locate sets s_gb_rom_fused (true or false) before it returns, so the flag always describes the ROM romgs holds.
+ * File-scope (not in the arena): a {pointer, length} pair plus one flag, 12 B of EWRAM_BSS. A fused pointer is a raw
+ * cart address: never an f_write source, never read from an SD callback (fused_gb.h). */
+static FusedGbSlice EWRAM_BSS s_gb_create_slice;
+static bool         EWRAM_BSS s_gb_rom_fused;
 
 /* The SAME shim against a RESIDENT image instead of a file. The GB session opened
  * from the file browser has already read the whole save into g_save (pdna_main.c) --
@@ -4052,10 +4052,37 @@ static void gb_rom_base_path(void) {
   g_ed->romspath[baselen] = 0;
 }
 
+/* B524-H2: the title a fused ROM has to carry for the open session. Gen 1: the save's own 128-byte Yellow window says
+ * Yellow, anything else is Red/Blue (the detector never proves "not Yellow", so an all-zero window asks for Red/Blue and a
+ * fused Yellow is refused for it -- the SD file then serves it, untitled-checked as before). Gen 2: Crystal or Gold/Silver.
+ * false = cannot tell: the caller treats that as a fused miss. */
+bool __attribute__((noinline)) gb12_rom_want(GbSession* s, GbRomTitleWant* out) {
+  if (!s || !out) return false;
+  if (s->gen == GB_GEN2) { *out = gb_session_is_crystal(s) ? GBRT_CRYSTAL : GBRT_GOLD_SILVER; return true; }
+  if (s->gen != GB_GEN1) return false;
+  uint8_t win[GEN1_YELLOW_WIN_LEN];
+  if (gbs_read_field(s, GEN1_YELLOW_WIN_OFF, win, GEN1_YELLOW_WIN_LEN) != GBS_OK) return false;
+  *out = (gen1_detect_yellow_window(win, GEN1_YELLOW_WIN_LEN) == 1) ? GBRT_YELLOW : GBRT_RED_BLUE;
+  return true;
+}
+
+/* B524-H2: the fused ROM of generation `gen`, only when it is the game the open save belongs to. Fills *sl on true,
+ * touches nothing on false (so an availability probe never disturbs a located ROM's slice). */
+static bool __attribute__((noinline)) gb_fused_match(uint8_t gen, FusedGbSlice* sl) {
+  GbRomTitleWant want;
+  FusedGbSlice t = { 0, 0 };
+  if (!g_ed || !sl || g_ed->s.gen != gen || !gb12_rom_want(&g_ed->s, &want)) return false;
+  if (!fused_gb_rom(gen, &t.base, &t.size)) return false;
+  if (!gb_romtitle_matches(fused_gb_slice_read, &t, want)) return false;
+  *sl = t;
+  return true;
+}
+
 static bool __attribute__((noinline)) gb_create_rom_available(void) {
+  FusedGbSlice probe;
+  if (gb_fused_match(g_ed->s.gen, &probe)) return true;   /* B524-H2: fused first */
   const char* reg = app_gb_rom_path(g_ed->s.gen);
   if (reg && reg[0]) return true;
-#ifndef PDNA_DELTA
   gb_rom_base_path();
   int bl = 0; while (g_ed->romspath[bl]) bl++;
   static const char* const kExt[2] = { ".gb", ".gbc" };
@@ -4067,7 +4094,6 @@ static bool __attribute__((noinline)) gb_create_rom_available(void) {
     if (f_open(&g_ed->romfil, g_ed->romspath, FA_READ) == FR_OK) { f_close(&g_ed->romfil); g_ed->romspath[bl] = 0; return true; }
     g_ed->romspath[bl] = 0;
   }
-#endif
   return false;
 }
 
@@ -4088,37 +4114,24 @@ static bool __attribute__((noinline)) gb_create_rom_available(void) {
  * origin-art's "ROM beside the save" fallback -- if the extension-derivation rule
  * ever changes, it has to change in both places. */
 static Gb1BaseStatus __attribute__((noinline)) gb_gen1_locate_rom(void) {
-#ifdef PDNA_DELTA
-  /* BACKLOG #112: no SD under PDNA_DELTA -- the beside-the-save f_open() below can
-   * never succeed (there is no card to open a file on), so PASTE (GB)'s Gen-1 base-
-   * stats lookup ALWAYS refused ("NO GEN-1 ROM") on this build, before the loss
-   * screen ever rendered. Fall back to the already-fused ROM's own table instead of
-   * a second SD open -- same fused_gb_slice_read GbReadFn + FusedGbSlice shape
-   * gb_create_locate_rom (~:2303-2314, CREATE's own precedent for exactly this) and
-   * gb_art_source.c's rom_gbsprite_open_loc() callers already use; s_gb_create_slice
-   * is reused rather than a new static (the fused ROM's bytes are the same table
-   * regardless of which caller asks: fused_gb_rom() answers off fused_gb_set_active_
-   * save()'s current pick, not anything CREATE-specific). SD path (below, #else) is
-   * untouched -- this guard changes nothing there. */
-  const uint8_t* base; uint32_t size;
-  if (!fused_gb_rom(GB_GEN1, &base, &size)) {
-    log_line("gen12: gen-1 rom: no fused gen-1 rom");
-    return GB1BASE_NO_ROM;
-  }
-  s_gb_create_slice.base = base;
-  s_gb_create_slice.size = size;
-  /* BACKLOG #201 F4: this whole function is Gen-1-only (gb_gen1_locate_rom) -- the
-   * hint is known before the call, not just after it. */
-  int ok = rom_gbsprite_open(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, size,
-                             g_ed->romscan, sizeof g_ed->romscan, GB_ROM_GEN1);
-  if (!ok || g_ed->romgs.gen != GB_ROM_GEN1) {
+  /* B524-H2: the fused Gen-1 ROM FIRST in every build (BACKLOG #112's delta fallback, now also the cart build's first
+   * choice), and only when its title is the open save's game; a miss falls through to the SD probes below. */
+  s_gb_rom_fused = false;
+  if (gb_fused_match(GB_GEN1, &s_gb_create_slice)) {
+    s_gb_rom_fused = true;
+    /* BACKLOG #201 F4: this whole function is Gen-1-only (gb_gen1_locate_rom) -- the
+     * hint is known before the call, not just after it. */
+    int ok = rom_gbsprite_open(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, s_gb_create_slice.size,
+                               g_ed->romscan, sizeof g_ed->romscan, GB_ROM_GEN1);
+    if (ok && g_ed->romgs.gen == GB_ROM_GEN1) {
+      g_ed->romgs_ready = true;
+      g_ed->romgs_path = g_ed->path;
+      return GB1BASE_OK;
+    }
     log_line("gen12: gen-1 rom: fused rom did not open as a Gen-1 rom");
+    s_gb_rom_fused = false;
     return GB1BASE_BAD_ROM;
   }
-  g_ed->romgs_ready = true;
-  g_ed->romgs_path = g_ed->path;
-  return GB1BASE_OK;
-#else
   /* BACKLOG #269: try the REGISTERED Gen-1 ROM (Settings > Game ROM) FIRST, the same
    * order gb_create_locate_rom uses. This probe used to look ONLY beside the save, so a
    * cart session that registered yellow.gb (and read its art fine) still got "Put
@@ -4181,7 +4194,6 @@ static Gb1BaseStatus __attribute__((noinline)) gb_gen1_locate_rom(void) {
   g_ed->romgs_ready = true;
   g_ed->romgs_path = g_ed->path;
   return GB1BASE_OK;
-#endif /* PDNA_DELTA */
 }
 
 /* Read dex's 28-byte BaseStats row out of the ROM g_ed->romgs already located --
@@ -4201,24 +4213,23 @@ gb_gen1_base_from_rom(uint16_t dex, GbGen1Base* out) {
   /* rom_gbbase_gen1() needs the file open again for its own reads (through the SAME
    * gb_read() shim) -- reopened by the already-resolved g_ed->romspath rather than
    * held open across pastes, so a later paste never finds a FIL left in a state it
-   * did not itself create. BACKLOG #112: under PDNA_DELTA there is no FIL to reopen
-   * (gb_gen1_locate_rom's own PDNA_DELTA branch above never opened one) -- read
-   * straight back out of s_gb_create_slice through the same fused_gb_slice_read
-   * shim it used to locate the ROM. */
-#ifdef PDNA_DELTA
+   * did not itself create. When the located ROM is the fused one (B524-H2,
+   * every build) there is no FIL to reopen: read straight back out of
+   * s_gb_create_slice through the same fused_gb_slice_read shim that located it. */
   RomGb1Species sp;
-  bool got = rom_gbbase_gen1(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, dex, &sp);
-#else
-  memset(&g_ed->romfil, 0, sizeof g_ed->romfil);
-  if (f_open(&g_ed->romfil, g_ed->romspath, FA_READ) != FR_OK) {
-    log_line("gen12: gen-1 rom: %s could not be reopened", g_ed->romspath);
-    g_ed->romgs_ready = false;              /* the card changed underneath us -- rescan next time */
-    return GB1BASE_BAD_ROM;
+  bool got;
+  if (s_gb_rom_fused) {                     /* B524-H2: the located ROM is the fused one: no FIL to reopen */
+    got = rom_gbbase_gen1(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, dex, &sp);
+  } else {
+    memset(&g_ed->romfil, 0, sizeof g_ed->romfil);
+    if (f_open(&g_ed->romfil, g_ed->romspath, FA_READ) != FR_OK) {
+      log_line("gen12: gen-1 rom: %s could not be reopened", g_ed->romspath);
+      g_ed->romgs_ready = false;              /* the card changed underneath us -- rescan next time */
+      return GB1BASE_BAD_ROM;
+    }
+    got = rom_gbbase_gen1(&g_ed->romgs, gb_read, &g_ed->romfil, dex, &sp);
+    f_close(&g_ed->romfil);
   }
-  RomGb1Species sp;
-  bool got = rom_gbbase_gen1(&g_ed->romgs, gb_read, &g_ed->romfil, dex, &sp);
-  f_close(&g_ed->romfil);
-#endif /* PDNA_DELTA */
   if (!got) {
     log_line("gen12: gen-1 rom: %s has no readable row for dex %u", g_ed->romspath, dex);
     return GB1BASE_BAD_ROM;
@@ -5941,29 +5952,23 @@ static bool __attribute__((noinline)) gb_create_locate_rom(uint8_t want_gen) {
    * silent correctness bug. */
   g_ed->romgs_ready = false;
 
-#ifdef PDNA_DELTA
-  /* BACKLOG #62: no SD, no registered-path/beside-the-save fallback here -- the only
-   * ROM this build can ever have for `want_gen` is whatever tools/fuse_gb.py fused
-   * into the cartridge image. Reads go through s_gb_create_slice + fused_gb_slice_read
-   * for the rest of this CREATE run (gb_create_base1/base2/gb_create_learn below). */
-  const uint8_t* base; uint32_t size;
-  if (!fused_gb_rom(want_gen, &base, &size)) {
-    log_line("gen12 create: no fused gen-%u rom", want_gen);
-    return false;
+  /* B524-H2: the fused ROM of `want_gen` first in every build, and only when its title is the open save's game.
+   * Reads go through s_gb_create_slice + fused_gb_slice_read for the rest of this CREATE run (gb_create_base1/base2/
+   * gb_learn_begin below) while s_gb_rom_fused holds; a miss falls through to the registered / beside-the-save SD probes. */
+  s_gb_rom_fused = false;
+  if (gb_fused_match(want_gen, &s_gb_create_slice)) {
+    /* BACKLOG #201 F4: `want` (computed above from `want_gen`) is known before the
+     * call -- runs only that generation's three scan jobs on a cold scan. */
+    s_gb_rom_fused = true;
+    int fok = rom_gbsprite_open(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, s_gb_create_slice.size,
+                                g_ed->romscan, sizeof g_ed->romscan, want);
+    if (fok && g_ed->romgs.gen == want) {
+      log_line("gen12 create: fused rom (gen %u)", want_gen);
+      return true;
+    }
+    log_line("gen12 create: fused gen-%u rom did not open as that gen", want_gen);
+    s_gb_rom_fused = false;
   }
-  s_gb_create_slice.base = base;
-  s_gb_create_slice.size = size;
-  /* BACKLOG #201 F4: `want` (computed above from `want_gen`) is known before the
-   * call -- runs only that generation's three scan jobs on a cold scan. */
-  int ok = rom_gbsprite_open(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, size,
-                             g_ed->romscan, sizeof g_ed->romscan, want);
-  if (ok && g_ed->romgs.gen == want) {
-    log_line("gen12 create: fused rom (gen %u)", want_gen);
-    return true;
-  }
-  log_line("gen12 create: fused gen-%u rom did not open as that gen", want_gen);
-  return false;
-#else
   const char* reg = app_gb_rom_path(want_gen);
   if (reg && reg[0]) {
     int i = 0;
@@ -6009,7 +6014,6 @@ static bool __attribute__((noinline)) gb_create_locate_rom(uint8_t want_gen) {
   }
   log_line("gen12 create: no gen-%u rom (registered or beside %s)", want_gen, g_ed->path ? g_ed->path : "?");
   return false;
-#endif /* PDNA_DELTA */
 }
 
 /* Base stats/growth for `dex` off the ROM gb_create_locate_rom already located --
@@ -6018,26 +6022,20 @@ static bool __attribute__((noinline)) gb_create_locate_rom(uint8_t want_gen) {
  * the already-resolved g_ed->romspath (same re-open pattern as gb_gen1_base_
  * from_rom above), closes it again before returning either way. */
 static bool __attribute__((noinline)) gb_create_base1(uint16_t dex, RomGb1Species* out) {
-#ifdef PDNA_DELTA
-  return rom_gbbase_gen1(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, dex, out);
-#else
+  if (s_gb_rom_fused) return rom_gbbase_gen1(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, dex, out);
   memset(&g_ed->romfil, 0, sizeof g_ed->romfil);
   if (f_open(&g_ed->romfil, g_ed->romspath, FA_READ) != FR_OK) return false;
   bool ok = rom_gbbase_gen1(&g_ed->romgs, gb_read, &g_ed->romfil, dex, out);
   f_close(&g_ed->romfil);
   return ok;
-#endif
 }
 static bool __attribute__((noinline)) gb_create_base2(uint16_t dex, RomGb2Species* out) {
-#ifdef PDNA_DELTA
-  return rom_gbbase_gen2(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, dex, out);
-#else
+  if (s_gb_rom_fused) return rom_gbbase_gen2(&g_ed->romgs, fused_gb_slice_read, &s_gb_create_slice, dex, out);
   memset(&g_ed->romfil, 0, sizeof g_ed->romfil);
   if (f_open(&g_ed->romfil, g_ed->romspath, FA_READ) != FR_OK) return false;
   bool ok = rom_gbbase_gen2(&g_ed->romgs, gb_read, &g_ed->romfil, dex, out);
   f_close(&g_ed->romfil);
   return ok;
-#endif
 }
 
 /* Opens the ROM's learnset table ONCE and answers BOTH questions the create
@@ -6078,47 +6076,32 @@ static bool __attribute__((noinline)) gb_create_base2(uint16_t dex, RomGb2Specie
  * g_ed->learn located and its read/ctx pointing at THIS call's source; the SD arm leaves
  * romfil OPEN, so every true return is paired with gb_learn_end(). */
 static bool __attribute__((noinline)) gb_learn_begin(void) {
-#ifdef PDNA_DELTA
-  /* BACKLOG #62: same cache-hit shape as the SD path below, just against the fused
-   * cart-space slice gb_create_locate_rom already set instead of a FIL. */
-  int ok;
-  if (g_ed->learn_ready && g_ed->learn_path == g_ed->path && g_ed->learn.gen == g_ed->s.gen &&
-      g_ed->learn_rom_id == g_ed->romgs.id_hash) {
-    ok = 1;
-  } else {
-    ok = rom_gblearn_open(&g_ed->learn, g_ed->s.gen, fused_gb_slice_read, &s_gb_create_slice,
-                          g_ed->romgs.size);
-    if (ok) { g_ed->learn_ready = true; g_ed->learn_path = g_ed->path;
-              g_ed->learn_rom_id = g_ed->romgs.id_hash; }
+  /* B524-H2: the FUSED arm (cart-space slice gb_create_locate_rom already set, no FIL) or the SD arm, by s_gb_rom_fused. */
+  const bool fused = s_gb_rom_fused;
+  if (!fused) {
+    memset(&g_ed->romfil, 0, sizeof g_ed->romfil);
+    if (f_open(&g_ed->romfil, g_ed->romspath, FA_READ) != FR_OK) return false;
   }
-  g_ed->learn.read = fused_gb_slice_read;
-  g_ed->learn.ctx = &s_gb_create_slice;
-  return ok != 0;
-#else
-  memset(&g_ed->romfil, 0, sizeof g_ed->romfil);
-  if (f_open(&g_ed->romfil, g_ed->romspath, FA_READ) != FR_OK) return false;
   int ok;
   if (g_ed->learn_ready && g_ed->learn_path == g_ed->path && g_ed->learn.gen == g_ed->s.gen &&
       g_ed->learn_rom_id == g_ed->romgs.id_hash) {
     ok = 1;                                    /* cache hit: same save, gen AND ROM */
   } else {
-    ok = rom_gblearn_open(&g_ed->learn, g_ed->s.gen, gb_read, &g_ed->romfil, g_ed->romgs.size);
+    ok = fused ? rom_gblearn_open(&g_ed->learn, g_ed->s.gen, fused_gb_slice_read, &s_gb_create_slice, g_ed->romgs.size)
+               : rom_gblearn_open(&g_ed->learn, g_ed->s.gen, gb_read, &g_ed->romfil, g_ed->romgs.size);
     if (ok) { g_ed->learn_ready = true; g_ed->learn_path = g_ed->path;
               g_ed->learn_rom_id = g_ed->romgs.id_hash; }
   }
-  /* Either way, `read`/`ctx` must point at THIS call's freshly (re)opened FIL --
-   * a cache hit skips the scan, never the fact that the old FIL is long closed. */
-  g_ed->learn.read = gb_read;
-  g_ed->learn.ctx = &g_ed->romfil;
-  if (!ok) f_close(&g_ed->romfil);
+  /* Either way, `read`/`ctx` must point at THIS call's source -- a cache hit skips the scan, never the fact that
+   * the old FIL is long closed. */
+  g_ed->learn.read = fused ? fused_gb_slice_read : gb_read;
+  g_ed->learn.ctx = fused ? (void*)&s_gb_create_slice : (void*)&g_ed->romfil;
+  if (!ok && !fused) f_close(&g_ed->romfil);
   return ok != 0;
-#endif
 }
 
 static void gb_learn_end(void) {
-#ifndef PDNA_DELTA
-  f_close(&g_ed->romfil);
-#endif
+  if (!s_gb_rom_fused) f_close(&g_ed->romfil);
 }
 
 static int __attribute__((noinline))

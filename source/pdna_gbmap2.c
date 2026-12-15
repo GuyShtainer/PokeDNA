@@ -5,9 +5,7 @@
 #include <tonc.h>
 #include <string.h>
 
-#ifndef PDNA_DELTA
 #include "ff.h"               /* FIL, f_open/f_lseek/f_read/f_close, FA_READ   */
-#endif
 
 #include "pdna_gbmap2.h"
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
@@ -37,9 +35,8 @@
 #include "log.h"             /* P472-B2-B: log_line (the marker switch) */
 #include "gb_glove.h"        /* B522-F: the glove sprite replaces the yellow cursor frame */
 
-#ifdef PDNA_DELTA
-#include "fused_gb.h"
-#endif
+#include "fused_gb.h"          /* B524-H2: the fused Game Boy ROM, read first in every build */
+#include "gb_romtitle.h"      /* B524-H2: the one header-title check (Gen 1 shares it) */
 
 static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
 /* `move_mask` is the subset of `mask` that sounds like movement: while placing, L/R do
@@ -74,7 +71,22 @@ static void s_msg(const char* title, u16 ink, const char* l1, const char* l2) {
 }
 
 /* ---------------------------------------------------------------- ROM I/O */
-#ifndef PDNA_DELTA
+/* B524-H2: ONE ROM source for every site below (Gen 1's twin: pdna_gbmap.c). A fused Gen-2 Game Boy ROM (cart space) is
+ * tried FIRST, in every build, and only when its header title is the open save's game (a fused Gold never serves a Crystal
+ * save); no fused entry or another game's title = a miss, and the SD file (registered path, else beside the save) is opened
+ * instead and title-checked the same way (design §10 risk 1: a Gold save with a Crystal ROM would locate its tables and draw a
+ * plausible but WRONG map -- a REFUSAL gate, never a locate-by-address). gbmap2_rom_read is the one reader callback both
+ * arms go through. Never pass the fused slice's pointer to f_write/disk_write and never read it from an SD callback or
+ * IRQ (fused_gb.h). */
+typedef struct {
+  FusedGbSlice sl;                    /* the fused ROM, when `fused`                       */
+  bool         fused;
+  char         path[GB_ROM_PATH_MAX]; /* the SD file, when not fused                       */
+  FIL          fil;                   /* open iff !fused and gbmap2_rom_open returned > NONE */
+} GbmapRom2;
+
+enum { GM2R_NONE = 0, GM2R_WRONG, GM2R_OK };   /* no ROM could be opened / opened but another game's title / usable */
+
 static bool gbmap2_sd_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
   FIL* f = (FIL*)ctx;
   UINT br = 0;
@@ -93,20 +105,43 @@ static bool gbmap2_resolve_path(char* out, int cap) {
   if (app_current_save_is_gb()) return gb_rom_path_beside(app_current_save_path(), PDNA_GEN2, out, cap);
   return false;
 }
-#endif
 
-/* Cartridge header title check (design §10 risk 1, brief Step 4.8): the one
- * genuinely NEW silent-corruption risk in this slice. A Gold save with a
- * registered Crystal ROM (or vice-versa) would otherwise locate that ROM's
- * tables successfully and draw a plausible but WRONG map -- this is a
- * REFUSAL gate, never a locate-by-address. Measured titles (both corpus
- * ROMs): Gold "POKEMON_GLD", Crystal "PM_CRYSTAL\0". */
-static bool gbmap2_title_matches(GbReadFn read, void* ctx, bool want_crystal) {
-  uint8_t title[11];
-  memset(title, 0, sizeof title);
-  if (!read(ctx, 0x134u, title, sizeof title)) return false;
-  if (want_crystal) return memcmp(title, "PM_CRYSTAL", 10) == 0;
-  return memcmp(title, "POKEMON_GLD", 11) == 0 || memcmp(title, "POKEMON_SLV", 11) == 0;
+/* The one ROM reader (RomReadFn shape): fused slice first-class, SD file second. */
+static bool gbmap2_rom_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
+  GbmapRom2* r = (GbmapRom2*)ctx;
+  if (!r || !buf) return false;
+  if (r->fused) return fused_gb_slice_read(&r->sl, off, buf, len);
+  return gbmap2_sd_read(&r->fil, off, buf, len);
+}
+
+/* Open the ROM for a Gen-2 save (Gold/Silver, or Crystal when want_crystal): fused first (title must match), else the SD
+ * file, title-checked. GM2R_WRONG leaves the SD file open for gbmap2_rom_close. */
+static int gbmap2_rom_open(GbmapRom2* r, bool want_crystal, uint32_t* romsz) {
+  const GbRomTitleWant want = want_crystal ? GBRT_CRYSTAL : GBRT_GOLD_SILVER;
+  FusedGbSlice t = { 0, 0 };
+  if (!r || !romsz) return GM2R_NONE;
+  memset(r, 0, sizeof *r);
+  if (fused_gb_rom(PDNA_GEN2, &t.base, &t.size) && gb_romtitle_matches(fused_gb_slice_read, &t, want)) {
+    r->sl = t; r->fused = true; *romsz = t.size;
+    return GM2R_OK;
+  }
+  if (!gbmap2_resolve_path(r->path, (int)sizeof r->path) || f_open(&r->fil, r->path, FA_READ) != FR_OK) return GM2R_NONE;
+  FSIZE_t fsz = f_size(&r->fil);
+  *romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
+  return gb_romtitle_matches(gbmap2_rom_read, r, want) ? GM2R_OK : GM2R_WRONG;
+}
+
+/* Close the SD file (a fused ROM has nothing to close); safe twice and on a source that never opened. */
+static void gbmap2_rom_close(GbmapRom2* r) {
+  if (r && !r->fused && r->fil.obj.fs) f_close(&r->fil);
+}
+
+/* Reopen after gbmap2_rom_close, for the decode pass: the fused slice is still valid, the SD file is opened afresh. */
+static bool gbmap2_rom_reopen(GbmapRom2* r) {
+  if (!r) return false;
+  if (r->fused) return true;
+  memset(&r->fil, 0, sizeof r->fil);
+  return f_open(&r->fil, r->path, FA_READ) == FR_OK;
 }
 
 /* ------------------------------------------------------------ view state */
@@ -776,27 +811,12 @@ static int __attribute__((noinline)) gbmap2_xbuild(const GbSession* s, const GbM
   const uint8_t game = want_crystal ? GBF_G_CRYSTAL : GBF_G_GS;
   int rc = GB2W_BAD_MAP;
   memset(&m->g, 0, sizeof m->g);
-#ifndef PDNA_DELTA
-  char path[GB_ROM_PATH_MAX];
-  FIL fil; memset(&fil, 0, sizeof fil);
-  if (gbmap2_resolve_path(path, (int)sizeof path) && f_open(&fil, path, FA_READ) == FR_OK) {
-    FSIZE_t fsz = f_size(&fil);
-    uint32_t romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
-    if (gbmap2_title_matches(gbmap2_sd_read, &fil, want_crystal) &&
-        gbmap2_open_cached(&m->g, cache, gbmap2_sd_read, &fil, romsz, m->scratch))
-      rc = gb2xwarp_build(&m->g, game, p->group, p->number, (int16_t)p->bx, (int16_t)p->by, &m->build);
-    f_close(&fil);   /* the build is done: it was the last ROM read */
-  }
-#else
-  const uint8_t* base = 0; uint32_t romsz = 0;
-  FusedGbSlice slice = { 0, 0 };
-  if (fused_gb_rom(PDNA_GEN2, &base, &romsz)) {
-    slice.base = base; slice.size = romsz;
-    if (gbmap2_title_matches(fused_gb_slice_read, &slice, want_crystal) &&
-        gbmap2_open_cached(&m->g, cache, fused_gb_slice_read, &slice, romsz, m->scratch))
+  GbmapRom2 rom; uint32_t romsz = 0;
+  if (gbmap2_rom_open(&rom, want_crystal, &romsz) == GM2R_OK) {
+    if (gbmap2_open_cached(&m->g, cache, gbmap2_rom_read, &rom, romsz, m->scratch))
       rc = gb2xwarp_build(&m->g, game, p->group, p->number, (int16_t)p->bx, (int16_t)p->by, &m->build);
   }
-#endif
+  gbmap2_rom_close(&rom);   /* the build is done: it was the last ROM read (a never-opened source closes as a no-op) */
   return rc;
 }
 
@@ -1437,30 +1457,17 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   bool title_ok = false;          /* the ROM's own header title matches the save's game */
   bool located = false;           /* rgm2_open() succeeded */
 
-#ifndef PDNA_DELTA
-  char path[GB_ROM_PATH_MAX];
-  FIL fil; memset(&fil, 0, sizeof fil);
-  bool fil_open = gbmap2_resolve_path(path, (int)sizeof path) &&
-                  f_open(&fil, path, FA_READ) == FR_OK;
-  fil_opened = fil_open;
+  GbmapRom2 rom;
   uint32_t romsz = 0;
-  if (fil_open) { FSIZE_t fsz = f_size(&fil); romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz; }
-  if (fil_open) title_ok = gbmap2_title_matches(gbmap2_sd_read, &fil, want_crystal);
-  if (title_ok) located = rgm2_open(&st.g, gbmap2_sd_read, &fil, romsz, meta_cache, scratch_len);
-#else
-  const uint8_t* base = 0; uint32_t romsz = 0;
-  fil_opened = fused_gb_rom(PDNA_GEN2, &base, &romsz);
-  FusedGbSlice slice = { base, romsz };
-  if (fil_opened) title_ok = gbmap2_title_matches(fused_gb_slice_read, &slice, want_crystal);
-  if (title_ok) located = rgm2_open(&st.g, fused_gb_slice_read, &slice, romsz, meta_cache, scratch_len);
-#endif
+  const int rom_rc = gbmap2_rom_open(&rom, want_crystal, &romsz);
+  fil_opened = rom_rc != GM2R_NONE;
+  title_ok = rom_rc == GM2R_OK;
+  if (title_ok) located = rgm2_open(&st.g, gbmap2_rom_read, &rom, romsz, meta_cache, scratch_len);
 
   bool map_ok = located && rgm2_map(&st.g, group, number, &st.map) &&
                 rgm2_tileset(&st.g, st.map.tileset_id, &st.ts);
 
-#ifndef PDNA_DELTA
-  if (fil_open) f_close(&fil);
-#endif
+  gbmap2_rom_close(&rom);
 
   if (!map_ok) {
     gbscr_close(&gs);
@@ -1476,9 +1483,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     return;
   }
 
-#ifndef PDNA_DELTA
-  memset(&fil, 0, sizeof fil);
-  if (f_open(&fil, path, FA_READ) != FR_OK) {
+  if (!gbmap2_rom_reopen(&rom)) {
     gbscr_close(&gs);
     gb12_arena_tail_release();
     ui_clear();
@@ -1486,9 +1491,8 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     s_msg("MAP", UI_WARN, "Could not reopen the ROM.", 0);
     return;
   }
-  st.g.read = gbmap2_sd_read;
-  st.g.ctx = &fil;
-#endif
+  st.g.read = gbmap2_rom_read;
+  st.g.ctx = &rom;
 
   (void)rgt_open(&st.tn, st.g.read, st.g.ctx, st.g.size, 2, meta_cache, scratch_len);   /* P472-W5D: the place names; fail-closed (the number shows); the scratch is idle here */
   gbmap2_place_set(&st);
@@ -1514,9 +1518,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
                  gbmap2_rd(&st.g, st.ts.meta_off, meta_cache, st.ts.meta_len);
 
   if (gfx_len == 0 || !meta_ok) {
-#ifndef PDNA_DELTA
-    f_close(&fil);
-#endif
+    gbmap2_rom_close(&rom);
     gbscr_close(&gs);
     gb12_arena_tail_release();
     ui_clear();
@@ -1733,9 +1735,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     pick->not_walkable = gbmap2_block_not_walkable(&st, cur_bx, cur_by);
   }
 
-#ifndef PDNA_DELTA
-  f_close(&fil);
-#endif
+  gbmap2_rom_close(&rom);
   gbglove_off();   /* B522-F: OBJ back off before the shell closes (the box screen turns it on itself) */
   gbscr_close(&gs);
   gb12_arena_tail_release();
@@ -1805,32 +1805,18 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
   if (!scratch) return;
 
   RomGbMap2 g; memset(&g, 0, sizeof g);
-  bool opened = false, title_ok = false, located = false;
-#ifndef PDNA_DELTA
-  char path[GB_ROM_PATH_MAX];
-  FIL fil; memset(&fil, 0, sizeof fil);
-  opened = gbmap2_resolve_path(path, (int)sizeof path) && f_open(&fil, path, FA_READ) == FR_OK;
-  if (opened) {
-    const char* b = path;
-    for (const char* q = path; *q; q++) if (*q == '/') b = q + 1;
+  bool located = false;
+  GbmapRom2 rom; uint32_t romsz = 0;
+  const int rom_rc = gbmap2_rom_open(&rom, want_crystal, &romsz);
+  const bool opened = rom_rc != GM2R_NONE, title_ok = rom_rc == GM2R_OK;
+  if (opened && !rom.fused) {   /* a fused ROM has no file name to show */
+    const char* b = rom.path;
+    for (const char* q = rom.path; *q; q++) if (*q == '/') b = q + 1;
     int i = 0;
     for (; b[i] && i < (int)sizeof out->rom - 1; i++) out->rom[i] = b[i];
     out->rom[i] = 0;
-    FSIZE_t fsz = f_size(&fil);
-    uint32_t romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
-    title_ok = gbmap2_title_matches(gbmap2_sd_read, &fil, want_crystal);
-    if (title_ok) located = gbmap2_open_cached(&g, cache, gbmap2_sd_read, &fil, romsz, scratch);
   }
-#else
-  const uint8_t* base = 0; uint32_t romsz = 0;
-  FusedGbSlice slice = { 0, 0 };
-  opened = fused_gb_rom(PDNA_GEN2, &base, &romsz);
-  if (opened) {
-    slice.base = base; slice.size = romsz;
-    title_ok = gbmap2_title_matches(fused_gb_slice_read, &slice, want_crystal);
-    if (title_ok) located = gbmap2_open_cached(&g, cache, fused_gb_slice_read, &slice, romsz, scratch);
-  }
-#endif
+  if (title_ok) located = gbmap2_open_cached(&g, cache, gbmap2_rom_read, &rom, romsz, scratch);
   if (!opened)        out->err = "Could not open the ROM.";
   else if (!title_ok) out->err = PDNA_GBMAP2_WRONG_GAME;
   else if (!located)  out->err = "This ROM could not be read.";
@@ -1847,9 +1833,7 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
       out->err = 0;   /* the drawer shows its own "Could not read this map." */
     }
   }
-#ifndef PDNA_DELTA
-  if (fil.obj.fs) f_close(&fil);
-#endif
+  gbmap2_rom_close(&rom);
   gb12_arena_tail_release();
 }
 
@@ -1863,31 +1847,13 @@ static bool __attribute__((noinline)) gbmap2_lists(GbSession* s, bool can_edit, 
   uint8_t* scratch = 0;
   if (!(cache && cache->ok)) { scratch = gb12_arena_tail(ROM_GBMAP2_SCRATCH_MIN); if (!scratch) return false; }
   RomGbMap2 g; memset(&g, 0, sizeof g);
-  bool title_ok = false, located = false, jumped = false;
-#ifndef PDNA_DELTA
-  char path[GB_ROM_PATH_MAX];
-  FIL fil; memset(&fil, 0, sizeof fil);
-  bool opened = gbmap2_resolve_path(path, (int)sizeof path) && f_open(&fil, path, FA_READ) == FR_OK;
-  if (opened) {
-    FSIZE_t fsz = f_size(&fil);
-    uint32_t romsz = (fsz > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)fsz;
-    title_ok = gbmap2_title_matches(gbmap2_sd_read, &fil, want_crystal);
-    if (title_ok) located = gbmap2_open_cached(&g, cache, gbmap2_sd_read, &fil, romsz, scratch);
-  }
+  bool located = false, jumped = false;
+  GbmapRom2 rom; uint32_t romsz = 0;
+  if (gbmap2_rom_open(&rom, want_crystal, &romsz) == GM2R_OK)
+    located = gbmap2_open_cached(&g, cache, gbmap2_rom_read, &rom, romsz, scratch);
   if (scratch) gb12_arena_tail_release();
   if (located) jumped = gbmaplist_run(s, can_edit, &g, cg, cn, fresh, aim);
-  if (fil.obj.fs) f_close(&fil);
-#else
-  const uint8_t* base = 0; uint32_t romsz = 0;
-  FusedGbSlice slice = { 0, 0 };
-  if (fused_gb_rom(PDNA_GEN2, &base, &romsz)) {
-    slice.base = base; slice.size = romsz;
-    title_ok = gbmap2_title_matches(fused_gb_slice_read, &slice, want_crystal);
-    if (title_ok) located = gbmap2_open_cached(&g, cache, fused_gb_slice_read, &slice, romsz, scratch);
-  }
-  if (scratch) gb12_arena_tail_release();
-  if (located) jumped = gbmaplist_run(s, can_edit, &g, cg, cn, fresh, aim);
-#endif
+  gbmap2_rom_close(&rom);
   if (!located) { snd_deny(); s_msg("MAP LISTS", UI_WARN, "This ROM could not be read.", 0); }
   return jumped;
 }
