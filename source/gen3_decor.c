@@ -77,12 +77,19 @@ int dc_held(const uint8_t* sb1, PkGame g, uint8_t id) {
   return n;
 }
 
+/* A placed byte is a real decoration only when 1..DC_MAX_ID; anything else is skipped by the list
+ * and by put-away (same predicate, so indices agree) and left untouched in the save. */
+static bool placed_ok(uint8_t v) { return v >= 1 && v <= DC_MAX_ID; }
+
 int dc_placed(const uint8_t* sb1, PkGame g, uint8_t id) {
   const DcLayout* L = lay(g);
   if (!sb1 || !L || id == 0) return 0;
   int n = 0;
-  for (int i = 0; i < DC_ROOM_SLOTS; i++) if (sb1[L->room + i] == id) n++;
-  for (int i = 0; i < DC_BASE_SLOTS; i++) if (sb1[L->base + SB_OWN_DECOR_OFF + i] == id) n++;
+  for (int i = 0; i < DC_ROOM_SLOTS; i++) if (placed_ok(sb1[L->room + i]) && sb1[L->room + i] == id) n++;
+  for (int i = 0; i < DC_BASE_SLOTS; i++) {
+    uint8_t v = sb1[L->base + SB_OWN_DECOR_OFF + i];
+    if (placed_ok(v) && v == id) n++;
+  }
   return n;
 }
 
@@ -106,10 +113,6 @@ bool dc_remove(uint8_t* sb1, PkGame g, int cat, int i) {
   p[kCap[cat] - 1] = 0;
   return true;
 }
-
-/* A placed byte is a real decoration only when 1..DC_MAX_ID; anything else is skipped by the list
- * and by put-away (same predicate, so indices agree) and left untouched in the save. */
-static bool placed_ok(uint8_t v) { return v >= 1 && v <= DC_MAX_ID; }
 
 int dc_placed_list(const uint8_t* sb1, PkGame g, uint8_t out[DC_PLACED_MAX]) {
   const DcLayout* L = lay(g);

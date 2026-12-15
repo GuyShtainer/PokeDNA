@@ -3021,6 +3021,8 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_P471_DECOR_USED_FMT "Used %d/%d"
 #define PDNA_P471_DECOR_ALLPLACED_L1 "All copies are placed."
 #define PDNA_P471_DECOR_ALLPLACED_L2 "Put one away first."
+#define PDNA_B531_DECOR_BAD_L1   "Unknown ids are hidden"
+#define PDNA_B531_DECOR_BAD_L2   "and left untouched."
 #define PDNA_P471_DECOR_CATS     { "Desk", "Chair", "Plant", "Ornament", "Mat", "Poster", "Doll", "Cushion" }
 
 /* ---- P472: Game Boy parity (plan-addendum-1.md) ---- */

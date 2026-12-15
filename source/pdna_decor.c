@@ -167,7 +167,7 @@ static void d_remove(uint8_t id) {
 
 static void d_away(void) {
   int sel = 0;
-  if (dc_placed_bad(s->sb1, s->g) > 0) { snd_deny(); d_msg(UI_WARN, "Unknown placed ids are hidden", "and left untouched."); }
+  if (dc_placed_bad(s->sb1, s->g) > 0) { snd_deny(); d_msg(UI_WARN, PDNA_B531_DECOR_BAD_L1, PDNA_B531_DECOR_BAD_L2); }
   for (int guard = 0; guard < 64; guard++) {
     s->n = dc_placed_list(s->sb1, s->g, s->ids);
     int r = d_list(K_AWAY, PDNA_P471_DECOR_PUTAWAY, "A put away  B back", s->n, &sel, false);

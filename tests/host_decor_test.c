@@ -82,6 +82,14 @@ static void crafted(PkGame g, unsigned room, unsigned base) {
   CHECK(dc_put_away(sb1, g, 0) && sb1[room + 2] == 0 && sb1[room + 12 + 2] == 0, "room id+pos cleared");
   CHECK(!dc_put_away(sb1, g, 0) && dc_placed_list(sb1, g, pl) == 0, "nothing left");
   CHECK(dc_add(sb1, g, 0, 5) && dc_remove(sb1, g, 0, 0) && dc_used(sb1, g, 0) == 0, "add/remove round trip");
+  /* B531 F2/F3: id 120 is the top valid id: placed, listed, counted; id 121 is not counted */
+  sb1[room + 4] = 120; sb1[room + 12 + 4] = 0x11;
+  CHECK(dc_placed_list(sb1, g, pl) == 1 && pl[0] == 120, "id 120 placed is valid and listed");
+  CHECK(dc_placed(sb1, g, 120) == 1, "dc_placed counts id 120");
+  sb1[room + 4] = 0; sb1[room + 12 + 4] = 0;
+  sb1[room + 5] = 121; sb1[base + 0x12 + 3] = 200;
+  CHECK(dc_placed(sb1, g, 121) == 0 && dc_placed(sb1, g, 200) == 0, "dc_placed skips bytes outside 1..120");
+  sb1[room + 5] = 0; sb1[base + 0x12 + 3] = 0;
   /* B531: out-of-range placed bytes are skipped consistently and never modified */
   sb1[room + 1] = 121; sb1[room + 12 + 1] = 0x55;             /* room: id 121 (invalid) */
   sb1[room + 3] = 0x21; sb1[room + 12 + 3] = 0x66;
