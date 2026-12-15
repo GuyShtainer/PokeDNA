@@ -5323,6 +5323,7 @@ int pdna_box(BoxSource* src) {
     }
     if (cev) {
       int cr = box_chord_action(cev, toast, &need_full);
+      if (need_full) paint_over = true;                                                     /* B521: repaint OVER (render_full clear=false wipes any chord modal): no black flash on undo/redo */
       if (cr == BCA_HISTORY) { app_box_resume_note(box, cur); boxoam_exit(); return 6; }   /* D5: diverged -> the History screen (opened by the home loop) */
       if (cr == BCA_CHANGED) { recs = src->records(box); box_decode(src, recs, box); }      /* the image changed under the grid */
       continue;
