@@ -11,6 +11,7 @@ tree cannot delete it).  Frames and saves live under <MAIN>/tmp/b513-r-out/ (nev
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -20,7 +21,7 @@ import b514f_shots as f  # noqa: E402
 import b509_crystal_proofs as bp  # noqa: E402
 
 MAIN = bp.MAIN
-OUT = MAIN / "tmp" / "b513-r-out"
+OUT = Path(os.environ["B514_OUT"]) if os.environ.get("B514_OUT") else MAIN / "tmp" / "b513-r-out"   # B535: a lane points it at its own out dir
 VEHICLE = OUT / "vehicle"
 f.ROOT = VEHICLE            # Panel2 fuses ROOT/pokedna-delta-artless.gba
 f.OUT = OUT / "shots" / "tree"
@@ -135,8 +136,12 @@ def panel_flip_tree(game: str, sav_path: Path, out: Path, tag: str):
 
 
 # The Gold fruit-tree flip changes exactly these image bytes (B520 as-built review, 2026-12-14): the primary copy and its mirror
-# (primary - 0x176E): wDailyFlags1 (the pending all-trees reset), the tree byte and the two bytes after it.  Crystal has no pinned set yet.
-EXPECT_TREE_DIFF = {"gold": frozenset({0x27D0, 0x27D9, 0x27DB, 0x27DC, 0x1062, 0x106B, 0x106D, 0x106E})}
+# (primary - 0x176E): wDailyFlags1 (the pending all-trees reset), the tree byte and the two bytes after it.
+# Crystal (B535, measured twice on 2026-12-15 on the delta-artless vehicle, Route 29 tile 10,2): the same three bytes in the primary
+# copy and in its mirror (primary - 0xE00): wDailyFlags1 0x27AC (bit 4 set), the tree byte 0x27B5 (0 -> 1) and the byte after it
+# 0x27B6 (4 -> 0).
+EXPECT_TREE_DIFF = {"gold": frozenset({0x27D0, 0x27D9, 0x27DB, 0x27DC, 0x1062, 0x106B, 0x106D, 0x106E}),
+                    "crystal": frozenset({0x27AC, 0x27B5, 0x27B6, 0x19AC, 0x19B5, 0x19B6})}
 
 
 def tree_diff_problems(game: str, before: bytes, after: bytes) -> list:
