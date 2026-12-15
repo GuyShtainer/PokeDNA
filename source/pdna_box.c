@@ -57,6 +57,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "gb_item_names.h"   /* gb_item_label: the Gen-2 held-item name in the side panel (P460 4320) */
 #include "pdna_gen12.h"     /* BACKLOG #150 S150-8: BankDownResult, bank_down_convert_gb/gen3 */
 #include "chord.h"          /* #234 s3: the ONE SELECT chord helper (SELECT on release; SEL+L/R = undo/redo) */
+#include "umode.h"          /* B540: the undo-mode toast strings */
 #include "gb12_render.h"    /* gb12_render_rec/GB_SHOW_* -- shared display ladder */
 #include "pdna_bank.h"      /* pdna_bank_prepare_native -- the UP drop's backup gate (BACKLOG #150 S150-4) */
 #include "bank_collision.h" /* BACKLOG #168a: drop_held's UP-branch 16-box ident32 collision scan */
@@ -5017,7 +5018,7 @@ static void __attribute__((noinline)) grab_refused(const BoxSource* src, int box
   log_line("grab refused: GB box %d slot %d - %s", box, slot, why);
 }
 
-enum { BCA_NONE = 0, BCA_CHANGED = 1, BCA_HISTORY = 2 };   /* nothing / the image changed (re-fetch) / open the History screen */
+enum { BCA_NONE = 0, BCA_CHANGED = 1, BCA_HISTORY = 2, BCA_DONE = 3, BCA_EMPTY = 4 };   /* nothing / the image changed (re-fetch) / open the History screen / B540: a step was applied (re-fetch + arm the hold) / B540: nothing to step, toast only (arm the hold) */
 static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bool* need_full) {
   char name[25], l1[40];
   const bool redo = (ev == CHORD_REDO);
@@ -5034,13 +5035,13 @@ static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bo
     snd_ok();
     siprintf(toast, redo ? "Redid: %.17s" : "Undid: %.17s", name);
     s_oam_reload = true; *need_full = true;
-    return BCA_CHANGED;                                      /* the image changed under the grid: the caller re-fetches the records */
+    return BCA_DONE;                                         /* the image changed under the grid: the caller re-fetches the records (B540: and arms the hold) */
   }
   snd_deny();
   if (rc == AUR_NOTHING) {
     if (jrnapp_changed_outside()) siprintf(toast, "%s", PDNA_UNDO_OUTSIDE);   /* the save was changed outside PokeDNA: say why there is nothing */
     else siprintf(toast, redo ? "Nothing to redo" : "Nothing to undo");
-    return BCA_NONE;
+    return BCA_EMPTY;
   }
   if (rc == AUR_OFF)     { siprintf(toast, "History is off"); return BCA_NONE; }
   if (rc == AUR_FLOOR) {                                     /* D6: a crossed step is a floor -- never patched, never guessed */
@@ -5117,6 +5118,11 @@ int pdna_box(BoxSource* src) {
   int toast_t = 0;                            /* frames the toast still has to live (0 = none) */
   const bool chord_live = box_undo_scope(src) && app_can_edit();
   if (box_undo_scope(src) && app_history_failed()) siprintf(toast, "%s", PDNA_HIST_FAILED);   /* P470-STRETCH B474: edit starts with the history off because the card refused it: say so once, in the footer */
+  if (!toast[0]) {                            /* B540: back from undo mode with A: the result, once */
+    int n = pdna_umode_toast_take();          /* < 0 undid -n steps, > 0 redid n, 0 none */
+    if (n < 0)      { if (n == -1) siprintf(toast, "%s", UM_TOAST_UNDID1); else siprintf(toast, UM_TOAST_UNDIDN, -n); }
+    else if (n > 0) { if (n == 1)  siprintf(toast, "%s", UM_TOAST_REDID1); else siprintf(toast, UM_TOAST_REDIDN, n); }
+  }
   boxoam_enter();                             /* enable OBJ; upload hand/grab + palettes */
   s_hover_owed = 0;                           /* P452-A3: no portrait owed from a previous visit */
   s_oam_reload = true;                        /* first paint uploads the box's icon tiles */
@@ -5267,7 +5273,7 @@ int pdna_box(BoxSource* src) {
       ui_ptext_fit(WP_X + 2, 152, WP_W - 4, RGB15(31, 31, 31), toast);
       toast_t = 150; toast[0] = 0;
     }
-    u16 k, fresh; int cev = CHORD_NONE;
+    u16 k, fresh; int cev = CHORD_NONE; int hold = 0;
     do { s_vsync();
          if (toast_t && --toast_t == 0) draw_footer(src, box, footer_undo(src), on_title, false);   /* the toast expired: the real footer back */
          /* MUST-FIX 1 (2026-08-22 review): drain the PREVIOUS tick's deferred pose-swap
@@ -5353,18 +5359,24 @@ int pdna_box(BoxSource* src) {
                              boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr)); }
          boxoam_commit();                       /* flush the OAM shadow in the vblank window */
          fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0; s_rp_armed = false;   /* P471 K: presses the blind window saw */
-         { u16 cf = (u16)fresh;                  /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
-           cev = chord_frame(&chord, (u16)key_curr_state(), (u16)fresh, chord_live, &cf); fresh = cf; }
-         k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
+         { u16 cf = (u16)(fresh & KEY_MASK);     /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
+           /* B540: s_rp_latch carries junk bits 10-15 after every repaint (rp_edges masks with KEY_FULL = 0xFFFFFFFF); chord_frame
+            * disarms the pending hold on ANY fresh bit, so the hold died on the first frame after the undo. Only real keys go in. */
+           cev = chord_frame(&chord, (u16)key_curr_state(), cf, chord_live, &cf); fresh = cf; }
+         hold = chord.arm ? chord_held(&chord, (u16)key_curr_state(), perf_ticks()) : 0;   /* B540: an unarmed frame reads one byte, never the timer */
+         k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev && !hold && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
+    if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }   /* B540: SEL+L/R held -> undo mode (home loop opens it) */
     if (!k && !cev) {                          /* P452-A3: the d-pad just came up -- the owed portrait, once */
       draw_left(&g_box[s_hover_cur]);
       continue;
     }
     if (cev) {
+      uint32_t pre = jrnapp_cursor(); uint32_t t = perf_ticks();   /* B540: the cursor before the press + the press time (arms the hold) */
       int cr = box_chord_action(cev, toast, &need_full);
       if (need_full) paint_over = true;                                                     /* B521: repaint OVER (render_full clear=false wipes any chord modal): no black flash on undo/redo */
       if (cr == BCA_HISTORY) { app_box_resume_note(box, cur); boxoam_exit(); return 6; }   /* D5: diverged -> the History screen (opened by the home loop) */
-      if (cr == BCA_CHANGED) { recs = src->records(box); box_decode(src, recs, box); }      /* the image changed under the grid */
+      if (cr == BCA_CHANGED || cr == BCA_DONE) { recs = src->records(box); box_decode(src, recs, box); }      /* the image changed under the grid */
+      if ((cr == BCA_DONE || cr == BCA_EMPTY) && app_undo_live()) { chord_arm(&chord, cev, t); pdna_umode_note(pre); }   /* B540: arm the 0.75 s hold */
       continue;
     }
     /* fresh-press earcons (held d-pad repeats stay silent) */

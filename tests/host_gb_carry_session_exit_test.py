@@ -183,8 +183,9 @@ def main() -> int:
     # BCA_HISTORY arm. Slice 3 kept the chord off a Game Boy grid; #234 slice 4 turns it on for a RESIDENT Game Boy
     # source (box_undo_scope: scope BOXSCOPE_GB && pdna_gen12_resident()), so this loop now handles code 6 itself
     # (`else if (r == 6) pdna_gen12_history();`, pinned by tests/host_y19_s4_sites_test.py) rather than leaving it to the catch-all.
-    check(codes == {0, 2, 4, 5, 6}, f"pdna_box()'s own boxoam_exit();return sites now use {sorted(codes)}, "
-                                    f"not {{0,2,4,5,6}} -- gb_session_core's loop (if/else-if on 2/4, else "
+    # B540 2026-12-15: 7 = open undo mode; gb_session_core handles it with `else if (r == 7) pdna_gen12_undo_mode();` before the catch-all.
+    check(codes == {0, 2, 4, 5, 6, 7}, f"pdna_box()'s own boxoam_exit();return sites now use {sorted(codes)}, "
+                                    f"not {{0,2,4,5,6,7}} -- gb_session_core's loop (if/else-if on 2/4, else "
                                     f"catch-all) needs re-auditing for a new code")
 
     ok_a, d_a = loop_never_swaps_source(lines)
