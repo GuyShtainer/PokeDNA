@@ -88,6 +88,16 @@
  * the lookup now FAILS (returns false) rather than silently picking one — see
  * fused_gb_lookup_was_ambiguous() below for how a caller can notice.
  *
+ * ---- B524-D: the ROM API is in every build; RULES for the lanes that call it -----------
+ * fused_gb_present/entry_count/entry/rom/loc work in the cart build too (directory read
+ * in place from ROM space, header-checksum boot check; saves and the active-save pick
+ * stay delta-only). Every pointer these return is a RAW CART ADDRESS (0x08000000+off).
+ * Never pass a fused_gb_* pointer (a raw cart address) as the source of f_write /
+ * disk_write; never touch one from an SD callback or IRQ (during an EZ-Flash SD op the
+ * ROM is unmapped); and never write a fused LOC hit back to the SD .loc cache (copy it
+ * to a RAM struct first if it ever must be). This file itself calls no flashcartio:
+ * it is a pure-C core and its callers, being ROM-resident, cannot run mid-transfer.
+ *
  * ---- legality / privacy --------------------------------------------------------------
  * Same weight as fused_rom.h/fused_sav.h: fused ROMs are commercial Game Boy games,
  * fused saves are personal play data. Never commit, publish, or transmit a fused image.

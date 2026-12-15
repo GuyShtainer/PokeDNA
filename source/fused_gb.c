@@ -4,11 +4,12 @@
  * fused_rom.c/fused_sav.c: no tonc, no FatFs, just bounds-checked reads out of the
  * cartridge address window — pure-C core per the toolkit's golden rules.
  *
- * The parsing/lookup surface is real ONLY under PDNA_DELTA (BACKLOG #62's own delta-gb
- * build is the only place a GB directory is ever fused); everywhere else it is a
- * permanent "not fused" stand-in, same split gb_art_source.c already uses for its own
- * PDNA_DELTA/non-PDNA_DELTA halves. The locator record itself (g_pdna_gbd) is compiled
- * unconditionally so tools/fuse_gb.py can always find and patch it, mirroring
+ * B524-D (plan D9): the ROM-payload surface (present / entry_count / entry / rom / loc)
+ * is real in EVERY build. The cart build reads the directory in place from ROM space
+ * (8 B of EWRAM, header-checksum boot check); the delta build (PDNA_DELTA) keeps its
+ * EWRAM entry cache, the full per-entry CRC-32 and the save API. The locator record
+ * itself (g_pdna_gbd) is compiled unconditionally so tools/fuse_gb.py can always find
+ * and patch it, mirroring
  * fused_rom.c/fused_sav.c's own g_pdna_fuse/g_pdna_sav.
  */
 #include <string.h>
@@ -23,6 +24,7 @@
 #define ENTRY_SIZE    52u             /* BACKLOG #98 format v2: type(4) + name(32) + offset(4)
                                        * + size(4) + crc32(4) + pair(4) */
 #define TRAILER_SIZE  16u
+#define GB_LOC_HDR_SIZE 20u   /* PDNALOC1 header: see the LOC framing comment in the delta half */
 
 /* `used` survives --gc-sections; `aligned(4)` so tools/fuse_gb.py can patch the two u32s
  * in place. Magic built element-by-element on purpose (see fused_rom.c's own comment):
@@ -42,45 +44,15 @@ const volatile PdnaGbdRec __attribute__((used, aligned(4))) g_pdna_gbd = {
 };
 #endif
 
-#ifndef PDNA_DELTA
-
-bool fused_gb_present(void) { return false; }
-int  fused_gb_entry_count(void) { return 0; }
-bool fused_gb_entry(int i, uint32_t* type, const char** name, uint32_t* size) {
-  (void)i; (void)type; (void)name; (void)size;
-  return false;
-}
-bool fused_gb_rom(uint8_t gen, const uint8_t** base, uint32_t* size) {
-  (void)gen; (void)base; (void)size;
-  return false;
-}
-int  fused_gb_save_count(void) { return 0; }
-bool fused_gb_save(int i, const char** name, const uint8_t** base, uint32_t* size) {
-  (void)i; (void)name; (void)base; (void)size;
-  return false;
-}
-bool fused_gb_loc(uint8_t kind, uint8_t gen, const uint8_t** rec, uint32_t* rec_len,
-                  uint32_t* id_hash, uint32_t* rom_size) {
-  (void)kind; (void)gen; (void)rec; (void)rec_len; (void)id_hash; (void)rom_size;
-  return false;
-}
-/* BACKLOG #98: harmless no-ops outside PDNA_DELTA -- nothing above ever answers
- * fused_gb_present()==true here, so no caller's lookup outcome can depend on these,
- * but every call site (the delta-gb save-pick code in pdna_main.c) compiles
- * unconditionally and must still link. */
-void fused_gb_set_active_save(int idx) { (void)idx; }
-int  fused_gb_get_active_save(void) { return -1; }
-bool fused_gb_lookup_was_ambiguous(void) { return false; }
-FusedGbFailReason fused_gb_lookup_failed_reason(void) { return FUSED_GB_FAIL_NONE; }
-
-#else /* PDNA_DELTA */
-
+/* B524-D (plan D9): the ROM-payload API (present / entry_count / entry / rom / loc /
+ * slice) is real in EVERY build; the cart build reads the directory IN PLACE out of ROM
+ * space (no EWRAM copy of it). Only the delta build keeps its EWRAM entry cache, the
+ * per-entry CRC and the save API. */
 /* #62 review D9: the one chokepoint every "byte at cartridge offset X" read below goes
  * through, so a host test can point the parser at a plain heap buffer instead of real
  * (unmapped, on a host) cartridge address space. uintptr_t-typed deliberately:
  * CART_BASE + off alone is 32-bit arithmetic, and a real host pointer (64-bit on this
- * Mac) would be silently truncated by a cast through it. Scoped to the PDNA_DELTA half
- * (its only callers, below) so a non-delta build never defines an unused static. On the
+ * Mac) would be silently truncated by a cast through it. Shared by both builds. On the
  * GBA build (32-bit pointers, FUSED_GB_TEST never defined) this compiles to the exact
  * same (CART_BASE + off) arithmetic as before -- zero behaviour change there. */
 #ifdef FUSED_GB_TEST
@@ -94,15 +66,6 @@ static const uint8_t* cart_ptr(uint32_t off) {
   return (const uint8_t*)((uintptr_t)CART_BASE + off);
 }
 
-/* #62 review D1: moved to EWRAM (528 B) -- the delta build's IWRAM/stack headroom is
- * the tight budget (10,208 B of a 10,920-B stack deep-chain), not EWRAM (1,748 B free
- * here); EWRAM_BSS is tonc/sys.h's name for this GCC section attribute, spelled out
- * directly so this pure-C core stays free of tonc/sys.h per the toolkit's golden
- * rules (no u8/u16 macro leakage). A handful of small fixed-size structs; parsed once,
- * on first use. s_parsed replaces the old "s_count == -1" sentinel: EWRAM_BSS is
- * zero-cleared at startup like any .bss, with NO initializer copy, so a nonzero initial
- * value (-1) would silently read back as 0 -- s_parsed/s_count are both correct at their
- * zero-init value (false/0) with no special-cased startup constant needed. */
 #ifdef FUSED_GB_TEST
 /* #62 review D9: ".sbss" is a devkitARM/gba.specs section name -- the host's mach-o
  * (or ELF-but-not-GBA) toolchain rejects it outright, and a host test has no EWRAM
@@ -112,6 +75,197 @@ static const uint8_t* cart_ptr(uint32_t off) {
 #define GBD_EWRAM_BSS __attribute__((section(".sbss")))
 #endif
 
+
+static bool dir_present_raw(uint32_t* dir_off, uint32_t* dir_size) {
+  uint32_t off = g_pdna_gbd.offset;
+  uint32_t sz  = g_pdna_gbd.size;
+  if (!sz || !off) return false;                                /* unfused state */
+  if (off >= CART_SPAN || sz > CART_SPAN - off) return false;    /* corrupt/hand-edited */
+  if (sz < 12u + TRAILER_SIZE) return false;                     /* too small to hold anything */
+  if (dir_off) *dir_off = off;
+  if (dir_size) *dir_size = sz;
+  return true;
+}
+
+#ifndef PDNA_DELTA
+
+/* ---- cart build: in-place, read-only view of the directory in ROM space ------------
+ * No copy of the directory is made. State is 8 B of EWRAM: how many entries the boot
+ * check accepted, one valid-bit per entry, and why the last lookup failed. The boot
+ * check per entry is: payload inside [0, dir_off), and for a ROM payload the Game Boy
+ * header checksum (0x14D over 0x134..0x14C). The full per-payload CRC-32 is delta-only
+ * (tools/fuse_gb.py --check does it on the PC): on the cart it would read every payload
+ * byte at every boot. The save API stays a stub: saves are fused only in delta builds. */
+#define GB_HDR_CHK_FIRST 0x134u
+#define GB_HDR_CHK_LAST  0x14Cu
+#define GB_HDR_CHK_BYTE  0x14Du
+#define GB_HDR_MIN_SIZE  0x150u
+
+static GBD_EWRAM_BSS uint32_t s_nd_valid;      /* bit i = entry i passed the boot check */
+static GBD_EWRAM_BSS uint8_t  s_nd_count;      /* entries in the directory (clamped), 0 = unfused */
+static GBD_EWRAM_BSS uint8_t  s_nd_parsed;
+static GBD_EWRAM_BSS uint8_t  s_nd_fail;       /* a FusedGbFailReason */
+
+#ifdef FUSED_GB_TEST
+void fused_gb_test_reset(void) {
+  s_nd_valid = 0u; s_nd_count = 0u; s_nd_parsed = 0u; s_nd_fail = 0u;
+}
+#endif
+
+static bool gb_header_ok(const uint8_t* rom, uint32_t size) {
+  if (!rom || size < GB_HDR_MIN_SIZE) return false;
+  uint8_t x = 0u;
+  for (uint32_t k = GB_HDR_CHK_FIRST; k <= GB_HDR_CHK_LAST; k++) {   /* 25 iterations */
+    x = (uint8_t)(x - rom[k] - 1u);
+  }
+  return x == rom[GB_HDR_CHK_BYTE];
+}
+
+static const uint8_t* nd_entry_ptr(uint32_t i) {
+  return cart_ptr(g_pdna_gbd.offset) + 12u + i * ENTRY_SIZE;
+}
+
+static bool nd_entry_ok(const uint8_t* e, uint32_t dir_off) {
+  uint32_t type, off, size;
+  memcpy(&type, e + 0, 4);
+  memcpy(&off,  e + 36, 4);
+  memcpy(&size, e + 40, 4);
+  if (off >= dir_off || size > dir_off - off) return false;     /* payloads precede the directory */
+  if (type == FUSED_GB_ROM_GEN1 || type == FUSED_GB_ROM_GEN2) {
+    return gb_header_ok(cart_ptr(off), size);
+  }
+  return type == FUSED_GB_SAV || type == FUSED_GB_LOC;
+}
+
+static void parse_once(void) {
+  if (s_nd_parsed) return;
+  s_nd_parsed = 1u;
+  s_nd_count = 0u;
+  s_nd_valid = 0u;
+  uint32_t dir_off, dir_size;
+  if (!dir_present_raw(&dir_off, &dir_size)) return;
+  const uint8_t* blk = cart_ptr(dir_off);
+  if (memcmp(blk, "PDNAGBD2", DIR_MAGIC_LEN) != 0) return;
+  uint32_t count;
+  memcpy(&count, blk + 8, 4);
+  if (count == 0u || count > FUSED_GB_MAX_ENTRIES) return;     /* cart: refuse, never clamp */
+  if (12u + (uint64_t)ENTRY_SIZE * count + TRAILER_SIZE != dir_size) return;
+  uint32_t trailer_off = 12u + ENTRY_SIZE * count;
+  uint32_t t_size;
+  memcpy(&t_size, blk + trailer_off, 4);
+  if (t_size != dir_size) return;
+  if (memcmp(blk + trailer_off + 4, "PDNAGBD2", DIR_MAGIC_LEN) != 0) return;
+  uint32_t valid = 0u;
+  for (uint32_t i = 0; i < count; i++) {
+    if (nd_entry_ok(blk + 12u + i * ENTRY_SIZE, dir_off)) valid |= 1u << i;
+  }
+  if (!valid) return;
+  s_nd_valid = valid;
+  s_nd_count = (uint8_t)count;
+}
+
+static bool nd_valid(int i) {
+  return i >= 0 && i < (int)s_nd_count && ((s_nd_valid >> (uint32_t)i) & 1u);
+}
+
+bool fused_gb_present(void) { parse_once(); return s_nd_count > 0u; }
+int  fused_gb_entry_count(void) { parse_once(); return (int)s_nd_count; }
+
+bool fused_gb_entry(int i, uint32_t* type, const char** name, uint32_t* size) {
+  parse_once();
+  if (!nd_valid(i)) return false;
+  const uint8_t* e = nd_entry_ptr((uint32_t)i);
+  if (type) memcpy(type, e + 0, 4);
+  if (size) memcpy(size, e + 40, 4);
+  if (name) {
+    bool nul = false;
+    for (uint32_t k = 0; k < FUSED_GB_NAME_MAX; k++) {
+      if (e[4 + k] == 0) { nul = true; break; }
+    }
+    *name = nul ? (const char*)(e + 4) : "";
+  }
+  return true;
+}
+
+/* The one valid ROM entry of generation `gen`. Two or more -> FUSED_GB_FAIL_AMBIGUOUS
+ * (a cart image carries one Game Boy ROM, so this is a defence, not a feature). */
+static int nd_rom_idx(uint8_t gen) {
+  uint32_t want = (gen == 1) ? FUSED_GB_ROM_GEN1 : (gen == 2) ? FUSED_GB_ROM_GEN2 : 0u;
+  int idx = -1, n = 0;
+  s_nd_fail = FUSED_GB_FAIL_NONE;
+  if (!want) return -1;
+  for (int i = 0; i < (int)s_nd_count; i++) {
+    uint32_t type;
+    if (!nd_valid(i)) continue;
+    memcpy(&type, nd_entry_ptr((uint32_t)i), 4);
+    if (type == want) { idx = i; n++; }
+  }
+  if (n > 1) { s_nd_fail = FUSED_GB_FAIL_AMBIGUOUS; return -1; }
+  return idx;
+}
+
+bool fused_gb_rom(uint8_t gen, const uint8_t** base, uint32_t* size) {
+  parse_once();
+  int idx = nd_rom_idx(gen);
+  if (idx < 0) return false;
+  const uint8_t* e = nd_entry_ptr((uint32_t)idx);
+  uint32_t off, sz;
+  memcpy(&off, e + 36, 4);
+  memcpy(&sz,  e + 40, 4);
+  if (base) *base = cart_ptr(off);
+  if (size) *size = sz;
+  return true;
+}
+
+bool fused_gb_loc(uint8_t kind, uint8_t gen, const uint8_t** rec, uint32_t* rec_len,
+                  uint32_t* id_hash, uint32_t* rom_size) {
+  parse_once();
+  int rom_idx = nd_rom_idx(gen);
+  if (rom_idx < 0) return false;
+  for (int i = 0; i < (int)s_nd_count; i++) {
+    const uint8_t* e = nd_entry_ptr((uint32_t)i);
+    uint32_t type, off, sz, pair;
+    if (!nd_valid(i)) continue;
+    memcpy(&type, e + 0, 4);
+    memcpy(&off,  e + 36, 4);
+    memcpy(&sz,   e + 40, 4);
+    memcpy(&pair, e + 48, 4);
+    if (type != FUSED_GB_LOC || pair != (uint32_t)rom_idx || sz < GB_LOC_HDR_SIZE) continue;
+    const uint8_t* p = cart_ptr(off);
+    if (memcmp(p, "PDNALOC1", 8) != 0 || p[8] != kind || p[9] != gen) continue;
+    uint16_t rsize; memcpy(&rsize, p + 10, 2);
+    if ((uint32_t)GB_LOC_HDR_SIZE + rsize != sz) continue;
+    if (rec) *rec = p + GB_LOC_HDR_SIZE;
+    if (rec_len) *rec_len = rsize;
+    if (id_hash) { uint32_t v; memcpy(&v, p + 12, 4); *id_hash = v; }
+    if (rom_size) { uint32_t v; memcpy(&v, p + 16, 4); *rom_size = v; }
+    return true;
+  }
+  return false;
+}
+
+int  fused_gb_save_count(void) { return 0; }
+bool fused_gb_save(int i, const char** name, const uint8_t** base, uint32_t* size) {
+  (void)i; (void)name; (void)base; (void)size;
+  return false;
+}
+/* Saves are delta-only, so there is no active save to select outside PDNA_DELTA. */
+void fused_gb_set_active_save(int idx) { (void)idx; }
+int  fused_gb_get_active_save(void) { return -1; }
+bool fused_gb_lookup_was_ambiguous(void) { return s_nd_fail == FUSED_GB_FAIL_AMBIGUOUS; }
+FusedGbFailReason fused_gb_lookup_failed_reason(void) { return (FusedGbFailReason)s_nd_fail; }
+
+#else /* PDNA_DELTA */
+
+/* #62 review D1: moved to EWRAM (528 B) -- the delta build's IWRAM/stack headroom is
+ * the tight budget (10,208 B of a 10,920-B stack deep-chain), not EWRAM (1,748 B free
+ * here); EWRAM_BSS is tonc/sys.h's name for this GCC section attribute, spelled out
+ * directly so this pure-C core stays free of tonc/sys.h per the toolkit's golden
+ * rules (no u8/u16 macro leakage). A handful of small fixed-size structs; parsed once,
+ * on first use. s_parsed replaces the old "s_count == -1" sentinel: EWRAM_BSS is
+ * zero-cleared at startup like any .bss, with NO initializer copy, so a nonzero initial
+ * value (-1) would silently read back as 0 -- s_parsed/s_count are both correct at their
+ * zero-init value (false/0) with no special-cased startup constant needed. */
 /* #68b review D1: `name` is a raw pointer into cartridge address space (see fused_gb.h's
  * caching comment), not a 32-byte copy -- the directory block the pointer targets stays
  * resident for the program's whole life, so nothing needs copying. Shrinks one cached
@@ -185,17 +339,6 @@ void fused_gb_test_reset(void) {
   s_lookup_fail_reason = FUSED_GB_FAIL_NONE;
 }
 #endif
-
-static bool dir_present_raw(uint32_t* dir_off, uint32_t* dir_size) {
-  uint32_t off = g_pdna_gbd.offset;
-  uint32_t sz  = g_pdna_gbd.size;
-  if (!sz || !off) return false;                                /* unfused state */
-  if (off >= CART_SPAN || sz > CART_SPAN - off) return false;    /* corrupt/hand-edited */
-  if (sz < 12u + TRAILER_SIZE) return false;                     /* too small to hold anything */
-  if (dir_off) *dir_off = off;
-  if (dir_size) *dir_size = sz;
-  return true;
-}
 
 /* Parses the directory into s_entry[]/s_count exactly once. Never trusts a single field
  * in isolation: the entry count implies an exact directory size, cross-checked against
@@ -458,7 +601,6 @@ bool fused_gb_save(int i, const char** name, const uint8_t** base, uint32_t* siz
  * (memcpy at fixed byte offsets) rather than cast through a C struct, same posture the
  * directory entries themselves already use above -- no alignment assumption on the
  * cartridge byte stream either way. */
-#define GB_LOC_HDR_SIZE 20u
 
 /* BACKLOG #98: scans for the (kind,gen) LOC entry paired (via its own `pair` field)
  * with directory index `rom_idx`. Shared by both branches of fused_gb_loc() below --
