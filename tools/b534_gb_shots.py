@@ -35,6 +35,7 @@ COLD = 22500      # frames a cold ROM scan needs (dgb_shots.GB_ART_COLD_SETTLE)
 BIG = 40
 SET = 12
 NAV_MAP = 16      # source/pdna_layout.h PDNA_NAV_ITEMS: Map
+DOWNS = {"red": 3, "yellow": 3, "gold": 14, "crystal": 14}   # places-list rows below the cursor: Red/Yellow Lavender/Indigo, Gold/Crystal Goldenrod
 GAMES = ("red", "yellow", "gold", "crystal")
 SET_NAME = "gb-map"
 
@@ -83,10 +84,11 @@ def run_game(core, image, img: Path, out: Path, which: str) -> Run:
     # ---- edge stop: RIGHT x9 reaches the east edge of the boot map, the 10th must not move anything
     r.map_state()
     r.shot("map_boot", f"{g}: the map view at the boot position")
-    s.press_n("RIGHT", 9, settle=SET)
-    r.shot("edge_reached", f"{g}: RIGHT x9, the cursor at the map's east edge")
-    s.tap("RIGHT", settle=SET)
-    r.shot("edge_stop", f"{g}: one more RIGHT at an edge with no connection: the frame must equal the one before")
+    d, n = ("RIGHT", 9) if which in ("red", "yellow") else ("UP", 6)   # Gold/Crystal boot in New Bark Town: east is Route 27, north is no map
+    s.press_n(d, n, settle=SET)
+    r.shot("edge_reached", f"{g}: {d} x{n}, the cursor at the map's edge")
+    s.tap(d, settle=SET)
+    r.shot("edge_stop", f"{g}: one more {d} at an edge with no connection: the frame must equal the one before")
     # ---- zoom: SEL jump, L zoom out, move, SEL zoomed, START zoomed
     s.tap("SEL", settle=BIG)
     r.shot("zoom_sel_home", f"{g}: SEL at 1:1 jumps the cursor back to the player's block")
@@ -96,33 +98,46 @@ def run_game(core, image, img: Path, out: Path, which: str) -> Run:
     r.shot("zoom_moved", f"{g}: two LEFT steps while zoomed")
     s.tap("SEL", settle=BIG)
     r.shot("zoom_sel", f"{g}: SEL while zoomed jumps to the other block")
-    s.tap("START", settle=300)
-    r.shot("zoom_start", f"{g}: START while zoomed opens the see-through lists panel (or the marker action)")
+    if which == "yellow":   # the zoomed SEL jump lands on a person: START there acts on the marker, not the lists
+        s.tap("START", settle=3000)
+        r.shot("zoom_start_marker", f"{g}: START while zoomed ON a person marker (the marker action, not the lists)")
+        s.press_n("DOWN", 2, settle=SET)
+        r.shot("zoom_off_marker", f"{g}: two DOWN steps, the cursor off the marker")
+    s.tap("START", settle=3000)
+    r.shot("zoom_start", f"{g}: START while zoomed on an empty tile opens the see-through lists panel")
     # ---- warn: region view, places, pick, placing cursor, place
     r.map_state()   # reloads the kept map-view state: a clean 1:1 start for the region chain
     s.press_n("L", 2, settle=300)
     r.shot("warn_l3", f"{g}: L twice from 1:1, the 1/4 rung")
     s.tap("L", settle=900)
     r.shot("warn_town", f"{g}: L at 1/4: the TOWN MAP label (the rung before the region view)")
-    s.tap("L", settle=900)
+    s.tap("L", settle=25000)   # the region view's first paint scans the ROM (a cold Johto scan is ~22k frames)
     r.shot("warn_region", f"{g}: L once more opens the region (Town Map) view")
     r.save_here("gb-region", f"{which}-region-view", f"{g}: the region (Town Map) view, cursor on the player's town (B534)",
                 f"gb-map/{which}-map-view, L x4 (B534)")
     s.tap("START", settle=300)
     r.shot("warn_places", f"{g}: START in the region view opens the places list")
-    s.press_n("DOWN", 3, settle=SET)
-    s.tap("A", settle=300)
+    s.press_n("DOWN", DOWNS[which], settle=SET)
+    s.tap("A", settle=12000)   # a landing loads the picked map from the ROM
     r.shot("warn_landing", f"{g}: A on a place lands the map view on it")
-    s.tap("A", settle=300)
+    s.tap("A", settle=3000)
     r.shot("warn_placing", f"{g}: A again starts the placing cursor")
-    s.tap("A", settle=300)
+    s.tap("A", settle=3000)
     r.shot("warn_ask1", f"{g}: A at the cursor asks to place (first dialog)")
     r.save_here("gb-map", f"{which}-warn-ask", f"{g}: the place ask / not-joined dialog, the first ask",
-                f"gb-map/{which}-map-view, L x4, START, DOWN x3, A x3 (B534)")
-    s.tap("A", settle=900)
-    r.shot("warn_yes", f"{g}: A = yes on the not-joined ask (what the build does next)")
-    s.tap("B", settle=900)
+                f"gb-map/{which}-map-view, L x4, START, DOWN xN (3 Red/Yellow, 14 Gold/Crystal), A x3 (B534)")
+    s.tap("B", settle=12000)   # the ask's answer starts a long ROM pass; under ~10k frames the dialog is still drawn
     r.shot("warn_no", f"{g}: B = no (back to the placing cursor or the map)")
+    r.map_state()
+    s.press_n("L", 3, settle=900)
+    s.tap("L", settle=25000)
+    s.tap("START", settle=900)
+    s.press_n("DOWN", DOWNS[which], settle=SET)
+    s.tap("A", settle=12000)
+    s.tap("A", settle=3000)
+    s.tap("A", settle=3000)
+    s.tap("A", settle=12000)
+    r.shot("warn_yes", f"{g}: A = yes on the not-joined ask (what the build does next)")
     return r
 
 
