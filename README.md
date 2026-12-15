@@ -226,6 +226,19 @@ into the current folder; copy that file to the SD card and start it. `python3 to
 a fused file. If the fused data ever fails its check on boot, PokeDNA runs as the plain artless build.
 NOR install of a 17 MiB fused file: not supported, untested.
 
+**Game Boy ROMs in the cart image.** To carry a Game Boy ROM inside the same file, run the Game Boy step first and the Gen-3 step second:
+`python3 tools/fuse_gb.py PokeDNA-artless.gba "Red.gb" -o gb.gba --for-rom`, then `python3 tools/fuse_rom.py gb.gba "your game.gba"`.
+The Gen-3 step refuses the reverse order. One ROM per generation is used: one Gen-1 (`.gb`) and one Gen-2 (`.gbc`) at most.
+The EZ-Flash Omega loads at most 20 MiB, so the cart image is the Gen-3 game plus ONE Game Boy ROM; the other generation
+reads from the SD card as before. Measured with the artless build (about 1.1 MB): Emerald + Red or Yellow = 18,963,008 B
+(fits, 2,008,512 B spare); Emerald + Gold or Crystal = 20,011,840 B (fits, 959,680 B spare); Emerald + Red + Crystal =
+21,067,840 B, 96,320 B over, so `fuse_gb.py --for-rom` refuses it. Installing the image to NOR stays unsupported.
+At run time the fused ROM is read from the image first and the SD file is the fallback: a generation with no fused ROM,
+or a fused ROM that is a different game from the one registered for that generation, reads from the SD card.
+Status: the reader order, the title check and the directory guards are tested on the PC and the build is checked for stack and
+memory; it is emulator-tested only for the Delta-style build. It has not been run on a real cartridge with a fused Game Boy ROM
+(hardware-tested: no).
+
 ## Hardware & requirements
 
 - A flashcart with SD sector access: **EZ-Flash Omega DE** (read and write) or **EverDrive GBA

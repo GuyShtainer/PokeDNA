@@ -100,6 +100,9 @@ static bool dir_present_raw(uint32_t* dir_off, uint32_t* dir_size) {
 #define GB_HDR_CHK_LAST  0x14Cu
 #define GB_HDR_CHK_BYTE  0x14Du
 #define GB_HDR_MIN_SIZE  0x150u
+/* B524 review F5: the Omega maps its FPGA registers from 0x09400000, so the cart build only trusts a directory
+ * that lies wholly below 20 MiB (the same bound fused_rom.c's raw reader uses), not the 32 MiB CART_SPAN. */
+#define GB_CART_LIMIT    0x01400000u
 
 static GBD_EWRAM_BSS uint32_t s_nd_valid;      /* bit i = entry i passed the boot check */
 static GBD_EWRAM_BSS uint8_t  s_nd_count;      /* entries in the directory (clamped), 0 = unfused */
@@ -144,6 +147,7 @@ static void parse_once(void) {
   s_nd_valid = 0u;
   uint32_t dir_off, dir_size;
   if (!dir_present_raw(&dir_off, &dir_size)) return;
+  if (dir_off >= GB_CART_LIMIT || dir_size > GB_CART_LIMIT - dir_off) return;
   const uint8_t* blk = cart_ptr(dir_off);
   if (memcmp(blk, "PDNAGBD2", DIR_MAGIC_LEN) != 0) return;
   uint32_t count;

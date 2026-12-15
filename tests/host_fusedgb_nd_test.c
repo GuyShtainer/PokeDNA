@@ -17,7 +17,7 @@ static int failed = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); failed = 1; } } while (0)
 
 #define ENTRY_SIZE 52u
-#define BUFSZ 8192u
+#define BUFSZ 24576u
 
 static void put_entry(uint8_t* e, uint32_t type, const char* name, uint32_t off,
                       uint32_t size, uint32_t pair) {
@@ -142,6 +142,54 @@ int main(void) {
   build(buf, &off, &sz); { uint32_t c = 25; memcpy(buf + off + 8, &c, 4); } point(buf, off, sz);
   CHECK(!fused_gb_present(), "count over FUSED_GB_MAX_ENTRIES: refused on the cart");
   printf("  directory framing: %s\n", failed ? "FAILED" : "OK");
+
+  /* B524 review F4 / F5: guards the older cases never reached. */
+  /* A: a ROM entry PAST the directory with a small size (dir_off - off would wrap): rejected. */
+  build(buf, &off, &sz);
+  {
+    uint8_t* d = buf + 0x1000;
+    uint32_t count = 1, ds = 12 + ENTRY_SIZE * count + 16, t = 12 + ENTRY_SIZE * count;
+    memcpy(d, "PDNAGBD2", 8); memcpy(d + 8, &count, 4);
+    put_entry(d + 12, FUSED_GB_ROM_GEN1, "Red.gb", 0x4000, 0x200, FUSED_GB_NO_PAIR);
+    memcpy(d + t, &ds, 4); memcpy(d + t + 4, "PDNAGBD2", 8);
+    memcpy(buf + 0x4000, buf + 0x100, 0x200);                     /* a valid header out there */
+    point(buf, 0x1000, ds);
+    CHECK(!fused_gb_rom(1, &base, &size), "A: ROM entry past the directory: rejected");
+  }
+  /* B: 25 entries with a CONSISTENT size and trailer: refused by the count cap, not the size check. */
+  build(buf, &off, &sz);
+  {
+    uint8_t* d = buf + 0x500;
+    uint32_t count = 25, ds = 12 + ENTRY_SIZE * count + 16, t = 12 + ENTRY_SIZE * count;
+    memcpy(d + 8, &count, 4);
+    for (uint32_t i = 0; i < count; i++) put_entry(d + 12 + i * ENTRY_SIZE, FUSED_GB_ROM_GEN1, "Red.gb", 0x100, 0x200, FUSED_GB_NO_PAIR);
+    memcpy(d + t, &ds, 4); memcpy(d + t + 4, "PDNAGBD2", 8);
+    point(buf, 0x500, ds);
+    CHECK(!fused_gb_present(), "B: 25 consistent entries: refused by the count cap");
+  }
+  /* C: LOC entry size 30 but the header's rec_size says 4: not a LOC for that kind. */
+  build(buf, &off, &sz); { uint32_t s30 = 30; memcpy(buf + off + 12 + ENTRY_SIZE + 40, &s30, 4); } point(buf, off, sz);
+  CHECK(!fused_gb_loc(FUSED_GB_LOC_SPRITE, 1, &base, &size, 0, 0), "C: LOC framing (size != 20 + rec_size): rejected");
+  /* D: LOC pair names index 1, not the ROM's index 0. */
+  build(buf, &off, &sz); { uint32_t one = 1; memcpy(buf + off + 12 + ENTRY_SIZE + 48, &one, 4); } point(buf, off, sz);
+  CHECK(!fused_gb_loc(FUSED_GB_LOC_SPRITE, 1, &base, &size, 0, 0), "D: LOC pair != the ROM's index: rejected");
+  /* F: an unknown entry type is never valid. */
+  build(buf, &off, &sz); { uint32_t nine = 9; memcpy(buf + off + 12 + ENTRY_SIZE + 0, &nine, 4); } point(buf, off, sz);
+  CHECK(!fused_gb_entry(1, 0, 0, 0), "F: entry type 9: invisible");
+  /* F5: a directory at or past the Omega's 20 MiB load limit is not trusted (32 MiB CART_SPAN is too wide). */
+  {
+    static uint8_t big[0x01400000u + 0x400u];
+    memset(big, 0xAA, 0x1000);
+    memcpy(big + 0x100, buf + 0x100, 0x200); fix_header_sum(big + 0x100);
+    uint8_t* d = big + 0x01400000u;
+    uint32_t count = 1, ds = 12 + ENTRY_SIZE * count + 16, t = 12 + ENTRY_SIZE * count;
+    memcpy(d, "PDNAGBD2", 8); memcpy(d + 8, &count, 4);
+    put_entry(d + 12, FUSED_GB_ROM_GEN1, "Red.gb", 0x100, 0x200, FUSED_GB_NO_PAIR);
+    memcpy(d + t, &ds, 4); memcpy(d + t + 4, "PDNAGBD2", 8);
+    point(big, 0x01400000u, ds);
+    CHECK(!fused_gb_present(), "F5: directory at the 20 MiB limit: refused");
+  }
+  printf("  review F4/F5 guards: %s\n", failed ? "FAILED" : "OK");
 
   /* two gen-1 ROMs: the cart image carries one, a second is a loud failure. */
   build(buf, &off, &sz);
