@@ -9,9 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 BASE = Path(ARGS[0]) if ARGS else ROOT
-# pose -> (tip or None, expected (w, h)); tolerance +-1 on the box
-POSES = {"cursor": ((3, 19), (18, 20)), "bounce": ((3, 19), (17, 20)),
-         "reach": ((6, 17), (23, 18)), "grab": (None, (18, 17))}
+# B522-H (the Gemini glove): pose -> (tip or None, exact opaque bbox (x0, y0, x1, y1) inclusive in the 32x32 cell).
+# cursor/bounce tip = BOXOAM_GLOVE_TIP_X/Y (3,19), the leftmost opaque column; reach has its own tip; grab sits a row lower.
+POSES = {"cursor": ((3, 19), (3, 0, 22, 20)), "bounce": ((3, 19), (3, 0, 22, 20)),
+         "reach": ((3, 20), (3, 0, 24, 21)), "grab": (None, (3, 1, 22, 19))}
+ORANGE = {1: (248, 200, 120), 2: (24, 28, 56), 3: (248, 144, 24), 11: (240, 120, 16), 12: (192, 88, 8)}
 HEAD = "__attribute__((weak)) const uint8_t hand_oam_%s_tiles[HAND_OAM_TILES * HAND_OAM_TILE_BYTES] = {\n"
 
 
@@ -57,15 +59,29 @@ def pins(root):
             f.append("%s: art uses index 4/5" % name)
         xs = [x for row in px for x, v in enumerate(row) if v]
         ys = [y for y, row in enumerate(px) if any(row)]
-        if not xs or min(xs) != 0 or min(ys) != 0:
-            f.append("%s: art is not anchored at (0,0)" % name); continue
-        w, h = max(xs) + 1, max(ys) + 1
-        if abs(w - size[0]) > 1 or abs(h - size[1]) > 1:
-            f.append("%s: bbox %dx%d, want ~%dx%d" % (name, w, h, size[0], size[1]))
+        if not xs:
+            f.append("%s: empty art" % name); continue
+        box = (min(xs), min(ys), max(xs), max(ys))
+        if box != size:
+            f.append("%s: bbox %s, want %s" % (name, box, size))
+        if tip and name != "reach" and tip[0] != min(xs):
+            f.append("%s: tip x %d is not the leftmost opaque column %d" % (name, tip[0], min(xs)))
         if tip and px[tip[1]][tip[0]] == 0:
             f.append("%s: tip pixel %s is transparent" % (name, tip))
         if any(v not in pal and v != 0 for v in used):
             f.append("%s: uses a palette index with no colour" % name)
+    # the orange colourway: 5 roles, same slots as the white palette, slot 0 transparent, no 4/5
+    om = re.search(r"hand_oam_pal_orange\[16\] = \{(.*?)\};", t, re.S)
+    if not om:
+        f.append("hand_oam_pal_orange table missing")
+    else:
+        opal = dict((int(k), int(v, 16)) for k, v in re.findall(r"\[(\d+)\] = 0x([0-9A-Fa-f]{4})", om.group(1)))
+        want = dict((i, (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)) for i, (r, g, b) in ORANGE.items())
+        want[0] = 0
+        if opal != want:
+            f.append("hand_oam_pal_orange differs from the sampled orange.webp roles")
+        if set(opal) != set(pal):
+            f.append("orange palette slots %s differ from the white palette slots %s" % (sorted(opal), sorted(pal)))
     return f
 
 
@@ -95,11 +111,16 @@ def m_shift(t):
 
 def m_byte(t):
     # one interior fill pixel changes (white -> light shade) with no regeneration: only --check can see it
-    px = decode(t, "reach"); assert px[9][14] == 3; px[9][14] = 11; return rewrite(t, "reach", px)
+    px = decode(t, "reach"); assert px[9][16] == 3, px[9]; px[9][16] = 11; return rewrite(t, "reach", px)
+
+
+def m_orange(t):
+    return re.sub(r"(hand_oam_pal_orange.*?\[3\] = 0x)[0-9A-Fa-f]{4}", r"\g<1>7FFF", t, count=1, flags=re.S)
 
 
 MUTANTS = [("a tip pixel -> 0", m_tip, "tip pixel"), ("b one pixel index 4", m_idx4, "index 4/5"),
-           ("c CURSOR art shifted up a row", m_shift, "tip pixel"), ("d one array byte, no regenerate", m_byte, "--check")]
+           ("c CURSOR art shifted up a row", m_shift, "bbox"), ("d one array byte, no regenerate", m_byte, "--check"),
+           ("e orange fill set to white", m_orange, "orange")]
 
 
 def main():
