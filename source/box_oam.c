@@ -746,6 +746,7 @@ static void load_rega_hand(void) {
  * through s_stage exactly like load_rom_hand_frame. */
 void boxoam_glove_pal(volatile uint16_t* dst16, int orange) {
   uint16_t pal[16];
+  int rom_pal = 0;                      /* 1 = pal[] holds the game's own glove palette */
   for (int i = 0; i < 16; i++) pal[i] = hand_oam_pal[i];
 #if !PDNA_HAND_ART_COMPILED
   if (s_romhand) {
@@ -753,10 +754,17 @@ void boxoam_glove_pal(volatile uint16_t* dst16, int orange) {
     rumble_io_suspend();
     s_romhand_pal_ready = rom_hand_pal(s_romhand, romhandpal);
     rumble_io_resume();
-    if (s_romhand_pal_ready) { for (int i = 0; i < 16; i++) pal[i] = romhandpal[i]; }
+    if (s_romhand_pal_ready) { for (int i = 0; i < 16; i++) pal[i] = romhandpal[i]; rom_pal = 1; }
     else log_line("hand: rom palette unstable/unavailable");
   } else s_romhand_pal_ready = 0;
+  /* B522-H: the fallback art (no ROM glove) has its own drawn orange colourway: use it as is.
+   * Only the ROM glove keeps the luma tint below. */
+  if (orange && !rom_pal) {
+    for (int i = 0; i < 16; i++) dst16[i] = hand_oam_pal_orange[i];
+    return;
+  }
 #endif
+  (void)rom_pal;
   for (int i = 0; i < 16; i++) {
     uint16_t c = pal[i];
     if (!orange) { dst16[i] = c; continue; }
