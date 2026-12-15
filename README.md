@@ -265,18 +265,30 @@ next to your saves and run it.
 
 ## Building
 
-Requires devkitPro `gba-dev` (libtonc), or Docker:
+Requires devkitPro `gba-dev` (libtonc), or Docker. A fresh clone cannot build as-is: the name and
+stat tables are generated, gitignored, and read local-only reference material that is not in this
+repo, so supply it first:
+
+| Input (all gitignored, you provide them) | Read by | If missing |
+|---|---|---|
+| `reference/pokeemerald_data/` — the `include/` and `src/` folders of a [pret/pokeemerald](https://github.com/pret/pokeemerald) checkout (constants, `src/data/`, `src/pokemon.c`) | `tools/gen_data.py` | fails with `FileNotFoundError` |
+| `assets/upstream/pokeruby/include/constants/items.h`, `assets/upstream/pokefirered/include/constants/items.h` and `assets/upstream/pokefirered/src/data/party_menu.h` (pret checkouts) | `tools/gen_data.py` | fails with `FileNotFoundError` |
+| `assets/sprites/Gen 3 Sprite Pack V1/PBS/pokemon_metrics.txt` (the national-dex numbers) | `tools/gen_data.py` | **no error**: every species with an internal id above 251 gets national number 0, and the tables look plausible; check `grep -c '0,0,0,0,0,252,253,254' source/data_tables.c` prints `1` |
+| `reference/pokefirered_data/`, `reference/pokeruby_data/` (`include/constants/flags.h`) | `tools/gen_data.py` | optional: those games get no named event flags |
+| `assets/upstream/*/symbols/*.sym` | the `gb_fields` step of the build | optional: the committed fallbacks report every Gen-1/2 field as absent |
 
 ```sh
-python3 tools/gen_data.py   # once after cloning: the name/stat tables (gitignored)
+python3 tools/gen_data.py   # once after cloning: writes source/data_tables.c and data_desc.c (gitignored)
 make artless                # PokeDNA-artless.gba — the release build
 # or
 ./build.sh                  # Docker, no local toolchain
 ```
 
-`make artless` is what the Releases page ships (renamed to `PokeDNA.gba`). It needs nothing under
-`assets/` and compiles no game-derived art or text; `tools/check_no_desc_text.sh` runs after the
-link and fails the build if any description string slipped in.
+Once `gen_data.py` has run, `make artless` itself reads nothing under `assets/` or `reference/`
+(checked by building in a clean checkout with both folders renamed away) and compiles no
+game-derived art or text; `tools/check_no_desc_text.sh` runs after the link and fails the build if
+any description string slipped in. `make artless` is what the Releases page ships (renamed to
+`PokeDNA.gba`).
 
 ### Other build variants
 
@@ -293,7 +305,8 @@ The save-format, map-parsing, conversion, journal and rendering cores are pure C
 on the PC. `tests/run_host_tests.py` runs the 168 harnesses against real saves you drop into
 `tests/fixtures/`; `make retail-gate` boots the real games headlessly in mGBA on edited saves to
 prove the games accept them. Each `tests/host_*_test.c` lists its exact compile line in a header
-comment.
+comment. The tests find your ROM and save folder through `tools/pdna_paths.py`: set `PDNA_ROMS`, or
+keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>`).
 
 ## Known limitations
 
@@ -309,6 +322,8 @@ the backlog.
 
 ## Credits & legality
 
+- **Provenance.** The file formats were learned from lawfully owned cartridges and saves, by
+  observation first, with the pret decompilations cited only for facts.
 - **Original code, documented reverse engineering.** Every byte of the save parsing, encryption,
   conversion and editing here is original C, written from scratch. PokeDNA drew inspiration from
   [PKHeX](https://github.com/kwsch/PKHeX) — the idea of a friendly save viewer/editor — but none of
