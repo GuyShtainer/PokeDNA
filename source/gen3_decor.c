@@ -77,12 +77,19 @@ int dc_held(const uint8_t* sb1, PkGame g, uint8_t id) {
   return n;
 }
 
+/* A placed byte is a real decoration only when 1..DC_MAX_ID; anything else is skipped by the list
+ * and by put-away (same predicate, so indices agree) and left untouched in the save. */
+static bool placed_ok(uint8_t v) { return v >= 1 && v <= DC_MAX_ID; }
+
 int dc_placed(const uint8_t* sb1, PkGame g, uint8_t id) {
   const DcLayout* L = lay(g);
   if (!sb1 || !L || id == 0) return 0;
   int n = 0;
-  for (int i = 0; i < DC_ROOM_SLOTS; i++) if (sb1[L->room + i] == id) n++;
-  for (int i = 0; i < DC_BASE_SLOTS; i++) if (sb1[L->base + SB_OWN_DECOR_OFF + i] == id) n++;
+  for (int i = 0; i < DC_ROOM_SLOTS; i++) if (placed_ok(sb1[L->room + i]) && sb1[L->room + i] == id) n++;
+  for (int i = 0; i < DC_BASE_SLOTS; i++) {
+    uint8_t v = sb1[L->base + SB_OWN_DECOR_OFF + i];
+    if (placed_ok(v) && v == id) n++;
+  }
   return n;
 }
 
@@ -111,10 +118,22 @@ int dc_placed_list(const uint8_t* sb1, PkGame g, uint8_t out[DC_PLACED_MAX]) {
   const DcLayout* L = lay(g);
   if (!sb1 || !L || !out) return 0;
   int n = 0;
-  for (int i = 0; i < DC_ROOM_SLOTS; i++) if (sb1[L->room + i]) out[n++] = sb1[L->room + i];
+  for (int i = 0; i < DC_ROOM_SLOTS; i++) if (placed_ok(sb1[L->room + i])) out[n++] = sb1[L->room + i];
   for (int i = 0; i < DC_BASE_SLOTS; i++) {
     uint8_t v = sb1[L->base + SB_OWN_DECOR_OFF + i];
-    if (v) out[n++] = v;
+    if (placed_ok(v)) out[n++] = v;
+  }
+  return n;
+}
+
+int dc_placed_bad(const uint8_t* sb1, PkGame g) {
+  const DcLayout* L = lay(g);
+  if (!sb1 || !L) return 0;
+  int n = 0;
+  for (int i = 0; i < DC_ROOM_SLOTS; i++) if (sb1[L->room + i] && !placed_ok(sb1[L->room + i])) n++;
+  for (int i = 0; i < DC_BASE_SLOTS; i++) {
+    uint8_t v = sb1[L->base + SB_OWN_DECOR_OFF + i];
+    if (v && !placed_ok(v)) n++;
   }
   return n;
 }
@@ -124,12 +143,12 @@ bool dc_put_away(uint8_t* sb1, PkGame g, int placed_idx) {
   if (!sb1 || !L || placed_idx < 0) return false;
   int n = 0;
   for (int i = 0; i < DC_ROOM_SLOTS; i++) {
-    if (!sb1[L->room + i]) continue;
+    if (!placed_ok(sb1[L->room + i])) continue;
     if (n++ == placed_idx) { sb1[L->room + i] = 0; sb1[L->roomPos + i] = 0; return true; }
   }
   for (int i = 0; i < DC_BASE_SLOTS; i++) {
     uint8_t* d = sb1 + L->base + SB_OWN_DECOR_OFF + i;
-    if (!*d) continue;
+    if (!placed_ok(*d)) continue;
     if (n++ == placed_idx) { *d = 0; sb1[L->base + SB_OWN_POS_OFF + i] = 0; return true; }
   }
   return false;
