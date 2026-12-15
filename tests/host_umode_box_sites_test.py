@@ -18,6 +18,7 @@ CALL = "      int cr = box_chord_action(cev, toast, &need_full);"
 HELD = "hold = chord.arm ? chord_held(&chord, (u16)key_curr_state(), perf_ticks()) : 0;"
 EXIT = "    if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }"
 HOVER = "    if (!k && !cev) {"
+MASK = "u16 cf = (u16)(fresh & KEY_MASK);"
 
 
 def code(t):
@@ -28,7 +29,7 @@ def pins(src):
     f = []
     t = (Path(src) / "pdna_box.c").read_text()
     c = code(t)
-    for tok in (ARM, PRE, CALL, HELD, EXIT, HOVER):
+    for tok in (ARM, PRE, CALL, HELD, EXIT, HOVER, MASK):
         if code(tok).strip() not in c:
             f.append("missing: " + tok.strip()[:60])
     if f:
@@ -59,6 +60,7 @@ MUTANTS = [
  ("d hold exit after the hover branch", EXIT, "    if (!k && !cev) {\n      draw_left(&g_box[s_hover_cur]);\n      continue;\n    }\n" + EXIT + "\n    if (0) {"),
  ("e return 7 without the resume note", "if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }", "if (hold) { boxoam_exit(); return 7; }"),
  ("f drop pdna_umode_note", " pdna_umode_note(pre); }", " }"),
+ ("i chord_frame fed the junk bits 10-15 (the hold died on the first frame)", MASK, "u16 cf = (u16)fresh;"),
  ("g poll not gated on chord.arm", "chord.arm ? chord_held", "1 ? chord_held"),
  ("h pre,t not captured from the real calls", PRE, "      uint32_t pre = 0; uint32_t t = 0;"),
 ]

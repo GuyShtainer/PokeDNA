@@ -5359,8 +5359,10 @@ int pdna_box(BoxSource* src) {
                              boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr)); }
          boxoam_commit();                       /* flush the OAM shadow in the vblank window */
          fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0; s_rp_armed = false;   /* P471 K: presses the blind window saw */
-         { u16 cf = (u16)fresh;                  /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
-           cev = chord_frame(&chord, (u16)key_curr_state(), (u16)fresh, chord_live, &cf); fresh = cf; }
+         { u16 cf = (u16)(fresh & KEY_MASK);     /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
+           /* B540: s_rp_latch carries junk bits 10-15 after every repaint (rp_edges masks with KEY_FULL = 0xFFFFFFFF); chord_frame
+            * disarms the pending hold on ANY fresh bit, so the hold died on the first frame after the undo. Only real keys go in. */
+           cev = chord_frame(&chord, (u16)key_curr_state(), cf, chord_live, &cf); fresh = cf; }
          hold = chord.arm ? chord_held(&chord, (u16)key_curr_state(), perf_ticks()) : 0;   /* B540: an unarmed frame reads one byte, never the timer */
          k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev && !hold && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
     if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }   /* B540: SEL+L/R held -> undo mode (home loop opens it) */
