@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the ORIGINAL fallback glove cursor (B522-B1) for source/art_fallbacks.c.
+"""Generate the fallback glove cursor (B522-B1, art swapped to the Gemini glove in B522-H) for source/art_fallbacks.c.
 
-Our own drawing: a white cartoon glove, thick outline, banded cuff (top right), the finger
-pointing down-left. Four poses, each 32x32 px (16 tiles, 4bpp, tonc 1D, tiles row-major 4x4).
-The grids below are the artwork's used area anchored at (0,0); the generator pads them with
-transparent to 32x32. One char per palette role:
+Our own art (Guy, made in Gemini from our own text prompts: docs/B522-lanes/art/gemini/PROMPT.md): a white cartoon
+glove, thick outline, banded cuff (top right), the finger pointing down-left. Four poses, each 32x32 px (16 tiles, 4bpp, tonc 1D, tiles row-major 4x4).
+The grids below are the artwork's used area; OFFSET places each inside its 32x32 cell (pad left/top)
+so the fingertip lands on TIPS, then the generator pads with transparent. One char per palette role:
   .  index 0   transparent        o  index 2   dark outline
   e  index 1   light edge         w  index 3   white fill
   l  index 11  light shade        m  index 12  mid shade
@@ -24,108 +24,124 @@ RGB = {1: (236, 238, 246), 2: (24, 28, 56), 3: (255, 255, 255), 11: (212, 216, 2
 TILES, TILE_BYTES, CELL = 16, 32, 32
 BEGIN = "/* BEGIN gen_glove_art.py (generated: do not edit by hand) */"
 END = "/* END gen_glove_art.py */"
-# pose -> (grid, expected tip (x, y) or None, expected bbox (w, h))
-TIPS = {"cursor": ((3, 19), (18, 20)), "bounce": ((3, 19), (17, 20)),
-        "reach": ((6, 17), (23, 18)), "grab": (None, (18, 17))}
+# RGB of the orange (hover/MOVE) colourway, same roles; sampled from docs/B522-lanes/art/gemini/orange.webp
+# (prompt colours FF9418 / FFC878 / F07C10 / C05808 snapped to the BGR555 grid the GBA can show; outline unchanged).
+RGB_ORANGE = {1: (248, 200, 120), 2: (24, 28, 56), 3: (248, 144, 24), 11: (240, 120, 16), 12: (192, 88, 8)}
+# pose -> (tip (x, y) in the 32x32 cell or None, opaque bbox (x0, y0, x1, y1) inclusive in the cell).
+# The CURSOR/BOUNCE fingertip is the lowest-left outline pixel of the pointing finger and MUST be (3,19)
+# (BOXOAM_GLOVE_TIP_X/Y, source/box_oam.h). REACH has its own tip (no code reads it: grep 2026-12-15).
+TIPS = {"cursor": ((3, 19), (3, 0, 22, 20)), "bounce": ((3, 19), (3, 0, 22, 20)),
+        "reach": ((3, 20), (3, 0, 24, 21)), "grab": (None, (3, 1, 22, 19))}
+# pose -> (dx, dy): where the grid's (0,0) goes in the cell. grab sits one row lower than the others (the press).
+OFFSET = {"cursor": (2, 0), "bounce": (2, 0), "reach": (3, 0), "grab": (2, 1)}
 ORDER = ("cursor", "reach", "bounce", "grab")  # the order art_fallbacks.c has always used
 
 GRIDS = {
     "cursor": """
-.........ooo......
-........oeeeo.....
-.......ommwweo....
-........ommwweo...
-.....oooewmmwweo..
-...ooeeewwwmmwweo.
-.ooeewwwwwwwmmwweo
-oeewwwwwwwwwwmmlo.
-oewwlwwwwwwwwwmo..
-oemloewwwwwwwlo...
-.ooo.omwwwwwwweo..
-....oewwwwwwwwlo..
-....oewwwwwwwwweo.
-...oewwwmwwmwwmo..
-..oewwwloewmwwlo..
-..oewwlo.omwmlo...
-.oewwmo..ooeoo....
-.oewwlo....o......
-.oemlo............
-..ooo.............
+............oooo
+...........olwweoo
+.........oooomwwweo
+.......ooewwwllwwweo
+.....ooewwwwwwwlwwwlo
+....oewwwwwwwwwwmwwlo
+...owwwwwwwwwwwwwmllo
+..oewlwwwwwwwwwwwmomo
+..olmwwwwwwwwwwwwloo
+..oolwlwwwwwwwwwwlo
+...olmwwwwwwwwwwwlo
+...omllmwwwwwwwwwlo
+....olmowwwwlmwwwlo
+....omowwwwlomwwlo
+....oowwwloomlwwlo
+...oewwwlomlllllo
+..oewwwloolloooo
+.owwwwlo..oo
+.owwwlo
+.olllo
+..ooo
 """,
     "bounce": """
-........ooo......
-.......oeeeo.....
-......ommwweo....
-.......ommwweo...
-.....ooewmmwweo..
-...ooeewwwmmwweo.
-.ooeewwwwwwmmwweo
-oeewwwwwwwwwmmlo.
-oewwwwwwwwwwwmo..
-oemlmwwwwwwwmo...
-.oooemmwwwwwlo...
-....oewwwwwwweo..
-....oewwwwwwwmo..
-...oewwwmwmwwlo..
-..oewwwmmmwwlo...
-..oewwloommlo....
-.oewwmo..ooo.....
-.oewwlo..........
-.oemlo...........
-..ooo............
+............oooo
+...........olwweoo
+.........oooomwwweo
+.......ooewwwllwwweo
+.....ooewwwwwwwlwwwlo
+....oewwwwwwwwwwmwwlo
+...owwwwwwwwwwwwwmllo
+..olwlwwwwwwwwwwwmomo
+..olmwwwwwwwwwwwwloo
+..oolwlwwwwwwwwwwlo
+...olmwwwwwwwwwwwlo
+...omllmwwwwwwwwwlo
+....olmowwwwlmwwwlo
+....omowwwwlomwwlo
+....oowwwloomlwwlo
+...oewwwlomlllllo
+..oewwwloolloooo
+.owwwwlo..oo
+.owwwlo
+.olllo
+..ooo
 """,
     "reach": """
-..............ooo......
-.............oeeeo.....
-............ommwweo....
-.............ommwweo...
-...........ooewmmwweo..
-.....ooo..oeewwwmmwweo.
-.ooooeeeooewwwwwwmmwweo
-oeeeewwweewwwwwwwwmmlo.
-oemmmmlwwwwwwwwwwlomo..
-.ooooooewwwwwwwwmo.o...
-.......oewwwwwwwmo.....
-......oewwwwwwwwmo.....
-.....oewwwlmwwwwmo.....
-....oewwwloewwwwlo.....
-...oewwwlo.oewwlo......
-...oewwlo..oemlo.......
-...oemlo....ooo........
-....ooo................
+.............oooo
+............olwweoo
+..........oooomwwweo
+........ooewwwllwwweo
+......ooewwwwwwwlwwwlo
+.....owwwwwwwwwwwmwwlo
+....owwwwwwwwwwwwwmllo
+...owewwwwwwwwwwwwmomo
+...olmwwwwwwwwwwwwloo
+...omwlwwwwwwwwwwwlo
+...olmwwwwwwwwwwwwlo
+...omllmwwwwwwwwwwlo
+....olmowwwwwlmwwlo
+....omowwwwloomwwlo
+....oowwwwlommlwlo
+...oewwwloomllllo
+..oewwwlo..ooooo
+.owwwwlo
+owwwwlo
+owwwlo
+olllo
+.ooo
 """,
     "grab": """
-........ooo......
-.......oeeeo.....
-......ommwweo....
-.......ommwweo...
-.....ooewmmwweo..
-....oeewwwmmwweo.
-...oewwwwwwmmwweo
-...oewwwwwwwmmlo.
-...oewwwwwwwwmo..
-...oewwwwwwwmo...
-.oommmmmmmmwlo...
-oeewwwwwwwwlo....
-ommwwmwwmwwweo...
-oelwwmwwmwmlo....
-.ooewmwwmwmo.....
-...oemmmmmlo.....
-....ooooooo......
+............ooooo
+...........olwwweo
+........ooooomwwwwo
+......ooewwwwllwwweo
+.....oowwwwwwwwlwwwlo
+...ooowwwwwwwwwwmwwlo
+..owwowwwlwwwwwwwmllo
+..owlowwlolwwwlwwmomo
+.owwoowwwlomllowwloo
+.owlwwowwwlooomwwlo
+.owwwlmowwlomllwwlo
+.olllloolloomllllo
+..oooolloomloomlmo
+...ollllomllolomo
+...ommmomllmoloo
+....ooomllmollo
+......ommmollmo
+.......ooommmo
+..........ooo
 """,
 }
 
 
 def pixels(name):
-    """32x32 list of palette indices for pose `name`."""
+    """32x32 list of palette indices for pose `name` (grid shifted by OFFSET[name])."""
     rows = [r for r in GRIDS[name].strip("\n").split("\n")]
-    assert 0 < len(rows) <= CELL, name
+    ox, oy = OFFSET[name]
+    assert 0 < len(rows) and oy + len(rows) <= CELL, name
     px = [[0] * CELL for _ in range(CELL)]
     for y, row in enumerate(rows):
-        assert 0 < len(row) <= CELL, (name, y)
+        assert 0 < len(row) and ox + len(row) <= CELL, (name, y)
         for x, ch in enumerate(row):
             assert ch in ROLE, (name, x, y, ch)
-            px[y][x] = ROLE[ch]
+            px[oy + y][ox + x] = ROLE[ch]
     return px
 
 
@@ -144,17 +160,17 @@ def encode(px):
 
 
 def bbox(px):
+    """Inclusive opaque bounding box (x0, y0, x1, y1) in the cell."""
     xs = [x for row in px for x, v in enumerate(row) if v]
     ys = [y for y, row in enumerate(px) if any(row)]
-    assert xs and ys and min(xs) == 0 and min(ys) == 0
-    return max(xs) + 1, max(ys) + 1
+    assert xs and ys
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 def check_art():
     for name, (tip, size) in TIPS.items():
         px = pixels(name)
-        w, h = bbox(px)
-        assert abs(w - size[0]) <= 1 and abs(h - size[1]) <= 1, (name, w, h, size)
+        assert bbox(px) == size, (name, bbox(px), size)
         assert all(v not in (4, 5) for row in px for v in row), name + ": index 4/5 used"
         assert {v for row in px for v in row} <= set(ROLE.values()), name
         if tip:
@@ -181,6 +197,14 @@ def c_block():
     names = {1: "light edge", 2: "dark outline", 3: "white fill", 11: "light shade", 12: "mid shade"}
     for idx in sorted(names):
         lines.append("  [%d] = 0x%04X,%s/* %s */" % (idx, pal[idx], " " * (6 if idx < 10 else 5), names[idx]))
+    lines.append("};")
+    # the fixed orange colourway (B522-H): chosen by boxoam_glove_pal on the fallback path only
+    lines.append("__attribute__((weak)) const uint16_t hand_oam_pal_orange[16] = {")
+    lines.append("  [0] = 0x0000,      /* slot 0 transparent */")
+    for idx in sorted(names):
+        r, g, b = RGB_ORANGE[idx]
+        lines.append("  [%d] = 0x%04X,%s/* %s (orange) */" % (idx, (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10),
+                                                         " " * (6 if idx < 10 else 5), names[idx]))
     lines.append("};")
     for name in ORDER:
         data = encode(pixels(name))
