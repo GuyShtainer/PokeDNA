@@ -55,6 +55,10 @@ def check(src):
     z = mode.find("if (umode_net(&st) == 0) return;")
     if not (a and z >= 0 and j >= 0 and a.start() < z < j):
         bad.append("app_history_jump must sit in the A branch after `if (umode_net(&st) == 0) return;`")
+    # 1b. B540-fix1 NIT-6: the mode's fork row names a discarded branch as History does
+    row = body("um_row", hist)
+    if not re.search(r'"\+ %u %s branch%s".*r->disc \? PDNA_HIST_DISC : "other"', row):
+        bad.append("um_row's fork row must show PDNA_HIST_DISC when r->disc (as pdna_hist.c's History does)")
     # 2. no write calls
     for fn in ("commit", "savefile", "cfg_save", "app_step_begin", "jrnapp_step", "app_commit", "f_write", "f_open"):
         if re.search(r"\b" + fn + r"\w*\s*\(", um):
@@ -118,6 +122,7 @@ def check(src):
 
 
 MUTANTS = [
+    ("fork row ignores r->disc", "pdna_hist.c", 'siprintf(buf, "+ %u %s branch%s", (unsigned)r->nsib, r->disc ? PDNA_HIST_DISC : "other", r->nsib == 1 ? "" : "es");', 'siprintf(buf, "+ %u other branch%s", (unsigned)r->nsib, r->nsib == 1 ? "" : "es");'),
     ("second jump in the mode", "pdna_hist.c", "      s_um.done =", "      (void)app_history_jump(0, stop, &moved);\n      s_um.done ="),
     ("jump before the net == 0 return", "pdna_hist.c", "      if (umode_net(&st) == 0) return;\n", ""),
     ("a commit call in the mode", "pdna_hist.c", "      if (rc != AUR_DONE) h_say(rc, moved, stop);", "      cfg_save(); if (rc != AUR_DONE) h_say(rc, moved, stop);"),

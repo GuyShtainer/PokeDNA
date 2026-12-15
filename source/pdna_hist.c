@@ -215,7 +215,7 @@ static void um_row(const JaHist* rows, const UmState* st, int i, int top, int li
   const JaHist* r = &rows[i];
   if (r->kind != JH_STEP) {                                  /* a fork summary: never a stop */
     char buf[32];
-    siprintf(buf, "+ %u other branch%s", (unsigned)r->nsib, r->nsib == 1 ? "" : "es");
+    siprintf(buf, "+ %u %s branch%s", (unsigned)r->nsib, r->disc ? PDNA_HIST_DISC : "other", r->nsib == 1 ? "" : "es");   /* B540-fix1 NIT-6: as History shows it */
     ui_ptext_fit(13, y, 150, sel ? UI_SELTEXT : UI_DIM, buf);
     return;
   }
