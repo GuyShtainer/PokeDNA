@@ -645,6 +645,32 @@ static void test_b533(const char* rom_file, const char* name, const char* flagas
     chk(name, "B533 the ball vote: every ball object wears one sprite (0x54), no conflict", ball == 0x54 && !conflict && nballs == (crystal ? 178 : 138));
     chk(name, "B533 OBJECT rows == the People rows that wear that sprite == 4 (Route 3x flag 1704; Elm's lab 1600-1602)", nobj == 4 && want_obj == 4 && bad_o == 0 && key_ok == 4);
   }
+  { /* a conflicting vote classes nothing: patch ONE ball object's sprite byte in the in-memory copy (the ROM file is never written) */
+    uint32_t at = 0;
+    for (unsigned gi = 1; gi <= g.n_groups && !at; gi++)
+      for (unsigned nu = 1; nu <= 200 && !at; nu++) {
+        GbMap2Events ev;
+        if (!rgm2_events(&g, (uint8_t)gi, (uint8_t)nu, &ev)) continue;
+        for (uint8_t i = 0; i < ev.n_objs && !at; i++) {
+          uint16_t fl; uint8_t ty;
+          if (rgm2_object_flag(&g, &ev, i, &fl, &ty) && ty == ROM_GBMAP2_TYPE_BALL) at = ev.objs_off + (uint32_t)i * ROM_GBMAP2_OBJ_LEN;
+        }
+      }
+    const uint8_t keep = at ? m.buf[at] : 0;
+    int nobj2 = -1;
+    if (at) {
+      m.buf[at] = 0x01;
+      static uint8_t arena2[ARENA + 64] __attribute__((aligned(4)));
+      GbMl2 L2;
+      gbml2_layout(&L2, arena2, ARENA);
+      gbml2_set_game(&L2, crystal);
+      int n2 = gbml2_scan(&g, &L2, 0, 0);
+      nobj2 = 0;
+      for (int i = 0; i < n2; i++) if (ML_ROW_CLASS(&L2.rows[i]) == ML_C_OBJECT) nobj2++;
+      m.buf[at] = keep;
+    }
+    chk(name, "B533 two ball sprites that disagree: the vote is void and no row is OBJECT", at != 0 && nobj2 == 0);
+  }
   /* (3) the dropped FIXED rows, re-derived: every hide-flagless, ball-free, trainer-free, daily-free, tree-free object WITHOUT a gift was
    * a FIXED row; an accepted script trainer among them is dropped, and only those. */
   { int old = 0, dropped = 0, bad_x = 0, nfixed = 0, nrows0 = (int)L.nrows;
