@@ -22,10 +22,20 @@ int __attribute__((noinline)) pcl_read(ItemParcel* p, bool* bad) {
   memset(p, 0, sizeof *p);
   /* P471 BFIX-A F2: only a file that is truly absent is an empty parcel. Any other error (a busy or failing card) is
    * -1: the callers fail the append/delivery and never overwrite items.pdp with an empty image. */
-  FRESULT fs = f_stat(ITEM_PARCEL_PATH, NULL);
+  const char* rp = ITEM_PARCEL_PATH;
+  bool from_tmp = false;
+  FRESULT fs = f_stat(rp, NULL);
+  /* B529: a power cut between sf_write_verified's unlink(items.pdp) and rename(.tmp -> items.pdp) leaves items.pdp ABSENT and
+   * items.pdp.tmp holding the whole verified new parcel (a .tmp only ever comes from a byte-compared .wip). Absent is an empty
+   * parcel only when no such .tmp waits: else the waiting items vanish from view and the next write drops the .tmp for good. */
+  if (fs == FR_NO_FILE) {
+    FRESULT ft = f_stat(ITEM_PARCEL_PATH ".tmp", NULL);
+    if (ft == FR_OK) { rp = ITEM_PARCEL_PATH ".tmp"; from_tmp = true; fs = FR_OK; }
+    else if (ft != FR_NO_FILE && ft != FR_NO_PATH) return -1;
+  }
   if (fs == FR_NO_FILE || fs == FR_NO_PATH) return 1;
   if (fs != FR_OK) return -1;
-  SfStatus st = sf_read_full(ITEM_PARCEL_PATH, g_pdna_scratch, IP_FILE_MAX + 1, &len);
+  SfStatus st = sf_read_full(rp, g_pdna_scratch, IP_FILE_MAX + 1, &len);
   if (st != SF_OK) return -1;
   ItemParcel t;
   bool ok = ip_parse(g_pdna_scratch, len, &t);
@@ -33,6 +43,7 @@ int __attribute__((noinline)) pcl_read(ItemParcel* p, bool* bad) {
     IpEntry e = t.e[i];
     if (!ip_entry_ok(&e)) ok = false;
   }
+  if (!ok && from_tmp) return 1;           /* B529: an unreadable scratch is not a parcel; items.pdp is absent, so nothing to set aside */
   if (!ok) { *bad = true; return 0; }
   *p = t;
   return 1;
@@ -51,6 +62,16 @@ static bool pcl_aside_name(char out[sizeof ITEM_PARCEL_PATH ".bad9"]) {
   return false;
 }
 
+/* B529: the reader takes an orphan items.pdp.tmp, so a write refused AFTER its .tmp was verified may already be what every
+ * reader sees. Own frame: q is never live during sf_write_verified. */
+static bool __attribute__((noinline)) pcl_visible(const ItemParcel* p) {
+  ItemParcel q; bool b;
+  if (pcl_read(&q, &b) != 1 || b || q.count != p->count) return false;
+  for (int i = 0; i < (int)q.count && i < IP_MAX; i++)
+    if (q.e[i].item != p->e[i].item || q.e[i].dest != p->e[i].dest || q.e[i].epoch != p->e[i].epoch) return false;
+  return true;
+}
+
 bool __attribute__((noinline)) pcl_write(const ItemParcel* p, bool bad_aside) {
   FRESULT mk = f_mkdir(PDNA_XFER_DIR);
   if (mk != FR_OK && mk != FR_EXIST) return false;
@@ -66,6 +87,7 @@ bool __attribute__((noinline)) pcl_write(const ItemParcel* p, bool bad_aside) {
   rmbl_pause();
   SfStatus st = sf_write_verified(ITEM_PARCEL_PATH, g_pdna_scratch, n);
   rmbl_resume();
+  if (st != SF_OK && st != SF_ERR_ALIAS && pcl_visible(p)) st = SF_OK;   /* what the reader now shows is what we wrote (RENAME on a swap; WRITE when the first .wip -> .tmp rename landed but was reported refused) */
   if (st != SF_OK) log_line("parcel: write %s", sf_status_str(st));
   app_xv_cache_invalidate();
   return st == SF_OK;
