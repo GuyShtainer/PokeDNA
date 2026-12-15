@@ -468,6 +468,15 @@ static bool gbbag_start_menu(GbBag* bag, GbBagPocket pocket, int* sel, int* top,
   }
 }
 
+/* B534: the L/R pocket hint Gold's pack shows in its own header ("<> POCKET"); Red's real bag has no such header and our
+ * PC store is a second pocket, so the 1:1 side bars carry it under the legend (left = key, right = action, like the legend rows).
+ * The bars are repainted by every gbscr_flush, so this runs after each one. Stretched mode has no free bar. */
+static void g1bag_pocket_hint(void) {
+  if (gb_scale_mode != 0) return;
+  ui_ptext(2, 64, UI_TEXT, "L/R");
+  ui_ptext(GBSCR_ORIGIN_X + GBSCR_COLS * 8 + 2, 64, UI_TEXT, "POCKET");   /* the legend's right bar column */
+}
+
 __attribute__((noinline))
 static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
   static const char* const kLegendEdit[4] = {
@@ -493,6 +502,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
   g1bag_paint_list(gs, bag, pocket, top, sel);
   for (;;) {
     gbscr_flush(gs, 0);
+    g1bag_pocket_hint();
 
     /* D2 (review): drive the scroll-marker blink the SAME way
      * pdna_gbtrainer.c's play-time colon does -- a per-frame counter ticked
@@ -506,6 +516,7 @@ static bool pdna_gbbag_gen1_screen(GbScreen* gs, GbBag* bag, bool can_edit) {
       if ((g1_frame_ctr & 31u) == 0) {
         g1bag_paint_list(gs, bag, pocket, top, sel);
         gbscr_flush(gs, 0);
+        g1bag_pocket_hint();
       }
       k = key_hit(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B |
                   KEY_SELECT | KEY_START);
