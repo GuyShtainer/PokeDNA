@@ -144,7 +144,7 @@ MUTANTS = [
     ("toast on any rc", "pdna_hist.c", "(rc == AUR_DONE || rc == AUR_FLOOR) ? (int16_t)(umode_net(&st) < 0 ? -whole : whole) : 0", "(int16_t)(umode_net(&st) < 0 ? -whole : whole)"),
     ("r == 6 line edited", "pdna_main.c", R6, R6.replace("pdna_history_screen();", "pdna_history_screen(); /* x */")),
     ("start_box refresh removed", "pdna_main.c", "    pcs.start_box = g_pc_last_box;", "    (void)g_pc_last_box;"),
-    ("start_box refresh only after History / undo mode (the pre-fix shape)", "    pcs.start_box = g_pc_last_box;", "    if (r == 6 || r == 7) pcs.start_box = g_pc_last_box;"),
+    ("start_box refresh only after History / undo mode (the pre-fix shape)", "pdna_main.c", "    pcs.start_box = g_pc_last_box;", "    if (r == 6 || r == 7) pcs.start_box = g_pc_last_box;"),
     ("r == 7 call missing", "pdna_main.c", "    if (r == 7) pdna_undo_mode();", "    if (r == 77) pdna_undo_mode();"),
     ("gen12 r == 7 after the catch-all", "pdna_gen12.c", "    else if (r == 7) pdna_gen12_undo_mode();", "    else if (r == 77) pdna_gen12_undo_mode();"),
     ("gen12 wrapper not noinline", "pdna_gen12.c", "void __attribute__((noinline)) pdna_gen12_undo_mode(void) {", "void pdna_gen12_undo_mode(void) {"),
