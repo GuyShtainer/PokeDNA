@@ -222,7 +222,7 @@ export PROJ := PokeDNA-SD-artless
 TITLE       := PokeDNASdA
 else
 export PROJ := PokeDNA-artless
-TITLE       := PokeDNAArt
+TITLE       := PokeDNA-AL
 endif
 endif
 
