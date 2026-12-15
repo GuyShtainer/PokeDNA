@@ -62,6 +62,16 @@ static bool pcl_aside_name(char out[sizeof ITEM_PARCEL_PATH ".bad9"]) {
   return false;
 }
 
+/* B529: the reader takes an orphan items.pdp.tmp, so a write refused AFTER its .tmp was verified may already be what every
+ * reader sees. Own frame: q is never live during sf_write_verified. */
+static bool __attribute__((noinline)) pcl_visible(const ItemParcel* p) {
+  ItemParcel q; bool b;
+  if (pcl_read(&q, &b) != 1 || b || q.count != p->count) return false;
+  for (int i = 0; i < (int)q.count && i < IP_MAX; i++)
+    if (q.e[i].item != p->e[i].item || q.e[i].dest != p->e[i].dest || q.e[i].epoch != p->e[i].epoch) return false;
+  return true;
+}
+
 bool __attribute__((noinline)) pcl_write(const ItemParcel* p, bool bad_aside) {
   FRESULT mk = f_mkdir(PDNA_XFER_DIR);
   if (mk != FR_OK && mk != FR_EXIST) return false;
@@ -77,6 +87,7 @@ bool __attribute__((noinline)) pcl_write(const ItemParcel* p, bool bad_aside) {
   rmbl_pause();
   SfStatus st = sf_write_verified(ITEM_PARCEL_PATH, g_pdna_scratch, n);
   rmbl_resume();
+  if (st != SF_OK && st != SF_ERR_ALIAS && pcl_visible(p)) st = SF_OK;   /* what the reader now shows is what we wrote (RENAME on a swap; WRITE when the first .wip -> .tmp rename landed but was reported refused) */
   if (st != SF_OK) log_line("parcel: write %s", sf_status_str(st));
   app_xv_cache_invalidate();
   return st == SF_OK;
