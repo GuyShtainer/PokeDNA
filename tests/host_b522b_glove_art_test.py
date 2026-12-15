@@ -111,7 +111,7 @@ def m_shift(t):
 
 def m_byte(t):
     # one interior fill pixel changes (white -> light shade) with no regeneration: only --check can see it
-    px = decode(t, "reach"); assert px[9][16] == 3, px[9]; px[9][16] = 11; return rewrite(t, "reach", px)
+    px = decode(t, "reach"); assert px[9][10] == 3, px[9]; px[9][10] = 11; return rewrite(t, "reach", px)
 
 
 def m_orange(t):
