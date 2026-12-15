@@ -26,7 +26,7 @@ and the invariants), not a wrapper around the C module or a call into the host
 test binary. Two independent implementations agreeing on the same real ROM bytes
 is a stronger proof than one implementation rendering its own output.
 
-CLEAN-ROOM: same posture as rom_gbicon.h -- pokecrystal/pokegold were read on the
+DOCUMENTED REVERSE ENGINEERING: same posture as rom_gbicon.h -- pokecrystal/pokegold were read on the
 web for the LAYOUT only; every offset here is independently located BY SHAPE in
 Guy's own dumps, never pinned to a decomp address, and this script embeds no
 Nintendo/Game Freak pixel data of its own (it decodes the USER'S OWN ROM file at

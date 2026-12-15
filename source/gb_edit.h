@@ -34,7 +34,7 @@
  * fields are just bytes at fixed offsets — BIG-endian, the opposite of Gen 3.
  *
  * SOURCES. Every offset and formula below is from the decomps at assets/upstream, which
- * outrank any wiki (docs/kb/licensing.md: reference only, clean-room implementation):
+ * outrank any wiki (docs/kb/licensing.md: reference only, implementation from the published spec):
  *   Gen-1 record   pokered/macros/ram.asm:7      (box_struct) and :28 (party_struct)
  *   Gen-2 record   pokecrystal/macros/ram.asm:7  (box_struct) and :32 (party_struct)
  *   list append    pokered/engine/pokemon/add_mon.asm:12-28      (_AddPartyMon)

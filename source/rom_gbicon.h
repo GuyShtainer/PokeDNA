@@ -35,7 +35,7 @@
  * on the PC against Guy's real Gold.gbc and Crystal.gbc.
  *
  * ---------------------------------------------------------------------------
- * WHERE THE DATA IS, AND HOW THIS MODULE FINDS IT (clean-room: pokecrystal and
+ * WHERE THE DATA IS, AND HOW THIS MODULE FINDS IT (documented reverse engineering: pokecrystal and
  * pokegold were read on the web for the LAYOUT only -- data/pokemon/menu_icons.asm,
  * data/icon_pointers.asm, constants/icon_constants.asm, engine/gfx/mon_icons.asm,
  * gfx/icons/ (one NAME.png per icon) -- and every number below was then

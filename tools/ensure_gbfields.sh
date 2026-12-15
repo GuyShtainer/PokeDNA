@@ -12,7 +12,7 @@
 # check_off/check_len cross-checks are numeric literals baked into the script (the doc is
 # only cited in comments/error text as WHERE those literals came from). So the doc's
 # presence changes nothing about correctness; it is still treated as an input here (a
-# clean-room record: if the doc changes, the pinned literals in the generator may need a
+# documented reverse engineering record: if the doc changes, the pinned literals in the generator may need a
 # human look), just not one the generator reads.
 #
 # The .sym files ARE load-bearing (load_sym() opens them). They live under the

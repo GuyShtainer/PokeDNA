@@ -1,4 +1,4 @@
-/* Clean-room GBC "LZ" decompressor -- see gb_lz.h for the format spec and
+/* From-the-published-spec GBC "LZ" decompressor -- see gb_lz.h for the format spec and
  * the hardening rationale. Pure C, no recursion, no tonc/FatFs/GBA headers. */
 #include "gb_lz.h"
 

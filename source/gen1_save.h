@@ -58,7 +58,7 @@
 #define GEN1_SUM_LAST        0x3522u
 
 /* BACKLOG #191b: the 128-byte window Yellow alone writes real data into, Red/Blue
- * never does. Derivation (numbers only, clean-room, from pokeyellow's/pokered's own
+ * never does. Derivation (numbers only, documented reverse engineering, from pokeyellow's/pokered's own
  * ram/wram.asm + ram/sram.asm, assets/upstream/ — every figure below is re-derivable
  * from those two files' `ds`/`db`/`dw` sizes and macro definitions, nothing here
  * copies their code or prose):

@@ -4,7 +4,7 @@
 """b509_retail_proofs.py -- B509-R2B: retail-game proofs that PokeDNA's daily-reset / one-time re-give flips
 really change what the real game does.
 
-Everything here is test tooling: a clean-room Gen-3 save reader/patcher (sector framing + checksums), a headless
+Everything here is test tooling: a from-the-published-spec Gen-3 save reader/patcher (sector framing + checksums), a headless
 retail-Emerald driver with a pinned RTC (mGBA core.rtc.use_fixed), and the diff that proves two saves differ only
 in the named flag plus checksums.  The real ROMs/saves come from the read-only corpus and are only copied.
 

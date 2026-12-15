@@ -10,7 +10,7 @@ source/gb_item_names.c (the Gen-2 kGen2ItemName[GEN2_ITEM_MAX + 1] table). It NE
 assets/upstream/ (the pret decomps are reference-only and unlicensed -- docs/kb/licensing.md);
 a map derived from a decomp would make the shipped table decomp-derived, which is exactly
 what the design note's "generated ... by NAME from the tree's own ... item name tables --
-clean-room, factual data" avoids.
+documented reverse engineering, factual data" avoids.
 
 Modes:
     python3 tools/gen_item_map.py                 # write source/item_map_g2g3.{c,h}

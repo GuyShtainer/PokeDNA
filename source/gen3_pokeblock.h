@@ -11,7 +11,7 @@
  * Ruby/Sapphire and Emerald (FireRed/LeafGreen have no contests -> no case). Each block
  * is 7 meaningful bytes (color + the 5 contest flavors + feel) but occupies an 8-byte
  * on-save stride (byte 7 is padding; leave it untouched). A slot with color == NONE(0)
- * is empty. Offsets re-derived from each game's SaveBlock1 layout (clean-room):
+ * is empty. Offsets re-derived from each game's SaveBlock1 layout (documented reverse engineering):
  *   RS 0x7F8, Emerald 0x848  (both 40 * 8 bytes). */
 
 #define PK_POKEBLOCK_COUNT  40

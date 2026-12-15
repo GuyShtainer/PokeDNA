@@ -3,7 +3,7 @@
 
 /* Generation-I (R/B/Y, Western) save reader. See gen1_save.h for the contract and
  * for why this is read-only. Layout from Bulbapedia "Save data structure
- * (Generation I)" + "Pokemon data structure (Generation I)"; clean-room, no decomp
+ * (Generation I)" + "Pokemon data structure (Generation I)"; documented reverse engineering, no decomp
  * code (docs/kb/licensing.md — pret is reference only). */
 
 /* --- big-endian readers. The GB stores multi-byte fields high byte first, which is

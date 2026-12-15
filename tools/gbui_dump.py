@@ -18,7 +18,7 @@ script refuses a path under the project root, because these images are
 decoded Game Freak pixel art (the whole point of PokeDNA's design is that
 nothing like that is ever committed).
 
-CLEAN-ROOM: this script does not locate anything itself -- it only invokes
+DOCUMENTED REVERSE ENGINEERING: this script does not locate anything itself -- it only invokes
 the already-reviewed C locator and prints/renders what it found.
 """
 from __future__ import annotations

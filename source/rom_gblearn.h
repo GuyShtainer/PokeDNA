@@ -21,9 +21,9 @@
  * the PC against Red.gb / Yellow.gb / Gold.gbc / Crystal.gbc.
  *
  * ---------------------------------------------------------------------------
- * WHERE THE DATA IS, AND HOW THIS MODULE FINDS IT (clean-room: pokered/
+ * WHERE THE DATA IS, AND HOW THIS MODULE FINDS IT (documented reverse engineering: pokered/
  * pokecrystal read on the web for the FORMAT below, never for an address -- see
- * docs/kb/licensing.md and CLAUDE.md's clean-room rule. Every offset this module
+ * docs/kb/licensing.md and CLAUDE.md's documented reverse engineering rule. Every offset this module
  * actually uses comes from locating the shape in the ROM at runtime.)
  * ---------------------------------------------------------------------------
  * GEN 1: pokered's EvosMovesPointerTable, data/pokemon/evos_moves.asm --
@@ -178,7 +178,7 @@ int rom_gblearn_moves_between(RomGbLearn* rl, uint16_t dex, uint8_t lv_prev, uin
  * IDENTICAL for every real chain, since levels only ever increase going
  * forward up a real evolution line.
  *
- * VERIFIED (clean-room: pokered's data/pokemon/evos_moves.asm and
+ * VERIFIED (documented reverse engineering: pokered's data/pokemon/evos_moves.asm and
  * pokecrystal's data/pokemon/evos_attacks.asm read on the web for these
  * FACTS, never for an address -- every byte this function actually reads
  * still comes from the live ROM `rl` already located) against real game

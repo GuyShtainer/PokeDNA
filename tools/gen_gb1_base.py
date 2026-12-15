@@ -11,7 +11,7 @@ from the reference decomp on the developer's machine and GIT-IGNORED. A clone wi
 still links (source/gb1_base_fallback.c is the committed weak default: "no table"), and
 the scratch arm falls back to the ROM read it used before.
 
-CLEAN-ROOM: assets/upstream/pokered is REFERENCE ONLY. This script reads NUMBERS out of
+DOCUMENTED REVERSE ENGINEERING: assets/upstream/pokered is REFERENCE ONLY. This script reads NUMBERS out of
 data/pokemon/base_stats/*.asm (HP/Atk/Def/Spd/Spc, the two type ids, the growth-rate id)
 and the constants files that name them; it copies no code, no prose, no names.
 

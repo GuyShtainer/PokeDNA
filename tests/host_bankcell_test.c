@@ -796,7 +796,7 @@ static void test_sidecar_kind_filter(void) {
  *     byte-compared against the corpus save's OWN bytes at the slot's FILE offset.
  *     Offsets are independently re-derived HERE (never called out of
  *     gen1_save.c/gen2_save.c) from the .sym symbol tables -- REFERENCE ONLY,
- *     clean-room: numbers only, no symbol names carried into shipped code, no
+ *     documented reverse engineering: numbers only, no symbol names carried into shipped code, no
  *     decomp source copied. Cross-checked against this codebase's own already-
  *     published constants:
  *       Gen-1 (assets/upstream/pokered/symbols/pokered.sym), bank:addr -> file

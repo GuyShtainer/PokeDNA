@@ -1,4 +1,4 @@
-/* B512-L2: see gen3_savscan.h. Offsets are clean-room numbers from gen3_save.h / gen3_mon.c / gen3_box.h. */
+/* B512-L2: see gen3_savscan.h. Offsets are documented reverse engineering numbers from gen3_save.h / gen3_mon.c / gen3_box.h. */
 #include <string.h>
 #include "gen3_savscan.h"
 #include "gen3_save.h"

@@ -355,7 +355,7 @@ def check(frame_png: str | Path | Image.Image | np.ndarray,
 # the identical "gb_char_encode() -> rom_gbui_glyph()" loop
 # gbscr_text()/gbscr_tile_pixels() run on real hardware -- against the
 # caller's own ROM file, read fresh every call, never cached to disk (same
-# clean-room posture tools/gbui_dump.py's own header documents: "this script
+# documented reverse engineering posture tools/gbui_dump.py's own header documents: "this script
 # does not locate anything itself -- it only invokes the already-reviewed C
 # locator"). The result is an exact 1bpp ink/background bitmap per glyph
 # (rom_gbui_tile()'s own 1bpp rule: the raw bit IS the ink/background

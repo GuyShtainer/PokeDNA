@@ -1,6 +1,6 @@
 /* B513-N: role names for the People list's rows (pure C, see obj_role.h). Tables only: one role index per graphics /
  * sprite id, one NUL-separated word pool, a short override table. The words are ours; the id numbers and what each sprite
- * depicts come from the games' own constant lists (clean-room). Generated once from those lists, then kept by hand. */
+ * depicts come from the games' own constant lists (documented reverse engineering). Generated once from those lists, then kept by hand. */
 #include <string.h>
 #include "obj_role.h"
 #include "obj_group.h"

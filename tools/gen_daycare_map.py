@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate source/daycare_bg_data.h — the Day-Care yard background, drawn PROCEDURALLY
 at NATIVE 240x112 resolution (no photo downscale, so no aliasing/corruption) and in a
-clean-room style (our own tile art, NOT ripped decomp graphics — keeps the repo
+original style (our own tile art, NOT ripped decomp graphics — keeps the repo
 IP-clean per docs/kb/licensing.md).
 
 Terrain regions are positioned so the boarding-mon placement spots in source/pdna_main.c
@@ -25,7 +25,7 @@ random.seed(0xDADCA12E)                         # deterministic output
 
 def C(r, g, b): return (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))))
 
-# ---- palettes (clean-room) ----
+# ---- palettes (our own) ----
 GRASS   = [C(96,168,88), C(112,184,104), C(80,150,76)]   # base / light / dark
 TREE    = [C(40,108,56), C(58,132,72), C(28,84,44)]      # canopy mid / light / dark+trunk
 WATER   = [C(72,140,216), C(120,180,236), C(48,110,190)] # mid / ripple / deep

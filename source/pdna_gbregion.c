@@ -1,5 +1,5 @@
 /* P472-Z1-C: the region view of the Game Boy map screens; see pdna_gbregion.h. The pure half comes first and compiles on the PC
- * (-DPDNA_GBREGION_HOST_TEST); the screen half is GBA-only. Clean-room: the decomps gave table shapes, every number below was
+ * (-DPDNA_GBREGION_HOST_TEST); the screen half is GBA-only. Documented reverse engineering: the decomps gave table shapes, every number below was
  * measured on the corpus ROMs (tests/host_gbtown_test.c pins them). */
 #include "pdna_gbregion.h"
 

@@ -8582,7 +8582,7 @@ static int sb_party_maxlevel(const SbRecord* b) {
 /* Detail view for one base: trainer line + a 3x2 party grid (icon, name, Lv). */
 /* Secret-base owner trainer-class presets. The overworld sprite + battle class are
  * DERIVED (index 0..9 = gender*5 + trainerId[0]%5): 5 male, then 5 female. Short class
- * names (clean-room — labelled by class, which is identical across RS/Emerald). */
+ * names (documented reverse engineering — labelled by class, which is identical across RS/Emerald). */
 static const char* const SB_CLASS_NAME[10] = {
   "Youngster", "Bug Catcher", "Rich Boy", "Camper", "Cooltrainer M",
   "Lass", "School Kid", "Lady", "Picnicker", "Cooltrainer F",

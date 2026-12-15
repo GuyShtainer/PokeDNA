@@ -8,7 +8,7 @@
  * Emerald "Battle Record" (Frontier Pass) — save flash sector 31, byte offset
  * 0x1F000 of a 128 KiB .sav. Single copy, never slot-rotated: the game overwrites
  * it each time a new battle is recorded. Pure C (no tonc) so tests/host_record_test.c
- * dual-compiles this on the PC. Clean-room from the pret decomp (reference only);
+ * dual-compiles this on the PC. Documented reverse engineering from the pret decomp (reference only);
  * layout notes in docs/analysis-2026-07-17/record-spec.md.
  *
  * On-disk framing (all little-endian):

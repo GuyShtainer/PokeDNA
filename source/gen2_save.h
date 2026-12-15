@@ -28,7 +28,7 @@
  * "Pokemon data structure (Generation II)" (fetched as raw wikitext 2026-08;
  * every table below was transcribed from that fetch, not from memory), with the
  * Crystal layout cross-checked against pret/pokecrystal ram/sram.asm — reference
- * only, per docs/kb/licensing.md; this file is clean-room from the spec in
+ * only, per docs/kb/licensing.md; this file is documented reverse engineering from the spec in
  * docs/research-gen12.md.
  *
  * WESTERN (English) SAVES ONLY. Japanese G/S/C use 9 boxes of 30, 6-byte name

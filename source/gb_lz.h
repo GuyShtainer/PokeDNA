@@ -6,7 +6,7 @@
 #include "gb_sprite_codec.h"   /* GbReadFn */
 
 /*
- * Clean-room Game Boy Color "LZ" tile-graphics decompressor -- BACKLOG #91
+ * From-the-published-spec Game Boy Color "LZ" tile-graphics decompressor -- BACKLOG #91
  * M1-G2 (docs/GB-MAP-DESIGN-G2.md §5.2, implemented from that section's
  * prose alone; docs/briefs/map-g2-brief.md Step 2).
  *

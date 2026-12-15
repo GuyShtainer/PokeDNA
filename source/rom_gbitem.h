@@ -18,7 +18,7 @@
  * tests/host_romgbitem_test.c runs this exact code on the PC against the real dumps.
  *
  * ---------------------------------------------------------------------------
- * WHERE THE DATA IS (clean-room: the .sym files gave the ADDRESSES, nothing else is borrowed)
+ * WHERE THE DATA IS (documented reverse engineering: the .sym files gave the ADDRESSES, nothing else is borrowed)
  * ---------------------------------------------------------------------------
  * The game keeps a table of 16-bit little-endian pointers, one per item id (index id-1), each
  * pointing into the SAME 16 KiB ROM bank at a 0x50-terminated string in the Gen-2 charset

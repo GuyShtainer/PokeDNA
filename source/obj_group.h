@@ -9,7 +9,7 @@
  * Pure C: <stdint.h>/<stdbool.h> only, no ROM access. An object's group is a function of its graphics id (Gen 3
  * ObjectEventGraphicsInfo id, Gen 1/2 sprite id) and, on Gen 3, of its movement type (invisible = Other).
  *
- * The tables hold ids only (numbers read off the games' own constant lists; clean-room, no decomp text or code).
+ * The tables hold ids only (numbers read off the games' own constant lists; documented reverse engineering, no decomp text or code).
  * Seven id families, because the ids differ between them: Emerald, Ruby/Sapphire (the same ids up to 217),
  * FireRed/LeafGreen, Red/Blue, Yellow, Gold/Silver, Crystal. An id outside a table is a PERSON.
  */

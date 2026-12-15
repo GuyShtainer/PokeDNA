@@ -11,7 +11,7 @@
  *
  * All offsets below were cross-derived TWICE, independently: once from this repo's
  * assets/upstream/{pokeemerald,pokeruby}/include/{pokemon,global}.h (reference only,
- * clean-room — no code or data copied, only the byte layout the struct comments and
+ * documented reverse engineering — no code or data copied, only the byte layout the struct comments and
  * bitfields describe), and once from this codebase's OWN gen3_stars.c (the trainer-
  * card star achievement, shipped and already exercising the very same bytes for its
  * "5 museum paintings" star). Both agree; gen3_stars.c's museum_off()/museum_fill()
