@@ -173,7 +173,7 @@ print("P472-B2-B: markers, the cell lines, START:")
 draw, build, objs, flip, fcommit, hud = (body("gbmk2_draw"), body("gbmk2_build"), body("gbmk2_objects"), body("gbmap2_flip"),
                                          body("gbmap2_flips_finish") + body("gbmap2_flips_commit"), body("gbmk2_hud_sync"))   # P472-PN1: the commit tail lives in gbmap2_flips_finish
 check(all((draw, build, objs, flip, fcommit, hud)), "the marker functions all exist")
-check("if (m->gone && m->kind != GBMK2_HIDDEN) continue;" in draw,
+check("if (!gbmk2_drawn(m)) continue;" in draw and "return !(m->gone && m->kind != GBMK2_HIDDEN);" in body("gbmk2_drawn"),   # B522-F: the rule is a shared predicate the glove hover also uses
       "the hide rule: a person, trainer or ball whose flag is set is not drawn (a taken hidden item is, dimmed)")
 check("if (o[0] == 0u) continue;" in objs and "(flag >> 8) == 0xFFu && (flag & 0xFFu) != 0xFFu) continue;" in objs
       and "m.gone = gbmk2_flag_set(s, game, flag)" in objs,
@@ -207,7 +207,7 @@ MUTANTS = {
                                  "static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XBuild stray;\n"),
     "skip-in-map-risk-check": ("  if (!gbmap2_warn_state(s, &accepted)) return false;\n", "  if (cross && !gbmap2_warn_state(s, &accepted)) return false;\n"),
     "refuse-on-unjoined": ("  return gbmap2_ask(body);\n", "  gbmap2_ask(body);\n  return false;\n"),
-    "toggled-off-item-drawn": ("    if (m->gone && m->kind != GBMK2_HIDDEN) continue;   /* the hide rule */\n", ""),
+    "toggled-off-item-drawn": ("    if (!gbmk2_drawn(m)) continue;   /* the hide rule */\n", ""),
     "start-flips-without-caution": ("  if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "  if (0 && !f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T"),
     "start-on-door-does-nothing": ("          if (m->a == 0xFFu || !rgm2_map(&st.g, m->a, m->b, &nm) || !gbmap2_switch_map(&gs, &st, &nm)) { snd_deny(); continue; }\n",
                                    "          (void)nm; snd_deny(); continue;\n"),
