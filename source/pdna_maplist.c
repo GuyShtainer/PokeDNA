@@ -77,25 +77,52 @@ static __attribute__((noinline)) void ml_twins(MlScreen* m, int n) {
   mlf_twin_ords(h, n < 0 ? 0 : n, m->twin, (int)sizeof m->twin);
 }
 
+/* B530: the full-screen lists slide the cursor row's long name like the panel (B520): same timing (mlf_slide_off, pause
+ * PDNA_A2_SLIDE_PAUSE), but in PIXELS (this font is proportional): one pixel per PDNA_ML_SLIDE_PX_FRAMES frames. list_row fills
+ * `sl` when it paints the cursor row; list_tick (pick_rows' per-frame tick) reads it. The row's own bar is the field's backdrop
+ * and it is ONE flat colour (ml_bar, UI_SEL), so a step refills the field with it and inks the window in the same frame (right
+ * after the vblank wait: no scanline shows the blank field). The stack of list_screens holds the slide (no EWRAM). */
+typedef struct { int k, wn, fld, off; char nm[40]; } ListSlide;   /* k = the row it belongs to (-1: none), wn = name px, fld = window px */
+typedef struct { const MlScreen* m; ListSlide sl; } ListCtx;
+
 static void list_row(int k, int y, bool sel, void* vc) {
-  const MlScreen* m = (const MlScreen*)vc;
+  ListCtx* lc = (ListCtx*)vc;
+  const MlScreen* m = lc->m;
   char name[40], place[32], state[16];
   name[0] = 0; place[0] = 0; state[0] = 0;
   m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
   ml_bar(y, sel);
   u16 ink = sel ? UI_SELTEXT : UI_TEXT, dim = sel ? UI_SELTEXT : UI_DIM;
   const int ord = mlf_twin_get(m->twin, k);
+  int fld = PDNA_ML_NAME_W;                     /* the drawn name's window: what the cut draw took (a twin keeps its " N" after it) */
   if (ord > 0) {                                /* B520: twins keep " N", fitted into the name column after the name */
     char suf[6];
     siprintf(suf, " %d", ord);
     const int sw = ui_ptext_w(suf);
     const int dw = ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W - sw, ink, name);
     (void)ui_ptext_fit(PDNA_ML_NAME_X + dw, y, sw, ink, suf);
+    fld = dw;
   } else {
     (void)ui_ptext_fit(PDNA_ML_NAME_X, y, PDNA_ML_NAME_W, ink, name);
   }
+  if (sel) {                                    /* B530: the cursor row's name for the tick (a name that fits never moves) */
+    lc->sl.k = k; lc->sl.off = 0; lc->sl.fld = fld; lc->sl.wn = ui_ptext_w(name);
+    strncpy(lc->sl.nm, name, sizeof lc->sl.nm - 1);
+    lc->sl.nm[sizeof lc->sl.nm - 1] = 0;
+  }
   (void)ui_ptext_fit(PDNA_ML_PLACE_X, y, PDNA_ML_PLACE_W, dim, place);
   (void)ui_ptext_fit(PDNA_ML_STATE_X, y, PDNA_ML_STATE_W, dim, state);
+}
+
+/* One frame of the cursor row's slide: only when the offset moved, refill the field (the bar's flat UI_SEL) and ink the window. */
+static void list_tick(int k, int y, uint32_t t, void* vc) {
+  ListSlide* sl = &((ListCtx*)vc)->sl;
+  if (sl->k != k || sl->wn <= sl->fld) return;
+  const int o = mlf_slide_off(sl->wn, sl->fld, t, PDNA_A2_SLIDE_PAUSE, PDNA_ML_SLIDE_PX_FRAMES);
+  if (o == sl->off) return;
+  sl->off = o;
+  ui_fill_rect(PDNA_ML_NAME_X, y, sl->fld, PDNA_ML_SLIDE_ROWS, UI_SEL);
+  (void)ui_ptext_clip(PDNA_ML_NAME_X - o, y, PDNA_ML_NAME_X, PDNA_ML_NAME_X + sl->fld, UI_SELTEXT, sl->nm);
 }
 
 static const char* const k_list_title[PDNA_ML_LISTS] = { "ITEMS", "HIDDEN ITEMS", "TRAINERS", "PEOPLE" };
@@ -351,9 +378,11 @@ static bool list_screens(MlScreen* m, int list) {
     siprintf(title, "%s%s", k_list_title[list], filter_active(m, list) ? PDNA_ML_FILTERED_SUFFIX : "");
     int key = 0;
     const bool sw = m->ops->flip && m->ops->can_edit && m->ops->can_edit(m->ctx);
+    ListCtx lc;
+    lc.m = m; lc.sl.k = -1; lc.sl.wn = 0; lc.sl.fld = 0; lc.sl.off = 0; lc.sl.nm[0] = 0;
     const PickRowsEx ex = { idx, cap, PR_ROWH9 | PR_NOSORT, KEY_SELECT | KEY_LEFT | KEY_RIGHT | KEY_START, &m->top[list], &key,
-                            sw ? PDNA_ML_LIST_FOOT_SW : PDNA_ML_LIST_FOOT, PDNA_ML_NO_ROWS };
-    int r = pick_rows_ex(title, n, m->cur[list], list_row, m, 0, &ex);
+                            sw ? PDNA_ML_LIST_FOOT_SW : PDNA_ML_LIST_FOOT, PDNA_ML_NO_ROWS, list_tick };
+    int r = pick_rows_ex(title, n, m->cur[list], list_row, &lc, 0, &ex);
     if (key == KEY_LEFT)  { list = (list + PDNA_ML_LISTS - 1) % PDNA_ML_LISTS; continue; }
     if (key == KEY_RIGHT) { list = (list + 1) % PDNA_ML_LISTS; continue; }
     if (key == KEY_SELECT) {
