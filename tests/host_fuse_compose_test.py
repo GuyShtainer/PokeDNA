@@ -97,6 +97,9 @@ def main() -> int:
         check(run("fuse_rom.py", "--check", f1).returncode == 0, "fuse_rom --check on the composed image")
         r = run("fuse_gb.py", "--check", f1)
         check(r.returncode == 0, f"fuse_gb --check on the composed image ({r.stdout[-300:]})")
+        if not f1.exists():
+            print("host_fuse_compose_test: composed image missing, cannot continue")
+            return 1
         blob = f1.read_bytes()
         check(len(blob) < fuse_rom.FUSE_LIMIT, "composed image ends below 20 MiB")
         # the base CRC covers the GB data: flip one GB payload byte -> fuse_rom --check fails
