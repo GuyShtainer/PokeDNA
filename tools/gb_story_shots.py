@@ -36,7 +36,7 @@ import numpy as np  # noqa: E402
 
 ROOT = HERE.parent
 MAIN = pdna_paths.main_checkout()
-OUT = MAIN / "tmp" / "b533-c-out"
+OUT = Path(os.environ["PDNA_B533_OUT"]) if os.environ.get("PDNA_B533_OUT") else MAIN / "tmp" / "b533-c-out"   # B533 fix1: the output dir can move
 os.environ.setdefault("PDNA_STATES_DIR", str(OUT / "states"))   # the main loop copies states/gb-map/ into the library
 CORPUS = pdna_paths.roms_dir() / "gb"
 VEHICLE = ROOT / "pokedna-delta-artless.gba"
@@ -172,17 +172,20 @@ def recipe(game: str, moves: tuple, rest: str) -> str:
     return f"{game.capitalize()}.sav + {{warp}}; " + BOOT.format(moves=mv) + (", " + rest if rest else "")
 
 
-def crystal_blocked(r: "Rig", a: Assert, strict: bool) -> bool:
-    """Crystal's panel cannot open on this build (B533 finding C1: 1,030 rows > the panel's row capacity)."""
-    full = r.shot("00_panel", "Crystal: START on the map view: the panel does not open, 'List full: too many entries in this ROM'")
+def crystal_panel_flow(a: Assert, frames: list) -> None:
+    """B533 fix1 (C1 fixed): Crystal's map panel opens on a list (it showed 'List full' before the row budget fix)."""
+    warp, moves = GYM["crystal"]
+    r = Rig("crystal", placed_image("crystal", warp, "s_crystal_gym"), "s_crystal_gym")
+    r.open_panel(moves)
+    r.key("RIGHT", settle=300)                      # People -> Trainers
+    r.shot("01_panel", "Crystal Violet Gym: the map panel opens on the Trainers list (no 'List full'; 1,030 rows fit the panel's arena)")
     import gb_claims
-    hit = bool(gb_claims.find(r.frame(), "List full: too many", proportional=None))
-    print(f"  [{'FINDING' if hit else 'ok'}] Crystal panel shows the List-full dialog: {hit} ({full.name})")
-    r.save_state("crystal-story-list-full", "Crystal Violet Gym map: START shows 'List full: too many entries in this ROM' (B533 finding C1: 1,030 rows exceed the panel arena)",
-                 recipe("crystal", GYM["crystal"][1], "").format(warp="warp2x 10 7 2 6"))
-    if strict:
-        a.check(not hit, "Crystal panel opens (strict)")
-    return hit
+    f = r.frame()
+    a.check(not gb_claims.find(f, "List full: too many", proportional=None), "Crystal panel does not show List full")
+    a.has(f, "TRAINERS", "crystal panel list")
+    r.save_state("crystal-panel-trainers", "Crystal Violet Gym map panel open on the Trainers list (B533 fix1: the panel fits Crystal's 1,030 rows)",
+                 recipe("crystal", moves, "RIGHT").format(warp=" ".join(warp)))
+    frames.extend(r.frames)
 
 
 def trainers_flow(game: str, a: Assert, frames: list, strict: bool) -> None:
@@ -191,10 +194,6 @@ def trainers_flow(game: str, a: Assert, frames: list, strict: bool) -> None:
     r = Rig(game, placed_image(game, warp, tag), tag)
     r.open_panel(moves)
     w = " ".join(warp)
-    if game == "crystal":
-        crystal_blocked(r, a, strict)
-        frames.extend(r.frames)
-        return
     r.key("RIGHT", settle=300)                      # People -> Trainers (3/8)
     if game in ("gold",):
         r.key("DOWN", settle=300)                   # off the cursor row: a cursor row scrolls its name
@@ -230,10 +229,6 @@ def object_flow(game: str, a: Assert, frames: list, strict: bool) -> None:
     r = Rig(game, placed_image(game, warp, tag), tag)
     r.open_panel(moves)
     w = " ".join(warp)
-    if game == "crystal":
-        crystal_blocked(r, a, strict)
-        frames.extend(r.frames)
-        return
     r.key("RIGHT", settle=300)                      # People -> Other (8/8), where the ball objects sit
     if game == "yellow":
         r.key("DOWN", settle=300)                   # one ball row only: off the cursor row so its name is not scrolling
@@ -255,6 +250,9 @@ def cmd_shots(only: list[str], strict: bool) -> int:
     frames: list = []
     for game in only:
         print(f"== B533-C {game} ==")
+        if game == "crystal":
+            crystal_panel_flow(a, frames)
+            continue
         trainers_flow(game, a, frames, strict)
         object_flow(game, a, frames, strict)
     import gb_contact_sheet
