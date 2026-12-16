@@ -207,6 +207,27 @@ def fat_get_lfn(img: Path, path: str) -> bytes:
     raise FileNotFoundError(path)
 
 
+LEDGER_SRC = ("gb_sidecar bank_cell gb_edit gen1_save gen1_write gen2_save gen2_write gen3_edit gen3_mon gen3_box "
+              "gen3_save gen3_daycare data_tables item_map_g2g3").split()
+
+
+def rekey_ledger(env: Env, template: bytes, key_hex: str, native: bool) -> bytes:
+    """tools/b536_mkledger.c (the product's own gb_sidecar.c does the framing and crcs): the template re-keyed, and
+    optionally rewritten as a CLAIMED NATIVE_HOME / ABROAD_G3 record."""
+    exe = env.work / "b536_mkledger"
+    if not exe.exists():
+        r = subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-I", str(ROOT / "source"), str(ROOT / "tools" / "b536_mkledger.c"),
+                            *[str(ROOT / "source" / (n + ".c")) for n in LEDGER_SRC], "-o", str(exe)], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit("mkledger build failed " + r.stderr[-400:])
+    tin, tout = env.work / "tpl.pds", env.work / "out.pds"
+    tin.write_bytes(template)
+    r = subprocess.run([str(exe), str(tin), key_hex, str(tout)] + (["native"] if native else []), capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("mkledger failed " + r.stderr[-300:])
+    return tout.read_bytes()
+
+
 def ledger_files(rig, img: Path) -> dict:
     """{path: size} of the xfer dir on the card, via the image lister (flushes first)."""
     rig.s.vsd_flush()
@@ -315,6 +336,37 @@ def shot_listing(env: Env, name: str, caption: str, files: dict) -> None:
     print(f"  [ok]   {name}.png  {caption}")
 
 
+def open_transfers(env: Env, rig, name: str, caption: str, claim=None, absent=None) -> None:
+    """Gen 3 session -> START -> the nav menu's Transfers row (18 DOWN from Party) -> A: the TRANSFERS screen."""
+    rig.key("B", 300)                                  # first-run "add your game ROMs?" prompt: no thanks
+    rig.quiet()
+    rig.key("START", 200); rig.quiet()
+    for _ in range(18):
+        rig.key("DOWN", 30)
+    rig.quiet()
+    rig.key("A", 300)
+    rig.quiet(idle=400, cap=400000)                    # the ledger walk reads every ledger and Bank box file
+    env.shot(rig, name + "_list", caption + " [list row]")
+    rig.key("SEL", 300); rig.quiet()                   # SEL = info: the row's one-line verdict
+    env.shot(rig, name, caption, claim=claim, absent=absent)
+
+
+def scn_zd1b(env: Env) -> None:
+    key, ledger = learn_ledger(env)
+    ledger = rekey_ledger(env, ledger, key, native=True)   # same key, rewritten as a claimed native-home record
+    cfg = {"/PokeDNA/config.cfg": b"anim=0\n", f"{XFER}/{key}.pds": ledger}
+    # control first: box 3 (index 2, where the transferred Bulbasaur lived) is a VALID, EMPTY box file
+    img = env.image("zd1b_ctl", {**cfg, "/PokeDNA/bank/box02.box": bytes(BOX_BYTES)})
+    rig = env.boot(img, "zd1bc_")
+    open_transfers(env, rig, "01_control_lost", "control: valid empty Bank box 3 -> the record is LOST ('Only the record is left')",
+                   claim=["Only the record is left."], absent=["Bank unread"])
+    # the case: the same box file cut to half
+    img = env.image("zd1b", {**cfg, "/PokeDNA/bank/box02.box": bytes(BOX_BYTES // 2)})
+    rig = env.boot(img, "zd1b_")
+    open_transfers(env, rig, "02_truncated_unread", "truncated Bank box 3 file -> UNREAD ('Bank unread; re-open later')",
+                   claim=["Bank unread; re-open later."], absent=["Only the record is left."])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("scenario", choices=("yellow", "crystal", "zd1c", "zd1b", "zd1d"))
@@ -328,7 +380,7 @@ def main() -> int:
     elif a.scenario == "crystal":
         scn_register(env, 2, "Crystal.gbc", "gb/Crystal.gbc", 1, "crystal")
     else:
-        {"zd1c": scn_zd1c}[a.scenario](env)
+        {"zd1c": scn_zd1c, "zd1b": scn_zd1b}[a.scenario](env)
     print("RESULT", "FAIL" if FAILS else "OK", f"({len(FAILS)} failed)")
     return 1 if FAILS else 0
 
