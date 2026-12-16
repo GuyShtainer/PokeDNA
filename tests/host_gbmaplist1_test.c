@@ -301,6 +301,15 @@ static void test_game(const Want* w) {
   Got t = tally(&L);
   chk(who, "row count = sum of the lists", n == t.nrows && n == w->items + w->hidden + w->people + w->trainers);
   chk(who, "maps", t.maps == w->maps);
+  { /* B533 C1: the panel lends no less than GBML1_PANEL_MIN_CAP (compile-pinned in pdna_gbmap.c); the whole scan must fit it with the This-map extras */
+    static uint8_t panel_arena[GBML1_PANEL_MIN_CAP + 64u] __attribute__((aligned(4)));
+    GbMl1 P; RomGbMap1 g2; RomGbMap1X x2;
+    chk(who, "layout at the panel floor", gbml1_layout(&P, panel_arena, GBML1_PANEL_MIN_CAP));
+    gbml1_set_game(&P, yellow);
+    bool op = rgm1_open(&g2, rd_mem, (void*)&m, m.len, g_scratch, sizeof g_scratch) && rgm1x_open(&x2, &g2, g_scratch, sizeof g_scratch);
+    int np = op ? gbml1_scan(&g2, &x2, &P, NULL, NULL) : -2;
+    chk(who, "the scan fits the panel floor with room for the This-map extras", np == n && P.rowcap >= P.nrows + ML_EXTRAS_MAX);
+  }
   chk(who, "items", t.items == w->items && gbml1_count(&L, ML_LIST_ITEMS) == w->items);
   chk(who, "hidden", t.hidden == w->hidden && gbml1_count(&L, ML_LIST_HIDDEN) == w->hidden);
   chk(who, "hidden items (region 2) and coins (region 3)", t.hitems == w->hitems && t.hcoins == w->hcoins);

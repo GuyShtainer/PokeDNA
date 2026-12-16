@@ -73,13 +73,15 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
   chk(name, "layout", gbml2_layout(&L, arena, ARENA));
   const bool crystal = strcmp(name, "Crystal") == 0;
   gbml2_set_game(&L, crystal);
-  { /* B514-F: the panel lends a smaller tail than the list's 23,712 B (minus the view's own struct); the full scan must still fit it */
+  { /* B514-F + B533 C1: the panel lends a smaller tail than the list's (minus the view's own struct): the floor GBML2_PANEL_MIN_CAP must hold the full scan */
     static uint8_t arena2[ARENA + 64] __attribute__((aligned(4)));
     GbMl2 P; gbml2_set_game(&P, crystal);
-    chk(name, "layout at 4 KB under the list's cap", gbml2_layout(&P, arena2, ARENA - 4096u));
+    chk(name, "layout at the panel floor", gbml2_layout(&P, arena2, GBML2_PANEL_MIN_CAP));
     gbml2_set_game(&P, crystal);
     int np = gbml2_scan(&g, &P, 0, 0);
-    chk(name, "the scan, fruit rows included, fits the panel-sized arena (no overflow)", np > 0 && np == (int)P.nrows && P.rowcap >= P.nrows);
+    chk(name, "the scan fits the panel floor with room for the This-map extras",
+        np > 0 && np == (int)P.nrows && P.rowcap >= P.nrows + ML_EXTRAS_MAX);
+    for (int li = 0; li < ML_LISTS; li++) chk(name, "each list fits lcap with the extras", gbml2_count(&P, li) <= (int)GBML2_LIST_CAP - ML_EXTRAS_MAX);
   }
   chk(name, "map total", gbml2_map_total(&g) == maps);
   g_prog_calls = g_prog_last = g_prog_total = 0;
@@ -323,8 +325,8 @@ static void test_game(const char* rom_file, const char* name, int maps, int ball
     chk(name, "mask export counts past cap", gbml2_mask_export(mk, out, 2) == 4);
   }
   /* overflow: a buffer whose row capacity (512) is smaller than the ROM's rows says so and writes nothing past it */
-  static uint8_t small[14u * GBML2_MIN_ROWS + 1500u + 64u] __attribute__((aligned(4)));
-  uint32_t scap = 14u * GBML2_MIN_ROWS + 1200u + 300u + 8u;
+  static uint8_t small[10u * GBML2_MIN_ROWS + 1500u + 4u * GBML2_LIST_CAP + 64u] __attribute__((aligned(4)));
+  uint32_t scap = 10u * GBML2_MIN_ROWS + 1200u + 300u + 4u * GBML2_LIST_CAP + 8u;
   memset(small, 0xC3, sizeof small);
   GbMl2 S;
   chk(name, "small layout", gbml2_layout(&S, small, scap));
