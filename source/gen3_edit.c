@@ -172,6 +172,23 @@ void em_set_curhp(EditMon* e, uint16_t v) {
   wr16(e->raw + 0x56, v > mx ? mx : v);
 }
 
+/* B525: the status condition is the low byte of the party record's u32 @0x50 (box records
+ * store none). Retail never keeps an ailment on a fainted mon, so a set at current HP 0 is
+ * refused (an egg has no battle state either). A write clears 0x51..0x53 too: they hold the
+ * toxic counter, which must not outlive the status it counts. The per-mon checksum covers
+ * only the 48 encrypted bytes, so nothing else moves. */
+uint8_t em_get_status(const EditMon* e) {
+  return e->is_party ? e->raw[0x50] : 0;
+}
+bool em_set_status(EditMon* e, uint8_t v) {
+  if (!e->is_party) return false;
+  if (rd16(e->raw + 0x56) == 0) return false;               /* fainted: no ailment */
+  if (((e->raw[0x13] & 0x04) != 0) || ((rd32(e->sub[3] + 4) >> 30) & 1)) return false;   /* egg (as pk_decode_mon) */
+  e->raw[0x50] = v;
+  e->raw[0x51] = 0; e->raw[0x52] = 0; e->raw[0x53] = 0;
+  return true;
+}
+
 void em_set_iv(EditMon* e, int stat, uint8_t v) {
   if (v > 31) v = 31;
   uint32_t iv = rd32(e->sub[3] + 4);
