@@ -175,6 +175,7 @@ bool pk_decode_mon(const uint8_t* mon, bool is_party, PkMon* out) {
   memset(out, 0, sizeof(*out));
   out->isParty = is_party;
   out->raw = mon;
+  out->status = is_party ? mon[0x50] : 0;       /* B525: party only; a box record has none */
 
   uint8_t flags = mon[0x13];                     /* BoxPokemon flags byte */
   out->isBadEgg = (flags & 0x01) != 0;

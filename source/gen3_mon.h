@@ -73,6 +73,11 @@ typedef struct {
    * moves off its expected value, something about that padding assumption broke
    * and needs re-deriving, not just re-measuring. */
   uint8_t  nameFlags;
+  /* B525: the party record's status byte (u32 @0x50, low byte; sleep 0-2, PSN 3, BRN 4,
+   * FRZ 5, PAR 6, TOX 7). Box records store none: 0. This took the LAST trailing spare
+   * byte (@107 on the GBA), so sizeof(PkMon) must stay 112: the assert below makes any
+   * growth a build error (ARM only; the host's 8-byte pointer pads differently). */
+  uint8_t  status;
   const uint8_t* raw;         /* back-ref to the 80/100-byte record (edit later).
                                * NULL = the caller's copy is gone; never dereference.
                                * pk_decode_mon() always sets this to whatever buffer it
@@ -81,6 +86,9 @@ typedef struct {
                                * app_create_mon) -- those callers null it back out right
                                * after decoding, on purpose (BACKLOG #46). */
 } PkMon;
+#ifdef __arm__
+_Static_assert(sizeof(PkMon) == 112, "B525: PkMon must stay 112 B on the GBA (g_box[30] EWRAM budget)");
+#endif
 
 /* Decode one record. is_party => 100-byte (plaintext stats/level); else 80-byte
  * box record. Returns false for a truly empty slot; returns true for real mons
