@@ -12,6 +12,10 @@ void gbglove_on(void);
 /* Sprite so its fingertip lands on (tip_x, tip_y); orange picks bank 14. */
 void gbglove_place(int tip_x, int tip_y, int orange);
 void gbglove_hide(void);
+/* B541: a map dialog (the panel's switch/warning popups draw into the same Mode-3 bitmap) hides the glove and remembers
+ * where it stood; gbglove_dialog_end re-places it there (the panel's next erase calls it). No-op when it was not shown. */
+void gbglove_dialog_hide(void);
+void gbglove_dialog_end(void);
 /* Hide and clear DCNT_OBJ. Call on every exit of the map. */
 void gbglove_off(void);
 

@@ -1291,6 +1291,7 @@ static void gb2p_widen(void* vc, bool wide) { gb2p_host(vc)->wide = wide; }
 /* A modal dialog over the panel (title, up to 4 lines, the prompt): the Mode-3 UI; the next erase puts the map back. */
 static bool gb2p_ask(void* vc, const char* title, const char* const* lines, int nl, bool yesno) {
   (void)vc;
+  gbglove_dialog_hide();   /* B541: no glove over the dialog text; the panel's next erase puts it back */
   ui_clear();
   ui_text(8, 30, UI_TITLE, title);
   for (int i = 0; i < nl && i < 4; i++) ui_text(8, 50 + i * 12, UI_TEXT, lines[i]);
@@ -1306,6 +1307,7 @@ static bool gb2p_ask(void* vc, const char* title, const char* const* lines, int 
 static void gb2p_erase(void* vc, int x, int y, int w, int hh) {
   (void)x; (void)y; (void)w; (void)hh;             /* Gen 3 only ever asks for the whole screen */
   Gb2Pnl* h = gb2p_host(vc);
+  gbglove_dialog_end();                           /* B541: a dialog hid the glove: it returns with the panel's repaint */
   if (gbmaplist_take_flipped(vc)) gbmk2_build(h->s, h->game, h->st, h->mk);
   h->st->hud_a[0] = 0; h->st->hud_b[0] = 0;       /* the view's cell lines sit under the panel's own text: the panel shows none (the view re-syncs them on return) */
   gbmap2_paint(h->gs, h->st, h->meta, h->st->ts.meta_len);

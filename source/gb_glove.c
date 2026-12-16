@@ -10,6 +10,8 @@
 #define GG_BANK_OR  14
 
 static u8 s_gg_shown;   /* 1 while the sprite is visible */
+static u8 s_gg_dlg;     /* B541: 1 while a dialog holds it hidden; s_gg_dx/dy/do = where it stood */
+static int s_gg_dx, s_gg_dy, s_gg_do;
 
 static void gg_put(int x, int y, int orange) {
   u16 a0 = ATTR0_SQUARE | ATTR0_4BPP | (y & ATTR0_Y_MASK);
@@ -25,14 +27,15 @@ void gbglove_on(void) {
   boxoam_glove_upload(GG_TID, 0);
   VBlankIntrWait();
   oam_init(oam_mem, 128);
-  s_gg_shown = 0;
+  s_gg_shown = 0; s_gg_dlg = 0;
   REG_DISPCNT |= DCNT_OBJ | DCNT_OBJ_1D;
 }
 
 void gbglove_place(int tip_x, int tip_y, int orange) {
   VBlankIntrWait();
   gg_put(tip_x - BOXOAM_GLOVE_TIP_X, tip_y - BOXOAM_GLOVE_TIP_Y, orange);
-  s_gg_shown = 1;
+  s_gg_shown = 1; s_gg_dlg = 0;
+  s_gg_dx = tip_x; s_gg_dy = tip_y; s_gg_do = orange;
 }
 
 void gbglove_hide(void) {
@@ -42,7 +45,19 @@ void gbglove_hide(void) {
   s_gg_shown = 0;
 }
 
+void gbglove_dialog_hide(void) {
+  if (!s_gg_shown) return;
+  gbglove_hide();
+  s_gg_dlg = 1;
+}
+
+void gbglove_dialog_end(void) {
+  if (!s_gg_dlg) return;
+  gbglove_place(s_gg_dx, s_gg_dy, s_gg_do);
+}
+
 void gbglove_off(void) {
+  s_gg_dlg = 0;
   gbglove_hide();
   REG_DISPCNT &= ~DCNT_OBJ;
 }
