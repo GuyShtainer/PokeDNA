@@ -240,17 +240,20 @@ static bool gb_list_read(Gb12Mount* m, int box, int* cap, int* count) {
  * the 20 * nboxes + slot the header asks for) — it is what keeps two byte-identical
  * GB twins from converting to the same 80 bytes, and it must never depend on
  * anything that changes between page-ins. */
-static bool gb_slot_mon(const Gb12Mount* m, int box, int slot, Gb12Mon* out) {
+static bool gb_slot_mon(const Gb12Mount* m, int box, int slot, Gb12Mon* out, uint8_t* status) {
   uint32_t salt = (uint32_t)box * 20u + (uint32_t)slot;
   memset(out, 0, sizeof *out);
+  if (status) *status = 0;
   if (m->kind == GB12_SAVE_RBY) {
     Gen1Mon g1;
     if (!gen1_decode(m->stage, box, slot, &g1)) return false;
     gen12_from_gen1(&g1, salt, out);
+    if (status) *status = g1.status;
   } else {
     G2Mon g2;
     if (!g2_list_mon(m->stage, box, slot, &g2)) return false;
     gen12_from_gen2(&g2, salt, out);
+    if (status) *status = g2.is_party ? g2.status : 0;   /* a Gen-2 box record has no status byte */
   }
   return true;
 }
@@ -264,14 +267,15 @@ static bool gb_slot_mon(const Gb12Mount* m, int box, int slot, Gb12Mon* out) {
  * own memset at entry is redundant-but-harmless here — see decision 2. */
 static void gb_build_slot(Gb12Mount* m, int box, int slot, uint8_t* rec, uint8_t* reason) {
   Gb12Mon in;
+  uint8_t st = 0;
   *reason = (uint8_t)GB12_ERR_EMPTY;
-  if (!gb_slot_mon(m, box, slot, &in)) {
+  if (!gb_slot_mon(m, box, slot, &in, &st)) {
     /* The list says a Pokemon is here but nothing decodable is: a glitch species
      * byte. Nothing can be drawn, so the census/report carries it instead. */
     *reason = (uint8_t)GB12_ERR_SPECIES;
     return;
   }
-  if (slot >= 0 && slot < GB12_SLOTS) m->item[slot] = in.held_item;   /* P460 4320 (Gen 1 leaves it 0) */
+  if (slot >= 0 && slot < GB12_SLOTS) { m->item[slot] = in.held_item; m->status[slot] = st; }   /* P460 4320 (Gen 1 leaves it 0); B525 status */
   gb12_render_rec(&in, &m->tgt, (uint32_t)box * 20u + (uint32_t)slot, rec, reason);
 }
 
@@ -298,7 +302,7 @@ static void gb_census(Gb12Mount* m) {
       uint16_t dex = 0;
       int how;
       m->nstored++;
-      if (!gb_slot_mon(m, b, s, &in)) {
+      if (!gb_slot_mon(m, b, s, &in, NULL)) {
         /* The species list claims a Pokemon here but nothing decodes: a glitch
          * species byte. `in` is not filled, so do NOT ask gb12_presentation. */
         r = GB12_ERR_SPECIES;
@@ -411,7 +415,7 @@ uint8_t* pdna_gen12_page(Gb12Mount* m, int box) {
    * the page-in has to be a pure function of the box — never of whatever the buffer
    * happened to hold before, which is the property the determinism test pins. */
   memset(m->recs, 0, GB12_RECS_BYTES);
-  for (int s = 0; s < GB12_SLOTS; s++) { m->reason[s] = (uint8_t)GB12_ERR_EMPTY; m->item[s] = 0; }
+  for (int s = 0; s < GB12_SLOTS; s++) { m->reason[s] = (uint8_t)GB12_ERR_EMPTY; m->item[s] = 0; m->status[s] = 0; }
   m->loaded = box;                           /* set even if the read fails: an unreadable
                                               * box shows as empty, not as stale contents */
   int cap = 0, count = 0;
@@ -447,6 +451,15 @@ void pdna_gen12_box_name(const Gb12Mount* m, int box, char out[12]) {
    * read "GB BOX1" — two spellings for what is meant to look like the same thing. */
   put_str(out, 12, &pos, "GB BOX");
   put_uint(out, 12, &pos, (unsigned)(box + 1));
+}
+
+uint8_t pdna_gen12_status_of(const uint8_t* rec80) {
+  if (!g_m || !g_m->recs || !rec80) return 0;
+  const uint8_t* base = g_m->recs + 0x0004;
+  if (rec80 < base || rec80 >= base + (uint32_t)GB12_SLOTS * 80) return 0;
+  uint32_t d = (uint32_t)(rec80 - base);
+  if (d % 80u) return 0;
+  return g_m->status[d / 80u];
 }
 
 uint8_t pdna_gen12_item_of(const uint8_t* rec80) {
@@ -5674,7 +5687,7 @@ _Static_assert((uint32_t)APP_ARENA_BYTES - (uint32_t)GB12_ARENA_NEED_IMG == GB12
  * function, ~pdna_gen12.c:2671-2711) and nothing else in this file claims arena
  * bytes past it for the rest of the session: `ed`'s own end IS the arena's used
  * high-water mark. GB12_ARENA_NEED_IMG (11,968 of APP_ARENA_BYTES' 35,712) already
- * counts every byte up to and including Gb12Edit, so the slack below (23,744 B) is
+ * counts every byte up to and including Gb12Edit, so the slack below (23,684 B) is
  * exactly what a caller may still take.
  *
  * `need <= slack` is the one runtime check. BACKLOG #64 review Finding 6 (CRITICAL

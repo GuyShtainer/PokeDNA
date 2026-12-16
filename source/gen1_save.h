@@ -145,6 +145,7 @@ typedef struct {
   uint8_t  pp[4];            /* pp_raw & 0x3F: current PP                           */
   uint8_t  ppups[4];         /* pp_raw >> 6: PP Ups applied, 0..3                   */
   uint16_t otId;             /* the GB "trainer ID"; Gen 3 keeps it as the public TID */
+  uint8_t  status;           /* record byte 0x04: the stored ailment (bits 0-2 SLP counter, 3 PSN, 4 BRN, 5 FRZ, 6 PAR) */
   uint8_t  catch_rate;       /* record byte 0x07; a Gen-2 held item only after a Time
                               * Capsule trade, meaningless as an item in Gen 1      */
   bool     is_party;

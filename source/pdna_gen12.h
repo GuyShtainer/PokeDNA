@@ -147,6 +147,7 @@ typedef struct {
   int8_t   staged;
   uint8_t  capacity;          /* slots the loaded box can hold (20 / 6)          */
   uint8_t  reason[GB12_SLOTS];/* per slot of the loaded box: a Gb12Result        */
+  uint8_t  status[GB12_SLOTS];/* B525: per slot, the stored ailment byte (Gen 1 any slot, Gen 2 party only; 0 otherwise) */
   uint8_t  item[GB12_SLOTS];  /* P460 4320: per slot, the Gen-2 held-item id (0 = none / Gen 1) -- the
                                * converted 80-byte record cannot carry it, the box side panel names it */
 
@@ -224,6 +225,8 @@ const char* pdna_gen12_why_locked(const uint8_t* rec80);
 /* P460 4320: the Gen-2 held-item id of the mounted GB session's paged slot at `rec80` (address-identified, like
  * pdna_gen12_why_locked), else 0 -- nothing mounted, not our buffer, an empty/undecodable slot, or a Gen-1 save. */
 uint8_t pdna_gen12_item_of(const uint8_t* rec80);
+/* B525: the stored ailment byte (Gen-1/2 layout) of the slot `rec80` points at, 0 for a Gen-2 box slot or a foreign pointer. */
+uint8_t pdna_gen12_status_of(const uint8_t* rec80);
 
 /* The line the user must see, in as many places as it fits. */
 const char* pdna_gen12_honest_line(void);
@@ -360,14 +363,14 @@ void pdna_gen12_undo_mode(void);
  * screen that needs more than one region (U2c: the shell's own tile cache AND
  * the Gen-1 player-pic decode) takes ONE slice sized for everything it needs
  * and carves its own sub-regions out of it -- it does not call this twice. */
-/* BACKLOG #208 fixes review D3: the 23,712 B figure (23,744 before the P460 4320 item cache grew Gb12Mount by 32) every caller's own comment
+/* BACKLOG #208 fixes review D3: the 23,684 B figure (23,712 before B525's status cache grew Gb12Mount by 28; 23,744 before the P460 4320 item cache grew it by 32) every caller's own comment
  * cites (this header's own comment above, pdna_gbdex.c's DEXCACHE_SLOTS comment)
  * is APP_ARENA_BYTES - GB12_ARENA_NEED_IMG, pinned here as a build-checked
  * constant instead of a number every caller must independently keep in sync by
  * hand -- pdna_gen12.c has the _Static_assert that proves this macro is still
  * the true slack (beside GB12_ARENA_NEED_IMG's own assert), and pdna_gbdex.c
  * has the one that proves its own DEXCACHE_NEED still fits under it. */
-#define GB12_ARENA_TAIL_SLACK 23712u
+#define GB12_ARENA_TAIL_SLACK 23684u
 uint8_t* gb12_arena_tail(uint32_t need);
 
 /* B524-H2: which Game Boy ROM title a FUSED ROM must carry to serve this open session (gb_romtitle.h): Gen 1 reads the

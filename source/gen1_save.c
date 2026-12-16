@@ -231,6 +231,7 @@ bool gen1_decode(const uint8_t* list, int box, int slot, Gen1Mon* out) {
    * in the party; the party record carries the live level at +0x21. Reading 0x03 for a
    * party mon is the classic way to show a stale level. */
   out->level      = party ? rec[0x21] : rec[0x03];
+  out->status     = rec[0x04];
   out->catch_rate = rec[0x07];
   out->otId       = rd16be(rec + 0x0C);
   out->exp        = rd24be(rec + 0x0E);

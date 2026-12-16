@@ -804,7 +804,7 @@ typedef struct {
   Gb2XSnap    snap;
   uint8_t     scratch[ROM_GBMAP2_SCRATCH_MIN];
 } Gb2XMem;
-_Static_assert(sizeof(Gb2XMem) <= 23712u /* GB12_ARENA_TAIL_SLACK */, "the cross-map build must fit the arena tail slack");
+_Static_assert(sizeof(Gb2XMem) <= GB12_ARENA_TAIL_SLACK, "the cross-map build must fit the arena tail slack");
 
 /* Open the ROM and run gb2xwarp_build for the pick into m->build. noinline: its FIL is gone before the dialogs.
  * Returns a GB2W_* code (GB2W_BAD_MAP when the ROM, its title or its tables cannot be read). */
