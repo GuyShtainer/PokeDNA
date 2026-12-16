@@ -7,8 +7,8 @@ Fuses the private delta-artless vehicle with a save and boots it in mGBA (rig = 
 one tools/b509_shots.py and tools/b525_g3_shots.py use):
 
   b525-box-g1-frz    Red.sav (single fused GB save, no picker): box 2 (index 1), hover idx1 (stored FRZ, byte 0x20):
-                     "FRZ" at (PDNA_BOX_ST_X, PDNA_BOX_ST_Y) = (4, 138) in UI_WARN pixels; Item label, icon, name intact.
-  b525-strip-g3-par  Sapphire.sav (fused with tools/fuse_sav.py): PARTY tab strip on party idx1 (Sceptile, PAR): "PAR" at (4, 138).
+                     "FRZ" on the Lv line (B541: proportional, UI_WARN, after "Lv.."), nothing at y138; Item label, icon, name intact.
+  b525-strip-g3-par  Sapphire.sav (fused with tools/fuse_sav.py): PARTY tab strip on party idx1 (Sceptile, PAR): "PAR" on the Lv line.
 
 Claims are mechanical (tools/gb_claims.py: the tag text found in UI_WARN colour, the "Item" label still drawn).
 
@@ -30,7 +30,9 @@ import gb_shots  # noqa: E402
 import pdna_states as ps  # noqa: E402
 
 WARN_RGB = (255, 148, 24)        # UI_WARN = RGB15(31, 18, 3)
-TAG_XY = (4, 138)                # PDNA_BOX_ST_X, PDNA_BOX_ST_Y
+LV_Y = 106                       # PDNA_BOX_LV_Y: the tag shares the Lv line (B541)
+TAG_X = (44, 74)                 # starts after the proportional level text (>= x43+gap), ends <= PDNA_BOX_ST_EDGE
+OLD_Y = 138                      # the retired own row: must stay empty
 SET = "status"
 ROMS = pdna_paths.roms_dir()
 
@@ -46,18 +48,20 @@ def keep(s, name: str, what: str, image: Path, recipe: str) -> None:
     ps.write_map_row(SET, {
         "name": name, "what it shows": what, "kind": "own-rom",
         "fits": ps.fingerprint("own-rom", s.rom_path),
-        "recipe": f"{recipe} (fused {image.name}, delta-artless b525-c)",
+        "recipe": f"{recipe} (fused {image.name}, delta-artless b541)",
         "mGBA": ps.mgba_version(), "made": __import__("datetime").date.today().isoformat()})
     s.screen.to_pil().convert("RGB").save(path.with_suffix(".png"))
 
 
 def check_tag(frame, text: str, label: str) -> bool:
-    h = gb_claims.find(frame, text)
+    h = gb_claims.find(frame, text, proportional=True)
     lab = gb_claims.find(frame, "Item")
     print(f"  {label}: {text} hits {h[:2]}  Item-label hits {lab[:1]}")
-    ok = bool(h) and h[0][2] == WARN_RGB and abs(h[0][0] - TAG_XY[0]) <= 1 and abs(h[0][1] - TAG_XY[1]) <= 1 and bool(lab)
+    on_lv = [x for x in h if x[2] == WARN_RGB and abs(x[1] - LV_Y) <= 2 and TAG_X[0] <= x[0] <= TAG_X[1]]
+    old = [x for x in h if abs(x[1] - OLD_Y) <= 3]
+    ok = bool(on_lv) and not old and bool(lab)
     if not ok:
-        print(f"FAIL {label}: tag missing, wrong colour or not at {TAG_XY}")
+        print(f"FAIL {label}: tag not found in UI_WARN on the Lv line (y~{LV_Y}), or still at y{OLD_Y}")
     return ok
 
 
@@ -70,9 +74,9 @@ def red_frame(vehicle: Path, out: Path, core_mod, image_mod) -> bool:
     s.tap("RIGHT", settle=gb_shots.BIG_SETTLE)            # box 1 -> box 2 (index 1)
     s.tap("DOWN", settle=gb_shots.BIG_SETTLE)             # banner -> grid, cell 0
     s.tap("RIGHT", settle=gb_shots.BIG_SETTLE)            # cell idx1 (stored FRZ)
-    f = s.shot("g1-frz", "Red box 2, hover idx1: FRZ tag on its own line at (4,138) in UI_WARN", allow_same=True)
+    f = s.shot("g1-frz", "Red box 2, hover idx1: FRZ tag on the Lv line in UI_WARN", allow_same=True)
     ok = check_tag(f, "FRZ", "g1-frz")
-    keep(s, "b525-box-g1-frz", "Red box 2 (index 1) hover idx1: FRZ in UI_WARN at (4,138) on the left panel",
+    keep(s, "b525-box-g1-frz", "Red box 2 (index 1) hover idx1: FRZ in UI_WARN on the Lv line of the left panel",
          img, "Red.sav: boot_to_gb_session, UP, RIGHT, DOWN, RIGHT")
     return ok
 
@@ -85,9 +89,9 @@ def sapphire_frame(vehicle: Path, out: Path, core_mod, image_mod) -> bool:
     s.tap("A", settle=gb_shots.BIG_SETTLE)                # dismiss ITEMS WAITING -> box grid
     s.tap("UP", settle=gb_shots.BIG_SETTLE); s.tap("UP", settle=gb_shots.BIG_SETTLE)   # PARTY tab
     s.tap("A", settle=gb_shots.BIG_SETTLE)                # party strip, cursor on idx1 (Sceptile, PAR)
-    f = s.shot("g3-par", "Sapphire PARTY strip on idx1: PAR tag at (4,138) in UI_WARN", allow_same=True)
+    f = s.shot("g3-par", "Sapphire PARTY strip on idx1: PAR tag on the Lv line in UI_WARN", allow_same=True)
     ok = check_tag(f, "PAR", "g3-par")
-    keep(s, "b525-strip-g3-par", "Sapphire PC party strip on party idx1: PAR in UI_WARN at (4,138) on the left panel",
+    keep(s, "b525-strip-g3-par", "Sapphire PC party strip on party idx1: PAR in UI_WARN on the Lv line of the left panel",
          img, "Sapphire.sav: boot run 700, A, UP x2, A")
     return ok
 
