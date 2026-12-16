@@ -116,15 +116,6 @@ static int dv_stat_of(int f) {
   }
 }
 
-static const char* gbsum_g1_status_text(uint8_t st) {
-  if (st & 0x08) return PDNA_GBSUM_ST_PSN;
-  if (st & 0x10) return PDNA_GBSUM_ST_BRN;
-  if (st & 0x20) return PDNA_GBSUM_ST_FRZ;
-  if (st & 0x40) return PDNA_GBSUM_ST_PAR;
-  if (st & 0x07) return PDNA_GBSUM_ST_SLP;
-  return PDNA_GBSUM_ST_OK;
-}
-
 /* Gen-1's own type ids are NOT Gen-3's (gb_edit.h's GbGen1Base comment). Mapping onto
  * Gen 3's numbering so the ORIGIN card draws the SAME ui_type_chip a Gen-2 species'
  * table lookup does, instead of a raw "T14"-style id:
@@ -270,9 +261,18 @@ static void field_row(const GbEditMon* e, int field, const char* label, int y,
   reg(slot, n, field, vx, y, vw);
 }
 
+/* The Status row's text (sc_tag via gbe_value: "FNT" at party HP 0), UI_OK for OK, UI_WARN else. */
+static void status_row(const GbEditMon* e, int y) {
+  const int x = PDNA_SUM_CARD_X, vx = x + PDNA_GBSUM_VAL_DX;
+  char val[GBE_VALUE_MAX];
+  gbe_value(e, GBE_STATUS, val, sizeof val);
+  ui_text(x, y, C_KEY, PDNA_GBSUM_LBL_STATUS);
+  ui_text(vx, y, strcmp(val, PDNA_GBSUM_ST_OK) == 0 ? UI_OK : UI_WARN, val);
+}
+
 static void card_info(const GbEditMon* e, GbSlot* slot, int* n) {
   const int x = PDNA_SUM_CARD_X, vx = x + PDNA_GBSUM_VAL_DX;
-  int y = TITLE_Y; char b[48];
+  int y = TITLE_Y, status_y = -1; char b[48];
   ui_text(x, y, C_HDR, PDNA_GBSUM_CARD_INFO); y += 12;
 
   field_row(e, GBE_NICK, PDNA_GBSUM_LBL_NAME, y, slot, n); y += ROW_H;
@@ -308,11 +308,10 @@ static void card_info(const GbEditMon* e, GbSlot* slot, int* n) {
       ui_ptext_fit(vx, y, PDNA_SUM_CARD_W - PDNA_GBSUM_VAL_DX, UI_OK, b);
       y += ROW_H;
     }
-  } else {
-    ui_text(x, y, C_KEY, PDNA_GBSUM_LBL_STATUS);
-    ui_text(vx, y, gb_get_gen1_status(e) ? UI_WARN : UI_OK, gbsum_g1_status_text(gb_get_gen1_status(e)));
-    y += ROW_H;
   }
+  /* B525: one Status row (Gen 1 party + box, Gen 2 party; hidden on a Gen-2 box record / egg).
+   * Drawn here, REGISTERED last (below) so no INFO cursor path before it moves. */
+  if (gb_status_shown(e)) { status_y = y; status_row(e, y); y += ROW_H; }
 
   y += 2;
   uint16_t dex = gb_get_species_dex(e);
@@ -325,6 +324,8 @@ static void card_info(const GbEditMon* e, GbSlot* slot, int* n) {
     siprintf(b, PDNA_GBSUM_EXP_FMT, (unsigned long)exp, (unsigned long)(nxt > exp ? nxt - exp : 0));
   }
   ui_ptext_fit(x, y, PDNA_SUM_CARD_W, C_VAL, b);
+  if (status_y >= 0)
+    reg(slot, n, GBE_STATUS, vx, status_y, PDNA_SUM_CARD_W - PDNA_GBSUM_VAL_DX);   /* LAST registration */
 }
 
 /* ---- Card 1: SKILLS --------------------------------------------------------------
