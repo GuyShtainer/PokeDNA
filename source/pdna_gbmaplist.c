@@ -147,7 +147,7 @@ static int gml_open_list(void* vc, int list, const MlFilter* f, const char* sear
   const int kind = ff.kind;
   ff.kind = 0;
   const int nrows = (int)c->L.nrows + (ff.where == ML_WHERE_MAP && c->this_map >= 0 ? c->nextra : 0);
-  int n = ml_filter(c->L.rows, nrows, list, &ff, c->this_map, &env, c->L.lrows, c->L.rowcap);
+  int n = ml_filter(c->L.rows, nrows, list, &ff, c->this_map, &env, c->L.lrows, c->L.lcap);
   if (kind > 0 && list == ML_LIST_PEOPLE && n > 0) {
     int kept = 0;
     for (int k = 0; k < n; k++)
@@ -169,7 +169,7 @@ static int gml_open_list(void* vc, int list, const MlFilter* f, const char* sear
   return n;
 }
 
-static uint16_t* gml_idx_buf(void* vc, int* cap) { Gml* c = (Gml*)vc; *cap = c->L.rowcap; return c->L.idx; }
+static uint16_t* gml_idx_buf(void* vc, int* cap) { Gml* c = (Gml*)vc; *cap = c->L.lcap; return c->L.idx; }
 
 static void gml_row_text(void* vc, int list, int k, char* name, int ncap, char* place, int pcap, char* state, int scap) {
   Gml* c = (Gml*)vc;

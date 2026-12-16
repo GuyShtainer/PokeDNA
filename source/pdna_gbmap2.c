@@ -194,7 +194,9 @@ typedef struct {
  * bytes (free once the shell is open), and the zoom data goes last so the panel's lists can borrow it. */
 #define GBMAP2_SHELL_NEED_MEASURED 3072u   /* gbscr_tail_need(PDNA_GEN2, 0, 0), measured on the host */
 _Static_assert(GBMAP2_SHELL_NEED_MEASURED + GBMAP2_GFX_CACHE_BYTES + GBMAP2_ZOOM_TAIL_BYTES + 4u +
-               sizeof(GbMk2Buf) <= 23712u /* GB12_ARENA_TAIL_SLACK */, "the Gen-2 map screen no longer fits the arena tail");
+               sizeof(GbMk2Buf) <= GB12_ARENA_TAIL_SLACK, "the Gen-2 map screen no longer fits the arena tail");
+#define GBMAP2_LEND_OFF (((GBMAP2_SHELL_NEED_MEASURED + GBMAP2_GFX_CACHE_BYTES + GBMAP2_VB_CELLS + 3u) & ~3u) + (uint32_t)sizeof(GbMk2Buf))
+_Static_assert(GB12_ARENA_TAIL_SLACK - GBMAP2_LEND_OFF >= GBML2_PANEL_MIN_CAP, "B533 C1: the map panel's lists must fit every Gen-2 ROM");
 
 typedef struct {
   RomGbMap2     g;

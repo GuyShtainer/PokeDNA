@@ -7,6 +7,8 @@
 #define GBML2_MAX_GROUPS 64u
 #define GBML2_MAX_PER_GROUP 200u
 
+_Static_assert(GBML2_LIST_CAP * 4u >= GBML2_KEYS, "the shared tally fits lrows+idx");
+
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
 
 bool gbml2_layout(GbMl2* L, uint8_t* buf, uint32_t cap) {
@@ -14,16 +16,17 @@ bool gbml2_layout(GbMl2* L, uint8_t* buf, uint32_t cap) {
   memset(L, 0, sizeof *L);
   uintptr_t a = (uintptr_t)buf;
   if (a & 3u) return false;
-  uint32_t fixed = ((GBML2_MAX_MAPS * 3u + 3u) & ~3u) + ML_MASK_BYTES;
-  if (cap < fixed + GBML2_MIN_ROWS * 14u) return false;
-  uint32_t rowcap = (cap - fixed) / 14u;          /* 10 B row + two u16 index entries */
+  uint32_t fixed = ((GBML2_MAX_MAPS * 3u + 3u) & ~3u) + ML_MASK_BYTES + GBML2_LIST_CAP * 4u;
+  if (cap < fixed + GBML2_MIN_ROWS * 10u) return false;
+  uint32_t rowcap = (cap - fixed) / 10u;          /* B533 C1: 10 B per row; lrows+idx are a fixed GBML2_LIST_CAP each */
   if (rowcap > 0xFFFFu) rowcap = 0xFFFFu;
   uint32_t off = 0;
   L->rows = (MlRow*)(void*)(buf + off);            off += rowcap * (uint32_t)sizeof(MlRow);
   off = (off + 3u) & ~3u;
   L->maps = (MlMap*)(void*)(buf + off);            off += (GBML2_MAX_MAPS * 3u + 3u) & ~3u;
-  L->lrows = (uint16_t*)(void*)(buf + off);        off += rowcap * 2u;
-  L->idx = (uint16_t*)(void*)(buf + off);          off += rowcap * 2u;
+  L->lrows = (uint16_t*)(void*)(buf + off);        off += GBML2_LIST_CAP * 2u;
+  L->idx = (uint16_t*)(void*)(buf + off);          off += GBML2_LIST_CAP * 2u;
+  L->lcap = (uint16_t)GBML2_LIST_CAP;
   off = (off + 3u) & ~3u;
   L->mask = buf + off;                             off += ML_MASK_BYTES;
   L->rowcap = (uint16_t)rowcap;
@@ -184,8 +187,8 @@ int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int tota
   if (!g || !L || !L->rows || L->rowcap < GBML2_MIN_ROWS || !group_ptrs(g, ptr, &ng)) return -1;
   L->nrows = 0; L->nmaps = 0; L->flag_oob = 0;
   uint8_t ball = 0;                                        /* B533-B: the ball-sprite vote */
-  /* B509-L2: the engine-flag table, found once; lrows+idx (4 B per row, >= GBML2_MIN_ROWS) is the locator's scratch (the tally's, too) */
-  (void)rgm2_engine_open(g, (uint8_t*)(void*)L->lrows, (uint32_t)L->rowcap * 4u, &L->eng);
+  /* B509-L2: the engine-flag table, found once; B533 C1: the row area is the locator's scratch (rows are written only after it returns) */
+  (void)rgm2_engine_open(g, (uint8_t*)(void*)L->rows, (uint32_t)L->rowcap * (uint32_t)sizeof(MlRow), &L->eng);
   int total = gbml2_map_total(g), done = 0;
   for (uint16_t gi = 0; gi < ng; gi++) {
     int cnt = group_maps(g, ptr, ng, gi);
@@ -200,6 +203,7 @@ int gbml2_scan(const RomGbMap2* g, GbMl2* L, void (*progress)(int done, int tota
       if (progress) progress(done, total, pctx);
     }
   }
+  for (int li = 0; li < ML_LISTS; li++) if (gbml2_count(L, li) > (int)GBML2_LIST_CAP - ML_EXTRAS_MAX) return -1;   /* B533 C1: fail closed */
   classify_balls(L, ball);
   tally_shared(L);
   return (int)L->nrows;

@@ -34,6 +34,7 @@
  * No heap, no statics.
  */
 #define GBML1_MAX_MAPS   256u    /* map ids are one byte */
+#define GBML1_PANEL_MIN_CAP 14700u  /* B533 C1: the smallest arena the Gen-1 map panel may lend; host-pinned for Red and Yellow, compile-pinned in pdna_gbmap.c */
 #define GBML1_MIN_ROWS   768u    /* the shared-flag tally borrows lrows+idx: 2 x 768 x 2 B >= GBML1_TALLY */
 #define GBML1_FS_EVENT        0u
 #define GBML1_FS_TOGGLE       1u

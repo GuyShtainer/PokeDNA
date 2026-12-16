@@ -184,8 +184,11 @@ typedef struct {
 } GbMapState;
 /* P472-Z1-B: the whole Gen-1 map screen in the arena tail: shell (3,072 B measured for both gens), the tile cache / locate scratch
  * (4,096), the marker table, then the zoom data. */
-_Static_assert(3072u + MAPTILE_CACHE_BYTES + 4u + sizeof(GbMkBuf) + 4u + GBMAP_ZOOM_TAIL_BYTES <= 23712u /* GB12_ARENA_TAIL_SLACK */,
+_Static_assert(3072u + MAPTILE_CACHE_BYTES + 4u + sizeof(GbMkBuf) + 4u + GBMAP_ZOOM_TAIL_BYTES <= GB12_ARENA_TAIL_SLACK,
                "the Gen-1 map screen no longer fits the arena tail");
+/* B533 C1: what the panel's lists get = the slack minus the lend offset (gbmap1_open's own expression); it must stay above the floor the host pins. */
+#define GBMAP1_LEND_OFF ((((((3072u + (ROM_GBMAP_SCRATCH_MIN > MAPTILE_CACHE_BYTES ? ROM_GBMAP_SCRATCH_MIN : MAPTILE_CACHE_BYTES)) + 3u) & ~3u) + GBMAP_VB_CELLS + 3u) & ~3u) + (uint32_t)sizeof(GbMkBuf))
+_Static_assert(GB12_ARENA_TAIL_SLACK - GBMAP1_LEND_OFF >= GBML1_PANEL_MIN_CAP, "B533 C1: the Gen-1 map panel's lists must fit every Gen-1 ROM");
 
 /* Read the bw*bh block ids for the CURRENT viewport into st->block_ids
  * (out-of-map positions get block id 0xFF, which never decodes -- the

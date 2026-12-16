@@ -20,7 +20,7 @@
  * asks before every switch). Row fields: map = index in the map table; flag = the save flag; id = item / (trainer
  * group << 8 | trainer id) / 0; idx = the object (bg event) index; shared = how many OTHER rows carry the flag.
  *
- * Buffer layout (4-aligned, from gbml2_layout): rows | maps | lrows (u16 x rowcap) | idx (u16 x rowcap) | mask.
+ * Buffer layout (4-aligned, from gbml2_layout): rows | maps | lrows (u16 x GBML2_LIST_CAP) | idx (u16 x GBML2_LIST_CAP) | mask.
  * No heap, no statics.
  */
 #define GBML2_MAX_MAPS  400u    /* Crystal holds 388 */
@@ -35,6 +35,8 @@
 #define GBML2_FRUIT_BASE (GBML2_DAILY_BASE + GBML2_DAILY_BITS)
 #define GBML2_FRUIT_BITS 32
 #define GBML2_KEYS       (GBML2_FRUIT_BASE + GBML2_FRUIT_BITS)
+#define GBML2_LIST_CAP      640u    /* B533 C1: one filtered list (lrows) and the pick index (idx); the biggest list is 404 (Crystal People) */
+#define GBML2_PANEL_MIN_CAP 15600u  /* B533 C1: the smallest arena the map panel may lend; host-pinned for Gold and Crystal */
 #define GBML2_MIN_ROWS   524u   /* the shared tally borrows lrows+idx (4 B per row) and needs GBML2_KEYS bytes */
 /* M3, MEASURED 2026-12-10: Gold's daily region is at save offset 0x27D0 (mGBA: WRAM 0xD968 poked, saved in game, the .sav changed 0x27D0).
  * 1 = a Gold/Silver DAILY row flips like Crystal's; set 0 and it only explains and refuses to flip (see gb_mlkeys.h). */
@@ -50,6 +52,7 @@ typedef struct {
   uint16_t* idx;         /* the lists screen's index buffer */
   uint8_t*  mask;        /* ML_MASK_BYTES: the visit's touched flags */
   uint16_t  rowcap;
+  uint16_t  lcap;        /* B533 C1: capacity of lrows and idx (GBML2_LIST_CAP) */
   uint16_t  mapcap;
   uint16_t  nrows, nmaps;
   uint16_t  flag_oob;    /* rows dropped: flag >= GBML2_FLAGS */
