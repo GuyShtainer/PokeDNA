@@ -807,8 +807,14 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ST_NONE_TAG         "-"      /* editor value on a box record / egg (no status field) */
 #define PDNA_SUM_ST_DX           104      /* Gen-3 SKILLS card: tag x offset on the Level row */
 #define PDNA_SUM_ST_W            34       /* its registered hit width (4 chars of the 8 px font fit) */
-#define PDNA_BOX_ST_X            4        /* box panel tag (lane C): own line at (4,138) */
-#define PDNA_BOX_ST_Y            138
+/* B541 (Guy 2026-12-16): the box panel's status tag sits ON the Lv line (4,106), right after the level text. The
+ * line is drawn in the proportional face (form c: sys8 "Lv100 M" ends at x=60, no 4-glyph tag fits after it; the
+ * proportional "Lv100 M" is 39 px, ends x=43). The tag starts PDNA_BOX_ST_GAP px after the pen and must end at or
+ * before PDNA_BOX_ST_EDGE (the panel edge, PANEL_W 76 less 2). */
+#define PDNA_BOX_LV_X            4
+#define PDNA_BOX_LV_Y            106
+#define PDNA_BOX_ST_GAP          4
+#define PDNA_BOX_ST_EDGE         74
 #define PDNA_EDIT_RIB_COOL_LBL   "Cool Ribbon"
 #define PDNA_EDIT_RIB_BEAUTY_LBL "Beauty Ribbon"
 #define PDNA_EDIT_RIB_CUTE_LBL   "Cute Ribbon"

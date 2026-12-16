@@ -38,6 +38,7 @@
 #include <string.h>
 
 #include "ui_font.h"
+#include "status_cond.h"
 #include "savefile.h"      /* SF_ALIAS_STR (P8 4330) */
 #include "ui_layout.h"     /* UI_SCR_W, UI_FOOTER_Y, ui_popup_fit — as shipped */
 #include "umode.h"         /* B540: the undo mode's own strings (macros only) */
@@ -936,10 +937,26 @@ int main(void) {
    * real function still covers both screens. */
   for (int f = 0; f < GBE_NUM; f++) T(gbe_label(f), PDNA_EDIT_LBL_X);
 
-  /* B525 lane C: the box panel's status tag (4 glyphs, "SLP7" is the widest) sits at PDNA_BOX_ST_X on a line of its
-   * own at y=138 and must stop left of the held-item icon column (icon x = PANEL_W - 28; PANEL_W is 76, pdna_box.c:80). */
-  chkv("box panel status tag clears the item icon column",
-       4 * UI_SYS8_W + PDNA_BOX_ST_X, 76 /* PANEL_W */ - 28);
+  /* B541: the box panel's status tag sits on the Lv line, in the proportional face, PDNA_BOX_ST_GAP px after the level
+   * text ("Lv100 M" at its widest) and must end at or before PDNA_BOX_ST_EDGE. Every sc_tag output (all three gens,
+   * every state incl. FNT) is measured against both genders; the gap must stay >= 2 px. */
+  {
+    int worst = 0;
+    static const char* const GEN[] = { " M", " F" };
+    for (int g = 0; g < 2; g++) {
+      char lv[16]; snprintf(lv, sizeof lv, "Lv100%s", GEN[g]);
+      for (int gen = 1; gen <= 3; gen++)
+        for (int st = 0; st < 256; st++)
+          for (int hp = 0; hp < 2; hp++) {
+            char tag[SC_TAG_MAX + 4];
+            if (!sc_tag(gen, (uint8_t)st, (uint16_t)hp, tag, (int)sizeof tag)) continue;
+            int end = PDNA_BOX_LV_X + pwidth(lv) + PDNA_BOX_ST_GAP + pwidth(tag);
+            if (end > worst) worst = end;
+          }
+    }
+    chkv("box panel status tag (Lv100 + gender + widest tag) ends inside the panel edge", worst, PDNA_BOX_ST_EDGE);
+    chkv_min("box panel status tag keeps a >= 2 px gap after the level text", PDNA_BOX_ST_GAP, 2);
+  }
 
   T(PDNA_GBSUM_VIEW_CHIP, 4);
   T(PDNA_GBSUM_EDIT_CHIP, 8);

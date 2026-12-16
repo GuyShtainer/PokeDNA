@@ -601,7 +601,7 @@ static void draw_left(const PkMon* p) {
   ui_ptext_fit(4, 96, TW, UI_TEXT,
                p->nickname[0] ? p->nickname : pk_species_name(p->species));
   siprintf(buf, "Lv%u%s", (unsigned)p->level, gender_str(p->gender));
-  ui_text(4, 106, UI_TEXT, buf);
+  const int lv_end = ui_ptext(PDNA_BOX_LV_X, PDNA_BOX_LV_Y, UI_TEXT, buf);   /* B541: proportional, so the tag fits after it */
   ui_ptext_fit(4, 116, TW, UI_DIM, pk_species_name(p->species));
 
   /* The item icon moved UP beside its label so the NAME gets a full-width line of
@@ -623,12 +623,12 @@ static void draw_left(const PkMon* p) {
   } else {
     ui_ptext(4, 150, UI_DIM, "-");
   }
-  /* B525: the status tag on its own line between the Item label and the item name. Gen-3 party mons carry the
+  /* B525/B541: the status tag on the Lv line, right after the level text. Gen-3 party mons carry the
    * live HP at +0x56 (FNT outranks every ailment); a Game Boy / box cell passes 1: the stored ailment only. */
   {
     const uint16_t hp = (p->isParty && p->raw) ? box_hp_le(p->raw + 0x56) : 1u;
     (void)sc_tag(3, p->status, hp, buf, (int)sizeof buf);
-    if (p->status != 0 || hp == 0) ui_text(PDNA_BOX_ST_X, PDNA_BOX_ST_Y, UI_WARN, buf);   /* never "OK" */
+    if (p->status != 0 || hp == 0) ui_ptext(lv_end + PDNA_BOX_ST_GAP, PDNA_BOX_LV_Y, UI_WARN, buf);   /* never "OK" */
   }
 }
 
