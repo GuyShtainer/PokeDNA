@@ -22,6 +22,7 @@
 #include "gen3_places.h"   /* g3_region_of / g3_region_name for the Region row */
 #include "gen3_box.h"      /* pk_resolve */
 #include "data_tables.h"
+#include "status_cond.h"   /* B525: card_skills status tag */
 #include "pdna_edit.h"   /* F_*, em_field_press / em_field_adjust */
 #include "mon_front.h"
 #include "mon_back.h"
@@ -505,7 +506,16 @@ static void card_skills(const PkMon* p, uint16_t hp) {
   int x = 98, y = 14; char b[48];
   ui_text(x, y, C_HDR, "SKILLS"); y += 11;
   ui_text(x, y, C_KEY, "Level"); reg(F_LEVEL, x + 60, y, 40);
-  siprintf(b, "%u", (unsigned)p->level); ui_text(x + 60, y, C_VAL, b); y += 9;
+  siprintf(b, "%u", (unsigned)p->level); ui_text(x + 60, y, C_VAL, b);
+  /* B525: the status tag on the Level row, party only (a box record / egg has none). Registered
+   * right after Level, so the cursor walks Level -> Status -> Item (the F_CURHP guard below). */
+  if (hp != 0xFFFFu && !p->isEgg) {
+    char st_[SC_TAG_MAX + 4];
+    reg(F_STATUS, x + PDNA_SUM_ST_DX, y, PDNA_SUM_ST_W);
+    (void)sc_tag(3, p->status, hp, st_, (int)sizeof st_);
+    ui_text(x + PDNA_SUM_ST_DX, y, (p->status == 0 && hp != 0) ? UI_OK : UI_WARN, st_);
+  }
+  y += 9;
   ui_text(x, y, C_KEY, "Item"); reg(F_ITEM, x + 60, y, 76);
   { char it_[48];
     if (p->heldItem) pk_item_label(p->heldItem, it_, sizeof it_); else strcpy(it_, "none");
@@ -1363,17 +1373,17 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
          * both sitting on screen with nothing able to heal them. Invalidate by hand. */
         if (g_slot[fsel].field == F_SUM_REROLL) { if (do_reroll(&e, &cur)) dirty = true;
                                                   pv.valid = false; }
-        else { em_field_press(g_slot[fsel].field, &e, &cur); em_preview(&e, &cur); pk_resolve(&cur); dirty = true; }
+        else { uint8_t st0 = em_get_status(&e); em_field_press(g_slot[fsel].field, &e, &cur); em_preview(&e, &cur); pk_resolve(&cur); if (g_slot[fsel].field != F_STATUS || em_get_status(&e) != st0) dirty = true; }
       }
       else if (g_nslot && (k & KEY_LEFT)) {
         if (g_slot[fsel].field == F_SUM_REROLL) {
           if ((fresh & KEY_LEFT) && do_history(&e, &cur, -1)) dirty = true;
-        } else { em_field_adjust(g_slot[fsel].field, -1, false, &e, &cur); em_preview(&e, &cur); pk_resolve(&cur); dirty = true; }
+        } else { uint8_t st0 = em_get_status(&e); em_field_adjust(g_slot[fsel].field, -1, false, &e, &cur); em_preview(&e, &cur); pk_resolve(&cur); if (g_slot[fsel].field != F_STATUS || em_get_status(&e) != st0) dirty = true; }
       }
       else if (g_nslot && (k & KEY_RIGHT)) {
         if (g_slot[fsel].field == F_SUM_REROLL) {
           if ((fresh & KEY_RIGHT) && do_history(&e, &cur, +1)) dirty = true;
-        } else { em_field_adjust(g_slot[fsel].field, +1, false, &e, &cur); em_preview(&e, &cur); pk_resolve(&cur); dirty = true; }
+        } else { uint8_t st0 = em_get_status(&e); em_field_adjust(g_slot[fsel].field, +1, false, &e, &cur); em_preview(&e, &cur); pk_resolve(&cur); if (g_slot[fsel].field != F_STATUS || em_get_status(&e) != st0) dirty = true; }
       }
       else if (k & KEY_UP)   { if (g_nslot) fsel = (fsel > 0) ? fsel - 1 : g_nslot - 1; }
       else if (k & KEY_DOWN) { if (g_nslot) fsel = (fsel + 1) % g_nslot; }

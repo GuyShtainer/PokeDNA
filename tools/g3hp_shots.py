@@ -46,8 +46,8 @@ def main() -> int:
     s.tap("A", settle=big)                       # A in VIEW -> editing
     s.tap("R", settle=big)                       # INFO -> SKILLS
     s.shot("01_skills_edit", "SKILLS card, EDIT mode, cursor on slot 0 (Level)")
-    for _ in range(3):
-        s.tap("DOWN", settle=big)                # Level -> Item -> Friend -> HP cur/max
+    for _ in range(4):
+        s.tap("DOWN", settle=big)                # Level -> Status -> Item -> Friend -> HP cur/max (B525)
     s.shot("02_curhp_selected", "cursor on HP cur/max slot")
     s.tap("A", settle=big)
     f3 = s.shot("03_A_fainted", "A on cur/max: full -> 0", allow_same=False,
