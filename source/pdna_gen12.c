@@ -415,7 +415,7 @@ uint8_t* pdna_gen12_page(Gb12Mount* m, int box) {
    * the page-in has to be a pure function of the box — never of whatever the buffer
    * happened to hold before, which is the property the determinism test pins. */
   memset(m->recs, 0, GB12_RECS_BYTES);
-  for (int s = 0; s < GB12_SLOTS; s++) { m->reason[s] = (uint8_t)GB12_ERR_EMPTY; m->item[s] = 0; m->status[s] = 0; }
+  for (int s = 0; s < GB12_SLOTS; s++) { m->reason[s] = (uint8_t)GB12_ERR_EMPTY; m->status[s] = 0; m->item[s] = 0; }
   m->loaded = box;                           /* set even if the read fails: an unreadable
                                               * box shows as empty, not as stale contents */
   int cap = 0, count = 0;
