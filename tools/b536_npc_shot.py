@@ -9,7 +9,7 @@ the engine's object-struct table (wObjectStructs 0xd1fd, 13 x 0x28 bytes, byte 0
 index; pokegold.sym) is read back: slot 0 is the player, any other slot with a sprite id is a spawned NPC.
 
     PDNA_TOOLKIT=<gba-toolkit> /usr/local/bin/python3 tools/b536_npc_shot.py [OUTDIR]   (default <main>/tmp/b536-pins-out/npc)
-Output frames are retail art: they live under tmp/, never in the repo.  Exit 1 when no NPC struct is live."""
+Output frames are retail art: they live under tmp/, never in the repo.  Exit 1 unless the lab's SCIENTIST (0x3c) and POKE_BALL (0x54) sprites are live in wObjectStructs."""
 from __future__ import annotations
 
 import json
@@ -48,7 +48,10 @@ def main() -> int:
     print("object structs (slot, sprite, map-object idx):", live)
     npcs = [t for t in live if t[0] != 0]
     print("NPC structs live:", len(npcs))
-    return 0 if rep.get("verdict") == "accept" and len(npcs) >= 2 else 1
+    sprites = {t[1] for t in npcs}
+    # oracle (pokegold sprite_constants.asm, facts only): SPRITE_SCIENTIST 0x3c = the aide, SPRITE_POKE_BALL 0x54 = a starter ball
+    print("expect sprites {0x3c scientist, 0x54 poke ball} live:", {0x3C, 0x54} <= sprites)
+    return 0 if rep.get("verdict") == "accept" and {0x3C, 0x54} <= sprites else 1
 
 
 if __name__ == "__main__":
