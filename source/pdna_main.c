@@ -138,6 +138,7 @@ _Static_assert(ART_ICONS_ROW_BYTES <= SF_STREAM_CHUNK_MAX, "icon extraction stre
 #include "pdna_layout.h"   /* screen geometry + fixed strings, shared with the host text-fit test */
 #include "nav_avail.h"     /* BACKLOG #58: per-row nav availability + honest messages */
 #include "pdna_deliver.h"  /* P471 H2: deliver_waiting */
+#include "status_cond.h"   /* B525: party screen status tag */
 
 /* PDNA_DIR itself now lives in pdna_app.h (S5-B review fix #10: shared, not re-defined
  * per file) -- pdna_app.h is included above, before this point. */
@@ -5576,9 +5577,15 @@ static void party_draw_name_level(int i, const PkMon* p) {
    * narrower party typeface, not more kerning (delta is capped at 1 and must stay
    * there), and is a separate job. */
   ui_ptext_fit_shadow_tight(x + ndx, y + ndy, nw, UI_TEXT, UI_PTY_TEXT_SHADOW, nm);
-  char lvl[8]; siprintf(lvl, PDNA_PTY_LVL_FMT, (unsigned)p->level);
+  char lvl[8];
+  /* B525: a non-OK status tag (FNT included, from the record's own HP @0x56 as the HP fields
+   * read it) stands where "Lv%u" would, in UI_WARN, as retail's party menu does. */
+  uint16_t shp = p->raw ? (uint16_t)(p->raw[0x56] | ((uint16_t)p->raw[0x57] << 8)) : 1u;
+  bool shown = !p->isEgg && sc_tag(3, p->status, shp, lvl, (int)sizeof lvl) != 0 && (shp == 0 || p->status != 0);
+  u16 lvcol = shown ? UI_WARN : UI_TEXT;
+  if (!shown) siprintf(lvl, PDNA_PTY_LVL_FMT, (unsigned)p->level);
   int lvdy = isbox ? PDNA_PTY_BOX_LVL_DY : PDNA_PTY_LVL_DY;
-  ui_ptext_shadow(x + ndx, y + lvdy, UI_TEXT, UI_PTY_TEXT_SHADOW, lvl);
+  ui_ptext_shadow(x + ndx, y + lvdy, lvcol, UI_PTY_TEXT_SHADOW, lvl);
 }
 
 /* Just the "HP" label text — the ONE piece of party_draw_hp_fields (below) that the
