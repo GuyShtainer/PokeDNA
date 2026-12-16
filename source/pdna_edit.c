@@ -29,11 +29,12 @@
 #include "pdna_pick.h"
 #include "pdna_layout.h"   /* labels/geometry shared with tests/host_textfit_test.c */
 #include "snd.h"
+#include "status_cond.h"   /* B525: F_STATUS tag / step / press */
 #include "log.h"           /* BACKLOG #217: log the noop-write refusal below */
 
 static const char* const FLABEL[F_NUM] = {
   "Species", "Nickname", "Level", "Nature", "Ability", "Shiny", "Gender",
-  "Item", "Friendship", "Cur HP",
+  "Item", "Friendship", "Cur HP", PDNA_EDIT_LBL_STATUS,
   "IV HP", "IV Atk", "IV Def", "IV Spe", "IV SpA", "IV SpD",
   "EV HP", "EV Atk", "EV Def", "EV Spe", "EV SpA", "EV SpD",
   "Move 1", "Move 2", "Move 3", "Move 4",
@@ -100,6 +101,10 @@ static void field_value(int f, const PkMon* c, uint16_t hp, char* buf) {
     case F_CURHP:
       if (hp == 0xFFFFu) { buf[0] = '-'; buf[1] = 0; }          /* a box record stores none */
       else siprintf(buf, "%u/%u", (unsigned)hp, (unsigned)c->stats[PK_HP]);
+      break;
+    case F_STATUS:                                                  /* B525 */
+      if (hp == 0xFFFFu || c->isEgg) { buf[0] = '-'; buf[1] = 0; }  /* box record / egg: none */
+      else (void)sc_tag(3, c->status, hp, buf, 8);                  /* "FNT" at HP 0 */
       break;
     case F_IV0: case F_IV1: case F_IV2: case F_IV3: case F_IV4: case F_IV5:
       siprintf(buf, "%u", (unsigned)c->ivs[f - F_IV0]); break;
@@ -325,6 +330,7 @@ void em_field_adjust(int f, int dir, bool big, EditMon* e, const PkMon* c) {
     case F_CURHP:   if (em_get_curhp(e) != 0xFFFFu)
                       em_set_curhp(e, (uint16_t)(big ? (dir > 0 ? c->stats[PK_HP] : 0)
                                                      : clampi((int)em_get_curhp(e) + dir, 0, c->stats[PK_HP]))); break;
+    case F_STATUS:  (void)em_set_status(e, sc_step(3, em_get_status(e), dir)); break;   /* refusals leave e as is */
     case F_ITEM:    em_set_item(e, clampi(c->heldItem + dir * (big ? 10 : 1), 0, 65535)); break;
     case F_ABILITY: em_set_ability(e, c->abilityNum ^ 1); break;
     case F_NATURE:  reroll_to(e, c, (c->nature + (dir > 0 ? 1 : 24)) % 25,
@@ -442,6 +448,7 @@ void em_field_press(int f, EditMon* e, const PkMon* c) {
     case F_CURHP:   if (em_get_curhp(e) != 0xFFFFu)                                 /* full <-> fainted */
                       em_set_curhp(e, em_get_curhp(e) == c->stats[PK_HP] ? 0 : c->stats[PK_HP]);
                     break;
+    case F_STATUS:  (void)em_set_status(e, sc_press(em_get_status(e))); break;           /* OK <-> PSN */
     case F_IV0: case F_IV1: case F_IV2: case F_IV3: case F_IV4: case F_IV5:
       em_set_iv(e, f - F_IV0, c->ivs[f - F_IV0] == 31 ? 0 : 31); break;             /* 0 <-> max */
     case F_EV0: case F_EV1: case F_EV2: case F_EV3: case F_EV4: case F_EV5: {
