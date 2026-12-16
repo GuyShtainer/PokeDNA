@@ -31,7 +31,7 @@ import pdna_states as ps  # noqa: E402
 
 WARN_RGB = (255, 148, 24)        # UI_WARN = RGB15(31, 18, 3)
 LV_Y = 106                       # PDNA_BOX_LV_Y: the tag shares the Lv line (B541)
-TAG_X = (44, 74)                 # starts after the proportional level text (>= x43+gap), ends <= PDNA_BOX_ST_EDGE
+TAG_X = (30, 74)                 # starts after the proportional level text (>= x43+gap), ends <= PDNA_BOX_ST_EDGE
 OLD_Y = 138                      # the retired own row: must stay empty
 SET = "status"
 ROMS = pdna_paths.roms_dir()
