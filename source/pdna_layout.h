@@ -802,6 +802,13 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_EDIT_MAXPP_LBL(n)  "Max PP " #n
 #define PDNA_EDIT_REGION_LBL    "Region"
 /* Contest ribbon rank rows (BACKLOG #60) — the longest labels the field list has: */
+/* B525 status condition (source/status_cond.h): one short-tag form in every view. */
+#define PDNA_EDIT_LBL_STATUS     "Status"
+#define PDNA_ST_NONE_TAG         "-"      /* editor value on a box record / egg (no status field) */
+#define PDNA_SUM_ST_DX           104      /* Gen-3 SKILLS card: tag x offset on the Level row */
+#define PDNA_SUM_ST_W            34       /* its registered hit width (4 chars of the 8 px font fit) */
+#define PDNA_BOX_ST_X            4        /* box panel tag (lane C): own line at (4,138) */
+#define PDNA_BOX_ST_Y            138
 #define PDNA_EDIT_RIB_COOL_LBL   "Cool Ribbon"
 #define PDNA_EDIT_RIB_BEAUTY_LBL "Beauty Ribbon"
 #define PDNA_EDIT_RIB_CUTE_LBL   "Cute Ribbon"
@@ -1227,8 +1234,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
                                               * (gb_editor.c's gbe_label_of: "Egg
                                               * cycles" there) — 5 cols, inside the
                                               * 52 px label column */
-#define PDNA_GBSUM_LBL_STATUS  "Status"      /* Gen 1 only — see gb_edit.h, no Gen-2
-                                              * status getter exists */
+#define PDNA_GBSUM_LBL_STATUS  "Status"      /* Gen 1 box + party, Gen 2 party only
+                                              * (B525: status_cond.h tags, one form) */
 #define PDNA_GBSUM_LBL_PKRS    "PKRS"        /* Gen 2 only */
 /* OT/Item/Level/Nickname values go through the shared field_row() -> gbe_value()
  * path (gb_editor.c's own formatting: plain decimal, "None" for no held item),
