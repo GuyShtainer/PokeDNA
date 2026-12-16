@@ -936,6 +936,11 @@ int main(void) {
    * real function still covers both screens. */
   for (int f = 0; f < GBE_NUM; f++) T(gbe_label(f), PDNA_EDIT_LBL_X);
 
+  /* B525 lane C: the box panel's status tag (4 glyphs, "SLP7" is the widest) sits at PDNA_BOX_ST_X on a line of its
+   * own at y=138 and must stop left of the held-item icon column (icon x = PANEL_W - 28; PANEL_W is 76, pdna_box.c:80). */
+  chkv("box panel status tag clears the item icon column",
+       4 * UI_SYS8_W + PDNA_BOX_ST_X, 76 /* PANEL_W */ - 28);
+
   T(PDNA_GBSUM_VIEW_CHIP, 4);
   T(PDNA_GBSUM_EDIT_CHIP, 8);
   T(PDNA_GBSUM_NEW_CHIP,  12);   /* BACKLOG #50 UX-parity: x=12, same as pdna_summary.c's own Gen-3 "NEW" chip */
