@@ -27,6 +27,7 @@ enum {
   GBE_NICK = 0, GBE_OT, GBE_OTID, GBE_LEVEL,
   GBE_ITEM, GBE_FRIEND,                          /* Gen 2 only                          */
   GBE_CURHP,                                     /* current HP; PARTY records only (#231) */
+  GBE_STATUS,                                    /* B525 status condition; hidden on a Gen-2 box record / egg */
   GBE_MV0, GBE_MV1, GBE_MV2, GBE_MV3,
   GBE_PPU0, GBE_PPU1, GBE_PPU2, GBE_PPU3,        /* PP Ups per move (0..3)              */
   GBE_PP0, GBE_PP1, GBE_PP2, GBE_PP3,            /* current PP                          */

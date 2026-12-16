@@ -4,6 +4,8 @@
 
 #include "gb_editor.h"
 #include "data_tables.h"   /* pk_species_name, pk_move_name */
+#include "status_cond.h"   /* B525: sc_tag / sc_step / sc_press */
+#include "pdna_layout.h"   /* PDNA_EDIT_LBL_STATUS */
 #include "gb_item_names.h"   /* gb_item_label, GBIN_GEN2 -- #340a: the Item row shows the name the picker shows */
 
 /* ---- tiny text helpers (no stdio: this file dual-compiles into the GBA image) --- */
@@ -25,7 +27,7 @@ static void put_uint(char* dst, int cap, int* pos, unsigned v) {
 
 static const char* const LABEL[GBE_NUM] = {
   "Nickname", "OT Name", "OT ID", "Level",
-  "Item", "Friendship", "Cur HP",
+  "Item", "Friendship", "Cur HP", PDNA_EDIT_LBL_STATUS,
   "Move 1", "Move 2", "Move 3", "Move 4",
   "Max PP 1", "Max PP 2", "Max PP 3", "Max PP 4",
   "PP 1", "PP 2", "PP 3", "PP 4",
@@ -56,12 +58,16 @@ bool gbe_has_gender_row(const GbEditMon* e) {
   return ratio != 0x00u && ratio != 0xFEu && ratio != 0xFFu;
 }
 
+/* status_cond.h generation number for a record (1 = Gen 1, 2 = Gen 2). */
+static int gbe_sc_gen(const GbEditMon* e) { return e->gen == GB_GEN1 ? 1 : 2; }
+
 int gbe_fields(const GbEditMon* e, uint8_t out[GBE_NUM]) {
   int n = 0;
   if (!e || !out) return 0;
   for (int f = 0; f < GBE_NUM; f++) {
     if ((f == GBE_ITEM || f == GBE_FRIEND) && e->gen != GB_GEN2) continue;
     if (f == GBE_CURHP && !e->is_party) continue;   /* box records: no HP row (#231) */
+    if (f == GBE_STATUS && !gb_status_shown(e)) continue;   /* Gen-2 box record, egg (B525) */
     if (f == GBE_GENDER && !gbe_has_gender_row(e)) continue;
     /* BACKLOG #95: SHINY/EGG/MET* are Gen 2 only, same as ITEM/FRIEND above --
      * none of the four MET rows has a Gen-1 equivalent (gb_set_caught refuses a
@@ -137,6 +143,12 @@ void gbe_value(const GbEditMon* e, int f, char* out, int cap) {
     case GBE_CURHP:
       put_uint(out, cap, &pos, gb_get_current_hp(e)); put_ch(out, cap, &pos, '/');
       put_uint(out, cap, &pos, gb_get_stat(e, GB_HP)); return;
+    case GBE_STATUS: {                      /* "FNT" at party HP 0, else the sc_tag text */
+      uint16_t hp = e->is_party ? gb_get_current_hp(e) : 1;
+      char tag[SC_TAG_MAX];
+      (void)sc_tag(gbe_sc_gen(e), gb_get_status(e), hp, tag, (int)sizeof tag);
+      put_str(out, cap, &pos, tag); return;
+    }
     case GBE_GENDER: {
       GbDvEffects fx;
       gb_dv_effects_of(e, &fx);
@@ -358,6 +370,11 @@ bool gbe_adjust(GbEditMon* e, int f, int dir, bool big) {
       if (v == gb_get_current_hp(e)) return false;
       return gb_set_current_hp(e, (uint16_t)v);
     }
+    case GBE_STATUS: {                      /* LEFT/RIGHT walk sc_step; refused set = no dirty */
+      uint8_t cur = gb_get_status(e), nx = sc_step(gbe_sc_gen(e), cur, dir);
+      if (nx == cur) return false;
+      return gb_set_status(e, nx);
+    }
     case GBE_GENDER: return gbe_flip_gender(e);
     case GBE_SHINY:  return gbe_flip_shiny(e);
     case GBE_EGG:    return gb_set_egg(e, !gb_is_egg(e));
@@ -442,6 +459,11 @@ bool gbe_press(GbEditMon* e, int f) {
       (void)gbe_settle_stats(e);            /* edit against the FRESH max, never a stale one */
       uint16_t mx = gb_get_stat(e, GB_HP);
       return gb_set_current_hp(e, gb_get_current_hp(e) == mx ? 0 : mx);
+    }
+    case GBE_STATUS: {                      /* A: ailment -> OK, OK -> PSN */
+      uint8_t cur = gb_get_status(e), nx = sc_press(cur);
+      if (nx == cur) return false;
+      return gb_set_status(e, nx);
     }
     case GBE_GENDER: return gbe_flip_gender(e);
     case GBE_SHINY:  return gbe_flip_shiny(e);

@@ -1,4 +1,4 @@
-/* source/gb_editor.c — the GB mon editor's FIELD MODEL — under test.
+/* source/status_cond.c source/gb_editor.c — the GB mon editor's FIELD MODEL — under test.
  *
  *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gbeditor_test.c \
  *      source/gb_editor.c source/gb_item_names.c source/gb_session.c source/gb_edit.c source/gen1_save.c \
@@ -146,6 +146,7 @@ static void one_slot(GbSession* s, int box, int slot) {
    * Gold/Silver mount (review C1 above). */
   int expect_full = s->gen == GB_GEN2 ? GBE_NUM : GBE_NUM - 9;
   if (!e.is_party) expect_full -= 1;                       /* BACKLOG #231: Cur HP is party-only */
+  if (s->gen == GB_GEN2 && (!e.is_party || gb_is_egg(&e))) expect_full -= 1;   /* B525: Status is party-only in Gen 2, never on an egg */
   if (s->gen == GB_GEN2 && !gbe_has_gender_row(&e)) expect_full -= 1;
   if (s->gen == GB_GEN2 && !e.has_caught) expect_full -= 4;
   CHECK(n == expect_full, "Gen 1 hides the Gen-2 rows; Gen 2 hides Gender/Met where there is none");
@@ -629,6 +630,42 @@ static void test_curhp(void) {
   CHECK(g_hp_slots > 0, "at least one party slot was exercised");
 }
 
+/* B525 test 8: the Status row is shown for a Gen-1 box record and a Gen-2 party record, hidden
+ * for a Gen-2 box record and for a Gen-2 party egg (F10); it edits through gbe_adjust/gbe_press. */
+static bool has_row(const GbEditMon* e, int f) {
+  uint8_t rows[GBE_NUM]; int n = gbe_fields(e, rows);
+  for (int k = 0; k < n; k++) if (rows[k] == f) return true;
+  return false;
+}
+static void test_status_rows(void) {
+  uint32_t len = 0; GbSession s; GbEditMon e;
+  printf("\n== Status row (B525) ==\n");
+  CHECK(gbe_kind(GBE_STATUS) == GBE_K_NUM, "Status is a numeric row");
+  CHECK(strcmp(gbe_label(GBE_STATUS), "Status") == 0, "label");
+  if (load_file("Red.sav", &len) && gbs_open(&s, g_img, len, g_scratch, sizeof g_scratch) == GBS_OK
+      && gbs_load_list(&s, 1, g_list) == GBS_OK && gb_load(&e, s.gen, g_list, 1, 1)) {
+    char v[16];
+    CHECK(has_row(&e, GBE_STATUS), "shown for a Red box record");
+    gbe_value(&e, GBE_STATUS, v, sizeof v);
+    CHECK(strcmp(v, "FRZ") == 0, "Red box 2 idx1 reads FRZ");
+    CHECK(gbe_press(&e, GBE_STATUS) && gb_get_status(&e) == 0, "A: ailment -> OK");
+    gbe_value(&e, GBE_STATUS, v, sizeof v);
+    CHECK(strcmp(v, "OK") == 0, "value reads OK");
+    CHECK(gbe_press(&e, GBE_STATUS) && gb_get_status(&e) == 0x08, "A: OK -> PSN");
+    CHECK(gbe_adjust(&e, GBE_STATUS, +1, false) && gb_get_status(&e) == 0x10, "RIGHT: PSN -> BRN (Gen 1/2 has no TOX)");
+  } else CHECK(0, "Red box 2 idx1 loads");
+  if (load_file("Gold.sav", &len) && gbs_open(&s, g_img, len, g_scratch, sizeof g_scratch) == GBS_OK) {
+    int pb = gbs_party_box(&s);
+    CHECK(gbs_load_list(&s, pb, g_list) == GBS_OK && gb_load(&e, s.gen, g_list, pb, 0), "Gold party idx0 loads");
+    CHECK(has_row(&e, GBE_STATUS), "shown for a Gold party record");
+    { GbEditMon egg = e;
+      CHECK(gb_set_egg(&egg, true), "Gold party idx0 becomes an egg");
+      CHECK(!has_row(&egg, GBE_STATUS), "hidden for the egg copy (F10)"); }
+    CHECK(gbs_load_list(&s, 0, g_list) == GBS_OK && gb_load(&e, s.gen, g_list, 0, 0), "Gold box 1 idx0 loads");
+    CHECK(!has_row(&e, GBE_STATUS), "hidden for a Gold box record");
+  } else CHECK(0, "Gold.sav opens");
+}
+
 int main(void) {
   one_save("Red.sav",     GB_GEN1);
   one_save("Yellow.sav",  GB_GEN1);
@@ -639,6 +676,7 @@ int main(void) {
   test_gender();
   test_shiny();
   test_curhp();
+  test_status_rows();
   printf("\n%d slots, %d rows, %d mutations; %d checks, %d failed\n",
          g_slots, g_rows, g_changes, g_check, g_fail);
   return g_fail ? 1 : 0;

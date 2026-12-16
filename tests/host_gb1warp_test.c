@@ -5,7 +5,7 @@
  * Build + run (from the repo root):
  *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gb1warp_test.c \
  *      source/gb1_warp.c source/rom_gbmap.c source/gb_session.c source/gb_fields.c \
- *      source/gb_editor.c source/gb_edit.c source/gen1_save.c source/gen1_write.c \
+ *      source/status_cond.c source/gb_editor.c source/gb_edit.c source/gen1_save.c source/gen1_write.c \
  *      source/gen2_save.c source/gen2_write.c source/data_tables.c source/gb_sprite_codec.c \
  *      source/rom_gbsprite.c source/rom_gbbase.c source/rom_gblearn.c source/gb_new_mon.c \
  *      source/gb_trainer.c source/gb_bag.c source/gb_daycare.c source/gb_clock.c source/gb_fly.c \
