@@ -1041,7 +1041,9 @@ void boxoam_enter(void) {
    * boxoam_glove_pal is the ONE place the glove palette is sourced (ROM palette,
    * verified, else the fallback). The white call goes last: it leaves
    * s_romhand_pal_ready describing bank 13, which the tile loads below pair with. */
+#if !PDNA_HAND_ART_COMPILED
   s_romhand_pal_ready = 0;
+#endif
   boxoam_glove_pal(&pal_obj_mem[PB_HANDORG * 16], 1);
   boxoam_glove_pal(&pal_obj_mem[PB_HAND * 16], 0);
   /* item-marker glyph colours: bank 13 slots 4/5 (the hand art only uses 1..3, so
