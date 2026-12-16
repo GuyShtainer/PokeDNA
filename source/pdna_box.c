@@ -23,6 +23,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "gen3_save.h"
 #include "gen3_mon.h"
 #include "gen3_box.h"
+#include "status_cond.h"    /* B525: sc_tag for the panel status line */
 #include "gen3_edit.h"      /* em_set_item: held-item moves in ITEM cursor mode */
 #include "item_home.h"      /* P471 B3: ItemHomeReq + item_give_target_ok (the give mode) */
 #include "gen3_to_gb.h"     /* P471 B3: ITEMDST_BANKMON */
@@ -244,6 +245,11 @@ static void box_decode(BoxSource* src, const uint8_t* recs, int box) {
    * address in the mounted session. A damaged stand-in (isBadEgg) names no item. */
   for (int s = 0; s < G3_BOX_SLOTS; s++)
     s_gb_item[s] = g_box[s].isBadEgg ? 0 : (bc_is_native(recs + (uint32_t)s * 80) ? bc_gb2_item(recs + (uint32_t)s * 80) : pdna_gen12_item_of(recs + (uint32_t)s * 80));
+  /* B525: a Game Boy mount's stored ailment byte (Gen 1 any slot, Gen 2 party only) rides the cell; a Gen-3 box
+   * record has none (box_decode_to left it 0), a bank/native cell is not looked up. */
+  for (int s = 0; s < G3_BOX_SLOTS; s++)
+    if (!g_box[s].isBadEgg && !bc_is_native(recs + (uint32_t)s * 80))
+      g_box[s].status = pdna_gen12_status_of(recs + (uint32_t)s * 80);
   /* THE ERA CACHE IS FILLED FROM WHAT IS ACTUALLY ON SCREEN. This is the single point
    * where the 30 displayed records change, in the PC and in the bank alike, so it is
    * the one place that can promise "the markers describe the mons you are looking at".
@@ -564,6 +570,8 @@ static void __attribute__((noinline)) draw_left_gb_item(uint8_t id) {
   ui_ptext_fit(2, 150, PANEL_W - 4, UI_TEXT, lab);
 }
 
+static uint16_t box_hp_le(const uint8_t* q) { return (uint16_t)(q[0] | ((uint16_t)q[1] << 8)); }
+
 static void draw_left(const PkMon* p) {
   const bool defer = s_hover_defer;
   if (!defer) s_hover_owed = 0;
@@ -614,6 +622,13 @@ static void draw_left(const PkMon* p) {
     draw_left_gb_item(s_gb_item[p - g_box]);          /* P460 4320: a Gen-2 mon's held item */
   } else {
     ui_ptext(4, 150, UI_DIM, "-");
+  }
+  /* B525: the status tag on its own line between the Item label and the item name. Gen-3 party mons carry the
+   * live HP at +0x56 (FNT outranks every ailment); a Game Boy / box cell passes 1: the stored ailment only. */
+  {
+    const uint16_t hp = (p->isParty && p->raw) ? box_hp_le(p->raw + 0x56) : 1u;
+    (void)sc_tag(3, p->status, hp, buf, (int)sizeof buf);
+    if (p->status != 0 || hp == 0) ui_text(PDNA_BOX_ST_X, PDNA_BOX_ST_Y, UI_WARN, buf);   /* never "OK" */
   }
 }
 
