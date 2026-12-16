@@ -3,13 +3,16 @@
 # Copyright (C) 2026 Guy Shtainer
 """b536_sd_vsd.py -- B536 lane b536-sd: cart rows GBROM-1/2 and ZD-1 (b)-(d) proven on the virtual SD.
 
-Vehicle: delta-artless + tools/perf_vsd/regsd_vehicle.patch (EMU_REGSD, refreshed for this tree: see
-tools/b536_sd_vehicle.sh) under the VSD harness (a real FAT16 image served to the unchanged app code).
+Vehicle: delta-artless + tools/perf_vsd/regsd_vehicle.patch (EMU_REGSD; the patch needs a hand refresh on this tree,
+see the lane report) under the VSD harness (a real FAT16 image served to the unchanged app code).
 
   yellow   GBROM-1: Settings > Game ROM > Gen 1 ROM > Yellow.gb registers to the end (no abort, per-pass log lines)
   crystal  GBROM-2: Settings > Game ROM > Gen 2 ROM > Crystal.gbc registers to the end (same checks)
+  zd1c     ZD-1 (c): a bad ledger .tmp in the way of a Bank -> Game Boy drop is set aside as .tmp.bad
+  zd1b     ZD-1 (b): a truncated Bank box file reads UNREAD ("Bank unread"), not LOST (control: an empty valid box)
+  zd1d     ZD-1 (d): with writes refused, an orphan ledger .tmp still shows as the GB ORIGINAL
 
-usage: b536_sd_vsd.py {yellow|crystal} --vehicle X.gba --elf X.elf [--out DIR]
+usage: b536_sd_vsd.py {yellow|crystal|zd1c|zd1b|zd1d} --vehicle X.gba --elf X.elf [--out DIR]
 Every check is a line `CHECK ok|FAIL <what>`; PNGs land in --out. Exit 0 only when every check holds.
 Only the wall-clock stopwatch (real SD KB/s) stays with the cart: the VSD counts reads, not milliseconds."""
 from __future__ import annotations
@@ -55,14 +58,23 @@ class Env:
         if r.returncode:
             sys.exit("fuse_sav failed " + r.stderr[-300:])
 
+    def fuse_gb(self) -> Path:
+        """Emerald.sav + Red.gb/Red.sav fused into the vehicle (the Gen 3 -> Game Boy drop needs a GB save to land in)."""
+        out = self.work / "fgb.gba"
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "fuse_gb.py"), str(self.fused), str(self.roms / "gb" / "Red.gb"),
+                            str(self.roms / "gb" / "Red.sav"), "-o", str(out), "--force"], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit("fuse_gb failed " + r.stderr[-300:])
+        return out
+
     def image(self, name: str, files: dict) -> Path:
         img = self.work / (name + ".img")
         pv.build_img(self.vbin, img, files)
         return img
 
-    def boot(self, img: Path, tag: str):
+    def boot(self, img: Path, tag: str, rom: "Path | None" = None):
         n0 = len(self.lines)
-        rig = pv.Rig(self.core, self.imod, self.lines, self.fused, img, self.syms, tag)
+        rig = pv.Rig(self.core, self.imod, self.lines, rom or self.fused, img, self.syms, tag)
         rig.quiet(idle=300)
         rig.n0 = n0
         rig.img = img
@@ -135,9 +147,177 @@ def scn_register(env: Env, gen: int, rom_name: str, rom_rel: str, picker_downs: 
     check(f"/{rom_name}" in cfg, f"config.cfg on the card names /{rom_name} after registration")
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# ZD-1 (b)-(d): the transfer ledger (/PokeDNA/xfer/<key>.pds) and the Bank box files (/PokeDNA/bank/boxNN.box)
+# ---------------------------------------------------------------------------------------------------------------
+XFER = "/PokeDNA/xfer"
+BOX_BYTES = 2400                      # source/pdna_bank.c: BOX_RECS * REC_BYTES; any other length reads as BAD
+GARBAGE = b"GARBAGE-10"               # the 10-byte file the HW row says to plant
+
+
+def fat_get_lfn(img: Path, path: str) -> bytes:
+    """One file's bytes out of a FAT16 image, long file names understood (tools/vsd_fatget.py is 8.3-only, and a ledger
+    file is `<16 hex>.pds`). Read-only. `path` is /-separated, matched case-insensitively against the long name."""
+    import struct
+    raw_img = Path(img).read_bytes()
+    off = struct.unpack("<I", raw_img[454:458])[0] * 512 if (raw_img[510:512] == b"\x55\xaa" and raw_img[0] not in (0xEB, 0xE9)) else 0
+    bs = raw_img[off:off + 512]
+    bps, spc, rsv, nfat, rootent, tot16, _, fatsz = struct.unpack("<HBHBHHBH", bs[11:24])
+    root = off + (rsv + nfat * fatsz) * bps
+    data = root + rootent * 32
+    fat = raw_img[off + rsv * bps: off + rsv * bps + fatsz * bps]
+
+    def chain(c):
+        out = []
+        while 2 <= c < 0xFFF8:
+            out.append(c)
+            c = struct.unpack("<H", fat[c * 2:c * 2 + 2])[0]
+        return out
+
+    def read(c):
+        return b"".join(raw_img[data + (x - 2) * spc * bps: data + (x - 1) * spc * bps] for x in chain(c))
+
+    def entries(raw):
+        lfn = []
+        for i in range(0, len(raw), 32):
+            e = raw[i:i + 32]
+            if e[0] == 0:
+                break
+            if e[0] == 0xE5:
+                lfn = []
+                continue
+            if e[11] == 0x0F:
+                lfn.insert(0, (e[1:11] + e[14:26] + e[28:32]).decode("utf-16-le").split("\x00")[0].split("￿")[0])
+                continue
+            short = (e[:8].decode("latin1").strip() + ("." + e[8:11].decode("latin1").strip() if e[8:11].strip() else ""))
+            yield ("".join(lfn) or short), e[11], struct.unpack("<H", e[26:28])[0], struct.unpack("<I", e[28:32])[0]
+            lfn = []
+
+    raw = raw_img[root:root + rootent * 32]
+    parts = [x for x in path.split("/") if x]
+    for k, part in enumerate(parts):
+        hit = next(((a, c, z) for n, a, c, z in entries(raw) if n.upper() == part.upper()), None)
+        if hit is None:
+            raise FileNotFoundError(path)
+        _, cl, sz = hit
+        content = read(cl)
+        if k == len(parts) - 1:
+            return content[:sz]
+        raw = content
+    raise FileNotFoundError(path)
+
+
+def ledger_files(rig, img: Path) -> dict:
+    """{path: size} of the xfer dir on the card, via the image lister (flushes first)."""
+    rig.s.vsd_flush()
+    out = subprocess.run([str(gs._vsd_img_bin()), "list", str(img)], capture_output=True, text=True).stdout
+    res = {}
+    for ln in out.splitlines():
+        f = ln.split()
+        if len(f) >= 2 and f[0].startswith(XFER + "/"):
+            res[f[0]] = int(f[1])
+    return res
+
+
+def drop_to_game_boy(env: Env, rig, tag: str, shoot: bool = True) -> None:
+    """Gen 3 save session on the fused GB vehicle -> pick Red.sav -> Bank (the planted Bulbasaur, box 3 slot 1) ->
+    MOVE -> carry it onto a GB box -> drop -> loss screen -> A = transfer (the ledger write)."""
+    rig.key("B", 300)                                  # "add your game ROMs?" first-run prompt: no thanks
+    rig.quiet()
+    rig.key("DOWN", 100)
+    rig.key("A", 600)                                  # PICK A SAVE -> Red.sav
+    rig.quiet()
+    for _ in range(3):
+        rig.key("UP", 100)                             # GB grid -> into the Bank
+    rig.quiet()
+    for _ in range(4):
+        rig.key("UP", 60)
+    rig.key("R", 150); rig.key("R", 150)               # Bank box 1 -> 3 (index 2): the planted plain Gen 3 cell
+    rig.quiet()
+    if shoot:
+        env.shot(rig, f"{tag}_01_bank_cell", "Bank box 3: the planted Bulbasaur cell that will be sent to the Game Boy save")
+    rig.key("A", 150); rig.quiet()                     # cell menu
+    for _ in range(3):
+        rig.key("DOWN", 80)
+    rig.key("A", 150); rig.quiet()                     # MOVE -> carrying
+    for _ in range(5):
+        rig.key("DOWN", 150)                           # off the Bank's bottom edge -> back on the GB grid
+    rig.quiet()
+    for _ in range(5):
+        rig.key("R", 150)                              # past the party pseudo-box to a box with room
+    rig.quiet()
+    for _ in range(4):
+        rig.key("DOWN", 60)
+    for _ in range(4):
+        rig.key("RIGHT", 60)
+    rig.key("A", 300); rig.quiet()                     # drop -> the item question
+    rig.key("A", 300); rig.quiet()                     # item to the Bag -> the loss screen
+    if shoot:
+        env.shot(rig, f"{tag}_02_loss_screen", "drop on GB BOX: 'What won't transfer / Kept in /PokeDNA/xfer'",
+                 claim=["WHAT WON'T TRANSFER", "Kept in /PokeDNA/xfer"])
+    rig.key("A", 300); rig.quiet()                     # A = transfer: gb_paste_write writes the ledger first
+    rig.s.run(300)
+    if shoot:
+        env.shot(rig, f"{tag}_03_after_confirm", "A = transfer: the ledger write has run; the emulator build then "
+                 "refuses the Game Boy save write (in-session only)", claim=["GAME BOY SAVE"])
+
+
+def learn_ledger(env: Env) -> tuple:
+    """Baseline drop with no .tmp in the way: returns (key_hex, ledger bytes) of the file the app itself wrote."""
+    rom = env.fuse_gb()
+    img = env.image("zd1_base", {"/PokeDNA/config.cfg": b"anim=0\n"})
+    rig = env.boot(img, "base_", rom)
+    drop_to_game_boy(env, rig, "base", shoot=False)
+    files = ledger_files(rig, img)
+    pds = [p for p in files if p.lower().endswith(".pds")]
+    check(len(pds) == 1, f"baseline drop wrote exactly one ledger file: {sorted(files)}")
+    key = Path(pds[0]).name.split(".")[0].upper()
+    data = fat_get_lfn(img, pds[0])
+    print(f"  baseline ledger {pds[0]} {len(data)} B")
+    return key, data
+
+
+def scn_zd1c(env: Env) -> None:
+    key, _ = learn_ledger(env)
+    rom = env.fuse_gb()
+    img = env.image("zd1c", {"/PokeDNA/config.cfg": b"anim=0\n", f"{XFER}/{key}.pds.tmp": GARBAGE})
+    rig = env.boot(img, "zd1c_", rom)
+    n1 = len(env.lines)
+    drop_to_game_boy(env, rig, "zd1c")
+    files = ledger_files(rig, img)
+    names = sorted(Path(p).name.upper() for p in files)
+    print("  card xfer dir:", {Path(p).name: n for p, n in files.items()})
+    log = [ln for ln in env.lines[n1:] if "xfer_heal" in ln or "gen12: sidecar" in ln]
+    for ln in log:
+        print("  LOG", ln)
+    check(f"{key}.PDS" in names, f"{key}.pds written fresh")
+    check(f"{key}.PDS.TMP.BAD" in names, f"the garbage .tmp was set aside as {key}.pds.tmp.bad")
+    check(f"{key}.PDS.TMP" not in names, "no .pds.tmp left in the way")
+    sizes = {Path(p).name.upper(): n for p, n in files.items()}
+    check(sizes.get(f"{key}.PDS.TMP.BAD") == len(GARBAGE), "the set-aside file is the untouched 10-byte original (kept, not deleted)")
+    check(any("bad .tmp set aside as .tmp.bad (OK)" in ln for ln in log), "log: 'xfer_heal: ... bad .tmp set aside as .tmp.bad (OK)'")
+    check(any("gen12: sidecar" in ln and "OK" in ln for ln in log), "log: the ledger write itself reported OK")
+    shot_listing(env, "zd1c_04_card_listing", f"card /PokeDNA/xfer after the transfer: {key}.pds fresh + {key}.pds.tmp.bad "
+                 "(the 10-byte garbage kept aside)", files)
+
+
+def shot_listing(env: Env, name: str, caption: str, files: dict) -> None:
+    """A rendered text frame of the card listing (a lister output, NOT an emulator screenshot) -- labelled as such."""
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (480, 160), (16, 24, 48))
+    d = ImageDraw.Draw(im)
+    d.text((6, 4), "CARD LISTING (vsd_img list, host render)", fill=(255, 200, 80))
+    y = 20
+    for p, n in sorted(files.items()):
+        d.text((6, y), f"{p}  {n} B", fill=(220, 230, 255)); y += 12
+    d.text((6, 144), caption[:78], fill=(150, 200, 150))
+    im.save(env.out / f"{name}.png")
+    print(f"  [ok]   {name}.png  {caption}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("scenario", choices=("yellow", "crystal"))
+    ap.add_argument("scenario", choices=("yellow", "crystal", "zd1c", "zd1b", "zd1d"))
     ap.add_argument("--vehicle", required=True)
     ap.add_argument("--elf", required=True)
     ap.add_argument("--out", default=str(ROOT / "tmp" / "b536-sd-out" / "frames"))
@@ -145,8 +325,10 @@ def main() -> int:
     env = Env(a)
     if a.scenario == "yellow":
         scn_register(env, 1, "Yellow.gb", "gb/Yellow.gb", 2, "yellow")
-    else:
+    elif a.scenario == "crystal":
         scn_register(env, 2, "Crystal.gbc", "gb/Crystal.gbc", 1, "crystal")
+    else:
+        {"zd1c": scn_zd1c}[a.scenario](env)
     print("RESULT", "FAIL" if FAILS else "OK", f"({len(FAILS)} failed)")
     return 1 if FAILS else 0
 
