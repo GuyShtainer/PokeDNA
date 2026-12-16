@@ -322,7 +322,14 @@ bool gb_set_current_hp(GbEditMon* e, uint16_t hp);
  * see source/pdna_gbsummary.c's g1_to_g3_type(). */
 uint8_t  gb_get_gen1_type1(const GbEditMon* e);
 uint8_t  gb_get_gen1_type2(const GbEditMon* e);
-uint8_t  gb_get_gen1_status(const GbEditMon* e);
+/* B525 status byte (bits: sleep 0-2, PSN 3, BRN 4, FRZ 5, PAR 6). Gen 1: byte 0x04 on any
+ * record (a boxed mon keeps it). Gen 2: party_struct byte 0x20 only (box records have no
+ * such byte; a withdraw heals). gb_status_shown = the row condition (false: Gen-2 box, egg).
+ * gb_set_status refuses (false, record untouched) when not shown, or on a party record at
+ * current HP 0 (retail never stores FNT plus an ailment). */
+bool     gb_status_shown(const GbEditMon* e);
+uint8_t  gb_get_status(const GbEditMon* e);
+bool     gb_set_status(GbEditMon* e, uint8_t st);
 /* Gen-2-only: high nibble strain, low nibble days left (0 with a strain set = immune,
  * past infection); 0 = never had it. 0 for a Gen-1 record (no such field exists there).
  * Read-only — this tree has no setter or row for it yet. */

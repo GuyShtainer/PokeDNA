@@ -458,8 +458,23 @@ uint8_t gb_get_gen1_type2(const GbEditMon* e) {
 uint8_t gb_get_pokerus(const GbEditMon* e) {
   return (e && e->gen == GB_GEN2) ? e->rec[R2_PKRS] : 0;
 }
-uint8_t gb_get_gen1_status(const GbEditMon* e) {
-  return (e && e->gen == GB_GEN1) ? e->rec[R1_STATUS] : 0;
+bool gb_status_shown(const GbEditMon* e) {
+  if (!e || !gen_ok(e->gen)) return false;
+  if (e->gen == GB_GEN1) return true;            /* a Gen-1 box record keeps its status byte */
+  return e->is_party && !gb_is_egg(e);           /* Gen 2: party_struct only, never an egg   */
+}
+uint8_t gb_get_status(const GbEditMon* e) {
+  if (!e || !gen_ok(e->gen)) return 0;
+  if (e->gen == GB_GEN1) return e->rec[R1_STATUS];
+  return e->is_party ? e->rec[R2_STATUS] : 0;
+}
+bool gb_set_status(GbEditMon* e, uint8_t st) {
+  if (!gb_status_shown(e)) return false;
+  /* a fainted mon never carries an ailment in retail (F3); a Gen-1 box record has no
+   * computed HP here, so only a party record is checked */
+  if (e->is_party && gb_get_current_hp(e) == 0) return false;
+  e->rec[e->gen == GB_GEN1 ? R1_STATUS : R2_STATUS] = st;
+  return true;
 }
 bool gb_is_egg(const GbEditMon* e) {
   return e && e->gen == GB_GEN2 && e->list_species == G2_LIST_EGG;
