@@ -89,7 +89,7 @@ DEFAULT_SCRATCH = Path("/tmp/gb_retail_gate")
 DEFAULT_VENDOR = pdna_paths.rec2mp4_vendor()
 
 SURGERY_SRCS = [
-    "tests/host_gbsurgery_tool.c", "source/gb_session.c", "source/gb_editor.c",
+    "tests/host_gbsurgery_tool.c", "source/gb_session.c", "source/status_cond.c", "source/gb_editor.c",
     "source/gb_edit.c", "source/gen1_save.c", "source/gen1_write.c",
     "source/gen2_save.c", "source/gen2_write.c", "source/data_tables.c",
     # BACKLOG #50: --op create's own dependencies (rom_gbsprite/rom_gbbase/rom_gblearn
@@ -215,6 +215,10 @@ def _teleport_expect_viewptr(width, bx, by):
 # region, same as MONEY_WRAM's own gold/crystal entries -- read_mem's svbk_ok gate
 # (already exercised by run_money_case) covers this the same way.
 HELDITEM_VALUE = 0x05        # Potion -- distinct from 0 (None) and any real party item
+# B525: the mstatus case's exact save-diff size, measured on the corpus saves: Red = status byte +
+# the one main checksum (2); Gold = status byte in the primary and its backup copy + the 2-byte
+# checksum of each copy (6). Anything else means the write touched something it should not.
+STATUS_DIFF_N = {"red": 2, "gold": 6}
 HELDITEM_WRAM = {"gold": 0xDA2B, "crystal": 0xDCE0}
 
 # gbmon lane, BACKLOG #95 review C11's own binding test: --op caught (source/gen3_to_gb.c
@@ -2835,6 +2839,47 @@ def run_helditem_case(name, info, rom, sav, work, binary, python, vendor, tally,
     tally.record("held item (BACKLOG #95 review gate)", ok, detail)
 
 
+def check_status_slot(slot_idx, nick, tag):
+    """B525 SLOT-ANCHORED status check: slot `slot_idx`'s row pair contains the retail status
+    tag (the game draws "PSN" for a stored 0x08), and the NICKNAME still leads row A -- the
+    only anchor both generations share (Gen-1 row A is "NICK...LEVEL[STATUS]", Gen-2 row A is
+    "NICK...HP/MAXHP", so the level/HP text is never matched)."""
+    def _check(rep):
+        rows = party_rows_for_slot(rep.get("party_screen"), slot_idx)
+        if rows is None:
+            return False, f"no party row pair for slot {slot_idx}"
+        joined = " ".join(rows)
+        ok = rows[0].startswith(nick) and tag in joined
+        return ok, f"slot {slot_idx} rows={rows!r} want nick={nick!r} tag={tag!r}"
+    return _check
+
+
+def run_mstatus_case(name, info, rom, sav, work, binary, python, vendor, tally, base_name,
+                     orig, slot0):
+    """B525 test 10: --op mstatus writes 0x08 (poisoned) on party slot 0 through gb_set_status and
+    the BOOTED retail game shows "PSN" on that slot's row pair, nickname unchanged. The save-file
+    diff against the original is exactly the status byte plus the checksum bytes (Gen 1: the one
+    main checksum; Gen 2: both copies' checksum words), nothing else. Red and Gold only (one game
+    per code path: Yellow shares Red's, Crystal shares Gold's)."""
+    if name not in ("red", "gold"):
+        return
+    edited = work / "mstatus.sav"
+    rc, out, err = run_surgery(binary, sav, edited, [["mstatus", "party", "0", "8"]])
+    if rc != 0:
+        tally.record("status PSN (B525)", False, f"surgery refused: {err.strip()}")
+        return
+    new = edited.read_bytes()
+    old = sav.read_bytes()
+    diff = [i for i in range(min(len(old), len(new))) if old[i] != new[i]]
+    n_ok = len(new) == len(old) and len(diff) == STATUS_DIFF_N[name]
+    tally.record("status PSN save diff (B525)", n_ok,
+                 f"{len(diff)} byte(s) differ at {[hex(i) for i in diff]} "
+                 f"(want exactly {STATUS_DIFF_N[name]}: status byte(s) + checksum byte(s))")
+    edited_case(python, vendor, work, rom, info["gen"], edited, len(orig), "mstatus",
+                ["--expect-name", base_name], tally, "status PSN (B525)",
+                extra_check=check_status_slot(0, slot0["nick"], "PSN"))
+
+
 def run_caught_case(name, info, rom, sav, work, binary, python, vendor, tally,
                     party_count0):
     """gbmon lane, BACKLOG #95 review C11's own binding test: proves --op caught's write
@@ -3023,6 +3068,11 @@ def run_game(name, info, rom, sav, scratch, binary, python, vendor, paste_rec_pa
     # ---- 2c2. BACKLOG #95 review gate case — the held-item Pokemon-setter write ----
     run_helditem_case(name, info, rom, sav, work, binary, python, vendor, tally,
                       party_count0)
+
+    # ---- 2c2b. B525 — the status byte, Red and Gold party slot 0 := PSN, booted ----
+    if party_count0 >= 1:
+        run_mstatus_case(name, info, rom, sav, work, binary, python, vendor, tally, base_name,
+                         orig, party_slots0[0])
 
     # ---- 2c3. gbmon lane, BACKLOG #95 review C11 — the caught/capture-record write,
     # gated on gb_session_is_crystal so this proves the LIVE EDITOR's own decision ----

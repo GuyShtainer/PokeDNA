@@ -10,7 +10,7 @@
  *   cc -std=c11 -Wall -Wextra -I source -I tests \
  *      tests/host_gbsurgery_tool.c \
  *      source/gb_session.c \
- *      source/gb_editor.c \
+ *      source/status_cond.c source/gb_editor.c \
  *      source/gb_edit.c \
  *      source/gen1_save.c \
  *      source/gen1_write.c \
@@ -249,7 +249,11 @@ static void usage(const char* prog) {
     "                               field on one mon (0..255). Gen 1 refused (rec+0x01\n"
     "                               is current HP there); a non-zero item on an Egg\n"
     "                               refused.\n"
-    "  --op caught BOX SLOT T:L:LOC:G\n"
+    "  --op mstatus BOX SLOT BYTE  B525: sets the status byte on one mon through\n"
+    "                               gb_set_status (Gen 1 any record, Gen 2 party\n"
+    "                               only; refused on a Gen-2 box record, an egg or a\n"
+    "                               party mon at HP 0). BYTE 0..255, e.g. 0x08 = PSN.\n"
+        "  --op caught BOX SLOT T:L:LOC:G\n"
     "                               BACKLOG #95 review gate case: writes the capture\n"
     "                               record (time/level/loc/OT-gender, each 0..255,\n"
     "                               colon-separated) through the SAME Crystal-only gate\n"
@@ -359,6 +363,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
      * lanes append here too -- keeping new entries at the tail keeps concurrent
      * additions from the other lanes a clean append-only diff instead of a conflict). */
     {"helditem", 3},   /* BACKLOG #95 review gate case: BOX SLOT ID */
+    {"mstatus", 3},    /* B525 status condition: BOX SLOT BYTE */
     {"caught", 3},     /* BACKLOG #95 review gate case: BOX SLOT time:level:loc:gender */
     {"clockclear", 0}, /* BACKLOG #86/#108: dismiss the clock-error banner */
     {"warp", 3},       /* m1 (BACKLOG #91) shot-retake gate: MAP X Y, Gen 1 only */
@@ -1757,6 +1762,26 @@ static int do_helditem(GbSession* s, int box, int slot, const char* id_tok) {
   return 0;
 }
 
+/* B525 retail case: the status byte on ONE mon (gb_set_status), box-shaped like do_helditem.
+ * The refusals (Gen-2 box record, egg, HP 0) surface as an ordinary refusal. */
+static int do_mstatus(GbSession* s, int box, int slot, const char* byte_tok) {
+  int v = resolve_uint(byte_tok, "status byte");
+  if (v < 0) return 2;
+  if (v > 255) { fprintf(stderr, "status byte must be 0..255\n"); return 2; }
+  GbsStatus ls = gbs_load_list(s, box, g_list);
+  if (ls != GBS_OK) return refuse(gbs_status_text(ls));
+  GbEditMon e;
+  if (!gb_load(&e, s->gen, g_list, box, slot))
+    return refuse("gb_load: bad box/slot for this generation");
+  if (!gb_set_status(&e, (uint8_t)v))
+    return refuse("gb_set_status refused (Gen-2 box record, an egg, or HP 0)");
+  if (!gb_commit_checked(&e, g_list, box, slot))
+    return refuse("gb_commit_checked: the write did not verify");
+  GbsStatus cs = gbs_commit_list(s, box, g_list);
+  if (cs != GBS_OK) return refuse(gbs_status_text(cs));
+  return 0;
+}
+
 /* BACKLOG #95 review gate case, gbmon C11 fix's own binding test: --op caught proves
  * the PRODUCTION wiring, not just gb_set_caught in isolation -- host_gbeditor_test.c's
  * existing coverage sets has_caught ITSELF (the review's own complaint: it could not
@@ -1868,6 +1893,12 @@ static int apply_op(GbSession* s, const Op* o) {
     int slot = resolve_slot(o->a[1]);
     if (box < 0 || slot < 0) return 2;
     return do_helditem(s, box, slot, o->a[2]);
+  }
+  if (!strcmp(o->kind, "mstatus")) {
+    int box = resolve_box(s, o->a[0]);
+    int slot = resolve_slot(o->a[1]);
+    if (box < 0 || slot < 0) return 2;
+    return do_mstatus(s, box, slot, o->a[2]);
   }
   if (!strcmp(o->kind, "caught")) {
     int box = resolve_box(s, o->a[0]);
