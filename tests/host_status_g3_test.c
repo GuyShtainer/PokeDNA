@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include "status_cond.h"
 #include "gen3_save.h"
@@ -44,6 +45,11 @@ static void test3(void) {
   Gen3SaveInfo info;
   CHECK(gen3_parse(g_save, sz, &info) && gen3_read_saveblock1(g_save, info.slot, sb1), "Sapphire parses");
   PkMon m0, m1; char tg[8];
+  for (int i = 0; i < sb1[SB1_OFF_PARTY_COUNT] && i < 6; i++) {          /* the party, for the record */
+    PkMon pm; const uint8_t* r = sb1 + SB1_OFF_PARTY + i * 100;
+    if (pk_decode_mon(r, true, &pm))
+      printf("  Sapphire party idx%d: species %u Lv%u hp %u status 0x%02x\n", i, pm.species, pm.level, (unsigned)(r[0x56] | (r[0x57] << 8)), pm.status);
+  }
   CHECK(sb1[SB1_OFF_PARTY_COUNT] >= 2, "Sapphire party has >= 2");
   CHECK(pk_decode_mon(sb1 + SB1_OFF_PARTY, true, &m0) && pk_decode_mon(sb1 + SB1_OFF_PARTY + 100, true, &m1), "decode");
   uint16_t hp0 = (uint16_t)(sb1[SB1_OFF_PARTY + 0x56] | (sb1[SB1_OFF_PARTY + 0x57] << 8));
@@ -122,6 +128,9 @@ static void test4(void) {
   }
   printf("  test 4: TOX pass differs in %d bytes, %d outside {0x50, sector sum}\n", ndiff, bad);
   CHECK(bad == 0 && ndiff >= 2, "only 0x50 and the sector sum differ");
+
+  { const char* dump = getenv("B525_TOX_OUT");        /* the retail check (test 6) boots this save */
+    if (dump) { FILE* f = fopen(dump, "wb"); if (f) { (void)fwrite(g_work, 1, sz, f); (void)fclose(f); } } }
 
   /* stale toxic counter (0x0381) must come out identical to the clean TOX save */
   static uint8_t g_stale[262144];
