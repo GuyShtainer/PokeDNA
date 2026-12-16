@@ -11,8 +11,7 @@
  * `native` also rewrites every entry as a CLAIMED NATIVE_HOME / ABROAD_G3 record (what a mon that left for another game
  * looks like to TRANSFERS: xfer_plant_entry's shape), the kind whose absence reads LOST or UNREAD (ZD-1 b).
  *
- *   cc -std=c11 -Wall -Wextra -I source tools/b536_mkledger.c source/gb_sidecar.c source/gb_edit.c ... -o b536_mkledger
- * (tools/b536_sd_vsd.py builds it with the exact line it needs.) */
+ * tools/b536_sd_vsd.py builds it (LEDGER_SRC there is the exact source list: gb_sidecar plus the save/mon/box cores). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

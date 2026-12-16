@@ -51,12 +51,36 @@ class Env:
         self.roms = pdna_paths.roms_dir()
         self.core, self.imod, self.lines = pp.load_mgba_capturing(str(pdna_paths.rec2mp4_vendor()))
         self.vbin = gs._vsd_img_bin()
-        self.syms = pv.nm_syms(Path(args.elf), ("perf_sd", "emu_fr", "emu_fb", "emu_fs"))
+        self.syms = pv.nm_syms(Path(args.elf), ("perf_sd", "emu_fr", "emu_fb", "emu_fs", "g_pc"))
+        self.vehicle = args.vehicle
         self.fused = self.work / "f.gba"
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "fuse_sav.py"), args.vehicle,
                             str(self.roms / "Emerald.sav"), "-o", str(self.fused)], capture_output=True, text=True)
         if r.returncode:
             sys.exit("fuse_sav failed " + r.stderr[-300:])
+
+    def fuse_damaged(self) -> Path:
+        """Emerald.sav with the NEWER slot's trainer/bag sector (id 1) corrupted: the app then shows the intact older copy
+        read-only ('Game loads the damaged copy'), so app_can_edit() is false for the whole session."""
+        import struct
+        sav = bytearray((self.roms / "Emerald.sav").read_bytes())
+        cnt = [struct.unpack("<I", sav[sl * 0xE000 + 0xFFC:sl * 0xE000 + 0x1000])[0] for sl in (0, 1)]
+        newer = 0 if cnt[0] >= cnt[1] else 1
+        hit = None
+        for sec in range(14):
+            o = newer * 0xE000 + sec * 0x1000
+            if struct.unpack("<H", sav[o + 0xFF4:o + 0xFF6])[0] == 1:
+                hit = o
+        sav[hit + 0x20] ^= 0xFF
+        bad = self.work / "EmeraldDamaged.sav"
+        bad.write_bytes(bytes(sav))
+        self.damaged_sav = bytes(sav)
+        out = self.work / "fdmg.gba"
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "fuse_sav.py"), self.vehicle, str(bad), "-o", str(out)],
+                           capture_output=True, text=True)
+        if r.returncode:
+            sys.exit("fuse_sav (damaged) failed " + r.stderr[-300:])
+        return out
 
     def fuse_gb(self) -> Path:
         """Emerald.sav + Red.gb/Red.sav fused into the vehicle (the Gen 3 -> Game Boy drop needs a GB save to land in)."""
@@ -72,9 +96,11 @@ class Env:
         pv.build_img(self.vbin, img, files)
         return img
 
-    def boot(self, img: Path, tag: str, rom: "Path | None" = None):
+    def boot(self, img: Path, tag: str, rom: "Path | None" = None, protect: bool = False):
         n0 = len(self.lines)
+        gs.set_default_vsd(None, protect=protect)      # protect: a write-protected volume, from the very first frame
         rig = pv.Rig(self.core, self.imod, self.lines, rom or self.fused, img, self.syms, tag)
+        gs.set_default_vsd(None)
         rig.quiet(idle=300)
         rig.n0 = n0
         rig.img = img
@@ -336,10 +362,11 @@ def shot_listing(env: Env, name: str, caption: str, files: dict) -> None:
     print(f"  [ok]   {name}.png  {caption}")
 
 
-def open_transfers(env: Env, rig, name: str, caption: str, claim=None, absent=None) -> None:
+def open_transfers(env: Env, rig, name: str, caption: str, claim=None, absent=None, prompt: bool = True) -> None:
     """Gen 3 session -> START -> the nav menu's Transfers row (18 DOWN from Party) -> A: the TRANSFERS screen."""
-    rig.key("B", 300)                                  # first-run "add your game ROMs?" prompt: no thanks
-    rig.quiet()
+    if prompt:
+        rig.key("B", 300)                              # first-run "add your game ROMs?" prompt: no thanks
+        rig.quiet()
     rig.key("START", 200); rig.quiet()
     for _ in range(18):
         rig.key("DOWN", 30)
@@ -367,6 +394,78 @@ def scn_zd1b(env: Env) -> None:
                    claim=["Bank unread; re-open later."], absent=["Only the record is left."])
 
 
+def pc_first_key(sav: bytes, slot: int) -> str:
+    """xr_key_g3 (FNV-1a-64 over the first 8 bytes) of PC box 1 slot 1 in one Gen 3 save slot: the PC buffer is sectors
+    id 5..13 back to back (3968 B each, the last 2000), a u32 current-box first, then the 80-byte box records."""
+    import struct
+    parts = {}
+    for sec in range(14):
+        o = slot * 0xE000 + sec * 0x1000
+        sid = struct.unpack("<H", sav[o + 0xFF4:o + 0xFF6])[0]
+        parts[sid] = sav[o:o + (2000 if sid == 13 else 3968)]
+    pc = b"".join(parts[i] for i in range(5, 14))
+    rec8 = pc[4:12]
+    assert any(rec8), "box 1 slot 1 is empty in the shown copy"
+    h = 14695981039346656037
+    for b in rec8:
+        h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return f"{h:016X}"
+
+
+def scn_zd1d(env: Env) -> None:
+    key, ledger = learn_ledger(env)
+    dmg = env.fuse_damaged()
+    # 1. which mon is the cursor on at boot, and what is its ledger key? (read from the app's own PC buffer)
+    img0 = env.image("zd1d0", {"/PokeDNA/config.cfg": b"anim=0\n"})
+    rig = env.boot(img0, "zd1d0_", dmg)
+    rig.key("B", 300); rig.quiet()
+    env.shot(rig, "00_boot", "the app's own notice on the damaged-newer-copy save: 'SAVE MISMATCH ... read-only'",
+             claim=["SAVE MISMATCH", "read-only"])
+    rig.key("A", 300); rig.quiet()
+    mkey = pc_first_key(env.damaged_sav, 1)          # the intact (older) copy is the one shown
+    print(f"  PC box 1 slot 1 of the shown copy -> ledger key {mkey}")
+    env.shot(rig, "01_cursor_mon", "PC box 1, cursor on slot 1")
+    rig.key("A", 300); rig.quiet()
+    env.shot(rig, "02_menu_no_ledger", "control: that mon's menu with NO ledger file: no GB ORIGINAL row", absent=["GB ORIGINAL"])
+    # 2. TRANSFERS in the same read-only session, an orphan <key>.pds.tmp (a torn ledger write) on a write-refusing card
+    orphan = rekey_ledger(env, ledger, key, native=True)
+    img = env.image("zd1d", {"/PokeDNA/config.cfg": b"anim=0\n", f"{XFER}/{key}.pds.tmp": orphan,
+                             "/PokeDNA/bank/box02.box": bytes(BOX_BYTES)})
+    n1 = len(env.lines)
+    rig = env.boot(img, "zd1d_", dmg, protect=True)
+    rig.s.run(200)
+    env.shot(rig, "03a_card_locked", "write-refusing card: the app's own 'LOG NOT SAVING ... Card locked, full, or unwritable?' notice",
+             claim=["LOG NOT SAVING"])
+    rig.key("A", 300); rig.quiet()                     # LOG NOT SAVING
+    rig.key("B", 300); rig.quiet()                     # first-run ROM prompt: no thanks
+    env.shot(rig, "03b_save_mismatch", "same session: SAVE MISMATCH, this copy shown read-only (app_can_edit() is false)",
+             claim=["SAVE MISMATCH", "read-only"])
+    rig.key("A", 300); rig.quiet()                     # SAVE MISMATCH
+    open_transfers(env, rig, "03_transfers_orphan_tmp", "read-only session, write-refusing card, orphan <key>.pds.tmp: TRANSFERS",
+                   prompt=False)
+    for ln in [ln for ln in env.lines[n1:] if "orphan" in ln or "xfer" in ln]:
+        print("  LOG", ln)
+    files = ledger_files(rig, img)
+    print("  card xfer dir:", {Path(p).name: n for p, n in files.items()})
+
+    # 3. the same orphan on an ordinary EDITABLE session (intact save): a healthy card heals it and the row shows;
+    #    a write-protected card cannot heal it, and app_can_edit() stays true, so the row does NOT show
+    mkey = pc_first_key((env.roms / "Emerald.sav").read_bytes(), 0)
+    orphan = rekey_ledger(env, ledger, mkey, native=False)
+    for prot, nm, cap in ((False, "04_editable_healthy_card", "editable session, healthy card: the orphan .tmp is healed at boot -> GB ORIGINAL row offered"),
+                          (True, "05_editable_locked_card", "editable session, WRITE-PROTECTED card: heal impossible, orphan stays -> NO GB ORIGINAL row")):
+        img2 = env.image("zd1d_e" + str(int(prot)), {"/PokeDNA/config.cfg": b"anim=0\n", f"{XFER}/{mkey}.pds.tmp": orphan})
+        rig2 = env.boot(img2, f"zd1de{int(prot)}_", None, protect=prot)
+        rig2.s.run(200)
+        if prot:
+            rig2.key("A", 300); rig2.quiet()           # LOG NOT SAVING
+        rig2.key("B", 300); rig2.quiet()               # first-run ROM prompt
+        rig2.key("A", 300); rig2.quiet()               # the cursor mon's menu
+        env.shot(rig2, nm, cap, claim=None if prot else ["GB ORIGINAL"], absent=["GB ORIGINAL"] if prot else None)
+        fl = ledger_files(rig2, img2)
+        print(f"  [{nm}] card xfer dir:", {Path(p).name: n for p, n in fl.items()})
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("scenario", choices=("yellow", "crystal", "zd1c", "zd1b", "zd1d"))
@@ -380,7 +479,7 @@ def main() -> int:
     elif a.scenario == "crystal":
         scn_register(env, 2, "Crystal.gbc", "gb/Crystal.gbc", 1, "crystal")
     else:
-        {"zd1c": scn_zd1c, "zd1b": scn_zd1b}[a.scenario](env)
+        {"zd1c": scn_zd1c, "zd1b": scn_zd1b, "zd1d": scn_zd1d}[a.scenario](env)
     print("RESULT", "FAIL" if FAILS else "OK", f"({len(FAILS)} failed)")
     return 1 if FAILS else 0
 
