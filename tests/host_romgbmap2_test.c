@@ -1182,7 +1182,7 @@ static void test_script_cost(const char* rom_file, const char* name, bool crysta
         one.cur = 0xFFFFFFFFu; one.sectors = 0;
         uint16_t f3; uint8_t a3, b3, s3;
         rgm2_script_trainer(&g1, &ev, i, crystal, &f3, &a3, &b3, &s3);
-        printf("  [%s]   leader %u.%u object %u: in-build probe %u sectors, cold single hover %u sectors\n", name, (unsigned)grp, (unsigned)num, (unsigned)i, cc.sectors - before, one.sectors);
+        printf("  [%s]   leader %u.%u object %u (trainer %u-%u story %u): in-build probe %u sectors, cold single hover %u sectors\n", name, (unsigned)grp, (unsigned)num, (unsigned)i, (unsigned)tg, (unsigned)ti, (unsigned)st, cc.sectors - before, one.sectors);
       }
     }
   }
