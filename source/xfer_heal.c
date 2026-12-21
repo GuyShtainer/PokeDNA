@@ -11,30 +11,51 @@
 #define XH_CAND_MAX  16    /* orphan keys collected per scan                         */
 #define XH_TMP_LEN   24    /* "0123456789ABCDEF.pds.tmp"                             */
 
-static bool is_orphan_name(const char* n) {
+/* "<16hex>.pds.tmp" (24 chars, a primary draft) or "<16hex>.NN.pds.tmp" (27 chars, a B547 chunk draft, NN = 2 uppercase
+ * hex 01..FF, the only form xr_chunk_name writes). Returns true and fills *key / *cn (0 = primary) on a match. */
+static bool orphan_parse(const char* n, uint64_t* key, unsigned* cn) {
   size_t L = strlen(n);
-  if (L != XH_TMP_LEN) return false;
-  for (int i = 0; i < 16; i++) {
-    char c = n[i];
-    if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) return false;
-  }
+  if (L != XH_TMP_LEN && L != XH_TMP_LEN + 3) return false;
   const char* e = n + 16;
-  return e[0] == '.' && (e[1] | 32) == 'p' && (e[2] | 32) == 'd' && (e[3] | 32) == 's' &&
-         e[4] == '.' && (e[5] | 32) == 't' && (e[6] | 32) == 'm' && (e[7] | 32) == 'p';
-}
-
-static bool key_from_name(const char* n, uint64_t* key) {
+  unsigned c = 0;
+  if (L == XH_TMP_LEN + 3) {
+    if (e[0] != '.') return false;
+    for (int i = 1; i <= 2; i++) {
+      char ch = e[i];
+      unsigned v = (ch >= '0' && ch <= '9') ? (unsigned)(ch - '0') : (ch >= 'A' && ch <= 'F') ? (unsigned)(ch - 'A' + 10) : 99u;
+      if (v > 15) return false;
+      c = (c << 4) | v;
+    }
+    if (c == 0) return false;
+    e += 3;
+  }
+  for (int i = 0; i < 16; i++) {
+    char ch = n[i];
+    if (!((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F') || (ch >= 'a' && ch <= 'f'))) return false;
+  }
+  if (!(e[0] == '.' && (e[1] | 32) == 'p' && (e[2] | 32) == 'd' && (e[3] | 32) == 's' &&
+        e[4] == '.' && (e[5] | 32) == 't' && (e[6] | 32) == 'm' && (e[7] | 32) == 'p')) return false;
   char p[24];
-  memcpy(p, n, 20); p[20] = 0;          /* "<16hex>.pds" */
-  return gbsc_key_from_path(p, key);
+  memcpy(p, n, 16); memcpy(p + 16, ".pds", 5);   /* "<16hex>.pds" */
+  if (!gbsc_key_from_path(p, key)) return false;
+  *cn = c;
+  return true;
 }
 
 XhResult xh_heal_key(const char* dir, uint64_t key, uint8_t* scratch, uint32_t cap, bool can_edit) {
-  if (!dir || !scratch || cap < GBSC_FILE_MAX) return XH_FAILED;
-  char path[GBSC_PATH_MAX], tmp[GBSC_PATH_MAX + 8];
+  if (!dir) return XH_FAILED;
+  char path[GBSC_PATH_MAX];
   if (gbsc_path(path, (int)sizeof path, dir, key) < 0) return XH_FAILED;
-  memcpy(tmp, path, strlen(path) + 1);
-  strcat(tmp, ".tmp");
+  return xh_heal_path(path, key, scratch, cap, can_edit);
+}
+
+/* B547: the same heal by FULL path, so a chunk file (more/<KEY>.NN.pds) heals exactly like a primary. */
+XhResult xh_heal_path(const char* path, uint64_t key, uint8_t* scratch, uint32_t cap, bool can_edit) {
+  if (!path || !scratch || cap < GBSC_FILE_MAX) return XH_FAILED;
+  char tmp[GBSC_PATH_MAX + 8];
+  size_t pn = strlen(path);
+  if (pn + 5 > sizeof tmp) return XH_FAILED;
+  memcpy(tmp, path, pn); memcpy(tmp + pn, ".tmp", 5);
 
   FILINFO fi;
   FRESULT fr = f_stat(path, &fi);
@@ -68,25 +89,43 @@ XhResult xh_heal_key(const char* dir, uint64_t key, uint8_t* scratch, uint32_t c
   return XH_RESTORED;
 }
 
+/* the candidate's own path: dir + "/<16hex>.pds" (cn 0) or dir + "/<16hex>.<NN>.pds" (a chunk). */
+static XhResult xh_heal_cand(const char* dir, uint64_t key, unsigned cn, uint8_t* scratch, uint32_t cap, bool can_edit) {
+  if (cn == 0) return xh_heal_key(dir, key, scratch, cap, can_edit);
+  char path[GBSC_PATH_MAX], hex[17];
+  size_t dl = strlen(dir);
+  if (dl + 1 + 23 + 1 > sizeof path) return XH_FAILED;
+  gbsc_key_hex(key, hex);
+  memcpy(path, dir, dl); path[dl] = '/';
+  memcpy(path + dl + 1, hex, 16);
+  path[dl + 17] = '.';
+  path[dl + 18] = "0123456789ABCDEF"[(cn >> 4) & 15];
+  path[dl + 19] = "0123456789ABCDEF"[cn & 15];
+  memcpy(path + dl + 20, ".pds", 5);
+  return xh_heal_path(path, key, scratch, cap, can_edit);
+}
+
 int __attribute__((noinline)) xh_heal_dir(const char* dir, uint8_t* scratch, uint32_t cap, bool can_edit, int* n_ro) {
   if (n_ro) *n_ro = 0;
   if (!dir || !scratch || cap < GBSC_FILE_MAX) return 0;
   uint64_t cand[XH_CAND_MAX];
+  uint8_t  candn[XH_CAND_MAX];
   int nc = 0;
   {
     DIR d; FILINFO fi;
     if (f_opendir(&d, dir) != FR_OK) return 0;
     for (int seen = 0; seen < XH_SCAN_MAX && nc < XH_CAND_MAX; seen++) {
       if (f_readdir(&d, &fi) != FR_OK || !fi.fname[0]) break;
-      uint64_t k;
-      if ((fi.fattrib & AM_DIR) || !is_orphan_name(fi.fname) || !key_from_name(fi.fname, &k)) continue;
+      uint64_t k; unsigned cn;
+      if ((fi.fattrib & AM_DIR) || !orphan_parse(fi.fname, &k, &cn)) continue;
+      candn[nc] = (uint8_t)cn;
       cand[nc++] = k;
     }
     f_closedir(&d);                                      /* healed AFTER the scan: no rename mid-iteration */
   }
   int restored = 0;
   for (int i = 0; i < nc; i++) {
-    XhResult r = xh_heal_key(dir, cand[i], scratch, cap, can_edit);
+    XhResult r = xh_heal_cand(dir, cand[i], candn[i], scratch, cap, can_edit);
     if (r == XH_RESTORED) restored++;
     else if (r == XH_RO_TMP && n_ro) (*n_ro)++;
   }
@@ -135,8 +174,9 @@ bool xh_absent_resolve(const char* dir, const char* path, uint64_t key, uint8_t*
 bool xh_absent_resolve_ex(const char* dir, const char* path, uint64_t key, uint8_t* buf, uint32_t cap,
                           bool can_edit, uint32_t* len, bool* stuck) {
   if (stuck) *stuck = false;
-  if (!dir || !path || !buf || !len || cap < GBSC_FILE_MAX) return false;
-  XhResult hr = xh_heal_key(dir, key, buf, cap, can_edit);
+  if (!path || !buf || !len || cap < GBSC_FILE_MAX) return false;
+  /* B547: dir == NULL heals `path` itself (a chunk file under more/); a dir heals <dir>/<key>.pds as before. */
+  XhResult hr = dir ? xh_heal_key(dir, key, buf, cap, can_edit) : xh_heal_path(path, key, buf, cap, can_edit);
   /* SF_ERR_OPEN is ANY failed f_open, not "absent": a present primary the caller could not open is refused,
    * never replaced by a fresh ledger (re-verify-za2b F1; the loss predates za2). */
   if (hr == XH_NONE) { FRESULT ps = f_stat(path, 0); if (ps != FR_NO_FILE && ps != FR_NO_PATH) return false; }

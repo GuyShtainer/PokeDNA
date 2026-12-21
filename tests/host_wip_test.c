@@ -408,7 +408,8 @@ static void t_newdirs(int fi) {
   char a[64], b[64], c[64], d[64];
   unsigned i;
   XcheckReport r;
-  CHECK(SF_SCRATCH_NDIRS == 7u, "%s B496: SF_SCRATCH_NDIRS is %u", fx_name[fi], (unsigned)SF_SCRATCH_NDIRS);
+  CHECK(SF_SCRATCH_NDIRS == 8u, "%s B496: SF_SCRATCH_NDIRS is %u", fx_name[fi], (unsigned)SF_SCRATCH_NDIRS);
+  CHECK(strcmp(SF_SCRATCH_DIRS[7], "/PokeDNA/xfer/more") == 0, "%s B547: xfer/more is swept", fx_name[fi]);
   fx_knobs_off(); fx_fresh(fi); f_mkdir("/PokeDNA");
   for (i = 0; i < 3; i++) {
     f_mkdir(nd[i]);

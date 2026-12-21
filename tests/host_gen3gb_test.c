@@ -490,7 +490,7 @@ static void test_format(void) {
   uint64_t k3 = gbsc_key(GB_GEN2, 0x1234, dv4, otname2);
   CHECK(k1 != k3, "a different otname byte changes the key");
 
-  /* ==== BACKLOG #150 S150-6 review F7: gbsc_find_by_key / gbsc_evict_oldest ==== */
+  /* ==== BACKLOG #150 S150-6 review F7: gbsc_find_by_key (+ B547: the full-file refusal) ==== */
   {
     uint8_t fbuf[GBSC_FILE_MAX];
     uint32_t flen = (uint32_t)gbsc_init(fbuf, 0x42u);
@@ -510,45 +510,19 @@ static void test_format(void) {
           gbsc_find_by_key(fbuf, flen, id_match));
     CHECK(gbsc_find_by_key(fbuf, flen, id_none) == -1, "find_by_key: -1 when no entry matches");
 
-    /* evict_oldest: refuses on a non-full file. */
-    CHECK(gbsc_evict_oldest(fbuf, &flen) == -1, "evict_oldest: refuses on a non-full (3/8) file");
-
-    /* fill to GBSC_MAX_ENTRIES, entry 0 (oldest) NOT pending -> evicts it. */
+    /* B547: eviction is gone -- a FULL file refuses a 9th gbsc_add and is left byte-identical; the overflow lives in
+     * more/<KEY>.01 (the chain, source/xfer_chain.c; tests/host_xfer_chain_test.c H1 asserts the 9th entry lands there
+     * with the primary unchanged). */
     GbscEntry filler; memset(&filler, 0, sizeof filler); filler.gen = GB_GEN1;
     while (gbsc_count(fbuf, flen) < GBSC_MAX_ENTRIES) {
       memset(filler.original80, (uint8_t)(0x30 + gbsc_count(fbuf, flen)), 80);
-      CHECK(gbsc_add(fbuf, &flen, sizeof fbuf, &filler) >= 0, "evict_oldest: filler entry added");
+      CHECK(gbsc_add(fbuf, &flen, sizeof fbuf, &filler) >= 0, "full file: filler entry added");
     }
-    CHECK(gbsc_count(fbuf, flen) == GBSC_MAX_ENTRIES, "evict_oldest: file is now full");
-    GbscEntry old0; CHECK(gbsc_get(fbuf, flen, 0, &old0), "evict_oldest: read entry 0 before evict");
-    CHECK(old0.state != XR_STATE_PENDING, "evict_oldest: entry 0 (f0) is not XR_STATE_PENDING (precondition)");
-    GbscEntry survivor1; CHECK(gbsc_get(fbuf, flen, 1, &survivor1), "evict_oldest: read entry 1 (will become 0) before evict");
-    CHECK(gbsc_evict_oldest(fbuf, &flen) == 0, "evict_oldest: evicts entry 0, returns 0");
-    CHECK(gbsc_count(fbuf, flen) == GBSC_MAX_ENTRIES - 1, "evict_oldest: count decremented by one");
-    GbscEntry after0; CHECK(gbsc_get(fbuf, flen, 0, &after0), "evict_oldest: entry 0 still decodes after evict");
-    CHECK(memcmp(after0.original80, survivor1.original80, 80) == 0,
-          "evict_oldest: compaction -- the old entry 1 is now entry 0");
-
-    /* re-fill to full again, this time mark the new oldest (index 0) XR_STATE_PENDING
-     * via a direct gbsc_add (state is a settable field) -- must refuse. */
-    GbscEntry pending = filler; memset(pending.original80, 0x77, 80); pending.state = XR_STATE_PENDING;
-    /* remove entry 0 and re-add it as pending, so it is oldest (index 0) again. */
-    uint32_t plen2 = flen;
-    CHECK(gbsc_remove(fbuf, &plen2, 0) == 0, "evict_oldest: remove the current oldest to re-seat a pending one");
-    /* gbsc_add always appends -- to make the PENDING entry oldest (index 0), rebuild
-     * a fresh file with it added first. */
-    uint8_t pbuf[GBSC_FILE_MAX];
-    uint32_t plen3 = (uint32_t)gbsc_init(pbuf, 0x43u);
-    CHECK(gbsc_add(pbuf, &plen3, sizeof pbuf, &pending) == 0, "evict_oldest: pending entry added first (index 0)");
-    for (int i = 0; i < GBSC_MAX_ENTRIES - 1; i++) {
-      GbscEntry filler2 = filler; memset(filler2.original80, (uint8_t)(0x50 + i), 80);
-      CHECK(gbsc_add(pbuf, &plen3, sizeof pbuf, &filler2) == i + 1, "evict_oldest: filler2 entry added");
-    }
-    CHECK(gbsc_count(pbuf, plen3) == GBSC_MAX_ENTRIES, "evict_oldest: pending file is full");
-    GbscEntry pd0; CHECK(gbsc_get(pbuf, plen3, 0, &pd0), "evict_oldest: read pending entry 0");
-    CHECK(pd0.state == XR_STATE_PENDING, "evict_oldest: entry 0 IS XR_STATE_PENDING (precondition)");
-    CHECK(gbsc_evict_oldest(pbuf, &plen3) == -1, "evict_oldest: refuses when the oldest entry is XR_STATE_PENDING");
-    CHECK(gbsc_count(pbuf, plen3) == GBSC_MAX_ENTRIES, "evict_oldest: refusal leaves the file untouched (still full)");
+    CHECK(gbsc_count(fbuf, flen) == GBSC_MAX_ENTRIES, "full file: now at GBSC_MAX_ENTRIES");
+    uint8_t snap[GBSC_FILE_MAX]; uint32_t snaplen = flen; memcpy(snap, fbuf, flen);
+    memset(filler.original80, 0x7E, 80);
+    CHECK(gbsc_add(fbuf, &flen, sizeof fbuf, &filler) == -1, "full file: a 9th gbsc_add is refused (the chain opens the next chunk)");
+    CHECK(flen == snaplen && memcmp(fbuf, snap, flen) == 0, "full file: the refused add left the file byte-identical");
   }
   /* ==== END review F7 =========================================================== */
 }

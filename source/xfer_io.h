@@ -74,6 +74,12 @@ bool xr_orphan_hdr_ok(const uint8_t* hdr, uint32_t fsize, uint64_t key);
  * lands in the same file it was read from. */
 bool xr_path_for_name(char out[GBSC_PATH_MAX], const char* name);
 
+/* B547: the two orphan-.tmp probes, shared with xfer_chain.c (a chunk file's orphan is read exactly like a primary's).
+ * xr_tmp_present: a "<path>.tmp" a reader would accept (header only). xr_read_orphan_tmp: read it whole, accepted only
+ * when it parses and carries `key` (SF_ERR_OPEN otherwise). */
+bool xr_tmp_present(const char* path, uint64_t key);
+SfStatus xr_read_orphan_tmp(const char* path, uint64_t key, uint8_t* buf, uint32_t cap, uint32_t* sz);
+
 /* Resolve `key`'s path (xr_path_for_key) and sf_read_full() it into buf(cap).
  * *len is set on SF_OK. `path_out` (>= GBSC_PATH_MAX, or NULL) receives the
  * resolved path either way, so a caller that wants to write back in place has it

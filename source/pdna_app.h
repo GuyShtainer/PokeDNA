@@ -488,7 +488,7 @@ bool app_xfer_pending(void);
  * fallback there is the old SAVE FIRST wall, not a SAVE NOW? offer that commits a
  * real write and then reports failure. */
 bool app_xfer_pending_is(uint64_t key);
-void app_xfer_pending_set(uint64_t key, int idx);
+void app_xfer_pending_set(uint64_t key, unsigned chunk, int idx);   /* B547: chunk = the ledger file (0 = primary) holding entry idx */
 void app_xfer_pending_mark_g3home(void);   /* #284: right after _set by the G3_HOME restore */
 bool app_xfer_pending_is_g3home(void);
 bool app_xfer_promote(void);

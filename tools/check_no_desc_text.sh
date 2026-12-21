@@ -112,6 +112,7 @@ fi
 # 2026-12-21 B548c-ui RELATED FLAGS dialog + glue (code only, no art): artless 1,149,468 B, image + 2,048: 1149188 -> 1151516.
 # 2026-12-21 w8 merge B548c-ui + B548d-rom (related-flags dialog, Silph map-script toggles; code only, no art): merged artless 1,150,756 B + 2,048: 1151516 -> 1152804.
 # 2026-12-21 w9 merge B542fix + B548d-ui + B548c-vsd tools + B551 (code only, no art): merged artless 1,151,372 B + 2,048: 1152804 -> 1153420.
+# 2026-12-21 B547 no-limit transfer ledger (chain helpers, readers, promote, re-key; code only, no art): L1a artless 1,139,700 B, +2 KB headroom, rounded up: 1139000 -> 1142000.
 MAX_GBA_BYTES=1153420
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")

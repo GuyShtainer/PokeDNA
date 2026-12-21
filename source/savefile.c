@@ -425,6 +425,7 @@ static int wip_promote(char* nm, const char* path, uint32_t len) {
 const char* const SF_SCRATCH_DIRS[] = {
   "/PokeDNA", "/PokeDNA/bank", "/PokeDNA/xfer", "/PokeDNA/journal/r",
   "/PokeDNA/battles", "/PokeDNA/art", "/PokeDNA/sidecar",       /* B496: each takes sf_write_verified writes */
+  "/PokeDNA/xfer/more",                                      /* B547: the chunk files */
 };
 _Static_assert(sizeof SF_SCRATCH_DIRS / sizeof SF_SCRATCH_DIRS[0] == SF_SCRATCH_NDIRS, "SF_SCRATCH_NDIRS");
 

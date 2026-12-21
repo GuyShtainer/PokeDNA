@@ -301,19 +301,6 @@ int gbsc_find_by_key(const uint8_t* buf, uint32_t len, const uint8_t id8[8]) {
   return -1;
 }
 
-/* BACKLOG #150 S150-6, §11.6: refuses eviction only when the file is not already
- * full, or when it is full and the OLDEST (index 0 -- gbsc_add appends, gbsc_remove
- * compacts) entry is itself XR_STATE_PENDING. */
-int gbsc_evict_oldest(uint8_t* buf, uint32_t* len) {
-  if (!buf || !len) return -1;
-  int count = gbsc_count(buf, *len);
-  if (count != GBSC_MAX_ENTRIES) return -1;
-  const uint8_t* e0 = buf + GBSC_HEADER;
-  uint8_t state0 = (uint8_t)((e0[E_CLAIMED] >> EF_STATE_SH) & EF_STATE_MASK);
-  if (state0 == XR_STATE_PENDING) return -1;
-  return gbsc_remove(buf, len, 0);
-}
-
 /* S5-C Part B2. */
 int gbsc_set_claimed(uint8_t* buf, uint32_t len, int idx, bool claimed) {
   int count = gbsc_count(buf, len);

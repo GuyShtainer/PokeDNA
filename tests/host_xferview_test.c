@@ -6,7 +6,7 @@
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
  *      -I tests/hostfat -I lib/fatfs -I source tests/host_xferview_test.c \
- *      source/xfer_view.c source/xfer_io.c source/xfer_rec.c source/gb_sidecar.c \
+ *      source/xfer_view.c source/xfer_io.c source/xfer_chain.c source/xfer_heal.c source/xfer_rec.c source/gb_sidecar.c \
  *      source/bank_cell.c source/gb_edit.c source/gen1_save.c source/gen1_write.c \
  *      source/gen2_save.c source/gen2_write.c source/gen3_edit.c source/gen3_mon.c \
  *      source/gen3_box.c source/gen3_save.c source/gen3_daycare.c \

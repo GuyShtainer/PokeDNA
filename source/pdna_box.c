@@ -65,6 +65,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "gb_sidecar.h"     /* GbscEntry, gbsc_count/gbsc_get/gbsc_set_claimed -- the RESTORE edge's ledger (BACKLOG #150 S150-8b) */
 #include "xfer_io.h"        /* xr_open */
 #include "xfer_rec.h"       /* xr_key_g3 */
+#include "xfer_chain.h"     /* B547: the chain lookups (xr_chain_restore_pick ...) */
 #include "bank_restore.h"   /* bank_restore_from_entry */
 #include "savefile.h"       /* SfStatus, sf_write_verified, sf_status_str */
 /* item_map_g2g3.h's item_g2_to_g3 moved into xfer_rec.c's xr_merge_down_sel
@@ -1573,7 +1574,7 @@ gbpc_restore_up(const uint8_t g3_rec80[80], uint8_t target_gen, uint8_t out_cell
   GbscEntry e;
   XrRestorePick pick = XR_PICK_NONE;
   {
-    SfStatus rst = xr_open(key, buf, sizeof buf, &len, NULL);
+    SfStatus rst = xr_chunk_open(key, 0, buf, sizeof buf, &len, NULL);   /* B547: the primary first, then the chain */
     if (rst == SF_ERR_OPEN) return 0;         /* no ledger entry -- an ordinary Gen-3 mon */
     if (rst != SF_OK) {
       log_line("bank: restore lookup: %s", sf_status_str(rst));
@@ -1583,8 +1584,8 @@ gbpc_restore_up(const uint8_t g3_rec80[80], uint8_t target_gen, uint8_t out_cell
     if (count < 0) { log_line("bank: restore lookup: ledger file failed to validate"); return -1; }
     /* #270: only an original of the TARGET save's generation may come home -- checked
      * before ANY screen; a mismatch is the plain conversion. */
-    if (xr_home_gen(buf, len, count) != target_gen) return 0;
-    pick = xr_restore_pick_basic(buf, len, count, &e);
+    if (xr_chain_home_gen(key, buf, sizeof buf) != target_gen) return 0;
+    pick = xr_chain_restore_pick(key, buf, sizeof buf, &len, NULL, NULL, &e);   /* the LAST chunk holding a native entry */
   }
   if (pick == XR_PICK_NONE) return 0;         /* only Gen-3-home entries (or none) -- already exact */
   if (pick == XR_PICK_REFUSE_RESTORED) {
@@ -1662,19 +1663,8 @@ gbpc_restore_done(const uint8_t g3_rec80[80]) {
   uint32_t len = 0;
   char path[GBSC_PATH_MAX];
   uint64_t key = xr_key_g3(g3_rec80);
-  SfStatus rst = xr_open(key, buf, sizeof buf, &len, path);
-  if (rst != SF_OK) { log_line("bank: restore done: re-open failed (%s)", sf_status_str(rst)); return; }
-  int count = gbsc_count(buf, len);
-  if (count < 0) { log_line("bank: restore done: ledger file failed to validate"); return; }
-
-  int best = -1;                              /* re-resolve by the SAME rule the lookup used */
-  for (int i = 0; i < count; i++) {
-    GbscEntry cand;
-    if (!gbsc_get(buf, len, i, &cand)) continue;
-    if (cand.kind != XR_KIND_NATIVE_HOME) continue;
-    if (!bc_is_native(cand.original80)) continue;
-    best = i;
-  }
+  /* re-resolve by the SAME rule the lookup used (xr_chain_native_find is what restore_pick / home_gen run on); buf/path = that chunk */
+  int best = xr_chain_native_find(key, buf, sizeof buf, &len, path, NULL);
   if (best < 0) { log_line("bank: restore done: entry vanished before marking"); return; }
 
   GbscEntry e;

@@ -785,6 +785,7 @@ BoxSource pdna_gen12_source(Gb12Mount* m) {
 #include "log.h"
 #include "xfer_io.h"       /* BACKLOG #150 S150-6: xr_path_for_key -- the one reader */
 #include "xfer_heal.h"     /* #389 review: xh_unlink_ledger / xh_heal_key (the same-session gap) */
+#include "xfer_chain.h"    /* B547: the append-only chunk chain (xr_chain_replace, xr_ledger_store) */
 #include "ui.h"
 #include "snd.h"
 #include "rmbl.h"
@@ -2299,8 +2300,9 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
   uint32_t len = 0;
   GbscEntry e;
   int found = -1;
+  unsigned found_n = 0;                             /* B547: the chunk holding entry `found` */
   for (int attempt = 0; attempt < 2; attempt++) {   /* bounded: one SAVE NOW? re-read at most */
-    SfStatus rst = xr_open(key, buf, sizeof buf, &len, NULL);
+    SfStatus rst = xr_chunk_open(key, 0, buf, sizeof buf, &len, NULL);   /* B547: the primary first (absent / corrupt answers as before) */
     if (rst == SF_ERR_OPEN) return 0;               /* no ledger entry -- an ordinary native cell */
     if (rst != SF_OK || gbsc_count(buf, len) < 0) {
       log_line("gen12: g3home restore: ledger open/validate failed (%s)", sf_status_str(rst));
@@ -2309,8 +2311,8 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
       boxoam_resume();
       return -2;
     }
-    found = xr_resolve_home(buf, len, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon));
-    if (found < 0) return 0;                        /* no G3_HOME entry for this mon */
+    found = xr_chain_resolve_home(key, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon), buf, sizeof buf, &len, NULL, &found_n);
+    if (found < 0) return 0;                        /* no G3_HOME entry for this mon (buf now holds the winning chunk) */
     if (!gbsc_get(buf, len, found, &e) || (e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING)) return 0;   /* a plain entry restores; so does a paste entry whose settle never landed (P470: the mon IS in this GB save) */
     if (!app_xfer_pending() || attempt == 1) break;
     /* An unpromoted transfer is pending: the same SAVE NOW? wall gb_bank_down_gen3's
@@ -2357,7 +2359,7 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
     boxoam_resume();
     return -2;
   }
-  app_xfer_pending_set(key, (int16_t)found);        /* consumed by app_xfer_promote after the verified save */
+  app_xfer_pending_set(key, found_n, found);   /* consumed by app_xfer_promote after the verified save */
   app_xfer_pending_mark_g3home();                   /* #284: a failed save keeps this key (undo never removes G3_HOME) */
   log_line("gen12: g3home restore: original Gen-3 record ready, entry %d pending consume", found);
   return 1;
@@ -2503,8 +2505,8 @@ gb_lift_open(const GbEditMon* have, int kind, uint32_t* len, char* path, GbscEnt
     gb_get_dv(have, GB_ATK), gb_get_dv(have, GB_DEF), gb_get_dv(have, GB_SPE), gb_get_dv(have, GB_SPC)
   };
   uint64_t key = gbsc_key(have->gen, gb_get_otid(have), dv4, have->otname);
-  if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, len, path) != SF_OK || gbsc_count(g_ed->sidecar, *len) < 0) return -1;
-  int idx = xr_resolve_home(g_ed->sidecar, *len, have, kind, gb_get_species_dex(have));
+  unsigned cn = 0;   /* B547: the winning chunk is in g_ed->sidecar, `path` names it */
+  int idx = xr_chain_resolve_home(key, have, kind, gb_get_species_dex(have), g_ed->sidecar, GBSC_FILE_MAX, len, path, &cn);
   if (idx < 0 || !gbsc_get(g_ed->sidecar, *len, idx, e)) return -1;
   return idx;
 }
@@ -3377,8 +3379,7 @@ static void gb_paste_sidecar_undo(const char* path) {
   }
   rmbl_pause();
   SfStatus wst;
-  if (gbsc_count(g_ed->sidecar, len) == 0) wst = (xh_unlink_ledger(path) == FR_OK) ? SF_OK : SF_ERR_WRITE;
-  else                                     wst = sf_write_verified(path, g_ed->sidecar, len);
+  wst = xr_ledger_store(path, g_ed->sidecar, len);   /* B547: unlinks only a chain's LAST emptied file */
   rmbl_resume();
   if (wst != SF_OK) log_line("gen12: sidecar cleanup: rewrite failed for %s", path);
 }
@@ -3392,7 +3393,8 @@ static int __attribute__((noinline))
 gb_ledger_absent_heal(const char* path, uint64_t key, uint8_t* buf, uint32_t* len) {
   rmbl_pause();   /* the heal may f_rename on the card (rmbl.h: pause around every SD write) */
   bool stuck = false;
-  bool ok = xh_absent_resolve_ex(PDNA_XFER_DIR, path, key, buf, GBSC_FILE_MAX, app_can_edit(), len, &stuck);
+  /* B547: a chunk file (more/<KEY>.NN.pds) heals by its own path; a primary by <xfer>/<key>.pds as before */
+  bool ok = xh_absent_resolve_ex(strstr(path, "/more/") ? NULL : PDNA_XFER_DIR, path, key, buf, GBSC_FILE_MAX, app_can_edit(), len, &stuck);
   rmbl_resume();
   if (ok) return 1;
   snd_error();
@@ -3539,6 +3541,38 @@ static GbBagPocket gb_item_pocket(bool pc, uint8_t id) {
   return (p == GBB_POCKET_TMHM) ? GBB_POCKET_COUNT : p;
 }
 
+/* B547: the collision decision of gb_paste_write, factored out so it runs on whichever file of the chain holds the
+ * colliding entry (g_ed->sidecar/*len = that file, `cpath` its path, `cidx` the entry). BACKLOG #246 review F4: refuse the
+ * creation of a SECOND ambiguous entry -- every entry in a file shares the fingerprint, so xr_resolve_home's
+ * species_written tiebreak is the ONLY thing that tells two entries apart; a live entry with this mon's current dex means
+ * the new entry would be indistinguishable and gb_release_g3home's consume could bind to the wrong one. P470-PASTE step 4
+ * (F5a) + P470-GBRET (B468): a PENDING entry is checked against the OPEN save: PRESENT settles it NONE and offers to clear
+ * the Bank copy; ABSENT offers to forget it and send now; otherwise the "may not have finished" page, nothing written.
+ * `remove_here`: on UF_SEND remove the entry from the buffer (the colliding file is the one written next); false = it is
+ * an EARLIER file and the caller removes it after the append. 0 = go on, 1 = the caller returns true, -1 = returns false. */
+static int __attribute__((noinline))
+gb_paste_collide(uint64_t key, int cidx, uint16_t nowdex, uint32_t* len, const char* cpath, const uint8_t orig80[80],
+                 int box, bool remove_here, bool* forgot) {
+  GbscEntry cand;
+  if (!gbsc_get(g_ed->sidecar, *len, cidx, &cand) || cand.species_written != nowdex) return 0;
+  if (cand.state == XR_STATE_PENDING) {
+    log_line("gen12: paste: PENDING entry %d in %s: checking the open save", cidx, cpath);
+    int uf = gb_unfinished_ask(key, cidx, XR_KIND_G3_HOME, *len, cpath, orig80, XR_STATE_NONE, box);
+    if (uf == UF_CLEAR) return 1;   /* already on this save and settled: no second mon, the caller clears the Bank cell */
+    if (uf == UF_SEND) {
+      if (remove_here && gbsc_remove(g_ed->sidecar, len, cidx) != 0) return -1;   /* rides the one verified write */
+      *forgot = true;
+    } else if (uf != UF_DIFF) return -1;
+  }
+  if (!*forgot) {
+    snd_deny();
+    msg_wait(PDNA_SIDECAR_AMBIG_TITLE, UI_WARN, PDNA_SIDECAR_AMBIG_L1, PDNA_SIDECAR_AMBIG_L2);
+    return -1;
+  }
+  return 0;
+}
+
+
 /* The sidecar, then gbs_insert(), then the card -- shared by every Gen-3 -> Game Boy
  * landing (BACKLOG #246: gb_bank_down_g3 below is its only caller now; the menu-driven
  * gb_paste_hook this comment used to describe steps 6-8 of is deleted, along with the
@@ -3566,7 +3600,8 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * path it resolves to (an in-place write of an existing record, or a brand-new
    * file always created under xfer -- decision 4/D-Q7) is exactly where this write
    * belongs. */
-  (void)xr_path_for_key(path, key);
+  unsigned last_n = xr_chain_last(key);   /* B547: writes go only to the LAST file of the chain */
+  (void)xr_chunk_path(path, key, last_n);
 
   /* BACKLOG #150 S150-6, site 3: the folder this write's mkdir must ensure is now
    * xfer, not sidecar (S5-B review fix #10's own reasoning about f_mkdir's result
@@ -3580,6 +3615,25 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   }
 
   uint32_t len = 0;
+  uint16_t paste_nowdex = gb_get_species_dex(mon);
+  bool forgot = false;   /* P470-GBRET: the user chose to forget an ABSENT PENDING entry (already removed from the buffer) */
+  uint8_t old_cell8[8];  /* B547: the forgotten entry's cell key when it lives in an EARLIER file (removed after the append) */
+  int old_n = -1, old_ci = -1;
+  if (last_n > 0) {
+    /* B547: a collision can sit in an earlier file. Look across the chain first; one in the LAST file is handled below
+     * by the same code as before (after the last file is loaded). `path` is scratch here; it is rebuilt right after. */
+    unsigned cn = 0;
+    uint32_t cl = 0;
+    int ci = xr_chain_resolve_home(key, mon, XR_KIND_G3_HOME, paste_nowdex, g_ed->sidecar, GBSC_FILE_MAX, &cl, path, &cn);
+    if (ci >= 0 && cn != last_n) {
+      int cr = gb_paste_collide(key, ci, paste_nowdex, &cl, path, orig80, box, false, &forgot);
+      if (cr != 0) return cr > 0;
+      GbscEntry fe;
+      if (forgot && gbsc_get(g_ed->sidecar, cl, ci, &fe)) { memcpy(old_cell8, fe.original80, 8); old_n = (int)cn; old_ci = ci; }
+      else forgot = false;
+    }
+    (void)xr_chunk_path(path, key, last_n);
+  }
   SfStatus rst = sf_read_full(path, g_ed->sidecar, GBSC_FILE_MAX, &len);
   if (rst == SF_OK && gbsc_count(g_ed->sidecar, len) < 0) {
     /* S5-B review fix #3 (BLOCKING): the file EXISTS but fails its own CRC -- up to
@@ -3637,57 +3691,34 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * added would be indistinguishable from it and gb_release_g3home's consume
    * would bind to whichever one xr_resolve_home happens to return first --
    * silently swapping the two originals on a later restore. */
-  uint16_t paste_nowdex = gb_get_species_dex(mon);
-  int paste_collide = xr_resolve_home(g_ed->sidecar, len, mon, XR_KIND_G3_HOME, paste_nowdex);
-  bool forgot = false;   /* P470-GBRET: the user chose to forget an ABSENT PENDING entry (already removed from the buffer) */
-  if (paste_collide >= 0) {
-    GbscEntry cand;
-    if (gbsc_get(g_ed->sidecar, len, paste_collide, &cand) && cand.species_written == paste_nowdex) {
-      if (cand.state == XR_STATE_PENDING) {
-        /* P470-PASTE step 4 (F5a) + P470-GBRET (B468): a PENDING entry (a failed settle / a double failure left it) is checked against the
-         * OPEN save: PRESENT settles it NONE and offers to clear the Bank copy; ABSENT offers to forget it and send now; otherwise the
-         * "may not have finished" page, nothing written. */
-        log_line("gen12: paste: PENDING entry %d in %s: checking the open save", paste_collide, path);
-        int uf = gb_unfinished_ask(key, paste_collide, XR_KIND_G3_HOME, len, path, orig80, XR_STATE_NONE, box);
-        if (uf == UF_CLEAR) return true;   /* already on this save and settled: no second mon, the caller clears the Bank cell */
-        if (uf == UF_SEND) {
-          if (gbsc_remove(g_ed->sidecar, &len, paste_collide) != 0) return false;   /* rides the one verified write below */
-          forgot = true;
-        } else if (uf != UF_DIFF) return false;
-      }
-      if (!forgot) {
-      snd_deny();
-      msg_wait(PDNA_SIDECAR_AMBIG_TITLE, UI_WARN, PDNA_SIDECAR_AMBIG_L1, PDNA_SIDECAR_AMBIG_L2);
-      return false;
-      }
+  if (old_n < 0) {   /* B547: the LAST file's own collision (the only file for a key under 8 entries) */
+    int paste_collide = xr_resolve_home(g_ed->sidecar, len, mon, XR_KIND_G3_HOME, paste_nowdex);
+    if (paste_collide >= 0) {
+      int cr = gb_paste_collide(key, paste_collide, paste_nowdex, &len, path, orig80, box, true, &forgot);
+      if (cr != 0) return cr > 0;
     }
   }
 
   GbscEntry e;
   gbsc_entry_from(&e, mon, orig80, epoch);
   e.state = XR_STATE_PENDING;   /* P470-PASTE 2400: born PENDING (here, not in gbsc_entry_from: its other callers stay NONE); settled to NONE after gb_persist */
-  int idx = gbsc_add(g_ed->sidecar, &len, GBSC_FILE_MAX, &e);
-  if (idx < 0) {
+  /* B547: ONE call adds to the last file (or opens the next chunk), clears a stale KEEP_ASKED on the file the entry lands in
+   * (S5-C review #3, see the note this replaces: it is a whole-FILE flag that must not silence a NEW entry), and removes a
+   * forgotten entry of an EARLIER file only after the new one is on the card. On return g_ed->sidecar/len/path = the file
+   * holding the new entry (gb_paste_settle and gb_paste_sidecar_undo work on THAT file). */
+  unsigned n_new = last_n;
+  rmbl_pause();
+  int idx = xr_chain_replace(key, last_n, old_n >= 0 ? old_cell8 : 0, old_n, old_ci, &e, true, g_ed->sidecar, GBSC_FILE_MAX, &len, path, &n_new);
+  rmbl_resume();
+  if (idx == XRC_FULL) {   /* the 2,048-entry wall */
     snd_deny();
     msg_wait(PDNA_SIDECAR_FULL_TITLE, UI_WARN, PDNA_SIDECAR_FULL_L1, PDNA_SIDECAR_NOTWRITTEN_L2);
     return false;
   }
-  /* S5-C review #3: GBSC_FLAG_KEEP_ASKED is a whole-FILE flag ("gb_reconcile_
-   * on_load already asked about every entry in this file and the user chose
-   * KEEP") -- it must not silence a NEW entry this same key just gained. Without
-   * this, one "keep both" on an OLDER transfer would permanently hide every LATER
-   * transfer to the same OT/DVs/name (the sidecar key), reconcile-on-load included,
-   * with no way for the user to ever be asked about it again. */
-  uint16_t flags = gbsc_flags_get(g_ed->sidecar, len);
-  if (flags & GBSC_FLAG_KEEP_ASKED) gbsc_flags_set(g_ed->sidecar, len, flags & ~GBSC_FLAG_KEEP_ASKED);
-
-  rmbl_pause();
-  SfStatus wst = sf_write_verified(path, g_ed->sidecar, len);
-  rmbl_resume();
-  log_line("gen12: sidecar %s: %s", path, wst == SF_OK ? "OK" : sf_status_str(wst));
-  if (wst != SF_OK) {
+  log_line("gen12: sidecar %s: %s", path, idx >= 0 ? "OK" : sf_status_str(SF_ERR_WRITE));
+  if (idx < 0) {
     snd_error();
-    msg_wait(PDNA_SIDECAR_NOTWRITTEN_TITLE, UI_WARN, sf_status_str(wst), PDNA_SIDECAR_NOTWRITTEN_L2);
+    msg_wait(PDNA_SIDECAR_NOTWRITTEN_TITLE, UI_WARN, sf_status_str(SF_ERR_WRITE), PDNA_SIDECAR_NOTWRITTEN_L2);
     return false;
   }
   app_xv_cache_invalidate();   /* BACKLOG #213: this write's f_mkdir CREATES /PokeDNA/xfer */
@@ -3839,8 +3870,7 @@ static void xfer_down_undo(const char* path, uint8_t* scratch) {
   }
   rmbl_pause();
   SfStatus wst;
-  if (gbsc_count(scratch, len) == 0) wst = (xh_unlink_ledger(path) == FR_OK) ? SF_OK : SF_ERR_WRITE;
-  else                                wst = sf_write_verified(path, scratch, len);
+  wst = xr_ledger_store(path, scratch, len);   /* B547 */
   rmbl_resume();
   if (wst != SF_OK) log_line("gen12: xfer_down cleanup: rewrite failed for %s", path);
   else              app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
@@ -3852,7 +3882,7 @@ static void xfer_down_undo(const char* path, uint8_t* scratch) {
  * explicitly and XR_STATE_CLAIMED is NEVER written here (G-F1, decision 9 promotes
  * later); `nick_written` is overridden with the Gen-3 nickname bytes verbatim
  * (D-8b-link); the lookup is REPLACE-not-append keyed on the cell's own first 8
- * bytes (S11.6), with an evict-oldest retry when the file is full. `scratch` is a
+ * bytes (S11.6), (B547: a full file continues in the next chunk, never an eviction). `scratch` is a
  * caller-owned GBSC_FILE_MAX buffer (see xfer_down_undo's own comment on why this
  * cannot always be g_ed->sidecar). Returns the entry index (>=0) and fills
  * *path_out (>= GBSC_PATH_MAX) on success; <0 on any refusal, with the message
@@ -3860,9 +3890,11 @@ static void xfer_down_undo(const char* path, uint8_t* scratch) {
 static int __attribute__((noinline))
 xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written,
                 uint8_t direction, const uint8_t nick_g3[10], uint8_t* scratch,
-                char path_out[GBSC_PATH_MAX], uint32_t* len_out, bool* replaced_pending) {
+                char path_out[GBSC_PATH_MAX], uint32_t* len_out, bool* replaced_pending, unsigned* n_out) {
   if (replaced_pending) *replaced_pending = false;
-  (void)xr_path_for_key(path_out, key);
+  if (n_out) *n_out = 0;
+  unsigned last_n = xr_chain_last(key);   /* B547: writes go only to the LAST file of the chain */
+  (void)xr_chunk_path(path_out, key, last_n);
 
   FRESULT mkr = f_mkdir(PDNA_XFER_DIR);
   if (mkr != FR_OK && mkr != FR_EXIST) {
@@ -3873,6 +3905,18 @@ xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written
   }
 
   uint32_t len = 0;
+  int old_n = -1;   /* B547: the earlier file holding the cell being replaced (first match wins), -1 = none */
+  if (last_n > 0) {
+    unsigned fn = 0;
+    int fi = xr_chain_find_cell(key, cell80, last_n, scratch, GBSC_FILE_MAX, &len, path_out, &fn);   /* path_out = scratch here */
+    GbscEntry pe;
+    if (fi >= 0) {
+      old_n = (int)fn;
+      if (replaced_pending) *replaced_pending = gbsc_get(scratch, len, fi, &pe) && pe.state == XR_STATE_PENDING;
+    }
+    (void)xr_chunk_path(path_out, key, last_n);
+    len = 0;
+  }
   SfStatus rst = sf_read_full(path_out, scratch, GBSC_FILE_MAX, &len);
   if (rst == SF_OK && gbsc_count(scratch, len) < 0) {
     char badpath[GBSC_PATH_MAX + 4];
@@ -3913,29 +3957,30 @@ xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written
    * writes, not a synthetic copy. */
   int old = gbsc_find_by_key(scratch, len, cell80);
   GbscEntry e;
-  if (replaced_pending)   /* B478 F1: an earlier attempt's PENDING entry may describe a mon already on the card */
-    *replaced_pending = old >= 0 && gbsc_get(scratch, len, old, &e) && e.state == XR_STATE_PENDING;
+  if (replaced_pending && old >= 0)   /* B478 F1: an earlier attempt's PENDING entry may describe a mon already on the card */
+    *replaced_pending = gbsc_get(scratch, len, old, &e) && e.state == XR_STATE_PENDING;
   xr_entry_for_down(&e, written, cell80, epoch, direction, nick_g3);
-  if (old >= 0) gbsc_remove(scratch, &len, old);
 
-  int idx = gbsc_add(scratch, &len, GBSC_FILE_MAX, &e);
-  if (idx < 0 && gbsc_evict_oldest(scratch, &len) == 0)
-    idx = gbsc_add(scratch, &len, GBSC_FILE_MAX, &e);
-  if (idx < 0) {
+  /* B547: the replace is ONE call -- the old entry of the LAST file goes in the same write, the new entry lands in the last
+   * file or a NEW chunk, and an old entry of an EARLIER file is removed only AFTER the new one is on the card. The old
+   * eviction retry is gone: the wall is 2,048 entries and shows the same TOO MANY page. On return scratch/len/path_out =
+   * the file now holding the entry. */
+  unsigned n_new = last_n;
+  rmbl_pause();
+  int idx = xr_chain_replace(key, last_n, cell80, old_n, -1, &e, false, scratch, GBSC_FILE_MAX, &len, path_out, &n_new);
+  rmbl_resume();
+  if (idx == XRC_FULL) {
     snd_deny();
     msg_wait(PDNA_XFER_TOOMANY_TITLE, UI_WARN, PDNA_XFER_TOOMANY_L1, PDNA_XFER_TOOMANY_L2);
     return -1;
   }
-
-  rmbl_pause();
-  SfStatus wst = sf_write_verified(path_out, scratch, len);
-  rmbl_resume();
-  log_line("gen12: xfer_down %s: %s", path_out, wst == SF_OK ? "OK" : sf_status_str(wst));
-  if (wst != SF_OK) {
+  log_line("gen12: xfer_down %s: %s", path_out, idx >= 0 ? "OK" : sf_status_str(SF_ERR_WRITE));
+  if (idx < 0) {
     snd_error();
-    msg_wait(PDNA_SIDECAR_NOTWRITTEN_TITLE, UI_WARN, sf_status_str(wst), PDNA_SIDECAR_NOTWRITTEN_L2);
+    msg_wait(PDNA_SIDECAR_NOTWRITTEN_TITLE, UI_WARN, sf_status_str(SF_ERR_WRITE), PDNA_SIDECAR_NOTWRITTEN_L2);
     return -1;
   }
+  if (n_out) *n_out = n_new;
   app_xv_cache_invalidate();   /* BACKLOG #213: a real ledger write */
   if (len_out) *len_out = len;
   return idx;
@@ -4065,14 +4110,15 @@ BankDownResult gb_bank_down_gen3(BoxSource* src, int dst_box, int dst_cell,
     /* P460 F3 (4340): the ledger write drew with the PC box's OBJ icons live. Panel first, sprites off,
      * ONE resume on both outcomes (xfer_down_write itself brackets nothing; its refusal dialogs now draw
      * with the sprites already off, as the tail of gb_bank_down_bridge does). */
+    unsigned xd_chunk = 0;
     s_busy(PDNA_GBEDIT_BUSY_WRITING);
     boxoam_suspend();
     int idx = xfer_down_write(xr_key_g3(out80), cell80, &written, XR_DIR_ABROAD_G3,
-                              out80 + 0x08, scratch, path, NULL, NULL);
+                              out80 + 0x08, scratch, path, NULL, NULL, &xd_chunk);
     boxoam_resume();
     if (idx < 0) return BANK_DOWN_REFUSED;
 
-    app_xfer_pending_set(xr_key_g3(out80), (int16_t)idx);                   /* decision 9 */
+    app_xfer_pending_set(xr_key_g3(out80), xd_chunk, idx);                  /* decision 9 (B547: the chunk the entry landed in) */
     log_line("gen12: down->gen3 box %d slot %d: pending, %s", dst_box, dst_cell, path);
   } else {
     log_line("gen12: down->gen3 box %d slot %d: copy cell, no ledger entry", dst_box, dst_cell);
@@ -4417,11 +4463,12 @@ gb_bridge_unfinished(uint64_t key, const uint8_t cell80[80], int dst_box, bool* 
   uint32_t len = 0;
   char path[GBSC_PATH_MAX];
   GbscEntry e;
-  SfStatus rst = xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, path);
-  if (rst == SF_ERR_OPEN) { if (!gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0; }
-  else if (rst != SF_OK) return 1;   /* SF_ERR_READ etc.: xfer_down_write refuses it */
-  if (gbsc_count(g_ed->sidecar, len) < 0) return 1;
-  int old = gbsc_find_by_key(g_ed->sidecar, len, cell80);
+  unsigned cn = 0;
+  if (!xr_chunk_present(key, 0)) {   /* B547: the primary is absent: heal it (as above) before the chain walk */
+    if (!xr_chunk_path(path, key, 0) || !gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0;
+  }
+  /* B547: first match over the whole chain; a read error in a chunk is skipped (xfer_down_write refuses it later) */
+  int old = xr_chain_find_cell(key, cell80, XR_CHAIN_ALL, g_ed->sidecar, GBSC_FILE_MAX, &len, path, &cn);
   if (old < 0 || !gbsc_get(g_ed->sidecar, len, old, &e)) return 1;
   if (e.state == XR_STATE_CLAIMED) {
     int b = -1, s = -1;
@@ -4632,7 +4679,7 @@ BankDownResult gb_bank_down_bridge(int dst_box, const uint8_t cell80[80]) {
     int uf = gb_bridge_unfinished(key, cell80, dst_box, &forgot);   /* P470-GBRET B485: a PENDING entry is checked against the open save */
     if (uf == 0) { boxoam_resume(); return BANK_DOWN_REFUSED; }
     if (uf == 2) { boxoam_resume(); return BANK_DOWN_LANDED; }   /* already on this save, entry CLAIMED, the caller clears the Bank cell */
-    idx = xfer_down_write(key, cell80, &mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &prior_pending);
+    idx = xfer_down_write(key, cell80, &mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &prior_pending, NULL);
     if (idx < 0) { boxoam_resume(); return BANK_DOWN_REFUSED; }
     if (forgot) prior_pending = false;   /* proven not on the card: the replaced entry is no longer a "may be there" */
   }
@@ -4946,10 +4993,8 @@ gb_bridge_mark_restored(const GbEditMon* now) {
   uint64_t key = gbsc_key(now->gen, gb_get_otid(now), dv4, now->otname);
   uint32_t len = 0;
   char path[GBSC_PATH_MAX];
-  if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, path) != SF_OK || gbsc_count(g_ed->sidecar, len) < 0) {
-    log_line("gen12: bridge restore: mark: ledger re-open failed"); return;
-  }
-  int idx = xr_resolve_home(g_ed->sidecar, len, now, XR_KIND_NATIVE_HOME, gb_get_species_dex(now));
+  unsigned cn = 0;   /* B547: the winning chunk is in g_ed->sidecar and `path` names it */
+  int idx = xr_chain_resolve_home(key, now, XR_KIND_NATIVE_HOME, gb_get_species_dex(now), g_ed->sidecar, GBSC_FILE_MAX, &len, path, &cn);
   if (idx < 0 || gbsc_set_state(g_ed->sidecar, len, idx, XR_STATE_RESTORED) != 0) {
     log_line("gen12: bridge restore: mark: entry vanished / set_state failed"); return;
   }
@@ -4990,7 +5035,7 @@ gb_bridge_restore_up(int dst_box, const uint8_t cell80[80]) {
   uint64_t key = gbsc_key(mon.gen, gb_get_otid(&mon), dv4, mon.otname);
 
   uint32_t len = 0;
-  SfStatus rst = xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, NULL);
+  SfStatus rst = xr_chunk_open(key, 0, g_ed->sidecar, GBSC_FILE_MAX, &len, NULL);   /* B547: the primary first */
   if (rst == SF_ERR_OPEN) return 0;                 /* no ledger entry -- an ordinary native cell */
   if (rst != SF_OK || gbsc_count(g_ed->sidecar, len) < 0) {
     log_line("gen12: bridge restore: ledger open/validate failed (%s)", sf_status_str(rst));
@@ -4999,8 +5044,8 @@ gb_bridge_restore_up(int dst_box, const uint8_t cell80[80]) {
     boxoam_resume();
     return -2;
   }
-  int found = xr_resolve_home(g_ed->sidecar, len, &mon, XR_KIND_NATIVE_HOME, gb_get_species_dex(&mon));
-  if (found < 0) return 0;                          /* no NATIVE_HOME entry for this mon */
+  int found = xr_chain_resolve_home(key, &mon, XR_KIND_NATIVE_HOME, gb_get_species_dex(&mon), g_ed->sidecar, GBSC_FILE_MAX, &len, NULL, NULL);
+  if (found < 0) return 0;                          /* no NATIVE_HOME entry for this mon (the buffer holds the winning chunk) */
   GbscEntry e;
   if (!gbsc_get(g_ed->sidecar, len, found, &e) || e.direction != XR_DIR_ABROAD_GB) return 0;
   GbEditMon home; BcMeta hmeta;

@@ -26,7 +26,10 @@ typedef enum {
  * only copy of the newest bytes), then the card is read back. Call with can_edit == app_can_edit(). */
 XhResult xh_heal_key(const char* dir, uint64_t key, uint8_t* scratch, uint32_t cap, bool can_edit);
 
-/* Scan `dir` for "<16 hex>.pds.tmp" names (bounded: 256 entries looked at, 16 candidates healed per call;
+/* B547: the same heal for ONE file by its full path (a chunk under /PokeDNA/xfer/more/). `key` = the key the file must hold. */
+XhResult xh_heal_path(const char* path, uint64_t key, uint8_t* scratch, uint32_t cap, bool can_edit);
+
+/* Scan `dir` for "<16 hex>.pds.tmp" and (B547, in more/) "<16 hex>.NN.pds.tmp" names (bounded: 256 entries looked at, 16 candidates healed per call;
  * the rest heal on the next call) and xh_heal_key() each. Returns the number of keys RESTORED. A missing
  * dir is 0. `*n_ro` (may be NULL) receives how many usable orphans were left because can_edit is false. */
 int xh_heal_dir(const char* dir, uint8_t* scratch, uint32_t cap, bool can_edit, int* n_ro);
@@ -42,6 +45,7 @@ FRESULT xh_unlink_ledger(const char* path);
  * (>= GBSC_FILE_MAX) is the caller's own buffer. */
 bool xh_absent_resolve(const char* dir, const char* path, uint64_t key, uint8_t* buf, uint32_t cap,
                        bool can_edit, uint32_t* len);
+/* B547: `dir` == NULL heals `path` itself (a chunk file); otherwise <dir>/<key>.pds as before. */
 /* #416(b): same, plus `*stuck` (may be NULL) = true ONLY when the refusal is the set-aside of a bad .tmp failing (an
  * undeletable / directory-blocked <path>.tmp.bad), so the caller can name that file for the user. */
 bool xh_absent_resolve_ex(const char* dir, const char* path, uint64_t key, uint8_t* buf, uint32_t cap,

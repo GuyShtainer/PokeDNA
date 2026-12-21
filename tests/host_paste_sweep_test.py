@@ -52,7 +52,7 @@ CORPUS = pdna_paths.roms_dir() / "gb"
 WORK = Path("/nonexistent")                    # set in main(): a private tempfile.mkdtemp, so two lanes (or two runs) never share binaries
 CC = shutil.which("cc")
 
-LIBS = ["xfer_io", "xfer_heal", "xfer_rec", "savefile", "gb_sidecar", "gb_session", "gb_edit", "gb_fields",
+LIBS = ["xfer_io", "xfer_chain", "xfer_heal", "xfer_rec", "savefile", "gb_sidecar", "gb_session", "gb_edit", "gb_fields",
         "gen1_save", "gen1_write", "gen2_save", "gen2_write", "data_tables", "item_map_g2g3", "item_map_g1g2",
         "gb_item_names", "gen3_to_gb", "bank_cell", "gen3_edit", "gen3_mon", "gen3_box", "gen3_save", "gen3_daycare"]
 FF = ["lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c"]
@@ -127,6 +127,7 @@ PRE = r'''
 #include "savefile.h"
 #include "xfer_io.h"
 #include "xfer_heal.h"
+#include "xfer_chain.h"
 #include "xfer_rec.h"
 #include "gb_sidecar.h"
 #include "gb_session.h"
@@ -823,10 +824,11 @@ def real_gates() -> tuple[str, str]:
     assert body.count("if (!gbsc_get(buf, len, found, &e) ||") == 1, "restore gate anchor not unique"
     m = re.search(r"if \(!gbsc_get\(buf, len, found, &e\) \|\|.*?return 0;", body)
     assert m, "restore gate not found"
-    mm = re.search(r"(if \(gbsc_get\(s_promote_buf, len, g_xd_idx, &e\) && e\.kind == XR_KIND_G3_HOME &&.*?\))\s*\{\n\s*if \(gbsc_remove",
-                   (SRC / "pdna_main.c").read_text(), re.S)
+    # B547 L1b: the consume condition lives in xr_chain_promote (xfer_chain.c); its names are mapped to the harness's.
+    mm = re.search(r"(if \(gbsc_get\(buf, len, idx, &e\) && e\.kind == XR_KIND_G3_HOME &&.*?\))\s*\{\n\s*if \(gbsc_remove",
+                   (SRC / "xfer_chain.c").read_text(), re.S)
     assert mm, "promote consume condition not found"
-    return m.group(0), mm.group(1)
+    return m.group(0), mm.group(1).replace("gbsc_get(buf, len, idx, &e)", "gbsc_get(s_promote_buf, len, g_xd_idx, &e)")
 
 
 def unf_slices(text: str) -> str:
@@ -958,7 +960,7 @@ def _run_all() -> int:
     sl = {k: slice_fn(text, n) for k, n in (("heal", "gb_ledger_absent_heal"), ("undo", "gb_paste_sidecar_undo"),
                                             ("settle", "gb_paste_settle"), ("write", "gb_paste_write"),
                                             ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist_ex"))}
-    sl["write"] = slice_fn(text, "gb_item_game") + slice_fn(text, "gb_item_pocket") + sl["write"]   # P471 B2-2: gb_paste_write now picks its pocket through these
+    sl["write"] = slice_fn(text, "gb_item_game") + slice_fn(text, "gb_item_pocket") + slice_fn(text, "gb_paste_collide") + sl["write"]   # B547: the collision block moved into gb_paste_collide   # P471 B2-2: gb_paste_write now picks its pocket through these
     sl["gate_restore"], sl["gate_promote"] = real_gates()
     sl["unf"] = unf_slices(text)
     sl["lift"] = "".join(slice_fn(text, n) for n in ("gb_lift_open", "gb_lift_set_item_out", "gb_lift_ledger", "gb_release_up_hook"))
