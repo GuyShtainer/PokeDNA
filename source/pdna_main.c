@@ -17,9 +17,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gb_glove.h"     /* B541 fix: msg_wait/app_confirm hide the GB map glove */
 #include "flashcartio.h"   /* active_flashcart, flashcartio_activate (pulls in sys.h) */
 #ifdef PDNA_DELTA
-#include "gb_glove.h"     /* B541 fix: msg_wait/app_confirm hide the GB map glove */
 #include "flashsave.h"     /* emulator build: the save IS this ROM's own 128 KiB flash */
 #include "vsd.h"           /* BACKLOG #179: the harness-hosted virtual SD, spike A1    */
 #endif
