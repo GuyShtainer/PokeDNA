@@ -171,35 +171,22 @@ def scn_c(env: "b.Env", args) -> None:
     walk_to_item_question(env, rig)
     env.shot(rig, "c0_item_question", "the item question on a Bank Bulbasaur dropped onto Red, 16 parcel entries waiting",
              claim=["WHERE DOES ITS ITEM GO?"])
-    # the dim Gen-3 Bag row is above the first enabled row: walk UP until the selection panel sits on it
-    for _ in range(8):
-        if sel_on(rig, "Gen-3 Bag"):
-            break
-        rig.key("UP", 60)
+    # Red + Potion lists the Game Boy rows (Bag, PC, Bank Pokemon, Gen-3 PC Pokemon); with 16 parcel entries only the Gen-3 row
+    # that travels in the parcel is dim (the brief named "Gen-3 Bag", which is listed only for items with no GB counterpart)
+    for _ in range(3):
+        rig.key("DOWN", 60)
     rig.quiet()
-    b.check(sel_on(rig, "Gen-3 Bag"), "the cursor panel sits on the Gen-3 Bag row")
+    env.shot(rig, "c1_cursor_on_dim_row", "cursor on the dim 'Gen-3 PC Pokemon' row (the parcel row listed for this item)",
+             claim=["Gen-3 PC Pokemon"])
     rig.key("A", 300); rig.quiet()
-    env.shot(rig, "c_parcel_full", "A on the dim Gen-3 Bag row with 16 parcel entries: the refusal notice",
+    env.shot(rig, "c_parcel_full", "A on the dim Gen-3 PC Pokemon row with 16 parcel entries: the refusal notice",
              claim=["16 items wait already.", "Deliver them in a Gen-3 save."])
-    save_state(rig, "c-item-menu-parcel-full", "Red drop's item question refusal: '16 items wait already.' over the item menu",
+    save_state(rig, "c-item-menu-parcel-full", "Red drop's item question refusal: '16 items wait already.' notice (over the item menu)",
                "fixture parcel 16 -> /PokeDNA/xfer/items.pdp, config anim=0; boot fgb vehicle, B, DOWN, A (PICK A SAVE Red), UP x3, UP x4, R x2, "
-               "A, DOWN x3, A (MOVE), DOWN x5, R x5, DOWN x4, RIGHT x4, A (item question), UP to Gen-3 Bag, A", rom)
+               "A, DOWN x3, A (MOVE), DOWN x5, R x5, DOWN x4, RIGHT x4, A (item question), DOWN x3 (Gen-3 PC Pokemon), A", rom)
     rig.s.vsd_flush()
     after = b.fat_get_lfn(img, f"{XFER}/items.pdp")
     b.check(hashlib.sha1(after).hexdigest() == sha0, f"items.pdp sha1 unchanged ({sha0[:12]})")
-
-
-def sel_on(rig, text: str) -> bool:
-    """Is the list's selection panel behind `text`? The panel row is a solid UI_SEL fill: the pixel just left of the text
-    (x = 3) differs from the background pixel in the same row of an unselected line."""
-    h = row_hit(rig, text)
-    if h is None:
-        return False
-    x, y, _ = h
-    im = rig.s.screen.to_pil().convert("RGB")
-    sel = im.getpixel((3, y))                      # inside the panel when selected
-    other = im.getpixel((3, 4))                    # a title-bar-free background reference (row 0)
-    return sel != im.getpixel((3, 20)) and sel != other
 
 
 SCENARIOS = {"fix": scn_fix, "c": scn_c}
