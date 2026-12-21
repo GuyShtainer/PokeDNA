@@ -1,0 +1,211 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * xfer_chain.c -- see xfer_chain.h (B547). No tonc.h / sys.h. */
+#include "xfer_chain.h"
+#include "xfer_io.h"
+#include "xfer_heal.h"
+#include "pdna_app.h"      /* PDNA_XFER_DIR, app_can_edit */
+#include "log.h"
+#include "ff.h"
+#include <string.h>
+
+#define XR_MORE_DIR PDNA_XFER_DIR "/more"
+
+/* ---- names (pure) ------------------------------------------------------------- */
+
+static const char k_hex[] = "0123456789ABCDEF";
+
+bool xr_chunk_name(char out[XR_CHUNK_NAME_MAX], uint64_t key, unsigned n) {
+  if (!out || n < 1 || n > XR_CHAIN_MAX) return false;
+  for (int i = 0; i < 16; i++) out[i] = k_hex[(key >> (60 - 4 * i)) & 15];
+  out[16] = '.';
+  out[17] = k_hex[(n >> 4) & 15];
+  out[18] = k_hex[n & 15];
+  memcpy(out + 19, ".pds", 5);
+  return true;
+}
+
+static int hexv(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;                                   /* lowercase is NOT a chunk name */
+}
+
+bool xr_chunk_parse(const char* name, uint64_t* key, unsigned* n) {
+  if (!name || strlen(name) != 23) return false;
+  uint64_t k = 0;
+  for (int i = 0; i < 16; i++) { int v = hexv(name[i]); if (v < 0) return false; k = (k << 4) | (uint64_t)v; }
+  if (name[16] != '.' || memcmp(name + 19, ".pds", 5) != 0) return false;
+  int hi = hexv(name[17]), lo = hexv(name[18]);
+  if (hi < 0 || lo < 0) return false;
+  unsigned c = (unsigned)(hi << 4 | lo);
+  if (c < 1 || c > XR_CHAIN_MAX) return false;
+  if (key) *key = k;
+  if (n) *n = c;
+  return true;
+}
+
+bool xr_chunk_path(char out[GBSC_PATH_MAX], uint64_t key, unsigned n) {
+  if (!out || n > XR_CHAIN_MAX) return false;
+  if (n == 0) { out[0] = 0; (void)xr_path_for_key(out, key); return out[0] != 0; }
+  char nm[XR_CHUNK_NAME_MAX];
+  if (!xr_chunk_name(nm, key, n)) return false;
+  const size_t dl = sizeof XR_MORE_DIR - 1;
+  if (dl + 1 + 23 + 1 > GBSC_PATH_MAX) return false;
+  memcpy(out, XR_MORE_DIR, dl);
+  out[dl] = '/';
+  memcpy(out + dl + 1, nm, 24);
+  return true;
+}
+
+/* ---- the more/ folder, cached --------------------------------------------------- */
+
+static uint8_t s_more;   /* 0 unknown, 1 absent, 2 present (1 byte of .bss, plan: no new EWRAM) */
+
+bool xr_more_present(void) {
+  if (s_more == 0) {
+    FILINFO fi;
+    s_more = (f_stat(XR_MORE_DIR, &fi) == FR_OK) ? 2 : 1;
+  }
+  return s_more == 2;
+}
+
+void xr_more_cache_reset(void) { s_more = 0; }
+
+/* ---- presence / open / last ------------------------------------------------------ */
+
+bool xr_chunk_present(uint64_t key, unsigned n) {
+  char path[GBSC_PATH_MAX];
+  if (n == 0) return xr_path_for_key(path, key);
+  if (n > XR_CHAIN_MAX || !xr_more_present() || !xr_chunk_path(path, key, n)) return false;
+  FILINFO fi;
+  if (f_stat(path, &fi) == FR_OK) return true;
+  return xr_tmp_present(path, key);              /* an orphan draft counts: its entries are real */
+}
+
+SfStatus xr_chunk_open(uint64_t key, unsigned n, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out) {
+  if (n == 0) return xr_open(key, buf, cap, len, path_out);
+  char path[GBSC_PATH_MAX];
+  if (!buf || !len || !xr_chunk_path(path, key, n)) return SF_ERR_OPEN;
+  if (path_out) memcpy(path_out, path, GBSC_PATH_MAX);
+  uint32_t sz = 0;
+  SfStatus st = sf_read_full(path, buf, cap, &sz);
+  if (st == SF_ERR_OPEN && !app_can_edit()) st = xr_read_orphan_tmp(path, key, buf, cap, &sz);
+  if (st == SF_OK) *len = sz;
+  return st;
+}
+
+unsigned xr_chain_last(uint64_t key) {
+  unsigned last = 0;
+  if (!xr_more_present()) return 0;
+  for (unsigned n = 1; n <= XR_CHAIN_MAX; n++) {
+    if (!xr_chunk_present(key, n)) break;
+    last = n;
+  }
+  return last;
+}
+
+/* ---- store / unlink -------------------------------------------------------------- */
+
+SfStatus xr_ledger_unlink(const char* path) {
+  return xh_unlink_ledger(path) == FR_OK ? SF_OK : SF_ERR_WRITE;
+}
+
+/* the file after `path` in its chain: primary -> more/<KEY>.01, chunk n -> n+1 */
+static bool next_present(const char* path) {
+  const char* base = path;
+  for (const char* q = path; *q; q++) if (*q == '/') base = q + 1;
+  uint64_t k; unsigned n;
+  if (xr_chunk_parse(base, &k, &n)) return n < XR_CHAIN_MAX && xr_chunk_present(k, n + 1);
+  if (gbsc_key_from_path(path, &k)) return xr_chunk_present(k, 1);
+  return false;
+}
+
+SfStatus xr_ledger_store(const char* path, uint8_t* buf, uint32_t len) {
+  if (!path || !buf) return SF_ERR_WRITE;
+  if (gbsc_count(buf, len) == 0 && !next_present(path)) return xr_ledger_unlink(path);
+  return sf_write_verified(path, buf, len);
+}
+
+/* ---- lookup across the chain ------------------------------------------------------ */
+
+int xr_chain_find_cell(uint64_t key, const uint8_t cell8[8], unsigned upto, uint8_t* buf, uint32_t cap, uint32_t* len,
+                       char* path_out, unsigned* n_out) {
+  if (!cell8 || !buf || !len) return -1;
+  for (unsigned n = 0; n < upto && n <= XR_CHAIN_MAX; n++) {
+    if (!xr_chunk_present(key, n)) break;
+    uint32_t l = 0;
+    if (xr_chunk_open(key, n, buf, cap, &l, path_out) != SF_OK || gbsc_count(buf, l) < 0) continue;   /* corrupt: skipped */
+    int i = gbsc_find_by_key(buf, l, cell8);
+    if (i >= 0) { *len = l; if (n_out) *n_out = n; return i; }
+  }
+  return -1;
+}
+
+/* ---- the writer ---------------------------------------------------------------------- */
+
+/* Remove the entry `cell8` from chunk n (an EARLIER file than the one just written). Best effort: a corrupt / unreadable /
+ * already-changed file is left alone (the entry is then a harmless duplicate), and a corrupt file is never written. */
+static __attribute__((noinline)) void remove_from_earlier(uint64_t key, unsigned n, const uint8_t* cell8, uint8_t* buf,
+                                                          uint32_t cap) {
+  char fpath[GBSC_PATH_MAX];
+  uint32_t l = 0;
+  if (xr_chunk_open(key, n, buf, cap, &l, fpath) != SF_OK || gbsc_count(buf, l) < 0) {
+    log_line("xfer_chain: %s not re-read, superseded entry stays as a duplicate", fpath);
+    return;
+  }
+  int i = gbsc_find_by_key(buf, l, cell8);
+  if (i < 0 || gbsc_remove(buf, &l, i) != 0) return;
+  if (xr_ledger_store(fpath, buf, l) != SF_OK) log_line("xfer_chain: %s removal not written, a duplicate stays", fpath);
+}
+
+int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, int old_n, const GbscEntry* entry,
+                     bool clear_keep, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out, unsigned* n_out) {
+  if (!buf || !len || !entry || !path_out || last_n > XR_CHAIN_MAX || old_n >= (int)last_n || cap < GBSC_FILE_MAX) return XRC_IO;
+  if (gbsc_count(buf, *len) < 0) return XRC_IO;
+  if (old_cell8) {                                   /* a superseded entry in the LAST file rides the one write */
+    int io = gbsc_find_by_key(buf, *len, old_cell8);
+    if (io >= 0 && gbsc_remove(buf, len, io) != 0) return XRC_IO;
+  }
+  unsigned n_new = last_n;
+  int idx = gbsc_add(buf, len, cap, entry);
+  if (idx < 0) {                                     /* the last file is full: a NEW chunk */
+    if (last_n >= XR_CHAIN_MAX) return XRC_FULL;
+    FRESULT mk = f_mkdir(XR_MORE_DIR);
+    if (mk != FR_OK && mk != FR_EXIST) { log_line("xfer_chain: mkdir %s failed (%d)", XR_MORE_DIR, (int)mk); return XRC_IO; }
+    n_new = last_n + 1;
+    *len = (uint32_t)gbsc_init(buf, key);
+    idx = gbsc_add(buf, len, cap, entry);
+    if (idx < 0) return XRC_IO;
+  } else if (clear_keep) {
+    uint16_t fl = gbsc_flags_get(buf, *len);
+    if (fl & GBSC_FLAG_KEEP_ASKED) (void)gbsc_flags_set(buf, *len, (uint16_t)(fl & ~GBSC_FLAG_KEEP_ASKED));
+  }
+  if (!xr_chunk_path(path_out, key, n_new)) return XRC_IO;
+  SfStatus wst = sf_write_verified(path_out, buf, *len);
+  if (n_new != last_n) s_more = 2;   /* a chunk was created: more/ exists */
+  if (wst != SF_OK) { log_line("xfer_chain: %s: %s", path_out, sf_status_str(wst)); return XRC_IO; }
+  if (n_out) *n_out = n_new;
+  if (old_cell8 && old_n >= 0) {                     /* the old entry is removed only AFTER the new one is on the card */
+    remove_from_earlier(key, (unsigned)old_n, old_cell8, buf, cap);
+    uint32_t l2 = 0;                                 /* buf must hold the NEW file again for the caller */
+    if (sf_read_full(path_out, buf, cap, &l2) != SF_OK || gbsc_count(buf, l2) < 0) return XRC_IO;
+    *len = l2;
+  }
+  return idx;
+}
+
+int xr_chain_append(uint64_t key, const GbscEntry* entry, uint8_t* buf, uint32_t cap, uint32_t* len,
+                    char* path_out, unsigned* n_out) {
+  if (!buf || !len || !path_out) return XRC_IO;
+  unsigned last = xr_chain_last(key);
+  char lp[GBSC_PATH_MAX];
+  if (!xr_chunk_path(lp, key, last)) return XRC_IO;
+  SfStatus st = sf_read_full(lp, buf, cap, len);
+  if (st == SF_ERR_OPEN) {
+    bool ok = xh_absent_resolve_ex(last ? NULL : PDNA_XFER_DIR, lp, key, buf, cap, app_can_edit(), len, NULL);
+    if (!ok) return XRC_IO;
+  } else if (st != SF_OK || gbsc_count(buf, *len) < 0) {
+    return XRC_IO;
+  }
+  return xr_chain_replace(key, last, NULL, -1, entry, false, buf, cap, len, path_out, n_out);
+}

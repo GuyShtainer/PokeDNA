@@ -1,4 +1,5 @@
 #include "xfer_io.h"
+#include "xfer_chain.h"   /* B547: xr_chunk_parse -- xr_path_for_name routes a chunk-shaped name to more/ */
 #include "pdna_app.h"      /* PDNA_XFER_DIR, PDNA_SIDECAR_DIR, app_can_edit          */
 #include "log.h"
 #include "ff.h"
@@ -86,7 +87,7 @@ bool xr_orphan_hdr_ok(const uint8_t* hdr, uint32_t fsize, uint64_t key) {
 /* #392(a)/#415: is there a "<path>.tmp" a reader would accept? Opens it, reads the header, checks magic/version/count/
  * exact size/header crc/key. Torn, foreign, zero-length or unreadable -> false (the same "absent" xr_open reports).
  * (own noinline frame: the 48 B path copy stays off xr_path_for_key_hint's) */
-static __attribute__((noinline)) bool xr_tmp_present(const char* path, uint64_t key) {
+__attribute__((noinline)) bool xr_tmp_present(const char* path, uint64_t key) {
   char t[GBSC_PATH_MAX + 8];
   uint8_t hdr[GBSC_HEADER] = {0};
   FILINFO fi;
@@ -168,6 +169,15 @@ bool xr_path_for_key_hint(char out[GBSC_PATH_MAX], uint64_t key, bool xfer_dir_a
 bool xr_path_for_name(char out[GBSC_PATH_MAX], const char* name) {
   if (!out || !name) return false;
   char xpath[GBSC_PATH_MAX] = {0};
+  {   /* B547: a chunk-shaped name ("<16HEX>.NN.pds") lives only under more/ and never in the legacy sidecar */
+    uint64_t ck; unsigned cn;
+    if (xr_chunk_parse(name, &ck, &cn)) {
+      FILINFO cfi;
+      if (join_path(xpath, GBSC_PATH_MAX, PDNA_XFER_DIR "/more", name) < 0) return false;
+      memcpy(out, xpath, GBSC_PATH_MAX);
+      return f_stat(xpath, &cfi) == FR_OK;
+    }
+  }
   if (join_path(xpath, GBSC_PATH_MAX, PDNA_XFER_DIR, name) < 0) return false;
 
   FILINFO fi;
@@ -202,7 +212,7 @@ bool xr_path_for_name(char out[GBSC_PATH_MAX], const char* name) {
  * orphan <path>.tmp -- the verified bytes of an interrupted write whose primary is gone -- would stay invisible
  * until the next Omega boot. Read it as the primary IN RAM, never writing: same acceptance test as xh_heal_key
  * (whole file read, parses, key matches). Anything else reads as the absence it was before. */
-static __attribute__((noinline)) SfStatus xr_read_orphan_tmp(const char* path, uint64_t key, uint8_t* buf,
+__attribute__((noinline)) SfStatus xr_read_orphan_tmp(const char* path, uint64_t key, uint8_t* buf,
                                                             uint32_t cap, uint32_t* sz) {
   char tmp[GBSC_PATH_MAX + 8];
   FILINFO fi;
