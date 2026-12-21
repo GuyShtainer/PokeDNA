@@ -351,7 +351,8 @@ XrPromote xr_chain_promote(uint64_t key, unsigned n, int idx, uint8_t* buf, uint
 static bool unlink_chain_down(uint64_t key, unsigned last) {
   char p[GBSC_PATH_MAX];
   for (int n = (int)last; n >= 0; n--) {
-    if (!xr_chunk_path(p, key, (unsigned)n) || xr_ledger_unlink(p) != SF_OK) return false;
+    if (!xr_chunk_path(p, key, (unsigned)n)) return false;
+    if (xr_ledger_unlink(p) != SF_OK) return false;   /* absent = already gone (a failed copy may or may not have landed) */
   }
   return true;
 }
@@ -368,11 +369,11 @@ bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t c
               sf_write_verified(np, buf, len) == SF_OK;
     if (!ok) {                                         /* the old chain is untouched: drop the partial new copies */
       log_line("xfer_chain: rekey copy of chunk %u failed", n);
-      if (n > 0) (void)unlink_chain_down(new_key, n - 1);   /* best effort; a leftover is a harmless duplicate */
+      (void)unlink_chain_down(new_key, n);   /* n too: sf_write_verified can fail AFTER its rename (post-swap re-verify) */
       return false;
     }
   }
-  if (last < XR_CHAIN_MAX && (!xr_chunk_path(op, old_key, last + 1) || !chunk_absent_sure(op))) {
+  if (!chain_end_sure(old_key, last)) {
     log_line("xfer_chain: rekey: chain end not proven");
     (void)unlink_chain_down(new_key, last);
     return false;
