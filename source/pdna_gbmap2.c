@@ -1033,11 +1033,14 @@ static int gbmk2_rank(const GbMk2* m) {
 }
 static const GbMk2* gbmk2_at(const GbMk2Buf* b, int bx, int by) {
   const GbMk2* best = 0;
-  int br = 9;
+  int br = 99;
   for (uint8_t i = 0; i < b->n; i++) {
     const GbMk2* m = &b->mk[i];
     if ((int)(m->sx >> 1) != bx || (int)(m->sy >> 1) != by) continue;
-    if (gbmk2_rank(m) < br) { best = m; br = gbmk2_rank(m); }
+    /* B543c: among the persons of one block, a located one (a probed script trainer, a gym leader) beats a plain one: the block's other
+     * person (a statue, a bystander) must not hide him. Rank 2k = located, 2k+1 = not. */
+    const int r = 2 * gbmk2_rank(m) + (((m->kind == GBMK2_PERSON || m->kind == GBMK2_TRAINER) && (m->c & GBMK2_C_LOC)) ? 0 : 1);
+    if (r < br) { best = m; br = r; }
   }
   return best;
 }
@@ -1121,8 +1124,11 @@ static void gbmk2_probe(const GbSession* s, GbGame game, const GbMap2State* st, 
 static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, GbMk2Buf* b, const GbSession* s, GbGame game, int cbx, int cby) {
   char a[GBMK2_HUD_W + 1], c[GBMK2_HUD_W + 1], t[28];
   a[0] = 0; c[0] = 0;
+  for (uint8_t i = 0; i < b->n; i++) {   /* B543c: every untried person in the block, so a leader sharing it is found, not hidden */
+    GbMk2* q = &b->mk[i];
+    if (q->kind == GBMK2_PERSON && !(q->c & GBMK2_C_TRIED) && (int)(q->sx >> 1) == cbx && (int)(q->sy >> 1) == cby) gbmk2_probe(s, game, st, q);   /* B543b */
+  }
   const GbMk2* m = gbmk2_at(b, cbx, cby);
-  if (m && m->kind == GBMK2_PERSON && !(m->c & GBMK2_C_TRIED)) gbmk2_probe(s, game, st, (GbMk2*)(uintptr_t)m);   /* B543b */
   if (m) {
     switch (m->kind) {
       case GBMK2_PERSON:

@@ -1192,6 +1192,38 @@ static void test_script_cost(const char* rom_file, const char* name, bool crysta
   free(m.buf);
 }
 
+
+/* B543c: a script-trainer person can share its 2x2 block with another object (gbmk2_at must prefer the located one). Corpus fact: Gold and Crystal
+ * map 22.5: object 0 is a script trainer (leader 7-1), object 5 stands in the same block as a plain person. Violet Gym (10.7) has no such
+ * sharing (Falkner's block holds only him), so the shared-block case is pinned here, not at Falkner. */
+static void test_shared_block(const char* rom_file, const char* name, bool crystal) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP shared block (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g; GbMap2Events ev;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch) || !rgm2_events(&g, 22, 5, &ev)) { chk(name, "shared block: open", 0); free(m.buf); return; }
+  uint8_t o0[ROM_GBMAP2_OBJ_LEN], o5[ROM_GBMAP2_OBJ_LEN];
+  uint16_t f2; uint8_t tg, ti, st;
+  const bool got = rgm2_object_event(&g, &ev, 0, o0) && rgm2_object_event(&g, &ev, 5, o5);
+  chk(name, "shared block: objects 0 and 5 of 22.5 read", got);
+  if (!got) { free(m.buf); return; }
+  chk(name, "shared block: both objects stand in one 2x2 block", ((o0[1] - 4) >> 1) == ((o5[1] - 4) >> 1) && ((o0[2] - 4) >> 1) == ((o5[2] - 4) >> 1));
+  chk(name, "shared block: object 0 is a script trainer (leader 7-1)", rgm2_script_trainer(&g, &ev, 0, crystal, &f2, &tg, &ti, &st) && tg == 7 && ti == 1);
+  chk(name, "shared block: object 5 is not", !rgm2_script_trainer(&g, &ev, 5, crystal, &f2, &tg, &ti, &st));
+  if (rgm2_events(&g, 10, 7, &ev)) {
+    unsigned in_blk = 0; uint8_t f[ROM_GBMAP2_OBJ_LEN];
+    rgm2_object_event(&g, &ev, 0, f);
+    for (uint8_t i = 0; i < ev.n_objs; i++) {
+      uint8_t p[ROM_GBMAP2_OBJ_LEN];
+      if (rgm2_object_event(&g, &ev, i, p) && p[0] && ((p[1] - 4) >> 1) == ((f[1] - 4) >> 1) && ((p[2] - 4) >> 1) == ((f[2] - 4) >> 1)) in_blk++;
+    }
+    chk(name, "Violet Gym: Falkner alone in his block (no statue shares it)", in_blk == 1);
+  }
+  free(m.buf);
+}
+
 static const char* const k_st_gold[] = {
   "EVENT_BEAT_JASMINE", "EVENT_BEAT_PRYCE", "EVENT_BEAT_BLACKBELT_KIYO", "EVENT_BEAT_MORTY", "EVENT_BEAT_CLAIR", "EVENT_BEAT_BLAINE",
   "EVENT_BEAT_MISTY", "EVENT_BEAT_BUGSY", "EVENT_BEAT_OFFICER_DIRK", "EVENT_BEAT_FALKNER", "EVENT_BEAT_OFFICER_KEITH", "EVENT_BEAT_WHITNEY",
@@ -1240,6 +1272,8 @@ int main(void) {
   test_script_cost("Gold.gbc", "Gold", false, 10, 7, "Violet Gym");
   test_script_cost("Crystal.gbc", "Crystal", true, 11, 2, "Goldenrod City");
   test_script_cost("Crystal.gbc", "Crystal", true, 10, 7, "Violet Gym");
+  test_shared_block("Gold.gbc", "Gold", false);
+  test_shared_block("Crystal.gbc", "Crystal", true);
 
   if (!g_ran) { printf("host_romgbmap2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_romgbmap2_test: %d checks, %d failed\n", g_check, g_fail);
