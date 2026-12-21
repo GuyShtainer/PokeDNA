@@ -41,8 +41,14 @@ def first_stmt_is_hide(b: str) -> bool:
     return bool(re.match(r"\s*gbglove_dialog_hide\(\)\s*;", b))
 
 
+def hide_after_note(b: str) -> bool:
+    """msg_wait: B494 pins app_commit_note(CW_PANEL) as the first statement; the hide must come right after it, before
+    any drawing."""
+    return bool(re.match(r"\s*app_commit_note\(CW_PANEL\);[^\n]*\n\s*gbglove_dialog_hide\(\)\s*;", b))
+
+
 def g1(main: str) -> bool:
-    return first_stmt_is_hide(body(main, "msg_wait")) and first_stmt_is_hide(body(main, "app_confirm_b"))
+    return hide_after_note(body(main, "msg_wait")) and first_stmt_is_hide(body(main, "app_confirm_b"))
 
 
 def g2(m1: str, m2: str) -> bool:
@@ -89,9 +95,9 @@ def mut(name, idx, a, b, which):
 
 
 H = "gbglove_dialog_hide();"
-mut("M1 msg_wait without the hide", 0, "void msg_wait(const char* title, u16 col, const char* l1, const char* l2) {\n  " + H, "void msg_wait(const char* title, u16 col, const char* l1, const char* l2) {\n  ", "main")
+mut("M1 msg_wait without the hide", 0, "\n  " + H + "   /* B541 fix", "\n  /* B541 fix", "main")
 mut("M2 app_confirm_b without the hide", 0, "const char* b_line) {\n  " + H, "const char* b_line) {\n  ", "main")
-mut("M3 hide moved after ui_clear in msg_wait", 0, "  " + H + "   /* B541 fix: no GB map glove over a dialog; the panel's next erase puts it back */\n  app_commit_note(CW_PANEL);\n  ui_clear();", "  app_commit_note(CW_PANEL);\n  ui_clear();\n  " + H, "main")
+mut("M3 hide moved after ui_clear in msg_wait", 0, "  " + H + "   /* B541 fix: no GB map glove over a dialog; the panel's next erase puts it back */\n  ui_clear();", "  ui_clear();\n  " + H, "main")
 mut("M4 gb1p_leave without the hide", 1, "(void)vc; " + H, "(void)vc;", "m1")
 mut("M5 gb2p_leave without the hide", 1, "(void)vc; " + H, "(void)vc;", "m2")
 mut("M6 delete s_gg_dlg = 1 in gb_glove.c", 2, "gbglove_hide();\n  s_gg_dlg = 1;", "gbglove_hide();", "gg")

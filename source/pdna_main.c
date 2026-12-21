@@ -1985,8 +1985,8 @@ void app_commit_note(uint8_t b) { if (s_cw & CW_ARMED) s_cw |= b; }
 uint8_t app_commit_watch_end(void) { uint8_t v = s_cw; s_cw = 0; return v; }
 
 void msg_wait(const char* title, u16 col, const char* l1, const char* l2) {
-  gbglove_dialog_hide();   /* B541 fix: no GB map glove over a dialog; the panel's next erase puts it back */
   app_commit_note(CW_PANEL);
+  gbglove_dialog_hide();   /* B541 fix: no GB map glove over a dialog; the panel's next erase puts it back */
   ui_clear();
   ui_panel(16, 48, 208, 70, UI_PANEL, col);        /* framed so it reads as a dialog */
   /* Same reason as app_confirm: clamp INSIDE the dialog so no caller can overflow it. */

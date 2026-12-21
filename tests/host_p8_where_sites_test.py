@@ -286,7 +286,7 @@ def main():
         ("B492 wording", "main setter dropped", "pdna_main.c", "  if (commit) pdna_bank_next_commit_reverts();\n", ""),
         ("B494 release", "note without the ARMED test", "pdna_main.c", "if (s_cw & CW_ARMED) s_cw |= b;", "s_cw |= b;"),
         ("B494 release", "watch_end without the clear", "pdna_main.c", "uint8_t v = s_cw; s_cw = 0; return v;", "uint8_t v = s_cw; return v;"),
-        ("B494 release", "msg_wait stops noting the panel", "pdna_main.c", "  app_commit_note(CW_PANEL);\n  ui_clear();", "  ui_clear();"),
+        ("B494 release", "msg_wait stops noting the panel", "pdna_main.c", "  app_commit_note(CW_PANEL);\n  gbglove_dialog_hide();", "  gbglove_dialog_hide();"),
         ("B494 release", "KEEP added to TMP_AND_OLD", "pdna_main.c", '        siprintf(l1, "Edit is in %.28s.tmp", nm);\n        msg_wait("NOT SAVED"', '        siprintf(l1, "Edit is in %.28s.tmp", nm); app_commit_note(CW_KEEP);\n        msg_wait("NOT SAVED"'),
         ("B494 release", "KEEP dropped from PC UNKNOWN", "pdna_main.c", "        app_commit_note(CW_KEEP);\n        msg_wait(PDNA_SAVE_UNKNOWN_TITLE", "        msg_wait(PDNA_SAVE_UNKNOWN_TITLE"),
         ("B494 release", "KEEP dropped from Bank UNKNOWN", "pdna_bank.c", "        app_commit_note(CW_KEEP);\n", ""),
