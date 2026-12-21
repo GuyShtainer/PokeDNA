@@ -36,7 +36,11 @@
  */
 #define GBML1_MAX_MAPS   256u    /* map ids are one byte */
 #define GBML1_PANEL_MIN_CAP 14700u  /* B533 C1: the smallest arena the Gen-1 map panel may lend; host-pinned for Red and Yellow, compile-pinned in pdna_gbmap.c */
-#define GBML1_XMASK_BYTES   393u    /* B548-C1: the Gen-1 lists' touched mask (3,144 bits: regions 0-4); the panel carves it off the lent arena, so the layout gets MIN_CAP - this */
+#define GBML1_XMASK_BYTES   395u    /* B548-C: the Gen-1 lists' touched mask (3,160 bits: regions 0-6, badge base 3144 and gym base 3152 added); the panel carves it off the lent arena, so the layout gets MIN_CAP - this - GBML1_REL_BYTES */
+/* B548-C: the related-flags scratch the glue carves from the same arena, just below the mask: the entries and the four dialog lines. */
+typedef struct { GbRel1 e[GBREL1_CAP]; char line[GBREL1_LINES][GBREL1_LINE_LEN]; } G1lRel;
+#define GBML1_REL_BYTES     384u
+_Static_assert(sizeof(G1lRel) == GBML1_REL_BYTES, "B548-C: the related-flags scratch is 384 B (64 x 4 + 4 x 32)");
 #define GBML1_MIN_ROWS   768u    /* the shared-flag tally borrows lrows+idx: 2 x 768 x 2 B >= GBML1_TALLY */
 #define GBML1_FS_EVENT        0u
 #define GBML1_FS_TOGGLE       1u

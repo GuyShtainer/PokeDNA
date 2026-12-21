@@ -34,6 +34,7 @@ static const char k_g1l_full_t[]      = "MAP LISTS";       /* S0-MOVE */
 static const char k_g1l_full_1[]      = "List full: too many";            /* S0-MOVE */
 static const char k_g1l_full_2[]      = "entries in this ROM.";           /* S0-MOVE */
 static const char k_g1l_log_flip[]    = "gbmaplist1: flip region %u flag %u -> %s (list %d row %d)";   /* S0-MOVE */
+static const char k_g1l_log_rel[]     = "gbmaplist1: related flags %u -> %s (list %d row %d)";        /* S0-MOVE: B548-C */
 
 /* Region (MlRow.pack bits 5-7) -> the save's bitfield, and the key of its first bit in the touched mask. The mask is the
  * pure-C ml_mask's 2,400 bits too small for the 2,560 event bits, so the Gen-1 lists keep their own, one bit per
@@ -41,9 +42,9 @@ static const char k_g1l_log_flip[]    = "gbmaplist1: flip region %u flag %u -> %
  * byte index, 200 bits; 3,144 bits in all, B548-C1). */
 #define G1L_HIDDEN_MAX 24u   /* the same cap gb_maplist1.c scans with */
 #define G1L_XMASK_BYTES GBML1_XMASK_BYTES
-#define G1L_NFS 5u           /* regions 0-3 are bitfields, region 4 (GBML1_FS_STATE) is the map-script byte array */
-static const GbField k_fs_field[G1L_NFS] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS };
-static const uint16_t k_fs_base[G1L_NFS] = { 0, 2560, 2816, 2928, 2944 };
+#define G1L_NFS 7u           /* regions 0-3 are bitfields, region 4 (GBML1_FS_STATE) is the map-script byte array; B548-C: 5 = the badge byte, 6 = wBeatGymFlags (the related flags only, never a row's region) */
+static const GbField k_fs_field[G1L_NFS] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS, GBF_BADGES, GBF_G1_BEAT_GYM };
+static const uint16_t k_fs_base[G1L_NFS] = { 0, 2560, 2816, 2928, 2944, 3144, 3152 };
 #define G1L_RAM_GAME GBF_G_RED   /* Red, Blue and Yellow share every offset used here */
 
 typedef struct {
@@ -54,6 +55,10 @@ typedef struct {
   bool            warned;        /* the CAUTION showed once this visit */
   GbMl1           L;
   uint8_t*        xmask;         /* G1L_XMASK_BYTES, carved from the end of the arena tail */
+  G1lRel*         rel;           /* B548-C: the related-flags scratch, carved just below the mask (never overlapping it) */
+  uint8_t         nrel;          /* B548-C: entries of the last rel_text offer (0 = none) */
+  int16_t         rel_list, rel_k; /* ... and the row it was made for */
+  bool            rel_all;       /* the answer: A = write them too */
   int             nextra;        /* B509-L2: this map's FIXED extras written in the row tail rows[nrows ..] */
   int             ln;            /* length of the open list */
   int             this_map;      /* map table index of the map the player looks at, -1 if none */
@@ -278,12 +283,36 @@ static bool g1l_region_ok(const G1l* c, unsigned fs) {
   return fo && gbs_read_field(c->s, fo, &probe, 1) == GBS_OK;
 }
 
+/* B548-C: the related flags of row k (a Gen-1 story trainer): fills the dialog lines from the carve. The walk reads the ROM like
+ * g1l_sw_kind's gbml1_row_kind does (no extra bracket here). The 80 B walk window is the carve's line area, free until the lines are
+ * written. 0 = no offer (refused, n = 0, not a story trainer): nrel stays 0 and the flip is the own bit alone. */
+static int g1l_rel_text(void* vc, int list, int k, const char** lines, int cap) {
+  G1l* c = (G1l*)vc;
+  GbRel1Sum sum;
+  c->nrel = 0; c->rel_all = false;
+  if (!c->rel || !lines || cap < (int)GBREL1_LINES || list < 0 || k < 0 || k >= c->ln) return 0;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (!gbml1_row_related(c->g, c->x, &c->L, r, (uint8_t*)(void*)c->rel->line, c->rel->e, GBREL1_CAP, &sum) || sum.n == 0) return 0;
+  int nl = gbrel1_lines(&sum, !g1l_rowflag(c, r), c->rel->line);
+  if (nl <= 0 || nl > (int)GBREL1_LINES) return 0;
+  for (int i = 0; i < nl; i++) lines[i] = c->rel->line[i];
+  c->nrel = sum.n; c->rel_list = (int16_t)list; c->rel_k = (int16_t)k;
+  return nl;
+}
+static void g1l_rel_take(void* vc, bool all) { ((G1l*)vc)->rel_all = all; }
+/* B548-C: only Oak's Lab rival (gbml1_row_battled); no ROM read. */
+static bool g1l_row_battled(void* vc, int list, int k) {
+  const G1l* c = (const G1l*)vc;
+  (void)list;
+  if (k < 0 || k >= c->ln) return false;
+  return gbml1_row_battled(&c->L, &c->L.rows[c->L.lrows[k]]);
+}
+
 /* The ONE flag switch: the live session's bit through gbfl_set_in (the row's own region), and the same bit in the
  * visit's mask (a switch and its undo cancel; a net-zero visit writes nothing). Refused (false, nothing changed)
  * without can_edit, for a trainer whose flag is unknown, on an unreadable region, or when gbfl_set_in / the mask refuse.
  * The save itself is finished and committed once, at close. */
-static bool g1l_flip(void* vc, int list, int k) {
-  G1l* c = (G1l*)vc;
+static bool g1l_flip_in(G1l* c, int list, int k, bool rel) {
   if (!c->can_edit) return false;                          /* the gate sits here too, not only in the dialogs */
   if (k < 0 || k >= c->ln) return false;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
@@ -308,15 +337,31 @@ static bool g1l_flip(void* vc, int list, int k) {
     else (void)gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, was);
     return false;
   }
+  if (rel && !gbrel1_apply(c->s, G1L_RAM_GAME, k_fs_field, k_fs_base, G1L_NFS, c->xmask, G1L_XMASK_BYTES * 8u, c->rel->e, c->nrel, !was)) {
+    (void)g1l_xm_flip(c->xmask, fs, fl);                   /* B548-C: all or nothing: the own bit goes back exactly as above */
+    if (st) (void)gbfl_put_u8_in(c->s, G1L_RAM_GAME, GBF_G1_MAP_SCRIPTS, fl, was ? sv : 0u);
+    else (void)gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, was);
+    return false;
+  }
   log_line(k_g1l_log_flip, fs, (unsigned)fl, was ? "clear" : "set", list, k);
+  if (rel) log_line(k_g1l_log_rel, (unsigned)c->nrel, was ? "set back" : "set", list, k);
   c->flipped = true;
   return true;
+}
+
+/* The ONE entry: the related flags ride along only when the answer was A for THIS row (list and k match the offer). Every exit clears the offer. */
+static bool g1l_flip(void* vc, int list, int k) {
+  G1l* c = (G1l*)vc;
+  const bool rel = c->rel_all && c->nrel > 0 && c->rel_list == list && c->rel_k == k;
+  const bool ok = g1l_flip_in(c, list, k, rel);
+  c->nrel = 0; c->rel_all = false;
+  return ok;
 }
 
 static int g1l_count_kind(void* vc, int list, int kind) { return gbml1_count_kind(&((const G1l*)vc)->L, list, kind); }
 
 static const MlOps k_g1l_ops = { g1l_prepare, g1l_count, g1l_marked, g1l_open_list, g1l_idx_buf, g1l_row_text, g1l_jump,
-                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip, g1l_count_kind };
+                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip, g1l_count_kind, NULL, g1l_rel_text, g1l_rel_take, g1l_row_battled };
 
 /* The save's own flags are untouched until the first flip; every flip is in the image already. On close: ONE gbs_finish
  * for the whole visit; a refusal rolls the image back (gb_rollback) and says so; a decline of the plain-write confirm
@@ -346,8 +391,10 @@ bool gbmaplist1_run(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGb
   memset(&c, 0, sizeof c);
   c.s = s; c.g = g; c.x = x; c.can_edit = can_edit;
   c.cur_map = cur_map;
-  c.xmask = tail + GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES;   /* a byte array: no alignment needed (393 is not a multiple of 4; gbml1_layout rounds its own offsets) */
-  if (gbml1_layout(&c.L, tail, GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES)) {
+  c.xmask = tail + GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES;   /* a byte array: no alignment needed (395 is not a multiple of 4; gbml1_layout rounds its own offsets) */
+  const uint32_t relo = (GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES - GBML1_REL_BYTES) & ~3u;   /* B548-C: the related-flags scratch sits below the mask; the layout gets what is below it */
+  c.rel = (G1lRel*)(void*)(tail + relo);
+  if (gbml1_layout(&c.L, tail, relo)) {
     gbml1_set_game(&c.L, gbml1_is_yellow(g));
     g1l_xm_clear(c.xmask);
     if (fresh) maplist_reset();
@@ -382,11 +429,13 @@ int gbmaplist1_panel(GbSession* s, bool can_edit, const RomGbMap1* g, const RomG
   G1l c;
   memset(&c, 0, sizeof c);
   memlen &= ~3u;
-  if (memlen <= G1L_XMASK_BYTES) return MLP_FAIL;
+  if (memlen <= G1L_XMASK_BYTES + GBML1_REL_BYTES) return MLP_FAIL;
   c.s = s; c.g = g; c.x = x; c.can_edit = can_edit && app_can_edit();
   c.cur_map = cur_map; c.host = host; c.warned = *warned;   /* the CAUTION shows once per visit, shared with the view's own marker flips */
   c.xmask = mem + memlen - G1L_XMASK_BYTES;
-  if (!gbml1_layout(&c.L, mem, memlen - G1L_XMASK_BYTES)) return MLP_FAIL;
+  const uint32_t relo = (memlen - G1L_XMASK_BYTES - GBML1_REL_BYTES) & ~3u;   /* B548-C: see gbmaplist1_run */
+  c.rel = (G1lRel*)(void*)(mem + relo);
+  if (!gbml1_layout(&c.L, mem, relo)) return MLP_FAIL;
   gbml1_set_game(&c.L, gbml1_is_yellow(g));
   g1l_xm_clear(c.xmask);
   if (fresh) maplist_reset();

@@ -509,7 +509,7 @@ static void test_game(const Want* w) {
   { /* B533 C1: the panel lends no less than GBML1_PANEL_MIN_CAP (compile-pinned in pdna_gbmap.c); the whole scan must fit it with the This-map extras */
     static uint8_t panel_arena[GBML1_PANEL_MIN_CAP + 64u] __attribute__((aligned(4)));
     GbMl1 P; RomGbMap1 g2; RomGbMap1X x2;
-    chk(who, "layout at the panel floor (less the 393 B touched mask the panel carves off first)", gbml1_layout(&P, panel_arena, GBML1_PANEL_MIN_CAP - GBML1_XMASK_BYTES));
+    chk(who, "layout at the panel floor (less the 395 B touched mask and the 384 B related-flags scratch the panel carves off first)", gbml1_layout(&P, panel_arena, GBML1_PANEL_MIN_CAP - GBML1_XMASK_BYTES - GBML1_REL_BYTES));
     gbml1_set_game(&P, yellow);
     bool op = rgm1_open(&g2, rd_mem, (void*)&m, m.len, g_scratch, sizeof g_scratch) && rgm1x_open(&x2, &g2, g_scratch, sizeof g_scratch);
     int np = op ? gbml1_scan(&g2, &x2, &P, NULL, NULL) : -2;

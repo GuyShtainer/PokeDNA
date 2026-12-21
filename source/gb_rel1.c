@@ -2,7 +2,6 @@
 #include "gb_rel1.h"
 #include "pdna_layout.h"
 
-#include <stdio.h>
 #include <string.h>
 
 #define REL_COLS 28u
@@ -56,29 +55,47 @@ static void rel_add(char lines[GBREL1_LINES][GBREL1_LINE_LEN], int* nl, const ch
   *nl = l;
 }
 
+/* The words' two conversions only (%s then %u, either may be absent), written without libc printf: snprintf pulled newlib's full _svfprintf_r
+ * (36 KB) into the GBA image once the glue linked this file (B548c-ui). dst is always NUL-terminated and cut at cap - 1. */
+static void rel_fmt(char* dst, unsigned cap, const char* fmt, const char* str, unsigned num) {
+  unsigned o = 0;
+  if (cap == 0u) return;
+  for (; *fmt && o + 1u < cap; fmt++) {
+    if (*fmt != '%' || !fmt[1]) { dst[o++] = *fmt; continue; }
+    fmt++;
+    if (*fmt == 's' && str) { for (const char* q = str; *q && o + 1u < cap; q++) dst[o++] = *q; }
+    else if (*fmt == 'u') {
+      char t[4]; unsigned n = 0, v = num;
+      do { t[n++] = (char)('0' + v % 10u); v /= 10u; } while (v && n < sizeof t);
+      while (n && o + 1u < cap) dst[o++] = t[--n];
+    } else dst[o++] = *fmt;
+  }
+  dst[o] = '\0';
+}
+
 int gbrel1_lines(const GbRel1Sum* m, bool beat, char lines[GBREL1_LINES][GBREL1_LINE_LEN]) {
   char part[GBREL1_LINE_LEN];
   int nl = 0;
   if (!m || !lines || m->n == 0u) return 0;
   for (unsigned i = 0; i < GBREL1_LINES; i++) lines[i][0] = '\0';
-  (void)snprintf(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD, beat ? PDNA_ML_REL_SET : PDNA_ML_REL_CLEAR, (unsigned)m->n);
+  rel_fmt(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD, beat ? PDNA_ML_REL_SET : PDNA_ML_REL_CLEAR, (unsigned)m->n);
   nl = 1;
   /* the kinds, each part followed by a comma unless last: collect first */
   const char* kinds[5]; char kb[3][GBREL1_LINE_LEN]; unsigned nk = 0;
   if (m->badge) kinds[nk++] = PDNA_ML_REL_BADGE;
   if (m->gym) kinds[nk++] = PDNA_ML_REL_GYM;
-  if (m->trainers) { (void)snprintf(kb[0], sizeof kb[0], m->trainers == 1u ? PDNA_ML_REL_TRAINER_1 : PDNA_ML_REL_TRAINER_N, (unsigned)m->trainers); kinds[nk++] = kb[0]; }
-  if (m->other) { (void)snprintf(kb[1], sizeof kb[1], m->other == 1u ? PDNA_ML_REL_OTHER_1 : PDNA_ML_REL_OTHER_N, (unsigned)m->other); kinds[nk++] = kb[1]; }
-  if (m->res) { (void)snprintf(kb[2], sizeof kb[2], beat ? PDNA_ML_REL_RES_BEAT : PDNA_ML_REL_RES_UNDO, (unsigned)m->res); kinds[nk++] = kb[2]; }
+  if (m->trainers) { rel_fmt(kb[0], sizeof kb[0], m->trainers == 1u ? PDNA_ML_REL_TRAINER_1 : PDNA_ML_REL_TRAINER_N, 0, (unsigned)m->trainers); kinds[nk++] = kb[0]; }
+  if (m->other) { rel_fmt(kb[1], sizeof kb[1], m->other == 1u ? PDNA_ML_REL_OTHER_1 : PDNA_ML_REL_OTHER_N, 0, (unsigned)m->other); kinds[nk++] = kb[1]; }
+  if (m->res) { rel_fmt(kb[2], sizeof kb[2], beat ? PDNA_ML_REL_RES_BEAT : PDNA_ML_REL_RES_UNDO, 0, (unsigned)m->res); kinds[nk++] = kb[2]; }
   int kl = 0;
   for (unsigned i = 0; i < nk; i++) {
-    (void)snprintf(part, sizeof part, "%s%s", kinds[i], i + 1u < nk ? "," : "");
+    rel_fmt(part, sizeof part, i + 1u < nk ? "%s," : "%s", kinds[i], 0u);
     rel_add(lines, &kl, part);
   }
   if (kl > 0) nl = kl + 1;
   if (m->gift) {
     const char* w = m->item >= 0xC9u ? (beat ? PDNA_ML_REL_TM_SET : PDNA_ML_REL_TM_CLEAR) : (beat ? PDNA_ML_REL_ITEM_SET : PDNA_ML_REL_ITEM_CLEAR);
-    (void)snprintf(lines[3], GBREL1_LINE_LEN, "%s", w);
+    rel_fmt(lines[3], GBREL1_LINE_LEN, "%s", w, 0u);
     nl = 4;
   }
   return nl;

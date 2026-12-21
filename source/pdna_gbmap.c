@@ -901,7 +901,9 @@ typedef struct {
   uint8_t n;
   struct { uint8_t fs; uint16_t flag; bool orig; } e[GB1FL_MAX];   /* every flag touched this visit and its value before the first switch */
 } Gb1Flips;
-static const GbField k_gbm_fs_field[4] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };
+/* B548-C: 7 regions: 4 = GBF_G1_MAP_SCRIPTS (never read here: gbmap1_fget's STATE branch comes first), 5 = the badge byte, 6 = wBeatGymFlags: the related flags of a story trainer
+ * the lists panel flips arrive as panel keys of regions 5/6 (gbmap1_flips_join). gbmap1_flip's `fs > 3u` guard stays (the map's own flips are regions 0-3). */
+static const GbField k_gbm_fs_field[7] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS, GBF_BADGES, GBF_G1_BEAT_GYM };
 
 /* B548-C1: a logged flag's state. Region 4 (GBML1_FS_STATE, the map-script state bytes; flag = the byte index) is "the byte is
  * non-zero": a switch only moves it between 0 and the row's value, so zero-ness is the whole state. */

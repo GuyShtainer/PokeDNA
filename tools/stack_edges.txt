@@ -202,7 +202,8 @@
 # B509-F1 (2026-12-10): +1 count-only caller on every variant, ml_row_done (the switch dialog reads the row state through row_text); each of the four max lines +1.
 # B530 (2026-12-15): +1 count-only caller on the plain/nor/delta variants, s_wait_t's tick dispatch (list_tick); nor artless 75 -> 76 (measured by the gate), nor 67 -> 68 and delta 69 -> 70 (inferred, not built); delta artless stays 78 (measured: 78 of 78).
 # B542a (2026-12-21): +1 count-only caller, gb_romtitle_matches.part.0 (the reader parameter; declared at the file end).
-count-only-max 77 variant=nor artless=1
+# B548c-ui (2026-12-21): +1 count-only caller, pnl_detail.constprop.0 (the row_battled argument made gcc spill the row_tree pointer); nor artless 77 -> 78 (measured). The other variants' lines are NOT bumped (not built here; the gate that builds them must).
+count-only-max 78 variant=nor artless=1
 count-only-max 68 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
@@ -349,7 +350,7 @@ BoxSource.commit     @48 in drop_held_up -> banksrc_commit gbsrc_commit app_comm
 # P471 B3: the item hand's give (hand_give) runs the box's own verified commit through the same BoxSource.commit hook.
 BoxSource.commit     @48 in hand_give -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 AppSrcOps.lift_why   @48 in app_mon_menu_readonly -> gb_lift_why_hook
-BoxSource.mark_dirty @52 -> banksrc_mark_dirty gbsrc_mark_dirty app_mark_pc_dirty
+BoxSource.mark_dirty @52 in pdna_box,hand_give,clear_origin,drop_chunk,drop_held,drop_held_up,box_options_menu,xfer_down_claim_now -> banksrc_mark_dirty gbsrc_mark_dirty app_mark_pc_dirty
 BoxSource.note_add @56 in drop_held -> pcsrc_note_add
 # D5a (BACKLOG #84b seventh pass): qualified to drop_held (pdna_box.c) -- offset 56
 # is ALSO where libtonc's TTC.drawgProc lands (tte_putc/tte_write below), a genuine
@@ -2285,6 +2286,12 @@ MlOps.count_kind @44 in maplist_panel -> g1l_count_kind
 # (the Gen-1 and Gen-3 tables leave it NULL and the callers test that first).
 MlOps.row_tree @48 in ml_switch.constprop.0.isra.0 -> gml_row_tree
 MlOps.row_tree @48 in pnl_detail.constprop.0 -> gml_row_tree
+# B548-C (2026-12-21): MlOps.rel_text @52 / rel_take @56 (the RELATED FLAGS ask, ml_rel_ask) and row_battled @60 (Oak's caption, pnl_detail); only the Gen-1 list implements them
+MlOps.rel_text @52 in ml_rel_ask -> g1l_rel_text
+MlOps.rel_take @56 in ml_rel_ask -> g1l_rel_take
+MlOps.row_battled @60 in pnl_detail.constprop.0 -> g1l_row_battled
+# B548-C: the extra argument expression made gcc spill the row_tree pointer (ldr r2,[r3,#48]; str; blx later), which the field-offset walk cannot follow: one site, same impl
+pnl_detail.constprop.0 argsites=1 -> gml_row_tree
 MlPanelEnv.ask @24 in ml_ask -> mlp_ask gb2p_ask gb1p_ask
 # P472-PN1: the Game Boy map's own panel hooks (pdna_gbmap2.c gb2p_*) answer the same MlPanelEnv fields as Gen 3's mlp_*, and the
 # new optional erase=28 (only the Game Boy views set it; Gen 3 leaves it NULL). pnl_all / the chooser are inlined into maplist_panel.
