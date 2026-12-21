@@ -4030,9 +4030,9 @@ BankDownResult gb_bank_down_gen3(BoxSource* src, int dst_box, int dst_cell,
     /* P460 F3 (4340): the ledger write drew with the PC box's OBJ icons live. Panel first, sprites off,
      * ONE resume on both outcomes (xfer_down_write itself brackets nothing; its refusal dialogs now draw
      * with the sprites already off, as the tail of gb_bank_down_bridge does). */
+    unsigned xd_chunk = 0;
     s_busy(PDNA_GBEDIT_BUSY_WRITING);
     boxoam_suspend();
-    unsigned xd_chunk = 0;
     int idx = xfer_down_write(xr_key_g3(out80), cell80, &written, XR_DIR_ABROAD_G3,
                               out80 + 0x08, scratch, path, NULL, NULL, &xd_chunk);
     boxoam_resume();

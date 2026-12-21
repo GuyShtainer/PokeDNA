@@ -115,7 +115,7 @@ static bool same_entry(const GbscEntry* x, const GbscEntry* y) {
 
 static void seed_older(void) {   /* an older CLAIMED entry (cell A) for the same key, written BEFORE any fault is armed */
   char path[GBSC_PATH_MAX]; uint32_t wlen = 0;
-  int idx = xfer_down_write(g_key, g_cellA, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, NULL);
+  int idx = xfer_down_write(g_key, g_cellA, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, NULL, NULL);
   if (idx >= 0) xfer_down_claim_now(g_ed->sidecar, wlen, idx, path);
   int nm; (void)ledger_scan(g_cellA, &g_entA, &nm);
 }
@@ -132,7 +132,7 @@ static int do_bridge(bool copy) {
     int uf = gb_bridge_unfinished(g_key, g_cellB, g_box, &forgot);   /* P470-GBRET B485: the REAL step, in the real function's order */
     if (uf == 0) { g_oam--; return BANK_DOWN_REFUSED; }
     if (uf == 2) { g_oam--; return BANK_DOWN_LANDED; }
-    idx = xfer_down_write(g_key, g_cellB, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &pp);
+    idx = xfer_down_write(g_key, g_cellB, &g_mon, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wlen, &pp, NULL);
     if (idx < 0) { g_oam--; return BANK_DOWN_REFUSED; }
     %FORGOT%
   }
@@ -381,7 +381,7 @@ static void uf_walk(int gen) {
       uint8_t dv[4] = { gb_get_dv(&m, GB_ATK), gb_get_dv(&m, GB_DEF), gb_get_dv(&m, GB_SPE), gb_get_dv(&m, GB_SPC) };
       uint64_t key = gbsc_key(m.gen, gb_get_otid(&m), dv, m.otname);
       char path[GBSC_PATH_MAX]; uint32_t wl = 0;
-      int idx = xfer_down_write(key, g_cellB, &m, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wl, NULL);
+      int idx = xfer_down_write(key, g_cellB, &m, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wl, NULL, NULL);
       if (idx < 0) continue;
       int bb = -1, ss = -1; int w = gb_unfinished_where(key, idx, XR_KIND_NATIVE_HOME, wl, &bb, &ss);
       GbEditMon f; bool same = false;
@@ -397,7 +397,7 @@ static void uf_walk(int gen) {
     ghost = g_mon; (void)m0; (void)lst2;
     uint8_t dv[4] = { gb_get_dv(&ghost, GB_ATK), gb_get_dv(&ghost, GB_DEF), gb_get_dv(&ghost, GB_SPE), gb_get_dv(&ghost, GB_SPC) };
     uint64_t key = gbsc_key(ghost.gen, gb_get_otid(&ghost), dv, ghost.otname); char path[GBSC_PATH_MAX]; uint32_t wl = 0;
-    int idx = xfer_down_write(key, g_cellB, &ghost, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wl, NULL);
+    int idx = xfer_down_write(key, g_cellB, &ghost, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, path, &wl, NULL, NULL);
     int bb = -1, ss = -1; int w = idx >= 0 ? gb_unfinished_where(key, idx, XR_KIND_NATIVE_HOME, wl, &bb, &ss) : -9;
     CHK(w == 0, "walk L2: a mon that is not on the save answered %d (want ABSENT 0; %d virgin boxes skipped)", w, virgin);
     if (gen == 1) {   /* L2: a resident session whose banked boxes were never initialised (bit 7 of 0x284C clear): virgin boxes are skipped as empty -> ABSENT, not CANNOT CHECK */
@@ -520,7 +520,7 @@ static void e5(int gen) {
   uint16_t d0 = gb_get_species_dex(&g_mon);
   CHK(gb_set_species(&evo, (uint16_t)(d0 == 25 ? 26 : 25), gen == 1 ? &b1 : NULL), "F6: evolved copy species");
   char lpath[GBSC_PATH_MAX]; uint32_t wlen = 0;
-  int idx = xfer_down_write(g_key, g_cellA, &evo, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, lpath, &wlen, NULL);
+  int idx = xfer_down_write(g_key, g_cellA, &evo, XR_DIR_ABROAD_GB, NULL, g_ed->sidecar, lpath, &wlen, NULL, NULL);
   CHK(idx == 1, "F6: entry 1 written at %d", idx); if (idx < 0) return;
   xfer_down_claim_now(g_ed->sidecar, wlen, idx, lpath);
   int sl = -1; CHK(gbs_insert(&g_ed->s, g_box, &evo, &sl, g_ed->list) == GBS_OK, "F6: evolved copy insert");
@@ -693,7 +693,7 @@ def uf_mutants(sl: dict) -> list[tuple[str, str, str, bool, bool]]:
         ("B5 ABSENT forgets without the yes", "unf", ps.mutate(u, "return app_confirm(PDNA_SIDECAR_NOTDONE_TITLE, PDNA_SIDECAR_NOTDONE_CONFIRM) ? UF_SEND : UF_NO;", "return UF_SEND;"), False, True),
         ("B6 bridge keeps prior_pending after ABSENT", "forgot", "(void)forgot;", False, True),
         ("B7 settles on CANNOT CHECK", "unf", ps.mutate(u, "if (w < 0 || (w > 0 && !gbsc_get(g_ed->sidecar, len, idx, &e))) {", "if (w > 0 && !gbsc_get(g_ed->sidecar, len, idx, &e)) {"), False, True),
-        ("F1m the bridge check skips the ledger heal on SF_ERR_OPEN (= the lane code before the fix round)", "bunf", ps.mutate(bu, "if (rst == SF_ERR_OPEN) { if (!gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0; }", "if (rst == SF_ERR_OPEN) return 1;"), False, True),
+        ("F1m the bridge check skips the ledger heal on SF_ERR_OPEN (= the lane code before the fix round)", "bunf", ps.mutate(bu, "if (!xr_chunk_present(key, 0)) {", "if (0) {"), False, True),
         ("F2m a CLAIMED entry's re-drop skips the walk (= the lane code before the fix round)", "bunf", ps.mutate(bu, "if (e.state == XR_STATE_CLAIMED) {", "if (e.state == 99) {"), False, True),
         # B8 is EQUIVALENT today and no test can see it: gbs_insert reloads its own list (gb_session.c gbs_insert loads before it writes) and nothing after the walk reads g_ed->list. N1: there is NO grep pin for this (the earlier comment claimed one); the claim rests on the Opus review's read of gbs_insert.
         ("B8 destination list not reloaded after the walk (equivalent: gbs_insert reloads its list)", "unf", ps.mutate(u, "if (gbs_load_list(&g_ed->s, dst_box, g_ed->list) != GBS_OK) {", "if (0) {"), False, False),
