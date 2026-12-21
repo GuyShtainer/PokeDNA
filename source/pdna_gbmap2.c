@@ -1027,6 +1027,10 @@ static void __attribute__((noinline)) gbmk2_build(const GbSession* s, GbGame gam
   }
 }
 
+/* The hide rule, shared by the drawing and the glove's hover colour (B522-F): everything but a hidden item is gone once toggled. */
+static bool gbmk2_drawn(const GbMk2* m) {
+  return !(m->gone && m->kind != GBMK2_HIDDEN);
+}
 /* The marker START and the HUD answer to in block (bx,by): a switchable one (ball, hidden item) first, then a door, then a person. */
 static int gbmk2_rank(const GbMk2* m) {
   return (m->kind == GBMK2_ITEM || m->kind == GBMK2_HIDDEN) ? 0 : (m->kind == GBMK2_DOOR ? 1 : 2);
@@ -1038,8 +1042,8 @@ static const GbMk2* gbmk2_at(const GbMk2Buf* b, int bx, int by) {
     const GbMk2* m = &b->mk[i];
     if ((int)(m->sx >> 1) != bx || (int)(m->sy >> 1) != by) continue;
     /* B543c: among the persons of one block, a located one (a probed script trainer, a gym leader) beats a plain one: the block's other
-     * person (a statue, a bystander) must not hide him. Rank 2k = located, 2k+1 = not. */
-    const int r = 2 * gbmk2_rank(m) + (((m->kind == GBMK2_PERSON || m->kind == GBMK2_TRAINER) && (m->c & GBMK2_C_LOC)) ? 0 : 1);
+     * person (a statue, a bystander) must not hide him. Rank 4k = located, 4k+1 = not; +2 when the person is gone (a drawn one beats a gone one). */
+    const int r = 4 * gbmk2_rank(m) + (gbmk2_drawn(m) ? 0 : 2) + (((m->kind == GBMK2_PERSON || m->kind == GBMK2_TRAINER) && (m->c & GBMK2_C_LOC)) ? 0 : 1);
     if (r < br) { best = m; br = r; }
   }
   return best;
@@ -1073,10 +1077,6 @@ static void gbmk2_emblem(const char* const art[8], COLOR fill, int x0, int y0, i
 
 /* Draws the visible markers on the framebuffer after the shell flush. A person, trainer or ball whose flag is set is NOT drawn
  * (the hide rule); a taken hidden item is drawn small and dim, a clear one bright. A marker under the HUD text is skipped. */
-/* The hide rule, shared by the drawing and the glove's hover colour (B522-F): everything but a hidden item is gone once toggled. */
-static bool gbmk2_drawn(const GbMk2* m) {
-  return !(m->gone && m->kind != GBMK2_HIDDEN);
-}
 static void gbmk2_draw(const GbMap2State* st, const GbMk2Buf* b) {
   int hcols = 0;
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;

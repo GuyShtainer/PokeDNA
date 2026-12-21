@@ -46,7 +46,9 @@ MUT = {
     "no-story-bang": ('(m->flag & GBMK_FL_STORY) ? "!" : ""', '""'),
     "new-hud-static": ("static bool __attribute__((noinline)) gbmk_hud_sync(", "static char b546_w[12];\nstatic bool __attribute__((noinline)) gbmk_hud_sync("),
     "gbmk-grows": ("  uint8_t  tid;        /* the toggle id", "  uint8_t  pad546, tid;        /* the toggle id"),
-    "fit-unchecked": ("strlen(a) + 1u + strlen(w) <= GBMK_HUD_W", "1"),
+    "text-id-mask-1f": ("(uint8_t)(r[5] & 0x3Fu)", "(uint8_t)(r[5] & 0x1Fu)"),
+    "word-buf-6": ("char w[12]; w[0] = 0;", "char w[6]; w[0] = 0;"),
+    "fit-unchecked": ("strlen(a) + 1u + strlen(w) > GBMK_HUD_W", "0"),
     "other-flag-reader": ("want_flag = (m->kind == GBMK_HIDDEN || m->kind == GBMK_COIN) ? m->flag : m->tid;", "want_flag = (m->kind == GBMK_HIDDEN || m->kind == GBMK_COIN || m->kind == GBMK_TRAINER) ? m->flag : m->tid;"),
 }
 
@@ -73,7 +75,8 @@ def run():
     check('(m->flag & GBMK_FL_STORY) ? "!" : ""' in h, "the story '!' prefix")
     check("m->kind == GBMK_TRAINER && m->flag != 0xFFFFu" in h, "only a located trainer gets a word (0xFFFF tested first)")
     check("} else if (w[0]) gbmk_cpy(c, w);" in h, "no toggle: the word is line c")
-    check("strlen(a) + 1u + strlen(w) <= GBMK_HUD_W" in h and 'strcat(a, " ")' in h, "toggle: the word joins line a only when it fits")
+    check("strlen(a) + 1u + strlen(w) > GBMK_HUD_W" in h and 'siprintf(t, "%u-%u", (unsigned)m->arg, (unsigned)m->aux)' in h and 'strcat(a, " ")' in h, "toggle: the word always joins line a; a line too long shortens to n-m first (D2)")
+    check("char w[12]" in h and "r[5] & 0x3Fu" in o, "R8/R1 pins: word buffer w[12] and the 0x3F text-id mask")
     hs = re.search(r"^[^\n]*gbmk_hud_sync\(", code, re.M)
     pre = code[max(0, hs.start() - 200):hs.start()] if hs else ""
     check(not re.search(r"^static (?!bool|const|void|int|uint)[^(\n]*;", pre, re.M) and "b546" not in code, "no new HUD static")

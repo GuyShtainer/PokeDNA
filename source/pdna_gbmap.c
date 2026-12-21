@@ -436,6 +436,12 @@ static void gbmk_build(GbSession* s, const GbMapState* st, GbMkBuf* b) {
   }
 }
 
+/* The hide rule, shared by the drawing and the glove's hover colour: a person, trainer or ball whose toggle bit is set is not
+ * drawn; a taken hidden item or coin is (small and dim). */
+static bool gbmk_drawn(const GbMk* m) {
+  return !(m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN);
+}
+
 /* The marker START and the HUD answer to in block (bx,by): a switchable one (item, hidden item/coin) first, then a door, then a person. */
 static int gbmk_rank(uint8_t kind) { return (kind == GBMK_ITEM || kind == GBMK_HIDDEN || kind == GBMK_COIN) ? 0 : (kind == GBMK_DOOR ? 1 : 2); }
 static const GbMk* gbmk_at(const GbMkBuf* b, int bx, int by) {
@@ -444,7 +450,8 @@ static const GbMk* gbmk_at(const GbMkBuf* b, int bx, int by) {
   for (uint8_t i = 0; i < b->n; i++) {
     const GbMk* m = &b->mk[i];
     if ((int)(m->sx >> 1) != bx || (int)(m->sy >> 1) != by) continue;
-    if (gbmk_rank(m->kind) < br) { best = m; br = gbmk_rank(m->kind); }
+    const int r = 2 * gbmk_rank(m->kind) + (gbmk_drawn(m) ? 0 : 1);   /* a drawn person outranks a gone one in the same block */
+    if (r < br) { best = m; br = r; }
   }
   return best;
 }
@@ -469,12 +476,6 @@ static void gbmk_emblem(const char* const art[8], COLOR fill, int x0, int y0, in
       m3_plot(x0 + x, y0 + y, c == '#' ? GBMK_EDGE : (c == '+' ? fill : GBMK_ACCENT));
     }
   }
-}
-
-/* The hide rule, shared by the drawing and the glove's hover colour: a person, trainer or ball whose toggle bit is set is not
- * drawn; a taken hidden item or coin is (small and dim). */
-static bool gbmk_drawn(const GbMk* m) {
-  return !(m->gone && m->kind != GBMK_HIDDEN && m->kind != GBMK_COIN);
 }
 
 /* Draws the visible markers on the framebuffer after the shell flush (like the cursor frames). A person, trainer or ball whose
@@ -906,7 +907,10 @@ static bool __attribute__((noinline)) gbmk_hud_sync(GbMapState* st, const GbMkBu
     else if (m->kind == GBMK_HIDDEN || m->kind == GBMK_COIN) gbmk_cpy(c, !st->ed ? (m->gone ? k_gbm_hud_vo_gone : k_gbm_hud_vo_here) : m->gone ? k_gbm_hud_taken : k_gbm_hud_open);
     else if (m->tid != GBMK_NONE) {
       gbmk_cpy(c, !st->ed ? (m->gone ? k_gbm_hud_vo_gone : k_gbm_hud_vo_here) : m->gone ? k_gbm_hud_gone : k_gbm_hud_here);
-      if (w[0] && strlen(a) + 1u + strlen(w) <= GBMK_HUD_W) { strcat(a, " "); strcat(a, w); }   /* the toggle owns line c: the word joins line a if it fits */
+      if (w[0]) {   /* the toggle owns line c: the word joins line a; a long id shortens to "n-m" so "beaten" always fits */
+        if (strlen(a) + 1u + strlen(w) > GBMK_HUD_W) { siprintf(t, "%u-%u", (unsigned)m->arg, (unsigned)m->aux); gbmk_cpy(a, t); }
+        strcat(a, " "); strcat(a, w);
+      }
     } else if (w[0]) gbmk_cpy(c, w);
   }
   uint8_t row = (cby - st->vby) * (4 >> st->zlv) >= GBSCR_ROWS / 2 ? 1u : (uint8_t)(GBSCR_ROWS - 3);
