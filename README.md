@@ -21,7 +21,7 @@ legality*.
 
 ## Status
 
-**v3.1.1 — v3.1.0 plus one fix (the Gen 1 map in a fused build), still not signed off on a real
+**v3.1.1 — v3.1.0 plus one fix (Game Boy screens in a fused build), still not signed off on a real
 cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
