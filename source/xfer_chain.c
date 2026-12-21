@@ -222,6 +222,12 @@ static __attribute__((noinline)) void remove_from_earlier(uint64_t key, unsigned
   if (xr_ledger_store(fpath, buf, l) != SF_OK) log_line("xfer_chain: %s removal not written, a duplicate stays", fpath);
 }
 
+bool xr_chain_primary_ensure(uint64_t key) {   /* a chunk with no primary is invisible: put an empty 18-byte one back */
+  char p[GBSC_PATH_MAX]; uint8_t e[24];
+  if (xr_path_for_key(p, key)) return true;
+  return chunk_absent_sure(p) && sf_write_verified(p, e, (uint32_t)gbsc_init(e, key)) == SF_OK;
+}
+
 int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, int old_n, int old_idx, const GbscEntry* entry,
                      bool clear_keep, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out, unsigned* n_out) {
   if (!buf || !len || !entry || !path_out || last_n > XR_CHAIN_MAX || old_n >= (int)last_n || cap < GBSC_FILE_MAX) return XRC_IO;
@@ -253,6 +259,7 @@ int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, in
     log_line("xfer_chain: %s not surely absent", path_out);
     return XRC_IO;
   }
+  if (last_n > 0 && !xr_chain_primary_ensure(key)) return XRC_IO;
   SfStatus wst = sf_write_verified(path_out, buf, *len);
   if (n_new != last_n) s_more = 2;   /* a chunk was created: more/ exists */
   if (wst != SF_OK) { log_line("xfer_chain: %s: %s", path_out, sf_status_str(wst)); return XRC_IO; }
@@ -366,6 +373,10 @@ bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t c
   if (!buf || cap < GBSC_FILE_MAX || old_key == new_key) return false;
   const unsigned last = xr_chain_last(old_key);
   char op[GBSC_PATH_MAX], np[GBSC_PATH_MAX];
+  if (!xr_chunk_path(np, new_key, 0) || !chunk_absent_sure(np) || !chain_end_sure(new_key, 0)) {
+    log_line("xfer_chain: rekey: the new key's files are not surely absent");
+    return false;                      /* nothing copied, so nothing to roll back */
+  }
   for (unsigned n = 0; n <= last; n++) {              /* bounded: last <= 255 */
     uint32_t len = 0;
     bool ok = xr_chunk_path(op, old_key, n) && xr_chunk_path(np, new_key, n) &&

@@ -12554,13 +12554,24 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     gb_recon_path(plan.old_path, rb->names[h->file_idx]);
     /* B547: a row from a chunk file (more/<K>.NN.pds) re-keys its CHAIN through the primary (app_xfer_pid_rekey keys from a
      * 20-char name); no primary found = the same "is gone" skip below, counted neither way */
+    FILINFO fno;
     if (!xr_chain_primary_of(plan.old_path, plan.old_path)) {
-      log_line("xfer: reconcile: row %d RE-KEY skipped, chain primary is gone", i);
-      continue;
+      /* F2: chunks with no primary (an older build left them): put an empty primary back, then re-key the chain */
+      uint64_t ck = 0;
+      gb_recon_path(plan.new_path, rb->names[h->file_idx]);      /* the row's own chunk file */
+      FRESULT cs = f_stat(plan.new_path, &fno);
+      if (cs == FR_NO_FILE || cs == FR_NO_PATH) {                /* the chain moved earlier this pass */
+        log_line("xfer: reconcile: row %d RE-KEY skipped, chain is gone", i); continue;
+      }
+      rmbl_pause();
+      bool ens = cs == FR_OK && xr_chunk_parse(rb->names[h->file_idx], &ck, NULL) && xr_chain_primary_ensure(ck);
+      rmbl_resume();
+      if (!ens || !xr_path_for_key(plan.old_path, ck)) {
+        failed++; log_line("xfer: reconcile: row %d RE-KEY failed, no primary", i); continue;
+      }
     }
     /* B547: a row whose chain already moved earlier this pass (another row of the same key) has no file left: skip it,
      * counted neither rekeyed nor failed -- before the duplicate check, which would otherwise see the NEW key's chain */
-    FILINFO fno;
     if (f_stat(plan.old_path, &fno) != FR_OK) {
       log_line("xfer: reconcile: row %d RE-KEY skipped, %s is gone", i, plan.old_path);
       continue;

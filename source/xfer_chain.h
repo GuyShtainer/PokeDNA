@@ -127,5 +127,7 @@ bool xr_walk_more_files(DIR* dir, FILINFO* fi, int pass, bool legacy_ok, int bud
 /* RE-KEY routing: the chain primary a ledger path belongs to. A chunk path (more/<K>.NN.pds) maps to the primary
  * xr_chunk_path(key, 0), or false when no primary file is there. Any other path is copied unchanged (false if too long). */
 bool xr_chain_primary_of(char out[GBSC_PATH_MAX], const char* path);
+/* true when `key` has a primary file; a chunk chain without one gets an empty primary put back (false: not surely absent / write failed) */
+bool xr_chain_primary_ensure(uint64_t key);
 
 #endif

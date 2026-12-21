@@ -751,15 +751,16 @@ static void mk_names(int n) {   /* n one-byte .pds files in xfer/ (the helper lo
   char p[GBSC_PATH_MAX];
   for (int i = 0; i < n; i++) { snprintf(p, sizeof p, XD "/%016llX.pds", (unsigned long long)(0x1000 + i)); put(p, "x", 1); }
 }
-static bool walk64_then_more(bool legacy_ok) {   /* read 64 admitted names the way xfer_reconcile_walk does, then ask */
+static bool walk64_budget(bool legacy_ok, int budget) {   /* read 64 admitted names the way xfer_reconcile_walk does, then ask */
   DIR d; FILINFO fi; int got = 0;
   CHECK(f_opendir(&d, XD) == FR_OK, "opendir xfer");
   while (got < 64 && f_readdir(&d, &fi) == FR_OK && fi.fname[0])
     if (!(fi.fattrib & AM_DIR) && strlen(fi.fname) == 20 && strcmp(fi.fname + 16, ".pds") == 0) got++;
-  bool r = xr_walk_more_files(&d, &fi, 0, legacy_ok, 256);
+  bool r = xr_walk_more_files(&d, &fi, 0, legacy_ok, budget);
   f_closedir(&d);
   return r;
 }
+static bool walk64_then_more(bool legacy_ok) { return walk64_budget(legacy_ok, 256); }
 static void test_b549(void) {
   fresh_card(); mk_names(64);
   CHECK(!walk64_then_more(true), "B549 (i): exactly 64 files in xfer/ must NOT report more");
@@ -773,6 +774,14 @@ static void test_b549(void) {
   CHECK(f_mkdir("/PokeDNA/sidecar") == FR_OK, "mkdir sidecar");
   put("/PokeDNA/sidecar/0000000000001000.pds", "x", 1);
   CHECK(!walk64_then_more(true), "B549 (iv): draft + junk + a twin of a listed name must NOT report more");
+  fresh_card(); mk_names(64); CHECK(f_mkdir(MD) == FR_OK, "mkdir more"); CHECK(f_mkdir(MD "/" KHEX ".05.pds") == FR_OK, "mkdir folder");
+  CHECK(!walk64_then_more(true), "B549 (v): a FOLDER named like a chunk must NOT report more");
+  fresh_card(); mk_names(64); CHECK(f_mkdir("/PokeDNA/sidecar") == FR_OK, "mkdir sidecar");
+  put("/PokeDNA/sidecar/0000000000002000.pds", "x", 1);
+  CHECK(!walk64_then_more(false), "B549 (vi): a migrated card (legacy_ok=false) does not scan /sidecar");
+  CHECK(walk64_then_more(true), "B549 (vi): the same card with legacy_ok=true reports more");
+  fresh_card(); mk_names(64); put(XD "/readme.txt", "x", 1);
+  CHECK(walk64_budget(true, 1), "B549 (vii): a budget spent on junk before an answer reports more (true)");
   verdict("B549-H");
 }
 
@@ -789,6 +798,94 @@ static void test_prim(void) {
   verdict("PRIM-H");
 }
 
+/* ---- F1 / F2 (L2 fix round): a re-key never touches a target it did not read whole; a chunk without a primary is made visible ---- */
+static bool file_is(const char* p, const uint8_t* b, long n) { return n >= 0 && same_bytes(p, b, n); }
+static void test_f1(void) {
+  char k2p0[GBSC_PATH_MAX], k2p1[GBSC_PATH_MAX];
+  CHECK(xr_chunk_path(k2p0, KEY2, 0) && xr_chunk_path(k2p1, KEY2, 1), "k2 paths");
+  uint8_t a[GBSC_FILE_MAX], b[GBSC_FILE_MAX]; long la, lb;
+  /* (a) the target has .01 but no primary: refused, the target's bytes unchanged, the source chain whole */
+  seed19(); write_file(k2p1, 101, 8, false);
+  la = slurp(k2p1, a, sizeof a);
+  CHECK(!xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf), "F1a: a re-key onto a target with only .01 reported success");
+  CHECK(file_is(k2p1, a, la), "F1a: the target's .01 was changed or removed");
+  CHECK(!exists(k2p0), "F1a: a primary appeared under the target");
+  CHECK(lost_in(KEY, 0) == 0, "F1a: the source chain lost entries");
+  /* (b) the target is whole; one read fault at every index: nothing lost, never "success" */
+  int swept = 0;
+  for (long k = 0; k < 400; k++) {
+    seed19(); write_file(k2p0, 201, 8, false); write_file(k2p1, 101, 8, false);
+    la = slurp(k2p0, a, sizeof a); lb = slurp(k2p1, b, sizeof b); cold_boot();
+    rd_fail_read_at = k;
+    bool ok = xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf);
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    CHECK(!ok, "F1b k=%ld: a re-key onto a whole target reported success", k);
+    CHECK(file_is(k2p0, a, la) && file_is(k2p1, b, lb), "F1b k=%ld: the target's entries changed", k);
+    CHECK(lost_in(KEY, 0) == 0, "F1b k=%ld: the source lost entries", k);
+    swept++;
+  }
+  printf("  F1: %d read-fault points swept\n", swept);
+  verdict("F1");
+}
+
+static void seed_orphan(void) {   /* an older build left it: the primary deleted (count hit 0), .01 kept with 9..11 */
+  fresh_card(); CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  write_file(P1, 9, 3, false);
+}
+static void test_f2(void) {
+  uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 0; GbscEntry e;
+  seed_orphan();
+  CHECK(!exists(P0), "F2: seed has a primary");
+  CHECK(xr_chain_primary_ensure(KEY), "F2: ensure refused");
+  CHECK(exists(P0) && count_of(P0) == 0, "F2: ensure did not write an empty primary");
+  CHECK(xr_chain_primary_ensure(KEY), "F2: ensure on a present primary must be true");
+  /* the writer path: append to the orphan chain, then every entry is found, and RE-KEY moves the whole chain */
+  seed_orphan(); mk_entry(&e, 500); cold_boot();
+  int idx = xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &n);
+  CHECK(idx >= 0, "F2: append onto the orphan chain failed (%d)", idx);
+  CHECK(exists(P0), "F2: the append left no primary");
+  for (uint32_t sv = 9; sv <= 11; sv++) CHECK(prod_reach(KEY, sv), "F2: old entry %u not found after the append", (unsigned)sv);
+  CHECK(prod_reach(KEY, 500), "F2: the appended entry is not found");
+  CHECK(xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf), "F2: RE-KEY of the repaired chain refused");
+  for (uint32_t sv = 9; sv <= 11; sv++) CHECK(prod_reach(KEY2, sv), "F2: entry %u missing under the new key", (unsigned)sv);
+  CHECK(prod_reach(KEY2, 500) && !exists(P0) && !exists(P1), "F2: the chain did not move whole");
+  /* the RE-KEY row's own repair (what the Transfers loop calls): ensure, then the chain moves */
+  seed_orphan();
+  CHECK(xr_chain_primary_ensure(KEY) && xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf), "F2: ensure + rekey from a chunk row");
+  for (uint32_t sv = 9; sv <= 11; sv++) CHECK(prod_reach(KEY2, sv), "F2: row path: entry %u missing under K2", (unsigned)sv);
+  /* (c) power cut / write fault / lying card at every write of the changed paths: 0 lost, the retry works */
+  int swept = 0, done = 0;
+  for (int mode = 0; mode < 2; mode++)
+    for (long k = 0; k < 60; k++) {
+      seed_orphan(); mk_entry(&e, 500);
+      if (mode == 0) rd_fail_at = k; else rd_lie_after = k;
+      int r = xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &n);
+      disarm(); cold_boot(); boot_heal();
+      for (uint32_t sv = 9; sv <= 11; sv++) CHECK(prod_reach(KEY, sv) || has_serial_in(P1, sv), "F2 cut mode %d k=%ld: entry %u lost", mode, k, (unsigned)sv);
+      if (r >= 0) { CHECK(prod_reach(KEY, 500), "F2 cut mode %d k=%ld: success, entry 500 not found", mode, k); done++; }
+      else {   /* retry with a healthy card must work */
+        cold_boot();
+        r = xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &n);
+        CHECK(r >= 0 && prod_reach(KEY, 500), "F2 cut mode %d k=%ld: the retry failed", mode, k);
+        for (uint32_t sv = 9; sv <= 11; sv++) CHECK(prod_reach(KEY, sv), "F2 cut mode %d k=%ld: entry %u not found after retry", mode, k, (unsigned)sv);
+      }
+      swept++;
+    }
+  /* RE-KEY of an orphan under the same cuts: either chain whole */
+  for (int mode = 0; mode < 2; mode++)
+    for (long k = 0; k < 80; k++) {
+      seed_orphan();
+      if (mode == 0) rd_fail_at = k; else rd_lie_after = k;
+      bool ok = xr_chain_primary_ensure(KEY) && xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf);
+      disarm(); cold_boot(); boot_heal();
+      for (uint32_t sv = 9; sv <= 11; sv++) CHECK(prod_reach(KEY, sv) || prod_reach(KEY2, sv) || has_serial_in(P1, sv) || has_serial_in(MD "/" "0DEC0DED12345678.01.pds", sv), "F2 rekey cut mode %d k=%ld: entry %u lost (ok=%d)", mode, k, (unsigned)sv, ok);
+      swept++;
+    }
+  printf("  F2: %d cut points swept, %d appends ran to the end\n", swept, done);
+  CHECK(done > 0, "F2: the sweep must include finishing runs");
+  verdict("F2");
+}
+
 static void test_h10(void) {
   h10_emptied_files();
   h10_placement();
@@ -798,7 +895,7 @@ static void test_h10(void) {
 }
 
 int main(void) {
-  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_h9(); test_h10(); test_b549(); test_prim(); test_plain();
+  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_h9(); test_h10(); test_b549(); test_prim(); test_f1(); test_f2(); test_plain();
   printf(g_fail ? "host_xfer_chain_test: %d FAILED\n" : "host_xfer_chain_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

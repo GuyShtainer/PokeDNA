@@ -51,6 +51,13 @@ def check_l2a(files):
     w = func_body(m, "xfer_reconcile_walk")
     if not re.search(r"if\s*\(\s*pass\s*==\s*1\s*\)\s*\{\s*if\s*\(\s*!legacy_ok\s*\)\s*continue;", w) or re.search(r"!legacy_ok\s*\)\s*break", w):
         bad.append("pdna_main.c: the pass-1 gate of xfer_reconcile_walk must `continue` (a migrated card still needs pass 2)")
+    for pat, why in [(r"pass\s*<\s*3;", "walks 3 passes"), (r"if\s*\(bound\)\s*break;", "stops at a bound"),
+                     (r"slot_i\s*<\s*rb->nxrc\)\s*rb->rows_dropped\s*=\s*true", "flags a displaced row"),
+                     (r"<=\s*1\)\s*rb->rows_dropped\s*=\s*true", "flags a refused row"),
+                     (r"rb->files_beyond\s*=\s*false;", "resets files_beyond")]:
+        if not re.search(pat, w): bad.append("pdna_main.c: xfer_reconcile_walk no longer " + why)
+    if "gb_reconcile_walk(rb, true, true)" not in func_body(m, "gb_reconcile_on_load"):
+        bad.append("pdna_main.c: the load reconcile must walk more/ with chunks=true")
     return bad
 
 
@@ -93,6 +100,12 @@ def main():
         ("load-reconcile never opens more/", "pdna_main.c", lambda t: t.replace("f_opendir(&rb->dir, XR_MORE_DIR)", "f_opendir(&rb->dir, PDNA_XFER_DIR)", 1)),
         ("RE-KEY skips the primary routing", "pdna_main.c", lambda t: t.replace("xr_chain_primary_of(plan.old_path, plan.old_path)", "true", 1)),
         ("pass-1 gate breaks", "pdna_main.c", lambda t: t.replace("if (pass == 1) { if (!legacy_ok) continue; }", "if (pass == 1) { if (!legacy_ok) break; }", 1)),
+        ("Transfers never walks more/ (pass < 2)", "pdna_main.c", lambda t: t.replace("pass < 3; pass++) {   /* B547", "pass < 2; pass++) {   /* B547", 1)),
+        ("load reconcile filters more/ as primaries", "pdna_main.c", lambda t: t.replace("gb_reconcile_walk(rb, true, true); f_closedir", "gb_reconcile_walk(rb, true, false); f_closedir", 1)),
+        ("a bound does not stop the passes", "pdna_main.c", lambda t: t.replace("  if (bound) break;\n  }\n  xrc_partition(rb);", "  }\n  xrc_partition(rb);", 1)),
+        ("a displaced row does not flag", "pdna_main.c", lambda t: t.replace("if (slot_i < rb->nxrc) rb->rows_dropped = true;", "if (slot_i < rb->nxrc) (void)0;", 1)),
+        ("a refused row does not flag", "pdna_main.c", lambda t: t.replace("if (xrc_row_rank(e2.kind) <= 1) rb->rows_dropped = true;", "if (xrc_row_rank(e2.kind) <= 1) (void)0;", 1)),
+        ("files_beyond never reset", "pdna_main.c", lambda t: t.replace("  rb->files_beyond = false;  /* B549 */", "  /* B549 */", 1)),
         ("store sheds its unlink", "xfer_chain.c", lambda t: t.replace("xh_unlink_ledger(path)", "FR_OK")),
     ]
     for name, f, fn in muts:
