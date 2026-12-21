@@ -2050,7 +2050,8 @@ static int __attribute__((noinline)) gb_origin_for_save(uint8_t gen, bool crysta
  * file is read once per save per power-on; on a card that cannot write (EverDrive) the cache alone holds it. */
 _Static_assert(BC_ORIGIN_RED == 1u && BC_ORIGIN_BLUE == 2u && BC_ORIGIN_YELLOW == 3u,
                "gb_game_from_name returns BC_ORIGIN_* values");
-static struct { uint64_t key; uint32_t fp; int8_t v; bool set; } EWRAM_BSS s_gm;
+typedef struct { uint64_t key; uint32_t fp; int8_t v; bool set; } GbGameMemo;
+static EWRAM_BSS GbGameMemo s_gm;   /* an attribute after a struct type would bind to the type (and land in IWRAM) */
 /* Byte 5 of the map's 6-byte .og: the answer was given on the map's own picker (it starts on "I DON'T KNOW" or the file name's
  * game, never the registered ROM). The transfer's picker starts on the ROM's game, so its 5-byte answers prove nothing to the map. */
 #define GB_GAME_MAP_MARK 0x4Du
