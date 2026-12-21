@@ -189,7 +189,6 @@ typedef struct {
 #define GBMK2_C_LOC    0x01u
 #define GBMK2_C_BEATEN 0x02u
 #define GBMK2_C_STORY  0x04u
-#define GBMK2_C_TRIED  0x08u   /* B543b: a person's script-trainer probe ran (lazy: once per marker per build, on the first hover) */
 _Static_assert(sizeof(GbMk2) == 10u, "B543: GbMk2 must not grow (GBMAP2_LEND_OFF and the B533 C1 panel floor)");
 typedef struct {
   GbMk2   mk[GBMK2_MAX];
@@ -1105,30 +1104,15 @@ static void gbmk2_cpy(char* dst, const char* src) {
   dst[i] = 0;
 }
 
-/* B543b: a person under the cursor may be a script trainer (a gym leader, the Elite Four). The probe reads the ROM, so it runs lazily: once
- * per marker per build, on the first hover; the result lives in the marker (a/b/c), TRIED keeps the second frame free. */
-static void gbmk2_probe(const GbSession* s, GbGame game, const GbMap2State* st, GbMk2* m) {
-  m->c |= GBMK2_C_TRIED;
-  GbMap2Events ev; uint16_t f2 = 0; uint8_t tg = 0, ti = 0, story = 0;
-  if (!rgm2_events(&st->g, st->map.group, st->map.number, &ev)) return;
-  if (!rgm2_script_trainer(&st->g, &ev, m->i, game == GBF_G_CRYSTAL, &f2, &tg, &ti, &story)) return;
-  m->a = tg; m->b = ti; m->c |= GBMK2_C_LOC | (story ? GBMK2_C_STORY : 0u);
-  if (gbmk2_flag_set(s, game, f2)) m->c |= GBMK2_C_BEATEN;
-}
-
 /* Fills the two HUD lines for block (cbx,cby) (empty = nothing under the cursor) and the rows they sit on. true = the text or its
  * place changed, so the screen needs a repaint. */
-static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, GbMk2Buf* b, const GbSession* s, GbGame game, int cbx, int cby) {
+static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, const GbMk2Buf* b, int cbx, int cby) {
   char a[GBMK2_HUD_W + 1], c[GBMK2_HUD_W + 1], t[28];
   a[0] = 0; c[0] = 0;
   const GbMk2* m = gbmk2_at(b, cbx, cby);
-  if (m && m->kind == GBMK2_PERSON && !(m->c & GBMK2_C_TRIED)) gbmk2_probe(s, game, st, (GbMk2*)(uintptr_t)m);   /* B543b */
   if (m) {
     switch (m->kind) {
-      case GBMK2_PERSON:
-        if (m->c & GBMK2_C_LOC) { siprintf(t, k_gm2_hud_trainer, (unsigned)m->a, (unsigned)m->b); gbmk2_cpy(a, t); }   /* B543b */
-        else gbmk2_cpy(a, k_gm2_hud_person);
-        break;
+      case GBMK2_PERSON:  gbmk2_cpy(a, k_gm2_hud_person); break;
       case GBMK2_TRAINER:
         if (m->c & GBMK2_C_LOC) { siprintf(t, k_gm2_hud_trainer, (unsigned)m->a, (unsigned)m->b); gbmk2_cpy(a, t); }
         else gbmk2_cpy(a, k_gm2_hud_trainer0);
@@ -1149,11 +1133,8 @@ static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, GbMk2Buf* 
     else if (m->kind == GBMK2_HIDDEN && gbmk2_switchable(m)) gbmk2_cpy(c, !st->ed ? (m->gone ? k_gm2_hud_gonep : k_gm2_hud_vo_here) : m->gone ? k_gm2_hud_taken : k_gm2_hud_open);
     else if (m->kind == GBMK2_ITEM && gbmk2_switchable(m)) gbmk2_cpy(c, !st->ed ? (m->gone ? k_gm2_hud_gonep : k_gm2_hud_vo_here) : m->gone ? k_gm2_hud_gone : k_gm2_hud_here);
     else if (m->gone) gbmk2_cpy(c, k_gm2_hud_gonep);
-    else if ((m->kind == GBMK2_TRAINER || m->kind == GBMK2_PERSON) && (m->c & GBMK2_C_LOC)) {   /* B543: Gen 3's own word, panel "done" == "beaten" */
-      const char* w = ml_state_word(ML_LIST_TRAINERS, ML_C_PLAIN, (m->c & GBMK2_C_BEATEN) != 0u);
-      if (m->c & GBMK2_C_STORY) { t[0] = '!'; gbmk2_cpy(t + 1, w); gbmk2_cpy(c, t); }   /* B543b: the panel's '!' for a story trainer */
-      else gbmk2_cpy(c, w);
-    }
+    else if (m->kind == GBMK2_TRAINER && (m->c & GBMK2_C_LOC))   /* B543: Gen 3's own word, panel "done" == "beaten" */
+      gbmk2_cpy(c, ml_state_word(ML_LIST_TRAINERS, ML_C_PLAIN, (m->c & GBMK2_C_BEATEN) != 0u));
   }
   uint8_t row = (cby - st->vby) * (4 >> st->zlv) >= GBSCR_ROWS / 2 ? 1u : (uint8_t)(GBSCR_ROWS - 3);
   bool ch = strcmp(a, st->hud_a) != 0 || strcmp(c, st->hud_b) != 0 || row != st->hud_row;
@@ -1607,7 +1588,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   }
   gbmap2_load_viewport_blocks(&st);
   gbmk2_build(s, game, &st, mk);
-  (void)gbmk2_hud_sync(&st, mk, s, game, cur_bx, cur_by);
+  (void)gbmk2_hud_sync(&st, mk, cur_bx, cur_by);
   gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
   gbglove_on();   /* B522-F: the glove sprite is the cursor; gbglove_off on the one exit below */
 
@@ -1615,7 +1596,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
     gbglove_hide();   /* B522-F: first, before any dispatch or redraw: no sub-screen draws under a stale sprite */
     if (st.dead) { want_place = false; want_lists = false; want_act = GB2ACT_NONE; break; }   /* a seam reload failed twice: nothing valid to show */
     if (mk->group != st.map.group || mk->number != st.map.number) gbmk2_build(s, game, &st, mk);   /* a seam, a jump or a door changed the shown map */
-    if (gbmk2_hud_sync(&st, mk, s, game, cur_bx, cur_by)) { gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len); gbscr_mark_all_dirty(&gs); }
+    if (gbmk2_hud_sync(&st, mk, cur_bx, cur_by)) { gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len); gbscr_mark_all_dirty(&gs); }
     gbscr_flush(&gs, 0);
 
     gbmap2_overlay(&st, mk, group, number, block_px, block_py, cur_bx, cur_by, placing);
@@ -1629,7 +1610,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
       cjump.at_home = gbmap2_on(&st, group, number) && cur_bx == block_px && cur_by == block_py;
       caway_mid = gbmap2_mid(st.map.group, st.map.number);
       if (pr == GB2P_FULL) { want_lists = true; break; }   /* the chooser's "View: full screen": close the view, the full lists open */
-      (void)gbmk2_hud_sync(&st, mk, s, game, cur_bx, cur_by);
+      (void)gbmk2_hud_sync(&st, mk, cur_bx, cur_by);
       gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
       gbscr_mark_all_dirty(&gs);
       fresh = true; hold = 0;
@@ -1668,7 +1649,7 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
           cur_bx = clampi(cur_bx, 0, st.map.width - 1); cur_by = clampi(cur_by, 0, st.map.height - 1);
           cjump.at_home = false; caway_mid = gbmap2_mid(st.map.group, st.map.number);
           gbmap2_follow(&gs, &st, meta_cache, cur_bx, cur_by);
-          (void)gbmk2_hud_sync(&st, mk, s, game, cur_bx, cur_by);
+          (void)gbmk2_hud_sync(&st, mk, cur_bx, cur_by);
           gbmap2_paint(&gs, &st, meta_cache, st.ts.meta_len);
           gbscr_mark_all_dirty(&gs);
           continue;
