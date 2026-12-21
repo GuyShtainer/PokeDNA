@@ -2,7 +2,7 @@
  * dumps. A missing ROM SKIPs. The counts are pinned to an independent Python oracle that reads the same objects,
  * toggle table and trainer scripts through the pokered / pokeyellow symbol files (valid map = its header has a
  * `_h` label): items 104 / 108 (the item-0 objects, Daisy and the Town Map, are people), people 122 / 125 (53 / 49 of them a trainer's own hide flag), trainers 346 / 341
- * (332 / 327 located, 14 / 14 unknown after B533-A; the text_asm prologue match, P472 FX3A), hidden 65 / 66 (53 + 12 / 54 + 12: the oracle's 54 / 55 items less the one on the unused map 111).
+ * (342 / 337 located, 4 / 4 unknown after B548-A, was 332 / 327 and 14 / 14 after B533-A; the text_asm prologue match, P472 FX3A), hidden 65 / 66 (53 + 12 / 54 + 12: the oracle's 54 / 55 items less the one on the unused map 111).
  * Besides the corpus: patched copies of the dump (a trainer script unlocated, the hidden shape broken), the row
  * region bits, an independent brute-force recount of `shared`, the overflow guard and the layout guards.
  * RUN_HOST_TESTS: no argv
@@ -63,8 +63,8 @@ typedef struct {
   uint8_t ball;         /* B533-A: the item-ball sprite id (Red 0x3D, Yellow 0x47) */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 332, 14, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u, 10, 14, 0x3D },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 327, 14, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 14, 8, 3, 3, 0, "pokeyellow", 7, 0, 4, 0xdb0134ceu, 10, 12, 0x47 },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 342, 4, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u, 20, 14, 0x3D },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 337, 4, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 14, 8, 3, 3, 0, "pokeyellow", 7, 0, 4, 0xdb0134ceu, 20, 12, 0x47 },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -397,9 +397,12 @@ static void test_game(const Want* w) {
    * re-checked against the decomp's EVENT_BEAT_* constants; OBJECT = a People row that shows the ball sprite. */
   {
     static Oracle bo;
-    static const char* const BEAT[10] = { "EVENT_BEAT_BROCK", "EVENT_BEAT_MISTY", "EVENT_BEAT_LT_SURGE", "EVENT_BEAT_ERIKA", "EVENT_BEAT_KOGA", "EVENT_BEAT_SABRINA",
-      "EVENT_BEAT_VIRIDIAN_GYM_GIOVANNI", "EVENT_BEAT_ROCKET_HIDEOUT_GIOVANNI", "EVENT_BEAT_CERULEAN_ROCKET_THIEF", "EVENT_BEAT_MT_MOON_EXIT_SUPER_NERD" };
-    int story = 0, objects = 0, bad_story = 0, seen[10] = { 0 }, bad_obj = 0, balls = 0, bad_ball = 0;
+    static const char* const BEAT[20] = { "EVENT_BEAT_BROCK", "EVENT_BEAT_MISTY", "EVENT_BEAT_LT_SURGE", "EVENT_BEAT_ERIKA", "EVENT_BEAT_KOGA", "EVENT_BEAT_SABRINA",
+      "EVENT_BEAT_VIRIDIAN_GYM_GIOVANNI", "EVENT_BEAT_ROCKET_HIDEOUT_GIOVANNI", "EVENT_BEAT_CERULEAN_ROCKET_THIEF", "EVENT_BEAT_MT_MOON_EXIT_SUPER_NERD",
+      "EVENT_BEAT_BLAINE", "EVENT_BEAT_CINNABAR_GYM_TRAINER_0", "EVENT_BEAT_CINNABAR_GYM_TRAINER_1", "EVENT_BEAT_CINNABAR_GYM_TRAINER_2",
+      "EVENT_BEAT_CINNABAR_GYM_TRAINER_3", "EVENT_BEAT_CINNABAR_GYM_TRAINER_4", "EVENT_BEAT_CINNABAR_GYM_TRAINER_5", "EVENT_BEAT_CINNABAR_GYM_TRAINER_6",
+      "EVENT_BEAT_KARATE_MASTER", "EVENT_BEAT_ROUTE24_ROCKET" };   /* B548-A: the ten the extended rule adds (rules a-f) */
+    int story = 0, objects = 0, bad_story = 0, seen[20] = { 0 }, bad_obj = 0, balls = 0, bad_ball = 0;
     const bool have_o = oracle_load(w->oracle, "EVENT_BEAT_", &bo);
     for (int i = 0; i < L.nrows; i++) {
       const MlRow* r = &L.rows[i];
@@ -410,9 +413,9 @@ static void test_game(const Want* w) {
         story++;
         uint16_t f; uint8_t st;
         const uint8_t tx = have ? (uint8_t)(ob.obj[r->idx].raw[5] & 0x3Fu) : 0;
-        if (!have || !rgm1x_script_trainer(&x, &h, tx, &f, &st) || f != r->flag || !st || rgm1x_trainer_flag(&x, &h, tx, &f)) bad_story++;
+        if (!have || !rgm1x_script_trainer(&x, &h, tx, &f, &st, NULL) || f != r->flag || !st || rgm1x_trainer_flag(&x, &h, tx, &f)) bad_story++;
         const char* nm = have_o ? oracle_name(&bo, r->flag) : NULL;
-        for (int k = 0; k < 10 && nm; k++) if (!strcmp(nm, BEAT[k])) seen[k]++;
+        for (int k = 0; k < 20 && nm; k++) if (!strcmp(nm, BEAT[k])) seen[k]++;
       }
       if (ML_ROW_LIST(r) == ML_LIST_PEOPLE) {
         bool ball = have && (uint8_t)r->id == w->ball && ob.obj[r->idx].raw[0] == w->ball;
@@ -422,7 +425,7 @@ static void test_game(const Want* w) {
       }
     }
     int all10 = have_o;
-    for (int k = 0; k < 10; k++) if (seen[k] != 1) all10 = 0;
+    for (int k = 0; k < 20; k++) if (seen[k] != 1) all10 = 0;
     /* the ball vote re-derived here: every real item ball in the game shows w->ball */
     for (uint32_t id = 0; id < g.num_maps && id < 256u; id++) {
       GbMap1Header h; GbMap1Objects ob;
@@ -430,8 +433,8 @@ static void test_game(const Want* w) {
       for (uint8_t k = 0; k < ob.nobjs; k++) if (ob.obj[k].kind == GBMAP1_OBJ_ITEM && ob.obj[k].raw[6] != 0 && ob.obj[k].raw[0] != w->ball) bad_ball++;
     }
     printf("  [%s] B533-A: STORY trainers %d, OBJECT people %d (ball sprite 0x%02X rows %d)\n", who, story, objects, (unsigned)w->ball, balls);
-    chk(who, "STORY trainers pinned (the 10 script trainers), each re-walks with its own flag and is not a header trainer", story == w->story && bad_story == 0);
-    chk(who, "the 10 STORY flags are EVENT_BEAT_BROCK/MISTY/LT_SURGE/ERIKA/KOGA/SABRINA/Giovanni x2/thief/Mt Moon nerd of the decomp, once each", all10);
+    chk(who, "STORY trainers pinned (the 20 script trainers), each re-walks with its own flag and is not a header trainer", story == w->story && bad_story == 0);
+    chk(who, "the 20 STORY flags are the decomp's EVENT_BEAT_* of the 10 B533 trainers plus Blaine, Cinnabar quiz 0-6, the karate master, Route 24 Rocket, once each", all10);
     chk(who, "OBJECT people pinned; a People row is OBJECT iff its sprite is the ball", objects == w->objects && bad_obj == 0 && balls == objects);
     chk(who, "every real item ball shows the one ball sprite (the whole-game vote has no conflict)", bad_ball == 0);
   }

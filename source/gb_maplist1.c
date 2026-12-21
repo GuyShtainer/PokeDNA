@@ -111,7 +111,7 @@ static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t
       uint16_t id = (uint16_t)(((uint16_t)ob->obj[i].raw[6] << 8) | ob->obj[i].raw[7]);
       uint8_t tx = (uint8_t)(ob->obj[i].raw[5] & 0x3Fu), story = 0;
       bool ok = rgm1x_trainer_flag(x, hdr, tx, &f);
-      bool sc = !ok && rgm1x_script_trainer(x, hdr, tx, &f, &story);   /* B533-A: a gym leader's own flag + class */
+      bool sc = !ok && rgm1x_script_trainer(x, hdr, tx, &f, &story, NULL);   /* B533-A: a gym leader's own flag + class */
       ok = ok || sc;
       if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i, 0,
                    sc && story ? ML_C_STORY : ML_C_PLAIN)) return false;
