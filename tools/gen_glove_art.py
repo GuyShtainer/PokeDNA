@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate the fallback glove cursor (B522-B1, art swapped to the Gemini glove in B522-H) for source/art_fallbacks.c.
 
-Our own art (Guy, made in Gemini from our own text prompts: docs/B522-lanes/art/gemini/PROMPT.md): a white cartoon
+Our own art: Guy made it in Gemini (Nano Banana Pro) from original text prompts only, with no game screenshots or
+reference images attached. Turn 1 asked for a pixel-art 2x2 sprite sheet of an original white cartoon pointing-hand
+cursor, 32x32 px per cell, on flat magenta; turn 2 recoloured the same sheet orange. The result is a white cartoon
 glove, thick outline, banded cuff (top right), the finger pointing down-left. Four poses, each 32x32 px (16 tiles, 4bpp, tonc 1D, tiles row-major 4x4).
 The grids below are the artwork's used area; OFFSET places each inside its 32x32 cell (pad left/top)
 so the fingertip lands on TIPS, then the generator pads with transparent. One char per palette role:

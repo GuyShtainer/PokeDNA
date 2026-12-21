@@ -64,7 +64,7 @@ those are signed. **Back up your `.sav` first.**
   moves, or take it and keep its moves.
 - Museum: a painting PokeDNA writes now shows in the game (the game's own "painting made" flags
   are set), and the star repairs saves written before.
-- Hall of Fame (Gen 2) can be edited, added to and deleted from, with a look matching the game.
+- Hall of Fame (Gen 2) can be edited, added to and deleted from.
 - Game Boy bag: add items from a real picker; Gold routes a Ball to the Balls pocket; a
   cancelled count never zeroes a TM.
 - One file browser for every picker (saves and ROMs): sort, hidden files, jump, file menu.
