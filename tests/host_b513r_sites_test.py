@@ -42,7 +42,7 @@ check("gbml2_key_field(r->flag) == GBF_FRUIT_TREES_G2" in rt and "ML_ROW_CLASS(r
       "gml_row_tree: GIFT class and the fruit key field, no name matching")
 check("c->ln" in rt, "gml_row_tree bounds k against c->ln")
 check(re.search(r"const bool tree = kind == ML_SW_GIFT_DAILY && ops->row_tree && ops->row_tree\(ctx, list, k\);", sw) is not None
-      and "ml_row_done(ops, ctx, list, k), tree)" in sw and "dlg_text_ex(&d, kind, shared," in sw, "ml_switch asks row_tree only for GIFT_DAILY and passes it on")
+      and "ml_row_done(ops, ctx, list, k), tree, peek)" in sw and "dlg_text_ex(&d, kind, shared," in sw, "ml_switch asks row_tree only for GIFT_DAILY and passes it on")
 check("dlg_text(&d, kind, 0, false)" in sw, "the explain call stays the 4-argument person text (host_b509l3 pin)")
 check(re.search(r"if \(tree\) \{.*?PDNA_ML_DLG_TREE_T.*?done \? PDNA_ML_DLG_TREE_3 : PDNA_ML_DLG_TREE_3M", dt, re.S) is not None,
       "dlg_text: the tree branch follows done (TREE_3 when picked, TREE_3M when ready)")
