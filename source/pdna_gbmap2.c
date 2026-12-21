@@ -181,9 +181,15 @@ typedef struct {
   uint8_t  kind, gone; /* gone: flag set (person/trainer/ball) or taken (hidden item) */
   uint8_t  sx, sy;     /* steps */
   uint8_t  a, b;       /* item: id; trainer: group, id; door: target group, number */
-  uint8_t  c;          /* door: the target warp (1-based, the game's own warp_to) */
+  uint8_t  c;          /* door: the target warp (1-based, the game's own warp_to); trainer/person: GBMK2_C_* bits */
   uint8_t  i;          /* door: its own index in the map's warps */
 } GbMk2;
+/* B543: a trainer's c byte is bits, never a warp: header located / its beat flag (the header's own, f2) is set / a story trainer.
+ * Only kind TRAINER (and a PERSON that is a script trainer, if one is ever stored) carries them; a DOOR keeps its warp number. */
+#define GBMK2_C_LOC    0x01u
+#define GBMK2_C_BEATEN 0x02u
+#define GBMK2_C_STORY  0x04u
+_Static_assert(sizeof(GbMk2) == 10u, "B543: GbMk2 must not grow (GBMAP2_LEND_OFF and the B533 C1 panel floor)");
 typedef struct {
   GbMk2   mk[GBMK2_MAX];
   uint8_t n;
@@ -981,7 +987,10 @@ static void gbmk2_objects(const GbSession* s, GbGame game, const GbMap2State* st
     } else if (type == ROM_GBMAP2_TYPE_TRAINER) {
       uint16_t f2 = 0; uint8_t tg = 0, ti = 0;
       m.kind = GBMK2_TRAINER;
-      if (rgm2_trainer(&st->g, ev, i, &f2, &tg, &ti)) { m.a = tg; m.b = ti; m.c = 1u; }
+      if (rgm2_trainer(&st->g, ev, i, &f2, &tg, &ti)) {
+        m.a = tg; m.b = ti; m.c = GBMK2_C_LOC;
+        if (gbmk2_flag_set(s, game, f2)) m.c |= GBMK2_C_BEATEN;   /* B543: the header's beat flag (gbmk2_flag_set bounds it) */
+      }
     } else m.kind = GBMK2_PERSON;
     gbmk2_push(b, &m);
   }
@@ -1105,7 +1114,7 @@ static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, const GbMk
     switch (m->kind) {
       case GBMK2_PERSON:  gbmk2_cpy(a, k_gm2_hud_person); break;
       case GBMK2_TRAINER:
-        if (m->c) { siprintf(t, k_gm2_hud_trainer, (unsigned)m->a, (unsigned)m->b); gbmk2_cpy(a, t); }
+        if (m->c & GBMK2_C_LOC) { siprintf(t, k_gm2_hud_trainer, (unsigned)m->a, (unsigned)m->b); gbmk2_cpy(a, t); }
         else gbmk2_cpy(a, k_gm2_hud_trainer0);
         break;
       case GBMK2_ITEM:
@@ -1124,6 +1133,8 @@ static bool __attribute__((noinline)) gbmk2_hud_sync(GbMap2State* st, const GbMk
     else if (m->kind == GBMK2_HIDDEN && gbmk2_switchable(m)) gbmk2_cpy(c, !st->ed ? (m->gone ? k_gm2_hud_gonep : k_gm2_hud_vo_here) : m->gone ? k_gm2_hud_taken : k_gm2_hud_open);
     else if (m->kind == GBMK2_ITEM && gbmk2_switchable(m)) gbmk2_cpy(c, !st->ed ? (m->gone ? k_gm2_hud_gonep : k_gm2_hud_vo_here) : m->gone ? k_gm2_hud_gone : k_gm2_hud_here);
     else if (m->gone) gbmk2_cpy(c, k_gm2_hud_gonep);
+    else if (m->kind == GBMK2_TRAINER && (m->c & GBMK2_C_LOC))   /* B543: Gen 3's own word, panel "done" == "beaten" */
+      gbmk2_cpy(c, ml_state_word(ML_LIST_TRAINERS, ML_C_PLAIN, (m->c & GBMK2_C_BEATEN) != 0u));
   }
   uint8_t row = (cby - st->vby) * (4 >> st->zlv) >= GBSCR_ROWS / 2 ? 1u : (uint8_t)(GBSCR_ROWS - 3);
   bool ch = strcmp(a, st->hud_a) != 0 || strcmp(c, st->hud_b) != 0 || row != st->hud_row;
