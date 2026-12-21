@@ -93,6 +93,7 @@ def run_mlflip1_case(name, info, rom, sav, work, binary, python, vendor, tally) 
     run_mlflip1_brock(name, info, rom, sav, work, binary, python, vendor, tally)
     run_mlflip1_blaine_rel(name, info, rom, sav, work, binary, python, vendor, tally)
     run_mlflip1_silph_rel(name, info, rom, sav, work, binary, python, vendor, tally)
+    run_mlflip1_route22(name, info, rom, sav, work, binary, python, vendor, tally)
 
 
 CASE_B = "mlflip1 (B533, EVENT_BEAT_BROCK)"
@@ -308,3 +309,51 @@ def run_mlflip1_silph_rel(name, info, rom, sav, work, binary, python, vendor, ta
     tally.record(CASE_G, ok, f"changed={len(diff)} bytes {[hex(i) for i in diff]} | event {SILPH_EVENT} cleared, {len(hide)} hide bits cleared, "
                  f"{len(show)} show bits set, exact-image-match={exact}, pre-win save={pre_ok} | boot SAFFRON_CITY_1={got_h} (want 0) "
                  f"SAFFRON_CITY_8={got_s} (want 1) event={got_e} (want 0)" + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
+
+
+CASE_22 = "mlflip1_route22 (B548-F1, the rival's paired object toggle)"
+R22_MAP, R22_BLOCK = 33, (15, 2)       # Route 22; block (15,2) = step (30,4), one step right of the trigger tile (29,4)
+R22_SCRIPT_IDX = 26                    # wRoute22CurScript = wGameProgressFlags + 26 (file 0x289C + 26, WRAM 0xD60A in Red)
+JOY_IGNORE = 0xCD6B                    # wJoyIgnore: 0xFF while a scripted movement owns the pad
+R22_CURSCRIPT_WRAM = 0xD60A
+R22_CASES = (                          # label, leader map/obj, own value, the toggle that must end up shown, its id (Red)
+    ("brock-unbeat", 54, 0, 0, 22),    # un-beat Brock: events 1312 / 1319 set back, rival-1 toggle must end SHOWN (the save is first made hidden)
+    ("giovanni-beat", 45, 0, 1, 23),   # beat Giovanni: 1313 / 1319 set, rival-2 toggle must end SHOWN (the save has it hidden)
+)
+
+
+def run_mlflip1_route22(name, info, rom, sav, work, binary, python, vendor, tally) -> None:
+    """B548-F1 (review F1): the lists' related flip for Brock (un-beat) and Giovanni (beat) writes the Route 22 rival's events;
+    the rival object must come with them or the Route 22 trigger freezes the player (wJoyIgnore stays 0xFF). Per case: the save
+    gets the toggle HIDDEN first (the state a real mid-game save has), the lists' flip runs (relflip), wRoute22CurScript = 0, the
+    player is placed beside the trigger, a Continue boot walks LEFT onto it, and wJoyIgnore must fall back to 0 within 900 frames."""
+    if info["gen"] != 1 or name != "red":
+        tally.skip_case(CASE_22, "Red only (the plan's pinned game)")
+        return
+    for label, mp, obj, val, tog in R22_CASES:
+        ops = [["flagin", "tog", str(tog), "1"],
+               ["relflip", str(mp), str(obj), str(val)],
+               ["flagin", "evt", "1319", "1"],
+               ["mapscript", str(R22_SCRIPT_IDX), "0"],
+               ["warp1x", str(R22_MAP), str(R22_BLOCK[0]), str(R22_BLOCK[1])]]
+        edited = work / f"mlflip1_r22_{label}.sav"
+        rc, _o, err = g.run_surgery(binary, sav, edited, ops, rom=rom)
+        if rc != 0:
+            tally.record(f"{CASE_22} {label}", False, f"surgery refused: {err.strip()}")
+            continue
+        # walk LEFT onto the trigger, then wait in three 300-frame polls (900 frames) reading wJoyIgnore each time
+        walk = "LEFT:20:40,LEFT:0:300,LEFT:0:300,LEFT:0:300"
+        rc, rep, _o, e = g.boot(python, rom, edited, work / f"mlflip1_r22_{label}", vendor, work / f"mlflip1_r22_{label}.json",
+                                extra_args=["--expect", "accept", "--no-party", "--read-mem", f"{JOY_IGNORE:#06x}:1",
+                                            "--read-mem", f"{R22_CURSCRIPT_WRAM:#06x}:1", "--walk", walk])
+        polls = []
+        for m in rep.get("mem_walk") or []:
+            j, c = m.get(f"{JOY_IGNORE:#06x}"), m.get(f"{R22_CURSCRIPT_WRAM:#06x}")
+            polls.append((None if not isinstance(j, str) else int(j, 16), None if not isinstance(c, str) else int(c, 16)))
+        freed = len(polls) == 4 and any(p[1] not in (None, 0) for p in polls) and polls[-1][0] == 0   # the trigger fired, and the pad is free again
+        shots = sorted((work / f"mlflip1_r22_{label}").glob("07-walk-*.png"))
+        if shots:
+            (work / f"mlflip1_r22_{label}_after.png").write_bytes(shots[-1].read_bytes())
+        tally.record(f"{CASE_22} {label}", rc == 0 and freed,
+                     f"[wJoyIgnore, wRoute22CurScript] after LEFT then each 300 frames = {polls} (want wRoute22CurScript advanced = the trigger fired, and wJoyIgnore 0 at the end)"
+                     + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
