@@ -3139,6 +3139,12 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_ML_REL_OTHER_N     "%u others"
 #define PDNA_ML_REL_RES_BEAT    "%u cleared"      /* entries whose on = 0, a win clears them */
 #define PDNA_ML_REL_RES_UNDO    "%u set back"     /* ... and the un-beat sets them again */
+#define PDNA_ML_REL_TOG_ON_N    "%u objects hidden"       /* B548-D: toggles a win sets (on = 1) */
+#define PDNA_ML_REL_TOG_ON_1    "1 object hidden"
+#define PDNA_ML_REL_TOG_OFF     "%u shown"                /* ... a win clears (on = 0) */
+#define PDNA_ML_REL_TOG_UON_N   "%u objects shown again"  /* the un-beat: on = 1 entries come back */
+#define PDNA_ML_REL_TOG_UON_1   "1 object shown again"
+#define PDNA_ML_REL_TOG_UOFF    "%u hidden"
 #define PDNA_ML_REL_TM_SET      "The TM is not added"
 #define PDNA_ML_REL_TM_CLEAR    "The TM is not removed"
 #define PDNA_ML_REL_ITEM_SET    "Item is not added."
