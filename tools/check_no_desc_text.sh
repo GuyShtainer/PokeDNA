@@ -106,7 +106,8 @@ fi
 # 2026-12-21 B548-A script-trainer rules a-f (code only, no art): artless 1,136,968 B, headroom 2,032 < 2,048, +2 KB, rounded up to 1,000: 1139000 -> 1140000.
 # 2026-12-21 B542 Gen-1 map ROM title check (code only, no art): artless 1,137,580 B, merged image + 2,048: 1139044 -> 1139628.
 # 2026-12-21 B543 Gen-2 gym leaders, lazy hover (code only, no art): artless 1,138,024 B, merged image + 2,048: 1139628 -> 1140072.
-MAX_GBA_BYTES=1140072
+# 2026-12-21 B548 b548b/c1 Gen-1 hard trainers (rules G/S/T + FS_STATE panel, code only, no art): merged artless 1,142,628 B + 2,048: -> 1144676.
+MAX_GBA_BYTES=1144676
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

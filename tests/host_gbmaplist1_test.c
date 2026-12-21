@@ -63,8 +63,8 @@ typedef struct {
   uint8_t ball;         /* B533-A: the item-ball sprite id (Red 0x3D, Yellow 0x47) */
 } Want;
 static const Want WANT[] = {
-  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 342, 4, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u, 20, 14, 0x3D },
-  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 337, 4, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 14, 8, 3, 3, 0, "pokeyellow", 7, 0, 4, 0xdb0134ceu, 20, 12, 0x47 },
+  { "Red.gb",    223, 104, 65, 53, 12, 122, 53, 346, 346, 0, { 80, 8, 14, 0, 20 }, 399, 0x3e2e, 0x3e48, 0x3e6d, 16, 9, 4, 3, 0, "pokered", 8, 0, 5, 0x343635a4u, 24, 14, 0x3D },
+  { "Yellow.gb", 224, 108, 66, 54, 12, 125, 49, 341, 341, 0, { 84, 9, 14, 0, 18 }, 418, 0x3e3f, 0x3e59, 0x3eb4, 14, 8, 3, 3, 0, "pokeyellow", 7, 0, 4, 0xdb0134ceu, 24, 12, 0x47 },
 };
 #define N(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -99,7 +99,7 @@ static Got tally(const GbMl1* L) {
         break;
       case ML_LIST_TRAINERS:
         t.trainers++;
-        if (ML_ROW_FS(r) == GBML1_FS_UNKNOWN) t.unknown++; else if (ML_ROW_FS(r) == GBML1_FS_EVENT) t.located++;
+        if (ML_ROW_FS(r) == GBML1_FS_UNKNOWN) t.unknown++; else t.located++;   /* B548-B: EVENT, TOGGLE (rule T) and STATE (rule S) rows are all located */
         break;
     }
   }
@@ -281,6 +281,7 @@ static void test_gifts(const Want* w, Mem* m) {
       patch(&mm, 0x3e75, &z1, 1);
       GbGive1 g2; RomGbMap1 gg; RomGbMap1X xx; (void)open_gx(&mm, &gg, &xx); (void)rgm1x_give_locate(&xx, sc, sizeof sc, &g2);
       chk(who, "Predef shape broken (file 0x3e75 F5 -> 00): predef 0xFFFF, toggles 0, 52/2 dirty", g2.predef == 0xFFFFu && g2.toggles == 0 && !walk(&mm, 52, 2, NULL, &a));
+      memcpy(mm.buf, orig, m->len);   /* B548-B: mm shares the ROM buffer; the later scans locate Predef again */
     }
   }
   free(orig);
@@ -304,7 +305,7 @@ static void test_game(const Want* w) {
   { /* B533 C1: the panel lends no less than GBML1_PANEL_MIN_CAP (compile-pinned in pdna_gbmap.c); the whole scan must fit it with the This-map extras */
     static uint8_t panel_arena[GBML1_PANEL_MIN_CAP + 64u] __attribute__((aligned(4)));
     GbMl1 P; RomGbMap1 g2; RomGbMap1X x2;
-    chk(who, "layout at the panel floor", gbml1_layout(&P, panel_arena, GBML1_PANEL_MIN_CAP));
+    chk(who, "layout at the panel floor (less the 393 B touched mask the panel carves off first)", gbml1_layout(&P, panel_arena, GBML1_PANEL_MIN_CAP - GBML1_XMASK_BYTES));
     gbml1_set_game(&P, yellow);
     bool op = rgm1_open(&g2, rd_mem, (void*)&m, m.len, g_scratch, sizeof g_scratch) && rgm1x_open(&x2, &g2, g_scratch, sizeof g_scratch);
     int np = op ? gbml1_scan(&g2, &x2, &P, NULL, NULL) : -2;
@@ -328,14 +329,15 @@ static void test_game(const Want* w) {
     const MlRow* r = &L.rows[i];
     unsigned fs = ML_ROW_FS(r), list = (unsigned)ML_ROW_LIST(r);
     { int c = ML_ROW_CLASS(r);   /* B533-A: the allowed classes per list: trainers PLAIN/STORY (STORY only with a located flag), People PLAIN/OBJECT, the rest PLAIN */
-      bool ok = c == ML_C_PLAIN || (list == ML_LIST_TRAINERS && c == ML_C_STORY && fs == GBML1_FS_EVENT) || (list == ML_LIST_PEOPLE && c == ML_C_OBJECT);
+      bool ok = c == ML_C_PLAIN || (list == ML_LIST_TRAINERS && c == ML_C_STORY && (fs == GBML1_FS_EVENT || fs == GBML1_FS_TOGGLE || fs == GBML1_FS_STATE)) || (list == ML_LIST_PEOPLE && c == ML_C_OBJECT);
       if (!ok) bad_class++; }
     if (r->map >= L.nmaps) bad_map++;
     if (list == ML_LIST_ITEMS && fs != GBML1_FS_TOGGLE) bad_region++;
     if (list == ML_LIST_PEOPLE && fs != GBML1_FS_TOGGLE) bad_region++;
     if (list == ML_LIST_HIDDEN && fs != GBML1_FS_HIDDEN_ITEM && fs != GBML1_FS_HIDDEN_COIN) bad_region++;
-    if (list == ML_LIST_TRAINERS && fs != GBML1_FS_EVENT && fs != GBML1_FS_UNKNOWN) bad_region++;
+    if (list == ML_LIST_TRAINERS && fs != GBML1_FS_EVENT && fs != GBML1_FS_TOGGLE && fs != GBML1_FS_STATE && fs != GBML1_FS_UNKNOWN) bad_region++;
     if (fs == GBML1_FS_UNKNOWN) { if (r->flag != 0) bad_unknown++; if (r->shared != 0) bad_shared++; continue; }
+    if (fs == GBML1_FS_STATE) { if ((r->flag & 0xFFu) >= 200u || (r->flag >> 8) == 0u) bad_flag++; continue; }   /* B548-B: byte index | value << 8 */
     unsigned lim = fs == GBML1_FS_EVENT ? 2560u : fs == GBML1_FS_TOGGLE ? 256u : fs == GBML1_FS_HIDDEN_ITEM ? 112u : 16u;
     if (r->flag >= lim) bad_flag++;
     int same = 0;
@@ -402,7 +404,7 @@ static void test_game(const Want* w) {
       "EVENT_BEAT_BLAINE", "EVENT_BEAT_CINNABAR_GYM_TRAINER_0", "EVENT_BEAT_CINNABAR_GYM_TRAINER_1", "EVENT_BEAT_CINNABAR_GYM_TRAINER_2",
       "EVENT_BEAT_CINNABAR_GYM_TRAINER_3", "EVENT_BEAT_CINNABAR_GYM_TRAINER_4", "EVENT_BEAT_CINNABAR_GYM_TRAINER_5", "EVENT_BEAT_CINNABAR_GYM_TRAINER_6",
       "EVENT_BEAT_KARATE_MASTER", "EVENT_BEAT_ROUTE24_ROCKET" };   /* B548-A: the ten the extended rule adds (rules a-f) */
-    int story = 0, objects = 0, bad_story = 0, seen[20] = { 0 }, bad_obj = 0, balls = 0, bad_ball = 0;
+    int nms = 0, story = 0, objects = 0, bad_story = 0, seen[20] = { 0 }, bad_obj = 0, balls = 0, bad_ball = 0;
     const bool have_o = oracle_load(w->oracle, "EVENT_BEAT_", &bo);
     for (int i = 0; i < L.nrows; i++) {
       const MlRow* r = &L.rows[i];
@@ -413,8 +415,13 @@ static void test_game(const Want* w) {
         story++;
         uint16_t f; uint8_t st;
         const uint8_t tx = have ? (uint8_t)(ob.obj[r->idx].raw[5] & 0x3Fu) : 0;
-        if (!have || !rgm1x_script_trainer(&x, &h, tx, &f, &st, NULL) || f != r->flag || !st || rgm1x_trainer_flag(&x, &h, tx, &f)) bad_story++;
-        const char* nm = have_o ? oracle_name(&bo, r->flag) : NULL;
+        GbMs1 mq;
+        const bool sc = have && rgm1x_script_trainer(&x, &h, tx, &f, &st, NULL) && f == r->flag && st && !rgm1x_trainer_flag(&x, &h, tx, &f);
+        const bool ms = have && !sc && rgm1x_mapscript_trainer(&x, &h, r->idx, tx, &L.ms, &mq) && mq.flag == r->flag
+                        && (unsigned)(mq.kind == GBMS1_S ? GBML1_FS_STATE : mq.kind == GBMS1_T ? GBML1_FS_TOGGLE : GBML1_FS_EVENT) == ML_ROW_FS(r);   /* B548-B: rules G / S / T */
+        if (!sc && !ms) bad_story++;
+        if (ms) nms++;
+        const char* nm = (have_o && ML_ROW_FS(r) == GBML1_FS_EVENT) ? oracle_name(&bo, r->flag) : NULL;
         for (int k = 0; k < 20 && nm; k++) if (!strcmp(nm, BEAT[k])) seen[k]++;
       }
       if (ML_ROW_LIST(r) == ML_LIST_PEOPLE) {
@@ -433,7 +440,43 @@ static void test_game(const Want* w) {
       for (uint8_t k = 0; k < ob.nobjs; k++) if (ob.obj[k].kind == GBMAP1_OBJ_ITEM && ob.obj[k].raw[6] != 0 && ob.obj[k].raw[0] != w->ball) bad_ball++;
     }
     printf("  [%s] B533-A: STORY trainers %d, OBJECT people %d (ball sprite 0x%02X rows %d)\n", who, story, objects, (unsigned)w->ball, balls);
-    chk(who, "STORY trainers pinned (the 20 script trainers), each re-walks with its own flag and is not a header trainer", story == w->story && bad_story == 0);
+    /* B548-B: the four map-script trainers, flags by NAME from the decomp's tables (event, toggle, sym labels) */
+    {
+      static Oracle ob2, ev2; int okn = 0;
+      char pth[512]; int syg = -1, sys = -1;
+      const bool have_e = oracle_load(w->oracle, "EVENT_B", &ev2);   /* EVENT_BATTLED_* and EVENT_BEAT_* both start EVENT_B */
+      (void)ob2;
+      snprintf(pth, sizeof pth, "assets/upstream/%s/symbols/%s.sym", w->oracle, w->oracle);
+      FILE* sf = fopen(pth, "r");
+      if (sf) { char ln[200]; while (fgets(ln, sizeof ln, sf)) { unsigned a; char nmx[100];
+          if (sscanf(ln, "00:%x %99s", &a, nmx) == 2) { if (!strcmp(nmx, "wGameProgressFlags")) syg = (int)a; else if (!strcmp(nmx, "wSSAnne2FCurScript")) sys = (int)a; } }
+        fclose(sf); }
+      int tgl = -1;
+      snprintf(pth, sizeof pth, "assets/upstream/%s/constants/toggle_constants.asm", w->oracle);
+      FILE* tf = fopen(pth, "r");
+      if (tf) { char ln[200]; while (fgets(ln, sizeof ln, tf)) { char* q = strstr(ln, "const TOGGLE_GAME_CORNER_ROCKET"); char* c = q ? strchr(q, ';') : NULL; if (c) tgl = (int)strtol(c + 1, NULL, 16); } fclose(tf); }
+      int oak = -1, sil = -1;
+      for (int k = 0; have_e && k < ev2.n; k++) { if (!strcmp(ev2.name[k], "EVENT_BATTLED_RIVAL_IN_OAKS_LAB")) oak = ev2.flag[k]; if (!strcmp(ev2.name[k], "EVENT_BEAT_SILPH_CO_GIOVANNI")) sil = ev2.flag[k]; }
+      for (int i = 0; i < L.nrows; i++) {
+        const MlRow* r = &L.rows[i];
+        if (ML_ROW_LIST(r) != ML_LIST_TRAINERS) continue;
+        unsigned mn = L.maps[r->map].num;
+        if (mn == 40 && r->idx == 0 && ML_ROW_FS(r) == GBML1_FS_EVENT && (int)r->flag == oak && oak > 0) okn++;      /* Oak's Lab rival: BATTLED, shown beaten (Guy 2026-12-21) */
+        if (mn == 235 && r->idx == 2 && ML_ROW_FS(r) == GBML1_FS_EVENT && (int)r->flag == sil && sil > 0) okn++;
+        /* SS Anne 2F rival: SSAnne2FNoopScript is entry 4 of SSAnne2F_ScriptPointers (decomp scripts/SSAnne2F.asm) */
+        if (mn == 96 && r->idx == 1 && ML_ROW_FS(r) == GBML1_FS_STATE && syg > 0 && sys > syg && (int)(r->flag & 0xFFu) == sys - syg && (r->flag >> 8) == 4u) okn++;
+        if (mn == 135 && r->idx == 10 && ML_ROW_FS(r) == GBML1_FS_TOGGLE && (int)r->flag == tgl && tgl > 0) okn++;
+      }
+      printf("  [%s] B548-B: oak %d silph %d toggle %d sym delta %d, named rows %d, map-script rows %d\n", who, oak, sil, tgl, sys - syg, okn, nms);
+      chk(who, "the four map-script trainers (Oak's Lab rival = battled, Silph Giovanni, SS Anne rival byte 4, Game Corner rocket toggle) carry the decomp's flags by name", okn == 4 && nms == 4 && sys - syg == 117);
+    }
+    { /* B548-C1: the STATE row's byte against its flag (SS Anne: byte 117, value 4); a mid-cutscene byte is "?" and refuses the switch */
+      const uint16_t fl = (uint16_t)(117u | (4u << 8));
+      chk(who, "state byte 0 = not beaten, 4 = beaten", gbml1_state_read(fl, 0) == 0 && gbml1_state_read(fl, 4) == 1);
+      chk(who, "state byte 2 (cutscene mid-way) = '?' (-1), also 1, 3, 5 and 0xFF", gbml1_state_read(fl, 2) == -1 && gbml1_state_read(fl, 1) == -1 && gbml1_state_read(fl, 3) == -1 && gbml1_state_read(fl, 5) == -1 && gbml1_state_read(fl, 0xFF) == -1);
+      chk(who, "a flag with no value (never made by add_row) is '?' for every byte", gbml1_state_read(117u, 0) == -1 && gbml1_state_read(117u, 4) == -1);
+    }
+    chk(who, "STORY trainers pinned (20 script trainers + the 4 map-script ones), each re-walks with its own flag and is not a header trainer", story == w->story && bad_story == 0);
     chk(who, "the 20 STORY flags are the decomp's EVENT_BEAT_* of the 10 B533 trainers plus Blaine, Cinnabar quiz 0-6, the karate master, Route 24 Rocket, once each", all10);
     chk(who, "OBJECT people pinned; a People row is OBJECT iff its sprite is the ball", objects == w->objects && bad_obj == 0 && balls == objects);
     chk(who, "every real item ball shows the one ball sprite (the whole-game vote has no conflict)", bad_ball == 0);

@@ -863,9 +863,16 @@ typedef struct {
 } Gb1Flips;
 static const GbField k_gbm_fs_field[4] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };
 
+/* B548-C1: a logged flag's state. Region 4 (GBML1_FS_STATE, the map-script state bytes; flag = the byte index) is "the byte is
+ * non-zero": a switch only moves it between 0 and the row's value, so zero-ness is the whole state. */
+static bool gbmap1_fget(GbSession* s, uint8_t fs, uint16_t flag) {
+  if (fs == GBML1_FS_STATE) { uint8_t b = 0; return gbfl_get_u8_in(s, GBF_G_RED, GBF_G1_MAP_SCRIPTS, flag, &b) && b != 0u; }
+  return gbfl_get_in(s, GBF_G_RED, k_gbm_fs_field[fs], flag);
+}
+
 static bool gbmap1_flips_dirty(GbSession* s, const Gb1Flips* f) {
   for (uint8_t i = 0; i < f->n; i++)
-    if (gbfl_get_in(s, GBF_G_RED, k_gbm_fs_field[f->e[i].fs], f->e[i].flag) != f->e[i].orig) return true;
+    if (gbmap1_fget(s, f->e[i].fs, f->e[i].flag) != f->e[i].orig) return true;
   return false;
 }
 
@@ -902,7 +909,7 @@ static void gbmap1_flips_join(GbSession* s, Gb1Flips* f, const uint16_t* keys, i
     if (j < f->n) continue;
     if (f->n >= GB1FL_MAX) { f->n = 0; gbmap1_flips_finish(s, true); return; }   /* every flip is in the image: this one write holds them all */
     f->e[f->n].fs = fs; f->e[f->n].flag = flag;
-    f->e[f->n].orig = !gbfl_get_in(s, GBF_G_RED, k_gbm_fs_field[fs], flag);
+    f->e[f->n].orig = !gbmap1_fget(s, fs, flag);
     f->n++;
   }
 }

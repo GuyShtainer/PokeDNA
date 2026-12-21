@@ -291,7 +291,7 @@ bool rgm1x_sprite_set(const RomGbMap1X* x, uint8_t map_id, uint8_t xc, uint8_t y
  * list) and the global toggle id (= the entry's index in the whole table).
  * Fills out[] up to `cap` and returns the true count in *n (false if more
  * than cap, or the table is unreadable). */
-typedef struct { uint8_t obj; uint8_t toggle_id; } GbMap1Toggle;
+typedef struct { uint8_t obj; uint8_t toggle_id; uint8_t init; } GbMap1Toggle;   /* init = 1 when the entry's initial state is ON ($15), 0 for OFF */
 bool rgm1x_toggles(const RomGbMap1X* x, uint8_t map_id, GbMap1Toggle* out, uint8_t cap, uint8_t* n);
 
 /* Hidden objects of one map (P472-M2-A). The map's hidden-event list holds 6-byte entries (y, x,
@@ -338,7 +338,7 @@ bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t 
 
 /* The located routines: GiveItem, GivePokemon, Predef (bank-0 addresses, 0xFFFF = none) and `toggles` = a bit per predef id
  * 0x10..0x1F whose body only flips an object-toggle flag outside the event array (0 = none). */
-typedef struct { uint16_t item, mon, predef, toggles; } GbGive1;
+typedef struct { uint16_t item, mon, predef, toggles; uint16_t togi; uint8_t hide; } GbGive1;   /* B548-B: togi = the toggle-id WRAM byte, hide = the hide predef id (0 = none) */
 /* B514-G1: the gift routines. rgm1x_give_locate scans bank 0 (file offsets 0..0x3FFF, = GB addresses) in `len`-byte
  * chunks of `scratch` (len >= 30; the caller lends it, nothing is kept) for the GiveItem, GivePokemon and Predef shapes; a shape must hit
  * exactly once, else that address = 0xFFFF (none: no rows of that kind), and derives `toggles` from the predef table. false = unreadable / bad arguments. */
@@ -369,5 +369,35 @@ bool rgm1_object_text(const RomGbMap1* g, const GbMap1Header* hdr, uint8_t i, ui
 bool gbmap_seam_land(uint8_t dir, uint8_t cy, uint8_t cx, uint8_t src_x, uint8_t src_y,
                      uint8_t tgt_w_blocks, uint8_t tgt_h_blocks,
                      uint8_t* out_x, uint8_t* out_y);
+
+
+/* ---- B548-B: a map-script trainer's beaten mark (rules G / S / T) ---------------------------------------------------------- */
+/* Some trainers fight from the MAP SCRIPT, a state machine (`ld hl,SP; ld a,[cs]; call CallFunctionInTable` or the same behind
+ * `ld hl,hdr; ld de,SP; ld a,[cs]; call ExecuteCurMapScriptInTable`, cs = the map's script-state byte). One state entry starts the
+ * battle (the engage prologue, or a store to wCurOpponent); later entries record the win. The trainer's own object toggle hidden
+ * by the chain from a battle entry links the trainer to that entry (exactly one linked entry, else refused). The win is
+ *  G: the first event set in the chain after the battle entry (EVENT bit),
+ *  S: no event set and the chain ends at a bare-`ret` entry: the script-state byte reaching that entry's index,
+ *  T: neither, the own toggle starts ON, the engage prologue is near the text, and the script hides the own toggle literally:
+ *     the toggle hidden. */
+typedef struct { uint16_t copp, togi, predef; uint8_t hide, ok; } GbMsLoc;   /* wCurOpponent, toggle-id byte, Predef, hide predef id; ok = all located */
+/* Locates wCurOpponent over the whole ROM (the `ld a,v; ld [nn],a` target nearest the engage prologue, top count > 2x the
+ * runner-up) and takes togi / hide / predef from `gv`. scratch = 64 bytes the caller lends. ok = 0 when any is missing. */
+bool rgm1x_ms_locate(const RomGbMap1X* x, uint8_t* scratch, const GbGive1* gv, GbMsLoc* out);
+
+#define GBMS1_G 1u
+#define GBMS1_S 2u
+#define GBMS1_T 3u
+#define GBMS1_HOPS 8u
+typedef struct {
+  uint8_t  kind;                 /* GBMS1_G / _S / _T */
+  uint8_t  story;                /* always 1: a map-script win is a story fight */
+  uint16_t flag;                 /* G: event bit; S: state-byte index | value << 8; T: toggle id */
+  uint8_t  entry;                /* G/S: the linked battle entry's index */
+  uint8_t  nhops;                /* G/S: hops[0] = entry, then the states the chain walks */
+  uint8_t  hops[GBMS1_HOPS];
+} GbMs1;
+/* obj = the trainer's 0-based object index, text_id = its text byte & 0x3F. false = refused ("?"). */
+bool rgm1x_mapscript_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t obj, uint8_t text_id, const GbMsLoc* loc, GbMs1* out);
 
 #endif /* ROM_GBMAP_H */

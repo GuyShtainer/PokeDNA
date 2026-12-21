@@ -889,6 +889,130 @@ static void test_script_trainer(const char* rom_file) {
   free(rom);
 }
 
+
+/* ---- B548-B/C1: rgm1x_mapscript_trainer (rules G / S / T): the four map-script trainers -------------------------------------- */
+typedef struct { uint8_t map, obj, kind; uint16_t flag; const char* what; } MsWant;
+static const MsWant MS_WANT[4] = {
+  { 40, 0, GBMS1_G, 35, "Oak's Lab rival (EVENT_BATTLED_RIVAL_IN_OAKS_LAB)" },
+  { 235, 2, GBMS1_G, 1935, "Silph Co 11F Giovanni (EVENT_BEAT_SILPH_CO_GIOVANNI)" },
+  { 96, 1, GBMS1_S, (uint16_t)(117u | (4u << 8)), "SS Anne 2F rival (wSSAnne2FCurScript byte 117 -> 4)" },
+  { 135, 10, GBMS1_T, 70, "Game Corner rocket (TOGGLE_GAME_CORNER_ROCKET)" } };
+
+/* locate the facts on the (possibly patched) image behind e */
+static bool ms_facts(StEnv* e, GbGive1* gv, GbMsLoc* loc) {
+  static uint8_t sc[64];
+  return rgm1x_give_locate(&e->x, sc, sizeof sc, gv) && rgm1x_ms_locate(&e->x, sc, gv, loc);
+}
+/* the rule on object `obj` of map `map` (its text id read from the object list) */
+static bool ms_call(StEnv* e, const GbMsLoc* loc, uint8_t map, uint8_t obj, GbMs1* out) {
+  GbMap1Header h; uint8_t tx = 0;
+  return rgm1_header(&e->g, map, &h) && rgm1_object_text(&e->g, &h, obj, &tx) && rgm1x_mapscript_trainer(&e->x, &h, obj, tx, loc, out);
+}
+/* every trainer object of the ROM that the rule accepts (also: how many header / script-rule trainers it names too, and their flags disagreeing) */
+static int ms_scan(StEnv* e, const GbMsLoc* loc, int* both, int* bad_story, int* hit_want) {
+  int n = 0; *both = 0; *bad_story = 0; *hit_want = 0;
+  for (unsigned m = 0; m < 256u; m++) {
+    GbMap1Header h; GbMap1Objects ob; GbMs1 o; uint16_t f; uint8_t st;
+    if (!rgm1_header(&e->g, (uint8_t)m, &h) || !rgm1_objects(&e->g, &h, &ob)) continue;
+    for (uint8_t i = 0; i < ob.nobjs; i++) {
+      if (ob.obj[i].kind != GBMAP1_OBJ_TRAINER) continue;
+      uint8_t tx = (uint8_t)(ob.obj[i].raw[5] & 0x3Fu);
+      if (!rgm1x_mapscript_trainer(&e->x, &h, i, tx, loc, &o)) continue;
+      if (rgm1x_trainer_flag(&e->x, &h, tx, &f) || rgm1x_script_trainer(&e->x, &h, tx, &f, &st, NULL)) {   /* named by a header / script rule first (gb_maplist1's order): the flags must agree */
+        /* known, order-dependent: Silph 11F (map 235) other trainers share Giovanni's chain, so run alone the rule gives them 1935; the header rule names them first in gb_maplist1's order, so it never shows */
+        if (o.kind == GBMS1_G && o.flag != f && m != 235u) (*both)++;
+        continue;
+      }
+      n++;
+      if (o.story != 1u) (*bad_story)++;
+      for (int k = 0; k < 4; k++) if (MS_WANT[k].map == m && MS_WANT[k].obj == i && MS_WANT[k].kind == o.kind && MS_WANT[k].flag == o.flag) (*hit_want)++;
+    }
+  }
+  return n;
+}
+/* the map script's head, found from the bytes: state byte address and the state table's file offset */
+static bool ms_head_at(StEnv* e, uint8_t map, uint32_t* tbl, uint16_t* cs) {
+  GbMap1Header h;
+  if (!rgm1_header(&e->g, map, &h)) return false;
+  const uint8_t* r = e->rom + h.hdr_off;
+  uint32_t sb = st_off(h.bank, (uint16_t)(r[7] | (r[8] << 8)));
+  uint16_t lo = (uint16_t)(e->x.wevent - 0x157u);
+  for (uint32_t k = 3; k < 32u; k++) {
+    uint16_t a = (uint16_t)(e->rom[sb + k + 1] | (e->rom[sb + k + 2] << 8));
+    if (e->rom[sb + k] == 0xFAu && a >= lo && a < (uint16_t)(lo + 200u) && (e->rom[sb + k - 3] == 0x21 || e->rom[sb + k - 3] == 0x11)) {
+      *cs = a; *tbl = st_off(h.bank, (uint16_t)(e->rom[sb + k - 2] | (e->rom[sb + k - 1] << 8))); return true;
+    }
+  }
+  return false;
+}
+
+static void test_mapscript(const char* rom_file) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  long rn = 0; uint8_t* rom = file_load(path, &rn);
+  if (!rom) { printf("  [%s] SKIP map-script trainers (corpus absent)\n", rom_file); return; }
+  g_ran++;
+  uint8_t* orig = (uint8_t*)malloc((size_t)rn);
+  if (!orig) { free(rom); return; }
+  memcpy(orig, rom, (size_t)rn);
+  StEnv e; GbGive1 gv; GbMsLoc loc; GbMs1 o;
+  chk(rom_file, "map-script: open + locate", st_open(&e, rom, rn) && ms_facts(&e, &gv, &loc) && loc.ok);
+  /* located facts (the decomp: hide predef id 0x11, wToggleableObjectIndex = 0xCC4D in both ROMs; wCurOpponent = wevent - 0x6EE) */
+  chk(rom_file, "located facts: hide predef 0x11, togi 0xCC4D", gv.hide == 0x11u && gv.togi == 0xCC4Du && loc.hide == 0x11u && loc.togi == 0xCC4Du);
+  chk(rom_file, "located facts: wCurOpponent == wevent - 0x6EE", loc.copp == (uint16_t)(e.x.wevent - 0x6EEu));
+  for (int k = 0; k < 4; k++) {
+    bool ok = ms_call(&e, &loc, MS_WANT[k].map, MS_WANT[k].obj, &o);
+    chk(rom_file, MS_WANT[k].what, ok && o.kind == MS_WANT[k].kind && o.flag == MS_WANT[k].flag && o.story == 1u);
+  }
+  { int both, bs, hit, n = ms_scan(&e, &loc, &both, &bs, &hit);
+    printf("  [%s] B548-B: %d map-script trainers over the whole ROM (%d outside Silph 11F disagree with a header/script rule that also names them, %d wrong story, %d wanted hit)\n", rom_file, n, both, bs, hit);
+    chk(rom_file, "over every trainer text: exactly the four, each with its wanted flag, outside Silph 11F no G flag disagrees with a header/script rule that also names the trainer (gb_maplist1 runs the header rules first), all STORY", n == 4 && hit == 4 && both == 0 && bs == 0); }
+  /* the shared chain helper's hop list: SS Anne's entry chain ends at the bare-ret entry 4 */
+  chk(rom_file, "SS Anne: linked entry's hop list ends at the value-4 entry", ms_call(&e, &loc, 96, 1, &o) && o.nhops >= 2u && o.nhops <= GBMS1_HOPS && o.hops[o.nhops - 1u] == 4u && o.hops[0] == o.entry);
+
+  uint32_t tbl = 0; uint16_t cs = 0;
+  chk(rom_file, "SS Anne: head found from the bytes", ms_head_at(&e, 96, &tbl, &cs) && cs == (uint16_t)(e.x.wevent - 0x157u + 117u));
+  if (tbl) {
+    /* B4: the end entry of the chain is no bare `ret` (`nop; ret`): S refuses, and T refuses too (its toggle starts OFF: B5) */
+    uint16_t a4 = (uint16_t)(e.rom[tbl + 8] | (e.rom[tbl + 9] << 8));
+    GbMap1Header hh; rgm1_header(&e.g, 96, &hh);
+    uint32_t at = st_off(hh.bank, a4);
+    chk(rom_file, "B4 baseline: entry 4 is a bare ret", e.rom[at] == 0xC9u);
+    e.rom[at] = 0x00; e.rom[at + 1] = 0xC9;
+    chk(rom_file, "B4: entry 4 `nop; ret` -> SS Anne refused", !ms_call(&e, &loc, 96, 1, &o));
+    memcpy(rom, orig, (size_t)rn);
+    /* B6: a second battle entry whose chain hides the same toggle: the link must be unique, so SS Anne refuses */
+    ms_call(&e, &loc, 96, 1, &o);
+    uint8_t k0 = o.entry, j = (uint8_t)(k0 == 0u ? 1u : 0u);
+    if (j == 4u) j = 3u;
+    e.rom[tbl + 2u * j] = e.rom[tbl + 2u * k0]; e.rom[tbl + 2u * j + 1u] = e.rom[tbl + 2u * k0 + 1u];
+    chk(rom_file, "B6: a second entry that is the same battle (same chain, same hide) -> SS Anne refused", !ms_call(&e, &loc, 96, 1, &o));
+    memcpy(rom, orig, (size_t)rn);
+  }
+  { /* B5: Game Corner's rocket toggle starts OFF (0x11 instead of 0x15) -> rule T refuses */
+    uint32_t t0 = e.x.toggle_off; bool found = false;
+    for (uint32_t i = 0; i < 255u; i++) { const uint8_t* q = rom + t0 + i * 3u; if (q[0] == 0xFFu) break; if (q[0] == 135 && q[1] == 11) { rom[t0 + i * 3u + 2u] = 0x11; found = true; break; } }
+    chk(rom_file, "B5: toggle entry found", found);
+    chk(rom_file, "B5: Game Corner rocket toggle not initially ON -> rule T refuses", !ms_call(&e, &loc, 135, 10, &o));
+    memcpy(rom, orig, (size_t)rn);
+  }
+  { /* B7: eight extra `ld a,$C9; ld [other],a` stores after engage prologues give a second WRAM target a count within 2x: no locate, no rows */
+    unsigned put = 0;
+    for (uint32_t i = 0x4000u; i + 16u < (uint32_t)rn && put < 8u; i++) {
+      if (rom[i] == 0x21 && rom[i + 3] == 0xCB && rom[i + 4] == 0xF6 && rom[i + 5] == 0xCB && rom[i + 6] == 0xFE) {
+        const uint8_t st[5] = { 0x3E, 0xC9, 0xEA, 0x6B, 0xCD };
+        memcpy(rom + i + 7, st, 5); put++; i += 12;
+      }
+    }
+    GbGive1 g2; GbMsLoc l2; int both, bs, hit;
+    chk(rom_file, "B7: eight decoy stores planted", put == 8u);
+    chk(rom_file, "B7: wCurOpponent locate fails without a 2x margin (loc.ok == 0)", ms_facts(&e, &g2, &l2) && l2.ok == 0u);
+    chk(rom_file, "B7: no map-script trainer is accepted without the locate", ms_scan(&e, &l2, &both, &bs, &hit) == 0);
+    memcpy(rom, orig, (size_t)rn);
+  }
+  free(orig);
+  free(rom);
+}
+
 int main(void) {
   for (int i = 0; i < NWANT; i++) test_locate_and_pallet(&WANT[i]);
   test_player_map("Red.gb", "Red.sav");
@@ -902,6 +1026,8 @@ int main(void) {
   test_x2();
   test_script_trainer("Red.gb");
   test_script_trainer("Yellow.gb");
+  test_mapscript("Red.gb");
+  test_mapscript("Yellow.gb");
   test_offgame_fails_closed(ROMS, "Gold.gbc");
   test_offgame_fails_closed(ROMS, "Crystal.gbc");
   test_offgame_fails_closed(ROMS "/..", "Emerald.gba");

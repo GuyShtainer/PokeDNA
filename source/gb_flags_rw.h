@@ -39,4 +39,10 @@ GbsStatus gbfl_set(GbSession* s, GbGame g, uint16_t n, bool v);
 bool gbfl_get_in(const GbSession* s, GbGame g, GbField f, uint16_t n);
 GbsStatus gbfl_set_in(GbSession* s, GbGame g, GbField f, uint16_t n, bool v);
 
+/* B548-C1: one whole byte of a byte-array region (GBF_G1_MAP_SCRIPTS: the map-script state bytes). get: false (and *out = 0)
+ * for a NULL/unopened session, a region the game lacks, idx >= gbf_len(g,f) or an unreadable byte. put: GBS_ERR_ARG for the
+ * same refusals; a byte that already reads v writes NOTHING (hard rule 3) and returns GBS_OK. */
+bool gbfl_get_u8_in(const GbSession* s, GbGame g, GbField f, uint16_t idx, uint8_t* out);
+GbsStatus gbfl_put_u8_in(GbSession* s, GbGame g, GbField f, uint16_t idx, uint8_t v);
+
 #endif /* GB_FLAGS_RW_H */

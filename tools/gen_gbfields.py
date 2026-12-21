@@ -781,6 +781,11 @@ FIELDS = [
   # A5 5A 3C C3 in mGBA, saved in game, the .sav changed 0x27D9..0x27DC on Gold and 0x27B5..0x27B8 on Crystal, plus the mirror).
   ("FRUIT_TREES_G2", BYTES, 4, {"RED": ABSENT, "YELLOW": ABSENT,
       "GS": D("player_data_3", "wFruitTreeFlags", 0x27D9), "CRYSTAL": D("player_data", "wFruitTreeFlags", 0x27B5)}),
+  # B548-B, appended: wGameProgressFlags, the per-map script-state bytes (Gen 1 only; a span over the CurScript labels).
+  ("G1_MAP_SCRIPTS", BYTES, 200, {
+      "RED": D("main_data", "wGameProgressFlags", 0x289C),
+      "YELLOW": D("main_data", "wGameProgressFlags", 0x289C),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
 ]
 
 
@@ -788,7 +793,7 @@ FIELDS = [
 # overlays such as wSerialEnemyDataBlock inside the wild-grass table) on purpose, so the
 # overrun scan skips them. resolve_field still bounds each one inside the game's tracked regions.
 SPAN_FIELDS = frozenset({
-    "G1_MAPHDR_CACHE", "G1_SPRITE_SET", "G1_WILD_GRASS", "G1_WILD_WATER", "G1_SPRITE_STATE",
+    "G1_MAP_SCRIPTS", "G1_MAPHDR_CACHE", "G1_SPRITE_SET", "G1_WILD_GRASS", "G1_WILD_WATER", "G1_SPRITE_STATE",
     "G2_MAP_OBJECTS", "G2_OBJECT_STRUCTS_1_12", "G2_CMD_QUEUE", "G2_OBJECT_MASKS",
     "DAILY_FLAGS_G2",   # wDailyFlags1 + wDailyFlags2 as one 2-byte span
 })

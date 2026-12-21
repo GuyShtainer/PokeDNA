@@ -658,7 +658,7 @@ bool rgm1x_toggles(const RomGbMap1X* x, uint8_t map_id, GbMap1Toggle* out, uint8
     if (e[0] == 0xFF) { *n = cnt; return true; }
     if (e[0] != map_id) continue;
     if (cnt >= cap) return false;
-    out[cnt].obj = e[1]; out[cnt].toggle_id = (uint8_t)i;
+    out[cnt].obj = e[1]; out[cnt].toggle_id = (uint8_t)i; out[cnt].init = (uint8_t)(e[2] == 0x15u);
     cnt++;
   }
   return false;   /* no terminator inside the cap */
@@ -997,7 +997,8 @@ _Static_assert(sizeof P_PREDEF / sizeof P_PREDEF[0] == sizeof P_GIVE_I / sizeof 
 /* Which predef ids are object-toggle routines. The predef table (id * 3 B: bank, address) is read through the loader's
  * own code after Predef's `ld a,BANK; call`. A body `ld hl,flags; ld a,[wcc4d]; ld c,a; ld b,0/1; call; jp` whose flag
  * array is clear of the event array can never reach an event byte (it writes hl + c/8, c <= 255). Bit (id - 0x10) of the result. */
-static __attribute__((noinline)) uint16_t gv_toggles(const RomGbMap1X* x, uint8_t* s, uint16_t predef) {
+static __attribute__((noinline)) uint16_t gv_toggles(const RomGbMap1X* x, uint8_t* s, uint16_t predef, uint8_t* hide, uint16_t* togi) {
+  uint32_t nhide = 0;
   if (!rdx(x, predef, s, 19) || s[9] != 0x3Eu || s[16] != 0xCDu) return 0;
   uint32_t bank = s[10];
   uint16_t gpp = rd16(s + 17);
@@ -1013,8 +1014,10 @@ static __attribute__((noinline)) uint16_t gv_toggles(const RomGbMap1X* x, uint8_
     uint16_t hl = rd16(s + 1);
     if (s[0] == 0x21 && s[3] == 0xFA && s[6] == 0x4F && s[7] == 0x06 && s[8] <= 1u && s[9] == 0xCD && s[12] == 0xC3 &&
         ((uint32_t)hl + 32u <= x->wevent || hl >= (uint32_t)x->wevent + ROM_GBMAP1_EVENT_BITS / 8u))
-      res |= (uint16_t)(1u << (id - 0x10u));
+    { res |= (uint16_t)(1u << (id - 0x10u));
+      if (s[8] == 1u) { nhide++; *hide = (uint8_t)id; *togi = rd16(s + 4); } }   /* B548-B: ld b,1 = set = hidden */
   }
+  if (nhide != 1u) { *hide = 0; *togi = 0; }
   return res;
 }
 
@@ -1038,7 +1041,268 @@ bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, GbGi
   out->item = hits_i == 1u ? (uint16_t)at_i : 0xFFFFu;       /* exactly one hit, else none: no rows of that kind */
   out->mon  = hits_m == 1u ? (uint16_t)at_m : 0xFFFFu;
   out->predef = hits_p == 1u ? (uint16_t)at_p : 0xFFFFu;
-  out->toggles = hits_p == 1u ? gv_toggles(x, scratch, out->predef) : 0u;
+  out->hide = 0; out->togi = 0;
+  out->toggles = hits_p == 1u ? gv_toggles(x, scratch, out->predef, &out->hide, &out->togi) : 0u;
+  return true;
+}
+
+/* ---- B548-B: map-script trainers (rules G / S / T), see rom_gbmap.h ------------------------------------------------------ */
+#define MS_ENTS 32u         /* state entries read: the entry numbers named by `ld a,n` stay below this */
+#define MS_WALK 128u        /* one entry's linear walk */
+#define MS_CALLS 4u         /* sub-routines followed from one entry (one level, no nesting) */
+#define MS_GPF_SPAN 200u    /* the script-state bytes: wevent - 0x157 .. + 200 (the game's wGameProgressFlags block) */
+#define MS_GPF_BACK 0x157u
+#define MS_F_BATTLE 1u
+#define MS_F_NOOP 2u
+#define MS_F_HIDEOWN 4u
+#define MS_NONE8 0xFFu
+#define MS_ENGAGE_SPAN 90u
+typedef struct { uint16_t ev; uint8_t nxt, fl; } MsEnt;                 /* ev 0xFFFF = none, nxt 0xFF = none */
+typedef struct { uint8_t bank; uint16_t addr; } MsCall;
+typedef struct { const GbMsLoc* loc; uint32_t bank; uint16_t cs, sp; uint8_t own, n; } MsCtx;   /* own = the trainer's toggle id */
+
+/* B548-B wCurOpponent: the WRAM target of `3E v EA lo hi` (v in 0xC9..0xF7: a trainer class) that sits within 60 B of an engage
+ * prologue, most often; the top count must be more than twice the runner-up. Streams the ROM in order, so no window is wider than 64 B. */
+typedef struct { uint32_t pos; uint16_t a; uint8_t done; } MsCand;
+typedef struct { uint16_t a, n; } MsTally;
+#define MS_RING 8u
+#define MS_TALLY 8u
+static void ms_tally(MsTally* t, uint16_t a) {
+  uint8_t free_i = MS_TALLY;
+  for (uint8_t i = 0; i < MS_TALLY; i++) {
+    if (t[i].n != 0u && t[i].a == a) { t[i].n++; return; }
+    if (t[i].n == 0u && free_i == MS_TALLY) free_i = i;
+  }
+  if (free_i < MS_TALLY) { t[free_i].a = a; t[free_i].n = 1u; }
+}
+static uint16_t ms_pick(const MsTally* t) {
+  uint16_t best = 0, bn = 0, second = 0;
+  for (uint8_t i = 0; i < MS_TALLY; i++) {
+    if (t[i].n > bn) { second = bn; bn = t[i].n; best = t[i].a; }
+    else if (t[i].n > second) second = t[i].n;
+  }
+  return (bn != 0u && bn > 2u * second) ? best : 0u;
+}
+static uint16_t ms_find_copp(const RomGbMap1X* x, uint8_t* buf) {
+  MsCand ring[MS_RING]; MsTally tal[MS_TALLY];
+  uint32_t last_e = 0; bool have_e = false; uint8_t rn = 0;
+  const uint32_t step = ST_CHUNK - 6u;
+  memset(ring, 0, sizeof ring); memset(tal, 0, sizeof tal);
+  for (uint32_t base = GB_BANK; base < x->size; base += step) {
+    uint32_t n = x->size - base < ST_CHUNK ? x->size - base : ST_CHUNK;
+    if (n < 8u || !rdx(x, base, buf, n)) break;
+    for (uint32_t i = 0; i < step && i + 7u <= n; i++) {
+      const uint8_t* q = buf + i; uint32_t at = base + i;
+      if (q[0] == 0x21u && q[3] == 0xCBu && q[4] == 0xF6u && q[5] == 0xCBu && q[6] == 0xFEu) {
+        last_e = at; have_e = true;
+        for (uint8_t r = 0; r < MS_RING; r++)
+          if (ring[r].pos != 0u && !ring[r].done && at - ring[r].pos <= 52u) { ring[r].done = 1u; ms_tally(tal, ring[r].a); }
+      } else if (q[0] == 0x3Eu && q[1] >= 0xC9u && q[1] <= 0xF7u && q[2] == 0xEAu && rd16(q + 3) >= 0xC000u && rd16(q + 3) < 0xE000u) {
+        MsCand* c = &ring[rn++ % MS_RING];
+        c->pos = at; c->a = rd16(q + 3); c->done = 0;
+        if (have_e && at - last_e <= 60u) { c->done = 1u; ms_tally(tal, c->a); }
+      }
+    }
+  }
+  return ms_pick(tal);
+}
+
+bool rgm1x_ms_locate(const RomGbMap1X* x, uint8_t* scratch, const GbGive1* gv, GbMsLoc* out) {
+  if (!x || !x->ok || !scratch || !gv || !out) return false;
+  out->ok = 0u; out->copp = 0u; out->togi = gv->togi; out->predef = gv->predef; out->hide = gv->hide;
+  if (gv->predef == 0xFFFFu || gv->hide == 0u || gv->togi == 0u) return true;
+  out->copp = ms_find_copp(x, scratch);
+  out->ok = (uint8_t)(out->copp != 0u);
+  return true;
+}
+
+/* The toggle entry of object obj+1 of the map: id and initial-ON flag. */
+static bool ms_own(const RomGbMap1X* x, uint8_t map_id, uint8_t obj1, uint8_t* id, uint8_t* init) {
+  for (uint32_t i = 0; i < 255u; i++) {
+    uint8_t e[3];
+    if (!rdx(x, x->toggle_off + i * 3u, e, 3) || e[0] == 0xFFu) return false;
+    if (e[0] == map_id && e[1] == obj1) { *id = (uint8_t)i; *init = (uint8_t)(e[2] == 0x15u); return true; }
+  }
+  return false;
+}
+
+/* True when the FF-terminated toggle list at file offset `off` holds `own` (at most 64 ids). */
+static bool ms_list_has(const RomGbMap1X* x, uint32_t off, uint8_t own) {
+  uint8_t l[16];
+  for (uint32_t b = 0; b < 64u; b += sizeof l) {
+    if (!rdx(x, off + b, l, sizeof l)) return false;
+    for (uint32_t i = 0; i < sizeof l; i++) { if (l[i] == 0xFFu) return false; if (l[i] == own) return true; }
+  }
+  return false;
+}
+
+/* `ld a,n; jp|call t` where t starts `ld [cs],a`: the entry's tail sets the next state n. */
+static void ms_nxt_far(const RomGbMap1X* x, const MsCtx* c, const uint8_t* q, MsEnt* e) {
+  uint16_t t = rd16(q + 3); uint8_t h[3];
+  if (t < GB_WIN_LO || t >= 0x8000u || !rdx(x, fileoff(c->bank, t), h, 3)) return;
+  if (h[0] == 0xEAu && rd16(h + 1) == c->cs) e->nxt = q[1];
+}
+
+/* Whether the instruction at q (14 readable bytes) hides the own toggle: the literal `ld a,t; ld [togi],a; ld a,hide; call Predef`,
+ * or a hide loop `ld hl,L; ld a,[hl+]; cp FF; jr z; push hl; ld [togi],a; ld a,hide` whose list L holds it. */
+static bool ms_hides_own(const RomGbMap1X* x, const MsCtx* c, uint32_t bank, const uint8_t* q) {
+  const GbMsLoc* l = c->loc;
+  if (q[0] == 0x3Eu && q[2] == 0xEAu && rd16(q + 3) == l->togi && q[5] == 0x3Eu && q[6] == l->hide && q[7] == 0xCDu && rd16(q + 8) == l->predef)
+    return q[1] == c->own;
+  if (q[0] == 0x21u && q[3] == 0x2Au && q[4] == 0xFEu && q[5] == 0xFFu && q[6] == 0x28u && q[8] == 0xE5u && q[9] == 0xEAu &&
+      rd16(q + 10) == l->togi && q[12] == 0x3Eu && q[13] == l->hide && rd16(q + 1) >= GB_WIN_LO && rd16(q + 1) < 0x8000u)
+    return ms_list_has(x, fileoff(bank, rd16(q + 1)), c->own);
+  return false;
+}
+
+/* The one instruction at q of an entry: records battle / next state / event set / own-hide, and (top level) the calls to follow. */
+static void ms_note(const RomGbMap1X* x, const MsCtx* c, uint32_t bank, const uint8_t* q, bool top, MsEnt* e, MsCall* calls, uint8_t* nc) {
+  if (ms_hides_own(x, c, bank, q)) e->fl |= MS_F_HIDEOWN;
+  if (!top) return;
+  if (q[0] == 0x21u && q[3] == 0xCBu && q[4] == 0xF6u && q[5] == 0xCBu && q[6] == 0xFEu) e->fl |= MS_F_BATTLE;
+  if (q[0] == 0x3Eu && q[2] == 0xEAu && rd16(q + 3) == c->loc->copp) e->fl |= MS_F_BATTLE;
+  if (q[0] == 0x3Eu && q[2] == 0xEAu && rd16(q + 3) == c->cs) e->nxt = q[1];
+  if (q[0] == 0x3Eu && (q[2] == 0xC3u || q[2] == 0xCDu)) ms_nxt_far(x, c, q, e);
+  if (q[0] == 0x21u && q[3] == 0xCBu && (q[4] & 0xC7u) == 0xC6u && e->ev == 0xFFFFu) {
+    uint16_t a = rd16(q + 1);
+    if (a >= x->wevent && a < (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u)) e->ev = (uint16_t)((a - x->wevent) * 8u + ((q[4] >> 3) & 7u));
+  }
+  if (*nc >= MS_CALLS) return;
+  if (q[0] == 0xCDu && rd16(q + 1) >= GB_WIN_LO && rd16(q + 1) < 0x8000u) { calls[*nc].bank = (uint8_t)bank; calls[*nc].addr = rd16(q + 1); (*nc)++; }
+  else if (q[0] == 0x06u && q[2] == 0x21u && q[5] == 0xCDu && q[1] > 0u && q[1] < 0x40u && rd16(q + 3) >= GB_WIN_LO && rd16(q + 3) < 0x8000u)
+    { calls[*nc].bank = q[1]; calls[*nc].addr = rd16(q + 3); (*nc)++; }
+}
+
+/* A linear walk (<= 128 B, forward jr followed, ends at ret / jp / a backward jr / an illegal opcode). top = the entry itself. */
+static bool ms_walk(const RomGbMap1X* x, const MsCtx* c, uint32_t bank, uint16_t addr, bool top, MsEnt* e, MsCall* calls, uint8_t* nc) {
+  uint8_t w[MS_WALK + 16u];
+  if (!rdx(x, fileoff(bank, addr), w, sizeof w)) return false;
+  for (uint32_t k = 0; k < MS_WALK; ) {
+    uint8_t op = w[k], n = sm83_len(op);
+    ms_note(x, c, bank, w + k, top, e, calls, nc);
+    if (op == 0xC9u || op == 0xC3u || n == 0u) break;
+    if (op == 0x18u) { if (w[k + 1u] >= 0x80u) break; k += 2u + w[k + 1u]; continue; }
+    k += n;
+  }
+  return true;
+}
+
+/* State entry k: its address from the table, then the entry walk plus one level of the calls it makes. */
+static void ms_entry(const RomGbMap1X* x, const MsCtx* c, uint8_t k, MsEnt* e) {
+  uint8_t p[2], nc = 0; MsCall calls[MS_CALLS];
+  e->ev = 0xFFFFu; e->nxt = MS_NONE8; e->fl = 0;
+  if (!rdx(x, fileoff(c->bank, c->sp) + 2u * k, p, 2)) return;
+  uint16_t a = rd16(p);
+  if (a < GB_WIN_LO || a >= 0x8000u || !rdx(x, fileoff(c->bank, a), p, 1)) return;
+  if (p[0] == 0xC9u) e->fl |= MS_F_NOOP;
+  if (!ms_walk(x, c, c->bank, a, true, e, calls, &nc)) return;
+  for (uint8_t i = 0; i < nc; i++) { uint8_t z = 0; (void)ms_walk(x, c, calls[i].bank, calls[i].addr, false, e, NULL, &z); }
+}
+
+/* The head `21 SP FA cs` or `21 hdr 11 SP FA cs` in the script's first 32 B: fills c->cs / c->sp. */
+static bool ms_head(const RomGbMap1X* x, MsCtx* c, uint32_t sbase) {
+  uint8_t w[40];
+  uint16_t lo = (uint16_t)(x->wevent - MS_GPF_BACK);
+  if (!rdx(x, sbase, w, sizeof w)) return false;
+  for (uint32_t k = 3; k < 32u; k++) {
+    if (w[k] != 0xFAu) continue;
+    uint16_t a = rd16(w + k + 1u);
+    if (a >= lo && a < (uint16_t)(lo + MS_GPF_SPAN) && (w[k - 3u] == 0x21u || w[k - 3u] == 0x11u)) { c->cs = a; c->sp = rd16(w + k - 2u); return true; }
+  }
+  return false;
+}
+
+/* 1 + the highest n of `ld a,n; ld [cs],a` or `ld a,n; jp|call t` (t starts `ld [cs],a`) inside the first `bound` script bytes; 0 = none. */
+static uint8_t ms_count(const RomGbMap1X* x, const MsCtx* c, uint32_t sbase, uint32_t bound, uint8_t* buf) {
+  uint8_t top = 0;
+  const uint32_t step = ST_CHUNK - 4u;
+  for (uint32_t base = 0; base < bound; base += step) {
+    if (!rdx(x, sbase + base, buf, ST_CHUNK)) return top;
+    for (uint32_t i = 0; i < step && base + i < bound; i++) {
+      const uint8_t* q = buf + i;
+      if (q[0] != 0x3Eu || q[1] >= MS_ENTS) continue;
+      if (q[2] == 0xEAu && rd16(q + 3) == c->cs) { if ((uint8_t)(q[1] + 1u) > top) top = (uint8_t)(q[1] + 1u); }
+      else if (q[2] == 0xC3u || q[2] == 0xCDu) { MsEnt t; t.ev = 0xFFFFu; t.nxt = MS_NONE8; t.fl = 0; ms_nxt_far(x, c, q, &t); if (t.nxt == q[1] && (uint8_t)(q[1] + 1u) > top) top = (uint8_t)(q[1] + 1u); }
+    }
+  }
+  return top;
+}
+
+/* The chain from battle entry k0: the states it walks (<= 8 hops, no repeat), whether any hides the own toggle, the first event set
+ * after k0, and the bare-ret entry that ends it (MS_NONE8 = none). Fills out->hops / nhops / entry. */
+static bool ms_chain(const MsEnt* ents, uint8_t n, uint8_t k0, GbMs1* out, uint16_t* ev, uint8_t* end) {
+  bool hid = (ents[k0].fl & MS_F_HIDEOWN) != 0u;
+  uint8_t nx = ents[k0].nxt;
+  out->entry = k0; out->nhops = 1u; out->hops[0] = k0; *ev = 0xFFFFu; *end = MS_NONE8;
+  while (nx < n && out->nhops < GBMS1_HOPS) {
+    bool seen = false;
+    for (uint8_t i = 0; i < out->nhops; i++) if (out->hops[i] == nx) seen = true;
+    if (seen) break;
+    out->hops[out->nhops++] = nx;
+    if (ents[nx].fl & MS_F_HIDEOWN) hid = true;
+    if (ents[nx].ev != 0xFFFFu && *ev == 0xFFFFu) *ev = ents[nx].ev;
+    if (ents[nx].fl & MS_F_NOOP) { *end = nx; break; }
+    nx = ents[nx].nxt;
+  }
+  return hid;
+}
+
+/* The linked battle entry: the ONE battle entry whose chain hides the own toggle. Returns how many there are (the caller wants 1);
+ * out holds the first one's hop list. b548d calls this again to collect the chain's toggles. */
+static uint8_t ms_link(const MsEnt* ents, uint8_t n, GbMs1* out, uint16_t* ev, uint8_t* end) {
+  uint8_t linked = 0;
+  for (uint8_t k = 0; k < n; k++) {
+    GbMs1 t; uint16_t te; uint8_t tend;
+    if (!(ents[k].fl & MS_F_BATTLE) || !ms_chain(ents, n, k, &t, &te, &tend)) continue;
+    if (linked++ == 0u) { *out = t; *ev = te; *end = tend; }
+  }
+  return linked;
+}
+
+/* Rules G and S for one trainer (c->own set). */
+static bool ms_rule_gs(const RomGbMap1X* x, MsCtx* c, uint32_t sbase, uint32_t bound, uint8_t* buf, GbMs1* out) {
+  MsEnt ents[MS_ENTS]; uint16_t ev; uint8_t end;
+  if (!ms_head(x, c, sbase)) return false;
+  c->n = ms_count(x, c, sbase, bound, buf);
+  if (c->n == 0u) return false;
+  for (uint8_t k = 0; k < c->n; k++) ms_entry(x, c, k, &ents[k]);
+  if (ms_link(ents, c->n, out, &ev, &end) != 1u) return false;
+  if (ev != 0xFFFFu) { out->kind = GBMS1_G; out->flag = ev; return true; }
+  if (end == MS_NONE8 || end >= 32u) return false;
+  out->kind = GBMS1_S; out->flag = (uint16_t)((c->cs - (x->wevent - MS_GPF_BACK)) | ((uint16_t)end << 8));
+  return true;
+}
+
+/* Rule T: a literal `ld a,own; ld [togi],a; ld a,hide; call Predef` inside the script region. */
+static bool ms_rule_t(const RomGbMap1X* x, const MsCtx* c, uint32_t sbase, uint32_t bound, uint8_t* buf) {
+  const GbMsLoc* l = c->loc;
+  const uint32_t step = ST_CHUNK - 10u;
+  for (uint32_t base = 0; base < bound; base += step) {
+    if (!rdx(x, sbase + base, buf, ST_CHUNK)) return false;
+    for (uint32_t i = 0; i < step && base + i < bound; i++) {
+      const uint8_t* q = buf + i;
+      if (q[0] == 0x3Eu && q[1] == c->own && q[2] == 0xEAu && rd16(q + 3) == l->togi && q[5] == 0x3Eu && q[6] == l->hide && q[7] == 0xCDu && rd16(q + 8) == l->predef) return true;
+    }
+  }
+  return false;
+}
+
+bool rgm1x_mapscript_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t obj, uint8_t text_id, const GbMsLoc* loc, GbMs1* out) {
+  uint8_t p[4], buf[ST_CHUNK], init = 0; MsCtx c;
+  if (!x || !x->ok || !x->hid_ok || !hdr || !loc || !loc->ok || !out || text_id == 0) return false;
+  if (!ms_own(x, hdr->map_id, (uint8_t)(obj + 1u), &c.own, &init)) return false;
+  if (!rdx(x, hdr->hdr_off + 5u, p, 4)) return false;
+  uint16_t tpt = rd16(p), script = rd16(p + 2);
+  if (script < GB_WIN_LO || tpt <= script || tpt >= 0x8000u) return false;
+  c.loc = loc; c.bank = hdr->bank; c.cs = 0; c.sp = 0; c.n = 0;
+  uint32_t sbase = fileoff(hdr->bank, script);
+  memset(out, 0, sizeof *out);
+  out->story = 1u;
+  if (ms_rule_gs(x, &c, sbase, (uint32_t)(tpt - script < 0x800u ? tpt - script : 0x800u), buf, out)) { out->story = 1u; return true; }   /* ms_link copies a whole GbMs1 over out */
+  if (!init || !rdx(x, fileoff(hdr->bank, tpt) + 2u * (uint32_t)(text_id - 1u), p, 2)) return false;
+  if (st_find(x, fileoff(hdr->bank, rd16(p)), MS_ENGAGE_SPAN, P_ENGAGE, sizeof P_ENGAGE / sizeof P_ENGAGE[0], buf) < 0) return false;
+  if (!ms_rule_t(x, &c, sbase, (uint32_t)(tpt - script < ST_SCRIPT_CAP ? tpt - script : ST_SCRIPT_CAP), buf)) return false;
+  out->kind = GBMS1_T; out->flag = c.own; out->entry = 0; out->nhops = 0;
   return true;
 }
 

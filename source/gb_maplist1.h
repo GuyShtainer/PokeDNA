@@ -35,12 +35,17 @@
  */
 #define GBML1_MAX_MAPS   256u    /* map ids are one byte */
 #define GBML1_PANEL_MIN_CAP 14700u  /* B533 C1: the smallest arena the Gen-1 map panel may lend; host-pinned for Red and Yellow, compile-pinned in pdna_gbmap.c */
+#define GBML1_XMASK_BYTES   393u    /* B548-C1: the Gen-1 lists' touched mask (3,144 bits: regions 0-4); the panel carves it off the lent arena, so the layout gets MIN_CAP - this */
 #define GBML1_MIN_ROWS   768u    /* the shared-flag tally borrows lrows+idx: 2 x 768 x 2 B >= GBML1_TALLY */
 #define GBML1_FS_EVENT        0u
 #define GBML1_FS_TOGGLE       1u
 #define GBML1_FS_HIDDEN_ITEM  2u
 #define GBML1_FS_HIDDEN_COIN  3u
+#define GBML1_FS_STATE        4u   /* B548-B: GBF_G1_MAP_SCRIPTS byte: flag = byte index | value << 8 (a map-script trainer's win = the byte reaching value) */
 #define GBML1_FS_UNKNOWN      7u
+/* B548-C1: a STATE row's byte against its flag (byte index | value << 8): 1 = beaten (byte == value), 0 = not beaten (byte 0),
+ * -1 = mid-way (any other byte): the screen shows "?" and refuses the switch. */
+int gbml1_state_read(uint16_t flag, uint8_t byte);
 #define GBML1_FS_SHIFT        5u
 #define ML_ROW_FS(r)   ((unsigned)(((r)->pack >> GBML1_FS_SHIFT) & 7u))
 /* Flags per region: event 2560 bits, toggles 256, hidden items 112, hidden coins 16 (one counter byte each). */
@@ -60,6 +65,7 @@ typedef struct {
   uint16_t  flag_oob;    /* rows dropped: flag outside its region */
   uint8_t   laid;        /* set by gbml1_layout: lrows+idx hold >= GBML1_TALLY bytes, whatever rowcap a caller later lowers */
   uint8_t   gtab;        /* B509: People group table, OG_T_RB / OG_T_YELLOW + 1 (0 = gbml1_set_game not called: every person is OG_PEOPLE) */
+  GbMsLoc   ms;          /* B548-B: wCurOpponent / togi / hide predef, located once per scan (ms.ok = 0: map-script trainers stay "?") */
   GbGive1   give;        /* B514-G1: GiveItem / GivePokemon / Predef + the toggle-predef mask; give.item == 0 = not searched yet (located lazily by gbml1_map_extras) */
 } GbMl1;
 
