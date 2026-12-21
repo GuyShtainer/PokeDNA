@@ -982,6 +982,97 @@ bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t 
   return true;
 }
 
+/* ---- B548-C: the flags a story trainer's win also writes ------------------------------------------------------------------ */
+/* Walks the map script from the confirming instruction (at most REL_WALK bytes, forward `jr` followed, stop at ret / jp / a backward
+ * jr). hl is tracked through `ld hl,nn` only; every other write to it forgets it. A `set b,[hl]` with hl known and an OR store
+ * `ld a,[nn]; or m; ld [nn],a` name saved flags; anything written outside the event / badge / gym bytes and the unsaved WRAM
+ * below the player name refuses the whole offer. */
+#define REL_WALK 160u
+typedef struct { const RomGbMap1X* x; GbRel1* out; GbRel1Info* info; uint16_t own; uint8_t cap, n; } RelW;
+
+static uint8_t rel_map(uint16_t wev, uint16_t a, uint8_t b, GbRel1* e) {
+  e->on = 1u;
+  if (a >= wev && (uint16_t)(a - wev) < ROM_GBMAP1_EVENT_BITS / 8u) { e->fs = GBREL1_EV; e->bit = (uint16_t)((a - wev) * 8u + b); return 1u; }
+  if (a == (uint16_t)(wev - 0x3F1u)) { e->fs = GBREL1_BADGE; e->bit = b; return 1u; }
+  if (a == (uint16_t)(wev - 0x1Du)) { e->fs = GBREL1_GYM; e->bit = b; return 1u; }
+  if (a >= 0xC300u && a < (uint16_t)(wev - 0x5EFu)) return 0u;
+  return 2u;
+}
+
+/* One written flag: mapped -> an entry (own dropped, duplicates dropped, > cap refuses); `first` + an event bit -> also a share. */
+static bool rel_put(RelW* w, uint16_t a, uint8_t b, bool first) {
+  GbRel1 e;
+  uint8_t m = rel_map(w->x->wevent, a, b, &e);
+  if (m == 2u) return false;
+  if (m == 0u) return true;
+  if (e.fs == GBREL1_EV && e.bit == w->own) return true;
+  if (first && e.fs == GBREL1_EV) {
+    if (w->info->nshare >= 7u) return false;
+    w->info->share[w->info->nshare++] = e.bit;
+  }
+  for (uint8_t i = 0; i < w->n; i++) if (w->out[i].fs == e.fs && w->out[i].bit == e.bit) return true;
+  if (w->n >= w->cap) return false;
+  w->out[w->n++] = e;
+  return true;
+}
+
+static bool rel_clobbers_hl(uint8_t op) {
+  switch (op) {
+    case 0x2A: case 0x22: case 0x23: case 0x2B: case 0x3A: case 0x32: case 0xE1: case 0x09: case 0x19: case 0x29: case 0x39:
+    case 0xF8: case 0x26: case 0x2E: case 0x24: case 0x25: case 0x2C: case 0x2D:
+    case 0xCD: case 0xC4: case 0xCC: case 0xD4: case 0xDC:
+    case 0xC7: case 0xCF: case 0xD7: case 0xDF: case 0xE7: case 0xEF: case 0xF7: case 0xFF: return true;
+    default: return op >= 0x60u && op <= 0x6Fu;     /* ld h,r / ld l,r (0x66 / 0x6E among them) */
+  }
+}
+
+/* One instruction at b[0..]. hl = the tracked pair (0 = unknown). false = refuse. */
+static bool rel_step(RelW* w, const uint8_t* b, uint16_t* hl, bool first) {
+  uint8_t op = b[0];
+  if (op == 0x21u) *hl = rd16(b + 1);
+  else if (rel_clobbers_hl(op)) *hl = 0u;
+  else if (op == 0xCBu && *hl != 0u) {
+    uint8_t c = (uint8_t)(b[1] & 0xC7u), bit = (uint8_t)((b[1] >> 3) & 7u);
+    if (c == 0xC6u) return rel_put(w, *hl, bit, first);
+    if (c == 0x86u) { GbRel1 e; return rel_map(w->x->wevent, *hl, bit, &e) != 1u; }
+  } else if (op == 0xFAu && b[3] == 0xF6u && b[5] == 0xEAu && rd16(b + 6) == rd16(b + 1)) {
+    for (uint8_t bit = 0; bit < 8u; bit++)
+      if (((b[4] >> bit) & 1u) && !rel_put(w, rd16(b + 1), bit, first)) return false;
+  } else if (op == 0x01u && b[1] == 1u && b[3] == 0xCDu) { w->info->gift = 1u; w->info->item = b[2]; }
+  return true;
+}
+
+bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint16_t at, uint16_t own, uint8_t* buf,
+                   GbRel1* out, uint8_t cap, uint8_t* n, GbRel1Info* info) {
+  uint8_t h[4];
+  RelW w;
+  if (!x || !x->ok || !x->hid_ok || !hdr || !buf || !out || !n || !info || cap == 0u || cap > GBREL1_CAP) return false;
+  memset(info, 0, sizeof *info);
+  *n = 0u;
+  if (!rdx(x, hdr->hdr_off + 5u, h, 4)) return false;
+  uint16_t script = rd16(h + 2);
+  if (script < GB_WIN_LO) return false;
+  uint32_t sbase = fileoff(hdr->bank, script);
+  w.x = x; w.out = out; w.info = info; w.own = own; w.cap = cap; w.n = 0u;
+  uint16_t p = at, wb = 0u, hl = 0u;
+  bool have = false;
+  while ((uint16_t)(p - at) < REL_WALK) {
+    if (!have || p < wb || (uint16_t)(p - wb) + 8u > ST_CHUNK) {
+      if (!rdx(x, sbase + p, buf, ST_CHUNK)) return false;
+      wb = p; have = true;
+    }
+    const uint8_t* b = buf + (p - wb);
+    uint8_t len = sm83_len(b[0]);
+    if (len == 0u) return false;
+    if (b[0] == 0xC9u || b[0] == 0xC3u || b[0] == 0xE9u) break;
+    if (b[0] == 0x18u) { if (b[1] >= 0x80u) break; p = (uint16_t)(p + 2u + b[1]); continue; }
+    if (!rel_step(&w, b, &hl, p == at)) return false;
+    p = (uint16_t)(p + len);
+  }
+  *n = w.n;
+  return true;
+}
+
 /* ---- B514-G1: the give routines, located by shape in bank 0 -------------- */
 /* GiveItem stores b (item) and c (quantity) before `ld hl,..; call`; GivePokemon stores b and c, then clears a; Predef stores
  * its id and bank. All three shapes are searched in bank 0 only (the home bank): GivePokemon's shape also occurs twice in the

@@ -1,0 +1,84 @@
+/* B548-C: apply / undo and the dialog lines for the related-flags offer. Pure C. */
+#include "gb_rel1.h"
+#include "pdna_layout.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define REL_COLS 28u
+
+static bool rel_key(const uint16_t* base, unsigned nfs, uint32_t xbits, const GbRel1* e, uint32_t* key) {
+  if (e->fs >= nfs) return false;
+  uint32_t k = (uint32_t)base[e->fs] + e->bit;
+  if (k >= xbits) return false;
+  *key = k;
+  return true;
+}
+
+static void rel_flip(uint8_t* xmask, uint32_t k) { xmask[k >> 3] = (uint8_t)(xmask[k >> 3] ^ (1u << (k & 7u))); }
+
+bool gbrel1_apply(GbSession* s, GbGame g, const GbField* fld, const uint16_t* base, unsigned nfs, uint8_t* xmask,
+                  uint32_t xbits, const GbRel1* e, uint8_t n, bool beat) {
+  uint8_t changed[GBREL1_CAP];     /* 1 = this call wrote entry i */
+  if (!s || !fld || !base || !xmask || !e || n > GBREL1_CAP) return false;
+  memset(changed, 0, sizeof changed);
+  bool ok = true;
+  uint8_t i;
+  for (i = 0; i < n && ok; i++) {
+    uint32_t k;
+    bool want = beat ? (e[i].on != 0u) : (e[i].on == 0u);
+    if (!rel_key(base, nfs, xbits, &e[i], &k)) { ok = false; break; }
+    if (gbfl_get_in(s, g, fld[e[i].fs], e[i].bit) == want) continue;
+    if (gbfl_set_in(s, g, fld[e[i].fs], e[i].bit, want) != GBS_OK) { ok = false; break; }
+    rel_flip(xmask, k);
+    changed[i] = 1u;
+  }
+  if (ok) return true;
+  for (uint8_t j = n; j > 0u; j--) {              /* undo, in reverse */
+    uint8_t q = (uint8_t)(j - 1u);
+    uint32_t k;
+    if (!changed[q] || !rel_key(base, nfs, xbits, &e[q], &k)) continue;
+    bool was = beat ? (e[q].on == 0u) : (e[q].on != 0u);
+    (void)gbfl_set_in(s, g, fld[e[q].fs], e[q].bit, was);   /* the bit was readable and writable a moment ago: a failure here cannot be reported further */
+    rel_flip(xmask, k);
+  }
+  return false;
+}
+
+static void rel_add(char lines[GBREL1_LINES][GBREL1_LINE_LEN], int* nl, const char* part) {   /* greedy wrap into lines 1..2 */
+  int l = *nl;
+  size_t cur = l >= 1 ? strlen(lines[l]) : 0u;
+  if (l < 1) { l = 1; lines[1][0] = '\0'; cur = 0u; }
+  if (cur != 0u && cur + 1u + strlen(part) > REL_COLS) { l++; lines[l][0] = '\0'; cur = 0u; }
+  else if (cur != 0u) { lines[l][cur++] = ' '; lines[l][cur] = '\0'; }
+  if (l >= 3 || cur + strlen(part) >= GBREL1_LINE_LEN) return;
+  strcat(lines[l], part);
+  *nl = l;
+}
+
+int gbrel1_lines(const GbRel1Sum* m, bool beat, char lines[GBREL1_LINES][GBREL1_LINE_LEN]) {
+  char part[GBREL1_LINE_LEN];
+  int nl = 0;
+  if (!m || !lines || m->n == 0u) return 0;
+  for (unsigned i = 0; i < GBREL1_LINES; i++) lines[i][0] = '\0';
+  (void)snprintf(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD, beat ? PDNA_ML_REL_SET : PDNA_ML_REL_CLEAR, (unsigned)m->n);
+  nl = 1;
+  /* the kinds, each part followed by a comma unless last: collect first */
+  const char* kinds[4]; char kb[2][GBREL1_LINE_LEN]; unsigned nk = 0;
+  if (m->badge) kinds[nk++] = PDNA_ML_REL_BADGE;
+  if (m->gym) kinds[nk++] = PDNA_ML_REL_GYM;
+  if (m->trainers) { (void)snprintf(kb[0], sizeof kb[0], m->trainers == 1u ? PDNA_ML_REL_TRAINER_1 : PDNA_ML_REL_TRAINER_N, (unsigned)m->trainers); kinds[nk++] = kb[0]; }
+  if (m->other) { (void)snprintf(kb[1], sizeof kb[1], m->other == 1u ? PDNA_ML_REL_OTHER_1 : PDNA_ML_REL_OTHER_N, (unsigned)m->other); kinds[nk++] = kb[1]; }
+  int kl = 0;
+  for (unsigned i = 0; i < nk; i++) {
+    (void)snprintf(part, sizeof part, "%s%s", kinds[i], i + 1u < nk ? "," : "");
+    rel_add(lines, &kl, part);
+  }
+  if (kl > 0) nl = kl + 1;
+  if (m->gift) {
+    const char* w = m->item >= 0xC9u ? (beat ? PDNA_ML_REL_TM_SET : PDNA_ML_REL_TM_CLEAR) : (beat ? PDNA_ML_REL_ITEM_SET : PDNA_ML_REL_ITEM_CLEAR);
+    (void)snprintf(lines[3], GBREL1_LINE_LEN, "%s", w);
+    nl = 4;
+  }
+  return nl;
+}

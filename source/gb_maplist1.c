@@ -8,6 +8,8 @@
 #define GBML1_TOGGLES_MAX 32u    /* toggle entries of one map: the object list holds 16 */
 #define GBML1_HIDDEN_MAX  24u    /* hidden events of one map: the real maximum is 12 coins + 5 items */
 
+_Static_assert(GBML1_FS_BADGE == GBREL1_BADGE && GBML1_FS_GYM == GBREL1_GYM && GBML1_FS_EVENT == GBREL1_EV && GBML1_FS_TOGGLE == GBREL1_TOG,
+               "the region numbers match the related-flags walk (rom_gbmap.h)");
 _Static_assert(sizeof(MlRow) == 10, "MlRow is 10 bytes");
 _Static_assert(sizeof(MlMap) == 3, "MlMap is 3 bytes");
 _Static_assert(GBML1_MIN_ROWS * 4u >= GBML1_TALLY, "the tally fits the two index arrays");
@@ -244,6 +246,56 @@ int gbml1_row_kind(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, cons
   if (!g->ok || !x->ok || !rgm1_header(g, L->maps[r->map].num, &hdr)) return ML_SW_NO_GIFT;
   if (!gift_walk(g, x, L, &hdr, (uint8_t)r->idx, &gf) || gf.flag != r->flag) return ML_SW_NO_GIFT;
   return gbml1_gift_class(&gf);
+}
+
+/* B548-C: does row q have the same map, the TRAINERS list and the event region? (the shared-sweep and the trainer-count scans) */
+static bool rel_same_map_trainer(const MlRow* q, const MlRow* r) {
+  return q->map == r->map && ML_ROW_LIST(q) == ML_LIST_TRAINERS && ML_ROW_FS(q) == GBML1_FS_EVENT;
+}
+
+/* The shared sweep: a bit the confirming instruction itself writes that is the flag of another STORY trainer row of this map
+ * (the Cinnabar quiz: Blaine's OR store sets quiz 0-5). */
+static bool rel_shared_story(const GbMl1* L, const MlRow* r, const GbRel1Info* info) {
+  for (uint16_t i = 0; i < L->nrows; i++) {
+    const MlRow* q = &L->rows[i];
+    if (q == r || !rel_same_map_trainer(q, r) || ML_ROW_CLASS(q) != ML_C_STORY) continue;
+    for (uint8_t k = 0; k < info->nshare; k++) if (info->share[k] == q->flag) return true;
+  }
+  return false;
+}
+
+static bool rel_is_trainer_flag(const GbMl1* L, const MlRow* r, uint16_t flag) {
+  for (uint16_t i = 0; i < L->nrows; i++)
+    if (rel_same_map_trainer(&L->rows[i], r) && L->rows[i].flag == flag) return true;
+  return false;
+}
+
+bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const MlRow* r, uint8_t* buf, GbRel1* out, uint8_t cap, GbRel1Sum* sum) {
+  GbMap1Header hdr;
+  GbRel1Info info;
+  uint16_t f, at;
+  uint8_t tid, story, n = 0;
+  if (!g || !x || !L || !L->maps || !L->rows || !r || !buf || !out || !sum) return false;
+  memset(sum, 0, sizeof *sum);
+  if (ML_ROW_LIST(r) != ML_LIST_TRAINERS || ML_ROW_FS(r) != GBML1_FS_EVENT || ML_ROW_CLASS(r) != ML_C_STORY || r->map >= L->nmaps) return true;
+  if (!g->ok || !x->ok || !rgm1_header(g, L->maps[r->map].num, &hdr)) return true;
+  if (!rgm1_object_text(g, &hdr, (uint8_t)r->idx, &tid)) return true;
+  if (!rgm1x_script_trainer(x, &hdr, tid, &f, &story, &at) || f != r->flag) return true;
+  if (!rgm1x_related(x, &hdr, at, r->flag, buf, out, cap, &n, &info)) return false;
+  if (rel_shared_story(L, r, &info)) return true;
+  for (uint8_t i = 0; i < n; i++) {
+    if (out[i].fs == GBREL1_BADGE) sum->badge++;
+    else if (out[i].fs == GBREL1_GYM) sum->gym++;
+    else if (rel_is_trainer_flag(L, r, out[i].bit)) sum->trainers++;
+    else sum->other++;
+  }
+  sum->n = n; sum->gift = info.gift; sum->item = info.item;
+  return true;
+}
+
+bool gbml1_row_battled(const GbMl1* L, const MlRow* r) {
+  if (!L || !L->maps || !r || r->map >= L->nmaps) return false;
+  return ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_FS(r) == GBML1_FS_EVENT && r->flag == 35u && L->maps[r->map].num == 40u;
 }
 
 int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_index, int* more) {

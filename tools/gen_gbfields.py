@@ -786,6 +786,11 @@ FIELDS = [
       "RED": D("main_data", "wGameProgressFlags", 0x289C),
       "YELLOW": D("main_data", "wGameProgressFlags", 0x289C),
       "GS": ABSENT, "CRYSTAL": ABSENT}),
+  # B548-C, appended: wBeatGymFlags (1 B, bit i = gym leader i beaten; wevent - 0x1D, Gen 1 only).
+  ("G1_BEAT_GYM", BITFIELD, 1, {
+      "RED": D("main_data", "wBeatGymFlags", 0x29D6),
+      "YELLOW": D("main_data", "wBeatGymFlags", 0x29D6),
+      "GS": ABSENT, "CRYSTAL": ABSENT}),
 ]
 
 
@@ -793,7 +798,7 @@ FIELDS = [
 # overlays such as wSerialEnemyDataBlock inside the wild-grass table) on purpose, so the
 # overrun scan skips them. resolve_field still bounds each one inside the game's tracked regions.
 SPAN_FIELDS = frozenset({
-    "G1_MAP_SCRIPTS", "G1_MAPHDR_CACHE", "G1_SPRITE_SET", "G1_WILD_GRASS", "G1_WILD_WATER", "G1_SPRITE_STATE",
+    "G1_MAP_SCRIPTS", "G1_BEAT_GYM", "G1_MAPHDR_CACHE", "G1_SPRITE_SET", "G1_WILD_GRASS", "G1_WILD_WATER", "G1_SPRITE_STATE",
     "G2_MAP_OBJECTS", "G2_OBJECT_STRUCTS_1_12", "G2_CMD_QUEUE", "G2_OBJECT_MASKS",
     "DAILY_FLAGS_G2",   # wDailyFlags1 + wDailyFlags2 as one 2-byte span
 })

@@ -3109,4 +3109,21 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_EMPTY_GBBANK_L1    "A Game Boy save is open, so"
 #define PDNA_EMPTY_GBBANK_L2    "CREATE and PASTE are off here."
 
+/* B548-C: the RELATED FLAGS dialog (Gen-1 story trainer flip). Each line <= PDNA_ML_DLG_COLS (28) glyphs, drawn at 208 px. */
+#define PDNA_ML_DLG_REL_T       "RELATED FLAGS"
+#define PDNA_ML_DLG_REL_YES     "A all   B only this one"
+#define PDNA_ML_REL_HEAD        "Also %s %u related flags:"
+#define PDNA_ML_REL_SET         "set"
+#define PDNA_ML_REL_CLEAR       "clear"
+#define PDNA_ML_REL_BADGE       "badge"
+#define PDNA_ML_REL_GYM         "gym"
+#define PDNA_ML_REL_TRAINER_1   "%u trainer"
+#define PDNA_ML_REL_TRAINER_N   "%u trainers"
+#define PDNA_ML_REL_OTHER_1     "%u other"
+#define PDNA_ML_REL_OTHER_N     "%u others"
+#define PDNA_ML_REL_TM_SET      "The TM is not added"
+#define PDNA_ML_REL_TM_CLEAR    "The TM is not removed"
+#define PDNA_ML_REL_ITEM_SET    "Item is not added."
+#define PDNA_ML_REL_ITEM_CLEAR  "Item is not removed."
+
 #endif /* PDNA_LAYOUT_H */

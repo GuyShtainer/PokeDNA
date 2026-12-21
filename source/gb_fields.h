@@ -178,6 +178,8 @@ typedef enum {
   GBF_FRUIT_TREES_G2,
   /* B548-B, appended: wGameProgressFlags, 200 B of per-map script-state bytes (Gen 1 only). */
   GBF_G1_MAP_SCRIPTS,
+  /* B548-C, appended: wBeatGymFlags, bit i = Kanto gym leader i beaten (Gen 1 only). */
+  GBF_G1_BEAT_GYM,
 
   GBF_FIELD_COUNT
 } GbField;
