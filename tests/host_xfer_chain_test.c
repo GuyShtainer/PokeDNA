@@ -12,6 +12,7 @@
  *   H5  a pending promote works on its own chunk (primary untouched)
  *   H7  a transient read fault in append / replace / cache never overwrites a chunk (no loss)
  *   H8  a transient read fault in a re-key strands nothing (every serial reachable from K1 or K2)
+ *   H10 the same class, widened (R6-R14): an emptied file, a mis-counted chain end, a torn draft, a refusing re-key
  *   H6  a re-key moves the whole chain, copy-all-then-unlink, with no loss at any fail point (L1b)
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
@@ -595,8 +596,165 @@ static void test_h9(void) {
   verdict("H9");
 }
 
+/* ---- H10: the class "a read fault is taken as a missing file, then something is deleted or misplaced" (B547 L1 fix round 2) ----
+ * Probes R6-R14 of the Opus re-check (docs/B547-lanes/l1-recheck-rc_test.c), each a sweep of ONE read fault over the
+ * writer, asserting no entry unreachable, no hole in the chain, no truncated re-key target. */
+static int lost_serials(uint64_t k1, uint64_t k2, const uint32_t* s, int n) {
+  int lost = 0;
+  for (int i = 0; i < n; i++) if (!prod_reach(k1, s[i]) && (!k2 || !prod_reach(k2, s[i]))) lost++;
+  return lost;
+}
+static const uint32_t S_TAIL[] = { 1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19 };
+
+static void h10_emptied_files(void) {   /* R6 (replace empties a middle chunk), R7 (promote), R8 (store empties the primary) */
+  static const uint32_t S8[] = { 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
+  for (long k = 0; k < 80; k++) {
+    fresh_card(); write_file(P0, 1, 8, false); (void)f_mkdir(MD); write_file(P1, 9, 1, false); write_file(P2, 17, 3, false);
+    cold_boot(); rd_fail_read_at = k;
+    uint8_t cell[8]; cell8_of(cell, 9);
+    uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 0; int idx = -9;
+    if (sf_read_full(P2, g_buf, sizeof g_buf, &len) == SF_OK) {
+      GbscEntry e; mk_entry(&e, 9); e.state = XR_STATE_NONE;
+      idx = xr_chain_replace(KEY, 2, cell, 1, 0, &e, false, g_buf, sizeof g_buf, &len, path, &n);
+    }
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    CHECK(lost_serials(KEY, 0, S_TAIL, 11) == 0 && (idx < 0 || prod_reach(KEY, 9)), "H10 R6 k=%ld: replace idx %d lost entries (P1 %d P2 %d)", k, idx, exists(P1), exists(P2));
+  }
+  for (long k = 0; k < 80; k++) {
+    fresh_card(); write_file(P0, 1, 8, false); (void)f_mkdir(MD);
+    { uint8_t b[GBSC_FILE_MAX]; uint32_t l = (uint32_t)gbsc_init(b, KEY); GbscEntry e; mk_entry(&e, 9); e.kind = XR_KIND_G3_HOME; e.state = XR_STATE_PENDING;
+      CHECK(gbsc_add(b, &l, GBSC_FILE_MAX, &e) == 0, "seed R7"); CHECK(sf_write_verified(P1, b, l) == SF_OK, "seed R7 write"); }
+    write_file(P2, 17, 3, false);
+    cold_boot(); rd_fail_read_at = k;
+    XrPromote pr = xr_chain_promote(KEY, 1, 0, g_buf, sizeof g_buf);
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    CHECK(lost_serials(KEY, 0, S_TAIL, 11) == 0, "H10 R7 k=%ld: promote %d lost entries (P1 %d P2 %d)", k, (int)pr, exists(P1), exists(P2));
+  }
+  for (long k = 0; k < 80; k++) {
+    fresh_card(); write_file(P0, 1, 1, false); (void)f_mkdir(MD); write_file(P1, 9, 8, false); write_file(P2, 17, 3, false);
+    cold_boot(); rd_fail_read_at = k;
+    uint32_t len = 0; SfStatus st = SF_ERR_OPEN;
+    if (sf_read_full(P0, g_buf, sizeof g_buf, &len) == SF_OK && gbsc_remove(g_buf, &len, 0) == 0) st = xr_ledger_store(P0, g_buf, len);
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    CHECK(lost_serials(KEY, 0, S8, 11) == 0, "H10 R8 k=%ld: store %d emptied the primary and lost the later chunks (P0 %d)", k, (int)st, exists(P0));
+  }
+}
+
+static void h10_placement(void) {       /* R9 under-count onto a non-full .01; R12 two faults; R13 cache after a fault; G2 */
+  static const uint32_t S9[] = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,17,18,19 };
+  for (long k = 0; k < 120; k++) {
+    fresh_card(); write_file(P0, 1, 8, false); (void)f_mkdir(MD); write_file(P1, 9, 7, false); write_file(P2, 17, 3, false);
+    cold_boot(); rd_fail_read_at = k;
+    uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 99; GbscEntry e; mk_entry(&e, 500);
+    int idx = xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &n);
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    CHECK(lost_serials(KEY, 0, S9, 18) == 0, "H10 R9 k=%ld: entries lost", k);
+    CHECK(idx < 0 || n == 2, "H10 R9 k=%ld: the new entry landed in chunk %u, the true last is 2", k, n);
+  }
+  for (long k1 = 0; k1 < 40; k1++) {    /* R12 / G1: one fault under-counts xr_chain_last, a second lands inside xr_chain_replace */
+    seed19(); cold_boot();
+    rd_fail_read_at = k1; unsigned last = xr_chain_last(KEY); rd_fail_read_at = -1;
+    if (last == 2) continue;
+    for (long k2 = 0; k2 < 40; k2++) {
+      seed19(); cold_boot();
+      rd_fail_read_at = k1; last = xr_chain_last(KEY); rd_fail_read_at = -1;
+      uint32_t len = 0; char lp[GBSC_PATH_MAX], path[GBSC_PATH_MAX]; unsigned n = 0;
+      (void)xr_chunk_path(lp, KEY, last);
+      if (sf_read_full(lp, g_buf, sizeof g_buf, &len) != SF_OK) continue;
+      rd_fail_read_at = k2;
+      GbscEntry e; mk_entry(&e, 500);
+      (void)xr_chain_replace(KEY, last, NULL, -1, -1, &e, false, g_buf, sizeof g_buf, &len, path, &n);
+      rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+      CHECK(lost_in(KEY, 0) == 0, "H10 R12 k1=%ld k2=%ld: entries lost", k1, k2);
+    }
+  }
+  for (long k = 0; k < 12; k++) {       /* R13 / G2: a faulted first probe of more/ leaves the chain visible and writable */
+    seed19(); cold_boot();
+    rd_fail_read_at = k; (void)xr_more_present(); rd_fail_read_at = -1;
+    unsigned last = xr_chain_last(KEY);
+    uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 0; GbscEntry e; mk_entry(&e, 600);
+    int idx = xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &n);
+    CHECK(last == 2 && idx >= 0, "H10 R13 k=%ld: after the faulted probe last %u, append %d (want 2, >= 0)", k, last, idx);
+  }
+}
+
+static void h10_last_file_and_guard(void) {   /* R11 (N3) and the old_idx guard (M4b) and the torn .tmp (M1c) */
+  GbscEntry es[8], l[2], ne;
+  static uint8_t b[GBSC_FILE_MAX + 8];
+  for (int i = 0; i < 8; i++) { mk_entry(&es[i], 50 + (uint32_t)i); es[i].kind = XR_KIND_G3_HOME; es[i].state = XR_STATE_NONE; es[i].species_written = 10; }
+  mk_entry(&es[5], 777); es[5].kind = XR_KIND_G3_HOME; es[5].state = XR_STATE_PENDING; es[5].species_written = 25;   /* chosen, in the primary */
+  fresh_card(); seed_file(P0, KEY, es, 8); CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  mk_entry(&l[0], 900); l[0].kind = XR_KIND_G3_HOME; l[0].state = XR_STATE_NONE;
+  mk_entry(&l[1], 777); l[1].kind = XR_KIND_G3_HOME; l[1].state = XR_STATE_NONE; l[1].species_written = 10;   /* live, same head, in the LAST file */
+  seed_file(P1, KEY, l, 2);
+  uint8_t cell[8]; memcpy(cell, es[5].original80, 8);
+  uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 0;
+  CHECK(sf_read_full(P1, g_buf, sizeof g_buf, &len) == SF_OK, "read .01");
+  mk_entry(&ne, 777); ne.kind = XR_KIND_G3_HOME; ne.state = XR_STATE_PENDING; ne.species_written = 25;
+  int idx = xr_chain_replace(KEY, 1, cell, 0, 5, &ne, true, g_buf, sizeof g_buf, &len, path, &n);
+  CHECK(idx >= 0, "H10 R11: replace %d", idx);
+  long bl = slurp(P1, b, sizeof b); int live10 = 0;
+  for (int i = 0; i < gbsc_count(b, (uint32_t)bl); i++) { GbscEntry e; (void)gbsc_get(b, (uint32_t)bl, i, &e);
+    if (serial_at(b, (uint32_t)bl, i) == 777 && e.species_written == 10) live10++; }
+  CHECK(live10 == 1, "H10 R11: the last file keeps its live same-head entry x%d (want 1)", live10);
+  CHECK(count_of(P0) == 7, "H10 R11: primary has %d entries, want 7", count_of(P0));
+
+  /* M4b: a hint that points at a DIFFERENT cell is ignored, the key search removes the right one */
+  fresh_card(); write_file(P0, 1, 8, false); CHECK(f_mkdir(MD) == FR_OK, "mkdir more"); write_file(P1, 9, 1, false);
+  cell8_of(cell, 4);
+  CHECK(sf_read_full(P1, g_buf, sizeof g_buf, &len) == SF_OK, "read .01");
+  { GbscEntry e; mk_entry(&e, 4); e.state = XR_STATE_NONE;
+    idx = xr_chain_replace(KEY, 1, cell, 0, 1, &e, false, g_buf, sizeof g_buf, &len, path, &n); }   /* hint 1 = serial 2's entry */
+  CHECK(idx >= 0 && has_serial_in(P0, 2) && !has_serial_in(P0, 4) && count_of(P0) == 7, "H10 M4b: wrong hint removed the wrong entry (idx %d, P0 %d)", idx, count_of(P0));
+
+  /* M1c: a torn-header draft of the NEXT chunk blocks creating it (the chain does not count the draft, the writer must) */
+  fresh_card(); write_file(P0, 1, 8, false); CHECK(f_mkdir(MD) == FR_OK, "mkdir more"); write_file(P1, 9, 8, false);
+  put(P2 ".tmp", "torn", 4);
+  { GbscEntry e; mk_entry(&e, 500); unsigned nn = 0;
+    idx = xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &nn);
+    CHECK(idx < 0 && !exists(P2), "H10 M1c: append %d created %s over a leftover .tmp", idx, path); }
+}
+
+static void h10_rekey_rollback(void) {   /* R14 / G3: a refusing re-key never leaves a truncated K2 chain (N2, M2b) */
+  char k2p[GBSC_PATH_MAX];
+  int refused = 0;
+  for (long k = 0; k < 200; k++) {
+    seed19(); cold_boot(); rd_fail_read_at = k;
+    bool ok = xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf);
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    if (ok) continue;
+    refused++;
+    (void)xr_chunk_path(k2p, KEY2, 0);
+    int k2n = 0; for (uint32_t s = 1; s <= 19; s++) k2n += prod_reach(KEY2, s);
+    CHECK(!exists(k2p) || k2n == 19, "H10 R14 k=%ld: refused re-key left K2 with %d of 19", k, k2n);
+    CHECK(lost_in(KEY, KEY2) == 0, "H10 R14 k=%ld: entries unreachable", k);
+  }
+  CHECK(refused > 0, "H10 R14: no refusing run");
+  for (long k = 0; k < 200; k++) {      /* R10: a refusal whose rollback itself meets a WRITE fault still loses nothing */
+    seed19(); cold_boot(); rd_fail_read_at = k;
+    bool ok = xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf);
+    rd_fail_read_at = -1; disarm(); cold_boot();
+    (void)xr_chunk_path(k2p, KEY2, 0);
+    if (ok || exists(k2p)) continue;
+    for (long w = 0; w < 40; w++) {
+      seed19(); cold_boot(); rd_fail_read_at = k; rd_fail_at = w;
+      (void)xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf);
+      rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+      CHECK(lost_in(KEY, KEY2) == 0, "H10 R10 k=%ld w=%ld: entries unreachable", k, w);
+    }
+  }
+}
+
+static void test_h10(void) {
+  h10_emptied_files();
+  h10_placement();
+  h10_last_file_and_guard();
+  h10_rekey_rollback();
+  verdict("H10");
+}
+
 int main(void) {
-  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_h9(); test_plain();
+  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_h9(); test_h10(); test_plain();
   printf(g_fail ? "host_xfer_chain_test: %d FAILED\n" : "host_xfer_chain_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }
