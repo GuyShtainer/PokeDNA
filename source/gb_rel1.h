@@ -25,6 +25,12 @@ typedef struct { uint8_t n, badge, gym, trainers, other, tog_on, tog_off, gift, 
 bool gbrel1_apply(GbSession* s, GbGame g, const GbField* fld, const uint16_t* base, unsigned nfs, uint8_t* xmask,
                   uint32_t xbits, const GbRel1* e, uint8_t n, bool beat);
 
+/* B548f2-F2: the honest list. Compacts e[0..n) in place to the entries a gbrel1_apply with the same `beat` would really change (an entry
+ * already at its target is dropped) and returns how many are left. masked_only (the un-beat of a row this visit's "beat with A" made):
+ * keep only entries whose mask bit is set, the ones that beat changed. An unreadable entry (fs >= nfs, key >= xbits) is dropped. */
+uint8_t gbrel1_keep(GbSession* s, GbGame g, const GbField* fld, const uint16_t* base, unsigned nfs, const uint8_t* xmask,
+                    uint32_t xbits, GbRel1* e, uint8_t n, bool beat, bool masked_only);
+
 /* The dialog's lines 0-3 (see pdna_layout.h PDNA_ML_REL_*); returns how many are used (0 when m->n == 0). Each <= 28 glyphs. */
 int gbrel1_lines(const GbRel1Sum* m, bool beat, char lines[GBREL1_LINES][GBREL1_LINE_LEN]);
 

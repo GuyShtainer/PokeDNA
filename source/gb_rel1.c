@@ -44,6 +44,21 @@ bool gbrel1_apply(GbSession* s, GbGame g, const GbField* fld, const uint16_t* ba
   return false;
 }
 
+uint8_t gbrel1_keep(GbSession* s, GbGame g, const GbField* fld, const uint16_t* base, unsigned nfs, const uint8_t* xmask,
+                    uint32_t xbits, GbRel1* e, uint8_t n, bool beat, bool masked_only) {
+  uint8_t m = 0;
+  if (!s || !fld || !base || !xmask || !e || n > GBREL1_CAP) return 0u;
+  for (uint8_t i = 0; i < n; i++) {
+    uint32_t k;
+    const bool want = beat ? (e[i].on != 0u) : (e[i].on == 0u);
+    if (!rel_key(base, nfs, xbits, &e[i], &k)) continue;
+    if (gbfl_get_in(s, g, fld[e[i].fs], e[i].bit) == want) continue;      /* already there: nothing to change */
+    if (masked_only && !((xmask[k >> 3] >> (k & 7u)) & 1u)) continue;     /* this visit's beat did not touch it */
+    e[m++] = e[i];
+  }
+  return m;
+}
+
 static void rel_add(char lines[GBREL1_LINES][GBREL1_LINE_LEN], int* nl, const char* part) {   /* greedy wrap into lines 1..2 */
   int l = *nl;
   size_t cur = l >= 1 ? strlen(lines[l]) : 0u;
@@ -78,7 +93,10 @@ int gbrel1_lines(const GbRel1Sum* m, bool beat, char lines[GBREL1_LINES][GBREL1_
   int nl = 0;
   if (!m || !lines || m->n == 0u) return 0;
   for (unsigned i = 0; i < GBREL1_LINES; i++) lines[i][0] = '\0';
-  rel_fmt(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD, beat ? PDNA_ML_REL_SET : PDNA_ML_REL_CLEAR, (unsigned)m->n);
+  /* B548f2-F4: entries a win sets (on = 1) and entries it clears (on = 0) in one list: neither "set" nor "clear" is true, say "change" */
+  const unsigned on1 = (unsigned)m->badge + m->gym + m->trainers + m->other + m->tog_on, on0 = (unsigned)m->res + m->tog_off;
+  if (on1 != 0u && on0 != 0u) rel_fmt(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD_CHANGE, 0, (unsigned)m->n);
+  else rel_fmt(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD, beat ? PDNA_ML_REL_SET : PDNA_ML_REL_CLEAR, (unsigned)m->n);
   nl = 1;
   /* the kinds, each part followed by a comma unless last: collect first */
   const char* kinds[7]; char kb[5][GBREL1_LINE_LEN]; unsigned nk = 0;

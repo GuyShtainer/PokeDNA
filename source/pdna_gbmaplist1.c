@@ -76,6 +76,11 @@ static bool g1l_xm_flip(uint8_t* m, unsigned fs, uint16_t flag) {
   m[k >> 3] = (uint8_t)(m[k >> 3] ^ (1u << (k & 7u)));
   return true;
 }
+static bool g1l_xm_get(const uint8_t* m, unsigned fs, uint16_t flag) {
+  if (!m || fs >= G1L_NFS) return false;
+  unsigned k = (unsigned)k_fs_base[fs] + flag;
+  return k < G1L_XMASK_BYTES * 8u && ((m[k >> 3] >> (k & 7u)) & 1u) != 0u;
+}
 static bool g1l_xm_any(const uint8_t* m) {
   for (uint32_t i = 0; i < G1L_XMASK_BYTES; i++) if (m[i]) return true;
   return false;
@@ -283,21 +288,64 @@ static bool g1l_region_ok(const G1l* c, unsigned fs) {
   return fo && gbs_read_field(c->s, fo, &probe, 1) == GBS_OK;
 }
 
-/* B548-C: the related flags of row k (a Gen-1 story trainer): fills the dialog lines from the carve. The walk reads the ROM like
- * g1l_sw_kind's gbml1_row_kind does (no extra bracket here). The 80 B walk window is the carve's line area, free until the lines are
- * written. 0 = no offer (refused, n = 0, not a story trainer): nrel stays 0 and the flip is the own bit alone. */
+/* B548-C + B548f2-F2: the related flags of row k, as the flip will really write them. The walk's list is cut to the entries that CHANGE
+ * (an entry already at its target is dropped, so the dialog's count is the flags that move); an un-beat of a row this visit's own
+ * "beat with A" made keeps only what that beat changed (its mask bit), so beat + un-beat with A is the identity. Returns the entries
+ * kept (c->rel->e[0..n)) and the totals over them, *walked = what the walk found before the cut (0 = it found or allowed nothing); 0 = no offer (not a story trainer, refused, or nothing would change). The walk window
+ * is the carve's line area, free until the lines are written. */
+static int g1l_rel_build(G1l* c, int k, GbRel1Sum* sum, uint8_t* walked) {
+  *walked = 0;
+  if (!c->rel || k < 0 || k >= c->ln) return 0;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (!gbml1_row_related(c->g, c->x, &c->L, r, (uint8_t*)(void*)c->rel->line, c->rel->e, GBREL1_CAP, sum) || sum->n == 0) return 0;
+  *walked = sum->n;
+  const bool was = g1l_rowflag(c, r);
+  const bool st = ML_ROW_FS(r) == GBML1_FS_STATE;
+  const uint16_t fl = st ? (uint16_t)(r->flag & 0xFFu) : r->flag;
+  const bool own = was && g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);   /* beaten and touched this visit: it was unbeaten when the visit began */
+  const uint8_t n = gbrel1_keep(c->s, G1L_RAM_GAME, k_fs_field, k_fs_base, G1L_NFS, c->xmask, G1L_XMASK_BYTES * 8u, c->rel->e, sum->n, !was, own);
+  gbml1_rel_resum(&c->L, r, c->rel->e, n, sum);
+  return n;
+}
+
+/* B548-C: the dialog lines of the related-flags offer of row k. 0 = no offer: nrel stays 0 and the flip is the own bit alone. */
 static int g1l_rel_text(void* vc, int list, int k, const char** lines, int cap) {
   G1l* c = (G1l*)vc;
   GbRel1Sum sum;
+  uint8_t walked;
   c->nrel = 0; c->rel_all = false;
   if (!c->rel || !lines || cap < (int)GBREL1_LINES || list < 0 || k < 0 || k >= c->ln) return 0;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
-  if (!gbml1_row_related(c->g, c->x, &c->L, r, (uint8_t*)(void*)c->rel->line, c->rel->e, GBREL1_CAP, &sum) || sum.n == 0) return 0;
+  if (g1l_rel_build(c, k, &sum, &walked) == 0) return 0;
   int nl = gbrel1_lines(&sum, !g1l_rowflag(c, r), c->rel->line);
   if (nl <= 0 || nl > (int)GBREL1_LINES) return 0;
   for (int i = 0; i < nl; i++) lines[i] = c->rel->line[i];
   c->nrel = sum.n; c->rel_list = (int16_t)list; c->rel_k = (int16_t)k;
   return nl;
+}
+/* B548f2-F4: what the row's STORY TRAINER warning may name: bit 0 = a badge changes, bit 1 = a gym state changes; -1 = not known (no walk: the old words). */
+static int g1l_rel_peek(void* vc, int list, int k) {
+  G1l* c = (G1l*)vc;
+  GbRel1Sum sum;
+  uint8_t walked;
+  if (!c->rel || list < 0 || k < 0 || k >= c->ln) return -1;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (ML_ROW_CLASS(r) != ML_C_STORY) return -1;
+  (void)g1l_rel_build(c, k, &sum, &walked);
+  c->nrel = 0; c->rel_all = false;                /* a peek makes no offer */
+  if (walked == 0) return -1;                     /* the walk found / allowed nothing (refused, shared quiz flag): say nothing new */
+  return (sum.badge ? 1 : 0) | (sum.gym ? 2 : 0);
+}
+/* B548f2-F4: the soft-lock CAUTION, once per visit, BEFORE the "A all / B only this one" ask (the player must not commit to "all" first).
+ * Silent when the flip will refuse anyway (the flip's own NOSAVE message follows). g1l_flip keeps its own copy as the fallback. */
+static void g1l_caution(void* vc, int list, int k) {
+  G1l* c = (G1l*)vc;
+  (void)list;
+  if (c->warned || !c->can_edit || k < 0 || k >= c->ln) return;
+  const MlRow* r = &c->L.rows[c->L.lrows[k]];
+  if (ML_ROW_CLASS(r) == ML_C_FIXED || !g1l_known(c, r) || !g1l_region_ok(c, ML_ROW_FS(r))) return;
+  msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2);
+  c->warned = true;
 }
 static void g1l_rel_take(void* vc, bool all) { ((G1l*)vc)->rel_all = all; }
 /* B548-C: only Oak's Lab rival (gbml1_row_battled); no ROM read. */
@@ -362,7 +410,7 @@ static bool g1l_flip_rel(void* vc, int list, int k) {
 static int g1l_count_kind(void* vc, int list, int kind) { return gbml1_count_kind(&((const G1l*)vc)->L, list, kind); }
 
 static const MlOps k_g1l_ops = { g1l_prepare, g1l_count, g1l_marked, g1l_open_list, g1l_idx_buf, g1l_row_text, g1l_jump,
-                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip_rel, g1l_count_kind, NULL, g1l_rel_text, g1l_rel_take, g1l_row_battled };
+                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip_rel, g1l_count_kind, NULL, g1l_rel_text, g1l_rel_take, g1l_row_battled, g1l_rel_peek, g1l_caution };
 
 /* The save's own flags are untouched until the first flip; every flip is in the image already. On close: ONE gbs_finish
  * for the whole visit; a refusal rolls the image back (gb_rollback) and says so; a decline of the plain-write confirm

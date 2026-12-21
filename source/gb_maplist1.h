@@ -116,6 +116,8 @@ int gbml1_row_kind(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, cons
 /* B548-C: the related flags of a Gen-1 STORY trainer row (Trainers list, event region, class STORY): what its win also writes.
  * Any other row, or a trainer the walk finds nothing for, or whose confirming write shares another STORY trainer's flag (the
  * Cinnabar quiz): *sum all 0 and true. false = refused (see rgm1x_related). buf >= 80 B (the caller's window), out >= cap entries. */
+/* B548f2-F2: recompute *sum over the first n entries of e (the ones gbrel1_keep left), same rules as the walk; gift / item are kept. */
+void gbml1_rel_resum(const GbMl1* L, const MlRow* r, const GbRel1* e, uint8_t n, GbRel1Sum* sum);
 bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const MlRow* r, uint8_t* buf, GbRel1* out, uint8_t cap, GbRel1Sum* sum);
 /* B548-C: true for the one row Guy Q4 names: Oak's Lab rival (map number 40, event flag 35, EVENT_BATTLED_RIVAL_IN_OAKS_LAB):
  * it goes on win or lose, so the flag means "battled". NULL-safe (false). */

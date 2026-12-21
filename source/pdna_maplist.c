@@ -228,7 +228,7 @@ static void chooser(MlScreen* m) {
  * then flips. It never re-opens the list: the row repaints from the live flag, and the counts are re-read. */
 typedef struct { const char* title; const char* line[4]; int nl; bool yesno; char share[32]; } MlDlg;
 
-static void dlg_text_ex(MlDlg* d, int kind, int shared, bool done, bool tree) {
+static void dlg_text_ex(MlDlg* d, int kind, int shared, bool done, bool tree, int peek) {
   d->nl = 0; d->yesno = true;
   switch (kind) {
     case ML_SW_WARN_PEOPLE:         d->title = PDNA_ML_DLG_PEOPLE_T;
@@ -236,9 +236,15 @@ static void dlg_text_ex(MlDlg* d, int kind, int shared, bool done, bool tree) {
     case ML_SW_WARN_OBJECT:         d->title = PDNA_ML_DLG_OBJECT_T;
       d->line[0] = PDNA_ML_DLG_OBJECT_1; d->line[1] = PDNA_ML_DLG_OBJECT_2; d->line[2] = PDNA_ML_DLG_OBJECT_3; break;
     case ML_SW_WARN_TRAINER_READY:  d->title = PDNA_ML_DLG_TRAINER_T;
-      d->line[0] = PDNA_ML_DLG_READY_1; d->line[1] = PDNA_ML_DLG_READY_2; d->line[2] = PDNA_ML_DLG_READY_3; break;
+      d->line[0] = PDNA_ML_DLG_READY_1; d->line[1] = PDNA_ML_DLG_READY_2; d->line[2] = PDNA_ML_DLG_READY_3;
+      if (peek == 0) { d->line[1] = PDNA_ML_DLG_READY_2N; d->line[2] = ""; }                    /* B548f2-F4: neither a badge nor a gym changes (Silph Giovanni) */
+      else if (peek == 1) d->line[2] = PDNA_ML_DLG_READY_3B;
+      else if (peek == 2) d->line[2] = PDNA_ML_DLG_READY_3G;
+      break;
     case ML_SW_WARN_TRAINER_BEATEN: d->title = PDNA_ML_DLG_TRAINER_T;
-      d->line[0] = PDNA_ML_DLG_BEATEN_1; d->line[1] = PDNA_ML_DLG_BEATEN_2; d->line[2] = PDNA_ML_DLG_BEATEN_3; break;
+      d->line[0] = PDNA_ML_DLG_BEATEN_1; d->line[1] = PDNA_ML_DLG_BEATEN_2; d->line[2] = PDNA_ML_DLG_BEATEN_3;
+      if (peek == 0) d->line[1] = PDNA_ML_DLG_BEATEN_2N;                                        /* B548f2-F4: no badge in the win */
+      break;
     case ML_SW_FREE:                d->title = PDNA_ML_DLG_SHARED_T;
       d->line[0] = PDNA_ML_DLG_SHARED_1; d->nl = 1; break;
     case ML_SW_GIFT_DAILY:
@@ -270,7 +276,7 @@ static void dlg_text_ex(MlDlg* d, int kind, int shared, bool done, bool tree) {
 }
 
 /* The person text (the explain call and every non-tree row); the tree words are dlg_text_ex(..., true). */
-static void dlg_text(MlDlg* d, int kind, int shared, bool done) { dlg_text_ex(d, kind, shared, done, false); }
+static void dlg_text(MlDlg* d, int kind, int shared, bool done) { dlg_text_ex(d, kind, shared, done, false, -1); }
 
 /* B509-F1: the dialog titles whose A re-gives (CAUTION: a one-time gift or a Pokemon; REALLY?: the second confirm) read GIVE, the rest SWITCH.
  * The panel hooks and the full-screen dialog all take their prompt line from here. */
@@ -348,7 +354,8 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
   }
   if (kind != ML_SW_FREE || shared > 0) {          /* a free row asks only when other rows share its flag */
     const bool tree = kind == ML_SW_GIFT_DAILY && ops->row_tree && ops->row_tree(ctx, list, k);
-    dlg_text_ex(&d, kind, shared, ml_row_done(ops, ctx, list, k), tree);
+    const int peek = (kind == ML_SW_WARN_TRAINER_READY || kind == ML_SW_WARN_TRAINER_BEATEN) && ops->rel_peek ? ops->rel_peek(ctx, list, k) : -1;
+    dlg_text_ex(&d, kind, shared, ml_row_done(ops, ctx, list, k), tree, peek);
     if (!ml_ask(&d, env, ctx)) return false;
   }
   if (kind == ML_SW_GIFT_MON) {                    /* a Pokemon gift is the one flip with a second confirm */
@@ -358,6 +365,7 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
     d2.line[0] = PDNA_ML_DLG_SURE_1; d2.line[1] = PDNA_ML_DLG_SURE_2; d2.line[2] = PDNA_ML_DLG_SURE_3;
     if (!ml_ask(&d2, env, ctx)) return false;
   }
+  if (ops->caution) ops->caution(ctx, list, k);   /* B548f2-F4: the soft-lock CAUTION first, then the ask */
   ml_rel_ask(ops, ctx, list, k, env);
   if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }
   for (int l = 0; l < PDNA_ML_LISTS; l++) m->marked[l] = ops->marked(ctx, l);

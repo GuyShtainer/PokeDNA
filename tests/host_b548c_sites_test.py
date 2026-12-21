@@ -75,7 +75,7 @@ def main():
           "a failed apply puts the own bit and its mask bit back (as the 'cannot track it' branch)")
     ops = re.search(r"k_g1l_ops = \{([^}]*)\}", gl, re.S)
     ot = squash(ops.group(1)).strip() if ops else ""
-    check(ot.endswith("g1l_count_kind, NULL, g1l_rel_text, g1l_rel_take, g1l_row_battled"), "k_g1l_ops: row_tree NULL, then rel_text, rel_take, row_battled")
+    check(ot.endswith("g1l_count_kind, NULL, g1l_rel_text, g1l_rel_take, g1l_row_battled, g1l_rel_peek, g1l_caution"), "k_g1l_ops: row_tree NULL, then rel_text, rel_take, row_battled")
     check("gbml1_row_battled(" in squash(body("g1l_row_battled", gl)), "g1l_row_battled asks the pure predicate")
 
     # the carve
