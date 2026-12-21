@@ -66,7 +66,10 @@ static uint8_t s_more;   /* 0 unknown, 1 absent, 2 present (1 byte of .bss, plan
 bool xr_more_present(void) {
   if (s_more == 0) {
     FILINFO fi;
-    s_more = (f_stat(XR_MORE_DIR, &fi) == FR_OK) ? 2 : 1;
+    FRESULT r = f_stat(XR_MORE_DIR, &fi);
+    if (r == FR_OK) s_more = 2;
+    else if (r == FR_NO_FILE || r == FR_NO_PATH) s_more = 1;
+    else return false;                           /* a card fault is "unknown", never cached as absent */
   }
   return s_more == 2;
 }
@@ -177,6 +180,20 @@ int xr_chain_resolve_home(uint64_t key, const GbEditMon* mon, int want_kind, uin
   return i;
 }
 
+/* a chunk is new only if the card SAYS it and its draft are absent (a read fault is not "absent") */
+static __attribute__((noinline)) bool chunk_absent_sure(const char* path) {
+  char t[GBSC_PATH_MAX + 8];
+  FILINFO fi;
+  size_t n = strlen(path);
+  if (n + 5 > sizeof t) return false;
+  FRESULT r = f_stat(path, &fi);
+  if (r != FR_NO_FILE && r != FR_NO_PATH) return false;
+  memcpy(t, path, n);
+  memcpy(t + n, ".tmp", 5);
+  r = f_stat(t, &fi);
+  return r == FR_NO_FILE || r == FR_NO_PATH;
+}
+
 /* ---- the writer ---------------------------------------------------------------------- */
 
 /* Remove the entry `cell8` from chunk n (an EARLIER file than the one just written). Best effort: a corrupt / unreadable /
@@ -217,6 +234,10 @@ int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, in
     if (fl & GBSC_FLAG_KEEP_ASKED) (void)gbsc_flags_set(buf, *len, (uint16_t)(fl & ~GBSC_FLAG_KEEP_ASKED));
   }
   if (!xr_chunk_path(path_out, key, n_new)) return XRC_IO;
+  if (n_new != last_n && !chunk_absent_sure(path_out)) {
+    log_line("xfer_chain: %s not surely absent", path_out);
+    return XRC_IO;
+  }
   SfStatus wst = sf_write_verified(path_out, buf, *len);
   if (n_new != last_n) s_more = 2;   /* a chunk was created: more/ exists */
   if (wst != SF_OK) { log_line("xfer_chain: %s: %s", path_out, sf_status_str(wst)); return XRC_IO; }

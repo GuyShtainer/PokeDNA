@@ -10,6 +10,8 @@
  *   plus plain asserts: the 2,048-entry wall, chunk-name parsing, every derived path fits.
  *   H3  lookups cross chunks with the single-file rules (find_cell, resolve_home, the native restore pick / home_gen)
  *   H5  a pending promote works on its own chunk (primary untouched)
+ *   H7  a transient read fault in append / replace / cache never overwrites a chunk (no loss)
+ *   H8  a transient read fault in a re-key strands nothing (every serial reachable from K1 or K2)
  *   H6  a re-key moves the whole chain, copy-all-then-unlink, with no loss at any fail point (L1b)
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
@@ -480,8 +482,93 @@ static void test_h6(void) {
   verdict("H6");
 }
 
+/* ---- H7 / H8: a transient READ fault (rd_fail_read_at) loses nothing (B547 L1 fix round) ----------------------------- */
+
+/* every serial of `key` reachable through the product reader over the whole chain */
+static bool prod_reach(uint64_t key, uint32_t serial) {
+  uint8_t c[8]; cell8_of(c, serial);
+  uint8_t b[GBSC_FILE_MAX]; uint32_t l = 0; char p[GBSC_PATH_MAX]; unsigned n = 0;
+  return xr_chain_find_cell(key, c, XR_CHAIN_ALL, b, sizeof b, &l, p, &n) >= 0;
+}
+static void seed19(void) {          /* primary 1..8, .01 9..16, .02 17..19 */
+  fresh_card();
+  write_file(P0, 1, 8, false);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  write_file(P1, 9, 8, false);
+  write_file(P2, 17, 3, false);
+}
+static int lost_in(uint64_t k1, uint64_t k2) {
+  int lost = 0;
+  for (uint32_t s = 1; s <= 19; s++) if (!prod_reach(k1, s) && (!k2 || !prod_reach(k2, s))) lost++;
+  return lost;
+}
+
+static void test_h7(void) {            /* append, cache poison, and the writers' own replace path */
+  int ran = 0;
+  for (long k = 0; k < 120; k++) {     /* R1: one read fault anywhere in xr_chain_append */
+    seed19(); cold_boot();
+    rd_fail_read_at = k;
+    uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 0; GbscEntry e; mk_entry(&e, 500);
+    int idx = xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &n);
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    int lost = lost_in(KEY, 0);
+    CHECK(lost == 0, "H7 append k=%ld: %d of 19 entries lost (idx %d, %s)", k, lost, idx, path);
+    if (idx >= 0) CHECK(prod_reach(KEY, 500), "H7 append k=%ld: reported success, the new entry is not on the card", k);
+    ran++;
+  }
+  for (long k = 0; k < 12; k++) {      /* R2: a failed first f_stat of more/ must not poison the cache */
+    seed19(); cold_boot();
+    rd_fail_read_at = k;
+    (void)xr_more_present();
+    rd_fail_read_at = -1;
+    uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 0; GbscEntry e; mk_entry(&e, 600);
+    (void)xr_chain_append(KEY, &e, g_buf, sizeof g_buf, &len, path, &n);
+    cold_boot();
+    int lost = lost_in(KEY, 0);
+    CHECK(lost == 0, "H7 cache-poison k=%ld: %d of 19 entries lost", k, lost);
+    ran++;
+  }
+  for (long k = 0; k < 120; k++) {     /* R4: the writers' path, last_n from xr_chain_last, cross-file replace */
+    seed19(); cold_boot();
+    rd_fail_read_at = k;
+    uint8_t cell[8]; cell8_of(cell, 4);
+    unsigned last = xr_chain_last(KEY);
+    uint32_t len = 0; char lp[GBSC_PATH_MAX], path[GBSC_PATH_MAX]; unsigned n = 0; int old_n = -1;
+    uint8_t b[GBSC_FILE_MAX]; uint32_t bl = 0; char fp[GBSC_PATH_MAX]; unsigned fn = 0;
+    if (last > 0 && xr_chain_find_cell(KEY, cell, last, b, sizeof b, &bl, fp, &fn) >= 0) old_n = (int)fn;
+    (void)xr_chunk_path(lp, KEY, last);
+    if (sf_read_full(lp, g_buf, sizeof g_buf, &len) == SF_OK && gbsc_count(g_buf, len) >= 0) {
+      GbscEntry e; mk_entry(&e, 4); e.state = XR_STATE_NONE;
+      (void)xr_chain_replace(KEY, last, cell, old_n, &e, false, g_buf, sizeof g_buf, &len, path, &n);
+    }
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    int lost = lost_in(KEY, 0);
+    CHECK(lost == 0, "H7 replace k=%ld (last %u old_n %d): %d lost", k, last, old_n, lost);
+    ran++;
+  }
+  printf("  H7: %d read-fault points swept\n", ran);
+  verdict("H7");
+}
+
+static void test_h8(void) {            /* re-key under a read fault */
+  int ran = 0, okc = 0;
+  for (long k = 0; k < 200; k++) {
+    seed19(); cold_boot();
+    rd_fail_read_at = k;
+    bool ok = xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf);
+    rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
+    int lost = lost_in(KEY, KEY2);
+    CHECK(lost == 0, "H8 rekey k=%ld: ok=%d, %d of 19 unreachable from K1 and K2", k, ok, lost);
+    if (ok) { CHECK(lost_in(KEY2, 0) == 0 && !exists(P0), "H8 rekey k=%ld: reported success but K2 not whole / K1 stays", k); okc++; }
+    ran++;
+  }
+  CHECK(okc > 0 && okc < ran, "H8: the sweep must cover refusing and finishing runs (%d of %d ok)", okc, ran);
+  printf("  H8: %d read-fault points swept, %d finished\n", ran, okc);
+  verdict("H8");
+}
+
 int main(void) {
-  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_plain();
+  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_plain();
   printf(g_fail ? "host_xfer_chain_test: %d FAILED\n" : "host_xfer_chain_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }
