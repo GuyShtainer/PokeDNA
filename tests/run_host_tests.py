@@ -95,7 +95,8 @@ PY_TESTS = ["tests/host_pdna_states_test.py", "tests/host_b548c_sites_test.py", 
             "tests/host_b522e_sites_test.py", "tests/host_b522f_sites_test.py", "tests/host_b522g_sites_test.py",   # B522 E/F/G (2026-12-15)
             "tests/host_umode_box_sites_test.py",
     "tests/host_b524h2_sites_test.py",
-    "tests/host_b524h1_sites_test.py"]   # B524 readers-a: fused-first box art + GB screens; own line before the closing bracket   # B524 readers-b: fused-first GB map readers; own line before the closing bracket   # B540 grid: SEL+L/R hold sites; own line before the closing bracket
+    "tests/host_b524h1_sites_test.py",
+            "tests/host_b553_sites_test.py"]   # B524 readers-a: fused-first box art + GB screens; own line before the closing bracket   # B524 readers-b: fused-first GB map readers; own line before the closing bracket   # B540 grid: SEL+L/R hold sites; own line before the closing bracket
 
 VERBOSE = "-v" in sys.argv
 
