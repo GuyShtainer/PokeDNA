@@ -41,22 +41,32 @@ static void __attribute__((noinline)) gbi_rows(const GbMapInfo* in) {
   if (in->note) ui_text(4, 94, UI_WARN, in->note);
 }
 
+/* B542b: the game line sits under b542a's note, whatever the map read said (SEL must work on a page that cannot read). */
+static void gbi_game(const GbMapInfo* in) {
+  if (in->game_line[0]) ui_text(4, 106, UI_TEXT, in->game_line);
+}
+
 int gbmapinfo_page(const GbMapInfo* in) {
   if (!in) return GBMAPINFO_BACK;
   ui_clear();
   ui_text(4, 4, UI_TITLE, PDNA_GBINFO_TITLE);
   ui_hline(0, 14, UI_SCR_W, UI_BORDER);
   gbi_rows(in);
+  gbi_game(in);
   ui_hline(0, 140, UI_SCR_W, UI_BORDER);
-  ui_text(4, 144, UI_DIM, PDNA_GBINFO_FOOT);
+  ui_text(4, 144, UI_DIM, in->game ? PDNA_GBINFO_FOOT_GAME : PDNA_GBINFO_FOOT);
   ui_text(4, 152, UI_DIM, in->lists ? PDNA_ML_INFO_FOOT : k_gbi_foot2);
 
   for (int i = 0; i < 0x7FFFFFF; i++) {   /* bounded: a human takes a key long before this */
     gbi_wait_vbl();
-    u16 k = key_hit(KEY_A | KEY_B | KEY_START);
+    u16 k = key_hit(KEY_A | KEY_B | KEY_START | KEY_SELECT);
     if (k & KEY_B) { snd_back(); return GBMAPINFO_BACK; }
     if (k & KEY_A) {
       if (in->ok) return GBMAPINFO_VIEW;
+      snd_deny();
+    }
+    if (k & KEY_SELECT) {
+      if (in->game) return GBMAPINFO_GAME;
       snd_deny();
     }
     if (k & KEY_START) {

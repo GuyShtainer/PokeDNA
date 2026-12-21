@@ -92,26 +92,35 @@ static void gbmap_rom_close(GbmapRom* r) {
   if (r && !r->fused && r->fil.obj.fs) f_close(&r->fil);
 }
 
-/* B542a: the title family the open save wants. A failed want read is Red/Blue, so a Yellow ROM lands in RO, never OK. */
-static GbRomTitleWant gbmap_want(GbSession* s) {
+/* B542a/b: the title family the open save wants, per arm. The detector says Yellow -> YELLOW on both. Otherwise the SD arm
+ * follows the player's answer (gb12_game_get): 1/2 Red/Blue, 3 Yellow, "I don't know" or never asked = GBRT_GEN1_ANY (every
+ * Gen-1 ROM is view-only). The fused arm was chosen by whoever built the image: Red/Blue unless a stored 3 says Yellow. A
+ * failed want read is Red/Blue, so a Yellow ROM lands in RO, never OK. */
+static GbRomTitleWant gbmap_want(GbSession* s, bool fused) {
   GbRomTitleWant want = GBRT_RED_BLUE;
+  int g;
   if (!gb12_rom_want(s, &want)) want = GBRT_RED_BLUE;
-  return want;
+  if (want == GBRT_YELLOW) return GBRT_YELLOW;
+  g = gb12_game_get();
+  if (fused) return (g == 3) ? GBRT_YELLOW : GBRT_RED_BLUE;
+  if (g == 3) return GBRT_YELLOW;
+  return (g == 1 || g == 2) ? GBRT_RED_BLUE : GBRT_GEN1_ANY;
 }
 
 /* Open the ROM for the open Gen-1 save `s`: both arms are classified by gb_romtitle_gen1_class and gb_romtitle_gen1_best picks
  * (OK fused > OK SD > RO fused > RO SD > WRONG > NONE). Returns the class: OK = edit, RO = view only (another Gen-1 game),
  * WRONG = a ROM that is not Red/Blue/Yellow (left open for gbmap_rom_close), NONE = nothing opened. */
 static int gbmap_rom_open(GbmapRom* r, GbSession* s, uint32_t* romsz) {
-  GbRomTitleWant want;
+  GbRomTitleWant want, fwant;
   FusedGbSlice t = { 0, 0 };
   int fcls = GB1RC_NONE, scls = GB1RC_NONE, best;
   bool use_fused = false;
   if (!r || !romsz) return GB1RC_NONE;
   memset(r, 0, sizeof *r);
-  want = gbmap_want(s);
+  want = gbmap_want(s, false);
+  fwant = gbmap_want(s, true);
   if (fused_gb_rom(PDNA_GEN1, &t.base, &t.size)) {
-    fcls = gb_romtitle_gen1_class(fused_gb_slice_read, &t, want);
+    fcls = gb_romtitle_gen1_class(fused_gb_slice_read, &t, fwant);
     if (fcls == GB1RC_OK) { r->sl = t; r->fused = true; *romsz = t.size; return GB1RC_OK; }
   }
   if (gbmap_resolve_path(r->path, (int)sizeof r->path) && f_open(&r->fil, r->path, FA_READ) == FR_OK) {
@@ -125,6 +134,37 @@ static int gbmap_rom_open(GbmapRom* r, GbSession* s, uint32_t* romsz) {
     r->sl = t; r->fused = true; *romsz = t.size;
   }
   return best;
+}
+
+/* B542b: true when the save's own bytes say Yellow (nothing to ask, nothing to set). */
+static bool gbmap1_is_yellow(GbSession* s) {
+  GbRomTitleWant w = GBRT_RED_BLUE;
+  return gb12_rom_want(s, &w) && w == GBRT_YELLOW;
+}
+
+/* B542b: the SD ROM is view-only for want of an answer (the player has not said which game the save is from). */
+static bool gbmap1_unset(GbSession* s) { return gbmap_want(s, false) == GBRT_GEN1_ANY; }
+
+/* B542b: ask which game the save is from, and keep the answer (gb12_game_set: per save, shared with the transfers). `force`
+ * is the map page's SEL (asks even when answered, starting on the stored game). Not forced: asked once, unless the save is
+ * detector-sure Yellow or a fused ROM of the right family already serves it (no SD ROM is needed then). B stores nothing: the
+ * map opens view-only this time and asks again next time. "I don't know" explains how to tell, then opens view-only. */
+static void __attribute__((noinline)) gbmap1_game_ask(GbSession* s, bool force) {
+  int v;
+  if (!s || gbmap1_is_yellow(s)) return;
+  if (!force) {
+    FusedGbSlice t = { 0, 0 };
+    if (gb12_game_get() >= 0) return;
+    if (fused_gb_rom(PDNA_GEN1, &t.base, &t.size) &&
+        gb_romtitle_gen1_class(fused_gb_slice_read, &t, gbmap_want(s, true)) == GB1RC_OK) return;
+  }
+  v = gb12_pick_gen1_game(force ? gb12_game_get() : -1);
+  if (v < 0) return;
+  (void)gb12_game_set((uint8_t)v);   /* a failed write is logged there; the answer still holds this session */
+  if (v != 0) return;
+  s_msg(PDNA_GB1GAME_HOW_T, UI_TITLE, PDNA_GB1GAME_HOW1_L1, PDNA_GB1GAME_HOW1_L2);
+  s_msg(PDNA_GB1GAME_HOW_T, UI_TITLE, PDNA_GB1GAME_HOW2_L1, PDNA_GB1GAME_HOW2_L2);
+  s_msg(PDNA_GB1GAME_VIEW_T, UI_WARN, PDNA_GB1GAME_VIEW_L1, PDNA_GB1GAME_VIEW_L2);
 }
 
 /* Reopen after gbmap_rom_close, for the decode pass: the fused slice is still valid, the SD file is opened afresh. */
@@ -1742,6 +1782,14 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   out->err = PDNA_GBSCR_REASON_UNAVAILABLE;
   if (!s || s->gen != GB_GEN1) return;
   out->lists = true;   /* P472-M2-B: START opens the map lists */
+  if (!gbmap1_is_yellow(s)) {   /* B542b: SEL sets the game; the page says which is set */
+    int g = gb12_game_get();
+    out->game = true;
+    if (g == 1) siprintf(out->game_line, PDNA_GBINFO_GAME_FMT, PDNA_XFER_GAME_RED);
+    else if (g == 2) siprintf(out->game_line, PDNA_GBINFO_GAME_FMT, PDNA_XFER_GAME_BLUE);
+    else if (g == 3) siprintf(out->game_line, PDNA_GBINFO_GAME_FMT, PDNA_XFER_GAME_YELLOW);
+    else siprintf(out->game_line, "%s", PDNA_GBINFO_GAME_UNSET);
+  }
 
   uint32_t moff = gbf_off(GBF_G_RED, GBF_MAP_ID);
   uint32_t xoff = gbf_off(GBF_G_RED, GBF_POS_X);
@@ -1763,7 +1811,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   if (cls != GB1RC_NONE) {
     if (cls != GB1RC_WRONG) rom_ok = rgm1_open(&g, gbmap_rom_read, &rom, romsz, scratch, ROM_GBMAP_SCRATCH_MIN);
     else out->err = PDNA_GBMAP1_INFO_WRONG;
-    if (cls == GB1RC_RO) out->note = PDNA_GBMAP1_RO_NOTE;
+    if (cls == GB1RC_RO) out->note = gbmap1_unset(s) ? PDNA_GBMAP1_INFO_UNSET : PDNA_GBMAP1_RO_NOTE;
     if (!rom.fused) gbmap_base_name(rom.path, out->rom, (int)sizeof out->rom);   /* a fused ROM has no file name to show */
   }
   if (rom_ok) {
@@ -1813,10 +1861,12 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
    * bounds are guards, not limits anyone reaches: each pass waits on a keypress. */
   bool lists_seen = false;
   Gb1Flips fl; memset(&fl, 0, sizeof fl);
+  gbmap1_game_ask(s, false);   /* B542b: the first open asks which game the save is from */
   for (int visit = 0; visit < 1000; visit++) {
     GbMapInfo info;
     gbmap1_info(s, &info);
     int ans = gbmapinfo_page(&info);
+    if (ans == GBMAPINFO_GAME) { gbmap1_game_ask(s, true); continue; }   /* B542b: SEL on the page */
     GbMlAim aim; memset(&aim, 0, sizeof aim);
     bool first_panel = false;
     if (ans == GBMAPINFO_LISTS) first_panel = true;   /* P472-PN1: START on the page opens the view with the panel up (Gen 3's own entry) */
@@ -1836,7 +1886,7 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
       bool placed = false;
       if (pick.want) { gbmap1_flips_commit(s, &fl); placed = gbmap_do_place(s, &pick); }
       if (pick.act == GB1ACT_FLIP) gbmap1_flip(s, &fl, pick.fs, pick.flag);
-      else if (pick.act == GB1ACT_DENY) { snd_deny(); s_msg(k_gbm_cantwrite_t, UI_WARN, pick.ro_rom ? PDNA_GBMAP1_RO_ROM_WHY : app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why(), 0); }
+      else if (pick.act == GB1ACT_DENY) { snd_deny(); s_msg(k_gbm_cantwrite_t, UI_WARN, pick.ro_rom ? (gbmap1_unset(s) ? PDNA_GBMAP1_RO_UNSET_WHY : PDNA_GBMAP1_RO_ROM_WHY) : app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why(), 0); }
       if (pick.lists) {
         GbMlAim next;
         gbmap1_flips_commit(s, &fl);               /* the lists keep their own touched mask; commit this one first */
