@@ -2381,7 +2381,8 @@ gbml1_scan argsites=1 -> g1l_progress
 # B514-G2 (2026-12-14): a second caller of rgm1x_gift (gbml1_row_kind) stopped gw_probe inlining into the walker; it reads through the same RomGbMap1X read, so it joins the list.
 # B519-B (2026-12-14): gw_tramp (the bank-switch hop follower, noinline) reads the Bankswitch body through the same RomGbMap1X read.
 # B533-A (2026-12-15): rgm1x_script_trainer and its two chunk helpers (st_find, st_story) read the text, the map script and the story window through it too. B548-A (2026-12-21): the rules a-f helpers st_writes and st_engage_jp read through it too (st_find now builds as a constprop clone).
-RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles,gv_toggles,rgm1x_give_locate,rgm1x_trainer_flag,rgm1x_gift,rgm1_object_text,gw_probe,gw_tramp,rgm1x_script_trainer,st_find,st_find.constprop.0,st_story,st_writes,st_engage_jp -> gbmap_rom_read fused_gb_slice_read
+# B548-B (2026-12-21): the map-script trainer rules G/S/T (rgm1x_mapscript_trainer and its walk helpers) and the copp/Predef locator read through the same RomGbMap1X read.
+RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles,gv_toggles,rgm1x_give_locate,rgm1x_trainer_flag,rgm1x_gift,rgm1_object_text,gw_probe,gw_tramp,rgm1x_script_trainer,st_find,st_find.constprop.0,st_story,st_writes,st_engage_jp,ms_nxt_far,ms_walk,ms_walk.constprop.0,ms_find_copp,rgm1x_ms_locate,ms_own,ms_list_has,ms_head,ms_count,ms_hides_own,ms_entry,ms_chain,ms_link,ms_rule_gs,ms_rule_t,rgm1x_mapscript_trainer -> gbmap_rom_read fused_gb_slice_read
 
 
 # P472-Z1-C: rom_gbtown.c / pdna_gbregion.c GbReadFn dispatch (t->read / g->read / read param).
