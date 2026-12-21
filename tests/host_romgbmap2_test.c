@@ -377,6 +377,74 @@ static void test_walkable(const char* rom_file, const char* name) {
   free(m.buf);
 }
 
+/* B536 (P472-T1 left it open: "other tilesets unproven"): rgm2_block_walkable beyond the Johto tileset.
+ * Oracle = the decomp's lab_collision.asm / pokecenter_collision.asm / mart_collision.asm rows read
+ * independently (facts only); the verdict is the NW quadrant (first tilecoll field) alone. Tileset ids differ per game (constants: Gold LAB 9 / POKECENTER 6 / MART 0xb, Crystal 0xa / 7 / 0xc); only rows identical in both games are used. Each table has 64 rows
+ * (meta_len 0x400), so block 64 refuses. The maps are Elm's Lab (24,5), tileset LAB 0x0a, and the first map
+ * the structural sweep finds on tileset POKECENTER 0x07 / MART 0x0c (asserted, never hard-coded). */
+typedef struct { uint8_t blk; bool want; const char* what; } WalkCase;
+static void walk_cases(const char* name, const RomGbMap2* g, const GbMap2Tileset* ts, const char* tag,
+                       const WalkCase* t, size_t n) {
+  char buf[96];
+  for (size_t i = 0; i < n; i++) {
+    bool w = !t[i].want;
+    bool rok = rgm2_block_walkable(g, ts, t[i].blk, &w);
+    snprintf(buf, sizeof buf, "walkable %s: %s", tag, t[i].what);
+    chk(name, buf, rok && w == t[i].want);
+  }
+  bool w = true;
+  snprintf(buf, sizeof buf, "walkable %s: block 64 (past the 64-row table) refuses", tag);
+  chk(name, buf, !rgm2_block_walkable(g, ts, 64, &w) && !w);
+}
+static bool find_tileset_map(const RomGbMap2* g, uint8_t want_ts, GbMap2Map* out) {
+  for (int grp = 1; grp <= 40; grp++)
+    for (int num = 1; num <= 60; num++)
+      if (rgm2_map(g, (uint8_t)grp, (uint8_t)num, out) && out->tileset_id == want_ts) return true;
+  return false;
+}
+static void test_walkable_other_tilesets(const char* rom_file, const char* name, uint8_t ts_lab, uint8_t ts_pc, uint8_t ts_mart) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP walkable-other (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g;
+  GbMap2Map mp;
+  GbMap2Tileset ts;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch)) { chk(name, "walkable-other: open", false); free(m.buf); return; }
+  bool ok = rgm2_map(&g, 24, 5, &mp) && mp.tileset_id == ts_lab && rgm2_tileset(&g, mp.tileset_id, &ts);
+  chk(name, "walkable lab: Elm's Lab is the LAB tileset and resolves", ok);
+  if (ok) {
+    static const WalkCase lab[] = {
+      { 1, true, "FLOOR x4" }, { 2, true, "NW FLOOR (SE/SW warp carpet)" }, { 6, true, "NW FLOOR (bottom wall)" },
+      { 0xe, true, "NW FLOOR (SE carpet)" }, { 0, false, "WALL x4" }, { 3, false, "WALL x4 (row 3)" },
+      { 4, false, "NW WALL (bookshelf below)" }, { 5, false, "NW WALL (floor below)" }, { 9, false, "NW WINDOW" },
+    };
+    walk_cases(name, &g, &ts, "lab", lab, sizeof lab / sizeof lab[0]);
+  }
+  ok = find_tileset_map(&g, ts_pc, &mp) && rgm2_tileset(&g, mp.tileset_id, &ts);
+  chk(name, "walkable pokecenter: a tileset-7 map is found and resolves", ok);
+  if (ok) {
+    static const WalkCase pc[] = {
+      { 4, true, "FLOOR x4" }, { 0xc, true, "FLOOR x4 (row 0c)" }, { 0xd, true, "NW FLOOR (WALL in NE/SE)" },
+      { 0x10, true, "NW FLOOR (LADDER SW)" }, { 0x24, true, "NW FLOOR (carpet S)" },
+      { 0, false, "WALL x4" }, { 5, false, "NW COUNTER" }, { 6, false, "NW WALL (COUNTER NE)" },
+      { 0xa, false, "NW WALL (DOOR NE)" }, { 0xe, false, "NW WALL (3 FLOOR)" },
+    };
+    walk_cases(name, &g, &ts, "pokecenter", pc, sizeof pc / sizeof pc[0]);
+  }
+  ok = find_tileset_map(&g, ts_mart, &mp) && rgm2_tileset(&g, mp.tileset_id, &ts);
+  chk(name, "walkable mart: a tileset-0c map is found and resolves", ok);
+  if (ok) {
+    static const WalkCase mart[] = {
+      { 4, true, "FLOOR x4" }, { 6, true, "NW FLOOR (carpet SE)" }, { 0xc, true, "NW FLOOR (COUNTER NE)" }, { 0, false, "WALL x4" }, { 1, false, "NW STAIRCASE" },
+      { 0xd, false, "NW COUNTER" }, { 7, false, "NW WALL (FLOOR NE)" },
+    };
+    walk_cases(name, &g, &ts, "mart", mart, sizeof mart / sizeof mart[0]);
+  }
+  free(m.buf);
+}
+
 /* Step 7 (BACKLOG #91) colour: both anchors hit their expected counts on
  * both ROMs and recover the expected addresses; the PalMap bank comes out
  * $02 on Gold and $13 on Crystal; palette $00 decodes identically in both
@@ -1089,6 +1157,8 @@ int main(void) {
   test_number_bound("Crystal.gbc", "Crystal");
   test_walkable("Gold.gbc", "Gold");
   test_walkable("Crystal.gbc", "Crystal");
+  test_walkable_other_tilesets("Gold.gbc", "Gold", 0x09, 0x06, 0x0b);
+  test_walkable_other_tilesets("Crystal.gbc", "Crystal", 0x0a, 0x07, 0x0c);
   test_colour("Gold.gbc", "Gold", 0x0b6ce, 0x0b75e, 0x02, 0x8010);
   test_colour("Crystal.gbc", "Crystal", 0x0b279, 0x0b319, 0x13, 0x4c011);
 
