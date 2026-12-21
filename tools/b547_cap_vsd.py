@@ -554,12 +554,18 @@ def scn_b(env: "b.Env", args) -> None:
     tpl_path.write_bytes(tpl)
     cfg = {"/PokeDNA/config.cfg": b"anim=0\n"}
     # 65 one-entry files: the frame
-    img = env.image("b65", {**cfg, **make_native_files(env, exe, fx, 65, tpl_path)})
-    s0 = card_sha(img)
+    planted = make_native_files(env, exe, fx, 65, tpl_path)
+    img = env.image("b65", {**cfg, **planted})
+    names0 = {ln.split()[0] for ln in subprocess.run([str(b.gs._vsd_img_bin()), "list", str(img)], capture_output=True, text=True).stdout.splitlines() if ln.strip()}
     rig = env.boot(img, "b65_", None)
     open_transfers_l(env, rig, "b_capped", "(b): Transfers with 65 one-entry ledger files planted", claim=[MORE_TXT])
     rig.s.vsd_flush()
-    b.check(card_sha(img) == s0, "65-file card sha1 unchanged by the Transfers walk")
+    # the whole image changes on any boot (journal, MIGRATED marker), so the proof is per planted file: all 65 byte-identical
+    same = sum(1 for pth, data in planted.items() if sha(b.fat_get_lfn(img, pth)) == sha(data))
+    names1 = {ln.split()[0] for ln in subprocess.run([str(b.gs._vsd_img_bin()), "list", str(img)], capture_output=True, text=True).stdout.splitlines() if ln.strip()}
+    print("  files added by the boot + walk:", sorted(names1 - names0))
+    b.check(same == 65 and not any(n.startswith(XFER + "/") and n.lower().endswith(".pds") and n not in planted for n in names1 - names0),
+            f"all 65 planted ledger files byte-identical after the Transfers walk ({same}/65), no ledger file added")
     save_state(rig, "b-transfers-capped", "Fresh Emerald boot, 65 one-entry ledger files planted: TRANSFERS list with the footer 'More records not shown.'",
                "config anim=0 + 65 x rekey_ledger(tpl_n1, key_i, native=True) as /PokeDNA/xfer/<key_i>.pds (key_i = 0x1000000000000000 + i*0x0101010101); "
                "vehicle, B, START, DOWN x18, A", env.fused)
