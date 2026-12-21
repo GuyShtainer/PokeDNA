@@ -568,7 +568,7 @@ static void test_h8(void) {            /* re-key under a read fault */
 }
 
 int main(void) {
-  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_plain();
+  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_plain();
   printf(g_fail ? "host_xfer_chain_test: %d FAILED\n" : "host_xfer_chain_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

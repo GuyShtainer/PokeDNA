@@ -362,6 +362,11 @@ bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t c
       return false;
     }
   }
+  if (last < XR_CHAIN_MAX && (!xr_chunk_path(op, old_key, last + 1) || !chunk_absent_sure(op))) {
+    log_line("xfer_chain: rekey: chain end not proven");
+    (void)unlink_chain_down(new_key, last);
+    return false;
+  }
   if (!unlink_chain_down(old_key, last)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
   return true;
 }
