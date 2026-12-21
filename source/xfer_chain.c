@@ -225,7 +225,7 @@ int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, in
                      bool clear_keep, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out, unsigned* n_out) {
   if (!buf || !len || !entry || !path_out || last_n > XR_CHAIN_MAX || old_n >= (int)last_n || cap < GBSC_FILE_MAX) return XRC_IO;
   if (gbsc_count(buf, *len) < 0) return XRC_IO;
-  if (old_cell8) {                                   /* a superseded entry in the LAST file rides the one write */
+  if (old_cell8 && (old_n < 0 || old_idx < 0)) {    /* a superseded entry in the LAST file rides the one write */
     int io = gbsc_find_by_key(buf, *len, old_cell8);
     if (io >= 0 && gbsc_remove(buf, len, io) != 0) return XRC_IO;
   }

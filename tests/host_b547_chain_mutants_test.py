@@ -20,7 +20,7 @@ MUTANTS = [
      "    if (last_n >= XR_CHAIN_MAX) return XRC_FULL;\n    FRESULT mk",
      "    return XRC_FULL;\n    FRESULT mk"),
     ("H1b removal from the earlier file BEFORE the append", "H1b", "source/xfer_chain.c",
-     "  if (old_cell8) {                                   /* a superseded entry in the LAST file rides the one write */",
+     "  if (old_cell8 && (old_n < 0 || old_idx < 0)) {    /* a superseded entry in the LAST file rides the one write */",
      "  if (old_cell8 && old_n >= 0) {\n"
      "    remove_from_earlier(key, (unsigned)old_n, old_cell8, old_idx, buf, cap);\n"
      "    uint32_t l3 = 0;\n"
