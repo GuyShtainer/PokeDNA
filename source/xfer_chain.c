@@ -4,6 +4,7 @@
 #include "xfer_io.h"
 #include "xfer_heal.h"
 #include "xfer_rec.h"     /* xr_resolve_home: the single-file pick rule */
+#include "bank_cell.h"    /* bc_is_native */
 #include "pdna_app.h"      /* PDNA_XFER_DIR, app_can_edit */
 #include "log.h"
 #include "ff.h"
@@ -243,4 +244,103 @@ int xr_chain_append(uint64_t key, const GbscEntry* entry, uint8_t* buf, uint32_t
     return XRC_IO;
   }
   return xr_chain_replace(key, last, NULL, -1, entry, false, buf, cap, len, path_out, n_out);
+}
+
+/* ---- restore / view lookups --------------------------------------------------------- */
+
+/* index of the last native NATIVE_HOME entry of one file (the entry xr_restore_pick_basic / xr_home_gen settle on), else -1 */
+static int last_native_idx(const uint8_t* buf, uint32_t len) {
+  int count = gbsc_count(buf, len), best = -1;
+  for (int i = 0; i < count; i++) {
+    GbscEntry cand;
+    if (gbsc_get(buf, len, i, &cand) && cand.kind == XR_KIND_NATIVE_HOME && bc_is_native(cand.original80)) best = i;
+  }
+  return best;
+}
+
+int xr_chain_native_find(uint64_t key, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out, unsigned* n_out) {
+  if (!buf || !len) return -1;
+  int win = -1;
+  for (unsigned n = 0; n <= XR_CHAIN_MAX; n++) {
+    if (!xr_chunk_present(key, n)) break;
+    uint32_t l = 0;
+    if (xr_chunk_open(key, n, buf, cap, &l, 0) != SF_OK || gbsc_count(buf, l) < 0) continue;   /* corrupt: skipped */
+    if (last_native_idx(buf, l) >= 0) win = (int)n;
+  }
+  if (win < 0) return -1;
+  uint32_t l = 0;                                         /* re-open the winner: buf holds it, path_out names it */
+  if (xr_chunk_open(key, (unsigned)win, buf, cap, &l, path_out) != SF_OK || gbsc_count(buf, l) < 0) return -1;
+  int idx = last_native_idx(buf, l);
+  if (idx < 0) return -1;
+  *len = l;
+  if (n_out) *n_out = (unsigned)win;
+  return idx;
+}
+
+XrRestorePick xr_chain_restore_pick(uint64_t key, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out,
+                                    unsigned* n_out, GbscEntry* out) {
+  uint32_t l = 0;
+  if (xr_chain_native_find(key, buf, cap, &l, path_out, n_out) < 0) return XR_PICK_NONE;
+  if (len) *len = l;
+  return xr_restore_pick_basic(buf, l, gbsc_count(buf, l), out);
+}
+
+uint8_t xr_chain_home_gen(uint64_t key, uint8_t* buf, uint32_t cap) {
+  uint32_t l = 0;
+  if (xr_chain_native_find(key, buf, cap, &l, NULL, NULL) < 0) return 0;
+  return xr_home_gen(buf, l, gbsc_count(buf, l));
+}
+
+/* ---- promote (the pending transfer's file work) ----------------------------------------- */
+
+XrPromote xr_chain_promote(uint64_t key, unsigned n, int idx, uint8_t* buf, uint32_t cap) {
+  char path[GBSC_PATH_MAX];
+  uint32_t len = 0;
+  if (!buf || !xr_chunk_path(path, key, n)) return XRP_READ_FAIL;
+  if (sf_read_full(path, buf, cap, &len) != SF_OK) { log_line("xfer: promote: could not re-read %s", path); return XRP_READ_FAIL; }
+  GbscEntry e;
+  if (gbsc_get(buf, len, idx, &e) && e.kind == XR_KIND_G3_HOME && (e.state == XR_STATE_NONE || e.state == XR_STATE_PENDING)) {
+    if (gbsc_remove(buf, &len, idx) != 0) { log_line("xfer: promote: g3home consume: remove failed in %s", path); return XRP_FAIL; }
+    if (xr_ledger_store(path, buf, len) != SF_OK) { log_line("xfer: promote: g3home consume failed for %s", path); return XRP_FAIL; }
+    return XRP_CONSUMED;
+  }
+  if (!gbsc_get(buf, len, idx, &e) || e.kind != XR_KIND_NATIVE_HOME || e.direction != XR_DIR_ABROAD_G3 ||
+      e.state != XR_STATE_PENDING) {
+    log_line("xfer: promote: entry %d in %s no longer matches -- giving up", idx, path);
+    return XRP_MISMATCH;
+  }
+  if (gbsc_set_state(buf, len, idx, XR_STATE_CLAIMED) != 0) { log_line("xfer: promote: set_state failed in %s", path); return XRP_FAIL; }
+  if (sf_write_verified(path, buf, len) != SF_OK) { log_line("xfer: promote: rewrite failed for %s", path); return XRP_FAIL; }
+  return XRP_CLAIMED;
+}
+
+/* ---- re-key ----------------------------------------------------------------------------- */
+
+/* unlink the files of `key`'s chunks first..0 (highest first, the primary last); false at the first failure */
+static bool unlink_chain_down(uint64_t key, unsigned last) {
+  char p[GBSC_PATH_MAX];
+  for (int n = (int)last; n >= 0; n--) {
+    if (!xr_chunk_path(p, key, (unsigned)n) || xr_ledger_unlink(p) != SF_OK) return false;
+  }
+  return true;
+}
+
+bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t cap) {
+  if (!buf || cap < GBSC_FILE_MAX || old_key == new_key) return false;
+  const unsigned last = xr_chain_last(old_key);
+  char op[GBSC_PATH_MAX], np[GBSC_PATH_MAX];
+  for (unsigned n = 0; n <= last; n++) {              /* bounded: last <= 255 */
+    uint32_t len = 0;
+    bool ok = xr_chunk_path(op, old_key, n) && xr_chunk_path(np, new_key, n) &&
+              sf_read_full(op, buf, cap, &len) == SF_OK &&
+              gbsc_set_file_key(buf, len, new_key) == 0 && gbsc_file_key(buf, len) == new_key &&
+              sf_write_verified(np, buf, len) == SF_OK;
+    if (!ok) {                                         /* the old chain is untouched: drop the partial new copies */
+      log_line("xfer_chain: rekey copy of chunk %u failed", n);
+      if (n > 0) (void)unlink_chain_down(new_key, n - 1);   /* best effort; a leftover is a harmless duplicate */
+      return false;
+    }
+  }
+  if (!unlink_chain_down(old_key, last)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
+  return true;
 }

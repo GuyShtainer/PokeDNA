@@ -15,6 +15,7 @@
 #include "gb_sidecar.h"
 #include "savefile.h"
 #include "gb_edit.h"      /* GbEditMon (only passed through) */
+#include "xfer_rec.h"      /* XrRestorePick */
 
 #define XR_CHAIN_MAX     255                /* chunk numbers 1..255: 8 + 255*8 = 2,048 entries per key */
 #define XR_CHAIN_ALL     256                /* xr_chain_find_cell's `upto`: walk to the first absent chunk */
@@ -83,5 +84,33 @@ int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, in
  * keep their own corrupt-file UI and call xr_chain_replace directly. */
 int xr_chain_append(uint64_t key, const GbscEntry* entry, uint8_t* buf, uint32_t cap, uint32_t* len,
                     char* path_out, unsigned* n_out);
+
+/* The restore/view lookups (xr_restore_pick_basic / xr_home_gen, xfer_rec.c) over the chain. Entries only ever append, so
+ * "the LAST native NATIVE_HOME entry" is in the LAST chunk that holds one. xr_chain_native_find loads that chunk into buf
+ * (*len its length, path_out its path, *n_out its number; both optional) and returns the entry's index, else -1.
+ * xr_chain_restore_pick / xr_chain_home_gen are the per-file functions run on that chunk (XR_PICK_NONE / 0 when there is none);
+ * gbpc_restore_up and gbpc_restore_done, gb_bridge_restore_up's view and xv_find_original all go through these. */
+int xr_chain_native_find(uint64_t key, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out, unsigned* n_out);
+XrRestorePick xr_chain_restore_pick(uint64_t key, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out,
+                                    unsigned* n_out, GbscEntry* out);
+uint8_t xr_chain_home_gen(uint64_t key, uint8_t* buf, uint32_t cap);
+
+/* The pending-transfer promotion's file work (app_xfer_promote keeps the journal, rumble, cache and pending-drop): re-read
+ * chunk n of `key`, check entry idx, then either CONSUME it (a G3_HOME entry: removed, xr_ledger_store) or flip a
+ * PENDING NATIVE_HOME / ABROAD_G3 entry to CLAIMED (one verified write). Only chunk n is touched. */
+typedef enum {
+  XRP_READ_FAIL,    /* chunk not re-readable: nothing changed, the pending record is kept */
+  XRP_MISMATCH,     /* entry idx is no longer what was pending: nothing changed, the caller drops its record */
+  XRP_FAIL,         /* a remove / set_state / write failed: nothing promised, the pending record is kept */
+  XRP_CONSUMED,     /* G3_HOME entry removed */
+  XRP_CLAIMED       /* NATIVE_HOME entry now CLAIMED */
+} XrPromote;
+XrPromote xr_chain_promote(uint64_t key, unsigned n, int idx, uint8_t* buf, uint32_t cap);
+
+/* Move the whole chain of old_key to new_key: copy the primary, then the chunks in ascending order (read, gbsc_set_file_key,
+ * check the key, sf_write_verified under the new key). Only after EVERY copy verified are the old files unlinked, the highest
+ * chunk first and the primary last, so a cut leaves one complete chain. A failed copy removes the partial new files again.
+ * false = nothing is lost (the old chain, possibly with a few leftover old files after a cut during the unlinks, stays). */
+bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t cap);
 
 #endif

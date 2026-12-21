@@ -8,7 +8,9 @@
  *   H4a a crash while creating a chunk loses nothing (primary unchanged, an orphan .01.tmp's entry is kept)
  *   H4b an emptied file is kept as 18 B while a later chunk exists, unlinked when it is the last
  *   plus plain asserts: the 2,048-entry wall, chunk-name parsing, every derived path fits.
- * H3/H5/H6 (readers, promote, re-key) are lane L1b.
+ *   H3  lookups cross chunks with the single-file rules (find_cell, resolve_home, the native restore pick / home_gen)
+ *   H5  a pending promote works on its own chunk (primary untouched)
+ *   H6  a re-key moves the whole chain, copy-all-then-unlink, with no loss at any fail point (L1b)
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
  *      -I tests/hostfat -I lib/fatfs -I source tests/host_xfer_chain_test.c source/xfer_chain.c source/xfer_io.c \
@@ -30,6 +32,7 @@
 #include "xfer_io.h"
 #include "xfer_heal.h"
 #include "xfer_chain.h"
+#include "bank_cell.h"
 #include "ramdisk.h"
 
 bool app_can_edit(void) { return true; }
@@ -318,8 +321,167 @@ static void test_plain(void) {
   verdict("plain");
 }
 
+
+/* ---- H3 ----------------------------------------------------------------------------- */
+#define KEY2 0x0DEC0DED12345678ULL
+/* the mon every H3 lookup is for: GB_GEN2, otid 0x1234, dv4 0, empty OT name == what mk_entry's entries carry */
+static void mk_mon(GbEditMon* m) {
+  memset(m, 0, sizeof *m);
+  m->gen = GB_GEN2; m->rec_len = 32; m->list_species = 1;
+  gb_set_otid(m, 0x1234);
+}
+/* a G3_HOME ledger entry for mk_mon's mon, written as species `dex`, cell serial `serial` */
+static void mk_home(GbscEntry* e, uint32_t serial, uint16_t dex) {
+  mk_entry(e, serial);
+  e->kind = XR_KIND_G3_HOME; e->state = XR_STATE_NONE; e->species_written = dex;
+}
+static void seed_file(const char* path, uint64_t key, const GbscEntry* es, int n) {
+  uint8_t b[GBSC_FILE_MAX]; uint32_t l = (uint32_t)gbsc_init(b, key);
+  for (int i = 0; i < n; i++) CHECK(gbsc_add(b, &l, GBSC_FILE_MAX, &es[i]) == i, "seed gbsc_add");
+  CHECK(sf_write_verified(path, b, l) == SF_OK, "seed write %s", path);
+}
+/* a native Gen-1 / Gen-2 cell (the product's bc_pack), serial = bank_serial */
+static void native_cell(uint8_t out80[80], uint8_t gen, uint32_t serial) {
+  GbEditMon m; memset(&m, 0, sizeof m);
+  m.gen = gen; m.rec_len = gen == GB_GEN1 ? 33 : 32;
+  gb_set_species(&m, 25, NULL); gb_set_level(&m, 12);
+  gb_set_otid(&m, 0x1234);
+  CHECK(bc_pack(&m, 0, 0, 0, serial, out80) == 0 && bc_is_native(out80), "bc_pack gen %u", gen);
+}
+static void mk_native(GbscEntry* e, uint32_t serial, uint8_t gen) {
+  mk_entry(e, serial);
+  e->state = XR_STATE_NONE;                          /* a LIVE pick, not a pending one */
+  native_cell(e->original80, gen, serial);
+}
+
+static void test_h3(void) {
+  uint8_t got[GBSC_FILE_MAX]; uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 9;
+  GbEditMon mon; mk_mon(&mon);
+  GbscEntry es[8];
+
+  /* (i) a cell only in .01 is found there, with the chunk's own bytes and path */
+  fresh_card();
+  write_file(P0, 1, 8, false);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  write_file(P1, 201, 2, false);
+  { uint8_t c[8]; cell8_of(c, 202);
+    int idx = xr_chain_find_cell(KEY, c, XR_CHAIN_ALL, got, sizeof got, &len, path, &n);
+    CHECK(idx == 1 && n == 1 && strcmp(path, P1) == 0 && serial_at(got, len, idx) == 202, "(i) idx %d chunk %u %s", idx, n, path); }
+
+  /* (ii) a species-strong match in .01 beats a weak one in the primary */
+  fresh_card();
+  mk_home(&es[0], 1, 10); seed_file(P0, KEY, es, 1);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  mk_home(&es[0], 2, 25); seed_file(P1, KEY, es, 1);
+  { int idx = xr_chain_resolve_home(KEY, &mon, XR_KIND_G3_HOME, 25, got, sizeof got, &len, path, &n);
+    CHECK(idx == 0 && n == 1 && strcmp(path, P1) == 0 && serial_at(got, len, idx) == 2, "(ii) idx %d chunk %u serial %u", idx, n, (unsigned)serial_at(got, len, 0)); }
+
+  /* (iii) weak in both: the first chunk (the primary) wins */
+  fresh_card();
+  mk_home(&es[0], 1, 10); seed_file(P0, KEY, es, 1);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  mk_home(&es[0], 2, 11); seed_file(P1, KEY, es, 1);
+  { int idx = xr_chain_resolve_home(KEY, &mon, XR_KIND_G3_HOME, 25, got, sizeof got, &len, path, &n);
+    CHECK(idx == 0 && n == 0 && strcmp(path, P0) == 0 && serial_at(got, len, idx) == 1, "(iii) idx %d chunk %u", idx, n); }
+  { int idx = xr_chain_resolve_home(KEY, &mon, XR_KIND_NATIVE_HOME, 25, got, sizeof got, &len, path, &n);
+    CHECK(idx == -1, "(iii) a G3_HOME-only chain answered a NATIVE_HOME lookup (%d)", idx); }
+
+  /* (iv) a native NATIVE_HOME entry in the primary (Gen 1) and in .01 (Gen 2): the LAST chunk wins both lookups */
+  fresh_card();
+  mk_native(&es[0], 1, GB_GEN1); mk_home(&es[1], 2, 25);
+  seed_file(P0, KEY, es, 2);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  mk_home(&es[0], 3, 25); mk_native(&es[1], 4, GB_GEN2);
+  seed_file(P1, KEY, es, 2);
+  { GbscEntry pick; unsigned pn = 9; uint8_t want2[80]; native_cell(want2, GB_GEN2, 4);
+    CHECK(xr_chain_native_find(KEY, got, sizeof got, &len, path, &n) == 1 && n == 1 && strcmp(path, P1) == 0, "(iv) native_find idx/chunk %u", n);
+    CHECK(xr_chain_restore_pick(KEY, got, sizeof got, &len, path, &pn, &pick) == XR_PICK_LIVE && pn == 1 &&
+          memcmp(pick.original80, want2, 80) == 0, "(iv) restore_pick chunk %u, wrong cell", pn);
+    CHECK(xr_chain_home_gen(KEY, got, sizeof got) == GB_GEN2, "(iv) home_gen %u (primary holds a Gen 1 cell)", xr_chain_home_gen(KEY, got, sizeof got)); }
+  /* a chain with only G3_HOME entries has no native entry */
+  fresh_card();
+  mk_home(&es[0], 1, 25); seed_file(P0, KEY, es, 1);
+  CHECK(xr_chain_native_find(KEY, got, sizeof got, &len, path, &n) == -1 && xr_chain_home_gen(KEY, got, sizeof got) == 0 &&
+        xr_chain_restore_pick(KEY, got, sizeof got, &len, path, &n, NULL) == XR_PICK_NONE, "(iv) no native entry must answer none");
+  verdict("H3");
+}
+
+/* ---- H5 ----------------------------------------------------------------------------- */
+static void test_h5(void) {
+  uint8_t b0[GBSC_FILE_MAX], got[GBSC_FILE_MAX]; uint32_t l0, len = 0; GbscEntry e;
+  fresh_card();
+  l0 = build(b0, 1, 8);                              /* idx 0 = PENDING NATIVE_HOME ABROAD_G3 */
+  CHECK(sf_write_verified(P0, b0, l0) == SF_OK, "seed primary");
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  write_file(P1, 201, 3, false);
+  CHECK(xr_chain_promote(KEY, 1, 0, g_buf, sizeof g_buf) == XRP_CLAIMED, "promote (K,1,0)");
+  CHECK(slurp(P1, got, sizeof got) > 0, "read .01");
+  len = (uint32_t)slurp(P1, got, sizeof got);
+  CHECK(gbsc_get(got, len, 0, &e) && e.state == XR_STATE_CLAIMED && serial_at(got, len, 0) == 201, ".01 idx 0 not CLAIMED");
+  CHECK(gbsc_get(got, len, 1, &e) && e.state == XR_STATE_PENDING, ".01 idx 1 changed");
+  CHECK(same_bytes(P0, b0, (long)l0), "promote of chunk 1 changed the primary");
+  /* an entry that is not what was pending is refused and nothing is written */
+  CHECK(xr_chain_promote(KEY, 1, 0, g_buf, sizeof g_buf) == XRP_MISMATCH, "a CLAIMED entry promoted again");
+  CHECK(xr_chain_promote(KEY, 1, 7, g_buf, sizeof g_buf) == XRP_MISMATCH, "an absent index promoted");
+  CHECK(xr_chain_promote(KEY, 2, 0, g_buf, sizeof g_buf) == XRP_READ_FAIL, "an absent chunk promoted");
+  CHECK(same_bytes(P0, b0, (long)l0), "a refused promote changed the primary");
+  verdict("H5");
+}
+
+/* ---- H6 ----------------------------------------------------------------------------- */
+/* the serials of `key`'s chain, files read by path in chunk order until the first absent one */
+static int chain_serials(uint64_t key, uint32_t* out, int cap, bool* keys_ok, uint64_t want_key) {
+  static uint8_t b[GBSC_FILE_MAX + 8];
+  int total = 0;
+  for (unsigned c = 0; c <= 3; c++) {
+    char p[GBSC_PATH_MAX]; (void)xr_chunk_path(p, key, c);
+    long n = slurp(p, b, sizeof b);
+    if (n < 0) break;
+    if (keys_ok && gbsc_file_key(b, (uint32_t)n) != want_key) *keys_ok = false;
+    for (int i = 0; i < gbsc_count(b, (uint32_t)n) && total < cap; i++) out[total++] = serial_at(b, (uint32_t)n, i);
+  }
+  return total;
+}
+static bool chain_is_17(uint64_t key, bool* keys_ok) {
+  uint32_t s[40];
+  int n = chain_serials(key, s, 40, keys_ok, key);
+  if (n != 17) return false;
+  for (int i = 0; i < 17; i++) if (s[i] != (uint32_t)(i + 1)) return false;
+  return true;
+}
+static void seed_h6(void) {
+  fresh_card();
+  write_file(P0, 1, 8, false);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  write_file(P1, 9, 8, false);
+  write_file(P2, 17, 1, false);
+}
+static void test_h6(void) {
+  bool keys_ok = true;
+  seed_h6();
+  CHECK(chain_is_17(KEY, NULL), "seed chain is not 17 entries");
+  CHECK(xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf), "clean rekey refused");
+  CHECK(chain_is_17(KEY2, &keys_ok) && keys_ok, "K2 chain: 17 entries in order, every header carrying K2");
+  CHECK(!exists(P0) && !exists(P1) && !exists(P2), "K1 files left behind");
+  CHECK(!xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf), "rekey of an absent chain reported success");
+  int sweeps = 0, completed = 0;
+  for (int mode = 0; mode < 2; mode++)
+    for (long k = 0; k < 160; k++) {
+      seed_h6();
+      if (mode == 0) rd_fail_at = k; else rd_lie_after = k;
+      bool ok = xr_chain_rekey(KEY, KEY2, g_buf, sizeof g_buf);
+      disarm(); cold_boot(); boot_heal();
+      CHECK(chain_is_17(KEY, NULL) || chain_is_17(KEY2, NULL), "mode %d k=%ld: neither chain is whole (ok=%d)", mode, k, ok);
+      if (ok) { CHECK(chain_is_17(KEY2, NULL), "mode %d k=%ld: reported success, K2 not whole", mode, k); completed++; }
+      sweeps++;
+    }
+  printf("  H6: %d fail points swept, %d ran to the end\n", sweeps, completed);
+  CHECK(completed > 0 && completed < sweeps, "the sweep must cover both failing and finishing runs");
+  verdict("H6");
+}
+
 int main(void) {
-  test_h1(); test_h1b(); test_h2(); test_h4a(); test_h4b(); test_plain();
+  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_plain();
   printf(g_fail ? "host_xfer_chain_test: %d FAILED\n" : "host_xfer_chain_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

@@ -7,6 +7,7 @@
 #include "xfer_view.h"
 #include "xfer_io.h"
 #include "xfer_rec.h"      /* xr_key_g3                                              */
+#include "xfer_chain.h"    /* B547: xr_chain_native_find                              */
 #include "gb_sidecar.h"    /* GbscEntry, GBSC_FILE_MAX, XR_KIND_NATIVE_HOME           */
 #include "bank_cell.h"     /* bc_is_native, BC_OFF_ORIGIN_GAME, BC_ORIGIN_*           */
 #include "savefile.h"      /* SfStatus, sf_status_str                                */
@@ -61,7 +62,7 @@ int __attribute__((noinline)) xv_find_original(const uint8_t rec80[80], XvOrigin
   uint8_t buf[GBSC_FILE_MAX];
   uint32_t len = 0;
   uint64_t key = xr_key_g3(rec80);
-  SfStatus rst = xr_open(key, buf, sizeof buf, &len, NULL);
+  SfStatus rst = xr_chunk_open(key, 0, buf, sizeof buf, &len, NULL);   /* B547: the primary first, then the chain */
   if (rst == SF_ERR_OPEN) {
 #ifdef PDNA_DELTA
     /* decision 13 consumer (i), the xv_find_original half: only after the real
@@ -81,16 +82,10 @@ int __attribute__((noinline)) xv_find_original(const uint8_t rec80[80], XvOrigin
     return -1;
   }
 
-  int best = -1;
   GbscEntry e;
-  for (int i = 0; i < count; i++) {
-    GbscEntry cand;
-    if (!gbsc_get(buf, len, i, &cand)) continue;
-    if (cand.kind != XR_KIND_NATIVE_HOME) continue;
-    if (!bc_is_native(cand.original80)) continue;
-    best = i;
-    e = cand;
-  }
+  /* the LAST native NATIVE_HOME entry of the chain (the same locator restore_pick / home_gen use); buf/len hold its chunk */
+  int best = xr_chain_native_find(key, buf, sizeof buf, &len, NULL, NULL);
+  if (best >= 0 && !gbsc_get(buf, len, best, &e)) best = -1;
   if (best < 0) {
 #ifdef PDNA_DELTA
     GbscEntry pe;

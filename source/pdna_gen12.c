@@ -2220,8 +2220,9 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
   uint32_t len = 0;
   GbscEntry e;
   int found = -1;
+  unsigned found_n = 0;                             /* B547: the chunk holding entry `found` */
   for (int attempt = 0; attempt < 2; attempt++) {   /* bounded: one SAVE NOW? re-read at most */
-    SfStatus rst = xr_open(key, buf, sizeof buf, &len, NULL);
+    SfStatus rst = xr_chunk_open(key, 0, buf, sizeof buf, &len, NULL);   /* B547: the primary first (absent / corrupt answers as before) */
     if (rst == SF_ERR_OPEN) return 0;               /* no ledger entry -- an ordinary native cell */
     if (rst != SF_OK || gbsc_count(buf, len) < 0) {
       log_line("gen12: g3home restore: ledger open/validate failed (%s)", sf_status_str(rst));
@@ -2230,8 +2231,8 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
       boxoam_resume();
       return -2;
     }
-    found = xr_resolve_home(buf, len, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon));
-    if (found < 0) return 0;                        /* no G3_HOME entry for this mon */
+    found = xr_chain_resolve_home(key, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon), buf, sizeof buf, &len, NULL, &found_n);
+    if (found < 0) return 0;                        /* no G3_HOME entry for this mon (buf now holds the winning chunk) */
     if (!gbsc_get(buf, len, found, &e) || (e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING)) return 0;   /* a plain entry restores; so does a paste entry whose settle never landed (P470: the mon IS in this GB save) */
     if (!app_xfer_pending() || attempt == 1) break;
     /* An unpromoted transfer is pending: the same SAVE NOW? wall gb_bank_down_gen3's
@@ -2278,7 +2279,7 @@ gb_g3home_restore_up(const uint8_t cell80[80], uint8_t out80[80]) {
     boxoam_resume();
     return -2;
   }
-  app_xfer_pending_set(key, (int16_t)found);        /* consumed by app_xfer_promote after the verified save */
+  app_xfer_pending_set(key, found_n, found);   /* consumed by app_xfer_promote after the verified save */
   app_xfer_pending_mark_g3home();                   /* #284: a failed save keeps this key (undo never removes G3_HOME) */
   log_line("gen12: g3home restore: original Gen-3 record ready, entry %d pending consume", found);
   return 1;
@@ -2424,8 +2425,8 @@ gb_lift_open(const GbEditMon* have, int kind, uint32_t* len, char* path, GbscEnt
     gb_get_dv(have, GB_ATK), gb_get_dv(have, GB_DEF), gb_get_dv(have, GB_SPE), gb_get_dv(have, GB_SPC)
   };
   uint64_t key = gbsc_key(have->gen, gb_get_otid(have), dv4, have->otname);
-  if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, len, path) != SF_OK || gbsc_count(g_ed->sidecar, *len) < 0) return -1;
-  int idx = xr_resolve_home(g_ed->sidecar, *len, have, kind, gb_get_species_dex(have));
+  unsigned cn = 0;   /* B547: the winning chunk is in g_ed->sidecar, `path` names it */
+  int idx = xr_chain_resolve_home(key, have, kind, gb_get_species_dex(have), g_ed->sidecar, GBSC_FILE_MAX, len, path, &cn);
   if (idx < 0 || !gbsc_get(g_ed->sidecar, *len, idx, e)) return -1;
   return idx;
 }
@@ -4037,8 +4038,7 @@ BankDownResult gb_bank_down_gen3(BoxSource* src, int dst_box, int dst_cell,
     boxoam_resume();
     if (idx < 0) return BANK_DOWN_REFUSED;
 
-    (void)xd_chunk;   /* B547 L1b: app_xfer_pending_set(key, xd_chunk, idx) once the pending record carries its chunk */
-    app_xfer_pending_set(xr_key_g3(out80), (int16_t)idx);                   /* decision 9 */
+    app_xfer_pending_set(xr_key_g3(out80), xd_chunk, idx);                  /* decision 9 (B547: the chunk the entry landed in) */
     log_line("gen12: down->gen3 box %d slot %d: pending, %s", dst_box, dst_cell, path);
   } else {
     log_line("gen12: down->gen3 box %d slot %d: copy cell, no ledger entry", dst_box, dst_cell);
@@ -4383,11 +4383,12 @@ gb_bridge_unfinished(uint64_t key, const uint8_t cell80[80], int dst_box, bool* 
   uint32_t len = 0;
   char path[GBSC_PATH_MAX];
   GbscEntry e;
-  SfStatus rst = xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, path);
-  if (rst == SF_ERR_OPEN) { if (!gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0; }
-  else if (rst != SF_OK) return 1;   /* SF_ERR_READ etc.: xfer_down_write refuses it */
-  if (gbsc_count(g_ed->sidecar, len) < 0) return 1;
-  int old = gbsc_find_by_key(g_ed->sidecar, len, cell80);
+  unsigned cn = 0;
+  if (!xr_chunk_present(key, 0)) {   /* B547: the primary is absent: heal it (as above) before the chain walk */
+    if (!xr_chunk_path(path, key, 0) || !gb_ledger_absent_heal(path, key, g_ed->sidecar, &len)) return 0;
+  }
+  /* B547: first match over the whole chain; a read error in a chunk is skipped (xfer_down_write refuses it later) */
+  int old = xr_chain_find_cell(key, cell80, XR_CHAIN_ALL, g_ed->sidecar, GBSC_FILE_MAX, &len, path, &cn);
   if (old < 0 || !gbsc_get(g_ed->sidecar, len, old, &e)) return 1;
   if (e.state == XR_STATE_CLAIMED) {
     int b = -1, s = -1;
@@ -4912,10 +4913,8 @@ gb_bridge_mark_restored(const GbEditMon* now) {
   uint64_t key = gbsc_key(now->gen, gb_get_otid(now), dv4, now->otname);
   uint32_t len = 0;
   char path[GBSC_PATH_MAX];
-  if (xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, path) != SF_OK || gbsc_count(g_ed->sidecar, len) < 0) {
-    log_line("gen12: bridge restore: mark: ledger re-open failed"); return;
-  }
-  int idx = xr_resolve_home(g_ed->sidecar, len, now, XR_KIND_NATIVE_HOME, gb_get_species_dex(now));
+  unsigned cn = 0;   /* B547: the winning chunk is in g_ed->sidecar and `path` names it */
+  int idx = xr_chain_resolve_home(key, now, XR_KIND_NATIVE_HOME, gb_get_species_dex(now), g_ed->sidecar, GBSC_FILE_MAX, &len, path, &cn);
   if (idx < 0 || gbsc_set_state(g_ed->sidecar, len, idx, XR_STATE_RESTORED) != 0) {
     log_line("gen12: bridge restore: mark: entry vanished / set_state failed"); return;
   }
@@ -4956,7 +4955,7 @@ gb_bridge_restore_up(int dst_box, const uint8_t cell80[80]) {
   uint64_t key = gbsc_key(mon.gen, gb_get_otid(&mon), dv4, mon.otname);
 
   uint32_t len = 0;
-  SfStatus rst = xr_open(key, g_ed->sidecar, GBSC_FILE_MAX, &len, NULL);
+  SfStatus rst = xr_chunk_open(key, 0, g_ed->sidecar, GBSC_FILE_MAX, &len, NULL);   /* B547: the primary first */
   if (rst == SF_ERR_OPEN) return 0;                 /* no ledger entry -- an ordinary native cell */
   if (rst != SF_OK || gbsc_count(g_ed->sidecar, len) < 0) {
     log_line("gen12: bridge restore: ledger open/validate failed (%s)", sf_status_str(rst));
@@ -4965,8 +4964,8 @@ gb_bridge_restore_up(int dst_box, const uint8_t cell80[80]) {
     boxoam_resume();
     return -2;
   }
-  int found = xr_resolve_home(g_ed->sidecar, len, &mon, XR_KIND_NATIVE_HOME, gb_get_species_dex(&mon));
-  if (found < 0) return 0;                          /* no NATIVE_HOME entry for this mon */
+  int found = xr_chain_resolve_home(key, &mon, XR_KIND_NATIVE_HOME, gb_get_species_dex(&mon), g_ed->sidecar, GBSC_FILE_MAX, &len, NULL, NULL);
+  if (found < 0) return 0;                          /* no NATIVE_HOME entry for this mon (the buffer holds the winning chunk) */
   GbscEntry e;
   if (!gbsc_get(g_ed->sidecar, len, found, &e) || e.direction != XR_DIR_ABROAD_GB) return 0;
   GbEditMon home; BcMeta hmeta;

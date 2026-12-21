@@ -2366,6 +2366,7 @@ bool app_gen3_pc_live(void) { return xg_pc_live(g_vinfo.valid, app_arena_held())
  * spend one byte of EWRAM). 0/-1 == none pending. */
 static uint64_t g_xd_key;
 static int16_t  g_xd_idx = -1;
+static uint8_t  g_xd_chunk;   /* B547: the chain file (0 = primary, 1..255 = more/<KEY>.NN.pds) holding entry g_xd_idx */
 /* #284: 1 byte (plain .bss/IWRAM, no EWRAM): the pending entry is a G3_HOME one (a Gen-3-target restore,
  * gb_g3home_restore_up) rather than a NATIVE_HOME conversion. Cleared by every set/drop. */
 static bool     g_xd_g3home;
@@ -2380,9 +2381,10 @@ bool app_xfer_pending(void) { return g_xd_key != 0 && g_xd_idx >= 0; }
  * a caller can tell the two apart before offering SAVE NOW? at all. */
 bool app_xfer_pending_is(uint64_t key) { return g_xd_key == key && g_xd_idx >= 0; }
 
-void app_xfer_pending_set(uint64_t key, int idx) {
+void app_xfer_pending_set(uint64_t key, unsigned chunk, int idx) {
   app_journal_cross();                 /* a transfer ledger entry now depends on the PC write that follows */
   g_xd_key = key;
+  g_xd_chunk = (uint8_t)chunk;
   g_xd_idx = (int16_t)idx;
   g_xd_g3home = false;
 }
@@ -2391,7 +2393,7 @@ void app_xfer_pending_set(uint64_t key, int idx) {
 void app_xfer_pending_mark_g3home(void) { g_xd_g3home = app_xfer_pending(); }
 bool app_xfer_pending_is_g3home(void)   { return g_xd_g3home && app_xfer_pending(); }
 
-void app_xfer_pending_drop(void) { g_xd_key = 0; g_xd_idx = -1; g_xd_g3home = false; }
+void app_xfer_pending_drop(void) { g_xd_key = 0; g_xd_idx = -1; g_xd_chunk = 0; g_xd_g3home = false; }
 
 /* BACKLOG #391(a): "BANK NOT FULLY UPDATED" -- singular/plural ("1 Pokemon is" / "N Pokemon are"). One helper for both
  * exit/save-now call sites so the wording cannot drift between them. */
@@ -2410,55 +2412,25 @@ static void __attribute__((noinline)) app_flushfail_msg(int kept) {
 bool __attribute__((noinline)) app_xfer_promote(void) {
   if (!app_xfer_pending()) return false;
   app_journal_cross();
-  char path[GBSC_PATH_MAX];
-  (void)xr_path_for_key(path, g_xd_key);
   uint8_t s_promote_buf[GBSC_FILE_MAX];   /* stack-local, this call's own frame -- no new static */
-  uint32_t len = 0;
-  if (sf_read_full(path, s_promote_buf, GBSC_FILE_MAX, &len) != SF_OK) {
-    log_line("xfer: promote: could not re-read %s", path);
-    return false;
-  }
-  GbscEntry e;
-  /* BACKLOG #280: the pending slot may instead hold a G3_HOME entry a Gen-3-target drop
-   * restored from (gb_g3home_restore_up): the PC save is verified, so the entry is CONSUMED
-   * now -- removed, the file unlinked when it was the last one (gb_release_g3home's old
-   * semantics, design 2.5). A failed write keeps the key so a later save retries. */
-  if (gbsc_get(s_promote_buf, len, g_xd_idx, &e) && e.kind == XR_KIND_G3_HOME &&
-      (e.state == XR_STATE_NONE || e.state == XR_STATE_PENDING)) {
-    if (gbsc_remove(s_promote_buf, &len, g_xd_idx) != 0) {
-      log_line("xfer: promote: g3home consume: remove failed in %s", path);
-      return false;
-    }
-    rmbl_pause();
-    SfStatus cst = xr_ledger_store(path, s_promote_buf, len);   /* B547: an emptied non-last file stays as an 18 B file */
-    rmbl_resume();
-    if (cst != SF_OK) { log_line("xfer: promote: g3home consume failed for %s", path); return false; }
-    app_xv_cache_invalidate();
-    app_xfer_pending_drop();
-    return true;
-  }
-  if (!gbsc_get(s_promote_buf, len, g_xd_idx, &e) ||
-      e.kind != XR_KIND_NATIVE_HOME || e.direction != XR_DIR_ABROAD_G3 ||
-      e.state != XR_STATE_PENDING) {
-    log_line("xfer: promote: entry %d in %s no longer matches -- giving up", (int)g_xd_idx, path);
-    app_xfer_pending_drop();
-    return false;
-  }
-  /* BACKLOG #215(c): gbsc_set_state flips the state byte (and its crc16) in place
-   * -- no remove/re-add, so the entry keeps its own index. Was ~previously~ the
-   * same remove-mutate-re-add idiom app_xfer_pid_rekey's neighbours still use;
-   * this is the one shipped caller gbsc_set_state was missing (BACKLOG #215). */
-  if (gbsc_set_state(s_promote_buf, len, g_xd_idx, XR_STATE_CLAIMED) != 0) {
-    log_line("xfer: promote: set_state failed in %s", path);
-    return false;
-  }
+  /* BACKLOG #280: the pending slot may instead hold a G3_HOME entry a Gen-3-target drop restored from
+   * (gb_g3home_restore_up): the PC save is verified, so the entry is CONSUMED now. A failed write keeps the key so a
+   * later save retries. B547: the file work (which chunk, consume vs claim, the identity re-check) is xr_chain_promote. */
   rmbl_pause();
-  SfStatus wst = sf_write_verified(path, s_promote_buf, len);
+  XrPromote pr = xr_chain_promote(g_xd_key, g_xd_chunk, g_xd_idx, s_promote_buf, GBSC_FILE_MAX);
   rmbl_resume();
-  if (wst != SF_OK) { log_line("xfer: promote: rewrite failed for %s", path); return false; }
-  app_xv_cache_invalidate();   /* BACKLOG #213: a ledger write -- the next lookup must re-verify */
-  app_xfer_pending_drop();
-  return true;
+  switch (pr) {
+    case XRP_CONSUMED:
+    case XRP_CLAIMED:
+      app_xv_cache_invalidate();   /* BACKLOG #213: a ledger write -- the next lookup must re-verify */
+      app_xfer_pending_drop();
+      return true;
+    case XRP_MISMATCH:
+      app_xfer_pending_drop();
+      return false;
+    default:                       /* XRP_READ_FAIL / XRP_FAIL: the entry stays PENDING, fail-safe (S11.8) */
+      return false;
+  }
 }
 
 /* BACKLOG #175 (S150-8d): run the ONE verified commit that promotes a pending
@@ -2523,7 +2495,7 @@ bool app_xfer_save_now(void) {
 void __attribute__((noinline)) app_xfer_pending_undo(void) {
   if (!app_xfer_pending()) return;
   char path[GBSC_PATH_MAX];
-  (void)xr_path_for_key(path, g_xd_key);
+  (void)xr_chunk_path(path, g_xd_key, g_xd_chunk);   /* B547: the chain file the entry landed in */
   uint8_t s_promote_buf[GBSC_FILE_MAX];   /* stack-local -- no new static */
   uint32_t len = 0;
   if (sf_read_full(path, s_promote_buf, GBSC_FILE_MAX, &len) != SF_OK) {
@@ -2977,19 +2949,18 @@ static bool __attribute__((noinline)) app_xfer_pid_guard(const uint8_t* old_rec,
 static void __attribute__((noinline)) app_xfer_pid_rekey(const XferRekeyPlan* plan) {
   if (!plan->needs_rekey) return;
 
+  /* B547: the file work is xr_chain_rekey -- the whole chain (primary + more/ chunks) moves, each copy carrying the NEW key
+   * in its header (BACKLOG #384: the TRANSFERS screen matches rows by the header key), the old files unlinked only after
+   * every copy verified. Both keys are the files' own names (the only place both callers already have them). */
   uint8_t buf[GBSC_FILE_MAX];
-  uint32_t len = 0;
-  bool ok = sf_read_full(plan->old_path, buf, sizeof buf, &len) == SF_OK;
-  /* BACKLOG #384: the copy must carry the NEW key in its header (bytes 8..15 + crc16) -- the TRANSFERS screen
-   * matches rows by the header key, so a verbatim copy under the new NAME read "not linked" forever. The key
-   * is the new file's own name (the only place both callers already have it); written BEFORE the verified
-   * write, so the new file is complete when it first exists and the old name goes only after it verified. */
-  uint64_t new_key = 0;
-  if (ok) ok = gbsc_key_from_path(plan->new_path, &new_key) && gbsc_set_file_key(buf, len, new_key) == 0 &&
-               gbsc_file_key(buf, len) == new_key;
-  if (ok) ok = sf_write_verified(plan->new_path, buf, len) == SF_OK;
-  if (ok) app_xv_cache_invalidate();   /* BACKLOG #213: new_path now holds this key's ledger */
-  if (ok) ok = xh_unlink_ledger(plan->old_path) == FR_OK;
+  uint64_t old_key = 0, new_key = 0;
+  bool ok = gbsc_key_from_path(plan->old_path, &old_key) && gbsc_key_from_path(plan->new_path, &new_key);
+  if (ok) {
+    rmbl_pause();
+    ok = xr_chain_rekey(old_key, new_key, buf, sizeof buf);
+    rmbl_resume();
+    app_xv_cache_invalidate();   /* BACKLOG #213: the new key's ledger now exists (or the old one is back as it was) */
+  }
 
   if (!ok) {
     log_line("xfer: rekey failed, old key kept (%s -> %s)", plan->old_path, plan->new_path);
@@ -4766,10 +4737,13 @@ bool app_xfer_merge_screen(const XrMergeReport* rep, uint8_t dir, uint8_t* accep
  * `out80`/`rep`/`*idx` and returns true. On any refusal, sets `*handled` per
  * app_paste_gb_merge's own out-param contract (true = caller returns this function's
  * return value; false = fall through to the converted-copy path) and returns false. */
-static bool app_paste_gb_lookup(uint8_t* buf, uint32_t* len, const char* path,
+static bool app_paste_gb_lookup(uint8_t* buf, uint32_t* len, uint64_t key, char* path,
                                 uint8_t out80[80], GbscMergeReport* rep, int* idx,
                                 bool* handled) {
-  SfStatus rst = sf_read_full(path, buf, GBSC_FILE_MAX, len);
+  /* B547: `path` is an OUT here -- the chain file that holds the entry (primary or more/<KEY>.NN.pds); the commit half
+   * removes the entry from, and stores, that same file. The primary is read first for the old open/corrupt answers. */
+  path[0] = 0;
+  SfStatus rst = xr_chunk_open(key, 0, buf, GBSC_FILE_MAX, len, path);
   if (rst == SF_ERR_OPEN) {                    /* no such file: never transferred down */
     *handled = false;
     msg_wait(PDNA_SIDECAR_NONE_TITLE, UI_OK, PDNA_SIDECAR_NONE_L1, 0);
@@ -4793,35 +4767,14 @@ static bool app_paste_gb_lookup(uint8_t* buf, uint32_t* len, const char* path,
     return false;
   }
 
-  /* S5-B review fix #7: two same-OT mons with identical dv4 (all-31 IVs are common)
-   * collide on the fingerprint -- gbsc_key() deliberately excludes species (S5-A
-   * design, so a Game Boy evolution still finds its sidecar), so a plain first-match
-   * can hand back the WRONG original for a species the clipboard's GB record no
-   * longer agrees with. Two passes over gbsc_find()'s own `start` walk, bounded by
-   * GBSC_MAX_ENTRIES (golden rule 2): prefer the candidate whose species_written
-   * equals the GB record's CURRENT dex number (unevolved since the transfer, the
-   * common case); fall back to the first match at all (an evolution, whose species is
-   * now EXPECTED to differ from species_written by design). */
-  uint16_t nowdex = gb_get_species_dex(&g_clip.gb);
-  int first = -1, species_match = -1, start = 0;
-  for (int guard = 0; guard <= GBSC_MAX_ENTRIES; guard++) {
-    /* include_claimed=true: a claimed entry (its Gen-3 original already released by
-     * gb_reconcile_on_load) must still serve the merge up -- see gb_sidecar.h.
-     * want_kind=XR_KIND_G3_HOME (BACKLOG #150 S150-6): the merge UP restores a
-     * Gen-3 original from a GB-side entry; a native cell (XR_KIND_NATIVE_HOME) must
-     * never reach gbsc_merge_up -- gbsc_merge_up's own native refusal is belt, this
-     * filter is an earlier braces (G-H6). */
-    int i = gbsc_find(buf, *len, &g_clip.gb, start, true, XR_KIND_G3_HOME);
-    if (i < 0) break;
-    if (first < 0) first = i;
-    GbscEntry cand;
-    if (gbsc_get(buf, *len, i, &cand) && cand.species_written == nowdex) {
-      species_match = i;
-      break;
-    }
-    start = i + 1;
-  }
-  int found = (species_match >= 0) ? species_match : first;
+  /* S5-B review fix #7: two same-OT mons with identical dv4 (all-31 IVs are common) collide on the fingerprint --
+   * gbsc_key() deliberately excludes species (S5-A design, so a Game Boy evolution still finds its sidecar), so a
+   * plain first match can hand back the WRONG original. The one rule (prefer the entry whose species_written equals
+   * the GB record's CURRENT dex number, else the first match; claimed entries serve too; want_kind = G3_HOME so a
+   * native cell never reaches gbsc_merge_up, G-H6's earlier braces) is xr_resolve_home, and B547 runs it over the
+   * whole chain of files (xr_chain_resolve_home): buf/len/path then hold the winning chunk. */
+  int found = xr_chain_resolve_home(key, &g_clip.gb, XR_KIND_G3_HOME, gb_get_species_dex(&g_clip.gb),
+                                    buf, GBSC_FILE_MAX, len, path, NULL);
   if (found < 0) {
     *handled = false;
     msg_wait(PDNA_SIDECAR_NONE_TITLE, UI_OK, PDNA_SIDECAR_NONE_L1, 0);
@@ -4961,24 +4914,14 @@ app_paste_gb_merge(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t* blo
     gb_get_dv(&g_clip.gb, GB_SPE), gb_get_dv(&g_clip.gb, GB_SPC)
   };
   uint64_t key = gbsc_key(g_clip.gb.gen, gb_get_otid(&g_clip.gb), dv4, g_clip.gb.otname);
-  char path[GBSC_PATH_MAX];
-  path[0] = 0;   /* xr_path_for_key leaves `out` untouched on its own bad-arg/too-long
-                  * refusal (never expected at GBSC_PATH_MAX in practice); an empty
-                  * path then fails sf_read_full cleanly (SF_ERR_OPEN) instead of
-                  * reading an uninitialized buffer as a filename. */
-  /* BACKLOG #150 S150-6, site 4: the bool is otherwise ignored -- when neither xfer
-   * nor sidecar holds this key, xr_path_for_key still resolves `path` to a real
-   * path (the xfer one), and app_paste_gb_lookup's own sf_read_full below already
-   * turns that "nothing on the card" case into SF_ERR_OPEN -> PDNA_SIDECAR_NONE_TITLE,
-   * exactly as it did when gbsc_path() could only ever point at sidecar. */
-  (void)xr_path_for_key(path, key);
+  char path[GBSC_PATH_MAX];   /* filled by the lookup: the chain file holding the entry */
 
   uint8_t buf[GBSC_FILE_MAX];
   uint32_t len = 0;
   uint8_t probe80[80];   /* BACKLOG #150 S150-9 decision 7: discarded after the screen -- see app_paste_gb_commit */
   GbscMergeReport rep;
   int idx = -1;
-  if (!app_paste_gb_lookup(buf, &len, path, probe80, &rep, &idx, handled)) return false;
+  if (!app_paste_gb_lookup(buf, &len, key, path, probe80, &rep, &idx, handled)) return false;
 
   return app_paste_gb_commit(buf, &len, path, idx, probe80, rec, is_party, commit, block, &rep);
 }
@@ -6558,10 +6501,11 @@ static int __attribute__((noinline)) g3orig_load(const uint8_t* rec, bool native
   uint8_t buf[GBSC_FILE_MAX];
   uint32_t len = 0;
   GbscEntry e;
-  SfStatus rst = xr_open(g3orig_key(&mon), buf, sizeof buf, &len, NULL);
+  const uint64_t key = g3orig_key(&mon);
+  SfStatus rst = xr_chunk_open(key, 0, buf, sizeof buf, &len, NULL);   /* B547: the primary first, then the chain */
   if (rst == SF_ERR_OPEN) return 0;
   if (rst != SF_OK || gbsc_count(buf, len) < 0) { log_line("g3orig: ledger open/validate failed (%s)", sf_status_str(rst)); return -1; }
-  int f = xr_resolve_home(buf, len, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon));
+  int f = xr_chain_resolve_home(key, &mon, XR_KIND_G3_HOME, gb_get_species_dex(&mon), buf, sizeof buf, &len, NULL, NULL);
   if (f < 0 || !gbsc_get(buf, len, f, &e)) return 0;
   if (e.state != XR_STATE_NONE && e.state != XR_STATE_PENDING) return 0;
   memcpy(out80, e.original80, 80);
@@ -12589,6 +12533,13 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     if (!rec) { failed++; continue; }
     XferRekeyPlan plan; memset(&plan, 0, sizeof plan);
     gb_recon_path(plan.old_path, rb->names[h->file_idx]);
+    /* B547: a row whose chain already moved earlier this pass (another row of the same key) has no file left: skip it,
+     * counted neither rekeyed nor failed -- before the duplicate check, which would otherwise see the NEW key's chain */
+    FILINFO fno;
+    if (f_stat(plan.old_path, &fno) != FR_OK) {
+      log_line("xfer: reconcile: row %d RE-KEY skipped, %s is gone", i, plan.old_path);
+      continue;
+    }
     uint64_t new_key = xr_key_g3(rec);
     if (xr_path_for_key(plan.new_path, new_key)) {
       failed++;
@@ -12599,7 +12550,6 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     }
     plan.needs_rekey = true;
     app_xfer_pid_rekey(&plan);
-    FILINFO fno;
     if (f_stat(plan.old_path, &fno) == FR_OK) { failed++; log_line("xfer: reconcile: row %d RE-KEY failed", i); }
     else {
       rekeyed++;
