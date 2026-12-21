@@ -21,7 +21,7 @@ legality*.
 
 ## Status
 
-**v4.0.0 — a large release, still not signed off on a real cartridge.** Three separate lists, so
+**v3.1.0 — a feature release, still not signed off on a real cartridge.** Three separate lists, so
 nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
@@ -32,7 +32,7 @@ nothing is claimed twice:
   Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
-- No cartridge session has happened since v3.0.0, so nothing new in v4.0.0 has run on a cart.
+- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0 has run on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
@@ -41,7 +41,7 @@ nothing is claimed twice:
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
   game accepts them (176 cases).
-- This covers everything new in v4.0.0: map lists and their flag toggles, the Game Boy map
+- This covers everything new in v3.1.0: map lists and their flag toggles, the Game Boy map
   screens, undo mode, status conditions, the glove, the Mirage day finder, the Day-Care growth
   panel, the museum painting fix, Hall of Fame editing, the unified file browser and the
   Bank/ledger hardening.
@@ -60,7 +60,7 @@ nothing is claimed twice:
 - rumble settings surviving a reboot;
 - how fast the art-free build is on a real card, which the emulator cannot measure.
 
-Treat v4.0.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Treat v3.1.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
 anything.** PokeDNA takes an immutable backup itself and keeps an undo journal, but keep your own
 copy too.
 
@@ -332,7 +332,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v4.0.0 has not been signed off on a cartridge.
+- The lists under *Status*: v3.1.0 has not been signed off on a cartridge.
 - Legality checking is structural — it catches impossible encounters, levels, moves and items, not
   every subtle case a trade checker would.
 - History shows the current branch only; undo and redo take about a second each in the emulator.

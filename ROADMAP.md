@@ -1,12 +1,12 @@
 # PokeDNA — Roadmap & Known Issues
 
-The running list of what's planned and what's currently rough. PokeDNA is at **v4.0.0** and
+The running list of what's planned and what's currently rough. PokeDNA is at **v3.1.0** and
 actively developed; this is an honest backlog, not a promise of dates or order. If something here
 matters to you, feel free to open an issue or a PR.
 
 ## Known issues / current bugs
 
-- **v3.0.0 and v4.0.0 have not been signed off on a cartridge yet.** The README's *Status* lists
+- **v3.0.0 and v3.1.0 have not been signed off on a cartridge yet.** The README's *Status* lists
   what has never run on an EZ-Flash Omega DE; the hardware queue is being worked through.
 - **History shows the current branch only**, and undo/redo take about a second per press in the
   emulator; the cartridge number decides whether that needs work.
@@ -14,7 +14,7 @@ matters to you, feel free to open an issue or a PR.
   on its next load (same trainer identity, same journal key).
 - **A card that fails inside a rename** can cross-link a file and its `.tmp`; a failed backup
   when the backup shelf is full can overwrite the oldest good backup. Both are being hardened.
-- **Day-Care take-out** now shows what the Pokémon learned while boarded and lets you pick (v4.0.0, emulator-tested only); Gen 1/2 need your ROM on the card for the learnset.
+- **Day-Care take-out** now shows what the Pokémon learned while boarded and lets you pick (v3.1.0, emulator-tested only); Gen 1/2 need your ROM on the card for the learnset.
 - **Big builds can fail to load from SD on some cards.** This is a *copy* problem, not a size
   ceiling. If the flashcart hangs at "Load game", re-copy the `.gba` and eject the card safely.
 - **NIDORAN♀/♂ display as `NIDORAN?`.** The gender symbols have no glyph in the 5×7 face; the
@@ -30,7 +30,7 @@ matters to you, feel free to open an issue or a PR.
   open and edit natively, and Pokémon travel both ways through the Bank with an exact round trip.
 - **More editable flags & counters** — keep expanding the curated set.
 - **Off-map places** (Sky Pillar and friends) are rect-only today, so the map cursor can't select
-  them. (Mirage Island is done: written as an RNG pre-image, with a day finder in v4.0.0.)
+  them. (Mirage Island is done: written as an RNG pre-image, with a day finder in v3.1.0.)
 
 ## Planned — graphics & UI
 
@@ -57,7 +57,7 @@ matters to you, feel free to open an issue or a PR.
 - Anything touching the SD card, the RTC, or a destructive save operation is not done until it has
   been run on real hardware. The emulator does not model the flashcart's SD path.
 
-## Shipped in v4.0.0
+## Shipped in v3.1.0
 
 Map lists of every item, trainer and person with flag toggles (Gen 3 and Gen 1/2) and Game Boy map screens; **undo mode**; **status conditions** shown and editable; the drawn **glove**; the Mirage **day finder**; the optional on-cart **fuse** writer; Day-Care growth panel; museum painting fix; Game Boy Hall of Fame editing and bag add-item; and a round of Bank, ledger and torn-write hardening. See CHANGELOG.md.
 

@@ -2,7 +2,7 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
-## v4.0.0 — Map lists, Game Boy maps, undo mode, status conditions, hardening (2026-12-21)
+## v3.1.0 — Map lists, Game Boy maps, undo mode, status conditions, hardening (2026-12-21)
 
 **Hardware status: no new cartridge sign-off since v3.0.0.** The last session on a real EZ-Flash
 Omega DE was 2026-09-29 (a Yellow save: ROM registration and art extraction, creating and editing
