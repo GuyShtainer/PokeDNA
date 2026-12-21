@@ -3,8 +3,8 @@
 # Copyright (C) 2026 Guy Shtainer
 """b536_sd_vsd.py -- B536 lane b536-sd: cart rows GBROM-1/2 and ZD-1 (b)-(d) proven on the virtual SD.
 
-Vehicle: delta-artless + tools/perf_vsd/regsd_vehicle.patch (EMU_REGSD; the patch needs a hand refresh on this tree,
-see the lane report) under the VSD harness (a real FAT16 image served to the unchanged app code).
+Vehicle: delta-artless + tools/perf_vsd/regsd_vehicle.patch (EMU_REGSD; committed, `git apply` it on a clean tree; tests/host_regsd_patch_test.py keeps it applying)
+under the VSD harness (a real FAT16 image served to the unchanged app code).
 
   yellow   GBROM-1: Settings > Game ROM > Gen 1 ROM > Yellow.gb registers to the end (no abort, per-pass log lines)
   crystal  GBROM-2: Settings > Game ROM > Gen 2 ROM > Crystal.gbc registers to the end (same checks)
