@@ -89,9 +89,11 @@ def main():
           "(g) the picker starts on the stored game, else the name's game, else I DON'T KNOW (row 3)")
     check("gb_pick_origin_rows(names, vals, 4, sel)" in pk and "gb_pick_origin_rows(names, vals, n, sel)" in squash(body("gb_pick_origin", tg)),
           "the transfer picker and the map picker share one draw/key loop")
+    i0 = squash(body("gbmap1_info", t))
     w = squash(body("gbmap_want", t))
     check("return (g == 1 || g == 2) ? GBRT_RED_BLUE : GBRT_GEN1_ANY;" in w, "(e) the SD want maps 0 / -1 to GBRT_GEN1_ANY")
-    check("if (fused) return (g == 3) ? GBRT_YELLOW : GBRT_RED_BLUE;" in w and w.find("if (fused)") < w.find("GBRT_GEN1_ANY"), "the fused want never returns GEN1_ANY")
+    check("if (fused) return (g == 3) ? GBRT_YELLOW : (g == 0) ? GBRT_GEN1_ANY : GBRT_RED_BLUE;" in w, "(B) the fused want returns GEN1_ANY only for a stored 0 (I don't know); never asked = the image's game")
+    check("cls == GB1RC_OK && rom.fused && gb12_game_get() < 0) siprintf(out->game_line, \"%s\", PDNA_GBINFO_GAME_BUILTIN)" in i0 and "#define PDNA_GBINFO_GAME_BUILTIN" in (SRC / "pdna_layout.h").read_text(), "(B) a fused OK map never asked says the game is the built-in ROM's")
     o = squash(body("gbmap_rom_open", t))
     check("want = gbmap_want(s, false);" in o and "fwant = gbmap_want(s, true);" in o and "fused_gb_slice_read, &t, fwant)" in o and "gbmap_rom_read, r, want)" in o,
           "each arm is classified against its own want")
@@ -113,7 +115,7 @@ def main():
     check("KEY_SELECT" in pi and "if (in->game) return GBMAPINFO_GAME;" in pi and "in->game ? PDNA_GBINFO_FOOT_GAME : PDNA_GBINFO_FOOT" in pi,
           "the page waits on SELECT, returns GAME only when offered, and shows the SEL footer only then")
     lay = (SRC / "pdna_layout.h").read_text()
-    for nm in ("PDNA_GBMAP1_INFO_UNSET", "PDNA_GBINFO_GAME_UNSET"):
+    for nm in ("PDNA_GBINFO_GAME_BUILTIN", "PDNA_GBINFO_GAME_UNSET"):
         mm = re.search(r'#define ' + nm + r'\s+"([^"]*)"', lay)
         check(mm is not None and len(mm.group(1)) <= 29, f"{nm} fits one info row (<= 29 chars)")
     check("gb_pick_origin_default" not in pk, "the map picker never calls gb_pick_origin_default (it reads g_ed)")
@@ -132,6 +134,7 @@ MUT_GBMAP = {
     "c-prompt-runs-when-fused-ok": ("    if (fused_gb_rom(PDNA_GEN1, &t.base, &t.size) &&\n        gb_romtitle_gen1_class(fused_gb_slice_read, &t, gbmap_want(s, true)) == GB1RC_OK) return;\n", ""),
     "d-prompt-runs-for-yellow": ("if (!s || gbmap1_is_yellow(s)) return;", "if (!s) return;"),
     "b-cancel-stores": ("  if (v < 0) return;\n  (void)gb12_game_set", "  if (v < 0) v = 0;\n  (void)gb12_game_set"),
+    "k-fused-ignores-dont-know": ("(g == 0) ? GBRT_GEN1_ANY : GBRT_RED_BLUE;   /* never asked", "GBRT_RED_BLUE;   /* never asked"),
     "e-sd-want-red-blue": ("return (g == 1 || g == 2) ? GBRT_RED_BLUE : GBRT_GEN1_ANY;", "return GBRT_RED_BLUE;"),
 }
 MUT_GEN12 = {

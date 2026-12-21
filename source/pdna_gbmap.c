@@ -94,7 +94,7 @@ static void gbmap_rom_close(GbmapRom* r) {
 
 /* B542a/b: the title family the open save wants, per arm. The detector says Yellow -> YELLOW on both. Otherwise the SD arm
  * follows the player's answer (gb12_game_get): 1/2 Red/Blue, 3 Yellow, "I don't know" or never asked = GBRT_GEN1_ANY (every
- * Gen-1 ROM is view-only). The fused arm was chosen by whoever built the image: Red/Blue unless a stored 3 says Yellow. A
+ * Gen-1 ROM is view-only). The fused arm was chosen by whoever built the image: Red/Blue unless a stored 3 says Yellow; a stored 0 ("I don't know") is view-only there too. A
  * failed want read is Red/Blue, so a Yellow ROM lands in RO, never OK. */
 static GbRomTitleWant gbmap_want(GbSession* s, bool fused) {
   GbRomTitleWant want = GBRT_RED_BLUE;
@@ -102,7 +102,7 @@ static GbRomTitleWant gbmap_want(GbSession* s, bool fused) {
   if (!gb12_rom_want(s, &want)) want = GBRT_RED_BLUE;
   if (want == GBRT_YELLOW) return GBRT_YELLOW;
   g = gb12_game_get();
-  if (fused) return (g == 3) ? GBRT_YELLOW : GBRT_RED_BLUE;
+  if (fused) return (g == 3) ? GBRT_YELLOW : (g == 0) ? GBRT_GEN1_ANY : GBRT_RED_BLUE;   /* never asked: the image's game; "I don't know": view only */
   if (g == 3) return GBRT_YELLOW;
   return (g == 1 || g == 2) ? GBRT_RED_BLUE : GBRT_GEN1_ANY;
 }
@@ -1820,6 +1820,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
     else out->err = PDNA_GBMAP1_INFO_WRONG;
     if (cls == GB1RC_RO) out->note = gbmap1_unset(s) ? PDNA_GBMAP1_INFO_UNSET : PDNA_GBMAP1_RO_NOTE;
     if (!rom.fused) gbmap_base_name(rom.path, out->rom, (int)sizeof out->rom);   /* a fused ROM has no file name to show */
+    if (cls == GB1RC_OK && rom.fused && gb12_game_get() < 0) siprintf(out->game_line, "%s", PDNA_GBINFO_GAME_BUILTIN);   /* never asked: the image's own game */
   }
   if (rom_ok) {
     out->maps = g.num_maps;
