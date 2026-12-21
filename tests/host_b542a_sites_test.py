@@ -64,7 +64,7 @@ def main():
     g = squash(body("pdna_gbmap_gen1", t))
     check("pick.ro_rom ? (gbmap1_unset(s) ? PDNA_GBMAP1_RO_UNSET_WHY : PDNA_GBMAP1_RO_ROM_WHY)" in g, "the deny body for a RO ROM is PDNA_GBMAP1_RO_ROM_WHY")
     i = squash(body("gbmap1_info", t))
-    check("out->err = PDNA_GBMAP1_INFO_WRONG" in i and "out->note = gbmap1_unset(s) ? PDNA_GBMAP1_INFO_UNSET : PDNA_GBMAP1_RO_NOTE" in i,
+    check("out->err = PDNA_GBMAP1_INFO_WRONG" in i and "if (cls == GB1RC_RO && !gbmap1_unset(s)) out->note = PDNA_GBMAP1_RO_NOTE;" in i,
           "gbmap1_info: WRONG sets err, RO sets the note")
     lay = (SRC / "pdna_layout.h").read_text()
     mm = re.search(r'#define PDNA_GBMAP1_INFO_WRONG "([^"]*)"', lay)

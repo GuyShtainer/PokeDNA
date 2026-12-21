@@ -3122,9 +3122,9 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_GB1GAME_VIEW_L2    "SEL on the map page sets the game."
 #define PDNA_GBINFO_GAME_FMT    "Game: %s"
 #define PDNA_GBINFO_GAME_UNSET  "Game: not set (view only)"
+#define PDNA_GBINFO_GAME_BUILTIN "Game: same as built-in ROM"
 #define PDNA_GBINFO_FOOT_GAME   "A view map  SEL game"
 #define PDNA_GBMAP1_RO_UNSET_WHY "View only: set the game with SEL."
-#define PDNA_GBMAP1_INFO_UNSET  "Game not set: view only."
 /* B548-C: the RELATED FLAGS dialog (Gen-1 story trainer flip). Each line <= PDNA_ML_DLG_COLS (28) glyphs, drawn at 208 px. */
 #define PDNA_ML_DLG_REL_T       "RELATED FLAGS"
 #define PDNA_ML_DLG_REL_YES     "A all   B only this one"

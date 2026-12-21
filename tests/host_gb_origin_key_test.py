@@ -284,6 +284,13 @@ def main() -> int:
     check(decide(GB_GEN1, fp_a, encode_og(BC_ORIGIN_RED, fp_a)) == "ANSWERED",
           "Gen-1 answered with RED by the map is never re-asked by the transfer")
 
+    # Scenario 8 (B542 fix A): the map's answer file is 6 bytes (byte 5 = 0x4D). The transfer reads only 5 (sf_read_full
+    # stops at its cap), so a 6-byte map file is ANSWERED by the transfer.
+    check(decide(GB_GEN1, fp_a, (encode_og(BC_ORIGIN_YELLOW, fp_a) + b"M")[:5]) == "ANSWERED",
+          "a 6-byte map file is ANSWERED by the transfer (it reads the first 5 bytes)")
+    check(re.search(r"uint8_t buf\[5\]; uint32_t len = 0;\s*if \(sf_read_full\(path, buf, sizeof buf, &len\) == SF_OK && len >= 5\)", text) is not None,
+          "the transfer's gb_origin_for_save reads exactly 5 bytes (a longer map file still answers)")
+
     if FAILS:
         print(f"host_gb_origin_key_test: {len(FAILS)} FAIL(s)")
         for f in FAILS:
