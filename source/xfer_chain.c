@@ -244,6 +244,10 @@ int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, in
     if (fl & GBSC_FLAG_KEEP_ASKED) (void)gbsc_flags_set(buf, *len, (uint16_t)(fl & ~GBSC_FLAG_KEEP_ASKED));
   }
   if (!xr_chunk_path(path_out, key, n_new)) return XRC_IO;
+  if (n_new == last_n && !chain_end_sure(key, last_n)) {
+    log_line("xfer_chain: %s is not proven the chain's last file", path_out);
+    return XRC_IO;
+  }
   if (n_new != last_n && !chunk_absent_sure(path_out)) {
     log_line("xfer_chain: %s not surely absent", path_out);
     return XRC_IO;
