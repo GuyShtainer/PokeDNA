@@ -1131,6 +1131,99 @@ static void test_script_corpus(const char* rom_file, const char* name, const cha
   free(m.buf);
 }
 
+
+/* B543b step 1: what a script-trainer probe on every person-like object adds to a map build's ROM reads. Models FatFs with FF_FS_TINY 0:
+ * one 512-B sector buffer per FIL, a read costs one disk_read per touched sector that is not the buffered one. */
+typedef struct { Mem* m; uint32_t cur; unsigned sectors, calls; } CostCtx;
+static bool rd_cost(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  CostCtx* c = (CostCtx*)ctx;
+  if (len) {
+    const uint32_t s0 = off / 512u, s1 = (off + len - 1u) / 512u;
+    for (uint32_t k = s0; k <= s1; k++) if (k != c->cur) { c->sectors++; c->cur = k; }
+    c->calls++;
+  }
+  return rd_mem(c->m, off, dst, len);
+}
+static void test_script_cost(const char* rom_file, const char* name, bool crystal, uint8_t grp, uint8_t num, const char* what) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP script cost (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096], sc1[4096];
+  CostCtx cc = { &m, 0xFFFFFFFFu, 0, 0 };
+  RomGbMap2 g;
+  if (!rgm2_open(&g, rd_cost, &cc, m.len, scratch, sizeof scratch)) { chk(name, "script cost: open", 0); free(m.buf); return; }
+  GbMap2Events ev;
+  cc.cur = 0xFFFFFFFFu; cc.sectors = 0; cc.calls = 0;
+  if (!rgm2_events(&g, grp, num, &ev)) { chk(name, "script cost: events", 0); free(m.buf); return; }
+  for (uint8_t i = 0; i < ev.n_objs; i++) {            /* what gbmk2_objects already reads */
+    uint8_t o[ROM_GBMAP2_OBJ_LEN];
+    if (!rgm2_object_event(&g, &ev, i, o)) continue;
+    const unsigned type = o[7] & 0x0Fu;
+    uint16_t f2 = 0; uint8_t a = 0, b = 0;
+    if (type == ROM_GBMAP2_TYPE_BALL) rgm2_itemball(&g, &ev, i, &a, &f2);
+    else if (type == ROM_GBMAP2_TYPE_TRAINER) rgm2_trainer(&g, &ev, i, &f2, &a, &b);
+  }
+  const unsigned base = cc.sectors, base_calls = cc.calls;
+  unsigned leaders = 0, probed = 0;
+  for (uint8_t i = 0; i < ev.n_objs; i++) {
+    uint8_t o[ROM_GBMAP2_OBJ_LEN];
+    if (!rgm2_object_event(&g, &ev, i, o)) continue;
+    const unsigned type = o[7] & 0x0Fu;
+    if (type == ROM_GBMAP2_TYPE_BALL || type == ROM_GBMAP2_TYPE_TRAINER) continue;
+    uint16_t f2; uint8_t tg, ti, st;
+    probed++;
+    const unsigned before = cc.sectors;
+    if (rgm2_script_trainer(&g, &ev, i, crystal, &f2, &tg, &ti, &st)) {
+      leaders++;
+      CostCtx one = { &m, 0xFFFFFFFFu, 0, 0 };         /* one lazy hover: this probe alone, cold buffer (worst case) */
+      RomGbMap2 g1;
+      if (rgm2_open(&g1, rd_cost, &one, m.len, sc1, sizeof sc1)) {
+        one.cur = 0xFFFFFFFFu; one.sectors = 0;
+        uint16_t f3; uint8_t a3, b3, s3;
+        rgm2_script_trainer(&g1, &ev, i, crystal, &f3, &a3, &b3, &s3);
+        printf("  [%s]   leader %u.%u object %u (trainer %u-%u story %u): in-build probe %u sectors, cold single hover %u sectors\n", name, (unsigned)grp, (unsigned)num, (unsigned)i, (unsigned)tg, (unsigned)ti, (unsigned)st, cc.sectors - before, one.sectors);
+      }
+    }
+  }
+  printf("  [%s] script cost %s (%u.%u): objects %u, baseline object reads %u sectors / %u calls; script_trainer probes %u (leaders %u) add %u sectors / %u calls\n",
+         name, what, (unsigned)grp, (unsigned)num, (unsigned)ev.n_objs, base, base_calls, probed, leaders, cc.sectors - base, cc.calls - base_calls);
+  if (grp == 10 && num == 7) chk(name, "script cost: Violet Gym has a script trainer (Falkner) to locate", leaders >= 1);
+  free(m.buf);
+}
+
+
+/* B543c: a script-trainer person can share its 2x2 block with another object (gbmk2_at must prefer the located one). Corpus fact: Gold and Crystal
+ * map 22.5: object 0 is a script trainer (leader 7-1), object 5 stands in the same block as a plain person. Violet Gym (10.7) has no such
+ * sharing (Falkner's block holds only him), so the shared-block case is pinned here, not at Falkner. */
+static void test_shared_block(const char* rom_file, const char* name, bool crystal) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, rom_file);
+  Mem m = load_file(path);
+  if (!m.buf) { printf("  [%s] SKIP shared block (corpus absent)\n", name); return; }
+  g_ran = 1;
+  static uint8_t scratch[4096];
+  RomGbMap2 g; GbMap2Events ev;
+  if (!rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch) || !rgm2_events(&g, 22, 5, &ev)) { chk(name, "shared block: open", 0); free(m.buf); return; }
+  uint8_t o0[ROM_GBMAP2_OBJ_LEN], o5[ROM_GBMAP2_OBJ_LEN];
+  uint16_t f2; uint8_t tg, ti, st;
+  const bool got = rgm2_object_event(&g, &ev, 0, o0) && rgm2_object_event(&g, &ev, 5, o5);
+  chk(name, "shared block: objects 0 and 5 of 22.5 read", got);
+  if (!got) { free(m.buf); return; }
+  chk(name, "shared block: both objects stand in one 2x2 block", ((o0[1] - 4) >> 1) == ((o5[1] - 4) >> 1) && ((o0[2] - 4) >> 1) == ((o5[2] - 4) >> 1));
+  chk(name, "shared block: object 0 is a script trainer (leader 7-1)", rgm2_script_trainer(&g, &ev, 0, crystal, &f2, &tg, &ti, &st) && tg == 7 && ti == 1);
+  chk(name, "shared block: object 5 is not", !rgm2_script_trainer(&g, &ev, 5, crystal, &f2, &tg, &ti, &st));
+  if (rgm2_events(&g, 10, 7, &ev)) {
+    unsigned in_blk = 0; uint8_t f[ROM_GBMAP2_OBJ_LEN];
+    rgm2_object_event(&g, &ev, 0, f);
+    for (uint8_t i = 0; i < ev.n_objs; i++) {
+      uint8_t p[ROM_GBMAP2_OBJ_LEN];
+      if (rgm2_object_event(&g, &ev, i, p) && p[0] && ((p[1] - 4) >> 1) == ((f[1] - 4) >> 1) && ((p[2] - 4) >> 1) == ((f[2] - 4) >> 1)) in_blk++;
+    }
+    chk(name, "Violet Gym: Falkner alone in his block (no statue shares it)", in_blk == 1);
+  }
+  free(m.buf);
+}
+
 static const char* const k_st_gold[] = {
   "EVENT_BEAT_JASMINE", "EVENT_BEAT_PRYCE", "EVENT_BEAT_BLACKBELT_KIYO", "EVENT_BEAT_MORTY", "EVENT_BEAT_CLAIR", "EVENT_BEAT_BLAINE",
   "EVENT_BEAT_MISTY", "EVENT_BEAT_BUGSY", "EVENT_BEAT_OFFICER_DIRK", "EVENT_BEAT_FALKNER", "EVENT_BEAT_OFFICER_KEITH", "EVENT_BEAT_WHITNEY",
@@ -1175,6 +1268,12 @@ int main(void) {
   test_script_synthetic(true, "synthetic Crystal");
   test_script_corpus("Gold.gbc", "Gold", "assets/upstream/pokegold/constants/event_flags.asm", false, k_st_gold, 29, k_st_plain, 6);
   test_script_corpus("Crystal.gbc", "Crystal", "assets/upstream/pokecrystal/constants/event_flags.asm", true, k_st_gold, 31, k_st_plain, 8);
+  test_script_cost("Gold.gbc", "Gold", false, 11, 2, "Goldenrod City");
+  test_script_cost("Gold.gbc", "Gold", false, 10, 7, "Violet Gym");
+  test_script_cost("Crystal.gbc", "Crystal", true, 11, 2, "Goldenrod City");
+  test_script_cost("Crystal.gbc", "Crystal", true, 10, 7, "Violet Gym");
+  test_shared_block("Gold.gbc", "Gold", false);
+  test_shared_block("Crystal.gbc", "Crystal", true);
 
   if (!g_ran) { printf("host_romgbmap2_test: SKIP (no corpus)\n"); return 0; }
   printf("host_romgbmap2_test: %d checks, %d failed\n", g_check, g_fail);
