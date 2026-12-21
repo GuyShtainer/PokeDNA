@@ -284,6 +284,7 @@ const char* ml_dlg_yes(const char* title, bool yesno) {
   if (!yesno) return PDNA_ML_DLG_OK;
   if (title && (!strcmp(title, PDNA_ML_DLG_CAUTION_T) || !strcmp(title, PDNA_ML_DLG_SURE_T))) return PDNA_ML_DLG_GIVE;
   if (title && !strcmp(title, PDNA_ML_DLG_REL_T)) return PDNA_ML_DLG_REL_YES;
+  if (title && !strcmp(title, PDNA_ML_DLG_REL_T2)) return PDNA_ML_DLG_REL_ALL;
   return PDNA_ML_DLG_YES;
 }
 
@@ -325,14 +326,18 @@ static __attribute__((noinline)) bool ml_row_done(const MlOps* ops, void* ctx, i
 
 /* B548-C: the RELATED FLAGS ask, right before the own flip. No offer (nl <= 0) = the own flip alone. B = only this row: the own flip still
  * happens (the warning before it is the cancel). */
-static __attribute__((noinline)) void ml_rel_ask(const MlOps* ops, void* ctx, int list, int k, const MlPanelEnv* env) {
-  if (!ops->rel_text || !ops->rel_take) return;
+static __attribute__((noinline)) bool ml_rel_ask(const MlOps* ops, void* ctx, int list, int k, const MlPanelEnv* env) {
+  if (!ops->rel_text || !ops->rel_take) return true;
   MlDlg d;
   memset(&d, 0, sizeof d);
   d.nl = ops->rel_text(ctx, list, k, d.line, 4);
-  if (d.nl <= 0) { ops->rel_take(ctx, false); return; }
-  d.title = PDNA_ML_DLG_REL_T; d.yesno = true;
-  ops->rel_take(ctx, ml_ask(&d, env, ctx));
+  if (d.nl == 0) { ops->rel_take(ctx, false); return true; }
+  const bool must = d.nl < 0;
+  if (must) d.nl = -d.nl;
+  d.title = must ? PDNA_ML_DLG_REL_T2 : PDNA_ML_DLG_REL_T; d.yesno = true;
+  const bool a = ml_ask(&d, env, ctx);
+  ops->rel_take(ctx, a);
+  return a || !must;
 }
 
 /* A on the k-th row of `list`. true = the flag was flipped (the caller repaints; nothing is re-opened). */
@@ -366,7 +371,7 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
     if (!ml_ask(&d2, env, ctx)) return false;
   }
   if (ops->caution) ops->caution(ctx, list, k);   /* B548f2-F4: the soft-lock CAUTION first, then the ask */
-  ml_rel_ask(ops, ctx, list, k, env);
+  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;
   if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }
   for (int l = 0; l < PDNA_ML_LISTS; l++) m->marked[l] = ops->marked(ctx, l);
   snd_ok();

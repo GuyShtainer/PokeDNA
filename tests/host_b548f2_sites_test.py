@@ -48,14 +48,14 @@ def main():
     layout = (ROOT / "source" / "pdna_layout.h").read_text()
 
     rb = squash(body("g1l_rel_build", gl))
-    check("gbrel1_keep(c->s, G1L_RAM_GAME, k_fs_field, k_fs_base, G1L_NFS, c->xmask, G1L_XMASK_BYTES * 8u, c->rel->e, sum->n, !was, own)" in rb,
+    check("gbrel1_keep(c->s, G1L_RAM_GAME, k_fs_field, k_fs_base, G1L_NFS, c->xmask, G1L_XMASK_BYTES * 8u, c->rel->e, nw, !was, own)" in rb,
           "(F2a) g1l_rel_build cuts the list with gbrel1_keep: direction !was, the entries of the walk")
-    check("const bool own = was && g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);" in rb,
-          "(F2b) masked_only = the row is beaten and its own mask bit is set (this visit's beat)")
+    check("const bool own = g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);" in rb,
+          "(F2b) masked_only = the row's own mask bit is set (this visit's beat OR un-beat: B548f3 dropped 'was &&')")
     check("gbml1_rel_resum(&c->L, r, c->rel->e, n, sum)" in rb and rb.find("gbrel1_keep(") < rb.find("gbml1_rel_resum("),
           "(F2a) the totals are recomputed over the kept entries")
     rt = squash(body("g1l_rel_text", gl))
-    check("g1l_rel_build(c, k, &sum, &walked) == 0) return 0;" in rt and "c->nrel = sum.n;" in rt, "(F2a) g1l_rel_text offers only what the cut left; 0 kept = no ask")
+    check("g1l_rel_build(c, k, &sum, &walked) == 0) return 0;" in rt and "sum.tog_on ? -nl : nl" in rt and "c->nrel = sum.n;" in rt, "(F2a) g1l_rel_text offers only what the cut left; 0 kept = no ask")
     rp = squash(body("g1l_rel_peek", gl))
     check("g1l_rel_build(c, k, &sum, &walked)" in rp and "if (walked == 0) return -1;" in rp and "sum.badge ? 1 : 0" in rp and "sum.gym ? 2 : 0" in rp,
           "(F4i) rel_peek answers badge/gym from the cut sum, unknown when the walk found nothing")
@@ -71,7 +71,7 @@ def main():
 
     sw = squash(body("ml_switch", ml))
     i_c = sw.find("ops->caution(ctx, list, k);")
-    i_a = sw.find("ml_rel_ask(ops, ctx, list, k, env);")
+    i_a = sw.find("ml_rel_ask(ops, ctx, list, k, env)")
     i_f = sw.find("if (!ops->flip(ctx, list, k))")
     i_w = sw.find("dlg_text_ex(&d, kind, shared")
     check(0 <= i_w < i_c < i_a < i_f, "(F4iii) ml_switch order: STORY warning, CAUTION, the A/B ask, the flip")
@@ -90,10 +90,10 @@ def main():
 
 # source mutants: (file, old, new) -> this test must go RED
 MUT = {
-    "F2b-ignore-xmask": ("pdna_gbmaplist1.c", "const bool own = was && g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);", "const bool own = false;"),
-    "F2a-no-cut": ("pdna_gbmaplist1.c", "c->rel->e, sum->n, !was, own);", "c->rel->e, 0, !was, own);"),
-    "F4iii-caution-after-ask": ("pdna_maplist.c", "  if (ops->caution) ops->caution(ctx, list, k);   /* B548f2-F4: the soft-lock CAUTION first, then the ask */\n  ml_rel_ask(ops, ctx, list, k, env);",
-                                "  ml_rel_ask(ops, ctx, list, k, env);\n  if (ops->caution) ops->caution(ctx, list, k);"),
+    "F2b-ignore-xmask": ("pdna_gbmaplist1.c", "const bool own = g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);", "const bool own = false;"),
+    "F2a-no-cut": ("pdna_gbmaplist1.c", "c->rel->e, nw, !was, own);", "c->rel->e, 0, !was, own);"),
+    "F4iii-caution-after-ask": ("pdna_maplist.c", "  if (ops->caution) ops->caution(ctx, list, k);   /* B548f2-F4: the soft-lock CAUTION first, then the ask */\n  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;",
+                                "  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;\n  if (ops->caution) ops->caution(ctx, list, k);"),
     "F4i-peek-ignored": ("pdna_maplist.c", "ops->rel_peek(ctx, list, k) : -1;", "-1 : -1;"),
 }
 # pure-core mutants: compile tests/host_gbmaplist1_test.c with the mutated gb_rel1.c; the run must report failures

@@ -297,13 +297,28 @@ static int g1l_rel_build(G1l* c, int k, GbRel1Sum* sum, uint8_t* walked) {
   *walked = 0;
   if (!c->rel || k < 0 || k >= c->ln) return 0;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
-  if (!gbml1_row_related(c->g, c->x, &c->L, r, (uint8_t*)(void*)c->rel->line, c->rel->e, GBREL1_CAP, sum) || sum->n == 0) return 0;
+  if (!gbml1_row_related(c->g, c->x, &c->L, r, (uint8_t*)(void*)c->rel->line, c->rel->e, GBREL1_CAP, sum)) return 0;
   *walked = sum->n;
   const bool was = g1l_rowflag(c, r);
+  if (!was && gbml1_row_battled(&c->L, r)) {      /* Oak's Lab before its last script step: hiding the rival freezes the scene */
+    uint8_t b = 0;
+    if (!gbfl_get_u8_in(c->s, G1L_RAM_GAME, GBF_G1_MAP_SCRIPTS, 0u, &b) || b != (gbml1_is_yellow(c->g) ? 22u : 18u)) return 0;
+  }
   const bool st = ML_ROW_FS(r) == GBML1_FS_STATE;
   const uint16_t fl = st ? (uint16_t)(r->flag & 0xFFu) : r->flag;
-  const bool own = was && g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);   /* beaten and touched this visit: it was unbeaten when the visit began */
-  const uint8_t n = gbrel1_keep(c->s, G1L_RAM_GAME, k_fs_field, k_fs_base, G1L_NFS, c->xmask, G1L_XMASK_BYTES * 8u, c->rel->e, sum->n, !was, own);
+  const bool own = g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);   /* beaten and touched this visit: it was unbeaten when the visit began */
+  uint8_t nw = sum->n;
+  if ((was || own) && ML_ROW_FS(r) == GBML1_FS_EVENT && ML_ROW_CLASS(r) == ML_C_STORY)     /* the trainer's own person: his talk script hides him, the walk does not see it */
+    for (int i = 0; i < (int)c->L.nrows && nw < GBREL1_CAP; i++) {
+      const MlRow* p = &c->L.rows[i];
+      if (p == r || p->map != r->map || p->idx != r->idx || ML_ROW_FS(p) != GBML1_FS_TOGGLE) continue;
+      bool have = false;
+      for (uint8_t j = 0; j < nw; j++) have = have || (c->rel->e[j].fs == GBREL1_TOG && c->rel->e[j].bit == p->flag);
+      if (!have) { c->rel->e[nw].fs = GBREL1_TOG; c->rel->e[nw].on = 1u; c->rel->e[nw].bit = p->flag; nw++; }
+      break;
+    }
+  const uint8_t n = gbrel1_keep(c->s, G1L_RAM_GAME, k_fs_field, k_fs_base, G1L_NFS, c->xmask, G1L_XMASK_BYTES * 8u, c->rel->e, nw, !was, own);
+  if (nw == 0) return 0;
   gbml1_rel_resum(&c->L, r, c->rel->e, n, sum);
   return n;
 }
@@ -321,7 +336,7 @@ static int g1l_rel_text(void* vc, int list, int k, const char** lines, int cap) 
   if (nl <= 0 || nl > (int)GBREL1_LINES) return 0;
   for (int i = 0; i < nl; i++) lines[i] = c->rel->line[i];
   c->nrel = sum.n; c->rel_list = (int16_t)list; c->rel_k = (int16_t)k;
-  return nl;
+  return g1l_rowflag(c, r) && sum.tog_on ? -nl : nl;   /* negative = all or nothing: the event without its hidden person freezes the map */
 }
 /* B548f2-F4: what the row's STORY TRAINER warning may name: bit 0 = a badge changes, bit 1 = a gym state changes; -1 = not known (no walk: the old words). */
 static int g1l_rel_peek(void* vc, int list, int k) {

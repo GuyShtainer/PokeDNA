@@ -3131,6 +3131,8 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_GBMAP1_RO_UNSET_WHY "View only: set the game with SEL."
 /* B548-C: the RELATED FLAGS dialog (Gen-1 story trainer flip). Each line <= PDNA_ML_DLG_COLS (28) glyphs, drawn at 208 px. */
 #define PDNA_ML_DLG_REL_T       "RELATED FLAGS"
+#define PDNA_ML_DLG_REL_T2      "RELATED FLAGS (ALL)"
+#define PDNA_ML_DLG_REL_ALL     "A all   B cancel"
 #define PDNA_ML_DLG_REL_YES     "A all   B only this one"
 #define PDNA_ML_REL_HEAD        "Also %s %u related flags:"
 #define PDNA_ML_REL_HEAD_CHANGE "Change %u related flags:"        /* B548f2-F4: the list mixes set and clear ("Also change 47 ..." is 29 glyphs, one over the 28) */

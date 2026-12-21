@@ -51,13 +51,13 @@ def main():
 
     sw = squash(body("ml_switch", ml))
     ask = squash(body("ml_rel_ask", ml))
-    check(0 <= sw.find("ml_rel_ask(ops, ctx, list, k, env);") < sw.find("if (!ops->flip(ctx, list, k))"),
+    check(0 <= sw.find("ml_rel_ask(ops, ctx, list, k, env)") < sw.find("if (!ops->flip(ctx, list, k))"),
           "(U1) ml_switch asks the related flags BEFORE the own flip")
     check(sw.find("ml_rel_ask(") > sw.find("PDNA_ML_DLG_SURE_T"), "the ask comes after the GIFT_MON second confirm")
-    check("ops->rel_take(ctx, ml_ask(&d, env, ctx))" in ask and "ops->rel_take(ctx, false)" in ask and "return" in ask and "ops->flip" not in ask,
+    check("ops->rel_take(ctx, a)" in ask and "const bool a = ml_ask(&d, env, ctx);" in ask and "ops->rel_take(ctx, false)" in ask and "return a || !must;" in ask and "ops->flip" not in ask,
           "(U2) B passes all = false; the ask itself never flips or cancels")
-    check("d.title = PDNA_ML_DLG_REL_T; d.yesno = true;" in ask and "!ops->rel_text || !ops->rel_take" in ask, "the ask needs both ops; the title is REL_T and it is yes/no")
-    check("PDNA_ML_DLG_REL_T)) return PDNA_ML_DLG_REL_YES;" in squash(body("ml_dlg_yes", ml)), "the prompt line for REL_T is REL_YES")
+    check("d.title = must ? PDNA_ML_DLG_REL_T2 : PDNA_ML_DLG_REL_T; d.yesno = true;" in ask and "!ops->rel_text || !ops->rel_take" in ask, "the ask needs both ops; the title is REL_T and it is yes/no")
+    check("PDNA_ML_DLG_REL_T)) return PDNA_ML_DLG_REL_YES;" in squash(body("ml_dlg_yes", ml)) and "PDNA_ML_DLG_REL_T2)) return PDNA_ML_DLG_REL_ALL;" in squash(body("ml_dlg_yes", ml)), "the prompt line for REL_T is REL_YES, REL_T2 is REL_ALL (B548f3)")
 
     fl = squash(body("g1l_flip_rel", gl))
     fi = squash(body("g1l_flip", gl))
@@ -108,10 +108,10 @@ def main():
 
 
 MUT = {
-    "U1-ask-after-flip": ("pdna_maplist.c", "  ml_rel_ask(ops, ctx, list, k, env);\n  if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }",
-                          "  if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }\n  ml_rel_ask(ops, ctx, list, k, env);"),
-    "U2-B-passes-all": ("pdna_maplist.c", "if (d.nl <= 0) { ops->rel_take(ctx, false); return; }", "if (d.nl <= 0) { ops->rel_take(ctx, true); return; }"),
-    "U2b-B-passes-all": ("pdna_maplist.c", "ops->rel_take(ctx, ml_ask(&d, env, ctx));", "(void)ml_ask(&d, env, ctx); ops->rel_take(ctx, true);"),
+    "U1-ask-after-flip": ("pdna_maplist.c", "  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;\n  if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }",
+                          "  if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }\n  (void)ml_rel_ask(ops, ctx, list, k, env);"),
+    "U2-B-passes-all": ("pdna_maplist.c", "if (d.nl == 0) { ops->rel_take(ctx, false); return true; }", "if (d.nl == 0) { ops->rel_take(ctx, true); return true; }"),
+    "U2b-B-passes-all": ("pdna_maplist.c", "ops->rel_take(ctx, a);", "ops->rel_take(ctx, true);"),
     "U3-no-row-match": ("pdna_gbmaplist1.c", "c->rel_all && c->nrel > 0 && c->rel_list == list && c->rel_k == k;", "c->rel_all && c->nrel > 0;"),
     "U4-map-regions-4": ("pdna_gbmap.c", "k_gbm_fs_field[7] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS, GBF_BADGES, GBF_G1_BEAT_GYM };",
                          "k_gbm_fs_field[4] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };"),

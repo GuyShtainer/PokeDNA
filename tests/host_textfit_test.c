@@ -3410,7 +3410,7 @@ int main(void) {
   printf("\n== B548-C: RELATED FLAGS dialog words at 208 px, <= 28 glyphs ==\n");
   {
     char b[64];
-    const char* const M[] = { PDNA_ML_DLG_REL_T, PDNA_ML_DLG_REL_YES, PDNA_ML_REL_TM_SET, PDNA_ML_REL_TM_CLEAR,
+    const char* const M[] = { PDNA_ML_DLG_REL_T, PDNA_ML_DLG_REL_T2, PDNA_ML_DLG_REL_ALL, PDNA_ML_DLG_REL_YES, PDNA_ML_REL_TM_SET, PDNA_ML_REL_TM_CLEAR,
                               PDNA_ML_REL_ITEM_SET, PDNA_ML_REL_ITEM_CLEAR };
     for (size_t i = 0; i < sizeof M / sizeof M[0]; i++) {
       PF(M[i], 16, 208);
