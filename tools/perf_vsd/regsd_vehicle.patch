@@ -1,5 +1,5 @@
 diff --git a/source/art_icons_cache.c b/source/art_icons_cache.c
-index 1b70fc75..5a831ca0 100644
+index 1b70fc7..5a831ca 100644
 --- a/source/art_icons_cache.c
 +++ b/source/art_icons_cache.c
 @@ -1,3 +1,5 @@
@@ -25,7 +25,7 @@ index 1b70fc75..5a831ca0 100644
    UINT br = 0;
    if (f_read(fp, dst, (UINT)len, &br) != FR_OK || br != len) return false;
 diff --git a/source/gb_art_source.c b/source/gb_art_source.c
-index 25dd019e..b0efb754 100644
+index 25dd019..b0efb75 100644
 --- a/source/gb_art_source.c
 +++ b/source/gb_art_source.c
 @@ -1,3 +1,8 @@
@@ -75,7 +75,7 @@ index 25dd019e..b0efb754 100644
      const char* p = app_gb_rom_path(gen);
      if (p && p[0]) {
 diff --git a/source/log.c b/source/log.c
-index 3c3ff5ee..5fa34adc 100644
+index 3c3ff5e..5fa34ad 100644
 --- a/source/log.c
 +++ b/source/log.c
 @@ -31,7 +31,11 @@
@@ -91,7 +91,7 @@ index 3c3ff5ee..5fa34adc 100644
   * must not fill the user's card; one line in the file says why it stopped.
   *
 diff --git a/source/pdna_gbmap2.c b/source/pdna_gbmap2.c
-index 206a1dab..37a4e198 100644
+index 206a1da..37a4e19 100644
 --- a/source/pdna_gbmap2.c
 +++ b/source/pdna_gbmap2.c
 @@ -1,3 +1,7 @@
@@ -103,7 +103,7 @@ index 206a1dab..37a4e198 100644
   * pdna_gbmap2.h for the scope; mirrors pdna_gbmap.c's Gen-1 screen closely,
   * see docs/GB-MAP-DESIGN-G2.md §9 for exactly what transfers unchanged and
 diff --git a/source/pdna_gbscreen.c b/source/pdna_gbscreen.c
-index 95cdb8b7..24a063de 100644
+index 95cdb8b..cb66309 100644
 --- a/source/pdna_gbscreen.c
 +++ b/source/pdna_gbscreen.c
 @@ -1,3 +1,7 @@
@@ -132,8 +132,13 @@ index 95cdb8b7..24a063de 100644
  /* BACKLOG #148: gb_scan_guard.h stop reasons for gbscr_open_inner()'s widened
   * scan (SD leg only -- the delta leg has no guard, no SD, nothing to cancel). */
  static const char* const kReasonCancelled = PDNA_GBSCR_REASON_CANCELLED;
-@@ -533,7 +537,7 @@ static const char* const kReasonAmbiguousRom = PDNA_GBSCR_REASON_AMBIGUOUS_ROM;
+@@ -531,9 +535,12 @@ static const char* gbscr_stop_reason(uint8_t stop) {
+  * kReasonNoRom used to swallow indistinguishably from "nothing fused at all". */
+ static const char* const kReasonAmbiguousRom = PDNA_GBSCR_REASON_AMBIGUOUS_ROM;
  static const char* const kReasonOrphanedRom  = PDNA_GBSCR_REASON_ORPHANED_ROM;
++#ifdef EMU_REGSD
++bool gb_art_fused_slice(uint8_t gen, FusedGbSlice* sl);   /* gb_art_source.h declares it only outside PDNA_DELTA */
++#endif
  #endif
  
 -#ifndef PDNA_DELTA
@@ -141,7 +146,7 @@ index 95cdb8b7..24a063de 100644
  /* ---- SD build: FIL-backed I/O, the /PokeDNA/gbui<gen>.loc cache -----------
   * BACKLOG #148: the plain, unguarded gbscr_sd_read() shim that used to live
   * here (seek+read, nothing else) is gone -- gb_art_source.h's gb_art_read()
-@@ -645,7 +649,7 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
+@@ -645,7 +652,7 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
      return false;
    }
  
@@ -150,7 +155,7 @@ index 95cdb8b7..24a063de 100644
    /* B524-H1: a fused ROM of this generation (title-checked against the registered SD ROM) is read FIRST,
     * in place, with no FIL and no card I/O; any miss (or a failed open of it) falls through to the SD. */
    { FusedGbSlice fs;
-@@ -819,7 +823,7 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
+@@ -819,7 +826,7 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
    GbSpriteInfo info;
    GbSpriteErr err;
  
@@ -159,7 +164,7 @@ index 95cdb8b7..24a063de 100644
    FusedGbSlice fslice;   /* B524-H1: the fused ROM first, same pick as the open */
    if (gb_art_fused_slice(gs->gen, &fslice)) {
      err = gb_sprite_gen1_buf(px, work, fused_gb_slice_read, &fslice, gs->gu.playerpic, &info);
-@@ -847,7 +851,7 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
+@@ -847,7 +854,7 @@ bool gbscr_decode_pic_gen1(GbScreen* gs, uint8_t* buf, uint32_t buf_len) {
    err = gb_sprite_gen1_buf(px, work, fused_gb_slice_read, &slice, gs->gu.playerpic, &info);
  #endif
    if (err != GB_SPRITE_OK) return false;
@@ -169,7 +174,7 @@ index 95cdb8b7..24a063de 100644
  #endif
    if (info.wt < 1 || info.wt > 7 || info.ht < 1 || info.ht > 7) return false;
 diff --git a/source/pdna_main.c b/source/pdna_main.c
-index 0448e783..c9dc681b 100644
+index 0448e78..c9dc681 100644
 --- a/source/pdna_main.c
 +++ b/source/pdna_main.c
 @@ -1,3 +1,8 @@
@@ -455,7 +460,7 @@ index 0448e783..c9dc681b 100644
    for (;;) view_save("");                    /* B just re-enters: there is nowhere to go back to */
    return 0;
 diff --git a/source/perf.c b/source/perf.c
-index c1f6d8ed..c7350184 100644
+index c1f6d8e..c735018 100644
 --- a/source/perf.c
 +++ b/source/perf.c
 @@ -1,3 +1,8 @@
