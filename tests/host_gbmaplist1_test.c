@@ -324,7 +324,7 @@ static const RelWant REL_WANT[] = {
   { 45,  "BEAT_VIRIDIAN_GYM_GIOVANNI", "GOT_TM27 BEAT_VIRIDIAN_GYM_TRAINER_{0-7} 2ND_ROUTE22_RIVAL_BATTLE ROUTE22_RIVAL_WANTS_BATTLE -TOGGLE_ROUTE_22_RIVAL_2", 7, 1 },
   { 166, "BEAT_BLAINE", "GOT_TM38 BEAT_CINNABAR_GYM_TRAINER_{0-6}", 6, 1 },
   { 177, "BEAT_KARATE_MASTER", "BEAT_FIGHTING_DOJO_TRAINER_{0-3}", -1, 0 },
-  { 202, "BEAT_ROCKET_HIDEOUT_GIOVANNI", "+TOGGLE_ROCKET_HIDEOUT_B4F_GIOVANNI -TOGGLE_ROCKET_HIDEOUT_B4F_ITEM_4", -1, 0 },   /* B548-F1: the win hides him and shows the Lift Key */
+  { 202, "BEAT_ROCKET_HIDEOUT_GIOVANNI", "+TOGGLE_ROCKET_HIDEOUT_B4F_GIOVANNI -TOGGLE_ROCKET_HIDEOUT_B4F_ITEM_4", -1, 0 },   /* B548-F1: the win hides him and shows the Silph Scope ball (ITEM_4; the Lift Key is ITEM_5) */
 };
 
 /* expand `want` into names (with a leading '-' kept); returns the count */
@@ -505,6 +505,37 @@ static void test_related(const Want* w, Mem* m) {
       uint8_t jp[4] = { 0xC3, (uint8_t)(ml->predef & 0xFF), (uint8_t)(ml->predef >> 8), 0xC9 };
       memcpy(m->buf + sb + at + 5u, jp, 4);
       chk(who, "related (F1): a tail jump to Predef -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
+      { /* B548f3-6: one synthetic shape per mutant the re-check found alive, patched over Brock's walk (restored after), each closed with a ret */
+        uint8_t shw = 0; for (uint8_t q = 0; q < 16u; q++) if ((ml->show >> q) & 1u) { shw = (uint8_t)(0x10u + q); break; }
+        const uint8_t pl = (uint8_t)(ml->predef & 0xFF), ph = (uint8_t)(ml->predef >> 8), tl = (uint8_t)(ml->togi & 0xFF), th = (uint8_t)(ml->togi >> 8);
+        const uint8_t hide7[10] = { 0x3E, 7, 0xEA, tl, th, 0x3E, ml->hide, 0xCD, pl, ph }, show7[10] = { 0x3E, 7, 0xEA, tl, th, 0x3E, shw, 0xCD, pl, ph };
+        uint8_t sq[96], keep96[96]; bool o2;
+        memcpy(keep96, m->buf + sb + at + 5u, 96);
+        /* (a) the same toggle hidden, then shown: contradictory, refused (rel_tog: the repeat must carry the same value) */
+        memcpy(sq, hide7, 10); memcpy(sq + 10, show7, 10); sq[20] = 0xC9; memcpy(m->buf + sb + at + 5u, sq, 21);
+        chk(who, "related (B548f3-a): the same toggle hidden, then shown -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
+        memcpy(sq, hide7, 10); memcpy(sq + 10, hide7, 10); sq[20] = 0xC9; memcpy(m->buf + sb + at + 5u, sq, 21);
+        chk(who, "related (B548f3-a): the same toggle hidden twice -> one entry", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 1 && out[0].on == 1);
+        /* (b) the toggle shape starting 9 bytes before the end of the 64 B read window (5 + 50 = 55): the window must reload (guard 10, not 8);
+         * the stale byte past the window is poisoned, so a read without the reload cannot see the predef address */
+        memset(sq, 0x00, sizeof sq); memcpy(sq + 50, hide7, 10); sq[60] = 0xC9; memcpy(m->buf + sb + at + 5u, sq, 61);
+        memset(buf, 0xEE, 96);
+        o2 = gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm);
+        chk(who, "related (B548f3-b): a toggle shape 9 bytes from the end of the read window is still read whole", o2 && sm.n == 1 && out[0].bit == 7 && out[0].on == 1);
+        /* (c) the toggle write's Predef call clobbers hl: a `set 0,[hl]` after it names nothing (and is not an unmappable-address refusal either) */
+        memset(sq, 0x00, sizeof sq); sq[0] = 0x21; sq[1] = (uint8_t)((x.wevent - 0x100u) & 0xFF); sq[2] = (uint8_t)((x.wevent - 0x100u) >> 8);
+        memcpy(sq + 3, hide7, 10); sq[13] = 0xCB; sq[14] = 0xC6; sq[15] = 0xC9; memcpy(m->buf + sb + at + 5u, sq, 16);
+        o2 = gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm);
+        chk(who, "related (B548f3-c): `set 0,[hl]` after a toggle write (hl clobbered by Predef) -> offered with the toggle only", o2 && sm.n == 1 && out[0].fs == GBREL1_TOG);
+        /* (d) the OR store `ld a,[nn]; or m; ld [nn],a` (8 B) names every bit of m (the 8-vs-3 length is behaviourally equivalent: F6 consumes m, EA the address) */
+        { uint16_t ea = (uint16_t)(x.wevent + 9u);   /* byte 9 of the event array: bits 72.. */
+          const uint8_t orst[8] = { 0xFA, (uint8_t)(ea & 0xFF), (uint8_t)(ea >> 8), 0xF6, 0x05, 0xEA, (uint8_t)(ea & 0xFF), (uint8_t)(ea >> 8) };
+          memset(sq, 0x00, sizeof sq); memcpy(sq, orst, 8); sq[8] = 0xC9; memcpy(m->buf + sb + at + 5u, sq, 9);
+          o2 = gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm);
+          chk(who, "related (B548f3-d): an OR store of 0x05 into event byte 9 -> bits 72 and 74, set", o2 && sm.n == 2 && out[0].fs == GBREL1_EV && out[0].bit == 72 && out[1].bit == 74 && out[0].on == 1);
+        }
+        memcpy(m->buf + sb + at + 5u, keep96, 96);
+      }
       GbMsLoc off = *ml; off.ok = 0;
       memcpy(m->buf + sb + at + 5u, k11, 11);
       { GbMl1 L2 = L; L2.ms = off; chk(who, "related (F1): Predef not located (ms.ok = 0) -> the walker refuses rather than miss a toggle", !gbml1_row_related(&g, &x, &L2, r, buf, out, GBREL1_CAP, &sm)); }
@@ -691,6 +722,28 @@ static void test_toggles(const Want* w, Mem* m) {
           memcpy(m->buf + at, orig + lo, len); m->buf[at + len] = 0xFFu; m->buf[ld + 1] = (uint8_t)na; m->buf[ld + 2] = (uint8_t)(na >> 8);
           (void)tog_call(m, &tn, 235, 2, out, &n, &ret);
           chk(who, "toggles (D6 control): the same copy with its FF is accepted, same set", ret && n == (yellow ? 47 : 46));
+          memcpy(m->buf, orig, m->len);
+        }
+      }
+      { /* B548f3-e: a LITERAL show of a toggle in a map-script walk reads as on = 0 (ms_col_note). The `ret z` show loop whose list holds SAFFRON_CITY_9
+         * (in no hide list) is overwritten by `ld a,t; ld [togi],a; ld a,show; call Predef` and a ret. */
+        uint8_t shw = 0; for (uint8_t q = 0; q < 16u; q++) if ((loc.show >> q) & 1u) { shw = (uint8_t)(0x10u + q); break; }
+        const uint8_t t = (uint8_t)tog_id(&tn, "SAFFRON_CITY_9"); int sh = 0; uint32_t sat = 0;
+        for (uint32_t i = GB_BANK_BYTES; i + 8u < m->len; i++) {
+          if (m->buf[i] != 0x21u || m->buf[i + 3] != 0x2Au || m->buf[i + 4] != 0xFEu || m->buf[i + 5] != 0xFFu || m->buf[i + 6] != 0xC8u) continue;
+          uint32_t ad = (uint32_t)(m->buf[i + 1] | (m->buf[i + 2] << 8));
+          if (ad < 0x4000u || ad >= 0x8000u) continue;
+          uint32_t off = (i / GB_BANK_BYTES) * GB_BANK_BYTES + ad - 0x4000u;
+          for (uint32_t k = 0; k < 64u && off + k < m->len && m->buf[off + k] != 0xFFu; k++) if (m->buf[off + k] == t) { sh++; sat = i; break; }
+        }
+        chk(who, "toggles (B548f3-e): the show loop holding SAFFRON_CITY_9 found once", sh == 1);
+        if (sh == 1) {
+          const uint8_t lit[11] = { 0x3E, t, 0xEA, (uint8_t)(loc.togi & 0xFF), (uint8_t)(loc.togi >> 8), 0x3E, shw, 0xCD, (uint8_t)(loc.predef & 0xFF), (uint8_t)(loc.predef >> 8), 0xC9 };
+          bool seen = false, pol = true;
+          memcpy(m->buf + sat, lit, 11);
+          (void)tog_call(m, &tn, 235, 2, out, &n, &ret);
+          for (uint8_t i = 0; i < n; i++) if (out[i].bit == t) { seen = true; pol = pol && out[i].on == 0u; }
+          chk(who, "toggles (B548f3-e): a literal show of SAFFRON_CITY_9 in the walk is offered as shown (on 0)", ret && seen && pol);
           memcpy(m->buf, orig, m->len);
         }
       }
