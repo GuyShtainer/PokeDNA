@@ -3289,6 +3289,8 @@ int main(void) {
     if ((int)strlen(PDNA_ML_DLG_READY_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg READY_2 > cols\n"); fails++; }
     PF(PDNA_ML_DLG_READY_3, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_READY_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg READY_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_READY_3B, 16, 208); PF(PDNA_ML_DLG_READY_3G, 16, 208); PF(PDNA_ML_DLG_READY_2N, 16, 208); PF(PDNA_ML_DLG_BEATEN_2N, 16, 208);   /* B548f2-F4 */
+    if ((int)strlen(PDNA_ML_DLG_READY_2N) > PDNA_ML_DLG_COLS || (int)strlen(PDNA_ML_DLG_BEATEN_2N) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg F4 words > cols\n"); fails++; }
     PF(PDNA_ML_DLG_BEATEN_1, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_BEATEN_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg BEATEN_1 > cols\n"); fails++; }
     PF(PDNA_ML_DLG_BEATEN_2, 16, 208);
@@ -3416,6 +3418,7 @@ int main(void) {
     }
     snprintf(b, sizeof b, PDNA_ML_REL_HEAD, PDNA_ML_REL_CLEAR, 13u); PF(b, 16, 208);
     snprintf(b, sizeof b, PDNA_ML_REL_HEAD, PDNA_ML_REL_SET, 13u);   PF(b, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_HEAD_CHANGE, 64u); PF(b, 16, 208); if (strlen(b) > PDNA_ML_DLG_COLS) { printf("FAIL: REL_HEAD_CHANGE > cols\n"); fails++; }   /* B548f2-F4 */
     /* worst kinds line: every part at once, 3 digits each, wrapped over 2 lines by rel_add; the longest single part must fit */
     snprintf(b, sizeof b, PDNA_ML_REL_TRAINER_N, 99u); PF(b, 16, 208);
     snprintf(b, sizeof b, PDNA_ML_REL_OTHER_N, 99u);   PF(b, 16, 208);

@@ -390,7 +390,7 @@ BoxSource.note_box @60 in pdna_box -> gbsrc_note_box
 # WHY bmp8 is reachable, right that it needed a declaration).
 TTC.drawgProc @56 in tte_putc,tte_write -> se_drawg_s bmp16_drawg_b1cts bmp8_drawg_b1cts se_drawg_w8h16   # the 8x16 SE glyph renderer entered the full-art image with the gbmon merge (2026-09-10)
 TTC.eraseProc @60 in tte_cmd_default,tte_erase_line,tte_erase_rect,tte_erase_screen -> se_erase bmp16_erase bmp8_erase
-BoxSource.capacity   @64 -> gbsrc_capacity
+BoxSource.capacity   @64 in box_cap,draw_box_banner,pdna_box,pdna_box_item_hand_result -> gbsrc_capacity   # qualified B548f2: MlOps.rel_peek shares @64
 
 # F1 (BACKLOG #94): BoxSource.can_rename, appended as the struct's LAST field (right
 # after capacity@64) so it never shifts any of the offsets hand-declared above --
@@ -398,7 +398,7 @@ BoxSource.capacity   @64 -> gbsrc_capacity
 # (the A-on-banner rename gate). gbsrc_can_rename is the only assigner today
 # (banksrc/pcsrc leave the field NULL, so pdna_box.c's own `? :` falls back to
 # can_edit() for them, unchanged from before this field existed).
-BoxSource.can_rename @68 -> gbsrc_can_rename
+BoxSource.can_rename @68 in draw_footer,pdna_box -> gbsrc_can_rename   # qualified B548f2: MlOps.caution shares @68
 
 # F1b (BACKLOG #94 DO-NOT-SHIP fix): BoxSource.get_raw_name, appended as the
 # struct's NEW LAST field (right after can_rename@68) so it never shifts any of
@@ -2291,6 +2291,9 @@ MlOps.row_tree @48 in pnl_detail.constprop.0 -> gml_row_tree
 MlOps.rel_text @52 in ml_rel_ask -> g1l_rel_text
 MlOps.rel_take @56 in ml_rel_ask -> g1l_rel_take
 MlOps.row_battled @60 in pnl_detail.constprop.0 -> g1l_row_battled
+# B548f2-F4 (2026-12-21): MlOps.rel_peek @64 (the STORY TRAINER warning names only the badge / gym the win changes) and caution @68 (the soft-lock CAUTION before the related-flags ask), both called from ml_switch; only the Gen-1 list implements them
+MlOps.rel_peek @64 in ml_switch.constprop.0.isra.0 -> g1l_rel_peek
+MlOps.caution @68 in ml_switch.constprop.0.isra.0 -> g1l_caution
 # B548-C: the extra argument expression made gcc spill the row_tree pointer (ldr r2,[r3,#48]; str; blx later), which the field-offset walk cannot follow: one site, same impl
 pnl_detail.constprop.0 argsites=1 -> gml_row_tree
 MlPanelEnv.ask @24 in ml_ask -> mlp_ask gb2p_ask gb1p_ask

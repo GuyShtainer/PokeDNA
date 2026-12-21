@@ -432,10 +432,10 @@ static void test_related(const Want* w, Mem* m) {
     chk(who, "related (B548-D): every Silph entry is a toggle; a hide has on = 1, a show on = 0", tg && nsil == sil_sum.n);
     char ln[GBREL1_LINES][GBREL1_LINE_LEN]; int nl = gbrel1_lines(&sil_sum, false, ln); bool fit = true;
     for (int q = 0; q < nl; q++) if (strlen(ln[q]) > 28u) fit = false;
-    if (yellow) chk(who, "lines (B548-D): Silph Yellow un-beat = 'Also clear 47 related flags:' / '41 objects shown again,' / '6 hidden'", nl == 3 && fit && !strcmp(ln[0], "Also clear 47 related flags:") && !strcmp(ln[1], "41 objects shown again,") && !strcmp(ln[2], "6 hidden"));
-    else chk(who, "lines (B548-D): Silph Red un-beat = 'Also clear 46 related flags:' / '40 objects shown again,' / '6 hidden'", nl == 3 && fit && !strcmp(ln[0], "Also clear 46 related flags:") && !strcmp(ln[1], "40 objects shown again,") && !strcmp(ln[2], "6 hidden"));
+    if (yellow) chk(who, "lines (B548-D): Silph Yellow un-beat = 'Change 47 related flags:' / '41 objects shown again,' / '6 hidden'", nl == 3 && fit && !strcmp(ln[0], "Change 47 related flags:") && !strcmp(ln[1], "41 objects shown again,") && !strcmp(ln[2], "6 hidden"));
+    else chk(who, "lines (B548-D): Silph Red un-beat = 'Change 46 related flags:' / '40 objects shown again,' / '6 hidden'", nl == 3 && fit && !strcmp(ln[0], "Change 46 related flags:") && !strcmp(ln[1], "40 objects shown again,") && !strcmp(ln[2], "6 hidden"));
     nl = gbrel1_lines(&sil_sum, true, ln);
-    chk(who, "lines (B548-D): Silph beat = Also set N related flags, N objects hidden, 6 shown", nl == 2 && strstr(ln[0], "Also set ") && strstr(ln[1], " objects hidden, 6 shown") && strlen(ln[1]) <= 28u);
+    chk(who, "lines (B548-D): Silph beat = Change N related flags, N objects hidden, 6 shown", nl == 2 && strstr(ln[0], "Change ") && strstr(ln[1], " objects hidden, 6 shown") && strlen(ln[1]) <= 28u);
     nl = gbrel1_lines(&oak_sum, false, ln); bool a = nl == 2 && !strcmp(ln[1], "1 object shown again");
     nl = gbrel1_lines(&oak_sum, true, ln);  bool b = nl == 2 && !strcmp(ln[1], "1 object hidden");
     chk(who, "lines (B548-D): one toggle reads the singular ('1 object hidden' / '1 object shown again')", a && b);
@@ -741,6 +741,55 @@ static void rel_apply_cases(const char* who, const GbRel1* e, uint8_t n) {
   bool r5 = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, bad, n, true);
   chk(who, "apply (C5): a failure on the 3rd entry undoes the first two: every bit, every mask byte, the whole image as before", !r5 && ra_mask_pop(mk) == 0 && memcmp(g_ra_img, g_ra_org, len) == 0);
   chk(who, "apply: an entry beyond the mask (fs 9) refuses, nothing changes", !gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, (GbRel1[]){ { 9, 1, 0 } }, 1, true) && memcmp(g_ra_img, g_ra_org, len) == 0);
+  /* B548f2-F2: the honest list (gbrel1_keep) and the per-visit undo. Start: every entry at its pre-win value, then trainer X (the first on = 1 entry)
+   * already beaten and one "res" entry (the first on = 0 entry, like event 1312) already clear. */
+  {
+    GbRel1 ee[GBREL1_CAP]; memset(ee, 0, sizeof ee); memcpy(ee, e, n * sizeof *e);
+    ee[n].fs = GBREL1_EV; ee[n].on = 0; ee[n].bit = 1312;                  /* Blaine's list has no res entry: add event 1312 (the game clears it on a win) */
+    e = ee; n = (uint8_t)(n + 1u);
+    int ix = -1, ir = -1;
+    for (uint8_t i = 0; i < n; i++) { if (e[i].on && ix < 0) ix = i; if (!e[i].on && ir < 0) ir = i; }
+    if (ix < 0 || ir < 0) { chk(who, "F2: the list has an on = 1 and an on = 0 entry", 0); return; }
+    memset(mk, 0, sizeof mk);
+    for (uint8_t i = 0; i < n; i++) (void)gbfl_set_in(&s, G, RA_FLD[e[i].fs], e[i].bit, e[i].on == 0u);   /* unbeaten: on=1 clear, on=0 set */
+    (void)gbfl_set_in(&s, G, RA_FLD[e[ix].fs], e[ix].bit, true);           /* X already beaten */
+    (void)gbfl_set_in(&s, G, RA_FLD[e[ir].fs], e[ir].bit, false);          /* the res entry already clear */
+    GbRel1 w[GBREL1_CAP]; memcpy(w, e, sizeof w);
+    uint8_t kb = gbrel1_keep(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w, n, true, false);
+    chk(who, "F2: the beat list keeps exactly the entries not yet at their target (n - 2: X and the clear res entry dropped)", kb == n - 2);
+    bool ok = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w, kb, true);
+    chk(who, "F2: the dialog count equals the flags the beat changed (count = kept = mask bits)", ok && ra_mask_pop(mk) == kb);
+    GbRel1 w2[GBREL1_CAP]; memcpy(w2, e, sizeof w2);
+    chk(who, "F2: after the beat a second beat offers nothing (0 changes = no ask)", gbrel1_keep(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, n, true, false) == 0);
+    memcpy(w2, e, sizeof w2);
+    uint8_t ku = gbrel1_keep(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, n, false, true);   /* un-beat in the same visit: masked only */
+    chk(who, "F2b: the same-visit un-beat keeps only what the beat changed (n - 2)", ku == n - 2);
+    ok = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, ku, false);
+    chk(who, "F2b: beat then un-beat in one visit: X stays beaten, the clear res entry stays clear, the mask is empty again",
+        ok && ra_mask_pop(mk) == 0 && gbfl_get_in(&s, G, RA_FLD[e[ix].fs], e[ix].bit) && !gbfl_get_in(&s, G, RA_FLD[e[ir].fs], e[ir].bit));
+    /* cross-visit: the mask is empty (a new visit); the beat stays in the save. The un-beat is the honest list of (a) alone. */
+    (void)gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w, kb, true); memset(mk, 0, sizeof mk);
+    memcpy(w2, e, sizeof w2);
+    uint8_t kc = gbrel1_keep(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, n, false, false);
+    chk(who, "F2a: a cross-visit un-beat's count is the flags that change (every entry now at its beat value: n)", kc == n);
+    (void)gbfl_set_in(&s, G, RA_FLD[e[ix].fs], e[ix].bit, false);        /* one entry already back to its un-beat value */
+    memcpy(w2, e, sizeof w2);
+    kc = gbrel1_keep(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, n, false, false);
+    ok = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, kc, false);
+    chk(who, "F2a: the count equals the changed flags when one already matches (n - 1)", ok && kc == n - 1 && ra_mask_pop(mk) == kc);
+    chk(who, "F2: gbrel1_keep refuses NULL / an oversize list with 0", gbrel1_keep(NULL, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, n, true, false) == 0
+        && gbrel1_keep(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, w2, GBREL1_CAP + 1u, true, false) == 0);
+    /* F4(ii): the header says "change" only when the list mixes set and clear */
+    char ln[GBREL1_LINES][GBREL1_LINE_LEN];
+    GbRel1Sum mix; memset(&mix, 0, sizeof mix); mix.n = 3; mix.other = 2; mix.res = 1;
+    (void)gbrel1_lines(&mix, false, ln); bool m1 = strstr(ln[0], "Change") != NULL;
+    GbRel1Sum pure; memset(&pure, 0, sizeof pure); pure.n = 3; pure.other = 3;
+    (void)gbrel1_lines(&pure, true, ln); bool p1 = strstr(ln[0], "set") && !strstr(ln[0], "Change");
+    (void)gbrel1_lines(&pure, false, ln); bool p2 = strstr(ln[0], "clear") && !strstr(ln[0], "Change");
+    GbRel1Sum tg; memset(&tg, 0, sizeof tg); tg.n = 3; tg.tog_on = 2; tg.tog_off = 1;
+    (void)gbrel1_lines(&tg, true, ln); bool t1 = strstr(ln[0], "Change") != NULL;
+    chk(who, "F4: the header reads 'change' for a mixed list (res + others; hides + shows) and set / clear for a pure one", m1 && p1 && p2 && t1);
+  }
 }
 
 /* B548-D: the Silph offer written into the Yellow / Red save as a session: polarity (D4) and skip-unchanged. The corpus saves are after the win

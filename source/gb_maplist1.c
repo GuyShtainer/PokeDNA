@@ -314,6 +314,15 @@ bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, 
   return true;
 }
 
+/* B548f2-F2: the totals again over the entries the caller kept (gbrel1_keep). gift / item stay as the walk saw them. */
+void gbml1_rel_resum(const GbMl1* L, const MlRow* r, const GbRel1* e, uint8_t n, GbRel1Sum* sum) {
+  if (!L || !r || !e || !sum) return;
+  const uint8_t gift = sum->gift, item = sum->item;
+  memset(sum, 0, sizeof *sum);
+  rel_sum(L, r, e, n, sum);
+  sum->gift = gift; sum->item = item;
+}
+
 bool gbml1_row_battled(const GbMl1* L, const MlRow* r) {
   if (!L || !L->maps || !r || r->map >= L->nmaps) return false;
   return ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_FS(r) == GBML1_FS_EVENT && r->flag == 35u && L->maps[r->map].num == 40u;

@@ -490,9 +490,13 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_DLG_READY_1     "Beating this trainer again"      /* beaten -> ready */
 #define PDNA_ML_DLG_READY_2     "re-runs story events"
 #define PDNA_ML_DLG_READY_3     "(badge, gym state)."
+#define PDNA_ML_DLG_READY_3B    "(badge state)."                 /* B548f2-F4: the parenthesis names only what the win changes */
+#define PDNA_ML_DLG_READY_3G    "(gym state)."
+#define PDNA_ML_DLG_READY_2N    "re-runs story events."          /* neither a badge nor a gym: no parenthesis */
 #define PDNA_ML_DLG_BEATEN_1    "Marking this trainer beaten"     /* ready -> beaten */
 #define PDNA_ML_DLG_BEATEN_2    "skips the badge and story"
 #define PDNA_ML_DLG_BEATEN_3    "events of the win."
+#define PDNA_ML_DLG_BEATEN_2N   "skips the story"                 /* B548f2-F4: the win has no badge */
 #define PDNA_ML_DLG_SHARED_T    "SHARED FLAG"                     /* a free row whose flag other rows share: asks, names the count */
 #define PDNA_ML_DLG_SHARED_1    "One flag covers many rows."
 #define PDNA_ML_DLG_SHARE       "%d more share this flag."
@@ -3129,6 +3133,7 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_ML_DLG_REL_T       "RELATED FLAGS"
 #define PDNA_ML_DLG_REL_YES     "A all   B only this one"
 #define PDNA_ML_REL_HEAD        "Also %s %u related flags:"
+#define PDNA_ML_REL_HEAD_CHANGE "Change %u related flags:"        /* B548f2-F4: the list mixes set and clear ("Also change 47 ..." is 29 glyphs, one over the 28) */
 #define PDNA_ML_REL_SET         "set"
 #define PDNA_ML_REL_CLEAR       "clear"
 #define PDNA_ML_REL_BADGE       "badge"

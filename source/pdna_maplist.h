@@ -68,6 +68,10 @@ typedef struct MlOps {
   void      (*rel_take)(void* ctx, bool all);
   /* B548-C: the row's flag means "battled", win or lose (Oak's Lab rival): the panel says "battled." instead of "beaten.". NULL = never. */
   bool      (*row_battled)(void* ctx, int list, int k);
+  /* B548f2-F4: what the row's STORY TRAINER warning may name: bit 0 = a badge changes, bit 1 = a gym state changes; -1 = unknown (the old words). NULL = -1. */
+  int       (*rel_peek)(void* ctx, int list, int k);
+  /* B548f2-F4: the soft-lock CAUTION, called once before the related-flags ask (so before "A all / B only this one"). NULL = never. */
+  void      (*caution)(void* ctx, int list, int k);
 } MlOps;
 
 /* B509: the eight tabs, one const table: Items, Hidden, Trainers, People, Pokemon, Trees+rocks, Dolls, Other. A tab is
