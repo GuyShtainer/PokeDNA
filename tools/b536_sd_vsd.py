@@ -454,16 +454,28 @@ def scn_zd1d(env: Env) -> None:
     orphan = rekey_ledger(env, ledger, mkey, native=False)
     for prot, nm, cap in ((False, "04_editable_healthy_card", "editable session, healthy card: the orphan .tmp is healed at boot -> GB ORIGINAL row offered"),
                           (True, "05_editable_locked_card", "editable session, WRITE-PROTECTED card: heal impossible, orphan stays -> NO GB ORIGINAL row")):
+        n_before = len(env.lines)
         img2 = env.image("zd1d_e" + str(int(prot)), {"/PokeDNA/config.cfg": b"anim=0\n", f"{XFER}/{mkey}.pds.tmp": orphan})
         rig2 = env.boot(img2, f"zd1de{int(prot)}_", None, protect=prot)
         rig2.s.run(200)
         if prot:
             rig2.key("A", 300); rig2.quiet()           # LOG NOT SAVING
         rig2.key("B", 300); rig2.quiet()               # first-run ROM prompt
+        if prot:
+            rig2.key("A", 300); rig2.quiet()           # "ITEMS WAITING ... Waiting items unreadable" (only on the locked card)
         rig2.key("A", 300); rig2.quiet()               # the cursor mon's menu
-        env.shot(rig2, nm, cap, claim=None if prot else ["GB ORIGINAL"], absent=["GB ORIGINAL"] if prot else None)
+        # D3: a menu must be PROVEN up before "no GB ORIGINAL" means anything (an empty box grid passes it vacuously):
+        # claim a row every menu has first (ok in both cases), then the GB ORIGINAL row's presence/absence.
+        env.shot(rig2, nm + "_menu_up", "the cursor mon's menu is open (control for the GB ORIGINAL claim)", claim=["VIEW / EDIT"])
+        env.shot(rig2, nm, cap, claim=["GB ORIGINAL"] if not prot else ["VIEW / EDIT"], absent=["GB ORIGINAL"] if prot else None)
         fl = ledger_files(rig2, img2)
+        names = {Path(p).name.upper() for p in fl}
         print(f"  [{nm}] card xfer dir:", {Path(p).name: n for p, n in fl.items()})
+        if prot:   # the heal could not run: the orphan is still the only copy
+            check(f"{mkey}.PDS.TMP" in names and f"{mkey}.PDS" not in names, f"{nm}: card state (orphan .tmp still there, no .pds)")
+        else:      # the boot heal renamed it
+            check(f"{mkey}.PDS" in names and f"{mkey}.PDS.TMP" not in names, f"{nm}: card state (healed: .pds there, no .tmp)")
+            check(any("primary missing, restored from .tmp" in ln for ln in env.lines[n_before:]), f"{nm}: log: 'xfer: ... primary missing, restored from .tmp'")
 
 
 def main() -> int:
