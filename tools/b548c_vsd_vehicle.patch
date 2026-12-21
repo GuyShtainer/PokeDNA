@@ -1,0 +1,91 @@
+diff --git a/lib/flashcartio.c b/lib/flashcartio.c
+index 3755d5ae..e9c6b66d 100644
+--- a/lib/flashcartio.c
++++ b/lib/flashcartio.c
+@@ -2,7 +2,7 @@
+ 
+ #include "flashcartio.h"
+ 
+-#ifdef PDNA_DELTA
++#if 1 /* VEH */
+ #include "vsd.h"   /* BACKLOG #179: the harness-hosted virtual SD, delta-only seam */
+ #endif
+ 
+@@ -382,7 +382,7 @@ static bool flashcartio_activate_inner(void) {
+ }
+ 
+ bool flashcartio_read_sector(u32 sector, u8* destination, u16 count) {
+-#ifdef PDNA_DELTA
++#if 1 /* VEH */
+   if (vsd_attached()) {
+     flashcartio_is_reading = true;   /* exercise the same OS-mode gate real reads do */
+     bool ok = vsd_xfer(VSD_OP_READ, sector, (u32)destination, count);
+diff --git a/lib/flashcartio_write.c b/lib/flashcartio_write.c
+index 17d95790..6c7ab6dd 100644
+--- a/lib/flashcartio_write.c
++++ b/lib/flashcartio_write.c
+@@ -3,7 +3,7 @@
+ #include "flashcartio.h"
+ #include "flashcartio_write.h"
+ 
+-#ifdef PDNA_DELTA
++#if 1 /* VEH */
+ #include "vsd.h"   /* BACKLOG #179: the harness-hosted virtual SD, delta-only seam */
+ #endif
+ 
+@@ -12,7 +12,7 @@
+ #endif
+ 
+ bool flashcartio_write_sector(u32 sector, const u8* source, u16 count) {
+-#ifdef PDNA_DELTA
++#if 1 /* VEH */
+   if (vsd_attached()) {
+     flashcartio_is_reading = true;   /* exercise the same OS-mode gate real writes do */
+     bool ok = vsd_xfer(VSD_OP_WRITE, sector, (u32)source, count);
+diff --git a/source/pdna_main.c b/source/pdna_main.c
+index 63af1f5c..83e26c3d 100644
+--- a/source/pdna_main.c
++++ b/source/pdna_main.c
+@@ -23,6 +23,7 @@
+ #include "flashsave.h"     /* emulator build: the save IS this ROM's own 128 KiB flash */
+ #include "vsd.h"           /* BACKLOG #179: the harness-hosted virtual SD, spike A1    */
+ #endif
++#include "vsd.h"
+ #include "fuse_write.h"    /* P451 lane B: the on-cart fused-file writer (Settings > Game ROM) */
+ #include "sys.h"           /* EWRAM_BSS (idempotent; guarded)                          */
+ #include "ff.h"
+@@ -13855,7 +13856,7 @@ int main(void) {
+     int y = PDNA_DETECT_Y0 + a * UI_ROW_H;
+     siprintf(d, "%d: probing...", a + 1);
+     ui_text(PDNA_DETECT_X, y, UI_DIM, d);
+-    active = flashcartio_activate();
++    active = vsd_attach();
+     detect_line(d, a + 1);
+     ui_fill_rect(PDNA_DETECT_X, y, 228, UI_ROW_H, UI_BG);
+     ui_text(PDNA_DETECT_X, y, active ? UI_OK : UI_WARN, d);
+diff --git a/source/vsd.c b/source/vsd.c
+index 15db16d0..a3a9f49d 100644
+--- a/source/vsd.c
++++ b/source/vsd.c
+@@ -7,7 +7,7 @@
+  */
+ #include "vsd.h"
+ 
+-#ifdef PDNA_DELTA
++#if 1 /* VEH */
+ 
+ #include <tonc.h>          /* REG_VCOUNT */
+ #include "sys.h"           /* EWRAM_BSS */
+diff --git a/source/vsd.h b/source/vsd.h
+index c6e04e0c..1df346e8 100644
+--- a/source/vsd.h
++++ b/source/vsd.h
+@@ -16,7 +16,7 @@
+  * factory, no burst mode, no Session hook. Those are later lane steps (A2+).
+  */
+ 
+-#ifdef PDNA_DELTA
++#if 1 /* VEH */
+ 
+ #define VSD_MAGIC    0x31445356u   /* 'VSD1', little-endian in memory */
+ #define VSD_OP_NONE  0u
