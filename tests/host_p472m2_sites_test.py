@@ -97,7 +97,7 @@ strs = {m.group(1): m.group(2) for m in re.finditer(r'static const char (k_g1l_\
 worst = {"k_g1l_trainer_fmt": "Trainer 255-255", "k_g1l_person_fmt": "Person 255", "k_g1l_item_fmt": "ITEM-255",
          "k_g1l_place_fmt": "Map 255"}
 for k, v in strs.items():
-    if k == "k_g1l_log_flip":          # a log line, never drawn
+    if k in ("k_g1l_log_flip", "k_g1l_log_rel"):          # a log line, never drawn
         continue
     w = worst.get(k, v)
     check(len(w) * 8 <= 240 and "S0-MOVE" in lsrc.split(k)[1].split("\n")[0], f"{k} fits and is marked S0-MOVE ({len(w)} glyphs)")

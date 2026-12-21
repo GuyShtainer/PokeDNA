@@ -34,7 +34,7 @@ static const char k_g1l_full_t[]      = "MAP LISTS";       /* S0-MOVE */
 static const char k_g1l_full_1[]      = "List full: too many";            /* S0-MOVE */
 static const char k_g1l_full_2[]      = "entries in this ROM.";           /* S0-MOVE */
 static const char k_g1l_log_flip[]    = "gbmaplist1: flip region %u flag %u -> %s (list %d row %d)";   /* S0-MOVE */
-static const char k_g1l_log_rel[]     = "gbmaplist1: related flags %u -> %s (list %d row %d)";        /* S0-MOVE: B548-C */
+static const char k_g1l_log_rel[]     = "gbmaplist1: related %u -> %s (list %d row %d)";        /* S0-MOVE: B548-C */
 
 /* Region (MlRow.pack bits 5-7) -> the save's bitfield, and the key of its first bit in the touched mask. The mask is the
  * pure-C ml_mask's 2,400 bits too small for the 2,560 event bits, so the Gen-1 lists keep their own, one bit per
@@ -312,7 +312,8 @@ static bool g1l_row_battled(void* vc, int list, int k) {
  * visit's mask (a switch and its undo cancel; a net-zero visit writes nothing). Refused (false, nothing changed)
  * without can_edit, for a trainer whose flag is unknown, on an unreadable region, or when gbfl_set_in / the mask refuse.
  * The save itself is finished and committed once, at close. */
-static bool g1l_flip_in(G1l* c, int list, int k, bool rel) {
+static bool g1l_flip(void* vc, int list, int k, bool rel) {
+  G1l* c = (G1l*)vc;
   if (!c->can_edit) return false;                          /* the gate sits here too, not only in the dialogs */
   if (k < 0 || k >= c->ln) return false;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
@@ -350,10 +351,10 @@ static bool g1l_flip_in(G1l* c, int list, int k, bool rel) {
 }
 
 /* The ONE entry: the related flags ride along only when the answer was A for THIS row (list and k match the offer). Every exit clears the offer. */
-static bool g1l_flip(void* vc, int list, int k) {
+static bool g1l_flip_rel(void* vc, int list, int k) {
   G1l* c = (G1l*)vc;
   const bool rel = c->rel_all && c->nrel > 0 && c->rel_list == list && c->rel_k == k;
-  const bool ok = g1l_flip_in(c, list, k, rel);
+  const bool ok = g1l_flip(c, list, k, rel);
   c->nrel = 0; c->rel_all = false;
   return ok;
 }
@@ -361,7 +362,7 @@ static bool g1l_flip(void* vc, int list, int k) {
 static int g1l_count_kind(void* vc, int list, int kind) { return gbml1_count_kind(&((const G1l*)vc)->L, list, kind); }
 
 static const MlOps k_g1l_ops = { g1l_prepare, g1l_count, g1l_marked, g1l_open_list, g1l_idx_buf, g1l_row_text, g1l_jump,
-                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip, g1l_count_kind, NULL, g1l_rel_text, g1l_rel_take, g1l_row_battled };
+                                 g1l_can_edit, g1l_why, g1l_sw_kind, g1l_flip_rel, g1l_count_kind, NULL, g1l_rel_text, g1l_rel_take, g1l_row_battled };
 
 /* The save's own flags are untouched until the first flip; every flip is in the image already. On close: ONE gbs_finish
  * for the whole visit; a refusal rolls the image back (gb_rollback) and says so; a decline of the plain-write confirm

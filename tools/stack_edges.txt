@@ -2273,7 +2273,7 @@ MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> gml_sw_kind
 MlOps.sw_kind @36 in ml_switch.constprop.0.isra.0 -> g1l_sw_kind
 MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> ml3_flip
 MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> gml_flip
-MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> g1l_flip
+MlOps.flip @40 in ml_switch.constprop.0.isra.0 -> g1l_flip_rel
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> ml3_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> gml_marked
 MlOps.marked @8 in ml_switch.constprop.0.isra.0 -> g1l_marked
