@@ -649,8 +649,11 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
   /* B524-H1: a fused ROM of this generation (title-checked against the registered SD ROM) is read FIRST,
    * in place, with no FIL and no card I/O; any miss (or a failed open of it) falls through to the SD. */
   { FusedGbSlice fs;
-    if (gb_art_fused_slice(gen, &fs) && gbscr_open_fused(gen, gs, tail, tail_len, need_mask, opt_mask, &fs))
+    if (gb_art_fused_slice(gen, &fs) && gbscr_open_fused(gen, gs, tail, tail_len, need_mask, opt_mask, &fs)) {
+      gs->ok = true;                 /* B553: the early return used to skip the shared tail below, leaving the screen */
+      gbscr_mark_all_dirty(gs);      /* "not ok" and clean: a fused-ROM Gen-1 map view never drew */
       return true;
+    }
     memset(gs, 0, sizeof *gs); gs->gen = gen; }
   char path[GB_ROM_PATH_MAX];
   if (!gbscr_resolve_path(gen, path, (int)sizeof path)) { if (reason) *reason = kReasonNoRom; return false; }
