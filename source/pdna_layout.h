@@ -3109,4 +3109,21 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_EMPTY_GBBANK_L1    "A Game Boy save is open, so"
 #define PDNA_EMPTY_GBBANK_L2    "CREATE and PASTE are off here."
 
+/* B542b: the Gen-1 map asks which game the save is from (clean-room wording). Body lines <= 184 px (msg_wait); the info
+ * page rows are 8 px ui_text at x 4 (about 29 glyphs), so they have their own short defines. */
+#define PDNA_GB1GAME_DONTKNOW   "I DON'T KNOW"
+#define PDNA_GB1GAME_HOW_T      "HOW TO TELL"
+#define PDNA_GB1GAME_HOW1_L1    "Turn your game on: its title"
+#define PDNA_GB1GAME_HOW1_L2    "screen names Red, Blue or Yellow."
+#define PDNA_GB1GAME_HOW2_L1    "In Yellow, your first partner"
+#define PDNA_GB1GAME_HOW2_L2    "walks behind you on the map."
+#define PDNA_GB1GAME_VIEW_T     "VIEW ONLY"
+#define PDNA_GB1GAME_VIEW_L1    "The map opens view only."
+#define PDNA_GB1GAME_VIEW_L2    "SEL on the map page sets the game."
+#define PDNA_GBINFO_GAME_FMT    "Game: %s"
+#define PDNA_GBINFO_GAME_UNSET  "Game: not set (view only)"
+#define PDNA_GBINFO_FOOT_GAME   "A view map  SEL game"
+#define PDNA_GBMAP1_RO_UNSET_WHY "View only: set the game with SEL."
+#define PDNA_GBMAP1_INFO_UNSET  "Game not set: view only."
+
 #endif /* PDNA_LAYOUT_H */

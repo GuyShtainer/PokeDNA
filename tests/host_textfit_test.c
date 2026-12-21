@@ -3398,6 +3398,14 @@ int main(void) {
     chkv("P471 GIVE_FOOT is 20 glyphs = 160 px sys8", (int)strlen(PDNA_P471_GIVE_FOOT) * SYS8_W, 160);
   }
 
+  /* B542b: the Gen-1 map game prompt (msg_wait bodies 184 px; info page rows are sys8 ui_text at x 4 within 240 px) */
+  PF(PDNA_GB1GAME_HOW1_L1, 28, 184);  PF(PDNA_GB1GAME_HOW1_L2, 28, 184);
+  PF(PDNA_GB1GAME_HOW2_L1, 28, 184);  PF(PDNA_GB1GAME_HOW2_L2, 28, 184);
+  PF(PDNA_GB1GAME_VIEW_L1, 28, 184);  PF(PDNA_GB1GAME_VIEW_L2, 28, 184);
+  PF(PDNA_GBMAP1_RO_UNSET_WHY, 28, 184);
+  T(PDNA_GBINFO_GAME_UNSET, 4);  T(PDNA_GBINFO_FOOT_GAME, 4);  T(PDNA_GBMAP1_INFO_UNSET, 4);
+  chkv("B542b info rows <= 29 glyphs", (int)strlen(PDNA_GBINFO_GAME_UNSET) <= 29 && (int)strlen(PDNA_GBMAP1_INFO_UNSET) <= 29, 1);
+
   printf("\n%d checks, %d FAILED\n", checks, fails);
   return fails ? 1 : 0;
 }

@@ -1822,6 +1822,30 @@ static uint8_t gb_pick_origin_default(uint8_t gen) {
   return BC_ORIGIN_UNKNOWN;
 }
 
+/* B542b: the picker's draw/key loop, shared by the transfer's gb_pick_origin and the map's gb12_pick_gen1_game
+ * (same screen, same keys). Returns vals[row] on A, -1 on B. */
+static int __attribute__((noinline)) gb_pick_origin_rows(const char* const* names, const uint8_t* vals, int n, int sel) {
+  for (;;) {
+    ui_clear();
+    ui_text(4, 3, UI_TITLE, PDNA_XFER_ORIGIN_TITLE);
+    ui_hline(0, 13, UI_SCR_W, UI_BORDER);
+    for (int i = 0; i < n; i++) {
+      int y = PDNA_GBEDIT_PICKBOX_Y0 + i * PDNA_GBEDIT_PICKBOX_ROW_H;
+      bool sh = (i == sel);
+      if (sh) ui_panel(2, y - 1, UI_SCR_W - 4, PDNA_GBEDIT_PICKBOX_ROW_H, UI_SEL, UI_TITLE);
+      ui_text(4, y, sh ? UI_SELTEXT : UI_TEXT, names[i]);
+    }
+    ui_hline(0, 147, UI_SCR_W, UI_BORDER);
+    ui_text(4, 150, UI_DIM, PDNA_XFER_ORIGIN_FOOT);
+
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
+    if (k & KEY_B) return -1;
+    if (k & KEY_UP)   sel = (sel > 0) ? sel - 1 : n - 1;
+    if (k & KEY_DOWN) sel = (sel + 1) % n;
+    if (k & KEY_A)    return (int)vals[sel];
+  }
+}
+
 /* BACKLOG #150 S150-4 decision 4: the one-time origin prompt. Modelled verbatim on
  * gb_pick_box() above (same ui_clear/ui_text/ui_panel/ui_hline shape, same
  * s_wait(KEY_UP|KEY_DOWN|KEY_A|KEY_B) loop, same PDNA_GBEDIT_PICKBOX_* row metrics --
@@ -1854,26 +1878,7 @@ static int __attribute__((noinline)) gb_pick_origin(uint8_t gen, bool crystal, b
   uint8_t def = gb_pick_origin_default(gen);
   int sel = 0;
   for (int i = 0; i < n; i++) if (vals[i] == def) { sel = i; break; }
-
-  for (;;) {
-    ui_clear();
-    ui_text(4, 3, UI_TITLE, PDNA_XFER_ORIGIN_TITLE);
-    ui_hline(0, 13, UI_SCR_W, UI_BORDER);
-    for (int i = 0; i < n; i++) {
-      int y = PDNA_GBEDIT_PICKBOX_Y0 + i * PDNA_GBEDIT_PICKBOX_ROW_H;
-      bool sh = (i == sel);
-      if (sh) ui_panel(2, y - 1, UI_SCR_W - 4, PDNA_GBEDIT_PICKBOX_ROW_H, UI_SEL, UI_TITLE);
-      ui_text(4, y, sh ? UI_SELTEXT : UI_TEXT, names[i]);
-    }
-    ui_hline(0, 147, UI_SCR_W, UI_BORDER);
-    ui_text(4, 150, UI_DIM, PDNA_XFER_ORIGIN_FOOT);
-
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
-    if (k & KEY_B) return -1;
-    if (k & KEY_UP)   sel = (sel > 0) ? sel - 1 : n - 1;
-    if (k & KEY_DOWN) sel = (sel + 1) % n;
-    if (k & KEY_A)    return (int)vals[sel];
-  }
+  return gb_pick_origin_rows(names, vals, n, sel);
 }
 
 /* BACKLOG #150 S150-4 decision 4 / BACKLOG #172: the FNV-1a-64 step both the path
@@ -2037,6 +2042,76 @@ static int __attribute__((noinline)) gb_origin_for_save(uint8_t gen, bool crysta
     }
   }
   return picked;
+}
+
+/* B542b: the Gen-1 map's per-save game answer. It is the SAME /PokeDNA/xfer/<16hex>.og file gb_origin_for_save keeps, so a
+ * player who answered at a transfer is never asked by the map and the reverse. Byte 0 is the BC_ORIGIN_* value, or 0 =
+ * "I don't know" (the transfer treats a stored 0 as never asked and overwrites it). One RAM entry caches the answer so the
+ * file is read once per save per power-on; on a card that cannot write (EverDrive) the cache alone holds it. */
+_Static_assert(BC_ORIGIN_RED == 1u && BC_ORIGIN_BLUE == 2u && BC_ORIGIN_YELLOW == 3u,
+               "gb_game_from_name returns BC_ORIGIN_* values");
+static struct { uint64_t key; uint32_t fp; int8_t v; bool set; } EWRAM_BSS s_gm;
+
+static const char* gb_game_path(void) { return g_ed ? g_ed->path : g_ro_path; }
+
+/* Fills `out` with the .og path of save path `sp`; true when that file already exists (the path is valid either way). */
+static bool __attribute__((noinline)) gb_game_file(char out[GBSC_PATH_MAX], const char* sp) {
+  char name[24];
+  char hex[17];
+  gbsc_key_hex(gb_origin_key(sp), hex);
+  siprintf(name, "%s.og", hex);
+  return xr_path_for_name(out, name);
+}
+
+/* 1/2/3 = the stored game, 0 = "I don't know", -1 = never asked (or no mount / path). */
+int __attribute__((noinline)) gb12_game_get(void) {
+  const char* sp = gb_game_path();
+  if (!g_m || !sp) return -1;
+  uint64_t key = gb_origin_key(sp);
+  uint32_t fp = gb_origin_fingerprint();
+  if (s_gm.set && s_gm.key == key && s_gm.fp == fp) return s_gm.v;
+  int v = -1;
+  char path[GBSC_PATH_MAX];
+  if (gb_game_file(path, sp)) {
+    uint8_t buf[5]; uint32_t len = 0;
+    if (sf_read_full(path, buf, sizeof buf, &len) == SF_OK && len >= 5 && buf[0] <= BC_ORIGIN_YELLOW) {
+      uint32_t stored = (uint32_t)buf[1] | ((uint32_t)buf[2] << 8) | ((uint32_t)buf[3] << 16) | ((uint32_t)buf[4] << 24);
+      if (stored == fp) v = (int)buf[0];
+    }
+  }
+  s_gm.key = key; s_gm.fp = fp; s_gm.v = (int8_t)v; s_gm.set = true;
+  return v;
+}
+
+/* Keep `v` (0..3) for this save: the cache always; the file only where the card can be written. */
+bool __attribute__((noinline)) gb12_game_set(uint8_t v) {
+  const char* sp = gb_game_path();
+  if (!g_m || !sp || v > BC_ORIGIN_YELLOW) return false;
+  uint32_t fp = gb_origin_fingerprint();
+  s_gm.key = gb_origin_key(sp); s_gm.fp = fp; s_gm.v = (int8_t)v; s_gm.set = true;
+  if (!app_can_edit()) return true;   /* EverDrive: the answer lasts this session, the map asks again next power-on */
+  FRESULT mkr = f_mkdir(PDNA_XFER_DIR);
+  if (mkr != FR_OK && mkr != FR_EXIST) { log_line("gen12: game answer mkdir failed (%d)", (int)mkr); return false; }
+  char path[GBSC_PATH_MAX];
+  (void)gb_game_file(path, sp);   /* the return only says the file exists; the path is valid either way */
+  uint8_t b[5];
+  b[0] = v;
+  b[1] = (uint8_t)(fp & 0xFFu);
+  b[2] = (uint8_t)((fp >> 8) & 0xFFu);
+  b[3] = (uint8_t)((fp >> 16) & 0xFFu);
+  b[4] = (uint8_t)((fp >> 24) & 0xFFu);
+  if (sf_write_verified(path, b, sizeof b) != SF_OK) { log_line("gen12: game answer write failed -- kept for this session"); return false; }
+  return true;
+}
+
+/* The map's own "WHICH GAME IS THIS?" screen: RED / BLUE / YELLOW / I DON'T KNOW (0). Starts on `cur` (1..3), else on the
+ * game the file name says, else on "I DON'T KNOW" (a player mashing A never grants edits by accident). -1 on B. */
+int __attribute__((noinline)) gb12_pick_gen1_game(int cur) {
+  const char* names[4] = { PDNA_XFER_GAME_RED, PDNA_XFER_GAME_BLUE, PDNA_XFER_GAME_YELLOW, PDNA_GB1GAME_DONTKNOW };
+  static const uint8_t vals[4] = { BC_ORIGIN_RED, BC_ORIGIN_BLUE, BC_ORIGIN_YELLOW, 0u };
+  int g = (cur >= 1 && cur <= 3) ? cur : gb_game_from_name(gb_game_path());
+  int sel = (g >= 1 && g <= 3) ? g - 1 : 3;
+  return gb_pick_origin_rows(names, vals, 4, sel);
 }
 
 /* app_src_ops_set() hook: MOVE TO on the read-only mon menu (S3). Picks a destination,
