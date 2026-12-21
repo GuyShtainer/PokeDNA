@@ -10,7 +10,7 @@ Pins:
   * the SD want maps 0/-1 to GBRT_GEN1_ANY; the fused want never does;
   * pdna_gbmap_gen1 asks once before the visit loop and again on GBMAPINFO_GAME; the info page offers SEL only when `game`;
   * a C run: gb_game_from_name (5 name shapes) and the GEN1_ANY class (RO, RO, WRONG).
-Usage: host_b542b_sites_test.py [gbmap.c [gen12.c]]   |   --mutants   runs every mutant on a scratch copy (each must go RED)."""
+Usage: host_b542b_sites_test.py [gbmap.c [gen12.c [gb_romtitle.c]]]   |   --mutants   runs every mutant on a scratch copy (each must go RED)."""
 import re, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -19,6 +19,7 @@ SRC = ROOT / "source"
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 PM = Path(args[0]) if args else SRC / "pdna_gbmap.c"
 PG = Path(args[1]) if len(args) > 1 else SRC / "pdna_gen12.c"
+PR = Path(args[2]) if len(args) > 2 else SRC / "gb_romtitle.c"
 fails = 0
 
 
@@ -60,6 +61,16 @@ int main(void) {
   ex("n4", gb_game_from_name("/red/save.sav"), 0);
   ex("n5", gb_game_from_name("save.sav"), 0);
   ex("n6", gb_game_from_name(0), 0);
+  ex("e1 Restored", gb_game_from_name("Pokemon (Restored).sav"), 0);
+  ex("e2 Shared", gb_game_from_name("Shared.sav"), 0);
+  ex("e3 Fred", gb_game_from_name("Fred.sav"), 0);
+  ex("e4 Altered", gb_game_from_name("Pokemon - Altered.sav"), 0);
+  ex("e5 ordered", gb_game_from_name("my_game_ordered.sav"), 0);
+  ex("e6 Bluetooth", gb_game_from_name("Pokemon_Gen1_Bluetooth.sav"), 0);
+  ex("e7 PokemonBlue", gb_game_from_name("PokemonBlue.sav"), 2);
+  ex("e8 Pokemon_Red", gb_game_from_name("Pokemon_Red_v2.sav"), 1);
+  ex("e9 Red2", gb_game_from_name("Red2.sav"), 1);
+  ex("e10 YELLOW", gb_game_from_name("POKEMON YELLOW.SAV"), 3);
   mk(&r, "POKEMON RED", 11);        ex("a1 red/any", gb_romtitle_gen1_class(rd, &r, GBRT_GEN1_ANY), GB1RC_RO);
   mk(&r, "POKEMON YELLOW", 14);     ex("a2 yellow/any", gb_romtitle_gen1_class(rd, &r, GBRT_GEN1_ANY), GB1RC_RO);
   mk(&r, "POKEMON_GLDAAUE", 15);    ex("a3 gold/any", gb_romtitle_gen1_class(rd, &r, GBRT_GEN1_ANY), GB1RC_WRONG);
@@ -126,7 +137,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         cf, exe = Path(d) / "t.c", Path(d) / "t"
         cf.write_text(C)
-        cc = subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-I", str(SRC), str(cf), str(SRC / "gb_romtitle.c"), "-o", str(exe)], capture_output=True, text=True)
+        cc = subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-I", str(SRC), str(cf), str(PR), "-o", str(exe)], capture_output=True, text=True)
         check(cc.returncode == 0, "harness compiles" + ("" if cc.returncode == 0 else ": " + cc.stderr[:300]))
         if cc.returncode == 0:
             run = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -150,13 +161,17 @@ MUT_GEN12 = {
     "n-memo-attr-on-type": ("static EWRAM_BSS GbGameMemo s_gm;", "static GbGameMemo EWRAM_BSS s_gm;"),
     "g-default-row-red": ("int sel = (g >= 1 && g <= 3) ? g - 1 : 3;", "int sel = (g >= 1 && g <= 3) ? g - 1 : 0;"),
 }
+MUT_RT = {
+    "o-name-substring-match": ("if (lead && !gbrt_alpha((uint8_t)s[k + n])) return true;", "return true;"),
+    "p-name-no-trailing-boundary": ("!gbrt_alpha((uint8_t)s[k + n])) return true;", "1) return true;"),
+}
 if __name__ == "__main__":
     main()
     if "--mutants" in sys.argv:
         print("mutants:")
         (ROOT / "tmp").mkdir(exist_ok=True)   # a fresh worktree has no tmp/ (B542fix G)
         with tempfile.TemporaryDirectory(dir=str(ROOT / "tmp")) as td:
-            for table, real, idx in ((MUT_GBMAP, SRC / "pdna_gbmap.c", 0), (MUT_GEN12, SRC / "pdna_gen12.c", 1)):
+            for table, real, idx in ((MUT_GBMAP, SRC / "pdna_gbmap.c", 0), (MUT_GEN12, SRC / "pdna_gen12.c", 1), (MUT_RT, SRC / "gb_romtitle.c", 2)):
                 raw = real.read_text()
                 for name, (old, new) in table.items():
                     if raw.count(old) != 1:
@@ -165,7 +180,7 @@ if __name__ == "__main__":
                     f = Path(td) / (name + ".c")
                     f.write_text(raw.replace(old, new))
                     cmd = [sys.executable, str(Path(__file__)), str(f) if idx == 0 else str(SRC / "pdna_gbmap.c"),
-                           str(f) if idx == 1 else str(SRC / "pdna_gen12.c")]
+                           str(f) if idx == 1 else str(SRC / "pdna_gen12.c"), str(f) if idx == 2 else str(SRC / "gb_romtitle.c")]
                     rc = subprocess.run(cmd, capture_output=True, text=True).returncode
                     check(rc == 1, f"mutant {name} -> RED (rc={rc})")
     print(f"host_b542b_sites_test: {'FAIL' if fails else 'ok'} ({fails} failed)")
