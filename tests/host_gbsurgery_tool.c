@@ -310,6 +310,8 @@ static void usage(const char* prog) {
     "                               event-flag bit index (0..2559 Gen 1 / 0..2047 Gen\n"
     "                               2) -- the same primitive pdna_gbflags.c's named\n"
     "                               toggles and raw browser both call.\n"
+    "  --op mapscript INDEX VALUE   B548-C1 retail-gate case: gbfl_put_u8_in over one byte of the Gen-1 map-script\n"
+    "                              state region (200 B at 0x289C), the lists' FS_STATE flip\n"
     "  --op flagin REGION INDEX 0|1 P472-M2-B retail-gate case: gbfl_set_in over one bit of a\n"
     "                               Gen-1 flag region -- evt (event flags), tog (toggle-object\n"
     "                               flags, INDEX = the toggle id) or hid (hidden-item flags) --\n"
@@ -371,6 +373,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"gender", 1},     /* BACKLOG #96 Kris: GBF_GENDER 0|1, Crystal only */
     {"flagset", 2},    /* BACKLOG #88: INDEX 0|1, via gbfl_set (gb_flags_rw.h) */
     {"flagin", 3},     /* P472-M2-B: REGION INDEX 0|1, via gbfl_set_in (evt|tog|hid), Gen 1 only */
+    {"mapscript", 2},  /* B548-C1: INDEX VALUE, via gbfl_put_u8_in over GBF_G1_MAP_SCRIPTS, Gen 1 only */
     {"counter", 2},    /* BACKLOG #88: FIELD(safari|lucky) VALUE */
     {"hofclear", 0},   /* BACKLOG #89: gbh_clear() -- erase every Hall of Fame team + count */
     {"hofcount", 1},   /* BACKLOG #89: gbh_set_count() N -- the lifetime win counter */
@@ -1699,6 +1702,20 @@ static int do_flagin(GbSession* s, const char* region_tok, const char* idx_tok, 
   return 0;
 }
 
+/* B548-C1: the lists' FS_STATE flip writes one byte of the 200 B map-script state region (gbfl_put_u8_in). */
+static int do_mapscript(GbSession* s, const char* idx_tok, const char* val_tok) {
+  if (s->gen != GB_GEN1) return refuse("mapscript is Gen 1 only");
+  int idx = resolve_uint(idx_tok, "map-script index");
+  if (idx < 0) return 2;
+  int val = resolve_uint(val_tok, "map-script value");
+  if (val < 0 || val > 255) { fprintf(stderr, "bad map-script value %s (want 0..255)\n", val_tok); return 2; }
+  GbsStatus st = gbfl_put_u8_in(s, gbt_game(s), GBF_G1_MAP_SCRIPTS, (uint16_t)idx, (uint8_t)val);
+  if (st != GBS_OK) return refuse(gbs_status_text(st));
+  GbsStatus fs = gbs_finish(s);
+  if (fs != GBS_OK) return refuse(gbs_status_text(fs));
+  return 0;
+}
+
 /* BACKLOG #88 retail-gate case: the two counters pdna_gbflags.c's COUNTERS tab adds
  * that no EXISTING --op already covers (money/coins/badges/name all have their own
  * ops above) -- both are plain U8 fields through gb_fields.h's gbf_off/len, written
@@ -1911,6 +1928,9 @@ static int apply_op(GbSession* s, const Op* o) {
   }
   if (!strcmp(o->kind, "flagin")) {
     return do_flagin(s, o->a[0], o->a[1], o->a[2]);
+  }
+  if (!strcmp(o->kind, "mapscript")) {
+    return do_mapscript(s, o->a[0], o->a[1]);
   }
   if (!strcmp(o->kind, "counter")) {
     return do_counter(s, o->a[0], o->a[1]);

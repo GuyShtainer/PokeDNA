@@ -89,6 +89,7 @@ def run_mlflip1_case(name, info, rom, sav, work, binary, python, vendor, tally) 
     differ = all(frames) and hashlib.sha256(frames[0]).digest() != hashlib.sha256(frames[1]).digest()
     ok = all(r[0] for r in res) and differ
     tally.record(CASE, ok, " | ".join(r[1] for r in res) + f" | frames differ={differ}")
+    run_mlflip1_ssanne(name, info, rom, sav, work, binary, python, vendor, tally)
     run_mlflip1_brock(name, info, rom, sav, work, binary, python, vendor, tally)
 
 
@@ -149,3 +150,48 @@ def run_mlflip1_brock(name, info, rom, sav, work, binary, python, vendor, tally)
                      f"bit {BROCK_INDEX} (file {byte_off:#x}.{bit}) -> {w}: changed={[hex(i) for i in diff]} only-that-bit={one_bit} "
                      f"checksum valid={ck_ok} | boot wEventFlags bit={got} (want {w})"
                      + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
+
+
+CASE_S = "mlflip1_ssanne (B548-C1, FS_STATE byte)"
+SSANNE_IDX = 117                       # wSSAnne2FCurScript = wGameProgressFlags + 117 (the lists' FS_STATE row, value 4)
+SSANNE_VAL = 4
+G1_STATE_FILE = 0x289C                 # GBF_G1_MAP_SCRIPTS, 200 bytes (gb_fields.c)
+SSANNE_WRAM = {"yellow": 0xD664}       # pokeyellow.sym: wGameProgressFlags $D5EF + 117
+
+
+def run_mlflip1_ssanne(name, info, rom, sav, work, binary, python, vendor, tally) -> None:
+    """B548-C1: flip the SS Anne rival's state byte to 4 (beaten): the SRAM diff is that one byte plus the checksum,
+    and a Continue boot reads wSSAnne2FCurScript == 4."""
+    if info["gen"] != 1 or name != "yellow":
+        tally.skip_case(CASE_S, "Yellow only (the plan's pinned game)")
+        return
+    off = G1_STATE_FILE + SSANNE_IDX
+    raw = sav.read_bytes()
+    pre = work / "mlflip1s_pre.sav"
+    if raw[off] != 0:                  # start from byte 0 so the flip is not vacuous
+        rc, _o, err = g.run_surgery(binary, sav, pre, [["mapscript", str(SSANNE_IDX), "0"]])
+        if rc != 0:
+            tally.record(CASE_S, False, f"could not zero the byte: {err.strip()}")
+            return
+        raw = pre.read_bytes()
+        src = pre
+    else:
+        src = sav
+    edited = work / "mlflip1s.sav"
+    rc, _o, err = g.run_surgery(binary, src, edited, [["mapscript", str(SSANNE_IDX), str(SSANNE_VAL)]])
+    if rc != 0:
+        tally.record(CASE_S, False, f"surgery refused: {err.strip()}")
+        return
+    new = edited.read_bytes()
+    diff = [i for i in range(len(raw)) if raw[i] != new[i]]
+    ck_ok = new[G1_CKSUM_OFF] == _g1_checksum(new)
+    addr = SSANNE_WRAM[name]
+    rc, rep, _o, e = g.boot(python, rom, edited, work / "mlflip1s", vendor, work / "mlflip1s.json",
+                            extra_args=["--expect", "accept", "--read-mem", f"{addr:#06x}:1"])
+    h = (rep.get("mem") or {}).get(f"{addr:#06x}")
+    got = None if not isinstance(h, str) else int(h, 16)
+    ok = (len(new) == len(raw) and sorted(diff) == sorted({off, G1_CKSUM_OFF}) and new[off] == SSANNE_VAL
+          and raw[off] == 0 and ck_ok and rc == 0 and got == SSANNE_VAL)
+    tally.record(CASE_S, ok, f"state byte {SSANNE_IDX} (file {off:#x}) 0 -> {SSANNE_VAL}: changed={[hex(i) for i in diff]} "
+                 f"checksum valid={ck_ok} | boot wSSAnne2FCurScript={got} (want {SSANNE_VAL})"
+                 + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
