@@ -270,6 +270,30 @@ static bool rel_is_trainer_flag(const GbMl1* L, const MlRow* r, uint16_t flag) {
   return false;
 }
 
+/* B548-D: the totals of one entry list. Toggles count by polarity first (a hide is on = 1, a show on = 0) and are never badge/gym/trainer/other/res. */
+static void rel_sum(const GbMl1* L, const MlRow* r, const GbRel1* out, uint8_t n, GbRel1Sum* sum) {
+  for (uint8_t i = 0; i < n; i++) {
+    if (out[i].fs == GBREL1_TOG) { if (out[i].on) sum->tog_on++; else sum->tog_off++; }
+    else if (out[i].on == 0u) sum->res++;
+    else if (out[i].fs == GBREL1_BADGE) sum->badge++;
+    else if (out[i].fs == GBREL1_GYM) sum->gym++;
+    else if (rel_is_trainer_flag(L, r, out[i].bit)) sum->trainers++;
+    else sum->other++;
+  }
+  sum->n = n;
+}
+
+/* B548-D: a map-script story trainer (rule G or S): the objects its win hides / shows. The row's flag must be the walk's own. */
+static bool row_ms_related(const RomGbMap1X* x, const GbMl1* L, const GbMap1Header* hdr, const MlRow* r, uint8_t tid, GbRel1* out, uint8_t cap, GbRel1Sum* sum) {
+  GbMs1 ms;
+  uint8_t n = 0;
+  if (!rgm1x_mapscript_trainer(x, hdr, (uint8_t)r->idx, tid, &L->ms, &ms) || ms.kind == GBMS1_T || ms.flag != r->flag) return true;
+  if ((ms.kind == GBMS1_S) != (ML_ROW_FS(r) == GBML1_FS_STATE)) return true;
+  if (!rgm1x_ms_related(x, hdr, (uint8_t)r->idx, tid, &L->ms, out, cap, &n)) return false;
+  rel_sum(L, r, out, n, sum);
+  return true;
+}
+
 bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const MlRow* r, uint8_t* buf, GbRel1* out, uint8_t cap, GbRel1Sum* sum) {
   GbMap1Header hdr;
   GbRel1Info info;
@@ -277,20 +301,16 @@ bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, 
   uint8_t tid, story, n = 0;
   if (!g || !x || !L || !L->maps || !L->rows || !r || !buf || !out || !sum) return false;
   memset(sum, 0, sizeof *sum);
-  if (ML_ROW_LIST(r) != ML_LIST_TRAINERS || ML_ROW_FS(r) != GBML1_FS_EVENT || ML_ROW_CLASS(r) != ML_C_STORY || r->map >= L->nmaps) return true;
+  if (ML_ROW_LIST(r) != ML_LIST_TRAINERS || ML_ROW_CLASS(r) != ML_C_STORY || r->map >= L->nmaps) return true;
+  if (ML_ROW_FS(r) != GBML1_FS_EVENT && ML_ROW_FS(r) != GBML1_FS_STATE) return true;
   if (!g->ok || !x->ok || !rgm1_header(g, L->maps[r->map].num, &hdr)) return true;
   if (!rgm1_object_text(g, &hdr, (uint8_t)r->idx, &tid)) return true;
-  if (!rgm1x_script_trainer(x, &hdr, tid, &f, &story, &at) || f != r->flag) return true;
+  if (!rgm1x_script_trainer(x, &hdr, tid, &f, &story, &at)) return row_ms_related(x, L, &hdr, r, tid, out, cap, sum);
+  if (ML_ROW_FS(r) != GBML1_FS_EVENT || f != r->flag) return true;
   if (!rgm1x_related(x, &hdr, at, r->flag, buf, out, cap, &n, &info)) return false;
   if (rel_shared_story(L, r, &info)) return true;
-  for (uint8_t i = 0; i < n; i++) {
-    if (out[i].on == 0u) sum->res++;
-    else if (out[i].fs == GBREL1_BADGE) sum->badge++;
-    else if (out[i].fs == GBREL1_GYM) sum->gym++;
-    else if (rel_is_trainer_flag(L, r, out[i].bit)) sum->trainers++;
-    else sum->other++;
-  }
-  sum->n = n; sum->gift = info.gift; sum->item = info.item;
+  rel_sum(L, r, out, n, sum);
+  sum->gift = info.gift; sum->item = info.item;
   return true;
 }
 

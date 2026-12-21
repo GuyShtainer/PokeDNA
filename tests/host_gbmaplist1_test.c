@@ -356,6 +356,7 @@ static bool rel_match(const Oracle* ev, const GbRel1* out, uint8_t n, const GbRe
 }
 
 static void rel_apply_cases(const char* who, const GbRel1* blaine, uint8_t n);
+static void ms_session_cases(const char* who, bool yellow, const GbRel1* e, uint8_t n, const GbRel1Sum* sm);
 
 static void test_related(const Want* w, Mem* m) {
   const char* who = w->file;
@@ -370,6 +371,8 @@ static void test_related(const Want* w, Mem* m) {
   uint8_t buf[96]; GbRel1 out[GBREL1_CAP], blaine[GBREL1_CAP]; GbRel1Sum sm, blaine_sum; uint8_t nb = 0;
   int story = 0, matched = 0, zero = 0, bad_zero = 0, battled = 0, battled_ok = 0, bad_battled = 0;
   bool oks = true, ons = true;
+  GbRel1 sil[GBREL1_CAP]; GbRel1Sum sil_sum, oak_sum, ssa_sum; uint8_t nsil = 0; int msrows = 0;
+  memset(&sil_sum, 0, sizeof sil_sum); memset(&oak_sum, 0, sizeof oak_sum); memset(&ssa_sum, 0, sizeof ssa_sum);
   for (int i = 0; i < L.nrows; i++) {
     const MlRow* r = &L.rows[i];
     if (gbml1_row_battled(&L, r)) { battled++; if (L.maps[r->map].num == 40 && r->flag == 35 && ML_ROW_FS(r) == GBML1_FS_EVENT) battled_ok++; }
@@ -382,13 +385,35 @@ static void test_related(const Want* w, Mem* m) {
       if (nm && L.maps[r->map].num == REL_WANT[k].map && !strcmp(nm + 6, REL_WANT[k].own)) rw = &REL_WANT[k];
     if (rw) { bool on_ok; oks = oks && ok; if (ok && rel_match(&ev, out, sm.n, &sm, rw, &on_ok)) matched++; else printf("  !! related row %s (%s) differs\n", rw->own, who);
               if (rw->map == 166) { memcpy(blaine, out, sizeof blaine); blaine_sum = sm; nb = sm.n; } }
+    else if ((ML_ROW_FS(r) == GBML1_FS_EVENT || ML_ROW_FS(r) == GBML1_FS_STATE) && ((L.maps[r->map].num == 235 && r->flag == 1935) || (L.maps[r->map].num == 40 && r->flag == 35) || (L.maps[r->map].num == 96 && r->flag == 1141))) {
+      /* B548-D: the map-script rows (Silph 11F Giovanni, Oak's Lab rival, SS Anne rival) now reach the dialog with their object toggles */
+      msrows++; oks = oks && ok;
+      if (L.maps[r->map].num == 235) { memcpy(sil, out, sizeof sil); sil_sum = sm; nsil = sm.n; } else if (L.maps[r->map].num == 40) oak_sum = sm; else ssa_sum = sm;
+    }
     else { zero++; if (!ok || sm.n != 0) { bad_zero++; printf("  !! %s: story row map %u flag %u has related flags (n %u ok %d)\n", who, L.maps[r->map].num, r->flag, sm.n, ok); } }
   }
   (void)ons;
   printf("  [%s] B548-C related: %d story rows, %d with an offer, %d without; battled rows %d\n", who, story, matched, zero, battled);
   chk(who, "related: the 9 offers (both sides: events by name, on = the instruction, badge/gym i, counts, gift) equal REL_WANT", oks && matched == (int)(sizeof REL_WANT / sizeof REL_WANT[0]));
-  chk(who, "related: every other story row (quiz 0-6 by the sweep guard, Route 24, Cerulean, Mt Moon, Rocket Hideout, Silph, SS Anne, Game Corner, Oak) offers nothing", bad_zero == 0 && zero == story - matched && zero >= 14);
+  chk(who, "related: every other story row (quiz 0-6 by the sweep guard, Route 24, Cerulean, Mt Moon, Rocket Hideout, Silph, SS Anne, Game Corner, Oak) offers nothing", bad_zero == 0 && zero == story - matched - msrows && zero >= 11);
   chk(who, "battled: exactly one row (map 40, flag 35) and never a story row of another map", battled == 1 && battled_ok == 1 && bad_battled == 0);
+  { /* B548-D: n 47 / 46 (hide 41 / 40, show 6), Oak and SS Anne 1 own toggle; nothing but toggles in those lists */
+    bool silo = sil_sum.n == (yellow ? 47 : 46) && sil_sum.tog_on == (yellow ? 41 : 40) && sil_sum.tog_off == 6 && sil_sum.badge + sil_sum.gym + sil_sum.trainers + sil_sum.other + sil_sum.res == 0;
+    bool smalls = oak_sum.n == 1 && oak_sum.tog_on == 1 && oak_sum.tog_off == 0 && ssa_sum.n == 1 && ssa_sum.tog_on == 1 && ssa_sum.tog_off == 0;
+    chk(who, "related (B548-D): the map-script rows offer Silph 47/46 (41/40 hidden + 6 shown), Oak 1, SS Anne 1; 3 rows", msrows == 3 && silo && smalls);
+    bool tg = true; for (uint8_t i = 0; i < nsil; i++) tg = tg && sil[i].fs == GBREL1_TOG;
+    chk(who, "related (B548-D): every Silph entry is a toggle; a hide has on = 1, a show on = 0", tg && nsil == sil_sum.n);
+    char ln[GBREL1_LINES][GBREL1_LINE_LEN]; int nl = gbrel1_lines(&sil_sum, false, ln); bool fit = true;
+    for (int q = 0; q < nl; q++) if (strlen(ln[q]) > 28u) fit = false;
+    if (yellow) chk(who, "lines (B548-D): Silph Yellow un-beat = 'Also clear 47 related flags:' / '41 objects shown again,' / '6 hidden'", nl == 3 && fit && !strcmp(ln[0], "Also clear 47 related flags:") && !strcmp(ln[1], "41 objects shown again,") && !strcmp(ln[2], "6 hidden"));
+    else chk(who, "lines (B548-D): Silph Red un-beat = 'Also clear 46 related flags:' / '40 objects shown again,' / '6 hidden'", nl == 3 && fit && !strcmp(ln[0], "Also clear 46 related flags:") && !strcmp(ln[1], "40 objects shown again,") && !strcmp(ln[2], "6 hidden"));
+    nl = gbrel1_lines(&sil_sum, true, ln);
+    chk(who, "lines (B548-D): Silph beat = Also set N related flags, N objects hidden, 6 shown", nl == 2 && strstr(ln[0], "Also set ") && strstr(ln[1], " objects hidden, 6 shown") && strlen(ln[1]) <= 28u);
+    nl = gbrel1_lines(&oak_sum, false, ln); bool a = nl == 2 && !strcmp(ln[1], "1 object shown again");
+    nl = gbrel1_lines(&oak_sum, true, ln);  bool b = nl == 2 && !strcmp(ln[1], "1 object hidden");
+    chk(who, "lines (B548-D): one toggle reads the singular ('1 object hidden' / '1 object shown again')", a && b);
+    ms_session_cases(who, yellow, sil, nsil, &sil_sum);
+  }
   /* row guards */
   { const MlRow* r0 = &L.rows[0]; GbRel1Sum z; memset(&z, 9, sizeof z);
     chk(who, "related: a non-trainer row and NULLs offer nothing", gbml1_row_related(&g, &x, &L, r0, buf, out, GBREL1_CAP, &z) && z.n == 0 && !gbml1_row_related(NULL, &x, &L, r0, buf, out, GBREL1_CAP, &z)
@@ -661,6 +686,35 @@ static void rel_apply_cases(const char* who, const GbRel1* e, uint8_t n) {
   bool r5 = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, bad, n, true);
   chk(who, "apply (C5): a failure on the 3rd entry undoes the first two: every bit, every mask byte, the whole image as before", !r5 && ra_mask_pop(mk) == 0 && memcmp(g_ra_img, g_ra_org, len) == 0);
   chk(who, "apply: an entry beyond the mask (fs 9) refuses, nothing changes", !gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, (GbRel1[]){ { 9, 1, 0 } }, 1, true) && memcmp(g_ra_img, g_ra_org, len) == 0);
+}
+
+/* B548-D: the Silph offer written into the Yellow / Red save as a session: polarity (D4) and skip-unchanged. The corpus saves are after the win
+ * (hides set, shows clear). The keys are the mask slots base[fs] + bit. */
+static void ms_session_cases(const char* who, bool yellow, const GbRel1* e, uint8_t n, const GbRel1Sum* sm) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s", ROMS, yellow ? "Yellow.sav" : "Red.sav");
+  FILE* f = fopen(path, "rb");
+  if (!f || n < 40) { if (f) fclose(f); printf("SKIP %s ms session (no save)\n", who); return; }
+  uint32_t len = (uint32_t)fread(g_ra_img, 1, sizeof g_ra_img, f); fclose(f);
+  GbSession s; uint8_t mk[(RA_XBITS + 7) / 8 + 8]; memset(mk, 0, sizeof mk);
+  if (gbs_open(&s, g_ra_img, len, g_ra_scr, sizeof g_ra_scr) != GBS_OK) { chk(who, "ms session: save opens", 0); return; }
+  const GbGame G = yellow ? GBF_G_YELLOW : GBF_G_RED;
+  bool after = true; int hides = 0, shows = 0;
+  for (uint8_t i = 0; i < n; i++) { bool v = gbfl_get_in(&s, G, RA_FLD[e[i].fs], e[i].bit); after = after && (v == (e[i].on != 0)); if (e[i].on) hides++; else shows++; }
+  chk(who, "ms session: the corpus save is after the win (every hide bit set, every show bit clear)", after && hides == sm->tog_on && shows == sm->tog_off);
+  bool ap = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, e, n, false);
+  bool pol = true, keys = true;
+  for (uint8_t i = 0; i < n; i++) { pol = pol && gbfl_get_in(&s, G, RA_FLD[e[i].fs], e[i].bit) == (e[i].on == 0); unsigned k = RA_BASE[e[i].fs] + e[i].bit; keys = keys && ((mk[k >> 3] >> (k & 7)) & 1); }
+  chk(who, "ms session (D4): un-beat sets every shown-object bit to 1 and clears every hide bit to 0; all keys in the mask", ap && pol && keys && ra_mask_pop(mk) == n);
+  chk(who, "ms session: beat again puts the hides back to 1 and the shows to 0, and the mask cancels", gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, e, n, true) && ra_mask_pop(mk) == 0);
+  /* one hide already cleared, one show already set: no write, no mask bit, the rest still applied */
+  memset(mk, 0, sizeof mk);
+  int ih = -1, is = -1;
+  for (uint8_t i = 0; i < n; i++) { if (e[i].on && ih < 0) ih = i; if (!e[i].on && is < 0) is = i; }
+  (void)gbfl_set_in(&s, G, RA_FLD[e[ih].fs], e[ih].bit, false);
+  (void)gbfl_set_in(&s, G, RA_FLD[e[is].fs], e[is].bit, true);
+  bool ap2 = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, e, n, false);
+  unsigned kh = RA_BASE[e[ih].fs] + e[ih].bit, ks = RA_BASE[e[is].fs] + e[is].bit;
+  chk(who, "ms session: a hide already 0 and a show already 1 keep their mask bits clear; n - 2 keys", ap2 && ra_mask_pop(mk) == n - 2 && !((mk[kh >> 3] >> (kh & 7)) & 1) && !((mk[ks >> 3] >> (ks & 7)) & 1));
 }
 
 static void test_game(const Want* w) {

@@ -3421,6 +3421,12 @@ int main(void) {
     snprintf(b, sizeof b, PDNA_ML_REL_OTHER_N, 99u);   PF(b, 16, 208);
     snprintf(b, sizeof b, PDNA_ML_REL_RES_BEAT, 99u);  PF(b, 16, 208);
     snprintf(b, sizeof b, PDNA_ML_REL_RES_UNDO, 99u);  PF(b, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_TOG_ON_N, 99u);  PF(b, 16, 208);   /* B548-D */
+    PF(PDNA_ML_REL_TOG_ON_1, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_TOG_OFF, 99u);   PF(b, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_TOG_UON_N, 99u); PF(b, 16, 208);
+    PF(PDNA_ML_REL_TOG_UON_1, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_TOG_UOFF, 99u);  PF(b, 16, 208);
     PF(PDNA_ML_REL_BADGE ", " PDNA_ML_REL_GYM ", 99 trainers,", 16, 208);   /* the widest first kinds line the wrapper can build */
   }
 
