@@ -5,6 +5,8 @@
  2. `xh_unlink_ledger(` is called only from xfer_chain.c (xr_ledger_unlink) and defined in xfer_heal.c; every other delete
     of a ledger goes through xr_ledger_store / xr_ledger_unlink so an emptied non-last chunk is never unlinked under a live
     later chunk. After L1b (2026-12-21) it is called nowhere else.
+ 4. (L2a) both walks open more/, the RE-KEY loop routes a chunk row through xr_chain_primary_of before app_xfer_pid_rekey,
+    both `capped` sites ask xrc_footer_needed, and the pass-1 gate of xfer_reconcile_walk continues (never breaks).
  3. A ledger-key `xr_open(` appears only in xfer_chain.c and xfer_io.c (its definition): every other reader goes through
     xr_chunk_open / xr_chain_* so a lookup always sees the whole chain. ALLOW_OPEN lists any non-ledger use with its reason."""
 import pathlib, re, sys
@@ -22,9 +24,39 @@ def strip_comments(t):
     return re.sub(r"//[^\n]*", "", t)
 
 
+def func_body(t, name):
+    i = t.find(name + "(")
+    while i >= 0 and not re.match(r"[^;{]*\)\s*\{", t[i:i + 400]):
+        i = t.find(name + "(", i + 1)
+    if i < 0:
+        return ""
+    j = t.find("\n}\n", i)
+    return t[i:j] if j > 0 else t[i:]
+
+
+def check_l2a(files):
+    bad = []
+    m = strip_comments(files.get("pdna_main.c", ""))
+    if len(re.findall(r"capped\s*=\s*xrc_footer_needed\(rb->files_beyond,\s*rb->rows_dropped\)", m)) != 2:
+        bad.append("pdna_main.c: both `capped` sites must be xrc_footer_needed(rb->files_beyond, rb->rows_dropped)")
+    if re.search(r"capped\s*=\s*\(rb->nfiles", m):
+        bad.append("pdna_main.c: a `capped` site is back on the >= 64 rule")
+    for fn in ("xfer_reconcile_walk", "gb_reconcile_on_load"):
+        if "XR_MORE_DIR" not in func_body(m, fn):
+            bad.append(f"pdna_main.c: {fn} never opens XR_MORE_DIR (more/ chunk files)")
+    i = m.find("xr_chain_primary_of(plan.old_path")
+    j = m.find("app_xfer_pid_rekey(&plan)", max(i, 0))
+    if i < 0 or j < 0:
+        bad.append("pdna_main.c: the RE-KEY loop must call xr_chain_primary_of before app_xfer_pid_rekey")
+    w = func_body(m, "xfer_reconcile_walk")
+    if not re.search(r"if\s*\(\s*pass\s*==\s*1\s*\)\s*\{\s*if\s*\(\s*!legacy_ok\s*\)\s*continue;", w) or re.search(r"!legacy_ok\s*\)\s*break", w):
+        bad.append("pdna_main.c: the pass-1 gate of xfer_reconcile_walk must `continue` (a migrated card still needs pass 2)")
+    return bad
+
+
 def check(files):
     """files: {name: text} -> list of problems"""
-    bad = []
+    bad = check_l2a(files)
     for n, t in files.items():
         c = strip_comments(t)
         if "gbsc_evict_oldest" in c:
@@ -56,6 +88,11 @@ def main():
         ("raw unlink in xfer_view", "xfer_view.c", lambda t: t + "\nvoid y(const char*p){ xh_unlink_ledger(p); }\n"),
         ("raw xr_open in main", "pdna_main.c", lambda t: t + "\nint z(void){ return xr_open(0,0,0,0,0); }\n"),
         ("raw xr_open in gen12", "pdna_gen12.c", lambda t: t + "\nint z(void){ return xr_open(0,0,0,0,0); }\n"),
+        ("capped back on the 64 rule", "pdna_main.c", lambda t: t.replace("bool capped = xrc_footer_needed(rb->files_beyond, rb->rows_dropped);", "bool capped = (rb->nfiles >= GB_RECON_MAX_FILES);", 1)),
+        ("walk never opens more/", "pdna_main.c", lambda t: t.replace("pass == 1 ? PDNA_SIDECAR_DIR : XR_MORE_DIR", "pass == 1 ? PDNA_SIDECAR_DIR : PDNA_SIDECAR_DIR", 1)),
+        ("load-reconcile never opens more/", "pdna_main.c", lambda t: t.replace("f_opendir(&rb->dir, XR_MORE_DIR)", "f_opendir(&rb->dir, PDNA_XFER_DIR)", 1)),
+        ("RE-KEY skips the primary routing", "pdna_main.c", lambda t: t.replace("xr_chain_primary_of(plan.old_path, plan.old_path)", "true", 1)),
+        ("pass-1 gate breaks", "pdna_main.c", lambda t: t.replace("if (pass == 1) { if (!legacy_ok) continue; }", "if (pass == 1) { if (!legacy_ok) break; }", 1)),
         ("store sheds its unlink", "xfer_chain.c", lambda t: t.replace("xh_unlink_ledger(path)", "FR_OK")),
     ]
     for name, f, fn in muts:

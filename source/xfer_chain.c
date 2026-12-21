@@ -3,6 +3,7 @@
 #include "xfer_chain.h"
 #include "xfer_io.h"
 #include "xfer_heal.h"
+#include "xfer_reconcile.h" /* xrc_walk_admit (xr_walk_more_files) */
 #include "xfer_rec.h"     /* xr_resolve_home: the single-file pick rule */
 #include "bank_cell.h"    /* bc_is_native */
 #include "pdna_app.h"      /* PDNA_XFER_DIR, app_can_edit */
@@ -10,7 +11,7 @@
 #include "ff.h"
 #include <string.h>
 
-#define XR_MORE_DIR PDNA_XFER_DIR "/more"
+_Static_assert(sizeof XR_MORE_DIR == sizeof(PDNA_XFER_DIR "/more"), "XR_MORE_DIR (xfer_chain.h) = PDNA_XFER_DIR/more");
 
 /* ---- names (pure) ------------------------------------------------------------- */
 
@@ -384,4 +385,58 @@ bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t c
   }
   if (!unlink_chain_down(old_key, last)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
   return true;
+}
+
+/* ---- B549 / RE-KEY helpers ------------------------------------------------------ */
+
+bool xr_chain_primary_of(char out[GBSC_PATH_MAX], const char* path) {
+  if (!out || !path) return false;
+  const char* base = path;
+  for (const char* q = path; *q; q++) if (*q == '/') base = q + 1;
+  uint64_t key = 0; unsigned n = 0;
+  if (xr_chunk_parse(base, &key, &n)) {
+    return xr_path_for_key(out, key);   /* false when no primary file is there */
+  }
+  size_t L = strlen(path);
+  if (L >= GBSC_PATH_MAX) return false;
+  if (out != path) memcpy(out, path, L + 1);   /* in place (out == path) is already the answer */
+  return true;
+}
+
+/* true when `fi` (just read from the pass-`pass` dir) is a file the walk would list */
+static bool more_admits(const FILINFO* fi, int pass) {
+  if (pass == 2) return !(fi->fattrib & AM_DIR) && xr_chunk_parse(fi->fname, NULL, NULL);
+  char scratch[25]; uint64_t k = 0;
+  if (xrc_walk_admit(fi->fname, (fi->fattrib & AM_DIR) != 0, false, &k, scratch) != XRC_ADMIT_PDS) return false;
+  if (pass == 1) {   /* the walk skips a legacy name whose xfer twin exists */
+    char tp[GBSC_PATH_MAX]; FILINFO fno;
+    size_t dl = sizeof(PDNA_XFER_DIR) - 1, nl = strlen(fi->fname);
+    if (dl + 1 + nl >= sizeof tp) return false;
+    memcpy(tp, PDNA_XFER_DIR, dl); tp[dl] = '/'; memcpy(tp + dl + 1, fi->fname, nl + 1);
+    if (f_stat(tp, &fno) == FR_OK) return false;
+  }
+  return true;
+}
+
+bool xr_walk_more_files(DIR* dir, FILINFO* fi, int pass, bool legacy_ok, int budget) {
+  if (!dir || !fi || pass < 0 || pass > 2) return false;
+  DIR d2;
+  for (int p = pass; p <= 2; p++) {
+    DIR* d = dir;
+    if (p != pass) {
+      if (p == 1 && !legacy_ok) continue;
+      if (f_opendir(&d2, p == 1 ? PDNA_SIDECAR_DIR : XR_MORE_DIR) != FR_OK) continue;
+      d = &d2;
+    }
+    bool found = false, out = false;
+    while (budget > 0) {
+      if (f_readdir(d, fi) != FR_OK || !fi->fname[0]) break;
+      budget--;
+      if (more_admits(fi, p)) { found = true; break; }
+    }
+    if (!found && budget <= 0) out = true;
+    if (d == &d2) (void)f_closedir(&d2);
+    if (found || out) return true;
+  }
+  return false;
 }

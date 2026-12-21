@@ -11395,6 +11395,8 @@ typedef struct {
   XrcHit     xrc[GB_RECON_MAX_HITS];
   int        nxrc;
   bool       bank_unread;   /* BACKLOG #386: phase 2 skipped a Bank box it could not read -- "not found" proves nothing */
+  bool       files_beyond;  /* B549: a walk bound stopped it with an admissible file still unread (xr_walk_more_files) */
+  bool       rows_dropped;  /* B549: a listable row was refused or displaced by the full row table */
 } GbReconBuf;
 _Static_assert(sizeof(GbReconBuf) <= sizeof(g_entries),
               "gb_reconcile buffer no longer fits the borrowed g_entries cache");
@@ -11464,7 +11466,7 @@ static void gb_recon_path(char* out, const char* name) {
  * stay global across both passes (golden rule 2) -- and additionally skips any
  * `fi.fname` already present in rb->names[0..nfiles), so a filename migrated into
  * xfer (found by pass 1) is never read a second time out of sidecar by pass 2. */
-static void __attribute__((noinline)) gb_reconcile_walk(GbReconBuf* rb, bool append) {
+static void __attribute__((noinline)) gb_reconcile_walk(GbReconBuf* rb, bool append, bool chunks) {
   if (!append) {
     rb->nfiles = 0;
     rb->nhits = 0;
@@ -11477,9 +11479,12 @@ static void __attribute__((noinline)) gb_reconcile_walk(GbReconBuf* rb, bool app
     rb->examined++;
     if (rb->fi.fattrib & AM_DIR) continue;
     int L = 0; while (rb->fi.fname[L]) L++;
+    if (chunks) { if (!xr_chunk_parse(rb->fi.fname, NULL, NULL)) continue; }   /* B547: more/ chunk files (23 chars) */
+    else {
     if (L < 5 || L >= 21) continue;   /* the .pds names only (20 chars): NAME_MAX grew for xfer_reconcile_walk's .tmp form, not here */
     const char* e = rb->fi.fname + L - 4;
     if (e[0] != '.' || (e[1] | 32) != 'p' || (e[2] | 32) != 'd' || (e[3] | 32) != 's') continue;
+    }
 
     if (append) {
       bool seen = false;
@@ -11721,18 +11726,20 @@ static void __attribute__((noinline)) gb_reconcile_on_load(void) {
    * failed pass) pass 2 is what keeps this screen working at all. */
   bool have_xfer = f_opendir(&rb->dir, PDNA_XFER_DIR) == FR_OK;
   if (have_xfer) {
-    gb_reconcile_walk(rb, false);
+    gb_reconcile_walk(rb, false, false);
     f_closedir(&rb->dir);
   } else {
     rb->nfiles = 0; rb->nhits = 0; rb->nunique = 0; rb->examined = 0;
   }
   if (!xr_migrated() && f_opendir(&rb->dir, PDNA_SIDECAR_DIR) == FR_OK) {
-    gb_reconcile_walk(rb, true);
+    gb_reconcile_walk(rb, true, false);
     f_closedir(&rb->dir);
   } else if (!have_xfer) {
     app_box_swap_release();
     return;                                 /* neither folder exists -- nothing to do */
   }
+  /* B547: the chunk files (more/<K>.NN.pds) hold more rows of the same ledgers; the claim writes back into the chunk the hit came from */
+  if (have_xfer && f_opendir(&rb->dir, XR_MORE_DIR) == FR_OK) { gb_reconcile_walk(rb, true, true); f_closedir(&rb->dir); }
 
   if (rb->nhits > 0) {
     /* S5-C 2nd review #1: nunique (DISTINCT mons), not nhits (sidecar entries) --
@@ -11805,6 +11812,8 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
   rb->nfiles = 0;
   rb->nxrc = 0;
   rb->bank_unread = false;   /* #386: phase 2 raises it */
+  rb->files_beyond = false;  /* B549 */
+  rb->rows_dropped = false;
   int examined = 0;
   uint32_t dc_base, dc_stride; dc_layout(&dc_base, &dc_stride);
 
@@ -11817,9 +11826,9 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
    * through to pass 1 (an unmigrated card with only /sidecar). */
   const bool legacy_ok = !xr_migrated();
   int legacy_n = 0;
-  for (int pass = 0; pass < 2; pass++) {
-  if (pass == 1) { if (!legacy_ok) break; }
-  if (f_opendir(&dir, pass == 0 ? PDNA_XFER_DIR : PDNA_SIDECAR_DIR) != FR_OK) continue;
+  for (int pass = 0; pass < 3; pass++) {   /* B547: pass 2 = more/ (chunk files) */
+  if (pass == 1) { if (!legacy_ok) continue; }
+  if (f_opendir(&dir, pass == 0 ? PDNA_XFER_DIR : pass == 1 ? PDNA_SIDECAR_DIR : XR_MORE_DIR) != FR_OK) continue;
   while (xrc_walk_room(rb) && rb->nfiles < GB_RECON_MAX_FILES &&
         rb->nfiles < cap_files && examined < GB_RECON_MAX_EXAMINE &&
         f_readdir(&dir, &fi) == FR_OK && fi.fname[0]) {
@@ -11833,6 +11842,8 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
     /* #418: allow_draft is pass 0 only. A /sidecar/<key>.pds.tmp is NOT openable by xr_open (its orphan fallback reads the
      * XFER path's .tmp, xr_path_for_key_hint), so a legacy draft row would fail on open (the #415 defect): pass 1 admits
      * .pds ONLY. */
+    if (pass == 2) { if ((fi.fattrib & AM_DIR) || !xr_chunk_parse(fi.fname, NULL, NULL)) continue; }   /* chunk name; no drafts */
+    else
     switch (xrc_walk_admit(fi.fname, (fi.fattrib & AM_DIR) != 0, ro_walk && pass == 0, &name_key, prim)) {
       case XRC_ADMIT_DRAFT: if (xr_path_for_name(rb->path, prim)) continue; draft = true; break;
       case XRC_ADMIT_PDS: break;
@@ -11874,7 +11885,8 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
       GbscEntry e2;
       if (!gbsc_get(rb->sidecar, len, i, &e2)) continue;
       int slot_i = xrc_walk_slot(rb, e2.kind);   /* P471 C: native rows, then passive G3_HOME rows; else skipped */
-      if (slot_i < 0) continue;
+      if (slot_i < 0) { if (xrc_row_rank(e2.kind) <= 1) rb->rows_dropped = true; continue; }   /* B549: a listable row refused */
+      if (slot_i < rb->nxrc) rb->rows_dropped = true;   /* B549: a passive row displaced */
 
       XrcHit* h = &rb->xrc[slot_i];
       memset(h, 0, sizeof *h);
@@ -11908,9 +11920,16 @@ static void __attribute__((noinline)) xfer_reconcile_walk(GbReconBuf* rb, int ca
       if (slot_i == rb->nxrc) rb->nxrc++;
     }
   }
+  /* B549: a bound stopped this pass -- is an admissible file still unread (this dir's rest, then the later passes)? The
+   * Bank-open walk (cap 32) never pays for the scan. */
+  const bool bound = !xrc_walk_room(rb) || rb->nfiles >= GB_RECON_MAX_FILES || rb->nfiles >= cap_files ||
+                     examined >= GB_RECON_MAX_EXAMINE;
+  if (bound) rb->files_beyond = cap_files >= GB_RECON_MAX_FILES &&
+                                xr_walk_more_files(&dir, &fi, pass, legacy_ok, GB_RECON_MAX_EXAMINE);
   f_closedir(&dir);
   if (pass == 1 && legacy_n)
     log_line("xfer: reconcile: %d legacy /sidecar record(s)", legacy_n);
+  if (bound) break;
   }
   xrc_partition(rb);
 }
@@ -12533,6 +12552,12 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     if (!rec) { failed++; continue; }
     XferRekeyPlan plan; memset(&plan, 0, sizeof plan);
     gb_recon_path(plan.old_path, rb->names[h->file_idx]);
+    /* B547: a row from a chunk file (more/<K>.NN.pds) re-keys its CHAIN through the primary (app_xfer_pid_rekey keys from a
+     * 20-char name); no primary found = the same "is gone" skip below, counted neither way */
+    if (!xr_chain_primary_of(plan.old_path, plan.old_path)) {
+      log_line("xfer: reconcile: row %d RE-KEY skipped, chain primary is gone", i);
+      continue;
+    }
     /* B547: a row whose chain already moved earlier this pass (another row of the same key) has no file left: skip it,
      * counted neither rekeyed nor failed -- before the duplicate check, which would otherwise see the NEW key's chain */
     FILINFO fno;
@@ -12607,7 +12632,7 @@ static void __attribute__((noinline)) pdna_xfer_reconcile_screen(void) {
 
   int sel = 0, top = 0;
   const int vis_full = (XRC_LIST_Y1 - XRC_LIST_Y0) / XRC_ROW_H;
-  bool capped = (rb->nfiles >= GB_RECON_MAX_FILES || rb->nxrc >= GB_RECON_MAX_HITS);
+  bool capped = xrc_footer_needed(rb->files_beyond, rb->rows_dropped);
   int vis = (capped && vis_full > 1) ? vis_full - 1 : vis_full;
 
   for (;;) {
@@ -12653,7 +12678,7 @@ static void __attribute__((noinline)) pdna_xfer_reconcile_screen(void) {
         if (rb->nxrc > 0) xfer_reconcile_bank_phase2(rb);
         xfer_reconcile_classify_all(rb);
         if (rb->nxrc == 0) break;
-        capped = (rb->nfiles >= GB_RECON_MAX_FILES || rb->nxrc >= GB_RECON_MAX_HITS);
+        capped = xrc_footer_needed(rb->files_beyond, rb->rows_dropped);
         vis = (capped && vis_full > 1) ? vis_full - 1 : vis_full;
       }
     }

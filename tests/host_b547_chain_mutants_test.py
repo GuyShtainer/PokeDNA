@@ -6,7 +6,7 @@ is an error (the mutant would test nothing). The clean build must pass first."""
 import pathlib, subprocess, sys, tempfile, re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FILES = ["source/xfer_chain.c", "source/xfer_io.c", "source/xfer_heal.c", "source/xfer_rec.c", "source/gb_sidecar.c",
+FILES = ["source/xfer_chain.c", "source/xfer_reconcile.c", "source/gen3_clip.c", "source/gen12_convert.c", "source/xfer_io.c", "source/xfer_heal.c", "source/xfer_rec.c", "source/gb_sidecar.c",
          "source/bank_cell.c", "source/gb_edit.c", "source/gen1_save.c", "source/gen1_write.c", "source/gen2_save.c",
          "source/gen2_write.c", "source/gen3_edit.c", "source/gen3_mon.c", "source/gen3_box.c", "source/gen3_save.c",
          "source/gen3_daycare.c", "source/data_tables.c", "source/item_map_g2g3.c", "source/savefile.c", "source/log.c",
@@ -73,6 +73,13 @@ MUTANTS = [
     ("M4b remove_from_earlier drops the 8-byte guard on the hint", "H10", "source/xfer_chain.c",
      "if (idx_hint >= 0 && gbsc_get(buf, l, idx_hint, &he) && memcmp(he.original80, cell8, 8) == 0) i = idx_hint;",
      "if (idx_hint >= 0 && gbsc_get(buf, l, idx_hint, &he)) i = idx_hint;"),
+    # ---- L2a (B549 + RE-KEY routing) ----
+    ("H7  xr_walk_more_files answers true (the pre-fix >= 64 rule)", "B549-H", "source/xfer_chain.c",
+     "  if (!dir || !fi || pass < 0 || pass > 2) return false;\n  DIR d2;",
+     "  return true;\n  if (!dir || !fi || pass < 0 || pass > 2) return false;\n  DIR d2;"),
+    ("H9  xr_chain_primary_of copies a chunk path unchanged", "PRIM-H", "source/xfer_chain.c",
+     "    return xr_path_for_key(out, key);   /* false when no primary file is there */",
+     "    { size_t L2 = strlen(path); if (out != path) memcpy(out, path, L2 + 1); return true; }"),
     ("H6  re-key unlinks each old file right after its copy", "H6", "source/xfer_chain.c",
      "sf_write_verified(np, buf, len) == SF_OK;",
      "sf_write_verified(np, buf, len) == SF_OK && xr_ledger_unlink(op) == SF_OK;"),
@@ -100,6 +107,33 @@ def build_run(tmp, tag, repl=None):
     return p.stdout, None
 
 
+# FOOT-T lives in host_xfer_reconcile_test.c (no FatFs): its own file list, H8 ignores rows_dropped.
+RECON_FILES = ["source/xfer_reconcile.c", "source/gb_sidecar.c", "source/bank_cell.c", "source/xfer_rec.c", "source/gb_edit.c",
+               "source/gen1_save.c", "source/gen2_save.c", "source/gen1_write.c", "source/gen2_write.c", "source/gen12_convert.c",
+               "source/gen3_clip.c", "source/gen3_box.c", "source/gen3_mon.c", "source/gen3_save.c", "source/gen3_edit.c",
+               "source/gen3_daycare.c", "source/data_tables.c", "source/item_map_g2g3.c"]
+H8 = ("source/xfer_reconcile.c", "  return files_beyond || rows_dropped;", "  return files_beyond;")
+
+
+def recon_run(tmp, tag, mutate):
+    srcs = []
+    for f in RECON_FILES:
+        text = (ROOT / f).read_text()
+        if mutate and f == H8[0]:
+            if H8[1] not in text:
+                return None, "ANCHOR MISSING"
+            p = tmp / f"{tag}_{pathlib.Path(f).name}"
+            p.write_text(text.replace(H8[1], H8[2], 1)); srcs.append(str(p))
+        else:
+            srcs.append(f)
+    exe = tmp / f"hxrc_{tag}"
+    r = subprocess.run(["cc", "-std=c11", "-w", "-I", "source", "tests/host_xfer_reconcile_test.c"] + srcs + ["-o", str(exe)],
+                       cwd=ROOT, capture_output=True, text=True)
+    if r.returncode:
+        return None, "BUILD FAIL " + r.stderr[-300:]
+    return subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True).stdout, None
+
+
 def main():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="b547_mut_"))
     bad = []
@@ -116,6 +150,16 @@ def main():
         print(("ok   " if red else "FAIL ") + f"mutant {name} -> {'RED (FAIL ' + test + ')' if red else 'SURVIVED'}")
         if not red:
             bad.append(name)
+    out, err = recon_run(tmp, "foot_clean", False)
+    clean = err is None and re.search(r"^OK:", out, re.M) is not None
+    print(("ok   " if clean else "FAIL ") + "clean build: host_xfer_reconcile_test passes (FOOT-T 4/4)")
+    if not clean:
+        bad.append("FOOT-T clean")
+    out, err = recon_run(tmp, "foot_h8", True)
+    red = err is None and "FOOT-T: rows_dropped" in out and "FAIL" in out
+    print(("ok   " if red else "FAIL ") + "mutant H8 xrc_footer_needed ignores rows_dropped -> " + ("RED (FOOT-T)" if red else "SURVIVED " + str(err)))
+    if not red:
+        bad.append("H8")
     print("host_b547_chain_mutants_test:", "FAILED" if bad else "every mutant turns its named test RED")
     return 1 if bad else 0
 

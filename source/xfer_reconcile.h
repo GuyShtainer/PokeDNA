@@ -263,4 +263,8 @@ typedef struct {
  * did not land are NOT done, so a failed first restore does not swallow the second. */
 bool xrc_restore_is_dup(const XrcHit* hits, const bool* done, int i);
 
+/* B549: does the TRANSFERS list owe the "More records not shown." footer? A file the walk's bounds left unread
+ * (files_beyond) or a listable row the table refused / displaced (rows_dropped). */
+bool xrc_footer_needed(bool files_beyond, bool rows_dropped);
+
 #endif /* XFER_RECONCILE_H */

@@ -430,3 +430,7 @@ XrcAdmit xrc_walk_admit(const char* fname, bool is_dir, bool allow_draft, uint64
 bool xrc_draft_accept(const uint8_t* buf, uint32_t len, uint64_t name_key) {
   return buf && gbsc_header_ok(buf, len) && gbsc_header_key(buf) == name_key;
 }
+
+bool xrc_footer_needed(bool files_beyond, bool rows_dropped) {
+  return files_beyond || rows_dropped;
+}

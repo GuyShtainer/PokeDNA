@@ -17,6 +17,7 @@
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
  *      -I tests/hostfat -I lib/fatfs -I source tests/host_xfer_chain_test.c source/xfer_chain.c source/xfer_io.c \
+ *      source/xfer_reconcile.c source/gen3_clip.c source/gen12_convert.c \
  *      source/xfer_heal.c source/xfer_rec.c source/gb_sidecar.c source/bank_cell.c source/gb_edit.c source/gen1_save.c \
  *      source/gen1_write.c source/gen2_save.c source/gen2_write.c source/gen3_edit.c source/gen3_mon.c \
  *      source/gen3_box.c source/gen3_save.c source/gen3_daycare.c source/data_tables.c source/item_map_g2g3.c \
@@ -745,6 +746,49 @@ static void h10_rekey_rollback(void) {   /* R14 / G3: a refusing re-key never le
   }
 }
 
+/* ---- B549-H: xr_walk_more_files -- the footer shows only when an admissible file is really left unread ---------------- */
+static void mk_names(int n) {   /* n one-byte .pds files in xfer/ (the helper looks at names only) */
+  char p[GBSC_PATH_MAX];
+  for (int i = 0; i < n; i++) { snprintf(p, sizeof p, XD "/%016llX.pds", (unsigned long long)(0x1000 + i)); put(p, "x", 1); }
+}
+static bool walk64_then_more(bool legacy_ok) {   /* read 64 admitted names the way xfer_reconcile_walk does, then ask */
+  DIR d; FILINFO fi; int got = 0;
+  CHECK(f_opendir(&d, XD) == FR_OK, "opendir xfer");
+  while (got < 64 && f_readdir(&d, &fi) == FR_OK && fi.fname[0])
+    if (!(fi.fattrib & AM_DIR) && strlen(fi.fname) == 20 && strcmp(fi.fname + 16, ".pds") == 0) got++;
+  bool r = xr_walk_more_files(&d, &fi, 0, legacy_ok, 256);
+  f_closedir(&d);
+  return r;
+}
+static void test_b549(void) {
+  fresh_card(); mk_names(64);
+  CHECK(!walk64_then_more(true), "B549 (i): exactly 64 files in xfer/ must NOT report more");
+  fresh_card(); mk_names(65);
+  CHECK(walk64_then_more(true), "B549 (ii): 65 files in xfer/ must report more");
+  fresh_card(); mk_names(64); CHECK(f_mkdir(MD) == FR_OK, "mkdir more"); write_file(P1, 9, 1, true);
+  CHECK(walk64_then_more(true), "B549 (iii): 64 in xfer/ + a chunk in more/ must report more");
+  fresh_card(); mk_names(64);   /* (iv): a draft, a junk name in more/, and a legacy twin of a listed name: none counts */
+  put(XD "/00000000000000AA.pds.tmp", "x", 1);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more"); put(MD "/readme.txt", "x", 1); put(MD "/" KHEX ".00.pds", "x", 1);
+  CHECK(f_mkdir("/PokeDNA/sidecar") == FR_OK, "mkdir sidecar");
+  put("/PokeDNA/sidecar/0000000000001000.pds", "x", 1);
+  CHECK(!walk64_then_more(true), "B549 (iv): draft + junk + a twin of a listed name must NOT report more");
+  verdict("B549-H");
+}
+
+/* ---- PRIM-H: a RE-KEY of a chunk row targets the chain primary --------------------------------------------------------- */
+static void test_prim(void) {
+  char out[GBSC_PATH_MAX];
+  fresh_card(); CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  write_file(P0, 1, 8, false); write_file(P1, 9, 1, false);
+  CHECK(xr_chain_primary_of(out, MD "/" KHEX ".03.pds") && strcmp(out, P0) == 0, "PRIM-H: more/<K>.03.pds -> primary (got %s)", out);
+  strcpy(out, MD "/" KHEX ".01.pds");   /* in place, as the RE-KEY loop calls it */
+  CHECK(xr_chain_primary_of(out, out) && strcmp(out, P0) == 0, "PRIM-H: in-place chunk path -> primary (got %s)", out);
+  CHECK(xr_chain_primary_of(out, P0) && strcmp(out, P0) == 0, "PRIM-H: a primary path is copied unchanged");
+  CHECK(!xr_chain_primary_of(out, MD "/0DEC0DED12345678.01.pds"), "PRIM-H: chunk without a primary -> false");
+  verdict("PRIM-H");
+}
+
 static void test_h10(void) {
   h10_emptied_files();
   h10_placement();
@@ -754,7 +798,7 @@ static void test_h10(void) {
 }
 
 int main(void) {
-  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_h9(); test_h10(); test_plain();
+  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_h9(); test_h10(); test_b549(); test_prim(); test_plain();
   printf(g_fail ? "host_xfer_chain_test: %d FAILED\n" : "host_xfer_chain_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }
