@@ -21,8 +21,8 @@ legality*.
 
 ## Status
 
-**v3.1.0 — a feature release, still not signed off on a real cartridge.** Three separate lists, so
-nothing is claimed twice:
+**v3.1.1 — v3.1.0 plus one fix (Game Boy screens in a fused build), still not signed off on a real
+cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
 - v2.0.0 was validated screen by screen: PC boxes and party, the editor, the verified-write
@@ -32,12 +32,12 @@ nothing is claimed twice:
   Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
-- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0 has run on a cart.
+- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0 or v3.1.1 has run on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
   every write to check nothing is lost;
-- the host test suite (`tests/`, 368 passing harnesses) running the pure-C cores on the PC against
+- the host test suite (`tests/`, 369 passing harnesses) running the pure-C cores on the PC against
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
   game accepts them (176 cases).
@@ -60,7 +60,7 @@ nothing is claimed twice:
 - rumble settings surviving a reboot;
 - how fast the art-free build is on a real card, which the emulator cannot measure.
 
-Treat v3.1.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Treat v3.1.1 as a preview until those rows are signed. **Back up your `.sav` before you edit
 anything.** PokeDNA takes an immutable backup itself and keeps an undo journal, but keep your own
 copy too.
 
@@ -332,7 +332,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v3.1.0 has not been signed off on a cartridge.
+- The lists under *Status*: v3.1.1 has not been signed off on a cartridge.
 - Legality checking is structural — it catches impossible encounters, levels, moves and items, not
   every subtle case a trade checker would.
 - History shows the current branch only; undo and redo take about a second each in the emulator.

@@ -2,6 +2,20 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## v3.1.1 — Game Boy screens fix for builds with a fused ROM (2026-12-21)
+
+**Hardware status: unchanged from v3.1.0.** Checked in mGBA and by the host suite only; no
+cartridge session has happened since v3.0.0. **Back up your `.sav` first.**
+
+- **Fixed: with your own Game Boy ROM fused into PokeDNA, the screens drawn from that ROM did not
+  draw.** This hit the Gen 1 and Gen 2 maps (the info page stayed, with people drawn over it) and
+  the trainer cards, the Gen 1 bag, the Gen 2 pack and the Hall of Fame (the menu stayed on
+  screen). Fused copies of Red, Blue, Yellow, Gold, Silver and Crystal are affected; reading the
+  ROM from the SD card was fine. If you made a fused copy with v3.1.0, make it again with this
+  version. Checked in the emulator with Red and Gold.
+
+No other code changes.
+
 ## v3.1.0 — Map lists, Game Boy maps, undo mode, status conditions, hardening (2026-12-21)
 
 **Hardware status: no new cartridge sign-off since v3.0.0.** The last session on a real EZ-Flash
