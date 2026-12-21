@@ -102,7 +102,8 @@ fi
 # 2026-12-15 B522 E/F/G + B540 core merge (map gloves, ROM-glove pins, undo mode; all code, no art; rules.md:31): merged image 1,126,416 B + 2,048, rounded up to 1,000: 1126000 -> 1129000.
 # 2026-12-15 B524-H2 (map readers fused-first in every build; code only, no art): artless 1,129,060 B (main 1,120,572, +8,488), +2 KB, rounded up: 1129000 -> 1133000.
 # 2026-12-16 B533 story classes +1,252 B, measured 2026-12-16 (artless 1,133,416 B vs Part A 1,132,164 B; code only, no art): +2 KB, rounded up: 1133000 -> 1136000.
-MAX_GBA_BYTES=1136000
+# 2026-12-21 B543 trainer Beaten/Ready on the Gen-2 map HUD (code only, no art): artless 1,136,032 B, +2 KB, rounded up: 1136000 -> 1139000.
+MAX_GBA_BYTES=1139000
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
