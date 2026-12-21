@@ -32,6 +32,7 @@ FRAMES = {
     "pnl_slide":               ("pdna_maplist", 56),  # B520-FIX: the Gen-3 one-row slide step, measured 48 B (+8) (the as-built review measured 56 before the Mode-3 arm went)
     "gml_place":               ("pdna_gbmaplist", 48),   # B520-FIX: the bounded place copy (local t[24] + memcpy), measured 40 B (+8)
     "g1l_place":               ("pdna_gbmaplist1", 48),  # B520-FIX: as gml_place, measured 40 B (+8)
+    "rgm1x_script_trainer":    ("rom_gbmap", 184),    # B548-A: rules a-f (StW 18 B + jp[3] + p[6] + the 64 B window); measured 184 (152 before; the brief guessed 168)
     "trainer_entry":           ("rom_script", 160),   # the noinline callee: its frame must be a real one, not 0 (inlined) and bounded
 }
 # (a, b, strict ceiling): frame(a) + frame(b) must be < ceiling
