@@ -872,6 +872,10 @@ static void test_script_trainer(const char* rom_file) {
     if (jpat >= 0 && rom[t1 + 1] == 0xFA) {
       chk(rom_file, "S10: baseline Blaine accepted (665)", st_call(&e, 166, 1, &f2, &st2) && f2 == 665);
       rom[t1 + jpat + 1] = 0x00; rom[t1 + jpat + 2] = 0xD0;   /* jp $D000 */
+      { uint32_t far = st_off(hh.bank, 0xD000u);   /* plant a real engage prologue where an unguarded read would land (a later bank) */
+        static const uint8_t eng[7] = { 0x21, 0x00, 0x00, 0xCB, 0xF6, 0xCB, 0xFE };
+        chk(rom_file, "S10: the unguarded target lies inside the ROM", far + 7u < (uint32_t)rn);
+        if (far + 7u < (uint32_t)rn) memcpy(rom + far, eng, 7); }
       chk(rom_file, "S10: `C3 00 D0` as the jump target -> refused (outside the bank window)", !st_call(&e, 166, 1, &f2, &st2));
       memcpy(rom, orig, (size_t)rn);
       rom[t1 + 6] = 0xD3;   /* an illegal opcode right after `bit b,a` (the walk's first stop): it ends the walk, no loop */
