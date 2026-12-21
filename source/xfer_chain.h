@@ -74,9 +74,11 @@ int xr_chain_resolve_home(uint64_t key, const GbEditMon* mon, int want_kind, uin
  *  - the new entry goes to the last file if it has room, else to a NEW chunk last_n+1 (f_mkdir more/ first); at
  *    last_n == 255 and full it refuses (XRC_FULL).
  *  - clear_keep: clear GBSC_FLAG_KEEP_ASKED on the file the entry lands in.
+ * old_idx = the exact index the caller chose inside chunk old_n (-1 = unknown): that entry is removed when its cell still equals
+ *   old_cell8, else the cell-key search runs (two entries can share one Gen-3 record head).
  * On return >= 0: buf and *len = the file now holding the entry, path_out its path, *n_out its chunk number, return its index.
  * XRC_FULL / XRC_IO: nothing was added. */
-int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, int old_n, const GbscEntry* entry,
+int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, int old_n, int old_idx, const GbscEntry* entry,
                      bool clear_keep, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out, unsigned* n_out);
 
 /* Load the last chunk (healing an orphan .tmp of an absent last file, a fresh ledger when there is none) and

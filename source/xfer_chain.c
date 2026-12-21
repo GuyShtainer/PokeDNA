@@ -198,20 +198,23 @@ static __attribute__((noinline)) bool chunk_absent_sure(const char* path) {
 
 /* Remove the entry `cell8` from chunk n (an EARLIER file than the one just written). Best effort: a corrupt / unreadable /
  * already-changed file is left alone (the entry is then a harmless duplicate), and a corrupt file is never written. */
-static __attribute__((noinline)) void remove_from_earlier(uint64_t key, unsigned n, const uint8_t* cell8, uint8_t* buf,
-                                                          uint32_t cap) {
+static __attribute__((noinline)) void remove_from_earlier(uint64_t key, unsigned n, const uint8_t* cell8, int idx_hint,
+                                                          uint8_t* buf, uint32_t cap) {
   char fpath[GBSC_PATH_MAX];
   uint32_t l = 0;
   if (xr_chunk_open(key, n, buf, cap, &l, fpath) != SF_OK || gbsc_count(buf, l) < 0) {
     log_line("xfer_chain: %s not re-read, superseded entry stays as a duplicate", fpath);
     return;
   }
-  int i = gbsc_find_by_key(buf, l, cell8);
+  int i = -1;
+  GbscEntry he;
+  if (idx_hint >= 0 && gbsc_get(buf, l, idx_hint, &he) && memcmp(he.original80, cell8, 8) == 0) i = idx_hint;   /* the chosen one */
+  else i = gbsc_find_by_key(buf, l, cell8);
   if (i < 0 || gbsc_remove(buf, &l, i) != 0) return;
   if (xr_ledger_store(fpath, buf, l) != SF_OK) log_line("xfer_chain: %s removal not written, a duplicate stays", fpath);
 }
 
-int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, int old_n, const GbscEntry* entry,
+int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, int old_n, int old_idx, const GbscEntry* entry,
                      bool clear_keep, uint8_t* buf, uint32_t cap, uint32_t* len, char* path_out, unsigned* n_out) {
   if (!buf || !len || !entry || !path_out || last_n > XR_CHAIN_MAX || old_n >= (int)last_n || cap < GBSC_FILE_MAX) return XRC_IO;
   if (gbsc_count(buf, *len) < 0) return XRC_IO;
@@ -243,7 +246,7 @@ int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, in
   if (wst != SF_OK) { log_line("xfer_chain: %s: %s", path_out, sf_status_str(wst)); return XRC_IO; }
   if (n_out) *n_out = n_new;
   if (old_cell8 && old_n >= 0) {                     /* the old entry is removed only AFTER the new one is on the card */
-    remove_from_earlier(key, (unsigned)old_n, old_cell8, buf, cap);
+    remove_from_earlier(key, (unsigned)old_n, old_cell8, old_idx, buf, cap);
     uint32_t l2 = 0;                                 /* buf must hold the NEW file again for the caller */
     if (sf_read_full(path_out, buf, cap, &l2) != SF_OK || gbsc_count(buf, l2) < 0) return XRC_IO;
     *len = l2;
@@ -264,7 +267,7 @@ int xr_chain_append(uint64_t key, const GbscEntry* entry, uint8_t* buf, uint32_t
   } else if (st != SF_OK || gbsc_count(buf, *len) < 0) {
     return XRC_IO;
   }
-  return xr_chain_replace(key, last, NULL, -1, entry, false, buf, cap, len, path_out, n_out);
+  return xr_chain_replace(key, last, NULL, -1, -1, entry, false, buf, cap, len, path_out, n_out);
 }
 
 /* ---- restore / view lookups --------------------------------------------------------- */

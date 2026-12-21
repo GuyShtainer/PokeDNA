@@ -169,7 +169,7 @@ static unsigned run_replace(void) {   /* returns 1 when the replace reported suc
   uint8_t cell[8]; cell8_of(cell, C_SER);
   GbscEntry e; mk_entry(&e, 300);
   if (sf_read_full(P1, g_buf, sizeof g_buf, &len) != SF_OK) return 0;
-  int idx = xr_chain_replace(KEY, 1, cell, 0, &e, false, g_buf, sizeof g_buf, &len, path, &n);
+  int idx = xr_chain_replace(KEY, 1, cell, 0, -1, &e, false, g_buf, sizeof g_buf, &len, path, &n);
   return idx >= 0;
 }
 static void seed_h1b(void) {
@@ -539,7 +539,7 @@ static void test_h7(void) {            /* append, cache poison, and the writers'
     (void)xr_chunk_path(lp, KEY, last);
     if (sf_read_full(lp, g_buf, sizeof g_buf, &len) == SF_OK && gbsc_count(g_buf, len) >= 0) {
       GbscEntry e; mk_entry(&e, 4); e.state = XR_STATE_NONE;
-      (void)xr_chain_replace(KEY, last, cell, old_n, &e, false, g_buf, sizeof g_buf, &len, path, &n);
+      (void)xr_chain_replace(KEY, last, cell, old_n, -1, &e, false, g_buf, sizeof g_buf, &len, path, &n);
     }
     rd_fail_read_at = -1; disarm(); cold_boot(); boot_heal();
     int lost = lost_in(KEY, 0);
@@ -567,8 +567,36 @@ static void test_h8(void) {            /* re-key under a read fault */
   verdict("H8");
 }
 
+/* ---- H9: the forgotten entry is removed by the index the caller chose, not by the first entry with the same cell ------ */
+static void test_h9(void) {
+  fresh_card();
+  GbscEntry es[8];
+  for (int i = 0; i < 8; i++) { mk_entry(&es[i], 50 + (uint32_t)i); es[i].kind = XR_KIND_G3_HOME; es[i].state = XR_STATE_NONE; es[i].species_written = 10; }
+  mk_entry(&es[2], 777); es[2].kind = XR_KIND_G3_HOME; es[2].state = XR_STATE_NONE;    es[2].species_written = 10;   /* older, live */
+  mk_entry(&es[5], 777); es[5].kind = XR_KIND_G3_HOME; es[5].state = XR_STATE_PENDING; es[5].species_written = 25;   /* the chosen one */
+  seed_file(P0, KEY, es, 8);
+  CHECK(f_mkdir(MD) == FR_OK, "mkdir more");
+  write_file(P1, 900, 1, false);
+  uint8_t cell[8]; memcpy(cell, es[5].original80, 8);
+  uint32_t len = 0; char path[GBSC_PATH_MAX]; unsigned n = 0;
+  CHECK(sf_read_full(P1, g_buf, sizeof g_buf, &len) == SF_OK, "read .01");
+  GbscEntry ne; mk_entry(&ne, 777); ne.kind = XR_KIND_G3_HOME; ne.state = XR_STATE_PENDING; ne.species_written = 25;
+  int idx = xr_chain_replace(KEY, 1, cell, 0, 5, &ne, true, g_buf, sizeof g_buf, &len, path, &n);
+  CHECK(idx >= 0, "replace failed (%d)", idx);
+  static uint8_t b[GBSC_FILE_MAX + 8]; long bl = slurp(P0, b, sizeof b);
+  int live10 = 0, pend25 = 0;
+  for (int i = 0; i < gbsc_count(b, (uint32_t)bl); i++) {
+    GbscEntry e; (void)gbsc_get(b, (uint32_t)bl, i, &e);
+    if (serial_at(b, (uint32_t)bl, i) == 777 && e.species_written == 10) live10++;
+    if (serial_at(b, (uint32_t)bl, i) == 777 && e.species_written == 25) pend25++;
+  }
+  CHECK(live10 == 1 && pend25 == 0, "H9: primary keeps LIVE-10 x%d (want 1), PENDING-25 x%d (want 0)", live10, pend25);
+  CHECK(gbsc_count(b, (uint32_t)bl) == 7, "H9: primary has %d entries, want 7", gbsc_count(b, (uint32_t)bl));
+  verdict("H9");
+}
+
 int main(void) {
-  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_plain();
+  test_h1(); test_h1b(); test_h2(); test_h3(); test_h4a(); test_h4b(); test_h5(); test_h6(); test_h7(); test_h8(); test_h9(); test_plain();
   printf(g_fail ? "host_xfer_chain_test: %d FAILED\n" : "host_xfer_chain_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

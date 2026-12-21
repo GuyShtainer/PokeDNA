@@ -3538,7 +3538,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
   uint16_t paste_nowdex = gb_get_species_dex(mon);
   bool forgot = false;   /* P470-GBRET: the user chose to forget an ABSENT PENDING entry (already removed from the buffer) */
   uint8_t old_cell8[8];  /* B547: the forgotten entry's cell key when it lives in an EARLIER file (removed after the append) */
-  int old_n = -1;
+  int old_n = -1, old_ci = -1;
   if (last_n > 0) {
     /* B547: a collision can sit in an earlier file. Look across the chain first; one in the LAST file is handled below
      * by the same code as before (after the last file is loaded). `path` is scratch here; it is rebuilt right after. */
@@ -3549,7 +3549,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
       int cr = gb_paste_collide(key, ci, paste_nowdex, &cl, path, orig80, box, false, &forgot);
       if (cr != 0) return cr > 0;
       GbscEntry fe;
-      if (forgot && gbsc_get(g_ed->sidecar, cl, ci, &fe)) { memcpy(old_cell8, fe.original80, 8); old_n = (int)cn; }
+      if (forgot && gbsc_get(g_ed->sidecar, cl, ci, &fe)) { memcpy(old_cell8, fe.original80, 8); old_n = (int)cn; old_ci = ci; }
       else forgot = false;
     }
     (void)xr_chunk_path(path, key, last_n);
@@ -3628,7 +3628,7 @@ gb_paste_write(const GbEditMon* mon, int box, const uint8_t orig80[80],
    * holding the new entry (gb_paste_settle and gb_paste_sidecar_undo work on THAT file). */
   unsigned n_new = last_n;
   rmbl_pause();
-  int idx = xr_chain_replace(key, last_n, old_n >= 0 ? old_cell8 : 0, old_n, &e, true, g_ed->sidecar, GBSC_FILE_MAX, &len, path, &n_new);
+  int idx = xr_chain_replace(key, last_n, old_n >= 0 ? old_cell8 : 0, old_n, old_ci, &e, true, g_ed->sidecar, GBSC_FILE_MAX, &len, path, &n_new);
   rmbl_resume();
   if (idx == XRC_FULL) {   /* the 2,048-entry wall */
     snd_deny();
@@ -3825,13 +3825,13 @@ xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written
   }
 
   uint32_t len = 0;
-  int old_n = -1;   /* B547: the earlier file holding the cell being replaced (first match wins), -1 = none */
+  int old_n = -1, old_fi = -1;   /* B547: the earlier file holding the cell being replaced (first match wins), -1 = none */
   if (last_n > 0) {
     unsigned fn = 0;
     int fi = xr_chain_find_cell(key, cell80, last_n, scratch, GBSC_FILE_MAX, &len, path_out, &fn);   /* path_out = scratch here */
     GbscEntry pe;
     if (fi >= 0) {
-      old_n = (int)fn;
+      old_n = (int)fn; old_fi = fi;
       if (replaced_pending) *replaced_pending = gbsc_get(scratch, len, fi, &pe) && pe.state == XR_STATE_PENDING;
     }
     (void)xr_chunk_path(path_out, key, last_n);
@@ -3887,7 +3887,7 @@ xfer_down_write(uint64_t key, const uint8_t cell80[80], const GbEditMon* written
    * the file now holding the entry. */
   unsigned n_new = last_n;
   rmbl_pause();
-  int idx = xr_chain_replace(key, last_n, cell80, old_n, &e, false, scratch, GBSC_FILE_MAX, &len, path_out, &n_new);
+  int idx = xr_chain_replace(key, last_n, cell80, old_n, old_fi, &e, false, scratch, GBSC_FILE_MAX, &len, path_out, &n_new);
   rmbl_resume();
   if (idx == XRC_FULL) {
     snd_deny();

@@ -22,7 +22,7 @@ MUTANTS = [
     ("H1b removal from the earlier file BEFORE the append", "H1b", "source/xfer_chain.c",
      "  if (old_cell8) {                                   /* a superseded entry in the LAST file rides the one write */",
      "  if (old_cell8 && old_n >= 0) {\n"
-     "    remove_from_earlier(key, (unsigned)old_n, old_cell8, buf, cap);\n"
+     "    remove_from_earlier(key, (unsigned)old_n, old_cell8, old_idx, buf, cap);\n"
      "    uint32_t l3 = 0;\n"
      "    if (xr_chunk_open(key, last_n, buf, cap, &l3, 0) != SF_OK) return XRC_IO;\n"
      "    *len = l3;\n"
