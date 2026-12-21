@@ -97,7 +97,7 @@ mut("M5 gb2p_leave without the hide", 1, "(void)vc; " + H, "(void)vc;", "m2")
 mut("M6 delete s_gg_dlg = 1 in gb_glove.c", 2, "gbglove_hide();\n  s_gg_dlg = 1;", "gbglove_hide();", "gg")
 mut("M7 dialog_end ignores s_gg_dlg", 2, "if (!s_gg_dlg) return;", "", "gg")
 mut("M8 dialog_end places at the wrong spot", 2, "gbglove_place(s_gg_dx, s_gg_dy, s_gg_do);", "gbglove_place(s_gg_dx, s_gg_dy, 0);", "gg")
-mut("M9 gb_glove.h include dropped", 3, '#include "gb_glove.h"\n', "", "main")
+mut("M9 gb_glove.h include dropped", 3, '#include "gb_glove.h"', "", "main")
 
 print("FAILED" if fails else "all ok")
 sys.exit(1 if fails else 0)
