@@ -96,7 +96,7 @@ def main():
     check("b[5] = GB_GAME_MAP_MARK;" in s_set6 and "uint8_t b[6];" in s_set6 and "#define GB_GAME_MAP_MARK 0x4Du" in tg, "(A) gb12_game_set writes 6 bytes ending in the map mark")
     check("s_gm.fp == fp" in s_get and "s_gm.key == key" in s_get, "the cache is matched on key and fingerprint")
     check("int v = -1;" in s_get and "if (!g_m || !sp) return -1;" in s_get, "(D) absent / unreadable / no mount = never asked (-1), never editable")
-    check("static EWRAM_BSS GbGameMemo s_gm;" in tg and "typedef struct { uint64_t key; uint32_t fp; int8_t v; bool set; } GbGameMemo;" in tg, "(C) s_gm is a typedef'd struct with EWRAM_BSS before the name (not on the type)")
+    check("static EWRAM_BSS GbGameMemo s_gm;" in tg and "typedef struct { uint32_t key; uint32_t fp; int8_t v; bool set; } GbGameMemo;" in tg, "(C) s_gm is a typedef'd struct with EWRAM_BSS before the name (not on the type)")
     check("v > BC_ORIGIN_YELLOW" in s_set, "(D) gb12_game_set refuses a value above 3")
     pk = squash(body("gb12_pick_gen1_game", tg))
     check("PDNA_GB1GAME_DONTKNOW" in pk and "gb_game_from_name(gb_game_path())" in pk and ": 3;" in pk and "(g >= 1 && g <= 3) ? g - 1 : 3" in pk,
