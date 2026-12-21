@@ -6,19 +6,8 @@ fetched separately). Matches the API in source/data_tables.h.
 Output source/data_tables.c is git-ignored (generate-locally policy). Run from
 the repo root:  python3 tools/gen_data.py
 
-TRAP (found in review, 2026-09-05): sp_national (internal species id -> national
-dex number) is read from assets/sprites/Gen 3 Sprite Pack V1/PBS/pokemon_metrics.txt
-(PBS_PATH below). If that file is absent, the `except FileNotFoundError: pass`
-there does NOT fail the run -- it silently leaves pbs_nat empty, and every species
-with an internal id > 251 (the "displaced legendaries" the code comment a few lines
-down warns about, e.g. Kyogre at internal 404) falls back to national=0 instead of
-its real dex number. This does not crash or warn; data_tables.c generates fine and
-looks plausible. Sanity-check after any regeneration:
-    grep -c '0,0,0,0,0,252,253,254' source/data_tables.c
-should print exactly 1 (one legitimate run of zeros in s_national, not a mass
-zeroing from a missing PBS file) -- if it's higher, or the file is missing entirely,
-the sprite pack didn't get picked up and sp_national is wrong for every displaced
-legendary.
+National dex numbers (sp_national, internal species id -> national number) come
+from the plain numeric table tools/national_dex.txt; a missing file stops the run.
 """
 import os, re
 
@@ -177,32 +166,22 @@ for const, body in iter_blocks(rd("src/data/pokemon/base_stats.h")):
 
 # ---- internal -> national dex number (exact; the +25 shortcut mismaps the
 #      displaced legendaries, e.g. Kyogre 404->382 not 379) ----
-# See the TRAP note in this file's module docstring: a missing PBS_PATH does NOT
-# fail this script, it silently zeroes sp_national for every id > 251 below.
-PBS_PATH = os.path.join(ROOT, "assets", "sprites", "Gen 3 Sprite Pack V1", "PBS", "pokemon_metrics.txt")
-pbs_nat = {}
-try:
-    cur = None
-    with open(PBS_PATH, encoding="utf-8-sig") as pf:
-        for line in pf:
-            s = line.strip()
-            mm = re.match(r"^\[(.+)\]$", s)
-            if mm:
-                cur = re.sub(r"[^A-Z0-9]", "", mm.group(1).upper())
-                continue
-            mm = re.match(r"^#(\d+)", s)
-            if mm and cur:
-                pbs_nat[cur] = int(mm.group(1))
-                cur = None
-except FileNotFoundError:
-    pass
-pbs_nat.setdefault("NIDORANF", pbs_nat.get("NIDORANFE", 29))
-pbs_nat.setdefault("NIDORANM", pbs_nat.get("NIDORANMA", 32))
+# Source: tools/national_dex.txt, a plain numeric table ("<internal id> <national
+# number>" per line, numbers only, no names). A missing or malformed file is a
+# hard error so a bad run can never silently zero the displaced ids.
+NAT_PATH = os.path.join(ROOT, "tools", "national_dex.txt")
 sp_national = [0] * (MAX_SPECIES + 1)
-for cname, iid in SPEC.items():
-    if iid <= MAX_SPECIES:
-        key = re.sub(r"[^A-Z0-9]", "", cname[len("SPECIES_"):].upper())
-        sp_national[iid] = pbs_nat.get(key, (iid if iid <= 251 else 0))
+with open(NAT_PATH, encoding="utf-8") as nf:
+    for line in nf:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        iid, nat = (int(x) for x in line.split())
+        if not 0 < iid <= MAX_SPECIES:
+            raise SystemExit("national_dex.txt: id %d out of range" % iid)
+        sp_national[iid] = nat
+if sum(1 for x in sp_national if x) != 386 or sp_national[404] != 382:
+    raise SystemExit("national_dex.txt: expected 386 species with Kyogre(404)=382")
 
 # ---- moves ----
 mv_name = parse_named_array(rd("src/data/text/move_names.h"), MOVE)

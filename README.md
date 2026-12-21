@@ -294,7 +294,7 @@ repo, so supply it first:
 |---|---|---|
 | `reference/pokeemerald_data/` — the `include/` and `src/` folders of a [pret/pokeemerald](https://github.com/pret/pokeemerald) checkout (constants, `src/data/`, `src/pokemon.c`) | `tools/gen_data.py` | fails with `FileNotFoundError` |
 | `assets/upstream/pokeruby/include/constants/items.h`, `assets/upstream/pokefirered/include/constants/items.h` and `assets/upstream/pokefirered/src/data/party_menu.h` (pret checkouts) | `tools/gen_data.py` | fails with `FileNotFoundError` |
-| `assets/sprites/Gen 3 Sprite Pack V1/PBS/pokemon_metrics.txt` (the national-dex numbers) | `tools/gen_data.py` | **no error**: every species with an internal id above 251 gets national number 0, and the tables look plausible; check `grep -c '0,0,0,0,0,252,253,254' source/data_tables.c` prints `1` |
+| `tools/national_dex.txt` (committed: plain numeric internal-id to national-dex table, numbers only) | `tools/gen_data.py` | **stops with an error** if the file is missing or malformed, so a bad run cannot silently zero the displaced ids |
 | `reference/pokefirered_data/`, `reference/pokeruby_data/` (`include/constants/flags.h`) | `tools/gen_data.py` | optional: those games get no named event flags |
 | `assets/upstream/*/symbols/*.sym` | the `gb_fields` step of the build | optional: the committed fallbacks report every Gen-1/2 field as absent |
 
