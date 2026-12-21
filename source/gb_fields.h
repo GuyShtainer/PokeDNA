@@ -176,6 +176,8 @@ typedef enum {
   GBF_DAILY_FLAGS_G2,
   /* B514-F, appended: wFruitTreeFlags (4 B, one bit per Gen-2 fruit tree 1..30, Gold/Silver and Crystal only). */
   GBF_FRUIT_TREES_G2,
+  /* B548-B, appended: wGameProgressFlags, 200 B of per-map script-state bytes (Gen 1 only). */
+  GBF_G1_MAP_SCRIPTS,
 
   GBF_FIELD_COUNT
 } GbField;

@@ -49,7 +49,8 @@ static uint32_t region_bits(unsigned fs) {
 }
 
 static bool add_row(GbMl1* L, uint16_t map, int list, unsigned fs, uint16_t flag, uint16_t id, uint8_t idx, uint8_t group, unsigned cls) {
-  if (fs != GBML1_FS_UNKNOWN && flag >= region_bits(fs)) { L->flag_oob++; return true; }   /* outside its region: dropped */
+  if (fs == GBML1_FS_STATE ? ((flag & 0xFFu) >= 200u || (flag >> 8) == 0u)
+      : (fs != GBML1_FS_UNKNOWN && flag >= region_bits(fs))) { L->flag_oob++; return true; }   /* outside its region: dropped */
   if (L->nrows >= L->rowcap) return false;
   MlRow* r = &L->rows[L->nrows++];
   memset(r, 0, sizeof *r);
@@ -112,8 +113,16 @@ static bool scan_map(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, uint16_t
       uint8_t tx = (uint8_t)(ob->obj[i].raw[5] & 0x3Fu), story = 0;
       bool ok = rgm1x_trainer_flag(x, hdr, tx, &f);
       bool sc = !ok && rgm1x_script_trainer(x, hdr, tx, &f, &story, NULL);   /* B533-A: a gym leader's own flag + class */
+      unsigned fs = GBML1_FS_EVENT;
+      if (!ok && !sc) {                                        /* B548-B: a map-script trainer (rules G / S / T) */
+        GbMs1 ms;
+        if (rgm1x_mapscript_trainer(x, hdr, i, tx, &L->ms, &ms)) {
+          sc = true; story = 1u; f = ms.flag;
+          fs = ms.kind == GBMS1_S ? GBML1_FS_STATE : ms.kind == GBMS1_T ? GBML1_FS_TOGGLE : GBML1_FS_EVENT;
+        }
+      }
       ok = ok || sc;
-      if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? GBML1_FS_EVENT : GBML1_FS_UNKNOWN, ok ? f : 0, id, i, 0,
+      if (!add_row(L, mi, ML_LIST_TRAINERS, ok ? fs : GBML1_FS_UNKNOWN, ok ? f : 0, id, i, 0,
                    sc && story ? ML_C_STORY : ML_C_PLAIN)) return false;
     }
     if (has && !add_row(L, mi, ML_LIST_PEOPLE, GBML1_FS_TOGGLE, tid, (uint16_t)(0x100u | ob->obj[i].raw[0]), i, people_group(L, ob->obj[i].raw[0]), ML_C_PLAIN)) return false;   /* people, and a trainer's own hide flag */
@@ -150,6 +159,13 @@ int gbml1_scan(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, void (*progres
   uint32_t nm = g->num_maps > GBML1_MAX_MAPS ? GBML1_MAX_MAPS : g->num_maps;
   uint8_t ball = 0;                                         /* B533-A: the ball-sprite vote */
   uint32_t* hoff = (uint32_t*)(void*)L->lrows;              /* header offset per id; 0 = unreadable (borrowed, rewritten by the tally) */
+  memset(&L->ms, 0, sizeof L->ms);
+  {   /* B548-B: locate the map-script rules' facts once (the lrows scratch past the header-offset table is idle here) */
+    GbGive1 gv;
+    uint8_t* scr = (uint8_t*)(void*)L->lrows + GBML1_MAX_MAPS * sizeof(uint32_t);
+    _Static_assert(GBML1_MIN_ROWS * 2u >= GBML1_MAX_MAPS * 4u + 64u, "the locator scratch fits behind the header offsets");
+    if (rgm1x_give_locate(x, scr, 64u, &gv)) (void)rgm1x_ms_locate(x, scr, &gv, &L->ms);
+  }
   for (uint32_t id = 0; id < nm; id++) {
     GbMap1Header h;
     hoff[id] = rgm1_header(g, (uint8_t)id, &h) ? h.hdr_off : 0u;
