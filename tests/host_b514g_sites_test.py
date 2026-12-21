@@ -30,7 +30,7 @@ RECHECK = "if (ML_ROW_CLASS(r) == ML_C_GIFT && gbml1_row_kind(c->g, c->x, &c->L,
 t1 = P1.read_text()
 fl, sk = body("g1l_flip", t1), body("g1l_sw_kind", t1)
 check(bool(fl) and bool(sk), "g1l_flip and g1l_sw_kind found")
-pos = [fl.find(x) for x in ("c->can_edit", "ML_C_FIXED", "g1l_known(r)", RECHECK, "g1l_region_ok(c, fs)", "gbfl_set_in(")]
+pos = [fl.find(x) for x in ("c->can_edit", "ML_C_FIXED", "g1l_known(c, r)", RECHECK, "g1l_region_ok(c, fs)", "gbfl_set_in(")]
 check(all(p >= 0 for p in pos) and pos == sorted(pos) and len(set(pos)) == 6,
       "g1l_flip order: can_edit, FIXED, g1l_known, the gift re-check, the region probe, the first gbfl_set_in")
 g, m = sk.find("ML_ROW_CLASS(r) == ML_C_GIFT) return gbml1_row_kind(c->g, c->x, &c->L, r);"), sk.find("ml_sw_kind(")

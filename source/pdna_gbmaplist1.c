@@ -37,11 +37,13 @@ static const char k_g1l_log_flip[]    = "gbmaplist1: flip region %u flag %u -> %
 
 /* Region (MlRow.pack bits 5-7) -> the save's bitfield, and the key of its first bit in the touched mask. The mask is the
  * pure-C ml_mask's 2,400 bits too small for the 2,560 event bits, so the Gen-1 lists keep their own, one bit per
- * (region, flag): event 0.., toggle 2560.., hidden items 2816.., hidden coins 2928.. (2,944 bits). */
+ * (region, flag): event 0.., toggle 2560.., hidden items 2816.., hidden coins 2928.., map-script state bytes 2944.. (one bit per
+ * byte index, 200 bits; 3,144 bits in all, B548-C1). */
 #define G1L_HIDDEN_MAX 24u   /* the same cap gb_maplist1.c scans with */
-#define G1L_XMASK_BYTES 368u
-static const GbField k_fs_field[4] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };
-static const uint16_t k_fs_base[4] = { 0, 2560, 2816, 2928 };
+#define G1L_XMASK_BYTES GBML1_XMASK_BYTES
+#define G1L_NFS 5u           /* regions 0-3 are bitfields, region 4 (GBML1_FS_STATE) is the map-script byte array */
+static const GbField k_fs_field[G1L_NFS] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS };
+static const uint16_t k_fs_base[G1L_NFS] = { 0, 2560, 2816, 2928, 2944 };
 #define G1L_RAM_GAME GBF_G_RED   /* Red, Blue and Yellow share every offset used here */
 
 typedef struct {
@@ -63,7 +65,7 @@ typedef struct {
 
 /* ---- the touched mask: one bit per (region, flag); a switch XORs it, so a switch and its undo cancel ---- */
 static bool g1l_xm_flip(uint8_t* m, unsigned fs, uint16_t flag) {
-  if (!m || fs > 3u) return false;
+  if (!m || fs >= G1L_NFS) return false;
   unsigned k = (unsigned)k_fs_base[fs] + flag;
   if (k >= G1L_XMASK_BYTES * 8u) return false;
   m[k >> 3] = (uint8_t)(m[k >> 3] ^ (1u << (k & 7u)));
@@ -105,11 +107,25 @@ static bool g1l_prepare(void* vc) {
 
 static int g1l_count(void* vc, int list) { return gbml1_count(&((const G1l*)vc)->L, list); }
 
-static bool g1l_known(const MlRow* r) { return ML_ROW_FS(r) <= GBML1_FS_HIDDEN_COIN; }
+/* B548-C1: a FS_STATE row (flag = byte index | value << 8): beaten 1 / not beaten 0 / mid-way or unreadable -1 (gbml1_state_read). */
+static int g1l_state(const G1l* c, const MlRow* r) {
+  uint8_t b = 0;
+  if (!gbfl_get_u8_in(c->s, G1L_RAM_GAME, GBF_G1_MAP_SCRIPTS, (uint16_t)(r->flag & 0xFFu), &b)) return -1;
+  return gbml1_state_read(r->flag, b);
+}
+
+/* A located flag. A STATE row is known only while its byte reads 0 or its value; any other byte is the cutscene mid-way:
+ * shown "?" and never switched. */
+static bool g1l_known(const G1l* c, const MlRow* r) {
+  unsigned fs = ML_ROW_FS(r);
+  if (fs == GBML1_FS_STATE) return g1l_state(c, r) >= 0;
+  return fs <= GBML1_FS_HIDDEN_COIN;
+}
 
 /* The row's flag in its own region. A row with no located flag reads as not set. */
 static bool g1l_rowflag(const G1l* c, const MlRow* r) {
   unsigned fs = ML_ROW_FS(r);
+  if (fs == GBML1_FS_STATE) return g1l_state(c, r) == 1;   /* beaten = the byte reached its value */
   if (fs > GBML1_FS_HIDDEN_COIN) return false;
   return gbfl_get_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag);
 }
@@ -196,7 +212,7 @@ static void g1l_row_text(void* vc, int list, int k, char* name, int ncap, char* 
     ml_fit_name(name, ncap, nb, cl == ML_C_STORY || cl == ML_C_GATED || cl == ML_C_OBJECT);
   }
   if (scap <= 0) return;
-  if (!g1l_known(r) && ML_ROW_CLASS(r) != ML_C_FIXED) { strncpy(state, k_g1l_unknown, (size_t)scap - 1); state[scap - 1] = 0; return; }
+  if (!g1l_known(c, r) && ML_ROW_CLASS(r) != ML_C_FIXED) { strncpy(state, k_g1l_unknown, (size_t)scap - 1); state[scap - 1] = 0; return; }
   const char* sw = ml_state_word(list, ML_ROW_CLASS(r), g1l_rowflag(c, r));
   if (r->shared) siprintf(state, "%s +%d", sw, (int)r->shared);
   else strncpy(state, sw, (size_t)scap - 1);
@@ -258,7 +274,7 @@ static int g1l_sw_kind(void* vc, int list, int k, int* shared) {
 /* Can the row's region be read at all? One byte probe of its first byte. */
 static bool g1l_region_ok(const G1l* c, unsigned fs) {
   uint8_t probe = 0;
-  uint32_t fo = fs <= GBML1_FS_HIDDEN_COIN ? gbf_off(G1L_RAM_GAME, k_fs_field[fs]) : 0;
+  uint32_t fo = fs < G1L_NFS ? gbf_off(G1L_RAM_GAME, k_fs_field[fs]) : 0;
   return fo && gbs_read_field(c->s, fo, &probe, 1) == GBS_OK;
 }
 
@@ -272,7 +288,7 @@ static bool g1l_flip(void* vc, int list, int k) {
   if (k < 0 || k >= c->ln) return false;
   const MlRow* r = &c->L.rows[c->L.lrows[k]];
   if (ML_ROW_CLASS(r) == ML_C_FIXED) return false;         /* B2: a FIXED row has no flag (region UNKNOWN, flag 0): never a toggle / event bit 0 */
-  if (!g1l_known(r)) return false;                         /* "?": no flag was located, nothing to switch */
+  if (!g1l_known(c, r)) return false;                         /* "?": no flag was located, nothing to switch */
   if (ML_ROW_CLASS(r) == ML_C_GIFT && gbml1_row_kind(c->g, c->x, &c->L, r) >= ML_SW_EXPLAIN_FROM) return false;   /* B514-G2: the gift is re-checked here, not trusted from the dialog */
   unsigned fs = ML_ROW_FS(r);
   if (!g1l_region_ok(c, fs)) {
@@ -281,14 +297,18 @@ static bool g1l_flip(void* vc, int list, int k) {
   }
   if (!c->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T, UI_WARN, PDNA_GBFLIP_CAUTION_L1, PDNA_GBFLIP_CAUTION_L2); c->warned = true; }
   bool was = g1l_rowflag(c, r);
-  if (gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, !was) != GBS_OK) {
+  const bool st = fs == GBML1_FS_STATE;                    /* B548-C1: a state byte: set = its value, clear = 0, mask bit = its index */
+  const uint16_t fl = st ? (uint16_t)(r->flag & 0xFFu) : r->flag;
+  const uint8_t  sv = (uint8_t)(r->flag >> 8);
+  if ((st ? gbfl_put_u8_in(c->s, G1L_RAM_GAME, GBF_G1_MAP_SCRIPTS, fl, was ? 0u : sv) : gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, !was)) != GBS_OK) {
     gb_rollback(); g1l_xm_clear(c->xmask); snd_deny(); return false;
   }
-  if (!g1l_xm_flip(c->xmask, fs, r->flag)) {               /* cannot track it: put it back at once */
-    (void)gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, was);
+  if (!g1l_xm_flip(c->xmask, fs, fl)) {                    /* cannot track it: put it back at once */
+    if (st) (void)gbfl_put_u8_in(c->s, G1L_RAM_GAME, GBF_G1_MAP_SCRIPTS, fl, was ? sv : 0u);
+    else (void)gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, was);
     return false;
   }
-  log_line(k_g1l_log_flip, fs, (unsigned)r->flag, was ? "clear" : "set", list, k);
+  log_line(k_g1l_log_flip, fs, (unsigned)fl, was ? "clear" : "set", list, k);
   c->flipped = true;
   return true;
 }
@@ -326,7 +346,7 @@ bool gbmaplist1_run(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGb
   memset(&c, 0, sizeof c);
   c.s = s; c.g = g; c.x = x; c.can_edit = can_edit;
   c.cur_map = cur_map;
-  c.xmask = tail + GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES;   /* 4-aligned: the slack and 368 are both multiples of 4 */
+  c.xmask = tail + GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES;   /* a byte array: no alignment needed (393 is not a multiple of 4; gbml1_layout rounds its own offsets) */
   if (gbml1_layout(&c.L, tail, GB12_ARENA_TAIL_SLACK - G1L_XMASK_BYTES)) {
     gbml1_set_game(&c.L, gbml1_is_yellow(g));
     g1l_xm_clear(c.xmask);
@@ -342,7 +362,7 @@ bool gbmaplist1_run(GbSession* s, bool can_edit, const RomGbMap1* g, const RomGb
 /* P472-PN1: a touched-mask key (the mask's own bit number) back to its region and flag. */
 bool gbmaplist1_key_decode(uint16_t key, uint8_t* fs, uint16_t* flag) {
   if (!fs || !flag || key >= G1L_XMASK_BYTES * 8u) return false;
-  unsigned r = 3;
+  unsigned r = G1L_NFS - 1u;
   while (r > 0 && key < k_fs_base[r]) r--;
   *fs = (uint8_t)r; *flag = (uint16_t)(key - k_fs_base[r]);
   return true;

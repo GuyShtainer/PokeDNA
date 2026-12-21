@@ -13,6 +13,13 @@ _Static_assert(sizeof(MlMap) == 3, "MlMap is 3 bytes");
 _Static_assert(GBML1_MIN_ROWS * 4u >= GBML1_TALLY, "the tally fits the two index arrays");
 _Static_assert(GBML1_MAX_MAPS * 4u <= GBML1_MIN_ROWS * 2u, "the header-offset table fits the lrows array");
 
+int gbml1_state_read(uint16_t flag, uint8_t byte) {
+  const uint8_t want = (uint8_t)(flag >> 8);
+  if (want == 0u) return -1;                 /* add_row never makes such a row; refuse rather than call 0 "beaten" */
+  if (byte == want) return 1;
+  return byte == 0u ? 0 : -1;
+}
+
 bool gbml1_layout(GbMl1* L, uint8_t* buf, uint32_t cap) {
   if (!L || !buf) return false;
   memset(L, 0, sizeof *L);

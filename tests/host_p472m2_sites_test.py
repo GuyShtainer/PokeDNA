@@ -47,8 +47,8 @@ check(all((flip, close, run, opn, entry, lists, info)), "every function the pins
 print("flip:")
 check("if (!c->can_edit) return false;" in flip and flip.find("can_edit") < flip.find("gbfl_set_in"),
       "the flip is gated on can_edit before anything is written")
-check(before(flip, "g1l_known(r)", "msg_wait(PDNA_GBFLIP_CAUTION_T"), "a '?' trainer is refused before the CAUTION")
-check("return false;" in flip.split("g1l_known(r)")[1].split("\n")[0] and "gbfl_set_in" not in flip.split("g1l_known(r)")[1].split("\n")[0],
+check(before(flip, "g1l_known(c, r)", "msg_wait(PDNA_GBFLIP_CAUTION_T"), "a '?' trainer is refused before the CAUTION")
+check("return false;" in flip.split("g1l_known(c, r)")[1].split("\n")[0] and "gbfl_set_in" not in flip.split("g1l_known(c, r)")[1].split("\n")[0],
       "the '?' refusal is a plain return, no write")
 check(flip.count("PDNA_GBFLIP_CAUTION_T") == 1 and "if (!c->warned)" in flip and "c->warned = true;" in flip,
       "the CAUTION shows once per visit")
@@ -58,9 +58,9 @@ check("gbfl_set(" not in flip and "gbfl_get(" not in lsrc, "the lists never use 
 check("k_fs_field[fs]" in flip and "k_fs_field[fs]" in body("g1l_rowflag", lsrc), "read and write both go through the row's region")
 check(re.search(r"!= GBS_OK\) \{\s*gb_rollback\(\); g1l_xm_clear\(c->xmask\); snd_deny\(\); return false;\s*\}", flip) is not None,
       "a set failure rolls the image back, clears the mask, then denies")
-check(before(flip, "gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, !was)", "g1l_xm_flip(c->xmask, fs, r->flag)"),
+check(before(flip, "gbfl_set_in(c->s, G1L_RAM_GAME, k_fs_field[fs], r->flag, !was)", "g1l_xm_flip(c->xmask, fs, fl)"),
       "the flip is mirrored into the mask after the write")
-check(re.search(r"if \(!g1l_xm_flip\(c->xmask, fs, r->flag\)\) \{[^}]*gbfl_set_in\(c->s, G1L_RAM_GAME, k_fs_field\[fs\], r->flag, was\)",
+check(re.search(r"if \(!g1l_xm_flip\(c->xmask, fs, fl\)\) \{[^}]*gbfl_set_in\(c->s, G1L_RAM_GAME, k_fs_field\[fs\], r->flag, was\)",
                 flip, re.S) is not None, "an untrackable flip is put back at once")
 
 print("close:")

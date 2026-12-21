@@ -176,6 +176,24 @@ static void check_regions(const char* file, GbGame g) {
     CHECK(gbfl_get_in(&s, g, f, bits) == false, "%s: region %d bit len*8 reads false", file, i);
     CHECK(memcmp(before, g_img, n) == 0, "%s: region %d refused write left image intact", file, i);
   }
+  { /* B548-C1: the map-script state bytes (GBF_G1_MAP_SCRIPTS, 200 B at 0x289C): byte get/put */
+    uint32_t base = gbf_off(g, GBF_G1_MAP_SCRIPTS);
+    CHECK(base == 0x289Cu && gbf_len(g, GBF_G1_MAP_SCRIPTS) == 200u, "%s: map-script region resolves (0x%X, %u)", file, (unsigned)base, (unsigned)gbf_len(g, GBF_G1_MAP_SCRIPTS));
+    uint8_t before[sizeof g_img]; memcpy(before, g_img, n);
+    uint8_t v = 0xEE;
+    CHECK(gbfl_get_u8_in(&s, g, GBF_G1_MAP_SCRIPTS, 117, &v) && v == g_img[base + 117], "%s: get_u8 agrees with a direct read", file);
+    CHECK(gbfl_put_u8_in(&s, g, GBF_G1_MAP_SCRIPTS, 117, g_img[base + 117]) == GBS_OK && memcmp(before, g_img, n) == 0, "%s: put_u8 of the current value writes nothing", file);
+    uint8_t nv = (uint8_t)(g_img[base + 117] == 4 ? 0 : 4);
+    CHECK(gbfl_put_u8_in(&s, g, GBF_G1_MAP_SCRIPTS, 117, nv) == GBS_OK && g_img[base + 117] == nv, "%s: put_u8 writes the byte", file);
+    int d = 0;
+    for (uint32_t k = base; k < base + 200u; k++) if (g_img[k] != before[k]) d++;
+    CHECK(d == 1, "%s: put_u8 changes exactly one byte inside the region (%d)", file, d);
+    CHECK(gbfl_put_u8_in(&s, g, GBF_G1_MAP_SCRIPTS, 117, before[base + 117]) == GBS_OK && memcmp(before, g_img, n) == 0, "%s: put_u8 round trip", file);
+    CHECK(gbfl_put_u8_in(&s, g, GBF_G1_MAP_SCRIPTS, 200, 1) == GBS_ERR_ARG, "%s: put_u8 idx 200 refused", file);
+    CHECK(!gbfl_get_u8_in(&s, g, GBF_G1_MAP_SCRIPTS, 200, &v) && v == 0, "%s: get_u8 idx 200 reads false and zeroes out", file);
+    CHECK(memcmp(before, g_img, n) == 0, "%s: refused put left the image intact", file);
+    CHECK(gbfl_put_u8_in(&s, GBF_G_GS, GBF_G1_MAP_SCRIPTS, 1, 1) == GBS_ERR_ARG, "%s: a game without the region refuses", file);
+  }
   /* A no-op never reaches the write layer: on a streamed (read-only) session it still says OK, a real flip says UNWRITABLE. */
   {
     GbSession rs;

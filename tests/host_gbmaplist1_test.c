@@ -305,7 +305,7 @@ static void test_game(const Want* w) {
   { /* B533 C1: the panel lends no less than GBML1_PANEL_MIN_CAP (compile-pinned in pdna_gbmap.c); the whole scan must fit it with the This-map extras */
     static uint8_t panel_arena[GBML1_PANEL_MIN_CAP + 64u] __attribute__((aligned(4)));
     GbMl1 P; RomGbMap1 g2; RomGbMap1X x2;
-    chk(who, "layout at the panel floor", gbml1_layout(&P, panel_arena, GBML1_PANEL_MIN_CAP));
+    chk(who, "layout at the panel floor (less the 393 B touched mask the panel carves off first)", gbml1_layout(&P, panel_arena, GBML1_PANEL_MIN_CAP - GBML1_XMASK_BYTES));
     gbml1_set_game(&P, yellow);
     bool op = rgm1_open(&g2, rd_mem, (void*)&m, m.len, g_scratch, sizeof g_scratch) && rgm1x_open(&x2, &g2, g_scratch, sizeof g_scratch);
     int np = op ? gbml1_scan(&g2, &x2, &P, NULL, NULL) : -2;
@@ -469,6 +469,12 @@ static void test_game(const Want* w) {
       }
       printf("  [%s] B548-B: oak %d silph %d toggle %d sym delta %d, named rows %d, map-script rows %d\n", who, oak, sil, tgl, sys - syg, okn, nms);
       chk(who, "the four map-script trainers (Oak's Lab rival = battled, Silph Giovanni, SS Anne rival byte 4, Game Corner rocket toggle) carry the decomp's flags by name", okn == 4 && nms == 4 && sys - syg == 117);
+    }
+    { /* B548-C1: the STATE row's byte against its flag (SS Anne: byte 117, value 4); a mid-cutscene byte is "?" and refuses the switch */
+      const uint16_t fl = (uint16_t)(117u | (4u << 8));
+      chk(who, "state byte 0 = not beaten, 4 = beaten", gbml1_state_read(fl, 0) == 0 && gbml1_state_read(fl, 4) == 1);
+      chk(who, "state byte 2 (cutscene mid-way) = '?' (-1), also 1, 3, 5 and 0xFF", gbml1_state_read(fl, 2) == -1 && gbml1_state_read(fl, 1) == -1 && gbml1_state_read(fl, 3) == -1 && gbml1_state_read(fl, 5) == -1 && gbml1_state_read(fl, 0xFF) == -1);
+      chk(who, "a flag with no value (never made by add_row) is '?' for every byte", gbml1_state_read(117u, 0) == -1 && gbml1_state_read(117u, 4) == -1);
     }
     chk(who, "STORY trainers pinned (20 script trainers + the 4 map-script ones), each re-walks with its own flag and is not a header trainer", story == w->story && bad_story == 0);
     chk(who, "the 20 STORY flags are the decomp's EVENT_BEAT_* of the 10 B533 trainers plus Blaine, Cinnabar quiz 0-6, the karate master, Route 24 Rocket, once each", all10);
