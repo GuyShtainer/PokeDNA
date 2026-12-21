@@ -157,7 +157,7 @@ MUT_GEN12 = {
     "f-get-skips-fingerprint": ("if (stored == fp) v = (int)buf[0];", "v = (int)buf[0];"),
     "j-get-trusts-transfer-answer": ("len >= 6 && buf[5] == GB_GAME_MAP_MARK && buf[0]", "len >= 5 && buf[0]"),
     "h-get-absent-editable": ("  int v = -1;\n", "  int v = 1;\n"),
-    "i-get-nomount-editable": ("  if (!g_m || !sp) return -1;\n  uint64_t key", "  if (!g_m || !sp) return 1;\n  uint64_t key"),
+    "i-get-nomount-editable": ("  if (!g_m || !sp) return -1;\n  uint32_t key", "  if (!g_m || !sp) return 1;\n  uint32_t key"),
     "m-set-no-range-guard": ("if (!g_m || !sp || v > BC_ORIGIN_YELLOW) return false;", "if (!g_m || !sp) return false;"),
     "n-memo-attr-on-type": ("static EWRAM_BSS GbGameMemo s_gm;", "static GbGameMemo EWRAM_BSS s_gm;"),
     "g-default-row-red": ("int sel = (g >= 1 && g <= 3) ? g - 1 : 3;", "int sel = (g >= 1 && g <= 3) ? g - 1 : 0;"),
