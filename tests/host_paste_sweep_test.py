@@ -824,10 +824,11 @@ def real_gates() -> tuple[str, str]:
     assert body.count("if (!gbsc_get(buf, len, found, &e) ||") == 1, "restore gate anchor not unique"
     m = re.search(r"if \(!gbsc_get\(buf, len, found, &e\) \|\|.*?return 0;", body)
     assert m, "restore gate not found"
-    mm = re.search(r"(if \(gbsc_get\(s_promote_buf, len, g_xd_idx, &e\) && e\.kind == XR_KIND_G3_HOME &&.*?\))\s*\{\n\s*if \(gbsc_remove",
-                   (SRC / "pdna_main.c").read_text(), re.S)
+    # B547 L1b: the consume condition lives in xr_chain_promote (xfer_chain.c); its names are mapped to the harness's.
+    mm = re.search(r"(if \(gbsc_get\(buf, len, idx, &e\) && e\.kind == XR_KIND_G3_HOME &&.*?\))\s*\{\n\s*if \(gbsc_remove",
+                   (SRC / "xfer_chain.c").read_text(), re.S)
     assert mm, "promote consume condition not found"
-    return m.group(0), mm.group(1)
+    return m.group(0), mm.group(1).replace("gbsc_get(buf, len, idx, &e)", "gbsc_get(s_promote_buf, len, g_xd_idx, &e)")
 
 
 def unf_slices(text: str) -> str:

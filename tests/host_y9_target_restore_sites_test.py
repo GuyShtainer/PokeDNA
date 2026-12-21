@@ -96,7 +96,7 @@ def ordered(body: str, calls: list[str]) -> tuple[bool, str]:
 
 # ---- A. gb_g3home_restore_up ------------------------------------------------------------
 def restore_order_facts(body: str) -> tuple[bool, str]:
-    ok, d = ordered(body, ["xg_cell_is_copy", "app_can_edit", "app_gen3_pc_live", "xr_open",
+    ok, d = ordered(body, ["xg_cell_is_copy", "app_can_edit", "app_gen3_pc_live", "xr_chunk_open",
                            "app_xfer_pending", "app_bank_defer_full", "gbsc_merge_up_sel",
                            "app_xfer_merge_screen"])
     if not ok:
@@ -140,14 +140,14 @@ def wrapper_facts(body: str) -> tuple[bool, str]:
     return True, "ok"
 
 
-# ---- C. app_xfer_promote's G3_HOME consume ---------------------------------------------
+# ---- C. xr_chain_promote's (was app_xfer_promote's; the pending drop stays in app_xfer_promote) G3_HOME consume ---------------------------------------------
 def promote_consume_facts(body: str) -> tuple[bool, str]:
     g3 = body.find("XR_KIND_G3_HOME")
     nat = body.find("XR_KIND_NATIVE_HOME")
     if g3 < 0 or nat < 0 or g3 > nat:
         return False, "the G3_HOME consume branch must exist and precede the NATIVE_HOME check"
     seg = body[g3:nat]
-    ok, d = ordered(seg, ["gbsc_remove", "xr_ledger_store", "app_xfer_pending_drop"])   # B547: store = write-or-unlink
+    ok, d = ordered(seg, ["gbsc_remove", "xr_ledger_store"])   # B547: store = write-or-unlink
     if not ok:
         return False, "G3_HOME branch: " + d
     if first(seg, "xr_ledger_store") < 0:
@@ -206,7 +206,7 @@ def undo_kind_facts(body: str) -> tuple[bool, str]:
 
 # ---- D. gb_bridge_restore_up ------------------------------------------------------------
 def bridge_order_facts(body: str) -> tuple[bool, str]:
-    ok, d = ordered(body, ["app_can_edit", "xg_cell_is_copy", "xr_open", "xr_resolve_home",
+    ok, d = ordered(body, ["app_can_edit", "xg_cell_is_copy", "xr_chunk_open", "xr_chain_resolve_home",
                            "xr_merge_down_gb_sel", "app_xfer_merge_screen", "pdna_bank_next_serial",
                            "bank_restore_from_entry_gb", "gb_accept_down_hook", "gb_bridge_mark_restored"])
     if not ok:
@@ -249,7 +249,7 @@ def bridge_wrapper_facts(body: str) -> tuple[bool, str]:
 
 
 # ---- F. the lift is a pass-through ------------------------------------------------------
-LEDGER_CALLS = ("gb_has_sidecar", "gb_lift_restore", "xr_open", "xr_resolve_home", "gbsc_find",
+LEDGER_CALLS = ("gb_has_sidecar", "gb_lift_restore", "xr_open", "xr_chunk_open", "xr_chain_resolve_home", "gbsc_find",
                 "gbsc_get", "gbsc_merge_up_sel", "xr_merge_down_gb_sel", "app_xfer_merge_screen",
                 "bank_restore_from_entry_gb")
 
@@ -268,7 +268,7 @@ def retired_facts(gen12: str) -> tuple[bool, str]:
 
 # ---- G. gb_bridge_mark_restored ---------------------------------------------------------
 def mark_facts(body: str) -> tuple[bool, str]:
-    ok, d = ordered(body, ["xr_open", "xr_resolve_home", "gbsc_set_state", "sf_write_verified",
+    ok, d = ordered(body, ["xr_chain_resolve_home", "gbsc_set_state", "sf_write_verified",
                            "app_xv_cache_invalidate"])
     if not ok:
         return False, d
@@ -282,7 +282,7 @@ def real_texts():
     return (function_body(gen12, "gb_g3home_restore_up"),
             function_body(conv, "bank_down_convert_gen3"),
             function_body(conv, "bank_down_convert_gen3_party"),
-            function_body(main, "app_xfer_promote"))
+            function_body((GEN12.parent / "xfer_chain.c").read_text(), "xr_chain_promote"))   # B547 L1b: promote moved to xfer_chain.c
 
 
 def real_texts2():
@@ -383,7 +383,7 @@ def self_test() -> None:
          re.sub(r"if\s*\(rc\s*!=\s*0\)\s*return\s+BANK_DOWN_REFUSED;", "", bw)),
         ("MUT F1a: the lift asks the ledger again", passthrough_facts, lp + " gb_has_sidecar(0,0);"),
         ("MUT F1b: the lift restores again", passthrough_facts, lp + " gb_lift_restore(0,0);"),
-        ("MUT F2: the release re-reads the ledger", passthrough_facts, rel + " xr_open(0,0,0,0,0);"),
+        ("MUT F2: the release re-reads the ledger", passthrough_facts, rel + " xr_chunk_open(0,0,0,0,0,0);"),
         ("MUT F3: gb_release_g3home is back", retired_facts,
          gen12 + "\nstatic bool gb_release_g3home(int box, int slot, const GbEditMon* have) {\n}\n"),
         ("MUT G1: marked before the verified write order", mark_facts,

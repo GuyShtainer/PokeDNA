@@ -81,18 +81,21 @@ def f383(body: str) -> tuple[bool, str]:
 
 
 # ---------------------------------------------------------------------------------------------- #384
-def f384(body: str) -> tuple[bool, str]:
-    i_rd = body.find("sf_read_full(plan->old_path")
-    i_key = body.find("gbsc_set_file_key(buf, len, new_key)")
-    i_chk = body.find("gbsc_file_key(buf, len) == new_key")
-    i_wr = body.find("sf_write_verified(plan->new_path, buf, len)")
-    i_ul = body.find("xh_unlink_ledger(plan->old_path)")
+def f384(body: str, chain: str) -> tuple[bool, str]:
+    """B547 L1b: the re-key moved into xr_chain_rekey (xfer_chain.c); app_xfer_pid_rekey derives both keys from the
+    paths (the NEW path's key is the one the copy is rewritten to) and calls it. Order stays: read, header key rewrite
+    (+check), verified write of the new name, unlink the old name only after every chunk copy verified."""
+    i_rd = chain.find("sf_read_full(op, buf, cap, &len)")
+    i_key = chain.find("gbsc_set_file_key(buf, len, new_key)")
+    i_chk = chain.find("gbsc_file_key(buf, len) == new_key")
+    i_wr = chain.find("sf_write_verified(np, buf, len)")
+    i_ul = chain.find("unlink_chain_down(old_key, last)")
     if min(i_rd, i_key, i_chk, i_wr, i_ul) < 0:
-        return False, "app_xfer_pid_rekey: read / set_file_key / file_key check / verified write / unlink not all present (#384)"
+        return False, "xr_chain_rekey: read / set_file_key / file_key check / verified write / unlink not all present (#384)"
     if not (i_rd < i_key < i_wr < i_ul and i_key < i_chk < i_wr):
-        return False, "app_xfer_pid_rekey: order must be read, header key rewrite (+check), verified write of the new name, unlink old (#384)"
-    if "gbsc_key_from_path(plan->new_path" not in body:
-        return False, "app_xfer_pid_rekey: the key must come from the new path (#384)"
+        return False, "xr_chain_rekey: order must be read, header key rewrite (+check), verified write of the new name, unlink old (#384)"
+    if "gbsc_key_from_path(plan->new_path" not in body or "xr_chain_rekey(" not in body:
+        return False, "app_xfer_pid_rekey: the key must come from the new path and the re-key must go through xr_chain_rekey (#384)"
     return True, "ok"
 
 
@@ -220,16 +223,18 @@ def run() -> None:
     check(not ok, "MUT 382a: unpinned notice string was NOT caught")
     rk = function_body(main_t, "app_xfer_pid_rekey")
     check(bool(rk), "app_xfer_pid_rekey body not found")
-    ok, d = f384(rk)
+    ck = function_body((SRC / "xfer_chain.c").read_text(), "xr_chain_rekey")
+    check(bool(ck), "xr_chain_rekey body not found")
+    ok, d = f384(rk, ck)
     check(ok, d)
     for label, old, new in (
         ("384: header rewrite dropped", "gbsc_set_file_key(buf, len, new_key) == 0", "true"),
-        ("384: unlink the old name before the verified write", "sf_write_verified(plan->new_path, buf, len) == SF_OK;", "xh_unlink_ledger(plan->old_path) == FR_OK;"),
+        ("384: unlink the old name before the verified write", "sf_write_verified(np, buf, len) == SF_OK;", "xr_ledger_unlink(op) == SF_OK;"),
     ):
-        if old not in rk:
+        if old not in ck:
             check(False, f"mutation anchor missing ({label})")
             continue
-        ok, _ = f384(mutate(rk, old, new))
+        ok, _ = f384(rk, mutate(ck, old, new))
         check(not ok, f"MUT {label} was NOT caught")
     b = function_body(main_t, "app_xfer_save_now")
     check(bool(b), "app_xfer_save_now body not found")

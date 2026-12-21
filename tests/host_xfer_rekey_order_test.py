@@ -234,6 +234,23 @@ def test_rekey_order_native_cell_edit(text: str) -> None:
           "app_native_cell_edit: decision 7's rollback memcpy is not inside the failed-commit block")
 
 
+def test_rekey_moved_into_chain(text: str) -> None:
+    """B547 L1b: the file work moved into xr_chain_rekey (xfer_chain.c, order pinned by host_zz_sites_test #384).
+    Here: app_xfer_pid_rekey goes through it, and the Transfers RE-KEY loop skips a row whose old file is already
+    gone (its chain moved earlier this pass) BEFORE the duplicate-target check, which would see the NEW key's chain."""
+    print("== (3) the re-key goes through xr_chain_rekey; the Transfers loop skips a gone old file before the duplicate check ==")
+    i = text.find("app_xfer_pid_rekey(const XferRekeyPlan")
+    w = window_after(text, "app_xfer_pid_rekey(const XferRekeyPlan", 1800) if i >= 0 else ""
+    check("xr_chain_rekey(" in w, "app_xfer_pid_rekey does not call xr_chain_rekey(")
+    loop = window_after(text, "if (h->action != XRC_ACT_REKEY) continue;", 2600)
+    skip = loop.find("f_stat(plan.old_path")
+    dup = loop.find("xr_path_for_key(plan.new_path")
+    check(0 <= skip < dup, "Transfers RE-KEY: the gone-old-file skip must come before the duplicate-target check")
+    m = loop.replace("f_stat(plan.old_path", "f_xstat(plan.old_path")
+    check(not (0 <= m.find("f_stat(plan.old_path") < m.find("xr_path_for_key(plan.new_path")),
+          "mutant (skip removed) was not caught")
+
+
 def main() -> int:
     text = PDNA_MAIN.read_text(errors="replace")
 
@@ -248,6 +265,7 @@ def main() -> int:
     test_rekey_order_native_cell_edit(text)
     test_rekey_order_daycare(text)
     test_native_refusal_precedes_memcpy(text)
+    test_rekey_moved_into_chain(text)
 
     print()
     if FAILURES:

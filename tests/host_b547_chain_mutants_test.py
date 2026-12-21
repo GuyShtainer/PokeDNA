@@ -37,6 +37,17 @@ MUTANTS = [
     ("H4b store unlinks whenever count==0", "H4b", "source/xfer_chain.c",
      "  if (gbsc_count(buf, len) == 0 && !next_present(path)) return xr_ledger_unlink(path);",
      "  if (gbsc_count(buf, len) == 0) return xr_ledger_unlink(path);"),
+    ("H3  find_cell looks at the primary only", "H3", "source/xfer_chain.c",
+     "int xr_chain_find_cell(uint64_t key, const uint8_t cell8[8], unsigned upto, uint8_t* buf, uint32_t cap, uint32_t* len,\n"
+     "                       char* path_out, unsigned* n_out) {\n  if (!cell8 || !buf || !len) return -1;",
+     "int xr_chain_find_cell(uint64_t key, const uint8_t cell8[8], unsigned upto, uint8_t* buf, uint32_t cap, uint32_t* len,\n"
+     "                       char* path_out, unsigned* n_out) {\n  if (!cell8 || !buf || !len) return -1;\n  upto = 1;"),
+    ("H5  promote reads chunk 0 instead of its own", "H5", "source/xfer_chain.c",
+     "if (!buf || !xr_chunk_path(path, key, n)) return XRP_READ_FAIL;",
+     "if (!buf || !xr_chunk_path(path, key, 0)) return XRP_READ_FAIL;"),
+    ("H6  re-key unlinks each old file right after its copy", "H6", "source/xfer_chain.c",
+     "sf_write_verified(np, buf, len) == SF_OK;",
+     "sf_write_verified(np, buf, len) == SF_OK && xr_ledger_unlink(op) == SF_OK;"),
 ]
 
 

@@ -4,14 +4,17 @@
  1. `gbsc_evict_oldest` appears nowhere in source/ (a full file opens the next chunk; nothing is evicted).
  2. `xh_unlink_ledger(` is called only from xfer_chain.c (xr_ledger_unlink) and defined in xfer_heal.c; every other delete
     of a ledger goes through xr_ledger_store / xr_ledger_unlink so an emptied non-last chunk is never unlinked under a live
-    later chunk. ALLOW lists the one call L1b moves into xr_chain_rekey (then the entry is deleted)."""
+    later chunk. After L1b (2026-12-21) it is called nowhere else.
+ 3. A ledger-key `xr_open(` appears only in xfer_chain.c and xfer_io.c (its definition): every other reader goes through
+    xr_chunk_open / xr_chain_* so a lookup always sees the whole chain. ALLOW_OPEN lists any non-ledger use with its reason."""
 import pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "source"
-# file -> (allowed count, reason). pdna_main.c's rekey unlink moves into xfer_chain.c in B547 L1b; then drop this row.
-ALLOW = {"xfer_chain.c": (1, "xr_ledger_unlink wraps it"), "xfer_heal.c": (1, "its definition"),
-         "pdna_main.c": (1, "app_xfer_pid_rekey's old-file unlink -- L1b moves it into xr_chain_rekey")}
+# file -> (allowed count, reason)
+ALLOW = {"xfer_chain.c": (1, "xr_ledger_unlink wraps it"), "xfer_heal.c": (1, "its definition")}
+# xr_open( call/definition sites: file -> (allowed count, reason). No non-ledger use exists today.
+ALLOW_OPEN = {"xfer_chain.c": (99, "the chain helpers' own primary open"), "xfer_io.c": (99, "its definition")}
 
 
 def strip_comments(t):
@@ -32,6 +35,9 @@ def check(files):
         allowed = ALLOW.get(n, (0, ""))[0]
         if k != allowed:
             bad.append(f"{n}: xh_unlink_ledger( x{k}, allowed {allowed}")
+        o = len(re.findall(r"\bxr_open\s*\(", c))
+        if o > ALLOW_OPEN.get(n, (0, ""))[0] and not n.endswith(".h"):
+            bad.append(f"{n}: xr_open( x{o} -- a ledger lookup must go through xr_chunk_open / xr_chain_* (the whole chain)")
     return bad
 
 
@@ -48,6 +54,8 @@ def main():
         ("evict back in gen12", "pdna_gen12.c", lambda t: t + "\nint x(void){ return gbsc_evict_oldest(0,0); }\n"),
         ("raw unlink in gen12", "pdna_gen12.c", lambda t: t + "\nvoid y(const char*p){ xh_unlink_ledger(p); }\n"),
         ("raw unlink in xfer_view", "xfer_view.c", lambda t: t + "\nvoid y(const char*p){ xh_unlink_ledger(p); }\n"),
+        ("raw xr_open in main", "pdna_main.c", lambda t: t + "\nint z(void){ return xr_open(0,0,0,0,0); }\n"),
+        ("raw xr_open in gen12", "pdna_gen12.c", lambda t: t + "\nint z(void){ return xr_open(0,0,0,0,0); }\n"),
         ("store sheds its unlink", "xfer_chain.c", lambda t: t.replace("xh_unlink_ledger(path)", "FR_OK")),
     ]
     for name, f, fn in muts:

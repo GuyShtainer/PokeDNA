@@ -313,8 +313,8 @@ RESTORE_UP_RE       = re.compile(r"\bgbpc_restore_up\(")
 RESTORE_DONE_RE     = re.compile(r"\bgbpc_restore_done\(")
 ACCEPT_DOWN_CALL_RE = re.compile(r"s_xfer_peer->accept_down\(")
 GB_BANK_DOWN_G3_RE  = re.compile(r"\bgb_bank_down_g3\(")
-HOME_GEN_RE         = re.compile(r"\bxr_home_gen\(")
-PICK_BASIC_CALL_RE  = re.compile(r"\bxr_restore_pick_basic\(")
+HOME_GEN_RE         = re.compile(r"\bxr_(?:chain_)?home_gen\(")   # B547 L1b: the chain-wide locator
+PICK_BASIC_CALL_RE  = re.compile(r"\bxr_(?:chain_)?restore_pick(?:_basic)?\(")
 PC_RELEASE_SLOT_RE  = re.compile(r"\bapp_pc_release_slot\(")
 APP_CAN_EDIT_RE     = re.compile(r"\bapp_can_edit\(")
 SF_WRITE_VERIFIED_RE = re.compile(r"\bsf_write_verified\(")
@@ -838,7 +838,7 @@ def restore_up_target_gate_facts(body):    # shared by the real check (l3) AND M
     pk = first_match_line(body, 0, len(body), PICK_BASIC_CALL_RE)
     if hg is None: return False, "gbpc_restore_up: no xr_home_gen( generation gate"
     if pk is None: return False, "gbpc_restore_up: no xr_restore_pick_basic( call"
-    if not re.search(r"xr_home_gen\([^)]*\)\s*!=\s*target_gen\)\s*return 0;", body[hg]):
+    if not re.search(r"xr_(?:chain_)?home_gen\([^)]*\)\s*!=\s*target_gen\)\s*return 0;", body[hg]):
         return False, f"gbpc_restore_up: line {hg + 1} does not `return 0` on a target_gen mismatch"
     if not hg < pk:
         return False, "gbpc_restore_up: the generation gate must precede xr_restore_pick_basic("

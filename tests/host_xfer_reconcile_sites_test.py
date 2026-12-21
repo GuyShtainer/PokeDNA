@@ -272,7 +272,8 @@ def check_l_screen_apply_order(text: str) -> list[str]:
         r"pdna_bank_clear_slots\s*\(|gb_reconcile_release\s*\(|pdna_bank_put_cell\s*\(",
         stripped)]
     ledger_pos = [m.start() for m in re.finditer(
-        r"sf_write_verified\s*\(|f_unlink\s*\(", stripped)]
+        r"sf_write_verified\s*\(|f_unlink\s*\(|xr_ledger_store\s*\(",   # B547: the one ledger store wrapper
+        stripped)]
     out = []
     if not dest_pos:
         out.append("xfer_reconcile_apply(): never calls pdna_bank_clear_slots(/"
@@ -302,7 +303,8 @@ def check_m_apply_gate(text: str) -> list[str]:
     can_edit_pos = [m.start() for m in re.finditer(r"app_can_edit\s*\(", stripped)]
     guard_pos = [m.start() for m in re.finditer(
         r"pdna_bank_clear_slots\s*\(|gb_reconcile_release\s*\(|pdna_bank_put_cell\s*\(|"
-        r"sf_write_verified\s*\(|f_unlink\s*\(",
+        r"sf_write_verified\s*\(|f_unlink\s*\(|xr_ledger_store\s*\(",   # B547: the one ledger store wrapper
+        
         stripped)]
     out = []
     if not can_edit_pos:

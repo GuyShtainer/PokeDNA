@@ -98,15 +98,15 @@ def f389(heal: str, boot: str, load: str, walk: str, main: str, dmain: str) -> t
 
 
 # ------------------------------------------------------------------------------------------------ #389 review D2
-D2_SITES = (("main", "app_xfer_promote"), ("main", "app_xfer_pending_undo"), ("main", "app_xfer_pid_rekey"),
+D2_SITES = (("chain", "xr_chain_promote"), ("main", "app_xfer_pending_undo"), ("chain", "unlink_chain_down"),   # B547 L1b: promote / re-key moved to xfer_chain.c
             ("main", "app_paste_gb_commit"), ("main", "xfer_reconcile_apply"),
             ("g12", "gb_paste_sidecar_undo"), ("g12", "xfer_down_undo"))
 
 
 def f389u(**b: str) -> tuple[bool, str]:
     for k, body in b.items():
-        if "xh_unlink_ledger(" not in body and "xr_ledger_store(" not in body:   # B547: xr_ledger_store is the one wrapper
-            return False, f"{k}: a ledger delete does not go through xh_unlink_ledger / xr_ledger_store (a stale .tmp would resurrect it)"
+        if not any(w in body for w in ("xh_unlink_ledger(", "xr_ledger_store(", "xr_ledger_unlink(")):   # B547: the ledger wrappers
+            return False, f"{k}: a ledger delete does not go through xh_unlink_ledger / xr_ledger_store / xr_ledger_unlink (a stale .tmp would resurrect it)"
         if re.search(r"\bf_unlink\(", body):
             return False, f"{k}: a bare f_unlink of a ledger path is back"
     return True, "ok"
@@ -239,14 +239,14 @@ def run() -> None:
         ("vsd boot call removed", "dmain", "app_ledger_heal_boot();", ""),
     ))
     # -------- #389 review D2
-    texts = {"main": main_t, "g12": g12_t}
+    texts = {"main": main_t, "g12": g12_t, "chain": (SRC / "xfer_chain.c").read_text()}
     parts = {nm: function_body(texts[f], nm) for f, nm in D2_SITES}
     for k_, v in parts.items():
         check(bool(v), f"#389 D2: {k_} not located")
     ok, d = f389u(**parts)
     check(ok, d)
     run_muts("389u", f389u, parts, tuple(
-        (f"{nm} back to a bare f_unlink", nm, ("xh_unlink_ledger(" if "xh_unlink_ledger(" in parts[nm] else "xr_ledger_store("), "f_unlink(") for _, nm in D2_SITES))
+        (f"{nm} back to a bare f_unlink", nm, next(w for w in ("xh_unlink_ledger(", "xr_ledger_store(", "xr_ledger_unlink(") if w in parts[nm]), "f_unlink(") for _, nm in D2_SITES))
     # -------- #389 review D4
     parts = dict(helper=function_body(g12_t, "gb_ledger_absent_heal"), paste=function_body(g12_t, "gb_paste_write"),
                  down=function_body(g12_t, "xfer_down_write"))
