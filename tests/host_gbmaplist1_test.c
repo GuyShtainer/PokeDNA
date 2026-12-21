@@ -421,6 +421,14 @@ static void test_related(const Want* w, Mem* m) {
     memcpy(m->buf + sb + at + 5u, patch5, 5);
     chk(who, "related (C3b): `res` of an unmapped main-block byte -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
     memcpy(m->buf + sb + at + 5u, keep, 5);
+    { /* C1: a forward `jr` over the poison lands on a `ret`: offered, nothing after `at`; a walk that does not follow the jr decodes the poison and refuses */
+      uint8_t keep8[8], jr[8] = { 0x18, 0x05, 0x21, (uint8_t)((x.wevent - 0x100u) & 0xFF), (uint8_t)((x.wevent - 0x100u) >> 8), 0xCB, 0xC6, 0xC9 };
+      memcpy(keep8, m->buf + sb + at + 5u, 8); memcpy(m->buf + sb + at + 5u, jr, 8);
+      chk(who, "related (C1): a forward `jr` is followed (over a poisoned set, onto a ret) -> offered with nothing more", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 0);
+      jr[0] = 0x18; jr[1] = 0xFA;   /* backward jr: the walk stops there */
+      memcpy(m->buf + sb + at + 5u, jr, 8);
+      chk(who, "related: a backward `jr` stops the walk (the poison after it is never read)", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 0);
+      memcpy(m->buf + sb + at + 5u, keep8, 8); }
     chk(who, "related: Brock offers again once restored", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 6);
     break;
   }
