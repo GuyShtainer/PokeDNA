@@ -94,6 +94,8 @@ def main():
     check("stored == fp" in s_get and "buf[0] <= BC_ORIGIN_YELLOW" in s_get and "len >= 6 && buf[5] == GB_GAME_MAP_MARK" in s_get, "(f) gb12_game_get tests the fingerprint, the value, the length and the map's mark")
     s_set6 = s_set
     check("b[5] = GB_GAME_MAP_MARK;" in s_set6 and "uint8_t b[6];" in s_set6 and "#define GB_GAME_MAP_MARK 0x4Du" in tg, "(A) gb12_game_set writes 6 bytes ending in the map mark")
+    check("sf_write_verified(path, b, sizeof b)" in s_set and "sf_read_full(path, buf, sizeof buf, &len)" in s_get,
+          "(A) the map writes and reads the whole 6-byte record (sizeof, never a literal 5)")
     check("s_gm.fp == fp" in s_get and "s_gm.key == key" in s_get, "the cache is matched on key and fingerprint")
     check("int v = -1;" in s_get and "if (!g_m || !sp) return -1;" in s_get, "(D) absent / unreadable / no mount = never asked (-1), never editable")
     check("static EWRAM_BSS GbGameMemo s_gm;" in tg and "typedef struct { uint32_t key; uint32_t fp; int8_t v; bool set; } GbGameMemo;" in tg, "(C) s_gm is a typedef'd struct with EWRAM_BSS before the name (not on the type)")
@@ -153,6 +155,7 @@ MUT_GBMAP = {
     "e-sd-want-red-blue": ("return (g == 1 || g == 2) ? GBRT_RED_BLUE : GBRT_GEN1_ANY;", "return GBRT_RED_BLUE;"),
 }
 MUT_GEN12 = {
+    "r-set-writes-5": ('if (sf_write_verified(path, b, sizeof b) != SF_OK) { log_line("gen12: game answer', 'if (sf_write_verified(path, b, 5) != SF_OK) { log_line("gen12: game answer'),
     "a-set-skips-edit-gate": ("  if (!app_can_edit()) return true;   /* EverDrive", "  /* EverDrive"),
     "f-get-skips-fingerprint": ("if (stored == fp) v = (int)buf[0];", "v = (int)buf[0];"),
     "j-get-trusts-transfer-answer": ("len >= 6 && buf[5] == GB_GAME_MAP_MARK && buf[0]", "len >= 5 && buf[0]"),
