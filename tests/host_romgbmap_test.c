@@ -688,14 +688,14 @@ static bool st_where(StEnv* e, uint8_t id, uint8_t text_id, GbMap1Header* h, uin
 }
 static bool st_call(StEnv* e, uint8_t map, uint8_t text_id, uint16_t* f, uint8_t* story) {
   GbMap1Header h;
-  return rgm1_header(&e->g, map, &h) && rgm1x_script_trainer(&e->x, &h, text_id, f, story);
+  return rgm1_header(&e->g, map, &h) && rgm1x_script_trainer(&e->x, &h, text_id, f, story, NULL);
 }
 /* every trainer object of `map` through the reader: how many are accepted */
 static int st_accepted_in(StEnv* e, uint8_t map) {
   GbMap1Header h; GbMap1Objects ob; int n = 0; uint16_t f; uint8_t st;
   if (!rgm1_header(&e->g, map, &h) || !rgm1_objects(&e->g, &h, &ob)) return -1;
   for (uint8_t i = 0; i < ob.nobjs; i++)
-    if (ob.obj[i].kind == GBMAP1_OBJ_TRAINER && rgm1x_script_trainer(&e->x, &h, (uint8_t)(ob.obj[i].raw[5] & 0x3Fu), &f, &st)) n++;
+    if (ob.obj[i].kind == GBMAP1_OBJ_TRAINER && rgm1x_script_trainer(&e->x, &h, (uint8_t)(ob.obj[i].raw[5] & 0x3Fu), &f, &st, NULL)) n++;
   return n;
 }
 
@@ -711,13 +711,27 @@ static void test_script_trainer(const char* rom_file) {
   chk(rom_file, "script trainer: open", st_open(&e, rom, rn));
   /* Brock = Pewter Gym (map 54) text 1: flag 119 (EVENT_BEAT_BROCK), STORY */
   chk(rom_file, "Brock (54/text 1): flag 119, STORY", st_call(&e, 54, 1, &f, &st) && f == 119 && st == 1);
-  /* the rival (map 40), the dojo karate master (177) and Blaine + the quiz (166) stay unknown */
-  chk(rom_file, "rival's house (40): no trainer accepted", st_accepted_in(&e, 40) == 0);
-  chk(rom_file, "karate dojo (177): no trainer accepted", st_accepted_in(&e, 177) == 0);
-  chk(rom_file, "Cinnabar gym (166): no trainer accepted", st_accepted_in(&e, 166) == 0);
+  /* B548-A: the ten the extended rule (a-f) finds, by decomp event (BEAT_*), on both ROMs; each is STORY. The four G/S/T trainers
+   * (Oak's Lab 40, SS Anne 2F 96, Game Corner 135, Silph Co 11F 235) stay refused until b548b. */
+  static const struct { uint8_t map, text; uint16_t flag; const char* what; } ST_WANT[] = {
+    { 35, 1, 1345, "Route 24 Rocket (gift)" }, { 166, 1, 665, "Blaine (jp-follow)" },
+    { 166, 2, 666, "Cinnabar quiz 0" }, { 166, 3, 667, "quiz 1" }, { 166, 4, 668, "quiz 2" }, { 166, 5, 669, "quiz 3" },
+    { 166, 6, 670, "quiz 4" }, { 166, 7, 671, "quiz 5" }, { 166, 8, 672, "quiz 6 (literal set)" }, { 177, 1, 849, "Karate master (chain + unique)" } };
+  for (unsigned k = 0; k < sizeof ST_WANT / sizeof ST_WANT[0]; k++) {
+    char msg[96]; snprintf(msg, sizeof msg, "%s (%u/text %u): flag %u, STORY", ST_WANT[k].what, ST_WANT[k].map, ST_WANT[k].text, ST_WANT[k].flag);
+    uint16_t at = 0xFFFF; GbMap1Header hh;
+    bool ok = rgm1_header(&e.g, ST_WANT[k].map, &hh) && rgm1x_script_trainer(&e.x, &hh, ST_WANT[k].text, &f, &st, &at);
+    chk(rom_file, msg, ok && f == ST_WANT[k].flag && st == 1 && at < 0x200);
+  }
+  chk(rom_file, "Oak's Lab (40): refused until b548b", st_accepted_in(&e, 40) == 0);
+  chk(rom_file, "SS Anne 2F (96): refused until b548b", st_accepted_in(&e, 96) == 0);
+  chk(rom_file, "Game Corner (135): refused until b548b", st_accepted_in(&e, 135) == 0);
+  chk(rom_file, "Silph Co 11F (235): refused until b548b", st_accepted_in(&e, 235) == 0);
+  chk(rom_file, "karate dojo (177): exactly 1 trainer accepted", st_accepted_in(&e, 177) == 1);
+  chk(rom_file, "Cinnabar gym (166): 8 trainers accepted (Blaine + 7 quiz)", st_accepted_in(&e, 166) == 8);
   memset(&h, 0, sizeof h);
-  chk(rom_file, "guards: null and text id 0", !rgm1x_script_trainer(NULL, &h, 1, &f, &st) && !rgm1x_script_trainer(&e.x, NULL, 1, &f, &st) &&
-      !rgm1x_script_trainer(&e.x, &h, 1, NULL, &st) && !st_call(&e, 54, 0, &f, &st));
+  chk(rom_file, "guards: null and text id 0", !rgm1x_script_trainer(NULL, &h, 1, &f, &st, NULL) && !rgm1x_script_trainer(&e.x, NULL, 1, &f, &st, NULL) &&
+      !rgm1x_script_trainer(&e.x, &h, 1, NULL, &st, NULL) && !st_call(&e, 54, 0, &f, &st));
   chk(rom_file, "a header trainer (Pewter gym's other trainer, text 2) is not a script trainer", !st_call(&e, 54, 2, &f, &st));
   chk(rom_file, "script trainer: where", st_where(&e, 54, 1, &h, &text, &script));
   /* the text head must be 08 FA lo hi CB 7F (bit 7,a) and the engage + set shapes sit where the plan measured them */
@@ -727,7 +741,7 @@ static void test_script_trainer(const char* rom_file) {
   for (uint32_t k = 0; k < 0x180u; k++) if (rom[script + k] == 0x21 && rom[script + k + 1] == rom[text + 2] && rom[script + k + 2] == rom[text + 3] && rom[script + k + 3] == 0xCB && rom[script + k + 4] == 0xFE) { set = (int)k; break; }
   chk(rom_file, "the engage prologue and the map script's set 7,[hl] are found independently", engage >= 0 && set >= 0);
   if (engage < 0 || set < 0) { free(orig); free(rom); return; }
-  /* whole ROM: exactly 10 trainer objects are accepted, all STORY, none of them a header trainer (the two readers are disjoint) */
+  /* whole ROM: exactly 20 trainer objects are accepted, all STORY, none of them a header trainer (the two readers are disjoint) */
   { int acc = 0, story_n = 0, both = 0;
     static GbMap1Objects ob;
     for (uint32_t id = 0; id < e.g.num_maps && id < 256u; id++) {
@@ -735,13 +749,13 @@ static void test_script_trainer(const char* rom_file) {
       for (uint8_t i = 0; i < ob.nobjs; i++) {
         if (ob.obj[i].kind != GBMAP1_OBJ_TRAINER) continue;
         uint8_t tx = (uint8_t)(ob.obj[i].raw[5] & 0x3Fu), s2 = 0; uint16_t f1, f2;
-        bool a = rgm1x_script_trainer(&e.x, &hh, tx, &f1, &s2), b = rgm1x_trainer_flag(&e.x, &hh, tx, &f2);
+        bool a = rgm1x_script_trainer(&e.x, &hh, tx, &f1, &s2, NULL), b = rgm1x_trainer_flag(&e.x, &hh, tx, &f2);
         if (a) { acc++; story_n += s2; }
         if (a && b) both++;
       }
     }
     printf("  [%s] script trainers accepted over the whole ROM: %d (STORY %d, also header trainers %d)\n", rom_file, acc, story_n, both);
-    chk(rom_file, "10 script trainers over the whole ROM, all STORY, none also a header trainer", acc == 10 && story_n == 10 && both == 0);
+    chk(rom_file, "20 script trainers over the whole ROM, all STORY, none also a header trainer (B548-A: 10 -> 20)", acc == 20 && story_n == 20 && both == 0);
   }
   /* mutations of one byte each: the reader must refuse */
   rom[text + engage + 4] = 0x00;
@@ -775,20 +789,98 @@ static void test_script_trainer(const char* rom_file) {
     rom[script + 5] = 0xC3; rom[script + 6] = 0xEA;   /* a jp ends the window before the store */
     chk(rom_file, "synthetic `set F; jp ..; ld [nn],a` -> PLAIN (the window stops at jp)", st_call(&e, 54, 1, &f, &st) && st == 0);
     memcpy(rom, orig, (size_t)rn);
-    /* the set past the 0x180 B span is not found */
-    rom[script + set + 4] = 0xF8;   /* the real set no longer matches; the synthetic one sits past the span */
-    memcpy(rom + script + 0x180, sy, 6);
-    chk(rom_file, "the `set` 0x180 B into the script (past the span) -> refused", !st_call(&e, 54, 1, &f, &st));
-    static const uint16_t AT[] = { 0x3B, 0x3C, 0x77, 0x78, 0x17A };   /* a start offset at each read-window edge (step 60: 59 / 60, 119 / 120) and the last one in span */
-    for (unsigned k = 0; k < sizeof AT / sizeof AT[0]; k++) {
+    /* B548-A bound edge: the confirming write must START before min(text table - script, 0x200). Brock's bound is 174 (Red) / 175 (Yellow),
+     * measured independently here from the header. A 5-byte set at bound-5 is found; at bound+2 it is refused. The sweep reads in
+     * 64 B windows with a 7 B overlap (step 57), so the positions at the seams (56 / 57, 113 / 114) are checked too. */
+    GbMap1Header hb; uint32_t tx0, sc0;
+    chk(rom_file, "bound: where", st_where(&e, 54, 1, &hb, &tx0, &sc0));
+    { const uint8_t* hr = rom + hb.hdr_off; uint16_t tpt = (uint16_t)(hr[5] | (hr[6] << 8)), scr = (uint16_t)(hr[7] | (hr[8] << 8));
+      unsigned bound = (unsigned)(tpt - scr);
+      printf("  [%s] Brock's bound = %u\n", rom_file, bound);
+      chk(rom_file, "Brock's bound is 174 (Red) / 175 (Yellow)", bound == (strcmp(rom_file, "Red.gb") == 0 ? 174u : 175u));
       memcpy(rom, orig, (size_t)rn); rom[script + set + 4] = 0xF8;
-      memcpy(rom + script + AT[k], sy, 6);
-      chk(rom_file, "the `set` at a read-window edge / the span's end -> found, flag 119", st_call(&e, 54, 1, &f, &st) && f == 119);
+      memcpy(rom + script + bound - 5u, sy, 5);
+      chk(rom_file, "the `set` ending exactly at the bound (start bound-5) -> found, flag 119", st_call(&e, 54, 1, &f, &st) && f == 119);
+      memcpy(rom, orig, (size_t)rn); rom[script + set + 4] = 0xF8;
+      memcpy(rom + script + bound + 2u, sy, 5);
+      chk(rom_file, "the `set` starting at bound+2 (past the text-table start) -> refused [S1]", !st_call(&e, 54, 1, &f, &st));
+      static const uint16_t AT[] = { 56, 57, 113, 114 };   /* the chunk seams: ST_CHUNK - 7 = 57 */
+      for (unsigned k = 0; k < sizeof AT / sizeof AT[0]; k++) {
+        memcpy(rom, orig, (size_t)rn); rom[script + set + 4] = 0xF8;
+        memcpy(rom + script + AT[k], sy, 5);
+        char msg[96]; snprintf(msg, sizeof msg, "the `set` at script offset %u (a read-window seam) -> found, flag 119", AT[k]);
+        chk(rom_file, msg, st_call(&e, 54, 1, &f, &st) && f == 119);
+      }
     }
     memcpy(rom, orig, (size_t)rn);
   }
+  /* B548-A synthetic guards (S6-S11). Each patches one place in a fresh copy and expects a refusal; the baseline row is checked first so
+   * a refusal cannot come from anywhere else. All the offsets are found here from the bytes, not from the code under test. */
+  { GbMap1Header hh; uint32_t t1, s1; uint16_t f2; uint8_t st2;
+    /* S6: the karate master's OR store `ld a,[ev]; or 3E; ld [ev],a`; 3F sets a second tested bit, so two candidates confirm */
+    memcpy(rom, orig, (size_t)rn);
+    chk(rom_file, "S6: where (karate 177/1)", st_where(&e, 177, 1, &hh, &t1, &s1));
+    int orat = -1;
+    for (uint32_t k = 0; k < 0x200u; k++) if (rom[s1 + k] == 0xFA && rom[s1 + k + 3] == 0xF6 && rom[s1 + k + 4] == 0x3E && rom[s1 + k + 5] == 0xEA && rom[s1 + k + 1] == rom[t1 + 2] && rom[s1 + k + 2] == rom[t1 + 3]) { orat = (int)k; break; }
+    chk(rom_file, "S6: the karate OR 3E store is in the script", orat >= 0);
+    if (orat >= 0) {
+      chk(rom_file, "S6: baseline karate accepted (849)", st_call(&e, 177, 1, &f2, &st2) && f2 == 849);
+      rom[s1 + orat + 4] = 0x3F;
+      chk(rom_file, "S6: OR mask 3E -> 3F confirms two candidates -> refused (unique rule)", !st_call(&e, 177, 1, &f2, &st2));
+      memcpy(rom, orig, (size_t)rn);
+    }
+    /* S7 / S8: Route 24 (35/1) is a gift: the text sets its own tested bit; the script sets exactly one other bit of the byte */
+    chk(rom_file, "S7: where (Route 24 35/1)", st_where(&e, 35, 1, &hh, &t1, &s1));
+    int own = -1, fa = -1;   /* the head is `08 21 nn nn CB 8E FA ev ..` (a `res` prefix): find the FA, then the text's own `ld hl,ev; set b,[hl]` */
+    for (uint32_t k = 1; k < 8u && fa < 0; k++) if (rom[t1 + k] == 0xFA) fa = (int)k;
+    for (uint32_t k = 10; fa > 0 && k < 58u; k++) if (rom[t1 + k] == 0x21 && rom[t1 + k + 1] == rom[t1 + fa + 1] && rom[t1 + k + 2] == rom[t1 + fa + 2] && rom[t1 + k + 3] == 0xCB && (rom[t1 + k + 4] & 0xC7) == 0xC6) { own = (int)k; break; }
+    chk(rom_file, "S7: Route 24's text sets its own bit", own >= 0 && fa > 0);
+    if (own >= 0 && fa > 0) {
+      chk(rom_file, "S7: baseline Route 24 accepted (1345)", st_call(&e, 35, 1, &f2, &st2) && f2 == 1345);
+      rom[t1 + own + 3] = 0x00; rom[t1 + own + 4] = 0x00;   /* NOP the text's own `set` */
+      chk(rom_file, "S7: the text's own `set` NOPed -> not a gift -> refused", !st_call(&e, 35, 1, &f2, &st2));
+      memcpy(rom, orig, (size_t)rn);
+      /* S8: a second literal set of another bit of the same byte, planted at the last 5 B of the script region */
+      uint16_t tpt = (uint16_t)(rom[hh.hdr_off + 5] | (rom[hh.hdr_off + 6] << 8)), scr = (uint16_t)(rom[hh.hdr_off + 7] | (rom[hh.hdr_off + 8] << 8));
+      unsigned bnd = (unsigned)(tpt - scr); if (bnd > 0x200u) bnd = 0x200u;
+      unsigned cb = (rom[t1 + own + 4] >> 3) & 7u, gb = 1345u & 7u, nb = 0;
+      while (nb == cb || nb == gb) nb++;
+      const uint8_t two[5] = { 0x21, rom[t1 + fa + 1], rom[t1 + fa + 2], 0xCB, (uint8_t)(0xC6u | (nb << 3)) };
+      memcpy(rom + s1 + bnd - 5u, two, 5);
+      chk(rom_file, "S8: a second literal set in Route 24's byte -> two others -> refused", !st_call(&e, 35, 1, &f2, &st2));
+      memcpy(rom, orig, (size_t)rn);
+    }
+    /* S9: the text table below the script (a layout the rule does not know): the text pointer is copied there so only the guard can refuse */
+    chk(rom_file, "S9: where (Brock 54/1)", st_where(&e, 54, 1, &hh, &t1, &s1));
+    { uint16_t scr = (uint16_t)(rom[hh.hdr_off + 7] | (rom[hh.hdr_off + 8] << 8)), tpt = (uint16_t)(rom[hh.hdr_off + 5] | (rom[hh.hdr_off + 6] << 8));
+      uint16_t nt = (uint16_t)(scr - 0x40u);   /* a table 64 B below the script, still in this bank */
+      uint32_t tb = st_off(hh.bank, nt), ob = st_off(hh.bank, tpt);
+      rom[tb] = rom[ob]; rom[tb + 1] = rom[ob + 1];
+      rom[hh.hdr_off + 5] = (uint8_t)(nt & 0xFFu); rom[hh.hdr_off + 6] = (uint8_t)(nt >> 8);
+      chk(rom_file, "S9: text table below the script -> refused", !st_call(&e, 54, 1, &f2, &st2));
+      memcpy(rom, orig, (size_t)rn);
+    }
+    /* S10 / S11: Blaine (166/1) reaches its engage prologue through a `jp`; its target is moved out of the bank window / an illegal opcode is put before it */
+    chk(rom_file, "S10: where (Blaine 166/1)", st_where(&e, 166, 1, &hh, &t1, &s1));
+    int jpat = -1;
+    for (uint32_t k = 6; k < 60u && jpat < 0; k++) if (rom[t1 + k] == 0xC3) {
+      uint16_t a = (uint16_t)(rom[t1 + k + 1] | (rom[t1 + k + 2] << 8)); if (a < 0x4000u || a >= 0x8000u) continue;
+      uint32_t to = st_off(hh.bank, a);
+      for (uint32_t j = 0; j < 32u; j++) if (rom[to + j] == 0x21 && rom[to + j + 3] == 0xCB && rom[to + j + 4] == 0xF6 && rom[to + j + 5] == 0xCB && rom[to + j + 6] == 0xFE) { jpat = (int)k; break; }
+    }
+    chk(rom_file, "S10: Blaine's text jumps to its engage prologue", jpat >= 0 && rom[t1 + 1] == 0xFA);
+    if (jpat >= 0 && rom[t1 + 1] == 0xFA) {
+      chk(rom_file, "S10: baseline Blaine accepted (665)", st_call(&e, 166, 1, &f2, &st2) && f2 == 665);
+      rom[t1 + jpat + 1] = 0x00; rom[t1 + jpat + 2] = 0xD0;   /* jp $D000 */
+      chk(rom_file, "S10: `C3 00 D0` as the jump target -> refused (outside the bank window)", !st_call(&e, 166, 1, &f2, &st2));
+      memcpy(rom, orig, (size_t)rn);
+      rom[t1 + 6] = 0xD3;   /* an illegal opcode right after `bit b,a` (the walk's first stop): it ends the walk, no loop */
+      chk(rom_file, "S11: illegal opcode 0xD3 in the walked text -> refused, no hang", !st_call(&e, 166, 1, &f2, &st2));
+      memcpy(rom, orig, (size_t)rn);
+    }
+  }
   /* a ROM whose hidden tables did not locate has no event base: no script trainer either (as rgm1x_trainer_flag) */
-  { RomGbMap1X xb = e.x; xb.hid_ok = 0; GbMap1Header hh; chk(rom_file, "hid_ok = 0 -> refused", rgm1_header(&e.g, 54, &hh) && !rgm1x_script_trainer(&xb, &hh, 1, &f, &st)); }
+  { RomGbMap1X xb = e.x; xb.hid_ok = 0; GbMap1Header hh; chk(rom_file, "hid_ok = 0 -> refused", rgm1_header(&e.g, 54, &hh) && !rgm1x_script_trainer(&xb, &hh, 1, &f, &st, NULL)); }
   free(orig);
   free(rom);
 }

@@ -320,11 +320,21 @@ bool rgm1x_hidden(const RomGbMap1X* x, uint8_t map_id, GbMap1Hidden* out, uint8_
 #define ROM_GBMAP1_EVENT_BITS 2560u        /* GBF_EVENT_FLAGS_BASE: 320 B */
 bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag);
 
-/* B533-A: a SCRIPT trainer (gym leader, Giovanni, a few others) whose text is `ld a,[ev]; bit b,a` rather than a header load.
- * Accepted only when three byte shapes agree (see rom_gbmap.c): the text tests event bit F, the text's engage prologue sets
- * the battling bits, and the map script (header +7, same bank) sets the same bit F. *flag = F; *story = 1 when the script
- * writes more state after the set (a badge, an item, a call), 0 when it only sets F. False = fail closed ("?"). */
-bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag, uint8_t* story);
+/* B533-A / B548-A: a SCRIPT trainer (gym leader, Giovanni, a few others) whose text is `08, [prefix], ld a,[ev]; bit b,a` rather
+ * than a header load. The prefix is `call nn` or `ld hl,nn; res b,[hl]`; after a `bit`, the chain goes on only across `jr nz` /
+ * `jp nz` (more candidate bits). Accepted only when these byte shapes agree (rom_gbmap.c):
+ *  - the engage prologue (`ld hl,nn; set 6/7,[hl]` pair) lies within 90 B of the text, or within 32 B of one of up to 3 in-bank
+ *    `jp` targets met by an instruction walk of the text's first 64 B (each target in [0x4000, 0x8000 - 39); an illegal opcode ends
+ *    the walk);
+ *  - the map script (header +7, same bank), read only up to min(text-table address - script address, 0x200) bytes (the table
+ *    must lie above the script and below 0x8000, else refused), writes a tested bit with `ld hl,ev; set b,[hl]` or
+ *    `ld a,[ev]; or m; ld [ev],a`; exactly ONE candidate bit may be confirmed;
+ *  - or (a gift) no candidate is written, the text sets its own tested bit and the script literally sets exactly one other bit
+ *    of that byte: that bit is the flag.
+ * *flag = the event bit; *story = 1 when the script writes more state after the confirming write (a badge, an item, a call;
+ * a safety gate: it selects the READY/BEATEN warning), 0 when it only sets it. *at (may be NULL) = the script-relative offset of the
+ * confirming write. False = fail closed ("?"). */
+bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag, uint8_t* story, uint16_t* at);
 
 /* The located routines: GiveItem, GivePokemon, Predef (bank-0 addresses, 0xFFFF = none) and `toggles` = a bit per predef id
  * 0x10..0x1F whose body only flips an object-toggle flag outside the event array (0 = none). */

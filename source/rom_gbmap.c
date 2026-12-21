@@ -825,7 +825,7 @@ bool rgm1x_trainer_flag(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t te
  * bit F (21 lo hi CB 46|b<<3 = set b,[hl]). Anything else fails closed (the row stays "?"). */
 #define ST_CHUNK 64u        /* one read window: the only buffer, on the stack */
 #define ST_ENGAGE_SPAN 90u  /* the engage prologue starts within 90 B of the text (measured max 61) */
-#define ST_SCRIPT_SPAN 0x180u   /* the map script's `set` starts within 0x180 B of its head (measured max 249) */
+#define ST_SCRIPT_CAP 0x200u    /* the map script's write starts within 0x200 B of its head, and before the text table (measured max 249) */
 static const int16_t P_ENGAGE[] = { 0x21, WC, WC, 0xCB, 0xF6, 0xCB, 0xFE };
 
 /* The first offset below `span` where pat (plen <= 8) matches the ROM at off + k, or -1 (no hit or an unreadable window). */
@@ -852,35 +852,133 @@ static int st_story(const RomGbMap1X* x, uint32_t off, uint8_t* buf) {
   return 0;
 }
 
-/* The event tested by the text head p[0..5] = 08 FA lo hi CB op: the flag number and its byte address + bit, or false. */
-static bool st_text_flag(const RomGbMap1X* x, const uint8_t* p, uint16_t* flag, uint16_t* ev, uint8_t* bit) {
-  if (p[0] != 0x08u || p[1] != 0xFAu || p[4] != 0xCBu || (p[5] & 0xC7u) != 0x47u) return false;   /* bit b,a only (not b,b / set) */
-  uint16_t a = rd16(p + 2);
+static uint8_t sm83_len(uint8_t op);   /* defined with the gift walker below */
+
+/* B548-A: the text window t[0..63] is `08, [prefix], FA ev, (CB 47|b<<3 [20 e | C2 nn nn])+`. The prefix is `CD nn nn` or
+ * `21 nn nn CB op` with op = res b,[hl] ((op & 0xC7) == 0x86). Returns the byte address
+ * of ev and the offset just after `FA ev` in *at, 0 on a shape mismatch. */
+static bool st_head(const RomGbMap1X* x, const uint8_t* t, uint16_t* ev, uint8_t* at) {
+  uint8_t i = 1u;
+  if (t[0] != 0x08u) return false;
+  if (t[i] == 0xCDu) i = (uint8_t)(i + 3u);
+  else if (t[i] == 0x21u && t[i + 3u] == 0xCBu && (t[i + 4u] & 0xC7u) == 0x86u) i = (uint8_t)(i + 5u);
+  if (t[i] != 0xFAu) return false;
+  uint16_t a = rd16(t + i + 1u);
   if (a < x->wevent || a >= (uint16_t)(x->wevent + ROM_GBMAP1_EVENT_BITS / 8u)) return false;
-  uint32_t f = (uint32_t)(a - x->wevent) * 8u + ((p[5] >> 3) & 7u);
-  if (f >= ROM_GBMAP1_EVENT_BITS) return false;
-  *flag = (uint16_t)f; *ev = a; *bit = (uint8_t)((p[5] >> 3) & 7u);
+  *ev = a; *at = (uint8_t)(i + 3u);
   return true;
 }
 
-bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag, uint8_t* story) {
-  uint8_t p[6], buf[ST_CHUNK];
-  uint16_t ev, f; uint8_t bit;
+/* The tested bits as a mask: each `CB 47|b<<3`; after one, go on only across `20 e` (jr nz) or `C2 nn nn` (jp nz). A `jr z` /
+ * `jp z` ends the chain (the gym leaders' `bit 7; jr z; bit 6` must not merge two flags). */
+static uint8_t st_cands(const uint8_t* t, uint8_t i) {
+  uint8_t m = 0u;
+  for (uint8_t n = 0; n < 8u && i + 2u < ST_CHUNK && t[i] == 0xCBu && (t[i + 1u] & 0xC7u) == 0x47u; n++) {
+    m = (uint8_t)(m | (1u << ((t[i + 1u] >> 3) & 7u)));
+    i = (uint8_t)(i + 2u);
+    if (t[i] == 0x20u) i = (uint8_t)(i + 2u);
+    else if (t[i] == 0xC2u) i = (uint8_t)(i + 3u);
+    else break;
+  }
+  return m;
+}
+
+/* What the text window holds besides the head: `own` = the bits its own `ld hl,ev; set b,[hl]` sets (the gift rule), jp[] = up
+ * to 3 in-bank `jp nn` targets met by an instruction walk (an illegal opcode ends it), each inside [0x4000, 0x8000 - 39). */
+#define ST_JP_MAX 3u
+#define ST_JP_NEAR 32u
+static uint8_t st_text_scan(const uint8_t* t, uint16_t ev, uint16_t* jp, uint8_t* own) {
+  uint8_t o = 0u, nj = 0u, k = 1u;
+  for (uint8_t j = 1u; j < 58u; j++)
+    if (t[j] == 0x21u && rd16(t + j + 1u) == ev && t[j + 3u] == 0xCBu && (t[j + 4u] & 0xC7u) == 0xC6u)
+      o = (uint8_t)(o | (1u << ((t[j + 4u] >> 3) & 7u)));
+  while (k + 2u < ST_CHUNK && nj < ST_JP_MAX) {
+    uint8_t n = sm83_len(t[k]);
+    if (n == 0u) break;
+    if (t[k] == 0xC3u) {
+      uint16_t a = rd16(t + k + 1u);
+      if (a >= GB_WIN_LO && a < (uint16_t)(0x8000u - 39u)) jp[nj++] = a;
+    }
+    k = (uint8_t)(k + n);
+  }
+  *own = o;
+  return nj;
+}
+
+/* The engage prologue: within 90 B of the text, or within 32 B of a followed jp target (buf is the caller's window). */
+static bool st_engage_jp(const RomGbMap1X* x, uint32_t bank, uint32_t text, const uint16_t* jp, uint8_t nj, uint8_t* buf) {
+  const uint32_t pl = sizeof P_ENGAGE / sizeof P_ENGAGE[0];
+  if (st_find(x, text, ST_ENGAGE_SPAN, P_ENGAGE, pl, buf) >= 0) return true;
+  for (uint8_t i = 0; i < nj && i < ST_JP_MAX; i++)
+    if (st_find(x, fileoff(bank, jp[i]), ST_JP_NEAR, P_ENGAGE, pl, buf) >= 0) return true;
+  return false;
+}
+
+/* Every write of event byte ev inside [off, off + bound): `ld hl,ev; set b,[hl]` (-> set mask) and `ld a,[ev]; or m; ld [ev],a`
+ * (-> or mask, every bit of m). pos[b] = the script offset of the first write of bit b (bit 15 = an OR store), 0xFFFF = none. */
+typedef struct { uint16_t pos[8]; uint8_t set, orr; } StW;
+#define ST_W_LEN 8u
+static void st_note(StW* w, uint8_t bit, uint16_t k, bool is_or) {
+  if (is_or) w->orr = (uint8_t)(w->orr | (1u << bit)); else w->set = (uint8_t)(w->set | (1u << bit));
+  if (w->pos[bit] == 0xFFFFu) w->pos[bit] = (uint16_t)(k | (is_or ? 0x8000u : 0u));
+}
+static bool st_writes(const RomGbMap1X* x, uint32_t off, uint16_t bound, uint16_t ev, StW* w, uint8_t* buf) {
+  const uint32_t step = ST_CHUNK - (ST_W_LEN - 1u);
+  for (uint8_t b = 0; b < 8u; b++) w->pos[b] = 0xFFFFu;
+  w->set = 0u; w->orr = 0u;
+  for (uint32_t base = 0; base < bound; base += step) {
+    if (!rdx(x, off + base, buf, ST_CHUNK)) return false;
+    for (uint32_t i = 0; i < step && base + i < bound; i++) {
+      const uint8_t* q = buf + i;
+      if (rd16(q + 1) != ev) continue;
+      if (q[0] == 0x21u && q[3] == 0xCBu && (q[4] & 0xC7u) == 0xC6u) st_note(w, (uint8_t)((q[4] >> 3) & 7u), (uint16_t)(base + i), false);
+      else if (q[0] == 0xFAu && q[3] == 0xF6u && q[5] == 0xEAu && rd16(q + 6) == ev)
+        for (uint8_t b = 0; b < 8u; b++) if ((q[4] >> b) & 1u) st_note(w, b, (uint16_t)(base + i), true);
+    }
+  }
+  return true;
+}
+
+static uint8_t st_one(uint8_t m) { return (uint8_t)(m != 0u && (m & (uint8_t)(m - 1u)) == 0u); }   /* exactly one bit set */
+static uint8_t st_bitno(uint8_t m) { uint8_t b = 0u; while (!((m >> b) & 1u) && b < 7u) b++; return b; }
+
+/* Which bit of the byte this trainer's win sets: the one tested bit the script writes (exactly one), else, when the text sets
+ * its own tested bit (a gift: the player is given the thing and the text marks "seen"), the one OTHER bit the script literally sets.
+ * 0xFF = refuse. */
+static uint8_t st_pick(const StW* w, uint8_t cands, uint8_t own) {
+  uint8_t conf = (uint8_t)((w->set | w->orr) & cands);
+  if (conf != 0u) return st_one(conf) ? st_bitno(conf) : 0xFFu;
+  uint8_t oc = (uint8_t)(own & cands);
+  if (!st_one(oc)) return 0xFFu;
+  uint8_t others = (uint8_t)(w->set & (uint8_t)~oc);
+  return st_one(others) ? st_bitno(others) : 0xFFu;
+}
+
+bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t text_id, uint16_t* flag, uint8_t* story, uint16_t* at) {
+  uint8_t p[6], buf[ST_CHUNK], own, cands, hat, nj;
+  uint16_t ev, jp[ST_JP_MAX];
+  StW w;
   if (!x || !x->ok || !x->hid_ok || !hdr || !flag || !story || text_id == 0) return false;
   if (!rdx(x, hdr->hdr_off + 5u, p, 4)) return false;                        /* text pointer table, map script pointer */
-  uint16_t script = rd16(p + 2);
-  if (script < GB_WIN_LO) return false;
-  if (!rdx(x, fileoff(hdr->bank, rd16(p)) + 2u * (uint32_t)(text_id - 1u), p, 2)) return false;
+  uint16_t tpt = rd16(p), script = rd16(p + 2);
+  if (script < GB_WIN_LO || tpt <= script || tpt >= 0x8000u) return false;   /* the script ends where the text table starts */
+  uint16_t bound = (uint16_t)(tpt - script < ST_SCRIPT_CAP ? tpt - script : ST_SCRIPT_CAP);
+  if (!rdx(x, fileoff(hdr->bank, tpt) + 2u * (uint32_t)(text_id - 1u), p, 2)) return false;
   uint32_t text = fileoff(hdr->bank, rd16(p));
-  if (!rdx(x, text, p, sizeof p) || !st_text_flag(x, p, &f, &ev, &bit)) return false;
-  if (st_find(x, text, ST_ENGAGE_SPAN, P_ENGAGE, sizeof P_ENGAGE / sizeof P_ENGAGE[0], buf) < 0) return false;
-  const int16_t set[5] = { 0x21, (int16_t)(ev & 0xFFu), (int16_t)(ev >> 8), 0xCB, (int16_t)(0xC6u | ((unsigned)bit << 3)) };
+  if (!rdx(x, text, buf, ST_CHUNK) || !st_head(x, buf, &ev, &hat)) return false;
+  cands = st_cands(buf, hat);
+  if (cands == 0u) return false;
+  nj = st_text_scan(buf, ev, jp, &own);
+  if (!st_engage_jp(x, hdr->bank, text, jp, nj, buf)) return false;
   uint32_t sbase = fileoff(hdr->bank, script);
-  int32_t at = st_find(x, sbase, ST_SCRIPT_SPAN, set, 5u, buf);
-  if (at < 0) return false;
-  int s = st_story(x, sbase + (uint32_t)at + 5u, buf);
+  if (!st_writes(x, sbase, bound, ev, &w, buf)) return false;
+  uint8_t bit = st_pick(&w, cands, own);
+  if (bit > 7u || w.pos[bit] == 0xFFFFu) return false;
+  uint16_t pos = w.pos[bit], k = (uint16_t)(pos & 0x7FFFu);
+  int s = st_story(x, sbase + k + ((pos & 0x8000u) ? 8u : 5u), buf);
   if (s < 0) return false;
-  *flag = f; *story = (uint8_t)s;
+  *flag = (uint16_t)((ev - x->wevent) * 8u + bit); *story = (uint8_t)s;
+  if (at) *at = k;
   return true;
 }
 
