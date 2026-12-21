@@ -8,14 +8,14 @@
  * OBJ-VRAM tile budget (bitmap mode -> only ids 512..1023 usable):
  *   ids 512..991  (480) : the 30 grid icons (slot s -> 512 + s*16, 16 tiles each)
  *   ids 992..1007 ( 16) : cursor hand (32x32)            [region A, permanent]
- *   ids 1008..1023( 16) : grab fist (move) OR item glyphs (ITEM)  [region B, shared]
+ *   ids 1008..1023( 16) : grab fist (move) OR the full-size carried item icon  [region B, shared]
  * Exactly 512 tiles. There is no slack for a further icon kind, which is why the PC-box
  * party panel (boxoam_strip_open/slot/slot1/close, below) draws its OWN 6 icons by
  * borrowing HIDDEN grid slots' existing 512..991 tile ranges and OAM entries instead
  * of claiming any of its own — see that group's own comment.
  *
  * OBJ palette banks (16 total): 0..12 = the 13 shared icon palettes (uploaded once);
- *   13 = hand (normal) + grab + item glyph; 14 = hand (orange, MOVE); 15 = carried
+ *   13 = hand (normal) + grab (the glove); 14 = hand (orange, MOVE); 15 = carried
  *   item icon.  ITEM "translucent" hand = OBJ alpha-blend (bank 13 + BLDCNT).
  */
 #include <tonc.h>
@@ -164,7 +164,7 @@
 #define TID_CERABADGE TID_HAND          /* 2 tiles: TID_HAND+0 = '1', TID_HAND+1 = '2' */
 
 /* OBJ palette banks */
-#define PB_HAND     13                  /* hand(normal)+grab+item glyph           */
+#define PB_HAND     13                  /* hand(normal)+grab (the glove)         */
 #define PB_HANDORG  14                  /* hand orange (MOVE)                     */
 #define PB_CITEM    15                  /* carried item icon                      */
 #define PB_CERABADGE 12                 /* glove era badge -- ART_ICONS_PALS==3 (banks
@@ -1046,10 +1046,8 @@ void boxoam_enter(void) {
 #endif
   boxoam_glove_pal(&pal_obj_mem[PB_HANDORG * 16], 1);
   boxoam_glove_pal(&pal_obj_mem[PB_HAND * 16], 0);
-  /* item-marker glyph colours: bank 13 slots 4/5 (the hand art only uses 1..3, so
-   * these don't collide). slot 4 = tan fill, slot 5 = dark border. */
-  pal_obj_mem[PB_HAND * 16 + 4] = RGB15(28, 24, 6);
-  pal_obj_mem[PB_HAND * 16 + 5] = RGB15(8, 6, 1);
+  /* bank 13 belongs to the glove alone: the Ruby/Sapphire ROM glove uses slots 2,3,4,5,7, so
+   * nothing else may store into it (B544; the old item-glyph tan/dark stores in 4/5 are gone). */
 
   /* hand tiles -> region A (id 992) */
   load_rega_hand();                               /* region A = cursor hand        */
