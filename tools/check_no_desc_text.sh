@@ -114,7 +114,8 @@ fi
 # 2026-12-21 w9 merge B542fix + B548d-ui + B548c-vsd tools + B551 (code only, no art): merged artless 1,151,372 B + 2,048: 1152804 -> 1153420.
 # 2026-12-21 B547 no-limit transfer ledger (chain helpers, readers, promote, re-key; code only, no art): L1a artless 1,139,700 B, +2 KB headroom, rounded up: 1139000 -> 1142000.
 # 2026-12-21 w10 merge B547 L1 (no-limit transfer ledger) + B553 (fused Gen-1 map view; code only, no art): merged artless 1,156,360 B + 2,048: 1153420 -> 1158408.
-MAX_GBA_BYTES=1158408
+# 2026-12-22 w12 merge B547 L2a + L2p (Transfers and load walks read more/ chunks, B549 footer; code only, no art): merged artless 1,157,312 B + 2,048: 1158408 -> 1159360.
+MAX_GBA_BYTES=1159360
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
