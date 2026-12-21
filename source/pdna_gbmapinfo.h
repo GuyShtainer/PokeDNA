@@ -20,6 +20,7 @@ typedef struct {
   bool        ok;         /* the ROM opened and the saved map was read                    */
   bool        lists;      /* START opens the map lists (Gen 2 only, from the lists lane)   */
   const char* err;        /* shown instead of the map rows when !ok (a static string)      */
+  const char* note;       /* B542a: a warning line under the rows when ok (Gen 1: the ROM is another game); 0 = none */
   char        rom[24];    /* ROM file name (no folder), "" when the ROM is fused in         */
   uint16_t    groups;     /* Gen 2: group count                                           */
   uint16_t    maps;       /* total map count (Gen 1: num_maps)                            */

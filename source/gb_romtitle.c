@@ -24,3 +24,20 @@ bool gb_romtitle_matches(GbRomTitleRead read, void* ctx, GbRomTitleWant want) {
     default:               return false;
   }
 }
+
+int gb_romtitle_gen1_class(GbRomTitleRead read, void* ctx, GbRomTitleWant want) {
+  bool is_rb, is_y;
+  if (want != GBRT_RED_BLUE && want != GBRT_YELLOW) return GB1RC_WRONG;
+  is_rb = gb_romtitle_matches(read, ctx, GBRT_RED_BLUE);
+  is_y  = gb_romtitle_matches(read, ctx, GBRT_YELLOW);
+  if (!is_rb && !is_y) return GB1RC_WRONG;
+  return ((want == GBRT_YELLOW) ? is_y : is_rb) ? GB1RC_OK : GB1RC_RO;   /* the one mismatch line */
+}
+
+int gb_romtitle_gen1_best(int fused_cls, int sd_cls, bool* use_fused) {
+  int f = (fused_cls >= 0 && fused_cls <= GB1RC_OK) ? fused_cls : GB1RC_NONE;
+  int d = (sd_cls >= 0 && sd_cls <= GB1RC_OK) ? sd_cls : GB1RC_NONE;
+  bool fu = f >= d;   /* enum order NONE < WRONG < RO < OK is the rank */   /* a tie goes to the fused slice */
+  if (use_fused) *use_fused = (f == GB1RC_NONE && d == GB1RC_NONE) ? false : fu;
+  return fu ? f : d;
+}

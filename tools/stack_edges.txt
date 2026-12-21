@@ -201,7 +201,8 @@
 # P472-Z1-C (2026-12-09): +2 count-only callers (rg_load_region, scan_one@rom_gbtown: both dispatch through a parameter); delta artless 75 -> 77 (measured), the other three lines +2 (inferred, not built).
 # B509-F1 (2026-12-10): +1 count-only caller on every variant, ml_row_done (the switch dialog reads the row state through row_text); each of the four max lines +1.
 # B530 (2026-12-15): +1 count-only caller on the plain/nor/delta variants, s_wait_t's tick dispatch (list_tick); nor artless 75 -> 76 (measured by the gate), nor 67 -> 68 and delta 69 -> 70 (inferred, not built); delta artless stays 78 (measured: 78 of 78).
-count-only-max 76 variant=nor artless=1
+# B542a (2026-12-21): +1 count-only caller, gb_romtitle_matches.part.0 (the reader parameter; declared at the file end).
+count-only-max 77 variant=nor artless=1
 count-only-max 68 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
@@ -2389,3 +2390,7 @@ RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles,gv_toggles,rgm1x_give_locate,rg
 RomGbTown.read @0 in rd@rom_gbtown,rgt_open,rgt1_entry,rgt2_landmark,g1_rle,gbrgn1_nodes -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read
 rg_load_region.isra.0 argsites=1 -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read
 scan_one@rom_gbtown argsites=1 -> cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
+
+# B542a (2026-12-21): gb_romtitle_gen1_class calls its reader through the `read` parameter (the Gen-1 map passes the fused slice
+# reader or its own gbmap_rom_read); gb_romtitle_matches.part.0 is that one indirect site.
+gb_romtitle_matches.part.0 argsites=1 -> fused_gb_slice_read gbmap_rom_read

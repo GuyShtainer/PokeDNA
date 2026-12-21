@@ -51,9 +51,13 @@ def main():
     check(bool(h1), "gbmap_rom_open found")
     i_f, i_s = h1.find("fused_gb_rom("), h1.find("f_open(")
     check(0 <= i_f < i_s, "Gen-1 helper tries fused_gb_rom before the SD f_open")
-    check("gb_romtitle_matches(fused_gb_slice_read" in h1 and h1.find("gb_romtitle_matches") < h1.find("r->fused = true"),
-          "Gen-1 fused arm is gated on the title match before it is taken")
-    check("gb12_rom_want(" in h1, "Gen-1 helper derives the wanted game from the open save")
+    check("gb_romtitle_gen1_class(fused_gb_slice_read" in h1 and "gb_romtitle_gen1_class(gbmap_rom_read" in h1,
+          "Gen-1 helper classifies BOTH arms through gb_romtitle_gen1_class")
+    check("gb_romtitle_gen1_best(" in h1 and h1.rfind("gb_romtitle_gen1_best(") > h1.find("f_open("),
+          "Gen-1 helper ends in gb_romtitle_gen1_best")
+    check(h1.find("gb_romtitle_gen1_class(fused_gb_slice_read") < h1.find("r->fused = true"),
+          "Gen-1 fused arm is classified before it is taken")
+    check("gb12_rom_want(" in body("gbmap_want", t1) and "gbmap_want(" in h1, "Gen-1 helper derives the wanted game from the open save")
     users = [n for n in re.findall(r"\b(gbmap_rom_open|gbmap_sd_read)\b", re.sub(r"static [^\n]*\{", "", t1))]
     sites = [f for f in ("gbmap_xbuild", "gbmap1_view", "gbmap1_info", "gbmap1_lists") if "gbmap_rom_open(" in body(f, t1)]
     check(len(sites) == 4, f"all four Gen-1 ROM sites call the helper ({len(sites)}/4)")
@@ -121,6 +125,27 @@ int main(void) {
   mk(&r, "TETRIS", 6, 0, 0);             ex("tetris/rb", gb_romtitle_matches(rd, &r, GBRT_RED_BLUE), 0); ex("tetris/crystal", gb_romtitle_matches(rd, &r, GBRT_CRYSTAL), 0);
   r.n = 0x100;                           ex("short", gb_romtitle_matches(rd, &r, GBRT_RED_BLUE), 0);
   ex("nullread", gb_romtitle_matches(0, &r, GBRT_RED_BLUE), 0);
+  /* B542a rows 1-6: the Gen-1 class rule and the arm order */
+  mk(&r, "POKEMON RED", 11, 0, 0);       ex("c1 red/yellow=RO", gb_romtitle_gen1_class(rd, &r, GBRT_YELLOW) == GB1RC_RO, 1);
+                                         ex("c4 red/rb=OK", gb_romtitle_gen1_class(rd, &r, GBRT_RED_BLUE) == GB1RC_OK, 1);
+  mk(&r, "POKEMON BLUE", 12, 0, 0);      ex("c4 blue/rb=OK", gb_romtitle_gen1_class(rd, &r, GBRT_RED_BLUE) == GB1RC_OK, 1);
+  mk(&r, "POKEMON YELLOW", 14, 0, 0x80); ex("c2 yellow/yellow=OK", gb_romtitle_gen1_class(rd, &r, GBRT_YELLOW) == GB1RC_OK, 1);
+                                         ex("c3 yellow/rb=RO", gb_romtitle_gen1_class(rd, &r, GBRT_RED_BLUE) == GB1RC_RO, 1);
+  mk(&r, "POKEMON_GLDAAUE", 15, 0, 0);   ex("c5 gold=WRONG", gb_romtitle_gen1_class(rd, &r, GBRT_RED_BLUE) == GB1RC_WRONG, 1);
+                                         ex("c5 gold gen2 want=WRONG", gb_romtitle_gen1_class(rd, &r, GBRT_GOLD_SILVER) == GB1RC_WRONG, 1);
+  mk(&r, "POKEMON RED", 11, 0, 0); r.n = 0x100;
+                                         ex("c5 unreadable=WRONG", gb_romtitle_gen1_class(rd, &r, GBRT_RED_BLUE) == GB1RC_WRONG, 1);
+                                         ex("c5 null read=WRONG", gb_romtitle_gen1_class(0, &r, GBRT_RED_BLUE) == GB1RC_WRONG, 1);
+  { bool uf = false; int b;
+    b = gb_romtitle_gen1_best(GB1RC_RO, GB1RC_OK, &uf);     ex("o1 RO,OK = SD-OK", b == GB1RC_OK && !uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_OK, GB1RC_RO, &uf);     ex("o2 OK,RO = fused-OK", b == GB1RC_OK && uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_RO, GB1RC_NONE, &uf);   ex("o3 RO,NONE = fused-RO", b == GB1RC_RO && uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_WRONG, GB1RC_RO, &uf);  ex("o4 WRONG,RO = SD-RO", b == GB1RC_RO && !uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_NONE, GB1RC_NONE, &uf); ex("o5 NONE,NONE = NONE", b == GB1RC_NONE && !uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_NONE, GB1RC_RO, &uf);   ex("o6 NONE,RO = SD-RO", b == GB1RC_RO && !uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_RO, GB1RC_RO, &uf);     ex("o7 RO,RO = fused", b == GB1RC_RO && uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_WRONG, GB1RC_WRONG, &uf); ex("o8 WRONG,WRONG = fused", b == GB1RC_WRONG && uf, 1);
+    b = gb_romtitle_gen1_best(GB1RC_NONE, GB1RC_WRONG, &uf); ex("o9 NONE,WRONG = SD-WRONG", b == GB1RC_WRONG && !uf, 1); }
   printf(bad ? "C FAIL\n" : "C OK\n");
   return bad;
 }

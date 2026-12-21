@@ -21,4 +21,15 @@ typedef bool (*GbRomTitleRead)(void* ctx, uint32_t off, void* dst, uint32_t len)
 /* true when the ROM behind `read` carries the title `want` asks for; false on a short read or any other title. */
 bool gb_romtitle_matches(GbRomTitleRead read, void* ctx, GbRomTitleWant want);
 
+/* B542a: the Gen-1 map's three-valued rule. NONE = no ROM opened; WRONG = unreadable header or not Red/Blue/Yellow;
+ * RO = another Gen-1 game (the map opens view-only); OK = the wanted family (editable). */
+enum { GB1RC_NONE = 0, GB1RC_WRONG, GB1RC_RO, GB1RC_OK };
+
+/* Classify the ROM behind `read` for a Gen-1 `want` (GBRT_RED_BLUE or GBRT_YELLOW; any other want = WRONG). */
+int gb_romtitle_gen1_class(GbRomTitleRead read, void* ctx, GbRomTitleWant want);
+
+/* Arm order: OK fused > OK SD > RO fused > RO SD > WRONG (fused first) > NONE. Returns the winning class and sets
+ * *use_fused to the arm that holds it (false when NONE). */
+int gb_romtitle_gen1_best(int fused_cls, int sd_cls, bool* use_fused);
+
 #endif /* GB_ROMTITLE_H */

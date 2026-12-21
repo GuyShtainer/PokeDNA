@@ -38,6 +38,7 @@ static void __attribute__((noinline)) gbi_rows(const GbMapInfo* in) {
   ui_text(4, 70, UI_TEXT, l);
   siprintf(l, PDNA_GBINFO_EVENTS_FMT, (unsigned)in->people, (unsigned)in->warps, (unsigned)in->signs);
   ui_text(4, 82, UI_TEXT, l);
+  if (in->note) ui_text(4, 94, UI_WARN, in->note);
 }
 
 int gbmapinfo_page(const GbMapInfo* in) {
