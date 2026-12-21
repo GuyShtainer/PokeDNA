@@ -9,10 +9,11 @@ shot_listing, open_transfers, pc_first_key). One subcommand per scenario.
 
   fix       build tools/b547_fixtures.c, run each command once into --out/fixtures/ (the self-check lines print)
   c         (c) parcel cap: items.pdp with 16 entries; the item menu's Gen-3 Bag row refuses (frame c_parcel_full)
+  n1 n2 r b  L2b: native 9th send, plain 9th drop, load-reconcile reads more/, the "More records not shown." footer
   d         (d) PC-sourced send: Emerald PC box 1 slot 1 -> Bank -> Red (frames d1-d3 + CHECKs); the check-side mutant
             (compare against PC box 1 slot 2) must FAIL
 
-usage: b547_cap_vsd.py {fix|c|d} --vehicle X.gba --elf X.elf [--out DIR]
+usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b} --vehicle X.gba --elf X.elf [--out DIR]
 Run with plain python3 (PIL; not -I). Every check is a line `CHECK ok|FAIL <what>`. Exit 0 only when every check holds.
 States: each screen a run reaches is saved into states/xfer-cap/ (PDNA_STATES_DIR overrides the library root)."""
 from __future__ import annotations
@@ -350,7 +351,235 @@ def scn_explore(env: "b.Env", args) -> None:
         env.shot(rig, f"x{i:02d}_{tok.replace('*', 'x')}", f"after {tok}")
 
 
-SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore}
+# ---------------------------------------------------------------------------------------------------------------
+# L2b: N1 / N2 / R / footer (the no-limit chain, seen on screen)
+# ---------------------------------------------------------------------------------------------------------------
+MORE = XFER + "/more"
+MORE_TXT = "More records not shown."
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha1(data).hexdigest()
+
+
+def n1_template(env: "b.Env", cache: Path) -> tuple:
+    """(key, ledger bytes) of the file the app writes for TO GAME on the planted native Chikorita (Bank box 1 slot 0), empty card."""
+    kf, tf = cache / "tpl_n1.key", cache / "tpl_n1.pds"
+    if kf.exists() and tf.exists():
+        return kf.read_text().strip(), tf.read_bytes()
+    img = env.image("n1_base", {"/PokeDNA/config.cfg": b"anim=0\n"})
+    rig = env.boot(img, "n1b_", None)
+    bank_to_game(rig)
+    files = b.ledger_files(rig, img)
+    pds = [p for p in files if p.lower().endswith(".pds")]
+    b.check(len(pds) == 1, f"N1 baseline TO GAME wrote exactly one ledger file: {sorted(files)}")
+    key = Path(pds[0]).name.split(".")[0].upper()
+    data = b.fat_get_lfn(img, pds[0])
+    cache.mkdir(parents=True, exist_ok=True)
+    kf.write_text(key)
+    tf.write_bytes(data)
+    return key, data
+
+
+def bank_to_game(rig, shots=None) -> None:
+    """Emerald session: Bank box 1 slot 0 (the planted native Chikorita) -> cell menu -> TO GAME -> loss screen -> A -> SENT notice -> A.
+    shots = optional callable(tag) run on the loss screen and on the SENT notice."""
+    rig.key("B", 300); rig.quiet()                     # first-run ROM prompt
+    for _ in range(3):
+        rig.key("UP", 150)                             # Gen-3 grid -> PARTY tab -> ... -> the Bank
+    rig.quiet()
+    for _ in range(4):
+        rig.key("UP", 150)                             # the cursor enters at the bottom row; up to slot 0
+    rig.quiet()
+    rig.key("A", 150); rig.quiet()                     # cell menu
+    for _ in range(5):
+        rig.key("DOWN", 80)                            # VIEW/LEGALITY/MOVE/DUPLICATE/EXPORT -> TO GAME
+    rig.key("A", 300); rig.quiet()                     # WHAT WON'T TRANSFER
+    if shots:
+        shots("loss")
+    rig.key("A", 300); rig.quiet()                     # transfer: xfer_down_write
+    rig.s.run(300)
+    if shots:
+        shots("sent")
+    rig.key("A", 300); rig.quiet()
+
+
+def open_transfers_l(env, rig, name, caption, claim=None, absent=None, prompt=True, cap=1500000, sel=False) -> None:
+    """Gen 3 session -> START -> Transfers (18 DOWN) -> A; the claim reads the LIST frame (the footer and the rows live there)."""
+    if prompt:
+        rig.key("B", 300); rig.quiet()
+    rig.key("START", 200); rig.quiet()
+    for _ in range(18):
+        rig.key("DOWN", 30)
+    rig.quiet()
+    rig.key("A", 300)
+    rig.quiet(idle=400, cap=cap)                       # the walk reads every ledger file
+    env.shot(rig, name, caption, claim=claim, absent=absent)
+    if sel:
+        rig.key("SEL", 300); rig.quiet()
+        env.shot(rig, name + "_sel", caption + " [SEL info]")
+
+
+def card_sha(img: Path) -> str:
+    return sha(Path(img).read_bytes())
+
+
+def scn_n1(env: "b.Env", args) -> None:
+    exe = build_fixtures(env.work)
+    fx = Path(args.out).parent / "fixtures"
+    key, tpl = n1_template(env, fx)
+    cell = ledger_entries(tpl)[0][3]
+    (fx / "tpl_n1.pds").write_bytes(tpl)
+    print(f"  N1 key {key}; baseline ledger {len(tpl)} B, entry 0 orig80 {cell[:10].hex()}...")
+    outdir = fx / "n1_fill8"
+    run_fx(exe, "fill", fx / "tpl_n1.pds", key, outdir, 8)
+    prim = (outdir / f"{key}.pds").read_bytes()
+    files = {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)}
+    img = env.image("n1_run", files)
+    n1 = len(env.lines)
+    rig = env.boot(img, "n1_", None)
+    bank_to_game(rig, shots=lambda t: env.shot(rig, f"n1_{t}", "N1 TO GAME on the planted Chikorita with an 8-entry ledger waiting: "
+                                               + ("the loss screen" if t == "loss" else "the SENT TO GAME notice"),
+                                               absent=["TOO MANY TRANSFERS", "SIDECAR FULL"]))
+    log = [ln for ln in env.lines[n1:] if "xfer_down" in ln or "gen12: sidecar" in ln]
+    for ln in log:
+        print("  LOG", ln)
+    rig.s.vsd_flush()
+    allf = b.ledger_files(rig, img)
+    print("  card files:", {Path(p).as_posix().split("/PokeDNA/")[1]: n for p, n in allf.items()})
+    b.check(any(f"xfer_down {MORE}/{key}.01.pds: OK".lower() in ln.lower() for ln in log), f"log: 'gen12: xfer_down {MORE}/{key}.01.pds: OK'")
+    after = b.fat_get_lfn(img, f"{XFER}/{key}.pds")
+    b.check(sha(after) == sha(prim), f"primary sha1 before == after ({sha(prim)[:12]})")
+    chunk = b.fat_get_lfn(img, f"{MORE}/{key}.01.pds")
+    ents = ledger_entries(chunk)
+    b.check(len(ents) == 1, f"more/{key}.01.pds holds exactly 1 entry (count {len(ents)})")
+    b.check(ents and ents[0][3] == cell, "its orig80 == the real cell (the baseline's entry 0)")
+    img2 = env.work / "n1_after.img"
+    shutil.copyfile(img, img2)
+    listing = dict(allf)
+    rig2 = env.boot(img2, "n1t_", None)
+    open_transfers_l(env, rig2, "n1_transfers", "N1: Transfers after the 9th send (8 planted + 1 new)",
+                      claim=["TRANSFER RECORDS", "CHIKORITA from SILVER", "unproven"], absent=["TOO MANY TRANSFERS", MORE_TXT])
+    save_state(rig2, "n1-transfers-9rows", "Fresh Emerald boot on the N1 card: TRANSFERS list with 9 rows (8 planted + the new send in more/)",
+               "fixture fill tpl_n1 K 8 (tpl_n1 = the app's own ledger from TO GAME on Bank box 1 slot 0, empty card), config anim=0; vehicle "
+               "(delta-artless + regsd patch), B, UP x3, UP x4, A, DOWN x5, A, A, A (TO GAME); fresh boot on the card after it: B, START, DOWN x18, A",
+               env.fused)
+    b.shot_listing(env, "n1_listing", f"/PokeDNA/xfer and /PokeDNA/xfer/more after the 9th send ({key}.pds + more/{key}.01.pds)", listing)
+
+
+def scn_n2(env: "b.Env", args) -> None:
+    exe = build_fixtures(env.work)
+    fx = Path(args.out).parent / "fixtures"
+    key2, tpl = template(env, fx)
+    (fx / "tpl.pds").write_bytes(tpl)
+    outdir = fx / "n2_fillg3"
+    run_fx(exe, "fill-g3", fx / "tpl.pds", key2, outdir, 8, 280)
+    prim = (outdir / f"{key2}.pds").read_bytes()
+    img = env.image("n2_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    rom = env.fuse_gb()
+    n1 = len(env.lines)
+    rig = env.boot(img, "n2_", rom)
+    b.drop_to_game_boy(env, rig, "n2", shoot=False)
+    env.shot(rig, "n2_after_drop", "N2: the first screen after A = transfer, 8 entries waiting (the vehicle then refuses the GB save write)",
+             claim=["GAME BOY SAVE"], absent=["SIDECAR FULL"])
+    save_state(rig, "n2-after-drop", "Red session: the 9th plain drop done (ledger chunk written), first screen after A",
+               "fixture fill-g3 tpl K2 8 280 (tpl = the app's own ledger from the Bank Bulbasaur drop, empty card), config anim=0; fgb vehicle; "
+               "the b536 drop_to_game_boy walk (B, DOWN, A, UP x3, UP x4, R x2, A, DOWN x3, A, DOWN x5, R x5, DOWN x4, RIGHT x4, A, A, A)", rom)
+    log = [ln for ln in env.lines[n1:] if "gen12: sidecar" in ln]
+    for ln in log:
+        print("  LOG", ln)
+    rig.s.vsd_flush()
+    allf = b.ledger_files(rig, img)
+    print("  card files:", {Path(p).as_posix().split("/PokeDNA/")[1]: n for p, n in allf.items()})
+    b.check(not any("SIDECAR FULL" in ln for ln in env.lines[n1:]), "SIDECAR FULL never logged")
+    b.check(any(f"gen12: sidecar {MORE}/{key2}.01.pds: OK".lower() in ln.lower() for ln in log), f"log: 'gen12: sidecar {MORE}/{key2}.01.pds: OK'")
+    b.check(sha(b.fat_get_lfn(img, f"{XFER}/{key2}.pds")) == sha(prim), f"primary sha1 unchanged ({sha(prim)[:12]})")
+    ents = ledger_entries(b.fat_get_lfn(img, f"{MORE}/{key2}.01.pds"))
+    rec = ledger_entries(tpl)[0][3]
+    print(f"  more/<K2>.01.pds entry: kind bit {ents[0][0]}, state {ents[0][1]}, claimed {ents[0][2]}")
+    b.check(len(ents) == 1 and ents[0][3] == rec, "more/<K2>.01.pds: 1 entry, orig80 == the dropped record (the baseline's)")
+    allcard = subprocess.run([str(b.gs._vsd_img_bin()), "list", str(img)], capture_output=True, text=True).stdout
+    boxes = [ln.split()[0] for ln in allcard.splitlines() if "/bank/" in ln and ln.split()[0].lower().endswith(".box")]
+    print("  bank files on the card:", [ln.split()[0] for ln in allcard.splitlines() if "/bank/" in ln])
+    # the planted Bulbasaur lives in Bank box 3; a consumed cell leaves that box empty, and an empty box has no file (indirect proof)
+    b.check(not boxes, f"no Bank box file on the card after the drop (the only planted cell, box 3 slot 1, was consumed): {boxes}")
+
+
+def scn_r(env: "b.Env", args) -> None:
+    import os
+    exe = build_fixtures(env.work)
+    fx = Path(args.out).parent / "fixtures"
+    _, tpl = template(env, fx)
+    (fx / "tpl.pds").write_bytes(tpl)
+    sav = (env.roms / "Emerald.sav").read_bytes()
+    rec1, item1, sl, cnt = pc_box1_slot(sav, 0)
+    key = b.pc_first_key(sav, sl)
+    print(f"  R: newest slot {sl} (counters {cnt}); pc_first_key {key}; PC box 1 slot 1 item {item1}")
+    outdir = fx / "r_card"
+    o80 = fx / "r_pc_b1s1.bin"
+    o80.write_bytes(rec1)
+    run_fx(exe, "fill-g3", fx / "tpl.pds", key, outdir, 8, 280)
+    run_fx(exe, "entry-g3", fx / "tpl.pds", key, outdir, "01", o80)
+    prim = (outdir / f"{key}.pds").read_bytes()
+    img = env.image("r_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    n1 = len(env.lines)
+    rig = env.boot(img, "r_", None)
+    env.shot(rig, "r0_boot", "R: Emerald loaded with the 8-entry primary + a more/ entry for PC box 1 slot 1")
+    rig.key("B", 300); rig.quiet()
+    env.shot(rig, "r1_after_B", "R: after B")
+    log = [ln for ln in env.lines[n1:] if "gen3: reconcile" in ln or "xfer: reconcile" in ln]
+    for ln in log:
+        print("  LOG", ln)
+    rig.s.vsd_flush()
+    b.check(any(f"{MORE}/{key}.01.pds updated (keep-asked)".lower() in ln.lower() for ln in log),
+            f"log: 'gen3: reconcile: {MORE}/{key}.01.pds updated (keep-asked)'")
+    b.check(sha(b.fat_get_lfn(img, f"{XFER}/{key}.pds")) == sha(prim), "primary sha1 unchanged")
+
+
+def make_native_files(env, exe, fx: Path, n: int, tpl_path: Path) -> dict:
+    files = {}
+    for i in range(n):
+        k = f"{0x1000000000000000 + i * 0x0101010101:016X}"
+        files[f"{XFER}/{k}.pds"] = b.rekey_ledger(env, tpl_path.read_bytes(), k, native=True)
+    return files
+
+
+def scn_b(env: "b.Env", args) -> None:
+    exe = build_fixtures(env.work)
+    fx = Path(args.out).parent / "fixtures"
+    key, tpl = n1_template(env, fx)
+    tpl_path = fx / "tpl_n1.pds"
+    tpl_path.write_bytes(tpl)
+    cfg = {"/PokeDNA/config.cfg": b"anim=0\n"}
+    # 65 one-entry files: the frame
+    img = env.image("b65", {**cfg, **make_native_files(env, exe, fx, 65, tpl_path)})
+    s0 = card_sha(img)
+    rig = env.boot(img, "b65_", None)
+    open_transfers_l(env, rig, "b_capped", "(b): Transfers with 65 one-entry ledger files planted", claim=[MORE_TXT])
+    rig.s.vsd_flush()
+    b.check(card_sha(img) == s0, "65-file card sha1 unchanged by the Transfers walk")
+    save_state(rig, "b-transfers-capped", "Fresh Emerald boot, 65 one-entry ledger files planted: TRANSFERS list with the footer 'More records not shown.'",
+               "config anim=0 + 65 x rekey_ledger(tpl_n1, key_i, native=True) as /PokeDNA/xfer/<key_i>.pds (key_i = 0x1000000000000000 + i*0x0101010101); "
+               "vehicle, B, START, DOWN x18, A", env.fused)
+    # control: exactly 64 files
+    img = env.image("b64", {**cfg, **make_native_files(env, exe, fx, 64, tpl_path)})
+    rig = env.boot(img, "b64_", None)
+    open_transfers_l(env, rig, "b64_ctl", "(b) control: exactly 64 files, footer must be absent", absent=[MORE_TXT])
+    b.check(not rig.s.any_claim_failed, "64 files: footer 'More records not shown.' absent")
+    # control: 10 files x 7 entries = 70 rows
+    files = dict(cfg)
+    for i in range(10):
+        k = f"{0x2000000000000000 + i * 0x0101010101:016X}"
+        d = fx / f"b70_{i}"
+        run_fx(exe, "fill", tpl_path, k, d, 7)
+        files.update(card_files(d))
+    img = env.image("b70", files)
+    rig = env.boot(img, "b70_", None)
+    open_transfers_l(env, rig, "b70_ctl", "(b) control: 10 files x 7 entries = 70 rows, footer must show", claim=[MORE_TXT])
+    b.check(not rig.s.any_claim_failed, "10 x 7 rows: footer 'More records not shown.' shown")
+
+
+SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b}
 
 
 def main() -> int:
