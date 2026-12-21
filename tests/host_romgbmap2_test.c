@@ -423,11 +423,12 @@ static void test_walkable_other_tilesets(const char* rom_file, const char* name,
     walk_cases(name, &g, &ts, "lab", lab, sizeof lab / sizeof lab[0]);
   }
   ok = find_tileset_map(&g, ts_pc, &mp) && rgm2_tileset(&g, mp.tileset_id, &ts);
-  chk(name, "walkable pokecenter: a tileset-7 map is found and resolves", ok);
+  { char lbl[64]; snprintf(lbl, sizeof lbl, "walkable pokecenter: a tileset-%02x map is found and resolves", ts_pc); chk(name, lbl, ok); }
   if (ok) {
     static const WalkCase pc[] = {
       { 4, true, "FLOOR x4" }, { 0xc, true, "FLOOR x4 (row 0c)" }, { 0xd, true, "NW FLOOR (WALL in NE/SE)" },
       { 0x10, true, "NW FLOOR (LADDER SW)" }, { 0x24, true, "NW FLOOR (carpet S)" },
+      { 0x23, true, "FLOOR x4 (0x23; row 0x03 is WALL: catches a block-id alias)" },
       { 0, false, "WALL x4" }, { 5, false, "NW COUNTER" }, { 6, false, "NW WALL (COUNTER NE)" },
       { 0xa, false, "NW WALL (DOOR NE)" }, { 0xe, false, "NW WALL (3 FLOOR)" },
     };
