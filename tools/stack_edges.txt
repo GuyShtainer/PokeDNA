@@ -214,7 +214,8 @@ count-only-max 68 variant=nor
 # beyond that, dex_page_begin_call (the pre-existing delta-only site #208 already
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
-count-only-max 70 variant=delta
+# B545 (2026-12-21): plain delta (the private delta-gb build) measured 77 count-only callers (inferred 70 was never rebuilt since B530); 70 -> 77.
+count-only-max 77 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
@@ -230,6 +231,8 @@ impl-optional art_extract_progress variants=delta
 impl-optional art_icons_stream     variants=delta
 impl-optional g3cross_pic_cb       variants=delta
 impl-optional g3x_fatfs_read       variants=delta
+# B545 2026-12-21: gb_art_icon_pass2 is absent from the non-artless delta-gb link (warning only before).
+impl-optional gb_art_icon_pass2    variants=delta
 impl-optional gb_art_read          variants=delta
 impl-optional gb_reg_progress      variants=delta
 impl-optional iconrom_fatfs_read   variants=delta
@@ -510,7 +513,8 @@ BoxXferOps.accept_down @12 in bank_down_dispatch,bank_down_dispatch.constprop.0,
 # distinct `commit(...)` call sites today (declared argsites=3; the normal-artless build disassembles to 4 and delta-artless to 5 -- hence `nor-artless=4 delta-artless=5`, P450 F1 / P471 A) (the A_TAKEITEM/A_GIVEITEM cases plus one more
 # app_commit_with_dex instantiation the compiler didn't merge); app_paste_gb_merge has 1.
 # P471 A: GCC inlining variance of app_commit_with_dex copies, no new commit() path.
-app_mon_menu argsites=3 nor-artless=4 delta-artless=5 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
+# B545 (2026-12-21): the non-artless delta-gb build disassembles to 5 commit sites, like delta-artless (override `delta=5`).
+app_mon_menu argsites=3 nor-artless=4 delta-artless=5 delta=5 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 app_paste_gb_merge argsites=1 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 
 # BACKLOG #54 review fix F2: the new app_mon_menu_readonly() call site F2 added to
@@ -2352,7 +2356,9 @@ denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof
 BoxSource.can_edit  @44 in draw_footer -> banksrc_can_edit gbsrc_can_edit app_can_edit
 BoxSource.can_boxops @88 in draw_footer -> gbsrc_can_boxops
 BoxSource.can_lift  @80 in draw_footer -> gb_can_lift_hook
-draw_footer argsites=5 nor-artless=0 delta-artless=0 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
+# B545 (2026-12-21): the private non-artless delta-gb build (variant delta, art ON) compiles draw_footer the same
+# struct-field way (0 register sites), so it gets its own exact override.
+draw_footer argsites=5 nor-artless=0 delta-artless=0 delta=0 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
 # P472-M1: gbmap1_view / rgm1_objects dispatch the reader through a parameter (the page-first split made gbmap1_view its own frame).
 gbmap1_view argsites=1 -> gbmap_rom_read fused_gb_slice_read
 rgm1_objects argsites=1 -> gbmap_rom_read fused_gb_slice_read
