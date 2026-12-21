@@ -34,7 +34,7 @@ import pdna_states as ps         # noqa: E402
 
 SET_NAME = "xfer-cap"
 XFER = b.XFER
-FIXTURE_SRC = ("xfer_chain xfer_io xfer_heal xfer_rec gb_sidecar bank_cell item_parcel gb_edit gen1_save gen1_write gen2_save "
+FIXTURE_SRC = ("xfer_chain xfer_io xfer_heal xfer_reconcile gen3_clip gen12_convert xfer_rec gb_sidecar bank_cell item_parcel gb_edit gen1_save gen1_write gen2_save "
                "gen2_write gen3_edit gen3_mon gen3_box gen3_save gen3_daycare data_tables item_map_g2g3 savefile log").split()
 TEMPLATE_CACHE = "tpl.pds"          # the app's own ledger (learn_ledger), cached beside the outputs: one boot, once
 UI_SEL = None                        # resolved lazily (the selected row's panel colour), see sel_row_is
@@ -328,7 +328,29 @@ def open_transfers(env, rig, name, caption, claim=None, rom=None):
                env.fused)
 
 
-SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d}
+def scn_explore(env: "b.Env", args) -> None:
+    """Dev aid: PDNA_KEYS="B A UP*2 A" (token*n repeats) on the plain fused Emerald (PDNA_GB=1: the Red-fused one), a shot per
+    key into --out/explore/; PDNA_CARD=<dir> adds a fixtures outdir to /PokeDNA/xfer."""
+    import os
+    rom = env.fuse_gb() if os.environ.get("PDNA_GB") else env.fused
+    files = {"/PokeDNA/config.cfg": b"anim=0\n"}
+    if os.environ.get("PDNA_CARD"):
+        files.update(card_files(Path(os.environ["PDNA_CARD"])))
+    img = env.image("explore", files)
+    rig = env.boot(img, "x_", rom)
+    env.out = Path(args.out) / "explore"
+    env.out.mkdir(parents=True, exist_ok=True)
+    i = 0
+    for tok in os.environ["PDNA_KEYS"].split():
+        k, _, n = tok.partition("*")
+        for _ in range(int(n or 1)):
+            rig.key(k, 150)
+        rig.quiet()
+        i += 1
+        env.shot(rig, f"x{i:02d}_{tok.replace('*', 'x')}", f"after {tok}")
+
+
+SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore}
 
 
 def main() -> int:
