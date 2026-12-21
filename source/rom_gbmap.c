@@ -1298,7 +1298,7 @@ bool rgm1x_mapscript_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8
   uint32_t sbase = fileoff(hdr->bank, script);
   memset(out, 0, sizeof *out);
   out->story = 1u;
-  if (ms_rule_gs(x, &c, sbase, (uint32_t)(tpt - script < 0x800u ? tpt - script : 0x800u), buf, out)) return true;
+  if (ms_rule_gs(x, &c, sbase, (uint32_t)(tpt - script < 0x800u ? tpt - script : 0x800u), buf, out)) { out->story = 1u; return true; }   /* ms_link copies a whole GbMs1 over out */
   if (!init || !rdx(x, fileoff(hdr->bank, tpt) + 2u * (uint32_t)(text_id - 1u), p, 2)) return false;
   if (st_find(x, fileoff(hdr->bank, rd16(p)), MS_ENGAGE_SPAN, P_ENGAGE, sizeof P_ENGAGE / sizeof P_ENGAGE[0], buf) < 0) return false;
   if (!ms_rule_t(x, &c, sbase, (uint32_t)(tpt - script < ST_SCRIPT_CAP ? tpt - script : ST_SCRIPT_CAP), buf)) return false;
