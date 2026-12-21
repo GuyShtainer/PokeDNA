@@ -25,7 +25,7 @@ FRAMES = {
     "gbml1_map_extras":        ("gb_maplist1", 160),  # B514-G1 F10: was ~504 B with GbMap1Objects + the toggle array as locals
     "rgm1x_gift":              ("rom_gbmap", 224),    # B514-G1: the one-time-gift script walker (strict rules, Revision 2)
     "gw_tramp":                ("rom_gbmap", 80),     # B519-B: the bank-switch hop follower (21 B window), noinline; measured 72 (the brief said 64)
-    "rgm1x_give_locate":       ("rom_gbmap", 112),    # B514-G1: GiveItem / GivePokemon / Predef locators + the toggles mask
+    "rgm1x_give_locate":       ("rom_gbmap", 120),    # B514-G1: GiveItem / GivePokemon / Predef locators + the toggles mask; B548-B: 112 -> 120 (gv_toggles now also reports the hide predef id + togi)
     "gv_toggles":              ("rom_gbmap", 64),     # B514-G1: the predef-table walk behind the toggles mask
     "ml_twins":                ("pdna_maplist", 416), # B520-A: the 64-hash twin pass, measured 384 B, kept noinline (+32)
     "pnl_slfill":              ("pdna_maplist", 88),  # B520-A: the cursor row's name refill, measured 56 B (+32)
@@ -33,6 +33,8 @@ FRAMES = {
     "gml_place":               ("pdna_gbmaplist", 48),   # B520-FIX: the bounded place copy (local t[24] + memcpy), measured 40 B (+8)
     "g1l_place":               ("pdna_gbmaplist1", 48),  # B520-FIX: as gml_place, measured 40 B (+8)
     "rgm1x_script_trainer":    ("rom_gbmap", 184),    # B548-A: rules a-f (StW 18 B + jp[3] + p[6] + the 64 B window); measured 184 (152 before; the brief guessed 168)
+    "rgm1x_mapscript_trainer": ("rom_gbmap", 376),    # B548-B: rules G/S/T (MsCtx + the linked-chain hop list + one GbMsLoc); measured 376
+    "ms_walk":                 ("rom_gbmap", 232),    # B548-B: the 128 B-window entry walker (.constprop clone), measured 232
     "trainer_entry":           ("rom_script", 160),   # the noinline callee: its frame must be a real one, not 0 (inlined) and bounded
 }
 # (a, b, strict ceiling): frame(a) + frame(b) must be < ceiling
