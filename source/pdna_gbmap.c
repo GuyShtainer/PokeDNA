@@ -1762,7 +1762,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   int cls = gbmap_rom_open(&rom, s, &romsz);
   if (cls != GB1RC_NONE) {
     if (cls != GB1RC_WRONG) rom_ok = rgm1_open(&g, gbmap_rom_read, &rom, romsz, scratch, ROM_GBMAP_SCRATCH_MIN);
-    else out->err = PDNA_GBMAP2_WRONG_GAME;
+    else out->err = PDNA_GBMAP1_INFO_WRONG;
     if (cls == GB1RC_RO) out->note = PDNA_GBMAP1_RO_NOTE;
     if (!rom.fused) gbmap_base_name(rom.path, out->rom, (int)sizeof out->rom);   /* a fused ROM has no file name to show */
   }

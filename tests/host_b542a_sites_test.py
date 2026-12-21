@@ -64,8 +64,12 @@ def main():
     g = squash(body("pdna_gbmap_gen1", t))
     check("pick.ro_rom ? PDNA_GBMAP1_RO_ROM_WHY" in g, "the deny body for a RO ROM is PDNA_GBMAP1_RO_ROM_WHY")
     i = squash(body("gbmap1_info", t))
-    check("out->err = PDNA_GBMAP2_WRONG_GAME" in i and "out->note = PDNA_GBMAP1_RO_NOTE" in i,
+    check("out->err = PDNA_GBMAP1_INFO_WRONG" in i and "out->note = PDNA_GBMAP1_RO_NOTE" in i,
           "gbmap1_info: WRONG sets err, RO sets the note")
+    lay = (SRC / "pdna_layout.h").read_text()
+    mm = re.search(r'#define PDNA_GBMAP1_INFO_WRONG "([^"]*)"', lay)
+    check(mm is not None and len(mm.group(1)) <= 28, "the info-page wrong-game line fits one row (<= 28 chars, no wrap)")
+    check('#define PDNA_GBMAP2_WRONG_GAME "That ROM is not this save\'s game."' in lay, "the dialog text is unchanged")
     check("in->note" in squash(body("gbi_rows", ti)) and "UI_WARN" in squash(body("gbi_rows", ti)), "the info drawer shows the note in UI_WARN")
     check("(want == GBRT_YELLOW) ? is_y : is_rb" in squash(tr), "(c) the rule's mismatch decision is the one line")
 
@@ -77,6 +81,7 @@ MUTANTS = {
     "e-lists-run-on-wrong": ("if (cls == GB1RC_OK || cls == GB1RC_RO) {\n    located", "if (cls != GB1RC_NONE) {\n    located"),
     "f-ro-reaches-xbuild": ("if (cls == GB1RC_OK) {   /* RO and WRONG", "if (cls != GB1RC_NONE) {   /* RO and WRONG"),
     "g-view-keeps-ed-on-ro": ("can_edit = false; st.ed = false; pick->ro_rom = true;", "pick->ro_rom = true;"),
+    "i-info-long-wrong-text": ("out->err = PDNA_GBMAP1_INFO_WRONG;", "out->err = PDNA_GBMAP2_WRONG_GAME;"),
     "h-lists-plain-can-edit": ("gbmaplist1_run(s, can_edit && cls == GB1RC_OK,", "gbmaplist1_run(s, can_edit,"),
 }
 if __name__ == "__main__":

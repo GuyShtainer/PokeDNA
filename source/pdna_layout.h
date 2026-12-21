@@ -2707,6 +2707,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * screen reads the cartridge header title at 0x134 and refuses when it
  * disagrees with gb_session_is_crystal(). */
 #define PDNA_GBMAP2_WRONG_GAME "That ROM is not this save's game."
+#define PDNA_GBMAP1_INFO_WRONG "Not this save's game."   /* B542c: the info page row is narrower than the dialog line, so it has its own short text (no mid-word break) */
 
 #define PDNA_GBTR_ACT_EDIT   "EDIT"
 #define PDNA_GBTR_ACT_SAVE   "SAVE"
