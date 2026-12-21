@@ -204,14 +204,21 @@ static bool gbmap_rom_reopen(GbmapRom* r) {
 #define GBMK_HID_MAX  24u
 #define GBMK_NONE     0xFFu
 enum { GBMK_PERSON = 1, GBMK_TRAINER, GBMK_ITEM, GBMK_HIDDEN, GBMK_COIN, GBMK_DOOR };
+/* B546: a located trainer's flag packs the event number (bits 0-11), the story bit and the beaten bit; 0xFFFF = not located
+ * (tested first everywhere). GbMk keeps its size: the arena tail and the panel floor depend on it. */
+#define GBMK_FL_NUM    0x0FFFu
+#define GBMK_FL_STORY  0x4000u
+#define GBMK_FL_BEATEN 0x8000u
+_Static_assert(ROM_GBMAP1_EVENT_BITS <= 0x1000u, "B546: the trainer event number must fit GBMK_FL_NUM");
 typedef struct {
-  uint16_t flag;       /* hidden: the bit in its region; trainer: the beaten event flag (0xFFFF = not located) */
+  uint16_t flag;       /* hidden: the bit in its region; trainer: the beaten event flag | GBMK_FL_* (0xFFFF = not located) */
   uint8_t  kind, gone; /* gone: toggle bit set (person/trainer/item) or taken (hidden item/coin) */
   uint8_t  sx, sy;     /* steps */
   uint8_t  tid;        /* the toggle id of an object that has one, else GBMK_NONE */
   uint8_t  arg;        /* item id / trainer class / door: the target map */
   uint8_t  aux;        /* person: its number; trainer: its set; hidden: its region; door: the target warp */
 } GbMk;
+_Static_assert(sizeof(GbMk) == 10u, "B546: GbMk must not grow");
 typedef struct {
   RomGbMap1X    x;     /* the located tables (rgm1x_open once per view) */
   GbMap1Objects ob;    /* the shown map's objects and warps */
@@ -385,8 +392,15 @@ static void gbmk_objects(GbSession* s, const GbMapState* st, GbMkBuf* b, uint8_t
     if (b->ob.obj[i].kind == GBMAP1_OBJ_ITEM) { m.kind = GBMK_ITEM; m.arg = r[6]; }
     else if (b->ob.obj[i].kind == GBMAP1_OBJ_TRAINER) {
       uint16_t f = 0xFFFFu;
+      uint8_t tx = (uint8_t)(r[5] & 0x3Fu), story = 0;
       m.kind = GBMK_TRAINER; m.arg = r[6]; m.aux = r[7];
-      if (b->x_ok && rgm1x_trainer_flag(&b->x, &st->hdr, (uint8_t)(r[5] & 0x3Fu), &f)) m.flag = f;
+      /* B546: the lists' own order (gb_maplist1.c): the header's trainer table, else a gym leader's script (the sixth argument
+       * is NULL: the marker needs no `at`). A map-script trainer (Oak's Lab, Silph 11F, SS Anne 2F, Game Corner) stays unlocated. */
+      bool ok = b->x_ok && (rgm1x_trainer_flag(&b->x, &st->hdr, tx, &f) || rgm1x_script_trainer(&b->x, &st->hdr, tx, &f, &story, NULL));
+      if (ok && f < ROM_GBMAP1_EVENT_BITS) {
+        m.flag = (uint16_t)(f | (story ? GBMK_FL_STORY : 0u) |
+                            (gbfl_get_in(s, GBF_G_RED, GBF_EVENT_FLAGS_BASE, f) ? GBMK_FL_BEATEN : 0u));
+      }
     } else m.kind = GBMK_PERSON;
     m.gone = (m.tid != GBMK_NONE && gbfl_get_in(s, GBF_G_RED, GBF_TOGGLE_OBJ_FLAGS, m.tid)) ? 1u : 0u;   /* bit SET = gone */
     (void)gbmk_push(b, &m);
@@ -884,9 +898,16 @@ static bool __attribute__((noinline)) gbmk_hud_sync(GbMapState* st, const GbMkBu
         else { siprintf(t, k_gbm_hud_door, (unsigned)m->arg); gbmk_cpy(a, t); }
         break;
     }
+    char w[12]; w[0] = 0;
+    if (m->kind == GBMK_TRAINER && m->flag != 0xFFFFu) {   /* B546: the Gen-3 HUD's own words ("!" before a story trainer) */
+      siprintf(w, "%s%s", (m->flag & GBMK_FL_STORY) ? "!" : "", ml_state_word(ML_LIST_TRAINERS, ML_C_PLAIN, (m->flag & GBMK_FL_BEATEN) != 0u));
+    }
     if (m->kind == GBMK_DOOR) gbmk_cpy(c, k_gbm_hud_go);
     else if (m->kind == GBMK_HIDDEN || m->kind == GBMK_COIN) gbmk_cpy(c, !st->ed ? (m->gone ? k_gbm_hud_vo_gone : k_gbm_hud_vo_here) : m->gone ? k_gbm_hud_taken : k_gbm_hud_open);
-    else if (m->tid != GBMK_NONE) gbmk_cpy(c, !st->ed ? (m->gone ? k_gbm_hud_vo_gone : k_gbm_hud_vo_here) : m->gone ? k_gbm_hud_gone : k_gbm_hud_here);
+    else if (m->tid != GBMK_NONE) {
+      gbmk_cpy(c, !st->ed ? (m->gone ? k_gbm_hud_vo_gone : k_gbm_hud_vo_here) : m->gone ? k_gbm_hud_gone : k_gbm_hud_here);
+      if (w[0] && strlen(a) + 1u + strlen(w) <= GBMK_HUD_W) { strcat(a, " "); strcat(a, w); }   /* the toggle owns line c: the word joins line a if it fits */
+    } else if (w[0]) gbmk_cpy(c, w);
   }
   uint8_t row = (cby - st->vby) * (4 >> st->zlv) >= GBSCR_ROWS / 2 ? 1u : (uint8_t)(GBSCR_ROWS - 3);
   bool ch = strcmp(a, st->hud_a) != 0 || strcmp(c, st->hud_b) != 0 || row != st->hud_row;
