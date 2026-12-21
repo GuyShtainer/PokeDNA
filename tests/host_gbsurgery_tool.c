@@ -1738,15 +1738,15 @@ static int do_relflip(GbSession* s, const char* map_tok, const char* obj_tok, co
   bool ok = rgm1_open(&g, tool_rom_read, rf, (uint32_t)rsz, g_romscratch, sizeof g_romscratch) &&
             rgm1x_open(&x, &g, g_romscratch, sizeof g_romscratch) && rgm1_header(&g, (uint8_t)map, &hdr) &&
             rgm1_object_text(&g, &hdr, (uint8_t)obj, &tid);
+  static GbGive1 gv;
+  static GbMsLoc loc;
+  static uint8_t sc[64];
+  if (ok) ok = rgm1x_give_locate(&x, sc, sizeof sc, &gv) && rgm1x_ms_locate(&x, sc, &gv, &loc);
   if (ok && rgm1x_script_trainer(&x, &hdr, tid, &flag, &story, &at)) {
-    ok = rgm1x_related(&x, &hdr, at, flag, buf, ent, GBREL1_CAP, &n, &info);
+    ok = rgm1x_related(&x, &hdr, &loc, at, flag, buf, ent, GBREL1_CAP, &n, &info);
   } else if (ok) {   /* B548-D: a map-script trainer (Silph 11F Giovanni): its win's own flag + the object toggles it hides / shows */
-    static GbGive1 gv;
-    static GbMsLoc loc;
-    static uint8_t sc[64];
     GbMs1 ms;
-    ok = rgm1x_give_locate(&x, sc, sizeof sc, &gv) && rgm1x_ms_locate(&x, sc, &gv, &loc) &&
-         rgm1x_mapscript_trainer(&x, &hdr, (uint8_t)obj, tid, &loc, &ms) && ms.kind == GBMS1_G &&
+    ok = rgm1x_mapscript_trainer(&x, &hdr, (uint8_t)obj, tid, &loc, &ms) && ms.kind == GBMS1_G &&
          rgm1x_ms_related(&x, &hdr, (uint8_t)obj, tid, &loc, ent, GBREL1_CAP, &n);
     if (ok) flag = ms.flag;
   }

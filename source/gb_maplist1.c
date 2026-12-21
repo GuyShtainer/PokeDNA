@@ -307,7 +307,7 @@ bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, 
   if (!rgm1_object_text(g, &hdr, (uint8_t)r->idx, &tid)) return true;
   if (!rgm1x_script_trainer(x, &hdr, tid, &f, &story, &at)) return row_ms_related(x, L, &hdr, r, tid, out, cap, sum);
   if (ML_ROW_FS(r) != GBML1_FS_EVENT || f != r->flag) return true;
-  if (!rgm1x_related(x, &hdr, at, r->flag, buf, out, cap, &n, &info)) return false;
+  if (!rgm1x_related(x, &hdr, &L->ms, at, r->flag, buf, out, cap, &n, &info)) return false;
   if (rel_shared_story(L, r, &info)) return true;
   rel_sum(L, r, out, n, sum);
   sum->gift = info.gift; sum->item = info.item;

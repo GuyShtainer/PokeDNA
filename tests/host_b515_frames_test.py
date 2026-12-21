@@ -33,7 +33,7 @@ FRAMES = {
     "gml_place":               ("pdna_gbmaplist", 48),   # B520-FIX: the bounded place copy (local t[24] + memcpy), measured 40 B (+8)
     "g1l_place":               ("pdna_gbmaplist1", 48),  # B520-FIX: as gml_place, measured 40 B (+8)
     "rgm1x_script_trainer":    ("rom_gbmap", 184),    # B548-A: rules a-f (StW 18 B + jp[3] + p[6] + the 64 B window); measured 184 (152 before; the brief guessed 168)
-    "rgm1x_related":          ("rom_gbmap", 104),    # B548-C: the related-flags walker (RelW + h[4] + the rel_step/rel_put helpers inlined); measured 104
+    "rgm1x_related":          ("rom_gbmap", 112),    # B548-C: the related-flags walker (RelW + h[4] + the rel_step/rel_put helpers inlined); measured 104; B548-F1 (toggle shape + loc) measured 112
     "rgm1x_mapscript_trainer": ("rom_gbmap", 360),    # B548-B: rules G/S/T (MsCtx + the linked-chain hop list + one GbMsLoc); measured 376; B548-D: 360 (the new MsCtx pointer, measured 360 with ms_entry now a frame of its own)
     "rgm1x_ms_related":        ("rom_gbmap", 104),    # B548-D: the map-script trainer's toggle offer (GbMs1 + MsCtx + MsCol + MsEnt + p[4]); measured 104; calls mapscript_trainer (360) first, then ms_entry (72) -> ms_walk (232)
     "ms_entry":                ("rom_gbmap", 72),     # B548-D: one state entry + its one call level (MsCall[4]); a frame of its own since collect mode calls it too, measured 72

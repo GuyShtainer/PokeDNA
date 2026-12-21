@@ -984,11 +984,14 @@ bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t 
 
 /* ---- B548-C: the flags a story trainer's win also writes ------------------------------------------------------------------ */
 /* Walks the map script from the confirming instruction (at most REL_WALK bytes, forward `jr` followed, stop at ret / jp / a backward
- * jr). hl is tracked through `ld hl,nn` only; every other write to it forgets it. A `set b,[hl]` with hl known and an OR store
- * `ld a,[nn]; or m; ld [nn],a` name saved flags; anything written outside the event / badge / gym bytes and the unsaved WRAM
- * below the player name refuses the whole offer. */
+ * jr). hl is tracked through `ld hl,nn` only; every other write to it forgets it. Examined, and nothing else: `set / res b,[hl]` with
+ * hl known; the OR store `ld a,[nn]; or m; ld [nn],a`; the literal toggle write `ld a,t; ld [togi],a; ld a,hide|show; call Predef`
+ * (B548-F1: an entry {TOG, on, t}); any other call or jump to Predef refuses. NOT examined (B548-F3): a plain `ld [nn],a`, `ld [hl],a`,
+ * `ld [hl],n` or any other store. Refusing them was tried and lost offers: Red's Route 24 / Karate Master / map 3, 35, 61, 202 scripts
+ * legitimately store constants into saved script-state bytes (0xD601..0xD642), so those stores are ignored and `set / res` and OR stores
+ * alone name flags. An unmappable address in a set / res / OR store refuses the whole offer; a target below the player name is skipped. */
 #define REL_WALK 160u
-typedef struct { const RomGbMap1X* x; GbRel1* out; GbRel1Info* info; uint16_t own; uint8_t cap, n; } RelW;
+typedef struct { const RomGbMap1X* x; const GbMsLoc* loc; GbRel1* out; GbRel1Info* info; uint16_t own; uint8_t cap, n; } RelW;
 
 static uint8_t rel_map(uint16_t wev, uint16_t a, uint8_t b, GbRel1* e) {
   e->on = 1u;   /* the caller sets it to 0 for a res */
@@ -1027,47 +1030,72 @@ static bool rel_clobbers_hl(uint8_t op) {
   }
 }
 
-/* One instruction at b[0..]. hl = the tracked pair (0 = unknown). false = refuse. */
-static bool rel_step(RelW* w, const uint8_t* b, uint16_t* hl, bool first) {
+/* B548-F1: `ld a,t; ld [togi],a; ld a,p; call Predef` at b (10 B). 0 = not this shape; 1 = recorded (the caller skips 10 B); 2 = refuse. */
+static uint8_t rel_tog(RelW* w, const uint8_t* b) {
+  const GbMsLoc* l = w->loc;
+  if (b[0] != 0x3Eu || b[2] != 0xEAu || rd16(b + 3) != l->togi || b[5] != 0x3Eu || b[7] != 0xCDu || rd16(b + 8) != l->predef) return 0u;
+  uint8_t t = b[1], p = b[6], on;
+  if (p == l->hide) on = 1u;
+  else if (p >= 0x10u && p <= 0x1Fu && ((l->show >> (p - 0x10u)) & 1u)) on = 0u;
+  else return 2u;                                          /* a toggle predef we cannot name: refuse the offer */
+  if (t >= l->ntog) return 2u;
+  for (uint8_t i = 0; i < w->n; i++) if (w->out[i].fs == GBREL1_TOG && w->out[i].bit == t) return w->out[i].on == on ? 1u : 2u;
+  if (w->n >= w->cap) return 2u;
+  w->out[w->n].fs = GBREL1_TOG; w->out[w->n].on = on; w->out[w->n].bit = t; w->n++;
+  return 1u;
+}
+
+/* One instruction at b[0..]. hl = the tracked pair (0 = unknown). *len = the bytes consumed (the toggle and OR-store shapes span 10 / 8).
+ * false = refuse. */
+static bool rel_step(RelW* w, const uint8_t* b, uint16_t* hl, bool first, uint8_t* len) {
   uint8_t op = b[0];
+  if (op == 0x3Eu) {
+    uint8_t t = rel_tog(w, b);
+    if (t == 2u) return false;
+    if (t == 1u) { *hl = 0u; *len = 10u; return true; }    /* the Predef call clobbers hl */
+  }
+  if ((op == 0xCDu || op == 0xC4u || op == 0xCCu || op == 0xD4u || op == 0xDCu) && rd16(b + 1) == w->loc->predef) return false;   /* any other Predef call */
   if (op == 0x21u) *hl = rd16(b + 1);
-  else if (rel_clobbers_hl(op)) *hl = 0u;
+  else if (op == 0xFAu && b[3] == 0xF6u && b[5] == 0xEAu && rd16(b + 6) == rd16(b + 1)) {
+    for (uint8_t bit = 0; bit < 8u; bit++)
+      if (((b[4] >> bit) & 1u) && !rel_put(w, rd16(b + 1), bit, first, 1u)) return false;
+    *len = 8u;
+    return true;
+  } else if (rel_clobbers_hl(op)) *hl = 0u;
   else if (op == 0xCBu && *hl != 0u) {
     uint8_t c = (uint8_t)(b[1] & 0xC7u), bit = (uint8_t)((b[1] >> 3) & 7u);
     if (c == 0xC6u) return rel_put(w, *hl, bit, first, 1u);
     if (c == 0x86u) return rel_put(w, *hl, bit, first, 0u);   /* a res: the win clears it (on = 0); an unmappable address still refuses */
-  } else if (op == 0xFAu && b[3] == 0xF6u && b[5] == 0xEAu && rd16(b + 6) == rd16(b + 1)) {
-    for (uint8_t bit = 0; bit < 8u; bit++)
-      if (((b[4] >> bit) & 1u) && !rel_put(w, rd16(b + 1), bit, first, 1u)) return false;
   } else if (op == 0x01u && b[1] == 1u && b[3] == 0xCDu) { w->info->gift = 1u; w->info->item = b[2]; }
   return true;
 }
 
-bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint16_t at, uint16_t own, uint8_t* buf,
+bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, const GbMsLoc* loc, uint16_t at, uint16_t own, uint8_t* buf,
                    GbRel1* out, uint8_t cap, uint8_t* n, GbRel1Info* info) {
   uint8_t h[4];
   RelW w;
-  if (!x || !x->ok || !x->hid_ok || !hdr || !buf || !out || !n || !info || cap == 0u || cap > GBREL1_CAP) return false;
+  if (!x || !x->ok || !x->hid_ok || !hdr || !loc || !loc->ok || !buf || !out || !n || !info || cap == 0u || cap > GBREL1_CAP) return false;
   memset(info, 0, sizeof *info);
   *n = 0u;
   if (!rdx(x, hdr->hdr_off + 5u, h, 4)) return false;
   uint16_t script = rd16(h + 2);
   if (script < GB_WIN_LO) return false;
   uint32_t sbase = fileoff(hdr->bank, script);
-  w.x = x; w.out = out; w.info = info; w.own = own; w.cap = cap; w.n = 0u;
+  w.x = x; w.loc = loc; w.out = out; w.info = info; w.own = own; w.cap = cap; w.n = 0u;
   uint16_t p = at, wb = 0u, hl = 0u;
   bool have = false;
   while ((uint16_t)(p - at) < REL_WALK) {
-    if (!have || p < wb || (uint16_t)(p - wb) + 8u > ST_CHUNK) {
+    if (!have || p < wb || (uint16_t)(p - wb) + 10u > ST_CHUNK) {
       if (!rdx(x, sbase + p, buf, ST_CHUNK)) return false;
       wb = p; have = true;
     }
     const uint8_t* b = buf + (p - wb);
     uint8_t len = sm83_len(b[0]);
     if (len == 0u) return false;
+    if (b[0] == 0xC3u && rd16(b + 1) == loc->predef) return false;   /* B548-F1: a tail jump to Predef */
     if (b[0] == 0xC9u || b[0] == 0xC3u || b[0] == 0xE9u) break;
     if (b[0] == 0x18u) { if (b[1] >= 0x80u) break; p = (uint16_t)(p + 2u + b[1]); continue; }
-    if (!rel_step(&w, b, &hl, p == at)) return false;
+    if (!rel_step(&w, b, &hl, p == at, &len)) return false;
     p = (uint16_t)(p + len);
   }
   *n = w.n;

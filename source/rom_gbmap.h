@@ -412,9 +412,10 @@ typedef struct { uint8_t fs; uint8_t on; uint16_t bit; } GbRel1;
  * gift = a `ld bc,item<<8|1; call` give was seen (item = its id); never an entry (the TM is not added or removed). */
 typedef struct { uint16_t share[7]; uint8_t nshare; uint8_t gift; uint8_t item; } GbRel1Info;
 /* Walks the map script from the confirming instruction `at` (rgm1x_script_trainer's *at, script-relative) and lists every
- * saved flag the same win writes, own excluded. buf = the caller's window (>= 80 B). false = refused (an unknown address is
+ * saved flag the same win writes, own excluded, plus (B548-F1) the object toggles it writes literally ({TOG, on, id}; needs loc->ok, else
+ * refused; any other Predef call refuses). buf = the caller's window (>= 80 B). false = refused (an unknown address is
  * written or cleared, an unreadable window, more than cap entries); true with *n = 0 when nothing else is written. */
-bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint16_t at, uint16_t own, uint8_t* buf,
+bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, const GbMsLoc* loc, uint16_t at, uint16_t own, uint8_t* buf,
                    GbRel1* out, uint8_t cap, uint8_t* n, GbRel1Info* info);
 
 /* ---- B548-D: the object toggles a map-script trainer's win writes ----------------------------------------------------------- */
