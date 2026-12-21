@@ -420,6 +420,22 @@ static void test_related(const Want* w, Mem* m) {
     }
     else { zero++; if (!ok || sm.n != 0) { bad_zero++; printf("  !! %s: story row map %u flag %u has related flags (n %u ok %d)\n", who, L.maps[r->map].num, r->flag, sm.n, ok); } }
   }
+  { /* B548f3-4: the no-offer path. A story row whose walk REFUSES (row_related false) gets no offer, so its flip happens alone; that is a trap only when the row also has a person
+     * (a toggle row on the same map and object) the flip would leave hidden. Count both over every story row of the ROM. */
+    int refused = 0, refused_person = 0;
+    for (int i = 0; i < L.nrows; i++) {
+      const MlRow* r = &L.rows[i];
+      if (ML_ROW_LIST(r) != ML_LIST_TRAINERS || ML_ROW_CLASS(r) != ML_C_STORY) continue;
+      if (gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm)) continue;
+      refused++;
+      bool person = false;
+      for (int k = 0; k < L.nrows; k++) { const MlRow* p = &L.rows[k]; if (p->map == r->map && p->idx == r->idx && ML_ROW_FS(p) == GBML1_FS_TOGGLE) person = true; }
+      if (person) refused_person++;
+      printf("  [%s] B548f3-4: story row map %u flag %u: walk refused, person row %s\n", who, (unsigned)L.maps[r->map].num, (unsigned)r->flag, person ? "YES" : "no");
+    }
+    printf("  [%s] B548f3-4: %d story rows refused by the walk, %d of them with a person toggle\n", who, refused, refused_person);
+    chk(who, "no-offer path (B548f3-4): no story row whose walk refuses has a person toggle (so the flip-alone path never leaves a hidden person)", refused_person == 0);
+  }
   (void)ons;
   printf("  [%s] B548-C related: %d story rows, %d with an offer, %d without; battled rows %d\n", who, story, matched, zero, battled);
   chk(who, "related: the 10 offers (both sides: events by name, on = the instruction, badge/gym i, counts, gift) equal REL_WANT", oks && matched == (int)(sizeof REL_WANT / sizeof REL_WANT[0]));
