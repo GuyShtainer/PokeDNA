@@ -673,7 +673,7 @@ artless:               # hardware build WITHOUT the generated/git-ignored art ->
 delta-artless:         # emulator build, no compiled art (composes 'delta' + 'artless')
 	@$(MAKE) PDNA_TARGET=delta PDNA_ARTLESS=1 rebuild
 	@./tools/check_no_desc_text.sh pokedna-delta-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
-	@python3 -I tools/check_linked_objects.py build-delta-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)
+	@python3 -I tools/check_linked_objects.py build-delta-artless$(if $(filter 0,$(PDNA_PERF)),-noperf,)$(if $(filter 1,$(NOPLANT)),-noplant,)
 	@echo ""
 	@echo "  pokedna-delta-artless.gba built. Same save rules as 'delta' above."
 
