@@ -74,7 +74,7 @@ def s5(t):
 
 def s6(t):
     b = body(t, "gbmk2_at")
-    return bool(re.search(r"2\s*\*\s*gbmk2_rank\(m\)\s*\+\s*\(\(\(m->kind\s*==\s*GBMK2_PERSON\s*\|\|\s*m->kind\s*==\s*GBMK2_TRAINER\)\s*&&\s*\(m->c\s*&\s*GBMK2_C_LOC\)\)\s*\?\s*0\s*:\s*1\)", b)) \
+    return bool(re.search(r"4\s*\*\s*gbmk2_rank\(m\)\s*\+\s*\(gbmk2_drawn\(m\)\s*\?\s*0\s*:\s*2\)\s*\+\s*\(\(\(m->kind\s*==\s*GBMK2_PERSON\s*\|\|\s*m->kind\s*==\s*GBMK2_TRAINER\)\s*&&\s*\(m->c\s*&\s*GBMK2_C_LOC\)\)\s*\?\s*0\s*:\s*1\)", b)) \
         and "r < br" in b
 
 
