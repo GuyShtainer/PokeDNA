@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #include "rom_gbmap.h"
+#include "gb_rel1.h"
 #include "obj_group.h"      /* OG_* People groups */
 #include "rom_maplist.h"   /* MlRow, MlMap, ML_LIST_*, ML_C_*, ML_MASK_BYTES: Gen 3's own row types, reused as they are */
 
@@ -42,6 +43,8 @@
 #define GBML1_FS_HIDDEN_ITEM  2u
 #define GBML1_FS_HIDDEN_COIN  3u
 #define GBML1_FS_STATE        4u   /* B548-B: GBF_G1_MAP_SCRIPTS byte: flag = byte index | value << 8 (a map-script trainer's win = the byte reaching value) */
+#define GBML1_FS_BADGE        5u   /* B548-C: never a row's region; the related-flags walk's badge byte (GBREL1_BADGE) */
+#define GBML1_FS_GYM          6u   /* B548-C: likewise wBeatGymFlags */
 #define GBML1_FS_UNKNOWN      7u
 /* B548-C1: a STATE row's byte against its flag (byte index | value << 8): 1 = beaten (byte == value), 0 = not beaten (byte 0),
  * -1 = mid-way (any other byte): the screen shows "?" and refuses the switch. */
@@ -105,6 +108,14 @@ int gbml1_map_extras(const RomGbMap1* g, const RomGbMap1X* x, GbMl1* L, int map_
  * object and returns the kind (NO_GIFT unless the walk is clean and its flag equals the row's); GIFT class rows only. */
 int gbml1_gift_class(const GbGift1* gf);
 int gbml1_row_kind(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const MlRow* r);
+
+/* B548-C: the related flags of a Gen-1 STORY trainer row (Trainers list, event region, class STORY): what its win also writes.
+ * Any other row, or a trainer the walk finds nothing for, or whose confirming write shares another STORY trainer's flag (the
+ * Cinnabar quiz): *sum all 0 and true. false = refused (see rgm1x_related). buf >= 80 B (the caller's window), out >= cap entries. */
+bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, const MlRow* r, uint8_t* buf, GbRel1* out, uint8_t cap, GbRel1Sum* sum);
+/* B548-C: true for the one row Guy Q4 names: Oak's Lab rival (map number 40, event flag 35, EVENT_BATTLED_RIVAL_IN_OAKS_LAB):
+ * it goes on win or lose, so the flag means "battled". NULL-safe (false). */
+bool gbml1_row_battled(const GbMl1* L, const MlRow* r);
 
 /* Rows in `list`. */
 int gbml1_count(const GbMl1* L, int list);

@@ -22,6 +22,9 @@
 #include "gb_maplist1.h"
 #include "obj_group.h"
 #include "obj_role.h"
+#include "pdna_layout.h"
+#include "gb_session.h"
+#include "gen2_save.h"
 
 #define ROMS PDNA_ROMS "/gb"
 
@@ -108,7 +111,7 @@ static Got tally(const GbMl1* L) {
 
 
 /* ---- B514-G1: the one-time-gift walker over every NPC object, against the decomp's EVENT_GOT_* flags ---- */
-typedef struct { int n; char name[512][56]; int flag[512]; } Oracle;
+typedef struct { int n; char name[1024][56]; int flag[1024]; } Oracle;
 static bool oracle_load(const char* game, const char* prefix, Oracle* o) {   /* B533-A: the EVENT_* name prefix (EVENT_GOT_ / EVENT_BEAT_) */
   char path[512];
   snprintf(path, sizeof path, "assets/upstream/%s/constants/event_constants.asm", game);
@@ -128,7 +131,7 @@ static bool oracle_load(const char* game, const char* prefix, Oracle* o) {   /* 
     } else if (!strncmp(q, "const ", 6)) {
       q += 6; char* e = q; while (*e && *e != '\n' && *e != ' ' && *e != '\t' && *e != ';' && *e != '\r') e++;
       *e = 0;
-      if (!strncmp(q, prefix, strlen(prefix)) && o->n < 512 && strlen(q) < 56) { strcpy(o->name[o->n], q); o->flag[o->n++] = cur; }
+      if (!strncmp(q, prefix, strlen(prefix)) && o->n < 1024 && strlen(q) < 56) { strcpy(o->name[o->n], q); o->flag[o->n++] = cur; }
       cur++;
     }
   }
@@ -286,6 +289,207 @@ static void test_gifts(const Want* w, Mem* m) {
   }
   free(orig);
   (void)mm;
+}
+
+/* ---- B548-C: the related-flags walk, the apply core and the line builder ---- */
+/* Expected related flags per story trainer (Red and Yellow alike), by the decomp's own names without "EVENT_"; "-" = the win clears it
+ * (a `res`, on = 0); "X_{a-b}" expands to X_a .. X_b. badge = the leader's index (also the gym bit), -1 = none. */
+typedef struct { uint8_t map; const char* own; const char* want; int badge, gift; } RelWant;
+static const RelWant REL_WANT[] = {
+  { 54,  "BEAT_BROCK",  "GOT_TM34 BEAT_PEWTER_GYM_TRAINER_0 -1ST_ROUTE22_RIVAL_BATTLE -ROUTE22_RIVAL_WANTS_BATTLE", 0, 1 },
+  { 65,  "BEAT_MISTY",  "GOT_TM11 BEAT_CERULEAN_GYM_TRAINER_{0-1}", 1, 1 },
+  { 92,  "BEAT_LT_SURGE", "GOT_TM24 BEAT_VERMILION_GYM_TRAINER_{0-2}", 2, 1 },
+  { 134, "BEAT_ERIKA",  "GOT_TM21 BEAT_CELADON_GYM_TRAINER_{0-6}", 3, 1 },
+  { 157, "BEAT_KOGA",   "GOT_TM06 BEAT_FUCHSIA_GYM_TRAINER_{0-5}", 4, 1 },
+  { 178, "BEAT_SABRINA", "GOT_TM46 BEAT_SAFFRON_GYM_TRAINER_{0-6}", 5, 1 },
+  { 45,  "BEAT_VIRIDIAN_GYM_GIOVANNI", "GOT_TM27 BEAT_VIRIDIAN_GYM_TRAINER_{0-7} 2ND_ROUTE22_RIVAL_BATTLE ROUTE22_RIVAL_WANTS_BATTLE", 7, 1 },
+  { 166, "BEAT_BLAINE", "GOT_TM38 BEAT_CINNABAR_GYM_TRAINER_{0-6}", 6, 1 },
+  { 177, "BEAT_KARATE_MASTER", "BEAT_FIGHTING_DOJO_TRAINER_{0-3}", -1, 0 },
+};
+
+/* expand `want` into names (with a leading '-' kept); returns the count */
+static int rel_expand(const char* want, char names[24][64]) {
+  int n = 0; const char* q = want;
+  while (*q && n < 24) {
+    while (*q == ' ') q++;
+    char tok[64]; int k = 0;
+    while (*q && *q != ' ' && k < 63) tok[k++] = *q++;
+    tok[k] = 0;
+    if (!k) break;
+    char* lb = strchr(tok, '{');
+    if (lb) {
+      int a = 0, b = 0; char pre[64]; size_t pl = (size_t)(lb - tok);
+      memcpy(pre, tok, pl); pre[pl] = 0; sscanf(lb, "{%d-%d}", &a, &b);
+      for (int i = a; i <= b && n < 24; i++) snprintf(names[n++], 64, "%s%d", pre, i);
+    } else { strcpy(names[n++], tok); }
+  }
+  return n;
+}
+static int sym_addr(const char* game, const char* label) {
+  char pth[512], ln[200]; int a = -1;
+  snprintf(pth, sizeof pth, "assets/upstream/%s/symbols/%s.sym", game, game);
+  FILE* f = fopen(pth, "r");
+  if (!f) return -1;
+  while (fgets(ln, sizeof ln, f)) { unsigned ad; char nm[100]; if (sscanf(ln, "00:%x %99s", &ad, nm) == 2 && !strcmp(nm, label)) a = (int)ad; }
+  fclose(f);
+  return a;
+}
+/* what the entries of one walk say, against REL_WANT (by name). Returns true when the list equals the expectation. */
+static bool rel_match(const Oracle* ev, const GbRel1* out, uint8_t n, const GbRel1Sum* sm, const RelWant* rw, bool* on_ok) {
+  char names[24][64]; int ne = rel_expand(rw->want, names), seen = 0, nbadge = 0, ngym = 0, ntr = 0, nres = 0;
+  *on_ok = true;
+  for (int i = 0; i < ne; i++) { if (names[i][0] == '-') nres++; else if (strstr(names[i], "_TRAINER_")) ntr++; }
+  for (int k = 0; k < n; k++) {
+    if (out[k].fs == GBREL1_BADGE) { if ((int)out[k].bit == rw->badge && out[k].on == 1) nbadge++; continue; }
+    if (out[k].fs == GBREL1_GYM) { if ((int)out[k].bit == rw->badge && out[k].on == 1) ngym++; continue; }
+    const char* en = out[k].fs == GBREL1_EV ? oracle_name(ev, out[k].bit) : NULL;
+    if (!en) return false;
+    char want[64]; snprintf(want, sizeof want, "%s%s", out[k].on ? "" : "-", en + 6);   /* skip "EVENT_" */
+    int hit = 0;
+    for (int i = 0; i < ne; i++) if (!strcmp(names[i], want)) hit = 1;
+    if (!hit) { if (out[k].on > 1) *on_ok = false; return false; }
+    seen++;
+  }
+  int expb = rw->badge >= 0 ? 1 : 0;
+  return seen == ne && nbadge == expb && ngym == expb && n == ne + 2 * expb && sm->n == n && sm->badge == expb && sm->gym == expb
+         && sm->trainers == ntr && sm->res == nres && sm->other == ne - ntr - nres && sm->gift == rw->gift;
+}
+
+static void rel_apply_cases(const char* who, const GbRel1* blaine, uint8_t n);
+
+static void test_related(const Want* w, Mem* m) {
+  const char* who = w->file;
+  static Oracle ev; static RomGbMap1 g; static RomGbMap1X x; static GbMl1 L;
+  const bool yellow = strcmp(who, "Yellow.gb") == 0;
+  if (!oracle_load(w->oracle, "EVENT_", &ev)) { printf("SKIP %s related (no oracle)\n", who); return; }
+  chk(who, "related: the badge and gym bytes sit at the .sym wObtainedBadges / wBeatGymFlags", open_gx(m, &g, &x)
+      && (int)(x.wevent - 0x3F1u) == sym_addr(w->oracle, "wObtainedBadges") && (int)(x.wevent - 0x1Du) == sym_addr(w->oracle, "wBeatGymFlags"));
+  if (!gbml1_layout(&L, g_arena, sizeof g_arena)) { chk(who, "related: layout", 0); return; }
+  gbml1_set_game(&L, yellow);
+  if (gbml1_scan(&g, &x, &L, NULL, NULL) < 0) { chk(who, "related: scan", 0); return; }
+  uint8_t buf[96]; GbRel1 out[GBREL1_CAP], blaine[GBREL1_CAP]; GbRel1Sum sm, blaine_sum; uint8_t nb = 0;
+  int story = 0, matched = 0, zero = 0, bad_zero = 0, battled = 0, battled_ok = 0, bad_battled = 0;
+  bool oks = true, ons = true;
+  for (int i = 0; i < L.nrows; i++) {
+    const MlRow* r = &L.rows[i];
+    if (gbml1_row_battled(&L, r)) { battled++; if (L.maps[r->map].num == 40 && r->flag == 35 && ML_ROW_FS(r) == GBML1_FS_EVENT) battled_ok++; }
+    if (ML_ROW_LIST(r) != ML_LIST_TRAINERS || ML_ROW_CLASS(r) != ML_C_STORY) { if (gbml1_row_battled(&L, r) && ML_ROW_CLASS(r) != ML_C_STORY) bad_battled++; continue; }
+    story++;
+    bool ok = gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm);
+    const char* nm = ML_ROW_FS(r) == GBML1_FS_EVENT ? oracle_name(&ev, r->flag) : NULL;
+    const RelWant* rw = NULL;
+    for (unsigned k = 0; k < sizeof REL_WANT / sizeof REL_WANT[0]; k++)
+      if (nm && L.maps[r->map].num == REL_WANT[k].map && !strcmp(nm + 6, REL_WANT[k].own)) rw = &REL_WANT[k];
+    if (rw) { bool on_ok; oks = oks && ok; if (ok && rel_match(&ev, out, sm.n, &sm, rw, &on_ok)) matched++; else printf("  !! related row %s (%s) differs\n", rw->own, who);
+              if (rw->map == 166) { memcpy(blaine, out, sizeof blaine); blaine_sum = sm; nb = sm.n; } }
+    else { zero++; if (!ok || sm.n != 0) { bad_zero++; printf("  !! %s: story row map %u flag %u has related flags (n %u ok %d)\n", who, L.maps[r->map].num, r->flag, sm.n, ok); } }
+  }
+  (void)ons;
+  printf("  [%s] B548-C related: %d story rows, %d with an offer, %d without; battled rows %d\n", who, story, matched, zero, battled);
+  chk(who, "related: the 9 offers (both sides: events by name, on = the instruction, badge/gym i, counts, gift) equal REL_WANT", oks && matched == (int)(sizeof REL_WANT / sizeof REL_WANT[0]));
+  chk(who, "related: every other story row (quiz 0-6 by the sweep guard, Route 24, Cerulean, Mt Moon, Rocket Hideout, Silph, SS Anne, Game Corner, Oak) offers nothing", bad_zero == 0 && zero == story - matched && zero >= 14);
+  chk(who, "battled: exactly one row (map 40, flag 35) and never a story row of another map", battled == 1 && battled_ok == 1 && bad_battled == 0);
+  /* row guards */
+  { const MlRow* r0 = &L.rows[0]; GbRel1Sum z; memset(&z, 9, sizeof z);
+    chk(who, "related: a non-trainer row and NULLs offer nothing", gbml1_row_related(&g, &x, &L, r0, buf, out, GBREL1_CAP, &z) && z.n == 0 && !gbml1_row_related(NULL, &x, &L, r0, buf, out, GBREL1_CAP, &z)
+        && !gbml1_row_battled(NULL, r0) && !gbml1_row_battled(&L, NULL)); }
+  /* the cap: Viridian Giovanni has 13 entries */
+  for (int i = 0; i < L.nrows; i++) {
+    const MlRow* r = &L.rows[i];
+    if (ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_CLASS(r) == ML_C_STORY && ML_ROW_FS(r) == GBML1_FS_EVENT && L.maps[r->map].num == 45 && r->flag == 81) {
+      chk(who, "related: cap 12 < 13 entries -> refused, cap 13 -> offered", !gbml1_row_related(&g, &x, &L, r, buf, out, 12, &sm) && gbml1_row_related(&g, &x, &L, r, buf, out, 13, &sm) && sm.n == 13);
+    }
+    /* Cinnabar quiz 0: refused by the shared sweep -> n = 0, while Blaine (same map) keeps his offer */
+    if (ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_CLASS(r) == ML_C_STORY && ML_ROW_FS(r) == GBML1_FS_EVENT && L.maps[r->map].num == 166 && ev.n > 0 && oracle_name(&ev, r->flag)
+        && !strcmp(oracle_name(&ev, r->flag), "EVENT_BEAT_CINNABAR_GYM_TRAINER_0")) {
+      chk(who, "related: quiz 0 (Blaine's OR store also sets quiz 1-5 and 6) offers nothing", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 0);
+    }
+  }
+  /* C3: an unmappable `set` inside Brock's walk window refuses the offer */
+  for (int i = 0; i < L.nrows; i++) {
+    const MlRow* r = &L.rows[i];
+    if (!(ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_CLASS(r) == ML_C_STORY && ML_ROW_FS(r) == GBML1_FS_EVENT && L.maps[r->map].num == 54)) continue;
+    GbMap1Header h; uint8_t tid, story_, f_story; uint16_t f, at; (void)f_story;
+    if (!rgm1_header(&g, 54, &h) || !rgm1_object_text(&g, &h, (uint8_t)r->idx, &tid) || !rgm1x_script_trainer(&x, &h, tid, &f, &story_, &at)) { chk(who, "related: Brock located", 0); break; }
+    uint8_t hb[4]; rd_mem(m, h.hdr_off + 5u, hb, 4);
+    uint32_t sb = h.bank * 0x4000u + (uint32_t)((hb[2] | (hb[3] << 8)) - 0x4000u);
+    uint8_t keep[5], patch5[5] = { 0x21, (uint8_t)((x.wevent - 0x100u) & 0xFF), (uint8_t)((x.wevent - 0x100u) >> 8), 0xCB, 0xC6 };
+    memcpy(keep, m->buf + sb + at + 5u, 5); memcpy(m->buf + sb + at + 5u, patch5, 5);
+    bool ok_c3 = gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm);
+    chk(who, "related (C3): `set` of an unmapped main-block byte inside the walk -> refused", !ok_c3);
+    patch5[4] = 0x86;   /* and a `res` of it too */
+    memcpy(m->buf + sb + at + 5u, patch5, 5);
+    chk(who, "related (C3b): `res` of an unmapped main-block byte -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
+    memcpy(m->buf + sb + at + 5u, keep, 5);
+    { /* C1: a forward `jr` over the poison lands on a `ret`: offered, nothing after `at`; a walk that does not follow the jr decodes the poison and refuses */
+      uint8_t keep8[8], jr[8] = { 0x18, 0x05, 0x21, (uint8_t)((x.wevent - 0x100u) & 0xFF), (uint8_t)((x.wevent - 0x100u) >> 8), 0xCB, 0xC6, 0xC9 };
+      memcpy(keep8, m->buf + sb + at + 5u, 8); memcpy(m->buf + sb + at + 5u, jr, 8);
+      chk(who, "related (C1): a forward `jr` is followed (over a poisoned set, onto a ret) -> offered with nothing more", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 0);
+      jr[0] = 0x18; jr[1] = 0xFA;   /* backward jr: the walk stops there */
+      memcpy(m->buf + sb + at + 5u, jr, 8);
+      chk(who, "related: a backward `jr` stops the walk (the poison after it is never read)", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 0);
+      memcpy(m->buf + sb + at + 5u, keep8, 8); }
+    chk(who, "related: Brock offers again once restored", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 6);
+    break;
+  }
+  /* the line builder */
+  {
+    char ln[GBREL1_LINES][GBREL1_LINE_LEN]; int nl = gbrel1_lines(&blaine_sum, false, ln);
+    chk(who, "lines: Blaine un-beat -> 4 lines, 'Also clear 10 related flags:' (28), the TM line last", nl == 4 && !strcmp(ln[0], "Also clear 10 related flags:") && strstr(ln[3], "TM") && !strcmp(ln[3], PDNA_ML_REL_TM_CLEAR));
+    GbRel1Sum k = blaine_sum; k.gift = 0;
+    nl = gbrel1_lines(&k, true, ln);
+    chk(who, "lines (C6): no gift -> no TM line (Karate shape)", nl == 3 && ln[3][0] == 0);
+    GbRel1Sum big; memset(&big, 0, sizeof big); big.n = 47; big.badge = 1; big.gym = 1; big.trainers = 40; big.other = 3; big.res = 2; big.gift = 1; big.item = 0x14;
+    int fits = 1, nlb = 0;
+    for (int bt = 0; bt < 2; bt++) { nlb = gbrel1_lines(&big, bt != 0, ln); for (int q = 0; q < nlb; q++) if (strlen(ln[q]) > 28u) fits = 0; }
+    chk(who, "lines: a 47-entry sum with every part wraps inside 28 glyphs; a plain item reads 'Item is not ...'", fits && nlb == 4 && strstr(ln[3], "Item is not"));
+    GbRel1Sum brock; memset(&brock, 0, sizeof brock); brock.n = 6; brock.badge = brock.gym = brock.trainers = brock.other = 1; brock.res = 2; brock.gift = 1; brock.item = 0xEA;
+    nl = gbrel1_lines(&brock, true, ln); bool a = strstr(ln[1], "cleared") || strstr(ln[2], "cleared");
+    nl = gbrel1_lines(&brock, false, ln); bool b = strstr(ln[1], "set back") || strstr(ln[2], "set back");
+    chk(who, "lines: a cleared flag is worded apart ('2 cleared' on a win, '2 set back' on the undo)", a && b && gbrel1_lines(&k, true, ln) > 0);
+    k.n = 0; chk(who, "lines: n = 0 -> 0 lines", gbrel1_lines(&k, true, ln) == 0 && gbrel1_lines(NULL, true, ln) == 0);
+  }
+  if (!yellow) rel_apply_cases(who, blaine, nb);
+  (void)blaine_sum;
+}
+
+#define RA_NFS 7u
+static const GbField RA_FLD[RA_NFS] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS, GBF_BADGES, GBF_G1_BEAT_GYM };
+static const uint16_t RA_BASE[RA_NFS] = { 0, 2560, 2816, 2928, 2944, 3144, 3152 };
+#define RA_XBITS 3160u
+static uint8_t g_ra_img[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], g_ra_org[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], g_ra_scr[GBS_SCRATCH_BYTES];
+static int ra_mask_pop(const uint8_t* mk) { int c = 0; for (unsigned i = 0; i < RA_XBITS; i++) c += (mk[i >> 3] >> (i & 7)) & 1; return c; }
+
+static void rel_apply_cases(const char* who, const GbRel1* e, uint8_t n) {
+  char path[512]; snprintf(path, sizeof path, "%s/Red.sav", ROMS);
+  FILE* f = fopen(path, "rb");
+  if (!f || n < 4) { if (f) fclose(f); printf("SKIP %s apply (no Red.sav)\n", who); return; }
+  uint32_t len = (uint32_t)fread(g_ra_img, 1, sizeof g_ra_img, f); fclose(f);
+  GbSession s; uint8_t mk[(RA_XBITS + 7) / 8 + 8]; memset(mk, 0, sizeof mk);
+  if (gbs_open(&s, g_ra_img, len, g_ra_scr, sizeof g_ra_scr) != GBS_OK) { chk(who, "apply: Red.sav opens", 0); return; }
+  const GbGame G = GBF_G_RED;
+  /* every bit set directly (the mask stays clean) */
+  bool all = true;
+  for (uint8_t i = 0; i < n; i++) all = all && gbfl_set_in(&s, G, RA_FLD[e[i].fs], e[i].bit, true) == GBS_OK;
+  chk(who, "apply: the list's bits set directly (event, badge, gym)", all && ra_mask_pop(mk) == 0);
+  bool ap = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, e, n, false);
+  bool clr = true, keys = true;
+  for (uint8_t i = 0; i < n; i++) { clr = clr && !gbfl_get_in(&s, G, RA_FLD[e[i].fs], e[i].bit); unsigned k = RA_BASE[e[i].fs] + e[i].bit; keys = keys && ((mk[k >> 3] >> (k & 7)) & 1); }
+  chk(who, "apply: Blaine un-beat clears every bit and the mask holds exactly those keys", ap && clr && keys && ra_mask_pop(mk) == n);
+  chk(who, "apply: the same call again changes nothing (all at target: no write, mask unchanged)", gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, e, n, false) && ra_mask_pop(mk) == n);
+  chk(who, "apply: beat sets them back and the mask cancels", gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, e, n, true) && ra_mask_pop(mk) == 0);
+  /* C4: one bit already at the target keeps its mask bit clear */
+  memset(mk, 0, sizeof mk);
+  (void)gbfl_set_in(&s, G, RA_FLD[e[3].fs], e[3].bit, false);
+  chk(who, "apply (C4): a pre-cleared bit gets no mask bit and the rest do", gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, e, n, false) && ra_mask_pop(mk) == n - 1
+      && !((mk[(RA_BASE[e[3].fs] + e[3].bit) >> 3] >> ((RA_BASE[e[3].fs] + e[3].bit) & 7)) & 1));
+  /* C5: the third entry fails -> everything as before */
+  for (uint8_t i = 0; i < n; i++) (void)gbfl_set_in(&s, G, RA_FLD[e[i].fs], e[i].bit, false);
+  memset(mk, 0, sizeof mk); memcpy(g_ra_org, g_ra_img, len);
+  GbRel1 bad[GBREL1_CAP]; memcpy(bad, e, sizeof bad); bad[2].fs = GBREL1_EV; bad[2].bit = 3000; bad[2].on = 1;
+  bool r5 = gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, bad, n, true);
+  chk(who, "apply (C5): a failure on the 3rd entry undoes the first two: every bit, every mask byte, the whole image as before", !r5 && ra_mask_pop(mk) == 0 && memcmp(g_ra_img, g_ra_org, len) == 0);
+  chk(who, "apply: an entry beyond the mask (fs 9) refuses, nothing changes", !gbrel1_apply(&s, G, RA_FLD, RA_BASE, RA_NFS, mk, RA_XBITS, (GbRel1[]){ { 9, 1, 0 } }, 1, true) && memcmp(g_ra_img, g_ra_org, len) == 0);
 }
 
 static void test_game(const Want* w) {
@@ -598,6 +802,7 @@ static void test_game(const Want* w) {
     chk(who, "give: not-found state is reported (item 0xFFFF)", L9.give.item != 0);
   }
   test_gifts(w, &m);
+  test_related(w, &m);
 
   /* the progress callback fires once per map id */
   {
