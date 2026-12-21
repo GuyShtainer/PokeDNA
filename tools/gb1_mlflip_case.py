@@ -92,6 +92,7 @@ def run_mlflip1_case(name, info, rom, sav, work, binary, python, vendor, tally) 
     run_mlflip1_ssanne(name, info, rom, sav, work, binary, python, vendor, tally)
     run_mlflip1_brock(name, info, rom, sav, work, binary, python, vendor, tally)
     run_mlflip1_blaine_rel(name, info, rom, sav, work, binary, python, vendor, tally)
+    run_mlflip1_silph_rel(name, info, rom, sav, work, binary, python, vendor, tally)
 
 
 CASE_B = "mlflip1 (B533, EVENT_BEAT_BROCK)"
@@ -233,3 +234,77 @@ def run_mlflip1_blaine_rel(name, info, rom, sav, work, binary, python, vendor, t
     tally.record(CASE_R, ok, f"changed={[hex(i) for i in diff]} events664-672 cleared={ok_ev} badge6={ok_badge} gym6={ok_gym} "
                  f"only-those={exact} checksum valid={ck_ok} | boot wObtainedBadges bit6={got} (want 0)"
                  + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
+
+
+CASE_G = "mlflip1_silph_rel (B548-D, map-script related toggles)"
+SILPH_MAP, SILPH_OBJ, SILPH_EVENT = 235, 2, 1935   # Silph Co. 11F, Giovanni = object 2, own event 1935 (0x2AE4 bit 7)
+SILPH_HIDE = ("SAFFRON_CITY_{1-7} SAFFRON_CITY_E SAFFRON_CITY_F SILPH_CO_2F_{2-5} SILPH_CO_3F_{1-2} SILPH_CO_4F_{1-3} "
+              "SILPH_CO_5F_{1-4} SILPH_CO_6F_{1-3} SILPH_CO_7F_{1-4} SILPH_CO_8F_{1-3} SILPH_CO_9F_{1-3} SILPH_CO_10F_{1-2} "
+              "SILPH_CO_11F_1 SILPH_CO_11F_JAMES SILPH_CO_11F_2 SILPH_CO_11F_JESSIE")   # Yellow's list: 41 names
+SILPH_SHOW = "SAFFRON_CITY_{8-9} SAFFRON_CITY_A SAFFRON_CITY_B SAFFRON_CITY_C SAFFRON_CITY_D"
+
+
+def _tog_names(text: str) -> list[str]:
+    import re
+    return [m.group(1) for m in re.finditer(r"^\s*const TOGGLE_(\w+)", text, re.M)]
+
+
+def _expand(spec: str) -> list[str]:
+    import re
+    out: list[str] = []
+    for tok in spec.split():
+        m = re.fullmatch(r"(\w+)_\{(\w)-(\w)\}", tok)
+        if m:
+            a, b = m.group(2), m.group(3)
+            for c in range(ord(a), ord(b) + 1):
+                out.append(f"{m.group(1)}_{chr(c)}")
+        else:
+            out.append(tok)
+    return out
+
+
+def run_mlflip1_silph_rel(name, info, rom, sav, work, binary, python, vendor, tally) -> None:
+    """B548-D: un-beat Giovanni on Silph 11F (Yellow: the far-call path, the longest list): the own event 1935 clears, the 41
+    hides clear and the 6 shows set (toggle region), nothing else but the checksum; a Continue boot reads SAFFRON_CITY_1 = 0,
+    SAFFRON_CITY_8 = 1 and event 1935 = 0. The Game Corner rocket (a T row) flips one toggle: the write shape mlflip1_case proves."""
+    if info["gen"] != 1 or name != "yellow":
+        tally.skip_case(CASE_G, "Yellow only (the far-call path, the longer list)")
+        return
+    root = Path(__file__).resolve().parent.parent
+    names = _tog_names((root / "assets/upstream/pokeyellow/constants/toggle_constants.asm").read_text())
+    hide = [names.index(n) for n in _expand(SILPH_HIDE)]
+    show = [names.index(n) for n in _expand(SILPH_SHOW)]
+    raw = sav.read_bytes()
+    exp = bytearray(raw)
+    ev_off, ev_bit = g.SAV_FLAGS_FILE_BASE[name] + SILPH_EVENT // 8, SILPH_EVENT % 8
+    exp[ev_off] &= ~(1 << ev_bit) & 0xFF
+    for t in hide:
+        exp[TOGGLE_FILE_BASE + t // 8] &= ~(1 << (t % 8)) & 0xFF
+    for t in show:
+        exp[TOGGLE_FILE_BASE + t // 8] |= 1 << (t % 8)
+    exp[G1_CKSUM_OFF] = _g1_checksum(bytes(exp))
+    pre_ok = (raw[ev_off] >> ev_bit) & 1 == 1 and all(raw[TOGGLE_FILE_BASE + t // 8] >> (t % 8) & 1 for t in hide) \
+        and not any(raw[TOGGLE_FILE_BASE + t // 8] >> (t % 8) & 1 for t in show)
+    edited = work / "mlflip1g.sav"
+    rc, _o, err = g.run_surgery(binary, sav, edited, [["relflip", str(SILPH_MAP), str(SILPH_OBJ), "0"]], rom=rom)
+    if rc != 0:
+        tally.record(CASE_G, False, f"surgery refused: {err.strip()}")
+        return
+    new = edited.read_bytes()
+    diff = [i for i in range(len(raw)) if raw[i] != new[i]]
+    exact = bytes(exp) == new
+    a_h, a_s = TOGGLE_WRAM[name] + hide[0] // 8, TOGGLE_WRAM[name] + show[0] // 8
+    a_e = g.EVENT_FLAGS_WRAM[name] + SILPH_EVENT // 8
+    rc, rep, _o, e = g.boot(python, rom, edited, work / "mlflip1g", vendor, work / "mlflip1g.json",
+                            extra_args=["--expect", "accept", "--read-mem", f"{a_h:#06x}:1", "--read-mem", f"{a_s:#06x}:1",
+                                        "--read-mem", f"{a_e:#06x}:1"])
+    mem = rep.get("mem") or {}
+
+    def bit(addr, b):
+        h = mem.get(f"{addr:#06x}")
+        return None if not isinstance(h, str) else (int(h, 16) >> b) & 1
+    got_h, got_s, got_e = bit(a_h, hide[0] % 8), bit(a_s, show[0] % 8), bit(a_e, ev_bit)
+    ok = (pre_ok and len(hide) == 41 and len(show) == 6 and exact and rc == 0 and got_h == 0 and got_s == 1 and got_e == 0)
+    tally.record(CASE_G, ok, f"changed={len(diff)} bytes {[hex(i) for i in diff]} | event {SILPH_EVENT} cleared, {len(hide)} hide bits cleared, "
+                 f"{len(show)} show bits set, exact-image-match={exact}, pre-win save={pre_ok} | boot SAFFRON_CITY_1={got_h} (want 0) "
+                 f"SAFFRON_CITY_8={got_s} (want 1) event={got_e} (want 0)" + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
