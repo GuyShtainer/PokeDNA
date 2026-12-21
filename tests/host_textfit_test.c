@@ -3398,6 +3398,25 @@ int main(void) {
     chkv("P471 GIVE_FOOT is 20 glyphs = 160 px sys8", (int)strlen(PDNA_P471_GIVE_FOOT) * SYS8_W, 160);
   }
 
+  printf("\n== B548-C: RELATED FLAGS dialog words at 208 px, <= 28 glyphs ==\n");
+  {
+    char b[64];
+    const char* const M[] = { PDNA_ML_DLG_REL_T, PDNA_ML_DLG_REL_YES, PDNA_ML_REL_TM_SET, PDNA_ML_REL_TM_CLEAR,
+                              PDNA_ML_REL_ITEM_SET, PDNA_ML_REL_ITEM_CLEAR };
+    for (size_t i = 0; i < sizeof M / sizeof M[0]; i++) {
+      PF(M[i], 16, 208);
+      if ((int)strlen(M[i]) > PDNA_ML_DLG_COLS) { printf("FAIL: REL line > cols: %s\n", M[i]); fails++; }
+    }
+    snprintf(b, sizeof b, PDNA_ML_REL_HEAD, PDNA_ML_REL_CLEAR, 13u); PF(b, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_HEAD, PDNA_ML_REL_SET, 13u);   PF(b, 16, 208);
+    /* worst kinds line: every part at once, 3 digits each, wrapped over 2 lines by rel_add; the longest single part must fit */
+    snprintf(b, sizeof b, PDNA_ML_REL_TRAINER_N, 99u); PF(b, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_OTHER_N, 99u);   PF(b, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_RES_BEAT, 99u);  PF(b, 16, 208);
+    snprintf(b, sizeof b, PDNA_ML_REL_RES_UNDO, 99u);  PF(b, 16, 208);
+    PF(PDNA_ML_REL_BADGE ", " PDNA_ML_REL_GYM ", 99 trainers,", 16, 208);   /* the widest first kinds line the wrapper can build */
+  }
+
   printf("\n%d checks, %d FAILED\n", checks, fails);
   return fails ? 1 : 0;
 }
