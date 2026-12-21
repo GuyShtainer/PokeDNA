@@ -338,7 +338,7 @@ bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t 
 
 /* The located routines: GiveItem, GivePokemon, Predef (bank-0 addresses, 0xFFFF = none) and `toggles` = a bit per predef id
  * 0x10..0x1F whose body only flips an object-toggle flag outside the event array (0 = none). */
-typedef struct { uint16_t item, mon, predef, toggles; uint16_t togi; uint8_t hide; } GbGive1;   /* B548-B: togi = the toggle-id WRAM byte, hide = the hide predef id (0 = none) */
+typedef struct { uint16_t item, mon, predef, toggles; uint16_t togi; uint16_t show; uint8_t hide; } GbGive1;   /* B548-B: togi = the toggle-id WRAM byte, hide = the hide predef id (0 = none); B548-D: show = bit i = predef id 0x10 + i is a SHOW body (`ld b,0`) */
 /* B514-G1: the gift routines. rgm1x_give_locate scans bank 0 (file offsets 0..0x3FFF, = GB addresses) in `len`-byte
  * chunks of `scratch` (len >= 30; the caller lends it, nothing is kept) for the GiveItem, GivePokemon and Predef shapes; a shape must hit
  * exactly once, else that address = 0xFFFF (none: no rows of that kind), and derives `toggles` from the predef table. false = unreadable / bad arguments. */
@@ -380,7 +380,7 @@ bool gbmap_seam_land(uint8_t dir, uint8_t cy, uint8_t cx, uint8_t src_x, uint8_t
  *  S: no event set and the chain ends at a bare-`ret` entry: the script-state byte reaching that entry's index,
  *  T: neither, the own toggle starts ON, the engage prologue is near the text, and the script hides the own toggle literally:
  *     the toggle hidden. */
-typedef struct { uint16_t copp, togi, predef; uint8_t hide, ok; } GbMsLoc;   /* wCurOpponent, toggle-id byte, Predef, hide predef id; ok = all located */
+typedef struct { uint16_t copp, togi, predef, show; uint8_t hide, ok, ntog; } GbMsLoc;   /* wCurOpponent, toggle-id byte, Predef, show-predef mask, hide predef id; ok = all located; B548-D: ntog = the toggle table's entry count (its FF entry's index) */
 /* Locates wCurOpponent over the whole ROM (the `ld a,v; ld [nn],a` target nearest the engage prologue, top count > 2x the
  * runner-up) and takes togi / hide / predef from `gv`. scratch = 64 bytes the caller lends. ok = 0 when any is missing. */
 bool rgm1x_ms_locate(const RomGbMap1X* x, uint8_t* scratch, const GbGive1* gv, GbMsLoc* out);
@@ -416,5 +416,15 @@ typedef struct { uint16_t share[7]; uint8_t nshare; uint8_t gift; uint8_t item; 
  * written or cleared, an unreadable window, more than cap entries); true with *n = 0 when nothing else is written. */
 bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint16_t at, uint16_t own, uint8_t* buf,
                    GbRel1* out, uint8_t cap, uint8_t* n, GbRel1Info* info);
+
+/* ---- B548-D: the object toggles a map-script trainer's win writes ----------------------------------------------------------- */
+/* The toggles the win's chain hides (on = 1) and shows (on = 0): every state entry the chain walks (rgm1x_mapscript_trainer's hop
+ * list), read in collect mode: literal `ld a,t; ld [togi],a; ld a,hide|show; call Predef` and the `ld hl,L; ld a,[hl+]; cp FF`
+ * hide / show loops (FF-terminated list, the walk resumes at the loop exit), one call level (Yellow: through Bankswitch). The
+ * row's own toggle is in the list. Entries {GBREL1_TOG, on, toggle id}, deduplicated. *n = 0 and true for a trainer the header
+ * rules own (a flag in the trainer header, or a script trainer), a rule-T trainer, or one that is not a map-script trainer.
+ * false = refused (unreadable; a list with no FF in 64 B; a toggle id >= loc->ntog; one toggle both hidden and shown; more than cap). */
+bool rgm1x_ms_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t obj, uint8_t text_id, const GbMsLoc* loc,
+                      GbRel1* out, uint8_t cap, uint8_t* n);
 
 #endif /* ROM_GBMAP_H */
