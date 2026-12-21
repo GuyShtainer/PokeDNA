@@ -2698,7 +2698,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* P472-W5A F1: START on a marker in a view-only visit (opened from a list) on a writable cart; one s_msg line (sys8 at x=20, 208 px). */
 #define PDNA_GBMAP_VIEWONLY_WHY    "View only: from a list."
 #define PDNA_GBMAP1_RO_ROM_WHY     "View only: the ROM is another game."   /* B542a: the deny body */
-#define PDNA_GBMAP1_RO_NOTE        PDNA_GBMAP1_RO_ROM_WHY                  /* B542a: the info page note */
+#define PDNA_GBMAP1_RO_NOTE        "View only: other game's ROM."          /* B542a note; B542b shortened to one sys8 row (28 glyphs) so the Game row below is not overwritten */
 
 /* M1-G2 (BACKLOG #91) Gen-2 Map screen: the one genuinely new silent-
  * corruption risk in this slice (design doc §10 risk 1) -- a Gold save
