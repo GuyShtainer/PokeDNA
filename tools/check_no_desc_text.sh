@@ -115,7 +115,8 @@ fi
 # 2026-12-21 B547 no-limit transfer ledger (chain helpers, readers, promote, re-key; code only, no art): L1a artless 1,139,700 B, +2 KB headroom, rounded up: 1139000 -> 1142000.
 # 2026-12-21 w10 merge B547 L1 (no-limit transfer ledger) + B553 (fused Gen-1 map view; code only, no art): merged artless 1,156,360 B + 2,048: 1153420 -> 1158408.
 # 2026-12-22 w11 merge B548 F1/F2/F4 fixes + B546 (Gen-1 map HUD trainer words; code only, no art): merged artless 1,158,240 B + 2,048: 1158408 -> 1160288.
-MAX_GBA_BYTES=1160288
+# 2026-12-22 B548f3 recheck fixes (Oak window, all-or-cancel ask, person toggle; code only, no art): artless 1,158,804 B + 2,048: 1160288 -> 1160852.
+MAX_GBA_BYTES=1160852
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
