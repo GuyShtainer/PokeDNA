@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include "gb_sidecar.h"
 #include "savefile.h"
+#include "gb_edit.h"      /* GbEditMon (only passed through) */
 
 #define XR_CHAIN_MAX     255                /* chunk numbers 1..255: 8 + 255*8 = 2,048 entries per key */
 #define XR_CHAIN_ALL     256                /* xr_chain_find_cell's `upto`: walk to the first absent chunk */
@@ -58,6 +59,12 @@ SfStatus xr_ledger_unlink(const char* path);
  * its path, *n_out its number; returns the index, else -1 (buf unspecified). */
 int xr_chain_find_cell(uint64_t key, const uint8_t cell8[8], unsigned upto, uint8_t* buf, uint32_t cap, uint32_t* len,
                        char* path_out, unsigned* n_out);
+
+/* xr_resolve_home (xfer_rec.c) over the concatenated chain: walk the chunks in order, stop at the first whose pick is
+ * species-strong (species_written == nowdex), else take the first chunk with any match. On a hit buf holds THAT chunk,
+ * *len its length, path_out its path (>= GBSC_PATH_MAX, may be NULL), *n_out its number; returns the index there, else -1. */
+int xr_chain_resolve_home(uint64_t key, const GbEditMon* mon, int want_kind, uint16_t nowdex, uint8_t* buf, uint32_t cap,
+                          uint32_t* len, char* path_out, unsigned* n_out);
 
 /* THE one writer. Precondition: buf holds the LAST chunk (number last_n, a valid parsed file, *len its length).
  *  - old_cell8 != NULL: the entry with that cell key is superseded. One in the last file goes in the same write; one

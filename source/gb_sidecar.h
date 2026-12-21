@@ -274,13 +274,6 @@ int gbsc_find(const uint8_t* buf, uint32_t len, const GbEditMon* now, int start,
  * append lookup (S150-6, §11.6). -1 if none, or if the file does not validate. */
 int gbsc_find_by_key(const uint8_t* buf, uint32_t len, const uint8_t id8[8]);
 
-/* When the file is already at GBSC_MAX_ENTRIES and entry 0 (the OLDEST -- gbsc_add
- * always appends, gbsc_remove always compacts, so index 0 is always the oldest
- * surviving entry) is not itself XR_STATE_PENDING, evict it (gbsc_remove(buf, len, 0))
- * and return 0. Otherwise -1, refusing nothing else: a file whose oldest entry IS
- * pending is the one case §11.6 reserves the refusal for. */
-int gbsc_evict_oldest(uint8_t* buf, uint32_t* len);
-
 /* Set/clear entry `idx`'s `claimed` byte and rewrite its crc16 (the entry's own crc
  * covers bytes +0..+125, `claimed` included -- see the entry layout above). 0 on
  * success, -1 on a bad index or a file that does not validate; `buf` unchanged on

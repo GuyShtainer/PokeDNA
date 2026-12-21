@@ -45,6 +45,7 @@
 #include "bank_cell.h"      /* BACKLOG #150 S150-6: bc_is_native -- app_paste_gb_commit's G-H6 guard */
 #include "xfer_io.h"        /* BACKLOG #150 S150-6: xr_path_for_key/xr_path_for_name/xr_migrate_once */
 #include "xfer_heal.h"      /* BACKLOG #389: heal a ledger whose verified-write swap was interrupted (orphan .pds.tmp) */
+#include "xfer_chain.h"     /* B547: xr_ledger_store -- the one store/unlink rule for a chunked ledger */
 #include "xfer_rec.h"       /* BACKLOG #150 S150-6: xr_key_g3 -- the reroll re-key guard             */
 #include "xfer_view.h"      /* BACKLOG #150 S150-15: xv_has_original/xv_find_original -- GB ORIGINAL */
 #ifdef PDNA_DELTA
@@ -2429,9 +2430,7 @@ bool __attribute__((noinline)) app_xfer_promote(void) {
       return false;
     }
     rmbl_pause();
-    SfStatus cst = (gbsc_count(s_promote_buf, len) == 0)
-                     ? ((xh_unlink_ledger(path) == FR_OK) ? SF_OK : SF_ERR_WRITE)
-                     : sf_write_verified(path, s_promote_buf, len);
+    SfStatus cst = xr_ledger_store(path, s_promote_buf, len);   /* B547: an emptied non-last file stays as an 18 B file */
     rmbl_resume();
     if (cst != SF_OK) { log_line("xfer: promote: g3home consume failed for %s", path); return false; }
     app_xv_cache_invalidate();
@@ -2546,9 +2545,7 @@ void __attribute__((noinline)) app_xfer_pending_undo(void) {
     return;
   }
   rmbl_pause();
-  SfStatus wst;
-  if (gbsc_count(s_promote_buf, len) == 0) wst = (xh_unlink_ledger(path) == FR_OK) ? SF_OK : SF_ERR_WRITE;
-  else                                     wst = sf_write_verified(path, s_promote_buf, len);
+  SfStatus wst = xr_ledger_store(path, s_promote_buf, len);   /* B547 */
   rmbl_resume();
   if (wst != SF_OK) log_line("xfer: undo: rewrite failed for %s", path);
   app_xfer_pending_drop();
@@ -4910,15 +4907,9 @@ static bool app_paste_gb_commit(uint8_t* buf, uint32_t* len, const char* path, i
    * write), so a sidecar-bookkeeping failure is reported, not rolled back. */
   bool sidecar_ok = false;
   if (gbsc_remove(buf, len, idx) == 0) {
-    if (gbsc_count(buf, *len) == 0) {
-      rmbl_pause();
-      sidecar_ok = (xh_unlink_ledger(path) == FR_OK);
-      rmbl_resume();
-    } else {
-      rmbl_pause();
-      sidecar_ok = (sf_write_verified(path, buf, *len) == SF_OK);
-      rmbl_resume();
-    }
+    rmbl_pause();
+    sidecar_ok = (xr_ledger_store(path, buf, *len) == SF_OK);   /* B547: unlink only a chain's last emptied file */
+    rmbl_resume();
   }
   if (!sidecar_ok) {
     log_line("gen3: sidecar not updated after merge-paste (%s idx %d)", path, idx);
@@ -11473,13 +11464,14 @@ _Static_assert(sizeof(GbReconBuf) <= sizeof(g_entries),
  * (the legacy /sidecar one too). The rumble motor is paused around the renames (rmbl.h). */
 static void __attribute__((noinline)) app_ledger_heal(uint8_t* scratch) {
   if (!scratch) return;
-  int ro1 = 0, ro2 = 0;
+  int ro1 = 0, ro2 = 0, ro3 = 0;
   rmbl_pause();
   int n = xh_heal_dir(PDNA_XFER_DIR, scratch, GBSC_FILE_MAX, app_can_edit(), &ro1);
+  n += xh_heal_dir(PDNA_XFER_DIR "/more", scratch, GBSC_FILE_MAX, app_can_edit(), &ro3);   /* B547: chunk drafts */
   n += xh_heal_dir(PDNA_SIDECAR_DIR, scratch, GBSC_FILE_MAX, app_can_edit(), &ro2);
   rmbl_resume();
   if (n) app_xv_cache_invalidate();   /* BACKLOG #213: the ledger changed under the GB ORIGINAL cache */
-  if (ro1 + ro2) log_line("xfer: %d orphan ledger .tmp left (card read-only)", ro1 + ro2);
+  if (ro1 + ro2 + ro3) log_line("xfer: %d orphan ledger .tmp left (card read-only)", ro1 + ro2 + ro3);
 }
 
 /* Boot-time wrapper: the one place a stack scratch is taken (boot is shallow; the .su diff is in the lane report). */
@@ -12552,9 +12544,7 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     }
 
     rmbl_pause();
-    bool wok;
-    if (gbsc_count(rb->sidecar, len) == 0) wok = (xh_unlink_ledger(rb->path) == FR_OK);
-    else                                   wok = (sf_write_verified(rb->path, rb->sidecar, len) == SF_OK);
+    bool wok = (xr_ledger_store(rb->path, rb->sidecar, len) == SF_OK);   /* B547 */
     rmbl_resume();
     if (!wok) { log_line("xfer: reconcile: %s NOT updated after apply", rb->path); any_notupdated = true; failed += np_ok; }
     else promoted += np_ok;

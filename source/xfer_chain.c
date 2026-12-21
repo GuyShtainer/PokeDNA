@@ -3,6 +3,7 @@
 #include "xfer_chain.h"
 #include "xfer_io.h"
 #include "xfer_heal.h"
+#include "xfer_rec.h"     /* xr_resolve_home: the single-file pick rule */
 #include "pdna_app.h"      /* PDNA_XFER_DIR, app_can_edit */
 #include "log.h"
 #include "ff.h"
@@ -139,6 +140,40 @@ int xr_chain_find_cell(uint64_t key, const uint8_t cell8[8], unsigned upto, uint
     if (i >= 0) { *len = l; if (n_out) *n_out = n; return i; }
   }
   return -1;
+}
+
+/* one chunk's pick; *strong = its pick matches the mon's CURRENT species (xr_resolve_home's preferred kind) */
+static __attribute__((noinline)) int chunk_pick(const uint8_t* buf, uint32_t l, const GbEditMon* mon, int kind,
+                                                uint16_t nowdex, bool* strong) {
+  GbscEntry c;
+  int i = xr_resolve_home(buf, l, mon, kind, nowdex);
+  *strong = i >= 0 && gbsc_get(buf, l, i, &c) && c.species_written == nowdex;
+  return i;
+}
+
+int xr_chain_resolve_home(uint64_t key, const GbEditMon* mon, int want_kind, uint16_t nowdex, uint8_t* buf, uint32_t cap,
+                          uint32_t* len, char* path_out, unsigned* n_out) {
+  if (!mon || !buf || !len) return -1;
+  int weak_n = -1, win_n = -1, win_i = -1;
+  for (unsigned n = 0; n <= XR_CHAIN_MAX; n++) {
+    if (!xr_chunk_present(key, n)) break;
+    uint32_t l = 0;
+    if (xr_chunk_open(key, n, buf, cap, &l, 0) != SF_OK || gbsc_count(buf, l) < 0) continue;   /* corrupt: skipped */
+    bool strong = false;
+    int i = chunk_pick(buf, l, mon, want_kind, nowdex, &strong);
+    if (i < 0) continue;
+    if (strong) { win_n = (int)n; win_i = i; break; }   /* the first species-strong chunk wins */
+    if (weak_n < 0) weak_n = (int)n;                    /* else the first chunk with any match */
+  }
+  if (win_n < 0) win_n = weak_n;
+  if (win_n < 0) return -1;
+  uint32_t l = 0;                                       /* re-open the winner: buf holds it, path_out names it */
+  if (xr_chunk_open(key, (unsigned)win_n, buf, cap, &l, path_out) != SF_OK || gbsc_count(buf, l) < 0) return -1;
+  bool strong = false;
+  int i = (win_i >= 0) ? win_i : chunk_pick(buf, l, mon, want_kind, nowdex, &strong);
+  *len = l;
+  if (n_out) *n_out = (unsigned)win_n;
+  return i;
 }
 
 /* ---- the writer ---------------------------------------------------------------------- */
