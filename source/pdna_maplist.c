@@ -277,6 +277,7 @@ static void dlg_text(MlDlg* d, int kind, int shared, bool done) { dlg_text_ex(d,
 const char* ml_dlg_yes(const char* title, bool yesno) {
   if (!yesno) return PDNA_ML_DLG_OK;
   if (title && (!strcmp(title, PDNA_ML_DLG_CAUTION_T) || !strcmp(title, PDNA_ML_DLG_SURE_T))) return PDNA_ML_DLG_GIVE;
+  if (title && !strcmp(title, PDNA_ML_DLG_REL_T)) return PDNA_ML_DLG_REL_YES;
   return PDNA_ML_DLG_YES;
 }
 
@@ -316,6 +317,18 @@ static __attribute__((noinline)) bool ml_row_done(const MlOps* ops, void* ctx, i
   return !strcmp(state, PDNA_ML_S_TAKEN) || !strcmp(state, PDNA_ML_S_BEATEN) || !strcmp(state, PDNA_ML_S_HIDDEN);
 }
 
+/* B548-C: the RELATED FLAGS ask, right before the own flip. No offer (nl <= 0) = the own flip alone. B = only this row: the own flip still
+ * happens (the warning before it is the cancel). */
+static __attribute__((noinline)) void ml_rel_ask(const MlOps* ops, void* ctx, int list, int k, const MlPanelEnv* env) {
+  if (!ops->rel_text || !ops->rel_take) return;
+  MlDlg d;
+  memset(&d, 0, sizeof d);
+  d.nl = ops->rel_text(ctx, list, k, d.line, 4);
+  if (d.nl <= 0) { ops->rel_take(ctx, false); return; }
+  d.title = PDNA_ML_DLG_REL_T; d.yesno = true;
+  ops->rel_take(ctx, ml_ask(&d, env, ctx));
+}
+
 /* A on the k-th row of `list`. true = the flag was flipped (the caller repaints; nothing is re-opened). */
 static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
   const MlOps* ops = m->ops;
@@ -345,6 +358,7 @@ static bool ml_switch(MlScreen* m, int list, int k, const MlPanelEnv* env) {
     d2.line[0] = PDNA_ML_DLG_SURE_1; d2.line[1] = PDNA_ML_DLG_SURE_2; d2.line[2] = PDNA_ML_DLG_SURE_3;
     if (!ml_ask(&d2, env, ctx)) return false;
   }
+  ml_rel_ask(ops, ctx, list, k, env);
   if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }
   for (int l = 0; l < PDNA_ML_LISTS; l++) m->marked[l] = ops->marked(ctx, l);
   snd_ok();
@@ -518,7 +532,8 @@ static __attribute__((noinline)) void pnl_detail(const MlScreen* m, const MlPane
     name[0] = 0; place[0] = 0; state[0] = 0;
     m->ops->row_text(m->ctx, m->list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
     const int sk = pnl_swkind(m, k);
-    mlf_detail(d, m->list, sk, state, pnl_canedit(m), sk == ML_SW_GIFT_DAILY && m->ops->row_tree && m->ops->row_tree(m->ctx, m->list, k));
+    mlf_detail(d, m->list, sk, state, pnl_canedit(m), sk == ML_SW_GIFT_DAILY && m->ops->row_tree && m->ops->row_tree(m->ctx, m->list, k),
+               m->ops->row_battled && m->ops->row_battled(m->ctx, m->list, k));
   } else { d[0][0] = d[1][0] = d[2][0] = d[3][0] = 0; }
   for (int i = 0; i < 4; i++) pnl_put(env, m->ctx, 0, PDNA_A2_DETAIL0 + i, d[i], PDNA_A2_COLS, i == 3 ? MLF_C_AMBER : MLF_C_WHITE);
 }

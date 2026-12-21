@@ -3143,5 +3143,8 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_ML_REL_TM_CLEAR    "The TM is not removed"
 #define PDNA_ML_REL_ITEM_SET    "Item is not added."
 #define PDNA_ML_REL_ITEM_CLEAR  "Item is not removed."
+/* B548-C: the panel caption of a trainer whose flag means "battled" (Oak's Lab rival: the fight goes on win or lose); each <= MLF_COLS 16. */
+#define PDNA_A2_D_BATTLED       "battled."
+#define PDNA_A2_D_WON_LOST      "won or lost."
 
 #endif /* PDNA_LAYOUT_H */

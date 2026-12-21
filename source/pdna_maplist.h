@@ -61,6 +61,13 @@ typedef struct MlOps {
   int       (*count_kind)(void* ctx, int list, int kind);
   /* B513-R: is the k-th row of the open list a Gen-2 fruit tree (it reads as a daily gift, but its words say fruit); NULL = never. */
   bool      (*row_tree)(void* ctx, int list, int k);
+  /* B548-C: the related flags a flip of the k-th row also writes (Gen-1 story trainers). Fills up to `cap` dialog lines (the strings live in ctx)
+   * and returns how many; 0 = no offer. Called right before flip; may read the ROM (the op brackets it). NULL = never. */
+  int       (*rel_text)(void* ctx, int list, int k, const char** lines, int cap);
+  /* B548-C: the answer to that ask, called once before flip: all = A (the flip writes the related flags too), B = only this row. NULL = never. */
+  void      (*rel_take)(void* ctx, bool all);
+  /* B548-C: the row's flag means "battled", win or lose (Oak's Lab rival): the panel says "battled." instead of "beaten.". NULL = never. */
+  bool      (*row_battled)(void* ctx, int list, int k);
 } MlOps;
 
 /* B509: the eight tabs, one const table: Items, Hidden, Trainers, People, Pokemon, Trees+rocks, Dolls, Other. A tab is

@@ -167,7 +167,7 @@ const char* mlf_state(int list, int swkind, const char* state, int* col) {
   return w;
 }
 
-void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, bool can_edit, bool tree) {
+void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, bool can_edit, bool tree, bool battled) {
   const char* l0 = ""; const char* l1 = ""; const char* l2 = ""; const char* a = PDNA_A2_A_SWITCH;
   const bool done = eq(state, PDNA_ML_S_TAKEN) || eq(state, PDNA_ML_S_BEATEN) || eq(state, PDNA_ML_S_HIDDEN);
   if (swkind >= ML_SW_EXPLAIN_FROM) {
@@ -190,11 +190,13 @@ void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, 
                              a = done ? PDNA_A2_A_AGAIN : PDNA_A2_A_MARK; break;
       case ML_SW_WARN_OBJECT: l0 = PDNA_A2_D_STORY; l1 = PDNA_A2_D_ASKS; break;
       case ML_SW_WARN_TRAINER_READY:
-      case ML_SW_WARN_TRAINER_BEATEN: l0 = PDNA_A2_D_TRAINER; l1 = done ? PDNA_A2_D_BEATEN : PDNA_A2_D_READY; break;
+      case ML_SW_WARN_TRAINER_BEATEN: l0 = PDNA_A2_D_TRAINER; l1 = done ? PDNA_A2_D_BEATEN : PDNA_A2_D_READY;
+                                      if (done && battled) { l1 = PDNA_A2_D_BATTLED; l2 = PDNA_A2_D_WON_LOST; } break;
       default:
         if (list == ML_LIST_ITEMS)       { l0 = PDNA_A2_D_ITEM;   l1 = done ? PDNA_A2_D_PICKED : PDNA_A2_D_GROUND; }
         else if (list == ML_LIST_HIDDEN) { l0 = PDNA_A2_D_HIDDEN; l1 = done ? PDNA_A2_D_PICKED : PDNA_A2_D_GROUND; }
-        else if (list == ML_LIST_TRAINERS) { l0 = PDNA_A2_D_TRAINER; l1 = done ? PDNA_A2_D_BEATEN : PDNA_A2_D_READY; }
+        else if (list == ML_LIST_TRAINERS) { l0 = PDNA_A2_D_TRAINER; l1 = done ? PDNA_A2_D_BEATEN : PDNA_A2_D_READY;
+                                           if (done && battled) { l1 = PDNA_A2_D_BATTLED; l2 = PDNA_A2_D_WON_LOST; } }
         else                             { l0 = PDNA_A2_D_PERSON;  l1 = done ? PDNA_A2_D_HIDDEN_NOW : PDNA_A2_D_SHOWN; }
         break;
     }

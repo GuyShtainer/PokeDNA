@@ -40,6 +40,6 @@ int mlf_name_cells(char* out, int cap, const char* name, int ord, int field, int
 const char* mlf_state(int list, int swkind, const char* state, int* col);
 /* The four detail lines under the rows and the colour of the last one (the amber "A=..." line). `can_edit` false: every A word reads
  * "A=read-only" on a row that would switch; explain-only rows keep "A=explain". `tree` (B513-R): a GIFT_DAILY row that is a Gen-2 fruit tree reads Fruit tree / picked today | has fruit. */
-void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, bool can_edit, bool tree);
+void mlf_detail(char out[4][MLF_LINE], int list, int swkind, const char* state, bool can_edit, bool tree, bool battled);
 
 #endif

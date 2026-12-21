@@ -136,34 +136,43 @@ int main(void) {
     for (int sk = 0; sk <= ML_SW_NO_GIFT; sk++)
       for (unsigned i = 0; i < sizeof k_states / sizeof k_states[0]; i++)
         for (int ce = 0; ce < 2; ce++) {
-          mlf_detail(d, list, sk, k_states[i], ce != 0, false);
+          mlf_detail(d, list, sk, k_states[i], ce != 0, false, false);
           for (int l = 0; l < 4; l++) CHECK((int)strlen(d[l]) <= PDNA_A2_COLS, "detail list %d kind %d line %d is %d wide: '%s'", list, sk, l, (int)strlen(d[l]), d[l]);
-          mlf_detail(d, list, sk, k_states[i], ce != 0, true);
+          mlf_detail(d, list, sk, k_states[i], ce != 0, true, false);
           for (int l = 0; l < 4; l++) CHECK((int)strlen(d[l]) <= PDNA_A2_COLS, "detail list %d kind %d line %d is %d wide: '%s'", list, sk, l, (int)strlen(d[l]), d[l]);
           CHECK(!strncmp(d[3], "A=", 2), "detail list %d kind %d: the A word is '%s'", list, sk, d[3]);
         }
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true, false, false);
   CHECK(!strcmp(d[0], "Daily gift:") && !strcmp(d[1], "given today.") && !strcmp(d[3], "A=give again"), "daily given: %s / %s / %s", d[0], d[1], d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, false, false);
   CHECK(!strcmp(d[1], "ready to give.") && !strcmp(d[3], "A=mark given"), "daily ready: %s / %s", d[1], d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, true, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, true, false, false);
   CHECK(!strcmp(d[0], "Always here:") && !strcmp(d[1], "no switch.") && !strcmp(d[3], "A=explain"), "fixed: %s / %s / %s", d[0], d[1], d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, false, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, false, false, false);
   CHECK(!strcmp(d[3], "A=read-only"), "a read-only cart says A=read-only: %s", d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, false, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_FIXED, PDNA_ML_S_SHOWN, false, false, false);
   CHECK(!strcmp(d[3], "A=explain"), "an explain row stays A=explain on a read-only cart: %s", d[3]);
-  mlf_detail(d, ML_LIST_ITEMS, ML_SW_FREE, PDNA_ML_S_HERE, true, false);
+  mlf_detail(d, ML_LIST_ITEMS, ML_SW_FREE, PDNA_ML_S_HERE, true, false, false);
   CHECK(!strcmp(d[0], "Item:") && !strcmp(d[1], "on the ground.") && !strcmp(d[3], "A=switch"), "item here: %s / %s / %s", d[0], d[1], d[3]);
+  /* B548-C: a trainer whose flag means "battled" (Oak's Lab rival): done reads battled./won or lost., ready is unchanged */
+  mlf_detail(d, ML_LIST_TRAINERS, ML_SW_WARN_TRAINER_BEATEN, PDNA_ML_S_BEATEN, true, false, true);
+  CHECK(!strcmp(d[0], "Trainer:") && !strcmp(d[1], "battled.") && !strcmp(d[2], "won or lost."), "battled done: %s / %s / %s", d[0], d[1], d[2]);
+  mlf_detail(d, ML_LIST_TRAINERS, ML_SW_WARN_TRAINER_READY, PDNA_ML_S_READY, true, false, true);
+  CHECK(!strcmp(d[1], "ready to battle.") && !d[2][0], "battled not done: %s / '%s'", d[1], d[2]);
+  mlf_detail(d, ML_LIST_TRAINERS, ML_SW_FREE, PDNA_ML_S_BEATEN, true, false, true);
+  CHECK(!strcmp(d[1], "battled."), "battled on the plain trainers branch: %s", d[1]);
+  mlf_detail(d, ML_LIST_TRAINERS, ML_SW_WARN_TRAINER_BEATEN, PDNA_ML_S_BEATEN, true, false, false);
+  CHECK(!strcmp(d[1], "beaten.") && !d[2][0], "not battled stays beaten: %s", d[1]);
   /* B513-R: a fruit tree row (tree = true) has its own words; a person row (tree = false) is unchanged */
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true, true);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_TAKEN, true, true, false);
   CHECK(!strcmp(d[0], "Fruit tree:") && !strcmp(d[1], "picked today.") && !strcmp(d[3], "A=fruit again"), "tree picked: %s / %s / %s", d[0], d[1], d[3]);
   CHECK(!strcmp(d[2], "Grow back daily.") && (int)strlen(d[2]) <= PDNA_A2_COLS, "B526 tree help line: '%s'", d[2]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, true);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, true, false);
   CHECK(!strcmp(d[0], "Fruit tree:") && !strcmp(d[1], "has fruit.") && !strcmp(d[3], "A=mark picked"), "tree ready: %s / %s / %s", d[0], d[1], d[3]);
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, false);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_GIFT_DAILY, PDNA_ML_S_READY, true, false, false);
   CHECK(d[2][0] == 0 && !strcmp(d[0], "Daily gift:"), "B526: a non-tree daily gift (Berry Master) keeps Daily gift wording, no help line: '%s' '%s'", d[0], d[2]);
   CHECK(!strcmp(PDNA_ML_DLG_TREE_1, "Berries grow back daily.") && !strcmp(PDNA_ML_DLG_DAILY_1, "This person gives one"), "B526: tree dialog says Berries grow back daily; the person dialog is unchanged");
-  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, true, true);
+  mlf_detail(d, ML_LIST_PEOPLE, ML_SW_WARN_PEOPLE, PDNA_ML_S_SHOWN, true, true, false);
   CHECK(!strcmp(d[0], "Person:"), "tree=true changes only a GIFT_DAILY row: %s", d[0]);
   /* the legend: 30 columns, every key token, both lines */
   const char* leg1[] = { PDNA_A2_LEG1_A, PDNA_A2_LEG1_A_W, PDNA_A2_LEG1_B, PDNA_A2_LEG1_B_W, PDNA_A2_LEG1_S, PDNA_A2_LEG1_S_W };
