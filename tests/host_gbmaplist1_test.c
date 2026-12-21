@@ -6,7 +6,7 @@
  * Besides the corpus: patched copies of the dump (a trainer script unlocated, the hidden shape broken), the row
  * region bits, an independent brute-force recount of `shared`, the overflow guard and the layout guards.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist1_test.c source/gb_maplist1.c source/rom_gbmap.c source/obj_group.c source/obj_role.c \
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist1_test.c source/gb_maplist1.c source/gb_rel1.c source/gb_flags_rw.c source/rom_gbmap.c source/obj_group.c source/obj_role.c \
  *      source/gb_bag.c source/gb_item_names.c source/gb_fields.c source/gb_session.c source/gb_edit.c \
  *      source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c \
  *      source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c \
