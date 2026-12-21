@@ -598,12 +598,12 @@ static void test_toggles(const Want* w, Mem* m) {
       m->buf[lo + 3] = 0xF0;                                                                    /* D5: an id past the toggle table */
       chk(who, "toggles (D5): a hide id >= ntog refuses the whole offer", (tog_call(m, &tn, 235, 2, out, &n, &ret), !ret && n == 0));
       memcpy(m->buf, orig, m->len);
-      { /* D6: the list copied (plus 64 - len bytes of 0x01, no FF in its first 64 B) into a zero run of the same bank; the loop's `ld hl` follows it */
+      { /* D6: the list copied (plus 0x01 up to byte 70, then an FF: none in the first 64 B) into a zero run of the same bank; the loop's `ld hl` follows it */
         uint32_t bk = (lo / GB_BANK_BYTES) * GB_BANK_BYTES, z = 0, run = 0, at = 0;
-        for (uint32_t i = 0; i < GB_BANK_BYTES; i++) { run = m->buf[bk + i] == 0 ? run + 1u : 0u; if (run == 64u) { at = bk + i - 63u; z = 1; break; } }
-        chk(who, "toggles (D6): a 64-byte zero run in the list's bank to hold the patched copy", z == 1);
+        for (uint32_t i = 0; i < GB_BANK_BYTES; i++) { run = m->buf[bk + i] == 0 ? run + 1u : 0u; if (run == 80u) { at = bk + i - 79u; z = 1; break; } }
+        chk(who, "toggles (D6): an 80-byte zero run in the list's bank to hold the patched copy", z == 1);
         if (z) {
-          memcpy(m->buf + at, orig + lo, len); memset(m->buf + at + len, 0x01, 64u - len);
+          memcpy(m->buf + at, orig + lo, len); memset(m->buf + at + len, 0x01, 70u - len); m->buf[at + 70] = 0xFFu;
           uint32_t na = 0x4000u + (at - bk); m->buf[ld + 1] = (uint8_t)na; m->buf[ld + 2] = (uint8_t)(na >> 8);
           (void)tog_call(m, &tn, 235, 2, out, &n, &ret);
           chk(who, "toggles (D6): a list with no FF within 64 B refuses (no overrun)", !ret && n == 0);
