@@ -379,6 +379,13 @@ uint8_t* gb12_arena_tail(uint32_t need);
  * falls through to the SD file. */
 bool gb12_rom_want(GbSession* s, GbRomTitleWant* out);
 
+/* B542b: the Gen-1 map's per-save game answer (kept in the transfer's /PokeDNA/xfer/<16hex>.og). get: 1/2/3 = the game, 0 =
+ * "I don't know", -1 = never asked. set: cache always, the file only when app_can_edit(). pick: the four-row picker
+ * (RED/BLUE/YELLOW/I DON'T KNOW), starting on `cur` or the file name's game; 0..3, or -1 on B. */
+int  gb12_game_get(void);
+bool gb12_game_set(uint8_t v);
+int  gb12_pick_gen1_game(int cur);
+
 /* Give the slice back (U2b review item 0b). Safe to call even when nothing was
  * ever lent this visit -- a plain no-op, same posture as app_arena_release()
  * on an arena that was never acquired. Call this on EVERY exit path out of a

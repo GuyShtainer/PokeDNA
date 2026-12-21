@@ -13,7 +13,8 @@ typedef enum {
   GBRT_RED_BLUE = 0,   /* Gen 1, any save the Yellow detector does not call Yellow (Red and Blue share their tables) */
   GBRT_YELLOW,         /* Gen 1, a save the Yellow detector recognises */
   GBRT_GOLD_SILVER,    /* Gen 2, Gold or Silver */
-  GBRT_CRYSTAL         /* Gen 2, Crystal */
+  GBRT_CRYSTAL,        /* Gen 2, Crystal */
+  GBRT_GEN1_ANY        /* B542b: Gen 1, the player has not said which game (matches nothing; every Gen-1 ROM is view-only) */
 } GbRomTitleWant;
 
 typedef bool (*GbRomTitleRead)(void* ctx, uint32_t off, void* dst, uint32_t len);
@@ -27,6 +28,10 @@ enum { GB1RC_NONE = 0, GB1RC_WRONG, GB1RC_RO, GB1RC_OK };
 
 /* Classify the ROM behind `read` for a Gen-1 `want` (GBRT_RED_BLUE or GBRT_YELLOW; any other want = WRONG). */
 int gb_romtitle_gen1_class(GbRomTitleRead read, void* ctx, GbRomTitleWant want);
+
+/* B542b: the game a save's BASE file name suggests (after the last '/', case-insensitive): "yellow" 3, "blue" 2,
+ * "red" 1, else 0. Values equal BC_ORIGIN_YELLOW/BLUE/RED. */
+int gb_game_from_name(const char* path);
 
 /* Arm order: OK fused > OK SD > RO fused > RO SD > WRONG (fused first) > NONE. Returns the winning class and sets
  * *use_fused to the arm that holds it (false when NONE). */

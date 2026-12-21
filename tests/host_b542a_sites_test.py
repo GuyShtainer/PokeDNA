@@ -46,7 +46,7 @@ def main():
     tr = strip((SRC / "gb_romtitle.c").read_text())
     o = squash(body("gbmap_rom_open", t))
     check("scls = gb_romtitle_gen1_class(gbmap_rom_read, r, want)" in o, "(a) the SD arm is classified, never served untitled")
-    check("fcls = gb_romtitle_gen1_class(fused_gb_slice_read, &t, want)" in o, "the fused arm is classified")
+    check("fcls = gb_romtitle_gen1_class(fused_gb_slice_read, &t, fwant)" in o, "the fused arm is classified")
     x = squash(body("gbmap_xbuild", t))
     check("if (cls == GB1RC_OK) {" in x and "GB1RC_NONE" not in x and "GB1RC_WRONG" not in x, "(b,f) gbmap_xbuild proceeds only on == GB1RC_OK")
     v = squash(body("gbmap1_view", t))
@@ -62,9 +62,9 @@ def main():
     check("if (cls == GB1RC_OK || cls == GB1RC_RO) {" in l, "(e) gbmap1_lists runs on OK or RO only")
     check("gbmaplist1_run(s, can_edit && cls == GB1RC_OK," in l, "(h) gbmap1_lists passes can_edit only on OK")
     g = squash(body("pdna_gbmap_gen1", t))
-    check("pick.ro_rom ? PDNA_GBMAP1_RO_ROM_WHY" in g, "the deny body for a RO ROM is PDNA_GBMAP1_RO_ROM_WHY")
+    check("pick.ro_rom ? (gbmap1_unset(s) ? PDNA_GBMAP1_RO_UNSET_WHY : PDNA_GBMAP1_RO_ROM_WHY)" in g, "the deny body for a RO ROM is PDNA_GBMAP1_RO_ROM_WHY")
     i = squash(body("gbmap1_info", t))
-    check("out->err = PDNA_GBMAP1_INFO_WRONG" in i and "out->note = PDNA_GBMAP1_RO_NOTE" in i,
+    check("out->err = PDNA_GBMAP1_INFO_WRONG" in i and "out->note = gbmap1_unset(s) ? PDNA_GBMAP1_INFO_UNSET : PDNA_GBMAP1_RO_NOTE" in i,
           "gbmap1_info: WRONG sets err, RO sets the note")
     lay = (SRC / "pdna_layout.h").read_text()
     mm = re.search(r'#define PDNA_GBMAP1_INFO_WRONG "([^"]*)"', lay)

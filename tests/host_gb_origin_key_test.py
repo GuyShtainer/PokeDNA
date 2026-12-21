@@ -277,6 +277,13 @@ def main() -> int:
     check(decide(GB_GEN2, fp_a, wrong_gen_file) == "REASK",
           "a stored answer that doesn't belong to this generation must re-ask even if the fingerprint matches")
 
+    # Scenario 7 (B542b): a Gen-1 "I don't know" answer (byte 0 == 0, right fingerprint) is stored by the map, and the
+    # transfer must treat it as never asked: re-prompt and overwrite it with a real answer.
+    check(decide(GB_GEN1, fp_a, encode_og(BC_ORIGIN_UNKNOWN, fp_a)) == "REASK",
+          "Gen-1 byte 0 == 0 (the map's 'I don't know') must make the transfer re-prompt")
+    check(decide(GB_GEN1, fp_a, encode_og(BC_ORIGIN_RED, fp_a)) == "ANSWERED",
+          "Gen-1 answered with RED by the map is never re-asked by the transfer")
+
     if FAILS:
         print(f"host_gb_origin_key_test: {len(FAILS)} FAIL(s)")
         for f in FAILS:
