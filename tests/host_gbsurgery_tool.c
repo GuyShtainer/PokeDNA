@@ -31,6 +31,7 @@
  *      source/gb_boxnames.c \
  *      source/gb_flags.c \
  *      source/gb_flags_rw.c \
+ *      source/gb_rel1.c \
  *      source/gb_hof.c \
  *      source/gb_dex.c \
  *      source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gen3_to_gb.c \
@@ -166,6 +167,7 @@
 #include "gb_boxnames.h"
 #include "gb_flags.h"      /* BACKLOG #88: --op flagset/counter */
 #include "gb_flags_rw.h"
+#include "gb_rel1.h"      /* B548-C: --op relflip */
 #include "gb_hof.h"
 #include "gb_dex.h"
 /* BACKLOG #211: --op paste80, the Gen-3 -> Game Boy PASTE path (gen3_to_gb_fixed +
@@ -312,6 +314,9 @@ static void usage(const char* prog) {
     "                               toggles and raw browser both call.\n"
     "  --op mapscript INDEX VALUE   B548-C1 retail-gate case: gbfl_put_u8_in over one byte of the Gen-1 map-script\n"
     "                              state region (200 B at 0x289C), the lists' FS_STATE flip\n"
+    "  --op relflip MAP OBJ 0|1     B548-C retail-gate case (write-shape proof only; selection proven in host tests, needs --rom):\n"
+    "                               the story trainer OBJ of MAP flipped to un-beat (0) or beat (1) with its related\n"
+    "                               flags, via rgm1x_related + gbrel1_apply -- the lists' flip write, Gen 1 only.\n"
     "  --op flagin REGION INDEX 0|1 P472-M2-B retail-gate case: gbfl_set_in over one bit of a\n"
     "                               Gen-1 flag region -- evt (event flags), tog (toggle-object\n"
     "                               flags, INDEX = the toggle id) or hid (hidden-item flags) --\n"
@@ -373,6 +378,7 @@ static int parse_args(int argc, char** argv, const char** in, const char** out,
     {"gender", 1},     /* BACKLOG #96 Kris: GBF_GENDER 0|1, Crystal only */
     {"flagset", 2},    /* BACKLOG #88: INDEX 0|1, via gbfl_set (gb_flags_rw.h) */
     {"flagin", 3},     /* P472-M2-B: REGION INDEX 0|1, via gbfl_set_in (evt|tog|hid), Gen 1 only */
+    {"relflip", 3},    /* B548-C: MAP OBJ 0|1, own bit + gbrel1_apply, Gen 1 only, needs --rom */
     {"mapscript", 2},  /* B548-C1: INDEX VALUE, via gbfl_put_u8_in over GBF_G1_MAP_SCRIPTS, Gen 1 only */
     {"counter", 2},    /* BACKLOG #88: FIELD(safari|lucky) VALUE */
     {"hofclear", 0},   /* BACKLOG #89: gbh_clear() -- erase every Hall of Fame team + count */
@@ -1702,6 +1708,49 @@ static int do_flagin(GbSession* s, const char* region_tok, const char* idx_tok, 
   return 0;
 }
 
+/* B548-C: write-shape proof only; selection is proven in host_gbmaplist1_test. The lists' story-trainer flip: the row's own
+ * event bit, then every related flag (gbrel1_apply, all or nothing), through the very functions the lists call. */
+static int do_relflip(GbSession* s, const char* map_tok, const char* obj_tok, const char* val_tok) {
+  static const GbField fld[7] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS,
+                                  GBF_G1_MAP_SCRIPTS, GBF_BADGES, GBF_G1_BEAT_GYM };
+  static const uint16_t base[7] = { 0, 2560, 2816, 2928, 2944, 3144, 3152 };
+  static uint8_t xmask[395];
+  if (s->gen != GB_GEN1) return refuse("relflip is Gen 1 only");
+  int map = resolve_uint(map_tok, "relflip map");
+  int obj = resolve_uint(obj_tok, "relflip object");
+  int val = resolve_uint(val_tok, "relflip value");
+  if (map < 0 || obj < 0 || val < 0) return 2;
+  if (map > 255 || obj > 255 || (val != 0 && val != 1)) { fprintf(stderr, "relflip MAP 0..255 OBJ 0..255 VALUE 0|1\n"); return 2; }
+  if (!g_rom_path) { fprintf(stderr, "--op relflip needs --rom PATH\n"); return 2; }
+  FILE* rf = fopen(g_rom_path, "rb");
+  if (!rf) return refuse("cannot open --rom file");
+  if (fseek(rf, 0, SEEK_END) != 0) { fclose(rf); return refuse("cannot seek --rom file"); }
+  long rsz = ftell(rf);
+  if (rsz <= 0) { fclose(rf); return refuse("empty --rom file"); }
+  rewind(rf);
+  static RomGbMap1 g;
+  static RomGbMap1X x;
+  static GbRel1 ent[GBREL1_CAP];
+  uint8_t buf[80], tid = 0, story = 0, n = 0;
+  uint16_t flag = 0, at = 0;
+  GbMap1Header hdr;
+  GbRel1Info info;
+  bool ok = rgm1_open(&g, tool_rom_read, rf, (uint32_t)rsz, g_romscratch, sizeof g_romscratch) &&
+            rgm1x_open(&x, &g, g_romscratch, sizeof g_romscratch) && rgm1_header(&g, (uint8_t)map, &hdr) &&
+            rgm1_object_text(&g, &hdr, (uint8_t)obj, &tid) && rgm1x_script_trainer(&x, &hdr, tid, &flag, &story, &at) &&
+            rgm1x_related(&x, &hdr, at, flag, buf, ent, GBREL1_CAP, &n, &info);
+  fclose(rf);
+  if (!ok) return refuse("relflip: no story trainer / related list at that map object");
+  GbGame game = gbt_game(s);
+  GbsStatus st = gbfl_set_in(s, game, GBF_EVENT_FLAGS_BASE, flag, val != 0);
+  if (st != GBS_OK) return refuse(gbs_status_text(st));
+  if (!gbrel1_apply(s, game, fld, base, 7u, xmask, (uint32_t)sizeof xmask * 8u, ent, n, val != 0)) return refuse("relflip: gbrel1_apply refused");
+  printf("RELFLIP map %d obj %d own event %u -> %d, %u related entries\n", map, obj, (unsigned)flag, val, (unsigned)n);
+  GbsStatus fs = gbs_finish(s);
+  if (fs != GBS_OK) return refuse(gbs_status_text(fs));
+  return 0;
+}
+
 /* B548-C1: the lists' FS_STATE flip writes one byte of the 200 B map-script state region (gbfl_put_u8_in). */
 static int do_mapscript(GbSession* s, const char* idx_tok, const char* val_tok) {
   if (s->gen != GB_GEN1) return refuse("mapscript is Gen 1 only");
@@ -1928,6 +1977,9 @@ static int apply_op(GbSession* s, const Op* o) {
   }
   if (!strcmp(o->kind, "flagin")) {
     return do_flagin(s, o->a[0], o->a[1], o->a[2]);
+  }
+  if (!strcmp(o->kind, "relflip")) {
+    return do_relflip(s, o->a[0], o->a[1], o->a[2]);
   }
   if (!strcmp(o->kind, "mapscript")) {
     return do_mapscript(s, o->a[0], o->a[1]);

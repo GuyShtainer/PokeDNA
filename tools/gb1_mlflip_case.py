@@ -91,6 +91,7 @@ def run_mlflip1_case(name, info, rom, sav, work, binary, python, vendor, tally) 
     tally.record(CASE, ok, " | ".join(r[1] for r in res) + f" | frames differ={differ}")
     run_mlflip1_ssanne(name, info, rom, sav, work, binary, python, vendor, tally)
     run_mlflip1_brock(name, info, rom, sav, work, binary, python, vendor, tally)
+    run_mlflip1_blaine_rel(name, info, rom, sav, work, binary, python, vendor, tally)
 
 
 CASE_B = "mlflip1 (B533, EVENT_BEAT_BROCK)"
@@ -194,4 +195,41 @@ def run_mlflip1_ssanne(name, info, rom, sav, work, binary, python, vendor, tally
           and raw[off] == 0 and ck_ok and rc == 0 and got == SSANNE_VAL)
     tally.record(CASE_S, ok, f"state byte {SSANNE_IDX} (file {off:#x}) 0 -> {SSANNE_VAL}: changed={[hex(i) for i in diff]} "
                  f"checksum valid={ck_ok} | boot wSSAnne2FCurScript={got} (want {SSANNE_VAL})"
+                 + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))
+
+
+CASE_R = "mlflip1_blaine_rel (B548-C, related flags)"
+BLAINE_MAP, BLAINE_OBJ = 166, 0        # Cinnabar Gym; Blaine = object 0, own event 665 (write-shape proof only)
+BLAINE_BADGE_WRAM = 0xD356             # wObtainedBadges (Red.sav's 0x2602)
+
+
+def run_mlflip1_blaine_rel(name, info, rom, sav, work, binary, python, vendor, tally) -> None:
+    """B548-C: un-beat Blaine with his related flags (the lists' flip write): the SRAM diff is exactly events 664-672 cleared,
+    badge bit 6, gym bit 6 and the checksum; a Continue boot reads wObtainedBadges bit 6 = 0."""
+    if info["gen"] != 1 or name != "red":
+        tally.skip_case(CASE_R, "Red only (the plan's pinned game)")
+        return
+    base = g.SAV_FLAGS_FILE_BASE[name]
+    raw = sav.read_bytes()
+    edited = work / "mlflip1r.sav"
+    rc, _o, err = g.run_surgery(binary, sav, edited, [["relflip", str(BLAINE_MAP), str(BLAINE_OBJ), "0"]], rom=rom)
+    if rc != 0:
+        tally.record(CASE_R, False, f"surgery refused: {err.strip()}")
+        return
+    new = edited.read_bytes()
+    diff = [i for i in range(len(raw)) if raw[i] != new[i]]
+    ev0, ev1 = base + 664 // 8, base + 672 // 8
+    vac = raw[ev0] == 0 and raw[ev1] & 1 == 0
+    ok_ev = raw[ev0] == 0xFF and raw[ev1] & 1 == 1 and new[ev0] == 0 and new[ev1] & 1 == 0
+    ok_badge = (raw[0x2602] ^ new[0x2602]) == 0x40 and not new[0x2602] & 0x40
+    ok_gym = (raw[0x29D6] ^ new[0x29D6]) == 0x40 and not new[0x29D6] & 0x40
+    exact = sorted(diff) == sorted([ev0, ev1, 0x2602, 0x29D6, G1_CKSUM_OFF])
+    ck_ok = new[G1_CKSUM_OFF] == _g1_checksum(new)
+    rc, rep, _o, e = g.boot(python, rom, edited, work / "mlflip1r", vendor, work / "mlflip1r.json",
+                            extra_args=["--expect", "accept", "--read-mem", f"{BLAINE_BADGE_WRAM:#06x}:1"])
+    h = (rep.get("mem") or {}).get(f"{BLAINE_BADGE_WRAM:#06x}")
+    got = None if not isinstance(h, str) else (int(h, 16) >> 6) & 1
+    ok = (len(new) == len(raw) and not vac and ok_ev and ok_badge and ok_gym and exact and ck_ok and rc == 0 and got == 0)
+    tally.record(CASE_R, ok, f"changed={[hex(i) for i in diff]} events664-672 cleared={ok_ev} badge6={ok_badge} gym6={ok_gym} "
+                 f"only-those={exact} checksum valid={ck_ok} | boot wObtainedBadges bit6={got} (want 0)"
                  + ("" if rc == 0 else " | stderr: " + g.stderr_tail(e)))

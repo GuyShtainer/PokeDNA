@@ -105,7 +105,7 @@ SURGERY_SRCS = [
     # BACKLOG #85/#86/#90/#94: --op daycare/clock/fly/boxname's own dependencies.
     "source/gb_daycare.c", "source/gb_clock.c", "source/gb_fly.c", "source/gb_boxnames.c",
     # BACKLOG #88: --op flagset/counter's own dependencies.
-    "source/gb_flags.c", "source/gb_flags_rw.c",
+    "source/gb_flags.c", "source/gb_flags_rw.c", "source/gb_rel1.c",   # B548-C: --op relflip
     # BACKLOG #89: --op hofclear/hofcount's own dependency.
     "source/gb_hof.c",
     # BACKLOG #87 item 6: --op dexset's own dependency (gb_dex.h's owned/seen core).
