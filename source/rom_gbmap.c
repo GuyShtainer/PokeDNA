@@ -1089,7 +1089,7 @@ _Static_assert(sizeof P_PREDEF / sizeof P_PREDEF[0] == sizeof P_GIVE_I / sizeof 
 /* Which predef ids are object-toggle routines. The predef table (id * 3 B: bank, address) is read through the loader's
  * own code after Predef's `ld a,BANK; call`. A body `ld hl,flags; ld a,[wcc4d]; ld c,a; ld b,0/1; call; jp` whose flag
  * array is clear of the event array can never reach an event byte (it writes hl + c/8, c <= 255). Bit (id - 0x10) of the result. */
-static __attribute__((noinline)) uint16_t gv_toggles(const RomGbMap1X* x, uint8_t* s, uint16_t predef, uint8_t* hide, uint16_t* togi) {
+static __attribute__((noinline)) uint16_t gv_toggles(const RomGbMap1X* x, uint8_t* s, uint16_t predef, uint8_t* hide, uint16_t* togi, uint16_t* show) {
   uint32_t nhide = 0;
   if (!rdx(x, predef, s, 19) || s[9] != 0x3Eu || s[16] != 0xCDu) return 0;
   uint32_t bank = s[10];
@@ -1107,6 +1107,7 @@ static __attribute__((noinline)) uint16_t gv_toggles(const RomGbMap1X* x, uint8_
     if (s[0] == 0x21 && s[3] == 0xFA && s[6] == 0x4F && s[7] == 0x06 && s[8] <= 1u && s[9] == 0xCD && s[12] == 0xC3 &&
         ((uint32_t)hl + 32u <= x->wevent || hl >= (uint32_t)x->wevent + ROM_GBMAP1_EVENT_BITS / 8u))
     { res |= (uint16_t)(1u << (id - 0x10u));
+      if (s[8] == 0u) *show |= (uint16_t)(1u << (id - 0x10u));                      /* B548-D: ld b,0 = clear = shown */
       if (s[8] == 1u) { nhide++; *hide = (uint8_t)id; *togi = rd16(s + 4); } }   /* B548-B: ld b,1 = set = hidden */
   }
   if (nhide != 1u) { *hide = 0; *togi = 0; }
@@ -1134,7 +1135,8 @@ bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, GbGi
   out->mon  = hits_m == 1u ? (uint16_t)at_m : 0xFFFFu;
   out->predef = hits_p == 1u ? (uint16_t)at_p : 0xFFFFu;
   out->hide = 0; out->togi = 0;
-  out->toggles = hits_p == 1u ? gv_toggles(x, scratch, out->predef, &out->hide, &out->togi) : 0u;
+  out->show = 0;
+  out->toggles = hits_p == 1u ? gv_toggles(x, scratch, out->predef, &out->hide, &out->togi, &out->show) : 0u;
   return true;
 }
 
@@ -1151,7 +1153,8 @@ bool rgm1x_give_locate(const RomGbMap1X* x, uint8_t* scratch, uint32_t len, GbGi
 #define MS_ENGAGE_SPAN 90u
 typedef struct { uint16_t ev; uint8_t nxt, fl; } MsEnt;                 /* ev 0xFFFF = none, nxt 0xFF = none */
 typedef struct { uint8_t bank; uint16_t addr; } MsCall;
-typedef struct { const GbMsLoc* loc; uint32_t bank; uint16_t cs, sp; uint8_t own, n; } MsCtx;   /* own = the trainer's toggle id */
+typedef struct MsCol MsCol;                                              /* B548-D: collect mode, NULL during the scan */
+typedef struct { const GbMsLoc* loc; uint32_t bank; uint16_t cs, sp; uint8_t own, n; MsCol* col; } MsCtx;   /* own = the trainer's toggle id */
 
 /* B548-B wCurOpponent: the WRAM target of `3E v EA lo hi` (v in 0xC9..0xF7: a trainer class) that sits within 60 B of an engage
  * prologue, most often; the top count must be more than twice the runner-up. Streams the ROM in order, so no window is wider than 64 B. */
@@ -1201,10 +1204,17 @@ static uint16_t ms_find_copp(const RomGbMap1X* x, uint8_t* buf) {
 
 bool rgm1x_ms_locate(const RomGbMap1X* x, uint8_t* scratch, const GbGive1* gv, GbMsLoc* out) {
   if (!x || !x->ok || !scratch || !gv || !out) return false;
-  out->ok = 0u; out->copp = 0u; out->togi = gv->togi; out->predef = gv->predef; out->hide = gv->hide;
+  out->ok = 0u; out->copp = 0u; out->togi = gv->togi; out->predef = gv->predef; out->hide = gv->hide; out->show = gv->show; out->ntog = 0u;
   if (gv->predef == 0xFFFFu || gv->hide == 0u || gv->togi == 0u) return true;
   out->copp = ms_find_copp(x, scratch);
   out->ok = (uint8_t)(out->copp != 0u);
+  if (out->ok) {                                        /* B548-D: the toggle table's entry count = the index of its FF entry (0 = no FF in 255 = closed) */
+    for (uint32_t i = 0; i < 255u; i++) {
+      uint8_t m = 0;
+      if (!rdx(x, x->toggle_off + i * 3u, &m, 1)) break;
+      if (m == 0xFFu) { out->ntog = (uint8_t)i; break; }
+    }
+  }
   return true;
 }
 
@@ -1265,6 +1275,50 @@ static void ms_note(const RomGbMap1X* x, const MsCtx* c, uint32_t bank, const ui
     { calls[*nc].bank = q[1]; calls[*nc].addr = rd16(q + 3); (*nc)++; }
 }
 
+/* B548-D collect mode: the toggles the walk's instructions write. out[0..n) = {TOG, on, id}; bad = a refusal (everything is dropped). */
+struct MsCol { GbRel1* out; uint8_t cap, n, bad; };
+
+/* One toggle t with value on (1 = hidden, 0 = shown): dedup; the same id with the other value, an id past the table, or a full list refuses. */
+static void ms_col_put(const MsCtx* c, uint8_t t, uint8_t on) {
+  MsCol* o = c->col;
+  if (t >= c->loc->ntog) { o->bad = 1u; return; }
+  for (uint8_t i = 0; i < o->n; i++)
+    if (o->out[i].bit == t) { if (o->out[i].on != on) o->bad = 1u; return; }
+  if (o->n >= o->cap) { o->bad = 1u; return; }
+  o->out[o->n].fs = GBREL1_TOG; o->out[o->n].on = on; o->out[o->n].bit = t; o->n++;
+}
+
+/* The FF-terminated toggle list at file offset `off` (at most 64 ids before the FF, else refused) -> every id with `on`. */
+static void ms_col_list(const RomGbMap1X* x, const MsCtx* c, uint32_t off, uint8_t on) {
+  uint8_t l[16];
+  for (uint32_t b = 0; b < 64u; b += sizeof l) {
+    if (!rdx(x, off + b, l, sizeof l)) { c->col->bad = 1u; return; }
+    for (uint32_t i = 0; i < sizeof l; i++) { if (l[i] == 0xFFu) return; ms_col_put(c, l[i], on); }
+  }
+  c->col->bad = 1u;                                                      /* no FF within 64 B */
+}
+
+/* The instruction at q (14 readable bytes) in collect mode: a literal hide / show of one toggle, or a hide / show loop (`ld hl,L; ld a,[hl+];
+ * cp FF; jr z,exit | ret z; push hl; ld [togi],a; ld a,id`; id = the hide predef / one of the show predefs). Returns the bytes the walk
+ * skips to resume at the loop exit (`jr z` form), else 0. */
+static uint8_t ms_col_note(const RomGbMap1X* x, const MsCtx* c, uint32_t bank, const uint8_t* q) {
+  const GbMsLoc* l = c->loc;
+  if (q[0] == 0x3Eu && q[2] == 0xEAu && rd16(q + 3) == l->togi && q[5] == 0x3Eu && q[7] == 0xCDu && rd16(q + 8) == l->predef) {
+    if (q[6] == l->hide) ms_col_put(c, q[1], 1u);
+    else if (q[6] >= 0x10u && q[6] <= 0x1Fu && ((l->show >> (q[6] - 0x10u)) & 1u)) ms_col_put(c, q[1], 0u);
+    return 0u;
+  }
+  if (q[0] != 0x21u || q[3] != 0x2Au || q[4] != 0xFEu || q[5] != 0xFFu || rd16(q + 1) < GB_WIN_LO || rd16(q + 1) >= 0x8000u) return 0u;
+  uint8_t j = (q[6] == 0x28u && q[7] < 0x80u) ? 8u : q[6] == 0xC8u ? 7u : 0u;             /* j = the index of `push hl` */
+  if (j == 0u || q[j] != 0xE5u || q[j + 1u] != 0xEAu || rd16(q + j + 2u) != l->togi || q[j + 4u] != 0x3Eu) return 0u;
+  uint8_t id = q[j + 5u], on;
+  if (id == l->hide) on = 1u;
+  else if (id >= 0x10u && id <= 0x1Fu && ((l->show >> (id - 0x10u)) & 1u)) on = 0u;
+  else return 0u;
+  ms_col_list(x, c, fileoff(bank, rd16(q + 1)), on);
+  return j == 8u ? (uint8_t)(8u + q[7]) : 0u;
+}
+
 /* A linear walk (<= 128 B, forward jr followed, ends at ret / jp / a backward jr / an illegal opcode). top = the entry itself. */
 static bool ms_walk(const RomGbMap1X* x, const MsCtx* c, uint32_t bank, uint16_t addr, bool top, MsEnt* e, MsCall* calls, uint8_t* nc) {
   uint8_t w[MS_WALK + 16u];
@@ -1272,6 +1326,10 @@ static bool ms_walk(const RomGbMap1X* x, const MsCtx* c, uint32_t bank, uint16_t
   for (uint32_t k = 0; k < MS_WALK; ) {
     uint8_t op = w[k], n = sm83_len(op);
     ms_note(x, c, bank, w + k, top, e, calls, nc);
+    if (c->col) {                                                         /* B548-D: collect mode; a loop's exit resumes the walk */
+      uint8_t skip = ms_col_note(x, c, bank, w + k);
+      if (skip != 0u) { k += skip; continue; }
+    }
     if (op == 0xC9u || op == 0xC3u || n == 0u) break;
     if (op == 0x18u) { if (w[k + 1u] >= 0x80u) break; k += 2u + w[k + 1u]; continue; }
     k += n;
@@ -1386,7 +1444,7 @@ bool rgm1x_mapscript_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8
   if (!rdx(x, hdr->hdr_off + 5u, p, 4)) return false;
   uint16_t tpt = rd16(p), script = rd16(p + 2);
   if (script < GB_WIN_LO || tpt <= script || tpt >= 0x8000u) return false;
-  c.loc = loc; c.bank = hdr->bank; c.cs = 0; c.sp = 0; c.n = 0;
+  c.loc = loc; c.bank = hdr->bank; c.cs = 0; c.sp = 0; c.n = 0; c.col = NULL;
   uint32_t sbase = fileoff(hdr->bank, script);
   memset(out, 0, sizeof *out);
   out->story = 1u;
@@ -1395,6 +1453,24 @@ bool rgm1x_mapscript_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8
   if (st_find(x, fileoff(hdr->bank, rd16(p)), MS_ENGAGE_SPAN, P_ENGAGE, sizeof P_ENGAGE / sizeof P_ENGAGE[0], buf) < 0) return false;
   if (!ms_rule_t(x, &c, sbase, (uint32_t)(tpt - script < ST_SCRIPT_CAP ? tpt - script : ST_SCRIPT_CAP), buf)) return false;
   out->kind = GBMS1_T; out->flag = c.own; out->entry = 0; out->nhops = 0;
+  return true;
+}
+
+/* B548-D: see rom_gbmap.h. The header rules come first (the scan's order): a trainer they own never gets the map-script offer. */
+bool rgm1x_ms_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t obj, uint8_t text_id, const GbMsLoc* loc,
+                      GbRel1* out, uint8_t cap, uint8_t* n) {
+  GbMs1 ms; MsCtx c; MsCol col; MsEnt e; uint8_t p[4], init = 0, story = 0; uint16_t f = 0;
+  if (!x || !x->ok || !x->hid_ok || !hdr || !loc || !out || !n || cap == 0u || cap > GBREL1_CAP || text_id == 0u) return false;
+  *n = 0u;
+  if (!loc->ok || rgm1x_trainer_flag(x, hdr, text_id, &f) || rgm1x_script_trainer(x, hdr, text_id, &f, &story, NULL)) return true;
+  if (!rgm1x_mapscript_trainer(x, hdr, obj, text_id, loc, &ms) || ms.kind == GBMS1_T) return true;
+  if (!ms_own(x, hdr->map_id, (uint8_t)(obj + 1u), &c.own, &init) || !rdx(x, hdr->hdr_off + 5u, p, 4)) return false;
+  c.loc = loc; c.bank = hdr->bank; c.cs = 0; c.sp = 0; c.n = 0; c.col = &col;
+  col.out = out; col.cap = cap; col.n = 0u; col.bad = 0u;
+  if (!ms_head(x, &c, fileoff(hdr->bank, rd16(p + 2)))) return false;
+  for (uint8_t i = 0; i < ms.nhops && i < GBMS1_HOPS; i++) ms_entry(x, &c, ms.hops[i], &e);
+  if (col.bad) return false;
+  *n = col.n;
   return true;
 }
 

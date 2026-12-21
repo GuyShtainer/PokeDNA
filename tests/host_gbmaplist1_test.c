@@ -453,6 +453,177 @@ static void test_related(const Want* w, Mem* m) {
   (void)blaine_sum;
 }
 
+/* ---- B548-D: the object toggles a map-script trainer's win writes (rgm1x_ms_related), against the decomp's TOGGLE_* names ---- */
+typedef struct { uint8_t map, obj; const char* hide; const char* show; int bad; } TogWant;   /* hide / show: space-separated TOGGLE_ names; X_{a-b} = X_a .. X_b */
+#define SIL_HIDE "SAFFRON_CITY_{1-7} SAFFRON_CITY_E SAFFRON_CITY_F SILPH_CO_2F_{2-5} SILPH_CO_3F_{1-2} SILPH_CO_4F_{1-3} SILPH_CO_5F_{1-4} SILPH_CO_6F_{1-3} SILPH_CO_7F_{1-4} SILPH_CO_8F_{1-3} SILPH_CO_9F_{1-3} SILPH_CO_10F_{1-2} "
+#define SIL_SHOW "SAFFRON_CITY_8 SAFFRON_CITY_9 SAFFRON_CITY_A SAFFRON_CITY_B SAFFRON_CITY_C SAFFRON_CITY_D"
+static const TogWant TOG_RED[] = {
+  { 235, 2, SIL_HIDE "SILPH_CO_11F_{1-3}", SIL_SHOW, 0 },
+  { 40, 0, "OAKS_LAB_RIVAL", "", 0 },
+  { 96, 1, "SS_ANNE_2F_RIVAL", "", 0 },
+  { 135, 10, "", "", 0 },
+};
+static const TogWant TOG_YEL[] = {
+  { 235, 2, SIL_HIDE "SILPH_CO_11F_1 SILPH_CO_11F_JAMES SILPH_CO_11F_2 SILPH_CO_11F_JESSIE", SIL_SHOW, 0 },
+  { 40, 0, "OAKS_LAB_RIVAL", "", 0 },
+  { 96, 1, "SS_ANNE_2F_RIVAL", "", 0 },
+  { 135, 10, "", "", 0 },
+};
+typedef struct { int n; char name[256][48]; } TogNames;   /* the decomp's toggle_constants.asm: index = line order of `const TOGGLE_X` */
+static bool tog_load(const char* game, TogNames* t) {
+  char path[512], ln[256];
+  snprintf(path, sizeof path, "assets/upstream/%s/constants/toggle_constants.asm", game);
+  FILE* f = fopen(path, "r");
+  if (!f) return false;
+  t->n = 0;
+  while (fgets(ln, sizeof ln, f)) {
+    char* q = ln; while (*q == ' ' || *q == '\t') q++;
+    if (strncmp(q, "const TOGGLE_", 13) != 0 || t->n >= 256) continue;
+    q += 13; char* e = q; while (*e && *e != ' ' && *e != '\t' && *e != ';' && *e != '\n') e++;
+    size_t l = (size_t)(e - q); if (l >= sizeof t->name[0]) l = sizeof t->name[0] - 1u;
+    memcpy(t->name[t->n], q, l); t->name[t->n][l] = 0; t->n++;
+  }
+  fclose(f);
+  return true;
+}
+static int tog_id(const TogNames* t, const char* nm) { for (int i = 0; i < t->n; i++) if (!strcmp(t->name[i], nm)) return i; return -1; }
+/* mark exp[id] = on + 1 for every name in `list`; returns the count, -1 on an unknown name */
+static int tog_expect(const TogNames* t, const char* list, uint8_t on, uint8_t* exp) {
+  int cnt = 0; const char* q = list;
+  while (*q) {
+    while (*q == ' ') q++;
+    char tok[64]; int k = 0;
+    while (*q && *q != ' ' && k < 63) tok[k++] = *q++;
+    tok[k] = 0;
+    if (!k) break;
+    char* lb = strchr(tok, '{'); int a = 0, b = 0, lo = 0, hi = 0;
+    char pre[64]; pre[0] = 0;
+    if (lb) { size_t pl = (size_t)(lb - tok); memcpy(pre, tok, pl); pre[pl] = 0; sscanf(lb, "{%d-%d}", &a, &b); lo = a; hi = b; }
+    for (int i = lo; i <= hi; i++) {
+      char nm[64]; if (lb) snprintf(nm, sizeof nm, "%s%d", pre, i); else snprintf(nm, sizeof nm, "%s", tok);
+      int id = tog_id(t, nm); if (id < 0 || exp[id]) return -1;
+      exp[id] = (uint8_t)(on + 1u); cnt++;
+      if (!lb) break;
+    }
+  }
+  return cnt;
+}
+/* the .sym label -> bank / address */
+static bool sym_ba(const char* game, const char* label, uint32_t* bank, uint16_t* addr) {
+  char pth[512], ln[200]; bool ok = false;
+  snprintf(pth, sizeof pth, "assets/upstream/%s/symbols/%s.sym", game, game);
+  FILE* f = fopen(pth, "r");
+  if (!f) return false;
+  while (fgets(ln, sizeof ln, f)) { unsigned b, a; char nm[100]; if (sscanf(ln, "%x:%x %99s", &b, &a, nm) == 3 && !strcmp(nm, label)) { *bank = b; *addr = (uint16_t)a; ok = true; } }
+  fclose(f);
+  return ok;
+}
+/* ms_related on (map, obj); expect the sets. Returns 1 pass. */
+static int tog_call(Mem* m, const TogNames* tn, uint8_t map, uint8_t obj, GbRel1* out, uint8_t* n, bool* ret) {
+  static RomGbMap1 g; static RomGbMap1X x; static GbGive1 gv; static GbMsLoc loc; GbMap1Header h; uint8_t sc[64], tx = 0;
+  (void)tn;
+  if (!open_gx(m, &g, &x) || !rgm1x_give_locate(&x, sc, sizeof sc, &gv) || !rgm1x_ms_locate(&x, sc, &gv, &loc) || !rgm1_header(&g, map, &h) || !rgm1_object_text(&g, &h, obj, &tx)) return 0;
+  *ret = rgm1x_ms_related(&x, &h, obj, tx, &loc, out, GBREL1_CAP, n);
+  return 1;
+}
+static bool tog_match(const GbRel1* out, uint8_t n, const uint8_t* exp, int want) {
+  int seen[256] = { 0 };
+  if ((int)n != want) return false;
+  for (uint8_t i = 0; i < n; i++) {
+    if (out[i].fs != GBREL1_TOG || out[i].bit >= 256u || exp[out[i].bit] != (uint8_t)(out[i].on + 1u) || seen[out[i].bit]++) return false;
+  }
+  return true;
+}
+#define GB_BANK_BYTES 0x4000u
+static void test_toggles(const Want* w, Mem* m) {
+  const char* who = w->file;
+  const bool yellow = strcmp(who, "Yellow.gb") == 0;
+  static TogNames tn; static RomGbMap1 g; static RomGbMap1X x; static GbGive1 gv; static GbMsLoc loc; static GbRel1 out[GBREL1_CAP];
+  uint8_t sc[64], n = 0; bool ret = false;
+  if (!tog_load(w->oracle, &tn)) { printf("SKIP %s toggles (no oracle)\n", who); return; }
+  chk(who, "toggles: located (show mask, ntog)", open_gx(m, &g, &x) && rgm1x_give_locate(&x, sc, sizeof sc, &gv) && rgm1x_ms_locate(&x, sc, &gv, &loc) && loc.ok);
+  { /* the show mask = the predef-table ids of ShowObject / ShowObject2 (decomp symbols), ntog = the decomp's TOGGLE_ count */
+    uint32_t pb = 0, sb = 0, s2b = 0; uint16_t pa = 0, sa = 0, s2a = 0; uint16_t want = 0;
+    bool syms = sym_ba(w->oracle, "PredefPointers", &pb, &pa) && sym_ba(w->oracle, "ShowObject", &sb, &sa) && sym_ba(w->oracle, "ShowObject2", &s2b, &s2a);
+    for (uint32_t id = 0x10; syms && id <= 0x1F; id++) {
+      uint32_t o = pb * 0x4000u + (uint32_t)(pa - 0x4000u) + 3u * id;
+      if ((m->buf[o] == sb && (uint16_t)(m->buf[o + 1] | (m->buf[o + 2] << 8)) == sa) || (m->buf[o] == s2b && (uint16_t)(m->buf[o + 1] | (m->buf[o + 2] << 8)) == s2a)) want |= (uint16_t)(1u << (id - 0x10u));
+    }
+    printf("  [%s] B548-D: show mask 0x%04X (sym 0x%04X), ntog %d (decomp %d)\n", who, (unsigned)loc.show, (unsigned)want, (int)loc.ntog, tn.n);
+    chk(who, "toggles: the show mask = {0x15, 0x16} = the predef ids of ShowObject / ShowObject2 in the .sym; GbGive1 and GbMsLoc agree", syms && want == 0x0060u && loc.show == want && gv.show == want);
+    chk(who, "toggles: ntog = the decomp's `const TOGGLE_` count (Red 228 / Yellow 239)", loc.ntog == (yellow ? 239 : 228) && tn.n == loc.ntog);
+  }
+  const TogWant* tw = yellow ? TOG_YEL : TOG_RED;
+  for (int r = 0; r < 4; r++) {
+    uint8_t exp[256]; memset(exp, 0, sizeof exp);
+    int nh = tog_expect(&tn, tw[r].hide, 1u, exp), ns = tog_expect(&tn, tw[r].show, 0u, exp);
+    char what[96]; snprintf(what, sizeof what, "toggles: map %u obj %u = %d hidden + %d shown, as the oracle sets", (unsigned)tw[r].map, (unsigned)tw[r].obj, nh, ns);
+    bool ok = nh >= 0 && ns >= 0 && tog_call(m, &tn, tw[r].map, tw[r].obj, out, &n, &ret) && ret && tog_match(out, n, exp, nh + ns);
+    printf("  [%s] B548-D: map %u obj %u -> n=%u (oracle %d + %d)\n", who, (unsigned)tw[r].map, (unsigned)tw[r].obj, (unsigned)n, nh, ns);
+    chk(who, what, ok);
+  }
+  chk(who, "toggles: Silph 11F Giovanni 46 (Red) / 47 (Yellow) entries, Oak and SS Anne exactly the own toggle on = 1",
+      (tog_call(m, &tn, 235, 2, out, &n, &ret), ret && n == (yellow ? 47 : 46)) && (tog_call(m, &tn, 40, 0, out, &n, &ret), ret && n == 1 && out[0].on == 1 && out[0].bit == (yellow ? 43u : 42u))
+      && (tog_call(m, &tn, 96, 1, out, &n, &ret), ret && n == 1 && out[0].on == 1 && out[0].bit == (yellow ? 115u : 113u)));
+  chk(who, "toggles: a rule-T row (Game Corner rocket) gets none, accepted", (tog_call(m, &tn, 135, 10, out, &n, &ret), ret && n == 0));
+  { /* D8: the header rules first. Silph 11F trainers the header names (flag 1924/1925) while the standalone map-script rule says Giovanni's win */
+    GbMap1Header h; GbMap1Objects ob; int standalone = 0, got0 = 0;
+    chk(who, "toggles: Silph 11F header", rgm1_header(&g, 235, &h) && rgm1_objects(&g, &h, &ob));
+    for (uint8_t i = 0; i < ob.nobjs; i++) {
+      uint16_t f; uint8_t st, tx = (uint8_t)(ob.obj[i].raw[5] & 0x3Fu); GbMs1 q;
+      if (ob.obj[i].kind != GBMAP1_OBJ_TRAINER) continue;
+      if (!(rgm1x_trainer_flag(&x, &h, tx, &f) || rgm1x_script_trainer(&x, &h, tx, &f, &st, NULL))) continue;
+      if (!rgm1x_mapscript_trainer(&x, &h, i, tx, &loc, &q)) continue;
+      standalone++;
+      if (rgm1x_ms_related(&x, &h, i, tx, &loc, out, GBREL1_CAP, &n) && n == 0u) got0++;
+    }
+    printf("  [%s] B548-D: Silph 11F objects the standalone rule misreads: %d, offered nothing: %d\n", who, standalone, got0);
+    chk(who, "toggles (D8): the 11F objects the standalone map-script rule would give Giovanni's win (2 Red / 1 Yellow) get n = 0", standalone == (yellow ? 1 : 2) && got0 == standalone);
+  }
+  { /* D5-D7: synthetic patches of the Silph hide list (the one `ld hl,L; ld a,[hl+]; cp FF; jr z` whose list opens SAFFRON_CITY_1..3); restored after each */
+    uint8_t* orig = (uint8_t*)malloc(m->len); int hits = 0; uint32_t ld = 0, lo = 0, len = 0;
+    const uint8_t s1[3] = { (uint8_t)tog_id(&tn, "SAFFRON_CITY_1"), (uint8_t)tog_id(&tn, "SAFFRON_CITY_2"), (uint8_t)tog_id(&tn, "SAFFRON_CITY_3") };
+    for (uint32_t i = GB_BANK_BYTES; orig && i + 8u < m->len; i++) {
+      if (m->buf[i] != 0x21u || m->buf[i + 3] != 0x2Au || m->buf[i + 4] != 0xFEu || m->buf[i + 5] != 0xFFu || m->buf[i + 6] != 0x28u) continue;
+      uint32_t ad = (uint32_t)(m->buf[i + 1] | (m->buf[i + 2] << 8));
+      if (ad < 0x4000u || ad >= 0x8000u) continue;
+      uint32_t off = (i / GB_BANK_BYTES) * GB_BANK_BYTES + ad - 0x4000u;
+      if (off + 3u < m->len && !memcmp(m->buf + off, s1, 3)) { hits++; ld = i; lo = off; }
+    }
+    chk(who, "toggles: the Silph hide loop found once in the ROM", orig && hits == 1);
+    if (orig && hits == 1) {
+      while (m->buf[lo + len] != 0xFFu && len < 64u) len++;
+      memcpy(orig, m->buf, m->len);
+      chk(who, "toggles: the list is FF-terminated inside 64 B and holds 38+ ids", m->buf[lo + len] == 0xFFu && len >= 38u);
+      m->buf[lo + 3] = 0xF0;                                                                    /* D5: an id past the toggle table */
+      chk(who, "toggles (D5): a hide id >= ntog refuses the whole offer", (tog_call(m, &tn, 235, 2, out, &n, &ret), !ret && n == 0));
+      memcpy(m->buf, orig, m->len);
+      { /* D6: the list copied (plus 64 - len bytes of 0x01, no FF in its first 64 B) into a zero run of the same bank; the loop's `ld hl` follows it */
+        uint32_t bk = (lo / GB_BANK_BYTES) * GB_BANK_BYTES, z = 0, run = 0, at = 0;
+        for (uint32_t i = 0; i < GB_BANK_BYTES; i++) { run = m->buf[bk + i] == 0 ? run + 1u : 0u; if (run == 64u) { at = bk + i - 63u; z = 1; break; } }
+        chk(who, "toggles (D6): a 64-byte zero run in the list's bank to hold the patched copy", z == 1);
+        if (z) {
+          memcpy(m->buf + at, orig + lo, len); memset(m->buf + at + len, 0x01, 64u - len);
+          uint32_t na = 0x4000u + (at - bk); m->buf[ld + 1] = (uint8_t)na; m->buf[ld + 2] = (uint8_t)(na >> 8);
+          (void)tog_call(m, &tn, 235, 2, out, &n, &ret);
+          chk(who, "toggles (D6): a list with no FF within 64 B refuses (no overrun)", !ret && n == 0);
+          memcpy(m->buf, orig, m->len);
+          memcpy(m->buf + at, orig + lo, len); m->buf[at + len] = 0xFFu; m->buf[ld + 1] = (uint8_t)na; m->buf[ld + 2] = (uint8_t)(na >> 8);
+          (void)tog_call(m, &tn, 235, 2, out, &n, &ret);
+          chk(who, "toggles (D6 control): the same copy with its FF is accepted, same set", ret && n == (yellow ? 47 : 46));
+          memcpy(m->buf, orig, m->len);
+        }
+      }
+      m->buf[lo] = (uint8_t)tog_id(&tn, "SAFFRON_CITY_9");                                      /* D7: SAFFRON_CITY_9 = in the show list too */
+      chk(who, "toggles (D7): one id in both the hide and the show list refuses", (tog_call(m, &tn, 235, 2, out, &n, &ret), !ret && n == 0));
+      memcpy(m->buf, orig, m->len);
+      chk(who, "toggles: restored, Silph 11F answers again", (tog_call(m, &tn, 235, 2, out, &n, &ret), ret && n == (yellow ? 47 : 46)));
+    }
+    free(orig);
+  }
+  printf("  [%s] B548-D: sizeof GbGive1 %u, GbMsLoc %u, GbMl1 %u, scan totals checked above\n", who, (unsigned)sizeof(GbGive1), (unsigned)sizeof(GbMsLoc), (unsigned)sizeof(GbMl1));
+}
+
 #define RA_NFS 7u
 static const GbField RA_FLD[RA_NFS] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS, GBF_BADGES, GBF_G1_BEAT_GYM };
 static const uint16_t RA_BASE[RA_NFS] = { 0, 2560, 2816, 2928, 2944, 3144, 3152 };
@@ -803,6 +974,7 @@ static void test_game(const Want* w) {
   }
   test_gifts(w, &m);
   test_related(w, &m);
+  test_toggles(w, &m);
 
   /* the progress callback fires once per map id */
   {
