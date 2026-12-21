@@ -80,7 +80,9 @@ def main():
           "(a) gb12_game_set writes the file only under app_can_edit(); the cache is set first")
     check(s_set.find("s_gm.set = true") < s_set.find("app_can_edit()"), "the cache is updated before the write gate")
     s_get = squash(body("gb12_game_get", tg))
-    check("stored == fp" in s_get and "buf[0] <= BC_ORIGIN_YELLOW" in s_get and "len >= 5" in s_get, "(f) gb12_game_get tests the fingerprint, the value and the length")
+    check("stored == fp" in s_get and "buf[0] <= BC_ORIGIN_YELLOW" in s_get and "len >= 6 && buf[5] == GB_GAME_MAP_MARK" in s_get, "(f) gb12_game_get tests the fingerprint, the value, the length and the map's mark")
+    s_set6 = s_set
+    check("b[5] = GB_GAME_MAP_MARK;" in s_set6 and "uint8_t b[6];" in s_set6 and "#define GB_GAME_MAP_MARK 0x4Du" in tg, "(A) gb12_game_set writes 6 bytes ending in the map mark")
     check("s_gm.fp == fp" in s_get and "s_gm.key == key" in s_get, "the cache is matched on key and fingerprint")
     pk = squash(body("gb12_pick_gen1_game", tg))
     check("PDNA_GB1GAME_DONTKNOW" in pk and "gb_game_from_name(gb_game_path())" in pk and ": 3;" in pk and "(g >= 1 && g <= 3) ? g - 1 : 3" in pk,
@@ -135,6 +137,7 @@ MUT_GBMAP = {
 MUT_GEN12 = {
     "a-set-skips-edit-gate": ("  if (!app_can_edit()) return true;   /* EverDrive", "  /* EverDrive"),
     "f-get-skips-fingerprint": ("if (stored == fp) v = (int)buf[0];", "v = (int)buf[0];"),
+    "j-get-trusts-transfer-answer": ("len >= 6 && buf[5] == GB_GAME_MAP_MARK && buf[0]", "len >= 5 && buf[0]"),
     "g-default-row-red": ("int sel = (g >= 1 && g <= 3) ? g - 1 : 3;", "int sel = (g >= 1 && g <= 3) ? g - 1 : 0;"),
 }
 if __name__ == "__main__":

@@ -2045,12 +2045,15 @@ static int __attribute__((noinline)) gb_origin_for_save(uint8_t gen, bool crysta
 }
 
 /* B542b: the Gen-1 map's per-save game answer. It is the SAME /PokeDNA/xfer/<16hex>.og file gb_origin_for_save keeps, so a
- * player who answered at a transfer is never asked by the map and the reverse. Byte 0 is the BC_ORIGIN_* value, or 0 =
+ * transfer reads the map's answers; the map trusts only answers carrying the mark (byte 5, 6-byte file). Byte 0 is the BC_ORIGIN_* value, or 0 =
  * "I don't know" (the transfer treats a stored 0 as never asked and overwrites it). One RAM entry caches the answer so the
  * file is read once per save per power-on; on a card that cannot write (EverDrive) the cache alone holds it. */
 _Static_assert(BC_ORIGIN_RED == 1u && BC_ORIGIN_BLUE == 2u && BC_ORIGIN_YELLOW == 3u,
                "gb_game_from_name returns BC_ORIGIN_* values");
 static struct { uint64_t key; uint32_t fp; int8_t v; bool set; } EWRAM_BSS s_gm;
+/* Byte 5 of the map's 6-byte .og: the answer was given on the map's own picker (it starts on "I DON'T KNOW" or the file name's
+ * game, never the registered ROM). The transfer's picker starts on the ROM's game, so its 5-byte answers prove nothing to the map. */
+#define GB_GAME_MAP_MARK 0x4Du
 
 static const char* gb_game_path(void) { return g_ed ? g_ed->path : g_ro_path; }
 
@@ -2073,8 +2076,8 @@ int __attribute__((noinline)) gb12_game_get(void) {
   int v = -1;
   char path[GBSC_PATH_MAX];
   if (gb_game_file(path, sp)) {
-    uint8_t buf[5]; uint32_t len = 0;
-    if (sf_read_full(path, buf, sizeof buf, &len) == SF_OK && len >= 5 && buf[0] <= BC_ORIGIN_YELLOW) {
+    uint8_t buf[6]; uint32_t len = 0;
+    if (sf_read_full(path, buf, sizeof buf, &len) == SF_OK && len >= 6 && buf[5] == GB_GAME_MAP_MARK && buf[0] <= BC_ORIGIN_YELLOW) {
       uint32_t stored = (uint32_t)buf[1] | ((uint32_t)buf[2] << 8) | ((uint32_t)buf[3] << 16) | ((uint32_t)buf[4] << 24);
       if (stored == fp) v = (int)buf[0];
     }
@@ -2094,12 +2097,13 @@ bool __attribute__((noinline)) gb12_game_set(uint8_t v) {
   if (mkr != FR_OK && mkr != FR_EXIST) { log_line("gen12: game answer mkdir failed (%d)", (int)mkr); return false; }
   char path[GBSC_PATH_MAX];
   (void)gb_game_file(path, sp);   /* the return only says the file exists; the path is valid either way */
-  uint8_t b[5];
+  uint8_t b[6];
   b[0] = v;
   b[1] = (uint8_t)(fp & 0xFFu);
   b[2] = (uint8_t)((fp >> 8) & 0xFFu);
   b[3] = (uint8_t)((fp >> 16) & 0xFFu);
   b[4] = (uint8_t)((fp >> 24) & 0xFFu);
+  b[5] = GB_GAME_MAP_MARK;
   if (sf_write_verified(path, b, sizeof b) != SF_OK) { log_line("gen12: game answer write failed -- kept for this session"); return false; }
   return true;
 }
