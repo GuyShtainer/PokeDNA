@@ -1295,7 +1295,7 @@ static int gb2p_follow(void* vc, int list, int k, bool load) {
   return 1;
 }
 
-static void gb2p_leave(void* vc) { (void)vc; }   /* Mode 3 already: the first scan's progress line just draws */
+static void gb2p_leave(void* vc) { (void)vc; gbglove_dialog_hide(); }   /* Mode 3 already: the first scan's progress line just draws */
 static void gb2p_back(void* vc) { (void)vc; s_flush_keys(); }   /* the next erase puts the map back */
 static void gb2p_widen(void* vc, bool wide) { gb2p_host(vc)->wide = wide; }
 

@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gb_glove.h"     /* B541 fix: msg_wait/app_confirm hide the GB map glove */
 #include "flashcartio.h"   /* active_flashcart, flashcartio_activate (pulls in sys.h) */
 #ifdef PDNA_DELTA
 #include "flashsave.h"     /* emulator build: the save IS this ROM's own 128 KiB flash */
@@ -1984,6 +1985,7 @@ void app_commit_note(uint8_t b) { if (s_cw & CW_ARMED) s_cw |= b; }
 uint8_t app_commit_watch_end(void) { uint8_t v = s_cw; s_cw = 0; return v; }
 
 void msg_wait(const char* title, u16 col, const char* l1, const char* l2) {
+  gbglove_dialog_hide();   /* B541 fix: no GB map glove over a dialog; the panel's next erase puts it back */
   app_commit_note(CW_PANEL);
   ui_clear();
   ui_panel(16, 48, 208, 70, UI_PANEL, col);        /* framed so it reads as a dialog */
@@ -3262,6 +3264,7 @@ void app_box_resume_clear(void) { g_resume_box = -1; g_resume_cell = -1; }
 /* The confirm's body: B_LINE is the footer's second row ("B = no" for every plain caller; a panel whose body names
  * B's real action passes its own, so the two never disagree -- B456). */
 static inline __attribute__((always_inline)) bool app_confirm_b(const char* title, const char* l1, const char* b_line) {
+  gbglove_dialog_hide();   /* B541 fix: as msg_wait */
   ui_clear();
   ui_panel(16, 44, 208, 74, UI_PANEL, UI_WARN);    /* framed destructive-confirm */
   /* Proportional and WRAPPED. At 8 px/glyph this panel was a 24-column budget that every
