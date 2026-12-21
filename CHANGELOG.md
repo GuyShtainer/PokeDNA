@@ -2,6 +2,92 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## v4.0.0 — Map lists, Game Boy maps, undo mode, status conditions, hardening (2026-12-21)
+
+**Hardware status: no new cartridge sign-off since v3.0.0.** The last session on a real EZ-Flash
+Omega DE was 2026-09-29 (a Yellow save: ROM registration and art extraction, creating and editing
+Pokémon, a Bank grab); it happened before v3.0.0 and signed no row. Everything below, and
+everything v3.0.0 listed as never run on a cartridge, was verified in mGBA (scripted screenshot
+chains, a virtual SD card with a power-cut at every write), by the host suite (368 passed, 0
+failed) and by the retail gate (the real games booted headlessly on edited saves, 176 cases).
+Still never on a cart: Gen 3 → Game Boy end to end, the undo journal and its power-cut recovery,
+undo mode, Bank/ledger self-heal after a card pull, the 64 KiB save commit, ROM-hack detection,
+Ruby/Sapphire art from the SD card, the on-cart fuse writer, status-condition writes, map-list
+flag toggles, the EverDrive on this build, real-card speed. Treat this release as a preview until
+those are signed. **Back up your `.sav` first.**
+
+### Map lists
+- The map viewer gets whole-game lists of **items, hidden items, trainers and people**, with
+  filters (item type, picked up or not, battled or not), a search, and a jump to any entry.
+- Items and trainers can be switched on or off (their flag is written); a plain person's
+  hide flag can be switched behind a warning. The map HUD says the state of the person or
+  trainer under the cursor, and hidden items and people are marked on the map.
+- Real person names and place names instead of numbers; the Gen 3 lists cover all five games.
+
+### Game Boy maps get the same treatment
+- Gen 1 and Gen 2 map screens open on an info page, zoom with L/R, jump with SELECT, show the
+  place name (Town Map entry or landmark), and have a region (Town Map) view.
+- Gen 1 and Gen 2 have their own whole-game lists (items, hidden items, trainers, people). Gym
+  leaders, other story trainers, and event items are marked as story, read from the game's own
+  script bytes; ordinary trainers show Beaten / Ready.
+- Gen 2: a fruit tree says it grows back daily; place the player anywhere with the usual warning
+  and one undo.
+
+### Undo mode
+- Holding `SELECT`+`L` or `SELECT`+`R` for three quarters of a second opens a full-screen undo
+  mode: step back and forward through several edits, see which are marked, then apply them
+  once or cancel. A quick tap still undoes or redoes a single step. A swap's two halves count as one.
+
+### Status conditions
+- Sleep, poison, burn, freeze, paralysis and bad poison are shown on the party screen, the
+  summary and the box panel (Gen 1, 2 and 3) and editable on a party Pokémon (not on a fainted
+  one or an egg), written through the verified-write path.
+
+### The glove
+- The map pointer and the grab hand are a new drawn glove (orange over doors, entrances, NPCs and
+  markers); on Ruby/Sapphire your own ROM's glove is used when it is registered.
+
+### Mirage Island day finder
+- On the Mirage screen, a finder checks every Pokémon in your party, boxes and Bank and lists the
+  five soonest days Mirage Island will show up because of it, then can set the save's clock to that day.
+
+### Fast copy (fuse), optional and local
+- *Settings → Game ROM → Make fast copy (fuse)* writes a copy of PokeDNA with your own game ROM
+  fused in, onto your own card (Omega only, verified write), for faster art reads. Game Boy ROMs
+  can be fused too (the PC tool `tools/fuse_gb.py`; one Game Boy ROM fits beside a Gen-3 ROM in
+  the 20 MiB cart limit), and are read from the fused image first, the SD card second. The fused file contains a
+  commercial game: never share it. The release itself contains none.
+
+### Smaller additions and fixes
+- Day-Care: taking a Pokémon out of a Day-Care that grew while boarded shows what changed first
+  (levels, which move replaces which) and lets you leave it inside, take it and learn the
+  moves, or take it and keep its moves.
+- Museum: a painting PokeDNA writes now shows in the game (the game's own "painting made" flags
+  are set), and the star repairs saves written before.
+- Hall of Fame (Gen 2) can be edited, added to and deleted from, with a look matching the game.
+- Game Boy bag: add items from a real picker; Gold routes a Ball to the Balls pocket; a
+  cancelled count never zeroes a TM.
+- One file browser for every picker (saves and ROMs): sort, hidden files, jump, file menu.
+- Pokédex detail view for every generation; a Game Boy dex page loads in about 2 s instead of
+  about 30 s in the emulator.
+- A full Gen 1/2 box offers a box picker on CREATE and DUPLICATE; the first grab on a card with
+  no Bank folder no longer fails silently; the PC grid reopens on the last box viewed.
+- Accented letters (é, umlauts, ×, gender signs) survive Game Boy ↔ Gen 3 round trips; every
+  fixed-font draw is bounded so a bad glyph shows `?` instead of garbage.
+
+### Safety hardening
+- The Bank index and every Bank box keep a rolling backup and recover from it; a missing or
+  rolled-back counter resyncs instead of refusing every transfer; a truncated Bank box reads
+  "unread", never "not found".
+- A torn write of the item list or a transfer record heals on the next open; orphan `.tmp`
+  files are swept; a refused write never leaks a FAT cluster.
+- A 64 KiB Gen-3 save is committed at 64 KiB; a slot whose checksums fail is treated as damaged.
+- Many wording and text-fit fixes: panels, footers and dialogs that ran past the screen edge now fit.
+
+### Build
+- The release is again the art-free `PokeDNA.gba` (1,136,996 bytes), built with `make artless`; the description-text, linked-object and release-guard checks pass on it.
+
+
 ## v3.0.0 — Game Boy saves, transfers, undo history, art-free (2026-10-08)
 
 **Hardware status: mostly not yet signed off on a cartridge.** v2.0.0 was validated screen by

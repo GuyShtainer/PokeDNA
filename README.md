@@ -6,7 +6,8 @@ PokeDNA is a homebrew tool that runs *on the cartridge* (EZ-Flash Omega DE, Ever
 reads the flashcart's microSD, and opens your saves the way the games never showed you. It started
 as a Generation-III viewer and editor (Ruby, Sapphire, Emerald, FireRed, LeafGreen) and now also
 opens the Game Boy generations (Red, Blue, Yellow, Gold, Silver, Crystal), moves Pokémon between
-them through its own Bank, and keeps an undo history of everything you do.
+them through its own Bank, keeps an undo history of everything you do, and lists every item,
+trainer and person on the map so you can jump to one and switch its flag.
 
 The name says what it does: like reading **DNA** you can inspect the traits a Pokémon was born
 with — and because DNA is **mutable**, PokeDNA can *edit* it too, all on real hardware with no PC
@@ -20,38 +21,46 @@ legality*.
 
 ## Status
 
-**v3.0.0 — a large release, most of it not yet signed off on real hardware.**
+**v4.0.0 — a large release, still not signed off on a real cartridge.** Three separate lists, so
+nothing is claimed twice:
 
-v2.0.0 was validated screen by screen on an EZ-Flash Omega DE. Everything added since then (the
-Game Boy generations, cross-generation transfers, the undo history, the art-free posture — see
-`CHANGELOG.md`) has been verified three ways, none of which is a cartridge:
+**Tested on real hardware (EZ-Flash Omega DE, by hand)**
+- v2.0.0 was validated screen by screen: PC boxes and party, the editor, the verified-write
+  pipeline, the Bank, the trainer card, bag, Pokédex, map viewer and the rest of the Gen-3 screens of that release.
+- Shorter sessions between August and 2026-09-29 exercised parts of the Game Boy work: opening
+  Game Boy saves, ROM registration and art extraction on a Yellow save, creating and editing
+  Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
+  that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
+  have not been back on a cartridge.
+- No cartridge session has happened since v3.0.0, so nothing new in v4.0.0 has run on a cart.
 
-- **the emulator**, with scripted screenshot chains over real saves and a virtual SD card that is
-  power-cut at every write to check nothing is lost;
-- **the host test suite** (`tests/`, 168 harnesses) running the pure-C cores on the PC against a
-  corpus of real saves;
-- **the retail gate**, which boots the actual games in mGBA on saves PokeDNA has edited and checks
-  the game accepts them (123 cases).
+**Emulator-tested (not hardware)**
+- mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
+  every write to check nothing is lost;
+- the host test suite (`tests/`, 368 passing harnesses) running the pure-C cores on the PC against
+  a corpus of real saves;
+- the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
+  game accepts them (176 cases).
+- This covers everything new in v4.0.0: map lists and their flag toggles, the Game Boy map
+  screens, undo mode, status conditions, the glove, the Mirage day finder, the Day-Care growth
+  panel, the museum painting fix, Hall of Fame editing, the unified file browser and the
+  Bank/ledger hardening.
 
-Four shorter cartridge sessions between August and the end of September did exercise parts of the
-new work on an Omega DE: opening Game Boy saves, editing a Yellow Pokémon from the summary, the
-Day-Care, Pokédex and trainer-card screens, picking a Pokémon up into the Bank, and a Bank → Emerald
-drop that came back byte-identical to the original. They also found bugs, which were fixed — and
-those fixes have not been back on a cartridge yet.
-
-**Not yet run on a cartridge at all** (the honest list, kept in the hardware queue):
-
-- the Gen 3 → Game Boy transfer end to end (the Game Boy → Gen 3 direction has run once);
-- the undo/redo history, its journal on the card, and the power-cut recovery offer;
-- the Bank's and the transfer ledger's self-healing after a card pull mid-write;
+**Not tested yet (never run on a cartridge, and the emulator cannot show it)**
+- the Gen 3 → Game Boy transfer end to end (Game Boy → Gen 3 has run once);
+- the undo/redo history, undo mode, the journal on the card and the power-cut recovery offer;
+- the Bank's and the ledger's self-healing after a card pull mid-write;
 - committing a 64 KiB Gen-3 save, and the damaged-save detection that came with it;
+- writing a status condition, a map-list flag, or a museum painting to a real save, and the game
+  accepting it on a cartridge;
 - ROM-hack detection (writes lock when the registered ROM is not retail);
 - Ruby/Sapphire art served from the SD card rather than a fused image;
+- the on-cart "Make fast copy (fuse)" writer, and fused Game Boy ROMs, on a real cart;
 - the EverDrive GBA X5 on this build (it stays read-only by design);
 - rumble settings surviving a reboot;
 - how fast the art-free build is on a real card, which the emulator cannot measure.
 
-Treat v3.0.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Treat v4.0.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
 anything.** PokeDNA takes an immutable backup itself and keeps an undo journal, but keep your own
 copy too.
 
@@ -105,6 +114,8 @@ save viewable but locks every write.
 - **LEGALITY** on any Pokémon lists what a real game could not have produced.
 - Copy / paste / move / duplicate / release / hatch, single-Pokémon `.pk3` export, and automatic
   Pokédex registration for anything added to the save.
+- **Status condition** (sleep, poison, burn, freeze, paralysis, bad poison) is shown on the party
+  screen, the summary and the box panel for Gen 1, 2 and 3, and editable on a party Pokémon.
 
 ### The Game Boy generations
 
@@ -144,6 +155,9 @@ written once when you leave the save, and every step is journaled under `/PokeDN
 
 - `SELECT`+`L` undoes, `SELECT`+`R` redoes, on the box grid and the summary; a swap's two halves
   undo as one.
+- **Undo mode**: hold `SELECT`+`L` or `SELECT`+`R` for about three quarters of a second to open a
+  full-screen mode that steps back and forward through several edits, then applies them once or
+  cancels. A quick tap still undoes or redoes a single step.
 - **History** (nav menu) shows every recorded step, which ones are already in the save, and lets
   you jump to any point.
 - After a power cut the next load offers to re-apply the steps that never reached the save.
@@ -160,6 +174,13 @@ FireRed/LeafGreen). `A` picks your character up and `A` drops them on the cursor
 including tiles you cannot normally stand on, with a warning. **PLACES** (`L` from the widest view)
 reaches the Sky Pillar, the Sealed Chamber, the Regi chambers, Navel Rock and Birth Island.
 
+**Map lists.** A lists menu in the map viewer shows every item, hidden item, trainer and person in
+the game, with filters (item type, picked up, battled) and search. Choosing an entry jumps the map
+to it. Items and trainers can be switched on or off (their flag is written); a plain person's hide
+flag can be switched behind a warning. Gen 1 and Gen 2 have their own lists and map screens (info
+page, `L`/`R` zoom, `SELECT` jump, a Town Map region view, the place name in the HUD), with gym
+leaders and other story trainers marked from the game's own script bytes.
+
 ### Everything else in the save
 
 The `START` menu is the map of the tool:
@@ -169,7 +190,7 @@ The `START` menu is the map of the tool:
 | Party / Bank / Daycare | the storage screens beside the PC boxes |
 | Trainer | the real trainer card, front and back, for every game — the card *is* the editor (name, ID, money, play time, badges, the Lilycove museum star), plus Game Records |
 | Clock fix | compares the cartridge RTC to the in-game clock and repairs a save whose clock runs behind (RSE); the Gen-2 clock screen for Gold/Silver/Crystal |
-| Mirage | Mirage Island, written as an LCG pre-image so the game keeps it |
+| Mirage | Mirage Island, written as an LCG pre-image so the game keeps it; a day finder lists which of your Pokémon brings the island soonest and can set the clock to that day |
 | Pokédex | seen/caught editor with a per-species detail view, National Dex unlock, bulk marks with one-step undo |
 | Bag | the real bag screen, per-pocket, with icons and descriptions from your ROM; TMs show the move they teach |
 | Flags & counters | money, counters, Game-Corner coins and a curated named event-flag browser |
@@ -251,7 +272,7 @@ memory; it is emulator-tested only for the Delta-style build. It has not been ru
 ## Download
 
 Grab **`PokeDNA.gba`** from the [Releases page](https://github.com/GuyShtainer/PokeDNA/releases)
-— no compiling needed. It is the art-free build (about 1 MB). Copy it onto your flashcart's SD card
+— no compiling needed. It is the art-free build (about 1.1 MB). Copy it onto your flashcart's SD card
 next to your saves and run it.
 
 ## How to run
@@ -302,7 +323,7 @@ make                # the full-art build — needs asset packs you generate loca
 ## Host tests
 
 The save-format, map-parsing, conversion, journal and rendering cores are pure C and dual-compile
-on the PC. `tests/run_host_tests.py` runs the 168 harnesses against real saves you drop into
+on the PC. `tests/run_host_tests.py` runs the harnesses against real saves you drop into
 `tests/fixtures/`; `make retail-gate` boots the real games headlessly in mGBA on edited saves to
 prove the games accept them. Each `tests/host_*_test.c` lists its exact compile line in a header
 comment. The tests find your ROM and save folder through `tools/pdna_paths.py`: set `PDNA_ROMS`, or
@@ -311,7 +332,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The hardware queue above: most of v3.0.0 has not been signed off on a cartridge.
+- The lists under *Status*: v4.0.0 has not been signed off on a cartridge.
 - Legality checking is structural — it catches impossible encounters, levels, moves and items, not
   every subtle case a trade checker would.
 - History shows the current branch only; undo and redo take about a second each in the emulator.
