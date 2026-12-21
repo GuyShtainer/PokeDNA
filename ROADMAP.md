@@ -1,12 +1,12 @@
 # PokeDNA — Roadmap & Known Issues
 
-The running list of what's planned and what's currently rough. PokeDNA is at **v3.1.0** and
+The running list of what's planned and what's currently rough. PokeDNA is at **v3.1.1** and
 actively developed; this is an honest backlog, not a promise of dates or order. If something here
 matters to you, feel free to open an issue or a PR.
 
 ## Known issues / current bugs
 
-- **v3.0.0 and v3.1.0 have not been signed off on a cartridge yet.** The README's *Status* lists
+- **v3.0.0, v3.1.0 and v3.1.1 have not been signed off on a cartridge yet.** The README's *Status* lists
   what has never run on an EZ-Flash Omega DE; the hardware queue is being worked through.
 - **History shows the current branch only**, and undo/redo take about a second per press in the
   emulator; the cartridge number decides whether that needs work.

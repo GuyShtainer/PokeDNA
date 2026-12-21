@@ -2,6 +2,18 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## v3.1.1 — Gen 1 map fix for builds with a fused ROM (2026-12-21)
+
+**Hardware status: unchanged from v3.1.0.** Checked in mGBA and by the host suite only; no
+cartridge session has happened since v3.0.0. **Back up your `.sav` first.**
+
+- **Fixed: the Gen 1 map never drew when your own Red, Blue or Yellow ROM is fused into
+  PokeDNA.** The info page stayed on screen with the people drawn over it. It affects v3.1.0
+  only in a fused copy; reading the ROM from the SD card was fine. If you made a fused copy with
+  v3.1.0, make it again with this version.
+
+Nothing else changes.
+
 ## v3.1.0 — Map lists, Game Boy maps, undo mode, status conditions, hardening (2026-12-21)
 
 **Hardware status: no new cartridge sign-off since v3.0.0.** The last session on a real EZ-Flash
