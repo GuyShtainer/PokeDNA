@@ -87,9 +87,26 @@ static void test_f9(int fi) {
   CHECK(fx_holds(PCL, b, 16, s_t) && fx_holds(PCL ".bad", a, 16, s_t), "%s: refused: the bad file stays, the old .bad stays", fx_name[fi]);
 }
 
+/* B547 L2p PARCEL-H: pcl_room() ends exactly at IP_MAX (16): 15 entries leave room, 16 do not. The item menu's Gen-3 Bag
+ * refusal (pdna_gen12.c item_menu_refuse) is this one comparison. */
+static void test_room(int fi) {
+  ItemParcel p; int k;
+  fresh(fi);
+  memset(&p, 0, sizeof p);
+  CHECK(pcl_room(), "%s: an absent parcel has room", fx_name[fi]);
+  for (k = 0; k < IP_MAX - 1; k++) { IpEntry e = mk(k); ip_append(&p, &e); }
+  CHECK(p.count == 15, "%s: built 15 entries (%d)", fx_name[fi], p.count);
+  CHECK(fx_wr(PCL, s_img, ip_serialize(&p, s_img)), "seed the 15-entry parcel"); fx_remount();
+  CHECK(pcl_room(), "%s: 15 entries -> room (PARCEL-H)", fx_name[fi]);
+  { IpEntry e = mk(15); ip_append(&p, &e); }
+  CHECK(p.count == 16, "%s: built 16 entries (%d)", fx_name[fi], p.count);
+  CHECK(fx_wr(PCL, s_img, ip_serialize(&p, s_img)), "seed the 16-entry parcel"); fx_remount();
+  CHECK(!pcl_room(), "%s: 16 entries -> no room (PARCEL-H)", fx_name[fi]);
+}
+
 int main(void) {
   int fi;
-  for (fi = 0; fi < FX_NFMT; fi++) { test_f2(fi); test_f9(fi); }
+  for (fi = 0; fi < FX_NFMT; fi++) { test_f2(fi); test_f9(fi); test_room(fi); }
   printf("host_parcel_fs_test: %d checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
 }
