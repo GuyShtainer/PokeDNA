@@ -526,7 +526,9 @@ def scn_r(env: "b.Env", args) -> None:
     rig = env.boot(img, "r_", None)
     env.shot(rig, "r0_boot", "R: Emerald loaded with the 8-entry primary + a more/ entry for PC box 1 slot 1")
     rig.key("B", 300); rig.quiet()
-    env.shot(rig, "r1_after_B", "R: after B")
+    env.shot(rig, "r1_prompt", "R: the '1 POKEMON TRANSFERRED' prompt (the match came from more/)", claim=["TRANSFERRED"])
+    rig.key("B", 300); rig.quiet()                     # B = keep both
+    env.shot(rig, "r2_after_keep", "R: after B (keep both)")
     log = [ln for ln in env.lines[n1:] if "gen3: reconcile" in ln or "xfer: reconcile" in ln]
     for ln in log:
         print("  LOG", ln)
