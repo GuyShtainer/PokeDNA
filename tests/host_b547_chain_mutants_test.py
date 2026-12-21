@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""host_b547_chain_mutants_test.py -- B547 L1a: one mutant per chain test, built ALONE against a scratch copy of the
+real source, each required to turn its NAMED test of tests/host_xfer_chain_test.c RED. A replacement that does not apply
+is an error (the mutant would test nothing). The clean build must pass first."""
+import pathlib, subprocess, sys, tempfile, re
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+FILES = ["source/xfer_chain.c", "source/xfer_io.c", "source/xfer_heal.c", "source/xfer_rec.c", "source/gb_sidecar.c",
+         "source/bank_cell.c", "source/gb_edit.c", "source/gen1_save.c", "source/gen1_write.c", "source/gen2_save.c",
+         "source/gen2_write.c", "source/gen3_edit.c", "source/gen3_mon.c", "source/gen3_box.c", "source/gen3_save.c",
+         "source/gen3_daycare.c", "source/data_tables.c", "source/item_map_g2g3.c", "source/savefile.c", "source/log.c",
+         "lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c"]
+BASE = ["cc", "-std=c11", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf", "-Dvsniprintf=vsnprintf",
+        "-I", "tests/hostfat", "-I", "lib/fatfs", "-I", "source"]
+
+# name -> (named test, file, anchor, replacement)
+MUTANTS = [
+    ("H1  create-next-chunk branch refuses", "H1", "source/xfer_chain.c",
+     "    if (last_n >= XR_CHAIN_MAX) return XRC_FULL;\n    FRESULT mk",
+     "    return XRC_FULL;\n    FRESULT mk"),
+    ("H1b removal from the earlier file BEFORE the append", "H1b", "source/xfer_chain.c",
+     "  if (old_cell8) {                                   /* a superseded entry in the LAST file rides the one write */",
+     "  if (old_cell8 && old_n >= 0) {\n"
+     "    remove_from_earlier(key, (unsigned)old_n, old_cell8, buf, cap);\n"
+     "    uint32_t l3 = 0;\n"
+     "    if (xr_chunk_open(key, last_n, buf, cap, &l3, 0) != SF_OK) return XRC_IO;\n"
+     "    *len = l3;\n"
+     "  }\n"
+     "  if (old_cell8) {                                   /* a superseded entry in the LAST file rides the one write */"),
+    ("H2  chain walk starts at n=1 (skips the primary)", "H2", "source/xfer_chain.c",
+     "  for (unsigned n = 0; n < upto && n <= XR_CHAIN_MAX; n++) {",
+     "  for (unsigned n = 1; n < upto && n <= XR_CHAIN_MAX; n++) {"),
+    ("H4a chunk-exists check ignores the orphan .tmp", "H4a", "source/xfer_chain.c",
+     "  return xr_tmp_present(path, key);              /* an orphan draft counts: its entries are real */",
+     "  return false;"),
+    ("H4b store unlinks whenever count==0", "H4b", "source/xfer_chain.c",
+     "  if (gbsc_count(buf, len) == 0 && !next_present(path)) return xr_ledger_unlink(path);",
+     "  if (gbsc_count(buf, len) == 0) return xr_ledger_unlink(path);"),
+]
+
+
+def build_run(tmp, tag, repl=None):
+    srcs = []
+    for f in FILES:
+        text = (ROOT / f).read_text()
+        if repl and repl[0] == f:
+            if repl[1] not in text:
+                return None, "ANCHOR MISSING"
+            text = text.replace(repl[1], repl[2], 1)
+            p = tmp / f"{tag}_{pathlib.Path(f).name}"
+            p.write_text(text)
+            srcs.append(str(p))
+        else:
+            srcs.append(f)
+    exe = tmp / f"hxc_{tag}"
+    r = subprocess.run(BASE + ["tests/host_xfer_chain_test.c"] + srcs + ["-o", str(exe)], cwd=ROOT, capture_output=True, text=True)
+    if r.returncode:
+        return None, "BUILD FAIL " + r.stderr[-300:]
+    p = subprocess.run([str(exe)], cwd=ROOT, capture_output=True, text=True)
+    return p.stdout, None
+
+
+def main():
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="b547_mut_"))
+    bad = []
+    out, err = build_run(tmp, "clean")
+    ok = err is None and "all passed" in out
+    print(("ok   " if ok else "FAIL ") + "clean build: all tests pass")
+    if not ok:
+        print(err or out[-1500:]); return 1
+    for name, test, f, a, b in MUTANTS:
+        out, err = build_run(tmp, test, (f, a, b))
+        if err:
+            print(f"FAIL mutant {name}: {err}"); bad.append(name); continue
+        red = re.search(r"^FAIL %s$" % re.escape(test), out, re.M) is not None
+        print(("ok   " if red else "FAIL ") + f"mutant {name} -> {'RED (FAIL ' + test + ')' if red else 'SURVIVED'}")
+        if not red:
+            bad.append(name)
+    print("host_b547_chain_mutants_test:", "FAILED" if bad else "every mutant turns its named test RED")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

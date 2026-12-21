@@ -1110,7 +1110,7 @@ static void test_caller_zero_move_refusal_two_bad(void) {
 /* ============================================================================ */
 /* G. F2 (review): app_xfer_pending_undo()/app_xfer_promote()'s identity re-check   */
 /* -- gbsc_remove(idx) alone is a blind index into a file that may have changed    */
-/* under us (a GB paste to the same key, gbsc_evict_oldest, a re-mount); this      */
+/* under us (a GB paste to the same key, a chain append, a re-mount); this      */
 /* proves the SAME predicate (kind==NATIVE_HOME && direction==ABROAD_G3 &&         */
 /* state==PENDING) both pdna_main.c functions gate on tells a genuine match apart  */
 /* from a stale index -- app_xfer_pending_undo itself is FatFs/GBA-only and not    */
@@ -1177,7 +1177,7 @@ static void test_pending_identity_check(void) {
         "a since-CLAIMED entry at the SAME index fails the identity check (undo must leave it alone)");
 
   /* A wrong KIND (e.g. an ordinary Gen-3-home entry from an unrelated GB paste
-   * landing at the same index after an evict/re-add) must also fail. */
+   * landing at the same index after a remove/re-add) must also fail. */
   GbscEntry wrongkind = e;
   wrongkind.kind = XR_KIND_G3_HOME;
   uint8_t buf3[GBSC_FILE_MAX]; uint32_t len3 = (uint32_t)gbsc_init(buf3, 0xCCu);

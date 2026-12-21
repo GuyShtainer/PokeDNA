@@ -147,11 +147,11 @@ def promote_consume_facts(body: str) -> tuple[bool, str]:
     if g3 < 0 or nat < 0 or g3 > nat:
         return False, "the G3_HOME consume branch must exist and precede the NATIVE_HOME check"
     seg = body[g3:nat]
-    ok, d = ordered(seg, ["gbsc_remove", "sf_write_verified", "app_xfer_pending_drop"])
+    ok, d = ordered(seg, ["gbsc_remove", "xr_ledger_store", "app_xfer_pending_drop"])   # B547: store = write-or-unlink
     if not ok:
         return False, "G3_HOME branch: " + d
-    if first(seg, "xh_unlink_ledger") < 0:
-        return False, "G3_HOME branch: the last entry must unlink the file"
+    if first(seg, "xr_ledger_store") < 0:
+        return False, "G3_HOME branch: the last entry must unlink the file (xr_ledger_store does it)"
     if "XR_STATE_NONE" not in seg:
         return False, "G3_HOME branch: must require a plain (NONE) entry"
     if "XR_STATE_PENDING" not in seg:
@@ -353,11 +353,11 @@ def self_test() -> None:
         ("MUT B2: party wrapper never asks", wrapper_facts, wp.replace("gb_g3home_restore_up(", "0 && (")),
         # C
         ("MUT C1: consume writes before removing", promote_consume_facts,
-         mutate(pr, "gbsc_remove(", "sf_write_verified(path, s_promote_buf, len); gbsc_remove(")),
+         mutate(pr, "gbsc_remove(", "xr_ledger_store(path, s_promote_buf, len); gbsc_remove(")),
         ("MUT D1b: promote consume drops PENDING", promote_consume_facts,
          pr.replace("XR_STATE_PENDING", "XR_STATE_NONE")),
         ("MUT C2: no G3_HOME branch", promote_consume_facts, pr.replace("XR_KIND_G3_HOME", "XR_KIND_XXX")),
-        ("MUT C3: last entry not unlinked", promote_consume_facts, pr.replace("xh_unlink_ledger", "f_xunlink")),
+        ("MUT C3: last entry not unlinked", promote_consume_facts, pr.replace("xr_ledger_store", "f_xunlink")),
         ("MUT C4a: the failure arm drops the key unconditionally (the #284 strand)", save_now_fail_facts,
          mutate(sn, "if (!app_xfer_pending_is_g3home()) app_xfer_pending_drop();", "app_xfer_pending_drop();")),
         ("MUT C4b: the failure arm never drops a NATIVE_HOME key", save_now_fail_facts,

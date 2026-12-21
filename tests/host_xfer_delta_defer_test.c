@@ -9,7 +9,7 @@
  *   cc -std=c11 -Wall -Wextra -DPDNA_DELTA -DPDNA_GEN12_HOST -DFF_USE_MKFS=1 \
  *      -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
  *      -I tests/hostfat -I lib/fatfs -I source tests/host_xfer_delta_defer_test.c \
- *      source/xfer_io.c source/bank_plant.c source/gb_new_mon.c source/status_cond.c source/gb_editor.c \
+ *      source/xfer_io.c source/xfer_chain.c source/xfer_heal.c source/bank_plant.c source/gb_new_mon.c source/status_cond.c source/gb_editor.c \
  *      source/gb_session.c source/rom_gblearn.c source/rom_gbbase.c \
  *      source/rom_gbsprite.c source/gb_sprite_codec.c source/ui_font.c \
  *      source/bank_down_convert.c source/gen12_convert.c source/item_map_g1g2.c source/gb_bag.c source/gb_fields.c source/gen3_to_gb.c \
