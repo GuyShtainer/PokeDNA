@@ -35,7 +35,7 @@ MUTANTS = [
      "  return xr_tmp_present(path, key);              /* an orphan draft counts: its entries are real */",
      "  return false;"),
     ("H4b store unlinks whenever count==0", "H4b", "source/xfer_chain.c",
-     "  if (gbsc_count(buf, len) == 0 && !next_present(path)) return xr_ledger_unlink(path);",
+     "  if (gbsc_count(buf, len) == 0 && next_absent_sure(path)) return xr_ledger_unlink(path);",
      "  if (gbsc_count(buf, len) == 0) return xr_ledger_unlink(path);"),
     ("H3  find_cell looks at the primary only", "H3", "source/xfer_chain.c",
      "int xr_chain_find_cell(uint64_t key, const uint8_t cell8[8], unsigned upto, uint8_t* buf, uint32_t cap, uint32_t* len,\n"

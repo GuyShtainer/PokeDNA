@@ -109,25 +109,46 @@ unsigned xr_chain_last(uint64_t key) {
   return last;
 }
 
+/* a chunk is new only if the card SAYS it and its draft are absent (a read fault is not "absent") */
+static __attribute__((noinline)) bool chunk_absent_sure(const char* path) {
+  char t[GBSC_PATH_MAX + 8];
+  FILINFO fi;
+  size_t n = strlen(path);
+  if (n + 5 > sizeof t) return false;
+  FRESULT r = f_stat(path, &fi);
+  if (r != FR_NO_FILE && r != FR_NO_PATH) return false;
+  memcpy(t, path, n);
+  memcpy(t + n, ".tmp", 5);
+  r = f_stat(t, &fi);
+  return r == FR_NO_FILE || r == FR_NO_PATH;
+}
+
 /* ---- store / unlink -------------------------------------------------------------- */
 
 SfStatus xr_ledger_unlink(const char* path) {
-  return xh_unlink_ledger(path) == FR_OK ? SF_OK : SF_ERR_WRITE;
+  FRESULT r = xh_unlink_ledger(path);
+  return (r == FR_OK || r == FR_NO_FILE) ? SF_OK : SF_ERR_WRITE;   /* absent = already gone, never a fault */
 }
 
-/* the file after `path` in its chain: primary -> more/<KEY>.01, chunk n -> n+1 */
-static bool next_present(const char* path) {
+/* chunk n+1 of `key` is SURELY absent (n = the caller's last file); a read fault is "maybe present" */
+static __attribute__((noinline)) bool chain_end_sure(uint64_t key, unsigned n) {
+  char p[GBSC_PATH_MAX];
+  return n >= XR_CHAIN_MAX || (xr_chunk_path(p, key, n + 1) && chunk_absent_sure(p));
+}
+
+/* the file after `path` in its chain (primary -> more/<KEY>.01, chunk n -> n+1) is SURELY absent */
+static bool next_absent_sure(const char* path) {
   const char* base = path;
   for (const char* q = path; *q; q++) if (*q == '/') base = q + 1;
   uint64_t k; unsigned n;
-  if (xr_chunk_parse(base, &k, &n)) return n < XR_CHAIN_MAX && xr_chunk_present(k, n + 1);
-  if (gbsc_key_from_path(path, &k)) return xr_chunk_present(k, 1);
-  return false;
+  if (xr_chunk_parse(base, &k, &n)) return chain_end_sure(k, n);
+  if (gbsc_key_from_path(path, &k)) return chain_end_sure(k, 0);
+  return true;
 }
 
 SfStatus xr_ledger_store(const char* path, uint8_t* buf, uint32_t len) {
   if (!path || !buf) return SF_ERR_WRITE;
-  if (gbsc_count(buf, len) == 0 && !next_present(path)) return xr_ledger_unlink(path);
+  if (gbsc_count(buf, len) == 0 && next_absent_sure(path)) return xr_ledger_unlink(path);
   return sf_write_verified(path, buf, len);
 }
 
@@ -178,20 +199,6 @@ int xr_chain_resolve_home(uint64_t key, const GbEditMon* mon, int want_kind, uin
   *len = l;
   if (n_out) *n_out = (unsigned)win_n;
   return i;
-}
-
-/* a chunk is new only if the card SAYS it and its draft are absent (a read fault is not "absent") */
-static __attribute__((noinline)) bool chunk_absent_sure(const char* path) {
-  char t[GBSC_PATH_MAX + 8];
-  FILINFO fi;
-  size_t n = strlen(path);
-  if (n + 5 > sizeof t) return false;
-  FRESULT r = f_stat(path, &fi);
-  if (r != FR_NO_FILE && r != FR_NO_PATH) return false;
-  memcpy(t, path, n);
-  memcpy(t + n, ".tmp", 5);
-  r = f_stat(t, &fi);
-  return r == FR_NO_FILE || r == FR_NO_PATH;
 }
 
 /* ---- the writer ---------------------------------------------------------------------- */
