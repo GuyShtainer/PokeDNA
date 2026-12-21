@@ -142,6 +142,25 @@ static const char* oracle_name(const Oracle* o, int flag) {
   for (int i = 0; i < o->n; i++) if (o->flag[i] == flag) return o->name[i];
   return NULL;
 }
+/* B548-F1: the decomp's TOGGLE_* names: `const TOGGLE_X ; HH` (the hex id is in the comment) */
+static bool toggle_load(const char* game, Oracle* o) {
+  char path[512];
+  snprintf(path, sizeof path, "assets/upstream/%s/constants/toggle_constants.asm", game);
+  FILE* f = fopen(path, "r");
+  if (!f) return false;
+  char ln[256]; o->n = 0;
+  while (fgets(ln, sizeof ln, f)) {
+    char* q = ln; while (*q == ' ' || *q == '\t') q++;
+    if (strncmp(q, "const TOGGLE_", 13) != 0) continue;
+    q += 6; char* e = q; while (*e && *e != ' ' && *e != '\t' && *e != ';') e++;
+    char* c = strchr(e, ';');
+    if (!c || o->n >= 1024 || (size_t)(e - q) >= 56u) continue;
+    memcpy(o->name[o->n], q, (size_t)(e - q)); o->name[o->n][e - q] = 0;
+    o->flag[o->n++] = (int)strtol(c + 1, NULL, 16);
+  }
+  fclose(f);
+  return o->n > 0;
+}
 static int g_gnote = 0;
 static bool open_gx(const Mem* m, RomGbMap1* g, RomGbMap1X* x) {
   return rgm1_open(g, rd_mem, (void*)m, m->len, g_scratch, sizeof g_scratch) && rgm1x_open(x, g, g_scratch, sizeof g_scratch);
@@ -296,15 +315,16 @@ static void test_gifts(const Want* w, Mem* m) {
  * (a `res`, on = 0); "X_{a-b}" expands to X_a .. X_b. badge = the leader's index (also the gym bit), -1 = none. */
 typedef struct { uint8_t map; const char* own; const char* want; int badge, gift; } RelWant;
 static const RelWant REL_WANT[] = {
-  { 54,  "BEAT_BROCK",  "GOT_TM34 BEAT_PEWTER_GYM_TRAINER_0 -1ST_ROUTE22_RIVAL_BATTLE -ROUTE22_RIVAL_WANTS_BATTLE", 0, 1 },
+  { 54,  "BEAT_BROCK",  "GOT_TM34 BEAT_PEWTER_GYM_TRAINER_0 -1ST_ROUTE22_RIVAL_BATTLE -ROUTE22_RIVAL_WANTS_BATTLE +TOGGLE_GYM_GUY +TOGGLE_ROUTE_22_RIVAL_1", 0, 1 },
   { 65,  "BEAT_MISTY",  "GOT_TM11 BEAT_CERULEAN_GYM_TRAINER_{0-1}", 1, 1 },
   { 92,  "BEAT_LT_SURGE", "GOT_TM24 BEAT_VERMILION_GYM_TRAINER_{0-2}", 2, 1 },
   { 134, "BEAT_ERIKA",  "GOT_TM21 BEAT_CELADON_GYM_TRAINER_{0-6}", 3, 1 },
   { 157, "BEAT_KOGA",   "GOT_TM06 BEAT_FUCHSIA_GYM_TRAINER_{0-5}", 4, 1 },
   { 178, "BEAT_SABRINA", "GOT_TM46 BEAT_SAFFRON_GYM_TRAINER_{0-6}", 5, 1 },
-  { 45,  "BEAT_VIRIDIAN_GYM_GIOVANNI", "GOT_TM27 BEAT_VIRIDIAN_GYM_TRAINER_{0-7} 2ND_ROUTE22_RIVAL_BATTLE ROUTE22_RIVAL_WANTS_BATTLE", 7, 1 },
+  { 45,  "BEAT_VIRIDIAN_GYM_GIOVANNI", "GOT_TM27 BEAT_VIRIDIAN_GYM_TRAINER_{0-7} 2ND_ROUTE22_RIVAL_BATTLE ROUTE22_RIVAL_WANTS_BATTLE -TOGGLE_ROUTE_22_RIVAL_2", 7, 1 },
   { 166, "BEAT_BLAINE", "GOT_TM38 BEAT_CINNABAR_GYM_TRAINER_{0-6}", 6, 1 },
   { 177, "BEAT_KARATE_MASTER", "BEAT_FIGHTING_DOJO_TRAINER_{0-3}", -1, 0 },
+  { 202, "BEAT_ROCKET_HIDEOUT_GIOVANNI", "+TOGGLE_ROCKET_HIDEOUT_B4F_GIOVANNI -TOGGLE_ROCKET_HIDEOUT_B4F_ITEM_4", -1, 0 },   /* B548-F1: the win hides him and shows the Lift Key */
 };
 
 /* expand `want` into names (with a leading '-' kept); returns the count */
@@ -335,16 +355,21 @@ static int sym_addr(const char* game, const char* label) {
   return a;
 }
 /* what the entries of one walk say, against REL_WANT (by name). Returns true when the list equals the expectation. */
-static bool rel_match(const Oracle* ev, const GbRel1* out, uint8_t n, const GbRel1Sum* sm, const RelWant* rw, bool* on_ok) {
-  char names[24][64]; int ne = rel_expand(rw->want, names), seen = 0, nbadge = 0, ngym = 0, ntr = 0, nres = 0;
+static bool rel_match(const Oracle* ev, const Oracle* tg, const GbRel1* out, uint8_t n, const GbRel1Sum* sm, const RelWant* rw, bool* on_ok) {
+  char names[24][64]; int ne = rel_expand(rw->want, names), seen = 0, nbadge = 0, ngym = 0, ntr = 0, nres = 0, ton = 0, toff = 0;
   *on_ok = true;
-  for (int i = 0; i < ne; i++) { if (names[i][0] == '-') nres++; else if (strstr(names[i], "_TRAINER_")) ntr++; }
+  for (int i = 0; i < ne; i++) {
+    if (!strncmp(names[i] + 1, "TOGGLE_", 7)) { if (names[i][0] == '+') ton++; else toff++; }   /* B548-F1: +TOGGLE_X hides (on 1), -TOGGLE_X shows (on 0) */
+    else if (names[i][0] == '-') nres++; else if (strstr(names[i], "_TRAINER_")) ntr++;
+  }
   for (int k = 0; k < n; k++) {
     if (out[k].fs == GBREL1_BADGE) { if ((int)out[k].bit == rw->badge && out[k].on == 1) nbadge++; continue; }
     if (out[k].fs == GBREL1_GYM) { if ((int)out[k].bit == rw->badge && out[k].on == 1) ngym++; continue; }
-    const char* en = out[k].fs == GBREL1_EV ? oracle_name(ev, out[k].bit) : NULL;
+    const char* en = out[k].fs == GBREL1_EV ? oracle_name(ev, out[k].bit) : out[k].fs == GBREL1_TOG ? oracle_name(tg, out[k].bit) : NULL;
     if (!en) return false;
-    char want[64]; snprintf(want, sizeof want, "%s%s", out[k].on ? "" : "-", en + 6);   /* skip "EVENT_" */
+    char want[64];
+    if (out[k].fs == GBREL1_TOG) snprintf(want, sizeof want, "%c%s", out[k].on ? '+' : '-', en);
+    else snprintf(want, sizeof want, "%s%s", out[k].on ? "" : "-", en + 6);   /* skip "EVENT_" */
     int hit = 0;
     for (int i = 0; i < ne; i++) if (!strcmp(names[i], want)) hit = 1;
     if (!hit) { if (out[k].on > 1) *on_ok = false; return false; }
@@ -352,7 +377,8 @@ static bool rel_match(const Oracle* ev, const GbRel1* out, uint8_t n, const GbRe
   }
   int expb = rw->badge >= 0 ? 1 : 0;
   return seen == ne && nbadge == expb && ngym == expb && n == ne + 2 * expb && sm->n == n && sm->badge == expb && sm->gym == expb
-         && sm->trainers == ntr && sm->res == nres && sm->other == ne - ntr - nres && sm->gift == rw->gift;
+         && sm->tog_on == ton && sm->tog_off == toff
+         && sm->trainers == ntr && sm->res == nres && sm->other == ne - ntr - nres - ton - toff && sm->gift == rw->gift;
 }
 
 static void rel_apply_cases(const char* who, const GbRel1* blaine, uint8_t n);
@@ -362,7 +388,8 @@ static void test_related(const Want* w, Mem* m) {
   const char* who = w->file;
   static Oracle ev; static RomGbMap1 g; static RomGbMap1X x; static GbMl1 L;
   const bool yellow = strcmp(who, "Yellow.gb") == 0;
-  if (!oracle_load(w->oracle, "EVENT_", &ev)) { printf("SKIP %s related (no oracle)\n", who); return; }
+  static Oracle tg;
+  if (!oracle_load(w->oracle, "EVENT_", &ev) || !toggle_load(w->oracle, &tg)) { printf("SKIP %s related (no oracle)\n", who); return; }
   chk(who, "related: the badge and gym bytes sit at the .sym wObtainedBadges / wBeatGymFlags", open_gx(m, &g, &x)
       && (int)(x.wevent - 0x3F1u) == sym_addr(w->oracle, "wObtainedBadges") && (int)(x.wevent - 0x1Du) == sym_addr(w->oracle, "wBeatGymFlags"));
   if (!gbml1_layout(&L, g_arena, sizeof g_arena)) { chk(who, "related: layout", 0); return; }
@@ -383,7 +410,7 @@ static void test_related(const Want* w, Mem* m) {
     const RelWant* rw = NULL;
     for (unsigned k = 0; k < sizeof REL_WANT / sizeof REL_WANT[0]; k++)
       if (nm && L.maps[r->map].num == REL_WANT[k].map && !strcmp(nm + 6, REL_WANT[k].own)) rw = &REL_WANT[k];
-    if (rw) { bool on_ok; oks = oks && ok; if (ok && rel_match(&ev, out, sm.n, &sm, rw, &on_ok)) matched++; else printf("  !! related row %s (%s) differs\n", rw->own, who);
+    if (rw) { bool on_ok; oks = oks && ok; if (ok && rel_match(&ev, &tg, out, sm.n, &sm, rw, &on_ok)) matched++; else printf("  !! related row %s (%s) differs\n", rw->own, who);
               if (rw->map == 166) { memcpy(blaine, out, sizeof blaine); blaine_sum = sm; nb = sm.n; } }
     else if ((ML_ROW_FS(r) == GBML1_FS_EVENT || ML_ROW_FS(r) == GBML1_FS_STATE) && ((L.maps[r->map].num == 235 && r->flag == 1935) || (L.maps[r->map].num == 40 && r->flag == 35) || (L.maps[r->map].num == 96 && r->flag == 1141))) {
       /* B548-D: the map-script rows (Silph 11F Giovanni, Oak's Lab rival, SS Anne rival) now reach the dialog with their object toggles */
@@ -394,7 +421,7 @@ static void test_related(const Want* w, Mem* m) {
   }
   (void)ons;
   printf("  [%s] B548-C related: %d story rows, %d with an offer, %d without; battled rows %d\n", who, story, matched, zero, battled);
-  chk(who, "related: the 9 offers (both sides: events by name, on = the instruction, badge/gym i, counts, gift) equal REL_WANT", oks && matched == (int)(sizeof REL_WANT / sizeof REL_WANT[0]));
+  chk(who, "related: the 10 offers (both sides: events by name, on = the instruction, badge/gym i, counts, gift) equal REL_WANT", oks && matched == (int)(sizeof REL_WANT / sizeof REL_WANT[0]));
   chk(who, "related: every other story row (quiz 0-6 by the sweep guard, Route 24, Cerulean, Mt Moon, Rocket Hideout, Silph, SS Anne, Game Corner, Oak) offers nothing", bad_zero == 0 && zero == story - matched - msrows && zero >= 11);
   chk(who, "battled: exactly one row (map 40, flag 35) and never a story row of another map", battled == 1 && battled_ok == 1 && bad_battled == 0);
   { /* B548-D: n 47 / 46 (hide 41 / 40, show 6), Oak and SS Anne 1 own toggle; nothing but toggles in those lists */
@@ -418,11 +445,11 @@ static void test_related(const Want* w, Mem* m) {
   { const MlRow* r0 = &L.rows[0]; GbRel1Sum z; memset(&z, 9, sizeof z);
     chk(who, "related: a non-trainer row and NULLs offer nothing", gbml1_row_related(&g, &x, &L, r0, buf, out, GBREL1_CAP, &z) && z.n == 0 && !gbml1_row_related(NULL, &x, &L, r0, buf, out, GBREL1_CAP, &z)
         && !gbml1_row_battled(NULL, r0) && !gbml1_row_battled(&L, NULL)); }
-  /* the cap: Viridian Giovanni has 13 entries */
+  /* the cap: Viridian Giovanni has 14 entries (B548-F1: 13 flags + the rival-2 toggle) */
   for (int i = 0; i < L.nrows; i++) {
     const MlRow* r = &L.rows[i];
     if (ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_CLASS(r) == ML_C_STORY && ML_ROW_FS(r) == GBML1_FS_EVENT && L.maps[r->map].num == 45 && r->flag == 81) {
-      chk(who, "related: cap 12 < 13 entries -> refused, cap 13 -> offered", !gbml1_row_related(&g, &x, &L, r, buf, out, 12, &sm) && gbml1_row_related(&g, &x, &L, r, buf, out, 13, &sm) && sm.n == 13);
+      chk(who, "related: cap 13 < 14 entries -> refused, cap 14 -> offered", !gbml1_row_related(&g, &x, &L, r, buf, out, 13, &sm) && gbml1_row_related(&g, &x, &L, r, buf, out, 14, &sm) && sm.n == 14);
     }
     /* Cinnabar quiz 0: refused by the shared sweep -> n = 0, while Blaine (same map) keeps his offer */
     if (ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_CLASS(r) == ML_C_STORY && ML_ROW_FS(r) == GBML1_FS_EVENT && L.maps[r->map].num == 166 && ev.n > 0 && oracle_name(&ev, r->flag)
@@ -454,7 +481,35 @@ static void test_related(const Want* w, Mem* m) {
       memcpy(m->buf + sb + at + 5u, jr, 8);
       chk(who, "related: a backward `jr` stops the walk (the poison after it is never read)", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 0);
       memcpy(m->buf + sb + at + 5u, keep8, 8); }
-    chk(who, "related: Brock offers again once restored", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 6);
+    { /* B548-F1: the literal toggle write `ld a,t; ld [togi],a; ld a,p; call Predef`, patched over Brock's walk and closed with a ret */
+      const GbMsLoc* ml = &L.ms; uint8_t k11[11], tg[11];
+      memcpy(k11, m->buf + sb + at + 5u, 11);
+      uint8_t tw[11] = { 0x3E, 7, 0xEA, (uint8_t)(ml->togi & 0xFF), (uint8_t)(ml->togi >> 8), 0x3E, ml->hide, 0xCD, (uint8_t)(ml->predef & 0xFF), (uint8_t)(ml->predef >> 8), 0xC9 };
+      memcpy(tg, tw, 11); memcpy(m->buf + sb + at + 5u, tg, 11);
+      bool o1 = gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm);
+      chk(who, "related (F1): a literal hide of toggle 7 is recorded as {TOG, on 1, 7} and nothing else", o1 && sm.n == 1 && out[0].fs == GBREL1_TOG && out[0].on == 1 && out[0].bit == 7 && sm.tog_on == 1);
+      tw[6] = 0x10; for (uint8_t q = 0; q < 16u; q++) if ((ml->show >> q) & 1u) { tw[6] = (uint8_t)(0x10u + q); break; }   /* a named show predef */
+      memcpy(m->buf + sb + at + 5u, tw, 11);
+      o1 = gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm);
+      chk(who, "related (F1): a literal show of toggle 7 is {TOG, on 0, 7}", o1 && sm.n == 1 && out[0].fs == GBREL1_TOG && out[0].on == 0 && out[0].bit == 7 && sm.tog_off == 1);
+      tw[6] = 0x1F; if ((ml->show >> 15) & 1u) tw[6] = 0x1E;   /* a predef id that is neither the hide nor a show routine */
+      for (uint8_t q = 0; q < 16u; q++) if (!((ml->show >> q) & 1u) && (uint8_t)(0x10u + q) != ml->hide) { tw[6] = (uint8_t)(0x10u + q); break; }
+      memcpy(m->buf + sb + at + 5u, tw, 11);
+      chk(who, "related (F1): a toggle predef that is neither hide nor a show routine -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
+      tw[6] = ml->hide; tw[1] = 0xFF;
+      memcpy(m->buf + sb + at + 5u, tw, 11);
+      chk(who, "related (F1): a toggle id past the table (>= ntog) -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
+      uint8_t cl[4] = { 0xCD, (uint8_t)(ml->predef & 0xFF), (uint8_t)(ml->predef >> 8), 0xC9 };
+      memcpy(m->buf + sb + at + 5u, cl, 4);
+      chk(who, "related (F1): any other call to Predef (not the literal toggle shape) -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
+      uint8_t jp[4] = { 0xC3, (uint8_t)(ml->predef & 0xFF), (uint8_t)(ml->predef >> 8), 0xC9 };
+      memcpy(m->buf + sb + at + 5u, jp, 4);
+      chk(who, "related (F1): a tail jump to Predef -> refused", !gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm));
+      GbMsLoc off = *ml; off.ok = 0;
+      memcpy(m->buf + sb + at + 5u, k11, 11);
+      { GbMl1 L2 = L; L2.ms = off; chk(who, "related (F1): Predef not located (ms.ok = 0) -> the walker refuses rather than miss a toggle", !gbml1_row_related(&g, &x, &L2, r, buf, out, GBREL1_CAP, &sm)); }
+      memcpy(m->buf + sb + at + 5u, k11, 11); }
+    chk(who, "related: Brock offers again once restored (6 flags + 2 toggles)", gbml1_row_related(&g, &x, &L, r, buf, out, GBREL1_CAP, &sm) && sm.n == 8);
     break;
   }
   /* the line builder */
