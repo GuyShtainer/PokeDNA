@@ -1818,7 +1818,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   if (cls != GB1RC_NONE) {
     if (cls != GB1RC_WRONG) rom_ok = rgm1_open(&g, gbmap_rom_read, &rom, romsz, scratch, ROM_GBMAP_SCRATCH_MIN);
     else out->err = PDNA_GBMAP1_INFO_WRONG;
-    if (cls == GB1RC_RO) out->note = gbmap1_unset(s) ? PDNA_GBMAP1_INFO_UNSET : PDNA_GBMAP1_RO_NOTE;
+    if (cls == GB1RC_RO && !gbmap1_unset(s)) out->note = PDNA_GBMAP1_RO_NOTE;   /* unset: the game line already says "not set" */
     if (!rom.fused) gbmap_base_name(rom.path, out->rom, (int)sizeof out->rom);   /* a fused ROM has no file name to show */
     if (cls == GB1RC_OK && rom.fused && gb12_game_get() < 0) siprintf(out->game_line, "%s", PDNA_GBINFO_GAME_BUILTIN);   /* never asked: the image's own game */
   }

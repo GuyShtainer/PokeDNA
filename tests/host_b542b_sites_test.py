@@ -123,7 +123,7 @@ def main():
     check("if (ans == GBMAPINFO_GAME) { gbmap1_game_ask(s, true); continue; }" in g and g.find("GBMAPINFO_GAME") < g.find("GBMAPINFO_LISTS"), "SEL on the page asks again (forced)")
     check("gbmap1_unset(s) ? PDNA_GBMAP1_RO_UNSET_WHY : PDNA_GBMAP1_RO_ROM_WHY" in g and "pick.ro_rom ?" in g, "the deny body names the unset cause or the other-game cause")
     i = squash(body("gbmap1_info", t))
-    check("out->note = gbmap1_unset(s) ? PDNA_GBMAP1_INFO_UNSET : PDNA_GBMAP1_RO_NOTE" in i and "out->game = true;" in i and "!gbmap1_is_yellow(s)" in i,
+    check("if (cls == GB1RC_RO && !gbmap1_unset(s)) out->note = PDNA_GBMAP1_RO_NOTE;" in i and "out->game = true;" in i and "!gbmap1_is_yellow(s)" in i,
           "gbmap1_info: SEL offered unless Yellow; the note names the cause")
     pi = squash(body("gbmapinfo_page", ti))
     check("KEY_SELECT" in pi and "if (in->game) return GBMAPINFO_GAME;" in pi and "in->game ? PDNA_GBINFO_FOOT_GAME : PDNA_GBINFO_FOOT" in pi,
@@ -145,6 +145,7 @@ def main():
 
 
 MUT_GBMAP = {
+    "q-info-note-on-unset": ("if (cls == GB1RC_RO && !gbmap1_unset(s)) out->note = PDNA_GBMAP1_RO_NOTE;", "if (cls == GB1RC_RO) out->note = PDNA_GBMAP1_RO_NOTE;"),
     "c-prompt-runs-when-fused-ok": ("    if (fused_gb_rom(PDNA_GEN1, &t.base, &t.size) &&\n        gb_romtitle_gen1_class(fused_gb_slice_read, &t, gbmap_want(s, true)) == GB1RC_OK) return;\n", ""),
     "d-prompt-runs-for-yellow": ("if (!s || gbmap1_is_yellow(s)) return;", "if (!s) return;"),
     "b-cancel-stores": ("  if (v < 0) return;\n  (void)gb12_game_set", "  if (v < 0) v = 0;\n  (void)gb12_game_set"),

@@ -3403,8 +3403,8 @@ int main(void) {
   PF(PDNA_GB1GAME_HOW2_L1, 28, 184);  PF(PDNA_GB1GAME_HOW2_L2, 28, 184);
   PF(PDNA_GB1GAME_VIEW_L1, 28, 184);  PF(PDNA_GB1GAME_VIEW_L2, 28, 184);
   PF(PDNA_GBMAP1_RO_UNSET_WHY, 28, 184);
-  T(PDNA_GBINFO_GAME_UNSET, 4);  T(PDNA_GBINFO_GAME_BUILTIN, 4);  T(PDNA_GBINFO_FOOT_GAME, 4);  T(PDNA_GBMAP1_INFO_UNSET, 4);  T(PDNA_GBMAP1_RO_NOTE, 4);
-  chkv("B542b info rows <= 29 glyphs", (int)strlen(PDNA_GBINFO_GAME_UNSET) <= 29 && (int)strlen(PDNA_GBINFO_GAME_BUILTIN) <= 29 && (int)strlen(PDNA_GBMAP1_INFO_UNSET) <= 29 && (int)strlen(PDNA_GBMAP1_RO_NOTE) <= 29, 1);
+  T(PDNA_GBINFO_GAME_UNSET, 4);  T(PDNA_GBINFO_GAME_BUILTIN, 4);  T(PDNA_GBINFO_FOOT_GAME, 4);  T(PDNA_GBMAP1_RO_NOTE, 4);
+  chkv("B542b info rows <= 29 glyphs", (int)strlen(PDNA_GBINFO_GAME_UNSET) <= 29 && (int)strlen(PDNA_GBINFO_GAME_BUILTIN) <= 29 && (int)strlen(PDNA_GBMAP1_RO_NOTE) <= 29, 1);
   printf("\n== B548-C: RELATED FLAGS dialog words at 208 px, <= 28 glyphs ==\n");
   {
     char b[64];
