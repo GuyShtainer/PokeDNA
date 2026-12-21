@@ -382,6 +382,7 @@ static bool rel_match(const Oracle* ev, const Oracle* tg, const GbRel1* out, uin
 }
 
 static void rel_apply_cases(const char* who, const GbRel1* blaine, uint8_t n);
+static void rel_seq_cases(const char* who, bool yellow, const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L);
 static void ms_session_cases(const char* who, bool yellow, const GbRel1* e, uint8_t n, const GbRel1Sum* sm);
 
 static void test_related(const Want* w, Mem* m) {
@@ -560,6 +561,7 @@ static void test_related(const Want* w, Mem* m) {
     chk(who, "lines: a cleared flag is worded apart ('2 cleared' on a win, '2 set back' on the undo)", a && b && gbrel1_lines(&k, true, ln) > 0);
     k.n = 0; chk(who, "lines: n = 0 -> 0 lines", gbrel1_lines(&k, true, ln) == 0 && gbrel1_lines(NULL, true, ln) == 0);
   }
+  rel_seq_cases(who, yellow, &g, &x, &L);
   if (!yellow) rel_apply_cases(who, blaine, nb);
   (void)blaine_sum;
 }
@@ -763,6 +765,105 @@ static const uint16_t RA_BASE[RA_NFS] = { 0, 2560, 2816, 2928, 2944, 3144, 3152 
 #define RA_XBITS 3160u
 static uint8_t g_ra_img[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], g_ra_org[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], g_ra_scr[GBS_SCRATCH_BYTES];
 static int ra_mask_pop(const uint8_t* mk) { int c = 0; for (unsigned i = 0; i < RA_XBITS; i++) c += (mk[i >> 3] >> (i & 7)) & 1; return c; }
+
+/* ---- B548f3-3: the dialog's own logic (g1l_rel_build + the A / B answer + g1l_flip) replayed on the pure cores over the corpus saves ----
+ * A model of pdna_gbmaplist1.c, not the file itself (that is tonc-linked): the same calls in the same order, pinned against the source by
+ * host_b548f2_sites_test.py. Rows: Oak's Lab rival (40/35), Viridian Giovanni (45), Brock (54/119), Rocket Hideout Giovanni (202), Silph 11F Giovanni (235/1935). */
+#define SQ_ROWS 5
+typedef struct { const RomGbMap1* g; const RomGbMap1X* x; const GbMl1* L; GbSession* s; GbGame G; bool yellow; uint8_t* mk; const MlRow* row[SQ_ROWS]; const MlRow* tog[SQ_ROWS]; } Sq;
+static bool sq_xm(Sq* q, const MlRow* r, bool flip) {
+  unsigned k = RA_BASE[ML_ROW_FS(r)] + r->flag; bool v = (q->mk[k >> 3] >> (k & 7)) & 1u;
+  if (flip) q->mk[k >> 3] ^= (uint8_t)(1u << (k & 7)); return v;
+}
+static bool sq_get(Sq* q, const MlRow* r) { return gbfl_get_in(q->s, q->G, RA_FLD[ML_ROW_FS(r)], r->flag); }
+/* one flip of row i; all = the answer A. Returns 0 = nothing written (cancelled), 1 = own flip alone, 2 = own flip + the related list. *nout = the list length offered. */
+static int sq_flip(Sq* q, int i, bool all, int* nout) {
+  const MlRow* r = q->row[i]; GbRel1 e[GBREL1_CAP]; GbRel1Sum sm; uint8_t buf[96]; int n = 0;
+  const bool was = sq_get(q, r);
+  bool offer = gbml1_row_related(q->g, q->x, q->L, r, buf, e, GBREL1_CAP, &sm);
+  if (offer && !was && gbml1_row_battled(q->L, r)) {                                            /* the Oak window guard, as g1l_rel_build */
+    uint8_t b = 0;
+    if (!gbfl_get_u8_in(q->s, q->G, GBF_G1_MAP_SCRIPTS, 0u, &b) || b != (gbml1_is_yellow(q->g) ? 22u : 18u)) offer = false;
+  }
+  if (offer) {
+    const bool own = sq_xm(q, r, false); uint8_t nw = sm.n;
+    if ((was || own) && ML_ROW_FS(r) == GBML1_FS_EVENT && ML_ROW_CLASS(r) == ML_C_STORY && q->tog[i]) {   /* the trainer's own person */
+      bool have = false; for (uint8_t j = 0; j < nw; j++) have = have || (e[j].fs == GBREL1_TOG && e[j].bit == q->tog[i]->flag);
+      if (!have && nw < GBREL1_CAP) { e[nw].fs = GBREL1_TOG; e[nw].on = 1u; e[nw].bit = q->tog[i]->flag; nw++; }
+    }
+    n = nw ? gbrel1_keep(q->s, q->G, RA_FLD, RA_BASE, RA_NFS, q->mk, RA_XBITS, e, nw, !was, own) : 0;
+    if (n > 0) { bool tog_on = false; for (int j = 0; j < n; j++) tog_on = tog_on || (e[j].fs == GBREL1_TOG && e[j].on); (void)tog_on; }
+  }
+  bool must = false;
+  if (n > 0 && was) for (int j = 0; j < n; j++) if (e[j].fs == GBREL1_TOG && e[j].on) must = true;   /* un-beat that would show hidden people: all or cancel */
+  if (nout) *nout = n;
+  if (must && !all) return 0;
+  (void)gbfl_set_in(q->s, q->G, RA_FLD[ML_ROW_FS(r)], r->flag, !was); (void)sq_xm(q, r, true);
+  if (n > 0 && all) { (void)gbrel1_apply(q->s, q->G, RA_FLD, RA_BASE, RA_NFS, q->mk, RA_XBITS, e, (uint8_t)n, !was); return 2; }
+  return 1;
+}
+static uint8_t g_sq_img[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], g_sq_start[G2_SAVE_SIZE + G2_MAX_RTC_TAIL], g_sq_scr[GBS_SCRATCH_BYTES];
+static void rel_seq_cases(const char* who, bool yellow, const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L) {
+  char path[512]; snprintf(path, sizeof path, "%s/%s.sav", ROMS, yellow ? "Yellow" : "Red");
+  FILE* f = fopen(path, "rb"); if (!f) { printf("SKIP %s sequences (no save)\n", who); return; }
+  uint32_t len = (uint32_t)fread(g_sq_img, 1, sizeof g_sq_img, f); fclose(f);
+  memcpy(g_sq_start, g_sq_img, len);
+  GbSession s; uint8_t mk[(RA_XBITS + 7) / 8 + 8]; memset(mk, 0, sizeof mk);
+  if (gbs_open(&s, g_sq_img, len, g_sq_scr, sizeof g_sq_scr) != GBS_OK) { chk(who, "sequences: the save opens", 0); return; }
+  Sq q; memset(&q, 0, sizeof q); q.g = g; q.x = x; q.L = L; q.s = &s; q.G = yellow ? GBF_G_YELLOW : GBF_G_RED; q.yellow = yellow; q.mk = mk;
+  static const uint8_t MAPN[SQ_ROWS] = { 40, 45, 54, 202, 235 }; static const uint16_t FLG[SQ_ROWS] = { 35, 0, 119, 0, 1935 };
+  int found = 0;
+  for (int i = 0; i < SQ_ROWS; i++)
+    for (int k = 0; k < L->nrows; k++) {
+      const MlRow* r = &L->rows[k];
+      if (ML_ROW_LIST(r) == ML_LIST_TRAINERS && ML_ROW_CLASS(r) == ML_C_STORY && ML_ROW_FS(r) == GBML1_FS_EVENT && L->maps[r->map].num == MAPN[i] && (!FLG[i] || r->flag == FLG[i])) { q.row[i] = r; found++; break; }
+    }
+  chk(who, "sequences: the five rows (Oak, Viridian, Brock, Hideout, Silph) are found", found == SQ_ROWS);
+  if (found != SQ_ROWS) return;
+  for (int i = 0; i < SQ_ROWS; i++)
+    for (int k = 0; k < L->nrows; k++) { const MlRow* p = &L->rows[k]; if (p != q.row[i] && p->map == q.row[i]->map && p->idx == q.row[i]->idx && ML_ROW_FS(p) == GBML1_FS_TOGGLE) { q.tog[i] = p; break; } }
+  const int VI = 1, OAK = 0; int nout = 0;
+  /* Viridian A, A = identity (the whole image); the leader's person toggle goes hidden 1 -> 0 -> 1 */
+  chk(who, "sequences: Viridian Giovanni starts beaten, with his person toggle row found", sq_get(&q, q.row[VI]) && q.tog[VI]);
+  bool t0 = sq_get(&q, q.tog[VI]);
+  int r1 = sq_flip(&q, VI, true, &nout); bool t1 = sq_get(&q, q.tog[VI]); bool unb = !sq_get(&q, q.row[VI]);
+  int r2 = sq_flip(&q, VI, true, &nout); bool t2 = sq_get(&q, q.tog[VI]);
+  chk(who, "sequences (F4): Viridian Giovanni's person is hidden 1, then shown 0 by the un-beat with A, then hidden 1 again by the re-beat", t0 && !t1 && t2 && unb && r1 == 2 && r2 == 2);
+  chk(who, "sequences (F5): Viridian A, A = identity on the whole save image and the visit's mask is empty", !memcmp(g_sq_img, g_sq_start, len) && ra_mask_pop(mk) == 0);
+  /* Oak's Lab: the offer is withheld before the last lab step and given at it */
+  { memset(mk, 0, sizeof mk);
+    const uint8_t last = yellow ? 22u : 18u, mid = yellow ? 12u : 10u;
+    (void)gbfl_set_in(&s, q.G, RA_FLD[ML_ROW_FS(q.row[OAK])], q.row[OAK]->flag, false);          /* un-beaten (the lab before the fight) */
+    (void)gbfl_set_in(&s, q.G, GBF_TOGGLE_OBJ_FLAGS, yellow ? 43u : 42u, false);                  /* the rival shown, as before the fight */
+    (void)gbfl_put_u8_in(&s, q.G, GBF_G1_MAP_SCRIPTS, 0u, mid);
+    int ra = sq_flip(&q, OAK, true, &nout);
+    chk(who, "sequences (F1): Oak's Lab before the last step: no offer (n 0), the flip is the own bit alone", ra == 1 && nout == 0);
+    (void)gbfl_set_in(&s, q.G, RA_FLD[ML_ROW_FS(q.row[OAK])], q.row[OAK]->flag, false); memset(mk, 0, sizeof mk);
+    (void)gbfl_set_in(&s, q.G, GBF_TOGGLE_OBJ_FLAGS, yellow ? 43u : 42u, false);
+    (void)gbfl_put_u8_in(&s, q.G, GBF_G1_MAP_SCRIPTS, 0u, last);
+    ra = sq_flip(&q, OAK, true, &nout);
+    chk(who, "sequences (F1): Oak's Lab at the last step: the offer is made (his own toggle, n 1) and A applies it", ra == 2 && nout == 1);
+    memcpy(g_sq_img, g_sq_start, len); memset(mk, 0, sizeof mk);
+  }
+  /* every sequence of 2 flips of one row, each answered A or B, from the corpus save and from the same save with all five rows un-beaten */
+  for (int st = 0; st < 2; st++) {
+    memcpy(g_sq_img, g_sq_start, len); memset(mk, 0, sizeof mk);
+    if (st == 1) { for (int i = 0; i < SQ_ROWS; i++) (void)sq_flip(&q, i, true, &nout); memset(mk, 0, sizeof mk); }
+    static uint8_t base[G2_SAVE_SIZE + G2_MAX_RTC_TAIL]; memcpy(base, g_sq_img, len);
+    int total = 0, bad = 0; char lst[160]; lst[0] = 0;
+    for (int i = 0; i < SQ_ROWS; i++) for (int c = 0; c < 4; c++) {
+      memcpy(g_sq_img, base, len); memset(mk, 0, sizeof mk);
+      (void)sq_flip(&q, i, (c & 1) != 0, &nout); (void)sq_flip(&q, i, (c & 2) != 0, &nout);
+      total++;
+      if (memcmp(g_sq_img, base, len)) { bad++; size_t l = strlen(lst); if (l < 140) snprintf(lst + l, sizeof lst - l, " %d%c%c", i, (c & 1) ? 'A' : 'B', (c & 2) ? 'A' : 'B'); }
+    }
+    printf("  [%s] B548f3-3: start %d: %d same-row 2-flip sequences, %d not the identity:%s\n", who, st, total, bad, lst);
+    /* the known list: AA and BB are the identity on every row; the only others are A then B and B then A (the B answer moves its own bit alone, by design) */
+    chk(who, st == 0 ? "sequences (F5): from the corpus save every AA and BB is the identity; the known non-inverse list is AB and BA on the 5 rows (10)" : "sequences (F5): from the all-un-beaten save every AA and BB is the identity; the known non-inverse list is AB on the 5 rows (5)",
+        total == 20 && bad == (st == 0 ? 10 : 5) && !strcmp(lst, st == 0 ? " 0AB 0BA 1AB 1BA 2AB 2BA 3AB 3BA 4AB 4BA" : " 0AB 1AB 2AB 3AB 4AB"));
+  }
+  memcpy(g_sq_img, g_sq_start, len);
+}
 
 static void rel_apply_cases(const char* who, const GbRel1* e, uint8_t n) {
   char path[512]; snprintf(path, sizeof path, "%s/Red.sav", ROMS);

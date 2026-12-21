@@ -54,6 +54,10 @@ def main():
           "(F2b) masked_only = the row's own mask bit is set (this visit's beat OR un-beat: B548f3 dropped 'was &&')")
     check("gbml1_rel_resum(&c->L, r, c->rel->e, n, sum)" in rb and rb.find("gbrel1_keep(") < rb.find("gbml1_rel_resum("),
           "(F2a) the totals are recomputed over the kept entries")
+    check("!was && gbml1_row_battled(&c->L, r)" in rb and "b != (gbml1_is_yellow(c->g) ? 22u : 18u)) return 0;" in rb and "GBF_G1_MAP_SCRIPTS, 0u, &b" in rb,
+          "(B548f3-F1) Oak's Lab: no offer unless the lab script is at its last step (22 Yellow / 18 Red), as the host model in host_gbmaplist1_test replays")
+    check("(was || own) && ML_ROW_FS(r) == GBML1_FS_EVENT && ML_ROW_CLASS(r) == ML_C_STORY" in rb and "p->map != r->map || p->idx != r->idx || ML_ROW_FS(p) != GBML1_FS_TOGGLE" in rb,
+          "(B548f3-F4) an event story row adds its own person's toggle (same map and object), as the host model replays")
     rt = squash(body("g1l_rel_text", gl))
     check("g1l_rel_build(c, k, &sum, &walked) == 0) return 0;" in rt and "sum.tog_on ? -nl : nl" in rt and "c->nrel = sum.n;" in rt, "(F2a) g1l_rel_text offers only what the cut left; 0 kept = no ask")
     rp = squash(body("g1l_rel_peek", gl))
@@ -91,6 +95,8 @@ def main():
 # source mutants: (file, old, new) -> this test must go RED
 MUT = {
     "F2b-ignore-xmask": ("pdna_gbmaplist1.c", "const bool own = g1l_xm_get(c->xmask, ML_ROW_FS(r), fl);", "const bool own = false;"),
+    "F1-oak-guard-wrong-step": ("pdna_gbmaplist1.c", "gbml1_is_yellow(c->g) ? 22u : 18u", "gbml1_is_yellow(c->g) ? 22u : 10u"),
+    "F4-person-only-when-beaten": ("pdna_gbmaplist1.c", "if ((was || own) && ML_ROW_FS(r) == GBML1_FS_EVENT", "if (was && ML_ROW_FS(r) == GBML1_FS_EVENT"),
     "F2a-no-cut": ("pdna_gbmaplist1.c", "c->rel->e, nw, !was, own);", "c->rel->e, 0, !was, own);"),
     "F4iii-caution-after-ask": ("pdna_maplist.c", "  if (ops->caution) ops->caution(ctx, list, k);   /* B548f2-F4: the soft-lock CAUTION first, then the ask */\n  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;",
                                 "  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;\n  if (ops->caution) ops->caution(ctx, list, k);"),
