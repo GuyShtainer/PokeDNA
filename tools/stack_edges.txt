@@ -222,7 +222,8 @@ count-only-max 77 variant=delta
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
 # P472-B1-A (2026-12-08): +2 (rgm1_header_raw, rgm1x_open second site) on the delta artless build too; 72 -> 74 (measured by make delta-artless).
-count-only-max 78 variant=delta artless=1
+# B548c-ui (2026-12-21): +1 (the same pnl_detail.constprop.0 spill); delta artless 78 -> 79 (measured by make delta-artless).
+count-only-max 79 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
