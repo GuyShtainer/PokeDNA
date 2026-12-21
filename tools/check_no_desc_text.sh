@@ -110,7 +110,8 @@ fi
 # 2026-12-21 B542b Gen-1 map game prompt + setting (code only, no art): artless 1,140,652 B, image + 2,048: 1140072 -> 1142700.
 # 2026-12-21 w7 merge B542b + B548c-core (Gen-1 game prompt, related-flags core; code only, no art): merged artless 1,147,140 B + 2,048: 1144676 -> 1149188.
 # 2026-12-21 B548c-ui RELATED FLAGS dialog + glue (code only, no art): artless 1,149,468 B, image + 2,048: 1149188 -> 1151516.
-MAX_GBA_BYTES=1151516
+# 2026-12-21 w8 merge B548c-ui + B548d-rom (related-flags dialog, Silph map-script toggles; code only, no art): merged artless 1,150,756 B + 2,048: 1151516 -> 1152804.
+MAX_GBA_BYTES=1152804
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
