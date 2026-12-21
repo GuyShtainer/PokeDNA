@@ -991,7 +991,7 @@ bool rgm1x_script_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t 
 typedef struct { const RomGbMap1X* x; GbRel1* out; GbRel1Info* info; uint16_t own; uint8_t cap, n; } RelW;
 
 static uint8_t rel_map(uint16_t wev, uint16_t a, uint8_t b, GbRel1* e) {
-  e->on = 1u;
+  e->on = 1u;   /* the caller sets it to 0 for a res */
   if (a >= wev && (uint16_t)(a - wev) < ROM_GBMAP1_EVENT_BITS / 8u) { e->fs = GBREL1_EV; e->bit = (uint16_t)((a - wev) * 8u + b); return 1u; }
   if (a == (uint16_t)(wev - 0x3F1u)) { e->fs = GBREL1_BADGE; e->bit = b; return 1u; }
   if (a == (uint16_t)(wev - 0x1Du)) { e->fs = GBREL1_GYM; e->bit = b; return 1u; }
@@ -1000,13 +1000,14 @@ static uint8_t rel_map(uint16_t wev, uint16_t a, uint8_t b, GbRel1* e) {
 }
 
 /* One written flag: mapped -> an entry (own dropped, duplicates dropped, > cap refuses); `first` + an event bit -> also a share. */
-static bool rel_put(RelW* w, uint16_t a, uint8_t b, bool first) {
+static bool rel_put(RelW* w, uint16_t a, uint8_t b, bool first, uint8_t on) {
   GbRel1 e;
   uint8_t m = rel_map(w->x->wevent, a, b, &e);
+  e.on = on;
   if (m == 2u) return false;
   if (m == 0u) return true;
   if (e.fs == GBREL1_EV && e.bit == w->own) return true;
-  if (first && e.fs == GBREL1_EV) {
+  if (first && on && e.fs == GBREL1_EV) {
     if (w->info->nshare >= 7u) return false;
     w->info->share[w->info->nshare++] = e.bit;
   }
@@ -1033,11 +1034,11 @@ static bool rel_step(RelW* w, const uint8_t* b, uint16_t* hl, bool first) {
   else if (rel_clobbers_hl(op)) *hl = 0u;
   else if (op == 0xCBu && *hl != 0u) {
     uint8_t c = (uint8_t)(b[1] & 0xC7u), bit = (uint8_t)((b[1] >> 3) & 7u);
-    if (c == 0xC6u) return rel_put(w, *hl, bit, first);
-    if (c == 0x86u) { GbRel1 e; return rel_map(w->x->wevent, *hl, bit, &e) != 1u; }
+    if (c == 0xC6u) return rel_put(w, *hl, bit, first, 1u);
+    if (c == 0x86u) return rel_put(w, *hl, bit, first, 0u);   /* a res: the win clears it (on = 0); an unmappable address still refuses */
   } else if (op == 0xFAu && b[3] == 0xF6u && b[5] == 0xEAu && rd16(b + 6) == rd16(b + 1)) {
     for (uint8_t bit = 0; bit < 8u; bit++)
-      if (((b[4] >> bit) & 1u) && !rel_put(w, rd16(b + 1), bit, first)) return false;
+      if (((b[4] >> bit) & 1u) && !rel_put(w, rd16(b + 1), bit, first, 1u)) return false;
   } else if (op == 0x01u && b[1] == 1u && b[3] == 0xCDu) { w->info->gift = 1u; w->info->item = b[2]; }
   return true;
 }

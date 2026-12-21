@@ -284,7 +284,8 @@ bool gbml1_row_related(const RomGbMap1* g, const RomGbMap1X* x, const GbMl1* L, 
   if (!rgm1x_related(x, &hdr, at, r->flag, buf, out, cap, &n, &info)) return false;
   if (rel_shared_story(L, r, &info)) return true;
   for (uint8_t i = 0; i < n; i++) {
-    if (out[i].fs == GBREL1_BADGE) sum->badge++;
+    if (out[i].on == 0u) sum->res++;
+    else if (out[i].fs == GBREL1_BADGE) sum->badge++;
     else if (out[i].fs == GBREL1_GYM) sum->gym++;
     else if (rel_is_trainer_flag(L, r, out[i].bit)) sum->trainers++;
     else sum->other++;

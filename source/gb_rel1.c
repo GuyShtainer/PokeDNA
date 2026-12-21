@@ -64,11 +64,12 @@ int gbrel1_lines(const GbRel1Sum* m, bool beat, char lines[GBREL1_LINES][GBREL1_
   (void)snprintf(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD, beat ? PDNA_ML_REL_SET : PDNA_ML_REL_CLEAR, (unsigned)m->n);
   nl = 1;
   /* the kinds, each part followed by a comma unless last: collect first */
-  const char* kinds[4]; char kb[2][GBREL1_LINE_LEN]; unsigned nk = 0;
+  const char* kinds[5]; char kb[3][GBREL1_LINE_LEN]; unsigned nk = 0;
   if (m->badge) kinds[nk++] = PDNA_ML_REL_BADGE;
   if (m->gym) kinds[nk++] = PDNA_ML_REL_GYM;
   if (m->trainers) { (void)snprintf(kb[0], sizeof kb[0], m->trainers == 1u ? PDNA_ML_REL_TRAINER_1 : PDNA_ML_REL_TRAINER_N, (unsigned)m->trainers); kinds[nk++] = kb[0]; }
   if (m->other) { (void)snprintf(kb[1], sizeof kb[1], m->other == 1u ? PDNA_ML_REL_OTHER_1 : PDNA_ML_REL_OTHER_N, (unsigned)m->other); kinds[nk++] = kb[1]; }
+  if (m->res) { (void)snprintf(kb[2], sizeof kb[2], beat ? PDNA_ML_REL_RES_BEAT : PDNA_ML_REL_RES_UNDO, (unsigned)m->res); kinds[nk++] = kb[2]; }
   int kl = 0;
   for (unsigned i = 0; i < nk; i++) {
     (void)snprintf(part, sizeof part, "%s%s", kinds[i], i + 1u < nk ? "," : "");

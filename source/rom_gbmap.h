@@ -401,7 +401,7 @@ typedef struct {
 bool rgm1x_mapscript_trainer(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t obj, uint8_t text_id, const GbMsLoc* loc, GbMs1* out);
 
 /* ---- B548-C: the flags a Gen-1 story trainer's win also writes (the related-flags offer) ---------------------------------- */
-/* fs = GBREL1_*; on = the value the win writes; bit = the flag number inside that region (EV: event bit; BADGE / GYM: 0..7). */
+/* fs = GBREL1_*; on = the value the win writes (1 = a set / OR, 0 = a res: the game's own win clears it); bit = the flag number inside that region (EV: event bit; BADGE / GYM: 0..7). */
 typedef struct { uint8_t fs; uint8_t on; uint16_t bit; } GbRel1;
 #define GBREL1_CAP   64u
 #define GBREL1_EV    0u
@@ -413,7 +413,7 @@ typedef struct { uint8_t fs; uint8_t on; uint16_t bit; } GbRel1;
 typedef struct { uint16_t share[7]; uint8_t nshare; uint8_t gift; uint8_t item; } GbRel1Info;
 /* Walks the map script from the confirming instruction `at` (rgm1x_script_trainer's *at, script-relative) and lists every
  * saved flag the same win writes, own excluded. buf = the caller's window (>= 80 B). false = refused (an unknown address is
- * written, a mapped flag is cleared, an unreadable window, more than cap entries); true with *n = 0 when nothing else is written. */
+ * written or cleared, an unreadable window, more than cap entries); true with *n = 0 when nothing else is written. */
 bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint16_t at, uint16_t own, uint8_t* buf,
                    GbRel1* out, uint8_t cap, uint8_t* n, GbRel1Info* info);
 

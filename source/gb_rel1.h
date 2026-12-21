@@ -13,8 +13,8 @@
 #include "rom_gbmap.h"
 
 /* The dialog's counts. n = the entries. badge/gym are 0 or 1; trainers = events that are another trainer row of the same map;
- * other = every other event. tog_on / tog_off are for b548d (object toggles). gift / item: the walk saw an item give. */
-typedef struct { uint8_t n, badge, gym, trainers, other, tog_on, tog_off, gift, item; } GbRel1Sum;
+ * other = every other event; res = entries the win clears (on = 0), counted in none of badge/gym/trainers/other. tog_on / tog_off are for b548d (object toggles). gift / item: the walk saw an item give. */
+typedef struct { uint8_t n, badge, gym, trainers, other, tog_on, tog_off, gift, item, res; } GbRel1Sum;
 
 #define GBREL1_LINE_LEN 32u
 #define GBREL1_LINES    4u

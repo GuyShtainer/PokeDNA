@@ -3121,6 +3121,8 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_ML_REL_TRAINER_N   "%u trainers"
 #define PDNA_ML_REL_OTHER_1     "%u other"
 #define PDNA_ML_REL_OTHER_N     "%u others"
+#define PDNA_ML_REL_RES_BEAT    "%u cleared"      /* entries whose on = 0, a win clears them */
+#define PDNA_ML_REL_RES_UNDO    "%u set back"     /* ... and the un-beat sets them again */
 #define PDNA_ML_REL_TM_SET      "The TM is not added"
 #define PDNA_ML_REL_TM_CLEAR    "The TM is not removed"
 #define PDNA_ML_REL_ITEM_SET    "Item is not added."
