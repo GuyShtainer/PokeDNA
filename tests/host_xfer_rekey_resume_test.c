@@ -7,6 +7,7 @@
  *   R5  a rename cut between its two names (main + .tmp): ours resumes, another record under main refuses
  *   R7  one fault at every point of a fresh move: never false when the move is complete (B558-F1)
  *   R8  a retried first migration keeps an xfer twin that holds newer records (B558-F3)
+ *   R9  no marker + xfer/OLD and its frozen twin both stand: re-key refused, nothing written (B558-F5)
  *   R6  our bytes only as a .tmp, a main longer than its .tmp, a faulted lookup must not move the stale /sidecar twin
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
@@ -184,7 +185,7 @@ static void test_r6(void) {
     pts++; int lost = 0; for (uint32_t s = 1; s <= 8; s++) lost += !prod_reach(KEY, s) && !prod_reach(KEY2, s);
     CHECK(lost == 0, "R6c k=%ld: %d entries lost to the stale twin", k, lost);
   }
-  CHECK(pts > 20, "R6c: only %d points", pts);
+  CHECK(pts > 5, "R6c: only %d points", pts);   /* B558-F5 refuses this state at the first lookups: fewer points than before (was > 20) */
   verdict("R6");
 }
 
@@ -209,7 +210,7 @@ static void test_r6d(void) {
       CHECK(lost == 0, "R6d seed %d k=%ld: %d entries unreachable", seed, k, lost);
       CHECK(!ok || f_stat(P0, &fi) != FR_OK, "R6d seed %d k=%ld: re-key said yes but xfer/K1 still stands", seed, k);
     }
-    CHECK(pts > 20, "R6d seed %d: only %d points", seed, pts);
+    CHECK(pts > 5, "R6d seed %d: only %d points", seed, pts);
   }
   verdict("R6d");
 }
@@ -307,8 +308,51 @@ static void test_r8(void) {
   verdict("R8");
 }
 
+/* ---- R9 (B558-F5): on a card with no MIGRATED marker a re-key is refused while BOTH xfer/<OLD> and its frozen /sidecar twin stand ----
+ * (the next migration would copy the twin back and the old record would exist under both keys). Refused = nothing written. */
+#define R9_EXTRA 3                              /* measured: the marker, xfer/OLD and sidecar/OLD lookups each add one fault point that refuses */
+static bool moved19(void) { return lost_in(KEY2, 0) == 0 && !exists(P0) && !exists(P1) && !exists(P2); }
+static unsigned long disk_sum(void) {                   /* a cheap fingerprint of every sector: "nothing written" */
+  const unsigned char* d = rd_sector(0); unsigned long h = 1469598103UL, n = (unsigned long)rd_sector_count() * FF_MAX_SS;
+  for (unsigned long i = 0; i < n; i++) h = (h ^ d[i]) * 16777619UL;
+  return h;
+}
+static void r9_seed(bool xfer, bool twin) {
+  fresh_card(); mk_sidecar();
+  if (xfer) { seed19(); mk_sidecar(); }
+  if (twin) write_file(SD "/" KHEX ".pds", 1, 5, false);
+  cold_boot();
+}
+static void test_r9(void) {
+  unsigned long h0;
+  r9_seed(true, true); h0 = disk_sum();
+  CHECK(!xr_chain_rekey_ok(KEY, KEY2, g_buf, GBSC_FILE_MAX), "R9a: rekey_ok must refuse (no marker, both files stand)");
+  CHECK(!rk() && disk_sum() == h0, "R9a: rekey must refuse and write nothing");
+  mark_migrated(); cold_boot();
+  CHECK(xr_chain_rekey_ok(KEY, KEY2, g_buf, GBSC_FILE_MAX) && rk() && moved19(), "R9a: with the marker the same re-key works");
+  r9_seed(false, true);                                  /* only in sidecar: moves as today */
+  { static uint8_t b[GBSC_FILE_MAX + 8]; uint32_t l = 0;
+    CHECK(xr_chain_rekey_ok(KEY, KEY2, g_buf, GBSC_FILE_MAX), "R9b: a sidecar-only record may be re-keyed");
+    CHECK(rk() && sf_read_full(K2P0, b, sizeof b, &l) == SF_OK && gbsc_count(b, l) == 5 && gbsc_file_key(b, l) == KEY2, "R9b: sidecar-only record moved to xfer/K2"); }
+  r9_seed(true, false);                                  /* only in xfer: moves as today */
+  CHECK(rk() && moved19(), "R9c: an xfer-only record moves");
+  /* a faulted marker lookup counts as "no marker": with the marker there and both files standing, one more refusal point per lookup */
+  long ref_twin = 0, ref_none = 0;
+  for (int twin = 0; twin < 2; twin++)
+    for (long k = 0; k < 400; k++) {
+      r9_seed(true, twin); mark_migrated(); cold_boot();
+      rd_fail_read_at = k; bool ok = xr_chain_rekey_ok(KEY, KEY2, g_buf, GBSC_FILE_MAX);
+      bool fired = rd_fail_read_at < 0; rd_fail_read_at = -1; disarm(); cold_boot();
+      if (!fired) break;
+      if (!ok) { if (twin) ref_twin++; else ref_none++; }
+    }
+  printf("  R9d: refusals over the read-fault sweep: %ld with the twin, %ld without\n", ref_twin, ref_none);
+  CHECK(ref_twin - ref_none == R9_EXTRA, "R9d: expected %d extra refusal points with the twin (marker, xfer and sidecar lookups), got %ld", R9_EXTRA, ref_twin - ref_none);
+  verdict("R9");
+}
+
 int main(void) {
-  test_r1(); test_r2(); test_r3(); test_r4(); test_r5(); test_r6(); test_r6d(); test_r7(); test_r8();
+  test_r1(); test_r2(); test_r3(); test_r4(); test_r5(); test_r6(); test_r6d(); test_r7(); test_r8(); test_r9();
   printf(g_fail ? "host_xfer_rekey_resume_test: %d FAILED\n" : "host_xfer_rekey_resume_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

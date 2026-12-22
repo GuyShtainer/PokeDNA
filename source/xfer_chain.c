@@ -396,12 +396,25 @@ static __attribute__((noinline)) bool rekey_copied(const char* path, uint8_t* bu
   return sf_read_full(path, buf, cap, &len) == SF_OK && sf_where_are_the_bytes(path, buf, len) == SF_WHERE_TMP_AND_OLD;
 }
 
+/* B558-F5: on a card with no MIGRATED marker (or a faulted marker lookup) a record that stands in BOTH xfer/<OLD>.pds and the frozen
+ * /sidecar twin would come back under the old key at the next migration (the twin is copied to xfer again). Refuse that re-key: the
+ * next load migrates, then it works. A record only in sidecar, or only in xfer, moves as before. A faulted lookup counts as "stands". */
+static __attribute__((noinline)) bool rekey_twin_blocks(uint64_t old_key) {
+  char x[GBSC_PATH_MAX], s[GBSC_PATH_MAX];
+  if (gbsc_path(x, GBSC_PATH_MAX, PDNA_XFER_DIR, old_key) < 0 || gbsc_path(s, GBSC_PATH_MAX, PDNA_SIDECAR_DIR, old_key) < 0) return true;
+  FRESULT m = f_stat(PDNA_XFER_DIR "/MIGRATED", 0);
+  if (m == FR_OK) return false;                        /* migrated: the /sidecar twin is an inert backup */
+  FRESULT rx = f_stat(x, 0), rs = f_stat(s, 0);
+  return rx != FR_NO_FILE && rx != FR_NO_PATH && rs != FR_NO_FILE && rs != FR_NO_PATH;
+}
+
 /* Where a re-key starts copying: 0 = the new key is free, 1..last = files 0..n-1 are this same move, cut short, last+1 = all copied,
  * -1 = refuse. A file counts as copied only if it is byte for byte what this re-key would write; every file still to write, and
  * the one after it, must be SURELY absent. Reads only. */
 static __attribute__((noinline)) int rekey_first(uint64_t old_key, uint64_t new_key, unsigned last, uint8_t* buf, uint32_t cap) {
   char p[GBSC_PATH_MAX];
   unsigned n = 0;
+  if (rekey_twin_blocks(old_key)) return -1;           /* B558-F5: both xfer/<OLD> and its frozen twin stand, not migrated */
   for (; n <= last; n++) {                             /* bounded: last <= 255 */
     uint32_t len = 0;
     if (!rekey_src(p, old_key, n) || sf_read_full(p, buf, cap, &len) != SF_OK ||
