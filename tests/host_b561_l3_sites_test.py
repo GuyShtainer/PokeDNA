@@ -70,12 +70,30 @@ def rows_from_helper(t):
             and "pk_game_stat_name(r - 2)" not in d and "int st = sel - 2;" not in e)
 
 
+def legends_direction(t):
+    b = legends_branch(t)
+    return ("bool nv = !pk_flag_get(g_sb1, g_game, nf[sel].num);" in b and "ff_legend_confirm(nf[sel].name, nv)" in b
+            and "pk_flag_set(g_sb1, g_game, nf[sel].num, nv); dirty = true;" in b)
+
+
+def ash_edit(t):
+    e = editor(t)
+    return ('osk_number("ASH STEPS", pk_ash(g_sb1, g_game), PK_ASH_MAX)' in e
+            and "pk_set_ash(g_sb1, g_game, (uint16_t)v); dirty = true;" in e)
+
+
 def titles(t):
     e = editor(t)
     return '"BERRY POWDER"' in e and '"ASH STEPS"' in e and '"Berry Powder"' in draw_row(t) and '"Volcanic ash steps"' in draw_row(t)
 
 
 PINS = [
+    ("Legends: the question speaks for the new value", legends_direction,
+     lambda t: t.replace("bool nv = !pk_flag_get(g_sb1, g_game, nf[sel].num);", "bool nv = pk_flag_get(g_sb1, g_game, nf[sel].num);")),
+    ("ash edit marks the save changed", ash_edit,
+     lambda t: t.replace("pk_set_ash(g_sb1, g_game, (uint16_t)v); dirty = true;", "pk_set_ash(g_sb1, g_game, (uint16_t)v);")),
+    ("ash keyboard limit", ash_edit,
+     lambda t: t.replace("pk_ash(g_sb1, g_game), PK_ASH_MAX)", "pk_ash(g_sb1, g_game), 0xFFFFFFFFu)")),
     ("Legends: confirm before set", confirm_before_set,
      lambda t: t.replace("bool yes = app_confirm(nf[sel].name, ff_legend_confirm(nf[sel].name, nv));\n          f_valid = false;                        /* the question overlaid the list */\n          if (yes) { pk_flag_set(g_sb1, g_game, nf[sel].num, nv); dirty = true; }",
                          "pk_flag_set(g_sb1, g_game, nf[sel].num, nv); dirty = true; bool yes = app_confirm(nf[sel].name, ff_legend_confirm(nf[sel].name, nv)); (void)yes;")),
