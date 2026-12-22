@@ -12,7 +12,7 @@
  *
  *   cc -std=c11 -I source -I lib/fatfs tests/host_textfit_test.c source/ui_font.c \
  *      source/status_cond.c source/gb_editor.c source/gb_item_names.c source/gb_edit.c source/gen1_save.c source/gen2_save.c \
- *      source/data_tables.c source/sprite_era.c source/origin_pick.c -o /tmp/htf && /tmp/htf
+ *      source/data_tables.c source/sprite_era.c source/origin_pick.c source/gb_legal_gen.c -o /tmp/htf && /tmp/htf
  *
  * (run_host_tests.py reads that line out of the FIRST 24 lines of this comment — keep
  * it up here, above the long note below, or the whole test is silently skipped. The
@@ -65,6 +65,7 @@
                             * not a re-typed copy */
 #include "gb_edit.h"       /* BACKLOG #150 S150-8: gb_max_move/gb_max_species -- the
                             * time-capsule message's real worst-case bound */
+#include "gb_legal_tbl.h"
 #include "origin_pick.h"   /* B560 A2: the pick words and check lines are the real ones */
 #include "data_tables.h"   /* BACKLOG #150 S150-8: pk_move_name/pk_species_name -- the
                             * REAL move table, not a guessed-at worst-case literal */
@@ -198,6 +199,48 @@ static void commas(char* out, unsigned long v) {
     if (k > 0 && (k % 3) == 0) out[j++] = ',';
   }
   out[j] = 0;
+}
+/* ---- B562: the string literals of a source file ----------------------------
+ * Adjacent literals are joined, comments and # lines skipped. The legality strings are measured
+ * from these, so a test row cannot drift from the shipped text. */
+#define LIT_MAX 256
+#define LIT_LEN 240
+typedef struct { int n; char s[LIT_MAX][LIT_LEN]; } Lits;
+static void lits_load(const char* path, Lits* L) {
+  static char src[96 * 1024];
+  L->n = 0;
+  FILE* f = fopen(path, "rb");
+  size_t len = f ? fread(src, 1, sizeof src - 1, f) : 0;
+  if (f) fclose(f);
+  checks++;
+  if (!len || len >= sizeof src - 1) { fails++; printf("  FAIL cannot read %s\n", path); return; }
+  src[len] = 0;
+  int open = 0, bol = 1;                      /* open: the next literal joins the last one */
+  for (const char* p = src; *p; ) {
+    if (p[0] == '/' && p[1] == '*') { const char* q = strstr(p + 2, "*/"); p = q ? q + 2 : p + strlen(p); continue; }
+    if (p[0] == '/' && p[1] == '/') { while (*p && *p != '\n') p++; continue; }
+    if (bol && *p == '#') { while (*p && *p != '\n') p++; continue; }
+    if (*p == '\n') { bol = 1; p++; continue; }
+    if (*p == ' ' || *p == '\t' || *p == '\r') { p++; continue; }
+    bol = 0;
+    if (*p == '\'') { p++; while (*p && *p != '\'') p += (*p == '\\' && p[1]) ? 2 : 1; if (*p) p++; open = 0; continue; }
+    if (*p != '"') { open = 0; p++; continue; }
+    if (!open && L->n < LIT_MAX) L->s[L->n++][0] = 0;
+    size_t k = strlen(L->s[L->n - 1]);
+    for (p++; *p && *p != '"'; p++) {
+      if (*p == '\\' && p[1]) p++;
+      if (k < LIT_LEN - 1) { L->s[L->n - 1][k++] = *p; L->s[L->n - 1][k] = 0; }
+    }
+    if (*p) p++;
+    open = 1;
+  }
+}
+/* `s` must be one of the file's literals; returns it so it can be measured. */
+static const char* pinned(const Lits* L, const char* s) {
+  checks++;
+  for (int i = 0; i < L->n; i++) if (!strcmp(L->s[i], s)) return s;
+  fails++; printf("  FAIL not in the source: \"%s\"\n", s);
+  return s;
 }
 /* ---- end of the added helpers -------------------------------------------- */
 
@@ -520,6 +563,87 @@ int main(void) {
             PF(pk.say, 14, 218);                 /* the two rows a pick adds: ui_ptext_fit(14, y, 218) */
             PF(pk.line, 14, 218);
         }
+  }
+  /* ---- B562: Game Boy Pokemon ---------------------------------------------- */
+  printf("\n== legality report: Game Boy rows (S2), from gb_legality.c ==\n");
+  {
+    static Lits L;
+    lits_load("source/gb_legality.c", &L);
+    const char* wide = "";
+    for (int m = 1; m <= 251; m++) if (pwidth(pk_move_name((uint16_t)m)) > pwidth(wide)) wide = pk_move_name((uint16_t)m);
+    int floor_max = 0;
+    for (int d = 1; d <= 251; d++) if (gbl_floor((uint16_t)d) > floor_max) floor_max = gbl_floor((uint16_t)d);
+    char below_lv[4], below_fl[4];                        /* R8: level < floor, so both are bounded by it */
+    snprintf(below_lv, sizeof below_lv, "%d", floor_max - 1);
+    snprintf(below_fl, sizeof below_fl, "%d", floor_max);
+    chkv_min("a level table is linked", floor_max, 40);
+    int rows = 0;
+    for (int i = 0; i < L.n; i++) {
+      char t[LIT_LEN]; size_t k = 0; int num = 0;
+      const int below = strstr(L.s[i], "is below") != NULL;
+      for (const char* f = L.s[i]; *f; f++) {
+        const char* put = NULL;
+        if (f[0] == '%' && f[1] == 's') put = wide;
+        if (f[0] == '%' && f[1] == 'd') { put = below ? (num ? below_fl : below_lv) : "255"; num++; }
+        if (put) { k += (size_t)snprintf(t + k, sizeof t - k, "%s", put); f++; }
+        else if (k < sizeof t - 1) t[k++] = *f;
+        t[k] = 0;
+      }
+      rows++;
+      PF(t, 14, 218);
+      chkv("row fits PK2_TEXT_LEN", (int)strlen(t), PK2_TEXT_LEN - 1);
+    }
+    chkv_min("gb_legality.c rows found", rows, 25);
+    chkv_min("widest move name found", pwidth(wide), pwidth("THUNDERPUNCH"));
+  }
+  printf("\n== legality report: Game Boy screen and help (S3) ==\n");
+  {
+    static Lits L;
+    lits_load("source/pdna_legality.c", &L);
+    PF(pinned(&L, "This Pokemon could not be read"), 4, 232);
+    P(pinned(&L, "Worst first. %d more cannot tell."), 4);
+    P("Worst first. 29 more cannot tell.", 4);
+    pinned(&L, "%d cannot tell. Open one to see why.");
+    const char* legal = pinned(&L, "It fits the games and nothing looks wrong. A careful fake can still pass.");
+    const char* grey  = pinned(&L, "Nothing wrong found, but its origin cannot be checked. Press A if you know it.");
+    const char* quest = pinned(&L, "Something does not match the games. Worth a look, not an accusation.");
+    const char* ill   = pinned(&L, "A value the games cannot make.");
+    const char* reads = pinned(&L, "This screen only READS. PokeDNA never edits, fixes or releases anything because of these checks.");
+    const char* store = pinned(&L, "Only Crystal saves store where a Pokemon was met. PokeDNA checks its level, moves and EXP against all six games.");
+    pinned(&L, "R sweeps all %d cells of this box with the same checks.");
+    int y = 18;
+    y += 10; y += WRAPH(legal); y += 10; y += WRAPH(grey); y += 10; y += WRAPH(quest); y += 10; y += WRAPH(ill);
+    chkv("GB help page 1 height", y, 148);
+    chkv("GB help LEGAL lines", wrap_lines(legal, 228), 2);
+    y = 18;
+    y += WRAPH(reads); y += WRAPH(store); y += WRAPH("R sweeps all 30 cells of this box with the same checks.");
+    chkv("GB help page 2 height", y, 148);
+    chkv("GB help 'only Crystal saves store' lines", wrap_lines(store, 228), 3);
+  }
+  printf("\n== legality report: Game Boy where is it from (S4) ==\n");
+  {
+    for (int id = OP_GB_FIRST; id < 256; id++) {
+      const char* w = origin_pick_word((uint8_t)id);
+      if (w) PF(w, 12, 216);
+    }
+    /* every branch of the Game Boy check lines: bare Gen-2 records and a grey report of each kind */
+    static const struct { uint8_t dex, level; uint16_t otid; uint8_t origin; } k[] = {
+      { 151, 5, 22796, PK2_ORG_EVENT }, { 151, 5, 1, PK2_ORG_EVENT }, { 251, 29, 1, PK2_ORG_EVENT },
+      { 251, 30, 1, PK2_ORG_EVENT }, { 152, 10, 2000, PK2_ORG_UNKNOWN }, { 152, 10, 1, PK2_ORG_UNKNOWN } };
+    int lines = 0;
+    for (unsigned o = 0; o < sizeof k / sizeof k[0]; o++)
+      for (int id = 1; id < 256; id++) {
+        GbEditMon e; Pk2Report R; OriginPick pk;
+        memset(&e, 0, sizeof e); memset(&R, 0, sizeof R);
+        e.gen = GB_GEN2; e.rec[0] = k[o].dex; e.rec[0x1F] = k[o].level;
+        gb_set_otid(&e, k[o].otid);
+        R.grade = PK2_CANNOT_TELL; R.origin = k[o].origin;
+        if (!origin_pick_check_gb(&e, &R, (uint8_t)id, &pk)) continue;
+        lines++;
+        PF(pk.say, 14, 218);
+        PF(pk.line, 14, 218);
+      }
+    chkv_min("Game Boy check lines reached", lines, 14);
   }
   /* ==== END: legality report screen ====================================== */
 

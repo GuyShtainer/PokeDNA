@@ -33,11 +33,11 @@ for want in ('"Checking %d of %d...", s + 1, ncells', "(s + 1) * 176 / ncells", 
 # B560: the sweep counts CANNOT TELL, and a sweep that opens another Pokemon drops the old pick.
 if "== pk2_grade_rank(PK2_CANNOT_TELL)) ncant++" not in sw: fails.append("sweep_screen: CANNOT TELL cells are not counted")
 opens = leg[leg.find("sweep_screen(block, box"):]
-if "picked = false;" not in opens[:600]: fails.append("the sweep opens another Pokemon but keeps the old pick")
+if "picked = false;" not in opens[:1000]: fails.append("the sweep opens another Pokemon but keeps the old pick")
 hf = func(leg, "static void help_screen(")
 if "int ncells" not in hf.split("{")[0] or "R sweeps all %d cells of this box" not in hf or "ncells);" not in hf: fails.append("help_screen does not print ncells")
-# 1b. B560 A2: a native Game Boy cell in a Bank box is skipped BEFORE the Gen-3 decode (call order pinned)
-if "sweep_skips_cell(" not in sw or sw.index("sweep_skips_cell(") > sw.index("pk_decode_mon("): fails.append("sweep_screen: sweep_skips_cell must come before pk_decode_mon")
+# 1b. B560 A2 / B562 S3: the sweep picks each cell's source BEFORE any Gen-3 decode (call order pinned)
+if "cell_native(" not in sw or sw.index("cell_native(") > sw.index("pk_decode_mon("): fails.append("sweep_screen: cell_native must come before pk_decode_mon")
 if re.search(r"\b30 cells\b", leg): fails.append("pdna_legality.c: a literal '30 cells' is left in code")
 # 2. the _n entry point; the old one is a wrapper passing 30
 if "int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int slot, int ncells);" not in norm((R / "pdna_legality.h").read_text()):
@@ -45,7 +45,7 @@ if "int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, 
 wf = norm(func(leg, "int pdna_legality_show_box("))
 if "return pdna_legality_show_box_n(m, block, box, slot, BOX_SLOTS);" not in wf: fails.append("show_box is not the BOX_SLOTS wrapper (Gen 3 must stay 30)")
 nf = func(leg, "int pdna_legality_show_box_n(")
-if "sweep_screen(block, box, cur_slot, &R, ncells)" not in nf or "help_screen(ncells)" not in nf: fails.append("show_box_n does not hand ncells to sweep and help")
+if "sweep_screen(block, box, cur_slot, &R, ncells)" not in nf or "help_screen(has_box ? ncells : 0)" not in nf: fails.append("show_box_n does not hand ncells to sweep and help")
 if not re.search(r"ncells < 1 \|\| ncells > BOX_SLOTS\) ncells = BOX_SLOTS", nf): fails.append("show_box_n does not clamp ncells to 1..30")
 if "SwHit hit[BOX_SLOTS];" not in sw: fails.append("hit[] is no longer sized for the Gen-3 maximum")
 # 3. the getter: only the GB page buffer answers; the Bank's g_bankbuf / PC / NULL answer 0
@@ -58,7 +58,7 @@ if g12.index("int app_gb_block_capacity(") < g12.index("uint8_t app_gb_session_g
 ps = g12.index("#ifndef PDNA_GEN12_HOST", g12.index("static const BoxXferOps k_gb_xfer = "))
 # 4. the caller: GB capacity for a GB block, 30 otherwise; party and native keep their single report
 af = norm(func(main, "case A_LEGAL:") if False else main[main.index("case A_LEGAL:"):main.index("case A_ORIGINAL:")])
-if "if (native) { pdna_legality_show(&m0); return false; }" not in af: fails.append("A_LEGAL: the native single report (#271) is gone")
+if "if (native) { pdna_legality_show_cell(&m0, rec); return false; }" not in af: fails.append("A_LEGAL: the native single report (#271) is gone")
 if "int cap = is_party ? 0 : app_gb_block_capacity(block);" not in af: fails.append("A_LEGAL: cap is not app_gb_block_capacity(block) (0 for a party mon)")
 if "pdna_legality_show_box_n(&m0, is_party ? NULL : block, is_party ? -1 : box, slot, cap > 0 ? cap : G3_IN_BOX)" not in af: fails.append("A_LEGAL: not show_box_n with cap or G3_IN_BOX")
 # 4b. the GB read-only path (the one a mounted GB session really takes: g_src_ro): the context is set, read by RO_LEGAL, cleared
