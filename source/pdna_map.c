@@ -38,6 +38,7 @@
 #include "fused_rom.h"
 #include "map_oam.h"
 #include "map_region.h"
+#include "map_places.h"
 #include "gen3_sbmap.h"
 #include "artbuf.h"
 #include "gen3_sbdecor.h"
@@ -323,48 +324,7 @@ static void camera_refresh(void) {
 
 /* Load a different map in place. Returns false WITHOUT disturbing the current map when the
  * destination fails validation; sets v->fatal only when the old map is already gone. */
-/* ---- off-map places -------------------------------------------------------
- * Places the region map cannot take you to by pointing at them. Three separate reasons,
- * all measured (docs/MAP-FEATURE-CONTINUATION.md Round-7):
- *
- *  - SKY PILLAR is mapsec 85 with a rect at grid (19,10) — but that cell is OWNED by
- *    mapsec 46, ROUTE 131, so `rgn_find_mapsec` can never return it and the HUD names the
- *    host section instead. Retail does the same on purpose: sRegionMap_SpecialPlaceLocations
- *    remaps SKY_PILLAR to ROUTE_131, so the Pokenav never says "SKY PILLAR" either. No
- *    tower is drawn there — the three cells around it are byte-identical open sea.
- *  - FRLG's islands ARE selectable, just on a view the player has to know to switch to.
- *  - Neither is gated by a story flag in the ROM data we read, so this list shows them
- *    whatever the save has done. That makes PokeDNA MORE revealing than retail, which
- *    hides them behind FLAG_WORLD_MAP_* — fine for a save viewer.
- *
- * `mapsec` = 0xFF when the place has no selectable region cell (Sky Pillar); then `host`
- * names the section whose cell it sits inside so the cursor can still be parked on it. */
-typedef struct {
-  const char* name;
-  const char* note;
-  uint8_t     group, num;      /* the map to open in the tile view */
-  uint8_t     mapsec;          /* region cell to park the cursor on, or 0xFF */
-  uint8_t     host;            /* section that owns the cell when mapsec is 0xFF */
-} OffMapPlace;
-
-/* Hoenn (Ruby / Sapphire / Emerald). Sky Pillar's maps are 24.77..24.85; 24.83 is NOT one of
- * them (it is Shoal Cave). Rayquaza stands on the TOP floor, 24.85. */
-static const OffMapPlace PLACES_RSE[] = {
-  { "SKY PILLAR",         "entrance, from Route 131",  24, 77, 0xFF, 46 },
-  { "SKY PILLAR TOP",     "Rayquaza is here",          24, 85, 0xFF, 46 },
-  { "SEALED CHAMBER",     "the braille room",          24, 71, 0xFF, 49 },
-  { "SEALED CHAMBER 2",   "inner room",                24, 72, 0xFF, 49 },
-  { "UNDERWATER SEALED",  "the dive room above it",    24, 70, 0xFF, 49 },
-  { "DESERT RUINS",       "Regirock",                  24,  6, 0xFF, 27 },
-  { "ISLAND CAVE",        "Regice",                    24, 67, 0xFF, 20 },
-  { "ANCIENT TOMB",       "Registeel",                 24, 68, 0xFF, 35 },
-};
-/* Kanto + Sevii. Both of these have real region cells, just on views the player has to
- * switch to: Navel Rock on SEVII 4-5, Birth Island on SEVII 6-7. */
-static const OffMapPlace PLACES_FRLG[] = {
-  { "NAVEL ROCK",   "Lugia and Ho-Oh",  2,  0, 174, 174 },
-  { "BIRTH ISLAND", "Deoxys",           2, 56, 187, 187 },
-};
+/* ---- off-map places: the tables live in map_places.c (pure C, tested against the ROMs) ---- */
 
 /* A short list on L from the widest region view. On FRLG that key already switches the
  * region VIEW (the game's own SWITCH MAP button) so the view rows are folded into the same
@@ -373,7 +333,8 @@ static const OffMapPlace PLACES_FRLG[] = {
  * MODE 0 ONLY, like map_dialog: in Mode 3 the bitmap framebuffer IS the map's tileset char
  * data, so a ui_panel here draws confetti over the tiles AND destroys them. Map layers off,
  * BG0's tte draws, nothing in VRAM is harmed, no reload needed on the way back. */
-static int places_menu(const OffMapPlace* pl, int n, int views, const char* viewlbl) {
+static int places_menu(PkGame g, int views, const char* viewlbl) {
+  const int n = map_places_count(g);
   enum { VIS = 8, ROW_H = 12, TOP_Y = 34 };      /* 8 rows is what fits above the note line */
   int sel = 0, top = 0, total = n + (views > 1 ? 1 : 0);
   char l[48];
@@ -385,13 +346,13 @@ static int places_menu(const OffMapPlace* pl, int n, int views, const char* view
     tte_set_pos(8, 6);  tte_write("PLACES");
     tte_set_pos(8, 18); tte_write("Not reachable by pointing");
     for (int i = top; i < total && i < top + VIS; i++) {
-      const char* nm = (i < n) ? pl[i].name : "SWITCH MAP VIEW";
+      const char* nm = (i < n) ? map_places_get(g, i)->name : "SWITCH MAP VIEW";
       siprintf(l, "%c %s", (i == sel) ? '>' : ' ', nm);
       tte_set_pos(8, TOP_Y + (i - top) * ROW_H); tte_write(l);
     }
     /* The note belongs to the SELECTED row and lives on its own line: eight entries do not
      * fit two lines each, and a caption that moves with the cursor reads better anyway. */
-    const char* nt = (sel < n) ? pl[sel].note : (viewlbl ? viewlbl : "next region view");
+    const char* nt = (sel < n) ? map_places_get(g, sel)->note : (viewlbl ? viewlbl : "next region view");
     siprintf(l, "  %s", nt);
     tte_set_pos(8, 134); tte_write(l);
     tte_set_pos(8, 146); tte_write("A go   B back");
@@ -1861,12 +1822,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       /* L at the widest view = PLACES. On RS/Emerald this key was DEAD (one Hoenn view, and
        * the zoom is already clamped) — pressing it did nothing at all, which is exactly what
        * you would do looking for the Sky Pillar. */
-      const bool frlg = (v->game == PK_FRLG);
-      const OffMapPlace* pl = frlg ? PLACES_FRLG : PLACES_RSE;
-      const int npl = frlg ? (int)(sizeof PLACES_FRLG / sizeof PLACES_FRLG[0])
-                           : (int)(sizeof PLACES_RSE  / sizeof PLACES_RSE[0]);
+      const int npl = map_places_count(v->game);
       int views = mr_region_view_count(&s_rgn);
-      int pick = places_menu(pl, npl, views, mr_region_view_label(&s_rgn));
+      int pick = places_menu(v->game, views, mr_region_view_label(&s_rgn));
       if (pick < 0) {                              /* cancelled: repaint the region view */
         mr_region_show(&s_rgn, v->zoom, v->hdr.mapsec);
       } else if (pick >= npl) {                    /* the folded "switch view" row */
@@ -1890,7 +1848,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         mr_region_exit(&gfx, &mr);
         v->zoom = 0;                               /* the list names a place to LOOK at */
         rmbl_pause(); sprites_rearm(); rmbl_resume();
-        if (map_switch(pl[pick].group, pl[pick].num, -1, -1)) snd_ok();
+        if (map_switch(map_places_get(v->game, pick)->group, map_places_get(v->game, pick)->num, -1, -1)) snd_ok();
         else { v->zoom = MGFX_ZOOM_MAX; snd_deny(); }
       }
       v->hud_dirty = true;

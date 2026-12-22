@@ -12,6 +12,9 @@
  *   4) the FireRed/LeafGreen structural divergences are handled (28-byte MapLayout,
  *      swapped Tileset callback/attributes, 640 metatiles in the primary tileset) —
  *      an Emerald-shaped parser reads attributes == NULL here;
+ *   5b) B561-L2: every row of the PLACES tables (source/map_places.c) opens its map header
+ *      in each of the five ROMs and the header's mapsec equals the row's section; the row
+ *      counts are 21 / 9 / 9 / 2 / 2 (Emerald-only rows hidden on Ruby/Sapphire);
  *   5) known ground truth: Littleroot Town's dimensions, layout id and NPC set.
  *
  * ROMs are the user's own dumps and are NEVER part of this repo. Paths are taken
@@ -19,8 +22,8 @@
  * suite still runs on a machine without them.
  *
  * Build + run (from the repo root):
- *   cc -I source tests/host_rommap_test.c source/rom_map.c -o /tmp/hrm && /tmp/hrm
- *   cc -I source tests/host_rommap_test.c source/rom_map.c -o /tmp/hrm && \
+ *   cc -I source tests/host_rommap_test.c source/rom_map.c source/map_places.c -o /tmp/hrm && /tmp/hrm
+ *   cc -I source tests/host_rommap_test.c source/rom_map.c source/map_places.c -o /tmp/hrm && \
  *      /tmp/hrm "/path/to/emerald.gba" "/path/to/ruby.gba" "/path/to/firered.gba"
  */
 #include "pdna_paths.h"
@@ -29,6 +32,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "rom_map.h"
+#include "map_places.h"
 
 static int g_fail = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s\n", msg); g_fail++; } } while (0)
@@ -162,10 +166,37 @@ static void test_rom(const char* path, RomKind expect, int expect_groups,
   fclose(f);
 }
 
+/* B561-L2: the PLACES tables against one ROM: count, every map opens, section matches,
+ * and the text fits its columns. */
+static void check_places(const char* path, PkGame g, int want_rows) {
+  FILE* f = fopen(path, "rb");
+  if (!f) { printf("(skip places: %s not found)\n", path); return; }
+  RomCtx c;
+  if (!rom_open(&c, file_read, f, file_size(f))) { printf("FAIL: places rom_open %s\n", path); g_fail++; fclose(f); return; }
+  int n = map_places_count(g);
+  printf("  places %s: %d rows\n", rom_kind_name(c.kind), n);
+  CHECK(n == want_rows, "PLACES row count for this game");
+  CHECK(map_places_get(g, n) == 0 && map_places_get(g, -1) == 0, "PLACES get out of range is null");
+  for (int i = 0; i < n; i++) {
+    const MapPlace* p = map_places_get(g, i);
+    CHECK(p != 0, "PLACES row exists");
+    if (!p) continue;
+    CHECK(strlen(p->name) <= MAP_PLACE_NAME_MAX, "PLACES name fits its column");
+    CHECK(strlen(p->note) <= MAP_PLACE_NOTE_MAX, "PLACES note fits its line");
+    CHECK(g == PK_EMERALD || !p->em_only, "no Emerald-only row outside Emerald");
+    RomMapHeader h;
+    if (!rom_map_header(&c, p->group, p->num, &h)) { printf("FAIL: places map %u.%u (%s) does not open\n", p->group, p->num, p->name); g_fail++; continue; }
+    if (h.mapsec != p->section) { printf("FAIL: places %s: map %u.%u has section %u, table says %u\n", p->name, p->group, p->num, h.mapsec, p->section); g_fail++; }
+  }
+  fclose(f);
+}
+
 int main(int argc, char** argv) {
   const char* em = (argc > 1) ? argv[1] : PDNA_ROMS "/Emerald.gba";
   const char* rb = (argc > 2) ? argv[2] : PDNA_ROMS "/Ruby.gba";
   const char* fr = (argc > 3) ? argv[3] : PDNA_ROMS "/FireRed.gba";
+  const char* sa = (argc > 4) ? argv[4] : PDNA_ROMS "/Sapphire.gba";
+  const char* lg = (argc > 5) ? argv[5] : PDNA_ROMS "/LeafGreen.gba";
   const char* hack = getenv("PDNA_HACK_ROM") ? getenv("PDNA_HACK_ROM") : "";   /* a ROM hack to refuse; unset = skip */
   const char* other = getenv("PDNA_OTHER_ROM") ? getenv("PDNA_OTHER_ROM") : "";   /* a non-Pokemon ROM; unset = skip */
 
@@ -176,6 +207,12 @@ int main(int argc, char** argv) {
   /* FireRed: 425 maps; its towns/routes are NOT group 0 (group 0 has 5 maps), which
    * is exactly why per-version group indices must never be assumed. */
   test_rom(fr, ROM_FIRERED, 43, 425, 5);
+
+  check_places(em, PK_EMERALD, 21);
+  check_places(rb, PK_RS, 9);
+  check_places(sa, PK_RS, 9);
+  check_places(fr, PK_FRLG, 2);
+  check_places(lg, PK_FRLG, 2);
 
   /* ---- negative tests: everything that is not a supported retail ROM ---- */
   {
