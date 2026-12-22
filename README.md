@@ -317,6 +317,16 @@ game-derived art or text; `tools/check_no_desc_text.sh` runs after the link and 
 any description string slipped in. `make artless` is what the Releases page ships (renamed to
 `PokeDNA.gba`).
 
+The legitimacy checks use more generated tables (all gitignored). A fresh clone without them still builds,
+on the committed stand-ins, **with fewer checks**. To make them, point `PDNA_ROMS` at your own dumps:
+
+| Generator | Reads |
+|---|---|
+| `tools/gen_encounters.py --from-rom`, `tools/gen_evolutions.py --from-rom`, `tools/gen_trades.py` | your Ruby, Sapphire, Emerald, FireRed and LeafGreen dumps (`Ruby.gba`, ...) |
+| `tools/gen_statics.py --from-rom` | the same dumps, plus `reference/pokeemerald_data/` and a pret/pokeemerald checkout (`--decomp`) to check its scan |
+| `tools/gen_gb_legal.py` | your Red, Yellow, Gold and Crystal dumps in `$PDNA_ROMS/gb/` (only the exact dumps it names by SHA-1) |
+| `tools/gen_legality.py`, `tools/gen_learnsets2.py` (learnsets) | pret reference material under `reference/` and `assets/upstream/` |
+
 ### Other build variants
 
 ```sh

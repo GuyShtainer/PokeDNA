@@ -4,10 +4,10 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 
 ## Unreleased
 
+Everything below is emulator-tested, not tested on a cartridge.
+
 - **Known limit: a save already stuck by an older version is not repaired in one visit.** If the event is clear and its person (the guide or Giovanni) is hidden, un-beating the row in the same visit as beating it offers nothing and leaves the save stuck. Beat the row, leave the lists, come back and un-beat it with "A all" to repair it.
 - Records past a Game Boy mon's eighth transfer now live in `/PokeDNA/xfer/more/`; older PokeDNA builds keep them but do not show them. Transfers shows "More records not shown." only when records are really left out.
-
-Everything below is emulator-tested, not tested on a cartridge.
 
 ### Added
 - **Battle Record page (Emerald):** shows who the battle was against, with a page for both teams (item, nature,
@@ -22,6 +22,13 @@ Everything below is emulator-tested, not tested on a cartridge.
   gift, roaming, mass-outbreak and in-game trade origins, a "Where is it from?" pick list and a box sweep.
 - **Legitimacy check for Game Boy Pokémon:** judged by their own record, on screen and in the box sweep, with a
   short list of where they might be from when it cannot tell.
+
+### Changed
+- **Faster undo and redo with a long history:** a press no longer rereads the whole history file. The cost stays
+  flat as the history grows; a redo after many undos in a row still costs about 6 to 7 card reads per step undone.
+- **Game Boy glitch Pokémon:** its box cell no longer looks empty. It is marked BAD and counted, offers only
+  LEGALITY and CANCEL, and refuses a drop onto it (one whose level, experience and first move are all zero still
+  reads as empty).
 
 ### Fixed
 - Real Pokémon that versions up to v3.1.1 could call ILLEGAL: party Pokémon that had earned EVs since their last
