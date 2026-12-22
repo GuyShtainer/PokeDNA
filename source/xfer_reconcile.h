@@ -176,6 +176,10 @@ int xrc_row_text(XrcRowKind kind, const char* species, const char* game, char ou
 /* B555-UI: the APPLY confirm's line, "N change(s), M delete(s)" with the singular at exactly 1 ("1 change", "1 delete").
  * Never exceeds 39 bytes + NUL. Returns the length written. */
 int xrc_apply_line(char out[40], int n, int ndel);
+/* B555-UI: the list row's ink class. A row with a chosen action (pending) reads XRC_INK_PENDING whether or not the cursor is on it
+ * (the cursor bar used to hide the mark: a picked row looked unpicked while selected); else selected, kept (dim), plain. */
+typedef enum { XRC_INK_PLAIN = 0, XRC_INK_DIM, XRC_INK_SEL, XRC_INK_PENDING } XrcInk;
+XrcInk xrc_row_ink(bool selected, bool pending, bool kept);
 /* P471 C (2855): the walk's pure row-admission rule. NATIVE_HOME rows are the Transfers screen's actionable rows;
  * G3_HOME rows (a Gen-3 original parked in a Game Boy save) are passive rows listed AFTER every native row. `have` is the
  * number of rows already held; XRC_ROW_CAP equals GB_RECON_MAX_HITS (asserted in pdna_main.c). Any other kind, a negative

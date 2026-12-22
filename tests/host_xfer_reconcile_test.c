@@ -877,6 +877,19 @@ static void test_applyline(void) {
   CHECK(n <= 39 && (int)strlen(o) == n, "APPLY-1: worst case stays inside 39 bytes (got %d)", n);
 }
 
+/* B555-UI step 2: the row ink. Mutants: pending tested after selected (the cursor row hides its mark again), pending ignored,
+ * kept and plain swapped. */
+static void test_ink(void) {
+  printf("== INK-1: xrc_row_ink ==\n");
+  CHECK(xrc_row_ink(true,  true,  false) == XRC_INK_PENDING, "INK-1: a picked row under the cursor shows pending");
+  CHECK(xrc_row_ink(false, true,  false) == XRC_INK_PENDING, "INK-1: a picked row off the cursor shows pending");
+  CHECK(xrc_row_ink(false, true,  true)  == XRC_INK_PENDING, "INK-1: pending beats kept");
+  CHECK(xrc_row_ink(true,  false, false) == XRC_INK_SEL,     "INK-1: the cursor row, nothing picked");
+  CHECK(xrc_row_ink(true,  false, true)  == XRC_INK_SEL,     "INK-1: the cursor beats kept");
+  CHECK(xrc_row_ink(false, false, true)  == XRC_INK_DIM,     "INK-1: kept row dim");
+  CHECK(xrc_row_ink(false, false, false) == XRC_INK_PLAIN,   "INK-1: plain row");
+}
+
 int main(int argc, char** argv) {
   printf("== xfer_reconcile ==\n");
   test_cls1();
@@ -897,6 +910,7 @@ int main(int argc, char** argv) {
   test_promote1();
   test_unread1();
   test_applyline();
+  test_ink();
 
   int examined = 0;
   for (int i = 1; i < argc; i++) { test_corpus(argv[i]); examined++; }

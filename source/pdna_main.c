@@ -12293,7 +12293,8 @@ static void __attribute__((noinline)) xrc_paint_list(GbReconBuf* rb, int sel, in
     xrc_visible_text(rb, idx, claimed, buf);   /* BACKLOG #215(a): cached, not re-read */
     bool kept = rb->xrc[idx].bank_keep;
     bool pending = rb->xrc[idx].action != 0;
-    u16 ink = s ? UI_SELTEXT : (pending ? UI_OK : (kept ? UI_DIM : UI_TEXT));
+    XrcInk ik = xrc_row_ink(s, pending, kept);   /* B555-UI: a picked row stays green under the cursor bar too */
+    u16 ink = (ik == XRC_INK_PENDING) ? UI_OK : (ik == XRC_INK_SEL) ? UI_SELTEXT : (ik == XRC_INK_DIM) ? UI_DIM : UI_TEXT;
     ui_ptext_fit(8, y, UI_SCR_W - 16, ink, buf);
   }
   if (capped) ui_text(4, XRC_LIST_Y1 - 9, UI_WARN, PDNA_XRC_MORE);

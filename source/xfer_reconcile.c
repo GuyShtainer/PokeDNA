@@ -388,6 +388,12 @@ int xrc_apply_line(char out[40], int n, int ndel) {
   return p;
 }
 
+XrcInk xrc_row_ink(bool selected, bool pending, bool kept) {
+  if (pending) return XRC_INK_PENDING;
+  if (selected) return XRC_INK_SEL;
+  return kept ? XRC_INK_DIM : XRC_INK_PLAIN;
+}
+
 int xrc_row_rank(uint8_t kind) {
   if (kind == XR_KIND_NATIVE_HOME) return 0;
   if (kind == XR_KIND_G3_HOME) return 1;
