@@ -53,7 +53,7 @@ index 63af1f5c..83e26c3d 100644
 +#include "vsd.h"
  #include "fuse_write.h"    /* P451 lane B: the on-cart fused-file writer (Settings > Game ROM) */
  #include "sys.h"           /* EWRAM_BSS (idempotent; guarded)                          */
- #include "ff.h"
+ #include "save_second.h"  /* B559: ss_shadow_map / ss_shadow_finish */
 @@ -13855,7 +13856,7 @@ int main(void) {
      int y = PDNA_DETECT_Y0 + a * UI_ROW_H;
      siprintf(d, "%d: probing...", a + 1);
