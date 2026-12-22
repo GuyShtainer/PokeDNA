@@ -303,6 +303,32 @@ def find(frame_png: str | Path | Image.Image | np.ndarray, text: str,
     return hits
 
 
+def find_sign(frame_png: str | Path | Image.Image | np.ndarray, stem: str, code: int,
+              proportional: bool | None = None) -> list[tuple[int, int, tuple[int, int, int]]]:
+    """B561-L4: `stem` followed by our own male (128) or female (129) sign glyph, drawn right after it.
+    sys8 has no sign, so render() cannot spell it: find `stem`, then demand that the next cell holds
+    exactly ui_font.c's glyph `code` in the SAME colour (ink pixels all that colour, no other pixel of
+    the cell that colour). The old '?' drawing, or a blank cell, does not match."""
+    if code not in (128, 129):
+        raise ValueError("code must be 128 (male) or 129 (female)")
+    arr = np.asarray((frame_png if isinstance(frame_png, Image.Image) else Image.open(frame_png)).convert("RGB")) \
+        if not isinstance(frame_png, np.ndarray) else frame_png
+    rows = UI_FONT_BITS[(code - FIRST_CP) * GLYPH_ROWS:(code - FIRST_CP + 1) * GLYPH_ROWS]
+    out = []
+    for prop in ([True, False] if proportional is None else [proportional]):
+        cell_w = UI_FONT_W[code - FIRST_CP] if prop else 8
+        stem_w = render(stem, proportional=prop).shape[1]
+        for x, y, col in find(arr, stem, proportional=prop):
+            x0 = x + stem_w
+            if x0 + cell_w > arr.shape[1] or y + GLYPH_ROWS > arr.shape[0]:
+                continue
+            cell = np.all(arr[y:y + GLYPH_ROWS, x0:x0 + cell_w] == np.array(col), axis=-1)
+            want = np.array([[(rows[r] >> c) & 1 == 1 for c in range(cell_w)] for r in range(GLYPH_ROWS)])
+            if np.array_equal(cell, want):
+                out.append((x, y, col))
+    return out
+
+
 def check(frame_png: str | Path | Image.Image | np.ndarray,
           claim: str | list[str] | None = None, claim_absent: str | list[str] | None = None,
           proportional: bool | None = None) -> list[str]:
