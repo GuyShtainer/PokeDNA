@@ -223,6 +223,14 @@ SfWhere hs_where(const char* path, const uint8_t* buf, uint32_t len) { return g_
 #define sf_where_are_the_bytes hs_where
 
 /* stubs for gb_persist's callees (the real gb_persist is SLICED in after this block) */
+/* B559 C1: the second copy is not this sweep's subject (its own suites cut the writer): the begin succeeds and the in-place put
+ * answers "write the file whole", so the one card write is still the seam above, with all its faults. */
+enum { SECOND_TORN = 1 };
+static uint8_t g_second_flags;
+static bool app_second_begin(const char* path, uint8_t* img, uint32_t len, int slot, SfStatus* why) {
+  (void)path; (void)img; (void)len; (void)slot; (void)why; return true; }
+static SfStatus sf_put_in_place(const char* path, const uint8_t* img, uint32_t len) {
+  (void)path; (void)img; (void)len; return SF_ERR_SIZE; }
 typedef struct { int loaded; } Gb12Mount;
 static Gb12Mount* g_m = NULL;
 static int g_bakfail = 0, g_nbackup = 0;     /* backup-fault mode: sf_backup_rolling reports a failure, writes nothing */
@@ -961,6 +969,7 @@ def _run_all() -> int:
                                             ("settle", "gb_paste_settle"), ("write", "gb_paste_write"),
                                             ("unk", "gb_unknown_rolls_back"), ("persist", "gb_persist_ex"))}
     sl["write"] = slice_fn(text, "gb_item_game") + slice_fn(text, "gb_item_pocket") + slice_fn(text, "gb_paste_collide") + sl["write"]   # B547: the collision block moved into gb_paste_collide   # P471 B2-2: gb_paste_write now picks its pocket through these
+    sl["persist"] = slice_fn(text, "gb_save_torn") + sl["persist"]          # B559 C1: gb_persist_ex calls it
     sl["gate_restore"], sl["gate_promote"] = real_gates()
     sl["unf"] = unf_slices(text)
     sl["lift"] = "".join(slice_fn(text, n) for n in ("gb_lift_open", "gb_lift_set_item_out", "gb_lift_ledger", "gb_release_up_hook"))

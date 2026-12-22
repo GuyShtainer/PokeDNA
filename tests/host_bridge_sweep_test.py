@@ -722,6 +722,7 @@ def run_all() -> int:
         ("heal", "gb_ledger_absent_heal"), ("undo", "xfer_down_undo"), ("claim", "xfer_down_claim_now"),
         ("write", "xfer_down_write"), ("settle", "bridge_settle"), ("unk", "gb_unknown_rolls_back"),
         ("persist", "gb_persist_ex"), ("bunf", "gb_bridge_unfinished"))}
+    sl["persist"] = ps.slice_fn(text, "gb_save_torn") + sl["persist"]   # B559 C1: gb_persist_ex calls it
     sl["unf"] = ps.unf_slices(text)
     rc, out = run(build("real", sl))
     print(out.rstrip().splitlines()[-1] if out.strip() else "(no output)")
@@ -745,9 +746,10 @@ def run_all() -> int:
     check(ok3, "B485 pin: the real bridge must run gb_bridge_unfinished before xfer_down_write and force prior_pending = false after an ABSENT yes")
     noforget = ps.mutate(bridge_real, "if (forgot) prior_pending = false;", "(void)forgot;")
     check("if (forgot) prior_pending = false;" not in noforget, "B6 pin mutant did not change the real bridge")
-    # part 4 pins on the REAL source: the walk answers CANNOT CHECK on the flag; the flag is set at both persist sites and cleared at the mount and the discard re-read
+    # part 4 pins on the REAL source: the walk answers CANNOT CHECK on the flag; the flag is set at both persist sites and in the torn-save arm (B559 C1) and cleared at the mount and the discard re-read
     check(re.search(r"gb_unfinished_where\([^)]*\) \{\n  GbSession\* s = &g_ed->s;\n  if \(g_gb_card_unsure\) return -1;", text) is not None, "part 4 pin: gb_unfinished_where must return -1 first on the flag")
-    check(text.count("g_gb_card_unsure = true;") == 2 and text.count("g_gb_card_unsure = false;") == 3, "part 4 pin: set/clear sites moved (want 2 set, 3 false incl. the declaration)")
+    check(text.count("g_gb_card_unsure = true;") == 3 and text.count("g_gb_card_unsure = false;") == 3, "part 4 pin: set/clear sites moved (want 3 set, 3 false incl. the declaration)")
+    check("g_gb_card_unsure = true;" in ps.slice_fn(text, "gb_save_torn"), "part 4 pin: the torn-save arm must mark the card unsure")
     for label, key, body, wall, red_expected in mutants(sl):
         s2 = dict(sl)
         if key == "forgot":

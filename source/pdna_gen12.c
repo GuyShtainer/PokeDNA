@@ -802,6 +802,7 @@ BoxSource pdna_gen12_source(Gb12Mount* m) {
 
 #include "ff.h"
 #include "savefile.h"      /* SF_PATH_MAX */
+#include "save_place.h"    /* B559: sf_put_in_place */
 #include "log.h"
 #include "xfer_io.h"       /* BACKLOG #150 S150-6: xr_path_for_key -- the one reader */
 #include "xfer_heal.h"     /* #389 review: xh_unlink_ledger / xh_heal_key (the same-session gap) */
@@ -5575,6 +5576,21 @@ bool gb_persist(const char* what_for_log) {
   return gb_persist_ex(what_for_log, NULL);
 }
 
+#ifndef PDNA_DELTA
+/* B559: the in-place write was cut (now, or earlier and the repair failed). Handled like the card not answering: the edit stays
+ * in RAM, except a cross-save transfer, which rolls back because its caller undoes the other side on false. */
+static void __attribute__((noinline))
+gb_save_torn(const char* what_for_log, bool* maybe_on_card) {
+  const bool xs = gb_unknown_rolls_back(what_for_log);
+  if (maybe_on_card) *maybe_on_card = true;
+  g_gb_card_unsure = true;
+  if (xs) gb_rollback();
+  g_second_flags |= SECOND_TORN;
+  snd_error();
+  msg_wait(PDNA_TORN_TITLE, UI_WARN, xs ? PDNA_TORN_XS_L1 : PDNA_TORN_L1, xs ? PDNA_TORN_XS_L2 : PDNA_TORN_L2);
+}
+#endif
+
 static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* noinline: see the declaration above */
   if (maybe_on_card) *maybe_on_card = false;
 #ifdef PDNA_DELTA
@@ -5629,7 +5645,23 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
     msg_wait(PDNA_GBEDIT_READONLY_TITLE, UI_WARN, app_gb_readonly_why(), 0);
     return false;
   }
+  /* B559: repair / keep / second copy, all before the .sav is touched. */
+  SfStatus why = SF_OK;
+  s_busy(PDNA_GBEDIT_BUSY_WRITING);
+  rmbl_pause();
+  const bool ready = app_second_begin(g_ed->path, g_ed->img, g_ed->len, -1, &why);
+  rmbl_resume();
+  if (!ready) {
+    log_line("gb %s: second copy failed (%s)", what_for_log, sf_status_str(why));
+    app_log_flush();
+    if (why == SF_ERR_TORN) { gb_save_torn(what_for_log, maybe_on_card); return false; }
+    gb_rollback();
+    snd_error();
+    msg_wait(PDNA_COPYFAIL_TITLE, UI_WARN, sf_status_str(why), PDNA_COPYFAIL_L2);
+    return false;
+  }
   char bak[SF_PATH_MAX]; bak[0] = 0;
+  /* Known and accepted: a rolling .bak made on the save after a torn one holds the previous attempt, which is a whole save. */
   s_busy(PDNA_GBEDIT_BUSY_BACKUP);
   rmbl_pause();
   SfStatus bst = sf_backup_rolling(g_ed->path, bak, sizeof bak);
@@ -5644,10 +5676,13 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
   }
   s_busy(PDNA_GBEDIT_BUSY_WRITING);
   rmbl_pause();
-  SfStatus wst = sf_write_verified(g_ed->path, g_ed->img, g_ed->len);
+  /* B559: in place; whole-file only when the card cannot take that */
+  SfStatus wst = sf_put_in_place(g_ed->path, g_ed->img, g_ed->len);
+  if (wst == SF_ERR_SIZE) wst = sf_write_verified(g_ed->path, g_ed->img, g_ed->len);
   rmbl_resume();
   log_line("gb %s: write %s (backup %s)", what_for_log, wst == SF_OK ? "OK" : sf_status_str(wst), bak);
   app_log_flush();
+  if (wst == SF_ERR_TORN) { gb_save_torn(what_for_log, maybe_on_card); return false; }
   if (wst == SF_ERR_RENAME) {
     /* The bytes were written AND read back byte-for-byte -- it is the final swap the
      * card did not keep, a different piece of news from "the write failed". Ask the
