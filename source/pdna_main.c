@@ -1595,6 +1595,9 @@ bool app_save_locked(void) { return g_vinfo.valid && g_vinfo.game_loads_other; }
  * hack-flagged (app_can_edit() now refuses for that reason too, BACKLOG #54).
  * This picks the honest wording for all remaining sites. */
 const char* app_readonly_why(void) {
+#ifndef PDNA_DELTA
+  if (g_second_flags & SECOND_RO) return PDNA_SECOND_WHY;          /* B559: the copy folder; g_vinfo is empty in a Game Boy session */
+#endif
   if (g_vinfo.valid && g_vinfo.ours_rejected && !g_vinfo.other_ok) return "Neither copy loads.";   /* P470 fix3: matches the dialog */
   if (g_vinfo.valid && g_vinfo.ours_rejected) return "Game loads other copy.";
   if (g_vinfo.valid && g_vinfo.counter_parity) return PDNA_PARITY_WHY;       /* P470 F5 */
@@ -1606,6 +1609,9 @@ const char* app_readonly_why(void) {
 /* Review fix F3: renamed from app_readonly_why_short() -- callers need the full
  * footer including the "  B back" hint, not just the reason fragment. */
 const char* app_readonly_footer(void) {
+#ifndef PDNA_DELTA
+  if (g_second_flags & SECOND_RO) return PDNA_SECOND_FOOT;          /* B559: the copy folder; g_vinfo is empty in a Game Boy session */
+#endif
   if (g_vinfo.valid && g_vinfo.ours_rejected) return "mismatch: locked  B back";
   if (g_vinfo.valid && g_vinfo.counter_parity) return PDNA_PARITY_FOOT;      /* P470 F5 */
   if (g_vinfo.valid && g_vinfo.counter_tie) return PDNA_TIE_FOOT;            /* P470 F6 */
@@ -1726,7 +1732,7 @@ bool app_can_edit(void) {
 #else
 bool app_can_edit(void) {
   return active_flashcart == EZ_FLASH_OMEGA && !pdna_romcheck_bad() &&
-         !(g_vinfo.valid && app_rom_is_hack(g_game)) &&
+         !(g_vinfo.valid && app_rom_is_hack(g_game)) && !(g_second_flags & SECOND_RO) &&
          !(g_vinfo.valid && g_vinfo.game_loads_other);
 }
 #endif
