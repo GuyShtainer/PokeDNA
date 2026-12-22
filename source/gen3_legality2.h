@@ -127,10 +127,11 @@ typedef struct {
  *     entitled to judge, so it says nothing. Re-measured over the same five saves:
  *     654 Pokemon, 6 of the 8 encounter SUSPECTs gone, ZERO INVALID, and every
  *     genuinely impossible mon still caught.
- *     STILL OUTSTANDING: 2 of the FireRed Dragonite line, a Game Corner prize met at
- *     Celadon. FRLG builds that one in C, not with a script command, so the shape scan
- *     cannot see it — statics.h names it as the known hole. The promotion to INVALID
- *     needs that hole closed AND the map attributed, not a severity edit.
+ *     STILL OUTSTANDING until slice B2 reads them: 2 of the FireRed Dragonite line, a
+ *     Game Corner prize met at Celadon. The prize is a givemon whose species is a script
+ *     variable, so the plain shape scan could not see it; statics.h now carries it as a
+ *     placed row (kind 3, with its place) found by the script walk, and the hook that
+ *     uses the place is B2. The promotion to INVALID still needs that, not a severity edit.
  *
  *   B1 (PIDIV)  -> SUSPECT at most, on demand only.
  *     Method 3 is deliberately not searched, so a genuinely wild mon can fail. Every
