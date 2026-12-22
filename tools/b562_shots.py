@@ -25,6 +25,14 @@ g_vinfo.game_loads_other in RAM; a cart without write support returns the same f
 an empty cell does nothing | 23 one native Bank cell's own screen (planted) | 30-36 a glitch species in slot 2 of a box
 filled to 20 (PLANTED in the RAM save image; slot 5 also gets a level byte that does not fit its EXP): grid, menu,
 refused drop, LEGALITY, sweep. The RAM save is compared byte for byte around them.
+
+`--ro-gen3` (B563) shoots a Gen-3 box with editing refused, STAGED the same way:
+
+    python3 tools/b562_shots.py --ro-gen3 IMGDIR OUTDIR [SHEET.png]
+
+IMGDIR needs Emerald.gba only (tools/fuse_sav.py with Emerald.sav). Frames: 40 A on box 1 slot 1 | 41 LEGALITY |
+42 A on an empty cell (box 7) changes nothing. R then sweeps the box (not in the sheet). The RAM save image and PC
+buffer are compared byte for byte around all of it.
 """
 from __future__ import annotations
 
@@ -207,14 +215,52 @@ def owed(core_mod, image_mod, img_dir: Path, out: Path) -> list:
     return frames
 
 
+def ro_gen3(core_mod, image_mod, img_dir: Path, out: Path) -> list:
+    """Frames 40-42 (see the module header)."""
+    s = gb_shots.Session(core_mod, image_mod, img_dir / "Emerald.gba", out, "ro3_")
+    s.run(700)
+    s.tap("A", settle=200)                             # "Waiting items unreadable." (no SD card): box 1
+    poke(s, symbol("g_vinfo") + 0x15, b"\x01")         # game_loads_other: app_can_edit() reads it
+
+    def bytes_now() -> bytes:
+        return b"".join(bytes(s.core.memory.u8[a + i] for i in range(n))
+                        for a, n in ((symbol("g_save"), 0x20000), (symbol("g_pc"), 0x8B80)))
+
+    before = bytes_now()
+    frames = []
+    s.tap("A", settle=BIG * 2)
+    frames.append((s.shot("40-readonly-menu", "A on a Gen-3 box cell with editing refused"), "40 read-only Gen 3: A on a cell"))
+    s.tap("DOWN", settle=60)
+    s.tap("A", settle=BIG * 3)                         # row 2: LEGALITY
+    frames.append((s.shot("41-readonly-legality", "LEGALITY with editing refused"), "41 read-only Gen 3: LEGALITY"))
+    s.tap("R", settle=BIG * 3)
+    s.shot("41r-sweep", "R: the box sweep (checked, not in the sheet)")
+    s.tap("B", settle=BIG)
+    s.tap("B", settle=BIG * 3)                         # back on the box
+    s.press_n("R", 6, settle=300)                      # box 7: 0/30
+    empty = s.shot("42y-empty", "an empty cell")
+    s.tap("A", settle=BIG * 2)
+    again = s.shot("42-empty-a", "the same after A", allow_same=True)
+    if Path(again).read_bytes() != Path(empty).read_bytes():
+        raise SystemExit("42: A on an empty read-only cell changed the screen")
+    frames.append((again, "42 read-only Gen 3: A on an empty cell (unchanged)"))
+    if bytes_now() != before:
+        raise SystemExit("ro-gen3: the RAM save or PC buffer changed on the read-only path")
+    print("ro-gen3: RAM save and PC buffer byte-identical; empty-cell frame equal to the frame before A")
+    return frames
+
+
 def main() -> int:
-    args = [a for a in sys.argv[1:] if a != "--owed"]
+    args = [a for a in sys.argv[1:] if a not in ("--owed", "--ro-gen3")]
     if len(args) < 2:
         raise SystemExit(__doc__)
     img_dir, out = Path(args[0]), Path(args[1])
     sheet = Path(args[2]) if len(args) > 2 else out / "sheet.png"
     out.mkdir(parents=True, exist_ok=True)
     core_mod, image_mod = gb_shots.load_mgba()
+    if "--ro-gen3" in sys.argv:
+        render(ro_gen3(core_mod, image_mod, img_dir, out), sheet)
+        return 0
     if "--owed" in sys.argv:
         render(owed(core_mod, image_mod, img_dir, out), sheet)
         return 0
