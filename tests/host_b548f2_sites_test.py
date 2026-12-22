@@ -20,7 +20,7 @@ for i, a in enumerate(sys.argv):
     if a == "--src":
         SRC = Path(sys.argv[i + 1])
 fails = 0
-FILES = ("pdna_maplist.c", "pdna_gbmaplist1.c", "gb_rel1.c", "gb_maplist1.c")
+FILES = ("pdna_maplist.c", "pdna_gbmaplist1.c", "gb_rel1.c", "gb_maplist1.c", "rom_maplist.h")
 
 
 def check(ok, msg):
@@ -88,6 +88,9 @@ def main():
     check("peek == 0) { d->line[1] = PDNA_ML_DLG_READY_2N; d->line[2] = \"\"; }" in dt and "peek == 1) d->line[2] = PDNA_ML_DLG_READY_3B;" in dt
           and "peek == 2) d->line[2] = PDNA_ML_DLG_READY_3G;" in dt and "peek == 0) d->line[1] = PDNA_ML_DLG_BEATEN_2N;" in dt,
           "(F4i) the warning's words follow peek: neither / badge / gym; -1 keeps the old words")
+    check("d->line[1] = ml_people_line(done, 2); d->line[2] = ml_people_line(done, 3);" in dt and "ml_state_marked(state)" in squash(body("ml_row_done", ml)),
+          "(B548f4-F4) the People dialog takes its words from ml_people_line(done) and done reads the state word with its +N tail")
+    check("done ? PDNA_ML_DLG_PEOPLE_2 : PDNA_ML_DLG_PEOPLE_2H" in squash(strip((SRC / "rom_maplist.h").read_text())), "(B548f4-F4) hidden -> shown keeps the old words, shown -> hidden warns")
     rel = squash(strip((SRC / "gb_rel1.c").read_text()))
     check("(on1 != 0u && on0 != 0u) rel_fmt(lines[0], GBREL1_LINE_LEN, PDNA_ML_REL_HEAD_CHANGE" in rel, "(F4ii) a mixed list says Change")
     for nm in ("PDNA_ML_DLG_READY_3B", "PDNA_ML_DLG_READY_3G", "PDNA_ML_DLG_READY_2N", "PDNA_ML_DLG_BEATEN_2N", "PDNA_ML_REL_HEAD_CHANGE"):
@@ -108,6 +111,7 @@ MUT = {
     "B548f4-own-person-on0": ("pdna_gbmaplist1.c", "c->rel->e[nw].on = 1u; c->rel->e[nw].bit = p->flag;", "c->rel->e[nw].on = 0u; c->rel->e[nw].bit = p->flag;"),
     "B548f4-no-have-check": ("pdna_gbmaplist1.c", "if (!have) { c->rel->e[nw].fs", "if (1) { c->rel->e[nw].fs"),
     "B548f4-sign-not-decoded": ("pdna_maplist.c", "  if (must) d.nl = -d.nl;\n", "\n"),
+    "B548f4-people-always-old": ("pdna_maplist.c", "ml_people_line(done, 2)", "ml_people_line(true, 2)"),
     "F4i-peek-ignored": ("pdna_maplist.c", "ops->rel_peek(ctx, list, k) : -1;", "-1 : -1;"),
 }
 # pure-core mutants: compile tests/host_gbmaplist1_test.c with the mutated gb_rel1.c; the run must report failures

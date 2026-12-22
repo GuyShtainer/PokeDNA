@@ -7,6 +7,7 @@
 #include "rom_script.h"
 #include "pdna_maplist.h"   /* MlFilter (a pure header: stdint/stdbool only) */
 #include "gen3_flags.h"     /* PkGame (ml_mask_rollback) */
+#include "pdna_layout.h"     /* B548f4: ml_people_line reads the dialog words (macros only) */
 #include "obj_group.h"      /* OG_* (the People groups, pack bits 5-7) */
 
 /*
@@ -189,6 +190,13 @@ void ml_fit_name(char* name, int ncap, const char* nb, bool mark);
  * cuts with a trailing '~'. Pure: no ROM, no GBA headers. */
 #define ML_PANEL_COLS 14
 #define ML_PANEL_NAME 12
+/* B548f4: lines 2 and 3 of the STORY FLAG (People) dialog. `done` = the row already reads hidden, so the switch shows the person: the
+ * old words. Not done = the switch would hide a person a script may still move: say so. Gen 1, 2 and 3 all take `done` from
+ * the row's state word (ml_state_word, "hidden" with an optional " +N" tail). */
+static inline const char* ml_people_line(bool done, int line) {
+  if (line == 2) return done ? PDNA_ML_DLG_PEOPLE_2 : PDNA_ML_DLG_PEOPLE_2H;
+  return done ? PDNA_ML_DLG_PEOPLE_3 : PDNA_ML_DLG_PEOPLE_3H;
+}
 /* true when a state word means "this one is done": taken, beaten or hidden (also with a " +N" tail). */
 bool ml_state_marked(const char* state);
 /* A list row: the name cut/padded to ML_PANEL_NAME, a space (or `cursor` when non-zero), then '*' when the state is marked, else ' '. */

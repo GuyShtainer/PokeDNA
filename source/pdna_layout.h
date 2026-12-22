@@ -482,6 +482,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_DLG_PEOPLE_1    "The story also uses this"
 #define PDNA_ML_DLG_PEOPLE_2    "flag. Switching it may"
 #define PDNA_ML_DLG_PEOPLE_3    "break an event."
+#define PDNA_ML_DLG_PEOPLE_2H   "flag. Hiding them now can"      /* B548f4: the switch would HIDE a person (25 columns) */
+#define PDNA_ML_DLG_PEOPLE_3H   "freeze a later scene."          /* (21 columns) */
 #define PDNA_ML_DLG_OBJECT_T    "STORY OBJECT"
 #define PDNA_ML_DLG_OBJECT_1    "This ball is part of an"
 #define PDNA_ML_DLG_OBJECT_2    "event. Putting it back may"

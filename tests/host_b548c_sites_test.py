@@ -3,7 +3,7 @@
 """B548-C ui sites pin: the RELATED FLAGS ask, the write that follows it, the carve, the map side and Oak's caption.
 
 Pins (source text, comments stripped):
-  * ml_switch asks (ml_rel_ask) BEFORE the own flip; B (rel_take(false)) still lets the own flip run; the dialog's prompt is REL_YES;
+  * ml_switch asks (ml_rel_ask) BEFORE the own flip; B (rel_take(false)) on a one-way offer lets the own flip run, on an all-or-nothing offer (a hidden person comes back, B548f3) it cancels; the dialog's prompt is REL_YES;
   * g1l_flip applies the related flags only for the offer's own row (list and k match) and only after the own flip + mask bit;
     a failed apply puts the own bit and its mask bit back; every exit clears the offer;
   * the Gen-1 lists carve the related-flags scratch below the touched mask without overlapping it, and hand the layout what is left;

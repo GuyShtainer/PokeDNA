@@ -42,6 +42,7 @@
 #include "savefile.h"      /* SF_ALIAS_STR (P8 4330) */
 #include "ui_layout.h"     /* UI_SCR_W, UI_FOOTER_Y, ui_popup_fit — as shipped */
 #include "umode.h"         /* B540: the undo mode's own strings (macros only) */
+#include "rom_maplist.h"    /* B548f4: ml_people_line (static inline, no link) */
 #include "pdna_layout.h"   /* the screens' own geometry + fixed strings           */
 #include "pdna_romver.h"   /* the ROM verifier's own clamps: MAX_REGIONS, MAX_IMAGE,
                             * TAIL_GUARD — i.e. the WORST CASE the verdict band's
@@ -3277,6 +3278,16 @@ int main(void) {
     if ((int)strlen(PDNA_ML_DLG_PEOPLE_2) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg PEOPLE_2 > cols\n"); fails++; }
     PF(PDNA_ML_DLG_PEOPLE_3, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_PEOPLE_3) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg PEOPLE_3 > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_PEOPLE_2H, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_PEOPLE_2H) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg PEOPLE_2H > cols\n"); fails++; }
+    PF(PDNA_ML_DLG_PEOPLE_3H, 16, 208);
+    if ((int)strlen(PDNA_ML_DLG_PEOPLE_3H) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg PEOPLE_3H > cols\n"); fails++; }
+    {   /* B548f4: the words follow the switch's direction (the dialog's own picker, rom_maplist.h; Gen 1, 2, 3 all pass done = the row reads hidden) */
+      const bool ok = !strcmp(ml_people_line(false, 2), PDNA_ML_DLG_PEOPLE_2H) && !strcmp(ml_people_line(false, 3), PDNA_ML_DLG_PEOPLE_3H)   /* shown -> hidden: the warning */
+                   && !strcmp(ml_people_line(true, 2), PDNA_ML_DLG_PEOPLE_2) && !strcmp(ml_people_line(true, 3), PDNA_ML_DLG_PEOPLE_3);      /* hidden -> shown: the old words */
+      if (!ok) { printf("FAIL: people dialog words do not follow the direction\n"); fails++; }
+      if (strstr(PDNA_ML_DLG_PEOPLE_2H, "Hiding") == NULL || strstr(PDNA_ML_DLG_PEOPLE_2, "Hiding") != NULL) { printf("FAIL: only the hide direction warns of hiding\n"); fails++; }
+    }
     PF(PDNA_ML_DLG_OBJECT_1, 16, 208);
     if ((int)strlen(PDNA_ML_DLG_OBJECT_1) > PDNA_ML_DLG_COLS) { printf("FAIL: dlg OBJECT_1 > cols\n"); fails++; }
     PF(PDNA_ML_DLG_OBJECT_2, 16, 208);

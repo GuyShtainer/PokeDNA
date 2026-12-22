@@ -232,7 +232,7 @@ static void dlg_text_ex(MlDlg* d, int kind, int shared, bool done, bool tree, in
   d->nl = 0; d->yesno = true;
   switch (kind) {
     case ML_SW_WARN_PEOPLE:         d->title = PDNA_ML_DLG_PEOPLE_T;
-      d->line[0] = PDNA_ML_DLG_PEOPLE_1; d->line[1] = PDNA_ML_DLG_PEOPLE_2; d->line[2] = PDNA_ML_DLG_PEOPLE_3; break;
+      d->line[0] = PDNA_ML_DLG_PEOPLE_1; d->line[1] = ml_people_line(done, 2); d->line[2] = ml_people_line(done, 3); break;   /* B548f4 */
     case ML_SW_WARN_OBJECT:         d->title = PDNA_ML_DLG_OBJECT_T;
       d->line[0] = PDNA_ML_DLG_OBJECT_1; d->line[1] = PDNA_ML_DLG_OBJECT_2; d->line[2] = PDNA_ML_DLG_OBJECT_3; break;
     case ML_SW_WARN_TRAINER_READY:  d->title = PDNA_ML_DLG_TRAINER_T;
@@ -321,11 +321,11 @@ static __attribute__((noinline)) bool ml_row_done(const MlOps* ops, void* ctx, i
   name[0] = 0; place[0] = 0; state[0] = 0;
   if (!ops->row_text) return false;
   ops->row_text(ctx, list, k, name, (int)sizeof name, place, (int)sizeof place, state, (int)sizeof state);
-  return !strcmp(state, PDNA_ML_S_TAKEN) || !strcmp(state, PDNA_ML_S_BEATEN) || !strcmp(state, PDNA_ML_S_HIDDEN);
+  return ml_state_marked(state);   /* B548f4: also "hidden +N" (a row that shares its flag), as the panel reads it */
 }
 
-/* B548-C: the RELATED FLAGS ask, right before the own flip. No offer (nl <= 0) = the own flip alone. B = only this row: the own flip still
- * happens (the warning before it is the cancel). */
+/* B548-C: the RELATED FLAGS ask, right before the own flip. No offer (nl == 0) = the own flip alone. A one-way offer (nl > 0): B = only this
+ * row, the own flip still happens. An all-or-nothing offer (nl < 0, a hidden person comes back): B cancels the whole flip (B548f3). */
 static __attribute__((noinline)) bool ml_rel_ask(const MlOps* ops, void* ctx, int list, int k, const MlPanelEnv* env) {
   if (!ops->rel_text || !ops->rel_take) return true;
   MlDlg d;
