@@ -55,6 +55,8 @@
 #include "gen3_trainer.h"
 #include "gen3_record.h"    /* Emerald Battle Record (save sector 31) info + export */
 #include "gen3_frontier.h"  /* g3f_streak_get/g3f_modes/g3f_mode_name for the record screen's streaks page */
+#include "pdna_recview.h"   /* battle record teams page */
+#include "rom_ftrainer.h"    /* Frontier trainer names from the user's Emerald ROM */
 #include "pdna_frontier.h"  /* Battle Frontier win-streak viewer/editor (SaveBlock2) */
 #include "pdna_fly.h"       /* Fly-destination (visited-town) flags (SaveBlock1)     */
 #include "pdna_contest.h"   /* Museum paintings + Contest Hall winners (BACKLOG #60) */
@@ -10363,7 +10365,7 @@ static bool rec_import(void) {
     snd_error(); msg_wait("IMPORT FAILED", UI_WARN, "Cannot open the file.", 0); return false;
   }
   bool ok = (f_size(&f) == G3_SECTOR_SIZE);
-  uint32_t sum = 0, stored = 0;
+  uint32_t sum = 0, stored = 0, flags = 0, mpid = 0;
   uint8_t buf[512];
   for (uint32_t off = 0; ok && off < G3_SECTOR_SIZE; off += sizeof buf) {
     if (f_read(&f, buf, sizeof buf, &br) != FR_OK || br != sizeof buf) { ok = false; break; }
@@ -10373,9 +10375,11 @@ static bool rec_import(void) {
       if (a >= 4 && a < 4 + 3964) sum += buf[i];        /* struct byte-sum          */
       else if (a >= 4 + 3964 && a < 4 + 3968)           /* trailing u32 checksum    */
         stored |= (uint32_t)buf[i] << ((a - (4 + 3964)) * 8);
+      if (a >= 1264 && a < 1268) flags |= (uint32_t)buf[i] << ((a - 1264) * 8);   /* struct +1260 */
+      if (a >= 1278 && a < 1280) mpid  |= (uint32_t)buf[i] << ((a - 1278) * 8);   /* struct +1274 */
     }
   }
-  if (ok && sum != stored) ok = false;
+  if (ok && (sum != stored || !g3_record_replayable(flags, (uint16_t)mpid))) ok = false;
   if (!ok) {
     f_close(&f); snd_error();
     msg_wait("IMPORT FAILED", UI_WARN, "Not a valid battle", "record file."); return false;
@@ -10411,14 +10415,65 @@ static bool rec_import(void) {
   return true;
 }
 
-/* Page index cycled by L/R in pdna_battle_record. An int (not a bool) because a
- * third page — the .rec file browser (RECPAGE_FILES, BACKLOG #32) — joins the
- * cycle: order is summary -> streaks -> files -> wrap. RECPAGE_COUNT is the
- * single place that grows if a fourth page ever lands. RECPAGE_FILES is NOT a
+/* Page index cycled by L/R in pdna_battle_record. An int (not a bool) because more than
+ * two pages join the cycle: order is summary -> teams -> streaks -> files -> wrap.
+ * RECPAGE_COUNT is the single place that grows if another page ever lands. RECPAGE_FILES is NOT a
  * per-frame page body like the other two (see pdna_battle_record's main loop):
  * it is a self-contained sub-screen (rec_files_page), because it needs its own
  * list/preview state machine, not a static display. */
-enum { RECPAGE_SUMMARY, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
+enum { RECPAGE_SUMMARY, RECPAGE_TEAMS, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
+
+/* Facility trainer names for a record's opponents, read from the user's own Emerald ROM (B561).
+ * `id` < 0 = no name wanted. One noinline frame: the 520 B script window lives only here. */
+static __attribute__((noinline)) void rec_ftr_read(const RomCtx* rc, int ida, int idb, char na[ROM_FTRAINER_NAME], char nb[ROM_FTRAINER_NAME]) {
+  RomScriptWin w; memset(&w, 0, sizeof w);
+  if (rc->kind != ROM_EMERALD || !rom_ftrainer_table_ok(rc)) return;   /* no ROM, wrong build, failed check: no name */
+  if (ida >= 0 && !rom_ftrainer_name(rc, &w, ida, na)) na[0] = 0;
+  if (idb >= 0 && !rom_ftrainer_name(rc, &w, idb, nb)) nb[0] = 0;
+}
+
+/* ROM reader over a local FIL (the same seek-then-read as g3x_fatfs_read, which does not exist in the delta build). */
+static bool rec_rom_fread(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  FIL* f = (FIL*)ctx;
+  UINT br = 0;
+  bool ok = true;
+  rmbl_pause();
+  if (off != f->fptr && f_lseek(f, off) != FR_OK) ok = false;
+  if (ok && (f_read(f, dst, (UINT)len, &br) != FR_OK || br != len)) ok = false;
+  rmbl_resume();
+  return ok;
+}
+
+/* Opens the fused ROM when present, else the registered Emerald file through a local FIL
+ * (pattern: g3x_fetch_other). Called when a record page opens, after an import and once per
+ * file preview, never per key; with no Frontier-table opponent it touches no ROM at all. */
+static __attribute__((noinline)) void rec_ftr_names(const uint8_t* sec4k, const G3RecordInfo* ri, char na[ROM_FTRAINER_NAME], char nb[ROM_FTRAINER_NAME]) {
+  G3RecordOpp a, b; int ida = -1, idb = -1;
+  na[0] = 0; nb[0] = 0;
+  if (g3_record_opponent(sec4k, ri, 0, &a) && a.kind == G3_OPP_TRAINER && a.number < ROM_FTRAINER_COUNT) ida = a.number;
+  if (g3_record_opponent(sec4k, ri, 1, &b) && b.kind == G3_OPP_TRAINER && b.number < ROM_FTRAINER_COUNT) idb = b.number;
+  if (ida < 0 && idb < 0) return;
+  RomCtx rc; uint32_t sz = 0;
+  if (fused_rom_present(&sz) && rom_open(&rc, fused_rom_read, 0, sz) && rc.kind == ROM_EMERALD) {
+    rec_ftr_read(&rc, ida, idb, na, nb);
+    return;
+  }
+  const char* path = app_rom_path(PK_EMERALD);
+  if (!path || !path[0]) return;
+  FIL fil; memset(&fil, 0, sizeof fil);
+  if (f_open(&fil, path, FA_READ) != FR_OK) return;
+  FSIZE_t fsz = f_size(&fil);
+  sz = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
+  if (rom_open(&rc, rec_rom_fread, &fil, sz)) rec_ftr_read(&rc, ida, idb, na, nb);
+  f_close(&fil);
+}
+
+/* The opponent line for a record (B561): "Single vs LIZBETH", or "Single vs Trainer #70" when no name came through. */
+static __attribute__((noinline)) void rec_opp_text(const uint8_t* sec4k, const G3RecordInfo* ri, char out[56]) {
+  char na[ROM_FTRAINER_NAME], nb[ROM_FTRAINER_NAME];
+  rec_ftr_names(sec4k, ri, na, nb);
+  g3_record_opponent_line(sec4k, ri, na, nb, out);
+}
 
 /* The record's own summary: facility/level, who recorded it, seed + opponent (+ a
  * checksum-bad flag), both teams, and what exporting produces. Body only — the
@@ -10431,17 +10486,23 @@ enum { RECPAGE_SUMMARY, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
  * `g_save + G3_REC_SECTOR_OFF`; a byte-for-byte identical pointer to what the old
  * g3_record_party(g_save, side) computed internally, so page-1 output for the
  * live record is pixel-identical to before this was threaded through. */
-static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k) {
-  char l[40];
-  siprintf(l, "%s  %s", g3_record_facility_name(ri->facility),
-           ri->lvl_mode ? "Open Level" : "Level 50");
-  ui_text(4, 20, UI_TEXT, l);
-  const char* who = ri->names[ri->multiplayer_id][0] ? ri->names[ri->multiplayer_id] : "?";
-  siprintf(l, "Recorded by %s (%s)", who, ri->genders[ri->multiplayer_id] ? "F" : "M");
-  ui_text(4, 30, UI_TEXT, l);
-  siprintf(l, "Seed %08lx  Opp #%u", (unsigned long)ri->rng_seed, ri->opponent_a);
-  ui_text(4, 40, UI_DIM, l);
-  if (!ri->checksum_ok) ui_text(130, 40, UI_WARN, "CHECKSUM BAD");
+static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, const char* opp_line, bool file) {
+  char l[56];
+  const uint32_t bf = ri->battle_flags;
+  if (bf & ((1u << 8) | (0x3Fu << 16))) {              /* a Frontier facility bit */
+    siprintf(l, "%s  %s", g3_record_facility_name(ri->facility),
+             ri->lvl_mode ? "Open Level" : "Level 50");
+    ui_ptext_fit(4, 20, 232, UI_TEXT, l);
+  } else {
+    ui_ptext_fit(4, 20, 232, UI_TEXT, ((bf & (1u << 25)) && !(bf & (1u << 23))) ? "Link battle" : "Battle");
+  }
+  const int self = g3_record_self(ri);
+  const char* who = ri->names[self][0] ? ri->names[self] : "?";
+  siprintf(l, "Recorded by %s (%s)  Seed %08lx", who, ri->genders[self] ? "F" : "M",
+           (unsigned long)ri->rng_seed);
+  ui_ptext_fit(4, 30, 232, UI_TEXT, l);
+  if (!ri->checksum_ok) ui_ptext_fit(4, 40, 232, UI_WARN, "CHECKSUM BAD: these details may be wrong.");
+  else                  ui_ptext_fit(4, 40, 232, UI_DIM, opp_line);
 
   ui_text(4, 54, UI_TITLE, "YOUR TEAM");
   ui_text(124, 54, UI_TITLE, "OPPONENT");
@@ -10452,7 +10513,7 @@ static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k) 
       PkMon m;
       if (!pk_decode_mon(party + (uint32_t)i * G3_REC_MON_SIZE, false, &m) || !m.species) continue;
       uint8_t lvl = party[(uint32_t)i * G3_REC_MON_SIZE + 84];   /* plaintext battle level */
-      siprintf(l, "%s %u", pk_species_name(m.species), lvl);
+      recview_mon_label(&m, lvl, l);
       ui_text(side ? 124 : 4, y, UI_TEXT, l);
       y += 10;
     }
@@ -10460,10 +10521,12 @@ static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k) 
   /* What the exported pair IS, and what opens it on a PC. The band y=122..151 is
    * free even for a full 6-mon column (rows start at y=64, pitch 10 -> ink ends at
    * y=121). Proportional face: line 1 is 226 px here, 360 px at sys8. rec2mp4 is
-   * not published yet, so it is named, not linked. */
+   * named, not linked. */
   ui_hline(0, 124, UI_SCR_W, UI_BORDER);
-  ui_ptext(4, 128, UI_DIM, "A exports a .rec + .txt to /PokeDNA/battles/.");
-  ui_ptext(4, 138, UI_DIM, "On a PC, rec2mp4 replays it into a video.");
+  ui_ptext(4, 127, UI_DIM, "The save does not store who won.");
+  ui_ptext(4, 135, UI_DIM, file ? "This file is in /PokeDNA/battles/."
+                               : "A exports a .rec + .txt to /PokeDNA/battles/.");
+  ui_ptext(4, 143, UI_DIM, "On a PC, rec2mp4 replays it into a video.");
 }
 
 /* Page 2: every facility's win streak, current/best, Lv50 in the left number
@@ -10541,6 +10604,21 @@ static void render_record_streaks(const uint8_t* sb2) {
  * reading straight into g_save + G3_REC_SECTOR_OFF the way rec_import does --
  * that would clobber the loaded save's live record just to preview a file. NULL
  * (the PC dirty) is told to the user, never silently retried. */
+/* The teams page over a loaded .rec file: own title (the file), D-pad picks, B returns. */
+static __attribute__((noinline)) void rec_file_teams(const uint8_t* blob, const char* title) {
+  RecTeamsCur tc = { 0, 0 };
+  ui_clear();
+  ui_text(4, 4, UI_TITLE, title);
+  ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+  recview_teams_draw(blob, &tc);
+  ui_text(4, 152, UI_DIM, "D-pad pick  B back");
+  for (;;) {
+    u16 k = wait_keys(KEY_B | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
+    if (k & KEY_B) { snd_back(); return; }
+    (void)recview_teams_key(blob, &tc, k);
+  }
+}
+
 /* noinline: this holds a FIL (~560 B) on the stack; inlined into the nav loop it was
  * reserved on main's frame for the whole run (+384 B permanent IWRAM stack, measured
  * with -fstack-usage in review). As its own frame it exists only while browsing. */
@@ -10583,9 +10661,20 @@ static __attribute__((noinline)) void rec_files_page(void) {
                                                             * never let this be mistaken for the live save */
     ui_text(4, 4, UI_TITLE, t);
     ui_hline(0, 14, UI_SCR_W, UI_BORDER);
-    render_record_summary(&fi, blob);
-    ui_text(4, 152, UI_DIM, "B back");
-    wait_keys(KEY_B);
+    char opp[56];
+    rec_opp_text(blob, &fi, opp);
+    render_record_summary(&fi, blob, opp, true);
+    ui_text(4, 152, UI_DIM, "A teams  B back");
+    for (;;) {
+      u16 pk = wait_keys(KEY_A | KEY_B);
+      if (pk & KEY_B) break;
+      rec_file_teams(blob, t);                            /* B there returns here: redraw the preview */
+      ui_clear();
+      ui_text(4, 4, UI_TITLE, t);
+      ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+      render_record_summary(&fi, blob, opp, true);
+      ui_text(4, 152, UI_DIM, "A teams  B back");
+    }
     app_arena_release();
   }
 }
@@ -10596,9 +10685,9 @@ static __attribute__((noinline)) void rec_files_page(void) {
  * shows what's recorded and exports the raw 4 KiB sector to the SD for the PC-side
  * replay pipeline — that PC tool is rec2mp4 (gba-toolkit/projects/rec2mp4), which
  * injects the .rec back into a save, replays it in a headless mGBA and encodes an
- * MP4. It is not published yet, so no screen here prints a URL.
+ * MP4. No screen here prints a URL.
  * Emerald-only; export needs the Omega. */
-static void pdna_battle_record(void) {
+static __attribute__((noinline)) void pdna_battle_record(void) {
   if (g_game != PK_EMERALD) {
     msg_wait("BATTLE RECORD", UI_DIM, "Only Emerald stores a", "Battle Record.");
     return;
@@ -10656,6 +10745,9 @@ static void pdna_battle_record(void) {
    * rec_import's own "no files" denial does, via msg_wait -- so gen alone catches
    * every content change that is NOT a plain page flip. */
   int pv_page = -1; bool pv_valid = false; uint32_t pv_gen = 0;
+  char opp[56];
+  RecTeamsCur tc = { 0, 0 };
+  rec_opp_text(g_save + G3_REC_SECTOR_OFF, &ri, opp);   /* page open; again after an import, never per key */
   for (;;) {
     if (page == RECPAGE_FILES) {        /* self-contained sub-screen, not a page body -- see the enum comment */
       rec_files_page();
@@ -10675,8 +10767,9 @@ static void pdna_battle_record(void) {
        * + footer band below the hline before redrawing it, matching what ui_clear()
        * would have left there. */
       if (!chrome_full) ui_fill_rect(0, 15, UI_SCR_W, UI_SCR_H - 15, UI_BG);
-      if (page == RECPAGE_SUMMARY) render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF);
-      else                         render_record_streaks(g_sb2);
+      if (page == RECPAGE_SUMMARY)    render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF, opp, false);
+      else if (page == RECPAGE_TEAMS) recview_teams_draw(g_save + G3_REC_SECTOR_OFF, &tc);
+      else                            render_record_streaks(g_sb2);
       /* Per-page footer (29-column budget; both hit it, page 1 exactly ("A exp SEL imp
        * B back L/R page" = 29). BACKLOG #35 item 1: page 2's own footer used to say
        * "B page 1" but never mention L/R at all, even though L/R cycles from here
@@ -10697,13 +10790,18 @@ static void pdna_battle_record(void) {
        * be actively wrong), which is a real feature change, not a footer reword.
        * Page 3's existing "B page 1" already correctly describes its one working way
        * back, so it was left as-is rather than claim a capability that isn't there. */
-      ui_text(4, 152, UI_DIM, page == RECPAGE_SUMMARY
-                                ? "A exp SEL imp B back L/R page"
-                                : "L/R/B page  cur/best  *=kept");
+      ui_text(4, 152, UI_DIM, page == RECPAGE_SUMMARY ? "A exp SEL imp B back L/R page"
+                            : page == RECPAGE_TEAMS   ? "D-pad pick  L/R page  B back"
+                                                      : "L/R/B page  cur/best  *=kept");
     }
     pv_page = page; pv_valid = true; pv_gen = ui_clear_gen();
 
-    u16 k = wait_keys(KEY_A | KEY_B | KEY_SELECT | KEY_L | KEY_R);
+    u16 k = wait_keys(KEY_A | KEY_B | KEY_SELECT | KEY_L | KEY_R
+                      | (page == RECPAGE_TEAMS ? (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT) : 0));
+    if (page == RECPAGE_TEAMS && (k & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) {
+      (void)recview_teams_key(g_save + G3_REC_SECTOR_OFF, &tc, k);   /* repaints only what moved */
+      continue;
+    }
     if (k & (KEY_L | KEY_R)) {          /* house style: pdna_trainer.c ~626-632 */
       snd_tab();
       /* L back, R forward -- identical at 2 pages, load-bearing at 3: R from
@@ -10717,14 +10815,20 @@ static void pdna_battle_record(void) {
       if (page != RECPAGE_SUMMARY) { page = RECPAGE_SUMMARY; continue; }
       return;
     }
+    if (page == RECPAGE_TEAMS) continue;               /* A and SELECT do nothing on the teams page */
     if (k & KEY_SELECT) {                              /* import an older .rec over this one */
       if (!app_can_edit()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); continue; }
-      if (rec_import()) g3_record_scan(g_save, g_save_size, &ri);   /* show the imported battle */
+      if (rec_import()) {                                /* show the imported battle */
+        g3_record_scan(g_save, g_save_size, &ri);
+        rec_opp_text(g_save + G3_REC_SECTOR_OFF, &ri, opp);
+        tc.side = 0; tc.row = 0;
+      }
       continue;
     }
     /* ---- A: export the raw 4 KiB sector (verified write, Omega-only) ---- */
     if (!app_can_edit()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); continue; }
-    const char* who = ri.names[ri.multiplayer_id][0] ? ri.names[ri.multiplayer_id] : "?";
+    const int self = g3_record_self(&ri);
+    const char* who = ri.names[self][0] ? ri.names[self] : "?";
     char base[8]; int o = 0;
     for (int i = 0; who[i] && o < 7; i++) {              /* sanitize the trainer name for FAT */
       char c = who[i];

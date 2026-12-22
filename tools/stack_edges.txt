@@ -828,7 +828,7 @@ scan_one.constprop.0@rom_gbicon argsites=1 -> gb_art_read fused_gb_slice_read ic
 #   pdna_map.c:1799 fused_rom_read; :1837 rom_fatfs_read
 #   pdna_main.c:2271 g3x_fatfs_read; :2468 fused_rom_read; :2566/2748 iconrom_fatfs_read
 # Site count verified against this build's disassembly (1).
-rom_open argsites=1 -> game_read fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read
+rom_open argsites=1 -> game_read fused_rom_read rom_fatfs_read g3x_fatfs_read rec_rom_fread iconrom_fatfs_read
 
 # rom_map.c's OWN rom_read_at(const RomCtx* c, ...) (rom_map.c:69, `c->read(c->ctx, off,
 # dst, len)`) -- the SAME RomCtx.read field the rom_open declaration right above fills in,
@@ -847,7 +847,7 @@ rom_open argsites=1 -> game_read fused_rom_read rom_fatfs_read g3x_fatfs_read ic
 # of implementations applies (the resolver can't say which specific RomCtx instance
 # a given call site's `rc` points to). Site count verified against this build's
 # disassembly (1).
-art_rom_fnv argsites=1 -> fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read
+art_rom_fnv argsites=1 -> fused_rom_read rom_fatfs_read g3x_fatfs_read rec_rom_fread iconrom_fatfs_read
 
 # P8 4350/D3: rom_fil_read.c's RomFilReopenFn `reopen` parameter. Exactly ONE caller passes one
 # (pdna_main.c iconrom_fatfs_read -> iconrom_reopen); one call site in rom_fil_read.
@@ -1332,7 +1332,7 @@ Br.rd @0 in br_byte,br_byte.part.0 -> gb_art_read fused_gb_slice_read gb_read
 # RomGbSprite.read above (the codec always decodes bytes rom_gbsprite.c already read
 # through that same class).
 
-RomCtx.read @0 in pin_shape_once,table_shape_ok,read_entry.constprop.0,read_small,read_verified.constprop.0,stage_and_expand,mr_region_enter,mr_region_next_view,rom_mon_open,rom_sprite_open,rom_text_open,art_icons_stream,rom_read_at -> game_read fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read
+RomCtx.read @0 in pin_shape_once,table_shape_ok,read_entry.constprop.0,read_small,read_verified.constprop.0,stage_and_expand,mr_region_enter,mr_region_next_view,rom_mon_open,rom_sprite_open,rom_text_open,art_icons_stream,rom_read_at -> game_read fused_rom_read rom_fatfs_read g3x_fatfs_read rec_rom_fread iconrom_fatfs_read
 # rom_read_at (rom_map.c:69, `c->read(c->ctx, off, dst, len)`) was previously declared
 # `argsites=1` for the same reason g1_bs_verify/g2_bd_verify/g2_pp_verify above were --
 # the OLD resolver's linear scan couldn't attribute its site to a clean field (BACKLOG
@@ -1346,7 +1346,7 @@ RomCtx.read @0 in pin_shape_once,table_shape_ok,read_entry.constprop.0,read_smal
 # 247, a memory-backed LZ77 window shim, not a ROM/SD read at all). F1 (BACKLOG #84b
 # seventh pass): mem_read was WRONGLY `addrtaken-ok` before this pass ("dispatch site
 # not yet traced") -- traced now; removed from the addrtaken-ok list below.
-RomCtx.read @0 in tileset_to_vram -> fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read mem_read
+RomCtx.read @0 in tileset_to_vram -> fused_rom_read rom_fatfs_read g3x_fatfs_read rec_rom_fread iconrom_fatfs_read mem_read
 # A two-level-indirect dispatch, the SAME shape rom_mon_icon_at's own declaration
 # above already documents: RomSprite/RomMon/RomHand (source/rom_sprite.h:94-95,
 # rom_mon.h, rom_hand.h) each put `const RomCtx* rc;` as their OWN first member, and
@@ -1392,7 +1392,7 @@ GbSession.rd @20 in gbs_read_field,gbs_load_list,str_rd -> gb_read
 # not pin to a single struct within its time budget (best reading, not a guess dressed
 # up as certainty; a future pass with more time should un-inline cache_fill_rows/
 # rom_fill_row by hand or read icon_store.c's own struct wiring to narrow this).
-RomCtx.read @0 in run_fill -> fused_rom_read rom_fatfs_read g3x_fatfs_read iconrom_fatfs_read gb_art_read fused_gb_slice_read gb_read
+RomCtx.read @0 in run_fill -> fused_rom_read rom_fatfs_read g3x_fatfs_read rec_rom_fread iconrom_fatfs_read gb_art_read fused_gb_slice_read gb_read
 
 # wait_keys_bob_p's `redraw` parameter (source/pdna_main.c:297-298): the honest D2
 # prologue estimator moved _svfiprintf_r's frame (728 B -> its real size), which

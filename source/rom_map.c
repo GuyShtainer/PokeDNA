@@ -30,20 +30,21 @@ typedef struct {
   uint32_t    map_groups, map_layouts, gfx_info_ptrs;
   uint8_t     groups;
   uint32_t    trainers;  /* gTrainers (P450-S2, MAP-LISTS-DESIGN 2.4)        */
+  uint32_t    ftrainers; /* gBattleFrontierTrainers (B561; Emerald r0 only, 0 = not pinned) */
 } RomVersion;
 
 static const RomVersion k_versions[] = {
-  { "BPEE", 0, ROM_EMERALD,   0x08486578, 0x08481DD4, 0x08505620, 34, 0x08310030 },
-  { "AXVE", 0, ROM_RUBY,      0x08308588, 0x08304F18, 0x0836DC58, 34, 0x081F04FC },
-  { "AXVE", 1, ROM_RUBY,      0x083085A0, 0x08304F30, 0x0836DC70, 34, 0x081F0514 },
-  { "AXVE", 2, ROM_RUBY,      0x083085A0, 0x08304F30, 0x0836DC70, 34, 0x081F0514 },
-  { "AXPE", 0, ROM_SAPPHIRE,  0x08308518, 0x08304EA8, 0x0836DBE8, 34, 0x081F048C },
-  { "AXPE", 1, ROM_SAPPHIRE,  0x08308530, 0x08304EC0, 0x0836DC00, 34, 0x081F04A4 },
-  { "AXPE", 2, ROM_SAPPHIRE,  0x08308530, 0x08304EC0, 0x0836DC00, 34, 0x081F04A4 },
-  { "BPRE", 0, ROM_FIRERED,   0x083526A8, 0x0834EB8C, 0x0839FDB0, 43, 0x0823EAC8 },
-  { "BPRE", 1, ROM_FIRERED,   0x08352718, 0x0834EBFC, 0x0839FE20, 43, 0x0823EB38 },
-  { "BPGE", 0, ROM_LEAFGREEN, 0x08352688, 0x0834EB6C, 0x0839FD90, 43, 0x0823EAA4 },
-  { "BPGE", 1, ROM_LEAFGREEN, 0x083526F8, 0x0834EBDC, 0x0839FE00, 43, 0x0823EB14 },
+  { "BPEE", 0, ROM_EMERALD,   0x08486578, 0x08481DD4, 0x08505620, 34, 0x08310030, 0x085D5ACC },
+  { "AXVE", 0, ROM_RUBY,      0x08308588, 0x08304F18, 0x0836DC58, 34, 0x081F04FC, 0 },
+  { "AXVE", 1, ROM_RUBY,      0x083085A0, 0x08304F30, 0x0836DC70, 34, 0x081F0514, 0 },
+  { "AXVE", 2, ROM_RUBY,      0x083085A0, 0x08304F30, 0x0836DC70, 34, 0x081F0514, 0 },
+  { "AXPE", 0, ROM_SAPPHIRE,  0x08308518, 0x08304EA8, 0x0836DBE8, 34, 0x081F048C, 0 },
+  { "AXPE", 1, ROM_SAPPHIRE,  0x08308530, 0x08304EC0, 0x0836DC00, 34, 0x081F04A4, 0 },
+  { "AXPE", 2, ROM_SAPPHIRE,  0x08308530, 0x08304EC0, 0x0836DC00, 34, 0x081F04A4, 0 },
+  { "BPRE", 0, ROM_FIRERED,   0x083526A8, 0x0834EB8C, 0x0839FDB0, 43, 0x0823EAC8, 0 },
+  { "BPRE", 1, ROM_FIRERED,   0x08352718, 0x0834EBFC, 0x0839FE20, 43, 0x0823EB38, 0 },
+  { "BPGE", 0, ROM_LEAFGREEN, 0x08352688, 0x0834EB6C, 0x0839FD90, 43, 0x0823EAA4, 0 },
+  { "BPGE", 1, ROM_LEAFGREEN, 0x083526F8, 0x0834EBDC, 0x0839FE00, 43, 0x0823EB14, 0 },
 };
 #define K_NVERSIONS ((int)(sizeof k_versions / sizeof k_versions[0]))
 
@@ -120,6 +121,14 @@ uint32_t rom_trainers_addr(const RomCtx* c) {
   for (int i = 0; i < K_NVERSIONS; i++)
     if (memcmp(k_versions[i].code, c->code, 4) == 0 && k_versions[i].version == c->version)
       return k_versions[i].trainers;
+  return 0;
+}
+
+uint32_t rom_ftrainers_addr(const RomCtx* c) {
+  if (!c) return 0;
+  for (int i = 0; i < K_NVERSIONS; i++)
+    if (memcmp(k_versions[i].code, c->code, 4) == 0 && k_versions[i].version == c->version)
+      return k_versions[i].ftrainers;
   return 0;
 }
 

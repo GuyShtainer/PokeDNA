@@ -204,6 +204,7 @@ int main(void) {
   printf("== Battle Record screen (#20) ==\n");
   /* pdna_main.c — populated screen, the free band under the team columns */
   P("A exports a .rec + .txt to /PokeDNA/battles/.", 4);
+  P("This file is in /PokeDNA/battles/.", 4);
   P("On a PC, rec2mp4 replays it into a video.", 4);
   /* pdna_main.c — empty screen */
   P("A .rec is a battle exported here or by a", 4);

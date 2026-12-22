@@ -248,6 +248,9 @@ bool rom_read_at(const RomCtx* c, uint32_t addr, void* dst, uint32_t len);
 /* ROM address of gTrainers for this build (P450-S2; 0 if the build is not a pinned one). */
 uint32_t rom_trainers_addr(const RomCtx* c);
 
+/* ROM address of the Battle Frontier trainer table (300 rows of 52 bytes) for this build; 0 unless Emerald r0 (B561). */
+uint32_t rom_ftrainers_addr(const RomCtx* c);
+
 /* True iff addr is a plausible pointer into this ROM image. Every pointer followed
  * out of ROM data is checked with this — a corrupt/hacked table must fail cleanly,
  * never send a read off into nowhere. */
