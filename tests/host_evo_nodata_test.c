@@ -96,6 +96,25 @@ int main(void) {
   CHECK(R.n_suspect == 0 && R.n_invalid == 0, "(D) nothing is flagged without the table");
   CHECK(pk2_grade_of(&R) == PK2_CANNOT_TELL && R.grade == PK2_CANNOT_TELL,
         "(D) a missing evolution table grades CANNOT TELL, never LEGAL");
+  {   /* Charizard's origin is UNKNOWN, which is grey by itself: that line alone proves nothing
+     * about the table. A Poochyena found wild on Route 102 has a positive origin, so only the
+     * missing family can keep it from LEGAL. */
+    uint8_t r2[80];
+    gen3_build_mon(286, 3, 0x1234ABCDu, 0x00010002u, "GUY", 3, r2);
+    EditMon e2;
+    gen3_edit_load(r2, false, &e2);
+    em_set_metloc(&e2, 0x11);
+    em_set_metlevel(&e2, 3);
+    gen3_edit_commit(&e2, r2);
+    PkMon m2;
+    memset(&m2, 0, sizeof m2);
+    pk_decode_mon(r2, false, &m2);
+    Pk2Report R2;
+    pk_check_legality2(&m2, &R2);
+    CHECK(R2.origin == PK2_ORG_WILD && R2.n_suspect == 0 && R2.n_invalid == 0,
+          "(D) control: a wild Poochyena has a positive origin and no odd row");
+    CHECK(R2.grade == PK2_CANNOT_TELL, "(D) ...and still grades CANNOT TELL, because the evolution table is missing");
+  }
 
   /* The other three families ARE linked here, so their bits must stay clear — without
    * this, a build error that dropped every hook would make part (D) pass for the wrong
