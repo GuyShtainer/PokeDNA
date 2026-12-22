@@ -2373,7 +2373,8 @@ static bool app_save_finalize(void) {
   second_saved();
   snd_save();
   grow_in(UI_OK);                                  /* brief success flourish */
-  msg_wait("SAVED", UI_OK, "Edit written + verified.", "Original backed up first.");
+  msg_wait("SAVED", UI_OK, "Edit written + verified.",
+           bak[0] ? "Original backed up first." : "A second copy is kept too.");   /* no .bak when backups are off */
   imgf_clear(&g_img);                               /* a full write flushes every staged edit (Day-Care, dex, folded PC) */
   app_journal_after_save();
   return true;

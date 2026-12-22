@@ -852,9 +852,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_AB_DY1          4              /* "A = write" y, relative to the block end */
 #define PDNA_GBEDIT_AB_DY2         16              /* "B = cancel" y, relative to the block end */
 #define PDNA_GBEDIT_WRITE_ANYWAY   "The game may not accept it. Write anyway?"
-#define PDNA_GBEDIT_A_WRITE        "A = write (backs up first)"
+#define PDNA_GBEDIT_A_WRITE        "A = write (two copies)"
 #define PDNA_GBEDIT_B_CANCEL       "B = cancel"
-#define PDNA_GBEDIT_BAK_L1         "Original backed up to .bak,"
+#define PDNA_GBEDIT_BAK_L1         "A checked copy comes first,"
 #define PDNA_GBEDIT_BAK_L2         "new save verified on write."
 #define PDNA_GBEDIT_BAK_Y1         134
 #define PDNA_GBEDIT_BAK_Y2         144

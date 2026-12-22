@@ -490,9 +490,9 @@ void em_field_press(int f, EditMon* e, const PkMon* c) {
 static bool confirm(void) {
   ui_clear();
   ui_text(20, 50, UI_TITLE, "Commit changes to the save?");
-  ui_text(20, 66, UI_TEXT, "A = write (backs up first)");
+  ui_text(20, 66, UI_TEXT, "A = write (two copies)");
   ui_text(20, 78, UI_WARN, "B = cancel");
-  ui_text(20, 100, UI_DIM, "Original backed up to .bak,");
+  ui_text(20, 100, UI_DIM, "A checked copy comes first,");
   ui_text(20, 110, UI_DIM, "new save verified on write.");
   u16 k = s_wait(KEY_A | KEY_B);
   return (k & KEY_A) != 0;
