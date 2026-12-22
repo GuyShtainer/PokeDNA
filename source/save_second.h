@@ -76,6 +76,11 @@ void ss_plan_end(SsPlan* pl, uint8_t* rec, const char* path, const uint8_t* img)
 void ss_rec_noplan(uint8_t* rec, const char* path, const uint8_t* img, uint32_t len);
 /* Magic, own CRC, len, path hash and every field in range; fills *out from the record. */
 bool ss_rec_check(const uint8_t* rec, const char* path, uint32_t len, SsPlan* out);
+/* Fields of a record, for the writer (meaningful only for a record ss_rec_check accepted; ss_rec_len may be read first,
+ * to learn which len to check against). */
+uint32_t ss_rec_len(const uint8_t* rec);
+uint32_t ss_rec_tid(const uint8_t* rec);
+uint32_t ss_rec_imgcrc(const uint8_t* rec);   /* jrn_crc32_update over the new image's plan length */
 /* Gen 3: the trainer ids of the id-0 section of the slot gen3_parse_into picks (+0x0A, u32); Gen 2: the 2 bytes
  * at 0x2009; Gen 1: the 2 bytes at GEN1_OFF_TRAINER_ID (both big-endian). 0 if nothing is readable. */
 uint32_t ss_trainer_id(const uint8_t* img, uint32_t len);

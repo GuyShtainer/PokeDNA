@@ -40,7 +40,8 @@ typedef enum {
   SF_ERR_FRAG,     /* the pre-allocated file is in more runs than allowed    */
   SF_ERR_UNVERIFIED, /* the swap landed but the post-swap re-read could not vouch */
   /* ---- appended for P8 4330 (D7) ---- */
-  SF_ERR_ALIAS    /* a second name for one file was found AGAIN this session: write refused, "Card may be failing; restart" */
+  SF_ERR_ALIAS,   /* a second name for one file was found AGAIN this session: write refused, "Card may be failing; restart" */
+  SF_ERR_TORN     /* B559: an in-place write was cut short: the .sav is broken on the card, the second copy is whole */
 } SfStatus;
 
 const char* sf_status_str(SfStatus s);

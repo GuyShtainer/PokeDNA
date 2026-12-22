@@ -501,6 +501,10 @@ bool ss_rec_check(const uint8_t* rec, const char* path, uint32_t len, SsPlan* ou
   return true;
 }
 
+uint32_t ss_rec_len(const uint8_t* rec) { return rec ? rd32(rec + R_LEN) : 0; }
+uint32_t ss_rec_tid(const uint8_t* rec) { return rec ? rd32(rec + R_TID) : 0; }
+uint32_t ss_rec_imgcrc(const uint8_t* rec) { return rec ? rd32(rec + R_CRC) : 0; }
+
 /* ---- state ---------------------------------------------------------------------------------------- */
 SsState ss_state(const uint8_t* img, uint32_t len) {
   if (!img) return SS_UNKNOWN;

@@ -6,6 +6,7 @@
 #include "ff.h"
 #include "log.h"
 #include "sys.h"   /* EWRAM_BSS */
+#include "savefile_int.h"
 
 /* Shared compare/copy chunk in EWRAM (.bss), never on the IWRAM stack. */
 /* 1 KiB, not 2: EWRAM is genuinely full since the map feature landed, and this only
@@ -13,7 +14,7 @@
  * so copy_file keeps hitting disk_write's DIRECT path instead of the bounce buffer.
  * (BACKLOG #84a S1, 2026-09-10: halved 2048 -> 1024 to help fund moving files_equal's/
  * copy_file's FIL handles off the IWRAM stack; still well above the 512-B DIRECT floor.) */
-static uint8_t EWRAM_BSS __attribute__((aligned(4))) s_cmp[1024];   /* review #84a P2: diskio_write.c's DIRECT path needs 4-byte alignment; enforce it, do not rely on GCC's size heuristic */
+uint8_t EWRAM_BSS __attribute__((aligned(4))) s_cmp[1024];   /* review #84a P2: diskio_write.c's DIRECT path needs 4-byte alignment; enforce it, do not rely on GCC's size heuristic */
 _Static_assert(sizeof(s_cmp) >= SF_STREAM_CHUNK_MAX, "s_cmp shrank below SF_STREAM_CHUNK_MAX");
 
 /* BACKLOG #84a S1: files_equal and copy_file each kept TWO FatFs FIL structs
@@ -26,14 +27,9 @@ _Static_assert(sizeof(s_cmp) >= SF_STREAM_CHUNK_MAX, "s_cmp shrank below SF_STRE
  * REFUSES (never silently aliases two unrelated file handles) if that reasoning is
  * ever violated -- kept unconditional (not #ifndef NDEBUG) because these release
  * builds compile with -DNDEBUG. */
-static FIL EWRAM_BSS s_fil[2];
-static bool s_fil_busy = false;
-#define SF_FIL_ACQUIRE(caller) \
-  do { \
-    if (s_fil_busy) { log_line("savefile: s_fil re-entered in %s", (caller)); return SF_ERR_LAYOUT; } \
-    s_fil_busy = true; \
-  } while (0)
-#define SF_FIL_RELEASE() do { s_fil_busy = false; } while (0)
+FIL EWRAM_BSS s_fil[2];
+bool s_fil_busy = false;
+uint8_t EWRAM_BSS __attribute__((aligned(4))) s_bufb[1024];   /* see the note on s_cmp; files_equal and save_place.c */
 
 const char* sf_status_str(SfStatus s) {
   switch (s) {
@@ -52,6 +48,7 @@ const char* sf_status_str(SfStatus s) {
     case SF_ERR_FRAG:   return "too fragmented";
     case SF_ERR_UNVERIFIED: return "not verified";
     case SF_ERR_ALIAS:  return SF_ALIAS_STR;
+    case SF_ERR_TORN:   return "write cut short";
     default:            return "?";
   }
 }
@@ -77,7 +74,6 @@ static SfStatus files_equal(const char* a, const char* b, bool* equal) {
   if (f_open(fa, a, FA_READ) != FR_OK) { SF_FIL_RELEASE(); return SF_ERR_OPEN; }
   if (f_open(fb, b, FA_READ) != FR_OK) { f_close(fa); SF_FIL_RELEASE(); return SF_ERR_OPEN; }
 
-  static uint8_t EWRAM_BSS __attribute__((aligned(4))) bufb[1024];   /* see the note on s_cmp */
   SfStatus st = SF_OK;
   bool same = true;
   if (f_size(fa) != f_size(fb)) same = false;
@@ -85,10 +81,10 @@ static SfStatus files_equal(const char* a, const char* b, bool* equal) {
   while (same) {
     UINT ra = 0, rb = 0;
     if (f_read(fa, s_cmp, sizeof(s_cmp), &ra) != FR_OK) { st = SF_ERR_READ; break; }
-    if (f_read(fb, bufb, sizeof(bufb), &rb) != FR_OK)   { st = SF_ERR_READ; break; }
+    if (f_read(fb, s_bufb, sizeof(s_bufb), &rb) != FR_OK)   { st = SF_ERR_READ; break; }
     if (ra != rb) { same = false; break; }
     if (ra == 0) break; /* both EOF */
-    if (memcmp(s_cmp, bufb, ra) != 0) { same = false; break; }
+    if (memcmp(s_cmp, s_bufb, ra) != 0) { same = false; break; }
   }
   f_close(fa);
   f_close(fb);
