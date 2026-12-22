@@ -17,6 +17,8 @@ Every check is a line `CHECK ok|FAIL <what>`; PNGs land in --out. Exit 0 only wh
 Only the wall-clock stopwatch (real SD KB/s) stays with the cart: the VSD counts reads, not milliseconds."""
 from __future__ import annotations
 
+import atexit
+import shutil
 import argparse
 import subprocess
 import sys
@@ -48,6 +50,7 @@ class Env:
         self.out = Path(args.out)
         self.out.mkdir(parents=True, exist_ok=True)
         self.work = Path(tempfile.mkdtemp(prefix="b536_"))
+        atexit.register(shutil.rmtree, self.work, ignore_errors=True)   # ~130 MB of card images per run
         self.roms = pdna_paths.roms_dir()
         self.core, self.imod, self.lines = pp.load_mgba_capturing(str(pdna_paths.rec2mp4_vendor()))
         self.vbin = gs._vsd_img_bin()

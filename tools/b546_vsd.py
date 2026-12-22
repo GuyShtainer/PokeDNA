@@ -8,6 +8,8 @@ Vehicle: PokeDNA-artless built with tools/b548c_vsd_vehicle.patch applied in a s
 Prints `COST map=<n> r=<disk_read calls> s=<sectors> (perf_sd; v* = the image wrapper)` for the A that opens the map view,
 after the picker and the info page.  Keys after the coordinates are tapped after that and shot (explore).  Test-only."""
 from __future__ import annotations
+import atexit
+import shutil
 import sys, tempfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
@@ -22,6 +24,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     roms = pdna_paths.roms_dir() / "gb"
     work = Path(tempfile.mkdtemp(prefix="b546v_"))
+    atexit.register(shutil.rmtree, work, ignore_errors=True)   # ~130 MB of card images per run
     staged = work / "Red.sav"
     rc, _o, se = grg.run_surgery(grg.build_tool(work), roms / "Red.sav", staged, [["warp1x", mp, bx, by]], rom=roms / "Red.gb")
     if rc:

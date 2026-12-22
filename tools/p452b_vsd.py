@@ -9,6 +9,7 @@
 
 usage: p452b_vsd.py {d1|reg} --vehicle X.gba --elf X.elf [--out DIR] ; exit 0 only when every check holds.
 Every check is a line `CHECK ok|FAIL <what>`; PNGs land in --out with a per-tap trace in trace.txt."""
+import atexit
 import argparse, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -34,6 +35,7 @@ class Env:
         self.a = a
         self.out = Path(a.out); self.out.mkdir(parents=True, exist_ok=True)
         self.work = Path(tempfile.mkdtemp(prefix="p452b_"))
+        atexit.register(shutil.rmtree, self.work, ignore_errors=True)   # ~130 MB of card images per run
         self.core, self.imod, self.lines = pp.load_mgba_capturing(os.environ["PDNA_MGBA_VENDOR"])
         self.vbin = gs._vsd_img_bin()
         self.syms = pv.nm_syms(Path(a.elf), ("perf_sd", "emu_fr", "emu_fb", "emu_fs"))

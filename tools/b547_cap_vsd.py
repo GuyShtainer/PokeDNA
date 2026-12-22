@@ -11,11 +11,12 @@ shot_listing, open_transfers, pc_first_key). One subcommand per scenario.
   c         (c) parcel cap: items.pdp with 16 entries; the item menu's Gen-3 Bag row refuses (frame c_parcel_full)
   n1 n2 r b  L2b: native 9th send, plain 9th drop, load-reconcile reads more/, the "More records not shown." footer
   k1 k2 k3  L2c: RE-KEY on a chunk row, on a stranded chunk, refused onto a target with only .01 (the Transfers buttons)
+  k5        B555: a re-key cut short (new primary already copied) is resumed by the same buttons
   k4        L2d: RE-KEY of an orphan .02 (no .01, no primary): refused, '1 failed', every file byte-identical
   d         (d) PC-sourced send: Emerald PC box 1 slot 1 -> Bank -> Red (frames d1-d3 + CHECKs); the check-side mutant
             (compare against PC box 1 slot 2) must FAIL
 
-usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b|k1|k2|k3|k4} --vehicle X.gba --elf X.elf [--out DIR]
+usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b|k1|k2|k3|k4|k5} --vehicle X.gba --elf X.elf [--out DIR]
 Run with plain python3 (PIL; not -I). Every check is a line `CHECK ok|FAIL <what>`. Exit 0 only when every check holds.
 States: each screen a run reaches is saved into states/xfer-cap/ (PDNA_STATES_DIR overrides the library root)."""
 from __future__ import annotations
@@ -788,6 +789,42 @@ def scn_k3(env: "b.Env", args) -> None:
     b.check(any("not surely absent" in ln for ln in log), "K3: log 'xfer_chain: rekey: the new key's files are not surely absent'")
 
 
+def scn_k5(env: "b.Env", args) -> None:
+    """B555: K1's fixture at 2 entries + .01, with the new key's primary already copied (a re-key cut after its first file):
+    the same buttons must finish the move (rekeyed=1, failed=0), not say ALREADY LINKED."""
+    def build(exe, fx, tpl, new_key, rec, outdir):
+        run_fx(exe, "fill", tpl, KA, outdir, 2)
+        run_fx(exe, "stale", tpl, KA, outdir, "01", rec)
+        run_fx(exe, "fill", tpl, new_key, outdir, 2)             # the half-done move: the new primary, same entries
+        a = (outdir / f"{KA}.pds").read_bytes()
+        n = (outdir / f"{new_key}.pds").read_bytes()
+        assert len(a) == len(n) and a[18:] == n[18:], "K5 build: the new primary must equal the old one past the header"
+    new_key, outdir = k_setup(env, args, "k5_card", build)
+    img = env.image("k5_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    snap0 = card_snapshot(img)
+    ents0 = chain_entries(img, KA)
+    want = {f"{XFER}/{KA}.pds", f"{MORE}/{KA}.01.pds", f"{XFER}/{new_key}.pds"}
+    b.check(len(ents0) == 3 and set(snap0) == want, f"K5 card before: old chain primary + .01 (3 entries: {len(ents0)}) and the new primary copied: {sorted(snap0)}")
+    n0 = len(env.lines)
+    rig = env.boot(img, "k5_", None)
+    idx = k_open_row(env, rig, "k5")
+    b.check(idx >= 0, "K5: the 'not linked' row is on the list")
+    if idx < 0:
+        return
+    save_state(rig, "k5-rekey-resume", "Fresh Emerald boot, TRANSFERS list: old chain K (2 entries + 1 stale-key entry in more/<K>.01) and the new key's primary already copied (a re-key cut short); the 'not linked' row is there",
+               "fixtures: fill K 2 + stale K 01 <PC box 1 slot 1 record> + fill K' 2 (K = " + KA + ", K' = the mon's own key), config anim=0; "
+               "vehicle (delta-artless + regsd patch), B, START, DOWN x18, A", env.fused)
+    k_rekey_buttons(env, rig, "k5", idx, expect_fail=False)
+    log = k_log(env, n0)
+    rig.s.vsd_flush()
+    snap1 = card_snapshot(img)
+    ents1 = chain_entries(img, new_key)
+    print("  card files after:", sorted(snap1))
+    b.check(set(snap1) == {f"{XFER}/{new_key}.pds", f"{MORE}/{new_key}.01.pds"}, f"K5: after RE-KEY the card holds exactly {new_key}.pds + more/{new_key}.01.pds: {sorted(snap1)}")
+    b.check(len(ents1) == 3 and ents1 == ents0, f"K5: count {len(ents1)} == 3 and every entry equals the one before")
+    b.check(any("apply" in ln and "rekeyed=1" in ln and "failed=0" in ln for ln in log), "K5: log 'reconcile: apply ... rekeyed=1 ... failed=0'")
+
+
 def scn_k4(env: "b.Env", args) -> None:
     def build(exe, fx, tpl, new_key, rec, outdir):
         run_fx(exe, "stale", tpl, KA, outdir, "02", rec)         # ONLY more/KA.02.pds: no .01, no primary (a gap)
@@ -810,7 +847,7 @@ def scn_k4(env: "b.Env", args) -> None:
     b.check(any("RE-KEY failed, no primary" in ln for ln in log), "K4: log 'row N RE-KEY failed, no primary' (the gap test)")
 
 
-SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b, "k1": scn_k1, "k2": scn_k2, "k3": scn_k3, "k4": scn_k4}
+SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b, "k1": scn_k1, "k2": scn_k2, "k3": scn_k3, "k4": scn_k4, "k5": scn_k5}
 
 
 def main() -> int:

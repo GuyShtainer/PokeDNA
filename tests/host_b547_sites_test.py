@@ -56,6 +56,8 @@ def check_l2a(files):
             bad.append("pdna_main.c: the RE-KEY repair must keep the chunk number (xr_chunk_parse(..., &ck, &cn)) (D3)")
         if not re.search(r"if\s*\(!ens[^{]*\{\s*failed\+\+", loop):
             bad.append("pdna_main.c: a failed chunk-row repair must count failed++ (M2, M4)")
+        if not re.search(r"taken\s*=\s*!\(gbsc_key_from_path\(plan\.old_path,\s*&old_key\)\s*&&\s*xr_chain_rekey_ok\(old_key,\s*new_key,", loop):
+            bad.append("pdna_main.c: the RE-KEY loop must ask xr_chain_rekey_ok before it says ALREADY LINKED (B555)")
         if not re.search(r"plan\.from_transfers\s*=\s*true;\s*$", loop):
             bad.append("pdna_main.c: the RE-KEY loop must mark its plan from_transfers (the refusal box must not say 'Saved.')")
         if not re.search(r"plan->from_transfers\s*\?\s*PDNA_XFER_REKEY_FAILED_XL1\s*:\s*PDNA_XFER_REKEY_FAILED_L1", m):
@@ -125,6 +127,7 @@ def main():
         ("L2d M6: the primary repair dropped", "pdna_main.c", lambda t: t.replace(" && xr_chain_primary_ensure(ck);", ";", 1)),
         ("L2d M2: a failed repair is not counted", "pdna_main.c", lambda t: t.replace("failed++; log_line(\"xfer: reconcile: row %d RE-KEY failed, no primary\"", "log_line(\"xfer: reconcile: row %d RE-KEY failed, no primary\"", 1)),
         ("L2d D4: a card fault on f_stat(old) is not counted", "pdna_main.c", lambda t: t.replace("if (os != FR_NO_FILE && os != FR_NO_PATH) failed++;", "", 1)),
+        ("B555: a half-done move is refused as another record", "pdna_main.c", lambda t: t.replace("xr_chain_rekey_ok(old_key, new_key, rb->sidecar, sizeof rb->sidecar)", "false", 1)),
         ("L2d text: the Transfers loop does not mark its plan", "pdna_main.c", lambda t: t.replace("plan.needs_rekey = true; plan.from_transfers = true;", "plan.needs_rekey = true;", 1)),
         ("L2d text: the refusal box always says Saved.", "pdna_main.c", lambda t: t.replace("plan->from_transfers ? PDNA_XFER_REKEY_FAILED_XL1 : PDNA_XFER_REKEY_FAILED_L1", "PDNA_XFER_REKEY_FAILED_L1", 1)),
         ("L2d D4: any f_stat error counted (a gone file would fail)", "pdna_main.c", lambda t: t.replace("os != FR_NO_FILE && os != FR_NO_PATH) failed++", "os != FR_OK) failed++", 1)),

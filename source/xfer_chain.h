@@ -113,9 +113,13 @@ XrPromote xr_chain_promote(uint64_t key, unsigned n, int idx, uint8_t* buf, uint
 
 /* Move the whole chain of old_key to new_key: copy the primary, then the chunks in ascending order (read, gbsc_set_file_key,
  * check the key, sf_write_verified under the new key). Only after EVERY copy verified are the old files unlinked, the highest
- * chunk first and the primary last, so a cut leaves one complete chain. A failed copy removes the partial new files again.
+ * chunk first and the primary last, so a cut leaves one complete chain. A failed copy removes the files THIS run copied.
+ * B555: a move that a power cut stopped resumes. A file already under new_key counts as copied only when it is byte for byte what
+ * this re-key would write; anything else there (another record, a draft, a changed file, a read fault) refuses, nothing written.
  * false = nothing is lost (the old chain, possibly with a few leftover old files after a cut during the unlinks, stays). */
 bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t cap);
+/* Would xr_chain_rekey start (the new key is free, or holds this same move cut short)? Reads only; buf is clobbered. */
+bool xr_chain_rekey_ok(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t cap);
 
 /* B549: after a walk stopped on a bound with `dir` (the pass-`pass` listing) still open, is there ANOTHER file the walk would
  * have listed? Reads the rest of `dir`, then opens each later pass in the walk's order (pass 1 = the legacy sidecar dir only

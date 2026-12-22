@@ -7,6 +7,8 @@ Vehicle: PokeDNA-artless built with tools/b548c_vsd_vehicle.patch applied (non-d
     python3 tools/b548c_vsd.py VEHICLE.gba OUTDIR [step]
 Test-only; never shipped."""
 from __future__ import annotations
+import atexit
+import shutil
 import sys, tempfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
@@ -19,6 +21,7 @@ def main():
     veh = Path(sys.argv[1]); out = Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
     roms = pdna_paths.roms_dir() / "gb"
     work = Path(tempfile.mkdtemp(prefix="b548cv_"))
+    atexit.register(shutil.rmtree, work, ignore_errors=True)   # ~130 MB of card images per run
     staged = out / "Red-staged.sav"
     rc, _o, se = grg.run_surgery(grg.build_tool(work), roms / "Red.sav", staged, [["warp1x", "166", "8", "8"]], rom=roms / "Red.gb")
     if rc: sys.exit("surgery " + se)
