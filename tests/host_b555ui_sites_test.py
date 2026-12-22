@@ -3,7 +3,9 @@
 """host_b555ui_sites_test.py -- B555-UI site pins (text-level; pdna_main.c / pdna_gbmap.c do not build on the host).
 1. The Transfers APPLY confirm line comes from xrc_apply_line (no raw "%d changes" siprintf left).
 2. The Transfers list picks a row's ink through xrc_row_ink (a pending row keeps its mark under the cursor bar).
-3. gbmk_draw skips an emblem over the place name on row 0 (gbmk_over_text(.., 0, 1, pcols)) as well as over the HUD pair."""
+3. gbmk_draw (and gbmk2_draw, Gen 2) draws emblems UNDER the place name, hint and zoom label (r2): every gbmk_emblem call gets the text rects, the per-pixel
+   gbmk_text_ink check leaves non-blank text pixels alone, and the older HUD-pair skip stays as it was; no row-0 skip is left.
+4. The discard confirm comes from xrc_choices_line (no raw "%d choices lost" left)."""
 import re, sys
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent / "source"
@@ -23,16 +25,29 @@ def body(src, head):
     return ""
 
 fails = []
-main, gm = code("pdna_main.c"), code("pdna_gbmap.c")
+main, gm, gm2 = code("pdna_main.c"), code("pdna_gbmap.c"), code("pdna_gbmap2.c")
 if '"%d changes' in main or "changes, %d deletes" in main: fails.append("pdna_main.c: a raw plural apply line is back")
 if not re.search(r"xrc_apply_line\(l1, n, ndel\)", main): fails.append("pdna_main.c: the apply confirm does not use xrc_apply_line")
 pl = body(main, "static void __attribute__((noinline)) xrc_paint_list(")
 if "xrc_row_ink(s, pending, kept)" not in pl: fails.append("xrc_paint_list: the ink is not xrc_row_ink(selected, pending, kept)")
 if re.search(r"s \? UI_SELTEXT : \(pending", pl): fails.append("xrc_paint_list: the cursor ink beats the pending ink again")
 dr = body(gm, "static void gbmk_draw(")
-if not re.search(r"gbmk_over_text\(cx, cy, msz, 0, 1, pcols\)\) continue", dr): fails.append("gbmk_draw: no skip over the place name on row 0")
-if not re.search(r"gbmk_over_text\(cx, cy, msz, st->hud_row, 2, hcols\)\) continue", dr): fails.append("gbmk_draw: the HUD-pair skip is gone")
-if not re.search(r"pcols = gbscr_text_cols\(PDNA_GEN1, st->pl\)", dr): fails.append("gbmk_draw: pcols is not the place name's own width")
+if "gbmk_over_text" in gm or "gbmk_clip" in gm: fails.append("pdna_gbmap.c: the row-0 skip (gbmk_clip) is back")
+if not re.search(r"cy < st->hud_row \+ 2 && cy \+ msz > st->hud_row && cx < hcols\) continue", dr): fails.append("gbmk_draw: the HUD-pair skip is not the original rule")
+if len(re.findall(r"gbmk_emblem\([^;]*?txt, nt\)", dr, flags=re.S)) != 5: fails.append("gbmk_draw: not every emblem call gets the text rects")
+if "GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN1, PDNA_GBMAP_HINT)" not in dr: fails.append("gbmk_draw: the hint row is not a text rect")
+if "gbscr_text_cols(PDNA_GEN1, st->pl)" not in dr: fails.append("gbmk_draw: the place name is not a text rect")
+ink = body(gm, "static bool gbmk_text_ink(")
+if "m3_mem[y][x] != RGB15(31, 31, 31)" not in ink: fails.append("gbmk_text_ink: no longer keeps non-blank text pixels")
+em = body(gm, "static void gbmk_emblem(")
+if "gbmk_text_ink(t, nt, x0 + x, y0 + y)" not in em: fails.append("gbmk_emblem: the per-pixel text check is gone")
+if '"%d choices lost"' in main or not re.search(r"xrc_choices_line\(l1, pending\)", main): fails.append("pdna_main.c: the discard confirm does not use xrc_choices_line")
+d2 = body(gm2, "static void gbmk2_draw(")
+if len(re.findall(r"gbmk2_emblem\([^;]*?txt, nt\)", d2, flags=re.S)) != 5: fails.append("gbmk2_draw: not every emblem call gets the text rects")
+if "gbscr_text_cols(PDNA_GEN2, st->pl)" not in d2 or "GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN2, PDNA_GBMAP_HINT)" not in d2: fails.append("gbmk2_draw: the place name / hint row is not a text rect")
+if "GBMAP2_ZOOM_HINT_COL, GBSCR_ROWS - 1" not in d2: fails.append("gbmk2_draw: the zoom label is not a text rect")
+if "m3_mem[y][x] != RGB15(31, 31, 31)" not in body(gm2, "static bool gbmk2_text_ink("): fails.append("gbmk2_text_ink: no longer keeps non-blank text pixels")
+if "gbmk2_text_ink(t, nt, x0 + x, y0 + y)" not in body(gm2, "static void gbmk2_emblem("): fails.append("gbmk2_emblem: the per-pixel text check is gone")
 print("host_b555ui_sites: %d failed" % len(fails))
 for f in fails: print("FAIL:", f)
 sys.exit(1 if fails else 0)

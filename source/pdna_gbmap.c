@@ -14,7 +14,6 @@
 #include "gb_item_names.h"    /* P472-B1-B: gb_item_label (the HUD cell line) */
 #include "gb_maplist1.h"      /* P472-B1-B: GBML1_FS_* (the flag regions the lists use) */
 #include "pdna_gbscreen.h"
-#include "gbmk_clip.h"        /* B555-UI: an emblem never sits on a line of map text */
 #include "gb_mapzoom.h"      /* P472-Z1-B: the 1/2 and 1/4 zoom-out downsample (shared with Gen 2) */
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist1.h"   /* P472-M2-B: the Gen-1 map lists */
@@ -466,14 +465,24 @@ static const char* const k_gbmk_art_door[8]   = { ".######.", "#++++++#", "#++++
 #define GBMK_EDGE   RGB15(2, 2, 5)
 #define GBMK_ACCENT RGB15(31, 31, 31)
 
-static void gbmk_emblem(const char* const art[8], COLOR fill, int x0, int y0, int x1, int y1) {
+/* B555-UI r2: a pixel rectangle of map text. An emblem drawn over it keeps the text on top: it only fills the cell's blank
+ * (white) pixels, so the glyph pixels stay and the person behind the name still shows. */
+typedef struct { int x0, y0, x1, y1; } GbMkTxt;
+
+static bool gbmk_text_ink(const GbMkTxt* t, int nt, int x, int y) {
+  for (int i = 0; i < nt; i++)
+    if (x >= t[i].x0 && x < t[i].x1 && y >= t[i].y0 && y < t[i].y1) return m3_mem[y][x] != RGB15(31, 31, 31);
+  return false;
+}
+
+static void gbmk_emblem(const char* const art[8], COLOR fill, int x0, int y0, int x1, int y1, const GbMkTxt* t, int nt) {
   int w = x1 - x0, h = y1 - y0;
   if (w <= 0 || h <= 0) return;
   for (int y = 0; y < h; y++) {
     const char* row = art[y * 8 / h];
     for (int x = 0; x < w; x++) {
       char c = row[x * 8 / w];
-      if (c == '.') continue;
+      if (c == '.' || gbmk_text_ink(t, nt, x0 + x, y0 + y)) continue;
       m3_plot(x0 + x, y0 + y, c == '#' ? GBMK_EDGE : (c == '+' ? fill : GBMK_ACCENT));
     }
   }
@@ -486,7 +495,13 @@ static void gbmk_draw(const GbMapState* st, const GbMkBuf* b) {
   int hcols = 0;
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
   for (int i = 0; st->hud_b[i]; i++) if (i + 1 > hcols) hcols = i + 1;
-  const int pcols = gbscr_text_cols(PDNA_GEN1, st->pl);   /* B555-UI: the place name's width on row 0 */
+  /* B555-UI r2: the place name (row 0), the hint (bottom row) and the zoom label are text the emblems sit UNDER. */
+  GbMkTxt txt[3]; int nt = 0;
+  gbscr_cell_rect(0, 0, gbscr_text_cols(PDNA_GEN1, st->pl), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
+  gbscr_cell_rect(0, GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN1, PDNA_GBMAP_HINT), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
+  if (!st->placing || st->zlv > 0) {
+    gbscr_cell_rect(GBMAP_ZOOM_HINT_COL, GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN1, gbmap_zoom_label(st)), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
+  }
   for (uint8_t i = 0; i < b->n; i++) {
     const GbMk* m = &b->mk[i];
     if (!gbmk_drawn(m)) continue;   /* the hide rule */
@@ -496,18 +511,17 @@ static void gbmk_draw(const GbMapState* st, const GbMkBuf* b) {
     if (st->zlv == 2 && gbmk_at(b, m->sx >> 1, m->sy >> 1) != m) continue;
     int cx = ((int)m->sx - 2 * st->vbx) * cs / 2, cy = ((int)m->sy - 2 * st->vby) * cs / 2;
     if (cx < 0 || cy < 0 || cx + msz > GBSCR_COLS || cy + msz > GBSCR_ROWS) continue;
-    if (gbmk_over_text(cx, cy, msz, st->hud_row, 2, hcols)) continue;
-    if (gbmk_over_text(cx, cy, msz, 0, 1, pcols)) continue;   /* B555-UI: nor over the place name on row 0 */
+    if (hcols > 0 && cy < st->hud_row + 2 && cy + msz > st->hud_row && cx < hcols) continue;
     int x0, y0, x1, y1;
     gbscr_cell_rect(cx, cy, msz, msz, &x0, &y0, &x1, &y1);
     switch (m->kind) {
-      case GBMK_PERSON:  gbmk_emblem(k_gbmk_art_person, RGB15(6, 12, 31), x0, y0, x1, y1); break;
-      case GBMK_TRAINER: gbmk_emblem(k_gbmk_art_person, RGB15(31, 6, 4), x0, y0, x1, y1); break;
-      case GBMK_ITEM:    gbmk_emblem(k_gbmk_art_ball, RGB15(31, 5, 5), x0, y0, x1, y1); break;
-      case GBMK_DOOR:    gbmk_emblem(k_gbmk_art_door, RGB15(3, 22, 8), x0, y0, x1, y1); break;
+      case GBMK_PERSON:  gbmk_emblem(k_gbmk_art_person, RGB15(6, 12, 31), x0, y0, x1, y1, txt, nt); break;
+      case GBMK_TRAINER: gbmk_emblem(k_gbmk_art_person, RGB15(31, 6, 4), x0, y0, x1, y1, txt, nt); break;
+      case GBMK_ITEM:    gbmk_emblem(k_gbmk_art_ball, RGB15(31, 5, 5), x0, y0, x1, y1, txt, nt); break;
+      case GBMK_DOOR:    gbmk_emblem(k_gbmk_art_door, RGB15(3, 22, 8), x0, y0, x1, y1, txt, nt); break;
       default:           gbmk_emblem(m->gone ? k_gbmk_art_taken : k_gbmk_art_hidden,
                                      m->gone ? RGB15(16, 11, 18) : (m->kind == GBMK_COIN ? RGB15(31, 18, 2) : RGB15(31, 27, 3)),
-                                     x0, y0, x1, y1); break;
+                                     x0, y0, x1, y1, txt, nt); break;
     }
   }
 }

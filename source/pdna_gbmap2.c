@@ -1062,14 +1062,23 @@ static const char* const k_gmk2_art_door[8]   = { ".######.", "#++++++#", "#++++
 #define GBMK2_EDGE   RGB15(2, 2, 5)
 #define GBMK2_ACCENT RGB15(31, 31, 31)
 
-static void gbmk2_emblem(const char* const art[8], COLOR fill, int x0, int y0, int x1, int y1) {
+/* B555-UI r2: a pixel rectangle of map text; an emblem over it keeps the text on top (it fills only the blank pixels). */
+typedef struct { int x0, y0, x1, y1; } GbMk2Txt;
+
+static bool gbmk2_text_ink(const GbMk2Txt* t, int nt, int x, int y) {
+  for (int i = 0; i < nt; i++)
+    if (x >= t[i].x0 && x < t[i].x1 && y >= t[i].y0 && y < t[i].y1) return m3_mem[y][x] != RGB15(31, 31, 31);
+  return false;
+}
+
+static void gbmk2_emblem(const char* const art[8], COLOR fill, int x0, int y0, int x1, int y1, const GbMk2Txt* t, int nt) {
   int w = x1 - x0, h = y1 - y0;
   if (w <= 0 || h <= 0) return;
   for (int y = 0; y < h; y++) {
     const char* row = art[y * 8 / h];
     for (int x = 0; x < w; x++) {
       char c = row[x * 8 / w];
-      if (c == '.') continue;
+      if (c == '.' || gbmk2_text_ink(t, nt, x0 + x, y0 + y)) continue;
       m3_plot(x0 + x, y0 + y, c == '#' ? GBMK2_EDGE : (c == '+' ? fill : GBMK2_ACCENT));
     }
   }
@@ -1081,6 +1090,11 @@ static void gbmk2_draw(const GbMap2State* st, const GbMk2Buf* b) {
   int hcols = 0;
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
   for (int i = 0; st->hud_b[i]; i++) if (i + 1 > hcols) hcols = i + 1;
+  /* B555-UI r2: the place name (row 0), the hint (bottom row) and the zoom label are text the emblems sit UNDER. */
+  GbMk2Txt txt[3]; int nt = 0;
+  gbscr_cell_rect(0, 0, gbscr_text_cols(PDNA_GEN2, st->pl), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
+  gbscr_cell_rect(0, GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN2, PDNA_GBMAP_HINT), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
+  gbscr_cell_rect(GBMAP2_ZOOM_HINT_COL, GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN2, gbmap2_zoom_label(st)), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
   for (uint8_t i = 0; i < b->n; i++) {
     const GbMk2* m = &b->mk[i];
     if (!gbmk2_drawn(m)) continue;   /* the hide rule */
@@ -1092,12 +1106,12 @@ static void gbmk2_draw(const GbMap2State* st, const GbMk2Buf* b) {
     int x0, y0, x1, y1;
     gbscr_cell_rect(cx, cy, msz, msz, &x0, &y0, &x1, &y1);
     switch (m->kind) {
-      case GBMK2_PERSON:  gbmk2_emblem(k_gmk2_art_person, RGB15(6, 12, 31), x0, y0, x1, y1); break;
-      case GBMK2_TRAINER: gbmk2_emblem(k_gmk2_art_person, RGB15(31, 6, 4), x0, y0, x1, y1); break;
-      case GBMK2_ITEM:    gbmk2_emblem(k_gmk2_art_ball, RGB15(31, 5, 5), x0, y0, x1, y1); break;
-      case GBMK2_DOOR:    gbmk2_emblem(k_gmk2_art_door, RGB15(3, 22, 8), x0, y0, x1, y1); break;
+      case GBMK2_PERSON:  gbmk2_emblem(k_gmk2_art_person, RGB15(6, 12, 31), x0, y0, x1, y1, txt, nt); break;
+      case GBMK2_TRAINER: gbmk2_emblem(k_gmk2_art_person, RGB15(31, 6, 4), x0, y0, x1, y1, txt, nt); break;
+      case GBMK2_ITEM:    gbmk2_emblem(k_gmk2_art_ball, RGB15(31, 5, 5), x0, y0, x1, y1, txt, nt); break;
+      case GBMK2_DOOR:    gbmk2_emblem(k_gmk2_art_door, RGB15(3, 22, 8), x0, y0, x1, y1, txt, nt); break;
       default:            gbmk2_emblem(m->gone ? k_gmk2_art_taken : k_gmk2_art_hidden,
-                                       m->gone ? RGB15(16, 11, 18) : RGB15(31, 27, 3), x0, y0, x1, y1); break;
+                                       m->gone ? RGB15(16, 11, 18) : RGB15(31, 27, 3), x0, y0, x1, y1, txt, nt); break;
     }
   }
 }
