@@ -358,7 +358,7 @@ the backlog.
   [pret decompilations](https://github.com/pret) as reference; no decompilation code is included.
 - **What ships in the binary:** species, item, move, ability and location *name* tables and
   event-flag names (short identifiers), factual game-mechanics tables (base stats, level-up
-  learnsets, egg groups, Gen-3 wild-encounter tables), the tool's own font and stand-in
+  learnsets, egg groups, Gen-3 wild-encounter tables, the in-game trade rows as numbers only), the tool's own font and stand-in
   graphics, and the vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
   dialogue, maps — all of that is read from your own cartridge dumps at run time and never stored.
 - **Your saves and your ROMs stay yours.** PokeDNA reads them off your own card, transiently, and
