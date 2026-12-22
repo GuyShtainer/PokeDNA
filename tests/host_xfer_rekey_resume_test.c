@@ -310,6 +310,8 @@ static void test_r8(void) {
 
 /* ---- R9 (B558-F5): on a card with no MIGRATED marker a re-key is refused while BOTH xfer/<OLD> and its frozen /sidecar twin stand ----
  * (the next migration would copy the twin back and the old record would exist under both keys). Refused = nothing written. */
+#define R9_REF_TWIN 42
+#define R9_REF_NONE 39
 #define R9_EXTRA 3                              /* measured: the marker, xfer/OLD and sidecar/OLD lookups each add one fault point that refuses */
 static bool moved19(void) { return lost_in(KEY2, 0) == 0 && !exists(P0) && !exists(P1) && !exists(P2); }
 static unsigned long disk_sum(void) {                   /* a cheap fingerprint of every sector: "nothing written" */
@@ -347,6 +349,9 @@ static void test_r9(void) {
       if (!ok) { if (twin) ref_twin++; else ref_none++; }
     }
   printf("  R9d: refusals over the read-fault sweep: %ld with the twin, %ld without\n", ref_twin, ref_none);
+  /* the totals are pinned too: a faulted sidecar lookup refuses with or without a twin, so only the totals show it (measured on this
+   * RAM disk; a change means a lookup was added or dropped: re-measure and say why) */
+  CHECK(ref_twin == R9_REF_TWIN && ref_none == R9_REF_NONE, "R9d: refusal points %ld / %ld, expected %d / %d", ref_twin, ref_none, R9_REF_TWIN, R9_REF_NONE);
   CHECK(ref_twin - ref_none == R9_EXTRA, "R9d: expected %d extra refusal points with the twin (marker, xfer and sidecar lookups), got %ld", R9_EXTRA, ref_twin - ref_none);
   verdict("R9");
 }
