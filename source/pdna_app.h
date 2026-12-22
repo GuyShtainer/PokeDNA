@@ -882,6 +882,12 @@ uint8_t     app_gb_session_gen(void);
  * mounted GB page buffer, else 0 (Gen-3 PC, Bank, NULL, no GB session) = sweep all 30. */
 int         app_gb_block_capacity(const uint8_t* block);
 
+/* B562 S3: the legality screen's source for a Game Boy session cell. open(rec) resolves `rec` in the GB
+ * page buffer and reads its box once (call it BEFORE the screen opens; a record that is not in the page
+ * buffer clears it). legal_cell(slot) then decodes that box's `slot` from memory; false = not loaded. */
+void        app_gb_legal_open(const uint8_t* rec);
+bool        app_gb_legal_cell(int slot, GbEditMon* out);
+
 /* BACKLOG #47: Settings > Game ROM's "Turn ROM art OFF" switch (g_rom_art_off,
  * pdna_main.c) -- "no ROM art at all", not "no Gen-3 ROM art". Exposed here so
  * gb_art_source.c (a lower module that never reaches into pdna_main.c's statics

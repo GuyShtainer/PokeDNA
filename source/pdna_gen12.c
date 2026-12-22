@@ -628,6 +628,26 @@ int app_gb_block_capacity(const uint8_t* block) {
   int cap = gb_list_capacity((g_m->kind == GB12_SAVE_RBY) ? GB_GEN1 : GB_GEN2, g_m->loaded);
   return cap > 0 ? cap : 0;
 }
+
+/* B562 S3: the legality screen reads a Game Boy record from memory. open() reads the card BEFORE the
+ * screen (with its 1.4 KB report) is on the stack; legal_cell() then only decodes. The box is stored as
+ * box + 1, so the BSS zero means "none". */
+static bool gb_locate_addr(const uint8_t* rec80, int* box, int* slot);
+static bool gb_native_list(int box);
+static bool gb_native_take(int box, int slot, GbEditMon* out);
+static uint8_t s_legal_box1 __attribute__((section(".sbss")));   /* EWRAM_BSS: sys.h is only included further down */
+
+void app_gb_legal_open(const uint8_t* rec) {
+  int box, slot;
+  s_legal_box1 = 0;
+  if (!gb_locate_addr(rec, &box, &slot) || !gb_native_list(box)) return;
+  s_legal_box1 = (uint8_t)(box + 1);
+}
+
+bool app_gb_legal_cell(int slot, GbEditMon* out) {
+  if (!out || !g_m || !s_legal_box1 || g_m->loaded != (int)s_legal_box1 - 1) return false;
+  return gb_native_take(g_m->loaded, slot, out);
+}
 #endif
 static bool gbsrc_can_boxops(int box) {
 #ifndef PDNA_GEN12_HOST
@@ -1535,32 +1555,40 @@ static bool __attribute__((noinline)) gb_has_sidecar(uint8_t gen, const GbEditMo
  * trustworthy (box, slot): this function's own gbs_load_list()/gb_list_count() (or
  * the RO mount's gb_list_read()/gb_list_count()) calls fail closed on an out-of-range
  * box/slot exactly as they always have. */
-static bool gb_copy_native_by_coord(int box, int slot, GbEditMon* out, bool* has_sidecar) {
-  if (has_sidecar) *has_sidecar = false;
-  bool ok;
+/* B562 S3: the two halves of the copy, shared with the legality loader above.
+ * gb_native_list() makes box `box`'s list blob available in memory (may read the card). */
+static bool gb_native_list(int box) {
+  if (g_ed) return gbs_load_list(&g_ed->s, box, g_ed->list) == GBS_OK;
+  if (!g_m || !g_m->stage) return false;
+  /* BACKLOG #45: re-stage rather than trust a possibly-stale m->stage -- see the
+   * hook's own header comment. A failed re-stage means the box genuinely could
+   * not be read right now; fail the copy rather than read garbage. */
+  if (g_m->staged == box) return true;
+  int rcap = 0, rcount = 0;
+  return gb_list_read(g_m, box, &rcap, &rcount);
+}
+
+/* Decode (box, slot) from the list gb_native_list(box) left in memory. No card access. */
+static bool gb_native_take(int box, int slot, GbEditMon* out) {
+  const uint8_t* list;
   uint8_t gen;
   if (g_ed) {
-    GbSession* s = &g_ed->s;
-    if (gbs_load_list(s, box, g_ed->list) != GBS_OK) return false;
-    if (slot >= gb_list_count(s->gen, g_ed->list, box)) return false;
-    gen = s->gen;
-    ok = gb_load(out, gen, g_ed->list, box, slot);
-    if (ok) gb_mark_caught(out, gen);
+    list = g_ed->list; gen = g_ed->s.gen;
   } else {
-    if (!g_m || !g_m->stage) return false;
-    gen = (g_m->kind == GB12_SAVE_RBY) ? GB_GEN1 : GB_GEN2;
-    /* BACKLOG #45: re-stage rather than trust a possibly-stale m->stage -- see the
-     * hook's own header comment. A failed re-stage means the box genuinely could
-     * not be read right now; fail the copy rather than read garbage. */
-    if (g_m->staged != box) {
-      int rcap = 0, rcount = 0;
-      if (!gb_list_read(g_m, box, &rcap, &rcount)) return false;
-    }
-    if (slot >= gb_list_count(gen, g_m->stage, box)) return false;
-    ok = gb_load(out, gen, g_m->stage, box, slot);
-    if (ok) gb_mark_caught(out, gen);
+    if (!g_m || !g_m->stage || g_m->staged != box) return false;
+    list = g_m->stage; gen = (g_m->kind == GB12_SAVE_RBY) ? GB_GEN1 : GB_GEN2;
   }
-  if (ok && has_sidecar) *has_sidecar = gb_has_sidecar(gen, out);
+  if (slot < 0 || slot >= gb_list_count(gen, list, box)) return false;
+  if (!gb_load(out, gen, list, box, slot)) return false;
+  gb_mark_caught(out, gen);
+  return true;
+}
+
+static bool gb_copy_native_by_coord(int box, int slot, GbEditMon* out, bool* has_sidecar) {
+  if (has_sidecar) *has_sidecar = false;
+  if (!gb_native_list(box)) return false;
+  bool ok = gb_native_take(box, slot, out);
+  if (ok && has_sidecar) *has_sidecar = gb_has_sidecar(out->gen, out);
   return ok;
 }
 
