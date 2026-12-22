@@ -581,10 +581,33 @@ NFLAG_SHORTEN = [
     ("Underground Path East West Tunnel", "Undergr. E-W"),
     ("Abandoned Ship Hidden Floor", "Ab. Ship Hidden"),
     ("Abandoned Ship", "Ab. Ship"),
+    ("After 22 Rival", "after Route 22"),
     ("Three Island", "Three Is."),
     ("Seven Island", "Seven Is."),
     ("Sevault Canyon Entrance", "Sevault Entr."),
 ]
+# B561-L3 fix: .title() spoils short words ("Tm", "Pp", "Ssanne"), glues route numbers ("Route25") and keeps upstream
+# typos ("Ecape").  Whole words only, applied before NFLAG_SHORTEN; add a word here, never edit data_tables.c.
+NFLAG_WORDS = {
+    "Tm": "TM", "Hm": "HM", "Hp": "HP", "Pp": "PP", "Pc": "PC", "Tv": "TV", "Vs": "VS", "Rs": "R/S", "Rtc": "clock",
+    "Ss": "S.S.", "Ssanne": "S.S. Anne", "Mt": "Mt.", "Rm": "Room", "Mr": "Mr.", "Co": "Co.",
+    "Ecape": "Escape", "Pokenav": "PokeNav", "Pokeballs": "Poke Balls", "Popword": "Pop word", "Exdata": "Extra data",
+    "Enc": "Encounter", "Ctrl": "control", "Ql": "Quest Log", "Dup": "(copy)", "Mon": "Pokemon",
+    "Stevens": "Steven's", "Captains": "Captain's", "Oaks": "Oak's", "Kings": "King's", "Copycats": "Copycat's",
+    "Someones": "Someone's",
+    "From": "from", "On": "on", "In": "in", "At": "at", "Of": "of", "Or": "or", "To": "to", "With": "with",
+}
+NFLAG_BAD_WORDS = re.compile(r"\b(Tm|Hm|Hp|Pp|Pc|Tv|Vs|Ss|Ssanne|Mt(?!\.)|Rtc|Ql|Ecape)(?=\d|\b)|Route\d")
+
+
+def fix_flag_words(s):
+    """Title-cased symbol words -> the words a player knows (NFLAG_WORDS, TM/HM numbers, "Route 25")."""
+    s = re.sub(r"\bRoute(\d)", r"Route \1", s)
+    s = re.sub(r"\b(Tm|Hm)(\d\d)\b", lambda m: m.group(1).upper() + m.group(2), s)
+    s = " ".join(NFLAG_WORDS.get(w, w) for w in s.split(" "))
+    return s[:1].upper() + s[1:]
+
+
 NFLAG_MAX_PX = 200                       # the flag row's name field (ui_ptext_fit width)
 NFLAG_LIMIT = {"pokeemerald_data": 2400, "pokefirered_data": 2304, "pokeruby_data": 2304}
 
@@ -604,6 +627,8 @@ def check_named_flags(game_dir, rows, widths):
         if num >= NFLAG_LIMIT[game_dir]:
             raise SystemExit("%s: flag 0x%X (%s) is outside the flag bytes (< %d)"
                              % (game_dir, num, name, NFLAG_LIMIT[game_dir]))
+        if NFLAG_BAD_WORDS.search(name):
+            raise SystemExit("%s: flag 0x%X has a raw symbol word: %r" % (game_dir, num, name))
         if name in seen:
             raise SystemExit("%s: section %r has the name %r twice" % (game_dir, section, name))
         seen.add(name)
@@ -678,6 +703,7 @@ def build_named_flags(game_dir):
     def prettify(sym, prefix):
         s = sym[len(prefix):] if sym.startswith(prefix) else sym
         s = s.strip("_").replace("_", " ").title()
+        s = fix_flag_words(s)
         for long_form, short_form in NFLAG_SHORTEN:
             s = s.replace(long_form, short_form)
         return s if s else sym
@@ -712,6 +738,8 @@ def build_named_flags(game_dir):
             if ruby_hidden and re.fullmatch(r"FLAG_HIDDEN_ITEM_[0-9A-F]{1,2}", sym):
                 rbase = env.get("FLAG_HIDDEN_ITEMS_START", 0x258)
                 disp = ruby_hidden.get(val - rbase, disp)
+            if game_dir == "pokeruby_data" and title == "Item Balls":
+                disp = re.sub(r" (\d+)$", r" item \1", disp)
             rows.append((val, disp))
         seen, uniq = set(), []
         for v, d in sorted(rows):
