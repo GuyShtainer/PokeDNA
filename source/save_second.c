@@ -98,6 +98,9 @@ static int g3_class(const uint8_t* img, uint32_t len, int slot) {
     if (rd32(img + base + (uint32_t)s * G3_SECTOR_SIZE + G3_OFF_SIGNATURE) == G3_SIGNATURE) any = true;
   if (!any) return SL_EMPTY;
   if (!gen3_slot_consistent(img, len, slot)) return SL_BAD;
+  /* every signed section's checksum counts, not only the per-game ones: ids 1-3 and 5-12 sum their whole data
+   * region (gen3_save.c), so one damaged byte there must not read WHOLE (the repair asks nobody). */
+  if (!gen3_verify_full_checksums(img, slot, NULL)) return SL_BAD;
   if (gen3_slot_exact_ok(img, len, slot, 3884u, 3848u) || gen3_slot_exact_ok(img, len, slot, 2192u, 3136u) ||
       gen3_slot_exact_ok(img, len, slot, 3876u, 3816u))
     return SL_EXACT;

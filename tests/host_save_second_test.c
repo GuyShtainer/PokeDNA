@@ -74,9 +74,19 @@ static void t10(void) {
     /* the spoil itself: signature byte of the id-0 sector of the newer slot */
     memcpy(w, g_em, IMG); sec(w, a, pos_of_id(w, a, 0))[G3_OFF_SIGNATURE] = 0x5A;
     CHECK(ss_state(w, IMG) == SS_LOADS, "spoiled mark in the newer slot: %s", nm(ss_state(w, IMG)));
-    /* KNOWN GAP (open item): a flipped byte in a section other than ids 0/4/13 is not seen by the exact test. */
-    memcpy(w, g_em, IMG); sec(w, a, pos_of_id(w, a, 5))[0x100] ^= 1;
-    CHECK(ss_state(w, IMG) == SS_WHOLE, "pin: byte in id 5 stays WHOLE (known gap)");
+    /* every signed section's sum counts: ids 1-3 and 5-12 sum the whole 3968-byte data region; the unused bytes after
+     * it are summed by nobody. */
+    for (int id = 1; id <= 12; id++) {
+      if (id == 4) continue;
+      for (int slot = 0; slot < 2; slot++) {
+        memcpy(w, g_em, IMG); sec(w, slot, pos_of_id(w, slot, id))[0x100] ^= 1;
+        CHECK(ss_state(w, IMG) == SS_LOADS, "byte in id %d slot %d: %s", id, slot, nm(ss_state(w, IMG)));
+        memcpy(w, g_em, IMG); sec(w, slot, pos_of_id(w, slot, id))[G3_SECTOR_DATA_SIZE - 1] ^= 1;
+        CHECK(ss_state(w, IMG) == SS_LOADS, "last summed byte of id %d slot %d: %s", id, slot, nm(ss_state(w, IMG)));
+        memcpy(w, g_em, IMG); sec(w, slot, pos_of_id(w, slot, id))[G3_SECTOR_DATA_SIZE + 8] ^= 1;
+        CHECK(ss_state(w, IMG) == SS_WHOLE, "byte outside the sum of id %d slot %d: %s", id, slot, nm(ss_state(w, IMG)));
+      }
+    }
     CHECK(ss_state(g_em, 65536) == SS_WHOLE || ss_state(g_em, 65536) == SS_DEAD, "64 KiB dump has a verdict");
     memcpy(w, g_em, IMG);
     if (a == 0) { CHECK(ss_state(w, 65536) == SS_WHOLE, "64 KiB dump of slot 0: %s", nm(ss_state(w, 65536))); }
