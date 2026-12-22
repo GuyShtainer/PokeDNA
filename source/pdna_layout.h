@@ -2002,7 +2002,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* D-Q3: shown (msg_wait, a plain notice, not a confirm) only when the re-key runs
  * AFTER a verified commit and fails -- the save itself already landed; the OLD
  * record file is kept and logged, never lost. */
-#define PDNA_XFER_REKEY_FAILED_TITLE "LINK NOT UPDATED"
+#define PDNA_XFER_REKEY_FAILED_TITLE "RE-LINK NOT FINISHED"   /* B558-F1: the new link is in place; only an old file may stay */
 #define PDNA_XFER_REKEY_FAILED_L1    "Saved. The link move did not finish."
 #define PDNA_XFER_REKEY_FAILED_XL1   "The link move did not finish."   /* B555-F4: also true when only the last delete failed; the Transfers screen: nothing was saved */
 /* A file ALREADY exists at the new key -- two records sharing one PID+OTID would be

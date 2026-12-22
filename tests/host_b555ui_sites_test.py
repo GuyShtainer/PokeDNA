@@ -5,6 +5,8 @@
 2. The Transfers list picks a row's ink through xrc_row_ink (a pending row keeps its mark under the cursor bar).
 3. gbmk_draw (and gbmk2_draw, Gen 2) keeps the place name, hint and zoom label an OPAQUE box (r3): every gbmk_emblem call gets the text rects, and
    gbmk_in_text drops every emblem pixel inside a rect whatever lies under it (no framebuffer read), and the older HUD-pair skip stays as it was; no row-0 skip is left.
+5. (B558-F6) while the "off the next map" note is up (st->seam_note, set where the note is painted, cleared at the next key) its two rows
+   (GBSCR_ROWS - 3 and - 2) join the opaque text rects in gbmk_draw / gbmk2_draw; the rect array holds the five boxes.
 4. The discard confirm comes from xrc_choices_line (no raw "%d choices lost" left)."""
 import re, sys
 from pathlib import Path
@@ -49,6 +51,16 @@ if "GBMAP2_ZOOM_HINT_COL, GBSCR_ROWS - 1" not in d2: fails.append("gbmk2_draw: t
 i2 = body(gm2, "static bool gbmk2_in_text(")
 if "return true;" not in i2 or "m3_mem" in i2 or "RGB15" in i2: fails.append("gbmk2_in_text: not an opaque box any more (a framebuffer read or colour compare is back)")
 if "gbmk2_in_text(t, nt, x0 + x, y0 + y)" not in body(gm2, "static void gbmk2_emblem("): fails.append("gbmk2_emblem: the per-pixel text check is gone")
+for nm, src, dr_, cols, gen in (("gbmk_draw", gm, dr, "gbmk", "PDNA_GEN1"), ("gbmk2_draw", gm2, d2, "gbmk2", "PDNA_GEN2")):
+    sq = re.sub(r"\s+", " ", dr_)
+    for row, ln in ((3, "L1"), (2, "L2")):
+        want = f"if (st->seam_note) {{" if row == 3 else ""
+        if not re.search(r"gbscr_cell_rect\(0, GBSCR_ROWS - %d, gbscr_text_cols\(%s, PDNA_GBMAP_SEAM_%s\), 1, &txt\[nt\]\.x0" % (row, gen, ln), sq):
+            fails.append(f"{nm}: the note row GBSCR_ROWS - {row} is not an opaque text rect (B558-F6)")
+    if not re.search(r"if \(st->seam_note\) \{[^}]*GBSCR_ROWS - 3[^}]*GBSCR_ROWS - 2[^}]*\}", sq): fails.append(f"{nm}: the note rects are not gated on st->seam_note (B558-F6)")
+    if not re.search(r"txt\[5\]", sq): fails.append(f"{nm}: the rect array does not hold the five boxes (B558-F6)")
+for nm, src, fn in (("gbmap", gm, "gbmap_seam_note(&gs); st.seam_note = true;"), ("gbmap2", gm2, "gbmap2_seam_note(&gs); st.seam_note = true;")):
+    if fn not in src or "st.seam_note = false;" not in src: fails.append(f"pdna_{nm}.c: the note flag is not set with the note and cleared at the next key (B558-F6)")
 BOX = "x >= t[i].x0 && x < t[i].x1 && y >= t[i].y0 && y < t[i].y1"
 if BOX not in ink: fails.append("gbmk_in_text: the box test is not the half-open rect x0<=x<x1, y0<=y<y1")
 if BOX not in i2: fails.append("gbmk2_in_text: the box test is not the half-open rect x0<=x<x1, y0<=y<y1")

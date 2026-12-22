@@ -673,15 +673,15 @@ def k_rekey_buttons(env, rig, tag: str, idx: int, expect_fail: bool) -> None:
     rig.key("A", 300)
     rig.quiet(idle=400, cap=3000000)                   # apply, then the re-walk
     if expect_fail == "summary":                       # L2d K4: the loop refused the row itself, no app_xfer_pid_rekey box
-        env.shot(rig, f"{tag}_after_apply", f"{tag}: the only notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"], absent=["LINK NOT UPDATED"])
+        env.shot(rig, f"{tag}_after_apply", f"{tag}: the only notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"], absent=["RE-LINK NOT FINISHED"])
     elif expect_fail == "dup":                         # B555-F4: the target already has a primary that is not our own cut-short move
         env.shot(rig, f"{tag}_refused", f"{tag}: first notice, NOT RE-LINKED with both lines of its text (the loop refused the row before any move)",
-                 claim=["NOT RE-LINKED", "A record already exists there,", "or the card could not be read."], absent=["LINK NOT UPDATED", "ALREADY LINKED"])
+                 claim=["NOT RE-LINKED", "A record already exists there,", "or the card could not be read."], absent=["RE-LINK NOT FINISHED", "ALREADY LINKED"])
         rig.key("A", 300); rig.quiet(idle=400, cap=3000000)
         env.shot(rig, f"{tag}_after_apply", f"{tag}: second notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"])
     elif expect_fail:
         env.shot(rig, f"{tag}_refused", f"{tag}: first notice, app_xfer_pid_rekey refused the move (text for the Transfers screen: no 'Saved.')",
-                 claim=["LINK NOT UPDATED", "link move did not finish"], absent=["Saved"])
+                 claim=["RE-LINK NOT FINISHED", "link move did not finish"], absent=["Saved"])
         rig.key("A", 300); rig.quiet(idle=400, cap=3000000)
         env.shot(rig, f"{tag}_after_apply", f"{tag}: second notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"])
     else:

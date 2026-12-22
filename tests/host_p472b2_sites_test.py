@@ -66,7 +66,7 @@ check("gbmap2_dir_off(ncx, ncy, &st.map)" in view and "ncx = gbmap2_step(cur_bx,
 check(view.count("gbmap2_seam_step(") == 1, "the one cursor (plain and placing, P472-B2-B) crosses through gbmap2_seam_step")
 check(len(re.findall(r"hold = 0;", view)) >= 1 and before(view, "gbmap2_seam_step(&gs, &st, cdir", "hold = 0;"),
       "drop-hold-reset: the hold counter is reset on every crossing (or a held D-pad re-crosses)")
-check(len(re.findall(r"if \(r == GBSEAM2_OFF\) \{ gbmap2_seam_note\(&gs\); seam_note = true; \}", view)) == 1,
+check(len(re.findall(r"if \(r == GBSEAM2_OFF\) \{ gbmap2_seam_note\(&gs\); st.seam_note = true; \}", view)) == 1,
       "a landing off the next map shows the SEAM note")
 check("PDNA_GBMAP_SEAM_L1" in body("gbmap2_seam_note") and "PDNA_GBMAP_SEAM_L2" in body("gbmap2_seam_note"),
       "the seam note is the shared SEAM pair")

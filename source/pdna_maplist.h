@@ -64,7 +64,7 @@ typedef struct MlOps {
   /* B548-C: the related flags a flip of the k-th row also writes (Gen-1 story trainers). Fills up to `cap` dialog lines (the strings live in ctx)
    * and returns how many; 0 = no offer. Called right before flip; may read the ROM (the op brackets it). NULL = never. */
   int       (*rel_text)(void* ctx, int list, int k, const char** lines, int cap);
-  /* B548-C: the answer to that ask, called once before flip: all = A (the flip writes the related flags too), B = only this row. NULL = never. */
+  /* B548-C: the answer to that ask, called once before flip: all = A (the flip writes the related flags too); B = only this row on a one-way offer, but on an all-or-nothing offer B opens the second box ONLY THIS ONE? (its A: all = false, the own flag alone). NULL = never. */
   void      (*rel_take)(void* ctx, bool all);
   /* B548-C: the row's flag means "battled", win or lose (Oak's Lab rival): the panel says "battled." instead of "beaten.". NULL = never. */
   bool      (*row_battled)(void* ctx, int list, int k);

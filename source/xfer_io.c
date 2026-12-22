@@ -283,19 +283,19 @@ static int u32_to_dec(uint32_t v, char* out) {
   return n;
 }
 
-/* FNV-1a-64 over a whole file's bytes -- used ONLY to decide whether the xfer twin
- * already matches the sidecar source, so the migration loop never needs to hold two
- * GBSC_FILE_MAX buffers at once (the caller-supplied `scratch` is the ONLY large
- * buffer this function touches -- no new statics, no second on-stack copy). A hash
- * collision could in principle hide a real difference, but the only consequence
- * (decision 4/D-Q7's own fallback logic) is that a stale xfer copy is skipped for
- * one more run; the sidecar source is never touched either way (G-M1), so this
- * never loses data -- it can only delay a re-copy that the next boot's migration
- * (or a fresh corruption) would still catch. */
-static uint64_t file_hash(const uint8_t* buf, uint32_t len) {
-  uint64_t h = 14695981039346656037ULL;
-  for (uint32_t i = 0; i < len; i++) { h ^= (uint64_t)buf[i]; h *= 1099511628211ULL; }
-  return h;
+/* B558-F3: the xfer twin of a sidecar file already stands (a first migration that stopped on a card error left it). The sidecar
+ * source is FROZEN once xfer/<K> exists (xr_path_for_key answers xfer first, so nothing is filed to sidecar/<K> after that), so the
+ * twin is the source plus whatever was filed later: never older. 1 = keep it (it reads back whole, parses and carries its own
+ * name's key), 0 = it reads but is not a record (copy the source over it), -1 = a card fault (write nothing, no marker). */
+static __attribute__((noinline)) int xfer_twin_state(const char* dst, uint8_t* scratch, uint32_t cap) {
+  FILINFO dfi;
+  FRESULT fr = f_stat(dst, &dfi);
+  if (fr == FR_NO_FILE || fr == FR_NO_PATH) return 0;
+  if (fr != FR_OK) return -1;
+  uint32_t tlen = 0;
+  if (sf_read_full(dst, scratch, cap, &tlen) != SF_OK || tlen != (uint32_t)dfi.fsize) return -1;   /* unreadable or short */
+  uint64_t k = 0;
+  return gbsc_count(scratch, tlen) >= 0 && gbsc_key_from_path(dst, &k) && gbsc_file_key(scratch, tlen) == k;
 }
 
 static bool write_marker(uint32_t copied) {
@@ -327,7 +327,12 @@ int __attribute__((noinline)) xr_migrate_once(uint8_t* scratch, uint32_t cap) {
   }
 
   DIR dir;
-  if (f_opendir(&dir, PDNA_SIDECAR_DIR) != FR_OK) {
+  FRESULT od = f_opendir(&dir, PDNA_SIDECAR_DIR);
+  if (od != FR_OK) {
+    if (od != FR_NO_PATH && od != FR_NO_FILE) {   /* B558-F3: a card fault is not "no sidecar folder" */
+      log_line("xfer: migrate: opendir %s failed (%d)", PDNA_SIDECAR_DIR, (int)od);
+      return -1;
+    }
     /* no sidecar folder at all -- nothing to migrate, mark done so the next call
      * is O(1) too. */
     write_marker(0);
@@ -335,8 +340,16 @@ int __attribute__((noinline)) xr_migrate_once(uint8_t* scratch, uint32_t cap) {
   }
 
   uint32_t copied = 0;
+  bool done = false;
   FILINFO e;
-  while (f_readdir(&dir, &e) == FR_OK && e.fname[0]) {
+  for (unsigned guard = 0; guard < 0x10000u; guard++) {   /* bounded: a folder holds at most 64K entries */
+    FRESULT rd = f_readdir(&dir, &e);
+    if (rd != FR_OK) {                  /* a read error is not "the folder is done": no marker */
+      log_line("xfer: migrate: readdir %s failed (%d)", PDNA_SIDECAR_DIR, (int)rd);
+      f_closedir(&dir);
+      return -1;
+    }
+    if (!e.fname[0]) { done = true; break; }
     if (e.fattrib & AM_DIR) continue;
     int L = 0; while (e.fname[L] && L < 64) L++;
     if (!is_hex_pds_name(e.fname, L)) continue;
@@ -345,22 +358,13 @@ int __attribute__((noinline)) xr_migrate_once(uint8_t* scratch, uint32_t cap) {
     if (join_path(src, GBSC_PATH_MAX, PDNA_SIDECAR_DIR, e.fname) < 0) continue;
     if (join_path(dst, GBSC_PATH_MAX, PDNA_XFER_DIR, e.fname) < 0) continue;
 
-    /* skip when the xfer twin already exists and matches (decision 5): read the
-     * DESTINATION first and hash it (sequential use of the one `scratch` buffer --
-     * see file_hash()'s own comment for why a hash, not a second buffer). */
-    bool skip = false;
-    FILINFO dfi;
-    if (f_stat(dst, &dfi) == FR_OK) {
-      uint32_t tlen = 0;
-      SfStatus ts = sf_read_full(dst, scratch, cap, &tlen);
-      if (ts == SF_OK && tlen == (uint32_t)dfi.fsize) {
-        uint64_t dhash = file_hash(scratch, tlen);
-        uint32_t slen2 = 0;
-        SfStatus rs2 = sf_read_full(src, scratch, cap, &slen2);
-        if (rs2 == SF_OK && slen2 == tlen && file_hash(scratch, slen2) == dhash) skip = true;
-      }
+    int twin = xfer_twin_state(dst, scratch, cap);
+    if (twin < 0) {
+      log_line("xfer: migrate: %s could not be read back, nothing written", dst);
+      f_closedir(&dir);
+      return -1;                        /* no marker -- the next run retries        */
     }
-    if (skip) continue;
+    if (twin > 0) continue;             /* kept: never older than the frozen source */
 
     uint32_t slen = 0;
     SfStatus rs = sf_read_full(src, scratch, cap, &slen);
@@ -379,6 +383,7 @@ int __attribute__((noinline)) xr_migrate_once(uint8_t* scratch, uint32_t cap) {
     copied++;
   }
   f_closedir(&dir);
+  if (!done) return -1;                 /* the bound ran out before the folder did: no marker */
 
   write_marker(copied);
   return (int)copied;

@@ -15,7 +15,7 @@ import re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ("pdna_maplist.c", "pdna_gbmaplist1.c", "pdna_gbmap.c", "gb_maplist1.h")
+FILES = ("pdna_maplist.c", "pdna_gbmaplist1.c", "pdna_gbmap.c", "pdna_gbmap2.c", "gb_maplist1.h")
 SRC = ROOT / "source"
 for i, a in enumerate(sys.argv):
     if a == "--src":
@@ -65,6 +65,13 @@ def main():
         mm = re.search(r'#define ' + nm + r'\s+"([^"]*)"', layout)
         check(mm is not None and mm.group(1) == val and len(val) <= 28, f"(B556) {nm} reads exactly {val!r}, <= 28 glyphs")
     check("PDNA_ML_DLG_REL_T3_1" in ask and "PDNA_ML_DLG_REL_T3_2" in ask and "d.nl = 2;" in ask, "(B556) the second box has the two lines")
+
+    check(ask.count("d.yesno") == 1, "(B558-F2) box 2 stays a yes/no: d.yesno is set once and never cleared")
+    check("static void g1l_rel_take(void* vc, bool all) { ((G1l*)vc)->rel_all = all; }" in gl, "(B558-F2) g1l_rel_take stores the answer it is given")
+    check("key_poll(); u16 k = key_hit(KEY_A | KEY_B); if (!k) continue; key_poll(); return (k & KEY_A) != 0;" in squash(body("dlg3", ml)),
+          "(B558-F2) dlg3 takes a fresh press, and only A is yes")
+    for f in ("pdna_gbmap.c", "pdna_gbmap2.c"):
+        check("k = key_hit(KEY_A | KEY_B); } while (!k); s_flush_keys();" in squash(strip((SRC / f).read_text())), "(B558-F2) " + f + ": gb*p_ask takes a fresh press, then its release")
 
     fl = squash(body("g1l_flip_rel", gl))
     fi = squash(body("g1l_flip", gl))
@@ -130,6 +137,12 @@ MUT = {
     "U6-caption-false": ("pdna_maplist.c", "m->ops->row_battled && m->ops->row_battled(m->ctx, m->list, k));", "false);"),
     "U7-state-mid-way-beaten": ("pdna_gbmaplist1.c", "if (fs == GBML1_FS_STATE) return g1l_state(c, r) == 1;", "if (fs == GBML1_FS_STATE) return g1l_state(c, r) != 0;"),
     "U8-state-known-always": ("pdna_gbmaplist1.c", "if (fs == GBML1_FS_STATE) return g1l_state(c, r) >= 0;", "if (fs == GBML1_FS_STATE) return true;"),
+    "F2-rel-take-always-all": ("pdna_gbmaplist1.c", "((G1l*)vc)->rel_all = all; }", "((G1l*)vc)->rel_all = true; }"),
+    "F2-box2-no-yesno": ("pdna_maplist.c", "  return ml_ask(&d, env, ctx);                      /* A: rel_take(false)", "  d.yesno = false;\n  return ml_ask(&d, env, ctx);                      /* A: rel_take(false)"),
+    "F2-dlg3-B-is-yes": ("pdna_maplist.c", "return (k & KEY_A) != 0;", "return true;"),
+    "F2-dlg3-held-key": ("pdna_maplist.c", "u16 k = key_hit(KEY_A | KEY_B);", "u16 k = key_curr_state() & (KEY_A | KEY_B);"),
+    "F2-gb1p-held-key": ("pdna_gbmap.c", "do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);", "do { s_vsync(); k = key_curr_state() & (KEY_A | KEY_B); } while (!k);"),
+    "F2-gb2p-no-flush": ("pdna_gbmap2.c", "do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);\n  s_flush_keys();", "do { s_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);"),
 }
 
 if __name__ == "__main__":
