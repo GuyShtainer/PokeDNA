@@ -54,6 +54,45 @@ void pk_set_coins(uint8_t* sb1, const uint8_t* sb2, PkGame g, uint16_t coins) {
   wr16(sb1 + money_off(g) + 4, (uint16_t)(coins ^ (uint16_t)sec_key(sb2, g)));
 }
 
+/* ---- B561-L3: Berry Powder + volcanic-ash steps -------------------------------------- */
+static int powder_off(PkGame g) { return g == PK_EMERALD ? 0x1F4 : g == PK_FRLG ? 0xAF8 : -1; }
+static int ash_off(PkGame g)    { return g == PK_EMERALD ? 0x139C + 0x48 * 2 : g == PK_RS ? 0x1340 + 0x48 * 2 : -1; }
+
+uint32_t pk_powder(const uint8_t* sb2, PkGame g) {
+  int o = powder_off(g);
+  return o < 0 ? 0 : rd32(sb2 + o) ^ sec_key(sb2, g);
+}
+void pk_set_powder(uint8_t* sb2, PkGame g, uint32_t v) {
+  int o = powder_off(g);
+  if (o < 0) return;
+  if (v > PK_POWDER_MAX) v = PK_POWDER_MAX;
+  wr32(sb2 + o, v ^ sec_key(sb2, g));
+}
+uint16_t pk_ash(const uint8_t* sb1, PkGame g) {
+  int o = ash_off(g);
+  return o < 0 ? 0 : rd16(sb1 + o);
+}
+void pk_set_ash(uint8_t* sb1, PkGame g, uint16_t v) {
+  int o = ash_off(g);
+  if (o < 0) return;
+  if (v > PK_ASH_MAX) v = PK_ASH_MAX;
+  wr16(sb1 + o, v);
+}
+
+int pk_counter_rows(PkGame g) {
+  return 2 + (powder_off(g) >= 0) + (ash_off(g) >= 0) + pk_game_stat_count(g);
+}
+CtKind pk_counter_row(PkGame g, int r, int* stat) {
+  if (stat) *stat = -1;
+  if (r == 0) return CT_MONEY;
+  if (r == 1) return CT_COINS;
+  int i = 2;
+  if (powder_off(g) >= 0) { if (r == i) return CT_POWDER; i++; }
+  if (ash_off(g) >= 0)    { if (r == i) return CT_ASH; i++; }
+  if (stat && r >= i && r < i + pk_game_stat_count(g)) *stat = r - i;
+  return CT_STAT;
+}
+
 void pk_set_trainer_name(uint8_t* sb2, const char* s) {
   int i = 0;
   for (; i < 7 && s[i]; i++) sb2[i] = gen3_encode_char(s[i]);

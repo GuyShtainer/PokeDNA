@@ -529,20 +529,115 @@ NFLAG_FRONTIER = [   # Emerald Battle Frontier silver/gold symbols (absent in RS
     ("FLAG_SYS_PIKE_SILVER",    "Pike Silver"),      ("FLAG_SYS_PIKE_GOLD",    "Pike Gold"),
     ("FLAG_SYS_PYRAMID_SILVER", "Pyramid Silver"),  ("FLAG_SYS_PYRAMID_GOLD", "Pyramid Gold"),
 ]
-NFLAG_LEGENDS = [
-    ("FLAG_DEFEATED_GROUDON",         "Groudon"),
-    ("FLAG_DEFEATED_KYOGRE",          "Kyogre"),
-    ("FLAG_DEFEATED_RAYQUAZA",        "Rayquaza"),
-    ("FLAG_DEFEATED_REGIROCK",        "Regirock"),
-    ("FLAG_DEFEATED_REGICE",          "Regice"),
-    ("FLAG_DEFEATED_REGISTEEL",       "Registeel"),
-    ("FLAG_DEFEATED_LATIAS_OR_LATIOS","Latias/Latios"),
-    ("FLAG_DEFEATED_SUDOWOODO",       "Sudowoodo"),
-    ("FLAG_DEFEATED_MEW",             "Mew"),
-    ("FLAG_DEFEATED_DEOXYS",          "Deoxys"),
-    ("FLAG_DEFEATED_HO_OH",           "Ho-Oh"),
-    ("FLAG_DEFEATED_LUGIA",           "Lugia"),
+# B561-L3: one Legends list per game (picked by game, not by which symbols exist: Emerald also
+# defines FLAG_LATIOS_OR_LATIAS_ROAMING, which must not show there). Each row is
+# (symbol, the number it must resolve to, label); a mismatch stops the run.
+NFLAG_LEGENDS = {
+    "pokeemerald_data": [
+        ("FLAG_DEFEATED_GROUDON",   0x1BF, "Groudon defeated"),
+        ("FLAG_DEFEATED_KYOGRE",    0x1BE, "Kyogre defeated"),
+        ("FLAG_DEFEATED_REGIROCK",  0x1BB, "Regirock defeated"),
+        ("FLAG_DEFEATED_REGICE",    0x1BC, "Regice defeated"),
+        ("FLAG_DEFEATED_REGISTEEL", 0x1BD, "Registeel defeated"),
+        ("FLAG_DEFEATED_RAYQUAZA",  0x1C0, "Rayquaza defeated"),
+        ("FLAG_DEFEATED_SUDOWOODO", 0x1C6, "Sudowoodo defeated"),
+        ("FLAG_DEFEATED_MEW",       0x1C7, "Mew went away"),
+        ("FLAG_DEFEATED_LATIAS_OR_LATIOS", 0x1C8, "Latias/Latios went away"),
+        ("FLAG_DEFEATED_DEOXYS",    0x1AC, "Deoxys went away"),
+        ("FLAG_DEFEATED_HO_OH",     0x1DC, "Ho-Oh went away"),
+        ("FLAG_DEFEATED_LUGIA",     0x1DD, "Lugia went away"),
+        ("FLAG_CAUGHT_LUGIA",       0x91,  "Lugia caught"),
+        ("FLAG_CAUGHT_HO_OH",       0x92,  "Ho-Oh caught"),
+        ("FLAG_CAUGHT_LATIAS_OR_LATIOS", 0x1C9, "Latias/Latios caught"),
+        ("FLAG_CAUGHT_MEW",         0x1CA, "Mew caught"),
+        ("FLAG_BATTLED_DEOXYS",     0x1AD, "Deoxys caught"),
+        ("FLAG_REGI_DOORS_OPENED",  0xE4,  "Regi doors opened"),
+    ],
+    "pokefirered_data": [
+        ("FLAG_FOUGHT_MEWTWO",      0x2BC, "Mewtwo fought"),
+        ("FLAG_FOUGHT_MOLTRES",     0x2BD, "Moltres fought"),
+        ("FLAG_FOUGHT_ARTICUNO",    0x2BE, "Articuno fought"),
+        ("FLAG_FOUGHT_ZAPDOS",      0x2BF, "Zapdos fought"),
+        ("FLAG_FOUGHT_POWER_PLANT_ELECTRODE_1", 0x2D0, "Electrode 1 fought"),
+        ("FLAG_FOUGHT_POWER_PLANT_ELECTRODE_2", 0x2D1, "Electrode 2 fought"),
+        ("FLAG_FOUGHT_DEOXYS",      0x2E4, "Deoxys caught"),
+        ("FLAG_FOUGHT_LUGIA",       0x2F2, "Lugia caught"),
+        ("FLAG_FOUGHT_HO_OH",       0x2F3, "Ho-Oh caught"),
+        ("FLAG_LUGIA_FLEW_AWAY",    0x2F5, "Lugia flew away"),
+        ("FLAG_HO_OH_FLEW_AWAY",    0x2F6, "Ho-Oh flew away"),
+        ("FLAG_DEOXYS_FLEW_AWAY",   0x2F7, "Deoxys flew away"),
+    ],
+    "pokeruby_data": [
+        ("FLAG_REGI_DOORS_OPENED",  0xE4,  "Regi doors opened"),
+        ("FLAG_LATIOS_OR_LATIAS_ROAMING", 0xFF, "Latios/Latias TV news seen"),
+    ],
+}
+
+
+# B561-L3: flag names are no longer cut; these long place names are shortened by hand,
+# applied in this order (the long Abandoned Ship name must go before the short one).
+NFLAG_SHORTEN = [
+    ("Underground Path North South Tunnel", "Undergr. N-S"),
+    ("Underground Path East West Tunnel", "Undergr. E-W"),
+    ("Abandoned Ship Hidden Floor", "Ab. Ship Hidden"),
+    ("Abandoned Ship", "Ab. Ship"),
+    ("After 22 Rival", "after Route 22"),
+    ("Three Island", "Three Is."),
+    ("Seven Island", "Seven Is."),
+    ("Sevault Canyon Entrance", "Sevault Entr."),
 ]
+# B561-L3 fix: .title() spoils short words ("Tm", "Pp", "Ssanne"), glues route numbers ("Route25") and keeps upstream
+# typos ("Ecape").  Whole words only, applied before NFLAG_SHORTEN; add a word here, never edit data_tables.c.
+NFLAG_WORDS = {
+    "Tm": "TM", "Hm": "HM", "Hp": "HP", "Pp": "PP", "Pc": "PC", "Tv": "TV", "Vs": "VS", "Rs": "R/S", "Rtc": "clock",
+    "Ss": "S.S.", "Ssanne": "S.S. Anne", "Mt": "Mt.", "Rm": "Room", "Mr": "Mr.", "Co": "Co.",
+    "Ecape": "Escape", "Pokenav": "PokeNav", "Pokeballs": "Poke Balls", "Popword": "Pop word", "Exdata": "Extra data",
+    "Enc": "Encounter", "Ctrl": "control", "Ql": "Quest Log", "Dup": "(copy)", "Mon": "Pokemon",
+    "Stevens": "Steven's", "Captains": "Captain's", "Oaks": "Oak's", "Kings": "King's", "Copycats": "Copycat's",
+    "Someones": "Someone's",
+    "From": "from", "On": "on", "In": "in", "At": "at", "Of": "of", "Or": "or", "To": "to", "With": "with",
+}
+NFLAG_BAD_WORDS = re.compile(r"\b(Tm|Hm|Hp|Pp|Pc|Tv|Vs|Ss|Ssanne|Mt(?!\.)|Rtc|Ql|Ecape)(?=\d|\b)|Route\d")
+
+
+def fix_flag_words(s):
+    """Title-cased symbol words -> the words a player knows (NFLAG_WORDS, TM/HM numbers, "Route 25")."""
+    s = re.sub(r"\bRoute(\d)", r"Route \1", s)
+    s = re.sub(r"\b(Tm|Hm)(\d\d)\b", lambda m: m.group(1).upper() + m.group(2), s)
+    s = " ".join(NFLAG_WORDS.get(w, w) for w in s.split(" "))
+    return s[:1].upper() + s[1:]
+
+
+NFLAG_MAX_PX = 200                       # the flag row's name field (ui_ptext_fit width)
+NFLAG_LIMIT = {"pokeemerald_data": 2400, "pokefirered_data": 2304, "pokeruby_data": 2304}
+
+
+def check_named_flags(game_dir, rows, widths):
+    """Stop the run if a section holds two equal names, a name is wider than
+    NFLAG_MAX_PX, or a flag number is outside the game's flag bytes.
+    `widths` is gen_font.build()'s advance table (ASCII 32..127).
+    Returns the widest name in pixels."""
+    def px(name):
+        return sum(widths[(ord(c) if 32 <= ord(c) <= 127 else ord("?")) - 32] for c in name)
+    widest, section, seen = 0, "", set()
+    for num, name in rows:
+        if num == 0xFFFF:
+            section, seen = name, set()
+            continue
+        if num >= NFLAG_LIMIT[game_dir]:
+            raise SystemExit("%s: flag 0x%X (%s) is outside the flag bytes (< %d)"
+                             % (game_dir, num, name, NFLAG_LIMIT[game_dir]))
+        if NFLAG_BAD_WORDS.search(name):
+            raise SystemExit("%s: flag 0x%X has a raw symbol word: %r" % (game_dir, num, name))
+        if name in seen:
+            raise SystemExit("%s: section %r has the name %r twice" % (game_dir, section, name))
+        seen.add(name)
+        w = px(name)
+        if w > NFLAG_MAX_PX:
+            raise SystemExit("%s: name %r is %d px wide, the field holds %d"
+                             % (game_dir, name, w, NFLAG_MAX_PX))
+        widest = max(widest, w)
+    return widest
 
 
 def parse_all_defines(text, seed):
@@ -592,7 +687,12 @@ def build_named_flags(game_dir):
     add_category("Gyms", NFLAG_GYMS)
     add_category("Elite Four (reset @HoF)", NFLAG_ELITE)
     add_category("Battle Frontier", NFLAG_FRONTIER)
-    add_category("Legends", NFLAG_LEGENDS)
+    legends = []
+    for sym, expect, label in NFLAG_LEGENDS[game_dir]:
+        assert env.get(sym) == expect, "%s: %s resolved to %r, expected 0x%X" % (game_dir, sym, env.get(sym), expect)
+        legends.append((expect, label))
+    out.append((0xFFFF, "Legends"))
+    out.extend(legends)
 
     # ---- comprehensive auto-scan: every meaningful flag, named from its symbol.
     # Story/progress + collectible-pickup flags are the useful ones for an editor;
@@ -603,7 +703,10 @@ def build_named_flags(game_dir):
     def prettify(sym, prefix):
         s = sym[len(prefix):] if sym.startswith(prefix) else sym
         s = s.strip("_").replace("_", " ").title()
-        return s[:22] if s else sym
+        s = fix_flag_words(s)
+        for long_form, short_form in NFLAG_SHORTEN:
+            s = s.replace(long_form, short_form)
+        return s if s else sym
 
     # pret/pokeruby names most hidden-item flags with hex placeholders
     # (FLAG_HIDDEN_ITEM_1 .. _61), which prettify into bare numbers. The RS
@@ -635,6 +738,8 @@ def build_named_flags(game_dir):
             if ruby_hidden and re.fullmatch(r"FLAG_HIDDEN_ITEM_[0-9A-F]{1,2}", sym):
                 rbase = env.get("FLAG_HIDDEN_ITEMS_START", 0x258)
                 disp = ruby_hidden.get(val - rbase, disp)
+            if game_dir == "pokeruby_data" and title == "Item Balls":
+                disp = re.sub(r" (\d+)$", r" item \1", disp)
             rows.append((val, disp))
         seen, uniq = set(), []
         for v, d in sorted(rows):
@@ -656,6 +761,14 @@ def build_named_flags(game_dir):
 
 named_flags = {g: build_named_flags(g) for g in
                ("pokeemerald_data", "pokefirered_data", "pokeruby_data")}
+
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_font
+_, _font_w = gen_font.build()
+_widest = {g: check_named_flags(g, named_flags[g], _font_w) for g in named_flags}
+print("named flag names: widest E=%d F=%d R=%d px" % (
+    _widest["pokeemerald_data"], _widest["pokefirered_data"], _widest["pokeruby_data"]))
 
 # ---- natures ----
 nat_names = re.findall(r'_\("((?:[^"\\]|\\.)*)"\)', rd("src/data/text/nature_names.h"))
