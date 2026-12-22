@@ -131,7 +131,8 @@ fi
 # 2026-12-22 w17 join + B562 (Game Boy legitimacy check; code and number tables, no art): joined artless 1,195,428 B + 2,048: 1184132 -> 1197476.
 # 2026-12-22 B559 C1 (the second-copy save writer linked in, save_second + save_place; code and short labels only, no art): artless 1,207,984 B + 2,048: 1197476 -> 1210032.
 # 2026-12-22 B559 D join (main db983279 merged: faster undo + Game Boy legitimacy under the second-copy writer; code only, no art): joined artless 1,211,360 B + 2,048: 1210032 -> 1213408.
-MAX_GBA_BYTES=1213408
+# 2026-12-22 B559 D final (b559-c2 review fixes + lane-b564 merged; code only, no art): artless 1,211,540 B + 2,048: 1213408 -> 1213588.
+MAX_GBA_BYTES=1213588
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
