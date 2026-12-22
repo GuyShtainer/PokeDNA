@@ -68,6 +68,15 @@ def check_l2a(files):
             bad.append("pdna_main.c: a re-link counts as done only when the old file is surely gone (B555-F4)")
         if "msg_wait(PDNA_XRC_REKEY_DUP_TITLE, UI_WARN, PDNA_XRC_REKEY_DUP_L1, PDNA_XRC_REKEY_DUP_L2)" not in loop:
             bad.append("pdna_main.c: the refusal box must name the card-fault case too (B555-F4)")
+        if not re.search(r"RE-KEY refused, target already exists\", i\);\s*continue;", loop):
+            bad.append("pdna_main.c: a refused RE-KEY row must continue (xr_chain_rekey refuses again itself: an extra box and count) (B558-F2)")
+    lay = strip_comments(files.get("pdna_layout.h", ""))
+    for nm, val in (("PDNA_XFER_REKEY_FAILED_TITLE", "RE-LINK NOT FINISHED"), ("PDNA_XFER_REKEY_FAILED_L1", "Saved. The link move did not finish."),
+                    ("PDNA_XFER_REKEY_FAILED_XL1", "The link move did not finish."), ("PDNA_XRC_REKEY_DUP_TITLE", "NOT RE-LINKED"),
+                    ("PDNA_XRC_REKEY_DUP_L1", "A record already exists there,"), ("PDNA_XRC_REKEY_DUP_L2", "or the card could not be read.")):
+        mm = re.search(r"#define\s+" + nm + r'\s+"([^"]*)"', lay)
+        if not mm or mm.group(1) != val:
+            bad.append(f"pdna_layout.h: {nm} must read exactly {val!r} (B558-F2)")
     w = func_body(m, "xfer_reconcile_walk")
     if not re.search(r"if\s*\(\s*pass\s*==\s*1\s*\)\s*\{\s*if\s*\(\s*!legacy_ok\s*\)\s*continue;", w) or re.search(r"!legacy_ok\s*\)\s*break", w):
         bad.append("pdna_main.c: the pass-1 gate of xfer_reconcile_walk must `continue` (a migrated card still needs pass 2)")
@@ -137,6 +146,11 @@ def main():
         ("L2d text: the Transfers loop does not mark its plan", "pdna_main.c", lambda t: t.replace("plan.needs_rekey = true; plan.from_transfers = true;", "plan.needs_rekey = true;", 1)),
         ("L2d text: the refusal box always says Saved.", "pdna_main.c", lambda t: t.replace("plan->from_transfers ? PDNA_XFER_REKEY_FAILED_XL1 : PDNA_XFER_REKEY_FAILED_L1", "PDNA_XFER_REKEY_FAILED_L1", 1)),
         ("L2d D4: any f_stat error counted (a gone file would fail)", "pdna_main.c", lambda t: t.replace("os != FR_NO_FILE && os != FR_NO_PATH) failed++", "os != FR_OK) failed++", 1)),
+        ("B558-F2: old failed-box title back", "pdna_layout.h", lambda t: t.replace('"RE-LINK NOT FINISHED"', '"LINK NOT UPDATED"', 1)),
+        ("B558-F2: ALREADY LINKED title back", "pdna_layout.h", lambda t: t.replace('PDNA_XRC_REKEY_DUP_TITLE "NOT RE-LINKED"', 'PDNA_XRC_REKEY_DUP_TITLE "ALREADY LINKED"', 1)),
+        ("B558-F2: refusal line 1 reworded", "pdna_layout.h", lambda t: t.replace('"A record already exists there,"', '"A record already exists."', 1)),
+        ("B558-F2: refusal line 2 reworded", "pdna_layout.h", lambda t: t.replace('"or the card could not be read."', '"or the card failed."', 1)),
+        ("B558-F2: a refused row falls through to the move", "pdna_main.c", lambda t: t.replace('RE-KEY refused, target already exists", i);\n      continue;', 'RE-KEY refused, target already exists", i);', 1)),
         ("store sheds its unlink", "xfer_chain.c", lambda t: t.replace("xh_unlink_ledger(path)", "FR_OK")),
     ]
     for name, f, fn in muts:
