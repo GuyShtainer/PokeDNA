@@ -1121,6 +1121,12 @@ static void b560_fix(void) {
   R = fix_check(&x);
   want_like(&R, "Hatched, but it cannot breed.", PK2_SUSPECT, PK2_CAT_EGG, "control: a hatched Ditto");
 
+  /* the event bit alone also marks a gift at level 0 */
+  fix_new(&x, 409, 5); em_set_metgame(&x.e, 2); em_set_metloc(&x.e, MAPSEC_R102); em_set_metlevel(&x.e, 0);
+  x.e.sub[3][11] = 0x80;                                     /* ribbons bit 31 = the event bit */
+  R = fix_check(&x);
+  want_no_row(&R, "cannot breed", "Jirachi with the event bit, met level 0 on a route");
+
   /* Mew at the fateful place without the event bit */
   fix_new(&x, 151, 30); em_set_metloc(&x.e, METLOC_FATEFUL);
   R = fix_check(&x);

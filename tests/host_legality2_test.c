@@ -875,6 +875,16 @@ static void real_mon_pins(void) {
   R = check_with_stat(&x, 0x5E, (uint16_t)(new_spe + 1));
   want(&R, STAT_ROW, PK2_INVALID, "control: Speed above the current-EVs value");
 
+  /* Max HP lags the same way */
+  fix_new(&x, 1, 50); em_set_party_flag(&x.e, true);
+  (void)fix_check(&x);
+  uint16_t old_hp = rec16(&x, 0x58);
+  em_set_ev(&x.e, PK_HP, 8);
+  (void)fix_check(&x);
+  CHECK(rec16(&x, 0x58) > old_hp, "fixture: 8 HP EVs raise Max HP");
+  R = check_with_stat(&x, 0x58, old_hp);
+  want_absent(&R, HP_ROW, "party L50 that earned 8 HP EVs and has not levelled");
+
   /* a Deoxys holds its form's stats (Attack form numbers here), only HP is its own */
   fix_new(&x, 410, 30); em_set_party_flag(&x.e, true);
   R = check_with_stat(&x, 0x5A, pk_calc_stat(180, 31, 0, 30, 0));
