@@ -2,6 +2,10 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## Unreleased
+
+- **Known limit: a save already stuck by an older version is not repaired in one visit.** If the event is clear and its person (the guide or Giovanni) is hidden, un-beating the row in the same visit as beating it offers nothing and leaves the save stuck. Beat the row, leave the lists, come back and un-beat it with "A all" to repair it.
+
 ## v3.1.1 — Game Boy screens fix for builds with a fused ROM (2026-12-21)
 
 **Hardware status: unchanged from v3.1.0.** Checked in mGBA and by the host suite only; no
