@@ -73,6 +73,12 @@ static const uint8_t k_mapsec_frlg[28] = {
 #define MAPSEC_TANOBY_FIRST 0xBC
 #define MAPSEC_TANOBY_COUNT 7
 #define SPECIES_UNOWN       201   /* internal id == national below 252 */
+#define SPECIES_LATIAS_I    407   /* internal ids of the two Hoenn roamers (Latias, Latios) */
+#define SPECIES_LATIOS_I    408
+#define MAPSEC_SOUTHERN_ISL 0x49      /* the fixed L50 encounter, not a roam                    */
+#define ROAMER_MET_LEVEL    40
+#define ROAMER_ATK_IV_MAX   7         /* R/S roamer: Attack IV 0..7, the other four stats 0     */
+#define RIBBON_UNUSED_MASK  0x78000000u   /* bits 27-30: no game sets them                       */
 static const uint32_t k_tanoby_letters[MAPSEC_TANOBY_COUNT] = {
   0x08000001u, 0x0010408Cu, 0x00042110u, 0x00038A00u, 0x01080460u, 0x00E01002u, 0x06000000u};
 
@@ -366,6 +372,20 @@ static void check_met_place(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   }
 }
 
+/* A Ruby or Sapphire roamer is built with Attack IV 0..7 and the other four IVs 0 (HP is free);
+ * Emerald keeps full IVs and FRLG has no Hoenn roamer, so only origins 1 and 2 are judged. The
+ * roamer spawns at met level 40; the fixed Southern Island encounter is L50 at 0x49, so neither
+ * the level nor the place of that one matches. Event Pokemon are not judged. SUSPECT only. */
+static void check_roamer_ivs(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  if (m->species != SPECIES_LATIAS_I && m->species != SPECIES_LATIOS_I) return;
+  if (m->metGame != 1 && m->metGame != 2) return;
+  if (m->metLevel != ROAMER_MET_LEVEL || m->metLocation == MAPSEC_SOUTHERN_ISL) return;
+  if (f->fateful || m->metLocation == 0xFF) return;
+  if (m->ivs[PK_ATK] > ROAMER_ATK_IV_MAX || m->ivs[PK_DEF] || m->ivs[PK_SPE] ||
+      m->ivs[PK_SPA] || m->ivs[PK_SPD])
+    pk2_add(R, PK2_CAT_PID, PK2_SUSPECT, "Roaming IVs do not fit");
+}
+
 static void check_met(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (m->metLevel > f->level) pk2_add(R, PK2_CAT_MET, PK2_INVALID, "Met level above current level");
   if (m->metLevel > 100)      pk2_add(R, PK2_CAT_MET, PK2_INVALID, "Met level above 100");
@@ -404,6 +424,7 @@ static void check_met(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
       pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Safari Zone catch, wrong Ball");
   }
   check_met_place(m, f, R);
+  check_roamer_ivs(m, f, R);
 }
 
 /* Egg coherence — doc §3 F. Every INVALID here cites CreateEgg/SetInitialEggData
@@ -417,6 +438,11 @@ static void check_egg(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     if (m->raw && m->raw[REC_NICKNAME + 0] == 0x60 && m->raw[REC_NICKNAME + 1] == 0x6F &&
         m->raw[REC_NICKNAME + 2] == 0x8B && m->raw[REC_NICKNAME + 3] == 0xFF)
       pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Not an egg but has the egg name");
+    /* Every egg is made in a Poke Ball and a hatch does not change it (all 156 hatched or egg
+     * records in the corpus are in one). Event Pokemon and Colosseum/XD are not judged. */
+    if (f->is_hatched && !f->is_gc && !f->fateful && m->metLocation != 0xFF &&
+        m->pokeball != G3_BALL_POKE)
+      pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Hatched, but not in a Poke Ball");
     return;
   }
 
@@ -568,6 +594,9 @@ static void check_trainer_ribbons(const PkMon* m, const Pk2Facts* f, Pk2Report* 
       break;   /* one row, however many fields are out of range */
     }
   }
+  /* Bits 27-30 are written by nothing in the games; event gifts are not judged. */
+  if ((m->ribbons & RIBBON_UNUSED_MASK) && !f->is_gc && !f->fateful && m->metLocation != 0xFF)
+    pk2_add(R, PK2_CAT_FLAGS, PK2_SUSPECT, "Unused ribbon bits are set");
 }
 
 /* ---- entry point ---------------------------------------------------------- */

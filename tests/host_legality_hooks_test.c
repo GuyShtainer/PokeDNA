@@ -270,6 +270,8 @@ static void visit(PkMon* m) {
     int o = R.origin < 11 ? R.origin : 0;
     g_t1[g_t1_cur].n[o]++;
     g_t1[g_t1_cur].grade[R.grade & 3]++;
+    printf("    T1REC %s box%d slot%d %s L%d grade=%s origin=%s\n", g_t1[g_t1_cur].name, g_cur_box, g_cur_slot,
+           pk_species_name(m->species), m->level, pk2_grade_name(R.grade), k_org_name[o]);
     if (o == PK2_ORG_UNKNOWN || o == PK2_ORG_NONE) {
       size_t l = strlen(g_t1[g_t1_cur].unk);
       if (l + 40 < sizeof g_t1[g_t1_cur].unk)

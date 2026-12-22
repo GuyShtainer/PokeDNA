@@ -79,6 +79,8 @@ static int g_gate_tested, g_gate_invalid;
 static int g_cov_eggs, g_cov_party, g_cov_l100, g_cov_jp, g_cov_2abil;
 static int g_garbage_total, g_garbage_caught;
 static int g_edited_total, g_edited_caught;
+/* T10 controls: real Lati@s in the corpus, by what they are (met level 40 off 0x49 = a caught roamer). */
+static int g_ctl_roam_rs, g_ctl_roam_e, g_ctl_south, g_ctl_bad;
 
 static void visit(PkMon* m) {
   pk_resolve(m);
@@ -104,6 +106,18 @@ static void visit(PkMon* m) {
   }
 
   g_gate_tested++;
+  if (m->species == 407 || m->species == 408) {
+    bool roam = m->metLevel == 40 && m->metLocation != 0x49, any = false;
+    for (int i = 0; i < R.n; i++) if (R.row[i].sev != PK2_INFO) any = true;
+    if (roam && (m->metGame == 1 || m->metGame == 2)) g_ctl_roam_rs++;
+    else if (roam && m->metGame == 3) g_ctl_roam_e++;
+    else if (m->metLocation == 0x49) g_ctl_south++;
+    if (any && (roam || m->metLocation == 0x49)) {
+      g_ctl_bad++;
+      printf("    T10 control accused: %s L%d met %d/%d game %d\n", pk_species_name(m->species), m->level,
+             m->metLocation, m->metLevel, m->metGame);
+    }
+  }
   /* Coverage: a gate that passes because it never reached the interesting branches
    * proves nothing. These counters show the real saves actually exercise the egg,
    * party-level/EXP and EXP-cap paths. */
@@ -601,6 +615,79 @@ static void avail_pins(void) {
   R = avail_check(&x, 144, 50, 5); want_absent(&R, E8_TEXT, "Articuno static in LeafGreen (tables present)");
 }
 
+/* B560 D / T10: the four small rules. One record per rule, plus the controls the plan names. */
+#define D1_TEXT "Hatched, but not in a Poke Ball"
+#define D3_TEXT "Roaming IVs do not fit"
+#define D4_TEXT "Unused ribbon bits are set"
+static void set_ivs(Fix* x, int hp, int atk, int def, int spe, int spa, int spd) {
+  em_set_iv(&x->e, PK_HP, (uint8_t)hp);  em_set_iv(&x->e, PK_ATK, (uint8_t)atk);
+  em_set_iv(&x->e, PK_DEF, (uint8_t)def); em_set_iv(&x->e, PK_SPE, (uint8_t)spe);
+  em_set_iv(&x->e, PK_SPA, (uint8_t)spa); em_set_iv(&x->e, PK_SPD, (uint8_t)spd);
+}
+static Pk2Report roamer(Fix* x, uint16_t sp, uint8_t game, uint8_t ml, uint8_t loc, const int iv[6]) {
+  fix_new(x, sp, 50);
+  em_set_metgame(&x->e, game); em_set_metlevel(&x->e, ml); em_set_metloc(&x->e, loc);
+  set_ivs(x, iv[0], iv[1], iv[2], iv[3], iv[4], iv[5]);
+  return fix_check(x);
+}
+static void d_pins(void) {
+  Fix x; Pk2Report R;
+  CHECK(text_px(D1_TEXT) <= 184 && text_px(D3_TEXT) <= 184 && text_px(D4_TEXT) <= 184, "D texts fit the row budget");
+  printf("  D widths: D1 %d px, D3 %d px, D4 %d px\n", text_px(D1_TEXT), text_px(D3_TEXT), text_px(D4_TEXT));
+
+  /* D1: hatched, ball not a Poke Ball -> SUSPECT; the Poke Ball control, Colosseum and event are silent */
+  fix_new(&x, 1, 5); em_set_metlevel(&x.e, 0); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0x10); em_set_ball(&x.e, 3);
+  want(CHK, D1_TEXT, PK2_SUSPECT, "D1 hatched in a Great Ball");
+  em_set_ball(&x.e, 4);
+  want_absent(CHK, D1_TEXT, "D1 control: hatched in a Poke Ball");
+  em_set_ball(&x.e, 3); em_set_metgame(&x.e, 15);
+  want_absent(CHK, D1_TEXT, "D1 Colosseum origin is not judged");
+  em_set_metgame(&x.e, 3); set_ribbons(&x, 0x80000000u);
+  want_absent(CHK, D1_TEXT, "D1 event (fateful) is not judged");
+  set_ribbons(&x, 0); em_set_metloc(&x.e, 0xFF);
+  want_absent(CHK, D1_TEXT, "D1 met 0xFF is not judged");
+  fix_new(&x, 1, 5); em_set_metlevel(&x.e, 5); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0x10); em_set_ball(&x.e, 3);
+  want_absent(CHK, D1_TEXT, "D1 a caught mon in a Great Ball is fine");
+
+  /* D2: hatched Ditto (national 132) says it cannot breed; a caught Ditto and a hatched Pidgey do not */
+  R = avail_check(&x, 132, 0, 3);  want(&R, E7_TEXT, PK2_SUSPECT, "D2 hatched Ditto");
+  R = avail_check(&x, 132, 20, 3); want_absent(&R, E7_TEXT, "D2 caught Ditto");
+  R = avail_check(&x, 16, 0, 3);   want_absent(&R, E7_TEXT, "D2 hatched Pidgey");
+
+  /* D3: roamer IVs. Controls: full-IV Emerald roamer, Southern Island (L50 at 0x49), met level not 40 */
+  const int ok[6]   = {31, 7, 0, 0, 0, 0}, hi_atk[6] = {5, 8, 0, 0, 0, 0}, def1[6] = {0, 0, 1, 0, 0, 0};
+  const int spe1[6] = {0, 0, 0, 1, 0, 0}, spa1[6] = {0, 0, 0, 0, 1, 0}, spd1[6] = {0, 0, 0, 0, 0, 1};
+  const int full[6] = {31, 31, 31, 31, 31, 31};
+  R = roamer(&x, 407, 2, 40, 0x10, ok);     want_absent(&R, D3_TEXT, "D3 Ruby roamer, Attack 7, others 0");
+  R = roamer(&x, 408, 1, 40, 0x10, ok);     want_absent(&R, D3_TEXT, "D3 Sapphire Latios in range");
+  R = roamer(&x, 407, 2, 40, 0x10, hi_atk); want(&R, D3_TEXT, PK2_SUSPECT, "D3 Attack IV 8");
+  R = roamer(&x, 407, 2, 40, 0x10, def1);   want(&R, D3_TEXT, PK2_SUSPECT, "D3 Defense IV 1");
+  R = roamer(&x, 407, 1, 40, 0x10, spe1);   want(&R, D3_TEXT, PK2_SUSPECT, "D3 Speed IV 1");
+  R = roamer(&x, 408, 2, 40, 0x10, spa1);   want(&R, D3_TEXT, PK2_SUSPECT, "D3 Sp. Atk IV 1");
+  R = roamer(&x, 408, 1, 40, 0x10, spd1);   want(&R, D3_TEXT, PK2_SUSPECT, "D3 Sp. Def IV 1");
+  R = roamer(&x, 407, 3, 40, 0x10, full);   want_absent(&R, D3_TEXT, "D3 control: Emerald keeps full IVs");
+  R = roamer(&x, 407, 2, 50, 0x49, full);   want_absent(&R, D3_TEXT, "D3 control: Southern Island L50 at 0x49, full IVs");
+  R = roamer(&x, 407, 2, 50, 0x10, full);   want_absent(&R, D3_TEXT, "D3 control: met level not 40 (kills the met-level mutant)");
+  R = roamer(&x, 407, 2, 40, 0x49, full);   want_absent(&R, D3_TEXT, "D3 control: place 0x49 is the fixed encounter");
+  R = roamer(&x, 407, 4, 40, 0x10, full);   want_absent(&R, D3_TEXT, "D3 FireRed Latias is not a Hoenn roamer");
+  R = roamer(&x, 405, 2, 40, 0x10, full);   want_absent(&R, D3_TEXT, "D3 other species");
+  fix_new(&x, 407, 50); em_set_metgame(&x.e, 2); em_set_metlevel(&x.e, 40); em_set_metloc(&x.e, 0x10);
+  set_ivs(&x, 31, 31, 31, 31, 31, 31); set_ribbons(&x, 0x80000000u);
+  want_absent(CHK, D3_TEXT, "D3 event (fateful) is not judged");
+
+  /* D4: each unused ribbon bit alone; controls: bit 26 (World), bit 31 only, origin 15, event */
+  for (int b = 27; b <= 30; b++) {
+    fix_new(&x, 1, 5); em_set_metgame(&x.e, 3); em_set_metlevel(&x.e, 5); em_set_metloc(&x.e, 0x10);
+    set_ribbons(&x, 1u << b);
+    want(CHK, D4_TEXT, PK2_SUSPECT, "D4 unused ribbon bit");
+  }
+  set_ribbons(&x, 1u << 26);   want_absent(CHK, D4_TEXT, "D4 control: bit 26 is World");
+  set_ribbons(&x, 0x80000000u); want_absent(CHK, D4_TEXT, "D4 control: bit 31 alone");
+  set_ribbons(&x, 0x08000000u | 0x80000000u); want_absent(CHK, D4_TEXT, "D4 event Pokemon are not judged");
+  set_ribbons(&x, 0x08000000u); em_set_metloc(&x.e, 0xFF); want_absent(CHK, D4_TEXT, "D4 met 0xFF is not judged");
+  em_set_metloc(&x.e, 0x10); em_set_metgame(&x.e, 15);  want_absent(CHK, D4_TEXT, "D4 origin 15 is not judged");
+}
+
 /* F7: the create-a-mon warning's condition is the SAME predicate E8 uses. */
 static bool has_text(const Pk2Report* R, const char* t) {
   for (int i = 0; i < R->n; i++) if (strcmp(R->row[i].text, t) == 0) return true;
@@ -782,6 +869,8 @@ int main(int argc, char** argv) {
   met_place_pins();
   printf("\n== F4: picker offers only places E6 accepts ==\n");
   picker_pins();
+  printf("\n== B560 D / T10: small rules ==\n");
+  d_pins();
   printf("\n== F7: create-a-mon warning predicate ==\n");
   create_warn_pins();
   for (int i = 0; i < g_ntally; i++) {
@@ -790,8 +879,15 @@ int main(int argc, char** argv) {
     CHECK(strcmp(g_tally[i].text, E6_TEXT) != 0, "golden gate: zero E6 on the corpus");
     CHECK(strcmp(g_tally[i].text, E7_TEXT) != 0, "golden gate: zero E7 on the corpus");
     CHECK(strcmp(g_tally[i].text, E8_TEXT) != 0, "golden gate: zero E8 on the corpus");
+    CHECK(strcmp(g_tally[i].text, D1_TEXT) != 0, "golden gate: zero D1 on the corpus");
+    CHECK(strcmp(g_tally[i].text, D3_TEXT) != 0, "golden gate: zero D3 on the corpus");
+    CHECK(strcmp(g_tally[i].text, D4_TEXT) != 0, "golden gate: zero D4 on the corpus");
   }
 
+  printf("T10 controls on the corpus: %d R/S roamer(s), %d Emerald roamer(s), %d Southern Island, %d accused\n",
+         g_ctl_roam_rs, g_ctl_roam_e, g_ctl_south, g_ctl_bad);
+  CHECK(g_ctl_bad == 0, "T10: no real roamer or Southern Island Lati is accused");
+  if (g_saves_read > 1) CHECK(g_ctl_roam_e + g_ctl_roam_rs + g_ctl_south > 0, "T10 controls exist on the corpus");
   printf("\n%s: %d failure(s)\n", g_fail ? "FAIL" : "OK", g_fail);
   return g_fail ? 1 : 0;
 }
