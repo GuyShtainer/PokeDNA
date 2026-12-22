@@ -18,6 +18,10 @@
 /* Single Pokemon, no box context: the sweep entry is hidden. */
 void pdna_legality_show(const PkMon* m);
 
+/* One native Game Boy cell (an 80-byte "GBC1" Bank cell) and the view decoded from it: judged by
+ * the Game Boy rules, no box, no sweep. */
+void pdna_legality_show_cell(const PkMon* m, const uint8_t* cell);
+
 /* With a box context, which enables the BOX SWEEP.
  *
  *   `block` is a PC-LAYOUT buffer: a 4-byte header then 30 x 80-byte box records

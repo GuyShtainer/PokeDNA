@@ -19,5 +19,3 @@ void sweep_sort(SwHit* h, int n) {
 }
 
 int sweep_lists(uint8_t grade) { return pk2_grade_rank(grade) >= pk2_grade_rank(PK2_QUESTIONABLE); }
-
-int sweep_skips_cell(const uint8_t rec80[BC_CELL_BYTES]) { return bc_is_native(rec80) ? 1 : 0; }

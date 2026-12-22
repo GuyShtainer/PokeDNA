@@ -197,9 +197,9 @@ static void t7(void) {
   printf("     %d picks checked, %d refused\n", offered, refused);
 }
 
-/* ---- T6b: the sweep skips native Game Boy cells ---- */
+/* ---- T6b: native Game Boy cells are told apart from Gen-3 ones ---- */
 static void t6b(void) {
-  printf("T6b sweep skips native Game Boy cells\n");
+  printf("T6b native Game Boy cells are told apart\n");
   uint8_t cell[BC_CELL_BYTES], g3[BC_CELL_BYTES];
   memset(cell, 0, sizeof cell);
   cell[0] = BC_MAGIC_0; cell[1] = BC_MAGIC_1; cell[2] = BC_MAGIC_2; cell[3] = BC_MAGIC_3;
@@ -208,14 +208,13 @@ static void t6b(void) {
   uint32_t id = bc_ident32(cell);
   memcpy(cell + BC_OFF_IDENT32, &id, 4);   /* host is little-endian */
   CHECK(bc_is_native(cell), "T6b: the forged cell is a native Game Boy cell");
-  CHECK(sweep_skips_cell(cell), "T6b: a native cell is skipped");
   memset(g3, 0, sizeof g3);
   g3[0] = 0x12; g3[20] = 25;
-  CHECK(!sweep_skips_cell(g3), "T6b: a Gen-3 cell beside it is not skipped");
+  CHECK(!bc_is_native(g3), "T6b: a Gen-3 cell beside it is not native");
   memset(g3, 0, sizeof g3);
-  CHECK(!sweep_skips_cell(g3), "T6b: an empty cell is not skipped");
+  CHECK(!bc_is_native(g3), "T6b: an empty cell is not native");
   cell[30] ^= 1;
-  CHECK(!sweep_skips_cell(cell), "T6b: a damaged native cell (ident32 wrong) is not skipped");
+  CHECK(!bc_is_native(cell), "T6b: a damaged native cell (ident32 wrong) is not native");
 }
 
 int main(void) {

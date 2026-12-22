@@ -6357,7 +6357,9 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
         case RO_ITEM:    return (g_src_ops && g_src_ops->item)    ? g_src_ops->item(rec)    : false;
         case RO_MOVE:    return (g_src_ops && g_src_ops->move)    ? g_src_ops->move(rec)    : false;
         case RO_RELEASE: return (g_src_ops && g_src_ops->release) ? g_src_ops->release(rec) : false;
-        case RO_LEGAL: { int cap = (g_ro_leg_block && !ro_native) ? app_gb_block_capacity(g_ro_leg_block) : 0;
+        case RO_LEGAL: { app_gb_legal_open(rec);   /* B562: reads the GB box before the screen is on the stack */
+                         if (ro_native) { pdna_legality_show_cell(m0, rec); return false; }
+                         int cap = (g_ro_leg_block && !ro_native) ? app_gb_block_capacity(g_ro_leg_block) : 0;
                          if (cap > 0) (void)pdna_legality_show_box_n(m0, g_ro_leg_block, g_ro_leg_box, g_ro_leg_slot, cap);
                          else pdna_legality_show(m0);
                          return false; }
@@ -6819,10 +6821,11 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
         case A_SUMMARY: return is_party ? party_browse(slot, commit)                  /* party: scroll mons */
                                         : app_box_browse(block, box, slot, commit);   /* box: scroll mons */
         case A_ITEM:    return app_quick_item (rec, is_party, commit);
-        case A_LEGAL:   if (native) { pdna_legality_show(&m0); return false; }   /* #271: the cell's own decoded view; no Gen-3 box sweep over GBC1 cells */
+        case A_LEGAL:   if (native) { pdna_legality_show_cell(&m0, rec); return false; }   /* #271: the cell's own decoded view; no Gen-3 box sweep over GBC1 cells */
                         /* pass the box context so the screen can offer the 30-cell sweep;
                          * a party mon has no box, so it gets the single-mon report */
-                        { int cap = is_party ? 0 : app_gb_block_capacity(block);   /* P472-L2: a GB box sweeps its own 20 cells */
+                        { app_gb_legal_open(rec);
+                          int cap = is_party ? 0 : app_gb_block_capacity(block);   /* P472-L2: a GB box sweeps its own 20 cells */
                           (void)pdna_legality_show_box_n(&m0, is_party ? NULL : block,
                                                          is_party ? -1 : box, slot, cap > 0 ? cap : G3_IN_BOX); }
                         return false;
