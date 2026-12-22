@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """B559 C1: where the second-copy save is called from. The writer itself is tested by its own host suites; this pins the ORDER in
 the two save functions (pdna_main.c app_save_finalize, pdna_gen12.c gb_persist_ex), the two discards and app_second_begin.
+C2 (the J pins): the open path (view_save, second_open_check and its two helpers), the read-only copy folder and the clear row.
 Source pins: each is checked on the real text and then on a mutated copy, which must FAIL it."""
 import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent / "tools"))
@@ -97,6 +98,23 @@ def pins(src):
     out.append(("I3 begin: repair before the copy", before(beg, "sf_second_repair(", "sf_second_save(")))
     out.append(("I4 begin: a failed repair stops there",
                 re.search(r"if \(sf_second_repair\(path\) != SF_OK\) \{ \*why = SF_ERR_TORN; return false; \}", beg) is not None))
+    vs = body(main, "view_save")
+    chk = body(main, "second_open_check")
+    ask = body(main, "second_open_question")
+    out.append(("J1 open: the check runs before the Game Boy fork", before(vs, "second_open_check(", "pdna_gen12_size_is_gb(sz)")))
+    out.append(("J2 open: a whole save returns before any card access",
+                before(chk, "if (state == SS_WHOLE || state == SS_UNKNOWN) return OPEN_ON;", "sf_second_check(")))
+    out.append(("J3 open: repair only on proof",
+                "if (found == SF_SECOND_PROOF) return second_open_proof(path);" in chk and main.count("second_open_proof(") == 2))
+    out.append(("J4 open: the damaged file is backed up before the restore", before(ask, "sf_backup(", "sf_second_restore(")))
+    out.append(("J5 open: a failed backup stops the restore",
+                re.search(r"if \(st != SF_OK\) \{[^{}]*return OPEN_LEAVE;\s*\}\s*rmbl_pause\(\);\s*st = sf_second_restore\(", ask) is not None))
+    out.append(("J6 the copy folder is read-only",
+                re.search(r"return active_flashcart == EZ_FLASH_OMEGA && !pdna_romcheck_bad\(\) &&[^;]*!\(g_second_flags & SECOND_RO\)[^;]*;",
+                          main) is not None))
+    out.append(("J7 delete-all keeps a torn save's copy",
+                re.search(r"int rm = sf_clear_backups\(g_path\);\s*#ifndef PDNA_DELTA\s*if \(!\(g_second_flags & SECOND_TORN\)\) sf_second_clear\(g_path\);",
+                          main) is not None and main.count("sf_second_clear(") == 1))
     return out
 
 
@@ -146,6 +164,17 @@ MUTANTS = [
     ("MI2 shadow above repair", "I2", lambda s: mut(s, "main", "app_second_begin", "  if (g_second_flags & SECOND_TORN) {", "  (void)second_shadow(path, img, slot);\n  if (g_second_flags & SECOND_TORN) {")),
     ("MI3 copy above repair", "I3", lambda s: mut(s, "main", "app_second_begin", "  if (g_second_flags & SECOND_TORN) {", "  (void)sf_second_save(path, img, len, slot, false);\n  if (g_second_flags & SECOND_TORN) {")),
     ("MI4 failed repair goes on", "I4", lambda s: mut(s, "main", "app_second_begin", "*why = SF_ERR_TORN; return false; }", "*why = SF_ERR_TORN; }")),
+    ("MJ1 gb fork leaves above the check", "J1", lambda s: mut(s, "main", "view_save", "step = second_open_check(path, sz, rd_failed);",
+                                                             "if (pdna_gen12_size_is_gb(sz)) break;\n    step = second_open_check(path, sz, rd_failed);")),
+    ("MJ2 a whole save reads the card", "J2", lambda s: mut(s, "main", "second_open_check", "state == SS_WHOLE || ", "")),
+    ("MJ3 repair on any copy", "J3", lambda s: mut(s, "main", "second_open_check", "found == SF_SECOND_PROOF)", "found != SF_SECOND_NONE)")),
+    ("MJ4 restore above the backup", "J4", lambda s: mut(s, "main", "second_open_question", "  if (!yes) return OPEN_ON;",
+                                                         "  if (!yes) return OPEN_ON;\n  (void)sf_second_restore(path, g_save, G3_SAVE_FILE_SIZE);")),
+    ("MJ5 failed backup goes on", "J5", lambda s: mut(s, "main", "second_open_question", "PDNA_COPYFAIL_L2);\n    return OPEN_LEAVE;",
+                                                      "PDNA_COPYFAIL_L2);")),
+    ("MJ6 copy folder editable", "J6", lambda s: mut(s, "main", "app_can_edit", " && !(g_second_flags & SECOND_RO)", "")),
+    ("MJ7 delete-all drops a torn save's copy", "J7", lambda s: mut(s, "main", "pdna_settings",
+                                                                  "if (!(g_second_flags & SECOND_TORN)) sf_second_clear", "sf_second_clear")),
 ]
 
 
