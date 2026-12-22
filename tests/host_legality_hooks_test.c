@@ -1101,14 +1101,46 @@ static void b560_fix(void) {
     fix_new(&x, 18, 40); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, MAPSEC_R1); em_set_metlevel(&x.e, 3);
     four_moves(&x, mv);
     R = fix_check(&x);
-    if (i == 3) {
-      want_like(&R, "no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "control: FireRed Pidgeot with Pound");
+    if (i > 0) {   /* the XD tutors give a Pidgeot Sky Attack only */
+      want_like(&R, "no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "control: FireRed Pidgeot with a move no tutor gives it");
     } else if (!srcs_of(18, mv)) {
       want_like(&R, "only taught in XD", PK2_INFO, PK2_CAT_MOVES, "FireRed Pidgeot with an XD tutor move");
       CHECK(R.n == 1 && R.grade == PK2_CANNOT_TELL, "XD tutor move: one info row, CANNOT TELL");
       if (R.n != 1) dump(&R);
     }
   }
+  /* the XD tutor also explains a move the GBA games give only later, or only to a hatchling */
+  static const uint16_t early[3][3] = {{146, 50, 143}, {76, 20, 120}, {22, 30, 143}};
+  for (int i = 0; i < 3; i++) {
+    fix_new(&x, early[i][0], (uint8_t)early[i][1]); em_set_metgame(&x.e, 4); em_set_metlevel(&x.e, 3);
+    four_moves(&x, early[i][2]);
+    R = fix_check(&x);
+    want_like(&R, "only taught in XD", PK2_INFO, PK2_CAT_MOVES, "Moltres / Golem / Fearow with an XD tutor move");
+    want_no_row(&R, "needs L", "Moltres / Golem / Fearow with an XD tutor move");
+    want_no_row(&R, "was not bred", "Moltres / Golem / Fearow with an XD tutor move");
+  }
+  fix_new(&x, 129, 20); em_set_metgame(&x.e, 4); em_set_metlevel(&x.e, 3); four_moves(&x, 143);
+  R = fix_check(&x);
+  want_like(&R, "no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "control: Magikarp with Sky Attack");
+
+  /* only Ninjask's level-up moves reach Shedinja */
+  fix_new(&x, 303, 30); four_moves(&x, 129);                 /* SWIFT, a Ninjask tutor move */
+  R = fix_check(&x);
+  want_like(&R, "SWIFT: no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "control: Shedinja with Swift");
+  fix_new(&x, 303, 24); four_moves(&x, 14);                  /* SWORDS DANCE, Ninjask L25 */
+  R = fix_check(&x);
+  want_like(&R, "needs L25", PK2_INVALID, PK2_CAT_MOVES, "control: Shedinja L24 with Swords Dance");
+
+  /* New Mauville's Voltorb: placed, but the game never sets its event bit */
+  fix_new(&x, 100, 25); em_set_metgame(&x.e, 1); em_set_metloc(&x.e, 0x3E); em_set_metlevel(&x.e, 25);
+  R = fix_check(&x);
+  CHECK(R.grade == PK2_LEGAL, "New Mauville Voltorb: LEGAL");
+  if (R.grade != PK2_LEGAL) dump(&R);
+  x.e.sub[3][11] |= 0x80;
+  R = fix_check(&x);
+  CHECK(R.grade == PK2_CANNOT_TELL, "the same with the event bit: CANNOT TELL");
+  if (R.grade != PK2_CANNOT_TELL) dump(&R);
+
   CHECK(!srcs_of(18, 143) && !srcs_of(18, 120), "fixture: no GBA source teaches Pidgeot Sky Attack or Selfdestruct");
 
   /* Channel Jirachi: met level 0 at 0xFF, no event bit */

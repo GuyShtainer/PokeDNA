@@ -270,7 +270,8 @@ static void check_structure(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    *    trade, fateful encounter) are built from templates we do not model.
    * With the first two, 187 two-ability mons across the five saves match. SUSPECT, not
    * INVALID: it is a soft correlation and an unmodelled event could break it. */
-  if (pk_species_ability(m->species, 1) != 0 && !f->is_gc && !f->fateful && m->metLocation < 0xFD &&
+  if (pk_species_ability(m->species, 1) != 0 && !f->is_gc && !f->fateful &&
+      m->metLocation != 0xFE && m->metLocation != 0xFF &&
       m->abilityNum != (uint8_t)(m->personality & 1))
     pk2_add(R, PK2_CAT_PID, PK2_SUSPECT, "Ability slot does not match the PID");
 
@@ -300,10 +301,14 @@ static void check_structure(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     if (m->stats[PK_HP] < hp_lo || m->stats[PK_HP] > hp_hi)
       pk2_add(R, PK2_CAT_STRUCT, sev, "Max HP does not match the stat formula");
     int nb = pk_nature_boost(m->nature), nh = pk_nature_hinder(m->nature);
-    for (int s = PK_ATK; s <= PK_SPD && m->species != SPECIES_DEOXYS; s++) {
+    for (int s = PK_ATK; s <= PK_SPD; s++) {
+      /* Deoxys: any of its four forms' base stats (Atk, Def, Speed, Sp.Atk, Sp.Def). */
+      static const uint8_t dx_lo[6] = { 0,  70,  20,  90,  70,  20 };
+      static const uint8_t dx_hi[6] = { 0, 180, 160, 180, 180, 160 };
+      bool dx = (m->species == SPECIES_DEOXYS);
       int mod = (s == nb) ? 1 : (s == nh) ? -1 : 0;
-      uint16_t lo = pk_calc_stat(base[s], m->ivs[s], 0, f->level, mod);
-      uint16_t hi = pk_calc_stat(base[s], m->ivs[s], m->evs[s], f->level, mod);
+      uint16_t lo = pk_calc_stat(dx ? dx_lo[s] : base[s], m->ivs[s], 0, f->level, mod);
+      uint16_t hi = pk_calc_stat(dx ? dx_hi[s] : base[s], m->ivs[s], m->evs[s], f->level, mod);
       if (m->stats[s] < lo || m->stats[s] > hi) {
         pk2_add(R, PK2_CAT_STRUCT, sev, "A stat does not match the formula");
         break;   /* one row says it; four more would just be noise */
