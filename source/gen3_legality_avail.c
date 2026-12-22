@@ -120,6 +120,13 @@ static void av_hatched(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Hatched, but it cannot breed.");
 }
 
+/* Can this line not breed at all (whole family Undiscovered)? False when the tables cannot say. */
+bool pk2_cannot_breed(uint16_t species) {
+  if (species == 0 || species > AV_MAX_SPECIES) return false;
+  if (!pk_evo_have_data()) return false;
+  return av_family_undisc(av_base(species));
+}
+
 /* Would E8 accuse a CAUGHT, non-fateful mon of `sp` whose origin game is `game`? One answer
  * for the check below and for the create-a-mon warning (pdna_main.c app_create_mon), so the
  * warning is shown exactly when the legality screen would later say "Not found in its origin game." */

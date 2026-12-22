@@ -202,7 +202,7 @@ static void run_checks(const PkMon* m, bool want_rng, Pk2Report* R) {
   if (!R->pidiv_ran) {
     pk2_add(R, PK2_CAT_PID, PK2_INFO, "RNG check unavailable in this build");
     R->pidiv_ran = 1;
-    R->grade = R->n_invalid ? PK2_ILLEGAL : R->n_suspect ? PK2_QUESTIONABLE : PK2_LEGAL;
+    R->grade = pk2_grade_of(R);
   }
 }
 

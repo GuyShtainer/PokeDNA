@@ -101,7 +101,33 @@ void pk2_add(Pk2Report* R, uint8_t cat, uint8_t sev, const char* text) {
 }
 
 const char* pk2_grade_name(uint8_t g) {
-  return g == PK2_ILLEGAL ? "ILLEGAL" : g == PK2_QUESTIONABLE ? "QUESTIONABLE" : "LEGAL";
+  return g == PK2_ILLEGAL ? "ILLEGAL" : g == PK2_QUESTIONABLE ? "QUESTIONABLE"
+       : g == PK2_CANNOT_TELL ? "CANNOT TELL" : "LEGAL";
+}
+
+void pk2_set_origin(Pk2Report* R, uint8_t org, const char* text) {
+  if (!R || !text || org < R->origin) return;
+  R->origin = org;
+  int i = 0;
+  for (; text[i] && i < PK2_ORIGIN_TEXT_LEN - 1; i++) R->origin_text[i] = text[i];
+  R->origin_text[i] = 0;
+}
+
+uint8_t pk2_grade_rank(uint8_t g) {
+  return g == PK2_ILLEGAL ? 3 : g == PK2_QUESTIONABLE ? 2 : g == PK2_CANNOT_TELL ? 1 : 0;
+}
+
+uint8_t pk2_grade_of(const Pk2Report* R) {
+  if (!R) return PK2_CANNOT_TELL;
+  if (R->n_invalid) return PK2_ILLEGAL;
+  if (R->n_suspect) return PK2_QUESTIONABLE;
+  if (R->hooks_absent & (PK2_HOOK_MOVES | PK2_HOOK_ENCOUNTER | PK2_HOOK_EVO)) return PK2_CANNOT_TELL;
+  switch (R->origin) {
+    case PK2_ORG_NONE: case PK2_ORG_UNKNOWN: case PK2_ORG_MARKED_TRADE:
+    case PK2_ORG_EVENT_EGG: case PK2_ORG_EVENT: case PK2_ORG_GC:
+      return PK2_CANNOT_TELL;
+    default: return PK2_LEGAL;
+  }
 }
 const char* pk2_cat_name(uint8_t c) {
   switch (c) {
@@ -587,6 +613,16 @@ void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
    * so no Method-1/2/4 correlation exists to look for. Doc §2.3 / §5. */
   f.pidiv_exempt = f.is_egg || f.is_hatched || f.is_gc;
 
+  /* Origins the core can name from the record alone; the hooks add WILD and the rest. A higher
+   * rank wins, so the order of these calls does not matter. */
+  if (f.is_gc)       pk2_set_origin(R, PK2_ORG_GC, "From Colosseum or XD: not checked");
+  if (f.fateful || m->metLocation == 0xFF)
+                     pk2_set_origin(R, PK2_ORG_EVENT, "Event Pokemon: not checked");
+  if (f.is_egg)      pk2_set_origin(R, PK2_ORG_EGG, "Still an egg");
+  else if (f.is_hatched) pk2_set_origin(R, PK2_ORG_HATCHED, "Hatched from an egg");
+  if (m->metLocation == 0xFE && !f.is_egg && !f.is_hatched)
+    pk2_set_origin(R, PK2_ORG_MARKED_TRADE, "Traded in game, or from a Game Boy game");
+
   check_structure(m, &f, R);
   check_moves(m, &f, R);
   check_met(m, &f, R);
@@ -601,7 +637,7 @@ void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
   pk2_hook_avail(m, &f, R);
   if (flags & PK2_RUN_PIDIV) pk2_hook_pidiv(m, &f, R);
 
-  R->grade = R->n_invalid ? PK2_ILLEGAL : R->n_suspect ? PK2_QUESTIONABLE : PK2_LEGAL;
+  R->grade = pk2_grade_of(R);
 }
 
 void pk_check_legality2(const PkMon* m, Pk2Report* R) { pk_check_legality2_ex(m, R, 0); }

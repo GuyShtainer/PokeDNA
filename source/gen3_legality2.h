@@ -48,7 +48,17 @@ enum {
 };
 
 /* Overall grade for the banner. */
-enum { PK2_LEGAL = 0, PK2_QUESTIONABLE = 1, PK2_ILLEGAL = 2 };
+enum { PK2_LEGAL = 0, PK2_QUESTIONABLE = 1, PK2_ILLEGAL = 2, PK2_CANNOT_TELL = 3 };
+/* Compare grades with pk2_grade_rank(), never as raw numbers: CANNOT TELL = 3 keeps the old
+ * values stable but ranks between LEGAL and QUESTIONABLE. */
+
+/* Where the Pokemon is known to come from. Rank order: a higher value wins in pk2_set_origin. */
+enum {
+  PK2_ORG_NONE = 0, PK2_ORG_UNKNOWN = 1, PK2_ORG_WILD = 2, PK2_ORG_MARKED_TRADE = 3,
+  PK2_ORG_TRADE = 4, PK2_ORG_HATCHED = 5, PK2_ORG_EGG = 6, PK2_ORG_EVENT_EGG = 7,
+  PK2_ORG_EVENT = 8, PK2_ORG_PLACED = 9, PK2_ORG_GC = 10
+};
+#define PK2_ORIGIN_TEXT_LEN 40
 
 /* 39 chars + NUL: the row must fit 240 px in the 5x7 proportional font. 32 rows is
  * double V1's 24 and still leaves headroom for every hook to speak. */
@@ -74,6 +84,8 @@ typedef struct {
   uint8_t n_suspect, n_invalid;
   uint8_t cat_n[PK2_NCAT];     /* rows per category (0 = category came out clean) */
   uint8_t cat_worst[PK2_NCAT]; /* worst severity per category                     */
+  uint8_t origin;              /* PK2_ORG_*; 0 until something matched            */
+  char    origin_text[PK2_ORIGIN_TEXT_LEN]; /* the line the screen shows for it     */
   uint8_t hooks_absent;        /* PK2_HOOK_* bits for families not linked in       */
   uint8_t truncated;           /* rows dropped because the table filled up         */
   /* PIDIV result, filled by the PIDIV hook when it is present and ran.
@@ -148,8 +160,21 @@ void pk_check_legality2(const PkMon* m, Pk2Report* out);   /* == _ex(..., 0) */
  * hooks below report through it. Text is truncated to PK2_TEXT_LEN-1 chars. */
 void pk2_add(Pk2Report* R, uint8_t cat, uint8_t sev, const char* text);
 
+/* Record the origin. Writes when org >= R->origin (a later call of the same rank may replace
+ * the text); a lower rank is ignored. Text is truncated to PK2_ORIGIN_TEXT_LEN-1 chars. */
+void pk2_set_origin(Pk2Report* R, uint8_t org, const char* text);
+/* 0 LEGAL, 1 CANNOT TELL, 2 QUESTIONABLE, 3 ILLEGAL: the order a sweep sorts by. */
+uint8_t pk2_grade_rank(uint8_t grade);
+/* The banner grade of a finished report. n_invalid -> ILLEGAL; n_suspect -> QUESTIONABLE; a
+ * missing moves/encounter/evolution table, or an origin of NONE, UNKNOWN, MARKED_TRADE, EVENT_EGG,
+ * EVENT or GC -> CANNOT TELL; else LEGAL (LEGAL needs positive evidence). */
+uint8_t pk2_grade_of(const Pk2Report* R);
+/* True when the whole evolution family of `species` is egg group Undiscovered (it cannot breed);
+ * false when it can, or when the tables cannot say. */
+bool pk2_cannot_breed(uint16_t species);
+
 /* Display helpers (pure, no allocation) — UI and tests share them. */
-const char* pk2_grade_name(uint8_t grade);   /* "LEGAL" / "QUESTIONABLE" / "ILLEGAL" */
+const char* pk2_grade_name(uint8_t grade);   /* "LEGAL" / "CANNOT TELL" / "QUESTIONABLE" / "ILLEGAL" */
 const char* pk2_cat_name(uint8_t cat);       /* "STRUCTURE" / "MOVES" / ...          */
 const char* pk2_sev_name(uint8_t sev);       /* "info" / "suspect" / "INVALID"       */
 
