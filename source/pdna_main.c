@@ -13080,6 +13080,11 @@ static void nav_open_bank(int* refresh_party) {
 /* BACKLOG #354/#363: the open-time slot warning, out of line so view_save's (main's) frame does not absorb the
  * dialog's call sites (a stack-margin lane: inlining it grew main by 80 B). */
 static void __attribute__((noinline)) save_slot_warn(void) {
+#ifndef PDNA_DELTA
+  const bool kept = (g_second_flags & SECOND_COPY) != 0;   /* B559: the second copy may hold an edit reported NOT SAVED */
+#else
+  const bool kept = false;
+#endif
   /* gen3_parse_into preferred the intact slot over a damaged one. Read-only:
    * nothing is repaired or rewritten here. A damaged slot the counter rule already
    * skipped only logs; a damaged NEWER copy gets one dialog, shown at a safe point (no
@@ -13103,7 +13108,7 @@ static void __attribute__((noinline)) save_slot_warn(void) {
     else if (g_vinfo.game_loads_other)
       msg_wait("DAMAGED SAVE", UI_WARN, "Game loads the damaged copy.", "Intact copy shown, read-only.");
     else
-      msg_wait("DAMAGED SAVE", UI_WARN, "Newer copy damaged (old bug?)", "Opened the intact copy.");
+      msg_wait("DAMAGED SAVE", UI_WARN, kept ? PDNA_OLDSLOT_L1 : "Newer copy damaged (old bug?)", kept ? PDNA_OLDSLOT_L2 : "Opened the intact copy.");
     perf_span_resume(); hb_resume();
   }
 }
@@ -13663,6 +13668,9 @@ static void view_save(const char* path) {
   /* Right after the deepest call chain in the whole program. Until 421e867 this line
    * would have read OVERFLOW on every single save open. */
   stack_report("after parse");
+#ifndef PDNA_DELTA
+  if (!g_vinfo.damaged_fallback) g_second_flags &= (uint8_t)~(SECOND_COPY | SECOND_KEEP);   /* B559: the damaged slot is not the newer one */
+#endif
   save_slot_warn();
   app_log_flush();
 

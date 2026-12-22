@@ -236,7 +236,7 @@ def main() -> int:
     mutant("M-P11 the #347 retire deleted from the call site", "summ", "    icon_store_plan(0, 0);\n", "", "P11")
     mutant("M-P12 the #346b retire deleted from the progress frame", "prog", "    icon_store_plan(0, 0);\n", "", "P12")
     mutant("M-P16a the dialog fires on any damaged slot, not only the fallback", "main", "  if (g_vinfo.damaged_fallback || g_vinfo.game_loads_other) {\n    snd_error();", "  if (g_vinfo.slot_damaged[0] || g_vinfo.slot_damaged[1]) {\n    snd_error();", "P16")
-    mutant("M-P16b the fallback dialog silenced", "main", "      msg_wait(\"DAMAGED SAVE\", UI_WARN, \"Newer copy damaged (old bug?)\", \"Opened the intact copy.\");\n", "      (void)0;\n", "P16")
+    mutant("M-P16b the fallback dialog silenced", "main", "      msg_wait(\"DAMAGED SAVE\", UI_WARN, kept ? PDNA_OLDSLOT_L1 : \"Newer copy damaged (old bug?)\", kept ? PDNA_OLDSLOT_L2 : \"Opened the intact copy.\");\n", "      (void)0;\n", "P16")
     mutant("M-P16c the warning moved before the parse", "main", "  load_phase_n(2, \"parse slots\");", "  if (g_vinfo.damaged_fallback) { snd_error(); msg_wait(\"DAMAGED SAVE\", UI_WARN, \"x\", \"y\"); }\n  load_phase_n(2, \"parse slots\");", "P16")
     mutant("M-P16d dialog only on the fallback (game_loads_other branch unreachable)", "main", "  if (g_vinfo.damaged_fallback || g_vinfo.game_loads_other) {", "  if (g_vinfo.damaged_fallback) {", "P16")
     mutant("M-P16e game_loads_other dialog silenced", "main", "      msg_wait(\"DAMAGED SAVE\", UI_WARN, \"Game loads the damaged copy.\", \"Intact copy shown, read-only.\");\n", "      (void)0;\n", "P16")
