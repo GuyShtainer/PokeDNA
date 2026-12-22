@@ -4,7 +4,8 @@
 """b561_l3_shots.py -- mGBA shots, saved states and the powder byte check for lane B561-L3 (flags and counters).
 
     python3 tools/b561_l3_shots.py --vehicle PokeDNA/pokedna-delta-artless.gba --out DIR [--only shots|powder]
-    (run with `python3`, not `python3 -I`: Pillow lives in the user site)
+    (run with `python3`, not `python3 -I`: Pillow lives in the user site; build the vehicle with `make delta-artless NOPLANT=1`:
+     without NOPLANT the vehicle plants a Chikorita in PC box 0 slots 26-29 on every save open and the byte check fails)
 
 Groups
   shots   three shots + a contact sheet, each state kept in the library (PDNA_STATES_DIR, default <out>/states):
@@ -294,6 +295,7 @@ def one_powder(vehicle: Path, out: Path, c: dict) -> bool:
     d.tap("A", settle=120); d.shot("05_save_dialog")
     d.tap("A", settle=180); d.s.run(3500); d.shot("06_saved")
     after = d.flash()
+    (work / f"{game}_after.sav").write_bytes(after)             # kept beside the shots so the diff can be re-read
     if game == "Emerald":
         d0, d1 = decode(before), decode(after)
         print("before", d0); print("after ", d1)
