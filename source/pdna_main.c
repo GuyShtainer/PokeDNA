@@ -55,6 +55,7 @@
 #include "gen3_trainer.h"
 #include "gen3_record.h"    /* Emerald Battle Record (save sector 31) info + export */
 #include "gen3_frontier.h"  /* g3f_streak_get/g3f_modes/g3f_mode_name for the record screen's streaks page */
+#include "pdna_recview.h"   /* battle record teams page */
 #include "pdna_frontier.h"  /* Battle Frontier win-streak viewer/editor (SaveBlock2) */
 #include "pdna_fly.h"       /* Fly-destination (visited-town) flags (SaveBlock1)     */
 #include "pdna_contest.h"   /* Museum paintings + Contest Hall winners (BACKLOG #60) */
@@ -10392,14 +10393,13 @@ static bool rec_import(void) {
   return true;
 }
 
-/* Page index cycled by L/R in pdna_battle_record. An int (not a bool) because a
- * third page — the .rec file browser (RECPAGE_FILES, BACKLOG #32) — joins the
- * cycle: order is summary -> streaks -> files -> wrap. RECPAGE_COUNT is the
- * single place that grows if a fourth page ever lands. RECPAGE_FILES is NOT a
+/* Page index cycled by L/R in pdna_battle_record. An int (not a bool) because more than
+ * two pages join the cycle: order is summary -> teams -> streaks -> files -> wrap.
+ * RECPAGE_COUNT is the single place that grows if another page ever lands. RECPAGE_FILES is NOT a
  * per-frame page body like the other two (see pdna_battle_record's main loop):
  * it is a self-contained sub-screen (rec_files_page), because it needs its own
  * list/preview state machine, not a static display. */
-enum { RECPAGE_SUMMARY, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
+enum { RECPAGE_SUMMARY, RECPAGE_TEAMS, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
 
 /* The opponent line for a record (B561). Names come from the user's own ROM when it can be
  * read (a later step fills trainer_a/b); none -> "Trainer #n". noinline: its 56 B line buffer
@@ -10535,6 +10535,21 @@ static void render_record_streaks(const uint8_t* sb2) {
  * reading straight into g_save + G3_REC_SECTOR_OFF the way rec_import does --
  * that would clobber the loaded save's live record just to preview a file. NULL
  * (the PC dirty) is told to the user, never silently retried. */
+/* The teams page over a loaded .rec file: own title (the file), D-pad picks, B returns. */
+static __attribute__((noinline)) void rec_file_teams(const uint8_t* blob, const char* title) {
+  RecTeamsCur tc = { 0, 0 };
+  ui_clear();
+  ui_text(4, 4, UI_TITLE, title);
+  ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+  recview_teams_draw(blob, &tc);
+  ui_text(4, 152, UI_DIM, "D-pad pick  B back");
+  for (;;) {
+    u16 k = wait_keys(KEY_B | KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
+    if (k & KEY_B) { snd_back(); return; }
+    (void)recview_teams_key(blob, &tc, k);
+  }
+}
+
 /* noinline: this holds a FIL (~560 B) on the stack; inlined into the nav loop it was
  * reserved on main's frame for the whole run (+384 B permanent IWRAM stack, measured
  * with -fstack-usage in review). As its own frame it exists only while browsing. */
@@ -10580,8 +10595,17 @@ static __attribute__((noinline)) void rec_files_page(void) {
     char opp[56];
     rec_opp_text(blob, &fi, opp);
     render_record_summary(&fi, blob, opp);
-    ui_text(4, 152, UI_DIM, "B back");
-    wait_keys(KEY_B);
+    ui_text(4, 152, UI_DIM, "A teams  B back");
+    for (;;) {
+      u16 pk = wait_keys(KEY_A | KEY_B);
+      if (pk & KEY_B) break;
+      rec_file_teams(blob, t);                            /* B there returns here: redraw the preview */
+      ui_clear();
+      ui_text(4, 4, UI_TITLE, t);
+      ui_hline(0, 14, UI_SCR_W, UI_BORDER);
+      render_record_summary(&fi, blob, opp);
+      ui_text(4, 152, UI_DIM, "A teams  B back");
+    }
     app_arena_release();
   }
 }
@@ -10653,6 +10677,7 @@ static void pdna_battle_record(void) {
    * every content change that is NOT a plain page flip. */
   int pv_page = -1; bool pv_valid = false; uint32_t pv_gen = 0;
   char opp[56];
+  RecTeamsCur tc = { 0, 0 };
   rec_opp_text(g_save + G3_REC_SECTOR_OFF, &ri, opp);   /* page open; again after an import, never per key */
   for (;;) {
     if (page == RECPAGE_FILES) {        /* self-contained sub-screen, not a page body -- see the enum comment */
@@ -10673,8 +10698,9 @@ static void pdna_battle_record(void) {
        * + footer band below the hline before redrawing it, matching what ui_clear()
        * would have left there. */
       if (!chrome_full) ui_fill_rect(0, 15, UI_SCR_W, UI_SCR_H - 15, UI_BG);
-      if (page == RECPAGE_SUMMARY) render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF, opp);
-      else                         render_record_streaks(g_sb2);
+      if (page == RECPAGE_SUMMARY)    render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF, opp);
+      else if (page == RECPAGE_TEAMS) recview_teams_draw(g_save + G3_REC_SECTOR_OFF, &tc);
+      else                            render_record_streaks(g_sb2);
       /* Per-page footer (29-column budget; both hit it, page 1 exactly ("A exp SEL imp
        * B back L/R page" = 29). BACKLOG #35 item 1: page 2's own footer used to say
        * "B page 1" but never mention L/R at all, even though L/R cycles from here
@@ -10695,13 +10721,18 @@ static void pdna_battle_record(void) {
        * be actively wrong), which is a real feature change, not a footer reword.
        * Page 3's existing "B page 1" already correctly describes its one working way
        * back, so it was left as-is rather than claim a capability that isn't there. */
-      ui_text(4, 152, UI_DIM, page == RECPAGE_SUMMARY
-                                ? "A exp SEL imp B back L/R page"
-                                : "L/R/B page  cur/best  *=kept");
+      ui_text(4, 152, UI_DIM, page == RECPAGE_SUMMARY ? "A exp SEL imp B back L/R page"
+                            : page == RECPAGE_TEAMS   ? "D-pad pick  L/R page  B back"
+                                                      : "L/R/B page  cur/best  *=kept");
     }
     pv_page = page; pv_valid = true; pv_gen = ui_clear_gen();
 
-    u16 k = wait_keys(KEY_A | KEY_B | KEY_SELECT | KEY_L | KEY_R);
+    u16 k = wait_keys(KEY_A | KEY_B | KEY_SELECT | KEY_L | KEY_R
+                      | (page == RECPAGE_TEAMS ? (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT) : 0));
+    if (page == RECPAGE_TEAMS && (k & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) {
+      (void)recview_teams_key(g_save + G3_REC_SECTOR_OFF, &tc, k);   /* repaints only what moved */
+      continue;
+    }
     if (k & (KEY_L | KEY_R)) {          /* house style: pdna_trainer.c ~626-632 */
       snd_tab();
       /* L back, R forward -- identical at 2 pages, load-bearing at 3: R from
@@ -10715,11 +10746,13 @@ static void pdna_battle_record(void) {
       if (page != RECPAGE_SUMMARY) { page = RECPAGE_SUMMARY; continue; }
       return;
     }
+    if (page == RECPAGE_TEAMS) continue;               /* A and SELECT do nothing on the teams page */
     if (k & KEY_SELECT) {                              /* import an older .rec over this one */
       if (!app_can_edit()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); continue; }
       if (rec_import()) {                                /* show the imported battle */
         g3_record_scan(g_save, g_save_size, &ri);
         rec_opp_text(g_save + G3_REC_SECTOR_OFF, &ri, opp);
+        tc.side = 0; tc.row = 0;
       }
       continue;
     }
