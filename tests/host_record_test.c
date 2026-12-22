@@ -184,12 +184,26 @@ int main(void) {
     CHECK(kind_of(g_sec, 1023) == G3_OPP_TRAINER, "kind 1023 trainer");
     CHECK(kind_of(g_sec, 2048) == G3_OPP_LINK && kind_of(g_sec, 3072) == G3_OPP_LINK, "kind 2048/3072 link");
 
-    /* Tower link multi (bits 23+25+6+15) fights trainers, not link players */
+    /* Tower link multi: the game's own words (bits 0,3,6,8,23,25, +2,31 on the master); bit 15 is never set */
     memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
-    put32(g_sec, 1260, (1u << 25) | (1u << 23) | (1u << 6) | (1u << 15)); put16(g_sec, 1268, 70); put16(g_sec, 1270, 71);
+    put32(g_sec, 1260, 0x02800149u); put16(g_sec, 1268, 70); put16(g_sec, 1270, 71);
     fixsum(g_sec);
     opp_line(g_sec, "AAA", "BBB", ln);
     CHECK(strcmp(ln, "Multi vs AAA and BBB") == 0, "tower link multi: trainers");
+    put32(g_sec, 1260, 0x8280014Du); fixsum(g_sec);
+    opp_line(g_sec, "AAA", "BBB", ln);
+    CHECK(strcmp(ln, "Multi vs AAA and BBB") == 0, "tower link multi, master: trainers");
+    /* the recorder: index 0 unless bit 25; a local record keeps a stale id */
+    { G3RecordInfo s; memset(&s, 0, sizeof s);
+      s.battle_flags = 0x00010108u; s.multiplayer_id = 1; CHECK(g3_record_self(&s) == 0, "self: local record ignores a stale id");
+      s.battle_flags = 1u << 25;    s.multiplayer_id = 2; CHECK(g3_record_self(&s) == 2, "self: link record uses the id"); }
+    CHECK(g3_record_replayable(0x108u, 3) && !g3_record_replayable(0x108u, 4)
+          && !g3_record_replayable(0, 0) && !g3_record_replayable(0x10Au, 0), "import check: id, zero flags, bad bit");
+    /* a multi battle leaves empty lanes between filled ones */
+    { static uint8_t gap[G3_SECTOR_SIZE]; uint8_t sl[6];
+      memcpy(gap, g_blob, G3_SECTOR_SIZE); memset(gap + 4 + 100, 0, 100);
+      int n = g3_record_team_slots(gap, 0, sl);
+      CHECK(n == 2 && sl[0] == 0 && sl[1] == 2, "team slots: an empty lane is skipped, lanes kept"); }
     /* plain link single: opponent = names[mpid ^ 1] */
     memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
     put32(g_sec, 1260, 1u << 25); put16(g_sec, 1274, 2);

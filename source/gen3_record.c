@@ -89,6 +89,14 @@ const uint8_t* g3_record_party(const uint8_t* save, int side) {
   return g3_record_party_sector(save + G3_REC_SECTOR_OFF, side);
 }
 
+int g3_record_self(const G3RecordInfo* ri) {
+  return (ri->battle_flags & (1u << 25)) ? (ri->multiplayer_id & 3) : 0;
+}
+
+bool g3_record_replayable(uint32_t flags, uint16_t mpid) {
+  return mpid <= 3 && flags != 0 && (flags & REC_BAD_FLAGS) == 0;
+}
+
 const char* g3_record_facility_name(int facility) {
   static const char* const k_fac[7] = {
     "Battle Tower", "Battle Dome", "Battle Palace", "Battle Arena",
@@ -219,8 +227,8 @@ int g3_record_sidecar(char* out, int cap, const G3RecordInfo* ri,
   sc_put(out, cap, &n, "PokeDNA battle record export\n");
   sc_put(out, cap, &n, "exported: "); sc_put(out, cap, &n, stamp ? stamp : "RTC unavailable");
   sc_put(out, cap, &n, "\nplayer: ");
-  sc_put(out, cap, &n, ri->names[ri->multiplayer_id][0] ? ri->names[ri->multiplayer_id] : "?");
-  sc_put(out, cap, &n, ri->genders[ri->multiplayer_id] ? " (F)" : " (M)");
+  sc_put(out, cap, &n, ri->names[g3_record_self(ri)][0] ? ri->names[g3_record_self(ri)] : "?");
+  sc_put(out, cap, &n, ri->genders[g3_record_self(ri)] ? " (F)" : " (M)");
   sc_put(out, cap, &n, "  IDNo "); sc_num(out, cap, &n, tid_public);
   sc_put(out, cap, &n, "\nrecord: "); sc_put(out, cap, &n, g3_record_facility_name(ri->facility));
   sc_put(out, cap, &n, ri->lvl_mode ? ", Open Level, " : ", Level 50, ");
@@ -347,7 +355,7 @@ bool g3_record_opponent(const uint8_t* sec4k, const G3RecordInfo* ri, int which,
   if (!sec4k || !ri || (which != 0 && which != 1)) return false;
   const uint8_t* r = sec4k + 4;
   bool link = rec_is_link(ri);
-  if (which == 1 && !((ri->battle_flags & BT_TWO_OPP) || (link && (ri->battle_flags & BT_MULTI)))) return false;
+  if (which == 1 && !((ri->battle_flags & (BT_TWO_OPP | BT_TOWER_LINK)) || (link && (ri->battle_flags & BT_MULTI)))) return false;
   uint16_t id = which ? ri->opponent_b : ri->opponent_a;
   out->number = id;
   if (link || id == 2048 || id == 3072) {

@@ -70,6 +70,13 @@ const uint8_t* g3_record_party_sector(const uint8_t* sec4k, int side);
  * g3_record_party_sector(save + G3_REC_SECTOR_OFF, side). */
 const uint8_t* g3_record_party(const uint8_t* save, int side);
 
+/* names[]/genders[] index of the player who recorded it: the stored multiplayer id for a link
+ * recording (battleFlags bit 25), else 0. A local recording fills index 0 only and leaves a stale id. */
+int g3_record_self(const G3RecordInfo* ri);
+
+/* The two fields a file import must check besides the sentinel and the sum. */
+bool g3_record_replayable(uint32_t flags, uint16_t mpid);
+
 const char* g3_record_facility_name(int facility);   /* "Battle Tower" .. "?" */
 const char* g3_record_facility_short(int facility);  /* "Tower" .. "Pyramid" / "?" */
 
@@ -120,7 +127,7 @@ typedef struct {
 } G3RecordOpp;
 
 /* which: 0 = opponent A, 1 = opponent B. Returns false (out zeroed) when that opponent
- * does not exist: A always exists; B only with battleFlags bit 15, or a link multi battle. */
+ * does not exist: A always exists; B with battleFlags bit 15, a Tower link multi (bit 23) or a link multi. */
 bool g3_record_opponent(const uint8_t* sec4k, const G3RecordInfo* ri, int which, G3RecordOpp* out);
 
 /* "Single vs LIZBETH", "Multi vs Trainer #299 and Trainer #298", "Link vs GUYA". The caller

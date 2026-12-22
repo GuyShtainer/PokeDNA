@@ -23,6 +23,12 @@ static bool rv_mon(const uint8_t* sec4k, int side, int lane, PkMon* m, uint8_t* 
   return true;
 }
 
+void recview_mon_label(const PkMon* m, uint8_t lvl, char out[24]) {
+  if (m->isBadEgg)   strcpy(out, "BAD EGG");
+  else if (m->isEgg) strcpy(out, "EGG");
+  else               siprintf(out, "%s %u", pk_species_name(m->species), (unsigned)lvl);
+}
+
 static __attribute__((noinline)) void rv_heads(int active) {
   ui_fill_rect(0, 16, UI_SCR_W, 10, UI_BG);
   ui_text(4, 17, active == 0 ? UI_TITLE : UI_DIM, "YOUR TEAM");
@@ -36,7 +42,7 @@ static __attribute__((noinline)) void rv_row(const uint8_t* sec4k, int side, con
   ui_fill_rect(side ? 120 : 0, y - 1, 120, RV_PITCH, UI_BG);
   if (!rv_mon(sec4k, side, slots[idx], &m, &lvl)) return;
   if (sel) ui_panel(side ? 122 : 2, y - 1, 118, RV_PITCH, UI_SEL, UI_TITLE);
-  siprintf(l, "%s %u", pk_species_name(m.species), (unsigned)lvl);
+  recview_mon_label(&m, lvl, l);
   ui_text(rv_x(side), y, sel ? UI_SELTEXT : UI_TEXT, l);
 }
 
@@ -51,6 +57,7 @@ static __attribute__((noinline)) void rv_detail(const uint8_t* sec4k, int side, 
   ui_fill_rect(0, RV_LINE + 1, UI_SCR_W, 151 - RV_LINE - 1, UI_BG);
   ui_hline(0, RV_LINE, UI_SCR_W, UI_BORDER);
   if (row >= n || !rv_mon(sec4k, side, slots[row], &m, &lvl)) return;
+  if (m.isEgg || m.isBadEgg) { ui_ptext_fit(4, 87, 232, UI_TITLE, m.isBadEgg ? "BAD EGG" : "EGG"); return; }
   bool shiny = pk_is_shiny(m.personality, (uint16_t)(m.otId & 0xFFFFu), (uint16_t)(m.otId >> 16));
   siprintf(l, "%s  Lv%u%s", pk_species_name(m.species), (unsigned)lvl, shiny ? "  shiny" : "");
   ui_ptext_fit(4, 87, 232, UI_TITLE, l);

@@ -10346,7 +10346,7 @@ static bool rec_import(void) {
     snd_error(); msg_wait("IMPORT FAILED", UI_WARN, "Cannot open the file.", 0); return false;
   }
   bool ok = (f_size(&f) == G3_SECTOR_SIZE);
-  uint32_t sum = 0, stored = 0;
+  uint32_t sum = 0, stored = 0, flags = 0, mpid = 0;
   uint8_t buf[512];
   for (uint32_t off = 0; ok && off < G3_SECTOR_SIZE; off += sizeof buf) {
     if (f_read(&f, buf, sizeof buf, &br) != FR_OK || br != sizeof buf) { ok = false; break; }
@@ -10356,9 +10356,11 @@ static bool rec_import(void) {
       if (a >= 4 && a < 4 + 3964) sum += buf[i];        /* struct byte-sum          */
       else if (a >= 4 + 3964 && a < 4 + 3968)           /* trailing u32 checksum    */
         stored |= (uint32_t)buf[i] << ((a - (4 + 3964)) * 8);
+      if (a >= 1264 && a < 1268) flags |= (uint32_t)buf[i] << ((a - 1264) * 8);   /* struct +1260 */
+      if (a >= 1278 && a < 1280) mpid  |= (uint32_t)buf[i] << ((a - 1278) * 8);   /* struct +1274 */
     }
   }
-  if (ok && sum != stored) ok = false;
+  if (ok && (sum != stored || !g3_record_replayable(flags, (uint16_t)mpid))) ok = false;
   if (!ok) {
     f_close(&f); snd_error();
     msg_wait("IMPORT FAILED", UI_WARN, "Not a valid battle", "record file."); return false;
@@ -10465,7 +10467,7 @@ static __attribute__((noinline)) void rec_opp_text(const uint8_t* sec4k, const G
  * `g_save + G3_REC_SECTOR_OFF`; a byte-for-byte identical pointer to what the old
  * g3_record_party(g_save, side) computed internally, so page-1 output for the
  * live record is pixel-identical to before this was threaded through. */
-static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, const char* opp_line) {
+static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, const char* opp_line, bool file) {
   char l[56];
   const uint32_t bf = ri->battle_flags;
   if (bf & ((1u << 8) | (0x3Fu << 16))) {              /* a Frontier facility bit */
@@ -10475,8 +10477,9 @@ static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, 
   } else {
     ui_ptext_fit(4, 20, 232, UI_TEXT, ((bf & (1u << 25)) && !(bf & (1u << 23))) ? "Link battle" : "Battle");
   }
-  const char* who = ri->names[ri->multiplayer_id][0] ? ri->names[ri->multiplayer_id] : "?";
-  siprintf(l, "Recorded by %s (%s)  Seed %08lx", who, ri->genders[ri->multiplayer_id] ? "F" : "M",
+  const int self = g3_record_self(ri);
+  const char* who = ri->names[self][0] ? ri->names[self] : "?";
+  siprintf(l, "Recorded by %s (%s)  Seed %08lx", who, ri->genders[self] ? "F" : "M",
            (unsigned long)ri->rng_seed);
   ui_ptext_fit(4, 30, 232, UI_TEXT, l);
   if (!ri->checksum_ok) ui_ptext_fit(4, 40, 232, UI_WARN, "CHECKSUM BAD: these details may be wrong.");
@@ -10491,7 +10494,7 @@ static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, 
       PkMon m;
       if (!pk_decode_mon(party + (uint32_t)i * G3_REC_MON_SIZE, false, &m) || !m.species) continue;
       uint8_t lvl = party[(uint32_t)i * G3_REC_MON_SIZE + 84];   /* plaintext battle level */
-      siprintf(l, "%s %u", pk_species_name(m.species), lvl);
+      recview_mon_label(&m, lvl, l);
       ui_text(side ? 124 : 4, y, UI_TEXT, l);
       y += 10;
     }
@@ -10502,7 +10505,8 @@ static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, 
    * named, not linked. */
   ui_hline(0, 124, UI_SCR_W, UI_BORDER);
   ui_ptext(4, 127, UI_DIM, "The save does not store who won.");
-  ui_ptext(4, 135, UI_DIM, "A exports a .rec + .txt to /PokeDNA/battles/.");
+  ui_ptext(4, 135, UI_DIM, file ? "This file is in /PokeDNA/battles/."
+                               : "A exports a .rec + .txt to /PokeDNA/battles/.");
   ui_ptext(4, 143, UI_DIM, "On a PC, rec2mp4 replays it into a video.");
 }
 
@@ -10640,7 +10644,7 @@ static __attribute__((noinline)) void rec_files_page(void) {
     ui_hline(0, 14, UI_SCR_W, UI_BORDER);
     char opp[56];
     rec_opp_text(blob, &fi, opp);
-    render_record_summary(&fi, blob, opp);
+    render_record_summary(&fi, blob, opp, true);
     ui_text(4, 152, UI_DIM, "A teams  B back");
     for (;;) {
       u16 pk = wait_keys(KEY_A | KEY_B);
@@ -10649,7 +10653,7 @@ static __attribute__((noinline)) void rec_files_page(void) {
       ui_clear();
       ui_text(4, 4, UI_TITLE, t);
       ui_hline(0, 14, UI_SCR_W, UI_BORDER);
-      render_record_summary(&fi, blob, opp);
+      render_record_summary(&fi, blob, opp, true);
       ui_text(4, 152, UI_DIM, "A teams  B back");
     }
     app_arena_release();
@@ -10664,7 +10668,7 @@ static __attribute__((noinline)) void rec_files_page(void) {
  * injects the .rec back into a save, replays it in a headless mGBA and encodes an
  * MP4. No screen here prints a URL.
  * Emerald-only; export needs the Omega. */
-static void pdna_battle_record(void) {
+static __attribute__((noinline)) void pdna_battle_record(void) {
   if (g_game != PK_EMERALD) {
     msg_wait("BATTLE RECORD", UI_DIM, "Only Emerald stores a", "Battle Record.");
     return;
@@ -10744,7 +10748,7 @@ static void pdna_battle_record(void) {
        * + footer band below the hline before redrawing it, matching what ui_clear()
        * would have left there. */
       if (!chrome_full) ui_fill_rect(0, 15, UI_SCR_W, UI_SCR_H - 15, UI_BG);
-      if (page == RECPAGE_SUMMARY)    render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF, opp);
+      if (page == RECPAGE_SUMMARY)    render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF, opp, false);
       else if (page == RECPAGE_TEAMS) recview_teams_draw(g_save + G3_REC_SECTOR_OFF, &tc);
       else                            render_record_streaks(g_sb2);
       /* Per-page footer (29-column budget; both hit it, page 1 exactly ("A exp SEL imp
@@ -10804,7 +10808,8 @@ static void pdna_battle_record(void) {
     }
     /* ---- A: export the raw 4 KiB sector (verified write, Omega-only) ---- */
     if (!app_can_edit()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); continue; }
-    const char* who = ri.names[ri.multiplayer_id][0] ? ri.names[ri.multiplayer_id] : "?";
+    const int self = g3_record_self(&ri);
+    const char* who = ri.names[self][0] ? ri.names[self] : "?";
     char base[8]; int o = 0;
     for (int i = 0; who[i] && o < 7; i++) {              /* sanitize the trainer name for FAT */
       char c = who[i];

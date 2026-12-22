@@ -10,6 +10,9 @@
   S4 the Frontier names are fetched only for a TRAINER opponent below 300; with none the ROM is not opened, and the
      name needs the Emerald kind + the shape check before it is read              mutant: early return removed
   S5 the file preview: A opens the teams over the loaded blob, B returns to the redrawn summary   mutant: key mask without KEY_A
+  S6 the import refuses a record the game would not replay (id, flags) before the save's sector is overwritten
+                                                                                  mutant: the check removed
+  S7 the file preview's summary does not say "A exports"                          mutant: the preview draws the live text
 """
 from __future__ import annotations
 
@@ -79,14 +82,28 @@ def ok_s4(t: str) -> bool:
 def ok_s5(t: str) -> bool:
     b = body(t, "rec_files_page")
     return ("u16 pk = wait_keys(KEY_A | KEY_B);" in b and "rec_file_teams(blob, t)" in b
-            and b.find("rec_file_teams(blob, t)") < b.rfind("render_record_summary(&fi, blob, opp)"))
+            and b.find("rec_file_teams(blob, t)") < b.rfind("render_record_summary(&fi, blob, opp, true)"))
+
+
+def ok_s6(t: str) -> bool:
+    b = body(t, "rec_import")
+    i, j = b.find("!g3_record_replayable(flags, (uint16_t)mpid)"), b.find("g_save + G3_REC_SECTOR_OFF")
+    return 0 <= i < j
+
+
+def ok_s7(t: str) -> bool:
+    b, r = body(t, "render_record_summary"), body(t, "rec_files_page")
+    return ('file ? "This file is in /PokeDNA/battles/."' in b
+            and r.count("render_record_summary(") == 2 == r.count("render_record_summary(&fi, blob, opp, true)"))
 
 
 CASES = [("S1", ok_s1, lambda s: s.replace("if (bf & ((1u << 8) | (0x3Fu << 16))) {", "if (1) {", 1)),
          ("S2", ok_s2, lambda s: s.replace("| (page == RECPAGE_TEAMS ? (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT) : 0)", "| (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)", 1)),
          ("S3", ok_s3, lambda s: s.replace("if (page == RECPAGE_TEAMS) continue;", "", 1)),
          ("S4", ok_s4, lambda s: s.replace("if (ida < 0 && idb < 0) return;", "", 1)),
-         ("S5", ok_s5, lambda s: s.replace("u16 pk = wait_keys(KEY_A | KEY_B);", "u16 pk = wait_keys(KEY_B);", 1))]
+         ("S5", ok_s5, lambda s: s.replace("u16 pk = wait_keys(KEY_A | KEY_B);", "u16 pk = wait_keys(KEY_B);", 1)),
+         ("S6", ok_s6, lambda s: s.replace(" || !g3_record_replayable(flags, (uint16_t)mpid)", "", 1)),
+         ("S7", ok_s7, lambda s: s.replace("render_record_summary(&fi, blob, opp, true)", "render_record_summary(&fi, blob, opp, false)", 1))]
 
 for name, ok, mut in CASES:
     n_checks += 2
