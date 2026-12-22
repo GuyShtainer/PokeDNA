@@ -970,6 +970,18 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_FIXED_L2                 "Your last edit is safe."
 #define PDNA_COPYFAIL_TITLE           "NOT SAVED"
 #define PDNA_COPYFAIL_L2              "Save NOT modified."
+/* B559: opening a save. NOFIX = a proven repair failed or cannot be written; OLDSLOT = the newer slot is damaged and the copy
+ * may hold an edit the user was told was NOT SAVED (never say it was saved); USECOPY = nothing loads, ask (app_confirm wraps L1);
+ * SECOND = a save opened from the copy folder itself is read-only (why line, then footer). */
+#define PDNA_NOFIX_TITLE              "SAVE DAMAGED"
+#define PDNA_NOFIX_L1                 "Could not repair it."
+#define PDNA_NOFIX_L2                 "A whole copy is safe."
+#define PDNA_OLDSLOT_L1               "Opened the older save."
+#define PDNA_OLDSLOT_L2               "PokeDNA's copy is kept."
+#define PDNA_USECOPY_TITLE            "DAMAGED SAVE"
+#define PDNA_USECOPY_L1               "Nothing in this save loads. Use PokeDNA's last copy?"
+#define PDNA_SECOND_WHY               "Copy it over your .sav"
+#define PDNA_SECOND_FOOT              "Copy over your .sav  B back"
 
 /* box_save's SF_ERR_RENAME switch (source/pdna_bank.c, BACKLOG #150 S150-0 review
  * F4/XFER-C1): same shape as app_commit/gb_persist's own triage above, but box_save

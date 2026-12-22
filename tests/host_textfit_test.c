@@ -768,6 +768,17 @@ int main(void) {
   PF(PDNA_FIXED_L2, 28, 184);
   PF(PDNA_COPYFAIL_TITLE, 28, 184);
   PF(PDNA_COPYFAIL_L2, 28, 184);
+  /* B559 C2: the open path. USECOPY_L1 is app_confirm's (wrapped to 2 lines at 184 px); SECOND_WHY / SECOND_FOOT are the
+   * read-only why line (x=20, 208 px) and footer (x=4), 8 px a letter. */
+  PF(PDNA_NOFIX_TITLE, 28, 184);
+  PF(PDNA_NOFIX_L1, 28, 184);
+  PF(PDNA_NOFIX_L2, 28, 184);
+  PF(PDNA_OLDSLOT_L1, 28, 184);
+  PF(PDNA_OLDSLOT_L2, 28, 184);
+  PF(PDNA_USECOPY_TITLE, 28, 184);
+  chkv("PDNA_USECOPY_L1 wraps to <= 2 lines (app_confirm's own cap)", wrap_lines(PDNA_USECOPY_L1, 184), 2);
+  chk("text", 20, 208, (int)strlen(PDNA_SECOND_WHY) * SYS8_W, PDNA_SECOND_WHY);
+  T(PDNA_SECOND_FOOT, 4);
   printf("\n== GB mon editor ==\n");
   T(PDNA_GBEDIT_TITLE, 4);
   T(PDNA_GBEDIT_CONFIRM_TITLE, 20);
