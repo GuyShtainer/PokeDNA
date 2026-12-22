@@ -56,6 +56,7 @@
 #include "gen3_record.h"    /* Emerald Battle Record (save sector 31) info + export */
 #include "gen3_frontier.h"  /* g3f_streak_get/g3f_modes/g3f_mode_name for the record screen's streaks page */
 #include "pdna_recview.h"   /* battle record teams page */
+#include "rom_ftrainer.h"    /* Frontier trainer names from the user's Emerald ROM */
 #include "pdna_frontier.h"  /* Battle Frontier win-streak viewer/editor (SaveBlock2) */
 #include "pdna_fly.h"       /* Fly-destination (visited-town) flags (SaveBlock1)     */
 #include "pdna_contest.h"   /* Museum paintings + Contest Hall winners (BACKLOG #60) */
@@ -10401,11 +10402,44 @@ static bool rec_import(void) {
  * list/preview state machine, not a static display. */
 enum { RECPAGE_SUMMARY, RECPAGE_TEAMS, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
 
-/* The opponent line for a record (B561). Names come from the user's own ROM when it can be
- * read (a later step fills trainer_a/b); none -> "Trainer #n". noinline: its 56 B line buffer
- * belongs to the caller, nothing else is held. */
+/* Facility trainer names for a record's opponents, read from the user's own Emerald ROM (B561).
+ * `id` < 0 = no name wanted. One noinline frame: the 520 B script window lives only here. */
+static __attribute__((noinline)) void rec_ftr_read(const RomCtx* rc, int ida, int idb, char na[ROM_FTRAINER_NAME], char nb[ROM_FTRAINER_NAME]) {
+  RomScriptWin w; memset(&w, 0, sizeof w);
+  if (rc->kind != ROM_EMERALD || !rom_ftrainer_table_ok(rc)) return;   /* no ROM, wrong build, failed check: no name */
+  if (ida >= 0 && !rom_ftrainer_name(rc, &w, ida, na)) na[0] = 0;
+  if (idb >= 0 && !rom_ftrainer_name(rc, &w, idb, nb)) nb[0] = 0;
+}
+
+/* Opens the fused ROM when present, else the registered Emerald file through a local FIL
+ * (pattern: g3x_fetch_other). Called when a record page opens, after an import and once per
+ * file preview, never per key; with no Frontier-table opponent it touches no ROM at all. */
+static __attribute__((noinline)) void rec_ftr_names(const uint8_t* sec4k, const G3RecordInfo* ri, char na[ROM_FTRAINER_NAME], char nb[ROM_FTRAINER_NAME]) {
+  G3RecordOpp a, b; int ida = -1, idb = -1;
+  na[0] = 0; nb[0] = 0;
+  if (g3_record_opponent(sec4k, ri, 0, &a) && a.kind == G3_OPP_TRAINER && a.number < ROM_FTRAINER_COUNT) ida = a.number;
+  if (g3_record_opponent(sec4k, ri, 1, &b) && b.kind == G3_OPP_TRAINER && b.number < ROM_FTRAINER_COUNT) idb = b.number;
+  if (ida < 0 && idb < 0) return;
+  RomCtx rc; uint32_t sz = 0;
+  if (fused_rom_present(&sz) && rom_open(&rc, fused_rom_read, 0, sz) && rc.kind == ROM_EMERALD) {
+    rec_ftr_read(&rc, ida, idb, na, nb);
+    return;
+  }
+  const char* path = app_rom_path(PK_EMERALD);
+  if (!path || !path[0]) return;
+  FIL fil; memset(&fil, 0, sizeof fil);
+  if (f_open(&fil, path, FA_READ) != FR_OK) return;
+  FSIZE_t fsz = f_size(&fil);
+  sz = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
+  if (rom_open(&rc, g3x_fatfs_read, &fil, sz)) rec_ftr_read(&rc, ida, idb, na, nb);
+  f_close(&fil);
+}
+
+/* The opponent line for a record (B561): "Single vs LIZBETH", or "Single vs Trainer #70" when no name came through. */
 static __attribute__((noinline)) void rec_opp_text(const uint8_t* sec4k, const G3RecordInfo* ri, char out[56]) {
-  g3_record_opponent_line(sec4k, ri, NULL, NULL, out);
+  char na[ROM_FTRAINER_NAME], nb[ROM_FTRAINER_NAME];
+  rec_ftr_names(sec4k, ri, na, nb);
+  g3_record_opponent_line(sec4k, ri, na, nb, out);
 }
 
 /* The record's own summary: facility/level, who recorded it, seed + opponent (+ a
