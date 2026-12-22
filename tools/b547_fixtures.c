@@ -12,6 +12,10 @@
  *   b547_fixtures entry-g3 <tpl.pds> <key-hex16> <outdir> <NN> <orig80.bin>
  *       ONE G3_HOME entry (state NONE, claimed 0) with orig80 from the file, appended to chunk NN (0 = the primary;
  *       the file is created when absent, else extended).
+ *   b547_fixtures stale    <tpl.pds> <key-hex16> <outdir> <NN> <rec80.bin>
+ *       ONE NATIVE_HOME / CLAIMED / ABROAD_G3 entry appended to chunk NN whose identity fields (species_written, otid16,
+ *       nick_written) are decoded from the 80-byte Gen-3 PC record in the file: the file key matches no PC mon, the identity
+ *       matches exactly that mon = the "stale key" row the Transfers screen offers RE-KEY on (L2c).
  *   b547_fixtures parcel   <n> <out.pdp>
  *       items.pdp with n valid entries (Potion, ITEMDST_G3BAG), n 0..16.
  * Self-check: every output re-reads through gbsc_count / xr_chunk_parse / ip_parse; one line per file.
@@ -27,6 +31,8 @@
 #include "gen3_to_gb.h"
 #include "xfer_rec.h"
 #include "xfer_chain.h"
+#include "gen3_mon.h"
+#include "data_tables.h"
 
 /* stubs the product links from elsewhere (pdna_main.c / rumble) */
 bool app_can_edit(void) { return true; }
@@ -134,8 +140,8 @@ static int cmd_fill(int g3, int argc, char** argv) {
   return 0;
 }
 
-static int cmd_entry_g3(int argc, char** argv) {
-  if (argc != 7) { fprintf(stderr, "usage: entry-g3 <tpl.pds> <key> <outdir> <NN> <orig80.bin>\n"); return 2; }
+static int cmd_entry_g3(int stale, int argc, char** argv) {
+  if (argc != 7) { fprintf(stderr, "usage: %s <tpl.pds> <key> <outdir> <NN> <%s>\n", stale ? "stale" : "entry-g3", stale ? "rec80.bin" : "orig80.bin"); return 2; }
   uint64_t key; GbscEntry e;
   if (parse_key(argv[3], &key) || load_template(argv[2], &e)) return 1;
   unsigned nn = (unsigned)strtoul(argv[5], NULL, 16);
@@ -149,8 +155,17 @@ static int cmd_entry_g3(int argc, char** argv) {
   static uint8_t cur[GBSC_FILE_MAX];
   if (slurp(path, cur, sizeof cur, &len) == 0 && gbsc_count(cur, len) >= 0 && gbsc_file_key(cur, len) == key) memcpy(g_out, cur, len);
   else len = (uint32_t)gbsc_init(g_out, key);
-  memcpy(e.original80, o80, 80);
-  e.kind = XR_KIND_G3_HOME; e.state = XR_STATE_NONE; e.claimed = 0; e.direction = XR_DIR_ABROAD_GB;
+  if (stale) {
+    PkMon m;
+    if (!pk_decode_mon(o80, false, &m)) { fprintf(stderr, "%s: not a decodable Gen-3 box record\n", argv[6]); return 1; }
+    e.species_written = (uint16_t)pk_national_no(m.species);
+    e.otid16 = (uint16_t)(m.otId & 0xFFFFu);
+    memcpy(e.nick_written, o80 + 0x08, 10);
+    e.kind = XR_KIND_NATIVE_HOME; e.state = XR_STATE_CLAIMED; e.claimed = 1; e.direction = XR_DIR_ABROAD_G3;
+  } else {
+    memcpy(e.original80, o80, 80);
+    e.kind = XR_KIND_G3_HOME; e.state = XR_STATE_NONE; e.claimed = 0; e.direction = XR_DIR_ABROAD_GB;
+  }
   if (gbsc_add(g_out, &len, sizeof g_out, &e) < 0) { fprintf(stderr, "gbsc_add failed (file full?)\n"); return 1; }
   int cnt = gbsc_count(g_out, len);
   if (spit(path, g_out, len) || verify_file(path, key, nn, cnt)) return 1;
@@ -178,8 +193,9 @@ static int cmd_parcel(int argc, char** argv) {
 int main(int argc, char** argv) {
   if (argc >= 2 && strcmp(argv[1], "fill") == 0) return cmd_fill(0, argc, argv);
   if (argc >= 2 && strcmp(argv[1], "fill-g3") == 0) return cmd_fill(1, argc, argv);
-  if (argc >= 2 && strcmp(argv[1], "entry-g3") == 0) return cmd_entry_g3(argc, argv);
+  if (argc >= 2 && strcmp(argv[1], "entry-g3") == 0) return cmd_entry_g3(0, argc, argv);
+  if (argc >= 2 && strcmp(argv[1], "stale") == 0) return cmd_entry_g3(1, argc, argv);
   if (argc >= 2 && strcmp(argv[1], "parcel") == 0) return cmd_parcel(argc, argv);
-  fprintf(stderr, "usage: %s {fill|fill-g3|entry-g3|parcel} ...\n", argv[0]);
+  fprintf(stderr, "usage: %s {fill|fill-g3|entry-g3|stale|parcel} ...\n", argv[0]);
   return 2;
 }

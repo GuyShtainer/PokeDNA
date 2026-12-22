@@ -10,10 +10,11 @@ shot_listing, open_transfers, pc_first_key). One subcommand per scenario.
   fix       build tools/b547_fixtures.c, run each command once into --out/fixtures/ (the self-check lines print)
   c         (c) parcel cap: items.pdp with 16 entries; the item menu's Gen-3 Bag row refuses (frame c_parcel_full)
   n1 n2 r b  L2b: native 9th send, plain 9th drop, load-reconcile reads more/, the "More records not shown." footer
+  k1 k2 k3  L2c: RE-KEY on a chunk row, on a stranded chunk, refused onto a target with only .01 (the Transfers buttons)
   d         (d) PC-sourced send: Emerald PC box 1 slot 1 -> Bank -> Red (frames d1-d3 + CHECKs); the check-side mutant
             (compare against PC box 1 slot 2) must FAIL
 
-usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b} --vehicle X.gba --elf X.elf [--out DIR]
+usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b|k1|k2|k3} --vehicle X.gba --elf X.elf [--out DIR]
 Run with plain python3 (PIL; not -I). Every check is a line `CHECK ok|FAIL <what>`. Exit 0 only when every check holds.
 States: each screen a run reaches is saved into states/xfer-cap/ (PDNA_STATES_DIR overrides the library root)."""
 from __future__ import annotations
@@ -587,7 +588,200 @@ def scn_b(env: "b.Env", args) -> None:
     b.check(not rig.s.any_claim_failed, "10 x 7 rows: footer 'More records not shown.' shown")
 
 
-SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b}
+# ---------------------------------------------------------------------------------------------------------------
+# L2c: RE-KEY ("Re-link record") on a chunk row (K1), on a stranded chunk (K2), refused onto a target with only .01 (K3)
+# ---------------------------------------------------------------------------------------------------------------
+KA = "1A2B3C4D5E6F7081"        # the stale file key: matches no PC mon (the key of PC box 1 slot 1 is new_key, read from the save)
+STALE_TXT = "not linked"
+FAILED_TXT = "SOME NOT APPLIED"
+
+
+def card_snapshot(img: Path, prefix: str = XFER) -> dict:
+    """{path: sha1} of every ledger file (.pds, also under more/) on the card image."""
+    out = subprocess.run([str(b.gs._vsd_img_bin()), "list", str(img)], capture_output=True, text=True).stdout
+    snap = {}
+    for ln in out.splitlines():
+        f = ln.split()
+        if f and f[0].startswith(prefix + "/") and f[0].lower().endswith(".pds"):
+            snap[f[0]] = sha(b.fat_get_lfn(img, f[0]))
+    return snap
+
+
+def chain_entries(img: Path, key: str) -> list:
+    """Every entry (kind, state, claimed, orig80) of the chain <key>: primary, then more/<key>.NN.pds in order (absent files skipped)."""
+    out = []
+    for path in [f"{XFER}/{key}.pds"] + [f"{MORE}/{key}.{nn:02X}.pds" for nn in range(1, 4)]:
+        try:
+            out += ledger_entries(b.fat_get_lfn(img, path))
+        except FileNotFoundError:
+            pass
+    return out
+
+
+def k_setup(env, args, name: str, build) -> tuple:
+    """Common set-up: fixtures exe, the native template, the stale record's PC mon. build(exe, fx, tpl_path, key_new, rec_path, outdir) fills outdir."""
+    exe = build_fixtures(env.work)
+    fx = Path(args.out).parent / "fixtures"
+    _, tpl = n1_template(env, fx)
+    tpl_path = fx / "tpl_n1.pds"
+    tpl_path.write_bytes(tpl)
+    sav = (env.roms / "Emerald.sav").read_bytes()
+    rec1, _item, sl, _cnt = pc_box1_slot(sav, 0)
+    new_key = b.pc_first_key(sav, sl)
+    rec_path = fx / "k_pc_b1s1.bin"
+    rec_path.write_bytes(rec1)
+    outdir = fx / name
+    if outdir.exists():
+        shutil.rmtree(outdir)
+    build(exe, fx, tpl_path, new_key, rec_path, outdir)
+    print(f"  {name}: stale key {KA}, the PC box 1 slot 1 mon's own key (the RE-KEY target) {new_key}")
+    return new_key, outdir
+
+
+def k_open_row(env, rig, tag: str) -> int:
+    """Gen 3 session -> Transfers; returns the index of the 'not linked' row (read from the frame), the cursor still on row 0."""
+    rig.key("B", 300); rig.quiet()                     # first-run ROM prompt
+    rig.key("START", 200); rig.quiet()
+    for _ in range(18):
+        rig.key("DOWN", 30)
+    rig.quiet()
+    rig.key("A", 300)
+    rig.quiet(idle=400, cap=1500000)
+    env.shot(rig, f"{tag}_list", f"{tag}: Transfers list before any choice, the stale row says '{STALE_TXT}'", claim=[STALE_TXT])
+    hit = row_hit(rig, STALE_TXT)
+    idx = round((hit[1] - 18) / 13) if hit else -1
+    print(f"  {tag}: '{STALE_TXT}' at y={hit[1] if hit else None} -> row index {idx}")
+    return idx
+
+
+def k_rekey_buttons(env, rig, tag: str, idx: int, expect_fail: bool) -> None:
+    """DOWN to the row, A (action popup), A on its first entry (Re-link record), START, A (confirm): the real buttons of RE-KEY -> apply."""
+    for _ in range(idx):
+        rig.key("DOWN", 40)
+    rig.quiet()
+    env.shot(rig, f"{tag}_selected", f"{tag}: cursor on the '{STALE_TXT}' row")
+    rig.key("A", 200); rig.quiet()
+    env.shot(rig, f"{tag}_popup", f"{tag}: the ACTION popup on that row, first entry 'Re-link record'", claim=["Re-link record"])
+    rig.key("A", 200); rig.quiet()                     # the first entry = RE-KEY (the only action the row allows)
+    env.shot(rig, f"{tag}_chosen", f"{tag}: Re-link record chosen (row shown as pending)")
+    rig.key("START", 300); rig.quiet()
+    env.shot(rig, f"{tag}_confirm", f"{tag}: APPLY CHANGES? 1 changes, 0 deletes", claim=["APPLY CHANGES?"])
+    rig.key("A", 300)
+    rig.quiet(idle=400, cap=3000000)                   # apply, then the re-walk
+    if expect_fail:
+        env.shot(rig, f"{tag}_after_apply", f"{tag}: the apply ended", claim=[FAILED_TXT, "1 of 1 failed"])
+    else:
+        env.shot(rig, f"{tag}_after_apply", f"{tag}: the apply ended", absent=[FAILED_TXT, "failed"])
+
+
+def k_log(env, n0: int, key_pat: str = "") -> list:
+    log = [ln for ln in env.lines[n0:] if "reconcile" in ln or "xfer_chain" in ln or "rekey" in ln.lower()]
+    for ln in log:
+        print("  LOG", ln)
+    return log
+
+
+def scn_k1(env: "b.Env", args) -> None:
+    def build(exe, fx, tpl, new_key, rec, outdir):
+        run_fx(exe, "fill", tpl, KA, outdir, 8)                  # primary: 8 native entries
+        run_fx(exe, "stale", tpl, KA, outdir, "01", rec)         # more/KA.01: the one stale-key entry
+    new_key, outdir = k_setup(env, args, "k1_card", build)
+    img = env.image("k1_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    snap0 = card_snapshot(img)
+    ents0 = chain_entries(img, KA)
+    b.check(len(ents0) == 9 and set(snap0) == {f"{XFER}/{KA}.pds", f"{MORE}/{KA}.01.pds"},
+            f"K1 card before: chain {KA} = primary + .01, 9 entries ({len(ents0)}); files {sorted(snap0)}")
+    n0 = len(env.lines)
+    rig = env.boot(img, "k1_", None)
+    idx = k_open_row(env, rig, "k1")
+    b.check(idx >= 0, "K1: the 'not linked' row is on the list (the entry in .01 reads as a stale key)")
+    save_state(rig, "k1-rekey-chunk-row", "Fresh Emerald boot, TRANSFERS list: chain of 9 (8 in the primary + 1 stale-key entry in more/<K>.01), the row says 'not linked'; cursor on row 1",
+               "tpl_n1 (the app's own ledger from Bank box 1 slot 0 TO GAME) -> fixtures fill K 8 + stale K 01 <PC box 1 slot 1 record> (K = " + KA + "), config anim=0; "
+               "vehicle (delta-artless + regsd patch), B, START, DOWN x18, A", env.fused)
+    k_rekey_buttons(env, rig, "k1", idx, expect_fail=False)
+    log = k_log(env, n0)
+    rig.s.vsd_flush()
+    snap1 = card_snapshot(img)
+    ents1 = chain_entries(img, new_key)
+    print("  card files after:", sorted(snap1))
+    b.check(set(snap1) == {f"{XFER}/{new_key}.pds", f"{MORE}/{new_key}.01.pds"}, f"K1: after RE-KEY the card holds exactly {new_key}.pds + more/{new_key}.01.pds, old files gone: {sorted(snap1)}")
+    b.check(len(ents1) == 9 and ents1 == ents0, f"K1: count {len(ents1)} == 9 and every entry (kind/state/claimed/orig80) equals the one before")
+    b.check(any("apply" in ln and "rekeyed=1" in ln and "failed=0" in ln for ln in log), "K1: log 'reconcile: apply ... rekeyed=1 ... failed=0'")
+    img2 = env.work / "k1_after.img"
+    shutil.copyfile(img, img2)
+    rig2 = env.boot(img2, "k1t_", None)
+    open_transfers_l(env, rig2, "k1_transfers_after", "K1: Transfers on a fresh boot after the RE-KEY: the 9 entries are listed under the new key; no 'not linked' row left",
+                      claim=["TRANSFER RECORDS"], absent=[STALE_TXT])
+
+
+def scn_k2(env: "b.Env", args) -> None:
+    def build(exe, fx, tpl, new_key, rec, outdir):
+        run_fx(exe, "stale", tpl, KA, outdir, "01", rec)         # ONLY more/KA.01.pds: the primary is not there
+    new_key, outdir = k_setup(env, args, "k2_card", build)
+    img = env.image("k2_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    snap0 = card_snapshot(img)
+    ents0 = chain_entries(img, KA)
+    b.check(set(snap0) == {f"{MORE}/{KA}.01.pds"} and len(ents0) == 1, f"K2 card before: only more/{KA}.01.pds, 1 entry: {sorted(snap0)}")
+    n0 = len(env.lines)
+    rig = env.boot(img, "k2_", None)
+    idx = k_open_row(env, rig, "k2")
+    b.check(idx >= 0, "K2: the stranded chunk's entry is listed as 'not linked'")
+    if idx < 0:
+        return
+    k_rekey_buttons(env, rig, "k2", idx, expect_fail=False)
+    log = k_log(env, n0)
+    rig.s.vsd_flush()
+    snap1 = card_snapshot(img)
+    ents1 = chain_entries(img, new_key)
+    print("  card files after:", sorted(snap1))
+    b.check(f"{MORE}/{new_key}.01.pds" in snap1 and not any(KA.lower() in p.lower() for p in snap1),
+            f"K2: the entry now lives in more/{new_key}.01.pds, nothing is left under the old key: {sorted(snap1)}")
+    b.check(len(ents1) == 1 and ents1 == ents0, "K2: the one entry survived unchanged (kind/state/claimed/orig80)")
+    b.check(any("apply" in ln and "rekeyed=1" in ln and "failed=0" in ln for ln in log), "K2: log 'reconcile: apply ... rekeyed=1 ... failed=0'")
+    img2 = env.work / "k2_after.img"
+    shutil.copyfile(img, img2)
+    rig2 = env.boot(img2, "k2t_", None)
+    open_transfers_l(env, rig2, "k2_transfers_after", "K2: Transfers on a fresh boot after the RE-KEY: the surviving entry is listed (restorable), not 'not linked'",
+                      claim=["TRANSFER RECORDS", "restorable"], absent=[STALE_TXT])
+
+
+def scn_k3(env: "b.Env", args) -> None:
+    def build(exe, fx, tpl, new_key, rec, outdir):
+        run_fx(exe, "fill", tpl, KA, outdir, 8)
+        run_fx(exe, "stale", tpl, KA, outdir, "01", rec)         # the whole source chain
+        tgt = fx / "k3_target"
+        if tgt.exists():
+            shutil.rmtree(tgt)
+        run_fx(exe, "fill", tpl, new_key, tgt, 9)                # target chain K': primary + .01 ...
+        (tgt / f"{new_key}.pds").unlink()                        # ... of which only more/K'.01.pds stays on the card
+        for pth in tgt.rglob("*.pds"):
+            dst = outdir / pth.relative_to(tgt)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(pth, dst)
+    new_key, outdir = k_setup(env, args, "k3_card", build)
+    img = env.image("k3_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    snap0 = card_snapshot(img)
+    want = {f"{XFER}/{KA}.pds", f"{MORE}/{KA}.01.pds", f"{MORE}/{new_key}.01.pds"}
+    b.check(set(snap0) == want, f"K3 card before: source chain whole + target with only .01: {sorted(snap0)}")
+    n0 = len(env.lines)
+    rig = env.boot(img, "k3_", None)
+    idx = k_open_row(env, rig, "k3")
+    b.check(idx >= 0, "K3: the 'not linked' row is on the list")
+    if idx < 0:
+        return
+    k_rekey_buttons(env, rig, "k3", idx, expect_fail=True)
+    save_state(rig, "k3-rekey-refused", "Fresh Emerald boot, TRANSFERS: RE-KEY onto a key that has only more/<K'>.01.pds was refused; the 'SOME NOT APPLIED / 1 of 1 failed' notice is on screen",
+               "fixtures: fill K 8 + stale K 01 (K = " + KA + ") plus fill K' 9 with the primary K'.pds removed (K' = the PC box 1 slot 1 mon's own key), config anim=0; "
+               "vehicle, B, START, DOWN x18, A, DOWN to the 'not linked' row, A, A, START, A", env.fused)
+    log = k_log(env, n0)
+    rig.s.vsd_flush()
+    snap1 = card_snapshot(img)
+    b.check(snap1 == snap0, f"K3: every ledger file byte-identical after the refusal ({len(snap1)}/{len(snap0)} files, same names and sha1)")
+    b.check(any("apply" in ln and "rekeyed=0" in ln and "failed=1" in ln for ln in log), "K3: log 'reconcile: apply ... rekeyed=0 ... failed=1'")
+    b.check(any("not surely absent" in ln for ln in log), "K3: log 'xfer_chain: rekey: the new key's files are not surely absent'")
+
+
+SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b, "k1": scn_k1, "k2": scn_k2, "k3": scn_k3}
 
 
 def main() -> int:
