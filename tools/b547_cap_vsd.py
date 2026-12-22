@@ -852,7 +852,7 @@ def scn_k6(env: "b.Env", args) -> None:
         return
     k_rekey_buttons(env, rig, "k6", idx, expect_fail="dup")
     save_state(rig, "k6-rekey-refused-dup", "Fresh Emerald boot, TRANSFERS: RE-KEY onto a key that already has a different primary was refused (NOT RE-LINKED box dismissed); the 'SOME NOT APPLIED / 1 of 1 failed' notice is on screen",
-               "fixtures: fill K 8 + stale K 01 (K = " + KA + ") plus fill K' 3 (the foreign primary; K' = the PC box 1 slot 1 mon's own key), config anim=0; "
+               "fixtures: fill K 8 + stale K 01 (K = " + KA + ") plus fill-g3 K' 3 280 (the foreign primary; K' = the PC box 1 slot 1 mon's own key), config anim=0; "
                "vehicle, B, START, DOWN x18, A, DOWN to the 'not linked' row, A, A, START, A, A", env.fused)
     log = k_log(env, n0)
     rig.s.vsd_flush()
