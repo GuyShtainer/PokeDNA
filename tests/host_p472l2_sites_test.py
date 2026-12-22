@@ -66,9 +66,15 @@ if not re.search(r"static const uint8_t\* g_ro_leg_block;\s*static int\s+g_ro_le
 mf = norm(func(main, "bool app_mon_menu("))
 i = mf.find("g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;")
 j = mf.find("bool ro_changed = app_mon_menu_readonly(rec, is_party, &m0, false);")
+if j < 0: j = mf.find("bool ro_changed = app_mon_menu_readonly(rec, is_party, &m0, RO_M_MON);")   # B562: the menu takes a mode
 k = mf.find("g_ro_leg_block = 0; return ro_changed;")
 if not (0 <= i < j < k): fails.append("app_mon_menu: context is not set, then the read-only call, then cleared (in that order)")
-if mf.count("g_ro_leg_block = ") != 2: fails.append("app_mon_menu: g_ro_leg_block is assigned somewhere other than the set/clear pair")
+# B562: two more callers hand the box over the same way (a glitch cell; a read-only cart's Game Boy cell)
+for set_, call in (("g_ro_leg_block = block; g_ro_leg_box = box; g_ro_leg_slot = slot;", "RO_M_GLITCH);"),
+                   ("g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;", "RO_M_LOOK);")):
+    if not re.search(re.escape(set_) + r" \(void\)app_mon_menu_readonly\(rec, is_party, &m0, " + re.escape(call) + r" g_ro_leg_block = 0;", mf):
+        fails.append("app_mon_menu: %s not set, called, cleared" % call[:-2])
+if mf.count("g_ro_leg_block = ") != 6: fails.append("app_mon_menu: g_ro_leg_block is assigned somewhere other than the three set/clear pairs")
 rl = norm(main[main.index("case RO_LEGAL:"):main.index("case RO_G3ORIG:")])
 if "int cap = (g_ro_leg_block && !ro_native) ? app_gb_block_capacity(g_ro_leg_block) : 0;" not in rl: fails.append("RO_LEGAL: cap is not guarded by context, non-native, app_gb_block_capacity")
 if "if (cap > 0) (void)pdna_legality_show_box_n(m0, g_ro_leg_block, g_ro_leg_box, g_ro_leg_slot, cap); else pdna_legality_show(m0);" not in rl: fails.append("RO_LEGAL: not show_box_n(cap) else the single report")

@@ -190,7 +190,7 @@ def check_a_refuses_blocked(box_text: str) -> list[str]:
         return ["pdna_box.c: pdna_box() function body not found"]
     m = re.search(r"else\s+if\s*\(\s*k\s*&\s*KEY_A\s*\)\s*\{"
                   r"[\s\S]{0,700}?cur\s*>=\s*cap[\s\S]{0,400}?PDNA_BOX_NO_SLOT"
-                  r"[\s\S]{0,1100}?app_mon_menu\s*\(", body)
+                  r"[\s\S]{0,1300}?app_mon_menu\s*\(", body)   # B562: the menu's open test grew one line
     if not m:
         return ["pdna_box.c: the plain grid's KEY_A handler no longer refuses a "
                 "blocked cell (`cur >= cap`) with PDNA_BOX_NO_SLOT before reaching "

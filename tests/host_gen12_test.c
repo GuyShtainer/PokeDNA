@@ -934,6 +934,7 @@ static void part4_boxsource(GbfGame game, uint32_t rtc_tail) {
   }
 
   /* ---- contents: every planted mon is findable, refusals included ---- */
+  int nglitch = 0;   /* B562: cells the Game Boy source says hold a record that cannot be drawn */
   for (int b = -1; b < nb_real; b++) {
     int n = 0; const GbfMon* r = gbf_roster(game, b, &n);
     if (!r) continue;
@@ -941,11 +942,17 @@ static void part4_boxsource(GbfGame game, uint32_t rtc_tail) {
     uint8_t* rp = s.records(box);
     if (!rp) { CHECK(false, "box %d did not page in", box); continue; }
 
+    int filled = 0;   /* B562: what the grid counts -- drawable or glitch */
     for (int i = 0; i < n; i++) {
       const uint8_t* rec = rp + (size_t)i * 80;
       PkMon pm;
       bool occ = pk_decode_mon(rec, false, &pm);
       uint8_t reason = pdna_gen12_slot_reason(&m, i);
+      bool gl = pdna_gen12_cell_glitch(rec);
+      CHECK_EQ(gl, reason == GB12_ERR_SPECIES, "B562: box %d slot %d glitch predicate (%s)", box, i, r[i].why);
+      if (gl) { nglitch++; CHECK(!occ, "B562: box %d slot %d glitch cell has no display record", box, i);
+                CHECK(!pdna_gen12_cell_glitch(rec + 1), "B562: an address inside a record is not a cell"); }
+      if (occ || gl) filled++;
       const char* veto = pdna_gen12_why_locked(rec);
       /* P460 4320: the GB session's own item lookup returns the save's Gen-2 held item (Gen 1: 0). */
       if (reason != GB12_ERR_SPECIES && reason != GB12_ERR_EMPTY)
@@ -987,14 +994,19 @@ static void part4_boxsource(GbfGame game, uint32_t rtc_tail) {
       }
     }
 
+    CHECK_EQ(filled, n, "B562: box %d counts every listed record, glitch ones included", box);
+
     /* Everything past the box's occupancy is an empty cell, all the way to 30 (a GB
      * box holds 20 and the Gen-3 grid draws 30). */
     for (int sl = n; sl < 30; sl++) {
       PkMon pm;
       CHECK(!pk_decode_mon(rp + (size_t)sl * 80, false, &pm),
             "box %d slot %d must read as empty", box, sl);
+      CHECK(!pdna_gen12_cell_glitch(rp + (size_t)sl * 80), "B562: box %d slot %d: an empty cell is not glitch", box, sl);
     }
   }
+  CHECK(nglitch > 0, "B562: the fixture plants at least one glitch species (%d)", nglitch);
+  CHECK(!pdna_gen12_cell_glitch(g_img), "B562: an address outside the record buffer is not a cell");
 
   /* A box index the source does not expose must not page anything in. */
   CHECK(pdna_gen12_page(&m, s.nboxes) == 0, "a box past the last one is refused");
@@ -1002,6 +1014,7 @@ static void part4_boxsource(GbfGame game, uint32_t rtc_tail) {
 
   pdna_gen12_source(0);                     /* unmount */
   CHECK(pdna_gen12_why_locked(recs + 4) == 0, "no veto once unmounted");
+  CHECK(!pdna_gen12_cell_glitch(recs + 4), "B562: nothing is glitch once unmounted");
 }
 
 /* Files that are not GB saves must be refused with a REASON, not misparsed. */
@@ -1140,6 +1153,31 @@ static void part8_unknown_rolls_back(void) {
   CHECK(!gb_unknown_rolls_back(0), "F2: a NULL tag does not roll back");
 }
 
+/* B562: Gen 2 species byte 0 (dex 0) in a listed slot is a glitch cell; the fixture's own rows cover dex 252. */
+static void part9_gen2_dex0(void) {
+  static const uint32_t off[14] = { 0x4000u, 0x4450u, 0x48A0u, 0x4CF0u, 0x5140u, 0x5590u, 0x59E0u,
+                                    0x6000u, 0x6450u, 0x68A0u, 0x6CF0u, 0x7140u, 0x7590u, 0x79E0u };
+  static uint8_t recs[GB12_RECS_BYTES], stage[GB12_STAGE_BYTES];
+  Gb12Mount m;
+  const char* why = 0;
+  int box = -1, n = 0;
+  uint32_t len = gbf_build_ex(GBF_GS, g_img, 0, growth_shipped);
+  for (int b = 0; b < 14 && box < 0; b++) {
+    const GbfMon* r = gbf_roster(GBF_GS, b, &n);
+    if (r && n > 0 && !(r[0].flags & GBF_F_REFUSE) && b != gbf_current_box(GBF_GS)) box = b;
+  }
+  CHECK(box >= 0, "B562: a stored Gen-2 box whose first mon is normal");
+  if (box < 0) return;
+  g_img[off[box] + 1] = 0;          /* the species list */
+  g_img[off[box] + 22] = 0;         /* record 0's species byte */
+  MemFile f = { g_img, len, 0 };
+  CHECK(pdna_gen12_mount(&m, mem_read, &f, len, recs, stage, 3, &why), "mount: %s", why ? why : "?");
+  BoxSource s = pdna_gen12_source(&m);
+  uint8_t* rp = s.records(box);
+  CHECK(rp && pdna_gen12_cell_glitch(rp), "B562: Gen-2 species 0 is a glitch cell (box %d)", box);
+  pdna_gen12_source(0);
+}
+
 int main(void) {
   printf("== gen 1/2 import: synthetic saves + conversion ==\n");
   part0_oracles();
@@ -1156,6 +1194,7 @@ int main(void) {
   part6_unown_dv_for_letter();
   part7_loss_item_text();
   part8_unknown_rolls_back();
+  part9_gen2_dex0();
 
   printf("\n%s: %d checks, %d failure(s)\n", g_fail ? "FAIL" : "OK", g_checks, g_fail);
   return g_fail ? 1 : 0;

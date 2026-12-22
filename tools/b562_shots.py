@@ -14,16 +14,17 @@ Frames: 01 a Red Pokemon (LEGAL, footer without RNG or "A origin") | 02-03 its S
 Pokemon, with one edited and two clean native cells written into the box buffer in RAM (PLANTED for this shot: the delta
 vehicle has no SD card).
 
-`--owed` shoots only frames 20-25, for the screens the run above never reaches:
+`--owed` shoots only the screens the run above never reaches:
 
     PDNA_STATES_DIR=<dir> python3 tools/b562_shots.py --owed IMGDIR OUTDIR [SHEET.png]
 
 IMGDIR needs Red.gba, Yellow.gba and Emerald.gba
 (tools/fuse_gb.py, tools/fuse_sav.py). Frames: 20 Yellow box Pikachu | 21 Red party Pokemon, 21b the party
-sweep | 22 A on a box cell with editing refused (the Game Boy summary opens, no cell menu), 22b START there (STAGED: a delta image has no card, so app_can_edit() is made false by
-setting g_vinfo.game_loads_other in RAM; a cart without write support returns the same false) | 23 one native Bank
-cell's own screen (planted) | 24 Red box 1 sweep with a glitch species in slot 2 and, in a later slot 5, a level byte
-that does not fit its EXP (both PLANTED in the RAM save image) | 25 the glitch Pokemon's own screen, opened from that sweep.
+sweep | 22-22c editing refused (STAGED: a delta image has no card, so app_can_edit() is made false by setting
+g_vinfo.game_loads_other in RAM; a cart without write support returns the same false): the menu, VIEW, LEGALITY, R sweep;
+an empty cell does nothing | 23 one native Bank cell's own screen (planted) | 30-36 a glitch species in slot 2 of a box
+filled to 20 (PLANTED in the RAM save image; slot 5 also gets a level byte that does not fit its EXP): grid, menu,
+refused drop, LEGALITY, sweep. The RAM save is compared byte for byte around them.
 """
 from __future__ import annotations
 
@@ -86,6 +87,12 @@ def plant_native_cells(e: gb_shots.Session) -> None:
         poke(e, buf + 4 + slot * 80, cell)
 
 
+def save_bytes(s: gb_shots.Session) -> bytes:
+    """The whole Gen-1/2 save image in RAM (32 KiB)."""
+    a = symbol("g_save")
+    return bytes(s.core.memory.u8[a + i] for i in range(0x8000))
+
+
 def open_legality(s: gb_shots.Session) -> None:
     """A on the cursor's Pokemon -> cell menu -> LEGALITY (row 2 in a Red or Yellow box)."""
     s.tap("A", settle=BIG)
@@ -119,17 +126,31 @@ def owed(core_mod, image_mod, img_dir: Path, out: Path) -> list:
 
     ro = boot("Red.gba", "red", "ro_")
     poke(ro, symbol("g_vinfo") + 0x15, b"\x01")        # game_loads_other: app_can_edit() reads it
-    ro.tap("A", settle=BIG * 2)                        # no cell menu here: A opens the Game Boy summary
-    view = ro.shot("22-readonly-view", "A on a box cell with editing refused")
-    frames.append((view, "22 read-only: A on a cell"))
-    ro.tap("A", settle=BIG * 2)                        # the summary's edit key: must change nothing
-    again = ro.shot("22z-readonly-view-a", "the same screen after A", allow_same=True)
-    if Path(again).read_bytes() != Path(view).read_bytes():
-        raise SystemExit("22: A inside the read-only summary changed the screen")
-    Path(again).unlink()
+    before = save_bytes(ro)
+    ro.tap("A", settle=BIG * 2)
+    frames.append((ro.shot("22-readonly-menu", "A on a box cell with editing refused"), "22 read-only: A on a cell"))
+    ro.tap("A", settle=BIG * 2)                        # row 1: VIEW
+    frames.append((ro.shot("22a-readonly-view", "VIEW: the Game Boy summary"), "22a read-only: VIEW"))
     ro.tap("B", settle=BIG)
-    ro.tap("START", settle=BIG)
-    frames.append((ro.shot("22b-readonly-start", "START on the box with editing refused"), "22b read-only: START"))
+    ro.tap("A", settle=BIG * 2)
+    ro.tap("DOWN", settle=60)
+    ro.tap("A", settle=BIG * 3)                        # row 2: LEGALITY
+    frames.append((ro.shot("22b-readonly-legality", "LEGALITY with editing refused"), "22b read-only: LEGALITY"))
+    ro.tap("R", settle=BIG * 3)
+    frames.append((ro.shot("22c-readonly-sweep", "R: the box sweep"), "22c read-only: R sweep"))
+    ro.tap("B", settle=BIG)
+    ro.tap("B", settle=BIG)
+    if save_bytes(ro) != before:
+        raise SystemExit("22: the RAM save changed on the read-only path")
+    ye = boot("Yellow.gba", "yellow", "roe_")          # the current box, BOX12, is empty
+    poke(ye, symbol("g_vinfo") + 0x15, b"\x01")
+    empty = ye.shot("22y-empty", "an empty cell", allow_same=True)
+    ye.tap("A", settle=BIG * 2)
+    again = ye.shot("22z-empty-a", "the same after A", allow_same=True)
+    if Path(again).read_bytes() != Path(empty).read_bytes():
+        raise SystemExit("22: A on an empty read-only cell changed the screen")
+    Path(again).unlink()
+    Path(empty).unlink()
 
     b = bank3_open(core_mod, image_mod, img_dir, out, "bankcell_")
     plant_native_cells(b)
@@ -141,19 +162,48 @@ def owed(core_mod, image_mod, img_dir: Path, out: Path) -> list:
     frames.append((b.shot("23-bank-cell-legality", "that native cell's own screen"), "23 native cell screen"))
 
     g = boot("Red.gba", "red", "glitch_")
-    box = symbol("g_save") + 0x30C0                    # current box: count, 21 species, 20 x 33-byte records
+    box = symbol("g_save") + 0x30C0                    # current box: count, 21 species, 20 x 33-byte records, OT, nicks
     rec = lambda slot: box + 22 + 33 * slot
+    peek = lambda addr, n: bytes(g.core.memory.u8[addr + i] for i in range(n))
+    for slot in range(peek(box, 1)[0], 20):            # fill the box to 20/20 with copies of slot 1
+        poke(g, box + 1 + slot, peek(box + 1, 1))
+        poke(g, rec(slot), peek(rec(0), 33))
+        for names in (682, 902):
+            poke(g, box + names + 11 * slot, peek(box + names, 11))
+    poke(g, box, bytes([20]))
+    poke(g, box + 21, b"\xff")
     poke(g, box + 1 + 1, b"\x1f")                     # slot 2: species list byte ...
     poke(g, rec(1), b"\x1f")                          # ... and record byte = 0x1F, no Pokedex entry
     poke(g, rec(4) + 3, b"\x32")                      # slot 5: level byte 50, its EXP says 100
     g.tap("R", settle=600)
     g.tap("L", settle=600)                             # reload BOX1 from the planted bytes
-    open_legality(g)                                   # slot 1's screen, then sweep
-    g.tap("R", settle=BIG * 2)
-    frames.append((g.shot("24-glitch-sweep", "sweep with a glitch species and a later level edit"), "24 sweep with glitch"))
-    g.tap("DOWN", settle=60)                           # worst first: the ILLEGAL slot 5 sorts above the glitch
+    g.tap("RIGHT", settle=BIG)
+    frames.append((g.shot("30-glitch-grid", "cursor on the glitch cell of a 20/20 box"), "30 glitch cell, 20/20"))
+    before = save_bytes(g)
     g.tap("A", settle=BIG * 2)
-    frames.append((g.shot("25-glitch-legality", "the glitch Pokemon's own screen"), "25 glitch screen"))
+    frames.append((g.shot("31-glitch-menu", "A on the glitch cell"), "31 its menu"))
+    g.tap("DOWN", settle=60)                           # CANCEL
+    g.tap("A", settle=BIG * 2)
+    g.tap("SEL", settle=60)                         # MOVE mode
+    g.tap("LEFT", settle=60)
+    g.tap("A", settle=BIG)                             # pick up slot 1
+    g.tap("RIGHT", settle=BIG)
+    g.tap("A", settle=BIG * 2)                         # drop it on the glitch
+    frames.append((g.shot("33-glitch-drop", "a drop onto the glitch cell"), "33 drop refused"))
+    g.tap("A", settle=BIG)
+    g.tap("B", settle=BIG)                             # put it back
+    g.tap("B", settle=BIG * 4)                         # leave MOVE mode; the box repaints
+    frames.append((g.shot("34-after-drop", "after the refused drop"), "34 after: box unchanged"))
+    if save_bytes(g) != before:
+        raise SystemExit("glitch: the RAM save changed after the menu and the refused drop")
+    print("glitch: RAM save byte-identical after the menu and the refused drop (%d bytes)" % len(before))
+    g.tap("A", settle=BIG * 2)                         # the cursor is still on the glitch cell: its menu
+    g.tap("A", settle=BIG * 3)                         # row 1: LEGALITY
+    frames.append((g.shot("35-glitch-legality", "LEGALITY opened from the glitch cell's menu"), "35 glitch screen"))
+    g.tap("R", settle=BIG * 3)
+    frames.append((g.shot("36-glitch-sweep", "sweep from the glitch cell"), "36 sweep with the glitch name"))
+    if save_bytes(g) != before:
+        raise SystemExit("glitch: the RAM save changed after LEGALITY and the sweep")
     return frames
 
 
