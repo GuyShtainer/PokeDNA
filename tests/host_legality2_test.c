@@ -288,7 +288,10 @@ static void negatives(void) {
       printf("       [%s] %-8s %s\n", pk2_cat_name(R.row[i].cat), pk2_sev_name(R.row[i].sev), R.row[i].text);
     g_fail++;
   }
-  CHECK(R.grade == PK2_LEGAL, "clean built mon grades LEGAL");
+  /* B560 A1: this unit links no hook module, so the moves/encounter/evolution families are
+   * absent: the honest grade is CANNOT TELL, with no suspect and no invalid row. */
+  CHECK(R.grade == PK2_CANNOT_TELL, "clean built mon, no hook modules, grades CANNOT TELL");
+  CHECK(R.n_suspect == 0 && R.n_invalid == 0, "clean built mon has no SUSPECT and no INVALID row");
   /* This translation unit links NONE of the hook modules, so every family that runs by
    * default must report itself absent. PK2_HOOK_EVO joined the list when the evolution
    * rule landed (source/evolutions.h). */
@@ -472,7 +475,9 @@ static void negatives(void) {
   want_absent(CHK, "Mew/Deoxys lacks the event flag", "Mew with the flag");
   fix_new(&x, 1, 5); x.e.sub[3][11] = 0x80;
   want(CHK, "Event/fateful flag is set", PK2_INFO, "fateful on a normal species");
-  CHECK((R = fix_check(&x)).grade == PK2_LEGAL, "an INFO row still grades LEGAL");
+  R = fix_check(&x);
+  CHECK(R.grade == PK2_CANNOT_TELL && R.n_suspect == 0 && R.n_invalid == 0,
+        "an INFO row is no accusation (CANNOT TELL here: no hook modules linked)");
 
   fix_new(&x, 1, 5); x.e.sub[3][0] = 0x05;                /* strain 0, 5 days left */
   want(CHK, "Pokerus days but no strain", PK2_INVALID, "pokerus w/o strain");

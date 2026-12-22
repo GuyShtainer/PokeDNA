@@ -430,7 +430,9 @@ static void negatives(void) {
       want_no_row(&R, "Met at L", "a Devon-Scope KECLEON is not accused of its met level");
       want_no_row(&R, "Not found wild", "...nor of its met place");
       g_checks++;
-      if (R.grade != PK2_LEGAL) {
+      /* B560 A1: the origin of a script-placed species is UNKNOWN until B2, so CANNOT TELL; the
+       * rule is no SUSPECT and no INVALID row. */
+      if (R.n_suspect != 0 || R.n_invalid != 0) {
         printf("  !! FAIL: a legitimately caught KECLEON graded %s\n", pk2_grade_name(R.grade));
         dump(&R);
         g_fail++;
@@ -502,7 +504,7 @@ static void negatives(void) {
     CHECK(R.pidiv_ran == 1, "the PIDIV hook reports that it ran");
     want_like(&R, "Method 1, seed 0x00C0FFEE", PK2_INFO, PK2_CAT_PID, "PIDIV match");
     CHECK(R.pidiv_method == 1 && R.pidiv_seed == seed, "PIDIV method/seed reach the report");
-    CHECK(R.grade == PK2_LEGAL, "an INFO PIDIV row leaves the mon LEGAL");
+    CHECK(R.n_suspect == 0 && R.n_invalid == 0, "an INFO PIDIV row leaves no SUSPECT and no INVALID row");
 
     /* Break the correlation: same PID, perfect IVs — the editor's fingerprint. */
     for (int i = 0; i < PK_NSTATS; i++) em_set_iv(&p.e, i, 31);
@@ -772,7 +774,9 @@ static void built_met_location(void) {
   CHECK(R.grade == PK2_ILLEGAL, "F6 an impossible created moveset grades ILLEGAL");
   R = as_before(&x, SP_BULBASAUR, 5, 3, MV_SYNTHESIS);
   want_no_row(&R, "SYNTHESIS", "F6 control: at the old stamp 255 the moveset went unflagged");
-  CHECK(R.grade == PK2_LEGAL, "F6 control: the old stamp graded that same mon LEGAL");
+  /* B560 A1: the old stamp 255 is met 0xFF, an event marker: no accusation, but grey. */
+  CHECK(R.grade == PK2_CANNOT_TELL && R.n_suspect == 0 && R.n_invalid == 0,
+        "F6 control: the old stamp graded that same mon CANNOT TELL, no accusation");
 }
 
 /* ---- (A) the pre-evolution table ------------------------------------------- */

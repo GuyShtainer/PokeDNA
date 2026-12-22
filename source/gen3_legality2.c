@@ -167,6 +167,10 @@ __attribute__((weak)) void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2
   (void)m; (void)f; (void)R;
 }
 
+/* A build without the avail module cannot say a line cannot breed: false, so the moves hook
+ * treats the line as one that can (the grey event-egg row, never a new accusation). */
+__attribute__((weak)) bool pk2_cannot_breed(uint16_t species) { (void)species; return false; }
+
 /* ---- small helpers -------------------------------------------------------- */
 
 /* Visible length of a Gen-3 name field: glyphs before the 0xFF terminator.
