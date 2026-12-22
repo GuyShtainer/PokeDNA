@@ -805,6 +805,8 @@ int main(void) {
 
   PF(PDNA_GBCREATE_FULL_TITLE, 28, 184);   /* #398: the defensive full-box refusal gb_create_hook keeps */
   PF(PDNA_GBCREATE_FULL_L1,    28, 184);
+  PF(PDNA_GB_GLITCH_PANEL_L1,  4, PDNA_BOX_PANEL_LABEL_W);
+  PF(PDNA_GB_GLITCH_PANEL_L2,  4, PDNA_BOX_PANEL_LABEL_W);
   PF(PDNA_GB_GLITCH_DROP_L1,   28, 184);   /* B562: the refused drop onto a glitch record */
   PF(PDNA_GB_GLITCH_DROP_L2,   28, 184);
 

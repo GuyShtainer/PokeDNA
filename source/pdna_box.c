@@ -587,7 +587,8 @@ static void draw_left(const PkMon* p) {
   draw_checker(5, 15, 66, 66, RGB15(23, 23, 25), RGB15(28, 28, 30));
   m3_frame(4, 14, 71, 81, UI_BORDER);
   if (p && (p->nameFlags & BOXF_GLITCH)) {                      /* B562 */
-    ui_ptext_fit(4, 96, PDNA_BOX_PANEL_LABEL_W, UI_TEXT, pdna_gen12_block_reason(GB12_ERR_SPECIES));
+    ui_ptext_fit(4, 96, PDNA_BOX_PANEL_LABEL_W, UI_TEXT, PDNA_GB_GLITCH_PANEL_L1);   /* one line cuts the words */
+    ui_ptext_fit(4, 106, PDNA_BOX_PANEL_LABEL_W, UI_TEXT, PDNA_GB_GLITCH_PANEL_L2);
     return;
   }
   if (p && (p->nameFlags & (BOXF_BAD | BOXF_DMG))) {           /* P471 A: a Bad Egg / damaged slot is named, never "(empty)" or a garbage species */
