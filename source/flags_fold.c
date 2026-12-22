@@ -45,8 +45,20 @@ bool ff_in_section(const NamedFlag* nf, int r, const char* title) {
   return false;
 }
 
+static bool ends_with(const char* s, const char* tail) {
+  size_t n = strlen(s), m = strlen(tail);
+  return n >= m && strcmp(s + n - m, tail) == 0;
+}
+
 const char* ff_legend_confirm(const char* name, bool on) {
-  if (name && strncmp(name, "Regi doors", 10) == 0)
+  if (!name) name = "";
+  if (strncmp(name, "Regi doors", 10) == 0)
     return on ? "Opens the ruins without the puzzle." : "Closes the ruins. Redo the puzzle.";
-  return on ? "It may never appear in this game." : "It may come back: a second one.";
+  if (ends_with(name, " TV news seen"))      /* RS 0xFF: the TV news was shown; a League win offers it again when clear */
+    return on ? "The TV news will not run again." : "A League win runs the TV news again.";
+  if (ends_with(name, " caught"))            /* the map script hides it itself */
+    return on ? "It will not appear any more." : "It can come back: a second one.";
+  if (ends_with(name, " away"))              /* the Hall of Fame script clears these */
+    return on ? "It stays away until a League win." : "It can come back.";
+  return on ? "If it is gone, it stays gone." : "It can come back, even if caught.";
 }

@@ -215,15 +215,15 @@ static void test_many_groups_clamped(void) {
 typedef struct { uint16_t num; const char* name; } LegRow;
 static const LegRow kLegE[] = {
   {0x1BF,"Groudon defeated"},{0x1BE,"Kyogre defeated"},{0x1BB,"Regirock defeated"},{0x1BC,"Regice defeated"},
-  {0x1BD,"Registeel defeated"},{0x1C0,"Rayquaza defeated"},{0x1C6,"Sudowoodo defeated"},{0x1C7,"Mew defeated"},
-  {0x1C8,"Latias/Latios defeated"},{0x1AC,"Deoxys defeated"},{0x1DC,"Ho-Oh defeated"},{0x1DD,"Lugia defeated"},
+  {0x1BD,"Registeel defeated"},{0x1C0,"Rayquaza defeated"},{0x1C6,"Sudowoodo defeated"},{0x1C7,"Mew went away"},
+  {0x1C8,"Latias/Latios went away"},{0x1AC,"Deoxys went away"},{0x1DC,"Ho-Oh went away"},{0x1DD,"Lugia went away"},
   {0x91,"Lugia caught"},{0x92,"Ho-Oh caught"},{0x1C9,"Latias/Latios caught"},{0x1CA,"Mew caught"},
   {0x1AD,"Deoxys caught"},{0xE4,"Regi doors opened"} };
 static const LegRow kLegF[] = {
   {0x2BC,"Mewtwo fought"},{0x2BD,"Moltres fought"},{0x2BE,"Articuno fought"},{0x2BF,"Zapdos fought"},
-  {0x2D0,"Electrode 1 fought"},{0x2D1,"Electrode 2 fought"},{0x2E4,"Deoxys fought"},{0x2F2,"Lugia fought"},
-  {0x2F3,"Ho-Oh fought"},{0x2F5,"Lugia flew away"},{0x2F6,"Ho-Oh flew away"},{0x2F7,"Deoxys flew away"} };
-static const LegRow kLegR[] = { {0xE4,"Regi doors opened"},{0xFF,"Latios/Latias roaming"} };
+  {0x2D0,"Electrode 1 fought"},{0x2D1,"Electrode 2 fought"},{0x2E4,"Deoxys caught"},{0x2F2,"Lugia caught"},
+  {0x2F3,"Ho-Oh caught"},{0x2F5,"Lugia flew away"},{0x2F6,"Ho-Oh flew away"},{0x2F7,"Deoxys flew away"} };
+static const LegRow kLegR[] = { {0xE4,"Regi doors opened"},{0xFF,"Latios/Latias TV news seen"} };
 
 static void check_legends(const char* label, PkGame g, const LegRow* want, int n) {
   const NamedFlag* nf; int nc = pk_named_flags(g, &nf);
@@ -278,10 +278,14 @@ static void test_legend_words(void) {
   printf("\n== ff_legend_confirm: the four sentences ==\n");
   expect_true("Regi on", strcmp(ff_legend_confirm("Regi doors opened", true), "Opens the ruins without the puzzle.") == 0);
   expect_true("Regi off", strcmp(ff_legend_confirm("Regi doors opened", false), "Closes the ruins. Redo the puzzle.") == 0);
-  expect_true("other on", strcmp(ff_legend_confirm("Mew defeated", true), "It may never appear in this game.") == 0);
-  expect_true("other off", strcmp(ff_legend_confirm("Mew defeated", false), "It may come back: a second one.") == 0);
-  expect_true("Latios/Latias roaming takes the other words",
-              strcmp(ff_legend_confirm("Latios/Latias roaming", true), "It may never appear in this game.") == 0);
+  expect_true("Groudon defeated true", strcmp(ff_legend_confirm("Groudon defeated", true), "If it is gone, it stays gone.") == 0);
+  expect_true("Groudon defeated false", strcmp(ff_legend_confirm("Groudon defeated", false), "It can come back, even if caught.") == 0);
+  expect_true("Lugia caught true", strcmp(ff_legend_confirm("Lugia caught", true), "It will not appear any more.") == 0);
+  expect_true("Lugia caught false", strcmp(ff_legend_confirm("Lugia caught", false), "It can come back: a second one.") == 0);
+  expect_true("Lugia flew away true", strcmp(ff_legend_confirm("Lugia flew away", true), "It stays away until a League win.") == 0);
+  expect_true("Mew went away false", strcmp(ff_legend_confirm("Mew went away", false), "It can come back.") == 0);
+  expect_true("Latios/Latias TV news seen true", strcmp(ff_legend_confirm("Latios/Latias TV news seen", true), "The TV news will not run again.") == 0);
+  expect_true("Latios/Latias TV news seen false", strcmp(ff_legend_confirm("Latios/Latias TV news seen", false), "A League win runs the TV news again.") == 0);
   expect_true("NULL name never returns NULL", ff_legend_confirm(0, true) != 0);
 }
 
