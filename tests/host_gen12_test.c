@@ -1178,6 +1178,52 @@ static void part9_gen2_dex0(void) {
   pdna_gen12_source(0);
 }
 
+/* B563: a listed record that decodes to species 0 with level, EXP and first move all zero is still occupied (mid-box
+ * and last in the box). Gen 1: internal index 31 (no dex number). Gen 2: species byte 0. */
+static void part10_blank_glitch(GbfGame game) {
+  static uint8_t recs[GB12_RECS_BYTES], stage[GB12_STAGE_BYTES];
+  const bool g1 = game == GBF_RBY;
+  Gb12Mount m;
+  const char* why = 0;
+  int box = -1, n = 0;
+  uint32_t len = gbf_build_ex(game, g_img, 0, growth_shipped);
+  for (int b = 0; b < (g1 ? 12 : 14) && box < 0; b++) {
+    const GbfMon* r = gbf_roster(game, b, &n);
+    if (r && n >= 3 && b != gbf_current_box(game)) box = b;
+  }
+  CHECK(box >= 0, "B563: a stored box with three records");
+  if (box < 0) return;
+  (void)gbf_roster(game, box, &n);
+  MemFile f = { g_img, len, 0 };
+  CHECK(pdna_gen12_mount(&m, mem_read, &f, len, recs, stage, 3, &why), "mount: %s", why ? why : "?");
+  const uint32_t off = g1 ? gen1_list_offset(&m.g1, box) : g2_list_offset(&m.g2, box, m.current_box);
+  const int at[2] = { 1, n - 1 };
+  for (int k = 0; k < 2; k++) {
+    uint8_t* rec = g_img + off + 22 + at[k] * (g1 ? 33 : 32);
+    g_img[off + 1 + at[k]] = g1 ? 31 : 0;                    /* the species list */
+    rec[0] = g1 ? 31 : 0;                                    /* the record's species byte */
+    if (g1) { rec[3] = 0; memset(rec + 0x08, 0, 4); memset(rec + 0x0E, 0, 3); }
+    else    { rec[31] = 0; memset(rec + 2, 0, 4); memset(rec + 8, 0, 3); }
+  }
+  CHECK(pdna_gen12_mount(&m, mem_read, &f, len, recs, stage, 3, &why), "remount: %s", why ? why : "?");
+  BoxSource s = pdna_gen12_source(&m);
+  uint8_t* rp = s.records(box);
+  CHECK(rp != 0, "B563: box %d pages in", box);
+  for (int k = 0; rp && k < 2; k++) {
+    int sl = at[k], listed = 0;
+    CHECK(pdna_gen12_cell_glitch(rp + (size_t)sl * 80), "B563: gen %d slot %d is a glitch cell, not empty", g1 ? 1 : 2, sl);
+    CHECK_EQ(pdna_gen12_slot_reason(&m, sl), GB12_ERR_SPECIES, "B563: gen %d slot %d reason", g1 ? 1 : 2, sl);
+    for (int i = 0; i < m.nreport; i++)
+      if (m.report[i].box == box && m.report[i].slot == sl) listed = m.report[i].reason == GB12_ERR_SPECIES;
+    CHECK(listed, "B563: gen %d slot %d is reported as a glitch", g1 ? 1 : 2, sl);
+  }
+  for (int sl = n; rp && sl < 30; sl++) {
+    CHECK(!pdna_gen12_cell_glitch(rp + (size_t)sl * 80), "B563: slot %d past the count is not glitch", sl);
+    CHECK_EQ(pdna_gen12_slot_reason(&m, sl), GB12_ERR_EMPTY, "B563: slot %d past the count stays empty", sl);
+  }
+  pdna_gen12_source(0);
+}
+
 int main(void) {
   printf("== gen 1/2 import: synthetic saves + conversion ==\n");
   part0_oracles();
@@ -1195,6 +1241,9 @@ int main(void) {
   part7_loss_item_text();
   part8_unknown_rolls_back();
   part9_gen2_dex0();
+  part10_blank_glitch(GBF_RBY);
+  part10_blank_glitch(GBF_GS);
+  part10_blank_glitch(GBF_CRYSTAL);
 
   printf("\n%s: %d checks, %d failure(s)\n", g_fail ? "FAIL" : "OK", g_checks, g_fail);
   return g_fail ? 1 : 0;

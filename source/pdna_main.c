@@ -6372,6 +6372,7 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
         case RO_LEGAL: { app_gb_legal_open(rec);   /* B562: reads the GB box before the screen is on the stack */
                          if (ro_native) { pdna_legality_show_cell(m0, rec); return false; }
                          int cap = (g_ro_leg_block && !ro_native) ? app_gb_block_capacity(g_ro_leg_block) : 0;
+                         if (!cap && g_ro_leg_block && mode == RO_M_LOOK && !g_src_ops) cap = G3_IN_BOX;   /* B563: a Gen-3 box sweeps its 30, as A_LEGAL does */
                          if (cap > 0) (void)pdna_legality_show_box_n(m0, g_ro_leg_block, g_ro_leg_box, g_ro_leg_slot, cap);
                          else pdna_legality_show(m0);
                          return false; }
@@ -6607,16 +6608,12 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
      * decode for a native cell too -- the same G-H2 fix RO_VIEW/app_box_browse
      * already apply elsewhere in this file. */
     if (native) { gb_native_summary_open(rec, /*allow_edit*/false, 0); return false; }
-    /* B562: a read-only cart's GB cell offers VIEW / LEGALITY / CANCEL (RO_M_LOOK builds no other row, so no hook
-     * that writes or fills the clipboard is reachable); R sweeps as in the g_src_ro branch. Empty: nothing. */
-    if (g_src_ops && g_src_ops->view) {
-      if (!occupied) return false;
-      g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;
-      (void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);
-      g_ro_leg_block = 0;
-      return false;
-    }
-    if (occupied) { uint8_t d[100]; int card = 0; pdna_inspect(rec, is_party, false, d, 0, &card); }
+    /* B562 + B563: a read-only cart's cell, Game Boy or Gen 3, offers VIEW / LEGALITY / CANCEL (RO_M_LOOK builds no
+     * other row, so no hook that writes or fills the clipboard is reachable); R sweeps the box. Empty: nothing. */
+    if (!occupied) return false;
+    g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;
+    (void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);
+    g_ro_leg_block = 0;
     return false;
   }
 
