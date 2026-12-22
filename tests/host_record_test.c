@@ -27,6 +27,16 @@ static uint32_t load(const char* path) {
   return n;
 }
 
+/* Built sectors: copy the fixture sector, change fields at struct offsets, redo the byte-sum. */
+static uint8_t g_sec[G3_SECTOR_SIZE];
+static void put16(uint8_t* sec, uint32_t off, uint16_t v) { sec[4 + off] = (uint8_t)v; sec[5 + off] = (uint8_t)(v >> 8); }
+static void put32(uint8_t* sec, uint32_t off, uint32_t v) { put16(sec, off, (uint16_t)v); put16(sec, off + 2, (uint16_t)(v >> 16)); }
+static void fixsum(uint8_t* sec) {
+  uint32_t s = 0;
+  for (uint32_t i = 0; i < 3964; i++) s += sec[4 + i];
+  put32(sec, 3964, s);
+}
+
 int main(void) {
   /* Check required fixtures first */
   const char* emerald_fixture = "tests/fixtures/POKEMON_EMER_BPEE00.sav";
@@ -97,6 +107,19 @@ int main(void) {
   G3RecordInfo rn;
   CHECK(!g3_record_scan_sector(NULL, &rn), "scan_sector: NULL blob refuses");
   CHECK(!rn.present, "scan_sector: NULL blob leaves *out zeroed");
+
+  /* ---- step 1: a multiplayer id above 3 is refused with a zeroed result ---- */
+  {
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    G3RecordInfo x;
+    put16(g_sec, 1274, 3); fixsum(g_sec);
+    CHECK(g3_record_scan_sector(g_sec, &x) && x.present && x.multiplayer_id == 3, "mpid 3 accepted");
+    put16(g_sec, 1274, 4); fixsum(g_sec);
+    CHECK(!g3_record_scan_sector(g_sec, &x), "mpid 4 refused");
+    CHECK(!x.present && x.rng_seed == 0 && x.battle_flags == 0 && x.names[0][0] == 0, "mpid 4: result zeroed");
+    put16(g_sec, 1274, 0xFFFF); fixsum(g_sec);
+    CHECK(!g3_record_scan_sector(g_sec, &x) && !x.present && x.rng_seed == 0, "mpid 0xFFFF refused and zeroed");
+  }
 
   /* ---- Ruby fixture: must have NO record ---- */
   const char* ruby_fixture = "tests/fixtures/POKEMON_RUBY_AXVE02.sav";

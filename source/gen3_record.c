@@ -48,6 +48,10 @@ bool g3_record_scan_sector(const uint8_t* sec4k, G3RecordInfo* out) {
   out->opponent_b   = rd16(r + RO_OPP_B);
   out->partner_id   = rd16(r + RO_PARTNER);
   out->multiplayer_id = rd16(r + RO_MPID);
+  if (out->multiplayer_id > 3) {   /* indexes the four-entry name/gender arrays: a corrupt record is refused */
+    memset(out, 0, sizeof *out);
+    return false;
+  }
   out->lvl_mode     = r[RO_LVLMODE];
   out->facility     = r[RO_FACILITY];
 
