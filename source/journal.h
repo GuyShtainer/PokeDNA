@@ -256,6 +256,9 @@ typedef struct Jrn {
                         * mature ring always keeps its tail header live; a torn exFAT entry set that hides live segments makes the
                         * visible free slots read stale (release note) */
   uint8_t      pend[JRN_PEND_CAP];
+  struct { uint32_t seq; uint16_t seg, off; } pos[8];   /* B305: where recently passed STEP records sit (seq 0 = empty). A HINT only: jrn_i_locate
+                                                         * re-reads and re-checks the header before it trusts one. jrn_open's memset empties it. */
+  uint8_t      pos_w;                                   /* the next slot a new seq takes (round-robin) */
 } Jrn;
 
 /* Parsed record header (also what find/scan hand back). */

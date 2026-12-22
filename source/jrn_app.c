@@ -1454,7 +1454,9 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
     if (t == target) { dir = -1; break; }
     rc = jrn_find(&s_j, t, &rec);
     if (rc == JRN_E_IO) { ja_event("history jump: a read fault in the direction probe, the jump is refused", rc); return rc; }   /* #326: a fault is NOT "not an ancestor" -- that would jump the wrong way; nothing moved */
-    if (rc != 0) break;                                      /* unlocatable (compacted / malformed): not an ancestor -> redo */
+    /* unlocatable (compacted / malformed): not an ancestor -> redo. But a parent's seq is always LOWER than its child's, so a lower target can never
+     * be a redo: refuse. A damaged record between would otherwise send the jump the wrong way (B305: History lists rows found behind it). */
+    if (rc != 0) { if (target && target < jrn_cursor(&s_j)) return rc; break; }
     t = rec.parent;
   }
   rc = 0;
