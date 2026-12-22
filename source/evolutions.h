@@ -29,7 +29,9 @@
  * pk_evo_min_level() is the EVOLUTION floor: walk the chain from the base form, raising
  * the floor at every level-gated method and leaving it alone at every stone / trade /
  * friendship / beauty one. That is the number a *builder* wants — "create a Charizard"
- * must mean at least L36 — and it is what Guy asked for in those words.
+ * must mean at least L36 — and it is what Guy asked for in those words. An earlier stage
+ * caught below its own floor counts at its wild level (a Poliwrath from a wild L20
+ * Poliwhirl can be L20).
  *
  * pk_evo_floor() is the CHECKER floor, and it is deliberately lower, because the
  * evolution floor on its own is NOT a legality rule. The retail wild tables place
@@ -95,7 +97,7 @@ const PkEvoLink* pk_evo_row(int i);
 int pk_evo_list(uint16_t species, const PkEvoLink** out);
 
 /* The EVOLUTION floor: lowest level a Pokemon of this species can have reached by
- * evolving, walking from the base form. 1 = nothing about its evolution stage
+ * evolving, walking from the base form (an earlier stage counts at its wild level if lower). 1 = nothing about its evolution stage
  * constrains it. PK_EVO_NO_DATA for an out-of-range species or an unlinked table.
  * This is the builder's number ("a Charizard must be at least L36"). */
 int pk_evo_min_level(uint16_t species);
