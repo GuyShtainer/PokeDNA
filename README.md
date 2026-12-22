@@ -286,6 +286,10 @@ next to your saves and run it.
   (and, optionally, a ROM) into the image for emulator use.
 - **Nintendo 3DS:** `open_agb_firm` loads it; the same no-SD caveat applies.
 
+**First start.** On a writable card (Omega DE) with no game ROM registered, PokeDNA asks once whether to
+add your game ROMs. `A` opens *Settings > Game ROM*; `B` goes on without. It works without them; your own
+ROMs add the real sprites, icons, wallpapers and item text. Highly recommended, never required.
+
 ## Building
 
 Requires devkitPro `gba-dev` (libtonc), or Docker. A fresh clone cannot build as-is: the name and
@@ -340,7 +344,9 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does
   not know. A pick in "Where is it from?" never changes the word and is not saved. Not every subtle case a trade checker
   covers is checked yet.
-- History shows the current branch only; undo and redo take about a second each in the emulator.
+- Game Boy Pokémon get their own legitimacy check; when it cannot tell, `A` offers a short list of where they might
+  be from.
+- History shows the current branch only.
 - Without a ROM the art-free screens are text and chips; that is by design.
 
 See **[CHANGELOG.md](CHANGELOG.md)** for what landed when, and **[ROADMAP.md](ROADMAP.md)** for
@@ -354,13 +360,16 @@ the backlog.
   conversion and editing here is original C, written from scratch. PokeDNA drew inspiration from
   [PKHeX](https://github.com/kwsch/PKHeX) — the idea of a friendly save viewer/editor — but none of
   PKHeX's code was used or ported. The reverse-engineered *facts* it relies on (struct offsets, RAM
-  maps, flag numbers, script opcodes) are cited in the source to the
-  [pret decompilations](https://github.com/pret) as reference; no decompilation code is included.
-- **What ships in the binary:** species, item, move, ability and location *name* tables and
-  event-flag names (short identifiers), factual game-mechanics tables (base stats, level-up
-  learnsets, egg groups, Gen-3 wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data,
-  in-game trade rows as numbers only), the tool's own font and stand-in
-  graphics, and the vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
+  maps, flag numbers, map numbers, script opcodes) were learned from or checked against the
+  [pret decompilations](https://github.com/pret), cited in the source as reference, and the event-flag
+  labels are short names made from pret's constant names; no decompilation code is included. The Game Boy
+  legitimacy numbers for Pokémon Blue and Silver come from those decompilations and were not compared with a cartridge.
+- **What ships in the binary:** species, item, move, ability and location *name* tables and event-flag names
+  (short identifiers), factual game-mechanics tables (base stats, level-up learnsets, egg groups, Gen-3
+  wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data, in-game trade rows
+  as numbers only, Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest
+  levels, evolution, catch-rate and trade numbers), the tool's own font and stand-in graphics, and the
+  vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
   dialogue, maps — all of that is read from your own cartridge dumps at run time and never stored.
 - **Your saves and your ROMs stay yours.** PokeDNA reads them off your own card, transiently, and
   copies nothing anywhere except the optional art cache under `/PokeDNA/art/` on that same card.
@@ -370,8 +379,8 @@ the backlog.
 
 ## Trademarks / disclaimer
 
-Pokémon, Nintendo GameCube, Game Boy, Game Boy Advance and all related names are trademarks of Nintendo, Creatures
-Inc. and GAME FREAK Inc. **PokeDNA is an unofficial, non-commercial, fan-made tool and is not
+Pokémon, Nintendo GameCube, Virtual Console, Game Boy, Game Boy Advance and all related names are trademarks of
+Nintendo, Creatures Inc. and GAME FREAK Inc. **PokeDNA is an unofficial, non-commercial, fan-made tool and is not
 affiliated with, endorsed by, or supported by any of them.** You supply your own save files and
 your own copies of the games. Editing save data can corrupt it — keep backups and proceed at your
 own risk.
