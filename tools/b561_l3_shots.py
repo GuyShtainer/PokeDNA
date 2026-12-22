@@ -123,7 +123,7 @@ def group_shots(core_mod, image_mod, vehicle: Path, out: Path) -> bool:
                           "'X caught', 'Regi doors opened' are further down)")
     r2.s.tap("DOWN", settle=SET)
     r2.s.tap("A", settle=BIG); r2.s.run(30)
-    r2.shot("03_confirm_defeated", "A on 'Groudon defeated' (on a defeated row): 'If it is gone, it stays gone.' "
+    r2.shot("03_confirm_defeated", "A on 'Groudon defeated' (on a defeated row): 'It can come back, even if caught.' "
                                    "in the question box, no CAUTION box; B keeps the flag")
     ps.atomic_write(ps.state_path("flags-names", "emerald-legends-confirm"), bytes(r2.s.core.save_raw_state()))
     ps.write_map_row("flags-names", {
