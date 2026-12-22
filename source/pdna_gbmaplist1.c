@@ -336,7 +336,7 @@ static int g1l_rel_text(void* vc, int list, int k, const char** lines, int cap) 
   if (nl <= 0 || nl > (int)GBREL1_LINES) return 0;
   for (int i = 0; i < nl; i++) lines[i] = c->rel->line[i];
   c->nrel = sum.n; c->rel_list = (int16_t)list; c->rel_k = (int16_t)k;
-  return g1l_rowflag(c, r) && sum.tog_on ? -nl : nl;   /* negative = all or nothing: the event without its hidden person freezes the map */
+  return g1l_rowflag(c, r) && sum.tog_on ? -nl : nl;   /* negative = all or nothing: B on this box opens the "ONLY THIS ONE?" box (B556); its A flips the own flag alone (the people stay hidden, the game can freeze), its B writes nothing */
 }
 /* B548f2-F4: what the row's STORY TRAINER warning may name: bit 0 = a badge changes, bit 1 = a gym state changes; -1 = not known (no walk: the old words). */
 static int g1l_rel_peek(void* vc, int list, int k) {

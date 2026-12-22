@@ -3,7 +3,7 @@
 """B548-C ui sites pin: the RELATED FLAGS ask, the write that follows it, the carve, the map side and Oak's caption.
 
 Pins (source text, comments stripped):
-  * ml_switch asks (ml_rel_ask) BEFORE the own flip; B (rel_take(false)) on a one-way offer lets the own flip run, on an all-or-nothing offer (a hidden person comes back, B548f3) it cancels; the dialog's prompt is REL_YES;
+  * ml_switch asks (ml_rel_ask) BEFORE the own flip; B (rel_take(false)) on a one-way offer lets the own flip run, on an all-or-nothing offer (a hidden person comes back, B548f3) B opens the second box ONLY THIS ONE? (B556): its A flips the own flag alone, its B cancels; the dialog's prompt is REL_YES;
   * g1l_flip applies the related flags only for the offer's own row (list and k match) and only after the own flip + mask bit;
     a failed apply puts the own bit and its mask bit back; every exit clears the offer;
   * the Gen-1 lists carve the related-flags scratch below the touched mask without overlapping it, and hand the layout what is left;
@@ -54,10 +54,17 @@ def main():
     check(0 <= sw.find("ml_rel_ask(ops, ctx, list, k, env)") < sw.find("if (!ops->flip(ctx, list, k))"),
           "(U1) ml_switch asks the related flags BEFORE the own flip")
     check(sw.find("ml_rel_ask(") > sw.find("PDNA_ML_DLG_SURE_T"), "the ask comes after the GIFT_MON second confirm")
-    check("ops->rel_take(ctx, a)" in ask and "const bool a = ml_ask(&d, env, ctx);" in ask and "ops->rel_take(ctx, false)" in ask and "return a || !must;" in ask and "ops->flip" not in ask,
-          "(U2) B passes all = false; the ask itself never flips or cancels")
+    check("ops->rel_take(ctx, a)" in ask and "const bool a = ml_ask(&d, env, ctx);" in ask and "ops->rel_take(ctx, false)" in ask and "if (a || !must) return true; d.title = PDNA_ML_DLG_REL_T3;" in ask and "return ml_ask(&d, env, ctx);" in ask
+          and ask.count("ops->rel_take(") == 2 and "ops->rel_take(ctx, true)" not in ask and "ops->flip" not in ask,
+          "(U2) B passes all = false; the second box (B556) is only reached by B on an all-or-nothing offer and takes no rel_take(true); the ask never flips")
     check("d.title = must ? PDNA_ML_DLG_REL_T2 : PDNA_ML_DLG_REL_T; d.yesno = true;" in ask and "!ops->rel_text || !ops->rel_take" in ask, "the ask needs both ops; the title is REL_T and it is yes/no")
     check("PDNA_ML_DLG_REL_T)) return PDNA_ML_DLG_REL_YES;" in squash(body("ml_dlg_yes", ml)) and "PDNA_ML_DLG_REL_T2)) return PDNA_ML_DLG_REL_ALL;" in squash(body("ml_dlg_yes", ml)), "the prompt line for REL_T is REL_YES, REL_T2 is REL_ALL (B548f3)")
+    check("PDNA_ML_DLG_REL_T3)) return PDNA_ML_DLG_REL_T3_YES;" in squash(body("ml_dlg_yes", ml)), "(B556) the second box's prompt is REL_T3_YES, on both dialog routes (both call ml_dlg_yes)")
+    for nm, val in (("PDNA_ML_DLG_REL_ALL", "A all   B not all"), ("PDNA_ML_DLG_REL_T3", "ONLY THIS ONE?"), ("PDNA_ML_DLG_REL_T3_1", "The people stay hidden."),
+                    ("PDNA_ML_DLG_REL_T3_2", "The game can freeze there."), ("PDNA_ML_DLG_REL_T3_YES", "A only this one   B cancel")):
+        mm = re.search(r'#define ' + nm + r'\s+"([^"]*)"', layout)
+        check(mm is not None and mm.group(1) == val and len(val) <= 28, f"(B556) {nm} reads exactly {val!r}, <= 28 glyphs")
+    check("PDNA_ML_DLG_REL_T3_1" in ask and "PDNA_ML_DLG_REL_T3_2" in ask and "d.nl = 2;" in ask, "(B556) the second box has the two lines")
 
     fl = squash(body("g1l_flip_rel", gl))
     fi = squash(body("g1l_flip", gl))
@@ -112,6 +119,10 @@ MUT = {
                           "  if (!ops->flip(ctx, list, k)) { snd_deny(); return false; }\n  (void)ml_rel_ask(ops, ctx, list, k, env);"),
     "U2-B-passes-all": ("pdna_maplist.c", "if (d.nl == 0) { ops->rel_take(ctx, false); return true; }", "if (d.nl == 0) { ops->rel_take(ctx, true); return true; }"),
     "U2b-B-passes-all": ("pdna_maplist.c", "ops->rel_take(ctx, a);", "ops->rel_take(ctx, true);"),
+    "B556-box1-B-cancels": ("pdna_maplist.c", "if (a || !must) return true;", "if (a) return true;\n  if (must) return false;\n  if (!must) return true;"),
+    "B556-box2-B-flips": ("pdna_maplist.c", "  return ml_ask(&d, env, ctx);                      /* A: rel_take", "  (void)ml_ask(&d, env, ctx); return true;           /* A: rel_take"),
+    "B556-box2-A-takes-all": ("pdna_maplist.c", "  return ml_ask(&d, env, ctx);                      /* A: rel_take", "  if (ml_ask(&d, env, ctx)) { ops->rel_take(ctx, true); return true; } return false;   /* A: rel_take"),
+    "B556-box2-on-one-way": ("pdna_maplist.c", "if (a || !must) return true;", "if (a) return true;"),
     "U3-no-row-match": ("pdna_gbmaplist1.c", "c->rel_all && c->nrel > 0 && c->rel_list == list && c->rel_k == k;", "c->rel_all && c->nrel > 0;"),
     "U4-map-regions-4": ("pdna_gbmap.c", "k_gbm_fs_field[7] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS, GBF_G1_MAP_SCRIPTS, GBF_BADGES, GBF_G1_BEAT_GYM };",
                          "k_gbm_fs_field[4] = { GBF_EVENT_FLAGS_BASE, GBF_TOGGLE_OBJ_FLAGS, GBF_HIDDEN_ITEM_FLAGS, GBF_HIDDEN_COIN_FLAGS };"),
