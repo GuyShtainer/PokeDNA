@@ -7536,6 +7536,11 @@ static bool data_editor_tab(int only) {
         else if (nf[sel].num == NAMED_FLAG_HEADER) {
           snd_tab();                              /* fold/unfold this section */
           s_flags_folded ^= 1u << nf_hdr_ord(nf, sel);
+        } else if (ff_in_section(nf, sel, "Legends")) {   /* B561: every Legends change asks first, no CAUTION box */
+          bool nv = !pk_flag_get(g_sb1, g_game, nf[sel].num);
+          bool yes = app_confirm(nf[sel].name, ff_legend_confirm(nf[sel].name, nv));
+          f_valid = false;                        /* the question overlaid the list */
+          if (yes) { pk_flag_set(g_sb1, g_game, nf[sel].num, nv); dirty = true; }
         } else {
           if (!flag_warned) { msg_wait("CAUTION", UI_WARN, "Toggling story flags can", "soft-lock the save.");
                               flag_warned = true; f_valid = false; }   /* popup overlaid the list */
