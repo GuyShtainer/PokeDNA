@@ -512,6 +512,18 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
 
 /* ---- "Where is it from?" ---------------------------------------------------- */
 
+/* The options for this cell's source. An unreadable record has none. */
+static int pick_list(const PkMon* m, int src, const GbEditMon* e, const Pk2Report* R,
+                     uint8_t out[OP_MAX_LIST]) {
+  if (src == SRC_GEN3) return origin_pick_list(m, R, out);
+  return src == SRC_GB ? origin_pick_list_gb(e, R, out) : 0;
+}
+
+static bool pick_check(const PkMon* m, int src, const GbEditMon* e, const Pk2Report* R, uint8_t id,
+                       OriginPick* out) {
+  return src == SRC_GB ? origin_pick_check_gb(e, R, id, out) : origin_pick_check(m, R, id, out);
+}
+
 #define PK_ROW_H 14
 
 /* Returns the index in ids[] the user chose, or -1 for B. ids[n-1] is "I don't know". */
@@ -641,7 +653,7 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
   int src = cell_native(has_box && cur_slot >= 0 ? box_rec(block, box, cur_slot) : cur.raw, cur_slot, &e);
   check_one(&cur, src, &e, true, &R);
   int nd = build_disp(&R, picked, src == SRC_GB_UNREADABLE, d, DISP_MAX);
-  int np = src == SRC_GEN3 ? origin_pick_list(&cur, &R, pids) : 0;   /* Game Boy lists come in S4 */
+  int np = pick_list(&cur, src, &e, &R, pids);
 
   for (;;) {
     if (top > nd - VIS) top = nd - VIS;
@@ -662,7 +674,7 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
     else if (k & KEY_A) {
       if (np <= 0) { snd_deny(); continue; }   /* only a CANNOT TELL screen with every table */
       int c = pick_screen(pids, np);
-      if (c >= 0) picked = origin_pick_check(&cur, &R, pids[c], &pk);   /* "I don't know" clears */
+      if (c >= 0) picked = pick_check(&cur, src, &e, &R, pids[c], &pk);   /* "I don't know" clears */
       nd = build_disp(&R, picked, false, d, DISP_MAX);
       top = 0;
       pv.valid = false;
@@ -684,7 +696,7 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
       src = cell_native(cur_slot >= 0 ? box_rec(block, box, cur_slot) : cur.raw, cur_slot, &e);
       check_one(&cur, src, &e, true, &R);   /* opened from the sweep: Gen 3 runs RNG like any open */
       nd = build_disp(&R, picked, src == SRC_GB_UNREADABLE, d, DISP_MAX);
-      np = src == SRC_GEN3 ? origin_pick_list(&cur, &R, pids) : 0;
+      np = pick_list(&cur, src, &e, &R, pids);
       top = 0;
       pv.valid = false;
     }

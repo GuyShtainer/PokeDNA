@@ -6,6 +6,7 @@
   3. A Game Boy source never reaches pk_check_legality2 / rng_open in check_one().
   4. gb_native_take() reads nothing from the card.
   5. gb_copy_native_by_coord() still calls both halves of the split.
+  6. (S4) A Game Boy source takes the Game Boy pick list and checks, never the Gen-3 ones.
 
 `--mutants` breaks each rule in a scratch copy of source/ and requires RED.
 """
@@ -97,6 +98,15 @@ def check():
     by = body(g12, r"static bool gb_copy_native_by_coord\(")
     if "gb_native_list(" not in by or "gb_native_take(" not in by:
         fails.append("gb_copy_native_by_coord: must call gb_native_list and gb_native_take")
+    # 6. the pick list of a Game Boy cell
+    pl = body(leg, r"static int pick_list\(")
+    pc = body(leg, r"static bool pick_check\(")
+    if "src == SRC_GEN3) return origin_pick_list(" not in pl or "src == SRC_GB ? origin_pick_list_gb(" not in pl:
+        fails.append("pick_list: each source must use its own list")
+    if "src == SRC_GB ? origin_pick_check_gb(" not in pc:
+        fails.append("pick_check: a Game Boy source must use origin_pick_check_gb")
+    if leg.count("origin_pick_list(") != 1 or leg.count("origin_pick_check(") != 1:
+        fails.append("pick: a Gen-3 list or check is called outside pick_list / pick_check")
     return fails
 
 
@@ -119,6 +129,8 @@ MUTANTS = [
         t, "? SRC_GB : SRC_GB_UNREADABLE;", "? SRC_GB : SRC_GEN3;")),
     ("unreadable-checked-as-gen3", "pdna_legality.c", lambda t: swap(
         t, "report_unreadable(R);\n  }", "pk_check_legality2(m, R);\n  }")),
+    ("gb-pick-as-gen3", "pdna_legality.c", lambda t: swap(
+        t, "src == SRC_GB ? origin_pick_list_gb(e, R, out) : 0;", "origin_pick_list(m, R, out);")),
     ("card-read-in-take", "pdna_gen12.c", lambda t: swap(
         t, "static bool gb_native_take(int box, int slot, GbEditMon* out) {",
         "static bool gb_native_take(int box, int slot, GbEditMon* out) {\n  (void)gbs_load_list(box);")),
