@@ -1,14 +1,15 @@
 /* Host test for the generated in-game trade table (source/ingame_trades.c, built by
  * tools/gen_trades.py).
  *   cc -std=c11 -Wall -Wextra -I source tests/host_trades_test.c source/ingame_trades.c -o /tmp/hts
- *   /tmp/hts
+ *   /tmp/hts [ROM folder, or any file inside it]
  *
  * The generator is Python; this is the independent re-derivation in C. It scans each retail
  * dump for runs of 60-byte trade rows with its OWN shape test, then demands that every ROM
  * row is in the shipped table with the same species, IVs and 32-bit OT id, that every shipped
  * row came from some ROM, and that the counts are the plan's: Emerald 4, Ruby 3, Sapphire 3,
  * FireRed 9, LeafGreen 9, 18 distinct rows. A row dropped, invented or changed fails here.
- * No ROM at all: SKIP. ROMs present but the table not generated: FAIL.
+ * SKIP only when the folder holds no .gba file at all. A folder with .gba files but none under
+ * the five expected names, or ROMs present with the table not generated: FAIL.
  * ROMs are the user's own dumps and are never part of the repo.
  */
 #include "pdna_paths.h"
@@ -16,6 +17,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <strings.h>
+#include <dirent.h>
 #include "ingame_trades.h"
 
 static int g_fail = 0, g_check = 0;
@@ -119,13 +122,49 @@ static void table_facts(int ran) {
   }
 }
 
+/* The argument is a DIRECTORY of ROMs — but tests/run_host_tests.py hands every test
+ * that mentions argv[1] the corpus .sav files instead, and a test whose strongest
+ * assertion silently skips because of that is worse than no test. So: if the argument
+ * names a readable FILE, use the directory it sits in. The saves and the ROMs live in
+ * the same corpus folder, which is exactly why this works. */
+static void rom_dir_from(const char* arg, char* out, size_t cap) {
+  FILE* f = fopen(arg, "rb");
+  const char* slash = strrchr(arg, '/');
+  if (f && slash) {
+    fclose(f);
+    size_t n = (size_t)(slash - arg);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, arg, n);
+    out[n] = 0;
+    return;
+  }
+  if (f) fclose(f);
+  snprintf(out, cap, "%s", arg);
+}
+
+/* True when the folder holds at least one file ending in .gba, under any name. */
+static int has_gba_file(const char* dir) {
+  DIR* d = opendir(dir);
+  if (!d) return 0;
+  int found = 0;
+  for (struct dirent* e = readdir(d); e && !found; e = readdir(d)) {
+    size_t n = strlen(e->d_name);
+    found = n > 4 && strcasecmp(e->d_name + n - 4, ".gba") == 0;
+  }
+  closedir(d);
+  return found;
+}
+
 int main(int argc, char** argv) {
-  const char* dir = argc > 1 ? argv[1] : PDNA_ROMS;
+  char dirbuf[512];
+  const char* dir = PDNA_ROMS;
+  if (argc > 1) { rom_dir_from(argv[1], dirbuf, sizeof dirbuf); dir = dirbuf; }
   int ran = 0;
   printf("trades table: %s, %d rows\n", pk_trades_have_data() ? "generated" : "ABSENT",
          pk_trades_count());
   for (unsigned i = 0; i < sizeof k_games / sizeof k_games[0]; i++) ran += run_rom(dir, &k_games[i]);
-  if (!ran) { printf("SKIP (no ROMs under %s)\n", dir); return 0; }
+  if (!ran && !has_gba_file(dir)) { printf("SKIP (no ROMs under %s)\n", dir); return 0; }
+  if (!ran) { CHECK(0, ".gba files under %s, but none under the five expected names", dir); return 1; }
   CHECK(pk_trades_have_data(), "ROMs present but source/ingame_trades.c is not generated");
   table_facts(ran);
   printf("trades test: %d checks, %d failure(s)%s\n", g_check, g_fail,
