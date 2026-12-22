@@ -379,20 +379,51 @@ static bool rekey_dst(char out[GBSC_PATH_MAX], uint64_t key, unsigned n) {
   return n ? xr_chunk_path(out, key, n) : gbsc_path(out, GBSC_PATH_MAX, PDNA_XFER_DIR, key) >= 0;
 }
 
-/* every file the re-key would write, and the one after it, is SURELY absent */
-static __attribute__((noinline)) bool rekey_target_free(uint64_t key, unsigned last) {
-  char p[GBSC_PATH_MAX];
-  if (primary_state(p, key) != 0) return false;
-  for (unsigned n = 0; n <= last; n++)                 /* bounded: last <= 255 */
-    if (!chain_end_sure(key, n)) return false;
-  return true;
+/* a re-key's source file: a faulted lookup must not fall back to the frozen /sidecar twin while xfer/<KEY>.pds stands */
+static __attribute__((noinline)) bool rekey_src(char out[GBSC_PATH_MAX], uint64_t key, unsigned n) {
+  char x[GBSC_PATH_MAX];
+  if (!xr_chunk_path(out, key, n)) return false;
+  return n || (rekey_dst(x, key, 0) && (!strcmp(x, out) || chunk_absent_sure(x)));
 }
 
-/* unlink the files of `key`'s chunks first..0 (highest first, the primary last); false at the first failure */
-static bool unlink_chain_down(uint64_t key, unsigned last, bool dst) {
+/* `path` holds exactly buf's bytes. A cut inside a rename can leave the same file under `path` AND `path`.tmp: then the .tmp equals
+ * buf, and `path` counts only if its own bytes equal the .tmp's. buf is clobbered. */
+static __attribute__((noinline)) bool rekey_copied(const char* path, uint8_t* buf, uint32_t cap, uint32_t len) {
+  SfWhere w = sf_where_are_the_bytes(path, buf, len);
+  if (w != SF_WHERE_TMP_AND_OLD) return w == SF_WHERE_TARGET;
+  FILINFO fi;
+  if (f_stat(path, &fi) != FR_OK || fi.fsize != len) return false;   /* a longer main would read back cut to cap and look equal */
+  return sf_read_full(path, buf, cap, &len) == SF_OK && sf_where_are_the_bytes(path, buf, len) == SF_WHERE_TMP_AND_OLD;
+}
+
+/* Where a re-key starts copying: 0 = the new key is free, 1..last = files 0..n-1 are this same move, cut short, last+1 = all copied,
+ * -1 = refuse. A file counts as copied only if it is byte for byte what this re-key would write; every file still to write, and
+ * the one after it, must be SURELY absent. Reads only. */
+static __attribute__((noinline)) int rekey_first(uint64_t old_key, uint64_t new_key, unsigned last, uint8_t* buf, uint32_t cap) {
   char p[GBSC_PATH_MAX];
-  for (int n = (int)last; n >= 0; n--) {
-    if (!(dst ? rekey_dst(p, key, (unsigned)n) : xr_chunk_path(p, key, (unsigned)n))) return false;
+  unsigned n = 0;
+  for (; n <= last; n++) {                             /* bounded: last <= 255 */
+    uint32_t len = 0;
+    if (!rekey_src(p, old_key, n) || sf_read_full(p, buf, cap, &len) != SF_OK ||
+        gbsc_set_file_key(buf, len, new_key) != 0 || !rekey_dst(p, new_key, n)) return -1;
+    if (rekey_copied(p, buf, cap, len)) continue;
+    if (n ? !chunk_absent_sure(p) : primary_state(p, new_key) != 0) return -1;   /* another record, a draft or a fault */
+    break;
+  }
+  for (unsigned k = n; k <= last; k++)
+    if (!chain_end_sure(new_key, k)) return -1;
+  return (int)n;
+}
+
+bool xr_chain_rekey_ok(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t cap) {
+  return buf && cap >= GBSC_FILE_MAX && old_key != new_key && rekey_first(old_key, new_key, xr_chain_last(old_key), buf, cap) >= 0;
+}
+
+/* unlink the files of `key`'s chunks last..first (highest first); false at the first failure */
+static bool unlink_chain_down(uint64_t key, unsigned last, unsigned first, bool dst) {
+  char p[GBSC_PATH_MAX];
+  for (int n = (int)last; n >= (int)first; n--) {
+    if (!(dst ? rekey_dst(p, key, (unsigned)n) : rekey_src(p, key, (unsigned)n))) return false;
     if (xr_ledger_unlink(p) != SF_OK) return false;   /* absent = already gone (a failed copy may or may not have landed) */
   }
   return true;
@@ -402,28 +433,29 @@ bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t c
   if (!buf || cap < GBSC_FILE_MAX || old_key == new_key) return false;
   const unsigned last = xr_chain_last(old_key);
   char op[GBSC_PATH_MAX], np[GBSC_PATH_MAX];
-  if (!rekey_target_free(new_key, last)) {
+  const int first = rekey_first(old_key, new_key, last, buf, cap);
+  if (first < 0) {
     log_line("xfer_chain: rekey: the new key's files are not surely absent");
     return false;                      /* nothing copied, so nothing to roll back */
   }
-  for (unsigned n = 0; n <= last; n++) {              /* bounded: last <= 255 */
+  for (unsigned n = (unsigned)first; n <= last; n++) {   /* bounded: last <= 255 */
     uint32_t len = 0;
-    bool ok = xr_chunk_path(op, old_key, n) && rekey_dst(np, new_key, n) &&
+    bool ok = rekey_src(op, old_key, n) && rekey_dst(np, new_key, n) &&
               sf_read_full(op, buf, cap, &len) == SF_OK &&
               gbsc_set_file_key(buf, len, new_key) == 0 && gbsc_file_key(buf, len) == new_key &&
               sf_write_verified(np, buf, len) == SF_OK;
     if (!ok) {                                         /* the old chain is untouched: drop the partial new copies */
       log_line("xfer_chain: rekey copy of chunk %u failed", n);
-      (void)unlink_chain_down(new_key, n, true);   /* n too: sf_write_verified can fail AFTER its rename (post-swap re-verify) */
+      (void)unlink_chain_down(new_key, n, (unsigned)first, true);   /* n too: sf_write_verified can fail AFTER its rename (post-swap re-verify) */
       return false;
     }
   }
   if (!chain_end_sure(old_key, last)) {
     log_line("xfer_chain: rekey: chain end not proven");
-    (void)unlink_chain_down(new_key, last, true);
+    (void)unlink_chain_down(new_key, last, (unsigned)first, true);
     return false;
   }
-  if (!unlink_chain_down(old_key, last, false)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
+  if (!unlink_chain_down(old_key, last, 0, false)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
   return true;
 }
 

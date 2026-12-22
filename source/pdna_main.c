@@ -12581,8 +12581,15 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
       log_line("xfer: reconcile: row %d RE-KEY skipped, %s is gone or unreadable (%d)", i, plan.old_path, (int)os);
       continue;
     }
-    uint64_t new_key = xr_key_g3(rec);
-    if (xr_path_for_key(plan.new_path, new_key)) {
+    uint64_t new_key = xr_key_g3(rec), old_key = 0;
+    bool taken = xr_path_for_key(plan.new_path, new_key);
+    if (taken) {                      /* B555: our own move, cut short by a power loss, is not "another record": let it resume */
+      rmbl_pause();
+      taken = !(gbsc_key_from_path(plan.old_path, &old_key) &&
+                xr_chain_rekey_ok(old_key, new_key, rb->sidecar, sizeof rb->sidecar));
+      rmbl_resume();
+    }
+    if (taken) {
       failed++;
       snd_error();
       msg_wait(PDNA_XRC_REKEY_DUP_TITLE, UI_WARN, PDNA_XRC_REKEY_DUP_L1, 0);
