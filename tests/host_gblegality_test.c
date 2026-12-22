@@ -1,11 +1,6 @@
 /* B562 S2 host test: source/gb_legality.c, the Game Boy legitimacy checker (plan section 8: T1, T3, T4, T6).
  *
- *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gblegality_test.c tests/gen12_fixture.c \
- *      source/gb_legality.c source/gb_legal_gen.c source/gb_edit.c source/bank_cell.c source/gen1_save.c \
- *      source/gen2_save.c source/gen3_legality2.c <the Gen-3 sources gen3_legality2.c links, see run line below> \
- *      -o /tmp/hgbleg && /tmp/hgbleg
- *
- *   The full line (one command, as used by the lane):
+ *   Compile line (PDNA_ROMS set, for the saves):
  *   cc -std=c11 -Wall -Wextra -I source -I tests -DPDNA_HOST_TEST tests/host_gblegality_test.c tests/gen12_fixture.c \
  *      source/gb_legality.c source/gb_legal_gen.c source/gb_edit.c source/bank_cell.c source/gen1_save.c source/gen2_save.c \
  *      source/gen1_write.c source/gen2_write.c source/gen3_save.c source/gen3_box.c source/gen3_mon.c source/gen3_edit.c \
@@ -338,6 +333,9 @@ static void t6(void) {
   back.has_caught = true;
   gb_legality_check(&back, &R);
   CHECK(R.grade == PK2_QUESTIONABLE && has_text(&R, "above its level now"), "the same bytes read as Crystal give R12");
+  mv4(m, 33, 45, 0, 0); mk(&e, G_GS, 152, 5, m); e.rec[0x1D] = 1; e.rec[0x1E] = 0;
+  gb_legality_check(&e, &R);
+  CHECK(R.origin == PK2_ORG_WILD, "Gold caught level 1 left over is not HATCHED");
 }
 
 int main(void) {
