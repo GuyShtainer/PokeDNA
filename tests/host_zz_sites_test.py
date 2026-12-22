@@ -89,7 +89,7 @@ def f384(body: str, chain: str) -> tuple[bool, str]:
     i_key = chain.find("gbsc_set_file_key(buf, len, new_key)")
     i_chk = chain.find("gbsc_file_key(buf, len) == new_key")
     i_wr = chain.find("sf_write_verified(np, buf, len)")
-    i_ul = chain.find("unlink_chain_down(old_key, last)")
+    i_ul = chain.find("unlink_chain_down(old_key, last, false)")
     if min(i_rd, i_key, i_chk, i_wr, i_ul) < 0:
         return False, "xr_chain_rekey: read / set_file_key / file_key check / verified write / unlink not all present (#384)"
     if not (i_rd < i_key < i_wr < i_ul and i_key < i_chk < i_wr):
