@@ -13,8 +13,12 @@
 #define DEX_MEW     151
 #define DEX_CELEBI  251
 #define MV_SURF     57
-#define STADIUM_OTID_A 2000      /* English Stadium gifts */
-#define STADIUM_OTID_B 2001      /* the other western ones */
+/* Event OT ids. Source: PKHeX (https://github.com/kwsch/PKHeX), Copyright Kaphotics, GPL-3.0-or-later,
+ * PKHeX.Core/Legality/Encounters/Templates/Gen1/EncounterGift1.cs and Gen2/EncounterGift2.cs, as at
+ * commit 64cacb530903be80f5048c866e042cd58bc814ba. Numbers only; no PKHeX program code. 2000 and 22796
+ * agree with other public event lists; 2001 has no second source. NOT checked against a game. */
+#define STADIUM_OTID_A 2000      /* Stadium 2 gifts, English; Stadium 1 gifts outside Japan */
+#define STADIUM_OTID_B 2001      /* Stadium 2 gifts, the other western languages */
 #define VC_MEW_OTID    22796     /* the Virtual Console Mew */
 #define VC_CELEBI_MIN  30
 
