@@ -124,9 +124,13 @@ def check():
     if "RO_M_GLITCH" not in gblock or g > mm.find("if (prot)"):
         fails.append("app_mon_menu does not give a glitch cell its own menu before anything else")
     ro = mm[mm.find("if (!app_can_edit()) {"):mm.find("if (g_src_ro) {")]
-    look = re.search(r"if \(g_src_ops && g_src_ops->view\) \{\s*if \(!occupied\) return false;[^}]*RO_M_LOOK", ro)
-    if not look or re.search(r"g_src_ops->view\(rec\)", ro):
-        fails.append("the read-only branch: an occupied Game Boy cell takes RO_M_LOOK, an empty one nothing")
+    look = re.search(r"if \(!occupied\) return false;\s*g_ro_leg_block = is_party \? 0 : block;[^{}]*"
+                     r"app_mon_menu_readonly\(rec, is_party, &m0, RO_M_LOOK\);\s*g_ro_leg_block = 0;\s*return false;", ro)
+    if not look or re.search(r"g_src_ops->view\(rec\)|pdna_inspect\(rec, is_party, false, d, 0, &card\); \}\s*return false;\s*\}\s*$", ro):
+        fails.append("the read-only branch: an occupied cell takes RO_M_LOOK with the context set and cleared, an empty one nothing")
+    rl = main[main.find("case RO_LEGAL:"):main.find("case RO_G3ORIG:")]
+    if "if (!cap && g_ro_leg_block && mode == RO_M_LOOK && !g_src_ops) cap = G3_IN_BOX;" not in rl:
+        fails.append("RO_LEGAL: a read-only cart's Gen-3 box does not sweep its 30 cells")
 
     if not re.search(r"BOXF_BAD \| BOXF_DMG \| BOXF_GLITCH\)\) != 0", body(box, r"static bool box_cell_protected\(")):
         fails.append("a glitch cell is not a protected cell")
@@ -164,6 +168,14 @@ MUTANTS = [
         t, "if (!is_party && pdna_gen12_cell_glitch(rec)) {", "if (0) {")),
     ("read-only-back-to-view", "pdna_main.c", lambda t: swap(
         t, "(void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);", "g_src_ops->view(rec);")),
+    ("back-to-bare-inspect", "pdna_main.c", lambda t: swap(
+        t, "(void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);",
+        "if (g_src_ops && g_src_ops->view) (void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);\n"
+        "    else { uint8_t d[100]; int card = 0; pdna_inspect(rec, is_party, false, d, 0, &card); }")),
+    ("context-not-cleared", "pdna_main.c", lambda t: swap(
+        t, "RO_M_LOOK);\n    g_ro_leg_block = 0;", "RO_M_LOOK);")),
+    ("no-gen3-sweep", "pdna_main.c", lambda t: swap(
+        t, "cap = G3_IN_BOX;   /* B563", "cap = 0;   /* B563")),
 ]
 
 

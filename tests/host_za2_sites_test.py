@@ -153,11 +153,12 @@ def f387(detail: str, cls: str, tf: str, layout: str) -> tuple[bool, str]:
 def f388(render: str, left: str, hint: str, leftfn: str, g3call: str, g1fn: str = "", main_t: str = "") -> tuple[bool, str]:
     if g1fn and not (re.search(r"t >= 0x07u && t <= 0x08u", g1fn) and re.search(r"t >= 0x14u && t <= 0x1Au", g1fn)):
         return False, "g1_to_g3_type: Gen-1 type ids are 0x00-0x05, 0x07-0x08, 0x14-0x1A only (0x09 STEEL / 0x1B DARK are glitch ids) (#388 D5)"
-    # B562: the read-only box menu now lists VIEW / LEGALITY / CANCEL for a source with its own view; VIEW is still that source's own op, on both levels before pdna_inspect.
-    if main_t and not (re.search(r"if \(g_src_ops && g_src_ops->view\) \{\s*if \(!occupied\) return false;[^{}]*app_mon_menu_readonly\(rec, is_party, &m0, RO_M_LOOK\);"
-                                 r"[^{}]*return false;\s*\}\s*if \(occupied\) \{ uint8_t d\[100\]; int card = 0; pdna_inspect", main_t)
+    # B563: a read-only cart's box cell, Game Boy or Gen 3, lists VIEW / LEGALITY / CANCEL (no bare inspect); VIEW is still the source's own op, before pdna_inspect.
+    if main_t and not (re.search(r"if \(native\) \{ gb_native_summary_open\(rec, false, 0\); return false; \}\s*if \(!occupied\) return false;\s*"
+                                 r"g_ro_leg_block = is_party \? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;\s*"
+                                 r"\(void\)app_mon_menu_readonly\(rec, is_party, &m0, RO_M_LOOK\);\s*g_ro_leg_block = 0;\s*return false;\s*\}", main_t)
                        and re.search(r"if \(g_src_ops && g_src_ops->view\) \{ g_src_ops->view\(rec\); return false; \}\s*\{ uint8_t d\[100\]; int card = 0;\s*pdna_inspect", main_t)):
-        return False, "the read-only box menu path does not use the source's own view op before pdna_inspect (#388 D5)"
+        return False, "the read-only box menu path does not offer RO_M_LOOK with the source's own view op before pdna_inspect (#388 D5, B563)"
     if not re.search(r"if \(e->gen == GB_GEN1\) \{\s*t1o = g1_to_g3_type\(gb_get_gen1_type1\(e\)\);\s*t2o = \(t1o >= 0\) \? g1_to_g3_type\(gb_get_gen1_type2\(e\)\) : -1;", render):
         return False, "gbsummary render: a Gen-1 record's own type bytes are not handed to the left panel (#388)"
     if not re.search(r"pdna_summary_draw_left_hint\(left, false, e->gen, t1o, t2o\)", render):
@@ -323,6 +324,9 @@ def run() -> None:
         ("D5: STEEL accepted again", "g1fn", "t <= 0x08u", "t <= 0x09u"),
         ("D5: DARK accepted again", "g1fn", "t <= 0x1Au", "t <= 0x1Bu"),
         ("D5: RO box menu drops the source's own menu", "main_t", "(void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);", "(void)0;"),
+        ("B563: back to the bare inspect", "main_t", "(void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);",
+         "if (g_src_ops && g_src_ops->view) (void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK); else { uint8_t d[100]; int card = 0; pdna_inspect(rec, is_party, false, d, 0, &card); }"),
+        ("B563: box context not cleared", "main_t", "RO_M_LOOK);\n    g_ro_leg_block = 0;", "RO_M_LOOK);"),
         ("D5: RO VIEW drops the view op", "main_t", "if (g_src_ops && g_src_ops->view) { g_src_ops->view(rec); return false; }", ""),
     ))
     # -------- #391

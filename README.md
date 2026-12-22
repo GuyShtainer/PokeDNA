@@ -324,6 +324,16 @@ game-derived art or text; `tools/check_no_desc_text.sh` runs after the link and 
 any description string slipped in. `make artless` is what the Releases page ships (renamed to
 `PokeDNA.gba`).
 
+The legitimacy checks use more generated tables (all gitignored). A fresh clone without them still builds,
+on the committed stand-ins, **with fewer checks**. To make them, point `PDNA_ROMS` at your own dumps:
+
+| Generator | Reads |
+|---|---|
+| `tools/gen_encounters.py --from-rom`, `tools/gen_evolutions.py --from-rom`, `tools/gen_trades.py` | your Ruby, Sapphire, Emerald, FireRed and LeafGreen dumps (`Ruby.gba`, ...) |
+| `tools/gen_statics.py --from-rom` | the same dumps, plus `reference/pokeemerald_data/` and a pret/pokeemerald checkout (`--decomp`) to check its scan |
+| `tools/gen_gb_legal.py` | your Red, Yellow, Gold and Crystal dumps in `$PDNA_ROMS/gb/` (only the exact dumps it names by SHA-1) |
+| `tools/gen_legality.py`, `tools/gen_learnsets2.py` (learnsets) | pret reference material under `reference/` and `assets/upstream/` |
+
 ### Other build variants
 
 ```sh
@@ -350,9 +360,9 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does
   not know. A pick in "Where is it from?" never changes the word and is not saved. Not every subtle case a trade checker
-  covers is checked yet.
+  covers is checked yet. This check is emulator-tested, not run on a cartridge.
 - Game Boy Pokémon get their own legitimacy check; when it cannot tell, `A` offers a short list of where they might
-  be from.
+  be from. This check is emulator-tested, not run on a cartridge.
 - History shows the current branch only.
 - Without a ROM the art-free screens are text and chips; that is by design.
 
@@ -362,20 +372,25 @@ the backlog.
 ## Credits & legality
 
 - **Provenance.** The file formats were learned from lawfully owned cartridges and saves, by
-  observation first, with the pret decompilations cited only for facts.
+  observation first, with the pret decompilations, Bulbapedia and PKHeX used only for facts.
 - **Original code, documented reverse engineering.** Every byte of the save parsing, encryption,
   conversion and editing here is original C, written from scratch. PokeDNA drew inspiration from
-  [PKHeX](https://github.com/kwsch/PKHeX) — the idea of a friendly save viewer/editor — but none of
-  PKHeX's code was used or ported. The reverse-engineered *facts* it relies on (struct offsets, RAM
-  maps, flag numbers, map numbers, script opcodes) were learned from or checked against the
-  [pret decompilations](https://github.com/pret), cited in the source as reference, and the event-flag
-  labels are short names made from pret's constant names; no decompilation code is included. The Game Boy
-  legitimacy numbers for Pokémon Blue and Silver come from those decompilations and were not compared with a cartridge.
+  [PKHeX](https://github.com/kwsch/PKHeX) — the idea of a friendly save viewer/editor — and contains none of
+  PKHeX's program code. Some of its numbers do come from PKHeX (GPL-3.0-or-later): the lists of species that
+  the Pokémon XD move tutor can teach Selfdestruct, Sky Attack and Nightmare, and the trainer ids of the
+  Pokémon Stadium gifts and the Virtual Console Mew. They were not checked against the games.
+  The other reverse-engineered *facts* (struct offsets, RAM maps, flag numbers, map numbers, script opcodes,
+  event rules) were learned from or checked against the [pret decompilations](https://github.com/pret),
+  [Bulbapedia](https://bulbapedia.bulbagarden.net) and, in a few places, PKHeX, cited in the source as
+  reference. The event-flag labels are short names made from pret's constant names; no decompilation code is
+  included. The Game Boy legitimacy numbers for Pokémon Blue and Silver come from those decompilations and were
+  not compared with a cartridge.
 - **What ships in the binary:** species, item, move, ability and location *name* tables and event-flag names
   (short identifiers), factual game-mechanics tables (base stats, level-up learnsets, egg groups, Gen-3
   wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data, in-game trade rows
-  as numbers only, Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest
-  levels, evolution, catch-rate and trade numbers), the tool's own font and stand-in graphics, and the
+  as numbers only, three short species lists for the Pokémon XD move tutor and three event trainer ids,
+  Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest levels, evolution,
+  catch-rate and trade numbers), the tool's own font and stand-in graphics, and the
   vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
   dialogue, maps — all of that is read from your own cartridge dumps at run time and never stored.
 - **Your saves and your ROMs stay yours.** PokeDNA reads them off your own card, transiently, and

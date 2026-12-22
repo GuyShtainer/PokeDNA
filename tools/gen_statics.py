@@ -158,6 +158,13 @@ PRIZES = {
 
 # Kind 4: (species, level, place). `setvar` triple + `special`: about 90 other Emerald
 # scripts look the same, so only these are accepted and every one must be found.
+# Emerald species and levels: pokeemerald (commit 5eff78649e7170a877b961ef0b3da13b81a16038) data/maps/
+# FarawayIsland_Interior/scripts.inc:126 (Mew), BirthIsland_Exterior/scripts.inc:82 (Deoxys),
+# NavelRock_Bottom/scripts.inc:54 (Lugia), NavelRock_Top/scripts.inc:58 (Ho-Oh),
+# SouthernIsland_Interior/scripts.inc:104,108 (Latios, Latias). FireRed and LeafGreen species and levels:
+# measured on the FireRed rev 1 and LeafGreen rev 0 dumps (the local pokefirered copy has no map scripts).
+# Place numbers: entry index in src/data/region_map/region_map_sections.json of pokeemerald (same commit)
+# and, for 0xAE and 0xBB, of pokefirered (commit df4449a27cd78dd747ce269e47d3ab4a0149d8f4).
 _FRLG_EVENT = [(SP["LUGIA"], 70, 0xAE), (SP["HO_OH"], 70, 0xAE), (SP["DEOXYS"], 30, 0xBB)]
 EVENTS = {
     "Emerald": [(SP["MEW"], 30, 0xC9), (SP["DEOXYS"], 30, 0xC8), (SP["LUGIA"], 70, 0xD3),
@@ -166,6 +173,14 @@ EVENTS = {
 }
 
 # Rows no script command holds. (species, level, level_hi, kind, place)
+# Commits: pokeemerald 5eff78649e7170a877b961ef0b3da13b81a16038, pokeruby
+# 63a8cbf0016b351a4e68f7036fa0b77e23d2f2c1, pokefirered df4449a27cd78dd747ce269e47d3ab4a0149d8f4.
+# Starters, level 5: pokeemerald src/battle_setup.c:923 and starter_choose.c:115; pokeruby
+# src/battle_setup.c:877 and starter_choose.c:50. Their place, Route 101 (0x10), was measured on seven
+# starters in our own test saves.
+# Roamers: level 40, pokeemerald src/roamer.c:87-92 and pokeruby src/roamer.c:65 with ROAMER_SPECIES
+# (include/constants/species.h:1283,1285); level 50, pokefirered src/roamer.c:87-105.
+# Feebas, L20-25: pokeemerald src/wild_encounter.c:67, pokeruby src/wild_encounter.c:23. Route 119 (0x22).
 _RSE_START = [(SP[n], 5, 5, K_PRIZE, 0x10) for n in ("TREECKO", "TORCHIC", "MUDKIP")]
 _FEEBAS = [(SP["FEEBAS"], 20, 25, K_FEEBAS, 0x22)]       # [M: row bytes 14 19 48 01]
 _ROAM_FRLG = [(SP[n], 50, 50, K_ROAM, PLACE_ANY_KANTO) for n in ("RAIKOU", "ENTEI", "SUICUNE")]
@@ -178,6 +193,8 @@ HAND_ROWS = {
     "LeafGreen": _ROAM_FRLG,
 }
 # The one script command the walk cannot reach: (game, species, level, kind) -> place.
+# pokeemerald (commit above) data/maps/BattleFrontier_OutsideEast/scripts.inc:127; 0x3A is
+# MAPSEC_BATTLE_FRONTIER in src/data/region_map/region_map_sections.json.
 HAND_PLACE = {("Emerald", SP["SUDOWOODO"], 40, K_BATTLE): 0x3A}   # Battle Frontier
 
 # Row counts the plan measured, per game: (kinds 1+2, kind 3, kind 4) with hand rows
@@ -190,8 +207,8 @@ EXPECT_OUTBREAK = 5
 GAMES = [("Sapphire", 1), ("Ruby", 2), ("Emerald", 3), ("FireRed", 4), ("LeafGreen", 5)]
 
 # (game code @0xAC, revision @0xBC) -> (gMapGroups, group count).
-# Verbatim from source/rom_map.c:34-46 via tools/gen_encounters.py — keep the three in
-# step; do not "improve" these without checking there.
+# The same addresses as this project's own source/rom_map.c:34-46, via tools/gen_encounters.py —
+# keep the three in step; do not "improve" these without checking there.
 VERSIONS = {
     ("BPEE", 0): (0x08486578, 34),
     ("AXVE", 0): (0x08308588, 34),

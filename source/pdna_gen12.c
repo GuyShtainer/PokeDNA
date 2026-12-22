@@ -277,6 +277,9 @@ static void gb_build_slot(Gb12Mount* m, int box, int slot, uint8_t* rec, uint8_t
   }
   if (slot >= 0 && slot < GB12_SLOTS) { m->item[slot] = in.held_item; m->status[slot] = st; }   /* P460 4320 (Gen 1 leaves it 0); B525 status */
   gb12_render_rec(&in, &m->tgt, (uint32_t)box * 20u + (uint32_t)slot, rec, reason);
+  /* B563: a decoded slot is listed and has a species byte, so it is occupied: species 0 with level, EXP and first
+   * move all zero is a glitch record, not an empty cell (gen12_can_convert cannot tell the two apart). */
+  if (*reason == (uint8_t)GB12_ERR_EMPTY) *reason = (uint8_t)GB12_ERR_SPECIES;
 }
 
 /* Whole-save census: how many Pokemon are here, how many will convert, and WHERE the
@@ -309,6 +312,7 @@ static void gb_census(Gb12Mount* m) {
         how = GB_SHOW_NONE;
       } else {
         r = gen12_can_convert(&in);
+        if (r == GB12_ERR_EMPTY) r = GB12_ERR_SPECIES;     /* B563: listed = occupied (gb_build_slot) */
         dex = in.species_dex;
         how = gb12_presentation(&in, r);
       }

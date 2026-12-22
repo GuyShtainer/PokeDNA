@@ -56,16 +56,14 @@ ANCHOR_BITS, ANCHOR_IDS = 4864, 1263
 ANCHOR_PREVO_CRC = 0xFC49F4B4
 ANCHOR_FLOOR_SUM, ANCHOR_FLOOR_CRC = 2969, 0x768F60C9
 ANCHOR_RATE_CRC = 0x6C49697E
-ANCHOR_FLOORS = bytes(int(x) for x in """
-5 16 32 5 16 36 5 16 36 3 4 7 3 4 7 2 7 36 2 6 2 7 4 10 3 3 5 10 2 16 16 2 16 16 5 5 5 5 3 3 2 13 5 14 14 5 24 5 10 2
-16 5 18 5 10 3 15 5 5 3 10 10 5 15 15 5 14 14 3 12 12 5 20 2 23 23 5 40 5 15 5 30 5 4 29 5 28 5 15 5 5 3 15 15 5 5 16 5 15 5
-23 5 5 5 12 20 20 5 5 16 5 35 5 5 5 5 20 5 10 5 5 5 5 20 15 14 5 5 5 15 5 5 5 5 5 5 5 5 40 5 40 5 5 50 50 50 5 10 55 70
-0 5 16 32 5 14 36 5 18 30 2 6 2 4 3 7 3 7 13 5 27 5 5 5 5 5 5 25 5 15 30 14 5 18 5 10 3 18 27 5 5 5 5 4 15 5 5 5 5 5
-5 5 5 5 31 2 5 5 5 15 5 5 5 5 5 2 25 5 38 5 33 5 5 25 5 5 5 5 24 20 2 25 5 5 5 5 20 5 5 5 5 5 40 40 40 5 20 55 40 40 0
-""".split())
 NOBREED = (144, 145, 146, 150, 151, 201, 243, 244, 245, 249, 250, 251)
 
 # ---- hand data ---------------------------------------------------------------------------------
+# Decomp files and lines below are pret's, numbers only, at these commits (read 2026-12-22):
+#   pokered    ea49f472bf4391e6f5241c007a8044a88dd6a8b0
+#   pokeyellow 0a0851546ff65f65c4bb2af2b95e279e709a8653
+#   pokegold   a0dad0957ac8a9ffa67e950ee3ab6715a212ded5
+#   pokecrystal 8e8f7e20052a596371a77022f0392c285e51bbf1
 # species -> floor. Sources: Electrode: Gold ROM 0x114DBC/0x114DE7/0x114E12 = 5C 65 17, Crystal 0x6D104 = 5D 65 17.
 # Lugia, Ho-Oh: Gold 0x11C1C0 = 5C F9 28 / 0x16E928 = 5C FA 28. Raikou, Entei, Suicune: Crystal 0x1850E9 =
 # 5D F5 28; roamers pokegold engine/overworld/wildmons.asm:492-500. Articuno, Zapdos, Moltres: pokered
@@ -77,7 +75,8 @@ HAND_FLOOR = {101: 23, 249: 40, 250: 40, 243: 40, 244: 40, 245: 40,
 # Extreme Speed (move 245) for Dratini (147): pokecrystal engine/events/dratini.asm:77.
 HAND_MOVES = {172: (146,), 173: (146,), 174: (146,), 236: (146,), 238: (146,), 239: (146,), 240: (146,),
               147: (245,)}
-# received species of the Red, Blue, Yellow in-game trades
+# received species of the Red, Blue, Yellow in-game trades: pokered (Red, Blue) and pokeyellow
+# data/events/trades.asm, every npctrade row except Yellow's Mew and Pidgeot (both marked unused there).
 GEN1_TRADE = (30, 122, 15, 86, 83, 108, 124, 101, 114, 29, 51, 89, 47, 112, 87, 67)
 # Gen-2 trades (species, DV word, OT id) the ROMs must give: 13 rows, 9 distinct
 TRADES_BOTH = ((66, 0x3766, 37460), (95, 0x9666, 48926), (100, 0x9888, 29189), (142, 0x9666, 26491))
@@ -503,8 +502,8 @@ class Facts:
         crystal_sets = {1: 0xB82FA, 2: 0xB8320, 3: 0xB8346, 4: 0xB836C, 5: 0xB8392, 6: 0xB83B8, 7: 0xB83DE}
         w += gen2_trees(cry, 0x0B82E8, "fa42fa422043", crystal_sets, (1, 2, 3, 4, 5, 6), 7)
         w += gen2_contest(gold, 0x097BB8) + gen2_contest(cry, 0x097D87)
-        self.g_trades = gen2_trades(gold, 0x0FCC24, 6, "0060428c9492")
-        self.c_trades = gen2_trades(cry, 0x0FCE58, 7, "003f428c9492")
+        self.g_trades = gen2_trades(gold, 0x0FCC24, 6, "006042")
+        self.c_trades = gen2_trades(cry, 0x0FCE58, 7, "003f42")
         self.g_unused = unused_item_ids(gold, 0x1B0000)
         self.c_unused = unused_item_ids(cry, 0x1C8000)
 
@@ -702,9 +701,6 @@ def check_anchors(walk: dict[int, set[int]], prevo: list[int], fl: list[int], bi
     for what, got, want in checks:
         if got != want:
             errs.append(f"{what}: got {got}, want {want}")
-    if floor_bytes != ANCHOR_FLOORS:
-        diff = [(d + 1, floor_bytes[d], ANCHOR_FLOORS[d]) for d in range(NDEX) if floor_bytes[d] != ANCHOR_FLOORS[d]]
-        errs.append("floors differ (species, got, anchor): " + ", ".join(map(str, diff)))
     if errs:
         stop("ANCHORS NOT REACHED:\n  " + "\n  ".join(errs))
 

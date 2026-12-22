@@ -10,6 +10,7 @@
 /* Legality V2 hooks — see gen3_legality_hooks.h for the contract and the severity
  * policy. Decomp citations are to the checkouts under `daycare map/pokeemerald`
  * and `reference/pokeemerald_data` (line numbers as of 2026-08-09).
+ * The XD tutor lists come from PKHeX; see k_xd_selfdestruct.
  *
  * Reading order: the pre-evolution chain, then the two small pure helpers each hook
  * needs, then the three hooks (moves / encounter / PIDIV) in check-catalogue order.
@@ -194,7 +195,13 @@ uint8_t pk2_line_sources(uint16_t species, uint16_t move) {
   return srcs;
 }
 
-/* National dex numbers of the species each XD tutor move can be taught to, 0-terminated. */
+/* National Dex numbers of the species each Pokemon XD tutor move can be taught to, 0-terminated.
+ * Source: PKHeX (https://github.com/kwsch/PKHeX), Copyright Kaphotics, GPL-3.0-or-later:
+ * PKHeX.Core/Legality/LearnSource/Sources/LearnSource3RS.cs, the three SpecialTutors_XD lists, as
+ * at commit 64cacb530903be80f5048c866e042cd58bc814ba. Modified 2026-12-22: reformatted as C arrays.
+ * Numbers only; no PKHeX program code. They agree with PokeAPI (data/v2/csv/pokemon_moves.csv at
+ * commit acf7a9d3a061c6865648e8dc6ce970ae664962fc) and with Smogon's Third Generation Move Tutor
+ * List. NOT checked against the game. */
 static const uint16_t k_xd_selfdestruct[] = { 74,75,76,88,89,90,91,92,93,94,95,100,101,102,103,109,110,143,150,151,185,204,205,208,211,218,219,222,273,274,275,299,316,317,320,321,323,324,337,338,343,344,362,375,376,377,378,379, 0 };
 static const uint16_t k_xd_sky_attack[] = { 16,17,18,21,22,84,85,142,144,145,146,151,163,164,176,177,178,198,225,227,250,276,277,278,279,333,334, 0 };
 static const uint16_t k_xd_nightmare[] = { 12,35,36,39,40,52,53,63,64,65,79,80,92,93,94,96,97,102,103,108,121,122,124,131,137,150,151,163,164,173,174,177,178,190,196,197,198,199,200,203,206,215,228,229,233,234,238,248,249,250,251,280,281,282,284,292,302,315,316,317,327,353,354,355,356,358,359,385,386, 0 };

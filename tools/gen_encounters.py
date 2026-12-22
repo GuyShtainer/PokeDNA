@@ -34,7 +34,7 @@ WHAT IS READ
   the shape check either finds exactly one table or fails loudly.
 
   gMapGroups IS per-version, because map group/num -> MAPSEC needs it and nothing in the
-  ROM points at it. Those addresses are cribbed verbatim from source/rom_map.c:34-46
+  ROM points at it. Those addresses are copied from this project's own source/rom_map.c:34-46
   (pret .sym files, cross-checked against the Advance Map "map bank table" address).
 
 WHY THE OUTPUT IS KEYED ON MAPSEC
@@ -77,7 +77,7 @@ METHOD_NAMES = ("land_mons", "water_mons", "rock_smash_mons", "fishing_mons")
 GAMES = [("Sapphire", 1), ("Ruby", 2), ("Emerald", 3), ("FireRed", 4), ("LeafGreen", 5)]
 
 # (game code @0xAC, revision @0xBC) -> (gMapGroups, group count).
-# Verbatim from source/rom_map.c:34-46 — do not "improve" these without checking there.
+# The same addresses as this project's own source/rom_map.c:34-46 — do not "improve" these without checking there.
 VERSIONS = {
     ("BPEE", 0): (0x08486578, 34),
     ("AXVE", 0): (0x08308588, 34),
