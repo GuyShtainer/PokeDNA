@@ -2985,6 +2985,9 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_P471_BAD_DROP_L1    "That slot holds a Bad Egg."
 #define PDNA_P471_DMG_DROP_L1    "That slot is damaged."
 #define PDNA_P471_DROP_L2        "Delete it from its menu first."
+/* B562: a drop onto a Game Boy glitch Pokemon (the title is pdna_gen12_block_reason's own words). */
+#define PDNA_GB_GLITCH_DROP_L1   "That slot holds a glitch Pokemon."
+#define PDNA_GB_GLITCH_DROP_L2   "PokeDNA leaves it as it is."
 /* Lane K */
 #define PDNA_XFER_SAVEFIRST_GB_L1 "Open the Gen-3 save in PokeDNA"
 #define PDNA_XFER_SAVEFIRST_GB_L2 "and save it, then try again."

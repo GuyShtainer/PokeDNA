@@ -220,17 +220,19 @@ static G3CellClass box_cell_class(const uint8_t* rec80) {
  * re-classified; a valid mon costs nothing. */
 #define BOXF_BAD 0x40u
 #define BOXF_DMG 0x80u
+#define BOXF_GLITCH 0x20u   /* B562: a Game Boy record that cannot be drawn (the source's verdict, not the bytes') */
 static void box_mark_classes(const uint8_t* recs) {
   for (int s = 0; s < G3_BOX_SLOTS; s++) {
     rp_sample();
-    g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG));
+    g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG | BOXF_GLITCH));
     if (g_box[s].species && !g_box[s].isBadEgg) continue;
     G3CellClass c = box_cell_class(recs + (uint32_t)s * 80);
     if (c == G3C_BAD) g_box[s].nameFlags |= BOXF_BAD;
     else if (c == G3C_DMG) g_box[s].nameFlags |= BOXF_DMG;
+    if (pdna_gen12_cell_glitch(recs + (uint32_t)s * 80)) g_box[s].nameFlags |= BOXF_GLITCH;
   }
 }
-static bool box_cell_protected(int s) { return (g_box[s].nameFlags & (BOXF_BAD | BOXF_DMG)) != 0; }
+static bool box_cell_protected(int s) { return (g_box[s].nameFlags & (BOXF_BAD | BOXF_DMG | BOXF_GLITCH)) != 0; }
 /* P471 A: the same predicate straight from a record (release-all decodes into its own list, not g_box). */
 static bool box_rec_protected(const uint8_t* rec) {
   if (bc_is_native(rec)) return false;
@@ -288,11 +290,15 @@ static void box_occupancy(BoxSource* src, int box, const uint8_t* recs, uint8_t 
  * reason on screen. Returns true when refused. */
 static bool __attribute__((noinline)) box_refuse_protected(const uint8_t* recs, int cur) {
   G3CellClass c = box_cell_class(recs + (uint32_t)cur * 80);
-  if (c != G3C_BAD && c != G3C_DMG) return false;
+  const bool glitch = pdna_gen12_cell_glitch(recs + (uint32_t)cur * 80);   /* B562 */
+  if (!glitch && c != G3C_BAD && c != G3C_DMG) return false;
   boxoam_suspend();
   snd_deny();
-  msg_wait(c == G3C_BAD ? PDNA_P471_BADEGG : PDNA_P471_DMGSLOT, UI_WARN,
-           c == G3C_BAD ? PDNA_P471_BAD_DROP_L1 : PDNA_P471_DMG_DROP_L1, PDNA_P471_DROP_L2);
+  if (glitch)
+    msg_wait(pdna_gen12_block_reason(GB12_ERR_SPECIES), UI_WARN, PDNA_GB_GLITCH_DROP_L1, PDNA_GB_GLITCH_DROP_L2);
+  else
+    msg_wait(c == G3C_BAD ? PDNA_P471_BADEGG : PDNA_P471_DMGSLOT, UI_WARN,
+             c == G3C_BAD ? PDNA_P471_BAD_DROP_L1 : PDNA_P471_DMG_DROP_L1, PDNA_P471_DROP_L2);
   boxoam_resume();
   return true;
 }
@@ -516,7 +522,7 @@ static void draw_left_defer(const PkMon* p, int cur) {
   s_hover_defer = true;
   draw_left(p);
   s_hover_defer = false;
-  s_hover_owed = (p && p->species && !(p->nameFlags & (BOXF_BAD | BOXF_DMG))) ? 1 : 0;       /* an empty cell fetches nothing: nothing owed */
+  s_hover_owed = (p && p->species && !(p->nameFlags & (BOXF_BAD | BOXF_DMG | BOXF_GLITCH))) ? 1 : 0;       /* an empty cell fetches nothing: nothing owed */
   s_hover_cur = (uint8_t)cur;
 }
 
@@ -580,6 +586,10 @@ static void draw_left(const PkMon* p) {
   /* checkered "monitor" backdrop behind the front sprite, like the real PKMN DATA window */
   draw_checker(5, 15, 66, 66, RGB15(23, 23, 25), RGB15(28, 28, 30));
   m3_frame(4, 14, 71, 81, UI_BORDER);
+  if (p && (p->nameFlags & BOXF_GLITCH)) {                      /* B562 */
+    ui_ptext_fit(4, 96, PDNA_BOX_PANEL_LABEL_W, UI_TEXT, pdna_gen12_block_reason(GB12_ERR_SPECIES));
+    return;
+  }
   if (p && (p->nameFlags & (BOXF_BAD | BOXF_DMG))) {           /* P471 A: a Bad Egg / damaged slot is named, never "(empty)" or a garbage species */
     ui_ptext_fit(4, 96, PDNA_BOX_PANEL_LABEL_W, UI_TEXT, (p->nameFlags & BOXF_BAD) ? PDNA_P471_BADEGG : PDNA_P471_DMGSLOT);
     return;
@@ -2870,7 +2880,7 @@ static void era_cell_draw(int slot) {
   if (cell_damaged(slot) || box_cell_protected(slot)) {
     /* P471 A: a Bad Egg wears BAD, a damaged slot (checksum ok, species 0, data) wears DMG -- the same chip the
      * native DAMAGED stand-in below has always worn. Both are real data: never drawn as an empty cell. */
-    const char* chip = (g_box[slot].nameFlags & BOXF_BAD) ? PDNA_P471_CHIP_BAD : PDNA_P471_CHIP_DMG;
+    const char* chip = (g_box[slot].nameFlags & (BOXF_BAD | BOXF_GLITCH)) ? PDNA_P471_CHIP_BAD : PDNA_P471_CHIP_DMG;
     /* CELL_W - 2 = 22 px wide with 18 px of label room (ui.c's chip_label(t, name,
      * w - 4)) -- "DAMAGED" would be cut mid-word, so the chip says DMG (3 glyphs,
      * exactly like the shipped EGG chip above) and the full word rides in the
@@ -5791,7 +5801,8 @@ int pdna_box(BoxSource* src) {
        * fix (BLOCKING #1), when a read-only GB source is offering PASTE (GB): that
        * source's can_edit() is always false, so without this OR an empty GB cell never
        * opened the menu PASTE (GB) lives in at all. */
-      if (g_box[cur].species || src->can_edit() || app_src_empty_action_offered()) {
+      if (g_box[cur].species || src->can_edit() || app_src_empty_action_offered() ||
+          (g_box[cur].nameFlags & BOXF_GLITCH)) {                    /* B562: its menu is LEGALITY, on any cart */
         uint8_t* rec = recs + (uint32_t)cur * 80;
         int mbox = src->is_bank ? 0 : box;                               /* box index within menu_block */
         boxoam_suspend();                                                /* sprites off while the menu/summary is up */
