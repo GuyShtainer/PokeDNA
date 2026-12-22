@@ -4472,6 +4472,7 @@ static bool file_actions(const BrowseEntry* e) {
           snd_error(); msg_wait("RENAME FAILED", UI_WARN, "Could not rename.", 0);
         }
       } else if (sel == 2) {                            /* Delete backups */
+        /* B559: the second copy stays: this row does not know whether that save is whole. */
         if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }
         if (app_confirm("Delete ALL backups?", "Deletes its .bak files.")) {
           int rm = sf_clear_backups(src);
@@ -10369,6 +10370,9 @@ static void pdna_settings(void) {
         if (app_confirm("Delete ALL backups?", "For the loaded save only.")) {
           rmbl_pause();
           int rm = sf_clear_backups(g_path);
+#ifndef PDNA_DELTA
+          if (!(g_second_flags & SECOND_TORN)) sf_second_clear(g_path);   /* B559: a torn save keeps its second copy */
+#endif
           rmbl_resume();
           char m[44]; siprintf(m, "%d backup(s) removed.", rm);
           snd_ok(); msg_wait("CLEARED", UI_OK, m, 0);
