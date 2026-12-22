@@ -121,7 +121,8 @@ fi
 # 2026-12-22 w14 merge (B547 L2 with the ledger patch + B548f4; code only, no art): image 1,160,860 + 2,048: 1161044 -> 1162908.
 # 2026-12-22 w15 merge (B555 re-link resume + map text boxes + true messages, B556 un-beat ask; code only, no art): image 1,162,780 + 2,048: 1162908 -> 1164828.
 # 2026-12-22 B560 A1+A2 legality screen, sweep and pick list; code only, no art (source diff has no new array; rules.md:31): lane artless 1,166,028 B + 2,048: 1164828 -> 1168076. The joint merge recomputes it.
-MAX_GBA_BYTES=1168076
+# 2026-12-22 B560 D+B2+C2 (hatched/roamer/ribbon rules, placed and outbreak origins, trade table use; code only, no art: source diff has a 6-byte const only): artless 1,169,272 B + 2,048: 1168076 -> 1171320.
+MAX_GBA_BYTES=1171320
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
