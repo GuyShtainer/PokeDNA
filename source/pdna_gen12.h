@@ -213,6 +213,8 @@ uint8_t pdna_gen12_slot_reason(const Gb12Mount* m, int slot);
 
 /* One short sentence for the mon menu / the report list. `r` is a Gb12Result. */
 const char* pdna_gen12_block_reason(uint8_t r);
+/* B562: `rec80` (inside the mounted page buffer) holds a record that cannot be drawn. False for any other address. */
+bool pdna_gen12_cell_glitch(const uint8_t* rec80);
 
 /* The COPY veto app_mon_menu registers through app_src_readonly_set(): NULL when the
  * record at `rec80` may be copied, else the reason it may not. `rec80` must be a

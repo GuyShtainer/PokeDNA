@@ -13,6 +13,18 @@ Frames: 01 a Red Pokemon (LEGAL, footer without RNG or "A origin") | 02-03 its S
 07-09 Crystal box, legality screen and sweep (grey count, no RNG sentence) | 10-13 Bank box 3 sweep opened from its Gen-3
 Pokemon, with one edited and two clean native cells written into the box buffer in RAM (PLANTED for this shot: the delta
 vehicle has no SD card).
+
+`--owed` shoots only the screens the run above never reaches:
+
+    PDNA_STATES_DIR=<dir> python3 tools/b562_shots.py --owed IMGDIR OUTDIR [SHEET.png]
+
+IMGDIR needs Red.gba, Yellow.gba and Emerald.gba
+(tools/fuse_gb.py, tools/fuse_sav.py). Frames: 20 Yellow box Pikachu | 21 Red party Pokemon, 21b the party
+sweep | 22-22c editing refused (STAGED: a delta image has no card, so app_can_edit() is made false by setting
+g_vinfo.game_loads_other in RAM; a cart without write support returns the same false): the menu, VIEW, LEGALITY, R sweep;
+an empty cell does nothing | 23 one native Bank cell's own screen (planted) | 30-36 a glitch species in slot 2 of a box
+filled to 20 (PLANTED in the RAM save image; slot 5 also gets a level byte that does not fit its EXP): grid, menu,
+refused drop, LEGALITY, sweep. The RAM save is compared byte for byte around them.
 """
 from __future__ import annotations
 
@@ -48,13 +60,164 @@ def symbol(name: str) -> int:
     raise SystemExit(f"symbol {name} not found in {elf}")
 
 
+def bank3_open(core_mod, image_mod, img_dir: Path, out: Path, prefix: str) -> gb_shots.Session:
+    """Emerald image -> Bank box 3 (holds one Gen-3 Pokemon in slot 1; the delta vehicle has no SD card)."""
+    e = gb_shots.Session(core_mod, image_mod, img_dir / "Emerald.gba", out, prefix)
+    e.run(700)
+    e.tap("A", settle=200)            # "Waiting items unreadable." (no SD card)
+    e.tap("START", settle=80)
+    e.tap("DOWN", settle=60)
+    e.tap("A", settle=200)
+    e.tap("A", settle=200)            # "Box could not be read." (no SD card in this vehicle)
+    for _ in range(2):
+        e.tap("R", settle=300)
+        e.tap("A", settle=200)
+    return e
+
+
+def poke(s: gb_shots.Session, addr: int, data: bytes) -> None:
+    for i, b in enumerate(data):
+        s.core.memory.u8.raw_write(addr + i, b)
+
+
+def plant_native_cells(e: gb_shots.Session) -> None:
+    """CLEAN, EDITED, CLEAN into slots 3-5 of the loaded Bank box buffer."""
+    buf = symbol("g_bankbuf")         # an array (static g_bankbuf), records start 4 bytes in
+    for slot, cell in ((2, CLEAN), (3, EDITED), (4, CLEAN)):
+        poke(e, buf + 4 + slot * 80, cell)
+
+
+def save_bytes(s: gb_shots.Session) -> bytes:
+    """The whole Gen-1/2 save image in RAM (32 KiB)."""
+    a = symbol("g_save")
+    return bytes(s.core.memory.u8[a + i] for i in range(0x8000))
+
+
+def open_legality(s: gb_shots.Session) -> None:
+    """A on the cursor's Pokemon -> cell menu -> LEGALITY (row 2 in a Red or Yellow box)."""
+    s.tap("A", settle=BIG)
+    s.tap("DOWN", settle=60)
+    s.tap("A", settle=BIG * 2)
+
+
+def owed(core_mod, image_mod, img_dir: Path, out: Path) -> list:
+    """Frames 20-25 (see the module header)."""
+    import dgb_shots
+    frames = []
+
+    def boot(image: str, which: str, prefix: str) -> gb_shots.Session:
+        s = gb_shots.Session(core_mod, image_mod, img_dir / image, out, prefix)
+        dgb_shots.boot_to_gb_session(s, img_dir / image, which=which)
+        return s
+
+    y = boot("Yellow.gba", "yellow", "yel_")           # lands on the current box, BOX12 (empty)
+    y.press_n("R", 3, settle=600)                      # party row, BOX1, BOX2
+    y.press_n("RIGHT", 4, settle=60)
+    open_legality(y)
+    frames.append((y.shot("20-yellow-box-legality", "Yellow box 2 slot 5 Pikachu"), "20 Yellow box Pikachu"))
+
+    pa = boot("Red.gba", "red", "party_")
+    pa.tap("L", settle=600)                            # BOX1 -> the party pseudo-box
+    pa.press_n("RIGHT", 2, settle=60)
+    open_legality(pa)
+    frames.append((pa.shot("21-party-legality", "Red party slot 3"), "21 Red party Pokemon"))
+    pa.tap("R", settle=BIG * 2)
+    frames.append((pa.shot("21b-party-sweep", "Red party sweep, all six judged"), "21b Red party sweep"))
+
+    ro = boot("Red.gba", "red", "ro_")
+    poke(ro, symbol("g_vinfo") + 0x15, b"\x01")        # game_loads_other: app_can_edit() reads it
+    before = save_bytes(ro)
+    ro.tap("A", settle=BIG * 2)
+    frames.append((ro.shot("22-readonly-menu", "A on a box cell with editing refused"), "22 read-only: A on a cell"))
+    ro.tap("A", settle=BIG * 2)                        # row 1: VIEW
+    frames.append((ro.shot("22a-readonly-view", "VIEW: the Game Boy summary"), "22a read-only: VIEW"))
+    ro.tap("B", settle=BIG)
+    ro.tap("A", settle=BIG * 2)
+    ro.tap("DOWN", settle=60)
+    ro.tap("A", settle=BIG * 3)                        # row 2: LEGALITY
+    frames.append((ro.shot("22b-readonly-legality", "LEGALITY with editing refused"), "22b read-only: LEGALITY"))
+    ro.tap("R", settle=BIG * 3)
+    frames.append((ro.shot("22c-readonly-sweep", "R: the box sweep"), "22c read-only: R sweep"))
+    ro.tap("B", settle=BIG)
+    ro.tap("B", settle=BIG)
+    if save_bytes(ro) != before:
+        raise SystemExit("22: the RAM save changed on the read-only path")
+    ye = boot("Yellow.gba", "yellow", "roe_")          # the current box, BOX12, is empty
+    poke(ye, symbol("g_vinfo") + 0x15, b"\x01")
+    empty = ye.shot("22y-empty", "an empty cell", allow_same=True)
+    ye.tap("A", settle=BIG * 2)
+    again = ye.shot("22z-empty-a", "the same after A", allow_same=True)
+    if Path(again).read_bytes() != Path(empty).read_bytes():
+        raise SystemExit("22: A on an empty read-only cell changed the screen")
+    Path(again).unlink()
+    Path(empty).unlink()
+
+    b = bank3_open(core_mod, image_mod, img_dir, out, "bankcell_")
+    plant_native_cells(b)
+    b.press_n("RIGHT", 3, settle=60)                   # slot 4: the EDITED native cell
+    b.tap("A", settle=BIG)
+    frames.append((b.shot("23a-bank-cell-menu", "menu of the planted edited native cell"), "23a native cell menu"))
+    b.tap("DOWN", settle=60)
+    b.tap("A", settle=BIG * 3)
+    frames.append((b.shot("23-bank-cell-legality", "that native cell's own screen"), "23 native cell screen"))
+
+    g = boot("Red.gba", "red", "glitch_")
+    box = symbol("g_save") + 0x30C0                    # current box: count, 21 species, 20 x 33-byte records, OT, nicks
+    rec = lambda slot: box + 22 + 33 * slot
+    peek = lambda addr, n: bytes(g.core.memory.u8[addr + i] for i in range(n))
+    for slot in range(peek(box, 1)[0], 20):            # fill the box to 20/20 with copies of slot 1
+        poke(g, box + 1 + slot, peek(box + 1, 1))
+        poke(g, rec(slot), peek(rec(0), 33))
+        for names in (682, 902):
+            poke(g, box + names + 11 * slot, peek(box + names, 11))
+    poke(g, box, bytes([20]))
+    poke(g, box + 21, b"\xff")
+    poke(g, box + 1 + 1, b"\x1f")                     # slot 2: species list byte ...
+    poke(g, rec(1), b"\x1f")                          # ... and record byte = 0x1F, no Pokedex entry
+    poke(g, rec(4) + 3, b"\x32")                      # slot 5: level byte 50, its EXP says 100
+    g.tap("R", settle=600)
+    g.tap("L", settle=600)                             # reload BOX1 from the planted bytes
+    g.tap("RIGHT", settle=BIG)
+    frames.append((g.shot("30-glitch-grid", "cursor on the glitch cell of a 20/20 box"), "30 glitch cell, 20/20"))
+    before = save_bytes(g)
+    g.tap("A", settle=BIG * 2)
+    frames.append((g.shot("31-glitch-menu", "A on the glitch cell"), "31 its menu"))
+    g.tap("DOWN", settle=60)                           # CANCEL
+    g.tap("A", settle=BIG * 2)
+    g.tap("SEL", settle=60)                         # MOVE mode
+    g.tap("LEFT", settle=60)
+    g.tap("A", settle=BIG)                             # pick up slot 1
+    g.tap("RIGHT", settle=BIG)
+    g.tap("A", settle=BIG * 2)                         # drop it on the glitch
+    frames.append((g.shot("33-glitch-drop", "a drop onto the glitch cell"), "33 drop refused"))
+    g.tap("A", settle=BIG)
+    g.tap("B", settle=BIG)                             # put it back
+    g.tap("B", settle=BIG * 4)                         # leave MOVE mode; the box repaints
+    frames.append((g.shot("34-after-drop", "after the refused drop"), "34 after: box unchanged"))
+    if save_bytes(g) != before:
+        raise SystemExit("glitch: the RAM save changed after the menu and the refused drop")
+    print("glitch: RAM save byte-identical after the menu and the refused drop (%d bytes)" % len(before))
+    g.tap("A", settle=BIG * 2)                         # the cursor is still on the glitch cell: its menu
+    g.tap("A", settle=BIG * 3)                         # row 1: LEGALITY
+    frames.append((g.shot("35-glitch-legality", "LEGALITY opened from the glitch cell's menu"), "35 glitch screen"))
+    g.tap("R", settle=BIG * 3)
+    frames.append((g.shot("36-glitch-sweep", "sweep from the glitch cell"), "36 sweep with the glitch name"))
+    if save_bytes(g) != before:
+        raise SystemExit("glitch: the RAM save changed after LEGALITY and the sweep")
+    return frames
+
+
 def main() -> int:
-    if len(sys.argv) < 3:
+    args = [a for a in sys.argv[1:] if a != "--owed"]
+    if len(args) < 2:
         raise SystemExit(__doc__)
-    img_dir, out = Path(sys.argv[1]), Path(sys.argv[2])
-    sheet = Path(sys.argv[3]) if len(sys.argv) > 3 else out / "sheet.png"
+    img_dir, out = Path(args[0]), Path(args[1])
+    sheet = Path(args[2]) if len(args) > 2 else out / "sheet.png"
     out.mkdir(parents=True, exist_ok=True)
     core_mod, image_mod = gb_shots.load_mgba()
+    if "--owed" in sys.argv:
+        render(owed(core_mod, image_mod, img_dir, out), sheet)
+        return 0
     st = {(s, n): (what, image, rec) for s, n, what, image, rec in seed.own_rom_states(img_dir)}
     frames = []
 
@@ -95,22 +258,9 @@ def main() -> int:
     c.tap("R", settle=BIG * 2)
     frames.append((c.shot("09-crystal-sweep", "Crystal box sweep: grey count, no RNG sentence"), "Crystal sweep"))
 
-    e = gb_shots.Session(core_mod, image_mod, img_dir / "Emerald.gba", out, "bank_")
-    e.run(700)
-    e.tap("A", settle=200)            # "Waiting items unreadable." (no SD card)
-    e.tap("START", settle=80)
-    e.tap("DOWN", settle=60)
-    e.tap("A", settle=200)
-    e.tap("A", settle=200)            # "Box could not be read." (no SD card in this vehicle)
-    for _ in range(2):
-        e.tap("R", settle=300)
-        e.tap("A", settle=200)
+    e = bank3_open(core_mod, image_mod, img_dir, out, "bank_")
     frames.append((e.shot("10-bank3", "Bank box 3: a Gen-3 Pokemon in slot 1", allow_same=True), "Bank box 3"))
-    buf = symbol("g_bankbuf")
-    base = buf                        # an array (static g_bankbuf), records start 4 bytes in
-    for slot, cell in ((2, CLEAN), (3, EDITED), (4, CLEAN)):
-        for i, b in enumerate(cell):
-            e.core.memory.u8.raw_write(base + 4 + slot * 80 + i, b)
+    plant_native_cells(e)
     e.tap("A", settle=BIG)
     frames.append((e.shot("11-bank-menu", "A on the Gen-3 Pokemon", allow_same=True), "Bank menu"))
     e.press_n("DOWN", 2, settle=60)
@@ -119,10 +269,15 @@ def main() -> int:
     e.tap("R", settle=BIG * 3)
     frames.append((e.shot("13-bank-sweep", "Bank sweep: the edited native cell listed by name, clean native cells not"), "Bank sweep"))
 
+    render(frames, sheet)
+    return 0
+
+
+def render(frames: list, sheet: Path) -> None:
+    """Write the 3x contact sheet of (frame path, label) pairs."""
     import gb_contact_sheet
     gb_contact_sheet.render_sheet(frames, sheet, scale=3, cols=3)
     print("sheet:", sheet)
-    return 0
 
 
 if __name__ == "__main__":

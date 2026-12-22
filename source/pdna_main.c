@@ -6262,8 +6262,12 @@ bool app_src_empty_action_offered(void) {
  * that one row + CANCEL. See pdna_app.h's AppSrcOps.paste for what the row does. */
 static bool g3orig_row(const uint8_t* rec, bool native);     /* P471 C: defined with the ledger caches below */
 static void g3orig_show(const uint8_t* rec, bool native);
-static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, bool empty) {
-  const char* locked = (!empty && g_src_why) ? g_src_why(rec) : 0;
+/* What app_mon_menu_readonly is looking at. LOOK and GLITCH (B562) are whitelists: LOOK = VIEW + LEGALITY (editing
+ * refused), GLITCH = LEGALITY only (a record that cannot be drawn). CANCEL is appended to all. */
+typedef enum { RO_M_MON, RO_M_EMPTY, RO_M_LOOK, RO_M_GLITCH } RoMode;
+static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, RoMode mode) {
+  const bool empty = mode == RO_M_EMPTY;
+  const char* locked = (mode == RO_M_MON && g_src_why) ? g_src_why(rec) : 0;
   /* BACKLOG #166: the reason RO_MOVE would be refused, or NULL when it may proceed --
    * set only in the occupied branch below (the only one that ever draws RO_MOVE), so
    * a NULL AppSrcOps.lift_why (every source before this field existed, or a source
@@ -6289,7 +6293,10 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
    * a non-hack save later) is the thing that actually needs refusing -- kept out by
    * only ever building VIEW + CANCEL for a native cell, never by denying VIEW too. */
   bool ro_native = !empty && bc_is_native(rec);
-  if (ro_native) {
+  if (mode == RO_M_LOOK || mode == RO_M_GLITCH) {
+    if (mode == RO_M_LOOK) { lab[n] = PDNA_LBL_VIEW; act[n++] = RO_VIEW; }
+    lab[n] = PDNA_LBL_LEGALITY; act[n++] = RO_LEGAL;
+  } else if (ro_native) {
     lab[n] = PDNA_LBL_VIEW; act[n++] = RO_VIEW;
     if (g3orig_row(rec, true)) { lab[n] = PDNA_P471_MENU_G3ORIG; act[n++] = RO_G3ORIG; }   /* P471 C */
   } else if (empty) {
@@ -6418,7 +6425,8 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
    * 10-glyph nickname of gender signs really is 30 UTF-8 bytes. GB nicknames hit this
    * (NIDORAN-male is in the test corpus), so this buffer is sized for it. */
   char title[48];
-  if (empty) ui_truncate(title, "EMPTY", 11);
+  if (mode == RO_M_GLITCH) title[0] = 0;   /* B562: drawn proportionally below, 14 glyphs do not fit at 8 px */
+  else if (empty) ui_truncate(title, "EMPTY", 11);
   else       ui_truncate(title, m0->nickname[0] ? m0->nickname : pk_species_name(m0->species), 11);
   const int hdr = PDNA_ROMENU_HDR + (!empty && g_src_note ? PDNA_ROMENU_LINE : 0)
                                   + (locked                ? PDNA_ROMENU_LINE : 0)
@@ -6435,6 +6443,8 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
     if (sel >= top + vis) top = sel - vis + 1;
     ui_panel(mx, my, mw, mh, UI_PANEL, UI_BORDER);
     ui_text(mx + PDNA_MONMENU_PAD, my + 4, UI_TITLE, title);
+    if (mode == RO_M_GLITCH)
+      ui_ptext_fit(mx + PDNA_MONMENU_PAD, my + 4, PDNA_MONMENU_PROSE_W, UI_TITLE, pdna_gen12_block_reason(GB12_ERR_SPECIES));
     int y = my + PDNA_ROMENU_HDR;
     /* Proportional face: these two lines are prose, and the panel is only 88 px wide
      * inside its border (tests/host_textfit_test.c pins both). */
@@ -6667,6 +6677,13 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
    * damaged slot): it takes its own menu, never CREATE / PASTE. */
   const G3CellClass pcls = (is_party || native) ? G3C_MON : g3_cell_class(rec);
   const bool prot = pcls == G3C_BAD || pcls == G3C_DMG;
+  /* B562: a Game Boy record that cannot be drawn is occupied: LEGALITY or CANCEL, on any cart, never CREATE/PASTE. */
+  if (!is_party && pdna_gen12_cell_glitch(rec)) {
+    g_ro_leg_block = block; g_ro_leg_box = box; g_ro_leg_slot = slot;
+    (void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_GLITCH);
+    g_ro_leg_block = 0;
+    return false;
+  }
   if (prot) {
     occupied = true;
     app_protected_info(pcls);
@@ -6698,14 +6715,22 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
     if (app_rom_is_hack(g_game) && !g_src_ops) {
       if (!occupied) return false;
       app_src_readonly_set(0, PDNA_ROMHACK_NOTE);
-      return app_mon_menu_readonly(rec, is_party, &m0, false);
+      return app_mon_menu_readonly(rec, is_party, &m0, RO_M_MON);
     }
     /* BACKLOG #150 S150-3 review F7: the non-hack read-only path (Everdrive,
      * pdna_romcheck_bad()) fell straight through to pdna_inspect()'s lossy Gen-3
      * decode for a native cell too -- the same G-H2 fix RO_VIEW/app_box_browse
      * already apply elsewhere in this file. */
     if (native) { gb_native_summary_open(rec, /*allow_edit*/false, 0); return false; }
-    if (g_src_ops && g_src_ops->view) { g_src_ops->view(rec); return false; }   /* #388 review D5: a read-only cart's GB box view = the GB summary, as RO_VIEW */
+    /* B562: a read-only cart's GB cell offers VIEW / LEGALITY / CANCEL (RO_M_LOOK builds no other row, so no hook
+     * that writes or fills the clipboard is reachable); R sweeps as in the g_src_ro branch. Empty: nothing. */
+    if (g_src_ops && g_src_ops->view) {
+      if (!occupied) return false;
+      g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;
+      (void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);
+      g_ro_leg_block = 0;
+      return false;
+    }
     if (occupied) { uint8_t d[100]; int card = 0; pdna_inspect(rec, is_party, false, d, 0, &card); }
     return false;
   }
@@ -6733,13 +6758,13 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
       bool paste_ok  = g_src_ops && g_src_ops->paste && g_clip.occupied && !g_clip.from_gb;
       bool create_ok = g_src_ops && g_src_ops->create;
       if (paste_ok || create_ok)
-        return app_mon_menu_readonly(rec, is_party, &m0, true);
+        return app_mon_menu_readonly(rec, is_party, &m0, RO_M_EMPTY);
       return false;                                       /* nothing to create or paste into */
     }
     /* P472-L2: hand the box context to RO_LEGAL through a file-static (no new parameters on the
      * deep chain): a GB box's LEGALITY then offers the same R sweep Gen 3 has, sized to the box. */
     g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;
-    bool ro_changed = app_mon_menu_readonly(rec, is_party, &m0, false);
+    bool ro_changed = app_mon_menu_readonly(rec, is_party, &m0, RO_M_MON);
     g_ro_leg_block = 0;
     return ro_changed;
   }

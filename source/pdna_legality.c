@@ -50,6 +50,7 @@
 #include "gb_legality.h"
 #include "bank_cell.h"      /* bc_is_native / bc_unpack */
 #include "pdna_app.h"       /* app_gb_legal_*, pdna_native_cell_decode */
+#include "pdna_gen12.h"     /* B562: pdna_gen12_block_reason, the glitch record's one name */
 
 #include <tonc.h>
 #include <stdio.h>
@@ -163,6 +164,7 @@ static u16 sev_ink(uint8_t sev) {
 static const char* mon_label(const PkMon* m) {
   if (m->isEgg) return "EGG";
   if (m->nickname[0]) return m->nickname;
+  if (!m->species) return pdna_gen12_block_reason(GB12_ERR_SPECIES);   /* B562: only a glitch record reaches here nameless */
   return pk_species_name(m->species);
 }
 
@@ -374,6 +376,8 @@ static void sweep_row_paint(const uint8_t* block, int box, const SwHit* h, int y
   ui_text(12, y, sel ? UI_SELTEXT : UI_DIM, num);
   if (cell_decode(box_rec(block, box, h->slot), &mm)) {
     ui_ptext_fit(32, y, 100, sel ? UI_SELTEXT : UI_TEXT, mon_label(&mm));
+  } else {       /* B562: a listed cell that does not decode is a glitch record: the same name its screen shows */
+    ui_ptext_fit(32, y, 100, sel ? UI_SELTEXT : UI_TEXT, pdna_gen12_block_reason(GB12_ERR_SPECIES));
   }
   char cnt[8];
   siprintf(cnt, "x%d", h->ninv + h->nsus);

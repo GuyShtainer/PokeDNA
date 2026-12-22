@@ -873,7 +873,9 @@ void jrnapp_mark_saved(void) {
 
 /* One undo (dir < 0) or redo (dir > 0) through the engine's cursor rule. A full pending buffer flushes once and
  * retries. Returns JRN_OK (name = the step, "" when unknown) or a JRN_E_* / JRN_NOOP: nothing was patched unless 0. */
-int jrnapp_step(int dir, char name[25]) {
+/* child != 0 (a redo only): the step directly above the cursor, already found by the caller's walk, so the engine does not scan down from the tip
+ * again. jrn_redo_child refuses a child whose parent is not the cursor. 0 = walk as before. */
+static int ja_step(int dir, uint32_t child, char name[25]) {
   JrnRec rec;
   int rc, retried = 0;
   if (name) name[0] = 0;
@@ -886,7 +888,8 @@ int jrnapp_step(int dir, char name[25]) {
    * no way to redo the second half. One verified flush before an undo keeps every step redoable. */
   if (dir < 0 && jrn_pending(&s_j)) (void)jrnapp_flush();
   for (;;) {
-    rc = dir < 0 ? jrn_undo(&s_j, &s_r->img, &rec) : jrn_redo(&s_j, &s_r->img, &rec);
+    rc = dir < 0 ? jrn_undo(&s_j, &s_r->img, &rec)
+         : child ? jrn_redo_child(&s_j, &s_r->img, child, &rec) : jrn_redo(&s_j, &s_r->img, &rec);
     if (rc == JRN_E_FULL && !retried) { retried = 1; (void)jrnapp_flush(); continue; }
     break;
   }
@@ -913,6 +916,8 @@ int jrnapp_step(int dir, char name[25]) {
   if (rc != JRN_OK && rc != JRN_NOOP) ja_event(dir < 0 ? "undo refused" : "redo refused", rc);
   return rc;
 }
+
+int jrnapp_step(int dir, char name[25]) { return ja_step(dir, 0, name); }
 
 /* ---- #303: a swap is two journal steps; the chords treat the pair as one -------------------------------------------
  * THE PREDICATE (derived from what the recorder writes, not guessed). A swap = two drops (pdna_box.c drop_held, SWAP tail):
@@ -1135,6 +1140,7 @@ static int ja_group_at(uint32_t newest, unsigned max, uint32_t* below) {
   if (below) *below = 0;
   rc = ja_walk_locate(newest, &rm, &sm);
   if (rc) return rc < 0 ? rc : 0;
+  if (below) *below = rm.parent;                              /* a plain step lands on its own parent: the caller need not locate it again */
   if (!ja_newer_eligible(&rm)) return 0;
   rc = ja_walk_load(&sm, &rm);
   if (rc) return rc < 0 ? rc : 0;
@@ -1173,21 +1179,19 @@ static int ja_land_swap(uint32_t landing, int* land) {
   if (rc == 0 && strcmp(w.name, "Swap") == 0) *land = 1;
   return 0;
 }
-static int ja_chord_pair(int dir, int* land) {
+/* kid[] (a redo only): the steps found directly above the cursor, lowest first; all 0 on entry and on every early return, cap or fault. It is filled only
+ * after the walk reached the cursor. Returns 1 = a plain redo whose step is not a "Swap": it cannot pair (a pair's older half is a "Swap") and it cannot be
+ * the offer's cut tail (every step of that is a "Swap"), so the caller skips both checks. */
+static int ja_chord_pair(int dir, int* land, uint32_t kid[3]) {
   uint32_t t, cur = jrn_cursor(&s_j), p2 = 0, p3 = 0, hops, p1 = 0, below = 0;
-  int g, rc;
+  int g, rc, last_swap = 0;
+  kid[0] = kid[1] = kid[2] = 0;
   *land = 0;
   if (s_ai.slot < 0) return 0;                                /* Game Boy: no 80-byte slots, swaps are refused outright */
   if (dir < 0) {
     if (!cur) return 0;
-    g = ja_group_at(cur, JA_GROUP_MAX, &below);
+    g = ja_group_at(cur, JA_GROUP_MAX, &below);               /* below: where the press lands, a plain step's own parent included */
     if (g < 0) return g;
-    if (g < 2) {                                              /* a plain step: it lands on its own parent */
-      JrnRec w;
-      rc = jrn_find(&s_j, cur, &w);
-      if (rc == JRN_E_IO) return rc;
-      below = rc == 0 ? w.parent : 0;
-    }
     rc = ja_land_swap(below, land);
     return rc ? rc : g;
   }
@@ -1197,8 +1201,11 @@ static int ja_chord_pair(int dir, int* land) {
     p3 = p2; p2 = p1; p1 = t;                                 /* ends with p1 = c1 (just above the cursor), p2 = c2, p3 = c3 */
     rc = jrn_find(&s_j, t, &w);
     if (rc != 0) return rc == JRN_E_IO ? rc : 0;
+    last_swap = strcmp(w.name, "Swap") == 0;                  /* ends on p1's name */
     t = w.parent;
   }
+  kid[0] = p1; kid[1] = p2; kid[2] = p3;
+  if (p1 && !last_swap) return 1;
   if (!p1) return 0;
   if (p3) {
     g = ja_group_at(p3, JA_GROUP_MAX, 0);
@@ -1234,19 +1241,20 @@ int jrnapp_step_pair(int dir, char name[25]) {
   int rc, rb = JRN_OK;
   unsigned d, k;
   int g, land = 0;
+  uint32_t kid[3];
   if (name) name[0] = 0;
   if (!s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
   if (s_r->depth) return JRN_E_STATE;
   if (dir < 0 && jrn_pending(&s_j)) (void)jrnapp_flush();      /* same single flush jrnapp_step does, BEFORE the lookup (the src pointers must outlive it) */
-  g = ja_chord_pair(dir, &land);
+  g = ja_chord_pair(dir, &land, kid);
   if (g < 0) { ja_event("swap pair: a read fault in the group walk, the press is refused", g); return g; }   /* #322: nothing moved, never a smaller group */
-  if (g < 2 && dir > 0) {                                      /* #410: see ja_redo_in_cut */
+  if (g < 1 && dir > 0) {                                      /* #410: see ja_redo_in_cut */
     rc = ja_redo_in_cut();
     if (rc < 0) { ja_event("redo: a read fault in the half-swap guard, the press is refused", rc); return rc; }
     if (rc > 0) return JRN_NOOP;                                /* nothing moved */
   }
   if (g < 2) {
-    rc = jrnapp_step(dir, name);
+    rc = ja_step(dir, dir > 0 ? kid[0] : 0, name);
     /* #323/#325: a whole swap press (g >= 2) names itself "Swap" below. A plain REDO that moved a step carrying the older half's name ("Swap", given only by drop_held's
      * SWAP tail) applied ONE half without its partner (the redo hop cap, a History jump): the image sits on a half swap, so the toast says so (#323). A plain UNDO of a
      * Swap lands pre-swap -- a whole image, plain name -- UNLESS the step it lands on is itself a Swap (a 4+-step chain, a History jump into a mid-chain Swap): that Swap is applied
@@ -1255,10 +1263,10 @@ int jrnapp_step_pair(int dir, char name[25]) {
     if (rc == JRN_OK && name && strcmp(name, "Swap") == 0 && (dir > 0 || land)) memcpy(name, "Swap (half)", 12);
     return rc;
   }
-  rc = jrnapp_step(dir, n1);
+  rc = ja_step(dir, dir > 0 ? kid[0] : 0, n1);
   if (rc != JRN_OK) { if (name) memcpy(name, n1, 25); return rc; }   /* nothing moved */
   for (d = 1; d < (unsigned)g; d++) {                                    /* g <= JA_GROUP_MAX: the loop is bounded */
-    rc = jrnapp_step(dir, n2);
+    rc = ja_step(dir, dir > 0 ? kid[d] : 0, n2);
     if (rc == JRN_OK) continue;
     for (k = 0; k < d && rb == JRN_OK; k++) rb = jrnapp_step(-dir, 0);   /* roll back every step already applied, newest first */
     ja_event("swap pair: a later half refused, the applied ones rolled back", rc);
@@ -1454,7 +1462,9 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
     if (t == target) { dir = -1; break; }
     rc = jrn_find(&s_j, t, &rec);
     if (rc == JRN_E_IO) { ja_event("history jump: a read fault in the direction probe, the jump is refused", rc); return rc; }   /* #326: a fault is NOT "not an ancestor" -- that would jump the wrong way; nothing moved */
-    if (rc != 0) break;                                      /* unlocatable (compacted / malformed): not an ancestor -> redo */
+    /* unlocatable (compacted / malformed): not an ancestor -> redo. But a parent's seq is always LOWER than its child's, so a lower target can never
+     * be a redo: refuse. A damaged record between would otherwise send the jump the wrong way (B305: History lists rows found behind it). */
+    if (rc != 0) { if (target && target < jrn_cursor(&s_j)) return rc; break; }
     t = rec.parent;
   }
   rc = 0;

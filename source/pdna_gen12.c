@@ -486,6 +486,16 @@ const char* pdna_gen12_why_locked(const uint8_t* rec80) {
   return pdna_gen12_block_reason(g_m->reason[d / 80u]);
 }
 
+/* B562: true when the Game Boy cell at `rec80` holds a record that cannot be drawn (a glitch species): the display
+ * record is all zero, so it reads as empty, and only the reason array knows. Grid and menu both ask here. */
+bool pdna_gen12_cell_glitch(const uint8_t* rec80) {
+  if (!g_m || !g_m->recs || !rec80) return false;
+  const uint8_t* base = g_m->recs + 0x0004;
+  if (rec80 < base || rec80 >= base + (uint32_t)GB12_SLOTS * 80) return false;
+  uint32_t d = (uint32_t)(rec80 - base);
+  return !(d % 80u) && g_m->reason[d / 80u] == (uint8_t)GB12_ERR_SPECIES;
+}
+
 /* ---- BoxSource hooks (module-singleton state, per the contract) ------------ */
 
 static uint8_t* gbsrc_records(int box) {
@@ -6550,7 +6560,8 @@ static bool gb_create_hook(void) {
   /* BACKLOG #398: a full box never reaches here -- since #200 every non-mon cell of a full GB box is
    * blocked, so no empty cell opens a CREATE menu, and Gen 3 has no "pick another box" redirect for a
    * full box either (UX parity: nothing to mirror). The old BOX FULL -> "CREATE IN" picker was dead code and is
-   * gone with its strings; this stays only as the defensive refusal (nothing is written). */
+   * gone with its strings; this stays only as the defensive refusal (nothing is written).
+   * B562: true for a box holding a glitch record too -- its cell is occupied (pdna_gen12_cell_glitch), not empty. */
   if (count >= cap) {
     snd_deny(); msg_wait(PDNA_GBCREATE_FULL_TITLE, UI_WARN, PDNA_GBCREATE_FULL_L1, 0);
     return false;
