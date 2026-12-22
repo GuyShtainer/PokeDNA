@@ -12687,7 +12687,7 @@ static void __attribute__((noinline)) pdna_xfer_reconcile_screen(void) {
       for (int i = 0; i < rb->nxrc; i++)
         if (rb->xrc[i].action) { n++; if (rb->xrc[i].action == XRC_ACT_DELETE) ndel++; }
       if (n == 0) { snd_deny(); continue; }
-      char l1[40]; siprintf(l1, "%d changes, %d deletes", n, ndel);
+      char l1[40]; (void)xrc_apply_line(l1, n, ndel);
       if (app_confirm(PDNA_XRC_APPLY_TITLE, l1)) {
         xfer_reconcile_apply(rb);
         xfer_reconcile_walk(rb, GB_RECON_MAX_FILES, false);

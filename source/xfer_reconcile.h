@@ -173,6 +173,9 @@ void xrc_apply_order(uint8_t* idx, int n);
  * later slice adds to pdna_layout.h -- the row line and the detail view are different
  * text. Returns the length written (excluding NUL). */
 int xrc_row_text(XrcRowKind kind, const char* species, const char* game, char out[40]);
+/* B555-UI: the APPLY confirm's line, "N change(s), M delete(s)" with the singular at exactly 1 ("1 change", "1 delete").
+ * Never exceeds 39 bytes + NUL. Returns the length written. */
+int xrc_apply_line(char out[40], int n, int ndel);
 /* P471 C (2855): the walk's pure row-admission rule. NATIVE_HOME rows are the Transfers screen's actionable rows;
  * G3_HOME rows (a Gen-3 original parked in a Game Boy save) are passive rows listed AFTER every native row. `have` is the
  * number of rows already held; XRC_ROW_CAP equals GB_RECON_MAX_HITS (asserted in pdna_main.c). Any other kind, a negative

@@ -862,6 +862,21 @@ static void test_unread1(void) {
   CHECK(strstr(out, "unknown") != NULL, "UNREAD-1: row word (got '%s')", out);
 }
 
+/* B555-UI step 1: the APPLY confirm line. Mutants: singular test `v == 1` -> `v <= 1` (0 reads "0 change") or `v == 2`
+ * (1 reads "1 changes"), the delete word keyed to the change count instead of ndel, the cap `p < 39` dropped. */
+static void test_applyline(void) {
+  printf("== APPLY-1: xrc_apply_line singular/plural ==\n");
+  char o[40];
+  xrc_apply_line(o, 1, 1); CHECK(!strcmp(o, "1 change, 1 delete"), "APPLY-1: 1/1 (got '%s')", o);
+  xrc_apply_line(o, 1, 0); CHECK(!strcmp(o, "1 change, 0 deletes"), "APPLY-1: 1/0 (got '%s')", o);
+  xrc_apply_line(o, 2, 1); CHECK(!strcmp(o, "2 changes, 1 delete"), "APPLY-1: 2/1, the delete word follows ndel (got '%s')", o);
+  xrc_apply_line(o, 3, 2); CHECK(!strcmp(o, "3 changes, 2 deletes"), "APPLY-1: 3/2 (got '%s')", o);
+  xrc_apply_line(o, 64, 64); CHECK(!strcmp(o, "64 changes, 64 deletes"), "APPLY-1: 64/64 (got '%s')", o);
+  xrc_apply_line(o, 0, 0); CHECK(!strcmp(o, "0 changes, 0 deletes"), "APPLY-1: 0/0 (got '%s')", o);
+  int n = xrc_apply_line(o, 2147483647, 2147483647);
+  CHECK(n <= 39 && (int)strlen(o) == n, "APPLY-1: worst case stays inside 39 bytes (got %d)", n);
+}
+
 int main(int argc, char** argv) {
   printf("== xfer_reconcile ==\n");
   test_cls1();
@@ -881,6 +896,7 @@ int main(int argc, char** argv) {
   test_inbank1();
   test_promote1();
   test_unread1();
+  test_applyline();
 
   int examined = 0;
   for (int i = 1; i < argc; i++) { test_corpus(argv[i]); examined++; }

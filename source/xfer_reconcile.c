@@ -367,6 +367,27 @@ int xrc_row_text(XrcRowKind kind, const char* species, const char* game, char ou
   return xrc_row_fmt(xrc_status_word(kind), species, game, out);
 }
 
+static int xrc_put_count(char* out, int p, int v, const char* one, const char* many) {
+  char d[12]; int nd = 0;
+  unsigned u = (v < 0) ? 0u : (unsigned)v;
+  do { d[nd++] = (char)('0' + (int)(u % 10u)); u /= 10u; } while (u && nd < 11);
+  while (nd && p < 39) out[p++] = d[--nd];
+  if (p < 39) out[p++] = ' ';
+  const char* w = (v == 1) ? one : many;
+  for (int i = 0; w[i] && p < 39; i++) out[p++] = w[i];
+  return p;
+}
+
+int xrc_apply_line(char out[40], int n, int ndel) {
+  if (!out) return 0;
+  int p = xrc_put_count(out, 0, n, "change", "changes");
+  if (p < 39) out[p++] = ',';
+  if (p < 39) out[p++] = ' ';
+  p = xrc_put_count(out, p, ndel, "delete", "deletes");
+  out[p] = 0;
+  return p;
+}
+
 int xrc_row_rank(uint8_t kind) {
   if (kind == XR_KIND_NATIVE_HOME) return 0;
   if (kind == XR_KIND_G3_HOME) return 1;
