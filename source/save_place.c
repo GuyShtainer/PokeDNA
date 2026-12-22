@@ -262,3 +262,205 @@ SfStatus sf_second_save(const char* path, const uint8_t* img, uint32_t len, int 
   return st;
 }
 
+/* ---- the ops engine -------------------------------------------------------------------------------- */
+typedef struct {
+  const SsPlan* pl;
+  const char* path;        /* the .sav */
+  const uint8_t* img;      /* source in RAM, or NULL: the source is s_fil[1] (the copy) */
+  uint32_t srclen;         /* source length (may carry a Game Boy clock tail) */
+  uint32_t savlen;         /* the .sav's size */
+  bool repair;             /* repair form of S; an unreadable .sav piece counts as different */
+  bool wrote;              /* a write to .sav was attempted */
+  bool done[2];            /* F(m) has run in this pass */
+} Run;
+
+static unsigned grp_of(const SsPlan* pl, unsigned p) { return (pl->grp[p >> 2] >> ((p & 3u) * 2u)) & 3u; }
+static unsigned pieces(const SsPlan* pl) { return pl->len / pl->piece; }
+
+/* n source bytes at off into s_bufb. */
+static bool src_load(Run* r, uint32_t off, uint32_t n) {
+  if (r->img) { memcpy(s_bufb, r->img + off, n); return true; }
+  return rd_at(&s_fil[1], off, s_bufb, n);
+}
+
+/* n bytes of .sav at off into s_cmp. A failed read leaves a FIL that refuses everything after it: open it again. */
+static bool sav_load(Run* r, uint32_t off, uint32_t n) {
+  if (rd_at(&s_fil[0], off, s_cmp, n)) return true;
+  (void)f_close(&s_fil[0]);
+  (void)f_open(&s_fil[0], r->path, FA_READ | FA_WRITE);
+  return false;
+}
+
+static bool sav_put(Run* r, uint32_t off, const void* src, uint32_t n) {
+  r->wrote = true;
+  return wr_at(&s_fil[0], off, src, n);
+}
+
+/* Do all the pieces mark m guards already equal the source? (Gen 3: group 1; Gen 1: all; Gen 2: mark 0 group 0,
+ * mark 1 groups 1 and 2.) Unreadable counts as different. */
+static bool guarded_equal(Run* r, unsigned m) {
+  const SsPlan* pl = r->pl;
+  for (unsigned p = 0; p < pieces(pl); p++) {
+    unsigned g = grp_of(pl, p);
+    if (pl->kind == SS_G3 && g != 1u) continue;
+    if ((pl->kind == SS_G2_GS || pl->kind == SS_G2_CRYSTAL) && (m == 0 ? g != 0u : g == 0u)) continue;
+    if (!src_load(r, p * pl->piece, pl->piece) || !sav_load(r, p * pl->piece, pl->piece)) return false;
+    if (memcmp(s_cmp, s_bufb, pl->piece) != 0) return false;
+  }
+  return true;
+}
+
+/* S(m). Plain form: the one 512-byte sector holding the mark, spoiled. */
+static bool spoil_plain(Run* r, unsigned m) {
+  const SsPlan* pl = r->pl;
+  uint32_t sec = pl->mark[m] & ~(SP_SECTOR - 1u);
+  if (!sav_load(r, sec, SP_SECTOR)) return false;
+  memcpy(s_cmp + (pl->mark[m] - sec), pl->spoil[m], pl->marklen);
+  return sav_put(r, sec, s_cmp, SP_SECTOR);
+}
+
+/* S(m). Repair form: nothing to do when the guarded pieces are already new or the mark is already spoiled; else the
+ * WHOLE mark piece from the new image, spoiled (a sector left as noise by a cut is written whole again). */
+static bool spoil_repair(Run* r, unsigned m) {
+  const SsPlan* pl = r->pl;
+  uint32_t off = (pl->mark[m] / pl->piece) * pl->piece, in = pl->mark[m] - off;
+  if (guarded_equal(r, m)) return true;
+  if (sav_load(r, off, pl->piece) && memcmp(s_cmp + in, pl->spoil[m], pl->marklen) == 0) return true;
+  if (!src_load(r, off, pl->piece)) return false;
+  memcpy(s_bufb + in, pl->spoil[m], pl->marklen);
+  return sav_put(r, off, s_bufb, pl->piece);
+}
+
+/* P(g): the pieces of group g that differ, mark pieces excepted. */
+static bool put_group(Run* r, unsigned g) {
+  const SsPlan* pl = r->pl;
+  for (unsigned p = 0; p < pieces(pl); p++) {
+    uint32_t off = p * pl->piece;
+    if (grp_of(pl, p) != g || ss_mark_of_piece(pl, p) >= 0) continue;
+    if (!src_load(r, off, pl->piece)) return false;
+    bool got = sav_load(r, off, pl->piece);
+    if (!got && !r->repair) return false;
+    if (got && memcmp(s_cmp, s_bufb, pl->piece) == 0) continue;
+    if (!sav_put(r, off, s_bufb, pl->piece)) return false;
+  }
+  return true;
+}
+
+/* V(g): read group g back; a mark piece whose F has not run yet is skipped. */
+static bool verify_group(Run* r, unsigned g) {
+  const SsPlan* pl = r->pl;
+  for (unsigned p = 0; p < pieces(pl); p++) {
+    uint32_t off = p * pl->piece;
+    int m = ss_mark_of_piece(pl, p);
+    if (grp_of(pl, p) != g || (m >= 0 && !r->done[m])) continue;
+    if (!src_load(r, off, pl->piece) || !sav_load(r, off, pl->piece)) return false;
+    if (memcmp(s_cmp, s_bufb, pl->piece) != 0) return false;
+  }
+  return true;
+}
+
+/* F(m): the whole piece holding mark m, from the new image. */
+static bool fix_mark(Run* r, unsigned m) {
+  const SsPlan* pl = r->pl;
+  uint32_t off = (pl->mark[m] / pl->piece) * pl->piece;
+  if (!src_load(r, off, pl->piece) || !sav_put(r, off, s_bufb, pl->piece)) return false;
+  r->done[m] = true;
+  return true;
+}
+
+static bool run_ops(Run* r) {
+  const SsPlan* pl = r->pl;
+  for (unsigned i = 0; i < pl->nop && i < SS_OPS_MAX; i++) {
+    unsigned arg = pl->op[i].arg;
+    bool ok = false;
+    switch (pl->op[i].op) {
+      case SS_OP_S: ok = r->repair ? spoil_repair(r, arg) : spoil_plain(r, arg); break;
+      case SS_OP_P: ok = put_group(r, arg); break;
+      case SS_OP_V: ok = verify_group(r, arg); break;
+      case SS_OP_F: ok = fix_mark(r, arg); break;
+      default: break;
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/* The clock tail (bytes past the plan length), after the last F, only where the file already has room. */
+static uint32_t tail_len(const Run* r) {
+  return (r->srclen > r->pl->len && r->savlen >= r->srclen) ? r->srclen - r->pl->len : 0;
+}
+static bool put_tail(Run* r) {
+  uint32_t n = tail_len(r);
+  if (n == 0) return true;
+  if (!src_load(r, r->pl->len, n)) return false;
+  bool got = sav_load(r, r->pl->len, n);
+  if (got && memcmp(s_cmp, s_bufb, n) == 0) return true;
+  if (!got && !r->repair) return false;
+  return sav_put(r, r->pl->len, s_bufb, n);
+}
+
+/* Everything read back off the card. */
+static bool sav_is_source(Run* r) {
+  const SsPlan* pl = r->pl;
+  for (unsigned p = 0; p < pieces(pl); p++) {
+    uint32_t off = p * pl->piece;
+    if (!src_load(r, off, pl->piece) || !sav_load(r, off, pl->piece)) return false;
+    if (memcmp(s_cmp, s_bufb, pl->piece) != 0) return false;
+  }
+  uint32_t n = tail_len(r);
+  if (n == 0) return true;
+  if (!src_load(r, pl->len, n) || !sav_load(r, pl->len, n)) return false;
+  return memcmp(s_cmp, s_bufb, n) == 0;
+}
+
+/* One pass: open, ops, tail, close, reopen, compare. */
+static SfStatus run_pass(Run* r) {
+  r->done[0] = r->done[1] = false;
+  if (f_open(&s_fil[0], r->path, FA_READ | FA_WRITE) != FR_OK) return SF_ERR_OPEN;
+  SfStatus st = (run_ops(r) && put_tail(r)) ? SF_OK : SF_ERR_WRITE;
+  if (f_close(&s_fil[0]) != FR_OK && st == SF_OK) st = SF_ERR_WRITE;
+  if (st != SF_OK) return st;
+  if (f_open(&s_fil[0], r->path, FA_READ) != FR_OK) return SF_ERR_OPEN;
+  if (!sav_is_source(r)) st = SF_ERR_VERIFY;
+  (void)f_close(&s_fil[0]);
+  return st;
+}
+
+/* The .sav is ready to be written in place: healed, present and at least plan-length long (else SF_ERR_SIZE). */
+static SfStatus sav_ready(Run* r) {
+  SfStatus st = sf_alias_heal(r->path, r->path);
+  if (st != SF_OK) return st;
+  st = size_of(r->path, &r->savlen);                          /* the heal may have dropped a doubled name */
+  if (st != SF_OK) return st;
+  return r->savlen >= r->pl->len ? SF_OK : SF_ERR_SIZE;
+}
+
+/* ---- sf_put_in_place ------------------------------------------------------------------------------- */
+static SfStatus put_locked(const char* path, const uint8_t* img, uint32_t len) {
+  SsPlan pl;
+  SfStatus st = rec_load(path, &pl);
+  if (st != SF_OK) return st;
+  if (pl.nop == 0 || !rec_len_ok(pl.len, len) || ss_rec_imgcrc(s_bufb) != jrn_crc32_update(0, img, pl.len))
+    return SF_ERR_SIZE;                                       /* the record is not of this image */
+  Run r = {0};
+  r.pl = &pl; r.path = path; r.img = img; r.srclen = len;
+  st = sav_ready(&r);
+  if (st != SF_OK) return st;
+  st = run_pass(&r);
+  if (st == SF_OK) return SF_OK;
+  log_line("second: in-place write failed (%s), repairing", sf_status_str(st));
+  r.repair = true;
+  st = run_pass(&r);
+  if (st == SF_OK) return SF_OK;
+  return r.wrote ? SF_ERR_TORN : st;
+}
+
+SfStatus sf_put_in_place(const char* path, const uint8_t* img, uint32_t len) {
+  if (!path || !img || len == 0) return SF_ERR_LAYOUT;
+  SF_FIL_ACQUIRE("sf_put_in_place");
+  SfStatus st = put_locked(path, img, len);
+  SF_FIL_RELEASE();
+  if (st != SF_OK) log_line("second: put in place: %s", sf_status_str(st));
+  return st;
+}
+
