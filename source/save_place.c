@@ -84,3 +84,55 @@ SfStatus sf_read_at(const char* path, uint32_t off, void* buf, uint32_t len) {
   return st;
 }
 
+/* ---- sf_second_keep / sf_second_clear --------------------------------------------------------------- */
+/* Remove a name; "no file" is fine. */
+static bool drop_name(const char* nm) {
+  FRESULT fr = f_unlink(nm);
+  return fr == FR_OK || fr_absent(fr);
+}
+
+SP_NOINLINE static SfStatus drop_record(const char* path) {
+  char rec[SF_PATH_MAX];
+  if (!ss_name(path, rec, sizeof rec, ".rec")) return SF_ERR_LAYOUT;
+  return drop_name(rec) ? SF_OK : SF_ERR_WRITE;
+}
+
+SP_NOINLINE static SfStatus keep_rename(const char* path) {
+  char copy[SF_PATH_MAX];
+  char kept[SF_PATH_MAX];
+  FILINFO fno;
+  if (!ss_name(path, copy, sizeof copy, ".sav") || !ss_name(path, kept, sizeof kept, ".kept.sav")) return SF_ERR_LAYOUT;
+  FRESULT fr = f_stat(copy, &fno);
+  if (fr_absent(fr)) return SF_ERR_SIZE;                      /* no copy: nothing to keep */
+  if (fr != FR_OK) return SF_ERR_OPEN;
+  SfStatus st = sf_alias_heal(kept, copy);                    /* the unlink frees kept's chain: not if the copy owns it */
+  if (st != SF_OK) return st;
+  if (!drop_name(kept)) return SF_ERR_WRITE;
+  if (f_rename(copy, kept) != FR_OK) return SF_ERR_RENAME;
+  if (f_stat(copy, &fno) != FR_NO_FILE || f_stat(kept, &fno) != FR_OK) return SF_ERR_RENAME;   /* did it land? */
+  return SF_OK;
+}
+
+SfStatus sf_second_keep(const char* path) {
+  if (!path) return SF_ERR_LAYOUT;
+  SfStatus st = keep_rename(path);
+  if (st == SF_ERR_SIZE) return SF_OK;
+  if (st != SF_OK) return st;
+  return drop_record(path);
+}
+
+SP_NOINLINE static void clear_copies(const char* path) {
+  char copy[SF_PATH_MAX];
+  char kept[SF_PATH_MAX];
+  if (!ss_name(path, copy, sizeof copy, ".sav") || !ss_name(path, kept, sizeof kept, ".kept.sav")) return;
+  if (sf_alias_heal(kept, copy) != SF_OK) return;             /* a twin pair freed twice would corrupt the FAT */
+  (void)drop_name(copy);
+  (void)drop_name(kept);
+}
+
+void sf_second_clear(const char* path) {
+  if (!path) return;
+  clear_copies(path);
+  (void)drop_record(path);
+}
+
