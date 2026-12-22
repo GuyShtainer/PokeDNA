@@ -545,6 +545,47 @@ NFLAG_LEGENDS = [
 ]
 
 
+# B561-L3: flag names are no longer cut; these long place names are shortened by hand,
+# applied in this order (the long Abandoned Ship name must go before the short one).
+NFLAG_SHORTEN = [
+    ("Underground Path North South Tunnel", "Undergr. N-S"),
+    ("Underground Path East West Tunnel", "Undergr. E-W"),
+    ("Abandoned Ship Hidden Floor", "Ab. Ship Hidden"),
+    ("Abandoned Ship", "Ab. Ship"),
+    ("Three Island", "Three Is."),
+    ("Seven Island", "Seven Is."),
+    ("Sevault Canyon Entrance", "Sevault Entr."),
+]
+NFLAG_MAX_PX = 200                       # the flag row's name field (ui_ptext_fit width)
+NFLAG_LIMIT = {"pokeemerald_data": 2400, "pokefirered_data": 2304, "pokeruby_data": 2304}
+
+
+def check_named_flags(game_dir, rows, widths):
+    """Stop the run if a section holds two equal names, a name is wider than
+    NFLAG_MAX_PX, or a flag number is outside the game's flag bytes.
+    `widths` is gen_font.build()'s advance table (ASCII 32..127).
+    Returns the widest name in pixels."""
+    def px(name):
+        return sum(widths[(ord(c) if 32 <= ord(c) <= 127 else ord("?")) - 32] for c in name)
+    widest, section, seen = 0, "", set()
+    for num, name in rows:
+        if num == 0xFFFF:
+            section, seen = name, set()
+            continue
+        if num >= NFLAG_LIMIT[game_dir]:
+            raise SystemExit("%s: flag 0x%X (%s) is outside the flag bytes (< %d)"
+                             % (game_dir, num, name, NFLAG_LIMIT[game_dir]))
+        if name in seen:
+            raise SystemExit("%s: section %r has the name %r twice" % (game_dir, section, name))
+        seen.add(name)
+        w = px(name)
+        if w > NFLAG_MAX_PX:
+            raise SystemExit("%s: name %r is %d px wide, the field holds %d"
+                             % (game_dir, name, w, NFLAG_MAX_PX))
+        widest = max(widest, w)
+    return widest
+
+
 def parse_all_defines(text, seed):
     """Every `#define NAME expr` resolved incrementally, with `seed` pre-injected
     (for cross-file base constants like SYSTEM_FLAGS)."""
@@ -603,7 +644,9 @@ def build_named_flags(game_dir):
     def prettify(sym, prefix):
         s = sym[len(prefix):] if sym.startswith(prefix) else sym
         s = s.strip("_").replace("_", " ").title()
-        return s[:22] if s else sym
+        for long_form, short_form in NFLAG_SHORTEN:
+            s = s.replace(long_form, short_form)
+        return s if s else sym
 
     # pret/pokeruby names most hidden-item flags with hex placeholders
     # (FLAG_HIDDEN_ITEM_1 .. _61), which prettify into bare numbers. The RS
@@ -656,6 +699,14 @@ def build_named_flags(game_dir):
 
 named_flags = {g: build_named_flags(g) for g in
                ("pokeemerald_data", "pokefirered_data", "pokeruby_data")}
+
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_font
+_, _font_w = gen_font.build()
+_widest = {g: check_named_flags(g, named_flags[g], _font_w) for g in named_flags}
+print("named flag names: widest E=%d F=%d R=%d px" % (
+    _widest["pokeemerald_data"], _widest["pokefirered_data"], _widest["pokeruby_data"]))
 
 # ---- natures ----
 nat_names = re.findall(r'_\("((?:[^"\\]|\\.)*)"\)', rd("src/data/text/nature_names.h"))

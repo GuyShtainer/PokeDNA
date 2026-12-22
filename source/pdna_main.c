@@ -7302,10 +7302,10 @@ static void nf_draw_row(const NamedFlag* nf, int nc, int r, int y, bool s) {
     ui_text(4, y, s ? UI_SELTEXT : UI_DIRCLR, row);
   } else {
     bool on = pk_flag_get(g_sb1, g_game, nf[r].num);
-    siprintf(row, "%-22s %s", nf[r].name, on ? "ON" : "off");
-    char rt[40]; ui_truncate(rt, row, 29);
+    u16 ink = s ? UI_SELTEXT : (on ? UI_OK : UI_DIM);
     if (s) ui_panel(2, y - 1, 236, 9, UI_SEL, UI_TITLE);
-    ui_text(8, y, s ? UI_SELTEXT : (on ? UI_OK : UI_DIM), rt);
+    (void)ui_ptext_fit(8, y, 200, ink, nf[r].name);     /* B561: the whole name, 200 px field, never cut */
+    ui_text(212, y, ink, on ? "ON" : "off");
   }
 }
 
