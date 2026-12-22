@@ -21,7 +21,7 @@ legality*.
 
 ## Status
 
-**v3.1.1 — v3.1.0 plus one fix (Game Boy screens in a fused build), still not signed off on a real
+**v3.2.0 — a safer way of saving, legitimacy checks and more pages, still not signed off on a real
 cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
@@ -32,7 +32,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
-- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0 or v3.1.1 has run on a cart.
+- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1 or v3.2.0 has run
+  on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
@@ -50,7 +51,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   screens, undo mode, status conditions, the glove, the Mirage day finder, the Day-Care growth
   panel, the museum painting fix, Hall of Fame editing, the unified file browser and the
   Bank/ledger hardening.
-- Also what is new since v3.1.1: the Battle Record page, more map places, full flag names, the Legends section and
+- Also what is new in v3.2.0: the Battle Record page, more map places, full flag names, the Legends section and
   counters, gender signs, the legitimacy checks for GBA and Game Boy Pokémon, and faster undo and redo.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
@@ -68,7 +69,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - rumble settings surviving a reboot;
 - how fast the art-free build is on a real card, which the emulator cannot measure.
 
-Treat v3.1.1 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Treat v3.2.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
 anything.** PokeDNA writes a checked second copy at every save, makes `.bak` backups according to
 your *Backup* setting, and keeps an undo journal, but keep your own copy too.
 
@@ -363,7 +364,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v3.1.1 has not been signed off on a cartridge.
+- The lists under *Status*: v3.2.0 has not been signed off on a cartridge.
 - The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does

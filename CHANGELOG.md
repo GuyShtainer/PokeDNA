@@ -2,9 +2,10 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
-## Unreleased
+## v3.2.0 — Safer saving, legitimacy checks, Battle Record (2026-12-23)
 
-Everything below is emulator-tested, not tested on a cartridge.
+**Hardware status: no new cartridge sign-off since v3.0.0.** Everything below is emulator-tested, not tested on a
+cartridge. **Back up your `.sav` first.**
 
 - **Known limit: a save already stuck by an older version is not repaired in one visit.** If the event is clear and its person (the guide or Giovanni) is hidden, un-beating the row in the same visit as beating it offers nothing and leaves the save stuck. Beat the row, leave the lists, come back and un-beat it with "A all" to repair it.
 - Records past a Game Boy mon's eighth transfer now live in `/PokeDNA/xfer/more/`; older PokeDNA builds keep them but do not show them. Transfers shows "More records not shown." only when records are really left out.

@@ -1,12 +1,12 @@
 # PokeDNA — Roadmap & Known Issues
 
-The running list of what's planned and what's currently rough. PokeDNA is at **v3.1.1** and
+The running list of what's planned and what's currently rough. PokeDNA is at **v3.2.0** and
 actively developed; this is an honest backlog, not a promise of dates or order. If something here
 matters to you, feel free to open an issue or a PR.
 
 ## Known issues / current bugs
 
-- **v3.0.0, v3.1.0 and v3.1.1 have not been signed off on a cartridge yet.** The README's *Status* lists
+- **v3.0.0, v3.1.0, v3.1.1 and v3.2.0 have not been signed off on a cartridge yet.** The README's *Status* lists
   what has never run on an EZ-Flash Omega DE; the hardware queue is being worked through.
 - **History shows the current branch only.**
 - **Day-Care take-out** now shows what the Pokémon learned while boarded and lets you pick (v3.1.0, emulator-tested only); Gen 1/2 need your ROM on the card for the learnset.
