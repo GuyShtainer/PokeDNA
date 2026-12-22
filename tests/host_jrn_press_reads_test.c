@@ -277,11 +277,18 @@ static int op_reopen(Mod* m) {
 }
 /* one unflushed edit, one undo press (which must make it durable), then the power goes */
 static int op_power(Mod* m) {
-  int i = find_id(m, m->saved);
-  if (i < 0 || i > m->pos || !alive(m, i)) { if (!op_save(m)) return 1; }
+  int i;
+  if (!op_save(m)) return 1;                                 /* saved just below the edit: the redo after the cut must be it */
   if (!op_edit(m)) return 0;
   if (!alive(m, m->pos - 1)) return 1;
-  if (!op_undo(m)) return 0;
+  {                                                          /* the single step, not the chord: the chord flushes by itself */
+    char nm[25];
+    int rc = jrnapp_step(-1, nm);
+    read_pc();
+    if (rc != JRN_OK) return bad("undo of the unflushed edit");
+    m->pos--;
+    if (!verify(m, "undo before the cut")) return 0;
+  }
   i = find_id(m, m->saved);
   if (i < 0 || !alive(m, i)) return 1;
   memcpy(sv, m->card, sizeof sv);
