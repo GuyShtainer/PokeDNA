@@ -100,16 +100,15 @@ SP_NOINLINE static SfStatus drop_record(const char* path) {
 SP_NOINLINE static SfStatus keep_rename(const char* path) {
   char copy[SF_PATH_MAX];
   char kept[SF_PATH_MAX];
-  FILINFO fno;
   if (!ss_name(path, copy, sizeof copy, ".sav") || !ss_name(path, kept, sizeof kept, ".kept.sav")) return SF_ERR_LAYOUT;
-  FRESULT fr = f_stat(copy, &fno);
+  FRESULT fr = f_stat(copy, 0);                               /* no FILINFO: this frame already holds two paths */
   if (fr_absent(fr)) return SF_ERR_SIZE;                      /* no copy: nothing to keep */
   if (fr != FR_OK) return SF_ERR_OPEN;
   SfStatus st = sf_alias_heal(kept, copy);                    /* the unlink frees kept's chain: not if the copy owns it */
   if (st != SF_OK) return st;
   if (!drop_name(kept)) return SF_ERR_WRITE;
   if (f_rename(copy, kept) != FR_OK) return SF_ERR_RENAME;
-  if (f_stat(copy, &fno) != FR_NO_FILE || f_stat(kept, &fno) != FR_OK) return SF_ERR_RENAME;   /* did it land? */
+  if (f_stat(copy, 0) != FR_NO_FILE || f_stat(kept, 0) != FR_OK) return SF_ERR_RENAME;   /* did it land? */
   return SF_OK;
 }
 
