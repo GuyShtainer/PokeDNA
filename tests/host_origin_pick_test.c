@@ -1,11 +1,10 @@
 /* Host test for the "Where is it from?" pick list (source/origin_pick.c) and the box-sweep order
  * (source/legality_sweep.c), B560 A2 tests T6 and T7. Pure C: no saves needed.
  *
- *   cc -std=c11 -DPDNA_HOST_TEST -I source tests/host_origin_pick_test.c source/origin_pick.c \
- *      source/legality_sweep.c source/gen3_legality2.c source/gen3_legality_avail.c \
- *      source/gen3_save.c source/gen3_mon.c source/gen3_box.c source/gen3_places.c \
- *      source/evolutions.c source/encounters.c source/statics.c source/gen3_edit.c \
- *      source/gen3_daycare.c source/data_tables.c source/ui_font.c -o /tmp/hop && /tmp/hop
+ *   cc -std=c11 -DPDNA_HOST_TEST -DPDNA_DELTA -I source tests/host_origin_pick_test.c source/origin_pick.c \
+ *      source/legality_sweep.c source/gen3_legality2.c source/gen3_legality_avail.c source/gen3_places.c \
+ *      source/evolutions.c source/encounters.c source/statics.c  <the rest of host_bankcell_test.c's link list> \
+ *      -o /tmp/hop && /tmp/hop
  *
  * T6  the sweep sorts ILLEGAL, QUESTIONABLE, CANNOT TELL (by pk2_grade_rank, never the raw value,
  *     because CANNOT TELL = 3 would sort first), and lists only the first two.
@@ -18,6 +17,7 @@
 #include <stdint.h>
 #include "origin_pick.h"
 #include "legality_sweep.h"
+#include "bank_cell.h"
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c, msg) do { g_checks++; if (!(c)) { printf("  !! FAIL: %s\n", msg); g_fail++; } } while (0)
@@ -167,8 +167,30 @@ static void t7(void) {
   printf("     %d picks checked, %d refused\n", offered, refused);
 }
 
+/* ---- T6b: the sweep skips native Game Boy cells ---- */
+static void t6b(void) {
+  printf("T6b sweep skips native Game Boy cells\n");
+  uint8_t cell[BC_CELL_BYTES], g3[BC_CELL_BYTES];
+  memset(cell, 0, sizeof cell);
+  cell[0] = BC_MAGIC_0; cell[1] = BC_MAGIC_1; cell[2] = BC_MAGIC_2; cell[3] = BC_MAGIC_3;
+  cell[BC_OFF_GEN] = 1; cell[BC_OFF_OLDBUILD] = BC_OLDBUILD_BYTE;
+  cell[30] = 0x77;
+  uint32_t id = bc_ident32(cell);
+  memcpy(cell + BC_OFF_IDENT32, &id, 4);   /* host is little-endian */
+  CHECK(bc_is_native(cell), "T6b: the forged cell is a native Game Boy cell");
+  CHECK(sweep_skips_cell(cell), "T6b: a native cell is skipped");
+  memset(g3, 0, sizeof g3);
+  g3[0] = 0x12; g3[20] = 25;
+  CHECK(!sweep_skips_cell(g3), "T6b: a Gen-3 cell beside it is not skipped");
+  memset(g3, 0, sizeof g3);
+  CHECK(!sweep_skips_cell(g3), "T6b: an empty cell is not skipped");
+  cell[30] ^= 1;
+  CHECK(!sweep_skips_cell(cell), "T6b: a damaged native cell (ident32 wrong) is not skipped");
+}
+
 int main(void) {
   t6();
+  t6b();
   t7();
   printf("host_origin_pick_test: %d checks, %d failures\n", g_checks, g_fail);
   printf(g_fail ? "host_origin_pick_test: FAILED\n" : "host_origin_pick_test: ALL PASS\n");

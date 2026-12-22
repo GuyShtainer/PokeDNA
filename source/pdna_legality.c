@@ -312,7 +312,9 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
   sweep_frame();
   for (int s = 0; s < ncells; s++) {
     PkMon mm;
-    if (pk_decode_mon(box_rec(block, box, s), false, &mm)) {
+    /* A native Game Boy cell in a Bank box is not a Gen-3 record: skip it BEFORE the decode. */
+    if (!sweep_skips_cell(box_rec(block, box, s)) &&
+        pk_decode_mon(box_rec(block, box, s), false, &mm)) {
       pk_resolve(&mm);
       /* Fast set only: no PIDIV in the sweep (OVERNIGHT-DECISIONS.md §3). */
       pk_check_legality2(&mm, R);

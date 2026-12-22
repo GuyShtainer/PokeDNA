@@ -32,6 +32,8 @@ for want in ('"Checking %d of %d...", s + 1, ncells', "(s + 1) * 176 / ncells", 
     if want not in sw: fails.append("sweep_screen: missing " + want)
 hf = func(leg, "static void help_screen(")
 if "int ncells" not in hf.split("{")[0] or "R sweeps all %d cells of this box" not in hf or "ncells);" not in hf: fails.append("help_screen does not print ncells")
+# 1b. B560 A2: a native Game Boy cell in a Bank box is skipped BEFORE the Gen-3 decode (call order pinned)
+if "sweep_skips_cell(" not in sw or sw.index("sweep_skips_cell(") > sw.index("pk_decode_mon("): fails.append("sweep_screen: sweep_skips_cell must come before pk_decode_mon")
 if re.search(r"\b30 cells\b", leg): fails.append("pdna_legality.c: a literal '30 cells' is left in code")
 # 2. the _n entry point; the old one is a wrapper passing 30
 if "int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int slot, int ncells);" not in norm((R / "pdna_legality.h").read_text()):
