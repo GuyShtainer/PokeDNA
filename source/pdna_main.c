@@ -10401,6 +10401,13 @@ static bool rec_import(void) {
  * list/preview state machine, not a static display. */
 enum { RECPAGE_SUMMARY, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
 
+/* The opponent line for a record (B561). Names come from the user's own ROM when it can be
+ * read (a later step fills trainer_a/b); none -> "Trainer #n". noinline: its 56 B line buffer
+ * belongs to the caller, nothing else is held. */
+static __attribute__((noinline)) void rec_opp_text(const uint8_t* sec4k, const G3RecordInfo* ri, char out[56]) {
+  g3_record_opponent_line(sec4k, ri, NULL, NULL, out);
+}
+
 /* The record's own summary: facility/level, who recorded it, seed + opponent (+ a
  * checksum-bad flag), both teams, and what exporting produces. Body only — the
  * caller draws the shared title/hline/footer chrome — so both the live page and
@@ -10412,17 +10419,22 @@ enum { RECPAGE_SUMMARY, RECPAGE_STREAKS, RECPAGE_FILES, RECPAGE_COUNT };
  * `g_save + G3_REC_SECTOR_OFF`; a byte-for-byte identical pointer to what the old
  * g3_record_party(g_save, side) computed internally, so page-1 output for the
  * live record is pixel-identical to before this was threaded through. */
-static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k) {
-  char l[40];
-  siprintf(l, "%s  %s", g3_record_facility_name(ri->facility),
-           ri->lvl_mode ? "Open Level" : "Level 50");
-  ui_text(4, 20, UI_TEXT, l);
+static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, const char* opp_line) {
+  char l[56];
+  const uint32_t bf = ri->battle_flags;
+  if (bf & ((1u << 8) | (0x3Fu << 16))) {              /* a Frontier facility bit */
+    siprintf(l, "%s  %s", g3_record_facility_name(ri->facility),
+             ri->lvl_mode ? "Open Level" : "Level 50");
+    ui_ptext_fit(4, 20, 232, UI_TEXT, l);
+  } else {
+    ui_ptext_fit(4, 20, 232, UI_TEXT, ((bf & (1u << 25)) && !(bf & (1u << 23))) ? "Link battle" : "Battle");
+  }
   const char* who = ri->names[ri->multiplayer_id][0] ? ri->names[ri->multiplayer_id] : "?";
-  siprintf(l, "Recorded by %s (%s)", who, ri->genders[ri->multiplayer_id] ? "F" : "M");
-  ui_text(4, 30, UI_TEXT, l);
-  siprintf(l, "Seed %08lx  Opp #%u", (unsigned long)ri->rng_seed, ri->opponent_a);
-  ui_text(4, 40, UI_DIM, l);
-  if (!ri->checksum_ok) ui_text(130, 40, UI_WARN, "CHECKSUM BAD");
+  siprintf(l, "Recorded by %s (%s)  Seed %08lx", who, ri->genders[ri->multiplayer_id] ? "F" : "M",
+           (unsigned long)ri->rng_seed);
+  ui_ptext_fit(4, 30, 232, UI_TEXT, l);
+  if (!ri->checksum_ok) ui_ptext_fit(4, 40, 232, UI_WARN, "CHECKSUM BAD: these details may be wrong.");
+  else                  ui_ptext_fit(4, 40, 232, UI_DIM, opp_line);
 
   ui_text(4, 54, UI_TITLE, "YOUR TEAM");
   ui_text(124, 54, UI_TITLE, "OPPONENT");
@@ -10441,10 +10453,11 @@ static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k) 
   /* What the exported pair IS, and what opens it on a PC. The band y=122..151 is
    * free even for a full 6-mon column (rows start at y=64, pitch 10 -> ink ends at
    * y=121). Proportional face: line 1 is 226 px here, 360 px at sys8. rec2mp4 is
-   * not published yet, so it is named, not linked. */
+   * named, not linked. */
   ui_hline(0, 124, UI_SCR_W, UI_BORDER);
-  ui_ptext(4, 128, UI_DIM, "A exports a .rec + .txt to /PokeDNA/battles/.");
-  ui_ptext(4, 138, UI_DIM, "On a PC, rec2mp4 replays it into a video.");
+  ui_ptext(4, 127, UI_DIM, "The save does not store who won.");
+  ui_ptext(4, 135, UI_DIM, "A exports a .rec + .txt to /PokeDNA/battles/.");
+  ui_ptext(4, 143, UI_DIM, "On a PC, rec2mp4 replays it into a video.");
 }
 
 /* Page 2: every facility's win streak, current/best, Lv50 in the left number
@@ -10564,7 +10577,9 @@ static __attribute__((noinline)) void rec_files_page(void) {
                                                             * never let this be mistaken for the live save */
     ui_text(4, 4, UI_TITLE, t);
     ui_hline(0, 14, UI_SCR_W, UI_BORDER);
-    render_record_summary(&fi, blob);
+    char opp[56];
+    rec_opp_text(blob, &fi, opp);
+    render_record_summary(&fi, blob, opp);
     ui_text(4, 152, UI_DIM, "B back");
     wait_keys(KEY_B);
     app_arena_release();
@@ -10577,7 +10592,7 @@ static __attribute__((noinline)) void rec_files_page(void) {
  * shows what's recorded and exports the raw 4 KiB sector to the SD for the PC-side
  * replay pipeline — that PC tool is rec2mp4 (gba-toolkit/projects/rec2mp4), which
  * injects the .rec back into a save, replays it in a headless mGBA and encodes an
- * MP4. It is not published yet, so no screen here prints a URL.
+ * MP4. No screen here prints a URL.
  * Emerald-only; export needs the Omega. */
 static void pdna_battle_record(void) {
   if (g_game != PK_EMERALD) {
@@ -10637,6 +10652,8 @@ static void pdna_battle_record(void) {
    * rec_import's own "no files" denial does, via msg_wait -- so gen alone catches
    * every content change that is NOT a plain page flip. */
   int pv_page = -1; bool pv_valid = false; uint32_t pv_gen = 0;
+  char opp[56];
+  rec_opp_text(g_save + G3_REC_SECTOR_OFF, &ri, opp);   /* page open; again after an import, never per key */
   for (;;) {
     if (page == RECPAGE_FILES) {        /* self-contained sub-screen, not a page body -- see the enum comment */
       rec_files_page();
@@ -10656,7 +10673,7 @@ static void pdna_battle_record(void) {
        * + footer band below the hline before redrawing it, matching what ui_clear()
        * would have left there. */
       if (!chrome_full) ui_fill_rect(0, 15, UI_SCR_W, UI_SCR_H - 15, UI_BG);
-      if (page == RECPAGE_SUMMARY) render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF);
+      if (page == RECPAGE_SUMMARY) render_record_summary(&ri, g_save + G3_REC_SECTOR_OFF, opp);
       else                         render_record_streaks(g_sb2);
       /* Per-page footer (29-column budget; both hit it, page 1 exactly ("A exp SEL imp
        * B back L/R page" = 29). BACKLOG #35 item 1: page 2's own footer used to say
@@ -10700,7 +10717,10 @@ static void pdna_battle_record(void) {
     }
     if (k & KEY_SELECT) {                              /* import an older .rec over this one */
       if (!app_can_edit()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); continue; }
-      if (rec_import()) g3_record_scan(g_save, g_save_size, &ri);   /* show the imported battle */
+      if (rec_import()) {                                /* show the imported battle */
+        g3_record_scan(g_save, g_save_size, &ri);
+        rec_opp_text(g_save + G3_REC_SECTOR_OFF, &ri, opp);
+      }
       continue;
     }
     /* ---- A: export the raw 4 KiB sector (verified write, Omega-only) ---- */
