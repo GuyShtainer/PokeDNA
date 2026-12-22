@@ -1922,12 +1922,15 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
              * the section under the cursor resolves to a concrete map. */
             uint8_t tg = v->group, tn = v->num;
             uint8_t ms = mr_region_cursor_mapsec(&s_rgn);
+            const uint8_t dsec = mr_region_cursor_dungeon(&s_rgn);   /* read before the exit */
             mr_region_exit(&gfx, &mr);
             if (ms != 0xFF && ms != v->hdr.mapsec) {
               loading_frame(map_name(v->game, ms));
               uint8_t fg, fn;
               rmbl_pause();
               bool found = rom_find_map_by_mapsec(v->rc, ms, &fg, &fn);
+              /* B561-L2: a town with no map of its own (a Pokemon Center cell) may hide a dungeon. */
+              if (!found && dsec != 0xFF) found = rom_find_map_by_mapsec(v->rc, dsec, &fg, &fn);
               rmbl_resume();
               if (found) { tg = fg; tn = fn; }
               else snd_deny();       /* section with no map of its own: stay put */
@@ -2171,7 +2174,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         siprintf(l, "%s", none ? "- off map -" : sn);
         tte_set_pos(4, 132); tte_write(l);
         tte_set_pos(4, 141);
-        tte_write(mr_region_view_count(&s_rgn) > 1 ? mr_region_view_label(&s_rgn)
+        const uint8_t dn = mr_region_cursor_dungeon(&s_rgn);   /* B561-L2: Mt. Moon under Route 4 */
+        tte_write(dn != 0xFF ? map_name(v->game, dn)
+                 : mr_region_view_count(&s_rgn) > 1 ? mr_region_view_label(&s_rgn)
                  : mr_region_no_zoom() ? "region map"
                  : (v->zoom >= 4 ? "whole region" : "zoomed"));
         tte_set_pos(4, 150);
