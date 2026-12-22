@@ -63,7 +63,7 @@ static bool in_line_old(uint16_t dex) {
     if (dex <= OLD_DEX_MAX) return true;
     dex = gbl_prevo(dex);
   }
-  return false;
+  return !gbl_have();                           /* no table = the line is unknown: never accuse */
 }
 static uint8_t gen_max_move(const GbEditMon* e) { return gb_max_move(e->gen); }
 

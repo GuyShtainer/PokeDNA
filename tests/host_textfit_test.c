@@ -597,7 +597,7 @@ int main(void) {
   {
     static Lits L;
     lits_load("source/pdna_legality.c", &L);
-    PF(pinned(&L, "Some checks are missing in this build"), 4, 232);
+    PF(pinned(&L, "This Pokemon could not be read"), 4, 232);
     P(pinned(&L, "Worst first. %d more cannot tell."), 4);
     P("Worst first. 29 more cannot tell.", 4);
     pinned(&L, "%d cannot tell. Open one to see why.");
@@ -606,7 +606,7 @@ int main(void) {
     const char* quest = pinned(&L, "Something does not match the games. Worth a look, not an accusation.");
     const char* ill   = pinned(&L, "A value the games cannot make.");
     const char* reads = pinned(&L, "This screen only READS. PokeDNA never edits, fixes or releases anything because of these checks.");
-    const char* store = pinned(&L, "Game Boy saves do not store where a Pokemon was met. PokeDNA checks its level, moves and EXP against all six games.");
+    const char* store = pinned(&L, "Only Crystal saves store where a Pokemon was met. PokeDNA checks its level, moves and EXP against all six games.");
     pinned(&L, "R sweeps all %d cells of this box with the same checks.");
     int y = 18;
     y += 10; y += WRAPH(legal); y += 10; y += WRAPH(grey); y += 10; y += WRAPH(quest); y += 10; y += WRAPH(ill);
@@ -615,7 +615,7 @@ int main(void) {
     y = 18;
     y += WRAPH(reads); y += WRAPH(store); y += WRAPH("R sweeps all 30 cells of this box with the same checks.");
     chkv("GB help page 2 height", y, 148);
-    chkv("GB help 'saves do not store' lines", wrap_lines(store, 228), 3);
+    chkv("GB help 'only Crystal saves store' lines", wrap_lines(store, 228), 3);
   }
   printf("\n== legality report: Game Boy where is it from (S4) ==\n");
   {

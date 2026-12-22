@@ -78,6 +78,14 @@ int main(void) {
   gb_legality_check(&e, &R);
   CHECK(R.n == 0 && R.grade == PK2_CANNOT_TELL, "R7 does not run without the table");
 
+  mk(&e, false, 208, 30, 20); gb_set_ppup(&e, 0, 0); e.rec[0x17] = 63;   /* Steelix, Bind at 63 PP: an Onix from Gen 1 */
+  gb_legality_check(&e, &R);
+  CHECK(R.n == 1 && R.row[0].sev == PK2_INFO && R.grade == PK2_CANNOT_TELL,
+        "without the evolution table the old-line exemption covers every species (grade %u)", R.grade);
+  gb_set_move(&e, 1, 0); gb_set_move(&e, 2, 33);              /* and an empty slot before a move */
+  gb_legality_check(&e, &R);
+  CHECK(R.n_suspect == 0 && R.grade == PK2_CANNOT_TELL, "nor does a gap accuse (grade %u)", R.grade);
+
   printf("%s: %d checks, %d failed\n", g_fail ? "FAIL" : "PASS", g_check, g_fail);
   return g_fail ? 1 : 0;
 }

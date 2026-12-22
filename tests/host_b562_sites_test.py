@@ -6,6 +6,7 @@
   3. A Game Boy source never reaches pk_check_legality2 / rng_open in check_one().
   4. gb_native_take() reads nothing from the card.
   5. gb_copy_native_by_coord() still calls both halves of the split.
+  7. The words match the screen: no R sentence without a box, an unread record says so, a glitch cell is swept.
   6. (S4) A Game Boy source takes the Game Boy pick list and checks, never the Gen-3 ones.
 
 `--mutants` breaks each rule in a scratch copy of source/ and requires RED.
@@ -107,6 +108,20 @@ def check():
         fails.append("pick_check: a Game Boy source must use origin_pick_check_gb")
     if leg.count("origin_pick_list(") != 1 or leg.count("origin_pick_check(") != 1:
         fails.append("pick: a Gen-3 list or check is called outside pick_list / pick_check")
+    # 7. words and coverage (as-built review)
+    for h in ("help_screen(", "help_screen_gb("):
+        if h + "has_box ? ncells : 0)" not in leg:
+            fails.append(h + "): promises the R sweep on a screen without a box")
+    if len(re.findall(r"help_run\((?:true|false), ncells > 0 \? sw : NULL\)", leg)) != 2 or "if (sw) y = help_para(" not in leg:
+        fails.append("help_run: the sweep sentence must go away when there is no box")
+    if "Some checks are missing" in body(leg, r"static void report_unreadable\("):
+        fails.append("report_unreadable: says a check is missing, but the record could not be read")
+    if "do not store where" in leg:
+        fails.append("GB help: Crystal does store where a Pokemon was met")
+    if "bool occupied = bc_is_native(cell) || src == SRC_GB;" not in body(leg, r"static int sweep_screen\("):
+        fails.append("sweep_screen: a Game Boy cell that only its own list can show is skipped")
+    if "cell_native(cell, pick, &e) == SRC_GB" not in leg:
+        fails.append("sweep pick: a glitch cell must open its own report")
     return fails
 
 
@@ -131,6 +146,14 @@ MUTANTS = [
         t, "report_unreadable(R);\n  }", "pk_check_legality2(m, R);\n  }")),
     ("gb-pick-as-gen3", "pdna_legality.c", lambda t: swap(
         t, "src == SRC_GB ? origin_pick_list_gb(e, R, out) : 0;", "origin_pick_list(m, R, out);")),
+    ("help-promises-sweep", "pdna_legality.c", lambda t: swap(
+        t, "help_screen_gb(has_box ? ncells : 0);", "help_screen_gb(ncells);")),
+    ("unread-says-missing", "pdna_legality.c", lambda t: swap(
+        t, "This Pokemon could not be read", "Some checks are missing in this build")),
+    ("help-crystal", "pdna_legality.c", lambda t: swap(
+        t, "Only Crystal saves store where", "Game Boy saves do not store where")),
+    ("glitch-cell-skipped", "pdna_legality.c", lambda t: swap(
+        t, "bool occupied = bc_is_native(cell) || src == SRC_GB;", "bool occupied = bc_is_native(cell);")),
     ("card-read-in-take", "pdna_gen12.c", lambda t: swap(
         t, "static bool gb_native_take(int box, int slot, GbEditMon* out) {",
         "static bool gb_native_take(int box, int slot, GbEditMon* out) {\n  (void)gbs_load_list(box);")),

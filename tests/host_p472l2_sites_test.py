@@ -33,7 +33,7 @@ for want in ('"Checking %d of %d...", s + 1, ncells', "(s + 1) * 176 / ncells", 
 # B560: the sweep counts CANNOT TELL, and a sweep that opens another Pokemon drops the old pick.
 if "== pk2_grade_rank(PK2_CANNOT_TELL)) ncant++" not in sw: fails.append("sweep_screen: CANNOT TELL cells are not counted")
 opens = leg[leg.find("sweep_screen(block, box"):]
-if "picked = false;" not in opens[:600]: fails.append("the sweep opens another Pokemon but keeps the old pick")
+if "picked = false;" not in opens[:1000]: fails.append("the sweep opens another Pokemon but keeps the old pick")
 hf = func(leg, "static void help_screen(")
 if "int ncells" not in hf.split("{")[0] or "R sweeps all %d cells of this box" not in hf or "ncells);" not in hf: fails.append("help_screen does not print ncells")
 # 1b. B560 A2 / B562 S3: the sweep picks each cell's source BEFORE any Gen-3 decode (call order pinned)
@@ -45,7 +45,7 @@ if "int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, 
 wf = norm(func(leg, "int pdna_legality_show_box("))
 if "return pdna_legality_show_box_n(m, block, box, slot, BOX_SLOTS);" not in wf: fails.append("show_box is not the BOX_SLOTS wrapper (Gen 3 must stay 30)")
 nf = func(leg, "int pdna_legality_show_box_n(")
-if "sweep_screen(block, box, cur_slot, &R, ncells)" not in nf or "help_screen(ncells)" not in nf: fails.append("show_box_n does not hand ncells to sweep and help")
+if "sweep_screen(block, box, cur_slot, &R, ncells)" not in nf or "help_screen(has_box ? ncells : 0)" not in nf: fails.append("show_box_n does not hand ncells to sweep and help")
 if not re.search(r"ncells < 1 \|\| ncells > BOX_SLOTS\) ncells = BOX_SLOTS", nf): fails.append("show_box_n does not clamp ncells to 1..30")
 if "SwHit hit[BOX_SLOTS];" not in sw: fails.append("hit[] is no longer sized for the Gen-3 maximum")
 # 3. the getter: only the GB page buffer answers; the Bank's g_bankbuf / PC / NULL answer 0

@@ -244,7 +244,7 @@ static void report_unreadable(Pk2Report* R) {
   memset(R, 0, sizeof *R);
   R->origin = PK2_ORG_NONE;
   R->grade = PK2_CANNOT_TELL;
-  strncpy(R->origin_text, "Some checks are missing in this build", sizeof R->origin_text - 1);
+  strncpy(R->origin_text, "This Pokemon could not be read", sizeof R->origin_text - 1);
 }
 
 /* Judge one Pokemon from the source cell_native() named. `opened` = the user is looking at this one
@@ -278,7 +278,7 @@ static int help_para(int y, u16 ink, const char* s) {
   return y + ui_ptext_wrap(6, y, 228, 9, 0, ink, s) * 9 + 5;
 }
 
-/* `gb`: the Pokemon on screen is a Game Boy one. `sw` = the sweep sentence. */
+/* `gb`: the Pokemon on screen is a Game Boy one. `sw` = the sweep sentence, NULL where R does nothing. */
 static void help_run(bool gb, const char* sw) {
   int page = 0;
   for (;;) {
@@ -304,11 +304,11 @@ static void help_run(bool gb, const char* sw) {
           "This screen only READS. PokeDNA never edits, fixes or releases anything "
           "because of these checks.");
       y = help_para(y, UI_TEXT, gb
-          ? "Game Boy saves do not store where a Pokemon was met. PokeDNA checks its level, "
+          ? "Only Crystal saves store where a Pokemon was met. PokeDNA checks its level, "
             "moves and EXP against all six games."
           : "Opening a Pokemon also searches 65,536 seeds for one that makes both its PID "
             "and its IVs. Eggs, trades, event and Colosseum/XD Pokemon are exempt.");
-      y = help_para(y, UI_TEXT, sw);
+      if (sw) y = help_para(y, UI_TEXT, sw);
     }
     ui_hline(0, 148, UI_SCR_W, UI_BORDER);
     ui_ptext(4, 151, UI_DIM, page ? "B back" : "A more   B back");
@@ -319,17 +319,18 @@ static void help_run(bool gb, const char* sw) {
   }
 }
 
+/* `ncells` 0 = no box behind this screen (party, one Bank cell): R is dead, so say nothing about it. */
 static void help_screen(int ncells) {
   char sw[112];
   siprintf(sw, "R sweeps all %d cells of this box with the fast checks only. The RNG check "
                "runs when you open one.", ncells);
-  help_run(false, sw);
+  help_run(false, ncells > 0 ? sw : NULL);
 }
 
 static void help_screen_gb(int ncells) {
   char sw[80];
   siprintf(sw, "R sweeps all %d cells of this box with the same checks.", ncells);
-  help_run(true, sw);
+  help_run(true, ncells > 0 ? sw : NULL);
 }
 
 /* ---- box sweep ------------------------------------------------------------- */
@@ -407,9 +408,10 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
     GbEditMon e;
     const uint8_t* cell = box_rec(block, box, s);
     /* The source first: a native Game Boy cell is never decoded as a Gen-3 record. A Game Boy
-     * page cell is occupied when its converted copy decodes. */
+     * page cell is occupied when its own list holds a record there: a glitch species has no
+     * converted copy, so the grid draws the cell empty, and only this list can name it. */
     const int src = cell_native(cell, s, &e);
-    bool occupied = bc_is_native(cell);
+    bool occupied = bc_is_native(cell) || src == SRC_GB;
     if (!occupied) {
       occupied = pk_decode_mon(cell, false, &mm);
       if (occupied) pk_resolve(&mm);
@@ -668,8 +670,8 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
     else if (k & KEY_LEFT)  top -= VIS;
     else if (k & KEY_RIGHT) top += VIS;
     else if (k & KEY_START) {
-      if (src == SRC_GEN3) help_screen(ncells);
-      else                 help_screen_gb(ncells);
+      if (src == SRC_GEN3) help_screen(has_box ? ncells : 0);
+      else                 help_screen_gb(has_box ? ncells : 0);
     }
     else if (k & KEY_A) {
       if (np <= 0) { snd_deny(); continue; }   /* only a CANNOT TELL screen with every table */
@@ -687,7 +689,13 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
          * return false, so decoding straight into `cur` would blank the Pokemon on
          * screen if the slot ever came back empty. */
         PkMon nm;
-        if (cell_decode(box_rec(block, box, pick), &nm)) {
+        const uint8_t* cell = box_rec(block, box, pick);
+        bool ok = cell_decode(cell, &nm);
+        if (!ok && cell_native(cell, pick, &e) == SRC_GB) {   /* a glitch species: a report, no name */
+          memset(&nm, 0, sizeof nm);
+          ok = true;
+        }
+        if (ok) {
           cur = nm;
           cur_slot = pick;
         }
