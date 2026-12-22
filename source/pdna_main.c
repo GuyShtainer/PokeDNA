@@ -2101,8 +2101,6 @@ bool app_partial_refuse(void) {
 static bool s_card_write_failed;
 
 #ifndef PDNA_DELTA
-uint8_t EWRAM_BSS g_second_flags;   /* B559: see pdna_app.h */
-
 /* B559: is there a whole 128 KiB .sav to take the shadow from? Own frame: FILINFO carries the long name. */
 static bool __attribute__((noinline)) second_sav_whole(const char* path) {
   FILINFO fi;
@@ -11358,6 +11356,9 @@ bool app_undo_live(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_O
 bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_GAP; }   /* B500: a step could not be recorded; the chord still works (app_undo_redo allows JA_GAP) */
 bool app_undo_stopped(void) { return jrnapp_stopped(); }
 static bool EWRAM_BSS s_hist_told;   /* B474: the history-off notice was already shown for this save open (cleared by both opens) */
+#ifndef PDNA_DELTA
+uint8_t __attribute__((section(".sbss.b559"))) g_second_flags;   /* B559: see pdna_app.h. EWRAM; its own section, so it pads no other static apart. */
+#endif
 bool app_history_failed(void) { if (s_hist_told || !app_can_edit() || !jrnapp_start_failed(&g_rec)) return false; s_hist_told = true; return true; }
 
 int app_undo_redo(int dir, char name[25]) {
