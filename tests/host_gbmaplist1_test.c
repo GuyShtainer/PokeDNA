@@ -420,6 +420,29 @@ static void test_related(const Want* w, Mem* m) {
     }
     else { zero++; if (!ok || sm.n != 0) { bad_zero++; printf("  !! %s: story row map %u flag %u has related flags (n %u ok %d)\n", who, L.maps[r->map].num, r->flag, sm.n, ok); } }
   }
+  { /* B548f4-1: every story row with related flags, beaten and un-beaten: badge + gym + the printed numbers equal n, the header names n, no last line ends in a comma */
+    int rows = 0, bad = 0;
+    for (int i = 0; i < L.nrows; i++) {
+      const MlRow* r = &L.rows[i];
+      if (ML_ROW_LIST(r) != ML_LIST_TRAINERS || ML_ROW_CLASS(r) != ML_C_STORY) continue;
+      GbRel1 o2[GBREL1_CAP]; GbRel1Sum s2;
+      if (!gbml1_row_related(&g, &x, &L, r, buf, o2, GBREL1_CAP, &s2) || s2.n == 0) continue;
+      rows++;
+      for (int bt = 0; bt < 2; bt++) {
+        char ln[GBREL1_LINES][GBREL1_LINE_LEN]; int nl = gbrel1_lines(&s2, bt != 0, ln);
+        unsigned sum = (unsigned)s2.badge + s2.gym, hd = 0; int mid = nl < 3 ? nl : 3, last = -1;
+        for (const char* c = ln[0]; *c; c++) if (*c >= '0' && *c <= '9') hd = hd * 10u + (unsigned)(*c - '0');
+        for (int q = 1; q < mid; q++) {
+          size_t L2 = strlen(ln[q]); if (L2) last = q;
+          for (const char* c = ln[q]; *c; ) { if (*c >= '0' && *c <= '9') { unsigned v = 0; while (*c >= '0' && *c <= '9') v = v * 10u + (unsigned)(*c++ - '0'); sum += v; } else c++; }
+        }
+        const bool comma = last > 0 && ln[last][strlen(ln[last]) - 1] == ',';
+        if (sum != s2.n || hd != s2.n || comma) { bad++; printf("  !! %s: map %u flag %u %s: n %u printed %u head %u comma %d\n", who, L.maps[r->map].num, r->flag, bt ? "beat" : "unbeat", s2.n, sum, hd, comma); }
+      }
+    }
+    printf("  [%s] B548f4-1: %d story rows with related flags, both ways, %d bad dialogs\n", who, rows, bad);
+    chk(who, "lines (B548f4-1): on every story row, both ways: badge + gym + the printed numbers = n, the header says n, no last line ends in a comma", rows >= 10 && bad == 0);
+  }
   { /* B548f3-4: the no-offer path. A story row whose walk REFUSES (row_related false) gets no offer, so its flip happens alone; that is a trap only when the row also has a person
      * (a toggle row on the same map and object) the flip would leave hidden. Count both over every story row of the ROM. */
     int refused = 0, refused_person = 0;

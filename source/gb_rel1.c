@@ -105,7 +105,8 @@ int gbrel1_lines(const GbRel1Sum* m, bool beat, char lines[GBREL1_LINES][GBREL1_
   if (m->trainers) { rel_fmt(kb[0], sizeof kb[0], m->trainers == 1u ? PDNA_ML_REL_TRAINER_1 : PDNA_ML_REL_TRAINER_N, 0, (unsigned)m->trainers); kinds[nk++] = kb[0]; }
   if (m->other) { rel_fmt(kb[1], sizeof kb[1], m->other == 1u ? PDNA_ML_REL_OTHER_1 : PDNA_ML_REL_OTHER_N, 0, (unsigned)m->other); kinds[nk++] = kb[1]; }
   if (m->res) { rel_fmt(kb[2], sizeof kb[2], beat ? PDNA_ML_REL_RES_BEAT : PDNA_ML_REL_RES_UNDO, 0, (unsigned)m->res); kinds[nk++] = kb[2]; }
-  if (m->tog_on) { rel_fmt(kb[3], sizeof kb[3], beat ? (m->tog_on == 1u ? PDNA_ML_REL_TOG_ON_1 : PDNA_ML_REL_TOG_ON_N) : (m->tog_on == 1u ? PDNA_ML_REL_TOG_UON_1 : PDNA_ML_REL_TOG_UON_N), 0, (unsigned)m->tog_on); kinds[nk++] = kb[3]; }
+  if (m->tog_on) { rel_fmt(kb[3], sizeof kb[3], m->gift ? (beat ? PDNA_ML_REL_TOG_UOFF : PDNA_ML_REL_TOG_OFF)   /* B548f4: the TM line leaves two lines: the short words */
+                                                      : beat ? (m->tog_on == 1u ? PDNA_ML_REL_TOG_ON_1 : PDNA_ML_REL_TOG_ON_N) : (m->tog_on == 1u ? PDNA_ML_REL_TOG_UON_1 : PDNA_ML_REL_TOG_UON_N), 0, (unsigned)m->tog_on); kinds[nk++] = kb[3]; }
   if (m->tog_off) { rel_fmt(kb[4], sizeof kb[4], beat ? PDNA_ML_REL_TOG_OFF : PDNA_ML_REL_TOG_UOFF, 0, (unsigned)m->tog_off); kinds[nk++] = kb[4]; }
   int kl = 0;
   for (unsigned i = 0; i < nk; i++) {
