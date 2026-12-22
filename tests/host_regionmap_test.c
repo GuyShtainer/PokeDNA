@@ -1,4 +1,8 @@
-/* Host (PC) test for region_map — the Gen-3 REGION MAP reader, run against REAL retail
+/* Build + run (repo root; map_render.c is needed for mr_lz77; argv = emerald ruby firered, PNG dir):
+ *   cc -std=c11 -I source tests/host_regionmap_test.c source/region_map.c source/rom_map.c \
+ *      source/map_render.c -o /tmp/hrm && /tmp/hrm
+ *
+ * Host (PC) test for region_map — the Gen-3 REGION MAP reader, run against REAL retail
  * ROMs. region_map does all its I/O through the same RomReadFn callback rom_map uses,
  * so the code exercised here is byte-for-byte the code that runs on the GBA over FatFs.
  *
@@ -24,11 +28,6 @@
  *
  * ROMs are the user's own dumps and are NEVER part of this repo. Missing ROMs SKIP.
  *
- * Build + run (from the repo root) — note map_render.c is needed for mr_lz77:
- *   cc -I source tests/host_regionmap_test.c source/region_map.c source/rom_map.c \
- *      source/map_render.c -o /tmp/hrm && /tmp/hrm
- *   ... or pass emerald, ruby, firered paths as argv[1..3], and a PNG output
- *   directory as argv[4] (default /tmp).
  */
 #include "pdna_paths.h"
 #include <stdio.h>
@@ -401,15 +400,32 @@ static void test_dungeon(const char* path, bool frlg) {
   CHECK_EQ(rgn_dungeon_at(&r, 0, 18, 3), 138, "Route 10 cell dungeon 138");
   CHECK(resolve_r(&r, &rom, 0, 18, 3, &g, &n) && g == 1 && n == 81, "R on that cell opens map 1.81 via the dungeon");
   CHECK(resolve_r(&r, &rom, 0, 18, 6, &g, &n), "R on Lavender still resolves");
+  /* Sevii views (1..3): the dungeon plane is read per view, so a lookup that ignores `view` loses these. */
+  CHECK_EQ(rgn_dungeon_at(&r, 1, 2, 3), 175, "Sevii 1-3 (2,3) Mt. Ember 175");
+  CHECK_EQ(rgn_dungeon_at(&r, 1, 14, 12), 176, "Sevii 1-3 (14,12) Berry Forest 176");
+  CHECK_EQ(rgn_dungeon_at(&r, 2, 3, 4), 177, "Sevii 4-5 (3,4) Icefall Cave 177");
+  CHECK_EQ(rgn_dungeon_at(&r, 2, 18, 9), 181, "Sevii 4-5 (18,9) Altering Cave 181");
+  CHECK_EQ(rgn_dungeon_at(&r, 3, 15, 0), 183, "Sevii 6-7 (15,0) Altering Cave FRLG 183");
+  CHECK_EQ(rgn_dungeon_at(&r, 3, 17, 3), 182, "Sevii 6-7 (17,3) Dotted Hole 182");
+  CHECK_EQ(rgn_dungeon_at(&r, 3, 16, 8), 180, "Sevii 6-7 (16,8) Pattern Bush 180");
+  CHECK_EQ(rgn_dungeon_at(&r, 3, 9, 12), 184, "Sevii 6-7 (9,12) Tanoby Chambers 184");
   fclose(f);
 }
 
+/* The runner hands every host test the .sav corpus when a test indexes argv: honour an argument
+ * only when it names a .gba (by hand: the ROM paths), else keep the default location. */
+static const char* gba_arg(int argc, char** argv, int i, const char* def) {
+  size_t n;
+  if (i >= argc) return def;
+  n = strlen(argv[i]);
+  return (n > 4 && strcmp(argv[i] + n - 4, ".gba") == 0) ? argv[i] : def;
+}
+
 int main(int argc, char** argv) {
-  const char* em = (argc > 1) ? argv[1]
-      : PDNA_ROMS "/Emerald.gba";
-  const char* rb = (argc > 2) ? argv[2] : PDNA_ROMS "/Ruby.gba";
-  const char* fr = (argc > 3) ? argv[3] : PDNA_ROMS "/FireRed.gba";
-  if (argc > 4) g_outdir = argv[4];
+  const char* em = gba_arg(argc, argv, 1, PDNA_ROMS "/Emerald.gba");
+  const char* rb = gba_arg(argc, argv, 2, PDNA_ROMS "/Ruby.gba");
+  const char* fr = gba_arg(argc, argv, 3, PDNA_ROMS "/FireRed.gba");
+  if (argc > 4 && gba_arg(argc, argv, 1, 0)) g_outdir = argv[4];
 
   /* Ground truth is pret's src/data/region_map/region_map_sections.json. */
   static const RectTruth hoenn[] = {

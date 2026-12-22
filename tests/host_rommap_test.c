@@ -1,4 +1,7 @@
-/* Host (PC) test for rom_map — the Gen-3 overworld map reader, run against REAL
+/* Build + run (repo root; argv = emerald ruby firered sapphire leafgreen):
+ *   cc -std=c11 -I source tests/host_rommap_test.c source/rom_map.c source/map_places.c -o /tmp/hrm && /tmp/hrm
+ *
+ * Host (PC) test for rom_map — the Gen-3 overworld map reader, run against REAL
  * retail ROMs. Because rom_map does all its I/O through a callback, the code under
  * test here is byte-for-byte the code that will run on the GBA over FatFs.
  *
@@ -21,10 +24,6 @@
  * from argv or the default location; missing ROMs SKIP rather than fail, so the
  * suite still runs on a machine without them.
  *
- * Build + run (from the repo root):
- *   cc -I source tests/host_rommap_test.c source/rom_map.c source/map_places.c -o /tmp/hrm && /tmp/hrm
- *   cc -I source tests/host_rommap_test.c source/rom_map.c source/map_places.c -o /tmp/hrm && \
- *      /tmp/hrm "/path/to/emerald.gba" "/path/to/ruby.gba" "/path/to/firered.gba"
  */
 #include "pdna_paths.h"
 #include <stdio.h>
@@ -168,6 +167,38 @@ static void test_rom(const char* path, RomKind expect, int expect_groups,
 
 /* B561-L2: the PLACES tables against one ROM: count, every map opens, section matches,
  * and the text fits its columns. */
+/* Pinned layout of every row (measured on the retail ROMs): a row whose group.num is swapped
+ * with a sibling that shares its mapsec (Navel Rock top/bottom, Sky Pillar 77/78, Sealed
+ * Chamber 71/72) still passes the section check; its layout size and id do not. */
+typedef struct { const char* name; int w, h; unsigned lid_em, lid_rs; } PlacePin;
+static const PlacePin PINS[] = {
+  {"SKY PILLAR TOP", 27, 24, 331, 332}, {"DESERT RUINS", 17, 33, 131, 132},
+  {"ISLAND CAVE", 17, 33, 280, 281},    {"ANCIENT TOMB", 17, 33, 281, 282},
+  {"SOUTHERN ISLAND", 27, 24, 291, 292},{"MARINE CAVE", 27, 30, 413, 0},
+  {"TERRA CAVE", 27, 30, 409, 0},       {"NAVEL ROCK TOP", 25, 28, 423, 0},
+  {"NAVEL ROCK BOTTOM", 22, 22, 424, 0},{"FARAWAY ISLAND", 29, 26, 403, 0},
+  {"BIRTH ISLAND", 30, 30, 404, 0},     {"SKY PILLAR", 18, 18, 320, 321},
+  {"SEALED CHAMBER", 21, 23, 284, 285}, {"SEALED CHAMBER 2", 21, 23, 304, 305},
+  {"UNDERWATER SEALED", 22, 48, 283, 284}, {"ARTISAN CAVE", 21, 22, 401, 0},
+  {"MIRAGE TOWER", 21, 17, 381, 0},     {"DESERT UNDERPASS", 139, 23, 389, 0},
+  {"ALTERING CAVE", 32, 24, 420, 0},    {"MAGMA HIDEOUT", 37, 38, 336, 0},
+  {"TRAINER HILL", 19, 17, 414, 0},
+};
+
+static void check_place_layout(const RomCtx* c, PkGame g, const MapPlace* p, const RomMapHeader* h) {
+  RomLayout l;
+  if (!rom_layout(c, h->layout, &l)) { printf("FAIL: places %s: layout does not open\n", p->name); g_fail++; return; }
+  int w = 0, ht = 0; unsigned lid = 0, found = 0;
+  if (g == PK_FRLG) { found = 1; w = (p->section == 174) ? 20 : 30; ht = (p->section == 174) ? 23 : 30; lid = (p->section == 174) ? 343 : 342; }
+  for (size_t i = 0; i < sizeof PINS / sizeof PINS[0] && g != PK_FRLG; i++)
+    if (strcmp(PINS[i].name, p->name) == 0) { found = 1; w = PINS[i].w; ht = PINS[i].h; lid = (g == PK_EMERALD) ? PINS[i].lid_em : PINS[i].lid_rs; }
+  if (!found) { printf("FAIL: places %s has no layout pin\n", p->name); g_fail++; return; }
+  if (l.width != w || l.height != ht || h->layout_id != lid) {
+    printf("FAIL: places %s: layout %dx%d id %u, pinned %dx%d id %u\n", p->name, (int)l.width, (int)l.height, h->layout_id, w, ht, lid);
+    g_fail++;
+  }
+}
+
 static void check_places(const char* path, PkGame g, int want_rows) {
   FILE* f = fopen(path, "rb");
   if (!f) { printf("(skip places: %s not found)\n", path); return; }
@@ -186,17 +217,27 @@ static void check_places(const char* path, PkGame g, int want_rows) {
     CHECK(g == PK_EMERALD || !p->em_only, "no Emerald-only row outside Emerald");
     RomMapHeader h;
     if (!rom_map_header(&c, p->group, p->num, &h)) { printf("FAIL: places map %u.%u (%s) does not open\n", p->group, p->num, p->name); g_fail++; continue; }
+    check_place_layout(&c, g, p, &h);
     if (h.mapsec != p->section) { printf("FAIL: places %s: map %u.%u has section %u, table says %u\n", p->name, p->group, p->num, h.mapsec, p->section); g_fail++; }
   }
   fclose(f);
 }
 
+/* The runner hands every host test the .sav corpus when a test indexes argv: honour an argument
+ * only when it names a .gba (by hand: the ROM paths), else keep the default location. */
+static const char* gba_arg(int argc, char** argv, int i, const char* def) {
+  size_t n;
+  if (i >= argc) return def;
+  n = strlen(argv[i]);
+  return (n > 4 && strcmp(argv[i] + n - 4, ".gba") == 0) ? argv[i] : def;
+}
+
 int main(int argc, char** argv) {
-  const char* em = (argc > 1) ? argv[1] : PDNA_ROMS "/Emerald.gba";
-  const char* rb = (argc > 2) ? argv[2] : PDNA_ROMS "/Ruby.gba";
-  const char* fr = (argc > 3) ? argv[3] : PDNA_ROMS "/FireRed.gba";
-  const char* sa = (argc > 4) ? argv[4] : PDNA_ROMS "/Sapphire.gba";
-  const char* lg = (argc > 5) ? argv[5] : PDNA_ROMS "/LeafGreen.gba";
+  const char* em = gba_arg(argc, argv, 1, PDNA_ROMS "/Emerald.gba");
+  const char* rb = gba_arg(argc, argv, 2, PDNA_ROMS "/Ruby.gba");
+  const char* fr = gba_arg(argc, argv, 3, PDNA_ROMS "/FireRed.gba");
+  const char* sa = gba_arg(argc, argv, 4, PDNA_ROMS "/Sapphire.gba");
+  const char* lg = gba_arg(argc, argv, 5, PDNA_ROMS "/LeafGreen.gba");
   const char* hack = getenv("PDNA_HACK_ROM") ? getenv("PDNA_HACK_ROM") : "";   /* a ROM hack to refuse; unset = skip */
   const char* other = getenv("PDNA_OTHER_ROM") ? getenv("PDNA_OTHER_ROM") : "";   /* a non-Pokemon ROM; unset = skip */
 
