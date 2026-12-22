@@ -54,8 +54,8 @@ for k, v in (("PDNA_NAV_T_SOON", "COMING SOON"), ("PDNA_NAV_SOON_L1", "Not avail
     if not re.search(r'#define %s\s+"%s"' % (k, re.escape(v)), (R / "pdna_layout.h").read_text()):
         fails.append("pdna_layout.h: %s is not %r" % (k, v))
 # AU1-15: the GB release confirm carries the permanence; widths fit (measured with ui_font_w)
-fw = [int(x) for x in re.findall(r"\d+", re.search(r"ui_font_w\[96\]\s*=\s*\{(.*?)\};", (R / "ui_font.c").read_text(), re.S).group(1))]
-assert len(fw) == 96
+fw = [int(x) for x in re.findall(r"\d+", re.search(r"ui_font_w\[98\]\s*=\s*\{(.*?)\};", (R / "ui_font.c").read_text(), re.S).group(1))]
+assert len(fw) == 98
 def width(s): return sum(fw[ord(c) - 32] for c in s)
 mp = re.search(r'static const char k_gb_release_perm\[\] = "([^"]*)";', g12)
 if not mp or mp.group(1) != " - deleted permanently.": fails.append("pdna_gen12.c: k_gb_release_perm is not ' - deleted permanently.'")

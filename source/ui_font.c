@@ -3,12 +3,12 @@
  * PokeDNA's own proportional 5x7 face. Authored as ASCII art in the generator;
  * not extracted or converted from any ROM or decomp (hard rule 6).
  *
- * 96 glyphs, ASCII 32..127, 8 bytes each, one byte per row, top row first.
+ * 98 glyphs, codes 32..129, 8 bytes each, one byte per row, top row first.
  * Bit 0 of a row byte is the LEFTMOST pixel (same order as tonc's sys8).
  * ui_font_w[i] is the ADVANCE: ink width + the 1 px inter-glyph gap. */
 #include "ui_font.h"
 
-const unsigned char ui_font_bits[96 * 8] = {
+const unsigned char ui_font_bits[98 * 8] = {
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,   /* space */
   0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x01, 0x00,   /* !     */
   0x05, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,   /* "     */
@@ -104,14 +104,17 @@ const unsigned char ui_font_bits[96 * 8] = {
   0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00,   /* |     */
   0x03, 0x04, 0x04, 0x0C, 0x04, 0x04, 0x03, 0x00,   /* }     */
   0x00, 0x00, 0x12, 0x0D, 0x00, 0x00, 0x00, 0x00,   /* ~     */
-  0x04, 0x02, 0x0E, 0x11, 0x1F, 0x01, 0x0E, 0x00,   /*      */
+  0x04, 0x02, 0x0E, 0x11, 0x1F, 0x01, 0x0E, 0x00,   /* e-acute */
+  0x1C, 0x18, 0x14, 0x06, 0x09, 0x09, 0x06, 0x00,   /* male  */
+  0x0E, 0x11, 0x11, 0x0E, 0x04, 0x0E, 0x04, 0x00,   /* female */
 };
 
-const unsigned char ui_font_w[96] = {
+const unsigned char ui_font_w[98] = {
   3, 2, 4, 6, 6, 6, 6, 2, 4, 4, 6, 6, 3, 6, 2, 6,
   6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 2, 3, 5, 6, 5, 6,
   6, 6, 6, 6, 6, 6, 6, 6, 6, 4, 6, 6, 6, 6, 6, 6,
   6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 3, 6, 3, 6, 6,
   3, 6, 6, 6, 6, 6, 5, 6, 6, 2, 3, 5, 2, 6, 6, 6,
   6, 6, 6, 6, 5, 6, 6, 6, 6, 6, 6, 5, 2, 5, 6, 6,
+  6, 6,
 };

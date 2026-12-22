@@ -115,7 +115,8 @@ UI_FONT_C = ROOT / "source" / "ui_font.c"
 MAX_COLOURS_SCANNED = 256
 
 FIRST_CP = 0x20   # space -- ui_font.c's own header comment: "96 glyphs, ASCII 32..127"
-NUM_GLYPHS = 96
+NUM_GLYPHS = 96   # the sys8 font (and the _glyph_rows range): ASCII 32..127
+UI_NUM_GLYPHS = 98   # ui_font.c: 32..127 plus the male and female sign (codes 128, 129)
 GLYPH_ROWS = 8
 
 # ---------------------------------------------------------------------------
@@ -194,24 +195,24 @@ assert len(TONC_SYS8_BITS) == NUM_GLYPHS * GLYPH_ROWS, (
 def _parse_ui_font_c(path: Path = UI_FONT_C) -> tuple[list[int], list[int]]:
     text = path.read_text(encoding="utf-8")
 
-    m_bits = re.search(r"ui_font_bits\[96\s*\*\s*8\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
+    m_bits = re.search(r"ui_font_bits\[98\s*\*\s*8\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
     if not m_bits:
-        raise ValueError(f"{path}: could not find the ui_font_bits[96 * 8] array literal")
+        raise ValueError(f"{path}: could not find the ui_font_bits[98 * 8] array literal")
     bit_tokens = re.findall(r"0[xX][0-9A-Fa-f]{1,2}", m_bits.group(1))
-    if len(bit_tokens) != NUM_GLYPHS * GLYPH_ROWS:
-        raise ValueError(f"{path}: expected {NUM_GLYPHS * GLYPH_ROWS} ui_font_bits bytes, "
+    if len(bit_tokens) != UI_NUM_GLYPHS * GLYPH_ROWS:
+        raise ValueError(f"{path}: expected {UI_NUM_GLYPHS * GLYPH_ROWS} ui_font_bits bytes, "
                           f"found {len(bit_tokens)}")
     bits = [int(t, 16) for t in bit_tokens]
 
-    m_w = re.search(r"ui_font_w\[96\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
+    m_w = re.search(r"ui_font_w\[98\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
     if not m_w:
-        raise ValueError(f"{path}: could not find the ui_font_w[96] array literal")
+        raise ValueError(f"{path}: could not find the ui_font_w[98] array literal")
     # Strip comments first so a stray number inside a /* ... */ block is never
     # mistaken for an advance value.
     w_body = re.sub(r"/\*.*?\*/", "", m_w.group(1), flags=re.DOTALL)
     w_tokens = re.findall(r"\d+", w_body)
-    if len(w_tokens) != NUM_GLYPHS:
-        raise ValueError(f"{path}: expected {NUM_GLYPHS} ui_font_w values, found {len(w_tokens)}")
+    if len(w_tokens) != UI_NUM_GLYPHS:
+        raise ValueError(f"{path}: expected {UI_NUM_GLYPHS} ui_font_w values, found {len(w_tokens)}")
     widths = [int(t) for t in w_tokens]
 
     return bits, widths
@@ -300,6 +301,32 @@ def find(frame_png: str | Path | Image.Image | np.ndarray, text: str,
             for y, x in zip(ys.tolist(), xs.tolist()):
                 hits.append((x, y, tuple(int(c) for c in colour)))
     return hits
+
+
+def find_sign(frame_png: str | Path | Image.Image | np.ndarray, stem: str, code: int,
+              proportional: bool | None = None) -> list[tuple[int, int, tuple[int, int, int]]]:
+    """B561-L4: `stem` followed by our own male (128) or female (129) sign glyph, drawn right after it.
+    sys8 has no sign, so render() cannot spell it: find `stem`, then demand that the next cell holds
+    exactly ui_font.c's glyph `code` in the SAME colour (ink pixels all that colour, no other pixel of
+    the cell that colour). The old '?' drawing, or a blank cell, does not match."""
+    if code not in (128, 129):
+        raise ValueError("code must be 128 (male) or 129 (female)")
+    arr = np.asarray((frame_png if isinstance(frame_png, Image.Image) else Image.open(frame_png)).convert("RGB")) \
+        if not isinstance(frame_png, np.ndarray) else frame_png
+    rows = UI_FONT_BITS[(code - FIRST_CP) * GLYPH_ROWS:(code - FIRST_CP + 1) * GLYPH_ROWS]
+    out = []
+    for prop in ([True, False] if proportional is None else [proportional]):
+        cell_w = UI_FONT_W[code - FIRST_CP] if prop else 8
+        stem_w = render(stem, proportional=prop).shape[1]
+        for x, y, col in find(arr, stem, proportional=prop):
+            x0 = x + stem_w
+            if x0 + cell_w > arr.shape[1] or y + GLYPH_ROWS > arr.shape[0]:
+                continue
+            cell = np.all(arr[y:y + GLYPH_ROWS, x0:x0 + cell_w] == np.array(col), axis=-1)
+            want = np.array([[(rows[r] >> c) & 1 == 1 for c in range(cell_w)] for r in range(GLYPH_ROWS)])
+            if np.array_equal(cell, want):
+                out.append((x, y, col))
+    return out
 
 
 def check(frame_png: str | Path | Image.Image | np.ndarray,

@@ -3,7 +3,10 @@
  * every session starts fully collapsed, cursor movement skips hidden rows).
  *
  *   cc -std=c11 -Wall -Wextra -I source tests/host_flagsfold_test.c \
- *      source/flags_fold.c -o /tmp/hff && /tmp/hff
+ *      source/flags_fold.c source/data_tables.c source/data_desc.c -o /tmp/hff && /tmp/hff
+ *
+ * B561-L3 adds ff_in_section / ff_legend_confirm and the exact per-game Legends rows
+ * (they come from the generated data_tables.c, hence the extra .c files).
  *
  * pdna_main.c's nf_cache/nf_hdr_ord/nf_visible/nf_step call these exact
  * functions (ff_build_ord/ff_hdr_ord/ff_row_visible/ff_step) -- there is no
@@ -14,6 +17,7 @@
 #include <string.h>
 
 #include "flags_fold.h"
+#include "data_tables.h"
 
 static int fails = 0, checks = 0;
 
@@ -207,6 +211,84 @@ static void test_many_groups_clamped(void) {
               ff_row_visible(big, n, ord, n, fold_bit31, 1));
 }
 
+/* ---- B561-L3: the Legends section -------------------------------------------------- */
+typedef struct { uint16_t num; const char* name; } LegRow;
+static const LegRow kLegE[] = {
+  {0x1BF,"Groudon defeated"},{0x1BE,"Kyogre defeated"},{0x1BB,"Regirock defeated"},{0x1BC,"Regice defeated"},
+  {0x1BD,"Registeel defeated"},{0x1C0,"Rayquaza defeated"},{0x1C6,"Sudowoodo defeated"},{0x1C7,"Mew went away"},
+  {0x1C8,"Latias/Latios went away"},{0x1AC,"Deoxys went away"},{0x1DC,"Ho-Oh went away"},{0x1DD,"Lugia went away"},
+  {0x91,"Lugia caught"},{0x92,"Ho-Oh caught"},{0x1C9,"Latias/Latios caught"},{0x1CA,"Mew caught"},
+  {0x1AD,"Deoxys caught"},{0xE4,"Regi doors opened"} };
+static const LegRow kLegF[] = {
+  {0x2BC,"Mewtwo fought"},{0x2BD,"Moltres fought"},{0x2BE,"Articuno fought"},{0x2BF,"Zapdos fought"},
+  {0x2D0,"Electrode 1 fought"},{0x2D1,"Electrode 2 fought"},{0x2E4,"Deoxys caught"},{0x2F2,"Lugia caught"},
+  {0x2F3,"Ho-Oh caught"},{0x2F5,"Lugia flew away"},{0x2F6,"Ho-Oh flew away"},{0x2F7,"Deoxys flew away"} };
+static const LegRow kLegR[] = { {0xE4,"Regi doors opened"},{0xFF,"Latios/Latias TV news seen"} };
+
+static void check_legends(const char* label, PkGame g, const LegRow* want, int n) {
+  const NamedFlag* nf; int nc = pk_named_flags(g, &nf);
+  int first = -1, cnt = 0;
+  for (int i = 0; i < nc; i++) {
+    if (ff_in_section(nf, i, "Legends")) { if (first < 0) first = i; cnt++; }
+  }
+  char what[96];
+  snprintf(what, sizeof what, "%s: Legends has %d rows", label, n);
+  expect_int(what, cnt, n);
+  int bad = 0;
+  for (int i = 0; i < n && first >= 0 && first + i < nc; i++)
+    if (nf[first + i].num != want[i].num || strcmp(nf[first + i].name, want[i].name) != 0) {
+      bad++; printf("  FAIL row %d: got 0x%X \"%s\" want 0x%X \"%s\"\n", i, nf[first + i].num, nf[first + i].name,
+                    want[i].num, want[i].name);
+    }
+  snprintf(what, sizeof what, "%s: every (label, number) pair matches, in order", label);
+  expect_int(what, bad, 0);
+  if (first > 0) {
+    expect_true("the row before the first Legends row is the header (not inside)",
+                nf[first - 1].num == NAMED_FLAG_HEADER && !ff_in_section(nf, first - 1, "Legends"));
+    expect_true("the first Legends row's header reads \"Legends\"",
+                nf[first - 1].num == NAMED_FLAG_HEADER && strcmp(nf[first - 1].name, "Legends") == 0);
+  }
+  if (first >= 0 && first + n < nc)
+    expect_true("the row after the last Legends row is outside", !ff_in_section(nf, first + n, "Legends"));
+}
+
+static void test_legends_rows(void) {
+  printf("\n== Legends rows, one exact list per game ==\n");
+  check_legends("Emerald", PK_EMERALD, kLegE, 18);
+  check_legends("FireRed/LeafGreen", PK_FRLG, kLegF, 12);
+  check_legends("Ruby/Sapphire", PK_RS, kLegR, 2);
+  const NamedFlag* nf; int nc = pk_named_flags(PK_EMERALD, &nf), roam = 0;
+  for (int i = 0; i < nc; i++) if (nf[i].num == 0xFF) roam++;
+  expect_int("Emerald has no flag 0xFF row (Latios roaming stays out)", roam, 0);
+}
+
+static void test_in_section_edges(void) {
+  printf("\n== ff_in_section: edges on the synthetic table ==\n");
+  /* kTable: 0 Badges(hdr) 1 2 | 3 System(hdr) 4 5 6 | 7 hdr ... */
+  expect_true("a header row is not inside its own section", !ff_in_section(kTable, 3, "System"));
+  expect_true("first row after the header is inside", ff_in_section(kTable, 4, "System"));
+  expect_true("last row before the next header is inside", ff_in_section(kTable, 6, "System"));
+  expect_true("the next header is not inside", !ff_in_section(kTable, 7, "System"));
+  expect_true("a row of the previous section is not inside", !ff_in_section(kTable, 2, "System"));
+  expect_true("NULL table is refused", !ff_in_section(0, 4, "System"));
+  expect_true("negative row is refused", !ff_in_section(kTable, -1, "System"));
+}
+
+static void test_legend_words(void) {
+  printf("\n== ff_legend_confirm: the four sentences ==\n");
+  expect_true("Regi on", strcmp(ff_legend_confirm("Regi doors opened", true), "Opens the ruins without the puzzle.") == 0);
+  expect_true("Regi off", strcmp(ff_legend_confirm("Regi doors opened", false), "Closes the ruins. Redo the puzzle.") == 0);
+  expect_true("Groudon defeated true", strcmp(ff_legend_confirm("Groudon defeated", true), "If it is gone, it stays gone.") == 0);
+  expect_true("Groudon defeated false", strcmp(ff_legend_confirm("Groudon defeated", false), "It can come back, even if caught.") == 0);
+  expect_true("Lugia caught true", strcmp(ff_legend_confirm("Lugia caught", true), "It will not appear any more.") == 0);
+  expect_true("Lugia caught false", strcmp(ff_legend_confirm("Lugia caught", false), "It can come back: a second one.") == 0);
+  expect_true("Lugia flew away true", strcmp(ff_legend_confirm("Lugia flew away", true), "It stays away until a League win.") == 0);
+  expect_true("Mew went away false", strcmp(ff_legend_confirm("Mew went away", false), "It can come back.") == 0);
+  expect_true("Latios/Latias TV news seen true", strcmp(ff_legend_confirm("Latios/Latias TV news seen", true), "The TV news will not run again.") == 0);
+  expect_true("Latios/Latias TV news seen false", strcmp(ff_legend_confirm("Latios/Latias TV news seen", false), "A League win runs the TV news again.") == 0);
+  expect_true("NULL name never returns NULL", ff_legend_confirm(0, true) != 0);
+}
+
 int main(void) {
   test_build_ord();
   test_row_visible_all_expanded();
@@ -216,6 +298,9 @@ int main(void) {
   test_step_one_group_open();
   test_dir_zero_and_defensive();
   test_many_groups_clamped();
+  test_legends_rows();
+  test_in_section_edges();
+  test_legend_words();
 
   printf("\n%d/%d checks passed\n", checks - fails, checks);
   return fails ? 1 : 0;

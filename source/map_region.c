@@ -406,6 +406,10 @@ uint8_t mr_region_cursor_mapsec(const RgnMap* rg) {
   return 0xFF;
 }
 
+uint8_t mr_region_cursor_dungeon(const RgnMap* rg) {
+  return rg ? rgn_dungeon_at(rg, s_view, s_cgx, s_cgy) : 0xFF;
+}
+
 bool mr_region_no_zoom(void) { return s_text_bg; }
 int  mr_region_view_count(const RgnMap* rg) { return rg ? rg->view_count : 1; }
 const char* mr_region_view_label(const RgnMap* rg) {

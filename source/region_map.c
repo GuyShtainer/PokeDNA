@@ -452,6 +452,14 @@ bool rgn_section_at(const RgnMap* r, int view, int gx, int gy, uint8_t* out_maps
   return rgn_section_at_layer(r, view, RGN_LAYER_MAP, gx, gy, out_mapsec);
 }
 
+uint8_t rgn_dungeon_at(const RgnMap* r, int view, int gx, int gy) {
+  uint8_t v = 0xFF;
+  if (!r || r->layer_count < 2) return 0xFF;
+  if (!rgn_section_at_layer(r, view, RGN_LAYER_DUNGEON, gx, gy, &v)) return 0xFF;
+  if (v == (uint8_t)r->mapsec_none) return 0xFF;
+  return v;
+}
+
 bool rgn_mapsec_rect(const RgnMap* r, uint8_t mapsec, int* x, int* y, int* w, int* h) {
   if (!r || !r->rom) return false;
   int rx, ry, rw, rh;

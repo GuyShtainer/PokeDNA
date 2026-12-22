@@ -38,7 +38,13 @@
  *      game, and walks the pre-evolution chain so New Mauville's static VOLTORB also
  *      covers the ELECTRODE its owner is showing you;
  *   6) the API's no-data / out-of-range answers are the conservative ones, and the
- *      encounter hook's arming gate really does require BOTH tables.
+ *      encounter hook's arming gate really does require BOTH tables;
+ *   7) (slice B1) THE PLACED ROWS: per game the row counts of kinds 1+2 / 3 / 4 / 5 / 6
+ *      (Emerald 18/3/6/2/1, R/S 14/3/0/1/1, FR/LG 15/10/3/3/0), Kecleon at 0x22 AND 0x23,
+ *      Snorlax at 0x70 AND 0x74, the prize / starter / dojo / event-island / roamer /
+ *      Feebas rows with their places, pk_static_match and pk_static_has_rows, the ten
+ *      outbreak rows, and that pk_static_any and pk_static_count still answer from kinds
+ *      1 and 2 only (the species bitmap equals the fresh C scan's species set).
  *
  * ROMs are Guy's own cartridge dumps and are never part of this repo; a missing ROM
  * SKIPS its game rather than failing, so the suite still runs without them.
@@ -76,6 +82,16 @@ static int g_fail = 0, g_check = 0;
 #define SP_POOCHYENA  286
 #define SP_SKITTY     315
 #define SP_KECLEON    317
+#define SP_FEEBAS     328
+#define SP_SNORLAX    143
+#define SP_HITMONLEE  106
+#define SP_HITMONCHAN 107
+#define SP_DRATINI    147
+#define SP_LUGIA      249
+#define SP_DEOXYS     410
+#define SP_RAIKOU     243
+#define SP_PINSIR     127
+#define SP_SCYTHER    123
 #define SP_BELDUM     398
 #define SP_REGIROCK   401
 #define SP_REGICE     402
@@ -213,6 +229,121 @@ static uint8_t game_of(RomKind k) {
   }
 }
 
+/* ---- (7) the placed rows -------------------------------------------------- */
+static int has_row(uint8_t g, uint16_t sp, uint8_t lvl, uint8_t kind, uint8_t place) {
+  const PkStaticEntry* r = 0;
+  int n = pk_static_list(g, sp, &r);
+  for (int k = 0; k < n; k++)
+    if (r[k].level == lvl && r[k].kind == kind && r[k].place == place) return 1;
+  return 0;
+}
+
+#define NEED(g, gn, sp, lvl, kind, place) \
+  CHECK(has_row((g), (sp), (lvl), (kind), (place)), "%s: no %s L%d kind %d place 0x%02X", \
+        (gn), pk_species_name(sp), (lvl), (kind), (place))
+
+static void check_placed(uint8_t g, const char* gn) {
+  int nk[7] = {0}, total = 0;
+  for (uint16_t sp = 1; sp <= MAX_SPECIES; sp++) {
+    const PkStaticEntry* r = 0;
+    int n = pk_static_list(g, sp, &r);
+    for (int k = 0; k < n; k++) { if (r[k].kind <= 6) nk[r[k].kind]++; total++; }
+  }
+  /* The counts of plan section 3 (battle+gift with each extra place counted, the Emerald
+   * Sudowoodo hand row included; prizes, starters and dojo; event islands; roamers; Feebas). */
+  static const int want12[6] = {0, 14, 14, 18, 15, 15};
+  static const int want3[6]  = {0, 3, 3, 3, 10, 10};
+  static const int want4[6]  = {0, 0, 0, 6, 3, 3};
+  static const int want5[6]  = {0, 1, 1, 2, 3, 3};
+  static const int want6[6]  = {0, 1, 1, 1, 0, 0};
+  CHECK(nk[1] + nk[2] == want12[g], "%s: %d battle+gift rows, want %d", gn, nk[1] + nk[2], want12[g]);
+  CHECK(nk[3] == want3[g], "%s: %d prize/starter rows, want %d", gn, nk[3], want3[g]);
+  CHECK(nk[4] == want4[g], "%s: %d event-island rows, want %d", gn, nk[4], want4[g]);
+  CHECK(nk[5] == want5[g], "%s: %d roamer rows, want %d", gn, nk[5], want5[g]);
+  CHECK(nk[6] == want6[g], "%s: %d Feebas rows, want %d", gn, nk[6], want6[g]);
+  printf("  %-10s placed rows: %d battle+gift, %d prize, %d event, %d roamer, %d feebas (%d)\n",
+         gn, nk[1] + nk[2], nk[3], nk[4], nk[5], nk[6], total);
+
+  if (g <= 3) {                                   /* one Kecleon, TWO places */
+    NEED(g, gn, SP_KECLEON, 30, PK_STATIC_BATTLE, 0x22);
+    NEED(g, gn, SP_KECLEON, 30, PK_STATIC_BATTLE, 0x23);
+    NEED(g, gn, 280, 5, PK_STATIC_PRIZE, 0x10);   /* Torchic, Route 101 */
+    NEED(g, gn, SP_FEEBAS, 20, PK_STATIC_FEEBAS, 0x22);
+    CHECK(pk_static_match(g, SP_FEEBAS, 25, 0x22) == PK_STATIC_FEEBAS &&
+          pk_static_match(g, SP_FEEBAS, 26, 0x22) == 0, "%s: Feebas covers L20-25 only", gn);
+  } else {                                        /* one Snorlax, TWO places */
+    NEED(g, gn, SP_SNORLAX, 30, PK_STATIC_BATTLE, 0x70);
+    NEED(g, gn, SP_SNORLAX, 30, PK_STATIC_BATTLE, 0x74);
+    NEED(g, gn, SP_HITMONLEE, 25, PK_STATIC_PRIZE, 0x62);
+    NEED(g, gn, SP_HITMONCHAN, 25, PK_STATIC_PRIZE, 0x62);
+    NEED(g, gn, 1, 5, PK_STATIC_PRIZE, 0x58);
+    NEED(g, gn, 4, 5, PK_STATIC_PRIZE, 0x58);
+    NEED(g, gn, 7, 5, PK_STATIC_PRIZE, 0x58);
+    NEED(g, gn, SP_DRATINI, g == 4 ? 18 : 24, PK_STATIC_PRIZE, 0x5E);
+    NEED(g, gn, SP_LUGIA, 70, PK_STATIC_EVENT, 0xAE);
+    NEED(g, gn, SP_DEOXYS, 30, PK_STATIC_EVENT, 0xBB);
+    /* the dead branch of each ROM must NOT be a row */
+    CHECK(g == 4 ? pk_static_has_rows(g, SP_PINSIR) == PK_STATIC_NO
+                 : pk_static_has_rows(g, SP_SCYTHER) == PK_STATIC_NO,
+          "%s: the dead prize branch is not a row", gn);
+    CHECK(pk_static_match(g, SP_RAIKOU, 50, 0x65) == PK_STATIC_ROAM &&
+          pk_static_match(g, SP_RAIKOU, 50, 0x7D) == PK_STATIC_ROAM &&
+          pk_static_match(g, SP_RAIKOU, 50, 0x64) == 0 &&
+          pk_static_match(g, SP_RAIKOU, 50, 0x7E) == 0 &&
+          pk_static_match(g, SP_RAIKOU, 49, 0x70) == 0, "%s: a beast roams L50 on Kanto routes only", gn);
+    /* kinds 3-6 stay out of the availability answers */
+    CHECK(pk_static_any(g, SP_RAIKOU) == PK_STATIC_NO && pk_static_any(g, SP_LUGIA) == PK_STATIC_NO &&
+          pk_static_at_level(g, SP_LUGIA, 70) == PK_STATIC_NO, "%s: roamers and events stay out of pk_static_any", gn);
+    CHECK(pk_static_has_rows(g, SP_LUGIA) == PK_STATIC_YES, "%s: Lugia has rows", gn);
+  }
+  if (g == 3) {
+    NEED(g, gn, SP_SUDOWOODO, 40, PK_STATIC_BATTLE, 0x3A);          /* the hand-placed one */
+    NEED(g, gn, 151, 30, PK_STATIC_EVENT, 0xC9);                    /* Mew */
+    NEED(g, gn, 410, 30, PK_STATIC_EVENT, 0xC8);                    /* Deoxys */
+    NEED(g, gn, SP_LUGIA, 70, PK_STATIC_EVENT, 0xD3);
+    NEED(g, gn, 250, 70, PK_STATIC_EVENT, 0xD3);                    /* Ho-Oh */
+    NEED(g, gn, 407, 50, PK_STATIC_EVENT, 0x49);
+    NEED(g, gn, 408, 50, PK_STATIC_EVENT, 0x49);
+    CHECK(pk_static_any(g, 151) == PK_STATIC_NO && pk_static_any(g, 410) == PK_STATIC_NO,
+          "Emerald: Mew and Deoxys stay out of pk_static_any");
+  }
+  if (g <= 3) {
+    int latias = pk_static_match(g, 407, 40, 0x20), latios = pk_static_match(g, 408, 40, 0x20);
+    int want_as = g == 1 ? 407 : g == 2 ? 408 : 0;               /* Sapphire Latias, Ruby Latios */
+    if (g == 3) CHECK(latias == PK_STATIC_ROAM && latios == PK_STATIC_ROAM, "Emerald: both roam");
+    else CHECK((want_as == 407 ? latias : latios) == PK_STATIC_ROAM &&
+               (want_as == 407 ? latios : latias) == 0, "%s: its own roamer only", gn);
+    CHECK(pk_static_match(g, want_as ? (uint16_t)want_as : 407, 40, 0x10) == PK_STATIC_ROAM &&
+          pk_static_match(g, want_as ? (uint16_t)want_as : 407, 40, 0x31) == PK_STATIC_ROAM &&
+          pk_static_match(g, want_as ? (uint16_t)want_as : 407, 40, 0x32) == 0 &&
+          pk_static_match(g, want_as ? (uint16_t)want_as : 407, 40, 0x0F) == 0,
+          "%s: Hoenn roamers cover places 0x10-0x31 only", gn);
+  }
+  if (g == 2) NEED(g, gn, 407, 50, PK_STATIC_BATTLE, 0x49);        /* Ruby Southern Island */
+  if (g == 1) NEED(g, gn, 408, 50, PK_STATIC_BATTLE, 0x49);        /* Sapphire */
+}
+
+/* The ten outbreak rows (five from Ruby = Sapphire, five from Emerald), checked once. */
+static void check_outbreaks(void) {
+  int have = pk_static_count(1) && pk_static_count(2) && pk_static_count(3);
+  if (!have) return;
+  CHECK(pk_outbreak_count() == 10, "ten outbreak rows, have %d", pk_outbreak_count());
+  static const struct { uint16_t sp; uint8_t lvl, place; } rows[10] = {
+    {311, 3, 0x11}, {311, 15, 0x1D}, {311, 15, 0x20}, {311, 28, 0x23}, {315, 15, 0x1F},   /* R/S */
+    {298, 3, 0x11}, {299, 15, 0x1D}, {298, 13, 0x20}, {298, 25, 0x23}, {315, 8, 0x1F} };  /* E */
+  for (int i = 0; i < 10; i++) {
+    const PkOutbreak* o = pk_outbreak_match(rows[i].sp, rows[i].lvl, rows[i].place);
+    CHECK(o != 0 && o->moves[0] != 0, "outbreak %s L%d place 0x%02X is a row", pk_species_name(rows[i].sp), rows[i].lvl, rows[i].place);
+  }
+  CHECK(pk_outbreak_match(311, 4, 0x11) == 0 && pk_outbreak_match(311, 3, 0x12) == 0 &&
+        pk_outbreak_match(298, 3, 0x1D) == 0, "a near miss is not an outbreak row");
+  /* the Ruby Surskit L3 row knows Quick Attack (the plan's false accusation) */
+  const PkOutbreak* s3 = pk_outbreak_match(311, 3, 0x11);
+  int qa = 0;
+  for (int i = 0; s3 && i < 4; i++) if (s3->moves[i] == 98) qa = 1;
+  CHECK(qa, "the L3 Surskit outbreak row holds Quick Attack");
+}
+
 static int g_empty_tables = 0;
 
 static int run_rom(const char* path, const char* name) {
@@ -278,6 +409,9 @@ static int run_rom(const char* path, const char* name) {
     const PkStaticEntry* r = 0;
     int n = pk_static_list(g, sp, &r);
     for (int k = 0; k < n; k++) {
+      if (r[k].kind != PK_STATIC_BATTLE && r[k].kind != PK_STATIC_GIFT) continue;
+      /* sorted by (level, kind, place): a second place of the same row is not a new row */
+      if (k > 0 && r[k - 1].level == r[k].level && r[k - 1].kind == r[k].kind) continue;
       shipped++;
       int hit = 0;
       for (int i = 0; i < nu; i++)
@@ -292,8 +426,24 @@ static int run_rom(const char* path, const char* name) {
   }
   CHECK(invented == 0, "%s: %d table row(s) not present in the ROM", name, invented);
   CHECK(shipped == nu && shipped == pk_static_count(g),
-        "%s: table has %d rows, the ROM scan found %d, pk_static_count says %d",
+        "%s: table has %d kind 1/2 rows, the ROM scan found %d, pk_static_count says %d",
         name, shipped, nu, pk_static_count(g));
+
+  /* (2c) pk_static_any is the fresh scan's species set EXACTLY: kinds 3-6 (events,
+   * roamers, prizes, Feebas) must not have leaked into the availability question. */
+  int leak = 0;
+  for (uint16_t sp = 1; sp <= MAX_SPECIES; sp++) {
+    int in_scan = 0;
+    for (int i = 0; i < nu; i++) if (found[i].species == sp) in_scan = 1;
+    int a = pk_static_any(g, sp);
+    if ((a == PK_STATIC_YES) != (in_scan != 0)) {
+      printf("  !! FAIL: %s: pk_static_any(%s) = %d but the ROM scan says %d\n", name,
+             pk_species_name(sp), a, in_scan);
+      leak++;
+    }
+  }
+  CHECK(leak == 0, "%s: %d species where pk_static_any disagrees with the scan", name, leak);
+  check_placed(g, name);
 
   /* (3) sortedness — pk_static_list walks the slice assuming it */
   const PkStaticEntry* prev = 0;
@@ -303,11 +453,15 @@ static int run_rom(const char* path, const char* name) {
     int n = pk_static_list(g, sp, &r);
     for (int k = 0; k < n; k++) {
       if (prev && (prev->species > r[k].species ||
-                   (prev->species == r[k].species && prev->level > r[k].level))) unsorted++;
+                   (prev->species == r[k].species &&
+                    (prev->level > r[k].level ||
+                     (prev->level == r[k].level &&
+                      (prev->kind > r[k].kind ||
+                       (prev->kind == r[k].kind && prev->place > r[k].place))))))) unsorted++;
       prev = &r[k];
     }
   }
-  CHECK(unsorted == 0, "%s: table is sorted by (species, level)", name);
+  CHECK(unsorted == 0, "%s: table is sorted by (species, level, kind, place)", name);
 
   printf("  %-10s %-9s scripts %08X..%08X (%d ptrs)  %d row(s), scan agrees\n",
          name, rom_kind_name(rc.kind), lo, hi, nptr, shipped);
@@ -482,6 +636,7 @@ int main(int argc, char** argv) {
 
   printf("\n-- ground truth --\n");
   ground_truth();
+  check_outbreaks();
   printf("\n-- the regression this table closes --\n");
   regression();
   printf("\n-- API edges --\n");

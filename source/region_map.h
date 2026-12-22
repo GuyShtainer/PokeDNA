@@ -283,6 +283,11 @@ bool rgn_section_at(const RgnMap* r, int view, int gx, int gy, uint8_t* out_maps
 bool rgn_section_at_layer(const RgnMap* r, int view, int layer, int gx, int gy,
                           uint8_t* out_mapsec);
 
+/* B561-L2: the DUNGEON-plane section under a cell (FRLG: Mt. Moon, Rock Tunnel ...), the
+ * dungeon laid over the town or route that owns the cell on the map plane. 0xFF when there
+ * is none: the read fails, the game has one plane (RSE) or the value is mapsec_none. */
+uint8_t rgn_dungeon_at(const RgnMap* r, int view, int gx, int gy);
+
 /* The rectangle a MAPSEC occupies, in GRID cells: RSE reads gRegionMapEntries,
  * FRLG reads sMapSectionTopLeftCorners + sMapSectionDimensions.
  * Returns false for an id outside the game's range or with a zero-sized rect

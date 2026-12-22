@@ -99,12 +99,33 @@ void ui_hline(int x, int y, int w, u16 color) {
  * not move that chain's total). */
 #define UI_TEXT_BOUND 64
 
+/* B561-L4: sys8 has no male/female sign, so ui_ascii_bound() leaves a SPACE for each and
+ * this walks the same string once more, plotting our own glyph (ui_font.c codes 128,
+ * 129) into that space: cell i of the fixed font starts at x + 8 * i. Only those two
+ * codes are drawn; index < UI_TEXT_BOUND - 1 matches what the buffer kept. */
+static void ui_text_signs(int x, int y, u16 ink, const char* s) {
+  if (!s) return;
+  const char* p = s;
+  for (int i = 0; i < UI_TEXT_BOUND - 1 && *p; i++) {
+    unsigned c = ui_ascii_next(&p);
+    if (c != 128u && c != 129u) continue;
+    const unsigned char* gl = &ui_font_bits[(c - 32u) * 8u];
+    for (int r = 0; r < 8; r++)
+      for (int col = 0; col < 8; col++)
+        if ((gl[r] >> col) & 1u) {
+          int px = x + 8 * i + col, py = y + r;
+          if ((unsigned)px < (unsigned)UI_SCR_W && (unsigned)py < (unsigned)UI_SCR_H) m3_plot(px, py, ink);
+        }
+  }
+}
+
 void ui_text(int x, int y, u16 ink, const char* s) {
   char buf[UI_TEXT_BOUND];
   (void)ui_ascii_bound(buf, sizeof buf, s);
   tte_set_ink(ink);
   tte_set_pos(x, y);
   tte_write(buf);
+  ui_text_signs(x, y, ink, s);
 }
 
 void ui_text_sel(int x, int y, int w, bool selected, u16 ink, const char* s) {
@@ -114,6 +135,7 @@ void ui_text_sel(int x, int y, int w, bool selected, u16 ink, const char* s) {
   tte_set_ink(selected ? UI_SELTEXT : ink);
   tte_set_pos(x + 1, y);
   tte_write(buf);
+  ui_text_signs(x + 1, y, selected ? UI_SELTEXT : ink, s);
 }
 
 void ui_icon16(int x, int y, const u16* icon) {

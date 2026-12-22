@@ -120,7 +120,16 @@ fi
 # 2026-12-22 w12 merge B547 L2a + L2p (Transfers and load walks read more/ chunks, B549 footer; code only, no art): merged artless 1,157,312 B + 2,048: 1158408 -> 1159360.
 # 2026-12-22 w14 merge (B547 L2 with the ledger patch + B548f4; code only, no art): image 1,160,860 + 2,048: 1161044 -> 1162908.
 # 2026-12-22 w15 merge (B555 re-link resume + map text boxes + true messages, B556 un-beat ask; code only, no art): image 1,162,780 + 2,048: 1162908 -> 1164828.
-MAX_GBA_BYTES=1164828
+# 2026-12-22 B561-L3 (flag names uncut +2.5 KB of place-name text, Legends rows, Berry Powder / ash counters, Legends confirm; code and short labels only, no art): artless 1,168,600 B (main 1,162,780, +5,820), image + 2,048: 1164828 -> 1170648.
+# 2026-12-22 w16 join B561 lanes 4A + 2 + tests + 3 (gender signs, map places, flags and counters; code, place names and two font glyphs, no art): joined artless 1,170,664 B + 2,048: 1170648 -> 1172712.
+# 2026-12-22 B561 L1 battle record pages; code only, no art (source diff has no new array; rules.md:31): lane artless 1,166,084 B + 2,048: 1164828 -> 1168132. The joint merge recomputes it.
+# 2026-12-22 w16 join + lane 1 (battle record pages; code only, no art): joined artless 1,175,232 B + 2,048: 1172712 -> 1177280.
+# 2026-12-22 B560 A1+A2 legality screen, sweep and pick list; code only, no art (source diff has no new array; rules.md:31): lane artless 1,166,028 B + 2,048: 1164828 -> 1168076. The joint merge recomputes it.
+# 2026-12-22 B560 D+B2+C2 (hatched/roamer/ribbon rules, placed and outbreak origins, trade table use; code only, no art: source diff has a 6-byte const only): artless 1,169,272 B + 2,048: 1168076 -> 1171320.
+# 2026-12-22 w16 join + B560 (legitimacy check; code and fact tables, no art): joined artless 1182084 B + 2,048: 1177280 -> 1184132.
+# 2026-12-22 B562 S3 Game Boy legality screen, sweep and loader (links the B562 checker and its id/bitmap tables; code only, no art): lane artless 1,180,876 B + 2,048: 1171320 -> 1182924. The joint merge recomputes it.
+# 2026-12-22 w17 join + B562 (Game Boy legitimacy check; code and number tables, no art): joined artless 1,195,428 B + 2,048: 1184132 -> 1197476.
+MAX_GBA_BYTES=1197476
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

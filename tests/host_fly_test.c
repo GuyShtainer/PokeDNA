@@ -1,3 +1,4 @@
+// cc -std=c11 -Wall -Wextra -I source tests/host_fly_test.c source/gen3_fly.c source/gen3_flags.c source/gen3_save.c -o /tmp/hb561_fly
 /* Host (PC) test for gen3_fly — the Fly-destination (visited-town) flags.
  *
  * What this pins down (every one of these was a real trap found in research):

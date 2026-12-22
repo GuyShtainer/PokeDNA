@@ -241,6 +241,7 @@ typedef struct {
   GbMzCache     zc;            /* P472-Z1-B: the reduced tiles, keyed by (level, block)          */
   uint8_t       tile_seen[MAPTILE_CACHE_TILES];   /* decoded-this-visit set */
   bool          placing;       /* P472-M1: L/R zoom is inert while placing, so the hint hides */
+  bool          seam_note;     /* B558-F6: the "off the next map" rows are up: their two rows are opaque text boxes for the emblems */
   char          hud_a[GBMK_HUD_W + 1], hud_b[GBMK_HUD_W + 1];   /* P472-B1-B: the cursor's cell lines (empty = none) */
   uint8_t       hud_row;       /* the first of the two rows they sit on */
   bool          ed;            /* P472-W5A: the visit can write; the HUD offers START: remove/take only then */
@@ -498,11 +499,15 @@ static void gbmk_draw(const GbMapState* st, const GbMkBuf* b) {
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
   for (int i = 0; st->hud_b[i]; i++) if (i + 1 > hcols) hcols = i + 1;
   /* B555-UI r2: the place name (row 0), the hint (bottom row) and the zoom label are opaque text boxes: no emblem pixel is drawn inside them. */
-  GbMkTxt txt[3]; int nt = 0;
+  GbMkTxt txt[5]; int nt = 0;
   gbscr_cell_rect(0, 0, gbscr_text_cols(PDNA_GEN1, st->pl), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
   gbscr_cell_rect(0, GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN1, PDNA_GBMAP_HINT), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
   if (!st->placing || st->zlv > 0) {
     gbscr_cell_rect(GBMAP_ZOOM_HINT_COL, GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN1, gbmap_zoom_label(st)), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
+  }
+  if (st->seam_note) {   /* B558-F6: the two note rows (GBSCR_ROWS - 3, - 2) stay whole too */
+    gbscr_cell_rect(0, GBSCR_ROWS - 3, gbscr_text_cols(PDNA_GEN1, PDNA_GBMAP_SEAM_L1), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
+    gbscr_cell_rect(0, GBSCR_ROWS - 2, gbscr_text_cols(PDNA_GEN1, PDNA_GBMAP_SEAM_L2), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
   }
   for (uint8_t i = 0; i < b->n; i++) {
     const GbMk* m = &b->mk[i];
@@ -1559,7 +1564,6 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   GbJump cjump = { block_px, block_py, 0, 0, true, false, map_id, map_id, map_id, map_id };   /* SEL while placing: the cursor's own home/away */
 
   int  hold = 0;          /* P472-B1: held-D-pad frames (gbmap_wait) */
-  bool seam_note = false; /* the "off the next map" rows are up and the next key wipes them */
   /* P472-M1: A PLACE (only when can_edit), B BACK, SEL JUMP; L/R zoom is the hint in the body. */
   const char* const kLegendPlain[4] = { can_edit ? PDNA_GBSCR_ACT_PLACE : 0,
                                          PDNA_GBSCR_ACT_BACK, PDNA_GBSCR_ACT_JUMP, PDNA_GBSCR_ACT_LISTS };
@@ -1626,8 +1630,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
     u16 k = gbmap_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R |
                        KEY_B | KEY_SELECT | KEY_A | KEY_START, KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT, &hold, &fresh);
     gbglove_hide();   /* B522-F: a key was taken; the dialogs and sub-screens it opens draw without the sprite */
-    if (seam_note) {   /* the note rows sit over the map until the next key */
-      seam_note = false;
+    if (st.seam_note) {   /* the note rows sit over the map until the next key */
+      st.seam_note = false;
       gbmap_paint(&gs, &st, maptiles);
       gbscr_mark_all_dirty(&gs);
     }
@@ -1763,7 +1767,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
         gbscr_mark_all_dirty(&gs);
       } else {
         snd_deny();
-        if (r == GBSEAM_OFF) { gbmap_seam_note(&gs); seam_note = true; }
+        if (r == GBSEAM_OFF) { gbmap_seam_note(&gs); st.seam_note = true; }
       }
       continue;
     }

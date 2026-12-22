@@ -80,7 +80,7 @@ check(len(re.findall(r"gbmap_step\(cur_b[xy], [-]?sstep, st\.hdr\.(?:width|heigh
       "B534: all four held-step moves go through gbmap_step, which stops a held step on the edge block")
 check("clampi(cur_bx, 0, st.hdr.width - 1)," in view and "clampi(cur_by, 0, st.hdr.height - 1), &lbx, &lby)" in view,
       "B534: the seam step is handed the cursor clamped onto the map (an overshoot never leaves the tile arrays)")
-check(len(re.findall(r"if \(r == GBSEAM_OFF\) \{ gbmap_seam_note\(&gs\); seam_note = true; \}", view)) == 1,
+check(len(re.findall(r"if \(r == GBSEAM_OFF\) \{ gbmap_seam_note\(&gs\); st.seam_note = true; \}", view)) == 1,
       "a landing off the next map shows the SEAM note")
 check("PDNA_GBMAP_SEAM_L1" in body("gbmap_seam_note") and "PDNA_GBMAP_SEAM_L2" in body("gbmap_seam_note"),
       "the seam note is the shared SEAM pair")

@@ -15,10 +15,15 @@
  *     Colosseum/XD, in-game trades). "ILLEGAL" is reserved for values the retail code
  *     cannot produce at all.
  *
- *  2. THE RNG CHECK IS ON DEMAND. pk2_hook_pidiv searches 65,536 LCRNG seeds; that is
- *     ~50 ms for ONE mon, so running it inside the 30-cell sweep would stall visibly
- *     (OVERNIGHT-DECISIONS.md §3). A runs it for the mon on screen only, behind a busy
- *     panel, because 50 ms is not instant either.
+ *  2. THE RNG CHECK RUNS WHEN A POKEMON IS OPENED, NEVER IN THE SWEEP. pk2_hook_pidiv
+ *     searches 65,536 LCRNG seeds; that is ~50 ms for ONE mon, so running it inside the
+ *     30-cell sweep would stall visibly (OVERNIGHT-DECISIONS.md §3). Opening a Pokemon
+ *     (from the menu or from the sweep) runs it for that one, behind a busy panel.
+ *     A is now "Where is it from?" (origin_pick.h): a pick list that never proves.
+ *
+ *  2b. A GAME BOY POKEMON IS JUDGED BY ITS OWN RECORD (B562): cell_native() picks the source of
+ *     every cell; gb_legality_check() judges a Game Boy one. There is no PID, so no RNG check, and
+ *     no cell of a Game Boy kind ever falls back to the Gen-3 rules on the converted copy.
  *
  *  3. NOTHING HERE WRITES. No commit function is reachable from this file, no save
  *     block is mutated, and the footer says so on every frame. The help page makes
@@ -37,9 +42,14 @@
  */
 #include "pdna_legality.h"
 #include "gen3_legality2.h"
+#include "origin_pick.h"
+#include "legality_sweep.h"
 #include "gen3_pidiv.h"
 #include "gen3_box.h"       /* pk_resolve, G3_IN_BOX */
 #include "data_tables.h"    /* pk_species_name */
+#include "gb_legality.h"
+#include "bank_cell.h"      /* bc_is_native / bc_unpack */
+#include "pdna_app.h"       /* app_gb_legal_*, pdna_native_cell_decode */
 
 #include <tonc.h>
 #include <stdio.h>
@@ -60,23 +70,21 @@
 
 /* ---- pure helpers (no GBA state; the scratch host harness drives these) ---- */
 
-/* The banner word. NOT pk2_grade_name(): that returns "LEGAL" for grade 0, which
- * overclaims for a checker whose own report says which check families are missing.
- * "OK" says "nothing I can test came out wrong", which is what we actually know. */
-static const char* grade_word(uint8_t g) {
-  return g == PK2_ILLEGAL ? "ILLEGAL" : g == PK2_QUESTIONABLE ? "QUESTIONABLE" : "OK";
-}
-static const char* grade_sub(uint8_t g) {
+/* The banner word. LEGAL needs positive evidence (an origin it found); CANNOT TELL is the
+ * honest grey word for "nothing wrong, but not checkable" (B560 A2). pk2_grade_name() has
+ * all four and is the one place their spelling lives. */
+static const char* grade_word(uint8_t g) { return pk2_grade_name(g); }
+static const char* grade_sub(const Pk2Report* R, uint8_t g) {
   return g == PK2_ILLEGAL      ? "Values the games cannot produce."
        : g == PK2_QUESTIONABLE ? "Worth a look, not an accusation."
-                               : "Nothing unusual in what we check.";
+                               : origin_sub_text(R);
 }
 
 /* Display list: category headers interleaved with their rows, then the notes that
  * are true of the report as a whole. Built fresh on every check run, so a category
  * that came out clean simply never appears. */
 enum { D_HDR, D_ROW, D_NOTE };
-enum { N_CLEAN, N_TRUNC, N_NOMOVES, N_NOENC, N_RNGHINT, N_COUNT };
+enum { N_CLEAN, N_TRUNC, N_NOMOVES, N_NOENC, N_SAY, N_PICKLINE, N_COUNT };
 typedef struct { uint8_t kind, a; } DispEnt;
 #define DISP_MAX (PK2_MAX_ROWS + PK2_NCAT + N_COUNT)
 
@@ -90,13 +98,18 @@ static const char* note_text(int id) {
      * passed." A missing family is a gap in coverage, not a pass. */
     case N_NOMOVES: return "Move-source checks: not in this build.";
     case N_NOENC:   return "Encounter checks: not in this build.";
-    case N_RNGHINT: return "Press A for the PID/IV RNG check.";
     default:        return "?";
   }
 }
 
-static int build_disp(const Pk2Report* R, bool rng_ran, DispEnt* d, int cap) {
+/* `unread`: the record could not be read, so nothing may claim it was checked. */
+static int build_disp(const Pk2Report* R, bool picked, bool unread, DispEnt* d, int cap) {
   int n = 0;
+  /* a pick adds two rows at the very top: what the user says, and what the check found */
+  if (picked && n + 1 < cap) {
+    d[n].kind = D_NOTE; d[n].a = N_SAY;      n++;
+    d[n].kind = D_NOTE; d[n].a = N_PICKLINE; n++;
+  }
   for (int c = 0; c < PK2_NCAT && n < cap; c++) {
     if (!R->cat_n[c]) continue;             /* category came out clean: no header */
     bool hdr = false;
@@ -108,32 +121,11 @@ static int build_disp(const Pk2Report* R, bool rng_ran, DispEnt* d, int cap) {
     /* cat_n counts rows that pk2_add dropped when the table filled up, so a
      * category can be non-zero with no surviving row. The N_TRUNC note covers it. */
   }
-  if (R->n == 0 && n < cap)                          { d[n].kind = D_NOTE; d[n].a = N_CLEAN;   n++; }
+  if (R->n == 0 && !unread && n < cap)                        { d[n].kind = D_NOTE; d[n].a = N_CLEAN;   n++; }
   if (R->truncated && n < cap)                       { d[n].kind = D_NOTE; d[n].a = N_TRUNC;   n++; }
   if ((R->hooks_absent & PK2_HOOK_MOVES) && n < cap) { d[n].kind = D_NOTE; d[n].a = N_NOMOVES; n++; }
   if ((R->hooks_absent & PK2_HOOK_ENCOUNTER) && n < cap) { d[n].kind = D_NOTE; d[n].a = N_NOENC; n++; }
-  if (!rng_ran && n < cap)                           { d[n].kind = D_NOTE; d[n].a = N_RNGHINT; n++; }
   return n;
-}
-
-/* One cell of the box sweep that raised something. 4 bytes; 30 of them = 120 B. */
-typedef struct { uint8_t slot, grade, ninv, nsus; } SwHit;
-
-/* Worst first: grade, then how many hard-invalid rows, then how many suspect rows,
- * then slot order so the list is stable and reads left-to-right within a tier. */
-static int sweep_before(const SwHit* a, const SwHit* b) {
-  if (a->grade != b->grade) return a->grade > b->grade;
-  if (a->ninv  != b->ninv)  return a->ninv  > b->ninv;
-  if (a->nsus  != b->nsus)  return a->nsus  > b->nsus;
-  return a->slot < b->slot;
-}
-static void sweep_sort(SwHit* h, int n) {
-  for (int i = 1; i < n; i++) {            /* insertion sort: n <= 30, always sorted */
-    SwHit k = h[i];
-    int j = i - 1;
-    while (j >= 0 && sweep_before(&k, &h[j])) { h[j + 1] = h[j]; j--; }
-    h[j + 1] = k;
-  }
 }
 
 /* Same arithmetic as pk_box_slot (gen3_clip.h) but const-clean: this screen must not
@@ -155,10 +147,12 @@ static u16 s_wait(u16 mask) {
 }
 
 static u16 grade_ink(uint8_t g) {
-  return g == PK2_ILLEGAL ? LEG_BAD : g == PK2_QUESTIONABLE ? UI_WARN : UI_OK;
+  return g == PK2_ILLEGAL ? LEG_BAD : g == PK2_QUESTIONABLE ? UI_WARN
+       : g == PK2_CANNOT_TELL ? UI_DIM : UI_OK;
 }
 static u16 grade_bg(uint8_t g) {
-  return g == PK2_ILLEGAL ? LEG_BG_BAD : g == PK2_QUESTIONABLE ? LEG_BG_SUS : LEG_BG_OK;
+  return g == PK2_ILLEGAL ? LEG_BG_BAD : g == PK2_QUESTIONABLE ? LEG_BG_SUS
+       : g == PK2_CANNOT_TELL ? UI_PANEL : LEG_BG_OK;
 }
 static u16 sev_ink(uint8_t sev) {
   return sev == PK2_INVALID ? LEG_BAD : sev == PK2_SUSPECT ? UI_WARN : UI_DIM;
@@ -202,8 +196,80 @@ static void run_checks(const PkMon* m, bool want_rng, Pk2Report* R) {
   if (!R->pidiv_ran) {
     pk2_add(R, PK2_CAT_PID, PK2_INFO, "RNG check unavailable in this build");
     R->pidiv_ran = 1;
-    R->grade = R->n_invalid ? PK2_ILLEGAL : R->n_suspect ? PK2_QUESTIONABLE : PK2_LEGAL;
+    R->grade = pk2_grade_of(R);
   }
+}
+
+/* Opening a Pokemon runs the RNG check by itself (~55-180 ms): say so on a panel first. The panel
+ * paints over whatever is on screen without ui_clear(), so the caller must invalidate its paint. */
+static void rng_open(const PkMon* m, Pk2Report* R) {
+  ui_panel(40, 62, 160, 38, UI_PANEL, UI_TITLE);
+  ui_text(48, 70, UI_TITLE, "RNG CHECK");
+  ui_ptext(48, 84, UI_DIM, "Searching 65,536 seeds...");
+  s_vsync();                       /* put the panel on screen before we stall */
+  run_checks(m, true, R);
+}
+
+/* ---- which record is judged ------------------------------------------------ */
+
+enum { SRC_GEN3, SRC_GB, SRC_GB_UNREADABLE };
+
+/* The slot of `cell` in the Game Boy page buffer, or -1. app_gb_block_capacity() answers only for that
+ * buffer, so ask it about the block start each slot would imply (integers: the address may be anywhere). */
+static int gb_page_slot(const uint8_t* cell) {
+  for (int s = 0; s < BOX_SLOTS; s++) {
+    uintptr_t block = (uintptr_t)cell - 4u - (uintptr_t)s * REC_BYTES;
+    if (app_gb_block_capacity((const uint8_t*)block) > 0) return s;
+  }
+  return -1;
+}
+
+/* One source per cell. `cell` NULL = no record to ask (Gen 3). `slot` < 0 = unknown. */
+static int cell_native(const uint8_t* cell, int slot, GbEditMon* e) {
+  if (!cell) return SRC_GEN3;
+  if (bc_is_native(cell)) {                                  /* a native Bank cell */
+    BcMeta meta;
+    if (!bc_unpack(cell, e, &meta)) return SRC_GB_UNREADABLE;
+    e->has_caught = (meta.origin_game == BC_ORIGIN_CRYSTAL);
+    return SRC_GB;
+  }
+  if (app_gb_session_gen() != 0) {                           /* a Game Boy session's page */
+    int at = gb_page_slot(cell);
+    if (at >= 0) return app_gb_legal_cell(slot >= 0 ? slot : at, e) ? SRC_GB : SRC_GB_UNREADABLE;
+  }
+  return SRC_GEN3;
+}
+
+static void report_unreadable(Pk2Report* R) {
+  memset(R, 0, sizeof *R);
+  R->origin = PK2_ORG_NONE;
+  R->grade = PK2_CANNOT_TELL;
+  strncpy(R->origin_text, "This Pokemon could not be read", sizeof R->origin_text - 1);
+}
+
+/* Judge one Pokemon from the source cell_native() named. `opened` = the user is looking at this one
+ * (Gen 3 then runs the RNG search behind its panel); the sweep passes false. */
+static void check_one(const PkMon* m, int src, const GbEditMon* e, bool opened, Pk2Report* R) {
+  if (src == SRC_GEN3) {
+    if (opened) rng_open(m, R);
+    else        pk_check_legality2(m, R);      /* fast set only: no PIDIV in the sweep */
+  } else if (src == SRC_GB) {
+    gb_legality_check(e, R);
+  } else {
+    report_unreadable(R);
+  }
+}
+
+/* The name and level a cell shows. A native Bank cell is not a Gen-3 record. */
+static bool cell_decode(const uint8_t* cell, PkMon* mm) {
+  if (bc_is_native(cell)) {
+    memset(mm, 0, sizeof *mm);
+    pdna_native_cell_decode(cell, mm, 0);
+    return true;
+  }
+  if (!pk_decode_mon(cell, false, mm)) return false;
+  pk_resolve(mm);
+  return true;
 }
 
 /* ---- help ------------------------------------------------------------------ */
@@ -212,7 +278,8 @@ static int help_para(int y, u16 ink, const char* s) {
   return y + ui_ptext_wrap(6, y, 228, 9, 0, ink, s) * 9 + 5;
 }
 
-static void help_screen(int ncells) {
+/* `gb`: the Pokemon on screen is a Game Boy one. `sw` = the sweep sentence, NULL where R does nothing. */
+static void help_run(bool gb, const char* sw) {
   int page = 0;
   for (;;) {
     ui_clear();
@@ -220,31 +287,28 @@ static void help_screen(int ncells) {
     ui_hline(0, 13, UI_SCR_W, UI_BORDER);
     int y = 18;
     if (page == 0) {
-      ui_text(6, y, UI_OK, "OK"); y += 10;
+      ui_text(6, y, UI_OK, "LEGAL"); y += 10;
+      y = help_para(y, UI_TEXT, gb
+          ? "It fits the games and nothing looks wrong. A careful fake can still pass."
+          : "PokeDNA found its origin and nothing looks wrong. A careful fake can still pass.");
+      ui_text(6, y, UI_DIM, "CANNOT TELL"); y += 10;
       y = help_para(y, UI_TEXT,
-          "Every check this build can run passed. It is not proof of anything: "
-          "PokeDNA cannot see every rule of the games.");
+          "Nothing wrong found, but its origin cannot be checked. Press A if you know it.");
       ui_text(6, y, UI_WARN, "QUESTIONABLE"); y += 10;
       y = help_para(y, UI_TEXT,
-          "A value with no path we know of. Event Pokemon, Colosseum/XD Pokemon and "
-          "in-game trades land here too, so read it as worth a look, not as an "
-          "accusation.");
+          "Something does not match the games. Worth a look, not an accusation.");
       ui_text(6, y, LEG_BAD, "ILLEGAL"); y += 10;
-      y = help_para(y, UI_TEXT,
-          "A value the retail games cannot produce at all, such as an EV total "
-          "above 510.");
+      y = help_para(y, UI_TEXT, "A value the games cannot make.");
     } else {
       y = help_para(y, UI_TEXT,
           "This screen only READS. PokeDNA never edits, fixes or releases anything "
           "because of these checks.");
-      y = help_para(y, UI_TEXT,
-          "A runs the PID/IV RNG check on this Pokemon: it searches 65,536 seeds for "
-          "one that makes both its PID and its IVs. Eggs, event and Colosseum/XD "
-          "Pokemon are exempt, because no such link exists for them.");
-      char sw[96];
-      siprintf(sw, "R sweeps all %d cells of this box with the fast checks only. Run the RNG "
-                   "check per Pokemon from here.", ncells);
-      y = help_para(y, UI_TEXT, sw);
+      y = help_para(y, UI_TEXT, gb
+          ? "Only Crystal saves store where a Pokemon was met. PokeDNA checks its level, "
+            "moves and EXP against all six games."
+          : "Opening a Pokemon also searches 65,536 seeds for one that makes both its PID "
+            "and its IVs. Eggs, trades, event and Colosseum/XD Pokemon are exempt.");
+      if (sw) y = help_para(y, UI_TEXT, sw);
     }
     ui_hline(0, 148, UI_SCR_W, UI_BORDER);
     ui_ptext(4, 151, UI_DIM, page ? "B back" : "A more   B back");
@@ -255,14 +319,36 @@ static void help_screen(int ncells) {
   }
 }
 
+/* `ncells` 0 = no box behind this screen (party, one Bank cell): R is dead, so say nothing about it. */
+static void help_screen(int ncells) {
+  char sw[112];
+  siprintf(sw, "R sweeps all %d cells of this box with the fast checks only. The RNG check "
+               "runs when you open one.", ncells);
+  help_run(false, ncells > 0 ? sw : NULL);
+}
+
+static void help_screen_gb(int ncells) {
+  char sw[80];
+  siprintf(sw, "R sweeps all %d cells of this box with the same checks.", ncells);
+  help_run(true, ncells > 0 ? sw : NULL);
+}
+
 /* ---- box sweep ------------------------------------------------------------- */
 
 #define SW_VIS 10
 
-static void sweep_frame(void) {
+/* Any Game Boy cell in the box: the screen then makes no promise about an RNG check. */
+static bool box_has_gb(const uint8_t* block, int box, int ncells) {
+  if (app_gb_block_capacity(block) > 0) return true;
+  for (int s = 0; s < ncells; s++)
+    if (bc_is_native(box_rec(block, box, s))) return true;
+  return false;
+}
+
+static void sweep_frame(bool gbbox) {
   ui_panel(24, 58, 192, 46, UI_PANEL, UI_TITLE);
   ui_text(32, 64, UI_TITLE, "BOX SWEEP");
-  ui_ptext(32, 76, UI_DIM, "Fast checks, no RNG search.");
+  if (!gbbox) ui_ptext(32, 76, UI_DIM, "Fast checks, no RNG search.");
 }
 
 /* What is on screen. A standard cursor list: hit[]/nhit are built once above and never
@@ -286,8 +372,7 @@ static void sweep_row_paint(const uint8_t* block, int box, const SwHit* h, int y
   char num[8];
   siprintf(num, "%2d", h->slot + 1);
   ui_text(12, y, sel ? UI_SELTEXT : UI_DIM, num);
-  if (pk_decode_mon(box_rec(block, box, h->slot), false, &mm)) {
-    pk_resolve(&mm);
+  if (cell_decode(box_rec(block, box, h->slot), &mm)) {
     ui_ptext_fit(32, y, 100, sel ? UI_SELTEXT : UI_TEXT, mon_label(&mm));
   }
   char cnt[8];
@@ -314,18 +399,31 @@ static void sweep_bar(int nhit, int top) {
 
 static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, int ncells) {
   SwHit hit[BOX_SLOTS];
-  int nhit = 0;
+  int nhit = 0, ncant = 0, nchecked = 0;
 
-  sweep_frame();
+  const bool gbbox = box_has_gb(block, box, ncells);
+  sweep_frame(gbbox);
   for (int s = 0; s < ncells; s++) {
     PkMon mm;
-    if (pk_decode_mon(box_rec(block, box, s), false, &mm)) {
-      pk_resolve(&mm);
-      /* Fast set only: no PIDIV in the sweep (OVERNIGHT-DECISIONS.md §3). */
-      pk_check_legality2(&mm, R);
-      /* INFO-only cells (e.g. "Event/fateful flag is set") are NOT listed: the list
-       * exists to point at suspicion, and a box of event mons would bury it. */
-      if (R->grade != PK2_LEGAL) {
+    GbEditMon e;
+    const uint8_t* cell = box_rec(block, box, s);
+    /* The source first: a native Game Boy cell is never decoded as a Gen-3 record. A Game Boy
+     * page cell is occupied when its own list holds a record there: a glitch species has no
+     * converted copy, so the grid draws the cell empty, and only this list can name it. */
+    const int src = cell_native(cell, s, &e);
+    bool occupied = bc_is_native(cell) || src == SRC_GB;
+    if (!occupied) {
+      occupied = pk_decode_mon(cell, false, &mm);
+      if (occupied) pk_resolve(&mm);
+    }
+    if (occupied) {
+      nchecked++;
+      check_one(&mm, src, &e, false, R);
+      /* Only QUESTIONABLE and ILLEGAL cells are listed: the list exists to point at
+       * suspicion, and a box of event or untraceable mons would bury it. CANNOT TELL
+       * cells are only counted. */
+      if (pk2_grade_rank(R->grade) == pk2_grade_rank(PK2_CANNOT_TELL)) ncant++;
+      if (sweep_lists(R->grade)) {
         hit[nhit].slot  = (uint8_t)s;
         hit[nhit].grade = R->grade;
         hit[nhit].ninv  = R->n_invalid;
@@ -368,10 +466,12 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
 
       if (!nhit) {
         ui_ptext(8, 30, UI_OK, "Nothing questionable in this box.");
-        char all[40];
-        siprintf(all, "All %d cells passed the fast checks.", ncells);
+        char all[48];
+        if (ncant) siprintf(all, "%d cannot tell. Open one to see why.", ncant);
+        else if (nchecked) siprintf(all, "%d checked, all passed the fast checks.", nchecked);
+        else       siprintf(all, "No Gen 3 Pokemon in this box.");
         ui_ptext(8, 44, UI_DIM, all);
-        ui_ptext(8, 58, UI_DIM, "The RNG check is per Pokemon (A).");
+        if (!gbbox) ui_ptext(8, 58, UI_DIM, "The RNG check runs when you open one.");
       } else {
         for (int i = 0; i < SW_VIS && top + i < nhit; i++)
           sweep_row_paint(block, box, &hit[top + i], 20 + i * 12, top + i == sel, here);
@@ -381,7 +481,14 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
       /* Second footer row at y=152: the 5x7 cell is 8 rows, so anything below this
        * loses its descenders off the bottom of the 160 px screen. */
       ui_hline(0, 140, UI_SCR_W, UI_BORDER);
-      ui_ptext(4, 143, UI_DIM, "Worst first. Only flagged cells listed.");
+      if (ncant && nhit) {
+        char wf[48];
+        siprintf(wf, gbbox ? "Worst first. %d more cannot tell."
+                           : "Worst first. %d more cannot tell. RNG not run.", ncant);
+        ui_ptext(4, 143, UI_DIM, wf);
+      } else if (nhit) {
+        ui_ptext(4, 143, UI_DIM, "Worst first. Only flagged cells listed.");
+      }
       ui_ptext(4, 152, UI_DIM, nhit ? "U/D   A open that Pokemon   B back" : "B back");
     } else if (sel != pv.sel) {
       /* Cursor move within the same window: repaint just the two affected rows. A
@@ -405,6 +512,45 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
   }
 }
 
+/* ---- "Where is it from?" ---------------------------------------------------- */
+
+/* The options for this cell's source. An unreadable record has none. */
+static int pick_list(const PkMon* m, int src, const GbEditMon* e, const Pk2Report* R,
+                     uint8_t out[OP_MAX_LIST]) {
+  if (src == SRC_GEN3) return origin_pick_list(m, R, out);
+  return src == SRC_GB ? origin_pick_list_gb(e, R, out) : 0;
+}
+
+static bool pick_check(const PkMon* m, int src, const GbEditMon* e, const Pk2Report* R, uint8_t id,
+                       OriginPick* out) {
+  return src == SRC_GB ? origin_pick_check_gb(e, R, id, out) : origin_pick_check(m, R, id, out);
+}
+
+#define PK_ROW_H 14
+
+/* Returns the index in ids[] the user chose, or -1 for B. ids[n-1] is "I don't know". */
+static int pick_screen(const uint8_t* ids, int n) {
+  int sel = 0;
+  for (;;) {
+    ui_clear();
+    ui_text(4, 3, UI_TITLE, "WHERE IS IT FROM?");
+    ui_hline(0, 13, UI_SCR_W, UI_BORDER);
+    ui_ptext(8, 20, UI_DIM, "Pick what you know. Nothing is saved.");
+    for (int i = 0; i < n; i++) {
+      int y = 40 + i * PK_ROW_H;
+      ui_fill_rect(6, y - 2, 228, 12, i == sel ? UI_SEL : UI_BG);
+      ui_ptext_fit(12, y, 216, i == sel ? UI_SELTEXT : UI_TEXT, origin_pick_word(ids[i]));
+    }
+    ui_hline(0, 148, UI_SCR_W, UI_BORDER);
+    ui_ptext(4, 151, UI_DIM, "U/D   A pick   B back");
+    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
+    if (k & KEY_B) return -1;
+    if (k & KEY_UP)   sel = sel ? sel - 1 : n - 1;
+    if (k & KEY_DOWN) sel = (sel + 1) % n;
+    if (k & KEY_A)    return sel;
+  }
+}
+
 /* ---- the report screen ----------------------------------------------------- */
 
 #define VIS     11
@@ -421,25 +567,28 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
  * help_screen() and sweep_screen() both open with their own ui_clear() loop, so
  * returning from either naturally invalidates us. The RNG-check path (KEY_A below)
  * does NOT — it paints a "Searching..." panel directly over this screen without
- * calling ui_clear() — so that call site invalidates by hand (pv->valid = false),
- * the same move e429f68 used for pdna_summary.c's reroll chip. */
+ * calling ui_clear() — so rng_open() invalidates by hand (pv->valid = false), the same
+ * move e429f68 used for pdna_summary.c's reroll chip. */
 typedef struct { uint32_t gen; int top; bool valid; } LegPaint;
 
-static void render(const PkMon* m, const Pk2Report* R, const DispEnt* d, int nd,
-                   int top, bool has_box, LegPaint* pv) {
+static void render(const PkMon* m, const Pk2Report* R, const OriginPick* pk, bool can_pick,
+                   const DispEnt* d, int nd, int top, bool has_box, LegPaint* pv) {
   if (pv->valid && pv->gen == ui_clear_gen() && top == pv->top) return;
 
   ui_clear();
 
   /* Banner. The grade word is fixed-width (an aligned label), the name and the
    * subtitle are prose, so they use the proportional face. */
-  u16 ink = grade_ink(R->grade);
-  ui_panel(0, 0, UI_SCR_W, 22, grade_bg(R->grade), ink);
-  ui_text(4, 3, ink, grade_word(R->grade));
+  /* After a pick the banner shows the grade the pick handed back, which is the report's own:
+   * a pick never changes the verdict (origin_pick.h). */
+  const uint8_t g = pk ? pk->grade : R->grade;
+  u16 ink = grade_ink(g);
+  ui_panel(0, 0, UI_SCR_W, 22, grade_bg(g), ink);
+  ui_text(4, 3, ink, grade_word(g));
   const char* nm = mon_label(m);
   if (ui_ptext_w(nm) > 132) ui_ptext_fit(104, 4, 132, UI_TEXT, nm);
   else                      ui_ptext_right(236, 4, UI_TEXT, nm);
-  ui_ptext_fit(4, 12, 232, UI_DIM, grade_sub(R->grade));
+  ui_ptext_fit(4, 12, 232, UI_DIM, grade_sub(R, g));
 
   for (int i = 0; i < VIS && top + i < nd; i++) {
     const DispEnt* e = &d[top + i];
@@ -455,7 +604,9 @@ static void render(const PkMon* m, const Pk2Report* R, const DispEnt* d, int nd,
       ui_fill_rect(6, y + 1, 3, 6, sev_ink(r->sev));   /* severity chip */
       ui_ptext_fit(14, y, 218, r->sev == PK2_INFO ? UI_DIM : UI_TEXT, r->text);
     } else {
-      ui_ptext_fit(14, y, 218, UI_DIM, note_text(e->a));
+      const char* nt = (pk && e->a == N_SAY)      ? pk->say
+                     : (pk && e->a == N_PICKLINE) ? pk->line : note_text(e->a);
+      ui_ptext_fit(14, y, 218, (pk && e->a == N_SAY) ? UI_TEXT : UI_DIM, nt);
     }
   }
   if (nd > VIS) {
@@ -468,8 +619,11 @@ static void render(const PkMon* m, const Pk2Report* R, const DispEnt* d, int nd,
 
   ui_hline(0, 138, UI_SCR_W, UI_BORDER);
   ui_ptext(4, 141, UI_DIM, "PokeDNA only reads here. Nothing is changed.");
-  ui_ptext(4, 151, UI_DIM, has_box ? "U/D  A RNG  R sweep  START help  B back"
-                                   : "U/D  A RNG  START help  B back");
+  ui_ptext(4, 151, UI_DIM,
+           can_pick ? (has_box ? "U/D  A origin  R sweep  START help  B back"
+                               : "U/D  A origin  START help  B back")
+                    : (has_box ? "U/D  R sweep  START help  B back"
+                               : "U/D  START help  B back"));
 
   pv->top   = top;
   pv->gen   = ui_clear_gen();        /* read AFTER the ui_clear() above, not before */
@@ -487,19 +641,26 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
   int cur_slot = has_box ? slot : -1;
   Pk2Report R;                 /* ~1.4 KiB, one at a time — see the file header */
   DispEnt d[DISP_MAX];
-  bool rng_ran = false;
+  OriginPick pk;               /* the user's pick for THIS Pokemon, never saved */
+  bool picked = false;
+  uint8_t pids[OP_MAX_LIST];
   int top = 0;
   LegPaint pv;
   memset(&pv, 0, sizeof pv);   /* .valid = false: the first render() paints in full */
+  memset(&pk, 0, sizeof pk);
 
   rmbl_fire(RCUE_ROOM);
-  run_checks(&cur, false, &R);
-  int nd = build_disp(&R, rng_ran, d, DISP_MAX);
+  /* With a box the record is the cell the Pokemon came from; without, the one it was decoded from. */
+  GbEditMon e;
+  int src = cell_native(has_box && cur_slot >= 0 ? box_rec(block, box, cur_slot) : cur.raw, cur_slot, &e);
+  check_one(&cur, src, &e, true, &R);
+  int nd = build_disp(&R, picked, src == SRC_GB_UNREADABLE, d, DISP_MAX);
+  int np = pick_list(&cur, src, &e, &R, pids);
 
   for (;;) {
     if (top > nd - VIS) top = nd - VIS;
     if (top < 0) top = 0;
-    render(&cur, &R, d, nd, top, has_box, &pv);
+    render(&cur, &R, picked ? &pk : NULL, np > 0, d, nd, top, has_box, &pv);
 
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT |
                    KEY_A | KEY_B | KEY_R | KEY_START);
@@ -508,21 +669,16 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
     else if (k & KEY_DOWN)  top++;
     else if (k & KEY_LEFT)  top -= VIS;
     else if (k & KEY_RIGHT) top += VIS;
-    else if (k & KEY_START) { help_screen(ncells); }
+    else if (k & KEY_START) {
+      if (src == SRC_GEN3) help_screen(has_box ? ncells : 0);
+      else                 help_screen_gb(has_box ? ncells : 0);
+    }
     else if (k & KEY_A) {
-      /* ~50 ms of seed search: not a stall, but not instant either — say so. */
-      ui_panel(40, 62, 160, 38, UI_PANEL, UI_TITLE);
-      ui_text(48, 70, UI_TITLE, "RNG CHECK");
-      ui_ptext(48, 84, UI_DIM, "Searching 65,536 seeds...");
-      s_vsync();                       /* put the panel on screen before we stall */
-      rng_ran = true;
-      run_checks(&cur, true, &R);
-      nd = build_disp(&R, rng_ran, d, DISP_MAX);
+      if (np <= 0) { snd_deny(); continue; }   /* only a CANNOT TELL screen with every table */
+      int c = pick_screen(pids, np);
+      if (c >= 0) picked = pick_check(&cur, src, &e, &R, pids[c], &pk);   /* "I don't know" clears */
+      nd = build_disp(&R, picked, false, d, DISP_MAX);
       top = 0;
-      /* The panel above painted directly over the last render(), without calling
-       * ui_clear() — so ui_clear_gen() has not moved and `top` may already be 0 from
-       * before. Neither half of render()'s predicate would fire on its own; invalidate
-       * by hand, same as e429f68's reroll case. */
       pv.valid = false;
     }
     else if ((k & KEY_R) && has_box) {
@@ -533,16 +689,24 @@ int pdna_legality_show_box_n(const PkMon* m, const uint8_t* block, int box, int 
          * return false, so decoding straight into `cur` would blank the Pokemon on
          * screen if the slot ever came back empty. */
         PkMon nm;
-        if (pk_decode_mon(box_rec(block, box, pick), false, &nm)) {
-          pk_resolve(&nm);
+        const uint8_t* cell = box_rec(block, box, pick);
+        bool ok = cell_decode(cell, &nm);
+        if (!ok && cell_native(cell, pick, &e) == SRC_GB) {   /* a glitch species: a report, no name */
+          memset(&nm, 0, sizeof nm);
+          ok = true;
+        }
+        if (ok) {
           cur = nm;
           cur_slot = pick;
         }
       }
-      rng_ran = false;                 /* a different Pokemon: its RNG is unchecked */
-      run_checks(&cur, false, &R);     /* rebuild what the sweep overwrote */
-      nd = build_disp(&R, rng_ran, d, DISP_MAX);
+      picked = false;                  /* a different Pokemon: the pick is not kept */
+      src = cell_native(cur_slot >= 0 ? box_rec(block, box, cur_slot) : cur.raw, cur_slot, &e);
+      check_one(&cur, src, &e, true, &R);   /* opened from the sweep: Gen 3 runs RNG like any open */
+      nd = build_disp(&R, picked, src == SRC_GB_UNREADABLE, d, DISP_MAX);
+      np = pick_list(&cur, src, &e, &R, pids);
       top = 0;
+      pv.valid = false;
     }
     else if (k & KEY_R) snd_deny();    /* no box context (party / bank single mon) */
   }
@@ -554,3 +718,10 @@ int pdna_legality_show_box(const PkMon* m, const uint8_t* block, int box, int sl
 }
 
 void pdna_legality_show(const PkMon* m) { (void)pdna_legality_show_box(m, NULL, -1, -1); }
+
+void pdna_legality_show_cell(const PkMon* m, const uint8_t* cell) {
+  if (!m) return;
+  PkMon c = *m;       /* pdna_native_cell_decode leaves raw 0; the screen asks raw for the record */
+  c.raw = cell;
+  pdna_legality_show(&c);
+}

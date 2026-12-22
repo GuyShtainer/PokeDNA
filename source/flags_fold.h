@@ -56,4 +56,14 @@ bool ff_row_visible(const NamedFlag* nf, int nc, const uint8_t* ord, int ord_cap
 int ff_step(const NamedFlag* nf, int nc, const uint8_t* ord, int ord_cap,
             uint32_t folded, int total, int r, int dir);
 
+/* B561-L3: true if row r (0 <= r < the table's row count) is a flag row inside the
+ * section whose header reads `title`. A header row is never inside a section. */
+bool ff_in_section(const NamedFlag* nf, int r, const char* title);
+
+/* B561-L3: the one-line warning shown before a Legends flag changes, chosen by the end
+ * of the row's name: "Regi doors..." (the ruins), " TV news seen" (Ruby/Sapphire), " caught",
+ * " away" (went away / flew away); every other row gets the "defeated / fought" words.
+ * `on` is the value the flag is about to take. Never NULL. */
+const char* ff_legend_confirm(const char* name, bool on);
+
 #endif /* FLAGS_FOLD_H */

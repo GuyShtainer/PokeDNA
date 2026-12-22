@@ -55,7 +55,7 @@ def func(text: str, sig: str) -> str:
 def analyse(menu: str, box: str) -> dict[str, bool]:
     st = menu.index("int n = 0;")
     nb = menu[menu.index("if (native) {", st):menu.index("} else if (occupied) {")]
-    legal = re.search(r"case A_LEGAL:\s*if \(native\) \{ pdna_legality_show\(&m0\);", menu) is not None
+    legal = re.search(r"case A_LEGAL:\s*if \(native\) \{ pdna_legality_show_cell\(&m0, rec\);", menu) is not None
     export = re.search(r"case A_EXPORT:\s*if \(native\) \{ \(void\)gb_export_native\(rec\);", menu) is not None
     dup_sites = re.findall(r"memcpy\(s_held, recs \+ \(uint32_t\)(?:gcur|cur) \* 80, 80\);\s*"
                            r"bool dup_ok = dup_restamp_native\(s_held\);\s*"
@@ -87,7 +87,7 @@ def main() -> int:
         "m2": lambda m, b: (m.replace("lab[n]=PDNA_LBL_DUPLICATE; act[n++]=A_DUP;\n    lab[n]=PDNA_LBL_EXPORT_PK", "lab[n]=PDNA_LBL_DUPLICATE; act[n++]=A_DUP; act[n++]=A_PASTE;\n    lab[n]=PDNA_LBL_EXPORT_PK", 1), b),
         "m2b": lambda m, b: (m.replace("if (is_bank && xg_togame_row(is_bank, app_gen3_pc_live(), g_have_pc)) { lab[n]=PDNA_LBL_TO_GAME;", "{ lab[n]=PDNA_LBL_TO_GAME;", 1), b),
         "m2c": lambda m, b: (m.replace("if (xg_togame_gb_row(is_bank, app_gen3_pc_live(), togame_gb_writable())) { lab[n]=PDNA_LBL_TO_GAME;", "{ lab[n]=PDNA_LBL_TO_GAME;", 1), b),
-        "m3": lambda m, b: (m.replace("if (native) { pdna_legality_show(&m0); return false; }", "", 1), b),
+        "m3": lambda m, b: (m.replace("if (native) { pdna_legality_show_cell(&m0, rec); return false; }", "", 1), b),
         "m4": lambda m, b: (m.replace("if (native) { (void)gb_export_native(rec); return false; }", "", 1), b),
         "m5": lambda m, b: (m, b.replace("bool dup_ok = dup_restamp_native(s_held);", "bool dup_ok = true;", 1)),
         "m5b": lambda m, b: (m, re.sub(r"(dup_restamp_native\(s_held\);\s*)recs = src->records\(box\);", r"\1", b, count=1)),

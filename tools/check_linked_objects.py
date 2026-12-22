@@ -19,10 +19,12 @@ GENERATED_FACTUAL = {
     "encounters": "wild encounter slot numbers read from the ROM (tools/gen_encounters.py)",
     "evolutions": "evolution method/level numbers (tools/gen_evolutions.py)",
     "gb1_base_gen": "Gen-1 base-stat numbers (tools/gen_gb1_base.py)",
+    "gb_legal_gen": "Gen-1/2 legitimacy fact tables, numbers only (tools/gen_gb_legal.py)",
     "gb_fields": "Gen-1/2 save field offsets and bit positions (tools/gen_gbfields.py)",
     "gb_flags": "Gen-1/2 event-flag indices (tools/gen_gbfields.py)",
     "learnsets": "Gen-3 level-up/TM learnset numbers (tools/gen_legality.py)",
     "learnsets2": "Gen-1/2 learnset numbers (tools/gen_learnsets2.py)",
+    "ingame_trades": "in-game trade PID/IV/OT-id numbers read from the ROM (tools/gen_trades.py)",
     "statics": "static/gift encounter numbers read from the ROM (tools/gen_statics.py)",
 }
 SOURCE_SUFFIXES = (".c", ".cpp", ".s", ".S")

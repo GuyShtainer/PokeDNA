@@ -57,18 +57,19 @@ static void t_next_eacute_127_on_proportional_path(void) {
 
 /* 3) every OTHER non-ASCII lead byte collapses to exactly one '?', and every UTF-8
  * continuation byte after it is consumed (not walked past, not emitted). Covers the
- * actual #222 trigger: NIDORAN's 3-byte gender signs (E2 99 80 / E2 99 82). */
+ * actual #222 trigger: NIDORAN's 3-byte gender signs (E2 99 80 / E2 99 82). B561-L4: the bounded buffer now holds a SPACE for them (ui.c
+ * plots our own glyph over it); '?' stays for everything else. */
 static void t_gender_signs_one_qmark(void) {
   char out[64];
   /* "NIDORAN" + female sign (E2 99 80) */
   size_t n = ui_ascii_bound(out, sizeof out, "NIDORAN\xE2\x99\x80");
   CHECK(n == 8, "female sign output length: got %zu want 8", n);
-  CHECK(strcmp(out, "NIDORAN?") == 0, "female sign: \"%s\"", out);
+  CHECK(strcmp(out, "NIDORAN ") == 0, "female sign: \"%s\"", out);
 
   /* "NIDORAN" + male sign (E2 99 82) */
   n = ui_ascii_bound(out, sizeof out, "NIDORAN\xE2\x99\x82");
   CHECK(n == 8, "male sign output length: got %zu want 8", n);
-  CHECK(strcmp(out, "NIDORAN?") == 0, "male sign: \"%s\"", out);
+  CHECK(strcmp(out, "NIDORAN ") == 0, "male sign: \"%s\"", out);
 }
 
 /* 4) a lone/truncated lead byte at the very end of the string (no continuation bytes
@@ -149,7 +150,7 @@ static void t_next_matches_old_pnext_contract(void) {
   unsigned last = 0;
   int glyphs = 0;
   while (*p) { last = ui_ascii_next(&p); glyphs++; }
-  CHECK(glyphs == 8 && last == (unsigned)'?', "NIDORAN female glyph walk: glyphs=%d last=%u", glyphs, last);
+  CHECK(glyphs == 8 && last == 129u, "NIDORAN female glyph walk: glyphs=%d last=%u", glyphs, last);
 }
 
 /* MUTATION: flip the e-acute lead-byte check from 0xC3 to 0xC2 (a real, easy-to-make
@@ -167,6 +168,49 @@ static void t_next_matches_old_pnext_contract(void) {
  * used by tests/run_host_tests.py stays exactly what's declared in the cc line above;
  * the mutation run itself is quoted in the lane report, not shipped as code). */
 
+/* 9) B561-L4: each sign decodes to its own code on the proportional path, and to '?' on
+ * the fixed path (whose result stays below 0x80). */
+static void t_signs_own_codes(void) {
+  const char* m = "NIDORAN\xE2\x99\x82";
+  const char* f = "NIDORAN\xE2\x99\x80";
+  unsigned last = 0;
+  while (*m) last = ui_ascii_next(&m);
+  CHECK(last == 128u, "male sign code: got %u want 128", last);
+  last = 0;
+  while (*f) last = ui_ascii_next(&f);
+  CHECK(last == 129u, "female sign code: got %u want 129", last);
+  m = "\xE2\x99\x82"; f = "\xE2\x99\x80";
+  CHECK(ui_ascii_next_fixed(&m) == (unsigned)'?' && *m == '\0', "male sign fixed path");
+  CHECK(ui_ascii_next_fixed(&f) == (unsigned)'?' && *f == '\0', "female sign fixed path");
+  /* the other two U+26xx neighbours (E2 99 81, E2 99 83) are not signs */
+  const char* o = "\xE2\x99\x81";
+  CHECK(ui_ascii_next(&o) == (unsigned)'?' && *o == '\0', "E2 99 81 is one '?'");
+}
+
+/* 10) B561-L4: a cut sequence gives one '?' and the walk never reads past its NUL. The
+ * strings sit in a buffer whose byte after the NUL is 0x82 / 0x99, a guard that would
+ * turn an over-read into a sign. */
+static void t_cut_sequence_guarded(void) {
+  char a[4] = { (char)0xE2, '\0', (char)0x99, (char)0x82 };            /* E2 NUL guard */
+  char b[5] = { (char)0xE2, (char)0x99, '\0', (char)0x82, (char)0x82 }; /* E2 99 NUL guard */
+  const char* p = a;
+  CHECK(ui_ascii_next(&p) == (unsigned)'?', "cut E2: want '?'");
+  CHECK(p == a + 1, "cut E2: stopped at the NUL, off=%d", (int)(p - a));
+  p = b;
+  CHECK(ui_ascii_next(&p) == (unsigned)'?', "cut E2 99: want '?'");
+  CHECK(p == b + 2, "cut E2 99: stopped at the NUL, off=%d", (int)(p - b));
+  char out[8];
+  size_t n = ui_ascii_bound(out, sizeof out, b);
+  CHECK(n == 1 && out[0] == '?', "cut E2 99 bound: n=%zu", n);
+}
+
+/* 11) B561-L4: ui_ascii_bound maps sign -> space, e-acute -> '?', other -> '?'. */
+static void t_bound_sign_space(void) {
+  char out[16];
+  (void)ui_ascii_bound(out, sizeof out, "a\xE2\x99\x82" "b\xE2\x99\x80" "c\xC3\xA9" "d\xE2\x82\xAC" "e");
+  CHECK(strcmp(out, "a b c?d?e") == 0, "bound mix: \"%s\"", out);
+}
+
 int main(void) {
   t_ascii_untouched();
   t_eacute_one_byte();
@@ -177,6 +221,9 @@ int main(void) {
   t_truncation_keeps_nul();
   t_null_guards();
   t_next_matches_old_pnext_contract();
+  t_signs_own_codes();
+  t_cut_sequence_guarded();
+  t_bound_sign_space();
 
   if (fail) { printf("host_ui_ascii_test: FAILED\n"); return 1; }
   printf("host_ui_ascii_test: all checks passed\n");

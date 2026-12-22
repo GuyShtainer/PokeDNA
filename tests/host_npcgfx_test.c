@@ -1,3 +1,5 @@
+// RUN_HOST_TESTS: WANTS_ROM_ARGV
+// cc -std=c11 -Wall -Wextra -I source -I tests tests/host_npcgfx_test.c source/npc_gfx.c source/rom_map.c source/map_render.c -o /tmp/hb561_npcgfx
 /* Host (PC) test for npc_gfx — Gen-3 overworld NPC sprite extraction, run against
  * REAL retail ROMs. Because npc_gfx does all its I/O through the same RomReadFn
  * callback rom_map uses, the code exercised here is byte-for-byte the code that will

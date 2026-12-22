@@ -13356,19 +13356,20 @@ def run_b222_summary_nick(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_s
     calibrate the identical two-A nav). card_info() (source/pdna_gbsummary.c) draws
     Nickname first via field_row() -> ui_text(), which since review R1 bounds through
     ui_ascii_next_fixed() -- sys8's own cell 127 is a blank 8x8 tile (BACKLOG #222 R1),
-    so PIKA♂'s decoded gender sign collapses to '?': "PIKA?"."""
+    so PIKA♂'s decoded gender sign is drawn as our own male sign: "PIKA" + glyph 128 (B561-L4)."""
     gb_shots.assert_vehicle(rom, "ARTLESS")  # BACKLOG #255: this chain's own docstring names a required vehicle
     s = gb_shots.Session(core_mod, image_mod, rom, out_dir, "b222_nick_")
-    print("== BACKLOG #222 review R3(a): the Gen-1/2 summary's Nickname row, PIKA? ==")
+    print("== BACKLOG #222 review R3(a): the Gen-1/2 summary's Nickname row, PIKA+male sign ==")
     boot_to_gb_session(s, rom)
     s.tap("A", settle=gb_shots.BIG_SETTLE)   # box grid, slot 0 occupied -> its own cell menu
     s.tap("A", settle=gb_shots.BIG_SETTLE)   # VIEW/EDIT (row 0, already selected) -> the summary
     s.shot("01_nick_row", "BACKLOG #222 R1/R3(a): Card 0 INFO, Nickname row -- "
            "PIKA♂ (stored as Game Boy raw byte 0xEF) decodes to UTF-8 and "
-           "collapses through ui_ascii_next_fixed() to 'PIKA?' (sys8's cell 127 is "
-           "blank, so the FIXED-font path can show neither e-acute nor the gender "
-           "signs -- only '?', unlike the proportional font's own real 127 glyph)",
-           claim=["PIKA?"])
+           "decodes to \"PIKA\" + our own male sign (B561-L4: glyph 128 plotted "
+           "into the cell ui_ascii_next_fixed() keeps for it; sys8 has none)",
+           claim=["PIKA"])
+    if not gb_claims.find_sign(s.screen.to_pil().convert("RGB"), "PIKA", 128, proportional=False):
+        raise RuntimeError("b222_nick: the Nickname row shows no \"PIKA\" + male sign (fixed font)")
     return s
 
 
@@ -13448,7 +13449,7 @@ def run_b222_hof_ot(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.S
     immediately, no ROM to scan, straight to hof_plain_screen()'s own row list) -> A
     (team 1's row, sel=0 by default -> hof_detail_visit() -> hof_detail_render())."""
     s = gb_shots.Session(core_mod, image_mod, rom, out_dir, "b222_hof_")
-    print("== BACKLOG #222 review R3(b): the HoF detail's nickname line, no ROM, PIKA? ==")
+    print("== BACKLOG #222 review R3(b): the HoF detail's nickname line, no ROM, PIKA+male sign ==")
     boot_to_gb_session(s, rom)
     s.tap("START", settle=gb_shots.BIG_SETTLE)
     s.press_n("DOWN", 12)
@@ -13458,8 +13459,10 @@ def run_b222_hof_ot(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.S
            "for team 1 mon 0 (MEW, renamed PIKA♂) -- the SAME "
            "ui_ascii_next_fixed() collapse as the summary screen, drawn through "
            "plain ui_text() (no GB-shell composited font here at all, since no ROM "
-           "is fused) -- 'PIKA?'",
-           claim=["PIKA?"])
+           "is fused) -- \"PIKA\" + the male sign (B561-L4)",
+           claim=["PIKA"])
+    if not gb_claims.find_sign(s.screen.to_pil().convert("RGB"), "PIKA", 128, proportional=False):
+        raise RuntimeError("b222_hof: the HoF nickname line shows no \"PIKA\" + male sign (fixed font)")
     return s
 
 

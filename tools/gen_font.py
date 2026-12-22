@@ -25,7 +25,7 @@ OUTPUT (git-ignored, generate locally):
     python3 tools/gen_font.py --proof out.png   # render a proof sheet and look at it
 
 STORAGE FORMAT (matches what ui.c's blitter expects)
-    96 glyphs, ASCII 32..127, 8 bytes each (one byte per row, top row first).
+    98 glyphs, codes 32..129, 8 bytes each (one byte per row, top row first).
     Bit 0 of a row byte is the LEFTMOST pixel -- the same order tonc's sys8 uses,
     so the two fonts can share a blitter if that is ever wanted.
     s_w[i] is the ADVANCE in pixels (ink width + the 1 px inter-glyph gap).
@@ -155,11 +155,17 @@ g("z", "", "", "#####", "...#.", "..#..", ".#...", "#####", "")
 # own spelling survives instead of printing "POK?MON".
 g("\x7f", "..#..", ".#...", ".###.", "#...#", "#####", "#....", ".###.", "")
 
+# Codes 128 and 129 are the male and female signs (U+2642, U+2640): the games spell
+# NIDORAN with them. ui_ascii.c maps the UTF-8 sequences E2 99 82 / E2 99 80 onto these
+# slots. Each is 6 px wide in all, the same advance as "?".
+g("\x80", "..###", "...##", "..#.#", ".##..", "#..#.", "#..#.", ".##..", "")
+g("\x81", ".###.", "#...#", "#...#", ".###.", "..#..", ".###.", "..#..", "")
+
 
 def build():
-    """96 glyphs x 8 rows, plus the advance table."""
+    """98 glyphs x 8 rows, plus the advance table."""
     data, widths = [], []
-    for code in range(32, 128):
+    for code in range(32, 130):
         ch = chr(code)
         art = G.get(ch)
         if art is None:                       # unauthored -> a visible box, never blank
@@ -188,21 +194,21 @@ def emit(data, widths):
     L.append(" * PokeDNA's own proportional 5x7 face. Authored as ASCII art in the generator;")
     L.append(" * not extracted or converted from any ROM or decomp (hard rule 6).")
     L.append(" *")
-    L.append(" * 96 glyphs, ASCII 32..127, 8 bytes each, one byte per row, top row first.")
+    L.append(" * 98 glyphs, codes 32..129, 8 bytes each, one byte per row, top row first.")
     L.append(" * Bit 0 of a row byte is the LEFTMOST pixel (same order as tonc's sys8).")
     L.append(" * ui_font_w[i] is the ADVANCE: ink width + the 1 px inter-glyph gap. */")
     L.append("#include \"ui_font.h\"")
     L.append("")
-    L.append("const unsigned char ui_font_bits[96 * 8] = {")
+    L.append("const unsigned char ui_font_bits[98 * 8] = {")
     for i, rows in enumerate(data):
         ch = chr(32 + i)
-        label = "space" if ch == " " else ch
+        label = {" ": "space", "\x7f": "e-acute", "\x80": "male", "\x81": "female"}.get(ch, ch)
         L.append("  " + ", ".join("0x%02X" % b for b in rows) +
                  ",   /* %-5s */" % label)
     L.append("};")
     L.append("")
-    L.append("const unsigned char ui_font_w[96] = {")
-    for i in range(0, 96, 16):
+    L.append("const unsigned char ui_font_w[98] = {")
+    for i in range(0, 98, 16):
         L.append("  " + ", ".join("%d" % w for w in widths[i:i + 16]) + ",")
     L.append("};")
     L.append("")
@@ -213,7 +219,7 @@ def proof(data, widths, path):
     """Render every glyph to a PNG so the shapes can actually be looked at."""
     from PIL import Image, ImageDraw
     cols, cell = 16, 14
-    im = Image.new("RGB", (cols * cell + 8, 6 * cell + 40), (20, 26, 40))
+    im = Image.new("RGB", (cols * cell + 8, 7 * cell + 40), (20, 26, 40))
     d = ImageDraw.Draw(im)
     for i, rows in enumerate(data):
         cx, cy = 4 + (i % cols) * cell, 4 + (i // cols) * cell
@@ -222,12 +228,12 @@ def proof(data, widths, path):
                 if b >> c & 1:
                     d.point((cx + c, cy + r), (230, 236, 245))
         d.point((cx + widths[i] - 1, cy + 8), (255, 80, 60))    # advance mark
-    y = 6 * cell + 8
+    y = 7 * cell + 8
     for n, s in enumerate(["SUPER POTION x94", "No01 FOCUS PUNCH", "CHESTO BERRY", "JIGGLYPUFF"]):
         x = 4
         for chx in s:
             gi = ord(chx) - 32
-            if 0 <= gi < 96:
+            if 0 <= gi < 98:
                 for r, b in enumerate(data[gi]):
                     for c in range(8):
                         if b >> c & 1:

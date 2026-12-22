@@ -54,7 +54,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 # else runs by default, so a real regression (the BoxSource offset drift, BACKLOG #130)
 # sat failing on main unnoticed. Named explicitly rather than globbed (host_fusegb_test.py joined at
 # the B524 merge, 2026-12-15).
-PY_TESTS = ["tests/host_b547_parcel_mutant_test.py", "tests/host_b548f2_sites_test.py", "tests/host_b547_chain_mutants_test.py", "tests/host_b547_sites_test.py", "tests/host_pdna_states_test.py", "tests/host_b548c_sites_test.py", "tests/host_b542a_sites_test.py", "tests/host_b542b_sites_test.py", "tests/host_regsd_patch_test.py", "tests/host_glovedlg_sites_test.py", "tests/host_b544_sites_test.py", "tests/host_b543_sites_test.py", "tests/host_b541_sites_test.py", "tests/host_b537_no_ball_test.py", "tests/host_fusegb_test.py", "tests/host_fuse_compose_test.py", "tests/host_b522b_glove_art_test.py", "tests/host_b522h_sites_test.py", "tests/host_b531_sites_test.py", "tests/host_b522a_sites_test.py", "tests/host_b530_sites_test.py", "tests/host_b514f_sites_test.py", "tests/host_b514g_sites_test.py", "tests/host_b513r_sites_test.py", "tests/host_b513_sites_test.py", "tests/host_b515_frames_test.py", "tests/host_b520a_sites_test.py", "tests/host_b521_sites_test.py", "tests/host_b520fix_test.py", "tests/host_b509l4_sites_test.py", "tests/host_b512_sites_test.py", "tests/host_b518_sites_test.py", "tests/host_b519_sites_test.py", "tests/host_b509l2_sites_test.py", "tests/host_b509l3_sites_test.py", "tests/host_delta_link_test.py", "tests/host_b510_clock_sites_test.py", "tests/host_p471bfixb_sites_test.py", "tests/host_p471h1_sites_test.py", "tests/host_p471h_sites_test.py", "tests/host_p471a_sites_test.py", "tests/host_omega_wording_sites_test.py", "tests/host_maplist_borrow_sites_test.py", "tests/host_pickex_contract_test.py", "tests/host_romhint_sites_test.py", "tests/host_romhint_cfg_test.py", "tests/host_zf_sites_test.py", "tests/host_dcgrow_sites_test.py", "tests/host_hp_repaint_pin_test.py", "tests/host_stack_budget_test.py", "tests/host_gb_write_gate_test.py", "tests/host_xfer_rekey_order_test.py",
+PY_TESTS = ["tests/host_b562_sites_test.py", "tests/host_b561_sites_test.py", "tests/host_b561_l3_sites_test.py", "tests/host_b547_parcel_mutant_test.py", "tests/host_b548f2_sites_test.py", "tests/host_b547_chain_mutants_test.py", "tests/host_b547_sites_test.py", "tests/host_pdna_states_test.py", "tests/host_b548c_sites_test.py", "tests/host_b542a_sites_test.py", "tests/host_b542b_sites_test.py", "tests/host_regsd_patch_test.py", "tests/host_glovedlg_sites_test.py", "tests/host_b544_sites_test.py", "tests/host_b543_sites_test.py", "tests/host_b541_sites_test.py", "tests/host_b537_no_ball_test.py", "tests/host_fusegb_test.py", "tests/host_fuse_compose_test.py", "tests/host_b522b_glove_art_test.py", "tests/host_b522h_sites_test.py", "tests/host_b531_sites_test.py", "tests/host_b522a_sites_test.py", "tests/host_b530_sites_test.py", "tests/host_b514f_sites_test.py", "tests/host_b514g_sites_test.py", "tests/host_b513r_sites_test.py", "tests/host_b513_sites_test.py", "tests/host_b515_frames_test.py", "tests/host_b520a_sites_test.py", "tests/host_b521_sites_test.py", "tests/host_b520fix_test.py", "tests/host_b509l4_sites_test.py", "tests/host_b512_sites_test.py", "tests/host_b518_sites_test.py", "tests/host_b519_sites_test.py", "tests/host_b509l2_sites_test.py", "tests/host_b509l3_sites_test.py", "tests/host_delta_link_test.py", "tests/host_b510_clock_sites_test.py", "tests/host_p471bfixb_sites_test.py", "tests/host_p471h1_sites_test.py", "tests/host_p471h_sites_test.py", "tests/host_p471a_sites_test.py", "tests/host_omega_wording_sites_test.py", "tests/host_maplist_borrow_sites_test.py", "tests/host_pickex_contract_test.py", "tests/host_romhint_sites_test.py", "tests/host_romhint_cfg_test.py", "tests/host_zf_sites_test.py", "tests/host_dcgrow_sites_test.py", "tests/host_hp_repaint_pin_test.py", "tests/host_stack_budget_test.py", "tests/host_gb_write_gate_test.py", "tests/host_xfer_rekey_order_test.py",
             "tests/host_b546_sites_test.py", "tests/host_hud_words_test.py",
             "tests/host_itemmap_gen_test.py", "tests/host_escape_gate_sites_test.py", "tests/host_p460_f3_sites_test.py",
             "tests/host_gb_oracle_selftest_test.py", "tests/host_gb_origin_key_test.py",
@@ -139,7 +139,10 @@ def classify(r: subprocess.CompletedProcess) -> tuple[str, str]:
         return "skip", skip_line
     if r.returncode == 0:
         return "ok", out
-    fail_lines = [ln for ln in out.split("\n") if "fail" in ln.lower()][:8]
+    # Real failures first: a line that STARTS with FAIL, a "<name>  FAIL  <detail>" column, or the "N FAILED:" summary.
+    # Good lines also say "fails" / "PROOF FAILED ... ok" and would cut the real one off.
+    hits = [ln for ln in out.split("\n") if "fail" in ln.lower()]
+    fail_lines = sorted(hits, key=lambda ln: not re.search(r"^\s*FAIL|\s{2,}FAIL\s|\b\d+ FAILED\b", ln))[:8]
     header = f"FAILED (exit {r.returncode})"
     if r.returncode == 124:   # a timeout: show the last lines the test printed before it hung (P450 F5)
         fail_lines = out.split("\n")[-8:]
@@ -230,7 +233,11 @@ def job_c(s, tmpdir, saves, roms):
     name = src.stem
     cmd = cc_line_for(src)
     if not cmd:
-        return name, "skip", "SKIP (no cc line in its header)"
+        # B561: this used to be a quiet SKIP, and nine tests sat unrun for months. A test file the runner cannot build is
+        # a FAIL; only a missing fixture (ROM/save) is a legitimate skip, and the test itself reports that.
+        return name, "fail", (f"FAILED (no usable build line)\n      {src} has no `cc -std=c11 ... tests/{src.name} ...` "
+                              f"line in its first 24 header lines, so the runner cannot build it.\n"
+                              f"      Add one (see host_gift_test.c); a test the runner cannot build is never run.")
 
     binpath = os.path.join(tmpdir, f"pdna_{name}")
     cmd = re.sub(r"-o\s+\S+", f"-o {binpath}", cmd)

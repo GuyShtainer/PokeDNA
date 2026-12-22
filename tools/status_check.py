@@ -5,6 +5,7 @@ Fails (exit 1) when:
   - a status file breaks the template (head keys, sections, file name, evidence on done items);
   - an hours-ledger row is claimed by no item or by two;
   - docs/status/README.md is over its line budget or its generated lists are out of date;
+  - docs/status/README.md's hand-written head (asof, Now, Next) is over a day older than the handoff's 'As of';
   - docs/progress.html is not what the generator would write now;
   - the slim handoff is over its line budget, holds a session log, a bold-labelled block, or more than one dated
     state block, or a "Running now" row names no item that sits in a 1-in-progress/ folder;
@@ -22,6 +23,7 @@ import argparse
 import csv
 import re
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -93,6 +95,26 @@ def check_handoff(path: Path, strict: bool) -> tuple[list[str], list[str]]:
     if tuple(headings) != HANDOFF_SECTIONS:
         findings.append(f"{name}: the '## ' sections must be exactly, in order: {'; '.join(HANDOFF_SECTIONS)}")
     return findings, []
+
+
+ENTRY_MAX_LAG = timedelta(days=1)  # how far the entry file's hand-written head may trail the handoff
+
+
+def check_entry_age(handoff: Path, asof: str) -> list[str]:
+    """Return a finding when the page's hand-written Now/Next text is much older than the handoff."""
+    if not handoff.is_file():
+        return []
+    stamp = next((line[7:23] for line in handoff.read_text(encoding="utf-8").split("\n") if ASOF_RE.match(line)), None)
+    if stamp is None:
+        return []
+    try:
+        lag = datetime.strptime(stamp, "%Y-%m-%d %H:%M") - datetime.strptime(asof[:16], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return [f"docs/status/README.md: asof '{asof}' is not 'YYYY-MM-DD hh:mm'"]
+    if lag <= ENTRY_MAX_LAG:
+        return []
+    return [f"docs/status/README.md: asof {asof} is over a day behind the handoff ({stamp}). Rewrite its Now and Next "
+            "by hand; they are the top of Guy's page"]
 
 
 STARTED_ROLES = ("build", "main")  # ledger roles that mean the item's own work ran (measure, plan, consult do not)
@@ -177,6 +199,7 @@ def main(argv: list[str]) -> int:
     else:
         handoff_findings, notes = check_handoff(handoffs[0].resolve(), args.strict_handoff)
         handoff_findings += check_running_items(handoffs[0].resolve(), status)
+        handoff_findings += check_entry_age(handoffs[0].resolve(), status.asof)
     findings += handoff_findings
     for note in notes:
         print(f"status_check: note: {note}")
