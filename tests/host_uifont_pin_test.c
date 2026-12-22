@@ -37,6 +37,10 @@ static unsigned pnext_host(const char** ps) {
   const unsigned char* p = (const unsigned char*)*ps;
   unsigned c = *p++;
   if (c == 0xC3u && *p == 0xA9u) { c = 127u; p++; }
+  else if (c == 0xE2u && p[0] == 0x99u && (p[1] == 0x82u || p[1] == 0x80u)) {
+    c = (p[1] == 0x82u) ? 128u : 129u;   /* B561-L4: male / female sign */
+    p += 2;
+  }
   else if (c >= 0x80u) {
     while ((*p & 0xC0u) == 0x80u) p++;
     c = (unsigned)'?';
@@ -85,10 +89,10 @@ int main(void) {
     int glyphs = 0;
     while (*p) { last = pnext_host(&p); glyphs++; }
     /* "NIDORAN" (7 ASCII glyphs) + 1 glyph for the 3-byte sign = 8 glyphs total,
-     * and the LAST one must be the safe '?' fallback, not raw UTF-8 continuation
-     * bytes walked past the end. */
-    if (glyphs != 8 || last != (unsigned)'?') {
-      printf("FAIL: NIDORAN\xE2\x99\x80 pnext walk = %d glyphs, last=%u (want 8 glyphs, last='?')\n",
+     * and the LAST one must be our female sign (code 129, B561-L4; it was '?' before),
+     * not raw UTF-8 continuation bytes walked past the end. */
+    if (glyphs != 8 || last != 129u) {
+      printf("FAIL: NIDORAN\xE2\x99\x80 pnext walk = %d glyphs, last=%u (want 8 glyphs, last=129)\n",
              glyphs, last);
       fail = 1;
     }
@@ -98,6 +102,29 @@ int main(void) {
       printf("FAIL: NIDORAN\xE2\x99\x80 (as '?') overflows the 88 px field\n");
       fail = 1;
     }
+  }
+
+  /* 3) B561-L4: the two sign glyphs (codes 128, 129) are real: neither is empty, they
+   * differ, each advances 6 px and inks no further right than column 4 (so 5 px ink + the
+   * 1 px gap, the same as '?'), and the table ends exactly at 129. */
+  {
+    const unsigned char* m = &ui_font_bits[(128u - 32u) * 8u];
+    const unsigned char* f = &ui_font_bits[(129u - 32u) * 8u];
+    int m_ink = 0, f_ink = 0, wide = 0;
+    for (int r = 0; r < 8; r++) {
+      if (m[r]) m_ink = 1;
+      if (f[r]) f_ink = 1;
+      if ((m[r] | f[r]) >> 5) wide = 1;
+    }
+    if (!m_ink || !f_ink) { printf("FAIL: a sign glyph is empty (male %d, female %d)\n", m_ink, f_ink); fail = 1; }
+    if (memcmp(m, f, 8) == 0) { printf("FAIL: male and female glyphs are identical\n"); fail = 1; }
+    if (wide) { printf("FAIL: a sign glyph inks past column 4\n"); fail = 1; }
+    if (ui_font_w[128 - 32] != 6 || ui_font_w[129 - 32] != 6 || ui_font_w['?' - 32] != 6) {
+      printf("FAIL: sign advances %d/%d, '?' %d (want 6/6/6)\n",
+             ui_font_w[128 - 32], ui_font_w[129 - 32], ui_font_w['?' - 32]);
+      fail = 1;
+    }
+    if (sizeof ui_font_w != 98) { printf("FAIL: ui_font_w has %zu entries, want 98\n", sizeof ui_font_w); fail = 1; }
   }
 
   if (fail) { printf("host_uifont_pin_test: FAILED\n"); return 1; }

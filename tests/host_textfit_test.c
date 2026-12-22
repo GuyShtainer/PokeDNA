@@ -81,9 +81,10 @@ static int pwidth(const char* s) {
   while (*p) {
     unsigned c;
     if (*p == 0xC3u && p[1] == 0xA9u) { c = 127; p += 2; }
+    else if (*p == 0xE2u && p[1] == 0x99u && (p[2] == 0x82u || p[2] == 0x80u)) { c = (p[2] == 0x82u) ? 128 : 129; p += 3; }
     else if (*p < 0x80u) { c = *p++; }
     else { p++; while ((*p & 0xC0u) == 0x80u) p++; c = '?'; }
-    if (c < 32u || c > 127u) c = '?';
+    if (c < 32u || c > 129u) c = '?';
     w += ui_font_w[c - 32];
   }
   return w;
@@ -98,9 +99,10 @@ static int pwidth_tight(const char* s) {
   while (*p) {
     unsigned c;
     if (*p == 0xC3u && p[1] == 0xA9u) { c = 127; p += 2; }
+    else if (*p == 0xE2u && p[1] == 0x99u && (p[2] == 0x82u || p[2] == 0x80u)) { c = (p[2] == 0x82u) ? 128 : 129; p += 3; }
     else if (*p < 0x80u) { c = *p++; }
     else { p++; while ((*p & 0xC0u) == 0x80u) p++; c = '?'; }
-    if (c < 32u || c > 127u) c = '?';
+    if (c < 32u || c > 129u) c = '?';
     int a = (int)ui_font_w[c - 32] - UI_PTEXT_TIGHT_DELTA;
     w += a < 1 ? 1 : a;
   }
@@ -522,6 +524,8 @@ int main(void) {
   PF("PARTY #6", 4, 60);
   PF("BELLSPROUT", 66, 74);          /* a 10-glyph Gen-1/2 species name */
   PF("NIDORAN?", 66, 74);
+  PF("NIDORAN\xE2\x99\x80", 66, 74);   /* B561-L4: the real signs, 46 px like the "?" above */
+  PF("NIDORAN\xE2\x99\x82", 66, 74);
   T("B back", 4);
 
   printf("\n== GB import: read-only mon menu (pdna_main.c) ==\n");
@@ -3151,6 +3155,11 @@ int main(void) {
       const char* worst_name = worst_names[name_idx];
       const char* name_label = worst_labels[name_idx];
       int worst_name_w = pwidth(worst_name);
+      if (name_idx == 1) {   /* B561-L4: the real sign glyph advances 6 px, the same as '?' -- no layout moves */
+        checks++;
+        if (worst_name_w != 66) { fails++; printf("  FAIL eleven signs = %d px, want 66\n", worst_name_w); }
+        else printf("  ok   eleven signs = 66 px (same as eleven '?')\n");
+      }
       checks++;
       { int ok = (worst_name_w > 0 && worst_name_w < PDNA_XFER_DOWN_PAD_PX);
         if (!ok) fails++;

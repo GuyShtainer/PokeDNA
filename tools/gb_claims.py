@@ -115,7 +115,8 @@ UI_FONT_C = ROOT / "source" / "ui_font.c"
 MAX_COLOURS_SCANNED = 256
 
 FIRST_CP = 0x20   # space -- ui_font.c's own header comment: "96 glyphs, ASCII 32..127"
-NUM_GLYPHS = 96
+NUM_GLYPHS = 96   # the sys8 font (and the _glyph_rows range): ASCII 32..127
+UI_NUM_GLYPHS = 98   # ui_font.c: 32..127 plus the male and female sign (codes 128, 129)
 GLYPH_ROWS = 8
 
 # ---------------------------------------------------------------------------
@@ -194,24 +195,24 @@ assert len(TONC_SYS8_BITS) == NUM_GLYPHS * GLYPH_ROWS, (
 def _parse_ui_font_c(path: Path = UI_FONT_C) -> tuple[list[int], list[int]]:
     text = path.read_text(encoding="utf-8")
 
-    m_bits = re.search(r"ui_font_bits\[96\s*\*\s*8\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
+    m_bits = re.search(r"ui_font_bits\[98\s*\*\s*8\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
     if not m_bits:
-        raise ValueError(f"{path}: could not find the ui_font_bits[96 * 8] array literal")
+        raise ValueError(f"{path}: could not find the ui_font_bits[98 * 8] array literal")
     bit_tokens = re.findall(r"0[xX][0-9A-Fa-f]{1,2}", m_bits.group(1))
-    if len(bit_tokens) != NUM_GLYPHS * GLYPH_ROWS:
-        raise ValueError(f"{path}: expected {NUM_GLYPHS * GLYPH_ROWS} ui_font_bits bytes, "
+    if len(bit_tokens) != UI_NUM_GLYPHS * GLYPH_ROWS:
+        raise ValueError(f"{path}: expected {UI_NUM_GLYPHS * GLYPH_ROWS} ui_font_bits bytes, "
                           f"found {len(bit_tokens)}")
     bits = [int(t, 16) for t in bit_tokens]
 
-    m_w = re.search(r"ui_font_w\[96\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
+    m_w = re.search(r"ui_font_w\[98\]\s*=\s*\{(.*?)\};", text, re.DOTALL)
     if not m_w:
-        raise ValueError(f"{path}: could not find the ui_font_w[96] array literal")
+        raise ValueError(f"{path}: could not find the ui_font_w[98] array literal")
     # Strip comments first so a stray number inside a /* ... */ block is never
     # mistaken for an advance value.
     w_body = re.sub(r"/\*.*?\*/", "", m_w.group(1), flags=re.DOTALL)
     w_tokens = re.findall(r"\d+", w_body)
-    if len(w_tokens) != NUM_GLYPHS:
-        raise ValueError(f"{path}: expected {NUM_GLYPHS} ui_font_w values, found {len(w_tokens)}")
+    if len(w_tokens) != UI_NUM_GLYPHS:
+        raise ValueError(f"{path}: expected {UI_NUM_GLYPHS} ui_font_w values, found {len(w_tokens)}")
     widths = [int(t) for t in w_tokens]
 
     return bits, widths
