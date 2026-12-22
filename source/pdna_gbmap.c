@@ -14,6 +14,7 @@
 #include "gb_item_names.h"    /* P472-B1-B: gb_item_label (the HUD cell line) */
 #include "gb_maplist1.h"      /* P472-B1-B: GBML1_FS_* (the flag regions the lists use) */
 #include "pdna_gbscreen.h"
+#include "gbmk_clip.h"        /* B555-UI: an emblem never sits on a line of map text */
 #include "gb_mapzoom.h"      /* P472-Z1-B: the 1/2 and 1/4 zoom-out downsample (shared with Gen 2) */
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist1.h"   /* P472-M2-B: the Gen-1 map lists */
@@ -485,6 +486,7 @@ static void gbmk_draw(const GbMapState* st, const GbMkBuf* b) {
   int hcols = 0;
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
   for (int i = 0; st->hud_b[i]; i++) if (i + 1 > hcols) hcols = i + 1;
+  const int pcols = gbscr_text_cols(PDNA_GEN1, st->pl);   /* B555-UI: the place name's width on row 0 */
   for (uint8_t i = 0; i < b->n; i++) {
     const GbMk* m = &b->mk[i];
     if (!gbmk_drawn(m)) continue;   /* the hide rule */
@@ -494,7 +496,8 @@ static void gbmk_draw(const GbMapState* st, const GbMkBuf* b) {
     if (st->zlv == 2 && gbmk_at(b, m->sx >> 1, m->sy >> 1) != m) continue;
     int cx = ((int)m->sx - 2 * st->vbx) * cs / 2, cy = ((int)m->sy - 2 * st->vby) * cs / 2;
     if (cx < 0 || cy < 0 || cx + msz > GBSCR_COLS || cy + msz > GBSCR_ROWS) continue;
-    if (hcols > 0 && cy < st->hud_row + 2 && cy + msz > st->hud_row && cx < hcols) continue;
+    if (gbmk_over_text(cx, cy, msz, st->hud_row, 2, hcols)) continue;
+    if (gbmk_over_text(cx, cy, msz, 0, 1, pcols)) continue;   /* B555-UI: nor over the place name on row 0 */
     int x0, y0, x1, y1;
     gbscr_cell_rect(cx, cy, msz, msz, &x0, &y0, &x1, &y1);
     switch (m->kind) {
