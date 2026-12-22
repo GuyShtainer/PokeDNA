@@ -529,20 +529,49 @@ NFLAG_FRONTIER = [   # Emerald Battle Frontier silver/gold symbols (absent in RS
     ("FLAG_SYS_PIKE_SILVER",    "Pike Silver"),      ("FLAG_SYS_PIKE_GOLD",    "Pike Gold"),
     ("FLAG_SYS_PYRAMID_SILVER", "Pyramid Silver"),  ("FLAG_SYS_PYRAMID_GOLD", "Pyramid Gold"),
 ]
-NFLAG_LEGENDS = [
-    ("FLAG_DEFEATED_GROUDON",         "Groudon"),
-    ("FLAG_DEFEATED_KYOGRE",          "Kyogre"),
-    ("FLAG_DEFEATED_RAYQUAZA",        "Rayquaza"),
-    ("FLAG_DEFEATED_REGIROCK",        "Regirock"),
-    ("FLAG_DEFEATED_REGICE",          "Regice"),
-    ("FLAG_DEFEATED_REGISTEEL",       "Registeel"),
-    ("FLAG_DEFEATED_LATIAS_OR_LATIOS","Latias/Latios"),
-    ("FLAG_DEFEATED_SUDOWOODO",       "Sudowoodo"),
-    ("FLAG_DEFEATED_MEW",             "Mew"),
-    ("FLAG_DEFEATED_DEOXYS",          "Deoxys"),
-    ("FLAG_DEFEATED_HO_OH",           "Ho-Oh"),
-    ("FLAG_DEFEATED_LUGIA",           "Lugia"),
-]
+# B561-L3: one Legends list per game (picked by game, not by which symbols exist: Emerald also
+# defines FLAG_LATIOS_OR_LATIAS_ROAMING, which must not show there). Each row is
+# (symbol, the number it must resolve to, label); a mismatch stops the run.
+NFLAG_LEGENDS = {
+    "pokeemerald_data": [
+        ("FLAG_DEFEATED_GROUDON",   0x1BF, "Groudon defeated"),
+        ("FLAG_DEFEATED_KYOGRE",    0x1BE, "Kyogre defeated"),
+        ("FLAG_DEFEATED_REGIROCK",  0x1BB, "Regirock defeated"),
+        ("FLAG_DEFEATED_REGICE",    0x1BC, "Regice defeated"),
+        ("FLAG_DEFEATED_REGISTEEL", 0x1BD, "Registeel defeated"),
+        ("FLAG_DEFEATED_RAYQUAZA",  0x1C0, "Rayquaza defeated"),
+        ("FLAG_DEFEATED_SUDOWOODO", 0x1C6, "Sudowoodo defeated"),
+        ("FLAG_DEFEATED_MEW",       0x1C7, "Mew defeated"),
+        ("FLAG_DEFEATED_LATIAS_OR_LATIOS", 0x1C8, "Latias/Latios defeated"),
+        ("FLAG_DEFEATED_DEOXYS",    0x1AC, "Deoxys defeated"),
+        ("FLAG_DEFEATED_HO_OH",     0x1DC, "Ho-Oh defeated"),
+        ("FLAG_DEFEATED_LUGIA",     0x1DD, "Lugia defeated"),
+        ("FLAG_CAUGHT_LUGIA",       0x91,  "Lugia caught"),
+        ("FLAG_CAUGHT_HO_OH",       0x92,  "Ho-Oh caught"),
+        ("FLAG_CAUGHT_LATIAS_OR_LATIOS", 0x1C9, "Latias/Latios caught"),
+        ("FLAG_CAUGHT_MEW",         0x1CA, "Mew caught"),
+        ("FLAG_BATTLED_DEOXYS",     0x1AD, "Deoxys caught"),
+        ("FLAG_REGI_DOORS_OPENED",  0xE4,  "Regi doors opened"),
+    ],
+    "pokefirered_data": [
+        ("FLAG_FOUGHT_MEWTWO",      0x2BC, "Mewtwo fought"),
+        ("FLAG_FOUGHT_MOLTRES",     0x2BD, "Moltres fought"),
+        ("FLAG_FOUGHT_ARTICUNO",    0x2BE, "Articuno fought"),
+        ("FLAG_FOUGHT_ZAPDOS",      0x2BF, "Zapdos fought"),
+        ("FLAG_FOUGHT_POWER_PLANT_ELECTRODE_1", 0x2D0, "Electrode 1 fought"),
+        ("FLAG_FOUGHT_POWER_PLANT_ELECTRODE_2", 0x2D1, "Electrode 2 fought"),
+        ("FLAG_FOUGHT_DEOXYS",      0x2E4, "Deoxys fought"),
+        ("FLAG_FOUGHT_LUGIA",       0x2F2, "Lugia fought"),
+        ("FLAG_FOUGHT_HO_OH",       0x2F3, "Ho-Oh fought"),
+        ("FLAG_LUGIA_FLEW_AWAY",    0x2F5, "Lugia flew away"),
+        ("FLAG_HO_OH_FLEW_AWAY",    0x2F6, "Ho-Oh flew away"),
+        ("FLAG_DEOXYS_FLEW_AWAY",   0x2F7, "Deoxys flew away"),
+    ],
+    "pokeruby_data": [
+        ("FLAG_REGI_DOORS_OPENED",  0xE4,  "Regi doors opened"),
+        ("FLAG_LATIOS_OR_LATIAS_ROAMING", 0xFF, "Latios/Latias roaming"),
+    ],
+}
 
 
 # B561-L3: flag names are no longer cut; these long place names are shortened by hand,
@@ -633,7 +662,12 @@ def build_named_flags(game_dir):
     add_category("Gyms", NFLAG_GYMS)
     add_category("Elite Four (reset @HoF)", NFLAG_ELITE)
     add_category("Battle Frontier", NFLAG_FRONTIER)
-    add_category("Legends", NFLAG_LEGENDS)
+    legends = []
+    for sym, expect, label in NFLAG_LEGENDS[game_dir]:
+        assert env.get(sym) == expect, "%s: %s resolved to %r, expected 0x%X" % (game_dir, sym, env.get(sym), expect)
+        legends.append((expect, label))
+    out.append((0xFFFF, "Legends"))
+    out.extend(legends)
 
     # ---- comprehensive auto-scan: every meaningful flag, named from its symbol.
     # Story/progress + collectible-pickup flags are the useful ones for an editor;
