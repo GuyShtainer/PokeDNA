@@ -2134,10 +2134,10 @@ static int __attribute__((noinline)) second_shadow(const char* path, uint8_t* im
 /* B559: everything that happens before the .sav is touched. Order: repair a torn save from the copy, keep a copy that must
  * not be overwritten, then the shadow, then the second copy. The caller has the motor off the bus. */
 bool __attribute__((noinline)) app_second_begin(const char* path, uint8_t* img, uint32_t len, int slot, SfStatus* why) {
-  g_second_flags &= (uint8_t)~SECOND_SHADOW;
+  g_second_flags &= (uint8_t)~(SECOND_SHADOW | SECOND_WHOLE);                    /* WHOLE again only when the save is done */
   if (g_second_flags & SECOND_TORN) {
     if (sf_second_repair(path) != SF_OK) { *why = SF_ERR_TORN; return false; }   /* the copy is not touched */
-    g_second_flags &= (uint8_t)~SECOND_TORN;
+    g_second_flags = (uint8_t)((g_second_flags & ~SECOND_TORN) | SECOND_HEALED);
   }
   if (g_second_flags & SECOND_KEEP) {
     const SfStatus k = sf_second_keep(path);
@@ -2156,9 +2156,21 @@ bool __attribute__((noinline)) app_second_begin(const char* path, uint8_t* img, 
   return true;
 }
 
-/* B559: for the two discards. A torn .sav is repaired from the copy BEFORE it is read; the card then holds the edit. */
+/* B559: a save is on the card, read back whole. */
+static void second_saved(void) {
+  g_second_flags = (uint8_t)((g_second_flags & ~SECOND_HEALED) | SECOND_WHOLE);
+}
+
+/* B559: for the two discards. A torn .sav is repaired from the copy BEFORE it is read; the card then holds the edit. HEALED: a
+ * later save already repaired it and then failed, so only the notice is owed. */
 bool app_second_heal(const char* path) {
-  if (!(g_second_flags & SECOND_TORN)) return true;
+  if (!(g_second_flags & SECOND_TORN)) {
+    if (g_second_flags & SECOND_HEALED) {
+      g_second_flags &= (uint8_t)~SECOND_HEALED;
+      msg_wait(PDNA_FIXED_TITLE, UI_WARN, PDNA_FIXED_L1, PDNA_FIXED_L2);
+    }
+    return true;
+  }
   rmbl_pause();
   const SfStatus st = sf_second_repair(path);
   rmbl_resume();
@@ -2169,7 +2181,7 @@ bool app_second_heal(const char* path) {
     msg_wait(PDNA_TORN_TITLE, UI_WARN, PDNA_TORN_L1, PDNA_TORN_L2);
     return false;
   }
-  g_second_flags &= (uint8_t)~SECOND_TORN;
+  g_second_flags = (uint8_t)((g_second_flags & ~(SECOND_TORN | SECOND_HEALED)) | SECOND_WHOLE);
   msg_wait(PDNA_FIXED_TITLE, UI_WARN, PDNA_FIXED_L1, PDNA_FIXED_L2);
   return true;
 }
@@ -2358,6 +2370,7 @@ static bool app_save_finalize(void) {
   }
   s_card_write_failed = false;                     /* P470 B476: a verified write proves the card is writable */
   if (g_second_flags & SECOND_SHADOW) g_vinfo.slot_damaged[1 - g_vinfo.slot] = false;   /* B559: it holds the shadow now */
+  second_saved();
   snd_save();
   grow_in(UI_OK);                                  /* brief success flourish */
   msg_wait("SAVED", UI_OK, "Edit written + verified.", "Original backed up first.");
@@ -10396,7 +10409,7 @@ static void pdna_settings(void) {
           rmbl_pause();
           int rm = sf_clear_backups(g_path);
 #ifndef PDNA_DELTA
-          if (!(g_second_flags & SECOND_TORN)) sf_second_clear(g_path);   /* B559: a torn save keeps its second copy */
+          if (g_second_flags & SECOND_WHOLE) sf_second_clear(g_path);   /* B559: else the copy may be the only whole save */
 #endif
           rmbl_resume();
           char m[44]; siprintf(m, "%d backup(s) removed.", rm);
@@ -11345,8 +11358,15 @@ static void flush_on_exit(void) {
      * diff this call against the helper's own body rather than two hand-kept copies. */
     (void)app_xfer_save_now();
   } else {
+#ifndef PDNA_DELTA
+    /* B559: read BEFORE the discard repairs and clears them: a torn save goes forward, so the card has (or will have) its edit */
+    const bool may_hold = (g_second_flags & (SECOND_TORN | SECOND_HEALED)) != 0;
+#else
+    const bool may_hold = false;
+#endif
     app_discard_staged();                                /* revert PC moves + drop staged Day-Care (disk untouched) */
-    app_xfer_pending_undo();                             /* decision 9: the transfer never happened */
+    if (may_hold) app_xfer_pending_drop();               /* the converted Pokemon may be on the card: its way back stays in the ledger */
+    else app_xfer_pending_undo();                        /* decision 9: the transfer never happened */
     pdna_bank_clear_deletions();                         /* move cancelled -> keep the Bank originals */
   }
 }
@@ -11597,7 +11617,12 @@ bool app_gb_stage(const uint8_t* base, const uint8_t* img, const char* name, boo
 }
 bool app_gb_dirty(void) { return imgf_exit_prompt(&g_img); }
 void app_gb_dirty_clear(void) { imgf_clear(&g_img); }
-void app_gb_saved(void) { imgf_clear(&g_img); app_journal_after_save(); }
+void app_gb_saved(void) {
+#ifndef PDNA_DELTA
+  second_saved();                                          /* B559 */
+#endif
+  imgf_clear(&g_img); app_journal_after_save();
+}
 void app_gb_rest(void) { app_journal_rest(); }
 /* B at the GB exit confirm: the card image was put back in the buffer; re-anchor and mark the thrown-away steps discarded. */
 void app_gb_discarded(void) { imgf_clear(&g_img); imgf_partial_clear(&g_img); jrnapp_after_discard(&g_rec); }   /* D10/9.2: gb_discard_staged re-read the card in full */
@@ -13250,6 +13275,7 @@ static OpenStep __attribute__((noinline)) second_open_question(const char* path)
   log_line("save: copy put back %s", sf_status_str(st));
   app_log_flush();
   if (st != SF_OK) { second_nofix_notice(); return OPEN_LEAVE; }
+  g_second_flags &= (uint8_t)~SECOND_KEEP;         /* the .sav is the copy now */
   return OPEN_AGAIN;
 }
 
@@ -13265,6 +13291,7 @@ static OpenStep __attribute__((noinline)) second_open_check(const char* path, ui
     if (!second_sav_size(path, &sz)) return OPEN_ON;
   } else {
     state = ss_state(g_save, sz);
+    if (state == SS_WHOLE) g_second_flags |= SECOND_WHOLE;
     if (state == SS_WHOLE || state == SS_UNKNOWN) return OPEN_ON;   /* no card access for a whole save */
   }
   rmbl_pause();
@@ -13272,8 +13299,9 @@ static OpenStep __attribute__((noinline)) second_open_check(const char* path, ui
   rmbl_resume();
   if (found == SF_SECOND_PROOF) return second_open_proof(path);
   if (found != SF_SECOND_COPY) return OPEN_ON;                      /* none: today's screens */
+  g_second_flags |= SECOND_KEEP;                                    /* the copy may be the better save: the next save sets it aside */
   if (state == SS_LOADS && !pdna_gen12_size_is_gb(sz))             /* save_slot_warn decides what to say */
-    g_second_flags |= SECOND_COPY | SECOND_KEEP;
+    g_second_flags |= SECOND_COPY;
   if (state == SS_DEAD && cart_writable()) return second_open_question(path);
   return OPEN_ON;
 }
@@ -13704,7 +13732,8 @@ static void view_save(const char* path) {
    * would have read OVERFLOW on every single save open. */
   stack_report("after parse");
 #ifndef PDNA_DELTA
-  if (!g_vinfo.damaged_fallback) g_second_flags &= (uint8_t)~(SECOND_COPY | SECOND_KEEP);   /* B559: the damaged slot is not the newer one */
+  if (!g_vinfo.damaged_fallback && (g_second_flags & SECOND_COPY))
+    g_second_flags &= (uint8_t)~(SECOND_COPY | SECOND_KEEP);   /* B559: the damaged slot is not the newer one */
 #endif
   save_slot_warn();
   app_log_flush();
@@ -14353,7 +14382,10 @@ int main(void) {
   for (;;) {
     char path[PATH_MAX];
     app_iconrom_log_drain();                  /* P8 4350/D3: the art handle's reopen/retry events, from a shallow frame */
-    if (browse_pick(path, sizeof(path))) view_save(path);
+    if (browse_pick(path, sizeof(path))) {
+      view_save(path);
+      g_second_flags &= (uint8_t)~SECOND_RO;  /* B559: the copy folder's lock ends with its save, or the browser stops remembering folders */
+    }
   }
   return 0;
 #endif /* PDNA_DELTA */

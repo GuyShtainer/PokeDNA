@@ -69,7 +69,7 @@ PY_TESTS = ["tests/host_b562_sites_test.py", "tests/host_b562g_menu_test.py", "t
             "tests/host_xfer_view_readonly_test.py", "tests/host_zc_sites_test.py",
             "tests/host_gb_claims_test.py", "tests/host_gb_open_direct_test.py",
             "tests/host_xfer_reconcile_sites_test.py", "tests/host_y9_target_restore_sites_test.py",
-            "tests/host_y10_togame_sites_test.py", "tests/host_paste_sweep_test.py", "tests/host_bridge_sweep_test.py", "tests/host_second_sites_test.py", "tests/host_y12_togame_gb_sites_test.py",
+            "tests/host_y10_togame_sites_test.py", "tests/host_paste_sweep_test.py", "tests/host_bridge_sweep_test.py", "tests/host_second_sites_test.py", "tests/host_second_open_test.py", "tests/host_y12_togame_gb_sites_test.py",
             "tests/host_bank_meta_backup_sites_test.py", "tests/host_zw_sites_test.py", "tests/host_zy_fix_sites_test.py", "tests/host_p460_f1_sites_test.py", "tests/host_p471k_sites_test.py", "tests/host_p471g_sites_test.py", "tests/host_p471b_sites_test.py", "tests/host_p471b3_sites_test.py",
             "tests/host_vsd_funnel_sites_test.py", "tests/host_p472t2_sites_test.py", "tests/host_p472fxs_sites_test.py", "tests/host_p472l1_sites_test.py", "tests/host_p472m1_sites_test.py", "tests/host_p472b1_sites_test.py", "tests/host_p472b2_sites_test.py", "tests/host_p472z1_sites_test.py", "tests/host_p472fx2_sites_test.py", "tests/host_p472l2_sites_test.py", "tests/host_p472m2_sites_test.py", "tests/host_p472pn1_sites_test.py", "tests/host_p472w5d_sites_test.py", "tests/host_b534_bag_hint_test.py",
             "tests/host_clip_session_clear_test.py",
