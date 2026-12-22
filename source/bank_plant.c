@@ -233,16 +233,11 @@ void bank_plant_box_full(uint8_t* recs) {
  * file keyed to its OWN Gen-3 record -- a single shared key could only ever show
  * one state at a time. */
 #define BANK_PLANT_XFER_SLOTS 5   /* was 4 -- slot 4 = BACKLOG #209 site 2, gbsc_key-keyed */
-/* Each seeded ledger file ever holds exactly ONE entry (gbsc_init + one gbsc_add),
- * never GBSC_MAX_ENTRIES (8) -- header + one entry is the real footprint, not the
- * worst-case 1042 B GBSC_FILE_MAX four of would overflow EWRAM by ~3 KB on this
- * vehicle (found live: the first build of this shim did exactly that). The shim's
- * own caller (xr_open) still passes its OWN GBSC_FILE_MAX-sized buffer as `cap` --
- * only the STATIC storage here shrinks. */
-#define BANK_PLANT_XFER_SLOT_CAP (GBSC_HEADER + GBSC_ENTRY)
-
-static uint8_t  BANK_PLANT_EWRAM_BSS s_xfer_buf[BANK_PLANT_XFER_SLOTS][BANK_PLANT_XFER_SLOT_CAP];
-static uint32_t s_xfer_len[BANK_PLANT_XFER_SLOTS];
+/* Each seeded ledger file ever holds exactly ONE entry, so the shim keeps that entry
+ * and builds the file (gbsc_init + one gbsc_add) in the caller's own buffer when it is
+ * opened: the same bytes a stored copy would hold, without a stored 18-byte header per
+ * slot. This vehicle's EWRAM has no spare for them (host_delta_link_test.py). */
+static GbscEntry BANK_PLANT_EWRAM_BSS s_xfer_ent[BANK_PLANT_XFER_SLOTS];
 static uint64_t s_xfer_key[BANK_PLANT_XFER_SLOTS];
 static bool     s_xfer_valid[BANK_PLANT_XFER_SLOTS];
 
@@ -250,9 +245,10 @@ bool bank_plant_xfer_open(uint64_t key, uint8_t* buf, uint32_t cap, uint32_t* le
   if (!buf) return false;
   for (int i = 0; i < BANK_PLANT_XFER_SLOTS; i++) {
     if (!s_xfer_valid[i] || key != s_xfer_key[i]) continue;
-    if (s_xfer_len[i] > cap) return false;
-    memcpy(buf, s_xfer_buf[i], s_xfer_len[i]);
-    if (len) *len = s_xfer_len[i];
+    if (cap < GBSC_HEADER + GBSC_ENTRY) return false;
+    uint32_t n = (uint32_t)gbsc_init(buf, key);
+    if (gbsc_add(buf, &n, cap, &s_xfer_ent[i]) < 0) return false;
+    if (len) *len = n;
     return true;
   }
   return false;
@@ -408,10 +404,8 @@ static void plant_xfer_slot(int idx, const uint8_t g3_rec80[80], const uint8_t c
   }
 
   uint64_t key = xr_key_g3(g3_rec80);
-  uint32_t len = (uint32_t)gbsc_init(s_xfer_buf[idx], key);
-  if (gbsc_add(s_xfer_buf[idx], &len, BANK_PLANT_XFER_SLOT_CAP, &e) < 0) return;
+  s_xfer_ent[idx] = e;
   s_xfer_key[idx] = key;
-  s_xfer_len[idx] = len;
   s_xfer_valid[idx] = true;
 }
 
@@ -499,10 +493,8 @@ void bank_plant_site2_seed(const GbEditMon* mon) {
     gb_get_dv(mon, GB_SPE), gb_get_dv(mon, GB_SPC)
   };
   uint64_t key = gbsc_key(mon->gen, gb_get_otid(mon), dv4, mon->otname);
-  uint32_t len = (uint32_t)gbsc_init(s_xfer_buf[4], key);
-  if (gbsc_add(s_xfer_buf[4], &len, BANK_PLANT_XFER_SLOT_CAP, &e) < 0) return;
+  s_xfer_ent[4] = e;
   s_xfer_key[4] = key;
-  s_xfer_len[4] = len;
   s_xfer_valid[4] = true;
 }
 
