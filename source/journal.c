@@ -380,7 +380,34 @@ void jrn_i_pend_pop(Jrn* j, uint16_t start) {
   j->next_seq--;
 }
 
-typedef struct LocCx { uint32_t seq, off; JrnRec* r; uint8_t state; } LocCx;   /* state 0 searching, 1 found, 2 floor */
+/* ---- position hints (B305) -------------------------------------------------------------------------------------------------------
+ * A lookup by seq scans its segment from the start, so its cost grows with the history. Remember where STEP records were seen or written. */
+static void pos_put(Jrn* j, uint32_t seq, uint16_t seg, uint32_t off) {
+  uint8_t i;
+  for (i = 0; i < 8u; i++) if (j->pos[i].seq == seq) break;
+  if (i == 8u) { i = j->pos_w; j->pos_w = (uint8_t)((i + 1u) % 8u); }
+  j->pos[i].seq = seq; j->pos[i].seg = seg; j->pos[i].off = (uint16_t)off;
+}
+
+/* 0 = found at the remembered place (r, src filled), 1 = scan as before, JRN_E_IO = read fault (never "not found": #317, #322).
+ * An entry out of range is skipped; a header that does not match forgets it. */
+static __attribute__((noinline)) int pos_try(Jrn* j, uint32_t seq, JrnRec* r, JrnSrc* src) {
+  uint8_t b[JRN_REC_HDR], i;
+  uint32_t lim, off;
+  uint16_t seg;
+  for (i = 0; i < 8u; i++) if (j->pos[i].seq == seq) break;
+  if (i == 8u) return 1;
+  seg = j->pos[i].seg; off = j->pos[i].off;
+  if (seg < j->seg_first || seg > j->tail_seg) return 1;
+  lim = seg == j->tail_seg ? j->tail_off : JRN_SEG_SIZE;
+  if (off + JRN_REC_MIN > lim) return 1;
+  if (seg_read(j, seg, off, b, JRN_REC_HDR)) return JRN_E_IO;
+  if (jrn_i_hdr_parse(b, r) || r->seq != seq || r->kind != JRN_KIND_STEP || off + r->len > lim) { j->pos[i].seq = 0; return 1; }
+  src->ram = 0; src->seg = seg; src->base = off;
+  return 0;
+}
+
+typedef struct LocCx { uint32_t seq, off; JrnRec* r; Jrn* j; uint16_t seg; uint8_t state; } LocCx;   /* state 0 searching, 1 found, 2 floor */
 
 static int loc_cb(void* arg, uint32_t off, const uint8_t* b, uint32_t n, int last, uint32_t* used) {
   LocCx* c = (LocCx*)arg;
@@ -391,6 +418,7 @@ static int loc_cb(void* arg, uint32_t off, const uint8_t* b, uint32_t n, int las
     if (rc == REC_SHORT && !last) break;                                             /* the record crosses into the next chunk */
     if (rc) { c->state = 2; return 0; }                                              /* end of the records */
     if (c->r->seq > c->seq) { c->state = 2; return 0; }                              /* seqs only grow: it is gone */
+    if (c->r->kind == JRN_KIND_STEP) pos_put(c->j, c->r->seq, c->seg, off + p);
     if (c->r->seq == c->seq) { c->state = c->r->kind == JRN_KIND_STEP ? 1u : 2u; c->off = off + p; return 0; }
     p += c->r->len;
   }
@@ -420,9 +448,11 @@ int jrn_i_locate(Jrn* j, uint32_t seq, JrnRec* r, JrnSrc* src) {
     off = (uint16_t)(off + r->len);
   }
   if (!j->seg_first || !j->tail_seg) return JRN_E_FLOOR;
+  rc = pos_try(j, seq, r, src);
+  if (rc <= 0) return rc;
   seg = seg_for_seq(j, seq);
   if (!seg) return JRN_E_FLOOR;                  /* older than every segment's first record: compacted away */
-  c.seq = seq; c.off = 0; c.r = r; c.state = 0;
+  c.seq = seq; c.off = 0; c.r = r; c.state = 0; c.j = j; c.seg = seg;
   rc = seg_scan(j, seg, JRN_REC_BASE, seg == j->tail_seg ? j->tail_off : JRN_SEG_SIZE, loc_cb, &c);
   if (rc) return rc;
   if (c.state != 1u) return JRN_E_FLOOR;
@@ -1420,6 +1450,7 @@ int jrn_chain_record(Jrn* j, const char* name, int crossed, const JrnBlk* blk, u
   rc = ch_write_all(j, blk, nblk, &p, name, crossed, pre, post, seg, off);
   if (!rc) rc = ch_verify_all(j, blk, nblk, &p, name, crossed, pre, post, seg, off);
   if (rc) return rc;
+  pos_put(j, j->next_seq, seg, off);                       /* the chain's head */
   if (off == JRN_REC_BASE) idx_set(j, seg, j->next_seq);
   j->tail_seg = seg; j->tail_off = off + p.total;
   j->cursor = j->next_seq; j->tip = j->next_seq; j->offer = 0;
@@ -1522,8 +1553,10 @@ int jrn_flush(Jrn* j) {
     if (rc == JRN_E_VERIFY) j->stopped = 1;
     if (rc) return rc;
   }
-  for (i = 0; i < (int)j->pend_n; i++)
+  for (i = 0; i < (int)j->pend_n; i++) {                            /* every record is verified on the card now */
+    if (((j->pend[p.start[i] + 6u] >> 4) & 3u) == JRN_KIND_STEP) pos_put(j, p.seq[i], p.seg[i], p.off[i]);
     if (p.off[i] == JRN_REC_BASE) idx_set(j, p.seg[i], p.seq[i]);   /* the first record of a segment feeds the index */
+  }
   j->tail_seg = p.end_seg; j->tail_off = p.end_off;
   j->pend_len = 0; j->pend_n = 0; j->flush_wanted = 0;
   return JRN_OK;

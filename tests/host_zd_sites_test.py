@@ -51,9 +51,9 @@ pin("#410 ja_redo_in_cut refuses when EVERY remaining redo step is the cut tail 
     jrn,
     lambda t: re.search(r"static int __attribute__\(\(noinline\)\) ja_redo_in_cut\(void\) \{[^}]*?ja_cut_tail\(av, total, &cut\);[^}]*?return cut >= av \? 1 : 0;", t, re.S) is not None,
     lambda t: t.replace("return cut >= av ? 1 : 0;", "return 0;"))
-pin("#410 jrnapp_step_pair consults the guard on a plain REDO (g < 2 && dir > 0) and returns JRN_NOOP",
+pin("#410 jrnapp_step_pair consults the guard on a plain REDO (g < 1 && dir > 0) and returns JRN_NOOP",
     jrn,
-    lambda t: re.search(r"if \(g < 2 && dir > 0\) \{.{0,200}?rc = ja_redo_in_cut\(\);.{0,300}?if \(rc > 0\) return JRN_NOOP;", t, re.S) is not None,
+    lambda t: re.search(r"if \(g < 1 && dir > 0\) \{.{0,200}?rc = ja_redo_in_cut\(\);.{0,300}?if \(rc > 0\) return JRN_NOOP;", t, re.S) is not None,
     lambda t: t.replace("rc = ja_redo_in_cut();", "rc = 0;"))
 pin("#410 a read fault in the guard's walk refuses the press (never a half swap)",
     jrn,

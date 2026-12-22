@@ -13,7 +13,7 @@ every run:
   P4  app_undo_redo refuses the arena loan (T5) BEFORE it calls the engine
   P5  app_undo_redo never goes through the staging funnel (an undo must not record itself) and, on success,
       re-derives the copies and marks the image dirty
-  P6  jrnapp_step flushes the pending records before an undo (the one deviation from the brief, on purpose)
+  P6  ja_step (the body of jrnapp_step) flushes the pending records before an undo (the one deviation from the brief, on purpose)
   P7  the footer hint and the chord are live only on a Gen-3 PC grid (footer_undo / chord_live)
   P8  the History row exists in the nav table and is dispatched
   P9  a diverged history leaves the box screen (which holds the EWRAM borrow) with code 6 and the home loop
@@ -100,7 +100,7 @@ def checks(box: str, summ: str, main: str, jrn: str, lay: str, prog: str, pick: 
         ps = strip_comments(summ)
     bca = body(box, "box_chord_action")
     aur = body(main, "app_undo_redo")
-    jst = body(jrn, "jrnapp_step")
+    jst = body(jrn, "ja_step")
     fu = body(box, "footer_undo")
     ads = body(main, "app_discard_staged")        # #319
     us = body(box, "box_undo_scope")              # #234 s4: the ONE scope predicate (a Gen-3 PC grid or a RESIDENT Game Boy grid)

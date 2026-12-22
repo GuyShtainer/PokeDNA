@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import datetime
 import json
 import math
 import shutil
@@ -189,6 +190,10 @@ def setup_base(sess) -> None:
     sess.tap("A", settle=300)
     sess.tap("A", settle=60)
     sess.run(900)
+    if has_text(sess, "RELEASE"):       # the last A opens the cell menu on newer builds: close it
+        sess.tap("B", settle=150)
+    if has_text(sess, "RELEASE") or not has_text(sess, "A menu"):
+        raise RuntimeError("not on the plain box grid after the reopen: the setup drifted")
 
 
 def press_chord(sess, meter: Meter, second: str, tag: str, shot_dir: Path) -> dict:
@@ -299,7 +304,7 @@ def save_state(sess, name: str, what: str, recipe: str, rom: Path) -> None:
     ps.write_map_row(SET_NAME, {
         "name": name, "what it shows": what, "kind": "own-rom", "fits": ps.fingerprint("own-rom", rom),
         "recipe": recipe + f" [state needs its VSD image {img.name} beside it]",
-        "mGBA": ps.mgba_version(), "made": "2026-12-14"})
+        "mGBA": ps.mgba_version(), "made": datetime.date.today().isoformat()})
 
 
 def load_state(core_mod, image_mod, rom: Path, out: Path, tag: str, name: str, work_img: Path):
@@ -323,7 +328,7 @@ def cmd_states(args) -> int:
     shutil.copyfile(args.img_dir / "sd16.tmpl.img", img)
     sess = open_session(core_mod, image_mod, rom, args.out / "mkshots", "mk_", img)
     setup_base(sess)
-    r = "boot, run 700, swap (A, DOWN x3, A, RIGHT, A, B until 'A menu'), B, A (save), A, A, run 900"
+    r = "boot, run 700, swap (A, DOWN x3, A, RIGHT, A, B until 'A menu'), B, A (save), A, A, run 900, B if the cell menu opened"
     save_state(sess, "base-saved", "Emerald box 1 grid after swap+exit+save and reopen; journal empty", r, rom)
     swap_edit(sess)
     save_state(sess, "swap-done", "box grid after a 2-record swap (MAG/VOL), nothing undone", r + "; swap_edit", rom)
@@ -358,6 +363,8 @@ def swap_undo_state(core_mod, image_mod, rom, args, src: str, dst: str):
             break
     else:
         raise RuntimeError(f"no 'Undid' toast making {dst}")
+    if not has_text(sess, "Undid: Swap"):   # read it while the toast is up: it clears by itself
+        raise RuntimeError(f"{dst}: the undo did not take back a swap")
     sess.run(400)
     save_state(sess, dst, f"box grid after SEL+L on {src} (undone; redo is next)", f"{src} state, SEL+L, wait toast, run 400", rom)
     return sess
@@ -366,10 +373,10 @@ def swap_undo_state(core_mod, image_mod, rom, args, src: str, dst: str):
 # ---- the measurement ------------------------------------------------------------------------
 
 CASE_PLAN = {                   # case -> (state, key, expected toast fragment)
-    "swap_undo": ("swap-done", "L", "Undid"),
-    "swap_redo": ("swap-undone", "R", "Redid"),
-    "chain_undo": ("chain-done", "L", "Undid"),
-    "chain_redo": ("chain-undone", "R", "Redid"),
+    "swap_undo": ("swap-done", "L", "Undid: Swap"),
+    "swap_redo": ("swap-undone", "R", "Redid: Swap"),
+    "chain_undo": ("chain-done", "L", "Undid: Swap"),
+    "chain_redo": ("chain-undone", "R", "Redid: Swap"),
     "carry_refuse": ("carry-hold", "L", "carrying"),
 }
 
@@ -380,12 +387,14 @@ def cmd_measure(args) -> int:
     syms = SymTable(args.elf)
     results = []
     for case in args.cases or CASES:
-        state, key, _want = CASE_PLAN[case]
+        state, key, want = CASE_PLAN[case]
         out = args.out / "shots"
         out.mkdir(parents=True, exist_ok=True)
         sess = load_state(core_mod, image_mod, rom, out, "", state, args.out / "work" / f"{case}.img")
         meter = Meter(sess, syms)
         row = press_chord(sess, meter, key, case, out)
+        if not has_text(sess, want):
+            raise RuntimeError(f"{case}: '{want}' is not on screen after the press: the state is not the case it names")
         row["band"] = cart_band_ms(row)
         results.append(row)
         print(json.dumps(row, indent=1))

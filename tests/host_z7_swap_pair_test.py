@@ -304,9 +304,9 @@ def main() -> int:
     must_fail("funnel", "LD1", "the landing mark dropped", [(J, LW, "  (void)w;")])
     must_fail("funnel", "LD2", "the mark fires on ANY landing", [(J, LW, "  if (rc == 0) *land = 1;")])
     must_fail("funnel", "LD3", "the landing lookup swallows a read fault (a wrong toast, not a refusal)", [(J, "  if (rc == JRN_E_IO) return rc;\n  if (rc == 0 && strcmp(w.name", "  if (rc == 0 && strcmp(w.name")])
-    must_fail("funnel", "LD4", "the plain press's landing-parent lookup swallows a read fault", [(J, "      if (rc == JRN_E_IO) return rc;\n      below = rc == 0 ? w.parent : 0;", "      below = rc == 0 ? w.parent : 0;")])
+    must_fail("funnel", "LD4", "the plain press's landing-parent lookup swallows a read fault", [(J, "  if (rc) return rc < 0 ? rc : 0;\n  if (below) *below = rm.parent;", "  if (rc) return 0;\n  if (below) *below = rm.parent;")])
     # zd #326: the History jump's direction probe refuses a read fault (t_jump_probe_fault)
-    must_fail("funnel", "JP1", "the probe's read fault is 'not an ancestor' (the wrong-way jump returns)", [(J, '    if (rc == JRN_E_IO) { ja_event("history jump: a read fault in the direction probe, the jump is refused", rc); return rc; }', "")])
+    must_fail("funnel", "JP1", "the probe's read fault is 'not an ancestor' (the wrong-way jump returns)", [(J, '    if (rc == JRN_E_IO) { ja_event("history jump: a read fault in the direction probe, the jump is refused", rc); return rc; }', ""), (J, "    if (rc != 0) { if (target && target < jrn_cursor(&s_j)) return rc; break; }", "    if (rc != 0) break;")])   # B305: the lower-target guard alone also keeps the direction, so both go
     # zc #324(a): the max > 48 clamp of jrnapp_history_tree (t_tree_max_clamp)
     must_fail("funnel", "K1", "the max>48 clamp dropped", [(J, "  if (max > JA_TREE_ROWS) max = JA_TREE_ROWS;\n", "")])
     must_fail("funnel", "K2", "the clamp is one row short", [(J, "if (max > JA_TREE_ROWS) max = JA_TREE_ROWS;", "if (max > JA_TREE_ROWS) max = JA_TREE_ROWS - 1;")])

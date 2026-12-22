@@ -121,6 +121,10 @@ int main(void) {
     uint32_t len = 0;
     SfStatus st = xr_open(key, readback, sizeof readback, &len, NULL);
     CHECK(st == SF_OK, "A: xr_open succeeds via the shim (%s)", sf_status_str(st));
+    GbscEntry got;
+    CHECK(len == GBSC_HEADER + GBSC_ENTRY && gbsc_count(readback, len) == 1 && gbsc_header_key(readback) == key
+          && gbsc_get(readback, len, 0, &got) && got.state == XR_STATE_CLAIMED && got.has_written_moves,
+          "A: the planted file is one whole, checksummed entry under its own key (len %u)", (unsigned)len);
     bool has_shim = bank_plant_xfer_has(key);
     CHECK(has_shim, "A: bank_plant_xfer_has confirms this key is a planted one");
   }

@@ -16,7 +16,7 @@
 /* 32 B, exactly VsdBox -- the wire protocol the host reads/writes directly through
  * core.memory while the emulated CPU is stopped (S4.4: no barriers needed for that
  * reason). Lives in .sbss, not .bss, matching every other PDNA_DELTA-only static in
- * this tree (fused_gb.c's s_entry, bank_plant.c's s_xfer_buf). */
+ * this tree (fused_gb.c's s_entry, bank_plant.c's s_xfer_ent). */
 static VsdBox EWRAM_BSS s_vsd;
 
 /* Latched false forever after a timeout (S4.3); vsd_xfer() checks this before ever
