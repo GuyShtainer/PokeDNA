@@ -12664,7 +12664,7 @@ static void __attribute__((noinline)) pdna_xfer_reconcile_screen(void) {
       int pending = 0;
       for (int i = 0; i < rb->nxrc; i++) if (rb->xrc[i].action) pending++;
       if (pending == 0) break;
-      char l1[40]; siprintf(l1, "%d choices lost", pending);
+      char l1[40]; (void)xrc_choices_line(l1, pending);
       if (app_confirm(PDNA_XRC_DISCARD_TITLE, l1)) break;
     } else if (k & KEY_UP)   sel = (sel > 0) ? sel - 1 : rb->nxrc - 1;
     else if (k & KEY_DOWN) sel = (sel + 1) % rb->nxrc;

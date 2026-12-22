@@ -388,6 +388,14 @@ int xrc_apply_line(char out[40], int n, int ndel) {
   return p;
 }
 
+int xrc_choices_line(char out[40], int n) {
+  if (!out) return 0;
+  int p = xrc_put_count(out, 0, n, "choice", "choices");
+  for (const char* w = " lost"; *w && p < 39; w++) out[p++] = *w;
+  out[p] = 0;
+  return p;
+}
+
 XrcInk xrc_row_ink(bool selected, bool pending, bool kept) {
   if (pending) return XRC_INK_PENDING;
   if (selected) return XRC_INK_SEL;

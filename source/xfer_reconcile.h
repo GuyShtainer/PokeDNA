@@ -176,6 +176,8 @@ int xrc_row_text(XrcRowKind kind, const char* species, const char* game, char ou
 /* B555-UI: the APPLY confirm's line, "N change(s), M delete(s)" with the singular at exactly 1 ("1 change", "1 delete").
  * Never exceeds 39 bytes + NUL. Returns the length written. */
 int xrc_apply_line(char out[40], int n, int ndel);
+/* B555-UI r2: the discard confirm, "1 choice lost" / "N choices lost". */
+int xrc_choices_line(char out[40], int n);
 /* B555-UI: the list row's ink class. A row with a chosen action (pending) reads XRC_INK_PENDING whether or not the cursor is on it
  * (the cursor bar used to hide the mark: a picked row looked unpicked while selected); else selected, kept (dim), plain. */
 typedef enum { XRC_INK_PLAIN = 0, XRC_INK_DIM, XRC_INK_SEL, XRC_INK_PENDING } XrcInk;

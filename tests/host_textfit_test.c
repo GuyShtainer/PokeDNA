@@ -1432,7 +1432,8 @@ int main(void) {
   PF(PDNA_XRC_APPLY_TITLE,   28, 184);
   PF(PDNA_XRC_DISCARD_TITLE, 28, 184);
   { char b[40]; sprintf(b, "%d changes, %d deletes", 64, 64); PF(b, 28, 184); }
-  PF("1 change, 1 delete", 28, 184);   /* B555-UI: the singular line */
+  PF("1 change, 1 delete", 28, 184);
+  PF("1 choice lost", 28, 184);   /* B555-UI: the singular line */
   { char b[40]; sprintf(b, "%d choices lost", 64); PF(b, 28, 184); }
   PF(PDNA_XRC_REKEY_DUP_TITLE,  28, 184);
   PF(PDNA_XRC_REKEY_DUP_L1,     28, 184);

@@ -864,6 +864,17 @@ static void test_unread1(void) {
 
 /* B555-UI step 1: the APPLY confirm line. Mutants: singular test `v == 1` -> `v <= 1` (0 reads "0 change") or `v == 2`
  * (1 reads "1 changes"), the delete word keyed to the change count instead of ndel, the cap `p < 39` dropped. */
+static void test_choicesline(void) {
+  printf("== CHOICE-1: xrc_choices_line singular/plural ==\n");
+  char o[40];
+  xrc_choices_line(o, 1); CHECK(!strcmp(o, "1 choice lost"), "CHOICE-1: 1 (got '%s')", o);
+  xrc_choices_line(o, 2); CHECK(!strcmp(o, "2 choices lost"), "CHOICE-1: 2 (got '%s')", o);
+  xrc_choices_line(o, 0); CHECK(!strcmp(o, "0 choices lost"), "CHOICE-1: 0 (got '%s')", o);
+  xrc_choices_line(o, 64); CHECK(!strcmp(o, "64 choices lost"), "CHOICE-1: 64 (got '%s')", o);
+  int n = xrc_choices_line(o, 2147483647);
+  CHECK(n <= 39 && (int)strlen(o) == n, "CHOICE-1: worst case stays inside 39 bytes (got %d)", n);
+}
+
 static void test_applyline(void) {
   printf("== APPLY-1: xrc_apply_line singular/plural ==\n");
   char o[40];
@@ -910,6 +921,7 @@ int main(int argc, char** argv) {
   test_promote1();
   test_unread1();
   test_applyline();
+  test_choicesline();
   test_ink();
 
   int examined = 0;
