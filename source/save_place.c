@@ -464,3 +464,67 @@ SfStatus sf_put_in_place(const char* path, const uint8_t* img, uint32_t len) {
   return st;
 }
 
+/* ---- the copy, opened and proven whole -------------------------------------------------------------- */
+/* Opens the copy on s_fil[1] when it is `len` bytes (0: any length the record allows) and its first pl->len bytes have
+ * the record's CRC. s_bufb must still hold the record. *copylen = its size. Own frame: one path buffer. */
+SP_NOINLINE static bool copy_open(const char* path, const SsPlan* pl, uint32_t len, uint32_t* copylen) {
+  char nm[SF_PATH_MAX];
+  if (!ss_name(path, nm, sizeof nm, ".sav")) return false;
+  FIL* f = &s_fil[1];
+  if (f_open(f, nm, FA_READ) != FR_OK) return false;
+  uint32_t have = (uint32_t)f_size(f), crc = 0, off = 0;
+  bool ok = (len == 0 || have == len) && rec_len_ok(pl->len, have);
+  while (ok && off < pl->len) {
+    uint32_t n = pl->len - off < sizeof s_cmp ? pl->len - off : (uint32_t)sizeof s_cmp;
+    ok = rd_at(f, off, s_cmp, n);
+    if (ok) crc = jrn_crc32_update(crc, s_cmp, n);
+    off += n;
+  }
+  if (ok && crc == ss_rec_imgcrc(s_bufb)) { *copylen = have; return true; }
+  (void)f_close(f);
+  return false;
+}
+
+/* ---- sf_second_check ------------------------------------------------------------------------------- */
+/* The proof over .sav (s_fil[0]) and the copy (s_fil[1]); the record is in s_bufb.
+ * Open item 2 (the piece of the write in flight is never checked) is accepted as is: the repair rewrites that piece. */
+static bool prove(const char* path, const SsPlan* pl) {
+  uint8_t cls[64];
+  memset(cls, 0, sizeof cls);
+  if (f_open(&s_fil[0], path, FA_READ) != FR_OK) return false;
+  bool ok = true;
+  for (unsigned p = 0; p < pieces(pl) && ok; p++) {
+    uint32_t off = p * pl->piece;
+    uint8_t newmark[2] = {0, 0};
+    int m = ss_mark_of_piece(pl, p);
+    if (!rd_at(&s_fil[1], off, s_cmp, pl->piece)) { ok = false; break; }
+    uint32_t crc_new = ss_piece_crc(pl, p, s_cmp);
+    if (m >= 0) memcpy(newmark, s_cmp + pl->mark[m] % pl->piece, pl->marklen);
+    if (rd_at(&s_fil[0], off, s_cmp, pl->piece)) ss_proof_piece(pl, s_bufb, cls, p, s_cmp, crc_new, newmark);
+    else {                                                    /* unreadable: class 0; a fresh FIL for the rest */
+      (void)f_close(&s_fil[0]);
+      ok = f_open(&s_fil[0], path, FA_READ) == FR_OK;
+    }
+  }
+  (void)f_close(&s_fil[0]);
+  return ok && ss_proof_end(pl, cls);
+}
+
+static SfSecond check_locked(const char* path, uint32_t len) {
+  SsPlan pl;
+  uint32_t copylen = 0;
+  if (rec_load(path, &pl) != SF_OK || !rec_len_ok(pl.len, len)) return SF_SECOND_NONE;
+  if (!copy_open(path, &pl, len, &copylen)) return SF_SECOND_NONE;
+  SfSecond r = (pl.nop != 0 && prove(path, &pl)) ? SF_SECOND_PROOF : SF_SECOND_COPY;
+  (void)f_close(&s_fil[1]);
+  return r;
+}
+
+SfSecond sf_second_check(const char* path, uint32_t len) {
+  if (!path || s_fil_busy) return SF_SECOND_NONE;
+  s_fil_busy = true;
+  SfSecond r = check_locked(path, len);
+  SF_FIL_RELEASE();
+  return r;
+}
+
