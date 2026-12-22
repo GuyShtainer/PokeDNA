@@ -136,3 +136,129 @@ void sf_second_clear(const char* path) {
   (void)drop_record(path);
 }
 
+/* ---- sf_second_save -------------------------------------------------------------------------------- */
+/* Step a: a record of another trainer's save under this path: keep that copy aside. */
+SP_NOINLINE static SfStatus save_keep_other(const char* path, const uint8_t* img, uint32_t len) {
+  SsPlan pl;
+  SfStatus st = rec_load(path, &pl);
+  if (st == SF_ERR_SIZE) return SF_OK;
+  if (st != SF_OK) return st;
+  if (ss_rec_tid(s_bufb) == ss_trainer_id(img, len)) return SF_OK;
+  log_line("second: the copy is another trainer's, keeping it aside");
+  return sf_second_keep(path);
+}
+
+/* Step b: the record into s_bufb, from .sav as it is now. *piece = the plan's piece size (1024 without a plan). */
+SP_NOINLINE static SfStatus save_plan(const char* path, const uint8_t* img, uint32_t len, int slot, bool shadow,
+                                      uint32_t* piece) {
+  SsPlan pl;
+  *piece = 1024u;
+  if (!ss_plan_begin(&pl, img, len, slot, shadow)) { ss_rec_noplan(s_bufb, path, img, len); return SF_OK; }
+  FIL* f = &s_fil[0];
+  FRESULT fr = f_open(f, path, FA_READ);
+  if (fr_absent(fr)) { ss_rec_noplan(s_bufb, path, img, len); return SF_OK; }
+  if (fr != FR_OK) return SF_ERR_READ;
+  if (f_size(f) < (FSIZE_t)pl.len) {
+    (void)f_close(f);
+    ss_rec_noplan(s_bufb, path, img, len);
+    return SF_OK;
+  }
+  memset(s_bufb, 0, SS_REC_BYTES);
+  SfStatus st = SF_OK;
+  for (unsigned p = 0; p < pl.len / pl.piece && st == SF_OK; p++) {
+    if (!rd_at(f, p * pl.piece, s_cmp, pl.piece)) st = SF_ERR_READ;
+    else ss_plan_old(&pl, s_bufb, img, p, s_cmp);
+  }
+  (void)f_close(f);
+  if (st != SF_OK) return st;
+  ss_plan_end(&pl, s_bufb, path, img);
+  *piece = pl.piece;
+  return SF_OK;
+}
+
+/* Does the open file differ from img[0..len)? Writes the differing chunks when `write`. */
+static SfStatus copy_walk(FIL* f, const uint8_t* img, uint32_t len, uint32_t piece, bool write) {
+  for (uint32_t off = 0; off < len; off += piece) {
+    uint32_t n = len - off < piece ? len - off : piece;
+    if (!rd_at(f, off, s_cmp, n)) return SF_ERR_READ;
+    if (memcmp(s_cmp, img + off, n) == 0) continue;
+    if (!write) return SF_ERR_VERIFY;
+    if (!wr_at(f, off, img + off, n)) return SF_ERR_WRITE;
+  }
+  return SF_OK;
+}
+
+/* Create the folders and write the copy whole. */
+static SfStatus copy_create(const char* nm, const uint8_t* img, uint32_t len) {
+  char dir[sizeof SS_DIR];
+  memcpy(dir, SS_DIR, sizeof dir);                            /* "/PokeDNA/second/" */
+  dir[sizeof SS_DIR - 2] = 0;
+  char* cut = strrchr(dir, '/');
+  if (!cut) return SF_ERR_LAYOUT;
+  *cut = 0;
+  FRESULT fr = f_mkdir(dir);                                  /* "/PokeDNA" */
+  if (fr != FR_OK && fr != FR_EXIST) return SF_ERR_WRITE;
+  *cut = '/';
+  fr = f_mkdir(dir);
+  if (fr != FR_OK && fr != FR_EXIST) return SF_ERR_WRITE;
+  FIL* f = &s_fil[1];
+  if (f_open(f, nm, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return SF_ERR_OPEN;
+  UINT bw = 0;
+  fr = f_write(f, img, len, &bw);
+  FRESULT fc = f_close(f);
+  return (fr == FR_OK && bw == len && fc == FR_OK) ? SF_OK : SF_ERR_WRITE;
+}
+
+/* Step c: the copy holds img, checked. In place (no create flag) when a copy of this size exists. Own frame. */
+SP_NOINLINE static SfStatus save_copy(const char* path, const uint8_t* img, uint32_t len, uint32_t piece) {
+  char nm[SF_PATH_MAX];
+  if (!ss_name(path, nm, sizeof nm, ".sav")) return SF_ERR_LAYOUT;
+  SfStatus st = sf_alias_heal(nm, nm);                        /* before any write: a twin would change too */
+  if (st != SF_OK) return st;
+  uint32_t have = 0;
+  st = size_of(nm, &have);
+  if (st != SF_OK && st != SF_ERR_SIZE) return st;
+  FIL* f = &s_fil[1];
+  if (st == SF_OK && have == len) {
+    if (f_open(f, nm, FA_READ | FA_WRITE) != FR_OK) return SF_ERR_OPEN;
+    st = copy_walk(f, img, len, piece, true);
+    if (f_close(f) != FR_OK && st == SF_OK) st = SF_ERR_WRITE;
+  } else {
+    st = copy_create(nm, img, len);
+  }
+  if (st != SF_OK) return st;
+  if (f_open(f, nm, FA_READ) != FR_OK) return SF_ERR_OPEN;
+  st = (f_size(f) == (FSIZE_t)len) ? copy_walk(f, img, len, piece, false) : SF_ERR_VERIFY;
+  (void)f_close(f);
+  return st;
+}
+
+/* Step d: the record, 1 KiB in place, read back. The old record stays good until this one replaces it. */
+SP_NOINLINE static SfStatus save_record(const char* path) {
+  char nm[SF_PATH_MAX];
+  if (!ss_name(path, nm, sizeof nm, ".rec")) return SF_ERR_LAYOUT;
+  FIL* f = &s_fil[1];
+  if (f_open(f, nm, FA_READ | FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return SF_ERR_OPEN;
+  SfStatus st = wr_at(f, 0, s_bufb, SS_REC_BYTES) ? SF_OK : SF_ERR_WRITE;
+  if (f_close(f) != FR_OK && st == SF_OK) st = SF_ERR_WRITE;
+  if (st != SF_OK) return st;
+  if (f_open(f, nm, FA_READ) != FR_OK) return SF_ERR_OPEN;
+  if (!rd_at(f, 0, s_cmp, SS_REC_BYTES)) st = SF_ERR_READ;
+  else if (memcmp(s_cmp, s_bufb, SS_REC_BYTES) != 0) st = SF_ERR_VERIFY;
+  (void)f_close(f);
+  return st;
+}
+
+SfStatus sf_second_save(const char* path, const uint8_t* img, uint32_t len, int slot, bool shadow) {
+  if (!path || !img || len == 0) return SF_ERR_LAYOUT;
+  SF_FIL_ACQUIRE("sf_second_save");
+  uint32_t piece = 1024u;
+  SfStatus st = save_keep_other(path, img, len);
+  if (st == SF_OK) st = save_plan(path, img, len, slot, shadow, &piece);
+  if (st == SF_OK) st = save_copy(path, img, len, piece);
+  if (st == SF_OK) st = save_record(path);
+  SF_FIL_RELEASE();
+  if (st != SF_OK) log_line("second: save failed: %s", sf_status_str(st));
+  return st;
+}
+
