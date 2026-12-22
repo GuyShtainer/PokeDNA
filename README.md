@@ -335,8 +335,11 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
 - The lists under *Status*: v3.1.1 has not been signed off on a cartridge.
-- Legality checking is structural — it catches impossible encounters, levels, moves and items, not
-  every subtle case a trade checker would.
+- The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
+  encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
+  where the games do not record enough, for example gifts, events, Game Boy imports and in-game trades. A pick
+  in "Where is it from?" never changes the word and is not saved. Not every subtle case a trade checker
+  covers is checked yet.
 - History shows the current branch only; undo and redo take about a second each in the emulator.
 - Without a ROM the art-free screens are text and chips; that is by design.
 
