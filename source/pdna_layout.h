@@ -1584,8 +1584,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* Re-key duplicate follow-up (RE-KEY, decision 8e) -- reuses the reroll guard's own
  * wording family (PDNA_XFER_REKEY_*) but scoped to this screen's own action so a
  * caption never has to guess which flow produced it. */
-#define PDNA_XRC_REKEY_DUP_TITLE "ALREADY LINKED"
-#define PDNA_XRC_REKEY_DUP_L1    "A record already exists there."
+#define PDNA_XRC_REKEY_DUP_TITLE "NOT RE-LINKED"                    /* B555-F4: true for another record AND for a read fault while deciding */
+#define PDNA_XRC_REKEY_DUP_L1    "A record already exists there,"
+#define PDNA_XRC_REKEY_DUP_L2    "or the card could not be read."
 
 /* The 12 detail phrases of decision 2's table (SELECT's three-line detail view),
  * indexed by XrcRowKind in pdna_main.c's xrc_detail_line(). Several row kinds
@@ -2002,8 +2003,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * AFTER a verified commit and fails -- the save itself already landed; the OLD
  * record file is kept and logged, never lost. */
 #define PDNA_XFER_REKEY_FAILED_TITLE "LINK NOT UPDATED"
-#define PDNA_XFER_REKEY_FAILED_L1    "Saved. The old sidecar link was kept."
-#define PDNA_XFER_REKEY_FAILED_XL1   "The old sidecar link was kept."   /* the Transfers screen: nothing was saved */
+#define PDNA_XFER_REKEY_FAILED_L1    "Saved. The link move did not finish."
+#define PDNA_XFER_REKEY_FAILED_XL1   "The link move did not finish."   /* B555-F4: also true when only the last delete failed; the Transfers screen: nothing was saved */
 /* A file ALREADY exists at the new key -- two records sharing one PID+OTID would be
  * a DUPLICATE, not a merge (decision 8); refused before anything is written. */
 #define PDNA_XFER_REKEY_DUP_TITLE    "CANNOT RE-LINK"

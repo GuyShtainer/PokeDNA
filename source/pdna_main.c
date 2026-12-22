@@ -12593,13 +12593,15 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     if (taken) {
       failed++;
       snd_error();
-      msg_wait(PDNA_XRC_REKEY_DUP_TITLE, UI_WARN, PDNA_XRC_REKEY_DUP_L1, 0);
+      msg_wait(PDNA_XRC_REKEY_DUP_TITLE, UI_WARN, PDNA_XRC_REKEY_DUP_L1, PDNA_XRC_REKEY_DUP_L2);
       log_line("xfer: reconcile: row %d RE-KEY refused, target already exists", i);
       continue;
     }
     plan.needs_rekey = true; plan.from_transfers = true;
     app_xfer_pid_rekey(&plan);
-    if (f_stat(plan.old_path, &fno) == FR_OK) { failed++; log_line("xfer: reconcile: row %d RE-KEY failed", i); }
+    os = f_stat(plan.old_path, &fno);
+    if (os != FR_NO_FILE && os != FR_NO_PATH) { failed++;   /* B555-F4: only "not there" means moved, a card fault does not */
+      log_line("xfer: reconcile: row %d RE-KEY failed", i); }
     else {
       rekeyed++;
       xrc_rekey_mark_done(file_rekeyed, GB_RECON_MAX_FILES, h->file_idx);

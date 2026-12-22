@@ -675,7 +675,7 @@ def k_rekey_buttons(env, rig, tag: str, idx: int, expect_fail: bool) -> None:
         env.shot(rig, f"{tag}_after_apply", f"{tag}: the only notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"], absent=["LINK NOT UPDATED"])
     elif expect_fail:
         env.shot(rig, f"{tag}_refused", f"{tag}: first notice, app_xfer_pid_rekey refused the move (text for the Transfers screen: no 'Saved.')",
-                 claim=["LINK NOT UPDATED", "old sidecar link was kept"], absent=["Saved"])
+                 claim=["LINK NOT UPDATED", "link move did not finish"], absent=["Saved"])
         rig.key("A", 300); rig.quiet(idle=400, cap=3000000)
         env.shot(rig, f"{tag}_after_apply", f"{tag}: second notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"])
     else:
@@ -791,7 +791,7 @@ def scn_k3(env: "b.Env", args) -> None:
 
 def scn_k5(env: "b.Env", args) -> None:
     """B555: K1's fixture at 2 entries + .01, with the new key's primary already copied (a re-key cut after its first file):
-    the same buttons must finish the move (rekeyed=1, failed=0), not say ALREADY LINKED."""
+    the same buttons must finish the move (rekeyed=1, failed=0), not say NOT RE-LINKED."""
     def build(exe, fx, tpl, new_key, rec, outdir):
         run_fx(exe, "fill", tpl, KA, outdir, 2)
         run_fx(exe, "stale", tpl, KA, outdir, "01", rec)
