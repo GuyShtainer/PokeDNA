@@ -887,11 +887,13 @@ static void real_mon_pins(void) {
 
   /* a Deoxys holds its form's stats (Attack form numbers here), only HP is its own */
   fix_new(&x, 410, 30); em_set_party_flag(&x.e, true);
-  R = check_with_stat(&x, 0x5A, pk_calc_stat(180, 31, 0, 30, 0));
+  R = check_with_stat(&x, 0x5A, pk_calc_stat(180, 0, 0, 30, 0));
   want_absent(&R, STAT_ROW, "party Deoxys L30 with Attack-form stats");
   want_absent(&R, HP_ROW, "party Deoxys L30 with Attack-form stats (HP)");
   R = check_with_stat(&x, 0x58, 1);
   want(&R, HP_ROW, PK2_INVALID, "control: Deoxys with HP byte 1");
+  R = check_with_stat(&x, 0x5A, 999);
+  want(&R, STAT_ROW, PK2_INVALID, "control: Deoxys with Attack 999, above every form");
 
   /* Pokerus: Ruby/Sapphire rolls are real; impossible values stay */
   static const uint8_t pok_ok[] = {0x01, 0x80, 0x81}, pok_bad[] = {0x02, 0x05, 0x14};
@@ -933,7 +935,7 @@ static void real_mon_pins(void) {
   fix_new(&x, two, 20); em_set_ability(&x.e, 0); em_set_metloc(&x.e, 0xFF);
   want_absent(CHK, AB_ROW, "met 0xFF, slot differs from the PID");
   fix_new(&x, two, 20); em_set_ability(&x.e, 0); em_set_metloc(&x.e, 0xFD);
-  want_absent(CHK, AB_ROW, "met 0xFD gift egg, slot differs from the PID");
+  want(CHK, AB_ROW, PK2_SUSPECT, "control: a gift egg takes its slot from the PID");
   uint16_t one = 1;
   while (one < 411 && pk_species_ability(one, 1) != 0) one++;
   fix_new(&x, one, 20); em_set_ability(&x.e, 1); em_set_metgame(&x.e, 15);

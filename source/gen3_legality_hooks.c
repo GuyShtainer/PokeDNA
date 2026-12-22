@@ -186,9 +186,30 @@ uint8_t pk2_line_sources(uint16_t species, uint16_t move) {
     for (int g = 0; g < 3; g++) {
       /* level 0 = "ignore the level window" (learnsets2.h:73-75): C2 wants the
        * level as a number, not as a source bit that has already been judged. */
-      srcs |= (uint8_t)lg2_move_sources((PkGame)g, line[i], move, 0, 0);
+      uint8_t got = (uint8_t)lg2_move_sources((PkGame)g, line[i], move, 0, 0);
+      /* Shedinja splits off in the evolution scene: only Ninjask's level-up moves get across. */
+      if (species == SP_SHEDINJA && line[i] == SP_NINJASK) got &= LG2_SRC_LEVELUP;
+      srcs |= got;
     }
   return srcs;
+}
+
+/* National dex numbers of the species each XD tutor move can be taught to, 0-terminated. */
+static const uint16_t k_xd_selfdestruct[] = { 74,75,76,88,89,90,91,92,93,94,95,100,101,102,103,109,110,143,150,151,185,204,205,208,211,218,219,222,273,274,275,299,316,317,320,321,323,324,337,338,343,344,362,375,376,377,378,379, 0 };
+static const uint16_t k_xd_sky_attack[] = { 16,17,18,21,22,84,85,142,144,145,146,151,163,164,176,177,178,198,225,227,250,276,277,278,279,333,334, 0 };
+static const uint16_t k_xd_nightmare[] = { 12,35,36,39,40,52,53,63,64,65,79,80,92,93,94,96,97,102,103,108,121,122,124,131,137,150,151,163,164,173,174,177,178,190,196,197,198,199,200,203,206,215,228,229,233,234,238,248,249,250,251,280,281,282,284,292,302,315,316,317,327,353,354,355,356,358,359,385,386, 0 };
+
+static bool xd_tutor(uint16_t species, uint16_t move) {
+  const uint16_t* list = move == MV_SELFDESTRUCT ? k_xd_selfdestruct
+                       : move == MV_SKY_ATTACK   ? k_xd_sky_attack
+                       : move == MV_NIGHTMARE    ? k_xd_nightmare : 0;
+  if (!list) return false;
+  uint16_t line[CHAIN_MAX];
+  int n = line_of(species, line);
+  for (; *list; list++)
+    for (int i = 0; i < n; i++)
+      if (pk_national_no(line[i]) == *list) return true;
+  return false;
 }
 
 void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
@@ -239,6 +260,19 @@ void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     char t[PK2_TEXT_LEN];
     Fmt fb;
 
+    /* An XD move tutor teaches three moves no GBA tutor has. When the GBA games cannot explain the
+     * move at this level, that visit can: INFO, and the origin grey (CANNOT TELL). */
+    int xd_need = (srcs == LG2_SRC_LEVELUP) ? pk2_line_min_levelup(m->species, mv) : 0;
+    if (!bred && !templated && (srcs == 0 || srcs == LG2_SRC_EGG || xd_need > (int)f->level) &&
+        xd_tutor(m->species, mv)) {
+      fmt_init(&fb, t, sizeof t);
+      fmt_s(&fb, pk_move_name(mv));
+      fmt_s(&fb, ": only taught in XD");
+      pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
+      pk2_set_origin(R, PK2_ORG_GC, "Has an XD tutor move: not checked");
+      continue;
+    }
+
     /* C3/C4/C5 catch-all — nothing in Gen 3 teaches this move to this line: not
      * level-up, not a TM/HM it is compatible with, not a tutor, not an egg move.
      * SUSPECT, never INVALID: the tables are wide but not omniscient (RS TM/tutor
@@ -254,14 +288,6 @@ void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
         fmt_s(&fb, ": may be an event egg move");
         pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
         pk2_set_origin(R, PK2_ORG_EVENT_EGG, "May be from an event egg");
-        continue;
-      }
-      /* These three moves come only from an XD move tutor, which no GBA table holds: an XD
-       * visit cannot be checked, so the row is INFO and the origin grey (CANNOT TELL). */
-      if (mv == MV_SKY_ATTACK || mv == MV_SELFDESTRUCT || mv == MV_NIGHTMARE) {
-        fmt_s(&fb, ": only taught in XD");
-        pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
-        pk2_set_origin(R, PK2_ORG_GC, "Has an XD tutor move: not checked");
         continue;
       }
       fmt_s(&fb, ": no way to learn it");
@@ -475,7 +501,8 @@ void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * where it is from and ends the check: the wild level window below has nothing to add. */
   if (m->metLocation < MET_SPECIAL_EGG) {
     int kind = line_static_kind(m->metGame, line, nl, m->metLevel, m->metLocation);
-    if (kind > 0) { enc_placed(m, (uint8_t)kind, R); return; }
+    /* The games set the event bit on event-island Pokemon only: any other row + the bit is grey. */
+    if (kind > 0 && (!f->fateful || kind == PK_STATIC_EVENT)) { enc_placed(m, (uint8_t)kind, R); return; }
   }
 
   /* The rest are markers, not places: the fateful bit marks an event distribution (PokeDNA ships
