@@ -258,7 +258,7 @@ def main():
         print(f"{name}: {'ok' if not b else 'FAIL ' + '; '.join(b)}")
         rc |= bool(b)
     muts = [
-        ("arms", "gb_persist UNKNOWN arm: no rollback for transfers", "pdna_gen12.c", "if (xs) gb_rollback();", ""),
+        ("arms", "gb_persist UNKNOWN arm: no rollback for transfers", "pdna_gen12.c", "      if (xs) gb_rollback();", ""),   # 6 spaces: gb_persist_ex's own arm, not the torn helper's
         ("arms", "helper misses xferdown", "pdna_gen12.c", 'strcmp(tag, "xferdown") == 0 || ', ""),
         ("arms", "a new transfer tag not covered", "pdna_gen12.c", 'gb_persist_ex("xferup", &maybe_on_card);', 'gb_persist_ex("xferupx", &maybe_on_card);'),
         ("arms", "main UNKNOWN arm dropped", "pdna_main.c", "case SF_WHERE_UNKNOWN:", "case 77:"),

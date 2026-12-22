@@ -5793,6 +5793,10 @@ void gb_discard_staged(void) {
   app_gb_dirty_clear();
 #else
   uint32_t got = 0;
+  if (!app_second_heal(g_ed->path)) {   /* B559: still torn: read nothing, keep RAM */
+    app_gb_dirty_clear();
+    return;
+  }
   rmbl_pause();
   SfStatus st = sf_read_full(g_ed->path, g_ed->img, g_ed->len, &got);
   rmbl_resume();

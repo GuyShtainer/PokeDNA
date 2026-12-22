@@ -11254,10 +11254,13 @@ static void app_discard_staged(void) {
   ok = flashsave_read(g_save, G3_SAVE_FILE_SIZE);   /* all-or-nothing: false only on a null dst / len > chip size, never a short copy (#319) */
 #else
   uint32_t rsz = 0;
-  rmbl_pause();
-  /* g_save-write-ok: discard: restores the untouched card image over the staged one */
-  ok = sf_read_full(g_path, g_save, G3_SAVE_FILE_SIZE, &rsz) == SF_OK;
-  rmbl_resume();
+  ok = app_second_heal(g_path);                 /* B559: a torn .sav is repaired first; still torn = read nothing, keep RAM */
+  if (ok) {
+    rmbl_pause();
+    /* g_save-write-ok: discard: restores the untouched card image over the staged one */
+    ok = sf_read_full(g_path, g_save, G3_SAVE_FILE_SIZE, &rsz) == SF_OK;
+    rmbl_resume();
+  }
   /* #319: sf_read_full returns SF_OK on a SHORT read (f_read gives FR_OK with br < cap at EOF), and a truncated card file is
    * exactly the world the PARTIAL latch lives in -- the tail of g_save would KEEP the staged bytes while `ok` is true, and the
    * latch-clear below would fire over a chimera (card head + staged tail). The load (view_save) ACCEPTS files shorter than
