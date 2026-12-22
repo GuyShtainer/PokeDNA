@@ -389,7 +389,7 @@ def check_q_legacy_sidecar_pass(text: str) -> list[str]:
     if not body:
         return ["xfer_reconcile_walk() not found in source/pdna_main.c"]
     if not re.search(r"legacy_ok\s*=\s*!xr_migrated\(\)", body) or \
-       not re.search(r"if\s*\(\s*pass\s*==\s*1\s*\)\s*\{\s*if\s*\(\s*!legacy_ok\s*\)\s*break;", body):
+       not re.search(r"if\s*\(\s*pass\s*==\s*1\s*\)\s*\{\s*if\s*\(\s*!legacy_ok\s*\)\s*continue;", body):
         out.append("#418(n): pass 2 over PDNA_SIDECAR_DIR is not gated on !xr_migrated()")
     if "PDNA_SIDECAR_DIR" not in body:
         out.append("#418(n): xfer_reconcile_walk never opens PDNA_SIDECAR_DIR")
@@ -407,7 +407,7 @@ def check_q_legacy_sidecar_pass(text: str) -> list[str]:
         out.append("#418(q): `examined` is reset between passes (the bound must be global across both)")
     # review-zg2 (r): an absent /PokeDNA/xfer must FALL THROUGH to the /sidecar pass (an unmigrated card with only /sidecar),
     # never return early as the pre-#418 walk did.
-    if not re.search(r"if\s*\(\s*f_opendir\(&dir,\s*pass\s*==\s*0\s*\?\s*PDNA_XFER_DIR\s*:\s*PDNA_SIDECAR_DIR\)\s*!=\s*FR_OK\)\s*continue;", body) \
+    if not re.search(r"if\s*\(\s*f_opendir\(&dir,\s*pass\s*==\s*0\s*\?\s*PDNA_XFER_DIR\s*:\s*pass\s*==\s*1\s*\?\s*PDNA_SIDECAR_DIR\s*:\s*XR_MORE_DIR\)\s*!=\s*FR_OK\)\s*continue;", body) \
        or re.search(r"\breturn\b", body):
         out.append("#418(r): an absent xfer dir must fall through to pass 1 (continue), and the walk must not return early")
     # #421: legacy_n++ must be after gbsc_count passes (not before sf_read_full)
@@ -654,13 +654,13 @@ def main() -> int:
         ("(#418 n) ungated pass 2", "const bool legacy_ok = !xr_migrated();", "const bool legacy_ok = true;", "#418(n)"),
         ("(#418 o) drafts allowed in pass 2", "ro_walk && pass == 0,", "ro_walk,", "#418(o)"),
         ("(#418 p) dedupe dropped", "if (dup) continue;", "", "#418(p)"),
-        ("(#418 q) examined reset", "if (pass == 1) { if (!legacy_ok) break; }", "if (pass == 1) { if (!legacy_ok) break; examined = 0; }", "#418(q)"),
-        ("(#418 q2) examined declared per pass", "for (int pass = 0; pass < 2; pass++) {", "for (int pass = 0; pass < 2; pass++) { int examined = 0;", "#418(q)"),
+        ("(#418 q) examined reset", "if (pass == 1) { if (!legacy_ok) continue; }", "if (pass == 1) { if (!legacy_ok) continue; examined = 0; }", "#418(q)"),
+        ("(#418 q2) examined declared per pass", "for (int pass = 0; pass < 3; pass++) {", "for (int pass = 0; pass < 3; pass++) { int examined = 0;", "#418(q)"),
         ("(#418 p2) dedupe loop dead", "for (int k = 0; k < rb->nfiles; k++) if (xrc_name_eq_ci", "for (int k = 0; k < 0; k++) if (xrc_name_eq_ci", "#418(p)"),
         ("(#420) dedupe case-sensitive", "xrc_name_eq_ci(rb->names[k], fi.fname)", "(strcmp(rb->names[k], fi.fname) == 0)", "#418(p)"),
         ("#421 legacy_n++ moved before the read", "    gb_recon_path(rb->path, rb->names[fidx]);\n    uint32_t len = 0;\n    if (sf_read_full(rb->path, rb->sidecar, GBSC_FILE_MAX, &len) != SF_OK) {\n      log_line(\"xfer: reconcile: could not read %s\", rb->path);\n      continue;\n    }\n    int count = gbsc_count(rb->sidecar, len);\n    if (count < 0) {\n      log_line(\"xfer: reconcile: %s fails its own crc, skipped\", rb->path);\n      continue;\n    }\n    if (pass == 1) legacy_n++;", "    if (pass == 1) legacy_n++;\n    gb_recon_path(rb->path, rb->names[fidx]);\n    uint32_t len = 0;\n    if (sf_read_full(rb->path, rb->sidecar, GBSC_FILE_MAX, &len) != SF_OK) {\n      log_line(\"xfer: reconcile: could not read %s\", rb->path);\n      continue;\n    }\n    int count = gbsc_count(rb->sidecar, len);\n    if (count < 0) {\n      log_line(\"xfer: reconcile: %s fails its own crc, skipped\", rb->path);\n      continue;\n    }", "#421"),
         ("(#418 p3) dedupe on the wrong pass", "if (pass == 1) {   /* primary wins", "if (pass == 2) {   /* primary wins", "#418(p)"),
-        ("(#418 r) absent xfer returns", "PDNA_SIDECAR_DIR) != FR_OK) continue;", "PDNA_SIDECAR_DIR) != FR_OK) return;", "#418(r)"),
+        ("(#418 r) absent xfer returns", "XR_MORE_DIR) != FR_OK) continue;", "XR_MORE_DIR) != FR_OK) return;", "#418(r)"),
         ("(#419 W2) walk f_stats the .tmp", "if (xr_path_for_name(rb->path, prim)) continue;", "if (xr_path_for_name(rb->path, fi.fname)) continue;", "W2"),
     ):
         if target not in main_text:

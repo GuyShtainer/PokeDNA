@@ -52,7 +52,7 @@ CORPUS = pdna_paths.roms_dir() / "gb"
 WORK = Path("/nonexistent")                    # set in main(): a private tempfile.mkdtemp, so two lanes (or two runs) never share binaries
 CC = shutil.which("cc")
 
-LIBS = ["xfer_io", "xfer_chain", "xfer_heal", "xfer_rec", "savefile", "gb_sidecar", "gb_session", "gb_edit", "gb_fields",
+LIBS = ["xfer_io", "xfer_chain", "xfer_reconcile", "gen3_clip", "gen12_convert", "xfer_heal", "xfer_rec", "savefile", "gb_sidecar", "gb_session", "gb_edit", "gb_fields",
         "gen1_save", "gen1_write", "gen2_save", "gen2_write", "data_tables", "item_map_g2g3", "item_map_g1g2",
         "gb_item_names", "gen3_to_gb", "bank_cell", "gen3_edit", "gen3_mon", "gen3_box", "gen3_save", "gen3_daycare"]
 FF = ["lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c"]

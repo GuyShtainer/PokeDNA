@@ -41,6 +41,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
   game accepts them (176 cases).
+- No limit on a Game Boy mon's transfer record (emulator): the ninth and later sends are kept in
+  `/PokeDNA/xfer/more/` and listed in Transfers, and Transfers says when more records exist than it shows.
 - This covers everything new in v3.1.0: map lists and their flag toggles, the Game Boy map
   screens, undo mode, status conditions, the glove, the Mirage day finder, the Day-Care growth
   panel, the museum painting fix, Hall of Fame editing, the unified file browser and the

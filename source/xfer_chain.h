@@ -16,10 +16,12 @@
 #include "savefile.h"
 #include "gb_edit.h"      /* GbEditMon (only passed through) */
 #include "xfer_rec.h"      /* XrRestorePick */
+#include "ff.h"            /* DIR / FILINFO (xr_walk_more_files) */
 
 #define XR_CHAIN_MAX     255                /* chunk numbers 1..255: 8 + 255*8 = 2,048 entries per key */
 #define XR_CHAIN_ALL     256                /* xr_chain_find_cell's `upto`: walk to the first absent chunk */
 #define XR_CHUNK_NAME_MAX 24                /* "<16HEX>.NN.pds" + NUL */
+#define XR_MORE_DIR       "/PokeDNA/xfer/more"   /* = PDNA_XFER_DIR "/more" (xfer_chain.c asserts it) */
 
 /* xr_chain_replace / xr_chain_append results (>= 0 is the new entry's index in its file) */
 #define XRC_FULL (-1)                       /* the 2,048-entry wall */
@@ -114,5 +116,18 @@ XrPromote xr_chain_promote(uint64_t key, unsigned n, int idx, uint8_t* buf, uint
  * chunk first and the primary last, so a cut leaves one complete chain. A failed copy removes the partial new files again.
  * false = nothing is lost (the old chain, possibly with a few leftover old files after a cut during the unlinks, stays). */
 bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t cap);
+
+/* B549: after a walk stopped on a bound with `dir` (the pass-`pass` listing) still open, is there ANOTHER file the walk would
+ * have listed? Reads the rest of `dir`, then opens each later pass in the walk's order (pass 1 = the legacy sidecar dir only
+ * when legacy_ok; pass 2 = more/). true at the first admissible file: a .pds name (pass 0/1; pass 1 not when its xfer twin
+ * exists) or a chunk name (pass 2). Drafts and junk never count. false when every dir ends first. After `budget` entries
+ * read with no verdict it returns true ("may be more"). `fi` is the walk's FILINFO; `dir` is left open for the caller. */
+bool xr_walk_more_files(DIR* dir, FILINFO* fi, int pass, bool legacy_ok, int budget);
+
+/* RE-KEY routing: the chain primary a ledger path belongs to. A chunk path (more/<K>.NN.pds) maps to the primary
+ * xr_chunk_path(key, 0), or false when no primary file is there. Any other path is copied unchanged (false if too long). */
+bool xr_chain_primary_of(char out[GBSC_PATH_MAX], const char* path);
+/* true when `key` has a primary file; a chunk chain without one gets an empty primary put back (false: not surely absent / write failed) */
+bool xr_chain_primary_ensure(uint64_t key);
 
 #endif

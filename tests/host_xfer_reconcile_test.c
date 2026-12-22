@@ -525,6 +525,14 @@ static void test_nameeq1(void) {
 }
 
 /* ==== ADMIT-1 / ACCEPT-1 (BACKLOG #419) ================================================ */
+/* FOOT-T (B549): the footer is files_beyond OR rows_dropped. Mutation H8 (ignore rows_dropped) fails row 3. */
+static void test_foot(void) {
+  CHECK(!xrc_footer_needed(false, false), "FOOT-T: neither -> no footer");
+  CHECK(xrc_footer_needed(true, false), "FOOT-T: files_beyond -> footer");
+  CHECK(xrc_footer_needed(false, true), "FOOT-T: rows_dropped -> footer");
+  CHECK(xrc_footer_needed(true, true), "FOOT-T: both -> footer");
+}
+
 static void test_admit1(void) {
   printf("== #419: xrc_walk_admit / xrc_draft_accept ==\n");
   uint64_t k = 0; char prim[21];
@@ -868,6 +876,7 @@ int main(int argc, char** argv) {
   test_draft_name();
   test_nameeq1();
   test_admit1();
+  test_foot();
   test_rebuild1();
   test_inbank1();
   test_promote1();

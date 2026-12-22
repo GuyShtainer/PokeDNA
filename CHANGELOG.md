@@ -5,6 +5,7 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 ## Unreleased
 
 - **Known limit: a save already stuck by an older version is not repaired in one visit.** If the event is clear and its person (the guide or Giovanni) is hidden, un-beating the row in the same visit as beating it offers nothing and leaves the save stuck. Beat the row, leave the lists, come back and un-beat it with "A all" to repair it.
+- Records past a Game Boy mon's eighth transfer now live in `/PokeDNA/xfer/more/`; older PokeDNA builds keep them but do not show them. Transfers shows "More records not shown." only when records are really left out.
 
 ## v3.1.1 — Game Boy screens fix for builds with a fused ROM (2026-12-21)
 
