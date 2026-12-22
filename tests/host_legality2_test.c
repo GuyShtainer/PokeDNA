@@ -497,8 +497,10 @@ static void negatives(void) {
   want(CHK, "Pokerus days but no strain", PK2_INVALID, "pokerus w/o strain");
   fix_new(&x, 1, 5); x.e.sub[3][0] = 0x14;                /* strain 1 -> max 2 days, has 4 */
   want(CHK, "Pokerus days above the strain max", PK2_INVALID, "pokerus day cap");
-  fix_new(&x, 1, 5); x.e.sub[3][0] = 0x81;                /* strain 8 is never rolled */
-  want(CHK, "Pokerus strain 8 cannot be rolled", PK2_SUSPECT, "pokerus strain 8");
+  fix_new(&x, 1, 5); x.e.sub[3][0] = 0x81;                /* strain 8: Ruby/Sapphire roll it */
+  want_absent(CHK, "Pokerus days above the strain max", "Ruby/Sapphire strain 8");
+  fix_new(&x, 1, 5); x.e.sub[3][0] = 0x01;                /* Ruby/Sapphire roll with a low nibble only */
+  want_absent(CHK, "Pokerus days but no strain", "Ruby/Sapphire 0x01");
   fix_new(&x, 1, 5); x.e.sub[3][0] = 0x23;                /* strain 2, 3 days = the max */
   want_absent(CHK, "Pokerus days above the strain max", "legal pokerus");
   fix_new(&x, 1, 5); x.e.sub[3][0] = 0x20;                /* cured: strain kept, 0 days */
@@ -830,6 +832,106 @@ static void picker_pins(void) {
   CHECK(g3_place_in_game(0x3A, G3_PGAME_EMERALD) && g3_place_in_game(0xBD, G3_PGAME_FRLG), "Battle Frontier / Liptoo still offered");
 }
 
+/* ---- B560 fix: real records the checker used to accuse ---------------------- */
+
+/* A party record's stored stats are behind its EVs until the next level-up: build at 0 Speed EVs,
+ * add 8, then put the old Speed back. Stat words: Max HP 0x58, Atk 0x5A, Def 0x5C, Spe 0x5E. */
+static uint16_t rec16(const Fix* x, int off) { return (uint16_t)(x->rec[off] | (x->rec[off + 1] << 8)); }
+
+static Pk2Report check_with_stat(Fix* x, int off, uint16_t v) {
+  memset(x->rec, 0, sizeof x->rec);
+  gen3_edit_commit(&x->e, x->rec);
+  x->rec[off] = (uint8_t)v; x->rec[off + 1] = (uint8_t)(v >> 8);
+  Pk2Report R;
+  pk_decode_mon(x->rec, x->e.is_party, &x->m);
+  pk_resolve(&x->m);
+  pk_check_legality2(&x->m, &R);
+  return R;
+}
+
+#define STAT_ROW "A stat does not match the formula"
+#define HP_ROW   "Max HP does not match the stat formula"
+#define AB_ROW   "Ability slot does not match the PID"
+#define ONE_ROW  "2nd ability but species has one"
+#define EGGML    "Egg met level is not 0"
+#define JPNAME   "Name too long for a JP-language mon"
+
+static void real_mon_pins(void) {
+  Fix x; Pk2Report R;
+
+  /* stats lag behind the EVs */
+  fix_new(&x, 1, 50); em_set_party_flag(&x.e, true);
+  (void)fix_check(&x);
+  uint16_t old_spe = rec16(&x, 0x5E);
+  em_set_ev(&x.e, PK_SPE, 8);
+  (void)fix_check(&x);
+  uint16_t new_spe = rec16(&x, 0x5E);
+  CHECK(new_spe > old_spe, "fixture: 8 Speed EVs raise the Speed stat");
+  R = check_with_stat(&x, 0x5E, old_spe);
+  want_absent(&R, STAT_ROW, "party L50 that earned 8 Speed EVs and has not levelled");
+  want_absent(&R, HP_ROW, "party L50 that earned 8 Speed EVs and has not levelled (HP)");
+  R = check_with_stat(&x, 0x5A, 1);
+  want(&R, STAT_ROW, PK2_INVALID, "control: Attack byte 1");
+  R = check_with_stat(&x, 0x5E, (uint16_t)(new_spe + 1));
+  want(&R, STAT_ROW, PK2_INVALID, "control: Speed above the current-EVs value");
+
+  /* a Deoxys holds its form's stats (Attack form numbers here), only HP is its own */
+  fix_new(&x, 410, 30); em_set_party_flag(&x.e, true);
+  R = check_with_stat(&x, 0x5A, pk_calc_stat(180, 31, 0, 30, 0));
+  want_absent(&R, STAT_ROW, "party Deoxys L30 with Attack-form stats");
+  want_absent(&R, HP_ROW, "party Deoxys L30 with Attack-form stats (HP)");
+  R = check_with_stat(&x, 0x58, 1);
+  want(&R, HP_ROW, PK2_INVALID, "control: Deoxys with HP byte 1");
+
+  /* Pokerus: Ruby/Sapphire rolls are real; impossible values stay */
+  static const uint8_t pok_ok[] = {0x01, 0x80, 0x81}, pok_bad[] = {0x02, 0x05, 0x14};
+  for (int i = 0; i < 3; i++) {
+    fix_new(&x, 1, 5); x.e.sub[3][0] = pok_ok[i];
+    R = fix_check(&x);
+    for (int r = 0; r < R.n; r++) CHECK(!strstr(R.row[r].text, "Pokerus"), "Pokerus 0x01/0x80/0x81: no Pokerus row");
+    fix_new(&x, 1, 5); x.e.sub[3][0] = pok_bad[i];
+    R = fix_check(&x);
+    bool bad = false;
+    for (int r = 0; r < R.n; r++) if (strstr(R.row[r].text, "Pokerus") && R.row[r].sev == PK2_INVALID) bad = true;
+    CHECK(bad, "control: Pokerus 0x02/0x05/0x14 stays INVALID");
+  }
+
+  /* an unhatched event egg: met level 5 at the fateful place */
+  #define EVENT_EGG(loc) do { fix_new(&x, 1, 5); em_set_egg(&x.e, true); em_set_metlevel(&x.e, 5); \
+      em_set_metloc(&x.e, (loc)); x.e.raw[0x12] = 1; } while (0)
+  EVENT_EGG(0xFF);
+  want_absent(CHK, EGGML, "event egg, event bit off, met 0xFF, met level 5");
+  EVENT_EGG(0x15);
+  want(CHK, EGGML, PK2_INVALID, "control: the same egg met 0x15");
+  EVENT_EGG(0x15); x.e.sub[3][11] = 0x80;
+  want_absent(CHK, EGGML, "an egg with the event bit, met level 5");
+
+  /* a Japanese egg of a trainer with a 7 letter name */
+  fix_new(&x, 1, 5); em_set_egg(&x.e, true); em_set_metlevel(&x.e, 0); x.e.raw[0x12] = 1;
+  for (int i = 0; i < 7; i++) x.e.raw[0x14 + i] = (uint8_t)(0xBB + i);
+  want_absent(CHK, JPNAME, "Japanese egg, trainer name of 7 letters");
+  em_set_egg(&x.e, false);
+  want(CHK, JPNAME, PK2_SUSPECT, "control: the same record hatched");
+
+  /* ability slot: species 1 has one ability; find a two-ability species by the table */
+  uint16_t two = 1;
+  while (two < 411 && !(pk_species_ability(two, 1) != 0 && pk_species_ability(two, 1) != pk_species_ability(two, 0))) two++;
+  fix_new(&x, two, 20); em_set_ability(&x.e, 0);         /* PID 0x1234ABCD is odd: slot 0 disagrees */
+  want(CHK, AB_ROW, PK2_SUSPECT, "control: ordinary two-ability mon, slot differs from the PID");
+  fix_new(&x, two, 20); em_set_ability(&x.e, 0); x.e.sub[3][11] = 0x80;
+  want_absent(CHK, AB_ROW, "event Pokemon whose slot differs from the PID");
+  fix_new(&x, two, 20); em_set_ability(&x.e, 0); em_set_metloc(&x.e, 0xFF);
+  want_absent(CHK, AB_ROW, "met 0xFF, slot differs from the PID");
+  fix_new(&x, two, 20); em_set_ability(&x.e, 0); em_set_metloc(&x.e, 0xFD);
+  want_absent(CHK, AB_ROW, "met 0xFD gift egg, slot differs from the PID");
+  uint16_t one = 1;
+  while (one < 411 && pk_species_ability(one, 1) != 0) one++;
+  fix_new(&x, one, 20); em_set_ability(&x.e, 1); em_set_metgame(&x.e, 15);
+  want(CHK, ONE_ROW, PK2_INFO, "GameCube mon, one ability, slot bit set");
+  fix_new(&x, one, 20); em_set_ability(&x.e, 1);
+  want(CHK, ONE_ROW, PK2_INVALID, "control: the same on a GBA origin");
+}
+
 /* ---- main ----------------------------------------------------------------- */
 
 int main(int argc, char** argv) {
@@ -871,6 +973,8 @@ int main(int argc, char** argv) {
   picker_pins();
   printf("\n== B560 D / T10: small rules ==\n");
   d_pins();
+  printf("\n== B560 fix: real Pokemon are not accused ==\n");
+  real_mon_pins();
   printf("\n== F7: create-a-mon warning predicate ==\n");
   create_warn_pins();
   for (int i = 0; i < g_ntally; i++) {
