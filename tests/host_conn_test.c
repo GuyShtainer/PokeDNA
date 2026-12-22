@@ -1,3 +1,5 @@
+// RUN_HOST_TESTS: WANTS_ROM_ARGV
+// cc -std=c11 -Wall -Wextra -I source tests/host_conn_test.c source/rom_map.c -o /tmp/hb561_conn
 /*
  * Host test for the map-connection geometry and warp-destination resolution added for the
  * stitching / enter-exit feature.

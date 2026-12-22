@@ -230,7 +230,11 @@ def job_c(s, tmpdir, saves, roms):
     name = src.stem
     cmd = cc_line_for(src)
     if not cmd:
-        return name, "skip", "SKIP (no cc line in its header)"
+        # B561: this used to be a quiet SKIP, and nine tests sat unrun for months. A test file the runner cannot build is
+        # a FAIL; only a missing fixture (ROM/save) is a legitimate skip, and the test itself reports that.
+        return name, "fail", (f"FAILED (no usable build line)\n      {src} has no `cc -std=c11 ... tests/{src.name} ...` "
+                              f"line in its first 24 header lines, so the runner cannot build it.\n"
+                              f"      Add one (see host_gift_test.c); a test the runner cannot build is never run.")
 
     binpath = os.path.join(tmpdir, f"pdna_{name}")
     cmd = re.sub(r"-o\s+\S+", f"-o {binpath}", cmd)

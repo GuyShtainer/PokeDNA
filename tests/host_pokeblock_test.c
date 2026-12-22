@@ -1,3 +1,4 @@
+// cc -std=c11 -Wall -Wextra -I source tests/host_pokeblock_test.c source/gen3_pokeblock.c source/gen3_save.c -o /tmp/hb561_pokeblock
 /* Host test for the Pokéblock case core. The synthetic round-trip always runs; the
  * real-save sanity check runs only when a local Emerald .sav is present (portable). */
 #include <stdio.h>

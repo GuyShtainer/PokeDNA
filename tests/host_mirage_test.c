@@ -1,3 +1,4 @@
+// cc -std=c11 -Wall -Wextra -I source tests/host_mirage_test.c source/gen3_mirage.c source/gen3_save.c -o /tmp/hb561_mirage
 /* Mirage Island: the LCG pre-image, the party scan, and the days-owed maths, against Guy's
  * own Emerald/Ruby/Sapphire saves.
  * Build + run (repo root):
@@ -68,9 +69,17 @@ int main(int argc, char** argv) {
   { int fixed = 0; for (uint32_t t = 0; t < 200000u; t++) if (1103515245u * t + 12345u == t) fixed++;
     CHECK(fixed == 0, "LCG has no fixed point in the sampled range"); }
 
-  if (argc > 1) one(argv[1], PK_EMERALD, "Emerald");
-  if (argc > 2) one(argv[2], PK_RS,      "Ruby");
-  if (argc > 3) one(argv[3], PK_RS,      "Sapphire");
+  /* The runner hands every save it has (Emerald, FireRed, LeafGreen, Ruby, Sapphire), so the game comes from the file
+   * name, not the argument position; a name that is not an Emerald/Ruby/Sapphire save (Mirage Island is RSE only) is
+   * left out. B561: the old positional form fed FireRed/LeafGreen in as "Ruby"/"Sapphire" and failed 4 checks. */
+  int ran = 0;
+  for (int i = 1; i < argc; i++) {
+    const char* b = strrchr(argv[i], '/'); b = b ? b + 1 : argv[i];
+    if (strstr(b, "Emerald") || strstr(b, "EMER"))     { one(argv[i], PK_EMERALD, "Emerald"); ran++; }
+    else if (strstr(b, "Ruby") || strstr(b, "RUBY"))   { one(argv[i], PK_RS,      "Ruby");    ran++; }
+    else if (strstr(b, "Sapphire") || strstr(b, "SAPP")) { one(argv[i], PK_RS,    "Sapphire"); ran++; }
+  }
+  if (argc > 1 && !ran) printf("SKIP (no Emerald/Ruby/Sapphire save among the arguments)\n");
   printf(fails ? "\n%d FAILURES\n" : "\nOK: host_mirage_test (0 failures)\n", fails);
   return fails ? 1 : 0;
 }

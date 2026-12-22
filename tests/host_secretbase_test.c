@@ -1,3 +1,4 @@
+// cc -std=c11 -Wall -Wextra -I source tests/host_secretbase_test.c source/gen3_secretbase.c source/gen3_save.c -o /tmp/hb561_secretbase
 /*
  * Host test for the pure Secret-Base parser (gen3_secretbase.c). Runs on the PC:
  *   cc -I../source host_secretbase_test.c ../source/gen3_secretbase.c ../source/gen3_save.c -o /tmp/sbt && /tmp/sbt
