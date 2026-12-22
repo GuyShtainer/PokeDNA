@@ -528,3 +528,73 @@ SfSecond sf_second_check(const char* path, uint32_t len) {
   return r;
 }
 
+/* ---- sf_second_repair ------------------------------------------------------------------------------ */
+static SfStatus repair_locked(const char* path) {
+  SsPlan pl;
+  Run r = {0};
+  SfStatus st = rec_load(path, &pl);
+  if (st != SF_OK) return st;
+  if (pl.nop == 0) return SF_ERR_PARSE;
+  if (!copy_open(path, &pl, 0, &r.srclen)) return SF_ERR_VERIFY;   /* never write from a copy that is not the record's */
+  r.pl = &pl; r.path = path; r.repair = true;
+  st = sav_ready(&r);
+  if (st == SF_OK) st = run_pass(&r);
+  (void)f_close(&s_fil[1]);
+  if (st == SF_OK) return SF_OK;
+  return r.wrote ? SF_ERR_TORN : st;
+}
+
+SfStatus sf_second_repair(const char* path) {
+  if (!path) return SF_ERR_LAYOUT;
+  SF_FIL_ACQUIRE("sf_second_repair");
+  SfStatus st = repair_locked(path);
+  SF_FIL_RELEASE();
+  log_line("second: repair: %s", sf_status_str(st));
+  return st;
+}
+
+/* ---- sf_second_restore ----------------------------------------------------------------------------- */
+/* The copy into buf, checked against the record. */
+static SfStatus restore_load(const char* path, uint8_t* buf, uint32_t cap, uint32_t* len) {
+  SsPlan pl;
+  SfStatus st = rec_load(path, &pl);
+  if (st != SF_OK) return st;
+  if (!copy_open(path, &pl, 0, len)) return SF_ERR_VERIFY;
+  if (*len > cap) st = SF_ERR_SIZE;
+  else if (!rd_at(&s_fil[1], 0, buf, *len)) st = SF_ERR_READ;
+  else if (jrn_crc32_update(0, buf, pl.len) != ss_rec_imgcrc(s_bufb)) st = SF_ERR_VERIFY;
+  (void)f_close(&s_fil[1]);
+  return st;
+}
+
+/* Every differing piece of a long-enough .sav written from buf, then read back. SF_ERR_SIZE: absent or shorter. */
+static SfStatus restore_put(const char* path, const uint8_t* buf, uint32_t len) {
+  SfStatus st = sf_alias_heal(path, path);
+  if (st != SF_OK) return st;
+  uint32_t have = 0;
+  st = size_of(path, &have);
+  if (st != SF_OK) return st;
+  if (have < len) return SF_ERR_SIZE;
+  FIL* f = &s_fil[0];
+  if (f_open(f, path, FA_READ | FA_WRITE) != FR_OK) return SF_ERR_OPEN;
+  st = copy_walk(f, buf, len, (uint32_t)sizeof s_cmp, true);
+  if (f_close(f) != FR_OK && st == SF_OK) st = SF_ERR_WRITE;
+  if (st != SF_OK) return st;
+  if (f_open(f, path, FA_READ) != FR_OK) return SF_ERR_OPEN;
+  st = copy_walk(f, buf, len, (uint32_t)sizeof s_cmp, false);
+  (void)f_close(f);
+  return st;
+}
+
+SfStatus sf_second_restore(const char* path, uint8_t* buf, uint32_t cap) {
+  if (!path || !buf) return SF_ERR_LAYOUT;
+  SF_FIL_ACQUIRE("sf_second_restore");
+  uint32_t len = 0;
+  SfStatus st = restore_load(path, buf, cap, &len);
+  bool loaded = st == SF_OK;
+  if (loaded) st = restore_put(path, buf, len);
+  SF_FIL_RELEASE();
+  if (loaded && st == SF_ERR_SIZE) st = sf_write_verified(path, buf, len);   /* absent or shorter .sav */
+  log_line("second: restore: %s", sf_status_str(st));
+  return st;
+}
