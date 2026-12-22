@@ -28,8 +28,12 @@ if "int ncells" not in sw.split("{")[0]: fails.append("sweep_screen has no ncell
 if not re.search(r"for \(int s = 0; s < ncells; s\+\+\)", sw): fails.append("sweep_screen: the cell loop is not bounded by ncells")
 for bad in ("BOX_SLOTS",):
     if re.search(r"\b%s\b" % bad, re.sub(r"SwHit hit\[BOX_SLOTS\];", "", sw)): fails.append("sweep_screen still mentions " + bad)
-for want in ('"Checking %d of %d...", s + 1, ncells', "(s + 1) * 176 / ncells", '"%d of %d flagged", nhit, ncells', '"All %d cells passed the fast checks.", ncells'):
+for want in ('"Checking %d of %d...", s + 1, ncells', "(s + 1) * 176 / ncells", '"%d of %d flagged", nhit, ncells', '"%d checked, all passed the fast checks.", nchecked'):
     if want not in sw: fails.append("sweep_screen: missing " + want)
+# B560: the sweep counts CANNOT TELL, and a sweep that opens another Pokemon drops the old pick.
+if "== pk2_grade_rank(PK2_CANNOT_TELL)) ncant++" not in sw: fails.append("sweep_screen: CANNOT TELL cells are not counted")
+opens = leg[leg.find("sweep_screen(block, box"):]
+if "picked = false;" not in opens[:600]: fails.append("the sweep opens another Pokemon but keeps the old pick")
 hf = func(leg, "static void help_screen(")
 if "int ncells" not in hf.split("{")[0] or "R sweeps all %d cells of this box" not in hf or "ncells);" not in hf: fails.append("help_screen does not print ncells")
 # 1b. B560 A2: a native Game Boy cell in a Bank box is skipped BEFORE the Gen-3 decode (call order pinned)

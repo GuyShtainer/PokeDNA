@@ -392,6 +392,7 @@ int main(void) {
    * are bounded by want_origin_fits in host_legality_hooks_test.c: 40 bytes, 232 px) */
   PF("Some checks are missing in this build", 4, 232);
   PF("PokeDNA does not know this origin", 4, 232);
+  PF("Has an XD tutor move: not checked", 4, 232);
 
   printf("\n== legality report: category headers + rows ==\n");
   /* pk2_cat_name() drawn with ui_text at x=4; the divider rule starts after it. */
@@ -407,6 +408,7 @@ int main(void) {
   PF("You say: GameCube bonus disc (not proven)", 14, 218);
   /* the PIDIV-fallback rows this screen appends itself (worst case of each shape) */
   PF("RNG: no method makes this PID+IVs", 14, 218);
+  PF("SELFDESTRUCT: only taught in XD", 14, 218);
   PF("RNG: Method 4 (Unown), seed 89ABCDEF", 14, 218);
   /* widest of pk_pidiv_exempt_name()'s eight strings; the "seed" line above is the
    * widest of pk_pidiv_method_name()'s seven */
@@ -415,7 +417,6 @@ int main(void) {
    * chars and they render HERE, so their fit is this screen's problem */
   PF("Ability slot does not match the PID", 14, 218);
   PF("Name too long for a JP-language mon", 14, 218);
-  PF("Pokerus strain 8 cannot be rolled", 14, 218);
   PF("Mew/Deoxys lacks the event flag", 14, 218);
   /* E6 met-place wording (F5): the legality row budget and the 184 px message budget */
   PF("Its game has no such place.", 14, 218);  PF("Its game has no such place.", 14, 184);
@@ -448,7 +449,8 @@ int main(void) {
   PF("x30", 234 - 18, 18);
   /* empty-box state, drawn at x=8 */
   P("Nothing questionable in this box.", 8);
-  P("All 30 cells passed the fast checks.", 8);
+  P("30 checked, all passed the fast checks.", 8);
+  P("No Gen 3 Pokemon in this box.", 8);
   P("30 cannot tell. Open one to see why.", 8);
   P("The RNG check runs when you open one.", 8);
   P("Worst first. Only flagged cells listed.", 4);
