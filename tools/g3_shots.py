@@ -298,28 +298,31 @@ def run_b218_gender_glyph(core_mod, image_mod, rom: Path, out_dir: Path) -> Sess
     p01 = s.shot("01_picker_nidoran", "#222 FIXED (was #218's own BEFORE-evidence frame on "
                                  "this picker header): the species picker cursor on NIDORAN "
                                  "(F), national #029 -- the header (pdna_pick.c's hdr, drawn "
-                                 "by ui_text/tte) now shows \"NIDORAN?\" (one safe '?' glyph "
-                                 "for the 3-byte gender sign, source/ui.c's central "
-                                 "ui_ascii_bound), not the out-of-bounds garbage cell this "
+                                 "by ui_text/tte) now shows \"NIDORAN\" plus the female sign (B561-L4: "
+                                 "our own glyph 129 plotted into the cell ui_ascii_bound "
+                                 "keeps for the 3-byte sign), not the out-of-bounds garbage cell this "
                                  "same frame used to show before BACKLOG #222's fix landed",
-           claim=["NIDORAN?"])
+           claim=["NIDORAN"])
     # DISCRIMINATING pin, same idea as b218_02's sys8 check below: the header is drawn by
-    # ui_text (sys8/tte), so proportional=False must find the LITERAL "NIDORAN?" pixels.
+    # ui_text (sys8/tte), so proportional=False must find "NIDORAN" and, in the next cell, ui_font.c's female
+    # sign (glyph 129) in the same colour (gb_claims.find_sign; the old '?' drawing does not match).
     # An unfixed build reads an out-of-bounds glyph cell there instead -- essentially
     # arbitrary VRAM/font-table bytes, not the real '?' glyph -- so this claim only holds
     # once the bound is actually in the code path that drew this frame.
-    if not gb_claims.find(p01, "NIDORAN?", proportional=False):
-        raise RuntimeError("b218_01/#222: the species picker header does not show the "
-                           "bounded \"NIDORAN?\" -- the central ui_text fix (BACKLOG #222) "
+    if not gb_claims.find_sign(p01, "NIDORAN", 129, proportional=False):
+        raise RuntimeError("b218_01/#222: the species picker header does not show "
+                           "\"NIDORAN\" + the female sign -- the central ui_text fix (BACKLOG #222, B561-L4) "
                            "is not in this build")
 
     s.tap("A", settle=BIG_SETTLE)          # confirm species -> builds the mon, opens the SUMMARY
     p = s.shot("02_summary_fixed", "#218 FIXED: SUMMARY, POKEMON INFO card -- Spec. and Name "
-                                "both render \"NIDORAN?\" (one safe '?' glyph for the 3-byte "
-                                "gender sign, ui_ptext_fit's pnext() bound), no garbage cell "
+                                "both render \"NIDORAN\" + the female sign (glyph 129 of the "
+                                "proportional font, ui_ptext_fit's pnext() bound), no garbage cell "
                                 "anywhere on the card; BEFORE this fix the Spec. row showed "
                                 "\"NIDORAN\" plus an out-of-bounds glyph instead",
-           claim=["NIDORAN?"])
+           claim=["NIDORAN"])
+    if not gb_claims.find_sign(p, "NIDORAN", 129, proportional=True):
+        raise RuntimeError("b218_02: the summary shows no \"NIDORAN\" + female sign (proportional font)")
 
     # DISCRIMINATING pin (a claim that also passes on the unfixed build is not a pin):
     # ui_ptext_fit draws with ui_font; the OLD ui_text path drew with tonc's sys8. A
