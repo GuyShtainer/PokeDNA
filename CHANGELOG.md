@@ -29,8 +29,6 @@ Everything below is emulator-tested, not tested on a cartridge.
 - The box sweep called real Game Boy Pokémon kept in a Bank box ILLEGAL.
 - If the one-time move of your transfer records to their new folder stopped on a card error, a later start could
   run it again and replace newer records with old ones.
-- After moving a Pokémon between games, a card error while removing the old transfer record could show "LINK NOT
-  UPDATED" although the new link had been saved.
 
 ## v3.1.1 — Game Boy screens fix for builds with a fused ROM (2026-12-21)
 
