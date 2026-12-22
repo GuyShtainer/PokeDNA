@@ -135,6 +135,12 @@ void sf_second_clear(const char* path) {
   (void)drop_record(path);
 }
 
+bool sf_second_there(const char* path) {
+  char copy[SF_PATH_MAX];
+  if (!path || !ss_name(path, copy, sizeof copy, ".sav")) return false;
+  return !fr_absent(f_stat(copy, 0));
+}
+
 /* ---- sf_second_save -------------------------------------------------------------------------------- */
 /* Step a: a record of another trainer's save under this path: keep that copy aside. */
 SP_NOINLINE static SfStatus save_keep_other(const char* path, const uint8_t* img, uint32_t len) {

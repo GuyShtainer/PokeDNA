@@ -43,5 +43,7 @@ SfStatus sf_second_restore(const char* path, uint8_t* buf, uint32_t cap);
 SfStatus sf_second_keep(const char* path);
 /* Remove the copy, the record and the kept copy. */
 void sf_second_clear(const char* path);
+/* Is a second copy on the card? Only "no such file" counts as no: after a card error it may still be there. */
+bool sf_second_there(const char* path);
 
 #endif /* SAVE_PLACE_H */

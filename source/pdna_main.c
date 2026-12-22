@@ -668,8 +668,9 @@ static int has_sav_ext(const char* n) {
  * ext_matches() -- the .sav kind keeps has_sav_ext's looser "contains" rule (backups
  * included) unchanged, so A5's byte-for-byte .sav behaviour never routes through here. */
 static bool spec_ext_match(const BrowseSpec* spec, const char* name) {
-  if (spec->match_mode == BR_MATCH_SAV) return has_sav_ext(name) != 0;
   int l = (int)strlen(name);
+  if (spec->match_mode == BR_MATCH_SAV)   /* B565: a second copy's record ("x.sav.<hash>.rec") is no save */
+    return has_sav_ext(name) && !(l > 4 && !strcasecmp(name + l - 4, ".rec"));
   for (int e = 0; spec->exts[e]; e++) {
     int el = (int)strlen(spec->exts[e]);
     if (l <= el) continue;
@@ -1136,6 +1137,16 @@ typedef struct {
   uint32_t gen;
 } BrowsePaint;
 
+/* B565: every file in the second-copy folder starts alike ("Emerald.sav.cc507..."), so a cut name there keeps its end. */
+static void br_second_name(char* nm, const char* name) {
+  if (strncasecmp(g_cwd, SS_DIR, sizeof(SS_DIR) - 2) != 0 || g_cwd[sizeof(SS_DIR) - 2]) return;
+  if (!strcmp(nm, name)) return;                        /* it was not cut */
+  const char* t = name + strlen(name) - 9;              /* ".kept.sav"; a cut name is longer than 18 bytes */
+  while (((unsigned char)*t & 0xC0u) == 0x80u) t++;     /* never start inside a UTF-8 character */
+  ui_truncate(nm, name, 9);
+  strcat(nm, t);
+}
+
 /* Paint (or repaint) one list row in place. The list's own background is UI_PANEL, not
  * UI_BG -- ui_panel() at (0,11)-(240,115) filled it once in the full path below, so a
  * row erase here must match that fill or it punches a UI_BG rectangle into the panel.
@@ -1162,6 +1173,7 @@ static void br_row_paint(const BrowseEntry* ents, int idx, int i, bool sel) {
     ui_text_sel(3, y, UI_SCR_W - 6, sel, UI_DIRCLR, row);
   } else {
     ui_truncate(nm, e->name, 18);
+    br_second_name(nm, e->name);
     human_size(e->size, sz);
     siprintf(row, "%-18s %8s", nm, sz);
     ui_text_sel(3, y, UI_SCR_W - 6, sel, UI_SAVECLR, row);
@@ -4416,6 +4428,24 @@ static bool dup_name(const char* name, char* out, int cap) {
   return false;
 }
 
+/* B565: is this save's second copy on the card? And the CLEARED message, which says what became of that copy. */
+static bool backups_copy_there(const char* path) {
+#ifndef PDNA_DELTA
+  return sf_second_there(path);
+#else
+  (void)path;
+  return false;
+#endif
+}
+
+static void __attribute__((noinline)) backups_cleared_note(const char* path, int rm, bool had) {
+  char m[44];
+  siprintf(m, "%d backup(s) removed.", rm);
+  const char* l2 = backups_copy_there(path) ? PDNA_OLDSLOT_L2 : had ? PDNA_CLEARED_COPY : 0;
+  snd_ok();
+  msg_wait("CLEARED", UI_OK, m, l2);
+}
+
 /* Per-file SD ops menu (duplicate / rename / delete backups). All writes are
  * Omega-only and go through the verified copy / rename. Returns true if the
  * directory contents changed (caller re-scans). */
@@ -4490,8 +4520,7 @@ static bool file_actions(const BrowseEntry* e) {
         if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }
         if (app_confirm("Delete ALL backups?", "Deletes its .bak files.")) {
           int rm = sf_clear_backups(src);
-          char m[40]; siprintf(m, "%d backup(s) removed.", rm);
-          snd_ok(); msg_wait("CLEARED", UI_OK, m, 0);
+          backups_cleared_note(src, rm, false);
           if (rm > 0) changed = true;
         }
       }
@@ -10405,13 +10434,13 @@ static void pdna_settings(void) {
         if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }
         if (app_confirm("Delete ALL backups?", "For the loaded save only.")) {
           rmbl_pause();
+          const bool had = backups_copy_there(g_path);
           int rm = sf_clear_backups(g_path);
 #ifndef PDNA_DELTA
           if (g_second_flags & SECOND_WHOLE) sf_second_clear(g_path);   /* B559: else the copy may be the only whole save */
 #endif
           rmbl_resume();
-          char m[44]; siprintf(m, "%d backup(s) removed.", rm);
-          snd_ok(); msg_wait("CLEARED", UI_OK, m, 0);
+          backups_cleared_note(g_path, rm, had);
         }
       } else { cfg_save(); return; }   /* S_CLOSE -- #309: B already persisted; Close used to leave a changed
                                         * History size / anim / yard / backup mode unsaved until something else wrote config.cfg */

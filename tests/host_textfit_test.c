@@ -775,6 +775,7 @@ int main(void) {
   PF(PDNA_NOFIX_L2, 28, 184);
   PF(PDNA_OLDSLOT_L1, 28, 184);
   PF(PDNA_OLDSLOT_L2, 28, 184);
+  PF(PDNA_CLEARED_COPY, 28, 184);
   PF(PDNA_USECOPY_TITLE, 28, 184);
   chkv("PDNA_USECOPY_L1 wraps to <= 2 lines (app_confirm's own cap)", wrap_lines(PDNA_USECOPY_L1, 184), 2);
   chk("text", 20, 208, (int)strlen(PDNA_SECOND_WHY) * SYS8_W, PDNA_SECOND_WHY);

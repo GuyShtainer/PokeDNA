@@ -497,7 +497,9 @@ def t17(r: Run) -> None:
                     and p.count("/") >= 3})
     r.keys("DOWN*" + str(names.index("second")) + ",A" if names.index("second") else "A")
     r.shot("second_folder", "/PokeDNA/second opened in the save picker")
-    mine = sorted((p.rsplit("/", 1)[1] for p in Card(img.read_bytes()).files if p.startswith(SECOND)), key=str.lower)
+    r.check(r.shows("Emerald.~.kept.sav"), "the kept copy's row shows the end of its name")
+    mine = sorted((p.rsplit("/", 1)[1] for p in Card(img.read_bytes()).files if p.startswith(SECOND)
+                   and not p.endswith(".rec")), key=str.lower)          # B565: the list leaves the records out
     down = [i for i, n in enumerate(mine) if n.endswith(".sav") and not n.endswith(".kept.sav")][0]
     r.keys(f"DOWN*{down},A" if down else "A")
     r.shot("second_opened", "the second copy opened from its folder")
@@ -535,6 +537,8 @@ def t17(r: Run) -> None:
         r.keys("A")
         r.shot(f"{stem}_done", f"{stem}: after A")
         r.check(r.shows("CLEARED", "removed."), f"{stem}: CLEARED is shown")
+        r.check(r.shows("PokeDNA's copy is kept." if flips else "PokeDNA's copy too."),
+                f"{stem}: the message says what became of the second copy")
         c = r.card()
         r.check(c.read("/Emerald.sav") == sav0, f"{stem}: .sav is unchanged")
         if flips:

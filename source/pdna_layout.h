@@ -980,6 +980,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_OLDSLOT_L2               "PokeDNA's copy is kept."
 #define PDNA_USECOPY_TITLE            "DAMAGED SAVE"
 #define PDNA_USECOPY_L1               "Nothing in this save loads. Use PokeDNA's last copy?"
+#define PDNA_CLEARED_COPY             "PokeDNA's copy too."      /* under "N backup(s) removed."; a copy that stays: PDNA_OLDSLOT_L2 */
 #define PDNA_SECOND_WHY               "Copy it over your .sav"
 #define PDNA_SECOND_FOOT              "Copy over your .sav  B back"
 
