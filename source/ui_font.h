@@ -34,7 +34,7 @@ extern const unsigned char ui_font_w[98];
  * (ui_font_w[i]) already bundles its ink width plus a 1 px inter-glyph gap. At delta=1,
  * advance-1 >= ink_width for all 98 glyphs with zero exceptions (worst case, '!', has
  * exactly 0 px of margin -- glyphs may end up TOUCHING but never overlapping). At
- * delta=2, 95 of the 98 glyphs go negative (margin -1), meaning the next glyph's ink
+ * delta=2, 93 of the original 96 glyphs go negative (margin -1), meaning the next glyph's ink
  * starts one pixel inside the previous glyph's own ink -- genuine overlap, not tight
  * kerning. Touching is a legitimate stylistic choice; overlap is corruption of the
  * rendered text and must never ship again.
