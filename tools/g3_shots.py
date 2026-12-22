@@ -272,29 +272,24 @@ def run_b218_gender_glyph(core_mod, image_mod, rom: Path, out_dir: Path) -> Sess
     shot is parity, not new behaviour: the gender sign now renders as one safe '?'
     glyph on every row, no garbage cell anywhere on the card.
 
-    Nav: box screen -> R x7 (lands on the 20/30-occupied box the corpus save
-    happens to have at that position) -> DOWN x3, RIGHT x2 (row 3 col 2 -- the
-    first EMPTY cell after the box's 20 occupied slots, verified by a probe shot
-    before this script existed) -> A (EMPTY/CREATE/PASTE/CANCEL menu) -> A
-    (CREATE -> pick_species(1), sel=0 Bulbasaur) -> the picker is the real-art
-    7-wide ICON GRID on this build (mon_icon_for(1) != 0), so DOWN moves by
-    GCOLS=7 per press, not by list rows -- DOWN x4 (0 -> 7 -> 14 -> 21 -> 28)
-    lands exactly on sel=28 = NIDORAN (F), national dex #29, the lowest-dex
-    entry with a gender sign in its name -- then A picks it, builds the mon
+    Nav (artless build, Emerald corpus save, no game ROM; re-measured for B562): boot shows an "ITEMS
+    WAITING" notice -> A -> box screen -> R x6 (box 7, empty, cursor on an empty cell) -> A
+    (EMPTY/CREATE/PASTE/CANCEL menu) -> A (CREATE -> pick_species(1), sel=0 Bulbasaur) -> the picker is
+    the TEXT list on this build (one row per species), so DOWN x28 lands on NIDORAN (F), national dex
+    #29, the lowest-dex entry with a gender sign in its name -- then A picks it, builds the mon
     (gen3_build_mon_spread), and opens the SIX-CARD SUMMARY on card 0 directly
     (pdna_inspect_create)."""
     s = Session(core_mod, image_mod, rom, out_dir, "b218_")
     print("== BACKLOG #218: SUMMARY Spec./OT rows vs a 3-byte gender sign ==")
 
-    s.press_n("R", 7, settle=BIG_SETTLE)   # box screen -> the box with 10 empty cells
-    s.press_n("DOWN", 3)                   # row 0 -> row 3
-    s.press_n("RIGHT", 2)                  # col 0 -> col 2 (first empty cell, index 20)
+    s.tap("A", settle=BIG_SETTLE)          # dismiss the boot "ITEMS WAITING" notice
+    s.press_n("R", 6, settle=BIG_SETTLE)   # box screen -> box 7 (empty), cursor on an empty cell
     s.tap("A", settle=BIG_SETTLE)          # empty cell -> EMPTY/CREATE/PASTE HERE/CANCEL
     s.shot("00_empty_cell_menu", "#218 setup: an empty box cell's menu -- CREATE is the "
                                   "second row, already selected")
 
     s.tap("A", settle=BIG_SETTLE)          # CREATE -> pick_species(1); real-art build -> icon grid
-    s.press_n("DOWN", 4)                   # GCOLS=7: 0 -> 7 -> 14 -> 21 -> 28 = NIDORAN (F), #029
+    s.press_n("DOWN", 28)                  # text list, one row per species: sel 28 = NIDORAN (F), #029
     p01 = s.shot("01_picker_nidoran", "#222 FIXED (was #218's own BEFORE-evidence frame on "
                                  "this picker header): the species picker cursor on NIDORAN "
                                  "(F), national #029 -- the header (pdna_pick.c's hdr, drawn "
