@@ -160,7 +160,12 @@ def emit(rows, out_path):
             c.write("  for (int i = 0; i < NTRADES; i++) if (s_trades[i].pid == pid) return &s_trades[i];\n")
         else:
             c.write("  (void)pid;\n")
-        c.write("  return 0;\n}\n")
+        c.write("  return 0;\n}\n\n"
+                "const PkTradeRow* pk_trade_at(int i){\n")
+        if rows:
+            c.write("  return (i >= 0 && i < NTRADES) ? &s_trades[i] : 0;\n}\n")
+        else:
+            c.write("  (void)i;\n  return 0;\n}\n")
 
 
 def main():

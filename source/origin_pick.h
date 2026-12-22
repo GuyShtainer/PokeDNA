@@ -45,8 +45,8 @@ typedef struct {
  * list origin_pick_list gives for this report. */
 bool origin_pick_check(const PkMon* m, const Pk2Report* R, uint8_t id, OriginPick* out);
 
-/* True when a trade table (slice C1) knows this PID as one of its fixed trade PIDs. Weak: this
- * build has no table yet and says false; the trade slice defines it strongly. */
+/* True when the in-game trade table (B560 C1, ingame_trades.h) knows this PID. False when the table
+ * is absent from the build or empty: the line then reads "Not a trade PokeDNA knows". */
 bool origin_pick_trade_pid_known(uint32_t pid);
 
 /* The text under the banner when the grade is LEGAL or CANNOT TELL: the origin line, "PokeDNA does

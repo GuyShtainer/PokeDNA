@@ -1,4 +1,5 @@
 /* "Where is it from?" words, lists and checks (B560 A2). Pure C: see origin_pick.h. */
+#include "ingame_trades.h"
 #include "origin_pick.h"
 #include "data_tables.h"
 #include <string.h>
@@ -93,7 +94,7 @@ bool origin_pick_check(const PkMon* m, const Pk2Report* R, uint8_t id, OriginPic
   return true;
 }
 
-__attribute__((weak)) bool origin_pick_trade_pid_known(uint32_t pid) { (void)pid; return false; }
+bool origin_pick_trade_pid_known(uint32_t pid) { return pk_trades_have_data() && pk_trade_by_pid(pid) != 0; }
 
 const char* origin_sub_text(const Pk2Report* R) {
   if (!R) return "";

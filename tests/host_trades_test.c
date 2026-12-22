@@ -102,6 +102,10 @@ static int run_rom(const char* dir, const Game* g) {
 static void table_facts(int ran) {
   CHECK(sizeof(PkTradeRow) == 16, "row is 16 bytes, got %u", (unsigned)sizeof(PkTradeRow));
   CHECK(pk_trade_by_pid(0xDEADBEEFu) == NULL, "an unknown PID has no row");
+  /* B560 C2: row by index, for "is this species in any trade" */
+  CHECK(pk_trade_at(-1) == NULL && pk_trade_at(pk_trades_count()) == NULL, "pk_trade_at: out of range is NULL");
+  for (int i = 0; i < pk_trades_count(); i++)
+    CHECK(pk_trade_at(i) && pk_trade_by_pid(pk_trade_at(i)->pid) == pk_trade_at(i), "pk_trade_at(%d) is a table row", i);
   int sid_nonzero = 0;
   if (ran == 5) {
     CHECK(pk_trades_count() == 18, "18 distinct rows, got %d", pk_trades_count());

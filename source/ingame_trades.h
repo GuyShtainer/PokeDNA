@@ -43,12 +43,17 @@ int pk_trades_count(void);
  * callers must ask pk_trades_have_data() first. */
 const PkTradeRow* pk_trade_by_pid(uint32_t pid);
 
+/* Row `i` (0..count-1) in table order, or NULL. Lets a caller ask "is this species in any
+ * trade" without a second table (B560 C2). */
+const PkTradeRow* pk_trade_at(int i);
+
 #if defined(__GNUC__) && !defined(PK_TRADES_IMPL)
 /* Weak no-data fallbacks so a clone without the generated table still links; the generated
  * file defines PK_TRADES_IMPL and carries the strong ones. Same posture as statics.h. */
 __attribute__((weak)) bool pk_trades_have_data(void) { return false; }
 __attribute__((weak)) int  pk_trades_count(void) { return 0; }
 __attribute__((weak)) const PkTradeRow* pk_trade_by_pid(uint32_t pid) { (void)pid; return 0; }
+__attribute__((weak)) const PkTradeRow* pk_trade_at(int i) { (void)i; return 0; }
 #endif
 
 #endif /* INGAME_TRADES_H */

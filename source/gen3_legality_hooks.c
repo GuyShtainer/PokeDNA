@@ -5,6 +5,7 @@
 #include "evolutions.h"
 #include "gen3_pidiv.h"
 #include "data_tables.h"
+#include "ingame_trades.h"
 
 /* Legality V2 hooks — see gen3_legality_hooks.h for the contract and the severity
  * policy. Decomp citations are to the checkouts under `daycare map/pokeemerald`
@@ -26,6 +27,8 @@
 /* The three met-location values that are not places (gen3_legality2.c:220-222). */
 #define MET_SPECIAL_EGG   0xFD
 #define MET_INGAME_TRADE  0xFE
+#define TRADE_LANG_EN     2   /* LANGUAGE_ENGLISH, include/constants/global.h */
+#define TRADE_BALL_POKE   4   /* ITEM_POKE_BALL */
 #define MET_FATEFUL       0xFF
 
 #define CHAIN_MAX  4       /* longest Gen-3 line is 3 (Azurill/Marill/Azumarill);
@@ -392,6 +395,44 @@ static void enc_outbreak(const PkMon* m, Pk2Report* R) {
   pk2_set_origin(R, PK2_ORG_WILD, t);
 }
 
+/* B560 C2: a Pokemon met at 0xFE, read against the in-game trade table (checking only; the table
+ * is never used to make a Pokemon). The core has already written the interim origin line, which
+ * stays when there is no table. The nickname is never compared: the player renames a trade. The
+ * table holds its IVs in ROM stat order, which is this save's own order; the map is spelled out
+ * so a reorder on either side shows in a test. */
+static bool line_has(const uint16_t* line, int n, uint16_t sp) {
+  for (int i = 0; i < n; i++) if (line[i] == sp) return true;
+  return false;
+}
+
+static void enc_trade(const PkMon* m, const uint16_t* line, int nl, Pk2Report* R) {
+  if (!pk_trades_have_data()) return;   /* (1) no table: the core's interim line stands */
+  static const uint8_t rom_to_save[6] = { PK_HP, PK_ATK, PK_DEF, PK_SPE, PK_SPA, PK_SPD };
+  const PkTradeRow* t = pk_trade_by_pid(m->personality);
+  if (t) {
+    bool same = (t->otid == m->otId) && line_has(line, nl, t->species);
+    for (int k = 0; k < 6 && same; k++) if (t->iv[k] != m->ivs[rom_to_save[k]]) same = false;
+    if (same) { pk2_set_origin(R, PK2_ORG_TRADE, "In-game trade"); return; }          /* (2) */
+    if (m->language == TRADE_LANG_EN) {                                             /* (3) */
+      pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Trade Pokemon was changed");
+      return;
+    }
+    pk2_set_origin(R, PK2_ORG_MARKED_TRADE, "In-game trade, other language");
+    return;
+  }
+  if ((m->otId >> 16) == 0 && m->pokeball == TRADE_BALL_POKE) {                    /* (4) */
+    bool in_row = false;
+    for (int i = 0; i < pk_trades_count() && !in_row; i++) {
+      const PkTradeRow* r = pk_trade_at(i);
+      if (r && line_has(line, nl, r->species)) in_row = true;
+    }
+    if (m->language == TRADE_LANG_EN || !in_row)
+      pk2_set_origin(R, PK2_ORG_MARKED_TRADE, "From a Game Boy game");
+    return;                       /* else the interim line "Traded in game, or from a Game Boy game" */
+  }
+  pk2_set_origin(R, PK2_ORG_MARKED_TRADE, "Traded in game: not checked");           /* (5) */
+}
+
 void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!m || !f || !R) return;
   if (!pk2_encounter_data_ok()) { R->hooks_absent |= PK2_HOOK_ENCOUNTER; return; }
@@ -421,6 +462,7 @@ void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * no event table to check one against), and 0xFD special egg / 0xFE in-game trade / 0xFF
    * fateful encounter are not met places, so no wild table can speak for them. */
   if (f->fateful) return;
+  if (m->metLocation == MET_INGAME_TRADE) { enc_trade(m, line, nl, R); return; }
   if (m->metLocation >= MET_SPECIAL_EGG) return;
 
   /* Step 2: a mass outbreak. Record mixing copies outbreaks between players, so a Ruby row can

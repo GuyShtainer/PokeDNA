@@ -15,6 +15,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+/* A one-row stand-in for the generated trade table (B560 C2): this test needs no ROM. PID 0xAABBCCDD
+ * is "a known trade"; every other PID is not. Defined here, so the header's weak fallbacks are off. */
+#define PK_TRADES_IMPL
+#include "ingame_trades.h"
+static const PkTradeRow s_stub = { 0xAABBCCDDu, 0x00001234u, 25, {1,2,3,4,5,6} };
+bool pk_trades_have_data(void) { return true; }
+int pk_trades_count(void) { return 1; }
+const PkTradeRow* pk_trade_by_pid(uint32_t pid) { return pid == s_stub.pid ? &s_stub : 0; }
+const PkTradeRow* pk_trade_at(int i) { return i == 0 ? &s_stub : 0; }
 #include "origin_pick.h"
 #include "legality_sweep.h"
 #include "bank_cell.h"
@@ -91,6 +100,20 @@ static const char* want_line(uint8_t origin, uint8_t id, const PkMon* m) {
                                          : "No event mark found. No event list yet.";
     default: return NULL;
   }
+}
+
+/* B560 C2: the in-game trade line reads the table. Known PID: "Fits"; unknown PID: "Not a trade". */
+static void t_trade_line(void) {
+  printf("C2 the trade pick line\n");
+  PkMon m = mkmon(25, 0, 5);
+  Pk2Report R = mkrep(PK2_ORG_MARKED_TRADE, PK2_CANNOT_TELL);
+  OriginPick pk;
+  m.personality = 0xAABBCCDDu;
+  CHECK(origin_pick_check(&m, &R, OP_INGAME_TRADE, &pk) && same(pk.line, "Fits: same PID as a known trade."),
+        "C2: a PID in the trade table fits");
+  m.personality = 0xAABBCCDEu;
+  CHECK(origin_pick_check(&m, &R, OP_INGAME_TRADE, &pk) && same(pk.line, "Not a trade PokeDNA knows."),
+        "C2: a PID not in the table does not");
 }
 
 static void t7(void) {
@@ -192,6 +215,7 @@ int main(void) {
   t6();
   t6b();
   t7();
+  t_trade_line();
   printf("host_origin_pick_test: %d checks, %d failures\n", g_checks, g_fail);
   printf(g_fail ? "host_origin_pick_test: FAILED\n" : "host_origin_pick_test: ALL PASS\n");
   return g_fail != 0;

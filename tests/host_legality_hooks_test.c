@@ -1,7 +1,7 @@
 /* Host test for the Legality V2 table-driven hooks (source/gen3_legality_hooks.c).
  *   cc -std=c11 -O2 -I source tests/host_legality_hooks_test.c source/gen3_legality_hooks.c \
  *      source/gen3_legality2.c source/learnsets2.c source/encounters.c source/statics.c \
- *      source/evolutions.c \
+ *      source/evolutions.c source/ingame_trades.c \
  *      source/gen3_pidiv.c source/gen3_legality_avail.c \
  *      source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_edit.c source/gen3_daycare.c \
  *      source/data_tables.c source/ui_font.c -o /tmp/hlh
@@ -44,6 +44,7 @@
 #include "gen3_edit.h"
 #include "gen3_legality2.h"
 #include "gen3_legality_hooks.h"
+#include "ingame_trades.h"
 #include "gen3_pidiv.h"
 #include "learnsets2.h"
 #include "encounters.h"
@@ -248,6 +249,52 @@ static int g_cur_box, g_cur_slot;
 static int g_t1_susp;   /* SUSPECT rows on the real set, listed one per line for the before/after diff */
 static int g_real_latias_ok, g_real_latias_bad;   /* corpus Latias met at 0x49 (Southern Island) */
 
+/* B560 C2: every real in-game trade in the corpus is read against the table, then changed one way
+ * at a time on a COPY. Run inside visit(), while the save buffer behind m->raw is still the one
+ * it was read from. Names and dialogue never print: species and slot only. */
+static int g_trade_real, g_trade_ok, g_trade_bad, g_trade_ctl;
+static void trade_probe(PkMon* m, const Pk2Report* R) {
+  g_trade_real++;
+  if (R->origin == PK2_ORG_TRADE && R->n_suspect == 0 && R->n_invalid == 0) g_trade_ok++;
+  else { g_trade_bad++; printf("  !! FAIL: a real in-game trade is not TRADE: %s box%d slot%d origin=%d grade=%s\n",
+         pk_species_name(m->species), g_cur_box, g_cur_slot, R->origin, pk2_grade_name(R->grade)); g_fail++; }
+  if (R->origin != PK2_ORG_TRADE) return;
+  PkMon c; Pk2Report Q;
+  /* one IV changed, English: SUSPECT; the same record in German: grey, never accused */
+  c = *m; c.ivs[PK_ATK] = (uint8_t)(c.ivs[PK_ATK] ^ 1); c.language = 2;
+  pk_check_legality2_ex(&c, &Q, 0);
+  CHECK(row_like(&Q, "Trade Pokemon was changed"), "T9: a changed trade IV, English: SUSPECT");
+  c.language = 5;
+  pk_check_legality2_ex(&c, &Q, 0);
+  CHECK(Q.n_suspect == 0 && Q.n_invalid == 0 && Q.grade == PK2_CANNOT_TELL && Q.origin == PK2_ORG_MARKED_TRADE &&
+        strcmp(Q.origin_text, "In-game trade, other language") == 0,
+        "T9: a changed trade IV, German: CANNOT TELL, not accused");
+  /* the ROM-order map: swapping Speed and Special Attack must fail when they differ */
+  c = *m; c.language = 2;
+  if (c.ivs[PK_SPE] != c.ivs[PK_SPA]) {
+    uint8_t t = c.ivs[PK_SPE]; c.ivs[PK_SPE] = c.ivs[PK_SPA]; c.ivs[PK_SPA] = t;
+    pk_check_legality2_ex(&c, &Q, 0);
+    CHECK(row_like(&Q, "Trade Pokemon was changed"), "T9: IV order is pinned: Spe and SpA swapped is a different trade");
+    g_trade_ctl++;
+  }
+  /* the 32-bit id: a different secret id is a different trade */
+  c = *m; c.language = 2; c.otId ^= 0x10000u;
+  pk_check_legality2_ex(&c, &Q, 0);
+  CHECK(row_like(&Q, "Trade Pokemon was changed"), "T9: the secret id is compared too");
+  /* evolved and renamed (T5 row 12): the line and the nickname change, the verdict does not */
+  c = *m; c.language = 2; c.nickname[0] = 'Q'; c.nickname[1] = 0;
+  { const PkTradeRow* t = pk_trade_by_pid(m->personality);
+    if (t && pk2_preevo(m->species) == 0) {
+      for (uint16_t sp = 1; sp <= 411; sp++) if (pk2_preevo(sp) == t->species) { c.species = sp; break; }
+    } }
+  pk_check_legality2_ex(&c, &Q, 0);
+  CHECK(Q.origin == PK2_ORG_TRADE && Q.n_suspect == 0, "T5 row 12: a trade evolved and renamed is still TRADE");
+  /* a species outside the trade's line */
+  c = *m; c.language = 2; c.species = (m->species == 25) ? 26 : 25;
+  pk_check_legality2_ex(&c, &Q, 0);
+  CHECK(row_like(&Q, "Trade Pokemon was changed"), "T9: a different line is a different trade");
+}
+
 static void visit(PkMon* m) {
   pk_resolve(m);
   int evsum = 0;
@@ -266,6 +313,8 @@ static void visit(PkMon* m) {
   if (m->isEgg || m->metLevel == 0) g_cov_bred++;
   if (R.pidiv_ran) g_cov_pidiv_ran++;
 
+  if (g_t1_cur >= 0 && m->metLocation == 0xFE && !m->isEgg && m->metLevel > 0 && pk_trades_have_data())
+    if (pk_trade_by_pid(m->personality)) trade_probe(m, &R);
   if (g_t1_cur >= 0) {
     int o = R.origin < 11 ? R.origin : 0;
     g_t1[g_t1_cur].n[o]++;
@@ -852,6 +901,8 @@ static void t1_report(void) {
   }
   printf("  SUSPECT/INVALID rows on the real set: %d (listed above as SUSPECTROW)\n", g_t1_susp);
   printf("  real Latias/Latios met at 0x49: %d clean, %d accused\n", g_real_latias_ok, g_real_latias_bad);
+  printf("  real in-game trades matching a table PID: %d, TRADE %d, other %d; swap controls %d\n", g_trade_real, g_trade_ok, g_trade_bad, g_trade_ctl);
+  CHECK(!pk_trades_have_data() || g_trade_ok == 4, "T9: the four real trades of the corpus are all TRADE");
   CHECK(g_real_latias_bad == 0, "T5 rows 7-8: a real Southern Island Latias/Latios is never accused");
 }
 
