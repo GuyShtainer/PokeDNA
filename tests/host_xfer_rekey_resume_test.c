@@ -5,6 +5,7 @@
  *   R3  one read fault / write fault / lying card at every index of a retry, from each half-done state
  *   R4  every target that is not our own half-done move is refused, all six files unchanged
  *   R5  a rename cut between its two names (main + .tmp): ours resumes, another record under main refuses
+ *   R7  one fault at every point of a fresh move: never false when the move is complete (B558-F1)
  *   R6  our bytes only as a .tmp, a main longer than its .tmp, a faulted lookup must not move the stale /sidecar twin
  *
  *   cc -std=c11 -Wall -Wextra -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
@@ -212,8 +213,30 @@ static void test_r6d(void) {
   verdict("R6d");
 }
 
+/* R7 (B558-F1): one fault at every point of a fresh move. "false" must never come back when every old file is gone and the new chain
+ * is whole (the move finished; a false box would call it unfinished). Also nothing lost. */
+static void test_r7(void) {
+  int pts = 0, falsed = 0;
+  for (int m = 0; m < 2; m++)
+    for (long k = 0; k < 500; k++) {
+      seed19(); cold_boot();
+      if (m == 0) rd_fail_read_at = k; else rd_fail_at = k;
+      bool ok = rk();
+      bool fired = m == 0 ? rd_fail_read_at < 0 : rd_fail_at < 0;
+      disarm(); rd_fail_read_at = -1; bool done = lost_in(KEY2, 0) == 0 && exists(K2P0) && !exists(P0) && !exists(P1) && !exists(P2);   /* the card as the fault left it, before any boot repair */
+      recover();
+      if (!fired) break;
+      pts++; falsed += !ok;
+      CHECK(ok || !done, "R7 mode %d k=%ld: false although every old file is gone and the new chain is whole", m, k);
+      CHECK(lost_in(KEY, KEY2) == 0, "R7 mode %d k=%ld: entries lost", m, k);
+    }
+  printf("  R7: %d fault points, %d returned false\n", pts, falsed);
+  CHECK(pts > 20 && falsed > 0, "R7: the sweep must cover failing runs");
+  verdict("R7");
+}
+
 int main(void) {
-  test_r1(); test_r2(); test_r3(); test_r4(); test_r5(); test_r6(); test_r6d();
+  test_r1(); test_r2(); test_r3(); test_r4(); test_r5(); test_r6(); test_r6d(); test_r7();
   printf(g_fail ? "host_xfer_rekey_resume_test: %d FAILED\n" : "host_xfer_rekey_resume_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

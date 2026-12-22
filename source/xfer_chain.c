@@ -455,7 +455,11 @@ bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t c
     (void)unlink_chain_down(new_key, last, (unsigned)first, true);
     return false;
   }
-  if (!unlink_chain_down(old_key, last, 0, false)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
+  if (!unlink_chain_down(old_key, last, 0, false) &&
+      !(rekey_src(op, old_key, 0) && chunk_absent_sure(op))) {   /* the primary goes last: surely absent = all deleted (B558-F1) */
+    log_line("xfer_chain: rekey: an old file stayed");
+    return false;
+  }
   return true;
 }
 
