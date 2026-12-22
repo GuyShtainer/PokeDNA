@@ -48,7 +48,7 @@ WHAT IS READ, AND HOW IT IS FOUND
   real placement lives in that span (it is where the linker puts the .inc files) and
   every coincidence measured on all five carts lives outside it.
 
-  gMapGroups IS per-version and is cribbed verbatim from source/rom_map.c:34-46, exactly
+  gMapGroups IS per-version and is the same table as source/rom_map.c:34-46, exactly
   as tools/gen_encounters.py does — nothing in the ROM points at it.
 
 THE GATE THAT AUTHORISES TRUSTING THE OTHER FOUR CARTS

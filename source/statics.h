@@ -20,8 +20,8 @@
  * SAME routes also carry an ordinary wild Kecleon row at L25-25
  * (src/data/wild_encounters.json, MAP_ROUTE119/120 land_mons). So a Kecleon caught the
  * only way most players ever catch one is met at L30 in a place whose wild table says
- * 25 — and the hook called it suspect. Three of them were sitting in Guy's Emerald box 1
- * and two more in his Ruby, all caught in normal play.
+ * 25 — and the hook called it suspect. Several turned up in a real Emerald save, caught
+ * in normal play.
  *
  * The same shape covers the Regis (L40), Groudon/Kyogre (L70 in Emerald, L45 in R/S),
  * Rayquaza (L70), Sudowoodo (L40), New Mauville's Voltorb (L25), the FRLG birds (L50),
