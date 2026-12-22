@@ -7,6 +7,29 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 - **Known limit: a save already stuck by an older version is not repaired in one visit.** If the event is clear and its person (the guide or Giovanni) is hidden, un-beating the row in the same visit as beating it offers nothing and leaves the save stuck. Beat the row, leave the lists, come back and un-beat it with "A all" to repair it.
 - Records past a Game Boy mon's eighth transfer now live in `/PokeDNA/xfer/more/`; older PokeDNA builds keep them but do not show them. Transfers shows "More records not shown." only when records are really left out.
 
+Everything below is emulator-tested, not tested on a cartridge.
+
+### Added
+- **Battle Record page (Emerald):** shows who the battle was against, with a page for both teams (item, nature,
+  ability, moves, shiny mark); it also opens from a saved `.rec` file. Trainer names come from your own Emerald
+  ROM (first US release), otherwise you see a trainer number. The save does not store who won.
+- **Map places:** the PLACES list has many more places, event islands included, and shows when it scrolls;
+  FireRed/LeafGreen name dungeons on the region map and label the Sevii Islands properly.
+- **Flags and counters:** flag names are shown in full, a new "Legends" section asks before every change, and Berry
+  Powder (Emerald, FireRed/LeafGreen) and volcanic ash steps (Ruby/Sapphire, Emerald) can be edited.
+- **Gender signs:** NIDORAN♀ and NIDORAN♂ show their real signs instead of `?` (the map screens do not yet).
+- **Legitimacy check for Game Boy Advance Pokémon:** LEGAL, QUESTIONABLE, CANNOT TELL or ILLEGAL, with placed,
+  gift, roaming, mass-outbreak and in-game trade origins, a "Where is it from?" pick list and a box sweep.
+
+### Fixed
+- Real Pokémon that versions up to v3.1.1 could call ILLEGAL: party Pokémon that had earned EVs since their last
+  level, some party Deoxys, some Pokérus values, unhatched event eggs and moves from the XD move tutor.
+- The box sweep called real Game Boy Pokémon kept in a Bank box ILLEGAL; it now skips them.
+- If the one-time move of your transfer records to their new folder stopped on a card error, a later start could
+  run it again and replace newer records with old ones.
+- After moving a Pokémon between games, a card error while removing the old transfer record could show "LINK NOT
+  UPDATED" although the new link had been saved.
+
 ## v3.1.1 — Game Boy screens fix for builds with a fused ROM (2026-12-21)
 
 **Hardware status: unchanged from v3.1.0.** Checked in mGBA and by the host suite only; no
