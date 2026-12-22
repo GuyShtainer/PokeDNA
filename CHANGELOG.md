@@ -27,8 +27,9 @@ Everything below is emulator-tested, not tested on a cartridge.
 - **Faster undo and redo with a long history:** a press no longer rereads the whole history file. The cost stays
   flat as the history grows; a redo after many undos in a row still costs about 6 to 7 card reads per step undone.
 - **Game Boy glitch Pokémon:** its box cell no longer looks empty. It is marked BAD and counted, offers only
-  LEGALITY and CANCEL, and refuses a drop onto it (one whose level, experience and first move are all zero still
-  reads as empty).
+  LEGALITY and CANCEL, and refuses a drop onto it.
+- **Read-only carts:** `A` on a Gen 3 Pokémon now offers VIEW, LEGALITY and CANCEL instead of opening the view
+  at once.
 
 ### Fixed
 - Real Pokémon that versions up to v3.1.1 could call ILLEGAL: party Pokémon that had earned EVs since their last
