@@ -2170,6 +2170,17 @@ bool app_second_heal(const char* path) {
 }
 #endif /* !PDNA_DELTA */
 
+#ifndef PDNA_DELTA
+/* B559: the in-place write was cut (now, or at an earlier save and the repair failed). The .sav is broken, a whole copy is on
+ * the card, the edit stays in RAM and dirty; the next save or discard repairs first. */
+static void __attribute__((noinline)) save_torn_notice(void) {
+  g_second_flags |= SECOND_TORN;
+  snd_error();
+  app_commit_note(CW_KEEP);
+  msg_wait(PDNA_TORN_TITLE, UI_WARN, PDNA_TORN_L1, PDNA_TORN_L2);
+}
+#endif
+
 static bool app_save_finalize(void) {
   /* Review fix F7 (defence in depth, BACKLOG #54): app_save_finalize() is the single
    * funnel every Gen-3 whole-file write passes through (app_commit_all/app_commit_sb1/
@@ -2250,8 +2261,27 @@ static bool app_save_finalize(void) {
     return false;
   }
   log_line("=== edit commit -> %s (backup mode %d) ===", g_path, g_backup_mode);
+  /* B559: repair / keep / shadow / second copy, all before the .sav is touched. */
+  SfStatus why = SF_OK;
+  busy_panel("Writing + verifying...");
+  rmbl_pause();
+  const bool ready = app_second_begin(g_path, g_save, g_save_size, g_vinfo.slot, &why);
+  rmbl_resume();
+  if (!ready) {
+    log_line("edit: second copy failed (%s)", sf_status_str(why));
+    log_flush_to_sd(LOG_PATH);
+    if (why == SF_ERR_TORN) { save_torn_notice(); return false; }
+    snd_error();
+    s_card_write_failed = true;
+    msg_wait(PDNA_COPYFAIL_TITLE, UI_WARN, sf_status_str(why), PDNA_COPYFAIL_L2);
+    return false;
+  }
   char bak[SF_PATH_MAX]; bak[0] = 0;
-  if (g_backup_mode != 2) {                        /* 2 = skip backup; else back up the pre-save file */
+  /* 2 = skip backup; else back up the pre-save file. B559: a damaged other slot is about to be replaced by the shadow, so it
+   * is backed up even in mode 2. Known and accepted: a rolling .bak made on the save after a torn one holds the previous
+   * attempt, which is a whole save. */
+  if (g_backup_mode != 2 ||
+      (g_save_size >= 2u * (uint32_t)G3_SLOT_BYTES && g_vinfo.slot_damaged[1 - g_vinfo.slot])) {
     busy_panel("Backing up original...");          /* safe point: before SD copy */
     rmbl_pause();                                  /* no motor on the cart bus mid-transfer */
     SfStatus bst = (g_backup_mode == 1) ? sf_backup_rolling(g_path, bak, sizeof(bak))
@@ -2269,10 +2299,15 @@ static bool app_save_finalize(void) {
   SfStatus st;
   busy_panel("Writing + verifying...");            /* safe point: before SD write */
   rmbl_pause();                                    /* no motor on the cart bus mid-transfer */
-  st = sf_write_verified(g_path, g_save, g_save_size);
+  /* B559: in place, sector by sector; whole-file only when the card cannot take that (no second copy of this image, a second
+   * name on the file's chain, a .sav shorter than the image) */
+  bool whole = false;
+  st = sf_put_in_place(g_path, g_save, g_save_size);
+  if (st == SF_ERR_SIZE) { whole = true; st = sf_write_verified(g_path, g_save, g_save_size); }
   rmbl_resume();
   log_line("edit: write %s (backup %s)", st == SF_OK ? "OK" : sf_status_str(st), bak);
   log_flush_to_sd(LOG_PATH);
+  if (st == SF_ERR_TORN) { save_torn_notice(); return false; }
   if (st == SF_ERR_RENAME) {
     /* The bytes were written AND read back byte-for-byte -- it is the final swap the card
      * did not keep, which is a different piece of news from "the write failed" and has to
@@ -2313,10 +2348,11 @@ static bool app_save_finalize(void) {
   }
   if (st != SF_OK) {
     snd_error();
-    msg_wait("WRITE FAILED", UI_WARN, sf_status_str(st), "Backup kept; .tmp may remain.");
+    msg_wait("WRITE FAILED", UI_WARN, sf_status_str(st), whole ? "Backup kept; .tmp may remain." : PDNA_COPYFAIL_L2);
     return false;
   }
   s_card_write_failed = false;                     /* P470 B476: a verified write proves the card is writable */
+  if (g_second_flags & SECOND_SHADOW) g_vinfo.slot_damaged[1 - g_vinfo.slot] = false;   /* B559: it holds the shadow now */
   snd_save();
   grow_in(UI_OK);                                  /* brief success flourish */
   msg_wait("SAVED", UI_OK, "Edit written + verified.", "Original backed up first.");

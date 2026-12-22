@@ -189,7 +189,7 @@ def check_b500_gap(d):
 
 def check_b494(d):
     """B494 (lane p470-release): release-all keeps ONE rule on PC, Bank and Game Boy. Pins the commit-watch state, the 4 KEEP
-    sites, the STAGED note's order, the revert step, and release_box_all's begin/commit/end + guards."""
+    sites (B559 C1: the torn-save notice is the 4th), the STAGED note's order, the revert step, and release_box_all's begin/commit/end + guards."""
     bad = []
     mn, bk, bx = d["pdna_main.c"], d["pdna_bank.c"], d["pdna_box.c"]
     nb = body(mn, "app_commit_note")                                    # L1.1
@@ -211,11 +211,14 @@ def check_b494(d):
     if fi >= 0 and "CW_TARGET" in fb[max(0, fi - 120):fi]: bad.append("CW_TARGET before the FLASH WRITE FAILED panel")
     bu = unknown_arm(body(bk, "box_save_rename_triage") or "") or ""
     if "app_commit_note(CW_KEEP);" not in bu: bad.append("Bank UNKNOWN arm lacks CW_KEEP")
+    tn = body(mn.replace("__attribute__((noinline)) ", ""), "save_torn_notice") or ""   # B559: a torn save keeps the edit in RAM too
+    ti2 = tn.find("msg_wait(PDNA_TORN_TITLE")
+    if ti2 < 0 or "app_commit_note(CW_KEEP);" not in tn[:ti2]: bad.append("the torn-save notice lacks CW_KEEP")
     n = 0
     for f in (mn, bk, bx):
         n += f.count("app_commit_note(CW_KEEP);")
     n2 = sum(f.count("app_commit_note(CW_KEEP | CW_TARGET);") for f in (mn, bk, bx))
-    if n != 3 or n2 != 1: bad.append(f"CW_KEEP at {n} sites (expected exactly 3) and CW_KEEP | CW_TARGET at {n2} (expected exactly 1)")
+    if n != 4 or n2 != 1: bad.append(f"CW_KEEP at {n} sites (expected exactly 4) and CW_KEEP | CW_TARGET at {n2} (expected exactly 1)")
     for w in ("SF_WHERE_TMP_AND_OLD", "SF_WHERE_TMP_ONLY"):             # never in the revert arms
         i = fb.find("case " + w)
         if i >= 0 and "CW_KEEP" in fb[i:fb.find("break;", i)]: bad.append(f"CW_KEEP in {w}")
@@ -290,6 +293,7 @@ def main():
         ("B494 release", "KEEP added to TMP_AND_OLD", "pdna_main.c", '        siprintf(l1, "Edit is in %.28s.tmp", nm);\n        msg_wait("NOT SAVED"', '        siprintf(l1, "Edit is in %.28s.tmp", nm); app_commit_note(CW_KEEP);\n        msg_wait("NOT SAVED"'),
         ("B494 release", "KEEP dropped from PC UNKNOWN", "pdna_main.c", "        app_commit_note(CW_KEEP);\n        msg_wait(PDNA_SAVE_UNKNOWN_TITLE", "        msg_wait(PDNA_SAVE_UNKNOWN_TITLE"),
         ("B494 release", "KEEP dropped from Bank UNKNOWN", "pdna_bank.c", "        app_commit_note(CW_KEEP);\n", ""),
+        ("B494 release", "KEEP dropped from the torn-save notice", "pdna_main.c", "  app_commit_note(CW_KEEP);\n  msg_wait(PDNA_TORN_TITLE", "  msg_wait(PDNA_TORN_TITLE"),
         ("B494 release", "KEEP dropped from flash fail", "pdna_main.c", "    app_commit_note(CW_KEEP);\n    msg_wait(\"FLASH WRITE FAILED\"", "    msg_wait(\"FLASH WRITE FAILED\""),
         ("B494 release", "STAGED note above the refusals", "pdna_main.c", "  app_commit_note(CW_STAGED);\n  bool ok = app_commit_block(", "  bool ok = app_commit_block("),
         ("B494 release", "re-stage dropped", "pdna_box.c", "if (src->scope == BOXSCOPE_PC && (cw & CW_STAGED)) app_pc_release_undone();", ""),
