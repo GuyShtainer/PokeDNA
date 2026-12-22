@@ -149,7 +149,7 @@ static void content(const Case* c, const uint8_t* work, unsigned k, uint8_t* out
   unsigned p = c->w[k].piece;
   if (c->w[k].op == 'S') {
     int m = ss_mark_of_piece(&c->pl, p);
-    memcpy(out, work + p * c->pc, c->pc);
+    memcpy(out, (m == 1 ? c->neu : work) + p * c->pc, c->pc);   /* mark 1: the rest is new already */
     memcpy(out + c->pl.mark[m] % c->pc, c->pl.spoil[m], c->pl.marklen);
   } else memcpy(out, c->neu + p * c->pc, c->pc);
 }
@@ -177,6 +177,7 @@ static void apply(const Case* c, uint8_t* work, unsigned k) {
  * holds exactly what the first k writes leave there (k == nw: everything done). */
 static bool oracle(const Case* c, const uint8_t* work) {
   static uint8_t ref[IMG];
+  if (memcmp(work, c->old, c->len) == 0 || memcmp(work, c->neu, c->len) == 0) return false;
   for (unsigned k = 0; k <= c->nw; k++) {
     apply(c, ref, k);
     bool ok = true;
@@ -189,6 +190,9 @@ static bool oracle(const Case* c, const uint8_t* work) {
   return false;
 }
 
+/* Nothing written yet, or everything: no proof on purpose (the user was told NOT SAVED / there is nothing to finish). */
+static bool at_end(const Case* c, const uint8_t* work) { return memcmp(work, c->old, c->len) == 0 || memcmp(work, c->neu, c->len) == 0; }
+
 static void flip_piece_byte(const Case* c, uint8_t* work, unsigned p) { work[p * c->pc + 100] ^= 0x40; }
 
 static void t11_case(Case* c) {
@@ -199,13 +203,13 @@ static void t11_case(Case* c) {
   CHECK(c->nw > 0, "%s: a write list", c->name);
   for (unsigned k = 0; k <= c->nw; k++) {
     apply(c, work, k);
-    tot++; if (prove(c, work, c->path, c->rec)) acc++; else CHECK(0, "%s: clean cut after %u writes refused", c->name, k);
+    tot++; if (prove(c, work, c->path, c->rec) != at_end(c, work)) acc++; else CHECK(0, "%s: clean cut after %u writes: wrong answer", c->name, k);
     if (k < c->nw) {
       unsigned p = c->w[k].piece;
       memcpy(keep, work, c->len);
       content(c, work, k, t);
       memcpy(work + p * c->pc, t, c->pc / 2);                   /* half of the write landed */
-      tot++; if (prove(c, work, c->path, c->rec)) acc++; else CHECK(0, "%s: half write %u refused", c->name, k);
+      tot++; if (prove(c, work, c->path, c->rec) != at_end(c, work)) acc++; else CHECK(0, "%s: half write %u refused", c->name, k);
       memcpy(work, keep, c->len);
       for (unsigned i = 0; i < c->pc; i++) work[p * c->pc + i] = (uint8_t)rnd();   /* noise in that piece */
       tot++; if (prove(c, work, c->path, c->rec)) acc++; else CHECK(0, "%s: noise in write %u refused", c->name, k);
@@ -372,13 +376,13 @@ static void t11(void) {
     if (!cs[i]) continue;
     static uint8_t work[IMG];
     unsigned acc = 0;
-    for (unsigned k = 0; k <= cs[i]->nw; k++) {
+    for (unsigned k = 1; k < cs[i]->nw; k++) {
       apply(cs[i], work, k);
       work[0x100] ^= 0xFF; if (cs[i]->pl.kind != SS_G1) work[0x0C62] ^= 0xFF;
       if (cs[i]->pl.kind == SS_G1) work[0x500] ^= 0x7;
       if (prove(cs[i], work, cs[i]->path, cs[i]->rec)) acc++;
     }
-    CHECK(acc == cs[i]->nw + 1, "%s: scratch bytes ignored (%u of %u)", cs[i]->name, acc, cs[i]->nw + 1);
+    CHECK(acc == cs[i]->nw - 1, "%s: scratch bytes ignored (%u of %u)", cs[i]->name, acc, cs[i]->nw - 1);
   }
   /* no plan */
   if (h_em) {
@@ -542,7 +546,7 @@ static void t15(void) {
   t15_one(c_gf, "S0 P0 F0 V0 S1 P2 F1");
   t15_one(c_gb, "S0 P0 V0 S1 P1 F0 P2 F1");
   t15_one(c_r, "S0 P0 F0");
-  if (c_cf) CHECK(c_cf->pl.spoil[1][0] == (uint8_t)(c_cf->pl.old[1][0] ^ 0x5A) && c_cf->pl.marklen == 2, "Gen 2 spoil is old XOR 5A");
+  if (c_cf) CHECK(c_cf->pl.spoil[1][0] == (uint8_t)(c_cf->neu[c_cf->pl.mark[1]] ^ 0x5A) && c_cf->pl.marklen == 2, "Gen 2 spoil is new XOR 5A");
   if (c_s) CHECK(c_s->pl.spoil[0][0] == 0x5A && c_s->pl.mark[0] % 4096 == G3_OFF_SIGNATURE, "Gen 3 mark is the signature byte, 0x5A");
   if (c_r) CHECK(c_r->pl.mark[0] == 0x3523, "Gen 1 mark is the checksum byte");
   if (h_em && c_s) CHECK(ss_trainer_id(g_em, IMG) != 0 && ss_trainer_id(g_em, IMG) == le32(c_s->rec + 12), "trainer id in the record");

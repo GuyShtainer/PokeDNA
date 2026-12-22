@@ -23,18 +23,20 @@ SfStatus sf_read_at(const char* path, uint32_t off, void* buf, uint32_t len);
 SfStatus sf_second_save(const char* path, const uint8_t* img, uint32_t len, int slot, bool shadow);
 
 /* Put img into .sav in place, in the recorded order, and read it all back. Needs the record sf_second_save wrote for
- * this very image, and a .sav at least as long as the plan: else SF_ERR_SIZE and nothing is written (the caller then
+ * this very image, and a .sav of its own (no second name on its chain) at least len long: else SF_ERR_SIZE and nothing is written (the caller then
  * uses sf_write_verified). SF_ERR_TORN: a write was made and the card does not hold img. */
 SfStatus sf_put_in_place(const char* path, const uint8_t* img, uint32_t len);
 
 /* What the card offers for `path` (len = the .sav's size): no usable copy, a whole copy, or a whole copy AND proof
- * that the cut write was this one. */
+ * that the cut write was this one. A .sav that already equals the copy: SF_SECOND_NONE. */
 SfSecond sf_second_check(const char* path, uint32_t len);
 
-/* Only after SF_SECOND_PROOF or a torn write: finish the recorded order from the copy. Never writes copy or record. */
+/* Only after SF_SECOND_PROOF or a torn write: finish the recorded order from the copy. Never writes copy or record.
+ * SF_ERR_ALIAS: another name shares the .sav's chain, nothing was written; sf_second_restore can still write it. */
 SfStatus sf_second_repair(const char* path);
 
-/* Only after the user said yes: the copy into buf (<= cap), then into .sav. */
+/* Only after the user said yes: the copy into buf (<= cap), then into .sav. Cut short, .sav does not load (or loads
+ * a whole older or the new save), never a mix; the copy and the record are not touched. */
 SfStatus sf_second_restore(const char* path, uint8_t* buf, uint32_t cap);
 
 /* Rename the copy to <..>.kept.sav (replacing an older one) and drop the record. No copy: SF_OK. */

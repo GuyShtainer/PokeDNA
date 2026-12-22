@@ -140,9 +140,10 @@ void sf_second_clear(const char* path) {
 SP_NOINLINE static SfStatus save_keep_other(const char* path, const uint8_t* img, uint32_t len) {
   SsPlan pl;
   SfStatus st = rec_load(path, &pl);
+  if (st == SF_ERR_READ) st = rec_load(path, &pl);            /* once more; a dead sector then: owner unknown, keep it aside */
   if (st == SF_ERR_SIZE) return SF_OK;
-  if (st != SF_OK) return st;
-  if (ss_rec_tid(s_bufb) == ss_trainer_id(img, len)) return SF_OK;
+  if (st != SF_OK && st != SF_ERR_READ) return st;
+  if (st == SF_OK && ss_rec_tid(s_bufb) == ss_trainer_id(img, len)) return SF_OK;
   log_line("second: the copy is another trainer's, keeping it aside");
   return sf_second_keep(path);
 }
@@ -222,6 +223,7 @@ SP_NOINLINE static SfStatus save_copy(const char* path, const uint8_t* img, uint
     if (f_open(f, nm, FA_READ | FA_WRITE) != FR_OK) return SF_ERR_OPEN;
     st = copy_walk(f, img, len, piece, true);
     if (f_close(f) != FR_OK && st == SF_OK) st = SF_ERR_WRITE;
+    if (st == SF_ERR_READ) st = copy_create(nm, img, len);    /* a dead sector in the old copy must not block every save */
   } else {
     st = copy_create(nm, img, len);
   }
@@ -271,6 +273,7 @@ typedef struct {
   bool repair;             /* repair form of S; an unreadable .sav piece counts as different */
   bool wrote;              /* a write to .sav was attempted */
   bool done[2];            /* F(m) has run in this pass */
+  uint32_t oldcrc0;        /* repair, Gen 2: the record's old CRC of mark 0's piece */
 } Run;
 
 static unsigned grp_of(const SsPlan* pl, unsigned p) { return (pl->grp[p >> 2] >> ((p & 3u) * 2u)) & 3u; }
@@ -309,22 +312,32 @@ static bool guarded_equal(Run* r, unsigned m) {
   return true;
 }
 
-/* S(m). Plain form: the one 512-byte sector holding the mark, spoiled. */
+/* S(m). Plain form: the one 512-byte sector holding the mark, spoiled. Mark 1 (the Gen 2 primary sum) shares its
+ * sector with the start of the active box, and the backup turns good before F(1): so its rest is already the NEW one. */
 static bool spoil_plain(Run* r, unsigned m) {
   const SsPlan* pl = r->pl;
   uint32_t sec = pl->mark[m] & ~(SP_SECTOR - 1u);
+  if (m == 1u) {
+    if (!src_load(r, sec, SP_SECTOR)) return false;
+    memcpy(s_bufb + (pl->mark[m] - sec), pl->spoil[m], pl->marklen);
+    return sav_put(r, sec, s_bufb, SP_SECTOR);
+  }
   if (!sav_load(r, sec, SP_SECTOR)) return false;
   memcpy(s_cmp + (pl->mark[m] - sec), pl->spoil[m], pl->marklen);
   return sav_put(r, sec, s_cmp, SP_SECTOR);
 }
 
 /* S(m). Repair form: nothing to do when the guarded pieces are already new or the mark is already spoiled; else the
- * WHOLE mark piece from the new image, spoiled (a sector left as noise by a cut is written whole again). */
+ * WHOLE mark piece from the new image, spoiled (a sector left as noise by a cut is written whole again). Gen 2 mark 0
+ * still OLD: the plain form, because the old primary still loads and the piece may hold the end of a box. */
 static bool spoil_repair(Run* r, unsigned m) {
   const SsPlan* pl = r->pl;
   uint32_t off = (pl->mark[m] / pl->piece) * pl->piece, in = pl->mark[m] - off;
   if (guarded_equal(r, m)) return true;
-  if (sav_load(r, off, pl->piece) && memcmp(s_cmp + in, pl->spoil[m], pl->marklen) == 0) return true;
+  if (sav_load(r, off, pl->piece)) {
+    if (memcmp(s_cmp + in, pl->spoil[m], pl->marklen) == 0) return true;
+    if (m == 0 && pl->nmark == 2 && ss_piece_crc(pl, off / pl->piece, s_cmp) == r->oldcrc0) return spoil_plain(r, 0);
+  }
   if (!src_load(r, off, pl->piece)) return false;
   memcpy(s_bufb + in, pl->spoil[m], pl->marklen);
   return sav_put(r, off, s_bufb, pl->piece);
@@ -425,16 +438,45 @@ static SfStatus run_pass(Run* r) {
   return st;
 }
 
-/* The .sav is ready to be written in place: healed, present and at least plan-length long (else SF_ERR_SIZE). */
-static SfStatus sav_ready(Run* r) {
-  SfStatus st = sf_alias_heal(r->path, r->path);
+/* A torn rename of our own can leave <path>.wip or <path>.tmp on the .sav's chain: that name goes, the .sav stays. */
+SP_NOINLINE static SfStatus drop_scratch_twin(const char* path) {
+  char nm[SF_PATH_MAX];
+  size_t n = strlen(path);
+  if (n + 5u > sizeof nm) return SF_ERR_LAYOUT;
+  memcpy(nm, path, n);
+  memcpy(nm + n, ".wip", 5);
+  SfStatus st = sf_alias_heal(nm, path);
   if (st != SF_OK) return st;
-  st = size_of(r->path, &r->savlen);                          /* the heal may have dropped a doubled name */
+  memcpy(nm + n, ".tmp", 5);
+  return sf_alias_heal(nm, path);
+}
+
+/* The .sav is ready to be written in place: the only name on its chain (else SF_ERR_ALIAS and nothing is removed),
+ * present and at least plan-length long (else SF_ERR_SIZE). */
+static SfStatus sav_ready(Run* r) {
+  SfStatus st = sf_alias_twin(r->path);
+  if (st == SF_ERR_ALIAS) {
+    st = drop_scratch_twin(r->path);
+    if (st == SF_OK) st = sf_alias_twin(r->path);
+  }
+  if (st != SF_OK) return st;
+  st = size_of(r->path, &r->savlen);
   if (st != SF_OK) return st;
   return r->savlen >= r->pl->len ? SF_OK : SF_ERR_SIZE;
 }
 
 /* ---- sf_put_in_place ------------------------------------------------------------------------------- */
+/* The plain pass, then on a failure the repair pass. */
+static SfStatus run_twice(Run* r) {
+  SfStatus st = run_pass(r);
+  if (st == SF_OK) return SF_OK;
+  log_line("second: in-place write failed (%s), repairing", sf_status_str(st));
+  r->repair = true;
+  st = run_pass(r);
+  if (st == SF_OK) return SF_OK;
+  return r->wrote ? SF_ERR_TORN : st;
+}
+
 static SfStatus put_locked(const char* path, const uint8_t* img, uint32_t len) {
   SsPlan pl;
   SfStatus st = rec_load(path, &pl);
@@ -443,15 +485,11 @@ static SfStatus put_locked(const char* path, const uint8_t* img, uint32_t len) {
     return SF_ERR_SIZE;                                       /* the record is not of this image */
   Run r = {0};
   r.pl = &pl; r.path = path; r.img = img; r.srclen = len;
+  if (pl.nmark == 2) r.oldcrc0 = ss_rec_piece_crc(s_bufb, pl.mark[0] / pl.piece);
   st = sav_ready(&r);
+  if (st == SF_ERR_ALIAS || (st == SF_OK && r.savlen < len)) st = SF_ERR_SIZE;   /* a chain of its own / room for the tail */
   if (st != SF_OK) return st;
-  st = run_pass(&r);
-  if (st == SF_OK) return SF_OK;
-  log_line("second: in-place write failed (%s), repairing", sf_status_str(st));
-  r.repair = true;
-  st = run_pass(&r);
-  if (st == SF_OK) return SF_OK;
-  return r.wrote ? SF_ERR_TORN : st;
+  return run_twice(&r);
 }
 
 SfStatus sf_put_in_place(const char* path, const uint8_t* img, uint32_t len) {
@@ -509,12 +547,23 @@ static bool prove(const char* path, const SsPlan* pl) {
   return ok && ss_proof_end(pl, cls);
 }
 
+/* Does .sav already hold the copy (s_fil[1])? Then the copy offers nothing. Reuses s_bufb: the record is done with. */
+static bool sav_is_copy(const char* path, const SsPlan* pl) {
+  if (f_open(&s_fil[0], path, FA_READ) != FR_OK) return false;
+  bool same = true;
+  for (uint32_t off = 0; off < pl->len && same; off += 1024u)
+    same = rd_at(&s_fil[1], off, s_bufb, 1024u) && rd_at(&s_fil[0], off, s_cmp, 1024u) && memcmp(s_bufb, s_cmp, 1024u) == 0;
+  (void)f_close(&s_fil[0]);
+  return same;
+}
+
 static SfSecond check_locked(const char* path, uint32_t len) {
   SsPlan pl;
   uint32_t copylen = 0;
   if (rec_load(path, &pl) != SF_OK || !rec_len_ok(pl.len, len)) return SF_SECOND_NONE;
   if (!copy_open(path, &pl, len, &copylen)) return SF_SECOND_NONE;
   SfSecond r = (pl.nop != 0 && prove(path, &pl)) ? SF_SECOND_PROOF : SF_SECOND_COPY;
+  if (r == SF_SECOND_COPY && sav_is_copy(path, &pl)) r = SF_SECOND_NONE;
   (void)f_close(&s_fil[1]);
   return r;
 }
@@ -534,6 +583,7 @@ static SfStatus repair_locked(const char* path) {
   SfStatus st = rec_load(path, &pl);
   if (st != SF_OK) return st;
   if (pl.nop == 0) return SF_ERR_PARSE;
+  if (pl.nmark == 2) r.oldcrc0 = ss_rec_piece_crc(s_bufb, pl.mark[0] / pl.piece);
   if (!copy_open(path, &pl, 0, &r.srclen)) return SF_ERR_VERIFY;   /* never write from a copy that is not the record's */
   r.pl = &pl; r.path = path; r.repair = true;
   st = sav_ready(&r);
@@ -553,11 +603,12 @@ SfStatus sf_second_repair(const char* path) {
 }
 
 /* ---- sf_second_restore ----------------------------------------------------------------------------- */
-/* The copy into buf, checked against the record. */
-static SfStatus restore_load(const char* path, uint8_t* buf, uint32_t cap, uint32_t* len) {
+/* The copy into buf, checked against the record. *slot = the edited Gen 3 slot, -1 when the record has no plan. */
+SP_NOINLINE static SfStatus restore_load(const char* path, uint8_t* buf, uint32_t cap, uint32_t* len, int* slot) {
   SsPlan pl;
   SfStatus st = rec_load(path, &pl);
   if (st != SF_OK) return st;
+  *slot = pl.nop ? (int)pl.slot : -1;
   if (!copy_open(path, &pl, 0, len)) return SF_ERR_VERIFY;
   if (*len > cap) st = SF_ERR_SIZE;
   else if (!rd_at(&s_fil[1], 0, buf, *len)) st = SF_ERR_READ;
@@ -566,32 +617,43 @@ static SfStatus restore_load(const char* path, uint8_t* buf, uint32_t cap, uint3
   return st;
 }
 
-/* Every differing piece of a long-enough .sav written from buf, then read back. SF_ERR_SIZE: absent or shorter. */
-static SfStatus restore_put(const char* path, const uint8_t* buf, uint32_t len) {
-  SfStatus st = sf_alias_heal(path, path);
+/* Gen 3: the other slot is written first, piece by piece. Spoil the signature of its LAST section, so that no half of it
+ * loads: P(0) puts that piece right at the very end. */
+static bool hide_other_slot(Run* r) {
+  uint32_t sec = (uint32_t)(1u - r->pl->slot) * 0xE000u + 0xDE00u;                 /* the last 512 bytes of the slot */
+  if (f_open(&s_fil[0], r->path, FA_READ | FA_WRITE) != FR_OK) return false;
+  bool ok = sav_load(r, sec, SP_SECTOR);
+  if (ok) { s_cmp[0x1F8] = 0x5A; ok = sav_put(r, sec, s_cmp, SP_SECTOR); }         /* +0xFF8: low byte of the signature */
+  return f_close(&s_fil[0]) == FR_OK && ok;
+}
+
+/* buf into a long-enough .sav by the ordinary ops, planned afresh from what .sav holds now, so that a cut leaves a .sav
+ * that does not load instead of a mixed one. Record and copy on the card stay as they are. SF_ERR_SIZE: absent, shorter,
+ * unreadable, a second name, or no order known for it: write the file whole. */
+SP_NOINLINE static SfStatus restore_put(const char* path, const uint8_t* buf, uint32_t len, int slot) {
+  SsPlan pl;
+  Run r = {0};
+  uint32_t piece = 0;
+  if (slot < 0) return SF_ERR_SIZE;
+  SfStatus st = save_plan(path, buf, len, slot, len == 131072u, &piece);
+  if (st != SF_OK || !ss_rec_check(s_bufb, path, ss_rec_len(s_bufb), &pl) || pl.nop == 0) return SF_ERR_SIZE;
+  if (pl.nmark == 2) r.oldcrc0 = ss_rec_piece_crc(s_bufb, pl.mark[0] / pl.piece);
+  r.pl = &pl; r.path = path; r.img = buf; r.srclen = len;
+  st = sav_ready(&r);
+  if (st == SF_ERR_ALIAS || (st == SF_OK && r.savlen < len)) st = SF_ERR_SIZE;
   if (st != SF_OK) return st;
-  uint32_t have = 0;
-  st = size_of(path, &have);
-  if (st != SF_OK) return st;
-  if (have < len) return SF_ERR_SIZE;
-  FIL* f = &s_fil[0];
-  if (f_open(f, path, FA_READ | FA_WRITE) != FR_OK) return SF_ERR_OPEN;
-  st = copy_walk(f, buf, len, (uint32_t)sizeof s_cmp, true);
-  if (f_close(f) != FR_OK && st == SF_OK) st = SF_ERR_WRITE;
-  if (st != SF_OK) return st;
-  if (f_open(f, path, FA_READ) != FR_OK) return SF_ERR_OPEN;
-  st = copy_walk(f, buf, len, (uint32_t)sizeof s_cmp, false);
-  (void)f_close(f);
-  return st;
+  if (pl.shadow && !hide_other_slot(&r)) return r.wrote ? SF_ERR_TORN : SF_ERR_SIZE;
+  return run_twice(&r);
 }
 
 SfStatus sf_second_restore(const char* path, uint8_t* buf, uint32_t cap) {
   if (!path || !buf) return SF_ERR_LAYOUT;
   SF_FIL_ACQUIRE("sf_second_restore");
   uint32_t len = 0;
-  SfStatus st = restore_load(path, buf, cap, &len);
+  int slot = -1;
+  SfStatus st = restore_load(path, buf, cap, &len, &slot);
   bool loaded = st == SF_OK;
-  if (loaded) st = restore_put(path, buf, len);
+  if (loaded) st = restore_put(path, buf, len, slot);
   SF_FIL_RELEASE();
   if (loaded && st == SF_ERR_SIZE) st = sf_write_verified(path, buf, len);   /* absent or shorter .sav */
   log_line("second: restore: %s", sf_status_str(st));

@@ -51,6 +51,7 @@ extern long rd_fail_read_at;      /* >=0: let that many reads through, fail exac
                                    * never created. rd_fail_reads_after cannot -- once
                                    * reads stay dead the cleanup's own unlink dies with
                                    * them and the file survives by accident.        */
+extern long rd_bad_lba;           /* >=0: this one sector cannot be read until it is written again (-1 = none) */
 extern int rd_flip_n;             /* B501: silent read corruption: the first byte of sector rd_flip_sec[k] (k < rd_flip_n <= 32) is inverted */
 extern unsigned long rd_flip_sec[32];   /* ... on its first rd_flip_left[k] reads, while the card still reports RES_OK */
 extern long rd_flip_left[32];

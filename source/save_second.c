@@ -319,11 +319,18 @@ void ss_plan_old(SsPlan* pl, uint8_t* rec, const uint8_t* img, unsigned p, const
     for (unsigned i = 0; i < pl->marklen; i++) pl->old[m][i] = oldpiece[pl->mark[m] % pc + i];
   }
   unsigned g = 0;
-  if (pl->kind == SS_G3) g = g3_group(pl, p);
+  if (pl->kind == SS_G3) {
+    g = g3_group(pl, p);
+    /* the plain order never writes the other slot: an image that changes it has no safe order here */
+    if (g == 0 && !pl->shadow && memcmp(img + (uint32_t)p * pc, oldpiece, pc) != 0) pl->mark_out = 1;
+  }
   else if (pl->kind == SS_G2_GS || pl->kind == SS_G2_CRYSTAL) {
     g = g2_group(pl, p, img + (uint32_t)p * pc, oldpiece);
-    if (ss_mark_of_piece(pl, p) == 0) g = 0;
-    if (ss_mark_of_piece(pl, p) == 1) g = 2;
+    int m = ss_mark_of_piece(pl, p);
+    if (m >= 0) {                                             /* the active box starts in the primary mark's piece */
+      if (g == 1u) pl->mark_out = 1;
+      g = (m == 0) ? 0u : 2u;
+    }
   }
   grp_set(pl, p, g);
   if (pl->kind == SS_G1) g1_old_run(pl, p, oldpiece);
@@ -346,7 +353,7 @@ static void set_ops(SsPlan* pl, const char* s) {
 
 static bool any_group1(const SsPlan* pl) {
   for (unsigned p = 0; p < npieces(pl); p++) if (grp_get(pl, p) == 1) return true;
-  return false;
+  return pl->mark_out != 0;
 }
 
 /* Gen 1: the first value from 0x5A up that no half-written state of this save sums to, and that is not the new byte. */
@@ -387,6 +394,7 @@ static void rec_fill(const SsPlan* pl, uint8_t* rec, const char* path, const uin
 
 void ss_plan_end(SsPlan* pl, uint8_t* rec, const char* path, const uint8_t* img) {
   if (!pl || !rec || !path || !img || pl->kind == 0) return;
+  if (pl->kind == SS_G3 && pl->mark_out) { ss_rec_noplan(rec, path, img, pl->len); return; }
   uint8_t keep[SS_PIECES_MAX * 4u];
   unsigned np = npieces(pl);
   memcpy(keep, rec + R_PCRC, np * 4u);
@@ -399,7 +407,10 @@ void ss_plan_end(SsPlan* pl, uint8_t* rec, const char* path, const uint8_t* img)
   } else {
     set_ops(pl, any_group1(pl) ? k_ops_g2_box : k_ops_g2_flat);
     for (unsigned m = 0; m < 2; m++)
-      for (unsigned i = 0; i < 2; i++) pl->spoil[m][i] = (uint8_t)(pl->old[m][i] ^ SS_SPOIL_XOR);
+      for (unsigned i = 0; i < 2; i++) {                      /* off the NEW sum: OLD may itself be a spoiled mark */
+        uint8_t v = (uint8_t)(img[pl->mark[m] + i] ^ SS_SPOIL_XOR);
+        pl->spoil[m][i] = (v == pl->old[m][i]) ? (uint8_t)~v : v;
+      }
   }
   rec_fill(pl, rec, path, img);
   memcpy(rec + R_PCRC, keep, np * 4u);
@@ -503,6 +514,7 @@ bool ss_rec_check(const uint8_t* rec, const char* path, uint32_t len, SsPlan* ou
 
 uint32_t ss_rec_len(const uint8_t* rec) { return rec ? rd32(rec + R_LEN) : 0; }
 uint32_t ss_rec_tid(const uint8_t* rec) { return rec ? rd32(rec + R_TID) : 0; }
+uint32_t ss_rec_piece_crc(const uint8_t* rec, unsigned p) { return (rec && p < SS_PIECES_MAX) ? rd32(rec + R_PCRC + 4u * p) : 0; }
 uint32_t ss_rec_imgcrc(const uint8_t* rec) { return rec ? rd32(rec + R_CRC) : 0; }
 
 /* ---- state ---------------------------------------------------------------------------------------- */
@@ -591,6 +603,13 @@ static bool others_match(const SsPlan* pl, const uint8_t cls[64], unsigned o, un
 
 bool ss_proof_end(const SsPlan* pl, const uint8_t cls[64]) {
   if (!pl || !cls || pl->nop == 0 || pl->nop > SS_OPS_MAX || pl->piece == 0) return false;
+  bool moved = false, left = false;
+  for (unsigned q = 0; q < npieces(pl); q++) {
+    unsigned c = cls_get(cls, q);
+    if ((c & C_OLD) == 0) moved = true;
+    if ((c & C_NEW) == 0) left = true;
+  }
+  if (!moved || !left) return false;
   for (unsigned o = 0; o < pl->nop; o++) {
     for (unsigned qk = 0; qk < npieces(pl); qk++) {
       if (!op_writes(pl, cls, o, qk)) continue;                  /* write k = (op o, piece qk) */

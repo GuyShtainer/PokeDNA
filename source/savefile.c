@@ -323,6 +323,20 @@ SfStatus sf_alias_heal(const char* victim, const char* keeper) {
   return SF_OK;
 }
 
+__attribute__((noinline))
+SfStatus sf_alias_twin(const char* path) {
+  char p[SF_PATH_MAX];
+  HealInfo hi = {0};
+  int dl = path ? last_slash(path) : -1;
+  if (dl < 0 || (unsigned)dl >= sizeof p - 1) return SF_OK;
+  unsigned dlen = dl ? (unsigned)dl : 1u;
+  memcpy(p, path, dlen); p[dlen] = 0;
+  if (heal_pass(p, dlen, path + dl + 1, NULL, 0, &hi) < 0) return SF_ERR_OPEN;
+  if (hi.vc == 0) return SF_OK;
+  if (heal_pass(p, dlen, path + dl + 1, NULL, 1, &hi) < 0) return SF_ERR_OPEN;
+  return hi.n < 2 ? SF_OK : SF_ERR_ALIAS;
+}
+
 /* Size of `path` per the card, or -1 if it cannot be read. Own frame, same reason. */
 __attribute__((noinline))
 static long file_size_on_card(const char* path) {

@@ -56,6 +56,9 @@ const char* sf_status_str(SfStatus s);
  * failing"). A directory read error: SF_ERR_OPEN, nothing removed. Only start clusters are compared (a mid-chain
  * cross-link from an older build is not found). */
 SfStatus sf_alias_heal(const char* victim, const char* keeper);
+/* Look only, remove nothing: SF_ERR_ALIAS when another name in path's folder owns path's chain, SF_OK when none does
+ * (or path is absent or empty), SF_ERR_OPEN on a directory read error. */
+SfStatus sf_alias_twin(const char* path);
 /* Forget the D7 "already healed this keeper" memory (a test seam; the cartridge never calls it). */
 void sf_alias_heal_session_reset(void);
 /* Set the session's completed-heal count (a test seam; the cartridge never calls it). */

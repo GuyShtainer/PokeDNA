@@ -1,11 +1,11 @@
-/* B559-B: the second-copy writer (source/save_place.c) on a RAM disk with power cuts. Tests T1-T9 of the B559 brief.
+/* B559-B: the second-copy writer (source/save_place.c) on a RAM disk with power cuts. Tests T1-T10 of the B559 brief, T11-T16 of its review.
  *
  *   cc -std=c11 -O2 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
  *      tests/host_second_copy_test.c source/savefile.c source/save_place.c source/save_second.c source/log.c source/gen3_save.c \
  *      source/gen2_save.c source/gen1_save.c source/journal.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c \
  *      tests/hostfat/xcheck.c -o /tmp/host_second_copy_test
  *
- * Inputs: tests/fixtures/POKEMON_EMER_BPEE00.sav; $PDNA_ROMS/gb/{Crystal,Red}.sav; $PDNA_ROMS/Emerald.sav (the plan's
+ * Inputs: tests/fixtures/POKEMON_EMER_BPEE00.sav; $PDNA_ROMS/gb/{Crystal,Gold,Red}.sav; $PDNA_ROMS/Emerald.sav (the plan's
  * first-save write counts were measured on it: they depend on the file, the later-save counts do not). A missing one
  * prints "skipped".
  *
@@ -26,11 +26,12 @@ static int g_fail = 0, g_check = 0;
 #define CHECK(c, ...) do { g_check++; if (!(c)) { printf("  !! FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)
 
 #define IMG 131072u
-typedef struct { const char* name; const char* path; uint32_t len; int gen; const uint8_t* src; } Game;
-static uint8_t g_em[IMG], g_cr[IMG], g_rd[IMG];
-static Game G_EM = { "Emerald", "/GBA/Pokemon/Emerald.sav", IMG, 3, g_em };
-static Game G_CR = { "Crystal", "/GBA/Pokemon/Crystal.sav", 32768, 2, g_cr };
-static Game G_RD = { "Red", "/GBA/Pokemon/Red.sav", 32768, 1, g_rd };
+typedef struct { const char* name; const char* path; uint32_t len; int gen; const uint8_t* src; G2Version ver; } Game;
+static uint8_t g_em[IMG], g_cr[IMG], g_rd[IMG], g_go[IMG];
+static Game G_EM = { "Emerald", "/GBA/Pokemon/Emerald.sav", IMG, 3, g_em, G2_VER_NONE };
+static Game G_CR = { "Crystal", "/GBA/Pokemon/Crystal.sav", 32768, 2, g_cr, G2_VER_CRYSTAL };
+static Game G_GO = { "Gold", "/GBA/Pokemon/Gold.sav", 32768, 2, g_go, G2_VER_GS };
+static Game G_RD = { "Red", "/GBA/Pokemon/Red.sav", 32768, 1, g_rd, G2_VER_NONE };
 
 static size_t slurp(const char* path, uint8_t* dst, size_t cap) {
   FILE* f = fopen(path, "rb");
@@ -77,7 +78,9 @@ static void g1_fix(uint8_t* img) {
   for (uint32_t i = 0x2598; i < 0x3523; i++) s = (uint8_t)(s + img[i]);
   img[0x3523] = (uint8_t)~s;
 }
-enum { E_TWO = 0, E_ALL, E_BOTH, E_PARTY, E_BOX };   /* Gen 3: two places / all 14 sections; GB: box+party / party / box */
+enum { E_TWO = 0, E_ALL, E_BOTH, E_PARTY, E_BOX, E_ACTIVE, E_COUNT, E_LAST };   /* Gen 3: two places / all 14 sections; GB: box+party / party / box */
+/* Gen 2 only: E_ACTIVE = party + the active box (its start is in the primary sum's 512 bytes, its end is not), E_COUNT = party + only
+ * that start, E_LAST = party + the end of Gold's box 14 (in the backup sum's 512 bytes). */
 static void edit(const Game* g, uint8_t* img, int what, unsigned v) {
   if (g->gen == 3) {
     int a = active_slot(img);
@@ -87,8 +90,11 @@ static void edit(const Game* g, uint8_t* img, int what, unsigned v) {
   }
   if (what == E_BOTH || what == E_PARTY) img[g->gen == 2 ? 0x2870 : 0x2F40] ^= (uint8_t)v;
   if (what == E_BOTH || what == E_BOX) img[0x4100] ^= (uint8_t)v;
+  if (what == E_ACTIVE || what == E_COUNT) { img[0x2870] ^= (uint8_t)v; img[(g->ver == G2_VER_CRYSTAL ? 0x2D10 : 0x2D6C) + 4] ^= (uint8_t)v; }
+  if (what == E_ACTIVE) img[0x2F00] ^= (uint8_t)v;
+  if (what == E_LAST) { img[0x2870] ^= (uint8_t)v; img[0x7E24] ^= (uint8_t)v; }
   if (what == E_BOX) img[0x6100] ^= (uint8_t)v;   /* "box only" touches two boxes (the plan's 13 writes / 3 refused) */
-  if (g->gen == 2) g2_fix(img, G2_VER_CRYSTAL); else g1_fix(img);
+  if (g->gen == 2) g2_fix(img, g->ver); else g1_fix(img);
 }
 
 /* ---- the app's save, as the next slice will call the writer ------------------------------------------- */
@@ -156,10 +162,10 @@ static bool loaded(const Game* g, const uint8_t* img, uint8_t* out) {
     return (uint8_t)~s == img[0x3523];
   }
   const G2MirrorRegion* r;
-  int n = g2_mirror_map(G2_VER_CRYSTAL, &r);
+  int n = g2_mirror_map(g->ver, &r);
   memset(out, 0, 0x0600);
-  memset(out + 0x0C60, 0, 0x10);
-  uint32_t ps = g2_checksum_primary_off(G2_VER_CRYSTAL), bs = g2_checksum_backup_off(G2_VER_CRYSTAL);
+  memset(out + 0x0C60, 0, g->ver == G2_VER_CRYSTAL ? 0x10 : 0x0B);
+  uint32_t ps = g2_checksum_primary_off(g->ver), bs = g2_checksum_backup_off(g->ver);
   uint16_t psum = 0, bsum = 0;
   for (int i = 0; i < n; i++)
     for (uint32_t k = 0; k <= r[i].to - r[i].from; k++) { psum = (uint16_t)(psum + img[r[i].from + k]); bsum = (uint16_t)(bsum + img[r[i].dest + k]); }
@@ -212,6 +218,7 @@ static SfStatus base_run(const Base* b) {   /* one save from the base state (the
 
 /* Build a scenario and snapshot it. what: the edit of the save under test. */
 static bool setup(Base* b, const Game* g, int fi, int scen, bool backup, int what) {
+  memset(b, 0, sizeof *b); memset(g_work, 0, sizeof g_work); memset(g_card, 0, sizeof g_card);   /* a 64 KiB save must not see an older image */
   b->g = g; b->backup = backup; b->fi = fi;
   if (!fx_fresh(fi) || f_mkdir("/GBA") != FR_OK || f_mkdir("/GBA/Pokemon") != FR_OK || !fx_wr(g->path, g->src, g->len)) return false;
   if (scen != S_FIRST) {
@@ -239,7 +246,20 @@ static void base_restore(void) { fx_knobs_off(); rd_restore(); fx_remount(); }
 static void disk_save(uint8_t* d) { for (unsigned s = 0; s < rd_sector_count(); s++) memcpy(d + (size_t)s * 512, rd_sector(s), 512); }
 static void disk_load(const uint8_t* d) { for (unsigned s = 0; s < rd_sector_count(); s++) memcpy(rd_sector(s), d + (size_t)s * 512, 512); fx_knobs_off(); fx_remount(); }
 
-typedef struct { unsigned points, refused, mixed, lost, broken, unproven, unrepaired, copy_bad, second, second_bad, second_lost; } Tally;
+typedef struct { unsigned points, refused, mixed, lost, broken, unproven, unrepaired, copy_bad, second, second_bad, second_lost, late; } Tally;
+
+/* Gen 2: is everything new but the two sums' pieces and the primary region? From then on the backup is one write from good. */
+static bool only_primary_left(const Base* b, const uint8_t* card) {
+  if (b->g->gen != 2) return false;
+  const G2MirrorRegion* r;
+  int n = g2_mirror_map(b->g->ver, &r);
+  for (uint32_t a = 0x0600; a < 0x8000; a++) {
+    bool skip = a / 512 == g2_checksum_primary_off(b->g->ver) / 512 || a / 512 == g2_checksum_backup_off(b->g->ver) / 512;
+    for (int i = 0; i < n; i++) if (a >= r[i].from && a <= r[i].to) skip = true;
+    if (!skip && card[a] != b->neu[a]) return false;
+  }
+  return true;
+}
 
 /* The repair of the broken state now on the card, cut at every one of its writes. */
 static void second_cuts(const Base* b, int torn, int garbage, Tally* t) {
@@ -262,6 +282,7 @@ static void second_cuts(const Base* b, int torn, int garbage, Tally* t) {
       if (!card_is(copy, b->neu, b->g->len)) t->second_bad++;
       continue;
     }
+    if (judge(b->g, g_card, b->old, b->neu) == J_MIXED) t->mixed++;
     if (card_is(b->g->path, b->neu, b->g->len)) continue;
     if (sf_second_check(b->g->path, b->g->len) != SF_SECOND_PROOF || sf_second_repair(b->g->path) != SF_OK) { t->second_bad++; continue; }
     reboot();
@@ -289,6 +310,7 @@ static Tally sweep(const Base* b, int torn, int garbage, bool second) {
     }
     int j = judge(g, g_card, b->old, b->neu);
     if (j == J_REFUSED) t.refused++;
+    if (j == J_REFUSED && only_primary_left(b, g_card)) t.late++;
     if (j == J_MIXED) t.mixed++;
     if (memcmp(g_card, b->old, g->len) == 0 || memcmp(g_card, b->neu, g->len) == 0) continue;
     t.broken++;
@@ -396,6 +418,7 @@ static void t3(void) {
     CHECK(B.writes == c[i].writes, "%s: %u writes (pinned %u)", c[i].name, B.writes, c[i].writes);
     CHECK(t.refused == c[i].refused, "%s: %u refused (pinned %u)", c[i].name, t.refused, c[i].refused);
     CHECK(t.mixed == 0 && t.lost == 0 && t.broken > 0, "%s: mixed %u lost %u", c[i].name, t.mixed, t.lost);
+    CHECK(t.late <= 1, "%s: %u cuts do not load although only the primary block is left to write", c[i].name, t.late);
     all_repaired(c[i].name, &t);
   }
 }
@@ -563,8 +586,10 @@ static void t10(void) {
   CHECK(sf_second_save(G_EM.path, b, IMG, active_slot(b), false) == SF_OK, "save again");
   sf_second_clear(G_EM.path);
   CHECK(!fx_exists(copy) && !fx_exists(rec) && !fx_exists(kept), "clear");
-  /* FINDING: heal(path, path) removes the NAME that has a twin, so the in-place write sees no .sav: SIZE, and the
-   * caller's fallback writes the file afresh. */
+  /* A foreign second name: nothing is written through it and no name is removed. The caller's fallback gives .sav a
+   * chain of its own; a repair refuses; a restore falls back. */
+  memcpy(b, a, IMG);                                         /* b: the other slot is not g_em's */
+  memcpy(a, g_em, IMG); edit(&G_EM, a, E_TWO, 0x24);
   CHECK(fx_fresh(0) && fx_wr("/T.SAV", g_em, IMG) && fx_wr("/U.SAV", a, IMG), "twin card");
   Game g = G_EM;
   g.path = "/T.SAV";
@@ -574,13 +599,216 @@ static void t10(void) {
   CHECK(fx_poke_sclust(0, "U       SAV", "U.SAV", cl), "twin: poke");
   fx_remount();
   CHECK(sf_put_in_place(g.path, a, IMG) == SF_ERR_SIZE, "twin: in place says SIZE");
-  CHECK(!fx_exists("/T.SAV") && card_is("/U.SAV", g_em, IMG), "twin: the name is gone, the other name keeps the data");
-  CHECK(sf_write_verified(g.path, a, IMG) == SF_OK && card_is(g.path, a, IMG), "twin: the fallback writes it");
+  CHECK(card_is("/T.SAV", g_em, IMG) && card_is("/U.SAV", g_em, IMG), "twin: both names keep the data");
+  CHECK(sf_second_repair(g.path) == SF_ERR_ALIAS && card_is("/T.SAV", g_em, IMG) && card_is("/U.SAV", g_em, IMG), "twin: repair refuses and removes nothing");
+  rd_snapshot();
+  CHECK(sf_write_verified(g.path, a, IMG) == SF_OK && card_is(g.path, a, IMG) && card_is("/U.SAV", g_em, IMG), "twin: the fallback writes it");
+  sf_alias_heal_session_reset();
+  rd_restore(); fx_remount();
+  CHECK(sf_second_restore(g.path, buf, IMG) == SF_OK && card_is(g.path, a, IMG) && card_is("/U.SAV", g_em, IMG), "twin: restore writes it");
+  /* no shadow, yet the image's other slot is not the card's: no order is safe for that, so the caller writes the file whole */
+  CHECK(fx_fresh(0) && fx_wr("/T.SAV", g_em, IMG), "other slot: card");
+  CHECK(memcmp(sect(b, 1 - active_slot(b), 0), sect(g_em, 1 - active_slot(b), 0), G3_SLOT_BYTES) != 0, "other slot: it differs");
+  CHECK(sf_second_save(g.path, b, IMG, active_slot(b), false) == SF_OK && sf_put_in_place(g.path, b, IMG) == SF_ERR_SIZE && card_is(g.path, g_em, IMG),
+        "other slot: refused, nothing written");
+  CHECK(sf_second_check(g.path, IMG) == SF_SECOND_COPY, "other slot: the copy is there");
+  /* our own leftover name (a torn .tmp -> .sav rename): that name goes, the .sav is written in place */
+  sf_alias_heal_session_reset();
+  CHECK(fx_fresh(0) && fx_wr("/T.SAV", g_em, IMG) && fx_wr("/T.SAV.tmp", a, IMG), "leftover card");
+  CHECK(sf_second_save(g.path, a, IMG, active_slot(a), false) == SF_OK, "leftover: copy");
+  cl = fx_sclust("/T.SAV");
+  f_mount(0, "", 0);
+  CHECK(fx_poke_sclust(0, "TSAV~1  TMP", "T.SAV.tmp", cl), "leftover: poke");
+  fx_remount();
+  CHECK(fx_sclust("/T.SAV.tmp") == cl, "leftover: one chain");
+  CHECK(sf_put_in_place(g.path, a, IMG) == SF_OK && card_is(g.path, a, IMG) && !fx_exists("/T.SAV.tmp"), "leftover: in place, .sav keeps its name");
+}
+
+/* T11: Gen 2, the bytes outside both regions that share 512 bytes with a sum (the active box; the end of Gold's box 14). */
+/* One refused write anywhere in the save, then a power cut within the next writes of the retry: how many cuts leave a mixed save? */
+static unsigned refused_then_cut(const Base* b, unsigned* n) {
+  unsigned mixed = 0;
+  for (unsigned f = 0; f < b->writes; f++)
+    for (unsigned k = f; k < f + 6u; k++) {
+      base_restore();
+      rd_fail_at = (long)f; rd_cut_sectors = (long)k;
+      (void)base_run(b);
+      reboot();
+      (*n)++;
+      if (!card_read(b->g->path, g_card, b->g->len) || judge(b->g, g_card, b->old, b->neu) == J_MIXED) mixed++;
+    }
+  return mixed;
+}
+static void t11(void) {
+  printf("T11 Gen 2: changed box bytes beside a sum; Gold; a 64 KiB Gen 3 dump\n");
+  static const struct { int gold, what; const char* name; } c[] = {
+    {0, E_ACTIVE, "Crystal party+active box"}, {0, E_COUNT, "Crystal party+active box start"},
+    {1, E_BOTH, "Gold box+party"}, {1, E_ACTIVE, "Gold party+active box"}, {1, E_COUNT, "Gold party+active box start"}, {1, E_LAST, "Gold party+last of box 14"},
+  };
+  bool have[2] = { slurp(PDNA_ROMS "/gb/Crystal.sav", g_cr, sizeof g_cr) == 32768, slurp(PDNA_ROMS "/gb/Gold.sav", g_go, 32768) == 32768 };
+  if (!have[1]) printf("  skipped: no " PDNA_ROMS "/gb/Gold.sav\n");
+  for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+    if (!have[c[i].gold] || !setup(&B, c[i].gold ? &G_GO : &G_CR, 0, S_LATER, false, c[i].what)) continue;
+    for (int torn = 0; torn <= 256; torn += 256) {
+      Tally t = sweep(&B, torn, 0, true);
+      show(c[i].name, &t);
+      CHECK(t.mixed == 0 && t.lost == 0 && t.broken > 0, "%s: mixed %u lost %u", c[i].name, t.mixed, t.lost);
+      CHECK(t.late <= 1, "%s: %u cuts do not load although only the primary block is left to write", c[i].name, t.late);
+      all_repaired(c[i].name, &t);
+    }
+    unsigned n = 0, m = refused_then_cut(&B, &n);
+    CHECK(m == 0 && n > 0, "%s: a refused write, then a cut in the retry: mixed %u of %u", c[i].name, m, n);
+  }
+  static uint8_t half[IMG];
+  Game g = G_EM;
+  g.name = "Emerald 64 KiB"; g.len = 65536; g.src = half;
+  memset(half, 0, sizeof half);
+  memcpy(half, g_em + active_slot(g_em) * G3_SLOT_BYTES, G3_SLOT_BYTES);
+  if (setup(&B, &g, 0, S_LATER, false, E_TWO)) {
+    Tally t = sweep(&B, 0, 0, true);
+    show(g.name, &t);
+    CHECK(t.mixed == 0 && t.lost == 0 && t.refused > 0, "64 KiB: mixed %u lost %u", t.mixed, t.lost);
+    all_repaired(g.name, &t);
+  }
+}
+
+static void card_with(const Game* g, const uint8_t* img) {
+  CHECK(fx_fresh(0) && f_mkdir("/GBA") == FR_OK && f_mkdir("/GBA/Pokemon") == FR_OK && fx_wr(g->path, img, g->len), "%s: card", g->name);
+}
+
+/* T12: a save that loads from one half only. Step 1 done and nothing written: no proof (the user was told NOT SAVED).
+ * All written: nothing to offer. */
+static void t12(void) {
+  printf("T12 a half-damaged save: no proof before the first write, nothing after the last\n");
+  static uint8_t o[IMG], n[IMG];
+  for (int gb = 0; gb <= 1; gb++) {
+    const Game* g = gb ? &G_CR : &G_EM;
+    if (gb && slurp(PDNA_ROMS "/gb/Crystal.sav", g_cr, sizeof g_cr) != 32768) continue;
+    memcpy(o, g->src, g->len);
+    int a = gb ? 0 : active_slot(o);
+    if (gb) o[0x1300] ^= 0xFF; else sect(o, 1 - a, 3)[0x100] ^= 0xFF;
+    CHECK(ss_state(o, g->len) == SS_LOADS, "%s: loads from one half", g->name);
+    memcpy(n, o, g->len);
+    edit(g, n, gb ? E_BOTH : E_TWO, 0x24);
+    card_with(g, o);
+    CHECK(sf_second_save(g->path, n, g->len, a, false) == SF_OK, "%s: copy", g->name);
+    reboot();
+    CHECK(sf_second_check(g->path, g->len) == SF_SECOND_COPY, "%s: nothing written, so no proof", g->name);
+    CHECK(sf_put_in_place(g->path, n, g->len) == SF_OK, "%s: put", g->name);
+    reboot();
+    CHECK(sf_second_check(g->path, g->len) == SF_SECOND_NONE, "%s: .sav equals the copy: nothing to offer", g->name);
+  }
+}
+
+/* T13: restore over a dead .sav of the same game, cut at every write: a mix never loads, the copy stays whole and on offer. */
+static void t13(void) {
+  printf("T13 restore of a dead .sav, cut at every write\n");
+  static uint8_t x[IMG], y[IMG], prev[IMG], now[IMG], buf[IMG];
+  Game* gs[] = {&G_EM, &G_CR, &G_GO, &G_RD};
+  char copy[SF_PATH_MAX];
+  for (int i = 0; i < 4; i++) {
+    const Game* g = gs[i];
+    if (i == 1 && slurp(PDNA_ROMS "/gb/Crystal.sav", g_cr, sizeof g_cr) != 32768) continue;
+    if (i == 2 && slurp(PDNA_ROMS "/gb/Gold.sav", g_go, 32768) != 32768) continue;
+    if (i == 3 && slurp(PDNA_ROMS "/gb/Red.sav", g_rd, sizeof g_rd) != 32768) continue;
+    for (int torn = 0; torn <= 256; torn += 256) {
+      sf_alias_heal_session_reset();
+      card_with(g, g->src);
+      memcpy(x, g->src, g->len);
+      edit(g, x, g->gen == 3 ? E_TWO : E_BOTH, 0x24);
+      CHECK(app_save(g, x, g->len, false) == SF_OK, "T13 save");
+      copy_name(g, copy, ".sav");
+      memcpy(y, x, g->len); memcpy(prev, x, g->len);
+      if (g->gen == 3) {                                      /* every section differs, one is damaged in each slot */
+        for (int s = 0; s < 2; s++) { for (int id = 0; id < 14; id++) g3_touch(y, s, id, 0x240, 0x33); sect(y, s, 5)[0x100] ^= 0xFF; }
+        sect(prev, active_slot(x), 0)[G3_OFF_SIGNATURE] ^= 0x7F;   /* what the copy's other slot alone gives */
+      } else {
+        edit(g, y, E_BOX, 0x33); edit(g, y, E_PARTY, 0x33);
+        if (g->gen == 1) y[0x3523] ^= 1;
+        else { y[g2_checksum_primary_off(g->ver)] ^= 1; y[g2_checksum_backup_off(g->ver)] ^= 1; }
+      }
+      CHECK(ss_state(y, g->len) == SS_DEAD && fx_wr(g->path, y, g->len), "T13 %s: a dead .sav", g->name);
+      reboot();
+      CHECK(sf_second_check(g->path, g->len) == SF_SECOND_COPY, "T13 %s: COPY", g->name);
+      rd_snapshot(); rd_writes = 0;
+      CHECK(sf_second_restore(g->path, buf, g->len) == SF_OK && card_is(g->path, x, g->len), "T13 %s: restore", g->name);
+      unsigned w = (unsigned)rd_writes, mixed = 0, lost = 0, bad = 0, refused = 0;
+      for (unsigned k = 0; k < w; k++) {
+        base_restore();
+        rd_cut_sectors = (long)k; rd_cut_torn = torn;
+        (void)sf_second_restore(g->path, buf, g->len);
+        reboot();
+        if (!card_read(g->path, now, g->len)) { lost++; continue; }
+        int j = judge(g, now, prev, x);
+        if (j == J_REFUSED) refused++;
+        if (j == J_MIXED || (j == J_OLD && g->gen != 3)) mixed++;
+        if (!card_is(copy, x, g->len) || sf_second_restore(g->path, buf, g->len) != SF_OK || !card_is(g->path, x, g->len)) bad++;
+      }
+      printf("  %-10s %s cuts %u: refused %u mixed %u lost %u; copy or second restore bad %u\n", g->name, torn ? "torn " : "clean", w, refused, mixed, lost, bad);
+      CHECK(w > 0 && mixed == 0 && lost == 0 && bad == 0, "T13 %s: mixed %u lost %u bad %u", g->name, mixed, lost, bad);
+    }
+  }
+}
+
+/* T14: an image with a clock tail over a .sav without one: the whole image lands, not only the first 32 KiB. */
+static void t14(void) {
+  printf("T14 a new clock tail\n");
+  static uint8_t a[IMG];
+  if (slurp(PDNA_ROMS "/gb/Crystal.sav", g_cr, sizeof g_cr) != 32768) return;
+  card_with(&G_CR, g_cr);
+  memcpy(a, g_cr, 32768);
+  edit(&G_CR, a, E_BOTH, 0x24);
+  memset(a + 32768, 0xB7, 16);
+  CHECK(app_save(&G_CR, a, 32784, false) == SF_OK && card_is(G_CR.path, a, 32784), "T14: SF_OK and the tail is on the card");
+}
+
+/* T15: one sector of the old copy, or of the record, cannot be read any more: the next save still works. */
+static void t15(void) {
+  printf("T15 a dead sector in the old copy / the record\n");
+  static uint8_t a[IMG];
+  char nm[SF_PATH_MAX];
+  for (int rec = 0; rec <= 1; rec++) {
+    if (!setup(&B, &G_EM, 0, S_LATER, false, E_TWO)) return;
+    base_restore();
+    copy_name(&G_EM, nm, rec ? ".rec" : ".sav");
+    rd_bad_lba = (long)(fx_fs.database + (LBA_t)(fx_sclust(nm) - 2) * fx_fs.csize) + (rec ? 0 : 70);
+    memcpy(a, B.in, IMG);
+    SfStatus st = app_save(&G_EM, a, IMG, false);
+    CHECK(st == SF_OK && card_is(G_EM.path, a, IMG), "T15 %s: %s", rec ? "record" : "copy", sf_status_str(st));
+    copy_name(&G_EM, nm, ".sav");
+    CHECK(card_is(nm, a, IMG), "T15 %s: the new copy is whole", rec ? "record" : "copy");
+    rd_bad_lba = -1;
+  }
+}
+
+/* T16: a torn Crystal save whose copy is gone, then a new save: spoiling the already spoiled sum must not make it good. */
+static void t16(void) {
+  printf("T16 a save over a torn save without a copy\n");
+  if (slurp(PDNA_ROMS "/gb/Crystal.sav", g_cr, sizeof g_cr) != 32768 || !setup(&B, &G_CR, 0, S_LATER, false, E_BOTH)) return;
+  uint32_t ps = g2_checksum_primary_off(G2_VER_CRYSTAL);
+  unsigned k, n = B.writes;
+  for (k = 0; k < n; k++) {
+    base_restore(); rd_cut_sectors = (long)k; (void)base_run(&B); reboot();
+    if (card_read(G_CR.path, g_card, 32768) && memcmp(g_card + ps, B.old + ps, 2) && memcmp(g_card + ps, B.neu + ps, 2) && loaded(&G_CR, g_card, g_work)) break;
+  }
+  CHECK(k < n, "T16: a torn save with the primary sum spoiled that loads from the backup");
+  sf_second_clear(G_CR.path);
+  memcpy(B.old, g_card, 32768);
+  memcpy(B.in, B.neu, 32768);
+  edit(&G_CR, B.in, E_BOTH, 0x48);
+  rd_snapshot(); rd_writes = 0;
+  CHECK(base_run(&B) == SF_OK, "T16: the new save");
+  B.writes = (unsigned)rd_writes;
+  memcpy(B.neu, g_work, 32768);
+  Tally t = sweep(&B, 0, 0, false);
+  show("Crystal over a torn save", &t);
+  CHECK(t.mixed == 0 && t.lost == 0 && t.broken > 0, "T16: mixed %u lost %u", t.mixed, t.lost);
+  all_repaired("T16", &t);
 }
 
 int main(void) {
   if (slurp("tests/fixtures/POKEMON_EMER_BPEE00.sav", g_em, IMG) != IMG) { printf("no Emerald fixture\n"); return 2; }
-  t1_t5(); t2(); t3(); t6(); t7(); t8(); t9(); t10();
+  t1_t5(); t2(); t3(); t6(); t7(); t8(); t9(); t10(); t11(); t12(); t13(); t14(); t15(); t16();
   printf("%d checks, %d failed\n", g_check, g_fail);
   return g_fail != 0;
 }

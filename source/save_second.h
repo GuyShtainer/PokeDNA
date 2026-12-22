@@ -41,6 +41,7 @@ typedef struct {
   struct { uint8_t op, arg; } op[SS_OPS_MAX];
   uint8_t  grp[32];                 /* 2 bits a piece */
   uint8_t  g1old[19];               /* Gen 1: running old sum at the 19 cuts (plan time only, not in the record) */
+  uint8_t  mark_out;                /* plan time only. Gen 2: a mark piece also holds a changed byte outside both regions; Gen 3: no shadow, yet the image changes the other slot (then no plan) */
 } SsPlan;
 
 _Static_assert(sizeof(SsPlan) <= 128, "SsPlan must stay small: it lives on the cartridge stack");
@@ -80,6 +81,7 @@ bool ss_rec_check(const uint8_t* rec, const char* path, uint32_t len, SsPlan* ou
  * to learn which len to check against). */
 uint32_t ss_rec_len(const uint8_t* rec);
 uint32_t ss_rec_tid(const uint8_t* rec);
+uint32_t ss_rec_piece_crc(const uint8_t* rec, unsigned p);   /* ss_piece_crc of the OLD piece p */
 uint32_t ss_rec_imgcrc(const uint8_t* rec);   /* jrn_crc32_update over the new image's plan length */
 /* Gen 3: the trainer ids of the id-0 section of the slot gen3_parse_into picks (+0x0A, u32); Gen 2: the 2 bytes
  * at 0x2009; Gen 1: the 2 bytes at GEN1_OFF_TRAINER_ID (both big-endian). 0 if nothing is readable. */
@@ -100,7 +102,8 @@ SsState ss_state(const uint8_t* img, uint32_t len);
  * piece p (marklen bytes), taken from the second copy. */
 void ss_proof_piece(const SsPlan* pl, const uint8_t* rec, uint8_t cls[64], unsigned p, const uint8_t* buf,
                     uint32_t crcNew, const uint8_t newMark[2]);
-/* Replays the ops: true if some write k has every OTHER piece as expected before it. nop = 0 returns false. */
+/* Replays the ops: true if some write k has every OTHER piece as expected before it. false for nop = 0, when every
+ * piece is OLD (nothing was written: the user was told so) and when every piece is NEW (nothing to finish). */
 bool ss_proof_end(const SsPlan* pl, const uint8_t cls[64]);
 
 #endif /* SAVE_SECOND_H */
