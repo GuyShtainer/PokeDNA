@@ -66,6 +66,11 @@ ANCHOR_FLOORS = bytes(int(x) for x in """
 NOBREED = (144, 145, 146, 150, 151, 201, 243, 244, 245, 249, 250, 251)
 
 # ---- hand data ---------------------------------------------------------------------------------
+# Decomp files and lines below are pret's, numbers only, at these commits (read 2026-12-22):
+#   pokered    ea49f472bf4391e6f5241c007a8044a88dd6a8b0
+#   pokeyellow 0a0851546ff65f65c4bb2af2b95e279e709a8653
+#   pokegold   a0dad0957ac8a9ffa67e950ee3ab6715a212ded5
+#   pokecrystal 8e8f7e20052a596371a77022f0392c285e51bbf1
 # species -> floor. Sources: Electrode: Gold ROM 0x114DBC/0x114DE7/0x114E12 = 5C 65 17, Crystal 0x6D104 = 5D 65 17.
 # Lugia, Ho-Oh: Gold 0x11C1C0 = 5C F9 28 / 0x16E928 = 5C FA 28. Raikou, Entei, Suicune: Crystal 0x1850E9 =
 # 5D F5 28; roamers pokegold engine/overworld/wildmons.asm:492-500. Articuno, Zapdos, Moltres: pokered
@@ -77,7 +82,8 @@ HAND_FLOOR = {101: 23, 249: 40, 250: 40, 243: 40, 244: 40, 245: 40,
 # Extreme Speed (move 245) for Dratini (147): pokecrystal engine/events/dratini.asm:77.
 HAND_MOVES = {172: (146,), 173: (146,), 174: (146,), 236: (146,), 238: (146,), 239: (146,), 240: (146,),
               147: (245,)}
-# received species of the Red, Blue, Yellow in-game trades
+# received species of the Red, Blue, Yellow in-game trades: pokered (Red, Blue) and pokeyellow
+# data/events/trades.asm, every npctrade row except Yellow's Mew and Pidgeot (both marked unused there).
 GEN1_TRADE = (30, 122, 15, 86, 83, 108, 124, 101, 114, 29, 51, 89, 47, 112, 87, 67)
 # Gen-2 trades (species, DV word, OT id) the ROMs must give: 13 rows, 9 distinct
 TRADES_BOTH = ((66, 0x3766, 37460), (95, 0x9666, 48926), (100, 0x9888, 29189), (142, 0x9666, 26491))
