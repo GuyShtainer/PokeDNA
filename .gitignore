@@ -79,6 +79,8 @@ build*/
 # script-placed Pokemon (setwildbattle/givemon), likewise from the cart dumps
 # (tools/gen_statics.py) — the other half of "how is this Pokemon obtained"
 /source/statics.c
+# in-game trade rows (PID, IVs, OT id) likewise from the cart dumps (tools/gen_trades.py)
+/source/ingame_trades.c
 # forward evolution index + per-species minimum level, likewise from the cart dumps
 # (tools/gen_evolutions.py)
 /source/evolutions.c

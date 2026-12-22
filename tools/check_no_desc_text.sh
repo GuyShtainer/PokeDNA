@@ -124,7 +124,10 @@ fi
 # 2026-12-22 w16 join B561 lanes 4A + 2 + tests + 3 (gender signs, map places, flags and counters; code, place names and two font glyphs, no art): joined artless 1,170,664 B + 2,048: 1170648 -> 1172712.
 # 2026-12-22 B561 L1 battle record pages; code only, no art (source diff has no new array; rules.md:31): lane artless 1,166,084 B + 2,048: 1164828 -> 1168132. The joint merge recomputes it.
 # 2026-12-22 w16 join + lane 1 (battle record pages; code only, no art): joined artless 1,175,232 B + 2,048: 1172712 -> 1177280.
-MAX_GBA_BYTES=1177280
+# 2026-12-22 B560 A1+A2 legality screen, sweep and pick list; code only, no art (source diff has no new array; rules.md:31): lane artless 1,166,028 B + 2,048: 1164828 -> 1168076. The joint merge recomputes it.
+# 2026-12-22 B560 D+B2+C2 (hatched/roamer/ribbon rules, placed and outbreak origins, trade table use; code only, no art: source diff has a 6-byte const only): artless 1,169,272 B + 2,048: 1168076 -> 1171320.
+# 2026-12-22 w16 join + B560 (legitimacy check; code and fact tables, no art): joined artless 1182084 B + 2,048: 1177280 -> 1184132.
+MAX_GBA_BYTES=1184132
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

@@ -335,8 +335,11 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
 - The lists under *Status*: v3.1.1 has not been signed off on a cartridge.
-- Legality checking is structural — it catches impossible encounters, levels, moves and items, not
-  every subtle case a trade checker would.
+- The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
+  encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
+  where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does
+  not know. A pick in "Where is it from?" never changes the word and is not saved. Not every subtle case a trade checker
+  covers is checked yet.
 - History shows the current branch only; undo and redo take about a second each in the emulator.
 - Without a ROM the art-free screens are text and chips; that is by design.
 
@@ -355,7 +358,8 @@ the backlog.
   [pret decompilations](https://github.com/pret) as reference; no decompilation code is included.
 - **What ships in the binary:** species, item, move, ability and location *name* tables and
   event-flag names (short identifiers), factual game-mechanics tables (base stats, level-up
-  learnsets, egg groups, Gen-3 wild-encounter tables), the tool's own font and stand-in
+  learnsets, egg groups, Gen-3 wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data,
+  in-game trade rows as numbers only), the tool's own font and stand-in
   graphics, and the vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
   dialogue, maps — all of that is read from your own cartridge dumps at run time and never stored.
 - **Your saves and your ROMs stay yours.** PokeDNA reads them off your own card, transiently, and
@@ -366,7 +370,7 @@ the backlog.
 
 ## Trademarks / disclaimer
 
-Pokémon, Game Boy, Game Boy Advance and all related names are trademarks of Nintendo, Creatures
+Pokémon, Nintendo GameCube, Game Boy, Game Boy Advance and all related names are trademarks of Nintendo, Creatures
 Inc. and GAME FREAK Inc. **PokeDNA is an unofficial, non-commercial, fan-made tool and is not
 affiliated with, endorsed by, or supported by any of them.** You supply your own save files and
 your own copies of the games. Editing save data can corrupt it — keep backups and proceed at your

@@ -28,6 +28,7 @@
 #define AV_GAME_EMERALD 3    /* origin bytes 1 Sapphire, 2 Ruby, 3 Emerald */
 #define AV_NAT_LATIAS   380
 #define AV_NAT_LATIOS   381
+#define AV_NAT_DITTO    132
 
 static bool av_undisc(uint16_t sp) {
   return pk_egg_group(sp, 0) == AV_EGG_UNDISC && pk_egg_group(sp, 1) == AV_EGG_UNDISC;
@@ -116,8 +117,18 @@ static bool av_any_evidence(uint16_t sp) {
 static void av_hatched(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!f->is_hatched) return;   /* Colosseum/XD (metGame 15) falls to the 1..5 range test below */
   if (m->metGame < AV_GAME_FIRST || m->metGame > AV_GAME_LAST) return;
-  if (av_family_undisc(av_base(m->species)))
+  if (f->fateful || m->metLocation == 0xFF) return;   /* a gift or event at level 0 */
+  /* Ditto is in egg group Ditto, not Undiscovered, yet no egg ever holds one: breeding it makes
+   * the other parent's species. */
+  if (pk_national_no(m->species) == AV_NAT_DITTO || av_family_undisc(av_base(m->species)))
     pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Hatched, but it cannot breed.");
+}
+
+/* Can this line not breed at all (whole family Undiscovered)? False when the tables cannot say. */
+bool pk2_cannot_breed(uint16_t species) {
+  if (species == 0 || species > AV_MAX_SPECIES) return false;
+  if (!pk_evo_have_data()) return false;
+  return av_family_undisc(av_base(species));
 }
 
 /* Would E8 accuse a CAUGHT, non-fateful mon of `sp` whose origin game is `game`? One answer

@@ -73,6 +73,12 @@ static const uint8_t k_mapsec_frlg[28] = {
 #define MAPSEC_TANOBY_FIRST 0xBC
 #define MAPSEC_TANOBY_COUNT 7
 #define SPECIES_UNOWN       201   /* internal id == national below 252 */
+#define SPECIES_LATIAS_I    407   /* internal ids of the two Hoenn roamers (Latias, Latios) */
+#define SPECIES_LATIOS_I    408
+#define MAPSEC_SOUTHERN_ISL 0x49      /* the fixed L50 encounter, not a roam                    */
+#define ROAMER_MET_LEVEL    40
+#define ROAMER_ATK_IV_MAX   7         /* R/S roamer: Attack IV 0..7, the other four stats 0     */
+#define RIBBON_UNUSED_MASK  0x78000000u   /* bits 27-30: no game sets them                       */
 static const uint32_t k_tanoby_letters[MAPSEC_TANOBY_COUNT] = {
   0x08000001u, 0x0010408Cu, 0x00042110u, 0x00038A00u, 0x01080460u, 0x00E01002u, 0x06000000u};
 
@@ -101,7 +107,33 @@ void pk2_add(Pk2Report* R, uint8_t cat, uint8_t sev, const char* text) {
 }
 
 const char* pk2_grade_name(uint8_t g) {
-  return g == PK2_ILLEGAL ? "ILLEGAL" : g == PK2_QUESTIONABLE ? "QUESTIONABLE" : "LEGAL";
+  return g == PK2_ILLEGAL ? "ILLEGAL" : g == PK2_QUESTIONABLE ? "QUESTIONABLE"
+       : g == PK2_CANNOT_TELL ? "CANNOT TELL" : "LEGAL";
+}
+
+void pk2_set_origin(Pk2Report* R, uint8_t org, const char* text) {
+  if (!R || !text || org < R->origin) return;
+  R->origin = org;
+  int i = 0;
+  for (; text[i] && i < PK2_ORIGIN_TEXT_LEN - 1; i++) R->origin_text[i] = text[i];
+  R->origin_text[i] = 0;
+}
+
+uint8_t pk2_grade_rank(uint8_t g) {
+  return g == PK2_ILLEGAL ? 3 : g == PK2_QUESTIONABLE ? 2 : g == PK2_CANNOT_TELL ? 1 : 0;
+}
+
+uint8_t pk2_grade_of(const Pk2Report* R) {
+  if (!R) return PK2_CANNOT_TELL;
+  if (R->n_invalid) return PK2_ILLEGAL;
+  if (R->n_suspect) return PK2_QUESTIONABLE;
+  if (R->hooks_absent & (PK2_HOOK_MOVES | PK2_HOOK_ENCOUNTER | PK2_HOOK_EVO)) return PK2_CANNOT_TELL;
+  switch (R->origin) {
+    case PK2_ORG_NONE: case PK2_ORG_UNKNOWN: case PK2_ORG_MARKED_TRADE:
+    case PK2_ORG_EVENT_EGG: case PK2_ORG_EVENT: case PK2_ORG_GC:
+      return PK2_CANNOT_TELL;
+    default: return PK2_LEGAL;
+  }
 }
 const char* pk2_cat_name(uint8_t c) {
   switch (c) {
@@ -140,6 +172,10 @@ __attribute__((weak)) void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f,
 __attribute__((weak)) void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   (void)m; (void)f; (void)R;
 }
+
+/* A build without the avail module cannot say a line cannot breed: false, so the moves hook
+ * treats the line as one that can (the grey event-egg row, never a new accusation). */
+__attribute__((weak)) bool pk2_cannot_breed(uint16_t species) { (void)species; return false; }
 
 /* ---- small helpers -------------------------------------------------------- */
 
@@ -209,13 +245,14 @@ static void check_structure(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * COUNT across an evolution (verified by walking evolution.h against the ability
    * table: zero 2-ability -> 1-ability and zero 1-ability -> 2-ability edges). So
    * on a one-ability species the bit is unreachable => INVALID.
-   * Colosseum/XD build their mons with their own code, so origin 15 gets SUSPECT.
+   * Colosseum/XD build their mons with their own code, so origin 15 gets an INFO row only
+   * (it is CANNOT TELL anyway).
    * Granbull/Vibrava/Flygon list the SAME ability twice; abilities[1] is non-zero
    * there, so the bit is legitimately settable — compare against 0, not slot 0
    * (V1's `ability(1)==ability(0)` test was wrong for exactly this reason: it fired
    * only on the duplicate-ability species and never on the real case). */
   if (m->abilityNum == 1 && pk_species_ability(m->species, 1) == 0)
-    pk2_add(R, PK2_CAT_STRUCT, f->is_gc ? PK2_SUSPECT : PK2_INVALID,
+    pk2_add(R, PK2_CAT_STRUCT, f->is_gc ? PK2_INFO : PK2_INVALID,
             "2nd ability but species has one");
 
   /* ...and when the species DOES have two slots, the same line fixes which one:
@@ -224,31 +261,30 @@ static void check_structure(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * the save can contradict (nature/gender/shininess are all recomputed from the
    * PID at display time and cannot disagree with it — doc §2.1).
    *
-   * TWO exemptions, both found by running this over the corpus before shipping it:
+   * The exemptions:
    *  - in-game trades overwrite the slot from a fixed template and stamp met
    *    location METLOC_IN_GAME_TRADE (src/trade.c:4570,4577). Guy's Emerald SEEDOT
    *    and FireRed FARFETCH'D are exactly this and would otherwise be flagged.
    *  - Colosseum/XD build their mons with their own code.
-   * With those, 187 two-ability mons across the five saves match. SUSPECT, not
+   *  - event mons (the event bit) and the other met markers from 0xFD up (gift egg,
+   *    trade, fateful encounter) are built from templates we do not model.
+   * With the first two, 187 two-ability mons across the five saves match. SUSPECT, not
    * INVALID: it is a soft correlation and an unmodelled event could break it. */
-  if (pk_species_ability(m->species, 1) != 0 && !f->is_gc && m->metLocation != 0xFE &&
+  if (pk_species_ability(m->species, 1) != 0 && !f->is_gc && !f->fateful && m->metLocation < 0xFD &&
       m->abilityNum != (uint8_t)(m->personality & 1))
     pk2_add(R, PK2_CAT_PID, PK2_SUSPECT, "Ability slot does not match the PID");
 
-  /* Party stat formula (gen3_mon.h:72-75 flags this exact cross-check as the reason
-   * pk_calc_hp/pk_calc_stat take explicit args instead of reading a PkMon). A BOX
-   * record's m->stats[] is something WE computed in pk_resolve — comparing it back
-   * to the same formula would be tautological. A PARTY record's m->stats[] is
-   * plaintext the GAME wrote (CalculateMonStats, src/pokemon.c:2823-2862): every
-   * level-up, every stat-EV gain and every load of a saved party recomputes and
-   * overwrites it from base stats + IVs + EVs + nature + level. There is no retail
-   * path that leaves it holding anything else, so a mismatch is a structural tell —
-   * a hex-edited stat, or a record moved to a level/EV combination that was never
-   * recalculated. Shedinja is the one documented exception: CalculateMonStats hard-
-   * codes its Max HP to 1 regardless of the formula (its other five stats still use
-   * it normally). Colosseum/XD share pokeemerald's mon-creation code but run it on
-   * different hardware we have not bit-verified, so that origin is SUSPECT instead
-   * of INVALID — everywhere else the formula is unconditional. */
+  /* Party stat formula (gen3_mon.h:72-75 flags this cross-check as the reason
+   * pk_calc_hp/pk_calc_stat take explicit args). A BOX record's m->stats[] is something WE
+   * computed in pk_resolve, so only a PARTY record, whose stats the GAME wrote, is judged.
+   * The stored stats may be behind the EVs: the games add EVs after every battle
+   * (pokeemerald src/battle_script_commands.c:3420) but recompute stats only on a level-up
+   * (src/battle_controller_player.c:1168-1173), an item or a box move. So every value
+   * between "0 EVs" and "current EVs" at this level is real; only outside that range is a
+   * tell. Deoxys takes its form's stats in Emerald, FireRed and LeafGreen (pokeemerald
+   * src/pokemon.c:2715, pokefirered src/pokemon.c:6174), so only its HP is checked.
+   * Shedinja's Max HP is always 1 (its other five stats use the formula). Colosseum/XD run
+   * on hardware we have not bit-verified, so that origin is SUSPECT instead of INVALID. */
   /* Party EGGS are exempt (review 2026-09-05): the corpus has no party egg to calibrate on,
    * and retail's daycare path stores stats from the PRE-inheritance IVs (CreateEgg ->
    * CreateMon, then InheritIVs), which CreateHatchedMon only fixes at hatch. */
@@ -256,15 +292,19 @@ static void check_structure(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     uint8_t base[6];
     pk_base_stats(m->species, base);
     uint8_t sev = f->is_gc ? PK2_SUSPECT : PK2_INVALID;
-    uint16_t want_hp = (m->species == SPECIES_SHEDINJA) ? 1
-        : pk_calc_hp(base[PK_HP], m->ivs[PK_HP], m->evs[PK_HP], f->level);
-    if (m->stats[PK_HP] != want_hp)
+    uint16_t hp_lo = 1, hp_hi = 1;
+    if (m->species != SPECIES_SHEDINJA) {
+      hp_lo = pk_calc_hp(base[PK_HP], m->ivs[PK_HP], 0, f->level);
+      hp_hi = pk_calc_hp(base[PK_HP], m->ivs[PK_HP], m->evs[PK_HP], f->level);
+    }
+    if (m->stats[PK_HP] < hp_lo || m->stats[PK_HP] > hp_hi)
       pk2_add(R, PK2_CAT_STRUCT, sev, "Max HP does not match the stat formula");
     int nb = pk_nature_boost(m->nature), nh = pk_nature_hinder(m->nature);
-    for (int s = PK_ATK; s <= PK_SPD; s++) {
+    for (int s = PK_ATK; s <= PK_SPD && m->species != SPECIES_DEOXYS; s++) {
       int mod = (s == nb) ? 1 : (s == nh) ? -1 : 0;
-      uint16_t want = pk_calc_stat(base[s], m->ivs[s], m->evs[s], f->level, mod);
-      if (m->stats[s] != want) {
+      uint16_t lo = pk_calc_stat(base[s], m->ivs[s], 0, f->level, mod);
+      uint16_t hi = pk_calc_stat(base[s], m->ivs[s], m->evs[s], f->level, mod);
+      if (m->stats[s] < lo || m->stats[s] > hi) {
         pk2_add(R, PK2_CAT_STRUCT, sev, "A stat does not match the formula");
         break;   /* one row says it; four more would just be noise */
       }
@@ -336,6 +376,20 @@ static void check_met_place(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   }
 }
 
+/* A Ruby or Sapphire roamer is built with Attack IV 0..7 and the other four IVs 0 (HP is free);
+ * Emerald keeps full IVs and FRLG has no Hoenn roamer, so only origins 1 and 2 are judged. The
+ * roamer spawns at met level 40; the fixed Southern Island encounter is L50 at 0x49, so neither
+ * the level nor the place of that one matches. Event Pokemon are not judged. SUSPECT only. */
+static void check_roamer_ivs(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
+  if (m->species != SPECIES_LATIAS_I && m->species != SPECIES_LATIOS_I) return;
+  if (m->metGame != 1 && m->metGame != 2) return;
+  if (m->metLevel != ROAMER_MET_LEVEL || m->metLocation == MAPSEC_SOUTHERN_ISL) return;
+  if (f->fateful || m->metLocation == 0xFF) return;
+  if (m->ivs[PK_ATK] > ROAMER_ATK_IV_MAX || m->ivs[PK_DEF] || m->ivs[PK_SPE] ||
+      m->ivs[PK_SPA] || m->ivs[PK_SPD])
+    pk2_add(R, PK2_CAT_PID, PK2_SUSPECT, "Roaming IVs do not fit");
+}
+
 static void check_met(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (m->metLevel > f->level) pk2_add(R, PK2_CAT_MET, PK2_INVALID, "Met level above current level");
   if (m->metLevel > 100)      pk2_add(R, PK2_CAT_MET, PK2_INVALID, "Met level above 100");
@@ -374,6 +428,7 @@ static void check_met(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
       pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Safari Zone catch, wrong Ball");
   }
   check_met_place(m, f, R);
+  check_roamer_ivs(m, f, R);
 }
 
 /* Egg coherence — doc §3 F. Every INVALID here cites CreateEgg/SetInitialEggData
@@ -387,6 +442,11 @@ static void check_egg(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     if (m->raw && m->raw[REC_NICKNAME + 0] == 0x60 && m->raw[REC_NICKNAME + 1] == 0x6F &&
         m->raw[REC_NICKNAME + 2] == 0x8B && m->raw[REC_NICKNAME + 3] == 0xFF)
       pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Not an egg but has the egg name");
+    /* Every egg is made in a Poke Ball and a hatch does not change it (all 156 hatched or egg
+     * records in the corpus are in one). Event Pokemon and Colosseum/XD are not judged. */
+    if (f->is_hatched && !f->is_gc && !f->fateful && m->metLocation != 0xFF &&
+        m->pokeball != G3_BALL_POKE)
+      pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Hatched, but not in a Poke Ball");
     return;
   }
 
@@ -403,10 +463,11 @@ static void check_egg(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   else if (m->experience != pk_exp_for_level(f->growth, G3_EGG_LEVEL))
     pk2_add(R, PK2_CAT_EGG, PK2_INVALID, "Egg EXP is not the level-5 value");
 
-  /* metLevel = 0 and ball = Poke Ball are written unconditionally
-   * (daycare.c:837-840, 866-869). The ball stays SUSPECT only because a future
-   * Colosseum/XD or event egg path would show up here first. */
-  if (m->metLevel != 0)
+  /* metLevel = 0 and ball = Poke Ball are written unconditionally by the daycare
+   * (daycare.c:837-840, 866-869). An event egg (the event bit, or met place 0xFF) can carry
+   * another met level, so it is not judged on that. The ball stays SUSPECT only because a
+   * future Colosseum/XD or event egg path would show up here first. */
+  if (m->metLevel != 0 && !f->fateful && m->metLocation != 0xFF)
     pk2_add(R, PK2_CAT_EGG, PK2_INVALID, "Egg met level is not 0");
   if (m->pokeball != G3_BALL_POKE)
     pk2_add(R, PK2_CAT_EGG, PK2_SUSPECT, "Egg is not in a Poke Ball");
@@ -473,10 +534,11 @@ static void check_flags(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
 
     /* Japanese carts cap both nicknames and player names at 5 glyphs, and the
      * name-rater only serves the original trainer, so a 6+ glyph name on a
-     * language=Japanese mon has no ordinary path. SUSPECT rather than INVALID:
-     * the field itself is 10/7 bytes wide and cross-language trading plus the
-     * GC games leave room for a case we have not seen. */
-    if (f->language == G3_LANG_JP && (nlen > G3_JP_NAME_MAX || olen > G3_JP_NAME_MAX))
+     * language=Japanese mon has no ordinary path. An EGG is skipped: every game stamps an
+     * egg Japanese (see check_egg), while its trainer name is the player's own.
+     * SUSPECT rather than INVALID: the field itself is 10/7 bytes wide and cross-language
+     * trading plus the GC games leave room for a case we have not seen. */
+    if (f->language == G3_LANG_JP && !f->is_egg && (nlen > G3_JP_NAME_MAX || olen > G3_JP_NAME_MAX))
       pk2_add(R, PK2_CAT_FLAGS, PK2_SUSPECT, "Name too long for a JP-language mon");
   }
 
@@ -486,36 +548,33 @@ static void check_flags(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * (src/trade.c:1577-1581). We still report SUSPECT, not INVALID: distributions
    * that reached players without the bit are documented (the FRLG disobeying-Mew
    * reports in docs/research-legality-v2.md §11), and calling a real event mon
-   * illegal is the one mistake this checker must not make.
+   * illegal is the one mistake this checker must not make. At met place 0xFF (an
+   * event origin, CANNOT TELL anyway) the row is only INFO.
    *
    * The bit on any OTHER species is INFO, not a warning: it is exactly what an
    * event mon looks like, and it is set on ordinary in-game gifts too — the
    * Mystery Gift Surf Pichu egg gets it (data/scripts/gift_pichu.inc:32). */
   if (m->species == SPECIES_MEW || m->species == SPECIES_DEOXYS) {
     if (!f->fateful)
-      pk2_add(R, PK2_CAT_FLAGS, PK2_SUSPECT, "Mew/Deoxys lacks the event flag");
+      pk2_add(R, PK2_CAT_FLAGS, m->metLocation == 0xFF ? PK2_INFO : PK2_SUSPECT, "Mew/Deoxys lacks the event flag");
   } else if (f->fateful) {
     pk2_add(R, PK2_CAT_FLAGS, PK2_INFO, "Event/fateful flag is set");
   }
 
-  /* Pokerus. RandomlyGivePartyPokerus (src/pokemon.c:6063-6096) is the only source:
-   *   do { r = Random(); } while ((r & 7) == 0);   // low 3 bits non-zero
-   *   if (r & 0xF0) r &= 7;                        // -> 1..7
-   *   r |= r << 4;  r &= 0xF3;  r++;               // strain in both nibbles, then
-   *                                                // low nibble := (strain&3)+1
-   * so strain = high nibble is drawn from {1..7, 9..15} (never 0, never 8) and the
-   * day counter starts at (strain & 3) + 1 and only ever counts DOWN
-   * (UpdatePartyPokerusTime, :6156-6178, which also clears it to strain<<4 when it
-   * expires). Days above that start value therefore cannot exist. */
+  /* Pokerus. RandomlyGivePartyPokerus is the only source. All games then do
+   *   if (r & 0xF0) r &= 7;  r |= r << 4;  r &= 0xF3;  r++;
+   * so the strain is the high nibble and the day counter starts at (strain & 3) + 1 and only
+   * counts DOWN (pokeemerald src/pokemon.c:6156-6178, expiry leaves strain<<4). The roll that
+   * feeds it differs: Emerald, FireRed and LeafGreen reroll while the low 3 bits are 0
+   * (pokeemerald src/pokemon.c:6078); Ruby and Sapphire reroll only while the whole number is
+   * 0 (pokeruby src/pokemon_3.c:839-843), so 0x01 (strain 0, 1 day) and strain 8 are real. */
   {
     uint8_t strain = (uint8_t)(m->pokerus >> 4);
     uint8_t days   = (uint8_t)(m->pokerus & 0x0F);
-    if (strain == 0 && days != 0)
+    if (strain == 0 && days > 1)
       pk2_add(R, PK2_CAT_FLAGS, PK2_INVALID, "Pokerus days but no strain");
-    else if (days > (uint8_t)((strain & 3) + 1))
+    else if (strain != 0 && days > (uint8_t)((strain & 3) + 1))
       pk2_add(R, PK2_CAT_FLAGS, PK2_INVALID, "Pokerus days above the strain max");
-    else if (strain == 8)
-      pk2_add(R, PK2_CAT_FLAGS, PK2_SUSPECT, "Pokerus strain 8 cannot be rolled");
   }
 }
 
@@ -538,6 +597,9 @@ static void check_trainer_ribbons(const PkMon* m, const Pk2Facts* f, Pk2Report* 
       break;   /* one row, however many fields are out of range */
     }
   }
+  /* Bits 27-30 are written by nothing in the games; event gifts are not judged. */
+  if ((m->ribbons & RIBBON_UNUSED_MASK) && !f->is_gc && !f->fateful && m->metLocation != 0xFF)
+    pk2_add(R, PK2_CAT_FLAGS, PK2_SUSPECT, "Unused ribbon bits are set");
 }
 
 /* ---- entry point ---------------------------------------------------------- */
@@ -587,6 +649,16 @@ void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
    * so no Method-1/2/4 correlation exists to look for. Doc §2.3 / §5. */
   f.pidiv_exempt = f.is_egg || f.is_hatched || f.is_gc;
 
+  /* Origins the core can name from the record alone; the hooks add WILD and the rest. A higher
+   * rank wins, so the order of these calls does not matter. */
+  if (f.is_gc)       pk2_set_origin(R, PK2_ORG_GC, "From Colosseum or XD: not checked");
+  if (f.fateful || m->metLocation == 0xFF)
+                     pk2_set_origin(R, PK2_ORG_EVENT, "Event Pokemon: not checked");
+  if (f.is_egg)      pk2_set_origin(R, PK2_ORG_EGG, "Still an egg");
+  else if (f.is_hatched) pk2_set_origin(R, PK2_ORG_HATCHED, "Hatched from an egg");
+  if (m->metLocation == 0xFE && !f.is_egg && !f.is_hatched)
+    pk2_set_origin(R, PK2_ORG_MARKED_TRADE, "Traded in game, or from a Game Boy game");
+
   check_structure(m, &f, R);
   check_moves(m, &f, R);
   check_met(m, &f, R);
@@ -601,7 +673,7 @@ void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
   pk2_hook_avail(m, &f, R);
   if (flags & PK2_RUN_PIDIV) pk2_hook_pidiv(m, &f, R);
 
-  R->grade = R->n_invalid ? PK2_ILLEGAL : R->n_suspect ? PK2_QUESTIONABLE : PK2_LEGAL;
+  R->grade = pk2_grade_of(R);
 }
 
 void pk_check_legality2(const PkMon* m, Pk2Report* R) { pk_check_legality2_ex(m, R, 0); }

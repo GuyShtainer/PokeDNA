@@ -22,10 +22,10 @@ matters to you, feel free to open an issue or a PR.
 
 ## Planned — editor coverage
 
-- **The full legitimacy check.** v3.0.0 added the LEGALITY screen and the ROM-fed *legit copy*
-  creation, but the pass is still structural. The remaining work is move legality against per-origin-game learnsets, PID↔nature/gender/shininess
-  consistency, met location/level/ball plausibility, evolution stage at met level, ability index,
-  and EV/IV bounds including the 510 total.
+- **The full legitimacy check.** The screen now gives four words (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL),
+  checks move legality, evolution at met level, ability, stats and the Gen-3 PID/RNG pattern, runs the RNG check
+  when a Pokémon is opened, and has a box sweep and a "Where is it from?" pick list. Still to do: event and gift
+  lists, trade-PID lists, and the Game Boy checker.
 - ~~Gen 1 / Gen 2 support via the boxes~~ — done in v3.0.0: Red/Blue/Yellow/Gold/Silver/Crystal saves
   open and edit natively, and Pokémon travel both ways through the Bank with an exact round trip.
 - **More editable flags & counters** — keep expanding the curated set.

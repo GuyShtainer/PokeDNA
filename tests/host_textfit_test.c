@@ -12,7 +12,7 @@
  *
  *   cc -std=c11 -I source -I lib/fatfs tests/host_textfit_test.c source/ui_font.c \
  *      source/status_cond.c source/gb_editor.c source/gb_item_names.c source/gb_edit.c source/gen1_save.c source/gen2_save.c \
- *      source/data_tables.c source/sprite_era.c -o /tmp/htf && /tmp/htf
+ *      source/data_tables.c source/sprite_era.c source/origin_pick.c -o /tmp/htf && /tmp/htf
  *
  * (run_host_tests.py reads that line out of the FIRST 24 lines of this comment — keep
  * it up here, above the long note below, or the whole test is silently skipped. The
@@ -65,6 +65,7 @@
                             * not a re-typed copy */
 #include "gb_edit.h"       /* BACKLOG #150 S150-8: gb_max_move/gb_max_species -- the
                             * time-capsule message's real worst-case bound */
+#include "origin_pick.h"   /* B560 A2: the pick words and check lines are the real ones */
 #include "data_tables.h"   /* BACKLOG #150 S150-8: pk_move_name/pk_species_name -- the
                             * REAL move table, not a guessed-at worst-case literal */
 
@@ -385,10 +386,16 @@ int main(void) {
    * the widest verdict must stop before that or the two collide. */
   chk("banner word", 4, 100, (int)strlen("QUESTIONABLE") * SYS8_W, "QUESTIONABLE");
   chk("banner word", 4, 100, (int)strlen("ILLEGAL") * SYS8_W, "ILLEGAL");
+  chk("banner word", 4, 100, (int)strlen("CANNOT TELL") * SYS8_W, "CANNOT TELL");
+  chk("banner word", 4, 100, (int)strlen("LEGAL") * SYS8_W, "LEGAL");
   /* subtitles: ui_ptext_fit(4, 12, 232, ...) */
   PF("Values the games cannot produce.", 4, 232);
   PF("Worth a look, not an accusation.", 4, 232);
-  PF("Nothing unusual in what we check.", 4, 232);
+  /* the two origin_sub_text() lines that are not an origin line (the origin lines themselves
+   * are bounded by want_origin_fits in host_legality_hooks_test.c: 40 bytes, 232 px) */
+  PF("Some checks are missing in this build", 4, 232);
+  PF("PokeDNA does not know this origin", 4, 232);
+  PF("Has an XD tutor move: not checked", 4, 232);
 
   printf("\n== legality report: category headers + rows ==\n");
   /* pk2_cat_name() drawn with ui_text at x=4; the divider rule starts after it. */
@@ -399,9 +406,12 @@ int main(void) {
   PF("More findings than fit; list cut off.", 14, 218);
   PF("Move-source checks: not in this build.", 14, 218);
   PF("Encounter checks: not in this build.", 14, 218);
-  PF("Press A for the PID/IV RNG check.", 14, 218);
+  /* the two rows a pick adds at the top (origin_pick.h), widest "You say:" row, then every check
+   * line, taken from the real functions */
+  PF("You say: GameCube bonus disc (not proven)", 14, 218);
   /* the PIDIV-fallback rows this screen appends itself (worst case of each shape) */
   PF("RNG: no method makes this PID+IVs", 14, 218);
+  PF("SELFDESTRUCT: only taught in XD", 14, 218);
   PF("RNG: Method 4 (Unown), seed 89ABCDEF", 14, 218);
   /* widest of pk_pidiv_exempt_name()'s eight strings; the "seed" line above is the
    * widest of pk_pidiv_method_name()'s seven */
@@ -410,7 +420,6 @@ int main(void) {
    * chars and they render HERE, so their fit is this screen's problem */
   PF("Ability slot does not match the PID", 14, 218);
   PF("Name too long for a JP-language mon", 14, 218);
-  PF("Pokerus strain 8 cannot be rolled", 14, 218);
   PF("Mew/Deoxys lacks the event flag", 14, 218);
   /* E6 met-place wording (F5): the legality row budget and the 184 px message budget */
   PF("Its game has no such place.", 14, 218);  PF("Its game has no such place.", 14, 184);
@@ -420,8 +429,10 @@ int main(void) {
 
   printf("\n== legality report: footers + busy panels ==\n");
   P("PokeDNA only reads here. Nothing is changed.", 4);
-  P("U/D  A RNG  R sweep  START help  B back", 4);
-  P("U/D  A RNG  START help  B back", 4);
+  P("U/D  A origin  R sweep  START help  B back", 4);
+  P("U/D  A origin  START help  B back", 4);
+  P("U/D  R sweep  START help  B back", 4);
+  P("U/D  START help  B back", 4);
   /* RNG busy panel: ui_panel(40, 62, 160, 38) -> ink must stop by x=198 */
   chk("rng panel", 48, 198 - 48, (int)strlen("RNG CHECK") * SYS8_W, "RNG CHECK");
   PF("Searching 65,536 seeds...", 48, 150);
@@ -441,9 +452,12 @@ int main(void) {
   PF("x30", 234 - 18, 18);
   /* empty-box state, drawn at x=8 */
   P("Nothing questionable in this box.", 8);
-  P("All 30 cells passed the fast checks.", 8);
-  P("The RNG check is per Pokemon (A).", 8);
+  P("30 checked, all passed the fast checks.", 8);
+  P("No Gen 3 Pokemon in this box.", 8);
+  P("30 cannot tell. Open one to see why.", 8);
+  P("The RNG check runs when you open one.", 8);
   P("Worst first. Only flagged cells listed.", 4);
+  P("Worst first. 29 more cannot tell. RNG not run.", 4);
   P("U/D   A open that Pokemon   B back", 4);
   P("B back", 4);
 
@@ -456,26 +470,56 @@ int main(void) {
    * Each page lays paragraphs out top-down and must finish above the footer rule
    * at y=148, so count the wrapped lines the same way ui_ptext_break does. */
   {
-    /* page 0: y=18, a 10 px heading before each of three paragraphs */
+    /* page 0: y=18, a 10 px heading before each of four paragraphs */
     int y = 18;
-    y += 10; y += WRAPH("Every check this build can run passed. It is not proof of "
-                        "anything: PokeDNA cannot see every rule of the games.");
-    y += 10; y += WRAPH("A value with no path we know of. Event Pokemon, Colosseum/XD "
-                        "Pokemon and in-game trades land here too, so read it as worth "
-                        "a look, not as an accusation.");
-    y += 10; y += WRAPH("A value the retail games cannot produce at all, such as an EV "
-                        "total above 510.");
+    y += 10; y += WRAPH("PokeDNA found its origin and nothing looks wrong. A careful fake can "
+                        "still pass.");
+    y += 10; y += WRAPH("Nothing wrong found, but its origin cannot be checked. Press A if "
+                        "you know it.");
+    y += 10; y += WRAPH("Something does not match the games. Worth a look, not an accusation.");
+    y += 10; y += WRAPH("A value the games cannot make.");
     chkv("help page 1 height", y, 148);
+    /* each entry is at most two lines (the plan's promise): 4 x (10 + 2 x 9 + 5) = 132 */
+    chkv("help page 1 CANNOT TELL entry lines",
+         wrap_lines("Nothing wrong found, but its origin cannot be checked. Press A if you "
+                    "know it.", 228), 2);
     /* page 1: y=18, three paragraphs, no headings */
     y = 18;
     y += WRAPH("This screen only READS. PokeDNA never edits, fixes or releases "
                "anything because of these checks.");
-    y += WRAPH("A runs the PID/IV RNG check on this Pokemon: it searches 65,536 seeds "
-               "for one that makes both its PID and its IVs. Eggs, event and "
-               "Colosseum/XD Pokemon are exempt, because no such link exists for them.");
-    y += WRAPH("R sweeps all 30 cells of this box with the fast checks only. Run the "
-               "RNG check per Pokemon from here.");
+    y += WRAPH("Opening a Pokemon also searches 65,536 seeds for one that makes both its "
+               "PID and its IVs. Eggs, trades, event and Colosseum/XD Pokemon are exempt.");
+    y += WRAPH("R sweeps all 30 cells of this box with the fast checks only. The RNG "
+               "check runs when you open one.");
     chkv("help page 2 height", y, 148);
+  }
+  /* ---- B560 A2: the "Where is it from?" list, from the real words (origin_pick.c) ---- */
+  printf("\n== legality report: where is it from ==\n");
+  T("WHERE IS IT FROM?", 4);
+  PF("Pick what you know. Nothing is saved.", 8, 224);
+  P("U/D   A pick   B back", 4);
+  for (int id = 1; id < OP_GB_FIRST; id++) {
+    const char* w = origin_pick_word((uint8_t)id);
+    if (w) PF(w, 12, 216);                       /* row text: ui_ptext_fit(12, y, 216, ...) */
+  }
+  {
+    static const uint8_t k_org[] = { PK2_ORG_UNKNOWN, PK2_ORG_MARKED_TRADE,
+                                     PK2_ORG_EVENT_EGG, PK2_ORG_EVENT, PK2_ORG_GC };
+    /* two records reach every branch of the check lines: a Game Boy species that has met level 5,
+     * and a Hoenn species that is an egg (national 25 / 252) */
+    for (unsigned o = 0; o < sizeof k_org; o++)
+      for (int v = 0; v < 2; v++)
+        for (int id = 1; id < OP_GB_FIRST; id++) {
+            PkMon m; Pk2Report R;
+            memset(&m, 0, sizeof m); memset(&R, 0, sizeof R);
+            m.species = v ? 277 : 25;       /* internal 277 = national 252; 25 = Pikachu */
+            m.isEgg = v; m.metLevel = v ? 0 : 5;
+            R.origin = k_org[o]; R.grade = PK2_CANNOT_TELL;
+            OriginPick pk;
+            if (!origin_pick_check(&m, &R, (uint8_t)id, &pk)) continue;
+            PF(pk.say, 14, 218);                 /* the two rows a pick adds: ui_ptext_fit(14, y, 218) */
+            PF(pk.line, 14, 218);
+        }
   }
   /* ==== END: legality report screen ====================================== */
 
