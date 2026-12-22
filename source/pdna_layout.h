@@ -3122,7 +3122,7 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_EMPTY_GBBANK_L1    "A Game Boy save is open, so"
 #define PDNA_EMPTY_GBBANK_L2    "CREATE and PASTE are off here."
 
-/* B542b: the Gen-1 map asks which game the save is from (clean-room wording). Body lines <= 184 px (msg_wait); the info
+/* B542b: the Gen-1 map asks which game the save is from (our own wording). Body lines <= 184 px (msg_wait); the info
  * page rows are 8 px ui_text at x 4 (about 29 glyphs), so they have their own short defines. */
 #define PDNA_GB1GAME_DONTKNOW   "I DON'T KNOW"
 #define PDNA_GB1GAME_HOW_T      "HOW TO TELL"

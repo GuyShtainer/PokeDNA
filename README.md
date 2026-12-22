@@ -343,9 +343,9 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does
   not know. A pick in "Where is it from?" never changes the word and is not saved. Not every subtle case a trade checker
-  covers is checked yet.
+  covers is checked yet. This check is emulator-tested, not run on a cartridge.
 - Game Boy Pokémon get their own legitimacy check; when it cannot tell, `A` offers a short list of where they might
-  be from.
+  be from. This check is emulator-tested, not run on a cartridge.
 - History shows the current branch only.
 - Without a ROM the art-free screens are text and chips; that is by design.
 

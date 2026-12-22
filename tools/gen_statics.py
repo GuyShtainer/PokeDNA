@@ -190,8 +190,8 @@ EXPECT_OUTBREAK = 5
 GAMES = [("Sapphire", 1), ("Ruby", 2), ("Emerald", 3), ("FireRed", 4), ("LeafGreen", 5)]
 
 # (game code @0xAC, revision @0xBC) -> (gMapGroups, group count).
-# Verbatim from source/rom_map.c:34-46 via tools/gen_encounters.py — keep the three in
-# step; do not "improve" these without checking there.
+# The same addresses as this project's own source/rom_map.c:34-46, via tools/gen_encounters.py —
+# keep the three in step; do not "improve" these without checking there.
 VERSIONS = {
     ("BPEE", 0): (0x08486578, 34),
     ("AXVE", 0): (0x08308588, 34),
