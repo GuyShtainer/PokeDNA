@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Guy Shtainer
-"""b562_shots.py -- B562 S3 frames (test T10): the legality screen and sweep for Game Boy Pokemon.
+"""b562_shots.py -- B562 S3/S4 frames (test T10): the legality screen, pick list and sweep for Game Boy Pokemon.
 
 Vehicle: pokedna-delta-artless.gba (`make delta-artless NOPLANT=1`) fused with corpus saves in IMGDIR:
   Red.gba, Crystal.gba (tools/fuse_gb.py with the ROM and the save), Emerald.gba (tools/fuse_sav.py with Emerald.sav).
 
     PDNA_STATES_DIR=<dir> python3 tools/b562_shots.py IMGDIR OUTDIR [SHEET.png]
 
-Frames: 01 a Red Pokemon (LEGAL, second help-free line, footer without RNG) | 02 its START help (the "careful fake" sentence)
-| 03 Crystal box sweep (grey count, no RNG sentence) | 04 Bank box 3 sweep opened from its Gen-3 Pokemon, with one edited
-and two clean native cells written into the box buffer in RAM (PLANTED for this shot: the delta vehicle has no SD card).
+Frames: 01 a Red Pokemon (LEGAL, footer without RNG or "A origin") | 02-03 its START help (the "careful fake" sentence)
+| 04 a Red Psyduck (box 5, slot 2) on CANNOT TELL | 05 the pick list A opens | 06 the screen after picking Pokemon Stadium |
+07-09 Crystal box, legality screen and sweep (grey count, no RNG sentence) | 10-13 Bank box 3 sweep opened from its Gen-3
+Pokemon, with one edited and two clean native cells written into the box buffer in RAM (PLANTED for this shot: the delta
+vehicle has no SD card).
 """
 from __future__ import annotations
 
@@ -65,17 +67,33 @@ def main() -> int:
     s.tap("RIGHT", settle=BIG)
     frames.append((s.shot("03-red-help2", "help page 2"), "Red: help page 2"))
 
+    p = gb_shots.Session(core_mod, image_mod, img_dir / image, out, "pick_")
+    ps.start_from(p, "gb-box", "red-box-legality", rec, what=what, kind="own-rom", mgba_ver=ps.mgba_version())
+    p.tap("B", settle=BIG)
+    p.press_n("R", 4, settle=300)
+    p.tap("RIGHT", settle=60)
+    p.tap("A", settle=BIG)
+    p.tap("DOWN", settle=60)
+    p.tap("A", settle=BIG * 2)
+    frames.append((p.shot("04-red-grey", "Red box 5 slot 2 Psyduck: CANNOT TELL, footer offers the origin list", allow_same=True),
+                   "Red Psyduck: grey, A origin"))
+    p.tap("A", settle=BIG)
+    frames.append((p.shot("05-red-pick-list", "A opens the Game Boy pick list"), "Pick list open"))
+    p.tap("A", settle=BIG)
+    frames.append((p.shot("06-red-picked", "after picking Pokemon Stadium: still grey, You say row and check line"),
+                   "Stadium picked: still grey"))
+
     c = gb_shots.Session(core_mod, image_mod, img_dir / "Crystal.gba", out, "cry_")
     import dgb_shots
     dgb_shots.boot_to_gb_session(c, img_dir / "Crystal.gba", which="crystal")
     c.press_n("R", 7, settle=300)
-    frames.append((c.shot("04-crystal-box", "Crystal box 8 (holds a Mew)", allow_same=True), "Crystal box"))
+    frames.append((c.shot("07-crystal-box", "Crystal box 8 (holds a Mew)", allow_same=True), "Crystal box"))
     c.tap("A", settle=BIG)
     c.press_n("DOWN", 2, settle=60)
     c.tap("A", settle=BIG * 2)
-    frames.append((c.shot("05-crystal-screen", "Crystal legality screen", allow_same=True), "Crystal screen"))
+    frames.append((c.shot("08-crystal-screen", "Crystal legality screen", allow_same=True), "Crystal screen"))
     c.tap("R", settle=BIG * 2)
-    frames.append((c.shot("06-crystal-sweep", "Crystal box sweep: grey count, no RNG sentence"), "Crystal sweep"))
+    frames.append((c.shot("09-crystal-sweep", "Crystal box sweep: grey count, no RNG sentence"), "Crystal sweep"))
 
     e = gb_shots.Session(core_mod, image_mod, img_dir / "Emerald.gba", out, "bank_")
     e.run(700)
@@ -87,19 +105,19 @@ def main() -> int:
     for _ in range(2):
         e.tap("R", settle=300)
         e.tap("A", settle=200)
-    frames.append((e.shot("07-bank3", "Bank box 3: a Gen-3 Pokemon in slot 1", allow_same=True), "Bank box 3"))
+    frames.append((e.shot("10-bank3", "Bank box 3: a Gen-3 Pokemon in slot 1", allow_same=True), "Bank box 3"))
     buf = symbol("g_bankbuf")
     base = buf                        # an array (static g_bankbuf), records start 4 bytes in
     for slot, cell in ((2, CLEAN), (3, EDITED), (4, CLEAN)):
         for i, b in enumerate(cell):
             e.core.memory.u8.raw_write(base + 4 + slot * 80 + i, b)
     e.tap("A", settle=BIG)
-    frames.append((e.shot("08-bank-menu", "A on the Gen-3 Pokemon", allow_same=True), "Bank menu"))
+    frames.append((e.shot("11-bank-menu", "A on the Gen-3 Pokemon", allow_same=True), "Bank menu"))
     e.press_n("DOWN", 2, settle=60)
     e.tap("A", settle=BIG * 3)
-    frames.append((e.shot("09-bank-legal", "Gen-3 legality screen in the Bank", allow_same=True), "Gen-3 screen"))
+    frames.append((e.shot("12-bank-legal", "Gen-3 legality screen in the Bank", allow_same=True), "Gen-3 screen"))
     e.tap("R", settle=BIG * 3)
-    frames.append((e.shot("10-bank-sweep", "Bank sweep: the edited native cell listed by name, clean native cells not"), "Bank sweep"))
+    frames.append((e.shot("13-bank-sweep", "Bank sweep: the edited native cell listed by name, clean native cells not"), "Bank sweep"))
 
     import gb_contact_sheet
     gb_contact_sheet.render_sheet(frames, sheet, scale=3, cols=3)
