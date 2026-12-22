@@ -19,6 +19,8 @@
 #define SP_SMEARGLE  235   /* Sketch copies ANY move — no move check can apply     */
 #define SP_LATIAS    407   /* the two RSE roamers, whose IVs are truncated in the  */
 #define SP_LATIOS    408   /* save by the roamer glitch (gen3_pidiv.h:122-132)     */
+#define SP_RAIKOU    243   /* FRLG roaming beasts: Raikou, Entei (244), Suicune    */
+#define SP_SUICUNE   245
 #define G3_MAX_MOVE  354   /* MOVES_COUNT-1; the core already flags anything above */
 
 /* The three met-location values that are not places (gen3_legality2.c:220-222). */
@@ -212,6 +214,15 @@ void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
       if (templated) continue;
       fmt_init(&fb, t, sizeof t);
       fmt_s(&fb, pk_move_name(mv));
+      if (bred && !pk2_cannot_breed(m->species)) {
+        /* A hatched Pokemon whose line can breed: some egg distributions carried a move no
+         * table lists (Pokemon Box eggs, event eggs). Not evidence of a fake, and not proof of
+         * legitimacy either: INFO, and the origin goes grey (EVENT_EGG). */
+        fmt_s(&fb, ": may be an event egg move");
+        pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
+        pk2_set_origin(R, PK2_ORG_EVENT_EGG, "May be from an event egg");
+        continue;
+      }
       fmt_s(&fb, ": no way to learn it");
       pk2_add(R, PK2_CAT_MOVES, PK2_SUSPECT, t);
       continue;
@@ -305,6 +316,21 @@ int pk2_line_wild_anywhere(uint8_t game, uint16_t species) {
   return found;
 }
 
+/* B560 A1: say where the Pokemon is from. UNKNOWN is the honest answer for every silent return
+ * below: the hook looked, and nothing it holds can say. */
+static void enc_unknown(Pk2Report* R) {
+  pk2_set_origin(R, PK2_ORG_UNKNOWN, "PokeDNA does not know this origin");
+}
+
+static void enc_wild(const PkMon* m, Pk2Report* R) {
+  char t[PK2_ORIGIN_TEXT_LEN];
+  Fmt fb;
+  fmt_init(&fb, t, sizeof t);
+  fmt_s(&fb, "Wild, ");
+  fmt_s(&fb, pk_location_name(m->metLocation));
+  pk2_set_origin(R, PK2_ORG_WILD, t);
+}
+
 void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!m || !f || !R) return;
   if (!pk2_encounter_data_ok()) { R->hooks_absent |= PK2_HOOK_ENCOUNTER; return; }
@@ -352,13 +378,14 @@ void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * PK_STATIC_NO_DATA cannot be reached from here (pk2_encounter_data_ok already
    * required the table) but is treated as silence anyway: an absent table must never be
    * the thing that produces a verdict. */
-  if (pk2_line_scripted(m->metGame, m->species) != PK_STATIC_NO) return;
+  if (pk2_line_scripted(m->metGame, m->species) != PK_STATIC_NO) { enc_unknown(R); return; }
 
   uint8_t lo = 0, hi = 0;
   int at = pk2_line_wild_at(m->metGame, m->metLocation, m->species, &lo, &hi);
-  if (at == PK_WILD_NO_DATA) return;      /* tri-state: no table, no verdict */
+  if (at == PK_WILD_NO_DATA) { enc_unknown(R); return; }   /* tri-state: no table, no verdict */
 
   if (at == PK_WILD_YES) {
+    enc_wild(m, R);   /* inside the level window or not: it IS wild here */
     /* E2, second half: was it caught at a level this place can produce? */
     if (m->metLevel < lo || m->metLevel > hi) {
       char t[PK2_TEXT_LEN];
@@ -382,14 +409,14 @@ void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * — the exemption above retired them earlier and on a better reason. It still carries
    * the routes statics.h cannot see: the roamers and the FRLG Game Corner prizes.) */
   int anywhere = pk2_line_wild_anywhere(m->metGame, m->species);
-  if (anywhere != PK_WILD_YES) return;    /* covers NO and NO_DATA */
+  if (anywhere != PK_WILD_YES) { enc_unknown(R); return; }   /* covers NO and NO_DATA */
 
   /* ...and the section itself must HAVE wild encounters. A mapsec with no slots at
    * all (Silph Co, most towns) tells us nothing by omission: everything obtained
    * there is a gift, a trade or a prize, and "not found wild in a building" is a
    * statement about the building, not about the Pokemon. Guy's FireRed gift Lapras,
    * met in Silph Co, is exactly this case. */
-  if (pk_wild_mapsec_list((PkEncGame)m->metGame, m->metLocation, 0) == 0) return;
+  if (pk_wild_mapsec_list((PkEncGame)m->metGame, m->metLocation, 0) == 0) { enc_unknown(R); return; }
 
   pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not found wild at its met location");
 }
@@ -491,10 +518,21 @@ void pk2_hook_pidiv(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * to know that a traded mon must not be searched. Measured over Guy's five saves:
    * four of the five mons that failed the search were NPC trades (SEEDOT, PLUSLE,
    * FARFETCH'D, ...), so this exemption removes four false SUSPECTs. The fifth is a
-   * genuinely wild Emerald SANDSHREW and stays — Method 3 is deliberately not
-   * searched (gen3_pidiv.h:56-61), and a SUSPECT is what that costs. */
+   * SANDSHREW. It sits on the edited LeafGreen bench, not in a real Emerald save: its PID low
+   * half 0000 is PokeDNA's own shiny edit (gen3_edit.c em_reroll, the want_shiny loop), so
+   * "no method matches" is the right answer for it. Method 3 is still not searched
+   * (gen3_pidiv.h:56-61); a genuine Method 3 mon would also land here. (B560 plan, measured.) */
   if (r.exempt == PK_PIDIV_EX_NONE && m->metLocation == MET_INGAME_TRADE)
     r.exempt = PK_PIDIV_EX_TRADE;
+
+  /* B560 A1: 0xFD (gift egg) and 0xFF (met at "fateful encounter") are gifts and events: their
+   * PID comes from a script or a distribution, not from a wild roll. Without the event bit the
+   * search above would run on them and accuse a real gift. Saying why, as for the others. */
+  if (r.exempt == PK_PIDIV_EX_NONE &&
+      (m->metLocation == MET_SPECIAL_EGG || m->metLocation == MET_FATEFUL)) {
+    pk2_add(R, PK2_CAT_PID, PK2_INFO, "PID/IV not testable (event or gift)");
+    return;
+  }
 
   if (r.exempt != PK_PIDIV_EX_NONE) {
     /* Say WHY rather than showing nothing: "not testable (hatched)" is a different
@@ -523,7 +561,12 @@ void pk2_hook_pidiv(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * Guy's Ruby roamers are exactly this case and would otherwise be the only
    * legitimately-caught mons in the corpus flagged here. The retry is deliberately
    * INFO, not a pass: an 8-bit match is close to no evidence at all. */
-  if ((m->species == SP_LATIAS || m->species == SP_LATIOS) && m->metGame <= PK_ENC_EMERALD) {
+  /* The FRLG roaming beasts (Raikou/Entei/Suicune, 243-245) are roamers too (pokefirered
+   * roamer.c): same truncated IV word, so the same 8-bit retry. */
+  bool rse_roamer = (m->species == SP_LATIAS || m->species == SP_LATIOS) && m->metGame <= PK_ENC_EMERALD;
+  bool frlg_beast = m->species >= SP_RAIKOU && m->species <= SP_SUICUNE &&
+                    (m->metGame == PK_ENC_FIRERED || m->metGame == PK_ENC_LEAFGREEN);
+  if (rse_roamer || frlg_beast) {
     PkPidiv rr;
     pk_pidiv_search(m->personality, m->ivs, PK_PIDIV_OPT_ROAMER, &rr);
     if (rr.method != PK_PIDIV_NONE) {
