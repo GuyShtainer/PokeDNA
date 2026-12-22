@@ -8,29 +8,21 @@ matters to you, feel free to open an issue or a PR.
 
 - **v3.0.0, v3.1.0 and v3.1.1 have not been signed off on a cartridge yet.** The README's *Status* lists
   what has never run on an EZ-Flash Omega DE; the hardware queue is being worked through.
-- **History shows the current branch only**, and undo/redo take about a second per press in the
-  emulator; the cartridge number decides whether that needs work.
-- **Editing a copy of a save** can make the original offer to re-apply the copy's recorded steps
-  on its next load (same trainer identity, same journal key).
-- **A card that fails inside a rename** can cross-link a file and its `.tmp`; a failed backup
-  when the backup shelf is full can overwrite the oldest good backup. Both are being hardened.
+- **History shows the current branch only.**
 - **Day-Care take-out** now shows what the Pokémon learned while boarded and lets you pick (v3.1.0, emulator-tested only); Gen 1/2 need your ROM on the card for the learnset.
 - **Big builds can fail to load from SD on some cards.** This is a *copy* problem, not a size
   ceiling. If the flashcart hangs at "Load game", re-copy the `.gba` and eject the card safely.
-- **NIDORAN♀/♂ display as `NIDORAN?`.** The gender symbols have no glyph in the 5×7 face; the
-  bytes written to the save are correct.
 
 ## Planned — editor coverage
 
-- **The full legitimacy check.** The screen now gives four words (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL),
-  checks move legality, evolution at met level, ability, stats and the Gen-3 PID/RNG pattern, runs the RNG check
-  when a Pokémon is opened, and has a box sweep and a "Where is it from?" pick list. Still to do: event and gift
-  lists, trade-PID lists, and the Game Boy checker.
+- **The legitimacy check, what is left.** It is built for Game Boy Advance Pokémon (emulator-tested): four
+  words (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL), placed, gift, roaming, mass-outbreak and in-game trade
+  origins, a box sweep and a "Where is it from?" pick list. Still to do: the official event list (later),
+  Colosseum and XD lists, and the Game Boy checker. Left out on purpose, because they would accuse real
+  Pokémon or add little: moves by game of origin, trainer name, ball by game, contest stats, egg-move
+  combinations, egg cycles, how likely a random seed is, and the third random-number method.
 - ~~Gen 1 / Gen 2 support via the boxes~~ — done in v3.0.0: Red/Blue/Yellow/Gold/Silver/Crystal saves
   open and edit natively, and Pokémon travel both ways through the Bank with an exact round trip.
-- **More editable flags & counters** — keep expanding the curated set.
-- **Off-map places** (Sky Pillar and friends) are rect-only today, so the map cursor can't select
-  them. (Mirage Island is done: written as an RNG pre-image, with a day finder in v3.1.0.)
 
 ## Planned — graphics & UI
 
@@ -40,15 +32,11 @@ matters to you, feel free to open an issue or a PR.
   `BLDALPHA_BLEND(7, 11)`, holders opaque, hand solid) and so does the motion (the 17-frame grab
   dip: open hand descends onto the still-in-place Pokémon, the fist closes, both rise together).
   A matching *place* dip on drop is a possible further beat.
-- **A two-column PC box view.**
-- **Smoother rendering** — keep moving screens off full-screen repaints. (The PC box flip is done:
-  it used to wipe the screen to black on every L/R.)
 
 ## Planned — companion tooling
 
 - ~~rec2mp4 link-up~~ — done: [rec2mp4](https://github.com/GuyShtainer/rec2mp4) is published; the
   Records screen's `.rec` + `.txt` export is its input.
-- **A PokeDNA-side preview of a recorded battle** (teams and outcome from the record) before exporting it.
 
 ## Testing / validation
 
