@@ -10411,6 +10411,18 @@ static __attribute__((noinline)) void rec_ftr_read(const RomCtx* rc, int ida, in
   if (idb >= 0 && !rom_ftrainer_name(rc, &w, idb, nb)) nb[0] = 0;
 }
 
+/* ROM reader over a local FIL (the same seek-then-read as g3x_fatfs_read, which does not exist in the delta build). */
+static bool rec_rom_fread(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  FIL* f = (FIL*)ctx;
+  UINT br = 0;
+  bool ok = true;
+  rmbl_pause();
+  if (off != f->fptr && f_lseek(f, off) != FR_OK) ok = false;
+  if (ok && (f_read(f, dst, (UINT)len, &br) != FR_OK || br != len)) ok = false;
+  rmbl_resume();
+  return ok;
+}
+
 /* Opens the fused ROM when present, else the registered Emerald file through a local FIL
  * (pattern: g3x_fetch_other). Called when a record page opens, after an import and once per
  * file preview, never per key; with no Frontier-table opponent it touches no ROM at all. */
@@ -10431,7 +10443,7 @@ static __attribute__((noinline)) void rec_ftr_names(const uint8_t* sec4k, const 
   if (f_open(&fil, path, FA_READ) != FR_OK) return;
   FSIZE_t fsz = f_size(&fil);
   sz = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
-  if (rom_open(&rc, g3x_fatfs_read, &fil, sz)) rec_ftr_read(&rc, ida, idb, na, nb);
+  if (rom_open(&rc, rec_rom_fread, &fil, sz)) rec_ftr_read(&rc, ida, idb, na, nb);
   f_close(&fil);
 }
 
