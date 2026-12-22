@@ -92,6 +92,11 @@ int main(void) {
   printf("     L5 %s -> %s, hooks_absent=0x%02X, %d evolution row(s)\n",
          pk_species_name(SP_CHARIZARD), pk2_grade_name(R.grade), R.hooks_absent, rows);
 
+  /* B560 A1 / T4: the banner. Nothing flagged, a whole family missing: never LEGAL. */
+  CHECK(R.n_suspect == 0 && R.n_invalid == 0, "(D) nothing is flagged without the table");
+  CHECK(pk2_grade_of(&R) == PK2_CANNOT_TELL && R.grade == PK2_CANNOT_TELL,
+        "(D) a missing evolution table grades CANNOT TELL, never LEGAL");
+
   /* The other three families ARE linked here, so their bits must stay clear — without
    * this, a build error that dropped every hook would make part (D) pass for the wrong
    * reason. */

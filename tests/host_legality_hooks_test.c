@@ -2,7 +2,7 @@
  *   cc -std=c11 -O2 -I source tests/host_legality_hooks_test.c source/gen3_legality_hooks.c \
  *      source/gen3_legality2.c source/learnsets2.c source/encounters.c source/statics.c \
  *      source/evolutions.c \
- *      source/gen3_pidiv.c \
+ *      source/gen3_pidiv.c source/gen3_legality_avail.c \
  *      source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_edit.c source/gen3_daycare.c \
  *      source/data_tables.c source/ui_font.c -o /tmp/hlh
  *   /tmp/hlh /path/to/Emerald.sav /path/to/Ruby.sav ...
@@ -104,6 +104,15 @@ static void want_fits(const char* s, const char* what) {
   }
 }
 
+/* The origin line is drawn with ui_ptext_fit over 232 px (it is not a 220 px row). */
+static void want_origin_fits(const char* s, const char* what) {
+  g_checks++;
+  int w = pwidth(s), n = (int)strlen(s);
+  if (n >= PK2_ORIGIN_TEXT_LEN || w > 232) {
+    printf("  !! FAIL: %s — \"%s\" is %d chars / %d px (max %d / 232)\n", what, s, n, w, PK2_ORIGIN_TEXT_LEN - 1);
+    g_fail++;
+  }
+}
 /* ---- fixtures ------------------------------------------------------------- */
 /* One fixture = an EditMon plus the record its PkMon points into (PkMon.raw is a
  * back-reference, so the record must outlive it). Same shape as the fixtures in
@@ -228,6 +237,17 @@ static void tally(const Pk2Row* r, const PkMon* m) {
 static int g_saves, g_tested, g_invalid, g_excluded;
 static int g_cov_evolved, g_cov_wildmatch, g_cov_bred, g_cov_pidiv_ran;
 
+/* B560 A1 / T1: where every real Pokemon says it is from, per save. The names under UNKNOWN
+ * are listed, never tuned away: they are what the B slices must explain. */
+#define T1_SAVES 8
+static const char* const k_org_name[11] = {"NONE", "UNKNOWN", "WILD", "MARKED_TRADE", "TRADE",
+  "HATCHED", "EGG", "EVENT_EGG", "EVENT", "PLACED", "GC"};
+static struct { char name[24]; int n[11]; int grade[4]; char unk[1400]; } g_t1[T1_SAVES];
+static int g_t1_cur = -1;
+static int g_cur_box, g_cur_slot;
+static int g_t1_susp;   /* SUSPECT rows on the real set, listed one per line for the before/after diff */
+static int g_real_latias_ok, g_real_latias_bad;   /* corpus Latias met at 0x49 (Southern Island) */
+
 static void visit(PkMon* m) {
   pk_resolve(m);
   int evsum = 0;
@@ -245,6 +265,29 @@ static void visit(PkMon* m) {
     g_cov_wildmatch++;
   if (m->isEgg || m->metLevel == 0) g_cov_bred++;
   if (R.pidiv_ran) g_cov_pidiv_ran++;
+
+  if (g_t1_cur >= 0) {
+    int o = R.origin < 11 ? R.origin : 0;
+    g_t1[g_t1_cur].n[o]++;
+    g_t1[g_t1_cur].grade[R.grade & 3]++;
+    if (o == PK2_ORG_UNKNOWN || o == PK2_ORG_NONE) {
+      size_t l = strlen(g_t1[g_t1_cur].unk);
+      if (l + 40 < sizeof g_t1[g_t1_cur].unk)
+        snprintf(g_t1[g_t1_cur].unk + l, sizeof g_t1[g_t1_cur].unk - l, " %s%s(b%d.%d)",
+                 o == PK2_ORG_NONE ? "NONE:" : "", pk_species_name(m->species), g_cur_box, g_cur_slot);
+    }
+    for (int i = 0; i < R.n; i++)
+      if (R.row[i].sev == PK2_SUSPECT || R.row[i].sev == PK2_INVALID) {
+        g_t1_susp++;
+        printf("    SUSPECTROW %s box%d slot%d %s L%d met%s/%d g%d: %s\n", g_t1[g_t1_cur].name,
+               g_cur_box, g_cur_slot, pk_species_name(m->species), m->level,
+               pk_location_name(m->metLocation), m->metLevel, m->metGame, R.row[i].text);
+      }
+    /* Real Latias met at 0x49 (Southern Island, Ruby and Emerald corpus): never accused */
+    if ((m->species == SP_LATIAS || m->species == 408) && m->metLocation == 0x49) {
+      if (R.n_suspect == 0 && R.n_invalid == 0) g_real_latias_ok++; else g_real_latias_bad++;
+    }
+  }
 
   for (int i = 0; i < R.n; i++) {
     tally(&R.row[i], m);
@@ -273,13 +316,19 @@ static void run_save(const char* path) {
 
   const char* base = strrchr(path, '/');
   int t0 = g_tested, i0 = g_invalid;
+  if (g_saves - 1 < T1_SAVES) {
+    g_t1_cur = g_saves - 1;
+    snprintf(g_t1[g_t1_cur].name, sizeof g_t1[g_t1_cur].name, "%s", base ? base + 1 : path);
+  }
+  g_cur_box = -1;
   PkMon party[6]; bool frlg = false;
   int np = pk_read_party_auto(sb1, party, &frlg);
-  for (int i = 0; i < np; i++) visit(&party[i]);
+  for (int i = 0; i < np; i++) { g_cur_slot = i; visit(&party[i]); }
   for (int b = 0; b < G3_TOTAL_BOXES; b++) {
     PkMon box[30];
     pk_read_box(pc, b, box);
-    for (int s = 0; s < 30; s++) if (box[s].species != 0) visit(&box[s]);
+    g_cur_box = b;
+    for (int s = 0; s < 30; s++) if (box[s].species != 0) { g_cur_slot = s; visit(&box[s]); }
   }
   printf("  %-28s %3d mons checked, %d INVALID from a hook\n", base ? base + 1 : path,
          g_tested - t0, g_invalid - i0);
@@ -779,6 +828,141 @@ static void built_met_location(void) {
         "F6 control: the old stamp graded that same mon CANNOT TELL, no accusation");
 }
 
+
+/* ---- (G) B560 A1: the verdict and the origin -------------------------------- */
+static uint16_t species_named(const char* name) {
+  for (uint16_t sp = 1; sp <= 411; sp++)
+    if (pk_national_no(sp) && strcmp(pk_species_name(sp), name) == 0) return sp;
+  return 0;
+}
+static int is_clean(const Pk2Report* R) { return R->n_suspect == 0 && R->n_invalid == 0; }
+
+/* T1 summary: origins per save and the grade split. UNKNOWN is large until B2: that is a count, not a failure. */
+static void t1_report(void) {
+  printf("\n-- T1 (B560 A1): origin of every real Pokemon, per save (UNKNOWN stays large until B2) --\n");
+  for (int i = 0; i < g_saves && i < T1_SAVES; i++) {
+    printf("  %-14s", g_t1[i].name);
+    for (int o = 0; o < 11; o++) if (g_t1[i].n[o]) printf(" %s=%d", k_org_name[o], g_t1[i].n[o]);
+    printf("\n                 grades: LEGAL=%d QUESTIONABLE=%d ILLEGAL=%d CANNOT_TELL=%d\n",
+           g_t1[i].grade[PK2_LEGAL], g_t1[i].grade[PK2_QUESTIONABLE], g_t1[i].grade[PK2_ILLEGAL],
+           g_t1[i].grade[PK2_CANNOT_TELL]);
+    if (g_t1[i].unk[0]) printf("                 UNKNOWN/NONE:%s\n", g_t1[i].unk);
+  }
+  printf("  SUSPECT/INVALID rows on the real set: %d (listed above as SUSPECTROW)\n", g_t1_susp);
+  printf("  real Latias/Latios met at 0x49: %d clean, %d accused\n", g_real_latias_ok, g_real_latias_bad);
+  CHECK(g_real_latias_bad == 0, "T5 rows 7-8: a real Southern Island Latias/Latios is never accused");
+}
+
+static void b560_a1(void) {
+  Fix x;
+  Pk2Report R;
+  printf("-- T2 four words, in order --\n");
+  fix_new(&x, SP_POOCHYENA, 3);                 /* Emerald Route 102, L3: wild there */
+  R = fix_check(&x);
+  CHECK(R.origin == PK2_ORG_WILD && is_clean(&R), "T2 Poochyena L3 R102: origin WILD, no odd row");
+  CHECK(R.grade == PK2_LEGAL && pk2_grade_of(&R) == PK2_LEGAL, "T2 LEGAL needs a found origin and nothing odd");
+  CHECK(strncmp(R.origin_text, "Wild, ", 6) == 0, "T2 the origin line names a wild place");
+  printf("     origin line: \"%s\"\n", R.origin_text);
+  want_origin_fits(R.origin_text, "origin line");
+
+  x.e.sub[3][11] |= 0x80;                       /* + the event bit */
+  R = fix_check(&x);
+  CHECK(R.grade == PK2_CANNOT_TELL && R.origin == PK2_ORG_EVENT && is_clean(&R),
+        "T2 event bit: CANNOT TELL, origin EVENT");
+  want_origin_fits(R.origin_text, "event line");
+
+  fix_new(&x, SP_POOCHYENA, 30);                /* + a level this place cannot give (L3-4) */
+  R = fix_check(&x);
+  CHECK(R.grade == PK2_QUESTIONABLE && R.origin == PK2_ORG_WILD,
+        "T2 wrong level: QUESTIONABLE, and still known to be wild there");
+
+  fix_new(&x, SP_POOCHYENA, 3);
+  em_set_ev(&x.e, PK_HP, 255); em_set_ev(&x.e, PK_ATK, 255); em_set_ev(&x.e, PK_DEF, 1);   /* 511 */
+  R = fix_check(&x);
+  CHECK(R.grade == PK2_ILLEGAL, "T2 EV sum 511: ILLEGAL");
+
+  CHECK(pk2_grade_rank(PK2_LEGAL) < pk2_grade_rank(PK2_CANNOT_TELL) &&
+        pk2_grade_rank(PK2_CANNOT_TELL) < pk2_grade_rank(PK2_QUESTIONABLE) &&
+        pk2_grade_rank(PK2_QUESTIONABLE) < pk2_grade_rank(PK2_ILLEGAL), "T2/T6 grade rank order");
+  CHECK(strcmp(pk2_grade_name(PK2_CANNOT_TELL), "CANNOT TELL") == 0, "T2 the grey word");
+
+  printf("-- T3 Colosseum and import are grey --\n");
+  fix_new(&x, SP_POOCHYENA, 3); em_set_metgame(&x.e, 15);
+  R = fix_check_ex(&x, PK2_RUN_PIDIV);
+  CHECK(R.origin == PK2_ORG_GC && R.grade == PK2_CANNOT_TELL && is_clean(&R), "T3 origin 15: GC, CANNOT TELL");
+  fix_new(&x, SP_BULBASAUR, 20); em_set_metloc(&x.e, 0xFE);
+  R = fix_check(&x);
+  CHECK(R.origin == PK2_ORG_MARKED_TRADE && R.grade == PK2_CANNOT_TELL && is_clean(&R),
+        "T3 met 0xFE: MARKED_TRADE, CANNOT TELL");
+  printf("     import line: \"%s\"\n", R.origin_text);
+  want_origin_fits(R.origin_text, "import line");
+  fix_new(&x, SP_BULBASAUR, 20); em_set_metlevel(&x.e, 0);
+  R = fix_check(&x);
+  CHECK(R.origin == PK2_ORG_HATCHED && R.grade == PK2_LEGAL && is_clean(&R), "hatched with a known line: HATCHED, LEGAL");
+
+  printf("-- T5 known-real built records, RNG on --\n");
+  {   /* row 1: FireRed roaming Raikou L50 on Route 1, IV word cut to its low 8 bits */
+    uint32_t seed = 0x00BEEF01u, s = seed;
+    uint16_t lo = lcrng(&s), hi = lcrng(&s), iv1 = lcrng(&s);
+    uint32_t pid = (uint32_t)lo | ((uint32_t)hi << 16);
+    uint8_t base[80];
+    gen3_build_mon(243, 50, pid, 0x00010002u, "GUY", 4 /* FireRed */, base);
+    Fix p; gen3_edit_load(base, false, &p.e);
+    em_set_metloc(&p.e, MAPSEC_R1); em_set_metlevel(&p.e, 50);
+    for (int i = 0; i < PK_NSTATS; i++) em_set_iv(&p.e, i, 0);
+    em_set_iv(&p.e, PK_HP,  (uint8_t)(iv1 & 31));
+    em_set_iv(&p.e, PK_ATK, (uint8_t)((iv1 >> 5) & 7));
+    R = fix_check_ex(&p, PK2_RUN_PIDIV);
+    CHECK(R.n_invalid == 0 && R.n_suspect == 0, "T5 row 1: FireRed roaming Raikou is not accused");
+    if (R.n_suspect || R.n_invalid) dump(&R);
+    want_like(&R, "PID/IV roamer match (weak evidence)", PK2_INFO, PK2_CAT_PID, "T5 row 1 beast retry");
+    /* control: the same record in Emerald (not FRLG) gets no beast retry */
+    em_set_metgame(&p.e, 3);
+    R = fix_check_ex(&p, PK2_RUN_PIDIV);
+    want_like(&R, "No PID/IV RNG method matches", PK2_SUSPECT, PK2_CAT_PID, "T5 row 1 control: no retry outside FRLG");
+  }
+  {   /* row 9: hatched Zigzagoon with Extreme Speed (an event egg move), and its control */
+    uint16_t zz = species_named("ZIGZAGOON"), mt = species_named("MEWTWO");
+    CHECK(zz != 0 && mt != 0, "species ids found by name");
+    fix_new(&x, zz, 5); em_set_metlevel(&x.e, 0); em_set_move(&x.e, 1, 245);
+    R = fix_check_ex(&x, PK2_RUN_PIDIV);
+    want_like(&R, "may be an event egg move", PK2_INFO, PK2_CAT_MOVES, "T5 row 9");
+    CHECK(is_clean(&R) && R.origin == PK2_ORG_EVENT_EGG && R.grade == PK2_CANNOT_TELL,
+          "T5 row 9: hatched Zigzagoon + Extreme Speed: no accusation, EVENT_EGG, CANNOT TELL");
+    if (!is_clean(&R)) dump(&R);
+    want_fits(row_like(&R, "event egg move") ? row_like(&R, "event egg move")->text : "", "event egg row");
+    /* control: a line that cannot breed keeps its SUSPECT */
+    fix_new(&x, mt, 5); em_set_metlevel(&x.e, 0); em_set_move(&x.e, 1, 245);
+    R = fix_check(&x);
+    want_like(&R, "no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "T5 row 9 control: Mewtwo cannot breed");
+    /* control: the same Zigzagoon caught (not hatched) keeps its SUSPECT too */
+    fix_new(&x, zz, 5); em_set_move(&x.e, 1, 245);
+    R = fix_check(&x);
+    want_like(&R, "no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "T5 row 9 control: caught, not bred");
+  }
+  {   /* row 10: a gift met at 0xFF (or 0xFD) without the event bit, IVs unrelated to the PID */
+    for (int k = 0; k < 2; k++) {
+      fix_new(&x, SP_BULBASAUR, 5); em_set_metloc(&x.e, k ? 0xFD : 0xFF);
+      for (int i = 0; i < PK_NSTATS; i++) em_set_iv(&x.e, i, 31);
+      R = fix_check_ex(&x, PK2_RUN_PIDIV);
+      CHECK(is_clean(&R), k ? "T5 row 10: gift met 0xFD, unrelated IVs: no accusation"
+                            : "T5 row 10: gift met 0xFF, no event bit: no accusation");
+      want_like(&R, "PID/IV not testable (event or gift)", PK2_INFO, PK2_CAT_PID, "row 10 says why");
+      if (!k) CHECK(R.origin == PK2_ORG_EVENT && R.grade == PK2_CANNOT_TELL, "row 10: EVENT, CANNOT TELL");
+    }
+    want_fits("PID/IV not testable (event or gift)", "gift exemption row");
+  }
+
+  printf("-- encounter origins --\n");
+  fix_new(&x, SP_POOCHYENA, 20); em_set_metloc(&x.e, MAPSEC_R105);   /* wild in Emerald, but not here */
+  R = fix_check(&x);
+  CHECK(R.origin != PK2_ORG_WILD, "a mon not wild at its place is not credited WILD");
+  fix_new(&x, SP_KECLEON, 30); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, MAPSEC_R120); em_set_metlevel(&x.e, 30);
+  R = fix_check(&x);
+  CHECK(R.origin == PK2_ORG_UNKNOWN && R.grade == PK2_CANNOT_TELL && is_clean(&R),
+        "a script-placed species is UNKNOWN until B2: grey, not accused");
+}
+
 /* ---- (A) the pre-evolution table ------------------------------------------- */
 static void preevo_table(void) {
   int links = 0;
@@ -852,6 +1036,29 @@ static void text_fits(void) {
   snprintf(t, sizeof t, "%s: no way to learn it", pk_move_name(widest));       want_fits(t, "C3/4/5 row");
   snprintf(t, sizeof t, "%s: needs L100, mon is L100", pk_move_name(widest));  want_fits(t, "C2 row");
   snprintf(t, sizeof t, "%s: egg move, was not bred", pk_move_name(widest));   want_fits(t, "C5 row");
+  snprintf(t, sizeof t, "%s: may be an event egg move", pk_move_name(widest)); want_fits(t, "A1 event egg row");
+  want_fits("PID/IV not testable (event or gift)", "A1 gift exemption row");
+  {   /* origin lines are shown over 232 px; the buffer holds 39 chars: the longest wild place must fit both */
+    int worst = 0;
+    for (int loc = 0; loc < 256; loc++) {
+      const char* nmx = pk_location_name((uint16_t)loc);
+      if (!nmx || !nmx[0]) continue;
+      snprintf(t, sizeof t, "Wild, %s", nmx);
+      int w = pwidth(t);
+      if (w > worst) worst = w;
+      g_checks++;
+      if ((int)strlen(t) >= PK2_ORIGIN_TEXT_LEN || w > 232) {
+        printf("  !! FAIL: origin line \"%s\" is %d chars / %d px (max %d / 232)\n", t, (int)strlen(t), w, PK2_ORIGIN_TEXT_LEN - 1);
+        g_fail++;
+      }
+    }
+    printf("  widest \"Wild, <place>\" origin line: %d px\n", worst);
+  }
+  want_origin_fits("PokeDNA does not know this origin", "UNKNOWN line");
+  want_origin_fits("From Colosseum or XD: not checked", "GC line");
+  want_origin_fits("Event Pokemon: not checked", "EVENT line");
+  want_origin_fits("May be from an event egg", "EVENT_EGG line");
+  want_origin_fits("Hatched from an egg", "HATCHED line");
   want_fits("Met at L100, wild there is L100-100", "E2 level row");
   want_fits("Not found wild at its met location", "E2 place row");
   want_fits("No PID/IV RNG method matches", "PIDIV mismatch row");
@@ -914,6 +1121,11 @@ int main(int argc, char** argv) {
   for (int c = 0; c < CK_OTHER; c++)
     for (int i = 0; i < g_ck[c].nex; i++)
       printf("     %-14.14s %s\n", ck_name[c], g_ck[c].ex[i]);
+
+  t1_report();
+
+  printf("\n-- (G) B560 A1: verdict and origin --\n");
+  b560_a1();
 
   printf("\n-- (D) negative tests --\n");
   negatives();
