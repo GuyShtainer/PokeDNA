@@ -285,6 +285,7 @@ const char* ml_dlg_yes(const char* title, bool yesno) {
   if (title && (!strcmp(title, PDNA_ML_DLG_CAUTION_T) || !strcmp(title, PDNA_ML_DLG_SURE_T))) return PDNA_ML_DLG_GIVE;
   if (title && !strcmp(title, PDNA_ML_DLG_REL_T)) return PDNA_ML_DLG_REL_YES;
   if (title && !strcmp(title, PDNA_ML_DLG_REL_T2)) return PDNA_ML_DLG_REL_ALL;
+  if (title && !strcmp(title, PDNA_ML_DLG_REL_T3)) return PDNA_ML_DLG_REL_T3_YES;
   return PDNA_ML_DLG_YES;
 }
 
@@ -325,7 +326,9 @@ static __attribute__((noinline)) bool ml_row_done(const MlOps* ops, void* ctx, i
 }
 
 /* B548-C: the RELATED FLAGS ask, right before the own flip. No offer (nl == 0) = the own flip alone. A one-way offer (nl > 0): B = only this
- * row, the own flip still happens. An all-or-nothing offer (nl < 0, a hidden person comes back): B cancels the whole flip (B548f3). */
+ * row, the own flip still happens. An all-or-nothing offer (nl < 0, a hidden person comes back): B556 (Guy: "Ask the user in cases like that"):
+ * A = all; B opens a second box, "ONLY THIS ONE?": A = the own flag alone (the game can freeze), B = nothing is written. Each dialog waits for a
+ * fresh press (dlg3: key_hit after a key_poll; the panel hooks flush keys), so B held from box 1 cannot answer box 2. */
 static __attribute__((noinline)) bool ml_rel_ask(const MlOps* ops, void* ctx, int list, int k, const MlPanelEnv* env) {
   if (!ops->rel_text || !ops->rel_take) return true;
   MlDlg d;
@@ -337,7 +340,9 @@ static __attribute__((noinline)) bool ml_rel_ask(const MlOps* ops, void* ctx, in
   d.title = must ? PDNA_ML_DLG_REL_T2 : PDNA_ML_DLG_REL_T; d.yesno = true;
   const bool a = ml_ask(&d, env, ctx);
   ops->rel_take(ctx, a);
-  return a || !must;
+  if (a || !must) return true;
+  d.title = PDNA_ML_DLG_REL_T3; d.nl = 2; d.line[0] = PDNA_ML_DLG_REL_T3_1; d.line[1] = PDNA_ML_DLG_REL_T3_2;
+  return ml_ask(&d, env, ctx);                      /* A: rel_take(false) is already set, the own flag flips alone; B: no flip */
 }
 
 /* A on the k-th row of `list`. true = the flag was flipped (the caller repaints; nothing is re-opened). */

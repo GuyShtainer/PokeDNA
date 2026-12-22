@@ -60,7 +60,7 @@ def main():
           "(B548f3-F4) an event story row adds its own person's toggle (same map and object), as the host model replays")
     check("if (!have) { c->rel->e[nw].fs = GBREL1_TOG; c->rel->e[nw].on = 1u; c->rel->e[nw].bit = p->flag; nw++; }" in rb, "(B548f4-F2) the own person is added once, as hidden by the win (on = 1)")
     ra = squash(body("ml_rel_ask", ml))
-    check("const bool must = d.nl < 0; if (must) d.nl = -d.nl;" in ra and "return a || !must;" in ra, "(B548f4-F2) all-or-nothing ask: the sign is decoded, B refuses")
+    check("const bool must = d.nl < 0; if (must) d.nl = -d.nl;" in ra and "if (a || !must) return true;" in ra, "(B548f4-F2) all-or-nothing ask: the sign is decoded, B goes to the second box (B556), a one-way B does not")
     check("if (!ml_rel_ask(ops, ctx, list, k, env)) return false;" in squash(body("ml_switch", ml)), "(B548f4-F2) B on an all-or-nothing ask stops before the flip")
     rt = squash(body("g1l_rel_text", gl))
     check("g1l_rel_build(c, k, &sum, &walked) == 0) return 0;" in rt and "sum.tog_on ? -nl : nl" in rt and "c->nrel = sum.n;" in rt, "(F2a) g1l_rel_text offers only what the cut left; 0 kept = no ask")
