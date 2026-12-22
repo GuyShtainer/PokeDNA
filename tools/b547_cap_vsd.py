@@ -12,11 +12,12 @@ shot_listing, open_transfers, pc_first_key). One subcommand per scenario.
   n1 n2 r b  L2b: native 9th send, plain 9th drop, load-reconcile reads more/, the "More records not shown." footer
   k1 k2 k3  L2c: RE-KEY on a chunk row, on a stranded chunk, refused onto a target with only .01 (the Transfers buttons)
   k5        B555: a re-key cut short (new primary already copied) is resumed by the same buttons
+  k6        B555: RE-KEY onto a key that already holds a different, foreign primary: NOT RE-LINKED box (both lines), then '1 of 1 failed', card untouched
   k4        L2d: RE-KEY of an orphan .02 (no .01, no primary): refused, '1 failed', every file byte-identical
   d         (d) PC-sourced send: Emerald PC box 1 slot 1 -> Bank -> Red (frames d1-d3 + CHECKs); the check-side mutant
             (compare against PC box 1 slot 2) must FAIL
 
-usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b|k1|k2|k3|k4|k5} --vehicle X.gba --elf X.elf [--out DIR]
+usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b|k1|k2|k3|k4|k5|k6} --vehicle X.gba --elf X.elf [--out DIR]
 Run with plain python3 (PIL; not -I). Every check is a line `CHECK ok|FAIL <what>`. Exit 0 only when every check holds.
 States: each screen a run reaches is saved into states/xfer-cap/ (PDNA_STATES_DIR overrides the library root)."""
 from __future__ import annotations
@@ -673,6 +674,11 @@ def k_rekey_buttons(env, rig, tag: str, idx: int, expect_fail: bool) -> None:
     rig.quiet(idle=400, cap=3000000)                   # apply, then the re-walk
     if expect_fail == "summary":                       # L2d K4: the loop refused the row itself, no app_xfer_pid_rekey box
         env.shot(rig, f"{tag}_after_apply", f"{tag}: the only notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"], absent=["LINK NOT UPDATED"])
+    elif expect_fail == "dup":                         # B555-F4: the target already has a primary that is not our own cut-short move
+        env.shot(rig, f"{tag}_refused", f"{tag}: first notice, NOT RE-LINKED with both lines of its text (the loop refused the row before any move)",
+                 claim=["NOT RE-LINKED", "A record already exists there,", "or the card could not be read."], absent=["LINK NOT UPDATED", "ALREADY LINKED"])
+        rig.key("A", 300); rig.quiet(idle=400, cap=3000000)
+        env.shot(rig, f"{tag}_after_apply", f"{tag}: second notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"])
     elif expect_fail:
         env.shot(rig, f"{tag}_refused", f"{tag}: first notice, app_xfer_pid_rekey refused the move (text for the Transfers screen: no 'Saved.')",
                  claim=["LINK NOT UPDATED", "link move did not finish"], absent=["Saved"])
@@ -825,6 +831,37 @@ def scn_k5(env: "b.Env", args) -> None:
     b.check(any("apply" in ln and "rekeyed=1" in ln and "failed=0" in ln for ln in log), "K5: log 'reconcile: apply ... rekeyed=1 ... failed=0'")
 
 
+def scn_k6(env: "b.Env", args) -> None:
+    """B555-F4: the target key already holds a DIFFERENT primary (3 entries against the source chain's 9): not our cut-short move, so the box
+    NOT RE-LINKED shows (both lines), the summary says 1 of 1 failed, and not one ledger file changes."""
+    def build(exe, fx, tpl, new_key, rec, outdir):
+        run_fx(exe, "fill", tpl, KA, outdir, 8)
+        run_fx(exe, "stale", tpl, KA, outdir, "01", rec)         # the whole source chain: 9 entries
+        run_fx(exe, "fill-g3", tpl, new_key, outdir, 3, 280)     # the foreign primary K'.pds: 3 Gen-3 entries of another species (its own records, no clash on the list)
+    new_key, outdir = k_setup(env, args, "k6_card", build)
+    img = env.image("k6_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    snap0 = card_snapshot(img)
+    want = {f"{XFER}/{KA}.pds", f"{MORE}/{KA}.01.pds", f"{XFER}/{new_key}.pds"}
+    b.check(set(snap0) == want and len(chain_entries(img, KA)) == 9 and len(chain_entries(img, new_key)) == 3,
+            f"K6 card before: source chain whole (9 entries) + a foreign primary of 3 entries on the target key: {sorted(snap0)}")
+    n0 = len(env.lines)
+    rig = env.boot(img, "k6_", None)
+    idx = k_open_row(env, rig, "k6")
+    b.check(idx >= 0, "K6: the 'not linked' row is on the list")
+    if idx < 0:
+        return
+    k_rekey_buttons(env, rig, "k6", idx, expect_fail="dup")
+    save_state(rig, "k6-rekey-refused-dup", "Fresh Emerald boot, TRANSFERS: RE-KEY onto a key that already has a different primary was refused (NOT RE-LINKED box dismissed); the 'SOME NOT APPLIED / 1 of 1 failed' notice is on screen",
+               "fixtures: fill K 8 + stale K 01 (K = " + KA + ") plus fill K' 3 (the foreign primary; K' = the PC box 1 slot 1 mon's own key), config anim=0; "
+               "vehicle, B, START, DOWN x18, A, DOWN to the 'not linked' row, A, A, START, A, A", env.fused)
+    log = k_log(env, n0)
+    rig.s.vsd_flush()
+    snap1 = card_snapshot(img)
+    b.check(snap1 == snap0, f"K6: every ledger file byte-identical after the refusal ({len(snap1)}/{len(snap0)} files, same names and sha1)")
+    b.check(any("apply" in ln and "rekeyed=0" in ln and "failed=1" in ln for ln in log), "K6: log 'reconcile: apply ... rekeyed=0 ... failed=1'")
+    b.check(any("RE-KEY refused, target already exists" in ln for ln in log), "K6: log 'row N RE-KEY refused, target already exists'")
+
+
 def scn_k4(env: "b.Env", args) -> None:
     def build(exe, fx, tpl, new_key, rec, outdir):
         run_fx(exe, "stale", tpl, KA, outdir, "02", rec)         # ONLY more/KA.02.pds: no .01, no primary (a gap)
@@ -847,7 +884,7 @@ def scn_k4(env: "b.Env", args) -> None:
     b.check(any("RE-KEY failed, no primary" in ln for ln in log), "K4: log 'row N RE-KEY failed, no primary' (the gap test)")
 
 
-SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b, "k1": scn_k1, "k2": scn_k2, "k3": scn_k3, "k4": scn_k4, "k5": scn_k5}
+SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b, "k1": scn_k1, "k2": scn_k2, "k3": scn_k3, "k4": scn_k4, "k5": scn_k5, "k6": scn_k6}
 
 
 def main() -> int:
