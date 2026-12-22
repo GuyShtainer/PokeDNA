@@ -120,7 +120,8 @@ fi
 # 2026-12-22 w12 merge B547 L2a + L2p (Transfers and load walks read more/ chunks, B549 footer; code only, no art): merged artless 1,157,312 B + 2,048: 1158408 -> 1159360.
 # 2026-12-22 w14 merge (B547 L2 with the ledger patch + B548f4; code only, no art): image 1,160,860 + 2,048: 1161044 -> 1162908.
 # 2026-12-22 w15 merge (B555 re-link resume + map text boxes + true messages, B556 un-beat ask; code only, no art): image 1,162,780 + 2,048: 1162908 -> 1164828.
-MAX_GBA_BYTES=1164828
+# 2026-12-22 B561-L3 (flag names uncut +2.5 KB of place-name text, Legends rows, Berry Powder / ash counters, Legends confirm; code and short labels only, no art): artless 1,168,600 B (main 1,162,780, +5,820), image + 2,048: 1164828 -> 1170648.
+MAX_GBA_BYTES=1170648
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
