@@ -26,7 +26,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
 - v2.0.0 was validated screen by screen: PC boxes and party, the editor, the verified-write
-  pipeline, the Bank, the trainer card, bag, Pokédex, map viewer and the rest of the Gen-3 screens of that release.
+  pipeline of that release, the Bank, the trainer card, bag, Pokédex, map viewer and the rest of the Gen-3 screens of that release.
 - Shorter sessions between August and 2026-09-29 exercised parts of the Game Boy work: opening
   Game Boy saves, ROM registration and art extraction on a Yellow save, creating and editing
   Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
@@ -52,6 +52,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   Bank/ledger hardening.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
+- the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
 - the Gen 3 → Game Boy transfer end to end (Game Boy → Gen 3 has run once);
 - the undo/redo history, undo mode, the journal on the card and the power-cut recovery offer;
 - the Bank's and the ledger's self-healing after a card pull mid-write;
@@ -66,8 +67,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - how fast the art-free build is on a real card, which the emulator cannot measure.
 
 Treat v3.1.1 as a preview until those rows are signed. **Back up your `.sav` before you edit
-anything.** PokeDNA takes an immutable backup itself and keeps an undo journal, but keep your own
-copy too.
+anything.** PokeDNA writes a checked second copy at every save, makes `.bak` backups according to
+your *Backup* setting, and keeps an undo journal, but keep your own copy too.
 
 ## Screenshots
 
@@ -229,8 +230,13 @@ is a desktop GUI. Export on the cart, render on the PC, share the video.
   never writes. The Omega's flash write has no retry path, which is why every write is verified
   rather than trusted.
 - Every save writes and checks a second copy first (in `/PokeDNA/second/`), then changes your
-  `.sav` and reads it back. The `.bak` backups of the original are made by your *Backup* setting.
-- A save cut short is repaired when PokeDNA opens it. After a power cut while saving, **open
+  `.sav` and reads it back. For Gen 3 saves the
+  `.bak` backups of the original follow your *Backup* setting; a Game Boy save always keeps one
+  rolling `.bak` of the file as it was before the last save.
+- A Gen 3 save file holds two saves, the current one and the one before it. A save from PokeDNA puts
+  the state from before your edit in the place of the older one.
+- A save cut short is repaired when PokeDNA opens it; if it cannot be sure, it asks or keeps the copy
+  aside. After a power cut while saving, **open
   PokeDNA before the game** (Game Boy games can refuse the save until then).
 - Other files (Bank boxes, the Bank index, transfer records) go through a verified-write pipeline
   (`.tmp` → byte-compare re-read → rename); Bank boxes and the Bank index keep a rolling backup

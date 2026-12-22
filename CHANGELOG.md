@@ -25,7 +25,8 @@ Everything below is emulator-tested, not tested on a cartridge.
 
 ### Changed
 - **Safer saving:** every save first writes and checks a second copy in `/PokeDNA/second/`; a save cut short is
-  repaired when PokeDNA next opens the file. Emulator-tested, not tried on a cartridge.
+  repaired when PokeDNA next opens the file; if it cannot be sure, it asks or keeps the copy aside. Emulator-tested,
+  not tried on a cartridge.
 - **Faster undo and redo with a long history:** a press no longer rereads the whole history file. The cost stays
   flat as the history grows; a redo after many undos in a row still costs about 6 to 7 card reads per step undone.
 - **Game Boy glitch Pokémon:** its box cell no longer looks empty. It is marked BAD and counted, offers only

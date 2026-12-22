@@ -33,7 +33,7 @@ static const struct { uint16_t cur, rec; uint8_t modes; } k_fac[G3F_FACILITIES] 
 
 /* winStreakActiveFlags bit per (facility, mode, lvl). NOT sequential — the doubles
  * and multis lanes were appended at bits 14..25 after the original 0..13 block.
- * -1 = the facility has no such lane. Verbatim from constants/frontier_util.h. */
+ * -1 = the facility has no such lane. Bit numbers per constants/frontier_util.h. */
 static const int8_t k_bit[G3F_FACILITIES][4][2] = {
   /* Tower   */ { { 0,  1 }, { 14, 15 }, { 16, 17 }, { 18, 19 } },
   /* Dome    */ { { 2,  3 }, { 20, 21 }, { -1, -1 }, { -1, -1 } },
