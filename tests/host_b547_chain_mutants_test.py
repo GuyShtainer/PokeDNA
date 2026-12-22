@@ -3,7 +3,7 @@
 """host_b547_chain_mutants_test.py -- B547 L1a: one mutant per chain test, built ALONE against a scratch copy of the
 real source, each required to turn its NAMED test of tests/host_xfer_chain_test.c RED. A replacement that does not apply
 is an error (the mutant would test nothing). The clean build must pass first."""
-import pathlib, subprocess, sys, tempfile, re
+import pathlib, shutil, subprocess, sys, tempfile, re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FILES = ["source/xfer_chain.c", "source/xfer_reconcile.c", "source/gen3_clip.c", "source/gen12_convert.c", "source/xfer_io.c", "source/xfer_heal.c", "source/xfer_rec.c", "source/gb_sidecar.c",
@@ -139,6 +139,10 @@ MUTANTS = [
 
 # ---- B555: the resume of a re-key cut short, each against tests/host_xfer_rekey_resume_test.c ----
 CHAIN, RESUME = "tests/host_xfer_chain_test.c", "tests/host_xfer_rekey_resume_test.c"
+# B558-F5's rekey_twin_blocks() refuses R6c/R6d's seeded state before rekey_src() is reached, so F2b/F2c are proven with the
+# guard switched off (an optional 6th element: a second replacement). The control below shows rekey_src protects by itself.
+_GUARD = "static __attribute__((noinline)) bool rekey_twin_blocks(uint64_t old_key) {\n"
+GUARD_OFF = ("source/xfer_chain.c", _GUARD, _GUARD + "  return false;\n")
 TWIN = "  return sf_read_full(path, buf, cap, &len) == SF_OK && sf_where_are_the_bytes(path, buf, len) == SF_WHERE_TMP_AND_OLD;"
 RESUME_MUTANTS = [
     ("A1  any readable file under the new key counts as ours", "R4", "source/xfer_chain.c",
@@ -158,23 +162,27 @@ RESUME_MUTANTS = [
      "if (w != SF_WHERE_TMP_AND_OLD) return w == SF_WHERE_TARGET;", "if (w != SF_WHERE_TMP_AND_OLD) return w == SF_WHERE_TARGET || w == SF_WHERE_TMP_ONLY;"),
     ("F1  rekey_copied: the size check of the main file is removed", "R6", "source/xfer_chain.c",
      "  if (f_stat(path, &fi) != FR_OK || fi.fsize != len) return false;", "  (void)fi;"),
-    ("F2a rekey_first resolves the old file without rekey_src", "R6d", "source/xfer_chain.c",
+    ("F2a rekey_first resolves the old file without rekey_src", "R9", "source/xfer_chain.c",
      "if (!rekey_src(p, old_key, n) || sf_read_full", "if (!xr_chunk_path(p, old_key, n) || sf_read_full"),
-    ("F2b unlink_chain_down resolves the old file without rekey_src", "R6d", "source/xfer_chain.c",
-     ": rekey_src(p, key, (unsigned)n))) return false;", ": xr_chunk_path(p, key, (unsigned)n))) return false;"),
-    ("F2c the copy loop resolves the old file without rekey_src", "R6", "source/xfer_chain.c",
-     "bool ok = rekey_src(op, old_key, n) &&", "bool ok = xr_chunk_path(op, old_key, n) &&"),
+    ("F2b unlink_chain_down resolves the old file without rekey_src (guard off)", "R6d", "source/xfer_chain.c",
+     ": rekey_src(p, key, (unsigned)n))) return false;", ": xr_chunk_path(p, key, (unsigned)n))) return false;", GUARD_OFF),
+    ("F2c the copy loop resolves the old file without rekey_src (guard off)", "R6", "source/xfer_chain.c",
+     "bool ok = rekey_src(op, old_key, n) &&", "bool ok = xr_chunk_path(op, old_key, n) &&", GUARD_OFF),
 ]
 
 
-def build_run(tmp, tag, repl=None, test=CHAIN):
+def build_run(tmp, tag, repls=(), test=CHAIN):
+    """Build `test` over FILES with each (file, anchor, replacement) of `repls` applied, run it: (stdout, None) or (None, error)."""
+    assert all(r[0] in FILES for r in repls), "a replacement names a file that is not built"
     srcs = []
     for f in FILES:
         text = (ROOT / f).read_text()
-        if repl and repl[0] == f:
-            if repl[1] not in text:
+        mine = [r for r in repls if r[0] == f]
+        for _, anchor, new in mine:
+            if anchor not in text:
                 return None, "ANCHOR MISSING"
-            text = text.replace(repl[1], repl[2], 1)
+            text = text.replace(anchor, new, 1)
+        if mine:
             p = tmp / f"{tag}_{pathlib.Path(f).name}"
             p.write_text(text)
             srcs.append(str(p))
@@ -223,14 +231,19 @@ def main():
     print(("ok   " if ok else "FAIL ") + "clean build: all tests pass")
     if not ok:
         print(err or out[-1500:]); return 1
-    out, err = build_run(tmp, "clean_resume", None, RESUME)
+    out, err = build_run(tmp, "clean_resume", test=RESUME)
     if err or "all passed" not in out:
         print("FAIL clean build of the resume test", err or out[-1500:]); return 1
+    out, err = build_run(tmp, "guard_off", [GUARD_OFF], RESUME)
+    ok = err is None and all(re.search(r"^PASS %s$" % t, out, re.M) for t in ("R6", "R6d"))
+    print(("ok   " if ok else "FAIL ") + "control: twin guard off alone keeps R6 (R6c) and R6d green")
+    if not ok:
+        print(err or out[-1500:]); return 1
     from concurrent.futures import ThreadPoolExecutor      # each mutant builds its own exe; the runs are independent
     with ThreadPoolExecutor(max_workers=4) as ex:
-        results = list(ex.map(lambda im: build_run(tmp, f"m{im[0]}", im[1][2:], CHAIN if im[0] < len(MUTANTS) else RESUME),
+        results = list(ex.map(lambda im: build_run(tmp, f"m{im[0]}", [im[1][2:5], *im[1][5:]], CHAIN if im[0] < len(MUTANTS) else RESUME),
                               enumerate(MUTANTS + RESUME_MUTANTS)))
-    for (name, test, f, a, b), (out, err) in zip(MUTANTS + RESUME_MUTANTS, results):
+    for (name, test, *_), (out, err) in zip(MUTANTS + RESUME_MUTANTS, results):
         if err:
             print(f"FAIL mutant {name}: {err}"); bad.append(name); continue
         red = re.search(r"^FAIL %s$" % re.escape(test), out, re.M) is not None
@@ -248,6 +261,8 @@ def main():
     if not red:
         bad.append("H8")
     print("host_b547_chain_mutants_test:", "FAILED" if bad else "every mutant turns its named test RED")
+    if not bad:
+        shutil.rmtree(tmp, ignore_errors=True)   # a red run keeps its mutants for a look
     return 1 if bad else 0
 
 
