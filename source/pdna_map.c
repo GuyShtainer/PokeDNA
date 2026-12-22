@@ -276,6 +276,15 @@ static const char* map_name(PkGame game, uint8_t mapsec) {
       case 0x45: return "UNDERWATER 128";
     }
   }
+  if (game == PK_FRLG) {   /* the shared table tells its FRLG twins apart with a raw suffix: show the plain name */
+    switch (mapsec) {
+      case 0x63: return "ROUTE 4";          /* ROUTE 4 FLYDUP */
+      case 0x64: return "ROUTE 10";         /* ROUTE 10 FLYDUP */
+      case 0xAE: return "NAVEL ROCK";       /* NAVEL ROCK FRLG */
+      case 0xB7: return "ALTERING CAVE";    /* ALTERING CAVE FRLG */
+      case 0xBB: return "BIRTH ISLAND";     /* BIRTH ISLAND FRLG */
+    }
+  }
   return pk_location_name(mapsec);
 }
 
