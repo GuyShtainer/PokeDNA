@@ -58,6 +58,10 @@ def main():
           "(B548f3-F1) Oak's Lab: no offer unless the lab script is at its last step (22 Yellow / 18 Red), as the host model in host_gbmaplist1_test replays")
     check("(was || own) && ML_ROW_FS(r) == GBML1_FS_EVENT && ML_ROW_CLASS(r) == ML_C_STORY" in rb and "p->map != r->map || p->idx != r->idx || ML_ROW_FS(p) != GBML1_FS_TOGGLE" in rb,
           "(B548f3-F4) an event story row adds its own person's toggle (same map and object), as the host model replays")
+    check("if (!have) { c->rel->e[nw].fs = GBREL1_TOG; c->rel->e[nw].on = 1u; c->rel->e[nw].bit = p->flag; nw++; }" in rb, "(B548f4-F2) the own person is added once, as hidden by the win (on = 1)")
+    ra = squash(body("ml_rel_ask", ml))
+    check("const bool must = d.nl < 0; if (must) d.nl = -d.nl;" in ra and "return a || !must;" in ra, "(B548f4-F2) all-or-nothing ask: the sign is decoded, B refuses")
+    check("if (!ml_rel_ask(ops, ctx, list, k, env)) return false;" in squash(body("ml_switch", ml)), "(B548f4-F2) B on an all-or-nothing ask stops before the flip")
     rt = squash(body("g1l_rel_text", gl))
     check("g1l_rel_build(c, k, &sum, &walked) == 0) return 0;" in rt and "sum.tog_on ? -nl : nl" in rt and "c->nrel = sum.n;" in rt, "(F2a) g1l_rel_text offers only what the cut left; 0 kept = no ask")
     rp = squash(body("g1l_rel_peek", gl))
@@ -100,6 +104,10 @@ MUT = {
     "F2a-no-cut": ("pdna_gbmaplist1.c", "c->rel->e, nw, !was, own);", "c->rel->e, 0, !was, own);"),
     "F4iii-caution-after-ask": ("pdna_maplist.c", "  if (ops->caution) ops->caution(ctx, list, k);   /* B548f2-F4: the soft-lock CAUTION first, then the ask */\n  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;",
                                 "  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;\n  if (ops->caution) ops->caution(ctx, list, k);"),
+    "B548f4-b-still-flips": ("pdna_maplist.c", "  if (!ml_rel_ask(ops, ctx, list, k, env)) return false;", "  (void)ml_rel_ask(ops, ctx, list, k, env);"),
+    "B548f4-own-person-on0": ("pdna_gbmaplist1.c", "c->rel->e[nw].on = 1u; c->rel->e[nw].bit = p->flag;", "c->rel->e[nw].on = 0u; c->rel->e[nw].bit = p->flag;"),
+    "B548f4-no-have-check": ("pdna_gbmaplist1.c", "if (!have) { c->rel->e[nw].fs", "if (1) { c->rel->e[nw].fs"),
+    "B548f4-sign-not-decoded": ("pdna_maplist.c", "  if (must) d.nl = -d.nl;\n", "\n"),
     "F4i-peek-ignored": ("pdna_maplist.c", "ops->rel_peek(ctx, list, k) : -1;", "-1 : -1;"),
 }
 # pure-core mutants: compile tests/host_gbmaplist1_test.c with the mutated gb_rel1.c; the run must report failures
