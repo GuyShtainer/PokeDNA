@@ -104,6 +104,7 @@ void ui_hline(int x, int y, int w, u16 color) {
  * 129) into that space: cell i of the fixed font starts at x + 8 * i. Only those two
  * codes are drawn; index < UI_TEXT_BOUND - 1 matches what the buffer kept. */
 static void ui_text_signs(int x, int y, u16 ink, const char* s) {
+  if (!s) return;
   const char* p = s;
   for (int i = 0; i < UI_TEXT_BOUND - 1 && *p; i++) {
     unsigned c = ui_ascii_next(&p);
