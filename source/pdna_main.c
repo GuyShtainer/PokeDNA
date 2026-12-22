@@ -16,6 +16,7 @@
 #include <tonc.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>    /* strncasecmp */
 
 #include "gb_glove.h"     /* B541 fix: msg_wait/app_confirm hide the GB map glove */
 #include "flashcartio.h"   /* active_flashcart, flashcartio_activate (pulls in sys.h) */
@@ -13140,6 +13141,104 @@ static void __attribute__((noinline)) icons_reoffer(void) {
 }
 #endif
 
+#ifndef PDNA_DELTA
+/* ---- B559: opening a save -------------------------------------------------------------------------------------------
+ * A whole save costs no card access here. A broken one is offered its second copy (save_place.h): repaired by itself only
+ * with proof that the cut write was ours, else asked about only when nothing in it loads. No dialog is shown while a
+ * transfer runs. */
+typedef enum { OPEN_ON = 0, OPEN_AGAIN, OPEN_LEAVE } OpenStep;   /* carry on / read the file again / back to the browser */
+
+/* The .sav's size when the read itself failed (capped like the read). Own frame: FILINFO carries the long name. */
+static bool __attribute__((noinline)) second_sav_size(const char* path, uint32_t* sz) {
+  FILINFO fi;
+  if (f_stat(path, &fi) != FR_OK) return false;
+  *sz = fi.fsize > (FSIZE_t)G3_SAVE_FILE_SIZE ? (uint32_t)G3_SAVE_FILE_SIZE : (uint32_t)fi.fsize;
+  return true;
+}
+
+static void second_notice(const char* title, const char* l1, const char* l2) {
+  hb_pause(); perf_span_pause();
+  msg_wait(title, UI_WARN, l1, l2);
+  perf_span_resume(); hb_resume();
+}
+
+static void second_nofix_notice(void) {
+  snd_error();
+  second_notice(PDNA_NOFIX_TITLE, PDNA_NOFIX_L1, PDNA_NOFIX_L2);
+}
+
+/* Proof that the cut write was ours: repair without a question. No .bak first (it would copy a broken file). */
+static OpenStep __attribute__((noinline)) second_open_proof(const char* path) {
+  if (!cart_writable()) { second_nofix_notice(); return OPEN_ON; }   /* today's read-only open or load failure */
+  log_line("save: the last save was cut off (proof): repairing from the second copy");
+  rmbl_pause();
+  SfStatus st = sf_second_repair(path);
+  if (st == SF_ERR_ALIAS)                          /* a second name on the .sav: the proof is given, write it whole */
+    /* g_save-write-ok: loader: the image is read again after this */
+    st = sf_second_restore(path, g_save, G3_SAVE_FILE_SIZE);
+  rmbl_resume();
+  log_line("save: repair %s", sf_status_str(st));
+  app_log_flush();
+  if (st != SF_OK) { second_nofix_notice(); return OPEN_LEAVE; }
+  g_second_flags |= SECOND_COPY;
+  second_notice(PDNA_FIXED_TITLE, PDNA_FIXED_L1, PDNA_FIXED_L2);
+  return OPEN_AGAIN;
+}
+
+/* Nothing in the save loads and the copy is whole but unproven: the user decides. The damaged file is backed up first. A cut
+ * or failed restore leaves a .sav that does not load and the copy whole, so the next open asks again. */
+static OpenStep __attribute__((noinline)) second_open_question(const char* path) {
+  hb_pause(); perf_span_pause();
+  snd_error();
+  const bool yes = app_confirm(PDNA_USECOPY_TITLE, PDNA_USECOPY_L1);
+  perf_span_resume(); hb_resume();
+  if (!yes) return OPEN_ON;
+  rmbl_pause();
+  SfStatus st = sf_backup(path, 0, 0);
+  rmbl_resume();
+  if (st != SF_OK) {
+    log_line("save: backup before the copy failed (%s)", sf_status_str(st));
+    app_log_flush();
+    snd_error();
+    second_notice(PDNA_COPYFAIL_TITLE, sf_status_str(st), PDNA_COPYFAIL_L2);
+    return OPEN_LEAVE;
+  }
+  rmbl_pause();
+  /* g_save-write-ok: loader: the image is read again after this */
+  st = sf_second_restore(path, g_save, G3_SAVE_FILE_SIZE);
+  rmbl_resume();
+  log_line("save: copy put back %s", sf_status_str(st));
+  app_log_flush();
+  if (st != SF_OK) { second_nofix_notice(); return OPEN_LEAVE; }
+  return OPEN_AGAIN;
+}
+
+/* Right after the read, before the Game Boy fork and before anything pads the buffer. sz = the bytes read; a failed read
+ * takes the size from the card and can only reach the proof rows (a read error must never lead to the question). */
+static OpenStep __attribute__((noinline)) second_open_check(const char* path, uint32_t sz, bool rd_failed) {
+  if (strncasecmp(path, SS_DIR, sizeof(SS_DIR) - 1) == 0) {      /* FAT names: any case */
+    g_second_flags |= SECOND_RO;                                 /* the copy folder itself is read-only */
+    return OPEN_ON;
+  }
+  SsState state = SS_UNKNOWN;
+  if (rd_failed) {
+    if (!second_sav_size(path, &sz)) return OPEN_ON;
+  } else {
+    state = ss_state(g_save, sz);
+    if (state == SS_WHOLE || state == SS_UNKNOWN) return OPEN_ON;   /* no card access for a whole save */
+  }
+  rmbl_pause();
+  const SfSecond found = sf_second_check(path, sz);
+  rmbl_resume();
+  if (found == SF_SECOND_PROOF) return second_open_proof(path);
+  if (found != SF_SECOND_COPY) return OPEN_ON;                      /* none: today's screens */
+  if (state == SS_LOADS && !pdna_gen12_size_is_gb(sz))             /* save_slot_warn decides what to say */
+    g_second_flags |= SECOND_COPY | SECOND_KEEP;
+  if (state == SS_DEAD && cart_writable()) return second_open_question(path);
+  return OPEN_ON;
+}
+#endif /* !PDNA_DELTA */
+
 static void view_save(const char* path) {
   /* THE span: SD read + Gen-3 parse + art/ROM open + the first full paint. It closes
    * in app_crumb_shown() (the box screen's first paint) or, for a save with no PC
@@ -13431,16 +13530,28 @@ static void view_save(const char* path) {
    * stopped between the two crumbs either side of this line. motor_set now also refuses on
    * flashcartio_is_reading, so this is belt AND braces: this one keeps the cue's phase
    * (rmbl_pause ends the cue cleanly) rather than relying on the driver flag alone. */
-  unsigned long rt0 = flashcartio_read_retries, rf0 = flashcartio_read_failures;
-  rmbl_pause();
-  /* g_save-write-ok: loader: fills the whole image from the card */
-  SfStatus st = sf_read_full(path, g_save, G3_SAVE_FILE_SIZE, &sz);
-  rmbl_resume();
-  if (flashcartio_read_retries != rt0 || flashcartio_read_failures != rf0)
-    log_line("save: SD read RETRIED %lu (failed %lu) - cart/bus trouble, not the parser",
-             flashcartio_read_retries - rt0, flashcartio_read_failures - rf0);
-  if (st != SF_OK) { err = sf_status_str(st); rd_failed = true; }
-  else s_card_write_failed = false;               /* a read that works proves the card answers: never carry a refused-backup latch into a later genuine read error */
+  OpenStep step = OPEN_ON;
+  for (int pass = 0; pass < 2; pass++) {          /* B559: one more read, after a repair or a restore */
+    sz = 0; err = 0; rd_failed = false;
+    unsigned long rt0 = flashcartio_read_retries, rf0 = flashcartio_read_failures;
+    rmbl_pause();
+    /* g_save-write-ok: loader: fills the whole image from the card */
+    SfStatus st = sf_read_full(path, g_save, G3_SAVE_FILE_SIZE, &sz);
+    rmbl_resume();
+    if (flashcartio_read_retries != rt0 || flashcartio_read_failures != rf0)
+      log_line("save: SD read RETRIED %lu (failed %lu) - cart/bus trouble, not the parser",
+               flashcartio_read_retries - rt0, flashcartio_read_failures - rf0);
+    if (st != SF_OK) { err = sf_status_str(st); rd_failed = true; }
+    else s_card_write_failed = false;             /* a read that works proves the card answers: never carry a refused-backup latch into a later genuine read error */
+    step = second_open_check(path, sz, rd_failed);
+    if (step != OPEN_AGAIN) break;
+  }
+  if (step != OPEN_ON) {                          /* OPEN_LEAVE (or a card that asks for a third read) */
+    hb_off();
+    perf_span_end();
+    s_crumb_shown_armed = false;
+    return;
+  }
 
   /* ---- THE GAME BOY FORK -------------------------------------------------------
    * A Gen-1/2 battery save is 32 KiB (+ an optional 44/48-byte RTC tail) and can
