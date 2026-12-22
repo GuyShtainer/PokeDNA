@@ -11,10 +11,11 @@ shot_listing, open_transfers, pc_first_key). One subcommand per scenario.
   c         (c) parcel cap: items.pdp with 16 entries; the item menu's Gen-3 Bag row refuses (frame c_parcel_full)
   n1 n2 r b  L2b: native 9th send, plain 9th drop, load-reconcile reads more/, the "More records not shown." footer
   k1 k2 k3  L2c: RE-KEY on a chunk row, on a stranded chunk, refused onto a target with only .01 (the Transfers buttons)
+  k4        L2d: RE-KEY of an orphan .02 (no .01, no primary): refused, '1 failed', every file byte-identical
   d         (d) PC-sourced send: Emerald PC box 1 slot 1 -> Bank -> Red (frames d1-d3 + CHECKs); the check-side mutant
             (compare against PC box 1 slot 2) must FAIL
 
-usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b|k1|k2|k3} --vehicle X.gba --elf X.elf [--out DIR]
+usage: b547_cap_vsd.py {fix|c|d|n1|n2|r|b|k1|k2|k3|k4} --vehicle X.gba --elf X.elf [--out DIR]
 Run with plain python3 (PIL; not -I). Every check is a line `CHECK ok|FAIL <what>`. Exit 0 only when every check holds.
 States: each screen a run reaches is saved into states/xfer-cap/ (PDNA_STATES_DIR overrides the library root)."""
 from __future__ import annotations
@@ -669,8 +670,11 @@ def k_rekey_buttons(env, rig, tag: str, idx: int, expect_fail: bool) -> None:
     env.shot(rig, f"{tag}_confirm", f"{tag}: APPLY CHANGES? 1 changes, 0 deletes", claim=["APPLY CHANGES?"])
     rig.key("A", 300)
     rig.quiet(idle=400, cap=3000000)                   # apply, then the re-walk
-    if expect_fail:
-        env.shot(rig, f"{tag}_refused", f"{tag}: first notice, app_xfer_pid_rekey refused the move", claim=["LINK NOT UPDATED", "old sidecar link was kept"])
+    if expect_fail == "summary":                       # L2d K4: the loop refused the row itself, no app_xfer_pid_rekey box
+        env.shot(rig, f"{tag}_after_apply", f"{tag}: the only notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"], absent=["LINK NOT UPDATED"])
+    elif expect_fail:
+        env.shot(rig, f"{tag}_refused", f"{tag}: first notice, app_xfer_pid_rekey refused the move (text for the Transfers screen: no 'Saved.')",
+                 claim=["LINK NOT UPDATED", "old sidecar link was kept"], absent=["Saved"])
         rig.key("A", 300); rig.quiet(idle=400, cap=3000000)
         env.shot(rig, f"{tag}_after_apply", f"{tag}: second notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"])
     else:
@@ -784,7 +788,29 @@ def scn_k3(env: "b.Env", args) -> None:
     b.check(any("not surely absent" in ln for ln in log), "K3: log 'xfer_chain: rekey: the new key's files are not surely absent'")
 
 
-SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b, "k1": scn_k1, "k2": scn_k2, "k3": scn_k3}
+def scn_k4(env: "b.Env", args) -> None:
+    def build(exe, fx, tpl, new_key, rec, outdir):
+        run_fx(exe, "stale", tpl, KA, outdir, "02", rec)         # ONLY more/KA.02.pds: no .01, no primary (a gap)
+    new_key, outdir = k_setup(env, args, "k4_card", build)
+    img = env.image("k4_run", {"/PokeDNA/config.cfg": b"anim=0\n", **card_files(outdir)})
+    snap0 = card_snapshot(img)
+    b.check(set(snap0) == {f"{MORE}/{KA}.02.pds"}, f"K4 card before: only more/{KA}.02.pds (no .01, no primary): {sorted(snap0)}")
+    n0 = len(env.lines)
+    rig = env.boot(img, "k4_", None)
+    idx = k_open_row(env, rig, "k4")
+    b.check(idx >= 0, "K4: the orphan .02's entry is listed as 'not linked'")
+    if idx < 0:
+        return
+    k_rekey_buttons(env, rig, "k4", idx, expect_fail="summary")
+    log = k_log(env, n0)
+    rig.s.vsd_flush()
+    snap1 = card_snapshot(img)
+    b.check(snap1 == snap0, f"K4: every ledger file byte-identical after the refusal ({len(snap1)}/{len(snap0)} files, same names and sha1)")
+    b.check(any("apply" in ln and "rekeyed=0" in ln and "failed=1" in ln for ln in log), "K4: log 'reconcile: apply ... rekeyed=0 ... failed=1'")
+    b.check(any("RE-KEY failed, no primary" in ln for ln in log), "K4: log 'row N RE-KEY failed, no primary' (the gap test)")
+
+
+SCENARIOS = {"fix": scn_fix, "c": scn_c, "d": scn_d, "explore": scn_explore, "n1": scn_n1, "n2": scn_n2, "r": scn_r, "b": scn_b, "k1": scn_k1, "k2": scn_k2, "k3": scn_k3, "k4": scn_k4}
 
 
 def main() -> int:
