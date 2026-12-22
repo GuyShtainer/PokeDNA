@@ -2889,6 +2889,7 @@ static bool app_hold_with_dex(uint8_t* rec, bool is_party, uint8_t* block) {
  * app_xfer_pid_guard() to app_xfer_pid_rekey() across the commit in between. */
 typedef struct {
   bool needs_rekey;
+  bool from_transfers;   /* L2d: the Transfers screen's RE-KEY row, where nothing was "saved" (picks the failure text) */
   char old_path[GBSC_PATH_MAX];
   char new_path[GBSC_PATH_MAX];
 } XferRekeyPlan;
@@ -2915,6 +2916,7 @@ static bool __attribute__((noinline)) app_xfer_pid_guard(const uint8_t* old_rec,
                                                           const uint8_t* new_rec,
                                                           XferRekeyPlan* out_plan) {
   out_plan->needs_rekey = false;
+  out_plan->from_transfers = false;
   uint64_t old_key = xr_key_g3(old_rec);
   uint64_t new_key = xr_key_g3(new_rec);
   if (old_key == new_key) return true;               /* PID/OT id unchanged -- no-op */
@@ -2964,7 +2966,7 @@ static void __attribute__((noinline)) app_xfer_pid_rekey(const XferRekeyPlan* pl
 
   if (!ok) {
     log_line("xfer: rekey failed, old key kept (%s -> %s)", plan->old_path, plan->new_path);
-    msg_wait(PDNA_XFER_REKEY_FAILED_TITLE, UI_WARN, PDNA_XFER_REKEY_FAILED_L1, 0);
+    msg_wait(PDNA_XFER_REKEY_FAILED_TITLE, UI_WARN, plan->from_transfers ? PDNA_XFER_REKEY_FAILED_XL1 : PDNA_XFER_REKEY_FAILED_L1, 0);
   }
 }
 
@@ -12557,14 +12559,15 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     FILINFO fno;
     if (!xr_chain_primary_of(plan.old_path, plan.old_path)) {
       /* F2: chunks with no primary (an older build left them): put an empty primary back, then re-key the chain */
-      uint64_t ck = 0;
+      uint64_t ck = 0; unsigned cn = 0;
       gb_recon_path(plan.new_path, rb->names[h->file_idx]);      /* the row's own chunk file */
       FRESULT cs = f_stat(plan.new_path, &fno);
       if (cs == FR_NO_FILE || cs == FR_NO_PATH) {                /* the chain moved earlier this pass */
         log_line("xfer: reconcile: row %d RE-KEY skipped, chain is gone", i); continue;
       }
       rmbl_pause();
-      bool ens = cs == FR_OK && xr_chunk_parse(rb->names[h->file_idx], &ck, NULL) && xr_chain_primary_ensure(ck);
+      bool ens = cs == FR_OK && xr_chunk_parse(rb->names[h->file_idx], &ck, &cn) &&
+                 xr_chain_last(ck) >= cn && xr_chain_primary_ensure(ck);   /* a file past a gap would not move */
       rmbl_resume();
       if (!ens || !xr_path_for_key(plan.old_path, ck)) {
         failed++; log_line("xfer: reconcile: row %d RE-KEY failed, no primary", i); continue;
@@ -12572,8 +12575,10 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
     }
     /* B547: a row whose chain already moved earlier this pass (another row of the same key) has no file left: skip it,
      * counted neither rekeyed nor failed -- before the duplicate check, which would otherwise see the NEW key's chain */
-    if (f_stat(plan.old_path, &fno) != FR_OK) {
-      log_line("xfer: reconcile: row %d RE-KEY skipped, %s is gone", i, plan.old_path);
+    FRESULT os = f_stat(plan.old_path, &fno);
+    if (os != FR_OK) {
+      if (os != FR_NO_FILE && os != FR_NO_PATH) failed++;   /* a card fault is not "gone": tell the user */
+      log_line("xfer: reconcile: row %d RE-KEY skipped, %s is gone or unreadable (%d)", i, plan.old_path, (int)os);
       continue;
     }
     uint64_t new_key = xr_key_g3(rec);
@@ -12584,7 +12589,7 @@ static void __attribute__((noinline)) xfer_reconcile_apply(GbReconBuf* rb) {
       log_line("xfer: reconcile: row %d RE-KEY refused, target already exists", i);
       continue;
     }
-    plan.needs_rekey = true;
+    plan.needs_rekey = true; plan.from_transfers = true;
     app_xfer_pid_rekey(&plan);
     if (f_stat(plan.old_path, &fno) == FR_OK) { failed++; log_line("xfer: reconcile: row %d RE-KEY failed", i); }
     else {

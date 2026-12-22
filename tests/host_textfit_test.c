@@ -1671,6 +1671,7 @@ int main(void) {
   PF(PDNA_XFER_REKEY_L1,           28, 184);
   PF(PDNA_XFER_REKEY_FAILED_TITLE, 28, 184);
   PF(PDNA_XFER_REKEY_FAILED_L1,    28, 184);
+  PF(PDNA_XFER_REKEY_FAILED_XL1,   28, 184);
   PF(PDNA_XFER_REKEY_DUP_TITLE,    28, 184);
   PF(PDNA_XFER_REKEY_DUP_L1,       28, 184);
   /* ==== END BACKLOG #150 S150-6 decision 8 ===================================== */

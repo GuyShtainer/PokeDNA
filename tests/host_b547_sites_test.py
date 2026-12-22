@@ -48,6 +48,20 @@ def check_l2a(files):
     j = m.find("app_xfer_pid_rekey(&plan)", max(i, 0))
     if i < 0 or j < 0:
         bad.append("pdna_main.c: the RE-KEY loop must call xr_chain_primary_of before app_xfer_pid_rekey")
+    else:   # L2d (D3, D4, M2, M4, M6): the repair of a chunk row and the card-fault count, on the loop text only
+        loop = m[i:j]
+        if not re.search(r"xr_chain_last\(ck\)\s*>=\s*cn\s*&&\s*xr_chain_primary_ensure\(ck\)", loop):
+            bad.append("pdna_main.c: the RE-KEY repair must require xr_chain_last(ck) >= cn before xr_chain_primary_ensure(ck) (D3, M6)")
+        if not re.search(r"xr_chunk_parse\([^;]*&ck,\s*&cn\)", loop):
+            bad.append("pdna_main.c: the RE-KEY repair must keep the chunk number (xr_chunk_parse(..., &ck, &cn)) (D3)")
+        if not re.search(r"if\s*\(!ens[^{]*\{\s*failed\+\+", loop):
+            bad.append("pdna_main.c: a failed chunk-row repair must count failed++ (M2, M4)")
+        if not re.search(r"plan\.from_transfers\s*=\s*true;\s*$", loop):
+            bad.append("pdna_main.c: the RE-KEY loop must mark its plan from_transfers (the refusal box must not say 'Saved.')")
+        if not re.search(r"plan->from_transfers\s*\?\s*PDNA_XFER_REKEY_FAILED_XL1\s*:\s*PDNA_XFER_REKEY_FAILED_L1", m):
+            bad.append("pdna_main.c: app_xfer_pid_rekey must pick PDNA_XFER_REKEY_FAILED_XL1 for a Transfers-screen failure")
+        if not re.search(r"os\s*!=\s*FR_NO_FILE\s*&&\s*os\s*!=\s*FR_NO_PATH\)\s*failed\+\+", loop):
+            bad.append("pdna_main.c: an f_stat card fault on the old file must count failed++ (D4)")
     w = func_body(m, "xfer_reconcile_walk")
     if not re.search(r"if\s*\(\s*pass\s*==\s*1\s*\)\s*\{\s*if\s*\(\s*!legacy_ok\s*\)\s*continue;", w) or re.search(r"!legacy_ok\s*\)\s*break", w):
         bad.append("pdna_main.c: the pass-1 gate of xfer_reconcile_walk must `continue` (a migrated card still needs pass 2)")
@@ -106,6 +120,14 @@ def main():
         ("a displaced row does not flag", "pdna_main.c", lambda t: t.replace("if (slot_i < rb->nxrc) rb->rows_dropped = true;", "if (slot_i < rb->nxrc) (void)0;", 1)),
         ("a refused row does not flag", "pdna_main.c", lambda t: t.replace("if (xrc_row_rank(e2.kind) <= 1) rb->rows_dropped = true;", "if (xrc_row_rank(e2.kind) <= 1) (void)0;", 1)),
         ("files_beyond never reset", "pdna_main.c", lambda t: t.replace("  rb->files_beyond = false;  /* B549 */", "  /* B549 */", 1)),
+        ("L2d D3: the chunk number is thrown away again", "pdna_main.c", lambda t: t.replace("xr_chunk_parse(rb->names[h->file_idx], &ck, &cn)", "xr_chunk_parse(rb->names[h->file_idx], &ck, NULL)", 1)),
+        ("L2d D3: the gap test (>= cn) dropped", "pdna_main.c", lambda t: t.replace("xr_chain_last(ck) >= cn && ", "", 1)),
+        ("L2d M6: the primary repair dropped", "pdna_main.c", lambda t: t.replace(" && xr_chain_primary_ensure(ck);", ";", 1)),
+        ("L2d M2: a failed repair is not counted", "pdna_main.c", lambda t: t.replace("failed++; log_line(\"xfer: reconcile: row %d RE-KEY failed, no primary\"", "log_line(\"xfer: reconcile: row %d RE-KEY failed, no primary\"", 1)),
+        ("L2d D4: a card fault on f_stat(old) is not counted", "pdna_main.c", lambda t: t.replace("if (os != FR_NO_FILE && os != FR_NO_PATH) failed++;", "", 1)),
+        ("L2d text: the Transfers loop does not mark its plan", "pdna_main.c", lambda t: t.replace("plan.needs_rekey = true; plan.from_transfers = true;", "plan.needs_rekey = true;", 1)),
+        ("L2d text: the refusal box always says Saved.", "pdna_main.c", lambda t: t.replace("plan->from_transfers ? PDNA_XFER_REKEY_FAILED_XL1 : PDNA_XFER_REKEY_FAILED_L1", "PDNA_XFER_REKEY_FAILED_L1", 1)),
+        ("L2d D4: any f_stat error counted (a gone file would fail)", "pdna_main.c", lambda t: t.replace("os != FR_NO_FILE && os != FR_NO_PATH) failed++", "os != FR_OK) failed++", 1)),
         ("store sheds its unlink", "xfer_chain.c", lambda t: t.replace("xh_unlink_ledger(path)", "FR_OK")),
     ]
     for name, f, fn in muts:

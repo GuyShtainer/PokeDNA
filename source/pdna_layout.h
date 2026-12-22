@@ -1997,6 +1997,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * record file is kept and logged, never lost. */
 #define PDNA_XFER_REKEY_FAILED_TITLE "LINK NOT UPDATED"
 #define PDNA_XFER_REKEY_FAILED_L1    "Saved. The old sidecar link was kept."
+#define PDNA_XFER_REKEY_FAILED_XL1   "The old sidecar link was kept."   /* the Transfers screen: nothing was saved */
 /* A file ALREADY exists at the new key -- two records sharing one PID+OTID would be
  * a DUPLICATE, not a merge (decision 8); refused before anything is written. */
 #define PDNA_XFER_REKEY_DUP_TITLE    "CANNOT RE-LINK"

@@ -222,10 +222,25 @@ static __attribute__((noinline)) void remove_from_earlier(uint64_t key, unsigned
   if (xr_ledger_store(fpath, buf, l) != SF_OK) log_line("xfer_chain: %s removal not written, a duplicate stays", fpath);
 }
 
+/* Is there a LIVE primary for `key`? 1 = yes, 0 = SURELY none, -1 = a card fault or a draft: do not decide. p gets the xfer
+ * path, the only place a new primary is written (xr_path_for_key answers "absent" on a fault and may name the legacy file). */
+static __attribute__((noinline)) int primary_state(char p[GBSC_PATH_MAX], uint64_t key) {
+  char s[GBSC_PATH_MAX];
+  if (gbsc_path(p, GBSC_PATH_MAX, PDNA_XFER_DIR, key) < 0 || gbsc_path(s, GBSC_PATH_MAX, PDNA_SIDECAR_DIR, key) < 0) return -1;
+  if (f_stat(p, 0) == FR_OK) return 1;
+  if (!chunk_absent_sure(p)) return -1;
+  FRESULT m = f_stat(PDNA_XFER_DIR "/MIGRATED", 0);
+  if (m == FR_OK) return 0;                            /* migrated: a /sidecar twin is an inert backup */
+  if (m != FR_NO_FILE && m != FR_NO_PATH) return -1;
+  if (f_stat(s, 0) == FR_OK) return 1;                 /* not migrated: the legacy file is live */
+  return chunk_absent_sure(s) ? 0 : -1;
+}
+
 bool xr_chain_primary_ensure(uint64_t key) {   /* a chunk with no primary is invisible: put an empty 18-byte one back */
   char p[GBSC_PATH_MAX]; uint8_t e[24];
-  if (xr_path_for_key(p, key)) return true;
-  return chunk_absent_sure(p) && sf_write_verified(p, e, (uint32_t)gbsc_init(e, key)) == SF_OK;
+  int st = primary_state(p, key);
+  if (st != 0) return st > 0;
+  return sf_write_verified(p, e, (uint32_t)gbsc_init(e, key)) == SF_OK;
 }
 
 int xr_chain_replace(uint64_t key, unsigned last_n, const uint8_t* old_cell8, int old_n, int old_idx, const GbscEntry* entry,
@@ -359,11 +374,25 @@ XrPromote xr_chain_promote(uint64_t key, unsigned n, int idx, uint8_t* buf, uint
 
 /* ---- re-key ----------------------------------------------------------------------------- */
 
+/* a re-key's destination: the primary always goes to xfer/, never where a faulted lookup points */
+static bool rekey_dst(char out[GBSC_PATH_MAX], uint64_t key, unsigned n) {
+  return n ? xr_chunk_path(out, key, n) : gbsc_path(out, GBSC_PATH_MAX, PDNA_XFER_DIR, key) >= 0;
+}
+
+/* every file the re-key would write, and the one after it, is SURELY absent */
+static __attribute__((noinline)) bool rekey_target_free(uint64_t key, unsigned last) {
+  char p[GBSC_PATH_MAX];
+  if (primary_state(p, key) != 0) return false;
+  for (unsigned n = 0; n <= last; n++)                 /* bounded: last <= 255 */
+    if (!chain_end_sure(key, n)) return false;
+  return true;
+}
+
 /* unlink the files of `key`'s chunks first..0 (highest first, the primary last); false at the first failure */
-static bool unlink_chain_down(uint64_t key, unsigned last) {
+static bool unlink_chain_down(uint64_t key, unsigned last, bool dst) {
   char p[GBSC_PATH_MAX];
   for (int n = (int)last; n >= 0; n--) {
-    if (!xr_chunk_path(p, key, (unsigned)n)) return false;
+    if (!(dst ? rekey_dst(p, key, (unsigned)n) : xr_chunk_path(p, key, (unsigned)n))) return false;
     if (xr_ledger_unlink(p) != SF_OK) return false;   /* absent = already gone (a failed copy may or may not have landed) */
   }
   return true;
@@ -373,28 +402,28 @@ bool xr_chain_rekey(uint64_t old_key, uint64_t new_key, uint8_t* buf, uint32_t c
   if (!buf || cap < GBSC_FILE_MAX || old_key == new_key) return false;
   const unsigned last = xr_chain_last(old_key);
   char op[GBSC_PATH_MAX], np[GBSC_PATH_MAX];
-  if (!xr_chunk_path(np, new_key, 0) || !chunk_absent_sure(np) || !chain_end_sure(new_key, 0)) {
+  if (!rekey_target_free(new_key, last)) {
     log_line("xfer_chain: rekey: the new key's files are not surely absent");
     return false;                      /* nothing copied, so nothing to roll back */
   }
   for (unsigned n = 0; n <= last; n++) {              /* bounded: last <= 255 */
     uint32_t len = 0;
-    bool ok = xr_chunk_path(op, old_key, n) && xr_chunk_path(np, new_key, n) &&
+    bool ok = xr_chunk_path(op, old_key, n) && rekey_dst(np, new_key, n) &&
               sf_read_full(op, buf, cap, &len) == SF_OK &&
               gbsc_set_file_key(buf, len, new_key) == 0 && gbsc_file_key(buf, len) == new_key &&
               sf_write_verified(np, buf, len) == SF_OK;
     if (!ok) {                                         /* the old chain is untouched: drop the partial new copies */
       log_line("xfer_chain: rekey copy of chunk %u failed", n);
-      (void)unlink_chain_down(new_key, n);   /* n too: sf_write_verified can fail AFTER its rename (post-swap re-verify) */
+      (void)unlink_chain_down(new_key, n, true);   /* n too: sf_write_verified can fail AFTER its rename (post-swap re-verify) */
       return false;
     }
   }
   if (!chain_end_sure(old_key, last)) {
     log_line("xfer_chain: rekey: chain end not proven");
-    (void)unlink_chain_down(new_key, last);
+    (void)unlink_chain_down(new_key, last, true);
     return false;
   }
-  if (!unlink_chain_down(old_key, last)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
+  if (!unlink_chain_down(old_key, last, false)) { log_line("xfer_chain: rekey: an old file stayed"); return false; }
   return true;
 }
 
