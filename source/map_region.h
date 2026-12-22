@@ -77,6 +77,7 @@ void mr_region_cursor_reset(const RgnMap* rg, uint8_t mapsec);
 bool mr_region_cursor_move(const RgnMap* rg, int dx, int dy);   /* true if it moved */
 void mr_region_tick(const RgnMap* rg, int level);               /* glide + blink + scroll */
 uint8_t mr_region_cursor_mapsec(const RgnMap* rg);              /* section under it, for the HUD */
+uint8_t mr_region_cursor_dungeon(const RgnMap* rg);                 /* B561-L2: dungeon plane under it, 0xFF none */
 
 /* The region-map grid cell for a mapsec, for the "you are here" marker. False if this
  * mapsec has no cell (FRLG stores placeholder rects for dungeon sections). */
