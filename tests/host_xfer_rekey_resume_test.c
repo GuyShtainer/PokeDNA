@@ -186,8 +186,34 @@ static void test_r6(void) {
   verdict("R6");
 }
 
+/* R6d: unmigrated card, xfer/K1 = 1..8, frozen /sidecar twin = 1..5, one read fault at every point; the new key empty (seed 0) or
+ * holding what a re-key of the STALE twin would write (seed 1). 1: no entry unreachable; 2: a re-key that said yes left no xfer/K1. */
+static void test_r6d(void) {
+  static uint8_t b[GBSC_FILE_MAX + 64]; uint32_t l = 0; FILINFO fi;
+  fresh_card(); mk_sidecar(); write_file(P0, 1, 8, false); write_file(SD "/" KHEX ".pds", 1, 5, false);
+  CHECK(sf_read_full(SD "/" KHEX ".pds", b, sizeof b, &l) == SF_OK && gbsc_set_file_key(b, l, KEY2) == 0 && sf_write_verified(K2P0, b, l) == SF_OK, "R6d seed");
+  cold_boot(); CHECK(!xr_chain_rekey_ok(KEY, KEY2, g_buf, GBSC_FILE_MAX) && !rk() && f_stat(P0, &fi) == FR_OK, "R6d: the stale copy without a fault must be refused");
+  for (int seed = 0; seed < 2; seed++) {
+    int pts = 0;
+    for (long k = 0; k < 300; k++) {
+      fresh_card(); mk_sidecar(); write_file(P0, 1, 8, false); write_file(SD "/" KHEX ".pds", 1, 5, false);
+      if (seed) {
+        CHECK(sf_read_full(SD "/" KHEX ".pds", b, sizeof b, &l) == SF_OK && gbsc_set_file_key(b, l, KEY2) == 0 && sf_write_verified(K2P0, b, l) == SF_OK, "R6d seed copy");
+      }
+      cold_boot(); rd_fail_read_at = k; bool ok = rk();
+      bool fired = rd_fail_read_at < 0; recover();
+      if (!fired) break;
+      pts++; int lost = 0; for (uint32_t sv = 1; sv <= 8; sv++) lost += !prod_reach(KEY, sv) && !prod_reach(KEY2, sv);
+      CHECK(lost == 0, "R6d seed %d k=%ld: %d entries unreachable", seed, k, lost);
+      CHECK(!ok || f_stat(P0, &fi) != FR_OK, "R6d seed %d k=%ld: re-key said yes but xfer/K1 still stands", seed, k);
+    }
+    CHECK(pts > 20, "R6d seed %d: only %d points", seed, pts);
+  }
+  verdict("R6d");
+}
+
 int main(void) {
-  test_r1(); test_r2(); test_r3(); test_r4(); test_r5(); test_r6();
+  test_r1(); test_r2(); test_r3(); test_r4(); test_r5(); test_r6(); test_r6d();
   printf(g_fail ? "host_xfer_rekey_resume_test: %d FAILED\n" : "host_xfer_rekey_resume_test: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }
