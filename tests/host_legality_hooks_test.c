@@ -481,8 +481,8 @@ static void negatives(void) {
       want_no_row(&R, "Met at L", "a Devon-Scope KECLEON is not accused of its met level");
       want_no_row(&R, "Not found wild", "...nor of its met place");
       g_checks++;
-      /* B560 A1: the origin of a script-placed species is UNKNOWN until B2, so CANNOT TELL; the
-       * rule is no SUSPECT and no INVALID row. */
+      /* B560 B2: a script-placed species is PLACED (Special battle); the rule is no SUSPECT and
+       * no INVALID row. */
       if (R.n_suspect != 0 || R.n_invalid != 0) {
         printf("  !! FAIL: a legitimately caught KECLEON graded %s\n", pk2_grade_name(R.grade));
         dump(&R);
@@ -961,8 +961,64 @@ static void b560_a1(void) {
   CHECK(R.origin != PK2_ORG_WILD, "a mon not wild at its place is not credited WILD");
   fix_new(&x, SP_KECLEON, 30); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, MAPSEC_R120); em_set_metlevel(&x.e, 30);
   R = fix_check(&x);
-  CHECK(R.origin == PK2_ORG_UNKNOWN && R.grade == PK2_CANNOT_TELL && is_clean(&R),
-        "a script-placed species is UNKNOWN until B2: grey, not accused");
+  CHECK(R.origin == PK2_ORG_PLACED && R.grade == PK2_LEGAL && is_clean(&R),
+        "a script-placed species is PLACED since B2: green, not accused");
+}
+
+/* ---- (H) B560 B2: placed Pokemon and mass outbreaks ------------------------- */
+static void b560_b2(void) {
+  Fix x; Pk2Report R;
+  printf("\n-- (H) B560 B2: placed Pokemon, outbreaks, the not-obtained-here rule --\n");
+  /* outbreak rows: species, four moves, level, place; metGame 2 = Ruby, 3 = Emerald. Every move is
+   * set, so a lookup that only reaches one move branch is caught. */
+  static const struct { uint16_t sp; uint16_t mv[4]; uint8_t lv, place, game; const char* what; } ob[] = {
+    {311, {145, 98, 0, 0},      3, 0x11, 2, "T5 row 2: Ruby SURSKIT L3 R102 outbreak"},
+    {298, {106, 74, 267, 73}, 13, 0x20, 3, "T5 row 3: Emerald SEEDOT L13 outbreak, all four moves"},
+    {311, {145, 98, 0, 0},     15, 0x1D, 3, "T5 row 4: Emerald SURSKIT L15 outbreak"},
+    {315, {45, 33, 0, 0},      15, 0x1F, 2, "T5 row 5: Ruby SKITTY L15 outbreak"},
+  };
+  for (unsigned i = 0; i < sizeof ob / sizeof ob[0]; i++) {
+    fix_new(&x, ob[i].sp, ob[i].lv);
+    em_set_metgame(&x.e, ob[i].game); em_set_metloc(&x.e, ob[i].place); em_set_metlevel(&x.e, ob[i].lv);
+    for (int k = 0; k < 4; k++) em_set_move(&x.e, k, ob[i].mv[k]);
+    R = fix_check(&x);
+    CHECK(is_clean(&R) && R.origin == PK2_ORG_WILD && strstr(R.origin_text, "Mass outbreak"), ob[i].what);
+    want_no_row(&R, "needs L", "outbreak moves are not level-accused");
+    want_no_row(&R, "no way to learn it", "outbreak moves are not source-accused");
+    want_no_row(&R, "egg move", "outbreak moves are not egg-accused");
+  }
+  /* control: the same SKITTY with a move the outbreak does not give keeps the move rules */
+  fix_new(&x, 315, 15); em_set_metgame(&x.e, 2); em_set_metloc(&x.e, 0x1F); em_set_metlevel(&x.e, 15);
+  em_set_move(&x.e, 1, MV_POUND); em_set_move(&x.e, 2, 0); em_set_move(&x.e, 3, 0);
+  R = fix_check(&x);
+  want_like(&R, "POUND: no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "T5 row 5 control: a non-outbreak move is still judged");
+  want_origin_fits("Mass outbreak, Route 102", "outbreak origin line");
+
+  /* row 6: Kecleon at both places, Latias roamer, row 7: event Latias keeps PLACED, row 11: prize */
+  const uint8_t kp[2] = {0x22, 0x23};
+  for (int k = 0; k < 2; k++) {
+    fix_new(&x, SP_KECLEON, 30); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, kp[k]); em_set_metlevel(&x.e, 30);
+    R = fix_check(&x);
+    CHECK(is_clean(&R) && R.origin == PK2_ORG_PLACED && R.grade == PK2_LEGAL && strstr(R.origin_text, "Special battle"),
+          "T5 row 6: KECLEON L30 is PLACED at both places");
+  }
+  fix_new(&x, SP_LATIAS, 50); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0x49); em_set_metlevel(&x.e, 50);
+  x.e.sub[3][11] = 0x80;
+  R = fix_check(&x);
+  CHECK(is_clean(&R) && R.origin == PK2_ORG_PLACED, "T5 row 7: Emerald LATIAS L50 with the event bit is PLACED, not EVENT");
+  fix_new(&x, 147, 18); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, 0x5E); em_set_metlevel(&x.e, 18);
+  R = fix_check(&x);
+  CHECK(is_clean(&R) && R.origin == PK2_ORG_PLACED && strstr(R.origin_text, "Gift"), "T5 row 11: FireRed DRATINI L18 prize is PLACED");
+
+  /* T9: a species wild nowhere, with rows that do not fit, is doubted; and a level-window case */
+  fix_new(&x, 406, 70); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, MAPSEC_R102); em_set_metlevel(&x.e, 70);
+  R = fix_check(&x);
+  want_like(&R, "Not obtained here at this level", PK2_SUSPECT, PK2_CAT_MET, "T9: RAYQUAZA L70 met on Route 102");
+  want_fits("Not obtained here at this level", "B2 row");
+  fix_new(&x, 311, 5); em_set_metgame(&x.e, 2); em_set_metloc(&x.e, MAPSEC_R101); em_set_metlevel(&x.e, 5);
+  em_set_move(&x.e, 1, 98);
+  R = fix_check(&x);
+  want_like(&R, "needs L7", PK2_INVALID, PK2_CAT_MOVES, "T9: Ruby SURSKIT QUICK ATTACK met on R101 (no outbreak there) is still judged");
 }
 
 /* ---- (A) the pre-evolution table ------------------------------------------- */
@@ -1128,6 +1184,7 @@ int main(int argc, char** argv) {
 
   printf("\n-- (G) B560 A1: verdict and origin --\n");
   b560_a1();
+  b560_b2();
 
   printf("\n-- (D) negative tests --\n");
   negatives();

@@ -101,6 +101,15 @@ static int line_of(uint16_t species, uint16_t out[CHAIN_MAX]) {
   return n;
 }
 
+/* The outbreak row a Pokemon was met in (any member of its line), or NULL. */
+static const PkOutbreak* line_outbreak(const PkMon* m, const uint16_t* line, int n) {
+  for (int i = 0; i < n; i++) {
+    const PkOutbreak* o = pk_outbreak_match(line[i], m->metLevel, m->metLocation);
+    if (o) return o;
+  }
+  return 0;
+}
+
 /* ---- tiny text builder ----------------------------------------------------
  * The rows want the move name and the level in them ("SOLAR BEAM: needs L46" tells
  * the player what to fix; "Move learned too early" does not). snprintf is not an
@@ -198,9 +207,18 @@ void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * event Pokemon gets called illegal — the one mistake this checker must not make. */
   bool templated = f->fateful || m->metLocation >= MET_SPECIAL_EGG;
 
+  /* B560 B2: a mon met in a mass outbreak holds the outbreak row's moves, whatever its level or
+   * learnset. Looked up ONCE; a move in that row skips all three branches below. */
+  const PkOutbreak* ob = 0;
+  if (m->metGame >= 1 && m->metGame <= 3 && m->metLevel > 0 && m->metLocation < MET_SPECIAL_EGG) {
+    uint16_t oline[CHAIN_MAX];
+    ob = line_outbreak(m, oline, line_of(m->species, oline));
+  }
+
   for (int i = 0; i < 4; i++) {
     uint16_t mv = m->moves[i];
     if (mv == 0 || mv > G3_MAX_MOVE) continue;   /* range is the core's row */
+    if (ob && (mv == ob->moves[0] || mv == ob->moves[1] || mv == ob->moves[2] || mv == ob->moves[3])) continue;
 
     uint8_t srcs = pk2_line_sources(m->species, mv);
     char t[PK2_TEXT_LEN];
@@ -316,8 +334,9 @@ int pk2_line_wild_anywhere(uint8_t game, uint16_t species) {
   return found;
 }
 
-/* B560 A1: say where the Pokemon is from. UNKNOWN is the honest answer for every silent return
- * below: the hook looked, and nothing it holds can say. */
+/* B560 A1/B2: say where the Pokemon is from. A placed row, an outbreak row or a wild window
+ * names it (PLACED / WILD); UNKNOWN is the honest answer for a silent return that none of them
+ * covers: the hook looked, and nothing it holds can say. */
 static void enc_unknown(Pk2Report* R) {
   pk2_set_origin(R, PK2_ORG_UNKNOWN, "PokeDNA does not know this origin");
 }
@@ -331,6 +350,48 @@ static void enc_wild(const PkMon* m, Pk2Report* R) {
   pk2_set_origin(R, PK2_ORG_WILD, t);
 }
 
+/* B560 B2: the placed rows and the outbreak table, read for every member of the line (a Pokemon
+ * keeps the met data of the form it was caught as). */
+static int line_static_kind(uint8_t game, const uint16_t* line, int n, uint8_t level, uint8_t place) {
+  int best = 0;
+  for (int i = 0; i < n; i++) {
+    int k = pk_static_match(game, line[i], level, place);
+    if (k == PK_STATIC_NO_DATA) return PK_STATIC_NO_DATA;
+    if (k > 0 && (best == 0 || k < best)) best = k;
+  }
+  return best;
+}
+
+static int line_has_rows(uint8_t game, const uint16_t* line, int n) {
+  int found = PK_STATIC_NO;
+  for (int i = 0; i < n; i++) {
+    int r = pk_static_has_rows(game, line[i]);
+    if (r == PK_STATIC_NO_DATA) return PK_STATIC_NO_DATA;
+    if (r == PK_STATIC_YES) found = PK_STATIC_YES;
+  }
+  return found;
+}
+
+static void enc_placed(const PkMon* m, uint8_t kind, Pk2Report* R) {
+  if (kind == PK_STATIC_FEEBAS) { enc_wild(m, R); return; }   /* a Feebas tile is a wild catch */
+  char t[PK2_ORIGIN_TEXT_LEN];
+  Fmt fb;
+  fmt_init(&fb, t, sizeof t);
+  fmt_s(&fb, (kind == PK_STATIC_BATTLE || kind == PK_STATIC_EVENT) ? "Special battle, "
+              : kind == PK_STATIC_ROAM ? "Roaming, " : "Gift, ");
+  fmt_s(&fb, pk_location_name(m->metLocation));
+  pk2_set_origin(R, PK2_ORG_PLACED, t);
+}
+
+static void enc_outbreak(const PkMon* m, Pk2Report* R) {
+  char t[PK2_ORIGIN_TEXT_LEN];
+  Fmt fb;
+  fmt_init(&fb, t, sizeof t);
+  fmt_s(&fb, "Mass outbreak, ");
+  fmt_s(&fb, pk_location_name(m->metLocation));
+  pk2_set_origin(R, PK2_ORG_WILD, t);
+}
+
 void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!m || !f || !R) return;
   if (!pk2_encounter_data_ok()) { R->hooks_absent |= PK2_HOOK_ENCOUNTER; return; }
@@ -340,85 +401,83 @@ void pk2_hook_encounter(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * be judging the wrong thing:
    *  - an egg's met location is where it HATCHED and its met level is 0
    *    (src/daycare.c:837-840); nothing about that is an encounter;
-   *  - Colosseum/XD met data is nonstandard (the core already skips it too);
-   *  - the fateful bit marks an event distribution, and by design PokeDNA ships no
-   *    event table to check one against (OVERNIGHT-DECISIONS.md §4);
-   *  - 0xFD special egg / 0xFE in-game trade / 0xFF fateful encounter are markers,
-   *    not places, so no wild table can have anything to say about them. */
-  if (f->is_egg || f->is_hatched || f->is_gc || f->fateful) return;
-  if (m->metLocation >= MET_SPECIAL_EGG) return;
+   *  - Colosseum/XD met data is nonstandard (the core already skips it too). */
+  if (f->is_egg || f->is_hatched || f->is_gc) return;
   if (m->metGame < PK_ENC_SAPPHIRE || m->metGame > PK_ENC_LEAFGREEN) return;
 
-  /* THE FIFTH EXEMPTION, and the one that was missing.
-   *
-   * Everything below this line reasons from the WILD TABLE — "the grass here holds these
-   * species at these levels". That reasoning is only sound if the wild table describes
-   * how this species is obtained. For a species a MAP SCRIPT places or gives, it does
-   * not, and the failure is not hypothetical: Routes 119/120 carry an ordinary wild
-   * KECLEON row at L25-25, but the Kecleon a player actually catches there is the
-   * invisible one revealed with the Devon Scope, which `setwildbattle SPECIES_KECLEON,
-   * 30` starts at L30 (statics.h). Comparing the second against the first accused five
-   * legitimately-caught Kecleon across Guy's Emerald and Ruby, and a Berry Forest HYPNO
-   * for the same reason.
-   *
-   * So the rule is about what this hook is ENTITLED to say, not about tuning: the wild
-   * table cannot speak for a script-placed species, therefore neither can the level
-   * window below NOR the "not found wild here" row — a static or a gift can be at a
-   * mapsec whose wild list has never heard of it (Emerald's Aqua Hideout ELECTRODE is
-   * exactly that). One return covers both because one premise fails for both.
-   *
-   * It is the SPECIES, not the level, that is checked, even though statics.h stores the
-   * levels. The table is complete over the two script commands, but not over every way
-   * the games hand a Pokemon out (C-code routes exist — statics.h says which), and it
-   * carries no map. Accepting only the exact static level would be claiming a
-   * completeness that has not been measured, and the cost of being wrong there is
-   * another false accusation. A missing verdict is the cheap error; this is the
-   * expensive one. pk_static_at_level is there for the day the map is attributable.
-   *
-   * PK_STATIC_NO_DATA cannot be reached from here (pk2_encounter_data_ok already
-   * required the table) but is treated as silence anyway: an absent table must never be
-   * the thing that produces a verdict. */
-  if (pk2_line_scripted(m->metGame, m->species) != PK_STATIC_NO) { enc_unknown(R); return; }
+  uint16_t line[CHAIN_MAX];
+  int nl = line_of(m->species, line);
 
+  /* B560 B2, step 1: a Pokemon a script places, hands over or roams, matched on species, level
+   * AND place. It comes BEFORE the event return, so a Latias with the event bit met on Southern
+   * Island is named PLACED (a real Pokemon the plan promised never to leave grey). A hit says
+   * where it is from and ends the check: the wild level window below has nothing to add. */
+  if (m->metLocation < MET_SPECIAL_EGG) {
+    int kind = line_static_kind(m->metGame, line, nl, m->metLevel, m->metLocation);
+    if (kind > 0) { enc_placed(m, (uint8_t)kind, R); return; }
+  }
+
+  /* The rest are markers, not places: the fateful bit marks an event distribution (PokeDNA ships
+   * no event table to check one against), and 0xFD special egg / 0xFE in-game trade / 0xFF
+   * fateful encounter are not met places, so no wild table can speak for them. */
+  if (f->fateful) return;
+  if (m->metLocation >= MET_SPECIAL_EGG) return;
+
+  /* Step 2: a mass outbreak. Record mixing copies outbreaks between players, so a Ruby row can
+   * be met in an Emerald save: one list for origins 1 to 3. The match returns, so the level
+   * window below stays silent for it (an outbreak Seedot is L3 where the grass says L13). */
+  if (m->metGame <= PK_ENC_EMERALD && line_outbreak(m, line, nl)) { enc_outbreak(m, R); return; }
+
+  /* Step 3 and 4 reason from the WILD TABLE ("the grass here holds these species at these
+   * levels") and from the placed rows. The wild table alone cannot speak for a species a map
+   * script places: Routes 119/120 carry a wild KECLEON row at L25-25, but the Kecleon a player
+   * catches there is the invisible one the Devon Scope reveals, `setwildbattle` at L30 -- judging
+   * the second against the first accused five legitimate Kecleon. Step 1 now names those by
+   * place and level. A species that HAS rows but matched none of them is still not judged by the
+   * wild table alone, because the rows are not proven complete over every way the games hand a
+   * Pokemon out: that answer is UNKNOWN, the cheap error. Only a species with NO row at all, or
+   * one with rows in a game where it matches nothing and is wild nowhere, can be doubted. */
+  int rows = line_has_rows(m->metGame, line, nl);
   uint8_t lo = 0, hi = 0;
   int at = pk2_line_wild_at(m->metGame, m->metLocation, m->species, &lo, &hi);
-  if (at == PK_WILD_NO_DATA) { enc_unknown(R); return; }   /* tri-state: no table, no verdict */
+  if (at == PK_WILD_NO_DATA || rows == PK_STATIC_NO_DATA) { enc_unknown(R); return; }   /* tri-state */
 
   if (at == PK_WILD_YES) {
-    enc_wild(m, R);   /* inside the level window or not: it IS wild here */
-    /* E2, second half: was it caught at a level this place can produce? */
-    if (m->metLevel < lo || m->metLevel > hi) {
-      char t[PK2_TEXT_LEN];
-      Fmt fb;
-      fmt_init(&fb, t, sizeof t);
-      fmt_s(&fb, "Met at L");
-      fmt_u(&fb, m->metLevel);
-      fmt_s(&fb, ", wild there is L");
-      fmt_u(&fb, lo);
-      fmt_s(&fb, "-");
-      fmt_u(&fb, hi);
-      pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, t);
-    }
+    if (m->metLevel >= lo && m->metLevel <= hi) { enc_wild(m, R); return; }
+    if (rows == PK_STATIC_YES) { enc_unknown(R); return; }     /* it has a script row: no accusation */
+    enc_wild(m, R);   /* it IS wild here, only the level is off */
+    char t[PK2_TEXT_LEN];
+    Fmt fb;
+    fmt_init(&fb, t, sizeof t);
+    fmt_s(&fb, "Met at L");
+    fmt_u(&fb, m->metLevel);
+    fmt_s(&fb, ", wild there is L");
+    fmt_u(&fb, lo);
+    fmt_s(&fb, "-");
+    fmt_u(&fb, hi);
+    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, t);
     return;
   }
 
-  /* Not in that section's wild table. That is only evidence if the species is wild
-   * SOMEWHERE in the origin game — the flat bitmap fast path. Every starter, fossil and
-   * roamer is wild nowhere, so for those the honest answer is silence rather than a
-   * SUSPECT nobody can act on. (This gate no longer carries the script-placed species
-   * — the exemption above retired them earlier and on a better reason. It still carries
-   * the routes statics.h cannot see: the roamers and the FRLG Game Corner prizes.) */
+  /* Not in that section's wild table. That is only evidence if the species is wild SOMEWHERE in
+   * the origin game (the flat bitmap fast path), or has no row of any kind. */
   int anywhere = pk2_line_wild_anywhere(m->metGame, m->species);
-  if (anywhere != PK_WILD_YES) { enc_unknown(R); return; }   /* covers NO and NO_DATA */
-
-  /* ...and the section itself must HAVE wild encounters. A mapsec with no slots at
-   * all (Silph Co, most towns) tells us nothing by omission: everything obtained
-   * there is a gift, a trade or a prize, and "not found wild in a building" is a
-   * statement about the building, not about the Pokemon. Guy's FireRed gift Lapras,
-   * met in Silph Co, is exactly this case. */
-  if (pk_wild_mapsec_list((PkEncGame)m->metGame, m->metLocation, 0) == 0) { enc_unknown(R); return; }
-
-  pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not found wild at its met location");
+  if (anywhere == PK_WILD_NO_DATA) { enc_unknown(R); return; }
+  if (anywhere == PK_WILD_YES) {
+    /* ...and the section itself must HAVE wild encounters. A mapsec with no slots at all (Silph
+     * Co, most towns) tells us nothing by omission: everything obtained there is a gift, a trade
+     * or a prize. Guy's FireRed gift Lapras, met in Silph Co, is exactly this case. */
+    if (rows == PK_STATIC_YES || pk_wild_mapsec_list((PkEncGame)m->metGame, m->metLocation, 0) == 0) {
+      enc_unknown(R);
+      return;
+    }
+    pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not found wild at its met location");
+    return;
+  }
+  /* Wild nowhere in its game. No row either: nothing here can say (starters of other games, fossils
+   * made by other means). A row that matched neither place nor level: not obtained here. */
+  if (rows != PK_STATIC_YES) { enc_unknown(R); return; }
+  pk2_add(R, PK2_CAT_MET, PK2_SUSPECT, "Not obtained here at this level");
 }
 
 /* ============================== EVOLUTION ===================================
@@ -467,11 +526,11 @@ void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * ELECTRODE (L30 in RSE, L34 in FRLG, floor 26), HYPNO (L30, floor 26) and MAROWAK
    * (L30, floor 28) — and every one of them is placed at or above its own floor, so none
    * is a counterexample. That is still not the
-   * measured-zero calibration the INVALID bar asks for: the table covers two script
-   * commands, not the C-code routes (statics.h), and the wild relaxation inside
+   * measured-zero calibration the INVALID bar asks for: the table now carries the script
+   * commands AND the C-code gift routes (statics.h, B560 B1), but the wild relaxation inside
    * pk_evo_floor already had to absorb 23 species the naive rule would have called
    * illegal (evolutions.h) — exactly the kind of surprise that argues for caution.
-   * Promoting this needs the C-code gift routes too, and a re-run of the corpus gate in
+   * Promoting this needs a re-run of the corpus gate in
    * tests/host_legality_hooks_test.c part (C). */
   char t[PK2_TEXT_LEN];
   Fmt fb;
