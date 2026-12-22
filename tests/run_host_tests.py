@@ -139,9 +139,10 @@ def classify(r: subprocess.CompletedProcess) -> tuple[str, str]:
         return "skip", skip_line
     if r.returncode == 0:
         return "ok", out
-    # lines that START with FAIL first: a mutant test's good lines also say "(FAIL ...)" and would cut the real one off
+    # Real failures first: a line that STARTS with FAIL, a "<name>  FAIL  <detail>" column, or the "N FAILED:" summary.
+    # Good lines also say "fails" / "PROOF FAILED ... ok" and would cut the real one off.
     hits = [ln for ln in out.split("\n") if "fail" in ln.lower()]
-    fail_lines = sorted(hits, key=lambda ln: not ln.lstrip().startswith("FAIL"))[:8]
+    fail_lines = sorted(hits, key=lambda ln: not re.search(r"^\s*FAIL|\s{2,}FAIL\s|\b\d+ FAILED\b", ln))[:8]
     header = f"FAILED (exit {r.returncode})"
     if r.returncode == 124:   # a timeout: show the last lines the test printed before it hung (P450 F5)
         fail_lines = out.split("\n")[-8:]
