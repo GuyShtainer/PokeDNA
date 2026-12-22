@@ -20,7 +20,8 @@ HOW IT IS FOUND
   count its game code is known to have (Emerald 4, Ruby/Sapphire 3, FireRed/LeafGreen 9).
   Anything else is an error and nothing is written: an unknown build must never produce a table
   that looks complete but is not (a missing row would turn a real traded Pokemon into a
-  "cannot be matched" one).
+  "cannot be matched" one). Before that, a dump whose SHA-1 is not the retail one
+  (tools/retail_roms.py) is refused.
 
 ALL OR NOTHING
   The table has no game column (equal rows of two games are stored once), so a table built from
@@ -31,6 +32,7 @@ Output source/ingame_trades.c is git-ignored (generate-locally policy). The API 
 source/ingame_trades.h.
 """
 import pdna_paths  # noqa: E402
+import retail_roms  # noqa: E402
 import argparse
 import os
 import struct
@@ -174,6 +176,11 @@ def main():
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--check", action="store_true", help="find and print only; write nothing")
     args = ap.parse_args()
+    bad = retail_roms.wrong_dumps(args.roms)
+    if bad:
+        for line in bad:
+            print("gen_trades: " + line + " -> refusing to write", file=sys.stderr)
+        return 1
     try:
         rows, log = collect(args.roms)
     except TradeError as e:
