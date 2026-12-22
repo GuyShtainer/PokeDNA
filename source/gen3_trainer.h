@@ -44,6 +44,23 @@ void pk_set_money(uint8_t* sb1, const uint8_t* sb2, PkGame g, uint32_t money);
 uint16_t pk_coins(const uint8_t* sb1, const uint8_t* sb2, PkGame g);
 void     pk_set_coins(uint8_t* sb1, const uint8_t* sb2, PkGame g, uint16_t coins);
 
+/* B561-L3: Berry Powder (Emerald + FRLG; SaveBlock2, u32 XOR the security key; max 99,999) and
+ * the Mt. Pyre / Route 113 volcanic-ash step counter (Emerald + Ruby/Sapphire; SaveBlock1
+ * variable VAR_ASH_GATHER_COUNT, plain u16; max 9,999). A game without the counter reads 0 and
+ * ignores the setter. Powder is in SaveBlock2 (section 0), ash in SaveBlock1. */
+uint32_t pk_powder(const uint8_t* sb2, PkGame g);
+void     pk_set_powder(uint8_t* sb2, PkGame g, uint32_t v);
+uint16_t pk_ash(const uint8_t* sb1, PkGame g);
+void     pk_set_ash(uint8_t* sb1, PkGame g, uint16_t v);
+#define PK_POWDER_MAX 99999u
+#define PK_ASH_MAX    9999u
+
+/* The COUNTERS tab's row list, one definition for the draw, the row count and the A press:
+ * Money, Coins, then Powder / Ash where the game has them, then the game stats. */
+typedef enum { CT_MONEY, CT_COINS, CT_POWDER, CT_ASH, CT_STAT } CtKind;
+int    pk_counter_rows(PkGame g);                                /* E 68, FRLG 67, RS 53 */
+CtKind pk_counter_row(PkGame g, int r, int* stat);               /* *stat = the game-stat index for CT_STAT, else -1 */
+
 /* SaveBlock2 trainer identity (plaintext). Commit via section 0. */
 void pk_set_trainer_name(uint8_t* sb2, const char* s);          /* <=7 ASCII chars */
 void pk_set_gender(uint8_t* sb2, uint8_t g);                    /* 0 male, 1 female */

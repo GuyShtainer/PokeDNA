@@ -7338,9 +7338,12 @@ static bool bag_screen_try(bool* dirty) {
  * text is not fixed-width, so a partial repaint must wipe before it writes). */
 static void ct_draw_row(int r, int y, bool s) {
   char row[44], rt[44];
-  if (r == 0)      siprintf(row, "%-20s %lu", "Money", (unsigned long)pk_money(g_sb1, g_sb2, g_game));
-  else if (r == 1) siprintf(row, "%-20s %u",  "Coins", (unsigned)pk_coins(g_sb1, g_sb2, g_game));
-  else             siprintf(row, "%-20s %lu", pk_game_stat_name(r - 2), (unsigned long)pk_game_stat(g_sb1, g_sb2, g_game, r - 2));
+  int st; CtKind kd = pk_counter_row(g_game, r, &st);   /* B561: the one row list */
+  if (kd == CT_MONEY)       siprintf(row, "%-20s %lu", "Money", (unsigned long)pk_money(g_sb1, g_sb2, g_game));
+  else if (kd == CT_COINS)  siprintf(row, "%-20s %u",  "Coins", (unsigned)pk_coins(g_sb1, g_sb2, g_game));
+  else if (kd == CT_POWDER) siprintf(row, "%-20s %lu", "Berry Powder", (unsigned long)pk_powder(g_sb2, g_game));
+  else if (kd == CT_ASH)    siprintf(row, "%-20s %u",  "Volcanic ash steps", (unsigned)pk_ash(g_sb1, g_game));
+  else                      siprintf(row, "%-20s %lu", pk_game_stat_name(st), (unsigned long)pk_game_stat(g_sb1, g_sb2, g_game, st));
   ui_truncate(rt, row, 29);
   if (s) ui_panel(2, y - 1, 236, 9, UI_SEL, UI_TITLE);
   ui_text(4, y, s ? UI_SELTEXT : UI_TEXT, rt);
@@ -7405,7 +7408,7 @@ static bool data_editor_tab(int only) {
   const bool lock = (only >= 0);
   int tab = lock ? only : 0;                     /* 0=counters 1=bag 2=flags */
   int sel = 0, top = 0, pocket = 0;
-  bool dirty = false, flag_warned = false;
+  bool dirty = false, dirty2 = false, flag_warned = false;   /* dirty2: SaveBlock2 changed (Berry Powder) */
 
   const NamedFlag* f_nf = 0; int f_top = -1, f_sel = -1;   /* flags-tab partial-redraw state */
   uint32_t f_fold = 0; bool f_valid = false;   /* must match s_flags_folded's width */
@@ -7447,7 +7450,7 @@ static bool data_editor_tab(int only) {
     } else {
       f_valid = false;
       if (tab == 0) {
-        N = pk_game_stat_count(g_game) + 2;
+        N = pk_counter_rows(g_game);
         if (sel >= N) sel = N - 1;
         if (sel < top) top = sel; if (sel >= top + 14) top = sel - 13;
         part = c_valid && top == c_top && c_gen == ui_clear_gen();
@@ -7553,14 +7556,22 @@ static bool data_editor_tab(int only) {
     else if (tab == 1 && (k & (KEY_R | KEY_RIGHT))) { snd_tab(); pocket = (pocket + 1) % (POCKET_COUNT + 1); sel = top = 0; }
     else if (k & KEY_A) {
       if (tab == 0) {                            /* edit money (0) / coins (1) / a counter */
-        if (sel == 0) {
+        int st; CtKind kd = pk_counter_row(g_game, sel, &st);
+        if (kd == CT_MONEY) {
           uint32_t v = osk_number("MONEY", pk_money(g_sb1, g_sb2, g_game), 999999);
           pk_set_money(g_sb1, g_sb2, g_game, v); dirty = true;
-        } else if (sel == 1) {
+        } else if (kd == CT_COINS) {
           uint32_t v = osk_number("COINS", pk_coins(g_sb1, g_sb2, g_game), 9999);
           pk_set_coins(g_sb1, g_sb2, g_game, (uint16_t)v); dirty = true;
-        } else {
-          int st = sel - 2;
+        } else if (kd == CT_POWDER) {
+          uint32_t was = pk_powder(g_sb2, g_game);
+          uint32_t v = osk_number("BERRY POWDER", was, PK_POWDER_MAX);
+          pk_set_powder(g_sb2, g_game, v);
+          if (pk_powder(g_sb2, g_game) != was) dirty2 = true;   /* SaveBlock2 changed: the exit stages it too */
+        } else if (kd == CT_ASH) {
+          uint32_t v = osk_number("ASH STEPS", pk_ash(g_sb1, g_game), PK_ASH_MAX);
+          pk_set_ash(g_sb1, g_game, (uint16_t)v); dirty = true;
+        } else if (st >= 0) {
           uint32_t v = osk_number("STAT VALUE", pk_game_stat(g_sb1, g_sb2, g_game, st), 0xFFFFFFFFu);
           pk_set_game_stat(g_sb1, g_sb2, g_game, st, v); dirty = true;
         }
@@ -7587,7 +7598,10 @@ static bool data_editor_tab(int only) {
     }
   }
 
-  if (dirty) return app_hold_sb1(tab == 1 ? "Bag" : "Flags and counters");   /* #234: staged, no prompt; the exit save confirms once */
+  /* #234: staged, no prompt; the exit save confirms once. B561: a Powder edit changes SaveBlock2, so it is staged too. */
+  if (dirty && dirty2) return app_hold_sb12("Flags and counters");
+  if (dirty2)          return app_hold_sb2("Flags and counters");
+  if (dirty) return app_hold_sb1(tab == 1 ? "Bag" : "Flags and counters");
   return false;
 }
 
