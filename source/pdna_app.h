@@ -462,8 +462,11 @@ void app_commit_note(uint8_t b);
 uint8_t app_commit_watch_end(void);
 /* B559: the second-copy save (pdna_main.c, SD builds only). g_second_flags is per open save (view_save clears it):
  * TORN = an in-place write was cut, repair before anything else; KEEP = the copy on the card must be kept before the next one;
- * RO = read-only; COPY = a copy was made; SHADOW = the last begin put the old slot into the image's other slot. */
-enum { SECOND_TORN = 1, SECOND_KEEP = 2, SECOND_RO = 4, SECOND_COPY = 8, SECOND_SHADOW = 16 };
+ * RO = read-only; COPY = a copy was made; SHADOW = the last begin put the old slot into the image's other slot;
+ * WHOLE = the .sav on the card is known whole (read whole at the open, saved, or repaired), the only state in which
+ * "Delete ALL backups" may take the second copy; HEALED = a save repaired an earlier torn one and has not finished yet, so the
+ * card holds that earlier edit. */
+enum { SECOND_TORN = 1, SECOND_KEEP = 2, SECOND_RO = 4, SECOND_COPY = 8, SECOND_SHADOW = 16, SECOND_WHOLE = 32, SECOND_HEALED = 64 };
 extern uint8_t g_second_flags;
 /* Everything before the .sav is touched: repair / keep, the Gen-3 shadow (slot -1 = Game Boy), the second copy. */
 bool app_second_begin(const char* path, uint8_t* img, uint32_t len, int slot, SfStatus* why);

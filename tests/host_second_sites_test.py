@@ -112,9 +112,12 @@ def pins(src):
     out.append(("J6 the copy folder is read-only",
                 re.search(r"return active_flashcart == EZ_FLASH_OMEGA && !pdna_romcheck_bad\(\) &&[^;]*!\(g_second_flags & SECOND_RO\)[^;]*;",
                           main) is not None))
-    out.append(("J7 delete-all keeps a torn save's copy",
-                re.search(r"int rm = sf_clear_backups\(g_path\);\s*#ifndef PDNA_DELTA\s*if \(!\(g_second_flags & SECOND_TORN\)\) sf_second_clear\(g_path\);",
+    out.append(("J7 delete-all takes the copy only of a whole save",
+                re.search(r"int rm = sf_clear_backups\(g_path\);\s*#ifndef PDNA_DELTA\s*if \(g_second_flags & SECOND_WHOLE\) sf_second_clear\(g_path\);",
                           main) is not None and main.count("sf_second_clear(") == 1))
+    out.append(("K1 gen3: whole again only after the verified write", before(fin, "if (st != SF_OK) {", "second_saved();")
+                and before(fin, "second_saved();", 'msg_wait("SAVED"')))
+    out.append(("K2 gb: the saved mark says whole", "second_saved();" in body(main, "app_gb_saved") and main.count("second_saved();") == 2))
     return out
 
 
@@ -173,8 +176,10 @@ MUTANTS = [
     ("MJ5 failed backup goes on", "J5", lambda s: mut(s, "main", "second_open_question", "PDNA_COPYFAIL_L2);\n    return OPEN_LEAVE;",
                                                       "PDNA_COPYFAIL_L2);")),
     ("MJ6 copy folder editable", "J6", lambda s: mut(s, "main", "app_can_edit", " && !(g_second_flags & SECOND_RO)", "")),
-    ("MJ7 delete-all drops a torn save's copy", "J7", lambda s: mut(s, "main", "pdna_settings",
-                                                                  "if (!(g_second_flags & SECOND_TORN)) sf_second_clear", "sf_second_clear")),
+    ("MJ7 delete-all drops every copy", "J7", lambda s: mut(s, "main", "pdna_settings",
+                                                                  "if (g_second_flags & SECOND_WHOLE) sf_second_clear", "sf_second_clear")),
+    ("MK1 gen3 save never marked whole", "K1", lambda s: mut(s, "main", F3, "second_saved();", "")),
+    ("MK2 gb save never marked whole", "K2", lambda s: mut(s, "main", "app_gb_saved", "second_saved();", "")),
 ]
 
 
