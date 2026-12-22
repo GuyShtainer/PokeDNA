@@ -20,11 +20,13 @@ Everything below is emulator-tested, not tested on a cartridge.
 - **Gender signs:** NIDORAN♀ and NIDORAN♂ show their real signs instead of `?` (the map screens do not yet).
 - **Legitimacy check for Game Boy Advance Pokémon:** LEGAL, QUESTIONABLE, CANNOT TELL or ILLEGAL, with placed,
   gift, roaming, mass-outbreak and in-game trade origins, a "Where is it from?" pick list and a box sweep.
+- **Legitimacy check for Game Boy Pokémon:** judged by their own record, on screen and in the box sweep, with a
+  short list of where they might be from when it cannot tell.
 
 ### Fixed
 - Real Pokémon that versions up to v3.1.1 could call ILLEGAL: party Pokémon that had earned EVs since their last
   level, some party Deoxys, some Pokérus values, unhatched event eggs and moves from the XD move tutor.
-- The box sweep called real Game Boy Pokémon kept in a Bank box ILLEGAL; it now skips them.
+- The box sweep called real Game Boy Pokémon kept in a Bank box ILLEGAL.
 - If the one-time move of your transfer records to their new folder stopped on a card error, a later start could
   run it again and replace newer records with old ones.
 - After moving a Pokémon between games, a card error while removing the old transfer record could show "LINK NOT

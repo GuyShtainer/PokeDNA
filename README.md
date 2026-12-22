@@ -344,6 +344,8 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does
   not know. A pick in "Where is it from?" never changes the word and is not saved. Not every subtle case a trade checker
   covers is checked yet.
+- Game Boy Pokémon get their own legitimacy check; when it cannot tell, `A` offers a short list of where they might
+  be from.
 - History shows the current branch only.
 - Without a ROM the art-free screens are text and chips; that is by design.
 
@@ -360,12 +362,14 @@ the backlog.
   PKHeX's code was used or ported. The reverse-engineered *facts* it relies on (struct offsets, RAM
   maps, flag numbers, map numbers, script opcodes) were learned from or checked against the
   [pret decompilations](https://github.com/pret), cited in the source as reference, and the event-flag
-  labels are short names made from pret's constant names; no decompilation code is included.
-- **What ships in the binary:** species, item, move, ability and location *name* tables and
-  event-flag names (short identifiers), factual game-mechanics tables (base stats, level-up
-  learnsets, egg groups, Gen-3 wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data,
-  in-game trade rows as numbers only, Game Boy field offsets, base stats and flag numbers), the tool's own font
-  and stand-in graphics, and the vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
+  labels are short names made from pret's constant names; no decompilation code is included. The Game Boy
+  legitimacy numbers for Pokémon Blue and Silver come from those decompilations and were not compared with a cartridge.
+- **What ships in the binary:** species, item, move, ability and location *name* tables and event-flag names
+  (short identifiers), factual game-mechanics tables (base stats, level-up learnsets, egg groups, Gen-3
+  wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data, in-game trade rows
+  as numbers only, Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest
+  levels, evolution, catch-rate and trade numbers), the tool's own font and stand-in graphics, and the
+  vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
   dialogue, maps — all of that is read from your own cartridge dumps at run time and never stored.
 - **Your saves and your ROMs stay yours.** PokeDNA reads them off your own card, transiently, and
   copies nothing anywhere except the optional art cache under `/PokeDNA/art/` on that same card.

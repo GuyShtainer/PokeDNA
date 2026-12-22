@@ -15,10 +15,10 @@ matters to you, feel free to open an issue or a PR.
 
 ## Planned — editor coverage
 
-- **The legitimacy check, what is left.** It is built for Game Boy Advance Pokémon (emulator-tested): four
-  words (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL), placed, gift, roaming, mass-outbreak and in-game trade
-  origins, a box sweep and a "Where is it from?" pick list. Still to do: the official event list (later),
-  Colosseum and XD lists, and the Game Boy checker. Left out on purpose, because they would accuse real
+- **The legitimacy check, what is left.** It is built for Game Boy Advance Pokémon (emulator-tested): four words
+  (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL), placed, gift, roaming, mass-outbreak and in-game trade origins, a
+  box sweep and a "Where is it from?" pick list. The check for Game Boy Pokémon is done too. Still to do: the
+  official event list (later) and Colosseum and XD lists. Left out on purpose, because they would accuse real
   Pokémon or add little: moves by game of origin, trainer name, ball by game, contest stats, egg-move
   combinations, egg cycles, how likely a random seed is, and the third random-number method.
 - ~~Gen 1 / Gen 2 support via the boxes~~ — done in v3.0.0: Red/Blue/Yellow/Gold/Silver/Crystal saves
