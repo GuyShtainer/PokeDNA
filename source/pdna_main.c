@@ -25,6 +25,8 @@
 #endif
 #include "fuse_write.h"    /* P451 lane B: the on-cart fused-file writer (Settings > Game ROM) */
 #include "sys.h"           /* EWRAM_BSS (idempotent; guarded)                          */
+#include "save_second.h"  /* B559: ss_shadow_map / ss_shadow_finish */
+#include "save_place.h"   /* B559: the second-copy writer */
 #include "ff.h"
 #include "scan_cap.h"      /* BACKLOG #411: scan_dir's one-entry lookahead */
 #include "gen3_save.h"
@@ -2097,6 +2099,77 @@ bool app_partial_refuse(void) {
 /* P470 B476: latched by the backup-failure arm below, consumed by view_save's load-failure screen (pdna_layout.h
  * pdna_loadfail_is_write): the read that fails right after a refused card write is a write problem, not a bad save. */
 static bool s_card_write_failed;
+
+#ifndef PDNA_DELTA
+uint8_t EWRAM_BSS g_second_flags;   /* B559: see pdna_app.h */
+
+/* B559: is there a whole 128 KiB .sav to take the shadow from? Own frame: FILINFO carries the long name. */
+static bool __attribute__((noinline)) second_sav_whole(const char* path) {
+  FILINFO fi;
+  return f_stat(path, &fi) == FR_OK && fi.fsize >= (FSIZE_t)G3_SAVE_FILE_SIZE;
+}
+
+/* B559: the Gen-3 shadow. Before `slot` is written over, its old content (read from the card) goes into the image's other
+ * slot with a counter one lower. 1 = done; 0 = not possible, the other slot was read back so it equals the card's (the put
+ * then returns SF_ERR_SIZE if that is not so, and the file is written whole); -1 = the card could not be read back.
+ * Known and accepted: the shadow replaces the save before last (the first .bak has it). */
+static int __attribute__((noinline)) second_shadow(const char* path, uint8_t* img, int slot) {
+  uint8_t dest[14];
+  const uint32_t other = (uint32_t)(1 - slot) * G3_SLOT_BYTES;
+  bool ok = ss_shadow_map(img, slot, dest);
+  for (int s = 0; ok && s < 14; s++)
+    /* g_save-write-ok: the shadow writes the slot that is NOT being edited, with the card's old slot */
+    ok = sf_read_at(path, (uint32_t)slot * G3_SLOT_BYTES + (uint32_t)s * G3_SECTOR_SIZE,
+                    img + other + (uint32_t)dest[s] * G3_SECTOR_SIZE, G3_SECTOR_SIZE) == SF_OK;
+  if (ok && ss_shadow_finish(img, slot)) return 1;
+  /* g_save-write-ok: shadow not possible: the other slot is put back to the card's bytes */
+  return sf_read_at(path, other, img + other, G3_SLOT_BYTES) == SF_OK ? 0 : -1;
+}
+
+/* B559: everything that happens before the .sav is touched. Order: repair a torn save from the copy, keep a copy that must
+ * not be overwritten, then the shadow, then the second copy. The caller has the motor off the bus. */
+bool __attribute__((noinline)) app_second_begin(const char* path, uint8_t* img, uint32_t len, int slot, SfStatus* why) {
+  g_second_flags &= (uint8_t)~SECOND_SHADOW;
+  if (g_second_flags & SECOND_TORN) {
+    if (sf_second_repair(path) != SF_OK) { *why = SF_ERR_TORN; return false; }   /* the copy is not touched */
+    g_second_flags &= (uint8_t)~SECOND_TORN;
+  }
+  if (g_second_flags & SECOND_KEEP) {
+    const SfStatus k = sf_second_keep(path);
+    if (k != SF_OK) { *why = k; return false; }
+    g_second_flags &= (uint8_t)~SECOND_KEEP;
+  }
+  bool shadow = false;
+  if (second_sav_whole(path) && slot >= 0 && len == (uint32_t)G3_SAVE_FILE_SIZE) {
+    const int r = second_shadow(path, img, slot);
+    if (r < 0) { *why = SF_ERR_READ; return false; }
+    shadow = r > 0;
+  }
+  *why = sf_second_save(path, img, len, slot, shadow);
+  if (*why != SF_OK) return false;
+  g_second_flags |= (uint8_t)(SECOND_COPY | (shadow ? SECOND_SHADOW : 0));
+  return true;
+}
+
+/* B559: for the two discards. A torn .sav is repaired from the copy BEFORE it is read; the card then holds the edit. */
+bool app_second_heal(const char* path) {
+  if (!(g_second_flags & SECOND_TORN)) return true;
+  rmbl_pause();
+  const SfStatus st = sf_second_repair(path);
+  rmbl_resume();
+  log_line("discard: torn save repair %s", sf_status_str(st));
+  log_flush_to_sd(LOG_PATH);
+  if (st != SF_OK) {
+    snd_error();
+    msg_wait(PDNA_TORN_TITLE, UI_WARN, PDNA_TORN_L1, PDNA_TORN_L2);
+    return false;
+  }
+  g_second_flags &= (uint8_t)~SECOND_TORN;
+  msg_wait(PDNA_FIXED_TITLE, UI_WARN, PDNA_FIXED_L1, PDNA_FIXED_L2);
+  return true;
+}
+#endif /* !PDNA_DELTA */
+
 static bool app_save_finalize(void) {
   /* Review fix F7 (defence in depth, BACKLOG #54): app_save_finalize() is the single
    * funnel every Gen-3 whole-file write passes through (app_commit_all/app_commit_sb1/
@@ -13037,6 +13110,9 @@ static void view_save(const char* path) {
     first = false; }
   imgf_clear(&g_img);                          /* fresh save: no pending moves */
   imgf_partial_clear(&g_img);                  /* D10/9.2: a new load re-reads the card in full */
+#ifndef PDNA_DELTA
+  g_second_flags = 0;                          /* B559: torn / keep / copy belong to the save that was open */
+#endif
   strncpy(g_path, path, sizeof(g_path) - 1);
   g_path[sizeof(g_path) - 1] = 0;
   gb_art_session_reset();  /* new save -- the "beside the save" fallback forgets the old one */

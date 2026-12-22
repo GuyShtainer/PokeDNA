@@ -958,6 +958,19 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_SAVE_UNKNOWN_L1          "The card did not answer."
 #define PDNA_SAVE_UNKNOWN_L2          "Edit kept in memory."
 
+/* B559: the second-copy save. TORN = the in-place write was cut (a whole copy is on the card); XS = a cross-save transfer was
+ * rolled back; FIXED = a discard repaired the save first; COPYFAIL = the copy could not be made, nothing was written. */
+#define PDNA_TORN_TITLE               "SAVE NOT FINISHED"
+#define PDNA_TORN_L1                  "Edit kept in memory."
+#define PDNA_TORN_L2                  "Save again. A whole copy is safe."
+#define PDNA_TORN_XS_L1               "The transfer may have landed."
+#define PDNA_TORN_XS_L2               "Open the save again to check."
+#define PDNA_FIXED_TITLE              "SAVE REPAIRED"
+#define PDNA_FIXED_L1                 "The last save was cut off."
+#define PDNA_FIXED_L2                 "Your last edit is safe."
+#define PDNA_COPYFAIL_TITLE           "NOT SAVED"
+#define PDNA_COPYFAIL_L2              "Save NOT modified."
+
 /* box_save's SF_ERR_RENAME switch (source/pdna_bank.c, BACKLOG #150 S150-0 review
  * F4/XFER-C1): same shape as app_commit/gb_persist's own triage above, but box_save
  * names the file only in the TMP_ONLY case (boxNN.box.tmp, siprintf'd from the box's

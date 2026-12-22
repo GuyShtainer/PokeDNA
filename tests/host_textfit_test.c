@@ -757,6 +757,17 @@ int main(void) {
    * popups (source/pdna_gen12.c gb_edit_hook/gb_edit_persist) — every fixed string
    * both draw now lives in pdna_layout.h as a PDNA_GBEDIT_* macro so this test reads
    * the SAME literal the screen does, not a re-typed copy (this file's own rule). */
+  /* B559 C1: the second-copy notices, all in msg_wait (x=28, 184 px). */
+  PF(PDNA_TORN_TITLE, 28, 184);
+  PF(PDNA_TORN_L1, 28, 184);
+  PF(PDNA_TORN_L2, 28, 184);
+  PF(PDNA_TORN_XS_L1, 28, 184);
+  PF(PDNA_TORN_XS_L2, 28, 184);
+  PF(PDNA_FIXED_TITLE, 28, 184);
+  PF(PDNA_FIXED_L1, 28, 184);
+  PF(PDNA_FIXED_L2, 28, 184);
+  PF(PDNA_COPYFAIL_TITLE, 28, 184);
+  PF(PDNA_COPYFAIL_L2, 28, 184);
   printf("\n== GB mon editor ==\n");
   T(PDNA_GBEDIT_TITLE, 4);
   T(PDNA_GBEDIT_CONFIRM_TITLE, 20);

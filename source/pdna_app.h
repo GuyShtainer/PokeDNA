@@ -8,6 +8,7 @@
 #include "gb_edit.h"       /* GbEditMon (AppSrcOps.copy_native)         */
 #include "sprite_era.h"    /* SeRoms, SeSaveKind (app_era_roms/app_save_kind, E4) */
 #include "xfer_rec.h"       /* XrMergeReport (app_xferrestore_confirm, BACKLOG #150 S150-8b review D6) */
+#include "savefile.h"       /* SfStatus (app_second_begin) */
 
 /* Shared app glue so the party list and box grid can open the editor and persist
  * safely. Implemented in pdna_main.c (which owns the loaded save + path). */
@@ -459,6 +460,15 @@ enum { CW_ARMED = 1, CW_PANEL = 2, CW_KEEP = 4, CW_STAGED = 8, CW_TARGET = 16 };
 void app_commit_watch_begin(void);
 void app_commit_note(uint8_t b);
 uint8_t app_commit_watch_end(void);
+/* B559: the second-copy save (pdna_main.c, SD builds only). g_second_flags is per open save (view_save clears it):
+ * TORN = an in-place write was cut, repair before anything else; KEEP = the copy on the card must be kept before the next one;
+ * RO = read-only; COPY = a copy was made; SHADOW = the last begin put the old slot into the image's other slot. */
+enum { SECOND_TORN = 1, SECOND_KEEP = 2, SECOND_RO = 4, SECOND_COPY = 8, SECOND_SHADOW = 16 };
+extern uint8_t g_second_flags;
+/* Everything before the .sav is touched: repair / keep, the Gen-3 shadow (slot -1 = Game Boy), the second copy. */
+bool app_second_begin(const char* path, uint8_t* img, uint32_t len, int slot, SfStatus* why);
+/* Before a discard re-reads the card: repair a torn save and say what happened. False = still torn, read nothing. */
+bool app_second_heal(const char* path);
 /* B494: a failed PC release put the box back: record "Release undone" so the journal matches the card. */
 void app_pc_release_undone(void);
 /* Bank->PC / Bank->party carry: record the bank source slot AND the carried 80-byte record to
