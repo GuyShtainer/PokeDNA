@@ -9,13 +9,13 @@
  * problem because their font is variable-width, which is how Emerald's own bag
  * prints `SUPER POTION` and `No01 FOCUS PUNCH` in the same space.
  *
- * Glyphs: ASCII 32..127, 8 bytes each, one byte per row, top row first.
+ * Glyphs: codes 32..129 (127 = e-acute, 128 = male sign, 129 = female sign), 8 bytes each, one byte per row, top row first.
  * Bit 0 of a row byte is the LEFTMOST pixel (the order tonc's sys8 uses too).
  * Rows 0..6 are the body with the baseline at row 6; row 7 carries descenders.
  * ui_font_w[i] is the ADVANCE in pixels: ink width + a 1 px inter-glyph gap. */
 
-extern const unsigned char ui_font_bits[96 * 8];
-extern const unsigned char ui_font_w[96];
+extern const unsigned char ui_font_bits[98 * 8];
+extern const unsigned char ui_font_w[98];
 
 #define UI_FONT_CELL_H 8    /* rows per glyph, so a proportional line still pitches at 8 */
 
@@ -30,11 +30,11 @@ extern const unsigned char ui_font_w[96];
  * number. The bug was caught and reverted the same cycle (2026-08-20).
  *
  * Why 1 is safe and 2 is not, exactly (not "seemed fine" -- checked against every one of
- * the 96 glyphs' actual ink bitmaps, not just the capitals): each glyph's ADVANCE
+ * the 98 glyphs' actual ink bitmaps, not just the capitals): each glyph's ADVANCE
  * (ui_font_w[i]) already bundles its ink width plus a 1 px inter-glyph gap. At delta=1,
- * advance-1 >= ink_width for all 96 glyphs with zero exceptions (worst case, '!', has
+ * advance-1 >= ink_width for all 98 glyphs with zero exceptions (worst case, '!', has
  * exactly 0 px of margin -- glyphs may end up TOUCHING but never overlapping). At
- * delta=2, 93 of the 96 glyphs go negative (margin -1), meaning the next glyph's ink
+ * delta=2, 95 of the 98 glyphs go negative (margin -1), meaning the next glyph's ink
  * starts one pixel inside the previous glyph's own ink -- genuine overlap, not tight
  * kerning. Touching is a legitimate stylistic choice; overlap is corruption of the
  * rendered text and must never ship again.
