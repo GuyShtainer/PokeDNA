@@ -1,3 +1,4 @@
+// cc -std=c11 -Wall -Wextra -I source tests/host_mon_test.c source/gen3_save.c source/gen3_mon.c -o /tmp/hb561_mon
 /* Host (PC) test for the full per-mon decoder. Loads a real .sav fixture,
  * parses it, reads the live party, prints every decoded field, and runs sanity
  * assertions. Build + run:

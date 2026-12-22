@@ -1,3 +1,4 @@
+// cc -std=c11 -Wall -Wextra -I source tests/host_frontier_test.c source/gen3_frontier.c source/gen3_save.c -o /tmp/hb561_frontier
 /* Host (PC) test for gen3_frontier — the Emerald Battle Frontier streak tables and
  * their safe writers, plus the Ruby/Sapphire Battle Tower record pair.
  *

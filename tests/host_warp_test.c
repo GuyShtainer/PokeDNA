@@ -1,3 +1,4 @@
+// cc -std=c11 -Wall -Wextra -I source tests/host_warp_test.c source/gen3_warp.c source/gen3_save.c -o /tmp/hb561_warp
 /* Host (PC) test for gen3_warp — the player teleport writer.
  *
  * This is the most save-destructive code in PokeDNA, so the test is about what it
