@@ -350,6 +350,10 @@ static int places_menu(PkGame g, int views, const char* viewlbl) {
       siprintf(l, "%c %s", (i == sel) ? '>' : ' ', nm);
       tte_set_pos(8, TOP_Y + (i - top) * ROW_H); tte_write(l);
     }
+    /* B561-L2: the list now outgrows its 8 rows, so say when rows hide above / below. The
+     * spots are free: rows end before x 170 and the note starts at y134. */
+    if (top > 0)           { tte_set_pos(224, TOP_Y);                        tte_write("^"); }
+    if (top + VIS < total) { tte_set_pos(224, TOP_Y + (VIS - 1) * ROW_H);     tte_write("v"); }
     /* The note belongs to the SELECTED row and lives on its own line: eight entries do not
      * fit two lines each, and a caption that moves with the cursor reads better anyway. */
     const char* nt = (sel < n) ? map_places_get(g, sel)->note : (viewlbl ? viewlbl : "next region view");
