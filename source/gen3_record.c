@@ -297,3 +297,113 @@ int g3_record_sidecar(char* out, int cap, const G3RecordInfo* ri,
   }
   return n;
 }
+
+/* ---- opponents (B561) ------------------------------------------------------- */
+#define RO_BATTLERS   1264u   /* u8[4] battler position of each player */
+#define RO_FRIEND     1284u   /* u8[8] the one stored friend name       */
+#define BT_DOUBLE     (1u << 0)
+#define BT_MULTI      (1u << 6)
+#define BT_TWO_OPP    (1u << 15)
+#define BT_TOWER_LINK (1u << 23)
+#define BT_LINK       (1u << 25)
+
+static bool rec_is_link(const G3RecordInfo* ri) {
+  return (ri->battle_flags & BT_LINK) && !(ri->battle_flags & BT_TOWER_LINK);
+}
+
+static G3OppKind rec_kind(uint16_t id) {
+  if (id < 300) return G3_OPP_TRAINER;
+  if (id < 400) return G3_OPP_FRIEND;
+  if (id < 500) return G3_OPP_APPRENTICE;
+  if (id == 1022) return G3_OPP_BRAIN;
+  return G3_OPP_TRAINER;
+}
+
+static void rec_copy_name(const uint8_t* n8, char out[8]) {
+  int o = 0;
+  for (int i = 0; i < 7 && n8[i] != 0xFF; i++) {
+    char c = gen3_decode_char(n8[i]);
+    if (c) out[o++] = c;
+  }
+  out[o] = 0;
+}
+
+static void rec_link_name(const uint8_t* r, const G3RecordInfo* ri, int which, char out[8]) {
+  out[0] = 0;
+  if (ri->multiplayer_id > 3) return;
+  int self = (int)ri->multiplayer_id;
+  if (!(ri->battle_flags & BT_MULTI)) {
+    if (which == 0 && ri->names[self ^ 1][0]) memcpy(out, ri->names[self ^ 1], 8);
+    return;
+  }
+  uint8_t want = (uint8_t)(r[RO_BATTLERS + self] ^ (which ? 3u : 1u));
+  for (int j = 0; j < 4; j++)
+    if (r[RO_BATTLERS + j] == want) { memcpy(out, ri->names[j], 8); return; }
+}
+
+bool g3_record_opponent(const uint8_t* sec4k, const G3RecordInfo* ri, int which, G3RecordOpp* out) {
+  if (!out) return false;
+  memset(out, 0, sizeof *out);
+  if (!sec4k || !ri || (which != 0 && which != 1)) return false;
+  const uint8_t* r = sec4k + 4;
+  bool link = rec_is_link(ri);
+  if (which == 1 && !((ri->battle_flags & BT_TWO_OPP) || (link && (ri->battle_flags & BT_MULTI)))) return false;
+  uint16_t id = which ? ri->opponent_b : ri->opponent_a;
+  out->number = id;
+  if (link || id == 2048 || id == 3072) {
+    out->kind = G3_OPP_LINK;
+    out->number = 0;
+    if (link) rec_link_name(r, ri, which, out->name);
+    return true;
+  }
+  out->kind = rec_kind(id);
+  if (out->kind == G3_OPP_FRIEND) {
+    /* the one stored name belongs to the first friend in the order A, B, partner */
+    bool a_friend = rec_kind(ri->opponent_a) == G3_OPP_FRIEND && !link;
+    if (which == 0 || !a_friend) rec_copy_name(r + RO_FRIEND, out->name);
+  }
+  return true;
+}
+
+static void rec_put_opp(char* out, int cap, int* n, const G3RecordOpp* o, const char* tname) {
+  switch (o->kind) {
+    case G3_OPP_TRAINER:
+      if (tname && tname[0]) sc_put(out, cap, n, tname);
+      else { sc_put(out, cap, n, "Trainer #"); sc_num(out, cap, n, o->number); }
+      break;
+    case G3_OPP_FRIEND:     sc_put(out, cap, n, o->name[0] ? o->name : "Friend"); break;
+    case G3_OPP_APPRENTICE: sc_put(out, cap, n, "Apprentice"); break;
+    case G3_OPP_BRAIN:      sc_put(out, cap, n, "Frontier Brain"); break;
+    default:                sc_put(out, cap, n, o->name[0] ? o->name : "Link player"); break;
+  }
+}
+
+void g3_record_opponent_line(const uint8_t* sec4k, const G3RecordInfo* ri,
+                             const char* trainer_a, const char* trainer_b, char out[56]) {
+  int n = 0;
+  G3RecordOpp a, b;
+  out[0] = 0;
+  if (!ri) return;
+  const char* mode = rec_is_link(ri) ? "Link" : (ri->battle_flags & BT_MULTI) ? "Multi"
+                   : (ri->battle_flags & BT_DOUBLE) ? "Double" : "Single";
+  sc_put(out, 56, &n, mode);
+  sc_put(out, 56, &n, " vs ");
+  (void)g3_record_opponent(sec4k, ri, 0, &a);
+  rec_put_opp(out, 56, &n, &a, trainer_a);
+  if (g3_record_opponent(sec4k, ri, 1, &b)) {
+    sc_put(out, 56, &n, " and ");
+    rec_put_opp(out, 56, &n, &b, trainer_b);
+  }
+}
+
+int g3_record_team_slots(const uint8_t* sec4k, int side, uint8_t slots[6]) {
+  int n = 0;
+  if (!sec4k || !slots) return 0;
+  const uint8_t* party = g3_record_party_sector(sec4k, side ? 1 : 0);
+  for (int i = 0; i < 6; i++) {
+    PkMon m;
+    if (!pk_decode_mon(party + (uint32_t)i * G3_REC_MON_SIZE, false, &m) || !m.species) continue;
+    slots[n++] = (uint8_t)i;
+  }
+  return n;
+}

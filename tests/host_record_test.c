@@ -37,6 +37,24 @@ static void fixsum(uint8_t* sec) {
   put32(sec, 3964, s);
 }
 
+static void put_name(uint8_t* sec, uint32_t off, const char* t) {   /* Gen-3 charset, A=0xBB, EOS 0xFF */
+  memset(sec + 4 + off, 0xFF, 8);
+  for (int i = 0; t[i] && i < 7; i++) sec[4 + off + i] = (uint8_t)(0xBB + (t[i] - 'A'));
+}
+/* Opponent line of a built sector (copy of the fixture's, then the fields). */
+static void opp_line(const uint8_t* sec, const char* ta, const char* tb, char out[56]) {
+  G3RecordInfo x;
+  (void)g3_record_scan_sector(sec, &x);
+  g3_record_opponent_line(sec, &x, ta, tb, out);
+}
+static G3OppKind kind_of(uint8_t* sec, uint16_t id) {
+  G3RecordInfo x; G3RecordOpp o;
+  put16(sec, 1268, id); put32(sec, 1260, 0x0C); fixsum(sec);
+  (void)g3_record_scan_sector(sec, &x);
+  (void)g3_record_opponent(sec, &x, 0, &o);
+  return o.kind;
+}
+
 int main(void) {
   /* Check required fixtures first */
   const char* emerald_fixture = "tests/fixtures/POKEMON_EMER_BPEE00.sav";
@@ -119,6 +137,100 @@ int main(void) {
     CHECK(!x.present && x.rng_seed == 0 && x.battle_flags == 0 && x.names[0][0] == 0, "mpid 4: result zeroed");
     put16(g_sec, 1274, 0xFFFF); fixsum(g_sec);
     CHECK(!g3_record_scan_sector(g_sec, &x) && !x.present && x.rng_seed == 0, "mpid 0xFFFF refused and zeroed");
+  }
+
+  /* ---- step 2: teams, opponents ---- */
+  {
+    static const uint16_t sp[2][3] = { {8, 102, 58}, {316, 170, 363} };
+    static const uint16_t it[2][3] = { {196, 140, 136}, {142, 221, 135} };
+    static const uint16_t mv[2][3][4] = {
+      { {352,44,189,281}, {93,246,73,113}, {172,44,46,97} },
+      { {290,185,104,215}, {209,291,109,36}, {345,92,320,178} } };
+    for (int side = 0; side < 2; side++) {
+      uint8_t sl[6];
+      int n = g3_record_team_slots(g_blob, side, sl);
+      CHECK(n == 3, "team slots: 3 mons per side");
+      for (int k = 0; k < 3 && k < n; k++) {
+        PkMon m;
+        const uint8_t* mon = g3_record_party_sector(g_blob, side) + (uint32_t)sl[k] * G3_REC_MON_SIZE;
+        CHECK(pk_decode_mon(mon, false, &m) && m.species == sp[side][k], "team: species");
+        CHECK(m.heldItem == it[side][k], "team: held item");
+        CHECK(memcmp(m.moves, mv[side][k], sizeof m.moves) == 0, "team: moves");
+        CHECK(mon[84] == 50, "team: level 50");
+        CHECK(m.nature == pk_nature(m.personality) && m.nature < 25, "team: nature");
+      }
+    }
+    char ln[56];
+    opp_line(g_blob, "LIZBETH", NULL, ln);
+    CHECK(strcmp(ln, "Single vs LIZBETH") == 0, "line: named trainer");
+    opp_line(g_blob, NULL, NULL, ln);
+    CHECK(strcmp(ln, "Single vs Trainer #70") == 0, "line: unnamed trainer");
+    opp_line(g_blob, "", NULL, ln);
+    CHECK(strcmp(ln, "Single vs Trainer #70") == 0, "line: empty name is unnamed");
+    G3RecordInfo ri0; G3RecordOpp o;
+    (void)g3_record_scan_sector(g_blob, &ri0);
+    CHECK(!g3_record_opponent(g_blob, &ri0, 1, &o), "fixture: no opponent B (bit 15 clear)");
+
+    /* kinds: each edge */
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    CHECK(kind_of(g_sec, 299) == G3_OPP_TRAINER, "kind 299 trainer");
+    CHECK(kind_of(g_sec, 300) == G3_OPP_FRIEND, "kind 300 friend");
+    CHECK(kind_of(g_sec, 399) == G3_OPP_FRIEND, "kind 399 friend");
+    CHECK(kind_of(g_sec, 400) == G3_OPP_APPRENTICE, "kind 400 apprentice");
+    CHECK(kind_of(g_sec, 499) == G3_OPP_APPRENTICE, "kind 499 apprentice");
+    CHECK(kind_of(g_sec, 500) == G3_OPP_TRAINER, "kind 500 trainer");
+    CHECK(kind_of(g_sec, 1021) == G3_OPP_TRAINER, "kind 1021 trainer");
+    CHECK(kind_of(g_sec, 1022) == G3_OPP_BRAIN, "kind 1022 brain");
+    CHECK(kind_of(g_sec, 1023) == G3_OPP_TRAINER, "kind 1023 trainer");
+    CHECK(kind_of(g_sec, 2048) == G3_OPP_LINK && kind_of(g_sec, 3072) == G3_OPP_LINK, "kind 2048/3072 link");
+
+    /* Tower link multi (bits 23+25+6+15) fights trainers, not link players */
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    put32(g_sec, 1260, (1u << 25) | (1u << 23) | (1u << 6) | (1u << 15)); put16(g_sec, 1268, 70); put16(g_sec, 1270, 71);
+    fixsum(g_sec);
+    opp_line(g_sec, "AAA", "BBB", ln);
+    CHECK(strcmp(ln, "Multi vs AAA and BBB") == 0, "tower link multi: trainers");
+    /* plain link single: opponent = names[mpid ^ 1] */
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    put32(g_sec, 1260, 1u << 25); put16(g_sec, 1274, 2);
+    put_name(g_sec, 1200 + 16, "ME"); put_name(g_sec, 1200 + 24, "THEM"); put_name(g_sec, 1200 + 8, "XX");
+    fixsum(g_sec);
+    opp_line(g_sec, "AAA", "BBB", ln);
+    CHECK(strcmp(ln, "Link vs THEM") == 0, "link single: names[mpid^1]");
+    /* link multi: battlers[] decides; self = 1 at position 0, partner 3 (pos 2), foes 2 (pos 1) and 0 (pos 3) */
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    put32(g_sec, 1260, (1u << 25) | (1u << 6)); put16(g_sec, 1274, 1);
+    g_sec[4 + 1264 + 0] = 3; g_sec[4 + 1264 + 1] = 0; g_sec[4 + 1264 + 2] = 2; g_sec[4 + 1264 + 3] = 1;
+    put_name(g_sec, 1200 + 0, "FOEB"); put_name(g_sec, 1200 + 8, "ME"); put_name(g_sec, 1200 + 16, "FOEA"); put_name(g_sec, 1200 + 24, "MATE");
+    fixsum(g_sec);
+    opp_line(g_sec, NULL, NULL, ln);
+    /* self=1 -> battler 0; A = battler 0^1 = 1 -> player 3 ("MATE"); B = 0^3 = 3 -> player 0 ("FOEB") */
+    CHECK(strcmp(ln, "Link vs MATE and FOEB") == 0, "link multi: battlers ^1 for A, ^3 for B");
+    /* B only with bit 15 (single/double trainers) */
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    put32(g_sec, 1260, 0x0C | (1u << 15)); put16(g_sec, 1270, 71); fixsum(g_sec);
+    opp_line(g_sec, "AAA", "BBB", ln);
+    CHECK(strcmp(ln, "Single vs AAA and BBB") == 0, "bit 15 gives B");
+    /* friends: the one stored name goes to A; to B only if A is no friend; two friends -> second "Friend" */
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    put32(g_sec, 1260, 0x0C | (1u << 15)); put16(g_sec, 1268, 350); put16(g_sec, 1270, 360);
+    put_name(g_sec, 1284, "BUDDY"); fixsum(g_sec);
+    opp_line(g_sec, NULL, NULL, ln);
+    CHECK(strcmp(ln, "Single vs BUDDY and Friend") == 0, "two friends: A names, B plain");
+    put16(g_sec, 1268, 70); fixsum(g_sec);
+    opp_line(g_sec, "AAA", NULL, ln);
+    CHECK(strcmp(ln, "Single vs AAA and BUDDY") == 0, "friend as B takes the name when A is no friend");
+    put16(g_sec, 1268, 400); put16(g_sec, 1270, 1022); fixsum(g_sec);
+    opp_line(g_sec, NULL, NULL, ln);
+    CHECK(strcmp(ln, "Single vs Apprentice and Frontier Brain") == 0, "apprentice and brain words");
+    /* doubles / multi words and the widest line */
+    memcpy(g_sec, g_blob, G3_SECTOR_SIZE);
+    put32(g_sec, 1260, 0x0D); fixsum(g_sec);
+    opp_line(g_sec, NULL, NULL, ln);
+    CHECK(strncmp(ln, "Double vs ", 10) == 0, "double word");
+    put32(g_sec, 1260, 0x4C | (1u << 15)); put16(g_sec, 1268, 299); put16(g_sec, 1270, 298); fixsum(g_sec);
+    opp_line(g_sec, NULL, NULL, ln);
+    CHECK(strcmp(ln, "Multi vs Trainer #299 and Trainer #298") == 0, "multi word, widest line");
   }
 
   /* ---- Ruby fixture: must have NO record ---- */

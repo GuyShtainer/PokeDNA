@@ -110,4 +110,25 @@ int g3_record_sidecar(char* out, int cap, const G3RecordInfo* ri,
                       const uint8_t* save, const uint8_t* sb2, const uint8_t* sb1,
                       int game, uint16_t tid_public, const char* stamp);
 
+/* ---- Who the record was fought against (B561) ---------------------------------
+ * Pure helpers beside the scan; G3RecordInfo stays as it is. `sec4k` = the sector. */
+typedef enum { G3_OPP_TRAINER, G3_OPP_FRIEND, G3_OPP_APPRENTICE, G3_OPP_BRAIN, G3_OPP_LINK } G3OppKind;
+typedef struct {
+  G3OppKind kind;
+  uint16_t  number;      /* the stored opponent id (0 for a link player) */
+  char      name[8];     /* link player / friend name, "" when the record holds none */
+} G3RecordOpp;
+
+/* which: 0 = opponent A, 1 = opponent B. Returns false (out zeroed) when that opponent
+ * does not exist: A always exists; B only with battleFlags bit 15, or a link multi battle. */
+bool g3_record_opponent(const uint8_t* sec4k, const G3RecordInfo* ri, int which, G3RecordOpp* out);
+
+/* "Single vs LIZBETH", "Multi vs Trainer #299 and Trainer #298", "Link vs GUYA". The caller
+ * passes the two trainer names it found in the user's ROM (either may be NULL or ""). */
+void g3_record_opponent_line(const uint8_t* sec4k, const G3RecordInfo* ri,
+                             const char* trainer_a, const char* trainer_b, char out[56]);
+
+/* The party lanes of `side` that decode and hold a species, in order, into slots[]; returns how many. */
+int g3_record_team_slots(const uint8_t* sec4k, int side, uint8_t slots[6]);
+
 #endif /* GEN3_RECORD_H */
