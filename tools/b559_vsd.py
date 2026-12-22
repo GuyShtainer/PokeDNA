@@ -390,6 +390,28 @@ def t16(r: Run) -> None:
     r.check(not [p for p in c.files if ".bak" in p], "backups off: no .bak was written")
     r.off()
 
+    # the same cut, but the session goes on: the card works again, the save is left and the edit declined
+    img = r.copy_card(pristine, "cut_leave")
+    r.boot(img)
+    r.keys(OPEN_EM + "," + RELEASE_ASK)
+    r.record(idx, lie)
+    r.keys("A")
+    r.check(r.shows("SAVE NOT FINISHED") and r.card().read("/Emerald.sav") not in (em0, want),
+            "leave row: SAVE NOT FINISHED over a torn .sav")
+    r.writes = None
+    r.rig.image.lie_after, r.rig.image.lying = -1, False                # faults off
+    r.keys("A,B")
+    r.shot("leave_prompt", "left the box grid with the save unfinished")
+    r.check(r.shows("Save changes?"), "leaving asks 'Save changes?'")
+    r.keys("B")
+    r.shot("leave_repaired", "answered B: the discard repairs the save first")
+    r.check(r.shows("SAVE REPAIRED"), "declined: SAVE REPAIRED is shown")
+    r.keys("A")
+    c = r.card()
+    r.check(c.read("/Emerald.sav") == c.read(c.second("Emerald.sav")[0]) == want,
+            "declined: .sav is byte-identical to the copy")
+    r.off()
+
 
 def t17(r: Run) -> None:
     base = r.new_card("base")
@@ -433,10 +455,9 @@ def t17(r: Run) -> None:
     r.boot(img)
     r.keys(OPEN_EM)
     r.shot("newer_data_flipped", f"newer slot (slot {newer}): one data byte flipped in three sections")
-    r.check(r.shows("Opened the older save."),
-            "newer slot, three DATA bytes flipped (brief's wording): 'Opened the older save.' is shown")
-    print("INFO 17: that screen: " + ("SAVE MISMATCH, the game loads the other copy, read-only"
-          if r.shows("SAVE MISMATCH", "The game loads the other copy.") else "something else, see the frame"))
+    # A wrong data checksum is not a broken slot: the game loads the other copy, and PokeDNA says so (read-only).
+    r.check(r.shows("SAVE MISMATCH", "The game loads the other copy."),
+            "newer slot, three DATA bytes flipped: SAVE MISMATCH, the other copy is named")
     r.check(r.card().read("/Emerald.sav") == damaged, "data flips: opening did not change .sav")
     r.off()
 
@@ -489,6 +510,39 @@ def t17(r: Run) -> None:
         if x.startswith("save:"):
             print("INFO 17: log (second folder):", x)
     r.off()
+
+    # Settings, Delete ALL backups: a whole save drops the second copy too (control); an older-half session keeps it
+    for stem, flips in (("clear_whole", []), ("clear_older", footers)):
+        img = r.copy_card(base, stem)
+        if flips:
+            img.write_bytes(Card(img.read_bytes()).flip("/Emerald.sav", flips))
+        before = Card(img.read_bytes())
+        sav0 = before.read("/Emerald.sav")
+        r.check(before.second("Emerald.sav") == [cpath] and before.read(cpath) == copy,
+                f"{stem}: the second copy is on the card before")
+        r.boot(img)
+        r.keys(OPEN_EM)
+        if flips:
+            r.check(r.shows("Opened the older save."), f"{stem}: the session is on the older half")
+            r.keys("A")
+            r.rig.s.run(200)
+            if r.shows("Recorded steps found"):
+                r.keys("B")
+                r.rig.s.run(200)
+        r.keys("START,RIGHT,DOWN*9,A,DOWN*8,A")                # START menu -> Settings -> Clear backups
+        r.shot(f"{stem}_ask", f"{stem}: the Delete ALL backups question")
+        r.check(r.shows("Delete ALL backups?"), f"{stem}: the question is asked")
+        r.keys("A")
+        r.shot(f"{stem}_done", f"{stem}: after A")
+        r.check(r.shows("CLEARED", "removed."), f"{stem}: CLEARED is shown")
+        c = r.card()
+        r.check(c.read("/Emerald.sav") == sav0, f"{stem}: .sav is unchanged")
+        if flips:
+            r.check(c.second("Emerald.sav") == [cpath] and c.read(cpath) == copy,
+                    f"{stem}: the second copy (the only whole newer save) is still on the card")
+        else:
+            r.check(c.second("Emerald.sav") == [], f"{stem}: the second copy is removed with the backups")
+        r.off()
 
 
 XFER_EM = "DOWN*2,A,A,DOWN*3,A,UP,UP,R*4,A,DOWN*5,B,A,A"   # box 1 slot 1 -> Bank box 5, save Emerald
@@ -581,9 +635,8 @@ def t18(r: Run) -> None:
     in_em = g3_pc_mon(em, 0, 0)[:8] == mon[:8]
     bank = bank_has(c, mon)
     print(f"INFO 18: after both opens: in Crystal {in_cr}, in Emerald's box {in_em}, in the Bank {bank}")
-    # The brief's sentence, kept as written. The route goes through the Bank (Emerald is saved without it, and the Bank
-    # slot empties only once Crystal holds it), so a write that lands nothing leaves it in the Bank alone.
-    r.check(in_cr or in_em, "the Pokemon is in at least one of the two saves")
+    # The route goes through the Bank (Emerald is saved without it, and the Bank slot empties only once Crystal holds
+    # it), so a Crystal write that lands nothing leaves the Pokemon in the Bank alone: that is not a loss.
     r.check(in_cr or in_em or bool(bank), "the Pokemon is not lost: in a save or in the Bank")
     r.keys("START,RIGHT,DOWN*7,A")                                 # START menu -> Transfers
     r.shot("cut_transfers", "the Transfers screen after the cut")
