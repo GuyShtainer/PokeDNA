@@ -648,7 +648,8 @@ def k_open_row(env, rig, tag: str) -> int:
     rig.key("A", 300)
     rig.quiet(idle=400, cap=1500000)
     env.shot(rig, f"{tag}_list", f"{tag}: Transfers list before any choice, the stale row says '{STALE_TXT}'", claim=[STALE_TXT])
-    hit = row_hit(rig, STALE_TXT)
+    hits = gb_claims.find(rig.s.screen.to_pil().convert("RGB"), STALE_TXT, proportional=True)
+    hit = hits[0] if hits else None
     idx = round((hit[1] - 18) / 13) if hit else -1
     print(f"  {tag}: '{STALE_TXT}' at y={hit[1] if hit else None} -> row index {idx}")
     return idx
@@ -669,7 +670,9 @@ def k_rekey_buttons(env, rig, tag: str, idx: int, expect_fail: bool) -> None:
     rig.key("A", 300)
     rig.quiet(idle=400, cap=3000000)                   # apply, then the re-walk
     if expect_fail:
-        env.shot(rig, f"{tag}_after_apply", f"{tag}: the apply ended", claim=[FAILED_TXT, "1 of 1 failed"])
+        env.shot(rig, f"{tag}_refused", f"{tag}: first notice, app_xfer_pid_rekey refused the move", claim=["LINK NOT UPDATED", "old sidecar link was kept"])
+        rig.key("A", 300); rig.quiet(idle=400, cap=3000000)
+        env.shot(rig, f"{tag}_after_apply", f"{tag}: second notice, the apply's summary", claim=[FAILED_TXT, "1 of 1 failed"])
     else:
         env.shot(rig, f"{tag}_after_apply", f"{tag}: the apply ended", absent=[FAILED_TXT, "failed"])
 
@@ -770,9 +773,9 @@ def scn_k3(env: "b.Env", args) -> None:
     if idx < 0:
         return
     k_rekey_buttons(env, rig, "k3", idx, expect_fail=True)
-    save_state(rig, "k3-rekey-refused", "Fresh Emerald boot, TRANSFERS: RE-KEY onto a key that has only more/<K'>.01.pds was refused; the 'SOME NOT APPLIED / 1 of 1 failed' notice is on screen",
+    save_state(rig, "k3-rekey-refused", "Fresh Emerald boot, TRANSFERS: RE-KEY onto a key that has only more/<K'>.01.pds was refused; the 'SOME NOT APPLIED / 1 of 1 failed' notice is on screen (after the 'LINK NOT UPDATED' one)",
                "fixtures: fill K 8 + stale K 01 (K = " + KA + ") plus fill K' 9 with the primary K'.pds removed (K' = the PC box 1 slot 1 mon's own key), config anim=0; "
-               "vehicle, B, START, DOWN x18, A, DOWN to the 'not linked' row, A, A, START, A", env.fused)
+               "vehicle, B, START, DOWN x18, A, DOWN x8 to the 'not linked' row, A, A, START, A, A", env.fused)
     log = k_log(env, n0)
     rig.s.vsd_flush()
     snap1 = card_snapshot(img)
