@@ -65,10 +65,6 @@ static bool in_line_old(uint16_t dex) {
   }
   return false;
 }
-static bool is_placed(uint16_t d) {
-  return d == 144 || d == 145 || d == 146 || d == 150 || d == 243 || d == 244 || d == 245 ||
-         d == 249 || d == 250;
-}
 static uint8_t gen_max_move(const GbEditMon* e) { return gb_max_move(e->gen); }
 
 /* ---- rules ---- */
@@ -173,7 +169,7 @@ static void r8_floor(Ctx* c) {
   if (c->trade || c->dex == DEX_MEW || c->dex == DEX_CELEBI) return;
   fl = gbl_floor(c->dex);
   if (fl == 0 || c->level >= fl) return;
-  if (is_placed(c->dex)) {
+  if (gb_legality_placed(c->dex)) {
     addf(c->R, PK2_CAT_MET, PK2_INFO, "Level %d is below %d, the lowest found", 0, c->level, fl);
     c->unk_r8 = true;
   } else {
@@ -190,7 +186,7 @@ static void pick_origin(Ctx* c) {
   else if (c->trade) set_origin(R, PK2_ORG_TRADE, "In-game trade");
   else if (c->e->has_caught && c->e->gen == GB_GEN2 && gb_get_caught_level(c->e) == 1 && gbl_can_breed(c->dex))
     set_origin(R, PK2_ORG_HATCHED, "Hatched from an egg");
-  else if (is_placed(c->dex)) set_origin(R, PK2_ORG_PLACED, "Special battle");
+  else if (gb_legality_placed(c->dex)) set_origin(R, PK2_ORG_PLACED, "Special battle");
   else set_origin(R, PK2_ORG_WILD, "Caught, bred or given in the games");
 }
 

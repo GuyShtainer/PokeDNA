@@ -1,7 +1,7 @@
 /* Host test for the "Where is it from?" pick list (source/origin_pick.c) and the box-sweep order
  * (source/legality_sweep.c), B560 A2 tests T6 and T7. Pure C: no saves needed.
  *
- *   cc -std=c11 -DPDNA_HOST_TEST -DPDNA_DELTA -I source tests/host_origin_pick_test.c \
+ *   cc -std=c11 -DPDNA_HOST_TEST -DPDNA_DELTA -I source -I tests tests/host_origin_pick_test.c \
  *      source/origin_pick.c source/legality_sweep.c source/gen3_legality2.c source/gen3_legality_avail.c \
  *      source/gen3_places.c source/evolutions.c source/encounters.c source/statics.c source/bank_cell.c \
  *      source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c \
@@ -10,7 +10,7 @@
  *      source/gb_new_mon.c source/status_cond.c source/gb_editor.c source/gb_item_names.c \
  *      source/gb_session.c source/rom_gblearn.c source/rom_gbbase.c source/rom_gbsprite.c \
  *      source/gb_sprite_codec.c source/ui_font.c source/gb_sidecar.c source/xfer_rec.c \
- *      source/item_map_g2g3.c \
+ *      source/item_map_g2g3.c source/gb_legality.c source/gb_legal_gen.c tests/gen12_fixture.c \
  *      -o /tmp/hop && /tmp/hop
  *
  * T6  the sweep sorts ILLEGAL, QUESTIONABLE, CANNOT TELL (by pk2_grade_rank, never the raw value,
@@ -18,7 +18,9 @@
  * T7  a pick never proves or accuses: every origin x every option id, offered or not.
  *     Offered: the list is the one of plan section 2.1, the result's grade is the report's grade
  *     (CANNOT TELL), the check line is the plan's, and neither the record nor the report changed
- *     by one byte. Not offered: refused. */
+ *     by one byte. Not offered: refused.
+ * T8  (B562) the same for a Game Boy Pokemon: records built by the fixture, judged by the real
+ *     gb_legality_check, the four grey cases x every id, and the check lines of plan section 2. */
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -34,6 +36,11 @@ const PkTradeRow* pk_trade_at(int i) { return i == 0 ? &s_stub : 0; }
 #include "origin_pick.h"
 #include "legality_sweep.h"
 #include "bank_cell.h"
+#include "gb_legality.h"
+#include "gb_legal_tbl.h"
+#include "gen1_save.h"
+#include "gen2_save.h"
+#include "gen12_fixture.h"
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c, msg) do { g_checks++; if (!(c)) { printf("  !! FAIL: %s\n", msg); g_fail++; } } while (0)
@@ -186,9 +193,12 @@ static void t7(void) {
   }
   { OriginPick pk; Pk2Report R = mkrep(PK2_ORG_UNKNOWN, PK2_CANNOT_TELL);
     CHECK(!origin_pick_check(&m, &R, OP_DONT_KNOW, &pk), "T7: I don't know clears and checks nothing"); }
-  /* ids 20 and up stay free for the Game Boy checker */
-  for (int id = OP_GB_FIRST; id < 256; id++)
-    CHECK(origin_pick_word((uint8_t)id) == NULL, "T7: ids 20 and up are not used here");
+  /* ids 20..22 are the Game Boy options (T8 offers them); nothing above has a word */
+  CHECK(same(origin_pick_word(OP_GB_STADIUM), "Pokemon Stadium") && same(origin_pick_word(OP_GB_GLITCH), "Glitch in the game") &&
+        same(origin_pick_word(OP_GB_VC), "Virtual Console"), "T7: the three Game Boy words");
+  CHECK(OP_GB_STADIUM == 20 && OP_GB_GLITCH == 21 && OP_GB_VC == 22, "T7: the Game Boy ids are stable");
+  for (int id = OP_GB_VC + 1; id < 256; id++)
+    CHECK(origin_pick_word((uint8_t)id) == NULL, "T7: no word above the Game Boy ids");
   /* sub text */
   { Pk2Report R = mkrep(PK2_ORG_NONE, PK2_CANNOT_TELL);
     CHECK(same(origin_sub_text(&R), "PokeDNA does not know this origin"), "T7: NONE has a line");
@@ -217,11 +227,142 @@ static void t6b(void) {
   CHECK(!bc_is_native(cell), "T6b: a damaged native cell (ident32 wrong) is not native");
 }
 
+/* ---- T8: Game Boy (B562) ---- */
+enum { G_RBY, G_GS, G_CRYSTAL };
+static uint8_t g_img[GBF_MAX_BYTES];
+
+/* One Pokemon of the fixture's own list, overwritten: species, level, two moves, OT id, plain DVs. */
+static void mk(GbEditMon* e, int game, uint16_t dex, uint8_t level, uint8_t m0, uint8_t m1, uint16_t otid) {
+  static const GbGen1Base base = { {50, 50, 50, 50, 50}, 0, 0 };
+  static const GbfGame gm[3] = { GBF_RBY, GBF_GS, GBF_CRYSTAL };
+  static const uint8_t ot[GB_NAME_BYTES] = { 0x99, 0x90, 0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x50, 0x50 };
+  uint32_t n = gbf_build(gm[game], g_img, 0);
+  int ok = 0;
+  if (game == G_RBY) {
+    Gen1Save s;
+    ok = gen1_open(g_img, n, &s) == GEN1_OK &&
+         gb_load(e, GB_GEN1, g_img + gen1_list_offset(&s, gbf_current_box(gm[game])), gbf_current_box(gm[game]), 0);
+  } else {
+    G2Save sv; G2Header hd;
+    ok = g2_detect(g_img, n, &sv) && g2_read_header(g_img, &sv, &hd) &&
+         gb_load(e, GB_GEN2, g_img + g2_list_offset(&sv, hd.current_box, hd.current_box), hd.current_box, 0);
+  }
+  CHECK(ok, "T8: fixture loads");
+  e->has_caught = (game == G_CRYSTAL);
+  if (e->gen == GB_GEN2) { ok = gb_set_egg(e, false) && gb_set_held_item(e, 0); e->rec[0x1D] = 0; e->rec[0x1E] = 0; CHECK(ok, "T8: no egg, no item"); }
+  ok = gb_set_species(e, dex, e->gen == GB_GEN1 ? &base : NULL) && gb_set_level(e, level) &&
+       gb_set_move(e, 0, m0) && gb_set_move(e, 1, m1) && gb_set_move(e, 2, 0) && gb_set_move(e, 3, 0) &&
+       gb_set_dv(e, GB_ATK, 9) && gb_set_dv(e, GB_DEF, 8) && gb_set_dv(e, GB_SPE, 7) && gb_set_dv(e, GB_SPC, 6);
+  gb_set_otid(e, otid);
+  gb_set_otname_raw(e, ot);
+  if (e->gen == GB_GEN1) ok = ok && gb_set_gen1_catch_rate(e, 0);
+  if (game == G_CRYSTAL) ok = ok && gb_set_caught(e, 2, level < 10 ? level : 10, 5, 0);
+  CHECK(ok, "T8: record built");
+}
+
+/* The line of each offered option, in list order; the list is these ids then "I don't know". */
+typedef struct { uint8_t id; const char* line; } GbOpt;
+#define NOLIST "No event list yet. Nothing to compare."
+
+static void grey(const char* name, const GbEditMon* e, const GbOpt* w, int nw) {
+  Pk2Report R;
+  gb_legality_check(e, &R);
+  CHECK(R.grade == PK2_CANNOT_TELL, name);
+  const GbEditMon e0 = *e; const Pk2Report R0 = R;
+  uint8_t ids[OP_MAX_LIST];
+  int n = origin_pick_list_gb(e, &R, ids);
+  CHECK(n == nw + 1, name);
+  if (n != nw + 1) { printf("     %s: %d options\n", name, n); return; }
+  for (int i = 0; i < nw; i++) CHECK(ids[i] == w[i].id, name);
+  CHECK(ids[nw] == OP_DONT_KNOW, name);
+  for (int id = 0; id < 256; id++) {
+    OriginPick pk;
+    const char* line = NULL;
+    for (int i = 0; i < nw; i++) if (w[i].id == id) line = w[i].line;
+    memset(&pk, 0x5A, sizeof pk);
+    int ok = origin_pick_check_gb(e, &R, (uint8_t)id, &pk);
+    CHECK(ok == (line != NULL), name);
+    if (ok) {
+      CHECK(pk.grade == R0.grade, "T8: a pick never changes the grade");
+      CHECK(same(pk.line, line), name);
+      if (!same(pk.line, line)) printf("     %s id %d: got \"%s\"\n", name, id, pk.line);
+      char say[OP_SAY_LEN];
+      snprintf(say, sizeof say, "You say: %s (not proven)", origin_pick_word((uint8_t)id));
+      CHECK(same(pk.say, say), "T8: the 'You say' row");
+    } else {
+      CHECK(pk.line == NULL && pk.say[0] == 0 && pk.grade == 0, "T8: a refused pick leaves nothing to show");
+    }
+  }
+  CHECK(memcmp(e, &e0, sizeof e0) == 0, "T8: the record is byte for byte unchanged");
+  CHECK(memcmp(&R, &R0, sizeof R) == 0, "T8: the report is byte for byte unchanged");
+}
+
+static void no_list(const char* name, const GbEditMon* e, const Pk2Report* R) {
+  uint8_t ids[OP_MAX_LIST];
+  CHECK(origin_pick_list_gb(e, R, ids) == 0, name);
+  for (int id = 0; id < 256; id++) {
+    OriginPick pk;
+    CHECK(!origin_pick_check_gb(e, R, (uint8_t)id, &pk) && pk.line == NULL && pk.say[0] == 0, name);
+  }
+}
+
+static void t8(void) {
+  printf("T8 Game Boy picks\n");
+  GbEditMon e;
+  const GbOpt mew_vc[]  = { {OP_OFFICIAL_EVENT, NOLIST}, {OP_GB_GLITCH, "Fits: a known trick makes this one."},
+                            {OP_GB_VC, "Fits: OT id 22796."} };
+  const GbOpt mew_not[] = { {OP_OFFICIAL_EVENT, NOLIST}, {OP_GB_GLITCH, "Fits: a known trick makes this one."},
+                            {OP_GB_VC, "Does not fit: that one has OT id 22796."} };
+  mk(&e, G_GS, 151, 5, 1, 0, 22796);      grey("T8: Gold Mew, OT id 22796", &e, mew_vc, 3);
+  mk(&e, G_GS, 151, 5, 1, 0, 22797);      grey("T8: Gold Mew, another OT id", &e, mew_not, 3);
+  mk(&e, G_RBY, 151, 5, 1, 0, 22796);     grey("T8: Red Mew, OT id 22796", &e, mew_vc, 3);
+
+  const GbOpt cel29[] = { {OP_OFFICIAL_EVENT, NOLIST}, {OP_GB_VC, "Does not fit: it starts at level 30."} };
+  const GbOpt cel30[] = { {OP_OFFICIAL_EVENT, NOLIST}, {OP_GB_VC, "Fits: level 30 or more, as in Crystal."} };
+  mk(&e, G_CRYSTAL, 251, 29, 33, 0, 12345); grey("T8: Celebi L29", &e, cel29, 2);
+  mk(&e, G_CRYSTAL, 251, 30, 33, 0, 12345); grey("T8: Celebi L30", &e, cel30, 2);
+
+  const GbOpt gift[] = { {OP_GB_STADIUM, "Fits: a known Stadium gift."}, {OP_OFFICIAL_EVENT, NOLIST} };
+  const GbOpt nope[] = { {OP_GB_STADIUM, "Not a Stadium gift PokeDNA knows."}, {OP_OFFICIAL_EVENT, NOLIST} };
+  CHECK(!gbl_can_learn(152, 126) && !gbl_can_learn(152, 57) && !gbl_can_learn(25, 57), "T8 premise: foreign moves");
+  mk(&e, G_GS, 152, 10, 33, 126, 2000);   grey("T8: one move, OT id 2000", &e, gift, 2);
+  mk(&e, G_GS, 152, 10, 33, 126, 2001);   grey("T8: one move, OT id 2001", &e, gift, 2);
+  mk(&e, G_GS, 152, 10, 33, 126, 1999);   grey("T8: one move, OT id 1999", &e, nope, 2);
+  mk(&e, G_GS, 152, 10, 33, 126, 2002);   grey("T8: one move, OT id 2002", &e, nope, 2);
+  mk(&e, G_RBY, 25, 5, 84, 57, 12345);    grey("T8: Surf on Pikachu, another OT id", &e, gift, 2);
+  mk(&e, G_RBY, 26, 20, 84, 57, 12345);   grey("T8: Surf on Raichu, another OT id", &e, gift, 2);
+  mk(&e, G_GS, 152, 10, 33, 57, 12345);   grey("T8: Surf on Chikorita is no gift", &e, nope, 2);
+
+  const GbOpt low[] = { {OP_OFFICIAL_EVENT, NOLIST} };
+  mk(&e, G_GS, 249, 5, 177, 0, 12345);    grey("T8: Lugia L5", &e, low, 1);
+  CHECK(!gbl_can_learn(249, 33), "T8 premise: Lugia does not learn Tackle");
+  mk(&e, G_GS, 249, 5, 177, 33, 2000);    grey("T8: Lugia L5 with a foreign move: the low-level list", &e, low, 1);
+  mk(&e, G_GS, 249, 40, 177, 33, 2000);   grey("T8: Lugia L40 with a foreign move: the one-move list", &e, gift, 2);
+
+  /* no list: every other grade, from real reports and from a grey report with its grade changed */
+  Pk2Report R;
+  mk(&e, G_GS, 16, 10, 16, 0, 12345);     gb_legality_check(&e, &R);
+  CHECK(R.grade == PK2_LEGAL, "T8 premise: LEGAL");                     no_list("T8: LEGAL has no list", &e, &R);
+  mk(&e, G_GS, 152, 10, 126, 56, 12345);  gb_legality_check(&e, &R);
+  CHECK(R.grade == PK2_QUESTIONABLE, "T8 premise: QUESTIONABLE");       no_list("T8: QUESTIONABLE has no list", &e, &R);
+  mk(&e, G_GS, 151, 20, 1, 0, 22796);     e.rec[0x1F] = 10;             gb_legality_check(&e, &R);
+  CHECK(R.grade == PK2_ILLEGAL && R.origin == PK2_ORG_EVENT, "T8 premise: an ILLEGAL Mew");
+  no_list("T8: ILLEGAL has no list", &e, &R);
+  mk(&e, G_GS, 151, 5, 1, 0, 22796);
+  static const uint8_t grades[] = { PK2_LEGAL, PK2_QUESTIONABLE, PK2_ILLEGAL };
+  for (unsigned g = 0; g < sizeof grades; g++) {
+    gb_legality_check(&e, &R); R.grade = grades[g];                     no_list("T8: only CANNOT TELL has a list", &e, &R);
+  }
+  gb_legality_check(&e, &R); R.origin = PK2_ORG_NONE; R.hooks_absent = PK2_HOOK_MOVES;
+  no_list("T8: a missing table has no list", &e, &R);
+}
+
 int main(void) {
   t6();
   t6b();
   t7();
   t_trade_line();
+  t8();
   printf("host_origin_pick_test: %d checks, %d failures\n", g_checks, g_fail);
   printf(g_fail ? "host_origin_pick_test: FAILED\n" : "host_origin_pick_test: ALL PASS\n");
   return g_fail != 0;
