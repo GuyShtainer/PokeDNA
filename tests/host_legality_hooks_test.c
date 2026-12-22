@@ -906,6 +906,8 @@ static void t1_report(void) {
   CHECK(g_real_latias_bad == 0, "T5 rows 7-8: a real Southern Island Latias/Latios is never accused");
 }
 
+static int srcs_of(uint16_t sp, uint16_t mv) { return pk2_line_sources(sp, mv); }
+
 static void b560_a1(void) {
   Fix x;
   Pk2Report R;
@@ -1072,6 +1074,77 @@ static void b560_b2(void) {
   want_like(&R, "needs L7", PK2_INVALID, PK2_CAT_MOVES, "T9: Ruby SURSKIT QUICK ATTACK met on R101 (no outbreak there) is still judged");
 }
 
+/* ---- (I) B560 fix: real records the checker used to accuse ------------------ */
+static void four_moves(Fix* x, uint16_t first) {
+  em_set_move(&x->e, 0, first);
+  for (int i = 1; i < 4; i++) em_set_move(&x->e, i, 0);
+}
+static void b560_fix(void) {
+  Fix x; Pk2Report R;
+  printf("\n-- (I) B560 fix: real Pokemon are not accused --\n");
+
+  /* Shedinja keeps what Ninjask learned */
+  fix_new(&x, 303, 30); four_moves(&x, 14);                  /* SWORDS DANCE */
+  R = fix_check(&x);
+  want_no_row(&R, "SWORDS DANCE", "Shedinja L30 with Swords Dance");
+  fix_new(&x, 303, 30); four_moves(&x, MV_POUND);
+  R = fix_check(&x);
+  want_like(&R, "POUND: no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "control: Shedinja with Pound");
+  fix_new(&x, 303, 20); four_moves(&x, 97);                  /* AGILITY */
+  R = fix_check(&x);
+  want_like(&R, "needs L38", PK2_INVALID, PK2_CAT_MOVES, "control: Shedinja L20 with Agility");
+
+  /* the three moves only an XD tutor teaches: a wild FireRed Pidgey grown into Pidgeot */
+  static const uint16_t xd[3] = {143 /* SKY ATTACK */, 120 /* SELFDESTRUCT */, 171 /* NIGHTMARE */};
+  for (int i = 0; i < 4; i++) {
+    uint16_t mv = i < 3 ? xd[i] : MV_POUND;
+    fix_new(&x, 18, 40); em_set_metgame(&x.e, 4); em_set_metloc(&x.e, MAPSEC_R1); em_set_metlevel(&x.e, 3);
+    four_moves(&x, mv);
+    R = fix_check(&x);
+    if (i == 3) {
+      want_like(&R, "no way to learn it", PK2_SUSPECT, PK2_CAT_MOVES, "control: FireRed Pidgeot with Pound");
+    } else if (!srcs_of(18, mv)) {
+      want_like(&R, "only taught in XD", PK2_INFO, PK2_CAT_MOVES, "FireRed Pidgeot with an XD tutor move");
+      CHECK(R.n == 1 && R.grade == PK2_CANNOT_TELL, "XD tutor move: one info row, CANNOT TELL");
+      if (R.n != 1) dump(&R);
+    }
+  }
+  CHECK(!srcs_of(18, 143) && !srcs_of(18, 120), "fixture: no GBA source teaches Pidgeot Sky Attack or Selfdestruct");
+
+  /* Channel Jirachi: met level 0 at 0xFF, no event bit */
+  fix_new(&x, 409, 5); em_set_metgame(&x.e, 2); em_set_metloc(&x.e, METLOC_FATEFUL); em_set_metlevel(&x.e, 0);
+  R = fix_check(&x);
+  want_no_row(&R, "cannot breed", "Ruby Jirachi met level 0 at 0xFF");
+  CHECK(R.grade == PK2_CANNOT_TELL, "Ruby Jirachi met 0xFF: CANNOT TELL");
+  if (R.grade != PK2_CANNOT_TELL) dump(&R);
+  fix_new(&x, 132, 5); em_set_metloc(&x.e, MAPSEC_R102); em_set_metlevel(&x.e, 0); four_moves(&x, 144);
+  R = fix_check(&x);
+  want_like(&R, "Hatched, but it cannot breed.", PK2_SUSPECT, PK2_CAT_EGG, "control: a hatched Ditto");
+
+  /* the event bit alone also marks a gift at level 0 */
+  fix_new(&x, 409, 5); em_set_metgame(&x.e, 2); em_set_metloc(&x.e, MAPSEC_R102); em_set_metlevel(&x.e, 0);
+  x.e.sub[3][11] = 0x80;                                     /* ribbons bit 31 = the event bit */
+  R = fix_check(&x);
+  want_no_row(&R, "cannot breed", "Jirachi with the event bit, met level 0 on a route");
+
+  /* Mew at the fateful place without the event bit */
+  fix_new(&x, 151, 30); em_set_metloc(&x.e, METLOC_FATEFUL);
+  R = fix_check(&x);
+  CHECK(R.grade == PK2_CANNOT_TELL, "Mew met 0xFF without the event bit: CANNOT TELL");
+  if (R.grade != PK2_CANNOT_TELL) dump(&R);
+  fix_new(&x, 151, 30); em_set_metloc(&x.e, MAPSEC_R102);
+  R = fix_check(&x);
+  want_like(&R, "Mew/Deoxys lacks the event flag", PK2_SUSPECT, PK2_CAT_FLAGS, "control: Mew on a route without it");
+
+  /* Kecleon on Route 119 at a level the grass does not give: it has a script row */
+  fix_new(&x, SP_KECLEON, 27); em_set_metgame(&x.e, 3); em_set_metloc(&x.e, 0x22); em_set_metlevel(&x.e, 27);
+  four_moves(&x, 39);                                        /* TAIL WHIP */
+  R = fix_check(&x);
+  want_no_row(&R, "Met at L", "Emerald Kecleon met L27 on Route 119");
+  CHECK(R.grade == PK2_CANNOT_TELL, "Emerald Kecleon met L27 on Route 119: CANNOT TELL");
+  if (R.grade != PK2_CANNOT_TELL) dump(&R);
+}
+
 /* ---- (A) the pre-evolution table ------------------------------------------- */
 static void preevo_table(void) {
   int links = 0;
@@ -1236,6 +1309,7 @@ int main(int argc, char** argv) {
   printf("\n-- (G) B560 A1: verdict and origin --\n");
   b560_a1();
   b560_b2();
+  b560_fix();
 
   printf("\n-- (D) negative tests --\n");
   negatives();

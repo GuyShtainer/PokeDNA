@@ -30,7 +30,7 @@ WHY THIS TABLE EXISTS
 
 WHAT IS READ, AND HOW IT IS FOUND
   Two script-engine commands, whose byte layout is fixed by the macros in
-  `daycare map/pokeemerald/asm/macros/event.inc`:
+  `assets/upstream/pokeemerald/asm/macros/event.inc`:
 
       setwildbattle  (opcode 0xB6, 6 bytes)   B6 <u16 species> <u8 level> <u16 item>
       givemon        (opcode 0x79, 15 bytes)  79 <u16 species> <u8 level> <u16 item>
@@ -86,6 +86,8 @@ WHAT THE TABLE NOW CARRIES BESIDE THE TWO COMMANDS (slice B1 of the legitimacy c
   Hoenn ROM) are found by shape, never by address; the same five rows in Ruby and
   Sapphire are stored once.
   Placement counts are checked per game against EXPECT; any difference stops the run.
+  Before anything is read, a dump whose SHA-1 is not the retail one (tools/retail_roms.py)
+  stops the run.
 
 WHAT THIS TABLE DELIBERATELY DOES NOT CLAIM
   - COMPLETENESS OVER EVERY ACQUISITION ROUTE. Anything that is neither a script
@@ -97,6 +99,7 @@ source/encounters.c / source/learnsets2.c). The API it implements is the COMMITT
 source/statics.h.
 """
 import pdna_paths  # noqa: E402
+import retail_roms  # noqa: E402
 import argparse
 import os
 import re
@@ -105,7 +108,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_ROMS = str(pdna_paths.roms_dir())
-DEFAULT_DECOMP = os.path.join(ROOT, "daycare map", "pokeemerald")
+DEFAULT_DECOMP = str(pdna_paths.main_checkout() / "assets" / "upstream" / "pokeemerald")
 OUT = os.path.join(ROOT, "source", "statics.c")
 
 ROM_BASE = 0x08000000
@@ -770,6 +773,12 @@ def main():
 
     if not args.from_rom:
         ap.error("--from-rom is required: the cartridge is the source; see the docstring")
+
+    bad = retail_roms.wrong_dumps(args.roms)
+    if bad:
+        for line in bad:
+            print("  " + line + " -> refusing to write")
+        return 1
 
     names = species_names()
     tables, stats, missing, all_hits, outbreak_rows = {}, {}, [], {}, {}

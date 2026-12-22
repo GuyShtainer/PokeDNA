@@ -17,6 +17,11 @@
 
 /* Internal species ids that get their own rule. NOT National Dex numbers: the
  * Hoenn-ordered internal index is what a record stores (gen3_mon.h:20). */
+#define SP_NINJASK 302
+#define SP_SHEDINJA 303
+#define MV_SELFDESTRUCT 120
+#define MV_SKY_ATTACK 143
+#define MV_NIGHTMARE 171
 #define SP_SMEARGLE  235   /* Sketch copies ANY move — no move check can apply     */
 #define SP_LATIAS    407   /* the two RSE roamers, whose IVs are truncated in the  */
 #define SP_LATIOS    408   /* save by the roamer glitch (gen3_pidiv.h:122-132)     */
@@ -155,9 +160,16 @@ bool pk2_moves_data_ok(void) {
   return (any & LG2_SRC_ALL) == LG2_SRC_ALL;
 }
 
+/* Shedinja appears as a copy of the Pokemon that just became Ninjask, so it keeps Ninjask's moves. */
+static int move_line_of(uint16_t species, uint16_t* line) {
+  int n = line_of(species, line);
+  if (species == SP_SHEDINJA && n < CHAIN_MAX) line[n++] = SP_NINJASK;
+  return n;
+}
+
 int pk2_line_min_levelup(uint16_t species, uint16_t move) {
   uint16_t line[CHAIN_MAX];
-  int n = line_of(species, line), best = -1;
+  int n = move_line_of(species, line), best = -1;
   for (int i = 0; i < n; i++)
     for (int g = 0; g < 3; g++) {
       int L = lg2_min_levelup_level((PkGame)g, line[i], move);
@@ -168,7 +180,7 @@ int pk2_line_min_levelup(uint16_t species, uint16_t move) {
 
 uint8_t pk2_line_sources(uint16_t species, uint16_t move) {
   uint16_t line[CHAIN_MAX];
-  int n = line_of(species, line);
+  int n = move_line_of(species, line);
   uint8_t srcs = 0;
   for (int i = 0; i < n; i++)
     for (int g = 0; g < 3; g++) {
@@ -242,6 +254,14 @@ void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
         fmt_s(&fb, ": may be an event egg move");
         pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
         pk2_set_origin(R, PK2_ORG_EVENT_EGG, "May be from an event egg");
+        continue;
+      }
+      /* These three moves come only from an XD move tutor, which no GBA table holds: an XD
+       * visit cannot be checked, so the row is INFO and the origin grey (CANNOT TELL). */
+      if (mv == MV_SKY_ATTACK || mv == MV_SELFDESTRUCT || mv == MV_NIGHTMARE) {
+        fmt_s(&fb, ": only taught in XD");
+        pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
+        pk2_set_origin(R, PK2_ORG_GC, "Has an XD tutor move: not checked");
         continue;
       }
       fmt_s(&fb, ": no way to learn it");

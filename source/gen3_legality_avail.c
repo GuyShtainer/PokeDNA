@@ -117,6 +117,7 @@ static bool av_any_evidence(uint16_t sp) {
 static void av_hatched(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
   if (!f->is_hatched) return;   /* Colosseum/XD (metGame 15) falls to the 1..5 range test below */
   if (m->metGame < AV_GAME_FIRST || m->metGame > AV_GAME_LAST) return;
+  if (f->fateful || m->metLocation == 0xFF) return;   /* a gift or event at level 0 */
   /* Ditto is in egg group Ditto, not Undiscovered, yet no egg ever holds one: breeding it makes
    * the other parent's species. */
   if (pk_national_no(m->species) == AV_NAT_DITTO || av_family_undisc(av_base(m->species)))

@@ -1,9 +1,16 @@
 /* Host test for the "Where is it from?" pick list (source/origin_pick.c) and the box-sweep order
  * (source/legality_sweep.c), B560 A2 tests T6 and T7. Pure C: no saves needed.
  *
- *   cc -std=c11 -DPDNA_HOST_TEST -DPDNA_DELTA -I source tests/host_origin_pick_test.c source/origin_pick.c \
- *      source/legality_sweep.c source/gen3_legality2.c source/gen3_legality_avail.c source/gen3_places.c \
- *      source/evolutions.c source/encounters.c source/statics.c  <the rest of host_bankcell_test.c's link list> \
+ *   cc -std=c11 -DPDNA_HOST_TEST -DPDNA_DELTA -I source tests/host_origin_pick_test.c \
+ *      source/origin_pick.c source/legality_sweep.c source/gen3_legality2.c source/gen3_legality_avail.c \
+ *      source/gen3_places.c source/evolutions.c source/encounters.c source/statics.c source/bank_cell.c \
+ *      source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c \
+ *      source/gen3_save.c source/gen3_box.c source/gen3_mon.c source/gen3_edit.c source/gen3_daycare.c \
+ *      source/gen3_clip.c source/gen12_convert.c source/data_tables.c source/bank_plant.c \
+ *      source/gb_new_mon.c source/status_cond.c source/gb_editor.c source/gb_item_names.c \
+ *      source/gb_session.c source/rom_gblearn.c source/rom_gbbase.c source/rom_gbsprite.c \
+ *      source/gb_sprite_codec.c source/ui_font.c source/gb_sidecar.c source/xfer_rec.c \
+ *      source/item_map_g2g3.c \
  *      -o /tmp/hop && /tmp/hop
  *
  * T6  the sweep sorts ILLEGAL, QUESTIONABLE, CANNOT TELL (by pk2_grade_rank, never the raw value,

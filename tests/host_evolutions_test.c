@@ -218,9 +218,12 @@ static void part_b_floor(void) {
       const PkEvoLink* e = pk_evo_row(i);
       /* A level method drags the child's floor up to its param; a stone / trade /
        * friendship / beauty method leaves the parent's floor exactly as it is. */
+      /* The parent may itself have been caught below its own floor (wild Poliwhirl L20). */
+      int from = mine[e->from], w = pk_evo_wild_min(e->from);
+      if (w > 0 && w < from) from = w;
       int cand = pk_evo_method_is_level(e->method)
-                   ? (mine[e->from] > (int)e->param ? mine[e->from] : (int)e->param)
-                   : mine[e->from];
+                   ? (from > (int)e->param ? from : (int)e->param)
+                   : from;
       /* Several routes can reach one species (Nidoqueen, Gallade-style splits do not
        * exist in Gen 3, but Poliwrath/Politoed does): the cheapest route wins. */
       if (mine[e->into] == 1 || cand < mine[e->into]) {
@@ -381,6 +384,18 @@ static void part_d_rule(void) {
   CHECK(!has_evo_row(&R, 0, 0), "a Poliwhirl at its real wild level is not flagged");
   judge(SP_GYARADOS, 5, 0x11, 3, 0, &R, 0);
   CHECK(!has_evo_row(&R, 0, 0), "a L5 Gyarados is not flagged (Sootopolis Super Rod)");
+
+  /* B560 fix: the step before was caught below its own floor (wild Poliwhirl L20, Haunter L20,
+   * Seadra L25), so these four can stand that low. */
+  static const struct { uint16_t sp; uint8_t floor; } caught[] = {
+    {62, 20} /* Poliwrath */, {186, 20} /* Politoed */, {SP_GENGAR, 20}, {230, 25} /* Kingdra */
+  };
+  for (unsigned i = 0; i < sizeof caught / sizeof caught[0]; i++) {
+    judge(caught[i].sp, caught[i].floor, 0x11, 3, 0, &R, 0);
+    CHECK(!has_evo_row(&R, 0, 0), "grown from a wild catch below its floor: not flagged");
+    judge(caught[i].sp, (uint8_t)(caught[i].floor - 1), 0x11, 3, 0, &R, 0);
+    CHECK(has_evo_row(&R, 0, 0), "one level lower is flagged");
+  }
 
   /* ---- the exemptions, one at a time -------------------------------------- */
   /* An in-game trade hands over a Pokemon at the level of the one you gave away

@@ -307,7 +307,7 @@ static void sweep_bar(int nhit, int top) {
 
 static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, int ncells) {
   SwHit hit[BOX_SLOTS];
-  int nhit = 0, ncant = 0;
+  int nhit = 0, ncant = 0, nchecked = 0;
 
   sweep_frame();
   for (int s = 0; s < ncells; s++) {
@@ -316,6 +316,7 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
     if (!sweep_skips_cell(box_rec(block, box, s)) &&
         pk_decode_mon(box_rec(block, box, s), false, &mm)) {
       pk_resolve(&mm);
+      nchecked++;
       /* Fast set only: no PIDIV in the sweep (OVERNIGHT-DECISIONS.md §3). */
       pk_check_legality2(&mm, R);
       /* Only QUESTIONABLE and ILLEGAL cells are listed: the list exists to point at
@@ -367,7 +368,8 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
         ui_ptext(8, 30, UI_OK, "Nothing questionable in this box.");
         char all[48];
         if (ncant) siprintf(all, "%d cannot tell. Open one to see why.", ncant);
-        else       siprintf(all, "All %d cells passed the fast checks.", ncells);
+        else if (nchecked) siprintf(all, "%d checked, all passed the fast checks.", nchecked);
+        else       siprintf(all, "No Gen 3 Pokemon in this box.");
         ui_ptext(8, 44, UI_DIM, all);
         ui_ptext(8, 58, UI_DIM, "The RNG check runs when you open one.");
       } else {
@@ -383,7 +385,7 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
         char wf[48];
         siprintf(wf, "Worst first. %d more cannot tell. RNG not run.", ncant);
         ui_ptext(4, 143, UI_DIM, wf);
-      } else {
+      } else if (nhit) {
         ui_ptext(4, 143, UI_DIM, "Worst first. Only flagged cells listed.");
       }
       ui_ptext(4, 152, UI_DIM, nhit ? "U/D   A open that Pokemon   B back" : "B back");

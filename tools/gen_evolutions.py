@@ -59,6 +59,8 @@ WHAT IS EMITTED
              (Golbat 22 -> Crobat 22, because friendship has no level requirement;
               Eevee 1 -> Espeon 1; Chansey 1 -> Blissey 1; Feebas 1 -> Milotic 1);
          a species that evolves from nothing has floor 1 (no evolution constraint).
+     At every step the previous stage counts at the lower of its own floor and its lowest
+     wild level (see s_wild), so a stage caught below its floor passes that on.
      Where several routes reach one species the MINIMUM is taken — the permissive
      direction, which is the only safe one for a checker.
      DELIBERATELY NOT MODELLED: friendship and beauty evolutions physically happen on
@@ -258,8 +260,12 @@ def read_links(d, a):
 # ---------------------------------------------------------------------------
 # The forward index -> the floor
 # ---------------------------------------------------------------------------
-def min_levels(links):
-    """species -> lowest level it can exist at, from evolution alone (1 = unconstrained).
+def min_levels(links, wild=None):
+    """species -> lowest level it can exist at, from evolution (1 = unconstrained).
+
+    `wild` is species -> lowest wild level (0 = never wild). At every step the previous
+    stage counts at the lower of its own floor and its wild level, so a Poliwrath made from
+    a Poliwhirl caught at L20 is not held to L25. Without `wild` it is evolution alone.
 
     Walks the chain from each base form. The recursion is memoised and depth-guarded:
     the real graph is acyclic and at most 3 deep, but this must not hang on a table that
@@ -284,6 +290,9 @@ def min_levels(links):
         best = None
         for src, m, p in back[sp]:
             v = walk(src, depth + 1)
+            w = (wild or {}).get(src, 0)
+            if w and w < v:
+                v = w              # the step before was caught below its own floor
             if m in LEVELISH:
                 v = max(v, p)          # a level method raises the floor to its param
             # every other method (stone / trade / friendship / beauty) leaves it alone
@@ -556,6 +565,7 @@ def main():
         return 1
 
     wild = wild_floors(roms)
+    floor = min_levels(ref, wild)
     evolved = [sp for sp in range(1, NSPECIES) if floor.get(sp, 1) > 1]
     over5 = [sp for sp in evolved if min(floor[sp],
                                          wild[sp] if wild.get(sp) else 999) > 5]
