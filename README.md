@@ -37,6 +37,9 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
   every write to check nothing is lost;
+- the new way of saving, which keeps two whole copies: every save writes and checks a second copy
+  first, and a save cut short is repaired when PokeDNA opens it. Run in mGBA with a virtual SD card;
+  power cuts are tested on the computer, at every write; how a real card behaves is not tested;
 - the host test suite (`tests/`, 369 passing harnesses) running the pure-C cores on the PC against
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
@@ -162,7 +165,8 @@ written once when you leave the save, and every step is journaled under `/PokeDN
   cancels. A quick tap still undoes or redoes a single step.
 - **History** (nav menu) shows every recorded step, which ones are already in the save, and lets
   you jump to any point.
-- After a power cut the next load offers to re-apply the steps that never reached the save.
+- After a power cut the next load offers to re-apply the steps that never reached the save. A cut
+  in the middle of writing the save itself is handled first, from the second copy (see *Safety*).
 - *History size* and *Clear history* live in Settings. The journal is one folder; delete it and
   nothing else changes.
 
@@ -224,11 +228,14 @@ is a desktop GUI. Export on the cart, render on the PC, share the video.
 - **Writing is EZ-Flash Omega DE only.** The EverDrive GBA X5 browses, views and exports but
   never writes. The Omega's flash write has no retry path, which is why every write is verified
   rather than trusted.
-- Every write goes through a verified-write pipeline (`.tmp` → byte-compare re-read → rename)
-  behind an **immutable backup** of the original; Bank boxes and the Bank index keep a rolling
-  backup too, and both are restored automatically if a write was cut short.
-- A failed save is reported as a failure, with the file that still holds your bytes named on
-  screen — never as a success.
+- Every save writes and checks a second copy first (in `/PokeDNA/second/`), then changes your
+  `.sav` and reads it back. The `.bak` backups of the original are made by your *Backup* setting.
+- A save cut short is repaired when PokeDNA opens it. After a power cut while saving, **open
+  PokeDNA before the game** (Game Boy games can refuse the save until then).
+- Other files (Bank boxes, the Bank index, transfer records) go through a verified-write pipeline
+  (`.tmp` → byte-compare re-read → rename); Bank boxes and the Bank index keep a rolling backup
+  too, and both are restored automatically if a write was cut short.
+- A failed save is reported as a failure, never as a success.
 - A save the tool recognises as damaged (a 64 KiB dump that grew, two slots that disagree) opens
   on its intact slot and says so.
 - A save slot whose sections do not match the game's own sizes opens read-only (the game would not load it either).
