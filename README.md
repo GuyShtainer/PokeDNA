@@ -40,16 +40,18 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - the new way of saving, which keeps two whole copies: every save writes and checks a second copy
   first, and a save cut short is repaired when PokeDNA opens it. Run in mGBA with a virtual SD card;
   power cuts are tested on the computer, at every write; how a real card behaves is not tested;
-- the host test suite (`tests/`, 369 passing harnesses) running the pure-C cores on the PC against
+- the host test suite (`tests/`, 410 passing harnesses) running the pure-C cores on the PC against
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
-  game accepts them (176 cases).
+  game accepts them (181 cases).
 - No limit on a Game Boy mon's transfer record (emulator): the ninth and later sends are kept in
   `/PokeDNA/xfer/more/` and listed in Transfers, and Transfers says when more records exist than it shows.
 - This covers everything new in v3.1.0: map lists and their flag toggles, the Game Boy map
   screens, undo mode, status conditions, the glove, the Mirage day finder, the Day-Care growth
   panel, the museum painting fix, Hall of Fame editing, the unified file browser and the
   Bank/ledger hardening.
+- Also what is new since v3.1.1: the Battle Record page, more map places, full flag names, the Legends section and
+  counters, gender signs, the legitimacy checks for GBA and Game Boy Pokémon, and faster undo and redo.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
@@ -266,9 +268,9 @@ NOR install of a 17 MiB fused file: not supported, untested.
 `python3 tools/fuse_gb.py PokeDNA-artless.gba "Red.gb" -o gb.gba --for-rom`, then `python3 tools/fuse_rom.py gb.gba "your game.gba"`.
 The Gen-3 step refuses the reverse order. One ROM per generation is used: one Gen-1 (`.gb`) and one Gen-2 (`.gbc`) at most.
 The EZ-Flash Omega loads at most 20 MiB, so the cart image is the Gen-3 game plus ONE Game Boy ROM; the other generation
-reads from the SD card as before. Measured with the artless build (about 1.1 MB): Emerald + Red or Yellow = 18,963,008 B
-(fits, 2,008,512 B spare); Emerald + Gold or Crystal = 20,011,840 B (fits, 959,680 B spare); Emerald + Red + Crystal =
-21,067,840 B, 96,320 B over, so `fuse_gb.py --for-rom` refuses it. Installing the image to NOR stays unsupported.
+reads from the SD card as before. Final sizes with the artless build (about 1.2 MB): Emerald + Red or Yellow = 19,054,912 B
+(fits, 1,916,608 B spare); Emerald + Gold or Crystal = 20,103,744 B (fits, 867,776 B spare); Emerald + Red + Crystal =
+21,153,344 B, 181,824 B over, so `fuse_gb.py --for-rom` refuses it. Installing the image to NOR stays unsupported.
 At run time the fused ROM is read from the image first and the SD file is the fallback: a generation with no fused ROM,
 or a fused ROM that is a different game from the one registered for that generation, reads from the SD card.
 Status: the reader order, the title check and the directory guards are tested on the PC and the build is checked for stack and
@@ -287,7 +289,7 @@ memory; it is emulator-tested only for the Delta-style build. It has not been ru
 ## Download
 
 Grab **`PokeDNA.gba`** from the [Releases page](https://github.com/GuyShtainer/PokeDNA/releases)
-— no compiling needed. It is the art-free build (about 1.1 MB). Copy it onto your flashcart's SD card
+— no compiling needed. It is the art-free build (about 1.2 MB). Copy it onto your flashcart's SD card
 next to your saves and run it.
 
 ## How to run
