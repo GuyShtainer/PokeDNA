@@ -431,12 +431,19 @@ static void part_d_rule(void) {
  *
  * The gate is "never the SOLE finding", not "never fires", and that is the honest
  * shape. The corpus is not all legitimate: LeafGreen's party is Guy's editor bench,
- * five deliberately injected mons. One of them — a level-5 GENGAR — is exactly what
- * this rule exists to catch (Haunter does not appear until L25, and Gengar is wild
- * nowhere in Gen 3), and the pre-existing checker independently condemns the same
- * record for a move it cannot learn. Demanding zero firings would mean demanding the
- * rule stay blind to a real forgery; demanding zero UNCORROBORATED firings is the
- * statement that actually protects legitimate Pokemon. */
+ * five deliberately injected mons. One of them, a hatched level-5 GENGAR, cannot exist
+ * (Gengar needs Haunter, which needs L25, and Gengar is wild nowhere in Gen 3). Since
+ * B560 A1 the move check no longer corroborates it (its Karate Chop row became an
+ * event-egg INFO), so the evolution row is its only finding and the verdict is
+ * QUESTIONABLE, which is right. That one record, and only that one, is exempt from the
+ * "never the sole finding" gate below (is_bench_gengar): LeafGreen save, party, species
+ * 94, level 5, met level 0. The exemption is itself asserted: it must be found exactly
+ * once and must grade QUESTIONABLE, so it cannot go stale or hide another record. */
+static int is_bench_gengar(const char* base, int b, const PkMon* m) {
+  return strcmp(base, "LeafGreen.sav") == 0 && b < 0 && m->species == 94 &&
+         m->level == 5 && m->metLevel == 0;
+}
+
 static int has_other_finding(const Pk2Report* R) {
   for (int i = 0; i < R->n; i++)
     if (R->row[i].sev != PK2_INFO && strncmp(R->row[i].text, "Evolves at L", 12) != 0)
@@ -453,7 +460,7 @@ static int part_e_corpus(int argc, char** argv) {
     printf("     (no saves supplied — pass *.sav to run this part)\n");
     return 0;
   }
-  int mons = 0, fired = 0, alone = 0;
+  int mons = 0, fired = 0, alone = 0, bench = 0, bench_q = 0;
   for (int a = 1; a < argc; a++) {
     FILE* fp = fopen(argv[a], "rb");
     if (!fp) { printf("     (cannot open %s)\n", argv[a]); continue; }
@@ -488,11 +495,19 @@ static int part_e_corpus(int argc, char** argv) {
         char t[PK2_TEXT_LEN];
         if (!has_evo_row(&R, t, sizeof t)) continue;
         here++;
-        int solo = !has_other_finding(&R);
+        int solo = !has_other_finding(&R), exempt = 0;
+        if (solo && is_bench_gengar(base, b, &set[s])) {
+          bench++;
+          bench_q += pk2_grade_of(&R) == PK2_QUESTIONABLE;
+          solo = 0;
+          exempt = 1;
+        }
         alone += solo;
         printf("     %s %s %s %d: %-11s %-32s %s\n", solo ? "!!" : "  ", base,
                b < 0 ? "party" : "box  ", b < 0 ? s : b, pk_species_name(set[s].species),
-               t, solo ? "NOTHING ELSE FLAGS IT" : "(another check flags it too)");
+               t, solo ? "NOTHING ELSE FLAGS IT"
+                    : exempt ? "(exempt: edited bench Gengar, QUESTIONABLE)"
+                             : "(another check flags it too)");
       }
     }
     fired += here;
@@ -501,6 +516,9 @@ static int part_e_corpus(int argc, char** argv) {
   printf("     %d real Pokemon, %d evolution findings, %d of them uncorroborated\n",
          mons, fired, alone);
   CHECK(mons > 100, "the corpus really was read (else this part proves nothing)");
+  printf("     bench Gengar exemptions used: %d (QUESTIONABLE %d)\n", bench, bench_q);
+  CHECK(bench == 1 && bench_q == 1,
+        "the one exempt bench Gengar is found once and is QUESTIONABLE");
   CHECK(alone == 0, "the rule never condemns a real Pokemon on its own evidence");
   /* A broken wild relaxation does not show up as an uncorroborated finding — it shows
    * up as DOZENS of findings, because 23 species are catchable below their evolution
