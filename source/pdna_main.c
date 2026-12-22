@@ -6607,7 +6607,15 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
      * decode for a native cell too -- the same G-H2 fix RO_VIEW/app_box_browse
      * already apply elsewhere in this file. */
     if (native) { gb_native_summary_open(rec, /*allow_edit*/false, 0); return false; }
-    if (g_src_ops && g_src_ops->view) { g_src_ops->view(rec); return false; }   /* #388 review D5: a read-only cart's GB box view = the GB summary, as RO_VIEW */
+    /* B562: a read-only cart's GB cell offers VIEW / LEGALITY / CANCEL (RO_M_LOOK builds no other row, so no hook
+     * that writes or fills the clipboard is reachable); R sweeps as in the g_src_ro branch. Empty: nothing. */
+    if (g_src_ops && g_src_ops->view) {
+      if (!occupied) return false;
+      g_ro_leg_block = is_party ? 0 : block; g_ro_leg_box = box; g_ro_leg_slot = slot;
+      (void)app_mon_menu_readonly(rec, is_party, &m0, RO_M_LOOK);
+      g_ro_leg_block = 0;
+      return false;
+    }
     if (occupied) { uint8_t d[100]; int card = 0; pdna_inspect(rec, is_party, false, d, 0, &card); }
     return false;
   }
