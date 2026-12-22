@@ -3,8 +3,8 @@
 """host_b555ui_sites_test.py -- B555-UI site pins (text-level; pdna_main.c / pdna_gbmap.c do not build on the host).
 1. The Transfers APPLY confirm line comes from xrc_apply_line (no raw "%d changes" siprintf left).
 2. The Transfers list picks a row's ink through xrc_row_ink (a pending row keeps its mark under the cursor bar).
-3. gbmk_draw (and gbmk2_draw, Gen 2) draws emblems UNDER the place name, hint and zoom label (r2): every gbmk_emblem call gets the text rects, the per-pixel
-   gbmk_text_ink check leaves non-blank text pixels alone, and the older HUD-pair skip stays as it was; no row-0 skip is left.
+3. gbmk_draw (and gbmk2_draw, Gen 2) keeps the place name, hint and zoom label an OPAQUE box (r3): every gbmk_emblem call gets the text rects, and
+   gbmk_in_text drops every emblem pixel inside a rect whatever lies under it (no framebuffer read), and the older HUD-pair skip stays as it was; no row-0 skip is left.
 4. The discard confirm comes from xrc_choices_line (no raw "%d choices lost" left)."""
 import re, sys
 from pathlib import Path
@@ -37,17 +37,21 @@ if not re.search(r"cy < st->hud_row \+ 2 && cy \+ msz > st->hud_row && cx < hcol
 if len(re.findall(r"gbmk_emblem\([^;]*?txt, nt\)", dr, flags=re.S)) != 5: fails.append("gbmk_draw: not every emblem call gets the text rects")
 if "GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN1, PDNA_GBMAP_HINT)" not in dr: fails.append("gbmk_draw: the hint row is not a text rect")
 if "gbscr_text_cols(PDNA_GEN1, st->pl)" not in dr: fails.append("gbmk_draw: the place name is not a text rect")
-ink = body(gm, "static bool gbmk_text_ink(")
-if "m3_mem[y][x] != RGB15(31, 31, 31)" not in ink: fails.append("gbmk_text_ink: no longer keeps non-blank text pixels")
+ink = body(gm, "static bool gbmk_in_text(")
+if "return true;" not in ink or "m3_mem" in ink or "RGB15" in ink: fails.append("gbmk_in_text: not an opaque box any more (a framebuffer read or colour compare is back)")
 em = body(gm, "static void gbmk_emblem(")
-if "gbmk_text_ink(t, nt, x0 + x, y0 + y)" not in em: fails.append("gbmk_emblem: the per-pixel text check is gone")
+if "gbmk_in_text(t, nt, x0 + x, y0 + y)" not in em: fails.append("gbmk_emblem: the per-pixel text check is gone")
 if '"%d choices lost"' in main or not re.search(r"xrc_choices_line\(l1, pending\)", main): fails.append("pdna_main.c: the discard confirm does not use xrc_choices_line")
 d2 = body(gm2, "static void gbmk2_draw(")
 if len(re.findall(r"gbmk2_emblem\([^;]*?txt, nt\)", d2, flags=re.S)) != 5: fails.append("gbmk2_draw: not every emblem call gets the text rects")
 if "gbscr_text_cols(PDNA_GEN2, st->pl)" not in d2 or "GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN2, PDNA_GBMAP_HINT)" not in d2: fails.append("gbmk2_draw: the place name / hint row is not a text rect")
 if "GBMAP2_ZOOM_HINT_COL, GBSCR_ROWS - 1" not in d2: fails.append("gbmk2_draw: the zoom label is not a text rect")
-if "m3_mem[y][x] != RGB15(31, 31, 31)" not in body(gm2, "static bool gbmk2_text_ink("): fails.append("gbmk2_text_ink: no longer keeps non-blank text pixels")
-if "gbmk2_text_ink(t, nt, x0 + x, y0 + y)" not in body(gm2, "static void gbmk2_emblem("): fails.append("gbmk2_emblem: the per-pixel text check is gone")
+i2 = body(gm2, "static bool gbmk2_in_text(")
+if "return true;" not in i2 or "m3_mem" in i2 or "RGB15" in i2: fails.append("gbmk2_in_text: not an opaque box any more (a framebuffer read or colour compare is back)")
+if "gbmk2_in_text(t, nt, x0 + x, y0 + y)" not in body(gm2, "static void gbmk2_emblem("): fails.append("gbmk2_emblem: the per-pixel text check is gone")
+BOX = "x >= t[i].x0 && x < t[i].x1 && y >= t[i].y0 && y < t[i].y1"
+if BOX not in ink: fails.append("gbmk_in_text: the box test is not the half-open rect x0<=x<x1, y0<=y<y1")
+if BOX not in i2: fails.append("gbmk2_in_text: the box test is not the half-open rect x0<=x<x1, y0<=y<y1")
 print("host_b555ui_sites: %d failed" % len(fails))
 for f in fails: print("FAIL:", f)
 sys.exit(1 if fails else 0)

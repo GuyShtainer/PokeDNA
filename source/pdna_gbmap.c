@@ -465,13 +465,15 @@ static const char* const k_gbmk_art_door[8]   = { ".######.", "#++++++#", "#++++
 #define GBMK_EDGE   RGB15(2, 2, 5)
 #define GBMK_ACCENT RGB15(31, 31, 31)
 
-/* B555-UI r2: a pixel rectangle of map text. An emblem drawn over it keeps the text on top: it only fills the cell's blank
- * (white) pixels, so the glyph pixels stay and the person behind the name still shows. */
+/* B555-UI r3: a pixel rectangle of map text, an OPAQUE box: an emblem pixel inside it is never drawn, whatever lies under it (the
+ * glyphs and their white ground stay whole, so the name and the hint read cleanly). The part of an emblem outside the box still
+ * shows (an emblem is two cells high at 1:1, the box one). At a zoom where an emblem is one cell high it may sit wholly under
+ * the text and is then not seen; that is accepted. */
 typedef struct { int x0, y0, x1, y1; } GbMkTxt;
 
-static bool gbmk_text_ink(const GbMkTxt* t, int nt, int x, int y) {
+static bool gbmk_in_text(const GbMkTxt* t, int nt, int x, int y) {
   for (int i = 0; i < nt; i++)
-    if (x >= t[i].x0 && x < t[i].x1 && y >= t[i].y0 && y < t[i].y1) return m3_mem[y][x] != RGB15(31, 31, 31);
+    if (x >= t[i].x0 && x < t[i].x1 && y >= t[i].y0 && y < t[i].y1) return true;
   return false;
 }
 
@@ -482,7 +484,7 @@ static void gbmk_emblem(const char* const art[8], COLOR fill, int x0, int y0, in
     const char* row = art[y * 8 / h];
     for (int x = 0; x < w; x++) {
       char c = row[x * 8 / w];
-      if (c == '.' || gbmk_text_ink(t, nt, x0 + x, y0 + y)) continue;
+      if (c == '.' || gbmk_in_text(t, nt, x0 + x, y0 + y)) continue;
       m3_plot(x0 + x, y0 + y, c == '#' ? GBMK_EDGE : (c == '+' ? fill : GBMK_ACCENT));
     }
   }
@@ -495,7 +497,7 @@ static void gbmk_draw(const GbMapState* st, const GbMkBuf* b) {
   int hcols = 0;
   for (int i = 0; st->hud_a[i]; i++) hcols = i + 1;
   for (int i = 0; st->hud_b[i]; i++) if (i + 1 > hcols) hcols = i + 1;
-  /* B555-UI r2: the place name (row 0), the hint (bottom row) and the zoom label are text the emblems sit UNDER. */
+  /* B555-UI r2: the place name (row 0), the hint (bottom row) and the zoom label are opaque text boxes: no emblem pixel is drawn inside them. */
   GbMkTxt txt[3]; int nt = 0;
   gbscr_cell_rect(0, 0, gbscr_text_cols(PDNA_GEN1, st->pl), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
   gbscr_cell_rect(0, GBSCR_ROWS - 1, gbscr_text_cols(PDNA_GEN1, PDNA_GBMAP_HINT), 1, &txt[nt].x0, &txt[nt].y0, &txt[nt].x1, &txt[nt].y1); nt++;
