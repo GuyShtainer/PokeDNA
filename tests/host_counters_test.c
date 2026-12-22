@@ -67,6 +67,7 @@ static void test_game(const Case* c) {
   }
   memcpy(sb2, o2, sizeof sb2);
   if (c->ash_off >= 0) {
+    o1[c->ash_off + 2] = sb1[c->ash_off + 2] = 0xAA;      /* the next variable must not be touched */
     pk_set_ash(sb1, c->g, 6789);
     CHECK(pk_ash(sb1, c->g) == 6789, "ash: set 6,789 reads back 6,789");
     CHECK(sb1[c->ash_off] == (6789 & 0xFF) && sb1[c->ash_off + 1] == (6789 >> 8), "ash: stored plain little-endian at the variable slot");
