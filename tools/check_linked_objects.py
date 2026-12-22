@@ -23,6 +23,7 @@ GENERATED_FACTUAL = {
     "gb_flags": "Gen-1/2 event-flag indices (tools/gen_gbfields.py)",
     "learnsets": "Gen-3 level-up/TM learnset numbers (tools/gen_legality.py)",
     "learnsets2": "Gen-1/2 learnset numbers (tools/gen_learnsets2.py)",
+    "ingame_trades": "in-game trade PID/IV/OT-id numbers read from the ROM (tools/gen_trades.py)",
     "statics": "static/gift encounter numbers read from the ROM (tools/gen_statics.py)",
 }
 SOURCE_SUFFIXES = (".c", ".cpp", ".s", ".S")
