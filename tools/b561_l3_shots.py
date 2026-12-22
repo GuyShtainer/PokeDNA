@@ -11,9 +11,11 @@ Groups
           g3-twins/emerald-hidden-items  Emerald FLAGS tab, Hidden Items open: names that were cut alike now differ and fit
           flags-names/firered-hidden     FireRed FLAGS tab, Hidden Items open at the 200 px name; ON/off column untouched
           flags-names/emerald-legends    Emerald FLAGS tab, Legends open, A on a row: the question and its words in the box
-  powder  Emerald COUNTERS tab: Berry Powder = 12,345, leave, save.  In the saved chip only SaveBlock2's sector differs
-          (the 4 powder bytes), Money / Coins / first counter decode unchanged, powder decodes to 12,345; then retail
-          Emerald boots that save (Continue) and powder reads 12,345 in memory (u32 at SB2+0x1F4 xor u32 at SB2+0xAC).
+  powder  COUNTERS tab, three games (POWDER_CASES): Emerald Berry Powder = 12,345 (u32 SB2+0x1F4 xor SB2+0xAC), FireRed Berry
+          Powder = 12,345 (u32 SB2+0xAF8 xor SB2+0xF20), Ruby Volcanic ash = 1,234 (plain u16 SB1+0x13D0): type it on the
+          third counter row, leave, save.  In the saved chip only that field's bytes differ (and the checksum of its sector),
+          every other sector's footer is untouched; Emerald also decodes Money / Coins / first counter unchanged;
+          then the RETAIL game boots the saved chip (Continue) and reads the typed value from memory.
 The corpus saves are only read: every fuse and every boot works on copies inside --out.
 """
 from __future__ import annotations
@@ -35,6 +37,7 @@ import pdna_paths  # noqa: E402
 import b509_retail_proofs as rp  # noqa: E402
 
 BIG, SET = gb_shots.BIG_SETTLE, gb_shots.SETTLE
+SHEET_FRAMES: list = []                      # (png, caption) of every frame worth the final sheet
 CORPUS = pdna_paths.roms_dir()
 POWDER = 12345
 SB2_POWDER, SB2_KEY = 0x1F4, 0xAC            # Emerald SaveBlock2
@@ -96,17 +99,17 @@ def group_shots(core_mod, image_mod, vehicle: Path, out: Path) -> bool:
                   what="Emerald Flags & counters, FLAGS tab, sections folded")
     to_section(r, 7)
     for _ in range(60):
-        if r.has("Underwater 124"):
+        if r.has("Underwater 127"):
             break
         r.s.press_n("DOWN", 10, settle=2); r.s.run(10)
     r.s.press_n("DOWN", 2, settle=SET); r.s.run(30)
-    r.shot("01_hidden_items", "Emerald FLAGS tab, Hidden Items scrolled to the Underwater 124 rows (they were cut to the same 22 letters): "
-                              "each row is now its own spot and fits before the ON/off column")
+    r.shot("01_hidden_items", "Emerald FLAGS tab, Hidden Items scrolled to the Underwater 127 rows: 'Underwater 127 HP Up' "
+                              "(it read 'Hp Up') and the other names are uncut and fit before the ON/off column")
     ps.atomic_write(ps.state_path("g3-twins", "emerald-hidden-items"), bytes(r.s.core.save_raw_state()))
     ps.write_map_row("g3-twins", {
-        "name": "emerald-hidden-items", "what it shows": "Emerald FLAGS tab, Hidden Items open, scrolled to the Underwater 124 rows: uncut place names fit before ON/off",
+        "name": "emerald-hidden-items", "what it shows": "Emerald FLAGS tab, Hidden Items open, scrolled to the Underwater 127 rows: 'HP Up' reads right, uncut names fit before ON/off",
         "kind": "own-rom", "fits": ps.fingerprint("own-rom", r.image),
-        "recipe": ("Emerald.sav (fused Emerald.gba, delta-artless): emerald-flags-tab, SELECT x7, tap A, DOWN x10 until Underwater 124 shows, DOWN x2 "
+        "recipe": ("Emerald.sav (fused Emerald.gba, delta-artless): emerald-flags-tab, SELECT x7, tap A, DOWN x10 until Underwater 127 shows, DOWN x2 "
                    "(tools/b561_l3_shots.py shots)").replace("|", "/"),
         "mGBA": ps.mgba_version(), "made": __import__("datetime").date.today().isoformat()})
     sheet_frames += r.frames
@@ -115,15 +118,39 @@ def group_shots(core_mod, image_mod, vehicle: Path, out: Path) -> bool:
     ps.start_from(r2.s, "g3-twins", "emerald-flags-tab", boot_recipe("Emerald", "tab"),
                   what="Emerald Flags & counters, FLAGS tab, sections folded")
     to_section(r2, 6)
-    r2.shot("02_legends", "Emerald FLAGS tab, Legends open: the 18 rows, 'X defeated' then 'X caught', then 'Regi doors opened'")
+    r2.shot("02_legends", "Emerald FLAGS tab, Legends open: the first rows of 18 ('X defeated', then 'X went away', "
+                          "'X caught', 'Regi doors opened' are further down)")
     r2.s.tap("DOWN", settle=SET)
     r2.s.tap("A", settle=BIG); r2.s.run(30)
-    r2.shot("03_legends_confirm", "A on the first Legends row: the question box with its words (no CAUTION box); B keeps the flag")
+    r2.shot("03_confirm_defeated", "A on 'Groudon defeated' (on a defeated row): 'If it is gone, it stays gone.' "
+                                   "in the question box, no CAUTION box; B keeps the flag")
     ps.atomic_write(ps.state_path("flags-names", "emerald-legends-confirm"), bytes(r2.s.core.save_raw_state()))
     ps.write_map_row("flags-names", {
-        "name": "emerald-legends-confirm", "what it shows": "Emerald FLAGS tab, Legends row 1, A pressed: the confirm question and its words",
+        "name": "emerald-legends-confirm", "what it shows": "Emerald FLAGS tab, Legends row 1 (Groudon defeated), A pressed: the confirm question and its words",
         "kind": "own-rom", "fits": ps.fingerprint("own-rom", r2.image),
         "recipe": ("Emerald.sav (fused Emerald.gba, delta-artless): g3-twins/emerald-flags-tab, SELECT x6, tap A, tap DOWN, tap A "
+                   "(tools/b561_l3_shots.py shots)").replace("|", "/"),
+        "mGBA": ps.mgba_version(), "made": __import__("datetime").date.today().isoformat()})
+    r2.s.tap("B", settle=BIG)
+    r2.s.press_n("DOWN", 7, settle=SET)                              # row 1 -> row 8, 'Mew went away'
+    r2.s.tap("A", settle=BIG); r2.s.run(30)
+    r2.shot("04_confirm_away", "A on 'Mew went away' (on a went-away row): 'It stays away until a League win.'")
+    ps.atomic_write(ps.state_path("flags-names", "emerald-legends-confirm-away"), bytes(r2.s.core.save_raw_state()))
+    ps.write_map_row("flags-names", {
+        "name": "emerald-legends-confirm-away", "what it shows": "Emerald FLAGS tab, Legends row 8 (Mew went away), A pressed: the confirm question and its words",
+        "kind": "own-rom", "fits": ps.fingerprint("own-rom", r2.image),
+        "recipe": ("Emerald.sav (fused Emerald.gba, delta-artless): g3-twins/emerald-flags-tab, SELECT x6, tap A, DOWN x8, tap A "
+                   "(tools/b561_l3_shots.py shots)").replace("|", "/"),
+        "mGBA": ps.mgba_version(), "made": __import__("datetime").date.today().isoformat()})
+    r2.s.tap("B", settle=BIG)
+    r2.s.press_n("DOWN", 5, settle=SET)                              # row 8 -> row 13, 'Lugia caught'
+    r2.s.tap("A", settle=BIG); r2.s.run(30)
+    r2.shot("05_confirm_caught", "A on 'Lugia caught' (on a caught row): 'It will not appear any more.'")
+    ps.atomic_write(ps.state_path("flags-names", "emerald-legends-confirm-caught"), bytes(r2.s.core.save_raw_state()))
+    ps.write_map_row("flags-names", {
+        "name": "emerald-legends-confirm-caught", "what it shows": "Emerald FLAGS tab, Legends row 13 (Lugia caught), A pressed: the confirm question and its words",
+        "kind": "own-rom", "fits": ps.fingerprint("own-rom", r2.image),
+        "recipe": ("Emerald.sav (fused Emerald.gba, delta-artless): g3-twins/emerald-flags-tab, SELECT x6, tap A, DOWN x13, tap A "
                    "(tools/b561_l3_shots.py shots)").replace("|", "/"),
         "mGBA": ps.mgba_version(), "made": __import__("datetime").date.today().isoformat()})
     r2.s.tap("B", settle=BIG)
@@ -152,83 +179,141 @@ def group_shots(core_mod, image_mod, vehicle: Path, out: Path) -> bool:
         "mGBA": ps.mgba_version(), "made": __import__("datetime").date.today().isoformat()})
     sheet_frames += r3.frames[-1:]
     sheet_frames = [f for f in sheet_frames]
-    gb_contact_sheet.render_sheet(sheet_frames + r2.frames, out / "sheet-b561-l3.png", scale=3, cols=2)
+    SHEET_FRAMES[:] = sheet_frames + r2.frames
+    gb_contact_sheet.render_sheet(SHEET_FRAMES, out / "sheet-b561-l3.png", scale=3, cols=2)
     return bad
 
 
-# ---- powder byte check ---------------------------------------------------------------------------------------------
-def flash_diff(a: bytes, b: bytes):
-    return rp.diff_report(a, b)
+# ---- powder / ash byte check ---------------------------------------------------------------------------------------
+# One case per game.  `sector` is the Gen-3 sector id holding the field (0 = SaveBlock2, 1..4 = SaveBlock1 chunks of 0xF80),
+# `off` the offset inside that sector; `key` is the xor key's offset in SaveBlock2 (None = plain value).  The offsets are
+# written out here on purpose, independent of source/gen3_trainer.c.  `ptr` is the retail pointer to SaveBlock2 (or the
+# fixed SaveBlock1 address when `fixed`).
+POWDER_CASES = [
+    dict(game="Emerald", title="Berry Powder", value=12345, width=4, sector=0, off=0x1F4, key=0xAC, ptr=0x03005D90, fixed=False,
+         field="u32 SB2+0x1F4 xor SB2+0xAC"),
+    dict(game="FireRed", title="Berry Powder", value=12345, width=4, sector=0, off=0xAF8, key=0xF20, ptr=0x0300500C, fixed=False,
+         field="u32 SB2+0xAF8 xor SB2+0xF20"),
+    dict(game="Ruby", title="Volcanic ash", value=1234, width=2, sector=2, off=0x450, key=None, ptr=0x02025734, fixed=True,
+         field="plain u16 SB1+0x13D0 (sector 2 + 0x450)"),
+]
+FOOT = 0xFF4                                  # a sector's data area: everything before the footer
 
 
-def sb2_u32(sav: bytes, off: int) -> int:
-    return struct.unpack_from("<I", rp.logical(sav)[0], off)[0]
+def raw_sectors(sav: bytes) -> dict:
+    """sector id -> its 0xFF4 data bytes in the active slot (no size table: the whole data area is compared)."""
+    m = rp.active_slot(sav)
+    return {sid: sav[p * rp.SECT:p * rp.SECT + FOOT] for sid, p in m.items()}
+
+
+def field_value(sav: bytes, c: dict) -> int:
+    sec = raw_sectors(sav)
+    mask = (1 << (8 * c["width"])) - 1
+    v = int.from_bytes(sec[c["sector"]][c["off"]:c["off"] + c["width"]], "little")
+    if c["key"] is not None:
+        v ^= struct.unpack_from("<I", sec[0], c["key"])[0]
+    return v & mask
+
+
+def check_chip(before: bytes, after: bytes, c: dict) -> bool:
+    """Only the field's bytes differ in the data areas; every sector footer except the field's sector is unchanged; the field decodes."""
+    sb, sa = raw_sectors(before), raw_sectors(after)
+    mb, ma = rp.active_slot(before), rp.active_slot(after)
+    ok = True
+    diffs = [(sid, i) for sid in sb for i in range(FOOT) if sb[sid][i] != sa[sid][i]]
+    want = {(c["sector"], c["off"] + k) for k in range(c["width"])}
+    print("  data diff:", ", ".join(f"sector {s}+0x{i:X}" for s, i in diffs) or "none")
+    if not diffs or not set(diffs) <= want:
+        print(f"  [FAIL] differing bytes not inside the field {sorted(want)}"); ok = False
+    for sid in range(14):
+        fb, fa = rp.foot(before, mb[sid]), rp.foot(after, ma[sid])
+        moved = fb[1] != fa[1] or fb[3] != fa[3] or mb[sid] != ma[sid]
+        print(f"  footer sector {sid:2d}: phys {mb[sid]}->{ma[sid]} checksum 0x{fb[1]:04X}->0x{fa[1]:04X} counter {fb[3]}->{fa[3]}"
+              + ("   <- the field's sector" if sid == c["sector"] else ""))
+        if sid != c["sector"] and moved:
+            print(f"  [FAIL] sector {sid} footer moved"); ok = False
+    if value_of(after, c) != c["value"]:
+        print(f"  [FAIL] field decodes to {value_of(after, c)}"); ok = False
+    return ok
+
+
+def value_of(sav: bytes, c: dict) -> int:
+    return field_value(sav, c)
 
 
 def decode(sav: bytes) -> dict:
+    """Emerald only: Money / Coins / first counter, xor the key."""
     lg = rp.logical(sav)
     key = struct.unpack_from("<I", lg[0], SB2_KEY)[0]
     chunk = rp.SB1_CHUNK
     full = b"".join(lg[i].ljust(chunk, b"\0") for i in (1, 2, 3, 4))
     u32 = lambda off: struct.unpack_from("<I", full, off)[0]
     return {"key": key, "money": u32(SB1_MONEY) ^ key, "coins": (struct.unpack_from("<H", full, SB1_COINS)[0]) ^ (key & 0xFFFF),
-            "stat0": u32(SB1_STATS) ^ key, "powder": sb2_u32(sav, SB2_POWDER) ^ key}
+            "stat0": u32(SB1_STATS) ^ key}
+
+
+def retail_value(rt, c: dict) -> int:
+    if c["fixed"]:
+        return rt.u16(c["ptr"] + 0x13D0)
+    sb2 = rt.u32(c["ptr"])
+    return rt.u32(sb2 + c["off"]) ^ rt.u32(sb2 + c["key"])
 
 
 def group_powder(core_mod, image_mod, vehicle: Path, out: Path) -> bool:
-    work = out / "powder"
+    bad = False
+    for c in POWDER_CASES:
+        bad = one_powder(vehicle, out, c) or bad
+    return bad
+
+
+def one_powder(vehicle: Path, out: Path, c: dict) -> bool:
+    game, tag = c["game"], c["game"][:2].lower()
+    print(f"-- {game}: {c['title']} = {c['value']:,} ({c['field']})")
+    work = out / f"powder-{game.lower()}"
     work.mkdir(parents=True, exist_ok=True)
-    before = (CORPUS / "Emerald.sav").read_bytes()
-    fused = fuse(vehicle, "Emerald", work)
-    d = rp.Dna(fused, work, "pw_")
+    before = (CORPUS / f"{game}.sav").read_bytes()
+    fused = fuse(vehicle, game, work)
+    d = rp.Dna(fused, work, tag + "_")
     d.tap("START", settle=60); d.s.press_n("DOWN", 8, settle=12); d.tap("A", settle=120)
-    d.s.tap("DOWN", settle=12); d.s.tap("DOWN", settle=12)            # Money -> Coins -> Berry Powder
-    d.shot("01_counters", "Emerald COUNTERS tab, cursor on Berry Powder")
+    d.s.tap("DOWN", settle=12); d.s.tap("DOWN", settle=12)            # Money -> Coins -> the third row
+    d.shot(f"01_counters", f"{game} COUNTERS tab, cursor on {c['title']}")
     d.tap("A", settle=120)
     for _ in range(12):
         d.s.tap("B", settle=4)                                       # clear the seeded digits
     d.tap("A", settle=8)
-    for _ in range(4):
-        d.tap("RIGHT", settle=8); d.tap("A", settle=8)               # 1 2 3 4 5 on the digit row
-    d.shot("02_osk", "BERRY POWDER keyboard with 12345 typed")
+    for _ in range(len(str(c["value"])) - 1):
+        d.tap("RIGHT", settle=8); d.tap("A", settle=8)               # 1 2 3 4 (5) on the digit row
+    d.shot("02_osk", f"{c['title'].upper()} keyboard with {c['value']} typed")
     d.tap("START", settle=120)
-    d.shot("03_after_entry", "back on the counters, Berry Powder row")
-    d.tap("B", settle=120)                                           # leave the editor: stages the SB2 sector
+    pth = d.s.shot("03_after_entry", f"{game}: back on the counters, {c['title']} row = {c['value']:,}", allow_same=True)
+    SHEET_FRAMES.append((pth, f"{game} COUNTERS tab after typing {c['title']} {c['value']:,}: the row shows the value"))
+    d.tap("B", settle=120)                                           # leave the editor: stages the sector
     d.shot("04_left", "left Flags & counters (the exit staged the change)")
     for k in ("UP", "UP", "RIGHT"):
         d.tap(k, settle=60)
     d.tap("A", settle=120); d.shot("05_save_dialog")
     d.tap("A", settle=180); d.s.run(3500); d.shot("06_saved")
     after = d.flash()
-    lines, diffs = flash_diff(before, after)
-    print("\n".join(lines))
-    d_before, d_after = decode(before), decode(after)
-    print("before", d_before); print("after ", d_after)
-    ok = True
-    sids = {sid for sid, *_ in diffs}
-    offs = sorted(o for sid, o, *_ in diffs)
-    if sids != {0}:
-        print(f"  [FAIL] differing sectors {sorted(sids)} (want only sector 0 = SaveBlock2)"); ok = False
-    if not offs or offs[0] < SB2_POWDER or offs[-1] > SB2_POWDER + 3:
-        print(f"  [FAIL] differing offsets {[hex(o) for o in offs]} (want inside 0x1F4..0x1F7)"); ok = False
-    for k in ("money", "coins", "stat0", "key"):
-        if d_before[k] != d_after[k]:
-            print(f"  [FAIL] {k} changed {d_before[k]} -> {d_after[k]}"); ok = False
-    if d_after["powder"] != POWDER:
-        print(f"  [FAIL] powder decodes to {d_after['powder']}"); ok = False
-    print("  [{}] saved chip: only SB2 sector differs, powder = {}".format("ok" if ok else "FAIL", d_after["powder"]))
-    # retail boot: Continue, read SB2 in memory
-    rt = rp.Retail(CORPUS / "Emerald.gba", after, work, rp.RTC_PIN, "rt_")
+    if game == "Emerald":
+        d0, d1 = decode(before), decode(after)
+        print("before", d0); print("after ", d1)
+    ok = check_chip(before, after, c)
+    if game == "Emerald":
+        for k in ("money", "coins", "stat0", "key"):
+            if d0[k] != d1[k]:
+                print(f"  [FAIL] {k} changed {d0[k]} -> {d1[k]}"); ok = False
+    print("  [{}] saved chip: only the {} bytes (and their sector's checksum) differ, field = {}".format(
+        "ok" if ok else "FAIL", c["title"], value_of(after, c)))
+    # retail boot: Continue, read the field in memory
+    rt = rp.Retail(CORPUS / f"{game}.gba", after, work, rp.RTC_PIN, "rt_")
     rt.script(rp.BOOT)
     rt.script("s01_continued")
-    sb2 = rt.u32(rp.SB2_PTR)
-    key = rt.u32(sb2 + SB2_KEY)
-    mem = rt.u32(sb2 + SB2_POWDER) ^ key
-    print(f"  retail memory: SB2 at {sb2:#x}, key {key:#x}, powder {mem}")
-    if mem != POWDER:
-        print("  [FAIL] retail memory powder != 12345"); ok = False
+    mem = retail_value(rt, c)
+    print(f"  retail memory: {c['title']} = {mem}")
+    if mem != c["value"]:
+        print(f"  [FAIL] retail {game} reads {mem}, not {c['value']}"); ok = False
     else:
-        print("  [ok]   retail Emerald Continue reads Berry Powder 12345 from the saved chip")
+        print(f"  [ok]   retail {game} Continue reads {c['title']} {c['value']} from the saved chip")
     return not ok
 
 
@@ -248,6 +333,9 @@ def main(argv=None) -> int:
     for name in (a.only or list(GROUPS)):
         print(f"== {name} ==")
         bad = GROUPS[name](core_mod, image_mod, a.vehicle.resolve(), a.out.resolve()) or bad
+    if len(SHEET_FRAMES) > 1:
+        gb_contact_sheet.render_sheet(SHEET_FRAMES, a.out / "sheet-b561-l3-all.png", scale=3, cols=2)
+        print("sheet", a.out / "sheet-b561-l3-all.png")
     return 1 if bad else 0
 
 
