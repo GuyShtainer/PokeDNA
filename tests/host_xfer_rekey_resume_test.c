@@ -312,6 +312,8 @@ static void test_r8(void) {
  * (the next migration would copy the twin back and the old record would exist under both keys). Refused = nothing written. */
 #define R9_REF_TWIN 42
 #define R9_REF_NONE 39
+#define R9_REF_X 48
+#define R9_REF_S 38
 #define R9_EXTRA 3                              /* measured: the marker, xfer/OLD and sidecar/OLD lookups each add one fault point that refuses */
 static bool moved19(void) { return lost_in(KEY2, 0) == 0 && !exists(P0) && !exists(P1) && !exists(P2); }
 static unsigned long disk_sum(void) {                   /* a cheap fingerprint of every sector: "nothing written" */
@@ -353,6 +355,18 @@ static void test_r9(void) {
    * RAM disk; a change means a lookup was added or dropped: re-measure and say why) */
   CHECK(ref_twin == R9_REF_TWIN && ref_none == R9_REF_NONE, "R9d: refusal points %ld / %ld, expected %d / %d", ref_twin, ref_none, R9_REF_TWIN, R9_REF_NONE);
   CHECK(ref_twin - ref_none == R9_EXTRA, "R9d: expected %d extra refusal points with the twin (marker, xfer and sidecar lookups), got %ld", R9_EXTRA, ref_twin - ref_none);
+  /* no marker, ONE of the two files standing: a faulted lookup of the other counts as "stands" and refuses (the total is pinned, see above) */
+  long ref_x = 0, ref_s = 0;
+  for (int only_x = 0; only_x < 2; only_x++)
+    for (long k = 0; k < 400; k++) {
+      r9_seed(only_x, !only_x); cold_boot();
+      rd_fail_read_at = k; bool ok = xr_chain_rekey_ok(KEY, KEY2, g_buf, GBSC_FILE_MAX);
+      bool fired = rd_fail_read_at < 0; rd_fail_read_at = -1; disarm(); cold_boot();
+      if (!fired) break;
+      if (!ok) { if (only_x) ref_x++; else ref_s++; }
+    }
+  printf("  R9e: no marker, refusals over the read-fault sweep: %ld xfer-only, %ld sidecar-only\n", ref_x, ref_s);
+  CHECK(ref_x == R9_REF_X && ref_s == R9_REF_S, "R9e: refusal points %ld / %ld, expected %d / %d", ref_x, ref_s, R9_REF_X, R9_REF_S);
   verdict("R9");
 }
 
