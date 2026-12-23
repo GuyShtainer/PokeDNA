@@ -357,6 +357,81 @@ def issue3(a, out: Path) -> int:
 GROUPS["3"] = issue3
 
 
+# ---- issue 8: Secret Bases -----------------------------------------------------------------------------------
+BASES = MENU + "DOWN*9,A,w90"
+SB_BASE, SB_SIZE, SB_PARTY_OFF = 0x1A9C, 160, 0x34     # Emerald (source/gen3_save.h, gen3_secretbase.h)
+
+
+def sb_records(sav: bytes) -> list:
+    """(slot, class byte record) of the 20 base records in the save's active slot."""
+    lg = rp.logical(sav)
+    sb1 = b"".join(lg[i] for i in (1, 2, 3, 4))
+    return [(i, sb1[SB_BASE + i * SB_SIZE:SB_BASE + (i + 1) * SB_SIZE]) for i in range(20)]
+
+
+def issue8(a, out: Path) -> int:
+    sav0 = (CORPUS / "Emerald.sav").read_bytes()
+    img = fuse(a.delta.resolve(), "Emerald", sav0, out / "img", "f")
+
+    def fresh():
+        (out / "img" / "f.sav").unlink(missing_ok=True)
+        return Drive(img, out)
+
+    fresh().keys(f"{BOOT},{BASES},shot:list,A,w90,shot:own,B,w40,DOWN,A,w90,shot:friend,SEL,w60,shot:owner-look,B,w40,"
+                 "A,w120,shot:mon-view,RIGHT,w60,shot:mon-skills")
+    fresh().keys(f"{BOOT},{BASES},DOWN,SEL,w60,shot:clear-ask,B,w40,shot:after-cancel")
+    fresh().keys(f"{BOOT},{MENU}DOWN*7,A,w40,DOWN,A,w90,shot:decor,A,w60,shot:decor-desk,A,w60,shot:decor-actions,"
+                 "DOWN*2,A,w60,shot:decor-putaway")
+    names = ["list", "own", "friend", "owner-look", "mon-view", "mon-skills", "clear-ask", "after-cancel", "decor",
+             "decor-desk", "decor-actions", "decor-putaway"]
+    sheet([(out / f"{n}.png", n) for n in names], out.parent / "sheets" / "issue8.png")
+    shutil.rmtree(out / "img")
+    bad = 0
+    if a.card:
+        import perf_vsd as pv
+        r = card_run(a, out)
+        card = out / "card" / "sb.img"
+        card.parent.mkdir(parents=True, exist_ok=True)
+        pv.build_img(r.gs._vsd_img_bin(), card, {
+            "/Emerald.sav": sav0, "/Emerald.gba": (CORPUS / "Emerald.gba").read_bytes(),
+            "/PokeDNA/config.cfg": b"romem=/Emerald.gba\nromask=1\nanim=0\nicdecl=1\n"})
+        r.boot(card)
+        r.keys("DOWN,A")                                 # the picker: PokeDNA/, Emerald.sav
+        r.keys("START,DOWN*9,A,DOWN,A")
+        r.shot("card-friend", "friend base before")
+        r.keys("A,RIGHT,A,LEFT")                         # mon 1: SKILLS card, edit mode, Level one down
+        r.shot("card-edit", "level changed")
+        r.keys("B,B")
+        r.shot("card-ask", "save question")
+        r.keys("A")
+        r.shot("card-after", "back after the write")
+        r.keys("B,B")
+        r.shot("card-left", "back on the boxes")
+        r.keys("B")                                      # leaving the save: the staged write is offered
+        r.shot("card-exit-ask", "leaving the save")
+        r.keys("A")
+        r.shot("card-written", "after the save")
+        sav1 = r.card().read("/Emerald.sav")
+        (out / "Emerald.after.sav").write_bytes(sav1)
+        r.off()                                          # flush the card: power off / on, the edit must still be there
+        r.boot(card)
+        r.keys("DOWN,A,START,DOWN*9,A,DOWN,A")
+        r.shot("card-reread", "after a power cycle")
+        diffs = [(s, i, o, n) for (s, old), (_s, new) in zip(sb_records(sav0), sb_records(sav1))
+                 for i, (o, n) in enumerate(zip(old, new)) if o != n]
+        for s, i, o, n in diffs:
+            print(f"base slot {s} record+0x{i:02X}: {o} -> {n}")
+        print("changed bytes in the 20 base records:", len(diffs))
+        lv = [(s, i) for s, i, o, n in diffs if i == SB_PARTY_OFF + 96 and (o, n) == (100, 99)]
+        print("CHECK", "ok" if lv and len(diffs) == 1 else "FAIL", "one friend level byte 100 -> 99")
+        bad = 0 if lv and len(diffs) == 1 else 1
+        card.unlink()
+    return bad
+
+
+GROUPS["8"] = issue8
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
