@@ -2310,7 +2310,7 @@ static bool app_save_finalize(void) {
   log_line("=== edit commit -> %s (backup mode %d) ===", g_path, g_backup_mode);
   /* B559: repair / keep / shadow / second copy, all before the .sav is touched. */
   SfStatus why = SF_OK;
-  busy_panel("Writing + verifying...");
+  busy_panel(PDNA_BUSY_SAFETY);            /* B567 f3-13: the safety copy, not the write yet */
   rmbl_pause();
   const bool ready = app_second_begin(g_path, g_save, g_save_size, g_vinfo.slot, &why);
   rmbl_resume();

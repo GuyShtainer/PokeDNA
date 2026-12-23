@@ -1100,6 +1100,7 @@ int main(void) {
        PDNA_BUSY_PANEL_X + PDNA_BUSY_PANEL_W - 1 - 1);
   PF(PDNA_GB_SAVED_TITLE, 28, 184); PF(PDNA_GB_SAVED_L1, 28, 184); PF(PDNA_GB_SAVED_BAK, 28, 184); PF(PDNA_GB_TORN_EXIT_L1, 28, 184); PF(PDNA_GB_REOPEN_L2, 28, 184);
   T(PDNA_GBREP_TITLE " 2/2", 4); PF(PDNA_GBREP_MORE, 4, 232); T(PDNA_GBREP_FOOT_PAGES, 4); T(PDNA_GBREP_FOOT_ONE, 4);
+  T(PDNA_BUSY_SAFETY,         PDNA_BUSY_TEXT_X);
   PF(PDNA_GBEDIT_READONLY_TITLE,    28, 184);
   /* b153 review F5: PDNA_GBEDIT_NEEDS_OMEGA was deleted (dead -- the GB refusal
    * sites now call app_gb_readonly_why(), never that literal). Its replacements,

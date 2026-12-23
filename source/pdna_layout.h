@@ -1075,6 +1075,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_BUSY_PANEL_W   224
 #define PDNA_BUSY_PANEL_H   48
 #define PDNA_BUSY_TEXT_X    20
+#define PDNA_BUSY_SAFETY    "Making a safety copy..."   /* B567 f3-13: the first busy line of a save */
 /* BACKLOG #345: the "Press A" notice dialogs (BANK WRITE FAILED, CELLS NOT FREE YET, TOO MANY MOVES,
  * BOX IS EMPTY / NOTHING TO EXPORT / NOTHING TO RELEASE; pdna_box.c, pdna_gen12.c) drew 8 px/glyph text at
  * x=30 inside ui_panel(20, .., 200, ..): the 27-glyph "Nothing to release. Press A" (216 px) ended at
