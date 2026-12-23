@@ -177,7 +177,7 @@ pin("#409 pick_rows footer uses the proportional fitted draw",
 pin("#399 Gen-3 CREATE-edit footer names START's verb",
     lay,
     lambda t: re.search(r'PDNA_SUM_FOOT_CREATE_EDIT\s+"[^"]*START keep"', t) is not None,
-    lambda t: t.replace('L/R START keep"', 'L/R START"'))
+    lambda t: re.sub(r'(PDNA_SUM_FOOT_CREATE_EDIT\s+"[^"]*START) keep"', r'\1"', t))
 pin("#399 Game Boy CREATE-edit footer names START's verb",
     lay,
     lambda t: re.search(r'PDNA_GBSUM_FOOT_CREATE_EDIT\s+"[^"]*START keep"', t) is not None,

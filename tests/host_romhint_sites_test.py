@@ -95,7 +95,7 @@ pin("fix2 #8 the welcome draws its lines from the X-macro count (no hard-coded 5
     lambda t: t.replace("k_line[] = {", "k_line[5] = {", 1))
 pin("fix3 D1 summary: no sprite -> anim=false right after the fetch (else portrait_redraw erases the no-art text)",
     rd("pdna_summary.c"),
-    lambda t: re.search(r'if \(anim && !p_spr_ok\) \{ p_spr = portrait_sprite\([^\n]*\n\s*if \(!p_spr\) anim = false;', t) is not None,
+    lambda t: re.search(r'if \(anim && !p_spr_ok\) \{\s*p_spr = portrait_sprite\((?:(?!\n    \}).)*\n    \}\n    if \(!p_spr\) anim = false;', t, re.S) is not None,
     lambda t: t.replace("    if (!p_spr) anim = false;", "    /* mutant */", 1))
 pin("fix2 #4 the summary ability row draws the placeholder as two explicit fitted lines",
     rd("pdna_summary.c"),
