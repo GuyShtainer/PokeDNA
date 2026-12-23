@@ -110,6 +110,11 @@ bool sb_me_in(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, int* x
  * the player stands in (SB_LAND_SAME with SB_EDITED); RS/Emerald only. */
 void sb_redraw_on_load(uint8_t* sb1, PkGame g);
 
+/* True when sb1 holds what the image's slot already holds, so staging it would be an empty step (the
+ * same owner look, keep turned on and off again). The registry flag counts as no change: keep sets it,
+ * turning keep off leaves it. The caller then re-reads SaveBlock1. RS/Emerald only. */
+bool sb_unchanged(const uint8_t* save, int slot, const uint8_t* sb1, PkGame g);
+
 /* One secret-base party mon — the REDUCED format the record actually stores. A secret
  * base does NOT keep IVs, nickname, OT, friendship, met data, or per-stat EVs: the game
  * rebuilds the enemy mon from exactly these fields (nature/gender/ability all derive from

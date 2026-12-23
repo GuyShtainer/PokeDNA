@@ -103,7 +103,7 @@ MUTANTS = [
          "sb_clear(g_sb1, off, slot); SbLand land = sb_landing(g_sb1, g_sb2, g_game, slot, SB_GONE, &w);")),
     ("P2", p2, "Clear stages without the warp", sub("if (sb_hold(slot, SB_GONE, land, &w,", "if (app_hold_sb1(")),
     ("P3", p3, "no warp restore", sub("if (warped) g3warp_restore(g_sb1, g_sb2, snap);", "")),
-    ("P3", p3, "no SB1 re-read", sub("gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);  ", "")),
+    ("P3", p3, "no SB1 re-read", sub("gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);  /* restore", "/* restore")),
     ("P4", p4, "editor writes unwarned", sub("sb_own_warn(b, told);\n        sb_write_mon", "sb_write_mon")),
     ("P4", p4, "add writes unwarned", sub("  sb_own_warn(b, told);\n  sb_write_mon", "  sb_write_mon")),
     ("P4", p4, "remove unwarned", sub("if (b->partyCount > 1) sb_own_warn(b, told);", "")),

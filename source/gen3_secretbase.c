@@ -212,6 +212,22 @@ SbLand sb_landing(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, Sb
   return SB_LAND_SAME;
 }
 
+bool sb_unchanged(const uint8_t* save, int slot, const uint8_t* sb1, PkGame g) {
+  if (!save || !sb1 || (g != PK_EMERALD && g != PK_RS)) return false;
+  uint32_t flag = (g == PK_EMERALD) ? REG_FLAG_EM : REG_FLAG_RS;
+  for (int id = G3_SID_SAVEBLOCK1_START; id <= G3_SID_SAVEBLOCK1_END; id++) {
+    int s = gen3_find_section(save, slot, id);
+    if (s < 0) return false;
+    const uint8_t* sec = save + (uint32_t)slot * G3_SLOT_BYTES + (uint32_t)s * G3_SECTOR_SIZE;
+    uint32_t at = (uint32_t)(id - G3_SID_SAVEBLOCK1_START) * G3_SECTOR_DATA_SIZE;
+    for (uint32_t i = 0; i < G3_SECTOR_DATA_SIZE; i++) {
+      uint8_t diff = (uint8_t)(sec[i] ^ sb1[at + i]);
+      if (diff && !(at + i == flag && diff == REG_FLAG_BIT)) return false;
+    }
+  }
+  return true;
+}
+
 /* VAR 0x4089: vars[] starts at SB1+0x139C (Emerald) / +0x1340 (RS), 2 B each. */
 #define VAR_DECOR_SET_EM 0x14AEu
 #define VAR_DECOR_SET_RS 0x1452u

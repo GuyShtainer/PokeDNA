@@ -5402,14 +5402,14 @@ static struct { uint8_t rec[100]; int8_t idx, box, slot; bool valid; } s_dep EWR
  * behave identically (the UX-parity rule). Rows are the party's own nicknames
  * (ui_ptext_fit, PokeDNA's proportional font -- never ui_text+truncate). Returns
  * the chosen slot, or -1 on B. */
-static int app_pick_party_slot(void) {
+static int app_pick_party_slot(const char* title) {
   int n = party_count(g_sb1, g_frlg);
   if (n <= 0 || n > 6) return -1;
   uint16_t doff = g_frlg ? 0x0038 : 0x0238;
   int sel = 0;
   for (;;) {
     ui_clear();
-    ui_text(4, 3, UI_TITLE, PDNA_GBEDIT_PICKPARTY_TITLE);
+    ui_text(4, 3, UI_TITLE, title);
     ui_hline(0, 13, UI_SCR_W, UI_BORDER);
     for (int i = 0; i < n; i++) {
       PkMon pk;
@@ -5449,7 +5449,7 @@ bool app_party_full_deposit_offer(int* out_box, int* out_slot) {
   siprintf(l1, "%s %s", PDNA_XFER_PARTYFULL_L1, PDNA_XFER_PARTYFULL_L2);
   if (!app_confirm(PDNA_XFER_PARTYFULL_TITLE, l1)) return false;
 
-  int chosen = app_pick_party_slot();
+  int chosen = app_pick_party_slot(PDNA_GBEDIT_PICKPARTY_TITLE);
   if (chosen < 0) return false;
 
   uint16_t doff = g_frlg ? 0x0038 : 0x0238;
@@ -9014,7 +9014,10 @@ static bool __attribute__((noinline)) sb_add_mon(SbRecord* b, uint32_t off, bool
       snd_deny(); msg_wait(PDNA_SB_ADD_TITLE, UI_WARN, PDNA_SB_NOCOPY, 0); return false;
     }
   } else if (c == 1) {
-    int i = app_pick_party_slot();
+    if (party_count(g_sb1, g_frlg) <= 0) {
+      snd_deny(); msg_wait(PDNA_SB_ADD_TITLE, UI_WARN, PDNA_SB_NOPARTY, 0); return false;
+    }
+    int i = app_pick_party_slot(PDNA_SB_PARTY_TITLE);
     if (i < 0) return false;
     rec = g_sb1 + 0x238 + 100 * i;                    /* RS/Emerald party; FR/LG has no bases */
     is_party = true;
@@ -9091,19 +9094,12 @@ static void __attribute__((noinline)) sb_door_line(uint32_t off, int first, int 
 }
 
 /* Secret-base detail: owner info + the boarding party, with a cursor over all six cards: A views/edits a
- * Pokemon or adds one on an empty card, SELECT opens the base menu. Returns true if g_sb1 was
- * edited (the caller commits or reverts SB1).
+ * Pokemon or adds one on an empty card, SELECT opens the base menu. Returns true if something was
+ * done that the caller should stage (sb_hold drops it if the bytes end as they began).
  *
- * The header block (owner name/gender/TID/look/visits/deco/battled-today) is a pure
- * function of `b` and sb_owner_class(), both of which can only move through
- * sb_owner_pick() (SELECT) or sb_mon_edit() -> pdna_inspect() (A) -- both open a
- * full-screen sub-view that ui_clear()s on its own first frame regardless of what the
- * user does inside (same `pv.valid` idiom pdna_inspect's own comment shows), so
- * ui_clear_gen() alone is a complete invalidation signal here: nothing on this screen
- * can change without something ALSO painting over it first. Shadow is therefore just
- * `psel` (for the cheap cursor-only path) plus valid/gen -- no separate b->partyCount
- * or b->own tracking needed, because a change to either always routes through one of
- * those two calls. */
+ * The screen changes only through A and SELECT. Both may draw popups or full screens over it,
+ * so each sets valid = false and the next pass paints all of it; a cursor move repaints the six
+ * cards only (psel/prev_psel). ui_clear_gen() catches a clear made anywhere else. */
 static bool sb_detail(SbRecord* b, uint32_t off) {
   bool dirty = false, can = app_can_edit(), told = false;
   int psel = 0;
@@ -9202,10 +9198,15 @@ static void sb_list_row_paint(uint32_t off, int idx, int i, bool sel) {
 }
 
 /* B566: stage a Secret Base change, with the continue warp that makes the game reload the map when the
- * player is near it. On false nothing is left changed in RAM. */
+ * player is near it. A change that ends where it started stages nothing. On false nothing is left
+ * changed in RAM. */
 static bool __attribute__((noinline)) sb_hold(int slot, SbWhat what, SbLand land, const G3Warp* w, const char* step) {
   (void)slot;                                          /* the caller decided `land` from it */
   Gen3Version v = (g_game == PK_RS) ? G3_VER_RS : G3_VER_EMERALD;
+  if (sb_unchanged(g_save, g_vinfo.slot, g_sb1, g_game)) {
+    gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);  /* drops a registry flag that keep-then-stop left */
+    return true;
+  }
   sb_fix_names(g_sb1, gen3_secret_base_offset(v));     /* what 3.2.0's Clear left behind */
   uint8_t snap[G3W_SNAPSHOT_SIZE];
   bool warped = false, ok;

@@ -61,7 +61,7 @@ static const char* const SB_CLASS_NAME[10] = { "0", "1", "2", "3", "4", "5", "6"
 
 /* what the screen did */
 static int g_holds, g_refuse, g_confirm = 1;
-static char g_said[4096], g_drawn[8192];
+static char g_said[4096], g_drawn[8192], g_titles[4096];
 static const u16* g_keys;
 static int g_nkeys, g_at;
 static uint32_t g_gen;
@@ -77,7 +77,11 @@ static u16 wait_keys(u16 mask) {
 }
 static void ui_clear(void) { g_gen++; g_drawn[0] = 0; }
 static uint32_t ui_clear_gen(void) { return g_gen; }
-static void ui_text(int x, int y, int c, const char* s) { (void)x; (void)y; (void)c; note(g_drawn, sizeof g_drawn, s); }
+static void ui_text(int x, int y, int c, const char* s) {
+  (void)x; (void)c;
+  note(g_drawn, sizeof g_drawn, s);
+  if (y == 3) note(g_titles, sizeof g_titles, s);
+}
 static void ui_ptext_fit(int x, int y, int w, int c, const char* s) { (void)w; ui_text(x, y, c, s); }
 static void ui_hline(int x, int y, int w, int c) { (void)x; (void)y; (void)w; (void)c; }
 static void ui_fill_rect(int x, int y, int w, int h, int c) { (void)x; (void)y; (void)w; (void)h; (void)c; }
@@ -171,7 +175,7 @@ static void reset(PkGame game) {
   w16(REC + 0x7C, 10); w16(REC + 0x7C + 4, 11);
   REC[0x94] = 5; REC[0x96] = 6;
   stage(1, 4);
-  g_holds = 0; g_refuse = 0; g_confirm = 1; g_said[0] = 0; g_drawn[0] = 0;
+  g_holds = 0; g_refuse = 0; g_confirm = 1; g_said[0] = 0; g_drawn[0] = 0; g_titles[0] = 0;
 }
 
 static void run(const u16* keys, int n) {
@@ -279,7 +283,52 @@ static void clear_relists(void) {
   CHECK(strstr(g_drawn, "1/20") != NULL, "one base left in the header: %s", g_drawn);
 }
 
+/* SELECT menu of a friend's base on a filled card: Owner look, Remove, Keep. */
+#define LOOK_SAME KEY_SELECT, KEY_A, KEY_A
+#define TOGGLE_KEEP KEY_SELECT, KEY_DOWN, KEY_DOWN, KEY_A
+
+static void same_look_is_no_step(void) {
+  reset(PK_EMERALD);
+  RUN(KEY_A, LOOK_SAME, KEY_B, KEY_B);
+  CHECK(g_holds == 0, "the same look stages nothing: %d", g_holds);
+  reset(PK_EMERALD);
+  RUN(KEY_A, KEY_SELECT, KEY_A, KEY_DOWN, KEY_A, KEY_B, KEY_B);
+  CHECK(g_holds == 1, "another look is one step: %d", g_holds);
+}
+
+static void keep_and_back_is_no_step(PkGame game) {
+  reset(game);
+  uint32_t flag = game == PK_EMERALD ? 0x1291 : 0x1241;
+  static uint8_t was[G3_SAVEBLOCK1_BYTES];
+  memcpy(was, g_sb1, sizeof was);
+  RUN(KEY_A, TOGGLE_KEEP, TOGGLE_KEEP, KEY_B, KEY_B);
+  CHECK(g_holds == 0 && memcmp(was, g_sb1, sizeof was) == 0, "g%d keep on, off: no step (%d), flag %02X", game, g_holds, g_sb1[flag]);
+  reset(game);
+  RUN(KEY_A, TOGGLE_KEEP, KEY_B, KEY_B);
+  CHECK(g_holds == 1 && (g_sb1[flag] & 0x10) && (REC[1] & 0x40), "g%d keep on is one step", game);
+}
+
+static void empty_party_says_so(void) {
+  reset(PK_EMERALD);
+  g_sb1[0x234] = 0;
+  stage(1, 4);
+  RUN(ADD_FROM_PARTY, KEY_B, KEY_B);
+  CHECK(strstr(g_said, PDNA_SB_NOPARTY) != NULL && g_holds == 0, "said: %s", g_said);
+}
+
+static void party_list_title(void) {
+  reset(PK_EMERALD);
+  RUN(ADD_FROM_PARTY, KEY_B, KEY_B, KEY_B);
+  CHECK(strstr(g_titles, PDNA_SB_PARTY_TITLE) != NULL, "titles: %s", g_titles);
+  CHECK(strstr(g_titles, PDNA_GBEDIT_PICKPARTY_TITLE) == NULL, "not the send title");
+}
+
 int main(void) {
+  same_look_is_no_step();
+  keep_and_back_is_no_step(PK_EMERALD);
+  keep_and_back_is_no_step(PK_RS);
+  empty_party_says_so();
+  party_list_title();
   add_from_party();
   add_twice();
   egg_refused();
@@ -317,6 +366,9 @@ MUTANTS = [
                                              "  sb_write_mon(g_sb1, off, b->slot, idx, &m);\n  snd_ok();")),
     ("list not read again after a clear",
      sub("          n = sb_list(g_sb1, off, g_sb_slots);          /* re-scan after the write */\n", "")),
+    ("an unchanged base staged", sub("if (sb_unchanged(g_save, g_vinfo.slot, g_sb1, g_game)) {", "if (0) {")),
+    ("empty party silent", sub("if (party_count(g_sb1, g_frlg) <= 0) {", "if (0) {")),
+    ("send title in a base", sub("app_pick_party_slot(PDNA_SB_PARTY_TITLE);", "app_pick_party_slot(PDNA_GBEDIT_PICKPARTY_TITLE);")),
     ("no redraw variable", sub("sb_redraw_on_load(g_sb1, g_game);", ";")),
 ]
 
