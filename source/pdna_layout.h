@@ -1119,6 +1119,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_BUSY_WRITING   "Writing + verifying..."
 #define PDNA_GBEDIT_BUSY_SAFETY    "Making a safety copy..."       /* f4-21: before the backup, nothing is written to the save yet */
 /* f4-21: after a good save on leaving a Game Boy save; the words of the Gen 3 message (pdna_main.c app_save_finalize). */
+#define PDNA_GBHOF_G2_TEXT_X       4    /* f4-3: Gold/Crystal Hall of Fame detail text; the icon holds columns 1..2 */
 #define PDNA_GB_LOADING            "Loading..."                  /* f4-1: before a map view's / trainer card's ROM scan */
 #define PDNA_GB_SAVED_TITLE        "SAVED"
 #define PDNA_GB_SAVED_L1           "Edit written + verified."

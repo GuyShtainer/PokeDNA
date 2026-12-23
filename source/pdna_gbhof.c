@@ -697,17 +697,26 @@ static void hof_plain_screen(GbSession* s, bool can_edit, bool art_off) {
 
 typedef enum { HOF_CARD_LIST = 0, HOF_CARD_DETAIL, HOF_CARD_MENU } HofCardMode;
 
-/* A plain rectangle of TEXTBOX-block tile 0 all the way round -- the SAME
- * border gbscr_run_demo() already draws (pdna_gbscreen.c), reused verbatim. */
+/* The text box's own six frame tiles, in the TEXTBOX block. Gen 1's block starts at character 0x60, so its frame is tiles
+ * 0x19..0x1E (the names pdna_gbbag.c uses); Gen 2's block is nine frames of six tiles in the same order, the first frame here. */
+enum { G1I_UL = 25, G1I_H = 26, G1I_UR = 27, G1I_V = 28, G1I_DL = 29, G1I_DR = 30 };
+
 static void hof_card_border(GbScreen* gs) {
-  for (int x = 0; x < GBSCR_COLS; x++) {
-    gbscr_cell(gs, x, 0, GBSCR_SRC_TEXTBOX, 0);
-    gbscr_cell(gs, x, GBSCR_ROWS - 1, GBSCR_SRC_TEXTBOX, 0);
+  const bool g2 = gs->gen == PDNA_GEN2;
+  const uint8_t ul = g2 ? 0 : G1I_UL, h = g2 ? 1 : G1I_H, ur = g2 ? 2 : G1I_UR;
+  const uint8_t v = g2 ? 3 : G1I_V, dl = g2 ? 4 : G1I_DL, dr = g2 ? 5 : G1I_DR;
+  for (int x = 1; x < GBSCR_COLS - 1; x++) {
+    gbscr_cell(gs, x, 0, GBSCR_SRC_TEXTBOX, h);
+    gbscr_cell(gs, x, GBSCR_ROWS - 1, GBSCR_SRC_TEXTBOX, h);
   }
-  for (int y = 0; y < GBSCR_ROWS; y++) {
-    gbscr_cell(gs, 0, y, GBSCR_SRC_TEXTBOX, 0);
-    gbscr_cell(gs, GBSCR_COLS - 1, y, GBSCR_SRC_TEXTBOX, 0);
+  for (int y = 1; y < GBSCR_ROWS - 1; y++) {
+    gbscr_cell(gs, 0, y, GBSCR_SRC_TEXTBOX, v);
+    gbscr_cell(gs, GBSCR_COLS - 1, y, GBSCR_SRC_TEXTBOX, v);
   }
+  gbscr_cell(gs, 0, 0, GBSCR_SRC_TEXTBOX, ul);
+  gbscr_cell(gs, GBSCR_COLS - 1, 0, GBSCR_SRC_TEXTBOX, ur);
+  gbscr_cell(gs, 0, GBSCR_ROWS - 1, GBSCR_SRC_TEXTBOX, dl);
+  gbscr_cell(gs, GBSCR_COLS - 1, GBSCR_ROWS - 1, GBSCR_SRC_TEXTBOX, dr);
 }
 
 /* Blanks every interior cell before a full content repaint -- always painting
@@ -804,7 +813,7 @@ static void hof_card_paint_list(GbScreen* gs, uint8_t gen, const GbSession* s,
  * page would re-decode 6 DIFFERENT front pics from the ROM on every single
  * paint, no cache to reuse between them. BACKLOG #196 is where a real
  * per-species Gen-1 cache would need to land before this is safe to add. */
-#define HOF_CARD_TEXT_X(gen) ((gen) == GB_GEN2 ? 3 : 1)
+#define HOF_CARD_TEXT_X(gen) ((gen) == GB_GEN2 ? PDNA_GBHOF_G2_TEXT_X : 1)
 
 static void hof_card_paint_detail(GbScreen* gs, uint8_t gen, const GbHofTeam* t,
                                   int team_no) {
@@ -825,6 +834,8 @@ static void hof_card_paint_detail(GbScreen* gs, uint8_t gen, const GbHofTeam* t,
     const char* nm = (mn->dex >= 1 && mn->dex <= 251) ? pk_species_name(mn->dex) : "?";
     char plain[24];
     siprintf(plain, "%s Lv%d", nm, mn->level);
+    if (gbscr_text_cols(gen, plain) > HOF_CARD_COLS + 1 - tx)     /* a 10-letter species at Lv100 on Gen 2: 15 columns */
+      siprintf(plain, "%sLv%d", nm, mn->level);
     hof_card_text_fit(gs, gen, tx, y, plain, nm);
     /* A4: the shiny mark lives on the SAME row as the species/level whenever
      * there is room (species+Lv+" (S)" fits, e.g. any species <= 6 chars at
@@ -1091,7 +1102,7 @@ static void hof_card_menu_key(GbSession* s, GbScreen* gs, bool can_edit, u16 k,
 /* The cursor's cell span for the current mode -- gbscr_cell_rect() turns
  * this into the framebuffer pixel rect m3_frame() outlines (F2: this IS the
  * row cursor; no '>' glyph is ever drawn). */
-static void hof_card_cursor(const HofCardState* st, bool can_edit,
+static void hof_card_cursor(const HofCardState* st, uint8_t gen, bool can_edit,
                             int* cx, int* cy, int* cw, int* ch, bool* show) {
   *cx = 1; *cw = HOF_CARD_COLS; *ch = 1; *show = true;
   if (st->mode == HOF_CARD_LIST) {
@@ -1101,6 +1112,7 @@ static void hof_card_cursor(const HofCardState* st, bool can_edit,
   } else if (st->mode == HOF_CARD_DETAIL) {
     if (!can_edit) { *show = false; return; }
     *cy = HOF_CARD_ROW0 + st->mon_sel * 2;
+    *cx = HOF_CARD_TEXT_X(gen); *cw = HOF_CARD_COLS + 1 - *cx;   /* f4-3: beside the icon, not through it */
   } else {
     *cy = HOF_CARD_ROW0 + st->menu_sel * 2;
   }
@@ -1138,7 +1150,7 @@ static bool hof_card_screen(GbSession* s, bool can_edit) {
     }
 
     int cx, cy, cw, ch; bool show_cursor;
-    hof_card_cursor(&st, can_edit, &cx, &cy, &cw, &ch, &show_cursor);
+    hof_card_cursor(&st, s->gen, can_edit, &cx, &cy, &cw, &ch, &show_cursor);
     if (show_cursor) {
       int px0, py0, px1, py1;
       gbscr_cell_rect(cx, cy, cw, ch, &px0, &py0, &px1, &py1);

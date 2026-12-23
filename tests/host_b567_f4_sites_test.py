@@ -114,6 +114,34 @@ for _f in ("pdna_gbmap.c", "pdna_gbmap2.c"):
            "f4-1 both map views and both trainer cards show Loading before the scan")
 
 
+# ---- step 3: f4-2 the Hall of Fame frame, f4-3 the Gen 2 text column ----------------------------------------------
+@pin("f4-2 six frame tiles, per generation")
+def _(T):
+    t = strip_comments(T["pdna_gbhof.c"])
+    b = body(t, "hof_card_border")
+    return ("enum { G1I_UL = 25, G1I_H = 26, G1I_UR = 27, G1I_V = 28, G1I_DL = 29, G1I_DR = 30 };" in t
+            and "g2 ? 0 : G1I_UL, h = g2 ? 1 : G1I_H, ur = g2 ? 2 : G1I_UR" in b
+            and "g2 ? 3 : G1I_V, dl = g2 ? 4 : G1I_DL, dr = g2 ? 5 : G1I_DR" in b
+            and all(x in b for x in ("0, 0, GBSCR_SRC_TEXTBOX, ul)", "GBSCR_SRC_TEXTBOX, ur)", "GBSCR_SRC_TEXTBOX, dl)", "GBSCR_SRC_TEXTBOX, dr)")))
+
+
+@pin("f4-3 Gen 2 text from column 4, the detail cursor with it, a full name keeps Lv100")
+def _(T):
+    t = strip_comments(T["pdna_gbhof.c"])
+    lay = T["pdna_layout.h"]
+    cur = body(t, "hof_card_cursor")
+    return (re.search(r"#define PDNA_GBHOF_G2_TEXT_X\s+4\b", lay) is not None
+            and "*cx = HOF_CARD_TEXT_X(gen); *cw = HOF_CARD_COLS + 1 - *cx;" in cur
+            and 'siprintf(plain, "%sLv%d", nm, mn->level);' in t
+            # 10 letters (the longest species) + "Lv100" = 15 glyphs = columns 4..18
+            and len("BELLSPROUT" + "Lv100") <= 18 + 1 - 4)
+
+
+mutant("tile 0 all the way round", "pdna_gbhof.c", "h = g2 ? 1 : G1I_H", "h = 0", "f4-2 six frame tiles, per generation")
+mutant("the detail cursor spans the icon", "pdna_gbhof.c", "*cx = HOF_CARD_TEXT_X(gen); *cw = HOF_CARD_COLS + 1 - *cx;", ";",
+       "f4-3 Gen 2 text from column 4, the detail cursor with it, a full name keeps Lv100")
+
+
 def results(T):
     return {name: bool(fn(T)) for name, fn in PINS}
 
