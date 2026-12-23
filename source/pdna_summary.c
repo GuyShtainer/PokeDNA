@@ -801,8 +801,8 @@ typedef struct {
  * the same set by construction -- there is no way for a frame pixel to be drawn but not
  * recorded, which is the only way this could leave ghost ink behind. */
 #define SELF_MAX_W  (PDNA_SUM_CARD_W + 2)         /* the widest slot any card registers */
-#define SELF_H      (UI_ROW_H + 1)
-#define SELF_PX     (2 * SELF_MAX_W + 2 * (SELF_H - 2))     /* 294 px = 588 B */
+#define SELF_H      (UI_ROW_H + 2)        /* B567 f2-9: one row under the glyph box */
+#define SELF_PX     (2 * SELF_MAX_W + 2 * (SELF_H - 2))     /* 296 px = 592 B */
 static uint16_t EWRAM_BSS s_self_px[SELF_PX];
 static int  s_self_x, s_self_y, s_self_w;
 static bool s_self_on = false;      /* an outline is drawn AND s_self_px holds its under */
@@ -849,7 +849,7 @@ void pdna_summary_sel_frame_set(int sx, int sy, int sw) {
      * under-pixels we cannot restore. */
     s_self_toobig = true;
     pdna_summary_sel_frame_hide();
-    m3_frame(sx - 2, sy - 1, sx + sw, sy + UI_ROW_H, UI_SELTEXT);
+    m3_frame(sx - 2, sy - 1, sx + sw, sy + UI_ROW_H + 1, UI_SELTEXT);
     return;
   }
   s_self_toobig = false;

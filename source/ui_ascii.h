@@ -16,8 +16,9 @@
  * that offset is empty) -- so this variant, which collapses to 127, is for the
  * PROPORTIONAL-font path only (ui.c's pnext()). The FIXED-font path (libtonc's sys8,
  * used by ui_text()/ui_text_sel() via ui_ascii_bound()) must use ui_ascii_next_fixed()
- * below instead, which collapses e-acute AND the two signs (codes 128, 129) to '?' like every other
- * non-ASCII lead byte, so its result is always below 0x80.
+ * below instead, which gives a plain 'e' for e-acute and '?' for the two signs (codes
+ * 128, 129) and every other non-ASCII lead byte, so its result is always below 0x80.
+ * The ellipsis (E2 80 A6) decodes to one '.' on both paths.
  * The three-byte sequences E2 99 82 (male sign) and E2 99 80 (female sign) decode to 128
  * and 129, which ui_font.c draws as real glyphs; a sequence cut after E2 or after E2 99
  * is not a sign and gives one '?' (the third byte is tested only once the second matched,
@@ -27,14 +28,15 @@
 unsigned ui_ascii_next(const char** ps);
 
 /* Same walk as ui_ascii_next(), but for the FIXED (libtonc sys8) font: e-acute (C3 A9)
- * collapses to '?' instead of 127, since sys8's cell 127 is blank (see ui_ascii_next's
+ * collapses to 'e' instead of 127, since sys8's cell 127 is blank (see ui_ascii_next's
  * comment above). Used by ui_ascii_bound() -- and therefore by ui.c's ui_text()/
  * ui_text_sel(), which draw through sys8 -- never by the proportional-font path. */
 unsigned ui_ascii_next_fixed(const char** ps);
 
 /* Copy `in` into `out` (capacity outcap, outcap >= 1) through ui_ascii_next() so every
  * byte written to `out` is < 0x80 (the male/female signs become a SPACE -- ui.c plots
- * our own glyph over it -- and e-acute and everything else >= 0x80 become '?') and safe for libtonc's tte_write() / the unchecked
+ * our own glyph over it -- e-acute becomes 'e', the ellipsis '.', and everything else
+ * >= 0x80 '?') and safe for libtonc's tte_write() / the unchecked
  * tte_get_glyph_id() (BACKLOG #222: charCount has no bound check there, so a raw UTF-8
  * lead byte >= 0x80 reaching tte_write reads an out-of-range glyph cell). Always NUL-
  * terminates within outcap; truncates at outcap-1 bytes without ever cutting a

@@ -14,6 +14,12 @@ static unsigned ascii_next_impl(const char** ps, unsigned eacute_glyph) {
     c = (p[1] == 0x82u) ? 128u : 129u;
     p += 2;
   }
+  else if (c == 0xE2u && p[0] == 0x80u && p[1] == 0xA6u) {
+    /* U+2026, the ellipsis: ONE '.', never two -- ui.c's ui_text_signs() places the sex
+     * signs by counting glyphs. Byte by byte like the signs above. */
+    c = (unsigned)'.';
+    p += 2;
+  }
   else if (c >= 0x80u) {
     while ((*p & 0xC0u) == 0x80u) p++;
     c = (unsigned)'?';
@@ -27,7 +33,7 @@ unsigned ui_ascii_next(const char** ps) {
 }
 
 unsigned ui_ascii_next_fixed(const char** ps) {
-  unsigned c = ascii_next_impl(ps, (unsigned)'?');
+  unsigned c = ascii_next_impl(ps, (unsigned)'e');
   return (c >= 0x80u) ? (unsigned)'?' : c;
 }
 
@@ -37,8 +43,8 @@ size_t ui_ascii_bound(char* out, size_t outcap, const char* in) {
   size_t o = 0;
   const char* p = in;
   while (*p != '\0' && o + 1 < outcap) {
-    /* The two signs become a SPACE (ui.c plots our own glyph over it); e-acute and
-     * every other code >= 0x80 become '?', as before (ui_ascii_next_fixed). */
+    /* The two signs become a SPACE (ui.c plots our own glyph over it); e-acute becomes
+     * 'e' and every other code >= 0x80 '?' (ui_ascii_next_fixed). */
     const char* q = p;
     unsigned c = ui_ascii_next(&q);
     if (c == 128u || c == 129u) { c = (unsigned)' '; p = q; }

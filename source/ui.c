@@ -24,6 +24,9 @@ void ui_clear(void) {
 uint32_t ui_clear_gen(void) { return s_ui_clear_gen; }
 
 void ui_panel(int x, int y, int w, int h, u16 fill, u16 border) {
+  /* B567 f2-9: a selection bar of 9 px or less sits on an 8 px text row, so the frame's
+   * line runs through the letters. Such a bar is drawn without a visible frame. */
+  if (h <= 9 && fill == UI_SEL) border = fill;
   m3_rect(x, y, x + w, y + h, fill);
   m3_frame(x, y, x + w - 1, y + h - 1, border);
 }
@@ -81,8 +84,8 @@ void ui_hline(int x, int y, int w, u16 color) {
  * through ui_ascii_next_fixed() (source/ui_ascii.c) into an ASCII-only local buffer, so
  * tte_write (libtonc's sys8 fixed font) only ever sees bytes < 0x80. This is a
  * DIFFERENT collapse than pnext() below uses for the proportional font: sys8's glyph
- * cell 127 is blank (8 bytes of 0x00), so ui_ascii_next_fixed() sends e-acute to '?'
- * here, while pnext()'s ui_ascii_next() sends it to 127 because ui_font.c's
+ * cell 127 is blank (8 bytes of 0x00), so ui_ascii_next_fixed() sends e-acute to a plain
+ * 'e' here (B567 f2-12), while pnext()'s ui_ascii_next() sends it to 127 because ui_font.c's
  * proportional face DOES carry a real glyph there. 64 bytes covers every literal and
  * formatted string this app draws through ui_text (the longest source literal is 40
  * bytes; local siprintf staging buffers feeding ui_text top out at 48; the one 192 B

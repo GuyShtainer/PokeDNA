@@ -25,17 +25,16 @@ static void t_ascii_untouched(void) {
 
 /* 2) every 2-byte UTF-8 e-acute sequence (C3 A9, "POKe" -> "POK\xC3\xA9") through
  * ui_ascii_bound() (the FIXED-font path, libtonc's sys8) collapses to EXACTLY one
- * output byte: '?' -- sys8's cell 127 is 8 bytes of 0x00 (blank), not a real glyph, so
- * the fixed font cannot show e-acute at all and must fall back to '?' like every other
- * non-ASCII lead byte (BACKLOG #222 review R1). The 127 cell is real only in the
+ * output byte: 'e' (B567 f2-12) -- sys8's cell 127 is 8 bytes of 0x00 (blank), not a real
+ * glyph, so the fixed font shows the plain letter (BACKLOG #222 review R1). The 127 cell is real only in the
  * PROPORTIONAL face (ui_font.c) via ui_ascii_next() directly -- see
  * t_next_eacute_127_on_proportional_path below. */
 static void t_eacute_one_byte(void) {
   char out[64];
   size_t n = ui_ascii_bound(out, sizeof out, "POK\xC3\xA9MON");
-  CHECK(n == 7, "e-acute output length: got %zu want 7 (\"POK\", '?', \"MON\")", n);
+  CHECK(n == 7, "e-acute output length: got %zu want 7 (\"POK\", 'e', \"MON\")", n);
   CHECK(out[0] == 'P' && out[1] == 'O' && out[2] == 'K', "prefix wrong: \"%.3s\"", out);
-  CHECK(out[3] == '?', "e-acute on fixed-font path: got 0x%02x want '?'", (unsigned char)out[3]);
+  CHECK(out[3] == 'e', "e-acute on fixed-font path: got 0x%02x want 'e'", (unsigned char)out[3]);
   CHECK(strcmp(out + 4, "MON") == 0, "suffix wrong: \"%s\"", out + 4);
 }
 
@@ -114,11 +113,11 @@ static void t_truncation_keeps_nul(void) {
   CHECK(memcmp(out, "ABCD", 4) == 0 && out[4] == '\0', "plain truncation content: \"%s\"", out);
 
   /* the same 4-byte cap, but the 4th SOURCE glyph is the 2-byte e-acute pair -- must
-   * still land as ONE output byte at out[3] (the fixed-font path's '?', since sys8's
+   * still land as ONE output byte at out[3] (the fixed-font path's 'e', since sys8's
    * cell 127 is blank -- BACKLOG #222 review R1), not a half-consumed lead byte. */
   n = ui_ascii_bound(out, sizeof out, "AB\xC3\xA9""CDEF");
   CHECK(n == 4, "mid-sequence truncation length: got %zu want 4", n);
-  CHECK(out[0] == 'A' && out[1] == 'B' && out[2] == '?' && out[3] == 'C' && out[4] == '\0',
+  CHECK(out[0] == 'A' && out[1] == 'B' && out[2] == 'e' && out[3] == 'C' && out[4] == '\0',
         "mid-sequence truncation content: %02x %02x %02x %02x nul=%d",
         (unsigned char)out[0], (unsigned char)out[1], (unsigned char)out[2], (unsigned char)out[3], out[4] == '\0');
 
@@ -157,7 +156,7 @@ static void t_next_matches_old_pnext_contract(void) {
  * off-by-one on the UTF-8 lead byte, in the now-shared ascii_next_impl()) and show
  * t_next_eacute_127_on_proportional_path would then fail -- proves that test is
  * actually discriminating, not vacuously true. (t_eacute_one_byte does NOT catch this
- * mutation: under C3->C2, ui_ascii_next_fixed() still emits '?' for the e-acute pair,
+ * mutation: under C3->C2, ui_ascii_next_fixed() then emits '?' instead of 'e' for the e-acute pair,
  * same as its correct output, because the mutated byte falls through to the generic
  * >=0x80 "unknown sequence -> '?'" branch either way -- only the proportional path's
  * 127 contract is sensitive to which lead byte gets recognised.) Run manually:
@@ -204,11 +203,29 @@ static void t_cut_sequence_guarded(void) {
   CHECK(n == 1 && out[0] == '?', "cut E2 99 bound: n=%zu", n);
 }
 
-/* 11) B561-L4: ui_ascii_bound maps sign -> space, e-acute -> '?', other -> '?'. */
+/* 11) B561-L4: ui_ascii_bound maps sign -> space, e-acute -> 'e', other -> '?'. */
 static void t_bound_sign_space(void) {
   char out[16];
   (void)ui_ascii_bound(out, sizeof out, "a\xE2\x99\x82" "b\xE2\x99\x80" "c\xC3\xA9" "d\xE2\x82\xAC" "e");
-  CHECK(strcmp(out, "a b c?d?e") == 0, "bound mix: \"%s\"", out);
+  CHECK(strcmp(out, "a b ced?e") == 0, "bound mix: \"%s\"", out);
+}
+
+/* 12) B567 f2-12: the ellipsis is ONE '.' on both paths, so a sex sign behind it keeps its
+ * cell; a string cut after E2 or E2 80 gives one '?' and stops at its NUL. */
+static void t_ellipsis_one_dot(void) {
+  char out[16];
+  size_t n = ui_ascii_bound(out, sizeof out, "A\xE2\x80\xA6\xE2\x99\x82" "B");
+  CHECK(n == 4 && strcmp(out, "A. B") == 0, "ellipsis then male sign: n=%zu \"%s\"", n, out);
+  const char* p = "\xE2\x80\xA6";
+  CHECK(ui_ascii_next(&p) == (unsigned)'.' && *p == '\0', "ellipsis, proportional path");
+  p = "\xE2\x80\xA6";
+  CHECK(ui_ascii_next_fixed(&p) == (unsigned)'.' && *p == '\0', "ellipsis, fixed path");
+  char a[4] = { (char)0xE2, '\0', (char)0x80, (char)0xA6 };              /* E2 NUL guard */
+  char b[5] = { (char)0xE2, (char)0x80, '\0', (char)0xA6, (char)0xA6 };  /* E2 80 NUL guard */
+  p = a;
+  CHECK(ui_ascii_next(&p) == (unsigned)'?' && p == a + 1, "cut E2 before ellipsis");
+  p = b;
+  CHECK(ui_ascii_next(&p) == (unsigned)'?' && p == b + 2, "cut E2 80: off=%d", (int)(p - b));
 }
 
 int main(void) {
@@ -224,6 +241,7 @@ int main(void) {
   t_signs_own_codes();
   t_cut_sequence_guarded();
   t_bound_sign_space();
+  t_ellipsis_one_dot();
 
   if (fail) { printf("host_ui_ascii_test: FAILED\n"); return 1; }
   printf("host_ui_ascii_test: all checks passed\n");

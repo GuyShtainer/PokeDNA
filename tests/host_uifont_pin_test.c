@@ -41,6 +41,7 @@ static unsigned pnext_host(const char** ps) {
     c = (p[1] == 0x82u) ? 128u : 129u;   /* B561-L4: male / female sign */
     p += 2;
   }
+  else if (c == 0xE2u && p[0] == 0x80u && p[1] == 0xA6u) { c = (unsigned)'.'; p += 2; }
   else if (c >= 0x80u) {
     while ((*p & 0xC0u) == 0x80u) p++;
     c = (unsigned)'?';
