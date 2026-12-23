@@ -255,6 +255,13 @@ int main(void) {
   P("friend; rec2mp4 (PC) turns one into video.", 4);
   /* pdna_main.c — post-export toast: msg_wait draws l2 via ui_ptext_fit(28, 92, 184, ..) */
   PF("rec2mp4 (PC) renders it to MP4.", 28, 184);
+  /* B567-F3 f3-6 / f3-21: the Secret Base team card. */
+  chk("Lv100 beside the icon stays in the card", 4 + PDNA_SBC_LV_DX, PDNA_SBC_NAME_W - PDNA_SBC_LV_DX, pwidth("Lv100"), "Lv100");
+  for (unsigned sp = 1; sp <= 411; sp++) {
+    const char* nm = pk_species_name((uint16_t)sp);
+    if (pwidth(nm) > PDNA_SBC_NAME_W) chk("species name fits the card", 4, PDNA_SBC_NAME_W, pwidth(nm), nm);
+  }
+  chk("widest species name fits the card", 4, PDNA_SBC_NAME_W, pwidth("CHARMANDER"), "CHARMANDER");
   /* B567-F3 f3-3 footers (proportional, x=4) and the text bag's two columns. */
   P(PDNA_FOOT_COUNT_LOCK, 4);  P(PDNA_FOOT_COUNT, 4);  P(PDNA_FOOT_NFLAGS, 4);  P(PDNA_FOOT_PBCASE, 4);
   P(PDNA_FOOT_TICKETS, 4);     P(PDNA_FOOT_MIRAGE, 4); P(PDNA_FOOT_MIRAGE_NONE, 4);

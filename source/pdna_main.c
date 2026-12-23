@@ -8926,6 +8926,9 @@ static void sb_mon_edit(SbRecord* b, uint32_t off, int start, bool* dirty, bool*
      * populate exactly the reduced SB fields the game rebuilds from. */
     memset(e.sub, 0, sizeof(e.sub));
     e.raw[0x13] = 0x02;                                 /* hasSpecies (present), not egg / not bad-egg */
+    /* B567-F3 f3-7: the base stores no nickname and no OT; show them empty, not as zero bytes. None of it is written back. */
+    memset(e.raw + 0x08, 0xFF, 10);
+    memset(e.raw + 0x14, 0xFF, 7);
     em_set_species(&e, P->species[idx]);
     em_set_item(&e, P->heldItem[idx]);
     for (int z = 0; z < 4; z++) em_set_move(&e, z, P->moves[idx * 4 + z]);
@@ -8959,49 +8962,34 @@ static void sb_mon_edit(SbRecord* b, uint32_t off, int start, bool* dirty, bool*
   }
 }
 
-/* Erase one party card's rect ONLY -- no content. Split out of the draw step below
- * because a card is NOT independently repaintable (see sb_card_draw's comment on the
- * level-text overhang); sb_detail's partial path erases all six before drawing any. */
+/* Erase one party card's rect. sb_detail's partial path erases all six, then draws all six ascending, so the
+ * result is what a full draw gives. */
 static void sb_card_erase(int i) {
   int col = i % 3, row = i / 3;
-  int cx = 4 + col * 78, cy = 56 + row * 46;
-  ui_fill_rect(cx - 2, cy - 2, 76, 45, UI_BG);
+  int cx = 4 + col * PDNA_SBC_PITCH_X, cy = 56 + row * PDNA_SBC_PITCH_Y;
+  ui_fill_rect(cx - 2, cy - 2, PDNA_SBC_W, PDNA_SBC_H, UI_BG);
 }
 
-/* One party card's content: panel (if selected) + icon + name + level. Cards are
- * 78x46-pitched with a 76x45 rect (2px/1px gap on every side) -- BUT `ui_text(cx,
- * cy+40, ...)` with the 8px sys8 font paints rows cy+40..cy+47, five rows past this
- * card's OWN rect (cy-2..cy+42). For a top-row card (row=0) that overhang lands
- * inside the bottom-row card directly below it in the same column (row=1's rect
- * starts at cy+44, pitch 46 vs cell 45): the two are NOT independent the way
- * party_list's icon-taller-than-pitch rows aren't independent either, just via text
- * instead of an icon. A prior version of this fix erased+redrew ONLY the two cards
- * whose selection flipped, which is order-dependent -- old=3/new=0 happens to match
- * the full draw's own ascending order, but old=0/new=3 does not, and a 2-card
- * operation cannot be made order-correct in both directions with a fixed pair of
- * calls. sb_detail's partial path therefore erases ALL SIX cards, THEN draws all six
- * ascending (see there) -- ui_sprite is a true transparent blit and tte_write is an
- * opaque per-glyph-cell draw, so an unchanged icon/string redrawn at an unchanged
- * position is always correct regardless of what the erase covered, which is what
- * makes "erase 6, draw 6 ascending" byte-identical to a full ui_clear()+draw6 rather
- * than just visually close. */
+/* One party card: panel (if selected), icon, level beside it, name under it. Everything lies inside the card's
+ * own rect (B567-F3 f3-6), so no card paints over another. */
+_Static_assert(PDNA_SBC_NAME_DY + 8 <= PDNA_SBC_H - 2 && PDNA_SBC_NAME_DY + 8 <= 40, "the card's last text row leaves its rect");
+_Static_assert(PDNA_SBC_H <= PDNA_SBC_PITCH_Y && PDNA_SBC_W <= PDNA_SBC_PITCH_X, "cards overlap");
 static void sb_card_draw(const SbRecord* b, int i, bool sel) {
   int col = i % 3, row = i / 3;
-  int cx = 4 + col * 78, cy = 56 + row * 46;
+  int cx = 4 + col * PDNA_SBC_PITCH_X, cy = 56 + row * PDNA_SBC_PITCH_Y;
   bool s = sel;                                   /* B566 F-c: an empty card can be selected too (A adds) */
-  if (s) ui_panel(cx - 2, cy - 2, 76, 45, UI_SEL, UI_TITLE);
+  if (s) ui_panel(cx - 2, cy - 2, PDNA_SBC_W, PDNA_SBC_H, UI_SEL, UI_TITLE);
   uint16_t sp = b->party.species[i];
   if (!sp) { ui_text(cx + 26, cy + 14, s ? UI_SELTEXT : UI_DIM, "-"); return; }
   uint8_t fo = (sp == 201) ? pk_unown_form(b->party.personality[i])
              : (sp == 410) ? (uint8_t)pk_get_deoxys_form() : 0;   /* letter/forme, not form 0 (Deoxys internal 410) */
   /* #344 audit: SAFE (plan-less by design) -- the nav switch retires the box plan AND its pins (icon_store_borrow(false)) before this screen opens, so every row here is an ordinary off-plan fill. */
-  ui_sprite(cx + 22, cy, MON_ICON_W, MON_ICON_H, mon_icon_for_form(sp, fo));
-  /* nm: 9-col ui_truncate output, ui.h's contract wants max_cols*4+1 (37). Source is
-   * pk_species_name() (a static internal table, plain ASCII, short) so 16 was safe by
-   * inspection; BACKLOG #36 item 5 moves it to the literal contract anyway (uniform
-   * hygiene, the same 128 br_row_paint's nm and pl_row_paint's nm above use for theirs). */
-  char nm[128]; ui_truncate(nm, pk_species_name(sp), 9); ui_text(cx, cy + 32, s ? UI_SELTEXT : UI_TEXT, nm);
-  char line[16]; siprintf(line, "Lv%u", (unsigned)b->party.level[i]); ui_text(cx, cy + 40, UI_DIRCLR, line);
+  const uint16_t* ic = mon_icon_for_form(sp, fo);
+  if (ic) ui_sprite(cx, cy, MON_ICON_W, MON_ICON_H, ic);
+  else    ui_name_chip(cx, cy + 9, MON_ICON_W, 12, UI_PANEL, UI_TEXT, pk_species_name(sp));   /* no art: the box's name chip */
+  char line[16]; siprintf(line, "Lv%u", (unsigned)b->party.level[i]);
+  ui_ptext(cx + PDNA_SBC_LV_DX, cy + PDNA_SBC_LV_DY, s ? UI_SELTEXT : UI_DIRCLR, line);
+  ui_ptext_fit(cx, cy + PDNA_SBC_NAME_DY, PDNA_SBC_NAME_W, s ? UI_SELTEXT : UI_TEXT, pk_species_name(sp));   /* f3-21 */
 }
 
 /* B566: a popup of up to a few rows over the current screen (same shape as bag_choice). Row, or -1 on B.

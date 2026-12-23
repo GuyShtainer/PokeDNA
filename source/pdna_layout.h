@@ -3015,6 +3015,15 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * line at x=28 in a 184 px panel (msg_wait / app_confirm) or a popup row. */
 #define PDNA_SB_FOOT_DETAIL    "A edit or add  SELECT more  B back"   /* proportional */
 #define PDNA_SB_KEPT           "  Kept"                         /* appended to the "Visits" line */
+/* B567-F3 f3-6 / f3-21: a Secret Base team card. Origin (4 + col*PITCH_X, 56 + row*PITCH_Y); rect starts 2 px up-left. */
+#define PDNA_SBC_PITCH_X  78
+#define PDNA_SBC_PITCH_Y  46
+#define PDNA_SBC_W        76
+#define PDNA_SBC_H        45
+#define PDNA_SBC_LV_DX    36            /* "Lv" beside the 32 px icon */
+#define PDNA_SBC_LV_DY    12
+#define PDNA_SBC_NAME_DY  32
+#define PDNA_SBC_NAME_W   72
 #define PDNA_SB_DOOR_FMT       "Door opens %s's base"           /* detail, y=46: same id in a lower slot */
 #define PDNA_SB_ADD_TITLE      "ADD POKEMON"
 #define PDNA_SB_ADD_PASTE      "Paste copied"

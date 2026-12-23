@@ -83,6 +83,7 @@ static void ui_text(int x, int y, int c, const char* s) {
   if (y == 3) note(g_titles, sizeof g_titles, s);
 }
 static void ui_ptext_fit(int x, int y, int w, int c, const char* s) { (void)w; ui_text(x, y, c, s); }
+static void ui_ptext(int x, int y, int c, const char* s) { ui_text(x, y, c, s); }
 static void ui_hline(int x, int y, int w, int c) { (void)x; (void)y; (void)w; (void)c; }
 static void ui_fill_rect(int x, int y, int w, int h, int c) { (void)x; (void)y; (void)w; (void)h; (void)c; }
 static void ui_panel(int x, int y, int w, int h, int c, int b) { (void)x; (void)y; (void)w; (void)h; (void)c; (void)b; }
