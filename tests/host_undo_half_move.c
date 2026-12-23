@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Guy Shtainer
+/* B567 L1 harness, built and run by host_undo_half_move_test.py (cut.inc = the real functions out of pdna_main.c).
+ * For every move of one Pokemon from one place to another: exactly one journal step. So one undo press gives back the
+ * SaveBlocks and the PC exactly as before the move (never "nowhere", never "twice"), one redo gives the moved state back,
+ * and a second undo finds nothing older. A move out of the Bank is a floor (#301): undo refuses and changes nothing.
+ * A refused move records no step and leaves no scope open. */
+#define g_img harness_img
+#include "jrn_harness.h"
+#undef g_img
+#include "gen3_save.h"
+#include "gen3_box.h"
+#include "gen3_mon.h"
+#include "gen3_edit.h"
+#include "gen3_clip.h"
+#include "gen3_daycare.h"
+#include "gen3_dex.h"
+#include "data_tables.h"
+#include "img_stage.h"
+#include "jrn_app.h"
+#include "savefile.h"
+#define bc_is_native(p) (!memcmp(p, "GBC1", 4))
+#undef EWRAM_BSS
+#define EWRAM_BSS
+#define G3_SECT 3968u
+enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF };
+enum { BANK_DOWN_REFUSED, BANK_DOWN_CONVERTED, BANK_DOWN_LANDED }; typedef int BankDownResult;
+enum { BOXSCOPE_PC = 0 }; typedef struct { int scope; } BoxSource;
+typedef unsigned short u16;
+#define UI_WARN 0
+#define UI_OK 0
+#define UI_DIM 0
+#define KEY_A 1
+#define KEY_B 2
+#define KEY_UP 4
+#define KEY_DOWN 8
+#define PDNA_DCPOP_ROW_H 12
+#define PDNA_DCPOP_HEAD 18
+#define PDNA_DCPOP_FOOT 4
+#define ui_popup_vfit(n, r, h, f, y, hh) (*(y) = 0, *(hh) = 0)
+#define ui_panel(...) ((void)0)
+#define ui_text(...) ((void)0)
+#define ui_hline(...) ((void)0)
+#define PDNA_XFER_PARTYFULL_TITLE ""
+#define PDNA_XFER_PARTYFULL_L1 ""
+#define PDNA_XFER_PARTYFULL_L2 ""
+#define PDNA_XFER_PARTYFULL_MAIL_TITLE ""
+#define PDNA_XFER_PARTYFULL_MAIL_L1 ""
+#define PDNA_XFER_PARTYFULL_MAIL_L2 ""
+static uint8_t g_save[G3_SAVE_FILE_SIZE], g_pc[G3_PC_BYTES + 64], g_sb1[4 * 3968], g_sb2[3968], card[G3_SAVE_FILE_SIZE];
+static struct { bool valid; int slot; } g_vinfo; static ImgFlags g_img; static ImgRec g_rec; static bool g_frlg = false, g_have_pc = true, g_arena_held = false; static int g_game = PK_EMERALD;
+static PkMon g_party[6]; static int g_nparty, g_pc_last_box = 0, g_pickup_box = -1, g_pickup_slot = -1; static uint64_t g_xd_key; static uint8_t g_xd_chunk; static int16_t g_xd_idx; static bool g_xd_g3home;
+static struct { uint8_t rec[100]; int8_t idx, box, slot; bool valid; } s_dep;
+void log_line(const char* f, ...) { (void)f; } void rmbl_pause(void) {} void rmbl_resume(void) {}
+static void snd_deny(void) {} static void snd_ok(void) {} static void snd_save(void) {} static void snd_error(void) {} static void boxoam_suspend(void) {}
+static const char* said = ""; static void msg_wait(const char* a, int c, const char* b, const char* d) { said = a; }
+static bool app_arena_held(void) { return false; } static bool app_can_edit(void) { return true; } static const char* app_readonly_why(void) { return ""; }
+static bool app_confirm(const char* a, const char* b) { return true; }
+static bool pdna_gen12_resident(void) { return false; } static void gb_relatch(void) {} static void pdna_daycare(void) {} static bool app_undo_live(void) { return true; } static bool app_undo_stopped(void) { return false; }
+static bool app_bank_defer_full(void) { return false; } static bool xg_inject_refuse(bool a, bool v) { return a || !v; }
+static int pick_slot; static int app_pick_party_slot(void) { return pick_slot; }
+static u16 keys[4]; static int key_at; static u16 wait_keys(u16 mask) { (void)mask; return keys[key_at++]; }
+static bool dc_grow_ask(uint32_t b, uint32_t s, const uint8_t* rec, int physi, DcGrow** grow, bool* mv) { *grow = 0; *mv = false; return true; }
+static int nq; static void pdna_bank_defer_delete(int b, int s, const uint8_t* r) { nq++; }
+static void app_xfer_pending_set(uint64_t, unsigned, int); static uint8_t donor[80]; static int ledger, down_refuses;
+static BankDownResult bank_down_dispatch(BoxSource* s, int db, int ds, const uint8_t* h, const uint8_t* dst, uint8_t* out, int bb, int bs) {
+  if (down_refuses) return BANK_DOWN_REFUSED;
+  memcpy(out, donor, 80); if (ledger) app_xfer_pending_set(1, 0, 0); return BANK_DOWN_CONVERTED;
+}
+static void box_to_party(const uint8_t* box80, uint8_t out100[100]);
+static int box_free_slot(const uint8_t* pc, int box);
+int app_party_n(void);
+#include "cut.inc"
+
+enum { NOWHERE = 0, DC = 1, PARTY = 10, PC = 100 };
+static int has(void) {   /* how many places hold the donor: pc*100 + party*10 + daycare */
+  int n = 0, p = 0, d = 0; for (int b = 0; b < 14; b++) for (int s = 0; s < 30; s++) n += !memcmp(pk_box_slot(g_pc, b, s), donor, 8);
+  int pc = party_count(g_sb1, g_frlg); for (int i = 0; i < pc; i++) p += !memcmp(g_sb1 + 0x238 + i * 100, donor, 8);
+  uint32_t base, st; dc_layout(&base, &st); for (int i = 0; i < 2; i++) d += !memcmp(g_sb1 + base + i * st, donor, 8);
+  return n * PC + p * PARTY + d * DC;
+}
+static uint8_t seed[G3_SAVE_FILE_SIZE];
+static uint8_t* sec(int id) { int s = gen3_find_section(g_save, g_vinfo.slot, id); return g_save + g_vinfo.slot * G3_SLOT_BYTES + s * G3_SECTOR_SIZE; }
+static int nchecks, bad;
+#define OK(c, ...) do { nchecks++; if (!(c)) { bad++; printf("FAIL %s (%s species): ", what, known ? "known" : "new"); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static int ob, os;                       /* the donor's PC home, when it starts in the PC */
+typedef struct { uint8_t sb1[sizeof g_sb1], sb2[sizeof g_sb2], pc[G3_PC_BYTES]; } Image;
+static Image before, after;
+static void snap(Image* im) { memcpy(im->sb1, g_sb1, sizeof im->sb1); memcpy(im->sb2, g_sb2, sizeof im->sb2); memcpy(im->pc, g_pc, G3_PC_BYTES); }
+static bool same(const Image* im) { return !memcmp(im->sb1, g_sb1, sizeof im->sb1) && !memcmp(im->sb2, g_sb2, sizeof im->sb2) && !memcmp(im->pc, g_pc, G3_PC_BYTES); }
+
+/* A fresh save with the donor in `where`, `npty` party members in all, the species known or new; the journal open. */
+static void seed_card(int where, int npty, int known) {
+  memcpy(g_save, seed, sizeof seed); g_vinfo.valid = true; imgf_clear(&g_img); nq = 0; g_xd_key = 0; ledger = down_refuses = 0; said = ""; s_dep.valid = false; memset(&g_rec, 0, sizeof g_rec);
+  gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); memcpy(g_sb2, sec(0), 3968);
+  while (party_count(g_sb1, false) > 4) party_release(g_sb1, false, party_count(g_sb1, false) - 1);
+  uint32_t base, st; dc_layout(&base, &st); memset(g_sb1 + base, 0, 2 * st);
+  PkMon m; ob = os = -1;
+  for (int b = 0; b < 14 && ob < 0; b++) for (int s = 0; s < 30; s++) if (pk_decode_mon(pk_box_slot(g_pc, b, s), false, &m) && !m.isEgg && !m.isBadEgg && m.heldItem == 0) { ob = b; os = s; break; }
+  if (ob < 0) { printf("no donor\n"); exit(3); }
+  memcpy(donor, pk_box_slot(g_pc, ob, os), 80);
+  if (where != PC) memset(pk_box_slot(g_pc, ob, os), 0, 80);
+  uint8_t rec[100], filler[100]; memcpy(filler, g_sb1 + 0x238, 100); box_to_party(donor, rec);
+  int want = npty - (where == PARTY);
+  while (party_count(g_sb1, false) > want) party_release(g_sb1, false, party_count(g_sb1, false) - 1);
+  while (party_count(g_sb1, false) < want) party_append(g_sb1, false, filler);
+  if (where == PARTY) party_append(g_sb1, false, rec);
+  if (where == DC) memcpy(g_sb1 + base, donor, 80);
+  uint16_t nat = pk_national_no(m.species); pk_dex_set_seen(g_sb1, g_sb2, g_game, nat, known); pk_dex_set_owned(g_sb2, nat, known);
+  img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 0, 0, g_sb2); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 1, 4, g_sb1); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 5, 13, g_pc);
+  imgf_clear(&g_img); memcpy(card, g_save, sizeof card); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc);
+  card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter;
+  jrnapp_open(&g_rec, g_save, g_vinfo.slot, g_sb2, false, true, "/Emerald.sav");
+  if (jrnapp_state(&g_rec) != JA_OK) { printf("journal not ok %d\n", jrnapp_state(&g_rec)); exit(4); }
+  snap(&before);
+}
+
+/* A move inside the save: exactly one step, named `name`; `was`/`now` = where the donor is before and after. */
+static void one_step(const char* what, int known, bool moved, const char* name, int was, int now) {
+  OK(moved, "the move was refused (%s)", said);
+  if (!moved) { jrnapp_close(&g_rec); return; }
+  OK(g_rec.depth == 0, "a scope was left open (depth %d)", g_rec.depth);
+  OK(has() == now, "after the move the donor is at %03d, want %03d", has(), now);
+  snap(&after);
+  char nm[25] = ""; int rc = app_undo_redo(-1, nm);
+  OK(rc == AUR_DONE, "undo returned %d", rc);
+  OK(!strcmp(nm, name), "the step is named '%s', want '%s'", nm, name);
+  OK(has() == was, "after ONE undo the donor is at %03d, want %03d", has(), was);
+  OK(same(&before), "one undo does not give back the SaveBlocks and the PC of before the move");
+  rc = app_undo_redo(1, nm);
+  OK(rc == AUR_DONE && same(&after), "one redo does not put the whole move back (rc %d, donor at %03d)", rc, has());
+  (void)app_undo_redo(-1, nm);
+  rc = app_undo_redo(-1, nm);
+  OK(rc == AUR_NOTHING, "a second step '%s' lies under the move (rc %d)", nm, rc);
+  jrnapp_close(&g_rec);
+}
+/* A move that deletes a Bank original at the save: a floor. Undo refuses and nothing changes. */
+static void bank_floor(const char* what, int known, bool moved, int now) {
+  OK(moved, "the move was refused (%s)", said);
+  if (!moved) { jrnapp_close(&g_rec); return; }
+  OK(g_rec.depth == 0, "a scope was left open (depth %d)", g_rec.depth);
+  OK(has() == now && nq == 1, "after the move: donor at %03d, %d Bank deletions queued", has(), nq);
+  snap(&after);
+  char nm[25] = ""; int rc = app_undo_redo(-1, nm);
+  OK(rc != AUR_DONE && same(&after), "undo went past the Bank deletion: rc %d '%s', donor at %03d with the original queued", rc, nm, has());
+  jrnapp_close(&g_rec);
+}
+/* A refusal: nothing changed, no step, no scope left open. */
+static void refused(const char* what, int known, bool moved) {
+  OK(!moved, "the move was NOT refused");
+  OK(g_rec.depth == 0, "a scope was left open (depth %d)", g_rec.depth);
+  OK(same(&before), "the refused move changed a buffer");
+  char nm[25] = ""; int rc = app_undo_redo(-1, nm);
+  OK(rc == AUR_NOTHING, "the refused move recorded a step '%s' (rc %d)", nm, rc);
+  jrnapp_close(&g_rec);
+}
+
+int main(void) {
+  FILE* f = fopen("tests/fixtures/POKEMON_EMER_BPEE00.sav", "rb"); if (!f || fread(seed, 1, sizeof seed, f) != sizeof seed) return 2; fclose(f);
+  memcpy(g_save, seed, sizeof seed);
+  for (g_vinfo.slot = 0; g_vinfo.slot < 2; g_vinfo.slot++) if (gen3_find_section(g_save, g_vinfo.slot, 0) >= 0 && gen3_find_section(g_save, g_vinfo.slot, 13) >= 0) break;
+  uint8_t cell[80]; memset(cell, 0x5A, 80); memcpy(cell, "GBC1", 4);
+  uint32_t base, st;
+  for (int known = 1; known >= 0; known--) {
+    bool ok;
+    seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
+    one_step("PC -> party", known, ok, "To party", PC, PARTY);
+    seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);
+    one_step("PC <-> party swap", known, ok, "Party swap", PC, PARTY);
+    seed_card(NOWHERE, 4, known); ok = party_place_held(donor, 4, -1, -1, false, false, NULL);
+    one_step("held mon lands in the party", known, ok, "Party add", NOWHERE, PARTY);
+    seed_card(PC, 4, known); ok = app_to_daycare(pk_box_slot(g_pc, ob, os), false, g_pc, ob, os);
+    one_step("PC -> Day Care", known, ok, "Day Care", PC, DC);
+    seed_card(PARTY, 4, known); ok = app_to_daycare(g_sb1 + 0x238 + 3 * 100, true, g_sb1, 0, 3);
+    one_step("party -> Day Care", known, ok, "Save block 1", PARTY, DC);
+    seed_card(DC, 4, known); dc_layout(&base, &st); keys[0] = KEY_A; key_at = 0; ok = dc_withdraw(base, st, g_sb1 + base, 0);
+    one_step("Day Care -> party", known, ok, "Save block 1", DC, PARTY);
+    seed_card(DC, 4, known); dc_layout(&base, &st); keys[0] = KEY_DOWN; keys[1] = KEY_A; key_at = 0; ok = dc_withdraw(base, st, g_sb1 + base, 0);
+    one_step("Day Care -> PC", known, ok, "Day Care", DC, PC);
+    seed_card(PARTY, 6, known); pick_slot = 5; { int b = -1, s = -1; ok = app_party_full_deposit_offer(&b, &s); }
+    one_step("full party -> PC deposit", known, ok, "Party to PC", PARTY, PC);
+    seed_card(PARTY, 6, known); pick_slot = 5;                /* the rollback is its own move: the PC -> back into the party */
+    { int b = -1, s = -1; ok = app_party_full_deposit_offer(&b, &s);
+      jrnapp_close(&g_rec); card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter;
+      jrnapp_open(&g_rec, g_save, g_vinfo.slot, g_sb2, false, true, "/Emerald.sav"); snap(&before);
+      if (ok) app_party_deposit_undo(b, s); }
+    one_step("deposit rolled back", known, ok, "Deposit undone", PC, PARTY);
+    seed_card(PARTY, 4, known);
+    app_step_begin("Box move"); memcpy(pk_box_slot(g_pc, ob, os), donor, 80); app_mark_pc_dirty(); app_party_remove_at(3); app_step_end();
+    one_step("party -> PC carry", known, true, "Box move", PARTY, PC);
+    seed_card(NOWHERE, 4, known); ok = party_place_held(donor, 4, 3, 7, true, false, NULL);
+    bank_floor("Bank -> party", known, ok, PARTY);
+    seed_card(NOWHERE, 4, known); ledger = 1; ok = app_bank_togame_native(3, 7, cell);
+    bank_floor("GB Bank cell -> TO GAME (ledger)", known, ok, PC);
+    seed_card(NOWHERE, 4, known); ok = app_bank_togame_native(3, 7, cell);
+    bank_floor("GB Bank cell -> TO GAME (copy)", known, ok, PC);
+
+    seed_card(PC, 6, known); ok = party_place_held(donor, 6, ob, os, false, true, NULL);
+    refused("refused: party full", known, ok);
+    seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, false, NULL);
+    refused("refused: no swap", known, ok);
+    seed_card(NOWHERE, 4, known); down_refuses = 1; ok = app_bank_togame_native(3, 7, cell);
+    refused("refused: TO GAME said no", known, ok);
+    seed_card(PARTY, 1, known); ok = app_to_daycare(g_sb1 + 0x238, true, g_sb1, 0, 0);
+    refused("refused: last party member to Day Care", known, ok);
+    seed_card(DC, 6, known); dc_layout(&base, &st); keys[0] = KEY_A; key_at = 0; ok = dc_withdraw(base, st, g_sb1 + base, 0);
+    refused("refused: Day Care -> full party", known, ok);
+  }
+  printf("undo half move: %d checks, %d failed\n", nchecks, bad);
+  return bad != 0;
+}

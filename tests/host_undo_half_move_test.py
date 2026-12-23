@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Guy Shtainer
+"""B567 L1: one undo press takes back a WHOLE move, one redo puts the whole move back, a refused move records no step.
+Cuts the real move functions out of source/pdna_main.c, links them with the real img_stage, jrn_app and journal and drives
+them on a RAM card (tests/host_undo_half_move.c). PDNA_MAIN_C=<file> tests another pdna_main.c (mutants)."""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+from cut_c_fns import cut  # noqa: E402
+
+FUNCTIONS = [
+    "app_journal_cross", "app_stage_sections", "app_step_begin", "app_step_end", "app_step_name", "app_mark_pc_dirty",
+    "app_stage_sb1", "app_xfer_pending_set", "app_dex_register_rec", "app_register_dex_deferred", "app_bank_defer_delete",
+    "reload_saveblocks", "app_journal_rederive", "aur_from_rc", "app_undo_redo", "dc_layout", "dc_first_free",
+    "dc_clear_slot_aux", "dc_clear_egg", "box_to_party", "party_to_box", "g3_party_rec_has_mail", "box_free_slot",
+    "app_inject_to_game_deferred", "party_place_held", "app_bank_togame_native", "app_to_daycare", "app_party_n",
+    "app_party_full_deposit_offer", "app_party_deposit_undo", "app_party_remove_at", "dc_withdraw",
+]
+SOURCES = ("img_stage gen3_save gen3_box gen3_mon gen3_edit gen3_clip gen3_daycare journal journal_undo journal_fs "
+           "jrn_app savefile data_tables gen3_dex gen3_flags").split()
+
+
+def main():
+    main_c = Path(os.environ.get("PDNA_MAIN_C", ROOT / "source" / "pdna_main.c"))
+    src = main_c.read_text(errors="replace")
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "cut.inc").write_text("\n\n".join(cut(src, n) for n in FUNCTIONS) + "\n")
+        exe = str(Path(tmp, "undo_half"))
+        cmd = ["cc", "-std=gnu11", "-O1", "-g", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
+               "-Dvsniprintf=vsnprintf", "-Itests/hostfat", "-Itests", "-Ilib/fatfs", "-Isource", "-I" + tmp,
+               "tests/host_undo_half_move.c"]
+        cmd += ["source/%s.c" % n for n in SOURCES if (ROOT / "source" / (n + ".c")).exists()]
+        cmd += ["lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c", "tests/hostfat/xcheck.c", "-o", exe]
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        if r.returncode:
+            print(r.stderr[-6000:])
+            return 1
+        return 1 if subprocess.run([exe], cwd=ROOT).returncode else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

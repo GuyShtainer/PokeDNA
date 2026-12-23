@@ -4633,10 +4633,12 @@ bool __attribute__((noinline)) app_bank_togame_native(int bank_box, int bank_slo
   uint8_t* dst = pk_box_slot(g_pc, db, ds);
   BankDownResult bd = bank_down_dispatch(&pcs, db, ds, held, dst, conv, bank_box, bank_slot);
   if (bd != BANK_DOWN_CONVERTED || bc_is_native(conv)) return false;   /* REFUSED: the arm already said why; nothing changed */
+  app_step_begin("Bank move");                              /* B567: one step, crossed by the Bank deletion */
   memcpy(dst, conv, 80);
   app_register_dex_deferred(conv, false);                   /* == pcsrc_note_add, the drop's note_add */
   app_mark_pc_dirty();                                      /* == src->mark_dirty */
   app_bank_defer_delete(bank_box, bank_slot, held);
+  app_step_end();
   snd_save();
   boxoam_suspend();   /* the arm's inner boxoam_resume un-suspended the glove; suspend/resume do not nest */
   /* the destination is off-screen (the Bank grid is showing) -- say where it went, and that the write waits for the exit save */
@@ -5259,9 +5261,11 @@ static bool app_to_daycare(uint8_t* rec, bool is_party, uint8_t* block, int box,
     app_stage_sb1();
     snd_ok(); msg_wait("SENT", UI_OK, "Now at the Day-Care.", "Saved when you leave.");
   } else {                                                     /* PC source: deferred (both buffers) */
+    app_step_begin("Day Care");                                /* B567: PC + SaveBlock1 are one step */
     clip_clear_box_slot(block, box, slot);                     /* remove from the PC box (g_pc) */
     app_mark_pc_dirty();
     app_stage_sb1();                                           /* daycare deposit staged in g_save */
+    app_step_end();
     snd_ok(); msg_wait("SENT", UI_OK, "Now at the Day-Care.", "Saved when you leave.");
   }
   pdna_daycare();          /* take the user to the Day-Care page to see the new boarder */
@@ -5318,17 +5322,18 @@ static bool party_place_held(const uint8_t* held80, int target, int orig_box, in
      * BANK_DEL_IDLEN compare) must see the NATIVE bytes, never the converted Gen-3 record --
      * handing it the converted bytes makes no Bank slot ever match, so the original is never
      * deleted and a silent duplicate results (the Gen-3 copy AND the still-live native cell). */
+    /* B567: the whole move is ONE journal step (one undo press takes all of it back).
+     * #320: a mon with NO origin slot (the displaced occupant a swap left in the hand -- RAM-only) landing in the party is the swap chain's
+     * last half; that step is named "Party add", so jrn_app's pair walk can pair it with the Swap whose replaced bytes it carries. Only this
+     * tail gives the name. */
+    bool landing = (orig_slot < 0 && !orig_bank);
+    app_step_begin(landing ? "Party add" : "To party");
     if (orig_slot >= 0) {
       if (orig_bank) app_bank_defer_delete(orig_box, orig_slot, src_id80 ? src_id80 : held80);
       else           memset(pk_box_slot(g_pc, orig_box, orig_slot), 0, 80);
     }
-    /* #320: a mon with NO origin slot (the displaced occupant a swap left in the hand -- RAM-only) landing in the party is the swap chain's
-     * last half. The landing is ONE step named "Party add" (a SCOPE, not the one-shot: a new species stages the dex SB2 step FIRST and would
-     * eat a one-shot name), so jrn_app's pair walk can pair it with the Swap whose replaced bytes it carries. Only this tail gives the name. */
-    bool landing = (orig_slot < 0 && !orig_bank);
-    if (landing) app_step_begin("Party add");
     app_mark_pc_dirty(); app_register_dex_deferred(p100, true); app_stage_sb1();
-    if (landing) app_step_end();
+    app_step_end();
     snd_ok(); return true;
   }
   /* SWAP with party[target]: the party mon takes the held mon's PC origin */
@@ -5345,9 +5350,11 @@ static bool party_place_held(const uint8_t* held80, int target, int orig_box, in
   }
   uint8_t y80[80];  party_to_box(pslot, y80);               /* party mon -> 80b box */
   uint8_t x100[100]; box_to_party(held80, x100);            /* held box mon -> 100b party */
+  app_step_begin("Party swap");                             /* B567: one step */
   memcpy(pk_box_slot(g_pc, orig_box, orig_slot), y80, 80);  /* party mon -> the PC origin */
   memcpy(pslot, x100, 100);                                 /* held mon -> the party slot */
   app_mark_pc_dirty(); app_register_dex_deferred(x100, true); app_stage_sb1();
+  app_step_end();
   snd_ok(); return true;
 }
 
@@ -5436,12 +5443,14 @@ bool app_party_full_deposit_offer(int* out_box, int* out_slot) {
   party_to_box(pslot, box80);
 
   int ob = -1, os = -1;
-  if (!app_inject_to_game_deferred(box80, &ob, &os)) return false;  /* shows its own PC FULL */
+  app_step_begin("Party to PC");                               /* B567: the deposit is one step */
+  if (!app_inject_to_game_deferred(box80, &ob, &os)) { app_step_end(); return false; }  /* shows its own PC FULL */
 
   memcpy(s_dep.rec, pslot, 100);             /* P460 #4260: before party_release shifts the slot away */
   s_dep.idx = (int8_t)chosen; s_dep.box = (int8_t)ob; s_dep.slot = (int8_t)os; s_dep.valid = true;
   party_release(g_sb1, g_frlg, chosen);
   app_stage_sb1();
+  app_step_end();
   if (out_box) *out_box = ob;
   if (out_slot) *out_slot = os;
   /* review D5: self-enforcing postcondition -- party_release + app_inject_to_game_
@@ -5480,8 +5489,10 @@ void app_party_deposit_undo(int box, int slot) {
     log_line("party: deposit undo: party_append failed -- deposit LEFT in box %d slot %d", box, slot);
     return;
   }
+  app_step_begin("Deposit undone");                            /* B567: one step */
   app_mark_pc_dirty();
   app_stage_sb1();
+  app_step_end();
 }
 
 /* ---- shared party engine, exposed to pdna_box.c's party_strip_overlay (pdna_app.h) --
@@ -8518,9 +8529,11 @@ static bool dc_withdraw(uint32_t base, uint32_t stride, uint8_t* rec, int physi)
       gen3_edit_commit(&e, grown);
       src = grown;
     }
-    if (!app_inject_to_game_deferred(src, &pb, &ps)) return false;   /* PC full: daycare kept */
+    app_step_begin("Day Care");                                      /* B567: PC + SaveBlock1 are one step */
+    if (!app_inject_to_game_deferred(src, &pb, &ps)) { app_step_end(); return false; }   /* PC full: daycare kept */
     memset(rec, 0, 80); dc_clear_slot_aux(base, stride, physi); dc_clear_egg(base);   /* PC has it now -> clear daycare */
     app_stage_sb1();
+    app_step_end();
     g_pickup_box = pb; g_pickup_slot = ps;                      /* box grid opens here carrying it */
     snd_ok();
   }
