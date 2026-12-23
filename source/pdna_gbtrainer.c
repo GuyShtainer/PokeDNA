@@ -38,6 +38,7 @@
                             * own real cards                                        */
 #include "pdna_origin_art.h" /* PDNA_GEN1/2 -- gbscr_open()'s own `gen` constant      */
 #include "pdna_layout.h"   /* PDNA_GBTRAINER_ID_WARN_* -- measured by host_textfit   */
+#include "gb_text_view.h"
 #include "ui.h"
 #include "snd.h"
 #include "osk.h"
@@ -224,6 +225,7 @@ static void gbtr_row_paint(const GbTrainer* t, int row, bool gen1, int y, bool s
       break;
     default: lbl = ""; val[0] = 0;
   }
+  gb_text_view(val);   /* `val` is this row's drawn copy; t->name is what gets encoded back */
   /* D10: NAME/RIVAL/MOTHER can carry a UTF-8 glyph (e-acute, or a Male/Female sign
    * on a rival/mom name) that trainer_row_paint's sys8 face (ui_text, fixed-width
    * ASCII cells) cannot draw -- each byte of a multi-byte sequence would print as

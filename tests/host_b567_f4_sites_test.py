@@ -142,6 +142,60 @@ mutant("the detail cursor spans the icon", "pdna_gbhof.c", "*cx = HOF_CARD_TEXT_
        "f4-3 Gen 2 text from column 4, the detail cursor with it, a full name keeps Lv100")
 
 
+# ---- step 4: f4-4, f4-14, f4-16 the Day Care ------------------------------------------------------------------------
+@pin("f4-4 a boarder is drawn by one helper in the paint and the bob: Gen-3 icon, Game Boy picture, else a chip")
+def _(T):
+    t = strip_comments(T["pdna_gbdaycare.c"])
+    d = body(t, "gbdc_boarder_draw")
+    return (order(d, "mon_icon_for_form_frame", "b->art_ok[i]", "dc_icon_over_bg", "ui_name_chip")
+            and "gbdc_boarder_draw(board, i, frame, false);" in body(t, "gbdc_paint")
+            and "gbdc_boarder_draw(board, i, frame, true);" in body(t, "gbdc_bob")
+            and "gbdc_art_load(board, dc->gen1);" in body(t, "gbdc_roll_and_place")
+            and "pdna_origin_art_icon" not in body(t, "gbdc_bob"))
+
+
+@pin("f4-16 two boarders: both names on the third row")
+def _(T):
+    return "if (n == 2) { gbdc_pair_line(dc, dcy0 + 2 * dcyp); return; }" in strip_comments(body(T["pdna_gbdaycare.c"], "gbdc_panel"))
+
+
+mutant("no Game Boy picture", "pdna_gbdaycare.c", "if (!ic && b->art_ok[i])", "if (0)",
+       "f4-4 a boarder is drawn by one helper in the paint and the bob: Gen-3 icon, Game Boy picture, else a chip")
+mutant("the pair goes unnamed", "pdna_gbdaycare.c", "gbdc_pair_line(dc, dcy0 + 2 * dcyp); return;", "return;",
+       "f4-16 two boarders: both names on the third row")
+
+
+# ---- step 5: f4-5 the full stop on screen only, f4-18 EGG and no Gen 1 gender ---------------------------------------
+@pin("f4-5 the save decoder never turns {F2} into a full stop")
+def _(T):
+    return all("gb_text_view" not in T[f] for f in ("gb_edit.c", "gb_hof.c", "gb_trainer.c", "gb_boxnames.c", "gb_sidecar.c", "xfer_rec.c"))
+
+
+@pin("f4-5 every drawn name goes through the view")
+def _(T):
+    def n(f, call):
+        return strip_comments(T[f]).count(call)
+    return (n("pdna_gbsummary.c", "gb_text_view(in.ot_name); gb_text_view(in.nickname);") == 1
+            and n("pdna_gbtrainer.c", "gb_text_view(val);") == 1 and n("pdna_gbflags.c", "gb_text_view(nm);") == 1
+            and n("pdna_gen12.c", "gb_text_view(") == 4 and n("pdna_gbdaycare.c", "gb_text_view(") == 3
+            and n("pdna_gbhof.c", "gb_text_view(nick);") == 2)
+
+
+@pin("f4-18 the summary says EGG, and Generation 1 has no gender")
+def _(T):
+    t = strip_comments(T["pdna_gbsummary.c"])
+    d = body(t, "gbsum_dress")
+    return ('strcpy(out->nickname, "EGG")' in d and "if (e->gen == GB_GEN1) out->gender = 2;" in d
+            and len(re.findall(r"pk_resolve\(out\);\s*gbsum_dress\(e, out\);", t)) == 2)
+
+
+mutant("the decoder draws the stop", "gb_edit.c", "  out[n] = 0;\n  return n;\n}", "  out[n] = 0;\n  gb_text_view(out);\n  return n;\n}",
+       "f4-5 the save decoder never turns {F2} into a full stop")
+mutant("the trainer row keeps {F2}", "pdna_gbtrainer.c", "gb_text_view(val);", ";", "f4-5 every drawn name goes through the view")
+mutant("the stand-in is not dressed", "pdna_gbsummary.c", "em_preview(&ed2, out); pk_resolve(out);\n    gbsum_dress(e, out);",
+       "em_preview(&ed2, out); pk_resolve(out);", "f4-18 the summary says EGG, and Generation 1 has no gender")
+
+
 def results(T):
     return {name: bool(fn(T)) for name, fn in PINS}
 

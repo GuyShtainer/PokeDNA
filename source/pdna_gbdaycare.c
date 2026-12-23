@@ -9,6 +9,7 @@
 #include "pdna_gbsummary.h"  /* the View/Edit screen (BACKLOG #41's own Gen-1/2 card) */
 #include "pdna_summary.h"   /* pdna_summary_quiet_save (#234 s4 D2) */
 #include "pdna_layout.h"     /* PDNA_DCY_*, PDNA_DCPOP_* -- the SAME geometry pdna_daycare() uses */
+#include "gb_text_view.h"
 #include "data_tables.h"     /* pk_species_name, pk_move_name */
 #include "log.h"             /* log_line */
 #include "ui.h"
@@ -89,6 +90,7 @@ static bool gbdc_pick(GbSession* s, int cur_box, uint8_t* list, GbEditMon* out, 
       uint8_t lvl = 0;
       if (gb_load(&e, s->gen, list, cur_box, i)) {
         gb_get_nickname(&e, nick, sizeof nick);
+        gb_text_view(nick);
         uint16_t dex = gb_get_species_dex(&e);
         nm = nick[0] ? nick : ((dex >= 1 && dex <= 251) ? pk_species_name(dex) : "?");
         lvl = gb_get_level(&e);
@@ -514,7 +516,8 @@ static void gbdc_view_edit(GbSession* s, GbDaycare* dc, int start_slot, bool can
 /* Build the boarder name line: "<NICK> (<SPECIES>) Lv.N is boarding." or shortened variant.
  * Used by both Gen-1 and Gen-2 n==1 branches for consistency (BACKLOG #121). */
 static void gbdc_boarder_name(char out[48], const GbEditMon* mon, const GbDaycareSlot* slot) {
-  const char* nick = slot->nick[0] ? slot->nick : pk_species_name(gb_get_species_dex(mon));
+  char shown[sizeof slot->nick]; strcpy(shown, slot->nick); gb_text_view(shown);
+  const char* nick = shown[0] ? shown : pk_species_name(gb_get_species_dex(mon));
   const char* species = pk_species_name(gb_get_species_dex(mon));
   uint8_t level = gb_get_level(mon);
 
@@ -535,10 +538,11 @@ static void gbdc_boarder_name(char out[48], const GbEditMon* mon, const GbDaycar
 
 /* Row 3 with two boarders: both names on one line, with levels when they fit. */
 static void gbdc_pair_line(const GbDaycare* dc, int y) {
-  const char* nm[2]; unsigned lv[2];
+  const char* nm[2]; unsigned lv[2]; char shown[2][sizeof dc->slot[0].nick];
   for (int i = 0; i < 2; i++) {
     const GbDaycareSlot* sl = &dc->slot[i];
-    nm[i] = sl->nick[0] ? sl->nick : pk_species_name(gb_get_species_dex(&sl->mon));
+    strcpy(shown[i], sl->nick); gb_text_view(shown[i]);
+    nm[i] = shown[i][0] ? shown[i] : pk_species_name(gb_get_species_dex(&sl->mon));
     lv[i] = gb_get_level(&sl->mon);
   }
   char l[64];

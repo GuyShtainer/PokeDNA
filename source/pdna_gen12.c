@@ -24,6 +24,7 @@
 #include "gb12_render.h"  /* the display ladder: GB_SHOW_*, gb12_presentation, gb12_render_rec */
 #include "bank_cell.h"    /* bc_unpack -- gb_native_summary_open (BACKLOG #150 S150-2 step 5) */
 #include "pdna_layout.h"  /* PDNA_SIDECAR_LOSS_ITEMSECRET -- loss_item_text below, host-testable */
+#include "gb_text_view.h"
 
 /* P8 A3 F2: the cross-save persist tags. gb_persist's contract (pdna_gen12.h) is that EVERY non-DELTA refusal leaves
  * the resident image at the card's bytes, because these callers (xferup / xferdown / Bank -> GB drop) undo their OTHER
@@ -2265,6 +2266,7 @@ gb_release_confirm(uint8_t gen, const uint8_t* list, int box, int slot) {
   GbEditMon e;
   if (gb_load(&e, gen, list, box, slot)) gb_get_nickname(&e, name, sizeof name);
   else name[0] = 0;
+  gb_text_view(name);
   /* app_confirm wraps l1 to 2 lines inside a 184 px proportional panel. ui_truncate here
    * is a SAFETY CAP, not a claim that nothing is ever cut: gb_get_nickname's own escape
    * for a byte no charset spells is "{XX}", four columns for one glyph, so a nickname
@@ -2875,6 +2877,7 @@ _Static_assert(GBS_LIST_BYTES >= SF_PATH_MAX + 56,
 static bool gb_pk_build_path(char* path, int cap, const GbEditMon* e) {
   char nick[GB_TEXT_MAX];
   gb_get_nickname(e, nick, sizeof nick);
+  gb_text_view(nick);
   const char* label = nick[0] ? nick : "MON";
   uint16_t dex = gb_get_species_dex(e);
   if (!nick[0] && dex) label = pk_species_name(dex);
@@ -4792,6 +4795,7 @@ static int gb_pick_party_slot(const Gb12Mount* m) {
       char nm[GB_TEXT_MAX];
       if (gb_load(&e, g_ed->s.gen, g_ed->list2, pb, i)) gb_get_nickname(&e, nm, sizeof nm);
       else nm[0] = 0;
+      gb_text_view(nm);
       int y = PDNA_GBEDIT_PICKBOX_Y0 + i * PDNA_GBEDIT_PICKBOX_ROW_H;
       bool sh = (i == sel);
       if (sh) ui_panel(2, y - 1, UI_SCR_W - 4, PDNA_GBEDIT_PICKBOX_ROW_H, UI_SEL, UI_TITLE);
@@ -4930,6 +4934,7 @@ static bool __attribute__((noinline)) gb_accept_down_hook(int dst_box, const uin
    * on line 1 without a second, separately-addressed line parameter. */
   char nm[GB_TEXT_MAX];
   gb_get_nickname(&mon, nm, sizeof nm);
+  gb_text_view(nm);
   char cl1[PDNA_XFER_DOWN_CL1_SZ];  /* name (<=20 cols, up to 33 B with UTF-8 chars like ♀) +
                                       * padding spaces (until pwidth >= PDNA_XFER_DOWN_PAD_PX
                                       * force-break) + the longest per-gen stat line.

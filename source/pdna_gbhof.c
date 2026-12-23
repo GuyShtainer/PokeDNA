@@ -14,6 +14,7 @@
 #include "pdna_gbhof.h"
 #include "gb_hof.h"
 #include "gb_edit.h"        /* GB_GEN1/GB_GEN2, gb_max_species                       */
+#include "gb_text_view.h"
 #include "pdna_gen12.h"     /* gb_persist / gb_rollback -- the verified-write path    */
 #include "pdna_trainer.h"   /* trainer_row_paint / trainer_key_legend                 */
 #include "data_tables.h"    /* pk_species_name                                        */
@@ -155,7 +156,10 @@ static void hof_detail_render(const GbHofTeam* t, uint8_t gen, int team_no,
      * though the worst case (shiny too, suffix=" Lv.100 *") still trims the last
      * character or so (29-10-1-9=9 of 10) -- see this caption's own honesty about
      * that in tools/dgb_shots.py's b89_*_08_nick shot. */
-    bool has_nick = mn->nick[0] != '\0' && strcmp(mn->nick, nm) != 0;
+    char nick[GBH_NICK_CAP];
+    strcpy(nick, mn->nick);
+    gb_text_view(nick);   /* the drawn copy; mn->nick is what an edit writes back */
+    bool has_nick = nick[0] != '\0' && strcmp(nick, nm) != 0;
     char line[40];
     if (has_nick) {
       char suffix[12];  /* " Lv.100 *" is 9 chars + NUL; [8] overflowed at Lv >= 10 (R2) */
@@ -163,7 +167,7 @@ static void hof_detail_render(const GbHofTeam* t, uint8_t gen, int team_no,
       int budget = 29 - (int)strlen(nm) - 1 /* one separating space, no quotes/padding */
                    - (int)strlen(suffix);
       if (budget < 1) budget = 1;
-      siprintf(line, "%s %.*s%s", nm, budget, mn->nick, suffix);
+      siprintf(line, "%s %.*s%s", nm, budget, nick, suffix);
     } else if (gen == GB_GEN2)
       siprintf(line, "%-10s Lv%-3d%s", nm, mn->level, mn->shiny ? " *" : "");
     else
@@ -848,7 +852,10 @@ static void hof_card_paint_detail(GbScreen* gs, uint8_t gen, const GbHofTeam* t,
      * old bare "*" never showed at all, on EITHER row) -- now it is only
      * ever lost in the genuine double-overflow case (10-char species AND a
      * full 10-char nickname AND shiny, all three at once), never silently. */
-    bool has_nick = mn->nick[0] != '\0' && strcmp(mn->nick, nm) != 0;
+    char nick[GBH_NICK_CAP];
+    strcpy(nick, mn->nick);
+    gb_text_view(nick);   /* the drawn copy; mn->nick is what an edit writes back */
+    bool has_nick = nick[0] != '\0' && strcmp(nick, nm) != 0;
     bool shiny_on_row0 = false;
     if (gen == GB_GEN2 && mn->shiny) {
       char shiny_line[28];
@@ -860,13 +867,13 @@ static void hof_card_paint_detail(GbScreen* gs, uint8_t gen, const GbHofTeam* t,
       }
     }
     if (has_nick && (gen != GB_GEN2 || !mn->shiny || shiny_on_row0)) {
-      hof_card_text_fit(gs, gen, tx, y + 1, mn->nick, 0);
+      hof_card_text_fit(gs, gen, tx, y + 1, nick, 0);
     } else if (has_nick) {
       char nick_line[24];
-      siprintf(nick_line, "%s (S)", mn->nick);
+      siprintf(nick_line, "%s (S)", nick);
       int budget1 = HOF_CARD_COLS + 1 - tx;
       if (gbscr_text_cols(gen, nick_line) <= budget1) gbscr_text(gs, tx, y + 1, nick_line);
-      else hof_card_text_fit(gs, gen, tx, y + 1, mn->nick, 0);   /* mark lost: double overflow */
+      else hof_card_text_fit(gs, gen, tx, y + 1, nick, 0);   /* mark lost: double overflow */
     } else if (gen == GB_GEN2 && mn->shiny && !shiny_on_row0) {
       hof_card_text_fit(gs, gen, tx, y + 1, "(S)", 0);
     }

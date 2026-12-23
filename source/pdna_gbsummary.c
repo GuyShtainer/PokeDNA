@@ -68,6 +68,7 @@
 #include "data_tables.h"     /* pk_species_name, pk_move_name, pk_species_type1/2 */
 #include "type_icons.h"      /* TYPE_ICON_W/H, ui_type_chip */
 #include "pdna_layout.h"
+#include "gb_text_view.h"
 #include "snd.h"
 #include "sprite_era.h"       /* SE_PLACE_SUMMARY -- pdna_origin_art_set_place() (E4/D2) */
 #include "pdna_origin_art.h"  /* pdna_origin_art_get_place/set_place */
@@ -133,6 +134,13 @@ static int g1_to_g3_type(uint8_t t) {
   return -1;
 }
 
+/* The view's own record, made to say what the Game Boy says: an egg is "EGG" (the
+ * portrait stays the species'), and Generation 1 has no genders to show. */
+static void gbsum_dress(const GbEditMon* e, PkMon* out) {
+  if (gb_is_egg(e)) strcpy(out->nickname, "EGG");
+  if (e->gen == GB_GEN1) out->gender = 2;
+}
+
 /* ---- the left panel: a throwaway Gen-3-style conversion ------------------------
  *
  * See this file's header comment for why building one is safe. On its own stack
@@ -165,6 +173,7 @@ static bool __attribute__((noinline)) gbsum_convert_left(const GbEditMon* e, PkM
   in.ot_id = gb_get_otid(e);
   gb_get_otname(e, in.ot_name, (int)sizeof in.ot_name);
   gb_get_nickname(e, in.nickname, (int)sizeof in.nickname);
+  gb_text_view(in.ot_name); gb_text_view(in.nickname);   /* `in` only feeds this view's picture */
   in.held_item  = gb_get_held_item(e);    /* 0 for Gen 1, by gb_edit.c's own contract */
   in.friendship = gb_get_friendship(e);   /* 0 for Gen 1: gen12_convert then keeps
                                            * gen3_build_mon's own default of 70 */
@@ -194,6 +203,7 @@ static bool __attribute__((noinline)) gbsum_convert_left(const GbEditMon* e, PkM
   if (r == GB12_OK && gen12_convert(&in, &tgt, rec, 0) == GB12_OK) {
     EditMon ed; gen3_edit_load(rec, false, &ed);
     em_preview(&ed, out); pk_resolve(out);
+    gbsum_dress(e, out);
     return true;
   }
 
@@ -218,6 +228,7 @@ static bool __attribute__((noinline)) gbsum_convert_left(const GbEditMon* e, PkM
     }
     EditMon ed2; gen3_edit_load(rec, false, &ed2);
     em_preview(&ed2, out); pk_resolve(out);
+    gbsum_dress(e, out);
     return true;
   }
   return false;

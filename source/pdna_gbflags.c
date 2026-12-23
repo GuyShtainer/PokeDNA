@@ -57,6 +57,7 @@
 #include "snd.h"
 #include "pdna_app.h"      /* msg_wait / app_confirm                                */
 #include "pdna_layout.h"   /* PDNA_FOOT_FLAGS_EDIT (BACKLOG #348) */
+#include "gb_text_view.h"
 
 static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
 static u16  s_wait(u16 mask) {
@@ -140,6 +141,7 @@ static void ctr_row_paint(GbSession* s, GbGame g, int kind, int y, bool sel) {
     case CTR_RIVAL: {
       char nm[GB_TEXT_MAX];
       ctr_read_rival(s, g, nm);
+      gb_text_view(nm);
       lbl = "RIVAL"; siprintf(val, "%s", nm);
     } break;
     case CTR_SAFARI: {
