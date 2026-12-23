@@ -18,11 +18,13 @@ CALL = "      int cr = box_chord_action(cev, toast, &need_full);"
 HELD = "hold = chord.arm ? chord_held(&chord, (u16)key_curr_state(), perf_ticks()) : 0;"
 EXIT = "    if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }"
 HOVER = "    if (!k && !cev) {"
-MASK = "u16 cf = (u16)(fresh & KEY_MASK);"
-RPS = "s_rp_latch |= (u16)(e & (u16)~((u16)key_curr_state() & s_rp_cont));"   # B540-fix1: mask only keys held continuously
-RPE = "s_rp_cont &= now;"
-RPO1 = "s_rp_prev = (u16)key_curr_state(); s_rp_cont = s_rp_prev; }"
-RPO2 = "s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_cont = s_rp_prev; s_rp_armed = true;"
+MASK = "const uint16_t k = box_keys_take(&s_keys, (uint16_t)(key_curr_state() & KEY_MASK), (uint16_t)key_hit(KEY_MASK), queued);"
+RPS = "{ uint16_t cf = rp_take(&queued);"                  # B567 f1-1: one press per turn, from the blind-window latch
+RPE = "if (queued) cf = rp_queued_filter(src, cf);"
+REP = "if (queued || s_keys.q[0]) rep = 0;"
+RPO1 = "  rp_open();                                                   /* B567 f1-1: the repaint"
+RPO2 = "        rp_open();                                   /* B567 f1-1: the whole drop is a blind window */"
+WAIT = "    do { s_vsync_blind();"
 
 
 def code(t):
@@ -33,11 +35,14 @@ def pins(src):
     f = []
     t = (Path(src) / "pdna_box.c").read_text()
     c = code(t)
-    for tok in (ARM, PRE, CALL, HELD, EXIT, HOVER, MASK, RPS, RPE, RPO1, RPO2):
+    for tok in (ARM, PRE, CALL, HELD, EXIT, HOVER, MASK, RPS, RPE, REP, WAIT):
         if code(tok).strip() not in c:
             f.append("missing: " + tok.strip()[:60])
-    if not re.search(r"rp_sample\(\);\s*fresh = key_hit\(KEY_FULL\) \| s_rp_latch;", c):
-        f.append("a final rp_sample() must sit right before the loop's key_hit (B540-fix1)")
+    for tok in (RPO1, RPO2):                     # these two are matched with their comment: it names the site
+        if tok not in t:
+            f.append("missing: " + tok.strip()[:60])
+    if not re.search(r"rp_take\(&queued\);\s*if \(queued\) cf = rp_queued_filter\(src, cf\);\s*cev = chord_frame\(&chord, \(u16\)key_curr_state\(\), cf,", c):
+        f.append("rp_take, the queued filter, then chord_frame, in that order (B567 f1-1)")
     if f:
         return f
     a = lambda tok: c.index(code(tok).strip())
@@ -66,12 +71,12 @@ MUTANTS = [
  ("d hold exit after the hover branch", EXIT, "    if (!k && !cev) {\n      draw_left(&g_box[s_hover_cur]);\n      continue;\n    }\n" + EXIT + "\n    if (0) {"),
  ("e return 7 without the resume note", "if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }", "if (hold) { boxoam_exit(); return 7; }"),
  ("f drop pdna_umode_note", " pdna_umode_note(pre); }", " }"),
- ("i chord_frame fed the junk bits 10-15 (the hold died on the first frame)", MASK, "u16 cf = (u16)fresh;"),
- ("j repaint catch-up compares the pre-undo snapshot (re-press masked: MAJOR-1)", RPS, "s_rp_latch |= (u16)(e & (u16)~(u16)key_curr_state());"),
- ("k cont never narrowed (a release stays masked)", RPE, ""),
- ("l window open forgets s_rp_cont (plain repaint)", RPO1, "s_rp_prev = (u16)key_curr_state(); }"),
- ("m window open forgets s_rp_cont (drop)", RPO2, "s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_armed = true;"),
- ("n no final catch-up sample before key_hit (a press between the last repaint sample and the first poll is lost)", "         rp_sample();                           /* B540-fix1: the press that lands", "         (void)0;                           /* B540-fix1: the press that lands"),
+ ("i the take reads all 16 bits (junk bits reach chord_frame)", "(uint16_t)key_hit(KEY_MASK), queued);", "(uint16_t)key_hit(KEY_FULL), queued);"),
+ ("j a queued press is not judged", RPE, ""),
+ ("k a queued arrow still held repeats in the same turn", REP, ""),
+ ("l the repaint opens no window", RPO1, "  /* B567 f1-1: the repaint"),
+ ("m the drop opens no window", RPO2, "        /* B567 f1-1: the whole drop is a blind window */"),
+ ("n the wait loop forgets the latch every turn", WAIT, "    do { s_vsync();"),
  ("g poll not gated on chord.arm", "chord.arm ? chord_held", "1 ? chord_held"),
  ("h pre,t not captured from the real calls", PRE, "      uint32_t pre = 0; uint32_t t = 0;"),
 ]

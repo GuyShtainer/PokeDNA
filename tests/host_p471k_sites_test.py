@@ -5,7 +5,8 @@
 cannot parse `__attribute__((noinline))`). Each pin is checked on the real source and on an in-memory MUTANT; a
 pin green on its mutant is a defect.
 
-  3410  render_full's repaint polls into the key latch (rp_sample) and the box main loop ORs the latch into `fresh`
+  3410  a press in a blind window is latched (B567 f1-1: box_keys.h fed by the VBlank handler): s_vsync forgets, the
+        animations that act on no key wait blind, render_full opens the window outside every `if`, a popup forgets
   2810  gbpc_restore_up has no SAVENOW string and no app_xfer_save_now( (the offer arm is gone)
   A-6   draw_box_banner counts protected (Bad Egg / damaged) cells in its occupancy"""
 import re
@@ -13,12 +14,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = (ROOT / "source" / "pdna_box.c").read_text(encoding="utf-8")
+OAM = (ROOT / "source" / "box_oam.c").read_text(encoding="utf-8")
 fails = []
 
 
 def func_body(text, name):
     """Brace-scan the body of the function DEFINITION `name(` (line starting with the name or `static ... name(`)."""
-    for m in re.finditer(r"^(?:static [^\n;]*?)?\b" + re.escape(name) + r"\([^;{]*?\)\s*\{", text, re.M | re.S):
+    for m in re.finditer(r"^(?:(?:static |void )[^\n;]*?)?\b" + re.escape(name) + r"\([^;{]*?\)\s*\{", text, re.M | re.S):
         i = m.end()
         depth = 1
         while depth and i < len(text):
@@ -29,24 +31,44 @@ def func_body(text, name):
     return ""
 
 
-def pin(name, pred, mutate):
-    if not pred(SRC):
+def pin(name, pred, mutate, src=None):
+    src = SRC if src is None else src
+    if not pred(src):
         fails.append("RED on real source: " + name)
-    m = mutate(SRC)
-    if m == SRC:
+    m = mutate(src)
+    if m == src:
         fails.append("mutant is a no-op: " + name)
     elif pred(m):
         fails.append("pin stays GREEN on its mutant: " + name)
 
 
+def top_level(body, stmt):
+    """stmt stands in the function body itself (brace depth 1), not inside any if/loop."""
+    i = body.find(stmt)
+    if i < 0:
+        return False
+    head = re.sub(r"/\*.*?\*/", "", body[:i], flags=re.S)
+    line = head.rsplit("\n", 1)[-1].strip()
+    return head.count("{") - head.count("}") == 1 and line == ""
+
+
 def latch_polled(t):
-    rf = func_body(t, "render_full")
-    return (rf.count("rp_sample();") >= 4 and "s_rp_latch = 0" in rf
-            and "key_hit(KEY_FULL) | s_rp_latch" in t and "s_rp_latch = 0;" in t.split("key_hit(KEY_FULL) | s_rp_latch", 1)[1][:40]
-            and "REG_KEYINPUT" in func_body(t, "rp_edges")
-            and "~((u16)key_curr_state() & s_rp_cont)" in func_body(t, "rp_sample")   # B540-fix1: only keys held CONTINUOUSLY are masked
-            and "key_curr_state()" not in func_body(t, "rp_sample_polled")
-            and t.count("s_vsync(); rp_sample_polled();") == 2)
+    blind = ("cursor_slide", "play_grab_anim", "play_item_grab_anim")
+    return (re.search(r"static void s_vsync\(void\) \{ rp_forget\(\); s_vsync_blind\(\); \}", t) is not None
+            and all("s_vsync_blind();" in func_body(t, f) and "s_vsync();" not in func_body(t, f)
+                    and top_level(func_body(t, f), "rp_open();") for f in blind)
+            and all("s_vsync_blind();" in func_body(t, f) and "s_vsync();" not in func_body(t, f)
+                    for f in ("play_place_anim_down", "play_place_anim_up"))
+            and top_level(func_body(t, "render_full"), "rp_open();")
+            and "irq_add(II_VBLANK, box_keys_isr);" in func_body(t, "rp_open")
+            and "box_keys_step(&s_keys," in t.split("IWRAM_CODE void box_keys_isr", 1)[-1][:120]
+            and "cf = rp_take(&queued);" in t and "rp_sample" not in t)
+
+
+def popups_forget(t):
+    return ("rp_forget();" in func_body(t, "boxoam_suspend")
+            and "rp_forget();" in func_body(t, "boxoam_exit")
+            and "irq_add(II_VBLANK, NULL);" in func_body(t, "boxoam_exit"))
 
 
 def restore_up_clean(t):
@@ -60,17 +82,20 @@ def banner_counts_protected(t):
     return bool(re.search(r"g_box\[s\]\.species\s*\|\|\s*box_cell_protected\(s\)\)\s*occ\+\+", b))
 
 
-pin("render_full polls rp_sample into the latch; the main loop ORs and clears it", latch_polled,
-    lambda t: t.replace("fresh = key_hit(KEY_FULL) | s_rp_latch;", "fresh = key_hit(KEY_FULL);", 1))
-pin("render_full's wallpaper/stage polls remain (second mutant: strip render_full's samples)", latch_polled,
-    lambda t: t.replace("  era_cells();                  /* each cell in the art of the era it came from */\n  rp_sample();\n",
-                        "  era_cells();                  /* each cell in the art of the era it came from */\n", 1)
-               .replace("  rp_sample();\n  artless_cells();\n  rp_sample();\n", "  artless_cells();\n", 1)
-               .replace("  rp_sample();                  /* the cell passes above are the long ones; banner/footer below are short */\n", "", 1))
-pin("rp_sample masks keys tonc already saw down (modal dismiss press is not re-latched)", latch_polled,
-    lambda t: t.replace("(e & (u16)~((u16)key_curr_state() & s_rp_cont))", "e", 1))
-pin("the place-anim samples use the unmasked rp_sample_polled", latch_polled,
-    lambda t: t.replace("s_vsync(); rp_sample_polled();", "s_vsync(); rp_sample();"))
+pin("the blind window: s_vsync forgets, the animations wait blind, render_full opens it", latch_polled,
+    lambda t: t.replace("static void s_vsync(void) { rp_forget(); s_vsync_blind(); }",
+                        "static void s_vsync(void) { s_vsync_blind(); }", 1))
+pin("cursor_slide waits blind (a plain s_vsync would forget the A behind a queued arrow)", latch_polled,
+    lambda t: t.replace("    boxoam_commit(); s_vsync_blind();\n    /* Bail", "    boxoam_commit(); s_vsync();\n    /* Bail", 1))
+pin("render_full opens the window outside every if", latch_polled,
+    lambda t: t.replace("  rp_open();                                                   /* B567 f1-1: the repaint",
+                        "  if (clear) rp_open();                                        /* B567 f1-1: the repaint", 1))
+pin("rp_open installs the handler every time", latch_polled,
+    lambda t: t.replace("  irq_add(II_VBLANK, box_keys_isr);", "  (void)0;", 1))
+pin("boxoam_suspend forgets", popups_forget,
+    lambda t: t.replace("void boxoam_suspend(void) { rp_forget(); ", "void boxoam_suspend(void) { ", 1), src=OAM)
+pin("boxoam_exit forgets and takes the handler away", popups_forget,
+    lambda t: t.replace("  irq_add(II_VBLANK, NULL);", "  (void)0;", 1), src=OAM)
 pin("gbpc_restore_up has no SAVENOW / app_xfer_save_now and uses the GB SAVE FIRST lines", restore_up_clean,
     lambda t: t.replace("  GbscEntry e;\n  XrRestorePick pick = XR_PICK_NONE;",
                         "  GbscEntry e;\n  XrRestorePick pick = XR_PICK_NONE;\n  (void)PDNA_XFER_SAVENOW_L1; /* SAVENOW */\n", 1))

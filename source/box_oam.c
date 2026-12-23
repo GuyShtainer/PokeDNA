@@ -21,6 +21,7 @@
 #include <tonc.h>
 #include <string.h>
 #include "box_oam.h"
+#include "box_keys.h"       /* rp_forget */
 #include "mon_icons_oam.h"
 #include "hand_oam.h"
 #include "item_icons.h"
@@ -1087,6 +1088,8 @@ static void resume_snapshot(void) {
 
 void boxoam_exit(void) {
   resume_snapshot();
+  rp_forget();
+  irq_add(II_VBLANK, NULL);                         /* B567 f1-1: the box key handler leaves with the screen */
   REG_DISPCNT &= ~DCNT_OBJ;                         /* OBJ off for every other screen */
   REG_BLDCNT = 0;                                   /* drop any ITEM-mode blend     */
   REG_BG2CNT &= ~3;                                 /* restore BG2 priority 0       */
@@ -1107,7 +1110,7 @@ uint8_t* boxoam_wp_cache(void) { return s_swapcache ? s_swapcache + APP_BOX_SWAP
 int      boxoam_wp_cache_trusted(void) { return s_swapcache && (s_wp_fresh || s_resume.gen_ok); }
 void     boxoam_wp_cache_written(void) { s_wp_fresh = 1; }
 
-void boxoam_suspend(void) { REG_DISPCNT &= ~DCNT_OBJ; REG_BLDCNT = 0; }
+void boxoam_suspend(void) { rp_forget(); REG_DISPCNT &= ~DCNT_OBJ; REG_BLDCNT = 0; }   /* a popup follows: no press is latched into it */
 void boxoam_resume(void)  { REG_DISPCNT |= DCNT_OBJ | DCNT_OBJ_1D; }
 
 /* (re)place grid slot s's icon sprite at its cell (incl. the current bob offset).

@@ -61,6 +61,7 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 #include "umode.h"          /* B540: the undo-mode toast strings */
 #include "gb12_render.h"    /* gb12_render_rec/GB_SHOW_* -- shared display ladder */
 #include "pdna_bank.h"      /* pdna_bank_prepare_native -- the UP drop's backup gate (BACKLOG #150 S150-4) */
+#include "box_keys.h"       /* B567 f1-1: the blind-window key latch */
 #include "bank_collision.h" /* BACKLOG #168a: drop_held's UP-branch 16-box ident32 collision scan */
 #include "gb_sidecar.h"     /* GbscEntry, gbsc_count/gbsc_get/gbsc_set_claimed -- the RESTORE edge's ledger (BACKLOG #150 S150-8b) */
 #include "xfer_io.h"        /* xr_open */
@@ -199,14 +200,11 @@ void __attribute__((noinline)) pdna_native_cell_decode(const uint8_t* cell, PkMo
  * Bank->PC deferred delete must still draw BLANK, exactly like a plain Gen-3 mon does,
  * which only holds if hide_pending sees (and can blank) the slot the native pass just
  * wrote. `hint` may be NULL. */
-static void rp_sample(void);   /* P471 K: defined with s_vsync below */
 static void box_decode_to(BoxSource* src, const uint8_t* recs, int box, PkMon out[G3_BOX_SLOTS], uint8_t* hint) {
   pk_decode_box_raw(recs, out);
   if (hint) memset(hint, 0, G3_BOX_SLOTS);
-  rp_sample();                                                    /* P471 K: the post-drop decode is part of the blind window */
   for (int s = 0; s < G3_BOX_SLOTS; s++)
     if (bc_is_native(recs + (uint32_t)s * 80)) pdna_native_cell_decode(recs + (uint32_t)s * 80, &out[s], hint ? &hint[s] : 0);
-  rp_sample();
   if (src->is_bank) app_bank_hide_pending(box, out);              /* LAST — pdna_main.c:2158 */
 }
 /* P471 A (2880): the cell class of one raw record. A native Bank cell is never BAD/DMG (it decodes through
@@ -223,7 +221,6 @@ static G3CellClass box_cell_class(const uint8_t* rec80) {
 #define BOXF_GLITCH 0x20u   /* B562: a Game Boy record that cannot be drawn (the source's verdict, not the bytes') */
 static void box_mark_classes(const uint8_t* recs) {
   for (int s = 0; s < G3_BOX_SLOTS; s++) {
-    rp_sample();
     g_box[s].nameFlags = (uint8_t)(g_box[s].nameFlags & ~(BOXF_BAD | BOXF_DMG | BOXF_GLITCH));
     if (g_box[s].species && !g_box[s].isBadEgg) continue;
     G3CellClass c = box_cell_class(recs + (uint32_t)s * 80);
@@ -377,28 +374,33 @@ void pdna_box_clear_carry(void) {
   s_give = GIVE_NONE; s_give_go = false; memset(&g_item_home_req, 0, sizeof g_item_home_req);   /* P471 B3: a give never outlives its carry */
 }
 
-static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
+/* B567 f1-1: keys pressed while the box screen is busy. The repaint and the animations run for many frames with no
+ * key_poll, so a press that begins and ends inside them would be lost. box_keys.h holds the rule; the VBlank handler
+ * below feeds it, and only inside a BLIND window: rp_open() starts one, rp_take() (the main wait loop) or rp_forget()
+ * ends it. Every loop that reads keys for itself goes through s_vsync(), which forgets. */
+_Static_assert(BOX_KEY_SELECT == KEY_SELECT && BOX_KEY_L == KEY_L && BOX_KEY_R == KEY_R, "box_keys.h key bits");
+static BoxKeys EWRAM_BSS s_keys;
 
-/* P471 K (3410): the box repaint (render_full and what it calls) is CPU-bound for ~31 frames with NO s_vsync, so no
- * key_poll runs and a press that begins and ends inside it is never seen (B after a swap drop was lost). rp_sample()
- * reads REG_KEYINPUT directly (NOT key_poll: that would consume the tonc prev/curr edges, e.g. a SELECT release the
- * chord logic acts on) and latches every key that goes up->down since the previous sample; the box main loop ORs the
- * latch into `fresh` and clears it. Two u16 statics, no allocation. */
-static u16 s_rp_latch, s_rp_prev;
-static u16 s_rp_cont;   /* B540-fix1: keys seen down at EVERY sample since the window opened; only these are masked (a release + re-press is fresh) */
-static bool s_rp_armed;   /* a drop armed the latch: the whole post-drop sequence (anim, commit, decode, repaint) is one blind window */
-static u16 rp_edges(void) {
-  u16 now = (u16)(~REG_KEYINPUT & KEY_FULL);
-  u16 e = (u16)(now & (u16)~s_rp_prev);
-  s_rp_prev = now;
-  s_rp_cont &= now;
-  return e;
+IWRAM_CODE void box_keys_isr(void) { box_keys_step(&s_keys, (uint16_t)(~REG_KEYINPUT & KEY_MASK)); }
+
+static void __attribute__((noinline)) rp_open(void) {
+  box_keys_open(&s_keys, (uint16_t)(~REG_KEYINPUT & KEY_MASK));
+  irq_add(II_VBLANK, box_keys_isr);   /* every time: the save heartbeat takes the handler away (pdna_main.c hb_off) */
 }
-/* A sample inside the blind window (no key_poll runs between samples): a key tonc's last poll already saw down belongs to
- * a modal panel that ran inside the drop (its dismiss press), not to a blind press -- latching it re-fired the drop. */
-static void __attribute__((noinline)) rp_sample(void) { u16 e = rp_edges(); s_rp_latch |= (u16)(e & (u16)~((u16)key_curr_state() & s_rp_cont)); }
-/* A sample right after our own s_vsync (the place anims): that poll consumed the tonc edge, so latch it unmasked. */
-static void __attribute__((noinline)) rp_sample_polled(void) { s_rp_latch |= rp_edges(); }
+
+void rp_forget(void) { box_keys_forget(&s_keys); }
+
+/* One press per turn of the wait loop; *queued = it waited out a blind window (rp_queued_filter then judges it). */
+static uint16_t __attribute__((noinline)) rp_take(bool* queued) {
+  const uint16_t ime = REG_IME;
+  REG_IME = 0;
+  const uint16_t k = box_keys_take(&s_keys, (uint16_t)(key_curr_state() & KEY_MASK), (uint16_t)key_hit(KEY_MASK), queued);
+  REG_IME = ime;
+  return k;
+}
+
+static void s_vsync_blind(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }   /* a wait that acts on no key */
+static void s_vsync(void) { rp_forget(); s_vsync_blind(); }                        /* a loop that reads keys for itself */
 
 /* ---- procedural Emerald-PC chrome (colors decoded from the real wallpapers) ---- */
 
@@ -1022,7 +1024,6 @@ static void draw_wallpaper(int wp, int x, int y, int w, int h) {
     int last_idx = -1;                 /* consecutive same-tile cells skip the re-stage */
     for (int ty = 0; ty < 18 && !dirty; ty++)
       for (int tx = 0; tx < 20; tx++) {
-        rp_sample();                   /* P471 K: one sample per tile of the 360-tile repaint */
         int idx = s_wp_map[ty * 20 + tx];
         if (idx != last_idx) {
           int r = wp_copy_verified(s_wp_tile, tiles + (uint32_t)idx * 64, 64);
@@ -2506,6 +2507,20 @@ static bool title_sel_ok(const BoxSource* src, int box) { return src->can_boxops
 /* P471 B3: give mode is live on the Bank grid only (the title, footer and keys all key off this one test). */
 static bool give_live(const BoxSource* src) { return s_give != GIVE_NONE && src->scope == BOXSCOPE_BANK; }
 
+/* B567 f1-1: what a press that WAITED through a blind window may still do. A queued A or START opens a menu or lifts
+ * with an empty hand (NORMAL and MOVE), and drops one held Pokemon only inside the PC (staged in memory, undoable).
+ * Everywhere else it is thrown away, so it never answers a question or confirms a save, a release or a Bank write.
+ * A live press is never passed here. */
+static uint16_t rp_queued_filter(const BoxSource* src, uint16_t keys) {
+  if (give_live(src)) { box_keys_forget(&s_keys); return 0; }   /* give mode: the whole queue goes */
+  bool may_a = s_tab_focus < 0 && !s_ch_hold && !s_item_held && s_cur_mode != CM_ITEM;
+  bool may_start = may_a && !s_holding;
+  if (s_holding) may_a = may_a && s_orig_scope == BOXSCOPE_PC && src->scope == BOXSCOPE_PC;
+  if (!may_a) keys = (uint16_t)(keys & ~KEY_A);
+  if (!may_start) keys = (uint16_t)(keys & ~KEY_START);
+  return keys;
+}
+
 static void draw_footer(const BoxSource* src, int box, bool undo, bool on_title, bool moving) {
   const bool is_bank = src->is_bank;
   const char* f;
@@ -2634,7 +2649,6 @@ static void artless_cells(void) {
    * fetch failed (stack gate refusal, an undecodable species) leaves its s_era_drawn
    * bit clear and still gets the chip below, same as before this fix. */
   for (int i = 0; i < 30; i++) {
-    rp_sample();
     if (!g_box[i].species) continue;
     if (s_era_drawn & (1u << i)) continue;  /* era_cells() already drew a real picture here */
     int cx = GRID_X + (i % COLS) * CELL_W, cy = GRID_Y + (i / COLS) * CELL_H;
@@ -2956,7 +2970,7 @@ static void era_cells(void) {
      * that no longer has art to show — an empty cell holding a real Pokemon. Handing every
      * marked cell back to the OAM layer up front makes that unrepresentable. */
     for (int i = 0; i < G3_BOX_SLOTS; i++) era_cell_icon_back(i);
-    for (int i = 0; i < G3_BOX_SLOTS; i++) { era_cell_draw(i); rp_sample(); }
+    for (int i = 0; i < G3_BOX_SLOTS; i++) era_cell_draw(i);
     gb_art_batch_end(&bt);
     perf_rep_end(PERF_REP_MON);
   }
@@ -3036,13 +3050,12 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
  * by the GPU — so `moving` only affects the footer/sprite state, not the BG. With
  * clear=false it repaints OVER the current screen (no black flash) to wipe a modal. */
 static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, bool clear) {
-  if (!s_rp_armed) { s_rp_latch = 0; s_rp_prev = (u16)key_curr_state(); s_rp_cont = s_rp_prev; }   /* P471 K: a plain repaint's blind window starts here; a drop's started earlier */
+  rp_open();                                                   /* B567 f1-1: the repaint is a blind window */
   if (clear) ui_clear();
   draw_tab(0, PANEL_W + 1, "PKMN DATA", s_tab_focus < 0 || s_tab_focus == 0);
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
   draw_tab(PANEL_W + 93, UI_SCR_W - (PANEL_W + 93), "SAVE", s_tab_focus == 2);
   draw_left((on_title && s_tab_focus < 0) ? 0 : &g_box[cur]);   /* see draw_box_banner */
-  rp_sample();
 
 #ifdef PDNA_DELTA
   /* BACKLOG #292 (delta vehicle ONLY): the 2 px gutter between the panel (0..PANEL_W-1) and the wallpaper
@@ -3055,14 +3068,10 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
    * first so s_era_drawn is populated for THIS box before artless_cells() reads it
    * to decide, per cell, whether the chip is still needed. */
   era_cells();                  /* each cell in the art of the era it came from */
-  rp_sample();
   artless_cells();
-  rp_sample();
-  rp_sample();                  /* the cell passes above are the long ones; banner/footer below are short */
   blocked_cells(src, box);      /* BACKLOG #200 F1: mark cells past this source's capacity */
   draw_box_banner(src, box, on_title);
   draw_footer(src, box, footer_undo(src), on_title, moving);
-  rp_sample();
 
   oam_sync(cur, on_title, box, src->is_bank);        /* icons + cursor + carry + markers */
 }
@@ -3077,7 +3086,7 @@ static void play_place_anim_down(BoxSource* src, int box, int slot) {
   for (int d = 0; d <= 8; d++) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync(); rp_sample_polled();
+    boxoam_commit(); s_vsync_blind();
   }
 }
 static void play_place_anim_up(BoxSource* src, int box, int slot) {
@@ -3086,7 +3095,7 @@ static void play_place_anim_up(BoxSource* src, int box, int slot) {
   for (int d = 8; d >= 0; d--) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync(); rp_sample_polled();
+    boxoam_commit(); s_vsync_blind();
   }
   boxoam_hand_pose(BOXOAM_POSE_NORMAL);
   boxoam_cursor_dy(0);
@@ -3100,6 +3109,7 @@ static void play_place_anim_up(BoxSource* src, int box, int slot) {
  * float height with the same dy driver. Pure OAM, ~18 frames, gated on the Box
  * animation toggle like every other beat. */
 static void play_grab_anim(BoxSource* src, int box, int slot) {
+  rp_open();
   if (!app_anim_enabled(ANIM_BOX)) { (void)src; (void)box; (void)slot; return; }
   /* descend: open hand over the still-in-place mon */
   s_grab_dip = 1;
@@ -3107,7 +3117,7 @@ static void play_grab_anim(BoxSource* src, int box, int slot) {
   for (int d = 0; d <= 8; d++) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync();
+    boxoam_commit(); s_vsync_blind();
   }
   /* the fist closes: switch to the carry look, still at the cell */
   s_grab_dip = 0;
@@ -3116,7 +3126,7 @@ static void play_grab_anim(BoxSource* src, int box, int slot) {
   for (int d = 8; d >= 0; d--) {
     boxoam_cursor_dy(d);
     oam_sync(slot, false, box, src->is_bank);
-    boxoam_commit(); s_vsync();
+    boxoam_commit(); s_vsync_blind();
   }
   boxoam_cursor_dy(0);
 }
@@ -3127,8 +3137,9 @@ static void play_grab_anim(BoxSource* src, int box, int slot) {
  * full-grab look, the existing fist/hand OAM machinery), holds a beat, then the normal
  * repaint swaps in the small carried-item ride. Pure OAM, keypress-cadence only. */
 static void play_item_grab_anim(int cur, uint16_t item) {
+  rp_open();
   boxoam_carry_item(cur, item, true);              /* fist + full item over the mon */
-  for (int v = 0; v < 10; v++) { boxoam_commit(); s_vsync(); }
+  for (int v = 0; v < 10; v++) { boxoam_commit(); s_vsync_blind(); }
 }
 
 /* Light update on cursor move: with hardware sprites the icons composite themselves,
@@ -3139,6 +3150,7 @@ static void play_item_grab_anim(int cur, uint16_t item) {
  * wrap) instead of snapping (capture doc §1b). One shared slider: offset the hand
  * (and carry pair) from the DESTINATION back toward the old cell and walk it in. */
 static void cursor_slide(BoxSource* src, int box, int old_cur, int cur, bool carrying) {
+  rp_open();
   if (!app_anim_enabled(ANIM_BOX) || old_cur == cur) return;
   int dx = ((old_cur % COLS) - (cur % COLS)) * CELL_W;
   int dy = ((old_cur / COLS) - (cur / COLS)) * CELL_H;
@@ -3152,7 +3164,7 @@ static void cursor_slide(BoxSource* src, int box, int old_cur, int cur, bool car
   for (int f = steps - 1; f >= 1; f--) {
     boxoam_cursor_dxy(dx * f / steps, dy * f / steps);
     oam_sync(cur, false, box, src->is_bank);
-    boxoam_commit(); s_vsync();
+    boxoam_commit(); s_vsync_blind();
     /* Bail the moment the user is already asking for the next cell. Held traversal
      * used to pay the full glide per cell even though key_repeat wants one every 3
      * frames (key_repeat_limits(14,3)), so a held d-pad ran ~2.5x slower than the
@@ -5143,6 +5155,7 @@ int pdna_box(BoxSource* src) {
     else if (n > 0) { if (n == 1)  siprintf(toast, "%s", UM_TOAST_REDID1); else siprintf(toast, UM_TOAST_REDIDN, n); }
   }
   boxoam_enter();                             /* enable OBJ; upload hand/grab + palettes */
+  rp_forget();
   s_hover_owed = 0;                           /* P452-A3: no portrait owed from a previous visit */
   s_oam_reload = true;                        /* first paint uploads the box's icon tiles */
   uint8_t* recs = src->records(box);          /* current box's 30*80 records */
@@ -5231,6 +5244,7 @@ int pdna_box(BoxSource* src) {
    * BOX NOT SAVED banner (draw_box_banner) get redrawn on top of it. */
   #define SWITCH_BOX(nbx) do { \
                                int nb__ = (nbx); \
+                               if (src->is_bank) rp_forget(); /* its panels poll alone */ \
                                uint8_t* nr__ = src->records(nb__); \
                                if (!(src->is_bank && pdna_bank_box_unsaved(box))) { \
                                  box = nb__; recs = nr__; \
@@ -5266,7 +5280,7 @@ int pdna_box(BoxSource* src) {
   for (;;) {
     if (need_full) {
       bool clr = !paint_over;                  /* a box switch repaints over, no wipe */
-      if (s_ch_hold) chunk_draw(src, box, clr, recs);
+      if (s_ch_hold) { rp_open(); chunk_draw(src, box, clr, recs); }
       else           render_full(src, box, cur, on_title, s_holding, clr);
       need_full = false; paint_over = false;
       app_crumb_shown();   /* one-shot per save-open: the box is on screen (no-op after) */
@@ -5293,7 +5307,7 @@ int pdna_box(BoxSource* src) {
       toast_t = 150; toast[0] = 0;
     }
     u16 k, fresh; int cev = CHORD_NONE; int hold = 0;
-    do { s_vsync();
+    do { s_vsync_blind();
          if (toast_t && --toast_t == 0) draw_footer(src, box, footer_undo(src), on_title, false);   /* the toast expired: the real footer back */
          /* MUST-FIX 1 (2026-08-22 review): drain the PREVIOUS tick's deferred pose-swap
           * half FIRST, before this tick gets a chance to queue a new one. This used to
@@ -5377,16 +5391,18 @@ int pdna_box(BoxSource* src) {
                            if (!s_holding)
                              boxoam_cursor(cur, tr, cursor_look(), cursor_label_cx(tr), cursor_label_w(tr)); }
          boxoam_commit();                       /* flush the OAM shadow in the vblank window */
-         rp_sample();                           /* B540-fix1: the press that lands between the repaint's last sample and this poll (tonc's prev is the stale pre-undo frame, so key_hit misses it) */
-         fresh = key_hit(KEY_FULL) | s_rp_latch; s_rp_latch = 0; s_rp_armed = false;   /* P471 K: presses the blind window saw */
-         { u16 cf = (u16)(fresh & KEY_MASK);     /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
-           /* B540: s_rp_latch carries junk bits 10-15 after every repaint (rp_edges masks with KEY_FULL = 0xFFFFFFFF); chord_frame
-            * disarms the pending hold on ANY fresh bit, so the hold died on the first frame after the undo. Only real keys go in. */
+         bool queued;                            /* B567 f1-1 */
+         { uint16_t cf = rp_take(&queued);
+           if (queued) cf = rp_queued_filter(src, cf);
+           /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
            cev = chord_frame(&chord, (u16)key_curr_state(), cf, chord_live, &cf); fresh = cf; }
          hold = chord.arm ? chord_held(&chord, (u16)key_curr_state(), perf_ticks()) : 0;   /* B540: an unarmed frame reads one byte, never the timer */
-         k = fresh | key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT); } while (!k && !cev && !hold && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
+         { u16 rep = key_repeat(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
+           if (queued || s_keys.q[0]) rep = 0;   /* one press per turn: a queued arrow still held must not step twice */
+           k = fresh | rep; } } while (!k && !cev && !hold && !(s_hover_owed && !key_is_down(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)));
     if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }   /* B540: SEL+L/R held -> undo mode (home loop opens it) */
     if (!k && !cev) {                          /* P452-A3: the d-pad just came up -- the owed portrait, once */
+      rp_open();
       draw_left(&g_box[s_hover_cur]);
       continue;
     }
@@ -5523,16 +5539,14 @@ int pdna_box(BoxSource* src) {
         }
       }
       else if (k & KEY_A) {                          /* drop / swap onto the cursor cell */
-        s_rp_latch = 0; s_rp_prev = (u16)(~REG_KEYINPUT & KEY_FULL); s_rp_cont = s_rp_prev; s_rp_armed = true;   /* P471 K (3410): the drop's blind window starts */
+        rp_open();                                   /* B567 f1-1: the whole drop is a blind window */
         play_place_anim_down(src, box, cur);         /* fist + mon settle onto the cell */
-        bool done; app_step_begin("Box move"); rp_sample(); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
+        bool done; app_step_begin("Box move"); recs = drop_held(src, box, cur, recs, &done);   /* #234: one drop = one step */
+        rp_open();                                   /* a refusal or question inside closed it */
         (void)done;                                  /* a cross-scope copy may have shown a confirm dialog */
-        rp_sample();
         box_decode(src, recs, box); s_oam_reload = true;
-        rp_sample();
         play_place_anim_up(src, box, cur);           /* open hand (or swapped mon) rises */
         app_step_end();                              /* #300: the deferred stage runs AFTER the animation, not mid-drop */
-        rp_sample();
         if (s_give == GIVE_DROP && src->scope == BOXSCOPE_GB) { app_box_resume_note(box, cur); boxoam_exit(); return 4; }   /* P471 B3: give mode on the Bank grid, still holding */
         need_full = true; paint_over = true;         /* repaint OVER: no black flash */
       }

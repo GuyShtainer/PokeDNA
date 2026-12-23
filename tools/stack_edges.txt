@@ -340,6 +340,8 @@ BoxSource.can_edit   @44 in src_can_lift -> banksrc_can_edit gbsrc_can_edit app_
 # uncritically from --dump-sites' own offset-only "field @48 in app_mon_menu_readonly"
 # line, which was actually the new lift_why call below, not commit). Its one real
 # field-48 site is AppSrcOps.lift_why (the RO_MOVE row's gate, gb_lift_why_hook).
+# B567 f1-1: drop_chunk_bank_cross no longer inlines into its caller (records@20 above too).
+BoxSource.commit     @48 in drop_chunk_bank_cross -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 BoxSource.commit     @48 in drop_held -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 BoxSource.commit     @48 in release_box_all -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 # BACKLOG #170: drop_held's UP branch's own `bool ok = src->commit();` (the verified
@@ -1473,7 +1475,7 @@ AppSrcOps.release @8 in app_mon_menu_readonly -> gb_release_hook gb_move_hook
 AppSrcOps.move @4 in app_mon_menu_readonly -> gb_move_hook
 AppSrcOps.copy_native @12 in app_copy.isra.0,g3orig_mon_of -> gb_copy_native_hook   # P471 C: g3orig_mon_of reads the GB mon of a grid cell
 AppSrcOps.view @20 in app_mon_menu_readonly,app_mon_menu -> gb_view_hook
-BoxSource.records @20 in clear_origin,drop_held,drop_held_up,drop_held_down_g3,drop_held_down_g3.isra.0,export_box_all,party_strip_overlay,party_strip_overlay.part.0,release_box_all -> banksrc_records gbsrc_records pcsrc_records
+BoxSource.records @20 in clear_origin,drop_chunk_bank_cross,drop_held,drop_held_up,drop_held_down_g3,drop_held_down_g3.isra.0,export_box_all,party_strip_overlay,party_strip_overlay.part.0,release_box_all -> banksrc_records gbsrc_records pcsrc_records
 # drop_held's own offset-20 call site (BACKLOG #150 S150-7 step 3): `recs =
 # src->records(box);` after bank_down_dispatch() lands the EXACT arm, repainting the
 # grid from the image the GB list just grew into -- added to the existing caller list
@@ -1589,6 +1591,7 @@ _svfiprintf_r -> __utf8_mbtowc
 # handlers' own worst chains instead of trusting the bare ISR_BYTES constant.
 isr hb_isr
 isr pwm_isr
+isr box_keys_isr
 
 # D4 (BACKLOG #84b sixth pass): every REAL strongly-connected component the guard's
 # `--sccs` flag finds reachable from main() must be declared here with a depth, or the
