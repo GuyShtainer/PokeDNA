@@ -81,7 +81,7 @@ static void d_row(int kind, int i, char* l, int lc, char* r, int rc_) {
   l[0] = r[0] = 0;
   if (kind == K_CATS) {
     siprintf(l, "%s", kCat[i]);
-    siprintf(r, PDNA_P471_DECOR_USED_FMT, dc_used(s->sb1, s->g, i), dc_cap(s->g, i));
+    if (!s->any_id) siprintf(r, PDNA_P471_DECOR_USED_FMT, dc_used(s->sb1, s->g, i), dc_cap(s->g, i));
   } else if (kind == K_ACT) {
     siprintf(l, "%s", kAct[i]);
   } else {

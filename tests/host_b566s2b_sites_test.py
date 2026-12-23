@@ -135,7 +135,8 @@ def s5(t):
 def s6(t):
     return ("decor_pick(v->sb1, v->game, v->rc, v->base_slot != 0)" in body(t["pdna_map.c"], "decor_choose")
             and "if (dc_placed_list(s->sb1, s->g, s->ids) < was - 1) d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);"
-            in t["pdna_decor.c"])
+            in t["pdna_decor.c"]
+            and "if (!s->any_id) siprintf(r, PDNA_P471_DECOR_USED_FMT," in t["pdna_decor.c"])
 
 
 def sub(file, old, new, nth=0):
@@ -181,6 +182,8 @@ MUTANTS = [
     ("S5", s5, "decoration words on the character's tile",
      sub(M, "if (v->group == SB_INTERIOR_GROUP && !v->carrying && !a_takes_me) drec", "if (v->group == SB_INTERIOR_GROUP && !v->carrying) drec")),
     ("S6", s6, "friend base counts like own", sub(M, "v->base_slot != 0);", "false);")),
+    ("S6", s6, "friend categories show the player's counts",
+     sub("pdna_decor.c", "if (!s->any_id) siprintf(r, PDNA_P471", "siprintf(r, PDNA_P471")),
     ("S6", s6, "dolls put away silently", sub("pdna_decor.c", "d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);", ";")),
     ("F4", f4, "lists restore removed", sub(M, "    v->base_id = bid;\n    if (!jumped", "    if (!jumped")),
 ]
