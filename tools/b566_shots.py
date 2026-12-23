@@ -207,6 +207,71 @@ def issue1(a, out: Path) -> int:
 GROUPS["1"] = issue1
 
 
+# ---- film helpers ----------------------------------------------------------------------------------------------
+def distinct(frames) -> list:
+    """[(frame number, image)] for every frame that differs from the one before it."""
+    out, prev = [], None
+    for i, f in enumerate(frames):
+        b = f.tobytes()
+        if b != prev:
+            out.append((i, f))
+        prev = b
+    return out
+
+
+def strip(films: dict, out: Path, crop=None, cols: int = 5, scale: int = 3) -> None:
+    """One sheet of every distinct frame of each film: {name: frames}."""
+    from PIL import Image, ImageDraw
+    cells = [(f.crop(crop) if crop else f, f"{n} f{i:03d}") for n, fr in films.items() for i, f in distinct(fr)]
+    w, h = cells[0][0].width * scale, cells[0][0].height * scale
+    rows = (len(cells) + cols - 1) // cols
+    img = Image.new("RGB", (cols * (w + 4), rows * (h + 18)), (255, 0, 255))
+    d = ImageDraw.Draw(img)
+    for i, (f, text) in enumerate(cells):
+        x, y = (i % cols) * (w + 4), (i // cols) * (h + 18)
+        img.paste(f.resize((w, h), Image.NEAREST), (x, y + 16))
+        d.text((x + 2, y + 3), text, fill=(0, 0, 0))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+
+
+# ---- issue 2: grab and carry -----------------------------------------------------------------------------------
+# Box 1 slot 2 emptied in a copy, so the drop is a plain drop.  SELECT = the orange MOVE hand, A grabs.
+def issue2(a, out: Path) -> int:
+    sav = pc_patch((CORPUS / "Emerald.sav").read_bytes(), {0: b"\0", 4 + 80: bytes(80)})
+    d = Drive(fuse(a.delta.resolve(), "Emerald", sav, out / "img", "carry"), out)
+    d.keys(BOOT + ",SEL,w60,shot:start")
+    films = {"pick-up": d.film("A", 60, "pickup")}
+    d.keys("w40,shot:held")
+    films["move"] = d.film("RIGHT", 40, "move")
+    d.keys("w40,shot:moved")
+    films["drop"] = d.film("A", 60, "drop")
+    d.keys("w60,shot:dropped")
+    for n, fr in films.items():
+        strip({n: fr}, out.parent / "sheets" / f"issue2-{n}.png")
+        strip({n: fr}, out.parent / "sheets" / f"issue2-{n}-hand.png", crop=(78, 12, 150, 72), scale=4)
+        print(n, "distinct frames at", [i for i, _ in distinct(fr)])
+    shutil.rmtree(out / "img")
+    # the retail reference: the same mon on the same save, held in Emerald's own PC
+    r = rp.Retail(CORPUS / "Emerald.gba", rp.warp_to(sav, 2, 2, 10, 3), out / "retail", rp.RTC_PIN, "mag_")
+    r.script(rp.BOOT)
+    r.script(RETAIL_TO_PC)
+    r.script("w60,A,w90,smenu,A,w120,sheld")
+    from PIL import Image
+    a_ = Image.open(out / "held.png").crop((80, 14, 120, 74))
+    b_ = Image.open(out / "retail" / "mag_held.png").crop((82, 14, 122, 74))
+    sheet([(out / "held.png", "PokeDNA held"), (out / "retail" / "mag_held.png", "retail held")],
+          out.parent / "sheets" / "issue2-held.png", cols=2)
+    pair = Image.new("RGB", (90, 60), (255, 0, 255))
+    pair.paste(a_, (0, 0))
+    pair.paste(b_, (50, 0))
+    pair.resize((720, 480), Image.NEAREST).save(out.parent / "sheets" / "issue2-fist-zoom.png")
+    return 0
+
+
+GROUPS["2"] = issue2
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
