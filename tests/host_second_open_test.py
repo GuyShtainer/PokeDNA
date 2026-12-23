@@ -93,7 +93,7 @@ static void jrnapp_after_discard(int* r) { (void)r; n_afterdisc++; }
 static void app_journal_rest(void) {}
 static bool app_xfer_pending(void) { return true; } static bool app_xfer_promote(void) { return true; } static bool app_xfer_save_now(void) { return true; }
 static void app_xfer_pending_undo(void) { n_undo++; } static void app_xfer_pending_drop(void) { n_drop++; }
-static int pdna_bank_flush_deletions(void) { return 0; } static void pdna_bank_cancel_deletions(void) { n_cleardel++; }
+static int pdna_bank_flush_deletions(void) { return 0; } static void app_bankcopy_msg(int kept) { (void)kept; say("Bank not updated"); } static void pdna_bank_cancel_deletions(void) { n_cleardel++; }
 static bool s_xd_landed;
 static void app_flushfail_msg(int k) { (void)k; }
 '''
