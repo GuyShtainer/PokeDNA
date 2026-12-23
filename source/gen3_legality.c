@@ -47,7 +47,9 @@ PkLegality pk_check_legality(const PkMon* m) {
     uint8_t base = pk_move_pp(mv);
     uint8_t ups = (uint8_t)((m->ppBonuses >> (i * 2)) & 3);
     uint8_t maxpp = (uint8_t)(base + base / 5 * ups);
-    if (m->pp[i] > maxpp) add(&L, 1, "PP above maximum");
+    static const char* const PP_OVER[4] = {   /* B567 f2-20: say which move */
+      "Move 1: PP above maximum", "Move 2: PP above maximum", "Move 3: PP above maximum", "Move 4: PP above maximum" };
+    if (m->pp[i] > maxpp) add(&L, 1, PP_OVER[i]);
     /* move-source legality (V2): warn-only, and independent of the PP check
      * above (a doubly-tampered move can fail both). pk_can_learn over-accepts
      * every TM/HM/tutor move, so this never false-flags a legit mon; a hit means

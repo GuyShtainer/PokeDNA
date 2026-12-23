@@ -384,7 +384,9 @@ static void negatives(void) {
   fix_new(&x, 1, 5); em_set_move(&x.e, 1, 33);          /* slot 0 is already Tackle */
   want(CHK, "Duplicate move", PK2_INVALID, "duplicate move");
   fix_new(&x, 1, 5); em_set_pp(&x.e, 0, 200);
-  want(CHK, "PP above maximum", PK2_INVALID, "PP bound");
+  want(CHK, "Move 1: PP above maximum", PK2_INVALID, "PP bound");
+  fix_new(&x, 1, 5); em_set_move(&x.e, 1, 45); em_set_pp(&x.e, 1, 200);
+  want(CHK, "Move 2: PP above maximum", PK2_INVALID, "PP bound names its move");
   fix_new(&x, 1, 5); em_set_move(&x.e, 0, 0);
   want(CHK, "No moves", PK2_INVALID, "empty moveset");
 

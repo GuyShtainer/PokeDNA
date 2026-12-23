@@ -330,7 +330,9 @@ static void check_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
     uint8_t base  = pk_move_pp(mv);
     uint8_t ups   = (uint8_t)((m->ppBonuses >> (i * 2)) & 3);
     uint8_t maxpp = (uint8_t)(base + base / 5 * ups);
-    if (m->pp[i] > maxpp) pk2_add(R, PK2_CAT_MOVES, PK2_INVALID, "PP above maximum");
+    static const char* const PP_OVER[4] = {   /* B567 f2-20: say which move */
+      "Move 1: PP above maximum", "Move 2: PP above maximum", "Move 3: PP above maximum", "Move 4: PP above maximum" };
+    if (m->pp[i] > maxpp) pk2_add(R, PK2_CAT_MOVES, PK2_INVALID, PP_OVER[i]);
   }
   /* Which moves the species could actually LEARN (level windows, TM/HM and tutor
    * compatibility, egg-move-only moves) is the moves hook's job — doc §3 C. */
