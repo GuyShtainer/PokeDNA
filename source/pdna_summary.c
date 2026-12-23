@@ -221,9 +221,8 @@ void pdna_summary_noart_pointer(void) {
  * ELECTRIC only there, no STEEL); -1 = use the species table (every Gen-3 caller, and Gen 2, whose species
  * table IS its type table). t2o < 0 with t1o >= 0 means a single-typed record (t2 = t1). */
 static void draw_left_ex(const PkMon* p, bool back, int t1o, int t2o) {
-  ui_panel(0, 11, 92, 139, RGB15(4, 7, 16), UI_BORDER);    /* dark-blue info column */
-  m3_frame(11, 13, 80, 78, UI_BORDER);                     /* sprite sub-frame */
-  pdna_summary_portrait_screen();                           /* blue "screen" */
+  /* B567 f2-1: fetch first, paint after -- the decode takes frames, and a pane cleared before it
+   * stays blank that long. */
   rumble_io_suspend();   /* portrait fetch decompresses from ROM (Gen-3 LZ77 or GB pic) */
   /* One accessor decides the era: a mon converted from a Game Boy save wears its OWN
    * generation's art when that cartridge is registered, and everything else takes the
@@ -232,10 +231,14 @@ static void draw_left_ex(const PkMon* p, bool back, int t1o, int t2o) {
   PdnaArt art; PdnaOrigin org;
   pdna_origin_art_portrait(p, back, &art, &org);
   rumble_io_resume();
+  ui_panel(0, 11, 92, 139, RGB15(4, 7, 16), UI_BORDER);    /* dark-blue info column */
+  m3_frame(11, 13, 80, 78, UI_BORDER);                     /* sprite sub-frame */
+  pdna_summary_portrait_screen();                           /* blue "screen" */
   if (art.px) {
     int ax, ay;
     pdna_origin_art_place(&art, 12, 14, 68, 64, &ax, &ay);   /* 64x64 -> (14,14) exactly */
-    if (art.gen != PDNA_GEN3) ui_fill_rect(ax, ay, art.w, art.h, 0x7FFF);   /* #275: the page behind a GB picture */
+    /* #275 + B567 f2-4: the whole frame is white behind a Game Boy picture, as on a Game Boy screen. */
+    if (art.gen != PDNA_GEN3) ui_fill_rect(12, 14, 68, 64, 0x7FFF);
     ui_sprite(ax, ay, art.w, art.h, art.px);
   } else if (art.egg) {
     ui_sprite(30, 30, MON_ICON_W, MON_ICON_H, mon_icon_egg());
@@ -278,7 +281,8 @@ static void draw_left_ex(const PkMon* p, bool back, int t1o, int t2o) {
 
   siprintf(buf, "Lv%u", (unsigned)p->level);
   ui_text(6, 104, C_VAL, buf);
-  ui_text(6 + (int)strlen(buf) * 8 + 4, 104, gender_col(p->gender), gender_sym(p->gender));
+  if (p->gender != 2)    /* B567 f2-21: no gender, no sign (the "Sex" row still says "-") */
+    ui_text(6 + (int)strlen(buf) * 8 + 4, 104, gender_col(p->gender), gender_sym(p->gender));
 
   ui_ptext_fit(6, 114, 86, C_KEY, pk_species_name(p->species));
 
@@ -289,7 +293,7 @@ static void draw_left_ex(const PkMon* p, bool back, int t1o, int t2o) {
 
   if (p->isBadEgg)   ui_text(6, 142, UI_WARN, "BAD EGG");
   else if (p->isEgg) ui_text(6, 142, C_HOT, "EGG");
-  else if (p->pokerus) ui_text(6, 142, UI_WARN, "Pokerus");
+  else if (p->pokerus & 0x0F) ui_text(6, 140, UI_WARN, "Pokerus");   /* B567 f2-6: active only, off the border */
 }
 
 /* This screen's own front/back toggle (SELECT), unchanged. */
@@ -1143,7 +1147,7 @@ static void portrait_redraw(const PkMon* p, const uint16_t* spr, bool icon, bool
     }
   }
   for (int yy = 14; yy <= 77; yy++) {
-    u16 bg = portrait_bg(yy);
+    u16 bg = era ? 0x7FFF : portrait_bg(yy);    /* B567 f2-4 */
     const uint16_t* srow = 0;
     if (spr && yy >= top && yy < baseline) {
       int sj = icon ? (yy - top) : ((yy - top) * sh / ih);
