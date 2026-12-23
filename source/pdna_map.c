@@ -215,6 +215,12 @@ typedef struct {
   uint8_t*      ml_buf;
   bool          ml_held;                /* acquired by this visit: release it at the exit */
   bool          ml_armed;               /* fastseek armed on s_rf.f this visit            */
+  /* F-j (B566-S2b): whose base the view stands in travels with the place SELECT swaps away. */
+  uint8_t       away_base;
+  uint8_t       away_ret_group, away_ret_num;
+  int           away_ret_x, away_ret_y;
+  bool          away_ret_ok;
+  int8_t        base_slot;      /* record apply_base_decor drew; -1 none, ambiguous or not a base map */
 } MapViewState;
 
 /* Secret-base entrances on the CURRENT map. MEASURED max on any real map is 13. */
@@ -431,6 +437,7 @@ static bool map_switch(uint8_t ng, uint8_t nn, int nx, int ny) {
   mgfx_fp_capture(&gfx, &mr, v->arena);
   rmbl_resume();
   v->in_base = (ng == SB_INTERIOR_GROUP);
+  if (ng != SB_INTERIOR_GROUP) v->base_id = 0;
   gfx.ring_valid = false;
   camera_refresh();
   if (v->zoom == 0) mgfx_z0_show();
@@ -878,6 +885,7 @@ static bool do_drop(void) {
  * an ambiguous match draws NOTHING and says so in the log. */
 static void apply_base_decor(void) {
   MapViewState* v = &s_mv;
+  v->base_slot = -1;
   if (v->group != SB_INTERIOR_GROUP || !v->sb1) return;
 
   uint32_t off = gen3_secret_base_offset(v->game == PK_EMERALD ? G3_VER_EMERALD : G3_VER_RS);
@@ -887,7 +895,7 @@ static void apply_base_decor(void) {
   const char* how = "";
   int slot = -1;
 
-  if (v->base_id) {
+  if (v->base_id && sbmap_interior(v->base_id) == (int)v->num) {
     /* Walked in through a door: the BG event handed us the exact secretBaseId. */
     for (int r = 0; r < SB_COUNT; r++)
       if (regs[(uint32_t)r * SB_RECORD] == v->base_id) {
@@ -921,6 +929,7 @@ static void apply_base_decor(void) {
     }
   }
   if (!rec) { log_line("sbdecor: no record for base %u", v->base_id); return; }
+  v->base_slot = (int8_t)slot;
 
   SbDecorStat st;
   bool ok = sbdecor_apply(v->rc, &v->lay, rec, slot, gfx.blocks, &st);
@@ -1338,11 +1347,13 @@ static void __attribute__((noinline)) map_open_lists(void) {
   uint8_t og = v->group, on = v->num;          /* where we stand: the way back if a jump's rebuild fails (F12) */
   int ox = v->cx, oy = v->cy;
   bool ib = v->in_base;                        /* map_switch below re-derives it from the group: a plain exit keeps it */
+  const uint8_t bid = v->base_id;
   bool jumped = maplist_open(&k_ml3_ops, &c);  /* a jump aims v->group/num/cx/cy; the rebuild below lands there */
   s_flush_keys();
   mgfx_enter();
   rmbl_pause(); sprites_rearm(); rmbl_resume();
   if (!map_switch(v->group, v->num, v->cx, v->cy)) {
+    v->base_id = bid;
     if (!jumped || !map_switch(og, on, ox, oy)) v->fatal = true;   /* a bad jump target: back where we were */
     else v->in_base = ib;
   } else if (!jumped) v->in_base = ib;
@@ -1505,12 +1516,14 @@ static void __attribute__((noinline)) map_open_panel_run(void) {
   uint8_t og = v->group, on = v->num;
   int ox = v->cx, oy = v->cy;
   bool ib = v->in_base;
+  const uint8_t bid = v->base_id;                      /* a followed row outside group 25 zeroes it */
   if (!(h->magic == ML_MAGIC && h->scans > 0)) {     /* the first open: scan with progress, then rebuild the map */
     mgfx_exit();
     bool ok = ml3_prepare(&c);
     s_flush_keys();
     mgfx_enter();
     rmbl_pause(); sprites_rearm(); rmbl_resume();
+    v->base_id = bid;
     if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
     v->in_base = ib;
     if (!ok) { v->hud_dirty = true; return; }
@@ -1536,7 +1549,9 @@ static void __attribute__((noinline)) map_open_panel_run(void) {
   if (v->fatal) return;
   s_flush_keys();
   if (r == MLP_STAY) {
-    if (c.flipped) {                                   /* S6: the map's overlay (taken balls, hidden people) must show the new flags */
+    const bool lost = v->group == og && v->num == on && v->base_id != bid;   /* away and back: the friend's room again */
+    if (lost) v->base_id = bid;
+    if (c.flipped || lost) {                                   /* S6: the map's overlay (taken balls, hidden people) must show the new flags */
       bool cib = v->in_base;
       if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;
       v->in_base = cib;
@@ -1546,7 +1561,8 @@ static void __attribute__((noinline)) map_open_panel_run(void) {
   if (r == MLP_FAIL) snd_deny();
   /* B, a panel with nothing to show, or View: full screen: back to where it was opened (the full lists then start
    * from the same spot the panel did, so their B returns here too) */
-  if (v->group != og || v->num != on) {
+  if (v->group != og || v->num != on || v->base_id != bid) {
+    v->base_id = bid;
     if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
   } else if (c.flipped) {
     if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }
@@ -1569,6 +1585,44 @@ static void __attribute__((noinline)) map_open_panel(void) {
     camera_refresh();
     v->hud_dirty = true;
   }
+}
+
+/* SELECT: home <-> the place last left. The base identity (which record, and the way back out of its door) is part of a
+ * place, so it swaps with it: home is drawn from the save's own var, never with another room's record (F-j). A switch
+ * that fails without breaking the map puts everything back. */
+typedef struct { uint8_t group, num, base, ret_group, ret_num; bool ret_ok; int x, y, ret_x, ret_y; } MvPlace;
+
+static void __attribute__((noinline)) map_select_swap(void) {
+  MapViewState* v = &s_mv;
+  const bool leaving = v->at_home;                        /* true: home -> away */
+  const MvPlace here = { v->group, v->num, v->base_id, v->ret_group, v->ret_num, v->ret_ok,
+                         v->cx, v->cy, v->ret_x, v->ret_y };
+  const MvPlace was_away = { v->away_group, v->away_num, v->away_base, v->away_ret_group, v->away_ret_num,
+                             v->away_ret_ok, v->away_x, v->away_y, v->away_ret_x, v->away_ret_y };
+  const bool had_away = v->have_away;
+  MvPlace to = was_away;
+  if (!leaving) to = (MvPlace){ v->home_group, v->home_num, 0, 0, 0, false, v->home_x, v->home_y, 0, 0 };
+
+  v->away_group = here.group; v->away_num = here.num; v->away_x = here.x; v->away_y = here.y;
+  v->away_base = here.base; v->away_ret_group = here.ret_group; v->away_ret_num = here.ret_num;
+  v->away_ret_x = here.ret_x; v->away_ret_y = here.ret_y; v->away_ret_ok = here.ret_ok;
+  v->have_away = true;
+  v->base_id = to.base; v->ret_group = to.ret_group; v->ret_num = to.ret_num;
+  v->ret_x = to.ret_x; v->ret_y = to.ret_y; v->ret_ok = to.ret_ok;
+
+  if (to.group == here.group && to.num == here.num && to.base == here.base) {
+    v->cx = to.x; v->cy = to.y;
+    camera_refresh();
+  } else if (!map_switch(to.group, to.num, to.x, to.y) && !v->fatal) {
+    v->base_id = here.base; v->ret_group = here.ret_group; v->ret_num = here.ret_num;
+    v->ret_x = here.ret_x; v->ret_y = here.ret_y; v->ret_ok = here.ret_ok;
+    v->away_group = was_away.group; v->away_num = was_away.num; v->away_x = was_away.x; v->away_y = was_away.y;
+    v->away_base = was_away.base; v->away_ret_group = was_away.ret_group; v->away_ret_num = was_away.ret_num;
+    v->away_ret_x = was_away.ret_x; v->away_ret_y = was_away.ret_y; v->away_ret_ok = was_away.ret_ok;
+    v->have_away = had_away;
+    return;
+  }
+  v->at_home = !leaving; snd_tab(); v->hud_dirty = true;
 }
 
 static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
@@ -1994,6 +2048,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
           snd_ok();
           uint8_t rg = v->group, rn = v->num; int rx = v->cx, ry = v->cy;
           uint8_t bid = se->id;
+          const uint8_t was = v->base_id;
           v->base_id = bid;                 /* read by apply_base_decor during the switch */
           /* Land where the GAME lands you. SetSecretBaseWarpDestination uses warp id 0 for
            * all 24 groups, and every interior has exactly one warp. Centring instead put
@@ -2010,7 +2065,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
           if (map_switch(SB_INTERIOR_GROUP, (uint8_t)room, ex, ey)) {
             v->ret_group = rg; v->ret_num = rn; v->ret_x = rx; v->ret_y = ry; v->ret_ok = true;
           } else {
-            v->base_id = 0;
+            v->base_id = was;
           }
           if (v->fatal) break;
         }
@@ -2076,22 +2131,8 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
 
     /* SELECT: jump between the character's tile and wherever we last scrolled to. */
     if (key_hit(KEY_SELECT)) {
-      if (v->at_home) {
-        if (v->have_away) {
-          uint8_t g2 = v->away_group, n2 = v->away_num; int x2 = v->away_x, y2 = v->away_y;
-          v->away_group = v->group; v->away_num = v->num; v->away_x = v->cx; v->away_y = v->cy;
-          if (g2 == v->group && n2 == v->num) { v->cx = x2; v->cy = y2; camera_refresh(); }
-          else map_switch(g2, n2, x2, y2);
-          v->at_home = false; snd_tab(); v->hud_dirty = true;
-        } else snd_deny();
-      } else {
-        v->away_group = v->group; v->away_num = v->num; v->away_x = v->cx; v->away_y = v->cy;
-        v->have_away = true;
-        if (v->home_group == v->group && v->home_num == v->num) {
-          v->cx = v->home_x; v->cy = v->home_y; camera_refresh();
-        } else map_switch(v->home_group, v->home_num, v->home_x, v->home_y);
-        v->at_home = true; snd_tab(); v->hud_dirty = true;
-      }
+      if (v->at_home && !v->have_away) snd_deny();
+      else map_select_swap();
       if (v->fatal) break;
     }
 
