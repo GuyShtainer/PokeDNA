@@ -357,7 +357,9 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_DCY_TEXT_W  (PDNA_DCY_PANEL_X + PDNA_DCY_PANEL_W - 2 - PDNA_DCY_TEXT_X)
 #define PDNA_DCY_NAME_W    228                /* the single-boarder ui_ptext_fit clamp */
 #define PDNA_DCY_FOOTER_Y  152                /* the yard's own hint row               */
-#define PDNA_DCY_HINT_PAIR "A menu  L/R your 2  B back"
+#define PDNA_DCY_HINT_PAIR "A menu  L/R boarder  B back"
+#define PDNA_DCY_PAIR_LV   "%s Lv.%u & %s Lv.%u"   /* row 3, two boarders */
+#define PDNA_DCY_PAIR      "%s & %s"
 #define PDNA_DCY_HINT_PUT  "A put in  B back"
 
 /* ---------------------------------------------------------------------------

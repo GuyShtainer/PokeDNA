@@ -409,6 +409,8 @@ int main(void) {
   P("Lady (empty)  " PDNA_DCY_HINT_PAIR, 4);          /* F5: the empty-slot footer, worst slot name */
   P("Boarder (empty)  A menu  B back", 4);
   P(PDNA_DCY_HINT_PUT, 4);
+  /* B567 f4-16: two boarders' names on one row, without levels (the fallback) */
+  chk("daycare pair", PDNA_DCY_TEXT_X, PDNA_DCY_TEXT_W, pwidth("BELLSPROUT & VICTREEBEL"), "BELLSPROUT & VICTREEBEL");
   /* the Settings screen's own one-liner about them (drawn there, checked here with
    * its neighbours) */
   P(PDNA_SET_NOTE, PDNA_SET_HELP_X);

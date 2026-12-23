@@ -117,7 +117,7 @@ M = [
  (PL, "#define PDNA_DCY_PANEL_W   236", "#define PDNA_DCY_PANEL_W   200", "DCY_PANEL_W 236->200"),
  (PL, "#define PDNA_DCY_FOOTER_Y  152", "#define PDNA_DCY_FOOTER_Y  150", "DCY_FOOTER_Y 152->150"),
  (PL, "#define PDNA_DCY_NAME_W    228", "#define PDNA_DCY_NAME_W    236", "DCY_NAME_W 228->236"),
- (PL, '#define PDNA_DCY_HINT_PAIR "A menu  L/R your 2  B back"',
+ (PL, '#define PDNA_DCY_HINT_PAIR "A menu  L/R boarder  B back"',
       '#define PDNA_DCY_HINT_PAIR "A menu  L/R your own 2 of them  B go back please"', "day-care hint grows"),
  # --- 2026-08: the guards a verifier proved could not fail -------------------
  # (1) UI_FOOTER_Y is now the y the screens DRAW their footer at, so it has to be a

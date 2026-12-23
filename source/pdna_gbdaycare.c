@@ -17,6 +17,7 @@
 #include "pdna_yard.h"       /* BACKLOG #114: the shared yard scene (dc_scene/dc_pointer/
                               * dc_icon_over_bg/pdna_yard_roll/pdna_yard_place) */
 #include "mon_icons.h"       /* mon_icon_for_form_frame / mon_icon_anim_cheap */
+#include "pdna_origin_art.h" /* the Game Boy picture a boarder wears when there is no Gen-3 icon */
 
 /* See pdna_gbdaycare.h for the shape this mirrors and the two documented scope
  * reductions (no yard art; deposit/withdraw touch `cur_box` only, never the party). */
@@ -532,6 +533,20 @@ static void gbdc_boarder_name(char out[48], const GbEditMon* mon, const GbDaycar
   }
 }
 
+/* Row 3 with two boarders: both names on one line, with levels when they fit. */
+static void gbdc_pair_line(const GbDaycare* dc, int y) {
+  const char* nm[2]; unsigned lv[2];
+  for (int i = 0; i < 2; i++) {
+    const GbDaycareSlot* sl = &dc->slot[i];
+    nm[i] = sl->nick[0] ? sl->nick : pk_species_name(gb_get_species_dex(&sl->mon));
+    lv[i] = gb_get_level(&sl->mon);
+  }
+  char l[64];
+  siprintf(l, PDNA_DCY_PAIR_LV, nm[0], lv[0], nm[1], lv[1]);
+  if (ui_ptext_w(l) > PDNA_DCY_TEXT_W) siprintf(l, PDNA_DCY_PAIR, nm[0], nm[1]);
+  ui_ptext_fit(PDNA_DCY_TEXT_X, y, PDNA_DCY_TEXT_W, UI_TEXT, l);
+}
+
 /* The status/compatibility panel -- SAME geometry pdna_daycare() uses (PDNA_DCY_*,
  * pdna_layout.h), Gen 1/2's own flag-based read swapped in for Gen 3's on-the-fly
  * pk_daycare_compat() calculation (gb_daycare.h's `compatible`/`egg_ready` are what
@@ -576,6 +591,7 @@ static void gbdc_panel(const GbDaycare* dc, int n, bool visitors_ok, int n_visit
    * ROM has no icon art to draw visitors with, same gate as Gen 3's own
    * app_yard_visitors_ok(), so it says so instead of silently showing none). The wording
    * names the failing predicate: gb_daycare.h's gbd_visitors_note() (BACKLOG #298). */
+  if (n == 2) { gbdc_pair_line(dc, dcy0 + 2 * dcyp); return; }   /* two boarders: their names matter more than the visitor note */
   if (!visitors_ok) {
     /* #298: name WHICH of the three predicates failed, not one register-a-ROM line for all */
     const char* why = gbd_visitors_note(app_any_rom_registered(), app_rom_art_off(),
@@ -595,7 +611,44 @@ typedef struct {
   uint16_t sp[2];
   int      x[2], y[2], phys[2];
   int      n;
+  uint16_t* art;          /* 2 x 32x32 Game Boy pictures in the arena tail, or 0 */
+  uint16_t  art_dex[2];   /* which dex each one holds (0 = not tried)            */
+  bool      art_ok[2];
 } GbdcBoard;
+
+#define GBDC_ART_PX    (MON_ICON_W * MON_ICON_H)
+#define GBDC_ART_BYTES (2u * GBDC_ART_PX * sizeof(uint16_t))
+#define GBDC_CHIP_W    56
+
+/* Render each boarder's Game Boy picture once per species (never from the idle
+ * tick: it reads the user's ROM): Gen 2's menu icon, Gen 1's front picture
+ * scaled into the icon square. */
+static void __attribute__((noinline)) gbdc_art_load(GbdcBoard* b, bool gen1) {
+  if (!b->art) return;
+  for (int i = 0; i < b->n; i++) {
+    if (b->art_dex[i] == b->sp[i]) continue;
+    b->art_dex[i] = b->sp[i];
+    if (mon_icon_for_form_frame(b->sp[i], 0, 0)) { b->art_ok[i] = false; continue; }
+    PdnaArt a;
+    int got = gen1 ? pdna_origin_art_portrait_by_dex_gen(PDNA_GEN1, b->sp[i], &a)
+                   : pdna_origin_art_icon(b->sp[i], &a);
+    b->art_ok[i] = got && a.px && pdna_origin_cell_render(&a, b->art + (size_t)i * GBDC_ART_PX, MON_ICON_W, MON_ICON_H);
+    pdna_origin_art_invalidate();
+  }
+}
+
+/* One boarder: the Gen-3 icon, else the Game Boy picture, else (full paints
+ * only -- it does not bob) a name chip. */
+static void gbdc_boarder_draw(const GbdcBoard* b, int i, int frame, bool tick) {
+  const u16* ic = mon_icon_for_form_frame(b->sp[i], 0, (uint8_t)(frame & 1));
+  if (!ic && b->art_ok[i]) ic = b->art + (size_t)i * GBDC_ART_PX;
+  if (ic) { dc_icon_over_bg(b->x[i], b->y[i], ic, 8, tick); return; }
+  if (tick) return;
+  int cx = b->x[i] + MON_ICON_W / 2 - GBDC_CHIP_W / 2;
+  if (cx < 0) cx = 0;
+  if (cx > UI_SCR_W - GBDC_CHIP_W) cx = UI_SCR_W - GBDC_CHIP_W;
+  ui_name_chip(cx, b->y[i] + 10, GBDC_CHIP_W, 12, UI_PANEL, UI_TEXT, pk_species_name(b->sp[i]));
+}
 
 /* BACKLOG #114: the yard scene (dc_scene/dc_icon_over_bg/dc_pointer, pdna_yard.h)
  * replaces the old two/three text rows -- same shape pdna_daycare() uses on
@@ -620,9 +673,7 @@ static void gbdc_paint(const GbDaycare* dc, int sel, const GbdcBoard* board,
   for (int i = 0; i < s_ndeco; i++)
     dc_icon_over_bg(s_deco_x[i], s_deco_y[i],
                     mon_icon_for_form_frame(s_deco_sp[i], 0, (uint8_t)(frame & 1)), 6, false);
-  for (int i = 0; i < board->n; i++)
-    dc_icon_over_bg(board->x[i], board->y[i],
-                    mon_icon_for_form_frame(board->sp[i], 0, (uint8_t)(frame & 1)), 8, false);
+  for (int i = 0; i < board->n; i++) gbdc_boarder_draw(board, i, frame, false);
 
   bool sel_has_icon = false;
   for (int i = 0; i < board->n; i++) {
@@ -657,9 +708,7 @@ static void gbdc_bob(const GbdcBoard* board, int sel, int frame) {
   for (int i = 0; i < s_ndeco; i++)
     dc_icon_over_bg(s_deco_x[i], s_deco_y[i],
                     mon_icon_for_form_frame(s_deco_sp[i], 0, (uint8_t)(frame & 1)), 6, true);
-  for (int i = 0; i < board->n; i++)
-    dc_icon_over_bg(board->x[i], board->y[i],
-                    mon_icon_for_form_frame(board->sp[i], 0, (uint8_t)(frame & 1)), 8, true);
+  for (int i = 0; i < board->n; i++) gbdc_boarder_draw(board, i, frame, true);
   for (int i = 0; i < board->n; i++) {
     if (board->phys[i] == sel) {
       int py = board->y[i] - 7; if (py < 12) py = 12;
@@ -699,6 +748,7 @@ static void gbdc_roll_and_place(const GbDaycare* dc, bool* rolled, uint32_t* vis
     board->sp[i] = board_sp[i]; board->phys[i] = board_phys[i];
     board->x[i] = bx[i]; board->y[i] = by[i];
   }
+  gbdc_art_load(board, dc->gen1);
 }
 
 void pdna_gbdaycare(GbSession* s, int cur_box, bool can_edit) {
@@ -714,7 +764,10 @@ void pdna_gbdaycare(GbSession* s, int cur_box, bool can_edit) {
    * and gbs_move() takes two INDEPENDENT staging buffers (src_list/dst_list,
    * gb_session.h), never the same one twice. */
   uint32_t need = GBDC_A4(sizeof(GbDaycare)) + GBS_LIST_BYTES + GBS_LIST_BYTES;
-  uint8_t* tail = gb12_arena_tail(need);
+  /* + the two boarders' Game Boy pictures when the tail has room for them. */
+  uint8_t* tail = gb12_arena_tail(need + GBDC_ART_BYTES);
+  const bool have_art = tail != 0;
+  if (!tail) tail = gb12_arena_tail(need);
   if (!tail) { snd_deny(); msg_wait("DAY CARE", UI_WARN, "Not enough memory right now.", 0); return; }
   GbDaycare* dc = (GbDaycare*)tail;
   uint8_t* list  = tail + GBDC_A4(sizeof(GbDaycare));
@@ -724,6 +777,7 @@ void pdna_gbdaycare(GbSession* s, int cur_box, bool can_edit) {
   bool rolled = false;
   uint32_t visit_rng = 1;
   GbdcBoard board; memset(&board, 0, sizeof board);
+  if (have_art) board.art = (uint16_t*)(void*)(tail + GBDC_A4(need));
   int frame = 0, ctr = 0;
 
   int sel = 0;

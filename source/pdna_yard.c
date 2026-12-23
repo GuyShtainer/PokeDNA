@@ -40,9 +40,9 @@ static void dc_house(void) {
   m3_frame(hx + 6, wallTop + 6, hx + 18, wallTop + 18, RGB15(9, 5, 1));
   m3_line(hx + 12, wallTop + 6, hx + 12, wallTop + 18, RGB15(9, 5, 1));
   m3_line(hx + 6, wallTop + 12, hx + 18, wallTop + 12, RGB15(9, 5, 1));
-  ui_fill_rect(hx + 6, wallTop + 23, 48, 11, RGB15(30, 27, 14));                 /* sign */
-  m3_frame(hx + 6, wallTop + 23, hx + 53, wallTop + 33, RGB15(14, 9, 0));
-  ui_text(hx + 9, wallTop + 25, RGB15(8, 5, 0), "DAYCARE");
+  ui_fill_rect(hx + 1, wallTop + 23, 58, 11, RGB15(30, 27, 14));                 /* sign: 58 px holds the 56 px word */
+  m3_frame(hx + 1, wallTop + 23, hx + 58, wallTop + 33, RGB15(14, 9, 0));
+  ui_text(hx + 2, wallTop + 25, RGB15(8, 5, 0), "DAYCARE");
 }
 
 static void dc_fence(int x0, int x1, int y) {

@@ -76,7 +76,7 @@ check('dc->gen1 ? "Boarder" : (sel == 0 ? "Man" : "Lady"),' in dcy and re.search
 check('"A menu  U/D move  B back"' not in dcy, "the old 'U/D move' footer is gone")
 lay = (SRC / "pdna_layout.h").read_text()
 check(re.search(r'char line\[48\];\s*siprintf\(line, "%s \(empty\)  %s"', dcy) is not None,
-      "D1: the empty-slot footer buffer is line[48] (the 'Lady (empty)  A menu  L/R your 2  B back' line is 40 chars + NUL)")
-check('#define PDNA_DCY_HINT_PAIR "A menu  L/R your 2  B back"' in lay, "PDNA_DCY_HINT_PAIR is Gen 3's 'A menu  L/R your 2  B back'")
+      "D1: the empty-slot footer buffer is line[48] (the 'Lady (empty)  A menu  L/R boarder  B back' line is 40 chars + NUL)")
+check('#define PDNA_DCY_HINT_PAIR "A menu  L/R boarder  B back"' in lay, "PDNA_DCY_HINT_PAIR is Gen 3's 'A menu  L/R boarder  B back'")
 print(f"host_p472fxs_sites_test: {'FAILED ' + str(fails) if fails else 'all ok'}")
 sys.exit(1 if fails else 0)
