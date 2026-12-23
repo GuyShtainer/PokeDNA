@@ -2459,7 +2459,11 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       const char* dfit = 0;
       int dslot = -1;
       if (v->zoom <= MGFX_ZOOM_TILE_MAX) {
-        if (v->group == SB_INTERIOR_GROUP && !v->carrying) drec = decor_rec_of(v->base_slot);   /* not in_base: false on the first load */
+        /* On the character's own tile an empty hand's A picks the CHARACTER up (the A handler above), so no decoration
+         * word there; a held decoration is still dropped there. Not in_base: false on the first load. */
+        const bool a_takes_me = !v->held_id && v->group == v->home_group && v->num == v->home_num &&
+                                v->cx == v->home_x && v->cy == v->home_y;
+        if (v->group == SB_INTERIOR_GROUP && !v->carrying && !a_takes_me) drec = decor_rec_of(v->base_slot);
         if (v->held_id) dfit = decor_fit(false);
         else if (drec) dslot = sbp_at(drec + SBREC_IDS, drec + SBREC_POS, v->cx, v->cy);
         uint16_t hvf = 0;
