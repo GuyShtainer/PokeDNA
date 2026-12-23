@@ -177,7 +177,7 @@ def _(T):
         return strip_comments(T[f]).count(call)
     return (n("pdna_gbsummary.c", "gb_text_view(in.ot_name); gb_text_view(in.nickname);") == 1
             and n("pdna_gbtrainer.c", "gb_text_view(val);") == 1 and n("pdna_gbflags.c", "gb_text_view(nm);") == 1
-            and n("pdna_gen12.c", "gb_text_view(") == 4 and n("pdna_gbdaycare.c", "gb_text_view(") == 3
+            and n("pdna_gen12.c", "gb_text_view(") == 5 and n("pdna_gbdaycare.c", "gb_text_view(") == 3
             and n("pdna_gbhof.c", "gb_text_view(nick);") == 2)
 
 
@@ -191,6 +191,7 @@ def _(T):
 
 mutant("the decoder draws the stop", "gb_edit.c", "  out[n] = 0;\n  return n;\n}", "  out[n] = 0;\n  gb_text_view(out);\n  return n;\n}",
        "f4-5 the save decoder never turns {F2} into a full stop")
+mutant("the box title keeps {F2}", "pdna_gen12.c", "      gb_text_view(nm);   /* the title is drawn only", "      ;   /* the title is drawn only", "f4-5 every drawn name goes through the view")
 mutant("the trainer row keeps {F2}", "pdna_gbtrainer.c", "gb_text_view(val);", ";", "f4-5 every drawn name goes through the view")
 mutant("the stand-in is not dressed", "pdna_gbsummary.c", "em_preview(&ed2, out); pk_resolve(out);\n    gbsum_dress(e, out);",
        "em_preview(&ed2, out); pk_resolve(out);", "f4-18 the summary says EGG, and Generation 1 has no gender")

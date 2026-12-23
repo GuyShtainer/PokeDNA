@@ -444,6 +444,7 @@ void pdna_gen12_box_name(const Gb12Mount* m, int box, char out[12]) {
     char nm[G2_NAME_BYTES];
     if (g2_box_name(m->g2names, box, nm, (int)sizeof nm) && nm[0]) {
       char cut[12];
+      gb_text_view(nm);   /* the title is drawn only; the rename editor seeds from get_raw_name */
       copy_utf8(cut, 12, nm);
       put_str(out, 12, &pos, cut);
       return;
