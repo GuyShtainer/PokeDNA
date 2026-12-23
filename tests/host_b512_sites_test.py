@@ -11,6 +11,7 @@ L3a (this block):
   * the Bank dirty guard: mf_collect reads pdna_bank_has_dirty() before it walks the Bank; pdna_bank_has_dirty returns g_dirty;
   * zero static storage in pdna_mirfind*.c (static functions only, no EWRAM_BSS).
 Usage: host_b512_sites_test.py [--mutants]  (--mutants: every mutant runs on in-memory copies and each must go RED)."""
+import os
 import re, sys
 from pathlib import Path
 
@@ -47,7 +48,8 @@ def checks(T):
     ck("R is tested before `if (!n) continue;` (D13)", 0 <= r < nn)
     ck("R is tested before the app_can_edit gate (D13)", 0 <= r < ae)
     ck("R calls pdna_mirfind and repaints (pv_valid = false)", re.search(r"if \(k & KEY_R\) \{ pdna_mirfind\([^)]*\); pv_valid = false;(?: if \(g_pickup_slot >= 0\) return;)? continue; \}", mir) is not None)
-    ck("footer names R find", '"A appear  U/D  R find  B back" : "R find  B back"' in mir)
+    ck("footer names R find", "n ? PDNA_FOOT_MIRAGE : PDNA_FOOT_MIRAGE_NONE" in mir
+       and '"A appear  U/D row  R find a day  B back"' in open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "source", "pdna_layout.h")).read())
     mf = T["mf"]
     ck("pdna_mirfind is noinline", re.search(r"void\s+__attribute__\(\(noinline\)\)\s+pdna_mirfind\(", mf) is not None)
     pm = body("pdna_mirfind", mf)

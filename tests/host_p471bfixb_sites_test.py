@@ -8,7 +8,7 @@
   F7  every give/hand static in pdna_box.c is EWRAM_BSS and zero-initialised (no `= -1`, no IWRAM static).
   F5  hand_give suspends the box OAM before the verified commit and resumes on BOTH exits.
   F6  the PC hand mode draws the same PDNA_P471_GIVE_TITLE banner as the Bank give mode (one string).
-  L-b the item-PC / no-ROM Bag row keeps its pad + literal gap before the quantity ("%-16s x%u": >= 1 cell = 8 px).
+  L-b the item-PC / no-ROM Bag row prints the name in 16 columns and the quantity right-aligned at one x (B567-F3 f3-5).
 Pure stdlib; the self-mutation harness at the bottom proves every pin still has teeth.
 """
 import os
@@ -108,7 +108,8 @@ def check_all(box, parcel, mapc, scratch_c, scratch_h, main_c):
     need(re.search(r"if\s*\(\s*give_live\(src\)\s*\|\|\s*s_hand_active\s*\)[^\n]*\n\s*draw_banner\([^;]*PDNA_P471_GIVE_TITLE", box) is not None,
          "pdna_box.c: the PC hand mode does not draw PDNA_P471_GIVE_TITLE")
     # leftover b
-    need('"%-16s x%u"' in main_c, "pdna_main.c bg_draw_row: the name pad + gap before the quantity changed")
+    need("ui_truncate(rt, row, PDNA_BAGROW_NAME_COLS);" in main_c and "PDNA_BAGROW_QTY_END - 8 * (int)strlen(n)" in main_c,
+         "pdna_main.c bg_draw_row: the name column or the right-aligned quantity changed")
     return bad
 
 
@@ -133,7 +134,7 @@ def main():
         ("F5 no suspend", (re.sub(r"(static bool __attribute__\(\(noinline\)\) hand_give.*?)boxoam_suspend\(\);", r"\1", box, flags=re.S), parcel, mapc, sc, sh, mn)),
         ("F5 failure exit never resumes", (box.replace("  boxoam_resume();\n  if (box_set_held(recs, cur, 0))", "  if (box_set_held(recs, cur, 0))"), parcel, mapc, sc, sh, mn)),
         ("F6 hand mode title gone", (box.replace("give_live(src) || s_hand_active", "give_live(src)"), parcel, mapc, sc, sh, mn)),
-        ("L-b row loses its gap", (box, parcel, mapc, sc, sh, mn.replace('"%-16s x%u"', '"%-16sx%u"'))),
+        ("L-b row loses its gap", (box, parcel, mapc, sc, sh, mn.replace("PDNA_BAGROW_QTY_END - 8 * (int)strlen(n)", "4 + 8 * (int)strlen(rt)"))),
     ]
     for name, a in muts:
         if not check_all(*a):
