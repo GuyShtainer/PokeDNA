@@ -2964,6 +2964,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_SB_UNKEEP         "Stop keeping"
 #define PDNA_SB_NOCOPY         "Nothing is copied yet."
 #define PDNA_SB_NOEGG          "Eggs cannot join a base team."
+#define PDNA_SB_BADMON         "That Pokemon is damaged."
 #define PDNA_SB_ONEMON         "A base needs one Pokemon."
 #define PDNA_SB_FULL           "10 bases are kept already."
 #define PDNA_SB_KEPT_TITLE     "KEPT"

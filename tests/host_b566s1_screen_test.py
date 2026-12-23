@@ -209,6 +209,21 @@ static void egg_refused(void) {
   CHECK(strstr(g_said, PDNA_SB_NOEGG) != NULL, "said: %s", g_said);
 }
 
+/* A broken checksum (bad egg) and a species outside 1..411 are refused, with a true line. */
+static void damaged_refused(void) {
+  static const unsigned bad_species[3] = { 25, 0, 500 };    /* 25: the checksum is broken instead */
+  for (int c = 0; c < 3; c++) {
+    static const uint8_t ev0[6] = { 0 };
+    reset(PK_EMERALD);
+    mon(0, bad_species[c], ev0, false);
+    if (c == 0) g_sb1[0x238 + 0x1C] ^= 1;
+    stage(1, 4);
+    RUN(ADD_FROM_PARTY, KEY_A, KEY_B, KEY_B);
+    CHECK(r16(REC + 0x7C + 2) == 0 && g_holds == 0, "case %d is not added (%u)", c, r16(REC + 0x7C + 2));
+    CHECK(strstr(g_said, PDNA_SB_BADMON) != NULL, "case %d said: %s", c, g_said);
+  }
+}
+
 static void removed_is_a_change(void) {
   reset(PK_EMERALD);
   RUN(KEY_A, KEY_SELECT, KEY_DOWN, KEY_A, KEY_B, KEY_B);       /* menu: look, remove, keep */
@@ -268,6 +283,7 @@ int main(void) {
   add_from_party();
   add_twice();
   egg_refused();
+  damaged_refused();
   removed_is_a_change();
   edit_inside(PK_EMERALD);
   edit_inside(PK_RS);
@@ -292,6 +308,8 @@ MUTANTS = [
     ("first empty card", sub("while (idx < SB_PARTY && b->party.species[idx]) idx++;", "idx = b->partyCount;")),
     ("EV average", sub("m->ev = (uint8_t)(evt / 6);", "m->ev = (uint8_t)p.evs[0];")),
     ("egg refusal", sub("if (p.isEgg) return PDNA_SB_NOEGG;", "")),
+    ("bad egg accepted", sub("|| p.isBadEgg || p.species < 1", "|| p.species < 1")),
+    ("species range open", sub("|| p.species > 411) return", ") return")),
     ("edit landing", sub("g_sb_rec.slot, SB_EDITED, &w);", "g_sb_rec.slot, SB_GONE, &w);")),
     ("removal not reported as a change", sub("  sb_parse(g_sb1, off, b->slot, b);\n  return true;\n}",
                                              "  sb_parse(g_sb1, off, b->slot, b);\n  return act[c] != 1;\n}")),

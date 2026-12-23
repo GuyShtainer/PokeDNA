@@ -8852,18 +8852,20 @@ static void sb_owner_pick(SbRecord* b, uint32_t off, bool* dirty) {
  * "next/prev mon" maps to scrolling the boarders. Caller commits SB1 once on exit.
  * NOTE: IVs (forced 15), the EV spread, nickname/OT/friendship/met/ball/ribbons/PP do
  * NOT persist to a secret base — only species/level/item/4 moves/PID + the avg EV byte. */
-/* The six storable fields of a full record. False for an egg or an unreadable record. The base keeps
- * one EV byte: the average, as the game's GetAverageEVs stores it. */
-static bool __attribute__((noinline)) sb_mon_from_rec(const uint8_t* rec, bool is_party, uint8_t fallback_lvl, SbPartyMon* m) {
+/* The six storable fields of a full record. NULL when taken, else why not (an egg, or a record that is
+ * unreadable, a bad egg or outside species 1..411). The base keeps one EV byte: the average, as the
+ * game's GetAverageEVs stores it. */
+static const char* __attribute__((noinline)) sb_mon_from_rec(const uint8_t* rec, bool is_party, uint8_t fallback_lvl, SbPartyMon* m) {
   PkMon p;
-  if (!pk_decode_mon(rec, is_party, &p) || p.isEgg) return false;
+  if (!pk_decode_mon(rec, is_party, &p) || p.isBadEgg || p.species < 1 || p.species > 411) return PDNA_SB_BADMON;
+  if (p.isEgg) return PDNA_SB_NOEGG;
   pk_resolve(&p);
   m->species = p.species; m->personality = p.personality; m->heldItem = p.heldItem;
   for (int z = 0; z < 4; z++) m->moves[z] = p.moves[z];
   m->level = p.level ? p.level : fallback_lvl;
   uint16_t evt = (uint16_t)(p.evs[0] + p.evs[1] + p.evs[2] + p.evs[3] + p.evs[4] + p.evs[5]);
   m->ev = (uint8_t)(evt / 6);
-  return true;
+  return 0;
 }
 
 /* B566 F-d: the game overwrites your own base's team at the next record mix. Said once per visit,
@@ -8908,8 +8910,9 @@ static void sb_mon_edit(SbRecord* b, uint32_t off, int start, bool* dirty, bool*
     int nav = pdna_inspect(rec, false, app_can_edit(), out, &saved, &card);
     if (saved) {                                          /* write back only the SB-storable subset */
       SbPartyMon m;
-      if (!sb_mon_from_rec(out, false, P->level[idx], &m)) {
-        snd_deny(); msg_wait(PDNA_SB_MENU_TITLE, UI_WARN, PDNA_SB_NOEGG, 0);
+      const char* no = sb_mon_from_rec(out, false, P->level[idx], &m);
+      if (no) {
+        snd_deny(); msg_wait(PDNA_SB_MENU_TITLE, UI_WARN, no, 0);
       } else {
         sb_own_warn(b, told);
         sb_write_mon(g_sb1, off, b->slot, idx, &m);       /* RAM write; committed on exit */
@@ -9031,8 +9034,9 @@ static bool __attribute__((noinline)) sb_add_mon(SbRecord* b, uint32_t off, bool
     fallback = lvl;
   }
   SbPartyMon m;
-  if (!sb_mon_from_rec(rec, is_party, fallback, &m)) {
-    snd_deny(); msg_wait(PDNA_SB_ADD_TITLE, UI_WARN, PDNA_SB_NOEGG, 0); return false;
+  const char* no = sb_mon_from_rec(rec, is_party, fallback, &m);
+  if (no) {
+    snd_deny(); msg_wait(PDNA_SB_ADD_TITLE, UI_WARN, no, 0); return false;
   }
   sb_own_warn(b, told);
   sb_write_mon(g_sb1, off, b->slot, idx, &m);
