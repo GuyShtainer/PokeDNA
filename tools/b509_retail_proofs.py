@@ -24,7 +24,7 @@ VENDOR = str(pdna_paths.rec2mp4_vendor())
 
 # ---------------------------------------------------------------- Gen-3 save framing (Emerald) --------------------
 SECT = 0x1000
-SIZES = [0xF2C, 0xF80, 0xF80, 0xF80, 0xD98] + [0xF80] * 8 + [0x7D0]     # data bytes per sector id 0..13
+SIZES = [0xF2C, 0xF80, 0xF80, 0xF80, 0xF08] + [0xF80] * 8 + [0x7D0]     # Emerald (this tool only): data bytes per sector id 0..13
 SB1_OFF, SB1_FLAGS, SB1_VARS = 1, 0x1270, 0x139C                        # Emerald SaveBlock1 (flags / vars offsets)
 SB1_CHUNK = 0xF80
 SB2_ENC = 0xAC                                                          # SaveBlock2.encryptionKey
