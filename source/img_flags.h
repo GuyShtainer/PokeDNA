@@ -71,7 +71,7 @@ static inline bool imgf_exit_prompt(const ImgFlags* f) { return f ? f->image_dir
 /* Wording of that prompt: it names what is pending -- every staged edit, not only box moves. */
 static inline const char* imgf_exit_line(const ImgFlags* f) {
   (void)f;
-  return "Save the staged changes?";
+  return "Save the changes?";
 }
 
 #endif /* IMG_FLAGS_H */

@@ -49,11 +49,11 @@ static void flag_table(void) {
   imgf_staged(&f);
   check("a plain stage (SB2/SB1/dex) makes the exit prompt fire", imgf_exit_prompt(&f));
   check("... without any PC edit pending: no fold, arena still free, 'staged changes' wording",
-        !imgf_fold_needed(&f) && imgf_arena_ok(&f) && strcmp(imgf_exit_line(&f), "Save the staged changes?") == 0);
+        !imgf_fold_needed(&f) && imgf_arena_ok(&f) && strcmp(imgf_exit_line(&f), "Save the changes?") == 0);
   imgf_pc_edited(&f, true);
   check("a STAGED PC edit (#234 s2, pc_moved retired): prompt, the arena is FREE (g_pc re-derives from g_save), NO fold, generic wording",
         imgf_exit_prompt(&f) && imgf_arena_ok(&f) && !imgf_fold_needed(&f) &&
-        strcmp(imgf_exit_line(&f), "Save the staged changes?") == 0);
+        strcmp(imgf_exit_line(&f), "Save the changes?") == 0);
   imgf_clear(&f);
   check("a successful write clears everything", !imgf_exit_prompt(&f) && imgf_arena_ok(&f) && !imgf_fold_needed(&f));
   imgf_pc_edited(&f, false);

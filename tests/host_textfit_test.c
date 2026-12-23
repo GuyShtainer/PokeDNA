@@ -255,6 +255,21 @@ int main(void) {
   P("friend; rec2mp4 (PC) turns one into video.", 4);
   /* pdna_main.c — post-export toast: msg_wait draws l2 via ui_ptext_fit(28, 92, 184, ..) */
   PF("rec2mp4 (PC) renders it to MP4.", 28, 184);
+  /* B567-F3 words (f3-1, f3-9, f3-12). */
+  PF("No folders or .sav files.", 6, PDNA_BROWSE_EMPTY_W);      PF("No folders or .gba files.", 6, PDNA_BROWSE_EMPTY_W);
+  PF("No folders or .sav/.srm files.", 6, PDNA_BROWSE_EMPTY_W); PF("No folders or .gb/.gbc files.", 6, PDNA_BROWSE_EMPTY_W);
+  PF("99 steps are back in the save.", 28, 184);
+  PF(PDNA_SET_CLEAR_Q, 28, 184);   PF(PDNA_SET_CLEAR_Q2, 28, 184);
+  PF(PDNA_NAV_T_G3ONLY, 28, 184);  PF(PDNA_NAV_G3ONLY_L1, 28, 184);
+  PF("Save the changes?", 28, 184);
+  PF(PDNA_SIDECAR_READFAIL_TITLE, 28, 184);   PF(PDNA_SIDECAR_NONE_TITLE, 28, 184);  PF(PDNA_SIDECAR_NONE_L1, 28, 184);
+  PF(PDNA_SIDECAR_MERGEFAIL_L1, 28, 184);     PF(PDNA_SIDECAR_NOTUPDATED_TITLE, 28, 184);
+  PF(PDNA_SIDECAR_NOTUPDATED_L2, 28, 184);    PF(PDNA_SIDECAR_CORRUPT_TITLE, 28, 184);
+  PF(PDNA_SIDECAR_CONFIRM_TITLE, 28, 184);    PF(PDNA_SIDECAR_L_EVS, 28, 184);
+  PF(PDNA_SIDECAR_MKDIR_TITLE, 28, 184);      PF(PDNA_SIDECAR_FULL_TITLE, 28, 184);
+  PF(PDNA_SIDECAR_NOTWRITTEN_TITLE, 28, 184); PF(PDNA_SIDECAR_DV_TITLE, 28, 184);    PF(PDNA_SIDECAR_DV_L1, 28, 184);
+  PF(PDNA_XFER_REKEY_TITLE, 28, 184);         PF(PDNA_XFER_REKEY_DUP_L1, 28, 184);
+  PF(PDNA_SIDECAR_RECON_NOTUPD_TITLE, 28, 184); PF(PDNA_SIDECAR_RECON_NOTUPD_L1, 28, 184);
   PF(SF_ALIAS_STR, 28, 184);   /* msg_wait line 2: a refused write names the failing card (P8 4330, D7) */
   /* p6-ui B504: the re-apply panels (app_journal_offer msg_wait) */
   PF(PDNA_REAPPLY_IO_L1, 28, 184);  PF(PDNA_REAPPLY_IO_L2, 28, 184);

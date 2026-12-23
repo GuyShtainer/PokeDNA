@@ -1076,6 +1076,12 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_BUSY_PANEL_H   48
 #define PDNA_BUSY_TEXT_X    20
 #define PDNA_BUSY_SAFETY    "Making a safety copy..."   /* B567 f3-13: the first busy line of a save */
+/* B567-F3 words. */
+#define PDNA_BROWSE_EMPTY_FMT  "No folders or %s files."
+#define PDNA_BROWSE_EMPTY_W    228   /* x 6 .. 234 */
+#define PDNA_REAPPLY_L1_FMT    "%d step%s back in the save."
+#define PDNA_SET_CLEAR_Q       "For the loaded save only."
+#define PDNA_SET_CLEAR_Q2      "This save only; its safety copy too."
 /* BACKLOG #345: the "Press A" notice dialogs (BANK WRITE FAILED, CELLS NOT FREE YET, TOO MANY MOVES,
  * BOX IS EMPTY / NOTHING TO EXPORT / NOTHING TO RELEASE; pdna_box.c, pdna_gen12.c) drew 8 px/glyph text at
  * x=30 inside ui_panel(20, .., 200, ..): the 27-glyph "Nothing to release. Press A" (216 px) ended at
@@ -1404,21 +1410,21 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * no longer borrows app_box_swap (box_oam.c holds that cache for the WHOLE box-screen
  * visit, not a tick, so the borrow could never succeed from the box/bank grid at all);
  * it now uses its own local stack buffer. See app_paste_gb_merge's own comment. */
-#define PDNA_SIDECAR_READFAIL_TITLE  "SIDECAR READ FAILED"
-#define PDNA_SIDECAR_NONE_TITLE      "NO SIDECAR"
-#define PDNA_SIDECAR_NONE_L1         "No sidecar: converted copy."
+#define PDNA_SIDECAR_READFAIL_TITLE  "LINK FILE READ FAILED"
+#define PDNA_SIDECAR_NONE_TITLE      "NO LINK FILE"
+#define PDNA_SIDECAR_NONE_L1         "No link file: converted copy."
 #define PDNA_SIDECAR_MERGEFAIL_TITLE "MERGE FAILED"
-#define PDNA_SIDECAR_MERGEFAIL_L1    "The sidecar could not be merged."
-#define PDNA_SIDECAR_NOTUPDATED_TITLE "SIDECAR NOT UPDATED"
+#define PDNA_SIDECAR_MERGEFAIL_L1    "The link file could not be merged."
+#define PDNA_SIDECAR_NOTUPDATED_TITLE "LINK FILE NOT UPDATED"
 #define PDNA_SIDECAR_NOTUPDATED_L1   "The Pokemon was pasted;"
-#define PDNA_SIDECAR_NOTUPDATED_L2   "the sidecar entry remains."
+#define PDNA_SIDECAR_NOTUPDATED_L2   "the link file entry remains."
 /* S5-B review fix #3 (BLOCKING): a sidecar file that exists but fails its own CRC is
  * NOT the same as "no sidecar" -- silently falling back to the lossy converted copy
  * would hide real, avoidable data loss. Two distinct bodies share the one title:
  * pdna_gen12.c's gb_paste_write() (the file is renamed aside, not destroyed) and
  * pdna_main.c's app_paste_gb_merge() (an app_confirm: paste the converted copy anyway,
  * or cancel). */
-#define PDNA_SIDECAR_CORRUPT_TITLE     "SIDECAR CORRUPT"
+#define PDNA_SIDECAR_CORRUPT_TITLE     "LINK FILE CORRUPT"
 #define PDNA_SIDECAR_CORRUPT_KEPT_L1   "Kept as .bad; a new file is started."
 /* S5-B re-verification NEW-3 (should): reworded as a QUESTION -- this is
  * app_confirm()'s own l1, and app_confirm() always draws "A = yes" / "B = no" below
@@ -1438,13 +1444,13 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * app_xferrestore_confirm still uses them until this screen replaces ITS call site
  * too (a later commit), and PDNA_SIDECAR_L_EVS/CONFIRM_TITLE are reused directly by
  * the new screen (decision 7/13). */
-#define PDNA_SIDECAR_CONFIRM_TITLE   "RESTORED FROM THE SIDECAR"
+#define PDNA_SIDECAR_CONFIRM_TITLE   "RESTORED FROM LINK FILE"
 #define PDNA_SIDECAR_L_LEVEL         "Its level changed."
 #define PDNA_SIDECAR_L_MOVES         "Its moves changed."
 #define PDNA_SIDECAR_L_RENAMED       "It was renamed."
 #define PDNA_SIDECAR_L_RENAME_REFUSED "Rename refused, kept the old name."
 #define PDNA_SIDECAR_L_ITEM_IGNORED  "GB item ignored; kept the original."
-#define PDNA_SIDECAR_L_EVS           "EVs restored from the sidecar."
+#define PDNA_SIDECAR_L_EVS           "EVs restored from the link file."
 #define PDNA_SIDECAR_B_CANCEL        "B = cancel"
 #define PDNA_SIDECAR_PANEL_X         16
 #define PDNA_SIDECAR_PANEL_Y         14
@@ -1902,10 +1908,10 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * same length (28 cols) as the unrestricted picker's own footer above it. */
 #define PDNA_ITEM_GB2_FOOT     "A pick START filter SELECT find B back"
 #define PDNA_ITEM_FOOT         "A pick L/R view START filter SELECT find B back"
-#define PDNA_SIDECAR_MKDIR_TITLE     "SIDECAR FOLDER"
-#define PDNA_SIDECAR_FULL_TITLE      "SIDECAR FULL"
+#define PDNA_SIDECAR_MKDIR_TITLE     "LINK FILE FOLDER"
+#define PDNA_SIDECAR_FULL_TITLE      "LINK FILE FULL"
 #define PDNA_SIDECAR_FULL_L1         "Too many clones of this Pokemon."
-#define PDNA_SIDECAR_NOTWRITTEN_TITLE "SIDECAR NOT WRITTEN"
+#define PDNA_SIDECAR_NOTWRITTEN_TITLE "LINK FILE NOT WRITTEN"
 #define PDNA_SIDECAR_NOTWRITTEN_L2   "Nothing transferred."
 /* #416(b): a bad <key>.pds.tmp could not be set aside because <key>.pds.tmp.bad is stuck -- line 1 NAMES that file
  * (built at runtime from the ledger's own name; worst case 28 glyphs, textfit-pinned), line 2 is this. */
@@ -2055,8 +2061,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 
 /* pdna_gbedit.c's DV-orphan warning (Part E): shown once per editor visit, on the first
  * adjust/press of a DV row, when the mon's current key already has a sidecar file. */
-#define PDNA_SIDECAR_DV_TITLE        "SIDECAR WARNING"
-#define PDNA_SIDECAR_DV_L1           "Changing DVs orphans the sidecar."
+#define PDNA_SIDECAR_DV_TITLE        "LINK FILE WARNING"
+#define PDNA_SIDECAR_DV_L1           "Changing DVs orphans the link file."
 #define PDNA_SIDECAR_DV_L2           "A = continue"
 
 /* BACKLOG #150 S150-6, decision 8/G-H5: the reroll re-key guard, shown by
@@ -2064,7 +2070,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * (app_box_browse/party_browse) when a saved edit changed a mon's PID or OT id AND
  * a transfer-ledger record already exists under the OLD key. app_confirm's own
  * title+L1 shape is the model (source/pdna_app.h:380). */
-#define PDNA_XFER_REKEY_TITLE        "SIDECAR WARNING"
+#define PDNA_XFER_REKEY_TITLE        "LINK FILE WARNING"
 #define PDNA_XFER_REKEY_L1           "Breaks the link to its GB original."
 /* D-Q3: shown (msg_wait, a plain notice, not a confirm) only when the re-key runs
  * AFTER a verified commit and fails -- the save itself already landed; the OLD
@@ -2075,7 +2081,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* A file ALREADY exists at the new key -- two records sharing one PID+OTID would be
  * a DUPLICATE, not a merge (decision 8); refused before anything is written. */
 #define PDNA_XFER_REKEY_DUP_TITLE    "CANNOT RE-LINK"
-#define PDNA_XFER_REKEY_DUP_L1       "Sidecar already exists for that PID."
+#define PDNA_XFER_REKEY_DUP_L1       "A link file already has that PID."
 
 /* The GB info page's extra line (Part E): "N here came from Gen 3". Built dynamically
  * (the count is data), but the trailing text is fixed and measured here at its widest
@@ -2091,8 +2097,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * merge losslessly, since that needs a sidecar entry that does not exist for them.
  * These two are gated on has_sidecar (the real answer) instead of from_gb (only "was
  * the native record captured", which is not the same question). */
-#define PDNA_SIDECAR_COPY_HAS        "Sidecar found: pastes lossless"
-#define PDNA_SIDECAR_COPY_NONE       "No sidecar: paste will convert it"
+#define PDNA_SIDECAR_COPY_HAS        "Link file found: pastes lossless"
+#define PDNA_SIDECAR_COPY_NONE       "No link file: paste will convert it"
 
 /* S5-C Part B2: gb_reconcile_on_load()'s one confirm screen (app_confirm(), so the
  * footer is app_confirm's own standard "A = yes / B = no" -- "yes" means release).
@@ -2107,8 +2113,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * the action actually is. Two lines via app_confirm's own ui_ptext_wrap(...,2,...). */
 #define PDNA_SIDECAR_RECON_TITLE_SUFFIX "POKEMON TRANSFERRED"
 #define PDNA_SIDECAR_RECON_L1           "Release the originals? Deleted permanently."
-#define PDNA_SIDECAR_RECON_NOTUPD_TITLE "SIDECAR NOT UPDATED"
-#define PDNA_SIDECAR_RECON_NOTUPD_L1    "Release saved; a sidecar wasn't."
+#define PDNA_SIDECAR_RECON_NOTUPD_TITLE "LINK FILE NOT UPDATED"
+#define PDNA_SIDECAR_RECON_NOTUPD_L1    "Release saved; a link file wasn't."
 /* S5-C review #4: shown after A only when fewer than N were actually released (the
  * party floor, or a duplicate-entry dedupe) -- the user was promised N, so a silent
  * shortfall would read as the feature simply not working. K/N are data (siprintf). */
@@ -2130,7 +2136,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * against the same "step/PDNA_LOAD_STEPS " prefix load_phase_n() itself builds
  * (pdna_main.c); PDNA_LOAD_STEPS is pdna_main.c-internal, so the prefix is a
  * literal here, commented so a step-count change is not missed. */
-#define PDNA_LOAD_PHASE_SIDECARS "Checking sidecars..."
+#define PDNA_LOAD_PHASE_SIDECARS "Checking link files..."
 
 /* ---------------------------------------------------------------------------
  * Settings + Rumble pages (source/pdna_main.c)
@@ -3218,6 +3224,9 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 /* Refusal table (L1, AU1-07): today's pdna_main.c literals, moved verbatim; msg_wait title + lines at x 28, 184 px. */
 #define PDNA_NAV_T_SOON     "COMING SOON"
 #define PDNA_NAV_SOON_L1    "Not available here yet."
+/* B567-F3 f3-9: a Game Boy session says what to do, not BANK ONLY / COMING SOON. */
+#define PDNA_NAV_T_G3ONLY   "GEN 3 SAVES ONLY"
+#define PDNA_NAV_G3ONLY_L1  "Open a Gen 3 save to use this."
 #define PDNA_NAV_T_BANK     "BANK ONLY"
 #define PDNA_NAV_BANK_L1    "Open the GB save on its own,"
 #define PDNA_NAV_BANK_L2    "send it to the Bank, come back."

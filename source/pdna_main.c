@@ -1258,8 +1258,8 @@ static void __attribute__((noinline)) render_browser(BrowseEntry* ents, int sel,
     ui_text(2, 2, UI_TITLE, cwdc);
     ui_panel(0, 11, UI_SCR_W, 104, UI_PANEL, UI_BORDER);
     if (g_count == 0) {
-      char empty[40]; siprintf(empty, "(no folders or %s files here)", spec->filter_label);
-      ui_text(6, 40, UI_WARN, empty);
+      char empty[40]; siprintf(empty, PDNA_BROWSE_EMPTY_FMT, spec->filter_label);
+      ui_ptext_fit(6, 40, PDNA_BROWSE_EMPTY_W, UI_WARN, empty);
       ui_text(6, 52, UI_DIM,  at_root() ? spec->root_hint
                                         : "B = go up a folder.");
     }
@@ -10587,7 +10587,6 @@ static void pdna_settings(void) {
       ui_hline(0, 14, UI_SCR_W, UI_BORDER);
       /* Rebalanced across the two rows: the first was 29 sys8 columns at x=8, i.e. ending
        * on the last pixel column of the screen with no margin at all. */
-      ui_ptext(PDNA_SET_HELP_X, PDNA_SET_NOTE_Y, UI_DIM, PDNA_SET_NOTE);
       ui_text(PDNA_SET_FOOT_X, PDNA_SET_FOOTER_Y, UI_DIM, PDNA_SET_FOOT);
     }
     for (int i = 0; i < S_N; i++) {
@@ -10595,6 +10594,11 @@ static void pdna_settings(void) {
       int panel_h = (i == S_N - 1) ? PDNA_SET_ROW_LASTPANEL_H : PDNA_SET_ROW_PANEL_H;
       if (full || s != os || strcmp(rows[i], pv_rows[i]) != 0) ps_row_paint(rows[i], i, panel_h, s);
       strncpy(pv_rows[i], rows[i], sizeof pv_rows[i] - 1); pv_rows[i][sizeof pv_rows[i] - 1] = 0;
+    }
+    /* B567-F3 f3-8: the note is about the Yard row, so it shows only while the cursor is on it. */
+    if (full || (sel == S_YARD) != (pv_sel == S_YARD)) {
+      ui_fill_rect(0, PDNA_SET_NOTE_Y, UI_SCR_W, 8, UI_BG);
+      if (sel == S_YARD) ui_ptext(PDNA_SET_HELP_X, PDNA_SET_NOTE_Y, UI_DIM, PDNA_SET_NOTE);
     }
     pv_sel = sel; pv_valid = true; pv_gen = ui_clear_gen();
 
@@ -10678,7 +10682,11 @@ static void pdna_settings(void) {
       }
       else if (sel == S_CLEAR) {
         if (!cart_writable()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }
-        if (app_confirm("Delete ALL backups?", "For the loaded save only.")) {
+        const char* cq = PDNA_SET_CLEAR_Q;
+#ifndef PDNA_DELTA
+        if (g_second_flags & SECOND_WHOLE) cq = PDNA_SET_CLEAR_Q2;   /* B567-F3: say the second copy goes too */
+#endif
+        if (app_confirm("Delete ALL backups?", cq)) {
           rmbl_pause();
           const bool had = backups_copy_there(g_path);
           int rm = sf_clear_backups(g_path);
@@ -11321,10 +11329,10 @@ static __attribute__((noinline)) void pdna_battle_record(void) {
     log_line("record: export %s -> %s", path, st == SF_OK ? "OK" : sf_status_str(st));
     if (st == SF_OK) {
       snd_save();
-      char p2[32]; ui_truncate(p2, path, 29);
+      const char* nm = strrchr(path, '/');       /* B567-F3 f3-11: the file name, not the cut path */
       /* Name the tool, not "see docs": docs/ is git-ignored, so a downloader has no
        * docs to see. 157 px, inside msg_wait's 184 px ui_ptext_fit clamp. */
-      msg_wait("EXPORTED", UI_OK, p2, "rec2mp4 (PC) renders it to MP4.");
+      msg_wait("EXPORTED", UI_OK, nm ? nm + 1 : path, "rec2mp4 (PC) renders it to MP4.");
     } else {
       snd_error();
       msg_wait("EXPORT FAILED", UI_WARN, sf_status_str(st), 0);
@@ -11493,6 +11501,9 @@ void app_nav_refuse(int nv_item, int save_kind) {
      * dispatch, so NAV_OK / a missing table entry means "I have no message", never
      * "fine". Silence is the exact bug #58 fixed -- say something generic instead. */
     snd_deny(); msg_wait(PDNA_NAV_T_SOON, UI_DIM, PDNA_NAV_SOON_L1, 0); return;
+  }
+  if (save_kind >= SE_KIND_GEN1 && (av == NAV_BANK_ONLY || av == NAV_COMING_SOON)) {
+    snd_deny(); msg_wait(PDNA_NAV_T_G3ONLY, UI_DIM, PDNA_NAV_G3ONLY_L1, 0); return;   /* B567-F3 f3-9 */
   }
   if (av == NAV_BANK_ONLY) {
     /* BACKLOG #239: this row was wired and was deliberately removed (a concurrent
@@ -11774,7 +11785,7 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
     if (k > 0) {
       app_journal_rederive();
       imgf_staged(&g_img);                                    /* the image is ahead of the card: the exit save confirms once */
-      siprintf(l1, "%d step%s back in the image.", k, k == 1 ? " is" : "s are");
+      siprintf(l1, PDNA_REAPPLY_L1_FMT, k, k == 1 ? " is" : "s are");
       if (stop && stop[0]) { siprintf(l2, "Stops at %.20s: redo by hand.", stop); }
       else siprintf(l2, "Save on exit to keep them.");
       msg_wait("RE-APPLIED", UI_OK, l1, l2);

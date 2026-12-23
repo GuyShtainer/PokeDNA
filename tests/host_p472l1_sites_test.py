@@ -37,7 +37,8 @@ if not re.search(r"bool xg_create_row\(bool is_bank, bool pc_live\)\s*\{\s*retur
 # AU1-07: app_nav_refuse has no string literal left; every literal is an S0 macro; one kind -> title table
 af = func(main, "void app_nav_refuse(")
 if re.search(r'"', af): fails.append("pdna_main.c: app_nav_refuse still holds a string literal")
-for mac in ("PDNA_NAV_T_SOON", "PDNA_NAV_SOON_L1", "PDNA_NAV_T_BANK", "PDNA_NAV_BANK_L1", "PDNA_NAV_BANK_L2", "PDNA_NAV_T_UNAVAIL"):
+for mac in ("PDNA_NAV_T_SOON", "PDNA_NAV_SOON_L1", "PDNA_NAV_T_BANK", "PDNA_NAV_BANK_L1", "PDNA_NAV_BANK_L2", "PDNA_NAV_T_UNAVAIL",
+            "PDNA_NAV_T_G3ONLY", "PDNA_NAV_G3ONLY_L1"):
     if mac not in af: fails.append("app_nav_refuse does not use " + mac)
 t = re.search(r"k_nav_title\[\]\s*=\s*\{([^}]*)\}", af)
 want = ["PDNA_NAV_T_NOT_RS", "PDNA_NAV_T_NOT_EM", "PDNA_NAV_T_NOT_FRLG", "PDNA_NAV_T_NOT_G1", "PDNA_NAV_T_NOT_G2"]
@@ -50,7 +51,8 @@ if not order: fails.append("sprite_era.h: SeSaveKind order changed under the tit
 for k, v in (("PDNA_NAV_T_SOON", "COMING SOON"), ("PDNA_NAV_SOON_L1", "Not available here yet."), ("PDNA_NAV_T_BANK", "BANK ONLY"),
              ("PDNA_NAV_BANK_L1", "Open the GB save on its own,"), ("PDNA_NAV_BANK_L2", "send it to the Bank, come back."),
              ("PDNA_NAV_T_NOT_G1", "NOT IN GEN 1"), ("PDNA_NAV_T_NOT_G2", "NOT IN GEN 2"), ("PDNA_NAV_T_NOT_FRLG", "NOT IN FRLG"),
-             ("PDNA_NAV_T_NOT_RS", "NOT IN RS"), ("PDNA_NAV_T_NOT_EM", "NOT IN EM"), ("PDNA_NAV_T_UNAVAIL", "UNAVAILABLE")):
+             ("PDNA_NAV_T_NOT_RS", "NOT IN RS"), ("PDNA_NAV_T_NOT_EM", "NOT IN EM"), ("PDNA_NAV_T_UNAVAIL", "UNAVAILABLE"),
+             ("PDNA_NAV_T_G3ONLY", "GEN 3 SAVES ONLY"), ("PDNA_NAV_G3ONLY_L1", "Open a Gen 3 save to use this.")):
     if not re.search(r'#define %s\s+"%s"' % (k, re.escape(v)), (R / "pdna_layout.h").read_text()):
         fails.append("pdna_layout.h: %s is not %r" % (k, v))
 # AU1-15: the GB release confirm carries the permanence; widths fit (measured with ui_font_w)
