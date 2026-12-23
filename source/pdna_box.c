@@ -560,7 +560,7 @@ static inline __attribute__((always_inline)) void draw_left_portrait(const PkMon
   if (art->px) {
     int ax, ay;
     pdna_origin_art_place(art, 6, 16, 64, 64, &ax, &ay);   /* 64x64 Gen-3 -> (6,16), as before */
-    if (art->gen != PDNA_GEN3) ui_fill_rect(ax, ay, art->w, art->h, ERA_PAGE_WHITE);   /* #275: the page behind a GB picture */
+    if (art->gen != PDNA_GEN3) ui_fill_rect(6, 16, 64, 64, ERA_PAGE_WHITE);   /* #275: the page behind a GB picture, the whole frame (B567 f1-5) */
     ui_sprite(ax, ay, art->w, art->h, art->px);
   } else if (art->egg) {
     ui_sprite(22, 32, MON_ICON_W, MON_ICON_H, mon_icon_egg());
@@ -643,15 +643,20 @@ static void draw_left(const PkMon* p) {
   const int TW = PANEL_W - 8;                         /* text budget: x=4 .. panel edge */
   ui_ptext_fit(4, 96, TW, UI_TEXT,
                p->nickname[0] ? p->nickname : pk_species_name(p->species));
-  siprintf(buf, "Lv%u%s", (unsigned)p->level, gender_str(p->gender));
+  /* B567 f1-6/f1-7: a Gen 1 record has no gender and no held item. Only a box cell says its generation. */
+  const bool cell = p >= g_box && p < g_box + G3_BOX_SLOTS;
+  const bool gen1 = cell && pdna_origin_box_gen((int)(p - g_box)) == PDNA_GEN1;
+  siprintf(buf, "Lv%u%s", (unsigned)p->level, gen1 ? "" : gender_str(p->gender));
   const int lv_end = ui_ptext(PDNA_BOX_LV_X, PDNA_BOX_LV_Y, UI_TEXT, buf);   /* B541: proportional, so the tag fits after it */
   ui_ptext_fit(4, 116, TW, UI_DIM, pk_species_name(p->species));
 
   /* The item icon moved UP beside its label so the NAME gets a full-width line of
    * its own: the old layout stopped the name at the icon's left edge (x=50), which
    * is the five columns that produced `LUM ~`. */
-  ui_text(4, 128, UI_DIRCLR, "Item");
-  if (p->heldItem) {
+  if (!gen1) ui_text(4, 128, UI_DIRCLR, "Item");
+  if (gen1) {
+    /* no held items in Gen 1: nothing here */
+  } else if (p->heldItem) {
     const uint16_t* iic = app_item_icon(p->heldItem);   /* + the ROM rung */
     if (iic) ui_sprite(PANEL_W - 28, 124, ITEM_ICON_W, ITEM_ICON_H, iic);
     char it[48];
@@ -661,7 +666,7 @@ static void draw_left(const PkMon* p) {
      * "DEEPSEATOOTH" 72) and losing the last letter to a 4 px indent is the whole defect
      * this is fixing. */
     ui_ptext_fit(2, 150, PANEL_W - 4, UI_TEXT, it);
-  } else if (p >= g_box && p < g_box + G3_BOX_SLOTS && s_gb_item[p - g_box]) {
+  } else if (cell && s_gb_item[p - g_box]) {
     draw_left_gb_item(s_gb_item[p - g_box]);          /* P460 4320: a Gen-2 mon's held item */
   } else {
     ui_ptext(4, 150, UI_DIM, "-");
@@ -3091,12 +3096,10 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
     draw_left(pane);
   }
 
-#ifdef PDNA_DELTA
-  /* BACKLOG #292 (delta vehicle ONLY): the 2 px gutter between the panel (0..PANEL_W-1) and the wallpaper
-   * (WP_X..) is drawn by nothing but ui_clear(), so a dialog that crossed it (the emulator build's save-wall)
-   * left a 2x70 column behind after a paint-over repaint. Re-fill it on every non-clearing repaint. */
+  /* BACKLOG #292, B567 f1-9: the 2 px gutter between the panel (0..PANEL_W-1) and the wallpaper (WP_X..) is drawn
+   * by nothing but ui_clear(), so a dialog that crossed it left a 2x70 column behind after a paint-over repaint.
+   * Re-fill it on every non-clearing repaint. */
   if (!clear) ui_fill_rect(PANEL_W, WP_Y, WP_X - PANEL_W, WP_H, UI_BG);
-#endif
   draw_wallpaper(src->get_wp(box), WP_X, WP_Y, WP_W, WP_H);
   draw_box_banner(src, box, on_title);   /* B567 f1-3: straight after the wallpaper, so the strip is never left bare */
   /* PARITY-AUDIT-2026-09 #75: era_cells() BEFORE artless_cells() -- it has to run
@@ -4503,6 +4506,11 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
     boxoam_commit();                  /* flush the panel's own OBJ icons + the hidden grid slots;
                                        * render_full's own oam_sync() only ever touches the shadow */
     draw_left(focus == PCP_FOCUS_GRID ? &g_box[gcur] : (sel < n ? &pm[sel] : 0));
+    if (focus != PCP_FOCUS_GRID && sel >= rows) {       /* B567 f1-8: the cursor is on CANCEL, not on an empty place */
+      ui_fill_rect(16, 92, 56, 8, UI_PANEL);
+      ui_text(16, 92, UI_DIM, PDNA_PANE_CANCEL);
+      s_pane_key = 0;
+    }
                                           /* the reused PKMN DATA panel follows whichever
                                           * focus has the cursor (CHANGE 2), not the box's
                                           * cursor cell from BEFORE the popup opened —

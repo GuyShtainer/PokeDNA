@@ -3111,6 +3111,8 @@ int main(void) {
    * DATA panel. Budget is the real free width to the screen's right edge, not a
    * guess. */
   PF(PDNA_LBL_PCP_FOOTER, PDNA_PCP_OCCLUDE_X1 + 2, SCR_W - (PDNA_PCP_OCCLUDE_X1 + 2));
+  /* B567 f1-8: the pane's word for the CANCEL stop, sys8 at x 16 over the 56 px that "(empty)" takes. */
+  chkv("pane Cancel stays inside the cleared word box", (int)strlen(PDNA_PANE_CANCEL) * SYS8_W, 56);
 
   printf("\n== Type chip abbreviations (BACKLOG #80) ==\n");
   /* All 18 Pokémon types must fit in the 28px type chip (w-4) budget with the tight

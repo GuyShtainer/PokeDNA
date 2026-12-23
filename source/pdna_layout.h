@@ -2640,6 +2640,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * of the panel (screen edge minus PDNA_PCP_OCCLUDE_X1, 62 px -- see
  * tests/host_textfit_test.c's own check). */
 #define PDNA_LBL_PCP_FOOTER  "B back"
+#define PDNA_PANE_CANCEL     "Cancel"   /* the box pane while the party strip's cursor is on CANCEL: at x 16, sys8 */
 
 /* BACKLOG #173: carry-aware tab-focus footer when a GB-source cell is held
  * (s_holding && src->is_bank): A does nothing on the PARTY tab, so the footer

@@ -140,6 +140,21 @@ pin("a key loop forgets the pane", (BOX, lambda t: t.replace("s_pane_key = 0; }"
 pin("a matching pane is kept", (BOX, lambda t: t.replace("s_pane_key != pane_key(pane)", "1"),
                                 lambda t: "if (s_pane_key == 0u || s_pane_key != pane_key(pane)) {" in body(t, RF)))
 
+
+# f1-5..f1-9: the small pane fixes.
+pin("the white page fills the frame", (BOX, lambda t: t.replace("ui_fill_rect(6, 16, 64, 64, ERA", "ui_fill_rect(ax, ay, art->w, art->h, ERA"),
+                                       lambda t: "ui_fill_rect(6, 16, 64, 64, ERA_PAGE_WHITE);" in t))
+pin("no gender on a Gen 1 record", (BOX, lambda t: t.replace('gen1 ? "" : gender_str(p->gender)', "gender_str(p->gender)"),
+                                    lambda t: 'gen1 ? "" : gender_str(p->gender)' in t))
+pin("no item line on a Gen 1 record", (BOX, lambda t: t.replace('if (!gen1) ui_text(4, 128', "ui_text(4, 128"),
+                                       lambda t: 'if (!gen1) ui_text(4, 128, UI_DIRCLR, "Item");' in t and
+                                       "  if (gen1) {\n" in body(t, DL)))
+pin("the CANCEL stop says so", (BOX, lambda t: t.replace("focus != PCP_FOCUS_GRID && sel >= rows", "0"),
+                                lambda t: "if (focus != PCP_FOCUS_GRID && sel >= rows) {" in t))
+pin("the gutter is filled on every build", (BOX, lambda t: t.replace(
+    "  if (!clear) ui_fill_rect(PANEL_W, WP_Y", "#ifdef PDNA_DELTA\n  if (!clear) ui_fill_rect(PANEL_W, WP_Y"),
+    lambda t: "* Re-fill it on every non-clearing repaint. */\n  if (!clear) ui_fill_rect(PANEL_W, WP_Y" in t))
+
 if fails:
     print("FAIL host_b567_f1_sites_test:")
     for f in fails:
