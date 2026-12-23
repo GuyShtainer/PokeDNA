@@ -980,18 +980,26 @@ static bool gb_img_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
 /* ---- info + report screens ------------------------------------------------ */
 
 static void gb_report_page(const Gb12Mount* m) {
+  const int pages = m->nreport > 0 ? (m->nreport + PDNA_GBREP_ROWS - 1) / PDNA_GBREP_ROWS : 1;
+  int page = 0;
   for (;;) {
     ui_clear();
-    ui_text(4, 3, UI_TITLE, "NOT TRANSFERABLE");
+    ui_text(4, 3, UI_TITLE, PDNA_GBREP_TITLE);
+    if (pages > 1) {                             /* "NOT TRANSFERABLE 2/3" */
+      char pg[8]; int pos = 0;
+      put_uint(pg, (int)sizeof pg, &pos, (unsigned)(page + 1));
+      put_str(pg, (int)sizeof pg, &pos, "/");
+      put_uint(pg, (int)sizeof pg, &pos, (unsigned)pages);
+      ui_text(4 + (int)sizeof PDNA_GBREP_TITLE * 8, 3, UI_TITLE, pg);
+    }
     ui_hline(0, 13, UI_SCR_W, UI_BORDER);
     if (m->nreport == 0) {
       ui_ptext_fit(4, 20, 232, UI_OK, "Every Pokemon here can be copied.");
     } else {
       ui_ptext_fit(4, 18, 232, UI_DIM, "Where they are, and why they stay:");
-      int rows = m->nreport;
-      if (rows > 11) rows = 10;                  /* overflow: 10 rows + the "More than fit" line = the 11-line budget, clear of the rule at y=147 (#342) */
-      for (int i = 0; i < rows; i++) {
-        const Gb12Report* r = &m->report[i];
+      const int first = page * PDNA_GBREP_ROWS;
+      for (int i = 0; i < PDNA_GBREP_ROWS && first + i < m->nreport; i++) {
+        const Gb12Report* r = &m->report[first + i];
         char where[24]; int pos = 0;
         if (r->box == (uint8_t)m->party_box) put_str(where, (int)sizeof where, &pos, "PARTY ");
         else { put_str(where, (int)sizeof where, &pos, "BOX "); put_uint(where, (int)sizeof where, &pos, (unsigned)(r->box + 1)); put_str(where, (int)sizeof where, &pos, " "); }
@@ -1003,13 +1011,15 @@ static void gb_report_page(const Gb12Mount* m) {
                      (r->species >= 1 && r->species <= 251) ? pk_species_name(r->species) : "?");
         ui_ptext_fit(142, y, 94, UI_WARN, pdna_gen12_block_reason(r->reason));
       }
-      if (m->nreport > 11)
-        ui_ptext_fit(4, 30 + 10 * 10 + 2, 232, UI_DIM, "More than fit; the rest are in the boxes.");
+      if (page == pages - 1 && m->nblocked + m->nunreadable > m->nreport)   /* the list holds GB12_REPORT_MAX */
+        ui_ptext_fit(4, 30 + PDNA_GBREP_ROWS * 10 + 2, 232, UI_DIM, PDNA_GBREP_MORE);
     }
     ui_hline(0, 147, UI_SCR_W, UI_BORDER);
-    ui_text(4, 150, UI_DIM, "B back");
-    u16 k = s_wait(KEY_A | KEY_B);
+    ui_text(4, 150, UI_DIM, pages > 1 ? PDNA_GBREP_FOOT_PAGES : PDNA_GBREP_FOOT_ONE);
+    u16 k = s_wait(KEY_A | KEY_B | KEY_L | KEY_R);
     if (k & (KEY_A | KEY_B)) return;
+    if (k & KEY_R) page = (page + 1) % pages;
+    if (k & KEY_L) page = (page + pages - 1) % pages;
   }
 }
 
@@ -5661,7 +5671,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
   }
   /* B559: repair / keep / second copy, all before the .sav is touched. */
   SfStatus why = SF_OK;
-  s_busy(PDNA_GBEDIT_BUSY_WRITING);
+  s_busy(PDNA_GBEDIT_BUSY_SAFETY);
   rmbl_pause();
   const bool ready = app_second_begin(g_ed->path, g_ed->img, g_ed->len, -1, &why);
   rmbl_resume();
@@ -5761,6 +5771,8 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
   memcpy(g_ed->pristine, g_ed->img, g_ed->len);   /* the card now holds this image */
   if (g_m) { gb_census(g_m); g_m->loaded = -1; } /* nready/nblocked may have changed; the grid re-pages. g_m is NULL on the exit save */
   snd_save();
+  if (wst == SF_OK && strcmp(what_for_log, "exit") == 0)   /* f4-21: here, not in the caller: it cannot tell an unconfirmed save apart */
+    msg_wait(PDNA_GB_SAVED_TITLE, UI_OK, PDNA_GB_SAVED_L1, bak[0] ? PDNA_GB_SAVED_BAK : PDNA_GB_SAVED_COPY);
   return true;
 #endif /* PDNA_DELTA */
 }
@@ -5829,16 +5841,17 @@ void gb_discard_staged(void) {
 
 /* The session's ONE exit confirm (Gen 3's flush_on_exit): the pending records reach the journal first (a cut between that
  * and the write = the load-time offer), then A writes the whole staged image once, B discards it. */
-static void __attribute__((noinline)) gb_flush_on_exit(void) {
-  if (!g_ed) return;
+static bool __attribute__((noinline)) gb_flush_on_exit(void) {   /* true = the changes were discarded */
+  if (!g_ed) return false;
   app_gb_rest();
-  if (!app_gb_dirty()) return;
-  if (app_confirm("Save changes?", "Save the staged changes?")) {
+  if (!app_gb_dirty()) return false;
+  if (app_confirm("Save changes?", "Save the changes?")) {
     (void)gb_persist("exit");                 /* reports its own refusals; success marks the journal saved */
     app_gb_rest();                            /* the next segment + any identity redirect */
-  } else {
-    gb_discard_staged();
+    return false;
   }
+  gb_discard_staged();
+  return true;
 }
 
 /* The History screen over a resident GB session. Its rows borrow the GB arena tail (the session already holds the arena; the
@@ -7166,7 +7179,6 @@ static void gb_session_core(Gb12Mount* m, GbSession* ro) {
   pdna_origin_box_set_hint(0);
   app_src_readonly_clear();
   pdna_gen12_source(0);                      /* unmount: no dangling arena pointers */
-  if (m->nblocked || m->nunreadable) gb_report_page(m);
 }
 
 /* BACKLOG #150 S150-12 decision 7: the read-only mount's ONE exit offer. Called at
@@ -7279,6 +7291,7 @@ int pdna_gen12_show(const char* path, uint8_t met_game) {
   }
 
   gb_session_core(m, vw_ok ? &vw->s : 0);
+  if (m->nblocked || m->nunreadable) gb_report_page(m);
 
   /* MANDATORY: the arena block is about to go -- clear the tail exactly like every
    * `g_ed = 0` site already clears g_tail_lent, or the next screen (resident-image
@@ -7369,6 +7382,7 @@ int pdna_gen12_show_fused(int idx, uint8_t met_game) {
   }
 
   gb_session_core(m, vw_ok ? &vw->s : 0);
+  if (m->nblocked || m->nunreadable) gb_report_page(m);
 
   /* MANDATORY: same clear-before-release bracket as pdna_gen12_show() above. */
   g_ro_tail = 0;
@@ -7461,7 +7475,10 @@ int pdna_gen12_show_image(const char* path, uint8_t* img, uint32_t len,
                             * succeeded above, or the plain read-only info page when
                             * it did not (same as before this lane) */
 
-  if (g_ed) { gb_flush_on_exit(); app_gb_close(); }   /* #234 s4: the ONE exit confirm, then unbind the recorder */
+  bool discarded = false;
+  if (g_ed) { discarded = gb_flush_on_exit(); app_gb_close(); }   /* #234 s4: the ONE exit confirm, then unbind the recorder */
+  /* f4-6: the question first, then the report. None after a discard: its counts are those of the edited image. */
+  if (!discarded && (m->nblocked || m->nunreadable)) gb_report_page(m);
   g_ed = 0;                                       /* the arena block is about to go */
   g_tail_lent = false;      /* U2b review 0b: the whole block goes away next line anyway,
                               * but a caller that checks the flag before that must see it

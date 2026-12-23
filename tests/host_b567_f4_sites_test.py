@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""B567 lane F4 (Game Boy screens): source-shape pins, each with a mutant of the real source that must go RED.
+
+Pure logic has its own host C test (tests/host_gb_text_view_test.c); this file pins what only the source shows.
+Usage: host_b567_f4_sites_test.py [source_dir]."""
+import re
+import sys
+from pathlib import Path
+
+SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "source"
+PINS = []      # (name, predicate over the source texts)
+MUTANTS = []   # (name, file, old, new, pin name it must turn red)
+
+
+class Texts(dict):
+    def __missing__(self, key):
+        self[key] = (SRC / key).read_text()
+        return self[key]
+
+
+def body(text, name):
+    """The definition of function `name` (column-0 signature to the closing column-0 brace)."""
+    m = re.search(r"^[A-Za-z][^\n;=]*\b" + re.escape(name) + r"\([^;{]*\)[^;{\n]*\{.*?^}", text, re.S | re.M)
+    return m.group(0) if m else ""
+
+
+def strip_comments(t):
+    return re.sub(r"/\*.*?\*/|//[^\n]*", "", t, flags=re.S)
+
+
+def order(t, *needles):
+    at = 0
+    for n in needles:
+        at = t.find(n, at)
+        if at < 0:
+            return False
+        at += len(n)
+    return True
+
+
+def pin(name):
+    def add(fn):
+        PINS.append((name, fn))
+        return fn
+    return add
+
+
+def mutant(name, fname, old, new, red):
+    MUTANTS.append((name, fname, old, new, red))
+
+
+# ---- step 1: f4-6 leaving with changes, f4-21 the saved message -----------------------------------------------------
+@pin("f4-6 the report is not part of the session core")
+def _(T):
+    core = strip_comments(body(T["pdna_gen12.c"], "gb_session_core"))
+    return bool(core) and "gb_report_page" not in core
+
+
+@pin("f4-6 editable session: the question, then the report, none after a discard")
+def _(T):
+    so = strip_comments(body(T["pdna_gen12.c"], "pdna_gen12_show_image"))
+    return (order(so, "gb_session_core(m, 0);", "discarded = gb_flush_on_exit();", "app_gb_close();",
+                  "if (!discarded && (m->nblocked || m->nunreadable)) gb_report_page(m);", "app_arena_release();"))
+
+
+@pin("f4-6 both read-only sessions show the report right after the core")
+def _(T):
+    t = strip_comments(T["pdna_gen12.c"])
+    return len(re.findall(r"gb_session_core\(m, vw_ok \? &vw->s : 0\);\s*if \(m->nblocked \|\| m->nunreadable\) gb_report_page\(m\);", t)) == 2
+
+
+@pin("f4-6 the flush says whether it discarded")
+def _(T):
+    fo = strip_comments(body(T["pdna_gen12.c"], "gb_flush_on_exit"))
+    return order(fo, 'gb_persist("exit")', "return false;", "gb_discard_staged();", "return true;") and '"Save the changes?"' in fo
+
+
+@pin("f4-21 SAVED only for a verified write on leaving; the safety copy says so")
+def _(T):
+    gp = strip_comments(body(T["pdna_gen12.c"], "gb_persist_ex"))
+    return (re.search(r'snd_save\(\);\s*if \(wst == SF_OK && strcmp\(what_for_log, "exit"\) == 0\)\s*msg_wait\(PDNA_GB_SAVED_TITLE', gp) is not None
+            and order(gp, "s_busy(PDNA_GBEDIT_BUSY_SAFETY);", "app_second_begin", "s_busy(PDNA_GBEDIT_BUSY_BACKUP);",
+                      "s_busy(PDNA_GBEDIT_BUSY_WRITING);", "sf_put_in_place"))
+
+
+mutant("report before the question", "pdna_gen12.c",
+       "  pdna_gen12_source(0);                      /* unmount: no dangling arena pointers */\n",
+       "  pdna_gen12_source(0);\n  if (m->nblocked || m->nunreadable) gb_report_page(m);\n",
+       "f4-6 the report is not part of the session core")
+mutant("report after a discard", "pdna_gen12.c",
+       "if (!discarded && (m->nblocked", "if ((m->nblocked",
+       "f4-6 editable session: the question, then the report, none after a discard")
+mutant("SAVED without the exit test", "pdna_gen12.c",
+       'wst == SF_OK && strcmp(what_for_log, "exit") == 0', "wst == SF_OK",
+       "f4-21 SAVED only for a verified write on leaving; the safety copy says so")
+
+
+def results(T):
+    return {name: bool(fn(T)) for name, fn in PINS}
+
+
+def main():
+    T = Texts()
+    base = results(T)
+    fails = 0
+    for name, ok in base.items():
+        print(f"  {'ok  ' if ok else 'FAIL'} {name}")
+        fails += 0 if ok else 1
+    for name, fname, old, new, red in MUTANTS:
+        if T[fname].count(old) < 1:
+            print(f"  FAIL mutant '{name}': its anchor is gone from {fname}")
+            fails += 1
+            continue
+        M = Texts(T)
+        M[fname] = T[fname].replace(old, new, 1)
+        got = results(M)[red]
+        print(f"  {'FAIL SURVIVED' if got else 'ok   RED     '} mutant: {name}")
+        fails += 1 if got else 0
+    print(f"host_b567_f4_sites_test: {len(PINS)} pins, {len(MUTANTS)} mutants, {fails} failed")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

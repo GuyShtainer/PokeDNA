@@ -224,7 +224,7 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
             and "sf_read_full(g_ed->path" in ds and "app_gb_discarded();" in ds,
         "S6 the session opens the journal once g_ed is latched and closes it at exit":
             bool(so) and order(so, "g_ed = ed;", "gb_journal_session_open();")
-            and order(so, "gb_session_core(m, 0);", "gb_flush_on_exit();", "app_gb_close();")
+            and order(so, "gb_session_core(m, 0);", "discarded = gb_flush_on_exit();", "app_gb_close();")
             and so.rfind("g_ed = 0;") > so.find("app_gb_close();"),
         "S7 the grid loop: rest point when the grid is left, code 6 opens the History":
             bool(sc) and "app_gb_rest();" in sc and "if (r == 6) pdna_gen12_history();" in sc,
@@ -295,10 +295,10 @@ def text_half() -> None:
     mut("S3c the create summary forgets to set quiet", "pdna_gen12.c", "  pdna_summary_quiet_save(true);            /* #234 s4: a resident-session edit is held */\n", "", "S3c")
     mut("S4 a transfer wall holds instead of writing", "pdna_gen12.c", '  bool ok = gb_persist_ex("xferup", &maybe_on_card);', '  bool ok = gb_hold_commit("xferup"); (void)maybe_on_card;', "S4")
     mut("S4b a plain edit writes at once", "pdna_gen12.c", '  return gb_hold_commit("move");', '  return gb_persist("move");', "S4")
-    mut("S5 the exit forgets the pending records", "pdna_gen12.c", "  if (!g_ed) return;\n  app_gb_rest();\n  if (!app_gb_dirty()) return;", "  if (!g_ed) return;\n  if (!app_gb_dirty()) return;", "S5")
+    mut("S5 the exit forgets the pending records", "pdna_gen12.c", "  if (!g_ed) return false;\n  app_gb_rest();\n  if (!app_gb_dirty()) return false;", "  if (!g_ed) return false;\n  if (!app_gb_dirty()) return false;", "S5")
     mut("S5b B no longer re-reads the card", "pdna_gen12.c", "sf_read_full(g_ed->path, g_ed->img, g_ed->len, &got)", "SF_OK; (void)got", "S5")
     mut("S6 the journal opens before g_ed is latched", "pdna_gen12.c", "      g_ed = ed;\n      gb_journal_session_open();", "      gb_journal_session_open();\n      g_ed = ed;", "S6")
-    mut("S6b the recorder is never unbound", "pdna_gen12.c", "{ gb_flush_on_exit(); app_gb_close(); }", "{ gb_flush_on_exit(); }", "S6")
+    mut("S6b the recorder is never unbound", "pdna_gen12.c", "{ discarded = gb_flush_on_exit(); app_gb_close(); }", "{ discarded = gb_flush_on_exit(); }", "S6")
     mut("S7 the grid loop ignores code 6", "pdna_gen12.c", "    else if (r == 6) pdna_gen12_history();", "", "S7")
     mut("S8b the stale-ring clear no longer calls jrnfs_clear_key", "jrn_app.c", "n = jrnfs_clear_key(JA_ROOT, s_j.key);\n  rmbl_resume();\n  s_j.stale = 0;", "n = 0;\n  rmbl_resume();\n  s_j.stale = 0;", "S8b")
     mut("S8 Clear history without the Omega gate", "pdna_main.c", "        if (!cart_writable()) { snd_deny(); msg_wait(\"READ-ONLY\", UI_WARN, PDNA_OMEGA_NEEDS_WHY, 0); continue; }\n        if (!app_history_bound())",
