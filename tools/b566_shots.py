@@ -272,6 +272,91 @@ def issue2(a, out: Path) -> int:
 GROUPS["2"] = issue2
 
 
+# ---- issue 3: flicker ------------------------------------------------------------------------------------------
+# screen: (keys from the box grid to the screen, the one key whose next 30 frames are all kept).  A cursor move or a
+# value change on each screen; the card-only screens (file list) are in issue 3f.
+SUM = "A,A,w90"
+MENU = "START,w40,"
+FLICK = {
+    "summary-next-card": (SUM, "RIGHT"), "summary-next-mon": (SUM, "DOWN"), "summary-iv-row": (SUM + ",RIGHT*2,w40,A,w40", "DOWN"),
+    "start-menu": ("START,w40", "DOWN"), "start-menu-column": ("START,w40", "RIGHT"),
+    "trainer-card": (MENU + "DOWN*3,A,w90", "DOWN"), "trainer-flip": (MENU + "DOWN*3,A,w90", "R"),
+    "counters-row": (MENU + "DOWN*8,A,w90", "DOWN"), "counters-to-flags": (MENU + "DOWN*8,A,w90", "R"),
+    "flags-row": (MENU + "DOWN*8,A,w90,R,w60", "DOWN"), "keyboard-cursor": (MENU + "DOWN*8,A,w90,A,w90", "RIGHT"),
+    "keyboard-insert": (MENU + "DOWN*8,A,w90,A,w90", "A"),
+    "box-cursor": ("", "RIGHT"), "box-next": ("", "R"), "box-carry-move": ("SEL,w40,A,w90", "RIGHT"),
+    "bag-row": (MENU + "DOWN*7,A,w40,A,w90", "DOWN"), "bag-pocket": (MENU + "DOWN*7,A,w40,A,w90", "RIGHT"),
+    "dex-cursor": (MENU + "DOWN*6,A,w120", "RIGHT"), "dex-scroll": (MENU + "DOWN*6,A,w120,DOWN*2,w40", "DOWN"),
+    "bases-list": (MENU + "DOWN*9,A,w90", "DOWN"), "bases-detail": (MENU + "DOWN*9,A,w90,DOWN,A,w90", "DOWN"),
+    "map-lists": (MENU + "RIGHT,DOWN*5,A,w90,A,w120,START,w1500", "RIGHT"),
+    "map-lists-row": (MENU + "RIGHT,DOWN*5,A,w90,A,w120,START,w1500,RIGHT,w900", "DOWN"),
+    "map-pan": (MENU + "RIGHT,DOWN*5,A,w90,A,w120", "RIGHT"),
+    "settings-row": (MENU + "RIGHT,DOWN*9,A,w90", "DOWN"), "settings-value": (MENU + "RIGHT,DOWN*9,A,w90", "A"),
+    "records-page": (MENU + "RIGHT,DOWN,A,w90", "R"),
+}
+
+
+def card_run(a, out: Path, name: str = "card"):
+    """A tools/b559_vsd.py Run (FAT card image, waits for the card to go quiet) on --card."""
+    import b559_vsd as bv
+    return bv.Run(argparse.Namespace(vehicle=a.card, out=out), name)
+
+
+# The card file list: (keys after boot, the filmed key).  "DOWN*2" is Emerald.sav.
+CARD_FLICK = {
+    "files-cursor": ("", "DOWN"), "files-menu-open": ("DOWN*2", "START"), "files-menu-cursor": ("DOWN*2,START", "DOWN"),
+    "files-sort": ("", "SEL"),
+}
+
+
+def issue3_card(a, out: Path) -> None:
+    r = card_run(a, out)
+    card = r.new_card("flick")
+    for name, (setup, key) in CARD_FLICK.items():
+        if a.screen and name not in a.screen:
+            continue
+        r.boot(r.copy_card(card, "run"))
+        if setup:
+            r.keys(setup)
+        r.rig.s.run(90)
+        d = Drive.__new__(Drive)
+        d.s, d.out, d.prefix = r.rig.s, out, ""
+        before = d.frame()
+        frames = [before] + d.film(key, 200 if name == "files-sort" else 30, name)   # sort saves the config first
+        strip({name: frames}, out.parent / "sheets" / f"issue3-{name}.png", cols=4, scale=2)
+        print(f"{name}: changed at frames", [i - 1 for i, _ in distinct(frames)][1:], flush=True)
+    for p in out.glob("card/*.img"):
+        p.unlink()
+
+
+def issue3(a, out: Path) -> int:
+    if a.card:
+        issue3_card(a, out)
+    if a.screen and all(n in CARD_FLICK for n in a.screen):
+        return 0
+    img = fuse(a.delta.resolve(), "Emerald", (CORPUS / "Emerald.sav").read_bytes(), out / "img", "f")
+    for name, (setup, key) in FLICK.items():
+        if a.screen and name not in a.screen:
+            continue
+        (out / "img" / "f.sav").unlink(missing_ok=True)
+        run = img
+        if name.startswith("map-lists"):     # this save stands in a Secret Base (empty lists): show Route 104 instead
+            run = fuse(a.delta.resolve(), "Emerald", rp.show_at((CORPUS / "Emerald.sav").read_bytes(), 0, 19, 20, 20),
+                       out / "img", "town")
+            (out / "img" / "town.sav").unlink(missing_ok=True)
+        d = Drive(run, out)
+        d.keys(BOOT + "," + setup + ",w40")
+        before = d.frame()
+        frames = [before] + d.film(key, 30, name)
+        strip({name: frames}, out.parent / "sheets" / f"issue3-{name}.png", cols=4, scale=2)
+        print(f"{name}: changed at frames", [i - 1 for i, _ in distinct(frames)][1:], flush=True)
+    shutil.rmtree(out / "img")
+    return 0
+
+
+GROUPS["3"] = issue3
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
@@ -279,6 +364,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--only", action="append", default=[])
     ap.add_argument("--ids", type=int, nargs="*", help="issue 1: wallpaper ids")
+    ap.add_argument("--screen", nargs="*", help="issue 3: only these screens")
     ap.add_argument("--drive", nargs=2, metavar=("GAME", "KEYS"))
     a = ap.parse_args(argv)
     if a.drive:
