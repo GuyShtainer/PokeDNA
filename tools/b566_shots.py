@@ -770,6 +770,101 @@ def issue15(a, out: Path) -> int:
 GROUPS["15"] = issue15
 
 
+def box_records(sav: bytes) -> list:
+    """The 420 PC records of the newer slot."""
+    import b559_vsd as bv
+    return [bv.g3_pc_mon(sav, b, sl) for b in range(14) for sl in range(30)]
+
+
+def issue16(a, out: Path) -> int:
+    """One card: MOVE a Ruby box mon into the Bank and save; power cycle; open FireRed and send it to the game."""
+    import perf_vsd as pv
+    r = card_run(a, out)
+    fails = []
+    shots = []
+
+    def check(ok: bool, what: str) -> None:
+        print(f"CHECK {'ok' if ok else 'FAIL'}: {what}", flush=True)
+        fails.extend([] if ok else [what])
+
+    def step(keys: str, name: str) -> None:
+        r.keys(keys)
+        r.shot(name, keys)
+        shots.append((r.out / f"{name}.png", name))
+
+    def cells() -> list:
+        c = r.card()
+        if "/PokeDNA/bank/box00.box" not in c.files:
+            return []
+        box = c.read("/PokeDNA/bank/box00.box")
+        return [box[i * 80:80 + i * 80] for i in range(30)]   # 2400 bytes, no header
+
+    img = r.out / "xfer.img"
+    files = {f"/{g}.sav": (CORPUS / f"{g}.sav").read_bytes() for g in ("Ruby", "FireRed")}
+    files["/Emerald.gba"] = (r.roms / "Emerald.gba").read_bytes()
+    files["/PokeDNA/config.cfg"] = b"romem=/Emerald.gba\nromask=1\nanim=0\nicdecl=1\nbak=0\n"
+    pv.build_img(r.gs._vsd_img_bin(), img, files)
+    ruby0, fire0 = files["/Ruby.sav"], files["/FireRed.sav"]
+    rec = box_records(ruby0)[1]                       # box 1 slot 2
+
+    r.boot(img)
+    step("DOWN*2,A,RIGHT", "ruby-pick")
+    step("A,DOWN*3,A", "ruby-move")
+    step("UP,UP,UP", "ruby-bank-tab")
+    step("DOWN,A", "ruby-drop")
+    step("B", "ruby-leave-bank")
+    step("B", "ruby-ask")
+    step("A", "ruby-saved")
+    step("A", "ruby-after")
+    c = r.card()
+    ruby1 = c.read("/Ruby.sav")
+    where = [i for i, v in enumerate(cells()) if v == rec]
+    check(len(where) == 1, f"the Ruby record (80 bytes) is in Bank box 1, cell(s) {where}")
+    check(box_records(ruby1)[1] == bytes(80), "Ruby.sav: box 1 slot 2 is empty after the save")
+    check(box_records(ruby1)[2:] == box_records(ruby0)[2:] and box_records(ruby1)[0] == box_records(ruby0)[0],
+          "Ruby.sav: every other PC record unchanged")
+    if not where:
+        sheet(shots, out.parent / "sheets" / "issue16.png", cols=4, scale=2)
+        return 1
+    slot = where[0]
+    r.off()
+
+    r.boot(img)
+    step("DOWN,A", "fire-open")
+    step("START,DOWN,A", "fire-bank")
+    route = ",".join([f"DOWN*{slot // 6}"] * (slot >= 6) + [f"RIGHT*{slot % 6}"] * (slot % 6 > 0))
+    if route:
+        step(route, "fire-cursor")
+    step("A", "fire-menu")
+    step("DOWN*6,A", "fire-togame")
+    step("A", "fire-confirm")
+    step("B", "fire-back")
+    step("B", "fire-ask")
+    c = r.card()
+    fire1 = c.read("/FireRed.sav")
+    landed = [(i // 30 + 1, i % 30 + 1) for i, v in enumerate(box_records(fire1)) if v == rec]
+    check(len(landed) == 1, f"FireRed.sav holds the identical 80-byte record at (box, slot) {landed}")
+    changed = [i for i, (x, y) in enumerate(zip(box_records(fire0), box_records(fire1))) if x != y]
+    check(len(changed) == 1, f"FireRed.sav: exactly one PC record changed ({changed})")
+    check(cells()[slot] == rec, "the Bank keeps its copy (TO GAME copies, pdna_main.c app_inject_to_game)")
+    check(c.read("/Ruby.sav") == ruby1, "Ruby.sav untouched by the FireRed leg")
+    r.off()
+    r.boot(img)
+    r.shot("fire-reboot", "power cycle")
+    shots.append((r.out / "fire-reboot.png", "fire-reboot"))
+    step("DOWN,A", "fire-reopen")
+    if landed == [(1, 1)]:
+        step("A", "fire-reopen-menu")
+        step("A", "fire-reopen-summary")
+    r.off()
+    sheet(shots, out.parent / "sheets" / "issue16.png", cols=4, scale=2)
+    img.unlink()
+    return 1 if fails else 0
+
+
+GROUPS["16"] = issue16
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
