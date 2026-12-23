@@ -297,8 +297,8 @@ static void draw_left_ex(const PkMon* p, bool back, int t1o, int t2o) {
   type_badge(6, 126, t1);
   if (t2 != t1) type_badge(42, 126, t2);
 
-  if (p->isBadEgg)   ui_text(6, 142, UI_WARN, "BAD EGG");
-  else if (p->isEgg) ui_text(6, 142, C_HOT, "EGG");
+  if (p->isBadEgg)   ui_text(6, 140, UI_WARN, "BAD EGG");     /* 140: at 142 the letters cross the border */
+  else if (p->isEgg) ui_text(6, 140, C_HOT, "EGG");
   else if (p->pokerus & 0x0F) ui_text(6, 140, UI_WARN, "Pokerus");   /* B567 f2-6: active only, off the border */
 }
 
