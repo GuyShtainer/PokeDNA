@@ -312,6 +312,23 @@ static void row5_landing(const Corpus* c) {
   CHECK(sb_landing(sb1, sb2, PK_FRLG, 1, SB_GONE, &out) == SB_LAND_NONE, "FRLG");
 }
 
+/* The reload of the room the player stands in: variable 0x4089 goes 1 -> 0, nothing else. */
+static void row6_redraw(const Corpus* c) {
+  static uint8_t a[G3_SAVEBLOCK1_BYTES], want[G3_SAVEBLOCK1_BYTES];
+  uint32_t var = c->g == PK_EMERALD ? 0x14AE : 0x1452;
+  memcpy(a, c->sb1, sizeof a);
+  w16(a + var, 1);
+  memcpy(want, a, sizeof a);
+  w16(want + var, 0);
+  sb_redraw_on_load(a, c->g);
+  CHECK(same(a, want), "g%d: var 0x4089 1 -> 0, every other byte as it was", c->g);
+  memcpy(a, c->sb1, sizeof a);
+  w16(a + var, 1);
+  memcpy(want, a, sizeof a);
+  sb_redraw_on_load(a, PK_FRLG);
+  CHECK(same(a, want), "FRLG: no byte changed");
+}
+
 int main(int argc, char** argv) {
   parse_and_write();
   for (int i = 1; i < argc; i++) {
@@ -330,7 +347,9 @@ int main(int argc, char** argv) {
   row4_list();
   row5_landing(&em);
   row5_landing(&rs);
+  row6_redraw(&em);
+  row6_redraw(&rs);
   if (fails) { printf("%d FAILED\n", fails); return 1; }
-  printf("host_secretbase_test: OK (parse, write-back, rows 1-5 on Emerald + Ruby)\n");
+  printf("host_secretbase_test: OK (parse, write-back, rows 1-6 on Emerald + Ruby)\n");
   return 0;
 }

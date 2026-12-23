@@ -9200,7 +9200,7 @@ static void sb_list_row_paint(uint32_t off, int idx, int i, bool sel) {
 /* B566: stage a Secret Base change, with the continue warp that makes the game reload the map when the
  * player is near it. On false nothing is left changed in RAM. */
 static bool __attribute__((noinline)) sb_hold(int slot, SbWhat what, SbLand land, const G3Warp* w, const char* step) {
-  (void)slot; (void)what;                              /* the caller decided `land` from these */
+  (void)slot;                                          /* the caller decided `land` from it */
   Gen3Version v = (g_game == PK_RS) ? G3_VER_RS : G3_VER_EMERALD;
   sb_fix_names(g_sb1, gen3_secret_base_offset(v));     /* what 3.2.0's Clear left behind */
   uint8_t snap[G3W_SNAPSHOT_SIZE];
@@ -9208,6 +9208,7 @@ static bool __attribute__((noinline)) sb_hold(int slot, SbWhat what, SbLand land
   if (land == SB_LAND_SAME || land == SB_LAND_DOOR) {
     g3warp_snapshot(g_sb1, g_sb2, snap);
     warped = g3warp_apply(g_sb1, g_sb2, g_game, w);
+    if (warped && land == SB_LAND_SAME && what == SB_EDITED) sb_redraw_on_load(g_sb1, g_game);  /* save inside the base */
     ok = warped && app_hold_sb12(step);
   } else {
     ok = app_hold_sb1(step);

@@ -13,6 +13,7 @@ the real source on every run:
   P4  the own-team message comes before every write to a team (editor, add, remove)
   P5  the owner picker is reached only through the "new look changes the ID" question
   P6  Clear from inside the base asks before anything is zeroed
+  P7  an edit made inside the base lets the room draw again on the reload (var 0x4089 to 0, before the stage)
 """
 from __future__ import annotations
 
@@ -77,6 +78,12 @@ def p6(t):
                   "sb_clear(")
 
 
+def p7(t):
+    b = body(t, "sb_hold")
+    call = "if (warped && land == SB_LAND_SAME && what == SB_EDITED) sb_redraw_on_load(g_sb1, g_game);"
+    return before(b, "g3warp_apply(", call) and before(b, call, "app_hold_sb12(")
+
+
 def sub(old, new, nth=0):
     """A mutant: replace the nth occurrence of `old`; the pin fails loudly if the anchor is gone."""
     def f(t):
@@ -102,6 +109,8 @@ MUTANTS = [
     ("P4", p4, "remove unwarned", sub("if (b->partyCount > 1) sb_own_warn(b, told);", "")),
     ("P5", p5, "picker without the question",
      sub("if (app_confirm(PDNA_SB_LOOK_TITLE, PDNA_SB_LOOK_ASK)) sb_owner_pick(b,", "sb_owner_pick(b,")),
+    ("P7", p7, "no redraw call", sub("sb_redraw_on_load(g_sb1, g_game);", ";")),
+    ("P7", p7, "redraw on any landing", sub("land == SB_LAND_SAME && what == SB_EDITED)", "true)")),
     ("P6", p6, "no inside question",
      sub("if (land == SB_LAND_DOOR && !app_confirm(PDNA_SB_INSIDE_L1, PDNA_SB_INSIDE_L2)) continue;", "")),
 ]
@@ -110,7 +119,7 @@ MUTANTS = [
 def main() -> int:
     real = strip(SRC)
     bad = 0
-    for name, pin in (("P1", p1), ("P2", p2), ("P3", p3), ("P4", p4), ("P5", p5), ("P6", p6)):
+    for name, pin in (("P1", p1), ("P2", p2), ("P3", p3), ("P4", p4), ("P5", p5), ("P6", p6), ("P7", p7)):
         ok = pin(real)
         bad += not ok
         print(f"  {'ok  ' if ok else 'FAIL'} {name} on the source")

@@ -212,6 +212,15 @@ SbLand sb_landing(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, Sb
   return SB_LAND_SAME;
 }
 
+/* VAR 0x4089: vars[] starts at SB1+0x139C (Emerald) / +0x1340 (RS), 2 B each. */
+#define VAR_DECOR_SET_EM 0x14AEu
+#define VAR_DECOR_SET_RS 0x1452u
+
+void sb_redraw_on_load(uint8_t* sb1, PkGame g) {
+  if (!sb1 || (g != PK_EMERALD && g != PK_RS)) return;
+  wr16(sb1 + (g == PK_EMERALD ? VAR_DECOR_SET_EM : VAR_DECOR_SET_RS), 0);
+}
+
 bool sb_me_in(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, int* x, int* y) {
   if (!x || !y || !landing_args_ok(sb1, sb2, g, slot)) return false;
   G3Warp l = { 0 }; bool armed = false;

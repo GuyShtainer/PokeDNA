@@ -105,6 +105,11 @@ SbLand sb_landing(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, Sb
 /* The same "inside" test on its own; gives L's tile when true. */
 bool sb_me_in(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, int* x, int* y);
 
+/* A base draws its dolls and cushions (your own: also the PC) on load only while game variable
+ * 0x4089 is 0; a save made inside a base holds 1. Zeroes it. For a stage that reloads the room
+ * the player stands in (SB_LAND_SAME with SB_EDITED); RS/Emerald only. */
+void sb_redraw_on_load(uint8_t* sb1, PkGame g);
+
 /* One secret-base party mon — the REDUCED format the record actually stores. A secret
  * base does NOT keep IVs, nickname, OT, friendship, met data, or per-stat EVs: the game
  * rebuilds the enemy mon from exactly these fields (nature/gender/ability all derive from
