@@ -566,6 +566,8 @@ bool app_commit_pc(void);                 /* PC storage (sections 5..13): box na
 bool app_hold_sb2(const char* name);
 bool app_hold_sb1(const char* name);
 bool app_hold_sb12(const char* name);
+/* Re-read SaveBlock1 from the in-RAM save image: undoes edits of g_sb1 that were never staged. */
+void app_sb1_reload(void);
 
 /* Deferred-save for PC box MOVES. Repositioning mons in move-mode mutates g_pc in
  * RAM but does NOT write immediately (no per-drop "Saving" dialog); it marks the PC

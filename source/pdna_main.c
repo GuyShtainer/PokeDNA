@@ -2496,6 +2496,7 @@ bool app_hold_sb12(const char* name) {
   snd_ok();
   return true;
 }
+void app_sb1_reload(void) { gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1); }
 
 /* A PC box edit reached g_pc (move-mode drop, release, reconcile). #234 s0: stage sections 5..13
  * through the funnel AT THE DROP, so g_save already carries it (design fix 2) and the exit / any

@@ -23,7 +23,7 @@
 #define DC_ROWS        12
 #define DC_ROW_H       10
 
-enum { K_CATS, K_HELD, K_ACT, K_ADD, K_AWAY };
+enum { K_CATS, K_HELD, K_ACT, K_ADD, K_AWAY, K_PICK };
 enum { R_BACK = -1, R_PREV = -2, R_NEXT = -3 };
 
 /* All state lives in the shared 8 KiB mon_decomp buffer (this screen shows no art, so nothing else
@@ -31,9 +31,9 @@ enum { R_BACK = -1, R_PREV = -2, R_NEXT = -3 };
 typedef struct {
   uint8_t*       sb1;
   const RomCtx*  rc;
-  uint32_t       table;               /* gDecorations ROM address, 0 = no names */
   PkGame         g;
   bool           dirty;
+  bool           any_id;              /* the picker in a friend's base: every id, no counts */
   int            cat;
   int            n;                   /* entries in ids[] */
   uint8_t        ids[DC_MAX_IDS];
@@ -58,16 +58,21 @@ static void d_msg(u16 col, const char* l1, const char* l2) {
   do { d_vsync(); k = key_hit(KEY_A | KEY_B); } while (!k);
 }
 
-/* The decoration's name: the ROM's own when resolvable, else "No. N". Cached per id. */
+void decor_name(const RomCtx* rc, uint8_t id, char out[17]) {
+  out[0] = 0;
+  uint32_t table = rc ? sbdecor_table(rc) : 0;
+  uint8_t raw[DC_NAME_LEN];
+  if (id >= 1 && id <= 120 && table &&
+      rom_read_at(rc, table + (uint32_t)id * DC_ENTRY_BYTES + 1, raw, sizeof raw))
+    gen3_decode_name(out, DC_NAME_LEN + 1, raw, DC_NAME_LEN);
+  if (!out[0]) siprintf(out, "No. %u", (unsigned)id);
+}
+
+/* The name, cached per id. */
 static const char* d_name(uint8_t id) {
   if (id == 0 || id > 120) return "?";
   char* o = s->nm[id];
-  if (o[0]) return o;
-  uint8_t raw[DC_NAME_LEN];
-  if (s->table && s->rc && rom_read_at(s->rc, s->table + (uint32_t)id * DC_ENTRY_BYTES + 1, raw, sizeof raw)) {
-    gen3_decode_name(o, DC_NAME_LEN + 1, raw, DC_NAME_LEN);
-  }
-  if (!o[0]) siprintf(o, "No. %u", (unsigned)id);
+  if (!o[0]) decor_name(s->rc, id, o);
   return o;
 }
 
@@ -84,6 +89,7 @@ static void d_row(int kind, int i, char* l, int lc, char* r, int rc_) {
     siprintf(l, "%s", d_name(id));
     if (kind == K_HELD) siprintf(r, "x%d  placed %d", dc_held(s->sb1, s->g, id), dc_placed(s->sb1, s->g, id));
     else if (kind == K_ADD) siprintf(r, "x%d", dc_held(s->sb1, s->g, id));
+    else if (kind == K_PICK && !s->any_id) siprintf(r, "x%d", dc_held(s->sb1, s->g, id) - dc_placed(s->sb1, s->g, id));
   }
   (void)lc; (void)rc_;
 }
@@ -172,7 +178,11 @@ static void d_away(void) {
     s->n = dc_placed_list(s->sb1, s->g, s->ids);
     int r = d_list(K_AWAY, PDNA_P471_DECOR_PUTAWAY, "A put away  B back", s->n, &sel, false);
     if (r < 0) return;
-    if (dc_put_away(s->sb1, s->g, r)) s->dirty = true;
+    const int was = s->n;
+    if (dc_put_away(s->sb1, s->g, r)) {
+      s->dirty = true;
+      if (dc_placed_list(s->sb1, s->g, s->ids) < was - 1) d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);
+    }
   }
 }
 
@@ -198,14 +208,23 @@ static void d_category(int cat) {
   }
 }
 
-bool decor_screen(uint8_t* sb1, PkGame game, const RomCtx* rc) {
+static bool d_open(uint8_t* sb1, PkGame game, const RomCtx* rc) {
   if (!sb1 || dc_cat_count(game) == 0) return false;
   if ((((uintptr_t)mon_decomp) & 3u) != 0) return false;
   artbuf_claim();                      /* we overwrite mon_decomp: bump the epoch first */
   s = (DcS*)(void*)mon_decomp;
   memset(s, 0, sizeof *s);
   s->sb1 = sb1; s->g = game; s->rc = rc;
-  s->table = rc ? sbdecor_table(rc) : 0;
+  return true;
+}
+
+static void d_close(void) {
+  artbuf_claim();                      /* leave no stale 'picture' behind */
+  s = 0;
+}
+
+bool decor_screen(uint8_t* sb1, PkGame game, const RomCtx* rc) {
+  if (!d_open(sb1, game, rc)) return false;
   int sel = 0;
   for (int guard = 0; guard < 100000; guard++) {
     int r = d_list(K_CATS, PDNA_P471_DECOR_NAV, "A open  B done", dc_cat_count(game), &sel, false);
@@ -213,7 +232,38 @@ bool decor_screen(uint8_t* sb1, PkGame game, const RomCtx* rc) {
     d_category(r);
   }
   bool dirty = s->dirty;
-  artbuf_claim();                      /* leave no stale 'picture' behind */
-  s = 0;
+  d_close();
   return dirty;
+}
+
+/* The ids of category `cat` a picker offers. */
+static void d_fill_pick(int cat) {
+  s->cat = cat;
+  s->n = 0;
+  for (int id = 1; id <= 120; id++) {
+    if (dc_id_category((uint8_t)id) != cat || s->n >= DC_MAX_IDS) continue;
+    if (!s->any_id && dc_held(s->sb1, s->g, (uint8_t)id) - dc_placed(s->sb1, s->g, (uint8_t)id) <= 0) continue;
+    s->ids[s->n++] = (uint8_t)id;
+  }
+}
+
+int __attribute__((noinline)) decor_pick(uint8_t* sb1, PkGame game, const RomCtx* rc, bool friend_base) {
+  if (!d_open(sb1, game, rc)) return 0;
+  s->any_id = friend_base;
+  int got = 0, total = 0;
+  for (int c = 0; c < dc_cat_count(game); c++) { d_fill_pick(c); total += s->n; }
+  if (!total) d_msg(UI_WARN, PDNA_SBD_NOFREE, 0);
+  else {
+    int sel = 0;
+    for (int guard = 0; guard < 100000 && !got; guard++) {
+      int c = d_list(K_CATS, PDNA_SBD_PICK_TITLE, PDNA_SBD_PICK_CATFOOT, dc_cat_count(game), &sel, false);
+      if (c < 0) break;
+      int isel = 0;
+      d_fill_pick(c);
+      int r = d_list(K_PICK, kCat[c], PDNA_SBD_PICK_FOOT, s->n, &isel, false);
+      if (r >= 0) got = s->ids[r];
+    }
+  }
+  d_close();
+  return got;
 }

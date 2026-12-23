@@ -14,4 +14,11 @@
  * Ruby/Sapphire/Emerald only: FRLG (no decorations) returns false at once. */
 bool decor_screen(uint8_t* sb1, PkGame game, const RomCtx* rc);
 
+/* The decoration's name from the ROM's own table, "No. N" when it cannot be read. Reads the ROM. */
+void decor_name(const RomCtx* rc, uint8_t id, char out[17]);
+
+/* B566 S2b: choose a decoration to put in a base. A friend's base offers every id; the own base only the ones the
+ * player holds and has not placed. Returns the id 1-120, or 0 (back). Mode 3; uses mon_decomp. */
+int decor_pick(uint8_t* sb1, PkGame game, const RomCtx* rc, bool friend_base);
+
 #endif

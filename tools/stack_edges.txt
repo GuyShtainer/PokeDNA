@@ -2424,3 +2424,6 @@ scan_one@rom_gbtown argsites=1 -> cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2
 # B542a (2026-12-21): gb_romtitle_gen1_class calls its reader through the `read` parameter (the Gen-1 map passes the fused slice
 # reader or its own gbmap_rom_read); gb_romtitle_matches.part.0 is that one indirect site.
 gb_romtitle_matches.part.0 argsites=1 -> fused_gb_slice_read gbmap_rom_read
+
+# B566 S2b: gen3_sbplace's room question (SbpRoom.cell) has one implementation, pdna_map.c's room_cell.
+cells_why argsites=3 -> room_cell

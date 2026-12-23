@@ -3347,4 +3347,32 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_A2_D_BATTLED       "battled."
 #define PDNA_A2_D_WON_LOST      "won or lost."
 
+/* B566 S2b: moving and placing secret-base decorations on the map (pdna_map.c, pdna_decor.c). The map lines are the
+ * 8-px HUD font (29 glyphs at x=4); the picker is Mode 3 proportional text. */
+#define PDNA_SBD_HUD_ADD     "A add decoration"
+#define PDNA_SBD_HUD_MOVE    "A move"
+#define PDNA_SBD_HUD_FITS    "fits"
+#define PDNA_SBD_HOLD_FOOT   "A drop  SEL put away  B back"
+#define PDNA_SBD_OFF_ROOM    "off the room"
+#define PDNA_SBD_NOT_FLOOR   "not on the floor"
+#define PDNA_SBD_NEED_WALL   "needs a wall"
+#define PDNA_SBD_NEED_HOLDER "needs a desk, mat or brick"
+#define PDNA_SBD_TRAINER     "trainer stands here"
+#define PDNA_SBD_PC          "the PC needs this spot"
+#define PDNA_SBD_ME          "you are standing here"
+#define PDNA_SBD_TAKEN       "spot is taken"
+#define PDNA_SBD_DOLLS_FULL  "14 dolls and cushions max."
+#define PDNA_SBD_DOLLS_FIT   "its dolls do not fit"
+#define PDNA_SBD_FULL16      "This base is full (16)."
+#define PDNA_SBD_DLG_TITLE   "SECRET BASE"
+#define PDNA_SBD_WHICH_L1    "Which base is this? Enter it"
+#define PDNA_SBD_WHICH_L2    "by its door."
+#define PDNA_SBD_RO_TITLE    "READ-ONLY"
+#define PDNA_SBD_RO_L2       "Cannot place here."
+#define PDNA_SBD_PICK_TITLE  "PLACE A DECORATION"
+#define PDNA_SBD_PICK_CATFOOT "A open  B back"
+#define PDNA_SBD_PICK_FOOT   "A take  B back"
+#define PDNA_SBD_NOFREE      "You hold no free decoration."
+#define PDNA_SBD_AWAY_DOLLS  "Its dolls were put away too."
+
 #endif /* PDNA_LAYOUT_H */

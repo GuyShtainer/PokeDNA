@@ -61,6 +61,8 @@
 #include "pdna_maplist.h"  /* the lists menu + list screens (generation-neutral) */
 #include "fastseek.h"      /* P450-S5a: the scan arms the ROM handle's link map */
 #include "pdna_layout.h"   /* PDNA_ML_* strings, PDNA_MV_OFF_* */
+#include "gen3_sbplace.h"  /* B566 S2b: may a decoration stand here */
+#include "pdna_decor.h"    /* B566 S2b: its name, and the picker */
 
 #ifndef PATH_MAX
 #define PATH_MAX 256
@@ -221,6 +223,16 @@ typedef struct {
   int           away_ret_x, away_ret_y;
   bool          away_ret_ok;
   int8_t        base_slot;      /* record apply_base_decor drew; -1 none, ambiguous or not a base map */
+  /* B566 S2b: the decoration in the hand. held_id != 0 = holding. held_ids/held_pos are the record's own slots of what
+   * was lifted (the item and the dolls on it; all 0 for a new one), so putting it back is exact. */
+  uint8_t       held_id;
+  int8_t        held_base;      /* the record the held one belongs to */
+  int8_t        held_x, held_y; /* where it stood */
+  bool          held_new, decor_dirty;
+  uint8_t       held_ids[SBP_SLOTS], held_pos[SBP_SLOTS];
+  uint32_t      decor_slots;    /* bit = a record slot whose decorations changed this visit */
+  uint8_t       hov_id;         /* the name below is of this id */
+  char          hov_name[17];
 } MapViewState;
 
 /* Secret-base entrances on the CURRENT map. MEASURED max on any real map is 13. */
@@ -739,17 +751,42 @@ static const char* __attribute__((noinline)) hud_state_word(const RomObjectEvent
   return (!trainer && oe->flag_id == 0) ? PDNA_A2_W_FIXED : 0;      /* B509: no hide flag and no gift: always here, never "hidden" */
 }
 
-/* Stage the visit's switches as ONE held step, iff the mask holds any (a net-zero visit records nothing). Called in Mode 3
- * (after mgfx_exit) at the map's exit and before a warp, so undoing the warp does not undo the switches. A refusal flips every
- * masked flag back (the in-RAM block must agree with the card) and says so. The exit save writes it: no write path here. */
+/* B566 S2b: stage SaveBlock1 with the moved decorations. When the save stands inside an edited base, the Continue has
+ * to draw the room again (sb_redraw_on_load) and, unless a warp is already armed, land on the same tile (SB_LAND_SAME;
+ * otherwise the dolls and the own PC are invisible). false = nothing staged; the warp and SB2 are put back here. */
+static bool __attribute__((noinline)) decor_stage(const char* name) {
+  MapViewState* v = &s_mv;
+  int slot = 0, x, y;
+  for (; slot < SB_COUNT; slot++)
+    if (((v->decor_slots >> slot) & 1u) && sb_me_in(v->sb1, v->sb2, v->game, slot, &x, &y)) break;
+  if (slot == SB_COUNT) return app_hold_sb1(name);
+  uint8_t snap[G3W_SNAPSHOT_SIZE];
+  G3Warp w;
+  g3warp_snapshot(v->sb1, v->sb2, snap);
+  sb_redraw_on_load(v->sb1, v->game);
+  if (sb_landing(v->sb1, v->sb2, v->game, slot, SB_EDITED, &w) != SB_LAND_SAME) return app_hold_sb1(name);
+  if (g3warp_apply(v->sb1, v->sb2, v->game, &w) && app_hold_sb12(name)) return true;
+  g3warp_restore(v->sb1, v->sb2, snap);
+  return false;
+}
+
+/* Stage the visit's switches and moved decorations as ONE held step, iff there are any (a net-zero visit records
+ * nothing). Called in Mode 3 (after mgfx_exit) at the map's exit and before a warp, so undoing the warp does not undo
+ * them. A refusal flips every masked flag back and re-reads SaveBlock1 (the in-RAM block must agree with the card) and
+ * says so. The exit save writes it: no write path here. */
 static void map_flags_stage(void) {
   MapViewState* v = &s_mv;
-  uint8_t* mask = ml_mask_ptr(v);
-  if (!mask || !ml_mask_any(mask)) return;
-  bool ok = v->sb1 && app_hold_sb1("Map flags");
+  uint8_t* mask = ml_mask_ptr(v);                       /* NULL with the lists off: decorations still stage */
+  const bool flags = mask && ml_mask_any(mask);
+  if (!flags && !v->decor_dirty) return;
+  bool ok;
+  if (!v->decor_dirty) ok = v->sb1 && app_hold_sb1("Map flags");
+  else ok = v->sb1 && decor_stage(flags ? "Map changes" : "Base decor");
   int undone = ok ? 0 : ml_mask_rollback(mask, v->sb1, v->game);
-  log_line("maplist: stage Map flags -> %s%s", ok ? "OK" : "REFUSED", ok ? "" : " (rolled back)");
+  if (!ok && v->decor_dirty) app_sb1_reload();
+  log_line("map: stage flags=%d decor=%d -> %s", (int)flags, (int)v->decor_dirty, ok ? "OK" : "REFUSED");
   ml_mask_clear(mask);
+  v->decor_dirty = false; v->decor_slots = 0;
   if (!ok) s_msg("NOT STAGED", UI_WARN, "Nothing was changed.", undone ? "The switches were undone." : 0);
 }
 
@@ -777,6 +814,203 @@ static void hidden_item_switch(uint16_t flag) {
   log_line("maplist: hidden item flag %u -> %s on %u.%u", (unsigned)flag, pk_flag_get(v->sb1, v->game, flag) ? "set" : "clear", v->group, v->num);
   snd_ok();
   v->hud_dirty = true;
+}
+
+/* ---- B566 S2b: moving and placing decorations inside a base --------------- */
+
+enum { SBREC_IDS = 0x12, SBREC_POS = 0x22 };    /* the record's two 16-byte arrays (gen3_sbdecor.h) */
+
+/* The 160-byte record `slot` of this save's secret bases, or 0. */
+static uint8_t* decor_rec_of(int slot) {
+  MapViewState* v = &s_mv;
+  if (slot < 0 || !v->sb1 || !sbmap_supported((int)v->game)) return 0;
+  uint32_t off = gen3_secret_base_offset(v->game == PK_EMERALD ? G3_VER_EMERALD : G3_VER_RS);
+  return off ? v->sb1 + off + (uint32_t)slot * SB_RECORD : 0;
+}
+
+static uint16_t room_cell(void* ctx, int x, int y) {
+  MapViewState* v = ctx;
+  const uint16_t m = ROM_CELL_METATILE(cell_here(x, y));
+  RomMetatileAttr a;
+  uint16_t b = rom_metatile_attr(v->rc, &v->lay, m, &a) ? (uint16_t)(a.behavior & 0xFF) : 0xFF;
+  return m == 0x28C ? (uint16_t)(b | SBP_CELL_BROKEN_SAND) : b;
+}
+
+/* May decoration `id` stand at the cursor? The one being moved is already lifted out of the record. */
+static SbpWhy __attribute__((noinline)) decor_try(const uint8_t* rec, uint8_t id) {
+  MapViewState* v = &s_mv;
+  SbpRoom r = { room_cell, v, v->lay.width, v->lay.height, -1, -1, -1, -1 };
+  int x, y;
+  if (sb_me_in(v->sb1, v->sb2, v->game, v->held_base, &x, &y)) { r.me_x = x; r.me_y = y; }
+  for (y = 0; y < r.h; y++)                      /* the PC's own cell */
+    for (x = 0; x < r.w; x++) {
+      const uint16_t m = ROM_CELL_METATILE(cell_here(x, y));
+      if (m == 0x220 || m == 0x221) { r.pc_x = x; r.pc_y = y; }
+    }
+  rmbl_pause();                                  /* the behaviours are ROM reads */
+  SbpWhy why = sbp_can_place(&r, rec + SBREC_IDS, rec + SBREC_POS, id, v->cx, v->cy);
+  rmbl_resume();
+  return why;
+}
+
+/* NULL when the held decoration, with the dolls on it, fits at the cursor (and, with `write`, now stands there);
+ * otherwise the words that say why not, and nothing is written. */
+static const char* __attribute__((noinline)) decor_fit(bool write) {
+  static const char* const kWhy[] = {
+    0, PDNA_SBD_OFF_ROOM, PDNA_SBD_NOT_FLOOR, PDNA_SBD_NEED_WALL, PDNA_SBD_NEED_HOLDER, PDNA_SBD_TRAINER,
+    PDNA_SBD_PC, PDNA_SBD_ME, PDNA_SBD_TAKEN, PDNA_SBD_FULL16, PDNA_SBD_DOLLS_FULL, PDNA_SBD_OFF_ROOM
+  };
+  MapViewState* v = &s_mv;
+  uint8_t* rec = decor_rec_of(v->held_base);
+  if (!rec) return PDNA_SBD_OFF_ROOM;
+  const SbpWhy why = decor_try(rec, v->held_id);
+  if (why != SBP_OK) return kWhy[why];
+  uint8_t ids[SBP_SLOTS], pos[SBP_SLOTS], dp[SBP_SLOTS];
+  memcpy(ids, rec + SBREC_IDS, sizeof ids);
+  memcpy(pos, rec + SBREC_POS, sizeof pos);
+  memcpy(dp, v->held_pos, sizeof dp);
+  if (sbp_insert(ids, pos, v->held_id, v->cx, v->cy) < 0) return PDNA_SBD_FULL16;
+  uint16_t dolls = 0;                            /* every lifted slot but the item itself */
+  bool item = false;
+  for (int i = 0; i < SBP_SLOTS; i++) {
+    if (!v->held_ids[i]) continue;
+    if (!item && v->held_ids[i] == v->held_id && v->held_pos[i] == (uint8_t)((v->held_x << 4) | v->held_y)) item = true;
+    else dolls |= (uint16_t)(1u << i);
+  }
+  if (dolls && !sbp_shift(dp, dolls, v->cx - v->held_x, v->cy - v->held_y)) return PDNA_SBD_DOLLS_FIT;
+  for (int i = 0; i < SBP_SLOTS; i++) {
+    if (!((dolls >> i) & 1u)) continue;
+    for (int k = 0; k < SBP_SLOTS; k++)
+      if (ids[k] && sbp_perm(ids[k]) == SBP_PERM_SPRITE && pos[k] == dp[i]) return PDNA_SBD_DOLLS_FIT;
+    if (sbp_insert(ids, pos, v->held_ids[i], dp[i] >> 4, dp[i] & 15) < 0) return PDNA_SBD_FULL16;
+  }
+  if (write) {
+    memcpy(rec + SBREC_IDS, ids, sizeof ids);
+    memcpy(rec + SBREC_POS, pos, sizeof pos);
+  }
+  return 0;
+}
+
+/* The hand lets go without placing: what was lifted goes back into its own slots, byte for byte. Harmless when the
+ * hand is empty. */
+static void decor_put_back(void) {
+  MapViewState* v = &s_mv;
+  if (!v->held_id) return;
+  uint8_t* rec = decor_rec_of(v->held_base);
+  if (rec)
+    for (int i = 0; i < SBP_SLOTS; i++)
+      if (v->held_ids[i]) { rec[SBREC_IDS + i] = v->held_ids[i]; rec[SBREC_POS + i] = v->held_pos[i]; }
+  v->held_id = 0;
+}
+
+/* Draw the room again from the record. If the map cannot be drawn the view ends, with nothing left in the hand. */
+static void decor_repaint(void) {
+  MapViewState* v = &s_mv;
+  if (!map_switch(v->group, v->num, v->cx, v->cy)) { decor_put_back(); v->fatal = true; }
+}
+
+static void decor_changed(void) {
+  s_mv.decor_dirty = true;
+  s_mv.decor_slots |= 1u << s_mv.held_base;
+}
+
+static void decor_drop(void) {
+  MapViewState* v = &s_mv;
+  if (decor_fit(true)) { snd_deny(); v->hud_dirty = true; return; }   /* the HUD keeps the reason */
+  decor_changed();
+  v->held_id = 0;
+  snd_ok();
+  decor_repaint();
+}
+
+/* B: a moved one returns to where it stood; a new one just leaves the hand. */
+static void decor_cancel(void) {
+  snd_back();
+  decor_put_back();
+  decor_repaint();
+}
+
+/* SELECT: put it away. A moved one stays out of the record (with its dolls); a new one was never in it. */
+static void decor_stow(void) {
+  MapViewState* v = &s_mv;
+  if (v->held_new) { decor_cancel(); return; }
+  decor_changed();
+  v->held_id = 0;
+  snd_ok();
+  v->hud_dirty = true;
+}
+
+static void decor_pick_up(int slot) {
+  MapViewState* v = &s_mv;
+  uint8_t* rec = decor_rec_of(v->base_slot);
+  uint8_t* ids = rec + SBREC_IDS;
+  uint8_t* pos = rec + SBREC_POS;
+  const uint16_t mask = (uint16_t)((1u << slot) | sbp_dolls_on(ids, pos, slot));
+  for (int i = 0; i < SBP_SLOTS; i++) {
+    v->held_ids[i] = ((mask >> i) & 1u) ? ids[i] : 0;
+    v->held_pos[i] = ((mask >> i) & 1u) ? pos[i] : 0;
+  }
+  v->held_id = ids[slot];
+  v->held_x = (int8_t)(pos[slot] >> 4);
+  v->held_y = (int8_t)(pos[slot] & 15);
+  v->held_base = v->base_slot;
+  v->held_new = false;
+  sbp_remove(ids, pos, mask);
+  snd_ok();
+  decor_repaint();
+}
+
+/* The picker (Mode 3), then back to the room with the choice in the hand. */
+static void decor_choose(void) {
+  MapViewState* v = &s_mv;
+  mgfx_exit();
+  const int id = decor_pick(v->sb1, v->game, v->rc, v->base_slot != 0);
+  mgfx_enter();
+  rmbl_pause(); sprites_rearm(); rmbl_resume();
+  s_flush_keys();
+  if (!map_switch(v->group, v->num, v->cx, v->cy)) { v->fatal = true; return; }
+  if (!id) return;
+  memset(v->held_ids, 0, sizeof v->held_ids);
+  memset(v->held_pos, 0, sizeof v->held_pos);
+  v->held_id = (uint8_t)id;
+  v->held_base = v->base_slot;
+  v->held_new = true;
+}
+
+/* A on a tile of a base room with nothing in either hand: pick up what is there, else choose a new one. */
+static void __attribute__((noinline)) decor_a(void) {
+  MapViewState* v = &s_mv;
+  if (!app_can_edit()) {
+    map_dialog(PDNA_SBD_RO_TITLE, app_readonly_why(), PDNA_SBD_RO_L2, "A ok", KEY_A | KEY_B);
+    dialog_done();
+    return;
+  }
+  const uint8_t* rec = decor_rec_of(v->base_slot);
+  if (!rec) {
+    map_dialog(PDNA_SBD_DLG_TITLE, PDNA_SBD_WHICH_L1, PDNA_SBD_WHICH_L2, "A ok", KEY_A | KEY_B);
+    dialog_done();
+    return;
+  }
+  const int slot = sbp_at(rec + SBREC_IDS, rec + SBREC_POS, v->cx, v->cy);
+  if (slot >= 0) { decor_pick_up(slot); return; }
+  int used = 0;
+  for (int i = 0; i < SBP_SLOTS; i++) used += rec[SBREC_IDS + i] != 0;
+  if (used >= SBP_SLOTS) {
+    map_dialog(PDNA_SBD_DLG_TITLE, PDNA_SBD_FULL16, 0, "A ok", KEY_A | KEY_B);
+    dialog_done();
+    return;
+  }
+  decor_choose();
+}
+
+/* The HUD's copy of a decoration's name: the ROM is read only when the id changes. */
+static const char* decor_hud_name(uint8_t id) {
+  MapViewState* v = &s_mv;
+  if (v->hov_id != id) {
+    rmbl_pause(); decor_name(v->rc, id, v->hov_name); rmbl_resume();
+    v->hov_id = id;
+  }
+  return v->hov_name;
 }
 
 /* Ask, then write. Returns true if the placement was committed.
@@ -1821,6 +2055,10 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       if (down & KEY_DOWN)  dy =  sstep;
     }
 
+    if (v->held_id) {                  /* a held decoration cannot leave the room */
+      if ((unsigned)(v->cx + dx) >= (unsigned)v->lay.width)  dx = 0;
+      if ((unsigned)(v->cy + dy) >= (unsigned)v->lay.height) dy = 0;
+    }
     if ((dx || dy) && in_region) {
       /* On the region map the D-pad moves the GAME'S OWN cursor between sections, one
        * cell at a time. mr_region_tick does the gliding (full view) or the background
@@ -1879,6 +2117,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
 
     /* L zooms OUT, R zooms IN (Guy's preference — the reverse felt backwards). */
     int zdir = (key_hit(KEY_L) ? 1 : 0) - (key_hit(KEY_R) ? 1 : 0);
+    if (zdir && v->held_id) { snd_deny(); zdir = 0; }
 
     /* L on the region map = the game's own "SWITCH MAP" button. On FRLG the region map has
      * four views (Kanto + three Sevii groups) that the retail game switches between rather
@@ -2016,8 +2255,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
     }
 
 
-    /* START: enter the warp under the cursor. */
-    if (key_hit(KEY_START) && !in_region) {
+    /* START: enter the warp under the cursor. Nothing while a decoration is in the hand. */
+    if (key_hit(KEY_START) && v->held_id) snd_deny();
+    if (key_hit(KEY_START) && !in_region && !v->held_id) {
       const SbEnt* se = sb_entrance_at(v->cx, v->cy);
       const RomWarp* w = warp_at(v->cx, v->cy);
       const RomObjectEvent* soe = moam_npc_at(v->cx, v->cy);
@@ -2131,7 +2371,8 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
 
     /* SELECT: jump between the character's tile and wherever we last scrolled to. */
     if (key_hit(KEY_SELECT)) {
-      if (v->at_home && !v->have_away) snd_deny();
+      if (v->held_id) decor_stow();
+      else if (v->at_home && !v->have_away) snd_deny();
       else map_select_swap();
       if (v->fatal) break;
     }
@@ -2155,6 +2396,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
           rmbl_fire(RCUE_EDIT);
         }
         v->hud_dirty = true;
+      } else if (v->held_id) {
+        decor_drop();
+        if (v->fatal) break;
       } else if (v->group == v->home_group && v->num == v->home_num &&
                  v->cx == v->home_x && v->cy == v->home_y) {
         v->carrying = true;
@@ -2163,6 +2407,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         snd_ok();
         rmbl_fire(RCUE_SCROLL);
         v->hud_dirty = true;
+      } else if (v->in_base && v->sb1 && sbmap_supported((int)v->game)) {
+        decor_a();                       /* B566 S2b */
+        if (v->fatal) break;
       } else {
         /* Deny with a reason rather than silently: from across a route it is not obvious
          * that A is context-sensitive. SELECT jumps back to the character. */
@@ -2207,11 +2454,19 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
        * lookup the map keeps (it is only a metatile behaviour) and dive is offered from every
        * tile, so orange there would be orange everywhere. Once per HUD recompute = once per
        * cursor move (hud_dirty is set on every move/carry/zoom/map switch), never per frame. */
+      /* B566 S2b: what the hand holds or hovers over, in a base whose record is known. */
+      const uint8_t* drec = 0;
+      const char* dfit = 0;
+      int dslot = -1;
       if (v->zoom <= MGFX_ZOOM_TILE_MAX) {
+        if (v->in_base && !v->carrying) drec = decor_rec_of(v->base_slot);
+        if (v->held_id) dfit = decor_fit(false);
+        else if (drec) dslot = sbp_at(drec + SBREC_IDS, drec + SBREC_POS, v->cx, v->cy);
         uint16_t hvf = 0;
         moam_hover(!v->carrying &&
-                   (warp_at(v->cx, v->cy) || sb_entrance_at(v->cx, v->cy) ||
-                    moam_npc_at(v->cx, v->cy) != 0 || moam_marker_at(v->cx, v->cy, &hvf)));
+                   (v->held_id ? !dfit :
+                    (dslot >= 0 || warp_at(v->cx, v->cy) || sb_entrance_at(v->cx, v->cy) ||
+                     moam_npc_at(v->cx, v->cy) != 0 || moam_marker_at(v->cx, v->cy, &hvf))));
       }
       if (v->zoom > MGFX_ZOOM_TILE_MAX) {
         /* On the region map the cursor and the tile data mean nothing; what is useful is
@@ -2235,6 +2490,17 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         v->hud_dirty = false;
         /* Fall through rather than `continue`: the B check lives below, and skipping it
          * swallowed a B pressed on the exact frame a zoom change dirtied the HUD. */
+        goto hud_done;
+      }
+      if (drec && (v->held_id || dslot >= 0)) {
+        const uint8_t id = v->held_id ? v->held_id : drec[SBREC_IDS + dslot];
+        tte_set_pos(4, 132); tte_write(decor_hud_name(id));
+        tte_set_pos(4, 141);
+        if (v->held_id) tte_write(dfit ? dfit : PDNA_SBD_HUD_FITS);
+        else if (app_can_edit()) tte_write(PDNA_SBD_HUD_MOVE);
+        tte_set_pos(4, 150);
+        tte_write(v->held_id ? PDNA_SBD_HOLD_FOOT : "A grab  L/R zoom  SEL jump  B");
+        v->hud_dirty = false;
         goto hud_done;
       }
       const SbEnt* se = sb_entrance_at(v->cx, v->cy);
@@ -2288,6 +2554,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
                         : dive_conn(ROM_CONN_EMERGE, &hg, &hn) ? "START surface"
                         : v->ml_buf                          ? PDNA_ML_HUD_START
                         : "";
+        if (drec && app_can_edit()) act = PDNA_SBD_HUD_ADD;          /* B566 S2b: what A does here */
         siprintf(l, "t%-4u c%u e%-2u %s", ROM_CELL_METATILE(cell),
                  ROM_CELL_COLLISION(cell), ROM_CELL_ELEVATION(cell), act);
         tte_set_pos(4, 141); tte_write(l);
@@ -2299,6 +2566,11 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
 hud_done:
 
     if (key_hit(KEY_B)) {
+      if (v->held_id) {                  /* B566 S2b: the hand first, then leaving the base */
+        decor_cancel();
+        if (v->fatal) break;
+        continue;
+      }
       if (!v->carrying && v->in_base && v->ret_ok) {
         /* Back out of a secret base to the door we came in through. There is deliberately
          * no general map stack, and the interior has no usable exit warp, so this is a
@@ -2325,6 +2597,7 @@ hud_done:
     }
   }
 
+  decor_put_back();                                     /* B566 S2b: every way out leaves nothing in the hand */
   moam_shutdown();
   mgfx_exit();
   moam_set_marker_pool(0);                              /* P450-S8: the pool is the borrow's; map_oam lets go before it goes back */

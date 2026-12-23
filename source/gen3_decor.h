@@ -46,7 +46,8 @@ bool    dc_remove(uint8_t* sb1, PkGame g, int cat, int i);
 int     dc_placed_list(const uint8_t* sb1, PkGame g, uint8_t out[DC_PLACED_MAX]);
 /* Count of non-zero placed bytes outside 1..120 (skipped by the list and by put-away, never modified). */
 int     dc_placed_bad(const uint8_t* sb1, PkGame g);
-/* Clears the placed_idx-th entry of dc_placed_list and its position byte. Inventory unchanged. */
+/* Clears the placed_idx-th entry of dc_placed_list and its position byte; a desk, mat or brick also takes the dolls
+ * standing on it (as the game does). Inventory unchanged. */
 bool    dc_put_away(uint8_t* sb1, PkGame g, int placed_idx);
 
 #endif
