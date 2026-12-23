@@ -2215,13 +2215,16 @@ static void __attribute__((noinline)) save_torn_notice(void) {
  * save dropped a deletion the card already depended on (a second copy stayed in the Bank) and undid its transfer record.
  * A deletion that fails stays queued: the exit flush retries and reports it. */
 static bool s_settle_missed;              /* 1 B .bss: this save could not promote; app_xfer_save_now says so */
+static bool s_xd_landed;                  /* the pending transfer's save is on the card: "no" at exit must not undo it */
+static uint8_t s_settle_kept;             /* deletions the settle could not do (app_xfer_save_now reports, no second try) */
 static void __attribute__((noinline)) app_save_settle(void) {
   if (app_xfer_pending()) {
     const bool ok = app_xfer_promote();
     s_settle_missed = !ok;
     log_line(ok ? "xfer: after save: entry promoted" : "xfer: after save: promotion FAILED (entry stays pending if it can be retried)");
   }
-  (void)pdna_bank_flush_deletions();
+  s_xd_landed = app_xfer_pending();
+  s_settle_kept = (uint8_t)pdna_bank_flush_deletions();
 }
 
 static __attribute__((noinline)) bool app_save_finalize(void);   /* only app_save_and_settle calls it */
@@ -2552,6 +2555,7 @@ void app_xfer_pending_set(uint64_t key, unsigned chunk, int idx) {
   g_xd_chunk = (uint8_t)chunk;
   g_xd_idx = (int16_t)idx;
   g_xd_g3home = false;
+  s_xd_landed = false;
 }
 
 /* #284: called right after app_xfer_pending_set() by the G3_HOME restore only. */
@@ -2619,7 +2623,7 @@ bool app_xfer_save_now(void) {
     bool had_pending = app_xfer_pending();
     bool promoted = !had_pending || app_xfer_promote();  /* decision 9: the PC is now verified on disk */
     if (!had_pending && s_settle_missed) promoted = false;  /* B567: the save's own settle could not (entry changed on the card) */
-    int kept = pdna_bank_flush_deletions();
+    const int kept = s_settle_kept;    /* B567: the settle already tried them; a second try would show the same failure twice */
     if (kept) {
       app_flushfail_msg(kept);
     }
@@ -11434,9 +11438,11 @@ static void flush_on_exit(void) {
     const bool may_hold = false;
 #endif
     app_discard_staged();                                /* revert PC moves + drop staged Day-Care (disk untouched) */
-    if (may_hold) app_xfer_pending_drop();               /* the converted Pokemon may be on the card: its way back stays in the ledger */
+    if (s_xd_landed) (void)app_xfer_promote();           /* B567: an earlier save landed it: claim, never undo */
+    else if (may_hold) app_xfer_pending_drop();          /* the converted Pokemon may be on the card: its way back stays in the ledger */
     else app_xfer_pending_undo();                        /* decision 9: the transfer never happened */
-    pdna_bank_clear_deletions();                         /* move cancelled -> keep the Bank originals */
+    pdna_bank_cancel_deletions();                        /* move cancelled -> keep the Bank originals... */
+    (void)pdna_bank_flush_deletions();                   /* ...but not those a landed save still owes */
   }
 }
 

@@ -49,6 +49,7 @@ int  pdna_bank_flush_deletions(void);   /* apply pending deletions (call AFTER t
                                           * BACKLOG #150 S150-8 decision 10: returns the count still
                                           * queued after a failed box_save() (0 = all flushed) */
 void pdna_bank_clear_deletions(void);   /* drop pending deletions (discard / fresh save) */
+void pdna_bank_cancel_deletions(void);  /* B567: drop only those no landed save owes (the "no" at exit) */
 bool pdna_bank_has_deletions(void);     /* any Bank->PC deletion queued (a transfer this save finishes) */
 
 /* BACKLOG #163: true while `box` is the one box_save() most recently refused to write --

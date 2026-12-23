@@ -90,8 +90,9 @@ pin("hide_pending also blanks g_bank_gbdel slots", bank,
     lambda t: "g[g_bank_gbdel.e[i].slot].species = 0;" in body(t, "pdna_bank_hide_pending"),
     lambda t: t.replace("g[g_bank_gbdel.e[i].slot].species = 0;", ";", 1))
 pin("a save switch (clear_deletions) leaves g_bank_gbdel alone", bank,
-    lambda t: "gbdel" not in body(t, "pdna_bank_clear_deletions") and "g_bank_ndel = 0" in body(t, "pdna_bank_clear_deletions"),
-    lambda t: t.replace("void pdna_bank_clear_deletions(void) { g_bank_ndel = 0; }", "void pdna_bank_clear_deletions(void) { g_bank_ndel = 0; g_bank_gbdel.n = 0; }", 1))
+    lambda t: "gbdel" not in body(t, "pdna_bank_clear_deletions") and "g_bank_ndel = g_bank_nlanded = 0" in body(t, "pdna_bank_clear_deletions")
+    and "gbdel" not in body(t, "pdna_bank_cancel_deletions"),
+    lambda t: t.replace("void pdna_bank_clear_deletions(void) { g_bank_ndel = g_bank_nlanded = 0; }", "void pdna_bank_clear_deletions(void) { g_bank_ndel = g_bank_nlanded = 0; g_bank_gbdel.n = 0; }", 1))
 pin("gbdrop_clear records the entry and writes gbdrop.pnd, in that order", bank,
     lambda t: 0 <= body(t, "pdna_bank_gbdrop_clear").find("bgd_add(&g_bank_gbdel") < body(t, "pdna_bank_gbdrop_clear").find("gbdel_persist()"),
     lambda t: t.replace("  if (gbdel_persist()) return PDNA_GBDROP_PENDING;", "  if (1) return PDNA_GBDROP_PENDING;", 1))

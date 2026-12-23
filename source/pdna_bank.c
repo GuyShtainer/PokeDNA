@@ -659,10 +659,11 @@ static bool box_save_or_keep_dirty(void) {
 typedef struct { uint8_t box, slot; uint8_t id[BANK_DEL_IDLEN]; } BankDel;
 static BankDel g_bank_del[BANK_DEL_MAX];   /* 640 B -> plain BSS (keeps EWRAM free for the save image) */
 static int g_bank_ndel = 0;
+static int g_bank_nlanded = 0;             /* B567: the first n queued deletions belong to a save already on the card */
 
 bool pdna_bank_defer_full(void) { return g_bank_ndel >= BANK_DEL_MAX; }   /* callers refuse the move when full */
 bool pdna_bank_defer_room(int n) { return n >= 0 && g_bank_ndel + n <= BANK_DEL_MAX; }   /* room for a whole chunk? */
-void pdna_bank_defer_pop(int n) { g_bank_ndel -= n; if (g_bank_ndel < 0) g_bank_ndel = 0; }   /* undo the last n queued deletions */
+void pdna_bank_defer_pop(int n) { g_bank_ndel -= n; if (g_bank_ndel < 0) g_bank_ndel = 0; if (g_bank_nlanded > g_bank_ndel) g_bank_nlanded = g_bank_ndel; }   /* undo the last n queued deletions */
 void pdna_bank_defer_delete(int box, int slot, const uint8_t* rec80) {
   if (box < 0 || box >= BANK_BOXES || slot < 0 || slot >= BOX_RECS || g_bank_ndel >= BANK_DEL_MAX) return;
   g_bank_del[g_bank_ndel].box = (uint8_t)box; g_bank_del[g_bank_ndel].slot = (uint8_t)slot;
@@ -670,7 +671,8 @@ void pdna_bank_defer_delete(int box, int slot, const uint8_t* rec80) {
   else       memset(g_bank_del[g_bank_ndel].id, 0, BANK_DEL_IDLEN);   /* no record => never matches => never deletes */
   g_bank_ndel++;
 }
-void pdna_bank_clear_deletions(void) { g_bank_ndel = 0; }
+void pdna_bank_clear_deletions(void) { g_bank_ndel = g_bank_nlanded = 0; }
+void pdna_bank_cancel_deletions(void) { g_bank_ndel = g_bank_nlanded; }   /* B567: "no" keeps what a landed save still owes */
 bool pdna_bank_has_deletions(void) { return g_bank_ndel > 0; }   /* #442: a Bank->PC move awaits this save */
 
 /* Is this bank slot's mon pending a deferred Bank->PC deletion? It still PHYSICALLY occupies the box
@@ -816,8 +818,11 @@ int pdna_bank_flush_deletions(void) {
       kept++;
     }
   }
-  g_bank_ndel = kept;
-  if (was >= 0 && g_loaded != was && !g_dirty) (void)box_load(was);
+  g_bank_ndel = g_bank_nlanded = kept;   /* a flush only runs after a landed save: what it keeps is still owed */
+  if (was >= 0 && g_loaded != was && !g_dirty) {
+    (void)box_load(was);
+    if (g_box_unread) g_loaded = -1;   /* B567: the next records() reads it again; never leave an open screen on an empty box */
+  }
   return kept;
 }
 

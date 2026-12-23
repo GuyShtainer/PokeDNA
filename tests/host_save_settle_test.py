@@ -38,7 +38,8 @@ def main():
     parts = []
     if re.search(r"^static void[^;{}=\n]*\bapp_save_settle\(void\)\s*\{", main_src, re.M):
         parts.append("static void app_save_settle(void);")
-    parts += [cut(bank_src, "pdna_bank_flush_deletions")]
+    parts += [cut(bank_src, n) for n in ("pdna_bank_defer_pop", "pdna_bank_defer_delete", "pdna_bank_clear_deletions",
+                                        "pdna_bank_cancel_deletions", "pdna_bank_has_deletions", "pdna_bank_flush_deletions")]
     parts += ["static bool app_save_finalize(void);", "static bool app_commit_block(int, int, uint8_t*);"]
     parts += [cut(main_src, n) for n in MAIN_FUNCTIONS]
     if parts[0].startswith("static void app_save_settle"):
