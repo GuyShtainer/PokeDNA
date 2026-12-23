@@ -136,7 +136,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     out.append(("P1a (#320) party_place_held's ADD arm opens the \"Party add\" scope exactly once, guarded by the no-origin test (orig_slot < 0 && !orig_bank)",
                 pb.count('app_step_begin("Party add")') == 1 and bool(re.search(r'landing\s*=\s*\(orig_slot < 0 && !orig_bank\)', pb)) and bool(re.search(r'if \(landing\) app_step_begin\("Party add"\)', pb))))
     out.append(("P1b ... the scope opens BEFORE the dex registration and the SB1 staging (a new species' dex step must not eat the name) and closes AFTER them",
-                bool(add) and before(add, 'app_step_begin("Party add")', "app_register_dex_deferred(p100, true)") and before(add, "app_stage_sb1()", "app_step_end()")))
+                bool(add) and before(add, 'app_step_begin("Party add")', "app_register_dex_deferred(p100, true)") and before(add, "app_stage_sb1()", "app_step_end()") and before(add, "app_stage_sb1()", "if (landing) app_step_end();")))
     out.append(("P1c ... the scope opens after the last refusal of the ADD arm (party_append) and never in the SWAP arm",
                 bool(add) and before(add, "party_append(", 'app_step_begin("Party add")') and 'Party add' not in pb[pb.find("SWAP with party"):]))
     out.append(("P2a (#320) jrn_app: only a plain step named \"Party add\" is a party landing; ja_group_at picks the signature by name",

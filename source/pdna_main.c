@@ -2224,6 +2224,7 @@ static void __attribute__((noinline)) app_save_settle(void) {
   (void)pdna_bank_flush_deletions();
 }
 
+static __attribute__((noinline)) bool app_save_finalize(void);   /* only app_save_and_settle calls it */
 static bool app_save_finalize(void) {
   /* Review fix F7 (defence in depth, BACKLOG #54): app_save_finalize() is the single
    * funnel every Gen-3 whole-file write passes through (app_commit_all/app_commit_sb1/
@@ -2292,7 +2293,6 @@ static bool app_save_finalize(void) {
   msg_wait("SAVED", UI_OK, "Flash written + verified.", "No backup in this build.");
   imgf_clear(&g_img);          /* same bookkeeping as the SD path: a full write flushes everything staged */
   app_journal_after_save();
-  app_save_settle();
   return true;
 #else
   /* #353: write exactly what view_save loaded. The loader admits G3_SLOT_BYTES <= sz <= G3_SAVE_FILE_SIZE (a 64 KiB dump has
@@ -2404,9 +2404,16 @@ static bool app_save_finalize(void) {
            bak[0] ? "Original backed up first." : "A second copy is kept too.");   /* no .bak when backups are off */
   imgf_clear(&g_img);                               /* a full write flushes every staged edit (Day-Care, dex, folded PC) */
   app_journal_after_save();
-  app_save_settle();
   return true;
 #endif /* PDNA_DELTA */
+}
+
+/* B567: every whole-file write goes through here: the write, then what waited for it. A wrapper, not a call at the end of
+ * app_save_finalize, so that the writer's 408-byte frame is not under the settle chain (the party strip's stack need). */
+static bool app_save_and_settle(void) {
+  if (!app_save_finalize()) return false;
+  app_save_settle();
+  return true;
 }
 
 /* Persist `block` (sections [lo..hi]) into the in-RAM image, then finalize. The
@@ -2414,7 +2421,7 @@ static bool app_save_finalize(void) {
 static bool app_commit_block(int sect_lo, int sect_hi, uint8_t* block) {
   if (app_partial_refuse()) return false;           /* D10/9.2: sb1/sb2/pc all route here */
   app_stage_sections(sect_lo, sect_hi, block);
-  return app_save_finalize();
+  return app_save_and_settle();
 }
 
 /* Commit EVERYTHING — SaveBlock2 (sec 0) + SaveBlock1 (sec 1..4) + PC storage
@@ -2447,7 +2454,7 @@ static bool app_commit_all(void) {
   app_stage_sections(1, 4, g_sb1);
   app_stage_sections(G3_SID_PKMN_STORAGE_START, G3_SID_PKMN_STORAGE_END, g_pc);
   imgf_pc_folded(&g_img);              /* g_pc is now in g_save; the write below persists it */
-  return app_save_finalize();
+  return app_save_and_settle();
 }
 
 /* Commit the trainer block (SaveBlock2 = section 0) / the money block (SaveBlock1
@@ -2460,7 +2467,7 @@ bool app_commit_sb12(void) {
   if (app_partial_refuse()) return false;           /* D10/9.2 */
   app_stage_sections(0, 0, g_sb2);
   app_stage_sections(1, 4, g_sb1);
-  return app_save_finalize();
+  return app_save_and_settle();
 }
 
 /* #234 s2 -- HELD commits (design D1): the editor screens' "Save X?" prompts are gone; their commit STAGES one
@@ -5347,13 +5354,15 @@ static bool party_place_held(const uint8_t* held80, int target, int orig_box, in
      * last half; that step is named "Party add", so jrn_app's pair walk can pair it with the Swap whose replaced bytes it carries. Only this
      * tail gives the name. */
     bool landing = (orig_slot < 0 && !orig_bank);
-    app_step_begin(landing ? "Party add" : "To party");
+    if (!landing) app_step_begin("To party");
     if (orig_slot >= 0) {
       if (orig_bank) app_bank_defer_delete(orig_box, orig_slot, src_id80 ? src_id80 : held80);
       else           memset(pk_box_slot(g_pc, orig_box, orig_slot), 0, 80);
     }
+    if (landing) app_step_begin("Party add");
     app_mark_pc_dirty(); app_register_dex_deferred(p100, true); app_stage_sb1();
-    app_step_end();
+    if (landing) app_step_end();
+    if (!landing) app_step_end();
     snd_ok(); return true;
   }
   /* SWAP with party[target]: the party mon takes the held mon's PC origin */
