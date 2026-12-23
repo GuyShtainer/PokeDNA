@@ -4977,7 +4977,9 @@ out:
  * (hardware-testing-protocol; the emulator cannot prove a stack-overflow refusal is
  * correct on real silicon, only that the code path the refusal message takes is
  * reachable and renders). */
-#define PDNA_PARTY_STRIP_NEED 8216   /* 8,208 -> 8,216, 2026-12-22 (B559 on main db983279): the merged artless build measures 8,216 (+8 B) under this gate.
+#define PDNA_PARTY_STRIP_NEED 8224   /* 8,216 -> 8,224, 2026-12-23 (B567-F3 f3-10): app_commit_with_dex is held out of line (one indirect commit() site,
+                                     * see stack_edges.txt) and its 8 B frame sits on the chain app_paste_gb_merge -> app_commit_with_dex -> app_commit_all;
+                                     * artless measured 8,224 (--root pcp_open_party_strip_inner). Before: 8,208 -> 8,216, 2026-12-22 (B559 on main db983279): the merged artless build measures 8,216 (+8 B) under this gate.
                                      * RE-DERIVED 2026-12-03 (B490a, the history ring made at the first recorded step): the funnel's first flush now
                                      * fills the ring, so a NEW #1 chain runs under the party strip -- ... -> stage_now -> rec_step -> jrnapp_fill_flush ->
                                      * ja_prepare -> jrn_prepare -> jrn_prepare_first -> seg_activate -> seg_zero -> jfs_zero (1,656: FIL + two 512 B blocks)

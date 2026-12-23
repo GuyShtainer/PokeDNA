@@ -2095,7 +2095,7 @@ gated gbscr_open_inner need=6088 from=rom_gbui.h:PDNA_GB_UI_NEED gate=gbscr_open
 # jrn_prepare_first -> seg_activate -> seg_zero -> jfs_zero 1,656 B -> f_open), a new
 # #1 chain of 8,144 B (artless). New need = 8,144 + 64 ISR = 8,208 -- see
 # PDNA_PARTY_STRIP_NEED's own comment (deepest entry into the gate 3,152 B).
-gated pcp_open_party_strip_inner need=8216 from=pdna_box.c:PDNA_PARTY_STRIP_NEED gate=pcp_open_party_strip via=pcp_open_party_strip
+gated pcp_open_party_strip_inner need=8224 from=pdna_box.c:PDNA_PARTY_STRIP_NEED gate=pcp_open_party_strip via=pcp_open_party_strip
 
 # BACKLOG #179 A3 review D14 (informational, 2026-09-23): the delta variant's own
 # deepest-chain figure reported by the gate (e.g. "STACK ok: deepest N of 15,024
