@@ -3725,6 +3725,21 @@ int main(void) {
     chkv("P471 GIVE_FOOT is 20 glyphs = 160 px sys8", (int)strlen(PDNA_P471_GIVE_FOOT) * SYS8_W, 160);
   }
 
+  /* B566 S2b: the map's placement words (8-px HUD font at x=4: 29 glyphs; dialog lines at x=8) and the picker. */
+  {
+    static const char* const H[] = { PDNA_SBD_HUD_ADD, PDNA_SBD_HUD_MOVE, PDNA_SBD_HUD_FITS, PDNA_SBD_HOLD_FOOT,
+      PDNA_SBD_OFF_ROOM, PDNA_SBD_NOT_FLOOR, PDNA_SBD_NEED_WALL, PDNA_SBD_NEED_HOLDER, PDNA_SBD_TRAINER, PDNA_SBD_PC,
+      PDNA_SBD_ME, PDNA_SBD_TAKEN, PDNA_SBD_DOLLS_FULL, PDNA_SBD_DOLLS_FIT, PDNA_SBD_FULL16 };
+    static const char* const D[] = { PDNA_SBD_DLG_TITLE, PDNA_SBD_WHICH_L1, PDNA_SBD_WHICH_L2, PDNA_SBD_FULL16,
+      PDNA_SBD_RO_TITLE, PDNA_SBD_RO_L2 };
+    for (size_t i = 0; i < sizeof H / sizeof H[0]; i++) T(H[i], 4);
+    for (size_t i = 0; i < sizeof D / sizeof D[0]; i++) T(D[i], 8);
+    chkv("B566 S2b HUD words <= 28 glyphs (the hold footer too)", (int)strlen(PDNA_SBD_HOLD_FOOT) <= 28 &&
+         (int)strlen(PDNA_SBD_NEED_HOLDER) <= 28 && (int)strlen(PDNA_SBD_DOLLS_FULL) <= 28, 1);
+    PF(PDNA_SBD_PICK_TITLE, 28, 184);  PF(PDNA_SBD_PICK_CATFOOT, 28, 184);  PF(PDNA_SBD_PICK_FOOT, 28, 184);
+    PF(PDNA_SBD_NOFREE, 28, 184);      PF(PDNA_SBD_AWAY_DOLLS, 28, 184);
+  }
+
   /* B542b: the Gen-1 map game prompt (msg_wait bodies 184 px; info page rows are sys8 ui_text at x 4 within 240 px) */
   PF(PDNA_GB1GAME_HOW1_L1, 28, 184);  PF(PDNA_GB1GAME_HOW1_L2, 28, 184);
   PF(PDNA_GB1GAME_HOW2_L1, 28, 184);  PF(PDNA_GB1GAME_HOW2_L2, 28, 184);

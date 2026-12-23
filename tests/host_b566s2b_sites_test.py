@@ -10,6 +10,12 @@ of the real source on every run:
   F2  the door's record is used only on that record's own room, else the save's var
   F3  outside group 25 no base identity survives; base_slot starts at -1 on every load
   F4  the list panel and the full lists put the base identity back before they return to where they started
+  S1  moved decorations are staged with or without switches; a refusal re-reads SaveBlock1
+  S2  the save standing in the edited base: the room draws again, same-tile landing, warp restored on refusal
+  S3  the hand is emptied on every way out, and a failed repaint puts the decoration back before ending the view
+  S4  while holding: B returns first, SELECT stows, START and L/R do nothing, the cursor stays in the room
+  S5  A order (hand, character, base); read-only is asked before anything is lifted; a drop writes only if it fits
+  S6  a friend's base offers every id; Put away says when the dolls went too
 """
 from __future__ import annotations
 
@@ -75,6 +81,60 @@ def f4(t):
             and before(full, "v->base_id = bid;", "map_switch(og, on, ox, oy)"))
 
 
+def s1(t):
+    b = body(t["pdna_map.c"], "map_flags_stage")
+    return ("if (!flags && !v->decor_dirty) return;" in b
+            and 'if (!v->decor_dirty) ok = v->sb1 && app_hold_sb1("Map flags");' in b
+            and 'decor_stage(flags ? "Map changes" : "Base decor")' in b
+            and "if (!ok && v->decor_dirty) app_sb1_reload();" in b
+            and before(b, "app_sb1_reload();", "v->decor_dirty = false;")
+            and "gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);" in body(t["pdna_main.c"], "app_sb1_reload"))
+
+
+def s2(t):
+    b = body(t["pdna_map.c"], "decor_stage")
+    return (before(b, "sb_me_in(", "sb_redraw_on_load(v->sb1, v->game);")
+            and before(b, "sb_redraw_on_load(v->sb1, v->game);", "sb_landing(")
+            and before(b, "g3warp_snapshot(", "g3warp_apply(")
+            and "if (g3warp_apply(v->sb1, v->sb2, v->game, &w) && app_hold_sb12(name)) return true;" in b
+            and before(b, "app_hold_sb12(name)", "g3warp_restore(v->sb1, v->sb2, snap);"))
+
+
+def s3(t):
+    b = body(t["pdna_map.c"], "map_view")
+    return (before(b, "decor_put_back();", "moam_shutdown();\n  mgfx_exit();")
+            and before(b, "decor_put_back();", "map_flags_stage();")
+            and "{ decor_put_back(); v->fatal = true; }" in body(t["pdna_map.c"], "decor_repaint"))
+
+
+def s4(t):
+    b = body(t["pdna_map.c"], "map_view")
+    return (before(b, "if (key_hit(KEY_B)) {", "decor_cancel();") and before(b, "decor_cancel();", "v->in_base && v->ret_ok")
+            and "if (v->held_id) decor_stow();" in b and "else map_select_swap();" in b
+            and "if (key_hit(KEY_START) && !in_region && !v->held_id) {" in b
+            and "if (zdir && v->held_id) { snd_deny(); zdir = 0; }" in b
+            and "if ((unsigned)(v->cx + dx) >= (unsigned)v->lay.width)  dx = 0;" in b
+            and "if ((unsigned)(v->cy + dy) >= (unsigned)v->lay.height) dy = 0;" in b)
+
+
+def s5(t):
+    b = body(t["pdna_map.c"], "map_view")
+    a = body(t["pdna_map.c"], "decor_a")
+    d = body(t["pdna_map.c"], "decor_drop")
+    fit = body(t["pdna_map.c"], "decor_fit")
+    return (before(b, "} else if (v->held_id) {", "v->cx == v->home_x && v->cy == v->home_y) {\n        v->carrying = true;")
+            and before(a, "!app_can_edit()", "decor_pick_up(slot)")
+            and before(d, "if (decor_fit(true)) {", "decor_changed();")
+            and before(fit, "if (write) {", "memcpy(rec + SBREC_IDS, ids, sizeof ids);")
+            and fit.count("rec + SBREC_IDS, ids") == 1)
+
+
+def s6(t):
+    return ("decor_pick(v->sb1, v->game, v->rc, v->base_slot != 0)" in body(t["pdna_map.c"], "decor_choose")
+            and "if (dc_placed_list(s->sb1, s->g, s->ids) < was - 1) d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);"
+            in t["pdna_decor.c"])
+
+
 def sub(file, old, new, nth=0):
     """A mutant: replace the nth occurrence of `old` in `file`; the run fails loudly if the anchor is gone."""
     def f(t):
@@ -90,7 +150,8 @@ def sub(file, old, new, nth=0):
 
 
 M = "pdna_map.c"
-PINS = (("F1", f1), ("F2", f2), ("F3", f3), ("F4", f4))
+PINS = (("F1", f1), ("F2", f2), ("F3", f3), ("F4", f4),
+        ("S1", s1), ("S2", s2), ("S3", s3), ("S4", s4), ("S5", s5), ("S6", s6))
 MUTANTS = [
     ("F1", f1, "swap line removed", sub(M, "v->base_id = to.base; ", "")),
     ("F1", f1, "home keeps the base", sub(M, "v->home_num, 0, 0, 0, false,", "v->home_num, here.base, 0, 0, false,")),
@@ -100,6 +161,20 @@ MUTANTS = [
     ("F3", f3, "stale slot", sub(M, "v->base_slot = -1;\n", "")),
     ("F4", f4, "panel B restore removed", sub(M, "    v->base_id = bid;\n    if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }\n  } else if", "    if (!map_switch(og, on, ox, oy)) { v->fatal = true; return; }\n  } else if")),
     ("F4", f4, "panel B ignores the lost base", sub(M, " || v->base_id != bid)", ")")),
+    ("S1", s1, "decorations staged only when flags set",
+     sub(M, "if (!flags && !v->decor_dirty) return;", "if (!flags) return;")),
+    ("S1", s1, "app_sb1_reload not called", sub(M, "if (!ok && v->decor_dirty) app_sb1_reload();", "")),
+    ("S2", s2, "no redraw", sub(M, "  sb_redraw_on_load(v->sb1, v->game);\n", "")),
+    ("S2", s2, "no warp restore", sub(M, "g3warp_restore(v->sb1, v->sb2, snap);", "")),
+    ("S3", s3, "exit keeps it in the hand", sub(M, "  decor_put_back();                                     ", "  ")),
+    ("S3", s3, "failed repaint loses it", sub(M, "{ decor_put_back(); v->fatal = true; }", "v->fatal = true;")),
+    ("S4", s4, "B leaves the base while holding", sub(M, "        decor_cancel();\n        if (v->fatal) break;", "")),
+    ("S4", s4, "START works while holding", sub(M, " && !v->held_id) {", ") {")),
+    ("S4", s4, "cursor leaves the room", sub(M, "      if ((unsigned)(v->cy + dy) >= (unsigned)v->lay.height) dy = 0;\n", "")),
+    ("S5", s5, "read-only picks up", sub(M, "  if (!app_can_edit()) {\n    map_dialog(PDNA_SBD_RO_TITLE", "  if (0) {\n    map_dialog(PDNA_SBD_RO_TITLE")),
+    ("S5", s5, "drop ignores the rules", sub(M, "if (decor_fit(true)) {", "if (0) {")),
+    ("S6", s6, "friend base counts like own", sub(M, "v->base_slot != 0);", "false);")),
+    ("S6", s6, "dolls put away silently", sub("pdna_decor.c", "d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);", ";")),
     ("F4", f4, "lists restore removed", sub(M, "    v->base_id = bid;\n    if (!jumped", "    if (!jumped")),
 ]
 
