@@ -329,6 +329,42 @@ static void row6_redraw(const Corpus* c) {
   CHECK(same(a, want), "FRLG: no byte changed");
 }
 
+/* All 13 maps with a base entrance, and their neighbours that have none. */
+static void row7_entrances(const Corpus* c) {
+  static const uint8_t maps[13] = { 25, 26, 28, 29, 30, 31, 33, 34, 35, 36, 38, 40, 42 };
+  static uint8_t sb1[G3_SAVEBLOCK1_BYTES], sb2[G3_SECTOR_DATA_SIZE];
+  int hit = 0;
+  for (int num = 0; num < 64; num++) {
+    bool is = false;
+    for (int i = 0; i < 13; i++) is = is || maps[i] == num;
+    stage(c, sb1, sb2, W_ELSE, false, 0, 36);
+    sb1[0x05] = (uint8_t)num;
+    G3Warp out;
+    SbLand got = sb_landing(sb1, sb2, c->g, 1, SB_GONE, &out);
+    CHECK(got == (is ? SB_LAND_SAME : SB_LAND_NONE), "g%d standing on 0.%d: %d", c->g, num, got);
+    stage(c, sb1, sb2, W_INSIDE, false, 0, num);
+    got = sb_landing(sb1, sb2, c->g, 1, SB_GONE, &out);
+    CHECK(got == (is ? SB_LAND_DOOR : SB_LAND_STUCK), "g%d way out 0.%d: %d", c->g, num, got);
+    if (is) hit++;
+  }
+  CHECK(hit == 13, "13 maps (%d)", hit);
+}
+
+/* Your own base (slot 0) does not count toward the ten kept, whatever its keep bits say. */
+static void row8_own_not_counted(void) {
+  static uint8_t a[G3_SAVEBLOCK1_BYTES];
+  memcpy(a, em.sb1, sizeof a);
+  for (int s = 0; s <= 11; s++) {
+    uint8_t* r = rec(a, em.off, s);
+    memset(r, 0, SB_RECORD);
+    r[0] = (uint8_t)(100 + s);
+    r[1] = (uint8_t)(s <= 9 ? 0x40 : 0);          /* slot 0 and slots 1..9 */
+  }
+  for (int s = 12; s < SB_COUNT; s++) memset(rec(a, em.off, s), 0, SB_RECORD);
+  CHECK(sb_set_registered(a, em.off, 10, true) == SB_REG_OK, "the tenth, with slot 0's bits set");
+  CHECK(sb_set_registered(a, em.off, 11, true) == SB_REG_FULL, "the eleventh is refused");
+}
+
 int main(int argc, char** argv) {
   parse_and_write();
   for (int i = 1; i < argc; i++) {
@@ -349,7 +385,10 @@ int main(int argc, char** argv) {
   row5_landing(&rs);
   row6_redraw(&em);
   row6_redraw(&rs);
+  row7_entrances(&em);
+  row7_entrances(&rs);
+  row8_own_not_counted();
   if (fails) { printf("%d FAILED\n", fails); return 1; }
-  printf("host_secretbase_test: OK (parse, write-back, rows 1-6 on Emerald + Ruby)\n");
+  printf("host_secretbase_test: OK (parse, write-back, rows 1-8 on Emerald + Ruby)\n");
   return 0;
 }
