@@ -2565,24 +2565,17 @@ static void draw_footer(const BoxSource* src, int box, bool undo, bool on_title,
   const char* f;
   if (give_live(src))      f = PDNA_P471_GIVE_FOOT;
   else if (s_tab_focus >= 0) f = tab_focus_footer(s_holding, pdna_box_carry_is_gb());
-  else if (moving)         f = "A drop  B cancel";
-  else if (s_item_held)    f = s_hand_active ? PDNA_P471_GIVE_FOOT : "A give  B put back";
-  /* A now renames directly and SELECT opens the box menu (Guy, BACKLOG #33) -- "L/R
-   * box  A name  SEL menu  DN" (27 chars) does not fit the footer's real budget (the
-   * fill/text only spans WP_W=162px at 8px/glyph => 20 columns, not the wider figure
-   * this line's own history assumed), so "box" and "DN" are dropped: L/R's box-switch
-   * meaning is this row's original, most-used function and is kept; DN (title -> grid)
-   * is a bare DOWN-press a player finds by exploring, same as the grid footer never
-   * spelling out that L/R does nothing there. */
+  else if (moving)         f = PDNA_BOX_FOOT_DROP;
+  else if (s_item_held)    f = s_hand_active ? PDNA_P471_GIVE_FOOT : PDNA_BOX_FOOT_PUTBACK;
+  /* A renames and SELECT opens the box menu (Guy, BACKLOG #33). */
   else if (on_title)       f = pdna_title_legend(title_a_ok(src, box), title_sel_ok(src, box));
-  else if (s_cur_mode == CM_MOVE) f = "MOVE A grab hold=set";
-  else if (s_cur_mode == CM_ITEM) f = "ITEM  A take  SEL B";
-  else if (undo) f = "A menu  SEL+L/R undo";   /* #234 s3: the short form (SEL+L undo, SEL+R redo) -- the strip is 20 columns */
-  else                     f = is_bank ? "A menu  SEL  L/R  B"
-                                       : "A menu  UP  SEL  B";
+  else if (s_cur_mode == CM_MOVE) f = PDNA_BOX_FOOT_MOVE;
+  else if (s_cur_mode == CM_ITEM) f = PDNA_BOX_FOOT_ITEM;
+  else if (undo) f = PDNA_BOX_FOOT_UNDO;       /* #234 s3 */
+  else                     f = is_bank ? PDNA_BOX_FOOT_BANK : PDNA_BOX_FOOT_PC;
   /* clear the footer strip first (it changes between modes) */
   ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);
-  ui_text(WP_X + 2, 152, RGB15(31, 31, 31), f);
+  ui_ptext_fit(WP_X + 2, 152, 160, RGB15(31, 31, 31), f);
 }
 
 /* Set a box mon's held item (decrypt -> set -> re-encode + checksum, in place).

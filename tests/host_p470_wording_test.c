@@ -19,10 +19,10 @@ static char* slurp(const char* path) {
 
 int main(void) {
   /* B472: the legend names exactly the working keys. */
-  ck(strcmp(pdna_title_legend(1, 1), "L/R A name SEL menu") == 0, "editable: full legend");
-  ck(!strstr(pdna_title_legend(0, 0), "A") && !strstr(pdna_title_legend(0, 0), "SEL"), "read-only: no A, no SEL");
-  ck(!strstr(pdna_title_legend(0, 1), "A name") && strstr(pdna_title_legend(0, 1), "SEL menu"), "menu only: SEL, no A name");
-  ck(strstr(pdna_title_legend(1, 0), "A name") && !strstr(pdna_title_legend(1, 0), "SEL"), "rename only: A, no SEL");
+  ck(strcmp(pdna_title_legend(1, 1), "L/R box  A name  SELECT menu") == 0, "editable: full legend");
+  ck(!strstr(pdna_title_legend(0, 0), "A name") && !strstr(pdna_title_legend(0, 0), "SELECT"), "read-only: no A, no SEL");
+  ck(!strstr(pdna_title_legend(0, 1), "A name") && strstr(pdna_title_legend(0, 1), "SELECT menu"), "menu only: SEL, no A name");
+  ck(strstr(pdna_title_legend(1, 0), "A name") && !strstr(pdna_title_legend(1, 0), "SELECT"), "rename only: A, no SEL");
   /* B476: only a failed READ after a latched write failure is a write problem. */
   ck(pdna_loadfail_is_write(1, 1) == 1, "read failed after a write failure -> write wording");
   ck(pdna_loadfail_is_write(1, 0) == 0, "genuine read error keeps the read wording");
@@ -34,7 +34,7 @@ int main(void) {
   if (box && mn) {
     ck(strstr(box, "f = pdna_title_legend(title_a_ok(src, box), title_sel_ok(src, box));") != NULL, "draw_footer uses the selector with the key predicates");
     ck(strstr(box, "if (title_a_ok(src, box)) {") != NULL && strstr(box, "if (title_sel_ok(src, box)) {") != NULL, "the key handlers use the SAME predicates");
-    ck(strstr(box, "\"L/R A name SEL menu\"") == NULL, "no literal full legend left in pdna_box.c");
+    ck(strstr(box, "\"L/R box  A name  SELECT menu\"") == NULL, "no literal full legend left in pdna_box.c");
     ck(strstr(mn, "s_card_write_failed = true;") != NULL && strstr(mn, "s_card_write_failed = false;") != NULL, "backup-failure arm latches, a verified write clears");
     ck(strstr(mn, "{ err = sf_status_str(st); rd_failed = true; }") != NULL, "a failed read sets rd_failed");
     ck(strstr(mn, "else s_card_write_failed = false;               /* a read that works") != NULL, "a successful read clears the latch (F1)");

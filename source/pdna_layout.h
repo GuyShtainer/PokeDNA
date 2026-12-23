@@ -2645,7 +2645,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* BACKLOG #173: carry-aware tab-focus footer when a GB-source cell is held
  * (s_holding && src->is_bank): A does nothing on the PARTY tab, so the footer
  * mirrors the Gen-3 carry footer's pattern. */
-#define PDNA_TAB_FOCUS_CARRY_FOOTER  "L/R tab  UP bank  DN"
+#define PDNA_TAB_FOCUS_CARRY_FOOTER  "L/R tab  UP bank  DOWN box"
 
 /* ---------------------------------------------------------------------------
  * Description placeholder (BACKLOG #19 / docs/AUDIT-2026-09-05-backlog-3-19.md §B,
@@ -2995,10 +2995,11 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 
 /* ---- P470 B472: the box-title footer offers only the keys the title row will act on ----
  * pdna_box.c draw_footer(), x = WP_X + 2 = 80, 160 px budget (20 glyphs). A = rename (title_a_ok), SELECT = box menu
- * (title_sel_ok): the SAME two predicates the key handlers test. L/R (box flip) always works. */
-#define PDNA_TITLE_LEGEND_FULL   "L/R A name SEL menu"
-#define PDNA_TITLE_LEGEND_NO_A   "L/R SEL menu"
-#define PDNA_TITLE_LEGEND_NO_SEL "L/R A name"
+ * (title_sel_ok): the SAME two predicates the key handlers test. L/R (box flip) always works.
+ * B567 f1-13: drawn with ui_ptext_fit (proportional), so each key can say what it does. */
+#define PDNA_TITLE_LEGEND_FULL   "L/R box  A name  SELECT menu"
+#define PDNA_TITLE_LEGEND_NO_A   "L/R box  SELECT menu"
+#define PDNA_TITLE_LEGEND_NO_SEL "L/R box  A name"
 #define PDNA_TITLE_LEGEND_NONE   "L/R box"
 static inline const char* pdna_title_legend(int a_ok, int sel_ok) {
   if (a_ok && sel_ok) return PDNA_TITLE_LEGEND_FULL;
@@ -3006,6 +3007,15 @@ static inline const char* pdna_title_legend(int a_ok, int sel_ok) {
   if (a_ok)           return PDNA_TITLE_LEGEND_NO_SEL;
   return PDNA_TITLE_LEGEND_NONE;
 }
+
+/* ---- B567 f1-13: the box screen's footer lines (pdna_box.c draw_footer: ui_ptext_fit at x = WP_X + 2, 160 px) ---- */
+#define PDNA_BOX_FOOT_DROP    "A drop  B cancel"            /* a Pokemon or a block in hand */
+#define PDNA_BOX_FOOT_PUTBACK "A give  B put back"          /* an item in hand */
+#define PDNA_BOX_FOOT_MOVE    "Move: A grab, hold A for a set"
+#define PDNA_BOX_FOOT_ITEM    "Item: A take  B back"
+#define PDNA_BOX_FOOT_UNDO    "A menu  SELECT + L/R undo"   /* SELECT+L undo, SELECT+R redo */
+#define PDNA_BOX_FOOT_BANK    "A menu  L/R box  B back"
+#define PDNA_BOX_FOOT_PC      "A menu  UP title  B back"
 
 /* ---- P470 B476: the load screen after a failed card WRITE names a write problem ----
  * view_save's "Cannot read this save." (ui_text x=6) is also what a read that FAILS BECAUSE the card refused a write

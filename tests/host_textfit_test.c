@@ -273,20 +273,16 @@ int main(void) {
   T("SEL import  B back", 4);
 
   printf("\n== PC box footers (#23/#27 neighbourhood) ==\n");
-  /* pdna_box.c draw_footer(): drawn at WP_X + 2 = 80 */
-  T("L/R tab  A pick  DN", 80);
-  T(PDNA_TAB_FOCUS_CARRY_FOOTER, 80);
-  T("A drop  B cancel", 80);
-  T("A give  B put back", 80);
-  T("L/R box  A edit  DN", 80);
-  T("MOVE A grab hold=set", 80);
-  T("ITEM  A take  SEL B", 80);
-  T("A menu  SEL  L/R  B", 80);
-  T("A menu  UP  SEL  B", 80);
-  T("A menu  SEL+L/R undo", 80);   /* #234 s3: the PC grid footer while the undo chord is live */
-  /* P470 B472: the title-row legend variants (pdna_box.c draw_footer, x = WP_X + 2 = 80, 160 px) */
-  T(PDNA_TITLE_LEGEND_FULL, 80);  T(PDNA_TITLE_LEGEND_NO_A, 80);  T(PDNA_TITLE_LEGEND_NO_SEL, 80);  T(PDNA_TITLE_LEGEND_NONE, 80);
-  chkv("P470 B472 title legend fits the 160 px footer strip", (int)strlen(PDNA_TITLE_LEGEND_FULL) * SYS8_W, 160);
+  /* pdna_box.c draw_footer(): ui_ptext_fit at x = WP_X + 2 = 80, 160 px (B567 f1-13) */
+  PF("L/R tab  A pick  DN", 80, 160);                 /* tab_focus_footer.c's own literal */
+  PF(PDNA_TAB_FOCUS_CARRY_FOOTER, 80, 160);
+  PF("L/R box  A edit  DN", 80, 160);
+  PF(PDNA_BOX_FOOT_DROP, 80, 160);  PF(PDNA_BOX_FOOT_PUTBACK, 80, 160);  PF(PDNA_BOX_FOOT_MOVE, 80, 160);
+  PF(PDNA_BOX_FOOT_ITEM, 80, 160);  PF(PDNA_BOX_FOOT_UNDO, 80, 160);
+  PF(PDNA_BOX_FOOT_BANK, 80, 160);  PF(PDNA_BOX_FOOT_PC, 80, 160);
+  /* P470 B472: the title-row legend variants */
+  PF(PDNA_TITLE_LEGEND_FULL, 80, 160);  PF(PDNA_TITLE_LEGEND_NO_A, 80, 160);
+  PF(PDNA_TITLE_LEGEND_NO_SEL, 80, 160);  PF(PDNA_TITLE_LEGEND_NONE, 80, 160);
   /* P470 B476: view_save's load-failure screen, ui_text at x=6 (lines y=60 / y=76) */
   T(PDNA_LOADFAIL_READ_L1, 6);  T(PDNA_LOADFAIL_WRITE_L1, 6);  T(PDNA_LOADFAIL_WRITE_L2, 6);
 

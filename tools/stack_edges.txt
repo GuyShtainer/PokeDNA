@@ -203,7 +203,8 @@
 # B530 (2026-12-15): +1 count-only caller on the plain/nor/delta variants, s_wait_t's tick dispatch (list_tick); nor artless 75 -> 76 (measured by the gate), nor 67 -> 68 and delta 69 -> 70 (inferred, not built); delta artless stays 78 (measured: 78 of 78).
 # B542a (2026-12-21): +1 count-only caller, gb_romtitle_matches.part.0 (the reader parameter; declared at the file end).
 # B548c-ui (2026-12-21): +1 count-only caller, pnl_detail.constprop.0 (the row_battled argument made gcc spill the row_tree pointer); nor artless 77 -> 78 (measured). The other variants' lines are NOT bumped (not built here; the gate that builds them must).
-count-only-max 79 variant=nor artless=1
+# B567-F1 (2026-12-23): +1 on both artless builds, draw_footer is a register dispatch (argsites=5) again since its ui_ptext_fit call; nor artless 79 -> 80 (measured by make artless), delta artless 80 -> 81 (measured). The plain nor / delta lines are not bumped (not built here).
+count-only-max 80 variant=nor artless=1
 count-only-max 68 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
@@ -223,7 +224,7 @@ count-only-max 77 variant=delta
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
 # P472-B1-A (2026-12-08): +2 (rgm1_header_raw, rgm1x_open second site) on the delta artless build too; 72 -> 74 (measured by make delta-artless).
 # B548c-ui (2026-12-21): +1 (the same pnl_detail.constprop.0 spill); delta artless 78 -> 79 (measured by make delta-artless).
-count-only-max 80 variant=delta artless=1
+count-only-max 81 variant=delta artless=1
 
 # Delta-only -- the artless/normal (PDNA_TARGET=nor) links do not contain it:
 # Listing EVERY variant in variants= re-creates a blanket exemption -- if the symbol exists
@@ -2375,7 +2376,7 @@ BoxSource.can_boxops @88 in draw_footer -> gbsrc_can_boxops
 BoxSource.can_lift  @80 in draw_footer -> gb_can_lift_hook
 # B545 (2026-12-21): the private non-artless delta-gb build (variant delta, art ON) compiles draw_footer the same
 # struct-field way (0 register sites), so it gets its own exact override.
-draw_footer argsites=5 nor-artless=0 delta-artless=0 delta=0 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
+draw_footer argsites=5 delta=0 -> gbsrc_can_rename gbsrc_can_boxops banksrc_can_edit gbsrc_can_edit app_can_edit gb_can_lift_hook
 # P472-M1: gbmap1_view / rgm1_objects dispatch the reader through a parameter (the page-first split made gbmap1_view its own frame).
 gbmap1_view argsites=1 -> gbmap_rom_read fused_gb_slice_read
 rgm1_objects argsites=1 -> gbmap_rom_read fused_gb_slice_read

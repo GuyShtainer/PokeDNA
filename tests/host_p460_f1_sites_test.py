@@ -83,7 +83,8 @@ def p_4320(f: dict) -> str | None:
     if not re.search(r"static uint8_t EWRAM_BSS s_gb_item\[G3_BOX_SLOTS\];", strip(box)):
         return "s_gb_item is not a 30 B EWRAM_BSS static"
     dl = func(box, r"^static void draw_left\(const PkMon\* p\) \{")
-    if not re.search(r"p >= g_box && p < g_box \+ G3_BOX_SLOTS && s_gb_item\[p - g_box\]\)\s*\{?\s*draw_left_gb_item\(", dl):
+    if (not re.search(r"const bool cell = p >= g_box && p < g_box \+ G3_BOX_SLOTS;", dl)
+            or not re.search(r"cell && s_gb_item\[p - g_box\]\)\s*\{?\s*draw_left_gb_item\(", dl)):
         return "draw_left's else arm does not call draw_left_gb_item for an in-g_box mon with an item"
     gi = func(box, r"static void __attribute__\(\(noinline\)\) draw_left_gb_item\(")
     if not gi or "gb_item_label(GBIN_GEN2" not in gi or "siprintf" in gi:
