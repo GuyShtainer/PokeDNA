@@ -7,7 +7,7 @@
     python3 tools/b567_v4_shots.py run    --images DIR --out DIR [--only GROUP] ...
     python3 tools/b567_v4_shots.py drive  --images DIR --out DIR --name N IMAGE "START,shot:x"
     python3 tools/b567_v4_shots.py timing --images DIR --out DIR
-    python3 tools/b567_v4_shots.py card   --vehicle VSD.gba --out DIR
+    python3 tools/b567_v4_shots.py card   --vehicle VSD.gba --out DIR [--only TOUR] ...
 
 `plant` writes scratch copies of the corpus saves (longest names, most money, DVs 0 and 15, egg, shiny, Pokerus,
 mail, Unown, Day Care boarders, one-mon party) and fuses each with the delta build. The corpus is only read.
@@ -325,12 +325,88 @@ def timing(images: Path, out: Path) -> None:
             print(f"Gold slot 12: {key} at frame {at} held {hold}: {verdict}")
 
 
+# --- the screens that need a card: file list, save question, History, the Bank, Day Care ----------------------------
+_EDIT = ("w=w1200 pop=A view=A w2=w1500 edit=A dn=DOWN r=RIGHT b=B w4=w900 b2=B w5=w900 b3=B w6=w900 rep=B w7=w600")
+_DROP = "w=w1200 sel=SEL grab=A u1=UP u2=UP tab=A w4=w3000 drop=A w5=w3000"
+CARD_TOURS = {   # name: (save opened, Gen-3 ROM on the card, Gold.sav is the planted GoldX, "label=keys" steps)
+    "gold-menu": ("Gold.sav", False, False, "fm=START fm-b=B o=open"),
+    "gold-save": ("Gold.sav", False, False,
+                  f"o=open {_EDIT} save=film:A:600 w8=w900 o2=open w9=w1500 st=START hist=RIGHT,DOWN*8,A "
+                  "w10=w1500 h-a=A w11=w900 h-b=B"),
+    "gold-bank": ("Gold.sav", False, False,
+                  "o=open w=w1200 sel=SEL grab=A u1=UP u2=UP u3=LEFT tab=A w4=w3000 drop=A w5=w3000 pop=A x=B "
+                  "back=B w6=w1500"),
+    "gold-bank-empty": ("Gold.sav", False, False, "o=open w=w1200 st=START bank=DOWN,A w=w3000 cell=A ok=A"),
+    "red-bank": ("Red.sav", False, False, f"o=open {_DROP}"),
+    "daycare-norom": ("Gold.sav", False, True, "o=open w=w1200 st=START dc=DOWN,DOWN,A w2=w9000"),
+    "daycare-rom": ("Gold.sav", True, True, "o=open w=w1200 st=START dc=DOWN,DOWN,A w2=w9000"),
+}
+
+
+def card(vehicle: Path, out: Path, only: list) -> None:
+    """`vehicle` is the artless build with tools/b548c_vsd_vehicle.patch applied (see tools/b559_vsd.py)."""
+    import b559_vsd
+    import perf_vsd
+    from PIL import ImageChops
+    for name, (save, gen3, planted_gold, steps) in CARD_TOURS.items():
+        if only and name not in only:
+            continue
+        run = b559_vsd.Run(argparse.Namespace(vehicle=str(vehicle), out=str(out / "card")), name)
+        files = {f"/{n}": (GB / n).read_bytes() for n in ("Red.sav", "Gold.sav", "Red.gb", "Gold.gbc")}
+        if planted_gold:
+            files["/Gold.sav"] = planted()["GoldX"][1]
+        cfg = "romgb1=/Red.gb\nromgb2=/Gold.gbc\nromask=1\nanim=0\nicdecl=1\n"
+        if gen3:
+            files["/Emerald.gba"] = (run.roms / "Emerald.gba").read_bytes()
+            cfg += "romem=/Emerald.gba\n"
+        files["/PokeDNA/config.cfg"] = cfg.encode()
+        img = run.out / "card.img"
+        perf_vsd.build_img(run.gs._vsd_img_bin(), img, files)
+        run.boot(img)
+        cells: list = []
+
+        def shot(label: str) -> None:
+            p = run.out / f"s{len(cells):02d}.png"
+            run.rig.s.screen.to_pil().convert("RGB").save(p)
+            cells.append((p, f"s{len(cells):02d} {label}"))
+
+        shot("boot")
+        for label, keys in (t.split("=", 1) for t in steps.split()):
+            if keys == "open":
+                run.open(save)
+            elif keys.startswith("film:"):        # keep the frames that differ: a timed message would be missed
+                _, key, n = keys.split(":")
+                last = None
+                run.rig.s.core.set_keys(raw=run.gs.KEY[key])
+                for i in range(int(n)):
+                    if i == 3:
+                        run.rig.s.core.set_keys(raw=0)
+                    run.rig.s.run(1)
+                    im = run.rig.s.screen.to_pil().convert("RGB")
+                    if i % 4 == 0 and (last is None or ImageChops.difference(im, last).getbbox()):
+                        shot(f"{label} f{i}")
+                        last = im
+            elif keys[0] == "w":
+                run.rig.s.run(int(keys[1:]))
+            else:
+                run.keys(keys)
+            shot(f"{label} {keys}")
+        v2.b6.sheet(cells, out / "sheets" / f"card-{name}.png", scale=2)
+        run.off()
+        img.unlink()
+        print("card tour", name, len(cells), "shots", flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("plant")
     p.add_argument("--delta", type=Path, required=True)
     p.add_argument("--images", type=Path, required=True)
+    p = sub.add_parser("card")
+    p.add_argument("--vehicle", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--only", action="append", default=[])
     p = sub.add_parser("timing")
     p.add_argument("--images", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -346,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "plant":
         plant(a.delta.resolve(), a.images.resolve())
+    elif a.cmd == "card":
+        card(a.vehicle.resolve(), a.out.resolve(), a.only)
     elif a.cmd == "timing":
         timing(a.images.resolve(), a.out.resolve())
     elif a.cmd == "drive":
