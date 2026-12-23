@@ -114,6 +114,30 @@ static int parse_header(RomGbSprite* gs) {
   return 1;
 }
 
+/* ----------------------------------------------------- the remembered map */
+
+/* B567 f1-2. Gold keeps three of its pictures' banks away from the default, so
+ * every open used to sweep the whole ROM again for them. The last proof's MAP
+ * (never bank_ok) is kept, keyed by the header hash, and only orders the first
+ * try of the next open: id_hash covers 0x100-0x14F alone, so a hack with an
+ * unchanged header shares it, and its own pictures must prove the map again. */
+#ifdef __arm__
+#define RGS_EWRAM_BSS __attribute__((section(".sbss")))
+#else
+#define RGS_EWRAM_BSS
+#endif
+static struct {
+  uint32_t id_hash;                          /* 0 = nothing remembered */
+  uint8_t  bank_map[ROM_GBSPRITE_BANKMAP];
+} s_bank_memo RGS_EWRAM_BSS;
+
+static int g2_opened(RomGbSprite* gs, uint8_t src) {
+  gs->src = src;
+  if (gs->gen == GB_ROM_GEN2 && s_bank_memo.id_hash == gs->id_hash)
+    memcpy(gs->bank_map, s_bank_memo.bank_map, sizeof gs->bank_map);
+  return 1;
+}
+
 /* -------------------------------------------------------- the window walker */
 
 /*
@@ -671,10 +695,8 @@ int rom_gbsprite_open(RomGbSprite* gs, GbReadFn read, void* ctx, uint32_t size,
   /* BACKLOG #185 F5: a known ROM's own table entry, verified before use, skips
    * the whole-ROM scan entirely -- checked before locate() so a hit costs
    * only the handful of *_verify reads, not one scan byte. */
-  if (try_loc(gs, known_rom_lookup(gs->title, gs->version), gen_hint)) {
-    gs->src = ROM_GBSPRITE_SRC_TABLE;
-    return 1;
-  }
+  if (try_loc(gs, known_rom_lookup(gs->title, gs->version), gen_hint))
+    return g2_opened(gs, ROM_GBSPRITE_SRC_TABLE);
   /* Which generation is decided by what is IN the ROM, never by the title, so
    * Blue, Silver and localised builds work the same way -- unless the caller
    * already knows (gen_hint != GB_ROM_NONE), in which case locate() restricts
@@ -682,8 +704,7 @@ int rom_gbsprite_open(RomGbSprite* gs, GbReadFn read, void* ctx, uint32_t size,
    * (BACKLOG #185 F1). */
   if (!locate(gs, gen_hint)) return 0;   /* gs->gen: NONE, or the header-implied gen on a hint mismatch */
   gs->ok = 1;
-  gs->src = ROM_GBSPRITE_SRC_SCAN;
-  return 1;
+  return g2_opened(gs, ROM_GBSPRITE_SRC_SCAN);
 }
 
 void rom_gbsprite_save_loc(const RomGbSprite* gs, RomGbSpriteLoc* out) {
@@ -727,8 +748,12 @@ int rom_gbsprite_open_loc(RomGbSprite* gs, GbReadFn read, void* ctx, uint32_t si
    * generation's tables under a hint that promised otherwise. */
   if (loc && loc->id_hash == gs->id_hash && loc->size == size &&
       try_loc(gs, loc, gen_hint)) {
-    gs->src = ROM_GBSPRITE_SRC_CACHE;
-    return 1;
+    /* A .loc written before B567 holds the DEFAULT map: the known row's proven
+     * one is the better first try. Still only a first try. */
+    const RomGbSpriteLoc* row = known_rom_lookup(gs->title, gs->version);
+    if (gs->gen == GB_ROM_GEN2 && row && row->id_hash == gs->id_hash)
+      memcpy(gs->bank_map, row->bank_map, sizeof gs->bank_map);
+    return g2_opened(gs, ROM_GBSPRITE_SRC_CACHE);
   }
   return rom_gbsprite_open(gs, read, ctx, size, scratch, scratch_len, gen_hint);
 }
@@ -940,6 +965,8 @@ static int g2_resolve(RomGbSprite* gs, uint8_t stored, uint16_t dex, uint16_t ad
   if (wins != 1) return 0;
   gs->bank_map[i] = (uint8_t)win;
   gs->bank_ok |= (1u << i);
+  s_bank_memo.id_hash = gs->id_hash;
+  memcpy(s_bank_memo.bank_map, gs->bank_map, sizeof s_bank_memo.bank_map);
   return 1;
 }
 

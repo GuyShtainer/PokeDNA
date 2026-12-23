@@ -13,6 +13,11 @@
  * a hand-edit or a scanner change that would make this table WRONG fails
  * loudly instead of silently.
  *
+ * The Gen-2 rows' second array is the PROVEN bank map (B567 f1-2), every
+ * stored bank byte resolved, not the scan's default guess: Gold's 0x13, 0x14
+ * and 0x1F live at 0x1F, 0x20 and 0x2E. It only orders the first try;
+ * g2_resolve() still proves each byte on the ROM in hand.
+ *
  * Every hit is still re-verified through try_loc() (rom_gbsprite.c) before
  * use -- g1_bs_verify/g1_mew_verify or g2_bd_verify+g2_pp_verify+g2_pal_verify,
  * the EXACT same independent re-reads a .loc cache hit gets -- so a wrong or
@@ -86,7 +91,7 @@ static const RomGbSpriteKnown k_known_gbsprite[] = {
         0,0,0,0,0,0,0,0,0,0,
       },
       {
-        18,19,20,21,22,23,24,25,26,27,28,29,30,31,0,0,
+        18,31,32,21,22,23,24,25,26,27,28,29,30,46,0,0,
         0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
       } } },
   /* Crystal.gbc */

@@ -163,6 +163,7 @@ typedef struct {
                               * must STILL hit (src == TABLE, verified by try_loc). */
   uint32_t corrupt_off; uint8_t corrupt_xor;   /* #291: flip one ROM byte in flight (0 = off) */
   uint8_t  orig_ver, orig_hdrchk;   /* the unflipped 0x14C / 0x14D, read once by rd_open() */
+  uint8_t  swap_a, swap_b;          /* B567 f1-2: two 16 KiB banks read as each other (0 = off) */
 } Rd;
 
 static bool rd_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
@@ -175,7 +176,10 @@ static bool rd_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
     r->last_big_end = off + len;
     r->big_calls++;
   }
-  if (fseek(r->f, (long)off, SEEK_SET) != 0) return false;
+  uint32_t from = off;
+  if (r->swap_a && off / 0x4000u == r->swap_a) from = off + ((uint32_t)r->swap_b - r->swap_a) * 0x4000u;
+  else if (r->swap_b && off / 0x4000u == r->swap_b) from = off - ((uint32_t)r->swap_b - r->swap_a) * 0x4000u;
+  if (fseek(r->f, (long)from, SEEK_SET) != 0) return false;
   if (fread(dst, 1, len, r->f) != len) return false;
   if (r->poison_checksum && 0x14E >= off && 0x14E < off + len)
     ((uint8_t*)dst)[0x14E - off] ^= 0xFF;
@@ -481,6 +485,70 @@ static void part_b(void) {
  * rom_gbsprite_known.h) -- UNPOISONED opens, unlike part_b_rom() above, so a
  * table hit actually engages. Every corpus ROM has an entry (Blue/Silver do
  * not, and are not host-tested here for the same reason -- no dump exists). */
+/* B567 f1-2: prove every stored bank byte the pointer table uses, so bank_map holds the resolved map. */
+static uint8_t b_px[GB_SPRITE_MAX_PX], b_work[GB_SPRITE_WORK];
+
+static void resolve_all(RomGbSprite* gs) {
+  RomGbPic info;
+  for (uint16_t dex = 1; dex <= 251; dex++) {
+    if (dex == 201) continue;                             /* Unown would also fill loc.unown_ptrs */
+    (void)rom_gbsprite_pic_buf(gs, ROM_GBSPRITE_FRONT, dex, 0, b_px, b_work, &info);
+    (void)rom_gbsprite_pic_buf(gs, ROM_GBSPRITE_BACK, dex, 0, b_px, b_work, &info);
+  }
+}
+
+/* B567 f1-2: the remembered bank map only ORDERS the first try. */
+static void part_b_f1_memo(void) {
+  Rd g, c;
+  if (!rd_open(&g, "Gold.gbc")) { printf("  Gold.gbc: SKIP (dump not present)\n"); return; }
+  if (!rd_open(&c, "Crystal.gbc")) { fclose(g.f); printf("  Crystal.gbc: SKIP (dump not present)\n"); return; }
+  const char* who = "B-f1 memo";
+  RomGbSprite gs;
+  int ok = rom_gbsprite_open(&gs, rd_read, &c, c.size, b_scratch, 8192, GB_ROM_NONE);
+  chk(who, "Crystal opens", ok);
+  if (ok) resolve_all(&gs);                               /* memo now holds Crystal's */
+
+  /* an old .loc (the default map): the known row's proven one is taken instead */
+  ok = rom_gbsprite_open(&gs, rd_read, &g, g.size, b_scratch, 8192, GB_ROM_NONE);
+  chk(who, "Gold opens", ok);
+  if (!ok) { fclose(g.f); fclose(c.f); return; }
+  RomGbSpriteLoc old; rom_gbsprite_save_loc(&gs, &old);
+  for (int i = 0; i < 14; i++) old.bank_map[i] = (uint8_t)(0x12 + i);
+  ok = rom_gbsprite_open_loc(&gs, rd_read, &g, g.size, b_scratch, 8192, &old, GB_ROM_NONE);
+  chk(who, "a pre-B567 .loc opens from the cache", ok && gs.src == ROM_GBSPRITE_SRC_CACHE);
+  chk(who, "... with the row's banks for 0x13, 0x14, 0x1F", gs.bank_map[1] == 0x1F && gs.bank_map[2] == 0x20 &&
+      gs.bank_map[13] == 0x2E && gs.bank_ok == 0);
+
+  uint16_t x = 0;                                         /* a species stored in bank byte 0x13 */
+  for (uint16_t dex = 1; dex <= 251 && !x; dex++) {
+    uint8_t e = 0;
+    if (dex != 201 && rd_read(&g, gs.pic_ptrs + (uint32_t)(dex - 1) * 6u, &e, 1) && e == 0x13) x = dex;
+  }
+  chk(who, "a species with stored bank 0x13 exists", x != 0);
+  static uint8_t want_px[GB_SPRITE_MAX_PX];
+  RomGbPic info;
+  ok = x && rom_gbsprite_pic_buf(&gs, ROM_GBSPRITE_FRONT, x, 0, b_px, b_work, &info);
+  chk(who, "its picture decodes", ok);
+  if (ok) memcpy(want_px, b_px, info.pixels);             /* memo now holds Gold's */
+
+  ok = rom_gbsprite_open(&gs, rd_read, &c, c.size, b_scratch, 8192, GB_ROM_NONE);
+  chk(who, "a ROM with another header gets nothing from the memo",
+      ok && gs.bank_map[0] == 0x48 && gs.bank_map[1] == 0x49 && gs.bank_map[13] == 0x55);
+
+  /* the same header over other pictures: banks 0x1F and 0x20 trade places */
+  g.swap_a = 0x1F; g.swap_b = 0x20;
+  ok = rom_gbsprite_open(&gs, rd_read, &g, g.size, b_scratch, 8192, GB_ROM_NONE);
+  chk(who, "the hack opens on the hint, nothing proven", ok && gs.bank_map[1] == 0x1F && gs.bank_ok == 0);
+  ok = ok && rom_gbsprite_pic_buf(&gs, ROM_GBSPRITE_FRONT, x, 0, b_px, b_work, &info);
+  chk(who, "the hack's picture is proven again and is the right one",
+      ok && memcmp(want_px, b_px, info.pixels) == 0 && gs.bank_map[1] == 0x20);
+  ok = rom_gbsprite_open(&gs, rd_read, &g, g.size, b_scratch, 8192, GB_ROM_NONE);
+  chk(who, "the next open of it tries what was just proven", ok && gs.bank_map[1] == 0x20 && gs.bank_ok == 0);
+
+  fclose(g.f);
+  fclose(c.f);
+}
+
 static void part_b_f5_one(const char* name, uint8_t gen, const Want* want) {
   Rd r;
   if (!rd_open(&r, name)) { printf("  %s: SKIP (dump not present)\n", name); return; }
@@ -540,6 +608,7 @@ static void part_b_f5_one(const char* name, uint8_t gen, const Want* want) {
       chk(who, "D2: the poisoned re-open (forced scan) also locates the ROM", ok2);
       if (ok2) chk(who, "#205: the forced-scan (version-flipped) re-open reports src == SCAN", gs2.src == ROM_GBSPRITE_SRC_SCAN);
       if (ok2) {
+        if (gen == 2) resolve_all(&gs2);
         RomGbSpriteLoc from_scan; rom_gbsprite_save_loc(&gs2, &from_scan);
         from_scan.id_hash = from_table.id_hash;   /* the one field the table never claims */
         chk(who, "D2: the known-ROM table entry equals the scanner's own output, byte for byte",
@@ -620,6 +689,7 @@ static void part_b_f5(void) {
   part_b_f5_one("Gold.gbc",    2, &gold);
   part_b_f5_one("Crystal.gbc", 2, &crystal);
   part_b_f5_wrongrom();
+  part_b_f1_memo();
 }
 
 /* ------------------------------------------------------------------ part C */

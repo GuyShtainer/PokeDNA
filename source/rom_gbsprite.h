@@ -128,7 +128,7 @@
  * ---------------------------------------------------------------------------
  * WHAT IT COSTS
  * ---------------------------------------------------------------------------
- * No new statics anywhere. The two buffers are the caller's:
+ * One static (B567 f1-2): the 36 B bank-map memo. The two buffers are the caller's:
  *   - a GbSprite (3 928 B, module A's) receives the decoded picture;
  *   - an RGB15 destination of w*h pixels (3 136 max, so 6 272 B) receives the
  *     drawable form. mon_decomp (8 192 B) is the obvious home for the second;
@@ -136,7 +136,7 @@
  *     ~10 KB and the hardware build has ~1.5 KB of EWRAM going spare.
  * The RomGbSprite itself is 336 B (the 190-byte PokedexOrder copy dominates, and
  * it is Gen-1 only), the RomGbSpriteLoc cache 260 B, and rom_gbsprite.o is 6.4 KB
- * of Thumb with ZERO .data and ZERO .bss -- measured, not estimated.
+ * of Thumb with ZERO .data; its only .bss is that memo.
  *
  * open() streams the whole ROM once through the caller's scratch to find the
  * tables -- 1 MB (Gen 1) or 2 MB (Gen 2) of sequential reads, in ONE pass for all
