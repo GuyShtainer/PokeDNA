@@ -182,13 +182,76 @@ def add(name: str, image: str, first: str, *steps: str) -> None:
 
 
 PARTY = v2.nav("party", 900)
-W = ",w400"
+W = ",w900"
 # party mon 1: view the four cards, then edit each one (L/R change card while editing), then open the move picker
 CARDS = ("A,w900", "RIGHT,w600", "RIGHT,w600", "RIGHT,w600", "RIGHT,w600",
          "A,w400", "DOWN*3", "DOWN*8", "R,w600", "DOWN*2", "DOWN*5", "R,w600", "DOWN", "R,w600", "L,w600",
          "UP,A,w900", "DOWN*60,w400", "START,w600", "R,w600", "SEL,w600", "B,w600", "B,w600")
 for _img, _key in (("RedX", "ed-red"), ("GoldX", "ed-gold"), ("CrystalX", "ed-crystal"), ("YellowX", "ed-yellow")):
     add(_key, _img, PARTY + ",A" + W, *CARDS)
+
+
+# Pickers, the flat editor, party tour and legality. A party cell opens a menu first; its first row is VIEW.
+OPEN = PARTY + ",A,w300,A" + W
+for _img, _k in (("RedX", "red"), ("GoldX", "gold"), ("CrystalX", "crystal")):
+    add(f"mv-{_k}", _img, OPEN + ",RIGHT,w600,RIGHT,w600,A,w600", "A,w1200", "DOWN*8,w300", "RIGHT,w300",
+        "START,w300", "START,w300", "START,w300", "R,w300", "R,w300", "L*2,w300", "SEL,w600", "B,w300",
+        "DOWN*400,w300", "B,w600")
+    add(f"flat-{_k}", _img, OPEN + ",SEL,w600", "w4", "DOWN*16,w300", "DOWN*8,w300", "DOWN*40,w300")
+    add(f"tour-{_k}", _img, OPEN, "w4", "DOWN,w900", "DOWN,w900", "DOWN,w900", "DOWN,w900",
+        "DOWN,w900", "RIGHT,w600", "UP,w900", "UP,w900", "UP,w900", "UP,w900", "RIGHT,w600", "RIGHT,w600")
+    add(f"legal-{_k}", _img, "w4", "A,DOWN,A,w900" if _k == "red" else "A,DOWN*2,A,w900", "DOWN*30,w300", "R,w3000", "DOWN*30,w300", "B,w600",
+        "START,w600", "B,w600", "B,w600")
+    add(f"create-{_k}", _img, "L,w900,L,w1500", "A,w600", "A,w1200", "DOWN*8,w300", "START,w600", "B,w600", "R,w600",
+        "R,w600", "L*2,w600", "SEL,w900", "B,w600", "DOWN*420,w600", "B,w600", "B,w600")
+for _img, _k in (("GoldX", "gold"), ("CrystalX", "crystal")):
+    add(f"item-{_k}", _img, OPEN + ",SEL,w600", "DOWN*4,A,w1200", "DOWN*8,w300", "R,w600", "R,w600",
+        "L*2,w600", "START,w600", "B,w600", "SEL,w900", "B,w600", "DOWN*400,w300", "B,w600")
+
+# Forms, flags, map lists, day care, and the full / last / empty messages.
+for _img, _k in (("GoldX", "gold"), ("CrystalX", "crystal")):
+    add(f"unown-{_k}", _img, v2.nav("dex"), "w4", "DOWN,A,w900", "DOWN*6,w300", "DOWN*30,w300", "A,w600", "B,w900",
+        "B,w900")
+for _img, _k in (("RedX", "red"), ("GoldX", "gold")):
+    add(f"raw-{_k}", _img, v2.nav("flags", 900), "R,w600", "DOWN*900,w600", "UP*900,w600", "DOWN*900,w600", "A,w900",
+        "DOWN*8,w300", "SEL,w600", "B,w600", "A,w900", "B,w600", "DOWN*3000,w900", "B,w600")
+    add(f"maplist-{_k}", _img, v2.nav("map"), "w4", "START,w16000", "DOWN,w1500", "UP,w1500", "UP,w1500",
+        *["RIGHT,w3000", "UP,w2000"] * 7, "SEL,w2000", "B,w3000")
+    add(f"mapview-{_k}", _img, v2.nav("map"), "A,w16000", "SEL,w3000", "SEL,w3000", "A,w1200", "B,w1200",
+        "START,w9000", "RIGHT,w1200", "A,w9000", "B,w9000", "B,w3000")
+for _img, _k in (("RedX", "red1"), ("GoldDC1", "gold1"), ("GoldX", "gold2"), ("CrystalX", "crystal2")):
+    add(f"dc-{_k}", _img, v2.nav("daycare", 900), "w4", "A,w600", "B,w600", "RIGHT,w600", "A,w600", "B,w600",
+        "DOWN,w600", "A,w600")
+for _img, _k in (("RedX", "red"), ("YellowX", "yellow")):
+    add(f"full-{_k}", _img, PARTY, "A,w300,DOWN*4,A,w900", "A,w600")
+    add(f"boxfull-{_k}", _img, "w4", "A,w300,DOWN*3,A,w900", "A,w600")
+add("last-red", "RedOne", PARTY, "A,w300", "DOWN*7,A,w900", "B,w600", "A,w300,DOWN*2,A,w900", "B,w600",
+    "A,w300,DOWN*5,A,w900", "B,w600", "RIGHT,A,w600", "B,w600", "DOWN,A,w600")
+for _img, _k in (("RedX", "red"), ("GoldX", "gold"), ("Yellow", "yellow-orig")):
+    add(f"space-{_k}", _img, "w4", "R,w900,R,w900,R,w900,R,w900", "RIGHT,DOWN*3,w900", "A,w600", "A,w1500",
+        "DOWN*8,w300", "START,w600", "B,w600", "SEL,w900", "B,w600", "B,w600", "B,w600")
+    add(f"trainer-{_k}", _img, v2.nav("trainer"), "w4", "w3000", "RIGHT,w900", "RIGHT,w900", "B,w900")
+
+# The species picker: an empty cell (plain Yellow, box 10 holds one Pokemon), CREATE, then the picker's own keys.
+for _img, _k in (("Yellow", "yellow-orig"), ("Gold", "gold-orig")):
+    add(f"species-{_k}", _img, "L,w900,L,w1500" if _img == "Yellow" else "L,w900,L,w1500",
+        "RIGHT*5,DOWN*4,w300" if _img == "Yellow" else "w3000,LEFT,w900,DOWN,w900,DOWN,w900", "A,w900", "A,w2500", "DOWN*8,w900", "R,w1200", "START,w900", "START,w900", "START,w900",
+        "SEL,w1200", "B,w900", "START,w900", "DOWN*400,w900", "B,w900")
+# The two "no room" attempts (MOVE TO BOX, DUPLICATE; Gold's box popup has ITEM, Gen 1's not).
+for _img, _k, _it in (("RedX", "red", 0), ("GoldX", "gold", 1)):
+    add(f"noroom-{_k}", _img, "w4", f"A,w300,DOWN*{2 + _it},A,w900", "A,w900", "B,w600", "B,w600",
+        f"A,w300,DOWN*{4 + _it},A,w900", "A,w900")
+
+for _img, _k, _it in (("RedX", "red", 0), ("GoldX", "gold", 1)):
+    add(f"full-move-{_k}", _img, "w4", f"A,w300,DOWN*{2 + _it},A,w900", "DOWN*30,w600", "A,w900", "A,w900", "B,w600")
+
+# Gen 1 type data: the species picker scrolled to No.081 (Magnemite is pure Electric in Gen 1).
+add("types-yellow", "Yellow", "L,w900,L,w1500", "RIGHT*5,DOWN*4,w300,A,w900,A,w2500", "DOWN*80,w1500")
+
+# The map lists across every map (SEL chooser, "Where"), then each group and its last row (UP wraps from the first).
+for _img, _k in (("RedX", "red"), ("GoldX", "gold")):
+    add(f"maplist-all-{_k}", _img, v2.nav("map"), "w4,START,w16000,SEL,w2000,DOWN*4,w900,A,w9000", "B,w30000",
+        *["RIGHT,w9000", "UP,w6000"] * 7)
 
 
 def main(argv: list[str] | None = None) -> int:
