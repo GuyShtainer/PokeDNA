@@ -921,6 +921,9 @@ static void card_paint_store(CardPaint* v, const PkMon* p, uint16_t hp, int card
 }
 
 static bool render_card(const PkMon* p, uint16_t hp, int card) {
+  /* B567 f2-1: the left pane first. Its fetch takes frames, and the old card stays on screen for
+   * them; pdna_summary_bg never paints the pane's own rect. */
+  bool dl_ran = draw_left_conditional(p);
   pdna_summary_bg();                        /* Emerald-style blue gradient backdrop */
   g_nslot = 0;
   if (g_edit)        { ui_fill_rect(0, 0, 50, 9, UI_WARN); ui_text(8, 1, UI_PANEL, "EDIT"); } /* unmissable */
@@ -928,7 +931,6 @@ static bool render_card(const PkMon* p, uint16_t hp, int card) {
   else               ui_text(4, 2, UI_DIM, "VIEW");
   pdna_summary_draw_dots(150, 2, NCARDS, card);
   ui_hline(0, 10, UI_SCR_W, UI_BORDER);
-  bool dl_ran = draw_left_conditional(p);
   ui_hline(98, 24, 100, UI_TITLE);          /* header accent rule under each card title */
   switch (card) {
     case 0: card_info(p);          break;

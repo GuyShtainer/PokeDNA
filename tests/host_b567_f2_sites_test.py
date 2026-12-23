@@ -54,6 +54,9 @@ S, P, O, L = "pdna_summary.c", "pdna_pick.c", "pdna_origin_art.c", "pdna_layout.
 pin("f2-1 the portrait is fetched before the pane is drawn", S,
     lambda t: before(between(t, "draw_left_ex(", "draw_left_conditional"), "pdna_origin_art_portrait(", "ui_panel("),
     "  pdna_origin_art_portrait(p, back, &art, &org);\n", "")
+pin("f2-1 the pane is drawn before the card column is cleared", S,
+    lambda t: before(between(t, "static bool render_card(", "static bool confirm_q("), "draw_left_conditional(p)", "pdna_summary_bg();"),
+    "  bool dl_ran = draw_left_conditional(p);\n  pdna_summary_bg();", "  pdna_summary_bg();\n  bool dl_ran = draw_left_conditional(p);")
 pin("f2-6 Pokerus on the pane only while active", S,
     lambda t: '(p->pokerus & 0x0F) ui_text(6, 140' in t,
     '(p->pokerus & 0x0F) ui_text(6, 140', '(p->pokerus) ui_text(6, 140')
