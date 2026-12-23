@@ -26,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+import b509_retail_proofs as rp  # noqa: E402
 import gb_shots  # noqa: E402
 import pdna_paths  # noqa: E402
 
@@ -129,12 +130,90 @@ def sheet(cells, out: Path, cols: int = 4, scale: int = 3) -> None:
 GROUPS: dict = {}
 
 
+# b509_retail_proofs sums only 0xD98 bytes of sector 4; Emerald's is 0xF08 (waldaPhrase sits above 0xD98).
+rp.SIZES[4] = 0xF08
+
+# ---- save patching (clean offsets, written out here on purpose) -------------------------------------------------
+PC_CHUNK, PC_SID0 = 3968, 5              # PC storage = sectors 5..13
+PC_WALLPAPERS = 4 + 14 * 30 * 80 + 14 * 9
+WALDA_PATTERN = 0x3D70 + 21              # SaveBlock1.waldaPhrase.patternId
+
+
+def pc_patch(sav: bytes, edits: dict) -> bytes:
+    """{PC storage offset: bytes} written into the active slot, sector checksums fixed."""
+    buf, where, touched = bytearray(sav), rp.active_slot(sav), set()
+    for off, data in edits.items():
+        for i, b in enumerate(data):
+            sid = PC_SID0 + (off + i) // PC_CHUNK
+            buf[where[sid] * rp.SECT + (off + i) % PC_CHUNK] = b
+            touched.add(sid)
+    for sid in touched:
+        rp.fix_sector(buf, where[sid], sid)
+    return bytes(buf)
+
+
+# ---- issue 1: wallpapers ---------------------------------------------------------------------------------------
+# Emerald: retail PC (Oldale Pokemon Center, MOVE POKEMON) against PokeDNA's box grid, on the same patched save.
+RETAIL_TO_PC = ("w200,holdUP:40,w30,A,w150,A,w150,A,w150,A,w150,DOWN,A,w300,A,w300,DOWN,DOWN,A,w400,sbox")
+BOX0_EMPTY = bytes(30 * 80)
+
+
+def wp_save(wp: int) -> bytes:
+    sav = (CORPUS / "Emerald.sav").read_bytes()
+    edits = {0: b"\0", 4: BOX0_EMPTY, PC_WALLPAPERS: bytes([min(wp, 16)])}
+    sav = pc_patch(sav, edits)
+    if wp >= 16:
+        sav = rp.sb1_patch(sav, {WALDA_PATTERN: bytes([wp - 16]), WALDA_PATTERN + 1: b"\x01"})
+    return rp.warp_to(sav, 2, 2, 10, 3)
+
+
+def issue1_compare(out: Path) -> None:
+    """retail (x, y) is PokeDNA (x-2, y-4).  Mask: retail rows <42 (title: PokeDNA draws its own name strip), rows
+    >=156 (PokeDNA's key footer), columns 80-81 (retail's transparent pixels show the PC screen behind) and the
+    cursor shadow box x92..107 y48..56."""
+    from PIL import Image, ImageChops, ImageDraw
+    ids = sorted(int(p.name[2:4]) for p in (out / "dna").glob("wp??_box.png"))
+    for wp in ids:
+        r = Image.open(out / "retail" / f"wp{wp:02d}_box.png").convert("RGB").crop((80, 42, 238, 156))
+        d = Image.open(out / "dna" / f"wp{wp:02d}_box.png").convert("RGB").crop((78, 38, 236, 152))
+        diff = ImageChops.difference(r, d)
+        for x0, y0, x1, y1 in ((0, 0, 1, 113), (12, 6, 27, 14)):
+            ImageDraw.Draw(diff).rectangle((x0, y0, x1, y1), fill=(0, 0, 0))
+        n = sum(1 for px in diff.getdata() if px != (0, 0, 0))
+        print(f"wp{wp:02d}: {n} differing pixels of {r.width * r.height}")
+    for name, group in (("standard", range(16)), ("walda", range(16, 32))):
+        cells = [(out / side / f"wp{wp:02d}_box.png", f"id {wp} {'retail' if side == 'retail' else 'PokeDNA'}")
+                 for wp in group if wp in ids for side in ("retail", "dna")]
+        if cells:
+            sheet(cells, out.parent / "sheets" / f"issue1-{name}.png", cols=4)
+
+
+def issue1(a, out: Path) -> int:
+    out.mkdir(parents=True, exist_ok=True)
+    for wp in (a.ids or range(32)):
+        sav = wp_save(wp)
+        r = rp.Retail(CORPUS / "Emerald.gba", sav, out / "retail", rp.RTC_PIN, f"wp{wp:02d}_")
+        r.script(rp.BOOT)
+        r.script(RETAIL_TO_PC)
+        img = fuse(a.delta.resolve(), "Emerald", sav, out / "img", "wp")
+        d = Drive(img, out / "dna", f"wp{wp:02d}_")
+        d.keys(BOOT + ",w60,shot:box")
+        print("wp", wp, "done", flush=True)
+    shutil.rmtree(out / "img")
+    issue1_compare(out)
+    return 0
+
+
+GROUPS["1"] = issue1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
     ap.add_argument("--card", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--only", action="append", default=[])
+    ap.add_argument("--ids", type=int, nargs="*", help="issue 1: wallpaper ids")
     ap.add_argument("--drive", nargs=2, metavar=("GAME", "KEYS"))
     a = ap.parse_args(argv)
     if a.drive:
