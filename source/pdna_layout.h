@@ -2948,6 +2948,35 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * here and the assert follows it. The drawing x is in the comment; the call site owns it. */
 #define PDNA_FOOT_BASES_EDIT   "A view  U/D  SEL clr  B back"   /* pdna_main.c Secret Bases (can_edit), x=4: 28 gl = 228 px (was 35) */
 #define PDNA_FOOT_BASES_VIEW   "A view  U/D move  B back"       /* same screen, view-only, x=4: 24 gl (unchanged, already fit) */
+/* B566: the Secret Base detail screen. Footer = sys8 at x=4; every other string is a proportional
+ * line at x=28 in a 184 px panel (msg_wait / app_confirm) or a popup row. */
+#define PDNA_SB_FOOT_DETAIL    "A edit/add  SEL more  B back"
+#define PDNA_SB_KEPT           "  Kept"                         /* appended to the "Visits" line */
+#define PDNA_SB_DOOR_FMT       "Door opens %s's base"           /* detail, y=46: same id in a lower slot */
+#define PDNA_SB_ADD_TITLE      "ADD POKEMON"
+#define PDNA_SB_ADD_PASTE      "Paste copied"
+#define PDNA_SB_ADD_PARTY      "From party"
+#define PDNA_SB_ADD_NEW        "New species"
+#define PDNA_SB_MENU_TITLE     "SECRET BASE"
+#define PDNA_SB_LOOK           "Owner look"
+#define PDNA_SB_REMOVE         "Remove Pokemon"
+#define PDNA_SB_KEEP           "Keep from mixing"
+#define PDNA_SB_UNKEEP         "Stop keeping"
+#define PDNA_SB_NOCOPY         "Nothing is copied yet."
+#define PDNA_SB_NOEGG          "Eggs cannot join a base team."
+#define PDNA_SB_ONEMON         "A base needs one Pokemon."
+#define PDNA_SB_FULL           "10 bases are kept already."
+#define PDNA_SB_KEPT_TITLE     "KEPT"
+#define PDNA_SB_KEPT_L1        "Others cannot replace it."
+#define PDNA_SB_KEPT_L2        "A mix with this friend can."
+#define PDNA_SB_LOOK_TITLE     "OWNER LOOK"
+#define PDNA_SB_LOOK_ASK       "A new look changes the ID. The next mix may add this base twice."
+#define PDNA_SB_OWN_TITLE      "OWN BASE"
+#define PDNA_SB_OWN_L1         "The game copies your party"
+#define PDNA_SB_OWN_L2         "here at the next record mix."
+#define PDNA_SB_STUCK          "Leave it in the game first."
+#define PDNA_SB_INSIDE_L1      "You are inside this base."
+#define PDNA_SB_INSIDE_L2      "You will wake up at its door."
 #define PDNA_FOOT_BROWSE       "A pick B up SEL sort ST menu"   /* pdna_main.c folder browser, x=2: 28 gl = 226 px (was 31) */
 #define PDNA_FOOT_FLAGS_EDIT   "A toggle U/D SEL jump# B back"  /* pdna_main.c + pdna_gbflags.c flag lists, x=4: 29 gl = 236 px (was 32) */
 #define PDNA_FOOT_PBLOCK       "A edit/pick <> +/- U/D B done"  /* pdna_main.c POKEBLOCK editor, x=4: 29 gl = 236 px (was 32) */

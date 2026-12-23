@@ -1042,6 +1042,20 @@ int main(void) {
    *   PDNA_HINT_STARS_ON/_NOART   pdna_trainer.c  ui_text(4, 62) / (4, 72)
    * Not table-driven by the sources: a ui_text literal is checked here only through its macro. */
   T(PDNA_FOOT_BASES_EDIT, 4);  T(PDNA_FOOT_BASES_VIEW, 4);
+  /* B566 Secret Base detail: footer and the Visits / door lines are sys8; the rest are 184 px panel
+   * lines at x=28 (msg_wait, app_confirm title) or sys8 popup rows at x=26. */
+  T(PDNA_SB_FOOT_DETAIL, 4);
+  T("Visits 9999  Deco 16/16" PDNA_SB_KEPT, 6);
+  T("Door opens WWWWWWW's base", 6);        /* PDNA_SB_DOOR_FMT with a 7-letter name */
+  T(PDNA_SB_ADD_TITLE, 22); T(PDNA_SB_ADD_PASTE, 26); T(PDNA_SB_ADD_PARTY, 26); T(PDNA_SB_ADD_NEW, 26);
+  T(PDNA_SB_MENU_TITLE, 22); T(PDNA_SB_LOOK, 26); T(PDNA_SB_REMOVE, 26); T(PDNA_SB_KEEP, 26); T(PDNA_SB_UNKEEP, 26);
+  PF(PDNA_SB_NOCOPY, 28, 184);    PF(PDNA_SB_NOEGG, 28, 184);     PF(PDNA_SB_ONEMON, 28, 184);
+  PF(PDNA_SB_FULL, 28, 184);      PF(PDNA_SB_KEPT_TITLE, 28, 184);
+  PF(PDNA_SB_KEPT_L1, 28, 184);   PF(PDNA_SB_KEPT_L2, 28, 184);
+  PF(PDNA_SB_LOOK_TITLE, 28, 184);
+  PF("A new look changes the ID. The", 28, 184);   PF("next mix may add this base twice.", 28, 184);
+  PF(PDNA_SB_OWN_TITLE, 28, 184); PF(PDNA_SB_OWN_L1, 28, 184);    PF(PDNA_SB_OWN_L2, 28, 184);
+  PF(PDNA_SB_STUCK, 28, 184);     PF(PDNA_SB_INSIDE_L1, 28, 184); PF(PDNA_SB_INSIDE_L2, 28, 184);
   T(PDNA_FOOT_BROWSE, 2);
   T(PDNA_FOOT_FLAGS_EDIT, 4);  T("U/D  SEL jump#  B back", 4);   /* pdna_gbflags.c view-only branch (literal, already fit) */
   T(PDNA_FOOT_PBLOCK, 4);

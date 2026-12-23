@@ -8852,9 +8852,30 @@ static void sb_owner_pick(SbRecord* b, uint32_t off, bool* dirty) {
  * "next/prev mon" maps to scrolling the boarders. Caller commits SB1 once on exit.
  * NOTE: IVs (forced 15), the EV spread, nickname/OT/friendship/met/ball/ribbons/PP do
  * NOT persist to a secret base — only species/level/item/4 moves/PID + the avg EV byte. */
-static void sb_mon_edit(SbRecord* b, uint32_t off, int start, bool* dirty) {
-  int count = b->partyCount; if (count < 1) return;
-  int idx = start; if (idx < 0) idx = 0; if (idx >= count) idx = count - 1;
+/* The six storable fields of a full record. False for an egg or an unreadable record. The base keeps
+ * one EV byte: the average, as the game's GetAverageEVs stores it. */
+static bool __attribute__((noinline)) sb_mon_from_rec(const uint8_t* rec, bool is_party, uint8_t fallback_lvl, SbPartyMon* m) {
+  PkMon p;
+  if (!pk_decode_mon(rec, is_party, &p) || p.isEgg) return false;
+  pk_resolve(&p);
+  m->species = p.species; m->personality = p.personality; m->heldItem = p.heldItem;
+  for (int z = 0; z < 4; z++) m->moves[z] = p.moves[z];
+  m->level = p.level ? p.level : fallback_lvl;
+  uint16_t evt = (uint16_t)(p.evs[0] + p.evs[1] + p.evs[2] + p.evs[3] + p.evs[4] + p.evs[5]);
+  m->ev = (uint8_t)(evt / 6);
+  return true;
+}
+
+/* B566 F-d: the game overwrites your own base's team at the next record mix. Said once per visit,
+ * before the first change. */
+static void sb_own_warn(const SbRecord* b, bool* told) {
+  if (!b->own || *told) return;
+  *told = true;
+  msg_wait(PDNA_SB_OWN_TITLE, UI_WARN, PDNA_SB_OWN_L1, PDNA_SB_OWN_L2);
+}
+
+static void sb_mon_edit(SbRecord* b, uint32_t off, int start, bool* dirty, bool* told) {
+  int idx = start; if (idx < 0 || idx >= SB_PARTY || !b->party.species[idx]) return;
   int card = 0;
   for (;;) {
     SbParty* P = &b->party;
@@ -8886,21 +8907,20 @@ static void sb_mon_edit(SbRecord* b, uint32_t off, int start, bool* dirty) {
     uint8_t out[100]; bool saved = false;
     int nav = pdna_inspect(rec, false, app_can_edit(), out, &saved, &card);
     if (saved) {                                          /* write back only the SB-storable subset */
-      PkMon p; pk_decode_mon(out, false, &p); pk_resolve(&p);
       SbPartyMon m;
-      m.species = p.species; m.personality = p.personality; m.heldItem = p.heldItem;
-      for (int z = 0; z < 4; z++) m.moves[z] = p.moves[z];
-      m.level = p.level ? p.level : P->level[idx];
-      uint16_t evt = (uint16_t)(p.evs[0] + p.evs[1] + p.evs[2] + p.evs[3] + p.evs[4] + p.evs[5]);
-      m.ev = (uint8_t)(evt / 6);                          /* GetAverageEVs — how the game stores a base */
-      sb_write_mon(g_sb1, off, b->slot, idx, &m);         /* RAM write; committed on exit */
-      P->species[idx] = m.species; P->level[idx] = m.level; P->heldItem[idx] = m.heldItem;
-      P->ev[idx] = m.ev; P->personality[idx] = m.personality;
-      for (int z = 0; z < 4; z++) P->moves[idx * 4 + z] = m.moves[z];
-      *dirty = true;
+      if (!sb_mon_from_rec(out, false, P->level[idx], &m)) {
+        snd_deny(); msg_wait(PDNA_SB_MENU_TITLE, UI_WARN, PDNA_SB_NOEGG, 0);
+      } else {
+        sb_own_warn(b, told);
+        sb_write_mon(g_sb1, off, b->slot, idx, &m);       /* RAM write; committed on exit */
+        sb_parse(g_sb1, off, b->slot, b);
+        *dirty = true;
+      }
     }
     if (nav == 0) return;                                 /* B -> leave */
-    if (count > 1) idx = (nav > 0) ? (idx + 1) % count : (idx > 0 ? idx - 1 : count - 1);
+    int step = (nav > 0) ? 1 : SB_PARTY - 1;              /* next/previous index that holds a species */
+    do { idx = (idx + step) % SB_PARTY; } while (!b->party.species[idx] && idx != start);
+    start = idx;
   }
 }
 
@@ -8933,10 +8953,10 @@ static void sb_card_erase(int i) {
 static void sb_card_draw(const SbRecord* b, int i, bool sel) {
   int col = i % 3, row = i / 3;
   int cx = 4 + col * 78, cy = 56 + row * 46;
-  bool s = sel && (i < b->partyCount);
+  bool s = sel;                                   /* B566 F-c: an empty card can be selected too (A adds) */
   if (s) ui_panel(cx - 2, cy - 2, 76, 45, UI_SEL, UI_TITLE);
   uint16_t sp = b->party.species[i];
-  if (!sp) { ui_text(cx + 26, cy + 14, UI_DIM, "-"); return; }
+  if (!sp) { ui_text(cx + 26, cy + 14, s ? UI_SELTEXT : UI_DIM, "-"); return; }
   uint8_t fo = (sp == 201) ? pk_unown_form(b->party.personality[i])
              : (sp == 410) ? (uint8_t)pk_get_deoxys_form() : 0;   /* letter/forme, not form 0 (Deoxys internal 410) */
   /* #344 audit: SAFE (plan-less by design) -- the nav switch retires the box plan AND its pins (icon_store_borrow(false)) before this screen opens, so every row here is an ordinary off-plan fill. */
@@ -8949,8 +8969,125 @@ static void sb_card_draw(const SbRecord* b, int i, bool sel) {
   char line[16]; siprintf(line, "Lv%u", (unsigned)b->party.level[i]); ui_text(cx, cy + 40, UI_DIRCLR, line);
 }
 
-/* Secret-base detail: owner info + the boarding party, with a cursor to view/edit each
- * mon (A) and change the owner's overworld look (SELECT). Returns true if g_sb1 was
+/* B566: a popup of up to a few rows over the current screen (same shape as bag_choice). Row, or -1 on B.
+ * The caller repaints its screen afterwards. */
+static int __attribute__((noinline)) sb_menu(const char* title, const char* const* rows, int n) {
+  int sel = 0;
+  for (;;) {
+    int my, mh;
+    ui_popup_vfit(n, 14, 18, 8, &my, &mh);
+    const int mx = 16, mw = 208;
+    ui_panel(mx, my, mw, mh, UI_PANEL, UI_BORDER);
+    ui_text(mx + 6, my + 4, UI_TITLE, title);
+    ui_hline(mx + 2, my + 15, mw - 4, UI_BORDER);
+    for (int i = 0; i < n; i++) {
+      int y = my + 18 + i * 14; bool on = (i == sel);
+      if (on) ui_panel(mx + 2, y - 1, mw - 4, 13, UI_SEL, UI_TITLE);
+      ui_text(mx + 10, y, on ? UI_SELTEXT : UI_TEXT, rows[i]);
+    }
+    u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
+    if (k & KEY_B) return -1;
+    else if (k & KEY_UP)   sel = (sel + n - 1) % n;
+    else if (k & KEY_DOWN) sel = (sel + 1) % n;
+    else if (k & KEY_A)    return sel;
+  }
+}
+
+/* A on an empty card: a copied, party or new Pokemon goes to the FIRST index without a species.
+ * True if the team changed. */
+static bool __attribute__((noinline)) sb_add_mon(SbRecord* b, uint32_t off, bool* told) {
+  int idx = 0;
+  while (idx < SB_PARTY && b->party.species[idx]) idx++;
+  if (idx >= SB_PARTY) return false;
+  static const char* const rows[3] = { PDNA_SB_ADD_PASTE, PDNA_SB_ADD_PARTY, PDNA_SB_ADD_NEW };
+  int c = sb_menu(PDNA_SB_ADD_TITLE, rows, 3);
+  if (c < 0) return false;
+  uint8_t tmp[100];
+  const uint8_t* rec = tmp;
+  bool is_party = false;
+  uint8_t fallback = 5;
+  if (c == 0) {
+    if (!g_clip.occupied || !clip_to_record(&g_clip, false, tmp)) {
+      snd_deny(); msg_wait(PDNA_SB_ADD_TITLE, UI_WARN, PDNA_SB_NOCOPY, 0); return false;
+    }
+  } else if (c == 1) {
+    int i = app_pick_party_slot();
+    if (i < 0) return false;
+    rec = g_sb1 + 0x238 + 100 * i;                    /* RS/Emerald party; FR/LG has no bases */
+    is_party = true;
+  } else {                                            /* built the way app_create_mon builds one */
+    uint16_t sp = pick_species(1);
+    if (sp == 0xFFFF || sp == 0) return false;
+    uint32_t otId = (uint32_t)g_vinfo.tid_public | ((uint32_t)g_vinfo.tid_secret << 16);
+    uint8_t  mg   = (g_game == PK_EMERALD) ? 3 : (g_game == PK_FRLG) ? 4 : 2;
+    uint8_t lvl = gen3_build_level(sp);
+    PkSpreadWant want;
+    pk_spread_want_init(&want);
+    if (sp == 201) {
+      int form = pick_unown_form(0);
+      if (form >= 0) want.unown_form = (uint8_t)form;
+    }
+    gen3_build_mon_spread(sp, lvl, app_session_seed(), otId, g_vinfo.trainer_name, mg, &want, tmp, 0);
+    fallback = lvl;
+  }
+  SbPartyMon m;
+  if (!sb_mon_from_rec(rec, is_party, fallback, &m)) {
+    snd_deny(); msg_wait(PDNA_SB_ADD_TITLE, UI_WARN, PDNA_SB_NOEGG, 0); return false;
+  }
+  sb_own_warn(b, told);
+  sb_write_mon(g_sb1, off, b->slot, idx, &m);
+  sb_parse(g_sb1, off, b->slot, b);
+  snd_ok();
+  return true;
+}
+
+/* SELECT in the detail: owner look (friend), remove the selected Pokemon, keep from mixing (friend).
+ * True if the record changed (the owner picker sets *dirty itself). */
+static bool __attribute__((noinline)) sb_select_menu(SbRecord* b, uint32_t off, int psel, bool* dirty, bool* told) {
+  const char* rows[3]; int act[3]; int n = 0;
+  bool has = b->party.species[psel] != 0;
+  if (!b->own) { rows[n] = PDNA_SB_LOOK; act[n++] = 0; }
+  if (has)     { rows[n] = PDNA_SB_REMOVE; act[n++] = 1; }
+  if (!b->own) { rows[n] = b->registryStatus ? PDNA_SB_UNKEEP : PDNA_SB_KEEP; act[n++] = 2; }
+  if (n == 0) { snd_deny(); msg_wait("OWN BASE", UI_DIM, "Its look comes from your", "trainer card."); return false; }
+  int c = sb_menu(PDNA_SB_MENU_TITLE, rows, n);
+  if (c < 0) return false;
+  if (act[c] == 0) {
+    if (app_confirm(PDNA_SB_LOOK_TITLE, PDNA_SB_LOOK_ASK)) sb_owner_pick(b, off, dirty);
+    return false;
+  }
+  if (act[c] == 1) {
+    if (b->partyCount > 1) sb_own_warn(b, told);
+    if (!sb_remove_mon(g_sb1, off, b->slot, psel)) {
+      snd_deny(); msg_wait(PDNA_SB_MENU_TITLE, UI_WARN, PDNA_SB_ONEMON, 0); return false;
+    }
+    snd_ok();
+  } else {
+    bool on = (b->registryStatus == 0);
+    int r = sb_set_registered(g_sb1, off, b->slot, on);
+    if (r != SB_REG_OK) {
+      snd_deny();
+      if (r == SB_REG_FULL) msg_wait(PDNA_SB_MENU_TITLE, UI_WARN, PDNA_SB_FULL, 0);
+      return false;
+    }
+    snd_ok();
+    if (on) msg_wait(PDNA_SB_KEPT_TITLE, UI_OK, PDNA_SB_KEPT_L1, PDNA_SB_KEPT_L2);
+  }
+  sb_parse(g_sb1, off, b->slot, b);
+  return true;
+}
+
+/* B566 F-g: two records with one id share a room, and the door opens the lower slot's. */
+static void __attribute__((noinline)) sb_door_line(uint32_t off, int first, int y) {
+  SbRecord o;
+  if (!sb_parse(g_sb1, off, first, &o)) return;
+  char line[40];
+  siprintf(line, PDNA_SB_DOOR_FMT, o.trainerName[0] ? o.trainerName : "?");
+  ui_text(6, y, UI_WARN, line);
+}
+
+/* Secret-base detail: owner info + the boarding party, with a cursor over all six cards: A views/edits a
+ * Pokemon or adds one on an empty card, SELECT opens the base menu. Returns true if g_sb1 was
  * edited (the caller commits or reverts SB1).
  *
  * The header block (owner name/gender/TID/look/visits/deco/battled-today) is a pure
@@ -8964,7 +9101,7 @@ static void sb_card_draw(const SbRecord* b, int i, bool sel) {
  * or b->own tracking needed, because a change to either always routes through one of
  * those two calls. */
 static bool sb_detail(SbRecord* b, uint32_t off) {
-  bool dirty = false, can = app_can_edit();
+  bool dirty = false, can = app_can_edit(), told = false;
   int psel = 0;
   int prev_psel = -1; bool valid = false; uint32_t gen = 0;
   for (;;) {
@@ -8987,16 +9124,17 @@ static bool sb_detail(SbRecord* b, uint32_t off) {
       int cls = sb_owner_class(g_sb1, off, b->slot);
       siprintf(line, "Looks like: %s", (cls >= 0 && cls < 10) ? SB_CLASS_NAME[cls] : "?");
       ui_text(6, 27, UI_TEXT, line);
-      siprintf(line, "Visits %u  Deco %d/16", (unsigned)(b->numEntered > 9999 ? 9999 : b->numEntered), b->decorCount);
+      siprintf(line, "Visits %u  Deco %d/16%s", (unsigned)(b->numEntered > 9999 ? 9999 : b->numEntered), b->decorCount,
+               b->registryStatus ? PDNA_SB_KEPT : "");
       ui_text(6, 37, UI_DIM, line);
-      if (b->battledToday) ui_text(6, 46, UI_WARN, "Battled today");     /* #6: its own line */
+      int first = sb_first_slot(g_sb1, off, b->slot);
+      if (first != b->slot)     sb_door_line(off, first, 46);
+      else if (b->battledToday) ui_text(6, 46, UI_WARN, "Battled today");     /* #6: its own line */
 
       for (int i = 0; i < SB_PARTY; i++) sb_card_draw(b, i, i == psel);   /* ui_clear() above already erased */
 
       ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, (can && !b->own) ? "A edit mon  SEL owner  B back"
-                            : can               ? "A edit mon  B back"
-                                                : "A view mon  B back");
+      ui_text(4, 152, UI_DIM, can ? PDNA_SB_FOOT_DETAIL : "A view mon  B back");
     } else if (psel != prev_psel) {
       /* Cursor-only move: erase ALL SIX cards, then draw ALL SIX ascending -- see
        * sb_card_draw's comment for why a 2-card swap (erase old, erase new, draw old,
@@ -9015,19 +9153,21 @@ static bool sb_detail(SbRecord* b, uint32_t off) {
 
     u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B | KEY_SELECT);
     if (k & KEY_B) return dirty;
-    else if (k & KEY_A) { if (b->partyCount > 0) sb_mon_edit(b, off, psel, &dirty); }
+    else if (k & KEY_A) {
+      if (b->party.species[psel]) sb_mon_edit(b, off, psel, &dirty, &told);
+      else if (!can) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); }
+      else if (sb_add_mon(b, off, &told)) dirty = true;
+      valid = false;                                  /* popups draw over this screen */
+    }
     else if (k & KEY_SELECT) {
-      if (!can)        { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); }
-      else if (b->own) { snd_deny(); msg_wait("OWN BASE", UI_DIM, "Its look comes from your", "trainer card."); }
-      else sb_owner_pick(b, off, &dirty);
+      if (!can) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); }
+      else if (sb_select_menu(b, off, psel, &dirty, &told)) dirty = true;
+      valid = false;
     }
-    else if (b->partyCount > 0) {
-      int pc = b->partyCount;
-      if      (k & KEY_LEFT)  psel = (psel > 0) ? psel - 1 : pc - 1;
-      else if (k & KEY_RIGHT) psel = (psel + 1) % pc;
-      else if (k & KEY_UP)    { if (psel >= 3) psel -= 3; }
-      else if (k & KEY_DOWN)  { if (psel + 3 < pc) psel += 3; }
-    }
+    else if (k & KEY_LEFT)  psel = (psel + SB_PARTY - 1) % SB_PARTY;
+    else if (k & KEY_RIGHT) psel = (psel + 1) % SB_PARTY;
+    else if (k & KEY_UP)    { if (psel >= 3) psel -= 3; }
+    else if (k & KEY_DOWN)  { if (psel + 3 < SB_PARTY) psel += 3; }
   }
 }
 
@@ -9052,8 +9192,31 @@ static void sb_list_row_paint(uint32_t off, int idx, int i, bool sel) {
   char row[44];
   siprintf(row, "%-8s %s  Lv%-3d  %dmon", nm, b->own ? "YOU" : (b->gender ? "(F)" : "(M)"),
            sb_party_maxlevel(b), b->partyCount);
-  ui_text(8, y, sel ? UI_SELTEXT : UI_TEXT, row);
+  ui_text(8, y, sel ? UI_SELTEXT
+                     : (sb_first_slot(g_sb1, off, b->slot) != b->slot) ? UI_DIM : UI_TEXT, row);
   if (b->battledToday) ui_text(228, y, UI_WARN, "*");
+}
+
+/* B566: stage a Secret Base change, with the continue warp that makes the game reload the map when the
+ * player is near it. On false nothing is left changed in RAM. */
+static bool __attribute__((noinline)) sb_hold(int slot, SbWhat what, SbLand land, const G3Warp* w, const char* step) {
+  (void)slot; (void)what;                              /* the caller decided `land` from these */
+  Gen3Version v = (g_game == PK_RS) ? G3_VER_RS : G3_VER_EMERALD;
+  sb_fix_names(g_sb1, gen3_secret_base_offset(v));     /* what 3.2.0's Clear left behind */
+  uint8_t snap[G3W_SNAPSHOT_SIZE];
+  bool warped = false, ok;
+  if (land == SB_LAND_SAME || land == SB_LAND_DOOR) {
+    g3warp_snapshot(g_sb1, g_sb2, snap);
+    warped = g3warp_apply(g_sb1, g_sb2, g_game, w);
+    ok = warped && app_hold_sb12(step);
+  } else {
+    ok = app_hold_sb1(step);
+  }
+  if (!ok) {
+    if (warped) g3warp_restore(g_sb1, g_sb2, snap);
+    gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);  /* restore SB1 from the image */
+  }
+  return ok;
 }
 
 /* SECRET BASES list. Every mutation site below (A -> sb_detail -> sb_owner_pick/
@@ -9111,10 +9274,10 @@ static void __attribute__((noinline)) pdna_secretbase(void) {   /* review-zv F2:
     else if (k & KEY_A) {                               /* view/scroll/edit the base's party + owner */
       if (!sb_parse(g_sb1, off, g_sb_slots[sel], &g_sb_rec)) continue;
       if (sb_detail(&g_sb_rec, off)) {            /* edits live in g_sb1 (RAM) -- #234: staged, no prompt */
-        if (!app_hold_sb1("Secret base")) {
+        G3Warp w = {0};
+        SbLand land = sb_landing(g_sb1, g_sb2, g_game, g_sb_rec.slot, SB_EDITED, &w);
+        if (!sb_hold(g_sb_rec.slot, SB_EDITED, land, &w, "Secret base"))
           msg_wait("NOT STAGED", UI_WARN, "Editing is off here.", 0);
-          gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);   /* restore SB1 from the image */
-        }
         n = sb_list(g_sb1, off, g_sb_slots);            /* re-list */
         if (n == 0) return;
         if (sel >= n) sel = n - 1;
@@ -9125,9 +9288,14 @@ static void __attribute__((noinline)) pdna_secretbase(void) {   /* review-zv F2:
       if (!sb_parse(g_sb1, off, g_sb_slots[sel], &g_sb_rec)) continue;
       const SbRecord* b = &g_sb_rec;
       char l2[40]; siprintf(l2, "%s%s", b->trainerName[0] ? b->trainerName : "?", b->own ? "  (YOUR base)" : "'s base");
+      G3Warp w = {0};
+      int slot = b->slot;
+      SbLand land = sb_landing(g_sb1, g_sb2, g_game, slot, SB_GONE, &w);   /* BEFORE the record is zeroed */
+      if (land == SB_LAND_STUCK) { snd_deny(); msg_wait(PDNA_SB_MENU_TITLE, UI_WARN, PDNA_SB_STUCK, 0); continue; }
+      if (land == SB_LAND_DOOR && !app_confirm(PDNA_SB_INSIDE_L1, PDNA_SB_INSIDE_L2)) continue;
       if (app_confirm("Clear this Secret Base?", l2)) {
-        sb_clear(g_sb1, off, b->slot);
-        if (app_hold_sb1("Clear secret base")) {           /* #234: the warning above stays; the write waits for the exit save */
+        sb_clear(g_sb1, off, slot);
+        if (sb_hold(slot, SB_GONE, land, &w, "Clear secret base")) { /* #234: the warning above stays; the write waits for the exit save */
           snd_ok(); msg_wait("CLEARED", UI_OK, "Secret Base removed.", 0);
           n = sb_list(g_sb1, off, g_sb_slots);          /* re-scan after the write */
           if (n == 0) return;
