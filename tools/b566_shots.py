@@ -432,6 +432,128 @@ def issue8(a, out: Path) -> int:
 GROUPS["8"] = issue8
 
 
+# ---- issues 10, 11, 12: the summary ----------------------------------------------------------------------------
+PERMS = ("GAEM GAME GEAM GEMA GMAE GMEA AGEM AGME AEGM AEMG AMGE AMEG EGAM EGMA EAGM EAMG EMGA EMAG MGAE MGEA "
+         "MAGE MAEG MEGA MEAG").split()
+
+
+def long_mon_save(sav: bytes) -> bytes:
+    """Box 1 slot 1 made the widest case: 10-letter nickname, 7-letter OT, long item, moves and met place, all EVs
+    and contest values at maximum.  The record stays a valid one (checksum recomputed)."""
+    import struct
+    lg = rp.logical(sav)
+    pc = b"".join(lg[i][:3968] for i in range(5, 14))
+    r = bytearray(pc[4:84])
+    pid, ot = struct.unpack_from("<II", r, 0)
+    d = bytearray(b"".join(struct.pack("<I", x ^ pid ^ ot) for x in struct.unpack_from("<12I", r, 32)))
+    g, at, ev, mi = (PERMS[pid % 24].index(c) * 12 for c in "GAEM")
+    struct.pack_into("<H", d, g + 2, 188)                              # SILVERPOWDER
+    struct.pack_into("<4H4B", d, at, 9, 120, 225, 245, 15, 5, 20, 5)   # THUNDERPUNCH SELFDESTRUCT DRAGONBREATH EXTREMESPEED
+    d[ev:ev + 12] = bytes([85] * 6 + [255] * 6)
+    d[mi + 1] = 69                                                     # UNDERWATER SEAFLOOR CAVERN
+    r[8:18] = bytes([0xD1] * 10)                                       # "WWWWWWWWWW"
+    r[20:27] = bytes([0xD1] * 7)
+    struct.pack_into("<H", r, 28, sum(struct.unpack("<24H", d)) & 0xFFFF)
+    r[32:] = b"".join(struct.pack("<I", x ^ pid ^ ot) for x in struct.unpack("<12I", bytes(d)))
+    return pc_patch(sav, {4: bytes(r)})
+
+
+def session(a, out: Path, game: str, sav: bytes, stem: str):
+    """-> a function that boots `sav` fresh (same fused image)."""
+    img = fuse(a.delta.resolve(), game, sav, out / "img", stem)
+
+    def fresh():
+        (out / "img" / f"{stem}.sav").unlink(missing_ok=True)
+        d = Drive(img, out)
+        d.keys(BOOT)
+        return d
+    return fresh
+
+
+def issue10(a, out: Path) -> int:
+    sav = (CORPUS / "Emerald.sav").read_bytes()
+    for tag, data in (("long", long_mon_save(sav)), ("real", sav)):
+        d = session(a, out, "Emerald", data, tag)()
+        d.keys("A,A,w150")
+        for card in range(9):
+            d.save(f"{tag}-card{card}")
+            d.keys("RIGHT,w90")
+        sheet([(out / f"{tag}-card{c}.png", f"{tag} card {c + 1}/9") for c in range(9)],
+              out.parent / "sheets" / f"issue10-{tag}.png", cols=3)
+    shutil.rmtree(out / "img")
+    return 0
+
+
+GROUPS["10"] = issue10
+
+
+SPRITE_BOX = (12, 14, 80, 78)          # the summary's portrait frame
+
+
+def first_mon(sav: bytes) -> int:
+    """First occupied slot of box 1, the box the tool opens on (PC sections 5..13; an empty slot is all zero)."""
+    lg = rp.logical(sav)
+    pc = b"".join(lg[i][:3968] for i in range(5, 14))
+    return next(s for s in range(30) if any(pc[4 + s * 80:][:80]))
+
+
+def issue11(a, out: Path) -> int:
+    """Box 1 slots 1..3 (Emerald motion families 9 wobble, 0 squish, 2 shake): every frame from opening the
+    summary; Ruby and FireRed: the first occupied slot."""
+    from PIL import Image
+    for game, slots in (("Emerald", (0, 1, 2)), ("Ruby", None), ("FireRed", None)):
+        slots = slots or (first_mon((CORPUS / f"{game}.sav").read_bytes()),)
+        fresh = session(a, out, game, (CORPUS / f"{game}.sav").read_bytes(), game)
+        for slot in slots:
+            name = f"{game}-slot{slot + 1}"
+            d = fresh()
+            if slot:
+                d.keys(",".join([f"DOWN*{slot // 6}"] * (slot >= 6) + [f"RIGHT*{slot % 6}"] * (slot % 6 > 0)))
+            d.keys("A")                               # the mon menu; VIEW is on the cursor
+            frames = d.film("A", 240, name)
+            crops = [f.crop(SPRITE_BOX) for f in frames]
+            poses = []
+            for i, c in enumerate(crops):
+                if not poses or c.tobytes() != crops[i - 1].tobytes():
+                    poses.append(i)
+            late = len({c.tobytes() for c in crops[150:]})
+            print(f"{name}: portrait changes at {len(poses)} of 240 frames; distinct poses after frame 150: {late}")
+            picks = [poses[min(len(poses) - 1, round(k * (len(poses) - 1) / 11))] for k in range(12)]
+            strip_img = Image.new("RGB", (12 * 68 * 3 + 44, 64 * 3), (255, 0, 255))
+            for k, i in enumerate(picks):
+                strip_img.paste(crops[i].resize((204, 192), Image.NEAREST), (k * 208, 0))
+            strip_img.save(out / f"{name}-poses.png")
+    rows = sorted(out.glob("*-poses.png"))
+    from PIL import ImageDraw
+    img = Image.new("RGB", (12 * 68 * 3 + 44, len(rows) * 210), (50, 50, 50))
+    dr = ImageDraw.Draw(img)
+    for i, p in enumerate(rows):
+        dr.text((2, i * 210 + 2), p.stem, fill=(255, 255, 0))
+        img.paste(Image.open(p), (0, i * 210 + 16))
+    img.save(out.parent / "sheets" / "issue11.png")
+    shutil.rmtree(out / "img")
+    return 0
+
+
+GROUPS["11"] = issue11
+
+
+def issue12(a, out: Path) -> int:
+    """Box 1 slot 5 (normal) and slot 10 (shiny) are the same species; SELECT flips front/back."""
+    fresh = session(a, out, "Emerald", (CORPUS / "Emerald.sav").read_bytes(), "f")
+    for tag, route in (("normal", "RIGHT*4"), ("shiny", "DOWN,RIGHT*3")):
+        d = fresh()
+        d.keys(f"{route},A,A,w150,shot:{tag}-front,SEL,w150,shot:{tag}-back,SEL,w150,shot:{tag}-front-again,SEL,w30,"
+               f"DOWN,w150,shot:{tag}-next-mon")
+    names = [f"{t}-{n}" for t in ("normal", "shiny") for n in ("front", "back", "front-again", "next-mon")]
+    sheet([(out / f"{n}.png", n) for n in names], out.parent / "sheets" / "issue12.png")
+    shutil.rmtree(out / "img")
+    return 0
+
+
+GROUPS["12"] = issue12
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
