@@ -217,13 +217,12 @@ static int ev_total(const PkMon* c) {
  * this codebase has hit before): the full render never had to think about it because
  * ui_clear() had already erased everything.
  *
- * `erase_top` extends the wipe one scanline UP, onto the row above's last scanline. It is
- * not free to do that -- see render()'s dirty-set rule for exactly when it is allowed. */
-static void row_paint(const PkMon* c, uint16_t hp, int f, int i, bool sel, bool erase_top) {
+ * B567 f2-10: a row is exactly its 8 px (y..y+7). The selection bar used to start one scanline
+ * higher and cut the bottom of the row above. */
+static void row_paint(const PkMon* c, uint16_t hp, int f, int i, bool sel) {
   int y = 21 + i * 8;
-  int y0 = erase_top ? y - 1 : y;
-  ui_fill_rect(2, y0, 236, y + UI_ROW_H - y0, UI_BG);
-  if (sel) ui_panel(2, y - 1, 236, 9, UI_SEL, UI_TITLE);
+  ui_fill_rect(2, y, 236, UI_ROW_H, UI_BG);
+  if (sel) ui_panel(2, y, 236, UI_ROW_H, UI_SEL, UI_TITLE);
   ui_text(PDNA_EDIT_LBL_X, y, sel ? UI_SELTEXT : UI_DIM, FLABEL[f]);
   char val[72], vt[72];
   field_value(f, c, hp, val);
@@ -282,25 +281,9 @@ static void render(const PkMon* c, uint16_t hp, int sel, int top, EditPaint* pv)
                                                       * can only over-report, never under */
   }
 
-  /* THE SELECTION PANEL IS 9 px TALL ON AN 8 px ROW PITCH. ui_panel(2, y-1, 236, 9)
-   * deliberately reaches one scanline INTO the row above -- that is how the full repaint
-   * has always drawn it (top row down, each panel covering the previous row's descender
-   * scanline). So the selected row and the row directly above it are ONE UNIT here:
-   * repainting the selected row alone would paint its panel over a descender nothing puts
-   * back, and repainting the row above alone would wipe the panel's top rule. Marking
-   * both, for the new cursor row AND the old one, costs at most one extra row each and
-   * makes the wipe below provably self-contained: a row's erase can only ever touch
-   * scanlines belonging to rows that are themselves in this set. */
-  for (int p = 0; p < 2; p++) {
-    int r = p ? pv->sel - pv->top : sel - top;
-    if (r <= 0 || r >= VIS_ROWS) continue;           /* r == 0 has no row above it */
-    if (dirty & ((1u << r) | (1u << (r - 1)))) dirty |= (1u << r) | (1u << (r - 1));
-  }
-
   for (int i = 0; i < VIS_ROWS && top + i < F_NUM; i++) {
     if (!(dirty & (1u << i))) continue;
-    bool etop = (i == 0) || (dirty & (1u << (i - 1))) != 0;   /* row 0's y-1 is blank chrome */
-    row_paint(c, hp, top + i, i, top + i == sel, etop);
+    row_paint(c, hp, top + i, i, top + i == sel);
   }
 
   pv->mon = *c;

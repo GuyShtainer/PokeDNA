@@ -254,6 +254,8 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_SUM_ORG_RIGHT    238             /* right ink margin for a value          */
 #define PDNA_SUM_ORG_REGION_LBL "Region"
 /* B567 f2-11: a met place that does not fit drops words, then the origin card starts it further left. */
+/* B567 f2-13: the keyboard footer (SELECT is the way out; B on an empty field does nothing). */
+#define PDNA_OSK_FOOT "A add  B delete  START ok  SELECT cancel"
 #define PDNA_SUM_INFO_W         138             /* the info card's column                 */
 #define PDNA_SUM_MET_FMT        "Met Lv%u %s"
 #define PDNA_SUM_MET_SHORT_FMT  "Lv%u %s"

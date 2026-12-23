@@ -2839,6 +2839,9 @@ int main(void) {
     chkv("origin card's last row stays above the note row",
          PDNA_SUM_ORG_LAST_Y + UI_ROW_H - 1, PDNA_SUM_NOTE_Y - 1);
   }
+    PF(PDNA_OSK_FOOT, 2, 236);                                   /* B567 f2-13 */
+    PF("Name cannot be empty", 2, 236);
+    PF("Too many letters", 2, 236);
     /* B567 f2-11: every met place, in all three places that show it, with no "~". */
     { char b[96]; int bad = 0;
       for (int id = 0; id < 256; id++) {

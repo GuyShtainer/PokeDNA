@@ -7,6 +7,7 @@
 #include "ui.h"
 #include "snd.h"
 #include "utf8_walk.h"
+#include "pdna_layout.h"   /* PDNA_OSK_FOOT */
 
 #define OSK_ROWS   8
 /* §15: sized for real FAT long names (the browser's NAME_MAX is 64), NOT the 8-16
@@ -111,9 +112,7 @@ static void osk_key_paint(int r, int c, bool sel) {
  * text's tail on screen. */
 static void osk_footer_paint(const char* warn) {
   ui_fill_rect(2, 150, 236, UI_ROW_H, UI_BG);
-  char ftext[40];
-  ui_truncate(ftext, warn ? warn : "A ins  B del  L/R caret  ST ok", 29);
-  ui_text(2, 150, warn ? UI_WARN : UI_DIM, ftext);
+  ui_ptext_fit(2, 150, 236, warn ? UI_WARN : UI_DIM, warn ? warn : PDNA_OSK_FOOT);
 }
 
 static void osk_render(const char* prompt, const char* buf, int len, int cpos,
@@ -124,7 +123,7 @@ static void osk_render(const char* prompt, const char* buf, int len, int cpos,
     ui_clear();
     char p[40];
     ui_truncate(p, prompt, 29);
-    ui_text(2, 0, UI_TITLE, p);
+    ui_text(2, 1, UI_TITLE, p);       /* B567 f2-13: the glyph tops sat on the screen edge */
     for (int r = 0; r < OSK_ROWS; r++) {
       int rl = rowlen(r);
       for (int c = 0; c < rl; c++) osk_key_paint(r, c, r == cr && c == cc);
