@@ -133,7 +133,8 @@ fi
 # 2026-12-22 B559 D join (main db983279 merged: faster undo + Game Boy legitimacy under the second-copy writer; code only, no art): joined artless 1,211,360 B + 2,048: 1210032 -> 1213408.
 # 2026-12-22 B559 D final (b559-c2 review fixes + lane-b564 merged; code only, no art): artless 1,211,540 B + 2,048: 1213408 -> 1213588.
 # 2026-12-23 B566 S1 (Secret Base add/remove/keep, landing warp and their menus; code and short labels only, no art): artless 1,215,396 B + 2,048: 1213588 -> 1217444.
-MAX_GBA_BYTES=1217444
+# 2026-12-23 join B567 h1 + B566 S1 + S2a (undo cure, Secret Base team editor, decoration placement rules and their number tables; code only, no art): joined artless 1,218,908 B + 2,048: 1217444 -> 1220956.
+MAX_GBA_BYTES=1220956
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
