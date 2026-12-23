@@ -6,11 +6,13 @@
     python3 tools/b567_v4_shots.py plant  --delta DELTA.gba --images DIR
     python3 tools/b567_v4_shots.py run    --images DIR --out DIR [--only GROUP] ...
     python3 tools/b567_v4_shots.py drive  --images DIR --out DIR --name N IMAGE "START,shot:x"
-    python3 tools/b567_v4_shots.py card   --vehicle VSD.gba --out DIR [--only TOUR] ...
+    python3 tools/b567_v4_shots.py timing --images DIR --out DIR
+    python3 tools/b567_v4_shots.py card   --vehicle VSD.gba --out DIR
 
 `plant` writes scratch copies of the corpus saves (longest names, most money, DVs 0 and 15, egg, shiny, Pokerus,
 mail, Unown, Day Care boarders, one-mon party) and fuses each with the delta build. The corpus is only read.
-`run` reuses b567_v2_shots' key language; `card` runs on the virtual SD (tools/b548c_vsd_vehicle.patch).
+`timing` counts the blank frames of a portrait decode and tries keys inside them; `run` reuses b567_v2_shots' key
+language; `card` runs on the virtual SD (tools/b548c_vsd_vehicle.patch).
 Frames are game art: --out must be under tmp/. PDNA_ROMS names the ROM folder.
 """
 from __future__ import annotations
@@ -254,12 +256,84 @@ for _img, _k in (("RedX", "red"), ("GoldX", "gold")):
         *["RIGHT,w9000", "UP,w6000"] * 7)
 
 
+# --- fault 1: blank frames while a GB portrait decodes, and what a key press does meanwhile ------------------------
+PORTRAIT = (12, 22, 68, 74)   # inside the info panel's checkerboard: two colours = no picture yet
+BOX_WALK = ["RIGHT"] * 5 + ["DOWN"] + ["LEFT"] * 5 + ["DOWN"] + ["RIGHT"] * 5
+BOX_SLOTS = [2, 3, 4, 5, 6, 12, 11, 10, 9, 8, 7, 13, 14, 15, 16, 17, 18]
+
+
+def _blank_span(d, key: str) -> tuple:
+    """(blank frames, first, last) for one fresh press of `key`."""
+    frames = d.film(key, 420, "m")
+    for f in (d.out / "m").glob("*.png"):
+        f.unlink()
+    hit = [i for i, f in enumerate(frames) if len(f.crop(PORTRAIT).getcolors(5000)) <= 2]
+    return (len(hit), hit[0] if hit else None, hit[-1] if hit else None)
+
+
+def timing(images: Path, out: Path) -> None:
+    from PIL import ImageChops
+    work = out / "f1"
+    for img in ("Gold", "Crystal"):
+        d = v2.booted(images, img, out, "", work / f"{img}-party")
+        d.keys(v2.nav("party", 900), settle=60)
+        d.keys("w900")
+        for slot in range(2, 7):
+            span = _blank_span(d, "RIGHT")
+            d.keys("w300")
+            print(f"{img} party slot {slot}: blank/first/last {span}")
+        d = v2.booted(images, img, out, "", work / f"{img}-box")
+        d.keys("w900")
+        for key, slot in zip(BOX_WALK, BOX_SLOTS):
+            span = _blank_span(d, key)
+            d.keys("w300")
+            print(f"{img} box 1 slot {slot}: blank/first/last {span}")
+
+    def at_slot12(tag: str):
+        d = v2.booted(images, "Gold", out, "", work / tag)
+        d.keys("w900")
+        d.keys("RIGHT*5", settle=300)
+        return d
+
+    def tap(d, key: str, hold: int) -> None:
+        d.s.core.set_keys(raw=v2.b6.gb_shots.KEY[key])
+        d.s.run(hold)
+        d.s.core.set_keys(raw=0)
+
+    def same(a, b) -> bool:
+        return ImageChops.difference(a, b).getbbox() is None
+
+    d = at_slot12("only")
+    tap(d, "DOWN", 3)
+    d.keys("w900")
+    only = d.frame()
+    for key in ("LEFT", "R", "A", "B"):
+        d = at_slot12(f"late-{key}")
+        tap(d, "DOWN", 3)
+        d.keys("w900")
+        tap(d, key, 3)
+        d.keys("w900")
+        late = d.frame()
+        for at, hold in ((30, 3), (30, 30), (100, 3), (30, 300)):
+            d = at_slot12(f"k-{key}-{at}-{hold}")
+            tap(d, "DOWN", 3)
+            d.s.run(at - 3)
+            tap(d, key, hold)
+            d.keys("w900")
+            got = d.frame()
+            verdict = "LOST" if same(got, only) else "acted, as if pressed after" if same(got, late) else "other"
+            print(f"Gold slot 12: {key} at frame {at} held {hold}: {verdict}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("plant")
     p.add_argument("--delta", type=Path, required=True)
     p.add_argument("--images", type=Path, required=True)
+    p = sub.add_parser("timing")
+    p.add_argument("--images", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
     for cmd in ("run", "drive"):
         p = sub.add_parser(cmd)
         p.add_argument("--images", type=Path, required=True)
@@ -272,6 +346,8 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "plant":
         plant(a.delta.resolve(), a.images.resolve())
+    elif a.cmd == "timing":
+        timing(a.images.resolve(), a.out.resolve())
     elif a.cmd == "drive":
         v2.run_group(a.name, a.image, a.spec, a.images.resolve(), a.out.resolve())
     else:
