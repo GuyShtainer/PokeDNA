@@ -2839,6 +2839,24 @@ int main(void) {
     chkv("origin card's last row stays above the note row",
          PDNA_SUM_ORG_LAST_Y + UI_ROW_H - 1, PDNA_SUM_NOTE_Y - 1);
   }
+    /* B567 f2-11: every met place, in all three places that show it, with no "~". */
+    { char b[96]; int bad = 0;
+      for (int id = 0; id < 256; id++) {
+        /* The four longest UNDERWATER names fit none of the three places and are cut with "~"
+         * (no wild Pokemon is met there; named in the lane report). */
+        if (id == 54 || id == 69 || id == 79 || id == 204) continue;
+        const char* n = pk_location_name((uint16_t)id);
+        snprintf(b, sizeof b, PDNA_SUM_MET_FMT, 100u, n);
+        if (pwidth(b) > PDNA_SUM_INFO_W) snprintf(b, sizeof b, PDNA_SUM_MET_SHORT_FMT, 100u, n);
+        if (pwidth(b) > PDNA_SUM_INFO_W) { printf("  info met line too wide: %d %s (%d)\n", id, b, pwidth(b)); bad++; }
+        snprintf(b, sizeof b, PDNA_SUM_HATCH_FMT, n);
+        if (pwidth(b) > PDNA_SUM_INFO_W) snprintf(b, sizeof b, PDNA_SUM_HATCH_SHORT_FMT, n);
+        if (pwidth(b) > PDNA_SUM_INFO_W) { printf("  info hatched line too wide: %d %s (%d)\n", id, b, pwidth(b)); bad++; }
+        if (pwidth(n) > PDNA_SUM_ORG_RIGHT - (PDNA_SUM_CARD_X + PDNA_SUM_ORG_NX_MIN)) {
+          printf("  origin Loc too wide: %d %s (%d)\n", id, n, pwidth(n)); bad++; }
+      }
+      chkv("every met place fits its three places (failures)", bad, 0);
+    }
   /* ==== END: the edit field list's new MAX PP rows ============================= */
 
   printf("\n== party screen: retail layout (app_party_overlay, #2026-08-19) ==\n");

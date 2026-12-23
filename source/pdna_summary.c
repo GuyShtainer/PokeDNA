@@ -425,7 +425,11 @@ static bool draw_left_conditional(const PkMon* p) {
 /* Right-hand card column: x=98, so 138 px to the screen edge with a 4 px margin.
  * Everything here is drawn with the proportional face — at 8 px/glyph the column was
  * 17 characters, which cut "Hatch ~10240 ste~" and "40 egg cycles le~" mid-word. */
-#define INFO_W 138
+#define INFO_W PDNA_SUM_INFO_W
+
+/* B567: a record with no OT name and no ID (a Secret Base team member) has no origin data;
+ * an ordinary record always has an OT. */
+static bool no_origin(const PkMon* p) { return !p->otName[0] && p->otId == 0; }
 
 static void card_info(const PkMon* p) {
   int x = 98, y = 14; char b[48];
@@ -455,13 +459,14 @@ static void card_info(const PkMon* p) {
   /* Same OOB-glyph bound as the Spec. row above (BACKLOG #218) -- an OT name can carry
    * a gender sign too (b204 widened decode_name's field set), so this row needs the
    * same bounded pnext() font, not the raw tte_write UTF-8 path. */
-  ui_ptext_fit(x + 48, y, 88, C_VAL, p->otName); y += 9;       /* TID on its own row (was off-screen) */
-  siprintf(b, "TID %05u", (unsigned)(p->otId & 0xFFFF)); ui_text(x, y, UI_DIM, b); y += 9;
+  ui_ptext_fit(x + 48, y, 88, C_VAL, no_origin(p) ? PDNA_SUM_NONE : p->otName); y += 9;   /* TID on its own row (was off-screen) */
+  if (no_origin(p)) strcpy(b, PDNA_SUM_TID_NONE); else siprintf(b, "TID %05u", (unsigned)(p->otId & 0xFFFF));
+  ui_text(x, y, UI_DIM, b); y += 9;
 
   uint8_t t1 = pk_species_type1(p->species), t2 = pk_species_type2(p->species);
   ui_text(x, y, C_KEY, "Type");
-  if (t1 == t2) type_badge(x + 46, y - 2, t1);
-  else { type_badge(x + 46, y - 2, t1); type_badge(x + 80, y - 2, t2); }
+  if (t1 == t2) type_badge(x + 46, y - 1, t1);    /* B567 f2-7: y-2 covered the TID digits */
+  else { type_badge(x + 46, y - 1, t1); type_badge(x + 80, y - 1, t2); }
   y += 16;
 
   uint16_t ab = pk_species_ability(p->species, p->abilityNum);
@@ -498,10 +503,18 @@ static void card_info(const PkMon* p) {
    * "Hatched " is 44 px against INFO_W = 138; "Hatched at " is 58 and would push
    * LITTLEROOT TOWN to 143 and PETALBURG WOODS to 145, i.e. it would newly truncate names
    * that fit today. Drop the "at". */
-  if (p->metLevel == 0 && !p->isEgg)
-    siprintf(b, "Hatched %s", pk_location_name(p->metLocation));
-  else
-    siprintf(b, "Met Lv%u %s", (unsigned)p->metLevel, pk_location_name(p->metLocation));
+  /* B567 f2-11: the long form when it fits, the short one when it does not. */
+  const bool hatched = p->metLevel == 0 && !p->isEgg;
+  const char* place = pk_location_name(p->metLocation);
+  if (no_origin(p)) strcpy(b, PDNA_SUM_NONE);
+  else {
+    if (hatched) siprintf(b, PDNA_SUM_HATCH_FMT, place);
+    else siprintf(b, PDNA_SUM_MET_FMT, (unsigned)p->metLevel, place);
+    if (ui_ptext_w(b) > INFO_W) {
+      if (hatched) siprintf(b, PDNA_SUM_HATCH_SHORT_FMT, place);
+      else siprintf(b, PDNA_SUM_MET_SHORT_FMT, (unsigned)p->metLevel, place);
+    }
+  }
   ui_ptext_fit(x, y, INFO_W, UI_DIM, b);
 }
 
@@ -553,7 +566,7 @@ static void card_skills(const PkMon* p, uint16_t hp) {
   /* EXP: current total + how much remains for the next level and for Lv100.
    * Box mons store EXP (Growth +4) even though level/stats are computed; the
    * curve comes from the species' growth-rate table (pk_exp_for_level). */
-  ui_hline(x, y - 2, 138, UI_BORDER);
+  ui_hline(x, y - 1, 138, UI_BORDER);     /* B567 f2-7: y-2 ran through the hint above */
   uint8_t gr = pk_species_growth(p->species);
   uint32_t exp = p->experience;
   siprintf(b, "EXP %lu", (unsigned long)exp); ui_text(x, y, C_KEY, b); y += 9;
@@ -564,8 +577,10 @@ static void card_skills(const PkMon* p, uint16_t hp) {
     uint32_t t100 = pk_exp_for_level(gr, 100);
     siprintf(b, "Lv%u +%lu", (unsigned)(p->level + 1), (unsigned long)(nxt > exp ? nxt - exp : 0));
     ui_text(x, y, C_VAL, b); y += 9;
-    siprintf(b, "Lv100 +%lu", (unsigned long)(t100 > exp ? t100 - exp : 0));
-    ui_text(x, y, UI_DIM, b);
+    if (p->level < 99) {          /* B567 f2-8: at Lv99 the line above already is the Lv100 line */
+      siprintf(b, "Lv100 +%lu", (unsigned long)(t100 > exp ? t100 - exp : 0));
+      ui_text(x, y, UI_DIM, b);
+    }
   }
 }
 
@@ -663,33 +678,44 @@ static void card_origin(const PkMon* p) {
   ui_text(x, y, C_KEY, "Ball"); reg(F_BALL, vx, y, 76);
   ui_ptext_fit(vx, y, vw, C_VAL, pk_item_name(p->pokeball)); y += PDNA_SUM_ORG_ROW_H;
 
+  const bool none = no_origin(p);
   ui_text(x, y, C_KEY, "Met Lv"); reg(F_METLEVEL, vx, y, 30);            /* shortened: was "Met at Lv" (overlapped value) */
-  siprintf(b, "%u", (unsigned)p->metLevel); ui_text(vx, y, C_VAL, b);
+  if (none) strcpy(b, PDNA_SUM_NONE); else siprintf(b, "%u", (unsigned)p->metLevel);
+  ui_text(vx, y, C_VAL, b);
   /* The number stays (F_METLEVEL edits it), but 0 gets its meaning next to it. 41 px of
    * proportional text at x+92 ends at 231, inside the 238 margin, and 2 px clear of the
    * F_METLEVEL selection frame which ends at 188. */
-  if (p->metLevel == 0 && !p->isEgg) ui_ptext(x + 92, y, UI_OK, "hatched");
+  if (!none && p->metLevel == 0 && !p->isEgg) ui_ptext(x + 92, y, UI_OK, "hatched");
   y += PDNA_SUM_ORG_ROW_H;
 
   ui_text(x, y, C_KEY, PDNA_SUM_ORG_REGION_LBL); reg(F_METREGION, vx, y, 76);
-  { int r = g3_region_of(p->metLocation);
-    ui_ptext_fit(vx, y, vw, r < 0 ? UI_WARN : C_VAL, r < 0 ? "?" : g3_region_name(r)); }
+  { int r = none ? 0 : g3_region_of(p->metLocation);
+    ui_ptext_fit(vx, y, vw, (!none && r < 0) ? UI_WARN : C_VAL,
+                 none ? PDNA_SUM_NONE : (r < 0 ? "?" : g3_region_name(r))); }
   y += PDNA_SUM_ORG_ROW_H;
 
-  ui_text(x, y, C_KEY, "Loc"); reg(F_METLOC, vx, y, 76);                 /* shortened: was "Location" (overlapped value) */
-  ui_ptext_fit(vx, y, vw, C_VAL, pk_location_name(p->metLocation)); y += PDNA_SUM_ORG_ROW_H;
+  ui_text(x, y, C_KEY, "Loc");                                           /* shortened: was "Location" (overlapped value) */
+  { const char* place = none ? PDNA_SUM_NONE : pk_location_name(p->metLocation);
+    /* B567 f2-11: a name wider than the value column starts further left, never over "Loc". */
+    int nx = vx;
+    const int w = ui_ptext_w(place);
+    if (w > vw) { nx = PDNA_SUM_ORG_RIGHT - w; if (nx < x + PDNA_SUM_ORG_NX_MIN) nx = x + PDNA_SUM_ORG_NX_MIN; }
+    reg(F_METLOC, nx, y, nx < vx ? PDNA_SUM_ORG_RIGHT - nx : 76);
+    ui_ptext_fit(nx, y, PDNA_SUM_ORG_RIGHT - nx, C_VAL, place); }
+  y += PDNA_SUM_ORG_ROW_H;
 
   ui_text(x, y, C_KEY, "Origin"); reg(F_METGAME, vx, y, 76);
-  ui_text(vx, y, C_HOT, pk_metgame_name(p->metGame)); y += PDNA_SUM_ORG_GAP;
+  ui_text(vx, y, C_HOT, none ? PDNA_SUM_NONE : pk_metgame_name(p->metGame)); y += PDNA_SUM_ORG_GAP;
 
-  siprintf(b, "OT %s", p->otName); ui_ptext_fit(x, y, 238 - x, UI_DIM, b); y += PDNA_SUM_ORG_TAIL_H;
+  if (none) strcpy(b, PDNA_SUM_OT_NONE); else siprintf(b, "OT %s", p->otName);
+  ui_ptext_fit(x, y, 238 - x, UI_DIM, b); y += PDNA_SUM_ORG_TAIL_H;
   /* One row cannot hold both: "TID 38800 SID 15243" is 19 glyphs and the column is 17, so
    * truncating it dropped three of the five SID digits without saying so. */
-  siprintf(b, "TID %05u", (unsigned)(p->otId & 0xFFFF));
+  if (none) strcpy(b, PDNA_SUM_TID_NONE); else siprintf(b, "TID %05u", (unsigned)(p->otId & 0xFFFF));
   ui_text(x, y, UI_DIM, b); y += PDNA_SUM_ORG_TAIL_H;
-  siprintf(b, "SID %05u", (unsigned)(p->otId >> 16));
+  if (none) strcpy(b, PDNA_SUM_SID_NONE); else siprintf(b, "SID %05u", (unsigned)(p->otId >> 16));
   ui_text(x, y, UI_DIM, b); y += PDNA_SUM_ORG_TAIL_H;
-  if (p->pokerus) ui_text(x, y, UI_WARN, "Pokerus");
+  if (p->pokerus) ui_text(x, y, UI_WARN, (p->pokerus & 0x0F) ? "Pokerus" : "Pokerus cured");
 }
 
 /* CONTEST CONDITION card — cool/beauty/cute/smart/tough (raised by Pokéblocks) + sheen

@@ -253,6 +253,18 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_SUM_ORG_VAL_DX    60             /* value column, from the card's x       */
 #define PDNA_SUM_ORG_RIGHT    238             /* right ink margin for a value          */
 #define PDNA_SUM_ORG_REGION_LBL "Region"
+/* B567 f2-11: a met place that does not fit drops words, then the origin card starts it further left. */
+#define PDNA_SUM_INFO_W         138             /* the info card's column                 */
+#define PDNA_SUM_MET_FMT        "Met Lv%u %s"
+#define PDNA_SUM_MET_SHORT_FMT  "Lv%u %s"
+#define PDNA_SUM_HATCH_FMT      "Hatched %s"
+#define PDNA_SUM_HATCH_SHORT_FMT "Egg: %s"
+#define PDNA_SUM_ORG_NX_MIN      28             /* a long place name never starts left of card x + this */
+/* B567 f3-7 half: a record with no OT and no ID has no origin data. */
+#define PDNA_SUM_NONE           "-"
+#define PDNA_SUM_TID_NONE       "TID -"
+#define PDNA_SUM_SID_NONE       "SID -"
+#define PDNA_SUM_OT_NONE        "OT -"
 /* y of the last row's ink, which must stay above the note row. */
 #define PDNA_SUM_ORG_LAST_Y  (PDNA_SUM_ORG_Y0 + PDNA_SUM_ORG_HDR_DY + \
                               (PDNA_SUM_ORG_ROWS - 1) * PDNA_SUM_ORG_ROW_H + \
