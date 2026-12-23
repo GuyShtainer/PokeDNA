@@ -344,6 +344,12 @@ void pdna_origin_art_set_place(int place);
  * PLACE stuck at whatever the nested screen last set it to. */
 int pdna_origin_art_get_place(void);
 
+/* B567 f2-5: ask the next portrait fetch for the second Emerald front picture (f = 1). Whoever sets 1
+ * sets it back to 0 before anything else can fetch. two_frames() says whether the picture just fetched
+ * from the ROM has two. */
+void pdna_origin_art_set_frame(int f);
+int  pdna_origin_art_two_frames(void);
+
 /* The resolver hook: given the CURRENT place, this record's origin (gen 1/2/3 and
  * whether that is proven), and its NATIONAL dex number, return an SeEra as a plain
  * int (sprite_era.h's SE_ERA_*, 0 = NATIVE) and, if `reason` is non-NULL, why

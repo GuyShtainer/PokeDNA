@@ -30,6 +30,7 @@
 #include "mon_icons_gate.h"   /* PDNA_MON_ICONS_ART_COMPILED: #347 plan retire is artless-only */
 #include "icon_store.h"       /* icon_store_plan(0, 0) */
 #include "pdna_origin_art.h"   /* draw the mon in the art of the generation it came FROM */
+#include "artbuf.h"            /* mon_decomp: where a ROM portrait lands (B567 f2-5) */
 #include "sprite_era.h"        /* SE_PLACE_SUMMARY -- pdna_origin_art_set_place() (E4) */
 #include "mon_anim.h"     /* per-species Emerald front-animation family */
 #include "type_icons.h"
@@ -1324,6 +1325,8 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
   bool p_icon = false, p_era = false, p_spr_ok = false;
   int  p_sw = MON_FRONT_W, p_sh = MON_FRONT_H;
   PortraitFree p_free = { 0, 0, 0, 0 };          /* B567 f2-3: found once when p_spr is fetched */
+  bool p_two = false;                            /* B567 f2-5: an Emerald front picture with a second pose */
+  int  p_frame = 0;                              /* which of the two p_spr holds                        */
   key_repeat_mask(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
   /* g_back is file-static and survives between calls: a create opened after someone
    * flipped a previous mon to its back sprite would otherwise open on the back. */
@@ -1416,6 +1419,8 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
     if (anim && !p_spr_ok) {
       p_spr = portrait_sprite(&cur, &p_icon, &p_era, &p_sw, &p_sh); p_spr_ok = true;
       if (p_spr && !p_icon) portrait_free(p_spr, p_sw, p_sh, &p_free);
+      p_frame = 0;
+      p_two = !p_icon && !p_era && !g_back && p_spr == mon_decomp && pdna_origin_art_two_frames();
     }
     if (!p_spr) anim = false;   /* no sprite: nothing to animate -- portrait_redraw's gradient repaint would erase draw_left's no-art text */
     if (anim) { int fam = mon_anim_family(cur.species), wx, sy, dx, dy;
@@ -1428,7 +1433,26 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
      * input. That is where "open the summary" ends. */
     if (perf_first_paint) { perf_first_paint = false; perf_rep_end(PERF_REP_MON); }
     u16 k, fresh;
-    do { s_vsync();
+    do {
+         /* B567 f2-5: ticks 8..15 of the entrance show the second picture. The fetch is made before
+          * the VBlank wait; it may take longer than a frame, and the pose holds meanwhile. */
+         if (anim && p_two) {
+           const int want = anim_t + 1 >= 8 && anim_t + 1 < 16;
+           if (want != p_frame) {
+             pdna_origin_art_set_frame(want);
+             p_spr = portrait_sprite(&cur, &p_icon, &p_era, &p_sw, &p_sh);
+             pdna_origin_art_set_frame(0);
+             p_frame = want;
+             if (p_spr != mon_decomp) {                /* failed: picture 0 for good */
+               p_two = false; p_frame = 0;
+               p_spr = portrait_sprite(&cur, &p_icon, &p_era, &p_sw, &p_sh);
+               if (!p_spr) anim = false;
+             }
+             if (p_spr && !p_icon) portrait_free(p_spr, p_sw, p_sh, &p_free);
+             lastkey = -1;
+           }
+         }
+         s_vsync();
          if (anim) { int fam = mon_anim_family(cur.species), wx, sy, dx, dy;
                                    portrait_params(fam, ++anim_t, &wx, &sy, &dx, &dy);
                                    if (!p_icon) portrait_limit(&p_free, p_sw, p_sh, &wx, &sy, &dx, &dy);

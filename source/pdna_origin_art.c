@@ -458,6 +458,11 @@ static RomSprite s_romsprite;
 /* P452-A3: the portrait memo's state (the logic is rom_portrait_memo below). 12 B of plain .bss. */
 typedef struct { uint32_t epoch; uint16_t species, ctx; uint8_t form, shiny, back, on; } PortraitMemo;
 static PortraitMemo EWRAM_BSS s_pmemo;
+/* B567 f2-5: bit 0 = the second Emerald front picture is wanted; bit 1 = the last ROM front picture
+ * decoded has two animation pictures. */
+static uint8_t EWRAM_BSS s_pframe;
+void pdna_origin_art_set_frame(int f) { s_pframe = (uint8_t)((s_pframe & 2u) | (f ? 1u : 0u)); }
+int  pdna_origin_art_two_frames(void) { return (s_pframe & 2u) != 0; }
 static int       s_romsprite_on = 0;
 
 void pdna_origin_art_set_romsprite(const RomSprite* rs) {
@@ -499,7 +504,10 @@ static inline __attribute__((always_inline)) const uint16_t* rom_portrait_sf(uin
     return 0;
   uint16_t pal[16];
   if (!rom_sprite_pal(&s_romsprite, species, form, shiny ? 1 : 0, pal)) return 0;
-  if (!rom_sprite_to_rgb15(mon_decomp, MON_DECOMP_BYTES, pic.frame, pal)) return 0;
+  /* B567 f2-5: only an Emerald front picture has a second pose (Castform/Deoxys frames are formes). */
+  const int two = side == ROM_SPRITE_FRONT && pic.kind == ROM_SPRITE_ANIM && pic.frames >= 2 && pic.frame == 0;
+  s_pframe = (uint8_t)((s_pframe & 1u) | (two ? 2u : 0u));
+  if (!rom_sprite_to_rgb15(mon_decomp, MON_DECOMP_BYTES, (two && (s_pframe & 1u)) ? 1 : pic.frame, pal)) return 0;
   return mon_decomp;
 }
 
@@ -528,12 +536,13 @@ static const uint16_t* rom_portrait(const PkMon* m, int back) {
 static const uint16_t* rom_portrait_memo(const PkMon* m, int back, uint16_t ctx) {
   if (s_pmemo.on && s_pmemo.epoch == artbuf_epoch && s_pmemo.species == m->species &&
       s_pmemo.form == m->form && s_pmemo.shiny == (m->isShiny ? 1u : 0u) &&
-      s_pmemo.back == (back ? 1u : 0u) && s_pmemo.ctx == ctx && s_romsprite_on)
+      s_pmemo.back == ((back ? 1u : 0u) | ((s_pframe & 1u) << 1)) && s_pmemo.ctx == ctx && s_romsprite_on)
     return mon_decomp;
   const uint16_t* px = rom_portrait(m, back);
   if (px == mon_decomp) {
     s_pmemo.on = 1; s_pmemo.epoch = artbuf_epoch; s_pmemo.species = m->species; s_pmemo.form = m->form;
-    s_pmemo.shiny = m->isShiny ? 1u : 0u; s_pmemo.back = back ? 1u : 0u; s_pmemo.ctx = ctx;
+    s_pmemo.shiny = m->isShiny ? 1u : 0u; s_pmemo.ctx = ctx;
+    s_pmemo.back = (uint8_t)((back ? 1u : 0u) | ((s_pframe & 1u) << 1));    /* the wanted picture is part of the key */
   } else {
     s_pmemo.on = 0;
   }
