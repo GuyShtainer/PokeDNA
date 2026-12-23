@@ -3036,7 +3036,8 @@ static bool app_dex_register_rec(const uint8_t* rec, bool is_party) {
 /* Commit for an edit/inject that may need dex registration. If `block` is the loaded
  * save's PC or party (NOT the bank) and the mon's species is new to the dex, register
  * it and commit everything in one write; otherwise run the block's normal commit. */
-static bool app_commit_with_dex(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t* block) {
+static __attribute__((noinline)) bool app_commit_with_dex(   /* one indirect site (see app_commit_named) */
+                                            uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t* block) {
   if ((block == g_pc || block == g_sb1) && app_dex_register_rec(rec, is_party))
     return app_commit_all();
   return commit ? commit() : false;
@@ -3153,6 +3154,7 @@ static void app_register_dex_deferred(const uint8_t* rec, bool is_party) {
   app_stage_sections(1, 4, g_sb1);                           /* marks the image dirty: flush_on_exit will commit */
 }
 /* BoxSource hook for the PC: a mon just landed in the in-save PC -> auto-register its dex. */
+static bool app_commit_named(const char* name, AppCommitFn commit);   /* f3-10: defined with the PC actions below */
 static void pcsrc_note_add(const uint8_t* rec) { app_register_dex_deferred(rec, false); }
 
 /* Bank->PC carry records the bank source for deletion at the save phase (see pdna_bank). */
@@ -5209,7 +5211,7 @@ static bool app_release(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t
 
 /* B567 f3-10: a PC action's commit under its own History name. The bracket is round the commit only; the commit's own
  * finalize flushes the scope first, and these names are not ones the History pairs a swap by (jrn_app.c). */
-static bool app_commit_named(const char* name, AppCommitFn commit) {
+static __attribute__((noinline)) bool app_commit_named(const char* name, AppCommitFn commit) {   /* one indirect site, not one per caller */
   app_step_begin(name);
   const bool ok = commit ? commit() : false;
   app_step_end();
@@ -10962,11 +10964,11 @@ static void render_record_summary(const G3RecordInfo* ri, const uint8_t* sec4k, 
    * free even for a full 6-mon column (rows start at y=64, pitch 10 -> ink ends at
    * y=121). Proportional face: line 1 is 226 px here, 360 px at sys8. rec2mp4 is
    * named, not linked. */
-  ui_hline(0, 124, UI_SCR_W, UI_BORDER);
-  ui_ptext(4, 127, UI_DIM, "The save does not store who won.");
-  ui_ptext(4, 135, UI_DIM, file ? "This file is in /PokeDNA/battles/."
+  ui_hline(0, 122, UI_SCR_W, UI_BORDER);                  /* f3-15: the three lines end by y149; the footer starts at 152 */
+  ui_ptext(4, 124, UI_DIM, "The save does not store who won.");
+  ui_ptext(4, 133, UI_DIM, file ? "This file is in /PokeDNA/battles/."
                                : "A exports a .rec + .txt to /PokeDNA/battles/.");
-  ui_ptext(4, 143, UI_DIM, "On a PC, rec2mp4 replays it into a video.");
+  ui_ptext(4, 142, UI_DIM, "On a PC, rec2mp4 replays it into a video.");
 }
 
 /* Page 2: every facility's win streak, current/best, Lv50 in the left number

@@ -204,8 +204,10 @@
 # B542a (2026-12-21): +1 count-only caller, gb_romtitle_matches.part.0 (the reader parameter; declared at the file end).
 # B548c-ui (2026-12-21): +1 count-only caller, pnl_detail.constprop.0 (the row_battled argument made gcc spill the row_tree pointer); nor artless 77 -> 78 (measured). The other variants' lines are NOT bumped (not built here; the gate that builds them must).
 # B567-F1 (2026-12-23): +1 on both artless builds, draw_footer is a register dispatch (argsites=5) again since its ui_ptext_fit call; nor artless 79 -> 80 (measured by make artless), delta artless 80 -> 81 (measured). The plain nor / delta lines are not bumped (not built here).
-count-only-max 80 variant=nor artless=1
-count-only-max 68 variant=nor
+# B567-F3 (2026-12-23): +1 count-only caller on every variant, app_commit_named; each of the four max lines +1.
+# Join f1 + f3 (2026-12-24): both callers count, 79 -> 81 and 67 -> 69; the joined build measures it.
+count-only-max 81 variant=nor artless=1
+count-only-max 69 variant=nor
 # BACKLOG #208 (2026-09-23): dex_page_begin_call is PDNA_DELTA-only (pdna_pick.h's own
 # comment on PdnaDexPageFn), so it only ever adds a count-only site on the delta
 # variant -- nor/nor-artless/sd are untouched by this lane, hence only this one line
@@ -218,7 +220,7 @@ count-only-max 68 variant=nor
 # accounts for) -- so this line moves the same +1, 52 -> 53. Built and measured
 # privately for this lane's own mGBA shot vehicle (`make delta`), not by the gate.
 # B545 (2026-12-21): plain delta (the private delta-gb build) measured 77 count-only callers (inferred 70 was never rebuilt since B530); 70 -> 77.
-count-only-max 77 variant=delta
+count-only-max 78 variant=delta
 # P450 F6: delta-artless (the build every shot chain uses) measures 54 count-only callers today.
 # P472-T2 (2026-12-08): the Gen-2 place mode split pdna_gbmap_gen2 into gbmap2_view + a wrapper; gbmap2_view is one more count-only caller on delta artless (66 measured), 65 -> 66. The plain delta line is left (not built here).
 # P472-M1 part B (2026-12-08): +2 (gbml2_scan progress, rgm2_trainer register reads); delta artless 70 -> 72 (measured).
@@ -522,8 +524,12 @@ BoxXferOps.accept_down @12 in bank_down_dispatch,bank_down_dispatch.constprop.0,
 # B562 (2026-12-22): artless went 4 -> 5 -- app_mon_menu_readonly gained a fourth caller and GCC re-cut the commit()
 # paths; all five sites read the same stacked `commit` parameter (ldr r3, [sp, #56]), no new dispatch.
 # B545 (2026-12-21): the non-artless delta-gb build disassembles to 5 commit sites, like delta-artless (override `delta=5`).
-app_mon_menu argsites=3 nor-artless=5 delta-artless=5 delta=5 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
+# B567-F3 f3-10 (2026-12-23): app_commit_with_dex and app_commit_named are now held out of line (the History step
+# brackets had split the merged tails into 8-9 sites), so app_mon_menu keeps one commit() site of its own (release).
+app_mon_menu argsites=1 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 app_paste_gb_merge argsites=1 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
+# B567-F3 f3-10 (2026-12-23): the named commit of take/give/change item, held out of line so it is one site.
+app_commit_named argsites=1 -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 
 # BACKLOG #54 review fix F2: the new app_mon_menu_readonly() call site F2 added to
 # app_mon_menu's own !app_can_edit() branch grew that function's object code just
