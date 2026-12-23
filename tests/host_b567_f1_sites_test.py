@@ -162,8 +162,8 @@ pin("the name strip follows the wallpaper",
      lambda t: before(t, RF, "draw_box_banner(", "era_cells(")))
 pin("the wallpaper's strip rows come last", (BOX, lambda t: t.replace("(n + 2) % 18", "n % 18"),
                                             lambda t: "const int ty = (n + 2) % 18;" in t))
-pin("a key loop forgets the pane", (BOX, lambda t: t.replace("s_pane_key = 0; }", "}"),
-                                    lambda t: "void rp_forget(void) { box_keys_forget(&s_keys); s_pane_key = 0; }" in t))
+pin("a key loop forgets the pane", (BOX, lambda t: t.replace("s_pane_key = 0; s_owed_gen = 0; }", "s_owed_gen = 0; }"),
+                                    lambda t: "void rp_forget(void) { box_keys_forget(&s_keys); s_pane_key = 0; s_owed_gen = 0; }" in t))
 pin("a matching pane is kept", (BOX, lambda t: t.replace("s_pane_key != pane_key(pane)", "1"),
                                 lambda t: "if (s_pane_key == 0u || s_pane_key != pane_key(pane)) {" in body(t, RF)))
 
@@ -217,9 +217,17 @@ pin("a box switch is blind before the box is loaded", (BOX, lambda t: t.replace(
                                                      lambda t: re.search(r"rp_switch\(src->scope == BOXSCOPE_BANK\); \\\n\s*uint8_t\* nr__ = src->records\(nb__\);", t) is not None))
 pin("a Game Boy box switch keeps the window", (BOX, lambda t: t.replace("rp_switch(src->scope == BOXSCOPE_BANK)", "rp_switch(src->is_bank)"),
                                               lambda t: "rp_switch(src->scope == BOXSCOPE_BANK)" in t))
-OWED = re.compile(r"rp_open\(\);\n      draw_left\(&g_box\[s_hover_cur\]\);")
-pin("the owed portrait is a blind window", (BOX, lambda t: OWED.sub("draw_left(&g_box[s_hover_cur]);", t),
+OWED = re.compile(r"rp_open\(\);\n      draw_left_owed\(&g_box\[s_hover_cur\]\);")
+pin("the owed portrait does not wipe the pane", (BOX, lambda t: OWED.sub("rp_open();\n      draw_left(&g_box[s_hover_cur]);", t),
+                                                lambda t: bool(OWED.search(t))))
+pin("a popup over the pane gets it repainted whole", (BOX, lambda t: t.replace("s_pane_key = 0; s_owed_gen = 0; }", "s_pane_key = 0; }"),
+                                                     lambda t: "s_pane_key = 0; s_owed_gen = 0; }" in t))
+pin("the owed portrait is a blind window", (BOX, lambda t: OWED.sub("draw_left_owed(&g_box[s_hover_cur]);", t),
                                             lambda t: bool(OWED.search(t))))
+
+REPAINT = re.compile(r'msg_wait\("NO BOX NAMES"[^\n]*\n\s*boxoam_resume\(\);\n\s*s_oam_reload = true; need_full = true;')
+pin("the title-row NO BOX NAMES dialog is repainted away", (BOX, lambda t: REPAINT.sub(lambda m: m.group(0).replace("need_full = true;", ";"), t),
+                                                           lambda t: bool(REPAINT.search(t))))
 
 if fails:
     print("FAIL host_b567_f1_sites_test:")

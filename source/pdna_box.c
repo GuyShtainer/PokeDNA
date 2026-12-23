@@ -391,7 +391,8 @@ static void __attribute__((noinline)) rp_open(void) {
 /* B567 f1-3: what the left pane shows now (pane_key), 0 = not known. A full repaint keeps a pane whose key still
  * matches, so a box flip does not blank it. A loop that reads keys for itself may have drawn over it: forgotten too. */
 static uint32_t EWRAM_BSS s_pane_key;
-void rp_forget(void) { box_keys_forget(&s_keys); s_pane_key = 0; }
+static uint32_t EWRAM_BSS s_owed_gen;   /* ui_clear_gen()+1 while a pane that owes its portrait is untouched; 0 = paint it whole */
+void rp_forget(void) { box_keys_forget(&s_keys); s_pane_key = 0; s_owed_gen = 0; }
 
 /* One press per turn of the wait loop; *queued = it waited out a blind window (rp_queued_filter then judges it). */
 static uint16_t __attribute__((noinline)) rp_take(bool* queued) {
@@ -539,6 +540,7 @@ static void draw_left_defer(const PkMon* p, int cur) {
   s_hover_defer = false;
   s_hover_owed = (p && p->species && !(p->nameFlags & (BOXF_BAD | BOXF_DMG | BOXF_GLITCH))) ? 1 : 0;       /* an empty cell fetches nothing: nothing owed */
   s_hover_cur = (uint8_t)cur;
+  s_owed_gen = ui_clear_gen() + 1u;
 }
 
 /* The portrait of draw_left, in two halves: the fetch, which decodes, and the placing, which only draws.
@@ -688,6 +690,17 @@ static void draw_left(const PkMon* p) {
     (void)sc_tag(3, p->status, hp, buf, (int)sizeof buf);
     if (p->status != 0 || hp == 0) ui_ptext(lv_end + PDNA_BOX_ST_GAP, PDNA_BOX_LV_Y, UI_WARN, buf);   /* never "OK" */
   }
+}
+
+/* B567 f1-3: the owed portrait goes into the empty checker, so the pane is not wiped and written a second time.
+ * Anything that drew over the pane since (a clear, a popup) gets the whole pane instead. */
+static void __attribute__((noinline)) draw_left_owed(const PkMon* p) {
+  if (s_owed_gen != ui_clear_gen() + 1u) { draw_left(p); return; }
+  PdnaArt art;
+  draw_left_fetch(p, &art);
+  draw_left_portrait(p, &art);
+  s_hover_owed = 0;
+  s_pane_key = pane_key(p);
 }
 
 /* Box wallpaper: blit the real wallpaper for `wp` (deduped 8x8 RGB15 tiles +
@@ -5450,7 +5463,7 @@ int pdna_box(BoxSource* src) {
     if (hold) { app_box_resume_note(box, cur); boxoam_exit(); return 7; }   /* B540: SEL+L/R held -> undo mode (home loop opens it) */
     if (!k && !cev) {                          /* P452-A3: the d-pad just came up -- the owed portrait, once */
       rp_open();
-      draw_left(&g_box[s_hover_cur]);
+      draw_left_owed(&g_box[s_hover_cur]);
       continue;
     }
     if (cev) {
@@ -5802,6 +5815,7 @@ int pdna_box(BoxSource* src) {
           boxoam_suspend();                                              /* full-screen dialog — same bracket as the rename branch above */
           msg_wait("NO BOX NAMES", UI_WARN, "This game has no box names.", 0);
           boxoam_resume();
+          s_oam_reload = true; need_full = true;                         /* B567: the dialog stayed on screen under the glove */
         }
         else {
           snd_deny();                 /* not writable -- stay silent, exactly as main did */
