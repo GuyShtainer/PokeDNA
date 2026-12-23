@@ -370,6 +370,7 @@ static bool desc_flow(const BagLayout* L, const char* s, int* pi, bool draw, boo
  * auto-flip. */
 static void draw_desc(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
                       PkGame g, int pocket, int sel, int pg) {
+  VBlankIntrWait();                              /* f3-14: clear and redraw ahead of the beam */
   bg_restore(bg, L->desc_x0, L->desc_y0,
                 L->desc_x1 - L->desc_x0, L->desc_y1 - L->desc_y0);
   if (L->icon_x | L->icon_y)                     /* the game's icon slot */
@@ -487,6 +488,7 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
        * once the repaint below the loop top has run. */
       perf_first_paint = true; perf_span_begin("bag.pocket");
       pocket_anim(L, game, female, bagv_sprite(pocket));  /* closed bag pops + the pocket opens */
+      VBlankIntrWait();                       /* f3-14: the pocket strip is never scanned out empty */
       draw_header(bag_bg(game, female), L, pocket);
     } else if ((k & KEY_A) && pocket == POCKET_PC) {   /* PC items: same picker + quantity, plaintext store */
       if (pc_edit(sb1, game, sel)) dirty = true;
