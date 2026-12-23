@@ -378,8 +378,7 @@ static void raw_flag_browser(GbSession* s, GbGame g, bool* dirty, bool* warned, 
       ui_text(8, y, ink, row);
     }
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, can_edit ? PDNA_FOOT_FLAGS_EDIT   /* #348 */
-                                     : "U/D  SEL jump#  B back");
+    ui_ptext_fit(4, 152, 232, UI_DIM, can_edit ? PDNA_GBFLAGS_RAW_FOOT_EDIT : PDNA_GBFLAGS_RAW_FOOT_VIEW);
 
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B | KEY_SELECT);
     if (k & KEY_B) return;
@@ -462,8 +461,7 @@ void pdna_gbflags(GbSession* s, bool can_edit) {
       if (!part) {
         for (int i = 0; i < 14 && top + i < ctr_n; i++)
           ctr_row_paint(s, g, ctr_rows[top + i], 16 + i * 9, top + i == sel);
-        ui_text(4, 152, UI_DIM, can_edit ? "A edit  U/D  L/R tab  B done"
-                                         : "U/D  L/R tab  B done");
+        ui_ptext_fit(4, 152, 232, UI_DIM, can_edit ? PDNA_GBFLAGS_CTR_FOOT_EDIT : PDNA_GBFLAGS_CTR_FOOT_VIEW);
       } else {                                    /* partial: swap the highlight AND always repaint the
                                                    * current row (#366 D1: the LUCKY# toggle writes the
                                                    * byte with `sel` unmoved and no overlay) */
@@ -485,8 +483,7 @@ void pdna_gbflags(GbSession* s, bool can_edit) {
           if (!nf_visible(r)) continue;
           nf_draw_row(s, g, r, 26 + drawn * 9, r == sel); drawn++;
         }
-        ui_text(4, 152, UI_DIM, can_edit ? "A toggle/fold  SEL jump  L/R"
-                                         : "A fold  SEL jump  L/R");
+        ui_ptext_fit(4, 152, 232, UI_DIM, can_edit ? PDNA_GBFLAGS_NF_FOOT_EDIT : PDNA_GBFLAGS_NF_FOOT_VIEW);
       }
       f_valid = true; f_top = top; f_fold = s_gbfl_folded; f_sel = sel;
     }

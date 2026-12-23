@@ -403,7 +403,7 @@ static bool gbbag_start_menu(GbBag* bag, GbBagPocket pocket, int* sel, int* top,
       ui_text(4, 2, UI_TITLE, "ITEM MENU");
       ui_hline(0, 11, UI_SCR_W, UI_BORDER);
       for (int i = 0; i < 4; i++) gbbag_menu_row(kOpts[i], i, i == csel);
-      trainer_key_legend(PDNA_GBBAG_MENU_FOOT);
+      ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_GBBAG_MENU_FOOT);
       gen = ui_clear_gen();
     } else if (psel != csel) {          /* B567: a cursor move repaints its two rows; the legend stays */
       gbbag_menu_row(kOpts[psel], psel, false);

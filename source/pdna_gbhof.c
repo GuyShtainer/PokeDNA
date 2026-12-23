@@ -107,8 +107,7 @@ static void hof_list_render(const GbSession* s, int present, int count, bool can
       ui_text(6, 134, UI_DIM, app_gb_readonly_why());
     }
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    trainer_key_legend(can_edit ? "U/D sel A view L/R pg ST menu"
-                                : "U/D sel A view L/R pg B back");
+    ui_ptext_fit(4, 152, 232, UI_DIM, can_edit ? PDNA_GBHOF_LIST_FOOT_EDIT : PDNA_GBHOF_LIST_FOOT_VIEW);
   } else if (sel != pv->sel) {
     hof_list_row_paint(s, pv->sel, ROW_Y0 + (pv->sel - top) * ROW_DY, false);
     hof_list_row_paint(s, sel,     ROW_Y0 + (sel     - top) * ROW_DY, true);
@@ -190,7 +189,7 @@ static void hof_detail_render(const GbHofTeam* t, uint8_t gen, int team_no,
     }
   }
   ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-  trainer_key_legend(can_edit ? "U/D sel A edit B back" : "B back");
+  ui_ptext_fit(4, 152, 232, UI_DIM, can_edit ? PDNA_GBHOF_DETAIL_FOOT : "B back");
 }
 
 /* ---- F2: edit one mon of a team (species/level/nickname) ----------------------- */

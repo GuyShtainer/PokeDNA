@@ -448,14 +448,20 @@ static void card_moves(const GbEditMon* e, GbSlot* slot, int* n) {
  * carries no type field — its type comes straight off the species table, which
  * the shared left panel already shows), and the sidecar link status
  * (docs/GEN3-TO-GB-SIDECAR-DESIGN.md). */
-static void card_origin(const GbEditMon* e, const char* note, bool has_sidecar) {
+/* B567 f4-15: is the picture in the left panel Generation 3 art? The same router call the panel makes (memoised). */
+static bool __attribute__((noinline)) gbsum_art_is_gen3(const PkMon* left) {
+  PdnaArt a;
+  return pdna_origin_art_portrait(left, 0, &a, 0) && a.gen == PDNA_GEN3;
+}
+
+static void card_origin(const GbEditMon* e, const PkMon* left, const char* note, bool has_sidecar) {
   const int x = PDNA_SUM_CARD_X;
   int y = TITLE_Y;
   ui_text(x, y, C_HDR, PDNA_GBSUM_CARD_ORIGIN); y += 12;
 
   if (note) { ui_text(x, y, C_HOT, note); y += ROW_H + 1; }
 
-  ui_ptext_fit(x, y, PDNA_SUM_CARD_W, UI_DIM, PDNA_GBSUM_ORIGIN_ART_L1); y += ROW_H;
+  if (left && gbsum_art_is_gen3(left)) { ui_ptext_fit(x, y, PDNA_SUM_CARD_W, UI_DIM, PDNA_GBSUM_ORIGIN_ART_L1); y += ROW_H; }
   ui_ptext_fit(x, y, PDNA_SUM_CARD_W, UI_DIM, PDNA_GBSUM_ORIGIN_ART_L2); y += ROW_H + 3;
 
   if (e->gen == GB_GEN1) {
@@ -512,7 +518,7 @@ static void render(const GbEditMon* e, const PkMon* left, bool left_ok, bool dra
     case CARD_INFO:   card_info(e, slot, n); break;
     case CARD_SKILLS: card_skills(e, slot, n); break;
     case CARD_MOVES:  card_moves(e, slot, n); break;
-    case CARD_ORIGIN: card_origin(e, note, has_sidecar); break;
+    case CARD_ORIGIN: card_origin(e, left_ok ? left : 0, note, has_sidecar); break;
   }
 
   ui_hline(0, 151, UI_SCR_W, UI_BORDER);

@@ -243,6 +243,18 @@ mutant("the framed bar back", "pdna_gbedit.c", "ui_fill_rect(2, y, 236, 8, sel ?
 mutant("the whole menu on every move", "pdna_gbbag.c", "if (psel < 0 || gen != ui_clear_gen()) {", "if (1) {", "f4-9 a cursor move in the bag menu repaints two rows")
 
 
+# ---- step 7: words -------------------------------------------------------------------------------------------------
+@pin("f4-15 the Gen 3 art line shows only over Gen 3 art")
+def _(T):
+    t = strip_comments(T["pdna_gbsummary.c"])
+    return ("a.gen == PDNA_GEN3" in body(t, "gbsum_art_is_gen3")
+            and "if (left && gbsum_art_is_gen3(left)) { ui_ptext_fit(x, y, PDNA_SUM_CARD_W, UI_DIM, PDNA_GBSUM_ORIGIN_ART_L1);" in t)
+
+
+mutant("the art line always drawn", "pdna_gbsummary.c", "if (left && gbsum_art_is_gen3(left)) {", "{",
+       "f4-15 the Gen 3 art line shows only over Gen 3 art")
+
+
 def results(T):
     return {name: bool(fn(T)) for name, fn in PINS}
 

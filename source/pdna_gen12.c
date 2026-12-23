@@ -2778,7 +2778,7 @@ static bool gb_daycare_hook(uint8_t* rec80) {
    * this menu has no such split, so refuse it here with a message, never a bare buzz. */
   if (gb_box_is_party(s->gen, box)) {
     snd_deny();
-    msg_wait(PDNA_GBEDIT_DAYCARE_PARTY_TITLE, UI_WARN, PDNA_GBEDIT_DAYCARE_PARTY_L1, 0);
+    msg_wait(PDNA_GBEDIT_DAYCARE_PARTY_TITLE, UI_WARN, PDNA_GBEDIT_DAYCARE_PARTY_L1, PDNA_GBEDIT_DAYCARE_PARTY_L2);
     return false;
   }
 

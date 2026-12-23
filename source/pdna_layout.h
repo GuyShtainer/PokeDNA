@@ -1188,6 +1188,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * refusals (step 3: "with a message, never a bare buzz"). */
 #define PDNA_GBEDIT_DAYCARE_PARTY_TITLE "CAN'T"
 #define PDNA_GBEDIT_DAYCARE_PARTY_L1    "The party can't go to Day-Care."
+#define PDNA_GBEDIT_DAYCARE_PARTY_L2    "Move it to a box first."
 #define PDNA_GBEDIT_DAYCARE_EGG_TITLE   "EGG"
 #define PDNA_GBEDIT_DAYCARE_EGG_L1      "An Egg can't be left at the Day-Care."
 
@@ -1387,8 +1388,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBSUM_ORIGIN_ART_L1      "Art: Gen 3 preview only"
 #define PDNA_GBSUM_ORIGIN_ART_L2      "Edits change the GB save"
 #define PDNA_GBSUM_ORIGIN_TYPE_LBL    "Type"
-#define PDNA_GBSUM_ORIGIN_SIDECAR_YES "Sidecar: Yes"
-#define PDNA_GBSUM_ORIGIN_SIDECAR_NO  "Sidecar: No"
+#define PDNA_GBSUM_ORIGIN_SIDECAR_YES "Link file: yes"
+#define PDNA_GBSUM_ORIGIN_SIDECAR_NO  "Link file: none"
 
 /* ---------------------------------------------------------------------------
  * S5-B: the Gen-3 <-> Game Boy sidecar UI (docs/GEN3-TO-GB-SIDECAR-DESIGN.md sec. 10)
@@ -2821,7 +2822,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * against GBTR_HEADER2_MAXW in tests/host_textfit_test.c, same as every other
  * reason string here. */
 #define PDNA_GBSCR_REASON_AMBIGUOUS_ROM "two ROMs of this game fused; pick a save"
-#define PDNA_GBSCR_REASON_ORPHANED_ROM  "this save's ROM is not fused"
+#define PDNA_GBSCR_REASON_ORPHANED_ROM  "add this game's ROM"
 #define PDNA_GBSCR_REASON_UNAVAILABLE "unavailable"
 /* BACKLOG #148: gbscr_open_inner()'s whole-tail scan now runs through the SAME
  * cancel/timeout/read-error guard (gb_scan_guard.h) gb_art_source.c's registration
@@ -2959,8 +2960,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * gbs_status_text() wording, which does not fit: "the party needs one Pokemon"
  * alone is 176 px, over TWICE this budget. PF-checked (max width in px) in
  * tests/host_textfit_test.c beside the read-only menu's other "why" prose. */
-#define PDNA_GB_LIFT_WHY_FLOOR "Can't lift: last mon"   /* 87px: GBS_ERR_PARTY_FLOOR */
-#define PDNA_GB_LIFT_WHY_MAIL  "Party holds Mail"       /* 77px: GBS_ERR_MAIL */
+#define PDNA_GB_LIFT_WHY_FLOOR "Keep one in party"     /* 87px: GBS_ERR_PARTY_FLOOR */
+#define PDNA_GB_LIFT_WHY_MAIL  "Take off the Mail"      /* GBS_ERR_MAIL, 88 px panel: GBS_ERR_MAIL */
 #define PDNA_GB_LIFT_WHY_BOX   "Box not writable"       /* 80px: GBS_ERR_UNWRITABLE/BOX/STRUCT */
 #define PDNA_GB_LIFT_WHY_OTHER "Lift refused"           /* 62px: every other refusal status */
 #define PDNA_GB_LIFT_WHY_VIEW  "View-only"              /* 46px: no open edit session (!g_ed) */
@@ -3245,6 +3246,17 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_GBINFO_FOOT_GAME   "A view map  SELECT game"
 #define PDNA_GBINFO_FOOT_SEL    "SELECT game"                     /* the page cannot read a map: the game choice still works */
 #define PDNA_GBBAG_MENU_FOOT    "A choose  U/D row  B cancel"
+/* B567 step 7: Game Boy footers (proportional face, x 4, 232 px): a key is always followed by what it does. */
+#define PDNA_GBFLAGS_CTR_FOOT_EDIT "A edit  U/D row  L/R tab  B done"
+#define PDNA_GBFLAGS_CTR_FOOT_VIEW "U/D row  L/R tab  B done"
+#define PDNA_GBFLAGS_NF_FOOT_EDIT  "A toggle or fold  SELECT jump  L/R tab"
+#define PDNA_GBFLAGS_NF_FOOT_VIEW  "A fold  SELECT jump  L/R tab"
+#define PDNA_GBFLAGS_RAW_FOOT_EDIT "A toggle  U/D row  SELECT number  B back"
+#define PDNA_GBFLAGS_RAW_FOOT_VIEW "U/D row  SELECT number  B back"
+#define PDNA_GBHOF_LIST_FOOT_EDIT  "A view  L/R page  START menu  B back"
+#define PDNA_GBHOF_LIST_FOOT_VIEW  "A view  L/R page  B back"
+#define PDNA_GBHOF_DETAIL_FOOT     "U/D row  A edit  B back"
+#define PDNA_GBTR_BADGE_FOOT       "A toggle  U/D row  B back"
 #define PDNA_GBINFO_NO_ROM      "Add the game's ROM to see its map."
 #define PDNA_GBINFO_ERR_MAXW    232
 #define PDNA_GBMAP1_RO_UNSET_WHY "View only: set the game with SEL."

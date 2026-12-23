@@ -355,7 +355,7 @@ static int gbpack_start_menu(GbBag* bag, GbBagPocket pocket, GbGame game, int* s
       if (i == csel) ui_panel(2, 14 + i * 9 - 1, 236, 9, UI_SEL, UI_TITLE);
       ui_text(6, 14 + i * 9, i == csel ? UI_SELTEXT : UI_TEXT, opts[i]);
     }
-    trainer_key_legend("A choose  U/D  B cancel");
+    ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_GBBAG_MENU_FOOT);
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
     if (k & KEY_B) return 0;
     if (k & KEY_UP)   csel = (csel > 0) ? csel - 1 : n - 1;

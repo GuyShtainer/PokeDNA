@@ -118,7 +118,7 @@ static void gbtr_badges_editor(GbTrainer* t, bool gen1) {
       int idx = top + i;
       trainer_flag_row_paint(lbl[idx], gbtr_badge_get(t, gen1, idx), 16 + i * 9, idx == sel);
     }
-    trainer_key_legend("A toggle  U/D  B back");
+    ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_GBTR_BADGE_FOOT);
 
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
     if (k & KEY_B) return;
