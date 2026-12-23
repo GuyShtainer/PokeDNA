@@ -652,6 +652,124 @@ def issue14(a, out: Path) -> int:
 GROUPS["14"] = issue14
 
 
+HISTORY = "START,RIGHT,DOWN*8,A"
+RELEASE = "A,DOWN*8,A,A,A"      # box cell: RELEASE, yes (written at once), dismiss SAVED
+
+
+def issue15(a, out: Path) -> int:
+    """File menu on a card image: duplicate, rename to a taken name, rename, save under the new name, delete backups.
+    Each step starts from a power cycle; the card is listed after each."""
+    r = card_run(a, out)
+    fails = []
+    shots = []
+
+    def check(ok: bool, what: str) -> None:
+        print(f"CHECK {'ok' if ok else 'FAIL'}: {what}", flush=True)
+        fails.extend([] if ok else [what])
+
+    img = r.new_card("ops", bak=0)
+
+    def boot() -> None:
+        if r.rig:
+            r.off()
+        r.boot(img)
+
+    def shot(name: str, caption: str) -> None:
+        r.shot(name, caption)
+        shots.append((r.out / f"{name}.png", name))
+
+    def state(tag: str) -> dict:
+        c = r.card()
+        files = {p: c.read(p) for p in card_listing(c) if "log" not in p and "gbart" not in p and "gbicon" not in p}
+        journal = sorted({p.split("/")[3] for p in files if p.startswith("/PokeDNA/journal/") and p.count("/") > 3}
+                         - {"r"})
+        print(f"  [{tag}] saves: {sorted(p for p in files if p.count('/') == 1)}")
+        print(f"  [{tag}] second: {sorted(p[16:] for p in files if p.startswith('/PokeDNA/second/'))}")
+        print(f"  [{tag}] journal dirs: {journal}  other journal: "
+              f"{sorted(p for p in files if p.startswith('/PokeDNA/journal/r/'))}", flush=True)
+        return files
+
+    def picker() -> list:
+        return sorted((p[1:] for p in r.card().files if p.count("/") == 1 and ".sav" in p.lower()), key=str.lower)
+
+    def on(name: str) -> str:
+        return f"DOWN*{1 + picker().index(name)}"
+
+    def file_menu(name: str, row: int) -> None:
+        r.keys(f"{on(name)},START,A" + (f",DOWN*{row}" if row else ""))
+
+    boot()
+    r.keys("DOWN*2,A," + RELEASE)
+    boot()
+    boot()
+    r.keys("DOWN*2,A," + HISTORY)
+    shot("orig-history", "History of the original after its one save (control)")
+    s0 = state("start: one save made and its history viewed")
+    boot()
+    file_menu("Emerald.sav", 0)
+    r.keys("A")
+    shot("dup-done", "Duplicate")
+    s1 = state("after Duplicate")
+    check(s1.get("/Emerald copy.sav") == s0["/Emerald.sav"] == s1["/Emerald.sav"], "duplicate is byte-equal, original unchanged")
+    check({p for p in s1} - {p for p in s0} == {"/Emerald copy.sav"}, "Duplicate adds only the copy (no .bak, record, journal)")
+
+    boot()
+    file_menu("Emerald copy.sav", 1)
+    r.keys("A")
+    r.keys("L*4,B*5")                                   # "Emerald copy.sav" -> "Emerald.sav"
+    shot("rename-taken-typed", "the taken name typed")
+    r.keys("START")
+    shot("rename-taken", "Rename to a taken name")
+    s2 = state("after rename to a taken name")
+    check(s2 == s1, "rename to a taken name changes no file")
+
+    boot()
+    r.keys(on("Emerald copy.sav") + ",A")
+    r.keys(HISTORY)
+    shot("copy-history", "History of the duplicate, before any edit of it")
+
+    boot()
+    file_menu("Emerald.sav", 1)
+    r.keys("A")
+    r.keys("L*4,A")                                     # "Emerald.sav" -> "Emerald1.sav"
+    r.keys("START")
+    shot("rename-done", "Rename")
+    s3 = state("after Rename Emerald.sav -> Emerald1.sav")
+    check(s3.get("/Emerald1.sav") == s0["/Emerald.sav"] and "/Emerald.sav" not in s3, "renamed file is byte-equal")
+    check(all(s3[p] == v for p, v in s2.items() if p != "/Emerald.sav"), "rename leaves .bak, second copy, .rec, journal as they were")
+
+    boot()
+    r.keys(on("Emerald1.sav") + ",A")
+    shot("renamed-open", "the renamed save opened")
+    r.keys(HISTORY)
+    shot("renamed-history", "History of the renamed save")
+    boot()
+    r.keys(on("Emerald1.sav") + ",A,RIGHT," + RELEASE)
+    s4 = state("after one save of Emerald1.sav")
+    boot()
+    r.keys(on("Emerald1.sav") + ",A," + HISTORY)
+    shot("renamed-history-after-save", "History of the renamed save after its own save")
+
+    boot()
+    file_menu("Emerald1.sav", 2)
+    r.keys("A")
+    shot("delbak-ask", "Delete backups question")
+    r.keys("A")
+    shot("delbak-done", "Delete backups")
+    s5 = state("after Delete backups on Emerald1.sav")
+    gone = sorted(set(s4) - set(s5))
+    print("  removed:", gone)
+    check(gone and all(p.startswith("/Emerald1.sav.bak") for p in gone) and s5["/Emerald1.sav"] == s4["/Emerald1.sav"],
+          "only Emerald1.sav's backups removed, live file unchanged")
+    r.off()
+    sheet(shots, out.parent / "sheets" / "issue15.png", cols=3, scale=2)
+    img.unlink()
+    return 1 if fails else 0
+
+
+GROUPS["15"] = issue15
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
