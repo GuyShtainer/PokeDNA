@@ -285,12 +285,12 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_SUM_NOTE_BADEGG "Bad egg - cannot roll"
 /* Hint rows. sys8 is a FIXED 8 px cell drawn from x=4, so 29 columns is the budget
  * (4 + 29*8 = 236). The reroll line is exactly at it — measure before editing. */
-#define PDNA_SUM_FOOT_EDIT        "A list  <>edit  U/D  L/R  B"
-#define PDNA_SUM_FOOT_CREATE_EDIT "A list <>edit L/R START keep"
+#define PDNA_SUM_FOOT_EDIT        "A list  LEFT/RIGHT edit  L/R card  B back"
+#define PDNA_SUM_FOOT_CREATE_EDIT "A list  LEFT/RIGHT edit  START keep"
 #define PDNA_SUM_FOOT_CREATE      "A edit  L/R card  START keep"
-#define PDNA_SUM_FOOT_VIEW        "A edit  U/D mon  L/R  SEL  B"
-#define PDNA_SUM_FOOT_RO          "U/D mon  L/R card  SEL  B"
-#define PDNA_SUM_FOOT_REROLL      "A reroll  <>undo/redo  U/D  B"
+#define PDNA_SUM_FOOT_VIEW        "A edit  L/R card  SELECT turn  B back"
+#define PDNA_SUM_FOOT_RO          "U/D next  L/R card  SELECT turn  B back"
+#define PDNA_SUM_FOOT_REROLL      "A reroll  LEFT/RIGHT undo/redo  B back"
 #define PDNA_SUM_FOOTS(X) \
   X(PDNA_SUM_FOOT_EDIT) X(PDNA_SUM_FOOT_CREATE_EDIT) X(PDNA_SUM_FOOT_CREATE) \
   X(PDNA_SUM_FOOT_VIEW) X(PDNA_SUM_FOOT_RO) X(PDNA_SUM_FOOT_REROLL)
@@ -374,9 +374,13 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_FILT_VIS       15                /* rows in the window                   */
 /* #409: pick_rows' footer (pdna_pick.c). 38 glyphs at 8 px (sys8) overran the 240-px screen with search + sort
  * ("...SEL find  ST" was the last thing visible); it is drawn proportional, ui_ptext_fit into PDNA_PICKROWS_FOOT_W. */
-#define PDNA_PICKROWS_FOOT_FMT   "A pick  L/R +-%d  %s%sB"
-#define PDNA_PICKROWS_FOOT_FIND  "SEL find  "
-#define PDNA_PICKROWS_FOOT_SORT  "ST sort  "
+#define PDNA_PICKROWS_FOOT_FMT   "A pick L/R +-%d %s%sB back"
+#define PDNA_PICKROWS_FOOT_FIND  "SELECT find "
+#define PDNA_PICKROWS_FOOT_SORT  "START sort "
+/* B567 f2-14: the dex and move pickers' footers. One space between the hints here and in the item and
+ * list footers: with two they are 10-15 px wider than the 232 px row. */
+#define PDNA_DEX_FOOT            "A open L/R view START filter SELECT find B back"
+#define PDNA_MOVE_FOOT           "A pick L/R type START sort SELECT find B back"
 #define PDNA_PICKROWS_FOOT_X     4
 #define PDNA_PICKROWS_FOOT_W     232
 /* ---- P450-S5a: the map lists (source/pdna_maplist.c, pdna_map.c) --------------------------------
@@ -1874,7 +1878,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* BACKLOG #195: the NAMED restricted picker (g_item_gen set -- real Gen-1/2
  * item names + a gbb_pocket_of() category filter) adds ST for that filter,
  * same length (28 cols) as the unrestricted picker's own footer above it. */
-#define PDNA_ITEM_GB2_FOOT     "A pick  ST filt  SEL find  B"
+#define PDNA_ITEM_GB2_FOOT     "A pick START filter SELECT find B back"
+#define PDNA_ITEM_FOOT         "A pick L/R view START filter SELECT find B back"
 #define PDNA_SIDECAR_MKDIR_TITLE     "SIDECAR FOLDER"
 #define PDNA_SIDECAR_FULL_TITLE      "SIDECAR FULL"
 #define PDNA_SIDECAR_FULL_L1         "Too many clones of this Pokemon."

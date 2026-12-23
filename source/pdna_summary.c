@@ -145,7 +145,7 @@ static u16 portrait_bg(int yy) {
   return RGB15(16 - t * 6 / 63, 22 - t * 6 / 63, 30 - t * 4 / 63);
 }
 /* The same 64 colours as a ROM table: the animated redraw makes no call per row (B567 f2-2). */
-#define PBG(t)  RGB15(16 - (t) * 6 / 63, 22 - (t) * 6 / 63, 30 - (t) * 4 / 63)
+#define PBG(t)  ((u16)((16 - (t) * 6 / 63) | ((22 - (t) * 6 / 63) << 5) | ((30 - (t) * 4 / 63) << 10)))
 #define PBG8(t) PBG(t), PBG((t) + 1), PBG((t) + 2), PBG((t) + 3), PBG((t) + 4), PBG((t) + 5), PBG((t) + 6), PBG((t) + 7)
 static const u16 s_portrait_bg[64] = { PBG8(0), PBG8(8), PBG8(16), PBG8(24), PBG8(32), PBG8(40), PBG8(48), PBG8(56) };
 
@@ -1379,7 +1379,7 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
       if (!painted)
         ui_fill_rect(0, PDNA_SUM_FOOTER_Y, UI_SCR_W, UI_ROW_H,
                      summary_bg_col(SUMMARY_BG_FOOT_BAND));
-      ui_text(4, PDNA_SUM_FOOTER_Y, UI_DIM, foot);
+      ui_ptext_fit(4, PDNA_SUM_FOOTER_Y, 232, UI_DIM, foot);
       foot_drawn = foot;
     }
     /* Only true when render_card's draw_left_conditional actually redrew the rest pose

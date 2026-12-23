@@ -200,6 +200,34 @@ static const char* filter_name(int f) {
 }
 #define NFILTER (5 + 18)
 
+/* DEX_NAT_MAX/s_dex_max moved up here from their original spot below (D5, b87 fix
+ * pass, DO-NOT-SHIP review) so filter_usable() can see s_dex_max too -- see its own
+ * header comment just below the -300-line gap for the full species-cap story
+ * (BACKLOG #87 item 1: Gen 1 (151) / Gen 2 (251) GB sessions reuse the shared dex
+ * screen under this cap; 386 is the unrestricted Gen-3 default). */
+#define DEX_NAT_MAX 386
+static int s_dex_max = DEX_NAT_MAX;
+
+/* GEN1-PURE BEGIN -- tests/host_b567_f2_sites_test.py compiles this block on the host.
+ * B567 f2-16: under either Gen 1 ceiling (the create picker's or the dex's) the lists show Gen 1's
+ * types: no STEEL, no DARK, Magnemite and Magneton (national 81, 82) Electric only. */
+static int gen1_ceiling_of(unsigned create_max, int dex_max) {
+  return (create_max && create_max <= 151u) || dex_max <= 151;
+}
+static void gen1_types(unsigned nat, uint8_t* t1, uint8_t* t2, int ceiling) {
+  (void)t1;
+  if (ceiling && (nat == 81u || nat == 82u)) *t2 = *t1;
+}
+static int gen1_has_no_type(int type) { return type == 8 || type == 17; }   /* STEEL, DARK */
+/* GEN1-PURE END */
+
+static bool gen1_ceiling(void) { return gen1_ceiling_of(g_species_max_dex, s_dex_max) != 0; }
+static void species_types(uint16_t in, uint8_t* t1, uint8_t* t2) {
+  *t1 = pk_species_type1(in);
+  *t2 = pk_species_type2(in);
+  gen1_types(pk_national_no(in), t1, t2, gen1_ceiling());
+}
+
 static void build_species(int filter, int sort, const char* search) {
   g_n = 0;
   bool by_num = all_digits(search);                      /* digits -> match dex number, else name */
@@ -212,8 +240,9 @@ static void build_species(int filter, int sort, const char* search) {
     if (filter == 3 && nat < 252) continue;
     if (filter == 4 && !is_legendary(nat)) continue;
     if (filter >= 5) {
-      uint8_t t = (uint8_t)(filter - 5);
-      if (pk_species_type1(in) != t && pk_species_type2(in) != t) continue;
+      uint8_t t = (uint8_t)(filter - 5), t1, t2;
+      species_types(in, &t1, &t2);
+      if (t1 != t && t2 != t) continue;
     }
     if (search[0]) {
       if (by_num) { if (!num_prefix(nat, search)) continue; }
@@ -250,20 +279,8 @@ static void build_species(int filter, int sort, const char* search) {
  * quick-cycle below, so the two can never drift apart: before this, the
  * ceiling was ONLY consulted by the menu list, so L/R could still cycle onto
  * a "Gen 2"/"Gen 3" filter guaranteed to page to nothing inside a Gen-1-
- * restricted create. Type filters (5..22, MYSTERY 14 already excluded
- * unconditionally) are not similarly audited -- whether a given type has zero
- * Gen-1 representatives (Steel and Dark do not exist as types before Gen 2)
- * is a data question this file has no cheap way to answer, so a type filter
- * can still page to an empty list under a ceiling; that residual is left as
- * a known, minor rough edge rather than in scope here. */
-/* DEX_NAT_MAX/s_dex_max moved up here from their original spot below (D5, b87 fix
- * pass, DO-NOT-SHIP review) so filter_usable() can see s_dex_max too -- see its own
- * header comment just below the -300-line gap for the full species-cap story
- * (BACKLOG #87 item 1: Gen 1 (151) / Gen 2 (251) GB sessions reuse the shared dex
- * screen under this cap; 386 is the unrestricted Gen-3 default). */
-#define DEX_NAT_MAX 386
-static int s_dex_max = DEX_NAT_MAX;
-
+ * restricted create. Under a Gen 1 ceiling the two types Gen 1 lacks (STEEL, DARK) are left out too
+ * (B567 f2-16). */
 /* D5 (b87 fix pass, DO-NOT-SHIP review): the GB dex screen's own species cap
  * (s_dex_max, BACKLOG #87 item 1) was invisible to filter_usable() -- only
  * g_species_max_dex (the CREATE picker's OWN, separate ceiling) was consulted, so a
@@ -274,6 +291,7 @@ static int s_dex_max = DEX_NAT_MAX;
  * stays correct if that ever changes). */
 static bool filter_usable(int f) {
   if (f == 5 + 9) return false;                                              /* MYSTERY: unused, always */
+  if (f >= 5 && gen1_ceiling() && gen1_has_no_type(f - 5)) return false;     /* STEEL/DARK: B567 f2-16 */
   if ((g_species_max_dex && g_species_max_dex <= 151u) || s_dex_max <= 151) { if (f == 2) return false; } /* Gen 2: empty under a Gen-1 ceiling */
   if ((g_species_max_dex && g_species_max_dex <= 251u) || s_dex_max <= 251) { if (f == 3) return false; } /* Gen 3+: empty under either ceiling */
   return true;
@@ -285,7 +303,7 @@ static bool filter_usable(int f) {
 static int filter_ids(int* out) {
   int n = 0;
   for (int f = 0; f <= 4; f++) if (filter_usable(f)) out[n++] = f;
-  for (int t = 0; t < 18; t++) if (t != 9) out[n++] = 5 + t;
+  for (int t = 0; t < 18; t++) if (filter_usable(5 + t)) out[n++] = 5 + t;
   return n;
 }
 
@@ -546,7 +564,8 @@ uint16_t pick_species(uint16_t current) {
     if (cs) {
       siprintf(hdr, "No.%u  %s", (unsigned)pk_national_no(cs), pk_species_name(cs));
       ui_text(4, 2, UI_TITLE, hdr);
-      uint8_t t1 = pk_species_type1(cs), t2 = pk_species_type2(cs);
+      uint8_t t1, t2;
+      species_types(cs, &t1, &t2);
       if (full || t1 != prev_t1 || t2 != prev_t2) {
         ui_fill_rect(172, 4, UI_SCR_W - 172, 16, UI_BG);   /* clip wipe: only the badge rect */
         if (t1 == t2) type_icon(204, 4, t1);
@@ -554,7 +573,7 @@ uint16_t pick_species(uint16_t current) {
         prev_t1 = t1; prev_t2 = t2;
       }
     } else { prev_t1 = 0xFF; prev_t2 = 0xFF; }
-    siprintf(hdr, "[%s] sort:%s  %d", filter_name(filter), sort ? "A-Z" : "No.", g_n);
+    siprintf(hdr, "[%s] %s  %d", filter_name(filter), sort ? "A-Z" : "No.", g_n);   /* B567 f2-15 */
     ui_text(4, 11, UI_DIM, hdr);
 
     prev_sel = sel; prev_top = top_idx; valid = true; gen = ui_clear_gen();
@@ -795,7 +814,7 @@ static void dex_build(int filter, int sort, const char* search, int status, int 
   }
   if (view == DV_TYPE) {                                /* stable insertion sort by type1 */
     for (int i = 1; i < g_n; i++) {
-      uint16_t v = g_list[i]; uint8_t tv = pk_species_type1(v); int j = i - 1;
+      uint16_t v = g_list[i]; uint8_t tv = pk_species_type1(v); int j = i - 1;   /* type 1 is the same under a Gen 1 ceiling */
       while (j >= 0 && pk_species_type1(g_list[j]) > tv) { g_list[j + 1] = g_list[j]; j--; }
       g_list[j + 1] = v;
     }
@@ -909,6 +928,39 @@ static void dex_cell_list(int x, int y, uint16_t in, bool sel) {
   ui_text(x + 2, y, sel ? UI_SELTEXT : st == 2 ? UI_OK : st == 1 ? UI_TEXT : UI_DIM, rt);
 }
 
+/* B567 f2-19: a one-row grid scroll. The rows that stay are moved on screen and only the new row is
+ * cleared and drawn, so the grid is never blank. The caller then draws the cursor and the header.
+ * bob_next < vis means an unfinished flip pass: the kept cells it had not reached are drawn here. */
+static __attribute__((noinline)) void
+dex_scroll(int x0, int y0, int cols, int cw, int ch, int old_top, int top, int vis,
+           int old_sel, int bob, int bob_next) {
+  const int y = y0 - 1, rows = vis / cols, down = top > old_top;
+  if (old_sel >= old_top && old_sel < old_top + vis) {    /* or the frame would be copied along */
+    int pi = old_sel - old_top, px = x0 + (pi % cols) * cw, py = y0 + (pi / cols) * ch;
+    ui_fill_rect(px - 1, py - 1, 34, 34, UI_BG);
+    dex_cell_grid(px, py, g_list[old_sel], bob);
+  }
+  dex_declare_page(true, top, vis);
+  if (down)                                               /* each order reads no line already overwritten */
+    for (int l = y; l < y + (rows - 1) * ch; l++)
+      memcpy32(&vid_mem[l * UI_SCR_W], &vid_mem[(l + ch) * UI_SCR_W], UI_SCR_W / 2);
+  else
+    for (int l = y + rows * ch - 1; l >= y + ch; l--)
+      memcpy32(&vid_mem[l * UI_SCR_W], &vid_mem[(l - ch) * UI_SCR_W], UI_SCR_W / 2);
+  const int nr = down ? rows - 1 : 0;
+  ui_fill_rect(0, y + nr * ch, UI_SCR_W, ch, UI_BG);
+  dex_grid_cells(x0, y0 + nr * ch, cols, cw, ch, top + nr * cols, cols, bob);
+  if (bob_next < vis && !dex_cell_art_page_served())
+    for (int i = 0; i < vis && top + i < g_n; i++) {
+      const int was = i + (top - old_top);
+      if (i / cols == nr || was < bob_next || dstate(g_list[top + i]) != 2) continue;
+      const int cx = x0 + (i % cols) * cw, cy = y0 + (i / cols) * ch;
+      const uint16_t* ic = mon_icon_for_frame(g_list[top + i], (uint8_t)bob);
+      if (ic) ui_blit_over(cx, cy, 32, 32, ic, UI_BG);
+      ui_caught_mark(cx + 21, cy + 21);
+    }
+}
+
 static void dex_header(int view, int filter, int status, uint16_t sel_in, int seen, int caught) {
   ui_fill_rect(0, 0, UI_SCR_W, 22, UI_BG);
   char h[64], ht[40];
@@ -918,13 +970,19 @@ static void dex_header(int view, int filter, int status, uint16_t sel_in, int se
   ui_text(4, 2, UI_TITLE, ht);
   siprintf(h, "S%d C%d", seen, caught);
   ui_text(168, 2, UI_DIM, h);
+  /* B567 f2-15: the types sit at the right edge on their own; the view words are clipped before them. */
+  int left_w = UI_SCR_W - 8;
   if (sel_in) {
-    uint8_t t1 = pk_species_type1(sel_in), t2 = pk_species_type2(sel_in);
-    if (t1 == t2) siprintf(h, "%s  %s  %s   %s", DV_NAME[view], filter_name(filter), DS_NAME[status], pk_type_name(t1));
-    else          siprintf(h, "%s  %s  %s   %s/%s", DV_NAME[view], filter_name(filter), DS_NAME[status], pk_type_name(t1), pk_type_name(t2));
-  } else siprintf(h, "%s  %s  %s", DV_NAME[view], filter_name(filter), DS_NAME[status]);
-  ui_truncate(ht, h, 29);
-  ui_text(4, 12, UI_DIM, ht);
+    uint8_t t1, t2;
+    species_types(sel_in, &t1, &t2);
+    if (t1 == t2) siprintf(h, "%s", pk_type_name(t1));
+    else          siprintf(h, "%s/%s", pk_type_name(t1), pk_type_name(t2));
+    const int tx = UI_SCR_W - 2 - ui_ptext_w(h);
+    ui_ptext(tx, 12, UI_DIM, h);
+    left_w = tx - 4 - 6;
+  }
+  siprintf(h, "%s  %s  %s", DV_NAME[view], filter_name(filter), DS_NAME[status]);
+  ui_ptext_fit(4, 12, left_w, UI_DIM, h);
   ui_hline(0, 22, UI_SCR_W, UI_BORDER);
 }
 
@@ -1149,7 +1207,8 @@ static void dex_detail_text(uint16_t in, int st, int idx) {
   siprintf(b, "%s", dex_detail_status_word(st));
   ui_text(100, 52, st == 2 ? UI_OK : st == 1 ? UI_TEXT : UI_DIM, b);
   if (st != 0) {
-    uint8_t t1 = pk_species_type1(in), t2 = pk_species_type2(in);
+    uint8_t t1, t2;
+    species_types(in, &t1, &t2);
     if (t1 == t2) siprintf(b, "%s", pk_type_name(t1));
     else          siprintf(b, "%s/%s", pk_type_name(t1), pk_type_name(t2));
     ui_text(100, 66, UI_DIM, b);
@@ -1263,9 +1322,15 @@ bool pdna_dex_screen(DexGetState get, DexSetState set,
     bool grid = (view != DV_LIST);
 
     bool full = relist || !valid || gen != ui_clear_gen() || view != prev_view || top != prev_top;
+    /* B567 f2-19: a grid moved by exactly one row, and nothing else changed. */
+    const bool step = grid && !relist && valid && gen == ui_clear_gen() && view == prev_view &&
+                      (top - prev_top == cols || prev_top - top == cols);
     relist = false;
 
-    if (full) {
+    if (step) {
+      dex_scroll(x0, y0, cols, cw, ch, prev_top, top, vis, prev_sel, bob, bob_next);
+      bob_next = DEX_BOB_DONE;
+    } else if (full) {
       bob_next = DEX_BOB_DONE;   /* the page draw below paints every cell at the current `bob`: an unfinished flip pass is moot */
       /* One page draw: a fresh entry, a view/filter change, a one-row scroll step
        * (which repaints all `vis` cells, including the ones that did not move), or an
@@ -1279,7 +1344,7 @@ bool pdna_dex_screen(DexGetState get, DexSetState set,
       ui_clear();
       ui_hline(0, 22, UI_SCR_W, UI_BORDER);
       ui_hline(0, 147, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, "A open  L/R view  ST  SEL  B");
+      ui_ptext_fit(2, 152, 236, UI_DIM, PDNA_DEX_FOOT);   /* 235 px: starts 2 px further left */
       if (grid) dex_grid_cells(x0, y0, cols, cw, ch, top, vis, bob);
       else for (int i = 0; i < vis && top + i < g_n; i++)
         dex_cell_list(x0 + (i % cols) * cw, y0 + (i / cols) * ch, g_list[top + i], (top + i == sel));
@@ -1468,6 +1533,11 @@ _Static_assert(GBF_G_COUNT < 256, "GbGame must fit item_game's uint8_t");
 void pick_move_set_gen_max(uint16_t max_id) { g_move_max_id = max_id; }
 
 /* sort modes for the move list */
+/* B567 f2-16: the L/R type cycle skips MYSTERY, and under the Gen 1 move ceiling STEEL and DARK. */
+static bool move_type_skipped(int tf) {
+  return tf == 9 || (g_move_max_id && g_move_max_id <= 165u && gen1_has_no_type(tf));
+}
+
 #define NMVSORT 6
 static const char* const MV_SORT[NMVSORT] = { "No.", "Name", "Power", "Acc", "PP", "Type" };
 
@@ -1578,13 +1648,14 @@ uint16_t pick_move(uint16_t current) {
        * the brief). g_move_max_id==0 (every Gen-3 caller) keeps the old header,
        * byte for byte -- pinned by a host test. */
       if (g_move_max_id)
-        siprintf(h, "MOVES 1-%u %s %d", (unsigned)g_move_max_id, MV_SORT[sort], g_mvn);
+        siprintf(h, "MOVES 1-%u [%.3s] %s %d", (unsigned)g_move_max_id,          /* B567 f2-17 */
+                 tf < 0 ? "All" : pk_type_name((uint8_t)tf), MV_SORT[sort], g_mvn);
       else
         siprintf(h, "MOVES [%.3s] %s %d", tf < 0 ? "All" : pk_type_name((uint8_t)tf),
                  MV_SORT[sort], g_mvn);
       ui_text(4, 1, UI_TITLE, h);
       ui_hline(0, 11, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, "A pick  L/R type  SEL find");
+      ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_MOVE_FOOT);
       for (int i = 0; i < PDNA_MV_VIS && top + i < g_mvn; i++) mv_row(top + i, i, top + i == sel);
     } else if (sel != prev_sel) {
       if (prev_sel >= top && prev_sel < top + PDNA_MV_VIS) mv_row(prev_sel, prev_sel - top, false);
@@ -1619,8 +1690,8 @@ uint16_t pick_move(uint16_t current) {
     else if (k & KEY_A) return g_mvn ? g_mv[sel] : CANCEL;
     else if (k & KEY_UP)   sel = clampi(sel - 1, 0, g_mvn ? g_mvn - 1 : 0);
     else if (k & KEY_DOWN) sel = clampi(sel + 1, 0, g_mvn ? g_mvn - 1 : 0);
-    else if (k & KEY_L) { do { tf = (tf <= -1) ? 17 : tf - 1; } while (tf == 9); build_moves(tf, sort, search); sel = 0; top = 0; relist = true; }
-    else if (k & KEY_R) { do { tf = (tf >= 17) ? -1 : tf + 1; } while (tf == 9); build_moves(tf, sort, search); sel = 0; top = 0; relist = true; }
+    else if (k & KEY_L) { do { tf = (tf <= -1) ? 17 : tf - 1; } while (move_type_skipped(tf)); build_moves(tf, sort, search); sel = 0; top = 0; relist = true; }
+    else if (k & KEY_R) { do { tf = (tf >= 17) ? -1 : tf + 1; } while (move_type_skipped(tf)); build_moves(tf, sort, search); sel = 0; top = 0; relist = true; }
     else if (k & KEY_START) { sort = (sort + 1) % NMVSORT; build_moves(tf, sort, search); sel = 0; top = 0; relist = true; }
     else if (k & KEY_SELECT) { char q[16]; if (osk_search("SEARCH", search, q, sizeof(q))) { strcpy(search, q); build_moves(tf, sort, search); sel = 0; top = 0; relist = true; } }
   }
@@ -1925,8 +1996,8 @@ void pick_item_set_gen1_2_held(int gen, GbGame game, uint16_t max_id) {
 void pick_item_set_gen1_2_cat(GbBagPocket pocket0) { g_item_open_pocket = pocket0; }
 
 static void item_label_for(uint16_t id, char* out, int cap) {
+  if (id == 0) { siprintf(out, "No item"); return; }   /* B567 f2-18: the table's own name for 0 is "????????" */
   if (g_item_max_id) {
-    if (id == 0 && g_item_allow_none) { siprintf(out, "NO ITEM"); return; }
     if (gb_item_label(g_item_gen, (uint8_t)id, out, cap)) return;
     siprintf(out, "#%u", (unsigned)id);
     return;
@@ -1940,6 +2011,7 @@ static const uint16_t* gb_item_icon_or_none(uint16_t id) {
   return g_item_max_id ? NULL : app_item_icon(id);
 }
 static const char* item_desc_for(uint16_t id) {
+  if (id == 0) return "";                               /* B567 f2-18: nothing to describe */
   if (!g_item_max_id) return app_item_desc(id);
   /* #340b: Gen 2 reads the description off the user's own ROM; Gen 1 has none, and a
    * missing/unreadable ROM keeps the honest string. */
@@ -2299,8 +2371,7 @@ uint16_t pick_item(uint16_t current) {
       ui_text(4, 2, UI_TITLE, ht);
       ui_hline(0, 11, UI_SCR_W, UI_BORDER);
       ui_hline(0, 147, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, g_item_max_id ? PDNA_ITEM_GB2_FOOT
-                                             : "A pick  L/R view  ST  SEL  B");
+      ui_ptext_fit(4, 152, 232, UI_DIM, g_item_max_id ? PDNA_ITEM_GB2_FOOT : PDNA_ITEM_FOOT);
       if (view == IV_SPLIT) ui_panel(122, 20, 116, 124, UI_PANEL, UI_BORDER);
       for (int i = 0; i < vis && top + i < n; i++)
         iv_cell(view, x0 + (i % cols) * cw, y0 + (i / cols) * ch, idx[top + i]);

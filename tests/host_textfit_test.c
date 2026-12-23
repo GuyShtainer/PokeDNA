@@ -318,7 +318,7 @@ int main(void) {
   printf("\n== summary screen (#25) ==\n");
   /* pdna_summary.c footers, drawn at x=4 — the MACROS the screen draws, not copies of
    * them, so adding a word to a hint is what fails here rather than in someone's photo. */
-#define SUMFOOT(s) T(s, 4);
+#define SUMFOOT(s) PF(s, 4, 232);      /* B567 f2-14: drawn proportional */
   PDNA_SUM_FOOTS(SUMFOOT)
 #undef SUMFOOT
   /* confirm_q panel: ui_panel(16, 44, 208, 60) so the ink must stop by x=224, and the
@@ -2261,7 +2261,7 @@ int main(void) {
   /* PDNA_ITEM_NO_DESC_YET is drawn only through proportional ui_ptext_fit/ui_ptext_wrap
    * (clips safely), so it is not pinned here the way a fixed-width string would be;
    * the restricted-mode footer is fixed sys8 at x=4: */
-  T(PDNA_ITEM_GB2_FOOT, 4);
+  PF(PDNA_ITEM_GB2_FOOT, 4, 232);
 
   printf("\n== move picker window (source/pdna_pick.c pick_move/mv_row) ==\n");
   /* mv_row (BACKLOG #36 item 7) now paints on the SAME PDNA_FILT_Y0/ROW_H/BAR_* geometry
@@ -2839,6 +2839,9 @@ int main(void) {
     chkv("origin card's last row stays above the note row",
          PDNA_SUM_ORG_LAST_Y + UI_ROW_H - 1, PDNA_SUM_NOTE_Y - 1);
   }
+    PF(PDNA_DEX_FOOT, 2, 236);                                   /* B567 f2-14 */
+    PF(PDNA_MOVE_FOOT, 4, 232);
+    PF(PDNA_ITEM_FOOT, 4, 232);
     PF(PDNA_OSK_FOOT, 2, 236);                                   /* B567 f2-13 */
     PF("Name cannot be empty", 2, 236);
     PF("Too many letters", 2, 236);
