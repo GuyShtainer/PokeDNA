@@ -85,6 +85,31 @@ if (roms_dir / "gb" / "Gold.gbc").exists() and (roms_dir / "gb" / "Crystal.gbc")
 else:
     print("  f1-2 gbscan mutants: SKIP (no Gold/Crystal dump)")
 
+
+# f1-4: the pane asks for the portrait with the slot's generation, the same hint the icon path uses.
+BOX = (ROOT / "source" / "pdna_box.c").read_text()
+ART = (ROOT / "source" / "pdna_origin_art.c").read_text()
+
+
+def pin(name, ok_on):
+    """ok_on(text) -> bool, checked on the real source and once on the mutant given with it."""
+    text, mutate, check = ok_on
+    if not check(text):
+        fails.append(f"pin {name}: RED on real source")
+        return
+    bad = mutate(text)
+    if bad == text or check(bad):
+        fails.append(f"pin {name}: mutant SURVIVED")
+    else:
+        print(f"  pin {name}: green, mutant RED")
+
+
+pin("pane portrait is hinted", (BOX, lambda t: t.replace("portrait_hint(p, 0, hint,", "portrait_hint(p, 0, 0,"),
+                                lambda t: "pdna_origin_art_portrait_hint(p, 0, hint, &art, 0);" in t and
+                                "pdna_origin_box_gen((int)(p - g_box))" in t))
+pin("the hint reaches the router", (ART, lambda t: t.replace("m ? hint_gen : 0, o);", "0, o);"),
+                                    lambda t: "pdna_origin_of_hint(m, m ? hint_gen : 0, o);" in t))
+
 if fails:
     print("FAIL host_b567_f1_sites_test:")
     for f in fails:

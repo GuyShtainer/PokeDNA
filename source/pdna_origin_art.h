@@ -466,6 +466,10 @@ typedef struct {
  * Returns 1 when out->px is non-NULL. */
 int pdna_origin_art_portrait(const PkMon* m, int back, PdnaArt* out, PdnaOrigin* origin);
 
+/* B567 f1-4: the same ladder, told the slot's generation (pdna_origin_box_gen) as the box's icon path is, so
+ * the pane and the icon cannot disagree about a Game Boy record. hint_gen other than 1/2 = no hint. */
+int pdna_origin_art_portrait_hint(const PkMon* m, int back, uint8_t hint_gen, PdnaArt* out, PdnaOrigin* origin);
+
 /* Where to blit art of this size inside a portrait rect: centred horizontally,
  * anchored at the BOTTOM (feet on the floor), which is what makes a 56x56 Game Boy
  * pic sit correctly in the same frame as a 64x64 Gen-3 one. Pure integer math; for

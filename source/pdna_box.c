@@ -546,7 +546,9 @@ static inline __attribute__((always_inline)) void draw_left_portrait(const PkMon
   /* P452 M: the portrait fetch's own rollup ("perf box.hover xN"), on the MON slot, which is
    * idle here (box.era's pass has ended; a name change flushes the old line first). */
   perf_rep_begin(PERF_REP_MON, "box.hover");
-  pdna_origin_art_portrait(p, 0, &art, 0);
+  /* B567 f1-4: a grid cell is told its slot's generation, as the icon beside it was. */
+  const uint8_t hint = (p >= g_box && p < g_box + G3_BOX_SLOTS) ? (uint8_t)pdna_origin_box_gen((int)(p - g_box)) : 0;
+  pdna_origin_art_portrait_hint(p, 0, hint, &art, 0);
   perf_rep_end(PERF_REP_MON);
   rumble_io_resume();
   if (art.px) {

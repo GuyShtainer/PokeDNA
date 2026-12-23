@@ -549,7 +549,7 @@ static void gen3_ladder(const PkMon* m, int back, PdnaArt* out, uint16_t ctx) {
   out->gen = PDNA_GEN3;
 }
 
-int pdna_origin_art_portrait(const PkMon* m, int back, PdnaArt* out, PdnaOrigin* origin) {
+int pdna_origin_art_portrait_hint(const PkMon* m, int back, uint8_t hint_gen, PdnaArt* out, PdnaOrigin* origin) {
   if (!out) return 0;
   memset(out, 0, sizeof *out);
   out->w = MON_FRONT_W; out->h = MON_FRONT_H;
@@ -558,7 +558,7 @@ int pdna_origin_art_portrait(const PkMon* m, int back, PdnaArt* out, PdnaOrigin*
 
   PdnaOrigin local;
   PdnaOrigin* o = origin ? origin : &local;
-  pdna_origin_of(m, o);
+  pdna_origin_of_hint(m, m ? hint_gen : 0, o);       /* B567 f1-4: hint 0 = the record alone, as before */
   if (!m) return 0;
 
   /* An Egg reads as an Egg in every era: Gen 1 has no egg at all and the converter
@@ -644,6 +644,10 @@ int pdna_origin_art_portrait(const PkMon* m, int back, PdnaArt* out, PdnaOrigin*
 
   gen3_ladder(m, back, out, (uint16_t)(o->gen | ((unsigned)era << 4) | ((unsigned)o->verdict << 8)));
   return out->px != 0;
+}
+
+int pdna_origin_art_portrait(const PkMon* m, int back, PdnaArt* out, PdnaOrigin* origin) {
+  return pdna_origin_art_portrait_hint(m, back, 0, out, origin);
 }
 
 void pdna_origin_art_place(const PdnaArt* a, int x, int y, int w, int h,
