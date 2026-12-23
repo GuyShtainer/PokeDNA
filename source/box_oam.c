@@ -1664,7 +1664,7 @@ static void hand_xy(int cur, int* hx, int* hy) {
    * hy = cell_y-12 put the tip on the icon at (cell_x+6, cell_y+7). The REST HEIGHT is retail's (hand at cellY-12,
    * docs/retail-pickup-capture.md §1d): high enough that the grab dip (+8) puts the
    * fingers ON the mon, the fist closes at that exact spot, and the carried mon
-   * rides 4 px under the fist -> floating at cellY-8, all with one anchor and no
+   * rides 2 px under the fist -> floating at cellY-10, all with one anchor and no
    * pop at any pose swap. */
   *hx = GRID_X + (cur % COLS) * CELL_W + 3;
   *hy = GRID_Y + (cur / COLS) * CELL_H - 12;
@@ -1675,13 +1675,20 @@ static void hand_xy(int cur, int* hx, int* hy) {
  * fingertip (sprite-local BOXOAM_GLOVE_TIP_X/Y) 2 px past the label's right edge at the
  * label's mid height, so no opaque glove pixel lands on the label text (the tip is the
  * leftmost glove column; the cuff and the rest of the hand extend right and up, and the
- * top is clipped by the screen edge). title_row 1 = banner (label_w is the text box
- * the caller guarantees, centred on label_cx), >= 2 = a tab label. */
+ * top is clipped by the screen edge). title_row 1 = banner, >= 2 = a tab label; label_w is
+ * the printed width, centred on label_cx. B567 f1-10: all 32 px stay on the screen, and on
+ * the banner clear of the right arrow; with no room there the hand goes under the label's end. */
 static void tab_glove_xy(int label_cx, int label_w, int title_row, int* hx, int* hy) {
   int right = label_cx + label_w / 2;
   int mid = (title_row == 1) ? 20 : 6;          /* banner rows 13..26; tab label rows 2..9 */
+  int limit = (title_row == 1) ? WP_X + WP_W - 11 : 240;   /* the banner's right arrow / the screen */
   *hx = right + 2 - BOXOAM_GLOVE_TIP_X;
   *hy = mid - BOXOAM_GLOVE_TIP_Y;               /* negative = clipped at the top */
+  if (*hx + 32 > limit) {
+    *hx = right - 8;                            /* under the label's end ... */
+    if (*hx + 32 > 240) *hx = 240 - 32;
+    *hy = (title_row == 1) ? 24 : 10;           /* ... below its glyph rows */
+  }
 }
 
 /* Place the cursor hand sprite at (hx,hy) in `mode`: shared by the grid/tab cursor and
@@ -1756,11 +1763,13 @@ void boxoam_carry_held(int cur, int title_row, int label_cx, int label_w, uint16
 
 /* RETAIL GEOMETRY (measured + decomp §1d of docs/retail-pickup-capture.md): the fist
  * is the HAND at its rest anchor (fx,fy) with swapped tiles — same position, so the
- * open->fist swap never pops — drawn IN FRONT, with the carried mon riding 4 px BELOW
+ * open->fist swap never pops — drawn IN FRONT, with the carried mon riding 2 px BELOW
  * it. The grab/place dip and the WP_Y clamp are applied by the caller (grid only).
  * The panel glove calls this directly so the fist and passenger follow its anchor. */
 void boxoam_carry_held_at(int fx, int fy, uint16_t species, uint8_t form, bool egg) {
-  int ix = fx - 3 + 0, iy = fy + 4;              /* mon: centred under the fist */
+  /* mon: centred under the fist. B567 f1-12: 2 rows, not 4 -- on the same save and cell the held Magnemite is
+   * then on the same screen rows as in Emerald's own PC (with 4 it sat 2 rows low; 56 of 56 pixels matched). */
+  int ix = fx - 3 + 0, iy = fy + 2;
   load_regb_grab();                                  /* fist tiles -> region B */
   REG_BLDCNT = 0;                                    /* carried mon is opaque  */
   int bank = 0, from_rom = 0, cheap = 0;

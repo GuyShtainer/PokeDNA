@@ -466,6 +466,10 @@ static void tri_right(int x, int y, u16 c) {
   for (int i = 0; i < 4; i++) for (int j = 3 - i; j <= 3 + i; j++) m3_plot(x + (3 - i), y + j, c);
 }
 
+/* B567 f1-10: what the glove beside a title or tab has to clear: the printed title's width, and which word tab 1 shows. */
+static uint8_t EWRAM_BSS s_banner_w;
+static bool EWRAM_BSS s_bank_tab;
+
 /* tan rounded box-name banner with arrows. `pfx`, if non-NULL, is a dim box-number
  * ordinal ("3:") drawn immediately ahead of `name` in the banner's own shadow ink, so
  * it reads as an ordinal and not part of the name (Guy, BACKLOG #33). The prefix+name
@@ -492,6 +496,7 @@ static void draw_banner(int x, int y, int w, const char* pfx, const char* name) 
   int pw = pfx ? ui_ptext_w(pfx) : 0;
   int tw = ui_ptext_w(name);
   int tx = x + (w - (pw + tw)) / 2;
+  s_banner_w = (uint8_t)(pw + tw);
   if (pfx) tx = ui_ptext(tx, y + 3, sh, pfx);   /* returns the next glyph's x -- exact join, no gap math */
   ui_ptext(tx, y + 3, ink, name);
 }
@@ -2420,15 +2425,13 @@ static int cursor_label_cx(int title_row) {
   return 0;    /* unused for grid (title_row == 0) */
 }
 
-/* The label width boxoam_cursor/carry need (B522 tab_glove_xy: the glove sits right of it).
- * Tabs: strlen*8, the same as draw_tab's tw. Banner: draw_banner puts its arrows at x+5 and
- * x+w-9, so the text always fits inside [x+14, x+w-14]: the text box is taken as WP_W-28
- * wide, centred on the banner midpoint (never narrower than the real text). 0 for the grid. */
+/* The label width boxoam_cursor/carry need (B522 tab_glove_xy: the glove sits right of it, or under its end).
+ * The printed width (B567 f1-10): the banner's as draw_banner measured it, a tab's as draw_tab does. 0 for the grid. */
 static int cursor_label_w(int title_row) {
-  /* tab 1 reads "PARTY" or, on the Bank, "(BANK)": the widest is used so the glove clears both */
-  static const char* const labels[3] = { "PKMN DATA", "(BANK)", "SAVE" };
-  if (title_row == 1) return WP_W - 28;
-  if (title_row >= 2) return (int)strlen(labels[title_row - 2]) * 8;
+  if (title_row == 1) return s_banner_w;
+  if (title_row == 2) return 9 * 8;                    /* "PKMN DATA" */
+  if (title_row == 3) return (s_bank_tab ? 6 : 5) * 8; /* "(BANK)" / "PARTY" */
+  if (title_row == 4) return 4 * 8;                    /* "SAVE" */
   return 0;
 }
 
@@ -3088,6 +3091,7 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
 static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, bool clear) {
   rp_open();                                                   /* B567 f1-1: the repaint is a blind window */
   if (clear) ui_clear();
+  s_bank_tab = src->is_bank;
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
   draw_tab(PANEL_W + 93, UI_SCR_W - (PANEL_W + 93), "SAVE", s_tab_focus == 2);
   const PkMon* pane = (on_title && s_tab_focus < 0) ? 0 : &g_box[cur];   /* see draw_box_banner */
@@ -4190,6 +4194,7 @@ static void pcp_glove(int sel, int rows) {
     gx = x0 + PDNA_PCP_ICON_DX + 3;                    /* icon_x + 3  */
     gy = y0 + PDNA_PCP_ICON_DY - 12;                   /* icon_y - 12 */
   }
+  if (gy < 0) gy = 0;                                  /* B567 f1-11: the top slot's glove is not cut off */
   boxoam_panel_glove(gx, gy, s_holding ? BOXOAM_HAND_CARRY : cursor_look());
   if (!s_holding) return;
   if (bc_is_native(s_held)) {

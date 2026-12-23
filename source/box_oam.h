@@ -186,7 +186,7 @@ void boxoam_cursor_dxy(int dx, int dy); /* the 6-frame cursor slide (retail #4) 
  * `cur` front-most in region A, an orange grab fist behind it; the cursor hand is hidden.
  * boxoam_carry_end() stops carrying; boxoam_hide_slot() lift-hides the origin cell. */
 void boxoam_carry_held(int cur, int title_row, int label_cx, int label_w, uint16_t species, uint8_t form, bool egg);
-void boxoam_carry_held_at(int fx, int fy, uint16_t species, uint8_t form, bool egg);   /* fist at sprite (fx,fy), mon 4 px under it */   /* title_row/label_cx as boxoam_cursor; egg=1 -> the Egg icon rides the glove */
+void boxoam_carry_held_at(int fx, int fy, uint16_t species, uint8_t form, bool egg);   /* fist at sprite (fx,fy), mon 2 px under it */   /* title_row/label_cx as boxoam_cursor; egg=1 -> the Egg icon rides the glove */
 void boxoam_carry_end(void);
 
 /* BACKLOG #150 S150-13: a carried NATIVE Bank cell's era digit ('1'/'2' from

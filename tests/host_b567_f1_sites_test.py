@@ -155,6 +155,19 @@ pin("the gutter is filled on every build", (BOX, lambda t: t.replace(
     "  if (!clear) ui_fill_rect(PANEL_W, WP_Y", "#ifdef PDNA_DELTA\n  if (!clear) ui_fill_rect(PANEL_W, WP_Y"),
     lambda t: "* Re-fill it on every non-clearing repaint. */\n  if (!clear) ui_fill_rect(PANEL_W, WP_Y" in t))
 
+
+# f1-10..f1-12: the hands.
+OAM = (ROOT / "source" / "box_oam.c").read_text()
+pin("the title glove clears the printed title", (BOX, lambda t: t.replace("return s_banner_w;", "return WP_W - 28;"),
+                                                 lambda t: "if (title_row == 1) return s_banner_w;" in t and
+                                                 "s_banner_w = (uint8_t)(pw + tw);" in t))
+pin("the glove stays on screen", (OAM, lambda t: t.replace("if (*hx + 32 > limit) {", "if (0) {"),
+                                  lambda t: "if (*hx + 32 > limit) {" in t))
+pin("the top party glove is not cut", (BOX, lambda t: t.replace("if (gy < 0) gy = 0;", ""),
+                                       lambda t: before(t, "static void pcp_glove(", "if (gy < 0) gy = 0;", "boxoam_panel_glove(")))
+pin("the carried mon rides 2 rows under the fist", (OAM, lambda t: t.replace("iy = fy + 2;", "iy = fy + 4;"),
+                                                    lambda t: "int ix = fx - 3 + 0, iy = fy + 2;" in t))
+
 if fails:
     print("FAIL host_b567_f1_sites_test:")
     for f in fails:
