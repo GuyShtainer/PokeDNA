@@ -9229,7 +9229,6 @@ static void sb_list_row_paint(uint32_t off, int idx, int i, bool sel) {
  * player is near it. A change that ends where it started stages nothing. On false nothing is left
  * changed in RAM. */
 static bool __attribute__((noinline)) sb_hold(int slot, SbWhat what, SbLand land, const G3Warp* w, const char* step) {
-  (void)slot;                                          /* the caller decided `land` from it */
   Gen3Version v = (g_game == PK_RS) ? G3_VER_RS : G3_VER_EMERALD;
   if (sb_unchanged(g_save, g_vinfo.slot, g_sb1, g_game)) {
     gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);  /* drops a registry flag that keep-then-stop left */
@@ -9238,10 +9237,12 @@ static bool __attribute__((noinline)) sb_hold(int slot, SbWhat what, SbLand land
   sb_fix_names(g_sb1, gen3_secret_base_offset(v));     /* what 3.2.0's Clear left behind */
   uint8_t snap[G3W_SNAPSHOT_SIZE];
   bool warped = false, ok;
+  int mx, my;
+  if (what == SB_EDITED && sb_me_in(g_sb1, g_sb2, g_game, slot, &mx, &my))
+    sb_redraw_on_load(g_sb1, g_game);                  /* the save stands in this base, warp already armed or not */
   if (land == SB_LAND_SAME || land == SB_LAND_DOOR) {
     g3warp_snapshot(g_sb1, g_sb2, snap);
     warped = g3warp_apply(g_sb1, g_sb2, g_game, w);
-    if (warped && land == SB_LAND_SAME && what == SB_EDITED) sb_redraw_on_load(g_sb1, g_game);  /* save inside the base */
     ok = warped && app_hold_sb12(step);
   } else {
     ok = app_hold_sb1(step);

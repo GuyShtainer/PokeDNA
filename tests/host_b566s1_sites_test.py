@@ -80,8 +80,9 @@ def p6(t):
 
 def p7(t):
     b = body(t, "sb_hold")
-    call = "if (warped && land == SB_LAND_SAME && what == SB_EDITED) sb_redraw_on_load(g_sb1, g_game);"
-    return before(b, "g3warp_apply(", call) and before(b, call, "app_hold_sb12(")
+    call = re.search(r"if \(what == SB_EDITED && sb_me_in\(g_sb1, g_sb2, g_game, slot, &mx, &my\)\)\s*"
+                     r"sb_redraw_on_load\(g_sb1, g_game\);", b)
+    return bool(call) and before(b, call.group(0), "app_hold_sb12(") and before(b, call.group(0), "app_hold_sb1(")
 
 
 def sub(old, new, nth=0):
@@ -110,7 +111,9 @@ MUTANTS = [
     ("P5", p5, "picker without the question",
      sub("if (app_confirm(PDNA_SB_LOOK_TITLE, PDNA_SB_LOOK_ASK)) sb_owner_pick(b,", "sb_owner_pick(b,")),
     ("P7", p7, "no redraw call", sub("sb_redraw_on_load(g_sb1, g_game);", ";")),
-    ("P7", p7, "redraw on any landing", sub("land == SB_LAND_SAME && what == SB_EDITED)", "true)")),
+    ("P7", p7, "redraw wherever the save stands",
+     sub("what == SB_EDITED && sb_me_in(g_sb1, g_sb2, g_game, slot, &mx, &my))", "what == SB_EDITED)")),
+    ("P7", p7, "only on SB_LAND_SAME", sub("sb_me_in(g_sb1, g_sb2, g_game, slot, &mx, &my)", "land == SB_LAND_SAME")),
     ("P6", p6, "no inside question",
      sub("if (land == SB_LAND_DOOR && !app_confirm(PDNA_SB_INSIDE_L1, PDNA_SB_INSIDE_L2)) continue;", "")),
 ]

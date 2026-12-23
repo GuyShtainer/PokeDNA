@@ -265,6 +265,18 @@ static void edit_inside_refused(void) {
   CHECK(r16(g_sb1 + VAR89) == 1 && r16(REC + 0x7C + 2) == 0, "a refused stage takes every byte back");
 }
 
+/* A warp into this base is already armed: no new landing, but the room must still draw again. */
+static void edit_inside_armed(void) {
+  reset(PK_EMERALD);
+  G3Warp w = { 0 };
+  w.group = 25; w.num = (uint8_t)sbmap_interior(12); w.x = 3; w.y = 4;
+  w16(g_sb1 + 0x1444, 1); w16(g_sb1 + VAR89, 1);
+  CHECK(g3warp_apply(g_sb1, g_sb2, g_game, &w), "armed");
+  stage(1, 4);
+  RUN(ADD_FROM_PARTY, KEY_A, KEY_B, KEY_B);
+  CHECK(r16(g_sb1 + VAR89) == 0 && g_holds == 1, "armed warp: the room draws again: var %u, holds %d", r16(g_sb1 + VAR89), g_holds);
+}
+
 static void edit_outside(void) {
   reset(PK_EMERALD);
   w16(g_sb1 + VAR89, 1);
@@ -338,6 +350,7 @@ int main(void) {
   edit_inside(PK_EMERALD);
   edit_inside(PK_RS);
   edit_inside_refused();
+  edit_inside_armed();
   edit_outside();
   clear_relists();
   return fails ? 1 : 0;
@@ -371,6 +384,7 @@ MUTANTS = [
     ("empty party silent", sub("if (party_count(g_sb1, g_frlg) <= 0) {", "if (0) {")),
     ("send title in a base", sub("app_pick_party_slot(PDNA_SB_PARTY_TITLE);", "app_pick_party_slot(PDNA_GBEDIT_PICKPARTY_TITLE);")),
     ("no redraw variable", sub("sb_redraw_on_load(g_sb1, g_game);", ";")),
+    ("redraw only on SB_LAND_SAME", sub("sb_me_in(g_sb1, g_sb2, g_game, slot, &mx, &my)", "land == SB_LAND_SAME")),
 ]
 
 
