@@ -3122,6 +3122,8 @@ static void __attribute__((noinline)) app_xfer_pid_rekey(const XferRekeyPlan* pl
     ok = xr_chain_rekey(old_key, new_key, buf, sizeof buf);
     rmbl_resume();
     app_xv_cache_invalidate();   /* BACKLOG #213: the new key's ledger now exists (or the old one is back as it was) */
+    /* B567: a transfer still waiting for its save went with the chain; its RAM key must too, or promote/undo miss it */
+    if (ok && g_xd_key == old_key) g_xd_key = new_key;
   }
 
   if (!ok) {
