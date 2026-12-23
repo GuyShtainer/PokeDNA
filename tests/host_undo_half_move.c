@@ -41,6 +41,7 @@ typedef unsigned short u16;
 #define ui_panel(...) ((void)0)
 #define ui_text(...) ((void)0)
 #define ui_hline(...) ((void)0)
+#define PDNA_GBEDIT_PICKPARTY_TITLE ""
 #define PDNA_XFER_PARTYFULL_TITLE ""
 #define PDNA_XFER_PARTYFULL_L1 ""
 #define PDNA_XFER_PARTYFULL_L2 ""
@@ -58,7 +59,7 @@ static bool app_arena_held(void) { return false; } static bool app_can_edit(void
 static bool app_confirm(const char* a, const char* b) { return true; }
 static bool pdna_gen12_resident(void) { return false; } static void gb_relatch(void) {} static void pdna_daycare(void) {} static bool app_undo_live(void) { return true; } static bool app_undo_stopped(void) { return false; }
 static bool app_bank_defer_full(void) { return false; } static bool xg_inject_refuse(bool a, bool v) { return a || !v; }
-static int pick_slot; static int app_pick_party_slot(void) { return pick_slot; }
+static int pick_slot; static int app_pick_party_slot(const char* title) { (void)title; return pick_slot; }
 static u16 keys[4]; static int key_at; static u16 wait_keys(u16 mask) { (void)mask; return keys[key_at++]; }
 static bool dc_grow_ask(uint32_t b, uint32_t s, const uint8_t* rec, int physi, DcGrow** grow, bool* mv) { *grow = 0; *mv = false; return true; }
 static int nq; static void pdna_bank_defer_delete(int b, int s, const uint8_t* r) { nq++; }
