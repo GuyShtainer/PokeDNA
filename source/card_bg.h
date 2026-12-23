@@ -64,9 +64,9 @@ static const CardLayout CARD_LAYOUTS[3] = {
     { [CARDF_ID]     = { 157,  19,  46, 14 },   /* "NNNNN" at 160,22          */
       [CARDF_NAME]   = {  53,  43,  62, 14 },   /* 7 chars at 56,46           */
       [CARDF_STARS]  = { 117,  49,  38, 14 },   /* 4 stars from (120,52)      */
-      [CARDF_MONEY]  = {  13,  67, 121, 17 },   /* baked label x17..y80 (11 px
+      [CARDF_MONEY]  = {  13,  64, 121, 16 },   /* baked label x17..y80 (11 px
                                                  * game font) .. value edge 128 */
-      [CARDF_TIME]   = {  13,  99, 121, 17 },
+      [CARDF_TIME]   = {  13,  97, 121, 16 },
       [CARDF_SEX]    = { 149,  41,  70, 70 },   /* photo (152,44) 64x64       */
       [CARDF_BADGES] = {  29, 121, 190, 22 } } },
   /* PK_EMERALD */ { 1,  24, 45,  128, 21, 96,  24, 136,  69,  85, 101,  32, 120, 0x861,

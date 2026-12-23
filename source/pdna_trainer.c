@@ -1009,9 +1009,10 @@ static void tcard_render(uint8_t* sb1, uint8_t* sb2, PkGame game, bool edit,
     y += 9;
 
     ui_hline(4, y, 232, UI_BORDER); y += 3;
-    ui_text(6, y, UI_TITLE, "GAME RECORDS"); y += 9;
+    ui_text(6, y, UI_TITLE, "GAME RECORDS");
+    /* Steps shares the heading line, right-aligned: the rows below then end above the footer. */
     siprintf(line, "Steps %u", (unsigned)pk_game_stat(sb1, sb2, game, PK_STAT_STEPS));
-    ui_text(10, y, UI_TEXT, line); y += 9;
+    ui_text(234 - 8 * (int)strlen(line), y, UI_TEXT, line); y += 9;
     siprintf(line, "Battles %u (w%u/t%u)",
              (unsigned)pk_game_stat(sb1, sb2, game, PK_STAT_TOTAL_BATTLES),
              (unsigned)pk_game_stat(sb1, sb2, game, PK_STAT_WILD_BATTLES),
