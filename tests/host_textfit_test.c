@@ -255,6 +255,11 @@ int main(void) {
   P("friend; rec2mp4 (PC) turns one into video.", 4);
   /* pdna_main.c — post-export toast: msg_wait draws l2 via ui_ptext_fit(28, 92, 184, ..) */
   PF("rec2mp4 (PC) renders it to MP4.", 28, 184);
+  /* B567-F3 f3-3 footers (proportional, x=4) and the text bag's two columns. */
+  P(PDNA_FOOT_COUNT_LOCK, 4);  P(PDNA_FOOT_COUNT, 4);  P(PDNA_FOOT_NFLAGS, 4);  P(PDNA_FOOT_PBCASE, 4);
+  P(PDNA_FOOT_TICKETS, 4);     P(PDNA_FOOT_MIRAGE, 4); P(PDNA_FOOT_MIRAGE_NONE, 4);
+  P(PDNA_FOOT_MUSEUM, 4);      P(PDNA_FOOT_HALL, 4);
+  chk("bag name column ends before the widest count", 4, PDNA_BAGROW_QTY_END - 4 - 8 * 4, 8 * PDNA_BAGROW_NAME_COLS, "16 columns vs x999");
   /* B567-F3 words (f3-1, f3-9, f3-12). */
   PF("No folders or .sav files.", 6, PDNA_BROWSE_EMPTY_W);      PF("No folders or .gba files.", 6, PDNA_BROWSE_EMPTY_W);
   PF("No folders or .sav/.srm files.", 6, PDNA_BROWSE_EMPTY_W); PF("No folders or .gb/.gbc files.", 6, PDNA_BROWSE_EMPTY_W);
@@ -1055,10 +1060,10 @@ int main(void) {
    *   PDNA_HINT_ABILITY           pdna_pick.c  ui_text(4, 140)
    *   PDNA_HINT_STARS_ON/_NOART   pdna_trainer.c  ui_text(4, 62) / (4, 72)
    * Not table-driven by the sources: a ui_text literal is checked here only through its macro. */
-  T(PDNA_FOOT_BASES_EDIT, 4);  T(PDNA_FOOT_BASES_VIEW, 4);
+  P(PDNA_FOOT_BASES_EDIT, 4);  P(PDNA_FOOT_BASES_VIEW, 4);
   /* B566 Secret Base detail: footer and the Visits / door lines are sys8; the rest are 184 px panel
    * lines at x=28 (msg_wait, app_confirm title) or sys8 popup rows at x=26. */
-  T(PDNA_SB_FOOT_DETAIL, 4);
+  P(PDNA_SB_FOOT_DETAIL, 4);
   T("Visits 9999  Deco 16/16" PDNA_SB_KEPT, 6);
   T("Door opens WWWWWWW's base", 6);        /* PDNA_SB_DOOR_FMT with a 7-letter name */
   T(PDNA_SB_ADD_TITLE, 22); T(PDNA_SB_ADD_PASTE, 26); T(PDNA_SB_ADD_PARTY, 26); T(PDNA_SB_ADD_NEW, 26);

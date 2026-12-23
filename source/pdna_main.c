@@ -7051,8 +7051,15 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
       if (s) ui_panel(mx + 2, y - 1, mw - 4, 12, UI_SEL, UI_TITLE);
       ui_text(mx + PDNA_MONMENU_ROW_DX, y, s ? UI_SELTEXT : UI_TEXT, lab[top + i]);
     }
+    for (int r = 0; r < 3; r++) {              /* B567-F3 f3-2: more rows above / below */
+      if (top > 0)
+        ui_fill_rect(mx + PDNA_MONMENU_ARROW_X + 2 - r, my + PDNA_MONMENU_HEAD + 2 + r, 2 * r + 1, 1, UI_TEXT);
+      if (top + vis < n)
+        ui_fill_rect(mx + PDNA_MONMENU_ARROW_X + 2 - r,
+                     my + PDNA_MONMENU_HEAD + (vis - 1) * PDNA_MONMENU_ROW_H + 6 - r, 2 * r + 1, 1, UI_TEXT);
+    }
     /* popup is 100 px wide: 12 sys8 columns max */
-    ui_text(mx + PDNA_MONMENU_PAD, my + mh + PDNA_POPUP_HINT_DY, UI_DIM, PDNA_MONMENU_FOOT_TXT);
+    ui_text(mx + PDNA_MONMENU_PAD, my + mh + PDNA_POPUP_HINT_DY, UI_TEXT, PDNA_MONMENU_FOOT_TXT);
     u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
     if (k & KEY_B) return false;
     else if (k & KEY_UP)   sel = (sel > 0) ? sel - 1 : n - 1;
@@ -7619,11 +7626,15 @@ static void bg_draw_row(int pocket, int sl, int y, bool s) {
   const bool pc = (pocket == POCKET_COUNT);        /* P471 G2-2: the PC ITEMS view (plaintext store) */
   uint16_t id = pc ? pk_pc_item(g_sb1, g_game, sl) : pk_bag_item(g_sb1, g_game, pocket, sl);
   uint16_t q  = pc ? pk_pc_qty(g_sb1, g_game, sl) : pk_bag_qty(g_sb1, g_sb2, g_game, pocket, sl);
-  if (id) siprintf(row, "%-16s x%u", pk_item_name(id), q);
+  if (id) siprintf(row, "%s", pk_item_name(id));
   else    strcpy(row, "-");
-  ui_truncate(rt, row, 29);
+  ui_truncate(rt, row, PDNA_BAGROW_NAME_COLS);
   if (s) ui_panel(2, y - 1, 236, 9, UI_SEL, UI_TITLE);
   ui_text(4, y, s ? UI_SELTEXT : UI_TEXT, rt);
+  if (id) {                                    /* B567-F3 f3-5: the count right-aligned at one x */
+    char n[8]; siprintf(n, "x%u", (unsigned)q);
+    ui_text(PDNA_BAGROW_QTY_END - 8 * (int)strlen(n), y, s ? UI_SELTEXT : UI_TEXT, n);
+  }
 }
 static void bg_row_repaint(int pocket, int top, int sl, int sel) {
   int i = sl - top; if (i < 0 || i >= BAG_VIS) return;
@@ -7731,7 +7742,7 @@ static bool data_editor_tab(int only) {
     if (tab == 0) {                              /* ---- counters (row 0 = Money, 1 = Coins) ---- */
       if (!part) {
         for (int i = 0; i < 14 && top + i < N; i++) ct_draw_row(top + i, 16 + i * 9, top + i == sel);
-        ui_text(4, 152, UI_DIM, lock ? "A edit  U/D  B done" : "A edit  U/D  L/R tab  B done");
+        ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, lock ? PDNA_FOOT_COUNT_LOCK : PDNA_FOOT_COUNT);
       } else if (sel != c_sel) {                  /* cursor-only change: swap the highlight */
         ct_row_repaint(top, c_sel, sel);
         ct_row_repaint(top, sel, sel);
@@ -7758,7 +7769,7 @@ static bool data_editor_tab(int only) {
           if (!nf_visible(f_nf, nc, r)) continue;
           nf_draw_row(f_nf, nc, r, 26 + drawn * 9, r == sel); drawn++;
         }
-        ui_text(4, 152, UI_DIM, "A toggle/fold  SEL jump  L/R");
+        ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, PDNA_FOOT_NFLAGS);
       }
       f_valid = true; f_top = top; f_fold = s_flags_folded; f_sel = sel;
     }
@@ -8234,7 +8245,7 @@ static void pdna_pokeblock(void) {
           ui_ptext(PB_LIST_X + 5, y + 5, s ? UI_SELTEXT : UI_DIM, num);
           if (occ) {
             pokeblock_swatch(PB_LIST_X + 20, y + 4, 8, pb.color);
-            ui_ptext_fit(PB_LIST_X + 32, y + 5, PB_LIST_W - 36, s ? UI_SELTEXT : UI_TEXT,
+            ui_ptext_fit(PB_LIST_X + 32, y + 5, PB_LIST_W - 36, s ? UI_SELTEXT : UI_PANEL,
                          pk_pokeblock_color_name(pb.color));
           } else ui_ptext(PB_LIST_X + 20, y + 5, s ? UI_SELTEXT : UI_DIM, "(empty)");
           if (s && occ) {                                /* FEEL, where the game prints it */
@@ -8271,9 +8282,10 @@ static void pdna_pokeblock(void) {
         }
         if (occ2) { char fv[6]; siprintf(fv, "%u", (unsigned)sb.feel);
                     ui_ptext_right(102, 137, 0x0000, fv); }
-        ui_ptext(4, 152, UI_PANEL, "A edit/create  U/D  B done");
+        ui_fill_rect(2, PDNA_FOOT_Y_F3 - 1, ui_ptext_w(PDNA_FOOT_PBCASE) + 4, 9, UI_PANEL);   /* B567-F3 f3-4: off the frame art */
+        ui_ptext(4, PDNA_FOOT_Y_F3, UI_TEXT, PDNA_FOOT_PBCASE);
       }
-      else        ui_text(4, 152, UI_DIM, "A edit/create  U/D  B done");
+      else        ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, PDNA_FOOT_PBCASE);
     } else {
       /* Art-free only (chrome always took `full` above). `top` is deliberately NOT
        * part of `full` -- same per-row index-identity diff as render_browser/
@@ -8397,7 +8409,7 @@ static void pdna_events(void) {
       bool mg = (mgf >= 0) && pk_flag_get(g_sb1, g_game, mgf);
       if (mgf >= 0) ui_text(150, 2, mg ? UI_OK : UI_DIM, mg ? "MG: on" : "MG: off");
       ui_hline(0, 13, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, "A grant  U/D  B done");
+      ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, PDNA_FOOT_TICKETS);
       for (int i = 0; i < n; i++) ev_row_paint(T, i, i == sel);
     } else if (sel != pv_sel) {
       ev_row_paint(T, pv_sel, false);
@@ -9154,7 +9166,7 @@ static bool sb_detail(SbRecord* b, uint32_t off) {
       for (int i = 0; i < SB_PARTY; i++) sb_card_draw(b, i, i == psel);   /* ui_clear() above already erased */
 
       ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, can ? PDNA_SB_FOOT_DETAIL : "A view mon  B back");
+      ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, can ? PDNA_SB_FOOT_DETAIL : "A view mon  B back");
     } else if (psel != prev_psel) {
       /* Cursor-only move: erase ALL SIX cards, then draw ALL SIX ascending -- see
        * sb_card_draw's comment for why a 2-card swap (erase old, erase new, draw old,
@@ -9275,8 +9287,8 @@ static void __attribute__((noinline)) pdna_secretbase(void) {   /* review-zv F2:
       char cnt[16]; siprintf(cnt, "%d/%d", n, SB_COUNT); ui_text(196, 3, UI_DIM, cnt);
       ui_hline(0, 13, UI_SCR_W, UI_BORDER);
       ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, app_can_edit() ? PDNA_FOOT_BASES_EDIT   /* #348: x + 8*len <= 240 */
-                                              : PDNA_FOOT_BASES_VIEW);
+      ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, app_can_edit() ? PDNA_FOOT_BASES_EDIT   /* #348 / B567-F3 */
+                                                         : PDNA_FOOT_BASES_VIEW);
     }
     /* Per-row dirty: the entry index drawn at row i WAS (pv_top+i), belongs there NOW
      * (top+i) -- differ, or the row's selection flipped, and it repaints. A scroll (any
@@ -9551,7 +9563,7 @@ static void __attribute__((noinline)) pdna_mirage(void) {
 
       ui_text(6, 128, UI_DIM, "Dice only; no Pokemon edited.");
       ui_text(6, 138, UI_DIM, "Lasts one in-game day.");
-      ui_text(4, 152, UI_DIM, n ? "A appear  U/D  R find  B back" : "R find  B back");   /* B512: R opens the day finder */
+      ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, n ? PDNA_FOOT_MIRAGE : PDNA_FOOT_MIRAGE_NONE);   /* B512: R opens the day finder */
     }
     pv_sel = sel; pv_hi = hi; pv_have = have; pv_owed = owed; pv_valid = true; pv_gen = ui_clear_gen();
 

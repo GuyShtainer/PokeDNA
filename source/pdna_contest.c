@@ -219,7 +219,7 @@ static void page_museum(const uint8_t* sb1, PkGame g, int sel) {
     ui_text_sel(4, 16 + i * (UI_ROW_H + 4), 232, i == sel, UI_TEXT, b);
   }
   ui_hline(0, UI_SCR_H - 10, UI_SCR_W, UI_BORDER);
-  ui_text(4, UI_SCR_H - 8, UI_DIM, "A pick  L/R page  B back");
+  ui_ptext(4, UI_SCR_H - 8, UI_DIM, PDNA_FOOT_MUSEUM);
 }
 
 static void page_hall(const uint8_t* sb1, PkGame g) {
@@ -238,7 +238,7 @@ static void page_hall(const uint8_t* sb1, PkGame g) {
     ui_text(4, 14 + i * UI_ROW_H, UI_TEXT, b);
   }
   ui_hline(0, UI_SCR_H - 10, UI_SCR_W, UI_BORDER);
-  ui_text(4, UI_SCR_H - 8, UI_DIM, "L/R page  B back");
+  ui_ptext(4, UI_SCR_H - 8, UI_DIM, PDNA_FOOT_HALL);
 }
 
 void pdna_contest(uint8_t* sb1, uint8_t* pc, PkGame game) {

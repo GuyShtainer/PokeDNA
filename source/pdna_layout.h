@@ -138,6 +138,8 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_MONMENU_ROW_W  (PDNA_MONMENU_W - PDNA_MONMENU_ROW_DX - 2 - PDNA_MONMENU_RGAP)
 /* The read-only popup's two prose lines are ui_ptext_fit'd to this. */
 #define PDNA_MONMENU_PROSE_W (PDNA_MONMENU_W - 2 * PDNA_MONMENU_PAD)
+#define PDNA_MONMENU_ARROW_X  (PDNA_MONMENU_ROW_DX + PDNA_MONMENU_ROW_W)   /* B567-F3 f3-2: right of the widest row label */
+#define PDNA_MONMENU_ARROW_W  5
 #define PDNA_MONMENU_FOOT_TXT "A ok B back"     /* 100 px panel: 12 sys8 columns max  */
 /* Baseline of a popup's own hint line, relative to the panel's BOTTOM (my + mh). The
  * hint inks UI_ROW_H rows and ui_panel's bottom rule sits at my + mh - 2, so -9 is the
@@ -2987,6 +2989,19 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ROMOTHER_L1    "Not a retail US R/S/E/FR/LG."
 #define PDNA_ROMOTHER_L2    "A hack, or another region."
 
+/* B567-F3 f3-3: proportional footers, x=4; every key is followed by what it does. */
+#define PDNA_BAGROW_NAME_COLS  16            /* text bag (B567-F3 f3-5): name at x 4 */
+#define PDNA_BAGROW_QTY_END    180           /* the count ends here */
+#define PDNA_FOOT_Y_F3         152
+#define PDNA_FOOT_COUNT_LOCK   "A edit  U/D row  B done"
+#define PDNA_FOOT_COUNT        "A edit  U/D row  L/R tab  B done"
+#define PDNA_FOOT_NFLAGS       "A toggle or fold  SELECT jump  L/R tab  B done"
+#define PDNA_FOOT_PBCASE       "A edit or add  U/D row  B done"
+#define PDNA_FOOT_TICKETS      "A grant  U/D row  B done"
+#define PDNA_FOOT_MIRAGE       "A appear  U/D row  R find a day  B back"
+#define PDNA_FOOT_MIRAGE_NONE  "R find a day  B back"
+#define PDNA_FOOT_MUSEUM       "A pick  U/D row  L/R page  B back"
+#define PDNA_FOOT_HALL         "L/R page  B back"
 /* ---- BACKLOG #348: sys8 (8 px/glyph) footers + hint lines that were wider than the 240 px screen ----
  * ui_text() clips SILENTLY at x=240, so a footer that ran long simply lost its tail ("B back" cut
  * off the Secret Bases screen -- pixel-confirmed). A drawn-at-x sys8 string must satisfy
@@ -2994,11 +3009,11 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * the two-space separators and the verbs the bare "U/D" convention already implies were dropped.
  * tests/host_textfit_test.c measures each one from THIS header (T(PDNA_FOOT_*, x)); change a string
  * here and the assert follows it. The drawing x is in the comment; the call site owns it. */
-#define PDNA_FOOT_BASES_EDIT   "A view  U/D  SEL clr  B back"   /* pdna_main.c Secret Bases (can_edit), x=4: 28 gl = 228 px (was 35) */
+#define PDNA_FOOT_BASES_EDIT   "A view  U/D row  SELECT clear  B back"   /* pdna_main.c Secret Bases (can_edit): proportional, x=4 (B567-F3) */
 #define PDNA_FOOT_BASES_VIEW   "A view  U/D move  B back"       /* same screen, view-only, x=4: 24 gl (unchanged, already fit) */
 /* B566: the Secret Base detail screen. Footer = sys8 at x=4; every other string is a proportional
  * line at x=28 in a 184 px panel (msg_wait / app_confirm) or a popup row. */
-#define PDNA_SB_FOOT_DETAIL    "A edit/add  SEL more  B back"
+#define PDNA_SB_FOOT_DETAIL    "A edit or add  SELECT more  B back"   /* proportional */
 #define PDNA_SB_KEPT           "  Kept"                         /* appended to the "Visits" line */
 #define PDNA_SB_DOOR_FMT       "Door opens %s's base"           /* detail, y=46: same id in a lower slot */
 #define PDNA_SB_ADD_TITLE      "ADD POKEMON"
