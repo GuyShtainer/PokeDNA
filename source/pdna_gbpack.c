@@ -19,6 +19,8 @@
 #include "pdna_gen12.h"     /* gb_rollback / gb_persist / gb12_arena_tail(_release)   */
 #include "pdna_gbscreen.h"  /* the shared GB-screen shell                             */
 #include "pdna_origin_art.h" /* PDNA_GEN2                                             */
+#include "gb_art_source.h"  /* gb_art_item_desc                                      */
+#include "gb_text_view.h"   /* gb_text_wrap2                                         */
 #include "pdna_layout.h"    /* PDNA_GBSCR_ACT_*, PDNA_GBTR_ACT_*, GBTR_HEADER2_MAXW   */
 #include "pdna_trainer.h"   /* num_entry / num_entry_opt                              */
 #include "ui.h"
@@ -129,6 +131,28 @@ static void gbpack_row_paint(const GbBag* bag, GbBagPocket pocket, int row, int 
   ui_text(6 + 12 * 8, y, sel ? UI_SELTEXT : UI_TEXT, valp);
 }
 
+/* B567 f4-20: the highlighted item's description, off the user's own Gen-2 ROM; NULL for CANCEL, a TM/HM row, no ROM,
+ * or an unused id's "?" text. One cartridge read per cursor rest (the source caches the last id), never per frame. */
+static const char* g2pack_desc_of(const GbBag* bag, GbBagPocket pocket, int sel) {
+  if (pocket == GBB_POCKET_TMHM || sel < 0 || sel >= (int)bag->pockets[pocket].count) return 0;
+  const char* d = gb_art_item_desc(bag->pockets[pocket].entries[sel].id);
+  return (d && !(d[0] == '?' && d[1] == 0)) ? d : 0;
+}
+
+static int g2pack_desc_cols(const char* s) { return gbscr_text_cols(PDNA_GEN2, s); }
+
+/* The description in the pack's own text box: two lines of 18 cells. The PC store keeps its label on row 14. */
+static void __attribute__((noinline)) g2pack_desc_text(GbScreen* gs, const GbBag* bag, GbBagPocket pocket, int sel, bool in_pc) {
+  const int y1 = in_pc ? 15 : 14;
+  for (int x = 1; x < 19; x++) { gbscr_cell(gs, x, y1, GBSCR_SRC_BLANK, 0); gbscr_cell(gs, x, 16, GBSCR_SRC_BLANK, 0); }
+  const char* d = g2pack_desc_of(bag, pocket, sel);
+  if (!d) return;
+  char a[64], b[64];
+  gb_text_wrap2(d, 18, g2pack_desc_cols, a, b, (int)sizeof a);
+  gbscr_text(gs, 1, y1, a);
+  gbscr_text(gs, 1, 16, b);
+}
+
 __attribute__((noinline))
 static bool pdna_gbpack_plain(GbBag* bag, GbGame game, bool can_edit, const char* header,
                               const char* header2) {
@@ -156,6 +180,8 @@ static bool pdna_gbpack_plain(GbBag* bag, GbGame game, bool can_edit, const char
     ui_hline(0, hline_y, UI_SCR_W, UI_BORDER);
     for (int i = 0; i < vis && top + i < total; i++)
       gbpack_row_paint(bag, pocket, top + i, row_y0 + i * 9, top + i == sel);
+    { const char* d = g2pack_desc_of(bag, pocket, sel);
+      if (d) ui_ptext_wrap(4, 133, 232, 9, 2, UI_DIM, d); }
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
     ui_text(4, 152, UI_DIM, can_edit ? "A edit  L/R pocket  B save" : app_gb_readonly_footer());
 
@@ -426,6 +452,7 @@ static bool pdna_gbpack_gen2_screen(GbScreen* gs, GbBag* bag, GbGame game, bool 
   g2pack_desc_label(gs, in_pc);
   g2pack_paint_list(gs, bag, pocket, top, sel);
   for (;;) {
+    g2pack_desc_text(gs, bag, pocket, sel, in_pc);
     gbscr_flush(gs, 0);
 
     u16 k = 0;

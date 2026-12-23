@@ -7,7 +7,7 @@
  *      source/gb_trainer.c source/gb_hof.c source/gb_boxnames.c source/gb_fields.c source/gb_session.c source/gb_edit.c \
  *      source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c \
  *      source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c \
- *      source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c \
+ *      source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c source/rom_gbitem.c \
  *      -o /tmp/hgbtv && /tmp/hgbtv
  *
  * Corpus: Guy's own cartridge dumps (gitignored, read into memory only). Missing = SKIP.
@@ -22,6 +22,7 @@
 #include "gb_trainer.h"
 #include "gb_hof.h"
 #include "gb_boxnames.h"
+#include "rom_gbitem.h"
 
 static int g_fail = 0, g_check = 0, g_ran = 0;
 #define CHECKF(c, ...) do { g_check++; if (!(c)) { printf("  !! FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail++; } } while (0)
@@ -111,8 +112,74 @@ static void box(const char* file) {
   CHECKF(gbbn_read(&s, 0, other, sizeof other) && strcmp(other, cur) == 0, "%s: renaming box 2 moved box 1: '%s'", file, other);
 }
 
+static int glyph_cols(const char* s) {
+  int n = 0;
+  for (; *s; s++) if ((*s & 0xC0) != 0x80) n++;
+  return n;
+}
+
+static int letters(const char* s) {
+  int n = 0;
+  for (; *s; s++) if (*s != ' ' && *s != '-') n++;
+  return n;
+}
+
+static void wrap_cases(void) {
+  char a[64], b[64];
+  gb_text_wrap2("Opens the garden gate now.", 18, glyph_cols, a, b, 64);
+  CHECKF(strcmp(a, "Opens the garden") == 0 && strcmp(b, "gate now.") == 0, "wrap: '%s' / '%s'", a, b);
+  gb_text_wrap2("short", 18, glyph_cols, a, b, 64);
+  CHECKF(strcmp(a, "short") == 0 && !b[0], "wrap one line: '%s' / '%s'", a, b);
+  gb_text_wrap2("123456789012345678 abc", 18, glyph_cols, a, b, 64);
+  CHECKF(strcmp(a, "123456789012345678") == 0 && strcmp(b, "abc") == 0, "wrap exact fit: '%s' / '%s'", a, b);
+  gb_text_wrap2("Paints my blue-grey fence. (WET)", 18, glyph_cols, a, b, 64);
+  CHECKF(strcmp(a, "Paints my blue-") == 0 && strcmp(b, "grey fence. (WET)") == 0, "wrap after a hyphen: '%s' / '%s'", a, b);
+  gb_text_wrap2("A lamp with a yellow paper shade.", 18, glyph_cols, a, b, 64);
+  CHECKF(strcmp(a, "A lamp with a yel-") == 0 && strcmp(b, "low paper shade.") == 0, "wrap inside a word: '%s' / '%s'", a, b);
+  gb_text_wrap2("POK\xC3\xA9MON POK\xC3\xA9MON", 7, glyph_cols, a, b, 64);
+  CHECKF(glyph_cols(a) <= 7 && glyph_cols(b) <= 7 && b[0], "wrap counts cells, not bytes: '%s' / '%s'", a, b);
+  gb_text_wrap2("aaaa bbbb cccc dddd", 4, glyph_cols, a, b, 64);
+  CHECKF(strcmp(a, "aaaa") == 0 && strcmp(b, "bbbb") == 0, "wrap drops the rest whole: '%s' / '%s'", a, b);
+  gb_text_wrap2("", 4, glyph_cols, a, b, 64);
+  CHECKF(!a[0] && !b[0], "wrap empty");
+}
+
+/* Every item description of the user's own Gold ROM lands whole in the pack's two 18-cell lines. */
+typedef struct { FILE* f; } RomFile;
+static bool rom_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  FILE* f = ((RomFile*)ctx)->f;
+  return fseek(f, (long)off, SEEK_SET) == 0 && fread(dst, 1, len, f) == len;
+}
+
+static void wrap_rom(const char* file) {
+  char p[512];
+  snprintf(p, sizeof p, "%s/gb/%s", PDNA_ROMS, file);
+  RomFile r = { fopen(p, "rb") };
+  if (!r.f) { printf("  SKIP %s (not present)\n", file); return; }
+  fseek(r.f, 0, SEEK_END);
+  uint32_t size = (uint32_t)ftell(r.f);
+  RomGbItem gi;
+  CHECKF(rom_gbitem_open(&gi, rom_read, &r, size), "%s: item table", file);
+  int got = 0, lost = 0;
+  for (int id = 1; id <= (int)ROM_GBITEM_MAX_ID; id++) {
+    char d[ROM_GBITEM_DESC_MAX], a[64], b[64], j[130];
+    if (rom_gbitem_desc(&gi, (uint8_t)id, d, (int)sizeof d) <= 0) continue;
+    got++;
+    gb_text_wrap2(d, 18, glyph_cols, a, b, 64);
+    snprintf(j, sizeof j, "%s%s", a, b);                 /* every letter, whatever the break did with ' ' and '-' */
+    if (letters(j) != letters(d) || glyph_cols(a) > 18 || glyph_cols(b) > 18) {
+      lost++; printf("  .. %s id %d does not fit: '%s'\n", file, id, d);
+    }
+  }
+  g_ran++;
+  CHECKF(got > 50 && lost == 0, "%s: %d descriptions, %d cut", file, got, lost);
+  fclose(r.f);
+}
+
 int main(void) {
   view_cases();
+  wrap_cases();
+  wrap_rom("Gold.gbc");
   trainer("Red.sav");
   trainer("Gold.sav");
   trainer("Crystal.sav");

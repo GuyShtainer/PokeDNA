@@ -255,6 +255,32 @@ mutant("the art line always drawn", "pdna_gbsummary.c", "if (left && gbsum_art_i
        "f4-15 the Gen 3 art line shows only over Gen 3 art")
 
 
+# ---- step 8: f4-20 the Gold bag description -------------------------------------------------------------------------
+@pin("f4-20 the pack reads the description once per key, outside the paint")
+def _(T):
+    f = strip_comments(body(T["pdna_gbpack.c"], "pdna_gbpack_gen2_screen"))
+    d = strip_comments(body(T["pdna_gbpack.c"], "g2pack_desc_of"))
+    return (order(f, "for (;;) {", "g2pack_desc_text(gs, bag, pocket, sel, in_pc);", "gbscr_flush(gs, 0);", "key_hit")
+            and f.count("g2pack_desc_text(") == 1
+            and "d[0] == '?' && d[1] == 0" in d and "GBB_POCKET_TMHM" in d)
+
+
+@pin("f4-20 the text view shows it under the list")
+def _(T):
+    f = strip_comments(body(T["pdna_gbpack.c"], "pdna_gbpack_plain"))
+    return order(f, "gbpack_row_paint(", "g2pack_desc_of(bag, pocket, sel)", "if (d) ui_ptext_wrap(4, 133, 232, 9, 2,")
+
+
+mutant("the description read while the screen waits", "pdna_gbpack.c",
+       "    g2pack_desc_text(gs, bag, pocket, sel, in_pc);\n    gbscr_flush(gs, 0);",
+       "    gbscr_flush(gs, 0);",
+       "f4-20 the pack reads the description once per key, outside the paint")
+mutant("an unused id's ? shown", "pdna_gbpack.c", "d && !(d[0] == '?' && d[1] == 0)", "d",
+       "f4-20 the pack reads the description once per key, outside the paint")
+mutant("the text view without it", "pdna_gbpack.c", "if (d) ui_ptext_wrap(4, 133, 232, 9, 2, UI_DIM, d); }", "(void)d; }",
+       "f4-20 the text view shows it under the list")
+
+
 def results(T):
     return {name: bool(fn(T)) for name, fn in PINS}
 
