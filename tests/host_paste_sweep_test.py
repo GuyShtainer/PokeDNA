@@ -148,6 +148,7 @@ SfWhere hs_where(const char* path, const uint8_t* buf, uint32_t len);
 #define sf_where_are_the_bytes hs_where
 
 #define UI_WARN 0
+#define UI_OK 0
 #define PDNA_DIR "/PokeDNA"
 #define PDNA_XFER_DIR PDNA_DIR "/xfer"
 typedef struct {

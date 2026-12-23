@@ -43,7 +43,8 @@ def glove_ok(t1: str, t2: str, ask1: str, er1: str, ask2: str, er2: str) -> bool
     def first_before(b: str, a: str, z: str) -> bool:
         return a in b and z in b and b.index(a) < b.index(z)
     return (first_before(ask1, "gbglove_dialog_hide()", "ui_clear()") and first_before(ask2, "gbglove_dialog_hide()", "ui_clear()")
-            and "gbglove_dialog_end()" in er1 and "gbglove_dialog_end()" in er2)
+            and "gbglove_panel(h->wide)" in er1 and "gbglove_panel(h->wide)" in er2
+            and "gbglove_dialog_end();" in body((SRC / "gb_glove.c").read_text(), "gbglove_panel"))   # B567: it restores only clear of the text
 
 
 def oam_ok(t: str) -> bool:
