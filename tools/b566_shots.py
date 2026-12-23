@@ -554,6 +554,104 @@ def issue12(a, out: Path) -> int:
 GROUPS["12"] = issue12
 
 
+def card_listing(c) -> dict:
+    """Every file on the card but the two games, their saves' ROMs and the config, with its size."""
+    return {p: c.files[p][0] for p in sorted(c.files) if not p.lower().endswith((".gba", ".gbc", ".cfg"))
+            and not p.startswith("/Crystal")}
+
+
+def show_files(tag: str, c) -> None:
+    print(f"  files [{tag}]: " + "; ".join(f"{p} {n}" for p, n in card_listing(c).items()), flush=True)
+
+
+SETTINGS = "START,RIGHT,DOWN*9,A"
+
+
+def issue14(a, out: Path) -> int:
+    """One card per Backups mode: two box releases (two saves), the card listed after each, then Clear backups."""
+    r = card_run(a, out)
+    fails = []
+
+    def check(ok: bool, what: str) -> None:
+        print(f"CHECK {'ok' if ok else 'FAIL'}: {what}", flush=True)
+        fails.extend([] if ok else [what])
+
+    cells = []
+    modes = () if a.screen == ["later"] else ("new-each-save", "one-rolling", "skip")
+    for mode, name in enumerate(modes):
+        img = r.new_card(name, bak=mode)
+        r.boot(img)
+        r.keys("DOWN*2,A," + SETTINGS)
+        r.shot(f"{name}-setting", "the Backups row")
+        r.keys("B")
+        states = [r.card().read("/Emerald.sav")]
+        for n, move in ((1, ""), (2, "RIGHT,")):
+            r.keys(move + "A,DOWN*8,A,A")
+            r.shot(f"{name}-save{n}", "after the release")
+            r.keys("A")
+            c = r.card()
+            states.append(c.read("/Emerald.sav"))
+            show_files(f"{name} save {n}", c)
+        baks = {p: c.read(p) for p in c.files if p.startswith("/Emerald.sav.bak")}
+        print("  backups:", {p: next((f"= .sav before save {i + 1}" for i, v in enumerate(states[:2]) if v == b),
+                                    "other bytes") for p, b in baks.items()}, flush=True)
+        check(states[0] != states[1] != states[2], f"{name}: both saves changed .sav")
+        want = {0: [("/Emerald.sav.bak", 0), ("/Emerald.sav.bak1", 1)], 1: [("/Emerald.sav.bak", 1)], 2: []}[mode]
+        check(sorted(baks) == [p for p, _ in want] and all(baks[p] == states[i] for p, i in want),
+              f"{name}: backup files are exactly {want}")
+        second = {p: c.read(p) for p in c.files if p.startswith("/PokeDNA/second/")}
+        r.keys(SETTINGS + ",DOWN*8,A")
+        r.shot(f"{name}-clear-ask", "Clear backups question")
+        r.keys("A")
+        r.shot(f"{name}-clear-done", "after the yes")
+        r.keys("A")
+        c = r.card()
+        show_files(f"{name} after Clear backups", c)
+        check(not [p for p in c.files if ".bak" in p.lower()], f"{name}: no .bak left")
+        check(c.read("/Emerald.sav") == states[2], f"{name}: live .sav unchanged by Clear backups")
+        print("  second copy files before clear:", sorted(second), flush=True)
+        kept = {p: c.read(p) == v for p, v in second.items() if p in c.files}
+        print("  second copy files after clear (True = unchanged; {} = all removed):", kept, flush=True)
+        if mode == 0:
+            r.keys("UP*8,A")
+            r.shot("toggle-after", "Backups row after one A")
+            r.keys("B")
+            r.off()
+            r.boot(img)
+            cfg = r.card().read("/PokeDNA/config.cfg").decode("latin1")
+            print("  config after one A on the Backups row:", [x for x in cfg.split() if x.startswith("bak=")])
+        r.off()
+        cells += [(r.out / f"{name}-{t}.png", f"{name} {t}") for t in ("setting", "save2", "clear-ask", "clear-done")]
+        img.unlink()
+    # Clear backups in a session that has not written the save: the second copy goes too while the .sav is whole.
+    img = r.new_card("later", bak=0)
+    r.boot(img)
+    r.keys("DOWN*2,A,A,DOWN*8,A,A,A")                # one release, saved
+    r.off()
+    r.boot(img)
+    r.keys("DOWN*2,A")
+    c = r.card()
+    live = c.read("/Emerald.sav")
+    second = {p: c.read(p) for p in c.files if p.startswith("/PokeDNA/second/")}
+    print("  second copy files before clear:", sorted(second), flush=True)
+    r.keys(SETTINGS + ",DOWN*8,A,A")
+    r.shot("later-clear-done", "Clear backups after a power cycle")
+    c = r.card()
+    show_files("after a power cycle, then Clear backups", c)
+    check(not [p for p in c.files if ".bak" in p.lower()], "later: no .bak left")
+    check(c.read("/Emerald.sav") == live, "later: live .sav unchanged")
+    check(len(second) == 2 and not [p for p in second if p in c.files],
+          "later: PokeDNA's second copy and .rec are removed too (the screen says so), live .sav being whole")
+    r.off()
+    cells.append((r.out / "later-clear-done.png", "later session: clear done"))
+    img.unlink()
+    sheet(cells, out.parent / "sheets" / f"issue14{'-later' if not modes else ''}.png", cols=4, scale=2)
+    return 1 if fails else 0
+
+
+GROUPS["14"] = issue14
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--delta", type=Path, required=True)
