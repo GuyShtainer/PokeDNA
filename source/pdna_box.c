@@ -378,13 +378,13 @@ void pdna_box_clear_carry(void) {
  * key_poll, so a press that begins and ends inside them would be lost. box_keys.h holds the rule; the VBlank handler
  * below feeds it, and only inside a BLIND window: rp_open() starts one, rp_take() (the main wait loop) or rp_forget()
  * ends it. Every loop that reads keys for itself goes through s_vsync(), which forgets. */
-_Static_assert(BOX_KEY_SELECT == KEY_SELECT && BOX_KEY_L == KEY_L && BOX_KEY_R == KEY_R, "box_keys.h key bits");
+_Static_assert(BOX_KEY_A == KEY_A && BOX_KEY_START == KEY_START && BOX_KEY_SELECT == KEY_SELECT && BOX_KEY_L == KEY_L && BOX_KEY_R == KEY_R, "box_keys.h key bits");
 static BoxKeys EWRAM_BSS s_keys;
 
 IWRAM_CODE void box_keys_isr(void) { box_keys_step(&s_keys, (uint16_t)(~REG_KEYINPUT & KEY_MASK)); }
 
 static void __attribute__((noinline)) rp_open(void) {
-  box_keys_open(&s_keys, (uint16_t)(~REG_KEYINPUT & KEY_MASK));
+  box_keys_open(&s_keys, (uint16_t)(key_curr_state() & KEY_MASK));   /* the last POLL: a key that went down since is a press */
   irq_add(II_VBLANK, box_keys_isr);   /* every time: the save heartbeat takes the handler away (pdna_main.c hb_off) */
 }
 
@@ -2546,18 +2546,19 @@ static bool title_sel_ok(const BoxSource* src, int box) { return src->can_boxops
 /* P471 B3: give mode is live on the Bank grid only (the title, footer and keys all key off this one test). */
 static bool give_live(const BoxSource* src) { return s_give != GIVE_NONE && src->scope == BOXSCOPE_BANK; }
 
-/* B567 f1-1: what a press that WAITED through a blind window may still do. A queued A or START opens a menu or lifts
- * with an empty hand (NORMAL and MOVE), and drops one held Pokemon only inside the PC (staged in memory, undoable).
- * Everywhere else it is thrown away, so it never answers a question or confirms a save, a release or a Bank write.
- * A live press is never passed here. */
+/* B567 f1-1: what a press that WAITED through a blind window may still do (box_keys.h box_keys_filter has the rule). */
 static uint16_t rp_queued_filter(const BoxSource* src, uint16_t keys) {
-  if (give_live(src)) { box_keys_forget(&s_keys); return 0; }   /* give mode: the whole queue goes */
-  bool may_a = s_tab_focus < 0 && !s_ch_hold && !s_item_held && s_cur_mode != CM_ITEM;
-  bool may_start = may_a && !s_holding;
-  if (s_holding) may_a = may_a && s_orig_scope == BOXSCOPE_PC && src->scope == BOXSCOPE_PC;
-  if (!may_a) keys = (uint16_t)(keys & ~KEY_A);
-  if (!may_start) keys = (uint16_t)(keys & ~KEY_START);
-  return keys;
+  unsigned st = 0;
+  if (give_live(src))              st |= BOXQ_GIVE;
+  if (s_tab_focus >= 0)            st |= BOXQ_TABS;
+  if (s_ch_hold)                   st |= BOXQ_CHUNK;
+  if (s_item_held)                 st |= BOXQ_ITEM_HELD;
+  if (s_cur_mode == CM_ITEM)       st |= BOXQ_ITEM_MODE;
+  if (s_holding)                   st |= BOXQ_HOLDING;
+  if (s_orig_scope == BOXSCOPE_PC) st |= BOXQ_FROM_PC;
+  if (src->scope == BOXSCOPE_PC)   st |= BOXQ_ON_PC;
+  if (st & BOXQ_GIVE) box_keys_forget(&s_keys);   /* give mode: the whole queue goes */
+  return box_keys_filter(keys, st);
 }
 
 static void draw_footer(const BoxSource* src, int box, bool undo, bool on_title, bool moving) {
@@ -5434,6 +5435,7 @@ int pdna_box(BoxSource* src) {
          bool queued;                            /* B567 f1-1 */
          { uint16_t cf = rp_take(&queued);
            if (queued) cf = rp_queued_filter(src, cf);
+           if (box_keys_unchorded(queued, cf)) chord.down = 0;
            /* #234 s3: SELECT acts on RELEASE, SEL+L/R = undo/redo (one helper, never open-coded) */
            cev = chord_frame(&chord, (u16)key_curr_state(), cf, chord_live, &cf); fresh = cf; }
          hold = chord.arm ? chord_held(&chord, (u16)key_curr_state(), perf_ticks()) : 0;   /* B540: an unarmed frame reads one byte, never the timer */

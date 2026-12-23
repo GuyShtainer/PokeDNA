@@ -922,6 +922,15 @@ static uint32_t g2_peers(RomGbSprite* gs, uint8_t stored, uint16_t skip_dex,
   return n;
 }
 
+/* The picture and every peer decode from bank b. */
+static int g2_proven(RomGbSprite* gs, uint32_t b, uint16_t addr, uint8_t wt, uint8_t ht, int is_front,
+                     const G2Peer* peers, uint32_t np, uint8_t* px, uint8_t* work) {
+  if (!g2_try(gs, b, addr, wt, ht, is_front, px, work)) return 0;
+  for (uint32_t k = 0; k < np; k++)
+    if (!g2_try(gs, b, peers[k].addr, peers[k].wt, peers[k].ht, peers[k].front, px, work)) return 0;
+  return 1;
+}
+
 /*
  * Confirm (or find) the real bank for one stored bank byte.
  *
@@ -944,23 +953,19 @@ static int g2_resolve(RomGbSprite* gs, uint8_t stored, uint16_t dex, uint16_t ad
   uint32_t np = g2_peers(gs, stored, dex, peers, G2_PEERS);
 
   uint32_t win = 0, wins = 0;
-  uint32_t first = gs->bank_map[i];
-  for (uint32_t pass = 0; pass < 2; pass++) {
+  /* Try the remembered bank, then the open's own default: a wrong memory then costs time only. */
+  const uint32_t first = gs->bank_map[i], def = gs->pic_ptrs / GB_BANK + i;
+  if (first && first < gs->banks && g2_proven(gs, first, addr, wt, ht, is_front, peers, np, px, work)) {
+    win = first; wins = 1;
+  } else if (def != first && def && def < gs->banks && g2_proven(gs, def, addr, wt, ht, is_front, peers, np, px, work)) {
+    win = def; wins = 1;
+  } else {
     for (uint32_t b = 1; b < gs->banks; b++) {
-      if (pass == 0 && b != first) continue;          /* try the default first */
-      if (pass == 1 && b == first) continue;
-      if (!g2_try(gs, b, addr, wt, ht, is_front, px, work)) continue;
-      uint32_t ok = 1;
-      for (uint32_t k = 0; k < np; k++)
-        if (!g2_try(gs, b, peers[k].addr, peers[k].wt, peers[k].ht, peers[k].front, px, work)) {
-          ok = 0; break;
-        }
-      if (!ok) continue;
+      if (b == first || b == def) continue;
+      if (!g2_proven(gs, b, addr, wt, ht, is_front, peers, np, px, work)) continue;
       wins++; win = b;
       if (wins > 1) return 0;                         /* ambiguous: fail closed */
     }
-    /* The default surviving a dozen pictures is proof; skip the sweep. */
-    if (pass == 0 && wins == 1) break;
   }
   if (wins != 1) return 0;
   gs->bank_map[i] = (uint8_t)win;

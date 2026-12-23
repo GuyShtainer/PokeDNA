@@ -1,12 +1,14 @@
 /* Host test for source/box_keys.h (B567 f1-1): the box screen's blind-window key latch.
  *
- *   cc -std=c11 -Wall -Wextra -Werror -I source tests/host_box_keys_test.c -o /tmp/hboxkeys && /tmp/hboxkeys
+ *   cc -std=c11 -Wall -Wextra -Werror -I source tests/host_box_keys_test.c source/chord.c -o /tmp/hboxkeys && /tmp/hboxkeys
  *
  * Mutants (each must FAIL): -DMUT_ORDER (second press goes first), -DMUT_ON (window test removed),
- * -DMUT_PREV (prev not updated). tests/host_b567_f1_sites_test.py builds all three. */
+ * -DMUT_PREV (prev not updated), -DMUT_UNCHORD (a queued L keeps the old SELECT). tests/host_b567_f1_sites_test.py
+ * builds them, and mutates box_keys.h itself for the filter and forget checks. */
 #include <stdio.h>
 
 #include "box_keys.h"
+#include "chord.h"
 
 #define A 0x0001u
 #define B 0x0002u
@@ -61,6 +63,9 @@ int main(void) {
   { BoxKeys k = opened(0);                     /* SELECT let go before R: two entries */
     step(&k, SEL); step(&k, 0); step(&k, R); step(&k, 0);
     EXPECT(take(&k, 0, &q) == SEL); EXPECT(take(&k, 0, &q) == R); }
+  { BoxKeys k = opened(SEL);                   /* L while SELECT is already down keeps SELECT with it */
+    step(&k, SEL | L); step(&k, 0);
+    EXPECT(take(&k, 0, &q) == (SEL | L)); }
   { BoxKeys k = opened(0);                     /* the SELECT that L joins is the NEWEST entry */
     step(&k, A); step(&k, 0); step(&k, SEL); step(&k, SEL | R); step(&k, 0);
     EXPECT(take(&k, 0, &q) == A); EXPECT(take(&k, 0, &q) == (SEL | R)); }
@@ -89,6 +94,51 @@ int main(void) {
   { BoxKeys k = opened(0);                     /* forget drops everything */
     step(&k, A); box_keys_forget(&k);
     EXPECT(!k.on); EXPECT(take(&k, 0, &q) == 0); }
+  { BoxKeys k = opened(0);                     /* ...both entries */
+    step(&k, A); step(&k, 0); step(&k, B); step(&k, 0); box_keys_forget(&k);
+    EXPECT(k.q[0] == 0); EXPECT(k.q[1] == 0); }
+  { BoxKeys k = opened(0);                     /* down at open but not at the last poll: one queued press */
+    step(&k, A); step(&k, A);
+    EXPECT(take(&k, A, &q) == A && q); EXPECT(take(&k, A, &q) == 0); }
+
+  /* SELECT+L, let go inside the undo's repaint, then L alone in the same repaint: one undo, then a box flip. */
+  for (int again = 0; again < 2; again++) {    /* again = 1: SELECT stays down, so it IS a second undo */
+    Chord c; chord_reset(&c);
+    uint16_t f = 0;
+    EXPECT(chord_frame(&c, SEL | L, SEL | L, true, &f) == CHORD_UNDO);
+    BoxKeys k = opened(SEL | L);
+    const uint16_t s = again ? SEL : 0;
+    step(&k, s); step(&k, s | L); step(&k, s);
+    uint16_t got = take(&k, s, &q);
+    bool forget = box_keys_unchorded(q, got);
+#ifdef MUT_UNCHORD
+    forget = false;
+#endif
+    if (forget) c.down = 0;
+    const int ev = chord_frame(&c, s, got, true, &f);
+    EXPECT(ev == (again ? CHORD_UNDO : CHORD_NONE));
+    EXPECT(f == (again ? 0 : L));
+  }
+  EXPECT(!box_keys_unchorded(false, L));       /* a live press is chord.c's own business */
+
+  /* The filter, every state: A, START, B and RIGHT in, what comes out. */
+  for (unsigned st = 0; st < 256; st++) {
+    const uint16_t in = A | BOX_KEY_START | B | RIGHT;
+    const uint16_t out = box_keys_filter(in, st);
+    if (st & BOXQ_GIVE) { EXPECT(out == 0); continue; }
+    const bool plain = !(st & BOXQ_TABS) && !(st & BOXQ_CHUNK) && !(st & BOXQ_ITEM_HELD) && !(st & BOXQ_ITEM_MODE);
+    const bool hold = (st & BOXQ_HOLDING) != 0;
+    const bool pc = (st & BOXQ_FROM_PC) && (st & BOXQ_ON_PC);
+    EXPECT((out & (B | RIGHT)) == (B | RIGHT));
+    EXPECT(((out & A) != 0) == (plain && (!hold || pc)));
+    EXPECT(((out & BOX_KEY_START) != 0) == (plain && !hold));
+  }
+  /* ...and the cases in words. */
+  EXPECT(box_keys_filter(A, 0) == A);                                              /* empty hand: menu */
+  EXPECT(box_keys_filter(A, BOXQ_HOLDING | BOXQ_FROM_PC | BOXQ_ON_PC) == A);       /* PC to PC drop */
+  EXPECT(box_keys_filter(A, BOXQ_HOLDING | BOXQ_ON_PC) == 0);                      /* Bank to PC */
+  EXPECT(box_keys_filter(A, BOXQ_HOLDING | BOXQ_FROM_PC) == 0);                    /* PC to Bank */
+  EXPECT(box_keys_filter(A, BOXQ_CHUNK) == 0);                                     /* a block */
   printf("host_box_keys_test: %d checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
 }

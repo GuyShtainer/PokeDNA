@@ -549,6 +549,42 @@ static void part_b_f1_memo(void) {
   fclose(c.f);
 }
 
+/* B567 f1-2 (review): every picture, with the first-try bank map forced wrong, is the one a clean open draws. */
+static uint32_t pic_hash(RomGbSprite* gs, int back, uint16_t dex, uint8_t form) {
+  RomGbPic info;
+  if (!rom_gbsprite_pic_buf(gs, back ? ROM_GBSPRITE_BACK : ROM_GBSPRITE_FRONT, dex, form, b_px, b_work, &info)) return 0;
+  uint32_t h = 2166136261u;
+  for (uint32_t i = 0; i < (uint32_t)info.pixels; i++) h = (h ^ b_px[i]) * 16777619u;
+  return h | 1u;
+}
+
+static void part_b_f1_forced(const char* name) {
+  Rd r;
+  if (!rd_open(&r, name)) { printf("  %s: SKIP (dump not present)\n", name); return; }
+  static uint32_t want[2][252 + 26];
+  RomGbSprite gs;
+  const int shifts[5] = {1, 2, 3, 5, 7};
+  int total = 0, bad = 0;
+  for (int run = -1; run < 5; run++) {
+    int ok = rom_gbsprite_open(&gs, rd_read, &r, r.size, b_scratch, 8192, GB_ROM_NONE);
+    chk("B-f1 forced", "opens", ok);
+    if (!ok) break;
+    for (uint32_t i = 0; run >= 0 && i < ROM_GBSPRITE_BANKMAP; i++)
+      if (gs.bank_map[i]) gs.bank_map[i] = (uint8_t)(1 + (gs.bank_map[i] - 1 + shifts[run]) % (gs.banks - 1));
+    for (int back = 0; back < 2; back++)
+      for (int n = 1; n < 252 + 26; n++) {
+        const uint16_t dex = n < 252 ? (uint16_t)n : 201;
+        if (n == 201) continue;
+        const uint32_t h = pic_hash(&gs, back, dex, n < 252 ? 0 : (uint8_t)(n - 252));
+        if (run < 0) { want[back][n] = h; total += h != 0; }
+        else if (h != want[back][n]) bad++;
+      }
+  }
+  printf("  %s: %d pictures, 5 forced wrong maps, %d differ\n", name, total, bad);
+  chk("B-f1 forced", "every picture is drawn and is the right one", total >= 500 && bad == 0);
+  fclose(r.f);
+}
+
 static void part_b_f5_one(const char* name, uint8_t gen, const Want* want) {
   Rd r;
   if (!rd_open(&r, name)) { printf("  %s: SKIP (dump not present)\n", name); return; }
@@ -690,6 +726,8 @@ static void part_b_f5(void) {
   part_b_f5_one("Crystal.gbc", 2, &crystal);
   part_b_f5_wrongrom();
   part_b_f1_memo();
+  part_b_f1_forced("Gold.gbc");
+  part_b_f1_forced("Crystal.gbc");
 }
 
 /* ------------------------------------------------------------------ part C */

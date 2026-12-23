@@ -14,7 +14,9 @@
 #include <stdint.h>
 
 /* The console's key bits this file has to know (the GBA layout; pdna_box.c asserts they match). */
+#define BOX_KEY_A      0x0001u
 #define BOX_KEY_SELECT 0x0004u
+#define BOX_KEY_START  0x0008u
 #define BOX_KEY_R      0x0100u
 #define BOX_KEY_L      0x0200u
 
@@ -27,9 +29,11 @@ typedef struct {
 /* One frame's key state (1 = down). Called from the VBlank handler: it calls nothing. */
 static inline __attribute__((always_inline)) void box_keys_step(BoxKeys* k, uint16_t now) {
   if (!k->on) return;
-  const uint16_t e = (uint16_t)(now & (uint16_t)~k->prev);
+  uint16_t e = (uint16_t)(now & (uint16_t)~k->prev);
   k->prev = now;
   if (!e) return;
+  /* L or R pressed while SELECT is held keeps SELECT with it: that is what tells it apart from a later L or R alone. */
+  if ((e & (BOX_KEY_L | BOX_KEY_R)) && (now & BOX_KEY_SELECT)) e = (uint16_t)(e | BOX_KEY_SELECT);
   const int newest = k->q[1] ? 1 : 0;
   /* SELECT + L/R is one command (undo/redo): L or R joins a waiting SELECT that is still held. */
   if (k->q[newest] == BOX_KEY_SELECT && (now & BOX_KEY_SELECT) && (e & (BOX_KEY_L | BOX_KEY_R))) {
@@ -71,6 +75,38 @@ static inline uint16_t box_keys_take(BoxKeys* k, uint16_t curr, uint16_t polled_
   }
   *queued = true;
   return first;
+}
+
+/* A waiting L or R that carries no SELECT was pressed with SELECT up: a SELECT the chord still thinks is held was let
+ * go unseen, inside the window. The caller forgets it first, or this L or R would be a second undo or redo. */
+static inline bool box_keys_unchorded(bool queued, uint16_t keys) {
+  return queued && (keys & (BOX_KEY_L | BOX_KEY_R)) && !(keys & BOX_KEY_SELECT);
+}
+
+/* What the box screen is doing, for box_keys_filter. */
+enum {
+  BOXQ_GIVE = 1,        /* picking who gets an item */
+  BOXQ_TABS = 2,        /* the cursor is on the top tabs */
+  BOXQ_CHUNK = 4,       /* a block in hand */
+  BOXQ_ITEM_HELD = 8,   /* an item in hand */
+  BOXQ_ITEM_MODE = 16,  /* the item hand */
+  BOXQ_HOLDING = 32,    /* a Pokemon in hand */
+  BOXQ_FROM_PC = 64,    /* ...lifted from the PC */
+  BOXQ_ON_PC = 128      /* the PC is on screen */
+};
+
+/* What a press that WAITED through a blind window may still do. A queued A or START opens a menu or lifts with an
+ * empty hand (NORMAL and MOVE), and drops one held Pokemon only inside the PC (staged in memory, undoable).
+ * Everywhere else it is thrown away, so it never answers a question or confirms a save, a release or a Bank write.
+ * In give mode nothing passes. A live press is never passed here. */
+static inline uint16_t box_keys_filter(uint16_t keys, unsigned st) {
+  if (st & BOXQ_GIVE) return 0;
+  bool may_a = !(st & (BOXQ_TABS | BOXQ_CHUNK | BOXQ_ITEM_HELD | BOXQ_ITEM_MODE));
+  const bool may_start = may_a && !(st & BOXQ_HOLDING);
+  if (st & BOXQ_HOLDING) may_a = may_a && (st & BOXQ_FROM_PC) && (st & BOXQ_ON_PC);
+  if (!may_a) keys = (uint16_t)(keys & (uint16_t)~BOX_KEY_A);
+  if (!may_start) keys = (uint16_t)(keys & (uint16_t)~BOX_KEY_START);
+  return keys;
 }
 
 /* pdna_box.c: box_keys_forget on the box screen's latch. box_oam.c calls it from boxoam_suspend / boxoam_exit, so a

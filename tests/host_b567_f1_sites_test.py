@@ -37,7 +37,32 @@ def compile_mutants(test, sources, defines):
                 print(f"  mutant {define}: RED")
 
 
-compile_mutants("host_box_keys_test.c", [], ["MUT_ORDER", "MUT_ON", "MUT_PREV"])
+compile_mutants("host_box_keys_test.c", ["source/chord.c"], ["MUT_ORDER", "MUT_ON", "MUT_PREV", "MUT_UNCHORD"])
+
+
+def header_mutant(tag, old, new):
+    """host_box_keys_test.c against a box_keys.h with one rule broken: it must fail."""
+    with tempfile.TemporaryDirectory() as d:
+        text = (ROOT / "source" / "box_keys.h").read_text()
+        if text.count(old) != 1:
+            fails.append(f"header mutant {tag}: its text is not in box_keys.h exactly once")
+            return
+        (Path(d) / "box_keys.h").write_text(text.replace(old, new))
+        exe = str(Path(d) / "t")
+        cmd = ["cc", "-std=c11", "-I", d, "-I", str(ROOT / "source"), str(ROOT / "tests" / "host_box_keys_test.c"),
+               str(ROOT / "source" / "chord.c"), "-o", exe]
+        if subprocess.run(cmd, capture_output=True).returncode:
+            fails.append(f"header mutant {tag}: does not build")
+        elif not subprocess.run([exe], capture_output=True).returncode:
+            fails.append(f"header mutant {tag} SURVIVED")
+        else:
+            print(f"  mutant {tag}: RED")
+
+
+header_mutant("a waiting A drops Bank to PC", "may_a && (st & BOXQ_FROM_PC) && (st & BOXQ_ON_PC)", "may_a && (st & BOXQ_ON_PC)")
+header_mutant("a waiting A drops a block", "BOXQ_TABS | BOXQ_CHUNK | ", "BOXQ_TABS | ")
+header_mutant("give mode unfiltered", "if (st & BOXQ_GIVE) return 0;", "")
+header_mutant("forget keeps q[1]", "  k->q[1] = 0;\n}", "}")
 
 
 
@@ -82,6 +107,8 @@ if (roms_dir / "gb" / "Gold.gbc").exists() and (roms_dir / "gb" / "Crystal.gbc")
     gbscan_mutant("Gold row 0x13 back to 0x13", "rom_gbsprite_known.h", "18,31,32,", "18,19,32,")
     gbscan_mutant("old .loc keeps its default map", "rom_gbsprite.c",
                   "memcpy(gs->bank_map, row->bank_map, sizeof gs->bank_map);", ";")
+    gbscan_mutant("a wrong memory skips the default bank", "rom_gbsprite.c",
+                  "def = gs->pic_ptrs / GB_BANK + i;", "def = 0;")
 else:
     print("  f1-2 gbscan mutants: SKIP (no Gold/Crystal dump)")
 
@@ -167,6 +194,28 @@ pin("the top party glove is not cut", (BOX, lambda t: t.replace("if (gy < 0) gy 
                                        lambda t: before(t, "static void pcp_glove(", "if (gy < 0) gy = 0;", "boxoam_panel_glove(")))
 pin("the carried mon rides 2 rows under the fist", (OAM, lambda t: t.replace("iy = fy + 2;", "iy = fy + 4;"),
                                                     lambda t: "int ix = fx - 3 + 0, iy = fy + 2;" in t))
+
+# f1-13: the footers are the layout macros, drawn in the proportional face.
+pin("the footer is drawn proportional", (BOX, lambda t: t.replace("ui_ptext_fit(WP_X + 2, 152, 160, ", "ui_text(WP_X + 2, 152, "),
+                                         lambda t: "ui_ptext_fit(WP_X + 2, 152, 160, RGB15(31, 31, 31), f);" in t))
+pin("the grid footer is the macro", (BOX, lambda t: t.replace("PDNA_BOX_FOOT_BANK : PDNA_BOX_FOOT_PC", '"A menu  SEL  L/R  B" : "A menu  UP  SEL  B"'),
+                                     lambda t: "f = is_bank ? PDNA_BOX_FOOT_BANK : PDNA_BOX_FOOT_PC;" in t))
+
+# f1-1 after the as-built review.
+pin("the window opens on the last poll", (BOX, lambda t: t.replace("box_keys_open(&s_keys, (uint16_t)(key_curr_state() & KEY_MASK));", "box_keys_open(&s_keys, (uint16_t)(~REG_KEYINPUT & KEY_MASK));"),
+                                          lambda t: "box_keys_open(&s_keys, (uint16_t)(key_curr_state() & KEY_MASK));" in t))
+for flag, test in (("GIVE", "give_live(src)"), ("TABS", "s_tab_focus >= 0"), ("CHUNK", "s_ch_hold"),
+                   ("ITEM_HELD", "s_item_held"), ("ITEM_MODE", "s_cur_mode == CM_ITEM"), ("HOLDING", "s_holding"),
+                   ("FROM_PC", "s_orig_scope == BOXSCOPE_PC"), ("ON_PC", "src->scope == BOXSCOPE_PC")):
+    want = re.compile(r"if \(%s\)\s+st \|= BOXQ_%s;" % (re.escape(test), flag))
+    pin("the filter is told " + flag, (BOX, lambda t, w=want: w.sub("", t), lambda t, w=want: bool(w.search(t))))
+pin("a queued L or R alone lets the old SELECT go", (BOX, lambda t: t.replace("chord.down = 0;", ";"),
+                                                     lambda t: "if (box_keys_unchorded(queued, cf)) chord.down = 0;" in t))
+pin("a Bank box switch forgets", (BOX, lambda t: t.replace("if (src->is_bank) rp_forget();", ""),
+                                  lambda t: "if (src->is_bank) rp_forget();" in t))
+OWED = re.compile(r"rp_open\(\);\n      draw_left\(&g_box\[s_hover_cur\]\);")
+pin("the owed portrait is a blind window", (BOX, lambda t: OWED.sub("draw_left(&g_box[s_hover_cur]);", t),
+                                            lambda t: bool(OWED.search(t))))
 
 if fails:
     print("FAIL host_b567_f1_sites_test:")
