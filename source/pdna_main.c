@@ -3348,7 +3348,7 @@ static bool app_quick_item(uint8_t* rec, bool is_party, AppCommitFn commit) {
   em_set_item(&e, id);
   uint8_t out[100]; gen3_edit_commit(&e, out);
   memcpy(rec, out, is_party ? 100 : 80);
-  return commit ? commit() : false;
+  return app_commit_named("Change item", commit);
 }
 
 
@@ -5048,7 +5048,9 @@ static bool app_paste_gb_commit(uint8_t* buf, uint32_t* len, const char* path, i
   uint8_t out[100];
   if (!clip_to_record(&tmp, is_party, out)) return false;
   memcpy(rec, out, is_party ? 100 : 80);
-  bool committed = app_commit_with_dex(rec, is_party, commit, block);
+  app_step_begin("Paste");
+  const bool committed = app_commit_with_dex(rec, is_party, commit, block);
+  app_step_end();
   if (!committed) return false;
 
   /* Best-effort: the Pokemon is already pasted either way (never undo a landed
@@ -5136,7 +5138,10 @@ static bool app_paste(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t* 
   uint8_t out[100];
   if (!clip_to_record(&g_clip, is_party, out)) return false;
   memcpy(rec, out, is_party ? 100 : 80);
-  return app_commit_with_dex(rec, is_party, commit, block);   /* auto-register the pasted species */
+  app_step_begin("Paste");
+  const bool ok = app_commit_with_dex(rec, is_party, commit, block);   /* auto-register the pasted species */
+  app_step_end();
+  return ok;
 }
 
 /* BACKLOG #227 D2: forward-declared -- app_duplicate/app_release/app_to_daycare below
@@ -5161,7 +5166,10 @@ static bool app_duplicate(uint8_t* rec, bool is_party, AppCommitFn commit, uint8
     if (fs < 0) { snd_deny(); msg_wait("BOX FULL", UI_WARN, "No empty slot here.", 0); return false; }
     memcpy(pk_box_slot(block, box, fs), rec, 80);
   }
-  return app_commit_with_dex(rec, is_party, commit, block);   /* auto-register the duplicated species */
+  app_step_begin("Duplicate");
+  const bool ok = app_commit_with_dex(rec, is_party, commit, block);   /* auto-register the duplicated species */
+  app_step_end();
+  return ok;
 }
 
 /* P471 A: what a Bad Egg / damaged slot is, shown when its menu opens (the menu itself offers RELEASE + CANCEL). */
@@ -5191,9 +5199,21 @@ static bool app_release(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t
   const G3CellClass rcls = (is_party || bc_is_native(rec)) ? G3C_MON : g3_cell_class(rec);
   const char* rq = rcls == G3C_BAD ? PDNA_P471_BAD_DELQ : rcls == G3C_DMG ? PDNA_P471_DMG_DELQ : "Release this Pokemon?";
   if (!app_confirm(rq, "Deleted permanently.")) return false;
+  app_step_begin("Release");              /* B567 f3-10: History says what it was, not "Box move" */
   if (is_party) party_release(block, g_frlg, slot);
   else          clip_clear_box_slot(block, box, slot);
-  return commit ? commit() : false;
+  const bool ok = commit ? commit() : false;
+  app_step_end();
+  return ok;
+}
+
+/* B567 f3-10: a PC action's commit under its own History name. The bracket is round the commit only; the commit's own
+ * finalize flushes the scope first, and these names are not ones the History pairs a swap by (jrn_app.c). */
+static bool app_commit_named(const char* name, AppCommitFn commit) {
+  app_step_begin(name);
+  const bool ok = commit ? commit() : false;
+  app_step_end();
+  return ok;
 }
 
 /* Held-item move (take/give). TAKE stashes this mon's item and clears it; GIVE
@@ -5207,7 +5227,7 @@ static bool app_take_item(uint8_t* rec, bool is_party, AppCommitFn commit) {
   em_set_item(&e, 0);
   uint8_t out[100]; gen3_edit_commit(&e, out);
   memcpy(rec, out, is_party ? 100 : 80);
-  return commit ? commit() : false;
+  return app_commit_named("Take item", commit);
 }
 static bool app_give_item(uint8_t* rec, bool is_party, AppCommitFn commit) {
   if (!g_item_held) return false;
@@ -5218,7 +5238,7 @@ static bool app_give_item(uint8_t* rec, bool is_party, AppCommitFn commit) {
   uint8_t out[100]; gen3_edit_commit(&e, out);
   memcpy(rec, out, is_party ? 100 : 80);
   g_item_clip = dst_old; g_item_held = (dst_old != 0);   /* swap: keep dst's old item to re-home */
-  return commit ? commit() : false;
+  return app_commit_named("Give item", commit);
 }
 
 /* Gen-3-PC-style action menu on A. Omega: a navigable overlay of SUMMARY / ITEM /
