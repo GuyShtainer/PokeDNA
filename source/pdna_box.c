@@ -402,6 +402,10 @@ static uint16_t __attribute__((noinline)) rp_take(bool* queued) {
   return k;
 }
 
+/* A box switch, before the records are asked for. A Game Boy or PC load and its decode are blind too; the Bank's panels
+ * poll alone, so it forgets and its window opens with the repaint. One call: 21 switch sites expand in pdna_box. */
+static void __attribute__((noinline)) rp_switch(bool bank) { if (bank) rp_forget(); else rp_open(); }
+
 static void s_vsync_blind(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }   /* a wait that acts on no key */
 static void s_vsync(void) { rp_forget(); s_vsync_blind(); }                        /* a loop that reads keys for itself */
 
@@ -5285,10 +5289,8 @@ int pdna_box(BoxSource* src) {
    * BOX NOT SAVED banner (draw_box_banner) get redrawn on top of it. */
   #define SWITCH_BOX(nbx) do { \
                                int nb__ = (nbx); \
-                               if (src->is_bank) rp_forget(); /* its panels poll alone */ \
-                               else rp_open();   /* the load and the decode are blind too */ \
+                               rp_switch(src->is_bank); \
                                uint8_t* nr__ = src->records(nb__); \
-                               if (src->is_bank) rp_open();   /* after the card read and its panels */ \
                                if (!(src->is_bank && pdna_bank_box_unsaved(box))) { \
                                  box = nb__; recs = nr__; \
                                  perf_note("box.flip", nb__); /* P452 N8: counted at the switch site */ \
