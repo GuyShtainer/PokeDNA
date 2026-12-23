@@ -41,7 +41,7 @@ def pins(src):
     for tok in (RPO1, RPO2):                     # these two are matched with their comment: it names the site
         if tok not in t:
             f.append("missing: " + tok.strip()[:60])
-    if not re.search(r"rp_take\(&queued\);\s*if \(queued\) cf = rp_queued_filter\(src, cf\);\s*cev = chord_frame\(&chord, \(u16\)key_curr_state\(\), cf,", c):
+    if not re.search(r"rp_take\(&queued\);\s*if \(queued\) cf = rp_queued_filter\(src, cf\);\s*if \(box_keys_unchorded\(queued, cf\)\) chord\.down = 0;\s*cev = chord_frame\(&chord, \(u16\)key_curr_state\(\), cf,", c):
         f.append("rp_take, the queued filter, then chord_frame, in that order (B567 f1-1)")
     if f:
         return f
@@ -74,6 +74,7 @@ MUTANTS = [
  ("i the take reads all 16 bits (junk bits reach chord_frame)", "(uint16_t)key_hit(KEY_MASK), queued);", "(uint16_t)key_hit(KEY_FULL), queued);"),
  ("j a queued press is not judged", RPE, ""),
  ("k a queued arrow still held repeats in the same turn", REP, ""),
+ ("o a queued L or R keeps the unseen SELECT", "if (box_keys_unchorded(queued, cf)) chord.down = 0;", ""),
  ("l the repaint opens no window", RPO1, "  /* B567 f1-1: the repaint"),
  ("m the drop opens no window", RPO2, "        /* B567 f1-1: the whole drop is a blind window */"),
  ("n the wait loop forgets the latch every turn", WAIT, "    do { s_vsync();"),
