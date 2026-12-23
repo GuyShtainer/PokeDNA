@@ -388,7 +388,10 @@ static void __attribute__((noinline)) rp_open(void) {
   irq_add(II_VBLANK, box_keys_isr);   /* every time: the save heartbeat takes the handler away (pdna_main.c hb_off) */
 }
 
-void rp_forget(void) { box_keys_forget(&s_keys); }
+/* B567 f1-3: what the left pane shows now (pane_key), 0 = not known. A full repaint keeps a pane whose key still
+ * matches, so a box flip does not blank it. A loop that reads keys for itself may have drawn over it: forgotten too. */
+static uint32_t EWRAM_BSS s_pane_key;
+void rp_forget(void) { box_keys_forget(&s_keys); s_pane_key = 0; }
 
 /* One press per turn of the wait loop; *queued = it waited out a blind window (rp_queued_filter then judges it). */
 static uint16_t __attribute__((noinline)) rp_take(bool* queued) {
@@ -528,9 +531,10 @@ static void draw_left_defer(const PkMon* p, int cur) {
   s_hover_cur = (uint8_t)cur;
 }
 
-/* The portrait box of draw_left: fetch + place + the no-art fallbacks. Split out (P452-A3) so the held-key
- * path can skip exactly this and nothing else. */
-static inline __attribute__((always_inline)) void draw_left_portrait(const PkMon* p) {
+/* The portrait of draw_left, in two halves: the fetch, which decodes, and the placing, which only draws.
+ * B567 f1-3: the fetch runs before the pane is touched, so the pane is never on screen without its picture.
+ * Split out (P452-A3) so the held-key path can skip exactly these and nothing else. */
+static inline __attribute__((always_inline)) void draw_left_fetch(const PkMon* p, PdnaArt* art) {
   rumble_io_suspend();   /* the fetch LZ77-decompresses the portrait from ROM */
   /* pdna_origin_art_portrait() is the SAME unified ladder the summary screen's own
    * draw_left uses (compiled art -> the mon's own GB-origin art, if that era's ROM is
@@ -540,23 +544,25 @@ static inline __attribute__((always_inline)) void draw_left_portrait(const PkMon
    * showed a 32x32 icon here instead of the full portrait (Guy, item 2). Decoded fresh
    * into mon_decomp on every call (pdna_origin_art.c's rom_portrait comment: never
    * memoised, because era_cells()/item icons/type badges share the same buffer), and
-   * used immediately below, never stored past this function -- the shared-buffer rule
+   * used by draw_left_portrait below with only plain drawing in between, never stored past draw_left -- the shared-buffer rule
    * this file's own header (source/pdna_origin_art.c:339-347) documents. */
-  PdnaArt art;
   /* P452 M: the portrait fetch's own rollup ("perf box.hover xN"), on the MON slot, which is
    * idle here (box.era's pass has ended; a name change flushes the old line first). */
   perf_rep_begin(PERF_REP_MON, "box.hover");
   /* B567 f1-4: a grid cell is told its slot's generation, as the icon beside it was. */
   const uint8_t hint = (p >= g_box && p < g_box + G3_BOX_SLOTS) ? (uint8_t)pdna_origin_box_gen((int)(p - g_box)) : 0;
-  pdna_origin_art_portrait_hint(p, 0, hint, &art, 0);
+  pdna_origin_art_portrait_hint(p, 0, hint, art, 0);
   perf_rep_end(PERF_REP_MON);
   rumble_io_resume();
-  if (art.px) {
+}
+
+static inline __attribute__((always_inline)) void draw_left_portrait(const PkMon* p, const PdnaArt* art) {
+  if (art->px) {
     int ax, ay;
-    pdna_origin_art_place(&art, 6, 16, 64, 64, &ax, &ay);   /* 64x64 Gen-3 -> (6,16), as before */
-    if (art.gen != PDNA_GEN3) ui_fill_rect(ax, ay, art.w, art.h, ERA_PAGE_WHITE);   /* #275: the page behind a GB picture */
-    ui_sprite(ax, ay, art.w, art.h, art.px);
-  } else if (art.egg) {
+    pdna_origin_art_place(art, 6, 16, 64, 64, &ax, &ay);   /* 64x64 Gen-3 -> (6,16), as before */
+    if (art->gen != PDNA_GEN3) ui_fill_rect(ax, ay, art->w, art->h, ERA_PAGE_WHITE);   /* #275: the page behind a GB picture */
+    ui_sprite(ax, ay, art->w, art->h, art->px);
+  } else if (art->egg) {
     ui_sprite(22, 32, MON_ICON_W, MON_ICON_H, mon_icon_egg());
   } else {
     /* romhint2 #448a: ui_sprite(NULL) draws nothing (ui.c: `if (!data) return;`), so an artless build with no ROM left the checker empty;
@@ -583,9 +589,30 @@ static void __attribute__((noinline)) draw_left_gb_item(uint8_t id) {
 
 static uint16_t box_hp_le(const uint8_t* q) { return (uint16_t)(q[0] | ((uint16_t)q[1] << 8)); }
 
+/* Every field draw_left shows, mixed with the screen-clear count: two equal keys mean the pane needs no repaint.
+ * Never 0. */
+static uint32_t __attribute__((noinline)) pane_key(const PkMon* p) {
+  uint32_t h = 2166136261u ^ ui_clear_gen();
+  if (p) {
+    const bool cell = p >= g_box && p < g_box + G3_BOX_SLOTS;
+    const uint32_t f[] = { p->species, p->form, p->personality, p->level, p->gender, p->isShiny, p->isEgg,
+                           p->heldItem, p->status, p->nameFlags,
+                           (p->isParty && p->raw) ? box_hp_le(p->raw + 0x56) : 1u,
+                           cell ? s_gb_item[p - g_box] : 0u,
+                           cell ? (uint32_t)pdna_origin_box_gen((int)(p - g_box)) : 0u };
+    for (unsigned i = 0; i < sizeof f / sizeof f[0]; i++) h = (h ^ f[i]) * 16777619u;
+    for (const char* c = p->nickname; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+  }
+  return h ? h : 1u;
+}
+
 static void draw_left(const PkMon* p) {
   const bool defer = s_hover_defer;
+  const bool mon = p && p->species && !(p->nameFlags & (BOXF_BAD | BOXF_DMG | BOXF_GLITCH));
   if (!defer) s_hover_owed = 0;
+  s_pane_key = (defer && mon) ? 0u : pane_key(p);   /* a portrait still owed: the pane is not complete */
+  PdnaArt art;
+  if (mon && !defer) draw_left_fetch(p, &art);
   ui_panel(0, 0, PANEL_W, 160, UI_PANEL, UI_BORDER);
   /* checkered "monitor" backdrop behind the front sprite, like the real PKMN DATA window */
   draw_checker(5, 15, 66, 66, RGB15(23, 23, 25), RGB15(28, 28, 30));
@@ -601,7 +628,7 @@ static void draw_left(const PkMon* p) {
   }
   if (!p || p->species == 0) { ui_text(16, 92, UI_DIM, "(empty)"); return; }
 
-  if (!defer) draw_left_portrait(p);              /* held d-pad: owed, painted on release */
+  if (mon && !defer) draw_left_portrait(p, &art);  /* held d-pad: owed, painted on release */
 
   /* Names are drawn with the PROPORTIONAL face. At 8 px/glyph this panel held nine
    * characters, so `JIGGLYPUFF` printed as `JIGGLYPU~` and every berry collapsed to
@@ -913,8 +940,10 @@ static bool draw_wallpaper_rom(int wp, int x, int y, int w, int h) {
   const uint8_t* tiles = (const uint8_t*)mon_decomp;  /* the verified pass-1 half, still resident */
   bool dirty = false;
   int32_t last_key = -1;
-  for (int ty = 0; ty < 18 && !dirty; ty++)
+  /* B567 f1-3: rows 0 and 1 last. They lie under the name strip, which keeps its old words until then. */
+  for (int n = 0; n < 18 && !dirty; n++)
     for (int tx = 0; tx < 20; tx++) {
+      const int ty = (n + 2) % 18;
       uint16_t e = s_wp_map[ty * 20 + tx];
       if (!wp_rom_cell(tiles, tiles_bytes, &bs, pal, e, tx, ty, &last_key)) { dirty = true; break; }
       int bx = x + tx * 8, by = y + ty * 8;
@@ -3054,10 +3083,13 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
 static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, bool clear) {
   rp_open();                                                   /* B567 f1-1: the repaint is a blind window */
   if (clear) ui_clear();
-  draw_tab(0, PANEL_W + 1, "PKMN DATA", s_tab_focus < 0 || s_tab_focus == 0);
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
   draw_tab(PANEL_W + 93, UI_SCR_W - (PANEL_W + 93), "SAVE", s_tab_focus == 2);
-  draw_left((on_title && s_tab_focus < 0) ? 0 : &g_box[cur]);   /* see draw_box_banner */
+  const PkMon* pane = (on_title && s_tab_focus < 0) ? 0 : &g_box[cur];   /* see draw_box_banner */
+  if (s_pane_key == 0u || s_pane_key != pane_key(pane)) {
+    draw_tab(0, PANEL_W + 1, "PKMN DATA", s_tab_focus < 0 || s_tab_focus == 0);   /* the pane covers all but its edge */
+    draw_left(pane);
+  }
 
 #ifdef PDNA_DELTA
   /* BACKLOG #292 (delta vehicle ONLY): the 2 px gutter between the panel (0..PANEL_W-1) and the wallpaper
@@ -3066,13 +3098,13 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
   if (!clear) ui_fill_rect(PANEL_W, WP_Y, WP_X - PANEL_W, WP_H, UI_BG);
 #endif
   draw_wallpaper(src->get_wp(box), WP_X, WP_Y, WP_W, WP_H);
+  draw_box_banner(src, box, on_title);   /* B567 f1-3: straight after the wallpaper, so the strip is never left bare */
   /* PARITY-AUDIT-2026-09 #75: era_cells() BEFORE artless_cells() -- it has to run
    * first so s_era_drawn is populated for THIS box before artless_cells() reads it
    * to decide, per cell, whether the chip is still needed. */
   era_cells();                  /* each cell in the art of the era it came from */
   artless_cells();
   blocked_cells(src, box);      /* BACKLOG #200 F1: mark cells past this source's capacity */
-  draw_box_banner(src, box, on_title);
   draw_footer(src, box, footer_undo(src), on_title, moving);
 
   oam_sync(cur, on_title, box, src->is_bank);        /* icons + cursor + carry + markers */

@@ -105,10 +105,40 @@ def pin(name, ok_on):
 
 
 pin("pane portrait is hinted", (BOX, lambda t: t.replace("portrait_hint(p, 0, hint,", "portrait_hint(p, 0, 0,"),
-                                lambda t: "pdna_origin_art_portrait_hint(p, 0, hint, &art, 0);" in t and
+                                lambda t: "pdna_origin_art_portrait_hint(p, 0, hint, art, 0);" in t and
                                 "pdna_origin_box_gen((int)(p - g_box))" in t))
 pin("the hint reaches the router", (ART, lambda t: t.replace("m ? hint_gen : 0, o);", "0, o);"),
                                     lambda t: "pdna_origin_of_hint(m, m ? hint_gen : 0, o);" in t))
+
+
+
+# f1-3: a box flip never shows an empty pane or name strip.
+def body(t, head):
+    a = t.index(head)
+    return t[a:t.index("\n}\n", a)]
+
+
+def before(t, head, first, then):
+    b = body(t, head)
+    return first in b and then in b and b.index(first) < b.index(then)
+
+
+DL, RF = "static void draw_left(const PkMon* p) {", "static void render_full(BoxSource* src"
+FETCH = "  if (mon && !defer) draw_left_fetch(p, &art);"
+PANEL = "  ui_panel(0, 0, PANEL_W, 160"
+pin("the portrait is fetched before the pane is wiped",
+    (BOX, lambda t: t.replace(FETCH + "\n", "").replace(PANEL, PANEL + ");\n" + FETCH + "\n  (void)(0", 1),
+     lambda t: before(t, DL, "draw_left_fetch(", "ui_panel(")))
+BANNER = "  draw_box_banner(src, box, on_title);"
+pin("the name strip follows the wallpaper",
+    (BOX, lambda t: t.replace(BANNER, "", 1).replace("  blocked_cells(src, box);", BANNER + "\n  blocked_cells(src, box);", 1),
+     lambda t: before(t, RF, "draw_box_banner(", "era_cells(")))
+pin("the wallpaper's strip rows come last", (BOX, lambda t: t.replace("(n + 2) % 18", "n % 18"),
+                                            lambda t: "const int ty = (n + 2) % 18;" in t))
+pin("a key loop forgets the pane", (BOX, lambda t: t.replace("s_pane_key = 0; }", "}"),
+                                    lambda t: "void rp_forget(void) { box_keys_forget(&s_keys); s_pane_key = 0; }" in t))
+pin("a matching pane is kept", (BOX, lambda t: t.replace("s_pane_key != pane_key(pane)", "1"),
+                                lambda t: "if (s_pane_key == 0u || s_pane_key != pane_key(pane)) {" in body(t, RF)))
 
 if fails:
     print("FAIL host_b567_f1_sites_test:")
