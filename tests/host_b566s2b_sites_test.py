@@ -126,7 +126,9 @@ def s5(t):
             and before(a, "!app_can_edit()", "decor_pick_up(slot)")
             and before(d, "if (decor_fit(true)) {", "decor_changed();")
             and before(fit, "if (write) {", "memcpy(rec + SBREC_IDS, ids, sizeof ids);")
-            and fit.count("rec + SBREC_IDS, ids") == 1)
+            and fit.count("rec + SBREC_IDS, ids") == 1
+            and "} else if (v->group == SB_INTERIOR_GROUP && v->sb1 && sbmap_supported((int)v->game)) {" in b
+            and "if (v->group == SB_INTERIOR_GROUP && !v->carrying) drec = decor_rec_of(v->base_slot);" in b)
 
 
 def s6(t):
@@ -173,6 +175,8 @@ MUTANTS = [
     ("S4", s4, "cursor leaves the room", sub(M, "      if ((unsigned)(v->cy + dy) >= (unsigned)v->lay.height) dy = 0;\n", "")),
     ("S5", s5, "read-only picks up", sub(M, "  if (!app_can_edit()) {\n    map_dialog(PDNA_SBD_RO_TITLE", "  if (0) {\n    map_dialog(PDNA_SBD_RO_TITLE")),
     ("S5", s5, "drop ignores the rules", sub(M, "if (decor_fit(true)) {", "if (0) {")),
+    ("S5", s5, "no placing where the save stands",
+     sub(M, "if (v->group == SB_INTERIOR_GROUP && !v->carrying) drec", "if (v->in_base && !v->carrying) drec")),
     ("S6", s6, "friend base counts like own", sub(M, "v->base_slot != 0);", "false);")),
     ("S6", s6, "dolls put away silently", sub("pdna_decor.c", "d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);", ";")),
     ("F4", f4, "lists restore removed", sub(M, "    v->base_id = bid;\n    if (!jumped", "    if (!jumped")),

@@ -2407,7 +2407,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         snd_ok();
         rmbl_fire(RCUE_SCROLL);
         v->hud_dirty = true;
-      } else if (v->in_base && v->sb1 && sbmap_supported((int)v->game)) {
+      } else if (v->group == SB_INTERIOR_GROUP && v->sb1 && sbmap_supported((int)v->game)) {
         decor_a();                       /* B566 S2b */
         if (v->fatal) break;
       } else {
@@ -2459,7 +2459,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       const char* dfit = 0;
       int dslot = -1;
       if (v->zoom <= MGFX_ZOOM_TILE_MAX) {
-        if (v->in_base && !v->carrying) drec = decor_rec_of(v->base_slot);
+        if (v->group == SB_INTERIOR_GROUP && !v->carrying) drec = decor_rec_of(v->base_slot);   /* not in_base: false on the first load */
         if (v->held_id) dfit = decor_fit(false);
         else if (drec) dslot = sbp_at(drec + SBREC_IDS, drec + SBREC_POS, v->cx, v->cy);
         uint16_t hvf = 0;
