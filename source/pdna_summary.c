@@ -1181,6 +1181,33 @@ static u16 __attribute__((aligned(4))) s_pline[68];
 u16 EWRAM_BSS g_pvc[64];                 /* measurement build only: VCOUNT before each row's copy */
 int16_t EWRAM_BSS g_pvc_worst, g_pvc_last; u16 EWRAM_BSS g_pvc_n;
 #endif
+/* The 64 rows of one pose, each composed in s_pline and copied out. ARM code in IWRAM (B567
+ * f2-2): from ROM in Thumb this took about 2.4 scanlines a row, so the beam caught the copy in
+ * the last 16 rows of every redraw. Measured with PDNA_PORTRAIT_VCOUNT. */
+static IWRAM_CODE __attribute__((target("arm"), long_call, noinline)) void portrait_rows(
+    const uint16_t* spr, const int16_t* sicol, int ia, int ib, int top, int baseline, int sw,
+    int sj, int rem, int qstep, int rstep, int ih, bool era) {
+  for (int yy = 14; yy <= 77; yy++) {
+    const u16 bg = era ? 0x7FFF : s_portrait_bg[yy - 14];    /* B567 f2-4 */
+    int i = 0;
+    if (spr && yy >= top && yy < baseline) {
+      const uint16_t* srow = spr + sj * sw;
+      for (; i < ia; i++) s_pline[i] = bg;
+      for (; i < ib; i++) {
+        const u16 px = srow[sicol[i]];
+        /* #275: a GB picture's shade 0 is the white page (bg is white when era). */
+        s_pline[i] = (px & 0x8000) ? (u16)(px & 0x7FFF) : bg;
+      }
+      sj += qstep; rem += rstep;
+      if (rem >= ih) { rem -= ih; sj++; }
+    }
+    for (; i < 68; i++) s_pline[i] = bg;
+#ifdef PDNA_PORTRAIT_VCOUNT
+    g_pvc[yy - 14] = REG_VCOUNT;
+#endif
+    memcpy32(&vid_mem[yy * 240 + 12], s_pline, 68 * 2 / 4);
+  }
+}
 static void portrait_redraw(const PkMon* p, const uint16_t* spr, bool icon, bool era, int sw, int sh,
                             int wx, int sy, int dx, int dy, int* lastkey) {
   int key = (wx & 0xFF) | ((sy & 0xFF) << 8) | (((dx + 64) & 0xFF) << 16) | (((dy + 64) & 0xFF) << 24);
@@ -1231,26 +1258,7 @@ static void portrait_redraw(const PkMon* p, const uint16_t* spr, bool icon, bool
     sj = (first - top) * sh / ih; rem = (first - top) * sh % ih;
     qstep = sh / ih; rstep = sh % ih;
   }
-  for (int yy = 14; yy <= 77; yy++) {
-    const u16 bg = era ? 0x7FFF : s_portrait_bg[yy - 14];    /* B567 f2-4 */
-    int i = 0;
-    if (spr && yy >= top && yy < baseline) {
-      const uint16_t* srow = spr + sj * sw;
-      for (; i < ia; i++) s_pline[i] = bg;
-      for (; i < ib; i++) {
-        const u16 px = srow[sicol[i]];
-        /* #275: a GB picture's shade 0 is the white page (bg is white when era). */
-        s_pline[i] = (px & 0x8000) ? (u16)(px & 0x7FFF) : bg;
-      }
-      sj += qstep; rem += rstep;
-      if (rem >= ih) { rem -= ih; sj++; }
-    }
-    for (; i < 68; i++) s_pline[i] = bg;
-#ifdef PDNA_PORTRAIT_VCOUNT
-    g_pvc[yy - 14] = REG_VCOUNT;
-#endif
-    memcpy32(&vid_mem[yy * 240 + 12], s_pline, 68 * 2 / 4);
-  }
+  portrait_rows(spr, sicol, ia, ib, top, baseline, sw, sj, rem, qstep, rstep, ih, era);
 #ifdef PDNA_PORTRAIT_VCOUNT
   /* per redraw: the worst row, in lines behind the beam (negative = ahead of it) */
   { int worst = -999;
