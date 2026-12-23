@@ -45,6 +45,10 @@ matters to you, feel free to open an issue or a PR.
 - Anything touching the SD card, the RTC, or a destructive save operation is not done until it has
   been run on real hardware. The emulator does not model the flashcart's SD path.
 
+## Shipped in v3.2.0
+
+The **two-copy way of saving** with its repair; the **legitimacy checks** for GBA and Game Boy Pokémon; the **Battle Record** page; more map **places**, full flag names, the Legends section and two more counters; more Red, Blue and Yellow trainers with their related flags; transfer records without a limit; and faster undo and redo. See CHANGELOG.md.
+
 ## Shipped in v3.1.0
 
 Map lists of every item, trainer and person with flag toggles (Gen 3 and Gen 1/2) and Game Boy map screens; **undo mode**; **status conditions** shown and editable; the drawn **glove**; the Mirage **day finder**; the optional on-cart **fuse** writer; Day-Care growth panel; museum painting fix; Game Boy Hall of Fame editing and bag add-item; and a round of Bank, ledger and torn-write hardening. See CHANGELOG.md.

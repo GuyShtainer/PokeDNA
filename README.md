@@ -19,6 +19,19 @@ dumps on the SD card, the same way the map viewer has always worked. Without a R
 save, PokeDNA still opens and edits everything, drawn with its own stand-ins. See *Credits &
 legality*.
 
+## What is new in v3.2.0
+
+- **Safer saving:** every save first writes and checks a second whole copy, and a save cut short is repaired when
+  PokeDNA next opens it.
+- **Legitimacy check** for Game Boy Advance and Game Boy Pokémon, one at a time or a whole box.
+- **Battle Record page** (Emerald): who the battle was against, and both teams.
+- **Maps:** many more places, and in Red, Blue and Yellow more trainers you can set to beaten or not beaten.
+- **Flags and counters:** full flag names, a Legends section, Berry Powder and volcanic ash steps.
+- **Undo and redo** stay fast with a long history, and transfer records have no limit.
+- **Fixed:** real Pokémon called ILLEGAL, and newer transfer records that older ones could replace after a card error.
+
+None of it has run on a real cartridge yet; see *Status*. The full list is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Status
 
 **v3.2.0 — a safer way of saving, legitimacy checks and more pages, still not signed off on a real
@@ -52,7 +65,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   panel, the museum painting fix, Hall of Fame editing, the unified file browser and the
   Bank/ledger hardening.
 - Also what is new in v3.2.0: the Battle Record page, more map places, full flag names, the Legends section and
-  counters, gender signs, the legitimacy checks for GBA and Game Boy Pokémon, and faster undo and redo.
+  counters, gender signs, the legitimacy checks for GBA and Game Boy Pokémon, faster undo and redo, and the Red, Blue
+  and Yellow map changes (which game the save is from, more trainers, related flags).
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
@@ -120,7 +134,9 @@ save viewable but locks every write.
   (a Pokémon the game could really have produced, at a level it could really have), or *from
   scratch*. Legendaries start at their real encounter level; the move picker only offers moves the
   species' generation knows.
-- **LEGALITY** on any Pokémon lists what a real game could not have produced.
+- **LEGALITY** on any Pokémon gives one of four words (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL) and lists what a real
+  game could not have produced. "Where is it from?" offers the possible origins when it cannot tell, and a
+  sweep checks a whole box. Game Boy Pokémon are judged by their own record.
 - Copy / paste / move / duplicate / release / hatch, single-Pokémon `.pk3` export, and automatic
   Pokédex registration for anything added to the save.
 - **Status condition** (sleep, poison, burn, freeze, paralysis, bad poison) is shown on the party
@@ -155,7 +171,8 @@ time, so nothing can be cloned by accident.
   shell) or *make legal* (converted into something a Gen-3 game would accept). A Bank Pokémon can
   also be dropped straight into a party slot, fully healed.
 - **TRANSFERS** (nav menu) is the ledger: every parked original, where its copy is now, and a
-  restore if a copy was lost. Records heal themselves after a card pull mid-write.
+  restore if a copy was lost. Records heal themselves after a card pull mid-write, and there is no limit on how many
+  transfers of one Pokémon are kept.
 
 ### Undo, redo and the History screen
 
@@ -182,14 +199,18 @@ bases with their owner's decorations, NPCs drawn as hardware sprites whose scrip
 to show what they say, item balls, and the region map (with the Kanto/Sevii switch on
 FireRed/LeafGreen). `A` picks your character up and `A` drops them on the cursor — anywhere,
 including tiles you cannot normally stand on, with a warning. **PLACES** (`L` from the widest view)
-reaches the Sky Pillar, the Sealed Chamber, the Regi chambers, Navel Rock and Birth Island.
+reaches spots the region map cannot point at: the Sky Pillar, the Sealed Chamber, the Regi chambers and Southern
+Island, and on Emerald also Marine and Terra Cave, Faraway Island, Navel Rock, Birth Island, the Artisan Cave,
+Trainer Hill and more. FireRed and LeafGreen list Navel Rock and Birth Island.
 
 **Map lists.** A lists menu in the map viewer shows every item, hidden item, trainer and person in
 the game, with filters (item type, picked up, battled) and search. Choosing an entry jumps the map
 to it. Items and trainers can be switched on or off (their flag is written); a plain person's hide
 flag can be switched behind a warning. Gen 1 and Gen 2 have their own lists and map screens (info
 page, `L`/`R` zoom, `SELECT` jump, a Town Map region view, the place name in the HUD), with gym
-leaders and other story trainers marked from the game's own script bytes.
+leaders and other story trainers marked from the game's own script bytes. In Red, Blue and Yellow, switching a story
+trainer also offers the other flags that win changed (all of them, or only this one), and the map asks once which of
+the three games the save is from.
 
 ### Everything else in the save
 
@@ -203,9 +224,9 @@ The `START` menu is the map of the tool:
 | Mirage | Mirage Island, written as an LCG pre-image so the game keeps it; a day finder lists which of your Pokémon brings the island soonest and can set the clock to that day |
 | Pokédex | seen/caught editor with a per-species detail view, National Dex unlock, bulk marks with one-step undo |
 | Bag | the real bag screen, per-pocket, with icons and descriptions from your ROM; TMs show the move they teach |
-| Flags & counters | money, counters, Game-Corner coins and a curated named event-flag browser |
+| Flags & counters | money, counters, Game-Corner coins, Berry Powder, volcanic ash steps and a curated named event-flag browser with a Legends section that asks before every change |
 | Bases / Blocks / Tickets | Secret Base viewer, Pokéblock case editor with the game's own screen, event tickets in the legitimate "received" state |
-| Records | **Battle Record** (Emerald): export the recorded battle as a `.rec`, import an old one back — see *From a recorded Frontier battle to a video* below |
+| Records | **Battle Record** (Emerald): see who the battle was against and both teams, export the recorded battle as a `.rec`, import an old one back — see *From a recorded Frontier battle to a video* below |
 | Frontier / Fly | Battle Frontier streaks for every facility and mode; Fly destination flags |
 | Transfers / History | the transfer ledger and the undo history, above |
 | Map | the overworld map viewer |

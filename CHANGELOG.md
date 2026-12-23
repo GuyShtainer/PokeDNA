@@ -18,6 +18,15 @@ cartridge. **Back up your `.sav` first.**
   FireRed/LeafGreen name dungeons on the region map and label the Sevii Islands properly.
 - **Flags and counters:** flag names are shown in full, a new "Legends" section asks before every change, and Berry
   Powder (Emerald, FireRed/LeafGreen) and volcanic ash steps (Ruby/Sapphire, Emerald) can be edited.
+- **Red, Blue and Yellow trainers:** more story trainers and gym leaders (Blaine, for example) can be switched between
+  beaten and not beaten. When a win also changed a badge, other trainers or hidden people, PokeDNA says how many
+  and lets you change all of them or only this one, with a warning when the game could freeze. A few trainers still
+  show `?`. Items and TMs are never added or removed.
+- **Red, Blue and Yellow map:** it asks once which game the save is from and remembers the answer. With "I don't know",
+  or with a ROM of another Gen 1 game, the map is view only. `SELECT` on the map's info page changes the answer.
+- **Beaten or not, on the Game Boy maps:** the Red, Blue and Yellow map now says it for the trainer under the cursor,
+  and both Game Boy generations say it for gym leaders too.
+- **No limit on a Game Boy Pokémon's transfer records:** the ninth and later transfers are kept as well.
 - **Gender signs:** NIDORAN♀ and NIDORAN♂ show their real signs instead of `?` (the map screens do not yet).
 - **Legitimacy check for Game Boy Advance Pokémon:** LEGAL, QUESTIONABLE, CANNOT TELL or ILLEGAL, with placed,
   gift, roaming, mass-outbreak and in-game trade origins, a "Where is it from?" pick list and a box sweep.
@@ -30,6 +39,8 @@ cartridge. **Back up your `.sav` first.**
   not tried on a cartridge.
 - **Faster undo and redo with a long history:** a press no longer rereads the whole history file. The cost stays
   flat as the history grows; a redo after many undos in a row still costs about 6 to 7 card reads per step undone.
+- **Re-linking a transfer record** that was cut short by a power cut can be finished by trying again.
+- **Game Boy map text:** the place name and the hints are readable when a person stands behind them.
 - **Game Boy glitch Pokémon:** its box cell no longer looks empty. It is marked BAD and counted, offers only
   LEGALITY and CANCEL, and refuses a drop onto it.
 - **Read-only carts:** `A` on a Gen 3 Pokémon now offers VIEW, LEGALITY and CANCEL instead of opening the view
