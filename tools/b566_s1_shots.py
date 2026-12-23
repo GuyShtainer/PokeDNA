@@ -81,9 +81,11 @@ def diffs(a: bytes, b: bytes) -> list:
 
 
 def only_base(d: list, slot: int) -> bool:
-    """Every changed byte is in the base's record, the continue warp (SB1+0x0C..0x13) or its SB2+9 bit."""
+    """Every changed byte is in the base's record, the continue warp (SB1+0x0C..0x13) or its SB2+9 bit, or the
+    Secret Base map's redraw variable 0x4089 (SB1+0x14AE/0x14AF, zeroed for a save standing inside the edited base)."""
     lo = SB_BASE + slot * SB_SIZE
-    return all((b == "SB1" and (lo <= o < lo + SB_SIZE or 0x0C <= o < 0x14)) or (b == "SB2" and o == 9)
+    return all((b == "SB1" and (lo <= o < lo + SB_SIZE or 0x0C <= o < 0x14 or o in (0x14AE, 0x14AF)))
+               or (b == "SB2" and o == 9)
                for b, o, _p, _q in d)
 
 
