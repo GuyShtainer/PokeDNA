@@ -1,5 +1,5 @@
 /* Host test for the decorations core (gen3_decor.c). Takes the save corpus via argv[1..]
- *   cc -std=c11 -Wall -Wextra -I source tests/host_decor_test.c source/gen3_decor.c source/gen3_save.c \
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_decor_test.c source/gen3_decor.c source/gen3_sbplace.c source/gen3_save.c \
  *      source/gen3_mon.c source/data_tables.c -o /tmp/hdecor && /tmp/hdecor roms/Ruby.sav roms/Emerald.sav
  * Ruby, Sapphire and Emerald exercise the layout; FRLG saves must return 0 everywhere.
  */
@@ -105,6 +105,43 @@ static void crafted(PkGame g, unsigned room, unsigned base) {
 }
 
 
+/* B566 S2a F-f, on the corpus Emerald's own base: putting away a desk takes the dolls standing on it.
+ * Desk 3 at (8,3) (slot 15) carries dolls 96 at (8,2) (slot 10) and 89 at (9,2) (slot 13); brick 25 at
+ * (1,9) carries doll 76; mat 60 at (8,9) (slot 0) carries none. Compared against the whole SaveBlock1,
+ * so a byte too many is as red as a byte too few. */
+static int g_pinned = 0, g_emerald = 0;
+
+static bool put_away_slot(uint8_t* sb1, unsigned base, int slot) {
+  int n = 0;
+  for (int i = 0; i < DC_ROOM_SLOTS; i++) { uint8_t v = sb1[0x271C + i]; if (v >= 1 && v <= 120) n++; }
+  for (int i = 0; i < slot; i++) { uint8_t v = sb1[base + 0x12 + i]; if (v >= 1 && v <= 120) n++; }
+  return dc_put_away(sb1, PK_EMERALD, n);
+}
+
+static void clear_slot(uint8_t* sb1, unsigned base, int slot) {
+  sb1[base + 0x12 + slot] = 0;
+  sb1[base + 0x22 + slot] = 0;
+}
+
+static void corpus_dolls(const uint8_t* sb1) {
+  static uint8_t got[G3_SAVEBLOCK1_BYTES], want[G3_SAVEBLOCK1_BYTES];
+  unsigned b = 0x1A9C;
+  if (sb1[b + 0x12 + 15] != 3 || sb1[b + 0x22 + 15] != 0x83) return;
+  g_pinned++;
+  CHECK(sb1[b + 0x12 + 10] == 96 && sb1[b + 0x22 + 10] == 0x82 && sb1[b + 0x12 + 13] == 89 &&
+        sb1[b + 0x22 + 13] == 0x92 && sb1[b + 0x12 + 9] == 25 && sb1[b + 0x12 + 12] == 76 &&
+        sb1[b + 0x12 + 0] == 60, "corpus own base is the one described");
+  memcpy(got, sb1, sizeof got); memcpy(want, sb1, sizeof want);
+  clear_slot(want, b, 15); clear_slot(want, b, 10); clear_slot(want, b, 13);
+  CHECK(put_away_slot(got, b, 15), "put away desk 3");
+  CHECK(memcmp(got, want, sizeof got) == 0, "desk 3 takes dolls 96 and 89, nothing else");
+  memcpy(got, sb1, sizeof got); memcpy(want, sb1, sizeof want);
+  clear_slot(want, b, 0);
+  CHECK(put_away_slot(got, b, 0), "put away mat 60");
+  CHECK(memcmp(got, want, sizeof got) == 0, "a mat with no doll clears only its own slot");
+}
+
+
 int main(int argc, char** argv) {
   static uint8_t save[G3_SAVE_FILE_SIZE], sb1[G3_SAVEBLOCK1_BYTES];
   layout_arith(PK_RS, 0x2688, 0x26A0);
@@ -125,6 +162,7 @@ int main(int argc, char** argv) {
     pk_read_party_auto(sb1, party, &frlg);
     PkGame g = frlg ? PK_FRLG : (info.version_guess == G3_VER_EMERALD ? PK_EMERALD : PK_RS);
     printf("== %s game=%d\n", argv[a], (int)g);
+    if (g == PK_EMERALD) { g_emerald++; corpus_dolls(sb1); }
     if (g == PK_FRLG) {
       uint8_t pl[DC_PLACED_MAX];
       CHECK(dc_cat_count(g) == 0 && dc_used(sb1, g, 0) == 0 && dc_held(sb1, g, 1) == 0 &&
@@ -154,6 +192,7 @@ int main(int argc, char** argv) {
     for (int id = 1; id < 256; id++)
       CHECK(dc_placed(sb1, g, (uint8_t)id) <= dc_held(sb1, g, (uint8_t)id), "placed copies <= held copies");
   }
+  CHECK(!g_emerald || g_pinned, "an Emerald save was given but none has the pinned own base");
   printf("%s\n", g_fail ? "FAILED" : "all ok");
   return g_fail ? 1 : 0;
 }

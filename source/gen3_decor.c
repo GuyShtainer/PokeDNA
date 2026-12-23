@@ -2,6 +2,7 @@
 #include <string.h>
 #include "gen3_decor.h"
 #include "gen3_save.h"
+#include "gen3_sbplace.h"
 
 #define SB_OWN_DECOR_OFF  0x12   /* in the base record: decorations[16] */
 #define SB_OWN_POS_OFF    0x22   /* decorationPositions[16]             */
@@ -149,7 +150,15 @@ bool dc_put_away(uint8_t* sb1, PkGame g, int placed_idx) {
   for (int i = 0; i < DC_BASE_SLOTS; i++) {
     uint8_t* d = sb1 + L->base + SB_OWN_DECOR_OFF + i;
     if (!placed_ok(*d)) continue;
-    if (n++ == placed_idx) { *d = 0; sb1[L->base + SB_OWN_POS_OFF + i] = 0; return true; }
+    if (n++ == placed_idx) {
+      /* a desk, mat or brick takes the dolls standing on it, as in the game (the room has no holders) */
+      uint8_t* ids = sb1 + L->base + SB_OWN_DECOR_OFF;
+      uint8_t* pos = sb1 + L->base + SB_OWN_POS_OFF;
+      uint16_t dolls = sbp_dolls_on(ids, pos, i);
+      *d = 0; pos[i] = 0;
+      sbp_remove(ids, pos, dolls);
+      return true;
+    }
   }
   return false;
 }
