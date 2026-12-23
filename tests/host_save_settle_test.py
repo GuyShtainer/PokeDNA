@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Guy Shtainer
+"""B567 L2: a save that is on the card settles what waited for it (the transfer record, the queued Bank originals), so
+"no" at a later "Save changes?" cannot leave a second copy in the Bank; a failed save touches neither.
+Cuts the real app_save_finalize (its emulator-flash arm), the exit prompt, save-now and the Bank's deletion flush out of
+the sources and drives them on a RAM card (tests/host_save_settle.c). PDNA_MAIN_C / PDNA_BANK_C test other files."""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+from cut_c_fns import cut  # noqa: E402
+
+MAIN_FUNCTIONS = [
+    "app_journal_cross", "app_stage_sections", "app_step_begin", "app_step_end", "app_mark_pc_dirty", "app_stage_sb1",
+    "app_xfer_pending", "app_xfer_pending_set", "app_xfer_pending_drop", "app_xfer_promote", "app_bank_defer_delete",
+    "app_journal_after_save", "app_save_finalize", "app_commit_block", "app_xfer_save_now", "flush_on_exit",
+    "reload_saveblocks", "app_journal_rederive", "aur_from_rc", "app_undo_redo",
+]
+SOURCES = ("img_stage gen3_save gen3_box gen3_mon gen3_edit gen3_clip gen3_daycare journal journal_undo journal_fs "
+           "jrn_app savefile data_tables gen3_dex gen3_flags").split()
+
+
+def main():
+    main_src = Path(os.environ.get("PDNA_MAIN_C", ROOT / "source" / "pdna_main.c")).read_text(errors="replace")
+    bank_src = Path(os.environ.get("PDNA_BANK_C", ROOT / "source" / "pdna_bank.c")).read_text(errors="replace")
+    # the SD arm is not compiled here (PDNA_DELTA stands in for the card): both success arms must settle
+    fin = cut(main_src, "app_save_finalize")
+    arms = len(re.findall(r"app_journal_after_save\(\);[^\n]*\n\s*app_save_settle\(\);", fin))
+    if arms != 2:
+        print("FAIL app_save_finalize settles in %d of its 2 success arms" % arms)
+    parts = []
+    if re.search(r"^static void[^;{}=\n]*\bapp_save_settle\(void\)\s*\{", main_src, re.M):
+        parts.append("static void app_save_settle(void);")
+    parts += [cut(bank_src, "pdna_bank_flush_deletions")]
+    parts += ["static bool app_save_finalize(void);", "static bool app_commit_block(int, int, uint8_t*);"]
+    parts += [cut(main_src, n) for n in MAIN_FUNCTIONS]
+    if parts[0].startswith("static void app_save_settle"):
+        parts.append(cut(main_src, "app_save_settle"))
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, "cut.inc").write_text("\n\n".join(parts) + "\n")
+        exe = str(Path(tmp, "save_settle"))
+        cmd = ["cc", "-std=gnu11", "-O1", "-g", "-w", "-DPDNA_DELTA", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf",
+               "-Dsniprintf=snprintf", "-Dvsniprintf=vsnprintf", "-Itests/hostfat", "-Itests", "-Ilib/fatfs", "-Isource",
+               "-I" + tmp, "tests/host_save_settle.c"]
+        cmd += ["source/%s.c" % n for n in SOURCES if (ROOT / "source" / (n + ".c")).exists()]
+        cmd += ["lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c", "tests/hostfat/xcheck.c", "-o", exe]
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        if r.returncode:
+            print(r.stderr[-6000:])
+            return 1
+        r = subprocess.run([exe], cwd=ROOT)
+        return 1 if r.returncode or arms != 2 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

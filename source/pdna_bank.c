@@ -784,20 +784,19 @@ static void __attribute__((noinline)) gbdrop_sweep(void) {
  * of deletions still queued (0 = every one flushed) -- a kept entry is harmless
  * (worst case a recoverable duplicate on the next visit), never a loss. */
 int pdna_bank_flush_deletions(void) {
+  const int was = g_loaded;          /* B567: a save can run under an open Bank screen (app_save_settle): give its box back */
   int kept = 0;
   for (int i = 0; i < g_bank_ndel; i++) {
     int box = g_bank_del[i].box, slot = g_bank_del[i].slot;
-    if (g_loaded != box) {
-      /* BACKLOG #163: the box being LEFT must actually be saved before we page away from
-       * it -- ignoring this flush's own false silently dropped whatever it was carrying. */
-      if (g_dirty && !box_save_or_keep_dirty()) {
-        log_line("bank: flush box %d slot %d deferred, box %d still unsaved", box, slot, g_loaded);
-        if (kept != i) g_bank_del[kept] = g_bank_del[i];
-        kept++;
-        continue;                                    /* never page away from an unsaved box */
-      }
-      (void)box_load(box);   /* page the box in (reads its file) */
+    /* BACKLOG #163: unsaved edits are written BEFORE anything else touches the buffer: before paging away, and (B567) before
+     * the zeroing below, so that a failed delete save can simply re-read the box. */
+    if (g_dirty && !box_save_or_keep_dirty()) {
+      log_line("bank: flush box %d slot %d deferred, box %d still unsaved", box, slot, g_loaded);
+      if (kept != i) g_bank_del[kept] = g_bank_del[i];
+      kept++;
+      continue;                                      /* never page away from an unsaved box */
     }
+    if (g_loaded != box) (void)box_load(box);        /* page the box in (reads its file) */
     if (g_box_unread) {                              /* Zy D1: the page-in hit a card error -> the buffer is not that box */
       if (kept != i) g_bank_del[kept] = g_bank_del[i];
       kept++;
@@ -809,11 +808,16 @@ int pdna_bank_flush_deletions(void) {
     g_dirty = true;
     if (!box_save()) {
       log_line("bank: flush box %d slot %d failed", box, slot);
+      /* B567: the buffer says "deleted" and the card does not, and a second flush (the save settles first, then SAVE & finish
+       * or the exit) would read the zeroed cell as done and drop the entry. Re-read the card: the retry sees the truth. */
+      g_dirty = false; g_box_unsaved_box = -1;
+      (void)box_load(box);
       if (kept != i) g_bank_del[kept] = g_bank_del[i];
       kept++;
     }
   }
   g_bank_ndel = kept;
+  if (was >= 0 && g_loaded != was && !g_dirty) (void)box_load(was);
   return kept;
 }
 

@@ -2210,6 +2210,20 @@ static void __attribute__((noinline)) save_torn_notice(void) {
 }
 #endif
 
+/* B567: the save is on the card and verified, so what waited for it is settled now, in app_xfer_save_now's order: the pending
+ * transfer is promoted, then the queued Bank originals are deleted. Left to the exit, "no" at "Save changes?" after a mid-session
+ * save dropped a deletion the card already depended on (a second copy stayed in the Bank) and undid its transfer record.
+ * A deletion that fails stays queued: the exit flush retries and reports it. */
+static bool s_settle_missed;              /* 1 B .bss: this save could not promote; app_xfer_save_now says so */
+static void __attribute__((noinline)) app_save_settle(void) {
+  if (app_xfer_pending()) {
+    const bool ok = app_xfer_promote();
+    s_settle_missed = !ok;
+    log_line(ok ? "xfer: after save: entry promoted" : "xfer: after save: promotion FAILED (entry stays pending if it can be retried)");
+  }
+  (void)pdna_bank_flush_deletions();
+}
+
 static bool app_save_finalize(void) {
   /* Review fix F7 (defence in depth, BACKLOG #54): app_save_finalize() is the single
    * funnel every Gen-3 whole-file write passes through (app_commit_all/app_commit_sb1/
@@ -2278,6 +2292,7 @@ static bool app_save_finalize(void) {
   msg_wait("SAVED", UI_OK, "Flash written + verified.", "No backup in this build.");
   imgf_clear(&g_img);          /* same bookkeeping as the SD path: a full write flushes everything staged */
   app_journal_after_save();
+  app_save_settle();
   return true;
 #else
   /* #353: write exactly what view_save loaded. The loader admits G3_SLOT_BYTES <= sz <= G3_SAVE_FILE_SIZE (a 64 KiB dump has
@@ -2389,6 +2404,7 @@ static bool app_save_finalize(void) {
            bak[0] ? "Original backed up first." : "A second copy is kept too.");   /* no .bak when backups are off */
   imgf_clear(&g_img);                               /* a full write flushes every staged edit (Day-Care, dex, folded PC) */
   app_journal_after_save();
+  app_save_settle();
   return true;
 #endif /* PDNA_DELTA */
 }
@@ -2588,12 +2604,14 @@ bool app_xfer_save_now(void) {
   bool ok;
   /* BACKLOG #442/#429: a plain edit save has no transfer to report. Captured BEFORE the failure arm drops the key. */
   bool had_xfer = app_xfer_pending();
+  s_settle_missed = false;
   if (app_commit_pc()) {
     /* BACKLOG #383: promote ONLY when this session holds a pending entry. "Nothing pending" is not a failed
      * promotion (app_xfer_promote() returns false for it) -- a plain save used to raise LEDGER NOT UPDATED
      * with a retry that could never succeed. A REAL failed promotion (pending, rewrite failed) stays false (#175 D1). */
     bool had_pending = app_xfer_pending();
     bool promoted = !had_pending || app_xfer_promote();  /* decision 9: the PC is now verified on disk */
+    if (!had_pending && s_settle_missed) promoted = false;  /* B567: the save's own settle could not (entry changed on the card) */
     int kept = pdna_bank_flush_deletions();
     if (kept) {
       app_flushfail_msg(kept);
