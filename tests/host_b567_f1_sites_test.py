@@ -213,6 +213,10 @@ pin("a queued L or R alone lets the old SELECT go", (BOX, lambda t: t.replace("c
                                                      lambda t: "if (box_keys_unchorded(queued, cf)) chord.down = 0;" in t))
 pin("a Bank box switch forgets", (BOX, lambda t: t.replace("if (src->is_bank) rp_forget();", ""),
                                   lambda t: "if (src->is_bank) rp_forget();" in t))
+pin("a box switch is blind before the box is loaded", (BOX, lambda t: t.replace("else rp_open();   /* the load", ";   /* the load"),
+                                                     lambda t: "else rp_open();   /* the load and the decode are blind too */" in t))
+pin("a Bank box switch opens after the card read", (BOX, lambda t: t.replace("if (src->is_bank) rp_open();   /* after", "/* after"),
+                                                    lambda t: "if (src->is_bank) rp_open();   /* after the card read" in t))
 OWED = re.compile(r"rp_open\(\);\n      draw_left\(&g_box\[s_hover_cur\]\);")
 pin("the owed portrait is a blind window", (BOX, lambda t: OWED.sub("draw_left(&g_box[s_hover_cur]);", t),
                                             lambda t: bool(OWED.search(t))))

@@ -5286,7 +5286,9 @@ int pdna_box(BoxSource* src) {
   #define SWITCH_BOX(nbx) do { \
                                int nb__ = (nbx); \
                                if (src->is_bank) rp_forget(); /* its panels poll alone */ \
+                               else rp_open();   /* the load and the decode are blind too */ \
                                uint8_t* nr__ = src->records(nb__); \
+                               if (src->is_bank) rp_open();   /* after the card read and its panels */ \
                                if (!(src->is_bank && pdna_bank_box_unsaved(box))) { \
                                  box = nb__; recs = nr__; \
                                  perf_note("box.flip", nb__); /* P452 N8: counted at the switch site */ \
