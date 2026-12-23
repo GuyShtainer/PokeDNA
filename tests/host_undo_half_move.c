@@ -49,7 +49,7 @@ typedef unsigned short u16;
 #define PDNA_XFER_PARTYFULL_MAIL_L2 ""
 static uint8_t g_save[G3_SAVE_FILE_SIZE], g_pc[G3_PC_BYTES + 64], g_sb1[4 * 3968], g_sb2[3968], card[G3_SAVE_FILE_SIZE];
 static struct { bool valid; int slot; } g_vinfo; static ImgFlags g_img; static ImgRec g_rec; static bool g_frlg = false, g_have_pc = true, g_arena_held = false; static int g_game = PK_EMERALD;
-static PkMon g_party[6]; static int g_nparty, g_pc_last_box = 0, g_pickup_box = -1, g_pickup_slot = -1; static uint64_t g_xd_key; static uint8_t g_xd_chunk; static int16_t g_xd_idx; static bool g_xd_g3home;
+static PkMon g_party[6]; static int g_nparty, g_pc_last_box = 0, g_pickup_box = -1, g_pickup_slot = -1; static uint64_t g_xd_key; static uint8_t g_xd_chunk; static int16_t g_xd_idx; static bool g_xd_g3home, s_xd_landed;
 static struct { uint8_t rec[100]; int8_t idx, box, slot; bool valid; } s_dep;
 void log_line(const char* f, ...) { (void)f; } void rmbl_pause(void) {} void rmbl_resume(void) {}
 static void snd_deny(void) {} static void snd_ok(void) {} static void snd_save(void) {} static void snd_error(void) {} static void boxoam_suspend(void) {}
@@ -85,6 +85,7 @@ static int nchecks, bad;
 #define OK(c, ...) do { nchecks++; if (!(c)) { bad++; printf("FAIL %s (%s species): ", what, known ? "known" : "new"); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static int ob, os;                       /* the donor's PC home, when it starts in the PC */
+static int pc_full;                      /* seed_card: no free PC cell anywhere */
 typedef struct { uint8_t sb1[sizeof g_sb1], sb2[sizeof g_sb2], pc[G3_PC_BYTES]; } Image;
 static Image before, after;
 static void snap(Image* im) { memcpy(im->sb1, g_sb1, sizeof im->sb1); memcpy(im->sb2, g_sb2, sizeof im->sb2); memcpy(im->pc, g_pc, G3_PC_BYTES); }
@@ -108,6 +109,7 @@ static void seed_card(int where, int npty, int known) {
   if (where == PARTY) party_append(g_sb1, false, rec);
   if (where == DC) memcpy(g_sb1 + base, donor, 80);
   uint16_t nat = pk_national_no(m.species); pk_dex_set_seen(g_sb1, g_sb2, g_game, nat, known); pk_dex_set_owned(g_sb2, nat, known);
+  if (pc_full) for (int b = 0; b < 14; b++) for (int s = 0; s < 30; s++) if (g3_cell_writable(pk_box_slot(g_pc, b, s))) memset(pk_box_slot(g_pc, b, s), 0x33, 80);
   img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 0, 0, g_sb2); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 1, 4, g_sb1); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 5, 13, g_pc);
   imgf_clear(&g_img); memcpy(card, g_save, sizeof card); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc);
   card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter;
@@ -206,6 +208,12 @@ int main(void) {
     refused("refused: last party member to Day Care", known, ok);
     seed_card(DC, 6, known); dc_layout(&base, &st); keys[0] = KEY_A; key_at = 0; ok = dc_withdraw(base, st, g_sb1 + base, 0);
     refused("refused: Day Care -> full party", known, ok);
+    pc_full = 1;
+    seed_card(PARTY, 6, known); pick_slot = 5; { int b = -1, s = -1; ok = app_party_full_deposit_offer(&b, &s); }
+    refused("refused: deposit into a full PC", known, ok);
+    seed_card(DC, 4, known); dc_layout(&base, &st); keys[0] = KEY_DOWN; keys[1] = KEY_A; key_at = 0; ok = dc_withdraw(base, st, g_sb1 + base, 0);
+    refused("refused: Day Care -> full PC", known, ok);
+    pc_full = 0;
   }
   printf("undo half move: %d checks, %d failed\n", nchecks, bad);
   return bad != 0;
