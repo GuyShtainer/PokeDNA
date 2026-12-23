@@ -143,6 +143,11 @@ static u16 portrait_bg(int yy) {
   int t = yy - 14; if (t < 0) t = 0; if (t > 63) t = 63;
   return RGB15(16 - t * 6 / 63, 22 - t * 6 / 63, 30 - t * 4 / 63);
 }
+/* The same 64 colours as a ROM table: the animated redraw makes no call per row (B567 f2-2). */
+#define PBG(t)  RGB15(16 - (t) * 6 / 63, 22 - (t) * 6 / 63, 30 - (t) * 4 / 63)
+#define PBG8(t) PBG(t), PBG((t) + 1), PBG((t) + 2), PBG((t) + 3), PBG((t) + 4), PBG((t) + 5), PBG((t) + 6), PBG((t) + 7)
+static const u16 s_portrait_bg[64] = { PBG8(0), PBG8(8), PBG8(16), PBG8(24), PBG8(32), PBG8(40), PBG8(48), PBG8(56) };
+
 /* Whole-screen blue gradient (medium-dark so the light card text stays readable).
  *
  * Deliberately never paints (0,11)-(92,150): draw_left's own ui_panel() unconditionally
@@ -1080,7 +1085,8 @@ static const uint16_t* portrait_sprite(const PkMon* p, bool* is_icon, bool* is_e
  * float. wx/sy are the drawn width/height in px (64 = natural); dy floats the rest
  * pose. This is the procedural affine intro the real Gen-3 summary uses (the front
  * "frames" are transforms of one sprite, not a flipbook). */
-/* sine LUT scaled to +/-64 over a 16-step period */
+/* POSE-PURE BEGIN -- tests/host_b567_f2_pose_test.py compiles this block on the host.
+ * sine LUT scaled to +/-64 over a 16-step period */
 static const signed char SIN16[16] = { 0, 24, 45, 59, 64, 59, 45, 24, 0, -24, -45, -59, -64, -59, -45, -24 };
 static int isin(int i) { return SIN16[i & 15]; }
 
@@ -1105,6 +1111,43 @@ static void portrait_params(int fam, int t, int* wx, int* sy, int* dx, int* dy) 
     default:{ *dx = (isin(t * 2) * 8 * dk) >> 12; int s = (isin(t * 2 + 4) * 5 * dk) >> 12; *sy = 64 + s; } break; /* wobble (rotate approx) */
   }
 }
+
+/* B567 f2-3: how many columns/rows at each edge of the fetched picture are wholly transparent.
+ * The frame shows rows 14..77 and columns 12..79; a picture is 64 high with its foot at 78. */
+typedef struct { uint8_t l, r, t, b; } PortraitFree;
+
+static void portrait_free(const uint16_t* spr, int sw, int sh, PortraitFree* f) {
+  int x0 = sw, x1 = -1, y0 = sh, y1 = -1;
+  for (int y = 0; y < sh; y++)
+    for (int x = 0; x < sw; x++)
+      if (spr[y * sw + x] & 0x8000) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        y1 = y;
+      }
+  if (x1 < 0) { f->l = (uint8_t)sw; return; }       /* nothing opaque: nothing to hold */
+  f->l = (uint8_t)x0; f->r = (uint8_t)(sw - 1 - x1);
+  f->t = (uint8_t)y0; f->b = (uint8_t)(sh - 1 - y1);
+}
+
+/* Hold a pose inside the frame: no opaque part of the picture may leave it. */
+static void portrait_limit(const PortraitFree* f, int sw, int sh, int* wx, int* sy, int* dx, int* dy) {
+  if (f->l >= sw) return;
+  int ih = *sy * sh / 64;
+  if (*sy > 64 && 78 + *dy - ih + (f->t * ih + sh - 1) / sh < 14) { *sy = 64; ih = sh; }
+  /* first and one-past-last drawn rows that sample an opaque source row */
+  int a = (f->t * ih + sh - 1) / sh, b = ((sh - f->b) * ih + sh - 1) / sh;
+  if (b - a > 64) { *sy = 64; ih = sh; a = f->t; b = sh - f->b; }
+  if (*dy < ih - 64 - a) *dy = ih - 64 - a;
+  if (*dy > ih - b) *dy = ih - b;
+  int iw = *wx * sw / 64;
+  int c = (f->l * iw + sw - 1) / sw, d = ((sw - f->r) * iw + sw - 1) / sw;
+  if (d - c > 68) { *wx = 64; iw = sw; c = f->l; d = sw - f->r; }
+  if (*dx < iw / 2 - 34 - c) *dx = iw / 2 - 34 - c;
+  if (*dx > 34 + iw / 2 - d) *dx = 34 + iw / 2 - d;
+}
+/* POSE-PURE END */
 
 /* Redraw the portrait at pose (wx,sy,dy) iff it changed. Composes each scanline of
  * the sprite sub-frame interior (x 12..79, y 14..77) — panel background plus the
@@ -1131,6 +1174,10 @@ static void portrait_params(int fam, int t, int* wx, int* sy, int* dx, int* dy) 
  * same hardware finding this follows (2026-08-23 A/B, fd205bb): a per-vblank-or-faster
  * dma3_cpy is the proven risk, mechanism not pinned. */
 static u16 __attribute__((aligned(4))) s_pline[68];
+#ifdef PDNA_PORTRAIT_VCOUNT
+u16 EWRAM_BSS g_pvc[64];                 /* measurement build only: VCOUNT before each row's copy */
+int16_t EWRAM_BSS g_pvc_worst, g_pvc_last; u16 EWRAM_BSS g_pvc_n;
+#endif
 static void portrait_redraw(const PkMon* p, const uint16_t* spr, bool icon, bool era, int sw, int sh,
                             int wx, int sy, int dx, int dy, int* lastkey) {
   int key = (wx & 0xFF) | ((sy & 0xFF) << 8) | (((dx + 64) & 0xFF) << 16) | (((dy + 64) & 0xFF) << 24);
@@ -1164,32 +1211,56 @@ static void portrait_redraw(const PkMon* p, const uint16_t* spr, bool icon, bool
    * Deliberately NOT a fixed-point DDA: the expression below is character-for-character
    * the one that shipped, so the rendering cannot shift by a pixel at a rounding
    * boundary. Same pixels, ~60x fewer divisions. */
+  /* B567 f2-2: the row loop races the beam (row 14 is shown 82 lines after VBlank starts), so it
+   * does no division and no call per row but memcpy32: the column table is built once per pose,
+   * the source row steps by a remainder, and each picture pixel is one read. */
+  int ia = 0, ib = 0;                               /* picture columns, in line-buffer cells */
   int16_t sicol[68];
-  if (spr && iw > 0) {
-    for (int dx = 0; dx < 68; dx++) {
-      int x = 12 + dx;
-      int k = x - x0;
-      sicol[dx] = (int16_t)(icon ? k : (k * sw / iw));
-    }
+  if (spr) {
+    ia = x0 - 12; if (ia < 0) ia = 0;
+    ib = x0 + iw - 12; if (ib > 68) ib = 68;
+    if (ib < ia) ib = ia;
+    for (int i = ia; i < ib; i++) sicol[i] = (int16_t)((i + 12 - x0) * sw / iw);
+  }
+  int sj = 0, rem = 0, qstep = 0, rstep = 0;
+  if (spr) {
+    const int first = (top > 14) ? top : 14;
+    sj = (first - top) * sh / ih; rem = (first - top) * sh % ih;
+    qstep = sh / ih; rstep = sh % ih;
   }
   for (int yy = 14; yy <= 77; yy++) {
-    u16 bg = era ? 0x7FFF : portrait_bg(yy);    /* B567 f2-4 */
-    const uint16_t* srow = 0;
+    const u16 bg = era ? 0x7FFF : s_portrait_bg[yy - 14];    /* B567 f2-4 */
+    int i = 0;
     if (spr && yy >= top && yy < baseline) {
-      int sj = icon ? (yy - top) : ((yy - top) * sh / ih);
-      srow = spr + sj * sw;
-    }
-    for (int dx = 0; dx < 68; dx++) {
-      int x = 12 + dx; u16 c = bg;
-      if (srow && x >= x0 && x < x0 + iw) {
-        u16 px = srow[sicol[dx]];   /* icon: sw == 32, exactly the old expression */
-        if (px & 0x8000) c = (u16)(px & 0x7FFF);
-        else if (era) c = 0x7FFF;   /* #275: a GB picture's shade 0 is the white page, as in draw_left_ex */
+      const uint16_t* srow = spr + sj * sw;
+      for (; i < ia; i++) s_pline[i] = bg;
+      for (; i < ib; i++) {
+        const u16 px = srow[sicol[i]];
+        /* #275: a GB picture's shade 0 is the white page (bg is white when era). */
+        s_pline[i] = (px & 0x8000) ? (u16)(px & 0x7FFF) : bg;
       }
-      s_pline[dx] = c;
+      sj += qstep; rem += rstep;
+      if (rem >= ih) { rem -= ih; sj++; }
     }
+    for (; i < 68; i++) s_pline[i] = bg;
+#ifdef PDNA_PORTRAIT_VCOUNT
+    g_pvc[yy - 14] = REG_VCOUNT;
+#endif
     memcpy32(&vid_mem[yy * 240 + 12], s_pline, 68 * 2 / 4);
   }
+#ifdef PDNA_PORTRAIT_VCOUNT
+  /* per redraw: the worst row, in lines behind the beam (negative = ahead of it) */
+  { int worst = -999;
+    for (int r = 0; r < 64; r++) {
+      const int since = (g_pvc[r] >= 160) ? g_pvc[r] - 160 : g_pvc[r] + 68;   /* lines since VBlank began */
+      const int late = since - (68 + 14 + r);
+      if (late > worst) worst = late;
+    }
+    if (worst > g_pvc_worst) g_pvc_worst = (int16_t)worst;
+    g_pvc_n++;
+    g_pvc_last = (g_pvc[63] >= 160) ? g_pvc[63] - 160 : g_pvc[63] + 68;
+  }
+#endif
   if (p->isShiny) ui_text(70, 16, C_HOT, "*");
   /* The loop above repaints the WHOLE frame interior, which erases anything draw_left
    * put there — the shiny star (restored just above) and the provenance stamp. Redraw
@@ -1252,6 +1323,7 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
   const uint16_t* p_spr = 0;
   bool p_icon = false, p_era = false, p_spr_ok = false;
   int  p_sw = MON_FRONT_W, p_sh = MON_FRONT_H;
+  PortraitFree p_free = { 0, 0, 0, 0 };          /* B567 f2-3: found once when p_spr is fetched */
   key_repeat_mask(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
   /* g_back is file-static and survives between calls: a create opened after someone
    * flipped a previous mon to its back sprite would otherwise open on the back. */
@@ -1341,10 +1413,15 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
      * into mon_decomp either, so last iteration's pointer still addresses this mon's
      * pixels. Every path that CAN clobber the buffer clears p_spr_ok: render_card above,
      * and a picker/OSK (which ui_clear()s, so the next iteration repaints anyway). */
-    if (anim && !p_spr_ok) { p_spr = portrait_sprite(&cur, &p_icon, &p_era, &p_sw, &p_sh); p_spr_ok = true; }
+    if (anim && !p_spr_ok) {
+      p_spr = portrait_sprite(&cur, &p_icon, &p_era, &p_sw, &p_sh); p_spr_ok = true;
+      if (p_spr && !p_icon) portrait_free(p_spr, p_sw, p_sh, &p_free);
+    }
     if (!p_spr) anim = false;   /* no sprite: nothing to animate -- portrait_redraw's gradient repaint would erase draw_left's no-art text */
     if (anim) { int fam = mon_anim_family(cur.species), wx, sy, dx, dy;
-                              portrait_params(fam, anim_t, &wx, &sy, &dx, &dy); portrait_redraw(&cur, p_spr, p_icon, p_era, p_sw, p_sh, wx, sy, dx, dy, &lastkey); }  /* first paint -- memcpy32, see portrait_redraw's header comment */
+                              portrait_params(fam, anim_t, &wx, &sy, &dx, &dy);
+                              if (!p_icon) portrait_limit(&p_free, p_sw, p_sh, &wx, &sy, &dx, &dy);
+                              portrait_redraw(&cur, p_spr, p_icon, p_era, p_sw, p_sh, wx, sy, dx, dy, &lastkey); }  /* first paint -- memcpy32, see portrait_redraw's header comment */
 
     /* The card and the portrait are on screen; everything past here is the idle
      * portrait wiggle (pure CPU -- the sprite fetch is hoisted above on purpose) and
@@ -1353,7 +1430,9 @@ static int summary_run_inner(uint8_t* rec, bool is_party, bool can_edit, uint8_t
     u16 k, fresh;
     do { s_vsync();
          if (anim) { int fam = mon_anim_family(cur.species), wx, sy, dx, dy;
-                                   portrait_params(fam, ++anim_t, &wx, &sy, &dx, &dy); portrait_redraw(&cur, p_spr, p_icon, p_era, p_sw, p_sh, wx, sy, dx, dy, &lastkey); }  /* idle wiggle tick -- memcpy32 */
+                                   portrait_params(fam, ++anim_t, &wx, &sy, &dx, &dy);
+                                   if (!p_icon) portrait_limit(&p_free, p_sw, p_sh, &wx, &sy, &dx, &dy);
+                                   portrait_redraw(&cur, p_spr, p_icon, p_era, p_sw, p_sh, wx, sy, dx, dy, &lastkey); }  /* idle wiggle tick -- memcpy32 */
          fresh = key_hit(KEY_FULL);
          { u16 cf = (u16)fresh;                  /* #234 s3: SELECT acts on RELEASE (the portrait flip); never live for undo here: the card holds a staging copy of the mon */
            (void)chord_frame(&chord, (u16)key_curr_state(), (u16)fresh, false, &cf); fresh = cf; }
