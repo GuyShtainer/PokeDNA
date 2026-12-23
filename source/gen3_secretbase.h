@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "gen3_warp.h"      /* PkGame, G3Warp: the landing rule */
 
 /* Gen-3 Secret Bases (Ruby/Sapphire/Emerald only; FireRed/LeafGreen have none).
  * SaveBlock1 holds an array of 20 fixed 160-byte records: slot 0 is the player's
@@ -52,16 +53,57 @@ typedef struct {
   SbParty  party;
 } SbRecord;
 
-/* Parse every NON-EMPTY record at sb1+base_off into out[] (out sized >= SB_COUNT),
- * preserving the array slot index. Returns the count parsed. base_off comes from
- * gen3_secret_base_offset(); pass 0 (FR/LG) to get 0 back. */
-int sb_read_all(const uint8_t* sb1, uint32_t base_off, SbRecord* out);
+/* A record is EMPTY when its id is 0 (the game's own test); the species do not count.
+ * sb_list writes the slot numbers of the non-empty records into slots[] and returns
+ * how many; 0 when base_off is 0 (FR/LG). sb_parse decodes one record; false (and
+ * *out untouched) on an empty or impossible slot. */
+int  sb_list(const uint8_t* sb1, uint32_t base_off, uint8_t slots[SB_COUNT]);
+bool sb_parse(const uint8_t* sb1, uint32_t base_off, int slot, SbRecord* out);
+
+/* The lowest slot holding the same id as `slot`: the record the door opens. Equal to
+ * `slot` for the first one, and for an empty or impossible slot. */
+int  sb_first_slot(const uint8_t* sb1, uint32_t base_off, int slot);
 
 /* True if the 160-byte record at sb1+base_off+slot*160 is empty (no base). */
 bool sb_slot_empty(const uint8_t* sb1, uint32_t base_off, int slot);
 
-/* Zero the 160-byte record for `slot` (clears that base). The caller commits SB1. */
+/* Remove team member `idx` and close the gap (entries idx+1..5 move down, entry 5 is
+ * zeroed). False, with no byte changed, for an empty entry or when only one species is
+ * left (the owner of a base with no team fights with a nameless "?"). */
+bool sb_remove_mon(uint8_t* sb1, uint32_t base_off, int slot, int idx);
+
+/* "Registered" = other people's bases cannot push this one out at a record mix. Slots
+ * 1..19 only, at most SB_REG_MAX of them. Turning it on also sets the game's registry
+ * flag; turning it off leaves the flag. */
+#define SB_REG_MAX 10
+enum { SB_REG_OK, SB_REG_FULL, SB_REG_NO };
+int  sb_set_registered(uint8_t* sb1, uint32_t base_off, int slot, bool on);
+
+/* Clear one base the way the game does: zero the record, name = 7 x 0xFF. Slot 0 keeps
+ * its times-received count. The caller commits SB1. */
 void sb_clear(uint8_t* sb1, uint32_t base_off, int slot);
+
+/* Repair what PokeDNA 3.2.0 left after a Clear: every record with id 0 and a name of
+ * seven 0x00 gets 0xFF. Returns how many records were repaired. */
+int  sb_fix_names(uint8_t* sb1, uint32_t base_off);
+
+/* ---- where Continue must put the player after an edit ----------------------------------
+ * The game's Continue lays the saved window back over the map, so an edit around the
+ * player stays hidden unless the continue warp forces a clean load. L = the pending warp
+ * when one is armed, else the current location; "inside" = L is this base's room and the
+ * game's current-base variable names this slot. Call BEFORE the edit.
+ *   SB_EDITED: inside and nothing armed -> SB_LAND_SAME (*out = L), else NONE.
+ *   SB_GONE (cleared or moved away): inside -> the save's own way out when it is one of
+ *     the 13 entrance maps (SB_LAND_DOOR), else SB_LAND_STUCK; not inside, nothing armed,
+ *     standing on an entrance map -> SB_LAND_SAME; else NONE.
+ * An empty or impossible slot, or a game without bases, gives NONE. *out is written only
+ * for SAME and DOOR. */
+typedef enum { SB_GONE, SB_EDITED } SbWhat;
+typedef enum { SB_LAND_NONE, SB_LAND_SAME, SB_LAND_DOOR, SB_LAND_STUCK } SbLand;
+SbLand sb_landing(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, SbWhat what, G3Warp* out);
+
+/* The same "inside" test on its own; gives L's tile when true. */
+bool sb_me_in(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, int* x, int* y);
 
 /* One secret-base party mon — the REDUCED format the record actually stores. A secret
  * base does NOT keep IVs, nickname, OT, friendship, met data, or per-stat EVs: the game

@@ -8768,7 +8768,10 @@ static void pdna_daycare(void) {
 
 /* ===================== Secret Bases (#8) =============================== */
 
-static EWRAM_BSS SbRecord g_sb_recs[SB_COUNT];
+/* B566-S1 (F-i): one parsed record plus the list's slot numbers. A row is parsed when it is painted, and
+ * again when its base is opened; the 20 parsed records held ~2.9 KB of EWRAM for 8 visible rows. */
+static EWRAM_BSS SbRecord g_sb_rec;
+static EWRAM_BSS uint8_t  g_sb_slots[SB_COUNT];
 
 static int sb_party_maxlevel(const SbRecord* b) {
   int mx = 0;
@@ -9039,8 +9042,9 @@ static bool sb_detail(SbRecord* b, uint32_t off) {
  * BACKLOG #36 item 5: ui.h's contract wants max_cols*4+1 (33 for this 8-col call)
  * regardless of the source argument, so nm now sizes to the same 128 the browser's
  * real-filename buffers use instead of relying on trainerName's cap holding forever. */
-static void sb_list_row_paint(int idx, int i, bool sel) {
-  const SbRecord* b = &g_sb_recs[idx];
+static void sb_list_row_paint(uint32_t off, int idx, int i, bool sel) {
+  if (!sb_parse(g_sb1, off, g_sb_slots[idx], &g_sb_rec)) return;
+  const SbRecord* b = &g_sb_rec;
   int y = 18 + i * 15;
   ui_fill_rect(0, y - 2, UI_SCR_W, 13, UI_BG);
   if (sel) ui_panel(2, y - 2, 236, 13, UI_SEL, UI_TITLE);
@@ -9065,7 +9069,7 @@ static void __attribute__((noinline)) pdna_secretbase(void) {   /* review-zv F2:
   Gen3Version v = (g_game == PK_RS) ? G3_VER_RS : (g_game == PK_EMERALD) ? G3_VER_EMERALD : G3_VER_UNKNOWN;
   uint32_t off = gen3_secret_base_offset(v);
   if (off == 0) { msg_wait("SECRET BASES", UI_DIM, "FireRed/LeafGreen has no", "Secret Bases."); return; }
-  int n = sb_read_all(g_sb1, off, g_sb_recs);
+  int n = sb_list(g_sb1, off, g_sb_slots);
   if (n == 0) { msg_wait("SECRET BASES", UI_DIM, "None registered yet.", "Set one up or mix first."); return; }
 
   int sel = 0, top = 0;
@@ -9096,7 +9100,7 @@ static void __attribute__((noinline)) pdna_secretbase(void) {   /* review-zv F2:
       if (full || of != f || s != os) dirty |= 1u << i;
     }
     for (int i = 0; i < VIS && top + i < n; i++)
-      if (dirty & (1u << i)) sb_list_row_paint(top + i, i, top + i == sel);
+      if (dirty & (1u << i)) sb_list_row_paint(off, top + i, i, top + i == sel);
 
     pv_top = top; pv_sel = sel; pv_valid = true; pv_gen = ui_clear_gen();
 
@@ -9105,25 +9109,27 @@ static void __attribute__((noinline)) pdna_secretbase(void) {   /* review-zv F2:
     else if (k & KEY_UP)   { if (sel > 0) sel--; }
     else if (k & KEY_DOWN) { if (sel < n - 1) sel++; }
     else if (k & KEY_A) {                               /* view/scroll/edit the base's party + owner */
-      if (sb_detail(&g_sb_recs[sel], off)) {            /* edits live in g_sb1 (RAM) -- #234: staged, no prompt */
+      if (!sb_parse(g_sb1, off, g_sb_slots[sel], &g_sb_rec)) continue;
+      if (sb_detail(&g_sb_rec, off)) {            /* edits live in g_sb1 (RAM) -- #234: staged, no prompt */
         if (!app_hold_sb1("Secret base")) {
           msg_wait("NOT STAGED", UI_WARN, "Editing is off here.", 0);
           gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1);   /* restore SB1 from the image */
         }
-        n = sb_read_all(g_sb1, off, g_sb_recs);         /* re-parse */
+        n = sb_list(g_sb1, off, g_sb_slots);            /* re-list */
         if (n == 0) return;
         if (sel >= n) sel = n - 1;
       }
     }
     else if (k & KEY_SELECT) {                          /* clear a base (Omega-only, verified write) */
       if (!app_can_edit()) { snd_deny(); msg_wait("READ-ONLY", UI_WARN, app_readonly_why(), 0); continue; }
-      const SbRecord* b = &g_sb_recs[sel];
+      if (!sb_parse(g_sb1, off, g_sb_slots[sel], &g_sb_rec)) continue;
+      const SbRecord* b = &g_sb_rec;
       char l2[40]; siprintf(l2, "%s%s", b->trainerName[0] ? b->trainerName : "?", b->own ? "  (YOUR base)" : "'s base");
       if (app_confirm("Clear this Secret Base?", l2)) {
         sb_clear(g_sb1, off, b->slot);
         if (app_hold_sb1("Clear secret base")) {           /* #234: the warning above stays; the write waits for the exit save */
           snd_ok(); msg_wait("CLEARED", UI_OK, "Secret Base removed.", 0);
-          n = sb_read_all(g_sb1, off, g_sb_recs);       /* re-scan after the write */
+          n = sb_list(g_sb1, off, g_sb_slots);          /* re-scan after the write */
           if (n == 0) return;
           if (sel >= n) sel = n - 1;
         } else { msg_wait("CLEAR FAILED", UI_WARN, "Save not modified.", 0); }

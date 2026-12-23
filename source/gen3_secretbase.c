@@ -1,5 +1,6 @@
 #include "gen3_secretbase.h"
-#include "gen3_save.h"     /* gen3_decode_char (pure) */
+#include "gen3_save.h"     /* gen3_decode_char, gen3_secret_base_offset (pure) */
+#include "gen3_sbmap.h"    /* which room an id opens */
 
 #include <string.h>
 
@@ -20,6 +21,7 @@ static void wr32(uint8_t* p, uint32_t v) {
 #define O_RECV    0x0E
 #define O_ENTER   0x10
 #define O_DECOR   0x12
+#define O_NAME_LEN 7
 #define O_PARTY   0x34
 #define O_P_PERS  (O_PARTY + 0x00)   /* u32[6] */
 #define O_P_MOVE  (O_PARTY + 0x18)   /* u16[24] */
@@ -29,7 +31,7 @@ static void wr32(uint8_t* p, uint32_t v) {
 #define O_P_EV    (O_PARTY + 0x66)   /* u8[6]   -> record 0x9A */
 
 static bool rec_empty(const uint8_t* r) {
-  return r[O_ID] == 0 && rd16(r + O_P_SPEC) == 0;
+  return r[O_ID] == 0;
 }
 
 bool sb_slot_empty(const uint8_t* sb1, uint32_t base_off, int slot) {
@@ -64,20 +66,159 @@ static void parse_rec(const uint8_t* r, int slot, SbRecord* o) {
   }
 }
 
-int sb_read_all(const uint8_t* sb1, uint32_t base_off, SbRecord* out) {
-  if (base_off == 0) return 0;
+static bool slot_ok(uint32_t base_off, int slot) {
+  return base_off != 0 && slot >= 0 && slot < SB_COUNT;
+}
+static uint8_t* rec_at(uint8_t* sb1, uint32_t base_off, int slot) {
+  return sb1 + base_off + (uint32_t)slot * SB_RECORD;
+}
+static const uint8_t* rec_of(const uint8_t* sb1, uint32_t base_off, int slot) {
+  return sb1 + base_off + (uint32_t)slot * SB_RECORD;
+}
+
+int sb_list(const uint8_t* sb1, uint32_t base_off, uint8_t slots[SB_COUNT]) {
+  int n = 0;
+  for (int slot = 0; slot < SB_COUNT; slot++)
+    if (!sb_slot_empty(sb1, base_off, slot)) slots[n++] = (uint8_t)slot;
+  return n;
+}
+
+bool sb_parse(const uint8_t* sb1, uint32_t base_off, int slot, SbRecord* out) {
+  if (!out || sb_slot_empty(sb1, base_off, slot)) return false;
+  parse_rec(rec_of(sb1, base_off, slot), slot, out);
+  return true;
+}
+
+int sb_first_slot(const uint8_t* sb1, uint32_t base_off, int slot) {
+  if (sb_slot_empty(sb1, base_off, slot)) return slot;
+  uint8_t id = rec_of(sb1, base_off, slot)[O_ID];
+  for (int i = 0; i < slot; i++)
+    if (rec_of(sb1, base_off, i)[O_ID] == id) return i;
+  return slot;
+}
+
+/* Drop entry idx of a 6-entry array of `w`-byte entries: the later ones move down. */
+static void drop_entry(uint8_t* arr, int w, int idx) {
+  memmove(arr + idx * w, arr + (idx + 1) * w, (size_t)((SB_PARTY - 1 - idx) * w));
+  memset(arr + (SB_PARTY - 1) * w, 0, (size_t)w);
+}
+
+bool sb_remove_mon(uint8_t* sb1, uint32_t base_off, int slot, int idx) {
+  if (sb_slot_empty(sb1, base_off, slot) || idx < 0 || idx >= SB_PARTY) return false;
+  uint8_t* r = rec_at(sb1, base_off, slot);
+  int left = 0;
+  for (int i = 0; i < SB_PARTY; i++) if (rd16(r + O_P_SPEC + i * 2)) left++;
+  if (!rd16(r + O_P_SPEC + idx * 2) || left < 2) return false;
+  drop_entry(r + O_P_PERS, 4, idx);
+  drop_entry(r + O_P_MOVE, 8, idx);
+  drop_entry(r + O_P_SPEC, 2, idx);
+  drop_entry(r + O_P_ITEM, 2, idx);
+  drop_entry(r + O_P_LVL, 1, idx);
+  drop_entry(r + O_P_EV, 1, idx);
+  return true;
+}
+
+/* The game's "base registry on" flag, 0x10C: flags[] starts at SB1+0x1270 (Emerald)
+ * and +0x1220 (RS), so it is bit 4 of +0x1291 / +0x1241. */
+#define REG_FLAG_EM 0x1291u
+#define REG_FLAG_RS 0x1241u
+#define REG_FLAG_BIT 0x10u
+
+int sb_set_registered(uint8_t* sb1, uint32_t base_off, int slot, bool on) {
+  if (slot == 0 || sb_slot_empty(sb1, base_off, slot)) return SB_REG_NO;
+  uint8_t* r = rec_at(sb1, base_off, slot);
+  if (!on) { r[O_FLAGS] &= 0x3F; return SB_REG_OK; }
+  int kept = 0;
+  for (int i = 1; i < SB_COUNT; i++)
+    if (i != slot && !sb_slot_empty(sb1, base_off, i) && (rec_of(sb1, base_off, i)[O_FLAGS] >> 6)) kept++;
+  if (kept >= SB_REG_MAX) return SB_REG_FULL;
+  r[O_FLAGS] = (uint8_t)((r[O_FLAGS] & 0x3F) | 0x40);
+  sb1[base_off == gen3_secret_base_offset(G3_VER_EMERALD) ? REG_FLAG_EM : REG_FLAG_RS] |= REG_FLAG_BIT;
+  return SB_REG_OK;
+}
+
+void sb_clear(uint8_t* sb1, uint32_t base_off, int slot) {
+  if (!slot_ok(base_off, slot)) return;
+  uint8_t* r = rec_at(sb1, base_off, slot);
+  uint16_t recv = rd16(r + O_RECV);
+  memset(r, 0, SB_RECORD);
+  memset(r + O_NAME, 0xFF, O_NAME_LEN);
+  if (slot == 0) wr16(r + O_RECV, recv);
+}
+
+int sb_fix_names(uint8_t* sb1, uint32_t base_off) {
+  static const uint8_t zero[O_NAME_LEN] = { 0 };
   int n = 0;
   for (int slot = 0; slot < SB_COUNT; slot++) {
-    const uint8_t* r = sb1 + base_off + (uint32_t)slot * SB_RECORD;
-    if (rec_empty(r)) continue;
-    parse_rec(r, slot, &out[n++]);
+    if (!slot_ok(base_off, slot)) break;
+    uint8_t* r = rec_at(sb1, base_off, slot);
+    if (r[O_ID] == 0 && memcmp(r + O_NAME, zero, O_NAME_LEN) == 0) {
+      memset(r + O_NAME, 0xFF, O_NAME_LEN);
+      n++;
+    }
   }
   return n;
 }
 
-void sb_clear(uint8_t* sb1, uint32_t base_off, int slot) {
-  if (base_off == 0 || slot < 0 || slot >= SB_COUNT) return;
-  memset(sb1 + base_off + (uint32_t)slot * SB_RECORD, 0, SB_RECORD);
+/* The 13 maps of group 0 that hold secret-base entrances (measured, identical in R/S/E). */
+static bool entrance_map(uint8_t group, uint8_t num) {
+  static const uint8_t k_maps[13] = { 25, 26, 28, 29, 30, 31, 33, 34, 35, 36, 38, 40, 42 };
+  if (group != 0) return false;
+  for (int i = 0; i < 13; i++) if (k_maps[i] == num) return true;
+  return false;
+}
+
+/* VAR_CURRENT_SECRET_BASE (0x4054): the record slot of the base being visited. */
+#define VAR_CUR_EM 0x1444u
+#define VAR_CUR_RS 0x13E8u
+
+/* L = the armed warp, else the current location; true when L is inside this slot's base. */
+static bool landing_spot(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot,
+                         G3Warp* l, bool* armed) {
+  *armed = g3warp_get_pending(sb1, sb2, g, l);
+  if (!*armed) (void)g3warp_get_current(sb1, l);     /* cannot fail: both pointers checked */
+  uint32_t off = gen3_secret_base_offset(g == PK_EMERALD ? G3_VER_EMERALD : G3_VER_RS);
+  uint32_t var = (g == PK_EMERALD) ? VAR_CUR_EM : VAR_CUR_RS;
+  int room = sbmap_interior(rec_of(sb1, off, slot)[O_ID]);
+  return l->group == SB_INTERIOR_GROUP && room >= 0 && l->num == room && rd16(sb1 + var) == slot;
+}
+
+static bool landing_args_ok(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot) {
+  if (!sb1 || !sb2 || (g != PK_EMERALD && g != PK_RS)) return false;
+  return !sb_slot_empty(sb1, gen3_secret_base_offset(g == PK_EMERALD ? G3_VER_EMERALD : G3_VER_RS), slot);
+}
+
+SbLand sb_landing(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, SbWhat what, G3Warp* out) {
+  if (!out || !landing_args_ok(sb1, sb2, g, slot)) return SB_LAND_NONE;
+  G3Warp l = { 0 }; bool armed = false;
+  bool inside = landing_spot(sb1, sb2, g, slot, &l, &armed);
+  if (what == SB_EDITED) {
+    if (!inside || armed) return SB_LAND_NONE;
+    *out = l;
+    return SB_LAND_SAME;
+  }
+  if (inside) {                                        /* the way out stored on the way in */
+    const uint8_t* d = sb1 + G3W_DYNAMIC_OFF;
+    if (!entrance_map(d[0], d[1])) return SB_LAND_STUCK;
+    out->group = d[0];
+    out->num = d[1];
+    out->x = (int16_t)rd16(d + 4);
+    out->y = (int16_t)rd16(d + 6);
+    out->centre = (out->x < 0 || out->y < 0);
+    return SB_LAND_DOOR;
+  }
+  if (armed || !entrance_map(l.group, l.num)) return SB_LAND_NONE;
+  *out = l;
+  return SB_LAND_SAME;
+}
+
+bool sb_me_in(const uint8_t* sb1, const uint8_t* sb2, PkGame g, int slot, int* x, int* y) {
+  if (!x || !y || !landing_args_ok(sb1, sb2, g, slot)) return false;
+  G3Warp l = { 0 }; bool armed = false;
+  if (!landing_spot(sb1, sb2, g, slot, &l, &armed)) return false;
+  *x = l.x;
+  *y = l.y;
+  return true;
 }
 
 void sb_write_mon(uint8_t* sb1, uint32_t base_off, int slot, int idx, const SbPartyMon* m) {
