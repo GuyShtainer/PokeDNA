@@ -1557,6 +1557,14 @@ int main(void) {
   { char row[48]; snprintf(row, sizeof row, PDNA_XFER_FLUSHFAIL_L1_ONE, 1);
     chk("ptext_fit", 28, 184, pwidth(row), row); }
   PF(PDNA_XFER_FLUSHFAIL_L2_ONE, 28, 184);
+  /* B567-F3: the identity warning. Own-base panel: ui_ptext_fit 220 px; no-base: app_confirm. */
+  PF(PDNA_IDW_TITLE, 10, 220);
+  PF(PDNA_IDW_L1, 10, 220);
+  PF(PDNA_IDW_L2, 10, 220);
+  { char b[32]; snprintf(b, sizeof b, PDNA_IDW_ID_FMT, 65535u, 65535u); PF(b, 10, 220); }
+  { char b[32]; snprintf(b, sizeof b, PDNA_IDW_ID_FMT, 44444u, 44444u); PF(b, 10, 220); }
+  PF(PDNA_IDW_NOBASE_TITLE, 28, 184);
+  chkv("identity warning without a base fits app_confirm's 2 lines", wrap_lines(PDNA_IDW_NOBASE, 184), 2);
   PF(PDNA_BANKCOPY_TITLE, 28, 184);                 /* B567-F3: "no" at exit, the owed Bank deletion failed again */
   { char row[48]; snprintf(row, sizeof row, PDNA_BANKCOPY_L1, 64);
     chk("ptext_fit", 28, 184, pwidth(row), row);

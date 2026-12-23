@@ -25,6 +25,7 @@
 #include "pdna_app.h"
 #include "gen3_flags.h"   /* badge / frontier flag toggles */
 #include "gen3_stars.h"   /* star achievements (the card's tier)  */
+#include "gen3_secretbase.h" /* own base present: the identity warning */
 #include "card_bg.h"      /* real Emerald card front (weak NULLs) */
 #include "rumble.h"       /* io-suspend around the big bg DMA     */
 #include "perf.h"         /* BACKLOG #73: screen-enter span, this screen had none  */
@@ -494,20 +495,39 @@ static void card_rect(PkGame game, int f, int bsel, int* x, int* y, int* w, int*
 
 /* 2 px red selection frame on a field's rect edge (over the card art). */
 /* ---- identity edits and record mixing -------------------------------------
- * Record mixing does NOT match a secret base by the base's own id. It matches on the
- * owner's GENDER, the 4-byte trainer ID (public + secret) and the trainer NAME. Change
- * any of those and every cart that has already mixed with you keeps a base it can no
- * longer match to you: your base is stranded there under the old identity, and the copy
- * you mixed back stops tracking. Nothing in the save warns about it, so we do — ONCE per
- * visit, before the first such edit. After that the edits stay instant, which is how the
- * card page is meant to feel. */
+ * A friend's copy of your Secret Base is matched to you by GENDER, the 4-byte trainer ID and
+ * the trainer NAME (never by the base's own id). Changing one of them alone leaves the old
+ * record in your save, so the copy keeps updating; once you rebuild the base it carries the
+ * new owner and a registered copy stops updating, or a second copy appears. Without an own
+ * base, a new name or ID only makes the Pokemon you caught count as traded (sex is not part
+ * of that test). Warned ONCE per visit, before the first such edit that is let through. */
 static bool s_id_warned;
 
-static bool id_edit_ok(void) {
+static bool __attribute__((noinline)) id_base_warn(uint16_t tid, uint16_t sid) {
+  char line[32];
+  ui_clear();
+  ui_panel(4, 36, 232, 92, UI_PANEL, UI_WARN);
+  ui_ptext_fit(10, 44, 220, UI_WARN, PDNA_IDW_TITLE);
+  ui_ptext_fit(10, 62, 220, UI_TEXT, PDNA_IDW_L1);
+  ui_ptext_fit(10, 72, 220, UI_TEXT, PDNA_IDW_L2);
+  siprintf(line, PDNA_IDW_ID_FMT, (unsigned)tid, (unsigned)sid);
+  ui_ptext_fit(10, 85, 220, UI_TEXT, line);
+  ui_text(10, 102, UI_TEXT, "A = yes");
+  ui_text(10, 112, UI_DIM, "B = no");
+  return (s_wait(KEY_A | KEY_B) & KEY_A) != 0;
+}
+
+/* `sex` marks the edit that does not change who your Pokemon belong to. */
+static bool id_edit_ok(const uint8_t* sb1, PkGame game, uint16_t tid, uint16_t sid, bool sex) {
   if (s_id_warned) return true;
-  s_id_warned = true;
-  return app_confirm("Changes your MIXING identity",
-                     "Bases you already mixed get orphaned.");
+  uint32_t off = gen3_secret_base_offset(game == PK_EMERALD ? G3_VER_EMERALD
+                                         : game == PK_RS    ? G3_VER_RS : G3_VER_UNKNOWN);
+  bool yes;
+  if (off != 0 && !sb_slot_empty(sb1, off, 0)) yes = id_base_warn(tid, sid);
+  else if (sex) return true;           /* nothing true to warn about */
+  else yes = app_confirm(PDNA_IDW_NOBASE_TITLE, PDNA_IDW_NOBASE);
+  if (yes) s_id_warned = true;
+  return yes;
 }
 
 static void card_sel_frame(PkGame game, int f, int bsel) {
@@ -896,9 +916,9 @@ static void card_editor(uint8_t* sb1, uint8_t* sb2, PkGame game, bool edit,
     } else if (k & KEY_A) {                  /* edit in place (plain page's editors) */
       switch (sel) {
         case CARDF_NAME: { char b[8];
-                          if (id_edit_ok() && osk_input("TRAINER NAME", name, b, 8)) {
+                          if (id_edit_ok(sb1, game, *tid, *sid, false) && osk_input("TRAINER NAME", name, b, 8)) {
                           strcpy(name, b); pk_set_trainer_name(sb2, name); *d2 = true; } } break;
-        case CARDF_ID: if (!id_edit_ok()) break;
+        case CARDF_ID: if (!id_edit_ok(sb1, game, *tid, *sid, false)) break;
                        *tid = (uint16_t)num_entry("ID No", *tid, 65535);
                        *sid = (uint16_t)num_entry("SID", *sid, 65535);   /* SID rides the ID field */
                        pk_set_trainer_id(sb2, *tid, *sid); *d2 = true; break;
@@ -909,7 +929,7 @@ static void card_editor(uint8_t* sb1, uint8_t* sb2, PkGame game, bool edit,
                        pk_set_playtime(sb2, *ph, *pm, 0); *d2 = true; break;
         case CARDF_SEX:  /* instant flip — the card art + photo swap IS the
                           * feedback (and it stays RAM-only until B-save) */
-                       if (!id_edit_ok()) break;
+                       if (!id_edit_ok(sb1, game, *tid, *sid, true)) break;
                        *gender ^= 1; pk_set_gender(sb2, *gender); *d2 = true;
                        break;
         case CARDF_BADGES: {                 /* instant toggle of the badge under
@@ -1101,19 +1121,19 @@ void pdna_trainer(uint8_t* sb1, uint8_t* sb2, const Gen3SaveInfo* info, PkGame g
     else if (k & KEY_A) {
       switch (sel) {
         case TF_NAME: { char b[8];
-                        if (id_edit_ok() && osk_input("TRAINER NAME", name, b, 8)) {
+                        if (id_edit_ok(sb1, game, tid, sid, false) && osk_input("TRAINER NAME", name, b, 8)) {
                           strcpy(name, b); pk_set_trainer_name(sb2, name); d2 = true; } } break;
         case TF_SEX:   /* confirmed toggle: a single stray A here used to flip the
                         * live save's gender silently (male bag/card ever after). */
-                       if (id_edit_ok() &&
+                       if (id_edit_ok(sb1, game, tid, sid, true) &&
                            app_confirm("Change trainer SEX?",
                                        gender ? "Female -> Male" : "Male -> Female")) {
                          gender ^= 1; pk_set_gender(sb2, gender); d2 = true;
                        } break;
-        case TF_TID:   if (!id_edit_ok()) break;
+        case TF_TID:   if (!id_edit_ok(sb1, game, tid, sid, false)) break;
                        tid = (uint16_t)num_entry("ID No", tid, 65535);
                        pk_set_trainer_id(sb2, tid, sid); d2 = true; break;
-        case TF_SID:   if (!id_edit_ok()) break;
+        case TF_SID:   if (!id_edit_ok(sb1, game, tid, sid, false)) break;
                        sid = (uint16_t)num_entry("SID", sid, 65535);
                        pk_set_trainer_id(sb2, tid, sid); d2 = true; break;
         case TF_MONEY: money = num_entry("MONEY", money, 999999);

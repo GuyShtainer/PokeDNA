@@ -3205,6 +3205,15 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_P471_DECOR_CATS     { "Desk", "Chair", "Plant", "Ornament", "Mat", "Poster", "Doll", "Cushion" }
 
 /* ---- P472: Game Boy parity (plan-addendum-1.md) ---- */
+/* B567-F3: the warning before a name, sex, ID or SID edit (pdna_trainer.c id_edit_ok). With an own
+ * Secret Base: its own wider panel, x 10, 220 px per line. Without: app_confirm. */
+#define PDNA_IDW_TITLE "Your Secret Base may stop updating"
+#define PDNA_IDW_L1    "Friends who have it match it by name,"
+#define PDNA_IDW_L2    "sex and ID. To go back you need:"
+#define PDNA_IDW_ID_FMT "ID %05u  SID %05u"
+#define PDNA_IDW_NOBASE_TITLE "CHANGE IDENTITY?"
+#define PDNA_IDW_NOBASE "Pokemon you caught will count as traded until you change it back."
+
 /* Save-state warnings: app_confirm(title, l1), l1 wraps to 2 lines of 184 px at x 28 (T2, B1, B2). */
 #define PDNA_GBRISK_TITLE   "PLACE ANYWAY?"
 #define PDNA_GBRISK_SPAWN   "The game will start you at its own spawn, not here."
