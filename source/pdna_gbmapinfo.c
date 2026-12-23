@@ -28,7 +28,7 @@ static void __attribute__((noinline)) gbi_rows(const GbMapInfo* in) {
   ui_hline(0, 42, UI_SCR_W, UI_BORDER);
   ui_text(4, 46, UI_TITLE, PDNA_GBINFO_HERE);
   if (!in->ok) {
-    ui_text(4, 70, UI_WARN, in->err ? in->err : k_gbi_nomap);
+    ui_ptext_fit(4, 70, PDNA_GBINFO_ERR_MAXW, UI_WARN, in->err ? in->err : k_gbi_nomap);
     return;
   }
   if (in->gen == 2) siprintf(l, k_gbi_here2, (unsigned)in->group, (unsigned)in->num, (unsigned)in->x, (unsigned)in->y);
@@ -54,8 +54,10 @@ int gbmapinfo_page(const GbMapInfo* in) {
   gbi_rows(in);
   gbi_game(in);
   ui_hline(0, 140, UI_SCR_W, UI_BORDER);
-  ui_text(4, 144, UI_DIM, in->game ? PDNA_GBINFO_FOOT_GAME : PDNA_GBINFO_FOOT);
-  ui_text(4, 152, UI_DIM, in->lists ? PDNA_ML_INFO_FOOT : k_gbi_foot2);
+  /* B567: the footer names only the keys that do something on this page: no view and no lists without a readable map. */
+  if (in->ok)        ui_text(4, 144, UI_DIM, in->game ? PDNA_GBINFO_FOOT_GAME : PDNA_GBINFO_FOOT);
+  else if (in->game) ui_text(4, 144, UI_DIM, PDNA_GBINFO_FOOT_SEL);
+  ui_text(4, 152, UI_DIM, in->lists && in->ok ? PDNA_ML_INFO_FOOT : k_gbi_foot2);
 
   for (int i = 0; i < 0x7FFFFFF; i++) {   /* bounded: a human takes a key long before this */
     gbi_wait_vbl();

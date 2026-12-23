@@ -196,6 +196,53 @@ mutant("the stand-in is not dressed", "pdna_gbsummary.c", "em_preview(&ed2, out)
        "em_preview(&ed2, out); pk_resolve(out);", "f4-18 the summary says EGG, and Generation 1 has no gender")
 
 
+# ---- step 6: lists and menus ---------------------------------------------------------------------------------------
+@pin("f4-7 no view and no lists in the footer of a page without a map")
+def _(T):
+    t = strip_comments(T["pdna_gbmapinfo.c"])
+    return "if (in->ok)        ui_text(4, 144" in t and "in->lists && in->ok ? PDNA_ML_INFO_FOOT" in t
+
+
+@pin("f4-7 both generations say the ROM is missing")
+def _(T):
+    return all("out->err = PDNA_GBINFO_NO_ROM;" in strip_comments(T[f]) for f in ("pdna_gbmap.c", "pdna_gbmap2.c"))
+
+
+@pin("f4-8 both panels dim two steps and keep the glove off the text")
+def _(T):
+    ok = all("PDNA_A2_DIM_H, 2)" in T[f] and "gbglove_panel(h->wide);" in T[f] for f in ("pdna_gbmap.c", "pdna_gbmap2.c"))
+    g = body(T["gb_glove.c"], "gbglove_panel")
+    return ok and "x0 < PDNA_A2_DIM_W" in g and "wide ||" in g
+
+
+@pin("f4-10 the trainer frame stands outside the value, on both cards")
+def _(T):
+    return strip_comments(T["pdna_gbtrainer.c"]).count("px0--; py0--; px1++; py1++;") == 2
+
+
+@pin("f4-11 an editor row paints only its own 8 lines")
+def _(T):
+    r = strip_comments(body(T["pdna_gbedit.c"], "row_paint"))
+    return "ui_fill_rect(2, y, 236, 8," in r and "ui_panel" not in r and "y - 1" not in r
+
+
+@pin("f4-9 a cursor move in the bag menu repaints two rows")
+def _(T):
+    f = strip_comments(body(T["pdna_gbbag.c"], "gbbag_start_menu"))
+    return order(f, "gen != ui_clear_gen()", "else if (psel != csel)", "psel = csel;", "psel = -1;")
+
+
+mutant("the view key stays on a page without a map", "pdna_gbmapinfo.c", "if (in->ok)        ui_text(4, 144", "if (1)        ui_text(4, 144",
+       "f4-7 no view and no lists in the footer of a page without a map")
+mutant("one dim step again", "pdna_gbmap2.c", "PDNA_A2_DIM_H, 2)", "PDNA_A2_DIM_H, 1)", "f4-8 both panels dim two steps and keep the glove off the text")
+mutant("the frame back on the letters", "pdna_gbtrainer.c", "px0--; py0--; px1++; py1++;", "",
+       "f4-10 the trainer frame stands outside the value, on both cards")
+mutant("the framed bar back", "pdna_gbedit.c", "ui_fill_rect(2, y, 236, 8, sel ? UI_SEL : UI_BG);",
+       "ui_fill_rect(2, y - 1, 236, 9, UI_BG); if (sel) ui_panel(2, y - 1, 236, 9, UI_SEL, UI_TITLE);",
+       "f4-11 an editor row paints only its own 8 lines")
+mutant("the whole menu on every move", "pdna_gbbag.c", "if (psel < 0 || gen != ui_clear_gen()) {", "if (1) {", "f4-9 a cursor move in the bag menu repaints two rows")
+
+
 def results(T):
     return {name: bool(fn(T)) for name, fn in PINS}
 

@@ -55,6 +55,7 @@ typedef struct {
 } Gml;
 
 static void gml_progress(int done, int total, void* vp) {
+  if ((done & 15) && done != total) return;   /* B567: a line printed for every map flickers */
   (void)vp;
   char l[48];
   siprintf(l, PDNA_ML_PROGRESS_FMT, done, total);

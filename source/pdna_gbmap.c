@@ -1363,7 +1363,7 @@ static bool gb1p_ask(void* vc, const char* title, const char* const* lines, int 
 static void gb1p_erase(void* vc, int x, int y, int w, int hh) {
   (void)x; (void)y; (void)w; (void)hh;             /* Gen 3 only ever asks for the whole screen */
   Gb1Pnl* h = gb1p_host(vc);
-  gbglove_dialog_end();                           /* B541: a dialog hid the glove: it returns with the panel's repaint */
+  gbglove_panel(h->wide);                        /* B541: a dialog hid the glove; B567: it also stays off the panel's text */
   if (gbmaplist1_take_flipped(vc)) gbmk_build(h->s, h->st, h->mk);
   h->st->hud_a[0] = 0; h->st->hud_b[0] = 0;       /* the view's cell lines sit under the panel's own text: the panel shows none (the view re-syncs them on return) */
   gbmap_paint(h->gs, h->st, h->maptiles);
@@ -1373,7 +1373,7 @@ static void gb1p_erase(void* vc, int x, int y, int w, int hh) {
   if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);   /* the chooser: the whole screen darker */
   else {
     /* B509-L3 A2: the panel is the 128x144 left block (16 cells x 18 lines) plus the legend strip under it; the map stays visible beside it. */
-    gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);
+    gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 2);
     ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the shell's A/B/SEL/START key labels sit left of the map: the panel's text must not land on them */
     ui_fill_rect(0, 0, 240, 16, RGB15(1, 2, 4));             /* B509-F1: the header strip solid: the view's name bar must not show under "WHOLE GAME" */
     ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));   /* the legend strip: solid, the view's own hint line must not ghost through it */
@@ -1866,6 +1866,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   bool rom_ok = false;
   GbmapRom rom; uint32_t romsz = 0;
   int cls = gbmap_rom_open(&rom, s, &romsz);
+  if (cls == GB1RC_NONE) out->err = PDNA_GBINFO_NO_ROM;   /* B567: no ROM for this save */
   if (cls != GB1RC_NONE) {
     if (cls != GB1RC_WRONG) rom_ok = rgm1_open(&g, gbmap_rom_read, &rom, romsz, scratch, ROM_GBMAP_SCRATCH_MIN);
     else out->err = PDNA_GBMAP1_INFO_WRONG;

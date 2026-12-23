@@ -53,11 +53,10 @@ typedef struct {
   bool      valid;
 } Paint;
 
-static void row_paint(const GbEditMon* e, int f, int i, bool sel, bool erase_top) {
+static void row_paint(const GbEditMon* e, int f, int i, bool sel) {
   int y = ROW_Y0 + i * 8;
-  int y0 = erase_top ? y - 1 : y;
-  ui_fill_rect(2, y0, 236, y + UI_ROW_H - y0, UI_BG);
-  if (sel) ui_panel(2, y - 1, 236, 9, UI_SEL, UI_TITLE);
+  /* B567: a row owns exactly its own 8 lines, fill and bar both (a framed bar ran through the letters). */
+  ui_fill_rect(2, y, 236, 8, sel ? UI_SEL : UI_BG);
   ui_text(PDNA_EDIT_LBL_X, y, sel ? UI_SELTEXT : UI_DIM, gbe_label_of(e, f));
   char val[GBE_VALUE_MAX], vt[PDNA_EDIT_VAL_COLS * 4 + 1];
   gbe_value(e, f, val, sizeof val);
@@ -98,18 +97,8 @@ static void render(const GbEditMon* e, const uint8_t* rows, int nrows, int sel, 
     gbe_value(&pv->mon, rows[r], b, sizeof b);
     if (strcmp(a, b) != 0) dirty |= 1u << i;
   }
-  /* The 9 px selection panel reaches one scanline into the row above (pdna_edit.c
-   * explains why both rows of each cursor position move as one unit). */
-  for (int p = 0; p < 2; p++) {
-    int r = p ? pv->sel - pv->top : sel - top;
-    if (r <= 0 || r >= VIS_ROWS) continue;
-    if (dirty & ((1u << r) | (1u << (r - 1)))) dirty |= (1u << r) | (1u << (r - 1));
-  }
-  for (int i = 0; i < VIS_ROWS && top + i < nrows; i++) {
-    if (!(dirty & (1u << i))) continue;
-    bool etop = (i == 0) || (dirty & (1u << (i - 1))) != 0;
-    row_paint(e, rows[top + i], i, top + i == sel, etop);
-  }
+  for (int i = 0; i < VIS_ROWS && top + i < nrows; i++)
+    if (dirty & (1u << i)) row_paint(e, rows[top + i], i, top + i == sel);
 
   pv->mon = *e;
   pv->top = top;

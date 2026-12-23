@@ -671,6 +671,7 @@ static bool pdna_gbtrainer_gen1_card(GbTrainer* t, bool can_edit) {
     g1card_sel_rect(sel, &cx, &cy, &cw, &ch);
     int px0, py0, px1, py1;
     gbscr_cell_rect(cx, cy, cw, ch, &px0, &py0, &px1, &py1);
+    px0--; py0--; px1++; py1++;   /* B567: 1 px outside the value, never through its letters; mark_all_dirty erases it */
     m3_frame(px0, py0, px1, py1, GBCARD_CSEL);
 
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B | KEY_SELECT | KEY_START);
@@ -1032,6 +1033,7 @@ static bool pdna_gbtrainer_gen2_card(GbTrainer* t, bool can_edit, bool female) {
     g2card_sel_rect(page, sel, &cx, &cy, &cw, &ch);
     int px0, py0, px1, py1;
     gbscr_cell_rect(cx, cy, cw, ch, &px0, &py0, &px1, &py1);
+    px0--; py0--; px1++; py1++;   /* B567: 1 px outside the value, never through its letters; mark_all_dirty erases it */
     m3_frame(px0, py0, px1, py1, GBCARD_CSEL);
 
     u16 k = 0;

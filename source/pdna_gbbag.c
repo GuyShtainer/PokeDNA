@@ -89,7 +89,7 @@ static void gbbag_row_paint(const GbBag* bag, GbBagPocket pocket, int row, int y
   else     ui_fill_rect(2, y - 1, 236, 9, UI_BG);
   ui_text(6, y, sel ? UI_SELTEXT : UI_TEXT, lbl);
   char valp[24]; siprintf(valp, "%-8s", val);
-  ui_text(6 + 12 * 8, y, sel ? UI_SELTEXT : UI_TEXT, valp);
+  ui_text(6 + 13 * 8, y, sel ? UI_SELTEXT : UI_TEXT, valp);
 }
 
 /* Returns true only when the caller should offer a commit prompt (B, matching
@@ -371,6 +371,13 @@ static void gbbag_clamp_scroll(int total, int* sel, int* top) {
   if (*top < 0) *top = 0;
 }
 
+static void gbbag_menu_row(const char* text, int i, bool sel) {
+  int y = 14 + i * 9;
+  if (sel) ui_panel(2, y - 1, 236, 9, UI_SEL, UI_TITLE);
+  else     ui_fill_rect(2, y - 1, 236, 9, UI_BG);
+  ui_text(6, y, sel ? UI_SELTEXT : UI_TEXT, text);
+}
+
 /* START menu: ADD ITEM / REMOVE / SWAP / TOSS (TOSS == REMOVE, brief's own
  * wording). No item-name table (see pdna_gbbag.h), so ADD ITEM asks for a raw
  * id 1..gbb_max_item_id() via num_entry -- the same honest "ITEM #n" posture
@@ -388,21 +395,27 @@ __attribute__((noinline))
 static bool gbbag_start_menu(GbBag* bag, GbBagPocket pocket, int* sel, int* top,
                              int* swap_src_out) {
   static const char* const kOpts[4] = { "ADD ITEM", "REMOVE", "SWAP", "CANCEL" };
-  int csel = 0;
+  int csel = 0, psel = -1;              /* psel -1 = paint the whole menu */
+  uint32_t gen = 0;
   for (;;) {
-    ui_clear();
-    ui_text(4, 2, UI_TITLE, "ITEM MENU");
-    ui_hline(0, 11, UI_SCR_W, UI_BORDER);
-    for (int i = 0; i < 4; i++) {
-      if (i == csel) ui_panel(2, 14 + i * 9 - 1, 236, 9, UI_SEL, UI_TITLE);
-      ui_text(6, 14 + i * 9, i == csel ? UI_SELTEXT : UI_TEXT, kOpts[i]);
+    if (psel < 0 || gen != ui_clear_gen()) {
+      ui_clear();
+      ui_text(4, 2, UI_TITLE, "ITEM MENU");
+      ui_hline(0, 11, UI_SCR_W, UI_BORDER);
+      for (int i = 0; i < 4; i++) gbbag_menu_row(kOpts[i], i, i == csel);
+      trainer_key_legend(PDNA_GBBAG_MENU_FOOT);
+      gen = ui_clear_gen();
+    } else if (psel != csel) {          /* B567: a cursor move repaints its two rows; the legend stays */
+      gbbag_menu_row(kOpts[psel], psel, false);
+      gbbag_menu_row(kOpts[csel], csel, true);
     }
-    trainer_key_legend("A choose  U/D  B cancel");
+    psel = csel;
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
     if (k & KEY_B) return false;
     if (k & KEY_UP)   csel = (csel > 0) ? csel - 1 : 3;
     if (k & KEY_DOWN) csel = (csel + 1) % 4;
     if (!(k & KEY_A)) continue;
+    psel = -1;                          /* whatever A opens may draw over the menu */
 
     const GbBagList* l = &bag->pockets[pocket];
     if (csel == 3) return false;

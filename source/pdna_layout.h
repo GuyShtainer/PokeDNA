@@ -1222,6 +1222,8 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_PICKBOX_FOOT   "A pick  B cancel"
 #define PDNA_GBEDIT_PICKBOX_Y0     20    /* first row's y, below the y=13 title rule */
 #define PDNA_GBEDIT_PICKBOX_ROW_H  10
+#define PDNA_GBEDIT_PICKBOX_CNT_X  216   /* right edge of the n/cap column (sys8) */
+#define PDNA_GBEDIT_PICKBOX_ARROW_X 224  /* "^" / "v" on the first / last row when there are more */
 #define PDNA_GBEDIT_PICKBOX_ROWS   12    /* visible rows; last row's ink ends at y=137,
                                            * clear of the y=147 footer rule           */
 /* Shown (via the shared msg_wait, 184px proportional clamp) instead of the picker when
@@ -3240,7 +3242,11 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_GBINFO_GAME_FMT    "Game: %s"
 #define PDNA_GBINFO_GAME_UNSET  "Game: not set (view only)"
 #define PDNA_GBINFO_GAME_BUILTIN "Game: same as built-in ROM"
-#define PDNA_GBINFO_FOOT_GAME   "A view map  SEL game"
+#define PDNA_GBINFO_FOOT_GAME   "A view map  SELECT game"
+#define PDNA_GBINFO_FOOT_SEL    "SELECT game"                     /* the page cannot read a map: the game choice still works */
+#define PDNA_GBBAG_MENU_FOOT    "A choose  U/D row  B cancel"
+#define PDNA_GBINFO_NO_ROM      "Add the game's ROM to see its map."
+#define PDNA_GBINFO_ERR_MAXW    232
 #define PDNA_GBMAP1_RO_UNSET_WHY "View only: set the game with SEL."
 /* B548-C: the RELATED FLAGS dialog (Gen-1 story trainer flip). Each line <= PDNA_ML_DLG_COLS (28) glyphs, drawn at 208 px. */
 #define PDNA_ML_DLG_REL_T       "RELATED FLAGS"

@@ -1365,7 +1365,7 @@ static bool gb2p_ask(void* vc, const char* title, const char* const* lines, int 
 static void gb2p_erase(void* vc, int x, int y, int w, int hh) {
   (void)x; (void)y; (void)w; (void)hh;             /* Gen 3 only ever asks for the whole screen */
   Gb2Pnl* h = gb2p_host(vc);
-  gbglove_dialog_end();                           /* B541: a dialog hid the glove: it returns with the panel's repaint */
+  gbglove_panel(h->wide);                        /* B541: a dialog hid the glove; B567: it also stays off the panel's text */
   if (gbmaplist_take_flipped(vc)) gbmk2_build(h->s, h->game, h->st, h->mk);
   h->st->hud_a[0] = 0; h->st->hud_b[0] = 0;       /* the view's cell lines sit under the panel's own text: the panel shows none (the view re-syncs them on return) */
   gbmap2_paint(h->gs, h->st, h->meta, h->st->ts.meta_len);
@@ -1374,7 +1374,7 @@ static void gb2p_erase(void* vc, int x, int y, int w, int hh) {
   gbmap2_overlay(h->st, h->mk, h->group, h->number, h->pbx, h->pby, *h->cbx, *h->cby, false);
   if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);
   else {   /* B509-F1: the A2 shape, as gb1p_erase: block dim, key-label column, header strip and legend strip solid */
-    gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 1);
+    gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 2);
     ui_fill_rect(0, 0, 36, PDNA_A2_DIM_H, RGB15(1, 2, 4));
     ui_fill_rect(0, 0, 240, 16, RGB15(1, 2, 4));
     ui_fill_rect(0, PDNA_A2_DIM_H, 240, 160 - PDNA_A2_DIM_H, RGB15(1, 2, 4));
@@ -1879,7 +1879,7 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
     out->rom[i] = 0;
   }
   if (title_ok) located = gbmap2_open_cached(&g, cache, gbmap2_rom_read, &rom, romsz, scratch);
-  if (!opened)        out->err = "Could not open the ROM.";
+  if (!opened)        out->err = PDNA_GBINFO_NO_ROM;   /* B567: no ROM for this save */
   else if (!title_ok) out->err = PDNA_GBMAP2_WRONG_GAME;
   else if (!located)  out->err = "This ROM could not be read.";
   out->lists = located;   /* P472-M1 part B: START opens the map lists once the ROM is located */

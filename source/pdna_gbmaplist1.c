@@ -88,6 +88,7 @@ static bool g1l_xm_any(const uint8_t* m) {
 static void g1l_xm_clear(uint8_t* m) { memset(m, 0, G1L_XMASK_BYTES); }
 
 static void g1l_progress(int done, int total, void* vp) {
+  if ((done & 15) && done != total) return;   /* B567: a line printed for every map flickers */
   (void)vp;
   char l[48];
   siprintf(l, PDNA_ML_PROGRESS_FMT, done, total);

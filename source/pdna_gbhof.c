@@ -807,8 +807,8 @@ static void hof_card_paint_list(GbScreen* gs, uint8_t gen, const GbSession* s,
  * A1 GEN-2 ONLY: each row's left 2 cells (16x16 px at 1:1) show the ROM's
  * OWN menu icon (pdna_origin_art_icon(), the SAME chain the dex grid's cell
  * art and the box grid's era art already share -- BACKLOG #124) -- text
- * starts at x=3 instead of x=1 to leave room, so HOF_CARD_TEXT_X below feeds
- * hof_card_text_fit() a tighter (16-col) budget on Gen 2 than Gen 1's 18.
+ * starts at column 4 instead of 1 to leave room, so HOF_CARD_TEXT_X below feeds
+ * hof_card_text_fit() a tighter (15-column) budget on Gen 2 than Gen 1's 18.
  * GEN 1 stays text-only: gb_art_fetch's Gen-1 pic decode has no per-species
  * cache at all yet (unlike Gen 2's icon fetch, which IS memoised one entry
  * deep, see fetch_pic_ex()'s own s_memo_* -- still only one entry, which is
@@ -844,7 +844,7 @@ static void hof_card_paint_detail(GbScreen* gs, uint8_t gen, const GbHofTeam* t,
     /* A4: the shiny mark lives on the SAME row as the species/level whenever
      * there is room (species+Lv+" (S)" fits, e.g. any species <= 6 chars at
      * any level); a 10-char worst-case species at Lv100 does not (10+1+2+3+
-     * 4=20 > this row's 16-col budget at tx=3) -- rather than silently drop
+     * 4=20 > this row's 15-column budget at column 4) -- rather than silently drop
      * the mark, it falls back to the nickname row (y+1) instead, appended
      * after a real nickname if one is already there and room allows, or
      * alone if there is no nickname. This is the SAME row a shiny mon with a

@@ -1814,17 +1814,21 @@ static int gb_pick_box(const Gb12Mount* m, int exclude, const char* title, bool 
     if (shown > PDNA_GBEDIT_PICKBOX_ROWS) shown = PDNA_GBEDIT_PICKBOX_ROWS;
     for (int i = 0; i < shown; i++) {
       int b = top + i;
-      char nm[12], row[24];
+      char nm[12], num[16];
       pdna_gen12_box_name(m, b, nm);
       /* BACKLOG #187/#193, F3: "NAME  n/cap" -- cnt[b] < 0 means the count could not
        * be read (an otherwise-writable box whose list came back malformed); shown as
        * "?/cap" rather than a wrong number. */
-      if (cnt[b] >= 0) siprintf(row, "%s  %d/%d", nm, cnt[b], cap[b] > 0 ? cap[b] : 0);
-      else             siprintf(row, "%s  ?/%d", nm, cap[b] > 0 ? cap[b] : 0);
+      if (cnt[b] >= 0) siprintf(num, "%d/%d", cnt[b], cap[b] > 0 ? cap[b] : 0);
+      else             siprintf(num, "?/%d", cap[b] > 0 ? cap[b] : 0);
       int y = PDNA_GBEDIT_PICKBOX_Y0 + i * PDNA_GBEDIT_PICKBOX_ROW_H;
       bool sh = (b == sel);
       if (sh) ui_panel(2, y - 1, UI_SCR_W - 4, PDNA_GBEDIT_PICKBOX_ROW_H, UI_SEL, UI_TITLE);
-      ui_text(4, y, skip[b] ? UI_DIM : (sh ? UI_SELTEXT : UI_TEXT), row);
+      u16 ink = skip[b] ? UI_DIM : (sh ? UI_SELTEXT : UI_TEXT);
+      ui_text(4, y, ink, nm);
+      ui_text(PDNA_GBEDIT_PICKBOX_CNT_X - 8 * (int)strlen(num), y, ink, num);   /* counts share one right edge */
+      if (i == 0 && top > 0)              ui_text(PDNA_GBEDIT_PICKBOX_ARROW_X, y, ink, "^");
+      if (i == shown - 1 && top + shown < n) ui_text(PDNA_GBEDIT_PICKBOX_ARROW_X, y, ink, "v");
     }
     ui_hline(0, 147, UI_SCR_W, UI_BORDER);
     ui_text(4, 150, UI_DIM, PDNA_GBEDIT_PICKBOX_FOOT);

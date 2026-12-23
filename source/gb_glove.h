@@ -16,6 +16,9 @@ void gbglove_hide(void);
  * where it stood; gbglove_dialog_end re-places it there (the panel's next erase calls it). No-op when it was not shown. */
 void gbglove_dialog_hide(void);
 void gbglove_dialog_end(void);
+/* B567: the map-list panel was repainted. The glove is put back where it stood unless its 32x32 rectangle touches the panel
+ * (or `wide`, the chooser that covers the whole screen): then it stays hidden until a later repaint or place. */
+void gbglove_panel(int wide);
 /* Hide and clear DCNT_OBJ. Call on every exit of the map. */
 void gbglove_off(void);
 

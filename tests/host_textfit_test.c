@@ -3674,6 +3674,10 @@ int main(void) {
   PF(PDNA_GB1GAME_VIEW_L1, 28, 184);  PF(PDNA_GB1GAME_VIEW_L2, 28, 184);
   PF(PDNA_GBMAP1_RO_UNSET_WHY, 28, 184);
   T(PDNA_GBINFO_GAME_UNSET, 4);  T(PDNA_GBINFO_GAME_BUILTIN, 4);  T(PDNA_GBINFO_FOOT_GAME, 4);  T(PDNA_GBMAP1_RO_NOTE, 4);
+  /* B567 step 6: the info page without a ROM, the bag menu's legend, the MOVE TO columns */
+  PF(PDNA_GBINFO_NO_ROM, 4, PDNA_GBINFO_ERR_MAXW);  T(PDNA_GBINFO_FOOT_SEL, 4);  T(PDNA_GBBAG_MENU_FOOT, 4);
+  chkv("B567 MOVE TO: an 11-glyph name clears a 5-glyph count", 4 + 8 * 11 < PDNA_GBEDIT_PICKBOX_CNT_X - 8 * 5, 1);
+  chkv("B567 MOVE TO: the arrow is past the counts and inside the bar", PDNA_GBEDIT_PICKBOX_ARROW_X >= PDNA_GBEDIT_PICKBOX_CNT_X && PDNA_GBEDIT_PICKBOX_ARROW_X + 8 <= UI_SCR_W - 2, 1);
   chkv("B542b info rows <= 29 glyphs", (int)strlen(PDNA_GBINFO_GAME_UNSET) <= 29 && (int)strlen(PDNA_GBINFO_GAME_BUILTIN) <= 29 && (int)strlen(PDNA_GBMAP1_RO_NOTE) <= 29, 1);
   printf("\n== B548-C: RELATED FLAGS dialog words at 208 px, <= 28 glyphs ==\n");
   {

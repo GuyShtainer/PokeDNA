@@ -4,6 +4,7 @@
 #include <tonc.h>
 #include "gb_glove.h"
 #include "box_oam.h"
+#include "pdna_layout.h"   /* PDNA_A2_DIM_W/H */
 
 #define GG_TID      512   /* first OBJ tile that exists in Mode 3 */
 #define GG_BANK_WH  13
@@ -54,6 +55,16 @@ void gbglove_dialog_hide(void) {
 void gbglove_dialog_end(void) {
   if (!s_gg_dlg) return;
   gbglove_place(s_gg_dx, s_gg_dy, s_gg_do);
+}
+
+void gbglove_panel(int wide) {
+  if (!s_gg_shown && !s_gg_dlg) return;
+  const int x0 = s_gg_dx - BOXOAM_GLOVE_TIP_X, y0 = s_gg_dy - BOXOAM_GLOVE_TIP_Y;
+  if (wide || x0 < PDNA_A2_DIM_W || y0 < 16 || y0 + 32 > PDNA_A2_DIM_H) {
+    if (s_gg_shown) { gbglove_hide(); s_gg_dlg = 1; }
+  } else {
+    gbglove_dialog_end();
+  }
 }
 
 void gbglove_off(void) {
