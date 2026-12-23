@@ -70,10 +70,12 @@ def _(T):
     return len(re.findall(r"gb_session_core\(m, vw_ok \? &vw->s : 0\);\s*if \(m->nblocked \|\| m->nunreadable\) gb_report_page\(m\);", t)) == 2
 
 
-@pin("f4-6 the flush says whether it discarded")
+@pin("f4-6 the flush: one answer, one action, true = not on the card")
 def _(T):
-    fo = strip_comments(body(T["pdna_gen12.c"], "gb_flush_on_exit"))
-    return order(fo, 'gb_persist("exit")', "return false;", "gb_discard_staged();", "return true;") and '"Save the changes?"' in fo
+    fo = strip_comments(body(T["pdna_gen12.c"], "gb_flush_on_exit")).strip().rstrip("}")
+    return re.search(r'if \(!app_gb_dirty\(\)\) return false;\s*if \(app_confirm\("Save changes\?", "Save the changes\?"\)\) \{\s*'
+                     r'const bool ok = gb_persist\("exit"\);\s*app_gb_rest\(\);\s*return !ok;\s*\}\s*'
+                     r'gb_discard_staged\(\);\s*return true;\s*$', fo) is not None
 
 
 @pin("f4-21 SAVED only for a verified write on leaving; the safety copy says so")
@@ -84,6 +86,13 @@ def _(T):
                       "s_busy(PDNA_GBEDIT_BUSY_WRITING);", "sf_put_in_place"))
 
 
+mutant("yes writes twice", "pdna_gen12.c", 'const bool ok = gb_persist("exit");',
+       '(void)gb_persist("exit");\n    const bool ok = gb_persist("exit");', "f4-6 the flush: one answer, one action, true = not on the card")
+mutant("answers swapped", "pdna_gen12.c", 'if (app_confirm("Save changes?", "Save the changes?")) {',
+       'if (!app_confirm("Save changes?", "Save the changes?")) {', "f4-6 the flush: one answer, one action, true = not on the card")
+mutant("saves whatever the answer", "pdna_gen12.c", 'if (app_confirm("Save changes?", "Save the changes?")) {',
+       'if (app_confirm("Save changes?", "Save the changes?") || 1) {', "f4-6 the flush: one answer, one action, true = not on the card")
+mutant("report after a failed save", "pdna_gen12.c", "    return !ok;\n", "    return false;\n", "f4-6 the flush: one answer, one action, true = not on the card")
 mutant("report before the question", "pdna_gen12.c",
        "  pdna_gen12_source(0);                      /* unmount: no dangling arena pointers */\n",
        "  pdna_gen12_source(0);\n  if (m->nblocked || m->nunreadable) gb_report_page(m);\n",

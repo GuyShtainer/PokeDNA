@@ -1119,14 +1119,16 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_BUSY_SAVING    "Saving - do not power off"     /* s_busy's own line */
 #define PDNA_GBEDIT_BUSY_BACKUP    "Backing up original..."
 #define PDNA_GBEDIT_BUSY_WRITING   "Writing + verifying..."
-#define PDNA_GBEDIT_BUSY_SAFETY    "Making a safety copy..."       /* f4-21: before the backup, nothing is written to the save yet */
+#define PDNA_GBEDIT_BUSY_SAFETY    "Making a safety copy..."       /* f4-21: the step before the backup; it may first repair a torn save */
 /* f4-21: after a good save on leaving a Game Boy save; the words of the Gen 3 message (pdna_main.c app_save_finalize). */
 #define PDNA_GBHOF_G2_TEXT_X       4    /* f4-3: Gold/Crystal Hall of Fame detail text; the icon holds columns 1..2 */
 #define PDNA_GB_LOADING            "Loading..."                  /* f4-1: before a map view's / trainer card's ROM scan */
 #define PDNA_GB_SAVED_TITLE        "SAVED"
 #define PDNA_GB_SAVED_L1           "Edit written + verified."
 #define PDNA_GB_SAVED_BAK          "Original backed up first."
-#define PDNA_GB_SAVED_COPY         "A second copy is kept too."
+/* f4 review F4: the torn / unknown panels on LEAVING a Game Boy save, where the session closes right after. */
+#define PDNA_GB_TORN_EXIT_L1       "A whole copy is safe."
+#define PDNA_GB_REOPEN_L2          "Open the save again."
 /* f4-6: the NOT TRANSFERABLE report's pages (pdna_gen12.c gb_report_page). */
 #define PDNA_GBREP_ROWS            10
 #define PDNA_GBREP_TITLE           "NOT TRANSFERABLE"

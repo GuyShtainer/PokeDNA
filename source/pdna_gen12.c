@@ -5616,12 +5616,14 @@ bool gb_persist(const char* what_for_log) {
 static void __attribute__((noinline))
 gb_save_torn(const char* what_for_log, bool* maybe_on_card) {
   const bool xs = gb_unknown_rolls_back(what_for_log);
+  const bool leaving = strcmp(what_for_log, "exit") == 0;   /* the session closes: "save again" cannot be done here */
   if (maybe_on_card) *maybe_on_card = true;
   g_gb_card_unsure = true;
   if (xs) gb_rollback();
   g_second_flags |= SECOND_TORN;
   snd_error();
-  msg_wait(PDNA_TORN_TITLE, UI_WARN, xs ? PDNA_TORN_XS_L1 : PDNA_TORN_L1, xs ? PDNA_TORN_XS_L2 : PDNA_TORN_L2);
+  msg_wait(PDNA_TORN_TITLE, UI_WARN, xs ? PDNA_TORN_XS_L1 : leaving ? PDNA_GB_TORN_EXIT_L1 : PDNA_TORN_L1,
+           xs ? PDNA_TORN_XS_L2 : leaving ? PDNA_GB_REOPEN_L2 : PDNA_TORN_L2);
 }
 #endif
 
@@ -5739,7 +5741,8 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
       g_gb_card_unsure = true;                    /* part 4: the open image may differ from the card until the save is reloaded */
       if (xs) gb_rollback();
       snd_error();
-      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_XS_UNKNOWN_L2 : PDNA_SAVE_UNKNOWN_L2);
+      msg_wait(PDNA_SAVE_UNKNOWN_TITLE, UI_WARN, PDNA_SAVE_UNKNOWN_L1, xs ? PDNA_GBEDIT_XS_UNKNOWN_L2 :
+               strcmp(what_for_log, "exit") == 0 ? PDNA_GB_REOPEN_L2 : PDNA_SAVE_UNKNOWN_L2);
       return false;
     } else {
       gb_rollback();
@@ -5782,7 +5785,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
   if (g_m) { gb_census(g_m); g_m->loaded = -1; } /* nready/nblocked may have changed; the grid re-pages. g_m is NULL on the exit save */
   snd_save();
   if (wst == SF_OK && strcmp(what_for_log, "exit") == 0)   /* f4-21: here, not in the caller: it cannot tell an unconfirmed save apart */
-    msg_wait(PDNA_GB_SAVED_TITLE, UI_OK, PDNA_GB_SAVED_L1, bak[0] ? PDNA_GB_SAVED_BAK : PDNA_GB_SAVED_COPY);
+    msg_wait(PDNA_GB_SAVED_TITLE, UI_OK, PDNA_GB_SAVED_L1, PDNA_GB_SAVED_BAK);   /* the rolling backup above succeeded */
   return true;
 #endif /* PDNA_DELTA */
 }
@@ -5851,14 +5854,14 @@ void gb_discard_staged(void) {
 
 /* The session's ONE exit confirm (Gen 3's flush_on_exit): the pending records reach the journal first (a cut between that
  * and the write = the load-time offer), then A writes the whole staged image once, B discards it. */
-static bool __attribute__((noinline)) gb_flush_on_exit(void) {   /* true = the changes were discarded */
+static bool __attribute__((noinline)) gb_flush_on_exit(void) {   /* true = the changes are not on the card */
   if (!g_ed) return false;
   app_gb_rest();
   if (!app_gb_dirty()) return false;
   if (app_confirm("Save changes?", "Save the changes?")) {
-    (void)gb_persist("exit");                 /* reports its own refusals; success marks the journal saved */
+    const bool ok = gb_persist("exit");       /* reports its own refusals; success marks the journal saved */
     app_gb_rest();                            /* the next segment + any identity redirect */
-    return false;
+    return !ok;
   }
   gb_discard_staged();
   return true;
