@@ -96,6 +96,24 @@ mutant("SAVED without the exit test", "pdna_gen12.c",
        "f4-21 SAVED only for a verified write on leaving; the safety copy says so")
 
 
+# ---- step 2: f4-1 the wait has a sign ------------------------------------------------------------------------------
+def loading_first(t):
+    t = strip_comments(t)
+    return re.search(r"gbscr_loading\(\);\s*bool ok = gbscr_open\(PDNA_GEN", t) is not None
+
+
+@pin("f4-1 both map views and both trainer cards show Loading before the scan")
+def _(T):
+    return (loading_first(body(T["pdna_gbmap.c"], "gbmap1_view")) and loading_first(body(T["pdna_gbmap2.c"], "gbmap2_view"))
+            and loading_first(body(T["pdna_gbtrainer.c"], "pdna_gbtrainer_gen1_card"))
+            and loading_first(body(T["pdna_gbtrainer.c"], "pdna_gbtrainer_gen2_card")))
+
+
+for _f in ("pdna_gbmap.c", "pdna_gbmap2.c"):
+    mutant("no Loading box in " + _f, _f, "  gbscr_loading();\n", "",
+           "f4-1 both map views and both trainer cards show Loading before the scan")
+
+
 def results(T):
     return {name: bool(fn(T)) for name, fn in PINS}
 

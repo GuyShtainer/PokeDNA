@@ -600,6 +600,7 @@ static bool pdna_gbtrainer_gen1_card(GbTrainer* t, bool can_edit) {
 
   GbScreen gs;
   const char* reason = 0;
+  gbscr_loading();
   bool ok = gbscr_open(PDNA_GEN1, &gs, tail, shell_need,
                        GBSCR_NEED_CARDFRAME | GBSCR_NEED_BADGES | GBSCR_NEED_TEXTBOX, 0, &reason);
 #ifdef PDNA_U2C_FORCE_FALLBACK
@@ -993,6 +994,7 @@ static bool pdna_gbtrainer_gen2_card(GbTrainer* t, bool can_edit, bool female) {
 
   GbScreen gs;
   const char* reason = 0;
+  gbscr_loading();
   bool ok = gbscr_open(PDNA_GEN2, &gs, tail, shell_need, need_mask, opt_mask, &reason);
   /* Same fail-safe outcome as the old two-open code: a save claims female on
    * a ROM whose cardpic_f block did not get cached (should not happen once

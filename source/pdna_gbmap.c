@@ -1475,6 +1475,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
 
   GbScreen gs;
   const char* reason = 0;
+  gbscr_loading();
   bool ok = gbscr_open(PDNA_GEN1, &gs, tail, shell_need, 0, 0, &reason);
   if (!ok) {
     gb12_arena_tail_release();

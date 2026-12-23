@@ -549,6 +549,7 @@ bool gbscr_has_block(const GbScreen* gs, GbScrSrc src);
  * that never opened successfully. U2b item 3: also calls gbscr_persist_mode()
  * (below), so a scale change made anywhere during this screen's visit survives
  * leaving it, without every caller having to remember to call cfg_save() itself. */
+void gbscr_loading(void);   /* B567 f4-1: the "Loading..." box, before a view's first ROM scan */
 void gbscr_close(GbScreen* gs);
 
 /* U2c: decode the Gen-1 player pic ONCE (never per repaint) and expose it to

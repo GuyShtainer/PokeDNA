@@ -1086,6 +1086,8 @@ int main(void) {
   }
   T(PDNA_GBEDIT_BUSY_BACKUP,  PDNA_BUSY_TEXT_X);
   T(PDNA_GBEDIT_BUSY_WRITING, PDNA_BUSY_TEXT_X);
+  /* B567 f4-1 */
+  chkv("loading line", PDNA_BUSY_TEXT_X + (int)strlen(PDNA_GB_LOADING) * SYS8_W + 2, PDNA_BUSY_PANEL_X + PDNA_BUSY_PANEL_W - 1 - 1);
   /* B567 f4-21 / f4-6 */
   chkv("safety-copy busy line", PDNA_BUSY_TEXT_X + (int)strlen(PDNA_GBEDIT_BUSY_SAFETY) * SYS8_W + 2,
        PDNA_BUSY_PANEL_X + PDNA_BUSY_PANEL_W - 1 - 1);

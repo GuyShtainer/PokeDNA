@@ -754,6 +754,14 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
  * gbscr_open_inner()'s own frame is ever allocated, then tail-calls into it.
  * Both refusal branches leave `gs` zeroed with `gs->gen` set, same observable
  * state gbscr_open_inner() used to leave on the same refusals. */
+/* B567 f4-1: a sign that the app is working while a view scans the ROM. The busy box's look, drawn once; the view's first
+ * paint covers the whole screen, and every refusal path clears it before its own message. */
+void gbscr_loading(void) {
+  ui_clear();
+  ui_panel(PDNA_BUSY_PANEL_X, PDNA_BUSY_PANEL_Y, PDNA_BUSY_PANEL_W, PDNA_BUSY_PANEL_H, UI_PANEL, UI_WARN);
+  ui_text(PDNA_BUSY_TEXT_X, 80, UI_WARN, PDNA_GB_LOADING);
+}
+
 bool __attribute__((noinline)) gbscr_open(uint8_t gen, GbScreen* gs, uint8_t* tail,
                                           uint32_t tail_len, uint32_t need_mask,
                                           uint32_t opt_mask, const char** reason) {
