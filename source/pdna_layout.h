@@ -1711,6 +1711,13 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_XFER_FLUSHFAIL_L2    "Bank. They are not lost."
 #define PDNA_XFER_FLUSHFAIL_L1_ONE "%d Pokemon is still in the"      /* #391(a): the singular */
 #define PDNA_XFER_FLUSHFAIL_L2_ONE "Bank. It is not lost."
+/* B567-F3: "no" at exit, and a deletion an earlier save still owes failed again. The Pokemon is on that save; its copy stays
+ * in the Bank and can be released there once a save is open again. */
+#define PDNA_BANKCOPY_TITLE   "Bank not updated"
+#define PDNA_BANKCOPY_L1_ONE  "%d moved Pokemon still has a"
+#define PDNA_BANKCOPY_L2_ONE  "copy in the Bank. Release it there."
+#define PDNA_BANKCOPY_L1      "%d moved Pokemon still have a"
+#define PDNA_BANKCOPY_L2      "copy in the Bank. Release them there."
 
 /* BACKLOG #150 S150-4 decision 11: the UP drop's own strings. PREP = the backup gate
  * refused (nothing moved); KEPT = the Bank write landed but release_up refused (a

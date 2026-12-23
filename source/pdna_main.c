@@ -2571,6 +2571,11 @@ static void __attribute__((noinline)) app_flushfail_msg(int kept) {
   siprintf(l1, kept == 1 ? PDNA_XFER_FLUSHFAIL_L1_ONE : PDNA_XFER_FLUSHFAIL_L1, kept);
   msg_wait(PDNA_XFER_FLUSHFAIL_TITLE, UI_WARN, l1, kept == 1 ? PDNA_XFER_FLUSHFAIL_L2_ONE : PDNA_XFER_FLUSHFAIL_L2);
 }
+static void __attribute__((noinline)) app_bankcopy_msg(int kept) {   /* B567-F3: the "no" arm of flush_on_exit */
+  char l1[48];
+  siprintf(l1, kept == 1 ? PDNA_BANKCOPY_L1_ONE : PDNA_BANKCOPY_L1, kept);
+  msg_wait(PDNA_BANKCOPY_TITLE, UI_WARN, l1, kept == 1 ? PDNA_BANKCOPY_L2_ONE : PDNA_BANKCOPY_L2);
+}
 
 /* Re-resolve the entry's path, re-read it, do a cheap identity re-check (still the
  * right kind/direction/state at that index -- a mismatch means the file changed
@@ -11655,7 +11660,8 @@ static void flush_on_exit(void) {
     else if (may_hold) app_xfer_pending_drop();          /* the converted Pokemon may be on the card: its way back stays in the ledger */
     else app_xfer_pending_undo();                        /* decision 9: the transfer never happened */
     pdna_bank_cancel_deletions();                        /* move cancelled -> keep the Bank originals... */
-    (void)pdna_bank_flush_deletions();                   /* ...but not those a landed save still owes */
+    const int left = pdna_bank_flush_deletions();        /* ...but not those a landed save still owes */
+    if (left) app_bankcopy_msg(left);                    /* it failed again: say the Bank keeps a copy */
   }
 }
 

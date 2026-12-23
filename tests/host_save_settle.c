@@ -38,7 +38,8 @@ static const bool g_arena_held = false, g_frlg = false; static PkMon g_party[6];
 static uint64_t g_xd_key; static uint8_t g_xd_chunk; static int16_t g_xd_idx; static bool g_xd_g3home; static bool s_jrn_prepare_owed; static bool s_settle_missed, s_xd_landed; static uint8_t s_settle_kept;
 void log_line(const char* f, ...) { (void)f; } void rmbl_pause(void) {} void rmbl_resume(void) {}
 static void rmbl_fire(int x) {} static void snd_save(void) {} static void snd_error(void) {} static void grow_in(int x) {} static void busy_panel(const char* s) {}
-static int ledger_msgs, flushfail_msgs;
+static int ledger_msgs, flushfail_msgs, copy_msgs, copy_count;
+static void app_bankcopy_msg(int k) { copy_msgs++; copy_count = k; }
 static void msg_wait(const char* a, int c, const char* b, const char* d) { ledger_msgs += !strcmp(a, "LEDGER"); }
 static void app_commit_note(int x) {} static void app_flushfail_msg(int k) { flushfail_msgs++; } static void app_journal_rest(void) {}
 static bool app_arena_held(void) { return false; } static bool app_can_edit(void) { return true; } static bool app_partial_refuse(void) { return false; }
@@ -82,7 +83,7 @@ static bool on_card(void) { static uint8_t pc2[G3_PC_BYTES + 64]; gen3_read_pc_s
 static void seed_move(const char* name, int conv) {
   what = name; read_fails = -1;
   memcpy(g_save, seed, sizeof seed); g_vinfo.valid = true; imgf_clear(&g_img); g_xd_key = 0; g_xd_idx = -1; memset(&g_rec, 0, sizeof g_rec);
-  promotes = undos = box_saves = save_fails = save_tries = flash_fails = ledger_msgs = flushfail_msgs = 0; promote_says = XRP_CLAIMED; g_bank_ndel = g_bank_nlanded = 0; s_settle_missed = s_xd_landed = false;
+  promotes = undos = box_saves = save_fails = save_tries = flash_fails = ledger_msgs = flushfail_msgs = copy_msgs = copy_count = 0; promote_says = XRP_CLAIMED; g_bank_ndel = g_bank_nlanded = 0; s_settle_missed = s_xd_landed = false;
   gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); memcpy(g_sb2, sec(0), 3968);
   PkMon m; ob = os = -1; for (int b = 0; b < 14 && ob < 0; b++) for (int s = 0; s < 30; s++) if (pk_decode_mon(pk_box_slot(g_pc, b, s), false, &m) && !m.isEgg) { ob = b; os = s; break; }
   memcpy(donor, pk_box_slot(g_pc, ob, os), 80); memset(pk_box_slot(g_pc, ob, os), 0, 80);
@@ -168,6 +169,16 @@ int main(void) {
     save_fails = 0; promote_says = XRP_CLAIMED; later_edit_then_no();
     OK(on_card() && !in_bank() && !undos && !g_bank_ndel && !app_xfer_pending() && promotes == 2 * conv,
        "on the card %d, in the Bank %d, record removed %d, queued %d, promotes %d", on_card(), in_bank(), undos, g_bank_ndel, promotes);
+    OK(!copy_msgs, "a deletion that worked at 'no' showed the Bank-copy message");
+    jrnapp_close(&g_rec);
+
+    /* ... and the deletion fails a second time at "no": said once, with the count, and the original stays queued */
+    seed_move(conv ? "Game Boy mon, the Bank write fails twice, then no" : "Gen 3 mon, the Bank write fails twice, then no", conv);
+    save_fails = 1;
+    OK(app_commit_block(0, 0, g_sb2) && g_bank_ndel == 1 && !copy_msgs, "queued %d, messages %d", g_bank_ndel, copy_msgs);
+    later_edit_then_no();
+    OK(copy_msgs == 1 && copy_count == 1 && in_bank() && on_card() && g_bank_ndel == 1 && !undos,
+       "messages %d count %d in the Bank %d on the card %d queued %d", copy_msgs, copy_count, in_bank(), on_card(), g_bank_ndel);
     jrnapp_close(&g_rec);
 
     seed_move(conv ? "Game Boy mon, a landed move, then an unsaved one, then no" : "Gen 3 mon, a landed move, then an unsaved one, then no", conv);

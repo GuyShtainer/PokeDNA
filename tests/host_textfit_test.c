@@ -1557,6 +1557,13 @@ int main(void) {
   { char row[48]; snprintf(row, sizeof row, PDNA_XFER_FLUSHFAIL_L1_ONE, 1);
     chk("ptext_fit", 28, 184, pwidth(row), row); }
   PF(PDNA_XFER_FLUSHFAIL_L2_ONE, 28, 184);
+  PF(PDNA_BANKCOPY_TITLE, 28, 184);                 /* B567-F3: "no" at exit, the owed Bank deletion failed again */
+  { char row[48]; snprintf(row, sizeof row, PDNA_BANKCOPY_L1, 64);
+    chk("ptext_fit", 28, 184, pwidth(row), row);
+    snprintf(row, sizeof row, PDNA_BANKCOPY_L1_ONE, 1);
+    chk("ptext_fit", 28, 184, pwidth(row), row); }
+  PF(PDNA_BANKCOPY_L2_ONE, 28, 184);
+  PF(PDNA_BANKCOPY_L2, 28, 184);
   /* B567-F3 f3-18: a bag row's name stops 4 px short of its count (RS/Emerald list: x 112..232, name at +9, count ending at
    * x1-3). The longest TM/HM label does not fit untightened there, so the row draws it one pixel tighter per glyph. */
   { int room = (232 - 3) - (pwidth("x99") + 4) - (112 + 9), n = 0;
