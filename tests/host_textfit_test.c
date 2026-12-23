@@ -3737,7 +3737,9 @@ int main(void) {
     chkv("B566 S2b HUD words <= 28 glyphs (the hold footer too)", (int)strlen(PDNA_SBD_HOLD_FOOT) <= 28 &&
          (int)strlen(PDNA_SBD_NEED_HOLDER) <= 28 && (int)strlen(PDNA_SBD_DOLLS_FULL) <= 28, 1);
     PF(PDNA_SBD_PICK_TITLE, 28, 184);  PF(PDNA_SBD_PICK_CATFOOT, 28, 184);  PF(PDNA_SBD_PICK_FOOT, 28, 184);
-    PF(PDNA_SBD_NOFREE, 28, 184);      PF(PDNA_SBD_AWAY_DOLLS, 28, 184);
+    /* d_msg (pdna_decor.c) draws with ui_text, the fixed 8-px font: from x=28 inside a panel whose right edge is 224. */
+    chk("text", 28, 192, (int)strlen(PDNA_SBD_NOFREE) * SYS8_W, PDNA_SBD_NOFREE);
+    chk("text", 28, 192, (int)strlen(PDNA_SBD_AWAY_DOLLS) * SYS8_W, PDNA_SBD_AWAY_DOLLS);
   }
 
   /* B542b: the Gen-1 map game prompt (msg_wait bodies 184 px; info page rows are sys8 ui_text at x 4 within 240 px) */

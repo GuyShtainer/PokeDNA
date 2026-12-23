@@ -3372,7 +3372,7 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_SBD_PICK_TITLE  "PLACE A DECORATION"
 #define PDNA_SBD_PICK_CATFOOT "A open  B back"
 #define PDNA_SBD_PICK_FOOT   "A take  B back"
-#define PDNA_SBD_NOFREE      "You hold no free decoration."
-#define PDNA_SBD_AWAY_DOLLS  "Its dolls were put away too."
+#define PDNA_SBD_NOFREE      "No decoration is free."
+#define PDNA_SBD_AWAY_DOLLS  "Dolls were put away too."
 
 #endif /* PDNA_LAYOUT_H */
