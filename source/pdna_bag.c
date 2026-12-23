@@ -170,8 +170,15 @@ static void bag_rect(const BagLayout* L, BgFrame r) {
  * mon_decomp exactly like every other "decode fresh, blit immediately" call in this file:
  * safe because rom_bag_frame()'s chrome decode, called just before this in every caller, has
  * already been fully consumed by its own bg_restore(). */
-static void rom_bag_sprite_draw(const BagLayout* L, PkGame g, int female, int pocket) {
-  if (!s_bag_romchrome || !rom_chrome_bag_sprite_have(s_bag_romchrome, (int)g)) return;
+/* f3-14: the decode is slow (several frames) and the background shares its buffer, so the new
+ * picture is decoded FIRST, while the old one is still on screen, and parked in the 21 KiB of VRAM
+ * past the Mode 3 frame (the hole lzblob unpacks into; the ROM rung never unpacks there). Only
+ * then is the rect cleared and the parked picture drawn, back to back. */
+#define BAG_STAGE_TILES ((uint8_t*)(MEM_VRAM + 240 * 160 * 2))
+#define BAG_STAGE_SHEET (64 * 32)                      /* 8x8 tiles of 32 bytes */
+#define BAG_STAGE_PAL   ((uint16_t*)(BAG_STAGE_TILES + BAG_STAGE_SHEET))
+static bool rom_bag_sprite_stage(PkGame g, int female, int pocket) {
+  if (!s_bag_romchrome || !rom_chrome_bag_sprite_have(s_bag_romchrome, (int)g)) return false;
   /* OUR PkPocket order (Items/Key/Balls/TMHM/Berries) -> the sheet's own frame number
    * (tools/gen_bag_bg.py GAMES table: Emerald pocket_frame (1,2,3,4,5); "frlg" row
    * (2,3,1,2,2) -- sAnims_Bag: closed/PokeBalls/Items/KeyItems). */
@@ -183,8 +190,13 @@ static void rom_bag_sprite_draw(const BagLayout* L, PkGame g, int female, int po
   RomChromeBagSprite bs;
   artbuf_claim();          /* E3 review BLOCKING 2: about to overwrite mon_decomp */
   if (!rom_chrome_bag_sprite_load(s_bag_romchrome, (int)g, female, frame,
-                                  (uint8_t*)mon_decomp, MON_DECOMP_BYTES, &bs)) return;
-  romchrome_blit_tiles(bs.tiles, bs.pal, 0, 8, 8, L->anim_x, L->anim_y + L->rise);
+                                  (uint8_t*)mon_decomp, MON_DECOMP_BYTES, &bs)) return false;
+  memcpy16(BAG_STAGE_TILES, bs.tiles, BAG_STAGE_SHEET / 2);
+  memcpy16(BAG_STAGE_PAL, bs.pal, 16);
+  return true;
+}
+static void rom_bag_sprite_blit(const BagLayout* L) {
+  romchrome_blit_tiles(BAG_STAGE_TILES, BAG_STAGE_PAL, 0, 8, 8, L->anim_x, L->anim_y + L->rise);
 }
 #endif
 
@@ -195,7 +207,7 @@ static void bag_rest(const BagLayout* L, PkGame g, int female, int pocket) {
   BgFrame r = bag_anim(g, female, L->rise + pocket);
   if (r.blob) { bag_rect(L, r); return; }
 #if !PDNA_BAG_ART_COMPILED
-  rom_bag_sprite_draw(L, g, female, pocket);
+  if (rom_bag_sprite_stage(g, female, pocket)) rom_bag_sprite_blit(L);
 #endif
 }
 
@@ -207,17 +219,22 @@ static void bag_rest(const BagLayout* L, PkGame g, int female, int pocket) {
  * comment, the pop/fall frames are out of this track's budget) -> `break`
  * straight to the landed state, which bag_rest() below can still show via the
  * ROM rung even when the pop/fall itself cannot animate. */
-static void pocket_anim(BgFrame bg, const BagLayout* L,
-                        PkGame g, int female, int pocket) {
+static void pocket_anim(const BagLayout* L, PkGame g, int female, int pocket) {
   for (int i = 0; i < L->rise; i++) {
     BgFrame r = bag_anim(g, female, i);
     if (!r.blob) break;
     bag_rect(L, r);
     for (int w = 0; w < L->fall_wait; w++) s_vsync();
   }
-  bg_restore(bg, L->anim_x, L->anim_y, BAG_ANIM_W, 64 + L->rise);  /* closed, landed */
+#if !PDNA_BAG_ART_COMPILED
+  bool staged = rom_bag_sprite_stage(g, female, pocket);   /* the old picture is still on screen */
+  bg_restore(bag_bg(g, female), L->anim_x, L->anim_y, BAG_ANIM_W, 64 + L->rise);
+  if (staged) rom_bag_sprite_blit(L);
+#else
+  bg_restore(bag_bg(g, female), L->anim_x, L->anim_y, BAG_ANIM_W, 64 + L->rise);  /* closed, landed */
   s_vsync();
   bag_rest(L, g, female, pocket);             /* the new pocket springs open */
+#endif
 }
 
 /* P471-F: a sixth, pseudo pocket after the five bag pockets = the PC item storage (pk_pc_*). It is
@@ -276,12 +293,14 @@ static void draw_cursor(BgFrame bg, const BagLayout* L, int top, int sel) {
  * shows no quantity, matching the games. */
 static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
                       const uint8_t* sb2, PkGame g, int pocket, int top, int sel) {
-  bg_restore(bg, L->list_x0, L->list_y0,
-                L->list_x1 - L->list_x0, L->list_y1 - L->list_y0);
+  /* f3-14: no clear of the whole pane. Each row's background and text are drawn together, so a
+   * change of pocket never shows an empty pane; what is under the last row is restored after. */
   int cap = bagv_cap(g, pocket);
   int nx = L->list_x0 + BAG_NAME_DX;             /* name column, just past the '>' */
-  for (int i = 0; i < BROWS(L) && top + i < cap; i++) {
+  int i;
+  for (i = 0; i < BROWS(L) && top + i < cap; i++) {
     int sl = top + i, y = L->list_y0 + 1 + i * 9;
+    bg_restore(bg, L->list_x0, y - 1, L->list_x1 - L->list_x0, 9);
     uint16_t id = bagv_item(sb1, g, pocket, sl);
     if (id) {
       /* The quantity is right-aligned and measured FIRST, so the name gets every
@@ -291,14 +310,19 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
       int right = L->list_x1 - 3;
       if (pocket != POCKET_KEY) {
         char q[8]; siprintf(q, "x%u", (unsigned)bagv_qty(sb1, sb2, g, pocket, sl));
-        right = ui_ptext_right(right, y, BINK, q) - 4;
+        ui_ptext_right(right, y, BINK, q);       /* returns the END x, so the width is taken off here */
+        right -= ui_ptext_w(q) + 4;              /* f3-18: the name stops short of the count */
       }
       char nm[48];
       pk_item_label(id, nm, sizeof nm);          /* TMs/HMs carry their move here */
-      ui_ptext_fit(nx, y, right - nx, BINK, nm);
+      /* The longest TM labels are wider than the RS/Emerald column: one pixel tighter per glyph fits. */
+      if (ui_ptext_w(nm) > right - nx) ui_ptext_fit_tight(nx, y, right - nx, BINK, nm);
+      else ui_ptext(nx, y, BINK, nm);
     } else ui_ptext(nx, y, BDIM, "-");
+    if (sl == sel) ui_text(L->list_x0 + BAG_CUR_DX, y, BCUR, ">");
   }
-  ui_text(L->list_x0 + BAG_CUR_DX, L->list_y0 + 1 + (sel - top) * 9, BCUR, ">");
+  int below = L->list_y0 + i * 9;                /* the pane under the last row */
+  if (below < L->list_y1) bg_restore(bg, L->list_x0, below, L->list_x1 - L->list_x0, L->list_y1 - below);
 }
 
 /* ---- description pane: word-wrap + AUTO-PAGING (BACKLOG 12d) --------------
@@ -353,8 +377,6 @@ static void draw_desc(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
   s_desc_pages = 1;
   uint16_t id = bagv_item(sb1, g, pocket, sel);
   if (!id) { ui_text(L->desc_x0 + 6, L->desc_y0 + 18, BDIM, "(empty slot)"); return; }
-  if (L->icon_x | L->icon_y)                     /* NULL icon data = no-op */
-    ui_sprite(L->icon_x, L->icon_y, ITEM_ICON_W, ITEM_ICON_H, app_item_icon(id));
   const char* s = app_item_desc(id);
   int i = 0;
   bool multi = desc_flow(L, s, &i, false, false); /* single page? then the plain layout */
@@ -373,6 +395,8 @@ static void draw_desc(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
     char b[8]; siprintf(b, "%d/%d", pg + 1, s_desc_pages);
     ui_ptext_right(L->desc_x1 - 2, ylast, L->desc_ink, b);
   }
+  if (L->icon_x | L->icon_y)                     /* the icon is a decode, so it comes after the words */
+    ui_sprite(L->icon_x, L->icon_y, ITEM_ICON_W, ITEM_ICON_H, app_item_icon(id));   /* NULL = no-op */
 }
 
 /* Every one of these calls fetches its OWN BgFrame right at the call site,
@@ -462,7 +486,7 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
        * header + list + desc), so it gets its own span, closed by the same first-paint hook
        * once the repaint below the loop top has run. */
       perf_first_paint = true; perf_span_begin("bag.pocket");
-      pocket_anim(bag_bg(game, female), L, game, female, bagv_sprite(pocket));  /* closed bag pops + the pocket opens */
+      pocket_anim(L, game, female, bagv_sprite(pocket));  /* closed bag pops + the pocket opens */
       draw_header(bag_bg(game, female), L, pocket);
     } else if ((k & KEY_A) && pocket == POCKET_PC) {   /* PC items: same picker + quantity, plaintext store */
       if (pc_edit(sb1, game, sel)) dirty = true;

@@ -1557,6 +1557,15 @@ int main(void) {
   { char row[48]; snprintf(row, sizeof row, PDNA_XFER_FLUSHFAIL_L1_ONE, 1);
     chk("ptext_fit", 28, 184, pwidth(row), row); }
   PF(PDNA_XFER_FLUSHFAIL_L2_ONE, 28, 184);
+  /* B567-F3 f3-18: a bag row's name stops 4 px short of its count (RS/Emerald list: x 112..232, name at +9, count ending at
+   * x1-3). The longest TM/HM label does not fit untightened there, so the row draws it one pixel tighter per glyph. */
+  { int room = (232 - 3) - (pwidth("x99") + 4) - (112 + 9), n = 0;
+    for (int id = 1; id < 377; id++) {
+      if (!pk_tmhm_move((uint16_t)id)) continue;
+      char nm[48]; pk_item_label((uint16_t)id, nm, sizeof nm); n++;
+      chk("bag TM row, tight face", 121, room, pwidth_tight(nm), nm);
+    }
+    chkv("the TM/HM loop saw all 58 machines", n == 58 ? 0 : 1, 0); }
   PF(PDNA_GBMAP_PLACED_L1,      28, 184);
   PF(PDNA_GBMAP_PLACED_L2,      28, 184);
   /* P472-S0: every new Game Boy parity string, pinned before any lane uses it. */
