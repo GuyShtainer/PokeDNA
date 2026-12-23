@@ -100,7 +100,8 @@ PY_TESTS = ["tests/host_b562_sites_test.py", "tests/host_b562g_menu_test.py", "t
             "tests/host_b553_sites_test.py",
             "tests/host_undo_half_move_test.py",
             "tests/host_save_settle_test.py",
-            "tests/host_rekey_pending_test.py"]   # B524 readers-a: fused-first box art + GB screens; own line before the closing bracket   # B524 readers-b: fused-first GB map readers; own line before the closing bracket   # B540 grid: SEL+L/R hold sites; own line before the closing bracket
+            "tests/host_rekey_pending_test.py",   # B524 readers-a: fused-first box art + GB screens; own line before the closing bracket   # B524 readers-b: fused-first GB map readers; own line before the closing bracket   # B540 grid: SEL+L/R hold sites; own line before the closing bracket
+            "tests/host_b566s1_sites_test.py"]   # B566 S1: Secret Base screen wiring
 
 VERBOSE = "-v" in sys.argv
 
