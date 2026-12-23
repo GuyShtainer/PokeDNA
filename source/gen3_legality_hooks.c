@@ -23,6 +23,7 @@
 #define MV_SELFDESTRUCT 120
 #define MV_SKY_ATTACK 143
 #define MV_NIGHTMARE 171
+#define SP_WOBBUFFET 202  /* laid as itself without a Lax Incense: no evolution floor when bred   */
 #define SP_SMEARGLE  235   /* Sketch copies ANY move — no move check can apply     */
 #define SP_LATIAS    407   /* the two RSE roamers, whose IVs are truncated in the  */
 #define SP_LATIOS    408   /* save by the roamer glitch (gen3_pidiv.h:122-132)     */
@@ -611,6 +612,10 @@ void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
    * table to check an event distribution against. */
   if (f->is_gc || f->fateful) return;
   if (m->metLocation >= MET_SPECIAL_EGG) return;
+
+  /* B567: the Day Care lays a WOBBUFFET egg without a Lax Incense (AlterEggSpeciesWithIncenseItem, src/daycare.c), so a
+   * bred one stands below Wynaut's L15. */
+  if ((f->is_egg || f->is_hatched) && m->species == SP_WOBBUFFET) return;
 
   int need = pk2_evo_floor(m->species);
   if (need <= 1) return;                     /* base form, or PK_EVO_NO_DATA (-1) */

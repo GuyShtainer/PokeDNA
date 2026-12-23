@@ -681,6 +681,21 @@ static void exemptions(void) {
   R = fix_check(&x);
   want_no_row(&R, "SYNTHESIS", "an egg is exempt from the level window");
 
+  /* B567: without a Lax Incense the Day Care lays a WOBBUFFET egg (AlterEggSpeciesWithIncenseItem, src/daycare.c), so a
+   * hatched one, and its egg, stand below Wynaut's L15; a wild-met one does not have that excuse. */
+  for (int k = 0; k < 3; k++) {
+    fix_new(&x, 202, k == 1 ? 14 : 5); em_set_metlevel(&x.e, 0);
+    if (k == 2) em_set_egg(&x.e, true);
+    R = fix_check(&x);
+    want_no_row(&R, "Evolves at", k == 2 ? "a Wobbuffet egg has no evolution floor" : "a hatched Wobbuffet has no evolution floor");
+  }
+  fix_new(&x, 202, 5);
+  R = fix_check(&x);
+  want_like(&R, "Evolves at L15", PK2_SUSPECT, PK2_CAT_STRUCT, "a wild-met L5 Wobbuffet is still below the floor");
+  fix_new(&x, SP_CHARIZARD, 5); em_set_metlevel(&x.e, 0);
+  R = fix_check(&x);
+  want_like(&R, "Evolves at L36", PK2_SUSPECT, PK2_CAT_STRUCT, "no other species is excused by being hatched");
+
   /* Event distribution (fateful bit 31), in-game trade (met 0xFE) and Colosseum/XD
    * (origin 15) all carry movesets no learnset table describes. */
   fix_new(&x, SP_BULBASAUR, 5); em_set_move(&x.e, 1, MV_SYNTHESIS); x.e.sub[3][11] = 0x80;
