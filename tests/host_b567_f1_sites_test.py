@@ -213,8 +213,10 @@ pin("a queued L or R alone lets the old SELECT go", (BOX, lambda t: t.replace("c
                                                      lambda t: "if (box_keys_unchorded(queued, cf)) chord.down = 0;" in t))
 pin("a Bank box switch forgets", (BOX, lambda t: t.replace("if (bank) rp_forget(); else rp_open();", "rp_open();"),
                                   lambda t: "static void __attribute__((noinline)) rp_switch(bool bank) { if (bank) rp_forget(); else rp_open(); }" in t))
-pin("a box switch is blind before the box is loaded", (BOX, lambda t: t.replace("rp_switch(src->is_bank); \\", " \\"),
-                                                     lambda t: re.search(r"rp_switch\(src->is_bank\); \\\n\s*uint8_t\* nr__ = src->records\(nb__\);", t) is not None))
+pin("a box switch is blind before the box is loaded", (BOX, lambda t: t.replace("rp_switch(src->scope == BOXSCOPE_BANK); \\", " \\"),
+                                                     lambda t: re.search(r"rp_switch\(src->scope == BOXSCOPE_BANK\); \\\n\s*uint8_t\* nr__ = src->records\(nb__\);", t) is not None))
+pin("a Game Boy box switch keeps the window", (BOX, lambda t: t.replace("rp_switch(src->scope == BOXSCOPE_BANK)", "rp_switch(src->is_bank)"),
+                                              lambda t: "rp_switch(src->scope == BOXSCOPE_BANK)" in t))
 OWED = re.compile(r"rp_open\(\);\n      draw_left\(&g_box\[s_hover_cur\]\);")
 pin("the owed portrait is a blind window", (BOX, lambda t: OWED.sub("draw_left(&g_box[s_hover_cur]);", t),
                                             lambda t: bool(OWED.search(t))))
