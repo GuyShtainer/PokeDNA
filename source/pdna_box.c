@@ -1383,7 +1383,7 @@ static void wp_audit(BoxSource* src, int box) {
            (unsigned long)esum, (unsigned long)va, (unsigned long)vb);
   char l[32];
   siprintf(l, "SHOWN:%s REDRAW:%s", okA ? "OK" : "BAD", okB ? "OK" : "BAD");
-  ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);
+  ui_fill_rect(PANEL_W, 152, WP_X + WP_W - PANEL_W, 8, UI_BG);
   ui_text(WP_X + 2, 152, (okA && okB) ? UI_OK : UI_WARN, l);
   boxoam_commit();
   for (int v = 0; v < 90; v++) s_vsync();                /* time to read the verdict */
@@ -2609,7 +2609,7 @@ static void draw_footer(const BoxSource* src, int box, bool undo, bool on_title,
   else if (undo) f = PDNA_BOX_FOOT_UNDO;       /* #234 s3 */
   else                     f = is_bank ? PDNA_BOX_FOOT_BANK : PDNA_BOX_FOOT_PC;
   /* clear the footer strip first (it changes between modes) */
-  ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);
+  ui_fill_rect(PANEL_W, 152, WP_X + WP_W - PANEL_W, 8, UI_BG);
   ui_ptext_fit(WP_X + 2, 152, 160, RGB15(31, 31, 31), f);
 }
 
@@ -3359,7 +3359,7 @@ static void chunk_draw(BoxSource* src, int box, bool clear, const uint8_t* recs)
    * accident up to x9 and clipped from x10 on. Single-spaced, the n=30 worst case is
    * 19 chars ("x30 A drop B cancel"), inside the budget with one column to spare. */
   char f[28]; siprintf(f, "x%d A drop B cancel", s_ch.n);
-  ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);
+  ui_fill_rect(PANEL_W, 152, WP_X + WP_W - PANEL_W, 8, UI_BG);
   ui_text(WP_X + 2, 152, RGB15(31, 31, 31), f);
 
   chunk_oam_sync(box, src->is_bank, chunk_fit(src, box, recs));
@@ -3375,7 +3375,7 @@ static void chunk_draw(BoxSource* src, int box, bool clear, const uint8_t* recs)
 /* Footer line for the rubber-band selection (count of occupied cells inside). */
 static void draw_select_footer(int cnt) {
   char f[28]; siprintf(f, "SELECT %d  A+DPAD", cnt);   /* short: must end < x=240 */
-  ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);
+  ui_fill_rect(PANEL_W, 152, WP_X + WP_W - PANEL_W, 8, UI_BG);
   ui_text(WP_X + 2, 152, RGB15(31, 31, 31), f);
 }
 
@@ -4517,7 +4517,7 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
                                        * glove (and a carried mon) on the panel's own selection
                                        * instead (restored at `out:`, or the instant focus
                                        * crosses to GRID, CHANGE 2) */
-    ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);   /* SHOULD-FIX 6: replace whatever fragment of
+    ui_fill_rect(PANEL_W, 152, WP_X + WP_W - PANEL_W, 8, UI_BG);   /* SHOULD-FIX 6: replace whatever fragment of
                                        * the box's own footer survived render_full's draw
                                        * (see PDNA_LBL_PCP_FOOTER's own comment) */
     ui_ptext(PDNA_PCP_OCCLUDE_X1 + 2, 152, RGB15(31, 31, 31), PDNA_LBL_PCP_FOOTER);
@@ -5383,7 +5383,7 @@ int pdna_box(BoxSource* src) {
       if (need_full) { paint_over = true; continue; }
     }
     if (toast[0]) {                            /* #234 s3: a toast lives in the footer strip; it is drawn AFTER any repaint */
-      ui_fill_rect(WP_X, 152, WP_W, 8, UI_BG);
+      ui_fill_rect(PANEL_W, 152, WP_X + WP_W - PANEL_W, 8, UI_BG);
       ui_ptext_fit(WP_X + 2, 152, WP_W - 4, RGB15(31, 31, 31), toast);
       toast_t = 150; toast[0] = 0;
     }
