@@ -61,10 +61,9 @@ static void dc_fence(int x0, int x1, int y) {
  * the three cloud rects, and the fence's posts + two rails (pixel for pixel, incl.
  * which rail survives under a post vs. in a gap). Costs zero EWRAM -- arithmetic
  * only, no buffer.
- * dc_house() is deliberately NOT modelled: DC_SPOT's artless anchors top out at
- * x=126 (SKY slot 2, cx=110 + the 16px icon half-width), well clear of the house's
- * x>=162 (roof apex at cx=196, half-base 34), so no icon footprint ever samples a
- * house pixel; those coordinates just fall through to the plain sky/grass base. */
+ * dc_house() is deliberately NOT modelled: every DC_SPOT artless anchor whose icon box
+ * reaches x>=162 (the house) has its box top at y 90, below the house (bottom y 89),
+ * so no icon footprint ever samples a house pixel. */
 static u16 dc_bg_px(int x, int y) {
   const u16 SKY = RGB15(16, 25, 31), GRASS = RGB15(13, 22, 9);
   const u16 SUN = RGB15(31, 30, 14), CLOUD = RGB15(30, 31, 31);
@@ -139,18 +138,17 @@ static const struct { int cx, cy; } DC_SPOT[DR_COUNT][2] = {
 #else
 /* No compiled yard art: the SAME six labelled areas, as generic anchor points spread
  * across the procedural scene (dc_scene()'s #else branch: sky y 12..90, grass y
- * 90..160), clear of the drawn house (x>=166) and mostly clear of the fence line
- * (y~82-91). Not thematically matched to a picture — there is no lava/water for a
- * mon to stand on — only the "sorted by type into one of six areas" BEHAVIOUR is
- * being restored here, same as it always was for the real boarders in the art
- * build; a fire-type still visibly clusters apart from a water-type. */
+ * 90..160). Only flyers stand in the sky: the other ten spots are on the ground, in one
+ * band (cy 98 where the 32 px box stays left of the house, x<162, else 106, below it),
+ * the two spots of one area far apart. Not thematically matched to a picture - there is
+ * no lava/water for a mon to stand on - only the "sorted by type" BEHAVIOUR is kept. */
 static const struct { int cx, cy; } DC_SPOT[DR_COUNT][2] = {
-  { { 26, 34}, { 26, 66} },    /* LAVA  */
-  { {130, 34}, {130, 66} },    /* WATER */
+  { { 18, 98}, {128,106} },    /* LAVA  */
+  { { 40,106}, {146, 98} },    /* WATER */
   { { 78, 22}, {110, 22} },    /* SKY   */
-  { { 46, 60}, { 96, 66} },    /* ELEC  */
-  { { 20,104}, { 56,112} },    /* GRASS */
-  { { 96,104}, {132,112} },    /* EMPTY */
+  { { 62, 98}, {172,106} },    /* ELEC  */
+  { { 84,106}, {196,106} },    /* GRASS */
+  { {106, 98}, {220,106} },    /* EMPTY */
 };
 #endif
 int      s_deco_x[PDNA_YARD_MAXDECO], s_deco_y[PDNA_YARD_MAXDECO];
