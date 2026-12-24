@@ -5858,7 +5858,7 @@ static bool __attribute__((noinline)) gb_flush_on_exit(void) {   /* true = the c
   if (!g_ed) return false;
   app_gb_rest();
   if (!app_gb_dirty()) return false;
-  if (app_confirm("Save changes?", "Save the changes?")) {
+  if (app_confirm("Save changes?", PDNA_LEAVE_L2)) {
     const bool ok = gb_persist("exit");       /* reports its own refusals; success marks the journal saved */
     app_gb_rest();                            /* the next segment + any identity redirect */
     return !ok;

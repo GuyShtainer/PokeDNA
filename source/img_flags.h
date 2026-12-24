@@ -22,6 +22,7 @@
 #define IMG_FLAGS_H
 
 #include <stdbool.h>
+#include "pdna_layout.h"   /* PDNA_LEAVE_L2 */
 
 typedef struct {
   bool pc_unstaged;
@@ -71,7 +72,7 @@ static inline bool imgf_exit_prompt(const ImgFlags* f) { return f ? f->image_dir
 /* Wording of that prompt: it names what is pending -- every staged edit, not only box moves. */
 static inline const char* imgf_exit_line(const ImgFlags* f) {
   (void)f;
-  return "Save the changes?";
+  return PDNA_LEAVE_L2;
 }
 
 #endif /* IMG_FLAGS_H */

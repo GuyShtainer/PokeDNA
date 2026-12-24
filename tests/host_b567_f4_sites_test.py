@@ -73,7 +73,7 @@ def _(T):
 @pin("f4-6 the flush: one answer, one action, true = not on the card")
 def _(T):
     fo = strip_comments(body(T["pdna_gen12.c"], "gb_flush_on_exit")).strip().rstrip("}")
-    return re.search(r'if \(!app_gb_dirty\(\)\) return false;\s*if \(app_confirm\("Save changes\?", "Save the changes\?"\)\) \{\s*'
+    return re.search(r'if \(!app_gb_dirty\(\)\) return false;\s*if \(app_confirm\("Save changes\?", PDNA_LEAVE_L2\)\) \{\s*'
                      r'const bool ok = gb_persist\("exit"\);\s*app_gb_rest\(\);\s*return !ok;\s*\}\s*'
                      r'gb_discard_staged\(\);\s*return true;\s*$', fo) is not None
 
@@ -88,10 +88,10 @@ def _(T):
 
 mutant("yes writes twice", "pdna_gen12.c", 'const bool ok = gb_persist("exit");',
        '(void)gb_persist("exit");\n    const bool ok = gb_persist("exit");', "f4-6 the flush: one answer, one action, true = not on the card")
-mutant("answers swapped", "pdna_gen12.c", 'if (app_confirm("Save changes?", "Save the changes?")) {',
-       'if (!app_confirm("Save changes?", "Save the changes?")) {', "f4-6 the flush: one answer, one action, true = not on the card")
-mutant("saves whatever the answer", "pdna_gen12.c", 'if (app_confirm("Save changes?", "Save the changes?")) {',
-       'if (app_confirm("Save changes?", "Save the changes?") || 1) {', "f4-6 the flush: one answer, one action, true = not on the card")
+mutant("answers swapped", "pdna_gen12.c", 'if (app_confirm("Save changes?", PDNA_LEAVE_L2)) {',
+       'if (!app_confirm("Save changes?", PDNA_LEAVE_L2)) {', "f4-6 the flush: one answer, one action, true = not on the card")
+mutant("saves whatever the answer", "pdna_gen12.c", 'if (app_confirm("Save changes?", PDNA_LEAVE_L2)) {',
+       'if (app_confirm("Save changes?", PDNA_LEAVE_L2) || 1) {', "f4-6 the flush: one answer, one action, true = not on the card")
 mutant("report after a failed save", "pdna_gen12.c", "    return !ok;\n", "    return false;\n", "f4-6 the flush: one answer, one action, true = not on the card")
 mutant("report before the question", "pdna_gen12.c",
        "  pdna_gen12_source(0);                      /* unmount: no dangling arena pointers */\n",

@@ -943,6 +943,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_SHINY_FORCED_FEMALE_L1 "No shiny male exists for"   /* unreachable today, kept defensively -- see comment above */
 #define PDNA_GBEDIT_SHINY_FORCED_FEMALE_L2 "this species; it is now female."
 
+/* B567-F6 row 9: the second line of "Save changes?" (Gen 3 leave and Game Boy leave): what B does. */
+#define PDNA_LEAVE_L2 "B leaves without saving."
+
 /* BACKLOG #95 review C4: this tree tracks no mailbox, so a Mail item set through the
  * ITEM row/picker (gb_editor.c's GBE_ITEM, pdna_gen12.c's gb_item_hook) leaves nothing
  * gbs_is_mail_item()'s own callers (gbs_delete/gbs_move, gb_session.h) can find --
@@ -951,7 +954,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * own "A = yes / B = no" footer, same as every other use (pdna_layout.h's own header
  * note on app_confirm callers). */
 #define PDNA_GBEDIT_MAIL_TITLE "SET THIS MAIL ITEM?"
-#define PDNA_GBEDIT_MAIL_L1    "No mailbox: locks Move/Release."
+#define PDNA_GBEDIT_MAIL_L1    "In the party it locks Move/Release."   /* B567-F6: the refusal is party-only (g2_party_has_mail) */
 
 /* BACKLOG #95 review C5: an Egg cannot hold an item (pack.asm
  * AnEggCantHoldAnItemText) -- refused both directions: a non-zero item on an Egg
