@@ -1594,10 +1594,10 @@ int main(void) {
           8 * (int)strlen(B->rows[r].label), B->rows[r].label);
     }
   chkv("RS card back name ink ends above the baked rule", CARD_BACK_LAYOUTS[0].name_y + 7, 29);
-  /* B567-F6 row 10: every TM/HM row of the bag, normal letters, on the three panes (nx = list_x0 + 9, counts
+  /* B567-F6 row 10: every TM/HM row of the bag, normal letters, on the three panes (nx = the name column, counts
    * ending at list_x1 = 232). The name starts after the number and stops at the count: never tight, never cut. */
   for (int g = 0; g < 3; g++) {
-    const int nx = BAG_LAYOUTS[g].list_x0 + 9, x1 = BAG_LAYOUTS[g].list_x1;
+    const int nx = BAG_LAYOUTS[g].list_x0 + BAG_NAME_DX, x1 = BAG_LAYOUTS[g].list_x1;
     for (int q = 0; q < 2; q++) {
       int count_x = x1 - pwidth(q ? "x99" : "x1"), n = 0;
       for (int id = 1; id < 377; id++) {
@@ -1605,7 +1605,7 @@ int main(void) {
         const char* nm = pk_move_name(pk_tmhm_move(id));
         int x = bag_tm_name_x(nx, pwidth(nm), count_x);
         n++;
-        chk("bag TM name before its count", x, count_x - x, pwidth(nm), nm);
+        chk("bag TM name before its count", x, count_x - 2 - x, pwidth(nm), nm);
         chkv_min("bag TM name after its number", x, nx + BAG_TM_NUM_END + 1);
       }
       chkv("the TM/HM loop saw all 58 machines", n == 58 ? 0 : 1, 0);

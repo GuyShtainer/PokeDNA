@@ -275,12 +275,10 @@ static void draw_header(BgFrame bg, const BagLayout* L, int pocket) {
  * bg_restore's rect spans the WHOLE list height, every row, every time the cursor
  * moves. The static assert below pins the fixed relationship so it can't regress
  * silently the next time either offset is tuned. */
-#define BAG_CUR_DX   2                            /* cursor '>' x offset from list_x0 */
-#define BAG_CUR_W    7                            /* cursor column erase width        */
-#define BAG_NAME_DX  9                            /* name column x offset (draw_list's nx) */
-/* The sys8 '>' glyph inks cell columns 1..6 (libtonc sys8Glyphs[30] = 00 06 18 60 18 06 00 00),
- * so an erase narrower than 7 would leave its ink behind when the cursor moves. */
-_Static_assert(BAG_CUR_W >= 7, "the cursor erase must cover the '>' glyph's ink (columns 1..6)");
+/* The three numbers are in bag_tm.h, shared with the host test. The sys8 '>' glyph inks cell columns 1..6
+ * (libtonc sys8Glyphs[30] = 00 06 18 60 18 06 00 00), so a narrower erase would leave its ink behind. */
+_Static_assert(BAG_CUR_W >= 6, "the cursor erase must cover the '>' glyph's ink");
+_Static_assert(BAG_CUR_DX >= 0, "the cursor erase must stay inside the pane");
 _Static_assert(BAG_CUR_DX + BAG_CUR_W <= BAG_NAME_DX,
               "bag cursor erase rect must not reach the item-name column");
 
@@ -299,7 +297,7 @@ static void __attribute__((noinline)) pane_unrule(const BagLayout* L, int x, int
 static void draw_cursor(BgFrame bg, const BagLayout* L, PkGame g, int top, int sel) {
   bg_restore(bg, L->list_x0 + BAG_CUR_DX, L->list_y0, BAG_CUR_W, L->list_y1 - L->list_y0);
   if (g == PK_FRLG) pane_unrule(L, L->list_x0 + BAG_CUR_DX, L->list_y0, BAG_CUR_W, L->list_y1 - L->list_y0);
-  ui_text(L->list_x0 + BAG_CUR_DX, L->list_y0 + 1 + (sel - top) * 9, BCUR, ">");
+  ui_text(L->list_x0 + BAG_CUR_DX - BAG_CUR_CELL, L->list_y0 + 1 + (sel - top) * 9, BCUR, ">");
 }
 
 /* Our own "No" sign (N, a small raised o, its underline), one byte a row, bit 0 = the left pixel. */
@@ -358,7 +356,7 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
         ui_ptext_fit(nx, y, right - nx, BINK, nm);   /* every other item name fits whole (host_textfit) */
       }
     } else ui_ptext(nx, y, BDIM, "-");
-    if (sl == sel) ui_text(L->list_x0 + BAG_CUR_DX, y, BCUR, ">");
+    if (sl == sel) ui_text(L->list_x0 + BAG_CUR_DX - BAG_CUR_CELL, y, BCUR, ">");
   }
   int below = L->list_y0 + i * 9;                /* the pane under the last row */
   if (below < L->list_y1) {
