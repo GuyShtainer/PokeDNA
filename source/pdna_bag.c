@@ -34,6 +34,7 @@
 #include "pdna_bag.h"
 #include "pdna_app.h"   /* app_item_desc: the user's ROM first, embedded table second */
 #include "bag_bg.h"
+#include "bag_tm.h"          /* the TM/HM row's columns */
 #include "ui.h"
 #include "snd.h"
 #include "osk.h"
@@ -288,6 +289,29 @@ static void draw_cursor(BgFrame bg, const BagLayout* L, int top, int sel) {
   ui_text(L->list_x0 + BAG_CUR_DX, L->list_y0 + 1 + (sel - top) * 9, BCUR, ">");
 }
 
+/* Our own "No" sign (N, a small raised o, its underline), one byte a row, bit 0 = the left pixel. */
+static const unsigned char k_no_sign[7] = { 0x09, 0x2B, 0x5B, 0x5D, 0x2D, 0x09, 0x79 };
+
+/* A TM/HM row without its count: sign or HM, number, move name, all in the normal face (bag_tm.h).
+ * count_x = where the count starts. */
+static void __attribute__((noinline)) draw_tm_row(int nx, int y, int count_x, uint16_t id) {
+  char num[4];
+  int n = pk_tmhm_number(id);
+  if (pk_item_is_hm(id)) {
+    ui_ptext(nx, y, BINK, "HM");
+    siprintf(num, "%d", n);
+    ui_ptext(nx + BAG_TM_HM_DIGIT, y, BINK, num);
+  } else {
+    for (int r = 0; r < 7; r++)
+      for (int c = 0; c < BAG_TM_SIGN_W; c++)
+        if ((k_no_sign[r] >> c) & 1) vid_mem[(y + r) * SCREEN_WIDTH + nx + c] = BINK;
+    siprintf(num, "%02d", n);
+    ui_ptext(nx + BAG_TM_SIGN_ADV, y, BINK, num);
+  }
+  const char* name = pk_move_name(pk_tmhm_move(id));
+  ui_ptext(bag_tm_name_x(nx, ui_ptext_w(name), count_x), y, BINK, name);
+}
+
 /* whole list pane: name + right-aligned quantity per slot (name columns fill
  * whatever the pane leaves after the "x999" gutter). The Key Items pocket
  * shows no quantity, matching the games. */
@@ -304,20 +328,21 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
     uint16_t id = bagv_item(sb1, g, pocket, sl);
     if (id) {
       /* The quantity is right-aligned and measured FIRST, so the name gets every
-       * pixel the number does not need. Retail does the same, which is how a row
-       * fits "No01 FOCUS PUNCH x 1". A fixed "x999" gutter would have cost 12 px
-       * on every row for a width almost nothing uses. */
-      int right = L->list_x1 - 3;
+       * pixel the number does not need. It ends at the pane's edge, as retail's does.
+       * A fixed "x999" gutter would have cost 12 px on every row for a width almost
+       * nothing uses. */
+      int right = L->list_x1;
       if (pocket != POCKET_KEY) {
         char q[8]; siprintf(q, "x%u", (unsigned)bagv_qty(sb1, sb2, g, pocket, sl));
         ui_ptext_right(right, y, BINK, q);       /* returns the END x, so the width is taken off here */
         right -= ui_ptext_w(q) + 4;              /* f3-18: the name stops short of the count */
       }
-      char nm[48];
-      pk_item_label(id, nm, sizeof nm);          /* TMs/HMs carry their move here */
-      /* The longest TM labels are wider than the RS/Emerald column: one pixel tighter per glyph fits. */
-      if (ui_ptext_w(nm) > right - nx) ui_ptext_fit_tight(nx, y, right - nx, BINK, nm);
-      else ui_ptext(nx, y, BINK, nm);
+      if (pk_tmhm_move(id)) draw_tm_row(nx, y, right + 4, id);   /* the TM pocket, and a TM among the PC items */
+      else {
+        char nm[48];
+        pk_item_label(id, nm, sizeof nm);
+        ui_ptext_fit(nx, y, right - nx, BINK, nm);   /* every other item name fits whole (host_textfit) */
+      }
     } else ui_ptext(nx, y, BDIM, "-");
     if (sl == sel) ui_text(L->list_x0 + BAG_CUR_DX, y, BCUR, ">");
   }

@@ -42,6 +42,8 @@
 #include "savefile.h"      /* SF_ALIAS_STR (P8 4330) */
 #include "ui_layout.h"     /* UI_SCR_W, UI_FOOTER_Y, ui_popup_fit — as shipped */
 #include "card_bg.h"       /* B567-F6: the card back's own rows (static const table) */
+#include "bag_bg.h"        /* B567-F6: the bag's own pane columns */
+#include "bag_tm.h"
 #include "umode.h"         /* B540: the undo mode's own strings (macros only) */
 #include "rom_maplist.h"    /* B548f4: ml_people_line (static inline, no link) */
 #include "pdna_layout.h"   /* the screens' own geometry + fixed strings           */
@@ -1592,13 +1594,32 @@ int main(void) {
           8 * (int)strlen(B->rows[r].label), B->rows[r].label);
     }
   chkv("RS card back name ink ends above the baked rule", CARD_BACK_LAYOUTS[0].name_y + 7, 29);
-  { int room = (232 - 3) - (pwidth("x99") + 4) - (112 + 9), n = 0;
-    for (int id = 1; id < 377; id++) {
-      if (!pk_tmhm_move((uint16_t)id)) continue;
-      char nm[48]; pk_item_label((uint16_t)id, nm, sizeof nm); n++;
-      chk("bag TM row, tight face", 121, room, pwidth_tight(nm), nm);
+  /* B567-F6 row 10: every TM/HM row of the bag, normal letters, on the three panes (nx = list_x0 + 9, counts
+   * ending at list_x1 = 232). The name starts after the number and stops at the count: never tight, never cut. */
+  for (int g = 0; g < 3; g++) {
+    const int nx = BAG_LAYOUTS[g].list_x0 + 9, x1 = BAG_LAYOUTS[g].list_x1;
+    for (int q = 0; q < 2; q++) {
+      int count_x = x1 - pwidth(q ? "x99" : "x1"), n = 0;
+      for (int id = 1; id < 377; id++) {
+        if (!pk_tmhm_move(id)) continue;
+        const char* nm = pk_move_name(pk_tmhm_move(id));
+        int x = bag_tm_name_x(nx, pwidth(nm), count_x);
+        n++;
+        chk("bag TM name before its count", x, count_x - x, pwidth(nm), nm);
+        chkv_min("bag TM name after its number", x, nx + BAG_TM_NUM_END + 1);
+      }
+      chkv("the TM/HM loop saw all 58 machines", n == 58 ? 0 : 1, 0);
     }
-    chkv("the TM/HM loop saw all 58 machines", n == 58 ? 0 : 1, 0); }
+    chkv("bag TM number ends inside its column", BAG_TM_SIGN_ADV + pwidth("00"), BAG_TM_NUM_END);
+    chkv("bag HM digit ends with the TM number", BAG_TM_HM_DIGIT + pwidth("8"), BAG_TM_NUM_END);
+    chkv("bag HM letters end before its digit", pwidth("HM"), BAG_TM_HM_DIGIT);
+    /* every other item name fits whole beside the widest count (x999, the PC items view) */
+    for (int id = 1; id < 377; id++) {
+      if (pk_tmhm_move(id)) continue;
+      const char* nm = pk_item_name(id);
+      chk("bag item name beside x999", nx, x1 - pwidth("x999") - 4 - nx, pwidth(nm), nm);
+    }
+  }
   PF(PDNA_GBMAP_PLACED_L1,      28, 184);
   PF(PDNA_GBMAP_PLACED_L2,      28, 184);
   /* P472-S0: every new Game Boy parity string, pinned before any lane uses it. */
