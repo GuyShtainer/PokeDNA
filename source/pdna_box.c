@@ -4457,6 +4457,11 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
    * per iteration, since neither the panel's rectangle nor the box's contents move
    * while this popup is open. From here on every exit path must reach `out` so those
    * slots come back. */
+  /* B567 f1b-a: the popup owns the hand. Opened from the PARTY tab, s_tab_focus stayed 1, so oam_sync
+   * (cursor_title_row) kept the hand on that tab while GRID focus moved and acted on the box cells: no
+   * highlight where A acted. Cleared for the popup's life, put back at `out` for the carry that opened it. */
+  const int tab_was = s_tab_focus;
+  s_tab_focus = -1;
   boxoam_strip_open(PDNA_PCP_OCCLUDE_X0, PDNA_PCP_OCCLUDE_X1);
   for (;;) {
     int n = app_party_n();
@@ -4492,6 +4497,9 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
                                                          * cursor/carry there, which matters
                                                          * once focus==GRID and is harmless
                                                          * (immediately hidden) otherwise. */
+    boxoam_strip_open(PDNA_PCP_OCCLUDE_X0, PDNA_PCP_OCCLUDE_X1);   /* B567 f1b-a: again, every frame. A menu closed
+                                       * over the panel reloads the box icons (s_oam_reload), which uncovers every
+                                       * slot and drew the box mons through the panel. A no-op otherwise. */
     if (focus == PCP_FOCUS_PANEL)
       pcp_glove(sel, rows);            /* B522: render_full's own oam_sync() just positioned the
                                        * box's cursor hand / carried mon at gcur, which the panel
@@ -4862,6 +4870,7 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
     }
   }
 out:
+  s_tab_focus = tab_was;
   *cur = gcur;                          /* CHANGE 2: hand the box cursor back to the
                                        * caller wherever GRID focus (if ever entered)
                                        * left it — a no-op if focus never left PANEL */

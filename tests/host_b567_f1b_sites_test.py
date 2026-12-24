@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Guy Shtainer
+"""host_b567_f1b_sites_test.py -- lane B567-F1b's source pins. Every pin is checked on the real source and on an
+in-memory MUTANT; a pin green on its mutant is a defect."""
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BOX = (ROOT / "source" / "pdna_box.c").read_text(encoding="utf-8")
+fails = []
+
+
+def body(text, signature):
+    """The function that starts with `signature`, up to its closing brace in column 0."""
+    start = text.index(signature)
+    return text[start:text.index("\n}\n", start)]
+
+
+def code(text):
+    """text without comments (the sources quote code in them)."""
+    return re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+
+
+def pin(name, mutate, check, text):
+    """check(text) holds on the real source and fails on mutate(text); the mutant must really differ."""
+    mutant = mutate(text)
+    if mutant == text:
+        fails.append(f"{name}: the mutant changes nothing")
+    elif not check(text):
+        fails.append(f"{name}: RED on real source")
+    elif check(mutant):
+        fails.append(f"{name}: mutant SURVIVED")
+    else:
+        print(f"  mutant {name}: RED")
+
+
+# f1b-a: the party popup owns the hand. With the caller's tab still focused, oam_sync drew it on the PARTY tab while
+# the grid cell under an unseen cursor was the one A acted on.
+def overlay(t):
+    return body(t, "static int party_strip_overlay(")
+
+
+def tab_cleared_before_the_loop(t):
+    f = overlay(t)
+    return "\n  s_tab_focus = -1;\n" in f[:f.index("  for (;;) {")]
+
+
+pin("the popup takes the hand off the tab", lambda t: t.replace("\n  s_tab_focus = -1;\n  boxoam_strip_open(", "\n  boxoam_strip_open("),
+    tab_cleared_before_the_loop, BOX)
+pin("the popup puts the tab back", lambda t: t.replace("  s_tab_focus = tab_was;\n", ""),
+    lambda t: "const int tab_was = s_tab_focus;" in overlay(t) and "out:\n  s_tab_focus = tab_was;\n" in overlay(t), BOX)
+pin("no way out skips the restore", lambda t: t.replace("if (n < 1) goto out;", "if (n < 1) return 0;"),
+    lambda t: len(re.findall(r"\breturn\b[^;\n]*;", code(overlay(t)).split("boxoam_strip_open(PDNA_PCP_OCCLUDE_X0", 1)[1])) == 1, BOX)
+
+REOPEN = "false, false, false);  /* box grid/banner/footer stay alive"
+pin("a reload under the popup is covered again", lambda t: t.replace("    boxoam_strip_open(PDNA_PCP_OCCLUDE_X0, PDNA_PCP_OCCLUDE_X1);   /*", "    /*"),
+    lambda t: REOPEN in t and "boxoam_strip_open(" in overlay(t).split(REOPEN, 1)[1].split("pcp_glove(sel, rows);", 1)[0], BOX)
+
+if fails:
+    print("FAIL host_b567_f1b_sites_test:")
+    for f in fails:
+        print("  " + f)
+    raise SystemExit(1)
+print("host_b567_f1b_sites_test: all pins green and every mutant red")
