@@ -58,6 +58,7 @@
 #include "ui.h"
 #include "snd.h"
 #include "rmbl.h"
+#include "pdna_layout.h"     /* PDNA_FOOT_* (B567-F6 row 3) */
 
 /* ui.h has no red: UI_WARN is orange and is already the SUSPECT colour, so INVALID
  * needs its own ink or the two severities would be indistinguishable. */
