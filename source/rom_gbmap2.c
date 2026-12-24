@@ -190,7 +190,8 @@ bool rgm2_decide(RomGbMap2* g, const GbShapeJob* jobs) {
   const uint32_t* h2raw = jobs[1].off;
   const uint32_t n2raw = jobs[1].n;
   uint32_t h2good[2]; uint32_t n2 = 0;
-  for (uint32_t i = 0; i < n2raw && i < 8; i++) {
+  if (n2raw > 8) return fail_closed(g);   /* only 8 are kept: "exactly one" must be decided on all of them */
+  for (uint32_t i = 0; i < n2raw; i++) {
     uint8_t w2[A2_LOOK];
     if (!rd(&s, h2raw[i], w2, sizeof w2)) continue;
     uint16_t call_target = rd16(w2 + 7);

@@ -262,6 +262,32 @@ static void test_negative_controls(const char* rom_file, const char* name,
     memcpy(m.buf + forge_at, save, sizeof save);
   }
 
+  /* Anchor 2 keeps 8 hits and needs exactly one that calls anchor 1. Decoys of its shape that call elsewhere are
+   * dropped while all hits are kept (8 in all); with 9 one was never looked at, so the open must refuse. */
+  {
+    enum { A2 = 16, MOST = 8 };
+    uint32_t at = 0, tail = m.len - 512u, hits = 0;
+    for (uint32_t i = 0; i + A2 <= m.len; i++) {
+      const uint8_t* w = m.buf + i;
+      if (w[0] == 0xF0 && w[2] == 0xF5 && w[3] == 0x3E && w[6] == 0xCD && w[9] == 0x19 && w[10] == 0x4E &&
+          w[11] == 0x23 && w[12] == 0x46 && w[13] == 0xF1 && w[15] == 0xC9) { at = i; hits++; }
+    }
+    chk(name, "anchor2 shape is in the ROM once", hits == 1);
+    uint8_t save[A2 * MOST];
+    memcpy(save, m.buf + tail, sizeof save);
+    for (uint32_t k = 1; hits == 1 && k <= MOST; k++) {
+      uint8_t* d = m.buf + tail + (k - 1) * A2;
+      memcpy(d, m.buf + at, A2);
+      d[7] = d[8] = 0;
+      if (k < MOST - 1) continue;
+      RomGbMap2 g;
+      bool ok = rgm2_open(&g, rd_mem, &m, m.len, scratch, sizeof scratch);
+      if (k < MOST) chk(name, "7 anchor2 decoys: still opens", ok);
+      else chk(name, "8 anchor2 decoys (9 hits): refuses, all zero", !ok && all_zero_after_header(&g));
+    }
+    memcpy(m.buf + tail, save, sizeof save);
+  }
+
   free(m.buf);
 }
 
