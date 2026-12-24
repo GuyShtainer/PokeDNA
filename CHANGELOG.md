@@ -2,7 +2,7 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
-## v3.3.0 — Undo fix, Secret Base editor, a cleaner look (not released yet)
+## v3.3.0 — Undo fix, Secret Base editor, a cleaner look (2026-12-24)
 
 **If you use undo in v3.0.0 to v3.2.0, update.** One press of undo after moving a Pokémon could lose it; see *Fixed*.
 
