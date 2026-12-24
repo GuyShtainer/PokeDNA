@@ -276,6 +276,10 @@ int rom_gbsprite_open_loc(RomGbSprite* gs, GbReadFn read, void* ctx, uint32_t si
                           uint8_t* scratch, uint32_t scratch_len,
                           const RomGbSpriteLoc* loc, uint8_t gen_hint);
 
+/* B567 f1b-g: drop the remembered Gen-2 bank map. Call when a ROM is (re)registered: the new file may share the
+ * old one's header hash. The map only orders the first try, so this costs one sweep, never a wrong picture. */
+void rom_gbsprite_forget_banks(void);
+
 /* Snapshot what open() found. Safe to call only when gs->ok. */
 void rom_gbsprite_save_loc(const RomGbSprite* gs, RomGbSpriteLoc* out);
 

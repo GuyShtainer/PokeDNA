@@ -457,6 +457,7 @@ gb_art_open_and_identify(uint8_t gen, const char* path, RomGbSpriteLoc* out_loc,
 GbArtRegStatus gb_art_register(uint8_t gen, const char* path, GbArtProgressFn progress,
                                void* progress_ctx, GbArtRegInfo* info) {
   s_idesc.state = 0; s_idesc.pin = 0;                                  /* #340b: a new ROM means new descriptions */
+  rom_gbsprite_forget_banks();                                         /* B567 f1b-g */
   if (info) memset(info, 0, sizeof *info);
   if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return GB_ART_REG_BAD_ROM;
   if (!path || !path[0]) {

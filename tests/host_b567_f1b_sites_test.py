@@ -84,6 +84,14 @@ pin("a Gen-2 egg cell gets a picture", lambda t: t.replace(" && hint_gen != PDNA
     lambda t: "if (m->isEgg && !m->isBadEgg && hint_gen != PDNA_GEN2) {" in
     body(t, "int pdna_origin_art_portrait_hint("), ART)
 
+# f1b-g: registering a ROM forgets the sprite banks remembered from the last one.
+SPR = (ROOT / "source" / "rom_gbsprite.c").read_text(encoding="utf-8")
+SRC = (ROOT / "source" / "gb_art_source.c").read_text(encoding="utf-8")
+pin("a registration forgets the banks", lambda t: t.replace("  rom_gbsprite_forget_banks();", ""),
+    lambda t: "rom_gbsprite_forget_banks();" in code(body(t, "GbArtRegStatus gb_art_register(").split("if (!path || !path[0])", 1)[0]), SRC)
+pin("forget clears the memo", lambda t: t.replace("{ s_bank_memo.id_hash = 0; }", "{ }"),
+    lambda t: "void rom_gbsprite_forget_banks(void) { s_bank_memo.id_hash = 0; }" in t, SPR)
+
 if fails:
     print("FAIL host_b567_f1b_sites_test:")
     for f in fails:

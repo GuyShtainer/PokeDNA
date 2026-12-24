@@ -131,6 +131,8 @@ static struct {
   uint8_t  bank_map[ROM_GBSPRITE_BANKMAP];
 } s_bank_memo RGS_EWRAM_BSS;
 
+void rom_gbsprite_forget_banks(void) { s_bank_memo.id_hash = 0; }
+
 static int g2_opened(RomGbSprite* gs, uint8_t src) {
   gs->src = src;
   if (gs->gen == GB_ROM_GEN2 && s_bank_memo.id_hash == gs->id_hash)
