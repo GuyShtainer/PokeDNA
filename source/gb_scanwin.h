@@ -6,7 +6,7 @@
 
 /*
  * gb_scanwin — the ONE sliding-window rule the three whole-ROM locators share
- * (rom_gbsprite.c scan_multi, rom_gbicon.c scan_one, rom_gbui.c scan_multi).
+ * (rom_gbsprite.c scan_multi, rom_gbicon.c scan_one, gb_shapescan.c).
  * Pure C, header-only, no state of its own: each scanner keeps a GbScanWin on its
  * frame and does its own reads and its own pattern callbacks; this only decides
  * WHICH bytes to read next and which window positions are new.
