@@ -3788,6 +3788,17 @@ int main(void) {
     chk("text", 28, 192, (int)strlen(PDNA_SBD_AWAY_DOLLS) * SYS8_W, PDNA_SBD_AWAY_DOLLS);
   }
 
+  /* B566 S3: moving the own base (the HUD line at x=4; dialog lines at x=8; all <= 28 glyphs) and the MOVED panel. */
+  {
+    static const char* const D[] = { PDNA_SBM_NOBASE, PDNA_SBM_NONE_L1, PDNA_SBM_NONE_L2, PDNA_SBM_IN_L1, PDNA_SBM_IN_L2,
+      PDNA_SBM_IN_ASK, PDNA_SBM_ASK, PDNA_SBM_SAME, PDNA_SBM_BAG_L1, PDNA_SBM_BAG_L2, PDNA_SBM_GO };
+    T(PDNA_SBM_HUD, 4);  chkv("B566 S3 HUD line <= 28 glyphs", (int)strlen(PDNA_SBM_HUD) <= 28, 1);
+    for (size_t i = 0; i < sizeof D / sizeof D[0]; i++) { T(D[i], 8); chkv("B566 S3 dialog line <= 28 glyphs", (int)strlen(D[i]) <= 28, 1); }
+    /* s_msg draws with ui_text (8 px) from x=20 in a panel whose right edge is 228. */
+    chk("text", 20, 200, (int)strlen(PDNA_SBM_MOVED) * SYS8_W, PDNA_SBM_MOVED);
+    chk("text", 20, 200, (int)strlen(PDNA_SBM_KEPT) * SYS8_W, PDNA_SBM_KEPT);
+  }
+
   /* B542b: the Gen-1 map game prompt (msg_wait bodies 184 px; info page rows are sys8 ui_text at x 4 within 240 px) */
   PF(PDNA_GB1GAME_HOW1_L1, 28, 184);  PF(PDNA_GB1GAME_HOW1_L2, 28, 184);
   PF(PDNA_GB1GAME_HOW2_L1, 28, 184);  PF(PDNA_GB1GAME_HOW2_L2, 28, 184);

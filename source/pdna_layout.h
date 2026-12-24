@@ -3405,6 +3405,22 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_SBD_WHICH_L2    "by its door."
 #define PDNA_SBD_RO_TITLE    "READ-ONLY"
 #define PDNA_SBD_RO_L2       "Cannot place here."
+/* B566 S3: moving the own base to a vacant entrance (map view). Dialog lines and the HUD line <= 28 glyphs. */
+#define PDNA_SBM_HUD         "START move base here"
+#define PDNA_SBM_NOBASE      "NO BASE HERE"
+#define PDNA_SBM_NONE_L1     "You have no base yet. Make"
+#define PDNA_SBM_NONE_L2     "one in the game first."
+#define PDNA_SBM_IN_L1       "You are inside your base."
+#define PDNA_SBM_IN_L2       "You will wake up outside."
+#define PDNA_SBM_IN_ASK      "A go on   B back"
+#define PDNA_SBM_ASK         "Move your base here?"
+#define PDNA_SBM_SAME        "Same room: they stay."
+#define PDNA_SBM_BAG_L1      "Decorations go back to"
+#define PDNA_SBM_BAG_L2      "your bag."
+#define PDNA_SBM_GO          "A move   B back"
+#define PDNA_SBM_MOVED       "MOVED"
+#define PDNA_SBM_KEPT        "Kept until you save."       /* s_msg body: 25 columns */
+
 #define PDNA_SBD_PICK_TITLE  "PLACE A DECORATION"
 #define PDNA_SBD_PICK_CATFOOT "A open  B back"
 #define PDNA_SBD_PICK_FOOT   "A take  B back"

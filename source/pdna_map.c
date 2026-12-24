@@ -1140,6 +1140,57 @@ static bool do_drop(void) {
   return ok;
 }
 
+/* ---- B566 S3: move the own Secret Base to the vacant entrance under the cursor ------------------------------------ */
+
+/* True when the move can be offered: not while the character is in the hand, a save that may be written, and a base to move. */
+static bool base_move_can(void) {
+  const uint8_t* own = decor_rec_of(0);
+  return !s_mv.carrying && app_can_edit() && own && own[0];      /* id 0 = no base */
+}
+
+/* Every question before the move, all in Mode 0; nothing is changed here. true = go on (the caller runs base_move_do at
+ * once, which leaves Mode 0); false = the map is back. */
+static bool __attribute__((noinline)) base_move_ask(uint8_t id) {
+  MapViewState* v = &s_mv;
+  if (v->carrying || !app_can_edit() || !v->sb1) {
+    snd_deny();
+    map_dialog("NO BASE HERE", "Nobody has made a base", "at this spot.", "A ok", KEY_A | KEY_B);
+    dialog_done();
+    return false;
+  }
+  if (!base_move_can()) {
+    snd_deny();
+    map_dialog(PDNA_SBM_NOBASE, PDNA_SBM_NONE_L1, PDNA_SBM_NONE_L2, "A ok", KEY_A | KEY_B);
+    dialog_done();
+    return false;
+  }
+  G3Warp w;
+  const SbLand land = sb_landing(v->sb1, v->sb2, v->game, 0, SB_GONE, &w);
+  if (land == SB_LAND_STUCK) {
+    snd_deny();
+    map_dialog(PDNA_SBD_DLG_TITLE, PDNA_SB_STUCK, 0, "A ok", KEY_A | KEY_B);
+    dialog_done();
+    return false;
+  }
+  snd_ok();
+  if (land == SB_LAND_DOOR &&
+      !(map_dialog(PDNA_SBD_DLG_TITLE, PDNA_SBM_IN_L1, PDNA_SBM_IN_L2, PDNA_SBM_IN_ASK, KEY_A | KEY_B) & KEY_A)) {
+    dialog_done();
+    return false;
+  }
+  const uint8_t* own = decor_rec_of(0);
+  bool decor = false;
+  for (int i = 0; i < SB_DECOR; i++) decor = decor || own[SBREC_IDS + i];
+  const bool same = sbmap_interior(own[0]) == sbmap_interior(id);
+  const char* l1 = !decor ? 0 : same ? PDNA_SBM_SAME : PDNA_SBM_BAG_L1;
+  const char* l2 = (decor && !same) ? PDNA_SBM_BAG_L2 : 0;
+  if (!(map_dialog(PDNA_SBM_ASK, l1, l2, PDNA_SBM_GO, KEY_A | KEY_B) & KEY_A)) {
+    dialog_done();
+    return false;
+  }
+  return true;
+}
+
 /* Paint the owner's decorations onto a secret-base interior.
  *
  * A group-25 map in the ROM is a bare TEMPLATE — floor, walls, the PC. Everything that makes
@@ -2318,10 +2369,9 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
          * MAP_DYNAMIC, which resolves to nothing useful. Remember the entrance instead. */
         int room = sbmap_interior(se->id);
         if (!se->occupied) {
-          snd_deny();
-          map_dialog("NO BASE HERE", "Nobody has made a base", "at this spot.", "A ok",
-                     KEY_A | KEY_B);
-          dialog_done();
+          const uint8_t id = se->id;        /* the move reloads the map, which rebuilds the list `se` points into */
+          (void)base_move_ask(id);            /* the move itself comes next */
+          if (v->fatal) break;
         } else if (room < 0) {
           snd_deny();
         } else {
@@ -2551,7 +2601,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
       if (se) {
         siprintf(l, "SECRET BASE  %s", se->occupied ? se->owner : "(vacant)");
         tte_set_pos(4, 132); tte_write(l);
-        tte_set_pos(4, 141); tte_write(se->occupied ? "START enter" : "no base here");
+        tte_set_pos(4, 141); tte_write(se->occupied ? "START enter" : base_move_can() ? PDNA_SBM_HUD : "no base here");
         tte_set_pos(4, 150); tte_write(v->carrying ? "A drop  B cancel carry"
                                                    : "A grab  L/R zoom  SEL  B");
         v->hud_dirty = false;
