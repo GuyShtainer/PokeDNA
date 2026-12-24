@@ -248,7 +248,7 @@ def slice2_wiring(text: str, disk: str, jrnapp: str) -> list[str]:
     for s in ("Release all", "Overwrite", "Delete ALL backups", "PUT IT BACK", "Keep this Pokemon", "SAVE NOW"):
         if not any(s in f.read_text(errors="replace") for f in (ROOT / "source").glob("*.c")):
             bad.append(f"W9 STAY prompt '{s}' vanished")
-    if not b["flush_on_exit"].lstrip().startswith("app_journal_rest();"):
+    if not re.sub(r"^\s*if \(!app_item_close_ok\(\)\) return false;\s*", "", b["flush_on_exit"]).lstrip().startswith("app_journal_rest();"):
         bad.append("W10 flush_on_exit does not start with the rest-point flush")
     if "jrnapp_after_discard(&g_rec)" not in b["app_discard_staged"]:
         bad.append("W10 discard does not re-anchor the journal")
@@ -275,7 +275,7 @@ def wiring_pins() -> None:
         "W9 a removed prompt comes back": (MAIN, disk, jrnapp, "main",
             "static void app_journal_rest(void) {", "static void x_(void) { app_confirm(\"Save Pokeblocks?\", \"\"); }\nstatic void app_journal_rest(void) {"),
         "W10 flush_on_exit loses the rest-point flush": (MAIN, disk, jrnapp, "main",
-            "static void flush_on_exit(void) {\n  app_journal_rest();", "static void flush_on_exit(void) {\n  "),
+            "  if (!app_item_close_ok()) return false;\n  app_journal_rest();", "  if (!app_item_close_ok()) return false;\n  "),
         "W10 discard forgets to re-anchor": (MAIN, disk, jrnapp, "main",
             "if (ok) jrnapp_after_discard(&g_rec);", ""),
         "W11 a cross-file op forgets the epoch": (MAIN, disk, jrnapp, "main",

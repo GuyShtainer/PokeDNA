@@ -2631,6 +2631,16 @@ static bool box_set_held(uint8_t* recs, int slot, uint16_t item) {
   return true;
 }
 
+/* The item cursor's one write: a History step of its own, named so that jrn_app.c takes the pick-up and the drop as ONE undo
+ * (ja_item_run). On a Bank box nothing is staged, so no step is recorded. */
+static bool __attribute__((noinline)) item_put(const BoxSource* src, uint8_t* recs, int slot, uint16_t item, const char* step) {
+  if (!box_set_held(recs, slot, item)) return false;
+  app_step_begin(step);
+  src->mark_dirty();
+  app_step_end();
+  return true;
+}
+
 /* A safe home slot to deposit the carried item: its source slot if still empty-
  * handed, else the first occupied mon with no item; -1 if nowhere (never lose it).
  * BACKLOG #150 S150-3 review F1: `recs` lets this skip bc_is_native() slots -- a
@@ -5660,18 +5670,17 @@ int pdna_box(BoxSource* src) {
          * shows where it went. (SWITCH_BOX now PRESERVES the cursor cell, so without
          * this a cross-box put-back would leave the glove on an unrelated slot.) */
         if (home >= 0) { cur = home;
-                         if (box_set_held(recs, home, (uint16_t)s_item_held)) {
+                         if (item_put(src, recs, home, (uint16_t)s_item_held, "Give item")) {
                            box_decode(src, recs, box);
-                           src->mark_dirty(); s_item_held = 0; s_item_from = -1; s_item_from_box = -1; need_full = true;
+                           s_item_held = 0; s_item_from = -1; s_item_from_box = -1; need_full = true;
                          } }
         else snd_deny();
       }
       else if (k & KEY_A) {                          /* give / swap onto the cursor mon */
         if (g_box[cur].species && !box_cell_protected(cur)) {
           uint16_t old = g_box[cur].heldItem;        /* swap: take this mon's old item */
-          if (box_set_held(recs, cur, (uint16_t)s_item_held)) {
+          if (item_put(src, recs, cur, (uint16_t)s_item_held, old ? "Swap item" : "Give item")) {
             box_decode(src, recs, box);
-            src->mark_dirty();
             s_item_held = old; s_item_from = old ? cur : -1;   /* keep holding the swapped-out item */
             s_item_from_box = old ? box : -1;
             need_full = true;
@@ -5855,10 +5864,9 @@ int pdna_box(BoxSource* src) {
          * gate of record -- read the item BEFORE the write attempt, same ordering
          * as the GIVE/swap site's `old = g_box[cur].heldItem` above. */
         uint16_t item = g_box[cur].heldItem;
-        if (box_set_held(recs, cur, 0)) {
+        if (item_put(src, recs, cur, 0, "Take item")) {
           s_item_held = item; s_item_from = cur; s_item_from_box = box;
           box_decode(src, recs, box);
-          src->mark_dirty();
           play_item_grab_anim(cur, (uint16_t)s_item_held);   /* fist closes over the mon (grab beat) */
           need_full = true;
         }

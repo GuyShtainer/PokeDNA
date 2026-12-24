@@ -1296,6 +1296,7 @@ int jrnapp_step_pair(int dir, char name[25]) {
      * Swap lands pre-swap -- a whole image, plain name -- UNLESS the step it lands on is itself a Swap (a 4+-step chain, a History jump into a mid-chain Swap): that Swap is applied
      * while its partner is undone, a half. ja_chord_pair resolved the landing step's name BEFORE anything moved (`land`; a read fault there refused the press), so the undo marks it
      * the same way (#325). The party landing no longer needs the exception: it is a "Party add" and pairs (#320). History's own labels are untouched. */
+    if (rc == JRN_OK && name && dir > 0 && !g && strcmp(name, "Take item") == 0) memcpy(name, "Take item (half)", 17);   /* past JA_REDO_HOPS: its Give was not looked for */
     if (rc == JRN_OK && name && strcmp(name, "Swap") == 0 && (dir > 0 || land)) memcpy(name, "Swap (half)", 12);
     return rc;
   }

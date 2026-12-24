@@ -1835,6 +1835,9 @@ int main(void) {
   PF(PDNA_UNDO_OUTSIDE,             80, 158);
   PF(PDNA_CARRY_L1,                 28, 184);   /* B567 f7: msg_wait, undo while an item is carried */
   PF(PDNA_CARRY_L2,                 28, 184);
+  PF(PDNA_CARRY_SAVE_L1,            28, 184);   /* GIVE ITEM refused across save and Bank */
+  PF(PDNA_CARRY_BANK_L1,            28, 184);
+  PF(PDNA_CARRY_SIDE_L2,            28, 184);
   PF(PDNA_CARRY_CLOSE_T,            28, 184);
   PF(PDNA_CARRY_CLOSE_L1,           28, 184);
   chk("wp_caption", PDNA_WPCAP_X, PDNA_WPCAP_W - 4, (int)strlen(PDNA_WPCAP_WORST) * SYS8_W, PDNA_WPCAP_WORST);

@@ -17,7 +17,7 @@
 #undef EWRAM_BSS
 #define EWRAM_BSS
 #define G3_SECT 3968u
-enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF };
+enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF, AUR_ITEM };
 typedef enum { XRP_READ_FAIL, XRP_MISMATCH, XRP_FAIL, XRP_CONSUMED, XRP_CLAIMED } XrPromote;
 #define GBSC_FILE_MAX 1042
 #define UI_WARN 0
@@ -43,6 +43,7 @@ static void app_bankcopy_msg(int k) { copy_msgs++; copy_count = k; }
 static void msg_wait(const char* a, int c, const char* b, const char* d) { ledger_msgs += !strcmp(a, "LEDGER"); }
 static void app_commit_note(int x) {} static void app_flushfail_msg(int k) { flushfail_msgs++; } static void app_journal_rest(void) {}
 static bool app_arena_held(void) { return false; } static bool app_can_edit(void) { return true; } static bool app_partial_refuse(void) { return false; }
+static uint8_t g_item_held; static bool app_item_close_ok(void) { return true; }   /* the hand is empty here: host_undo_half_move runs it full */
 static bool pdna_gen12_resident(void) { return false; } static void gb_relatch(void) {} static bool app_undo_live(void) { return true; } static bool app_undo_stopped(void) { return false; }
 static int answer; static bool app_confirm(const char* a, const char* b) { return answer; }
 static void app_xv_cache_invalidate(void) {}

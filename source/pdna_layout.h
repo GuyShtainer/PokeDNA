@@ -2238,6 +2238,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_CARRY_TITLE      "NOT NOW"
 #define PDNA_CARRY_L1         "You are carrying an item."
 #define PDNA_CARRY_L2         "GIVE ITEM to a Pokemon first."
+#define PDNA_CARRY_SAVE_L1    "This item is from the save."   /* GIVE ITEM on the other side than TAKE ITEM (msg_wait, 28/184) */
+#define PDNA_CARRY_BANK_L1    "This item is from the Bank."
+#define PDNA_CARRY_SIDE_L2    "Give it to a Pokemon there."
 #define PDNA_CARRY_CLOSE_T    "Close, lose the item?"   /* app_confirm title + line: B567 f7, closing a save with a taken item in the hand */
 #define PDNA_CARRY_CLOSE_L1   "The taken item will be gone."
 /* Wallpaper chooser caption (pdna_box.c wallpaper_pick): sys8, centred in a fixed panel wide enough for the

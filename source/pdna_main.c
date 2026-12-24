@@ -1693,7 +1693,7 @@ uint16_t app_tid_public(void) { return g_vinfo.tid_public; }
 static SeSaveKind g_save_kind = SE_KIND_EM;
 static char   g_path[PATH_MAX];                           /* path of the open save (for commit) */
 static uint16_t g_item_clip = 0;                          /* held-item move clipboard            */
-static bool     g_item_held = false;
+static uint8_t  g_item_held = 0;                          /* 0 = empty hand, 1 = taken in the save, 2 = taken in the Bank */
 
 /* ===================== edit / commit (V4) =============================== */
 
@@ -5236,25 +5236,30 @@ static __attribute__((noinline)) bool app_commit_named(const char* name, AppComm
 /* Held-item move (take/give). TAKE stashes this mon's item and clears it; GIVE
  * puts the stashed item on a mon, swapping in that mon's old item so nothing is
  * ever lost (the stash empties when the swapped-out item is none). */
-static bool app_take_item(uint8_t* rec, bool is_party, AppCommitFn commit) {
+static bool app_take_item(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit) {
   EditMon e; gen3_edit_load(rec, is_party, &e);
   PkMon cur; em_preview(&e, &cur);
   if (!cur.heldItem) return false;
-  g_item_clip = cur.heldItem; g_item_held = true;
+  g_item_clip = cur.heldItem; g_item_held = is_bank ? 2 : 1;
   em_set_item(&e, 0);
   uint8_t out[100]; gen3_edit_commit(&e, out);
   memcpy(rec, out, is_party ? 100 : 80);
   return app_commit_named("Take item", commit);
 }
-static bool app_give_item(uint8_t* rec, bool is_party, AppCommitFn commit) {
+static bool app_give_item(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit) {
   if (!g_item_held) return false;
+  if (is_bank != (g_item_held == 2)) {   /* a Bank write is made at once and records no step: across the two, an undo or a discard would double or lose the item */
+    snd_deny();
+    msg_wait(PDNA_CARRY_TITLE, UI_WARN, is_bank ? PDNA_CARRY_SAVE_L1 : PDNA_CARRY_BANK_L1, PDNA_CARRY_SIDE_L2);
+    return false;
+  }
   EditMon e; gen3_edit_load(rec, is_party, &e);
   PkMon cur; em_preview(&e, &cur);
   uint16_t dst_old = cur.heldItem;
   em_set_item(&e, g_item_clip);
   uint8_t out[100]; gen3_edit_commit(&e, out);
   memcpy(rec, out, is_party ? 100 : 80);
-  g_item_clip = dst_old; g_item_held = (dst_old != 0);   /* swap: keep dst's old item to re-home */
+  g_item_clip = dst_old; if (!dst_old) g_item_held = 0;   /* swap: keep dst's old item to re-home */
   return app_commit_named(dst_old ? "Swap item" : "Give item", commit);   /* B567 f7: jrn_app.c takes "Take item" .. "Give item" as one undo */
 }
 
@@ -7121,8 +7126,8 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
           if (box_free_slot(block, box) < 0) { snd_deny(); msg_wait("BOX FULL", UI_WARN, "No empty slot here.", 0); return false; }
           g_dup_req = true; return false;                                            /* box/bank: pick the copy up in the glove */
         case A_RELEASE: return app_release(rec, is_party, commit, block, box, slot);
-        case A_TAKEITEM:return app_take_item(rec, is_party, commit);
-        case A_GIVEITEM:return app_give_item(rec, is_party, commit);
+        case A_TAKEITEM:return app_take_item(rec, is_party, is_bank, commit);
+        case A_GIVEITEM:return app_give_item(rec, is_party, is_bank, commit);
         case A_CREATE:  return app_create_mon(rec, is_party, commit, block);   /* build a new mon into this empty slot */
         default:        return false;                    /* CANCEL */
       }
@@ -11639,8 +11644,15 @@ static void app_discard_staged(void) {
   if (ok) jrnapp_after_discard(&g_rec);                 /* #234: the thrown-away steps stay in the history, marked discarded */
 }
 
+/* The taken item is only in g_item_clip: true = the hand is empty, or the user gives the item up (the hand is emptied). */
+bool app_item_close_ok(void) {
+  if (g_item_held && !app_confirm(PDNA_CARRY_CLOSE_T, PDNA_CARRY_CLOSE_L1)) return false;
+  g_item_held = 0;
+  return true;
+}
+
 static bool flush_on_exit(void) {                        /* false = stay in the save */
-  if (g_item_held && !app_confirm(PDNA_CARRY_CLOSE_T, PDNA_CARRY_CLOSE_L1)) return false;   /* B567 f7: the taken item is only in g_item_clip */
+  if (!app_item_close_ok()) return false;
   app_journal_rest();                                    /* #234: the exit is a rest point: pending records first */
   if (!imgf_exit_prompt(&g_img)) {
     /* BACKLOG #150 S150-8 decision 9: the PC was already saved. #377: a FAILED promotion is logged, not ignored. */

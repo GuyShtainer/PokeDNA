@@ -356,7 +356,7 @@ BoxSource.commit     @48 in drop_held_up -> banksrc_commit gbsrc_commit app_comm
 # P471 B3: the item hand's give (hand_give) runs the box's own verified commit through the same BoxSource.commit hook.
 BoxSource.commit     @48 in hand_give -> banksrc_commit gbsrc_commit app_commit_pc app_commit_sb1
 AppSrcOps.lift_why   @48 in app_mon_menu_readonly -> gb_lift_why_hook
-BoxSource.mark_dirty @52 in pdna_box,hand_give,clear_origin,drop_chunk,drop_held,drop_held_up,box_options_menu,xfer_down_claim_now -> banksrc_mark_dirty gbsrc_mark_dirty app_mark_pc_dirty
+BoxSource.mark_dirty @52 in pdna_box,hand_give,clear_origin,drop_chunk,drop_held,drop_held_up,box_options_menu,xfer_down_claim_now,item_put -> banksrc_mark_dirty gbsrc_mark_dirty app_mark_pc_dirty
 BoxSource.note_add @56 in drop_held -> pcsrc_note_add
 # D5a (BACKLOG #84b seventh pass): qualified to drop_held (pdna_box.c) -- offset 56
 # is ALSO where libtonc's TTC.drawgProc lands (tte_putc/tte_write below), a genuine
@@ -2362,12 +2362,12 @@ fw_prog argsites=1 -> fuse_progress
 # pcp_open_party_strip's first statement returns on is_bank (pdna_box.c). The PC path
 # (main > ... > pdna_box > pcp_open_party_strip, is_bank false) is NOT under pdna_bank_show
 # and stays counted. If either line moves the walker fails loudly: update the line number.
-denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_box.c:5085 token=if (src->is_bank) { snd_deny(); return; }
+denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_box.c:5095 token=if (src->is_bank) { snd_deny(); return; }
 denied-from pdna_bank_show pcp_open_party_strip via=pdna_box sites=guarded-callee proof=source/pdna_bank.c:1165 token=s.is_bank    = true;
 # Second false Bank edge, same pattern: pdna_box's carry-mode PARTY-tab A press opens
 # party_strip_overlay directly (pdna_box.c, the call right under this guard), and the guard
 # requires !src->is_bank. Same pdna_bank.c proof (the Bank's source is_bank = true).
-denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5571 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
+denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_box.c:5581 token=if (s_tab_focus == 1 && !src->is_bank && !s_orig_party) {
 denied-from pdna_bank_show party_strip_overlay.part.0 via=pdna_box sites=1 proof=source/pdna_bank.c:1165 token=s.is_bank    = true;
 
 # P470-WORDING B472: draw_footer's title legend asks the same gates the key handlers do (title_a_ok / title_sel_ok, inlined):

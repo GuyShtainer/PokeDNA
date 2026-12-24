@@ -6873,7 +6873,8 @@ static void gb_bank_visit(Gb12Mount* m, bool from_hop) {
   rmbl_fire(RCUE_ROOM);
   if (from_hop) app_box_start_set(2);   /* the UP hop arrives from below, like Gen 3's r == 4;
                                          * the START-menu entry must land where the Gen-3 twin does */                      /* bank opens at the bottom row (unless carrying) */
-  int br = pdna_bank_show();
+  int br;
+  do br = pdna_bank_show(); while (g_ed && !app_item_close_ok());   /* a Game Boy save ends without flush_on_exit: ask on the way out of the Bank */
   if (br == 5) app_box_start_set(1);         /* bank dropped off the bottom -> PC tabs */
 #ifndef PDNA_DELTA
   /* P8 A3 F3: a Bank save may have re-mounted the card (sf_where's one bounded re-mount), which kills every held FIL.

@@ -5,6 +5,7 @@
 Cuts the real move functions out of source/pdna_main.c, links them with the real img_stage, jrn_app and journal and drives
 them on a RAM card (tests/host_undo_half_move.c). PDNA_MAIN_C=<file> tests another pdna_main.c (mutants)."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,8 +37,16 @@ def main():
         if src.count(want) != n:
             print("FAIL %s: %d call(s), want %d" % (want, src.count(want), n))
             return 1
+    box = Path(os.environ.get("PDNA_BOX_C", ROOT / "source" / "pdna_box.c")).read_text(errors="replace")
+    gb = (ROOT / "source" / "pdna_gen12.c").read_text(errors="replace")
+    # The box's item cursor writes only through item_put with these names; a Game Boy save's Bank visit asks about the hand.
+    pins = [(box, r'item_put\(src, recs, cur, 0, "Take item"\)', 1), (box, r'item_put\([^;]*old \? "Swap item" : "Give item"\)', 1),
+            (box, r'item_put\(src, recs, home, [^;]*"Give item"\)', 1), (gb, r"while \(g_ed && !app_item_close_ok\(\)\)", 1)]
+    for rx, n in [(p[1], p[2]) for p in pins if len(re.findall(p[1], p[0])) != p[2]]:
+        print("FAIL pin %s: want %d" % (rx, n))
+        return 1
     with tempfile.TemporaryDirectory() as tmp:
-        Path(tmp, "cut.inc").write_text("\n\n".join(cut(src, n) for n in FUNCTIONS) + "\n")
+        Path(tmp, "cut.inc").write_text("\n\n".join([cut(src, n) for n in FUNCTIONS] + [cut(box, n) for n in ("box_set_held", "item_put")]) + "\n")
         exe = str(Path(tmp, "undo_half"))
         cmd = ["cc", "-std=gnu11", "-O1", "-g", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
                "-Dvsniprintf=vsnprintf", "-Itests/hostfat", "-Itests", "-Ilib/fatfs", "-Isource", "-I" + tmp,

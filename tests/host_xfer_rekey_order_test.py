@@ -132,11 +132,11 @@ def brace_block(text: str, anchor: str) -> tuple[str, int, int]:
 def test_rekey_order_app_box_browse(text: str) -> None:
     print("== (1) app_box_browse: app_xfer_pid_rekey runs AFTER a successful app_commit_with_dex ==")
     w = window_after(text, "static bool app_box_browse(")
-    check(order_ok(w, "app_commit_with_dex(rec, false, commit, block)", "app_xfer_pid_rekey(&plan)"),
+    check(order_ok(w, 'app_commit_dex_step("Edit mon", rec, false, commit, block)', "app_xfer_pid_rekey(&plan)"),
           "app_box_browse: app_xfer_pid_rekey(&plan) does not appear after app_commit_with_dex(...)")
     # self-mutation: swap the two calls in the SAME window -- must now read FALSE.
-    m = swapped(w, "app_commit_with_dex(rec, false, commit, block)", "app_xfer_pid_rekey(&plan)")
-    check(not order_ok(m, "app_commit_with_dex(rec, false, commit, block)", "app_xfer_pid_rekey(&plan)"),
+    m = swapped(w, 'app_commit_dex_step("Edit mon", rec, false, commit, block)', "app_xfer_pid_rekey(&plan)")
+    check(not order_ok(m, 'app_commit_dex_step("Edit mon", rec, false, commit, block)', "app_xfer_pid_rekey(&plan)"),
           "app_box_browse: self-mutation (order swapped) still reads as ok -- the check is vacuous")
 
 
@@ -170,10 +170,10 @@ def test_rekey_nesting(text: str, if_anchor: str, call: str, label: str) -> None
 def test_rekey_order_party_browse(text: str) -> None:
     print("== (2) party_browse: app_xfer_pid_rekey runs AFTER a successful app_commit_with_dex ==")
     w = window_after(text, "static bool party_browse(int start, AppCommitFn commit) {")
-    check(order_ok(w, "app_commit_with_dex(rec, true, commit, g_sb1)", "app_xfer_pid_rekey(&plan)"),
+    check(order_ok(w, 'app_commit_dex_step("Edit mon", rec, true, commit, g_sb1)', "app_xfer_pid_rekey(&plan)"),
           "party_browse: app_xfer_pid_rekey(&plan) does not appear after app_commit_with_dex(...)")
-    m = swapped(w, "app_commit_with_dex(rec, true, commit, g_sb1)", "app_xfer_pid_rekey(&plan)")
-    check(not order_ok(m, "app_commit_with_dex(rec, true, commit, g_sb1)", "app_xfer_pid_rekey(&plan)"),
+    m = swapped(w, 'app_commit_dex_step("Edit mon", rec, true, commit, g_sb1)', "app_xfer_pid_rekey(&plan)")
+    check(not order_ok(m, 'app_commit_dex_step("Edit mon", rec, true, commit, g_sb1)', "app_xfer_pid_rekey(&plan)"),
           "party_browse: self-mutation (order swapped) still reads as ok -- the check is vacuous")
 
 
@@ -256,11 +256,11 @@ def main() -> int:
 
     test_rekey_order_app_box_browse(text)
     print("== (1n) app_box_browse: app_xfer_pid_rekey is INSIDE the commit's if-block (review R3) ==")
-    test_rekey_nesting(text, ": app_commit_with_dex(rec, false, commit, block)) {",   # #234 s2: the condition is now `hold-or-commit ? ... : commit`; the rekey stays inside its block
+    test_rekey_nesting(text, ': app_commit_dex_step("Edit mon", rec, false, commit, block)) {',   # #234 s2: the condition is now `hold-or-commit ? ... : commit`; the rekey stays inside its block
                        "app_xfer_pid_rekey(&plan)", "app_box_browse")
     test_rekey_order_party_browse(text)
     print("== (2n) party_browse: app_xfer_pid_rekey is INSIDE the commit's if-block (review R3) ==")
-    test_rekey_nesting(text, ": app_commit_with_dex(rec, true, commit, g_sb1)) {",   # #234 s2: same shape as app_box_browse
+    test_rekey_nesting(text, ': app_commit_dex_step("Edit mon", rec, true, commit, g_sb1)) {',   # #234 s2: same shape as app_box_browse
                        "app_xfer_pid_rekey(&plan)", "party_browse")
     test_rekey_order_native_cell_edit(text)
     test_rekey_order_daycare(text)

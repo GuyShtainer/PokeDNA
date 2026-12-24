@@ -25,7 +25,7 @@
 #define G3_SECT 3968u
 enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF, AUR_ITEM };
 enum { BANK_DOWN_REFUSED, BANK_DOWN_CONVERTED, BANK_DOWN_LANDED }; typedef int BankDownResult;
-enum { BOXSCOPE_PC = 0 }; typedef struct { int scope; } BoxSource;
+enum { BOXSCOPE_PC = 0 }; typedef struct { int scope; void (*mark_dirty)(void); } BoxSource;
 typedef unsigned short u16;
 #define UI_WARN 0
 #define UI_OK 0
@@ -41,6 +41,10 @@ typedef unsigned short u16;
 #define ui_panel(...) ((void)0)
 #define ui_text(...) ((void)0)
 #define ui_hline(...) ((void)0)
+#define PDNA_CARRY_TITLE "NOT NOW"
+#define PDNA_CARRY_SAVE_L1 ""
+#define PDNA_CARRY_BANK_L1 ""
+#define PDNA_CARRY_SIDE_L2 ""
 #define PDNA_GBEDIT_PICKPARTY_TITLE ""
 #define PDNA_XFER_PARTYFULL_TITLE ""
 #define PDNA_XFER_PARTYFULL_L1 ""
@@ -70,7 +74,7 @@ static BankDownResult bank_down_dispatch(BoxSource* s, int db, int ds, const uin
 }
 static void box_to_party(const uint8_t* box80, uint8_t out100[100]);
 typedef bool (*AppCommitFn)(void);
-static uint16_t g_item_clip; static bool g_item_held;
+static uint16_t g_item_clip; static uint8_t g_item_held;
 static void app_stage_sections(int lo, int hi, const uint8_t* block); static bool app_commit_all(void);
 static int box_free_slot(const uint8_t* pc, int box);
 int app_party_n(void);
@@ -170,7 +174,7 @@ static bool pc_commit(void) { app_stage_sections(5, 13, g_pc); return true; }
 static uint8_t* mon_a(void) { return pk_box_slot(g_pc, ob, os); }
 static uint8_t* mon_b(void) { return pk_box_slot(g_pc, ob2, os2); }
 #define ITEMS_ARE(a, b, h, why) OK(item_of(mon_a()) == (a) && item_of(mon_b()) == (b) && (g_item_held ? g_item_clip : 0) == (h), "%s: A holds %d, B %d, hand %d; want %d %d %d", why, item_of(mon_a()), item_of(mon_b()), g_item_held ? g_item_clip : 0, (a), (b), (h))
-static void item_seed(int a, int b, int known) { item_a = a; item_b = b; g_item_held = false; g_item_clip = 0; seed_card(PC, 4, known); item_a = item_b = 0; }
+static void item_seed(int a, int b, int known) { item_a = a; item_b = b; g_item_held = 0; g_item_clip = 0; seed_card(PC, 4, known); item_a = item_b = 0; }
 static void carried(const char* what, int known) {   /* with an item in the hand: undo and jump refuse, nothing moves */
   snap(&after); uint16_t h = g_item_clip; char nm[25] = ""; int moved = 7;
   int rc = app_undo_redo(-1, nm); OK(rc == AUR_ITEM && same(&after) && g_item_clip == h, "undo while carried: rc %d '%s'", rc, nm);
@@ -188,23 +192,50 @@ static void item_step(const char* what, int known, int a, int b, int a2, int b2)
 }
 static void item_rows(int known) {
   const char* what = "Take A, Give B (B empty)";
-  item_seed(13, 0, known); OK(app_take_item(mon_a(), false, pc_commit), "take refused"); ITEMS_ARE(0, 0, 13, "taken"); carried(what, known);
-  OK(app_give_item(mon_b(), false, pc_commit), "give refused"); ITEMS_ARE(0, 13, 0, "given"); item_step(what, known, 13, 0, 0, 13); jrnapp_close(&g_rec);
+  item_seed(13, 0, known); OK(app_take_item(mon_a(), false, false, pc_commit), "take refused"); ITEMS_ARE(0, 0, 13, "taken"); carried(what, known);
+  OK(app_give_item(mon_b(), false, false, pc_commit), "give refused"); ITEMS_ARE(0, 13, 0, "given"); item_step(what, known, 13, 0, 0, 13); jrnapp_close(&g_rec);
   what = "Take A, Give B (swap), Give A";
-  item_seed(13, 25, known); app_take_item(mon_a(), false, pc_commit); app_give_item(mon_b(), false, pc_commit); ITEMS_ARE(0, 13, 25, "swapped"); carried(what, known);
-  app_give_item(mon_a(), false, pc_commit); ITEMS_ARE(25, 13, 0, "re-homed"); item_step(what, known, 13, 25, 25, 13); jrnapp_close(&g_rec);
+  item_seed(13, 25, known); app_take_item(mon_a(), false, false, pc_commit); app_give_item(mon_b(), false, false, pc_commit); ITEMS_ARE(0, 13, 25, "swapped"); carried(what, known);
+  app_give_item(mon_a(), false, false, pc_commit); ITEMS_ARE(25, 13, 0, "re-homed"); item_step(what, known, 13, 25, 25, 13); jrnapp_close(&g_rec);
   what = "Take A, Give B (swap), hand lost at the close";
-  item_seed(13, 25, known); app_take_item(mon_a(), false, pc_commit); app_give_item(mon_b(), false, pc_commit); g_item_held = false; g_item_clip = 0;
+  item_seed(13, 25, known); app_take_item(mon_a(), false, false, pc_commit); app_give_item(mon_b(), false, false, pc_commit); g_item_held = false; g_item_clip = 0;
   { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(13, 25, 0, "after one undo"); } jrnapp_close(&g_rec);
   what = "two Take/Give rounds";
-  item_seed(13, 0, known); app_take_item(mon_a(), false, pc_commit); app_give_item(mon_b(), false, pc_commit); app_take_item(mon_b(), false, pc_commit); app_give_item(mon_a(), false, pc_commit);
+  item_seed(13, 0, known); app_take_item(mon_a(), false, false, pc_commit); app_give_item(mon_b(), false, false, pc_commit); app_take_item(mon_b(), false, false, pc_commit); app_give_item(mon_a(), false, false, pc_commit);
   { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(0, 13, 0, "one press takes back the LAST round only");
     rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(13, 0, 0, "the second press the first round"); } jrnapp_close(&g_rec);
   what = "another step between Take and Give";
-  item_seed(13, 0, known); app_take_item(mon_a(), false, pc_commit);
+  item_seed(13, 0, known); app_take_item(mon_a(), false, false, pc_commit);
   app_step_begin("Release"); memset(pk_box_slot(g_pc, 13, 29), 0x11, 80); app_stage_sections(5, 13, g_pc); app_step_end();
-  app_give_item(mon_b(), false, pc_commit);
+  app_give_item(mon_b(), false, false, pc_commit);
   { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && pk_box_slot(g_pc, 13, 29)[0] == 0x11, "the press took the other step too (rc %d '%s')", rc, nm); } jrnapp_close(&g_rec);
+}
+
+/* An item stays on the side it was taken from: a Bank write is made at once and records no step, so a give across the two could not be undone. */
+static uint8_t bank_mon[80], bank_card[80];
+static bool bank_commit(void) { memcpy(bank_card, bank_mon, 80); return true; }
+static void bank_rows(int known) {
+  char nm[25] = ""; int rc;
+  const char* what = "Take in the save, Give in the Bank";
+  item_seed(13, 0, known); memcpy(bank_mon, mon_b(), 80); bank_commit(); said = "";
+  app_take_item(mon_a(), false, false, pc_commit);
+  OK(!app_give_item(bank_mon, false, true, bank_commit) && *said, "the give across was not refused with words"); ITEMS_ARE(0, 0, 13, "still in the hand");
+  OK(item_of(bank_card) == 0, "the Bank mon holds %d", item_of(bank_card));
+  app_give_item(mon_a(), false, false, pc_commit); rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && item_of(bank_card) == 0, "undo rc %d", rc); ITEMS_ARE(13, 0, 0, "after one undo"); jrnapp_close(&g_rec);
+  what = "Take in the Bank, Give in the save";
+  item_seed(0, 0, known); memcpy(bank_mon, mon_b(), 80); set_item(bank_mon, 13); bank_commit(); said = "";
+  app_take_item(bank_mon, false, true, bank_commit);
+  OK(!app_give_item(mon_b(), false, false, pc_commit) && *said, "the give across was not refused with words"); ITEMS_ARE(0, 0, 13, "still in the hand"); OK(same(&before), "the refused give changed the save");
+  what = "Bank to Bank";
+  OK(app_give_item(bank_mon, false, true, bank_commit) && item_of(bank_card) == 13 && !g_item_held, "Bank to Bank: card %d", item_of(bank_card));
+  rc = app_undo_redo(-1, nm); OK(rc == AUR_NOTHING && same(&before), "a Bank give recorded a step '%s' (rc %d)", nm, rc); jrnapp_close(&g_rec);
+}
+/* The box's own item cursor: pick up + place, and pick up + swap + place, are one undo too. */
+static void cursor_rows(int known) {
+  const char* what = "item cursor: pick A, place B"; BoxSource pc = { 0, app_mark_pc_dirty };
+  item_seed(13, 0, known); item_put(&pc, mon_a(), 0, 0, "Take item"); item_put(&pc, mon_b(), 0, 13, "Give item"); item_step(what, known, 13, 0, 0, 13); jrnapp_close(&g_rec);
+  what = "item cursor: pick A, swap B, place A";
+  item_seed(13, 25, known); item_put(&pc, mon_a(), 0, 0, "Take item"); item_put(&pc, mon_b(), 0, 13, "Swap item"); item_put(&pc, mon_a(), 0, 25, "Give item"); item_step(what, known, 13, 25, 25, 13); jrnapp_close(&g_rec);
 }
 
 /* Hatch of a new and of a known species: ONE step called "Hatch", the dex bits with it. */
@@ -237,7 +268,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); hatch_row(known);
+    item_rows(known); bank_rows(known); cursor_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

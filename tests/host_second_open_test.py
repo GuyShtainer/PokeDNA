@@ -18,7 +18,7 @@ from host_second_sites_test import DEF, TAIL, strip_comments  # noqa: E402
 
 R = Path(__file__).resolve().parent.parent
 FUNCS = ["second_sav_whole", "app_second_begin", "second_saved", "app_second_heal", "app_discard_staged",
-         "flush_on_exit", "second_sav_size", "second_notice", "second_nofix_notice", "second_open_proof", "second_open_question",
+         "app_item_close_ok", "flush_on_exit", "second_sav_size", "second_notice", "second_nofix_notice", "second_open_proof", "second_open_question",
          "second_open_check"]
 
 HEAD = r'''

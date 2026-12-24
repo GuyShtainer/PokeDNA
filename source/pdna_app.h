@@ -653,6 +653,7 @@ bool app_set_walda(uint8_t pattern);
 
 /* Shared framed yes/no confirm (A = yes, B = no). */
 bool app_confirm(const char* title, const char* l1);
+bool app_item_close_ok(void);   /* TAKE ITEM's hand: false = the user keeps the item, stay */
 
 /* app_xferrestore_confirm (S150-8b review D6) is DELETED -- BACKLOG #150 S150-9
  * decision 6/13: its only call site (pdna_box.c's gbpc_restore_up) now calls
