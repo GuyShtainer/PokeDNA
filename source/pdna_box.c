@@ -1008,6 +1008,9 @@ static void draw_wallpaper(int wp, int x, int y, int w, int h) {
   for (int s = 0; s < G3_BOX_SLOTS; s++) s_under[s] = 0;
   s_wp_drawn = -1;
   s_wp_drawn_kind = 0;
+  /* B567 f1b-e: the art is 20 tiles = 160 px and the region 162. Columns 238-239 are painted here, else they keep the
+   * last procedural wallpaper's green (a Walda box) until the next clear. The grass fallback paints over this. */
+  if (w > 160) ui_fill_rect(x + 160, y, w - 160, h, UI_BG);
   if (!tiles || !map) {
     if (draw_wallpaper_rom(wp, x, y, w, h)) return;   /* NEW: a registered/fused ROM */
     draw_grass(x, y, w, h);                           /* procedural fallback: no ROM read */
@@ -1106,9 +1109,7 @@ static void draw_wallpaper(int wp, int x, int y, int w, int h) {
          * which reads like "this loop paints the full WP_W-wide rect." It does
          * not: the grid is fixed at 20 tiles * 8 px = 160 px wide regardless of w,
          * so this loop only ever writes x=78..237 (WP_X..WP_X+159). Columns
-         * 238-239 -- 2 px still inside the declared WP_W=162 -- are UI_BG solely
-         * because whatever ran before this call cleared them; this loop never
-         * touches them. */
+         * 238-239, still inside the declared WP_W=162, are filled above. */
         int bx = x + tx * 8, by = y + ty * 8;
         int rows = y + h - by; if (rows > 8) rows = 8;   /* only the bottom row clips  */
         int cols = x + w - bx; if (cols > 8) cols = 8;   /* caps at 8, doesn't shrink (see above) */

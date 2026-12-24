@@ -71,6 +71,11 @@ pin("the tab hand is kept on the screen", lambda t: t.replace("if (title_row >= 
 pin("no PKMN DATA tab under the pane", lambda t: t.replace("  draw_pane_edge();\n", '  draw_tab(0, PANEL_W + 1, "PKMN DATA", true);\n'),
     lambda t: "draw_tab(0," not in code(t) and t.count("  draw_pane_edge();\n") == 2, BOX)
 
+# f1b-e: the two columns right of the 160 px wallpaper are painted on every repaint.
+pin("the wallpaper's right edge is painted", lambda t: t.replace("if (w > 160) ui_fill_rect(x + 160, y, w - 160, h, UI_BG);", ""),
+    lambda t: "if (w > 160) ui_fill_rect(x + 160, y, w - 160, h, UI_BG);" in
+    body(t, "static void draw_wallpaper(int wp, int x, int y, int w, int h) {").split("if (!tiles || !map)", 1)[0], BOX)
+
 if fails:
     print("FAIL host_b567_f1b_sites_test:")
     for f in fails:
