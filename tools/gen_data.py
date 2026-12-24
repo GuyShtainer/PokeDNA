@@ -216,7 +216,7 @@ _dsrc = rd("src/data/text/move_descriptions.h")
 _dtext = {}
 for _m in re.finditer(r"static const u8 (\w+)\[\]\s*=\s*_\((.*?)\);", _dsrc, re.S):
     _parts = re.findall(r'"([^"]*)"', _m.group(2))
-    _dtext[_m.group(1)] = "".join(_parts).replace("\\n", " ").replace("\\p", " ").replace("\\l", " ").strip()
+    _dtext[_m.group(1)] = re.sub(" {2,}", " ", "".join(_parts).replace("\\n", " ").replace("\\p", " ").replace("\\l", " ").strip())
 for _m in re.finditer(r"\[MOVE_(\w+)\s*-\s*1\]\s*=\s*(\w+)", _dsrc):
     _mid = MOVE.get("MOVE_" + _m.group(1))
     if _mid is not None and _mid < NMOVE:
@@ -229,7 +229,7 @@ _idsrc = rd("src/data/text/item_descriptions.h")
 _idtext = {}
 for _m in re.finditer(r"static const u8 (\w+)\[\]\s*=\s*_\((.*?)\);", _idsrc, re.S):
     _parts = re.findall(r'"([^"]*)"', _m.group(2))
-    _idtext[_m.group(1)] = "".join(_parts).replace("\\n", " ").replace("\\p", " ").replace("\\l", " ").strip()
+    _idtext[_m.group(1)] = re.sub(" {2,}", " ", "".join(_parts).replace("\\n", " ").replace("\\p", " ").replace("\\l", " ").strip())
 for const, body in iter_blocks(rd("src/data/items.h")):
     iid = ITEM.get(const)
     if iid is None:

@@ -148,7 +148,10 @@ static void normalise(const char* src, char* dst, size_t cap) {
         break;
       }
     }
-    if (k == sizeof k_fix / sizeof k_fix[0]) dst[w++] = *p++;
+    if (k == sizeof k_fix / sizeof k_fix[0]) {
+      if (*p != ' ' || !w || dst[w - 1] != ' ') dst[w++] = *p;   /* one space, as gen_data.py and the reader do */
+      p++;
+    }
   }
   dst[w] = 0;
 }
@@ -236,7 +239,7 @@ static void run_rom(const char* dir, const RomCase* rcase) {
   if (!pin_ok(b, ABIL13)) printf("      got %s\n", b);
 
   /* 3) EVERY entry decodes, and every one of them is drawable + wrappable */
-  int bad = 0, empty = 0, undrawable = 0, toowide = 0, longest = 0, nonempty = 0;
+  int bad = 0, doubled = 0, empty = 0, undrawable = 0, toowide = 0, longest = 0, nonempty = 0;
   static const struct { RomTextKind k; uint16_t lo; } k_kinds[] = {
     { ROM_TEXT_ITEM, 0 }, { ROM_TEXT_ABILITY, 0 }, { ROM_TEXT_MOVE, 1 },
   };
@@ -247,6 +250,7 @@ static void run_rom(const char* dir, const RomCase* rcase) {
       int len = (int)strlen(b);
       if (!len) { empty++; continue; }
       nonempty++;
+      if (strstr(b, "  ")) doubled++;               /* B567-F6 row 13 */
       if (len > longest) longest = len;
       if (!drawable(b)) { if (undrawable++ < 3) printf("      [%s] undrawable k%u id%d: %s\n", name, ki, id, b); }
       if (widest_word(b) > DESC_PANE_W) {
@@ -256,6 +260,7 @@ static void run_rom(const char* dir, const RomCase* rcase) {
     }
   }
   chk(name, "every table entry decodes", bad == 0);
+  chk(name, "no description has a double space", doubled == 0);
   chk(name, "every decoded string is drawable by ui_ptext", undrawable == 0);
   chk(name, "no word exceeds the 108 px description pane", toowide == 0);
   chk(name, "longest string fits ROM_TEXT_MAX", longest > 0 && longest < ROM_TEXT_MAX);

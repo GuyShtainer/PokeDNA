@@ -195,7 +195,7 @@ static uint8_t ext_ctrl_len(uint8_t code) {
 
 /* Decode `n` raw bytes into dst. Returns 1 only when a 0xFF terminator was reached and
  * everything before it fitted; 0 leaves dst empty. Leading/trailing spaces are trimmed
- * and 0xFE becomes ONE space -- byte-for-byte the normalisation tools/gen_data.py
+ * and a run of spaces/breaks becomes ONE space -- byte-for-byte the normalisation tools/gen_data.py
  * applies when it bakes the embedded strings, so a ROM-read description and the
  * embedded one are the same string. */
 static int decode_desc(const uint8_t* raw, uint32_t n, char* dst, uint32_t cap) {
@@ -229,7 +229,8 @@ static int decode_desc(const uint8_t* raw, uint32_t n, char* dst, uint32_t cap) 
         if (!g) return 0;                               /* not description text      */
         break;
     }
-    if (w == 0 && g[0] == ' ' && g[1] == 0) continue;   /* swallow leading spaces    */
+    /* swallow leading spaces; a line break beside a space is ONE space (B567-F6 row 13) */
+    if (g[0] == ' ' && g[1] == 0 && (w == 0 || dst[w - 1] == ' ')) continue;
     for (const char* p = g; *p; p++) {
       if (w + 1 >= cap) return 0;                       /* never truncate            */
       dst[w++] = *p;
