@@ -3195,6 +3195,7 @@ bool app_set_walda(uint8_t pattern) {
  * waldaPhrase at this offset): the game's own ResetWaldaWallpaper defaults
  * (pokemon_storage_system.c:9661-9669 — RGB(21,25,30) bg, RGB(6,12,24) fg), a
  * contrasting pair so the pattern still SHOWS. Returns true when read from the save. */
+uint8_t app_walda_icon(void) { return (g_game == PK_EMERALD) ? pk_walda_icon(g_sb1) : (uint8_t)0u; }
 bool app_walda_colors(uint16_t out[2]) {
   if (g_game == PK_EMERALD) { pk_walda_colors(g_sb1, out); return true; }
   out[0] = (uint16_t)(21 | (25 << 5) | (30 << 10));
@@ -3470,7 +3471,7 @@ static RomItemArt s_romitemart;
 static RomHand s_romhand;
 #endif
 /* Phase 4 (ROM-art): box wallpapers (rom_wallpaper.h) -- Emerald/FireRed/LeafGreen
- * standard wallpapers only (rom_wallpaper.h's SCOPE note: no Walda, no R/S). Read
+ * the standard 16, and Emerald's 16 Walda ones (rom_wallpaper.h's SCOPE note). Read
  * through app_wallpaper_rom() by pdna_box.c's §12c rung; same "small POD with an ok
  * flag" convention as s_romsprite/s_romitemart. */
 static RomWallpaper s_romwallpaper;

@@ -83,6 +83,8 @@ void pk_walda_colors(const uint8_t* sb1, uint16_t out[2]) {
   out[0] = (uint16_t)(sb1[WALDA_OFF + 0] | ((uint16_t)sb1[WALDA_OFF + 1] << 8));
   out[1] = (uint16_t)(sb1[WALDA_OFF + 2] | ((uint16_t)sb1[WALDA_OFF + 3] << 8));
 }
+/* struct WaldaPhrase: colors[2] +0, text[16] +4, iconId +20, patternId +21. */
+uint8_t pk_walda_icon(const uint8_t* sb1) { return sb1[WALDA_OFF + 20]; }
 void pk_set_walda_pattern(uint8_t* sb1, uint8_t pattern) {
   if (pattern > 15) pattern = 15;
   sb1[WALDA_OFF + 21] = pattern;

@@ -17,11 +17,12 @@
  * ============================================================================
  * SCOPE, STATED UP FRONT
  * ============================================================================
- *  - Only the 16 STANDARD wallpapers (sWallpapers[0..15], chooser ids 0..15) are
- *    served. The 16 Friends/Walda wallpapers (ids 16..31, Emerald only, need the
- *    save's two Walda colours substituted at blit time -- pdna_box.c's wp_sub_walda)
- *    are NOT served by this module. wp >= ROM_WP_COUNT is refused, same as an
- *    out-of-range id anywhere else in this file.
+ *  - The 16 standard wallpapers (sWallpapers[0..15], chooser ids 0..15) on the pinned games, and on
+ *    Emerald the 16 Friends/Walda ones (ids 16..31, table and icon table in k_pins). A Walda row has
+ *    the same format; its save-dependent parts are the two colours (palette entries 1 and 2 of both
+ *    banks) and a 16x16 icon unpacked over tiles 64..67 (rom_wallpaper_set_walda). Every transparent
+ *    pixel inside its frame takes the background colour; outside the frame's side edges retail shows
+ *    the PC screen's own backdrop, which this module does not have: the same colour there.
  *  - Only Emerald (BPEE rev 0), FireRed (BPRE rev 1) and LeafGreen (BPGE rev 0) are
  *    pinned -- the exact three dumps DESIGN.md Sec 1.2 measured. FireRed rev 0 and
  *    LeafGreen rev 1 were never measured and are deliberately absent from k_pins
@@ -43,7 +44,7 @@
  *    scan, and STOPPED there on purpose -- the sprite + icon halves of #293 shipped, this
  *    half did not.] Found: AXVE rev 2 0x083BB104 / AXPE rev 1 0x083BB160 (the unique run
  *    of 16 rows whose tilemap LZ10-decodes to exactly 720 B; symbol files agree), exactly
- *    16 rows (no Walda set) of {tiles LZ10, u32 size, tilemap LZ10, palettes}. Three
+ *    16 rows (R/S has no Walda set) of {tiles LZ10, u32 size, tilemap LZ10, palettes}. Three
  *    more facts make it a design item, not a pin row: (1) the palette blob is THREE
  *    32-byte banks (96 B, tilemap bank field 0/1/2 maps 1:1 -- bank 0 = the blank corner
  *    tile + backdrop colour, 1 = frame, 2 = field), not Emerald's two, so
@@ -109,7 +110,9 @@
  * bug). Nothing else about this module's composition is open.
  */
 
-#define ROM_WP_COUNT           16   /* standard wallpapers only; see SCOPE above  */
+#define ROM_WP_COUNT           16   /* the standard wallpapers                    */
+#define ROM_WP_WALDA_COUNT     16   /* Emerald's Friends wallpapers, ids 16..31   */
+#define ROM_WP_WALDA_ICONS     30   /* sWaldaWallpaperIcons                       */
 #define ROM_WP_MAP_ENTRIES     360  /* 20 x 18 BG map cells                       */
 #define ROM_WP_MAP_BYTES       (ROM_WP_MAP_ENTRIES * 2u)   /* 720                 */
 #define ROM_WP_TILES_MAX_BYTES 4096 /* >= measured worst case (3,072 B); refuses  *
@@ -129,12 +132,20 @@ typedef struct RomWallpaper {
   uint32_t table;   /* FILE offset of the 16-row standard wallpaper table */
   uint8_t  ok;      /* 1 = a pin matched AND row 0's tilemap self-checked to 720 B */
   uint8_t  rs;      /* 1 = Ruby/Sapphire row layout (16-B rows, 3 palette banks, #311) */
+  uint8_t  walda;   /* non-zero = ids 16..31 are served (Emerald): its pin's index + 1 */
 } RomWallpaper;
 
 /* Look up this ROM's pin and self-check row 0 (tilemap decompresses to exactly
  * ROM_WP_MAP_BYTES). Returns 1 on success; 0 (fail closed) for any game/revision
  * not in k_pins, or a pin whose self-check disagrees (a stale/wrong address). */
 int rom_wallpaper_open(RomWallpaper* rw, const RomCtx* rc);
+
+/* How many wallpaper ids this reader serves: 32 with the Walda set (ids 16..31), else 16. */
+int rom_wallpaper_count(const RomWallpaper* rw);
+
+/* The save's two Walda colours and icon id (30 icons, anything else reads as icon 0). Call before the
+ * reads of an id >= 16: rom_wallpaper_tiles and rom_wallpaper_pal apply them. */
+void rom_wallpaper_set_walda(const uint16_t col[2], uint8_t icon);
 
 /* Decompress wallpaper `wp`'s (0..ROM_WP_COUNT-1) 20x18 tilemap into dst, RAW GBA BG
  * map entries (tid = e & 0x3FF, hflip = (e>>10)&1, vflip = (e>>11)&1,

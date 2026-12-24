@@ -729,6 +729,7 @@ __attribute__((weak)) const uint16_t* wallpaper_walda_sentinels(void) { return 0
  * or the game's contrasting defaults when unreadable (non-Emerald). Declared here like
  * the wallpaper accessors above (pdna_app.h is owned by concurrent work). */
 bool app_walda_colors(uint16_t out[2]);
+uint8_t app_walda_icon(void);
 
 /* pdna_main.c: the currently open ROM's wallpaper reader (fused, or later a
  * registered SD file) -- NULL if none is open this session, or the game/revision
@@ -852,6 +853,7 @@ _Static_assert(sizeof(WpCacheHdr) == 24, "wp cache header size");
 
 __attribute__((noinline))
 static bool wp_cache_load(int wp, uint32_t* tiles_bytes, uint16_t pal[ROM_WP_PAL_BANKS][16], RomWpBase* bs) {
+  if (wp >= ROM_WP_COUNT) return false;     /* Walda: depends on the save's colours and icon, never cached */
   const uint8_t* t = boxoam_wp_cache();
   if (!t) return false;
   const WpCacheHdr* h = (const WpCacheHdr*)(const void*)t;
@@ -870,6 +872,7 @@ static bool wp_cache_load(int wp, uint32_t* tiles_bytes, uint16_t pal[ROM_WP_PAL
 
 __attribute__((noinline))
 static void wp_cache_store(int wp, uint32_t tb, const uint16_t pal[ROM_WP_PAL_BANKS][16], const RomWpBase* bs) {
+  if (wp >= ROM_WP_COUNT) return;
   uint8_t* t = boxoam_wp_cache();
   if (!t) return;
   WpCacheHdr* h = (WpCacheHdr*)(void*)t;
@@ -889,6 +892,11 @@ static void wp_cache_store(int wp, uint32_t tb, const uint16_t pal[ROM_WP_PAL_BA
 static bool wp_rom_stage(const RomWallpaper* rw, int wp, uint32_t* tiles_bytes,
                          uint16_t pal[ROM_WP_PAL_BANKS][16], RomWpBase* bs, int* retries_io) {
   artbuf_claim();    /* E3 review BLOCKING 2: about to borrow+overwrite mon_decomp */
+  if (wp >= ROM_WP_COUNT) {   /* set once, so both verifying passes below read the same colours and icon */
+    uint16_t col[2];
+    app_walda_colors(col);
+    rom_wallpaper_set_walda(col, app_walda_icon());
+  }
   if (wp_cache_load(wp, tiles_bytes, pal, bs)) return true;     /* P452-A: already decoded + verified */
   int ok = 0;
   for (int a = 0; a < WP_ROM_RETRIES && !ok; a++) {
@@ -957,9 +965,8 @@ static bool wp_rom_cell(const uint8_t* tiles, uint32_t tiles_bytes, const RomWpB
  * sites by count (count-only 51 -> 52). Kept out of line, the original single-store shape is back. */
 __attribute__((noinline))
 static bool draw_wallpaper_rom(int wp, int x, int y, int w, int h) {
-  if (wp < 0 || wp >= ROM_WP_COUNT) return false;   /* Walda ids: not served, see rom_wallpaper.h */
   const RomWallpaper* rw = app_wallpaper_rom();
-  if (!rw || !rw->ok) return false;
+  if (!rw || !rw->ok || wp < 0 || wp >= rom_wallpaper_count(rw)) return false;
 
   int retries = 0;
   uint32_t tiles_bytes = 0;

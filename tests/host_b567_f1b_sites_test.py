@@ -96,6 +96,15 @@ pin("forget clears the memo", lambda t: t.replace("{ s_bank_memo.id_hash = 0; }"
 pin("no title plate under the strip", lambda t: t.replace("  e = rom_wallpaper_box_entry(e, ty);", ""),
     lambda t: "e = rom_wallpaper_box_entry(e, ty);" in body(t, "static bool wp_rom_cell(").split("rom_wallpaper_cell_key(", 1)[0], BOX)
 
+# step 2 (f1-15): a Walda wallpaper depends on the save, so it is never cached, and its colours and icon are set
+# before anything is read.
+pin("a Walda wallpaper is not cached", lambda t: t.replace("  if (wp >= ROM_WP_COUNT) return;\n  uint8_t* t = boxoam_wp_cache();", "  uint8_t* t = boxoam_wp_cache();"),
+    lambda t: "if (wp >= ROM_WP_COUNT) return;" in body(t, "static void wp_cache_store(").split("boxoam_wp_cache()", 1)[0], BOX)
+pin("a Walda wallpaper is not loaded from the cache", lambda t: t.replace("  if (wp >= ROM_WP_COUNT) return false;     /*", "  /*"),
+    lambda t: "if (wp >= ROM_WP_COUNT) return false;" in body(t, "static bool wp_cache_load(").split("boxoam_wp_cache()", 1)[0], BOX)
+pin("the save's colours and icon are set before the reads", lambda t: t.replace("    rom_wallpaper_set_walda(col, app_walda_icon());\n", ""),
+    lambda t: "rom_wallpaper_set_walda(col, app_walda_icon());" in body(t, "static bool wp_rom_stage(").split("wp_cache_load(", 1)[0], BOX)
+
 if fails:
     print("FAIL host_b567_f1b_sites_test:")
     for f in fails:

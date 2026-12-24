@@ -40,6 +40,7 @@
 #include <stdlib.h>
 #include "rom_map.h"
 #include "rom_wallpaper.h"
+#include "map_render.h"
 
 static int fails = 0, checks = 0;
 static void chk(const char* rom, const char* what, int cond) {
@@ -96,6 +97,66 @@ static uint32_t compose_hash(const RomWallpaper* rw, int wp, const uint8_t* tile
 
 /* Open with one ROM byte mutated (poff/pval) and check the verdict. Proves the pin + the
  * R/S open-time verify refuse a wrong revision / a wrong layout. */
+/* B567 f1b: the 16 Walda wallpapers. Golden hashes are for the colours and icon below; the picture
+ * itself was compared with retail frames (tools/b566_shots.py --ids 16..31). */
+static const uint32_t k_walda_golden[ROM_WP_WALDA_COUNT] = {
+  0x5F38C945u, 0x08B45AF9u, 0x4B859EC5u, 0x80FAFDE5u, 0x08F28105u, 0x8CF97765u, 0x6836B259u, 0xF4AF13C5u,
+  0xE3347B95u, 0x2FD846D5u, 0x298F8E40u, 0x7500A488u, 0xE4D2D42Bu, 0xCCC3EC80u, 0x83936F68u, 0xFC0AA018u,
+};
+
+static void check_walda(const char* name, const RomCtx* rc, const RomWallpaper* rw) {
+  static uint8_t tiles[ROM_WP_TILES_MAX_BYTES];
+  static uint16_t map[ROM_WP_MAP_ENTRIES];
+  const uint16_t col[2] = { 0x1234, 0x5678 };
+  uint8_t icon[2][128], p[4];
+  for (int k = 0; k < 2; k++) {
+    int ok = rom_read_at(rc, 0x0857B004u + (k ? 5u : 0u) * 4u, p, 4);
+    uint32_t at = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+    chk(name, "walda: icon blob decodes", ok && mr_lz77(rc, at, icon[k], 128) == 128);
+  }
+  chk(name, "walda: icons 0 and 5 differ", memcmp(icon[0], icon[1], 128) != 0);
+  for (int i = 0; i < ROM_WP_WALDA_COUNT; i++) {
+    const int wp = ROM_WP_COUNT + i;
+    uint32_t tb = 0;
+    uint16_t pal[ROM_WP_PAL_BANKS][16];
+    RomWpBase bs;
+    char tag[64]; sprintf(tag, "walda %d", wp);
+    rom_wallpaper_set_walda(col, 5);
+    chk(name, tag, rom_wallpaper_map(rw, wp, map) && rom_wallpaper_tiles(rw, wp, tiles, sizeof tiles, &tb) &&
+                   rom_wallpaper_pal(rw, wp, pal) && rom_wallpaper_base(rw, wp, tb, &bs));
+    chk(name, "walda: the icon sits on tiles 64..67", tb >= 68u * 32u && memcmp(tiles + 64 * 32, icon[1], 128) == 0);
+    chk(name, "walda: the colours are entries 1 and 2 of both banks",
+        pal[0][1] == col[0] && pal[0][2] == col[1] && pal[1][1] == col[0] && pal[1][2] == col[1]);
+    chk(name, "walda: no backdrop sheet tiles", bs.used == 0);
+    int uses = 0, bad = 0, blank0 = 0;
+    for (int c = 0; c < ROM_WP_MAP_ENTRIES; c++) {
+      const uint32_t tid = map[c] & 0x3FFu;
+      uses += tid == 64u;
+      bad += tid * 32u + 32u > tb;
+    }
+    for (int k = 0; k < 32; k++) blank0 |= tiles[k];
+    chk(name, "walda: the map draws the icon (ids 27 and 28 have none)", (uses > 0) == (i != 11 && i != 12));
+    chk(name, "walda: every tid inside the blob, tile 0 blank", bad == 0 && blank0 == 0);
+    int white = 0;
+    const uint32_t h = compose_hash(rw, wp, tiles, tb, map, pal, &white);
+    if (h != k_walda_golden[i]) printf("walda golden %d: 0x%08Xu\n", i, (unsigned)h);
+    chk(name, "walda: composite golden", h == k_walda_golden[i]);
+    /* a black background stays black (never the palette's entry 0) */
+    const uint16_t black[2] = { 0, 0x7FFF };
+    uint16_t out[64];
+    rom_wallpaper_set_walda(black, 0);
+    int lit = rom_wallpaper_pal(rw, wp, pal) && rom_wallpaper_expand_cell(tiles, tb, 0, 0, 0, &bs, pal, out) ? 0 : 1;
+    for (int k = 0; !lit && k < 64; k++) lit = out[k] != 0;
+    chk(name, "walda: a black background paints black", !lit);
+  }
+  uint32_t tb = 0;
+  rom_wallpaper_set_walda(col, ROM_WP_WALDA_ICONS);
+  chk(name, "walda: an icon id past the table reads as icon 0",
+      rom_wallpaper_tiles(rw, ROM_WP_COUNT, tiles, sizeof tiles, &tb) && memcmp(tiles + 64 * 32, icon[0], 128) == 0);
+  chk(name, "walda: a buffer too short for the icon is refused",
+      !rom_wallpaper_tiles(rw, ROM_WP_COUNT, tiles, 64 * 32 + 64, &tb));
+}
+
 static void open_patched(const char* path, const char* name, long poff, uint8_t pval, int expect_open) {
   FILE* f = fopen(path, "rb");
   if (!f) { printf("SKIP %s (no %s)\n", name, path); return; }
@@ -228,9 +289,12 @@ static void run_rom(const char* path, const char* name, int expect_open) {
       chk(name, "base: a blob shorter than the sheet refused", !rom_wallpaper_base(&rw, 0, 32u * 7u, &bz));
   }
 
+  if (rc.kind == ROM_EMERALD) check_walda(name, &rc, &rw);
+
   /* out-of-range everything is refused, not truncated */
   chk(name, "wp -1 refused", !rom_wallpaper_map(&rw, -1, map_a));
-  chk(name, "wp 16 refused", !rom_wallpaper_map(&rw, ROM_WP_COUNT, map_a));
+  chk(name, "walda: 32 ids on Emerald, 16 elsewhere", rom_wallpaper_count(&rw) == (rc.kind == ROM_EMERALD ? 32 : 16));
+  chk(name, "the first id past the set refused", !rom_wallpaper_map(&rw, rom_wallpaper_count(&rw), map_a));
   uint32_t nb = 0;
   chk(name, "small tiles buffer refused, not truncated",
       !rom_wallpaper_tiles(&rw, 0, tiles_a, 4, &nb) && nb == 0);

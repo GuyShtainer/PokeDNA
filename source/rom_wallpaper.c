@@ -27,16 +27,16 @@
 #include <string.h>
 #include "map_render.h"   /* mr_lz77 / mr_lz77_size -- do not write another */
 
-typedef struct { const char* code; uint8_t version; RomKind kind; uint32_t table; uint8_t rs; } RomWpPin;
+typedef struct { const char* code; uint8_t version; RomKind kind; uint32_t table; uint8_t rs; uint32_t walda, icons; } RomWpPin;
 
 /* The three dumps DESIGN.md Sec 1.2 measured, plus the two byte-verified R/S revisions
  * (#311; Guy #328: every other R/S revision stays unpinned) -- see rom_wallpaper.h SCOPE. */
 static const RomWpPin k_pins[] = {
-  { "BPEE", 0, ROM_EMERALD,   0x085775B8u, 0 },
-  { "BPRE", 1, ROM_FIRERED,   0x083D2A80u, 0 },
-  { "BPGE", 0, ROM_LEAFGREEN, 0x083D284Cu, 0 },
-  { "AXVE", 2, ROM_RUBY,      0x083BB104u, 1 },
-  { "AXPE", 1, ROM_SAPPHIRE,  0x083BB160u, 1 },
+  { "BPEE", 0, ROM_EMERALD,   0x085775B8u, 0, 0x0857AF44u, 0x0857B004u },   /* + the 16 Walda rows, 30 icons */
+  { "BPRE", 1, ROM_FIRERED,   0x083D2A80u, 0, 0, 0 },
+  { "BPGE", 0, ROM_LEAFGREEN, 0x083D284Cu, 0, 0, 0 },
+  { "AXVE", 2, ROM_RUBY,      0x083BB104u, 1, 0, 0 },
+  { "AXPE", 1, ROM_SAPPHIRE,  0x083BB160u, 1, 0, 0 },
 };
 #define K_NPINS ((int)(sizeof k_pins / sizeof k_pins[0]))
 
@@ -48,6 +48,33 @@ static uint32_t rd32(const uint8_t* p) {
 }
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
+/* The Walda layout: a friends_frame blob is 68+ tiles; the save's icon (2x2 tiles) lands on tiles
+ * 64..67 at run time, and its two colours replace palette entries 1 and 2 of both banks. The
+ * statics are written by rom_wallpaper_set_walda() only, before the reads that use them, so the
+ * caller's two verifying passes see the same values. */
+#define ROM_WP_ICON_OFF   (64u * 32u)
+#define ROM_WP_ICON_BYTES (4u * 32u)
+static uint16_t s_walda_col[2];
+static uint8_t  s_walda_icon;
+
+void rom_wallpaper_set_walda(const uint16_t col[2], uint8_t icon) {
+  s_walda_col[0] = (uint16_t)(col[0] & 0x7FFF);
+  s_walda_col[1] = (uint16_t)(col[1] & 0x7FFF);
+  s_walda_icon = (icon < ROM_WP_WALDA_ICONS) ? icon : (uint8_t)0u;
+}
+
+int rom_wallpaper_count(const RomWallpaper* rw) {
+  return (rw && rw->ok && rw->walda) ? ROM_WP_COUNT + ROM_WP_WALDA_COUNT : ROM_WP_COUNT;
+}
+
+/* The pointer to Walda icon `icon`'s LZ77 blob, or 0. */
+static uint32_t walda_icon_ptr(const RomCtx* rc, uint32_t icons, uint8_t icon) {
+  uint8_t b[4];
+  if (!rom_read_at(rc, icons + (uint32_t)icon * 4u, b, 4u)) return 0;
+  uint32_t p = rd32(b);
+  return rom_ptr_ok(rc, p) ? p : 0u;
+}
+
 /* Read row `wp`'s three pointers. Returns 1 on a read that stayed inside the image
  * for all three; does NOT validate the pointers are real LZ77 blobs (the open-time
  * self-check does that for row 0; a caller decompressing a later row finds out via
@@ -57,7 +84,9 @@ static int read_row(const RomWallpaper* rw, int wp, uint32_t* tiles,
   const RomCtx* rc = rw->rc;
   uint8_t b[RS_ROW_BYTES];
   uint32_t rb = rw->rs ? RS_ROW_BYTES : ROW_BYTES;
-  if (!rom_read_at(rc, rw->table + (uint32_t)wp * rb, b, rb)) return 0;
+  uint32_t at = rw->table + (uint32_t)wp * rb;
+  if (wp >= ROM_WP_COUNT) at = k_pins[rw->walda - 1].walda + (uint32_t)(wp - ROM_WP_COUNT) * rb;
+  if (!rom_read_at(rc, at, b, rb)) return 0;
   *tiles = rd32(b);
   *tilemap = rd32(b + (rw->rs ? 8 : 4));
   *pals = rd32(b + (rw->rs ? 12 : 8));
@@ -96,13 +125,20 @@ int rom_wallpaper_open(RomWallpaper* rw, const RomCtx* rc) {
                (!rw->rs || rs_verify(rw));
     if (!good) { rw->table = 0; rw->rs = 0; return 0; }          /* fail closed */
     rw->ok = 1;
+    if (k_pins[i].walda) {   /* ids 16..31: the same self-check on row 0 and icon 0; else they stay refused */
+      rw->walda = (uint8_t)(i + 1);
+      uint32_t icon0 = walda_icon_ptr(rc, k_pins[i].icons, 0);
+      if (!read_row(rw, ROM_WP_COUNT, &tiles, &tilemap, &pals) ||
+          mr_lz77_size(rc, tilemap) != ROM_WP_MAP_BYTES ||
+          !icon0 || mr_lz77_size(rc, icon0) != ROM_WP_ICON_BYTES) rw->walda = 0;
+    }
     return 1;
   }
   return 0;   /* no pin for this game/revision -- fail closed, same as R/S elsewhere */
 }
 
 int rom_wallpaper_map(const RomWallpaper* rw, int wp, uint16_t dst[ROM_WP_MAP_ENTRIES]) {
-  if (!rw || !rw->ok || !dst || wp < 0 || wp >= ROM_WP_COUNT) return 0;
+  if (!rw || !rw->ok || !dst || wp < 0 || wp >= rom_wallpaper_count(rw)) return 0;
   uint32_t tiles, tilemap, pals;
   if (!read_row(rw, wp, &tiles, &tilemap, &pals)) return 0;
   /* dst is a properly 2-aligned uint16_t[]; mr_lz77 writes it byte-by-byte, which is
@@ -115,17 +151,24 @@ int rom_wallpaper_map(const RomWallpaper* rw, int wp, uint16_t dst[ROM_WP_MAP_EN
 int rom_wallpaper_tiles(const RomWallpaper* rw, int wp, uint8_t* dst, uint32_t dst_cap,
                         uint32_t* out_bytes) {
   if (out_bytes) *out_bytes = 0;
-  if (!rw || !rw->ok || !dst || wp < 0 || wp >= ROM_WP_COUNT) return 0;
+  if (!rw || !rw->ok || !dst || wp < 0 || wp >= rom_wallpaper_count(rw)) return 0;
   uint32_t tiles, tilemap, pals;
   if (!read_row(rw, wp, &tiles, &tilemap, &pals)) return 0;
   uint32_t n = mr_lz77(rw->rc, tiles, dst, dst_cap);
   if (!n || (n % 32u) != 0) return 0;
+  if (wp >= ROM_WP_COUNT) {                     /* Walda: the save's icon over tiles 64..67 */
+    const uint32_t end = ROM_WP_ICON_OFF + ROM_WP_ICON_BYTES;
+    if (dst_cap < end) return 0;
+    if (n < end) { memset(dst + n, 0, end - n); n = end; }
+    uint32_t icon = walda_icon_ptr(rw->rc, k_pins[rw->walda - 1].icons, s_walda_icon);
+    if (!icon || mr_lz77(rw->rc, icon, dst + ROM_WP_ICON_OFF, ROM_WP_ICON_BYTES) != ROM_WP_ICON_BYTES) return 0;
+  }
   if (out_bytes) *out_bytes = n;
   return 1;
 }
 
 int rom_wallpaper_pal(const RomWallpaper* rw, int wp, uint16_t dst[ROM_WP_PAL_BANKS][16]) {
-  if (!rw || !rw->ok || !dst || wp < 0 || wp >= ROM_WP_COUNT) return 0;
+  if (!rw || !rw->ok || !dst || wp < 0 || wp >= rom_wallpaper_count(rw)) return 0;
   uint32_t tiles, tilemap, pals;
   if (!read_row(rw, wp, &tiles, &tilemap, &pals)) return 0;
   memset(dst, 0, ROM_WP_PAL_BANKS * 16 * sizeof(uint16_t));
@@ -141,6 +184,8 @@ int rom_wallpaper_pal(const RomWallpaper* rw, int wp, uint16_t dst[ROM_WP_PAL_BA
   for (uint32_t bk = 0; bk < nb; bk++)
     for (int c = 0; c < 16; c++)
       dst[bk][c] = (uint16_t)(rd16(raw + bk * 32 + c * 2) & 0x7FFF);
+  if (wp >= ROM_WP_COUNT)
+    for (uint32_t bk = 0; bk < nb; bk++) { dst[bk][1] = s_walda_col[0]; dst[bk][2] = s_walda_col[1]; }
   return 1;
 }
 
@@ -246,7 +291,10 @@ static const BgShape k_em_bg[ROM_WP_COUNT] = {
 int rom_wallpaper_base(const RomWallpaper* rw, int wp, uint32_t tiles_bytes, RomWpBase* out) {
   if (!out) return 0;
   memset(out, 0, sizeof *out);
-  if (!rw || !rw->ok || !rw->rc || wp < 0 || wp >= ROM_WP_COUNT) return 0;
+  if (!rw || !rw->ok || !rw->rc || wp < 0 || wp >= rom_wallpaper_count(rw)) return 0;
+  /* Walda: no sheet, the flat tone (the save's background colour). The 1x1 shape with 0 tiles keeps
+   * expand_cell from mistaking a black background for "tone unknown". */
+  if (wp >= ROM_WP_COUNT) { out->cols = 1; out->rows = 1; return 1; }
   if (rw->rs) { out->rs = 1; return 1; }                /* R/S: map covers the box, no sheet */
   if (rw->rc->kind != ROM_EMERALD) return 1;            /* no table: flat tone, but valid */
   uint32_t total = tiles_bytes / 32u;

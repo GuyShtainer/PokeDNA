@@ -48,6 +48,7 @@ int      pk_set_box_names_blob(uint8_t* pc, int off, const uint8_t* bytes, int l
 
 /* Emerald "Walda" secret-wallpaper pattern (0..15) in SaveBlock1. EMERALD ONLY. */
 uint8_t  pk_walda_pattern(const uint8_t* sb1);
+uint8_t  pk_walda_icon(const uint8_t* sb1);                       /* the Walda icon id (raw byte) */
 void     pk_set_walda_pattern(uint8_t* sb1, uint8_t pattern);   /* also sets patternUnlocked */
 /* The save's two Walda wallpaper colors (RGB15: [0] background, [1] foreground) —
  * the game paints the Friends patterns IN these (palette entries 1..2 of both
