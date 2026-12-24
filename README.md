@@ -19,22 +19,21 @@ dumps on the SD card, the same way the map viewer has always worked. Without a R
 save, PokeDNA still opens and edits everything, drawn with its own stand-ins. See *Credits &
 legality*.
 
-## What is new in v3.2.0
+## What is new in v3.3.0
 
-- **Safer saving:** every save first writes and checks a second whole copy, and a save cut short is repaired when
-  PokeDNA next opens it.
-- **Legitimacy check** for Game Boy Advance and Game Boy Pokémon, one at a time or a whole box.
-- **Battle Record page** (Emerald): who the battle was against, and both teams.
-- **Maps:** many more places, and in Red, Blue and Yellow more trainers you can set to beaten or not beaten.
-- **Flags and counters:** full flag names, a Legends section, Berry Powder and volcanic ash steps.
-- **Undo and redo** stay fast with a long history, and transfer records have no limit.
-- **Fixed:** real Pokémon called ILLEGAL, and newer transfer records that older ones could replace after a card error.
+- **Important fix:** in v3.0.0 to v3.2.0, one press of undo after moving a Pokémon could lose it. Update if you use undo.
+- **Secret Base editor** (Ruby, Sapphire, Emerald): change the team, place and move decorations on the map, move your
+  own base, and keep a friend's base.
+- **Undo** takes back a whole move or item change in one press.
+- **Bag:** readable TM names and the game's red box around the chosen row.
+- **Emerald's 16 Walda wallpapers**, drawn from your own ROM.
+- **Cleaner screens** on Game Boy Advance and Game Boy saves: less flicker, clearer footers, many small faults fixed.
 
 None of it has run on a real cartridge yet; see *Status*. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
-**v3.2.0 — a safer way of saving, legitimacy checks and more pages, still not signed off on a real
+**v3.3.0 — an undo fix, a Secret Base editor and cleaner screens, still not signed off on a real
 cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
@@ -45,8 +44,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
-- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1 or v3.2.0 has run
-  on a cart.
+- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1, v3.2.0 or v3.3.0
+  has run on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
@@ -54,7 +53,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - the new way of saving, which keeps two whole copies: every save writes and checks a second copy
   first, and a save cut short is repaired when PokeDNA opens it. Run in mGBA with a virtual SD card;
   power cuts are tested on the computer, at every write; how a real card behaves is not tested;
-- the host test suite (`tests/`, 410 passing harnesses) running the pure-C cores on the PC against
+- the host test suite (`tests/`, 429 passing harnesses) running the pure-C cores on the PC against
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
   game accepts them (181 cases).
@@ -67,11 +66,15 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - Also what is new in v3.2.0: the Battle Record page, more map places, full flag names, the Legends section and
   counters, gender signs, the legitimacy checks for GBA and Game Boy Pokémon, faster undo and redo, and the Red, Blue
   and Yellow map changes (which game the save is from, more trainers, related flags).
+- Also what is new in v3.3.0: undo of whole moves, the Secret Base editor (after an edit, the real Emerald and Ruby
+  load the save and show the changed base), the Walda wallpapers, the new bag rows and the screen fixes.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
 - the Gen 3 → Game Boy transfer end to end (Game Boy → Gen 3 has run once);
 - the undo/redo history, undo mode, the journal on the card and the power-cut recovery offer;
+- a Secret Base changed with PokeDNA, and mixing records after it;
+- taking and giving items in the Bank with real card writes;
 - the Bank's and the ledger's self-healing after a card pull mid-write;
 - committing a 64 KiB Gen-3 save, and the damaged-save detection that came with it;
 - writing a status condition, a map-list flag, or a museum painting to a real save, and the game
@@ -83,7 +86,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - rumble settings surviving a reboot;
 - how fast the art-free build is on a real card, which the emulator cannot measure.
 
-Treat v3.2.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Treat v3.3.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
 anything.** PokeDNA writes a checked second copy at every save, makes `.bak` backups according to
 your *Backup* setting, and keeps an undo journal, but keep your own copy too.
 
@@ -179,8 +182,8 @@ time, so nothing can be cloned by accident.
 There are no per-screen "Save X?" prompts any more. Every edit — Gen 3 or Game Boy — is held and
 written once when you leave the save, and every step is journaled under `/PokeDNA/journal/`:
 
-- `SELECT`+`L` undoes, `SELECT`+`R` redoes, on the box grid and the summary; a swap's two halves
-  undo as one.
+- `SELECT`+`L` undoes, `SELECT`+`R` redoes, on the box grid and the summary; a move, a swap
+  or an item change undoes as one step.
 - **Undo mode**: hold `SELECT`+`L` or `SELECT`+`R` for about three quarters of a second to open a
   full-screen mode that steps back and forward through several edits, then applies them once or
   cancels. A quick tap still undoes or redoes a single step.
@@ -225,7 +228,7 @@ The `START` menu is the map of the tool:
 | Pokédex | seen/caught editor with a per-species detail view, National Dex unlock, bulk marks with one-step undo |
 | Bag | the real bag screen, per-pocket, with icons and descriptions from your ROM; TMs show the move they teach |
 | Flags & counters | money, counters, Game-Corner coins, Berry Powder, volcanic ash steps and a curated named event-flag browser with a Legends section that asks before every change |
-| Bases / Blocks / Tickets | Secret Base viewer, Pokéblock case editor with the game's own screen, event tickets in the legitimate "received" state |
+| Bases / Blocks / Tickets | Secret Base editor (team, keep a friend's base, clear; decorations and moving your base are on the map), Pokéblock case editor with the game's own screen, event tickets in the legitimate "received" state |
 | Records | **Battle Record** (Emerald): see who the battle was against and both teams, export the recorded battle as a `.rec`, import an old one back — see *From a recorded Frontier battle to a video* below |
 | Frontier / Fly | Battle Frontier streaks for every facility and mode; Fly destination flags |
 | Transfers / History | the transfer ledger and the undo history, above |
@@ -385,7 +388,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v3.2.0 has not been signed off on a cartridge.
+- The lists under *Status*: v3.3.0 has not been signed off on a cartridge.
 - The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does

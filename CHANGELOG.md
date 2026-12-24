@@ -2,6 +2,57 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## v3.3.0 — Undo fix, Secret Base editor, a cleaner look (not released yet)
+
+**If you use undo in v3.0.0 to v3.2.0, update.** One press of undo after moving a Pokémon could lose it; see *Fixed*.
+
+**Hardware status: no new cartridge sign-off since v3.0.0.** Everything below is emulator-tested, not tested on a
+cartridge. **Back up your `.sav` first.**
+
+### Fixed: Pokémon and items that could be lost or doubled
+- **Undo takes back a whole move.** In v3.0.0 to v3.2.0, one press of undo after moving a Pokémon to the party, to the Day Care
+  or from the Bank into a game took back only half of the move. If you then saved, that Pokémon was gone. A swap with
+  the party could lose one Pokémon and double the other.
+- **Undo while you carry an item** taken with TAKE ITEM could double or lose the item. Undo now waits until you have
+  put the item down, and taking and giving it is one step. An item goes back only to the side it came from, the save
+  or the Bank, and PokeDNA asks before you close a save with an item in hand.
+- **Answering "no" when you leave**, after an earlier save in the same visit, could keep a Pokémon in the Bank that the
+  game already had.
+- Hatching, creating and re-making a Pokémon are one undo step each.
+
+### Added
+- **Secret Base editor** (Ruby, Sapphire, Emerald):
+  - add a Pokémon to a base's team (one from your party, one you copied, or a new one) or remove one, in your own base
+    and in friends' bases;
+  - keep a friend's base, so that mixing records does not push it out;
+  - pick up, move, put away and add decorations on the map, with the game's own rules for where each one fits
+    (needs your ROM on the card);
+  - move your own base to another entrance, also from the map.
+- **Emerald's 16 Walda wallpapers** are drawn from your own ROM.
+- **A warning before you change your trainer's ID, name or gender:** your Secret Base may stop updating for friends.
+- **Moving portraits:** with an Emerald ROM, a Pokémon's summary also shows its second picture when it opens.
+- **Game Boy saves:** item descriptions in the Gold, Silver and Crystal pack, pictures of the boarders in the Day Care,
+  and a Loading box while a map or trainer card is read from the ROM.
+
+### Changed
+- **The bag** looks more like the game: TM and HM names in normal letters in one column, rows that use the full width,
+  and a red box around the chosen row, as in Ruby and Sapphire.
+- **Footers** say what each key does.
+- **History** names more steps by what you did, such as Release, instead of a general name.
+- **COPY** is no longer offered on a Pokémon in a Game Boy save, because its copy could not be pasted anywhere.
+
+### Fixed
+- **Secret Bases:** v3.2.0 could leave the old door standing open after clearing a base; your next
+  Secret Base edit repairs that. After an edit made while your character stands inside a base, the game draws its dolls, cushions and PC
+  right away.
+- **PC box:** changing boxes no longer shows an empty panel, a key pressed while the box is redrawn is not lost, and a
+  Game Boy Pokémon in the Bank is drawn with the picture of its own generation.
+- **Summary:** a picture no longer tears or loses its top while it moves.
+- **Game Boy saves:** faster pictures, true wording on many screens, the Hall of Fame frame, and names that hold the
+  game's own full stop.
+- A bred Wobbuffet below level 15 is no longer called QUESTIONABLE.
+- Many smaller faults of text and layout, on both the Game Boy Advance and the Game Boy screens.
+
 ## v3.2.0 — Safer saving, legitimacy checks, Battle Record (2026-12-23)
 
 **Hardware status: no new cartridge sign-off since v3.0.0.** Everything below is emulator-tested, not tested on a

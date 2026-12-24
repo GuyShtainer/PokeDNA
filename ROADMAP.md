@@ -1,12 +1,12 @@
 # PokeDNA — Roadmap & Known Issues
 
-The running list of what's planned and what's currently rough. PokeDNA is at **v3.2.0** and
+The running list of what's planned and what's currently rough. PokeDNA is at **v3.3.0** and
 actively developed; this is an honest backlog, not a promise of dates or order. If something here
 matters to you, feel free to open an issue or a PR.
 
 ## Known issues / current bugs
 
-- **v3.0.0, v3.1.0, v3.1.1 and v3.2.0 have not been signed off on a cartridge yet.** The README's *Status* lists
+- **v3.0.0, v3.1.0, v3.1.1, v3.2.0 and v3.3.0 have not been signed off on a cartridge yet.** The README's *Status* lists
   what has never run on an EZ-Flash Omega DE; the hardware queue is being worked through.
 - **History shows the current branch only.**
 - **Day-Care take-out** now shows what the Pokémon learned while boarded and lets you pick (v3.1.0, emulator-tested only); Gen 1/2 need your ROM on the card for the learnset.
@@ -44,6 +44,10 @@ matters to you, feel free to open an issue or a PR.
   transfers with Ruby/Sapphire and FireRed/LeafGreen, including moving Pokémon *between* games.
 - Anything touching the SD card, the RTC, or a destructive save operation is not done until it has
   been run on real hardware. The emulator does not model the flashcart's SD path.
+
+## Shipped in v3.3.0
+
+An **undo fix** (one press takes back a whole move, and no longer loses a Pokémon); the **Secret Base editor** (team, decorations, moving your own base, keeping a friend's base); Emerald's 16 **Walda wallpapers** from your ROM; bag rows laid out as in the games; and a round of screen fixes on both generations. See CHANGELOG.md.
 
 ## Shipped in v3.2.0
 
