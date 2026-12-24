@@ -48,11 +48,6 @@ def tab_cleared_before_the_loop(t):
 
 pin("the popup takes the hand off the tab", lambda t: t.replace("\n  s_tab_focus = -1;\n  boxoam_strip_open(", "\n  boxoam_strip_open("),
     tab_cleared_before_the_loop, BOX)
-pin("the popup puts the tab back", lambda t: t.replace("  s_tab_focus = tab_was;\n", ""),
-    lambda t: "const int tab_was = s_tab_focus;" in overlay(t) and "out:\n  s_tab_focus = tab_was;\n" in overlay(t), BOX)
-pin("no way out skips the restore", lambda t: t.replace("if (n < 1) goto out;", "if (n < 1) return 0;"),
-    lambda t: len(re.findall(r"\breturn\b[^;\n]*;", code(overlay(t)).split("boxoam_strip_open(PDNA_PCP_OCCLUDE_X0", 1)[1])) == 1, BOX)
-
 REOPEN = "false, false, false);  /* box grid/banner/footer stay alive"
 pin("a reload under the popup is covered again", lambda t: t.replace("    boxoam_strip_open(PDNA_PCP_OCCLUDE_X0, PDNA_PCP_OCCLUDE_X1);   /*", "    /*"),
     lambda t: REOPEN in t and "boxoam_strip_open(" in overlay(t).split(REOPEN, 1)[1].split("pcp_glove(sel, rows);", 1)[0], BOX)

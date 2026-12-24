@@ -4475,8 +4475,7 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
    * slots come back. */
   /* B567 f1b-a: the popup owns the hand. Opened from the PARTY tab, s_tab_focus stayed 1, so oam_sync
    * (cursor_title_row) kept the hand on that tab while GRID focus moved and acted on the box cells: no
-   * highlight where A acted. Cleared for the popup's life, put back at `out` for the carry that opened it. */
-  const int tab_was = s_tab_focus;
+   * highlight where A acted. pcp_open_party_strip_inner leaves it at -1 after the popup too. */
   s_tab_focus = -1;
   boxoam_strip_open(PDNA_PCP_OCCLUDE_X0, PDNA_PCP_OCCLUDE_X1);
   for (;;) {
@@ -4886,7 +4885,6 @@ static int party_strip_overlay(BoxSource* src, int box, int* cur,
     }
   }
 out:
-  s_tab_focus = tab_was;
   *cur = gcur;                          /* CHANGE 2: hand the box cursor back to the
                                        * caller wherever GRID focus (if ever entered)
                                        * left it — a no-op if focus never left PANEL */
