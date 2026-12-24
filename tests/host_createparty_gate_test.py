@@ -30,14 +30,14 @@ Checks:
        expansion has nothing to branch on otherwise.
   (c2) app_create_mon's body calls box_to_party(out, p100) -- the same choke point
        every other party producer uses.
-  (c3) app_create_mon's body calls app_commit_with_dex(rec, true, commit, block) (the
-       party-shaped commit) AND app_commit_with_dex(rec, false, commit, block) (the
+  (c3) app_create_mon's body calls app_commit_dex_step("Create", rec, true, commit, block) (the
+       party-shaped commit) AND app_commit_dex_step("Create", rec, false, commit, block) (the
        box-only arm) -- neither may be dropped.
   (c4) the A_CREATE dispatch site in app_mon_menu passes is_party through:
        `app_create_mon(rec, is_party, commit, block)`.
 
 MUT C reverts the body to the old unconditional `memcpy(rec, out, 80)` +
-`app_commit_with_dex(rec, false, commit, block)` (no is_party branch at all, as if the
+`app_commit_dex_step("Create", rec, false, commit, block)` (no is_party branch at all, as if the
 expansion had never been added) and must be caught by (c2)/(c3).
 """
 from __future__ import annotations
@@ -100,8 +100,8 @@ def first_line_matching(body: list[str], pat: re.Pattern) -> int | None:
 
 IS_PARTY_PARAM_RE = re.compile(r"static\s+bool\s+app_create_mon\([^)]*\bbool\s+is_party\b")
 BOX_TO_PARTY_CREATE_RE = re.compile(r"box_to_party\(out,\s*p100\)")
-COMMIT_DEX_TRUE_RE = re.compile(r"app_commit_with_dex\(rec,\s*true,\s*commit,\s*block\)")
-COMMIT_DEX_FALSE_RE = re.compile(r"app_commit_with_dex\(rec,\s*false,\s*commit,\s*block\)")
+COMMIT_DEX_TRUE_RE = re.compile(r'app_commit_dex_step\("Create",\s*rec,\s*true,\s*commit,\s*block\)')
+COMMIT_DEX_FALSE_RE = re.compile(r'app_commit_dex_step\("Create",\s*rec,\s*false,\s*commit,\s*block\)')
 CREATE_CALL_SITE_RE = re.compile(
     r"app_create_mon\(\s*rec,\s*is_party,\s*commit,\s*block\s*\)")
 
@@ -123,10 +123,10 @@ def check_expansion_and_commits(body: list[str]) -> None:
           "app_create_mon: no box_to_party(out, p100) call found -- #229's party "
           "expansion (the same choke point every other producer uses) is gone")
     check(first_line_matching(body, COMMIT_DEX_TRUE_RE) is not None,
-          "app_create_mon: no app_commit_with_dex(rec, true, commit, block) call -- "
+          'app_create_mon: no app_commit_dex_step("Create", rec, true, commit, block) call -- '
           "a party-shaped create would commit as if it were a box record")
     check(first_line_matching(body, COMMIT_DEX_FALSE_RE) is not None,
-          "app_create_mon: no app_commit_with_dex(rec, false, commit, block) call -- "
+          'app_create_mon: no app_commit_dex_step("Create", rec, false, commit, block) call -- '
           "the box-only arm regressed")
 
 

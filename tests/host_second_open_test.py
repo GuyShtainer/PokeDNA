@@ -45,6 +45,8 @@ HEAD = r'''
 #define PDNA_COPYFAIL_L2 ""
 #define PDNA_USECOPY_TITLE "USECOPY"
 #define PDNA_USECOPY_L1 ""
+#define PDNA_CARRY_CLOSE_T "CARRY"
+#define PDNA_CARRY_CLOSE_L1 ""
 @FLAGS@
 typedef enum { OPEN_ON = 0, OPEN_AGAIN, OPEN_LEAVE } OpenStep;
 typedef uint32_t FSIZE_t;
@@ -95,6 +97,7 @@ static bool app_xfer_pending(void) { return true; } static bool app_xfer_promote
 static void app_xfer_pending_undo(void) { n_undo++; } static void app_xfer_pending_drop(void) { n_drop++; }
 static int pdna_bank_flush_deletions(void) { return 0; } static void app_bankcopy_msg(int kept) { (void)kept; say("Bank not updated"); } static void pdna_bank_cancel_deletions(void) { n_cleardel++; }
 static bool s_xd_landed;
+static bool g_item_held;   /* an item taken off a Pokemon and not given yet */
 static void app_flushfail_msg(int k) { (void)k; }
 '''
 
@@ -225,6 +228,10 @@ static void t_exit(void) {
   CK("X4 once", app_second_heal(g_path) && !said[0]);
   fresh(1, 0, SS_WHOLE, G3); (void)open_it(false); (void)save_it(3, 1); (void)save_it(4, 0); flush_on_exit();
   CK("X5 repaired and saved: a later discard is a plain one", c_sav == 4 && n_undo == 1 && !n_drop && !strstr(said, "FIXED"));
+  fresh(1, 0, SS_WHOLE, G3); (void)open_it(false); g_item_held = true;
+  CK("X6 a carried item, no: the save stays open, nothing is asked or thrown away",
+     !flush_on_exit() && !strcmp(said, "CARRY ") && !n_undo && !n_drop && !n_cleardel && !n_afterdisc);
+  g_item_held = false;
 }
 
 int main(void) {
@@ -279,6 +286,7 @@ MUTANTS = [
     ("the exit always undoes the transfer", "X2", "if (may_hold) app_xfer_pending_drop();", "if (0 && may_hold) app_xfer_pending_drop();"),
     ("HEALED never set", "X4", "((g_second_flags & ~SECOND_TORN) | SECOND_HEALED)", "(g_second_flags & ~SECOND_TORN)"),
     ("HEALED outlives a good save", "X5", "((g_second_flags & ~SECOND_HEALED) | SECOND_WHOLE)", "(g_second_flags | SECOND_WHOLE)"),
+    ("a carried item is not asked about", "X6", "if (g_item_held && !app_confirm(", "if (0 && !app_confirm("),
     ("a read error asks", "O3", "SsState state = SS_UNKNOWN;", "SsState state = SS_DEAD;"),
     ("repair without proof", "O6", "if (found == SF_SECOND_PROOF) return", "if (found != SF_SECOND_NONE) return"),
     ("asked on a card that cannot be written", "O13", "state == SS_DEAD && cart_writable()", "state == SS_DEAD"),
