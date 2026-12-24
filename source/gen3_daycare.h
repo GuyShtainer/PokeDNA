@@ -8,18 +8,18 @@
 #include "gen3_trainer.h" /* PkGame */
 
 /* Day-Care breeding compatibility (pure C, host-testable). Replicates Gen-3
- * GetDaycareCompatibilityScore (pokeemerald daycare.c) — the verdict the in-game
- * Day-Care man bases his "they seem to get along" line on. Like the games, the
+ * GetDaycareCompatibilityScore (pokeemerald daycare.c) — the score the in-game
+ * Day-Care man bases his verdict on. Like the games, the
  * SCORE itself ignores gender; use pk_daycare_can_breed() for the practical check. */
 
 /* Egg group of an internal species id (which = 0 or 1). 0..15; 15 = UNDISCOVERED. */
 uint8_t pk_egg_group(uint16_t internal, int which);
 
 typedef enum {
-  DC_INCOMPATIBLE = 0,   /* "they'd rather play with others"   */
-  DC_LOW,                /* "don't seem to like each other"    */
-  DC_MED,                /* "seem to get along"                */
-  DC_HIGH,               /* "get along very well!"             */
+  DC_INCOMPATIBLE = 0,   /* no egg possible        */
+  DC_LOW,                /* lowest egg chance      */
+  DC_MED,                /* middle egg chance      */
+  DC_HIGH,               /* highest egg chance     */
 } DcCompat;
 
 /* The Day-Care man's verdict for two parents (full 32-bit OT ids). */

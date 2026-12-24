@@ -423,7 +423,7 @@ the backlog.
   wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data, in-game trade rows
   as numbers only, three short species lists for the Pokémon XD move tutor and three event trainer ids,
   Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest levels, evolution,
-  catch-rate and trade numbers), the tool's own font and stand-in graphics, and the
+  catch-rate and trade numbers, Secret Base decoration sizes and placement classes), the tool's own font and stand-in graphics, and the
   vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
   dialogue, maps — all of that is read from your own cartridge dumps at run time and never stored.
 - **Your saves and your ROMs stay yours.** PokeDNA reads them off your own card, transiently, and

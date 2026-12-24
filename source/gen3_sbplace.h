@@ -8,7 +8,8 @@
  * Secret-base decoration PLACEMENT (B566 S2a): may decoration `id` stand at (x, y), and the
  * slot edits that go with it. Pure C over the two 16-byte arrays of a base record
  * (ids at +0x12, positions at +0x22); the caller supplies the room's cell behaviours.
- * Numbers only (measured on the retail ROMs and read from the decomps); no code copied.
+ * Numbers only (measured on the retail ROMs and read from the decomps:
+ * placement rule and permission values per pret pokeemerald src/decoration.c, reference only); no code copied.
  *
  * A position byte is x<<4 | y of the item's BOTTOM-LEFT cell, so an item covers
  * x..x+w-1 and y-h+1..y. A permission-4 item (doll, cushion) is a "sprite item".
