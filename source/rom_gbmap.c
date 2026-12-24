@@ -471,7 +471,7 @@ static bool x_locate_sprites(RomGbMap1X* x, const GbShapeJob* jobs) {
 #define HID_EVENT_GAP 0x57u
 static bool x_locate_hidden(RomGbMap1X* x, const GbShapeJob* jobs) {
   const uint32_t* h = jobs[XK_HID].off;
-  uint8_t w[HID_LOOK], hw[HID_LOOK];
+  uint8_t w[HID_LOOK], hw[HID_LOOK] = {0};   /* written whenever na + nb == 1; GCC cannot see it */
   const uint32_t n = jobs[XK_HID].n;
   if (n != 3) return false;
   uint32_t nf = 0, na = 0, nb = 0, fh[2] = {0, 0}, hh = 0;
