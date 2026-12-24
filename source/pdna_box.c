@@ -3763,23 +3763,13 @@ static int wallpaper_pick(BoxSource* src, int cur_wp) {
      * that case (manual invalidation, since there is no ui_clear() to bump
      * ui_clear_gen() on that path).
      *
-     * ONE MARGIN IS NOT LEFT ALONE, THOUGH: the caption panel is a fixed 140x13
-     * fill (x 50..189), but the caption STRING inside it is not clipped/margined --
-     * "%d/%d %s%s" can run to 18+ chars for a Friends-group name ("7/16
-     * Pokecenter2 *"), and at x=56 with an 8px font that is ink out to x~200, past
-     * the panel's own right edge at x=190. Pre-commit this self-healed every press
-     * because ui_clear() repainted x=190..239 to UI_BG before ANY caption drew, so
-     * a shorter caption on the next press could never show a longer caption's
-     * leftover ink. Now that ui_clear() only runs on need_full, that self-heal is
-     * gone for this one strip, so it is repainted by hand below, unconditionally,
-     * every iteration -- the same "wipe the whole thing this could ever have
-     * touched, then draw" contract row_paint() uses (pdna_edit.c), sized to this
-     * caption's own worst-case overflow instead of a whole row. The caption panel
-     * and footer hint otherwise stay unconditional, as before: the caption's text
-     * always changes with wp, and the footer hint sits on y=152 == WP_Y+WP_H-1, the
-     * SAME row draw_wallpaper's own rect reaches down to -- skipping it past
-     * iteration 1 would let the wallpaper repaint clip the top scanline off every
-     * glyph. */
+     * The caption panel is fixed and wider than the longest caption ("7/16
+     * Pokecenter2 *", 18 cells of 8 px), so no caption ever leaves ink outside
+     * it and no margin needs a repaint. The caption panel and footer hint are
+     * drawn every iteration: the caption changes with wp, and the footer hint
+     * sits on y=152 == WP_Y+WP_H-1, the SAME row draw_wallpaper's own rect
+     * reaches down to -- skipping it past iteration 1 would let the wallpaper
+     * repaint clip the top scanline off every glyph. */
     bool back = false;
     bool need_full = true;
     while (!back) {
@@ -3787,14 +3777,8 @@ static int wallpaper_pick(BoxSource* src, int cur_wp) {
       draw_wallpaper(wp, WP_X, WP_Y, WP_W, WP_H);
       /* the box's icons stay composited as OBJ sprites above this preview BG */
       char b[40]; siprintf(b, "%d/%d %s%s", wp - base + 1, glen, wp_name(wp), wp >= 16 ? " *" : "");   /* * = Walda secret */
-      ui_panel(50, 0, 140, 13, UI_PANEL, UI_BORDER);
-      ui_fill_rect(190, 0, UI_SCR_W - 190, 12, UI_BG);   /* caption overflow strip (panel ends
-                                                          * at x=190); see the block above. Height
-                                                          * 12, NOT the panel's 13: row 12 is the
-                                                          * preview's top tile row (draw_wallpaper
-                                                          * ran above us), and caption ink only
-                                                          * reaches rows 2..9. */
-      ui_text(56, 2, UI_TITLE, b);
+      ui_panel(PDNA_WPCAP_X, 0, PDNA_WPCAP_W, 13, UI_PANEL, UI_BORDER);
+      ui_text((UI_SCR_W - (int)strlen(b) * 8) / 2, 2, UI_TITLE, b);
       ui_text(2, 152, RGB15(31, 31, 31), "L/R pick  A set  B sets");
       need_full = false;
       u16 k; do { s_vsync(); k = key_hit(KEY_LEFT | KEY_RIGHT | KEY_L | KEY_R | KEY_A | KEY_B); } while (!k);

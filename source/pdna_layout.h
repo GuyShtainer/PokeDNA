@@ -2234,6 +2234,11 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_CARRY_L2         "GIVE ITEM to a Pokemon first."
 #define PDNA_CARRY_CLOSE_T    "Close, lose the item?"   /* app_confirm title + line: B567 f7, closing a save with a taken item in the hand */
 #define PDNA_CARRY_CLOSE_L1   "The taken item will be gone."
+/* Wallpaper chooser caption (pdna_box.c wallpaper_pick): sys8, centred in a fixed panel wide enough for the
+ * longest caption; the worst of the 32 names with its set number and the Walda star is below (B567 f7). */
+#define PDNA_WPCAP_X          42
+#define PDNA_WPCAP_W          156
+#define PDNA_WPCAP_WORST      "7/16 Pokecenter2 *"
 #define PDNA_HIST_DISC_FORK_WORST "- 999 discarded branches"
 #define PDNA_SET_ROW_CLEAR   "Clear backups (this save)"
 /* #234 slice 4: the undo journal's two rows. The size presets are the retention cap in 64 KiB segments (16 / 8 / 4); a

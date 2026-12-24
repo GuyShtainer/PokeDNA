@@ -1794,6 +1794,7 @@ int main(void) {
   PF(PDNA_CARRY_L2,                 28, 184);
   PF(PDNA_CARRY_CLOSE_T,            28, 184);
   PF(PDNA_CARRY_CLOSE_L1,           28, 184);
+  chk("wp_caption", PDNA_WPCAP_X, PDNA_WPCAP_W - 4, (int)strlen(PDNA_WPCAP_WORST) * SYS8_W, PDNA_WPCAP_WORST);
   /* P470-STRETCH B474: the history-could-not-start toast, Box footer budget */
   PF(PDNA_HIST_FAILED,              80, 158);
 
