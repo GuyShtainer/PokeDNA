@@ -3086,7 +3086,17 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_HINT_STARS_ON     "Each ON = 1 star (card color)"  /* pdna_trainer.c card stars, x=4: 29 gl = 236 px (was 32) */
 #define PDNA_STAR_FIX          "fix"                            /* pdna_trainer.c card stars row token: museum records filled but PAINTING_MADE flags lost (#422) */
 #define PDNA_HINT_STARS_FIX    "fix = A restores museum flags"  /* pdna_trainer.c card stars, x=4, y=82: 232 px of 236 (#422) */
-#define PDNA_HINT_STARS_NOART  "n/a: needs generated art data"  /* pdna_trainer.c card stars, x=4: 29 gl = 236 px (was 34) */
+#define PDNA_HINT_STARS_NA     "n/a: not in this version"       /* pdna_trainer.c card stars, x=4, y=72: only when a row of this game reads n/a */
+/* B567-F6 row 3: every footer says what U/D does. 8 px face unless it says "proportional". */
+#define PDNA_FOOT_TOGGLE       "A toggle  U/D row  B back"      /* pdna_trainer.c flag list + card stars, x=4 */
+#define PDNA_FOOT_CARD_FRONT   "U/D row  A edit  L/R flip  B save"  /* pdna_trainer.c card front, x=4, proportional */
+#define PDNA_FOOT_CARD_BACK    "U/D row  A edit  B front"       /* pdna_trainer.c card back, x=4, proportional */
+#define PDNA_FOOT_SWEEP        "U/D pick  A open that Pokemon  B back"      /* pdna_legality.c box sweep, proportional */
+#define PDNA_FOOT_WHERE        "U/D row  A pick  B back"                    /* pdna_legality.c "where from", proportional */
+#define PDNA_FOOT_LEG_FULL     "U/D scroll A origin R sweep START help B back"  /* pdna_legality.c report, proportional */
+#define PDNA_FOOT_LEG_ORIGIN   "U/D scroll A origin START help B back"
+#define PDNA_FOOT_LEG_SWEEP    "U/D scroll R sweep START help B back"
+#define PDNA_FOOT_LEG_HELP     "U/D scroll START help B back"
 
 /* ---- P470 B472: the box-title footer offers only the keys the title row will act on ----
  * pdna_box.c draw_footer(), x = WP_X + 2 = 80, 160 px budget (20 glyphs). A = rename (title_a_ok), SELECT = box menu

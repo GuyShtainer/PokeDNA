@@ -493,7 +493,7 @@ static int sweep_screen(const uint8_t* block, int box, int here, Pk2Report* R, i
       } else if (nhit) {
         ui_ptext(4, 143, UI_DIM, "Worst first. Only flagged cells listed.");
       }
-      ui_ptext(4, 152, UI_DIM, nhit ? "U/D   A open that Pokemon   B back" : "B back");
+      ui_ptext(4, 152, UI_DIM, nhit ? PDNA_FOOT_SWEEP : "B back");
     } else if (sel != pv.sel) {
       /* Cursor move within the same window: repaint just the two affected rows. A
        * held U/D that wraps without moving `sel` at all (a single-entry list) falls
@@ -546,7 +546,7 @@ static int pick_screen(const uint8_t* ids, int n) {
       ui_ptext_fit(12, y, 216, i == sel ? UI_SELTEXT : UI_TEXT, origin_pick_word(ids[i]));
     }
     ui_hline(0, 148, UI_SCR_W, UI_BORDER);
-    ui_ptext(4, 151, UI_DIM, "U/D   A pick   B back");
+    ui_ptext(4, 151, UI_DIM, PDNA_FOOT_WHERE);
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
     if (k & KEY_B) return -1;
     if (k & KEY_UP)   sel = sel ? sel - 1 : n - 1;
@@ -624,10 +624,8 @@ static void render(const PkMon* m, const Pk2Report* R, const OriginPick* pk, boo
   ui_hline(0, 138, UI_SCR_W, UI_BORDER);
   ui_ptext(4, 141, UI_DIM, "PokeDNA only reads here. Nothing is changed.");
   ui_ptext(4, 151, UI_DIM,
-           can_pick ? (has_box ? "U/D  A origin  R sweep  START help  B back"
-                               : "U/D  A origin  START help  B back")
-                    : (has_box ? "U/D  R sweep  START help  B back"
-                               : "U/D  START help  B back"));
+           can_pick ? (has_box ? PDNA_FOOT_LEG_FULL : PDNA_FOOT_LEG_ORIGIN)
+                    : (has_box ? PDNA_FOOT_LEG_SWEEP : PDNA_FOOT_LEG_HELP));
 
   pv->top   = top;
   pv->gen   = ui_clear_gen();        /* read AFTER the ui_clear() above, not before */

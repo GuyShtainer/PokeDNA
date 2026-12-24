@@ -499,10 +499,10 @@ int main(void) {
 
   printf("\n== legality report: footers + busy panels ==\n");
   P("PokeDNA only reads here. Nothing is changed.", 4);
-  P("U/D  A origin  R sweep  START help  B back", 4);
-  P("U/D  A origin  START help  B back", 4);
-  P("U/D  R sweep  START help  B back", 4);
-  P("U/D  START help  B back", 4);
+  P(PDNA_FOOT_LEG_FULL, 4);
+  P(PDNA_FOOT_LEG_ORIGIN, 4);
+  P(PDNA_FOOT_LEG_SWEEP, 4);
+  P(PDNA_FOOT_LEG_HELP, 4);
   /* RNG busy panel: ui_panel(40, 62, 160, 38) -> ink must stop by x=198 */
   chk("rng panel", 48, 198 - 48, (int)strlen("RNG CHECK") * SYS8_W, "RNG CHECK");
   PF("Searching 65,536 seeds...", 48, 150);
@@ -528,7 +528,7 @@ int main(void) {
   P("The RNG check runs when you open one.", 8);
   P("Worst first. Only flagged cells listed.", 4);
   P("Worst first. 29 more cannot tell. RNG not run.", 4);
-  P("U/D   A open that Pokemon   B back", 4);
+  P(PDNA_FOOT_SWEEP, 4);
   P("B back", 4);
 
   printf("\n== legality report: help pages ==\n");
@@ -567,7 +567,7 @@ int main(void) {
   printf("\n== legality report: where is it from ==\n");
   T("WHERE IS IT FROM?", 4);
   PF("Pick what you know. Nothing is saved.", 8, 224);
-  P("U/D   A pick   B back", 4);
+  P(PDNA_FOOT_WHERE, 4);
   for (int id = 1; id < OP_GB_FIRST; id++) {
     const char* w = origin_pick_word((uint8_t)id);
     if (w) PF(w, 12, 216);                       /* row text: ui_ptext_fit(12, y, 216, ...) */
@@ -1067,7 +1067,7 @@ int main(void) {
    *   PDNA_FOOT_HOF_LEVEL/_PICK   pdna_gbhof.c  ui_text(4, 152)  (the gbhof trio = ONE screen family: level stepper,
    *                                member list and species list share the Hall-of-Fame editor chrome)
    *   PDNA_HINT_ABILITY           pdna_pick.c  ui_text(4, 140)
-   *   PDNA_HINT_STARS_ON/_NOART   pdna_trainer.c  ui_text(4, 62) / (4, 72)
+   *   PDNA_HINT_STARS_ON/_NA   pdna_trainer.c  ui_text(4, 62) / (4, 72)
    * Not table-driven by the sources: a ui_text literal is checked here only through its macro. */
   P(PDNA_FOOT_BASES_EDIT, 4);  P(PDNA_FOOT_BASES_VIEW, 4);
   /* B566 Secret Base detail: footer and the Visits / door lines are sys8; the rest are 184 px panel
@@ -1097,7 +1097,9 @@ int main(void) {
   T(PDNA_FOOT_CLOCK_SYNC, 4);
   T(PDNA_FOOT_HOF_LEVEL, 4);   T(PDNA_FOOT_HOF_PICK, 4);
   T(PDNA_HINT_ABILITY, 4);
-  T(PDNA_HINT_STARS_ON, 4);    T(PDNA_HINT_STARS_NOART, 4);
+  T(PDNA_HINT_STARS_ON, 4);    T(PDNA_HINT_STARS_NA, 4);
+  T(PDNA_FOOT_TOGGLE, 4);
+  P(PDNA_FOOT_CARD_FRONT, 4);  P(PDNA_FOOT_CARD_BACK, 4);
   T(PDNA_HINT_STARS_FIX, 4);   /* #422 pdna_trainer.c ui_text(4, 82) */
   /* BACKLOG #345: the "Press A" notice dialogs, panel-relative. Each literal is hand-copied from
    * its call site (drift guard -- change a string there, change it here):

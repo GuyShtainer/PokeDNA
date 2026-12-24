@@ -147,7 +147,7 @@ static bool flag_set_editor(uint8_t* sb1, PkGame game, const char* title,
       ui_hline(0, 11, UI_SCR_W, UI_BORDER);
       for (int i = 0; i < vis && top + i < count; i++)
         flag_row_paint(sb1, game, flagnum, names, top + i, 16 + i * 9, top + i == sel);
-      trainer_key_legend("A toggle  U/D  B back");
+      trainer_key_legend(PDNA_FOOT_TOGGLE);
     } else if (sel != pv.sel) {
       flag_row_paint(sb1, game, flagnum, names, pv.sel, 16 + (pv.sel - top) * 9, false);
       flag_row_paint(sb1, game, flagnum, names, sel,    16 + (sel    - top) * 9, true);
@@ -766,8 +766,9 @@ static int stars_editor(uint8_t* sb1, uint8_t* sb2, PkGame game) {
         star_row_paint(sb1, sb2, game, dex, i, 16 + i * 9, i == sel);
       ui_text(4, 62, UI_DIM, PDNA_HINT_STARS_ON);   /* #348 */
       if (stars_any_fix(sb1, sb2, game, dex, n)) ui_text(4, 82, UI_WARN, PDNA_HINT_STARS_FIX);   /* #422 */
-      if (!dex) ui_text(4, 72, UI_DIM, PDNA_HINT_STARS_NOART);   /* #348 */
-      trainer_key_legend("A toggle  U/D  B back");
+      for (int i = 0; i < n; i++)                      /* #348, B567-F6: only beside a row that reads n/a */
+        if (!pk_star_ach_can_set(game, i, dex)) { ui_text(4, 72, UI_DIM, PDNA_HINT_STARS_NA); break; }
+      trainer_key_legend(PDNA_FOOT_TOGGLE);
     } else {
       if (sel != pv.sel) {
         star_row_paint(sb1, sb2, game, dex, pv.sel, 16 + pv.sel * 9, false);
@@ -857,8 +858,8 @@ static void card_editor(uint8_t* sb1, uint8_t* sb2, PkGame game, bool edit,
           siprintf(line, "%d", caught);
           ui_text(L->val_xr - 8 * (int)strlen(line), L->dex_y, CINK, line);
         }
-        ui_text(4, 152, CFOOT, edit ? "U/D A edit  L/R flip  B save"
-                                    : "L/R flip  B back");
+        if (edit) ui_ptext(4, 152, CFOOT, PDNA_FOOT_CARD_FRONT);
+        else      ui_text(4, 152, CFOOT, "L/R flip  B back");
         if (edit) card_sel_frame(game, sel, bsel);
       } else {                               /* the card back */
         const CardBackLayout* B = &CARD_BACK_LAYOUTS[game];
@@ -874,7 +875,8 @@ static void card_editor(uint8_t* sb1, uint8_t* sb2, PkGame game, bool edit,
                 B->name_y, CINK, line);
         for (int r = 0; r < nback; r++)
           back_row_draw(r, game, sb1, sb2);
-        ui_text(4, 152, CFOOT, edit ? "U/D A edit  B front" : "B front");
+        if (edit) ui_ptext(4, 152, CFOOT, PDNA_FOOT_CARD_BACK);
+        else      ui_text(4, 152, CFOOT, "B front");
         if (edit) back_sel_frame(game, brow);
       }
       full = false;
