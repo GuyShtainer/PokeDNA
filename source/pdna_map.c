@@ -1191,6 +1191,41 @@ static bool __attribute__((noinline)) base_move_ask(uint8_t id) {
   return true;
 }
 
+/* The move, in do_drop's frame: Mode 3, the visit's switches first as their own step, then record 0, var 0x4026 and the
+ * continue warp held as one step "Move base". The landing is read before anything changes. */
+static void __attribute__((noinline)) base_move_do(uint8_t id) {
+  MapViewState* v = &s_mv;
+  G3Warp w;
+  uint8_t snap[G3W_SNAPSHOT_SIZE];
+  const SbLand land = sb_landing(v->sb1, v->sb2, v->game, 0, SB_GONE, &w);
+  const uint32_t off = gen3_secret_base_offset(v->game == PK_EMERALD ? G3_VER_EMERALD : G3_VER_RS);
+
+  mgfx_exit();
+  map_flags_stage();
+  g3warp_snapshot(v->sb1, v->sb2, snap);
+  const bool warp = land == SB_LAND_SAME || land == SB_LAND_DOOR;
+  const bool ok = sb_move_own(v->sb1, off, id, v->hdr.mapsec)
+               && (!warp || g3warp_apply(v->sb1, v->sb2, v->game, &w))
+               && app_hold_sb12("Move base");
+  log_line("map: move base to id %u (%u.%u) land %d -> %s", id, v->group, v->num, (int)land, ok ? "OK" : "REFUSED");
+  if (ok) {
+    if (land == SB_LAND_DOOR) {                  /* the character now wakes up outside */
+      v->home_group = w.group; v->home_num = w.num;
+      v->home_x = w.x; v->home_y = w.y;
+    }
+    v->have_away = false;                        /* the remembered SELECT place may hold the old id */
+    s_msg(PDNA_SBM_MOVED, UI_OK, PDNA_SBM_KEPT, 0);
+  } else {
+    g3warp_restore(v->sb1, v->sb2, snap);
+    app_sb1_reload();
+    s_msg("NOT STAGED", UI_WARN, "Nothing was changed.", 0);
+  }
+
+  mgfx_enter();
+  rmbl_pause(); sprites_rearm(); rmbl_resume();
+  if (!map_switch(v->group, v->num, v->cx, v->cy)) v->fatal = true;   /* the doors are drawn from the record */
+}
+
 /* Paint the owner's decorations onto a secret-base interior.
  *
  * A group-25 map in the ROM is a bare TEMPLATE — floor, walls, the PC. Everything that makes
@@ -2370,7 +2405,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         int room = sbmap_interior(se->id);
         if (!se->occupied) {
           const uint8_t id = se->id;        /* the move reloads the map, which rebuilds the list `se` points into */
-          (void)base_move_ask(id);            /* the move itself comes next */
+          if (base_move_ask(id)) base_move_do(id);
           if (v->fatal) break;
         } else if (room < 0) {
           snd_deny();
