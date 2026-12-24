@@ -1,7 +1,9 @@
 /* Host test for the map opens' reads (B568), on the corpus ROMs Red, Yellow, Gold, Crystal (skips a ROM that is not there):
  *   - every open, alone and joined (rom_gbjoin.c), reads the file through ONCE (scan bytes plus a few small reads);
  *   - a reader that fails at the first, a middle, or ANY of the reads after the pass: the open refuses every table, and no
- *     read follows the failed one.
+ *     read follows the failed one;
+ *   - the visit cache (gbj1_visit_open / gbj2_visit_open): a second open of the same ROM reads only its header; another
+ *     header, size or source (fused or card) scans again; a failed open is not kept; no reader is kept.
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -O2 -Wall -Wextra -I source -I tests tests/host_gbshape_join_test.c source/rom_gbjoin.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgbjoin && /tmp/hgbjoin */
 #include "pdna_paths.h"
@@ -79,6 +81,107 @@ static const Case CASES[] = {
 
 static void reset(Rom* r, uint32_t fail_at) { r->calls = 0; r->after = 0; r->bytes = 0; r->passes_end = 0; r->fail_at = fail_at; }
 
+/* ---- the visit cache ---- */
+static bool rd_other(void* ctx, uint32_t off, void* dst, uint32_t len) { return rd(ctx, off, dst, len); }
+static Gbj1Visit v1; static Gbj2Visit v2;
+/* One cached open of `gen`; the outputs are g1/x1/tn (gen 1) or g2/c2/tn (gen 2). */
+static bool visit(int gen, bool fused, Rom* r, GbReadFn read, uint32_t size) {
+  reset(r, r->fail_at);
+  return gen == 1 ? gbj1_visit_open(&v1, fused, &g1, &x1, &tn, read, r, size, g_sc, SCRATCH)
+                  : gbj2_visit_open(&v2, fused, &g2, &c2, &tn, read, r, size, g_sc, SCRATCH);
+}
+static bool cached(const Rom* r) { return r->calls == 1u && r->bytes == 0x50u; }
+static bool unlocated(int gen) { return gen == 1 ? c_j1() : c_j2(); }
+static bool readers_are(int gen, GbReadFn read, const Rom* r) {
+  if (tn.read != read || tn.ctx != r) return false;
+  return gen == 1 ? g1.read == read && g1.ctx == r && x1.read == read && x1.ctx == r : g2.read == read && g2.ctx == r;
+}
+static bool kept_no_reader(int gen) {
+  return gen == 1 ? !v1.g.read && !v1.g.ctx && !v1.x.read && !v1.x.ctx && !v1.t.read && !v1.t.ctx
+                  : !v2.g.read && !v2.g.ctx && !v2.t.read && !v2.t.ctx;
+}
+
+static void visit_cases(int gen, const char* name, Rom* a, const char* other) {
+  memset(&v1, 0, sizeof v1); memset(&v2, 0, sizeof v2);
+  a->fail_at = UINT32_MAX;
+  CHECK(visit(gen, false, a, rd, a->n), "%s: first visit refused", name);
+  CHECK(a->bytes >= a->n, "%s: the first visit did not read the ROM (%llu bytes)", name, (unsigned long long)a->bytes);
+  CHECK(kept_no_reader(gen), "%s: the cache kept a reader", name);
+  const uint32_t banks = gen == 1 ? g1.banks_off : g2.groups_off;
+
+  Rom same = *a;   /* the ROM opened again: a new context and another read function */
+  CHECK(visit(gen, false, &same, rd_other, same.n) && cached(&same), "%s: second visit: %u reads, %llu bytes", name,
+        same.calls, (unsigned long long)same.bytes);
+  CHECK(readers_are(gen, rd_other, &same), "%s: a second visit handed out an earlier reader", name);
+  CHECK(banks && banks == (gen == 1 ? g1.banks_off : g2.groups_off) && tn.gen == gen, "%s: second visit lost a table", name);
+  reset(a, UINT32_MAX);
+  CHECK(gen == 1 ? gbj1_visit_open(&v1, false, &g1, 0, 0, rd, a, a->n, g_sc, SCRATCH)
+                 : gbj2_visit_open(&v2, false, &g2, 0, 0, rd, a, a->n, g_sc, SCRATCH),
+        "%s: a visit that wants only the map tables refused", name);
+  CHECK(cached(a), "%s: that visit scanned", name);
+
+  /* the header read fails: refused although the cache is full, and nothing is handed out */
+  a->fail_at = 0;
+  CHECK(!visit(gen, false, a, rd, a->n) && unlocated(gen), "%s: a failed header read did not refuse", name);
+  a->fail_at = UINT32_MAX;
+  CHECK(visit(gen, false, a, rd, a->n) && cached(a), "%s: the cache did not survive a failed header read", name);
+
+  /* another source, then another size, then one changed header byte: each scans */
+  CHECK(visit(gen, true, a, rd, a->n) && !cached(a) && a->bytes >= a->n, "%s: fused was served the card's places", name);
+  CHECK(visit(gen, true, a, rd, a->n) && cached(a), "%s: fused, second visit", name);
+  CHECK(visit(gen, false, a, rd, a->n) && !cached(a), "%s: the card was served the fused places", name);
+
+  Rom big = *a;
+  big.d = calloc(1, (size_t)a->n + 0x4000u); big.n = a->n + 0x4000u;
+  memcpy(big.d, a->d, a->n);
+  (void)visit(gen, false, &big, rd, big.n);
+  CHECK(!cached(&big) && big.bytes > 0x50u, "%s: a ROM of another size was served the places", name);
+  free(big.d);
+
+  CHECK(visit(gen, false, a, rd, a->n), "%s: reopen refused", name);
+  a->d[0x14Fu] ^= 1u;   /* the header's last checksum byte */
+  CHECK(visit(gen, false, a, rd, a->n) && !cached(a), "%s: a ROM with another header was served the places", name);
+  a->d[0x14Fu] ^= 1u;
+
+  /* a failed open is not kept: fail in the middle of the pass, then the next visit scans */
+  memset(&v1, 0, sizeof v1); memset(&v2, 0, sizeof v2);
+  a->fail_at = 5u;
+  CHECK(!visit(gen, false, a, rd, a->n) && unlocated(gen), "%s: a failed scan was not refused", name);
+  CHECK(!v1.key.ok && !v2.key.ok, "%s: a failed open was kept", name);
+  a->fail_at = UINT32_MAX;
+  CHECK(visit(gen, false, a, rd, a->n) && !cached(a) && a->bytes >= a->n, "%s: the visit after a failure did not scan", name);
+
+  /* the other ROM of the generation: its own places, never this one's */
+  Rom b;
+  if (!load(other, &b)) { printf("SKIP %s after %s: not present\n", other, name); return; }
+  b.fail_at = UINT32_MAX;
+  CHECK(visit(gen, false, &b, rd, b.n) && !cached(&b) && b.bytes >= b.n, "%s after %s: served from the cache", other, name);
+  const uint32_t got = gen == 1 ? g1.banks_off : g2.groups_off;
+  reset(&b, UINT32_MAX);
+  CHECK(gen == 1 ? rgm1_open(&g1, rd, &b, b.n, g_sc, SCRATCH) : rgm2_open(&g2, rd, &b, b.n, g_sc, SCRATCH), "%s", other);
+  CHECK(got == (gen == 1 ? g1.banks_off : g2.groups_off), "%s after %s: not this ROM's places", other, name);
+  free(b.d);
+}
+
+/* A Gold ROM whose colour tables cannot be located: the answer "not there" is kept too, so it is not scanned again. */
+static void visit_no_colour(const char* name, Rom* a) {
+  memset(&v2, 0, sizeof v2);
+  a->fail_at = UINT32_MAX;
+  /* break one of the two "and 0x0F" reads of the palette map (21 ?? ?? 86 6F FA ?? ?? CE 00 67 7E E6 0F) */
+  uint32_t at = 0;
+  for (uint32_t o = 0; o + 14u <= a->n && !at; o++) {
+    const uint8_t* w = a->d + o;
+    if (w[0] == 0x21 && w[3] == 0x86 && w[4] == 0x6F && w[5] == 0xFA && w[8] == 0xCE && w[9] == 0x00 && w[10] == 0x67 &&
+        w[11] == 0x7E && w[12] == 0xE6 && w[13] == 0x0F) at = o + 13u;
+  }
+  CHECK(at, "%s: no palette map read to break", name);
+  if (!at) return;
+  a->d[at] = 0x0Eu;
+  CHECK(visit(2, false, a, rd, a->n) && !c2.ok, "%s: the damaged colour tables were located (%d)", name, (int)c2.ok);
+  CHECK(visit(2, false, a, rd, a->n) && !c2.ok && cached(a), "%s without colour: scanned again (%u reads)", name, a->calls);
+  a->d[at] = 0x0Fu;
+}
+
 int main(void) {
   static const char* const NAMES[4] = { "Red.gb", "Yellow.gb", "Gold.gbc", "Crystal.gbc" };
   static const int GEN[4] = { 1, 1, 2, 2 };
@@ -108,6 +211,8 @@ int main(void) {
       }
       CHECK(tried >= 3u, "%s %s: only %u failing reads tried", NAMES[i], c->name, tried);
     }
+    visit_cases(GEN[i], NAMES[i], &r, NAMES[i ^ 1u]);
+    if (GEN[i] == 2) visit_no_colour(NAMES[i], &r);
     free(r.d);
   }
   printf("host_gbshape_join_test: %d checks, %d failed\n", g_run, g_fail);

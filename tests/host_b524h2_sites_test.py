@@ -6,7 +6,7 @@ the shared title matcher source/gb_romtitle.c).
 
 Pins:
   * every former SD-only ROM site goes through the helper (gbmap_rom_open / gbmap2_rom_open) and
-    every rgm*_open / gbmap2_open_cached reader argument is the helper's reader, never an SD shim;
+    every gbj*_visit_open reader argument is the helper's reader, never an SD shim;
   * the helper tries fused_gb_rom FIRST, the SD f_open only after it;
   * the fused branch is gated on gb_romtitle_matches (a wrong fused ROM falls through, never read);
   * the Gen-2 SD arm keeps its title check (GM2R_WRONG);
@@ -61,9 +61,9 @@ def main():
     users = [n for n in re.findall(r"\b(gbmap_rom_open|gbmap_sd_read)\b", re.sub(r"static [^\n]*\{", "", t1))]
     sites = [f for f in ("gbmap_xbuild", "gbmap1_view", "gbmap1_info", "gbmap1_lists") if "gbmap_rom_open(" in body(f, t1)]
     check(len(sites) == 4, f"all four Gen-1 ROM sites call the helper ({len(sites)}/4)")
-    opens = re.findall(r"\brgm1_open\(([^;]*?)\)\s*[;&|)]", t1)
+    opens = re.findall(r"\bgbj1_visit_open\(([^;]*?)\)\s*[;&|)]", t1)
     check(all("gbmap_rom_read" in a for a in opens) and len(opens) >= 3,
-          f"every rgm1_open reader argument is gbmap_rom_read ({len(opens)} calls)")
+          f"every gbj1_visit_open reader argument is gbmap_rom_read ({len(opens)} calls)")
     check("gbmap_sd_read(" not in re.sub(r"static bool gbmap_sd_read.*?\n}\n", "", re.sub(r"static bool gbmap_rom_read.*?\n}\n", "", t1, flags=re.S), flags=re.S),
           "gbmap_sd_read is reached only inside gbmap_rom_read")
 
@@ -79,9 +79,9 @@ def main():
     check("gbmap2_title_matches" not in t2, "the private Gen-2 matcher is gone (shared gb_romtitle only)")
     sites2 = [f for f in ("gbmap2_xbuild", "gbmap2_view", "gbmap2_info", "gbmap2_lists") if "gbmap2_rom_open(" in body(f, t2)]
     check(len(sites2) == 4, f"all four Gen-2 ROM sites call the helper ({len(sites2)}/4)")
-    opens2 = re.findall(r"\b(?:rgm2_open|gbmap2_open_cached)\(([^;]*?)\)\s*[;&|)]", t2)
+    opens2 = re.findall(r"\bgbj2_visit_open\(([^;]*?)\)\s*[;&|)]", t2)
     check(len(opens2) >= 4 and all("gbmap2_rom_read" in a or "rd" in a for a in opens2),
-          f"every rgm2_open/open_cached reader argument is gbmap2_rom_read ({len(opens2)} calls)")
+          f"every gbj2_visit_open reader argument is gbmap2_rom_read ({len(opens2)} calls)")
     check("gbmap2_sd_read(" not in re.sub(r"static bool gbmap2_sd_read.*?\n}\n", "", re.sub(r"static bool gbmap2_rom_read.*?\n}\n", "", t2, flags=re.S), flags=re.S),
           "gbmap2_sd_read is reached only inside gbmap2_rom_read")
 

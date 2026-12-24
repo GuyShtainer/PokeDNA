@@ -57,7 +57,7 @@ check("gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 2);" in e2 and HDR in 
 check("map_switch(" in fol and "mlp_ink_setup(0);" in fol[fol.index("map_switch("):] and "mgfx_fp_capture(" in fol[fol.index("map_switch("):] and "mlp_win(1);" in fol[fol.index("map_switch("):],
       "B509-F1 F1: mlp_follow re-sets the panel ink, capture and windows after a map switch")
 cs = fn("pdna_gbmap2.c", "static bool gbmap2_colour_setup(")
-check("if (!st->colour.ok && !rgm2_colour_open(&st->colour," in cs, "B509-F1 F2: gbmap2_colour_setup scans the ROM once per session (guarded by colour.ok)")
+check("if (!st->colour.ok) return false;" in cs and "rgm2_colour_open(" not in cs, "B509-F1 F2 / B568: gbmap2_colour_setup never scans (the visit located the colour tables, or looked and found none)")
 check("d->line[2] = done ? PDNA_ML_DLG_DAILY_3 : PDNA_ML_DLG_DAILY_3M;" in T["pdna_maplist.c"] and "ml_dlg_yes(d->title, d->yesno)" in T["pdna_maplist.c"],
       "B509-F1 F7: the daily dialog picks its line by the row's state; the prompt line comes from ml_dlg_yes")
 g2 = T["pdna_gbmap2.c"]
@@ -81,7 +81,7 @@ MUTANTS = {
     "gift-mon-one-confirm": ("pdna_maplist.c", "if (kind == ML_SW_GIFT_MON) {", "if (0) {"),
     "gb1-env-put-in-erase-slot": ("pdna_gbmap.c", "gb1p_erase, gb1p_put };", "gb1p_erase, 0, gb1p_put };"),
     "follow-loses-ink": ("pdna_map.c", "  mlp_ink_setup(0);                                /* map_switch -> mgfx_load", "  /* map_switch -> mgfx_load"),
-    "colour-rescans": ("pdna_gbmap2.c", "if (!st->colour.ok && !rgm2_colour_open(", "if (!rgm2_colour_open("),
+    "colour-rescans": ("pdna_gbmap2.c", "if (!st->colour.ok) return false;", "if (!st->colour.ok && !rgm2_colour_open(&st->colour, 0, 0, 0, 0, 0)) return false;"),
     "gb2-erase-pre-a2": ("pdna_gbmap2.c", "gbscr_dim_rect(0, 0, PDNA_A2_DIM_W, PDNA_A2_DIM_H, 2);", "gbscr_dim_rect(0, 0, 112, 128, 1);"),
     "gb1-header-dimmed": ("pdna_gbmap.c", "ui_fill_rect(0, 0, 240, 16, RGB15(1, 2, 4));", "gbscr_dim_rect(0, 0, 240, 16, 2);"),
     "gb1-wide-lost": ("pdna_gbmap.c", "if (h->wide) gbscr_dim_rect(0, 0, 240, 160, 3);   /* the chooser", "if (0) gbscr_dim_rect(0, 0, 240, 160, 3);   /* the chooser"),

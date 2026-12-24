@@ -14,7 +14,7 @@ Pins what a review would otherwise re-derive by reading:
   * part B (Gen-2 map lists): START in the view closes it (the view never runs the lists); the lists run from the entry
     only after the arena tail is released; a jump reopens the view view-only; the flag flip is gated on can_edit, behind
     the one-time CAUTION, mirrored into the touched mask; ONE gbs_finish per visit at close, gb_rollback on a refusal,
-    gb_hold_commit("map flags") on success, nothing for a net-zero visit; the ROM-anchor scan is cached on the stack.
+    gb_hold_commit("map flags") on success, nothing for a net-zero visit; what a visit located is cached on the stack.
 Usage: host_p472m1_sites_test.py [pdna_gbmap.c [pdna_gbmap2.c [pdna_gbmaplist.c]]]  (paths for the mutant runs)."""
 import re, sys
 from pathlib import Path
@@ -67,8 +67,8 @@ def gen(tag, path, n, zoom, jumpfn, jump_t, pan, follow, lists=False, zcall=None
               "only a VIEW answer opens the view; B on the page leaves")
     check("for (int visit = 0; visit < 1000; visit++)" in entry, "the page/view loop is bounded")
     check(re.search(r"if \(pick\.want\)\s*\n?\s*gbmap\w*_do_place", entry) is not None
-          or re.search(r"if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); (?:placed = )?gbmap_do_place\(s, &pick\); \}", entry) is not None  # P472-B1-B: marker flips commit first
-          or re.search(r"if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); (?:placed = )?gbmap2_do_place\(s, &pick, &cache\); \}", entry) is not None,  # P472-B2-B
+          or re.search(r"if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); (?:placed = )?gbmap_do_place\(s, &pick, &vc\); \}", entry) is not None  # P472-B1-B: marker flips commit first
+          or re.search(r"if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); (?:placed = )?gbmap2_do_place\(s, &pick, &vc\); \}", entry) is not None,  # P472-B2-B
           "the place tail runs only on a pick")
     check("_do_place(" not in view, "the view itself never runs the place tail (its frame is gone first)")
 
@@ -142,7 +142,7 @@ check(re.search(r"if \(k & KEY_START\) \{.*?if \(m\) \{ snd_deny\(\); continue; 
       "START in the plain view closes it (not while placing)")
 check("pick->lists = want_lists;" in v2 and "gbmaplist_run" not in v2 and "gbmap2_lists(" not in v2,
       "the view only reports START; the lists never run inside it (its shell and tail are still held)")
-check(re.search(r"gbmap2_view\(s, can_edit && !vonly, &pick, aim\.set \? &aim : 0, &fl\);", ent2) is not None,
+check(re.search(r"gbmap2_view\(s, can_edit && !vonly, &pick, aim\.set \? &aim : 0, &fl, &vc\);", ent2) is not None,
       "a lists jump reopens the view with PLACE off (can_edit && !vonly; W5A: a region pick keeps PLACE)")
 check("if (aim && aim->set) { group = aim->group;" in src2, "the view takes the aimed map and cell over the save's own position")
 check(before(ent2, "gbmap2_view(", "gbmap2_lists(") and ent2.count("gbmap2_lists(") == 1,
@@ -151,10 +151,10 @@ rel = [m.start() for m in re.finditer(r"gb12_arena_tail_release\(\);", lst2)]
 runs = [m.start() for m in re.finditer(r"gbmaplist_run\(", lst2)]
 check(len(runs) == 1 and len(rel) >= 1 and all(any(r < u for r in rel) for u in runs),
       "the scratch tail is released before gbmaplist_run (B524-H2: one path for the fused and the SD ROM)")
-check(inf2.find("gbmap2_title_matches(") < inf2.find("gbmap2_open_cached(") and "cache->size == romsz" in src2 and "cache->ok" in src2,
-      "the anchor scan is reused only for the same file size, and the title check runs first on every open")
-check(re.search(r"RomGbMap2 cache; memset\(&cache, 0, sizeof cache\);", ent2) is not None and "static RomGbMap2" not in src2,
-      "the anchor cache is a stack local of the entry (no static, dead when the screen leaves)")
+check(inf2.find("gbmap2_title_matches(") < inf2.find("gbj2_visit_open(") and "gbj2_open(" not in src2.replace("gbj2_visit_open(", ""),
+      "the places are reused only through the visit cache (keyed in rom_gbjoin.c), and the title check runs first on every open")
+check(re.search(r"Gbj2Visit vc; memset\(&vc, 0, sizeof vc\);", ent2) is not None and "static Gbj2Visit" not in src2,
+      "the visit cache is a stack local of the entry (no static, dead when the screen leaves)")
 
 lp = PL.read_text()
 flip, comm, run = body("gml_flip", lp), body("gml_close_commit", lp), body("gbmaplist_run", lp)

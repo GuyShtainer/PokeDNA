@@ -110,7 +110,7 @@ check("gb_hold_commit(\"gb2 teleport undo\")" in undo, "the undo is committed to
 # --- the one call site ------------------------------------------------------------------------
 check("if (gs) pdna_gbmap_gen2(gs, ed && app_can_edit());" in gen12,
       "pdna_gen12.c passes `ed && app_can_edit()` to the Gen-2 map screen")
-check(re.search(r"gbmap2_view\(s, can_edit && !vonly, &pick, aim\.set \? &aim : 0, &fl\);\s*lists_seen = pick\.seen;\s*bool placed = false;\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); placed = gbmap2_do_place\(s, &pick, &cache\); \}", entry)
+check(re.search(r"gbmap2_view\(s, can_edit && !vonly, &pick, aim\.set \? &aim : 0, &fl, &vc\);\s*lists_seen = pick\.seen;\s*bool placed = false;\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); placed = gbmap2_do_place\(s, &pick, &vc\); \}", entry)
       is not None, "the entry runs the viewer (view-only after a list jump), then the place tail only on a pick (P472-M1 B)")
 
 # --- Gb2XMem is never a stack local (F5) ----------------------------------------------------------

@@ -122,7 +122,7 @@ def main():
     check("if (v != 0) return;" in a and a.count("s_msg(") == 3 and a.find("gb12_game_set") < a.find("PDNA_GB1GAME_HOW_T"), "'I don't know' shows the three screens after storing")
     g = squash(body("pdna_gbmap_gen1", t))
     check(0 <= g.find("gbmap1_game_ask(s, false);") < g.find("for (int visit"), "the first open asks, before the visit loop")
-    check("if (ans == GBMAPINFO_GAME) { gbmap1_game_ask(s, true); continue; }" in g and g.find("GBMAPINFO_GAME") < g.find("GBMAPINFO_LISTS"), "SEL on the page asks again (forced)")
+    check("if (ans == GBMAPINFO_GAME) { gbmap1_game_ask(s, true); memset(&vc, 0, sizeof vc); continue; }" in g and g.find("GBMAPINFO_GAME") < g.find("GBMAPINFO_LISTS"), "SEL on the page asks again (forced)")
     check("gbmap1_unset(s) ? PDNA_GBMAP1_RO_UNSET_WHY : PDNA_GBMAP1_RO_ROM_WHY" in g and "pick.ro_rom ?" in g, "the deny body names the unset cause or the other-game cause")
     i = squash(body("gbmap1_info", t))
     check("if (cls == GB1RC_RO && !gbmap1_unset(s)) out->note = PDNA_GBMAP1_RO_NOTE;" in i and "out->game = true;" in i and "!gbmap1_is_yellow(s)" in i,

@@ -118,7 +118,7 @@ check(re.search(r"\bGb2XMem\s+\w+\s*[;=\[]", cut) is None and "static Gb2XMem" n
 check("_Static_assert(sizeof(Gb2XMem) <= GB12_ARENA_TAIL_SLACK" in src, "Gb2XMem is compile-time checked against the arena tail slack")
 check(xbuild.count("gb2xwarp_build(&m->g, game, p->group, p->number") == 1 and "gbmap2_rom_close(&rom);" in xbuild,
       "the build runs for the pick's map through the one fused-or-SD reader, and the ROM is closed before any dialog (B524-H2)")
-check(before(xrun, "gbmap2_xbuild(s, p, m, cache)", "m->build.accept =") and before(xrun, "m->build.accept =", "PDNA_GBMAP_XCONFIRM_TITLE")
+check(before(xrun, "gbmap2_xbuild(s, p, m, vc)", "m->build.accept =") and before(xrun, "m->build.accept =", "PDNA_GBMAP_XCONFIRM_TITLE")
       and before(xrun, "PDNA_GBMAP_XCONFIRM_TITLE", "gb2xwarp_apply(") and xrun.count("gb2xwarp_apply(") == 1,
       "build, then the confirm, then the ONE apply")
 check("accepted ? GB2W_ACCEPT_SPAWN : 0" in xrun and "accepted ? GB2W_ACCEPT_SPAWN : 0" in inplace,
@@ -140,14 +140,14 @@ check("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()" in ent and
       "deny-says-omega: F1: the DENY note names the view-only visit when the cart can write, the Omega reason only when it cannot")
 check("st.ed = can_edit;" in view and "!st->ed ?" in body("gbmk2_hud_sync") and 'k_gm2_hud_vo_here[] = "Here";' in src,
       "viewonly-hud-offers-start: F1: a view-only visit's HUD carries no START: remove/take words")
-check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); placed = gbmap2_do_place\(s, &pick, &cache\); \}[^\n]*\n\s*if \(pick\.want && !placed\) continue;", ent) is not None
+check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap2_flips_commit\(s, &fl\); placed = gbmap2_do_place\(s, &pick, &vc\); \}[^\n]*\n\s*if \(pick\.want && !placed\) continue;", ent) is not None
       and re.search(r"static bool gbmap2_do_place\(", src) is not None and "return true;" not in place and re.search(r"return;", place) is None
-      and "gbmap2_place_cross(s, p, cache, accepted) : gbmap2_place_in(s, p, accepted)" in place
+      and "gbmap2_place_cross(s, p, vc, accepted) : gbmap2_place_in(s, p, accepted)" in place
       and re.search(r"bool yes = app_confirm\(PDNA_GBMAP_CONFIRM_TITLE, l1\);\s*s_flush_keys\(\);\s*if \(!yes\) return false;", inplace) is not None
       and re.search(r"bool yes = app_confirm\(PDNA_GBMAP_XCONFIRM_TITLE, l1\);\s*s_flush_keys\(\);\s*if \(!yes\) return false;", xrun) is not None
       and "return true;" in inplace and "return true;" in xrun,
       "decline-leaves-map: F4: a declined PLACE or warning stays on the map; do_place returns true only after a real place")
-check("gbmap2_do_place(s, &pick, &cache);" in ent, "the entry passes its ROM-anchor cache to the place tail")
+check("gbmap2_do_place(s, &pick, &vc);" in ent, "the entry passes its visit cache to the place tail")
 
 print("strings (S0-MOVE):")
 pins = {
@@ -203,16 +203,16 @@ MUTANTS = {
     "drop-target-bound-check": ("  if (*lbx >= nm->width || *lby >= nm->height) return GBSEAM2_OFF;\n", ""),
     "drop-app_can_edit": ("  if (!app_can_edit()) {", "  if (0) {"),
     "write-failure-as-success": ("  if (arc != GB2W_OK) {\n    gb_rollback();", "  if (arc != GB2W_OK) {\n    gbs_finish(s);"),
-    "Gb2XBuild-as-stack-local": ("static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
-                                 "static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XBuild stray;\n"),
+    "Gb2XBuild-as-stack-local": ("static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, Gbj2Visit* vc, bool accepted) {\n",
+                                 "static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, Gbj2Visit* vc, bool accepted) {\n  Gb2XBuild stray;\n"),
     "skip-in-map-risk-check": ("  if (!gbmap2_warn_state(s, &accepted)) return false;\n", "  if (cross && !gbmap2_warn_state(s, &accepted)) return false;\n"),
     "refuse-on-unjoined": ("  return gbmap2_ask(body);\n", "  gbmap2_ask(body);\n  return false;\n"),
     "toggled-off-item-drawn": ("    if (!gbmk2_drawn(m)) continue;   /* the hide rule */\n", ""),
     "start-flips-without-caution": ("  if (!f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T", "  if (0 && !f->warned) { msg_wait(PDNA_GBFLIP_CAUTION_T"),
     "start-on-door-does-nothing": ("          if (m->a == 0xFFu || !rgm2_map(&st.g, m->a, m->b, &nm) || !gbmap2_switch_map(&gs, &st, &nm)) { snd_deny(); continue; }\n",
                                    "          (void)nm; snd_deny(); continue;\n"),
-    "Gb2XMem-as-stack-local": ("static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n",
-                               "static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, RomGbMap2* cache, bool accepted) {\n  Gb2XMem stray;\n"),
+    "Gb2XMem-as-stack-local": ("static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, Gbj2Visit* vc, bool accepted) {\n",
+                               "static bool gbmap2_place_cross_run(GbSession* s, const GbMap2Pick* p, Gb2XMem* m, Gbj2Visit* vc, bool accepted) {\n  Gb2XMem stray;\n"),
     "deny-says-omega": ("app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why()", "app_readonly_why()"),
     "viewonly-hud-offers-start": ("  st.ed = can_edit;\n", "  st.ed = true;\n"),
     "decline-leaves-map": ("      if (pick.want && !placed) continue;", "      if (0) continue;"),

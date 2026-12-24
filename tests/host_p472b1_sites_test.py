@@ -93,8 +93,8 @@ check("PDNA_GBMAP_PLACED" not in nocomment(view) and "app_confirm" not in nocomm
 
 print("place order and warnings:")
 check(before(place, "if (!app_can_edit())", "gb1warp_check(") and before(place, "gb1warp_check(", "gbmap_warn_state(s)")
-      and before(place, "gbmap_warn_state(s)", "gbmap_warn_noroad(p)") and before(place, "gbmap_warn_noroad(p)", "gbmap_place_cross(s, p)")
-      and before(place, "gbmap_place_cross(s, p)", "app_confirm(PDNA_GBMAP_CONFIRM_TITLE") and before(place, "app_confirm(PDNA_GBMAP_CONFIRM_TITLE", "gbmap_place_in(s, p)"),
+      and before(place, "gbmap_warn_state(s)", "gbmap_warn_noroad(p)") and before(place, "gbmap_warn_noroad(p)", "gbmap_place_cross(s, p, vc)")
+      and before(place, "gbmap_place_cross(s, p, vc)", "app_confirm(PDNA_GBMAP_CONFIRM_TITLE") and before(place, "app_confirm(PDNA_GBMAP_CONFIRM_TITLE", "gbmap_place_in(s, p)"),
       "order: Omega gate, bounds, save-state warnings, not-joined warning, then the confirm and the one write")
 check(place.find("app_can_edit()") < place.find("gbmap_place") and place.count("app_can_edit()") == 1
       and re.search(r"if \(!app_can_edit\(\)\) \{[^}]*return false;", place, re.S) is not None,
@@ -131,7 +131,7 @@ check(re.search(r"\bGb1XMem\s+\w+\s*[;=\[]", outside) is None and "static Gb1XMe
 check("_Static_assert(sizeof(Gb1XMem) <= GB12_ARENA_TAIL_SLACK" in src, "Gb1XMem is compile-time checked against the arena tail slack")
 check("gb1xwarp_build(&m->g, &m->x, p->map_id" in xbuild and xbuild.count("gb1xwarp_build(") == 1 and "gbmap_rom_close(&rom);" in xbuild,
       "the build runs for the pick's map through the one fused-or-SD reader, and the ROM is closed before any dialog (B524-H2)")
-check(before(xrun, "gbmap_xbuild(s, p, m)", "GB1X_FLAG_LASTMAP_UNKNOWN") and before(xrun, "GB1X_FLAG_LASTMAP_UNKNOWN", "PDNA_GBMAP_XCONFIRM_TITLE")
+check(before(xrun, "gbmap_xbuild(s, p, m, vc)", "GB1X_FLAG_LASTMAP_UNKNOWN") and before(xrun, "GB1X_FLAG_LASTMAP_UNKNOWN", "PDNA_GBMAP_XCONFIRM_TITLE")
       and before(xrun, "PDNA_GBMAP_XCONFIRM_TITLE", "gb1xwarp_apply(") and xrun.count("gb1xwarp_apply(") == 1,
       "build, then the LASTMAP warning, then the confirm, then the ONE apply")
 check(re.search(r"GB1X_FLAG_LASTMAP_UNKNOWN\) && !app_confirm\(PDNA_GBRISK_TITLE, k_gbm_lastmap_l1\)\) return false;", xrun) is not None,
@@ -176,11 +176,11 @@ check(re.search(r"if \(!app_can_edit\(\)\) \{ snd_deny\(\); s_msg\(k_gbm_cantwri
       "F3: gbmap1_flip carries its own write-site gate before the first switch")
 check("st.ed = can_edit;" in view and "!st->ed ?" in hudf and 'k_gbm_hud_vo_here[] = "Here";' in src,
       "F1: a view-only visit's HUD carries no START: remove/take words (the cell line reads Here / Gone)")
-check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); placed = gbmap_do_place\(s, &pick\); \}", caller) is not None
+check(re.search(r"bool placed = false;\s*\n\s*if \(pick\.want\) \{ gbmap1_flips_commit\(s, &fl\); placed = gbmap_do_place\(s, &pick, &vc\); \}", caller) is not None
       and "if (pick.want && placed) break;" in caller and "if (pick.want) break;" not in caller
       and "static bool __attribute__((noinline)) gbmap_do_place" not in src and re.search(r"static bool gbmap_do_place\(", src) is not None,
       "F4: the loop leaves for the info page only after a real place; a declined question stays on the map")
-check(re.search(r"return;", place) is None and "return gbmap_place_cross(s, p);" in place and "return gbmap_place_in(s, p);" in place
+check(re.search(r"return;", place) is None and "return gbmap_place_cross(s, p, vc);" in place and "return gbmap_place_in(s, p);" in place
       and "return true;" not in place and "return true;" in xrun and "return true;" in inplace
       and re.search(r"if \(!app_confirm\(PDNA_GBMAP_CONFIRM_TITLE, l1\)\) return false;", place) is not None
       and re.search(r"if \(!app_confirm\(PDNA_GBMAP_XCONFIRM_TITLE, l1\)\) return false;", xrun) is not None,
@@ -192,7 +192,7 @@ check("PDNA_GBFLIP_CAUTION_T" in flipf and before(flipf, "PDNA_GBFLIP_CAUTION_T"
       "the CAUTION shows once per visit, BEFORE the first switch")
 check(commitf.count("gbs_finish(s)") == 1 and 'gb_hold_commit("map flags")' in commitf and "gb_rollback();" in commitf and "gbs_finish" not in nocomment(flipf),
       "ONE gbs_finish at close with rollback on refusal; the switch itself never saves")
-check("gbmap1_flips_commit(s, &fl);" in caller and before(caller, "gbmap1_flips_commit(s, &fl);", "gbmap_do_place(s, &pick)"),
+check("gbmap1_flips_commit(s, &fl);" in caller and before(caller, "gbmap1_flips_commit(s, &fl);", "gbmap_do_place(s, &pick, &vc)"),
       "pending switches commit before a place writes (no mixed save)")
 check("can_edit && !vonly" in caller and "bool vonly = aim.set;" in caller and "vonly = true;" in caller and "&next" in caller and "aim = next;" in caller,
       "a lists jump opens the view view-only (and it stays view-only for the visit)")
@@ -230,8 +230,8 @@ check(len(lines) >= 8 and all("S0-MOVE" in l for l in lines), f"every file-local
 
 # ----------------------------------------------------------------------------------------------- mutants
 MUTANTS = {
-    "Gb1XMem-as-stack-local": ("static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n",
-                               "static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {\n  Gb1XMem stray;\n"),
+    "Gb1XMem-as-stack-local": ("static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m, Gbj1Visit* vc) {\n",
+                               "static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m, Gbj1Visit* vc) {\n  Gb1XMem stray;\n"),
     "if0-seam-guard": ("    if (dir >= 0) {   /* off the map: a connection", "    if (0 && dir >= 0) {   /* off the map: a connection"),
     "drop-app_can_edit": ("  if (!app_can_edit()) {   /* the write-site gate", "  if (0) {   /* the write-site gate"),
     "flip-skips-omega-gate": ("  if (!app_can_edit()) { snd_deny(); s_msg(k_gbm_cantwrite_t, UI_WARN, app_readonly_why(), 0); return; }   /* the write-site gate */\n", ""),
