@@ -522,6 +522,10 @@ static void draw_tab(int x, int w, const char* label, bool active) {
   ui_text(tx, 2, ink, label);
 }
 
+/* The column between the left pane (0..PANEL_W-1) and the first tab. The pane has no tab of its own: one drawn
+ * under it flashed "PKMN DATA" for the 2 frames a box change spends reading the new portrait (B567 f1b-d). */
+static void draw_pane_edge(void) { ui_fill_rect(PANEL_W, 0, 1, 12, RGB15(2, 8, 11)); }
+
 /* The page colour behind a Game Boy picture (#264/#275 -- the reasoning is at era_cell_blit
  * below): painted behind the LARGE era renders only, never the PC grid cells. */
 #define ERA_PAGE_WHITE RGB15(31, 31, 31)
@@ -3110,10 +3114,8 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
   draw_tab(PANEL_W + 93, UI_SCR_W - (PANEL_W + 93), "SAVE", s_tab_focus == 2);
   const PkMon* pane = (on_title && s_tab_focus < 0) ? 0 : &g_box[cur];   /* see draw_box_banner */
-  if (s_pane_key == 0u || s_pane_key != pane_key(pane)) {
-    draw_tab(0, PANEL_W + 1, "PKMN DATA", s_tab_focus < 0 || s_tab_focus == 0);   /* the pane covers all but its edge */
-    draw_left(pane);
-  }
+  draw_pane_edge();
+  if (s_pane_key == 0u || s_pane_key != pane_key(pane)) draw_left(pane);
 
   /* BACKLOG #292, B567 f1-9: the 2 px gutter between the panel (0..PANEL_W-1) and the wallpaper (WP_X..) is drawn
    * by nothing but ui_clear(), so a dialog that crossed it left a 2x70 column behind after a paint-over repaint.
@@ -3313,7 +3315,7 @@ static void chunk_move(BoxSource* src, int box, const uint8_t* recs) {
  * flash) so a box switch doesn't flicker; plain anchor moves use chunk_move (OAM-only). */
 static void chunk_draw(BoxSource* src, int box, bool clear, const uint8_t* recs) {
   if (clear) ui_clear();
-  draw_tab(0, PANEL_W + 1, "PKMN DATA", true);
+  draw_pane_edge();
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", false);
   draw_tab(PANEL_W + 93, UI_SCR_W - (PANEL_W + 93), "SAVE", false);
   PkMon rep; pk_decode_mon(s_ch_rec[0], false, &rep); pk_resolve(&rep);

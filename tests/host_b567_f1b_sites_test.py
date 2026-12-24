@@ -67,6 +67,10 @@ OAM = (ROOT / "source" / "box_oam.c").read_text(encoding="utf-8")
 pin("the tab hand is kept on the screen", lambda t: t.replace("if (title_row >= 2 && *hy < 0) *hy = 0;", ""),
     lambda t: "if (title_row >= 2 && *hy < 0) *hy = 0;" in body(t, "static void tab_glove_xy("), OAM)
 
+# f1b-d: nothing paints a tab where the pane is (it showed for the frames draw_left spends reading the portrait).
+pin("no PKMN DATA tab under the pane", lambda t: t.replace("  draw_pane_edge();\n", '  draw_tab(0, PANEL_W + 1, "PKMN DATA", true);\n'),
+    lambda t: "draw_tab(0," not in code(t) and t.count("  draw_pane_edge();\n") == 2, BOX)
+
 if fails:
     print("FAIL host_b567_f1b_sites_test:")
     for f in fails:

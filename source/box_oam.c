@@ -137,7 +137,7 @@
 #define WP_Y    12
 
 /* top-tab row geometry — MUST match pdna_box.c's PANEL_W(76)/UI_SCR_W(240) and its
- * render_full()'s 3 draw_tab() calls: draw_tab(0,PANEL_W+1,"PKMN DATA",...),
+ * render_full()'s 2 draw_tab() calls (the PKMN DATA column has no tab, B567 f1b-d),
  * draw_tab(PANEL_W+1,92,"PARTY",...), draw_tab(PANEL_W+93,UI_SCR_W-(PANEL_W+93),"SAVE",...)
  * -> left edges 0 / 77 / 169, each a 12px-tall bar (y 0..11). Added 2026-08-23 (glove-vs-
  * tab-row fix) — this row had no geometry of its own here before; boxoam_cursor's
