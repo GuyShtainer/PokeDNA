@@ -265,6 +265,7 @@ static void field_row(const GbEditMon* e, int field, const char* label, int y,
   const int vw = PDNA_SUM_CARD_W - PDNA_GBSUM_VAL_DX;
   char val[GBE_VALUE_MAX], vt[PDNA_SUM_CARD_W / 8 + 1];
   gbe_value(e, field, val, sizeof val);
+  gb_text_view(val);   /* B567: a drawn copy; the editor reads the record itself */
   ui_truncate(vt, val, vw / 8);
   ui_text(x, y, C_KEY, label);
   if (field == GBE_ITEM) ui_ptext_fit(vx, y, vw, C_VAL, val);   /* #340a (review-zq F1): 68 Gen-2 names exceed 10 fixed cols; proportional max 72 px <= vw 86 */

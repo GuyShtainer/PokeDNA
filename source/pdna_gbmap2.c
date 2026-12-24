@@ -1932,6 +1932,7 @@ void pdna_gbmap_gen2(GbSession* s, bool can_edit) {
   Gb2Flips fl; memset(&fl, 0, sizeof fl);
   for (int visit = 0; visit < 1000; visit++) {
     GbMapInfo info;
+    if (!cache.ok) gbscr_loading();   /* B567: the first page scans the ROM; later ones take the kept result */
     gbmap2_info(s, &info, &cache);
     int ans = gbmapinfo_page(&info);
     GbMlAim aim; memset(&aim, 0, sizeof aim);

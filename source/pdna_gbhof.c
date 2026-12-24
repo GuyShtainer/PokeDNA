@@ -1160,6 +1160,7 @@ static bool hof_card_screen(GbSession* s, bool can_edit) {
     if (show_cursor) {
       int px0, py0, px1, py1;
       gbscr_cell_rect(cx, cy, cw, ch, &px0, &py0, &px1, &py1);
+      px0--; py0--; px1++;   /* B567: off the letters. The bottom stays: the list's next row starts right under it */
       m3_frame(px0, py0, px1, py1, GBCARD_CSEL);
     }
 

@@ -172,7 +172,7 @@ static void gbclock_shift_editor(GbSession* s) {
       ui_text(6, 118, UI_DIM, "Adds this to the clock's own");
       ui_text(6, 128, UI_DIM, "offset -- never sets an");
       ui_text(6, 138, UI_DIM, "absolute time.");
-      ui_text(4, 152, UI_DIM, PDNA_GBCLOCK_SHIFT_KEYS);
+      ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_GBCLOCK_SHIFT_KEYS);
     } else {
       for (int i = 0; i < SF_N; i++) {
         bool sel = (i == f), osel = (i == pv_f);

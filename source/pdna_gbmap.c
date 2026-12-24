@@ -1924,6 +1924,7 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
   gbmap1_game_ask(s, false);   /* B542b: the first open asks which game the save is from */
   for (int visit = 0; visit < 1000; visit++) {
     GbMapInfo info;
+    gbscr_loading();             /* B567: the page scans the ROM first; the page's own clear takes the sign away */
     gbmap1_info(s, &info);
     int ans = gbmapinfo_page(&info);
     if (ans == GBMAPINFO_GAME) { gbmap1_game_ask(s, true); continue; }   /* B542b: SEL on the page */

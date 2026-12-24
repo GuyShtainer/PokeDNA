@@ -128,7 +128,7 @@ static void gbpack_row_paint(const GbBag* bag, GbBagPocket pocket, int row, int 
   else     ui_fill_rect(2, y - 1, 236, 9, UI_BG);
   ui_text(6, y, sel ? UI_SELTEXT : UI_TEXT, lbl);
   char valp[24]; siprintf(valp, "%-8s", val);
-  ui_text(6 + 12 * 8, y, sel ? UI_SELTEXT : UI_TEXT, valp);
+  ui_text(6 + 13 * 8, y, sel ? UI_SELTEXT : UI_TEXT, valp);
 }
 
 /* B567 f4-20: the highlighted item's description, off the user's own Gen-2 ROM; NULL for CANCEL, a TM/HM row, no ROM,

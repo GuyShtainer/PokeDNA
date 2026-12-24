@@ -123,6 +123,31 @@ for _f in ("pdna_gbmap.c", "pdna_gbmap2.c"):
            "f4-1 both map views and both trainer cards show Loading before the scan")
 
 
+@pin("rt the map page shows Loading before its own scan, both generations")
+def _(T):
+    return (order(strip_comments(body(T["pdna_gbmap.c"], "pdna_gbmap_gen1")), "gbscr_loading();", "gbmap1_info(s, &info);", "gbmapinfo_page(&info)")
+            and order(strip_comments(body(T["pdna_gbmap2.c"], "pdna_gbmap_gen2")), "if (!cache.ok) gbscr_loading();", "gbmap2_info(s, &info, &cache);"))
+
+
+mutant("no Loading on the Gen 1 page", "pdna_gbmap.c", "    gbscr_loading();", "    ",
+       "rt the map page shows Loading before its own scan, both generations")
+mutant("no Loading on the Gen 2 page", "pdna_gbmap2.c", "    if (!cache.ok) gbscr_loading();", "    ",
+       "rt the map page shows Loading before its own scan, both generations")
+
+
+@pin("rt the summary's rows draw the name's view, the Hall of Fame frame stands off the letters, the pack count has its own column")
+def _(T):
+    return (order(strip_comments(body(T["pdna_gbsummary.c"], "field_row")), "gbe_value(e, field, val", "gb_text_view(val);", "ui_truncate(vt, val")
+            and order(strip_comments(body(T["pdna_gbhof.c"], "hof_card_screen")), "gbscr_cell_rect(", "px0--; py0--; px1++;", "m3_frame(")
+            and "ui_text(6 + 13 * 8, y," in body(T["pdna_gbpack.c"], "gbpack_row_paint"))
+
+
+for _n, _f, _a, _b in (("raw name", "pdna_gbsummary.c", "  gb_text_view(val);", "  "),
+                       ("frame on the letters", "pdna_gbhof.c", "px0--; py0--; px1++;", ""),
+                       ("count against the name", "pdna_gbpack.c", "6 + 13 * 8", "6 + 12 * 8")):
+    mutant(_n, _f, _a, _b, "rt the summary's rows draw the name's view, the Hall of Fame frame stands off the letters, the pack count has its own column")
+
+
 # ---- step 3: f4-2 the Hall of Fame frame, f4-3 the Gen 2 text column ----------------------------------------------
 @pin("f4-2 six frame tiles, per generation")
 def _(T):
