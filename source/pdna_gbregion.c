@@ -194,18 +194,15 @@ uint8_t gbrgn_step(const GbRgnNode* nodes, uint8_t n, uint8_t cur, uint8_t dir) 
 #define B_TILES    0u      /* up to 48 tiles (Gen 2), 768 B */
 #define B_CELLS    1024u   /* 360 B */
 #define B_NODES    1392u   /* GBRGN_NODES_MAX x 8 B = 1024 B */
-#define B_SCRATCH  2560u
-#define B_SCRATCH_LEN (GBRGN_BUF_BYTES - B_SCRATCH)
 _Static_assert(B_CELLS + RGT1_MAP_CELLS <= B_NODES, "cells overlap nodes");
-_Static_assert(B_NODES + GBRGN_NODES_MAX * sizeof(GbRgnNode) <= B_SCRATCH, "nodes overlap the scratch");
-_Static_assert(B_SCRATCH_LEN >= RGT_SCRATCH_MIN, "the locate scratch is too small");
+_Static_assert(B_NODES + GBRGN_NODES_MAX * sizeof(GbRgnNode) <= GBRGN_BUF_BYTES, "the nodes leave the buffer");
 _Static_assert(sizeof(GbRgnNode) == 6u || sizeof(GbRgnNode) == 8u, "node size assumed by the layout");
 
 static const char k_rg_go[]      = "GO";        /* S0-MOVE: legend words, 36 px each side bar */
 static const char k_rg_back[]    = "BACK";      /* S0-MOVE */
 static const char k_rg_places[]  = "PLACES";    /* S0-MOVE */
 static const char k_rg_switch[]  = "SWITCH";    /* S0-MOVE */
-static const char k_rg_loading[] = "TOWN MAP";  /* S0-MOVE: shown while the ROM is scanned */
+static const char k_rg_loading[] = "TOWN MAP";  /* S0-MOVE: shown while the Town Map is read */
 static const char k_rg_places_t[] = "PLACES";   /* S0-MOVE: the list's title row */
 
 static void rg_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
@@ -307,10 +304,12 @@ static uint8_t rg_places(GbScreen* gs, const RgState* r, const uint8_t* buf, uin
   return 0xFFu;
 }
 
-static bool rg_open(RgState* r, GbReadFn read, void* ctx, uint32_t size, uint8_t gen, uint8_t* buf) {
+/* B568: `known` is what the screen's one open located. gen 0 there = it looked and the ROM has no such tables: no scan here. */
+static bool rg_open(RgState* r, const RomGbTown* known, GbReadFn read, void* ctx, uint32_t size, uint8_t gen, uint8_t* buf) {
   memset(r, 0, sizeof *r);
   r->gen = gen;
-  if (!rgt_open(&r->t, read, ctx, size, gen, buf + B_SCRATCH, B_SCRATCH_LEN)) return false;
+  if (known->gen != gen) return false;
+  r->t = *known; r->t.read = read; r->t.ctx = ctx; r->t.size = size;
   if (gen == 2u) {
     uint8_t* gfx = buf + B_TILES;
     uint32_t len = gb_lz_decode(read, ctx, r->t.gfx_off, size - r->t.gfx_off, gfx, 1024u);
@@ -345,14 +344,14 @@ static bool rg_switch(RgState* r, uint8_t* buf, GbReadFn read, void* ctx, uint32
   return true;
 }
 
-int gbregion_run(GbScreen* gs, uint8_t gen, GbReadFn read, void* ctx, uint32_t size, const RomGbMap2* g2,
+int gbregion_run(GbScreen* gs, uint8_t gen, const RomGbTown* town, GbReadFn read, void* ctx, uint32_t size, const RomGbMap2* g2,
                  uint8_t cur_a, uint8_t cur_b, uint8_t* buf, GbRgnPick* pick) {
-  if (!gs || !gs->ok || !read || !buf || !pick || (gen != 1u && gen != 2u) || (gen == 2u && !g2)) return GBRGN_FAIL;
-  /* The ROM scan goes first and on its own: nothing is drawn while a transfer is under way. */
+  if (!gs || !gs->ok || !town || !read || !buf || !pick || (gen != 1u && gen != 2u) || (gen == 2u && !g2)) return GBRGN_FAIL;
+  /* The ROM reads go first and on their own: nothing is drawn while a transfer is under way. */
   gbscr_text(gs, 6, 8, k_rg_loading);
   gbscr_flush(gs, 0);
   RgState r;
-  if (!rg_open(&r, read, ctx, size, gen, buf)) return GBRGN_FAIL;
+  if (!rg_open(&r, town, read, ctx, size, gen, buf)) return GBRGN_FAIL;
   rg_start(&r, buf, read, ctx, size, g2, cur_a, cur_b);
   if (r.n == 0u) return GBRGN_FAIL;
 

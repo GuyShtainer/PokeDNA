@@ -27,4 +27,8 @@
  */
 void pdna_gbmap_gen1(GbSession* s, bool can_edit);
 
+/* B568: the arena tail as scan scratch for either map screen: GBJ_LEND_BYTES when that much is free, else `least`. NULL when
+ * not even that. *len = the bytes lent; give it back with gb12_arena_tail_release(). */
+uint8_t* gbmap_scan_lend(uint32_t least, uint32_t* len);
+
 #endif /* PDNA_GBMAP_H */

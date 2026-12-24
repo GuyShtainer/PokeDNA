@@ -75,3 +75,60 @@ bool gbj2_open(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, vo
   memset(t, 0, sizeof *t);
   return false;
 }
+
+/* ---- the visit cache ------------------------------------------------------- */
+#define KEY_AT    0x100u
+#define KEY_BYTES 0x50u   /* title, type, size codes and both checksums */
+
+/* The key of the ROM open now. False when its header cannot be read. noinline: its buffer is gone before the scan. */
+static bool __attribute__((noinline)) visit_key(GbVisitKey* k, bool fused, GbReadFn read, void* ctx, uint32_t size) {
+  uint8_t h[KEY_BYTES];
+  memset(k, 0, sizeof *k);
+  if (!read || size < KEY_AT + KEY_BYTES || !read(ctx, KEY_AT, h, KEY_BYTES)) return false;
+  uint32_t x = 0x811C9DC5u;   /* FNV-1a */
+  for (uint32_t i = 0; i < KEY_BYTES; i++) x = (x ^ h[i]) * 0x01000193u;
+  k->size = size; k->hash = x; k->fused = fused ? 1u : 0u; k->ok = 1u;
+  return true;
+}
+
+static bool visit_same(const GbVisitKey* kept, const GbVisitKey* now) {
+  return kept->ok && kept->size == now->size && kept->hash == now->hash && kept->fused == now->fused;
+}
+
+bool gbj1_visit_open(Gbj1Visit* v, bool fused, RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, GbReadFn read, void* ctx,
+                     uint32_t size, uint8_t* scratch, uint32_t scratch_len) {
+  if (g) memset(g, 0, sizeof *g);
+  if (x) memset(x, 0, sizeof *x);
+  if (t) memset(t, 0, sizeof *t);
+  GbVisitKey now;
+  if (!v || !g || !visit_key(&now, fused, read, ctx, size)) return false;
+  if (!visit_same(&v->key, &now)) {
+    memset(v, 0, sizeof *v);
+    if (!gbj1_open(&v->g, &v->x, &v->t, read, ctx, size, scratch, scratch_len)) { memset(v, 0, sizeof *v); return false; }
+    v->g.read = 0; v->g.ctx = 0; v->x.read = 0; v->x.ctx = 0; v->t.read = 0; v->t.ctx = 0;
+    v->key = now;
+  }
+  *g = v->g; g->read = read; g->ctx = ctx;
+  if (x) { *x = v->x; x->read = read; x->ctx = ctx; }
+  if (t) { *t = v->t; t->read = read; t->ctx = ctx; }
+  return true;
+}
+
+bool gbj2_visit_open(Gbj2Visit* v, bool fused, RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, void* ctx,
+                     uint32_t size, uint8_t* scratch, uint32_t scratch_len) {
+  if (g) memset(g, 0, sizeof *g);
+  if (c) memset(c, 0, sizeof *c);
+  if (t) memset(t, 0, sizeof *t);
+  GbVisitKey now;
+  if (!v || !g || !visit_key(&now, fused, read, ctx, size)) return false;
+  if (!visit_same(&v->key, &now)) {
+    memset(v, 0, sizeof *v);
+    if (!gbj2_open(&v->g, &v->c, &v->t, read, ctx, size, scratch, scratch_len)) { memset(v, 0, sizeof *v); return false; }
+    v->g.read = 0; v->g.ctx = 0; v->t.read = 0; v->t.ctx = 0;
+    v->key = now;
+  }
+  *g = v->g; g->read = read; g->ctx = ctx;
+  if (c) *c = v->c;   /* the colour tables hold no reader */
+  if (t) { *t = v->t; t->read = read; t->ctx = ctx; }
+  return true;
+}

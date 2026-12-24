@@ -60,10 +60,11 @@ uint8_t gbrgn_step(const GbRgnNode* nodes, uint8_t n, uint8_t cur, uint8_t dir);
 
 typedef struct { uint8_t a, b; } GbRgnPick;
 
-/* Run the region view on `gs` until a key leaves it. `cur_a`/`cur_b` = the map the save stands on (Gen 1: id, 0; Gen 2: group,
+/* Run the region view on `gs` until a key leaves it. `town` = the Town Map tables the screen already located (B568: the view
+ * never scans for them; gen 0 = not there). `cur_a`/`cur_b` = the map the save stands on (Gen 1: id, 0; Gen 2: group,
  * number); `g2` = the opened Gen-2 ROM tables (NULL on Gen 1). The shell's tile source, legend and map cells are restored
  * to what they were; the caller repaints its own screen. */
-int gbregion_run(GbScreen* gs, uint8_t gen, GbReadFn read, void* ctx, uint32_t size, const RomGbMap2* g2,
+int gbregion_run(GbScreen* gs, uint8_t gen, const RomGbTown* town, GbReadFn read, void* ctx, uint32_t size, const RomGbMap2* g2,
                  uint8_t cur_a, uint8_t cur_b, uint8_t* buf, GbRgnPick* pick);
 #endif
 

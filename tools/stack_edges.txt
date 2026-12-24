@@ -2429,3 +2429,5 @@ gb_romtitle_matches.part.0 argsites=1 -> fused_gb_slice_read gbmap_rom_read
 
 # B566 S2b: gen3_sbplace's room question (SbpRoom.cell) has one implementation, pdna_map.c's room_cell.
 cells_why argsites=3 -> room_cell
+# B568: the visit cache's header read (rom_gbjoin.c visit_key): the reader the map screen opened its ROM with, never the guard.
+visit_key argsites=1 -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read

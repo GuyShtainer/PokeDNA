@@ -88,6 +88,13 @@ static bool gbmap_rom_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
   return gbmap_sd_read(&r->fil, off, buf, len);
 }
 
+uint8_t* gbmap_scan_lend(uint32_t least, uint32_t* len) {
+  *len = GBJ_LEND_BYTES;
+  uint8_t* p = gb12_arena_tail(GBJ_LEND_BYTES);
+  if (!p) { *len = least; p = gb12_arena_tail(least); }
+  return p;
+}
+
 /* Close the SD file (a fused ROM has nothing to close); safe twice and on a source that never opened. */
 static void gbmap_rom_close(GbmapRom* r) {
   if (r && !r->fused && r->fil.obj.fs) f_close(&r->fil);
@@ -789,7 +796,7 @@ _Static_assert(sizeof(Gb1XMem) <= GB12_ARENA_TAIL_SLACK, "the cross-map build mu
 /* Open the ROM and run gb1xwarp_build for the pick into m->build. noinline: its FIL is gone
  * before the dialogs. Returns a GB1XW_* code (GB1XW_ARG when the save, the ROM or its tables
  * cannot be read). */
-static int __attribute__((noinline)) gbmap_xbuild(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {
+static int __attribute__((noinline)) gbmap_xbuild(GbSession* s, const Gb1Pick* p, Gb1XMem* m, Gbj1Visit* vc) {
   uint32_t spr_off = gbf_off(GBF_G_RED, GBF_G1_SPRITE_STATE);
   uint32_t map_off = gbf_off(GBF_G_RED, GBF_MAP_ID);
   uint8_t old_map = 0;
@@ -801,8 +808,7 @@ static int __attribute__((noinline)) gbmap_xbuild(GbSession* s, const Gb1Pick* p
   GbmapRom rom; uint32_t romsz = 0;
   int cls = gbmap_rom_open(&rom, s, &romsz);
   if (cls == GB1RC_OK) {   /* RO and WRONG refuse the warp like a failed open: a warp is a save write */
-    if (rgm1_open(&m->g, gbmap_rom_read, &rom, romsz, m->scratch, sizeof m->scratch) &&
-        rgm1x_open(&m->x, &m->g, m->scratch, sizeof m->scratch))
+    if (gbj1_visit_open(vc, rom.fused, &m->g, &m->x, 0, gbmap_rom_read, &rom, romsz, m->scratch, sizeof m->scratch) && m->x.ok)
       rc = gb1xwarp_build(&m->g, &m->x, p->map_id, (int16_t)p->bx, (int16_t)p->by, m->old_sprites, old_map, &m->build);
   }
   gbmap_rom_close(&rom);   /* the build is done: it was the last ROM read (also closes a refused SD file) */
@@ -825,8 +831,8 @@ static void gbmap_undo_cross(GbSession* s, const Gb1XSnap* snap) {
 
 /* Cross-map place, with the arena tail already lent as `m`: build, the LASTMAP warning, the
  * confirm, ONE gb1xwarp_apply, commit, undo offer. Nothing is written before every answer is in. */
-static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {
-  int rc = gbmap_xbuild(s, p, m);
+static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m, Gbj1Visit* vc) {
+  int rc = gbmap_xbuild(s, p, m, vc);
   if (rc != GB1XW_OK) {
     snd_deny();
     if (rc == GB1XW_OUT_OF_BOUNDS) s_msg("CANNOT PLACE", UI_WARN, PDNA_GBMAP_CANNOT_L1, PDNA_GBMAP_CANNOT_L2);
@@ -854,14 +860,14 @@ static bool gbmap_place_cross_run(GbSession* s, const Gb1Pick* p, Gb1XMem* m) {
 }
 
 /* Lends the arena tail to gbmap_place_cross_run and gives it back on every exit. */
-static bool gbmap_place_cross(GbSession* s, const Gb1Pick* p) {
+static bool gbmap_place_cross(GbSession* s, const Gb1Pick* p, Gbj1Visit* vc) {
   uint8_t* tail = gb12_arena_tail((uint32_t)sizeof(Gb1XMem));
   if (!tail) {
     snd_deny();
     s_msg("MAP", UI_WARN, PDNA_GBMAP_NOROOM_L1, PDNA_GBMAP_NOROOM_L2);
     return false;
   }
-  const bool done = gbmap_place_cross_run(s, p, (Gb1XMem*)(void*)tail);
+  const bool done = gbmap_place_cross_run(s, p, (Gb1XMem*)(void*)tail, vc);
   gb12_arena_tail_release();
   return done;
 }
@@ -870,7 +876,7 @@ static bool gbmap_place_cross(GbSession* s, const Gb1Pick* p) {
  * the KEY_A handler's comment in the view). Order: the Omega gate, the bounds check, the save-state
  * warnings, the not-joined warning (cross-map), then the confirm and ONE write. A risky place
  * WARNS and asks; it never refuses (Q4/Q5/Q7). true = a place was made (a declined question or a refusal stays on the map, as Gen 3). */
-static bool gbmap_do_place(GbSession* s, const Gb1Pick* p) {
+static bool gbmap_do_place(GbSession* s, const Gb1Pick* p, Gbj1Visit* vc) {
   if (!s || !p) return false;
   if (!app_can_edit()) {   /* the write-site gate: Omega only, before anything is applied */
     snd_deny();
@@ -887,7 +893,7 @@ static bool gbmap_do_place(GbSession* s, const Gb1Pick* p) {
   bool cross = p->map_id != p->save_map;
   if (!gbmap_warn_state(s)) return false;
   if (cross && !gbmap_warn_noroad(p)) return false;
-  if (cross) return gbmap_place_cross(s, p);
+  if (cross) return gbmap_place_cross(s, p, vc);
   char l1[80];
   gbmap_confirm_line(l1, (int)sizeof l1, p, false);
   if (!app_confirm(PDNA_GBMAP_CONFIRM_TITLE, l1)) return false;
@@ -1190,7 +1196,7 @@ static bool gbmap_at_region_rung(const GbMapState* st) {
 static void __attribute__((noinline)) gbmap_region_view(GbScreen* gs, GbMapState* st, uint8_t* maptiles, GbJump* cj,
                                                           const char* const legend[4], int* cbx, int* cby) {
   GbRgnPick pk; memset(&pk, 0, sizeof pk);
-  int r = gbregion_run(gs, 1, st->g.read, st->g.ctx, st->g.size, 0, st->hdr.map_id, 0, st->zc.tiles, &pk);
+  int r = gbregion_run(gs, 1, &st->tn, st->g.read, st->g.ctx, st->g.size, 0, st->hdr.map_id, 0, st->zc.tiles, &pk);
   gbscr_set_legend(gs, legend);
   if (r == GBRGN_FAIL) { snd_deny(); }
   else if (r == GBRGN_JUMP) {
@@ -1436,7 +1442,8 @@ static int __attribute__((noinline)) gbmap1_panel_run(Gb1Pnl* h, bool can_edit, 
   return r == MLP_FULL ? GB1P_FULL : GB1P_STAY;
 }
 
-static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, Gb1Pick* pick, const GbMlAim* aim, Gb1Flips* fl) {
+static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, Gb1Pick* pick, const GbMlAim* aim, Gb1Flips* fl,
+                                                   Gbj1Visit* vc) {
   if (!s || s->gen != GB_GEN1 || !pick) return;
 
   /* Player's current map + position -- same GBF_MAP_ID/POS_X/POS_Y offsets
@@ -1505,8 +1512,8 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   bool rom_ok = cls == GB1RC_OK || cls == GB1RC_RO;
   if (cls == GB1RC_RO) { can_edit = false; st.ed = false; pick->ro_rom = true; }   /* another Gen-1 game: view only, before any gate reads it */
   /* B568: one ROM pass for everything this screen locates: the map tables, the toggles / hidden tables (P472-B1-B, mk->x) and
-   * the place names (P472-W5D, st.tn: fail-closed, the number shows). */
-  if (rom_ok) rom_ok = gbj1_open(&st.g, &mk->x, &st.tn, gbmap_rom_read, &rom, romsz, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);
+   * the place names (P472-W5D, st.tn: fail-closed, the number shows). The info page before this one already kept it (vc). */
+  if (rom_ok) rom_ok = gbj1_visit_open(vc, rom.fused, &st.g, &mk->x, &st.tn, gbmap_rom_read, &rom, romsz, scratch_or_cache, extra);
 
   bool map_ok = rom_ok && rgm1_header(&st.g, map_id, &st.hdr) &&
                 rgm1_tileset(&st.g, st.hdr.tileset_id, &st.ts);
@@ -1525,7 +1532,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
     return;
   }
 
-  /* Reopen the ROM for the viewport/tile reads below -- gbj1_open() above
+  /* Reopen the ROM for the viewport/tile reads below -- the open above
    * closed over the FIL (SD build) that is no longer valid; a fresh FIL
    * (SD) or the SAME fused slice (delta, still valid -- it is a plain
    * pointer into cartridge space, never closed) backs every read from here
@@ -1836,7 +1843,7 @@ static void gbmap_base_name(const char* path, char* out, int cap) {
  * tail, released before returning) and counts what the saved map holds. Everything is read here,
  * then the page is drawn from the result (never interleaved). noinline: its frame (a FIL and the
  * object block) is gone before the view's frame exists. */
-static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) {
+static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, Gbj1Visit* vc) {
   memset(out, 0, sizeof *out);
   out->gen = 1;
   out->err = PDNA_GBSCR_REASON_UNAVAILABLE;
@@ -1860,7 +1867,8 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
     out->err = "Could not read the position.";   /* S0-MOVE */
     return;
   }
-  uint8_t* scratch = gb12_arena_tail(ROM_GBMAP_SCRATCH_MIN);
+  uint32_t slen = 0;
+  uint8_t* scratch = gbmap_scan_lend(ROM_GBMAP_SCRATCH_MIN, &slen);
   if (!scratch) return;
 
   RomGbMap1 g; memset(&g, 0, sizeof g);
@@ -1870,7 +1878,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
   int cls = gbmap_rom_open(&rom, s, &romsz);
   if (cls == GB1RC_NONE) out->err = PDNA_GBINFO_NO_ROM;   /* B567: no ROM for this save */
   if (cls != GB1RC_NONE) {
-    if (cls != GB1RC_WRONG) rom_ok = rgm1_open(&g, gbmap_rom_read, &rom, romsz, scratch, ROM_GBMAP_SCRATCH_MIN);
+    if (cls != GB1RC_WRONG) rom_ok = gbj1_visit_open(vc, rom.fused, &g, 0, 0, gbmap_rom_read, &rom, romsz, scratch, slen);
     else out->err = PDNA_GBMAP1_INFO_WRONG;
     if (cls == GB1RC_RO && !gbmap1_unset(s)) out->note = PDNA_GBMAP1_RO_NOTE;   /* unset: the game line already says "not set" */
     if (!rom.fused) gbmap_base_name(rom.path, out->rom, (int)sizeof out->rom);   /* a fused ROM has no file name to show */
@@ -1894,9 +1902,11 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out) 
 /* P472-M2-B: the map lists. Opens the ROM and its located tables (scratch from the arena tail, released before the
  * lists borrow the tail themselves), runs the lists screen with the ROM file still open, closes it. The GB-screen shell
  * is closed and its arena tail released before this runs. true = a row's jump was taken (*aim filled; never yet on Gen 1). */
-static bool __attribute__((noinline)) gbmap1_lists(GbSession* s, bool can_edit, uint8_t cur_map, bool fresh, GbMlAim* aim) {
+static bool __attribute__((noinline)) gbmap1_lists(GbSession* s, bool can_edit, uint8_t cur_map, bool fresh, GbMlAim* aim,
+                                                    Gbj1Visit* vc) {
   memset(aim, 0, sizeof *aim);
-  uint8_t* scratch = gb12_arena_tail(ROM_GBMAP_SCRATCH_MIN);
+  uint32_t slen = 0;
+  uint8_t* scratch = gbmap_scan_lend(ROM_GBMAP_SCRATCH_MIN, &slen);
   if (!scratch) return false;
   RomGbMap1 g; memset(&g, 0, sizeof g);
   RomGbMap1X x; memset(&x, 0, sizeof x);
@@ -1904,8 +1914,7 @@ static bool __attribute__((noinline)) gbmap1_lists(GbSession* s, bool can_edit, 
   GbmapRom rom; uint32_t romsz = 0;
   int cls = gbmap_rom_open(&rom, s, &romsz);
   if (cls == GB1RC_OK || cls == GB1RC_RO) {
-    located = rgm1_open(&g, gbmap_rom_read, &rom, romsz, scratch, ROM_GBMAP_SCRATCH_MIN) &&
-              rgm1x_open(&x, &g, scratch, ROM_GBMAP_SCRATCH_MIN);
+    located = gbj1_visit_open(vc, rom.fused, &g, &x, 0, gbmap_rom_read, &rom, romsz, scratch, slen) && x.ok;
   }
   gb12_arena_tail_release();
   if (located) jumped = gbmaplist1_run(s, can_edit && cls == GB1RC_OK, &g, &x, cur_map, fresh, aim);
@@ -1923,13 +1932,14 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
    * bounds are guards, not limits anyone reaches: each pass waits on a keypress. */
   bool lists_seen = false;
   Gb1Flips fl; memset(&fl, 0, sizeof fl);
+  Gbj1Visit vc; memset(&vc, 0, sizeof vc);   /* B568: what this visit located (rom_gbjoin.h) */
   gbmap1_game_ask(s, false);   /* B542b: the first open asks which game the save is from */
   for (int visit = 0; visit < 1000; visit++) {
     GbMapInfo info;
-    gbscr_loading();             /* B567: the page scans the ROM first; the page's own clear takes the sign away */
-    gbmap1_info(s, &info);
+    if (!vc.key.ok) gbscr_loading();   /* B567: the first page scans the ROM; later ones take the kept result */
+    gbmap1_info(s, &info, &vc);
     int ans = gbmapinfo_page(&info);
-    if (ans == GBMAPINFO_GAME) { gbmap1_game_ask(s, true); continue; }   /* B542b: SEL on the page */
+    if (ans == GBMAPINFO_GAME) { gbmap1_game_ask(s, true); memset(&vc, 0, sizeof vc); continue; }   /* B542b: SEL on the page; B568: forget */
     GbMlAim aim; memset(&aim, 0, sizeof aim);
     bool first_panel = false;
     if (ans == GBMAPINFO_LISTS) first_panel = true;   /* P472-PN1: START on the page opens the view with the panel up (Gen 3's own entry) */
@@ -1943,17 +1953,17 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit) {
       pick.rvalid = back.rvalid; pick.rmap = back.rmap; pick.rbx = back.rbx; pick.rby = back.rby;
       pick.open_panel = first_panel; first_panel = false;
       pick.seen = lists_seen;
-      gbmap1_view(s, can_edit && !vonly, &pick, aim.set ? &aim : 0, &fl);
+      gbmap1_view(s, can_edit && !vonly, &pick, aim.set ? &aim : 0, &fl, &vc);
       lists_seen = pick.seen;
       aim.set = false;                             /* a jump opens the view once; the cursor is carried from then on */
       bool placed = false;
-      if (pick.want) { gbmap1_flips_commit(s, &fl); placed = gbmap_do_place(s, &pick); }
+      if (pick.want) { gbmap1_flips_commit(s, &fl); placed = gbmap_do_place(s, &pick, &vc); }
       if (pick.act == GB1ACT_FLIP) gbmap1_flip(s, &fl, pick.fs, pick.flag);
       else if (pick.act == GB1ACT_DENY) { snd_deny(); s_msg(k_gbm_cantwrite_t, UI_WARN, pick.ro_rom ? (gbmap1_unset(s) ? PDNA_GBMAP1_RO_UNSET_WHY : PDNA_GBMAP1_RO_ROM_WHY) : app_can_edit() ? PDNA_GBMAP_VIEWONLY_WHY : app_readonly_why(), 0); }
       if (pick.lists) {
         GbMlAim next;
         gbmap1_flips_commit(s, &fl);               /* the lists keep their own touched mask; commit this one first */
-        bool jumped = gbmap1_lists(s, can_edit, pick.rmap, !lists_seen, &next);
+        bool jumped = gbmap1_lists(s, can_edit, pick.rmap, !lists_seen, &next, &vc);
         lists_seen = true;
         if (jumped) { aim = next; vonly = true; continue; }   /* the view reopens on the row's cell, view-only */
       }
