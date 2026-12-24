@@ -1690,7 +1690,7 @@ def run_m1_map_gen2_no_rom(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_
     BEFORE pdna_gbmap2.c's own "Could not open the ROM." fallback path is ever
     reached (that fallback covers a narrower case gbscr_open() itself does not
     catch) -- the real caption on this build is gbscr_open()'s own
-    PDNA_GBSCR_REASON_ORPHANED_ROM message, "this save's ROM is not fused"
+    PDNA_GBSCR_REASON_ORPHANED_ROM message
     (confirmed by the actual screenshot, not assumed)."""
     gb_shots.assert_vehicle(rom, "ARTLESS")  # BACKLOG #255: this chain's own docstring names a required vehicle
     s = gb_shots.Session(core_mod, image_mod, rom, out_dir, "m1_map_g2_norom_")
@@ -7742,8 +7742,8 @@ def run_s150_4_uplift(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots
     # (the ORIGINAL reasoning below is stale -- kept struck through in spirit, not
     # in fact, so the next reader does not have to re-derive the correction): the
     # brief asks this chain to lift a GB mon then press UP to reach tab focus WHILE
-    # HOLDING, to capture the carry-aware footer (PDNA_TAB_FOCUS_CARRY_FOOTER,
-    # "L/R tab  UP bank  DN"). That literal sequence is attempted below, and it
+    # HOLDING, to capture the carry-aware footer (PDNA_TAB_FOCUS_CARRY_FOOTER).
+    # That literal sequence is attempted below, and it
     # STILL cannot be produced by this chain -- but the REASON changed. The old
     # claim was "the grab is REFUSED before s_holding is ever set true: every
     # BOXSCOPE_GB grab routes through src->xfer->lift_up, which needs a real SD
@@ -12049,8 +12049,8 @@ def run_b93_menu(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> g
                                        "(osk.c:197) cancels.")
 
     # Live trace correction: SELECT does NOT return to the box-options menu -- it
-    # drops straight to the PLAIN BOX GRID (cursor still on the title row, footer
-    # 'L/R A name SEL menu'). Captured explicitly so this is evidence, not a claim.
+    # drops straight to the PLAIN BOX GRID (cursor still on the title row, the grid's own
+    # title-row footer). Captured explicitly so this is evidence, not a claim.
     s.tap("SEL", settle=100)                                # SELECT -> cancels OSK -> plain grid
     s.shot("15_osk_cancel_to_plain_grid", "BACKLOG #156 (review correction): SELECT on "
                                            "the OSK does NOT return to the box-options "
