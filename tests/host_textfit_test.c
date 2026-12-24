@@ -1595,9 +1595,9 @@ int main(void) {
     }
   chkv("RS card back name ink ends above the baked rule", CARD_BACK_LAYOUTS[0].name_y + 7, 29);
   /* B567-F6 row 10: every TM/HM row of the bag, normal letters, on the three panes (nx = the name column, counts
-   * ending at list_x1 = 232). The name starts after the number and stops at the count: never tight, never cut. */
+   * ending inside the box). The name starts after the number and stops at the count: never tight, never cut. */
   for (int g = 0; g < 3; g++) {
-    const int nx = BAG_LAYOUTS[g].list_x0 + BAG_NAME_DX, x1 = BAG_LAYOUTS[g].list_x1;
+    const int nx = BAG_LAYOUTS[g].list_x0 + BAG_NAME_DX, x1 = BAG_LAYOUTS[g].list_x1 - BAG_COUNT_DX;
     for (int q = 0; q < 2; q++) {
       int count_x = x1 - pwidth(q ? "x99" : "x1"), n = 0;
       for (int id = 1; id < 377; id++) {
@@ -1605,10 +1605,17 @@ int main(void) {
         const char* nm = pk_move_name(pk_tmhm_move(id));
         int x = bag_tm_name_x(nx, pwidth(nm), count_x);
         n++;
-        chk("bag TM name before its count", x, count_x - 2 - x, pwidth(nm), nm);
+        chk("bag TM name before its count", x, count_x - BAG_TM_COUNT_GAP - x, pwidth(nm), nm);
+        chkv("bag TM name in its column", x, nx + BAG_TM_NAME_DX);
         chkv_min("bag TM name after its number", x, nx + BAG_TM_NUM_END + 1);
       }
       chkv("the TM/HM loop saw all 58 machines", n == 58 ? 0 : 1, 0);
+    }
+    { /* the box: its lines miss the letters, the last one is inside the pane */
+      const int h = BAG_LAYOUTS[g].list_y1 - BAG_LAYOUTS[g].list_y0, rows = BAG_ROWS(h);
+      chkv("bag last box line inside the pane", rows * BAG_ROW_H, h - 1);
+      chkv("bag letters end before the box's lower line", BAG_ROW_TEXT + 8, BAG_ROW_H);
+      chkv_min("bag rows on a page", rows, g == 2 ? 9 : 12);
     }
     chkv("bag TM number ends inside its column", BAG_TM_SIGN_ADV + pwidth("00"), BAG_TM_NUM_END);
     chkv("bag HM digit ends with the TM number", BAG_TM_HM_DIGIT + pwidth("8"), BAG_TM_NUM_END);

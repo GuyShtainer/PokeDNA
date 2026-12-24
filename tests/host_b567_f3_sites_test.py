@@ -148,7 +148,7 @@ def pin_step_names(s: str) -> bool:
 def pin_bag_list(s: str) -> bool:
     body = fn(s, "draw_list")
     return ("L->list_y1 - L->list_y0" not in body
-            and ordered(body, "bg_restore(bg, L->list_x0, y - 1,", "if (sl == sel) ui_text(", "int below ="))
+            and ordered(body, "pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);", "int below =", "draw_box(L, sel - top);"))
 
 
 def pin_bag_anim(s: str) -> bool:

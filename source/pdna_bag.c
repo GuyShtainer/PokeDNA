@@ -107,11 +107,12 @@ __attribute__((weak)) BgFrame bag_bg(int game, int female) {
  * panes and the yellow banner; the game-style red cursor; white on the stripes. */
 #define BINK   RGB15( 5,  5,  7)   /* primary text on the light panes  */
 #define BDIM   RGB15(18, 18, 16)   /* empty-slot rows                  */
-#define BCUR   RGB15(26,  4,  3)   /* selection '>' + current-pocket dot */
+#define BCUR   RGB15(26,  4,  3)   /* current-pocket dot */
+#define BBOX   RGB15(31, 12, 11)   /* the box round the chosen row, Ruby/Sapphire's own colour */
 #define BFOOT  RGB15(31, 31, 31)   /* footer hints on the striped wall */
 
 /* 9-px text rows that fit the game's list pane (14 on RS/Emerald, 10 on FRLG) */
-#define BROWS(L)  (((L)->list_y1 - (L)->list_y0 - 2) / 9)
+#define BROWS(L)  BAG_ROWS((L)->list_y1 - (L)->list_y0)
 
 /* ---- input (the wait_keys idiom, local like pdna_trainer's s_wait) ------ */
 static void s_vsync(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
@@ -265,24 +266,7 @@ static void draw_header(BgFrame bg, const BagLayout* L, int pocket) {
     ui_fill_rect(L->dot_x - 1 + pocket * 8, L->dot_y - 1, 4, 4, BCUR);
 }
 
-/* Column geometry shared by draw_cursor()'s erase and draw_list()'s text origin. Must
- * stay in this relationship: BAG_CUR_DX + BAG_CUR_W <= BAG_NAME_DX, i.e. the cursor
- * column's erase rect may never reach the pixel column the item name's first glyph
- * starts at. BACKLOG #42/#43 (Guy, 2026-09-05): it used to be off by one (erase width
- * 8 against a name x of list_x0+9, so the erase's rightmost column WAS the name's
- * first column) -- a cursor-only repaint (any UP/DOWN that does not also scroll, not
- * just a scroll) erased the leftmost ink column of every row's first letter, because
- * bg_restore's rect spans the WHOLE list height, every row, every time the cursor
- * moves. The static assert below pins the fixed relationship so it can't regress
- * silently the next time either offset is tuned. */
-/* The three numbers are in bag_tm.h, shared with the host test. The sys8 '>' glyph inks cell columns 1..6
- * (libtonc sys8Glyphs[30] = 00 06 18 60 18 06 00 00), so a narrower erase would leave its ink behind. */
-_Static_assert(BAG_CUR_W >= 6, "the cursor erase must cover the '>' glyph's ink");
-_Static_assert(BAG_CUR_DX >= 0, "the cursor erase must stay inside the pane");
-_Static_assert(BAG_CUR_DX + BAG_CUR_W <= BAG_NAME_DX,
-              "bag cursor erase rect must not reach the item-name column");
-
-/* B567-F6 row 11: FireRed/LeafGreen's pane art has dashed rules at the game's row pitch, which our 9 px rows do
+/* B567-F6 row 11: FireRed/LeafGreen's pane art has dashed rules at the game's row pitch, which our 10 px rows do
  * not match. After a restore there, paint the lines inside the pane in the pane's own colour (read just inside
  * its right edge, where no ink or rule reaches). A line whose two ends are not that colour is frame: left as is. */
 static void __attribute__((noinline)) pane_unrule(const BagLayout* L, int x, int y, int w, int h) {
@@ -293,11 +277,29 @@ static void __attribute__((noinline)) pane_unrule(const BagLayout* L, int x, int
   }
 }
 
-/* the '>' cursor column only (selection moved within the visible page) */
-static void draw_cursor(BgFrame bg, const BagLayout* L, PkGame g, int top, int sel) {
-  bg_restore(bg, L->list_x0 + BAG_CUR_DX, L->list_y0, BAG_CUR_W, L->list_y1 - L->list_y0);
-  if (g == PK_FRLG) pane_unrule(L, L->list_x0 + BAG_CUR_DX, L->list_y0, BAG_CUR_W, L->list_y1 - L->list_y0);
-  ui_text(L->list_x0 + BAG_CUR_DX - BAG_CUR_CELL, L->list_y0 + 1 + (sel - top) * 9, BCUR, ">");
+/* The box round row `row` of the page: four sides, corners open. Its lines lie where no letter has ink. */
+static void draw_box(const BagLayout* L, int row) {
+  const int y = L->list_y0 + row * BAG_ROW_H, w = L->list_x1 - L->list_x0;
+  ui_fill_rect(L->list_x0, y, w, 1, BBOX);
+  ui_fill_rect(L->list_x0, y + BAG_ROW_H, w, 1, BBOX);
+  ui_fill_rect(L->list_x0 - 1, y + 1, 1, BAG_ROW_H - 1, BBOX);
+  ui_fill_rect(L->list_x1, y + 1, 1, BAG_ROW_H - 1, BBOX);
+}
+
+/* The background under a part of the list, the box's side columns included. */
+static void pane_restore(BgFrame bg, const BagLayout* L, PkGame g, int y, int h) {
+  bg_restore(bg, L->list_x0 - 1, y, L->list_x1 - L->list_x0 + 2, h);
+  if (g == PK_FRLG) pane_unrule(L, L->list_x0, y, L->list_x1 - L->list_x0, h);
+}
+
+/* the box only (selection moved within the visible page): put back what the old one covered, draw the new one */
+static void draw_cursor(BgFrame bg, const BagLayout* L, PkGame g, int top, int old, int sel) {
+  const int y = L->list_y0 + (old - top) * BAG_ROW_H;
+  pane_restore(bg, L, g, y, 1);
+  pane_restore(bg, L, g, y + BAG_ROW_H, 1);
+  bg_restore(bg, L->list_x0 - 1, y + 1, 1, BAG_ROW_H - 1);
+  bg_restore(bg, L->list_x1, y + 1, 1, BAG_ROW_H - 1);
+  draw_box(L, sel - top);
 }
 
 /* Our own "No" sign (N, a small raised o, its underline), one byte a row, bit 0 = the left pixel. */
@@ -331,19 +333,18 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
   /* f3-14: no clear of the whole pane. Each row's background and text are drawn together, so a
    * change of pocket never shows an empty pane; what is under the last row is restored after. */
   int cap = bagv_cap(g, pocket);
-  int nx = L->list_x0 + BAG_NAME_DX;             /* name column, just past the '>' */
+  int nx = L->list_x0 + BAG_NAME_DX;             /* name column, just inside the box */
   int i;
   for (i = 0; i < BROWS(L) && top + i < cap; i++) {
-    int sl = top + i, y = L->list_y0 + 1 + i * 9;
-    bg_restore(bg, L->list_x0, y - 1, L->list_x1 - L->list_x0, 9);
-    if (g == PK_FRLG) pane_unrule(L, L->list_x0, y - 1, L->list_x1 - L->list_x0, 9);
+    int sl = top + i, y = L->list_y0 + BAG_ROW_TEXT + i * BAG_ROW_H;
+    pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);
     uint16_t id = bagv_item(sb1, g, pocket, sl);
     if (id) {
       /* The quantity is right-aligned and measured FIRST, so the name gets every
        * pixel the number does not need. It ends at the pane's edge, as retail's does.
        * A fixed "x999" gutter would have cost 12 px on every row for a width almost
        * nothing uses. */
-      int right = L->list_x1;
+      int right = L->list_x1 - BAG_COUNT_DX;
       if (pocket != POCKET_KEY) {
         char q[8]; siprintf(q, "x%u", (unsigned)bagv_qty(sb1, sb2, g, pocket, sl));
         ui_ptext_right(right, y, BINK, q);       /* returns the END x, so the width is taken off here */
@@ -356,13 +357,10 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
         ui_ptext_fit(nx, y, right - nx, BINK, nm);   /* every other item name fits whole (host_textfit) */
       }
     } else ui_ptext(nx, y, BDIM, "-");
-    if (sl == sel) ui_text(L->list_x0 + BAG_CUR_DX - BAG_CUR_CELL, y, BCUR, ">");
   }
-  int below = L->list_y0 + i * 9;                /* the pane under the last row */
-  if (below < L->list_y1) {
-    bg_restore(bg, L->list_x0, below, L->list_x1 - L->list_x0, L->list_y1 - below);
-    if (g == PK_FRLG) pane_unrule(L, L->list_x0, below, L->list_x1 - L->list_x0, L->list_y1 - below);
-  }
+  int below = L->list_y0 + i * BAG_ROW_H;                /* the pane under the last row */
+  if (below < L->list_y1) pane_restore(bg, L, g, below, L->list_y1 - below);
+  draw_box(L, sel - top);                        /* last: its lower line is the next row's first line */
 }
 
 /* ---- description pane: word-wrap + AUTO-PAGING (BACKLOG 12d) --------------
@@ -490,7 +488,7 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
       list = true; full = false;
     }
     if (list) { draw_list(bag_bg(game, female), L, sb1, sb2, game, pocket, top, sel); list = false; desc = true; }
-    else if (sel != prev_sel) { draw_cursor(bag_bg(game, female), L, game, top, sel); desc = true; }
+    else if (sel != prev_sel) { draw_cursor(bag_bg(game, female), L, game, top, prev_sel, sel); desc = true; }
     if (desc) { desc_pg = 0; draw_desc(bag_bg(game, female), L, sb1, game, pocket, sel, desc_pg); desc = false; }
     prev_sel = sel;
     if (perf_first_paint) { perf_first_paint = false; perf_span_end(); }

@@ -47,9 +47,10 @@ def frlg_unruled(s):
     lst = body(s["pdna_bag.c"], "static void draw_list(")
     cur = body(s["pdna_bag.c"], "static void draw_cursor(")
     pane = body(s["pdna_bag.c"], "static void __attribute__((noinline)) pane_unrule(")
-    row = re.search(r"bg_restore\(bg, L->list_x0, y - 1, [^;]*;\s*if \(g == PK_FRLG\) pane_unrule\(L, L->list_x0, y - 1,", lst)
-    below = re.search(r"bg_restore\(bg, L->list_x0, below, [^;]*;\s*if \(g == PK_FRLG\) pane_unrule\(L, L->list_x0, below,", lst)
-    cursor = "if (g == PK_FRLG) pane_unrule(L, L->list_x0 + BAG_CUR_DX, L->list_y0," in cur
+    put = body(s["pdna_bag.c"], "static void pane_restore(")
+    row = "pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);" in lst
+    below = "pane_restore(bg, L, g, below," in lst
+    cursor = cur.count("pane_restore(bg, L, g, y") == 2 and "if (g == PK_FRLG) pane_unrule(L, L->list_x0, y," in put
     flat = "const u16 flat = vid_mem[" in pane and "line[L->list_x0] == flat && line[L->list_x1 - 1] == flat" in pane
     return bool(row and below and cursor and flat)
 
@@ -66,11 +67,11 @@ PINS = [
     ("row 8: History's root row is marked at cursor 0 only", root_marked, "pdna_hist.c",
      "if (jrnapp_cursor() == 0) ui_ptext(4, y,", "if (jrnapp_cursor() != 0) ui_ptext(4, y,"),
     ("row 11: FireRed rows are unruled", frlg_unruled, "pdna_bag.c",
-     "if (g == PK_FRLG) pane_unrule(L, L->list_x0, y - 1,", "if (g == PK_RS) pane_unrule(L, L->list_x0, y - 1,"),
+     "    pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);\n", "    bg_restore(bg, L->list_x0, y - BAG_ROW_TEXT, 120, BAG_ROW_H);\n"),
     ("row 11: the strip under the last row too", frlg_unruled, "pdna_bag.c",
-     "    if (g == PK_FRLG) pane_unrule(L, L->list_x0, below, L->list_x1 - L->list_x0, L->list_y1 - below);\n", ""),
-    ("row 11: the cursor column too", frlg_unruled, "pdna_bag.c",
-     "  if (g == PK_FRLG) pane_unrule(L, L->list_x0 + BAG_CUR_DX,", "  if (0) pane_unrule(L, L->list_x0 + BAG_CUR_DX,"),
+     "  if (below < L->list_y1) pane_restore(bg, L, g, below, L->list_y1 - below);\n", ""),
+    ("row 11: the box's lines too", frlg_unruled, "pdna_bag.c",
+     "  if (g == PK_FRLG) pane_unrule(L, L->list_x0, y,", "  if (0) pane_unrule(L, L->list_x0, y,"),
 ]
 
 bad = 0
