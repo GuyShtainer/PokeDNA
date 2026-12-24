@@ -76,6 +76,14 @@ pin("the wallpaper's right edge is painted", lambda t: t.replace("if (w > 160) u
     lambda t: "if (w > 160) ui_fill_rect(x + 160, y, w - 160, h, UI_BG);" in
     body(t, "static void draw_wallpaper(int wp, int x, int y, int w, int h) {").split("if (!tiles || !map)", 1)[0], BOX)
 
+# f1b-f: an egg is named EGG in the pane, and a Gen-2 egg goes on to a picture.
+pin("the pane names an egg EGG", lambda t: t.replace("(p->isEgg && !p->isBadEgg) ? PDNA_BOX_EGG_NAME : ", ""),
+    lambda t: "(p->isEgg && !p->isBadEgg) ? PDNA_BOX_EGG_NAME : p->nickname[0]" in body(t, "static void draw_left(const PkMon* p) {"), BOX)
+ART = (ROOT / "source" / "pdna_origin_art.c").read_text(encoding="utf-8")
+pin("a Gen-2 egg cell gets a picture", lambda t: t.replace(" && hint_gen != PDNA_GEN2) {", ") {"),
+    lambda t: "if (m->isEgg && !m->isBadEgg && hint_gen != PDNA_GEN2) {" in
+    body(t, "int pdna_origin_art_portrait_hint("), ART)
+
 if fails:
     print("FAIL host_b567_f1b_sites_test:")
     for f in fails:

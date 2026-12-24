@@ -573,7 +573,9 @@ int pdna_origin_art_portrait_hint(const PkMon* m, int back, uint8_t hint_gen, Pd
   /* An Egg reads as an Egg in every era: Gen 1 has no egg at all and the converter
    * refuses Gen-2 eggs outright (GB12_ERR_EGG), so there is no "Gen-2 egg sprite" this
    * could honestly serve. Keep the Gen-3 Egg and say so through out->egg. */
-  if (m->isEgg && !m->isBadEgg) {
+  /* B567 f1b-f: a box cell KNOWN to be Gen 2 (hint) goes on to the species' own picture, as its summary shows it
+   * (f4-18): a Game Boy session has no Gen-3 Egg picture, and the pane was an empty checker. */
+  if (m->isEgg && !m->isBadEgg && hint_gen != PDNA_GEN2) {
     out->egg = 1;
     out->px = mon_front_egg();
     return out->px != 0;

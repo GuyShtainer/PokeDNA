@@ -661,7 +661,7 @@ static void draw_left(const PkMon* p) {
   if (p->isShiny) ui_text(56, 86, UI_WARN, "*");
   const int TW = PANEL_W - 8;                         /* text budget: x=4 .. panel edge */
   ui_ptext_fit(4, 96, TW, UI_TEXT,
-               p->nickname[0] ? p->nickname : pk_species_name(p->species));
+               (p->isEgg && !p->isBadEgg) ? PDNA_BOX_EGG_NAME : p->nickname[0] ? p->nickname : pk_species_name(p->species));
   /* B567 f1-6/f1-7: a Gen 1 record has no gender and no held item. Only a box cell says its generation. */
   const bool cell = p >= g_box && p < g_box + G3_BOX_SLOTS;
   const bool gen1 = cell && pdna_origin_box_gen((int)(p - g_box)) == PDNA_GEN1;
@@ -3116,7 +3116,9 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
   draw_tab(PANEL_W + 93, UI_SCR_W - (PANEL_W + 93), "SAVE", s_tab_focus == 2);
   const PkMon* pane = (on_title && s_tab_focus < 0) ? 0 : &g_box[cur];   /* see draw_box_banner */
   draw_pane_edge();
-  if (s_pane_key == 0u || s_pane_key != pane_key(pane)) draw_left(pane);
+  if (s_pane_key == 0u || s_pane_key != pane_key(pane)) {
+    draw_left(pane);
+  }
 
   /* BACKLOG #292, B567 f1-9: the 2 px gutter between the panel (0..PANEL_W-1) and the wallpaper (WP_X..) is drawn
    * by nothing but ui_clear(), so a dialog that crossed it left a 2x70 column behind after a paint-over repaint.
