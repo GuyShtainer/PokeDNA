@@ -253,7 +253,8 @@ def g_desk(a) -> None:
     """Step 0's frames: the lifted HEAVY DESK drawn where it fits, not where it does not."""
     sav = (CORPUS / "Emerald.sav").read_bytes()
     d = start(a, "desk", sav)
-    d.keys(f"{BOOT},{TO_OWN},{DESK},A,w100,shot:held-own-tile,LEFT,w60,shot:held-no-fit,LEFT*2,DOWN*4,w60,"
+    d.keys(f"{BOOT},{TO_OWN},{DESK},L,w100,A,w100,shot:held-half,LEFT,w60,shot:held-half-no-fit,"
+           "B,w100,shot:half-put-back,LEFT*20,UP*20,R,w100,RIGHT*8,DOWN*3,w60,A,w100,shot:held-own-tile,LEFT,w60,shot:held-no-fit,LEFT*2,DOWN*4,w60,"
            "shot:held-not-floor,RIGHT*2,DOWN,w60,shot:held-pc,LEFT*5,UP*5,w60,shot:held-23,A,w120,shot:dropped")
     d.keys(EXIT_IN)
     out = d.flash()

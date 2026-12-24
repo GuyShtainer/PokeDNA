@@ -3797,6 +3797,7 @@ int main(void) {
     /* s_msg draws with ui_text (8 px) from x=20 in a panel whose right edge is 228. */
     chk("text", 20, 200, (int)strlen(PDNA_SBM_MOVED) * SYS8_W, PDNA_SBM_MOVED);
     chk("text", 20, 200, (int)strlen(PDNA_SBM_KEPT) * SYS8_W, PDNA_SBM_KEPT);
+    chk("text", 20, 200, (int)strlen(PDNA_MAP_OLD_SPOT) * SYS8_W, PDNA_MAP_OLD_SPOT);
   }
 
   /* B542b: the Gen-1 map game prompt (msg_wait bodies 184 px; info page rows are sys8 ui_text at x 4 within 240 px) */

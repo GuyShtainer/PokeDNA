@@ -882,6 +882,7 @@ static void __attribute__((noinline)) decor_ghost(bool on) {
   if (!was && !on) return;
   mgfx_fp_capture(&gfx, &mr, v->arena);
   gfx.ring_valid = false;
+  gfx.aff_valid = false;                         /* the zoomed-out picture is kept apart from the ring */
   camera_refresh();
 }
 
@@ -1125,9 +1126,9 @@ static bool do_drop(void) {
     v->placed = true;
     v->home_group = v->group; v->home_num = v->num;
     v->home_x = v->cx; v->home_y = v->cy;
-    /* Say it, because the map view still shows `pos`, not the pending warp — otherwise a
-     * successful placement reads as if it did nothing. */
-    s_msg("PLACED", UI_OK, "Kept until you save. Map", "shows the old spot.");
+    /* This visit shows the character at the new spot (home_*); a map opened again reads `pos`,
+     * not the pending warp, so say that it starts at the old one. */
+    s_msg("PLACED", UI_OK, PDNA_SBM_KEPT, PDNA_MAP_OLD_SPOT);
   } else {
     s_msg("NOT STAGED", UI_WARN, "Nothing was changed.", 0);
   }

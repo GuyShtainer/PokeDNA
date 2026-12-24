@@ -3416,10 +3416,11 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_SBM_ASK         "Move your base here?"
 #define PDNA_SBM_SAME        "Same room: they stay."
 #define PDNA_SBM_BAG_L1      "Decorations go back to"
-#define PDNA_SBM_BAG_L2      "your bag."
+#define PDNA_SBM_BAG_L2      "your PC."
 #define PDNA_SBM_GO          "A move   B back"
 #define PDNA_SBM_MOVED       "MOVED"
 #define PDNA_SBM_KEPT        "Kept until you save."       /* s_msg body: 25 columns */
+#define PDNA_MAP_OLD_SPOT    "Map reopens at old spot."
 
 #define PDNA_SBD_PICK_TITLE  "PLACE A DECORATION"
 #define PDNA_SBD_PICK_CATFOOT "A open  B back"
