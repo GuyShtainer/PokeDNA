@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""B567-F6 sites: rows 5, 8 and 11 live in tonc drawing code no host build can run.
+"""B567-F6 sites: rows 5, 6, 8 and 11 live in tonc drawing code no host build can run.
 
 Each pin is shown RED on a mutated copy of the source, so a pin that matches nothing fails the test.
     python3 tests/host_b567_f6_sites_test.py
@@ -31,6 +31,12 @@ def arrows_both_ways(s):
     return "if (top > 0)" in b and "if (top + vis < n)" in b
 
 
+def copy_needs_a_paste(s):
+    ro = body(s["pdna_main.c"], "static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, RoMode mode) {")
+    return ("if (!locked && !(g_src_ops && g_src_ops->edit)) { lab[n] = PDNA_LBL_COPY;" in ro
+            and "if (app_gen3_pc_live()) { lab[n]=PDNA_LBL_COPY; act[n++]=A_COPY; }" in s["pdna_main.c"])
+
+
 def root_marked(s):
     b = body(s["pdna_hist.c"], "static void h_row(")
     i = b.find("} else if (has_root) {")
@@ -53,6 +59,10 @@ PINS = [
      "    popup_more_arrows(mx, y + PDNA_ROMENU_HEAD_PAD, top, vis, n);\n", ""),
     ("row 5: the helper still draws the up and the down arrow", arrows_both_ways, "pdna_main.c",
      "    if (top + vis < n)\n      ui_fill_rect(mx + PDNA_MONMENU_ARROW_X", "    if (0)\n      ui_fill_rect(mx + PDNA_MONMENU_ARROW_X"),
+    ("row 6: no COPY on a resident Game Boy save", copy_needs_a_paste, "pdna_main.c",
+     "if (!locked && !(g_src_ops && g_src_ops->edit)) { lab[n]", "if (!locked) { lab[n]"),
+    ("row 6: no COPY on the Bank visited from one", copy_needs_a_paste, "pdna_main.c",
+     "if (app_gen3_pc_live()) { lab[n]=PDNA_LBL_COPY; act[n++]=A_COPY; }", "lab[n]=PDNA_LBL_COPY; act[n++]=A_COPY;"),
     ("row 8: History's root row is marked at cursor 0 only", root_marked, "pdna_hist.c",
      "if (jrnapp_cursor() == 0) ui_ptext(4, y,", "if (jrnapp_cursor() != 0) ui_ptext(4, y,"),
     ("row 11: FireRed rows are unruled", frlg_unruled, "pdna_bag.c",

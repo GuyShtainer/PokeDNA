@@ -21,7 +21,7 @@ import" row (NV_GB) is RETIRED by BACKLOG #239/#277 — it now shows the BANK ON
 refusal (it used to offer the READ-ONLY nested mount via pdna_gen12_show_fused() —
 VIEW / LEGALITY / COPY / CANCEL — and the chains here now pin the refusal instead). Picking a GB row instead reuses the SAME full read/write STANDALONE
 mount tools/gb_shots.py's own run_gold()/run_red() were calibrated against — VIEW/EDIT,
-LEGALITY, MOVE TO BOX, COPY, RELEASE, and a REAL, WORKING CREATE (this build fuses
+LEGALITY, MOVE TO BOX, RELEASE, and a REAL, WORKING CREATE (this build fuses
 actual Red.gb/Gold.gbc/Crystal.gbc ROMs alongside the saves, unlike gb_shots.py's
 SD-based build, which has no fused ROM and always refuses CREATE). Backing all the way
 out of a GB mount (B) reloads the Gen-3 save from flash and re-shows the SAME boot
@@ -600,21 +600,21 @@ def run_standalone(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Se
     # BACKLOG #93's DUPLICATE / TO DAY-CARE / EXPORT .pk rows -- app_mon_menu_readonly's
     # own occupied-cell order (source/pdna_main.c ~5290-5313, k_gb_ops_gen1's hooks:
     # .item=NULL Gen-1-only, .dup/.daycare/.export_one all set) is now VIEW/EDIT,
-    # LEGALITY, MOVE TO BOX, COPY, DUPLICATE, TO DAY-CARE, EXPORT .pk, RELEASE, CANCEL --
+    # LEGALITY, MOVE TO BOX, DUPLICATE, TO DAY-CARE, EXPORT .pk, RELEASE, CANCEL --
     # a flat `DOWN x4` (the pre-#93 row count) now lands on DUPLICATE instead. Navigate
     # by ROW NAME (this constant's own .index(), not a bare magic number) so a future
     # row insertion/removal here breaks loudly (a ValueError) instead of silently
     # landing on the wrong row again.
     GB_STANDALONE_OCCUPIED_ROWS = [
-        "VIEW/EDIT", "LEGALITY", "MOVE TO BOX", "COPY",
+        "VIEW/EDIT", "LEGALITY", "MOVE TO BOX",
         "DUPLICATE", "TO DAY-CARE", "EXPORT .pk", "RELEASE", "CANCEL",
     ]
-    down_to_release = GB_STANDALONE_OCCUPIED_ROWS.index("RELEASE")   # 7, not the old 4
+    down_to_release = GB_STANDALONE_OCCUPIED_ROWS.index("RELEASE")   # 6 since COPY left this popup (B567)
     s.tap("A", settle=gb_shots.BIG_SETTLE)                # cell menu
     s.press_n("DOWN", down_to_release, settle=gb_shots.SETTLE)   # -> RELEASE
     s.shot("04_release_menu", "#62 A3 (BACKLOG #198 item 4 recaption): the occupied-cell "
                                "menu the STANDALONE mount offers -- VIEW/EDIT, LEGALITY, "
-                               "MOVE TO BOX, COPY, DUPLICATE, TO DAY-CARE, EXPORT .pk, "
+                               "MOVE TO BOX, DUPLICATE, TO DAY-CARE, EXPORT .pk, "
                                "RELEASE, CANCEL (BACKLOG #93's three newer rows included; "
                                "the nested-import mount's own VIEW/LEGALITY/COPY/CANCEL, "
                                "plus every write action, since this session can actually "
@@ -4712,7 +4712,7 @@ def run_s2_bank(core_mod, image_mod, rom: Path, out_dir: Path, which: str,
            "by any of this.")
     s.tap("A", settle=150)
     s.shot("f2_gb_own_menu", "#120: the GB grid's own mon menu, unaffected -- "
-           "VIEW/EDIT, LEGALITY, MOVE TO BOX, COPY, RELEASE, CANCEL (+ITEM on Gen 2), same as "
+           "VIEW/EDIT, LEGALITY, MOVE TO BOX, RELEASE, CANCEL (+ITEM on Gen 2), same as "
            "before the Bank visit (app_mon_menu_readonly, readonly re-installed by "
            "gb_session_ops_install on the way out)")
     s.tap("B", settle=100)
@@ -6981,8 +6981,8 @@ def run_y12_togame_gb(core_mod, image_mod, rom_gold: Path, rom_red: Path, out_di
         TI("UP", 3, settle=100); TI("UP", 4, settle=60); TI("R", 2, settle=150)
         gi.shot("00_bank3_gen3_cell", "y12: Gold's Bank, R x2 -> BANK 3 (2/30), cursor on slot 0 -- a PLAIN Gen-3 BULBASAUR "
                 "(never a native cell), which had NO TO GAME row in a GB session before", claim=["BANK 3"])
-        TI("A", settle=150); TI("DOWN", 6, settle=60)
-        gi.shot("01_on_to_game", "y12: the Gen-3 cell's menu (VIEW/EDIT, ITEM, LEGALITY, MOVE, COPY, DUPLICATE, TO GAME, ...): "
+        TI("A", settle=150); TI("DOWN", 5, settle=60)
+        gi.shot("01_on_to_game", "y12: the Gen-3 cell's menu (VIEW/EDIT, ITEM, LEGALITY, MOVE, DUPLICATE, TO GAME, ...): "
                 "the highlight is on TO GAME", claim=["TO GAME", "TAKE ITEM"], allow_same=False)
         TI("A", settle=400)
         gi.shot("02_g3_preview", "y12: A -- the Gen-3 -> Gen-2 conversion preview of gb_bank_down_g3 (reached through "
@@ -7843,7 +7843,7 @@ def run_b166(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Session:
     s.tap("A", settle=gb_shots.BIG_SETTLE)
     s.shot("01_normal_cell_menu", "b166: A on slot 0 (a normal, liftable cell) -- "
            "the occupied-cell menu is UNCHANGED by this lane: VIEW/EDIT, LEGALITY, "
-           "MOVE TO BOX, COPY, RELEASE, CANCEL, no grey reason line -- lift_why "
+           "MOVE TO BOX, RELEASE, CANCEL, no grey reason line -- lift_why "
            "returned NULL (gbs_can_delete == GBS_OK for this slot, verified above), "
            "so the row-omission path in app_mon_menu_readonly never triggers here",
            claim=["MOVE TO BOX", "RELEASE"])   # BACKLOG #214 item 3 retrofit -- both rows
@@ -7915,7 +7915,7 @@ def run_b182_release_gate(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_s
 
     s.tap("A", settle=gb_shots.BIG_SETTLE)                   # A on the one remaining party mon -> its menu
     s.shot("02_party_mon_menu", "b182 THE FIX: MEW's occupied-mon menu on a 1-mon "
-           "party -- VIEW/EDIT, LEGALITY, COPY, DUPLICATE, TO DAY-CARE, EXPORT .pk, "
+           "party -- VIEW/EDIT, LEGALITY, DUPLICATE, TO DAY-CARE, EXPORT .pk, "
            "CANCEL, plus ONE grey reason line ('Can't lift: last mon'). MOVE TO BOX "
            "(#166) and RELEASE (#182) are BOTH absent -- gb_lift_why_hook -> "
            "gb_lift_why_bs -> gbs_can_delete returns GBS_ERR_PARTY_FLOOR for this "
@@ -11579,7 +11579,7 @@ def run_gbmon(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Session
     is needed before the first A.
 
     Row order verified here matches BACKLOG #92's brief: VIEW/EDIT, ITEM,
-    LEGALITY, MOVE TO BOX, COPY, RELEASE, CANCEL -- ITEM sits where Gen 3's own
+    LEGALITY, MOVE TO BOX, RELEASE, CANCEL -- ITEM sits where Gen 3's own
     A_ITEM does (right after the summary row), not where the pre-#92 comment in
     app_mon_menu_readonly (pdna_main.c) said Gen 3 "has no separate Item row" to
     make room for -- that comment is now stale for a Gen-2 mount specifically
@@ -11594,7 +11594,7 @@ def run_gbmon(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Session
 
     s.tap("A", settle=gb_shots.BIG_SETTLE)                  # occupied cell -> its menu
     s.shot("02_mon_menu", "#92: the Gen-2 mon-menu popup now reads VIEW/EDIT, "
-                           "ITEM, LEGALITY, MOVE TO BOX, COPY, RELEASE, CANCEL -- "
+                           "ITEM, LEGALITY, MOVE TO BOX, RELEASE, CANCEL -- "
                            "ITEM is the NEW row (AppSrcOps.item / gb_item_hook, "
                            "k_gb_ops_gen2), sitting right after VIEW/EDIT exactly "
                            "where Gen 3's own A_ITEM sits in app_mon_menu's order")
@@ -11901,7 +11901,7 @@ def run_b93_menu(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> g
     Row order verified by hand against this exact image (probe screenshots, not
     guessed), matching Gen 3's own app_mon_menu occupied-mon order (...COPY,
     DUPLICATE, TO DAY-CARE, EXPORT, RELEASE): Gen 2 (gold) = VIEW/EDIT, ITEM,
-    LEGALITY, MOVE TO BOX, COPY, DUPLICATE, TO DAY-CARE, EXPORT .pk, RELEASE, CANCEL
+    LEGALITY, MOVE TO BOX, DUPLICATE, TO DAY-CARE, EXPORT .pk, RELEASE, CANCEL
     (10 rows, PDNA_ROMENU_MAX); Gen 1 (red) is the same list minus ITEM (9 rows) --
     DUPLICATE sits 5 DOWNs in on gold, 4 on red. D8 correction (review-opus,
     2026-09-15): "all fit on screen with no windowing" was WRONG -- ui_popup_vfit
@@ -11950,20 +11950,20 @@ def run_b93_menu(core_mod, image_mod, rom: Path, out_dir: Path, which: str) -> g
 
     s.tap("A", settle=gb_shots.BIG_SETTLE)                  # occupied cell -> mon menu
     s.shot("02_mon_menu", f"BACKLOG #93: the {which} mon-menu popup -- "
-                          + ("VIEW/EDIT, ITEM, LEGALITY, MOVE TO BOX, COPY, DUPLICATE, "
+                          + ("VIEW/EDIT, ITEM, LEGALITY, MOVE TO BOX, DUPLICATE, "
                              "TO DAY-CARE, EXPORT .pk visible (10 rows total, "
                              "PDNA_ROMENU_MAX, ui_popup_vfit windows to vis=8 -- "
                              "RELEASE/CANCEL scroll off the bottom, parity-correct: "
                              "Gen 3's own app_mon_menu windows the same way)"
                              if which == "gold" else
-                             "VIEW/EDIT, LEGALITY, MOVE TO BOX, COPY, DUPLICATE, "
+                             "VIEW/EDIT, LEGALITY, MOVE TO BOX, DUPLICATE, "
                              "TO DAY-CARE, EXPORT .pk, RELEASE visible (9 rows total "
                              "-- no ITEM on Gen 1 -- windowed to vis=8, CANCEL scrolls "
                              "off the bottom, same parity-correct windowing)")
                           + " -- DUPLICATE/TO DAY-CARE/EXPORT .pk are the three new "
                             "rows, in Gen 3's own occupied-mon relative order")
 
-    downs_to_dup = 5 if which == "gold" else 4
+    downs_to_dup = 4 if which == "gold" else 3   # no COPY row on a Game Boy save (B567)
     s.press_n("DOWN", downs_to_dup, settle=gb_shots.SETTLE)
     s.shot("03_duplicate_selected", "BACKLOG #93: cursor on DUPLICATE")
     s.tap("A", settle=gb_shots.BIG_SETTLE)                  # -> gbs_insert -> GBS_ERR_FULL (this corpus)
@@ -12489,9 +12489,9 @@ def run_b187_chain_b(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.
     s.tap("A", settle=100)
     s.shot("01_mon_menu", "tap1 (A on cell(0,0), Bulbasaur): mon menu opens, "
            "row0 VIEW/EDIT selected")
-    s.press_n("DOWN", 4, settle=30)
-    s.shot("02_dup_selected", "tap2 (DOWN x4): cursor on DUPLICATE (Gen-1 row "
-           "order: VIEW/EDIT, LEGALITY, MOVE TO BOX, COPY, DUPLICATE)")
+    s.press_n("DOWN", 3, settle=30)
+    s.shot("02_dup_selected", "tap2 (DOWN x3): cursor on DUPLICATE (Gen-1 row "
+           "order: VIEW/EDIT, LEGALITY, MOVE TO BOX, DUPLICATE)")
     s.tap("A", settle=100)
     s.shot("03_picker_opens", "tap3 (A on DUPLICATE): F3 -- box1 is 20/20 full, "
            "so the 'DUPLICATE TO' picker opens instead of a flat refusal; BOX1-7 "

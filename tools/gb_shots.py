@@ -604,8 +604,8 @@ def run_gold(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     # Occupied-mon menu row order (source/pdna_main.c:4565-4605, app_mon_menu_readonly),
     # for a Gen-2 mount with every hook present and the slot not locked (k_gb_ops_gen2,
     # source/pdna_gen12.c:3295-3300 -- this table has .item set, unlike Gen 1's):
-    #   0:VIEW/EDIT  1:ITEM  2:LEGALITY  3:MOVE TO BOX  4:COPY  5:DUPLICATE
-    #   6:TO DAY-CARE  7:EXPORT .pk  8:RELEASE  9:CANCEL
+    #   0:VIEW/EDIT  1:ITEM  2:LEGALITY  3:MOVE TO BOX  4:DUPLICATE
+    #   5:TO DAY-CARE  6:EXPORT .pk  7:RELEASE  8:CANCEL   (COPY left this popup, B567)
     # BACKLOG #149 (this lane, re-derived from a live per-tap trace, GB_SHOTS_TRACE=1):
     # `sel` is declared `int sel = 0, top = 0;` LOCAL to app_mon_menu_readonly
     # (pdna_main.c:4624) -- the cursor does NOT persist between openings, it resets to
@@ -628,7 +628,7 @@ def run_gold(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
     s.tap("A", settle=BIG_SETTLE)          # A on slot 0 (Bulbasaur) -> mon menu, row 0 selected
     s.shot("03_mon_menu", "S2: the read-only mon menu — Gen-3 parity (BACKLOG #42/#43 batch, "
                           "2026-09-05): VIEW and EDIT are now ONE row (\"VIEW / EDIT\", same "
-                          "label the Gen-3 menu uses), then ITEM/LEGALITY/MOVE TO BOX/COPY/"
+                          "label the Gen-3 menu uses), then ITEM/LEGALITY/MOVE TO BOX/"
                           "DUPLICATE/TO DAY-CARE/EXPORT .pk/RELEASE (UX-parity audit, "
                           "2026-09-07: reordered + MOVE TO relabelled MOVE TO BOX to match "
                           "Gen 3's own row order/labels exactly)")
@@ -645,9 +645,9 @@ def run_gold(core_mod, image_mod, rom: Path, out_dir: Path) -> Session:
                                             # out of app_mon_menu_readonly; there is no "back to
                                             # the row list" -- verified by trace, BACKLOG #149)
 
-    # ---- RELEASE: row 8. Reopen the menu fresh (cursor always resets to row 0), DOWN x8. ----
+    # ---- RELEASE: row 7. Reopen the menu fresh (cursor always resets to row 0), DOWN x7. ----
     s.tap("A", settle=BIG_SETTLE)          # box grid -> mon menu, row 0 again
-    s.press_n("DOWN", 8)                   # row 0 (VIEW/EDIT) -> row 8 (RELEASE)
+    s.press_n("DOWN", 7)                   # row 0 (VIEW/EDIT) -> row 7 (RELEASE)
     s.tap("A", settle=BIG_SETTLE)
     s.shot("08_release_confirm", "S3: RELEASE — the confirm popup (UX-parity audit: RELEASE "
                                   "is now the LAST row before CANCEL, matching Gen 3's own "

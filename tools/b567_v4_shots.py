@@ -225,10 +225,10 @@ for _img, _k in (("RedX", "red1"), ("GoldDC1", "gold1"), ("GoldX", "gold2"), ("C
     add(f"dc-{_k}", _img, v2.nav("daycare", 900), "w4", "A,w600", "B,w600", "RIGHT,w600", "A,w600", "B,w600",
         "DOWN,w600", "A,w600")
 for _img, _k in (("RedX", "red"), ("YellowX", "yellow")):
-    add(f"full-{_k}", _img, PARTY, "A,w300,DOWN*4,A,w900", "A,w600")
+    add(f"full-{_k}", _img, PARTY, "A,w300,DOWN*3,A,w900", "A,w600")
     add(f"boxfull-{_k}", _img, "w4", "A,w300,DOWN*3,A,w900", "A,w600")
-add("last-red", "RedOne", PARTY, "A,w300", "DOWN*7,A,w900", "B,w600", "A,w300,DOWN*2,A,w900", "B,w600",
-    "A,w300,DOWN*5,A,w900", "B,w600", "RIGHT,A,w600", "B,w600", "DOWN,A,w600")
+add("last-red", "RedOne", PARTY, "A,w300", "DOWN*6,A,w900", "B,w600", "A,w300,DOWN*2,A,w900", "B,w600",
+    "A,w300,DOWN*4,A,w900", "B,w600", "RIGHT,A,w600", "B,w600", "DOWN,A,w600")
 for _img, _k in (("RedX", "red"), ("GoldX", "gold"), ("Yellow", "yellow-orig")):
     add(f"space-{_k}", _img, "w4", "R,w900,R,w900,R,w900,R,w900", "RIGHT,DOWN*3,w900", "A,w600", "A,w1500",
         "DOWN*8,w300", "START,w600", "B,w600", "SEL,w900", "B,w600", "B,w600", "B,w600")

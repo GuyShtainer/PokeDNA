@@ -6529,7 +6529,8 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
       move_why = g_src_ops->lift_why ? g_src_ops->lift_why(rec) : 0;
       if (!move_why) { lab[n] = PDNA_LBL_MOVE_TO_BOX; act[n++] = RO_MOVE; }
     }
-    if (!locked) { lab[n] = PDNA_LBL_COPY; act[n++] = RO_COPY; }
+    /* B567: a resident Game Boy save (it has the edit hook) is the only save open, and opening another clears the clipboard: no cell could take the copy. */
+    if (!locked && !(g_src_ops && g_src_ops->edit)) { lab[n] = PDNA_LBL_COPY; act[n++] = RO_COPY; }
     /* BACKLOG #93: Gen-3's own occupied-mon order is …COPY, DUPLICATE, TO DAY-CARE,
      * EXPORT, RELEASE (app_mon_menu above) -- mirrored here, before RELEASE so RELEASE
      * stays last. Each gated on the source actually offering the hook (the read-only
@@ -6967,7 +6968,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
     if (m0.isEgg && !m0.isBadEgg) { lab[n]=PDNA_LBL_HATCH; act[n++]=A_HATCH; }   /* eggs only: reveal + level 5 */
     if (!is_party) { lab[n]=PDNA_LBL_MOVE; act[n++]=A_MOVE; }                    /* box: pick up + reposition */
     else if (g_party_tobox_allowed) { lab[n]=PDNA_LBL_MOVE_TO_BOX; act[n++]=A_TOBOX; }  /* party popup: carry out to a box */
-    lab[n]=PDNA_LBL_COPY;    act[n++]=A_COPY;
+    if (app_gen3_pc_live()) { lab[n]=PDNA_LBL_COPY; act[n++]=A_COPY; }   /* B567: as PASTE; a Bank visit from a Game Boy save has nowhere to paste */
     /* BACKLOG #120 S2: gated on xg_paste_row (clip occupied AND a live Gen-3 PC to
      * paste into) -- during a GB session's Bank visit g_vinfo.valid is false, so this
      * row is hidden regardless of clip content. :4208's RO_PASTE (the GB grid's own

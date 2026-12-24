@@ -115,10 +115,11 @@ both("settings", nav("settings", 600), "DOWN,A,w300", "DOWN*20", "B,w300", "DOWN
      "B,w300", "DOWN*30")
 both("edit", "A,A,w900", "A,w300", "A,w600", "B,w600", "DOWN*30", "DOWN", "R,w300", "A,w600", "B,w600", "R,w300", "A,w600",
      "DOWN*300,w300", "B,w600", "B,w600")
+# Rows as of B567: no COPY on a Game Boy save, so the third popup opened here is DUPLICATE.
 both("moveto", "A", "DOWN*2,A,w600", "B,w600", "A,DOWN*3,A,w600", "RIGHT*5,DOWN*3,A,w400", "A,w400", "B,w400",
-     "A,DOWN*7,A,w600", "B,w600",
+     "A,DOWN*6,A,w600", "B,w600",
      gold_steps=("DOWN*3,A,w600", "B,w600", "A,DOWN*4,A,w600", "RIGHT*5,DOWN*3,A,w400", "A,w400", "B,w400",
-                 "A,DOWN*8,A,w600", "B,w600"))
+                 "A,DOWN*7,A,w600", "B,w600"))
 GROUPS["yellow-empty"] = ("Yellow", walk("w4", "A", "DOWN*20", "B", "A,A,w600", "B,w600", "B,w600"))
 
 
