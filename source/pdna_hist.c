@@ -69,6 +69,8 @@ static void h_row(const JaHist* rows, int n, int i, int top, bool sel, bool has_
     ui_ptext_right(UI_SCR_W - 6, y, r->saved ? UI_OK : (sel ? UI_SELTEXT : UI_WARN), buf);
   } else if (has_root) {
     ink = sel ? UI_SELTEXT : UI_DIM;
+    /* B567-F6 row 8: the engine's cursor 0 = the image sits before every step, so no step row has the ">". */
+    if (jrnapp_cursor() == 0) ui_ptext(4, y, sel ? UI_SELTEXT : UI_TITLE, ">");
     ui_ptext_fit(13, y, 200, ink, "-- before the first recorded step --");
   }
 }
