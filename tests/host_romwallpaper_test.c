@@ -155,6 +155,26 @@ static void run_rom(const char* path, const char* name, int expect_open) {
         bad_expand++;
     }
     chk(name, tag, bad_tid == 0);
+    { /* B567 f1b step 1: rows 0..2 are the title plate (columns 2..17 only), row 3 is the box's own frame */
+      int plate = 0, side = 0, row3 = 0, lit0 = 0;
+      for (int ty = 0; ty < ROM_WP_PLATE_ROWS; ty++)
+        for (int tx = 0; tx < 20; tx++) {
+          const uint16_t tid = map_a[ty * 20 + tx] & 0x3FFu;
+          int px = 0; for (int k = 0; k < 32; k++) px |= tiles_a[(uint32_t)tid * 32u + k];
+          if (tx >= 2 && tx <= 17) plate += px != 0; else side += px != 0;
+        }
+      for (int tx = 0; tx < 20; tx++) {
+        const uint16_t tid = map_a[ROM_WP_PLATE_ROWS * 20 + tx] & 0x3FFu;
+        int px = 0; for (int k = 0; k < 32; k++) px |= tiles_a[(uint32_t)tid * 32u + k];
+        row3 += px != 0;
+      }
+      for (int k = 0; k < 32; k++) lit0 |= tiles_a[k];
+      chk(name, "plate rows: 48 cells in columns 2..17, none beside them, row 3 full", plate == 48 && side == 0 && row3 == 20);
+      chk(name, "tile 0 is blank", lit0 == 0);
+      chk(name, "box entry: plate rows become entry 0, row 3 kept",
+          rom_wallpaper_box_entry(0x1234, 0) == 0 && rom_wallpaper_box_entry(0x1234, 2) == 0 &&
+          rom_wallpaper_box_entry(0x1234, 3) == 0x1234);
+    }
     chk(name, tag, bad_expand == 0);
 
     /* BACKLOG #294: the composed wallpaper (backdrop + overlay) */

@@ -92,6 +92,10 @@ pin("a registration forgets the banks", lambda t: t.replace("  rom_gbsprite_forg
 pin("forget clears the memo", lambda t: t.replace("{ s_bank_memo.id_hash = 0; }", "{ }"),
     lambda t: "void rom_gbsprite_forget_banks(void) { s_bank_memo.id_hash = 0; }" in t, SPR)
 
+# step 1: the ROM wallpaper draws no title plate (map rows 0..2 become backdrop).
+pin("no title plate under the strip", lambda t: t.replace("  e = rom_wallpaper_box_entry(e, ty);", ""),
+    lambda t: "e = rom_wallpaper_box_entry(e, ty);" in body(t, "static bool wp_rom_cell(").split("rom_wallpaper_cell_key(", 1)[0], BOX)
+
 if fails:
     print("FAIL host_b567_f1b_sites_test:")
     for f in fails:

@@ -202,6 +202,12 @@ int rom_wallpaper_expand_cell(const uint8_t* tiles, uint32_t tiles_bytes, uint16
                               int tx, int ty, const RomWpBase* bs,
                               const uint16_t pal[ROM_WP_PAL_BANKS][16], uint16_t out[64]);
 
+/* B567 f1b step 1: map rows 0..2 of every wallpaper (all five games, checked by host_romwallpaper_test) hold only the
+ * game's own title plate (columns 2-17; the rest is the blank tile 0). PokeDNA draws its own name strip there and the
+ * plate's lower edge showed under it, so the box draws those rows as backdrop only: entry 0, the blank tile. */
+#define ROM_WP_PLATE_ROWS 3
+static inline uint16_t rom_wallpaper_box_entry(uint16_t e, int ty) { return ty < ROM_WP_PLATE_ROWS ? (uint16_t)0u : e; }
+
 /* A cache key for rom_wallpaper_expand_cell's output: equal keys <=> equal pixels. The entry
  * alone is no longer enough -- the backdrop under it depends on (tx%cols, ty%rows). Never
  * negative (fits pdna_box.c's int32_t last_key with -1 = "nothing staged"). */

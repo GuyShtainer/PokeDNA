@@ -941,6 +941,7 @@ static bool wp_rom_cell(const uint8_t* tiles, uint32_t tiles_bytes, const RomWpB
    * s_wp_tile holding whatever an unrelated earlier caller left in it. */
   /* #294: the pixels now depend on the backdrop under the cell too (tx%cols, ty%rows), so the
    * skip key is entry + base phase (rom_wallpaper_cell_key), not the entry alone. */
+  e = rom_wallpaper_box_entry(e, ty);              /* B567 f1b: no title plate under our strip */
   int32_t key = (int32_t)rom_wallpaper_cell_key(bs, e, tx, ty);
   if (last_key && key == *last_key) return true;     /* already staged */
   if (!rom_wallpaper_expand_cell(tiles, tiles_bytes, e, tx, ty, bs, pal, s_wp_tile))
