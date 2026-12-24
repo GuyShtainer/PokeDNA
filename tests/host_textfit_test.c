@@ -1792,6 +1792,8 @@ int main(void) {
   PF(PDNA_UNDO_OUTSIDE,             80, 158);
   PF(PDNA_CARRY_L1,                 28, 184);   /* B567 f7: msg_wait, undo while an item is carried */
   PF(PDNA_CARRY_L2,                 28, 184);
+  PF(PDNA_CARRY_CLOSE_T,            28, 184);
+  PF(PDNA_CARRY_CLOSE_L1,           28, 184);
   /* P470-STRETCH B474: the history-could-not-start toast, Box footer budget */
   PF(PDNA_HIST_FAILED,              80, 158);
 

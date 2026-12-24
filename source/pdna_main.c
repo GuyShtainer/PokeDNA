@@ -11626,7 +11626,8 @@ static void app_discard_staged(void) {
   if (ok) jrnapp_after_discard(&g_rec);                 /* #234: the thrown-away steps stay in the history, marked discarded */
 }
 
-static void flush_on_exit(void) {
+static bool flush_on_exit(void) {                        /* false = stay in the save */
+  if (g_item_held && !app_confirm(PDNA_CARRY_CLOSE_T, PDNA_CARRY_CLOSE_L1)) return false;   /* B567 f7: the taken item is only in g_item_clip */
   app_journal_rest();                                    /* #234: the exit is a rest point: pending records first */
   if (!imgf_exit_prompt(&g_img)) {
     /* BACKLOG #150 S150-8 decision 9: the PC was already saved. #377: a FAILED promotion is logged, not ignored. */
@@ -11637,7 +11638,7 @@ static void flush_on_exit(void) {
     if (kept) {
       app_flushfail_msg(kept);
     }
-    return;
+    return true;
   }
   if (app_confirm("Save changes?", imgf_exit_line(&g_img))) {
     /* GATE the Bank-source deletion on the PC write SUCCEEDING. app_commit_pc() can fail (EZ
@@ -11666,6 +11667,7 @@ static void flush_on_exit(void) {
     const int left = pdna_bank_flush_deletions();        /* ...but not those a landed save still owes */
     if (left) app_bankcopy_msg(left);                    /* it failed again: say the Bank keeps a copy */
   }
+  return true;
 }
 
 /* Re-sync the shared SaveBlock1/2 working buffers from the (committed) in-RAM save
@@ -14252,7 +14254,7 @@ static void view_save(const char* path) {
      * the next Bank screen -- which is also pdna_box -- would claim the save-open
      * paint that never happened. */
     s_crumb_shown_armed = false;
-    if (r == 0) { flush_on_exit(); app_journal_rest(); cfg_save(); return; }  /* B / SAVE tab -> file browser (one prompt for all deferred moves; persist last PC box) */
+    if (r == 0) { if (!flush_on_exit()) continue; app_journal_rest(); cfg_save(); return; }  /* B / SAVE tab -> file browser (one prompt for all deferred moves; persist last PC box) */
     if (r == 4) {                                /* up past the PC tabs -> Bank (cursor from below) */
       rmbl_fire(RCUE_ROOM);
       app_box_start_set(2);                       /* bank opens at the bottom row (unless carrying) */
