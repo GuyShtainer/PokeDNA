@@ -6,8 +6,9 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 
 **If you use undo in v3.0.0 to v3.2.0, update.** One press of undo after moving a Pokémon could lose it; see *Fixed*.
 
-**Hardware status: no new cartridge sign-off since v3.0.0.** Everything below is emulator-tested, not tested on a
-cartridge. **Back up your `.sav` first.**
+**Hardware status: no new cartridge sign-off since v3.0.0.** Tested in an emulator and by tests on the computer, not on a
+cartridge; the Secret Base editor was not run on a Sapphire save, and mixing records after it was not tried. **Back up your
+`.sav` first.**
 
 ### Fixed: Pokémon and items that could be lost or doubled
 - **Undo takes back a whole move.** In v3.0.0 to v3.2.0, one press of undo after moving a Pokémon to the party, to the Day Care
@@ -26,7 +27,7 @@ cartridge. **Back up your `.sav` first.**
 - **Secret Base editor** (Ruby, Sapphire, Emerald):
   - add a Pokémon to a base's team (one from your party, one you copied, or a new one) or remove one, in your own base
     and in friends' bases;
-  - keep a friend's base, so that mixing records does not push it out;
+  - keep a friend's base: sets the game's own mark that should stop mixing records from pushing it out (not tried);
   - pick up, move, put away and add decorations on the map, with the game's own rules for where each one fits
     (needs your ROM on the card);
   - move your own base to another entrance, also from the map.

@@ -73,7 +73,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
 - the Gen 3 → Game Boy transfer end to end (Game Boy → Gen 3 has run once);
 - the undo/redo history, undo mode, the journal on the card and the power-cut recovery offer;
-- a Secret Base changed with PokeDNA, and mixing records after it;
+- a Secret Base changed with PokeDNA, and mixing records after it (neither mixing records nor the Secret Base editor on a
+  Sapphire save was run in the emulator);
 - taking and giving items in the Bank with real card writes;
 - the Bank's and the ledger's self-healing after a card pull mid-write;
 - committing a 64 KiB Gen-3 save, and the damaged-save detection that came with it;
