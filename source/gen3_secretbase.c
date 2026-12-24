@@ -146,6 +146,24 @@ void sb_clear(uint8_t* sb1, uint32_t base_off, int slot) {
   if (slot == 0) wr16(r + O_RECV, recv);
 }
 
+/* VAR 0x4026, the region section of the own entrance's map: SB1+0x13E8 (Emerald) / +0x138C (RS).
+ * (RS's VAR_CUR_RS is also 0x13E8: a different variable.) */
+#define VAR_OWN_SEC_EM 0x13E8u
+#define VAR_OWN_SEC_RS 0x138Cu
+
+bool sb_move_own(uint8_t* sb1, uint32_t base_off, uint8_t id, uint8_t mapsec) {
+  if (!sb1 || sb_slot_empty(sb1, base_off, 0) || id == 0 || sbmap_interior(id) < 0) return false;
+  for (int i = 0; i < SB_COUNT; i++)
+    if (rec_of(sb1, base_off, i)[O_ID] == id) return false;
+  uint8_t* r = rec_at(sb1, base_off, 0);
+  const bool same_room = sbmap_interior(r[O_ID]) == sbmap_interior(id);
+  r[O_ID] = id;
+  if (!same_room) memset(r + O_DECOR, 0, 2 * SB_DECOR);     /* ids, then positions */
+  const bool em = base_off == gen3_secret_base_offset(G3_VER_EMERALD);
+  wr16(sb1 + (em ? VAR_OWN_SEC_EM : VAR_OWN_SEC_RS), mapsec);
+  return true;
+}
+
 int sb_fix_names(uint8_t* sb1, uint32_t base_off) {
   static const uint8_t zero[O_NAME_LEN] = { 0 };
   int n = 0;

@@ -99,7 +99,7 @@ typedef struct {
   bool have;
 } Corpus;
 
-static Corpus em, rs;
+static Corpus em, rs, sap;
 
 static void load(Corpus* c, const char* path, Gen3Version v, PkGame g) {
   static uint8_t save[G3_SAVE_FILE_SIZE];
@@ -365,6 +365,61 @@ static void row8_own_not_counted(void) {
   CHECK(sb_set_registered(a, em.off, 11, true) == SB_REG_FULL, "the eleventh is refused");
 }
 
+/* Row 9 (B566 plan row 21): moving the own base writes its id, var 0x4026 and, for another room
+ * only, the decoration bytes. The changed offsets are listed and compared one by one. */
+#define VAR_OWN_SEC_EM 0x13E8u
+#define VAR_OWN_SEC_RS 0x138Cu
+
+static int changed(const uint8_t* a, const uint8_t* b, uint32_t* at, int max) {
+  int n = 0;
+  for (uint32_t i = 0; i < G3_SAVEBLOCK1_BYTES; i++)
+    if (a[i] != b[i]) { if (n < max) at[n] = i; n++; }
+  return n;
+}
+
+static void row9_move(const Corpus* c, uint8_t id, uint8_t mapsec, bool same_room, uint8_t old_sec) {
+  static uint8_t a[G3_SAVEBLOCK1_BYTES];
+  memcpy(a, c->sb1, sizeof a);
+  const uint32_t var = c->g == PK_EMERALD ? VAR_OWN_SEC_EM : VAR_OWN_SEC_RS;
+  CHECK(r16(a + var) == old_sec, "var 0x4026 holds %u, not the old door's section %u", r16(a + var), old_sec);
+  CHECK(sb_move_own(a, c->off, id, mapsec), "move to %u refused", id);
+
+  uint32_t want[64], got[64];
+  int nw = 0, decor = 0;
+  if (var < c->off) want[nw++] = var;          /* ascending order: the var lies below the records */
+  want[nw++] = c->off;
+  for (uint32_t i = 0x12; i < 0x32; i++)
+    if (c->sb1[c->off + i]) { decor++; if (!same_room) want[nw++] = c->off + i; }
+  CHECK(decor > 0, "the corpus base holds no decoration: the row would prove nothing");
+  const int ng = changed(c->sb1, a, got, 64);
+  CHECK(ng == nw, "%d bytes changed, %d listed (id %u)", ng, nw, id);
+  for (int i = 0; i < nw && i < ng; i++)
+    CHECK(got[i] == want[i], "changed byte %d is 0x%X, listed 0x%X", i, (unsigned)got[i], (unsigned)want[i]);
+  CHECK(a[c->off] == id && r16(a + var) == mapsec, "id %u var %u", a[c->off], r16(a + var));
+}
+
+static void row9_refused(const Corpus* c, uint8_t id, const char* why) {
+  static uint8_t a[G3_SAVEBLOCK1_BYTES];
+  memcpy(a, c->sb1, sizeof a);
+  CHECK(!sb_move_own(a, c->off, id, 26), "%s: accepted", why);
+  CHECK(same(a, c->sb1), "%s: bytes changed", why);
+}
+
+static void row9_all(void) {
+  row9_move(&em, 164, 26, false, 34);          /* room 25.17 -> 25.4 */
+  row9_move(&em, 222, 35, true, 34);           /* the same room, 25.17 */
+  row9_move(&rs, 164, 26, false, 36);          /* RS offsets */
+  CHECK(sap.have, "no corpus Sapphire.sav");
+  if (sap.have) {
+    CHECK(sb_slot_empty(sap.sb1, sap.off, 0), "Sapphire has a base now");
+    row9_refused(&sap, 164, "no own base");
+  }
+  row9_refused(&em, 12, "id taken by slot 1");
+  row9_refused(&em, 221, "the own id again");
+  row9_refused(&em, 0, "id 0");
+  row9_refused(&em, 250, "no such room");
+}
+
 int main(int argc, char** argv) {
   parse_and_write();
   for (int i = 1; i < argc; i++) {
@@ -372,6 +427,7 @@ int main(int argc, char** argv) {
     n = n ? n + 1 : argv[i];
     if (strcmp(n, "Emerald.sav") == 0) load(&em, argv[i], G3_VER_EMERALD, PK_EMERALD);
     if (strcmp(n, "Ruby.sav") == 0) load(&rs, argv[i], G3_VER_RS, PK_RS);
+    if (strcmp(n, "Sapphire.sav") == 0) load(&sap, argv[i], G3_VER_RS, PK_RS);
   }
   if (!em.have || !rs.have) {
     printf("SKIP (no corpus Emerald.sav + Ruby.sav: only the synthetic part ran)\n");
@@ -388,7 +444,8 @@ int main(int argc, char** argv) {
   row7_entrances(&em);
   row7_entrances(&rs);
   row8_own_not_counted();
+  row9_all();
   if (fails) { printf("%d FAILED\n", fails); return 1; }
-  printf("host_secretbase_test: OK (parse, write-back, rows 1-8 on Emerald + Ruby)\n");
+  printf("host_secretbase_test: OK (parse, write-back, rows 1-9 on Emerald + Ruby + Sapphire)\n");
   return 0;
 }

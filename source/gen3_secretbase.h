@@ -83,6 +83,14 @@ int  sb_set_registered(uint8_t* sb1, uint32_t base_off, int slot, bool on);
  * its times-received count. The caller commits SB1. */
 void sb_clear(uint8_t* sb1, uint32_t base_off, int slot);
 
+/* Move your own base (slot 0) to the entrance `id`, whose map has region section `mapsec`.
+ * Writes record 0's id, game variable 0x4026 (that section) and, unless both entrances open
+ * the same room, zeroes the 32 decoration bytes (they are back in the bag). Nothing else.
+ * False, with no byte changed, when slot 0 is empty, the id is 0 or opens no room, or any
+ * record already has that id. The caller arms the landing (sb_landing, SB_GONE, BEFORE
+ * this call) and commits SB1. */
+bool sb_move_own(uint8_t* sb1, uint32_t base_off, uint8_t id, uint8_t mapsec);
+
 /* Repair what PokeDNA 3.2.0 left after a Clear: every record with id 0 and a name of
  * seven 0x00 gets 0xFF. Returns how many records were repaired. */
 int  sb_fix_names(uint8_t* sb1, uint32_t base_off);
