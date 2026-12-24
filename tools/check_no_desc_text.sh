@@ -135,7 +135,8 @@ fi
 # 2026-12-23 B566 S1 (Secret Base add/remove/keep, landing warp and their menus; code and short labels only, no art): artless 1,215,396 B + 2,048: 1213588 -> 1217444.
 # 2026-12-23 join B567 h1 + B566 S1 + S2a (undo cure, Secret Base team editor, decoration placement rules and their number tables; code only, no art): joined artless 1,218,908 B + 2,048: 1217444 -> 1220956.
 # 2026-12-23 B566 S2b (placing Secret Base decorations on the map: pick up, move, put away, add, picker; code and short words only, no art): artless 1,223,448 B (from 1,218,908, +4,540), image + 2,048: 1220956 -> 1225496. The joint merge recomputes it.
-MAX_GBA_BYTES=1225496
+# 2026-12-24 join of B567 F1, F2, F4, F3 and B566 S2b (screen fixes, decoration placing; code and short labels only, no art): joined artless 1,235,756 B + 2,048: 1225496 -> 1237804.
+MAX_GBA_BYTES=1237804
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
