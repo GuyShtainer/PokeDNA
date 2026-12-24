@@ -3725,7 +3725,7 @@ static const char* const WP_GROUP[5] = { "Scenery 1", "Scenery 2", "Scenery 3", 
  * Returns the picked group index or -1 on B. */
 static int wallpaper_group_menu(int ngroups, int gsel) {
   for (;;) {
-    const int mx = 60, my = 46, mw = 120, mh = 18 + ngroups * 14 + 11;
+    const int mx = 60, my = 46, mw = 120, mh = 18 + ngroups * 14 + 13;
     ui_panel(mx, my, mw, mh, UI_PANEL, UI_BORDER);
     ui_text(mx + 6, my + 4, UI_TITLE, "WALLPAPER");
     ui_hline(mx + 2, my + 15, mw - 4, UI_BORDER);
@@ -3734,7 +3734,7 @@ static int wallpaper_group_menu(int ngroups, int gsel) {
       if (s) ui_panel(mx + 2, y - 1, mw - 4, 13, UI_SEL, UI_TITLE);
       ui_text(mx + 10, y, s ? UI_SELTEXT : UI_TEXT, WP_GROUP[i]);
     }
-    ui_text(mx + 6, my + mh - 9, UI_DIM, "A pick B back");
+    ui_text(mx + 6, my + mh - 11, UI_DIM, "A pick B back");
     u16 k; do { s_vsync(); k = key_hit(KEY_UP | KEY_DOWN | KEY_A | KEY_B); } while (!k);
     if (k & KEY_B)         { snd_back(); return -1; }
     else if (k & KEY_UP)   { snd_move(); gsel = (gsel > 0) ? gsel - 1 : ngroups - 1; }
@@ -3921,7 +3921,7 @@ static void box_options_menu(BoxSource* src, int box) {
   action[n++] = 1; action[n++] = 2; action[n++] = 3; action[n++] = 4;
   int sel = 0;
   for (;;) {
-    const int mx = 50, my = 42, mw = 140, mh = 18 + n * 14 + 11;
+    const int mx = 50, my = 42, mw = 140, mh = 18 + n * 14 + 13;
     ui_panel(mx, my, mw, mh, UI_PANEL, UI_BORDER);
     ui_text(mx + 6, my + 4, UI_TITLE, "BOX");
     ui_hline(mx + 2, my + 15, mw - 4, UI_BORDER);
@@ -3930,7 +3930,7 @@ static void box_options_menu(BoxSource* src, int box) {
       if (s) ui_panel(mx + 2, y - 1, mw - 4, 13, UI_SEL, UI_TITLE);
       ui_text(mx + 10, y, s ? UI_SELTEXT : UI_TEXT, OPT[action[i]]);
     }
-    ui_text(mx + 6, my + mh - 9, UI_DIM, "A pick B back");
+    ui_text(mx + 6, my + mh - 11, UI_DIM, "A pick B back");
     u16 k; do { s_vsync(); k = key_hit(KEY_UP | KEY_DOWN | KEY_A | KEY_B); } while (!k);
     if (k & KEY_B) { snd_back(); return; }
     else if (k & KEY_UP)   { snd_move(); sel = (sel > 0) ? sel - 1 : n - 1; }
@@ -4216,6 +4216,7 @@ static void pcp_glove(int sel, int rows) {
     gx = x0 + PDNA_PCP_ICON_DX + 3;                    /* icon_x + 3  */
     gy = y0 + PDNA_PCP_ICON_DY - 12;                   /* icon_y - 12 */
   }
+  if (gy < 0 && !boxoam_icons_available()) gx = PDNA_PCP_COL_X1 - BOXOAM_GLOVE_TIP_X;   /* f8-6: right of a name chip */
   if (gy < 0) gy = 0;                                  /* B567 f1-11: the top slot's glove is not cut off */
   boxoam_panel_glove(gx, gy, s_holding ? BOXOAM_HAND_CARRY : cursor_look());
   if (!s_holding) return;

@@ -8269,7 +8269,7 @@ static void pdna_pokeblock(void) {
          * The count goes on the wall just under the box, where there is nothing. */
         ui_ptext(PB_TITLE_X + 4, PB_TITLE_Y + 4, UI_PANEL, "POKEBLOCKS");
         char ct[12]; siprintf(ct, "%d/40", have);
-        ui_ptext(PB_TITLE_X + 4, PB_TITLE_Y + 20, UI_TEXT, ct);
+        ui_ptext(PB_TITLE_X + 4, PB_TITLE_Y + 20, UI_PANEL, ct);
       } else {
         ui_text(4, 2, UI_TITLE, ti);
         ui_hline(0, 13, UI_SCR_W, UI_BORDER);
@@ -8325,7 +8325,7 @@ static void pdna_pokeblock(void) {
         }
         if (occ2) { char fv[6]; siprintf(fv, "%u", (unsigned)sb.feel);
                     ui_ptext_right(102, 137, 0x0000, fv); }
-        ui_fill_rect(2, PDNA_FOOT_Y_F3 - 1, ui_ptext_w(PDNA_FOOT_PBCASE) + 4, 9, UI_PANEL);   /* B567-F3 f3-4: off the frame art */
+        ui_fill_rect(2, PDNA_FOOT_Y_F3, ui_ptext_w(PDNA_FOOT_PBCASE) + 4, 8, UI_PANEL);   /* B567-F3 f3-4: off the frame art; f8-2: below the Sweet value */
         ui_ptext(4, PDNA_FOOT_Y_F3, UI_TEXT, PDNA_FOOT_PBCASE);
       }
       else        ui_ptext(4, PDNA_FOOT_Y_F3, UI_DIM, PDNA_FOOT_PBCASE);
@@ -8415,20 +8415,20 @@ static bool grant_key_item(uint16_t item) {              /* add to the Key Items
   return false;                                          /* pocket full (very unlikely) */
 }
 
-/* One ticket row. 18px pitch, 17px panel/wipe -- matches the panel exactly, no
+/* One ticket row. 22px pitch, 21px panel/wipe -- matches the panel exactly, no
  * D8-class pitch-vs-ink mismatch. `on` (ticket_granted) is read live -- safe because
  * every path that can change it (KEY_A below) always runs app_confirm() first (which
  * ui_clear()s regardless of accept/decline), so a pure cursor move can never see a
  * stale `on` here. */
 static void ev_row_paint(const EventTicket* T, int i, bool sel) {
-  int y = 20 + i * 18;
-  ui_fill_rect(0, y - 1, UI_SCR_W, 17, UI_BG);
-  if (sel) ui_panel(2, y - 1, 236, 17, UI_SEL, UI_TITLE);
+  int y = 20 + i * 22;                                   /* B567 f8-3: the frame clears both lines */
+  ui_fill_rect(0, y - 2, UI_SCR_W, 21, UI_BG);
+  if (sel) ui_panel(2, y - 2, 236, 21, UI_SEL, UI_TITLE);
   bool on = ticket_granted(&T[i]);
   ui_text(8, y, sel ? UI_SELTEXT : UI_TEXT, T[i].name);
   ui_text(150, y, on ? UI_OK : UI_DIM, on ? "READY" : "-");
   char sub[40]; siprintf(sub, "-> %s", T[i].mon);
-  ui_text(12, y + 8, sel ? UI_SELTEXT : UI_DIM, sub);
+  ui_text(12, y + 9, sel ? UI_SELTEXT : UI_DIM, sub);
 }
 
 /* Fixed-size list (n <= 4, every ticket fits on screen -- no scrolling window), so a

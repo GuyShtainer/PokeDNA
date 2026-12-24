@@ -2639,7 +2639,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         tte_set_pos(4, 132); tte_write(l);
         tte_set_pos(4, 141); tte_write(se->occupied ? "START enter" : base_move_can() ? PDNA_SBM_HUD : "no base here");
         tte_set_pos(4, 150); tte_write(v->carrying ? "A drop  B cancel carry"
-                                                   : "A grab  L/R zoom  SEL  B");
+                                                   : "A grab L/R zoom SEL go B back");
         v->hud_dirty = false;
         goto hud_done;
       }
@@ -2690,7 +2690,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         tte_set_pos(4, 141); tte_write(l);
       }
       tte_set_pos(4, 150); tte_write(v->carrying ? "A drop  B cancel carry"
-                                                 : drec ? PDNA_SBD_FOOT : "A grab  L/R zoom  SEL jump  B");
+                                                 : drec ? PDNA_SBD_FOOT : "A grab L/R zoom SEL go B back");
       v->hud_dirty = false;
     }
 hud_done:

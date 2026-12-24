@@ -137,9 +137,10 @@ def ordered(text: str, *needles: str) -> bool:
 def pin_step_names(s: str) -> bool:
     ok = ordered(fn(s, "app_release"), 'app_step_begin("Release");', "commit()", "app_step_end();")
     ok = ok and ordered(fn(s, "app_commit_named"), "app_step_begin(name);", "commit()", "app_step_end();")
-    for n in ("Take item", "Change item"):
-        ok = ok and f'app_commit_named("{n}", commit)' in s
-    ok = ok and 'app_commit_named(dst_old ? "Swap item" : "Give item", commit)' in s   # f7: the run's two give names
+    ok = ok and 'app_commit_named("Change item", commit)' in s
+    ok = ok and "*ok = app_commit_named(name, commit);" in fn(s, "app_item_commit")    # f8: take and give share one writer
+    ok = ok and 'app_item_commit(rec, out, is_party, is_bank, "Take item", commit, &ok)' in s
+    ok = ok and 'app_item_commit(rec, out, is_party, is_bank, dst_old ? "Swap item" : "Give item", commit, &ok)' in s   # f7: the run's two give names
     ok = ok and s.count('app_step_begin("Paste");') == 2
     ok = ok and len(re.findall(r'app_step_begin\("(?:Paste|Duplicate)"\);\n[^\n]*app_commit_with_dex\([^\n]*\n\s*app_step_end\(\);', s)) == 3
     return ok

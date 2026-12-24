@@ -1676,12 +1676,13 @@ static void hand_xy(int cur, int* hx, int* hy) {
  * label's mid height, so no opaque glove pixel lands on the label text (the tip is the
  * leftmost glove column; the cuff and the rest of the hand extend right and up, and the
  * top is clipped by the screen edge). title_row 1 = banner, >= 2 = a tab label; label_w is
- * the printed width, centred on label_cx. B567 f1-10: all 32 px stay on the screen, and on
- * the banner clear of the right arrow; with no room there the hand goes under the label's end. */
+ * the printed width, centred on label_cx. B567 f1-10: all 32 px stay on the screen; with no room
+ * there the hand goes under the label's end. The banner always takes that place (B567 f8-1): right
+ * of a short box title the hand covered the SAVE tab above it. */
 static void tab_glove_xy(int label_cx, int label_w, int title_row, int* hx, int* hy) {
   int right = label_cx + label_w / 2;
-  int mid = (title_row == 1) ? 20 : 6;          /* banner rows 13..26; tab label rows 2..9 */
-  int limit = (title_row == 1) ? WP_X + WP_W - 11 : 240;   /* the banner's right arrow / the screen */
+  int mid = 6;                                  /* tab label rows 2..9 */
+  int limit = (title_row == 1) ? 0 : 240;       /* the banner has no room beside its label */
   *hx = right + 2 - BOXOAM_GLOVE_TIP_X;
   *hy = mid - BOXOAM_GLOVE_TIP_Y;
   if (title_row >= 2 && *hy < 0) *hy = 0;       /* B567 f1b-c: a top tab's hand was cut by 13 rows */
