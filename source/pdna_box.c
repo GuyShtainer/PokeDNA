@@ -5164,7 +5164,7 @@ static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bo
     /* #339: a second press only helps while the journal can still step. A write fault that stopped it (app_undo_stopped, or the
      * recorder off/stopped via app_undo_live, or in the gap state) makes every later press "History is off" -- so the line must not promise one. */
     const bool retry = (app_undo_live() || app_undo_gap()) && !app_undo_stopped();
-    chord_refuse("HALF A SWAP", "Only half of the swap moved.", retry ? "Press again, or check the card." : "History is off: check the card.");
+    chord_refuse("HALF A SWAP", "Only half of it moved.", retry ? "Press again, or check the card." : "History is off: check the card.");
     *need_full = true; s_oam_reload = true;
     return BCA_CHANGED;                                      /* the image DID change, but it is a CONSISTENT half state (not a TORN: no latch): the caller re-fetches */
   } else if (rc == AUR_ITEM) {

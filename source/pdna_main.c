@@ -5236,15 +5236,29 @@ static __attribute__((noinline)) bool app_commit_named(const char* name, AppComm
 /* Held-item move (take/give). TAKE stashes this mon's item and clears it; GIVE
  * puts the stashed item on a mon, swapping in that mon's old item so nothing is
  * ever lost (the stash empties when the swapped-out item is none). */
+/* Writes the new record and commits it. true = the caller may change the hand. A Bank write that failed is put back and said
+ * (box_save itself only logs): with the hand changed, leaving the box unsaved would double a taken item or lose a given one.
+ * A save-side failure stays staged, said by the save itself, and undo reaches it. The bytes trade places with `out`: no
+ * second buffer on the stack. */
+static __attribute__((noinline)) bool app_item_commit(uint8_t* rec, uint8_t* out, bool is_party, bool is_bank, const char* name, AppCommitFn commit, bool* ok) {
+  for (int i = 0; i < (is_party ? 100 : 80); i++) { const uint8_t t = rec[i]; rec[i] = out[i]; out[i] = t; }
+  if (is_bank) pdna_bank_next_commit_reverts();
+  *ok = app_commit_named(name, commit);
+  if (*ok || !is_bank) return true;
+  memcpy(rec, out, 80);
+  snd_error();
+  msg_wait(PDNA_CARRY_FAIL_T, UI_WARN, PDNA_CARRY_FAIL_L1, PDNA_CARRY_FAIL_L2);
+  return false;
+}
 static bool app_take_item(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit) {
   EditMon e; gen3_edit_load(rec, is_party, &e);
   PkMon cur; em_preview(&e, &cur);
   if (!cur.heldItem) return false;
-  g_item_clip = cur.heldItem; g_item_held = is_bank ? 2 : 1;
   em_set_item(&e, 0);
   uint8_t out[100]; gen3_edit_commit(&e, out);
-  memcpy(rec, out, is_party ? 100 : 80);
-  return app_commit_named("Take item", commit);
+  bool ok;
+  if (app_item_commit(rec, out, is_party, is_bank, "Take item", commit, &ok)) { g_item_clip = cur.heldItem; g_item_held = is_bank ? 2 : 1; }
+  return ok;
 }
 static bool app_give_item(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit) {
   if (!g_item_held) return false;
@@ -5258,9 +5272,11 @@ static bool app_give_item(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn
   uint16_t dst_old = cur.heldItem;
   em_set_item(&e, g_item_clip);
   uint8_t out[100]; gen3_edit_commit(&e, out);
-  memcpy(rec, out, is_party ? 100 : 80);
-  g_item_clip = dst_old; if (!dst_old) g_item_held = 0;   /* swap: keep dst's old item to re-home */
-  return app_commit_named(dst_old ? "Swap item" : "Give item", commit);   /* B567 f7: jrn_app.c takes "Take item" .. "Give item" as one undo */
+  bool ok;   /* B567 f7: jrn_app.c takes "Take item" .. "Give item" as one undo */
+  if (app_item_commit(rec, out, is_party, is_bank, dst_old ? "Swap item" : "Give item", commit, &ok)) {
+    g_item_clip = dst_old; if (!dst_old) g_item_held = 0;   /* swap: keep dst's old item to re-home */
+  }
+  return ok;
 }
 
 /* Gen-3-PC-style action menu on A. Omega: a navigable overlay of SUMMARY / ITEM /
@@ -11848,8 +11864,8 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
 static void __attribute__((noinline)) app_journal_cutoff_note(void) {
   if (!jrnapp_cutoff()) return;
   jrnapp_decline();
-  log_line("journal: a swap's first half had no partner on the card: nothing to re-apply");
-  msg_wait("LAST MOVE CUT OFF", UI_WARN, "A swap was cut off half way.", "Nothing to re-apply.");
+  log_line("journal: a move's first half had no partner on the card: nothing to re-apply");
+  msg_wait("LAST MOVE CUT OFF", UI_WARN, "A move was cut off half way.", "Nothing to re-apply.");
 }
 
 /* 4250: the history belongs to another file (a copy, or a save renamed on a PC): the offer was withheld; say so in the log. */

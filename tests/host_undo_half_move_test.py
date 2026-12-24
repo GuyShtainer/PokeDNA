@@ -19,7 +19,7 @@ FUNCTIONS = [
     "app_journal_cross", "app_stage_sections", "app_step_begin", "app_step_end", "app_step_name", "app_mark_pc_dirty",
     "app_stage_sb1", "app_xfer_pending_set", "app_dex_register_rec", "app_register_dex_deferred", "app_bank_defer_delete",
     "reload_saveblocks", "app_journal_rederive", "aur_from_rc", "app_undo_redo", "app_history_jump",
-    "app_commit_named", "app_take_item", "app_give_item",
+    "app_commit_named", "app_item_commit", "app_take_item", "app_give_item",
     "app_commit_with_dex", "app_commit_dex_step", "app_hatch", "dc_layout", "dc_first_free",
     "dc_clear_slot_aux", "dc_clear_egg", "box_to_party", "party_to_box", "g3_party_rec_has_mail", "box_free_slot",
     "app_inject_to_game_deferred", "party_place_held", "app_bank_togame_native", "app_to_daycare", "app_party_n",
@@ -41,7 +41,8 @@ def main():
     gb = (ROOT / "source" / "pdna_gen12.c").read_text(errors="replace")
     # The box's item cursor writes only through item_put with these names; a Game Boy save's Bank visit asks about the hand.
     pins = [(box, r'item_put\(src, recs, cur, 0, "Take item"\)', 1), (box, r'item_put\([^;]*old \? "Swap item" : "Give item"\)', 1),
-            (box, r'item_put\(src, recs, home, [^;]*"Give item"\)', 1), (gb, r"while \(g_ed && !app_item_close_ok\(\)\)", 1)]
+            (box, r'item_put\(src, recs, home, [^;]*"Give item"\)', 1), (gb, r"while \(g_ed && !app_item_close_ok\(\)\)", 1),
+            (src, r"return app_take_item\(rec, is_party, is_bank, commit\);", 1), (src, r"return app_give_item\(rec, is_party, is_bank, commit\);", 1)]
     for rx, n in [(p[1], p[2]) for p in pins if len(re.findall(p[1], p[0])) != p[2]]:
         print("FAIL pin %s: want %d" % (rx, n))
         return 1

@@ -45,6 +45,9 @@ typedef unsigned short u16;
 #define PDNA_CARRY_SAVE_L1 ""
 #define PDNA_CARRY_BANK_L1 ""
 #define PDNA_CARRY_SIDE_L2 ""
+#define PDNA_CARRY_FAIL_T "NOT SAVED"
+#define PDNA_CARRY_FAIL_L1 ""
+#define PDNA_CARRY_FAIL_L2 ""
 #define PDNA_GBEDIT_PICKPARTY_TITLE ""
 #define PDNA_XFER_PARTYFULL_TITLE ""
 #define PDNA_XFER_PARTYFULL_L1 ""
@@ -73,7 +76,7 @@ static BankDownResult bank_down_dispatch(BoxSource* s, int db, int ds, const uin
   memcpy(out, donor, 80); if (ledger) app_xfer_pending_set(1, 0, 0); return BANK_DOWN_CONVERTED;
 }
 static void box_to_party(const uint8_t* box80, uint8_t out100[100]);
-typedef bool (*AppCommitFn)(void);
+typedef bool (*AppCommitFn)(void); static int reverts; static void pdna_bank_next_commit_reverts(void) { reverts++; }
 static uint16_t g_item_clip; static uint8_t g_item_held;
 static void app_stage_sections(int lo, int hi, const uint8_t* block); static bool app_commit_all(void);
 static int box_free_slot(const uint8_t* pc, int box);
@@ -238,6 +241,39 @@ static void cursor_rows(int known) {
   item_seed(13, 25, known); item_put(&pc, mon_a(), 0, 0, "Take item"); item_put(&pc, mon_b(), 0, 13, "Swap item"); item_put(&pc, mon_a(), 0, 25, "Give item"); item_step(what, known, 13, 25, 25, 13); jrnapp_close(&g_rec);
 }
 
+/* B567 f8: a Bank write the card refused: the record and the hand are as before, and it is said. */
+static bool bank_fail(void) { return false; }
+static void bank_fail_rows(int known) {
+  const char* what = "Bank TAKE, the write fails"; uint8_t was[80];
+  item_seed(0, 0, known); memcpy(bank_mon, mon_b(), 80); set_item(bank_mon, 13); memcpy(was, bank_mon, 80); said = ""; reverts = 0;
+  OK(!app_take_item(bank_mon, false, true, bank_fail) && !strcmp(said, "NOT SAVED") && reverts == 1, "not refused with words");
+  OK(!memcmp(was, bank_mon, 80) && !g_item_held, "item %d, hand %d", item_of(bank_mon), g_item_held);
+  what = "Bank GIVE, the write fails";
+  OK(app_take_item(bank_mon, false, true, bank_commit) && g_item_held == 2, "the take did not land"); set_item(bank_mon, 25); memcpy(was, bank_mon, 80); said = "";
+  OK(!app_give_item(bank_mon, false, true, bank_fail) && !strcmp(said, "NOT SAVED"), "not refused with words");
+  OK(!memcmp(was, bank_mon, 80) && g_item_held == 2 && g_item_clip == 13, "item %d, hand %d of side %d", item_of(bank_mon), g_item_clip, g_item_held);
+  jrnapp_close(&g_rec);
+}
+/* B567 f8: the power goes with only the take on the card: the load never offers it (the item would be on no Pokemon). */
+static bool cut_commit(void) { app_stage_sections(5, 13, g_pc); return false; }   /* the step is staged; the .sav write never happens */
+static void reopen(void) {
+  (void)jrnapp_flush(); jrnapp_close(&g_rec); memcpy(g_save, card, sizeof card); g_item_held = 0; g_item_clip = 0; reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); imgf_clear(&g_img);
+  jrnapp_open(&g_rec, g_save, g_vinfo.slot, g_sb2, false, true, "/Emerald.sav");
+}
+static void cut_rows(int known) {
+  const char* what = "menu TAKE cut before the .sav write"; uint32_t av = 0; char nm[25] = ""; BoxSource pc = { 0, app_mark_pc_dirty };
+  item_seed(13, 0, known); app_take_item(mon_a(), false, false, cut_commit); reopen();
+  OK(jrnapp_offer(&av, nm) == 0 && jrnapp_cutoff() == 1, "offered %d, cut %d", (int)av, (int)jrnapp_cutoff()); ITEMS_ARE(13, 0, 0, "after the load"); jrnapp_close(&g_rec);
+  what = "item cursor pick, place, undo, power off in the box";
+  item_seed(13, 0, known); item_put(&pc, mon_a(), 0, 0, "Take item"); item_put(&pc, mon_b(), 0, 13, "Give item"); (void)app_undo_redo(-1, nm);
+  jrnapp_close(&g_rec); memcpy(g_save, card, sizeof card); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); imgf_clear(&g_img); jrnapp_open(&g_rec, g_save, g_vinfo.slot, g_sb2, false, true, "/Emerald.sav");
+  { uint32_t n = jrnapp_offer(&av, nm); if (n) { (void)jrnapp_reapply(); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); } }
+  OK(item_of(mon_a()) + item_of(mon_b()) == 13, "after the load A %d B %d", item_of(mon_a()), item_of(mon_b())); jrnapp_close(&g_rec);
+  what = "a whole take + give, not saved, power off";                 /* control: a whole run is still offered */
+  item_seed(13, 0, known); item_put(&pc, mon_a(), 0, 0, "Take item"); item_put(&pc, mon_b(), 0, 13, "Give item"); reopen();
+  OK(jrnapp_offer(&av, nm) == 2 && jrnapp_reapply() >= 0, "offered %d", (int)av); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); ITEMS_ARE(0, 13, 0, "re-applied"); jrnapp_close(&g_rec);
+}
+
 /* Hatch of a new and of a known species: ONE step called "Hatch", the dex bits with it. */
 static void hatch_row(int known) {
   const char* what = "Hatch"; char nm[25] = ""; int steps = 0, rc;
@@ -268,7 +304,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); bank_rows(known); cursor_rows(known); hatch_row(known);
+    item_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

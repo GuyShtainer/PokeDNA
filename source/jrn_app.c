@@ -689,7 +689,8 @@ void jrnapp_log_events(ImgRec* r) {
  * displaced mon sits only in the RAM hand until drop 2, a "Box move"/"Party add"): re-applying drop 1 alone deletes the displaced mon from the image. The step named
  * "Swap" (Gen-3, ANY shape: plain or a chain head -- mGBA found that an unprimed save's drop 1 is a chain, written straight to the card) IS the older half by
  * construction -- every pair/chain link below the newest carries it -- so a trailing run of them (the newest `av` re-appliable steps, walked back from the tip) has no
- * partner on the card and is cut. *cut = how many. Game Boy images never carry the name. */
+ * partner on the card and is cut. *cut = how many. Game Boy images never carry the name. B567 f8: a "Take item" / "Swap item" with no give after it is the same
+ * half: the item was in the RAM hand, so re-applying it alone would leave the item on no Pokemon. */
 static int ja_cut_tail(uint32_t av, uint32_t total, uint32_t* cut) {
   JrnRec w;
   uint32_t t = jrn_tip(&s_j), idx = total, n = 0;
@@ -706,7 +707,7 @@ static int ja_cut_tail(uint32_t av, uint32_t total, uint32_t* cut) {
     if (!t) return JRN_E_DIVERGED;
     rc = jrn_find(&s_j, t, &w);
     if (rc) return rc;
-    if (w.kind != JRN_KIND_STEP || strcmp(w.name, "Swap") != 0) break;   /* a CHAIN head counts too: a swap's drop 1 beyond one record (an unprimed save) is written straight to the card, so it is the usual lone half */
+    if (w.kind != JRN_KIND_STEP || (strcmp(w.name, "Swap") != 0 && strcmp(w.name, "Take item") != 0 && strcmp(w.name, "Swap item") != 0)) break;   /* a CHAIN head counts too: a swap's drop 1 beyond one record (an unprimed save) is written straight to the card, so it is the usual lone half */
     n++; t = w.parent;
   }
   *cut = n;
