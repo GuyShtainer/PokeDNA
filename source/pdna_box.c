@@ -5173,6 +5173,8 @@ static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bo
     chord_refuse("HALF A SWAP", "Only half of the swap moved.", retry ? "Press again, or check the card." : "History is off: check the card.");
     *need_full = true; s_oam_reload = true;
     return BCA_CHANGED;                                      /* the image DID change, but it is a CONSISTENT half state (not a TORN: no latch): the caller re-fetches */
+  } else if (rc == AUR_ITEM) {
+    chord_refuse(verb, PDNA_CARRY_L1, PDNA_CARRY_L2);
   } else if (rc == AUR_ARENA) {                              /* T5 */
     chord_refuse(verb, "The box data is on loan to", "another screen. Leave and retry.");
   } else if (rc == AUR_DIVERGED) {                           /* D5: the engine verified, the image no longer matches: never patch blind */

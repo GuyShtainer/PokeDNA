@@ -2228,6 +2228,10 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_HIST_FAILED      "History off: card error"   /* P470-STRETCH B474: 23 chars: the Box footer toast when edit history could not start this session (the journal prepare/open hit a card error) while editing is allowed: the edits still save, only undo is gone */
 #define PDNA_UNDO_OUTSIDE     "Save not in history."   /* P470-NOTICE: 20 chars: the toast / History line when the history cannot reach this save's state (an outside edit, or a step the journal could not record: it names the reachability, not who wrote) */
 #define PDNA_HIST_DISC        "discarded"
+/* B567 f7: undo, redo and a History jump refused while TAKE ITEM's item is carried (msg_wait, 28/184). */
+#define PDNA_CARRY_TITLE      "NOT NOW"
+#define PDNA_CARRY_L1         "You are carrying an item."
+#define PDNA_CARRY_L2         "GIVE ITEM to a Pokemon first."
 #define PDNA_HIST_DISC_FORK_WORST "- 999 discarded branches"
 #define PDNA_SET_ROW_CLEAR   "Clear backups (this save)"
 /* #234 slice 4: the undo journal's two rows. The size presets are the retention cap in 64 KiB segments (16 / 8 / 4); a

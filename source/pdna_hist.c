@@ -102,6 +102,8 @@ static void h_say(int rc, int moved, const char* stop) {
     msg_wait("STOPPED AT A FLOOR", UI_WARN, l1, moved ? "It crossed files: do it by hand." : "Nothing moved (it crossed files).");
   } else if (rc == AUR_DIVERGED) {
     msg_wait("HISTORY DIVERGED", UI_WARN, "History diverged here: the save", "no longer matches this step.");
+  } else if (rc == AUR_ITEM) {
+    msg_wait(PDNA_CARRY_TITLE, UI_WARN, PDNA_CARRY_L1, PDNA_CARRY_L2);
   } else if (rc == AUR_ARENA) {
     msg_wait("NOT NOW", UI_WARN, "The box data is on loan to", "another screen. Leave and retry.");
   } else if (rc == AUR_PARTIAL) {

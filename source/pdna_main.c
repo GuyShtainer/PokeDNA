@@ -5247,7 +5247,7 @@ static bool app_give_item(uint8_t* rec, bool is_party, AppCommitFn commit) {
   uint8_t out[100]; gen3_edit_commit(&e, out);
   memcpy(rec, out, is_party ? 100 : 80);
   g_item_clip = dst_old; g_item_held = (dst_old != 0);   /* swap: keep dst's old item to re-home */
-  return app_commit_named("Give item", commit);
+  return app_commit_named(dst_old ? "Swap item" : "Give item", commit);   /* B567 f7: jrn_app.c takes "Take item" .. "Give item" as one undo */
 }
 
 /* Gen-3-PC-style action menu on A. Omega: a navigable overlay of SUMMARY / ITEM /
@@ -11719,6 +11719,7 @@ int app_undo_redo(int dir, char name[25]) {
   const bool gb = pdna_gen12_resident();          /* #234 s4: a Game Boy session has no g_pc loan to protect (its arena IS the mount) */
   name[0] = 0;
   if (st != JA_OK && st != JA_GAP) return AUR_OFF;
+  if (!gb && g_item_held) return AUR_ITEM;      /* T4: a taken item is only in g_item_clip; a step would double or lose it */
   if (!gb && (app_arena_held() || imgf_arena_ok(&g_img) == false)) return AUR_ARENA;   /* T5: g_pc is a loan / ahead of the image */
   rc = jrnapp_step_pair(dir, name);              /* #303: a swap's two halves are one chord press */
   if (rc == JRN_E_TORN || (rc == JRN_OK && strcmp(name, "partial step") == 0)) {
