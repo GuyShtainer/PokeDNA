@@ -233,6 +233,8 @@ typedef struct {
   uint32_t      decor_slots;    /* bit = a record slot whose decorations changed this visit */
   uint8_t       hov_id;         /* the name below is of this id */
   char          hov_name[17];
+  uint8_t       gh_x, gh_y, gh_w, gh_h;   /* the carried piece drawn at gh_x,gh_y; gh_w 0 = none */
+  uint16_t      gh_cell[9];               /* the room's own cells under it (largest footprint 3x3) */
 } MapViewState;
 
 /* Secret-base entrances on the CURRENT map. MEASURED max on any real map is 13. */
@@ -425,6 +427,7 @@ static bool map_switch(uint8_t ng, uint8_t nn, int nx, int ny) {
   if (!ok) { v->fatal = true; return false; }   /* previous map is gone; leave the view */
 
   v->group = ng; v->num = nn; v->hdr = nh; v->lay = nl;
+  v->gh_w = 0;                       /* the reload took the carried piece's picture with it */
   /* A NEGATIVE coordinate means "centre me": the region map names a PLACE, not a tile,
    * so zooming into a section should land in the middle of it rather than in its
    * top-left corner (which is usually out-of-bounds scenery). */
@@ -853,6 +856,35 @@ static SbpWhy __attribute__((noinline)) decor_try(const uint8_t* rec, uint8_t id
   return why;
 }
 
+/* The carried decoration, drawn where it fits. gfx.blocks is patched for the picture only: decor_ghost(false) puts the
+ * cells back, and runs before anything reads the room again. */
+static void __attribute__((noinline)) decor_ghost(bool on) {
+  MapViewState* v = &s_mv;
+  const bool was = v->gh_w != 0;
+  for (int i = 0; i < v->gh_w * v->gh_h; i++)
+    gfx.blocks[(v->gh_y + i / v->gh_w) * v->lay.width + v->gh_x + i % v->gh_w] = v->gh_cell[i];
+  v->gh_w = 0;
+  int w = 0, h = 0;
+  on = on && v->held_id && sbp_perm(v->held_id) != SBP_PERM_SPRITE;
+  if (on) {
+    sbp_dims(v->held_id, &w, &h);
+    uint8_t one[SBREC_POS + SBP_SLOTS];          /* a record that holds this one decoration */
+    memset(one, 0, sizeof one);
+    one[SBREC_IDS] = v->held_id;
+    one[SBREC_POS] = (uint8_t)((v->cx << 4) | v->cy);
+    v->gh_x = (uint8_t)v->cx; v->gh_y = (uint8_t)(v->cy - h + 1);
+    v->gh_w = (uint8_t)w; v->gh_h = (uint8_t)h;
+    for (int i = 0; i < w * h; i++) v->gh_cell[i] = cell_here(v->gh_x + i % w, v->gh_y + i / w);
+    rmbl_pause();
+    sbdecor_apply(v->rc, &v->lay, one, 0, gfx.blocks, 0);
+    rmbl_resume();
+  }
+  if (!was && !on) return;
+  mgfx_fp_capture(&gfx, &mr, v->arena);
+  gfx.ring_valid = false;
+  camera_refresh();
+}
+
 /* NULL when the held decoration, with the dolls on it, fits at the cursor (and, with `write`, now stands there);
  * otherwise the words that say why not, and nothing is written. */
 static const char* __attribute__((noinline)) decor_fit(bool write) {
@@ -863,6 +895,7 @@ static const char* __attribute__((noinline)) decor_fit(bool write) {
   MapViewState* v = &s_mv;
   uint8_t* rec = decor_rec_of(v->held_base);
   if (!rec) return PDNA_SBD_OFF_ROOM;
+  decor_ghost(false);                            /* judge the room, not the picture */
   const SbpWhy why = decor_try(rec, v->held_id);
   if (why != SBP_OK) return kWhy[why];
   uint8_t ids[SBP_SLOTS], pos[SBP_SLOTS], dp[SBP_SLOTS];
@@ -916,6 +949,10 @@ static void decor_changed(void) {
 
 static void decor_drop(void) {
   MapViewState* v = &s_mv;
+  if (!v->held_new && v->cx == v->held_x && v->cy == v->held_y) {   /* where it stood: nothing changed */
+    decor_put_back(); snd_ok(); decor_repaint();
+    return;
+  }
   if (decor_fit(true)) { snd_deny(); v->hud_dirty = true; return; }   /* the HUD keeps the reason */
   decor_changed();
   v->held_id = 0;
@@ -936,6 +973,7 @@ static void decor_stow(void) {
   if (v->held_new) { decor_cancel(); return; }
   decor_changed();
   v->held_id = 0;
+  decor_ghost(false);
   snd_ok();
   v->hud_dirty = true;
 }
@@ -2409,7 +2447,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         snd_ok();
         rmbl_fire(RCUE_SCROLL);
         v->hud_dirty = true;
-      } else if (v->group == SB_INTERIOR_GROUP && v->sb1 && sbmap_supported((int)v->game)) {
+      } else if (v->group == SB_INTERIOR_GROUP && v->num < SB_INTERIOR_MAPS && v->sb1 && sbmap_supported((int)v->game)) {
         decor_a();                       /* B566 S2b */
         if (v->fatal) break;
       } else {
@@ -2466,7 +2504,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         const bool a_takes_me = !v->held_id && v->group == v->home_group && v->num == v->home_num &&
                                 v->cx == v->home_x && v->cy == v->home_y;
         if (v->group == SB_INTERIOR_GROUP && !v->carrying && !a_takes_me) drec = decor_rec_of(v->base_slot);
-        if (v->held_id) dfit = decor_fit(false);
+        if (v->held_id) { dfit = decor_fit(false); if (!dfit) decor_ghost(true); }
         else if (drec) dslot = sbp_at(drec + SBREC_IDS, drec + SBREC_POS, v->cx, v->cy);
         uint16_t hvf = 0;
         moam_hover(!v->carrying &&
@@ -2505,7 +2543,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         if (v->held_id) tte_write(dfit ? dfit : PDNA_SBD_HUD_FITS);
         else if (app_can_edit()) tte_write(PDNA_SBD_HUD_MOVE);
         tte_set_pos(4, 150);
-        tte_write(v->held_id ? PDNA_SBD_HOLD_FOOT : "A grab  L/R zoom  SEL jump  B");
+        tte_write(v->held_id ? PDNA_SBD_HOLD_FOOT : PDNA_SBD_FOOT);
         v->hud_dirty = false;
         goto hud_done;
       }
@@ -2566,7 +2604,7 @@ static void map_view(const RomCtx* rc, uint8_t* arena, PkGame game,
         tte_set_pos(4, 141); tte_write(l);
       }
       tte_set_pos(4, 150); tte_write(v->carrying ? "A drop  B cancel carry"
-                                                 : "A grab  L/R zoom  SEL jump  B");
+                                                 : drec ? PDNA_SBD_FOOT : "A grab  L/R zoom  SEL jump  B");
       v->hud_dirty = false;
     }
 hud_done:

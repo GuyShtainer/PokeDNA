@@ -16,6 +16,8 @@ of the real source on every run:
   S4  while holding: B returns first, SELECT stows, START and L/R do nothing, the cursor stays in the room
   S5  A order (hand, character, base); read-only is asked before anything is lifted; a drop writes only if it fits
   S6  a friend's base offers every id; Put away says when the dolls went too
+  S7  a piece dropped where it was lifted goes back unchanged, nothing is staged
+  S8  the carried piece is a picture only: off before the room is judged, on put away and on a map load
 """
 from __future__ import annotations
 
@@ -127,7 +129,7 @@ def s5(t):
             and before(d, "if (decor_fit(true)) {", "decor_changed();")
             and before(fit, "if (write) {", "memcpy(rec + SBREC_IDS, ids, sizeof ids);")
             and fit.count("rec + SBREC_IDS, ids") == 1
-            and "} else if (v->group == SB_INTERIOR_GROUP && v->sb1 && sbmap_supported((int)v->game)) {" in b
+            and "} else if (v->group == SB_INTERIOR_GROUP && v->num < SB_INTERIOR_MAPS && v->sb1 && sbmap_supported((int)v->game)) {" in b
             and "if (v->group == SB_INTERIOR_GROUP && !v->carrying && !a_takes_me) drec = decor_rec_of(v->base_slot);" in b
             and "const bool a_takes_me = !v->held_id && v->group == v->home_group" in b)
 
@@ -137,6 +139,19 @@ def s6(t):
             and "if (dc_placed_list(s->sb1, s->g, s->ids) < was - 1) d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);"
             in t["pdna_decor.c"]
             and "if (!s->any_id) siprintf(r, PDNA_P471_DECOR_USED_FMT," in t["pdna_decor.c"])
+
+
+def s7(t):
+    d = body(t["pdna_map.c"], "decor_drop")
+    return (before(d, "v->cx == v->held_x && v->cy == v->held_y) {", "decor_put_back(); snd_ok(); decor_repaint();")
+            and before(d, "decor_put_back();", "if (decor_fit(true)) {"))
+
+
+def s8(t):
+    m = t["pdna_map.c"]
+    return (before(body(m, "decor_fit"), "decor_ghost(false);", "decor_try(rec, v->held_id)")
+            and "decor_ghost(false);" in body(m, "decor_stow") and "v->gh_w = 0;" in body(m, "map_switch")
+            and "if (!dfit) decor_ghost(true);" in body(m, "map_view"))
 
 
 def sub(file, old, new, nth=0):
@@ -155,7 +170,7 @@ def sub(file, old, new, nth=0):
 
 M = "pdna_map.c"
 PINS = (("F1", f1), ("F2", f2), ("F3", f3), ("F4", f4),
-        ("S1", s1), ("S2", s2), ("S3", s3), ("S4", s4), ("S5", s5), ("S6", s6))
+        ("S1", s1), ("S2", s2), ("S3", s3), ("S4", s4), ("S5", s5), ("S6", s6), ("S7", s7), ("S8", s8))
 MUTANTS = [
     ("F1", f1, "swap line removed", sub(M, "v->base_id = to.base; ", "")),
     ("F1", f1, "home keeps the base", sub(M, "v->home_num, 0, 0, 0, false,", "v->home_num, here.base, 0, 0, false,")),
@@ -185,6 +200,10 @@ MUTANTS = [
     ("S6", s6, "friend categories show the player's counts",
      sub("pdna_decor.c", "if (!s->any_id) siprintf(r, PDNA_P471", "siprintf(r, PDNA_P471")),
     ("S6", s6, "dolls put away silently", sub("pdna_decor.c", "d_msg(UI_TITLE, PDNA_SBD_AWAY_DOLLS, 0);", ";")),
+    ("S5", s5, "decorations on the tide ship", sub(M, "v->num < SB_INTERIOR_MAPS && ", "")),
+    ("S7", s7, "a put-back counts as a change", sub(M, "!v->held_new && v->cx == v->held_x", "0 && v->cx == v->held_y")),
+    ("S8", s8, "the picture is judged as the room", sub(M, "  decor_ghost(false);                            ", "")),
+    ("S8", s8, "a map load keeps the old cells", sub(M, "  v->gh_w = 0;                       ", "")),
     ("F4", f4, "lists restore removed", sub(M, "    v->base_id = bid;\n    if (!jumped", "    if (!jumped")),
 ]
 

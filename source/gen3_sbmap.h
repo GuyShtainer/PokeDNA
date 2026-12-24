@@ -29,6 +29,7 @@
  */
 
 #define SB_INTERIOR_GROUP 25
+#define SB_INTERIOR_MAPS  24     /* maps 0..23 of that group are bases; the rest are link rooms, the truck, the tide ship */
 #define SB_MAX_ENTRANCE   16       /* MEASURED max on one map = 13 (Route 119) */
 
 /* The interior map number in group 25 for a secretBaseId, or -1 if out of range. */

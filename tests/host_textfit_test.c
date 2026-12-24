@@ -3773,7 +3773,7 @@ int main(void) {
 
   /* B566 S2b: the map's placement words (8-px HUD font at x=4: 29 glyphs; dialog lines at x=8) and the picker. */
   {
-    static const char* const H[] = { PDNA_SBD_HUD_ADD, PDNA_SBD_HUD_MOVE, PDNA_SBD_HUD_FITS, PDNA_SBD_HOLD_FOOT,
+    static const char* const H[] = { PDNA_SBD_HUD_ADD, PDNA_SBD_HUD_MOVE, PDNA_SBD_HUD_FITS, PDNA_SBD_HOLD_FOOT, PDNA_SBD_FOOT,
       PDNA_SBD_OFF_ROOM, PDNA_SBD_NOT_FLOOR, PDNA_SBD_NEED_WALL, PDNA_SBD_NEED_HOLDER, PDNA_SBD_TRAINER, PDNA_SBD_PC,
       PDNA_SBD_ME, PDNA_SBD_TAKEN, PDNA_SBD_DOLLS_FULL, PDNA_SBD_DOLLS_FIT, PDNA_SBD_FULL16 };
     static const char* const D[] = { PDNA_SBD_DLG_TITLE, PDNA_SBD_WHICH_L1, PDNA_SBD_WHICH_L2, PDNA_SBD_FULL16,

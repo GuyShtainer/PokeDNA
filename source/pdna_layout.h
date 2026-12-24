@@ -3387,6 +3387,7 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_SBD_HUD_ADD     "A add decoration"
 #define PDNA_SBD_HUD_MOVE    "A move"
 #define PDNA_SBD_HUD_FITS    "fits"
+#define PDNA_SBD_FOOT        "L/R zoom  SEL jump  B back"   /* the line above says what A does here */
 #define PDNA_SBD_HOLD_FOOT   "A drop  SEL put away  B back"
 #define PDNA_SBD_OFF_ROOM    "off the room"
 #define PDNA_SBD_NOT_FLOOR   "not on the floor"
