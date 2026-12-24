@@ -37,7 +37,8 @@ typedef struct {
  * inner matches Emerald exactly); pocket pill baked at (8,80)-(108,96), no
  * dots (the game uses a spinner sprite instead — not reproduced), no room for
  * a footer line; fall = -4 px at 1 px per 2 frames (pokeruby sub_80A79EC).
- * Emerald: sDefaultBagWindows values (unchanged from the phase-1 rects).
+ * Emerald: sDefaultBagWindows values (unchanged from the phase-1 rects), but the description ends one
+ * pixel earlier (111, not 112): column list_x0 - 1 is the left side of the selection box.
  * FRLG: list.bin panel at tile (11,1) 18x12; description = white text on the
  * blue bottom bar (window (5,14)); pocket name in the tan header (window
  * (1,1)); no dots/footer.
@@ -58,7 +59,7 @@ static const BagLayout BAG_LAYOUTS[3] = {
   /* PK_RS      */ { 112, 16, 232, 144,   4, 102, 106, 152,   0,   0,
                        8, 80, 104, 16,   29, 84,   0, 0,   0, 0,
                       26,  4, 4, 2, 0x1CA5 },
-  /* PK_EMERALD */ { 112, 16, 232, 144,   0, 104, 112, 152,   8,  72,
+  /* PK_EMERALD */ { 112, 16, 232, 144,   0, 104, 111, 152,   8,  72,
                       32,  8, 120, 24,   36, 12,  43, 28,   4, 152,
                       36, 29, 5, 1, 0x1CA5 },
   /* PK_FRLG    */ {  88,  8, 232, 104,  40, 115, 236, 157,   8, 124,

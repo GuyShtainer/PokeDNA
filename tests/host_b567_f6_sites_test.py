@@ -7,7 +7,7 @@ Each pin is shown RED on a mutated copy of the source, so a pin that matches not
 import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = {n: open(os.path.join(HERE, "..", "source", n)).read() for n in ("pdna_main.c", "pdna_hist.c", "pdna_bag.c", "pdna_gen12.c")}
+SRC = {n: open(os.path.join(HERE, "..", "source", n)).read() for n in ("pdna_main.c", "pdna_hist.c", "pdna_bag.c", "pdna_gen12.c", "bag_bg.h")}
 
 
 def body(src, head):
@@ -58,6 +58,18 @@ def frlg_unruled(s):
     return bool(row and below and cursor and flat)
 
 
+def desc_clear_of_box(s):
+    """The description is painted after the list, so its rect may not reach the box's sides (list_x0 - 1, list_x1)."""
+    rows = re.findall(r"/\* PK_\w+\s*\*/ \{\s*([\d,\s]+)", s["bag_bg.h"])
+    if len(rows) != 3:
+        return False
+    for row in rows:
+        lx0, ly0, lx1, ly1, dx0, dy0, dx1, dy1 = [int(v) for v in row.replace("\n", " ").split(",")[:8]]
+        if dx0 <= lx1 and dx1 > lx0 - 1 and dy0 <= ly1 and dy1 > ly0:
+            return False
+    return True
+
+
 PINS = [
     ("row 5: both mon popups draw the more-rows arrows", popups_share_arrows, "pdna_main.c",
      "    popup_more_arrows(mx, y + PDNA_ROMENU_HEAD_PAD, top, vis, n);\n", ""),
@@ -75,6 +87,8 @@ PINS = [
      "  if (below < L->list_y1) pane_restore(bg, L, g, below, L->list_y1 - below);\n", ""),
     ("row 11: the box's lines too", frlg_unruled, "pdna_bag.c",
      "  if (g == PK_FRLG) pane_unrule(L, L->list_x0, y,", "  if (0) pane_unrule(L, L->list_x0, y,"),
+    ("the bag's description stays clear of the selection box", desc_clear_of_box, "bag_bg.h",
+     "0, 104, 111, 152,", "0, 104, 112, 152,"),
 ]
 
 bad = 0
