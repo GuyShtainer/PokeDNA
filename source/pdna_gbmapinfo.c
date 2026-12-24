@@ -19,11 +19,13 @@ static void gbi_wait_vbl(void) { VBlankIntrWait(); snd_vblank(); key_poll(); }
 /* Rows of the page for a readable map. noinline + one 40-byte line buffer keeps the frame small. */
 static void __attribute__((noinline)) gbi_rows(const GbMapInfo* in) {
   char l[40];
-  siprintf(l, PDNA_GBINFO_ROM_FMT, in->rom[0] ? in->rom : k_gbi_fused);
-  ui_text(4, 20, UI_OK, l);
-  if (in->gen == 2) siprintf(l, PDNA_GBINFO_COUNT2_FMT, (unsigned)in->groups, (unsigned)in->maps);
-  else              siprintf(l, PDNA_GBINFO_COUNT1_FMT, (unsigned)in->maps);
-  ui_text(4, 30, UI_DIM, l);
+  if (in->ok || !in->err || strcmp(in->err, PDNA_GBINFO_NO_ROM) != 0) {   /* no ROM: no name, no "0 maps" */
+    siprintf(l, PDNA_GBINFO_ROM_FMT, in->rom[0] ? in->rom : k_gbi_fused);
+    ui_text(4, 20, UI_OK, l);
+    if (in->gen == 2) siprintf(l, PDNA_GBINFO_COUNT2_FMT, (unsigned)in->groups, (unsigned)in->maps);
+    else              siprintf(l, PDNA_GBINFO_COUNT1_FMT, (unsigned)in->maps);
+    ui_text(4, 30, UI_DIM, l);
+  }
 
   ui_hline(0, 42, UI_SCR_W, UI_BORDER);
   ui_text(4, 46, UI_TITLE, PDNA_GBINFO_HERE);

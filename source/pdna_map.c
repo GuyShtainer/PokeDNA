@@ -1329,6 +1329,7 @@ typedef struct {
  * draw (resume), the next map's reads are bracketed again (pause). Nothing renders mid-transfer. */
 static void ml3_progress(int done, int total, void* vp) {
   (void)vp;
+  if (done % 16 && done != total) return;   /* 518 maps: a repaint per map is caught half drawn */
   rmbl_resume();
   char l[48];
   siprintf(l, PDNA_ML_PROGRESS_FMT, done, total);
@@ -1649,6 +1650,7 @@ static void mlp_put(void* vc, int cx, int cy, const char* s, int col) {
  * lines 18 and 19 while the panel is up so the map shows between the rows and the legend). */
 static void mlp_win(int mode) {
   mgfx_panel_win(mode);
+  if (mode >= 1) REG_WININ &= ~(WIN_OBJ << 8);   /* a map sprite never paints over the list or its legend */
   if (mode == 1) {
     REG_WIN0H = (0 << 8) | PDNA_A2_DIM_W; REG_WIN0V = (0 << 8) | PDNA_A2_DIM_H;
     REG_WIN1V = (PDNA_A2_DIM_H << 8) | 160;
