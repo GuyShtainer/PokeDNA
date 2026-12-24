@@ -18,8 +18,11 @@ extern const GbShapeRule rom_gbui_rules[ROM_GBUI_RULES];
  * dump, the same posture rom_gbsprite.c / rom_gbicon.c already carry for the
  * Pokemon sprites and menu icons. Design: docs/GB-GAME-SCREENS-DESIGN.md
  * (BACKLOG #66/#67), section 2 for every signature + its verification rule,
- * Appendix A for the offsets these locators land on in Guy's four dumps
- * (recorded for a human to eyeball -- NEVER an input to this code).
+ * Appendix A for the offsets these locators land on in Guy's four dumps.
+ * For those four ROMs the places are also built in (source/rom_gbui_known.h,
+ * printed by this module's own scan, B569): a built-in place is a checked
+ * HINT -- the same checks a saved .loc gets must pass on the ROM in hand --
+ * and the scan is the fallback (rom_gbui_open_known).
  *
  * PokeDNA ships NO Game Freak art. Every graphic here is a transient read of
  * a file the user already owns; nothing is cached to disk except a small
@@ -450,6 +453,12 @@ int rom_gbui_open(RomGbUi* gu, GbReadFn read, void* ctx, uint32_t size,
 int rom_gbui_open_loc(RomGbUi* gu, GbReadFn read, void* ctx, uint32_t size,
                       uint8_t* scratch, uint32_t scratch_len,
                       const RomGbUiLoc* loc);
+
+/* Open from the built-in places (rom_gbui_known.h) when the header hash and size match a row and the row passes
+ * every check a saved record gets. Returns 1, or 0 with `*gu` all zero on any miss or failed read. It NEVER scans:
+ * the caller goes on to rom_gbui_open() or rom_gbui_open_loc(). Same `scratch` rule as rom_gbui_open(). */
+int rom_gbui_open_known(RomGbUi* gu, GbReadFn read, void* ctx, uint32_t size,
+                        uint8_t* scratch, uint32_t scratch_len);
 
 /* Snapshot what open() found. Safe to call only when gu->ok. */
 void rom_gbui_save_loc(const RomGbUi* gu, RomGbUiLoc* out);

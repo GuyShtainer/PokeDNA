@@ -3,6 +3,7 @@
  * per-signature citations and the fail-closed rules. Pure C: no tonc, no
  * FatFs, no GBA headers. */
 #include "rom_gbui.h"
+#include "rom_gbui_known.h"
 #include "gb_shapescan.h"
 
 #include <string.h>
@@ -1006,6 +1007,46 @@ static int revalidate_loc(const Scan* s, const RomGbUiLoc* loc) {
   return 0;
 }
 
+/* The accepting half of an open from a record (a saved .loc or a built-in row): the record must belong to this ROM
+ * (header hash and size), be whole (its own checksum), and pass revalidate_loc() on the ROM; only then are the
+ * fields filled. Returns 0 and fills no located field otherwise. noinline: revalidate_loc() and its anchor readers
+ * fold into this one frame, which is gone before any caller goes on to a full scan. */
+static int __attribute__((noinline)) accept_loc(RomGbUi* gu, const Scan* s, uint32_t id_hash, const RomGbUiLoc* loc) {
+  /* Other-generation-slots-zero (O(1)) runs BEFORE revalidate_loc's anchor
+   * reread -- short-circuit && rejects a corrupted other-gen slot without
+   * paying for the reread (BACKLOG #83). */
+  int valid_loc = loc && loc->id_hash == id_hash && loc->size == s->size &&
+      loc->check == loc_check(loc->off, loc->anchor) &&
+      (loc->gen == ROM_GBUI_GEN1 || loc->gen == ROM_GBUI_GEN2) &&
+      loc_other_gen_clear(loc) &&
+      revalidate_loc(s, loc);
+  if (!valid_loc) return 0;
+
+  gu->banks = s->banks; gu->id_hash = id_hash; gu->gen = loc->gen;
+  gu->font        = loc->off[ROM_GBUI_OFF_FONT];
+  gu->textbox     = loc->off[ROM_GBUI_OFF_TEXTBOX];
+  gu->cardframe   = loc->off[ROM_GBUI_OFF_CARDFRAME];
+  gu->badges      = loc->off[ROM_GBUI_OFF_BADGES];
+  gu->leaders     = loc->off[ROM_GBUI_OFF_LEADERS];
+  gu->playerpic   = loc->off[ROM_GBUI_OFF_PLAYERPIC];
+  gu->frames      = loc->off[ROM_GBUI_OFF_FRAMES];
+  gu->fontextra   = loc->off[ROM_GBUI_OFF_FONTEXTRA];
+  gu->cardpic_m   = loc->off[ROM_GBUI_OFF_CARDPIC_M];
+  gu->cardpic_f   = loc->off[ROM_GBUI_OFF_CARDPIC_F];
+  gu->cardgfx     = loc->off[ROM_GBUI_OFF_CARDGFX];
+  gu->pack_m      = loc->off[ROM_GBUI_OFF_PACK_M];
+  gu->pack_f      = loc->off[ROM_GBUI_OFF_PACK_F];
+  gu->g1_keyitems = loc->off[ROM_GBUI_OFF_G1_KEYITEMS];
+  if (gu->gen == ROM_GBUI_GEN1) gu->playerpic_bank = (uint8_t)(gu->playerpic / GB_BANK);
+  gu->cardpic_colmajor = (gu->cardpic_f != 0);   /* Crystal-shaped iff cardpic_f present */
+  /* BACKLOG #125: same recompute-not-cache treatment as cardpic_colmajor above. */
+  gu->cardcorner = (gu->cardpic_colmajor && gu->badges) ? gu->badges + 88u * 16u : 0u;
+  memcpy(gu->anchor, loc->anchor, sizeof gu->anchor);
+  load_g1_keyitems_bits(s, gu);
+  gu->ok = 1;
+  return 1;
+}
+
 int rom_gbui_open_loc(RomGbUi* gu, GbReadFn read, void* ctx, uint32_t size,
                       uint8_t* scratch, uint32_t scratch_len,
                       const RomGbUiLoc* loc) {
@@ -1021,42 +1062,35 @@ int rom_gbui_open_loc(RomGbUi* gu, GbReadFn read, void* ctx, uint32_t size,
   if (!parse_header(&s, &banks, &id_hash)) return 0;
   s.banks = banks;
 
-  /* Other-generation-slots-zero (O(1)) runs BEFORE revalidate_loc's anchor
-   * reread -- short-circuit && rejects a corrupted other-gen slot without
-   * paying for the reread (BACKLOG #83). */
-  int valid_loc = loc && loc->id_hash == id_hash && loc->size == size &&
-      loc->check == loc_check(loc->off, loc->anchor) &&
-      (loc->gen == ROM_GBUI_GEN1 || loc->gen == ROM_GBUI_GEN2) &&
-      loc_other_gen_clear(loc) &&
-      revalidate_loc(&s, loc);
-
-  if (valid_loc) {
-    gu->banks = banks; gu->id_hash = id_hash; gu->gen = loc->gen;
-    gu->font        = loc->off[ROM_GBUI_OFF_FONT];
-    gu->textbox     = loc->off[ROM_GBUI_OFF_TEXTBOX];
-    gu->cardframe   = loc->off[ROM_GBUI_OFF_CARDFRAME];
-    gu->badges      = loc->off[ROM_GBUI_OFF_BADGES];
-    gu->leaders     = loc->off[ROM_GBUI_OFF_LEADERS];
-    gu->playerpic   = loc->off[ROM_GBUI_OFF_PLAYERPIC];
-    gu->frames      = loc->off[ROM_GBUI_OFF_FRAMES];
-    gu->fontextra   = loc->off[ROM_GBUI_OFF_FONTEXTRA];
-    gu->cardpic_m   = loc->off[ROM_GBUI_OFF_CARDPIC_M];
-    gu->cardpic_f   = loc->off[ROM_GBUI_OFF_CARDPIC_F];
-    gu->cardgfx     = loc->off[ROM_GBUI_OFF_CARDGFX];
-    gu->pack_m      = loc->off[ROM_GBUI_OFF_PACK_M];
-    gu->pack_f      = loc->off[ROM_GBUI_OFF_PACK_F];
-    gu->g1_keyitems = loc->off[ROM_GBUI_OFF_G1_KEYITEMS];
-    if (gu->gen == ROM_GBUI_GEN1) gu->playerpic_bank = (uint8_t)(gu->playerpic / GB_BANK);
-    gu->cardpic_colmajor = (gu->cardpic_f != 0);   /* Crystal-shaped iff cardpic_f present */
-    /* BACKLOG #125: same recompute-not-cache treatment as cardpic_colmajor above. */
-    gu->cardcorner = (gu->cardpic_colmajor && gu->badges) ? gu->badges + 88u * 16u : 0u;
-    memcpy(gu->anchor, loc->anchor, sizeof gu->anchor);
-    load_g1_keyitems_bits(&s, gu);
-    gu->ok = 1;
-    return 1;
-  }
+  if (accept_loc(gu, &s, id_hash, loc)) return 1;
 
   return rom_gbui_open(gu, read, ctx, size, scratch, scratch_len);
+}
+
+int rom_gbui_open_known(RomGbUi* gu, GbReadFn read, void* ctx, uint32_t size,
+                        uint8_t* scratch, uint32_t scratch_len) {
+  if (!gu) return 0;
+  memset(gu, 0, sizeof *gu);
+  if (!read || !scratch || scratch_len < ROM_GBUI_SCRATCH_MIN) return 0;
+
+  Scan s; memset(&s, 0, sizeof s);
+  s.read = read; s.ctx = ctx; s.size = size; s.scratch = scratch; s.scratch_len = scratch_len;
+
+  uint8_t banks; uint32_t id_hash;
+  if (!parse_header(&s, &banks, &id_hash)) return 0;
+  s.banks = banks;
+
+  for (uint32_t i = 0; i < ROM_GBUI_KNOWN_COUNT; i++) {
+    const RomGbUiLoc* row = &rom_gbui_known[i];
+    if (row->id_hash != id_hash || row->size != size) continue;
+    gu->read = read; gu->ctx = ctx; gu->size = size;
+    /* accept_loc() tolerates a failed key-item read by dropping that table (the slot then differs from the row);
+     * here a failed read is a miss like any other. */
+    if (accept_loc(gu, &s, id_hash, row) && gu->g1_keyitems == row->off[ROM_GBUI_OFF_G1_KEYITEMS]) return 1;
+    break;
+  }
+  memset(gu, 0, sizeof *gu);
+  return 0;
 }
 
 /* ------------------------------------------------------------ tile/glyph */
