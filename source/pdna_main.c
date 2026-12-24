@@ -6534,8 +6534,8 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
       move_why = g_src_ops->lift_why ? g_src_ops->lift_why(rec) : 0;
       if (!move_why) { lab[n] = PDNA_LBL_MOVE_TO_BOX; act[n++] = RO_MOVE; }
     }
-    /* B567: a resident Game Boy save (it has the edit hook) is the only save open, and opening another clears the clipboard: no cell could take the copy. */
-    if (!locked && !(g_src_ops && g_src_ops->edit)) { lab[n] = PDNA_LBL_COPY; act[n++] = RO_COPY; }
+    /* B567: a resident Game Boy save (only its two tables have `editable`) is the only save open, and opening another clears the clipboard: no cell could take the copy. */
+    if (!locked && !(g_src_ops && g_src_ops->editable)) { lab[n] = PDNA_LBL_COPY; act[n++] = RO_COPY; }
     /* BACKLOG #93: Gen-3's own occupied-mon order is …COPY, DUPLICATE, TO DAY-CARE,
      * EXPORT, RELEASE (app_mon_menu above) -- mirrored here, before RELEASE so RELEASE
      * stays last. Each gated on the source actually offering the hook (the read-only

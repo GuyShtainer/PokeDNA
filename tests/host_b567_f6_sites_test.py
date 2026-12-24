@@ -7,7 +7,7 @@ Each pin is shown RED on a mutated copy of the source, so a pin that matches not
 import os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = {n: open(os.path.join(HERE, "..", "source", n)).read() for n in ("pdna_main.c", "pdna_hist.c", "pdna_bag.c")}
+SRC = {n: open(os.path.join(HERE, "..", "source", n)).read() for n in ("pdna_main.c", "pdna_hist.c", "pdna_bag.c", "pdna_gen12.c")}
 
 
 def body(src, head):
@@ -33,7 +33,10 @@ def arrows_both_ways(s):
 
 def copy_needs_a_paste(s):
     ro = body(s["pdna_main.c"], "static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, RoMode mode) {")
-    return ("if (!locked && !(g_src_ops && g_src_ops->edit)) { lab[n] = PDNA_LBL_COPY;" in ro
+    g = s["pdna_gen12.c"]
+    hook = lambda name: ".editable = gb_editable_hook" in g.split("static const AppSrcOps %s = {" % name, 1)[1].split("};", 1)[0]
+    return ("if (!locked && !(g_src_ops && g_src_ops->editable)) { lab[n] = PDNA_LBL_COPY;" in ro
+            and hook("k_gb_ops_gen1") and hook("k_gb_ops_gen2") and not hook("k_gb_ops_ro")   # the hook must be set, or the row never hides
             and "if (app_gen3_pc_live()) { lab[n]=PDNA_LBL_COPY; act[n++]=A_COPY; }" in s["pdna_main.c"])
 
 
@@ -61,7 +64,7 @@ PINS = [
     ("row 5: the helper still draws the up and the down arrow", arrows_both_ways, "pdna_main.c",
      "    if (top + vis < n)\n      ui_fill_rect(mx + PDNA_MONMENU_ARROW_X", "    if (0)\n      ui_fill_rect(mx + PDNA_MONMENU_ARROW_X"),
     ("row 6: no COPY on a resident Game Boy save", copy_needs_a_paste, "pdna_main.c",
-     "if (!locked && !(g_src_ops && g_src_ops->edit)) { lab[n]", "if (!locked) { lab[n]"),
+     "if (!locked && !(g_src_ops && g_src_ops->editable)) { lab[n]", "if (!locked) { lab[n]"),
     ("row 6: no COPY on the Bank visited from one", copy_needs_a_paste, "pdna_main.c",
      "if (app_gen3_pc_live()) { lab[n]=PDNA_LBL_COPY; act[n++]=A_COPY; }", "lab[n]=PDNA_LBL_COPY; act[n++]=A_COPY;"),
     ("row 8: History's root row is marked at cursor 0 only", root_marked, "pdna_hist.c",
