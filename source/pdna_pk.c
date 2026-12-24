@@ -3,6 +3,7 @@
 #include <tonc.h>
 #include <stdio.h>
 #include <string.h>
+#include "pdna_layout.h"   /* PDNA_EXPORT_WHERE */
 #include "ff.h"
 #include "savefile.h"
 #include "data_tables.h"
@@ -28,7 +29,7 @@ static void msg(const char* l1, const char* l2, const char* l3, u16 col) {
   ui_panel(16, 48, 208, 74, UI_PANEL, col);
   ui_text(28, 58, col, l1);
   if (l2) ui_ptext_fit(28, 80, 184, UI_TEXT, l2);   /* SF_ALIAS_STR is 28 chars: sys8 would run to 252 px */
-  if (l3) ui_text(28, 92, UI_DIM, l3);
+  if (l3) ui_ptext_fit(28, 92, 184, UI_DIM, l3);
   ui_text(28, 108, UI_DIM, "Press A");
   u16 k; do { VBlankIntrWait(); snd_vblank(); key_poll(); k = key_hit(KEY_A); } while (!k);
 }
@@ -58,9 +59,9 @@ bool pdna_pk_export(const uint8_t* rec, const PkMon* m) {
   char path[SF_PATH_MAX];
   SfStatus st = pdna_pk_export_silent(rec, m, path, sizeof(path));
   if (st == SF_OK) {
-    char p2[40]; ui_truncate(p2, path, 29);
+    const char* f = strrchr(path, '/');
     snd_save();
-    msg("EXPORTED", p2, "Open it from START > Bank.", UI_OK);
+    msg("EXPORTED", f ? f + 1 : path, PDNA_EXPORT_WHERE, UI_OK);
     return true;
   }
   snd_error();

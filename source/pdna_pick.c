@@ -1178,7 +1178,7 @@ static void dex_detail_art(uint16_t in, int st) {
   if (art.px) {
     int ax, ay;
     pdna_origin_art_place(&art, 12, 14, 68, 64, &ax, &ay);
-    if (art.gen != PDNA_GEN3) ui_fill_rect(ax, ay, art.w, art.h, 0x7FFF);   /* #275: the page behind a GB picture */
+    if (art.gen != PDNA_GEN3) ui_fill_rect(12, 14, 68, 64, 0x7FFF);   /* #275: the page behind a GB picture, the whole frame (as the box pane) */
     ui_sprite(ax, ay, art.w, art.h, art.px);
   } else if (st != 0 && mon_icon_for_form(in, 0)) {
     ui_sprite(30, 30, MON_ICON_W, MON_ICON_W, mon_icon_for_form(in, 0));   /* trainer-card fallback icon */
@@ -1201,7 +1201,7 @@ static void dex_detail_art(uint16_t in, int st) {
 static void dex_detail_text(uint16_t in, int st, int idx) {
   ui_fill_rect(94, 12, UI_SCR_W - 94, 134, UI_BG);
   char b[40];
-  ui_ptext_fit(100, 20, 136, UI_TITLE, pk_species_name(in));
+  ui_ptext_fit(100, 20, 136, UI_TITLE, st ? pk_species_name(in) : "?????");
   siprintf(b, "No. %03u", (unsigned)pk_national_no(in));
   ui_text(100, 38, UI_DIRCLR, b);
   siprintf(b, "%s", dex_detail_status_word(st));
@@ -1229,7 +1229,7 @@ static bool dex_detail(int* sel_io, bool can_edit) {
       ui_clear();
       ui_text(4, 2, UI_TITLE, "POKEDEX");
       ui_hline(0, 147, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, can_edit ? "L/R entry  A cyc  B back" : "L/R entry  B back");
+      ui_ptext_fit(4, 152, 232, UI_DIM, can_edit ? PDNA_DEX_ENTRY_FOOT : PDNA_DEX_ENTRY_FOOT_RO);
       dex_detail_art(in, st);
     }
     dex_detail_text(in, st, idx);
@@ -1876,7 +1876,7 @@ int pick_rows(const char* title, int n, int current,
         (void)ui_ptext_fit(PDNA_PICKROWS_FOOT_X, 152, PDNA_PICKROWS_FOOT_W, UI_DIM, ex->foot);
       } else {
         char foot[48];
-        siprintf(foot, PDNA_PICKROWS_FOOT_FMT, page,
+        siprintf(foot, PDNA_PICKROWS_FOOT_FMT,
                  find_key ? PDNA_PICKROWS_FOOT_FIND : "", sortable ? PDNA_PICKROWS_FOOT_SORT : "");
         (void)ui_ptext_fit(PDNA_PICKROWS_FOOT_X, 152, PDNA_PICKROWS_FOOT_W, UI_DIM, foot);   /* #409: sys8 clipped the last two words */
       }
@@ -2267,7 +2267,7 @@ static void iv_geom(int v, int* cols, int* cw, int* ch, int* x0, int* y0, int* v
   switch (v) {
     case IV_ICONS: *cols = 8; *cw = 29;  *ch = 27; *x0 = 6; *y0 = 22; *vrows = 4;  break;
     case IV_GRID:  *cols = 3; *cw = 78;  *ch = 40; *x0 = 6; *y0 = 22; *vrows = 3;  break;
-    case IV_SPLIT: *cols = 1; *cw = 116; *ch = 26; *x0 = 2; *y0 = 22; *vrows = 4;  break;
+    case IV_SPLIT: *cols = 1; *cw = 119; *ch = 26; *x0 = 2; *y0 = 22; *vrows = 4;  break;
     default:       *cols = 1; *cw = 232; *ch = 9;  *x0 = 4; *y0 = 14; *vrows = 13; break;
   }
 }
@@ -2289,7 +2289,7 @@ static void iv_cell(int v, int x, int y, int id) {
     ui_ptext_fit(x, y + 25, IITEM + 6, UI_DIM, lbl);
   } else {                                          /* IV_SPLIT left row: icon + name */
     if (ic) ui_sprite(x, y, IITEM, IITEM, ic);
-    ui_ptext_fit(x + 28, y + 8, 92, UI_TEXT, lbl);
+    ui_ptext_fit(x + 27, y + 8, 91, UI_TEXT, lbl);   /* ends inside the 119 px bar */
   }
 }
 

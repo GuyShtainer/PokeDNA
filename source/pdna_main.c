@@ -88,7 +88,7 @@
 #include "gen3_items.h"    /* item bags */
 #include "pdna_bag.h"      /* real Emerald bag screen (data-editor bag tab) */
 #include "pdna_yard.h"     /* BACKLOG #114: Day-Care yard scene -- dc_scene/dc_pointer/
-                             * dc_icon_over_bg/dc_rescan/dc_roll_decos + the shared
+                             * dc_icon_over_bg/dc_rescan/pdna_yard_roll + the shared
                              * HAVE_DAYCARE_BG probe, extracted out of this file's old
                              * static ~5711-6089 region (see pdna_yard.h/.c) */
 #include "bag_bg.h"        /* bag_bg() availability gate (weak NULL when art-free) */
@@ -170,7 +170,7 @@ static bool      g_show_hidden = false;
  * One bit per ANIM_* place. Box / Party / Dex / Daycare default ON; the summary
  * portrait wiggle defaults OFF (kept calm unless the user opts in). Defined up here so
  * cfg_save/cfg_load (above app_anim_enabled) can persist it. */
-/* Day-Care yard visitors: the invented scenery mons (see dc_roll_decos). OFF by
+/* Day-Care yard visitors: the invented scenery mons (see pdna_yard_roll). OFF by
  * default, and a ROM-GATED extra -- see app_yard_visitors_ok().
  *
  * They used to default ON because they make the yard look alive. Guy turned them off
@@ -8454,7 +8454,7 @@ static void pdna_events(void) {
  * at the start of a 140-byte DaycareMon). U/D scrolls between them via the summary;
  * notes when an egg is ready (offspringPersonality != 0). */
 /* BACKLOG #114: the yard scene (dc_scene/dc_pointer/dc_icon_over_bg/dc_rescan/
- * dc_roll_decos, the DC_SPOT areas, the HAVE_DAYCARE_BG probe) now lives in
+ * pdna_yard_roll, the DC_SPOT areas, the HAVE_DAYCARE_BG probe) now lives in
  * source/pdna_yard.{c,h} -- included near the top of this file. This function
  * keeps the SaveBlock1-specific parts: dc_layout, dc_menu, dc_deposit,
  * dc_withdraw, and pdna_daycare() itself below. */
@@ -8631,7 +8631,7 @@ static void pdna_daycare(void) {
    * ROM registered — app_yard_visitors_ok()). BOTH counters must be zeroed: they are
    * file-scope statics that survive the previous visit (dc_rescan places from
    * s_ndeco_roll, the draw loops read s_ndeco), so zeroing one would leave ghosts
-   * from last time. Unconditional in both builds now — see dc_roll_decos' note. */
+   * from last time. Unconditional in both builds now — see the note on pdna_yard_roll. */
   if (app_yard_visitors_ok()) pdna_yard_roll(251);   /* Gen 3: national-dex-ordered species 1..251 */
   else dc_visitors_off();   /* BACKLOG #114: s_ndeco_roll/s_dc_visit_rng are now private to pdna_yard.c */
   int n = dc_rescan(g_sb1, g_game, base, stride, recs, dc, phys, dcx, dcy, &off, &to_check);
@@ -11239,7 +11239,7 @@ static __attribute__((noinline)) void pdna_battle_record(void) {
        * be actively wrong), which is a real feature change, not a footer reword.
        * Page 3's existing "B page 1" already correctly describes its one working way
        * back, so it was left as-is rather than claim a capability that isn't there. */
-      ui_text(4, 152, UI_DIM, page == RECPAGE_SUMMARY ? "A exp SEL imp B back L/R page"
+      ui_ptext_fit(4, 152, 232, UI_DIM, page == RECPAGE_SUMMARY ? PDNA_REC_SUM_FOOT
                             : page == RECPAGE_TEAMS   ? "D-pad pick  L/R page  B back"
                                                       : "L/R/B page  cur/best  *=kept");
     }

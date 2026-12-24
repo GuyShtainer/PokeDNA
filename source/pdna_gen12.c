@@ -2969,9 +2969,9 @@ static bool gb_export_hook(uint8_t* rec80) {
   rmbl_resume();
 
   if (wst == SF_OK) {
-    char p2[40]; ui_truncate(p2, path, 29);
+    const char* f = strrchr(path, '/');   /* the folder is fixed; the file name is what differs */
     snd_save();
-    msg_wait("EXPORTED", UI_OK, p2, "Open it from START > Bank.");
+    msg_wait("EXPORTED", UI_OK, f ? f + 1 : path, PDNA_EXPORT_WHERE);
     return true;
   }
   snd_error();
@@ -3009,9 +3009,9 @@ bool gb_export_native(const uint8_t cell80[80]) {
   SfStatus wst = sf_write_verified(path, payload, wrote);
   rmbl_resume();
   if (wst == SF_OK) {
-    char p2[40]; ui_truncate(p2, path, 29);
+    const char* f = strrchr(path, '/');   /* the folder is fixed; the file name is what differs */
     snd_save();
-    msg_wait("EXPORTED", UI_OK, p2, "Open it from START > Bank.");
+    msg_wait("EXPORTED", UI_OK, f ? f + 1 : path, PDNA_EXPORT_WHERE);
     return true;
   }
   snd_error();

@@ -378,15 +378,19 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
 #define PDNA_FILT_VIS       15                /* rows in the window                   */
 /* #409: pick_rows' footer (pdna_pick.c). 38 glyphs at 8 px (sys8) overran the 240-px screen with search + sort
  * ("...SEL find  ST" was the last thing visible); it is drawn proportional, ui_ptext_fit into PDNA_PICKROWS_FOOT_W. */
-#define PDNA_PICKROWS_FOOT_FMT   "A pick L/R +-%d %s%sB back"
+#define PDNA_PICKROWS_FOOT_FMT   "A pick L/R page %s%sB back"
 #define PDNA_PICKROWS_FOOT_FIND  "SELECT find "
 #define PDNA_PICKROWS_FOOT_SORT  "START sort "
 /* B567 f2-14: the dex and move pickers' footers. One space between the hints here and in the item and
  * list footers: with two they are 10-15 px wider than the 232 px row. */
+#define PDNA_DEX_ENTRY_FOOT      "L/R entry  A seen/caught  B back"
+#define PDNA_DEX_ENTRY_FOOT_RO   "L/R entry  B back"
 #define PDNA_DEX_FOOT            "A open L/R view START filter SELECT find B back"
 #define PDNA_MOVE_FOOT           "A pick L/R type START sort SELECT find B back"
 #define PDNA_PICKROWS_FOOT_X     4
 #define PDNA_PICKROWS_FOOT_W     232
+#define PDNA_REC_SUM_FOOT        "A export  SEL import  L/R page  B back"
+#define PDNA_EXPORT_WHERE        "Open it from START > Bank."
 /* ---- P450-S5a: the map lists (source/pdna_maplist.c, pdna_map.c) --------------------------------
  * MAP-LISTS-DESIGN section 4. Every string has a tests/host_textfit_test.c entry. The two map-screen words are
  * drawn by the HUD's tte font (8 px/glyph, <= 29 glyphs); the menu rows and the notes are proportional
@@ -422,7 +426,7 @@ enum { PDNA_NAV_ITEMS(PDNA_NAV_ENUM_ONE) NV_COUNT };
  * list's filter lines), L/R page by 15, START goes to that spot (ask-4504), B goes back. A only moves the cursor
  * until S6 gives it the switch.
  * The list footer replaces pick_rows' generic one through PickRowsEx.foot; every other picker keeps its footer. */
-#define PDNA_ML_LIST_FOOT       "LEFT/RIGHT list  SEL filter  START go there"
+#define PDNA_ML_LIST_FOOT       "<> list  SEL filter  START go  B back"
 #define PDNA_ML_MENU_FOOT       "A open  B back"
 #define PDNA_ML_CHOOSE_FOOT     "A change  B done"
 #define PDNA_ML_CHOOSE_TITLE    "LIST AND FILTER"
@@ -491,7 +495,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_ML_V_VIEW_FULL     "full screen"
 /* P450-S6: the A switch (MAP-LISTS-DESIGN 4, 5). Footers with A on an Omega cart; the old START-only strings stay for a
  * read-only cart. The dialogs draw in BOTH views, so every body line is at most 28 glyphs (the panel's 8 px font at x=8). */
-#define PDNA_ML_LIST_FOOT_SW    "A on/off  START go  SEL filter  <> list"
+#define PDNA_ML_LIST_FOOT_SW    "A on/off  START go  SEL filter  <> list  B back"
 #define PDNA_ML_PANEL_FOOT_SW   "A on/off ST go <> list SEL"
 #define PDNA_ML_DLG_COLS        28
 #define PDNA_ML_DLG_YES         "A switch   B cancel"
@@ -556,7 +560,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_A2_LEG1_A_RO       "info"                            /* a read-only cart: A only explains                */
 #define PDNA_A2_LEG1_B          "B"
 #define PDNA_A2_LEG1_B_W        "back"
-#define PDNA_A2_LEG1_S          "ST"
+#define PDNA_A2_LEG1_S          "START"
 #define PDNA_A2_LEG1_S_W        "go there"
 #define PDNA_A2_LEG2_G          "<>"
 #define PDNA_A2_LEG2_G_W        "group"
@@ -850,7 +854,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_EDIT_RIB_TOUGH_LBL  "Tough Ribbon"
 /* "35  Ups 3": the derived maximum, then the PP-Up count that bought it. */
 #define PDNA_EDIT_MAXPP_FMT     "%u  Ups %u"
-#define PDNA_EDIT_FOOT          "L/R+- A:pick B:exit ST:save"
+#define PDNA_EDIT_FOOT          "<> change  L/R jump  A pick  B back  START save"
 
 /* ---------------------------------------------------------------------------
  * The Game Boy mon editor screen (source/pdna_gbedit.c) and the persist-path popups
@@ -1280,16 +1284,16 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * screen — the screen's own B-in-VIEW does that, same two-B contract as before).
  * SELECT (drop to the flat field-list editor, pdna_gbedit.c) stays documented in
  * pdna_gbsummary.h rather than the footer, same reason as the old macro set. */
-#define PDNA_GBSUM_FOOT_EDIT    "A ok <>edit U/D L/R card B"
+#define PDNA_GBSUM_FOOT_EDIT    "A ok  <> change  U/D field  L/R card  B done"
 /* CREATE mode's two footers (BACKLOG #50 UX-parity): no U/D-scroll-to-another-
  * mon exists (this is the only mon in the visit, same as Gen 3's own create),
  * and START keeps it from EITHER sub-mode -- mirrors pdna_summary.c's own
  * PDNA_SUM_FOOT_CREATE_EDIT/PDNA_SUM_FOOT_CREATE text closely (adapted to this
  * screen's own "L/R card" wording, not Gen 3's card-dot-only convention). */
-#define PDNA_GBSUM_FOOT_CREATE_EDIT "A ok <>edit L/R START keep"
+#define PDNA_GBSUM_FOOT_CREATE_EDIT "A ok  <> change  L/R card  START keep"
 #define PDNA_GBSUM_FOOT_CREATE      "A edit  L/R card  START keep"
-#define PDNA_GBSUM_FOOT_VIEW    "A edit  U/D mon  L/R  SEL  B"
-#define PDNA_GBSUM_FOOT_VIEW_RO "U/D mon  L/R card  SEL  B"
+#define PDNA_GBSUM_FOOT_VIEW    "A edit  U/D mon  L/R card  SEL all  B back"
+#define PDNA_GBSUM_FOOT_VIEW_RO "U/D mon  L/R card  B back"
 
 /* Card 0 INFO: label at PDNA_SUM_CARD_X, value at +VAL_DX — the SAME split
  * IDEA pdna_summary.c's own card_info uses for its 138 px INFO_W, but +52, not
@@ -2865,7 +2869,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
  * measure under that, see the .c file's own row list). */
 #define PDNA_GBCLOCK_TITLE "GEN 2 CLOCK"
 
-#define PDNA_GBCLOCK_ROW_RESET "Ask for the time at next load"
+#define PDNA_GBCLOCK_ROW_RESET "Ask the time at next load"
 #define PDNA_GBCLOCK_ROW_SHIFT "Shift the clock"
 #define PDNA_GBCLOCK_ROW_CLEAR "Clear the clock-error flag"
 #define PDNA_GBCLOCK_SHIFT_KEYS "U/D change  L/R fld  A set  B"   /* 29 ch = 232 px @ x=4 (the 31-ch original clipped at 252) */
@@ -3211,6 +3215,8 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_IDW_L1    "Friends who have it match it by name,"
 #define PDNA_IDW_L2    "sex and ID. To go back you need:"
 #define PDNA_IDW_ID_FMT "ID %05u  SID %05u"
+#define PDNA_IDW_WHO_FMT "Name %s  Sex %s"
+#define PDNA_IDW_ASK "Change it anyway?"
 #define PDNA_IDW_NOBASE_TITLE "CHANGE IDENTITY?"
 #define PDNA_IDW_NOBASE "Pokemon you caught will count as traded until you change it back."
 

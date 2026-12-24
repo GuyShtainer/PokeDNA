@@ -564,7 +564,7 @@ static __attribute__((noinline)) void pnl_legend(const MlScreen* m, const MlPane
   pnl_put(env, c, 0, y + 1, "", PDNA_A2_LEG_COLS, MLF_C_WHITE);
   pnl_put(env, c, 0, y, PDNA_A2_LEG1_A, 1, MLF_C_CYAN);   pnl_put(env, c, 2, y, can_sw ? PDNA_A2_LEG1_A_W : PDNA_A2_LEG1_A_RO, 6, MLF_C_WHITE);
   pnl_put(env, c, 9, y, PDNA_A2_LEG1_B, 1, MLF_C_CYAN);   pnl_put(env, c, 11, y, PDNA_A2_LEG1_B_W, 4, MLF_C_WHITE);
-  pnl_put(env, c, 16, y, PDNA_A2_LEG1_S, 2, MLF_C_CYAN);  pnl_put(env, c, 19, y, PDNA_A2_LEG1_S_W, 8, MLF_C_WHITE);
+  pnl_put(env, c, 16, y, PDNA_A2_LEG1_S, 5, MLF_C_CYAN);  pnl_put(env, c, 22, y, PDNA_A2_LEG1_S_W, 8, MLF_C_WHITE);
   pnl_put(env, c, 0, y + 1, PDNA_A2_LEG2_G, 2, MLF_C_CYAN);  pnl_put(env, c, 3, y + 1, PDNA_A2_LEG2_G_W, 5, MLF_C_WHITE);
   pnl_put(env, c, 9, y + 1, PDNA_A2_LEG2_F, 3, MLF_C_CYAN);  pnl_put(env, c, 13, y + 1, PDNA_A2_LEG2_F_W, 6, MLF_C_WHITE);
   pnl_put(env, c, 20, y + 1, PDNA_A2_LEG2_P, 3, MLF_C_CYAN); pnl_put(env, c, 24, y + 1, PDNA_A2_LEG2_P_W, 4, MLF_C_WHITE);

@@ -204,11 +204,11 @@ def pin_bag_count(s: str) -> bool:
 # (name, file, pin, text to replace, replacement)
 PINS = [
     ("identity check on every edit (name)", "pdna_trainer.c", pin_identity,
-     "if (id_edit_ok(sb1, game, tid, sid, false) && osk_input", "if (osk_input"),
+     "if (id_edit_ok(sb1, game, name, gender, tid, sid, false) && osk_input", "if (osk_input"),
     ("identity check on the card's sex", "pdna_trainer.c", pin_identity,
-     "if (!id_edit_ok(sb1, game, *tid, *sid, true)) break;", ""),
+     "if (!id_edit_ok(sb1, game, name, *gender, *tid, *sid, true)) break;", ""),
     ("identity: sex is not warned as a new ID", "pdna_trainer.c", pin_identity,
-     "if (id_edit_ok(sb1, game, tid, sid, true) &&", "if (id_edit_ok(sb1, game, tid, sid, false) &&"),
+     "if (id_edit_ok(sb1, game, name, gender, tid, sid, true) &&", "if (id_edit_ok(sb1, game, name, gender, tid, sid, false) &&"),
     ("History names a release", "pdna_main.c", pin_step_names,
      'app_step_begin("Release");', ""),
     ("History names an item change", "pdna_main.c", pin_step_names,

@@ -75,7 +75,7 @@ static void render(const GbEditMon* e, const uint8_t* rows, int nrows, int sel, 
     if (note) ui_ptext_right(UI_SCR_W - 4, 0, UI_WARN, note);
     ui_hline(0, 19, UI_SCR_W, UI_BORDER);
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, PDNA_EDIT_FOOT);
+    ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_EDIT_FOOT);
   }
 
   gbe_header(e, hdr, sizeof hdr);

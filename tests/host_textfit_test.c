@@ -1228,11 +1228,11 @@ int main(void) {
       (int)strlen(PDNA_GBSUM_CARD_MOVES) * SYS8_W, PDNA_GBSUM_CARD_MOVES);
   chk("card title", PDNA_SUM_CARD_X, PDNA_SUM_CARD_W,
       (int)strlen(PDNA_GBSUM_CARD_ORIGIN) * SYS8_W, PDNA_GBSUM_CARD_ORIGIN);
-  T(PDNA_GBSUM_FOOT_VIEW,    4);
-  T(PDNA_GBSUM_FOOT_VIEW_RO, 4);
-  T(PDNA_GBSUM_FOOT_EDIT,    4);
-  T(PDNA_GBSUM_FOOT_CREATE_EDIT, 4);   /* BACKLOG #50 UX-parity */
-  T(PDNA_GBSUM_FOOT_CREATE,      4);
+  PF(PDNA_GBSUM_FOOT_VIEW, 4, 232);
+  PF(PDNA_GBSUM_FOOT_VIEW_RO, 4, 232);
+  PF(PDNA_GBSUM_FOOT_EDIT, 4, 232);
+  PF(PDNA_GBSUM_FOOT_CREATE_EDIT, 4, 232);   /* BACKLOG #50 UX-parity */
+  PF(PDNA_GBSUM_FOOT_CREATE, 4, 232);
 
   /* Card 0 (INFO): field_row()'s labels at PDNA_SUM_CARD_X, budgeted to
    * PDNA_GBSUM_VAL_DX (the value column's own start) rather than the screen
@@ -1561,6 +1561,9 @@ int main(void) {
   PF(PDNA_IDW_TITLE, 10, 220);
   PF(PDNA_IDW_L1, 10, 220);
   PF(PDNA_IDW_L2, 10, 220);
+  PF(PDNA_IDW_ASK, 10, 220);
+  { char b[48]; snprintf(b, sizeof b, PDNA_IDW_WHO_FMT, "WWWWWWW", "female"); PF(b, 10, 220); }
+  PF(PDNA_EXPORT_WHERE, 28, 184);
   { char b[32]; snprintf(b, sizeof b, PDNA_IDW_ID_FMT, 65535u, 65535u); PF(b, 10, 220); }
   { char b[32]; snprintf(b, sizeof b, PDNA_IDW_ID_FMT, 44444u, 44444u); PF(b, 10, 220); }
   PF(PDNA_IDW_NOBASE_TITLE, 28, 184);
@@ -2851,7 +2854,7 @@ int main(void) {
    * host can measure; the geometry they live in comes from pdna_layout.h. */
   printf("\n== max-PP rows ==\n");
   {
-    T(PDNA_EDIT_FOOT, 4);
+    PF(PDNA_EDIT_FOOT, 4, 232);
     /* Labels are NOT truncated: an over-long one paints into the value column. */
     { char b[32];
       for (int n = 1; n <= 4; n++) {
@@ -2906,6 +2909,9 @@ int main(void) {
          PDNA_SUM_ORG_LAST_Y + UI_ROW_H - 1, PDNA_SUM_NOTE_Y - 1);
   }
     PF(PDNA_DEX_FOOT, 2, 236);                                   /* B567 f2-14 */
+    PF(PDNA_DEX_ENTRY_FOOT, 4, 232);                             /* B567-F5: the drawn footers, proportional */
+    PF(PDNA_DEX_ENTRY_FOOT_RO, 4, 232);
+    PF(PDNA_REC_SUM_FOOT, 4, 232);
     PF(PDNA_MOVE_FOOT, 4, 232);
     PF(PDNA_ITEM_FOOT, 4, 232);
     PF(PDNA_OSK_FOOT, 2, 236);                                   /* B567 f2-13 */
@@ -3547,15 +3553,13 @@ int main(void) {
 
   /* ==== BACKLOG #409 pick_rows footer: search + sort at the largest page step (PDNA_FILT_VIS) ==== */
   {
-    static const int pages[] = { 5, 10, PDNA_FILT_VIS };
-    for (unsigned pi = 0; pi < sizeof pages / sizeof pages[0]; pi++)
-      for (int srch = 0; srch < 2; srch++)
-        for (int srt = 0; srt < 2; srt++) {
-          char foot[64];
-          snprintf(foot, sizeof foot, PDNA_PICKROWS_FOOT_FMT, pages[pi],
-                   srch ? PDNA_PICKROWS_FOOT_FIND : "", srt ? PDNA_PICKROWS_FOOT_SORT : "");
-          PF(foot, PDNA_PICKROWS_FOOT_X, PDNA_PICKROWS_FOOT_W);
-        }
+    for (int srch = 0; srch < 2; srch++)
+      for (int srt = 0; srt < 2; srt++) {
+        char foot[64];
+        snprintf(foot, sizeof foot, PDNA_PICKROWS_FOOT_FMT,
+                 srch ? PDNA_PICKROWS_FOOT_FIND : "", srt ? PDNA_PICKROWS_FOOT_SORT : "");
+        PF(foot, PDNA_PICKROWS_FOOT_X, PDNA_PICKROWS_FOOT_W);
+      }
   }
 
   /* ==== P450-S5a map lists: worst-case counts (3-digit) in every row, the note, progress, HUD word, footer ==== */

@@ -240,7 +240,7 @@ static void render(const PkMon* c, uint16_t hp, int sel, int top, EditPaint* pv)
     ui_text(4, 0, UI_TITLE, "EDIT POKEMON");
     ui_hline(0, 19, UI_SCR_W, UI_BORDER);
     ui_hline(0, 151, UI_SCR_W, UI_BORDER);
-    ui_text(4, 152, UI_DIM, PDNA_EDIT_FOOT);
+    ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_EDIT_FOOT);
   }
 
   /* EV total (top-right). Both the number and its colour are pure functions of the six

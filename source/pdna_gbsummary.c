@@ -525,7 +525,7 @@ static void render(const GbEditMon* e, const PkMon* left, bool left_ok, bool dra
   const char* foot = editing ? (create ? PDNA_GBSUM_FOOT_CREATE_EDIT : PDNA_GBSUM_FOOT_EDIT)
                    : create  ? PDNA_GBSUM_FOOT_CREATE
                    : can_edit ? PDNA_GBSUM_FOOT_VIEW : PDNA_GBSUM_FOOT_VIEW_RO;
-  ui_text(4, PDNA_SUM_FOOTER_Y, UI_DIM, foot);
+  ui_ptext_fit(4, PDNA_SUM_FOOTER_Y, 232, UI_DIM, foot);
 }
 
 /* ---- input dispatch, split out of pdna_gbsummary() so that function stays a
