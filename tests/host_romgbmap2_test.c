@@ -4,7 +4,7 @@
  * the code that runs on the GBA.
  *
  *   cc -std=c11 -Wall -Wextra -I source tests/host_romgbmap2_test.c \
- *      source/rom_gbmap2.c source/rom_gbmap.c -o /tmp/hgbmap2 && /tmp/hgbmap2
+ *      source/gb_shapescan.c source/rom_gbmap2.c source/rom_gbmap.c -o /tmp/hgbmap2 && /tmp/hgbmap2
  *
  * ORACLE: docs/GB-MAP-DESIGN-G2.md §3.4/§2.4/§2.5/§8, independently
  * re-derived (see this test's own comments) and cross-checked against

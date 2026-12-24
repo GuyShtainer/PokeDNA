@@ -73,7 +73,7 @@ SURGERY_SRCS = [
     "source/gen3_box.c", "source/evolutions.c", "source/gen3_save.c",
     "source/gen3_edit.c", "source/gen3_daycare.c",
     "source/item_map_g2g3.c", "source/item_map_g1g2.c", "source/gb_item_names.c",
-    "source/rom_gbmap.c",
+    "source/rom_gbmap.c", "source/gb_shapescan.c",
     # P472-T1: --op warp2p's own dependencies (the in-map Gen-2 teleport core + the Gen-2
     # map reader that gives it the current map's bounds).
     "source/rom_gbmap2.c", "source/gb2_warp.c",

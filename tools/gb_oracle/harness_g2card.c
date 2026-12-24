@@ -18,7 +18,7 @@
  *
  *   cc -std=c11 -Wall -Wextra -I <pokedna>/source -DPDNA_GBSCREEN_HOST_TEST \
  *      harness_g2card.c <pokedna>/source/g2card_cells.c \
- *      <pokedna>/source/pdna_gbscreen.c <pokedna>/source/rom_gbui.c \
+ *      <pokedna>/source/pdna_gbscreen.c <pokedna>/source/gb_shapescan.c <pokedna>/source/rom_gbui.c \
  *      <pokedna>/source/gb_sprite_codec.c <pokedna>/source/gb_edit.c \
  *      <pokedna>/source/gen1_save.c <pokedna>/source/gen2_save.c \
  *      -o /tmp/g2card_dump && /tmp/g2card_dump path/to/Gold.gbc

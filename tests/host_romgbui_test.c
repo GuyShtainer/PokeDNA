@@ -3,7 +3,7 @@
  * through the GbReadFn callback, so the code under test is byte-for-byte
  * the code that runs on the GBA.
  *
- *   cc -std=c11 -Wall -Wextra -I source tests/host_romgbui_test.c source/rom_gbui.c source/gb_sprite_codec.c -o /tmp/hgbui && /tmp/hgbui
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_romgbui_test.c source/gb_shapescan.c source/rom_gbui.c source/gb_sprite_codec.c -o /tmp/hgbui && /tmp/hgbui
  *
  * WHAT MAKES THIS MORE THAN "one thing agreeing with itself"
  * -------------------------------------------------------

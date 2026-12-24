@@ -6,7 +6,7 @@
  * FIXED extras (636 -> 606, 659 -> 629): a tree is a GIFT row now, never a FIXED one.
  * RUN_HOST_TESTS: no argv
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gbmaplist2_test.c \
- *     source/gb_maplist2.c source/gb_mlkeys.c source/rom_gbmap2.c source/rom_gbmap.c source/rom_script.c \
+ *     source/gb_maplist2.c source/gb_mlkeys.c source/gb_shapescan.c source/rom_gbmap2.c source/rom_gbmap.c source/rom_script.c \
  *     source/rom_map.c source/rom_trainer.c source/rom_maplist.c source/rom_gift.c source/obj_group.c source/obj_role.c source/data_tables.c \
  *     source/gen3_flags.c source/gen3_items.c source/gb_flags_rw.c source/gb_session.c source/gb_edit.c \
  *     source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/item_map_g2g3.c \

@@ -247,7 +247,7 @@ def demo_gold_card(gb_roms: Path, mgba_vendor):
     with tempfile.TemporaryDirectory() as td:
         harness = _build_harness(
             ["harness_g2card.c", "source/g2card_cells.c", "source/pdna_gbscreen.c",
-             "source/rom_gbui.c", "source/gb_sprite_codec.c", "source/gb_edit.c",
+             "source/rom_gbui.c", "source/gb_shapescan.c", "source/gb_sprite_codec.c", "source/gb_edit.c",
              "source/gen1_save.c", "source/gen2_save.c"],
             "g2card_dump", tempdir=td)
         cells_out = subprocess.run([str(harness), str(rom)], capture_output=True, text=True)
@@ -300,7 +300,7 @@ def demo_red_bag(gb_roms: Path, mgba_vendor):
     with tempfile.TemporaryDirectory() as td:
         (Path(td) / "g1bag_body.inc").write_text(body + "\n")
         harness = _build_harness(
-            ["harness_g1bag.c", "source/pdna_gbscreen.c", "source/rom_gbui.c",
+            ["harness_g1bag.c", "source/pdna_gbscreen.c", "source/rom_gbui.c", "source/gb_shapescan.c",
              "source/gb_sprite_codec.c", "source/gb_edit.c", "source/gen1_save.c",
              "source/gen2_save.c"],
             "g1bag_dump", tempdir=td)

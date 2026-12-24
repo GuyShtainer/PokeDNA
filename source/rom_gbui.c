@@ -3,7 +3,7 @@
  * per-signature citations and the fail-closed rules. Pure C: no tonc, no
  * FatFs, no GBA headers. */
 #include "rom_gbui.h"
-#include "gb_scanwin.h"
+#include "gb_shapescan.h"
 
 #include <string.h>
 
@@ -80,7 +80,7 @@ static int parse_header(const Scan* s, uint8_t* out_banks, uint32_t* out_id_hash
 
 /* All fixed-size structural checks re-read through a bounded local buffer
  * rather than the scan window, which is only valid during the single
- * scan_multi pass. */
+ * gb_shapescan pass. */
 
 static uint32_t distinct_tiles(const Scan* s, uint32_t off, uint8_t bpp, uint32_t ntiles) {
   uint32_t stride = (bpp == 2) ? 16u : 8u;
@@ -217,8 +217,6 @@ static int g1_keyitems_verify(const Scan* s, uint32_t off) {
  * needs `banks` or a fresh read happens in the try_*() functions below,
  * against the RAW hit offset. */
 
-typedef int (*ScanCb)(const uint8_t* w);
-
 static int g1_font_cb(const uint8_t* w) {
   return w[0]==0xF0 && w[1]==0x40 && w[2]==0xCB && w[3]==0x7F && w[4]==0x20 &&
          w[6]==0x21 && w[9]==0x11 && w[12]==0x01 && w[13]==0x00 && w[14]==0x04 &&
@@ -298,17 +296,35 @@ static int g2_pack_cb(const uint8_t* w) {
          p3 == (uint16_t)(base + 480);
 }
 
+/* J_G2_PACK is first on purpose: it has no first byte, so it is in every gate, and gb_shapescan() walks a gate from
+ * bit 0 up. */
 enum {
-  J_G1_FONT = 0, J_G1_TEXTBOX, J_G1_CARDFRAME, J_G1_BADGES, J_G1_PLAYERPIC,
+  J_G2_PACK = 0,
+  J_G1_FONT, J_G1_TEXTBOX, J_G1_CARDFRAME, J_G1_BADGES, J_G1_PLAYERPIC,
   J_G1_KEYITEMS,
-  J_G2_FRAME, J_G2_BADGELEADER, J_G2_CARDPIC_CM, J_G2_CARDPIC_GOLD, J_G2_PACK,
+  J_G2_FRAME, J_G2_BADGELEADER, J_G2_CARDPIC_CM, J_G2_CARDPIC_GOLD,
   J_COUNT
+};
+
+/* The patterns with their gates (gb_shapescan.h): each test is a byte the matcher above already demands. */
+static const GbShapeRule UI_RULES[J_COUNT] = {
+  [J_G2_PACK]         = { g2_pack_cb,          8, 0x00, 0xFF, { { 1, 0x40, 0x7F }, { 3, 0x40, 0x7F } } },
+  [J_G1_FONT]         = { g1_font_cb,         18, 0xF0, 0xF0, { { 2, 0xCB, 0xCB }, GB_SHAPE_NOTEST } },
+  [J_G1_TEXTBOX]      = { g1_textbox_cb,      18, 0xF0, 0xF0, { { 2, 0xCB, 0xCB }, GB_SHAPE_NOTEST } },
+  [J_G1_CARDFRAME]    = { g1_cardframe_cb,    33, 0x21, 0x21, { { 3, 0x11, 0x11 }, GB_SHAPE_NOTEST } },
+  [J_G1_BADGES]       = { g1_badges_cb,        8, 0x20, 0x20, { { 1, 0x28, 0x28 }, GB_SHAPE_NOTEST } },
+  [J_G1_PLAYERPIC]    = { g1_playerpic_cb,     6, 0x11, 0x11, { { 3, 0x01, 0x01 }, GB_SHAPE_NOTEST } },
+  [J_G1_KEYITEMS]     = { g1_keyitem_cb,      17, 0xFE, 0xFE, { { 1, 0xC4, 0xC4 }, GB_SHAPE_NOTEST } },
+  [J_G2_FRAME]        = { g2_frame_cb,        22, 0xFA, 0xFA, { { 3, 0xE6, 0xE6 }, GB_SHAPE_NOTEST } },
+  [J_G2_BADGELEADER]  = { g2_badgeleader_cb,  22, 0x11, 0x11, { { 3, 0x21, 0x21 }, GB_SHAPE_NOTEST } },
+  [J_G2_CARDPIC_CM]   = { g2_cardpic_cm_cb,   33, 0x21, 0x21, { { 3, 0xFA, 0xFA }, GB_SHAPE_NOTEST } },
+  [J_G2_CARDPIC_GOLD] = { g2_cardpic_gold_cb, 26, 0x21, 0x21, { { 3, 0x11, 0x11 }, GB_SHAPE_NOTEST } },
 };
 
 /* Only G1-P's raw anchor hits this many times before the 0x77 filter (see
  * rom_gbui.h) -- MEASURED across the corpus: Red 71, Yellow 74, Gold 96,
  * Crystal 97 (the g1_playerpic pattern still fires spuriously in the Gen-2
- * ROMs since scan_multi runs every job against every ROM regardless of which
+ * ROMs since the scan runs every job against every ROM regardless of which
  * gen it turns out to be; those hits are simply never inspected because the
  * Gen-1 try-block bails out on J_G1_FONT.n before it ever looks at
  * J_G1_PLAYERPIC, so 96 slots is plenty even though Crystal's raw count is
@@ -322,58 +338,6 @@ enum {
  * (96 slots, 384 B) is 672 B, a >4 KB reduction with identical behaviour. */
 #define SCAN_SMALL_CAP  8u
 #define SCAN_PLAYERPIC_CAP 96u
-
-typedef struct {
-  ScanCb    cb;
-  uint32_t  look;
-  uint32_t* off;               /* caller-owned, size == cap                 */
-  uint32_t  cap;
-  uint32_t  n;                 /* > cap means "too many, fail closed"       */
-} ScanJob;
-
-static int scan_multi(const Scan* s, ScanJob* jobs, uint32_t njobs) {
-  uint8_t* w = s->scratch;
-  uint32_t cap = s->scratch_len;
-  uint32_t look = 0, minlook = 0xFFFFFFFFu;
-  for (uint32_t j = 0; j < njobs; j++) {
-    jobs[j].n = 0;
-    if (jobs[j].look > look) look = jobs[j].look;
-    if (jobs[j].look < minlook) minlook = jobs[j].look;
-  }
-  /* Forward-only, sector-aligned reads (gb_scanwin.h) -- the same window rule as
-   * rom_gbsprite.c's scan_multi, for the same measured reason. */
-  GbScanWin sw;
-  if (!w || !gb_scanwin_init(&sw, s->size, cap, look)) return 0;
-  while (gb_scanwin_plan(&sw, w)) {
-    if (!rd(s, sw.rd_off, w + sw.rd_dst, sw.rd_len)) return 0;
-    uint32_t cnt = gb_scanwin_filled(&sw);
-    uint32_t n = sw.have;
-    for (uint32_t i = sw.first; i < sw.first + cnt; i++) {
-      const uint8_t* p = w + i;
-      for (uint32_t j = 0; j < njobs; j++) {
-        if (!jobs[j].cb(p)) continue;
-        if (jobs[j].n < jobs[j].cap) jobs[j].off[jobs[j].n] = sw.base + i;
-        jobs[j].n++;
-      }
-    }
-    /* This window is bounded by the LONGEST pattern (`look`), so a shorter
-     * signature duplicated in the final `look - minlook` bytes of the ROM is
-     * never tested by the loop above. On the last window only, sweep those
-     * remaining starts with each job bounded by its OWN pattern length. */
-    if (gb_scanwin_is_last(&sw)) {
-      for (uint32_t i = sw.first + cnt; i + minlook <= n; i++) {
-        const uint8_t* p = w + i;
-        for (uint32_t j = 0; j < njobs; j++) {
-          if (i + jobs[j].look > n) continue;
-          if (!jobs[j].cb(p)) continue;
-          if (jobs[j].n < jobs[j].cap) jobs[j].off[jobs[j].n] = sw.base + i;
-          jobs[j].n++;
-        }
-      }
-    }
-  }
-  return 1;
-}
 
 /* --------------------------------------------------------- try_* (Gen 1) */
 
@@ -534,8 +498,7 @@ typedef struct {
 static int locate(const Scan* s, LocResult* r) {
   memset(r, 0, sizeof *r);
 
-  ScanJob jobs[J_COUNT];
-  memset(jobs, 0, sizeof jobs);
+  GbShapeJob jobs[J_COUNT];
 
   uint32_t hits_font[SCAN_SMALL_CAP], hits_textbox[SCAN_SMALL_CAP],
            hits_cardframe[SCAN_SMALL_CAP], hits_badges[SCAN_SMALL_CAP],
@@ -545,29 +508,15 @@ static int locate(const Scan* s, LocResult* r) {
            hits_pack[SCAN_SMALL_CAP];
   uint32_t hits_playerpic[SCAN_PLAYERPIC_CAP];
 
-  jobs[J_G1_FONT        ].cb = g1_font_cb;         jobs[J_G1_FONT        ].look = 18;
-  jobs[J_G1_FONT        ].off = hits_font;         jobs[J_G1_FONT        ].cap = SCAN_SMALL_CAP;
-  jobs[J_G1_TEXTBOX     ].cb = g1_textbox_cb;      jobs[J_G1_TEXTBOX     ].look = 18;
-  jobs[J_G1_TEXTBOX     ].off = hits_textbox;      jobs[J_G1_TEXTBOX     ].cap = SCAN_SMALL_CAP;
-  jobs[J_G1_CARDFRAME   ].cb = g1_cardframe_cb;    jobs[J_G1_CARDFRAME   ].look = 33;
-  jobs[J_G1_CARDFRAME   ].off = hits_cardframe;    jobs[J_G1_CARDFRAME   ].cap = SCAN_SMALL_CAP;
-  jobs[J_G1_BADGES      ].cb = g1_badges_cb;       jobs[J_G1_BADGES      ].look = 8;
-  jobs[J_G1_BADGES      ].off = hits_badges;       jobs[J_G1_BADGES      ].cap = SCAN_SMALL_CAP;
-  jobs[J_G1_PLAYERPIC   ].cb = g1_playerpic_cb;    jobs[J_G1_PLAYERPIC   ].look = 6;
-  jobs[J_G1_PLAYERPIC   ].off = hits_playerpic;    jobs[J_G1_PLAYERPIC   ].cap = SCAN_PLAYERPIC_CAP;
-  jobs[J_G1_KEYITEMS    ].cb = g1_keyitem_cb;      jobs[J_G1_KEYITEMS    ].look = 17;
-  jobs[J_G1_KEYITEMS    ].off = hits_keyitems;     jobs[J_G1_KEYITEMS    ].cap = SCAN_SMALL_CAP;
-  jobs[J_G2_FRAME       ].cb = g2_frame_cb;        jobs[J_G2_FRAME       ].look = 22;
-  jobs[J_G2_FRAME       ].off = hits_frame;        jobs[J_G2_FRAME       ].cap = SCAN_SMALL_CAP;
-  jobs[J_G2_BADGELEADER ].cb = g2_badgeleader_cb;  jobs[J_G2_BADGELEADER ].look = 22;
-  jobs[J_G2_BADGELEADER ].off = hits_badgeleader;  jobs[J_G2_BADGELEADER ].cap = SCAN_SMALL_CAP;
-  jobs[J_G2_CARDPIC_CM  ].cb = g2_cardpic_cm_cb;   jobs[J_G2_CARDPIC_CM  ].look = 33;
-  jobs[J_G2_CARDPIC_CM  ].off = hits_cardpic_cm;   jobs[J_G2_CARDPIC_CM  ].cap = SCAN_SMALL_CAP;
-  jobs[J_G2_CARDPIC_GOLD].cb = g2_cardpic_gold_cb; jobs[J_G2_CARDPIC_GOLD].look = 26;
-  jobs[J_G2_CARDPIC_GOLD].off = hits_cardpic_gold; jobs[J_G2_CARDPIC_GOLD].cap = SCAN_SMALL_CAP;
-  jobs[J_G2_PACK        ].cb = g2_pack_cb;         jobs[J_G2_PACK        ].look = 8;
-  jobs[J_G2_PACK        ].off = hits_pack;         jobs[J_G2_PACK        ].cap = SCAN_SMALL_CAP;
-  if (!scan_multi(s, jobs, J_COUNT)) return 0;
+  uint32_t* const off[J_COUNT] = {
+    [J_G2_PACK] = hits_pack, [J_G1_FONT] = hits_font, [J_G1_TEXTBOX] = hits_textbox,
+    [J_G1_CARDFRAME] = hits_cardframe, [J_G1_BADGES] = hits_badges, [J_G1_PLAYERPIC] = hits_playerpic,
+    [J_G1_KEYITEMS] = hits_keyitems, [J_G2_FRAME] = hits_frame, [J_G2_BADGELEADER] = hits_badgeleader,
+    [J_G2_CARDPIC_CM] = hits_cardpic_cm, [J_G2_CARDPIC_GOLD] = hits_cardpic_gold,
+  };
+  for (uint32_t j = 0; j < J_COUNT; j++)
+    jobs[j] = (GbShapeJob){ &UI_RULES[j], off[j], j == J_G1_PLAYERPIC ? SCAN_PLAYERPIC_CAP : SCAN_SMALL_CAP, 0 };
+  if (!gb_shapescan(s->read, s->ctx, s->size, s->scratch, s->scratch_len, jobs, J_COUNT)) return 0;
 
   /* ---------------------------------------------------------- Gen 1 ---- */
   do {
@@ -801,7 +750,7 @@ void rom_gbui_save_loc(const RomGbUi* gu, RomGbUiLoc* out) {
 /* ------------------------------------------------- anchor re-derivation */
 /* BACKLOG #71. Each of these re-reads a SHORT, FIXED-SIZE run at the cached
  * ANCHOR file offset (never the block itself), confirms it is still
- * byte-for-byte the same ScanCb signature locate() originally matched there,
+ * byte-for-byte the same matcher locate() originally matched there,
  * decodes the exact same address/bank operand(s) the matching try_*()
  * function decodes, and rejects unless that recomputation lands EXACTLY on
  * the cached block offset -- never a plausibility check on the block's own
@@ -812,7 +761,7 @@ void rom_gbui_save_loc(const RomGbUi* gu, RomGbUiLoc* out) {
  * cache record. One short read per call (the signature's own `look` bytes,
  * <= 33 B) -- see the header's cost note for the per-open() total. */
 
-static int anchor_addr_bank(const Scan* s, ScanCb cb, uint32_t look,
+static int anchor_addr_bank(const Scan* s, GbShapeCb cb, uint32_t look,
                             uint32_t anchor, uint32_t addr_off, uint32_t bank_off,
                             uint32_t expect) {
   uint8_t w[40];

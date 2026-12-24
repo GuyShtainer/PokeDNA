@@ -1,6 +1,6 @@
 /* source/gb_riskymap.c -- the risky-map table and the save-state reader (P472 lane X1).
  *
- *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_riskymap_test.c source/gb_riskymap.c source/gb_flags.c source/gb_session.c source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gb_fields.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c source/rom_gbmap.c source/rom_gbmap2.c -o /tmp/hriskymap && /tmp/hriskymap
+ *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_riskymap_test.c source/gb_riskymap.c source/gb_flags.c source/gb_session.c source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gb_fields.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c source/gb_shapescan.c source/rom_gbmap.c source/rom_gbmap2.c -o /tmp/hriskymap && /tmp/hriskymap
  *
  * (a) The 208 rows of docs/P472-lanes/tr/reachable-maps.tsv are embedded below as expected
  *     numbers (a copy independent of the source table) and every one must equal gbrisky_map;

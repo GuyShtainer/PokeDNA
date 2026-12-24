@@ -42,7 +42,7 @@
  *      source/gen3_save.c \
  *      source/gen3_edit.c \
  *      source/gen3_daycare.c \
- *      source/rom_gbmap.c \
+ *      source/gb_shapescan.c source/rom_gbmap.c \
  *      source/rom_gbmap2.c source/gb2_warp.c \
  *      -o /tmp/hgbsurg
  *

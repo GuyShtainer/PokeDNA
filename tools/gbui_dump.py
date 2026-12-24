@@ -58,6 +58,7 @@ def build_driver(bin_path: Path) -> None:
     cmd = ["cc", "-std=c11", "-Wall", "-Wextra", "-I", str(ROOT / "source"),
            str(ROOT / "tools" / "gbui_dump_driver.c"),
            str(ROOT / "source" / "rom_gbui.c"),
+           str(ROOT / "source" / "gb_shapescan.c"),
            str(ROOT / "source" / "gb_sprite_codec.c"),
            "-o", str(bin_path)]
     r = subprocess.run(cmd, capture_output=True, text=True)

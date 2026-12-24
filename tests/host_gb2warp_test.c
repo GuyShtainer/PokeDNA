@@ -1,7 +1,7 @@
 /* source/gb2_warp.c -- the Gen-2 in-map teleport writer's pure-C core -- under test
  * against Guy's real Gold/Crystal saves (P472 lane T1, item 910).
  *
- *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gb2warp_test.c source/gb2_warp.c source/rom_gbmap2.c source/rom_gbmap.c source/gb_session.c source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gb_fields.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c -o /tmp/hgb2w && /tmp/hgb2w
+ *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gb2warp_test.c source/gb2_warp.c source/gb_shapescan.c source/rom_gbmap2.c source/rom_gbmap.c source/gb_session.c source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gb_fields.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c -o /tmp/hgb2w && /tmp/hgb2w
  *
  * The expected values here are an INDEPENDENT witness: the file offsets are literals (the
  * generator's own cited numbers), the +4 rule is spelled out, not read back from gb2_warp.c.

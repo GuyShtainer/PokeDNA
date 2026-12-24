@@ -4,7 +4,7 @@
  * TEST TIME only -- ships no data (same posture as host_romgbmap_test.c).
  *
  *   cc -std=c11 -Wall -Wextra -I source tests/host_gblz_test.c \
- *      source/gb_lz.c source/rom_gbmap2.c source/rom_gbmap.c \
+ *      source/gb_lz.c source/gb_shapescan.c source/rom_gbmap2.c source/rom_gbmap.c \
  *      -o /tmp/hgblz && /tmp/hgblz
  *
  * Coverage (docs/briefs/map-g2-brief.md Step 2):

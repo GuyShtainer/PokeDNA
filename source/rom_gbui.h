@@ -299,7 +299,7 @@ typedef enum {
  * a FATAL there means PDNA_GB_UI_NEED needs re-deriving right now, not later. */
 #define PDNA_GB_UI_NEED 6088
 
-/* Each entry is the SCAN HIT file offset (where the locator's ScanCb pattern
+/* Each entry is the SCAN HIT file offset (where the locator's pattern
  * matched), never a located block itself. gen 1 uses FONT/TEXTBOX/CARDFRAME/
  * BADGES/PLAYERPIC; gen 2 uses FRAMES/BADGELEADER/CARDPIC/PACK_M/PACK_F
  * (PACK_F only when cardpic_f != 0, i.e. Crystal-shaped). The two sets never

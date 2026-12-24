@@ -412,7 +412,7 @@ def check(frame_png: str | Path | Image.Image | np.ndarray,
 
 GBUI_DRIVER_SRC = ROOT / "tools" / "gbclaim_font_driver.c"
 GBUI_C_SOURCES = [
-    "rom_gbui.c", "gb_edit.c", "data_tables.c", "gen1_save.c", "gen2_save.c",
+    "rom_gbui.c", "gb_shapescan.c", "gb_edit.c", "data_tables.c", "gen1_save.c", "gen2_save.c",
     "gen1_write.c", "gen2_write.c", "gb_session.c",
     "item_map_g2g3.c", "item_map_g1g2.c", "gb_item_names.c", "gb_bag.c", "gb_fields.c",
     "gen3_to_gb.c", "gb_sidecar.c", "bank_cell.c", "gen3_edit.c", "gen3_mon.c",

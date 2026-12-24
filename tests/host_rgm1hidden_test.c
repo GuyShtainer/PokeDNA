@@ -4,7 +4,7 @@
  * pokered / pokeyellow symbol files (not through the shape patterns) -- per-map item/coin counts, the item-id
  * checksum, the table offsets, and the trainer flag numbers (count, sum, distinct, the maps that fall back).
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -Wall -Wextra -I source tests/host_rgm1hidden_test.c source/rom_gbmap.c -o /tmp/hrgm1h && /tmp/hrgm1h
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_rgm1hidden_test.c source/gb_shapescan.c source/rom_gbmap.c -o /tmp/hrgm1h && /tmp/hrgm1h
  */
 #include "pdna_paths.h"
 #include <stdio.h>

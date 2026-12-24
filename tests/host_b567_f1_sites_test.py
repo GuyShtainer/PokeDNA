@@ -67,7 +67,7 @@ header_mutant("forget keeps q[1]", "  k->q[1] = 0;\n}", "}")
 
 
 # f1-2: the bank-map memo. The checks live in host_gbscan_test.c (part_b_f1_memo, D2); each mutant must turn it red.
-GBSCAN = ["source/rom_gbicon.c", "source/rom_gbui.c", "source/gb_sprite_codec.c", "lib/fatfs/ff.c",
+GBSCAN = ["source/rom_gbicon.c", "source/rom_gbui.c", "source/gb_shapescan.c", "source/gb_sprite_codec.c", "lib/fatfs/ff.c",
           "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c"]
 COPY = "memcpy(gs->bank_map, s_bank_memo.bank_map, sizeof gs->bank_map);"
 

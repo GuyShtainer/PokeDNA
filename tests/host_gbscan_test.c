@@ -4,7 +4,7 @@
  * lib/fatfs over tests/hostfat's RAM disk.
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -DROM_GBSPRITE_JOB_COUNTERS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
- *      tests/host_gbscan_test.c source/rom_gbsprite.c source/rom_gbicon.c source/rom_gbui.c \
+ *      tests/host_gbscan_test.c source/rom_gbsprite.c source/rom_gbicon.c source/gb_shapescan.c source/rom_gbui.c \
  *      source/gb_sprite_codec.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c -o /tmp/hgbscan && /tmp/hgbscan
  *
  * A. gb_scanwin on synthetic buffers, never skips: every read is chunk-aligned, chunk

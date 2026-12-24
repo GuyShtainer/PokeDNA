@@ -7,7 +7,7 @@
  * one hex line so a Python script can diff it against oracle.py's captured
  * real-VRAM tile bitmap.
  *
- *   cc -std=c11 -I source tests/d9_cardpic_probe.c source/rom_gbui.c \
+ *   cc -std=c11 -I source tests/d9_cardpic_probe.c source/gb_shapescan.c source/rom_gbui.c \
  *      source/gb_sprite_codec.c -o /tmp/d9probe && /tmp/d9probe <Crystal.gbc>
  */
 #include <stdio.h>

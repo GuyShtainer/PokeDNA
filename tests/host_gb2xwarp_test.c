@@ -1,6 +1,6 @@
 /* source/gb2_warp.c cross-map writer (gb2xwarp_*) -- P472 lane X4-A (item 472).
  *
- *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gb2xwarp_test.c source/gb2_warp.c source/gb_riskymap.c source/gb_flags_rw.c source/gb_flags.c source/rom_gbmap2.c source/rom_gbmap.c source/gb_session.c source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gb_fields.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c -o /tmp/hgb2xw && /tmp/hgb2xw
+ *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gb2xwarp_test.c source/gb2_warp.c source/gb_riskymap.c source/gb_flags_rw.c source/gb_flags.c source/gb_shapescan.c source/rom_gbmap2.c source/rom_gbmap.c source/gb_session.c source/gb_edit.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c source/data_tables.c source/item_map_g2g3.c source/item_map_g1g2.c source/gb_item_names.c source/gb_bag.c source/gb_fields.c source/gen3_to_gb.c source/gb_sidecar.c source/bank_cell.c source/gen3_edit.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_daycare.c -o /tmp/hgb2xw && /tmp/hgb2xw
  *
  * The expected numbers are an INDEPENDENT witness: every file offset below is a literal
  * (SRAM = WRAM symbol - the game's save-region delta, taken from the pinned .sym files), the

@@ -2,7 +2,7 @@
  * on the corpus Red and Yellow saves + ROMs. Skips (exit 0) without the corpus.
  *
  *   cc -std=c11 -Wall -Wextra -I source -I tests tests/host_gb1xwarp_test.c \
- *      source/gb1_warp.c source/rom_gbmap.c source/gb_session.c source/gb_fields.c \
+ *      source/gb1_warp.c source/gb_shapescan.c source/rom_gbmap.c source/gb_session.c source/gb_fields.c \
  *      source/status_cond.c source/gb_editor.c source/gb_edit.c source/gen1_save.c source/gen1_write.c \
  *      source/gen2_save.c source/gen2_write.c source/data_tables.c source/gb_sprite_codec.c \
  *      source/rom_gbsprite.c source/rom_gbbase.c source/rom_gblearn.c source/gb_new_mon.c \

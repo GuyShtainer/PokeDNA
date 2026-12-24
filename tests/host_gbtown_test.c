@@ -13,7 +13,7 @@
  * Mutants (scratch copies, each must go RED): ladder `<` -> `<=` past the top; a Gen 1 node key + 1; the Gen 2 region filter
  * inverted.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -Wall -Wextra -DPDNA_GBREGION_HOST_TEST -I source tests/host_gbtown_test.c source/rom_gbtown.c source/pdna_gbregion.c source/rom_gbmap2.c -o /tmp/hgbtown && /tmp/hgbtown */
+ *   cc -std=c11 -Wall -Wextra -DPDNA_GBREGION_HOST_TEST -I source tests/host_gbtown_test.c source/gb_shapescan.c source/rom_gbtown.c source/pdna_gbregion.c source/rom_gbmap2.c -o /tmp/hgbtown && /tmp/hgbtown */
 #include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>

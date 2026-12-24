@@ -4,7 +4,7 @@
  * runs on the GBA.
  *
  *   cc -std=c11 -Wall -Wextra -I source tests/host_romgbmap_test.c \
- *      source/rom_gbmap.c -o /tmp/hgbmap && /tmp/hgbmap
+ *      source/gb_shapescan.c source/rom_gbmap.c -o /tmp/hgbmap && /tmp/hgbmap
  *
  * ORACLE: an independent throwaway Python re-implementation of the exact
  * same shape (the same session's own scratch analysis, not copied from this
