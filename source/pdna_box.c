@@ -5909,10 +5909,14 @@ int pdna_box(BoxSource* src) {
         boxoam_suspend();                                                /* sprites off while the menu/summary is up */
         era_marks_hide(0);                                               /* #337b: ...and the BG era pads with them */
         app_mon_menu(rec, false, src->is_bank, src->commit, src->menu_block, mbox, cur, UI_FOOTER_Y);
-        boxoam_resume();
         recs = src->records(box);                                        /* menu may have edited it */
         box_decode(src, recs, box);                                  /* refresh after possible write */
         s_oam_reload = true;                                             /* contents may have changed */
+        /* B567 f7: the icons stay up through the repaint, so an emptied cell (RELEASE) hides its own first, and the repaint goes
+         * over what is there (the order a box flip uses): no black wipe with the banner drawn last (sweep faults 3 and 13). */
+        if (!g_box[cur].species && !(g_box[cur].nameFlags & BOXF_GLITCH)) { boxoam_hide_slot(cur); boxoam_commit(); }
+        boxoam_resume();
+        paint_over = true;
         if (app_take_move_request()) {                                   /* picked MOVE -> into the glove */
           /* BACKLOG #150 S150-4/5: the SECOND way to reach start_carry with a
            * BOXSCOPE_GB source (the first is the CM_MOVE grab above, begin_select) --
