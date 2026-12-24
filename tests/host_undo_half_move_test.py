@@ -18,7 +18,8 @@ FUNCTIONS = [
     "app_journal_cross", "app_stage_sections", "app_step_begin", "app_step_end", "app_step_name", "app_mark_pc_dirty",
     "app_stage_sb1", "app_xfer_pending_set", "app_dex_register_rec", "app_register_dex_deferred", "app_bank_defer_delete",
     "reload_saveblocks", "app_journal_rederive", "aur_from_rc", "app_undo_redo", "app_history_jump",
-    "app_commit_named", "app_take_item", "app_give_item", "dc_layout", "dc_first_free",
+    "app_commit_named", "app_take_item", "app_give_item",
+    "app_commit_with_dex", "app_commit_dex_step", "app_hatch", "dc_layout", "dc_first_free",
     "dc_clear_slot_aux", "dc_clear_egg", "box_to_party", "party_to_box", "g3_party_rec_has_mail", "box_free_slot",
     "app_inject_to_game_deferred", "party_place_held", "app_bank_togame_native", "app_to_daycare", "app_party_n",
     "app_party_full_deposit_offer", "app_party_deposit_undo", "app_party_remove_at", "dc_withdraw",
@@ -30,6 +31,11 @@ SOURCES = ("img_stage gen3_save gen3_box gen3_mon gen3_edit gen3_clip gen3_dayca
 def main():
     main_c = Path(os.environ.get("PDNA_MAIN_C", ROOT / "source" / "pdna_main.c"))
     src = main_c.read_text(errors="replace")
+    # B567 f7: Create (two returns) and the two summary-browser edits go through the same one-step wrapper as Hatch.
+    for want, n in (('app_commit_dex_step("Create", ', 2), ('app_commit_dex_step("Edit mon", ', 2)):
+        if src.count(want) != n:
+            print("FAIL %s: %d call(s), want %d" % (want, src.count(want), n))
+            return 1
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "cut.inc").write_text("\n\n".join(cut(src, n) for n in FUNCTIONS) + "\n")
         exe = str(Path(tmp, "undo_half"))

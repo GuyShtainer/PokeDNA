@@ -3049,6 +3049,14 @@ static __attribute__((noinline)) bool app_commit_with_dex(   /* one indirect sit
   return commit ? commit() : false;
 }
 
+/* B567 f7: Hatch, Create and a new-identity edit are ONE History step, the dex bits with the Pokemon (app_commit_all stages three times). */
+static __attribute__((noinline)) bool app_commit_dex_step(const char* name, uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t* block) {
+  app_step_begin(name);
+  const bool ok = app_commit_with_dex(rec, is_party, commit, block);
+  app_step_end();
+  return ok;
+}
+
 /* The HELD twin (#234 s2) for an edit of a mon in the loaded Gen-3 image (`block` is g_pc or g_sb1): one step
  * ("Edit mon"), dex registration included, no write. The identity-changing edits and the re-key path never come here
  * (they keep app_commit_with_dex + their prompt: a barrier). */
@@ -3292,7 +3300,7 @@ static bool app_box_browse(uint8_t* block, int box, int start, AppCommitFn commi
       if (app_xfer_pid_guard(rec, out, &plan)) {
         memcpy(rec, out, 80);
         if (block == g_pc && !ident ? app_hold_with_dex(rec, false, block)
-                                    : app_commit_with_dex(rec, false, commit, block)) {
+                                    : app_commit_dex_step("Edit mon", rec, false, commit, block)) {
           any = true;
           app_xfer_pid_rekey(&plan);
         }
@@ -3335,7 +3343,7 @@ static bool party_browse(int start, AppCommitFn commit) {
       if (app_xfer_pid_guard(rec, out, &plan)) {
         memcpy(rec, out, 100);
         if ((!ident) ? app_hold_with_dex(rec, true, g_sb1)
-                     : app_commit_with_dex(rec, true, commit, g_sb1)) {
+                     : app_commit_dex_step("Edit mon", rec, true, commit, g_sb1)) {
           any = true;
           app_xfer_pid_rekey(&plan);
         }
@@ -6308,10 +6316,10 @@ static bool app_create_mon(uint8_t* rec, bool is_party, AppCommitFn commit, uint
     uint8_t p100[100];
     box_to_party(out, p100);
     memcpy(rec, p100, 100);
-    return app_commit_with_dex(rec, true, commit, block);   /* gated write + auto-register dex */
+    return app_commit_dex_step("Create", rec, true, commit, block);   /* gated write + auto-register dex */
   }
   memcpy(rec, out, 80);
-  return app_commit_with_dex(rec, false, commit, block);   /* gated write + auto-register dex (PC only) */
+  return app_commit_dex_step("Create", rec, false, commit, block);   /* gated write + auto-register dex (PC only) */
 }
 
 /* Hatch an Egg: reveal the Pokemon inside (clear the egg flag, base friendship, level 5) and
@@ -6322,7 +6330,7 @@ static bool app_hatch(uint8_t* rec, bool is_party, AppCommitFn commit, uint8_t* 
   em_hatch(&e);
   uint8_t out[100]; gen3_edit_commit(&e, out);
   memcpy(rec, out, is_party ? 100 : 80);
-  return app_commit_with_dex(rec, is_party, commit, block);   /* verified write + auto-register dex */
+  return app_commit_dex_step("Hatch", rec, is_party, commit, block);   /* verified write + auto-register dex */
 }
 
 /* ---- read-only BoxSource gate (contract + rationale in pdna_app.h) --------- */

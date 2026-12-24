@@ -71,9 +71,12 @@ static BankDownResult bank_down_dispatch(BoxSource* s, int db, int ds, const uin
 static void box_to_party(const uint8_t* box80, uint8_t out100[100]);
 typedef bool (*AppCommitFn)(void);
 static uint16_t g_item_clip; static bool g_item_held;
+static void app_stage_sections(int lo, int hi, const uint8_t* block); static bool app_commit_all(void);
 static int box_free_slot(const uint8_t* pc, int box);
 int app_party_n(void);
 #include "cut.inc"
+/* The staging half of the real app_commit_all (SB2, SB1, PC, then the finalize's flush of the open scope). */
+static bool app_commit_all(void) { app_stage_sections(0, 0, g_sb2); app_stage_sections(1, 4, g_sb1); app_stage_sections(5, 13, g_pc); (void)img_scope_flush(&g_img, &g_rec, g_save, g_vinfo.slot); return true; }
 
 enum { NOWHERE = 0, DC = 1, PARTY = 10, PC = 100 };
 static int has(void) {   /* how many places hold the donor: pc*100 + party*10 + daycare */
@@ -90,6 +93,7 @@ static int nchecks, bad;
 static int ob, os;                       /* the donor's PC home, when it starts in the PC */
 static int ob2 = -1, os2 = -1;           /* a second PC mon, for the item rows */
 static int item_a, item_b;               /* the items the two PC mons hold when the journal opens */
+static int as_egg;                       /* seed_card: the donor is an Egg */
 static void set_item(uint8_t* rec, uint16_t it) { EditMon e; gen3_edit_load(rec, false, &e); em_set_item(&e, it); uint8_t out[100]; gen3_edit_commit(&e, out); memcpy(rec, out, 80); }
 static uint16_t item_of(const uint8_t* rec) { EditMon e; gen3_edit_load(rec, false, &e); PkMon m; em_preview(&e, &m); return m.heldItem; }
 static int pc_full;                      /* seed_card: no free PC cell anywhere */
@@ -122,6 +126,7 @@ static void seed_card(int where, int npty, int known) {
     for (int b = 0; b < 14 && ob2 < 0; b++) for (int s = 0; s < 30; s++) if ((b != ob || s != os) && pk_decode_mon(pk_box_slot(g_pc, b, s), false, &m) && !m.isEgg && !m.isBadEgg) { ob2 = b; os2 = s; break; }
     set_item(pk_box_slot(g_pc, ob, os), (uint16_t)item_a); set_item(pk_box_slot(g_pc, ob2, os2), (uint16_t)item_b);
   }
+  if (as_egg) { EditMon e; gen3_edit_load(pk_box_slot(g_pc, ob, os), false, &e); em_set_egg(&e, true); uint8_t out[100]; gen3_edit_commit(&e, out); memcpy(pk_box_slot(g_pc, ob, os), out, 80); memcpy(donor, out, 80); }
   img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 0, 0, g_sb2); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 1, 4, g_sb1); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 5, 13, g_pc);
   imgf_clear(&g_img); memcpy(card, g_save, sizeof card); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc);
   card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter;
@@ -202,6 +207,18 @@ static void item_rows(int known) {
   { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && pk_box_slot(g_pc, 13, 29)[0] == 0x11, "the press took the other step too (rc %d '%s')", rc, nm); } jrnapp_close(&g_rec);
 }
 
+/* Hatch of a new and of a known species: ONE step called "Hatch", the dex bits with it. */
+static void hatch_row(int known) {
+  const char* what = "Hatch"; char nm[25] = ""; int steps = 0, rc;
+  as_egg = 1; seed_card(PC, 4, known); as_egg = 0;
+  OK(app_hatch(pk_box_slot(g_pc, ob, os), false, pc_commit, g_pc), "hatch refused");
+  OK(g_rec.depth == 0, "a scope was left open"); snap(&after);
+  while ((rc = app_undo_redo(-1, nm)) == AUR_DONE) { steps++; OK(!strcmp(nm, "Hatch"), "step '%s'", nm); }
+  OK(steps == 1, "%d steps in History", steps); OK(same(&before), "undo does not give back the Egg and the dex");
+  rc = app_undo_redo(1, nm); OK(rc == AUR_DONE && same(&after), "redo rc %d", rc);
+  jrnapp_close(&g_rec);
+}
+
 /* A refusal: nothing changed, no step, no scope left open. */
 static void refused(const char* what, int known, bool moved) {
   OK(!moved, "the move was NOT refused");
@@ -220,7 +237,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known);
+    item_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);
