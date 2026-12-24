@@ -1712,6 +1712,7 @@ STRUCT_HEADERS = {
                                   # `typedef struct {...} NAME;` match lands on the right body.
     "RomGbMap2": "rom_gbmap2.h",   # BACKLOG #91 M1-G2 -- same shape/reason as RomGbMap1 above.
     "RomGbTown": "rom_gbtown.h",   # P472 Z1-C -- Town Map locators; same GbReadFn shape as RomGbMap2.
+    "GbReadGuard": "gb_shapescan.h",   # B568: the fail-latching reader wrapper of the map/town opens.
     "RomGbMap1X": "rom_gbmap.h",   # P472-M2-B: the Gen-1 extras reader (read hook at offset 0), same shape as RomGbMap1.
     "Br": "gb_sprite_codec.c",
     # BACKLOG #106 G4: these six used to be HAND_VERIFIED (None) escapes -- the OLD

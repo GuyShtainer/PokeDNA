@@ -819,7 +819,7 @@ gbl_verify argsites=1 -> fused_gb_slice_read gb_read
 # already said in words, just not what the OLD linear resolver could actually see.
 # Site counts verified against this build's disassembly (rom_gbbase_gen1 1).
 rom_gbbase_gen1 argsites=1 -> fused_gb_slice_read gb_read
-scan_one.constprop.0@rom_gbicon argsites=1 -> gb_art_read fused_gb_slice_read icon_ptrs_cb
+scan_one.constprop.0 argsites=1 -> gb_art_read fused_gb_slice_read icon_ptrs_cb
 # widened (BACKLOG #84b seventh pass) to include icon_ptrs_cb -- can't cheaply tell
 # whether THIS nonfield site or the RomGbIcon.read@0 field site (declared above) is
 # the real `cb(...)` dispatch; unioned into both for safety, same as the RomGbIcon.
@@ -1125,7 +1125,10 @@ rom_gbui_open_loc argsites=11 -> fused_gb_slice_read gb_art_read g1_cardframe_cb
 # gb_shapescan (B568, source/gb_shapescan.c): the one shared locator pass. noinline,
 # so its indirect calls (the GbReadFn and each job's matcher, rule->cb) are its own
 # and every caller's matchers are named here.
-gb_shapescan argsites=2 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb
+gb_shapescan argsites=2 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb gb_readguard_read cb_banks cb_hdr cb_ts cb_song cb_wild cb_togg cb_set_r cb_set_y cb_split cb_spr_r cb_spr_y cb_cnt_y cb_hid cb_a1 cb_a2 cb_a3 cb_scene cb_spr_copy cb_spr_fn cb_palmap cb_env1 cb_env2 cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
+# B568 step 4: the map and town opens read through gb_readguard_read (a failed read stops every later one); it calls the
+# real reader. The *_decide halves and the openers they use see either the guard or the real reader.
+GbReadGuard.read @0 in gb_readguard_read -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read gb_art_read
 # F1/F2 (BACKLOG #84b seventh pass): widened to include rom_gbui.c's 10 `ScanJob.cb`
 # job-table callbacks (g1_*_cb/g2_*_cb, previously `addrtaken-ok` below). rom_gbui.c's
 # OWN file-local `locate`/`scan_multi` (rom_gbui.c:278/458) are BOTH fully inlined into
@@ -1184,7 +1187,7 @@ RomGbUi.read @0 in rom_gbui_open,rom_gbui_open.part.0,rom_gbui_open_loc,rom_gbui
 # same way while filling it in.
 
 RomGbIcon.read @0 in parse_header@rom_gbicon,rom_gbicon_kind,rom_gbicon_open_loc,rom_gbicon_tiles,try_loc@rom_gbicon,try_loc.part.0@rom_gbicon -> gb_art_read fused_gb_slice_read gb_read
-RomGbIcon.read @0 in locate@rom_gbicon,scan_one.constprop.0@rom_gbicon -> gb_art_read fused_gb_slice_read gb_read icon_ptrs_cb
+RomGbIcon.read @0 in locate@rom_gbicon,scan_one.constprop.0 -> gb_art_read fused_gb_slice_read gb_read icon_ptrs_cb
 # BACKLOG #201 F2: try_loc@rom_gbicon added to the first group above -- the
 # id_hash/size/menu-window/per-kind-decode verify reads that used to be inlined
 # directly in rom_gbicon_open_loc()'s own body (still declared there, harmlessly
@@ -1267,7 +1270,7 @@ ScanJob.cb @0 in scan_multi -> g1_bs_cb g1_dex_cb g1_mew_cb g2_bd_cb g2_pal_cb g
 # rgm1_header/rgm1_tileset/rgm1_block/rgm1_tile2bpp already use. Implementations,
 # from every rgm1_open() call site (grepped pdna_gbmap.c): gbmap_sd_read (SD/artless
 # build) and fused_gb_slice_read (delta build, #ifdef PDNA_DELTA).
-RomGbMap1.read @0 in rgm1_header,rgm1_header.part.0,rgm1_tileset,rgm1_block,rgm1_tile2bpp,rgm1_block_walkable,gbmap_load_viewport_blocks,pdna_gbmap_gen1,rgm1_objects,gbmap1_view,gbmap1_info -> gbmap_rom_read fused_gb_slice_read
+RomGbMap1.read @0 in rgm1_header,rgm1_header.part.0,rgm1_tileset,rgm1_block,rgm1_tile2bpp,rgm1_block_walkable,gbmap_load_viewport_blocks,pdna_gbmap_gen1,rgm1_objects,gbmap1_view,gbmap1_info -> gbmap_rom_read fused_gb_slice_read gb_readguard_read
 # rgm1_open's OWN scan (rom_gbmap.c's file-local `rd()`/`scan_one()`, both inlined into
 # rgm1_open -- no separate symbol) dispatches through a LOCAL `Scan.read` struct built
 # on rgm1_open's own stack frame, not a heap/argument struct field the walker can key an
@@ -1278,7 +1281,6 @@ RomGbMap1.read @0 in rgm1_header,rgm1_header.part.0,rgm1_tileset,rgm1_block,rgm1
 # (4: the MapHeaderBanks/MapHeaderPointers/Tilesets scans, one `rd()` each, PLUS the
 # Yellow-shaped indirect branch's own follow-up `rd()` into GetMapHeaderPointer's
 # function body -- all inlined into rgm1_open, no separate symbols).
-rgm1_open argsites=4 -> gbmap_rom_read fused_gb_slice_read
 # rom_gbmap.c's OWN file-local `scan_one()` (called 3 times inside rgm1_open, for the
 # MapHeaderBanks/MapHeaderPointers/Tilesets anchors -- 3+ call sites is why GCC keeps
 # it as its own symbol rather than inlining, same "stays separate" rule rom_gbui.c's
@@ -1287,8 +1289,6 @@ rgm1_open argsites=4 -> gbmap_rom_read fused_gb_slice_read
 # already has -- a different translation unit's struct of the same name/shape, offset
 # still 0) and `cb(w + i)` (the ScanCb callback PARAMETER, one call site -- rom_gbmap.c's
 # 3 ScanCb implementations: cb_banks/cb_hdr/cb_ts).
-Scan.read @0 in scan_one.constprop.0@rom_gbmap -> gbmap_rom_read fused_gb_slice_read
-scan_one.constprop.0@rom_gbmap argsites=1 -> cb_banks cb_hdr cb_ts
 
 # BACKLOG #91 M1-G2: source/rom_gbmap2.h's `GbReadFn read;` is RomGbMap2's first
 # member too (offset 0), same shape as RomGbMap1 above. Callers below dereference it
@@ -1297,7 +1297,7 @@ scan_one.constprop.0@rom_gbmap argsites=1 -> cb_banks cb_hdr cb_ts
 # field (a RomGbMap2, embedded at GbMap2State offset 0 -- same struct, same field
 # offset 0). Implementations, from every rgm2_open() call site (grepped
 # pdna_gbmap2.c): gbmap2_sd_read (SD/artless build) and fused_gb_slice_read (delta).
-RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info,gbmap2_rd,gbmap2_block_not_walkable -> gbmap2_rom_read fused_gb_slice_read
+RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info,gbmap2_rd,gbmap2_block_not_walkable -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
 # P472-M1 part B: the Gen-2 flag readers (rom_gbmap2.c) and the lists' row scanner (gb_maplist2.c) read through the same RomGbMap2.read.
 # P472-B2-A: the seam's tileset reload (gbmap2_load_tileset) and the cross-map writer's ROM reads (rgm2_object_event, rgm2_scene_ptr, reached from gbmap2_xbuild) read through the same RomGbMap2.read.
 # P472-Z1-C: the Gen-2 region view's map<->landmark lookups (g2_group_base, gbrgn2_*) read through it too (merged 2026-12-09).
@@ -1305,13 +1305,11 @@ RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,g
 # B509-L2: the engine-flag locator and the daily-gate walker read through the same RomGbMap2.read (rgm2_sprite_move is the neighbour symbol the thunk label lands on).
 # 2026-12-14 B514-F: rgm2_fruit_tree (the fruittree opcode read) reads its script's first two bytes through the same RomGbMap2.read.
 # 2026-12-16 B533 B: gw_walk (the script walker, shared by the gift and trainer readers) and rgm2_script_trainer read script bytes through the same RomGbMap2.read.
-RomGbMap2.read @0 in rgm2_engine_open,rgm2_engine_daily_bit,rgm2_daily_gate,rgm2_fruit_tree,rgm2_sprite_move,gbmk2_build,rgm2_bg_event,rgm2_itemball,rgm2_trainer_flag,gw_walk,rgm2_script_trainer,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0,gbmap2_load_tileset,rgm2_object_event,rgm2_scene_ptr,g2_group_base,gbrgn2_landmark_of_map,gbrgn2_map_of_landmark.part.0 -> gbmap2_rom_read fused_gb_slice_read
+RomGbMap2.read @0 in rgm2_engine_open,rgm2_engine_daily_bit,rgm2_daily_gate,rgm2_fruit_tree,rgm2_sprite_move,gbmk2_build,rgm2_bg_event,rgm2_itemball,rgm2_trainer_flag,gw_walk,rgm2_script_trainer,rgm2_hidden_item,rgm2_object_flag,group_ptrs.constprop.0,gbmap2_load_tileset,rgm2_object_event,rgm2_scene_ptr,g2_group_base,gbrgn2_landmark_of_map,gbrgn2_map_of_landmark.part.0 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
 # rom_gbmap2.c's OWN file-local `scan_one()` (called 3 times inside rgm2_open, for the
 # 3 code anchors) is NOT inlined/constprop'd per callback here (unlike rom_gbmap.c's
 # 3 constprop clones) -- one shared `scan_one` symbol dispatches through its own
 # Scan.read@0 field AND the `cb(w + i)` ScanCb callback parameter (cb_a1/cb_a2/cb_a3).
-Scan.read @0 in scan_one@rom_gbmap2 -> gbmap2_rom_read fused_gb_slice_read
-scan_one@rom_gbmap2 argsites=1 -> cb_a1 cb_a2 cb_a3 cb_palmap cb_env1 cb_env2 cb_scene cb_spr_copy cb_spr_fn
 
 # BACKLOG #91 M1-G2 colour (Step 7): rom_gbmap2.c's colour anchors/resolve
 # functions dispatch through their own GbReadFn `read` PARAMETER (not a
@@ -1324,9 +1322,7 @@ scan_one@rom_gbmap2 argsites=1 -> cb_a1 cb_a2 cb_a3 cb_palmap cb_env1 cb_env2 cb
 # reported at this landing (one line per DISTINCT call site inside each
 # caller, not a guess). rgm2_open 8 -> 11: locate_cross_map() (inlined) adds 3 rd() sites
 # (scene row, sprite-copy and sprite-fn windows).
-rgm2_open argsites=11 -> gbmap2_rom_read fused_gb_slice_read
-rgm2_colour_open argsites=3 -> gbmap2_rom_read fused_gb_slice_read
-rgm2_colour_palette argsites=3 -> gbmap2_rom_read fused_gb_slice_read
+rgm2_colour_palette argsites=3 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
 rgm2_colour_nibble argsites=1 -> gbmap2_rom_read fused_gb_slice_read
 # review-opus D3: rgm2_colour_palmap() (the whole-PalMap bulk read, added to
 # stop gbmap2_paint()'s own per-cell rgm2_colour_nibble() calls) has the
@@ -1336,9 +1332,9 @@ rgm2_colour_palmap argsites=1 -> gbmap2_rom_read fused_gb_slice_read
 # count bound) is a static helper the compiler inlines into rgm2_map(),
 # introducing register-dispatch read() calls beyond the ones the
 # RomGbMap2.read@0 declaration above already covers for rgm2_map's OWN body.
-rgm2_map argsites=1 -> gbmap2_rom_read fused_gb_slice_read
-rgm2_map.part.0 argsites=1 -> gbmap2_rom_read fused_gb_slice_read
-rgm2_colour_roof argsites=1 -> gbmap2_rom_read fused_gb_slice_read
+rgm2_map argsites=1 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
+rgm2_map.part.0 argsites=1 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
+rgm2_colour_roof argsites=1 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
 
 Br.rd @0 in br_byte,br_byte.part.0 -> gb_art_read fused_gb_slice_read gb_read
 # gb_sprite_codec.c's own file-local `Br` bit-reader (line ~28): `GbReadFn rd;` is its
@@ -2397,12 +2393,10 @@ rgm2_events argsites=4 -> gbmap2_rom_read fused_gb_slice_read
 # P472-B1-A (2026-12-08): the Gen-1 map screen's cross-map place reaches gb1xwarp_build (gb1_warp.c) and the rgm1x_* readers (rom_gbmap.c),
 # which read through the same RomGbMap1.read@0 the map view uses (reader = gbmap_sd_read / fused_gb_slice_read), plus the file-local
 # one_hit scan helper (Scan.read@0) and two parameter-dispatch sites (rgm1_header_raw, rgm1x_open's second site).
-RomGbMap1.read @0 in gb1xwarp_build,rgm1_tileset_row,rgm1x_open,rgm1x_song,rgm1x_sprite_set,rgm1x_wild -> gbmap_rom_read fused_gb_slice_read
-Scan.read @0 in one_hit,xscan -> gbmap_rom_read fused_gb_slice_read
-rgm1_header_raw argsites=1 -> gbmap_rom_read fused_gb_slice_read
+RomGbMap1.read @0 in gb1xwarp_build,rgm1_tileset_row,rgm1x_open,rgm1x_song,rgm1x_sprite_set,rgm1x_wild -> gbmap_rom_read fused_gb_slice_read gb_readguard_read
+rgm1_header_raw argsites=1 -> gbmap_rom_read fused_gb_slice_read gb_readguard_read
 # P472 W3 merge (2026-12-09): with M2-A's x_locate_hidden inlined into rgm1x_open (rgm1x_hidden/trainer readers) the
 # combined build has 4 parameter-dispatch sites in rgm1x_open, all the same RomGbMap1 reader (measured by the main gate).
-rgm1x_open argsites=4 -> gbmap_rom_read fused_gb_slice_read
 # P472-M2-B (2026-12-09): the Gen-1 lists scanner twin. gbml1_scan's progress callback; rgm1x_hidden (6 sites) and rgm1x_toggles (1 site) read through the register-held RomGbMap1X read.
 gbml1_scan argsites=1 -> g1l_progress
 # B514-G1 (2026-12-14): the gift locators and walker read through the same RomGbMap1X read: gv_toggles, rgm1x_give_locate, rgm1x_gift, rgm1_object_text, and rgm1x_trainer_flag (4 sites; a frame of its own since the new shared readers stopped it inlining).
@@ -2416,14 +2410,18 @@ gbml1_scan argsites=1 -> g1l_progress
 # B548-F1 (2026-12-21): rgm1x_related now keeps the reader in a callee-saved register across its walk loop (the toggle shape widened the window), so its reader call is a register dispatch: declared by site count, same RomGbMap1X read.
 rgm1x_related argsites=1 -> gbmap_rom_read fused_gb_slice_read
 # (the same change adds one count-only caller: count-only-max nor artless 78 -> 79, delta artless 79 -> 80)
-RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles,gv_toggles,rgm1x_give_locate,rgm1x_trainer_flag,rgm1x_gift,rgm1_object_text,gw_probe,gw_tramp,rgm1x_script_trainer,rgm1x_related,st_find,st_find.constprop.0,st_story,st_writes,st_engage_jp,ms_nxt_far,ms_walk,ms_walk.constprop.0,ms_find_copp,rgm1x_ms_locate,ms_own,ms_list_has,ms_head,ms_count,ms_hides_own,ms_entry,ms_chain,ms_link,ms_rule_gs,ms_rule_t,rgm1x_mapscript_trainer,rgm1x_ms_related,ms_head.constprop.0,rgm1x_trainer_flag.part.0 -> gbmap_rom_read fused_gb_slice_read
+RomGbMap1X.read @0 in rgm1x_hidden,rgm1x_toggles,gv_toggles,rgm1x_give_locate,rgm1x_trainer_flag,rgm1x_gift,rgm1_object_text,gw_probe,gw_tramp,rgm1x_script_trainer,rgm1x_related,st_find,st_find.constprop.0,st_story,st_writes,st_engage_jp,ms_nxt_far,ms_walk,ms_walk.constprop.0,ms_find_copp,rgm1x_ms_locate,ms_own,ms_list_has,ms_head,ms_count,ms_hides_own,ms_entry,ms_chain,ms_link,ms_rule_gs,ms_rule_t,rgm1x_mapscript_trainer,rgm1x_ms_related,ms_head.constprop.0,rgm1x_trainer_flag.part.0 -> gbmap_rom_read fused_gb_slice_read gb_readguard_read
 
 
 # P472-Z1-C: rom_gbtown.c / pdna_gbregion.c GbReadFn dispatch (t->read / g->read / read param).
 # Same targets as RomGbMap2.read above: the SD reader or the fused slice reader.
-RomGbTown.read @0 in rd@rom_gbtown,rgt_open,rgt1_entry,rgt2_landmark,g1_rle,gbrgn1_nodes -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read
+RomGbTown.read @0 in rd@rom_gbtown,rgt_decide,rgt2_map,rgt1_entry,rgt2_landmark,g1_rle,gbrgn1_nodes -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read gb_readguard_read
+RomGbMap1.read @0 in rgm1_decide,rgm1x_decide -> gb_readguard_read
+rgm1x_decide argsites=1 -> gb_readguard_read
+rgm2c_decide argsites=3 -> gb_readguard_read
+rgm2_decide argsites=10 -> gb_readguard_read
+RomGbMap2.read @0 in rgm2_decide -> gb_readguard_read
 rg_load_region.isra.0 argsites=1 -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read
-scan_one@rom_gbtown argsites=1 -> cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
 
 # B542a (2026-12-21): gb_romtitle_gen1_class calls its reader through the `read` parameter (the Gen-1 map passes the fused slice
 # reader or its own gbmap_rom_read); gb_romtitle_matches.part.0 is that one indirect site.
