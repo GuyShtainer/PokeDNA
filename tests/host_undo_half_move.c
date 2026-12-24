@@ -23,7 +23,7 @@
 #undef EWRAM_BSS
 #define EWRAM_BSS
 #define G3_SECT 3968u
-enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF };
+enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF, AUR_ITEM };
 enum { BANK_DOWN_REFUSED, BANK_DOWN_CONVERTED, BANK_DOWN_LANDED }; typedef int BankDownResult;
 enum { BOXSCOPE_PC = 0 }; typedef struct { int scope; } BoxSource;
 typedef unsigned short u16;
@@ -69,6 +69,8 @@ static BankDownResult bank_down_dispatch(BoxSource* s, int db, int ds, const uin
   memcpy(out, donor, 80); if (ledger) app_xfer_pending_set(1, 0, 0); return BANK_DOWN_CONVERTED;
 }
 static void box_to_party(const uint8_t* box80, uint8_t out100[100]);
+typedef bool (*AppCommitFn)(void);
+static uint16_t g_item_clip; static bool g_item_held;
 static int box_free_slot(const uint8_t* pc, int box);
 int app_party_n(void);
 #include "cut.inc"
@@ -86,6 +88,10 @@ static int nchecks, bad;
 #define OK(c, ...) do { nchecks++; if (!(c)) { bad++; printf("FAIL %s (%s species): ", what, known ? "known" : "new"); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static int ob, os;                       /* the donor's PC home, when it starts in the PC */
+static int ob2 = -1, os2 = -1;           /* a second PC mon, for the item rows */
+static int item_a, item_b;               /* the items the two PC mons hold when the journal opens */
+static void set_item(uint8_t* rec, uint16_t it) { EditMon e; gen3_edit_load(rec, false, &e); em_set_item(&e, it); uint8_t out[100]; gen3_edit_commit(&e, out); memcpy(rec, out, 80); }
+static uint16_t item_of(const uint8_t* rec) { EditMon e; gen3_edit_load(rec, false, &e); PkMon m; em_preview(&e, &m); return m.heldItem; }
 static int pc_full;                      /* seed_card: no free PC cell anywhere */
 typedef struct { uint8_t sb1[sizeof g_sb1], sb2[sizeof g_sb2], pc[G3_PC_BYTES]; } Image;
 static Image before, after;
@@ -111,6 +117,11 @@ static void seed_card(int where, int npty, int known) {
   if (where == DC) memcpy(g_sb1 + base, donor, 80);
   uint16_t nat = pk_national_no(m.species); pk_dex_set_seen(g_sb1, g_sb2, g_game, nat, known); pk_dex_set_owned(g_sb2, nat, known);
   if (pc_full) for (int b = 0; b < 14; b++) for (int s = 0; s < 30; s++) if (g3_cell_writable(pk_box_slot(g_pc, b, s))) memset(pk_box_slot(g_pc, b, s), 0x33, 80);
+  if (item_a || item_b) {
+    ob2 = -1;
+    for (int b = 0; b < 14 && ob2 < 0; b++) for (int s = 0; s < 30; s++) if ((b != ob || s != os) && pk_decode_mon(pk_box_slot(g_pc, b, s), false, &m) && !m.isEgg && !m.isBadEgg) { ob2 = b; os2 = s; break; }
+    set_item(pk_box_slot(g_pc, ob, os), (uint16_t)item_a); set_item(pk_box_slot(g_pc, ob2, os2), (uint16_t)item_b);
+  }
   img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 0, 0, g_sb2); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 1, 4, g_sb1); img_stage_sections(&g_img, 0, g_save, g_vinfo.slot, 5, 13, g_pc);
   imgf_clear(&g_img); memcpy(card, g_save, sizeof card); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc);
   card_fresh(FM_FAT); rd_fattime_hook = jrn_fattime_filter;
@@ -149,6 +160,48 @@ static void bank_floor(const char* what, int known, bool moved, int now) {
   OK(rc != AUR_DONE && same(&after), "undo went past the Bank deletion: rc %d '%s', donor at %03d with the original queued", rc, nm, has());
   jrnapp_close(&g_rec);
 }
+/* ---- TAKE ITEM / GIVE ITEM (B567 f7): the item is at every moment on exactly one mon or in the hand. ---- */
+static bool pc_commit(void) { app_stage_sections(5, 13, g_pc); return true; }
+static uint8_t* mon_a(void) { return pk_box_slot(g_pc, ob, os); }
+static uint8_t* mon_b(void) { return pk_box_slot(g_pc, ob2, os2); }
+#define ITEMS_ARE(a, b, h, why) OK(item_of(mon_a()) == (a) && item_of(mon_b()) == (b) && (g_item_held ? g_item_clip : 0) == (h), "%s: A holds %d, B %d, hand %d; want %d %d %d", why, item_of(mon_a()), item_of(mon_b()), g_item_held ? g_item_clip : 0, (a), (b), (h))
+static void item_seed(int a, int b, int known) { item_a = a; item_b = b; g_item_held = false; g_item_clip = 0; seed_card(PC, 4, known); item_a = item_b = 0; }
+static void carried(const char* what, int known) {   /* with an item in the hand: undo and jump refuse, nothing moves */
+  snap(&after); uint16_t h = g_item_clip; char nm[25] = ""; int moved = 7;
+  int rc = app_undo_redo(-1, nm); OK(rc == AUR_ITEM && same(&after) && g_item_clip == h, "undo while carried: rc %d '%s'", rc, nm);
+  rc = app_undo_redo(1, nm); OK(rc == AUR_ITEM && same(&after), "redo while carried: rc %d", rc);
+  rc = app_history_jump(0, nm, &moved); OK(rc == AUR_ITEM && moved == 0 && same(&after), "History jump while carried: rc %d, %d moved", rc, moved);
+}
+/* one undo gives back the start, one redo the end, and nothing lies under it */
+static void item_step(const char* what, int known, int a, int b, int a2, int b2) {
+  char nm[25] = ""; snap(&after);
+  int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc);
+  ITEMS_ARE(a, b, 0, "after ONE undo"); OK(same(&before), "one undo does not give back the image");
+  rc = app_undo_redo(1, nm); ITEMS_ARE(a2, b2, 0, "after ONE redo"); OK(rc == AUR_DONE && same(&after), "one redo does not give back the end (rc %d)", rc);
+  (void)app_undo_redo(-1, nm);
+  rc = app_undo_redo(-1, nm); OK(rc == AUR_NOTHING, "a second step '%s' lies under (rc %d)", nm, rc);
+}
+static void item_rows(int known) {
+  const char* what = "Take A, Give B (B empty)";
+  item_seed(13, 0, known); OK(app_take_item(mon_a(), false, pc_commit), "take refused"); ITEMS_ARE(0, 0, 13, "taken"); carried(what, known);
+  OK(app_give_item(mon_b(), false, pc_commit), "give refused"); ITEMS_ARE(0, 13, 0, "given"); item_step(what, known, 13, 0, 0, 13); jrnapp_close(&g_rec);
+  what = "Take A, Give B (swap), Give A";
+  item_seed(13, 25, known); app_take_item(mon_a(), false, pc_commit); app_give_item(mon_b(), false, pc_commit); ITEMS_ARE(0, 13, 25, "swapped"); carried(what, known);
+  app_give_item(mon_a(), false, pc_commit); ITEMS_ARE(25, 13, 0, "re-homed"); item_step(what, known, 13, 25, 25, 13); jrnapp_close(&g_rec);
+  what = "Take A, Give B (swap), hand lost at the close";
+  item_seed(13, 25, known); app_take_item(mon_a(), false, pc_commit); app_give_item(mon_b(), false, pc_commit); g_item_held = false; g_item_clip = 0;
+  { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(13, 25, 0, "after one undo"); } jrnapp_close(&g_rec);
+  what = "two Take/Give rounds";
+  item_seed(13, 0, known); app_take_item(mon_a(), false, pc_commit); app_give_item(mon_b(), false, pc_commit); app_take_item(mon_b(), false, pc_commit); app_give_item(mon_a(), false, pc_commit);
+  { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(0, 13, 0, "one press takes back the LAST round only");
+    rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(13, 0, 0, "the second press the first round"); } jrnapp_close(&g_rec);
+  what = "another step between Take and Give";
+  item_seed(13, 0, known); app_take_item(mon_a(), false, pc_commit);
+  app_step_begin("Release"); memset(pk_box_slot(g_pc, 13, 29), 0x11, 80); app_stage_sections(5, 13, g_pc); app_step_end();
+  app_give_item(mon_b(), false, pc_commit);
+  { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && pk_box_slot(g_pc, 13, 29)[0] == 0x11, "the press took the other step too (rc %d '%s')", rc, nm); } jrnapp_close(&g_rec);
+}
+
 /* A refusal: nothing changed, no step, no scope left open. */
 static void refused(const char* what, int known, bool moved) {
   OK(!moved, "the move was NOT refused");
@@ -167,6 +220,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
+    item_rows(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

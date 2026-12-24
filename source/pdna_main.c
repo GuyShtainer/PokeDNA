@@ -11761,6 +11761,7 @@ int app_history_jump(uint32_t target, char stop[25], int* moved) {
   int n = 0;
   if (moved) *moved = 0;
   if (stop) stop[0] = 0;
+  if (!pdna_gen12_resident() && g_item_held) return AUR_ITEM;   /* as in app_undo_redo */
   if (!pdna_gen12_resident() && (app_arena_held() || imgf_arena_ok(&g_img) == false)) return AUR_ARENA;
   rc = jrnapp_jump(target, stop, &n);
   if (moved) *moved = n;

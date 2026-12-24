@@ -1179,12 +1179,42 @@ static int ja_land_swap(uint32_t landing, int* land) {
   if (rc == 0 && strcmp(w.name, "Swap") == 0) *land = 1;
   return 0;
 }
+/* B567 f7: TAKE ITEM then GIVE ITEM is one move of an item. The run is "Take item", any "Swap item" (a give that left the hand full), then "Give item" (or, when the
+ * hand was lost at a close, a last "Swap item"), every step the parent of the next and adjacent in sequence. Returns its length when `top` is its newest step, else 0. */
+static int ja_item_run(uint32_t top) {
+  JrnRec r;
+  JrnSrc src;
+  int n, rc;
+  for (n = 1; top; n++, top = r.parent) {
+    rc = ja_walk_locate(top, &r, &src);
+    if (rc) return rc < 0 ? rc : 0;
+    if (!ja_plain_step(&r)) return 0;
+    if (strcmp(r.name, "Take item") == 0) return n > 1 ? n : 0;
+    if ((strcmp(r.name, "Swap item") != 0 && (n != 1 || strcmp(r.name, "Give item") != 0)) || r.parent + 1u != top) return 0;
+  }
+  return 0;
+}
+
+/* A redo: c1 (the step just above the cursor) is a "Take item" -- the longest run on the way to the tip that begins there. */
+static int ja_item_ahead(uint32_t c1) {
+  uint32_t t, cur = jrn_cursor(&s_j);
+  JrnRec w;
+  int n;
+  for (t = jrn_tip(&s_j); t != cur; t = w.parent) {
+    n = ja_item_run(t);
+    if (n < 0 || (n && t + 1u == c1 + (uint32_t)n)) return n;
+    if (jrn_find(&s_j, t, &w)) return 0;
+  }
+  return 0;
+}
+
 /* kid[] (a redo only): the steps found directly above the cursor, lowest first; all 0 on entry and on every early return, cap or fault. It is filled only
  * after the walk reached the cursor. Returns 1 = a plain redo whose step is not a "Swap": it cannot pair (a pair's older half is a "Swap") and it cannot be
  * the offer's cut tail (every step of that is a "Swap"), so the caller skips both checks. */
+#define JA_AHEAD_TAKE 4   /* ja_chord_pair: a plain redo whose step is a "Take item" (the name is read in its walk: no extra card read) */
 static int ja_chord_pair(int dir, int* land, uint32_t kid[3]) {
   uint32_t t, cur = jrn_cursor(&s_j), p2 = 0, p3 = 0, hops, p1 = 0, below = 0;
-  int g, rc, last_swap = 0;
+  int g, rc, last_swap = 0, take = 0;
   kid[0] = kid[1] = kid[2] = 0;
   *land = 0;
   if (s_ai.slot < 0) return 0;                                /* Game Boy: no 80-byte slots, swaps are refused outright */
@@ -1202,10 +1232,11 @@ static int ja_chord_pair(int dir, int* land, uint32_t kid[3]) {
     rc = jrn_find(&s_j, t, &w);
     if (rc != 0) return rc == JRN_E_IO ? rc : 0;
     last_swap = strcmp(w.name, "Swap") == 0;                  /* ends on p1's name */
+    take = strcmp(w.name, "Take item") == 0;
     t = w.parent;
   }
   kid[0] = p1; kid[1] = p2; kid[2] = p3;
-  if (p1 && !last_swap) return 1;
+  if (p1 && !last_swap) return take ? JA_AHEAD_TAKE : 1;
   if (!p1) return 0;
   if (p3) {
     g = ja_group_at(p3, JA_GROUP_MAX, 0);
@@ -1240,13 +1271,18 @@ int jrnapp_step_pair(int dir, char name[25]) {
   char n1[25], n2[25];
   int rc, rb = JRN_OK;
   unsigned d, k;
-  int g, land = 0;
-  uint32_t kid[3];
+  int g, land = 0, item = 0;
+  uint32_t kid[3], c1 = 0;
   if (name) name[0] = 0;
   if (!s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
   if (s_r->depth) return JRN_E_STATE;
   if (dir < 0 && jrn_pending(&s_j)) (void)jrnapp_flush();      /* same single flush jrnapp_step does, BEFORE the lookup (the src pointers must outlive it) */
   g = ja_chord_pair(dir, &land, kid);
+  if (s_ai.slot >= 0 && g >= 0 && (dir < 0 || g == JA_AHEAD_TAKE)) {   /* B567 f7: a Take + Give run is one press, its steps adjacent from c1 */
+    c1 = kid[0];
+    item = dir < 0 ? ja_item_run(jrn_cursor(&s_j)) : ja_item_ahead(c1);
+    if (item || g == JA_AHEAD_TAKE) g = item ? item : 1;
+  }
   if (g < 0) { ja_event("swap pair: a read fault in the group walk, the press is refused", g); return g; }   /* #322: nothing moved, never a smaller group */
   if (g < 1 && dir > 0) {                                      /* #410: see ja_redo_in_cut */
     rc = ja_redo_in_cut();
@@ -1263,10 +1299,10 @@ int jrnapp_step_pair(int dir, char name[25]) {
     if (rc == JRN_OK && name && strcmp(name, "Swap") == 0 && (dir > 0 || land)) memcpy(name, "Swap (half)", 12);
     return rc;
   }
-  rc = ja_step(dir, dir > 0 ? kid[0] : 0, n1);
+  rc = ja_step(dir, dir > 0 ? (item ? c1 : kid[0]) : 0, n1);
   if (rc != JRN_OK) { if (name) memcpy(name, n1, 25); return rc; }   /* nothing moved */
-  for (d = 1; d < (unsigned)g; d++) {                                    /* g <= JA_GROUP_MAX: the loop is bounded */
-    rc = ja_step(dir, dir > 0 ? kid[d] : 0, n2);
+  for (d = 1; d < (unsigned)g; d++) {                                    /* g <= JA_GROUP_MAX, or an item run: the loop is bounded */
+    rc = ja_step(dir, dir > 0 ? (item ? c1 + d : kid[d]) : 0, n2);
     if (rc == JRN_OK) continue;
     for (k = 0; k < d && rb == JRN_OK; k++) rb = jrnapp_step(-dir, 0);   /* roll back every step already applied, newest first */
     ja_event("swap pair: a later half refused, the applied ones rolled back", rc);
@@ -1278,7 +1314,7 @@ int jrnapp_step_pair(int dir, char name[25]) {
     if (name) memcpy(name, n2, 25);
     return rc;
   }
-  if (name) { if (dir < 0 && land) memcpy(name, "Swap (half)", 12); else memcpy(name, "Swap", 5); }   /* #325: a group undo that lands ON a Swap leaves a half */
+  if (name) { if (item) memcpy(name, "Give item", 10); else if (dir < 0 && land) memcpy(name, "Swap (half)", 12); else memcpy(name, "Swap", 5); }   /* #325: a group undo that lands ON a Swap leaves a half */
   return JRN_OK;
 }
 
