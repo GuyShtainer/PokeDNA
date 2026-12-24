@@ -943,6 +943,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_GBEDIT_SHINY_FORCED_FEMALE_L1 "No shiny male exists for"   /* unreachable today, kept defensively -- see comment above */
 #define PDNA_GBEDIT_SHINY_FORCED_FEMALE_L2 "this species; it is now female."
 
+/* B567-F6 row 12: the bag banner for the balls pocket (pdna_bag.c, proportional face; the 8 px face has no e-acute). */
+#define PDNA_BAG_BALLS_BANNER "Pok\xc3\xa9 Balls"
+
 /* B567-F6 row 9: the second line of "Save changes?" (Gen 3 leave and Game Boy leave): what B does. */
 #define PDNA_LEAVE_L2 "B leaves without saving."
 

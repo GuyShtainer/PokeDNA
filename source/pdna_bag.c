@@ -259,7 +259,8 @@ static int bagv_sprite(int p) { return p == POCKET_PC ? POCKET_ITEMS : p; }
 static void draw_header(BgFrame bg, const BagLayout* L, int pocket) {
   bg_restore(bg, L->pkt_rx, L->pkt_ry, L->pkt_rw, L->pkt_rh);
   /* proportional face: the 8-px cell face made "Poke Balls"/"TMs & HMs" overrun the baked pill (#332/#327) */
-  ui_ptext(L->pkt_tx, L->pkt_ty + 1, BINK, bagv_name(pocket));
+  /* B567-F6 row 12: the banner is proportional, so it can spell the balls as the item names do. */
+  ui_ptext(L->pkt_tx, L->pkt_ty + 1, BINK, pocket == POCKET_BALLS ? PDNA_BAG_BALLS_BANNER : bagv_name(pocket));
   if (L->dot_x && pocket < POCKET_COUNT)
     ui_fill_rect(L->dot_x - 1 + pocket * 8, L->dot_y - 1, 4, 4, BCUR);
 }
@@ -283,9 +284,21 @@ _Static_assert(BAG_CUR_W >= 7, "the cursor erase must cover the '>' glyph's ink 
 _Static_assert(BAG_CUR_DX + BAG_CUR_W <= BAG_NAME_DX,
               "bag cursor erase rect must not reach the item-name column");
 
+/* B567-F6 row 11: FireRed/LeafGreen's pane art has dashed rules at the game's row pitch, which our 9 px rows do
+ * not match. After a restore there, paint the lines inside the pane in the pane's own colour (read just inside
+ * its right edge, where no ink or rule reaches). A line whose two ends are not that colour is frame: left as is. */
+static void __attribute__((noinline)) pane_unrule(const BagLayout* L, int x, int y, int w, int h) {
+  const u16 flat = vid_mem[(L->list_y0 + 1) * SCREEN_WIDTH + L->list_x1 - 1];
+  for (int r = y; r < y + h; r++) {
+    const u16* line = &vid_mem[r * SCREEN_WIDTH];
+    if (line[L->list_x0] == flat && line[L->list_x1 - 1] == flat) ui_fill_rect(x, r, w, 1, flat);
+  }
+}
+
 /* the '>' cursor column only (selection moved within the visible page) */
-static void draw_cursor(BgFrame bg, const BagLayout* L, int top, int sel) {
+static void draw_cursor(BgFrame bg, const BagLayout* L, PkGame g, int top, int sel) {
   bg_restore(bg, L->list_x0 + BAG_CUR_DX, L->list_y0, BAG_CUR_W, L->list_y1 - L->list_y0);
+  if (g == PK_FRLG) pane_unrule(L, L->list_x0 + BAG_CUR_DX, L->list_y0, BAG_CUR_W, L->list_y1 - L->list_y0);
   ui_text(L->list_x0 + BAG_CUR_DX, L->list_y0 + 1 + (sel - top) * 9, BCUR, ">");
 }
 
@@ -325,6 +338,7 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
   for (i = 0; i < BROWS(L) && top + i < cap; i++) {
     int sl = top + i, y = L->list_y0 + 1 + i * 9;
     bg_restore(bg, L->list_x0, y - 1, L->list_x1 - L->list_x0, 9);
+    if (g == PK_FRLG) pane_unrule(L, L->list_x0, y - 1, L->list_x1 - L->list_x0, 9);
     uint16_t id = bagv_item(sb1, g, pocket, sl);
     if (id) {
       /* The quantity is right-aligned and measured FIRST, so the name gets every
@@ -347,7 +361,10 @@ static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
     if (sl == sel) ui_text(L->list_x0 + BAG_CUR_DX, y, BCUR, ">");
   }
   int below = L->list_y0 + i * 9;                /* the pane under the last row */
-  if (below < L->list_y1) bg_restore(bg, L->list_x0, below, L->list_x1 - L->list_x0, L->list_y1 - below);
+  if (below < L->list_y1) {
+    bg_restore(bg, L->list_x0, below, L->list_x1 - L->list_x0, L->list_y1 - below);
+    if (g == PK_FRLG) pane_unrule(L, L->list_x0, below, L->list_x1 - L->list_x0, L->list_y1 - below);
+  }
 }
 
 /* ---- description pane: word-wrap + AUTO-PAGING (BACKLOG 12d) --------------
@@ -475,7 +492,7 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
       list = true; full = false;
     }
     if (list) { draw_list(bag_bg(game, female), L, sb1, sb2, game, pocket, top, sel); list = false; desc = true; }
-    else if (sel != prev_sel) { draw_cursor(bag_bg(game, female), L, top, sel); desc = true; }
+    else if (sel != prev_sel) { draw_cursor(bag_bg(game, female), L, game, top, sel); desc = true; }
     if (desc) { desc_pg = 0; draw_desc(bag_bg(game, female), L, sb1, game, pocket, sel, desc_pg); desc = false; }
     prev_sel = sel;
     if (perf_first_paint) { perf_first_paint = false; perf_span_end(); }

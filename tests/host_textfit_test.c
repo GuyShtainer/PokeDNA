@@ -1613,6 +1613,7 @@ int main(void) {
     chkv("bag TM number ends inside its column", BAG_TM_SIGN_ADV + pwidth("00"), BAG_TM_NUM_END);
     chkv("bag HM digit ends with the TM number", BAG_TM_HM_DIGIT + pwidth("8"), BAG_TM_NUM_END);
     chkv("bag HM letters end before its digit", pwidth("HM"), BAG_TM_HM_DIGIT);
+    PF(PDNA_BAG_BALLS_BANNER, BAG_LAYOUTS[g].pkt_tx, BAG_LAYOUTS[g].pkt_rx + BAG_LAYOUTS[g].pkt_rw - BAG_LAYOUTS[g].pkt_tx);
     /* every other item name fits whole beside the widest count (x999, the PC items view) */
     for (int id = 1; id < 377; id++) {
       if (pk_tmhm_move(id)) continue;
