@@ -6389,6 +6389,15 @@ static void g3orig_show(const uint8_t* rec, bool native);
 /* What app_mon_menu_readonly is looking at. LOOK and GLITCH (B562) are whitelists: LOOK = VIEW + LEGALITY (editing
  * refused), GLITCH = LEGALITY only (a record that cannot be drawn). CANCEL is appended to all. */
 typedef enum { RO_M_MON, RO_M_EMPTY, RO_M_LOOK, RO_M_GLITCH } RoMode;
+/* B567-F3 f3-2 / F6 row 5: "more rows above / below" for both mon popups; rows_y = the first row's top. */
+static void __attribute__((noinline)) popup_more_arrows(int mx, int rows_y, int top, int vis, int n) {
+  for (int r = 0; r < 3; r++) {
+    if (top > 0)
+      ui_fill_rect(mx + PDNA_MONMENU_ARROW_X + 2 - r, rows_y + 2 + r, 2 * r + 1, 1, UI_TEXT);
+    if (top + vis < n)
+      ui_fill_rect(mx + PDNA_MONMENU_ARROW_X + 2 - r, rows_y + (vis - 1) * PDNA_MONMENU_ROW_H + 6 - r, 2 * r + 1, 1, UI_TEXT);
+  }
+}
 static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, RoMode mode) {
   const bool empty = mode == RO_M_EMPTY;
   const char* locked = (mode == RO_M_MON && g_src_why) ? g_src_why(rec) : 0;
@@ -6581,6 +6590,7 @@ static bool app_mon_menu_readonly(uint8_t* rec, bool is_party, const PkMon* m0, 
       if (s) ui_panel(mx + 2, ry - 1, mw - 4, 12, UI_SEL, UI_TITLE);
       ui_text(mx + PDNA_MONMENU_ROW_DX, ry, s ? UI_SELTEXT : UI_TEXT, lab[top + i]);
     }
+    popup_more_arrows(mx, y + PDNA_ROMENU_HEAD_PAD, top, vis, n);
     ui_text(mx + PDNA_MONMENU_PAD, my + mh + PDNA_POPUP_HINT_DY, UI_DIM, PDNA_MONMENU_FOOT_TXT);
     u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
     if (k & KEY_B) return false;
@@ -7068,13 +7078,7 @@ bool app_mon_menu(uint8_t* rec, bool is_party, bool is_bank, AppCommitFn commit,
       if (s) ui_panel(mx + 2, y - 1, mw - 4, 12, UI_SEL, UI_TITLE);
       ui_text(mx + PDNA_MONMENU_ROW_DX, y, s ? UI_SELTEXT : UI_TEXT, lab[top + i]);
     }
-    for (int r = 0; r < 3; r++) {              /* B567-F3 f3-2: more rows above / below */
-      if (top > 0)
-        ui_fill_rect(mx + PDNA_MONMENU_ARROW_X + 2 - r, my + PDNA_MONMENU_HEAD + 2 + r, 2 * r + 1, 1, UI_TEXT);
-      if (top + vis < n)
-        ui_fill_rect(mx + PDNA_MONMENU_ARROW_X + 2 - r,
-                     my + PDNA_MONMENU_HEAD + (vis - 1) * PDNA_MONMENU_ROW_H + 6 - r, 2 * r + 1, 1, UI_TEXT);
-    }
+    popup_more_arrows(mx, my + PDNA_MONMENU_HEAD, top, vis, n);
     /* popup is 100 px wide: 12 sys8 columns max */
     ui_text(mx + PDNA_MONMENU_PAD, my + mh + PDNA_POPUP_HINT_DY, UI_TEXT, PDNA_MONMENU_FOOT_TXT);
     u16 k = wait_keys(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
