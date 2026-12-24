@@ -2,6 +2,14 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## Unreleased
+
+### Faster
+- **The map and the trainer card of a Game Boy save open much sooner.** PokeDNA has to find the map and picture tables in
+  your ROM first; it now looks for all of them together and remembers them until you leave the map. First opening of the
+  map, measured in an emulator with the ROM built into PokeDNA: Red from about 2 minutes to 7 seconds, Gold from almost 4
+  minutes to 14 seconds. Not timed on a cartridge, where the ROM is read from the card.
+
 ## v3.3.0 — Undo fix, Secret Base editor, a cleaner look (2026-12-24)
 
 **If you use undo in v3.0.0 to v3.2.0, update.** One press of undo after moving a Pokémon could lose it; see *Fixed*.
