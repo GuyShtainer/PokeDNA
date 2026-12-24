@@ -31,9 +31,9 @@ static void expect_str(const char* what, const char* got, const char* want) {
 int main(void) {
   /* Not holding anything: always the plain pick footer, regardless of origin. */
   expect_str("not holding, carry_is_gb=false",
-             tab_focus_footer(false, false), "L/R tab  A pick  DN");
+             tab_focus_footer(false, false), PDNA_TAB_FOCUS_FOOTER);
   expect_str("not holding, carry_is_gb=true (moot -- nothing held)",
-             tab_focus_footer(false, true), "L/R tab  A pick  DN");
+             tab_focus_footer(false, true), PDNA_TAB_FOCUS_FOOTER);
 
   /* Holding a GB-origin carry: the carry-aware footer, whatever screen is displayed
    * (the round-1 bug: the old condition looked at the DISPLAYED screen's is_bank,
@@ -44,7 +44,7 @@ int main(void) {
 
   /* Holding a non-GB (PC/Bank) origin carry: the plain pick footer. */
   expect_str("holding, carry_is_gb=false",
-             tab_focus_footer(true, false), "L/R tab  A pick  DN");
+             tab_focus_footer(true, false), PDNA_TAB_FOCUS_FOOTER);
 
   printf("\n%d/%d checks passed\n", checks - fails, checks);
   return fails ? 1 : 0;

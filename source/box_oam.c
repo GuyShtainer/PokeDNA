@@ -1683,7 +1683,8 @@ static void tab_glove_xy(int label_cx, int label_w, int title_row, int* hx, int*
   int mid = (title_row == 1) ? 20 : 6;          /* banner rows 13..26; tab label rows 2..9 */
   int limit = (title_row == 1) ? WP_X + WP_W - 11 : 240;   /* the banner's right arrow / the screen */
   *hx = right + 2 - BOXOAM_GLOVE_TIP_X;
-  *hy = mid - BOXOAM_GLOVE_TIP_Y;               /* negative = clipped at the top */
+  *hy = mid - BOXOAM_GLOVE_TIP_Y;
+  if (title_row >= 2 && *hy < 0) *hy = 0;       /* B567 f1b-c: a top tab's hand was cut by 13 rows */
   if (*hx + 32 > limit) {
     *hx = right - 8;                            /* under the label's end ... */
     if (*hx + 32 > 240) *hx = 240 - 32;

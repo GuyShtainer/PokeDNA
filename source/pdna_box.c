@@ -95,6 +95,9 @@ _Static_assert(BOXSCOPE_BANK == 1, "source/xfer_gate.c's XG_SCOPE_BANK hard-code
 static int s_cur_mode = CM_NORMAL;
 static int s_item_held = 0;           /* item id carried in ITEM mode (0 = none) */
 static int s_tab_focus = -1;          /* top-tab cursor: -1 none, 0 PKMN DATA, 1 PARTY SEL, 2 SAVE */
+/* B567 f1b-b: the two DRAWN tabs, PARTY/(BANK) 1 and SAVE 2. Tab 0 (PKMN DATA) lies under the pane, so LEFT and RIGHT
+ * never land on it. */
+static inline int tab_other(int tab) { return tab == 1 ? 2 : 1; }
 static int s_item_from = -1;          /* slot the carried item was taken from */
 static int s_item_from_box = -1;      /* box the carried item came from (for put-back across boxes) */
 /* P471 B3 (plan 4.B): GIVE MODE. A Gen-3 Bank mon whose item has no Game Boy place asked "Bank Pokemon": the arm returned
@@ -5561,8 +5564,7 @@ int pdna_box(BoxSource* src) {
     if (s_holding) {
       bool homeless = (s_orig_slot < 0 && !s_held_dup);   /* a real mon displaced by a swap (RAM-only) */
       if (s_tab_focus >= 0) {                        /* carrying with the cursor up on the top tabs */
-        if (k & KEY_LEFT)       { s_tab_focus = (s_tab_focus > 0) ? s_tab_focus - 1 : 2; need_full = true; }
-        else if (k & KEY_RIGHT) { s_tab_focus = (s_tab_focus + 1) % 3; need_full = true; }
+        if (k & (KEY_LEFT | KEY_RIGHT)) { s_tab_focus = tab_other(s_tab_focus); need_full = true; }
         else if (k & (KEY_B | KEY_DOWN)) { s_tab_focus = -1; need_full = true; }   /* back to the grid, still holding */
         else if (k & KEY_UP) {                       /* up past the PC tabs -> Bank, still holding */
           /* a party-origin carry stays in the PC (its undo = drop it / B returns it to the party) */
@@ -5694,11 +5696,9 @@ int pdna_box(BoxSource* src) {
     if (s_tab_focus >= 0) {
       if      (k & KEY_UP) { if (!src->is_bank || src->bank_edge) { s_tab_focus = -1; app_box_resume_note(box, cur); boxoam_exit(); return 4; } }   /* up past the PC tabs -> Bank */
       else if (k & (KEY_B | KEY_DOWN)) { s_tab_focus = -1; need_full = true; }              /* back to box name */
-      else if (k & KEY_LEFT)  { s_tab_focus = (s_tab_focus > 0) ? s_tab_focus - 1 : 2; need_full = true; }
-      else if (k & KEY_RIGHT) { s_tab_focus = (s_tab_focus + 1) % 3; need_full = true; }
+      else if (k & (KEY_LEFT | KEY_RIGHT)) { s_tab_focus = tab_other(s_tab_focus); need_full = true; }
       else if (k & KEY_A) {
-        if (s_tab_focus == 0) { s_tab_focus = -1; on_title = false; need_full = true; }      /* PKMN DATA -> grid */
-        else if (s_tab_focus == 1) {                                                          /* PARTY -> overlay popup */
+        if (s_tab_focus == 1) {                                                               /* PARTY -> overlay popup */
           /* 2026-08-23: pcp_open_party_strip already resets s_tab_focus to -1 on every
            * exit path (placed, grabbed, or just closed), same as the PKMN DATA branch
            * above -- but unlike that branch it never touched on_title, which this whole

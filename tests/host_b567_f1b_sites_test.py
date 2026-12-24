@@ -57,6 +57,16 @@ REOPEN = "false, false, false);  /* box grid/banner/footer stay alive"
 pin("a reload under the popup is covered again", lambda t: t.replace("    boxoam_strip_open(PDNA_PCP_OCCLUDE_X0, PDNA_PCP_OCCLUDE_X1);   /*", "    /*"),
     lambda t: REOPEN in t and "boxoam_strip_open(" in overlay(t).split(REOPEN, 1)[1].split("pcp_glove(sel, rows);", 1)[0], BOX)
 
+# f1b-b: tab 0 lies under the left pane, so no key may focus it.
+pin("LEFT and RIGHT only reach drawn tabs (both handlers)", lambda t: t.replace("return tab == 1 ? 2 : 1;", "return tab == 1 ? 2 : 0;"),
+    lambda t: "return tab == 1 ? 2 : 1;" in t and t.count("s_tab_focus = tab_other(s_tab_focus);") == 2
+    and not re.search(r"s_tab_focus = \(?s_tab_focus [+>-]", t), BOX)
+
+# f1b-c: the hand on a top tab is not cut at the top of the screen.
+OAM = (ROOT / "source" / "box_oam.c").read_text(encoding="utf-8")
+pin("the tab hand is kept on the screen", lambda t: t.replace("if (title_row >= 2 && *hy < 0) *hy = 0;", ""),
+    lambda t: "if (title_row >= 2 && *hy < 0) *hy = 0;" in body(t, "static void tab_glove_xy("), OAM)
+
 if fails:
     print("FAIL host_b567_f1b_sites_test:")
     for f in fails:

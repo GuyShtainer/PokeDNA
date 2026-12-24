@@ -301,7 +301,7 @@ int main(void) {
 
   printf("\n== PC box footers (#23/#27 neighbourhood) ==\n");
   /* pdna_box.c draw_footer(): ui_ptext_fit at x = WP_X + 2 = 80, 160 px (B567 f1-13) */
-  PF("L/R tab  A pick  DN", 80, 160);                 /* tab_focus_footer.c's own literal */
+  PF(PDNA_TAB_FOCUS_FOOTER, 80, 160);                 /* tab_focus_footer.c */
   PF(PDNA_TAB_FOCUS_CARRY_FOOTER, 80, 160);
   PF("L/R box  A edit  DN", 80, 160);
   PF(PDNA_BOX_FOOT_DROP, 80, 160);  PF(PDNA_BOX_FOOT_PUTBACK, 80, 160);  PF(PDNA_BOX_FOOT_MOVE, 80, 160);

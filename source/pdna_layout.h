@@ -2705,6 +2705,7 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* BACKLOG #173: carry-aware tab-focus footer when a GB-source cell is held
  * (s_holding && src->is_bank): A does nothing on the PARTY tab, so the footer
  * mirrors the Gen-3 carry footer's pattern. */
+#define PDNA_TAB_FOCUS_FOOTER "L/R tab  A pick  DOWN box"   /* B567 f1b-c */
 #define PDNA_TAB_FOCUS_CARRY_FOOTER  "L/R tab  UP bank  DOWN box"
 
 /* ---------------------------------------------------------------------------
