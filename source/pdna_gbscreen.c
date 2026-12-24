@@ -601,10 +601,9 @@ static bool gbscr_cache_fill(RomGbUi* gu, const GbscrCache* plan, uint8_t* tail,
 /* The ONE fused leg, shared by the delta build and the cart build's fused-first path (B524-H1).
  * #62's own posture (fused corpus is immutable for the whole run): no EWRAM
    * loc cache here -- this slice's memory budget forbids any new EWRAM static
-   * beyond gb_scale_mode, so a delta-build gbscr_open() always does the full
-   * scan. Rare (a screen entry, not a per-frame cost); a future slice may add
-   * an EWRAM cache the same way gb_art_source.c's #62 D1 did IF the budget is
-   * revisited. BACKLOG #148: `tail_len` (not ROM_GBUI_SCRATCH_MIN) here too, for
+   * beyond gb_scale_mode. So a known ROM is opened from its built-in places
+   * (B569, rom_gbui_open_known) and any other one is scanned at each entry.
+   * The known try has returned before the scan is entered. BACKLOG #148: `tail_len` (not ROM_GBUI_SCRATCH_MIN) here too, for
    * the same reason as the SD leg above -- the whole caller-lent tail is free
    * scan scratch before gbscr_cache_plan/_fill() ever touch it. This leg has no
    * FIL, no guard and no progress screen (cart-space reads never block).
@@ -612,7 +611,8 @@ static bool gbscr_cache_fill(RomGbUi* gu, const GbscrCache* plan, uint8_t* tail,
 static bool __attribute__((noinline)) gbscr_open_fused(uint8_t gen, GbScreen* gs, uint8_t* tail,
                                                        uint32_t tail_len, uint32_t need_mask,
                                                        uint32_t opt_mask, const FusedGbSlice* slice) {
-  int ok = rom_gbui_open(&gs->gu, fused_gb_slice_read, (void*)slice, slice->size, tail, tail_len);
+  int ok = rom_gbui_open_known(&gs->gu, fused_gb_slice_read, (void*)slice, slice->size, tail, tail_len) ||
+           rom_gbui_open(&gs->gu, fused_gb_slice_read, (void*)slice, slice->size, tail, tail_len);
   if (!ok || (uint8_t)gs->gu.gen != gen) return false;
   GbscrCache plan;
   return gbscr_cache_plan(gen, need_mask, opt_mask, &gs->gu, tail_len, &plan) &&
@@ -664,8 +664,6 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
   FSIZE_t fsz = f_size(&fil);
   uint32_t sz = (fsz > (FSIZE_t)0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)fsz;
 
-  RomGbUiLoc loc;
-  bool have_loc = gbscr_load_loc(gen, &loc);
   /* BACKLOG #148: the scan (and, since gu->read/ctx stay bound to `io` after a
    * successful open, the cache-fill reads right below) run through the SAME
    * cancel(B)/60-s-timeout/read-error guard gb_art_source.c's own registration
@@ -689,8 +687,17 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
   GbRegUi ui = { gen, 0 };
   GbArtIo io;
   gb_art_io_init(&io, &fil, sz, gb_reg_progress, &ui, GB_ART_LOC_UI, true);
-  int ok = rom_gbui_open_loc(&gs->gu, gb_art_read, &io, sz, tail, tail_len,
-                             have_loc ? &loc : 0);
+  /* B569: a known ROM's built-in places first, through the same guard; only a miss loads the .loc and goes on as
+   * before. A guard stop in the known try stays latched, so the open below is refused at its first read and ends with
+   * that stop's own reason. */
+  int ok = rom_gbui_open_known(&gs->gu, gb_art_read, &io, sz, tail, tail_len);
+  const bool known = ok != 0;
+  RomGbUiLoc loc;
+  bool have_loc = false;
+  if (!known) {
+    have_loc = gbscr_load_loc(gen, &loc);
+    ok = rom_gbui_open_loc(&gs->gu, gb_art_read, &io, sz, tail, tail_len, have_loc ? &loc : 0);
+  }
   if (!ok || (uint8_t)gs->gu.gen != gen) {
     f_close(&fil);
     if (reason) *reason = gbscr_stop_reason(io.g.stop);
@@ -702,10 +709,13 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
    * bit-rotted loc that still matches id_hash/size, so that file would fail
    * the SAME way on every future open forever. Always derive `fresh` from
    * this open's own successful result and rewrite unless it is BYTE-IDENTICAL
-   * to what was loaded -- a genuine cache hit never touches the card. */
-  RomGbUiLoc fresh;
-  rom_gbui_save_loc(&gs->gu, &fresh);
-  if (!have_loc || memcmp(&fresh, &loc, sizeof fresh) != 0) gbscr_save_loc(gen, &fresh);
+   * to what was loaded -- a genuine cache hit never touches the card.
+   * B569: a known hit needs no .loc at all. */
+  if (!known) {
+    RomGbUiLoc fresh;
+    rom_gbui_save_loc(&gs->gu, &fresh);
+    if (!have_loc || memcmp(&fresh, &loc, sizeof fresh) != 0) gbscr_save_loc(gen, &fresh);
+  }
 
   /* U2b item 1 / U2c review 0c: plan (pure) then fill (I/O) FONT + every
    * need_mask block into `tail`, reusing the SAME bytes the scan scratch above

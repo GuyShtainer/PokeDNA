@@ -1151,13 +1151,19 @@ GbReadGuard.read @0 in gb_readguard_read -> gbmap_rom_read gbmap2_rom_read fused
 # below is now qualified to the exact callers `--dump-sites` (against a real artless
 # ELF, empty --edges-file so classification is declaration-independent) showed actually
 # resolve a 'field @0' site, cross-checked by reading each caller's own parameter type.
-Scan.read @0 in all_blank.constprop.0,any_nonzero.constprop.0,block_eq,cardgfx_verify,distinct_tiles,font_verify,font_verify.part.0,try_badgeleader_hit,try_pack.constprop.0,anchor_pack,rd@rom_gbui,parse_header@rom_gbui -> fused_gb_slice_read gb_art_read
+# B569: accept_loc (rom_gbui.c, the accepting half shared by rom_gbui_open_loc and rom_gbui_open_known; noinline, so
+# revalidate_loc's and load_g1_keyitems_bits' reads are its own) reads through the caller's Scan.
+Scan.read @0 in accept_loc,all_blank.constprop.0,any_nonzero.constprop.0,block_eq,cardgfx_verify,distinct_tiles,font_verify,font_verify.part.0,try_badgeleader_hit,try_pack.constprop.0,anchor_pack,rd@rom_gbui,parse_header@rom_gbui -> fused_gb_slice_read gb_art_read
 # Each of the callers above takes `const Scan* s` (source/rom_gbui.c, grepped: every
 # one of them) and calls `s->read(...)`; `rd`/`parse_header` are rom_gbui.c's own
 # file-local helpers of that exact name (disambiguated @rom_gbui by the D5b symbol
 # census, since rom_gbicon.c/rom_gbsprite.c each define their OWN same-named statics).
 
 RomGbUi.read @0 in rom_gbui_open,rom_gbui_open.part.0,rom_gbui_open_loc,rom_gbui_tile,gbscr_open_inner,gbscr_open_fused,g1_keyitems_verify,g1_keyitems_verify.part.0,load_g1_keyitems_bits -> fused_gb_slice_read gb_art_read gbscr_mem_read
+# B569: since the known try was added, gbscr_open_fused spills gu->read before the inlined cache-fill call, so the
+# walker cannot trace that one site to RomGbUi.read@0. The fused leg's reader is fused_gb_slice_read (its two opens
+# are both passed it; the gbscr_mem_read case is a direct branch beside this call).
+gbscr_open_fused argsites=1 -> fused_gb_slice_read
 # g1_keyitems_verify (BACKLOG #99, source/rom_gbui.c:197) added by p84b item 4: it takes
 # `const Scan* s` but rom_gbui.c:25's Scan and RomGbUi both put `read` at offset 0
 # (D5a's contested-offset-0 note above), and g1_keyitems_verify's own `rd(s, ...)` call
