@@ -16,6 +16,8 @@ cartridge. **Back up your `.sav` first.**
 - **Undo while you carry an item** taken with TAKE ITEM could double or lose the item. Undo now waits until you have
   put the item down, and taking and giving it is one step. An item goes back only to the side it came from, the save
   or the Bank, and PokeDNA asks before you close a save with an item in hand.
+- **An item taken or given in the Bank** could be doubled or lost when the card refused the write. PokeDNA now puts the item
+  back where it was and says so.
 - **Answering "no" when you leave**, after an earlier save in the same visit, could keep a Pokémon in the Bank that the
   game already had.
 - Hatching, creating and re-making a Pokémon are one undo step each.
