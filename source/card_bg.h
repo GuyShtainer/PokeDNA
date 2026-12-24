@@ -134,12 +134,13 @@ typedef struct {
 } CardBackLayout;
 
 static const CardBackLayout CARD_BACK_LAYOUTS[3] = {
-  /* PK_RS */ { 224, 28, 1,  28, 224, 6, {
+  /* PK_RS: name_y 22 ends the name ink (y 22..28) above the rule baked at y 30. */
+  /* PK_RS */ { 224, 22, 1,  28, 224, 6, {
       { "HALL OF FAME",   CBK_HOF,       0,  46, 0     },
       { "LINK BATTLES",   CBK_WL,       23,  62, 9999  },
-      { "TRADE RECORD",   CBK_STAT,     21,  78, 65535 },
-      { "MIXING RECORD",  CBK_STAT,     34,  94, 65535 },
-      { "CONTEST RECORD", CBK_STAT,     35, 110, 999   },
+      { "POKeMON TRADES",   CBK_STAT,   21,  78, 65535 },
+      { "POKeBLOCKS W/FR.", CBK_STAT,   34,  94, 65535 },
+      { "CONTESTS W/FR.",   CBK_STAT,   35, 110, 999   },
       { "BATTLE TOWER",   CBK_TOWER_RS,  0, 126, 9999  } } },
   /* PK_EMERALD */ { 224, 22, 1,  24, 224, 6, {
       { "HALL OF FAME",    CBK_HOF,    0,  45, 0     },

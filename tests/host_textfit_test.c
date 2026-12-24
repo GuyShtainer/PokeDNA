@@ -41,6 +41,7 @@
 #include "status_cond.h"
 #include "savefile.h"      /* SF_ALIAS_STR (P8 4330) */
 #include "ui_layout.h"     /* UI_SCR_W, UI_FOOTER_Y, ui_popup_fit — as shipped */
+#include "card_bg.h"       /* B567-F6: the card back's own rows (static const table) */
 #include "umode.h"         /* B540: the undo mode's own strings (macros only) */
 #include "rom_maplist.h"    /* B548f4: ml_people_line (static inline, no link) */
 #include "pdna_layout.h"   /* the screens' own geometry + fixed strings           */
@@ -1578,6 +1579,17 @@ int main(void) {
   PF(PDNA_BANKCOPY_L2, 28, 184);
   /* B567-F3 f3-18: a bag row's name stops 4 px short of its count (RS/Emerald list: x 112..232, name at +9, count ending at
    * x1-3). The longest TM/HM label does not fit untightened there, so the row draws it one pixel tighter per glyph. */
+  /* B567-F6 rows 1-2: the card back, 8 px face. A counter row's label ends before its widest value, and the
+   * Ruby/Sapphire name line (8 px ink from name_y) ends at least 1 px above the rule baked at y 30. */
+  for (int g = 0; g < 3; g++)
+    for (int r = 0; r < CARD_BACK_LAYOUTS[g].nrows; r++) {
+      const CardBackLayout* B = &CARD_BACK_LAYOUTS[g];
+      if (B->rows[r].kind != CBK_STAT) continue;
+      char v[8]; snprintf(v, sizeof v, "%u", (unsigned)B->rows[r].cap);
+      chk("card back stat label", B->lbl_x, B->val_xr - 8 * (int)strlen(v) - 8 - B->lbl_x,
+          8 * (int)strlen(B->rows[r].label), B->rows[r].label);
+    }
+  chkv("RS card back name ink ends above the baked rule", CARD_BACK_LAYOUTS[0].name_y + 7, 29);
   { int room = (232 - 3) - (pwidth("x99") + 4) - (112 + 9), n = 0;
     for (int id = 1; id < 377; id++) {
       if (!pk_tmhm_move((uint16_t)id)) continue;
