@@ -296,29 +296,30 @@ static int g2_pack_cb(const uint8_t* w) {
          p3 == (uint16_t)(base + 480);
 }
 
-/* J_G2_PACK is first on purpose: it has no first byte, so it is in every gate, and gb_shapescan() walks a gate from
- * bit 0 up. */
+/* In the order their gates let positions through (most often first: gb_shapescan() walks a gate from bit 0 up). */
 enum {
-  J_G2_PACK = 0,
-  J_G1_FONT, J_G1_TEXTBOX, J_G1_CARDFRAME, J_G1_BADGES, J_G1_PLAYERPIC,
-  J_G1_KEYITEMS,
-  J_G2_FRAME, J_G2_BADGELEADER, J_G2_CARDPIC_CM, J_G2_CARDPIC_GOLD,
+  J_G1_CARDFRAME = 0, J_G2_CARDPIC_CM, J_G2_CARDPIC_GOLD,
+  J_G1_KEYITEMS, J_G1_BADGES, J_G1_FONT, J_G1_TEXTBOX, J_G1_PLAYERPIC, J_G2_BADGELEADER,
+  J_G2_PACK, J_G2_FRAME,
   J_COUNT
 };
+_Static_assert(J_COUNT == ROM_GBUI_RULES, "rom_gbui.h: ROM_GBUI_RULES is the size of the rule table");
 
-/* The patterns with their gates (gb_shapescan.h): each test is a byte the matcher above already demands. */
-static const GbShapeRule UI_RULES[J_COUNT] = {
-  [J_G2_PACK]         = { g2_pack_cb,          8, 0x00, 0xFF, { { 1, 0x40, 0x7F }, { 3, 0x40, 0x7F } } },
-  [J_G1_FONT]         = { g1_font_cb,         18, 0xF0, 0xF0, { { 2, 0xCB, 0xCB }, GB_SHAPE_NOTEST } },
-  [J_G1_TEXTBOX]      = { g1_textbox_cb,      18, 0xF0, 0xF0, { { 2, 0xCB, 0xCB }, GB_SHAPE_NOTEST } },
-  [J_G1_CARDFRAME]    = { g1_cardframe_cb,    33, 0x21, 0x21, { { 3, 0x11, 0x11 }, GB_SHAPE_NOTEST } },
-  [J_G1_BADGES]       = { g1_badges_cb,        8, 0x20, 0x20, { { 1, 0x28, 0x28 }, GB_SHAPE_NOTEST } },
-  [J_G1_PLAYERPIC]    = { g1_playerpic_cb,     6, 0x11, 0x11, { { 3, 0x01, 0x01 }, GB_SHAPE_NOTEST } },
-  [J_G1_KEYITEMS]     = { g1_keyitem_cb,      17, 0xFE, 0xFE, { { 1, 0xC4, 0xC4 }, GB_SHAPE_NOTEST } },
-  [J_G2_FRAME]        = { g2_frame_cb,        22, 0xFA, 0xFA, { { 3, 0xE6, 0xE6 }, GB_SHAPE_NOTEST } },
-  [J_G2_BADGELEADER]  = { g2_badgeleader_cb,  22, 0x11, 0x11, { { 3, 0x21, 0x21 }, GB_SHAPE_NOTEST } },
-  [J_G2_CARDPIC_CM]   = { g2_cardpic_cm_cb,   33, 0x21, 0x21, { { 3, 0xFA, 0xFA }, GB_SHAPE_NOTEST } },
-  [J_G2_CARDPIC_GOLD] = { g2_cardpic_gold_cb, 26, 0x21, 0x21, { { 3, 0x11, 0x11 }, GB_SHAPE_NOTEST } },
+/* The patterns with their gates (gb_shapescan.h): each test is a byte the matcher above already demands. The pack table
+ * has no fixed first byte; it is found by the relation of its two first pointers (p1 - p0 = 480, so the low bytes
+ * w[2] - w[0] = 0xE0). */
+const GbShapeRule rom_gbui_rules[J_COUNT] = {
+  [J_G2_PACK]         = { g2_pack_cb,          8, 0, 0x00, 0xFF, { { 1, 0x40, 0x7F }, { 3, 0x40, 0x7F } }, 0xE0 },
+  [J_G1_FONT]         = { g1_font_cb,         18, 0, 0xF0, 0xF0, { { 2, 0xCB, 0xCB }, GB_SHAPE_NOTEST }, 0 },
+  [J_G1_TEXTBOX]      = { g1_textbox_cb,      18, 0, 0xF0, 0xF0, { { 2, 0xCB, 0xCB }, GB_SHAPE_NOTEST }, 0 },
+  [J_G1_CARDFRAME]    = { g1_cardframe_cb,    33, 0, 0x21, 0x21, { { 3, 0x11, 0x11 }, GB_SHAPE_NOTEST }, 0 },
+  [J_G1_BADGES]       = { g1_badges_cb,        8, 0, 0x20, 0x20, { { 1, 0x28, 0x28 }, GB_SHAPE_NOTEST }, 0 },
+  [J_G1_PLAYERPIC]    = { g1_playerpic_cb,     6, 0, 0x11, 0x11, { { 3, 0x01, 0x01 }, GB_SHAPE_NOTEST }, 0 },
+  [J_G1_KEYITEMS]     = { g1_keyitem_cb,      17, 0, 0xFE, 0xFE, { { 1, 0xC4, 0xC4 }, GB_SHAPE_NOTEST }, 0 },
+  [J_G2_FRAME]        = { g2_frame_cb,        22, 0, 0xFA, 0xFA, { { 3, 0xE6, 0xE6 }, GB_SHAPE_NOTEST }, 0 },
+  [J_G2_BADGELEADER]  = { g2_badgeleader_cb,  22, 0, 0x11, 0x11, { { 3, 0x21, 0x21 }, GB_SHAPE_NOTEST }, 0 },
+  [J_G2_CARDPIC_CM]   = { g2_cardpic_cm_cb,   33, 0, 0x21, 0x21, { { 3, 0xFA, 0xFA }, GB_SHAPE_NOTEST }, 0 },
+  [J_G2_CARDPIC_GOLD] = { g2_cardpic_gold_cb, 26, 0, 0x21, 0x21, { { 3, 0x11, 0x11 }, GB_SHAPE_NOTEST }, 0 },
 };
 
 /* Only G1-P's raw anchor hits this many times before the 0x77 filter (see
@@ -515,7 +516,7 @@ static int locate(const Scan* s, LocResult* r) {
     [J_G2_CARDPIC_CM] = hits_cardpic_cm, [J_G2_CARDPIC_GOLD] = hits_cardpic_gold,
   };
   for (uint32_t j = 0; j < J_COUNT; j++)
-    jobs[j] = (GbShapeJob){ &UI_RULES[j], off[j], j == J_G1_PLAYERPIC ? SCAN_PLAYERPIC_CAP : SCAN_SMALL_CAP, 0 };
+    jobs[j] = (GbShapeJob){ &rom_gbui_rules[j], off[j], j == J_G1_PLAYERPIC ? SCAN_PLAYERPIC_CAP : SCAN_SMALL_CAP, 0 };
   if (!gb_shapescan(s->read, s->ctx, s->size, s->scratch, s->scratch_len, jobs, J_COUNT)) return 0;
 
   /* ---------------------------------------------------------- Gen 1 ---- */

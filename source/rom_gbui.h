@@ -5,6 +5,11 @@
 #include <stdbool.h>
 
 #include "gb_sprite_codec.h"   /* GbReadFn */
+#include "gb_shapescan.h"
+
+/* The locator's patterns, for tests/host_gbshape_gates_test.c (their gates are checked against the real ROMs). */
+#define ROM_GBUI_RULES 11u
+extern const GbShapeRule rom_gbui_rules[ROM_GBUI_RULES];
 
 /*
  * The Gen-1/Gen-2 trainer-card and bag UI GRAPHICS (font, text-box frame,

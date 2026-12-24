@@ -39,11 +39,11 @@ static int cb_d(const uint8_t* w) { return w[0] <= 0x7F && w[33] == 0x00 && w[LO
 static int cb_e(const uint8_t* w) { return w[360] == 0xFF && w[LOOK_E - 1] == 0xFF; }
 
 static const GbShapeRule RULES[] = {
-  { cb_a, LOOK_A, 0xA5, 0xA5, { { 1, 0x5A, 0x5A }, GB_SHAPE_NOTEST } },
-  { cb_b, LOOK_B, 0xA5, 0xA5, { { 1, 0x40, 0x7F }, { LOOK_B - 1, 0x5A, 0x5A } } },
-  { cb_c, LOOK_C, 0x00, 0xFF, { { 1, 0x40, 0x7F }, { 3, 0xC3, 0xC3 } } },
-  { cb_d, LOOK_D, 0x00, 0x7F, { { 33, 0x00, 0x00 }, GB_SHAPE_NOTEST } },
-  { cb_e, LOOK_E, 0x00, 0xFF, { { 360, 0xFF, 0xFF }, { LOOK_E - 1, 0xFF, 0xFF } } },
+  { cb_a, LOOK_A, 0, 0xA5, 0xA5, { { 1, 0x5A, 0x5A }, GB_SHAPE_NOTEST }, 0 },
+  { cb_b, LOOK_B, 0, 0xA5, 0xA5, { { 1, 0x40, 0x7F }, { LOOK_B - 1, 0x5A, 0x5A } }, 0 },
+  { cb_c, LOOK_C, 0, 0x00, 0xFF, { { 1, 0x40, 0x7F }, { 3, 0xC3, 0xC3 } }, 0 },
+  { cb_d, LOOK_D, 0, 0x00, 0x7F, { { 33, 0x00, 0x00 }, GB_SHAPE_NOTEST }, 0 },
+  { cb_e, LOOK_E, 0, 0x00, 0xFF, { { 360, 0xFF, 0xFF }, { LOOK_E - 1, 0xFF, 0xFF } }, 0 },
 };
 #define NR (sizeof RULES / sizeof RULES[0])
 
@@ -63,27 +63,151 @@ static uint32_t rng = 0x12345678u;
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
 
 #define CAP 4096u
-static uint32_t got_off[NR][CAP], want_off[NR][CAP];
+#define NR_MAX 8u
+static uint32_t got_off[NR_MAX][CAP], want_off[NR_MAX][CAP];
 
-/* one buffer, one scratch size: scan vs a plain loop with no gate */
-static void compare(const uint8_t* d, uint32_t n, uint32_t scratch_len, const char* what) {
-  GbShapeJob job[NR];
-  for (unsigned j = 0; j < NR; j++) job[j] = (GbShapeJob){ &RULES[j], got_off[j], CAP, 99u };
-  uint8_t* scratch = malloc(scratch_len);
+/* one buffer, one scratch size: scan vs a plain loop with no gate. `mis` shifts the scratch off its word alignment. */
+static void compare_set(const GbShapeRule* rules, unsigned nr, const uint8_t* d, uint32_t n, uint32_t scratch_len,
+                        unsigned mis, const char* what) {
+  GbShapeJob job[NR_MAX];
+  for (unsigned j = 0; j < nr; j++) job[j] = (GbShapeJob){ &rules[j], got_off[j], CAP, 99u };
+  uint8_t* block = malloc(scratch_len + mis);
   Mem m = { d, n, 0, 0 };
-  int ok = gb_shapescan(rd, &m, n, scratch, scratch_len, job, NR);
-  free(scratch);
+  int ok = gb_shapescan(rd, &m, n, block + mis, scratch_len, job, nr);
+  free(block);
   CHECK(ok, "%s: n=%u scratch=%u refused", what, n, scratch_len);
   if (!ok) return;
-  for (unsigned j = 0; j < NR; j++) {
+  for (unsigned j = 0; j < nr; j++) {
     uint32_t want = 0;
-    for (uint32_t i = 0; i + RULES[j].look <= n; i++)
-      if (RULES[j].cb(d + i)) { if (want < CAP) want_off[j][want] = i; want++; }
+    for (uint32_t i = 0; i + rules[j].look <= n; i++)
+      if (rules[j].cb(d + i)) { if (want < CAP) want_off[j][want] = i; want++; }
     CHECK(job[j].n == want, "%s: n=%u scratch=%u job %u: %u hits, want %u", what, n, scratch_len, j, job[j].n, want);
     uint32_t stored = want < CAP ? want : CAP;
     CHECK(job[j].n != want || memcmp(got_off[j], want_off[j], stored * 4u) == 0,
           "%s: n=%u scratch=%u job %u: offsets differ", what, n, scratch_len, j);
   }
+}
+static void compare(const uint8_t* d, uint32_t n, uint32_t scratch_len, const char* what) {
+  compare_set(RULES, NR, d, n, scratch_len, 0, what);
+}
+
+/* ---- Amendment A: pivot keys, the relation rule, the zero skip. Every rule of PIV refuses eight zeros, so the skip is
+ * on; ZERO is the same set plus one rule that hits inside zeros, so it must be off. */
+static int cb_lm(const uint8_t* w) { return w[0] == 0 && w[1] == 0 && w[3] >= 0x40 && w[3] <= 0x7F; }
+static int cb_z3(const uint8_t* w) { return w[0] == 0 && w[3] >= 0x40 && w[3] <= 0x7F; }   /* one zero word is not enough */
+static int cb_k7(const uint8_t* w) { return w[7] == 0x21 && w[0] == 0x40; }
+static int cb_k33(const uint8_t* w) {
+  return w[33] == 0 && w[35] >= 0x40 && w[35] <= 0x7F && w[2] >= 0x40 && w[2] <= 0x7F && w[39] == 0x41;
+}
+static int cb_k360(const uint8_t* w) { return w[0] <= 0x7F && w[360] == 0xFF && w[721] == 0xFF; }
+static int cb_rel(const uint8_t* w) {
+  return w[1] >= 0x40 && w[1] <= 0x7F && w[3] >= 0x40 && w[3] <= 0x7F && (uint8_t)(w[2] - w[0]) == 0xE0;
+}
+static int cb_zeros(const uint8_t* w) {
+  for (int i = 0; i < 12; i++) if (w[i]) return 0;
+  return 1;
+}
+static const GbShapeRule PIV[] = {
+  { cb_lm,    4, 0, 0x00, 0x00, { { 3, 0x40, 0x7F }, { 1, 0x00, 0x00 } }, 0 },
+  { cb_z3,    4, 0, 0x00, 0x00, { { 3, 0x40, 0x7F }, GB_SHAPE_NOTEST }, 0 },
+  { cb_k7,   18, 7, 0x21, 0x21, { { 0, 0x40, 0x40 }, GB_SHAPE_NOTEST }, 0 },
+  { cb_k33,  40, 33, 0x00, 0x00, { { 35, 0x40, 0x7F }, { 2, 0x40, 0x7F } }, 0 },
+  { cb_k360, 722, 360, 0xFF, 0xFF, { { 721, 0xFF, 0xFF }, { 0, 0x00, 0x7F } }, 0 },
+  { cb_rel,   8, 0, 0x00, 0xFF, { { 1, 0x40, 0x7F }, { 3, 0x40, 0x7F } }, 0xE0 },
+  { cb_zeros, 12, 0, 0x00, 0x00, { GB_SHAPE_NOTEST, GB_SHAPE_NOTEST }, 0 },
+};
+#define NPIV 6u   /* without cb_zeros */
+#define NZERO 7u
+
+static void plant_piv(uint8_t* d, uint32_t n, uint32_t at, unsigned which) {
+  if (at > n || n - at < PIV[which].look) return;
+  uint8_t* w = d + at;
+  switch (which) {
+    case 0: w[0] = 0; w[1] = 0; w[3] = 0x40; break;
+    case 1: w[0] = 0; w[3] = 0x7F; break;
+    case 2: w[0] = 0x40; w[7] = 0x21; break;
+    case 3: w[33] = 0; w[35] = 0x40; w[2] = 0x7F; w[39] = 0x41; break;
+    case 4: w[0] = 0x7F; w[360] = 0xFF; w[721] = 0xFF; break;
+    case 5: w[0] = 0x55; w[1] = 0x40; w[2] = 0x35; w[3] = 0x7F; break;
+    default: memset(w, 0, 12); break;
+  }
+}
+
+static void pivot_and_zeros(void) {
+  static const uint32_t SCRATCH[] = { 1536u, 2048u, 3000u, 4096u, 8192u };
+  static const uint32_t SIZES[] = { 722u, 723u, 759u, 1024u, 1100u, 4096u, 8192u, 16385u, 33000u };
+  static const uint8_t BYTES[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0x40, 0x41, 0x7F, 0xFF, 0x35, 0x55, 0x80 };
+  for (unsigned s = 0; s < sizeof SIZES / sizeof SIZES[0]; s++) {
+    const uint32_t n = SIZES[s];
+    uint8_t* d = malloc(n);
+    for (unsigned k = 0; k < sizeof SCRATCH / sizeof SCRATCH[0]; k++) {
+      const uint32_t sl = SCRATCH[k];
+      /* each pivot rule alone at its first and its last possible start */
+      for (unsigned j = 0; j < NPIV; j++) {
+        for (int last = 0; last < 2; last++) {
+          const uint32_t at = last ? n - PIV[j].look : 0u;
+          memset(d, 0x80, n);
+          plant_piv(d, n, at, j);
+          compare_set(PIV, NPIV, d, n, sl, 0, "pivot ends");
+          CHECK(want_off[j][0] == at, "pivot ends: rule %u not planted at %u", j, at);
+        }
+      }
+      /* noisy zeros: many runs of every length and alignment, hits of every rule */
+      for (int round = 0; round < 4; round++) {
+        for (uint32_t i = 0; i < n; i++) d[i] = BYTES[rnd() % sizeof BYTES];
+        for (uint32_t i = 0; i + 800u < n; i += 97u + rnd() % 300u) plant_piv(d, n, i, rnd() % NZERO);
+        compare_set(PIV, NPIV, d, n, sl, 0, "fuzz");
+        compare_set(PIV, NPIV, d, n, sl, 1u + (unsigned)(round % 3), "fuzz, scratch off alignment");
+        compare_set(PIV, NZERO, d, n, sl, 0, "fuzz with a rule that hits in zeros");
+      }
+      /* zero runs of 1 .. 20 bytes at every alignment, across a chunk edge and at the end of the file */
+      for (uint32_t len = 1; len <= 20u; len++)
+        for (uint32_t al = 0; al < 8u; al++) {
+          const uint32_t ends[2] = { 2048u + al + 1u, n - al };   /* where the run's follower sits */
+          for (int e = 0; e < 2; e++) {
+            const uint32_t stop = ends[e];
+            if (stop >= n + (e ? 1u : 0u) || stop < len) continue;
+            memset(d, 0x80, n);
+            memset(d + stop - len, 0, len);
+            if (stop < n) d[stop] = 0x41;
+            compare_set(PIV, NZERO, d, n, sl, 0, "zero run, hits in zeros");
+            compare_set(PIV, NPIV, d, n, sl, 0, "zero run");
+          }
+        }
+    }
+    free(d);
+  }
+  /* a long stretch of zeros through several windows with a hit right behind it */
+  {
+    const uint32_t n = 20000u;
+    uint8_t* d = calloc(n, 1);
+    for (uint32_t at = 6001u; at < n; at += 4111u) d[at] = 0x40;
+    for (unsigned k = 0; k < sizeof SCRATCH / sizeof SCRATCH[0]; k++) compare_set(PIV, NPIV, d, n, SCRATCH[k], 0, "zeros");
+    free(d);
+  }
+}
+
+static void bad_rules(void) {
+  static const GbShapeRule BAD[] = {
+    { cb_lm, 4, 4, 0, 0, { GB_SHAPE_NOTEST, GB_SHAPE_NOTEST }, 0 },           /* key outside the pattern */
+    { cb_lm, 4, 0, 0, 0, { { 4, 0, 0 }, GB_SHAPE_NOTEST }, 0 },               /* test outside the pattern */
+    { cb_lm, 4, 0, 0, 0, { { 1, 2, 1 }, GB_SHAPE_NOTEST }, 0 },               /* lo over hi */
+    { cb_rel, 8, 1, 0, 0, { GB_SHAPE_NOTEST, GB_SHAPE_NOTEST }, 0xE0 },       /* a relation rule with a key */
+  };
+  static const GbShapeRule REL2[2] = {
+    { cb_rel, 8, 0, 0, 0, { GB_SHAPE_NOTEST, GB_SHAPE_NOTEST }, 0xE0 },
+    { cb_rel, 8, 0, 0, 0, { GB_SHAPE_NOTEST, GB_SHAPE_NOTEST }, 0xE0 },
+  };
+  uint8_t d[2048] = { 0 }, scratch[2048];
+  uint32_t off[2];
+  Mem m = { d, sizeof d, 0, 0 };
+  for (unsigned i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
+    GbShapeJob job = { &BAD[i], off, 2u, 0 };
+    CHECK(!gb_shapescan(rd, &m, sizeof d, scratch, sizeof scratch, &job, 1), "bad rule %u was taken", i);
+  }
+  GbShapeJob two[2] = { { &REL2[0], off, 2u, 0 }, { &REL2[1], off, 2u, 0 } };
+  CHECK(!gb_shapescan(rd, &m, sizeof d, scratch, sizeof scratch, two, 2), "two relation rules were taken");
+  CHECK(m.reads == 0u, "a refusal read the file (%u)", m.reads);
 }
 
 static void sweep(void) {
@@ -180,6 +304,8 @@ static void refusals(void) {
 int main(void) {
   sweep();
   full_window();
+  pivot_and_zeros();
+  bad_rules();
   past_cap();
   failed_reads();
   refusals();
