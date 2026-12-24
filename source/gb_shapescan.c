@@ -14,6 +14,12 @@ typedef struct {
   uint8_t         rel;
 } Window;
 
+bool gb_readguard_read(void* guard, uint32_t off, void* dst, uint32_t len) {
+  GbReadGuard* g = (GbReadGuard*)guard;
+  if (!g->failed && !g->read(g->ctx, off, dst, len)) g->failed = 1u;
+  return !g->failed;
+}
+
 static int in_range(uint8_t v, const GbShapeRange* t) {
   return (uint8_t)(v - t->lo) <= (uint8_t)(t->hi - t->lo);
 }

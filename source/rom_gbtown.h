@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "gb_shapescan.h"      /* brings gb_sprite_codec.h */
 #include "gb_sprite_codec.h"   /* GbReadFn */
 
 #define RGT_SCRATCH_MIN   2048u
@@ -70,5 +71,14 @@ bool rgt2_map(const RomGbTown* t, uint8_t region, uint8_t* out);
 /* Either gen: read the name text a pointer from the tables names (the game's own charmap bytes, 0x50-terminated) into out,
  * at most cap-1 bytes + a 0x50. Returns the byte count (without the terminator), 0 on a bad pointer. */
 uint8_t rgt_name_raw(const RomGbTown* t, uint16_t name_ptr, uint8_t* out, uint8_t cap);
+
+/* ---- B568: the open in two halves, so one gb_shapescan pass can serve several modules (rom_gbjoin.c) ----------------
+ * jobs() fills the job records and points them at `h`; decide() reads the hits after the pass. */
+#define RGT_JOBS 3u
+typedef struct { uint32_t off[RGT_JOBS][2]; } RgtHits;
+extern const GbShapeRule rgt1_rules[RGT_JOBS];
+extern const GbShapeRule rgt2_rules[RGT_JOBS];
+void rgt_jobs(uint8_t gen, GbShapeJob* jobs, RgtHits* h);
+bool rgt_decide(RomGbTown* t, uint8_t gen, const GbShapeJob* jobs);   /* t->read / ctx / size set by the caller, the rest zero */
 
 #endif

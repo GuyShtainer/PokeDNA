@@ -13,62 +13,34 @@ static bool rd(const RomGbTown* t, uint32_t off, void* dst, uint32_t len) {
   return t->read(t->ctx, off, dst, len);
 }
 
-/* ------------------------------------------------------------------ scan -- */
-typedef bool (*ScanCb)(const uint8_t* w);
-
-/* Every file offset whose `look` bytes satisfy cb, windowed through the scratch. Stores the first `cap` hits, returns how many
- * there are in all (so a caller can demand exactly one). */
-static uint32_t scan(const RomGbTown* t, uint8_t* sc, uint32_t sc_len, ScanCb cb, uint32_t look, uint32_t* out, uint32_t cap) {
-  uint32_t n = 0;
-  if (!sc || sc_len < look + 16u || t->size < look) return 0;
-  const uint32_t step = sc_len - look + 1u;
-  for (uint32_t base = 0; base + look <= t->size; base += step) {
-    uint32_t take = t->size - base;
-    if (take > sc_len) take = sc_len;
-    if (!rd(t, base, sc, take)) return n;
-    for (uint32_t i = 0; i + look <= take; i++) {
-      if (!cb(sc + i)) continue;
-      if (n < cap) out[n] = base + i;
-      n++;
-    }
-  }
-  return n;
-}
-
-/* Exactly one hit, else 0 (offset 0 is never a table here). */
-static uint32_t scan_one(const RomGbTown* t, uint8_t* sc, uint32_t sc_len, ScanCb cb, uint32_t look) {
-  uint32_t hit[2] = { 0, 0 };
-  return scan(t, sc, sc_len, cb, look, hit, 2) == 1u ? hit[0] : 0u;
-}
-
 /* ----------------------------------------------------------------- Gen 1 -- */
 #define G1_INT_LOOK (RGT1_EXT_N * 3u + RGT1_INT_MAX * 4u + 1u)
 
 /* ExternalMapEntries: 37 rows of (coord, ptr into the bank window), all names within one small span, row 11 (the unused row)
  * at cell 0,0; InternalMapEntries right behind: rows (group ceiling ascending, coord, ptr) ending in 0xFF. */
-static bool cb_g1_ext(const uint8_t* w) {
+static int cb_g1_ext(const uint8_t* w) {
   uint16_t lo = 0xFFFFu, hi = 0;
   for (uint32_t i = 0; i < RGT1_EXT_N; i++) {
     uint16_t p = rd16(w + i * 3u + 1u);
-    if (!win_ptr(p)) return false;
+    if (!win_ptr(p)) return 0;
     if (p < lo) lo = p;
     if (p > hi) hi = p;
   }
-  if (hi - lo > 0x0800u || w[11 * 3] != 0x00u) return false;
+  if (hi - lo > 0x0800u || w[11 * 3] != 0x00u) return 0;
   const uint8_t* r = w + RGT1_EXT_N * 3u;
   uint8_t prev = 0;
   for (uint32_t i = 0; i < RGT1_INT_MAX; i++, r += 4) {
     if (r[0] == 0xFFu) return i >= 20u;
-    if (r[0] <= prev || !win_ptr(rd16(r + 2))) return false;
+    if (r[0] <= prev || !win_ptr(rd16(r + 2))) return 0;
     prev = r[0];
   }
-  return false;
+  return 0;
 }
 
 /* The loader's idiom for CompressedMap: LD HL,wTileMap(screen origin)  LD DE,imm16  then LD A,(DE) / AND A / JR Z. The run-length
  * data (nonzero run bytes, low nibble = run, 0-terminated) lives in the bank the loader's code sits in; its runs must fill
  * exactly 360 cells. (A scan for the stream's own shape alone finds four false streams in Red.) */
-static bool cb_g1_rle(const uint8_t* w) {
+static int cb_g1_rle(const uint8_t* w) {
   return w[0] == 0x21u && w[1] == 0xA0u && w[2] == 0xC3u && w[3] == 0x11u && win_ptr(rd16(w + 4)) &&
          w[6] == 0x1Au && w[7] == 0xA7u && w[8] == 0x28u;
 }
@@ -88,15 +60,20 @@ static bool g1_rle(const RomGbTown* t, uint32_t off, uint8_t* out) {
 }
 
 /* The loader's own idiom: LD HL,imm16  LD DE,$9600  LD BC,$0100  LD A,bank (the 16 tiles go to VRAM tile $60). */
-static bool cb_g1_tiles(const uint8_t* w) {
+static int cb_g1_tiles(const uint8_t* w) {
   return w[0] == 0x21u && win_ptr(rd16(w + 1)) && w[3] == 0x11u && w[4] == 0x00u && w[5] == 0x96u &&
          w[6] == 0x01u && w[7] == 0x00u && w[8] == 0x01u && w[9] == 0x3Eu && w[10] < 0x40u;
 }
 
-static bool open1(RomGbTown* t, uint8_t* sc, uint32_t sc_len) {
-  t->ext_off = scan_one(t, sc, sc_len, cb_g1_ext, G1_INT_LOOK);
-  uint32_t rcode = scan_one(t, sc, sc_len, cb_g1_rle, 9u);
-  uint32_t code = scan_one(t, sc, sc_len, cb_g1_tiles, 11u);
+/* Exactly one hit, else 0 (offset 0 is never a table here). */
+static uint32_t rgt_one(const GbShapeJob* job) {
+  return job->n == 1u ? job->off[0] : 0u;
+}
+
+static bool open1(RomGbTown* t, const GbShapeJob* jobs) {
+  t->ext_off = rgt_one(&jobs[0]);
+  const uint32_t rcode = rgt_one(&jobs[1]);
+  const uint32_t code = rgt_one(&jobs[2]);
   if (!t->ext_off || !rcode || !code) return false;
   uint8_t rp[6];
   if (!rd(t, rcode, rp, sizeof rp)) return false;
@@ -143,13 +120,13 @@ bool rgt1_map(const RomGbTown* t, uint8_t* out) {
 
 /* Landmarks: row 0 at 0,0 (the "special" place), 96 rows of (x, y, ptr into the bank window), each inside the 160 x 144 screen
  * plus the table's 8/16 bias. */
-static bool cb_g2_lm(const uint8_t* w) {
-  if (w[0] != 0 || w[1] != 0) return false;
+static int cb_g2_lm(const uint8_t* w) {
+  if (w[0] != 0 || w[1] != 0) return 0;
   for (uint32_t i = 0; i < RGT2_LM_N; i++) {
     const uint8_t* r = w + i * 4u;
-    if (r[0] > 168u || r[1] > 160u || !win_ptr(rd16(r + 2))) return false;
+    if (r[0] > 168u || r[1] > 160u || !win_ptr(rd16(r + 2))) return 0;
   }
-  return true;
+  return 1;
 }
 
 /* JohtoMap then KantoMap: 2 x (360 tile ids, a 0xFF), ids small, a plausible number of distinct tiles in each. */
@@ -163,13 +140,13 @@ static bool plausible_map(const uint8_t* m) {
   }
   return distinct >= 15u && distinct <= 64u;
 }
-static bool cb_g2_maps(const uint8_t* w) {
+static int cb_g2_maps(const uint8_t* w) {
   return w[RGT2_MAP_CELLS] == 0xFFu && w[2u * RGT2_MAP_CELLS + 1u] == 0xFFu &&
          plausible_map(w) && plausible_map(w + RGT2_MAP_CELLS + 1u);
 }
 
 /* The loader's idiom: LD HL,imm16  LD DE,$9000  LD BC,(bank<<8 | 48 tiles)  CALL. */
-static bool cb_g2_gfx(const uint8_t* w) {
+static int cb_g2_gfx(const uint8_t* w) {
   return w[0] == 0x21u && win_ptr(rd16(w + 1)) && w[3] == 0x11u && w[4] == 0x00u && w[5] == 0x90u &&
          w[6] == 0x01u && w[7] == 0x30u && w[9] == 0xCDu;
 }
@@ -189,10 +166,10 @@ static uint8_t g2_find_kanto(const RomGbTown* t) {
   return hits == 1u ? found : 0u;
 }
 
-static bool open2(RomGbTown* t, uint8_t* sc, uint32_t sc_len) {
-  t->lm_off = scan_one(t, sc, sc_len, cb_g2_lm, G2_LM_LOOK);
-  t->map_off[0] = scan_one(t, sc, sc_len, cb_g2_maps, 2u * RGT2_MAP_CELLS + 2u);
-  uint32_t code = scan_one(t, sc, sc_len, cb_g2_gfx, 10u);
+static bool open2(RomGbTown* t, const GbShapeJob* jobs) {
+  t->lm_off = rgt_one(&jobs[0]);
+  t->map_off[0] = rgt_one(&jobs[1]);
+  const uint32_t code = rgt_one(&jobs[2]);
   if (!t->lm_off || !t->map_off[0] || !code) return false;
   t->map_off[1] = t->map_off[0] + RGT2_MAP_CELLS + 1u;
   uint8_t w[10];
@@ -221,20 +198,54 @@ bool rgt2_map(const RomGbTown* t, uint8_t region, uint8_t* out) {
 }
 
 /* ---------------------------------------------------------------- shared -- */
+/* Each gate is bytes its matcher demands. ext is found by row 11's cell (0,0); its row 0 and row 11 pointers are in the bank
+ * window. maps is found by the 0xFF behind the first map. */
+const GbShapeRule rgt1_rules[RGT_JOBS] = {
+  { cb_g1_ext,   G1_INT_LOOK, 33, 0x00, 0x00, { { 35, 0x40, 0x7F }, { 2, 0x40, 0x7F } }, 0 },
+  { cb_g1_rle,   9,           0,  0x21, 0x21, { { 1, 0xA0, 0xA0 }, { 2, 0xC3, 0xC3 } }, 0 },
+  { cb_g1_tiles, 11,          0,  0x21, 0x21, { { 3, 0x11, 0x11 }, { 5, 0x96, 0x96 } }, 0 },
+};
+const GbShapeRule rgt2_rules[RGT_JOBS] = {
+  { cb_g2_lm,   G2_LM_LOOK,               0,              0x00, 0x00, { { 3, 0x40, 0x7F }, { 1, 0x00, 0x00 } }, 0 },
+  { cb_g2_maps, 2u * RGT2_MAP_CELLS + 2u, RGT2_MAP_CELLS, 0xFF, 0xFF,
+    { { 2u * RGT2_MAP_CELLS + 1u, 0xFF, 0xFF }, { 0, 0x00, 0x7F } }, 0 },
+  { cb_g2_gfx,  10,                       0,              0x21, 0x21, { { 3, 0x11, 0x11 }, { 5, 0x90, 0x90 } }, 0 },
+};
+
+void rgt_jobs(uint8_t gen, GbShapeJob* jobs, RgtHits* h) {
+  const GbShapeRule* rules = gen == 1u ? rgt1_rules : rgt2_rules;
+  for (uint32_t k = 0; k < RGT_JOBS; k++) jobs[k] = (GbShapeJob){ &rules[k], h->off[k], 2, 0 };
+}
+
+static bool rgt_fail(RomGbTown* t) {
+  GbReadFn r = t->read; void* c = t->ctx; uint32_t s = t->size;
+  memset(t, 0, sizeof *t);
+  t->read = r; t->ctx = c; t->size = s;
+  return false;
+}
+
+bool rgt_decide(RomGbTown* t, uint8_t gen, const GbShapeJob* jobs) {
+  if (!(gen == 1u ? open1(t, jobs) : open2(t, jobs))) return rgt_fail(t);
+  t->gen = gen;
+  return true;
+}
+
 bool rgt_open(RomGbTown* t, GbReadFn read, void* ctx, uint32_t size, uint8_t gen, uint8_t* scratch, uint32_t scratch_len) {
   if (!t) return false;
   memset(t, 0, sizeof *t);
   t->read = read; t->ctx = ctx; t->size = size;
   if (!read || size == 0 || !scratch || scratch_len < RGT_SCRATCH_MIN || (gen != 1u && gen != 2u)) return false;
-  bool ok = gen == 1u ? open1(t, scratch, scratch_len) : open2(t, scratch, scratch_len);
-  if (!ok) {
-    GbReadFn r = t->read; void* c = t->ctx; uint32_t s = t->size;
-    memset(t, 0, sizeof *t);
-    t->read = r; t->ctx = c; t->size = s;
-    return false;
-  }
-  t->gen = gen;
-  return true;
+
+  RgtHits h;
+  GbShapeJob jobs[RGT_JOBS];
+  rgt_jobs(gen, jobs, &h);
+  GbReadGuard q = { read, ctx, 0 };
+  if (!gb_shapescan(gb_readguard_read, &q, size, scratch, scratch_len, jobs, RGT_JOBS)) return false;
+  t->read = gb_readguard_read; t->ctx = &q;
+  const bool ok = rgt_decide(t, gen, jobs);
+  t->read = read; t->ctx = ctx;
+  if (q.failed) return rgt_fail(t);
+  return ok;
 }
 
 uint8_t rgt_name_raw(const RomGbTown* t, uint16_t name_ptr, uint8_t* out, uint8_t cap) {

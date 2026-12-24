@@ -14,55 +14,10 @@ static uint32_t fileoff(uint32_t bank, uint16_t addr) {
   return bank * GB_BANK + (uint32_t)(addr - GB_WIN_LO);
 }
 
-typedef struct {
-  GbReadFn read;
-  void*    ctx;
-  uint32_t size;
-  uint8_t* scratch;
-  uint32_t scratch_len;
-} Scan;
-
-static int rd(const Scan* s, uint32_t off, void* dst, uint32_t len) {
-  if (!s->read || len == 0) return 0;
-  if (off >= s->size || len > s->size - off) return 0;
-  return s->read(s->ctx, off, dst, len) ? 1 : 0;
-}
-
 static int rdg(const RomGbMap1* g, uint32_t off, void* dst, uint32_t len) {
   if (!g->read || len == 0) return 0;
   if (off >= g->size || len > g->size - off) return 0;
   return g->read(g->ctx, off, dst, len) ? 1 : 0;
-}
-
-/* --------------------------------------------------------------- scan -----
- * Same windowed-scratch full-ROM scan rom_gbui.c's scan_multi() uses, cut
- * down to the single-job case this module needs 3 separate times (each
- * table's own anchor is scanned independently -- Gen-1 ROMs are 1 MiB,
- * three passes at a few hundred KB/s of SD read is the same order of
- * magnitude rom_gbui.c's own font/textbox/cardframe scan already pays). */
-typedef int (*ScanCb)(const uint8_t* w);
-
-/* Returns the number of hits found (capped at `cap`), storing each hit's
- * FILE OFFSET in `out`. `look` is how many bytes of context `cb` needs
- * starting at each candidate position. */
-static uint32_t scan_one(const Scan* s, ScanCb cb, uint32_t look,
-                          uint32_t* out, uint32_t cap) {
-  uint8_t* w = s->scratch;
-  uint32_t wcap = s->scratch_len;
-  uint32_t n = 0;
-  if (!w || wcap < look + 16u || s->size < look) return 0;
-  uint32_t step = wcap - look + 1u;
-  for (uint32_t base = 0; base + look <= s->size; base += step) {
-    uint32_t take = s->size - base; if (take > wcap) take = wcap;
-    if (!rd(s, base, w, take)) return n;
-    uint32_t lim = take - look;
-    for (uint32_t i = 0; i <= lim; i++) {
-      if (!cb(w + i)) continue;
-      if (n < cap) out[n] = base + i;
-      n++;
-    }
-  }
-  return n;
 }
 
 /* ---- MapHeaderBanks: E5 C5 4F 06 00 3E bb CD ll hh 21 lo hi 09 ---------- */
@@ -87,7 +42,7 @@ static int cb_hdr(const uint8_t* w) {
 static int ts_filter_ok(const uint8_t* w);
 
 /* ---- Tilesets: LD E,A / LD HL,Tilesets (5F 21 lo hi), structurally
- * filtered in-callback (m1 review D7) so scan_one()'s own `cap` counts real
+ * filtered in-callback (m1 review D7) so the scan's hit count counts real
  * candidates, not raw 2-byte-prefix hits -- a raw scan finds dozens of `5F
  * 21` occurrences, so capping the raw hit array at a small `cap` used to
  * risk truncating before the one real candidate was even seen. ---------- */
@@ -117,21 +72,26 @@ static bool fail_closed(RomGbMap1* g) {
   return false;
 }
 
-bool rgm1_open(RomGbMap1* g, GbReadFn read, void* ctx, uint32_t size,
-               uint8_t* scratch, uint32_t scratch_len) {
-  memset(g, 0, sizeof *g);
-  g->read = read; g->ctx = ctx; g->size = size;
-  if (!read || size == 0 || !scratch || scratch_len < ROM_GBMAP_SCRATCH_MIN) return false;
+const GbShapeRule rgm1_rules[RGM1_JOBS] = {   /* each gate is bytes its matcher demands */
+  { cb_banks, 14, 0, 0xE5, 0xE5, { { 1, 0xC5, 0xC5 }, { 2, 0x4F, 0x4F } }, 0 },
+  { cb_hdr,    3, 0, 0xCB, 0xCB, { { 1, 0x78, 0x78 }, { 2, 0xC0, 0xC0 } }, 0 },
+  { cb_ts,    12, 0, 0x5F, 0x5F, { { 1, 0x21, 0x21 }, { 4, 0x19, 0x19 } }, 0 },
+};
 
-  Scan s = { read, ctx, size, scratch, scratch_len };
+void rgm1_jobs(GbShapeJob* jobs, Rgm1Hits* h) {
+  jobs[0] = (GbShapeJob){ &rgm1_rules[0], h->banks, 2, 0 };
+  jobs[1] = (GbShapeJob){ &rgm1_rules[1], h->hdr, 2, 0 };
+  jobs[2] = (GbShapeJob){ &rgm1_rules[2], h->ts, 2, 0 };
+}
 
+bool rgm1_decide(RomGbMap1* g, const GbShapeJob* jobs) {
+  const uint32_t size = g->size;
   /* MapHeaderBanks: exactly 1 hit required (fail closed / ambiguous fallback). */
-  uint32_t bhit[2];
-  uint32_t bn = scan_one(&s, cb_banks, 14, bhit, 2);
-  if (bn != 1) return fail_closed(g);
+  const uint32_t* bhit = jobs[0].off;
+  if (jobs[0].n != 1) return fail_closed(g);
   {
     uint8_t w[14];
-    if (!rd(&s, bhit[0], w, sizeof w)) return fail_closed(g);
+    if (!rdg(g, bhit[0], w, sizeof w)) return fail_closed(g);
     uint8_t  bank = w[6];
     uint16_t addr = rd16(w + 11);
     g->banks_off = fileoff(bank, addr);
@@ -140,12 +100,11 @@ bool rgm1_open(RomGbMap1* g, GbReadFn read, void* ctx, uint32_t size,
   /* MapHeaderPointers: exactly 1 CB 78 C0 hit required; branch on the byte
    * right after it (Red: 0x21 direct; Yellow: 0xCD indirect via
    * GetMapHeaderPointer). */
-  uint32_t hhit[2];
-  uint32_t hn = scan_one(&s, cb_hdr, 3, hhit, 2);
-  if (hn != 1) return fail_closed(g);
+  const uint32_t* hhit = jobs[1].off;
+  if (jobs[1].n != 1) return fail_closed(g);
   {
     uint8_t w[6];
-    if (!rd(&s, hhit[0], w, sizeof w)) return fail_closed(g);
+    if (!rdg(g, hhit[0], w, sizeof w)) return fail_closed(g);
     uint8_t nb = w[3];
     if (nb == 0x21) {
       uint16_t addr = rd16(w + 4);
@@ -158,7 +117,7 @@ bool rgm1_open(RomGbMap1* g, GbReadFn read, void* ctx, uint32_t size,
       uint8_t fn[48];
       uint32_t fn_n = 48;
       if (target + fn_n > size) fn_n = size - target;
-      if (fn_n < 8 || !rd(&s, target, fn, fn_n)) return fail_closed(g);
+      if (fn_n < 8 || !rdg(g, target, fn, fn_n)) return fail_closed(g);
       int have_bank = 0; uint8_t bank = 0; uint32_t i;
       uint32_t addr_off = 0; int have_addr = 0;
       for (i = 0; i + 2 < fn_n; i++) {
@@ -175,15 +134,14 @@ bool rgm1_open(RomGbMap1* g, GbReadFn read, void* ctx, uint32_t size,
   }
 
   /* Tilesets: the structural filter is now IN cb_ts() itself (m1 review D7),
-   * so scan_one()'s own hit cap counts real (filtered) candidates instead of
+   * so the job's hit count counts real (filtered) candidates instead of
    * raw `5F 21` prefix hits -- exactly 1 is required, same as the other two
    * tables' own anchors. */
   {
-    uint32_t thit[2];
-    uint32_t tn = scan_one(&s, cb_ts, 12, thit, 2);
-    if (tn != 1) return fail_closed(g);
+    const uint32_t* thit = jobs[2].off;
+    if (jobs[2].n != 1) return fail_closed(g);
     uint8_t w[12];
-    if (!rd(&s, thit[0], w, sizeof w)) return fail_closed(g);
+    if (!rdg(g, thit[0], w, sizeof w)) return fail_closed(g);
     uint16_t addr = rd16(w + 2);
     uint32_t bank = thit[0] / GB_BANK;    /* same bank as this code, see header note */
     g->tilesets_off = fileoff(bank, addr);
@@ -199,6 +157,24 @@ bool rgm1_open(RomGbMap1* g, GbReadFn read, void* ctx, uint32_t size,
   if (!rgm1_tileset(g, h0.tileset_id, &ts0)) return fail_closed(g);
 
   return true;
+}
+
+bool rgm1_open(RomGbMap1* g, GbReadFn read, void* ctx, uint32_t size,
+               uint8_t* scratch, uint32_t scratch_len) {
+  memset(g, 0, sizeof *g);
+  g->read = read; g->ctx = ctx; g->size = size;
+  if (!read || size == 0 || !scratch || scratch_len < ROM_GBMAP_SCRATCH_MIN) return false;
+
+  Rgm1Hits h;
+  GbShapeJob jobs[RGM1_JOBS];
+  rgm1_jobs(jobs, &h);
+  GbReadGuard q = { read, ctx, 0 };
+  if (!gb_shapescan(gb_readguard_read, &q, size, scratch, scratch_len, jobs, RGM1_JOBS)) return fail_closed(g);
+  g->read = gb_readguard_read; g->ctx = &q;
+  const bool ok = rgm1_decide(g, jobs);
+  g->read = read; g->ctx = ctx;
+  if (q.failed) return fail_closed(g);
+  return ok;
 }
 
 bool rgm1_header(const RomGbMap1* g, uint8_t map_id, GbMap1Header* out) {
@@ -406,52 +382,35 @@ static int cb_hid(const uint8_t* w) {
   return pat_at(w, P_HEV_A, HEV_A_LEN) || pat_at(w, P_HEV_B, HEV_B_LEN) || pat_at(w, P_HID_F, HID_F_LEN);
 }
 
+/* One job per pattern, in the order of these names. */
 enum { XK_SONG = 0, XK_WILD, XK_TOGG, XK_SET_R, XK_SET_Y, XK_SPLIT, XK_SPR_R, XK_SPR_Y, XK_CNT_Y, XK_HID };
-/* Direct dispatch: no function pointers, so the stack proof sees plain calls. */
-static int xmatch(uint32_t k, const uint8_t* w) {
-  switch (k) {
-    case XK_SONG: return cb_song(w);
-    case XK_WILD: return cb_wild(w);
-    case XK_TOGG: return cb_togg(w);
-    case XK_SET_R: return cb_set_r(w);
-    case XK_SET_Y: return cb_set_y(w);
-    case XK_SPLIT: return cb_split(w);
-    case XK_SPR_R: return cb_spr_r(w);
-    case XK_SPR_Y: return cb_spr_y(w);
-    case XK_CNT_Y: return cb_cnt_y(w);
-    case XK_HID: return cb_hid(w);
-    default: return 0;
-  }
-}
+_Static_assert(XK_HID + 1 == RGM1X_JOBS, "one job per pattern");
 
-/* X2's own windowed scan (a separate symbol so rom_gbmap.c's original scan_one keeps
- * its constprop-only shape: stack_edges.txt qualifies it by that name). */
-static uint32_t xscan(const Scan* s, uint32_t kind, uint32_t look,
-                      uint32_t* out, uint32_t cap) {
-  uint8_t* w = s->scratch;
-  uint32_t wcap = s->scratch_len;
-  uint32_t n = 0;
-  if (!w || wcap < look + 16u || s->size < look) return 0;
-  uint32_t step = wcap - look + 1u;
-  for (uint32_t base = 0; base + look <= s->size; base += step) {
-    uint32_t take = s->size - base; if (take > wcap) take = wcap;
-    if (!rd(s, base, w, take)) return n;
-    uint32_t lim = take - look;
-    for (uint32_t i = 0; i <= lim; i++) {
-      if (!xmatch(kind, w + i)) continue;
-      out[n++] = base + i;
-      if (n >= cap) return n;   /* stops at the cap: also keeps this body distinct from scan_one (no ICF merge) */
-    }
-  }
-  return n;
+const GbShapeRule rgm1x_rules[RGM1X_JOBS] = {   /* each gate is bytes its matcher demands */
+  { cb_song,  SONG_PRE + 14u, SONG_PRE, 0x21, 0x21, { { 10, 0x09, 0x09 }, { 11, 0x09, 0x09 } }, 0 },
+  { cb_wild,  28, 0, 0x21, 0x21, { { 3, 0xFA, 0xFA }, { 6, 0x4F, 0x4F } }, 0 },
+  { cb_togg,  15, 0, 0x21, 0x21, { { 3, 0xAF, 0xAF }, { 4, 0xEA, 0xEA } }, 0 },
+  { cb_set_r, 18, 0, 0x3D, 0x3D, { { 1, 0x47, 0x47 }, { 2, 0xCB, 0xCB } }, 0 },
+  { cb_set_y, 19, 0, 0x3D, 0x3D, { { 1, 0x4F, 0x4F }, { 2, 0x06, 0x06 } }, 0 },
+  { cb_split, SPL_LOOK, 0, 0xFE, 0xFE, { { 1, 0xF8, 0xF8 }, { 2, 0x28, 0x28 } }, 0 },
+  { cb_spr_r, 17, 0, 0xFA, 0xFA, { { 3, 0xFE, 0xFE }, { 5, 0xD0, 0xD0 } }, 0 },
+  { cb_spr_y, 16, 0, 0x5F, 0x5F, { { 1, 0x16, 0x16 }, { 2, 0x00, 0x00 } }, 0 },
+  { cb_cnt_y, 10, 0, 0xFA, 0xFA, { { 3, 0xFE, 0xFE }, { 5, 0xD0, 0xD0 } }, 0 },
+  /* the three forms share w[0]; w[3] is 2A, 11 or CD and w[6] is FF, FA or EA */
+  { cb_hid,   HID_LOOK, 0, 0x21, 0x21, { { 3, 0x11, 0xCD }, { 6, 0xEA, 0xFF } }, 0 },
+};
+
+void rgm1x_jobs(GbShapeJob* jobs, Rgm1xHits* h) {
+  for (uint32_t k = 0; k < XK_CNT_Y; k++) jobs[k] = (GbShapeJob){ &rgm1x_rules[k], h->one[k], 2, 0 };
+  jobs[XK_CNT_Y] = (GbShapeJob){ &rgm1x_rules[XK_CNT_Y], h->cnt, 9, 0 };
+  jobs[XK_HID]   = (GbShapeJob){ &rgm1x_rules[XK_HID], h->hid, 5, 0 };
 }
 
 /* One required hit; copies `look` bytes at it to w. */
-static bool one_hit(const Scan* s, uint32_t kind, uint32_t look, uint8_t* w, uint32_t* hit) {
-  uint32_t h[2];
-  if (xscan(s, kind, look, h, 2) != 1) return false;
-  if (!rd(s, h[0], w, look)) return false;
-  *hit = h[0];
+static bool one_hit(const RomGbMap1X* x, const GbShapeJob* job, uint32_t look, uint8_t* w, uint32_t* hit) {
+  if (job->n != 1) return false;
+  if (!rdx(x, job->off[0], w, look)) return false;
+  *hit = job->off[0];
   return true;
 }
 
@@ -462,17 +421,17 @@ static bool x_fail(RomGbMap1X* x) {
   return false;
 }
 
-static bool x_locate_sprites(RomGbMap1X* x, const Scan* s) {
+static bool x_locate_sprites(RomGbMap1X* x, const GbShapeJob* jobs) {
   uint8_t w[SPL_LOOK]; uint32_t hit;
   /* sprite-set rows */
-  if (one_hit(s, XK_SET_R, 18, w, &hit)) {
+  if (one_hit(x, &jobs[XK_SET_R], 18, w, &hit)) {
     x->spsets_off = fileoff(hit / GB_BANK, rd16(w + 12));
-  } else if (one_hit(s, XK_SET_Y, 19, w, &hit)) {
+  } else if (one_hit(x, &jobs[XK_SET_Y], 19, w, &hit)) {
     if (w[5] != ROM_GBMAP1_SPSET_LEN || w[16] != ROM_GBMAP1_SPSET_LEN) return false;
     x->spsets_off = fileoff(hit / GB_BANK, rd16(w + 7));
   } else return false;
   /* split table + the hand-coded map's rule */
-  if (!one_hit(s, XK_SPLIT, SPL_LOOK, w, &hit)) return false;
+  if (!one_hit(x, &jobs[XK_SPLIT], SPL_LOOK, w, &hit)) return false;
   uint32_t k = spl_tail_at(w);
   if (k == 0) return false;
   x->split_off = fileoff(hit / GB_BANK, rd16(w + 5));
@@ -482,43 +441,43 @@ static bool x_locate_sprites(RomGbMap1X* x, const Scan* s) {
   x->r20[2] = w[k + 37]; x->r20[3] = w[k + 39];
   x->r20[4] = w[k + 43]; x->r20[5] = w[k + 45]; x->r20[6] = w[k + 49];
   /* MapSpriteSets + outdoor map count */
-  if (one_hit(s, XK_SPR_R, 17, w, &hit)) {
+  if (one_hit(x, &jobs[XK_SPR_R], 17, w, &hit)) {
     x->outdoor_maps = w[4];
     x->mapsprite_off = fileoff(hit / GB_BANK, rd16(w + 7));
     return true;
   }
   uint32_t yhit;
   uint8_t yw[16];
-  if (!one_hit(s, XK_SPR_Y, 16, yw, &yhit)) return false;
+  if (!one_hit(x, &jobs[XK_SPR_Y], 16, yw, &yhit)) return false;
   x->mapsprite_off = fileoff(yhit / GB_BANK, rd16(yw + 4));
-  uint32_t ch[9];
-  uint32_t cn = xscan(s, XK_CNT_Y, 10, ch, 9);
+  const uint32_t* ch = jobs[XK_CNT_Y].off;
+  const uint32_t cn = jobs[XK_CNT_Y].n;
   if (cn == 0 || cn > 8) return false;
   for (uint32_t i = 0; i < cn; i++) {
     uint8_t cw[10];
-    if (!rd(s, ch[i], cw, sizeof cw)) return false;
+    if (!rdx(x, ch[i], cw, sizeof cw)) return false;
     if (fileoff(ch[i] / GB_BANK, rd16(cw + 7)) == yhit) { x->outdoor_maps = cw[4]; return true; }
   }
   return false;
 }
 
 /* Hidden-event tables, the two coordinate tables and the event-flag base. All three patterns come out
- * of ONE ROM pass (XK_HID): exactly one of A/B and exactly two F, else nothing is claimed.
+ * of one job (XK_HID): exactly one of A/B and exactly two F, else nothing is claimed.
  * The two F hits are the item routine and the coin routine; the item one has the lower flag address and
  * the coin flags sit HID_FLAG_GAP bytes after (14 B item region, then the 2 B coin region). The event-flag
  * array starts HID_EVENT_GAP bytes above the item flags (a WRAM layout fact, checked here on the corpus
  * and by the trainer headers: a header's flag byte must land inside [wevent, wevent+320)). */
 #define HID_FLAG_GAP  14u
 #define HID_EVENT_GAP 0x57u
-static bool x_locate_hidden(RomGbMap1X* x, const Scan* s) {
-  uint32_t h[5];
+static bool x_locate_hidden(RomGbMap1X* x, const GbShapeJob* jobs) {
+  const uint32_t* h = jobs[XK_HID].off;
   uint8_t w[HID_LOOK], hw[HID_LOOK];
-  uint32_t n = xscan(s, XK_HID, HID_LOOK, h, 5);
+  const uint32_t n = jobs[XK_HID].n;
   if (n != 3) return false;
   uint32_t nf = 0, na = 0, nb = 0, fh[2] = {0, 0}, hh = 0;
   uint16_t fc[2] = {0, 0}, fl[2] = {0, 0};
   for (uint32_t i = 0; i < n; i++) {
-    if (!rd(s, h[i], w, HID_LOOK)) return false;
+    if (!rdx(x, h[i], w, HID_LOOK)) return false;
     if (pat_at(w, P_HID_F, HID_F_LEN)) {
       if (nf >= 2) return false;
       fh[nf] = h[i]; fc[nf] = rd16(w + 1); fl[nf] = rd16(w + 10); nf++;
@@ -531,7 +490,7 @@ static bool x_locate_hidden(RomGbMap1X* x, const Scan* s) {
   if (fl[1] - fl[0] != HID_FLAG_GAP) return false;
   /* the coin routine starts 10 (Red: `... ld a,b / and a / ret z`) or 11 (Yellow: `... jr z,end`) bytes before its F head */
   uint8_t pre[11];
-  if (fh[1] < sizeof pre || !rd(s, fh[1] - (uint32_t)sizeof pre, pre, sizeof pre)) return false;
+  if (fh[1] < sizeof pre || !rdx(x, fh[1] - (uint32_t)sizeof pre, pre, sizeof pre)) return false;
   static const int16_t P_COIN_R[] = { 0x06, WC, 0x3E, WC, 0xCD, WC, WC, 0x78, 0xA7, 0xC8 };
   static const int16_t P_COIN_Y[] = { 0x06, WC, 0x3E, WC, 0xCD, WC, WC, 0x78, 0xA7, 0x28, WC };
   if (pat_at(pre + 1, P_COIN_R, 10)) x->hcoin_fn = fh[1] - 10u;
@@ -552,35 +511,50 @@ static bool x_locate_hidden(RomGbMap1X* x, const Scan* s) {
   return true;
 }
 
-bool rgm1x_open(RomGbMap1X* x, const RomGbMap1* g, uint8_t* scratch, uint32_t scratch_len) {
+bool rgm1x_decide(RomGbMap1X* x, const RomGbMap1* g, const GbShapeJob* jobs) {
   memset(x, 0, sizeof *x);
-  if (!g || !g->ok || !scratch || scratch_len < ROM_GBMAP_SCRATCH_MIN) return false;
   x->read = g->read; x->ctx = g->ctx; x->size = g->size; x->num_maps = g->num_maps;
-  Scan s = { g->read, g->ctx, g->size, scratch, scratch_len };
   uint8_t w[SPL_LOOK]; uint32_t hit;
 
-  if (!one_hit(&s, XK_SONG, SONG_PRE + 14u, w, &hit)) return x_fail(x);
+  if (!one_hit(x, &jobs[XK_SONG], SONG_PRE + 14u, w, &hit)) return x_fail(x);
   {
     uint8_t bank = (w[0] == 0x3E) ? w[1] : w[3];
     x->song_off = fileoff(bank, rd16(w + SONG_PRE + 1));
   }
-  if (!one_hit(&s, XK_WILD, 28, w, &hit)) return x_fail(x);
+  if (!one_hit(x, &jobs[XK_WILD], 28, w, &hit)) return x_fail(x);
   x->wild_ptr_off = fileoff(hit / GB_BANK, rd16(w + 1));
   x->wild_bank = hit / GB_BANK;
   x->wild_len = w[26];
   if (x->wild_len != ROM_GBMAP1_WILD_MAX) return x_fail(x);
-  if (!one_hit(&s, XK_TOGG, 15, w, &hit)) return x_fail(x);
+  if (!one_hit(x, &jobs[XK_TOGG], 15, w, &hit)) return x_fail(x);
   x->toggle_off = fileoff(hit / GB_BANK, rd16(w + 1));
-  if (!x_locate_sprites(x, &s)) return x_fail(x);
+  if (!x_locate_sprites(x, jobs)) return x_fail(x);
   if (x->outdoor_maps == 0 || x->outdoor_maps > x->num_maps) return x_fail(x);
   x->ok = 1;
   /* cross-check: map 0 has a song row and a wild row; map 0 is outdoor. */
   uint8_t m, b; GbMap1Wild wd; uint8_t sp[ROM_GBMAP1_SPSET_LEN], id;
   if (!rgm1x_song(x, 0, &m, &b) || !rgm1x_wild(x, 0, &wd) || !rgm1x_sprite_set(x, 0, 0, 0, sp, &id)) return x_fail(x);
-  if (!x_locate_hidden(x, &s)) {   /* a miss costs only the hidden/trainer readers */
+  if (!x_locate_hidden(x, jobs)) {   /* a miss costs only the hidden/trainer readers */
     x->hev_off = x->hev_ptr_off = x->hev_bank = x->hitem_off = x->hcoin_off = x->hitem_fn = x->hcoin_fn = 0;
     x->wevent = 0; x->hid_ok = 0;
   }
+  return true;
+}
+
+bool rgm1x_open(RomGbMap1X* x, const RomGbMap1* g, uint8_t* scratch, uint32_t scratch_len) {
+  memset(x, 0, sizeof *x);
+  if (!g || !g->ok || !scratch || scratch_len < ROM_GBMAP_SCRATCH_MIN) return false;
+
+  Rgm1xHits h;
+  GbShapeJob jobs[RGM1X_JOBS];
+  rgm1x_jobs(jobs, &h);
+  GbReadGuard q = { g->read, g->ctx, 0 };
+  RomGbMap1 gg = *g;   /* the same tables, read through the guard */
+  gg.read = gb_readguard_read; gg.ctx = &q;
+  bool ok = false;
+  if (gb_shapescan(gb_readguard_read, &q, g->size, scratch, scratch_len, jobs, RGM1X_JOBS)) ok = rgm1x_decide(x, &gg, jobs);
+  x->read = g->read; x->ctx = g->ctx; x->size = g->size;
+  if (q.failed || !ok) return x_fail(x);
   return true;
 }
 

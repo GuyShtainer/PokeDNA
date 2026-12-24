@@ -1,6 +1,6 @@
 /* Gen-2 overworld map data, located BY SHAPE -- see rom_gbmap2.h for the
  * design and the exact anchor bytes. Pure C: no tonc, no FatFs, no GBA
- * headers. Mirrors rom_gbmap.c's SHAPE only (Scan/scan_one, fileoff(),
+ * headers. Mirrors rom_gbmap.c's SHAPE only (the pass in gb_shapescan, fileoff(),
  * rd()/rdg(), fail_closed()) -- Gen 1 and Gen 2 share no table. */
 #include "rom_gbmap2.h"
 
@@ -21,8 +21,6 @@ typedef struct {
   GbReadFn read;
   void*    ctx;
   uint32_t size;
-  uint8_t* scratch;
-  uint32_t scratch_len;
 } Scan;
 
 static int rd(const Scan* s, uint32_t off, void* dst, uint32_t len) {
@@ -35,29 +33,6 @@ static int rdg(const RomGbMap2* g, uint32_t off, void* dst, uint32_t len) {
   if (!g->read || len == 0) return 0;
   if (off >= g->size || len > g->size - off) return 0;
   return g->read(g->ctx, off, dst, len) ? 1 : 0;
-}
-
-/* Same windowed-scratch full-ROM scan rom_gbmap.c's scan_one() uses. */
-typedef int (*ScanCb)(const uint8_t* w);
-
-static uint32_t scan_one(const Scan* s, ScanCb cb, uint32_t look,
-                          uint32_t* out, uint32_t cap) {
-  uint8_t* w = s->scratch;
-  uint32_t wcap = s->scratch_len;
-  uint32_t n = 0;
-  if (!w || wcap < look + 16u || s->size < look) return 0;
-  uint32_t step = wcap - look + 1u;
-  for (uint32_t base = 0; base + look <= s->size; base += step) {
-    uint32_t take = s->size - base; if (take > wcap) take = wcap;
-    if (!rd(s, base, w, take)) return n;
-    uint32_t lim = take - look;
-    for (uint32_t i = 0; i <= lim; i++) {
-      if (!cb(w + i)) continue;
-      if (n < cap) out[n] = base + i;
-      n++;
-    }
-  }
-  return n;
 }
 
 /* ---- Anchor 1: GetAnyMapPointer -> MapGroupPointers ADDRESS (offset 6-7).
@@ -162,16 +137,17 @@ static int tileset_row_ok(const uint8_t row[15], uint32_t n_banks) {
 /* P472-FX3B: locate MapScenes and SpriteMovementData. Each needs EXACTLY one hit; the sprite table
  * needs its two anchors (bank + FACING column, count + base) to agree. Any miss leaves both fields 0
  * so the cross-map writer refuses rather than guessing; the map viewer itself never needs them. */
-static void locate_cross_map(RomGbMap2* g, const Scan* s) {
-  uint32_t h[2];
+static void locate_cross_map(RomGbMap2* g, const Scan* s, const GbShapeJob* jobs) {
+  const uint32_t* h = jobs[3].off;
   uint8_t w[SCENE_LOOK];
   g->scenes_off = 0; g->sprmove_off = 0; g->n_sprmove = 0;
-  if (scan_one(s, cb_scene, SCENE_LOOK, h, 2) == 1 && rd(s, h[0], w, SCENE_LOOK)) {
+  if (jobs[3].n == 1 && rd(s, h[0], w, SCENE_LOOK)) {
     uint32_t off = fileoff(w[1], rd16(w + 4));
     if (off < g->size) g->scenes_off = off;
   }
-  uint32_t hc[2], hf[2];
-  if (scan_one(s, cb_spr_copy, SPR_COPY_LOOK, hc, 2) != 1 || scan_one(s, cb_spr_fn, SPR_FN_LOOK, hf, 2) != 1) return;
+  const uint32_t* hc = jobs[4].off;
+  const uint32_t* hf = jobs[5].off;
+  if (jobs[4].n != 1 || jobs[5].n != 1) return;
   uint8_t wc[SPR_COPY_LOOK], wf[SPR_FN_LOOK];
   if (!rd(s, hc[0], wc, sizeof wc) || !rd(s, hf[0], wf, sizeof wf)) return;
   uint16_t base = rd16(wf + 6);
@@ -181,25 +157,38 @@ static void locate_cross_map(RomGbMap2* g, const Scan* s) {
   g->sprmove_off = off; g->n_sprmove = wf[1];
 }
 
-bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
-               uint8_t* scratch, uint32_t scratch_len) {
-  memset(g, 0, sizeof *g);
-  g->read = read; g->ctx = ctx; g->size = size;
-  if (!read || size == 0 || !scratch || scratch_len < ROM_GBMAP2_SCRATCH_MIN) return false;
+const GbShapeRule rgm2_rules[RGM2_JOBS] = {   /* each gate is bytes its matcher demands */
+  { cb_a1,       A1_LOOK,       0, 0xC5, 0xC5, { { 1, 0x05, 0x05 }, { 2, 0x48, 0x48 } }, 0 },
+  { cb_a2,       A2_LOOK,       0, 0xF0, 0xF0, { { 2, 0xF5, 0xF5 }, { 3, 0x3E, 0x3E } }, 0 },
+  { cb_a3,       A3_LOOK,       0, 0xE5, 0xE5, { { 1, 0xC5, 0xC5 }, { 2, 0x21, 0x21 } }, 0 },
+  { cb_scene,    SCENE_LOOK,    0, 0x3E, 0x3E, { { 2, 0xD7, 0xD7 }, { 3, 0x21, 0x21 } }, 0 },
+  { cb_spr_copy, SPR_COPY_LOOK, 0, 0x6F, 0x6F, { { 1, 0xF0, 0xF0 }, { 3, 0xF5, 0xF5 } }, 0 },
+  { cb_spr_fn,   SPR_FN_LOOK,   0, 0xFE, 0xFE, { { 4, 0xAF, 0xAF }, { 5, 0x21, 0x21 } }, 0 },
+};
 
-  Scan s = { read, ctx, size, scratch, scratch_len };
+void rgm2_jobs(GbShapeJob* jobs, Rgm2Hits* h) {
+  jobs[0] = (GbShapeJob){ &rgm2_rules[0], h->a1, 2, 0 };
+  jobs[1] = (GbShapeJob){ &rgm2_rules[1], h->a2, 8, 0 };
+  jobs[2] = (GbShapeJob){ &rgm2_rules[2], h->a3, 2, 0 };
+  jobs[3] = (GbShapeJob){ &rgm2_rules[3], h->scene, 2, 0 };
+  jobs[4] = (GbShapeJob){ &rgm2_rules[4], h->spr_copy, 2, 0 };
+  jobs[5] = (GbShapeJob){ &rgm2_rules[5], h->spr_fn, 2, 0 };
+}
+
+bool rgm2_decide(RomGbMap2* g, const GbShapeJob* jobs) {
+  const uint32_t size = g->size;
+  Scan s = { g->read, g->ctx, g->size };
 
   /* Anchor 1: MapGroupPointers address, exactly 1 hit required. */
-  uint32_t h1[2];
-  uint32_t n1 = scan_one(&s, cb_a1, A1_LOOK, h1, 2);
-  if (n1 != 1) return fail_closed(g);
+  const uint32_t* h1 = jobs[0].off;
+  if (jobs[0].n != 1) return fail_closed(g);
   uint8_t w1[A1_LOOK];
   if (!rd(&s, h1[0], w1, sizeof w1)) return fail_closed(g);
   uint16_t groups_addr = rd16(w1 + 6);
 
   /* Anchor 2: MapGroupPointers bank, exactly 1 CROSS-VALIDATED hit required. */
-  uint32_t h2raw[8];
-  uint32_t n2raw = scan_one(&s, cb_a2, A2_LOOK, h2raw, 8);
+  const uint32_t* h2raw = jobs[1].off;
+  const uint32_t n2raw = jobs[1].n;
   uint32_t h2good[2]; uint32_t n2 = 0;
   for (uint32_t i = 0; i < n2raw && i < 8; i++) {
     uint8_t w2[A2_LOOK];
@@ -214,9 +203,8 @@ bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
   uint32_t groups_off = fileoff(groups_bank, groups_addr);
 
   /* Anchor 3: Tilesets address + bank together, exactly 1 hit required. */
-  uint32_t h3[2];
-  uint32_t n3 = scan_one(&s, cb_a3, A3_LOOK, h3, 2);
-  if (n3 != 1) return fail_closed(g);
+  const uint32_t* h3 = jobs[2].off;
+  if (jobs[2].n != 1) return fail_closed(g);
   uint8_t w3[A3_LOOK];
   if (!rd(&s, h3[0], w3, sizeof w3)) return fail_closed(g);
   uint16_t tilesets_addr = rd16(w3 + 3);
@@ -275,8 +263,26 @@ bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
   GbMap2Tileset ts0;
   if (!rgm2_tileset(g, m0.tileset_id, &ts0)) return fail_closed(g);
 
-  locate_cross_map(g, &s);   /* optional: leaves scenes_off / sprmove_off 0 when absent */
+  locate_cross_map(g, &s, jobs);   /* optional: leaves scenes_off / sprmove_off 0 when absent */
   return true;
+}
+
+bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
+               uint8_t* scratch, uint32_t scratch_len) {
+  memset(g, 0, sizeof *g);
+  g->read = read; g->ctx = ctx; g->size = size;
+  if (!read || size == 0 || !scratch || scratch_len < ROM_GBMAP2_SCRATCH_MIN) return false;
+
+  Rgm2Hits h;
+  GbShapeJob jobs[RGM2_JOBS];
+  rgm2_jobs(jobs, &h);
+  GbReadGuard q = { read, ctx, 0 };
+  if (!gb_shapescan(gb_readguard_read, &q, size, scratch, scratch_len, jobs, RGM2_JOBS)) return fail_closed(g);
+  g->read = gb_readguard_read; g->ctx = &q;
+  const bool ok = rgm2_decide(g, jobs);
+  g->read = read; g->ctx = ctx;
+  if (q.failed) return fail_closed(g);
+  return ok;
 }
 
 /* review-opus non-blocking (a): rgm2_map() had no upper bound on `number`
@@ -509,25 +515,33 @@ static bool fail_closed_colour(RomGbMap2Colour* c) {
   return false;
 }
 
-bool rgm2_colour_open(RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32_t size,
-                       uint8_t* scratch, uint32_t scratch_len) {
-  memset(c, 0, sizeof *c);
-  if (!read || size == 0 || !scratch || scratch_len < ROM_GBMAP2_SCRATCH_MIN) return false;
+const GbShapeRule rgm2c_rules[RGM2C_JOBS] = {   /* each gate is bytes its matcher demands */
+  { cb_palmap, CB_PALMAP_LOOK, 0, 0x21, 0x21, { { 3, 0x86, 0x86 }, { 4, 0x6F, 0x6F } }, 0 },
+  { cb_env1,   CB_ENV1_LOOK,   0, 0x21, 0x21, { { 3, 0x19, 0x19 }, { 4, 0x19, 0x19 } }, 0 },
+  { cb_env2,   CB_ENV2_LOOK,   0, 0x29, 0x29, { { 1, 0x29, 0x29 }, { 2, 0x29, 0x29 } }, 0 },
+};
 
-  Scan s = { read, ctx, size, scratch, scratch_len };
+void rgm2c_jobs(GbShapeJob* jobs, Rgm2cHits* h) {
+  jobs[0] = (GbShapeJob){ &rgm2c_rules[0], h->palmap, 4, 0 };
+  jobs[1] = (GbShapeJob){ &rgm2c_rules[1], h->env1, 128, 0 };
+  jobs[2] = (GbShapeJob){ &rgm2c_rules[2], h->env2, 32, 0 };
+}
+
+bool rgm2c_decide(RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32_t size, const GbShapeJob* jobs) {
+  memset(c, 0, sizeof *c);
+  Scan s = { read, ctx, size };
 
   /* PalMap consumer: exactly 2 hits, both the SAME bank. */
-  uint32_t hp[4];
-  uint32_t np = scan_one(&s, cb_palmap, CB_PALMAP_LOOK, hp, 4);
-  if (np != 2) return fail_closed_colour(c);
+  const uint32_t* hp = jobs[0].off;
+  if (jobs[0].n != 2) return fail_closed_colour(c);
   uint32_t bank0 = hp[0] / GB_BANK, bank1 = hp[1] / GB_BANK;
   if (bank0 != bank1) return fail_closed_colour(c);
 
   /* Env/palette idiom: proximity-gated pair, exactly 1 combined hit. */
-  uint32_t h1[128];
-  uint32_t n1 = scan_one(&s, cb_env1, CB_ENV1_LOOK, h1, 128);
-  uint32_t h2[32];
-  uint32_t n2 = scan_one(&s, cb_env2, CB_ENV2_LOOK, h2, 32);
+  const uint32_t* h1 = jobs[1].off;
+  const uint32_t n1 = jobs[1].n;
+  const uint32_t* h2 = jobs[2].off;
+  const uint32_t n2 = jobs[2].n;
   if (n1 == 0 || n1 > 128 || n2 == 0 || n2 > 32) return fail_closed_colour(c);
 
   uint32_t combined_a = 0, combined_b = 0, n_combined = 0;
@@ -576,6 +590,21 @@ bool rgm2_colour_open(RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32_t siz
   c->palmap_bank = (uint8_t)bank0;
   c->ok = 1;
   return true;
+}
+
+bool rgm2_colour_open(RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32_t size,
+                       uint8_t* scratch, uint32_t scratch_len) {
+  memset(c, 0, sizeof *c);
+  if (!read || size == 0 || !scratch || scratch_len < ROM_GBMAP2_SCRATCH_MIN) return false;
+
+  Rgm2cHits h;
+  GbShapeJob jobs[RGM2C_JOBS];
+  rgm2c_jobs(jobs, &h);
+  GbReadGuard q = { read, ctx, 0 };
+  if (!gb_shapescan(gb_readguard_read, &q, size, scratch, scratch_len, jobs, RGM2C_JOBS)) return false;
+  const bool ok = rgm2c_decide(c, gb_readguard_read, &q, size, jobs);
+  if (q.failed) return fail_closed_colour(c);
+  return ok;
 }
 
 bool rgm2_colour_nibble(const RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32_t size,

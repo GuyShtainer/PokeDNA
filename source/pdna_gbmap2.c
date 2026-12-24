@@ -15,6 +15,7 @@
 #include "gb2_warp.h"        /* P472-T2: place mode -- the in-map teleport core; P472-B2: the cross-map build/apply */
 #include "gb_riskymap.h"     /* P472-B2: the save-state warnings and the road table */
 #include "rom_gbmap2.h"
+#include "rom_gbjoin.h"   /* B568: the view's one locator pass */
 #include "gb_lz.h"
 #include "gb_mapzoom.h"      /* P472-Z1-A: the 1/2 and 1/4 zoom-out downsample */
 #include "pdna_gbregion.h"
@@ -1525,7 +1526,9 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   const int rom_rc = gbmap2_rom_open(&rom, want_crystal, &romsz);
   fil_opened = rom_rc != GM2R_NONE;
   title_ok = rom_rc == GM2R_OK;
-  if (title_ok) located = rgm2_open(&st.g, gbmap2_rom_read, &rom, romsz, meta_cache, scratch_len);
+  /* B568: one ROM pass for everything this screen locates: the map tables, the colour tables (st.colour) and the place names
+   * (P472-W5D, st.tn: fail-closed, the number shows). */
+  if (title_ok) located = gbj2_open(&st.g, &st.colour, &st.tn, gbmap2_rom_read, &rom, romsz, meta_cache, scratch_len);
 
   bool map_ok = located && rgm2_map(&st.g, group, number, &st.map) &&
                 rgm2_tileset(&st.g, st.map.tileset_id, &st.ts);
@@ -1557,7 +1560,6 @@ static void __attribute__((noinline)) gbmap2_view(GbSession* s, bool can_edit, G
   st.g.read = gbmap2_rom_read;
   st.g.ctx = &rom;
 
-  (void)rgt_open(&st.tn, st.g.read, st.g.ctx, st.g.size, 2, meta_cache, scratch_len);   /* P472-W5D: the place names; fail-closed (the number shows); the scratch is idle here */
   gbmap2_place_set(&st);
 
   /* Decompress the WHOLE tileset GFX ONCE, here, not lazily -- streaming is

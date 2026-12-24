@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import pdna_paths  # noqa: E402
 
 ROMS = str(pdna_paths.roms_dir())
-CORE = """fused_gb pdna_romver gb_maplist1 gb_maplist2 gb_mlkeys gb_rel1 gb_flags_rw rom_gbmap rom_gbmap2 rom_script rom_map rom_trainer
+CORE = """fused_gb pdna_romver gb_maplist1 gb_maplist2 gb_mlkeys gb_rel1 gb_flags_rw rom_gbmap rom_gbmap2 rom_gbtown rom_gbjoin gb_shapescan rom_script rom_map rom_trainer
 rom_maplist rom_gift obj_group obj_role data_tables gen3_flags gen3_items gb_bag gb_item_names gb_fields gb_flags gb_session gb_edit
 gen1_save gen1_write gen2_save gen2_write item_map_g2g3 item_map_g1g2 gen3_to_gb gb_sidecar bank_cell gen3_edit gen3_mon gen3_box
 gen3_save gen3_daycare""".split()

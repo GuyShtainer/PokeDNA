@@ -7,6 +7,7 @@
 
 #include "pdna_gbmap.h"
 #include "rom_gbmap.h"
+#include "rom_gbjoin.h"   /* B568: the view's one locator pass */
 #include "gb1_warp.h"         /* gb1warp_check/gb1warp_coord (BACKLOG #91 M3), P472-X3 cross-map build/apply */
 #include "gb_riskymap.h"      /* P472-B1: gbrisky_state/map/joined (every warning before the confirm) */
 #include "gb_fields.h"
@@ -1503,12 +1504,14 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   bool fil_open = cls != GB1RC_NONE;
   bool rom_ok = cls == GB1RC_OK || cls == GB1RC_RO;
   if (cls == GB1RC_RO) { can_edit = false; st.ed = false; pick->ro_rom = true; }   /* another Gen-1 game: view only, before any gate reads it */
-  if (rom_ok) rom_ok = rgm1_open(&st.g, gbmap_rom_read, &rom, romsz, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);
+  /* B568: one ROM pass for everything this screen locates: the map tables, the toggles / hidden tables (P472-B1-B, mk->x) and
+   * the place names (P472-W5D, st.tn: fail-closed, the number shows). */
+  if (rom_ok) rom_ok = gbj1_open(&st.g, &mk->x, &st.tn, gbmap_rom_read, &rom, romsz, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);
 
   bool map_ok = rom_ok && rgm1_header(&st.g, map_id, &st.hdr) &&
                 rgm1_tileset(&st.g, st.hdr.tileset_id, &st.ts);
 
-  if (fil_open) gbmap_rom_close(&rom); /* even when rgm1_open failed (m1 re-verify N4); rgm1_open's own reads are all done by now -- the
+  if (fil_open) gbmap_rom_close(&rom); /* even when the open failed (m1 re-verify N4); the open's own reads are all done by now -- the
                                  * viewport/tile decode below re-opens per read via
                                  * st.g.ctx, which now dangles: reopen before use  */
 
@@ -1522,7 +1525,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
     return;
   }
 
-  /* Reopen the ROM for the viewport/tile reads below -- rgm1_open() above
+  /* Reopen the ROM for the viewport/tile reads below -- gbj1_open() above
    * closed over the FIL (SD build) that is no longer valid; a fresh FIL
    * (SD) or the SAME fused slice (delta, still valid -- it is a plain
    * pointer into cartridge space, never closed) backs every read from here
@@ -1542,8 +1545,7 @@ static void __attribute__((noinline)) gbmap1_view(GbSession* s, bool can_edit, G
   st.g.read = gbmap_rom_read;
   st.g.ctx = &rom;
 
-  mk->x_ok = rgm1x_open(&mk->x, &st.g, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);   /* P472-B1-B: the toggles/hidden tables; the scratch is free until the tile cache takes it */
-  (void)rgt_open(&st.tn, st.g.read, st.g.ctx, st.g.size, 1, scratch_or_cache, ROM_GBMAP_SCRATCH_MIN);   /* P472-W5D: the place names; fail-closed (the number shows) */
+  mk->x_ok = mk->x.ok != 0;
   gbmap_place_set(&st);
   uint8_t* maptiles = scratch_or_cache;   /* scan scratch's job is done; reuse */
   gs.cache.maptiles = maptiles;

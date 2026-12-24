@@ -5,13 +5,16 @@
  *   - each rule's gate lets at most 4 % of the positions through to its matcher;
  *   - every rule hits somewhere in the corpus (else its gate was never exercised).
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -O2 -Wall -Wextra -I source -I tests tests/host_gbshape_gates_test.c source/rom_gbui.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgbgates && /tmp/hgbgates */
+ *   cc -std=c11 -O2 -Wall -Wextra -I source -I tests tests/host_gbshape_gates_test.c source/rom_gbui.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgbgates && /tmp/hgbgates */
 #include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rom_gbui.h"
+#include "rom_gbmap.h"
+#include "rom_gbmap2.h"
+#include "rom_gbtown.h"
 
 static int g_fail = 0, g_run = 0;
 #define CHECK(c, ...) do { g_run++; if (!(c)) { g_fail++; if (g_fail < 30) { printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); } } } while (0)
@@ -82,7 +85,11 @@ static void check_set(const Set* s, Rom* r, const char* rom, unsigned* seen) {
 }
 
 int main(void) {
-  const Set SETS[] = { { "ui", rom_gbui_rules, ROM_GBUI_RULES } };
+  const Set SETS[] = {
+    { "ui", rom_gbui_rules, ROM_GBUI_RULES },   { "map1", rgm1_rules, RGM1_JOBS },   { "map1x", rgm1x_rules, RGM1X_JOBS },
+    { "map2", rgm2_rules, RGM2_JOBS },          { "colour", rgm2c_rules, RGM2C_JOBS },
+    { "town1", rgt1_rules, RGT_JOBS },          { "town2", rgt2_rules, RGT_JOBS },
+  };
   static const char* const NAMES[4] = { "Red.gb", "Yellow.gb", "Gold.gbc", "Crystal.gbc" };
   static unsigned seen[sizeof SETS / sizeof SETS[0]][SET_MAX];
   unsigned roms = 0;

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "gb_shapescan.h"      /* brings gb_sprite_codec.h */
 #include "gb_sprite_codec.h"   /* GbReadFn */
 #include "rom_gbmap.h"         /* gbmap_block_of() -- reused verbatim, see design §1.8 */
 
@@ -15,7 +16,7 @@
  *
  * Gen 1 and Gen 2 share NO table, NO anchor and NO record shape -- this is a
  * new file, not an extension of rom_gbmap.c. Only the *structure* is
- * mirrored: the Scan/scan_one windowed scanner, fileoff(), rd()/rdg() bounds
+ * mirrored: fileoff(), rd()/rdg() bounds
  * wrappers, the fail_closed() contract.
  *
  * PokeDNA ships NO Nintendo map data -- every table here is a plain read of
@@ -304,5 +305,18 @@ bool rgm2_gift_walk(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool 
 /* B533-B: object `i` is a script trainer (loadtrainer -> startbattle -> setevent F). *flag = F, tg and ti = the trainer pair, *story = 1 when the
  * script writes more state after F. false = refused (zeroed). */
 bool rgm2_script_trainer(const RomGbMap2* g, const GbMap2Events* ev, uint8_t i, bool crystal, uint16_t* flag, uint8_t* tg, uint8_t* ti, uint8_t* story);
+
+/* ---- B568: the open in two halves, so one gb_shapescan pass can serve several modules (rom_gbjoin.c) ----------------
+ * jobs() fills the job records and points them at `h`; decide() reads the hits after the pass. */
+#define RGM2_JOBS  6u
+#define RGM2C_JOBS 3u
+typedef struct { uint32_t a1[2], a2[8], a3[2], scene[2], spr_copy[2], spr_fn[2]; } Rgm2Hits;
+typedef struct { uint32_t palmap[4], env1[128], env2[32]; } Rgm2cHits;
+extern const GbShapeRule rgm2_rules[RGM2_JOBS];
+extern const GbShapeRule rgm2c_rules[RGM2C_JOBS];
+void rgm2_jobs(GbShapeJob* jobs, Rgm2Hits* h);
+void rgm2c_jobs(GbShapeJob* jobs, Rgm2cHits* h);
+bool rgm2_decide(RomGbMap2* g, const GbShapeJob* jobs);   /* g->read / ctx / size set by the caller, the rest zero */
+bool rgm2c_decide(RomGbMap2Colour* c, GbReadFn read, void* ctx, uint32_t size, const GbShapeJob* jobs);
 
 #endif /* ROM_GBMAP2_H */

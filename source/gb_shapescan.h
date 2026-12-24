@@ -57,4 +57,14 @@ typedef struct GbShapeJob {
 int gb_shapescan(GbReadFn read, void* ctx, uint32_t size, uint8_t* scratch, uint32_t scratch_len,
                  GbShapeJob* jobs, uint32_t njobs);
 
+/* "Any failed read refuses the whole open": an open reads through this wrapper (scan AND the reads that decide the hits),
+ * so it can ask afterwards. Once one read has failed, no further read is made. */
+typedef struct GbReadGuard {
+  GbReadFn read;
+  void*    ctx;
+  uint8_t  failed;
+} GbReadGuard;
+
+bool gb_readguard_read(void* guard, uint32_t off, void* dst, uint32_t len);   /* `guard` is a GbReadGuard* */
+
 #endif /* GB_SHAPESCAN_H */

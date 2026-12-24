@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "gb_shapescan.h"      /* brings gb_sprite_codec.h */
 #include "gb_sprite_codec.h"   /* GbReadFn */
 
 /*
@@ -427,5 +428,18 @@ bool rgm1x_related(const RomGbMap1X* x, const GbMap1Header* hdr, const GbMsLoc* 
  * false = refused (unreadable; a list with no FF in 64 B; a toggle id >= loc->ntog; one toggle both hidden and shown; more than cap). */
 bool rgm1x_ms_related(const RomGbMap1X* x, const GbMap1Header* hdr, uint8_t obj, uint8_t text_id, const GbMsLoc* loc,
                       GbRel1* out, uint8_t cap, uint8_t* n);
+
+/* ---- B568: the open in two halves, so one gb_shapescan pass can serve several modules (rom_gbjoin.c) ----------------
+ * jobs() fills the job records and points them at `h`; decide() reads the hits after the pass. */
+#define RGM1_JOBS  3u
+#define RGM1X_JOBS 10u
+typedef struct { uint32_t banks[2], hdr[2], ts[2]; } Rgm1Hits;
+typedef struct { uint32_t one[8][2]; uint32_t cnt[9]; uint32_t hid[5]; } Rgm1xHits;
+extern const GbShapeRule rgm1_rules[RGM1_JOBS];
+extern const GbShapeRule rgm1x_rules[RGM1X_JOBS];
+void rgm1_jobs(GbShapeJob* jobs, Rgm1Hits* h);
+void rgm1x_jobs(GbShapeJob* jobs, Rgm1xHits* h);
+bool rgm1_decide(RomGbMap1* g, const GbShapeJob* jobs);   /* g->read / ctx / size set by the caller, the rest zero */
+bool rgm1x_decide(RomGbMap1X* x, const RomGbMap1* g, const GbShapeJob* jobs);   /* x reads through g's reader */
 
 #endif /* ROM_GBMAP_H */

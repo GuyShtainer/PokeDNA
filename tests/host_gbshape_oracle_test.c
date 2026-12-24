@@ -1,10 +1,11 @@
 /* Host oracle test for B568: the one-pass locators against the FROZEN pre-B568 ones (tests/frozen_b568/, our own code at
  * 4fe3d8b0), on the corpus ROMs Red, Yellow, Gold, Crystal (Blue and Silver are not in the corpus: unproven).
- *   - every open of every locator: same answer and every field of the result equal, at three scratch sizes;
+ *   - every open of every locator, alone and joined (rom_gbjoin.c): same answer and every field of the result equal, at
+ *     three scratch sizes;
  *   - the same after each anchor hit is (a) broken, (b) also copied elsewhere, (c) moved to the last bytes of the ROM.
  * Skips a ROM that is not there.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -I source -I tests tests/host_gbshape_oracle_test.c tests/frozen_b568/old_gbui.c tests/frozen_b568/old_gbmap.c tests/frozen_b568/old_gbmap2.c tests/frozen_b568/old_gbtown.c source/rom_gbui.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgboracle && /tmp/hgboracle */
+ *   cc -std=c11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -I source -I tests tests/host_gbshape_oracle_test.c tests/frozen_b568/old_gbui.c tests/frozen_b568/old_gbmap.c tests/frozen_b568/old_gbmap2.c tests/frozen_b568/old_gbtown.c source/rom_gbui.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gbjoin.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgboracle && /tmp/hgboracle */
 #include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
@@ -14,6 +15,7 @@
 #include "rom_gbmap.h"
 #include "rom_gbmap2.h"
 #include "rom_gbtown.h"
+#include "rom_gbjoin.h"
 #include "frozen_b568/hits.h"
 
 extern __typeof__(rom_gbui_open) old_rom_gbui_open;
@@ -46,8 +48,8 @@ static bool load(const char* name, Rom* r) {
 }
 
 /* How often each open succeeded on the unchanged ROMs: a comparison of two refusals proves nothing on its own. */
-static unsigned g_opened[6];
-enum { M_UI = 0, M_MAP, M_MAPX, M_MAP2, M_COLOUR, M_TOWN };
+static unsigned g_opened[8];
+enum { M_UI = 0, M_MAP, M_MAPX, M_MAP2, M_COLOUR, M_TOWN, M_JOIN1, M_JOIN2 };
 
 #define SAME(mod, what, a, ok_a, b, ok_b) do { \
     CHECK((ok_a) == (ok_b), "%s: " what " answers %d, the old one %d", tag, (int)(ok_b), (int)(ok_a)); \
@@ -105,6 +107,38 @@ static void cmp_town(Rom* r, uint32_t sl, const char* tag) {
   free(sc);
 }
 
+/* The joined opens against the frozen opens one by one: the optional tables as their own open gives them (the Gen-1
+ * extras only behind a located map). */
+static void cmp_joined(Rom* r, uint32_t sl, const char* tag) {
+  static RomGbMap1 a, b;
+  static RomGbMap1X xa, xb;
+  static RomGbMap2 c, d;
+  static RomGbMap2Colour ka, kb;
+  static RomGbTown ta, tb;
+  uint8_t* sc = malloc(sl);
+
+  memset(&a, 0, sizeof a); memset(&xa, 0, sizeof xa); memset(&ta, 0, sizeof ta);
+  bool oa = old_rgm1_open(&a, rd, r, r->n, sc, sl);
+  bool oxa = oa && old_rgm1x_open(&xa, &a, sc, sl);
+  bool ota = old_rgt_open(&ta, rd, r, r->n, 1, sc, sl);
+  memset(&b, 0x5A, sizeof b); memset(&xb, 0x5A, sizeof xb); memset(&tb, 0x5A, sizeof tb);
+  bool ob = gbj1_open(&b, &xb, &tb, rd, r, r->n, sc, sl);
+  SAME(M_JOIN1, "joined map1", a, oa, b, ob);
+  CHECK(oxa == (xb.ok != 0) && memcmp(&xa, &xb, sizeof xa) == 0, "%s: joined map1x differs (old %d)", tag, (int)oxa);
+  CHECK(ota == (tb.gen != 0) && memcmp(&ta, &tb, sizeof ta) == 0, "%s: joined town 1 differs (old %d)", tag, (int)ota);
+
+  memset(&c, 0, sizeof c); memset(&ka, 0, sizeof ka); memset(&ta, 0, sizeof ta);
+  oa = old_rgm2_open(&c, rd, r, r->n, sc, sl);
+  bool oka = old_rgm2_colour_open(&ka, rd, r, r->n, sc, sl);
+  ota = old_rgt_open(&ta, rd, r, r->n, 2, sc, sl);
+  memset(&d, 0x5A, sizeof d); memset(&kb, 0x5A, sizeof kb); memset(&tb, 0x5A, sizeof tb);
+  ob = gbj2_open(&d, &kb, &tb, rd, r, r->n, sc, sl);
+  SAME(M_JOIN2, "joined map2", c, oa, d, ob);
+  CHECK(oka == (kb.ok != 0) && memcmp(&ka, &kb, sizeof ka) == 0, "%s: joined colour differs (old %d)", tag, (int)oka);
+  CHECK(ota == (tb.gen != 0) && memcmp(&ta, &tb, sizeof ta) == 0, "%s: joined town 2 differs (old %d)", tag, (int)ota);
+  free(sc);
+}
+
 typedef struct {
   const char* name;
   unsigned (*hits)(const uint8_t*, uint32_t, Hit*, unsigned, unsigned);
@@ -132,6 +166,7 @@ static unsigned mutate(Rom* r, const Module* m, const char* rom_name) {
       r->d[o] ^= 0xA5;
       snprintf(tag, sizeof tag, "%s %s hit %x broken at %x", rom_name, m->name, (unsigned)at, (unsigned)o);
       m->cmp(r, 2048u, tag);
+      cmp_joined(r, 2048u, tag);
       r->d[o] ^= 0xA5;
     }
     /* (b) doubled: the same bytes again in the middle of the last bank */
@@ -140,6 +175,7 @@ static unsigned mutate(Rom* r, const Module* m, const char* rom_name) {
     memmove(r->d + dst, r->d + at, look);
     snprintf(tag, sizeof tag, "%s %s hit %x doubled", rom_name, m->name, (unsigned)at);
     m->cmp(r, 2048u, tag);
+    cmp_joined(r, 2048u, tag);
     memcpy(r->d + dst, keep, look);
     /* (c) moved into the last bytes */
     const uint32_t last = r->n - look;
@@ -149,6 +185,7 @@ static unsigned mutate(Rom* r, const Module* m, const char* rom_name) {
     r->d[at] ^= 0xA5;
     snprintf(tag, sizeof tag, "%s %s hit %x moved to the end", rom_name, m->name, (unsigned)at);
     m->cmp(r, 2048u, tag);
+    cmp_joined(r, 2048u, tag);
     memcpy(r->d + at, keep2, look);
     memcpy(r->d + last, keep, look);
   }
@@ -165,6 +202,7 @@ int main(void) {
     static const uint32_t SCRATCH[3] = { 2048u, 5632u, 8192u };
     for (unsigned m = 0; m < sizeof MODS / sizeof MODS[0]; m++)
       for (unsigned k = 0; k < 3; k++) MODS[m].cmp(&r, SCRATCH[k], NAMES[i]);
+    for (unsigned k = 0; k < 3; k++) cmp_joined(&r, SCRATCH[k], NAMES[i]);
     uint8_t* copy = malloc(r.n);
     memcpy(copy, r.d, r.n);
     unsigned total = 0;
@@ -176,9 +214,9 @@ int main(void) {
     free(r.d);
   }
   if (roms == 4u)
-    for (unsigned m = 0; m < 6; m++) CHECK(g_opened[m] > 0u, "open %u never succeeded", m);
-  printf("opened: ui %u map1 %u map1x %u map2 %u colour %u town %u\n", g_opened[0], g_opened[1], g_opened[2],
-         g_opened[3], g_opened[4], g_opened[5]);
+    for (unsigned m = 0; m < 8; m++) CHECK(g_opened[m] > 0u, "open %u never succeeded", m);
+  printf("opened: ui %u map1 %u map1x %u map2 %u colour %u town %u joined1 %u joined2 %u\n", g_opened[0], g_opened[1],
+         g_opened[2], g_opened[3], g_opened[4], g_opened[5], g_opened[6], g_opened[7]);
   printf("host_gbshape_oracle_test: %d checks, %d failed\n", g_run, g_fail);
   return g_fail != 0;
 }
