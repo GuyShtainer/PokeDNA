@@ -3122,12 +3122,35 @@ static void draw_box_banner(BoxSource* src, int box, bool on_title) {
   }
 }
 
+/* B570: how to repaint after the slot menu. *menu_gen is ui_clear_gen()+1 from before the menu (0: no menu to judge,
+ * `keep` stands); 2 if anything has wiped the screen since. Judged once. */
+static int box_cover(uint32_t* menu_gen, int keep) {
+  const bool wiped = *menu_gen && *menu_gen != ui_clear_gen() + 1u;
+  *menu_gen = 0;
+  return wiped ? 2 : keep;
+}
+
+/* boxoam_resume after the slot menu; B570: if a dialog wiped the screen, the icons wait for the repaint under it.
+ * Out of line: inline, it moved pdna_box past the point where GCC folds box_options_menu in. */
+static void __attribute__((noinline)) box_icons_back(uint32_t menu_gen) {
+  boxoam_resume();
+  if (menu_gen != ui_clear_gen() + 1u) REG_DISPCNT &= ~DCNT_OBJ;
+}
+
 /* Full BG repaint (tabs + left panel + wallpaper + banner + footer). The icons,
  * cursor, carry and item markers are SPRITES (oam_sync), composited above this BG
- * by the GPU — so `moving` only affects the footer/sprite state, not the BG. With
- * clear=false it repaints OVER the current screen (no black flash) to wipe a modal. */
-static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, bool clear) {
+ * by the GPU — so `moving` only affects the footer/sprite state, not the BG. clear: 0 repaints OVER the current screen
+ * (no black flash) to wipe a modal; 1 wipes first; 2 (B570) the screen under is a dialog's: the panel and banner are
+ * painted with the picture off. */
+static void render_full(BoxSource* src, int box, int cur, bool on_title, bool moving, int clear) {
   rp_open();                                                   /* B567 f1-1: the repaint is a blind window */
+  const bool covered = clear == 2;
+  if (covered) {
+    s_vsync_blind();                                           /* at a vblank: no torn frame */
+    pal_bg_mem[0] = UI_BG;
+    REG_DISPCNT &= ~(DCNT_BG2 | DCNT_OBJ);
+    clear = 0;                                                 /* and repaint over, as from here on */
+  }
   if (clear) ui_clear();
   s_bank_tab = src->is_bank;
   draw_tab(PANEL_W + 1, 92, src->is_bank ? "(BANK)" : "PARTY", s_tab_focus == 1);
@@ -3144,6 +3167,11 @@ static void render_full(BoxSource* src, int box, int cur, bool on_title, bool mo
   if (!clear) ui_fill_rect(PANEL_W, WP_Y, WP_X - PANEL_W, WP_H, UI_BG);
   draw_wallpaper(src->get_wp(box), WP_X, WP_Y, WP_W, WP_H);
   draw_box_banner(src, box, on_title);   /* B567 f1-3: straight after the wallpaper, so the strip is never left bare */
+  if (covered) {                         /* B570: shown from here; a Game Boy box's cells take many frames more */
+    draw_footer(src, box, footer_undo(src), on_title, moving);   /* ...and the dialog's last line must not wait for them */
+    s_vsync_blind();
+    REG_DISPCNT |= DCNT_BG2 | DCNT_OBJ;
+  }
   /* PARITY-AUDIT-2026-09 #75: era_cells() BEFORE artless_cells() -- it has to run
    * first so s_era_drawn is populated for THIS box before artless_cells() reads it
    * to decide, per cell, whether the chip is still needed. */
@@ -5200,6 +5228,7 @@ int pdna_box(BoxSource* src) {
    * black first. Set by SWITCH_BOX; starts false so the FIRST paint still clears
    * (boxoam_enter does not touch the bitmap, so the previous screen would show). */
   bool paint_over = false;
+  uint32_t menu_gen = 0;                       /* B570: ui_clear_gen()+1 from before the slot menu, until judged */
   int anim_ctr = 0, bob = 0;                   /* current unison Y-bob offset (0/1) */
   /* s_holding persists across pdna_box runs so a carried mon survives the PC<->Bank
    * hand-off (the receiving screen just keeps drawing it). It's reset per-save by
@@ -5362,7 +5391,7 @@ int pdna_box(BoxSource* src) {
     if (need_full) {
       bool clr = !paint_over;                  /* a box switch repaints over, no wipe */
       if (s_ch_hold) { rp_open(); chunk_draw(src, box, clr, recs); }
-      else           render_full(src, box, cur, on_title, s_holding, clr);
+      else           render_full(src, box, cur, on_title, s_holding, box_cover(&menu_gen, clr));
       need_full = false; paint_over = false;
       app_crumb_shown();   /* one-shot per save-open: the box is on screen (no-op after) */
       /* Closes view_save's save-open span (if app_crumb_shown did not already) or this
@@ -5901,6 +5930,7 @@ int pdna_box(BoxSource* src) {
         int mbox = src->is_bank ? 0 : box;                               /* box index within menu_block */
         boxoam_suspend();                                                /* sprites off while the menu/summary is up */
         era_marks_hide(0);                                               /* #337b: ...and the BG era pads with them */
+        menu_gen = ui_clear_gen() + 1u;                                  /* B570: did the menu wipe the screen? */
         app_mon_menu(rec, false, src->is_bank, src->commit, src->menu_block, mbox, cur, UI_FOOTER_Y);
         recs = src->records(box);                                        /* menu may have edited it */
         box_decode(src, recs, box);                                  /* refresh after possible write */
@@ -5908,7 +5938,7 @@ int pdna_box(BoxSource* src) {
         /* B567 f7: the icons stay up through the repaint, so an emptied cell (RELEASE) hides its own first, and the repaint goes
          * over what is there (the order a box flip uses): no black wipe with the banner drawn last (sweep faults 3 and 13). */
         if (!g_box[cur].species && !(g_box[cur].nameFlags & BOXF_GLITCH)) { boxoam_hide_slot(cur); boxoam_commit(); }
-        boxoam_resume();
+        box_icons_back(menu_gen);
         paint_over = true;
         if (app_take_move_request()) {                                   /* picked MOVE -> into the glove */
           /* BACKLOG #150 S150-4/5: the SECOND way to reach start_carry with a
@@ -5932,7 +5962,7 @@ int pdna_box(BoxSource* src) {
           if (!src_can_lift(src, box, cur) || !start_carry(src, recs, box, cur)) {
             snd_deny();
           } else {
-            render_full(src, box, cur, false, false, false);             /* repaint OVER the menu, no black flash */
+            render_full(src, box, cur, false, false, box_cover(&menu_gen, 0));   /* repaint OVER the menu, no black flash */
             play_grab_anim(src, box, cur);                               /* grab cue (OAM lift) */
             carry_move(src, box, cur, cur);                              /* lift into carry */
             draw_footer(src, box, footer_undo(src), false, true);                      /* move-mode footer */
@@ -5949,7 +5979,7 @@ int pdna_box(BoxSource* src) {
             snd_deny(); need_full = true;                               /* repaint: don't leave the menu popup stale (review D5) */
           } else {
           s_holding = true; s_orig_box = box; s_orig_slot = -1; s_orig_scope = src->scope; s_held_dup = true; s_orig_party = false;
-          render_full(src, box, cur, false, false, false);
+          render_full(src, box, cur, false, false, box_cover(&menu_gen, 0));
           play_grab_anim(src, box, cur);
           carry_move(src, box, cur, cur);
           draw_footer(src, box, footer_undo(src), false, true);
@@ -5965,7 +5995,7 @@ int pdna_box(BoxSource* src) {
             /* BACKLOG #150 S150-4: return ignored -- same day-care-is-Gen-3-only
              * reasoning as the pdna_box() entry-point pickup above; PC-only. */
             cur = ps; (void)start_carry(src, recs, box, ps); s_oam_reload = true;
-            render_full(src, box, cur, false, false, false);
+            render_full(src, box, cur, false, false, box_cover(&menu_gen, 0));
             play_grab_anim(src, box, cur);
             carry_move(src, box, cur, cur);
             draw_footer(src, box, footer_undo(src), false, true);
@@ -5973,6 +6003,7 @@ int pdna_box(BoxSource* src) {
             need_full = true;                                            /* menu may have edited -> redraw */
           }
         }
+        if (!need_full) menu_gen = 0;                                    /* nothing left to repaint */
       }
     }
 
