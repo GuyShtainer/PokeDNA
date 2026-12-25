@@ -172,9 +172,9 @@ static void sweep(int fi, const char* game, int gb, int shortfile) {
   chk(who, "healthy SAVE", -1, do_save(gb));
   chk(who, "healthy: file is the edit", -1, stored(gb));
   chk(who, "healthy: no re-mount", -1, sf_remount_count() == 0u);
-  /* A rename outcome is not promised a readable card: its own look (unchanged, older) runs BEFORE its last log write,
-   * which leaves the refused sector behind again. Those points are counted and printed, not asserted. */
-  int points = 0, rename = 0, rename_dead = 0, torn = 0, backup = 0, copy = 0, write = 0, mounted = 0;
+  /* A rename outcome looks twice: for the bytes (what the notice says), then once more after its log line, whose write can
+   * leave a refused sector behind again. So it may use two re-mounts, every other outcome one. */
+  int points = 0, rename = 0, torn = 0, backup = 0, copy = 0, write = 0, mounted = 0;
   for (long k = 0; k < 6000; k++) {
     fx_knobs_off(); rd_restore(); fx_remount(); sf_remount_session_reset(); sf_alias_heal_session_reset();
     g_second_flags = 0;
@@ -194,21 +194,17 @@ static void sweep(int fi, const char* game, int gb, int shortfile) {
     chk(who, "one notice", k, s_says == 1);
     chk(who, "nothing marked saved", k, s_cleared == 0 && s_journal_saved == 0 && s_gb_saved_calls == 0);
     if (gb && !is_rename) chk(who, "the edit is rolled back unless torn (as before)", k, s_rb == (is_torn ? 0 : 1));
-    chk(who, "at most one re-mount", k, sf_remount_count() <= 1u);
-    mounted += sf_remount_count() == 1u;
-    const int reads = card_reads();
-    if (is_rename) rename_dead += !reads;
-    else {
-      chk(who, "the card reads afterwards", k, reads);
-      chk(who, "the read-only session file is revived", k, s_ro_revived == 1);
-    }
+    chk(who, "at most one re-mount, two at the rename", k, sf_remount_count() <= (is_rename ? 2u : 1u));
+    mounted += sf_remount_count() >= 1u;
+    chk(who, "the card reads afterwards", k, card_reads());
+    chk(who, "the read-only session file is revived", k, s_ro_revived == 1);
     fx_knobs_off();                       /* the card takes writes again; no restart, no re-mount by the test */
     if (gone) { chk(who, "no .sav left: the notice says so", k, !fx_exists(g_path)); continue; }
     chk(who, "card recovered: a new SAVE succeeds", k, do_save(gb));
     chk(who, "card recovered: the file is byte-equal", k, stored(gb));
   }
-  printf("  %-40s refused %4d (copy %d, backup %d, torn %d, write %d, rename %d) re-mounted %d, rename unreadable %d\n",
-         who, points, copy, backup, torn, write, rename, mounted, rename_dead);
+  printf("  %-40s refused %4d (copy %d, backup %d, torn %d, write %d, rename %d) re-mounted %d\n",
+         who, points, copy, backup, torn, write, rename, mounted);
   chk(who, "the sweep met refusals", -1, points > 20);
 }
 

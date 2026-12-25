@@ -2379,7 +2379,7 @@ static bool app_save_finalize(void) {
   rmbl_resume();
   log_line("edit: write %s (backup %s)", st == SF_OK ? "OK" : sf_status_str(st), bak);
   log_flush_to_sd(LOG_PATH);
-  if (st != SF_OK && st != SF_ERR_RENAME) app_look_after_refusal();   /* RENAME looks below */
+  if (st != SF_OK && st != SF_ERR_RENAME) app_look_after_refusal();   /* RENAME looks below, after its own log line */
   if (st == SF_ERR_TORN) { save_torn_notice(); return false; }
   if (st == SF_ERR_RENAME) {
     /* The bytes were written AND read back byte-for-byte -- it is the final swap the card
@@ -2393,6 +2393,7 @@ static bool app_save_finalize(void) {
     SfWhere w = sf_where_are_the_bytes(g_path, g_save, g_save_size);
     log_line("edit: rename unconfirmed, bytes are at %d (%s)", (int)w, nm);
     log_flush_to_sd(LOG_PATH);
+    app_look_after_refusal();                      /* the log's own write can have stuck the card again */
     snd_error();
     switch (w) {
       case SF_WHERE_TMP_ONLY:                      /* the loud one: no .sav on the card */

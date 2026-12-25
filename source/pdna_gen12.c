@@ -5733,6 +5733,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
     SfWhere w = sf_where_are_the_bytes(g_ed->path, g_ed->img, g_ed->len);
     log_line("gb %s: rename unconfirmed, bytes are at %d (%s)", what_for_log, (int)w, nm);
     app_log_flush();
+    app_look_after_refusal();
     if (w == SF_WHERE_TARGET) {                     /* it IS on the card; only unconfirmed */
       siprintf(l1, "%.30s looks correct", nm);
       msg_wait(PDNA_GBEDIT_UNCONFIRMED_TITLE, UI_WARN, l1, PDNA_GBEDIT_UNCONFIRMED_L2);
