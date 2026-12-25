@@ -143,13 +143,21 @@ static void visit_cases(int gen, const char* name, Rom* a, const char* other) {
   CHECK(visit(gen, false, a, rd, a->n) && !cached(a), "%s: a ROM with another header was served the places", name);
   a->d[0x14Fu] ^= 1u;
 
-  /* a failed open is not kept: fail in the middle of the pass, then the next visit scans */
+  /* B569: one failed read inside the built-in places' attempt is not the visit's answer: the scan behind it answers */
   memset(&v1, 0, sizeof v1); memset(&v2, 0, sizeof v2);
-  a->fail_at = 5u;
+  reset(a, 5u);
+  CHECK(visit(gen, false, a, rd, a->n) && a->after && a->bytes >= a->n, "%s: no scan behind a failed built-in place", name);
+
+  /* a failed open is not kept: fail in the middle of the pass, then the next visit scans. B569: a changed title byte
+   * keeps the built-in places out, so that the failing read lands in the scan. */
+  memset(&v1, 0, sizeof v1); memset(&v2, 0, sizeof v2);
+  a->d[0x134u] ^= 1u;
+  reset(a, 5u);
   CHECK(!visit(gen, false, a, rd, a->n) && unlocated(gen), "%s: a failed scan was not refused", name);
   CHECK(!v1.key.ok && !v2.key.ok, "%s: a failed open was kept", name);
   a->fail_at = UINT32_MAX;
   CHECK(visit(gen, false, a, rd, a->n) && !cached(a) && a->bytes >= a->n, "%s: the visit after a failure did not scan", name);
+  a->d[0x134u] ^= 1u;
 
   /* the other ROM of the generation: its own places, never this one's */
   Rom b;
