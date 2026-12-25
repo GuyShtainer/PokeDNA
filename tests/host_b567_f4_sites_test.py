@@ -231,6 +231,17 @@ mutant("the stand-in is not dressed", "pdna_gbsummary.c", "em_preview(&ed2, out)
        "em_preview(&ed2, out); pk_resolve(out);", "f4-18 the summary says EGG, and Generation 1 has no gender")
 
 
+@pin("b570-6 an egg's Name row says EGG, on the drawn copy only")
+def _(T):
+    r = strip_comments(body(T["pdna_gbsummary.c"], "field_row"))
+    return order(r, "gbe_value(e, field, val, sizeof val);", "if (field == GBE_NICK && gb_is_egg(e)) strcpy(val, \"EGG\");",
+                 "ui_truncate(vt, val, vw / 8);")
+
+
+mutant("the row keeps the stored name", "pdna_gbsummary.c", 'if (field == GBE_NICK && gb_is_egg(e)) strcpy(val, "EGG");', "",
+       "b570-6 an egg's Name row says EGG, on the drawn copy only")
+
+
 # ---- step 6: lists and menus ---------------------------------------------------------------------------------------
 @pin("f4-7 no view and no lists in the footer of a page without a map")
 def _(T):
