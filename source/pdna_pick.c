@@ -521,7 +521,7 @@ uint16_t pick_species(uint16_t current) {
       ui_clear();
       ui_hline(0, 21, UI_SCR_W, UI_BORDER);
       ui_hline(0, 147, UI_SCR_W, UI_BORDER);
-      ui_text(4, 152, UI_DIM, "A pick  L/R filter  SEL find");
+      ui_ptext_fit(4, 152, 232, UI_DIM, PDNA_SPEC_FOOT);
       if (!lst) species_declare_page(top_idx, cols * vrows);
       for (int i = 0; i < cols * vrows; i++) {
         int idx = top_idx + i;
@@ -2789,7 +2789,7 @@ uint16_t pick_metloc(uint16_t current, uint8_t metgame, int region0) {
       if (n && sel >= top && sel < top + PDNA_LOC_VIS)
         ml_row(idx[sel], PDNA_LOC_Y0 + (sel - top) * PDNA_LOC_ROW_H, true);
       ui_hline(0, PDNA_LOC_RULE_Y, UI_SCR_W, UI_BORDER);
-      ui_text(4, PDNA_FILT_FOOTER_Y, UI_DIM, PDNA_LOC_FOOT);
+      ui_ptext_fit(4, PDNA_FILT_FOOTER_Y, 232, UI_DIM, PDNA_LOC_FOOT);
     } else if (sel != prev_sel) {
       int oi = prev_sel - top, ni = sel - top;
       if (oi >= 0 && oi < PDNA_LOC_VIS) ml_row(idx[prev_sel], PDNA_LOC_Y0 + oi * PDNA_LOC_ROW_H, false);

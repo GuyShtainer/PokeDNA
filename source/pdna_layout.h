@@ -796,8 +796,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_LOC_RGN_TAGS(X)  X("All") X("Hoenn") X("Kanto") X("Sevii") X("Spec")
 #define PDNA_LOC_GAME_TAGS(X) X("All") X("RS") X("E") X("FRLG")
 #define PDNA_LOC_SORT_TAGS(X) X("No.") X("A-Z") X("Rgn")
-#define PDNA_LOC_FOOT       "A pick  SEL find  ST sort  B"
-#define PDNA_LOC_EMPTY      "No place matches. ST to widen."
+#define PDNA_LOC_FOOT       "A pick  SELECT find  START sort  B back"
+#define PDNA_LOC_EMPTY      "No place matches. START to widen."
+#define PDNA_SPEC_FOOT      "A pick  L/R filter  START sort  SEL find  B back"   /* the species list */
 /* The location filter menu reuses the item filter's bordered-box geometry; it has Sort +
  * Game rows plus one row per region and an "All regions" row. */
 #define PDNA_LFILT_NRGN      5                /* All, Hoenn, Kanto, Sevii, Special     */

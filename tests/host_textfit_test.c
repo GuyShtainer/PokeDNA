@@ -2817,7 +2817,8 @@ int main(void) {
   printf("\n== met-location + region pickers ==\n");
   {
     /* --- met-location list -------------------------------------------------- */
-    T(PDNA_LOC_FOOT, 4);
+    PF(PDNA_LOC_FOOT, 4, 232);
+    PF(PDNA_SPEC_FOOT, 4, 232);
     P(PDNA_LOC_EMPTY, PDNA_LOC_TEXT_X);
     /* A row is ui_truncate'd to PDNA_LOC_ROW_COLS and the header to PDNA_LOC_HDR_COLS;
      * ui_truncate only guarantees the COLUMN count, so the columns must fit the screen. */
