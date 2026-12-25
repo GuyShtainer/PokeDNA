@@ -93,8 +93,11 @@ bool jrnapp_owner_other(char name[25]);
  * its copies and say so (never report it as a count). */
 int  jrnapp_reapply(void);
 /* #406: the offer never ends on a swap's OLDER half (the step named "Swap") whose newer half is not on the card -- applying drop 1 alone deletes the displaced mon from the
- * image. jrnapp_offer / jrnapp_reapply hold such a trailing run back; this returns how many (0 = none) so the load can say so when NOTHING is left to offer. */
+ * image. jrnapp_offer / jrnapp_reapply hold such a trailing run back; this returns how many (0 = none) so the load can say so when NOTHING is left to offer.
+ * B570-D: while the card lacks recorded steps the run starts at the lowest Take / "Swap item" with no Give above it, so the edits on top of it are held back too. */
 uint32_t jrnapp_cutoff(void);
+/* How many steps the offer is holding back, offered or not (0 = none, or a read fault). The load dialog names this number. */
+uint32_t jrnapp_held(void);
 /* #406(b): call after a step closes -- when it completed a swap pair (Swap + Box move / Party add) the pair is flushed to the card at once. */
 void jrnapp_pair_flush(void);
 /* B490b: the rest-point tasks (Omega only: pass app_can_edit()). Writes the open save's path record (<root>/r/<hex>.pdp, once per session,

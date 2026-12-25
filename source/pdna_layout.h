@@ -1773,6 +1773,10 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* B456: the load-time re-apply offer's footer; its body says "B = discard them." (pdna_main.c app_journal_offer). */
 #define PDNA_JRN_OFFER_B_FOOT   "B = discard"
 #define PDNA_JRN_CROSSED_L1_FMT "Starts at a transfer (%.10s). Redo by hand; A forgets."
+/* B570-D: the load left steps out because an item move was cut off (question with some to re-apply, its result box, and none to re-apply below a transfer) */
+#define PDNA_JRN_HELD_Q_FMT "Re-apply %lu step%s? %lu left out: item move cut off."
+#define PDNA_JRN_HELD_L2_FMT "%lu left out: item move cut off."
+#define PDNA_JRN_HELD_X_FMT "Item move cut off before %.10s. A forgets the steps."
 
 #define PDNA_XFER_COPY_NOBACK_L1 "No transfer record: this copy"
 #define PDNA_XFER_COPY_NOBACK_L2 "cannot be sent back."

@@ -47,14 +47,14 @@ pin("#404 the page repaint reaches the grid through dex_grid_cells (not a bare p
                         "if (grid) for (int i = 0; i < vis && top + i < g_n; i++) dex_cell_grid(x0 + (i % cols) * cw, y0 + (i / cols) * ch, g_list[top + i], bob);"))
 # ---- #410 the redo chord applies the offer's ja_cut_tail guard (never stops on a trailing unpaired older half)
 jrn = rd("jrn_app.c")
-pin("#410 ja_redo_in_cut refuses when EVERY remaining redo step is the cut tail (cut >= av), via ja_cut_tail",
+pin("#410 ja_redo_in_cut refuses when the press reaches into the cut tail (cut + want > av), via ja_cut_tail",
     jrn,
-    lambda t: re.search(r"static int __attribute__\(\(noinline\)\) ja_redo_in_cut\(void\) \{[^}]*?ja_cut_tail\(av, total, &cut\);[^}]*?return cut >= av \? 1 : 0;", t, re.S) is not None,
-    lambda t: t.replace("return cut >= av ? 1 : 0;", "return 0;"))
-pin("#410 jrnapp_step_pair consults the guard on a plain REDO (g < 1 && dir > 0) and returns JRN_NOOP",
+    lambda t: re.search(r"static int __attribute__\(\(noinline\)\) ja_redo_in_cut\(uint32_t want\) \{[^}]*?ja_cut_tail\(av, total, &cut\);[^}]*?return cut \+ want > av \? 1 : 0;", t, re.S) is not None,
+    lambda t: t.replace("return cut + want > av ? 1 : 0;", "return 0;"))
+pin("#410 jrnapp_step_pair consults the guard on a plain REDO, and on every redo press while the card lacks steps, and returns JRN_NOOP",
     jrn,
-    lambda t: re.search(r"if \(g < 1 && dir > 0\) \{.{0,200}?rc = ja_redo_in_cut\(\);.{0,300}?if \(rc > 0\) return JRN_NOOP;", t, re.S) is not None,
-    lambda t: t.replace("rc = ja_redo_in_cut();", "rc = 0;"))
+    lambda t: re.search(r"if \(dir > 0 && \(g < 1 \|\| jrn_offer\(&s_j\)\)\) \{.{0,260}?rc = ja_redo_in_cut\(g > 1 \? \(uint32_t\)g : 1u\);.{0,300}?if \(rc > 0\) return JRN_NOOP;", t, re.S) is not None,
+    lambda t: t.replace("rc = ja_redo_in_cut(g > 1 ? (uint32_t)g : 1u);", "rc = 0;"))
 pin("#410 a read fault in the guard's walk refuses the press (never a half swap)",
     jrn,
     lambda t: re.search(r"if \(rc < 0\) \{ ja_event\(\"redo: a read fault in the half-swap guard, the press is refused\", rc\); return rc; \}", t) is not None,

@@ -24,6 +24,7 @@ FUNCTIONS = [
     "dc_clear_slot_aux", "dc_clear_egg", "box_to_party", "party_to_box", "g3_party_rec_has_mail", "box_free_slot",
     "app_inject_to_game_deferred", "party_place_held", "app_bank_togame_native", "app_to_daycare", "app_party_n",
     "app_party_full_deposit_offer", "app_party_deposit_undo", "app_party_remove_at", "dc_withdraw",
+    "app_journal_offer", "app_journal_cutoff_note",
 ]
 SOURCES = ("img_stage gen3_save gen3_box gen3_mon gen3_edit gen3_clip gen3_daycare journal journal_undo journal_fs "
            "jrn_app savefile data_tables gen3_dex gen3_flags").split()
@@ -47,7 +48,9 @@ def main():
         print("FAIL pin %s: want %d" % (rx, n))
         return 1
     with tempfile.TemporaryDirectory() as tmp:
-        Path(tmp, "cut.inc").write_text("\n\n".join([cut(src, n) for n in FUNCTIONS] + [cut(box, n) for n in ("box_set_held", "item_put")]) + "\n")
+        layout = (ROOT / "source" / "pdna_layout.h").read_text()
+        words = re.findall(r"(?m)^#define PDNA_(?:REAPPLY|JRN)_.*$", layout)   # the load dialog's own words
+        Path(tmp, "cut.inc").write_text("\n".join(words) + "\n" + "\n\n".join([cut(src, n) for n in FUNCTIONS] + [cut(box, n) for n in ("box_set_held", "item_put")]) + "\n")
         exe = str(Path(tmp, "undo_half"))
         cmd = ["cc", "-std=gnu11", "-O1", "-g", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
                "-Dvsniprintf=vsnprintf", "-Itests/hostfat", "-Itests", "-Ilib/fatfs", "-Isource", "-I" + tmp,
