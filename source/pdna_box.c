@@ -5184,7 +5184,9 @@ static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bo
   if (rc == AUR_OFF)     { siprintf(toast, "History is off"); return BCA_NONE; }
   if (rc == AUR_FLOOR) {                                     /* D6: a crossed step is a floor -- never patched, never guessed */
     siprintf(l1, redo ? "Redo stops before %.16s." : "Can't undo %.19s.", name[0] ? name : "a transfer");
-    chord_refuse(redo ? "REDO STOPS" : "CAN'T UNDO", l1, redo ? "It crossed files: redo it by hand." : "It crossed into another file.");
+    chord_refuse(redo ? "REDO STOPS" : "CAN'T UNDO", l1,      /* B570: "Take/Give/Swap item" may be refused with no file crossed; History still reaches past it */
+                 strlen(name) > 5 && !strncmp(name + 5, "item", 4) ? PDNA_UNDO_ITEM_L2
+                 : redo ? "It crossed files: redo it by hand." : "It crossed into another file.");
   } else if (rc == AUR_PARTIAL) {                            /* D10 ruling 9.3: a TORN chain -- a WARNING, never the success toast */
     chord_refuse("PARTIAL STEP", "A step was only partly applied:", "exit without saving it.");
     *need_full = true; s_oam_reload = true;

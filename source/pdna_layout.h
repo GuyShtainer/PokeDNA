@@ -2236,6 +2236,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 #define PDNA_UNDO_OUTSIDE     "Save not in history."   /* P470-NOTICE: 20 chars: the toast / History line when the history cannot reach this save's state (an outside edit, or a step the journal could not record: it names the reachability, not who wrote) */
 #define PDNA_HIST_DISC        "discarded"
 /* B567 f7: undo, redo and a History jump refused while TAKE ITEM's item is carried (msg_wait, 28/184). */
+/* B570: a refused undo/redo of an item step in the Box (msg_wait line 2), and a History jump refused with nothing moved. */
+#define PDNA_UNDO_ITEM_L2     "Not by this key. Look in History."
+#define PDNA_HIST_UNMOVED     "Nothing moved."
 #define PDNA_CARRY_TITLE      "NOT NOW"
 #define PDNA_CARRY_L1         "You are carrying an item."
 #define PDNA_CARRY_L2         "GIVE ITEM to a Pokemon first."

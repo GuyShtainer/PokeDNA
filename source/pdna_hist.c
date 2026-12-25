@@ -101,7 +101,7 @@ static void h_say(int rc, int moved, const char* stop) {
   if (rc == AUR_DONE) return;
   if (rc == AUR_FLOOR) {
     siprintf(l1, "Stopped at %.24s.", stop[0] ? stop : "a floor");
-    msg_wait("STOPPED AT A FLOOR", UI_WARN, l1, moved ? "It crossed files: do it by hand." : "Nothing moved (it crossed files).");
+    msg_wait("STOPPED AT A FLOOR", UI_WARN, l1, moved ? "It crossed files: do it by hand." : PDNA_HIST_UNMOVED);
   } else if (rc == AUR_DIVERGED) {
     msg_wait("HISTORY DIVERGED", UI_WARN, "History diverged here: the save", "no longer matches this step.");
   } else if (rc == AUR_ITEM) {

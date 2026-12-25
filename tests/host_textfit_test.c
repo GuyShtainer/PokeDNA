@@ -1833,6 +1833,8 @@ int main(void) {
   /* P470-ENDFIX-A: the not-in-history line at both of its budgets: History's msg_wait (28, 184) and the Box footer toast (ui_ptext_fit WP_X+2=80, WP_W-4=158) */
   PF(PDNA_UNDO_OUTSIDE,             28, 184);
   PF(PDNA_UNDO_OUTSIDE,             80, 158);
+  PF(PDNA_UNDO_ITEM_L2,             28, 184);   /* B570: msg_wait line 2, Box undo/redo of an item step refused */
+  PF(PDNA_HIST_UNMOVED,             28, 184);   /* B570: msg_wait line 2, History jump refused */
   PF(PDNA_CARRY_L1,                 28, 184);   /* B567 f7: msg_wait, undo while an item is carried */
   PF(PDNA_CARRY_L2,                 28, 184);
   PF(PDNA_CARRY_SAVE_L1,            28, 184);   /* GIVE ITEM refused across save and Bank */
