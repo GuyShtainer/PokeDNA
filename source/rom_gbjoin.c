@@ -375,7 +375,7 @@ static bool __attribute__((noinline)) saved(uint8_t gen, GbjFound* f, const GbVi
   uint32_t from = 0;
   const GbPlacesRec* k;
   while ((k = gbpl_find(file, now->hash, now->size, &from)) != NULL)
-    if (any_row(gen, f, &k->row, r) && file_pass(s, r) && s->a == k->a && s->b == k->row.mix) return true;
+    if (gbpl_has_row(k) && any_row(gen, f, &k->row, r) && file_pass(s, r) && s->a == k->a && s->b == k->row.mix) return true;
   return false;
 }
 
