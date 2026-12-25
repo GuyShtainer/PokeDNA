@@ -106,7 +106,8 @@ static int join_row(const char* dir, const char* name, int gen, GbjKnownRow* row
     row->n[j] = (uint8_t)sc.job[j].n;
     for (uint32_t i = 0; i < sc.job[j].n; i++) row->off[at++] = sc.job[j].off[i];
   }
-  ok = ok && gbj_file_sum_ok(file_read, f, (uint32_t)size, s_scratch, sizeof s_scratch, &row->mix);
+  GbReadGuard q = { file_read, f, 0 };
+  ok = ok && gbj_file_sum_ok(&q, (uint32_t)size, s_scratch, sizeof s_scratch, &row->mix);
   fclose(f);
   if (!ok) { fprintf(stderr, "gen_gbknown: no join row for %s\n", path); return 0; }
   uint32_t x = 0x811C9DC5u;   /* FNV-1a, rom_gbjoin.c's visit key */

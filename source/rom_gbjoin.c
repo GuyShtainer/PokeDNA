@@ -120,7 +120,7 @@ static bool __attribute__((noinline)) visit_key(GbVisitKey* k, bool fused, GbRea
 #define SUM_WORDS 128u
 typedef uint32_t __attribute__((may_alias)) SumWord;
 
-bool __attribute__((noinline)) gbj_file_sum_ok(GbReadFn read, void* ctx, uint32_t size, uint8_t* scratch, uint32_t len,
+bool __attribute__((noinline)) gbj_file_sum_ok(GbReadGuard* q, uint32_t size, uint8_t* scratch, uint32_t len,
                                                uint32_t* mix) {
   const uint32_t skew = (4u - ((uint32_t)(uintptr_t)scratch & 3u)) & 3u;
   uint8_t* const buf = scratch + skew;
@@ -129,7 +129,7 @@ bool __attribute__((noinline)) gbj_file_sum_ok(GbReadFn read, void* ctx, uint32_
   *mix = 0u;
   for (uint32_t at = 0u; at < size; at += chunk) {
     uint32_t n = (size - at < chunk) ? size - at : chunk;
-    if (!read(ctx, at, buf, n)) return false;
+    if (!gb_readguard_read(q, at, buf, n)) return false;
     if (at == 0u) {
       want = ((uint32_t)buf[0x14E] << 8) | buf[0x14F];
       total -= (uint32_t)buf[0x14E] + buf[0x14F];
@@ -200,7 +200,7 @@ bool __attribute__((noinline)) gbj1_open_known(RomGbMap1* g, RomGbMap1X* x, RomG
   g->size = size; t->size = size;
   uint32_t mix = 0u;
   if (gbj1_decide_all(g, x, t, jobs, &q) && x->ok && x->hid_ok && t->gen &&
-      gbj_file_sum_ok(gb_readguard_read, &q, size, scratch, scratch_len, &mix) && mix == row->mix) return true;
+      gbj_file_sum_ok(&q, size, scratch, scratch_len, &mix) && mix == row->mix) return true;
   memset(g, 0, sizeof *g);
   memset(x, 0, sizeof *x);
   memset(t, 0, sizeof *t);
@@ -226,7 +226,7 @@ bool __attribute__((noinline)) gbj2_open_known(RomGbMap2* g, RomGbMap2Colour* c,
   g->size = size; t->size = size;
   uint32_t mix = 0u;
   if (gbj2_decide_all(g, c, t, jobs, &q) && c->ok && t->gen && g->scenes_off && g->sprmove_off &&
-      gbj_file_sum_ok(gb_readguard_read, &q, size, scratch, scratch_len, &mix) && mix == row->mix) return true;
+      gbj_file_sum_ok(&q, size, scratch, scratch_len, &mix) && mix == row->mix) return true;
   memset(g, 0, sizeof *g);
   memset(c, 0, sizeof *c);
   memset(t, 0, sizeof *t);
