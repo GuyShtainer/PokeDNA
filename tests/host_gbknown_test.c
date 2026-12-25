@@ -13,8 +13,8 @@
  * 8) another header or size: no row; 9) a broken byte at any stored place (the sum kept, so only the matcher can see
  * it), a broken roof-colour routine or hidden-item table, a byte changed far from everything, a second copy of a loader: refused;
  * 10) a failed read refuses and no read follows; the visit open answers what the scan answers;
- * 11) each thing the known open demands, alone: the header's 16-bit sum, the row's ordered total (swapped blocks, a second
- * loader whose sum is cancelled), an aligned sum buffer, the town tables, MapScenes and SpriteMovementData.
+ * 11) each thing the known open demands, alone: the header's 16-bit sum, the row's ordered total (swapped blocks, swapped
+ * top bytes 1,024 and 4,096 apart, a second loader whose sum is cancelled), an aligned sum buffer, the town tables, MapScenes and SpriteMovementData.
  * The module under test (source/rom_gbjoin.c) is compiled into this file, over a copy of the generated rows, so a case can
  * give the row its edited file's ordered total and see what else refuses it.
  *
@@ -233,8 +233,9 @@ static int maps_zero(const Maps* m) {
 
 static GbjKnownRow* row_of(int i) { return gen_of(i) == 1 ? &rom_gbjoin_known1[i] : &rom_gbjoin_known2[i - 2]; }
 
-/* Both totals, written apart from the module's: the byte sum without 0x14E/0x14F (not truncated), and the running total of
- * running totals over little-endian words built byte by byte, the last one zero-padded. */
+/* Both totals, written apart from the module's: the byte sum without 0x14E/0x14F (not truncated), and, over little-endian
+ * words built byte by byte (the last one zero-padded), a running total of the words and a second one that is rotated left by
+ * 5 before each addition of the first. `rot` 0 gives the plain form, kept to show what it misses. */
 static uint32_t sum_of(const uint8_t* d, uint32_t size) {
   uint32_t t = 0;
   for (uint32_t i = 0; i < size; i++)
@@ -242,16 +243,18 @@ static uint32_t sum_of(const uint8_t* d, uint32_t size) {
   return t;
 }
 
-static uint32_t mix_of(const uint8_t* d, uint32_t size) {
+static uint32_t total_of(const uint8_t* d, uint32_t size, int rot) {
   uint32_t a = 0, b = 0;
   for (uint32_t i = 0; i < size; i += 4u) {
     uint32_t v = 0;
     for (uint32_t k = 0; k < 4u && i + k < size; k++) v |= (uint32_t)d[i + k] << (8u * k);
     a += v;
-    b += a;
+    b = (rot ? (b << 5) | (b >> 27) : b) + a;
   }
   return b;
 }
+
+static uint32_t mix_of(const uint8_t* d, uint32_t size) { return total_of(d, size, 1); }
 
 /* The joined job table of a generation, in rom_gbjoin.c's order. */
 static uint32_t job_table(int gen, GbShapeJob* jobs) {
@@ -457,6 +460,28 @@ static void map_swapped_blocks(int i, const uint8_t* rom, uint32_t size) {
   free(d);
 }
 
+/* The top bytes of two words `apart` bytes from each other, swapped: the header's sum holds, and so does the plain running
+ * total of totals (the difference is taken a multiple of 256 words times, into bit 24 and above). */
+static void map_swapped_top_bytes(int i, const uint8_t* rom, uint32_t size, uint32_t apart) {
+  uint32_t x = (size - 0x50000u) | 3u;
+  for (uint32_t n = 0; n < 0x1000u && rom[x] == rom[x + apart]; n++) x += 4u;
+  uint8_t* d = malloc(size);
+  if (!d) { chk(kNames[i], "memory", 0); return; }
+  memcpy(d, rom, size);
+  d[x] = rom[x + apart];
+  d[x + apart] = rom[x];
+  chk(kNames[i], "maps: top bytes swapped: the two differ", rom[x] != rom[x + apart]);
+  chk(kNames[i], "maps: top bytes swapped: the header's sum holds", sum_of(d, size) == sum_of(rom, size));
+  chk(kNames[i], "maps: top bytes swapped: the plain total misses it", total_of(d, size, 0) == total_of(rom, size, 0));
+  Maps k;
+  known_open_of(i, d, size, TOTALS_OWN, &k);
+  chk(kNames[i], "maps: top bytes swapped: nothing else refuses", k.ok);
+  char what[64];
+  snprintf(what, sizeof what, "top bytes swapped %u apart", (unsigned)apart);
+  refused_and_scanned(i, d, size, TOTALS_ROW, what);
+  free(d);
+}
+
 /* +0x80 on two far bytes: the sum moves by 0x100, its low byte does not. */
 static void map_high_byte_of_the_sum(int i, const uint8_t* rom, uint32_t size) {
   uint8_t* d = malloc(size);
@@ -572,6 +597,10 @@ static void maps_tests(const uint8_t* const data[NROMS], const uint32_t size[NRO
   map_second_copy(data[0], size[0], RGT_JOBS + RGM1X_JOBS, 14u, "a second map-bank loader");
   map_swapped_blocks(0, data[0], size[0]);
   map_swapped_blocks(2, data[2], size[2]);
+  for (int i = 0; i < NROMS; i += 2) {
+    map_swapped_top_bytes(i, data[i], size[i], 1024u);
+    map_swapped_top_bytes(i, data[i], size[i], 4096u);
+  }
   map_high_byte_of_the_sum(0, data[0], size[0]);
   map_high_byte_of_the_sum(2, data[2], size[2]);
   map_skewed_scratch(data[0], size[0]);

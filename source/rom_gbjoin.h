@@ -21,7 +21,7 @@ bool gbj2_open(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, vo
  * only when the header hash and the size match, every stored place still passes its own matcher, the same decides as the
  * scan's accept it with every table the screens use, AND both totals of the whole file agree (gbj_file_sum_ok: the header's
  * checksum, and the row's order-dependent total). The checksum alone misses edits that cancel out; the ordered total
- * catches them. Tables are always read from the ROM in hand. Any miss or failed read: false, all three zero, and the
+ * is there to catch them (32 bits, not a proof). Tables are always read from the ROM in hand. Any miss or failed read: false, all three zero, and the
  * caller scans. It never refuses a ROM.
  */
 #define GBJ_KNOWN_OFFS 16u
@@ -34,7 +34,7 @@ typedef struct {
 
 /* Reads the whole file in chunks and makes both totals. Returns true when the sum of every byte but 0x14E and 0x14F equals
  * their big-endian word (16 bits); *mix receives the order-dependent total over the file's little-endian 32-bit words, the
- * last one zero-padded (a += word; b += a; mix is b, modulo 2^32). False on a failed read, *mix then 0. size > 0x14F,
+ * last one zero-padded (a += word; b = rotl32(b, 5) + a; mix is b, modulo 2^32). False on a failed read, *mix then 0. size > 0x14F,
  * scratch_len >= 2048. Reads through the guard q (a direct call, so the stack walk needs nothing declared here). The one
  * definition of both totals: the app and tools/gen_gbknown.c call it. */
 bool gbj_file_sum_ok(GbReadGuard* q, uint32_t size, uint8_t* scratch, uint32_t scratch_len, uint32_t* mix);

@@ -15,14 +15,14 @@
 
 static const GbjKnownRow rom_gbjoin_known1[ROM_GBJOIN_KNOWN_PER_GEN] = {
   { /* Red */
-    .hash = 0x197091B5, .size = 0x100000, .mix = 0xE67434AC,
+    .hash = 0x197091B5, .size = 0x100000, .mix = 0x0CD15B8A,
     .n = { 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0, 3, 1, 1, 1 },
     .off = { 0x071313, 0x0710CD, 0x0710B1, 0x00121D, 0x00CEB8, 0x00F17F, 0x0179A1,
         0x017A1A, 0x01797B, 0x0469AB, 0x076688, 0x0767A3, 0x0012BC, 0x00109B,
         0x00C765, 0x000000 },
   },
   { /* Yellow */
-    .hash = 0xA5B529B9, .size = 0x100000, .mix = 0xE5A6EE04,
+    .hash = 0xA5B529B9, .size = 0x100000, .mix = 0xE3597701,
     .n = { 1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1, 1, 3, 1, 1, 1 },
     .off = { 0x07139C, 0x071157, 0x07113B, 0x000E91, 0x00CB62, 0x00EFFB, 0x014044,
         0x01419E, 0x014193, 0x014029, 0x075F74, 0x076099, 0x0F2600, 0x000F8B,
@@ -32,14 +32,14 @@ static const GbjKnownRow rom_gbjoin_known1[ROM_GBJOIN_KNOWN_PER_GEN] = {
 
 static const GbjKnownRow rom_gbjoin_known2[ROM_GBJOIN_KNOWN_PER_GEN] = {
   { /* Gold */
-    .hash = 0xB60AD0FB, .size = 0x200000, .mix = 0x71432C0C,
+    .hash = 0xB60AD0FB, .size = 0x200000, .mix = 0x5BCA48ED,
     .n = { 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0 },
     .off = { 0x092382, 0x091F52, 0x091F45, 0x008010, 0x00805B, 0x00B651, 0x00B672,
         0x002CC6, 0x002CE5, 0x002DFA, 0x001F99, 0x0018FE, 0x0018D1, 0x000000,
         0x000000, 0x000000 },
   },
   { /* Crystal */
-    .hash = 0xA6A48B42, .size = 0x200000, .mix = 0x6474B72A,
+    .hash = 0xA6A48B42, .size = 0x200000, .mix = 0xD6E4BDFE,
     .n = { 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0 },
     .off = { 0x1CA8C3, 0x091FFF, 0x091FF2, 0x04C011, 0x04C04B, 0x00B1EE, 0x00B216,
         0x002BED, 0x002C0C, 0x002D27, 0x00214B, 0x001A61, 0x001A34, 0x000000,
