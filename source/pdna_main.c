@@ -2120,7 +2120,7 @@ void app_note_boot_checksums(void) {
  * the partial wording, BEFORE it stages or writes anything. Cleared only by a full re-read of the card image. */
 bool app_partial_refuse(void) {
   if (!imgf_partial(&g_img)) return false;
-  log_line("commit refused: the image holds a PARTIAL step (TORN) - exit without saving");
+  log_line("commit refused: the image holds part of a step (TORN or HALF) - exit without saving");
   snd_error();
   msg_wait("PARTIAL IMAGE", UI_WARN, PDNA_PART_L1, PDNA_HALF_L2);
   return true;
@@ -11786,13 +11786,22 @@ uint8_t __attribute__((section(".sbss.b559"))) g_second_flags;   /* B559: see pd
 bool app_history_failed(void) { if (s_hist_told || !app_can_edit() || !jrnapp_start_failed(&g_rec)) return false; s_hist_told = true; return true; }
 
 int app_undo_redo(int dir, char name[25]) {
-  int rc, st = jrnapp_state(&g_rec);
+  int rc, st = jrnapp_state(&g_rec), tries = 0;
+  bool half = false;
   const bool gb = pdna_gen12_resident();          /* #234 s4: a Game Boy session has no g_pc loan to protect (its arena IS the mount) */
   name[0] = 0;
   if (st != JA_OK && st != JA_GAP) return AUR_OFF;
   if (!gb && g_item_held) return AUR_ITEM;      /* T4: a taken item is only in g_item_clip; a step would double or lose it */
   if (!gb && (app_arena_held() || imgf_arena_ok(&g_img) == false)) return AUR_ARENA;   /* T5: g_pc is a loan / ahead of the image */
   rc = jrnapp_step_pair(dir, name);              /* #303: a swap's two halves are one chord press */
+  /* B575: 4 or more drops in one chain are taken in groups, and "Swap (half)" says this group rests INSIDE the chain (a monster in no
+   * slot): go on to its end in the same press. A refused press moves nothing, so it is tried again; still refused = the half is latched below. */
+  while (rc == JRN_OK && !half && strcmp(name, "Swap (half)") == 0) {
+    const int r2 = jrnapp_step_pair(dir, name);
+    if (r2 == JRN_OK || r2 == JRN_E_TORN) { rc = r2; continue; }
+    if (++tries >= 2) half = true;
+    strcpy(name, "Swap (half)");
+  }
   if (rc == JRN_E_TORN || (rc == JRN_OK && strcmp(name, "partial step") == 0)) {
     /* z9 / D10 ruling 9: the engine reports a chain whose rollback failed as JRN_OK + the name "partial step" (#303's contract).
      * The image holds PART of a step: re-derive every copy, stage it, LATCH it (no commit may write it), and say so --
@@ -11804,7 +11813,7 @@ int app_undo_redo(int dir, char name[25]) {
     jrnapp_log_events(&g_rec);
     return AUR_PARTIAL;
   }
-  if (rc == JRN_OK && strcmp(name, "half a swap") == 0) {
+  if (half || (rc == JRN_OK && strcmp(name, "half a swap") == 0)) {
     /* #315: a swap pair whose second half was refused AND whose rollback failed: the image sits on a CONSISTENT half state (one
      * whole step applied, the other not): saved, a monster would be gone or doubled. B575: latched like a TORN (no commit may
      * write it), and never the success path (snd_ok + "Undid: ..."): the caller warns. */

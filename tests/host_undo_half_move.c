@@ -722,8 +722,8 @@ static void refused(const char* what, int known, bool moved) {
 /* ---- B574 re-check finding 1: a failed card read never leaves half a move staged. The History screen's jump (down and up) and the load's re-apply are run
  * across a swap, across a Take + Give and across a longer chain (two moves and an edit), with a read fault at every k. One failed read: the image rests on a
  * whole point, always. Reads that stay dead: every point that stays inside a move shows the HALF A MOVE notice, and no whole point shows it. */
-enum { HM_SWAP = 0, HM_ITEM, HM_CHAIN, HM_N };
-enum { HM_DOWN = 0, HM_UP, HM_LOAD, HM_PRESS };   /* PRESS = one undo press of the box chord (B575) */
+enum { HM_SWAP = 0, HM_ITEM, HM_CHAIN, HM_DROPS, HM_N };   /* DROPS = one chained swap of 4 drops: more than one group of the undo key (B575) */
+enum { HM_DOWN = 0, HM_UP, HM_LOAD, HM_PRESS, HM_REDO, HM_OPS };   /* PRESS / REDO = one undo / redo press of the box chord (B575) */
 static Image whole[8];
 static int nwhole;
 static uint32_t hm_from, hm_to;
@@ -738,6 +738,14 @@ static void save_now(void);
 static void mark_whole(void) { snap(&whole[nwhole++]); }
 static void hm_build(int what_i, int known) {
   item_seed(13, 0, known); nwhole = 0;
+  if (what_i == HM_DROPS) {
+    const int a = SW_A - 3;   /* four mons in a row: each drop puts the held one on the next, the last goes to the first cell */
+    for (int i = 0; i < 4; i++) sw_step("Setup", a + i, 3 + i, -1);
+    save_now(); hm_from = jrnapp_cursor(); mark_whole();
+    sw_step("Swap", a + 1, 3, a); sw_step("Swap", a + 2, 4, -1); sw_step("Swap", a + 3, 5, -1); sw_step("Box move", a, 6, -1);
+    mark_whole(); hm_to = jrnapp_cursor(); (void)jrnapp_flush();
+    return;
+  }
   sw_step("Setup", SW_A, 3, -1); sw_step("Setup", SW_A + 1, 7, -1); edit(); save_now(); hm_from = jrnapp_cursor(); mark_whole();
   if (what_i == HM_CHAIN) { edit(); mark_whole(); }
   if (what_i != HM_ITEM) { sw_step("Swap", SW_A + 1, 3, SW_A); sw_step("Box move", SW_A, 7, -1); mark_whole(); }
@@ -748,21 +756,29 @@ static void hm_build(int what_i, int known) {
 }
 static int hm_at(void) { for (int i = 0; i < nwhole; i++) if (same(&whole[i])) return i; return -1; }
 static void half_sweep(int what_i, int op, int dead, int known) {
-  static const char* const names[HM_N] = { "swap", "Take + Give", "a longer chain" };
-  static const char* const ops[4] = { "jump down", "jump up", "load re-apply", "undo press" };
+  static const char* const names[HM_N] = { "swap", "Take + Give", "a longer chain", "a swap of 4 drops" };
+  static const char* const ops[HM_OPS] = { "jump down", "jump up", "load re-apply", "undo press", "redo press" };
   char what[96]; long k; int hit_n = 0, half_n = 0, bad_half = 0, unsaid = 0, open_half = 0, shut_whole = 0, false_said = 0, first = -1;
   snprintf(what, sizeof what, "half move: %s over %s, %s", ops[op], names[what_i], dead ? "reads dead" : "one read");
   for (k = 0; k < 1500; k++) {
     char nm[25] = "", stop[25] = ""; int moved = 0, rc; uint32_t av = 0, n = 0;
     hm_build(what_i, known);
     if (op == HM_UP) { OK(app_history_jump(hm_from, nm, &moved) == AUR_DONE, "the jump down before"); reread(); }
+    if (op == HM_REDO) { char t[26] = ""; bool full = false; (void)box_chord_action(CHORD_UNDO, t, &full); reread(); OK(hm_at() == 0, "the undo press before: '%s'", t); }
     if (op == HM_LOAD) { reopen(); n = jrnapp_offer(&av, stop); OK(n != 0, "nothing offered"); }
     said = ""; box1[0] = box2[0] = 0; answer = 1;
     const unsigned long f0 = rd_read_fails;
     long* at = dead ? &rd_fail_reads_after : &rd_fail_read_at;
     *at = k;
     if (op == HM_LOAD) { app_journal_offer(n, av, stop); rc = -1; }
-    else if (op == HM_PRESS) { char toast[26] = ""; bool full = false; (void)box_chord_action(CHORD_UNDO, toast, &full); rc = -1; }
+    else if (op >= HM_PRESS) {
+      char toast[26] = ""; bool full = false; (void)box_chord_action(op == HM_REDO ? CHORD_REDO : CHORD_UNDO, toast, &full); rc = -1;
+      if (rd_read_fails == f0) {   /* a healthy card: one press takes the whole move */
+        reread();
+        OK(hm_at() == (op == HM_REDO ? nwhole - 1 : 0), "healthy press rests at %d: '%s'", hm_at(), toast);
+        if (what_i == HM_DROPS) OK(!strcmp(toast, op == HM_REDO ? "Redid: Swap" : "Undid: Swap"), "healthy press says '%s'", toast);
+      }
+    }
     else rc = app_history_jump(op == HM_UP ? hm_to : hm_from, nm, &moved);
     *at = -1; reread();
     const bool hit = rd_read_fails != f0;
@@ -770,7 +786,7 @@ static void half_sweep(int what_i, int op, int dead, int known) {
     const bool told = !strcmp(said, "HALF A MOVE");
     const bool half = hm_at() < 0;
     if (hit) hit_n++;
-    if (half) { half_n++; if (first < 0) first = (int)k; if (!dead && op != HM_PRESS) bad_half++; else if (!told) unsaid++; if (!imgf_partial(&g_img)) open_half++; }
+    if (half) { half_n++; if (first < 0) first = (int)k; if (!dead && op < HM_PRESS) bad_half++; else if (!told) unsaid++; if (!imgf_partial(&g_img)) open_half++; }
     else { if (told) false_said++; if (imgf_partial(&g_img)) shut_whole++; }   /* B575: half = no save may write it; whole = saving stays open */
     if (told) OK(!strcmp(box1, "Do NOT save: half a move.") && !strcmp(box2, "Close unsaved: card is kept."), "read %ld: the notice says '%s' / '%s'", k, box1, box2);
     jrnapp_close(&g_rec);
@@ -784,7 +800,7 @@ static void half_sweep(int what_i, int op, int dead, int known) {
   OK(k < 1500 && hit_n >= 3 && (!dead || half_n >= 1), "the sweep: %d faults, %d half", hit_n, half_n);
 }
 static void half_rows(int known) {
-  for (int w = 0; w < HM_N; w++) for (int op = 0; op < 4; op++) for (int dead = 0; dead < 2; dead++) if (op != HM_PRESS || w != HM_CHAIN) half_sweep(w, op, dead, known);
+  for (int w = 0; w < HM_N; w++) for (int op = 0; op < HM_OPS; op++) for (int dead = 0; dead < 2; dead++) if (op < HM_PRESS || (w != HM_CHAIN && (op == HM_PRESS || w == HM_DROPS))) half_sweep(w, op, dead, known);
 }
 
 /* B570: what the redo chord says, and what a load with much on the card costs. */
