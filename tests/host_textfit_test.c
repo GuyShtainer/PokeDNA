@@ -1462,6 +1462,16 @@ int main(void) {
     chkv("#407 PDNA_JRN_CROSSED_L1_FMT composed with a 10-glyph W step name wraps to <= 2 lines (app_confirm's own cap)", wrap_lines(b, 184), 2);
     snprintf(b, sizeof b, PDNA_JRN_CROSSED_L1_FMT, "Bank move");
     chkv("#407 ... and with 'Bank move'", wrap_lines(b, 184), 2); }
+  { char b[128];   /* B570-D: the held-back texts at their widest (4-digit counts; %.10s of the widest glyph). l1[96] / l2[48] are app_journal_offer's buffers. */
+    snprintf(b, sizeof b, PDNA_JRN_HELD_Q_FMT, 9999ul, "s", 9999ul);
+    chkv("B570-D PDNA_JRN_HELD_Q_FMT wraps to <= 2 lines", wrap_lines(b, 184), 2);
+    chkv("B570-D PDNA_JRN_HELD_Q_FMT fits l1[96]", (int)strlen(b), 95);
+    snprintf(b, sizeof b, PDNA_JRN_HELD_X_FMT, "WWWWWWWWWWWWWWWW");
+    chkv("B570-D PDNA_JRN_HELD_X_FMT wraps to <= 2 lines", wrap_lines(b, 184), 2);
+    chkv("B570-D PDNA_JRN_HELD_X_FMT fits l1[96]", (int)strlen(b), 95);
+    snprintf(b, sizeof b, PDNA_JRN_HELD_L2_FMT, 9999ul);
+    PF(b, 28, 184);   /* msg_wait line 2: one line */
+    chkv("B570-D PDNA_JRN_HELD_L2_FMT fits l2[48]", (int)strlen(b), 47); }
   PF(PDNA_XFER_REC_TITLE,    28, 184);
   PF(PDNA_XFER_REC_L1,       28, 184);
   PF(PDNA_XFER_REC_L2,       28, 184);

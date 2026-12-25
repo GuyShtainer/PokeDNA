@@ -264,6 +264,7 @@ static int ref_reapply(void) {
   int rc, n = 0, retried = 0;
   rc = jrn_redo_info(&s_j, &av, &total, 0);
   if (rc < 0) return rc;
+  const int alone = av == total;
   if (ja_cut_tail(av, total, &cut) != 0) return JRN_E_IO;
   av -= cut;
   for (i = 0; i < av; i++) {
@@ -273,7 +274,7 @@ static int ref_reapply(void) {
     if (rc != JRN_OK) break;
     n++;
   }
-  if (cut && (uint32_t)n == av) jrnapp_decline();
+  if (cut && alone && (uint32_t)n == av) jrnapp_decline();
   return (n == 0 && rc < 0) ? rc : n;
 }
 
