@@ -1809,11 +1809,7 @@ static uint16_t gbmap2_total_maps(const RomGbMap2* g) {
     uint32_t gap = 0xFFFFFFFFu;
     for (uint16_t j = 0; j < n; j++)
       if (ptr[j] > ptr[i] && (uint32_t)(ptr[j] - ptr[i]) / 9u < gap) gap = (uint32_t)(ptr[j] - ptr[i]) / 9u;
-    if (gap != 0xFFFFFFFFu) { total += gap; continue; }
-    GbMap2Map m;
-    uint32_t c = 0;
-    while (c < 200u && rgm2_map(g, (uint8_t)(i + 1), (uint8_t)(c + 1), &m)) c++;
-    total += c;
+    total += (gap != 0xFFFFFFFFu) ? gap : rgm2_group_maps(g, (uint8_t)(i + 1));
   }
   return (uint16_t)(total > 0xFFFFu ? 0xFFFFu : total);
 }

@@ -23,23 +23,24 @@ typedef struct {
 /* `made` (may be NULL; it must lie outside `scratch`) receives the places the scan found as a row: n and off only, of
  * Gen 2's weak patterns only the picked hits (gbj2_pick). All zero when the open fails, when the hits do not fit a row or
  * when Gen 2's pick finds no single one. */
+struct GbjFileSum;
 bool gbj1_open(RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
-               uint8_t* scratch, uint32_t scratch_len, GbjKnownRow* made);
+               uint8_t* scratch, uint32_t scratch_len, GbjKnownRow* made, struct GbjFileSum* sum);
 bool gbj2_open(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
-               uint8_t* scratch, uint32_t scratch_len, GbjKnownRow* made);
+               uint8_t* scratch, uint32_t scratch_len, GbjKnownRow* made, struct GbjFileSum* sum);
 
 /* Gold/Crystal: reduce the weak colour pair (jobs env1 / env2) and the group-table bank anchor of a filled Gen-2 job table
  * to what the decides pick. False when that is not exactly one of each, or a read fails. */
 bool gbj2_pick(GbShapeJob* jobs, GbReadFn read, void* ctx);
 
 /* What one pass over the whole file gives. */
-typedef struct {
+typedef struct GbjFileSum {
   uint32_t a, b;          /* the running word total, and the order-dependent total (a row's `mix`) */
   bool done, sum_ok;      /* the whole file was read; the header's 16-bit sum holds */
 } GbjFileSum;
 
 /* Reads the whole file in chunks and fills *out: done, the two totals over the file's little-endian 32-bit words (the last
- * one zero-padded; a += word, b = rotl32(b, 5) + a, both modulo 2^32) and sum_ok, whether the sum of every byte but 0x14E
+ * one zero-padded; a += word, b = (rotl32(b, 5) + a) * 5, both modulo 2^32) and sum_ok, whether the sum of every byte but 0x14E
  * and 0x14F equals their big-endian word (16 bits). Returns done && sum_ok. A failed read, or a buffer with not even one
  * aligned 512-byte chunk, leaves *out all zero. size > 0x14F, scratch_len >= 2048. Reads through the guard q (a direct
  * call, so the stack walk needs nothing declared here). The one definition of the totals: the app and tools/gen_gbknown.c
@@ -75,8 +76,10 @@ bool gbj2_open_known(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn re
  * outputs get the reader given now. The caller still opens the ROM and checks its title before every call.
  */
 typedef struct { uint32_t size, hash; uint8_t fused, ok; } GbVisitKey;
-typedef struct { GbVisitKey key; RomGbMap1 g; RomGbMap1X x; RomGbTown t; } Gbj1Visit;
-typedef struct { GbVisitKey key; RomGbMap2 g; RomGbMap2Colour c; RomGbTown t; } Gbj2Visit;
+typedef struct { RomGbMap1 g; RomGbMap1X x; RomGbTown t; } Gbj1Found;
+typedef struct { RomGbMap2 g; RomGbMap2Colour c; RomGbTown t; } Gbj2Found;
+typedef struct { GbVisitKey key; Gbj1Found f; } Gbj1Visit;
+typedef struct { GbVisitKey key; Gbj2Found f; } Gbj2Visit;
 
 /* gbj1_open / gbj2_open through the cache. g is required; x, c and t may be NULL when the caller has no use for them
  * (they are still located and kept). A fill tries the built-in places first, then scans. The scratch is used only for a

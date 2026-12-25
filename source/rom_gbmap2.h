@@ -102,6 +102,9 @@ bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
 
 /* Resolve group/number's Map + MapAttributes + connections. false on any
  * bounds/structural failure (fails closed). */
+/* How many maps a group holds: to the next group's list, or for the last group as many plausible maps as follow. */
+uint32_t rgm2_group_maps(const RomGbMap2* g, uint8_t group);
+
 bool rgm2_map(const RomGbMap2* g, uint8_t group, uint8_t number, GbMap2Map* out);
 
 /* P472-FX3B: GetMapSceneID. The WRAM scene-variable address of the map (little endian

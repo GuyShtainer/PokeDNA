@@ -30,7 +30,7 @@ static GbjKnownRow rom_gbjoin_known1[ROM_GBJOIN_KNOWN_PER_GEN], rom_gbjoin_known
 #define ROMS PDNA_ROMS "/gb"
 #define NROMS 4
 #define EXTRA 0x20000u   /* what a fill may read besides the whole-file passes */
-#define RULES_PIN 0xA1031F62u   /* FNV of the four built-in rows and the job counts, at GBPL_VERSION */
+#define RULES_PIN 0x43F25BF9u   /* FNV of the four built-in rows and the job counts, at GBPL_VERSION */
 
 static const char* const kNames[NROMS] = { "Red.gb", "Yellow.gb", "Gold.gbc", "Crystal.gbc" };
 static int g_fail = 0, g_check = 0;
@@ -123,14 +123,14 @@ static bool is_the_scan(const uint8_t* d, uint32_t size) {
   Rom r = { d, size, 0, 0 };
   if (gen_of_size(size) == 1) {
     static RomGbMap1 g; static RomGbMap1X x; static RomGbTown t;
-    if (!gbj1_open(&g, &x, &t, rd, &r, size, s_scratch, sizeof s_scratch, NULL)) return false;
-    unbind1(&g, &x, &t);
-    return s_v1.key.ok && !memcmp(&g, &s_v1.g, sizeof g) && !memcmp(&x, &s_v1.x, sizeof x) && !memcmp(&t, &s_v1.t, sizeof t);
+    if (!gbj1_open(&g, &x, &t, rd, &r, size, s_scratch, sizeof s_scratch, NULL, NULL)) return false;
+    { g.read = 0; g.ctx = 0; x.read = 0; x.ctx = 0; t.read = 0; t.ctx = 0; }
+    return s_v1.key.ok && !memcmp(&g, &s_v1.f.g, sizeof g) && !memcmp(&x, &s_v1.f.x, sizeof x) && !memcmp(&t, &s_v1.f.t, sizeof t);
   }
   static RomGbMap2 g; static RomGbMap2Colour c; static RomGbTown t;
-  if (!gbj2_open(&g, &c, &t, rd, &r, size, s_scratch, sizeof s_scratch, NULL)) return false;
-  unbind2(&g, &t);
-  return s_v2.key.ok && !memcmp(&g, &s_v2.g, sizeof g) && !memcmp(&c, &s_v2.c, sizeof c) && !memcmp(&t, &s_v2.t, sizeof t);
+  if (!gbj2_open(&g, &c, &t, rd, &r, size, s_scratch, sizeof s_scratch, NULL, NULL)) return false;
+  { g.read = 0; g.ctx = 0; t.read = 0; t.ctx = 0; }
+  return s_v2.key.ok && !memcmp(&g, &s_v2.f.g, sizeof g) && !memcmp(&c, &s_v2.f.c, sizeof c) && !memcmp(&t, &s_v2.f.t, sizeof t);
 }
 
 static uint64_t whole(const Visit* v) { return v->r.bytes / v->r.size; }   /* whole-file passes' worth of bytes */
@@ -159,7 +159,7 @@ static void reuse(const char* who, const uint8_t* d, uint32_t size) {
   Visit a = visit(d, size, &f, true);
   chk(who, "first visit: searched and kept", a.filled && a.how == GBPL_PUT);
   chk(who, "first visit: the scan's result", is_the_scan(d, size));
-  chk(who, "first visit: search and one whole-file pass", a.r.bytes > 2u * (uint64_t)size - EXTRA && a.r.bytes < 2u * (uint64_t)size + EXTRA);
+  chk(who, "first visit: one read of the file, the totals made in the search", a.r.bytes < (uint64_t)size + EXTRA);
   before = f;
   Visit b = visit(d, size, &f, true);
   chk(who, "second visit: the saved record", b.filled && b.how == GBPL_USED);
@@ -281,10 +281,10 @@ static void not_kept(const char* who, const uint8_t* d, uint32_t size, bool may_
 static void part_missing(const uint8_t* h2, uint32_t size) {
   Rom r = { h2, size, 0, 0 };
   static RomGbMap1 g; static RomGbMap1X x; static RomGbTown t;
-  chk("part", "scan", gbj1_open(&g, &x, &t, rd, &r, size, s_scratch, sizeof s_scratch, NULL));
+  chk("part", "scan", gbj1_open(&g, &x, &t, rd, &r, size, s_scratch, sizeof s_scratch, NULL, NULL));
   uint8_t* d = copy(h2, size);
   d[x.hitem_off] = 0xFFu;
-  chk("part", "the part is lost", gbj1_open(&g, &x, &t, rd, &(Rom){ d, size, 0, 0 }, size, s_scratch, sizeof s_scratch, NULL) && x.ok && !x.hid_ok);
+  chk("part", "the part is lost", gbj1_open(&g, &x, &t, rd, &(Rom){ d, size, 0, 0 }, size, s_scratch, sizeof s_scratch, NULL, NULL) && x.ok && !x.hid_ok);
   not_kept("part", d, size, true);
   free(d);
 }
@@ -303,7 +303,7 @@ static void too_many_hits(const uint8_t* h2, uint32_t size) {
   GbjKnownRow made;
   Rom r = { d, size, 0, 0 };
   static RomGbMap1 g; static RomGbMap1X x; static RomGbTown t;
-  chk("hits", "the scan still opens", gbj1_open(&g, &x, &t, rd, &r, size, s_scratch, sizeof s_scratch, &made));
+  chk("hits", "the scan still opens", gbj1_open(&g, &x, &t, rd, &r, size, s_scratch, sizeof s_scratch, &made, NULL));
   static const GbjKnownRow zero;
   chk("hits", "no row for 17", !memcmp(&made, &zero, sizeof zero));
   not_kept("hits", d, size, true);
@@ -343,40 +343,40 @@ static void row_header_other_content(const uint8_t* red, uint32_t size) {
 /* The compare that lets a row into the file. */
 static void the_proof(const uint8_t* red, uint32_t size) {
   Rom r = { red, size, 0, 0 };
-  static Gbj1Visit v;
-  static Gbj1Found found;
+  const GbjRom io = { rd, &r, size, s_scratch, sizeof s_scratch };
+  static GbjFound v, found;
   GbjKnownRow made;
   memset(&v, 0, sizeof v);
-  chk("proof", "scan", gbj1_open(&v.g, &v.x, &v.t, rd, &r, size, s_scratch, sizeof s_scratch, &made));
-  unbind1(&v.g, &v.x, &v.t);
-  chk("proof", "the made row gives the result", proves1(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
-  v.g.size ^= 1u;
-  chk("proof", "another map result is not proven", !proves1(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
-  v.g.size ^= 1u;
-  v.x.hitem_off ^= 1u;
-  chk("proof", "another extra is not proven", !proves1(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
-  v.x.hitem_off ^= 1u;
-  v.t.rle_off ^= 1u;
-  chk("proof", "another town is not proven", !proves1(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
+  chk("proof", "scan", gbj1_open(&v.one.g, &v.one.x, &v.one.t, rd, &r, size, s_scratch, sizeof s_scratch, &made, NULL));
+  unbind(1u, &v);
+  chk("proof", "the made row gives the result", proves(1u, &made, &v, &found, &io));
+  v.one.g.size ^= 1u;
+  chk("proof", "another map result is not proven", !proves(1u, &made, &v, &found, &io));
+  v.one.g.size ^= 1u;
+  v.one.x.hitem_off ^= 1u;
+  chk("proof", "another extra is not proven", !proves(1u, &made, &v, &found, &io));
+  v.one.x.hitem_off ^= 1u;
+  v.one.t.rle_off ^= 1u;
+  chk("proof", "another town is not proven", !proves(1u, &made, &v, &found, &io));
 }
 
 static void the_proof_gen2(const uint8_t* gold, uint32_t size) {
   Rom r = { gold, size, 0, 0 };
-  static Gbj2Visit v;
-  static Gbj2Found found;
+  const GbjRom io = { rd, &r, size, s_scratch, sizeof s_scratch };
+  static GbjFound v, found;
   GbjKnownRow made;
   memset(&v, 0, sizeof v);
-  chk("proof", "Gold scan", gbj2_open(&v.g, &v.c, &v.t, rd, &r, size, s_scratch, sizeof s_scratch, &made));
-  unbind2(&v.g, &v.t);
-  chk("proof", "Gold: the made row gives the result", proves2(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
-  v.g.size ^= 1u;
-  chk("proof", "Gold: another map result is not proven", !proves2(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
-  v.g.size ^= 1u;
-  ((uint8_t*)&v.c)[0] ^= 1u;
-  chk("proof", "Gold: another colour result is not proven", !proves2(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
-  ((uint8_t*)&v.c)[0] ^= 1u;
-  v.t.rle_off ^= 1u;
-  chk("proof", "Gold: another town is not proven", !proves2(&made, &v, &found, rd, &r, size, s_scratch, sizeof s_scratch));
+  chk("proof", "Gold scan", gbj2_open(&v.two.g, &v.two.c, &v.two.t, rd, &r, size, s_scratch, sizeof s_scratch, &made, NULL));
+  unbind(2u, &v);
+  chk("proof", "Gold: the made row gives the result", proves(2u, &made, &v, &found, &io));
+  v.two.g.size ^= 1u;
+  chk("proof", "Gold: another map result is not proven", !proves(2u, &made, &v, &found, &io));
+  v.two.g.size ^= 1u;
+  ((uint8_t*)&v.two.c)[0] ^= 1u;
+  chk("proof", "Gold: another colour result is not proven", !proves(2u, &made, &v, &found, &io));
+  ((uint8_t*)&v.two.c)[0] ^= 1u;
+  v.two.t.rle_off ^= 1u;
+  chk("proof", "Gold: another town is not proven", !proves(2u, &made, &v, &found, &io));
 }
 
 /* 16: handing out the row costs the search no read; the file's version moves with the rules. */
@@ -387,12 +387,12 @@ static void costs_and_version(uint8_t* const data[NROMS], const uint32_t size[NR
     GbjKnownRow made;
     if (i < 2) {
       static RomGbMap1 g; static RomGbMap1X x; static RomGbTown t;
-      (void)gbj1_open(&g, &x, &t, rd, &a, size[i], s_scratch, sizeof s_scratch, NULL);
-      (void)gbj1_open(&g, &x, &t, rd, &b, size[i], s_scratch, sizeof s_scratch, &made);
+      (void)gbj1_open(&g, &x, &t, rd, &a, size[i], s_scratch, sizeof s_scratch, NULL, NULL);
+      (void)gbj1_open(&g, &x, &t, rd, &b, size[i], s_scratch, sizeof s_scratch, &made, NULL);
     } else {
       static RomGbMap2 g; static RomGbMap2Colour c; static RomGbTown t;
-      (void)gbj2_open(&g, &c, &t, rd, &a, size[i], s_scratch, sizeof s_scratch, NULL);
-      (void)gbj2_open(&g, &c, &t, rd, &b, size[i], s_scratch, sizeof s_scratch, &made);
+      (void)gbj2_open(&g, &c, &t, rd, &a, size[i], s_scratch, sizeof s_scratch, NULL, NULL);
+      (void)gbj2_open(&g, &c, &t, rd, &b, size[i], s_scratch, sizeof s_scratch, &made, NULL);
     }
     printf("  %s: search %u reads, with the row %u\n", kNames[i], (unsigned)a.reads, (unsigned)b.reads);
     chk(kNames[i], "search reads", a.reads <= most[i]);
@@ -430,7 +430,7 @@ int main(void) {
     static RomGbMap1 g; static RomGbMap1X x; static RomGbTown t;
     GbMap1Header pallet;
     memset(&pallet, 0, sizeof pallet);
-    chk("H3", "Pallet Town's blocks", gbj1_open(&g, &x, &t, rd, &r, rn, s_scratch, sizeof s_scratch, NULL) && rgm1_header(&g, 0, &pallet));
+    chk("H3", "Pallet Town's blocks", gbj1_open(&g, &x, &t, rd, &r, rn, s_scratch, sizeof s_scratch, NULL, NULL) && rgm1_header(&g, 0, &pallet));
     h3[pallet.blocks_off] = h2[pallet.blocks_off] == 1u ? 2u : 1u;
     enum { BLOCK = 256 };
     memcpy(h4 + rn - 0x60000u, h2 + rn - 0x40000u, BLOCK);

@@ -122,7 +122,7 @@ static void cmp_joined(Rom* r, uint32_t sl, const char* tag) {
   bool oxa = oa && old_rgm1x_open(&xa, &a, sc, sl);
   bool ota = old_rgt_open(&ta, rd, r, r->n, 1, sc, sl);
   memset(&b, 0x5A, sizeof b); memset(&xb, 0x5A, sizeof xb); memset(&tb, 0x5A, sizeof tb);
-  bool ob = gbj1_open(&b, &xb, &tb, rd, r, r->n, sc, sl, NULL);
+  bool ob = gbj1_open(&b, &xb, &tb, rd, r, r->n, sc, sl, NULL, NULL);
   SAME(M_JOIN1, "joined map1", a, oa, b, ob);
   CHECK(oxa == (xb.ok != 0) && memcmp(&xa, &xb, sizeof xa) == 0, "%s: joined map1x differs (old %d)", tag, (int)oxa);
   CHECK(ota == (tb.gen != 0) && memcmp(&ta, &tb, sizeof ta) == 0, "%s: joined town 1 differs (old %d)", tag, (int)ota);
@@ -132,7 +132,7 @@ static void cmp_joined(Rom* r, uint32_t sl, const char* tag) {
   bool oka = old_rgm2_colour_open(&ka, rd, r, r->n, sc, sl);
   ota = old_rgt_open(&ta, rd, r, r->n, 2, sc, sl);
   memset(&d, 0x5A, sizeof d); memset(&kb, 0x5A, sizeof kb); memset(&tb, 0x5A, sizeof tb);
-  ob = gbj2_open(&d, &kb, &tb, rd, r, r->n, sc, sl, NULL);
+  ob = gbj2_open(&d, &kb, &tb, rd, r, r->n, sc, sl, NULL, NULL);
   SAME(M_JOIN2, "joined map2", c, oa, d, ob);
   CHECK(oka == (kb.ok != 0) && memcmp(&ka, &kb, sizeof ka) == 0, "%s: joined colour differs (old %d)", tag, (int)oka);
   CHECK(ota == (tb.gen != 0) && memcmp(&ta, &tb, sizeof ta) == 0, "%s: joined town 2 differs (old %d)", tag, (int)ota);

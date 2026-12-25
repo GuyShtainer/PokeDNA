@@ -1126,7 +1126,7 @@ rom_gbui_open_loc argsites=11 -> fused_gb_slice_read gb_art_read g1_cardframe_cb
 # gb_shapescan (B568, source/gb_shapescan.c): the one shared locator pass. noinline,
 # so its indirect calls (the GbReadFn and each job's matcher, rule->cb) are its own
 # and every caller's matchers are named here.
-gb_shapescan argsites=2 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb gb_readguard_read cb_banks cb_hdr cb_ts cb_song cb_wild cb_togg cb_set_r cb_set_y cb_split cb_spr_r cb_spr_y cb_cnt_y cb_hid cb_a1 cb_a2 cb_a3 cb_scene cb_spr_copy cb_spr_fn cb_palmap cb_env1 cb_env2 cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
+gb_shapescan argsites=2 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb gb_readguard_read sum_read cb_banks cb_hdr cb_ts cb_song cb_wild cb_togg cb_set_r cb_set_y cb_split cb_spr_r cb_spr_y cb_cnt_y cb_hid cb_a1 cb_a2 cb_a3 cb_scene cb_spr_copy cb_spr_fn cb_palmap cb_env1 cb_env2 cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
 # B568 step 4: the map and town opens read through gb_readguard_read (a failed read stops every later one); it calls the
 # real reader. The *_decide halves and the openers they use see either the guard or the real reader.
 GbReadGuard.read @0 in gb_readguard_read -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read gb_art_read gb_read
@@ -1276,7 +1276,7 @@ RomGbMap1.read @0 in rgm1_header,rgm1_header.part.0,rgm1_tileset,rgm1_block,rgm1
 # field (a RomGbMap2, embedded at GbMap2State offset 0 -- same struct, same field
 # offset 0). Implementations, from every rgm2_open() call site (grepped
 # pdna_gbmap2.c): gbmap2_sd_read (SD/artless build) and fused_gb_slice_read (delta).
-RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info,gbmap2_rd,gbmap2_block_not_walkable -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
+RomGbMap2.read @0 in rgm2_map,rgm2_map.part.0,rgm2_group_maps,rgm2_group_maps.part.0,rgm2_tileset,rgm2_tileset.part.0,gbmap2_load_viewport_blocks,rgm2_block_walkable,rgm2_events,gbmap2_info,gbmap2_rd,gbmap2_block_not_walkable -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
 # P472-M1 part B: the Gen-2 flag readers (rom_gbmap2.c) and the lists' row scanner (gb_maplist2.c) read through the same RomGbMap2.read.
 # P472-B2-A: the seam's tileset reload (gbmap2_load_tileset) and the cross-map writer's ROM reads (rgm2_object_event, rgm2_scene_ptr, reached from gbmap2_xbuild) read through the same RomGbMap2.read.
 # P472-Z1-C: the Gen-2 region view's map<->landmark lookups (g2_group_base, gbrgn2_*) read through it too (merged 2026-12-09).
@@ -1307,7 +1307,6 @@ rgm2_colour_palmap argsites=1 -> gbmap2_rom_read fused_gb_slice_read
 # introducing register-dispatch read() calls beyond the ones the
 # RomGbMap2.read@0 declaration above already covers for rgm2_map's OWN body.
 rgm2_map argsites=1 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
-rgm2_map.part.0 argsites=1 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
 rgm2_colour_roof argsites=1 -> gbmap2_rom_read fused_gb_slice_read gb_readguard_read
 
 Br.rd @0 in br_byte,br_byte.part.0 -> gb_art_read fused_gb_slice_read gb_read

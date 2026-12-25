@@ -68,9 +68,9 @@ static bool c_col(void) { return !c2.ok && !c2.env_ptrs_off; }
 static bool o_t1(Rom* r) { return rgt_open(&tn, rd, r, r->n, 1, g_sc, SCRATCH); }
 static bool o_t2(Rom* r) { return rgt_open(&tn, rd, r, r->n, 2, g_sc, SCRATCH); }
 static bool c_t(void) { return !tn.gen && !tn.bank_base && !tn.ext_off && !tn.lm_off; }
-static bool o_j1(Rom* r) { return gbj1_open(&g1, &x1, &tn, rd, r, r->n, g_sc, SCRATCH, NULL); }
+static bool o_j1(Rom* r) { return gbj1_open(&g1, &x1, &tn, rd, r, r->n, g_sc, SCRATCH, NULL, NULL); }
 static bool c_j1(void) { return c_map1() && c_map1x() && c_t(); }
-static bool o_j2(Rom* r) { return gbj2_open(&g2, &c2, &tn, rd, r, r->n, g_sc, SCRATCH, NULL); }
+static bool o_j2(Rom* r) { return gbj2_open(&g2, &c2, &tn, rd, r, r->n, g_sc, SCRATCH, NULL, NULL); }
 static bool c_j2(void) { return c_map2() && c_col() && c_t(); }
 
 typedef struct { const char* name; int gen; Open open; Clean clean; } Case;
@@ -97,8 +97,8 @@ static bool readers_are(int gen, GbReadFn read, const Rom* r) {
   return gen == 1 ? g1.read == read && g1.ctx == r && x1.read == read && x1.ctx == r : g2.read == read && g2.ctx == r;
 }
 static bool kept_no_reader(int gen) {
-  return gen == 1 ? !v1.g.read && !v1.g.ctx && !v1.x.read && !v1.x.ctx && !v1.t.read && !v1.t.ctx
-                  : !v2.g.read && !v2.g.ctx && !v2.t.read && !v2.t.ctx;
+  return gen == 1 ? !v1.f.g.read && !v1.f.g.ctx && !v1.f.x.read && !v1.f.x.ctx && !v1.f.t.read && !v1.f.t.ctx
+                  : !v2.f.g.read && !v2.f.g.ctx && !v2.f.t.read && !v2.f.t.ctx;
 }
 
 static void visit_cases(int gen, const char* name, Rom* a, const char* other) {

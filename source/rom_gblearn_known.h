@@ -15,13 +15,13 @@
 
 static const RomGbLearnKnownRow rom_gblearn_known[ROM_GBLEARN_KNOWN_COUNT] = {
   { /* Red */
-    .hash = 0x197091B5, .size = 0x100000, .off = 0x03B05C, .mix = 0x0CD15B8A, .bank = 0x0E },
+    .hash = 0x197091B5, .size = 0x100000, .off = 0x03B05C, .mix = 0xEA520AE3, .bank = 0x0E },
   { /* Yellow */
-    .hash = 0xA5B529B9, .size = 0x100000, .off = 0x03B1E5, .mix = 0xE3597701, .bank = 0x0E },
+    .hash = 0xA5B529B9, .size = 0x100000, .off = 0x03B1E5, .mix = 0x9783C5EC, .bank = 0x0E },
   { /* Gold */
-    .hash = 0xB60AD0FB, .size = 0x200000, .off = 0x0427BD, .mix = 0x5BCA48ED, .bank = 0x10 },
+    .hash = 0xB60AD0FB, .size = 0x200000, .off = 0x0427BD, .mix = 0x9A889DAB, .bank = 0x10 },
   { /* Crystal */
-    .hash = 0xA6A48B42, .size = 0x200000, .off = 0x0425B1, .mix = 0xD6E4BDFE, .bank = 0x10 },
+    .hash = 0xA6A48B42, .size = 0x200000, .off = 0x0425B1, .mix = 0x65A992F6, .bank = 0x10 },
 };
 
 #endif /* ROM_GBLEARN_KNOWN_INCLUDED */

@@ -45,6 +45,7 @@
 #undef rom_gbjoin_known1
 #undef rom_gbjoin_known2
 static GbjKnownRow rom_gbjoin_known1[ROM_GBJOIN_KNOWN_PER_GEN], rom_gbjoin_known2[ROM_GBJOIN_KNOWN_PER_GEN];
+#define GBJ_OPEN_KNOWN
 #include "rom_gbjoin.c"
 
 #define ROMS PDNA_ROMS "/gb"
@@ -224,12 +225,12 @@ static void open_maps(int how, int gen, MRom* r, Maps* m) {
   r->reads = r->sum_reads = 0;
   if (gen == 1) {
     memset(&v1, 0, sizeof v1);
-    m->ok = how == 0 ? gbj1_open(&m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch, NULL)
+    m->ok = how == 0 ? gbj1_open(&m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch, NULL, NULL)
           : how == 1 ? gbj1_open_known(&m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch)
                      : gbj1_visit_open(&v1, false, &m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch);
   } else {
     memset(&v2, 0, sizeof v2);
-    m->ok = how == 0 ? gbj2_open(&m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch, NULL)
+    m->ok = how == 0 ? gbj2_open(&m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch, NULL, NULL)
           : how == 1 ? gbj2_open_known(&m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch)
                      : gbj2_visit_open(&v2, false, &m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch);
   }
@@ -244,7 +245,7 @@ static GbjKnownRow* row_of(int i) { return gen_of(i) == 1 ? &rom_gbjoin_known1[i
 
 /* Both totals, written apart from the module's: the byte sum without 0x14E/0x14F (not truncated), and, over little-endian
  * words built byte by byte (the last one zero-padded), a running total of the words and a second one that is rotated left by
- * 5 before each addition of the first. `rot` 0 gives the plain form, kept to show what it misses. */
+ * 5 before each addition of the first and multiplied by 5 after it. `rot` 0 gives the plain form, kept to show what it misses. */
 static uint32_t sum_of(const uint8_t* d, uint32_t size) {
   uint32_t t = 0;
   for (uint32_t i = 0; i < size; i++)
@@ -258,12 +259,35 @@ static uint32_t total_of(const uint8_t* d, uint32_t size, int rot) {
     uint32_t v = 0;
     for (uint32_t k = 0; k < 4u && i + k < size; k++) v |= (uint32_t)d[i + k] << (8u * k);
     a += v;
-    b = (rot ? (b << 5) | (b >> 27) : b) + a;
+    b = rot ? (((b << 5) | (b >> 27)) + a) * 5u : b + a;
   }
   return b;
 }
 
 static uint32_t mix_of(const uint8_t* d, uint32_t size) { return total_of(d, size, 1); }
+
+static uint32_t word_at(const uint8_t* d, uint32_t i) {
+  return (uint32_t)d[i] | ((uint32_t)d[i + 1u] << 8) | ((uint32_t)d[i + 2u] << 16) | ((uint32_t)d[i + 3u] << 24);
+}
+
+/* How many swaps of the top bytes of two words 128 bytes apart leave both running totals as they were (the rotate comes round
+ * after 32 words: without the factor about one swap in 300 does). Only the 33 words from the first to the second are run. */
+static uint32_t near_swaps_kept(const uint8_t* d, uint32_t size) {
+  uint32_t a = 0, b = 0, kept = 0;
+  for (uint32_t i = 0; i + 132u <= size; i += 4u) {
+    if (d[i + 3u] != d[i + 131u]) {
+      uint32_t a1 = a, b1 = b, a2 = a, b2 = b;
+      for (uint32_t k = 0; k <= 128u; k += 4u) {
+        const uint32_t v = word_at(d, i + k), other = k == 0u ? d[i + 131u] : k == 128u ? d[i + 3u] : v >> 24;
+        a1 += v; b1 = (((b1 << 5) | (b1 >> 27)) + a1) * 5u;
+        a2 += (v & 0xFFFFFFu) | (other << 24); b2 = (((b2 << 5) | (b2 >> 27)) + a2) * 5u;
+      }
+      kept += a1 == a2 && b1 == b2;
+    }
+    a += word_at(d, i); b = (((b << 5) | (b >> 27)) + a) * 5u;
+  }
+  return kept;
+}
 
 /* The joined job table of a generation, in rom_gbjoin.c's order. */
 static uint32_t job_table(int gen, GbShapeJob* jobs) {
@@ -606,6 +630,7 @@ static void maps_tests(const uint8_t* const data[NROMS], const uint32_t size[NRO
   map_second_copy(data[0], size[0], RGT_JOBS + RGM1X_JOBS, 14u, "a second map-bank loader");
   map_swapped_blocks(0, data[0], size[0]);
   map_swapped_blocks(2, data[2], size[2]);
+  for (int i = 0; i < NROMS; i++) chk(kNames[i], "sum: no top-byte swap 128 bytes apart is missed", near_swaps_kept(data[i], size[i]) == 0u);
   for (int i = 0; i < NROMS; i += 2) {
     map_swapped_top_bytes(i, data[i], size[i], 1024u);
     map_swapped_top_bytes(i, data[i], size[i], 4096u);

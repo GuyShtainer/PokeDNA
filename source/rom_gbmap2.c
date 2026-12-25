@@ -298,7 +298,7 @@ bool rgm2_open(RomGbMap2* g, GbReadFn read, void* ctx, uint32_t size,
  * boundary, so it is walked sequentially until a record fails the same
  * plausibility test rgm2_map() itself applies below (capped at 200, well
  * past the largest retail group). */
-static uint32_t group_map_count(const RomGbMap2* g, uint8_t group) {
+uint32_t rgm2_group_maps(const RomGbMap2* g, uint8_t group) {
   if (group < 1 || group > g->n_groups) return 0;
   uint16_t this_ptr;
   {
@@ -352,7 +352,7 @@ bool rgm2_map(const RomGbMap2* g, uint8_t group, uint8_t number, GbMap2Map* out)
   uint32_t group_base = fileoff(g->groups_bank, group_ptr);
 
   if (number < 1) return false;
-  if ((uint32_t)number > group_map_count(g, group)) return false;   /* review-opus (a) */
+  if ((uint32_t)number > rgm2_group_maps(g, group)) return false;   /* review-opus (a) */
   uint32_t map_off = group_base + (uint32_t)(number - 1) * 9u;
   uint8_t rec[9];
   if (!rdg(g, map_off, rec, sizeof rec)) return false;
