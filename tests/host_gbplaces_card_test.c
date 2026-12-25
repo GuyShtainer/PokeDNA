@@ -9,11 +9,15 @@
  *   neighbours: a clean or torn power cut harms no other file (a torn sector with a garbage tail can: a known limit of
  *       any FatFs write, not a row); left-over .tmp/.wip files are never healed into a wrong file.
  *   full card: "saved" or "not saved" tells the truth, the ROM reads, the neighbours are whole.
+ *   learn: the level-up table's open (pdna_gblearn.c) writing onto a file that holds a map row, the card stopping or
+ *       refusing at every sector: the ROM file is closed for the write and reads again after it; old or new, never a mix.
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
  *      tests/host_gbplaces_card_test.c source/pdna_gbplaces.c source/rom_gbplaces.c source/savefile.c source/fuse_write.c source/fuse_core.c \
  *      source/rom_map.c source/pdna_romver.c source/icon_store.c source/rom_fil_read.c source/art_icons_cache.c source/fastseek.c \
- *      source/rom_mon.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c tests/hostfat/xcheck.c -o /tmp/hgbplc && /tmp/hgbplc
+ *      source/rom_mon.c source/pdna_gblearn.c source/rom_gblearn.c source/rom_gblearn_known.c source/rom_gblearn_places.c \
+ *      source/rom_gbjoin.c source/gb_shapescan.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/gb_edit.c \
+ *      source/data_tables.c source/gb_session.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c tests/hostfat/xcheck.c -o /tmp/hgbplc && /tmp/hgbplc
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -22,7 +26,10 @@
 
 #include "ff.h"
 #include "log.h"
+#include "pdna_gblearn.h"
 #include "pdna_gbplaces.h"
+#include "rom_gblearn_places.h"
+#include "gbsynth.h"
 #include "ramdisk.h"
 #include "savefile.h"
 #include "xcheck.h"
@@ -47,7 +54,9 @@ void app_arena_release(void) {}
 bool app_arena_held(void) { return true; }
 
 static bool g_can_edit = true;
-bool app_can_edit(void) { return g_can_edit; }
+static FIL s_fil;                 /* the open ROM of the learn rows */
+static int g_rom_open_at_ask;     /* was it open at the last ask (the last one comes right before a write) */
+bool app_can_edit(void) { g_rom_open_at_ask = s_fil.obj.fs != NULL; return g_can_edit; }
 
 /* the "places:" lines, and only those */
 static int g_lines;
@@ -256,6 +265,101 @@ static void card_stops(int fi, int replace) {
   chk(who, "no second try, one re-mount at most", again == 0);
 }
 
+/* ---- the level-up table's own write ---- */
+static uint8_t s_syn[GBSYNTH_SIZE], s_scr_learn[2048] __attribute__((aligned(4)));
+
+static bool fil_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  UINT br = 0;
+  return f_lseek((FIL*)ctx, off) == FR_OK && f_read((FIL*)ctx, dst, len, &br) == FR_OK && br == len;
+}
+
+static bool syn_reads(void) {
+  uint8_t t[64];
+  return fil_read(&s_fil, GBSYNTH_TABLE, t, sizeof t) && !memcmp(t, s_syn + GBSYNTH_TABLE, sizeof t);
+}
+
+/* `how`: 0 = the card stops and stays stopped, 1 = one refused write */
+static void learn_stops(int fi, int how) {
+  static unsigned char sav[32768], scr[32769];
+  static GbPlaces old, want;
+  char who[64];
+  snprintf(who, sizeof who, "%s learn onto a map row, %s", fx_name[fi], how ? "one refused write" : "card stops");
+  chk(who, "a volume", fx_fresh(fi));
+  sf_set_volume(&fx_fs);
+  gbsynth_make(s_syn);
+  chk(who, "a ROM file", fx_wr("/syn.gb", s_syn, sizeof s_syn));
+  for (unsigned i = 0; i < sizeof sav; i++) sav[i] = (unsigned char)(i * 7u + (i >> 8));
+  chk(who, "a save file", fx_wr("/Red.sav", sav, sizeof sav));
+  GblPass pass;
+  memset(&pass, 0, sizeof pass);
+  chk(who, "open", f_open(&s_fil, "/syn.gb", FA_READ) == FR_OK);
+  chk(who, "totals", gbl_pass(&pass, fil_read, &s_fil, GBSYNTH_SIZE, s_scr_learn, sizeof s_scr_learn));
+  GbPlacesRec r;
+  memset(&r, 0, sizeof r);
+  r.row.hash = gbsynth_hash(s_syn); r.row.size = GBSYNTH_SIZE; r.row.mix = pass.s.b; r.a = pass.s.a;
+  r.row.n[0] = 1u; r.row.off[0] = 0x1234u;   /* a map row; a learn put must keep it */
+  memset(&old, 0, sizeof old); gbpl_put(&old, 1u, &r);
+  want = old;
+  GbPlacesRec l = r;
+  memset(&l.row.n, 0, sizeof l.row.n); memset(&l.row.off, 0, sizeof l.row.off);
+  gbpl_learn_set(&l, GBSYNTH_TABLE, GBSYNTH_BANK);
+  gbpl_put(&want, 1u, &l);
+  chk(who, "the new file holds both halves", want.count == 1u && gbpl_has_row(&want.rec[0]) && want.rec[0].row.off[0] == 0x1234u &&
+      want.rec[0].learn[4] == GBSYNTH_BANK);
+  gbplaces_session_reset(); sf_remount_session_reset();
+  gbplaces_done(1u, &old, GBPL_PUT);
+  f_close(&s_fil);
+  fx_remount();
+  rd_snapshot();
+
+  const GblRom rom = { fil_read, &s_fil, &s_fil, "/syn.gb" };
+  RomGbLearn rl;
+  int points = 0, lost = 0, dead = 0, mix = 0, open_write = 0, no_save = 0, ran_clean = 0;
+  for (long k = 0; k < 60; k++) {
+    fx_knobs_off(); rd_restore(); fx_remount();
+    gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
+    chk(who, "open", f_open(&s_fil, "/syn.gb", FA_READ) == FR_OK);
+    if (how) rd_fail_at = k; else rd_cut_sectors = k;
+    g_lines = 0; g_last[0] = 0;
+    const unsigned long w = rd_writes;
+    g_rom_open_at_ask = -1;
+    const bool ok = gblearn_open(&rl, 1u, r.row.hash, GBSYNTH_SIZE, &rom, s_scr_learn, sizeof s_scr_learn, true);
+    const bool said = !strcmp(g_last, "places: saved");
+    if (!ok || rl.table_off != GBSYNTH_TABLE || rl.data_bank != GBSYNTH_BANK) lost++;
+    if (ok && !syn_reads()) dead++;
+    if (g_rom_open_at_ask != 0) open_write++;
+    fx_knobs_off();
+    if (ok) f_close(&s_fil);
+    fx_remount();
+    gbplaces_read(1u, &s_got);
+    if (!good(&s_got, &old) && !good(&s_got, &want) && gbpl_ok(&s_got, 1u)) mix++;
+    if (said && !good(&s_got, &want)) mix++;
+    if (!fx_holds("/Red.sav", sav, sizeof sav, scr)) no_save++;
+    points++;
+    if (said) ran_clean++;
+    if (rd_writes - w < (unsigned long)k || k > 40) break;
+  }
+  fx_knobs_off();
+  gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
+  chk(who, "points were tried and the last run saved", points > 4 && ran_clean > 0);
+  chk(who, "the table opens at every point", lost == 0);
+  chk(who, "the ROM file reads again", dead == 0);
+  chk(who, "the ROM file is closed at the write", open_write == 0);
+  chk(who, "the old file or the new one, whole", mix == 0);
+  chk(who, "the save still reads", no_save == 0);
+
+  /* a file that does not open again is said so, and the open fails */
+  fx_knobs_off(); rd_restore(); fx_remount();
+  gbplaces_session_reset(); sf_remount_session_reset();
+  chk(who, "open", f_open(&s_fil, "/syn.gb", FA_READ) == FR_OK);
+  const GblRom gone = { fil_read, &s_fil, &s_fil, "/gone.gb" };
+  g_lines = 0; g_last[0] = 0;
+  chk(who, "a ROM that does not open again: no table",
+      !gblearn_open(&rl, 1u, r.row.hash, GBSYNTH_SIZE, &gone, s_scr_learn, sizeof s_scr_learn, true));
+  chk(who, "... one line says it", !strcmp(g_last, "places: the rom did not open again") && g_lines == 2);
+  chk(who, "... and the file is closed", s_fil.obj.fs == NULL);
+}
+
 /* The files that lie beside the write, and the user's save. `dir`: /PokeDNA was there before. */
 static unsigned char s_nb[4][5000];
 static const char* const k_nb[4] = { "/PokeDNA/icons.bin", "/PokeDNA/pokedna.log", "/PokeDNA/a long neighbour name.dat",
@@ -356,6 +460,7 @@ int main(void) {
     no_right(fi);
     gbplaces_session_reset();
     for (int replace = 0; replace < 2; replace++) card_stops(fi, replace);
+    for (int how = 0; how < 2; how++) learn_stops(fi, how);
     for (int replace = 0; replace < 2; replace++)
       for (int fault = 0; fault < NFAULT; fault++) sweep(fi, replace, fault);
     for (int dir = 0; dir < 2; dir++)
