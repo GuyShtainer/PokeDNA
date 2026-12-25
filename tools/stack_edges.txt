@@ -2403,3 +2403,6 @@ gb_romtitle_matches.part.0 argsites=1 -> fused_gb_slice_read gbmap_rom_read
 cells_why argsites=3 -> room_cell
 # B568: the visit cache's header read (rom_gbjoin.c visit_key): the reader the map screen opened its ROM with, never the guard.
 visit_key argsites=1 -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read
+# B569 lane B: known_hits (rom_gbjoin.c) calls each job's matcher, rule->cb, on a built-in place; its reader is the direct
+# gb_readguard_read. The same matchers gb_shapescan calls, the joined map/town sets only.
+GbShapeRule.cb @0 in known_hits.constprop.0 -> cb_banks cb_hdr cb_ts cb_song cb_wild cb_togg cb_set_r cb_set_y cb_split cb_spr_r cb_spr_y cb_cnt_y cb_hid cb_a1 cb_a2 cb_a3 cb_scene cb_spr_copy cb_spr_fn cb_palmap cb_env1 cb_env2 cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
