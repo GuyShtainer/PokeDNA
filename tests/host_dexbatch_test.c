@@ -100,6 +100,12 @@ void rmbl_pause(void) {}
 void rmbl_resume(void) {}
 bool app_rom_art_off(void) { return false; }
 bool app_current_save_is_gb(void) { return true; }
+void pdna_gen12_ro_revive(void) {}
+bool sf_cache_write(const char* path, const void* buf, uint32_t len, void* open_fil, const char* open_path) {
+  FIL f; UINT bw = 0; (void)open_fil; (void)open_path;          /* the plain write; the card faults are host_cachewrite_card_test's */
+  if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
+  return f_write(&f, buf, len, &bw) == FR_OK && bw == len && f_close(&f) == FR_OK;
+}
 const char* app_current_save_path(void) { return "/Crystal.sav"; }
 const char* app_gb_rom_path(uint8_t gen) { return gen == 2 ? ROM_PATH : gen == 1 ? ROM1_PATH : ""; }
 bool app_can_edit(void) { return false; }
