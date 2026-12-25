@@ -19,21 +19,21 @@ dumps on the SD card, the same way the map viewer has always worked. Without a R
 save, PokeDNA still opens and edits everything, drawn with its own stand-ins. See *Credits &
 legality*.
 
-## What is new in v3.3.0
+## What is new in v3.4.0
 
-- **Important fix:** in v3.0.0 to v3.2.0, one press of undo after moving a Pokémon could lose it. Update if you use undo.
-- **Secret Base editor** (Ruby, Sapphire, Emerald): change the team, place and move decorations on the map, move your
-  own base, and keep a friend's base.
-- **Undo** takes back a whole move or item change in one press.
-- **Bag:** readable TM names and the game's red box around the chosen row.
-- **Emerald's 16 Walda wallpapers**, drawn from your own ROM.
-- **Cleaner screens** on Game Boy Advance and Game Boy saves: less flicker, clearer footers, many small faults fixed.
+- **Important fix:** when the card refuses one write, the ROM and the save no longer become unreadable until a restart. This
+  was in every version since v3.0.0.
+- **Undo and History** no longer lose a carried item after a power cut or a failed card read, and cannot stop halfway through
+  a swap.
+- **Much faster Game Boy maps and trainer cards:** from minutes to seconds in the emulator. Red, Yellow, Gold and Crystal
+  open without a search; a modified Game Boy game is searched once and then remembered on the card.
+- **Cleaner screens:** no mixed pictures after a save, and a bag list that moves in whole rows.
 
 None of it has run on a real cartridge yet; see *Status*. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
-**v3.3.0 — an undo fix, a Secret Base editor and cleaner screens, still not signed off on a real
+**v3.4.0 — card recovery, undo repairs and faster Game Boy maps, still not signed off on a real
 cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
@@ -44,8 +44,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
-- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1, v3.2.0 or v3.3.0
-  has run on a cart.
+- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1, v3.2.0, v3.3.0 or
+  v3.4.0 has run on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
@@ -68,6 +68,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   and Yellow map changes (which game the save is from, more trainers, related flags).
 - Also what is new in v3.3.0: undo of whole moves, the Secret Base editor (after an edit, the real Emerald and Ruby
   load the save and show the changed base), the Walda wallpapers, the new bag rows and the screen fixes.
+- Also what is new in v3.4.0: opening the ROM and the save again after refused writes, the undo and History repairs, and the
+  faster Game Boy maps, trainer cards and CREATE. Blue and Silver were not tested with these.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
@@ -85,9 +87,10 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - the on-cart "Make fast copy (fuse)" writer, and fused Game Boy ROMs, on a real cart;
 - the EverDrive GBA X5 on this build (it stays read-only by design);
 - rumble settings surviving a reboot;
-- how fast the art-free build is on a real card, which the emulator cannot measure.
+- a real card that refuses a write, and unsaved steps after a real power cut;
+- how fast the art-free build is on a real card, which the emulator cannot measure, the faster Game Boy maps included.
 
-Treat v3.3.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Treat v3.4.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
 anything.** PokeDNA writes a checked second copy at every save, makes `.bak` backups according to
 your *Backup* setting, and keeps an undo journal, but keep your own copy too.
 
@@ -120,8 +123,12 @@ the card and remembers the choice per game. From then on PokeDNA reads, transien
 
 *Extract art* caches the heavy pieces under `/PokeDNA/art/` so a cold open is faster; *ROM art* can
 be switched off, and every place that would have shown art says where it comes from instead.
-Nothing is copied anywhere else, and a registered ROM that is not a retail dump (a hack) keeps the
-save viewable but locks every write.
+Nothing is copied anywhere else.
+
+**Modified games (ROM hacks).** PokeDNA is made for the original games. With a modified Game Boy Advance game registered, the
+save stays viewable but every write is locked. A modified Game Boy game can be opened and edited: PokeDNA finds its tables by
+their shape, and keeps the places in a small file on the card (EZ-Flash Omega). New species, moves or save layouts are not
+supported, so keep your own backup.
 
 ### PC storage, party and the Pokémon editor (Gen 3)
 
@@ -389,7 +396,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v3.3.0 has not been signed off on a cartridge.
+- The lists under *Status*: v3.4.0 has not been signed off on a cartridge.
 - The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does

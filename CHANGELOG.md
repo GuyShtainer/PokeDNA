@@ -2,7 +2,7 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
-## Unreleased
+## v3.4.0 — Card recovery, undo repairs, faster Game Boy maps (not released yet)
 
 ### Faster
 - **The map and the trainer card of a Game Boy save open much sooner.** PokeDNA has to find the map and picture tables in
