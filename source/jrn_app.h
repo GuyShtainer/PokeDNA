@@ -136,7 +136,8 @@ int  jrnapp_step(int dir, char name[25]);
  * History and jump stay per-step (History labels the halves 1/2 2/2 or 1/3 2/3 3/3). The predicate is in jrn_app.c.
  * B570, items (Gen-3): "Take item" .. "Give item" is one press, with every edit between ("Give item +N"). A span that cannot be undone whole (a chain or floor
  * inside, a lost step, over 64 steps) refuses with JRN_E_CROSSED "Give item" and moves nothing; jrnapp_jump refuses the same way any jump that would END inside
- * a span, and a redo past the 64-hop look-ahead never applies a "Take item" alone. */
+ * a span, and a redo past the 64-hop look-ahead never applies a "Take item" alone.
+ * B573, Gen-3: jrnapp_jump also refuses a target named "Swap" (JRN_E_CROSSED "half a swap"), nothing moved. */
 int  jrnapp_step_pair(int dir, char name[25]);
 
 /* A History row's kind (#304): a step of the CURRENT branch, the collapsed summary of the other branches that FORK off the step

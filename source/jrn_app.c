@@ -1587,6 +1587,11 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
     if (stop) memcpy(stop, "Give item", 10);
     return JRN_E_CROSSED;
   }
+  if (s_ai.slot >= 0 && target) {                            /* B573: "Swap" is the older half of a swap: resting on it leaves a monster on nobody. Nothing has moved. */
+    rc = jrn_find(&s_j, target, &rec);
+    if (rc) { ja_event("history jump: the target's name cannot be read, the jump is refused", rc); return rc; }
+    if (strcmp(rec.name, "Swap") == 0) { if (stop) memcpy(stop, "half a swap", 12); return JRN_E_CROSSED; }
+  }
   if (dir > 0) {                                             /* #410: the redo budget, measured ONCE -- the cut tail is fixed while the cursor climbs (cut_i = min(cut0, av0 - i)) */
     uint32_t av = 0, tot = 0, cut = 0;
     rc = jrn_redo_info(&s_j, &av, &tot, 0);

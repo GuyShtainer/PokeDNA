@@ -1432,7 +1432,7 @@ static int stage_chain(unsigned k, unsigned wrong_link) {
 }
 
 /* ---- zd #325: an UNDO press that LANDS on a step named "Swap" leaves a half (that Swap is applied, its partner undone) and toasts "Swap (half)"; the landing step's name is
- * resolved BEFORE the press moves anything (a fault there refuses). Marks: the 4-chain press 1 (the capped 3-group lands on Swap_1), the 5-chain presses 1 and 2, the History-jump-then-chord.
+ * resolved BEFORE the press moves anything (a fault there refuses). Marks: the 4-chain press 1 (the capped 3-group lands on Swap_1), the 5-chain presses 1 and 2, the per-step-then-chord.
  * Controls: landing on Setup / a Box move / a crossed floor, every whole pair/group press, a plain non-Swap press all stay plain. ---- */
 static void t_land_half_toast(void) {
   char nm[25];
@@ -1453,10 +1453,11 @@ static void t_land_half_toast(void) {
   CHECK(jrnapp_step_pair(-1, nm) == JRN_OK && strcmp(nm, "Swap (half)") == 0 && jrnapp_cursor() == g_chain_base + 2u, "#325 the 5-chain's press 1 ('%s', cursor %u)", safe(nm), (unsigned)jrnapp_cursor());
   CHECK(jrnapp_step_pair(-1, nm) == JRN_OK && strcmp(nm, "Swap (half)") == 0 && jrnapp_cursor() == g_chain_base + 1u, "#325 the 5-chain's press 2 (a plain Swap landing on a Swap) ('%s', cursor %u)", safe(nm), (unsigned)jrnapp_cursor());
   CHECK(jrnapp_step_pair(-1, nm) == JRN_OK && strcmp(nm, "Swap") == 0 && jrnapp_cursor() == g_chain_base && memcmp(sv, snapS, sizeof sv) == 0, "#325 control: press 3 lands on Setup, plain ('%s')", safe(nm));
-  /* History jump onto a mid-chain Swap, then the chord */
+  /* a per-step landing on a mid-chain Swap, then the chord */
   CHECK(app_world_reset() && stage_chain(2, 0), "world + a 2-Swap chain");
-  CHECK(jrnapp_jump(g_chain_base + 2u, nm, 0) == 0 && jrnapp_cursor() == g_chain_base + 2u, "History jump onto Swap_2 (per step)");
-  CHECK(jrnapp_step_pair(-1, nm) == JRN_OK && strcmp(nm, "Swap (half)") == 0 && jrnapp_cursor() == g_chain_base + 1u, "#325 the chord from a jump onto Swap_2 lands on Swap_1 ('%s', cursor %u)", safe(nm), (unsigned)jrnapp_cursor());
+  CHECK(jrnapp_jump(g_chain_base + 2u, nm, 0) == JRN_E_CROSSED && strcmp(nm, "half a swap") == 0 && jrnapp_cursor() == g_chain_base + 3u, "B573: a History jump onto Swap_2 is refused");
+  CHECK(jrnapp_step(-1, nm) == JRN_OK && jrnapp_cursor() == g_chain_base + 2u, "a single undo step onto Swap_2 (per step)");
+  CHECK(jrnapp_step_pair(-1, nm) == JRN_OK && strcmp(nm, "Swap (half)") == 0 && jrnapp_cursor() == g_chain_base + 1u, "#325 the chord from a per-step landing on Swap_2 lands on Swap_1 ('%s', cursor %u)", safe(nm), (unsigned)jrnapp_cursor());
   /* controls: a lone Swap landing on a Box move; on a CROSSED Setup (a floor); a whole pair; a plain Edit landing on a Swap keeps its own name */
   {
     uint8_t x[MONB], y[MONB], z[MONB];
@@ -2555,9 +2556,10 @@ static void t_redo_lone_half(void) {
   cut_and_reopen(snapB);
   tot = jrnapp_offer(&av, stop);
   CHECK(tot == 1u, "#410 bag: only the Setup is offered (%u)", (unsigned)tot);
-  { int mv = 0, jr; char st2[25]; uint32_t c0 = jrnapp_cursor();   /* re-verify-zd: a jump that is refused MID-way (a plain step, then the lone half) */
+  { int mv = 7, jr; char st2[25]; uint32_t c0 = jrnapp_cursor();   /* re-verify-zd, B573: a jump onto the lone Swap is refused before anything moves */
     jr = jrnapp_jump(jrnapp_tip(), st2, &mv);
-    CHECK(jr == JRN_NOOP && mv == 1 && memcmp(sv, snapS, sizeof sv) == 0, "#410 bag: a History jump to the tip redoes the plain Setup, then stops before the lone Swap (rc %d, moved %d)", jr, mv);
+    CHECK(jr == JRN_E_CROSSED && mv == 0 && jrnapp_cursor() == c0 && memcmp(sv, snapB, sizeof sv) == 0, "#410 bag: a History jump to the lone Swap moves nothing (rc %d, moved %d)", jr, mv);
+    CHECK(jrnapp_step(1, st2) == JRN_OK && memcmp(sv, snapS, sizeof sv) == 0, "#410 bag: the plain Setup redone by one step");
     jr = jrnapp_jump(c0, st2, &mv);
     CHECK(jr == JRN_OK && mv == 1 && memcmp(sv, snapB, sizeof sv) == 0, "#410 bag: an UNDO jump is unaffected by the redo guard (rc %d, moved %d)", jr, mv); }
   CHECK(jrnapp_step_pair(1, nm) == JRN_OK && memcmp(sv, snapS, sizeof sv) == 0, "#410 bag: redo press 1 applies the plain Setup (image == after-Setup)");

@@ -333,6 +333,58 @@ static void jump_rows(int known) {
     jump_no(what, known, c3); jump_no(what, known, c2); jump_ok(what, known, c0, 4, 13, 25); jump_no(what, known, c3); jrnapp_close(&g_rec); }
 }
 
+/* B573: a History jump may not rest between the halves of a monster swap. X sits in slot A, Y in slot B: "Swap" puts X on Y's slot (Y in the hand),
+ * "Box move" puts Y down in A. A chain has two "Swap" steps before its "Box move". */
+static void reread(void);
+#define SW_A (13 * 30 + 27)
+static void sw_step(const char* name, int to, int v, int clr) {
+  app_step_begin(name);
+  memset(pk_box_slot(g_pc, to / 30, to % 30), v, 80);
+  if (clr >= 0) memset(pk_box_slot(g_pc, clr / 30, clr % 30), 0, 80);
+  app_stage_sections(5, 13, g_pc); app_step_end(); reread();
+}
+static void jump_half(const char* what, int known, uint32_t to) {
+  char nm[25] = ""; int moved = 7; uint32_t c = jrnapp_cursor(); static uint8_t was[sizeof g_save]; memcpy(was, g_save, sizeof was);
+  int rc = app_history_jump(to, nm, &moved); reread();
+  OK(rc == AUR_FLOOR && moved == 0 && !strcmp(nm, "half a swap"), "jump to %u: rc %d, %d moved, '%s'; want a refusal", (unsigned)to, rc, moved, nm);
+  OK(!memcmp(was, g_save, sizeof was) && jrnapp_cursor() == c, "jump to %u moved something (cursor %u)", (unsigned)to, (unsigned)jrnapp_cursor());
+}
+static void jump_whole(const char* what, int known, uint32_t to, int n, const uint8_t* want) {
+  char nm[25] = ""; int moved = 7; int rc = app_history_jump(to, nm, &moved); reread();
+  OK(rc == AUR_DONE && moved == n && jrnapp_cursor() == to && !memcmp(want, g_save, sizeof g_save), "jump to %u: rc %d, %d moved (want %d), cursor %u", (unsigned)to, rc, moved, n, (unsigned)jrnapp_cursor());
+}
+static void swap_rows(int known) {
+  static uint8_t i0[sizeof g_save], i2[sizeof g_save], i3[sizeof g_save];
+  uint32_t c0, h, c2, c3;
+  const char* what = "B573: jumps around a swap";
+  item_seed(13, 0, known); sw_step("Setup", SW_A, 3, -1); sw_step("Setup", SW_A + 1, 7, -1); c0 = jrnapp_cursor(); memcpy(i0, g_save, sizeof i0);
+  sw_step("Swap", SW_A + 1, 3, SW_A); h = jrnapp_cursor(); sw_step("Box move", SW_A, 7, -1); c2 = jrnapp_cursor(); memcpy(i2, g_save, sizeof i2);
+  edit(); c3 = jrnapp_cursor(); memcpy(i3, g_save, sizeof i3);
+  jump_half(what, known, h);                             /* down to it */
+  jump_whole(what, known, c2, 1, i2);                    /* the neighbour above */
+  jump_whole(what, known, c0, 2, i0);                    /* the neighbour below, across the whole swap */
+  jump_half(what, known, h);                             /* up to it */
+  jump_whole(what, known, c3, 3, i3);
+  what = "B573: one card read fails in a jump onto the older half";
+  { long k; int refused = 0; static uint8_t was[sizeof g_save]; (void)jrnapp_flush(); memcpy(was, g_save, sizeof was);
+    for (k = 0; k < 60; k++) {
+      char nm[25] = ""; int moved = 7, rc;
+      rd_fail_read_at = k; rc = app_history_jump(h, nm, &moved); rd_fail_read_at = -1; reread();
+      OK(rc != AUR_DONE && moved == 0 && jrnapp_cursor() == c3 && !memcmp(was, g_save, sizeof was), "read %ld: rc %d, %d moved, cursor %u", k, rc, moved, (unsigned)jrnapp_cursor());
+      refused += rc != AUR_DONE;
+    }
+    OK(refused == 60, "%d refused", refused); }
+  jrnapp_close(&g_rec);
+  what = "B573: jumps around a chained swap";
+  item_seed(13, 0, known); sw_step("Setup", SW_A, 3, -1); sw_step("Setup", SW_A + 1, 7, -1); sw_step("Setup", SW_A + 2, 9, -1); c0 = jrnapp_cursor(); memcpy(i0, g_save, sizeof i0);
+  sw_step("Swap", SW_A + 1, 3, SW_A); h = jrnapp_cursor(); sw_step("Swap", SW_A + 2, 7, -1); c2 = jrnapp_cursor(); sw_step("Box move", SW_A, 9, -1); c3 = jrnapp_cursor(); memcpy(i3, g_save, sizeof i3);
+  jump_half(what, known, c2); jump_half(what, known, h);
+  jump_whole(what, known, c0, 3, i0);
+  jump_half(what, known, h); jump_half(what, known, c2);
+  jump_whole(what, known, c3, 3, i3);
+  jrnapp_close(&g_rec);
+}
+
 /* B570 fix round: what the redo's look-ahead must and must not take. */
 static void take_b(void) { (void)app_take_item(mon_b(), false, false, pc_commit); }
 static void give_a(void) { (void)app_give_item(mon_a(), false, false, pc_commit); }
@@ -673,7 +725,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

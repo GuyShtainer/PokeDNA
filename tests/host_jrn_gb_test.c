@@ -473,6 +473,8 @@ static void t_gb_never_pairs(void) {
   (void)img_rec_flat(&R, base, img, 8, 4096, "Box move"); memcpy(base, img, sizeof base);
   CHECK(jrnapp_flush() == JRN_OK && jrnapp_tip() == 3, "three GB steps, tip %u", (unsigned)jrnapp_tip());
   CHECK(jrnapp_step_pair(-1, nm) == JRN_OK && strcmp(nm, "Box move") == 0 && jrnapp_cursor() == 2, "#303 GB: a swap-shaped pair is still ONE step per press ('%s', cursor %u)", nm, (unsigned)jrnapp_cursor());
+  { int mv = 0; CHECK(jrnapp_jump(1, nm, &mv) == 0 && mv == 1 && jrnapp_cursor() == 1, "B573 is Gen-3 only: a GB History jump down to Setup (cursor %u)", (unsigned)jrnapp_cursor());
+    CHECK(jrnapp_jump(2, nm, &mv) == 0 && mv == 1 && jrnapp_cursor() == 2, "B573 is Gen-3 only: a GB History jump onto a step named Swap moves (cursor %u)", (unsigned)jrnapp_cursor()); }
 }
 
 /* ---- z9 (#307): shifting-list steps -- a full-box slot-0 release / move changes 800-1,400 B of a packed list, far past one record (the y19-s4 fix pass
