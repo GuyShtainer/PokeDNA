@@ -96,6 +96,12 @@ def main():
         sd = min([x for x in (b.find("f_open("), b.find("gb_resolve_rom"), b.find("gb_probe_rom"), b.find("registered")) if x >= 0] or [10**9])
         check(bool(b) and 0 <= k < sd and "PDNA_DELTA" not in b, f"{fn}: fused-first, no PDNA_DELTA")
     check("learn" in tg and "s_gb_rom_fused" in body("gb_learn_begin", tg), "gb_learn_begin branches on the fused flag")
+    lb = " ".join(body("gb_learn_begin", tg).split())
+    check("{ rd, ctx, fused ? NULL : &g_ed->romfil, fused ? NULL : g_ed->romspath }" in lb and "sizeof g_ed->romscan, g_ed->s.img != 0)" in lb,
+          "gb_learn_begin hands over the open ROM file (closed around the places write) and the session's right to keep")
+    for t, g in ((t1, 1), (t2, 2)):
+        check(f"places_read = loan.file && gbplaces_read({g}u, loan.file);" in t and "places_read && gbplaces_may_keep(s->img != 0)" in t,
+              f"gbmap{g}: a places file the card failed to read is not written over")
     check("s_gb_rom_fused" in body("gb_create_base1", tg) and "s_gb_rom_fused" in body("gb_create_base2", tg),
           "gb_create_base1/2 read the fused slice when the located ROM is fused")
     check(re.search(r"EWRAM_BSS\s+static[^;]*s_gb_create_slice|static[^;]*EWRAM_BSS[^;]*s_gb_create_slice", tg) is not None,

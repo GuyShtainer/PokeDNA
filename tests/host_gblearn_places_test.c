@@ -362,6 +362,79 @@ static void failed_reads(const char* who, const uint8_t* d, uint32_t n, const Se
   chk(who, "a failure leaves no table", dirty == 0);
 }
 
+/* Two whole tables: the clean search refuses, and so must a search that one failed read kept from seeing the other. */
+static void two_tables(void) {
+  static uint8_t d[2u * GBSYNTH_SIZE];
+  int opened = 0, kept = 0, tried = 0;
+  gbsynth_make(d);
+  memcpy(d + 0x8000u, d + 0x4000u, 0x4000u);
+  card();
+  Open clean = open_at(d, sizeof d, 1u, 0, true);
+  chk("two tables", "refused as ambiguous", !clean.ok && !clean.rl.ok && !fx_exists(P1));
+  for (uint32_t k = 1u; k <= clean.r.reads; k++, tried++) {
+    Open o = open_at(d, sizeof d, 1u, k, true);
+    if (o.ok || o.rl.ok) opened++;
+    if (fx_exists(P1)) { kept++; (void)f_unlink(P1); }
+  }
+  printf("  two tables: %d failed reads, %d opened, %d saved\n", tried, opened, kept);
+  chk("two tables", "one failed read: no table, no record", opened == 0 && kept == 0 && tried > 100);
+}
+
+/* One failed read of the CARD anywhere in an open: the other games' records stay. */
+static void others_stay(const uint8_t* syn, uint32_t n) {
+  static GbPlaces three;
+  GbPlacesRec r;
+  int lost = 0, notkept = 0;
+  memset(&three, 0, sizeof three);
+  for (uint32_t i = 1u; i <= 3u; i++) {
+    memset(&r, 0, sizeof r);
+    r.row.hash = 0x1000u + i; r.row.size = n; r.row.mix = i; r.row.n[0] = 1u; r.a = i;
+    gbpl_put(&three, 1u, &r);
+  }
+  for (long k = 0; k < 46; k++) {   /* later ones hit the verified writer itself, which has its own test */
+    card();
+    file_put(&three, sizeof three);
+    rd_fail_read_at = k;
+    Open o = open_at(syn, n, 1u, 0, true);
+    rd_fail_read_at = -1;
+    if (o.ok && said("places: not saved")) notkept++;
+    fx_remount();
+    const GbPlaces f = file_now(1u);
+    int have = 0;
+    for (uint32_t i = 0; i < f.count; i++) have += f.rec[i].row.hash > 0x1000u && f.rec[i].row.hash <= 0x1003u;
+    if (have != 3) lost++;
+  }
+  printf("  others stay: 46 failed card reads, %d not saved, %d lost a game\n", notkept, lost);
+  chk("others stay", "no failed read drops another game", lost == 0 && notkept > 0);
+}
+
+/* The ROM's file is gone after the write: no open table is left behind. */
+static void not_reopened(const uint8_t* syn, uint32_t n) {
+  FIL fil;
+  Rom r = { syn, n, 0, 0, 0 };
+  RomGbLearn rl;
+  card();
+  chk("reopen", "a file", fx_wr("/here.gb", syn, 512u) && f_open(&fil, "/here.gb", FA_READ) == FR_OK);
+  const GblRom rom = { rd, &r, &fil, "/gone.gb" };
+  const bool ok = gblearn_open(&rl, 1u, gbsynth_hash(syn), n, &rom, s_scratch, sizeof s_scratch, true);
+  chk("reopen", "refused, and the table is not left open", !ok && !rl.ok && rl.gen == 0u && !rl.read);
+}
+
+static void second_and_gen2(const uint8_t* h2, const uint8_t* h3, uint32_t n, const Search* s2) {
+  card();
+  (void)open_at(h2, n, 1u, 0, true);
+  (void)open_at(h3, n, 1u, 0, true);
+  Open o = open_at(h2, n, 1u, 0, true);   /* H3 is the newest and has the same header */
+  chk("second candidate", "used, no search", is(&o, s2) && said("places: used"));
+  GbPlacesRec r;
+  uint32_t off; uint8_t bank;
+  memset(&r, 0, sizeof r);
+  gbpl_learn_set(&r, 0x200000u - 502u, 16u);
+  chk("Gen 2 range", "the last place that fits", gbpl_learn_get(&r, 2u, 0x200000u, &off, &bank) && off == 0x200000u - 502u);
+  gbpl_learn_set(&r, 0x200000u - 501u, 16u);
+  chk("Gen 2 range", "one past it", !gbpl_learn_get(&r, 2u, 0x200000u, &off, &bank));
+}
+
 static void same_moves(const char* who, const uint8_t* d, uint32_t n, uint8_t gen) {
   const Search s = search(d, n, gen);
   card();
@@ -420,6 +493,9 @@ int main(void) {
     chk("syn", "the table", s.off == GBSYNTH_TABLE && s.bank == GBSYNTH_BANK);
     failed_reads("made-up ROM, search", syn, sizeof syn, &s, false, 1u);
     failed_reads("made-up ROM, saved place", syn, sizeof syn, &s, true, 1u);
+    two_tables();
+    others_stay(syn, sizeof syn);
+    not_reopened(syn, sizeof syn);
   }
   if (!red || !gold) {
     if (g_fail) return 1;
@@ -445,6 +521,7 @@ int main(void) {
   map_then_learn(h2, n, &s2);
   other_bytes(h2, h3, n, &s2);
   hostile(h2, n, &s2);
+  second_and_gen2(h2, h3, n, &s2);
   passes_and_rights(red, h2, n, &s2);
   five_games(red, n);
   failed_reads("modified Red, saved place", h2, n, &s2, true, 1u);

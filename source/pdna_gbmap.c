@@ -1889,7 +1889,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
   GbmapLoan loan;
   if (!gbmap_info_lend(&loan, !vc->key.ok, ROM_GBMAP_SCRATCH_MIN)) return;
   GbplHow how = GBPL_NONE;
-  if (loan.file) gbplaces_read(1u, loan.file);   /* B571: before the ROM is opened */
+  const bool places_read = loan.file && gbplaces_read(1u, loan.file);   /* B571: before the ROM is opened */
 
   RomGbMap1 g; memset(&g, 0, sizeof g);
   GbMap1Header hdr;
@@ -1903,7 +1903,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
       /* B571: fill the visit from the built-in row, a saved record or the scan; a failed one is not run twice */
       if (GBPLACES_ON && loan.file)
         located = gbj1_visit_fill(vc, rom.fused, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len, loan.file, loan.proof,
-                                  gbplaces_may_keep(s->img != 0), &how);
+                                  places_read && gbplaces_may_keep(s->img != 0), &how);
       if (located) rom_ok = gbj1_visit_open(vc, rom.fused, &g, 0, 0, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len);
     } else {
       out->err = PDNA_GBMAP1_INFO_WRONG;

@@ -13,14 +13,19 @@
 static const char* path_of(uint8_t gen) { return gen == 1u ? PDNA_DIR "/gbmap1.loc" : PDNA_DIR "/gbmap2.loc"; }
 
 /* noinline: the FIL is gone before the ROM is opened. */
-void __attribute__((noinline)) gbplaces_read(uint8_t gen, GbPlaces* f) {
+bool __attribute__((noinline)) gbplaces_read(uint8_t gen, GbPlaces* f) {
   FIL fp;
   UINT br = 0;
   memset(f, 0, sizeof *f);
-  if (f_open(&fp, path_of(gen), FA_READ) != FR_OK) return;
-  if (f_size(&fp) != (FSIZE_t)sizeof *f || f_read(&fp, f, sizeof *f, &br) != FR_OK || br != sizeof *f)
+  const FRESULT o = f_open(&fp, path_of(gen), FA_READ);
+  if (o != FR_OK) return o == FR_NO_FILE || o == FR_NO_PATH;
+  bool ok = true;
+  if (f_size(&fp) == (FSIZE_t)sizeof *f && (f_read(&fp, f, sizeof *f, &br) != FR_OK || br != sizeof *f)) {
     memset(f, 0, sizeof *f);
+    ok = false;
+  }
   f_close(&fp);
+  return ok;
 }
 
 void gbplaces_session_reset(void) { sf_cache_session_reset(); }

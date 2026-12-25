@@ -409,6 +409,7 @@ typedef struct {
   uint32_t size;
   uint32_t base[2];    /* file offset of each window; GBL_NO_WIN = holds nothing */
   uint8_t  newer;      /* the window used last */
+  bool     failed;     /* a fill failed: the search may have missed a second table, so no answer stands */
 } GblWin;
 #define GBL_NO_WIN 0xFFFFFFFFu
 
@@ -424,7 +425,7 @@ static bool gbl_win_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
     if (w->base[k] != base) {
       const uint32_t want = (w->size - base < GBL_WIN) ? w->size - base : GBL_WIN;
       w->base[k] = GBL_NO_WIN;                       /* a failed fill leaves no half window */
-      if (!w->read(w->ctx, base, w->mem + k * GBL_WIN, want)) return false;
+      if (!w->read(w->ctx, base, w->mem + k * GBL_WIN, want)) { w->failed = true; return false; }
       w->base[k] = base;
     }
     w->newer = (uint8_t)k;
@@ -441,10 +442,10 @@ int __attribute__((noinline)) rom_gblearn_open_buf(RomGbLearn* rl, uint8_t gen, 
   if (!rl) return 0;
   memset(rl, 0, sizeof *rl);
   if (!read || !scratch || len < 2u * GBL_WIN) return 0;
-  GblWin w = { read, ctx, scratch, size, { GBL_NO_WIN, GBL_NO_WIN }, 0 };
+  GblWin w = { read, ctx, scratch, size, { GBL_NO_WIN, GBL_NO_WIN }, 0, false };
   const int ok = table_off ? rom_gblearn_open_at(rl, gen, gbl_win_read, &w, size, *table_off, data_bank)
                            : rom_gblearn_open(rl, gen, gbl_win_read, &w, size);
-  if (!ok) return 0;
+  if (!ok || w.failed) { memset(rl, 0, sizeof *rl); return 0; }
   rl->read = read;                                   /* never the windows: they end with this call */
   rl->ctx = ctx;
   return 1;

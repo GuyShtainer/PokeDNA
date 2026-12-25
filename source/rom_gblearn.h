@@ -121,7 +121,8 @@ int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, u
 
 /* The same two opens with the same answers, read through two 512-byte windows in `scratch` (>= 1024 bytes, in use only
  * during the call): `table_off` NULL = rom_gblearn_open's search (data_bank unused), else rom_gblearn_open_at there.
- * For a ROM on the card, where every small read costs a seek. `*rl` keeps the caller's own `read` and `ctx`. */
+ * For a ROM on the card, where every small read costs a seek. A failed read of the card
+ * refuses the open: the plain search would pass over the bytes it missed. `*rl` keeps the caller's own `read` and `ctx`. */
 int rom_gblearn_open_buf(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size,
                          const uint32_t* table_off, uint8_t data_bank, uint8_t* scratch, uint32_t len);
 

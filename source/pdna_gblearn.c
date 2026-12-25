@@ -13,7 +13,7 @@ static bool __attribute__((noinline)) saved_place(RomGbLearn* rl, uint8_t gen, u
                                                   const GblRom* rom, uint8_t* scratch, uint32_t len, GblPass* pass) {
   GblPlace p[GBPL_GAMES];
   GbPlaces* const f = (GbPlaces*)(void*)scratch;
-  gbplaces_read(gen, f);
+  (void)gbplaces_read(gen, f);
   const uint32_t n = rom_gblearn_places_take(f, gen, hash, size, p);
   return n != 0u && rom_gblearn_open_places(rl, gen, rom->read, rom->ctx, size, p, n, scratch, len, pass);
 }
@@ -29,7 +29,10 @@ static bool __attribute__((noinline)) keep_place(const RomGbLearn* rl, uint8_t g
   }
   if (!gbl_pass(pass, rom->read, rom->ctx, rl->size, scratch, len)) return true;   /* no totals: nothing is kept */
   rom_gblearn_place_rec(rec, rl, hash, &pass->s);
-  gbplaces_read(gen, f);
+  if (!gbplaces_read(gen, f)) {   /* unread is not empty: a write would drop the other games */
+    gbplaces_done(gen, f, GBPL_NOT_KEPT);
+    return true;
+  }
   gbpl_put(f, gen, rec);
   FIL* const fil = (FIL*)rom->fil;
   if (fil) (void)f_close(fil);
@@ -51,5 +54,7 @@ bool __attribute__((noinline)) gblearn_open(RomGbLearn* rl, uint8_t gen, uint32_
     return true;
   }
   if (!rom_gblearn_open_buf(rl, gen, rom->read, rom->ctx, size, NULL, 0, scratch, len)) return false;
-  return !GBPLACES_ON || keep_place(rl, gen, id_hash, rom, scratch, len, &pass, edit_session);
+  if (!GBPLACES_ON || keep_place(rl, gen, id_hash, rom, scratch, len, &pass, edit_session)) return true;
+  memset(rl, 0, sizeof *rl);   /* no file behind it: not an open table for a later call */
+  return false;
 }
