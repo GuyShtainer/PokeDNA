@@ -6332,8 +6332,13 @@ static bool __attribute__((noinline)) gb_learn_begin(void) {
       g_ed->learn_rom_id == g_ed->romgs.id_hash) {
     ok = 1;                                    /* cache hit: same save, gen AND ROM */
   } else {
-    ok = fused ? rom_gblearn_open(&g_ed->learn, g_ed->s.gen, fused_gb_slice_read, &s_gb_create_slice, g_ed->romgs.size)
-               : rom_gblearn_open(&g_ed->learn, g_ed->s.gen, gb_read, &g_ed->romfil, g_ed->romgs.size);
+    const GbReadFn rd = fused ? fused_gb_slice_read : gb_read;
+    void* const ctx = fused ? (void*)&s_gb_create_slice : (void*)&g_ed->romfil;
+    /* B571: the built-in place first (checked against the whole file), else the search. romscan is free here: it is
+     * romgs's scan window, which rom_gbsprite uses only inside its own calls, and no such call is running. */
+    ok = rom_gblearn_open_known(&g_ed->learn, g_ed->s.gen, g_ed->romgs.id_hash, rd, ctx, g_ed->romgs.size,
+                                g_ed->romscan, sizeof g_ed->romscan) ||
+         rom_gblearn_open(&g_ed->learn, g_ed->s.gen, rd, ctx, g_ed->romgs.size);
     if (ok) { g_ed->learn_ready = true; g_ed->learn_path = g_ed->path;
               g_ed->learn_rom_id = g_ed->romgs.id_hash; }
   }
