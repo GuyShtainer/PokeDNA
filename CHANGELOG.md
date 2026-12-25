@@ -2,7 +2,7 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
-## v3.4.1 — A half-finished move can't be saved (not released yet)
+## v3.4.1 — A half-finished move can't be saved (2026-12-25)
 
 **If you use undo in any version from v3.0.0 on, update.** One press could leave a Pokémon out of the save; see the first line.
 
