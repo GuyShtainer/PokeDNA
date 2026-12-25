@@ -5949,8 +5949,7 @@ int pdna_box(BoxSource* src) {
            * can_lift refuses must be guarded here too, or a cell this game's own
            * rules forbid lifting at all (party floor, a Mail-holding party) would
            * start a carry anyway -- the same SILENT-but-honest refusal decision 8's
-           * grab-site guards use (the menu has already closed here, so the grid is
-           * visible underneath, same as the CM_MOVE site's own refusal reads).
+           * grab-site guards use.
            * render_full/play_grab_anim/carry_move/draw_footer must only run when the
            * carry actually started -- moved into the else branch so a refusal leaves
            * nothing held and no grab animation plays. */
@@ -5960,7 +5959,7 @@ int pdna_box(BoxSource* src) {
            * calls lift_up() (moved to drop_held_up, the Bank-UP drop), so it cannot
            * fail here any more on a valid cell, but the check costs nothing to keep. */
           if (!src_can_lift(src, box, cur) || !start_carry(src, recs, box, cur)) {
-            snd_deny();
+            snd_deny(); need_full = true;                               /* B570: a refusal repaints too (the menu, or hidden icons) */
           } else {
             render_full(src, box, cur, false, false, box_cover(&menu_gen, 0));   /* repaint OVER the menu, no black flash */
             play_grab_anim(src, box, cur);                               /* grab cue (OAM lift) */
