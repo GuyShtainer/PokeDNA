@@ -330,6 +330,71 @@ static void jump_rows(int known) {
     jump_no(what, known, c3); jump_no(what, known, c2); jump_ok(what, known, c0, 4, 13, 25); jump_no(what, known, c3); jrnapp_close(&g_rec); }
 }
 
+/* B570 fix round: what the redo's look-ahead must and must not take. */
+static void take_b(void) { (void)app_take_item(mon_b(), false, false, pc_commit); }
+static void give_a(void) { (void)app_give_item(mon_a(), false, false, pc_commit); }
+static void reread(void) { reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); }
+static void ahead_rows(int known) {
+  char nm[25] = ""; int rc; uint32_t tip;
+  const char* what = "Take, chain, Give: jump down, then redo";
+  item_seed(13, 0, known); take_a(); edit_slot(0, 20); give_b(); tip = jrnapp_cursor();
+  jump_ok(what, known, 0, 3, 13, 0); snap(&after);
+  rc = app_undo_redo(1, nm); reread();
+  OK(rc == AUR_FLOOR && !strcmp(nm, "Give item") && same(&after) && jrnapp_cursor() == 0, "rc %d '%s', cursor %u, A %d B %d", rc, nm, (unsigned)jrnapp_cursor(), item_of(mon_a()), item_of(mon_b()));
+  jump_ok(what, known, tip, 3, 0, 13); jrnapp_close(&g_rec);
+  what = "a span that cannot be one press lies above";
+  item_seed(13, 0, known); take_a(); give_b(); take_b(); edit_slot(0, 20); give_a();
+  jump_ok(what, known, 0, 5, 13, 0);
+  rc = app_undo_redo(1, nm); OK(rc == AUR_DONE && !strcmp(nm, "Give item"), "rc %d '%s'", rc, nm); ITEMS_ARE(0, 13, 0, "the lower span only"); jrnapp_close(&g_rec);
+  what = "a longer span lies above";
+  item_seed(13, 0, known); take_a(); give_b(); take_b(); edit(); give_a();
+  jump_ok(what, known, 0, 5, 13, 0);
+  rc = app_undo_redo(1, nm); OK(rc == AUR_DONE && !strcmp(nm, "Give item") && jrnapp_cursor() == 2, "rc %d '%s', cursor %u", rc, nm, (unsigned)jrnapp_cursor()); ITEMS_ARE(0, 13, 0, "the lower span only");
+  jrnapp_close(&g_rec);
+  what = "a Swap inside a span is not counted by +N";
+  item_seed(13, 25, known); take_a(); edit(); give_b(); give_a(); ITEMS_ARE(25, 13, 0, "crossed over"); span_undone(what, known, "Give item +1"); jrnapp_close(&g_rec);
+  what = "a Take with no Give can be redone";
+  item_seed(13, 0, known); take_a(); g_item_held = 0; g_item_clip = 0;
+  rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo rc %d", rc);
+  rc = app_undo_redo(1, nm); OK(rc == AUR_DONE && !strcmp(nm, "Take item"), "redo rc %d '%s'", rc, nm); ITEMS_ARE(0, 0, 0, "taken again"); jrnapp_close(&g_rec);
+  what = "the load re-applies what lies below a transfer inside a span";   /* the span test is the History jump's, never the load's */
+  { uint32_t av = 0;
+    item_seed(13, 0, known); edit(); take_a(); transfer(); give_b(); reopen();
+    uint32_t n = jrnapp_offer(&av, nm); rc = jrnapp_reapply(); reread();
+    OK(n && rc == 1 && jrnapp_cursor() == 1, "offered %u, re-applied %d, cursor %u", (unsigned)n, rc, (unsigned)jrnapp_cursor()); ITEMS_ARE(13, 0, 0, "the edit only"); jrnapp_close(&g_rec); }
+}
+/* B570: ONE failed card read (or write) anywhere in a press: it works whole, or nothing moves; History stays on; a card fault is never called a floor. */
+static void fault_sweep(const char* what, int known, int dir, int steps, int write, int cells) {
+  long k; int done = 0, refused = 0; char nm[25] = "";
+  for (k = 0; k < 2000; k++) {
+    Image start, end;
+    item_seed(13, 0, known); snap(&start); take_a(); for (int i = 2; i < steps; i++) edit_slot(20, cells); give_b(); snap(&end); (void)jrnapp_flush();
+    if (dir > 0) { OK(app_undo_redo(-1, nm) == AUR_DONE, "the undo before"); (void)jrnapp_flush(); }
+    long* at = write ? &rd_fail_at : &rd_fail_read_at;
+    *at = k; int rc = app_undo_redo(dir, nm); bool hit = *at < 0; *at = -1; reread();
+    const Image* from = dir < 0 ? &end : &start; const Image* to = dir < 0 ? &start : &end;
+    if (!hit) { OK(rc == AUR_DONE && same(to), "unfaulted press: rc %d", rc); jrnapp_close(&g_rec); break; }
+    OK(rc == AUR_DONE ? same(to) : same(from) && rc != AUR_FLOOR, "fault %ld: rc %d '%s' left A %d B %d", k, rc, nm, item_of(mon_a()), item_of(mon_b()));
+    if (rc == AUR_DONE) done++;
+    else {
+      refused++;
+      OK(jrnapp_state(&g_rec) == JA_OK, "fault %ld: History is off (state %d)", k, jrnapp_state(&g_rec));
+      rc = app_undo_redo(dir, nm); reread(); OK(rc == AUR_DONE && same(to), "fault %ld: the next press: rc %d '%s'", k, rc, nm);
+    }
+    jrnapp_close(&g_rec);
+  }
+  OK(k < 2000 && (write || refused >= 3), "the sweep: %d refused, %d done, %ld faults", refused, done, k);
+}
+static void fault_rows(int known) {
+  fault_sweep("one failed read, redo of 2 steps", known, 1, 2, 0, 1);
+  fault_sweep("one failed read, redo of 3 steps", known, 1, 3, 0, 1);
+  fault_sweep("one failed read, undo of 3 steps", known, -1, 3, 0, 1);
+  fault_sweep("one failed write, undo of 3 steps", known, -1, 3, 1, 1);
+  fault_sweep("one failed read, redo of a span over several sectors", known, 1, 10, 0, 2);
+  fault_sweep("one failed read, undo of a span over several sectors", known, -1, 10, 0, 2);
+  fault_sweep("one failed write, redo of 3 steps", known, 1, 3, 1, 1);
+}
+
 /* B570: a step that was only PARTLY applied ends the press at once (the caller latches the image); no further step is taken. */
 static void torn_press(const char* what, int known, int dir, int a, int b, int c, int calls) {
   char nm[25] = "";
@@ -455,7 +520,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); torn_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);
