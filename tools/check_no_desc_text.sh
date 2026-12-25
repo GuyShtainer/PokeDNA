@@ -141,7 +141,8 @@ fi
 # 2026-12-25 B568 PART 1 (one shared locator pass for the Game Boy card, info and map screens; code and number rules only, no art): artless 1,243,392 B + 2,048: 1242648 -> 1245440. The joint merge recomputes it.
 # 2026-12-25 B569 lane B (built-in places for the four known Game Boy ROMs' map tables, checked by the matchers and the file sum; code and a number table only, no art): artless 1,246,624 B (from 1,244,784, +1,840), image + 2,048: 1245440 -> 1248672. The joint merge recomputes it.
 # 2026-12-25 join of B569 (A + B + fix round) and B570 (A, B, C: undo cures, half-drawn frames, two Game Boy page repairs; code, a number table and short words only, no art): joined artless 1,248,312 B + 2,048: 1248672 -> 1250360.
-MAX_GBA_BYTES=1250360
+# 2026-12-25 B571 L2 (the saved file of found places: record, fill and prove, verified read/write, device wiring; code only, no art): measured artless 1,253,080 B (+4,232 over L1), image + 2,048: 1250360 -> 1255128. The joint merge recomputes it.
+MAX_GBA_BYTES=1255128
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
