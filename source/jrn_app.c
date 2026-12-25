@@ -700,12 +700,13 @@ static uint32_t ja_item_depth(uint32_t d, const char* name) {
  * construction -- every pair/chain link below the newest carries it -- so a trailing run of them (the newest `av` re-appliable steps, walked back from the tip) has no
  * partner on the card and is cut. *cut = how many. Game Boy images never carry the name. B567 f8: a "Take item" / "Swap item" with no give after it is the same
  * half: the item was in the RAM hand, so re-applying it alone would leave the item on no Pokemon.
- * B570-D: all != 0 (the card lacks recorded steps) also cuts from the lowest Take / "Swap item" with no Give above it, however many edits lie on top: every step
- * rests on the one below it. all == 0 is the trailing run only, so undo and redo within one session are as before. */
+ * B570-D: all != 0 (the card lacks recorded steps: the load's offer is open, or a transfer lies above) also cuts from the lowest Take / "Swap item" with no Give
+ * above it, however many edits lie on top: every step rests on the one below it. all == 0 is the trailing run only, so undo and redo within one session are as
+ * before; a trailing "Swap item" is cut down to and including its own Take (`open`). */
 static int ja_cut_walk(uint32_t av, uint32_t total, int all, uint32_t* cut) {
   JrnRec w;
   uint32_t t = jrn_tip(&s_j), idx = total, n = 0, c = 0, d = 0;
-  int rc;
+  int rc, open = 0;
   *cut = 0;
   if (s_ai.slot < 0 || !av || av > total) return 0;
   while (idx > av) {                                          /* from the tip down to the newest re-appliable step */
@@ -719,15 +720,15 @@ static int ja_cut_walk(uint32_t av, uint32_t total, int all, uint32_t* cut) {
     rc = jrn_find(&s_j, t, &w);
     if (rc) return rc;
     int step = w.kind == JRN_KIND_STEP;   /* a CHAIN head counts too: a swap's drop 1 beyond one record (an unprimed save) is written straight to the card, so it is the usual lone half */
-    if (step && ((!d && (strcmp(w.name, "Take item") == 0 || strcmp(w.name, "Swap item") == 0)) || (n == c && strcmp(w.name, "Swap") == 0))) { c = n + 1u; d = 0; }
-    else if (!all) break;
+    if (step && ((!d && (strcmp(w.name, "Take item") == 0 || strcmp(w.name, "Swap item") == 0)) || (n == c && strcmp(w.name, "Swap") == 0))) { c = n + 1u; d = 0; open = strcmp(w.name, "Swap item") == 0; }
+    else if (!all && !open) break;
     else if (step) d = ja_item_depth(d, w.name);
     n++; t = w.parent;
   }
   *cut = c;
   return 0;
 }
-static int ja_cut_tail(uint32_t av, uint32_t total, uint32_t* cut) { return ja_cut_walk(av, total, jrn_offer(&s_j) != 0, cut); }
+static int ja_cut_tail(uint32_t av, uint32_t total, uint32_t* cut) { return ja_cut_walk(av, total, jrn_offer(&s_j) || av < total, cut); }
 
 /* How many recorded steps the load holds back (0 = none, or a read fault). */
 static uint32_t ja_held(uint32_t* total) {
@@ -1302,17 +1303,17 @@ static int ja_chord_pair(int dir, int* land, uint32_t kid[3]) {
   return 0;
 }
 
-/* #410: 1 = a press of `want` steps would reach into the load-time offer's cut tail (an unpaired older half: the redo chord must not step onto it), 0 = it is
+/* #410: 1 = the next step lies in the load-time offer's cut tail (an unpaired older half: the redo chord must not step onto it), 0 = it is
  * allowed (or there is none -- jrnapp_step reports that), <0 = a read fault in the walk (the caller refuses; never a half swap). After a re-apply refused with JRN_E_IO (nothing
  * applied, nothing discarded) the cursor still sits BELOW a swap's drop 1 whose partner is not on the card; stepping it would delete the displaced mon from the image. */
-static int __attribute__((noinline)) ja_redo_in_cut(uint32_t want) {
+static int __attribute__((noinline)) ja_redo_in_cut(int item) {
   uint32_t av = 0, total = 0, cut = 0;
   int rc = jrn_redo_info(&s_j, &av, &total, 0);
   if (rc < 0) return rc;                                     /* fail CLOSED */
-  if (!av) return 0;
+  if (!av || (item && av == total && !jrn_offer(&s_j))) return 0;   /* the card lacks nothing: a Take is redone as before */
   rc = ja_cut_tail(av, total, &cut);
   if (rc) return rc < 0 ? rc : JRN_E_STATE;
-  return cut + want > av ? 1 : 0;
+  return cut >= av ? 1 : 0;
 }
 
 /* B570: "Give item", or "Give item +N" when the press took N other edits with it (N <= JA_REDO_HOPS). 17 letters at most. */
@@ -1348,8 +1349,8 @@ int jrnapp_step_pair(int dir, char name[25]) {
   }
   if (g == JRN_E_CROSSED) { if (name) memcpy(name, "Give item", 10); return g; }   /* B570: nothing moved */
   if (g < 0) { ja_event("swap pair: a read fault in the group walk, the press is refused", g); return g; }   /* #322: nothing moved, never a smaller group */
-  if (dir > 0 && (g < 1 || jrn_offer(&s_j))) {                 /* #410: see ja_redo_in_cut. B570-D: while the card lacks recorded steps, an item run or a pair asks too */
-    rc = ja_redo_in_cut(g > 1 ? (uint32_t)g : 1u);
+  if (dir > 0 && (g < 1 || c1 || jrn_offer(&s_j))) {           /* #410: see ja_redo_in_cut. B570-D: a redo that begins at a Take asks too, and any redo while the load's offer is open */
+    rc = ja_redo_in_cut(c1 != 0);
     if (rc < 0) { ja_event("redo: a read fault in the half-swap guard, the press is refused", rc); return rc; }
     if (rc > 0) return JRN_NOOP;                                /* nothing moved */
   }

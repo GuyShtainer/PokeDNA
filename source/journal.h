@@ -368,7 +368,7 @@ uint32_t jrn_tip(const Jrn* j);
 /* 1 when the journal holds recorded steps the loaded image does not (the load-time re-apply
  * offer, D1): the last cursor position is past the anchor. An undone-and-saved image is NOT an
  * offer -- its cursor marker says the cursor sits where the image does. Cleared by a decline
- * (jrn_mark_discarded), an undo, a new step, or by redoing up to the target. */
+ * (jrn_mark_discarded), a new step, or by redoing up to the target; an undo keeps it (B570-D). */
 int      jrn_offer(const Jrn* j);
 int      jrn_pending(const Jrn* j);       /* sealed records not yet on disk */
 /* Look a STEP record up by seq (pending first, then the segments). 0 found, else JRN_E_FLOOR. */

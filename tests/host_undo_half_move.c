@@ -516,7 +516,7 @@ static void load_rows(int known) {
   const char* what = "1: edit, Take, edit, cut";
   item_seed(13, 0, known); edit(); c1 = jrnapp_cursor(); take_a(); edit(); reopen(); answer = 1; load();
   OK(ld_n == 1 && ld_av == 1 && jrnapp_cursor() == c1, "offered %u (%u now), cursor %u", (unsigned)ld_n, (unsigned)ld_av, (unsigned)jrnapp_cursor()); ITEMS_ARE(13, 0, 0, "after the load");
-  SAYS(q1, "Re-apply 1 step? 2 left out: item move cut off."); SAYS(box1, "1 step is back in the save."); SAYS(box2, "2 left out: item move cut off.");
+  SAYS(q1, "Re-apply 1 step? 2 left out: a move was cut off."); SAYS(box1, "1 step is back in the save."); SAYS(box2, "Save on exit to keep them.");
   reopen(); load(); OK(ld_n == 0 || ld_av == 1, "the next load: %u/%u", (unsigned)ld_n, (unsigned)ld_av); ITEMS_ARE(13, 0, 0, "the next load"); jrnapp_close(&g_rec);
   what = "2: Take, edit, cut";
   item_seed(13, 0, known); take_a(); edit(); reopen(); snap(&after);
@@ -535,7 +535,7 @@ static void load_rows(int known) {
     OK(ld_n == 1 && ld_av == 1 && jrnapp_cursor() == c1, "offered %u/%u, cursor %u", (unsigned)ld_n, (unsigned)ld_av, (unsigned)jrnapp_cursor()); ITEMS_ARE(13, 25, 0, "after the load"); jrnapp_close(&g_rec); }
   what = "6: a mon Swap just below the open Take";
   item_seed(13, 0, known); edit(); c1 = jrnapp_cursor(); swap_mon(); take_a(); edit(); reopen(); answer = 1; load();
-  OK(ld_n == 1 && ld_av == 1 && jrnapp_cursor() == c1, "offered %u/%u, cursor %u", (unsigned)ld_n, (unsigned)ld_av, (unsigned)jrnapp_cursor()); ITEMS_ARE(13, 0, 0, "after the load"); SAYS(q1, "Re-apply 1 step? 3 left out: item move cut off."); jrnapp_close(&g_rec);
+  OK(ld_n == 1 && ld_av == 1 && jrnapp_cursor() == c1, "offered %u/%u, cursor %u", (unsigned)ld_n, (unsigned)ld_av, (unsigned)jrnapp_cursor()); ITEMS_ARE(13, 0, 0, "after the load"); SAYS(q1, "Re-apply 1 step? 3 left out: a move was cut off."); jrnapp_close(&g_rec);
   what = "7: one failed read at each read of the load";
   for (int xfer = 0; xfer < 2; xfer++) {
     long k; int refused = 0;
@@ -573,16 +573,51 @@ static void load_rows(int known) {
   kept_refuses(what, known); jrnapp_close(&g_rec);
   what = "11: Take, edit, transfer, cut: the dialog";
   item_seed(13, 0, known); take_a(); edit(); transfer(); reopen(); answer = 0; load();
-  OK(ld_n == 1 && ld_av == 0, "%u/%u", (unsigned)ld_n, (unsigned)ld_av); SAYS(q1, "Item move cut off before Release. A forgets the steps.");
+  OK(ld_n == 1 && ld_av == 0, "%u/%u", (unsigned)ld_n, (unsigned)ld_av); SAYS(q1, "A move was cut off before Release. A forgets the steps.");
   answer = 1; load(); reopen(); load(); OK(ld_n == 0 && !*said, "A did not forget: %u", (unsigned)ld_n); ITEMS_ARE(13, 0, 0, "after A"); jrnapp_close(&g_rec);
   what = "11b: edit, Take, edit, transfer, edit, cut";
   item_seed(13, 0, known); edit(); c1 = jrnapp_cursor(); take_a(); edit(); transfer(); edit(); reopen(); answer = 1; load();
   OK(ld_n == 3 && ld_av == 1 && jrnapp_cursor() == c1, "%u/%u, cursor %u", (unsigned)ld_n, (unsigned)ld_av, (unsigned)jrnapp_cursor()); ITEMS_ARE(13, 0, 0, "after the load");
-  SAYS(q1, "Re-apply 1 step? 2 left out: item move cut off."); SAYS(box2, "2 left out: item move cut off.");
+  SAYS(q1, "Re-apply 1 step? 2 left out: a move was cut off."); SAYS(box2, "Save on exit to keep them.");
   kept_refuses(what, known);
-  /* nothing is discarded: once a SAVE puts the card on this point, the transfer is still ahead. (What that later load does with the held Take is not pinned here.) */
-  save_now(); reopen(); { uint32_t av = 0, n = jrnapp_offer(&av, nm); OK(n == 4 && av == 2 && !strcmp(nm, "Release"), "after a SAVE: %u/%u '%s'", (unsigned)n, (unsigned)av, nm); }
-  jrnapp_close(&g_rec); answer = 1;
+  /* nothing is discarded: once a SAVE puts the card on this point the transfer is still ahead, and the open Take stays held on that load too */
+  save_now(); reopen(); load(); OK(ld_n == 2 && ld_av == 0, "after a SAVE: %u/%u", (unsigned)ld_n, (unsigned)ld_av); SAYS(q1, "A move was cut off before Release. A forgets the steps."); ITEMS_ARE(13, 0, 0, "after a SAVE");
+  jrnapp_close(&g_rec);
+  what = "12: saved edit, Take, edit, transfer, cut, kept, then undo, redo, redo";
+  item_seed(13, 0, known); edit(); c1 = jrnapp_cursor(); save_now(); take_a(); edit(); transfer(); reopen(); answer = 0; load(); OK(ld_n == 1 && ld_av == 0, "%u/%u", (unsigned)ld_n, (unsigned)ld_av);
+  for (int i = 0; i < 2; i++) { rc = app_undo_redo(i ? 1 : -1, nm); reread(); OK(rc == AUR_DONE, "press %d: rc %d '%s'", i, rc, nm); }
+  OK(jrnapp_cursor() == c1, "cursor %u", (unsigned)jrnapp_cursor()); kept_refuses(what, known); ITEMS_ARE(13, 0, 0, "kept");
+  what = "13: the same after a SAVE and a second load";
+  save_now(); reopen(); load(); OK(ld_n == 1 && ld_av == 0, "%u/%u", (unsigned)ld_n, (unsigned)ld_av); kept_refuses(what, known);
+  for (int i = 0; i < 2; i++) { rc = app_undo_redo(i ? 1 : -1, nm); reread(); OK(rc == AUR_DONE, "press %d: rc %d '%s'", i, rc, nm); }
+  kept_refuses(what, known); ITEMS_ARE(13, 0, 0, "kept"); jrnapp_close(&g_rec);
+  what = "14: a read fault left the load without a question, then undo, redo, redo";
+  { long k; int left = 0;
+    for (k = 0; k < 600; k++) {
+      item_seed(13, 0, known); edit(); c1 = jrnapp_cursor(); save_now(); take_a(); edit(); reopen(); answer = 1; rd_fail_read_at = k; load(); bool hit = rd_fail_read_at < 0; rd_fail_read_at = -1;
+      if (jrnapp_tip() != c1) { left++; (void)app_undo_redo(-1, nm); (void)app_undo_redo(1, nm); (void)app_undo_redo(1, nm); reread(); OK(jrnapp_cursor() == c1, "read %ld: cursor %u", k, (unsigned)jrnapp_cursor()); }
+      ITEMS_ARE(13, 0, 0, "after the presses"); jrnapp_close(&g_rec);
+      if (!hit) break;
+    }
+    OK(k < 600 && left >= 2, "%d loads left the steps, %ld reads", left, k); }
+  what = "15: no power cut: Take, edit, Swap item, the hand given up, undone and saved";
+  item_seed(13, 25, known); edit(); c1 = jrnapp_cursor(); take_a(); edit(); give_b(); g_item_held = 0; g_item_clip = 0; { const uint32_t tip = jrnapp_cursor(); int moved = 7;
+    rc = app_undo_redo(-1, nm); reread(); OK(rc == AUR_DONE && jrnapp_cursor() == c1, "undo: rc %d '%s', cursor %u", rc, nm, (unsigned)jrnapp_cursor()); snap(&after);
+    rc = app_history_jump(tip, nm, &moved); reread(); OK(rc != AUR_DONE && !moved && same(&after), "jump: rc %d, %d moved", rc, moved); ITEMS_ARE(13, 25, 0, "after the jump"); }
+  save_now(); reopen(); answer = 1; load(); OK(same(&after), "the load moved something"); ITEMS_ARE(13, 25, 0, "after the load"); SAYS(said, "LAST MOVE CUT OFF"); jrnapp_close(&g_rec);
+  what = "15b: the cut stops at the Take of that Swap item: an older given-up Take below it is offered";
+  { BoxSource pc = { 0, app_mark_pc_dirty };
+    item_seed(13, 25, known); take_b(); g_item_held = 0; g_item_clip = 0; edit(); item_put(&pc, mon_b(), 0, 25, "Held item"); take_a(); give_b(); g_item_held = 0; g_item_clip = 0;
+    for (int i = 0; i < 4; i++) { rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo %d: rc %d '%s'", i, rc, nm); }
+    OK(jrnapp_cursor() == 0, "cursor %u", (unsigned)jrnapp_cursor()); save_now(); reopen(); answer = 1; load(); OK(ld_n == 3 && ld_av == 3, "offered %u/%u", (unsigned)ld_n, (unsigned)ld_av); ITEMS_ARE(13, 25, 0, "after the load"); jrnapp_close(&g_rec); }
+  what = "1b: row 1, then a SAVE and a second load: the held steps were discarded";
+  item_seed(13, 0, known); edit(); c1 = jrnapp_cursor(); take_a(); edit(); reopen(); answer = 1; load(); OK(jrnapp_tip() == c1, "tip %u, want %u", (unsigned)jrnapp_tip(), (unsigned)c1);
+  save_now(); reopen(); load(); OK(ld_n == 0 && !*said, "offered %u '%s'", (unsigned)ld_n, said); ITEMS_ARE(13, 0, 0, "after a SAVE"); jrnapp_close(&g_rec);
+  what = "16: in one session a lone given-up Take is redone as before";
+  item_seed(13, 0, known); take_a(); g_item_held = 0; g_item_clip = 0;
+  for (int i = 0; i < 2; i++) { rc = app_undo_redo(i ? 1 : -1, nm); reread(); OK(rc == AUR_DONE, "press %d: rc %d '%s'", i, rc, nm); }
+  ITEMS_ARE(0, 0, 0, "redone"); jrnapp_close(&g_rec);
+  answer = 1;
 }
 
 /* Hatch of a new and of a known species: ONE step called "Hatch", the dex bits with it. */

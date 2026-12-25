@@ -11821,8 +11821,8 @@ int app_history_jump(uint32_t target, char stop[25], int* moved) {
 static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t avail, const char* stop) {
   char l1[96], l2[48];
   bool yes;
-  const uint32_t held = jrnapp_held();   /* B570-D: left out, an item move was cut off */
-  if (held) log_line("journal: %lu step(s) left out, an item move was cut off", (unsigned long)held);
+  const uint32_t held = jrnapp_held();   /* B570-D: left out, a move was cut off */
+  if (held) log_line("journal: %lu step(s) left out, a move was cut off", (unsigned long)held);
   if (avail) {
     if (held) siprintf(l1, PDNA_JRN_HELD_Q_FMT, (unsigned long)avail, avail == 1 ? "" : "s", (unsigned long)held);
     else      siprintf(l1, "%lu recorded step%s not in this save - re-apply? B = discard them.", (unsigned long)n, n == 1 ? " is" : "s are");
@@ -11845,8 +11845,7 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
       app_journal_rederive();
       imgf_staged(&g_img);                                    /* the image is ahead of the card: the exit save confirms once */
       siprintf(l1, PDNA_REAPPLY_L1_FMT, k, k == 1 ? " is" : "s are");
-      if (held) { siprintf(l2, PDNA_JRN_HELD_L2_FMT, (unsigned long)held); }
-      else if (stop && stop[0]) { siprintf(l2, "Stops at %.20s: redo by hand.", stop); }
+      if (!held && stop && stop[0]) { siprintf(l2, "Stops at %.20s: redo by hand.", stop); }
       else siprintf(l2, "Save on exit to keep them.");
       msg_wait("RE-APPLIED", UI_OK, l1, l2);
     } else if (k == JRN_E_IO || k == JRN_E_VERIFY || k == JRN_E_STOPPED) {   /* B504: a card fault, nothing applied and nothing discarded (jrn_app.c:829, :835): the next open offers the steps again */

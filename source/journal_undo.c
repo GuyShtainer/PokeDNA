@@ -210,7 +210,6 @@ int jrn_undo(Jrn* j, const JrnImage* img, JrnRec* undone) {
   if (rc) return rc;
   oldcur = j->cursor; oldtip = j->tip;
   j->cursor = r.parent;
-  j->offer = 0;                                             /* the user chose to be here */
   if (pending) {
     jrn_i_pend_pop(j, start);                               /* never hit the disk: no SD I/O */
     j->tip = j->cursor;
