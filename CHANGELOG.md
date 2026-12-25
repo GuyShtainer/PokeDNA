@@ -18,6 +18,9 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
   after that, a modified Gold 15.1 and 9.9. Not timed on a cartridge. Blue and Silver use the same file, but were not tested.
 - **The first CREATE in a Red, Yellow, Gold or Crystal save is faster**: in the emulator with the ROM built into PokeDNA, 0.9
   seconds instead of 5.5 for Red, 1.7 instead of 11.8 for Gold.
+- **CREATE in a modified Red or Gold** also searches only once: the same small file remembers where the game keeps its level-up
+  moves. In the emulator, with the game read from a simulated card, finding them took 44 seconds the first time and 9 after a
+  restart for a modified Red, 100 and 18 for a modified Gold. Not timed on a cartridge.
 
 ### Fixed
 - **Undo and a carried item.** After TAKE ITEM, a move to or from the Bank, then GIVE ITEM, one undo could leave the item on
