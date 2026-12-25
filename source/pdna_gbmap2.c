@@ -1839,10 +1839,8 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
   }
   GbmapLoan loan;
   if (!gbmap_info_lend(&loan, !vc->key.ok, ROM_GBMAP2_SCRATCH_MIN)) return;
-#ifndef PDNA_DELTA
   GbplHow how = GBPL_NONE;
   if (loan.file) gbplaces_read(2u, loan.file);   /* B571: before the ROM is opened */
-#endif
 
   RomGbMap2 g; memset(&g, 0, sizeof g);
   bool located = false;
@@ -1858,12 +1856,10 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
   }
   if (title_ok) {
     bool filled = true;
-#ifndef PDNA_DELTA
     /* B571: fill the visit from the built-in row, a saved record or the scan; a failed one is not run twice */
-    if (loan.file)
+    if (GBPLACES_ON && loan.file)
       filled = gbj2_visit_fill(vc, rom.fused, gbmap2_rom_read, &rom, romsz, loan.scratch, loan.len, loan.file, loan.proof,
                                app_can_edit(), &how);
-#endif
     if (filled) located = gbj2_visit_open(vc, rom.fused, &g, 0, 0, gbmap2_rom_read, &rom, romsz, loan.scratch, loan.len);
   }
   if (!opened)        out->err = PDNA_GBINFO_NO_ROM;   /* B567: no ROM for this save */
@@ -1883,9 +1879,7 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
     }
   }
   gbmap2_rom_close(&rom);
-#ifndef PDNA_DELTA
   if (loan.file) gbplaces_done(2u, loan.file, how);   /* B571: after the ROM is closed, before the loan goes back */
-#endif
   gb12_arena_tail_release();
 }
 

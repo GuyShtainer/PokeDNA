@@ -101,8 +101,7 @@ _Static_assert(sizeof(GbPlaces) <= GBMAP_FILE_ROOM, "the file fits in front of t
 
 bool __attribute__((noinline)) gbmap_info_lend(GbmapLoan* l, bool fresh, uint32_t least) {
   l->file = 0; l->proof = 0;
-#ifndef PDNA_DELTA
-  if (fresh) {
+  if (GBPLACES_ON && fresh) {
     uint8_t* p = gb12_arena_tail(GBJ_LEND_BYTES + GBMAP_FILE_ROOM + GBJ_PROOF_BYTES);
     if (p) {
       l->scratch = p; l->len = GBJ_LEND_BYTES;
@@ -111,9 +110,6 @@ bool __attribute__((noinline)) gbmap_info_lend(GbmapLoan* l, bool fresh, uint32_
       return true;
     }
   }
-#else
-  (void)fresh;
-#endif
   l->scratch = gbmap_scan_lend(least, &l->len);
   return l->scratch != 0;
 }
@@ -1892,10 +1888,8 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
   }
   GbmapLoan loan;
   if (!gbmap_info_lend(&loan, !vc->key.ok, ROM_GBMAP_SCRATCH_MIN)) return;
-#ifndef PDNA_DELTA
   GbplHow how = GBPL_NONE;
   if (loan.file) gbplaces_read(1u, loan.file);   /* B571: before the ROM is opened */
-#endif
 
   RomGbMap1 g; memset(&g, 0, sizeof g);
   GbMap1Header hdr;
@@ -1906,12 +1900,10 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
   if (cls != GB1RC_NONE) {
     if (cls != GB1RC_WRONG) {
       bool located = true;
-#ifndef PDNA_DELTA
       /* B571: fill the visit from the built-in row, a saved record or the scan; a failed one is not run twice */
-      if (loan.file)
+      if (GBPLACES_ON && loan.file)
         located = gbj1_visit_fill(vc, rom.fused, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len, loan.file, loan.proof,
                                   app_can_edit(), &how);
-#endif
       if (located) rom_ok = gbj1_visit_open(vc, rom.fused, &g, 0, 0, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len);
     } else {
       out->err = PDNA_GBMAP1_INFO_WRONG;
@@ -1932,9 +1924,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
     }
   }
   gbmap_rom_close(&rom);
-#ifndef PDNA_DELTA
   if (loan.file) gbplaces_done(1u, loan.file, how);   /* B571: after the ROM is closed, before the loan goes back */
-#endif
   gb12_arena_tail_release();
 }
 
