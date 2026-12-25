@@ -1110,13 +1110,23 @@ static void t_swap_pair_shape_and_rollback_failure(void) {
   memcpy(snapH, sv, sizeof sv);
   CHECK(app_world_reset(), "world");
   CHECK(stage_swap(10, 11, 12), "stage the swap again");
-  CHECK(jrnapp_stopped() == false, "#339 before the fault the journal is live (a second press would work)");
-  rd_fail_all_writes = 1;                                   /* the flush between the halves fails: recording stops, the rollback is refused */
+  rd_fail_all_writes = 1;                                   /* B570: a press writes nothing between its steps, so a card that refuses every write cannot cut it in half */
   {
     int rc = jrnapp_step_pair(-1, nm);
     rd_fail_all_writes = 0;
-    CHECK(jrnapp_stopped() == true, "#339 the write fault that made the half LATCHED the journal: the HALF dialog must not promise a retry");
-    CHECK(rc == JRN_OK && strcmp(nm, "half a swap") == 0, "#303 (g) a refused rollback returns JRN_OK named 'half a swap' (the caller re-derives): rc %d '%s'", rc, safe(nm));
+    CHECK(rc == JRN_OK && strcmp(nm, "Swap") == 0 && jrnapp_cursor() == 1u, "#303 (g) dead writes: the whole press lands (rc %d '%s', cursor %u)", rc, safe(nm), (unsigned)jrnapp_cursor());
+  }
+  {                                                          /* the card stops answering READS in mid-press: the second half is refused AND so is the rollback */
+    long k;
+    int rc = JRN_OK;
+    for (k = 0; k < 400; k++) {
+      CHECK(app_world_reset() && stage_swap(10, 11, 12) && jrnapp_flush() == JRN_OK, "stage for a dead card");
+      rd_fail_reads_after = k;
+      rc = jrnapp_step_pair(-1, nm);
+      rd_fail_reads_after = -1;
+      if (strcmp(nm, "half a swap") == 0) break;
+    }
+    CHECK(rc == JRN_OK && strcmp(nm, "half a swap") == 0, "#303 (g) a refused rollback returns JRN_OK named 'half a swap' (the caller re-derives): rc %d '%s' k %ld", rc, safe(nm), k);
     CHECK(jrnapp_cursor() == 2u && memcmp(sv, snapH, sizeof sv) == 0, "#303 (g) cursor %u on the older half and the image EXACTLY the half state (journal and image agree)", (unsigned)jrnapp_cursor());
   }
 }
@@ -1582,11 +1592,23 @@ static void t_swap_chain_rollback(void) {
   memcpy(snapH, sv, sizeof sv);
   CHECK(app_world_reset(), "world");
   CHECK(stage_chain(2, 0), "stage the chain a third time");
-  rd_fail_all_writes = 1;
+  rd_fail_all_writes = 1;                                   /* B570: no write between the steps, so dead writes do not cut the group */
   {
     int rc = jrnapp_step_pair(-1, nm);
     rd_fail_all_writes = 0;
-    CHECK(rc == JRN_OK && strcmp(nm, "half a swap") == 0, "#314b a refused rollback in a 3-step group is the half-swap contract: rc %d '%s'", rc, safe(nm));
+    CHECK(rc == JRN_OK && strcmp(nm, "Swap") == 0 && jrnapp_cursor() == g_chain_base, "#314b dead writes: all three steps land (rc %d '%s', cursor %u)", rc, safe(nm), (unsigned)jrnapp_cursor());
+  }
+  {
+    long k;
+    int rc = JRN_OK;
+    for (k = 0; k < 400; k++) {                              /* the first read count from which a dead card leaves exactly ONE step applied */
+      CHECK(app_world_reset() && stage_chain(2, 0) && jrnapp_flush() == JRN_OK, "stage the chain for a dead card");
+      rd_fail_reads_after = k;
+      rc = jrnapp_step_pair(-1, nm);
+      rd_fail_reads_after = -1;
+      if (strcmp(nm, "half a swap") == 0 && jrnapp_cursor() == g_chain_base + 2u) break;
+    }
+    CHECK(rc == JRN_OK && strcmp(nm, "half a swap") == 0, "#314b a refused rollback in a 3-step group is the half-swap contract: rc %d '%s' k %ld", rc, safe(nm), k);
     CHECK(jrnapp_cursor() == g_chain_base + 2u && memcmp(sv, snapH, sizeof sv) == 0, "#314b cursor %u (one step applied) and the image exactly the one-step-undone state (journal and image agree)", (unsigned)jrnapp_cursor());
   }
 }

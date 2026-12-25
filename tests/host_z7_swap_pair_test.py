@@ -242,7 +242,7 @@ def main() -> int:
     must_fail("funnel", "A3", "crossed ignored", [(J, "!r->aux && !r->crossed;", "!r->aux;")])
     must_fail("funnel", "A4", "mismatch tolerated", [(J, "if (s_rec[sp.before + i] != s_sig.after[q]) return 0;", "if (s_rec[sp.before + i] != s_sig.after[q]) continue;")])
     must_fail("funnel", "A5", "minimum compared bytes dropped", [(J, "return match >= JA_MATCH_MIN;", "return match >= 1u;")])
-    must_fail("funnel", "A6", "no rollback", [(J, "rb = jrnapp_step(-dir, n1);", "rb = JRN_OK;")])
+    must_fail("funnel", "A6", "no rollback", [(J, "rb = ja_step(-dir, dir > 0 ? 1u : 0, n1);", "rb = JRN_OK;")])
     must_fail("funnel", "A7", "wrong section stride", [(J, "(uint32_t)(sp->region - JA_PC_FIRST) * G3_SECTOR_DATA_SIZE", "(uint32_t)(sp->region - JA_PC_FIRST) * 3967u")])
     must_fail("funnel", "A8", "History never labels", [(J, "ja_label(rows[n - 1].name, \" 2/2\");", ";"), (J, "ja_label(rows[n].name, \" 1/2\");", ";")])
     must_fail("funnel", "A9", "redo never pairs", [(J, "  if (!p1) return 0;\n  if (p3) {", "  return 0;\n  if (p3) {")])

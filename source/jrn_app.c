@@ -889,8 +889,10 @@ void jrnapp_mark_saved(void) {
 
 /* One undo (dir < 0) or redo (dir > 0) through the engine's cursor rule. A full pending buffer flushes once and
  * retries. Returns JRN_OK (name = the step, "" when unknown) or a JRN_E_* / JRN_NOOP: nothing was patched unless 0. */
-/* child != 0 (a redo only): the step directly above the cursor, already found by the caller's walk, so the engine does not scan down from the tip
- * again. jrn_redo_child refuses a child whose parent is not the cursor. 0 = walk as before. */
+/* child, for a redo: the step directly above the cursor, already found by the caller's walk, so the engine does not scan down from the tip
+ * again (jrn_redo_child refuses a child whose parent is not the cursor); 0 = walk as before.
+ * child, for an undo: non-zero = a later step of a group whose first step already flushed the pending records. No flush here: a card fault
+ * while writing the cursor note mid-group would stop the journal and the rollback with it, leaving the item on nobody. */
 static int ja_step(int dir, uint32_t child, char name[25]) {
   JrnRec rec;
   int rc, retried = 0;
@@ -902,7 +904,7 @@ static int ja_step(int dir, uint32_t child, char name[25]) {
    * undo with no SD I/O, which throws the redo target away -- and a swap is TWO drops, so with the first drop on disk and
    * the second pending an undo/redo round trip lands on the half-swap (the displaced mon in nobody's hands, 29/30) with
    * no way to redo the second half. One verified flush before an undo keeps every step redoable. */
-  if (dir < 0 && jrn_pending(&s_j)) (void)jrnapp_flush();
+  if (dir < 0 && !child && jrn_pending(&s_j)) (void)jrnapp_flush();
   for (;;) {
     rc = dir < 0 ? jrn_undo(&s_j, &s_r->img, &rec)
          : child ? jrn_redo_child(&s_j, &s_r->img, child, &rec) : jrn_redo(&s_j, &s_r->img, &rec);
@@ -1224,14 +1226,19 @@ static int ja_item_run(uint32_t top, uint32_t* others) {
 
 /* A redo: c1 (the step just above the cursor) is a "Take item" -- the longest run on the way to the tip that begins there. */
 static int ja_item_ahead(uint32_t c1, uint32_t* others) {
-  uint32_t t, cur = jrn_cursor(&s_j);
+  uint32_t t, cur = jrn_cursor(&s_j), open = 0;
   JrnRec w;
   int n;
   for (t = jrn_tip(&s_j); t != cur; t = w.parent) {
-    n = ja_item_run(t, others);
-    if (n == JRN_E_CROSSED) n = 0;                             /* B570: no span to redo from here */
-    if (n < 0 || (n && t + 1u == c1 + (uint32_t)n)) return n;
-    if (jrn_find(&s_j, t, &w)) return 0;
+    n = jrn_find(&s_j, t, &w);
+    if (n) return n == JRN_E_IO ? n : 0;
+    if (t == c1) return open ? JRN_E_CROSSED : 0;              /* a Give above closes this Take, but not as one press */
+    if (!open && ja_item_depth(0, w.name)) {                   /* the top of an outermost transfer */
+      n = ja_item_run(t, others);
+      if (n == JRN_E_CROSSED) n = 0;
+      if (n < 0 || (n && t + 1u == c1 + (uint32_t)n)) return n;
+    }
+    open = ja_item_depth(open, w.name);
   }
   return 0;
 }
@@ -1346,11 +1353,11 @@ int jrnapp_step_pair(int dir, char name[25]) {
   if (rc != JRN_OK) { if (name) memcpy(name, n1, 25); return rc; }   /* nothing moved */
   if (strcmp(n1, "partial step") == 0) { if (name) memcpy(name, n1, 25); return JRN_OK; }   /* B570: never step on from a half-applied step */
   for (d = 1; d < (unsigned)g; d++) {                                    /* g <= JA_GROUP_MAX, or an item run: the loop is bounded */
-    rc = ja_step(dir, dir > 0 ? (item ? c1 + d : kid[d]) : 0, n2);
+    rc = ja_step(dir, dir > 0 ? (item ? c1 + d : kid[d]) : 1u, n2);
     if (rc == JRN_OK && strcmp(n2, "partial step") == 0) { if (name) memcpy(name, n2, 25); return JRN_OK; }
     if (rc == JRN_OK) continue;
     for (k = 0; k < d && rb == JRN_OK; k++) {                          /* roll back every step already applied, newest first */
-      rb = jrnapp_step(-dir, n1);
+      rb = ja_step(-dir, dir > 0 ? 1u : 0, n1);
       if (rb == JRN_OK && strcmp(n1, "partial step") == 0) { if (name) memcpy(name, n1, 25); return JRN_OK; }
     }
     ja_event("swap pair: a later half refused, the applied ones rolled back", rc);
