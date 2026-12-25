@@ -2952,9 +2952,9 @@ void pdna_map(uint8_t* sb1, uint8_t* sb2, PkGame game) {
       ui_text(4, 80, UI_DIM, "Wrong ROM for this save?");
     }
 
-    ui_hline(0, 140, UI_SCR_W, UI_BORDER);
-    ui_text(4, 144, UI_DIM, "A view map  SEL change ROM");
-    ui_text(4, 152, UI_DIM, PDNA_ML_INFO_FOOT);
+    ui_hline(0, 137, UI_SCR_W, UI_BORDER);
+    ui_text(4, 141, UI_DIM, "A view map  SEL change ROM");
+    ui_text(4, 151, UI_DIM, PDNA_ML_INFO_FOOT);
     if (perf_first_paint) { perf_first_paint = false; perf_span_end(); }
 
     u16 k = s_wait(KEY_A | KEY_B | KEY_SELECT | KEY_START);

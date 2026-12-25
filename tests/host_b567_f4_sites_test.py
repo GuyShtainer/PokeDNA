@@ -246,7 +246,15 @@ mutant("the row keeps the stored name", "pdna_gbsummary.c", 'if (field == GBE_NI
 @pin("f4-7 no view and no lists in the footer of a page without a map")
 def _(T):
     t = strip_comments(T["pdna_gbmapinfo.c"])
-    return "if (in->ok)        ui_text(4, 144" in t and "in->lists && in->ok ? PDNA_ML_INFO_FOOT" in t
+    return "if (in->ok)        ui_text(4, 141" in t and "in->lists && in->ok ? PDNA_ML_INFO_FOOT" in t
+
+
+@pin("b570-8 the two footer rows of both map info pages stand apart")
+def _(T):
+    g = strip_comments(T["pdna_gbmapinfo.c"])
+    m = strip_comments(T["pdna_map.c"])
+    return (order(g, "ui_hline(0, 137,", "ui_text(4, 141,", "ui_text(4, 151,")
+            and order(m, "ui_hline(0, 137,", 'ui_text(4, 141, UI_DIM, "A view map', "ui_text(4, 151, UI_DIM, PDNA_ML_INFO_FOOT)"))
 
 
 @pin("f4-7 both generations say the ROM is missing")
@@ -278,8 +286,12 @@ def _(T):
     return order(f, "gen != ui_clear_gen()", "else if (psel != csel)", "psel = csel;", "psel = -1;")
 
 
-mutant("the view key stays on a page without a map", "pdna_gbmapinfo.c", "if (in->ok)        ui_text(4, 144", "if (1)        ui_text(4, 144",
+mutant("the view key stays on a page without a map", "pdna_gbmapinfo.c", "if (in->ok)        ui_text(4, 141", "if (1)        ui_text(4, 141",
        "f4-7 no view and no lists in the footer of a page without a map")
+mutant("the Game Boy rows touch again", "pdna_gbmapinfo.c", "ui_text(4, 151,", "ui_text(4, 149,",
+       "b570-8 the two footer rows of both map info pages stand apart")
+mutant("the Gen 3 rows touch again", "pdna_map.c", "ui_text(4, 151, UI_DIM, PDNA_ML_INFO_FOOT)", "ui_text(4, 149, UI_DIM, PDNA_ML_INFO_FOOT)",
+       "b570-8 the two footer rows of both map info pages stand apart")
 mutant("one dim step again", "pdna_gbmap2.c", "PDNA_A2_DIM_H, 2)", "PDNA_A2_DIM_H, 1)", "f4-8 both panels dim two steps and keep the glove off the text")
 mutant("the frame back on the letters", "pdna_gbtrainer.c", "px0--; py0--; px1++; py1++;", "",
        "f4-10 the trainer frame stands outside the value, on both cards")
