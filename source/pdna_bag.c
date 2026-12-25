@@ -292,13 +292,18 @@ static void pane_restore(BgFrame bg, const BagLayout* L, PkGame g, int y, int h)
   if (g == PK_FRLG) pane_unrule(L, L->list_x0, y, L->list_x1 - L->list_x0, h);
 }
 
-/* the box only (selection moved within the visible page): put back what the old one covered, draw the new one */
-static void draw_cursor(BgFrame bg, const BagLayout* L, PkGame g, int top, int old, int sel) {
-  const int y = L->list_y0 + (old - top) * BAG_ROW_H;
+/* Put back what the box round row `row` of the page covered. */
+static void __attribute__((noinline)) box_off(BgFrame bg, const BagLayout* L, PkGame g, int row) {
+  const int y = L->list_y0 + row * BAG_ROW_H;
   pane_restore(bg, L, g, y, 1);
   pane_restore(bg, L, g, y + BAG_ROW_H, 1);
   bg_restore(bg, L->list_x0 - 1, y + 1, 1, BAG_ROW_H - 1);
   bg_restore(bg, L->list_x1, y + 1, 1, BAG_ROW_H - 1);
+}
+
+/* the box only (selection moved within the visible page): put back what the old one covered, draw the new one */
+static void draw_cursor(BgFrame bg, const BagLayout* L, PkGame g, int top, int old, int sel) {
+  box_off(bg, L, g, old - top);
   draw_box(L, sel - top);
 }
 
@@ -325,41 +330,64 @@ static void __attribute__((noinline)) draw_tm_row(int nx, int y, int count_x, ui
   ui_ptext(bag_tm_name_x(nx, ui_ptext_w(name), count_x), y, BINK, name);
 }
 
-/* whole list pane: name + right-aligned quantity per slot (name columns fill
- * whatever the pane leaves after the "x999" gutter). The Key Items pocket
- * shows no quantity, matching the games. */
+/* One row of the list: the background under it, then the name and, right-aligned, the quantity (name columns
+ * fill whatever the pane leaves after the "x999" gutter). The Key Items pocket shows no quantity, matching the
+ * games. */
+static void __attribute__((noinline)) draw_row(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
+                      const uint8_t* sb2, PkGame g, int pocket, int sl, int i) {
+  int nx = L->list_x0 + BAG_NAME_DX;             /* name column, just inside the box */
+  int y = L->list_y0 + BAG_ROW_TEXT + i * BAG_ROW_H;
+  pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);
+  uint16_t id = bagv_item(sb1, g, pocket, sl);
+  if (id) {
+    /* The quantity is right-aligned and measured FIRST, so the name gets every
+     * pixel the number does not need. It ends at the pane's edge, as retail's does.
+     * A fixed "x999" gutter would have cost 12 px on every row for a width almost
+     * nothing uses. */
+    int right = L->list_x1 - BAG_COUNT_DX;
+    if (pocket != POCKET_KEY) {
+      char q[8]; siprintf(q, "x%u", (unsigned)bagv_qty(sb1, sb2, g, pocket, sl));
+      ui_ptext_right(right, y, BINK, q);       /* returns the END x, so the width is taken off here */
+      right -= ui_ptext_w(q) + 4;              /* f3-18: the name stops short of the count */
+    }
+    if (pk_tmhm_move(id)) draw_tm_row(nx, y, right + 4, id);   /* the TM pocket, and a TM among the PC items */
+    else {
+      char nm[48];
+      pk_item_label(id, nm, sizeof nm);
+      ui_ptext_fit(nx, y, right - nx, BINK, nm);   /* every other item name fits whole (host_textfit) */
+    }
+  } else ui_ptext(nx, y, BDIM, "-");
+}
+
+/* B570: the page moved by one row (dir 1: the rows go up). The rows already on screen are carried over in VRAM,
+ * from a vblank, instead of being drawn again; the caller draws the row that came into view. */
+static void __attribute__((noinline)) scroll_rows(BgFrame bg, const BagLayout* L, PkGame g, int dir) {
+  const int rows = BROWS(L), lines = (rows - 1) * BAG_ROW_H, words = (L->list_x1 - L->list_x0) / 2;
+  VBlankIntrWait();
+  box_off(bg, L, g, dir > 0 ? rows - 1 : 0);                  /* the box stood on the edge row */
+  for (int k = 0; k < lines; k++) {                           /* ahead of the beam, and never over a line still to move */
+    const int to = L->list_y0 + (dir > 0 ? k : lines - 1 - k + BAG_ROW_H);
+    memcpy32(&vid_mem[to * SCREEN_WIDTH + L->list_x0], &vid_mem[(to + dir * BAG_ROW_H) * SCREEN_WIDTH + L->list_x0], words);
+  }
+  pane_restore(bg, L, g, L->list_y0, 1);                      /* FR's pane has rounded corners on its top line */
+}
+
+/* whole list pane. `was` = the top row on screen now, -1 = draw every row. */
 static void draw_list(BgFrame bg, const BagLayout* L, const uint8_t* sb1,
-                      const uint8_t* sb2, PkGame g, int pocket, int top, int sel) {
+                      const uint8_t* sb2, PkGame g, int pocket, int top, int sel, int was) {
   /* f3-14: no clear of the whole pane. Each row's background and text are drawn together, so a
    * change of pocket never shows an empty pane; what is under the last row is restored after. */
   int cap = bagv_cap(g, pocket);
-  int nx = L->list_x0 + BAG_NAME_DX;             /* name column, just inside the box */
   int i;
-  for (i = 0; i < BROWS(L) && top + i < cap; i++) {
-    int sl = top + i, y = L->list_y0 + BAG_ROW_TEXT + i * BAG_ROW_H;
-    pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);
-    uint16_t id = bagv_item(sb1, g, pocket, sl);
-    if (id) {
-      /* The quantity is right-aligned and measured FIRST, so the name gets every
-       * pixel the number does not need. It ends at the pane's edge, as retail's does.
-       * A fixed "x999" gutter would have cost 12 px on every row for a width almost
-       * nothing uses. */
-      int right = L->list_x1 - BAG_COUNT_DX;
-      if (pocket != POCKET_KEY) {
-        char q[8]; siprintf(q, "x%u", (unsigned)bagv_qty(sb1, sb2, g, pocket, sl));
-        ui_ptext_right(right, y, BINK, q);       /* returns the END x, so the width is taken off here */
-        right -= ui_ptext_w(q) + 4;              /* f3-18: the name stops short of the count */
-      }
-      if (pk_tmhm_move(id)) draw_tm_row(nx, y, right + 4, id);   /* the TM pocket, and a TM among the PC items */
-      else {
-        char nm[48];
-        pk_item_label(id, nm, sizeof nm);
-        ui_ptext_fit(nx, y, right - nx, BINK, nm);   /* every other item name fits whole (host_textfit) */
-      }
-    } else ui_ptext(nx, y, BDIM, "-");
+  if (was >= 0 && (top == was + 1 || top == was - 1)) {
+    scroll_rows(bg, L, g, top - was);
+    i = top > was ? BROWS(L) - 1 : 0;
+    draw_row(bg, L, sb1, sb2, g, pocket, top + i, i);
+  } else {
+    for (i = 0; i < BROWS(L) && top + i < cap; i++) draw_row(bg, L, sb1, sb2, g, pocket, top + i, i);
+    int below = L->list_y0 + i * BAG_ROW_H;                /* the pane under the last row */
+    if (below < L->list_y1) pane_restore(bg, L, g, below, L->list_y1 - below);
   }
-  int below = L->list_y0 + i * BAG_ROW_H;                /* the pane under the last row */
-  if (below < L->list_y1) pane_restore(bg, L, g, below, L->list_y1 - below);
   draw_box(L, sel - top);                        /* last: its lower line is the next row's first line */
 }
 
@@ -465,6 +493,7 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
   const BagLayout* L = &BAG_LAYOUTS[game];
   int pocket = 0, sel = 0, top = 0, prev_sel = -1, desc_pg = 0;
   bool dirty = false, full = true, list = true, desc = true;
+  int shown = -1;                              /* B570: the top row on screen; -1 = draw the whole list */
   /* BACKLOG #73 (speed parity): bag had no perf span. Enter cost = the whole first
    * pass below (chrome blit + list + desc), closed just before the first key wait. */
   bool perf_first_paint = true;
@@ -485,9 +514,9 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
         ui_text(L->foot_x, L->foot_y, BFOOT, "A edit  L/R pocket  B done");
       }
       draw_header(bag_bg(game, female), L, pocket);
-      list = true; full = false;
+      list = true; full = false; shown = -1;
     }
-    if (list) { draw_list(bag_bg(game, female), L, sb1, sb2, game, pocket, top, sel); list = false; desc = true; }
+    if (list) { draw_list(bag_bg(game, female), L, sb1, sb2, game, pocket, top, sel, shown); shown = top; list = false; desc = true; }
     else if (sel != prev_sel) { draw_cursor(bag_bg(game, female), L, game, top, prev_sel, sel); desc = true; }
     if (desc) { desc_pg = 0; draw_desc(bag_bg(game, female), L, sb1, game, pocket, sel, desc_pg); desc = false; }
     prev_sel = sel;
@@ -520,7 +549,7 @@ bool bag_screen(uint8_t* sb1, const uint8_t* sb2, PkGame game, int female) {
     else if (k & (KEY_L | KEY_R | KEY_LEFT | KEY_RIGHT)) {   /* switch POCKET (game: d-pad too) */
       snd_tab();
       pocket = (pocket + ((k & (KEY_R | KEY_RIGHT)) ? 1 : POCKET_PC)) % (POCKET_PC + 1);
-      sel = top = 0; prev_sel = -1; list = true;
+      sel = top = 0; prev_sel = -1; list = true; shown = -1;
       /* BACKLOG #103 (speed): a pocket switch is a screen-enter in miniature (pocket anim +
        * header + list + desc), so it gets its own span, closed by the same first-paint hook
        * once the repaint below the loop top has run. */

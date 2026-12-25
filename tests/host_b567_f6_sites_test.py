@@ -48,10 +48,12 @@ def root_marked(s):
 
 def frlg_unruled(s):
     lst = body(s["pdna_bag.c"], "static void draw_list(")
-    cur = body(s["pdna_bag.c"], "static void draw_cursor(")
+    cur = body(s["pdna_bag.c"], "static void __attribute__((noinline)) box_off(")
+    move = body(s["pdna_bag.c"], "static void draw_cursor(")
     pane = body(s["pdna_bag.c"], "static void __attribute__((noinline)) pane_unrule(")
     put = body(s["pdna_bag.c"], "static void pane_restore(")
-    row = "pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);" in lst
+    row = "pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);" in body(s["pdna_bag.c"], "static void __attribute__((noinline)) draw_row(")
+    row = row and "box_off(bg, L, g, old - top);" in move
     below = "pane_restore(bg, L, g, below," in lst
     cursor = cur.count("pane_restore(bg, L, g, y") == 2 and "if (g == PK_FRLG) pane_unrule(L, L->list_x0, y," in put
     flat = "const u16 flat = vid_mem[" in pane and "line[L->list_x0] == flat && line[L->list_x1 - 1] == flat" in pane
@@ -82,7 +84,7 @@ PINS = [
     ("row 8: History's root row is marked at cursor 0 only", root_marked, "pdna_hist.c",
      "if (jrnapp_cursor() == 0) ui_ptext(4, y,", "if (jrnapp_cursor() != 0) ui_ptext(4, y,"),
     ("row 11: FireRed rows are unruled", frlg_unruled, "pdna_bag.c",
-     "    pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);\n", "    bg_restore(bg, L->list_x0, y - BAG_ROW_TEXT, 120, BAG_ROW_H);\n"),
+     "  pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);\n", "  bg_restore(bg, L->list_x0, y - BAG_ROW_TEXT, 120, BAG_ROW_H);\n"),
     ("row 11: the strip under the last row too", frlg_unruled, "pdna_bag.c",
      "  if (below < L->list_y1) pane_restore(bg, L, g, below, L->list_y1 - below);\n", ""),
     ("row 11: the box's lines too", frlg_unruled, "pdna_bag.c",

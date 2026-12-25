@@ -149,7 +149,8 @@ def pin_step_names(s: str) -> bool:
 def pin_bag_list(s: str) -> bool:
     body = fn(s, "draw_list")
     return ("L->list_y1 - L->list_y0" not in body
-            and ordered(body, "pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);", "int below =", "draw_box(L, sel - top);"))
+            and "pane_restore(bg, L, g, y - BAG_ROW_TEXT, BAG_ROW_H);" in fn(s, "draw_row")
+            and ordered(body, "draw_row(", "int below =", "draw_box(L, sel - top);"))
 
 
 def pin_bag_anim(s: str) -> bool:
@@ -200,7 +201,7 @@ def pin_ruby_rects(s: str) -> bool:
 
 
 def pin_bag_count(s: str) -> bool:
-    return "right -= ui_ptext_w(q) + 4;" in fn(s, "draw_list")
+    return "right -= ui_ptext_w(q) + 4;" in fn(s, "draw_row")
 
 
 # (name, file, pin, text to replace, replacement)
