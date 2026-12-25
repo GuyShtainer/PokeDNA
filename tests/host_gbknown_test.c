@@ -1,7 +1,7 @@
 /* Host test for the built-in Game Boy places: the screen art (source/rom_gbui_known.h, rom_gbui_open_known) and the
  * maps (source/rom_gbjoin_known.h, gbj1_open_known / gbj2_open_known, through the visit opens).
  *
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbknown_test.c source/gb_shapescan.c source/rom_gbui.c source/gb_sprite_codec.c source/rom_gbjoin.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c -o /tmp/hgbknown && /tmp/hgbknown
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbknown_test.c source/gb_shapescan.c source/rom_gbui.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c -o /tmp/hgbknown && /tmp/hgbknown
  *
  * 1) each stored row equals what a fresh scan of that ROM saves, byte for byte;
  * 2) rom_gbui_open_known gives the scan's result in every field, in at most 30 / 30 / 20 / 21 reads;
@@ -12,7 +12,11 @@
  * 7) the known open gives the scan's result in every field, in a bounded number of reads before the file's sum;
  * 8) another header or size: no row; 9) a broken byte at any stored place (the sum kept, so only the matcher can see
  * it), a broken roof-colour routine or hidden-item table, a byte changed far from everything, a second copy of a loader: refused;
- * 10) a failed read refuses and no read follows; the visit open answers what the scan answers.
+ * 10) a failed read refuses and no read follows; the visit open answers what the scan answers;
+ * 11) each thing the known open demands, alone: the header's 16-bit sum, the row's ordered total (swapped blocks, a second
+ * loader whose sum is cancelled), an aligned sum buffer, the town tables, MapScenes and SpriteMovementData.
+ * The module under test (source/rom_gbjoin.c) is compiled into this file, over a copy of the generated rows, so a case can
+ * give the row its edited file's ordered total and see what else refuses it.
  *
  * ROMs are the developer's own dumps, outside the repo: a missing corpus SKIPS. */
 #include "pdna_paths.h"
@@ -22,16 +26,24 @@
 #include <string.h>
 
 #include "rom_gbjoin.h"
-#include "rom_gbjoin_known.h"
 #include "rom_gbui.h"
 #include "rom_gbui_known.h"
+
+/* The generated rows under other names, then the module over rows this test may edit. */
+#define rom_gbjoin_known1 gen_known1
+#define rom_gbjoin_known2 gen_known2
+#include "rom_gbjoin_known.h"
+#undef rom_gbjoin_known1
+#undef rom_gbjoin_known2
+static GbjKnownRow rom_gbjoin_known1[ROM_GBJOIN_KNOWN_PER_GEN], rom_gbjoin_known2[ROM_GBJOIN_KNOWN_PER_GEN];
+#include "rom_gbjoin.c"
 
 #define ROMS PDNA_ROMS "/gb"
 #define NROMS 4
 
 static const char* const kNames[NROMS] = { "Red.gb", "Yellow.gb", "Gold.gbc", "Crystal.gbc" };
 static int g_fail = 0, g_check = 0;
-static uint8_t s_scratch[4096];
+static _Alignas(4) uint8_t s_scratch[4096];
 
 static void chk(const char* who, const char* what, int cond) {
   g_check++;
@@ -177,6 +189,7 @@ static void a_record_of_another_size_is_scanned(const uint8_t* red, uint32_t siz
 typedef struct {
   const uint8_t* data;
   uint32_t size, reads, sum_reads, fail_at;   /* fail_at: 1-based over all reads; 0 = none */
+  uint32_t unaligned;                         /* sum reads into a buffer that is not 4-aligned */
 } MRom;
 
 /* The failing read still delivers its bytes: code that ignores the result must not be saved by stale data. */
@@ -184,6 +197,7 @@ static bool m_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
   MRom* r = (MRom*)ctx;
   r->reads++;
   if (len >= SUM_LEN_MIN) r->sum_reads++;
+  if (len >= SUM_LEN_MIN && ((uintptr_t)dst & 3u)) r->unaligned++;
   if (off > r->size || len > r->size - off) return false;
   memcpy(dst, r->data + off, len);
   return !(r->fail_at && r->reads == r->fail_at);
@@ -217,7 +231,27 @@ static int maps_zero(const Maps* m) {
   return !m->ok && memcmp(m, &zero, sizeof zero) == 0;
 }
 
-static const GbjKnownRow* row_of(int i) { return gen_of(i) == 1 ? &rom_gbjoin_known1[i] : &rom_gbjoin_known2[i - 2]; }
+static GbjKnownRow* row_of(int i) { return gen_of(i) == 1 ? &rom_gbjoin_known1[i] : &rom_gbjoin_known2[i - 2]; }
+
+/* Both totals, written apart from the module's: the byte sum without 0x14E/0x14F (not truncated), and the running total of
+ * running totals over little-endian words built byte by byte, the last one zero-padded. */
+static uint32_t sum_of(const uint8_t* d, uint32_t size) {
+  uint32_t t = 0;
+  for (uint32_t i = 0; i < size; i++)
+    if (i != 0x14Eu && i != 0x14Fu) t += d[i];
+  return t;
+}
+
+static uint32_t mix_of(const uint8_t* d, uint32_t size) {
+  uint32_t a = 0, b = 0;
+  for (uint32_t i = 0; i < size; i += 4u) {
+    uint32_t v = 0;
+    for (uint32_t k = 0; k < 4u && i + k < size; k++) v |= (uint32_t)d[i + k] << (8u * k);
+    a += v;
+    b += a;
+  }
+  return b;
+}
 
 /* The joined job table of a generation, in rom_gbjoin.c's order. */
 static uint32_t job_table(int gen, GbShapeJob* jobs) {
@@ -237,10 +271,11 @@ static void map_row_is_the_scans(int i, const uint8_t* rom, uint32_t size) {
   GbShapeJob jobs[GB_SHAPE_JOBS];
   const int gen = gen_of(i);
   const uint32_t n = job_table(gen, jobs);
-  MRom r = { rom, size, 0, 0, 0 };
+  MRom r = { rom, size, 0, 0, 0, 0 };
   chk(kNames[i], "maps: the joined scan runs", gb_shapescan(m_read, &r, size, s_scratch, sizeof s_scratch, jobs, n) == 1);
   const GbjKnownRow* row = row_of(i);
   chk(kNames[i], "maps: row size", row->size == size);
+  chk(kNames[i], "maps: row's ordered total is the file's", row->mix == mix_of(rom, size));
   uint32_t at = 0, stored = 0;
   for (uint32_t j = 0; j < n; j++) {
     const int picked = gen == 2 && (j == RGT_JOBS + 1u || j == RGT_JOBS + 2u || j == RGT_JOBS + RGM2C_JOBS + 1u);
@@ -262,7 +297,7 @@ static void map_row_is_the_scans(int i, const uint8_t* rom, uint32_t size) {
 static void map_known_is_the_scan(int i, const uint8_t* rom, uint32_t size) {
   static const uint32_t kMaxReads[NROMS] = { 278 + 1, 282 + 1, 124 + 1, 132 + 1 };
   const int gen = gen_of(i);
-  MRom r = { rom, size, 0, 0, 0 };
+  MRom r = { rom, size, 0, 0, 0, 0 };
   Maps s, k, v;
   open_maps(0, gen, &r, &s);
   chk(kNames[i], "maps: the scan accepts", s.ok && (gen == 1 ? s.x.ok && s.x.hid_ok : s.c.ok && s.g2.scenes_off && s.g2.sprmove_off) && s.t.gen);
@@ -277,12 +312,9 @@ static void map_known_is_the_scan(int i, const uint8_t* rom, uint32_t size) {
   chk(kNames[i], "maps: visit open did not scan", r.reads - r.sum_reads <= kMaxReads[i] + 1u);
 }
 
-/* Change d[at] to `to` and take the difference out of bytes near the end of the file, so the header's sum still holds:
- * whatever refuses then is not the sum. */
-static void change_keeping_sum(uint8_t* d, uint32_t size, uint32_t at, uint8_t to) {
-  int delta = (int)to - (int)d[at];
-  d[at] = to;
-  for (uint32_t i = size - 1u; delta != 0 && i > at + 0x1000u; i--) {
+/* Take `delta` out of the bytes at the end of the file, none at or below `floor`, so the header's sum holds again. */
+static void absorb(uint8_t* d, uint32_t size, uint32_t floor, int delta) {
+  for (uint32_t i = size - 1u; delta != 0 && i > floor; i--) {
     int take = delta > 0 ? (delta < d[i] ? delta : d[i]) : -(-delta < 255 - d[i] ? -delta : 255 - d[i]);
     d[i] = (uint8_t)(d[i] - take);
     delta -= take;
@@ -290,16 +322,39 @@ static void change_keeping_sum(uint8_t* d, uint32_t size, uint32_t at, uint8_t t
   chk("sum", "the difference was absorbed", delta == 0);
 }
 
+/* Change d[at] to `to` with the header's sum kept. */
+static void change_keeping_sum(uint8_t* d, uint32_t size, uint32_t at, uint8_t to) {
+  const int delta = (int)to - (int)d[at];
+  d[at] = to;
+  absorb(d, size, at + 0x1000u, delta);
+}
+
+/* TOTALS_OWN: the row gets `d`'s ordered total first, so that total cannot be what refuses. */
+enum { TOTALS_ROW = 0, TOTALS_OWN = 1 };
+
+static void known_open_of(int i, const uint8_t* d, uint32_t size, int totals, Maps* k) {
+  MRom r = { d, size, 0, 0, 0, 0 };
+  GbjKnownRow* row = row_of(i);
+  const uint32_t mix = row->mix;
+  if (totals == TOTALS_OWN) row->mix = mix_of(d, size);
+  open_maps(1, gen_of(i), &r, k);
+  row->mix = mix;
+}
+
 /* The known open refuses `d`, and the visit open answers what the scan answers. */
-static void refused_and_scanned(int i, const uint8_t* d, uint32_t size, const char* what) {
-  MRom r = { d, size, 0, 0, 0 };
+static void refused_and_scanned(int i, const uint8_t* d, uint32_t size, int totals, const char* what) {
+  MRom r = { d, size, 0, 0, 0, 0 };
+  GbjKnownRow* row = row_of(i);
+  const uint32_t mix = row->mix;
   Maps s, k, v;
   char msg[96];
-  open_maps(1, gen_of(i), &r, &k);
+  known_open_of(i, d, size, totals, &k);
   snprintf(msg, sizeof msg, "maps: %s: known says no, all zero", what);
   chk(kNames[i], msg, maps_zero(&k));
+  if (totals == TOTALS_OWN) row->mix = mix_of(d, size);
   open_maps(0, gen_of(i), &r, &s);
   open_maps(2, gen_of(i), &r, &v);
+  row->mix = mix;
   snprintf(msg, sizeof msg, "maps: %s: visit open == scan", what);
   chk(kNames[i], msg, v.ok == s.ok && (!s.ok || memcmp(&v, &s, sizeof v) == 0));
 }
@@ -318,12 +373,12 @@ static void map_broken_places(int i, const uint8_t* rom, uint32_t size) {
       change_keeping_sum(d, size, where, (uint8_t)(d[where] ^ 0xFFu));
       char what[64];
       snprintf(what, sizeof what, "place %u broken", (unsigned)at);
-      refused_and_scanned(i, d, size, what);
+      refused_and_scanned(i, d, size, TOTALS_OWN, what);
     }
   chk(kNames[i], "maps: places were tried", at >= 13u);
   memcpy(d, rom, size);
   d[size - 0x2000u] ^= 0x01u;
-  refused_and_scanned(i, d, size, "one byte far from every place");
+  refused_and_scanned(i, d, size, TOTALS_OWN, "one byte far from every place");
   free(d);
 }
 
@@ -340,7 +395,7 @@ static void map_broken_roof(const uint8_t* rom, uint32_t size) {
     if (d[o] == 0x29 && d[o + 1] == 0x29 && d[o + 2] == 0x29 && d[o + 3] == 0x11 && d[o + 6] == 0x19) roof = o;
   chk("Gold", "maps: the roof routine was found", roof != 0);
   change_keeping_sum(d, size, roof, 0x00);
-  refused_and_scanned(2, d, size, "roof-colour routine broken");
+  refused_and_scanned(2, d, size, TOTALS_OWN, "roof-colour routine broken");
   free(d);
 }
 
@@ -349,18 +404,19 @@ static void map_broken_hidden_table(const uint8_t* rom, uint32_t size) {
   uint8_t* d = malloc(size);
   if (!d) { chk("Red", "memory", 0); return; }
   memcpy(d, rom, size);
-  MRom r = { rom, size, 0, 0, 0 };
+  MRom r = { rom, size, 0, 0, 0, 0 };
   Maps s, broken;
   open_maps(0, 1, &r, &s);
   change_keeping_sum(d, size, s.x.hitem_off, 0xFF);
-  MRom bad = { d, size, 0, 0, 0 };
+  MRom bad = { d, size, 0, 0, 0, 0 };
   open_maps(0, 1, &bad, &broken);
   chk("Red", "maps: broken hidden table: the scan keeps the map, not hid_ok", broken.ok && broken.x.ok && !broken.x.hid_ok);
-  refused_and_scanned(0, d, size, "hidden-item table broken");
+  refused_and_scanned(0, d, size, TOTALS_OWN, "hidden-item table broken");
   free(d);
 }
 
-/* plan-review.md M1: a second copy of a loader, header and size kept. */
+/* plan-review.md M1: a second copy of a loader, header and size kept. Once with the header's sum off; once with it
+ * cancelled, which only the ordered total sees (the control: with that total matched the row is accepted). */
 static void map_second_copy(const uint8_t* red, uint32_t size, uint32_t job, uint32_t look, const char* what) {
   uint8_t* d = malloc(size);
   if (!d) { chk("Red", "memory", 0); return; }
@@ -373,7 +429,103 @@ static void map_second_copy(const uint8_t* red, uint32_t size, uint32_t job, uin
   for (uint32_t i = 0; i < look; i++) is_free &= d[to + i] == 0u;
   chk("Red", "maps: the space for the copy is free", is_free);
   memcpy(d + to, d + row->off[at], look);
-  refused_and_scanned(0, d, size, what);
+  refused_and_scanned(0, d, size, TOTALS_OWN, what);
+  absorb(d, size, to + 0x1000u, (int)(sum_of(d, size) - sum_of(red, size)));
+  chk("Red", "maps: copy with a cancelled sum: the header's sum holds", sum_of(d, size) == sum_of(red, size));
+  Maps k;
+  known_open_of(0, d, size, TOTALS_OWN, &k);
+  chk("Red", "maps: copy with a cancelled sum: the sum alone would accept it", k.ok);
+  refused_and_scanned(0, d, size, TOTALS_ROW, "a second loader, its sum cancelled");
+  free(d);
+}
+
+/* Two equal-size blocks swapped: every byte is still there, so only the ordered total differs. */
+static void map_swapped_blocks(int i, const uint8_t* rom, uint32_t size) {
+  enum { BLOCK = 256 };
+  const uint32_t x = size - 0x60000u, y = size - 0x40000u;
+  uint8_t* d = malloc(size);
+  if (!d) { chk(kNames[i], "memory", 0); return; }
+  memcpy(d, rom, size);
+  chk(kNames[i], "maps: the two blocks differ", memcmp(rom + x, rom + y, BLOCK) != 0);
+  memcpy(d + x, rom + y, BLOCK);
+  memcpy(d + y, rom + x, BLOCK);
+  chk(kNames[i], "maps: swapped blocks: the header's sum holds", sum_of(d, size) == sum_of(rom, size));
+  Maps k;
+  known_open_of(i, d, size, TOTALS_OWN, &k);
+  chk(kNames[i], "maps: swapped blocks: nothing else refuses", k.ok);
+  refused_and_scanned(i, d, size, TOTALS_ROW, "two blocks swapped");
+  free(d);
+}
+
+/* +0x80 on two far bytes: the sum moves by 0x100, its low byte does not. */
+static void map_high_byte_of_the_sum(int i, const uint8_t* rom, uint32_t size) {
+  uint8_t* d = malloc(size);
+  if (!d) { chk(kNames[i], "memory", 0); return; }
+  memcpy(d, rom, size);
+  uint32_t changed = 0;
+  for (uint32_t at = size - 0x2000u; changed < 2u && at > size / 2u; at -= 0x1000u)
+    if (d[at] < 0x80u) { d[at] = (uint8_t)(d[at] + 0x80u); changed++; }
+  chk(kNames[i], "maps: the sum moved by exactly 0x100", sum_of(d, size) - sum_of(rom, size) == 0x100u);
+  refused_and_scanned(i, d, size, TOTALS_OWN, "+0x80 on two far bytes");
+  free(d);
+}
+
+/* A scratch that is not 4-aligned: the sum still reads into an aligned buffer (the ARM7 rotates an unaligned word). */
+static void map_skewed_scratch(const uint8_t* red, uint32_t size) {
+  MRom r = { red, size, 0, 0, 0, 0 };
+  Maps s, k;
+  open_maps(0, 1, &r, &s);
+  memset(&k, 0, sizeof k);
+  r.sum_reads = r.unaligned = 0;
+  k.ok = gbj1_open_known(&k.g, &k.x, &k.t, m_read, &r, size, s_scratch + 1, sizeof s_scratch - 1u);
+  chk("Red", "maps: skewed scratch: known == scan", k.ok && memcmp(&k, &s, sizeof k) == 0);
+  chk("Red", "maps: skewed scratch: every sum read is 4-aligned", r.sum_reads > 0u && r.unaligned == 0u);
+}
+
+/* One table the known open demands, broken in `d` (sum kept by the caller): the scan keeps the map without it. */
+enum { LOST_TOWN, LOST_SCENES, LOST_SPRMOVE };
+
+static void table_is_demanded(int i, const uint8_t* d, uint32_t size, int which, const char* what) {
+  MRom r = { d, size, 0, 0, 0, 0 };
+  Maps s;
+  open_maps(0, gen_of(i), &r, &s);
+  const bool lost = which == LOST_TOWN ? !s.t.gen : which == LOST_SCENES ? !s.g2.scenes_off : !s.g2.sprmove_off;
+  char msg[96];
+  snprintf(msg, sizeof msg, "maps: %s: the scan keeps the map without it", what);
+  chk(kNames[i], msg, s.ok && lost);
+  refused_and_scanned(i, d, size, TOTALS_OWN, what);
+}
+
+static void map_lost_tables(const uint8_t* red, uint32_t red_size, const uint8_t* gold, uint32_t gold_size) {
+  uint8_t* d = malloc(gold_size > red_size ? gold_size : red_size);
+  if (!d) { chk("Red", "memory", 0); return; }
+  MRom r = { red, red_size, 0, 0, 0, 0 };
+  Maps s;
+  open_maps(0, 1, &r, &s);
+  memcpy(d, red, red_size);
+  change_keeping_sum(d, red_size, s.t.rle_off, 0x00);   /* an empty Town Map stream */
+  table_is_demanded(0, d, red_size, LOST_TOWN, "Gen-1 town map broken");
+
+  MRom g = { gold, gold_size, 0, 0, 0, 0 };
+  open_maps(0, 2, &g, &s);
+  int16_t px, py;
+  uint16_t name = 0;
+  chk("Gold", "maps: Kanto's first landmark", rgt2_landmark(&s.t, s.t.kanto_first, &px, &py, &name));
+  const uint32_t letter = s.t.bank_base + (uint32_t)name - 0x4000u;
+  memcpy(d, gold, gold_size);
+  change_keeping_sum(d, gold_size, letter, (uint8_t)(d[letter] ^ 0x01u));
+  table_is_demanded(2, d, gold_size, LOST_TOWN, "Gen-2 landmarks broken");
+
+  const GbjKnownRow* row = row_of(2);
+  uint32_t at = 0;
+  for (uint32_t j = 0; j < RGT_JOBS + RGM2C_JOBS + 3u; j++) at += row->n[j];
+  const uint32_t scene = row->off[at], copy = row->off[at + row->n[RGT_JOBS + RGM2C_JOBS + 3u]];
+  memcpy(d, gold, gold_size);
+  change_keeping_sum(d, gold_size, scene + 1u, 0xFF);   /* MapScenes' bank: past the file */
+  table_is_demanded(2, d, gold_size, LOST_SCENES, "MapScenes out of the file");
+  memcpy(d, gold, gold_size);
+  change_keeping_sum(d, gold_size, copy + 5u, 0xFF);    /* SpriteMovementData's bank: past the file */
+  table_is_demanded(2, d, gold_size, LOST_SPRMOVE, "SpriteMovementData out of the file");
   free(d);
 }
 
@@ -383,14 +535,14 @@ static void map_other_roms(const uint8_t* red, uint32_t size) {
   memcpy(d, red, size);
   d[0x134] ^= 0x01u;                                                 /* a title letter ... */
   d[0x14D] = (uint8_t)(d[0x14D] + ((red[0x134] & 1u) ? 1 : -1));     /* ... the header check and the file's sum kept */
-  refused_and_scanned(0, d, size, "changed header");
+  refused_and_scanned(0, d, size, TOTALS_OWN, "changed header");
   memcpy(d, red, size);
-  refused_and_scanned(0, d, 2u * size, "padded to 2 MB");
+  refused_and_scanned(0, d, 2u * size, TOTALS_OWN, "padded to 2 MB");
   free(d);
 }
 
 static void map_failed_reads(const uint8_t* red, uint32_t size) {
-  MRom r = { red, size, 0, 0, 0 };
+  MRom r = { red, size, 0, 0, 0, 0 };
   Maps k;
   open_maps(1, 1, &r, &k);
   const uint32_t n = r.reads;
@@ -418,6 +570,12 @@ static void maps_tests(const uint8_t* const data[NROMS], const uint32_t size[NRO
   map_other_roms(data[0], size[0]);
   map_second_copy(data[0], size[0], RGT_JOBS + 2u, 15u, "a second toggle loader");
   map_second_copy(data[0], size[0], RGT_JOBS + RGM1X_JOBS, 14u, "a second map-bank loader");
+  map_swapped_blocks(0, data[0], size[0]);
+  map_swapped_blocks(2, data[2], size[2]);
+  map_high_byte_of_the_sum(0, data[0], size[0]);
+  map_high_byte_of_the_sum(2, data[2], size[2]);
+  map_skewed_scratch(data[0], size[0]);
+  map_lost_tables(data[0], size[0], data[2], size[2]);
   map_failed_reads(data[0], size[0]);
 }
 
@@ -428,6 +586,8 @@ int main(void) {
     data[i] = load(kNames[i], &size[i]);
     if (!data[i]) { printf("SKIP (no %s/%s)\n", ROMS, kNames[i]); return 0; }
   }
+  memcpy(rom_gbjoin_known1, gen_known1, sizeof rom_gbjoin_known1);
+  memcpy(rom_gbjoin_known2, gen_known2, sizeof rom_gbjoin_known2);
   rows_are_the_scans(data, size);
   known_is_the_scan(data, size);
   other_roms_get_no_row(data[0], size[0]);
