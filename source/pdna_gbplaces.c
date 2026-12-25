@@ -9,7 +9,6 @@
 #include "log.h"
 #include "pdna_app.h"    /* PDNA_DIR, app_can_edit */
 #include "savefile.h"
-#include "sys.h"         /* EWRAM_BSS */
 
 static const char* path_of(uint8_t gen) { return gen == 1u ? PDNA_DIR "/gbmap1.loc" : PDNA_DIR "/gbmap2.loc"; }
 
@@ -24,18 +23,17 @@ void __attribute__((noinline)) gbplaces_read(uint8_t gen, GbPlaces* f) {
   f_close(&fp);
 }
 
-static EWRAM_BSS uint8_t s_refused;   /* a write failed: no second try until a restart */
+void gbplaces_session_reset(void) { sf_cache_session_reset(); }
 
-void gbplaces_session_reset(void) { s_refused = 0; }
-
-bool gbplaces_may_keep(bool edit_session) { return edit_session && !s_refused && app_can_edit(); }
+/* one "no second try" flag for every cache file (savefile.c) */
+bool gbplaces_may_keep(bool edit_session) { return edit_session && !sf_cache_refused() && app_can_edit(); }
 
 /* A failed write leaves FatFs a sector it cannot flush, and every later read fails (the ROM's too). The look for the
  * bytes re-mounts the card once when it cannot read it (savefile.c, at most 3 times in a session). */
 static bool write_file(uint8_t gen, const GbPlaces* f) {
   f_mkdir(PDNA_DIR);   /* ignore FR_EXIST */
   if (sf_write_verified(path_of(gen), (const uint8_t*)f, sizeof *f) == SF_OK) return true;
-  s_refused = 1;
+  sf_cache_refuse();
   (void)sf_where_are_the_bytes(path_of(gen), (const uint8_t*)f, sizeof *f);
   return false;
 }

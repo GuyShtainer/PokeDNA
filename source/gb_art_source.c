@@ -158,15 +158,13 @@ static bool gb_art_load_loc(uint8_t gen, RomGbSpriteLoc* out) {
   return fr == FR_OK && br == sizeof *out;
 }
 
-static void gb_art_save_loc(uint8_t gen, const RomGbSpriteLoc* loc) {
+/* Both .loc writers: `rom`/`rom_path` are the ROM file the caller holds open (NULL at registration). A refused write
+ * can re-mount the card under it; sf_cache_write revives it, and if that fails its next read fails. */
+static void __attribute__((noinline)) gb_art_save_loc(uint8_t gen, const RomGbSpriteLoc* loc, FIL* rom, const char* rom_path) {
   if (!app_can_edit()) return;                    /* Everdrive/read-only: don't even try */
   char path[40];
   gb_art_loc_path(gen, path, (int)sizeof path);
-  FIL f; UINT bw = 0;
-  if (f_open(&f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return;
-  f_write(&f, loc, (UINT)sizeof *loc, &bw);
-  f_close(&f);
-  if (bw != sizeof *loc) log_line("gb art: loc cache write short for gen%u", (unsigned)gen);
+  if (!sf_cache_write(path, loc, (uint32_t)sizeof *loc, rom, rom_path)) pdna_gen12_ro_revive();
 }
 
 /* ---- E5: the icon location cache: /PokeDNA/gbicon2.loc ----------------------------
@@ -197,15 +195,11 @@ static bool gb_icon_load_loc(RomGbIconLoc* out) {
   return fr == FR_OK && br == sizeof *out;
 }
 
-static void gb_icon_save_loc(const RomGbIconLoc* loc) {
+static void __attribute__((noinline)) gb_icon_save_loc(const RomGbIconLoc* loc, FIL* rom, const char* rom_path) {
   if (!app_can_edit()) return;
   char path[40];
   gb_icon_loc_path(path, (int)sizeof path);
-  FIL f; UINT bw = 0;
-  if (f_open(&f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return;
-  f_write(&f, loc, (UINT)sizeof *loc, &bw);
-  f_close(&f);
-  if (bw != sizeof *loc) log_line("gb art: icon loc cache write short");
+  if (!sf_cache_write(path, loc, (uint32_t)sizeof *loc, rom, rom_path)) pdna_gen12_ro_revive();
 }
 
 /* The one seek+read shim every FatFs-backed rom_gb* call in this file goes through
@@ -481,8 +475,8 @@ GbArtRegStatus gb_art_register(uint8_t gen, const char* path, GbArtProgressFn pr
   /* The ONLY writes, and only on success: a cancel, a timeout or a read error leaves
    * the card exactly as it was. Both sources are stack structs (RAM), never ROM. */
   if (s_reg_have[gen]) {
-    gb_art_save_loc(gen, &loc);
-    if (have_iloc) gb_icon_save_loc(&iloc);
+    gb_art_save_loc(gen, &loc, NULL, NULL);      /* no file open here */
+    if (have_iloc) gb_icon_save_loc(&iloc, NULL, NULL);
   }
   /* E3 review: unconditional, not just on success -- a FAILED re-registration still
    * means "whatever the memo remembers for this gen may no longer be true" (the old
@@ -682,7 +676,7 @@ gb_art_fetch(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t form, uint8_
   if (ok && (!have_loc || loc.id_hash != gs.id_hash || loc.size != sz)) {
     RomGbSpriteLoc fresh;
     rom_gbsprite_save_loc(&gs, &fresh);
-    gb_art_save_loc(gen, &fresh);
+    gb_art_save_loc(gen, &fresh, &fil, path);
   }
   if (!ok || (uint8_t)gs.gen != gen) { gb_art_log_stop(&io, "fetch"); f_close(&fil); return 0; }
 
@@ -758,7 +752,7 @@ gb_art_fetch_icon(GbArtBatchImpl* bt, uint8_t gen, uint16_t dex, uint8_t* out_w,
   if (ok && (!have_loc || loc.id_hash != gi.id_hash || loc.size != sz)) {
     RomGbIconLoc fresh;
     rom_gbicon_save_loc(&gi, &fresh);
-    gb_icon_save_loc(&fresh);
+    gb_icon_save_loc(&fresh, &fil, path);
   }
   if (!ok) { gb_art_log_stop(&io, "icon fetch"); f_close(&fil); return 0; }
 
@@ -799,6 +793,7 @@ struct GbArtBatchImpl {
   RomGbIcon   gi;
   uint32_t    size;
   uint8_t     owner, gen, have_gs, have_gi, fail_gs, fail_gi;
+  uint8_t     save_gs, save_gi;   /* a .loc to write once the ROM is closed (gb_batch_close) */
 };
 _Static_assert(sizeof(struct GbArtBatchImpl) <= sizeof(GbArtBatch),
                "GB_ART_BATCH_BYTES (gb_art_source.h) is smaller than the SD batch layout");
@@ -814,8 +809,7 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
   if (gen != PDNA_GEN1 && gen != PDNA_GEN2) return false;
   if ((icon ? b->fail_gi : b->fail_gs) & (1u << gen)) return false;
   if (b->gen && b->io.g.stop != GB_SCAN_OK) return false;   /* a read stopped this pass: no more card I/O */
-  if (b->gen != gen) {
-    if (b->gen) { f_close(&b->fil); b->gen = 0; b->have_gs = b->have_gi = 0; }
+  if (b->gen != gen) {   /* the callers closed the other generation's ROM (gb_batch_close) */
     {
       char path[GB_ROM_PATH_MAX];
       memset(&b->fil, 0, sizeof b->fil);
@@ -837,11 +831,8 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
     bool have_loc = gb_icon_load_loc(&loc);
     int ok = rom_gbicon_open_loc(&b->gi, gb_art_read, &b->io, b->size, (uint8_t*)mon_decomp,
                                  MON_DECOMP_BYTES, have_loc ? &loc : 0, 0, 0);
-    if (ok && (!have_loc || loc.id_hash != b->gi.id_hash || loc.size != b->size)) {
-      RomGbIconLoc fresh;                          /* self-heal a stale .loc, as gb_art_fetch_icon() does */
-      rom_gbicon_save_loc(&b->gi, &fresh);
-      gb_icon_save_loc(&fresh);
-    }
+    if (ok && (!have_loc || loc.id_hash != b->gi.id_hash || loc.size != b->size))
+      b->save_gi = 1;   /* self-heal a stale .loc, as gb_art_fetch_icon() does; written by gb_batch_close */
     if (!ok) { gb_art_log_stop(&b->io, "icon batch"); b->fail_gi |= (uint8_t)(1u << gen); return false; }
     b->have_gi = 1;
   } else {
@@ -849,11 +840,7 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
     bool have_loc = gb_art_load_loc(gen, &loc);
     int ok = rom_gbsprite_open_loc(&b->gs, gb_art_read, &b->io, b->size, (uint8_t*)mon_decomp,
                                    MON_DECOMP_BYTES, have_loc ? &loc : 0, gen);
-    if (ok && (!have_loc || loc.id_hash != b->gs.id_hash || loc.size != b->size)) {
-      RomGbSpriteLoc fresh;
-      rom_gbsprite_save_loc(&b->gs, &fresh);
-      gb_art_save_loc(gen, &fresh);
-    }
+    if (ok && (!have_loc || loc.id_hash != b->gs.id_hash || loc.size != b->size)) b->save_gs = 1;
     if (!ok || (uint8_t)b->gs.gen != gen) {
       gb_art_log_stop(&b->io, "fetch batch");
       b->fail_gs |= (uint8_t)(1u << gen);
@@ -864,11 +851,34 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
   return true;
 }
 
-static void gb_batch_close(GbArtBatchImpl* b) {
-  if (b->gen) { f_close(&b->fil); b->gen = 0; }
-  b->have_gs = b->have_gi = 0;
+/* The pass's cache writes wait until its ROM is closed: inside gb_batch_open they sit on the deepest draw chain,
+ * with no room for the look for the bytes a refused write needs. b->gs / b->gi still hold the located tables. */
+static void __attribute__((noinline)) gb_batch_flush_gs(const GbArtBatchImpl* b, uint8_t gen) {
+  RomGbSpriteLoc fresh;
+  rom_gbsprite_save_loc(&b->gs, &fresh);
+  gb_art_save_loc(gen, &fresh, NULL, NULL);
 }
 
+static void __attribute__((noinline)) gb_batch_flush_gi(const GbArtBatchImpl* b) {
+  RomGbIconLoc fresh;
+  rom_gbicon_save_loc(&b->gi, &fresh);
+  gb_icon_save_loc(&fresh, NULL, NULL);
+}
+
+static void gb_batch_close(GbArtBatchImpl* b) {
+  const uint8_t gen = b->gen;
+  if (gen) { f_close(&b->fil); b->gen = 0; }
+  b->have_gs = b->have_gi = 0;
+  if (b->save_gs) { b->save_gs = 0; gb_batch_flush_gs(b, gen); }
+  if (b->save_gi) { b->save_gi = 0; gb_batch_flush_gi(b); }
+}
+
+/* The callers of gb_batch_open close the other generation's ROM here, one frame up from the open, so that pass's
+ * pending cache write does not sit under gb_batch_open. Left alone when the open would refuse anyway. */
+static void gb_batch_switch(GbArtBatchImpl* b, uint8_t gen, bool icon) {
+  if (b->gen && b->gen != gen && b->io.g.stop == GB_SCAN_OK && !((icon ? b->fail_gi : b->fail_gs) & (1u << gen)))
+    gb_batch_close(b);
+}
 
 /* ---- BACKLOG #340b: one Gen-2 item description off the registered ROM (SD half) ----------
  * The picker that asks sits at the bottom of the deepest gated chain (pcp_open_party_strip_inner
@@ -1138,6 +1148,7 @@ gb_batch_open(GbArtBatchImpl* b, uint8_t gen, bool icon) {
 }
 
 static void gb_batch_close(GbArtBatchImpl* b) { b->gen = 0; b->have_gs = b->have_gi = 0; }
+static void gb_batch_switch(GbArtBatchImpl* b, uint8_t gen, bool icon) { (void)b; (void)gen; (void)icon; }   /* gb_batch_open does it */
 
 
 /* ---- BACKLOG #340b: one Gen-2 item description off the fused ROM (delta half) ------------ */
@@ -1186,12 +1197,14 @@ static void gb_delta_end(const GbDeltaSnap* sn) {
  * gb_batch_open(); everything per-cell is the decode. */
 static const uint16_t* gb_art_batch_pic(GbArtBatchImpl* b, uint8_t gen, uint16_t dex, uint8_t form,
                                         uint8_t back, uint8_t shiny, uint8_t* out_w, uint8_t* out_h) {
+  gb_batch_switch(b, gen, false);
   if (!gb_batch_open(b, gen, false)) return 0;
   return gb_batch_decode_pic(&b->gs, dex, form, back, shiny, out_w, out_h);
 }
 
 static const uint16_t* gb_art_batch_icon(GbArtBatchImpl* b, uint8_t gen, uint16_t dex,
                                          uint8_t* out_w, uint8_t* out_h) {
+  gb_batch_switch(b, gen, true);
   if (!gb_batch_open(b, gen, true)) return 0;
   return gb_batch_decode_icon(&b->gi, dex, out_w, out_h);
 }

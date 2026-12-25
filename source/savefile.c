@@ -1154,6 +1154,38 @@ SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t le
   return w;
 }
 
+/* ---- the small cache files (.loc) ---------------------------------------------------------- */
+static uint8_t EWRAM_BSS s_cache_refused;   /* a card write of a cache failed: no second try until a restart */
+
+bool sf_cache_refused(void) { return s_cache_refused != 0; }
+void sf_cache_refuse(void) { s_cache_refused = 1; }
+void sf_cache_session_reset(void) { s_cache_refused = 0; }
+
+/* noinline: the FIL is gone before the look for the bytes (which has its own). Every result counts: an open that
+ * fails can already have dirtied a sector, and a failed close is a failed write. */
+__attribute__((noinline))
+static bool cache_put(const char* path, const void* buf, uint32_t len) {
+  FIL f;
+  UINT bw = 0;
+  if (f_open(&f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return false;
+  const bool wrote = f_write(&f, buf, (UINT)len, &bw) == FR_OK && bw == len;
+  return f_close(&f) == FR_OK && wrote;
+}
+
+/* A failed write leaves FatFs a sector it cannot flush, and every later read fails (the ROM's and the save's too).
+ * The look for the bytes re-mounts the card once when it cannot read it (at most SF_REMOUNT_MAX a session); the
+ * file the caller holds open is stale after that, so it is revived here. */
+__attribute__((noinline))
+bool sf_cache_write(const char* path, const void* buf, uint32_t len, void* open_fil, const char* open_path) {
+  if (!path || !buf || !len || s_cache_refused) return false;
+  if (cache_put(path, buf, len)) return true;
+  s_cache_refused = 1;
+  log_line("cache: write failed, no more tries: %s", path);
+  (void)sf_where_are_the_bytes(path, (const uint8_t*)buf, len);
+  if (open_fil) (void)sf_fil_revive(open_fil, open_path);
+  return false;
+}
+
 /* noinline: bak[SF_PATH_MAX] (272 B) is dead the instant sf_backup_rolling returns, same
  * reasoning as every other noinline scratch buffer in this file -- keep it off the
  * caller's frame across whatever deep chain called this. */

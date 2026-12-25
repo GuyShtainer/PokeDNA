@@ -32,6 +32,7 @@
 
 /* Writes are EZ-Flash-Omega-only. */
 bool app_can_edit(void);
+void pdna_gen12_ro_revive(void);   /* SD build, pdna_gen12.c: after a refused cache write, the read-only session's save FIL */
 
 /* BACKLOG #150 S150-8 decision 4: the loaded save's own Gen-3 origin-game id --
  * 1 Sapphire, 2 Ruby, 3 Emerald, 4 FireRed, 5 LeafGreen (Gen 3's origin field is 4

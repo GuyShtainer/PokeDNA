@@ -557,15 +557,12 @@ static bool gbscr_load_loc(uint8_t gen, RomGbUiLoc* out) {
   return fr == FR_OK && br == sizeof *out;
 }
 
-static void gbscr_save_loc(uint8_t gen, const RomGbUiLoc* loc) {
+/* `rom`/`rom_path`: the ROM file the caller holds open; a refused write can re-mount the card under it. */
+static void __attribute__((noinline)) gbscr_save_loc(uint8_t gen, const RomGbUiLoc* loc, FIL* rom, const char* rom_path) {
   if (!app_can_edit()) return;                 /* Everdrive/read-only: don't even try */
   char path[40];
   gbscr_loc_path(gen, path, (int)sizeof path);
-  FIL f; UINT bw = 0;
-  if (f_open(&f, path, FA_CREATE_ALWAYS | FA_WRITE) != FR_OK) return;
-  f_write(&f, loc, (UINT)sizeof *loc, &bw);
-  f_close(&f);
-  if (bw != sizeof *loc) log_line("gbscreen: loc cache write short for gen%u", (unsigned)gen);
+  if (!sf_cache_write(path, loc, (uint32_t)sizeof *loc, rom, rom_path)) pdna_gen12_ro_revive();
 }
 
 static bool gbscr_resolve_path(uint8_t gen, char* out, int cap) {
@@ -714,7 +711,7 @@ static bool __attribute__((noinline)) gbscr_open_inner(uint8_t gen, GbScreen* gs
   if (!known) {
     RomGbUiLoc fresh;
     rom_gbui_save_loc(&gs->gu, &fresh);
-    if (!have_loc || memcmp(&fresh, &loc, sizeof fresh) != 0) gbscr_save_loc(gen, &fresh);
+    if (!have_loc || memcmp(&fresh, &loc, sizeof fresh) != 0) gbscr_save_loc(gen, &fresh, &fil, path);
   }
 
   /* U2b item 1 / U2c review 0c: plan (pure) then fill (I/O) FONT + every

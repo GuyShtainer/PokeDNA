@@ -197,6 +197,15 @@ void sf_remount_session_reset(void);      /* test seam */
 bool sf_fil_revive(void* fil, const char* path);
 SfWhere sf_where_are_the_bytes(const char* path, const uint8_t* buf, uint32_t len);
 
+/* The one writer of the small self-checked cache files (.loc): plain create/write/close, every result checked. After
+ * a failure the card is looked at (sf_where_are_the_bytes) so later reads work, `open_fil` (a FIL* the caller holds
+ * open across the call, or NULL) is revived from `open_path`, and no cache is written again until a restart. A caller
+ * whose revive failed finds that file's next read failing. Returns true only when the whole file was written. */
+bool sf_cache_write(const char* path, const void* buf, uint32_t len, void* open_fil, const char* open_path);
+bool sf_cache_refused(void);         /* a cache write failed earlier in this run */
+void sf_cache_refuse(void);          /* the verified writer of the found places shares the flag */
+void sf_cache_session_reset(void);   /* test seam */
+
 /* A rolling-backup write for callers whose file (unlike a .sav) may not exist yet:
  *   f_stat(path) -- absence (FR_NO_FILE/FR_NO_PATH) is fine, nothing to back up, the
  *     write proceeds; any OTHER stat result is a card fault, not an empty slot, and

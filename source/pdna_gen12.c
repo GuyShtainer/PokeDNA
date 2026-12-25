@@ -6890,6 +6890,15 @@ static void gb_bank_visit(Gb12Mount* m, bool from_hop) {
   gb_session_ops_install(m);                 /* re-install readonly -> ops -> hint, in order */
 }
 
+#ifndef PDNA_DELTA
+/* A refused cache write re-mounts the card (sf_cache_write), which kills the read-only session's save FIL, open all
+ * session: revive it. Only a session mounted over that FIL (not an image, not a fused ROM) has one; g_ro_path set
+ * means it is still open. */
+void pdna_gen12_ro_revive(void) {
+  if (g_ro_path && !g_ed && g_m && g_m->rd == gb_read) (void)sf_fil_revive(g_m->ctx, g_ro_path);
+}
+#endif
+
 static void gb_nav_from_start(Gb12Mount* m, GbSession* ro) {
   int kind = (m->kind == GB12_SAVE_RBY) ? SE_KIND_GEN1 : SE_KIND_GEN2;
   /* BACKLOG #64: `gs` is whichever session this visit actually has -- the resident,
