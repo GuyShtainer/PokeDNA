@@ -139,7 +139,8 @@ fi
 # 2026-12-24 B567 f7 (Take/Give item as one undo and refusal while carried, one History step for Hatch/Create/Edit; code and short words only, no art): artless 1,237,820 B + 2,048: 1237804 -> 1239868. The joint merge recomputes.
 # 2026-12-24 join of B567 F5, F1b, F7, F6 and B566 S3 (footers, PC box leftovers, item undo, TM rows, moving the own Secret Base; code and short words only, no art): joined artless 1,240,600 B + 2,048: 1239868 -> 1242648.
 # 2026-12-25 B568 PART 1 (one shared locator pass for the Game Boy card, info and map screens; code and number rules only, no art): artless 1,243,392 B + 2,048: 1242648 -> 1245440. The joint merge recomputes it.
-MAX_GBA_BYTES=1245440
+# 2026-12-25 B569 lane B (built-in places for the four known Game Boy ROMs' map tables, checked by the matchers and the file sum; code and a number table only, no art): artless 1,246,624 B (from 1,244,784, +1,840), image + 2,048: 1245440 -> 1248672. The joint merge recomputes it.
+MAX_GBA_BYTES=1248672
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then
