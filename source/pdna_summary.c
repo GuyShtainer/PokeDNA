@@ -237,6 +237,7 @@ static void draw_left_ex(const PkMon* p, bool back, int t1o, int t2o) {
   PdnaArt art; PdnaOrigin org;
   pdna_origin_art_portrait(p, back, &art, &org);
   rumble_io_resume();
+  VBlankIntrWait();   /* B570: clear and repaint the pane ahead of the beam */
   ui_panel(0, 11, 92, 139, RGB15(4, 7, 16), UI_BORDER);    /* dark-blue info column */
   m3_frame(11, 13, 80, 78, UI_BORDER);                     /* sprite sub-frame */
   pdna_summary_portrait_screen();                           /* blue "screen" */
@@ -924,6 +925,7 @@ static bool render_card(const PkMon* p, uint16_t hp, int card) {
   /* B567 f2-1: the left pane first. Its fetch takes frames, and the old card stays on screen for
    * them; pdna_summary_bg never paints the pane's own rect. */
   bool dl_ran = draw_left_conditional(p);
+  VBlankIntrWait();                         /* B570: and the card column behind it */
   pdna_summary_bg();                        /* Emerald-style blue gradient backdrop */
   g_nslot = 0;
   if (g_edit)        { ui_fill_rect(0, 0, 50, 9, UI_WARN); ui_text(8, 1, UI_PANEL, "EDIT"); } /* unmissable */

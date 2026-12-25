@@ -56,7 +56,8 @@ pin("f2-1 the portrait is fetched before the pane is drawn", S,
     "  pdna_origin_art_portrait(p, back, &art, &org);\n", "")
 pin("f2-1 the pane is drawn before the card column is cleared", S,
     lambda t: before(between(t, "static bool render_card(", "static bool confirm_q("), "draw_left_conditional(p)", "pdna_summary_bg();"),
-    "  bool dl_ran = draw_left_conditional(p);\n  pdna_summary_bg();", "  pdna_summary_bg();\n  bool dl_ran = draw_left_conditional(p);")
+    "  bool dl_ran = draw_left_conditional(p);\n  VBlankIntrWait();                         /* B570: and the card column behind it */\n  pdna_summary_bg();",
+    "  pdna_summary_bg();\n  bool dl_ran = draw_left_conditional(p);")
 pin("f2-2 the portrait rows are ARM code in IWRAM (from ROM the beam catches the copy)", S,
     lambda t: 'static IWRAM_CODE __attribute__((target("arm"), long_call, noinline)) void portrait_rows(' in t,
     'static IWRAM_CODE __attribute__((target("arm"), long_call, noinline)) void portrait_rows(', 'static void portrait_rows(')
