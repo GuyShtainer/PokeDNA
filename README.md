@@ -19,7 +19,15 @@ dumps on the SD card, the same way the map viewer has always worked. Without a R
 save, PokeDNA still opens and edits everything, drawn with its own stand-ins. See *Credits &
 legality*.
 
-## What is new in v3.4.0
+## What is new in v3.4.1
+
+- **Important fix for undo:** after four or more swaps in a row, one press of undo or redo could stop partway with one Pokémon in no
+  slot, and saving then could lose it, in every version since v3.0.0. One press now takes the whole chain.
+- **A half-finished move can't be saved.** If the card stops reading in the middle of an undo, a redo or a History jump, PokeDNA
+  refuses to save until you close without saving; the save on the card stays as it was.
+- **A card that refuses a write of the log or the undo history** no longer makes the ROM and the save unreadable.
+
+And from v3.4.0:
 
 - **Important fix:** when the card refused a write, the ROM and the save could become unreadable until a restart, in
   every version since v3.0.0. PokeDNA now opens the card again by itself, at most three times in a session.
@@ -33,8 +41,8 @@ None of it has run on a real cartridge yet; see *Status*. The full list is in [C
 
 ## Status
 
-**v3.4.0 — card recovery, undo repairs and faster Game Boy maps, still not signed off on a real
-cartridge.** Three separate lists, so nothing is claimed twice:
+**v3.4.1 — undo repairs on top of v3.4.0's card recovery and faster Game Boy maps, still not signed off on a
+real cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
 - v2.0.0 was validated screen by screen: PC boxes and party, the editor, the verified-write
@@ -44,8 +52,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   Pokémon, the Day-Care, Pokédex and trainer-card screens, a Bank grab, and a Bank → Emerald drop
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
-- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1, v3.2.0, v3.3.0 or
-  v3.4.0 has run on a cart.
+- No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1, v3.2.0, v3.3.0,
+  v3.4.0 or v3.4.1 has run on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
@@ -70,6 +78,8 @@ cartridge.** Three separate lists, so nothing is claimed twice:
   load the save and show the changed base), the Walda wallpapers, the new bag rows and the screen fixes.
 - Also what is new in v3.4.0: opening the ROM and the save again after refused writes, the undo and History repairs, and the
   faster Game Boy maps, trainer cards and CREATE. Blue and Silver were not tested with these.
+- Also what is new in v3.4.1: one undo over a chain of four drops, and the refused save after a card that stops reading inside an
+  undo. Redo, History jumps and refused writes of the log and the undo history were tested on the computer only.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
@@ -90,7 +100,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - a real card that refuses a write, and unsaved steps after a real power cut;
 - how fast the art-free build is on a real card, which the emulator cannot measure, the faster Game Boy maps included.
 
-Treat v3.4.0 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Treat v3.4.1 as a preview until those rows are signed. **Back up your `.sav` before you edit
 anything.** PokeDNA writes a checked second copy at every save, makes `.bak` backups according to
 your *Backup* setting, and keeps an undo journal, but keep your own copy too.
 
@@ -396,7 +406,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v3.4.0 has not been signed off on a cartridge.
+- The lists under *Status*: v3.4.1 has not been signed off on a cartridge.
 - The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does
