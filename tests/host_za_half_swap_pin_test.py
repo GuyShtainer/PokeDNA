@@ -123,7 +123,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
                 and before(sp, "if (g < 2)", '"Swap (half)"') and before(sp, '"Swap (half)"', "rc = ja_step(dir, dir > 0 ? (item ? c1 : kid[0]) : 0, n1)")))
     out.append(("T1b (#325) the landing is resolved INSIDE the walk, before any step moves: ja_chord_pair calls ja_land_swap and passes a read fault up; jrnapp_step_pair reads it BEFORE ja_step",
                 'ja_land_swap(below, land)' in cp and "return rc ? rc : g" in cp and 'strcmp(w.name, "Swap") == 0) *land = 1' in lw and "rc == JRN_E_IO) return rc" in lw
-                and before(sp, "ja_chord_pair(dir, &land, kid)", "ja_step(dir, dir > 0 ? kid[0] : 0, name)") and before(sp, "ja_chord_pair(dir, &land, kid)", "ja_step(dir, dir > 0 ? (item ? c1 : kid[0]) : 0, n1)")))
+                and before(sp, "ja_chord_pair(dir, &land, kid)", "ja_step(dir, dir > 0 ? kid[0] : 0, n1)") and before(sp, "ja_chord_pair(dir, &land, kid)", "ja_step(dir, dir > 0 ? (item ? c1 : kid[0]) : 0, n1)")))
     out.append(("T1c (#325) the group's far-end name is 'Swap (half)' only on an UNDO that landed on a Swap (control: the plain 'Swap' remains)",
                 'if (dir < 0 && land) memcpy(name, "Swap (half)", 12); else memcpy(name, "Swap", 5)' in sp))
     out.append(("T2 (#323) the whole-press name stays plain 'Swap' (control)", 'else memcpy(name, "Swap", 5)' in sp))
