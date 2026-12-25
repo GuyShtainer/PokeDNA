@@ -398,6 +398,29 @@ static void fault_rows(int known) {
   fault_sweep("one failed write, redo of 3 steps", known, 1, 3, 1, 1);
 }
 
+/* B572: the newest step (the Give) is still only in RAM when the undo begins. A card fault must never throw it away: the jump or the press
+ * either moves (and the tip stays 3) or refuses. sticky = every read from the k-th on fails; else exactly one. */
+static void pending_sweep(const char* what, int known, int press, int sticky) {
+  long k; int refused = 0, moved_ok = 0;
+  for (k = 0; k < 100; k++) {
+    char nm[25] = ""; int moved = 0, rc;
+    item_seed(13, 0, known); edit(); uint32_t c0 = jrnapp_cursor(); take_a(); (void)jrnapp_flush(); give_a();
+    OK(jrnapp_tip() == 3 && jrnapp_cursor() == 3, "the setup: cursor %u tip %u", (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
+    long* at = sticky ? &rd_fail_reads_after : &rd_fail_read_at;
+    *at = k; rc = press ? app_undo_redo(-1, nm) : app_history_jump(c0, nm, &moved); *at = -1; reread();
+    OK(jrnapp_tip() == 3, "read %ld: the Give is gone from the history (rc %d, cursor %u tip %u)", k, rc, (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
+    if (rc == AUR_DONE) moved_ok++; else refused++;
+    jrnapp_close(&g_rec);
+  }
+  OK(refused >= 3 && (sticky || moved_ok >= 3), "the sweep: %d refused, %d moved", refused, moved_ok);
+}
+static void pending_rows(int known) {
+  pending_sweep("B572: History jump, one failed read", known, 0, 0);
+  pending_sweep("B572: History jump, the card stops answering", known, 0, 1);
+  pending_sweep("B572: undo press, one failed read", known, 1, 0);
+  pending_sweep("B572: undo press, the card stops answering", known, 1, 1);
+}
+
 /* B570: a step that was only PARTLY applied ends the press at once (the caller latches the image); no further step is taken. */
 static void torn_press(const char* what, int known, int dir, int a, int b, int c, int calls) {
   char nm[25] = "";
@@ -650,7 +673,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

@@ -922,7 +922,10 @@ static int ja_step(int dir, uint32_t child, char name[25]) {
    * undo with no SD I/O, which throws the redo target away -- and a swap is TWO drops, so with the first drop on disk and
    * the second pending an undo/redo round trip lands on the half-swap (the displaced mon in nobody's hands, 29/30) with
    * no way to redo the second half. One verified flush before an undo keeps every step redoable. */
-  if (dir < 0 && !child && jrn_pending(&s_j)) (void)jrnapp_flush();
+  if (dir < 0 && !child && jrn_pending(&s_j)) {
+    rc = jrnapp_flush();
+    if (rc == JRN_E_IO && jrn_pending(&s_j)) return rc;      /* B572: the step is still only in RAM: undoing it would throw it away. The next press tries again. */
+  }
   for (;;) {
     rc = dir < 0 ? jrn_undo(&s_j, &s_r->img, &rec)
          : child ? jrn_redo_child(&s_j, &s_r->img, child, &rec) : jrn_redo(&s_j, &s_r->img, &rec);
