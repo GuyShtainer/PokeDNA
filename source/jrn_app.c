@@ -1180,29 +1180,50 @@ static int ja_land_swap(uint32_t landing, int* land) {
   if (rc == 0 && strcmp(w.name, "Swap") == 0) *land = 1;
   return 0;
 }
-/* B567 f7: TAKE ITEM then GIVE ITEM is one move of an item. The run is "Take item", any "Swap item" (a give that left the hand full), then "Give item" (or, when the
- * hand was lost at a close, a last "Swap item"), every step the parent of the next and adjacent in sequence. Returns its length when `top` is its newest step, else 0. */
-static int ja_item_run(uint32_t top) {
+/* B567 f7: TAKE ITEM then GIVE ITEM is one move of an item.
+ * B570: how many transfers are open below this step, going DOWN the parent chain: a Give opens one, its Take closes it; a Swap keeps the count, but a Swap met
+ * with none open was the last step of one (the hand was lost at a close). */
+static uint32_t ja_item_depth(uint32_t d, const char* name) {
+  if (strcmp(name, "Give item") == 0) return d + 1u;
+  if (strcmp(name, "Take item") == 0) return d ? d - 1u : 0u;
+  return (!d && strcmp(name, "Swap item") == 0) ? 1u : d;
+}
+
+/* B570: `top` is a plain "Give item"/"Swap item": the span goes down to the Take that closes the count (two hands can nest), with any other edit inside it.
+ * Returns its length in steps (*others = the steps in it that move no item), 0 when `top` ends no transfer, JRN_E_CROSSED when the whole span cannot be undone
+ * (a chain, a floor, a lost or renumbered step, more than JA_REDO_HOPS): then NOTHING may be undone, one step alone would leave the item nowhere. <0 also = a
+ * read fault. */
+static int ja_item_run(uint32_t top, uint32_t* others) {
   JrnRec r;
   JrnSrc src;
+  uint32_t d = 1;
   int n, rc;
-  for (n = 1; top; n++, top = r.parent) {
+  *others = 0;
+  if (!top) return 0;
+  rc = ja_walk_locate(top, &r, &src);
+  if (rc) return rc < 0 ? rc : 0;
+  if (!ja_plain_step(&r) || !ja_item_depth(0, r.name)) return 0;
+  for (n = 2;; n++) {
+    uint32_t was = d;
+    if (!r.parent || r.parent + 1u != top || n > (int)JA_REDO_HOPS) return JRN_E_CROSSED;
+    top = r.parent;
     rc = ja_walk_locate(top, &r, &src);
-    if (rc) return rc < 0 ? rc : 0;
-    if (!ja_plain_step(&r)) return 0;
-    if (strcmp(r.name, "Take item") == 0) return n > 1 ? n : 0;
-    if ((strcmp(r.name, "Swap item") != 0 && (n != 1 || strcmp(r.name, "Give item") != 0)) || r.parent + 1u != top) return 0;
+    if (rc) return rc < 0 ? rc : JRN_E_CROSSED;
+    if (!ja_plain_step(&r)) return JRN_E_CROSSED;
+    d = ja_item_depth(d, r.name);
+    if (!d) return n;
+    if (d == was && strcmp(r.name, "Swap item") != 0) (*others)++;
   }
-  return 0;
 }
 
 /* A redo: c1 (the step just above the cursor) is a "Take item" -- the longest run on the way to the tip that begins there. */
-static int ja_item_ahead(uint32_t c1) {
+static int ja_item_ahead(uint32_t c1, uint32_t* others) {
   uint32_t t, cur = jrn_cursor(&s_j);
   JrnRec w;
   int n;
   for (t = jrn_tip(&s_j); t != cur; t = w.parent) {
-    n = ja_item_run(t);
+    n = ja_item_run(t, others);
+    if (n == JRN_E_CROSSED) n = 0;                             /* B570: no span to redo from here */
     if (n < 0 || (n && t + 1u == c1 + (uint32_t)n)) return n;
     if (jrn_find(&s_j, t, &w)) return 0;
   }
@@ -1273,7 +1294,7 @@ int jrnapp_step_pair(int dir, char name[25]) {
   int rc, rb = JRN_OK;
   unsigned d, k;
   int g, land = 0, item = 0;
-  uint32_t kid[3], c1 = 0;
+  uint32_t kid[3], c1 = 0, others = 0;
   if (name) name[0] = 0;
   if (!s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
   if (s_r->depth) return JRN_E_STATE;
@@ -1281,9 +1302,10 @@ int jrnapp_step_pair(int dir, char name[25]) {
   g = ja_chord_pair(dir, &land, kid);
   if (s_ai.slot >= 0 && g >= 0 && (dir < 0 || g == JA_AHEAD_TAKE)) {   /* B567 f7: a Take + Give run is one press, its steps adjacent from c1 */
     c1 = kid[0];
-    item = dir < 0 ? ja_item_run(jrn_cursor(&s_j)) : ja_item_ahead(c1);
+    item = dir < 0 ? ja_item_run(jrn_cursor(&s_j), &others) : ja_item_ahead(c1, &others);
     if (item || g == JA_AHEAD_TAKE) g = item ? item : 1;
   }
+  if (g == JRN_E_CROSSED) { if (name) memcpy(name, "Give item", 10); return g; }   /* B570: nothing moved */
   if (g < 0) { ja_event("swap pair: a read fault in the group walk, the press is refused", g); return g; }   /* #322: nothing moved, never a smaller group */
   if (g < 1 && dir > 0) {                                      /* #410: see ja_redo_in_cut */
     rc = ja_redo_in_cut();

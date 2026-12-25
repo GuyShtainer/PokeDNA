@@ -207,11 +207,78 @@ static void item_rows(int known) {
   item_seed(13, 0, known); app_take_item(mon_a(), false, false, pc_commit); app_give_item(mon_b(), false, false, pc_commit); app_take_item(mon_b(), false, false, pc_commit); app_give_item(mon_a(), false, false, pc_commit);
   { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(0, 13, 0, "one press takes back the LAST round only");
     rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE, "undo returned %d", rc); ITEMS_ARE(13, 0, 0, "the second press the first round"); } jrnapp_close(&g_rec);
-  what = "another step between Take and Give";
-  item_seed(13, 0, known); app_take_item(mon_a(), false, false, pc_commit);
-  app_step_begin("Release"); memset(pk_box_slot(g_pc, 13, 29), 0x11, 80); app_stage_sections(5, 13, g_pc); app_step_end();
-  app_give_item(mon_b(), false, false, pc_commit);
-  { char nm[25] = ""; int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && pk_box_slot(g_pc, 13, 29)[0] == 0x11, "the press took the other step too (rc %d '%s')", rc, nm); } jrnapp_close(&g_rec);
+}
+
+
+static void reopen(void);
+/* B570: one undo never leaves an item nowhere. An "edit" is one recorded step that moves no item (a PC cell no row looks at). */
+static int edit_v;
+static void edit_slot(int slot, int cells) {
+  app_step_begin("Release"); memset(pk_box_slot(g_pc, 13, slot), 1 + ++edit_v % 100, 80 * cells); app_stage_sections(5, 13, g_pc); app_step_end();
+}
+static void edit(void) { edit_slot(29, 1); }
+static void transfer(void) { app_journal_cross(); edit_slot(28, 1); }   /* what a transfer does: the next recorded step is a floor */
+static void take_a(void) { (void)app_take_item(mon_a(), false, false, pc_commit); }
+static void give_b(void) { (void)app_give_item(mon_b(), false, false, pc_commit); }
+/* one press is refused with words and nothing at all moves */
+static void span_refused(const char* what, int known) {
+  char nm[25] = ""; uint32_t c = jrnapp_cursor(); snap(&after);
+  int rc = app_undo_redo(-1, nm);
+  OK(rc == AUR_FLOOR && !strcmp(nm, "Give item"), "want a refusal, got rc %d '%s'", rc, nm);
+  OK(same(&after) && jrnapp_cursor() == c, "the refused press moved something (A %d B %d)", item_of(mon_a()), item_of(mon_b()));
+}
+/* one press takes the whole span back to the start, one redo brings it all again */
+static void span_undone(const char* what, int known, const char* name) {
+  char nm[25] = ""; snap(&after);
+  int rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && !strcmp(nm, name), "undo rc %d '%s', want '%s'", rc, nm, name);
+  OK(same(&before), "one undo does not give back the start (A %d B %d)", item_of(mon_a()), item_of(mon_b()));
+  nm[0] = 0; rc = app_undo_redo(1, nm); OK(rc == AUR_DONE && same(&after) && !strcmp(nm, name), "one redo: rc %d '%s'", rc, nm);
+}
+static void span_rows(int known) {
+  char nm[25] = ""; int rc;
+  const char* what = "an edit between Take and Give";
+  item_seed(13, 0, known); take_a(); edit(); give_b(); span_undone(what, known, "Give item"); jrnapp_close(&g_rec);
+  what = "a Bank transfer between Take and Give";
+  item_seed(13, 0, known); take_a(); OK(party_place_held(donor, 4, 3, 7, true, false, NULL), "transfer refused"); give_b(); ITEMS_ARE(0, 13, 0, "given"); span_refused(what, known);
+  (void)jrnapp_flush(); memcpy(card, g_save, sizeof card); reopen(); ITEMS_ARE(0, 13, 0, "reopened"); span_refused(what, known); jrnapp_close(&g_rec);
+  what = "Take, transfer, 3 edits, Give";
+  item_seed(13, 0, known); take_a(); transfer(); edit(); edit(); edit(); give_b(); span_refused(what, known); jrnapp_close(&g_rec);
+  what = "a chain between Take and Give";
+  item_seed(13, 0, known); take_a(); edit_slot(0, 20); give_b(); span_refused(what, known); jrnapp_close(&g_rec);
+  what = "two hands, one inside the other";
+  { BoxSource pc = { 0, app_mark_pc_dirty };
+    item_seed(13, 25, known); take_a(); item_put(&pc, mon_b(), 0, 0, "Take item"); item_put(&pc, mon_a(), 0, 25, "Give item"); give_b(); ITEMS_ARE(25, 13, 0, "crossed over");
+    span_undone(what, known, "Give item"); jrnapp_close(&g_rec); }
+  what = "a span of 64 steps";
+  item_seed(13, 0, known); take_a(); for (int i = 0; i < 62; i++) edit(); give_b(); span_undone(what, known, "Give item"); jrnapp_close(&g_rec);
+  what = "a span of 65 steps";
+  item_seed(13, 0, known); take_a(); for (int i = 0; i < 63; i++) edit(); give_b(); span_refused(what, known); jrnapp_close(&g_rec);
+  what = "a Give with no Take on the card";
+  { BoxSource pc = { 0, app_mark_pc_dirty };
+    item_seed(13, 0, known); edit(); item_put(&pc, mon_b(), 0, 13, "Give item"); span_refused(what, known); jrnapp_close(&g_rec); }
+  what = "an empty history";
+  item_seed(13, 0, known); snap(&after); rc = app_undo_redo(-1, nm); OK(rc == AUR_NOTHING && same(&after), "rc %d", rc); jrnapp_close(&g_rec);
+  what = "the steps before the Take and after the Give are not taken along";
+  item_seed(13, 0, known); edit(); take_a(); give_b(); edit_slot(27, 1);
+  rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && !strcmp(nm, "Release"), "rc %d '%s'", rc, nm); ITEMS_ARE(0, 13, 0, "only the step after");
+  rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && !strcmp(nm, "Give item") && pk_box_slot(g_pc, 13, 29)[0] == 1 + (edit_v - 1) % 100, "rc %d '%s'", rc, nm); ITEMS_ARE(13, 0, 0, "the span");
+  rc = app_undo_redo(-1, nm); OK(rc == AUR_DONE && same(&before), "rc %d", rc); jrnapp_close(&g_rec);
+  what = "a step in the middle refuses";
+  item_seed(13, 0, known); take_a(); edit(); give_b();
+  { uint32_t p = 4 + (13 * 30 + 29) * 80; sec(5 + (int)(p / 3968))[p % 3968] ^= 0x40; }   /* the edit no longer matches its record */
+  reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); snap(&after);
+  rc = app_undo_redo(-1, nm); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc);
+  OK(rc == AUR_DIVERGED && same(&after), "rc %d, the applied Give was not rolled back (B %d)", rc, item_of(mon_b())); jrnapp_close(&g_rec);
+  what = "one card read fails in the walk";
+  { int refused = 0, done = 0; long k;
+    for (k = 0; k < 400 && done < 3; k++) {
+      item_seed(13, 0, known); take_a(); edit(); give_b(); (void)jrnapp_flush(); snap(&after);
+      rd_fail_read_at = k; rc = app_undo_redo(-1, nm); done += rd_fail_read_at >= 0; rd_fail_read_at = -1;   /* still armed = the press needed fewer reads */
+      if (rc == AUR_DONE) OK(same(&before), "read %ld: a press that 'worked' left A %d B %d", k, item_of(mon_a()), item_of(mon_b()));
+      else if (rc != AUR_HALF) { refused++; OK(same(&after), "read %ld: refused (rc %d) but moved", k, rc); }   /* HALF = the fault hit a step's own cursor marker while APPLYING (the engine's limit for every group, warned on screen); not the walk */
+      jrnapp_close(&g_rec);
+    }
+    OK(refused >= 3 && k < 400, "the sweep: %d refused, %ld reads", refused, k); }
 }
 
 /* An item stays on the side it was taken from: a Bank write is made at once and records no step, so a give across the two could not be undone. */
@@ -304,7 +371,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);
