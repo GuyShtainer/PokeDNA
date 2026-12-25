@@ -7,8 +7,8 @@ pinned by tests/host_jrn_funnel_test.c (t_swap_pair_shape_and_rollback_failure (
 pdna_box.c, GBA halves the host cannot compile) as SOURCE TEXT, and proves each pin RED against a named mutant:
 
   H1  pdna_app.h: AUR_HALF is APPENDED to the aur enum (after AUR_PARTIAL; no existing value moves).
-  H2  app_undo_redo maps the name "half a swap": re-derive + imgf_staged, log, return AUR_HALF -- and it is NOT a TORN:
-      the branch never sets the PARTIAL latch (imgf_partial_set) and never returns AUR_PARTIAL.
+  H2  app_undo_redo maps the name "half a swap": re-derive + imgf_partial_set, log, return AUR_HALF. B575 (Guy 2026-12-25) turned the
+      #315 ruling round: the half swap latches like a TORN, so no save writes it.
   H3  box_chord_action has an AUR_HALF branch: a refuse dialog (warn), NO snd_ok, returns BCA_CHANGED (the image DID change).
   H4  the success path still toasts with snd_ok (control: the pin is not 'no snd_ok anywhere'); the AUR_PARTIAL branch is intact.
   S1  (#314a) drop_held's SWAP tail names the step: app_step_name("Swap") sits AFTER the last early refusal of the occupied-cell path and BEFORE
@@ -83,19 +83,19 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     i = ur.find('"half a swap"')
     seg = ur[i:ur.find("return AUR_HALF") + 15] if i >= 0 and "return AUR_HALF" in ur else ""
     out.append(("H2a app_undo_redo maps the 'half a swap' name to AUR_HALF", i >= 0 and "return AUR_HALF" in ur))
-    out.append(("H2b the branch re-derives and stages BEFORE returning", before(seg, "app_journal_rederive()", "imgf_staged(&g_img)") and bool(seg)))
-    out.append(("H2c the branch is NOT a TORN: no PARTIAL latch, no AUR_PARTIAL inside it", bool(seg) and "imgf_partial" not in seg and "AUR_PARTIAL" not in seg))
+    out.append(("H2b the branch re-derives, then latches, BEFORE returning (B575: no save writes a half swap)", before(seg, "app_journal_rederive()", "imgf_partial_set(&g_img)") and bool(seg)))
+    out.append(("H2c the branch keeps its own answer: no AUR_PARTIAL inside it", bool(seg) and "AUR_PARTIAL" not in seg))
     ch = body(bx, "box_chord_action") or ""
     bs = ch[ch.find("AUR_HALF"):].split("else if (rc == AUR_ARENA)")[0] if "AUR_HALF" in ch else ""
     out.append(("H3a box_chord_action has an AUR_HALF branch that is a refuse dialog", bool(bs) and "chord_refuse(" in bs))
     out.append(("H3b the AUR_HALF branch plays NO snd_ok and returns BCA_CHANGED", bool(bs) and "snd_ok" not in bs and "return BCA_CHANGED" in bs))
-    out.append(("H3c the AUR_HALF branch never touches the PARTIAL latch (it is not a TORN)", bool(bs) and "imgf_partial" not in bs and "AUR_PARTIAL" not in bs))
+    out.append(("H3c the AUR_HALF branch leaves the latch to app_undo_redo", bool(bs) and "imgf_partial" not in bs and "AUR_PARTIAL" not in bs))
     out.append(("H4a the AUR_DONE success path still toasts with snd_ok (control)", before(ch, "rc == AUR_DONE", "snd_ok()") and ch.find("snd_ok()") < ch.find("AUR_HALF") if "AUR_HALF" in ch else False))
     out.append(("H4b the AUR_PARTIAL branch is intact beside it", "AUR_PARTIAL" in ch and "PARTIAL STEP" in ch))
     w = font_w()
-    # #339: the second line is a ternary of two literals (retry possible / journal stopped) -- measure every literal of the call.
-    strs = [(t, l1, *re.findall(r'"([^"]*)"', rest)) for t, l1, rest in
-            re.findall(r'chord_refuse\("(HALF A SWAP)",\s*"([^"]*)",\s*([^;]*)\);', bs)]
+    lay = src["pdna_layout.h"]
+    strs = [tuple(re.search(r'#define %s\s+"([^"]*)"' % n, lay).group(1) for n in ("PDNA_HALF_T", "PDNA_HALF_L1", "PDNA_HALF_L2"))
+            for _ in re.findall(r"chord_refuse\(PDNA_HALF_T, PDNA_HALF_L1, PDNA_HALF_L2\);", bs)]
     ok = bool(w) and len(w) >= 96 and bool(strs) and all(pw(x, w) <= 184 for t in strs for x in t)
     out.append(("H5 every new dialog string fits ui_ptext_fit's 184 px clamp" + (" (" + ", ".join(f"{pw(x, w)}" for t in strs for x in t) + " px)" if strs and w else ""), ok))
     db = body(bx, "drop_held") or ""
@@ -162,7 +162,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
 
 
 def load() -> dict[str, str]:
-    return {n: (S / n).read_text() for n in ("pdna_main.c", "pdna_box.c", "pdna_app.h", "jrn_app.c", "pdna_hist.c")}
+    return {n: (S / n).read_text() for n in ("pdna_main.c", "pdna_box.c", "pdna_app.h", "jrn_app.c", "pdna_hist.c", "pdna_layout.h")}
 
 
 def mut(src: dict[str, str], f: str, old: str, new: str) -> dict[str, str]:
@@ -175,12 +175,12 @@ def mut(src: dict[str, str], f: str, old: str, new: str) -> dict[str, str]:
 MUTANTS: list[tuple[str, str, str, str, str]] = [
     ("M1 AUR_HALF inserted mid-enum (values shift)", "pdna_app.h", "AUR_ERR, AUR_PARTIAL", "AUR_ERR, AUR_HALF, AUR_PARTIAL", "H1"),
     ("M2 the half-swap name is no longer mapped", "pdna_main.c", 'strcmp(name, "half a swap") == 0', 'strcmp(name, "half a swapX") == 0', "H2a"),
-    ("M3 the half-swap branch sets the PARTIAL latch", "pdna_main.c", "    return AUR_HALF;", "    imgf_partial_set(&g_img);\n    return AUR_HALF;", "H2c"),
-    ("M4 the half-swap branch skips the re-derive", "pdna_main.c", "    app_journal_rederive();\n    imgf_staged(&g_img);\n    log_line(\"journal: %s HALF", "    imgf_staged(&g_img);\n    log_line(\"journal: %s HALF", "H2b"),
-    ("M5 the chord plays the success tone on a half swap", "pdna_box.c", 'chord_refuse("HALF A SWAP"', 'snd_ok(); chord_refuse("HALF A SWAP"', "H3b"),
-    ("M6 the chord's half-swap branch returns BCA_NONE", "pdna_box.c", "return BCA_CHANGED;                                      /* the image DID change, but it is a CONSISTENT half", "return BCA_NONE;                                      /* the image DID change, but it is a CONSISTENT half", "H3b"),
+    ("M3 the half swap is only staged, not latched", "pdna_main.c", "    imgf_partial_set(&g_img);\n    log_line(\"journal: %s HALF", "    imgf_staged(&g_img);\n    log_line(\"journal: %s HALF", "H2b"),
+    ("M4 the half-swap branch skips the re-derive", "pdna_main.c", "    app_journal_rederive();\n    imgf_partial_set(&g_img);\n    log_line(\"journal: %s HALF", "    imgf_partial_set(&g_img);\n    log_line(\"journal: %s HALF", "H2b"),
+    ("M5 the chord plays the success tone on a half swap", "pdna_box.c", 'chord_refuse(PDNA_HALF_T', 'snd_ok(); chord_refuse(PDNA_HALF_T', "H3b"),
+    ("M6 the chord's half-swap branch returns BCA_NONE", "pdna_box.c", "return BCA_CHANGED;                                      /* the image DID change: the caller", "return BCA_NONE;                                      /* the image DID change: the caller", "H3b"),
     ("M7 the chord has no AUR_HALF branch", "pdna_box.c", "} else if (rc == AUR_HALF) {", "} else if (rc == 9998) {", "H3a"),
-    ("M8 the half-swap branch latches PARTIAL in the chord", "pdna_box.c", 'chord_refuse("HALF A SWAP"', 'imgf_partial_set(&g_img); chord_refuse("HALF A SWAP"', "H3c"),
+    ("M8 the half-swap branch latches PARTIAL in the chord", "pdna_box.c", 'chord_refuse(PDNA_HALF_T', 'imgf_partial_set(&g_img); chord_refuse(PDNA_HALF_T', "H3c"),
     ("M12 the older half no longer needs the Swap name", "jrn_app.c", 'strcmp(r->name, "Swap") == 0; }', 'strcmp(r->name, "Box move") == 0; }', "S2a"),
     ("M13 the pair walk judges the older half with the newer rule", "jrn_app.c", "!ja_older_eligible(&rn)", "!ja_newer_eligible(&rn)", "S2b"),
     ("M14 the chain link's older half judged with the newer rule", "jrn_app.c", "!ja_older_eligible(&rp)", "!ja_newer_eligible(&rp)", "S2b"),

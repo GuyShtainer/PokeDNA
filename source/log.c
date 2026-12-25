@@ -302,6 +302,7 @@ void log_begin_run(const char* path) {
   if (sf_alias_heal(p2, p2) == SF_OK) f_unlink(p2);   /* P8 4330: never free a chain another name owns */
   rot_move(p1, p2);
   fr = rot_move(path, p1);
+  f_drop_window();              /* B575: a refused rename leaves its sector behind; after a good one there is none */
   if (fr == FR_OK) {
     s_rot = LOG_ROT_DONE;
     s_flushed = 0;              /* the file we were appending to is gone: resend all */
@@ -468,8 +469,8 @@ static int flush_common(const char* path, int urgent) {
   if (s_flushed >= s_len) { s_last = 0; return 0; }  /* nothing new: zero card traffic */
 
   r = commit_bytes(path, urgent, &wrote, &size_after);
-  if (r == -2) { s_last = -2; return -2; }     /* the size cap: intentional, not a fault */
-  if (r != 0) { s_last = r; note_fail(); return r; }
+  if (r == -2) { f_drop_window(); s_last = -2; return -2; }   /* the size cap: intentional, not a fault (its own last line may have been refused) */
+  if (r != 0) { f_drop_window(); s_last = r; note_fail(); return r; }   /* B575: the refused sector must not block every later read */
 
   /* ONLY a fully-committed flush moves the watermark. If f_close failed, the bytes
    * may or may not be on the card, so the next flush re-sends them: a DUPLICATED

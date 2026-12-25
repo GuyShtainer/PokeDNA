@@ -176,13 +176,12 @@ def check_b504(d):
     return bad
 
 def check_b500_gap(d):
-    """B500 B (lane p6-ui): the GAP state says so in History, keeps the footer hint, and the HALF A SWAP line may promise a retry."""
+    """B500 B (lane p6-ui): the GAP state says so in History, and keeps the footer hint."""
     bad = []
-    h, bx, mn = d["pdna_hist.c"], d["pdna_box.c"], d["pdna_main.c"]
+    h, mn = d["pdna_hist.c"], d["pdna_main.c"]
     if "gp = app_undo_gap()" not in h: bad.append("pdna_hist.c does not read gp = app_undo_gap()")
     if "gp ? PDNA_HIST_GAP_L1" not in h: bad.append("History line 1 lacks gp ? PDNA_HIST_GAP_L1")
     if "gp ? PDNA_HIST_GAP_L2" not in h: bad.append("History line 2 lacks gp ? PDNA_HIST_GAP_L2")
-    if "const bool retry = (app_undo_live() || app_undo_gap()) && !app_undo_stopped();" not in bx: bad.append("HALF A SWAP retry line lacks (app_undo_live() || app_undo_gap()) && !app_undo_stopped()")
     g = body(mn, "app_undo_gap")
     if g is None or "JA_GAP" not in g: bad.append("app_undo_gap does not test JA_GAP")
     return bad
@@ -315,7 +314,6 @@ def main():
         ("B494 release", "ok = true above the revert block", "pdna_box.c", "  if (!ok && !(cw & CW_KEEP)) {", "  if (cw & CW_TARGET) ok = true;\n  if (!ok && !(cw & CW_KEEP)) {"),
         ("B494 release", "sound guard back to else snd_save", "pdna_box.c", "else if (!(cw & CW_TARGET)) snd_save();", "else snd_save();"),
         ("B500 gap state", "gap line 1 removed", "pdna_hist.c", "gp ? PDNA_HIST_GAP_L1 : ", ""),
-        ("B500 gap state", "retry OR dropped at HALF A SWAP", "pdna_box.c", "const bool retry = (app_undo_live() || app_undo_gap())", "const bool retry = app_undo_live()"),
         ("B500 gap state", "JA_GAP -> JA_OK", "pdna_main.c", "bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_GAP;", "bool app_undo_gap(void) { return app_can_edit() && jrnapp_state(&g_rec) == JA_OK;"),
     ]
     fnmap = dict(checks)

@@ -11,7 +11,7 @@
  *                set by that loan, only by a PC edit that could not stage.
  *   image_dirty  g_save differs from the card (anything was staged and not yet written).
  *                Gates the exit prompt.
- *   partial      (z9, D10 ruling 9.2) a mid-session TORN step: the image holds PART of a step. EVERY commit path refuses
+ *   partial      (z9, D10 ruling 9.2; B575) a TORN step, or a swap / a run of steps left half done: the image holds PART of a move. EVERY commit path refuses
  *                while it is set; ONLY a full re-read of the card image clears it (imgf_partial_clear on a successful
  *                discard / a fresh load). imgf_clear deliberately does NOT touch it: a failed discard re-read must stay latched.
  *   (pc_moved, the slice-0 compatibility flag, RETIRED in slice 2: a staged box drop survives the arena
@@ -27,7 +27,7 @@
 typedef struct {
   bool pc_unstaged;
   bool image_dirty;
-  bool partial;       /* D10 ruling 9: a TORN undo/redo/jump left PART of a step in the image; no commit may write it */
+  bool partial;       /* D10 ruling 9: a TORN or half-done undo/redo/jump left PART of a move in the image; no commit may write it */
 } ImgFlags;
 
 /* Every g_save section write (the funnel) marks the image dirty. */
@@ -44,7 +44,7 @@ static inline void imgf_pc_edited(ImgFlags* f, bool staged) {
 /* g_pc was just pushed into g_save (the finalize fold, or an explicit whole-PC stage). */
 static inline void imgf_pc_folded(ImgFlags* f) { if (f) f->pc_unstaged = false; }
 
-/* A TORN step: latch the partial image. It is also staged (dirty) so the exit prompt still appears and names it. */
+/* A TORN or half-done step: latch the partial image. It is also staged (dirty) so the exit prompt still appears and names it. */
 static inline void imgf_partial_set(ImgFlags* f) { if (!f) return; f->partial = true; f->image_dirty = true; }
 /* Only after the card image was re-read in full (discard / fresh load). */
 static inline void imgf_partial_clear(ImgFlags* f) { if (f) f->partial = false; }

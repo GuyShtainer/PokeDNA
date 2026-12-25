@@ -122,7 +122,7 @@ static bool same(const Image* im) { return !memcmp(im->sb1, g_sb1, sizeof im->sb
 
 /* A fresh save with the donor in `where`, `npty` party members in all, the species known or new; the journal open. */
 static void seed_card(int where, int npty, int known) {
-  memcpy(g_save, seed, sizeof seed); g_vinfo.valid = true; imgf_clear(&g_img); nq = 0; g_xd_key = 0; ledger = down_refuses = 0; said = ""; s_dep.valid = false; memset(&g_rec, 0, sizeof g_rec);
+  memcpy(g_save, seed, sizeof seed); g_vinfo.valid = true; imgf_clear(&g_img); imgf_partial_clear(&g_img); nq = 0; g_xd_key = 0; ledger = down_refuses = 0; said = ""; s_dep.valid = false; memset(&g_rec, 0, sizeof g_rec);
   gen3_read_saveblock1(g_save, g_vinfo.slot, g_sb1); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); memcpy(g_sb2, sec(0), 3968);
   while (party_count(g_sb1, false) > 4) party_release(g_sb1, false, party_count(g_sb1, false) - 1);
   uint32_t base, st; dc_layout(&base, &st); memset(g_sb1 + base, 0, 2 * st);
@@ -723,7 +723,7 @@ static void refused(const char* what, int known, bool moved) {
  * across a swap, across a Take + Give and across a longer chain (two moves and an edit), with a read fault at every k. One failed read: the image rests on a
  * whole point, always. Reads that stay dead: every point that stays inside a move shows the HALF A MOVE notice, and no whole point shows it. */
 enum { HM_SWAP = 0, HM_ITEM, HM_CHAIN, HM_N };
-enum { HM_DOWN = 0, HM_UP, HM_LOAD };
+enum { HM_DOWN = 0, HM_UP, HM_LOAD, HM_PRESS };   /* PRESS = one undo press of the box chord (B575) */
 static Image whole[8];
 static int nwhole;
 static uint32_t hm_from, hm_to;
@@ -749,8 +749,8 @@ static void hm_build(int what_i, int known) {
 static int hm_at(void) { for (int i = 0; i < nwhole; i++) if (same(&whole[i])) return i; return -1; }
 static void half_sweep(int what_i, int op, int dead, int known) {
   static const char* const names[HM_N] = { "swap", "Take + Give", "a longer chain" };
-  static const char* const ops[3] = { "jump down", "jump up", "load re-apply" };
-  char what[96]; long k; int hit_n = 0, half_n = 0, bad_half = 0, unsaid = 0, false_said = 0, first = -1;
+  static const char* const ops[4] = { "jump down", "jump up", "load re-apply", "undo press" };
+  char what[96]; long k; int hit_n = 0, half_n = 0, bad_half = 0, unsaid = 0, open_half = 0, shut_whole = 0, false_said = 0, first = -1;
   snprintf(what, sizeof what, "half move: %s over %s, %s", ops[op], names[what_i], dead ? "reads dead" : "one read");
   for (k = 0; k < 1500; k++) {
     char nm[25] = "", stop[25] = ""; int moved = 0, rc; uint32_t av = 0, n = 0;
@@ -762,15 +762,16 @@ static void half_sweep(int what_i, int op, int dead, int known) {
     long* at = dead ? &rd_fail_reads_after : &rd_fail_read_at;
     *at = k;
     if (op == HM_LOAD) { app_journal_offer(n, av, stop); rc = -1; }
+    else if (op == HM_PRESS) { char toast[26] = ""; bool full = false; (void)box_chord_action(CHORD_UNDO, toast, &full); rc = -1; }
     else rc = app_history_jump(op == HM_UP ? hm_to : hm_from, nm, &moved);
     *at = -1; reread();
     const bool hit = rd_read_fails != f0;
-    if (op != HM_LOAD) h_say(rc, moved, nm);
+    if (op == HM_DOWN || op == HM_UP) h_say(rc, moved, nm);
     const bool told = !strcmp(said, "HALF A MOVE");
     const bool half = hm_at() < 0;
     if (hit) hit_n++;
-    if (half) { half_n++; if (first < 0) first = (int)k; if (!dead) bad_half++; else if (!told) unsaid++; }
-    else if (told) false_said++;
+    if (half) { half_n++; if (first < 0) first = (int)k; if (!dead && op != HM_PRESS) bad_half++; else if (!told) unsaid++; if (!imgf_partial(&g_img)) open_half++; }
+    else { if (told) false_said++; if (imgf_partial(&g_img)) shut_whole++; }   /* B575: half = no save may write it; whole = saving stays open */
     if (told) OK(!strcmp(box1, "Do NOT save: half a move.") && !strcmp(box2, "Close unsaved: card is kept."), "read %ld: the notice says '%s' / '%s'", k, box1, box2);
     jrnapp_close(&g_rec);
     if (!hit) break;
@@ -779,10 +780,11 @@ static void half_sweep(int what_i, int op, int dead, int known) {
   OK(!bad_half, "%d fault points rest inside a move (first k %d)", bad_half, first);
   OK(!unsaid, "%d points stay half with no notice (first k %d)", unsaid, first);
   OK(!false_said, "%d whole points say HALF A MOVE", false_said);
+  OK(!open_half && !shut_whole, "%d half points can be saved, %d whole points cannot", open_half, shut_whole);
   OK(k < 1500 && hit_n >= 3 && (!dead || half_n >= 1), "the sweep: %d faults, %d half", hit_n, half_n);
 }
 static void half_rows(int known) {
-  for (int w = 0; w < HM_N; w++) for (int op = 0; op < 3; op++) for (int dead = 0; dead < 2; dead++) half_sweep(w, op, dead, known);
+  for (int w = 0; w < HM_N; w++) for (int op = 0; op < 4; op++) for (int dead = 0; dead < 2; dead++) if (op != HM_PRESS || w != HM_CHAIN) half_sweep(w, op, dead, known);
 }
 
 /* B570: what the redo chord says, and what a load with much on the card costs. */

@@ -2122,7 +2122,7 @@ bool app_partial_refuse(void) {
   if (!imgf_partial(&g_img)) return false;
   log_line("commit refused: the image holds a PARTIAL step (TORN) - exit without saving");
   snd_error();
-  msg_wait("PARTIAL IMAGE", UI_WARN, "PARTIAL image: exit without saving,", "or undo/redo again.");
+  msg_wait("PARTIAL IMAGE", UI_WARN, PDNA_PART_L1, PDNA_HALF_L2);
   return true;
 }
 
@@ -11806,10 +11806,10 @@ int app_undo_redo(int dir, char name[25]) {
   }
   if (rc == JRN_OK && strcmp(name, "half a swap") == 0) {
     /* #315: a swap pair whose second half was refused AND whose rollback failed: the image sits on a CONSISTENT half state (one
-     * whole step applied, the other not) -- NOT a TORN, so no PARTIAL latch. Re-derive and stage like any applied step, but never
-     * the success path (snd_ok + "Undid: ..."): the caller warns. */
+     * whole step applied, the other not): saved, a monster would be gone or doubled. B575: latched like a TORN (no commit may
+     * write it), and never the success path (snd_ok + "Undid: ..."): the caller warns. */
     app_journal_rederive();
-    imgf_staged(&g_img);
+    imgf_partial_set(&g_img);
     log_line("journal: %s HALF a swap (consistent half state; cursor %lu tip %lu) live=%d stopped=%d", dir < 0 ? "undo" : "redo",
              (unsigned long)jrnapp_cursor(), (unsigned long)jrnapp_tip(), (int)app_undo_live(), (int)app_undo_stopped());
     jrnapp_log_events(&g_rec);
@@ -11836,8 +11836,8 @@ int app_history_jump(uint32_t target, char stop[25], int* moved) {
   if (!pdna_gen12_resident() && (app_arena_held() || imgf_arena_ok(&g_img) == false)) return AUR_ARENA;
   rc = jrnapp_jump(target, stop, &n);
   if (moved) *moved = n;
-  if (n > 0 || rc == JRN_E_TORN) { app_journal_rederive(); imgf_staged(&g_img); }   /* a TORN jump can have n == 0 and still hold a partial image */
-  if (rc == JRN_E_TORN) imgf_partial_set(&g_img);                                    /* D10/9.2: latch */
+  if (n > 0 || rc == JRN_E_TORN || rc == JRNAPP_E_HALF) { app_journal_rederive(); imgf_staged(&g_img); }   /* a TORN jump can have n == 0 and still hold a partial image */
+  if (rc == JRN_E_TORN || rc == JRNAPP_E_HALF) imgf_partial_set(&g_img);                                    /* D10/9.2: latch */
   log_line("journal: jump to %lu: %d step(s), rc %d", (unsigned long)target, n, rc);
   jrnapp_log_events(&g_rec);
   return (rc == JRN_NOOP && jrnapp_cursor() != target) ? AUR_ERR : aur_from_rc(rc);   /* #410 (re-verify F1): a refused jump stopped before a lone swap half -- not "already there" */
@@ -11871,7 +11871,7 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
     }
     if (k == JRNAPP_E_HALF) {                                 /* the card stopped answering inside a move: never "save to keep them" */
       app_journal_rederive();
-      imgf_staged(&g_img);
+      imgf_partial_set(&g_img);                               /* B575: and no save writes it; closing without saving lifts it */
       msg_wait(PDNA_HALF_T, UI_WARN, PDNA_HALF_L1, PDNA_HALF_L2);
       return;
     }

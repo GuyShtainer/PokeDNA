@@ -3157,6 +3157,7 @@ static inline int pdna_loadfail_is_write(int read_failed, int card_write_failed)
 #define PDNA_HALF_T            "HALF A MOVE"   /* a card fault stopped a History jump / the load's re-apply inside a move and it could not be undone */
 #define PDNA_HALF_L1           "Do NOT save: half a move."
 #define PDNA_HALF_L2           "Close unsaved: card is kept."
+#define PDNA_PART_L1           "Not saved: half a step."    /* the refusal of every save while part of a step is in the image (app_partial_refuse) */
 #define PDNA_REAPPLY_IO_L1     "Could not read the card."
 #define PDNA_REAPPLY_IO_L2     "Nothing changed. Reopen to retry."
 #define PDNA_REAPPLY_NOFIT_L1  "The saved steps no longer fit"

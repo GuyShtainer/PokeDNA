@@ -9,11 +9,23 @@
 #define ZBLK 512u   /* zero-fill block: lives on the stack of jfs_create_zero (never ROM: the
                      * flashcart unmaps ROM during a transfer) */
 
+/* B575: the end of every write here. A refused one leaves FatFs a sector it cannot flush, and then no file on the card can be
+ * read (the ROM, the save): forget it. The caller sees the failure and the engine treats the bytes as never written. */
+static int __attribute__((noinline)) jfs_end(int ok) {
+  if (!ok) f_drop_window();
+  return ok ? 0 : -1;
+}
+static FRESULT __attribute__((noinline)) jfs_unlink(const char* p) {
+  const FRESULT fr = f_unlink(p);
+  if (fr != FR_OK) f_drop_window();
+  return fr;
+}
+
 static int jfs_mkdir(void* ctx, const char* path) {
   FRESULT fr;
   (void)ctx;
   fr = f_mkdir(path);
-  return (fr == FR_OK || fr == FR_EXIST) ? 0 : -1;
+  return jfs_end(fr == FR_OK || fr == FR_EXIST);
 }
 
 static long jfs_size(void* ctx, const char* path) {
@@ -64,10 +76,10 @@ static int jfs_write(void* ctx, const char* path, uint32_t off, const void* buf,
   UINT bw = 0;
   int ok;
   (void)ctx;
-  if (f_open(&f, path, FA_WRITE | FA_OPEN_EXISTING) != FR_OK) return -1;
+  if (f_open(&f, path, FA_WRITE | FA_OPEN_EXISTING) != FR_OK) return jfs_end(0);
   ok = (uint32_t)f_size(&f) >= off + n && f_lseek(&f, off) == FR_OK && f.fptr == off &&
        f_write(&f, buf, n, &bw) == FR_OK && bw == n && f_sync(&f) == FR_OK;
-  return (f_close(&f) == FR_OK && ok) ? 0 : -1;
+  return jfs_end(f_close(&f) == FR_OK && ok);
 }
 
 /* Staged first fill (see JrnFs.alloc): extend to `size` by seeking past the end (FatFs allocates the chain,
@@ -80,16 +92,16 @@ static int jfs_alloc(void* ctx, const char* path, uint32_t size, uint32_t headn)
   int ok = 1;
   (void)ctx;
   if (headn > ZBLK || headn > size) return -1;
-  if (f_open(&f, path, FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return -1;
+  if (f_open(&f, path, FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return jfs_end(0);
   done = (uint32_t)f_size(&f);
-  if (done > size) { f_close(&f); return -1; }
+  if (done > size) { f_close(&f); return jfs_end(0); }
   if (done < size) ok = f_lseek(&f, size) == FR_OK && f.fptr == size;   /* disk full: fptr stops short */
   if (ok && headn) {
     memset(blk, 0, sizeof blk);
     ok = f_lseek(&f, 0) == FR_OK && f_write(&f, blk, headn, &bw) == FR_OK && bw == headn;
   }
   ok = ok && f_size(&f) == size && f_sync(&f) == FR_OK;
-  return (f_close(&f) == FR_OK && ok) ? 0 : -1;
+  return jfs_end(f_close(&f) == FR_OK && ok);
 }
 
 /* One handle: read each 512-byte chunk, overwrite the dirty ones with zeros in place. */
@@ -101,7 +113,7 @@ static int jfs_zero(void* ctx, const char* path, uint32_t off, uint32_t n) {
   int ok = 1;
   (void)ctx;
   memset(z, 0, sizeof z);
-  if (f_open(&f, path, FA_READ | FA_WRITE | FA_OPEN_EXISTING) != FR_OK) return -1;
+  if (f_open(&f, path, FA_READ | FA_WRITE | FA_OPEN_EXISTING) != FR_OK) return jfs_end(0);
   ok = (uint32_t)f_size(&f) >= off + n && f_lseek(&f, off) == FR_OK && f.fptr == off;
   for (pos = off; ok && pos < off + n; pos += m) {
     m = off + n - pos < ZBLK ? off + n - pos : ZBLK;
@@ -113,7 +125,7 @@ static int jfs_zero(void* ctx, const char* path, uint32_t off, uint32_t n) {
     ok = f_lseek(&f, pos) == FR_OK && f_write(&f, z, m, &bw) == FR_OK && bw == m;
   }
   ok = ok && f_sync(&f) == FR_OK;
-  return (f_close(&f) == FR_OK && ok) ? 0 : -1;
+  return jfs_end(f_close(&f) == FR_OK && ok);
 }
 
 /* Create-or-complete (see JrnFs.create_zero): a leftover from a cut is finished, not recreated,
@@ -127,9 +139,9 @@ static int jfs_create_zero(void* ctx, const char* path, uint32_t size, const voi
   int ok = 1;
   (void)ctx;
   if (headn > size || headn > ZBLK) return -1;
-  if (f_open(&f, path, FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return -1;
+  if (f_open(&f, path, FA_WRITE | FA_OPEN_ALWAYS) != FR_OK) return jfs_end(0);
   done = (uint32_t)f_size(&f);
-  if (done > size || f_lseek(&f, done) != FR_OK) { f_close(&f); return -1; }
+  if (done > size || f_lseek(&f, done) != FR_OK) { f_close(&f); return jfs_end(0); }
   memset(blk, 0, sizeof blk);
   while (ok && done < size) {
     n = size - done < ZBLK ? size - done : ZBLK;
@@ -142,7 +154,7 @@ static int jfs_create_zero(void* ctx, const char* path, uint32_t size, const voi
     ok = f_lseek(&f, 0) == FR_OK && f_write(&f, head, headn, &bw) == FR_OK && bw == headn;
   }
   ok = ok && f_sync(&f) == FR_OK;
-  return (f_close(&f) == FR_OK && ok) ? 0 : -1;
+  return jfs_end(f_close(&f) == FR_OK && ok);
 }
 
 /* The two callbacks the engine hands the seam (JrnListFn / JrnScanFn) are called through a file-local one-field struct by a
@@ -256,7 +268,7 @@ static int jfs_rm_slots(const JfsKey* k, int* removed) {
     p[k->n + 1] = (char)('0' + (s / 1000u) % 10u); p[k->n + 2] = (char)('0' + (s / 100u) % 10u);
     p[k->n + 3] = (char)('0' + (s / 10u) % 10u);   p[k->n + 4] = (char)('0' + s % 10u);
     memcpy(p + k->n + 5, ".pdj", 5);                              /* incl. the NUL */
-    fr = f_unlink(p);
+    fr = jfs_unlink(p);
     if (fr == FR_OK) (*removed)++;
     else if (fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;
   }
@@ -271,7 +283,7 @@ static FRESULT jfs_rm_rec(const char* root, const JfsKey* k, const char* ext) {
   memcpy(p + m, "/r/", 3); m += 3u;
   memcpy(p + m, k->hex, 16); m += 16u;
   memcpy(p + m, ext, strlen(ext) + 1u);
-  return f_unlink(p);
+  return jfs_unlink(p);
 }
 
 /* ---- Settings > Clear history (slice 4) ---------------------------------------------------------------------------------- */
@@ -289,7 +301,7 @@ int jrnfs_clear_key(const char* root, uint64_t key) {
   (void)jfs_rm_rec(root, &k, ".pdp");
   (void)jfs_rm_rec(root, &k, ".pdp.tmp");
   dir = k.dir;
-  (void)f_unlink(dir);                                            /* best effort: a stray file keeps it, and that is harmless */
+  (void)jfs_unlink(dir);                                            /* best effort: a stray file keeps it, and that is harmless */
   return removed;
 }
 
@@ -305,7 +317,7 @@ int jrnfs_sweep_key(const char* root, uint64_t key) {
   rc = jfs_key(root, key, &k);
   if (rc) return rc;
   if (jfs_rm_slots(&k, &removed) != 0) return JRN_E_IO;
-  fr = f_unlink(k.dir);
+  fr = jfs_unlink(k.dir);
   if (fr == FR_DENIED) return 0;
   if (fr != FR_OK && fr != FR_NO_FILE && fr != FR_NO_PATH) return JRN_E_IO;
   for (i = 0; i < 4u; i++) {

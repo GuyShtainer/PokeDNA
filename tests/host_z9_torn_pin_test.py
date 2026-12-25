@@ -102,7 +102,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
                 and before(ur, "imgf_partial_set(&g_img)", "return AUR_PARTIAL")))
     hj = body(m, "app_history_jump") or ""
     out.append(("P2c app_history_jump: a TORN jump re-derives (even with n == 0) and latches",
-                re.search(r"n\s*>\s*0\s*\|\|\s*rc\s*==\s*JRN_E_TORN", hj) is not None and re.search(r"if\s*\(rc\s*==\s*JRN_E_TORN\)\s*imgf_partial_set\(&g_img\)", hj) is not None))
+                re.search(r"n\s*>\s*0\s*\|\|\s*rc\s*==\s*JRN_E_TORN", hj) is not None and re.search(r"if\s*\(rc\s*==\s*JRN_E_TORN\s*\|\|\s*rc\s*==\s*JRNAPP_E_HALF\)\s*imgf_partial_set\(&g_img\)", hj) is not None))
     out.append(("P2d a fresh load (view_save) and a GB session open/close/discard clear the latch",
                 "imgf_partial_clear(&g_img)" in (body(m, "view_save") or "") and "imgf_partial_clear(&g_img)" in (body(m, "app_gb_journal_open") or "")
                 and "imgf_partial_clear(&g_img)" in (re.search(r"void app_gb_discarded\(void\)[^\n]*", strip_comments(m)) or [""])[0]))
@@ -178,8 +178,8 @@ TEXT_MUTANTS: list[tuple[str, str, str, str, str]] = [
     ("L6 gb_persist drops its latch consult", "pdna_gen12.c", "if (app_partial_refuse()) {   /* D10/9.2", "if (0) {   /* D10/9.2", "P3e"),
     ("L7 the helper stops reading the latch", "pdna_main.c", "if (!imgf_partial(&g_img)) return false;\n  log_line(\"commit refused", "if (1) return false;\n  log_line(\"commit refused", "P3a"),
     ("L8 the chord TORN mapping no longer latches", "pdna_main.c", "    imgf_staged(&g_img);\n    imgf_partial_set(&g_img);\n    log_line(\"journal: %s TORN", "    imgf_staged(&g_img);\n    log_line(\"journal: %s TORN", "P2b"),
-    ("L9 the jump TORN mapping no longer latches", "pdna_main.c", "if (rc == JRN_E_TORN) imgf_partial_set(&g_img);", "", "P2c"),
-    ("L10 the jump skips the re-derive when n == 0", "pdna_main.c", "if (n > 0 || rc == JRN_E_TORN) {", "if (n > 0) {", "P2c"),
+    ("L9 the jump TORN mapping no longer latches", "pdna_main.c", "if (rc == JRN_E_TORN || rc == JRNAPP_E_HALF) imgf_partial_set(&g_img);", "", "P2c"),
+    ("L10 the jump skips the re-derive when n == 0", "pdna_main.c", "if (n > 0 || rc == JRN_E_TORN || rc == JRNAPP_E_HALF) {", "if (n > 0) {", "P2c"),
     ("L11 a failed discard re-read still clears the latch", "pdna_main.c", "if (ok) imgf_partial_clear(&g_img); ", "imgf_partial_clear(&g_img); ", "P2a"),
     ("L12 a fresh load keeps a stale latch", "pdna_main.c", "imgf_partial_clear(&g_img);                  /* D10/9.2: a new load", "/* D10/9.2: a new load", "P2d"),
     ("L13 the exit save no longer reaches app_commit_pc", "pdna_main.c", "  if (app_commit_pc()) {\n    /* BACKLOG #383", "  if (1) {\n    /* BACKLOG #383", "P3f"),
