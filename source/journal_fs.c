@@ -301,7 +301,7 @@ int jrnfs_clear_key(const char* root, uint64_t key) {
   (void)jfs_rm_rec(root, &k, ".pdp");
   (void)jfs_rm_rec(root, &k, ".pdp.tmp");
   dir = k.dir;
-  (void)jfs_unlink(dir);                                            /* best effort: a stray file keeps it, and that is harmless */
+  (void)jfs_unlink(dir);                                          /* best effort: a stray file keeps it, and that is harmless */
   return removed;
 }
 

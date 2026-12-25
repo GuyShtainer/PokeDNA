@@ -205,7 +205,7 @@ MUTANTS: list[tuple[str, str, str, str, str]] = [
     ("M31 a JRN_E_IO mapping sends the jump to a different dialog", "pdna_main.c", "  if (rc == JRN_E_TORN) return AUR_PARTIAL;       /* z9", "  if (rc == JRN_E_IO) return AUR_NOTHING;\n  if (rc == JRN_E_TORN) return AUR_PARTIAL;       /* z9", "K1"),
     ("M32 the homeless-B put-away never closes its step", "pdna_box.c", "box_decode(src, recs, box); app_step_end(); s_oam_reload = true; need_full = true; }\n          }", "box_decode(src, recs, box); s_oam_reload = true; need_full = true; }\n          }", "B1"),
     ("M33 the homeless-B put-away never opens its step", "pdna_box.c", 'else { app_step_begin("Box move"); memcpy(recs + (uint32_t)fs * 80, s_held, 80); src->mark_dirty();', 'else { memcpy(recs + (uint32_t)fs * 80, s_held, 80); src->mark_dirty();', "B1"),
-    ("M9 a too-wide second line", "pdna_box.c", '"Press again, or check the card."', '"Press again, or check the card and the cart slot."', "H5"),
+    ("M9 a too-wide second line", "pdna_layout.h", '"Close unsaved: card is kept."', '"Close it unsaved: the card is kept as it was."', "H5"),
 ]
 
 

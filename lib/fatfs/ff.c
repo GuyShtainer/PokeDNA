@@ -1077,14 +1077,15 @@ static FRESULT sync_window (	/* Returns FR_OK or FR_DISK_ERR */
 #if !FF_FS_READONLY
 /* PokeDNA (B575): a write the card refused stays in the window as dirty, and move_window() tries it again before every
  * other read, so on a card that keeps refusing NOTHING can be read any more (the ROM and the save too). The writers whose
- * data may be lost (the log, the journal) call this after a failure: the sector is forgotten, as a power cut or a re-mount
- * would, but the mount id stays, so the files other code holds open stay valid. Never while another file is half written:
- * the forgotten sector could be that file's. */
+ * data may be lost (the log, the journal) call this after a failure: the sector gets the one more try any read would have given
+ * it (a single refusal loses nothing), and if the card refuses again it is forgotten, as a power cut or a re-mount would. The
+ * mount id stays, so the files other code holds open stay valid. Never while another file is half written: the forgotten
+ * sector could be that file's. */
 void f_drop_window (void)
 {
 	FATFS* const fs = FatFs[0];
 
-	if (!fs || !fs->fs_type || !fs->wflag) return;	/* clean: the cached sector is what the card holds */
+	if (!fs || !fs->fs_type || sync_window(fs) == FR_OK) return;	/* clean, or the card took it this time */
 	fs->wflag = 0;
 	fs->winsect = (LBA_t)0 - 1;
 }

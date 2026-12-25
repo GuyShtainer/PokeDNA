@@ -87,4 +87,7 @@ static inline FRESULT f_rename(const char* a, const char* b) {
   return rename(a, b) ? FR_NO_FILE : FR_OK;
 }
 
+/* The real one forgets FatFs' refused dirty sector; stdio has none. tests/host_logjrn_card_test.c covers it. */
+static inline void f_drop_window(void) {}
+
 #endif /* FF_H */

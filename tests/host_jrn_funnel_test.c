@@ -746,7 +746,8 @@ static void t_owner_everdrive_never_writes(void) {
 /* F2: a refused owner write must never let the copy's records land under X's name. Sweep ONE transient refused sector over every
  * write of the copy's first flush (k = 0..W): afterwards X, reopened, must never re-apply the COPY's edit (sv must end as the original
  * or as X's own edit, never carry the copy's 900). Then a card that refuses EVERYTHING: the flush fails and the journal is OFF. */
-#define OWN_FIRST_OFF 5   /* measured: 3 tries; the first two consume 4 refused sector writes */
+#define OWN_FIRST_OFF 9   /* measured: 3 tries; the first two consume 4 refused sector writes each (3, and the one more try of f_drop_window).
+                           * It was 5 before B575: a refused try left its dirty sector behind, so the next try died on that one write */
 static void t_owner_refused_write(void) {
   static const BYTE fmts[3] = { FM_FAT, FM_FAT32, FM_EXFAT };
   static uint8_t snapX[sizeof sv];

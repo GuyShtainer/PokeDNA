@@ -219,7 +219,7 @@ static __attribute__((noinline)) void ja_pdp_sync(void) {
   memcpy(b + 5, s_own.path, n);
   ja_wr32(b + 5 + n, jrn_crc32_update(0, b, 5u + (uint32_t)n));
   rmbl_pause();
-  if (sf_write_verified(p, b, (uint32_t)n + 9u) != SF_OK) f_drop_window();                           /* best effort: a failed write leaves the ring un-swept, which is the safe side */
+  if (sf_write_verified(p, b, (uint32_t)n + 9u) != SF_OK) f_drop_window();   /* best effort: a failed write leaves the ring un-swept, which is the safe side */
   rmbl_resume();
 }
 
