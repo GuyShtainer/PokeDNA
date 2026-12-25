@@ -237,7 +237,9 @@ bool gbj1_visit_open(Gbj1Visit* v, bool fused, RomGbMap1* g, RomGbMap1X* x, RomG
   if (!v || !g || !visit_key(&now, fused, read, ctx, size)) return false;
   if (!visit_same(&v->key, &now)) {
     memset(v, 0, sizeof *v);
-    if (!gbj1_open(&v->g, &v->x, &v->t, read, ctx, size, scratch, scratch_len)) { memset(v, 0, sizeof *v); return false; }
+    /* the built-in places first, on every fill; it has returned before the scan is entered */
+    if (!gbj1_open_known(&v->g, &v->x, &v->t, read, ctx, size, scratch, scratch_len) &&
+        !gbj1_open(&v->g, &v->x, &v->t, read, ctx, size, scratch, scratch_len)) { memset(v, 0, sizeof *v); return false; }
     v->g.read = 0; v->g.ctx = 0; v->x.read = 0; v->x.ctx = 0; v->t.read = 0; v->t.ctx = 0;
     v->key = now;
   }
@@ -256,7 +258,9 @@ bool gbj2_visit_open(Gbj2Visit* v, bool fused, RomGbMap2* g, RomGbMap2Colour* c,
   if (!v || !g || !visit_key(&now, fused, read, ctx, size)) return false;
   if (!visit_same(&v->key, &now)) {
     memset(v, 0, sizeof *v);
-    if (!gbj2_open(&v->g, &v->c, &v->t, read, ctx, size, scratch, scratch_len)) { memset(v, 0, sizeof *v); return false; }
+    /* the built-in places first, on every fill; it has returned before the scan is entered */
+    if (!gbj2_open_known(&v->g, &v->c, &v->t, read, ctx, size, scratch, scratch_len) &&
+        !gbj2_open(&v->g, &v->c, &v->t, read, ctx, size, scratch, scratch_len)) { memset(v, 0, sizeof *v); return false; }
     v->g.read = 0; v->g.ctx = 0; v->t.read = 0; v->t.ctx = 0;
     v->key = now;
   }

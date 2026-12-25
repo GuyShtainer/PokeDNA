@@ -46,7 +46,8 @@ typedef struct { GbVisitKey key; RomGbMap1 g; RomGbMap1X x; RomGbTown t; } Gbj1V
 typedef struct { GbVisitKey key; RomGbMap2 g; RomGbMap2Colour c; RomGbTown t; } Gbj2Visit;
 
 /* gbj1_open / gbj2_open through the cache. g is required; x, c and t may be NULL when the caller has no use for them
- * (they are still located and kept). The scratch is used only when the ROM has to be scanned. False = refused: the
+ * (they are still located and kept). A fill tries the built-in places first, then scans. The scratch is used only for a
+ * fill. False = refused: the
  * outputs are unlocated and nothing is kept. */
 bool gbj1_visit_open(Gbj1Visit* v, bool fused, RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, GbReadFn read, void* ctx,
                      uint32_t size, uint8_t* scratch, uint32_t scratch_len);
