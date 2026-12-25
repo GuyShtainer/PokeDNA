@@ -5690,6 +5690,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
   if (!ready) {
     log_line("gb %s: second copy failed (%s)", what_for_log, sf_status_str(why));
     app_log_flush();
+    app_look_after_refusal();
     if (why == SF_ERR_TORN) { gb_save_torn(what_for_log, maybe_on_card); return false; }
     gb_rollback();
     snd_error();
@@ -5705,6 +5706,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
   if (bst != SF_OK) {
     log_line("gb %s: backup failed (%s)", what_for_log, sf_status_str(bst));
     app_log_flush();
+    app_look_after_refusal();
     gb_rollback();
     snd_error();
     msg_wait(PDNA_GBEDIT_BACKUPFAIL_TITLE, UI_WARN, sf_status_str(bst), PDNA_GBEDIT_DISCARDED_L2);
@@ -5718,6 +5720,7 @@ static bool gb_persist_ex(const char* what_for_log, bool* maybe_on_card) {   /* 
   rmbl_resume();
   log_line("gb %s: write %s (backup %s)", what_for_log, wst == SF_OK ? "OK" : sf_status_str(wst), bak);
   app_log_flush();
+  if (wst != SF_OK && wst != SF_ERR_RENAME) app_look_after_refusal();
   if (wst == SF_ERR_TORN) { gb_save_torn(what_for_log, maybe_on_card); return false; }
   if (wst == SF_ERR_RENAME) {
     /* The bytes were written AND read back byte-for-byte -- it is the final swap the

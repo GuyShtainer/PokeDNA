@@ -242,6 +242,7 @@ SfStatus sf_backup_rolling(const char* src, char* out, unsigned cap) { (void)src
   return g_bakfail ? SF_ERR_BACKUP : SF_OK; }
 static void s_busy(const char* l) { (void)l; }
 static void app_log_flush(void) {}
+static void app_look_after_refusal(void) {}   /* 5740: proven by host_refused_save_test */
 static bool app_gb_hold_live(void) { return false; }
 static bool app_gb_stage(const uint8_t* a, const uint8_t* b, const char* n, bool x) { (void)a; (void)b; (void)n; (void)x; return true; }
 static void app_gb_saved(void) {}

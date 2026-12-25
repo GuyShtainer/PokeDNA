@@ -994,8 +994,9 @@ static void __attribute__((noinline)) cfg_write_file(const char* dir_val, const 
    * rather than a design: there is no reason for it to be the unverified one. */
   if (n <= 0) return;
   /* B574: a refused write leaves FatFs a sector it cannot flush, and then no save opens until a restart; the look for the
-   * bytes re-mounts the card when it cannot read it. That is allowed 3 times in a session: the last one is kept for the
-   * user's own SAVE, so after two the settings stay in RAM only. */
+   * bytes re-mounts the card when it cannot read it. That is allowed 3 times in a session: the last one is left for the
+   * user's own SAVE, which looks once after every refused outcome (app_look_after_refusal), so after two the settings
+   * stay in RAM only. */
   if (sf_remount_count() >= 2u) { log_line("cfg: not saved, the card refuses writes"); return; }
   rmbl_pause();                                  /* no motor toggling during the SD write */
   SfStatus cst = sf_write_verified(CFG_PATH, (const uint8_t*)buf, (uint32_t)n);
@@ -2232,6 +2233,18 @@ static void __attribute__((noinline)) app_save_settle(void) {
   s_settle_kept = (uint8_t)pdna_bank_flush_deletions();
 }
 
+#ifndef PDNA_DELTA
+/* 5740: a refused SAVE leaves FatFs a sector it cannot flush, and then nothing opens until a restart. Every refused outcome
+ * makes one look; only a look that fails a read re-mounts (at most once), and its answer is not used. It looks for the
+ * settings file, one folder down, on purpose: the walk root -> /PokeDNA has to move FatFs' sector window, which the stuck
+ * sector refuses; a look for the save alone is often answered from the folder sector already held and sees nothing. After
+ * the log flush, before the notice. ROM and icon handles heal at their next read; the read-only GB save FIL is revived. */
+void __attribute__((noinline)) app_look_after_refusal(void) {
+  (void)sf_where_are_the_bytes(CFG_PATH, (const uint8_t*)"", 0u);
+  pdna_gen12_ro_revive();
+}
+#endif
+
 static __attribute__((noinline)) bool app_save_finalize(void);   /* only app_save_and_settle calls it */
 static bool app_save_finalize(void) {
   /* Review fix F7 (defence in depth, BACKLOG #54): app_save_finalize() is the single
@@ -2322,6 +2335,7 @@ static bool app_save_finalize(void) {
   if (!ready) {
     log_line("edit: second copy failed (%s)", sf_status_str(why));
     log_flush_to_sd(LOG_PATH);
+    app_look_after_refusal();
     if (why == SF_ERR_TORN) { save_torn_notice(); return false; }
     snd_error();
     s_card_write_failed = true;
@@ -2342,6 +2356,7 @@ static bool app_save_finalize(void) {
     if (bst != SF_OK) {
       log_line("edit: backup failed (%s)", sf_status_str(bst));
       log_flush_to_sd(LOG_PATH);
+      app_look_after_refusal();
       snd_error();
       s_card_write_failed = true;                  /* P470 B476 */
       msg_wait("BACKUP FAILED", UI_WARN, sf_status_str(bst), "Save NOT modified.");
@@ -2359,6 +2374,7 @@ static bool app_save_finalize(void) {
   rmbl_resume();
   log_line("edit: write %s (backup %s)", st == SF_OK ? "OK" : sf_status_str(st), bak);
   log_flush_to_sd(LOG_PATH);
+  if (st != SF_OK && st != SF_ERR_RENAME) app_look_after_refusal();   /* RENAME looks below */
   if (st == SF_ERR_TORN) { save_torn_notice(); return false; }
   if (st == SF_ERR_RENAME) {
     /* The bytes were written AND read back byte-for-byte -- it is the final swap the card

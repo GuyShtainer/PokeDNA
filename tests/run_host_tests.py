@@ -106,7 +106,8 @@ PY_TESTS = ["tests/host_b568_visit_sites_test.py", "tests/host_b566s3_sites_test
             "tests/host_b566s1_sites_test.py",   # B566 S1: Secret Base screen wiring
             "tests/host_b566s1_screen_test.py",   # B566 S1F: the screen run on scripted keys
             "tests/host_b566s2b_sites_test.py",   # B566 S2b: moving decorations on the map
-            "tests/host_cachewrite_sites_test.py"]   # B574: the raw cache writes
+            "tests/host_cachewrite_sites_test.py",   # B574: the raw cache writes
+            "tests/host_refused_save_test.py"]   # 5740: the card reads after a refused SAVE
 
 VERBOSE = "-v" in sys.argv
 
