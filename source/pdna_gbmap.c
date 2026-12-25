@@ -1903,7 +1903,7 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
       /* B571: fill the visit from the built-in row, a saved record or the scan; a failed one is not run twice */
       if (GBPLACES_ON && loan.file)
         located = gbj1_visit_fill(vc, rom.fused, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len, loan.file, loan.proof,
-                                  app_can_edit(), &how);
+                                  gbplaces_may_keep(s->img != 0), &how);
       if (located) rom_ok = gbj1_visit_open(vc, rom.fused, &g, 0, 0, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len);
     } else {
       out->err = PDNA_GBMAP1_INFO_WRONG;

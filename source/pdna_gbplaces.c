@@ -9,6 +9,7 @@
 #include "log.h"
 #include "pdna_app.h"    /* PDNA_DIR, app_can_edit */
 #include "savefile.h"
+#include "sys.h"         /* EWRAM_BSS */
 
 static const char* path_of(uint8_t gen) { return gen == 1u ? PDNA_DIR "/gbmap1.loc" : PDNA_DIR "/gbmap2.loc"; }
 
@@ -23,17 +24,26 @@ void __attribute__((noinline)) gbplaces_read(uint8_t gen, GbPlaces* f) {
   f_close(&fp);
 }
 
+static EWRAM_BSS uint8_t s_refused;   /* a write failed: no second try until a restart */
+
+void gbplaces_session_reset(void) { s_refused = 0; }
+
+bool gbplaces_may_keep(bool edit_session) { return edit_session && !s_refused && app_can_edit(); }
+
+/* A failed write leaves FatFs a sector it cannot flush, and every later read fails (the ROM's too). The look for the
+ * bytes re-mounts the card once when it cannot read it (savefile.c, at most 3 times in a session). */
+static bool write_file(uint8_t gen, const GbPlaces* f) {
+  f_mkdir(PDNA_DIR);   /* ignore FR_EXIST */
+  if (sf_write_verified(path_of(gen), (const uint8_t*)f, sizeof *f) == SF_OK) return true;
+  s_refused = 1;
+  (void)sf_where_are_the_bytes(path_of(gen), (const uint8_t*)f, sizeof *f);
+  return false;
+}
+
 void __attribute__((noinline)) gbplaces_done(uint8_t gen, const GbPlaces* f, GbplHow how) {
   if (how == GBPL_USED) log_line("places: used");
   else if (how == GBPL_NOT_KEPT) log_line("places: not saved");
-  else if (how == GBPL_PUT) {
-    bool wrote = false;
-    if (app_can_edit()) {
-      f_mkdir(PDNA_DIR);   /* ignore FR_EXIST */
-      wrote = sf_write_verified(path_of(gen), (const uint8_t*)f, sizeof *f) == SF_OK;
-    }
-    log_line(wrote ? "places: saved" : "places: not saved");
-  }
+  else if (how == GBPL_PUT) log_line(gbplaces_may_keep(true) && write_file(gen, f) ? "places: saved" : "places: not saved");
 }
 
 #endif /* PDNA_DELTA */

@@ -1859,7 +1859,7 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
     /* B571: fill the visit from the built-in row, a saved record or the scan; a failed one is not run twice */
     if (GBPLACES_ON && loan.file)
       filled = gbj2_visit_fill(vc, rom.fused, gbmap2_rom_read, &rom, romsz, loan.scratch, loan.len, loan.file, loan.proof,
-                               app_can_edit(), &how);
+                               gbplaces_may_keep(s->img != 0), &how);
     if (filled) located = gbj2_visit_open(vc, rom.fused, &g, 0, 0, gbmap2_rom_read, &rom, romsz, loan.scratch, loan.len);
   }
   if (!opened)        out->err = PDNA_GBINFO_NO_ROM;   /* B567: no ROM for this save */

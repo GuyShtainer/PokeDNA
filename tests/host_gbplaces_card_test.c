@@ -21,6 +21,7 @@
 #include "log.h"
 #include "pdna_gbplaces.h"
 #include "ramdisk.h"
+#include "savefile.h"
 #include "xcheck.h"
 #include "fatfix.h"
 #include "perf.h"
@@ -160,6 +161,9 @@ static void sweep(int fi, int replace, int fault) {
     else if (fault == CUT_TORN) { rd_cut_sectors = k; rd_cut_torn = 200; }
     else if (fault == REFUSED) rd_fail_at = k;
     else rd_lie_after = k;
+    gbplaces_session_reset();
+    sf_alias_heal_session_reset();
+    sf_remount_session_reset();
     const unsigned long before = rd_writes;
     g_lines = 0;
     g_last[0] = 0;
@@ -183,10 +187,49 @@ static void sweep(int fi, int replace, int fault) {
   chk(who, "points were tried and the last run saved", points > 4 && saved_runs > 0);
 }
 
+/* row 12: the card stops taking writes at every point of this write and stays that way. The ROM must still be readable
+ * with no restart, the user's save too, and a second visit must not try the write again. */
+static void card_stops(int fi, int replace) {
+  static unsigned char rom[70000], scr[70001];
+  char who[64];
+  snprintf(who, sizeof who, "%s %s card stops", fx_name[fi], replace ? "replace" : "first");
+  chk(who, "a volume", fx_fresh(fi));
+  sf_set_volume(&fx_fs);
+  gbplaces_session_reset();
+  for (unsigned i = 0; i < sizeof rom; i++) rom[i] = (unsigned char)(i * 31u + (i >> 9));
+  chk(who, "a ROM file", fx_wr("/rom.gb", rom, sizeof rom));
+  memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
+  s_new = s_old; make(&s_new, 1u, 2u);
+  if (replace) gbplaces_done(1u, &s_old, GBPL_PUT);
+  fx_remount();
+  rd_snapshot();
+  int points = 0, dead = 0, again = 0, lines = 0;
+  for (long k = 0; k < 60; k++) {
+    fx_knobs_off(); rd_restore(); fx_remount();
+    gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
+    rd_cut_sectors = k;
+    g_lines = 0;
+    gbplaces_done(1u, &s_new, GBPL_PUT);
+    if (!rd_cut_fired) break;
+    points++;
+    if (g_lines != 1 || strcmp(g_last, "places: not saved")) lines++;
+    if (!fx_holds("/rom.gb", rom, sizeof rom, scr)) dead++;
+    if (gbplaces_may_keep(true) || sf_remount_count() > 1u) again++;
+  }
+  fx_knobs_off();
+  gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
+  chk(who, "points were tried", points > 4);
+  chk(who, "the ROM still reads", dead == 0);
+  chk(who, "one line, not saved", lines == 0);
+  chk(who, "no second try, one re-mount at most", again == 0);
+}
+
 int main(void) {
   for (int fi = 0; fi < FX_NFMT; fi++) {
     names_and_lengths(fi);
     no_right(fi);
+    gbplaces_session_reset();
+    for (int replace = 0; replace < 2; replace++) card_stops(fi, replace);
     for (int replace = 0; replace < 2; replace++)
       for (int fault = 0; fault < NFAULT; fault++) sweep(fi, replace, fault);
   }
