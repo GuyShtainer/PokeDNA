@@ -657,7 +657,7 @@ static int learn_zero(const RomGbLearn* rl) {
 static int learn_known(Rom* r, int i, uint32_t id, uint32_t size, RomGbLearn* rl) {
   r->reads = 0;
   memset(rl, 0xA5, sizeof *rl);
-  return rom_gblearn_open_known(rl, (uint8_t)gen_of(i), id, rom_read, r, size, s_scratch, sizeof s_scratch);
+  return rom_gblearn_open_known(rl, (uint8_t)gen_of(i), id, rom_read, r, size, s_scratch, sizeof s_scratch, NULL);
 }
 
 /* The known open refuses `d` with everything zero; the search (if `searches`) still opens it at the row's place. */

@@ -872,6 +872,8 @@ BoxSource pdna_gen12_source(Gb12Mount* m) {
 #include "pdna_parcel.h"   /* P471 H1: the parcel file module (read/write/room/append) */
 #include "rom_gbsprite.h"  /* S5-C: locates BaseStats in the user's own Gen-1 ROM      */
 #include "rom_gblearn.h"   /* BACKLOG #50: level-up learnsets + min-level for CREATE   */
+#include "pdna_gblearn.h"   /* B571: its open, with the saved place */
+#include <stddef.h>
 #include "gb_origin.h"     /* BACKLOG #266: static-encounter level floor for CREATE   */
 #include "gb_new_mon.h"    /* BACKLOG #50: gb_new_mon/gb_new_mon_g1_moves for CREATE   */
 #include "gb1_base_tbl.h"  /* BACKLOG #276: generated Gen-1 base table (ROM-free scratch) */
@@ -6338,11 +6340,12 @@ static bool __attribute__((noinline)) gb_learn_begin(void) {
   } else {
     const GbReadFn rd = fused ? fused_gb_slice_read : gb_read;
     void* const ctx = fused ? (void*)&s_gb_create_slice : (void*)&g_ed->romfil;
-    /* B571: the built-in place first (checked against the whole file), else the search. romscan is free here: it is
-     * romgs's scan window, which rom_gbsprite uses only inside its own calls, and no such call is running. */
-    ok = rom_gblearn_open_known(&g_ed->learn, g_ed->s.gen, g_ed->romgs.id_hash, rd, ctx, g_ed->romgs.size,
-                                g_ed->romscan, sizeof g_ed->romscan) ||
-         rom_gblearn_open(&g_ed->learn, g_ed->s.gen, rd, ctx, g_ed->romgs.size);
+    /* B571: the built-in place, the saved one, else the search (pdna_gblearn.h). romscan is free here: it is romgs's
+     * scan window, which rom_gbsprite uses only inside its own calls, and no such call is running. */
+    _Static_assert(offsetof(Gb12Edit, romscan) % 4u == 0u, "romscan holds the places file: word-aligned");
+    const GblRom src = { rd, ctx, fused ? NULL : &g_ed->romfil, fused ? NULL : g_ed->romspath };
+    ok = gblearn_open(&g_ed->learn, g_ed->s.gen, g_ed->romgs.id_hash, g_ed->romgs.size, &src, g_ed->romscan,
+                      sizeof g_ed->romscan, g_ed->s.img != 0);
     if (ok) { g_ed->learn_ready = true; g_ed->learn_path = g_ed->path;
               g_ed->learn_rom_id = g_ed->romgs.id_hash; }
   }

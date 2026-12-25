@@ -124,9 +124,11 @@ int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, u
  * whole file agrees with both totals (gbj_file_sum_ok: the header's checksum and the row's order-dependent total;
  * 32 bits, not a proof). Returns 1 and an opened `*rl`; 0 with `*rl` zeroed on any miss or failed read, and the caller
  * searches with rom_gblearn_open. `scratch` / `scratch_len`: the caller's read buffer, >= 2048 bytes, in use only
- * during the call. */
+ * during the call. `pass` (rom_gblearn_places.h) may be NULL; else the whole-file pass is made in it, for the caller's
+ * next step to reuse. */
+struct GblPass;
 int rom_gblearn_open_known(RomGbLearn* rl, uint8_t gen, uint32_t id_hash, GbReadFn read, void* ctx, uint32_t size,
-                           uint8_t* scratch, uint32_t scratch_len);
+                           uint8_t* scratch, uint32_t scratch_len, struct GblPass* pass);
 
 /* The (up to) four level-up moves a mon of `dex` would know at `level`,
  * straight out of the table `rl` located -- the SAME rule the games use to cap
