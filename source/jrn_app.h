@@ -96,7 +96,7 @@ int  jrnapp_reapply(void);
  * image. jrnapp_offer / jrnapp_reapply hold such a trailing run back; this returns how many (0 = none) so the load can say so when NOTHING is left to offer.
  * B570-D: while the card lacks recorded steps the run starts at the lowest Take / "Swap item" with no Give above it, so the edits on top of it are held back too. */
 uint32_t jrnapp_cutoff(void);
-/* How many steps the offer is holding back, offered or not (0 = none, or a read fault). The load dialog names this number. */
+/* How many steps the last jrnapp_offer held back, offered or not (0 = none, or a read fault). The load dialog names this number. */
 uint32_t jrnapp_held(void);
 /* #406(b): call after a step closes -- when it completed a swap pair (Swap + Box move / Party add) the pair is flushed to the card at once. */
 void jrnapp_pair_flush(void);

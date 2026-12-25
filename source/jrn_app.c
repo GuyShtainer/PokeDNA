@@ -738,7 +738,8 @@ static uint32_t ja_held(uint32_t* total) {
   if (jrn_redo_info(&s_j, &av, total, 0) < 0 || ja_cut_tail(av, *total, &cut) != 0) return 0;
   return cut;
 }
-uint32_t jrnapp_held(void) { uint32_t total; return ja_held(&total); }
+static uint32_t EWRAM_BSS s_held;                             /* what the last jrnapp_offer held back: the dialog asks for it without a second walk of the card */
+uint32_t jrnapp_held(void) { return s_held; }
 
 /* How many trailing half-swap steps the offer is holding back (0 = none). Only meaningful after jrnapp_offer returned 0: the load turns it into the "cut off" note. */
 uint32_t jrnapp_cutoff(void) {
@@ -753,6 +754,7 @@ uint32_t jrnapp_offer(uint32_t* avail, char stop[25]) {
   JrnRec st;
   uint32_t av = 0, total = 0, cut = 0;
   int rc;
+  s_held = 0;
   if (avail) *avail = 0;
   if (stop) stop[0] = 0;
   if (!s_r || !s_r->j || s_state != JA_OK || s_own.other) return 0;   /* 4250: the history belongs to another file: no offer */
@@ -761,7 +763,7 @@ uint32_t jrnapp_offer(uint32_t* avail, char stop[25]) {
   rc = jrn_redo_info(&s_j, &av, &total, &st);
   if (rc < 0 || !total) return 0;
   if (ja_cut_tail(av, total, &cut) != 0) return 0;                  /* a read fault: no offer THIS load (never a half swap, never the crossed "A forgets" dialog); the next load asks again */
-  av -= cut; total -= cut;
+  s_held = cut; av -= cut; total -= cut;
   if (!total) return 0;
   if (avail) *avail = av;
   if (stop && rc == 1) { memcpy(stop, st.name, 24); stop[24] = 0; }

@@ -49,8 +49,9 @@ def main():
         return 1
     with tempfile.TemporaryDirectory() as tmp:
         layout = (ROOT / "source" / "pdna_layout.h").read_text()
-        words = re.findall(r"(?m)^#define PDNA_(?:REAPPLY|JRN)_.*$", layout)   # the load dialog's own words
-        Path(tmp, "cut.inc").write_text("\n".join(words) + "\n" + "\n\n".join([cut(src, n) for n in FUNCTIONS] + [cut(box, n) for n in ("box_set_held", "item_put")]) + "\n")
+        words = re.findall(r"(?m)^#define PDNA_(?:REAPPLY|JRN|UNDO|CARRY)_.*$", layout)   # the load dialog's and the chord's own words
+        words += re.findall(r"(?m)^enum \{ BCA_NONE.*$", box)
+        Path(tmp, "cut.inc").write_text("\n".join(words) + "\n" + "\n\n".join([cut(src, n) for n in FUNCTIONS] + [cut(box, n) for n in ("box_set_held", "item_put", "chord_refuse", "box_chord_action")]) + "\n")
         exe = str(Path(tmp, "undo_half"))
         cmd = ["cc", "-std=gnu11", "-O1", "-g", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
                "-Dvsniprintf=vsnprintf", "-Itests/hostfat", "-Itests", "-Ilib/fatfs", "-Isource", "-I" + tmp,

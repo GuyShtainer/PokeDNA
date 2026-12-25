@@ -18,6 +18,7 @@
 #include "data_tables.h"
 #include "img_stage.h"
 #include "jrn_app.h"
+#include "chord.h"
 /* B570: jrn_app.c is built with its engine calls renamed to these (the .py), so a row can make the n-th applied step answer what a card would. */
 static int inj[4], inj_n, engine_calls;
 static int ut_take(void) { engine_calls++; return inj_n < 4 ? inj[inj_n++] : 0; }
@@ -90,6 +91,7 @@ static uint16_t g_item_clip; static uint8_t g_item_held;
 static void app_stage_sections(int lo, int hi, const uint8_t* block); static bool app_commit_all(void);
 static int box_free_slot(const uint8_t* pc, int box);
 int app_party_n(void);
+static bool s_holding, s_ch_hold, s_oam_reload; static uint8_t s_item_held; static void boxoam_resume(void) {} static bool app_undo_gap(void) { return false; }
 #include "cut.inc"
 /* The staging half of the real app_commit_all (SB2, SB1, PC, then the finalize's flush of the open scope). */
 static bool app_commit_all(void) { app_stage_sections(0, 0, g_sb2); app_stage_sections(1, 4, g_sb1); app_stage_sections(5, 13, g_pc); (void)img_scope_flush(&g_img, &g_rec, g_save, g_vinfo.slot); return true; }
@@ -717,6 +719,36 @@ static void refused(const char* what, int known, bool moved) {
   jrnapp_close(&g_rec);
 }
 
+/* B570: what the redo chord says, and what a load with much on the card costs. */
+static void chord_says(const char* what, int known, int ev, const char* want) {
+  char toast[26] = ""; bool full = false; (void)box_chord_action(ev, toast, &full); reread();
+  OK(!strcmp(toast, want), "toast '%s', want '%s' (cursor %u, tip %u)", toast, want, (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
+}
+static void held_rows(int known) {
+  const char* what = "B570: redo above held steps";
+  item_seed(13, 0, known); take_a(); g_item_held = 0; g_item_clip = 0; edit(); edit(); save_now(); transfer(); reopen(); answer = 0; load();   /* given up, saved, then a transfer and a cut */
+  while (app_undo_redo(-1, (char[25]){0}) == AUR_DONE) reread();
+  OK(jrnapp_cursor() < jrnapp_tip(), "cursor %u, tip %u", (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
+  chord_says(what, known, CHORD_UNDO, "Nothing to undo");          /* steps above the cursor, and still not the redo line */
+  chord_says(what, known, CHORD_REDO, "Redo: held back");
+  jrnapp_close(&g_rec);
+  what = "B570: redo at the tip";
+  item_seed(13, 0, known); edit();
+  chord_says(what, known, CHORD_REDO, "Nothing to redo");
+  jrnapp_close(&g_rec);
+  what = "B570: the held number belongs to the last offer";
+  item_seed(13, 0, known); edit(); take_a(); edit(); reopen(); answer = 0; load(); jrnapp_close(&g_rec);
+  item_seed(13, 0, known); edit();
+  { uint32_t av = 0; char st[25]; (void)jrnapp_offer(&av, st); OK(jrnapp_held() == 0, "held %u on a save with nothing held", (unsigned)jrnapp_held()); }
+  jrnapp_close(&g_rec);
+  what = "B570: reads of a load with 100 unsaved steps";
+  item_seed(13, 0, known); take_a(); give_a(); for (int i = 0; i < 100; i++) { edit(); if (i % 20 == 19) (void)jrnapp_flush(); }
+  reopen(); answer = 1;
+  { long left; rd_fail_read_at = 1000000000L; load(); left = rd_fail_read_at; rd_fail_read_at = -1;
+    OK(1000000000L - left <= 9000, "%ld sector reads", 1000000000L - left); if (getenv("SHOW_READS")) printf("reads %ld\n", 1000000000L - left); }
+  jrnapp_close(&g_rec);
+}
+
 int main(void) {
   FILE* f = fopen("tests/fixtures/POKEMON_EMER_BPEE00.sav", "rb"); if (!f || fread(seed, 1, sizeof seed, f) != sizeof seed) return 2; fclose(f);
   memcpy(g_save, seed, sizeof seed);
@@ -725,7 +757,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); held_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

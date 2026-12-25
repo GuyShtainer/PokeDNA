@@ -5178,7 +5178,7 @@ static int __attribute__((noinline)) box_chord_action(int ev, char toast[26], bo
   snd_deny();
   if (rc == AUR_NOTHING) {
     if (jrnapp_changed_outside()) siprintf(toast, "%s", PDNA_UNDO_OUTSIDE);   /* the save was changed outside PokeDNA: say why there is nothing */
-    else siprintf(toast, redo ? "Nothing to redo" : "Nothing to undo");
+    else siprintf(toast, !redo ? "Nothing to undo" : jrnapp_cursor() != jrnapp_tip() ? "Redo: held back" : "Nothing to redo");   /* steps above the cursor that redo will not take are held */
     return BCA_EMPTY;
   }
   if (rc == AUR_OFF)     { siprintf(toast, "History is off"); return BCA_NONE; }
