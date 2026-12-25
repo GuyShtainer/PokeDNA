@@ -130,7 +130,10 @@ int  jrnapp_step(int dir, char name[25]);
  * remainder: the party is in SB1 at a game-specific offset and the step carries only the generic "Save block 1" name), a redo more than 64 steps below the tip,
  * a sparse mon (< 48 comparable bytes), journals recorded before #314a (their older halves read "Box move"). Gen-3 only (a Game Boy swap is refused outright).
  * Same returns/name contract as jrnapp_step, except the refused-rollback case: JRN_OK named "half a swap" (a CONSISTENT half state, not a torn one -- #315 warns).
- * History and jump stay per-step (History labels the halves 1/2 2/2 or 1/3 2/3 3/3). The predicate is in jrn_app.c. */
+ * History and jump stay per-step (History labels the halves 1/2 2/2 or 1/3 2/3 3/3). The predicate is in jrn_app.c.
+ * B570, items (Gen-3): "Take item" .. "Give item" is one press, with every edit between ("Give item +N"). A span that cannot be undone whole (a chain or floor
+ * inside, a lost step, over 64 steps) refuses with JRN_E_CROSSED "Give item" and moves nothing; jrnapp_jump refuses the same way any jump that would END inside
+ * a span, and a redo past the 64-hop look-ahead never applies a "Take item" alone. */
 int  jrnapp_step_pair(int dir, char name[25]);
 
 /* A History row's kind (#304): a step of the CURRENT branch, the collapsed summary of the other branches that FORK off the step

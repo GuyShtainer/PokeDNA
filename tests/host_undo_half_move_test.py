@@ -52,7 +52,15 @@ def main():
         cmd = ["cc", "-std=gnu11", "-O1", "-g", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
                "-Dvsniprintf=vsnprintf", "-Itests/hostfat", "-Itests", "-Ilib/fatfs", "-Isource", "-I" + tmp,
                "tests/host_undo_half_move.c"]
-        cmd += ["source/%s.c" % n for n in SOURCES if (ROOT / "source" / (n + ".c")).exists()]
+        # B570: jrn_app.c alone, its engine calls renamed to the harness's ut_* (which pass through unless a row injects an answer).
+        app = str(Path(tmp, "jrn_app.o"))
+        ren = ["-Djrn_%s=ut_jrn_%s" % (n, n) for n in ("undo", "redo", "redo_child")]
+        r = subprocess.run(cmd[:cmd.index("tests/host_undo_half_move.c")] + ren + ["-c", "source/jrn_app.c", "-o", app], cwd=ROOT,
+                           capture_output=True, text=True)
+        if r.returncode:
+            print(r.stderr[-6000:])
+            return 1
+        cmd += [app] + ["source/%s.c" % n for n in SOURCES if n != "jrn_app" and (ROOT / "source" / (n + ".c")).exists()]
         cmd += ["lib/fatfs/ff.c", "lib/fatfs/ffunicode.c", "tests/hostfat/ramdisk.c", "tests/hostfat/xcheck.c", "-o", exe]
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
         if r.returncode:

@@ -18,6 +18,12 @@
 #include "data_tables.h"
 #include "img_stage.h"
 #include "jrn_app.h"
+/* B570: jrn_app.c is built with its engine calls renamed to these (the .py), so a row can make the n-th applied step answer what a card would. */
+static int inj[4], inj_n, engine_calls;
+static int ut_take(void) { engine_calls++; return inj_n < 4 ? inj[inj_n++] : 0; }
+int ut_jrn_undo(Jrn* j, const JrnImage* img, JrnRec* u) { int rc = ut_take(); return rc ? rc : jrn_undo(j, img, u); }
+int ut_jrn_redo(Jrn* j, const JrnImage* img, JrnRec* u) { int rc = ut_take(); return rc ? rc : jrn_redo(j, img, u); }
+int ut_jrn_redo_child(Jrn* j, const JrnImage* img, uint32_t c, JrnRec* u) { int rc = ut_take(); return rc ? rc : jrn_redo_child(j, img, c, u); }
 #include "savefile.h"
 #define bc_is_native(p) (!memcmp(p, "GBC1", 4))
 #undef EWRAM_BSS
@@ -237,7 +243,7 @@ static void span_undone(const char* what, int known, const char* name) {
 static void span_rows(int known) {
   char nm[25] = ""; int rc;
   const char* what = "an edit between Take and Give";
-  item_seed(13, 0, known); take_a(); edit(); give_b(); span_undone(what, known, "Give item"); jrnapp_close(&g_rec);
+  item_seed(13, 0, known); take_a(); edit(); give_b(); span_undone(what, known, "Give item +1"); jrnapp_close(&g_rec);
   what = "a Bank transfer between Take and Give";
   item_seed(13, 0, known); take_a(); OK(party_place_held(donor, 4, 3, 7, true, false, NULL), "transfer refused"); give_b(); ITEMS_ARE(0, 13, 0, "given"); span_refused(what, known);
   (void)jrnapp_flush(); memcpy(card, g_save, sizeof card); reopen(); ITEMS_ARE(0, 13, 0, "reopened"); span_refused(what, known); jrnapp_close(&g_rec);
@@ -250,7 +256,7 @@ static void span_rows(int known) {
     item_seed(13, 25, known); take_a(); item_put(&pc, mon_b(), 0, 0, "Take item"); item_put(&pc, mon_a(), 0, 25, "Give item"); give_b(); ITEMS_ARE(25, 13, 0, "crossed over");
     span_undone(what, known, "Give item"); jrnapp_close(&g_rec); }
   what = "a span of 64 steps";
-  item_seed(13, 0, known); take_a(); for (int i = 0; i < 62; i++) edit(); give_b(); span_undone(what, known, "Give item"); jrnapp_close(&g_rec);
+  item_seed(13, 0, known); take_a(); for (int i = 0; i < 62; i++) edit(); give_b(); span_undone(what, known, "Give item +62"); jrnapp_close(&g_rec);
   what = "a span of 65 steps";
   item_seed(13, 0, known); take_a(); for (int i = 0; i < 63; i++) edit(); give_b(); span_refused(what, known); jrnapp_close(&g_rec);
   what = "a Give with no Take on the card";
@@ -320,6 +326,41 @@ static void jump_rows(int known) {
   { BoxSource pc = { 0, app_mark_pc_dirty };
     item_seed(13, 25, known); edit(); c0 = jrnapp_cursor(); take_a(); item_put(&pc, mon_b(), 0, 0, "Take item"); c2 = jrnapp_cursor(); item_put(&pc, mon_a(), 0, 25, "Give item"); c3 = jrnapp_cursor(); give_b();
     jump_no(what, known, c3); jump_no(what, known, c2); jump_ok(what, known, c0, 4, 13, 25); jump_no(what, known, c3); jrnapp_close(&g_rec); }
+}
+
+/* B570: a step that was only PARTLY applied ends the press at once (the caller latches the image); no further step is taken. */
+static void torn_press(const char* what, int known, int dir, int a, int b, int c, int calls) {
+  char nm[25] = "";
+  item_seed(13, 0, known); take_a(); edit(); give_b();
+  if (dir > 0) { OK(app_undo_redo(-1, nm) == AUR_DONE, "the undo before"); }
+  inj[0] = a; inj[1] = b; inj[2] = c; inj[3] = 0; inj_n = 0; engine_calls = 0;
+  int rc = app_undo_redo(dir, nm);
+  OK(rc == AUR_PARTIAL && engine_calls == calls, "rc %d '%s' after %d engine calls, want partial after %d", rc, nm, engine_calls, calls);
+  inj[0] = inj[1] = inj[2] = 0; jrnapp_close(&g_rec);
+}
+static void torn_rows(int known) {
+  torn_press("torn: the first step of an undo", known, -1, JRN_E_TORN, 0, 0, 1);
+  torn_press("torn: a later step of an undo", known, -1, 0, JRN_E_TORN, 0, 2);
+  torn_press("torn: the first step of a redo", known, 1, JRN_E_TORN, 0, 0, 1);
+  torn_press("torn: a later step of a redo", known, 1, 0, JRN_E_TORN, 0, 2);
+  torn_press("torn: the roll back of a refused step", known, -1, 0, JRN_E_DIVERGED, JRN_E_TORN, 3);
+}
+/* B570: the redo chord looks 64 steps ahead for the Give. Past that it must not leave the Take applied alone. */
+static void cap_rows(int known) {
+  for (int extra = 62; extra <= 70; extra += extra == 62 ? 1 : 7) {   /* the tip is 64, 65 and 72 steps above the cursor */
+    uint32_t c0, tip; char nm[25] = ""; int rc;
+    const char* what = "redo at the hop cap";
+    item_seed(13, 0, known); edit(); c0 = jrnapp_cursor(); take_a(); give_b(); for (int i = 0; i < extra; i++) edit(); tip = jrnapp_cursor();
+    jump_ok(what, known, c0, extra + 2, 13, 0); snap(&after);
+    rc = app_undo_redo(1, nm);
+    if (extra == 62) { OK(rc == AUR_DONE && !strcmp(nm, "Give item"), "at 64: rc %d '%s'", rc, nm); ITEMS_ARE(0, 13, 0, "at 64"); }
+    else {
+      OK(rc == AUR_FLOOR && !strcmp(nm, "Take item"), "past the cap: rc %d '%s'", rc, nm);
+      OK(same(&after) && jrnapp_cursor() == c0, "past the cap the press moved something (A %d B %d)", item_of(mon_a()), item_of(mon_b()));
+      jump_ok(what, known, tip, extra + 2, 0, 13);
+    }
+    jrnapp_close(&g_rec);
+  }
 }
 
 /* An item stays on the side it was taken from: a Bank write is made at once and records no step, so a give across the two could not be undone. */
@@ -412,7 +453,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); torn_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

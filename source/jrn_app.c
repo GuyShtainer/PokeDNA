@@ -1291,6 +1291,17 @@ static int __attribute__((noinline)) ja_redo_in_cut(void) {
   return cut >= av ? 1 : 0;
 }
 
+/* B570: "Give item", or "Give item +N" when the press took N other edits with it (N <= JA_REDO_HOPS). 17 letters at most. */
+static void ja_give_name(char name[25], uint32_t n) {
+  char* p = name + 9;
+  memcpy(name, "Give item", 10);
+  if (!n) return;
+  *p++ = ' '; *p++ = '+';
+  if (n >= 10u) *p++ = (char)('0' + n / 10u);
+  *p++ = (char)('0' + n % 10u);
+  *p = 0;
+}
+
 /* #303/#314b: ONE chord press. A swap's halves (ja_chord_pair: two steps, or three for a chained swap) undo/redo together -- one toast, name "Swap" -- so a press
  * does not strand the image on a swap's half state (the limits are listed in jrn_app.h). All-or-nothing: if a later half is refused after earlier ones moved, every
  * one already applied is rolled back through the opposite step; only if THAT fails is the half state reported (name "half a swap", JRN_OK so the caller re-derives
@@ -1319,22 +1330,29 @@ int jrnapp_step_pair(int dir, char name[25]) {
     if (rc > 0) return JRN_NOOP;                                /* nothing moved */
   }
   if (g < 2) {
-    rc = ja_step(dir, dir > 0 ? kid[0] : 0, name);
+    rc = ja_step(dir, dir > 0 ? kid[0] : 0, n1);
+    /* B570: a redo of a "Take item" found no Give only past the hop cap: step back (History to the tip still works). */
+    if (rc == JRN_OK && dir > 0 && !g && s_ai.slot >= 0 && strcmp(n1, "Take item") == 0 && jrnapp_step(-1, 0) == JRN_OK) rc = JRN_E_CROSSED;
+    if (name) memcpy(name, n1, 25);
     /* #323/#325: a whole swap press (g >= 2) names itself "Swap" below. A plain REDO that moved a step carrying the older half's name ("Swap", given only by drop_held's
      * SWAP tail) applied ONE half without its partner (the redo hop cap, a History jump): the image sits on a half swap, so the toast says so (#323). A plain UNDO of a
      * Swap lands pre-swap -- a whole image, plain name -- UNLESS the step it lands on is itself a Swap (a 4+-step chain, a History jump into a mid-chain Swap): that Swap is applied
      * while its partner is undone, a half. ja_chord_pair resolved the landing step's name BEFORE anything moved (`land`; a read fault there refused the press), so the undo marks it
      * the same way (#325). The party landing no longer needs the exception: it is a "Party add" and pairs (#320). History's own labels are untouched. */
-    if (rc == JRN_OK && name && dir > 0 && !g && strcmp(name, "Take item") == 0) memcpy(name, "Take item (half)", 17);   /* past JA_REDO_HOPS: its Give was not looked for */
     if (rc == JRN_OK && name && strcmp(name, "Swap") == 0 && (dir > 0 || land)) memcpy(name, "Swap (half)", 12);
     return rc;
   }
   rc = ja_step(dir, dir > 0 ? (item ? c1 : kid[0]) : 0, n1);
   if (rc != JRN_OK) { if (name) memcpy(name, n1, 25); return rc; }   /* nothing moved */
+  if (strcmp(n1, "partial step") == 0) { if (name) memcpy(name, n1, 25); return JRN_OK; }   /* B570: never step on from a half-applied step */
   for (d = 1; d < (unsigned)g; d++) {                                    /* g <= JA_GROUP_MAX, or an item run: the loop is bounded */
     rc = ja_step(dir, dir > 0 ? (item ? c1 + d : kid[d]) : 0, n2);
+    if (rc == JRN_OK && strcmp(n2, "partial step") == 0) { if (name) memcpy(name, n2, 25); return JRN_OK; }
     if (rc == JRN_OK) continue;
-    for (k = 0; k < d && rb == JRN_OK; k++) rb = jrnapp_step(-dir, 0);   /* roll back every step already applied, newest first */
+    for (k = 0; k < d && rb == JRN_OK; k++) {                          /* roll back every step already applied, newest first */
+      rb = jrnapp_step(-dir, n1);
+      if (rb == JRN_OK && strcmp(n1, "partial step") == 0) { if (name) memcpy(name, n1, 25); return JRN_OK; }
+    }
     ja_event("swap pair: a later half refused, the applied ones rolled back", rc);
     if (rb != JRN_OK) {
       ja_event("swap pair: rollback failed, image on the half-swap", rb);
@@ -1344,7 +1362,7 @@ int jrnapp_step_pair(int dir, char name[25]) {
     if (name) memcpy(name, n2, 25);
     return rc;
   }
-  if (name) { if (item) memcpy(name, "Give item", 10); else if (dir < 0 && land) memcpy(name, "Swap (half)", 12); else memcpy(name, "Swap", 5); }   /* #325: a group undo that lands ON a Swap leaves a half */
+  if (name) { if (item) ja_give_name(name, others); else if (dir < 0 && land) memcpy(name, "Swap (half)", 12); else memcpy(name, "Swap", 5); }   /* #325: a group undo that lands ON a Swap leaves a half */
   return JRN_OK;
 }
 
