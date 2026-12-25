@@ -189,7 +189,7 @@ typedef enum {
  * same object (f_mount(fs, "", 1)) at most SF_REMOUNT_MAX (3) times per session, and only after a first UNKNOWN
  * pass; never flashcartio_activate. Without a registered volume it never re-mounts. `fatfs` is a FATFS*. */
 void sf_set_volume(void* fatfs);
-unsigned sf_remount_count(void);          /* test seam: re-mounts so far (never above the cap) */
+unsigned sf_remount_count(void);          /* re-mounts so far (never above the cap); the settings write reads it to leave the last one to a SAVE (B574) */
 void sf_remount_session_reset(void);      /* test seam */
 /* P8 A3 F3: a FIL that stays open across a possible re-mount (the read-only Game Boy session's arena FIL) goes stale
  * when sf_remount runs (FatFs: obj.id != fs->id). sf_fil_revive(FIL*, path): a healthy FIL is left alone (true);

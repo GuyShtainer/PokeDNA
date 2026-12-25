@@ -993,8 +993,13 @@ static void __attribute__((noinline)) cfg_write_file(const char* dir_val, const 
    * defaults to the safest mode), which is exactly why this is a two-line change
    * rather than a design: there is no reason for it to be the unverified one. */
   if (n <= 0) return;
+  /* B574: a refused write leaves FatFs a sector it cannot flush, and then no save opens until a restart; the look for the
+   * bytes re-mounts the card when it cannot read it. That is allowed 3 times in a session: the last one is kept for the
+   * user's own SAVE, so after two the settings stay in RAM only. */
+  if (sf_remount_count() >= 2u) { log_line("cfg: not saved, the card refuses writes"); return; }
   rmbl_pause();                                  /* no motor toggling during the SD write */
   SfStatus cst = sf_write_verified(CFG_PATH, (const uint8_t*)buf, (uint32_t)n);
+  if (cst != SF_OK) (void)sf_where_are_the_bytes(CFG_PATH, (const uint8_t*)buf, (uint32_t)n);
   rmbl_resume();
   if (cst != SF_OK) log_line("cfg: save failed (%s)", sf_status_str(cst));
 }

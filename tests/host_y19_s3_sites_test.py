@@ -225,7 +225,7 @@ def main() -> int:
     mutant("M-P3 carrying check moved after the engine", "box", "  if (s_holding || s_ch_hold || s_item_held) {", "  rc = app_undo_redo(redo ? 1 : -1, name);\n  if (s_holding || s_ch_hold || s_item_held) {", "P3")
     mutant("M-P4 T5 check dropped", "main", "if (!gb && (app_arena_held() || imgf_arena_ok(&g_img) == false)) return AUR_ARENA;   /* T5: g_pc is a loan / ahead of the image */", "", "P4")
     mutant("M-P5 undo routed through the funnel", "main", "    app_journal_rederive();\n    imgf_staged(&g_img);                          /* the image is ahead of the card: the exit save confirms once */\n    log_line(\"journal: %s '%s'", "    app_stage_sections(0, 13, 0);\n    log_line(\"journal: %s '%s'", "P5")
-    mutant("M-P6 flush-before-undo removed", "jrn", "if (dir < 0 && !child && jrn_pending(&s_j)) (void)jrnapp_flush();", "", "P6")
+    mutant("M-P6 flush-before-undo removed", "jrn", "if (dir < 0 && !child && jrn_pending(&s_j)) {\n    rc = jrnapp_flush();\n    if (rc == JRN_E_IO && jrn_pending(&s_j)) return rc;", "{", "P6")
     mutant("M-P7 chord live on every source", "box", "const bool chord_live = box_undo_scope(src) && app_can_edit();", "const bool chord_live = app_can_edit();", "P7")
     mutant("M-P7b the chord goes live on a read-only Game Boy mount", "box", "(src->scope == BOXSCOPE_GB && pdna_gen12_resident())", "(src->scope == BOXSCOPE_GB)", "P7")
     mutant("M-P7c the footer hint ignores the journal state", "box", "return box_undo_scope(src) && (app_undo_live() || app_undo_gap());", "return box_undo_scope(src);", "P7")

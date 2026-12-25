@@ -87,6 +87,12 @@ for fn in ("gb_art_batch_pic", "gb_art_batch_icon"):
     i, j = body.find("gb_batch_switch("), body.find("gb_batch_open(")
     chk(0 <= i < j, f"{fn}: the other generation is closed (and its cache written) before the next open")
 
+# the settings write: refused = the same look for the bytes (it re-mounts the card), and the last re-mount stays for a SAVE
+cfg = funcs(code(SRC / "pdna_main.c")).get("cfg_write_file", "")
+i_cap, i_wr, i_look = cfg.find("if (sf_remount_count() >= 2u)"), cfg.find("sf_write_verified(CFG_PATH"), \
+    cfg.find("if (cst != SF_OK) (void)sf_where_are_the_bytes(CFG_PATH")
+chk(0 <= i_cap < i_wr < i_look, "cfg_write_file: re-mount count checked, written, then recovered when refused")
+
 g12 = funcs(code(SRC / "pdna_gen12.c")).get("pdna_gen12_ro_revive", "")
 chk("g_ro_path && !g_ed && g_m && g_m->rd == gb_read" in g12 and "sf_fil_revive(g_m->ctx, g_ro_path)" in g12,
     "pdna_gen12_ro_revive: the read-only session's own file, only while it is the reader")

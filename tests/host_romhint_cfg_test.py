@@ -8,6 +8,7 @@ verified-write, rumble and the app globals stubbed over an in-memory file, then 
   1. the first-launch welcome's cfg_save_ex("romask","1") adds EXACTLY the line `romask=1` and nothing else;
   2. a config holding EVERY key (non-default values, incl. rstr/rdur and sprite-era lines) is byte-identical after cfg_load + cfg_save;
   3. an answered card stays answered across an unrelated cfg_save;
+  5. (B574) a refused write is followed by one look for the bytes (that re-mounts the card); after two re-mounts nothing is written;
   4. romask=0 / empty / no value / malformed / an absent file all read UNANSWERED (and never get written back as answered).
 It then recompiles MUTANTS of the extracted block and requires each to FAIL the harness (M3 inverted rom_welcome_asked, M4 the old-key harvest
 forced false, M9 the pre-fix cfg_load that ignored rstr/rdur). A mutant that still passes is a defect. Needs a C compiler (`cc`); skips if none.
@@ -70,8 +71,11 @@ static bool app_gb_rom_path_set(uint8_t g, const char* p) { if (strlen(p) >= GB_
 static int n_log = 0;
 static void log_line(const char* f, ...) { (void)f; n_log++; }
 static const char* sf_status_str(SfStatus s) { (void)s; return "x"; }
+static bool w_refuse = false; static int n_write = 0, n_look = 0; static unsigned n_remount = 0;
+static unsigned sf_remount_count(void) { return n_remount; }
+static int sf_where_are_the_bytes(const char* path, const uint8_t* d, uint32_t n) { (void)path; (void)d; (void)n; n_look++; return 0; }
 static SfStatus sf_write_verified(const char* path, const uint8_t* d, uint32_t n) {
-  (void)path; if (n >= sizeof mem_file) return SF_FAIL; memcpy(mem_file, d, n); mem_len = (int)n; mem_exists = true; return SF_OK; }
+  (void)path; n_write++; if (w_refuse) return SF_FAIL; if (n >= sizeof mem_file) return SF_FAIL; memcpy(mem_file, d, n); mem_len = (int)n; mem_exists = true; return SF_OK; }
 static FRESULT f_open(FIL* f, const char* p, int m) { (void)p; (void)m; if (!mem_exists) return FR_NO_FILE; f->pos = 0; return FR_OK; }
 static FRESULT f_read(FIL* f, void* b, UINT n, UINT* br) { int left = mem_len - f->pos; UINT k = (UINT)(left < (int)n ? left : (int)n); memcpy(b, mem_file + f->pos, k); f->pos += (int)k; *br = k; return FR_OK; }
 static void f_close(FIL* f) { (void)f; }
@@ -177,6 +181,11 @@ int main(void) {
     CHK(strcmp(got, full) == 0, "a config holding EVERY key round-trips byte-identical through cfg_load + cfg_save"); }
   /* rstr/rdur edge: out-of-range clamps, never crashes */
   reset(); put("rstr=99\nrdur=0\n"); cfg_load(); CHK(s_str == 5 && s_dur == 1, "rstr=99 clamps to 5, rdur=0 to 1");
+  /* 5. B574: the card refuses the write */
+  reset(); n_write = n_look = 0; cfg_save(); CHK(n_write == 1 && n_look == 0, "an accepted write looks for nothing");
+  n_write = n_look = 0; w_refuse = true; n_remount = 1; cfg_save(); CHK(n_write == 1 && n_look == 1, "a refused write is followed by one look for the bytes");
+  n_write = n_look = 0; n_remount = 2; cfg_save(); CHK(n_write == 0 && n_look == 0, "after two re-mounts the settings write leaves the card alone");
+  w_refuse = false; n_remount = 0;
   printf(fails ? "RESULT: %d FAILED\n" : "RESULT: ALL PASS\n", fails);
   pin_cases();
   return fails ? 1 : 0;
@@ -271,6 +280,9 @@ def main():
     mutants["M4 old-key harvest forces *romask=false"] = blk.replace(key, key + "\n  *romask = false;", 1)
     mutants["M9 cfg_load ignores rstr/rdur (the pre-fix parser)"] = re.sub(
         r'      else if \(!strcmp\(k, "rstr"\)\).*\n      else if \(!strcmp\(k, "rdur"\)\).*\n', "", blk, count=1)
+    look = "if (cst != SF_OK) (void)sf_where_are_the_bytes("
+    mutants["B574a no look for the bytes after a refused write"] = blk.replace(look, "if (0) (void)sf_where_are_the_bytes(", 1)
+    mutants["B574b the settings may take the last re-mount"] = blk.replace("sf_remount_count() >= 2u", "sf_remount_count() >= 3u", 1)
     fails = []
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
