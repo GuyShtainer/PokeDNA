@@ -131,7 +131,7 @@ static Search search(const uint8_t* d, uint32_t size, uint8_t gen) {
   Rom r = { d, size, 0, 0, 0 };
   RomGbLearn rl;
   Search s = { 0, 0, 0 };
-  chk("search", "finds the table", rom_gblearn_open(&rl, gen, rd, &r, size));
+  chk("search", "finds the table", rom_gblearn_open_buf(&rl, gen, rd, &r, size, NULL, 0, s_scratch, sizeof s_scratch));
   s.off = rl.table_off; s.bank = rl.data_bank; s.bytes = r.bytes;
   return s;
 }
@@ -387,6 +387,28 @@ static void same_moves(const char* who, const uint8_t* d, uint32_t n, uint8_t ge
   chk(who, "the same moves for every species at every level", differ == 0 && moves > 10000);
 }
 
+/* The buffered opens answer as the plain ones, on the file's own reader, for far fewer reads of the card. */
+static void buffered(const char* who, const uint8_t* d, uint32_t n, uint8_t gen, uint32_t most_search, uint32_t most_at) {
+  Rom r = { d, n, 0, 0, 0 }, q = { d, n, 0, 0, 0 };
+  RomGbLearn a, b;
+  const int x = rom_gblearn_open(&a, gen, rd, &r, n);
+  const int y = rom_gblearn_open_buf(&b, gen, rd, &q, n, NULL, 0, s_scratch, 1024u);
+  chk(who, "buffered search: the same answer", x == 1 && y == 1 && a.table_off == b.table_off && a.data_bank == b.data_bank &&
+                                                   a.banks == b.banks && a.size == b.size);
+  chk(who, "buffered search: the caller's own reader stays", b.read == rd && b.ctx == &q);
+  printf("  %s: search %u reads, %u through the windows\n", who, (unsigned)r.reads, (unsigned)q.reads);
+  chk(who, "buffered search: few reads", q.reads <= most_search);
+  q.reads = 0;
+  chk(who, "buffered place: opens", rom_gblearn_open_buf(&b, gen, rd, &q, n, &a.table_off, a.data_bank, s_scratch, 1024u));
+  chk(who, "buffered place: few reads", q.reads <= most_at && b.table_off == a.table_off && b.read == rd && b.ctx == &q);
+  const uint32_t wrong = a.table_off + 1u;
+  chk(who, "buffered place: a wrong one refused", !rom_gblearn_open_buf(&b, gen, rd, &q, n, &wrong, a.data_bank, s_scratch, 1024u) &&
+                                                      !b.ok && !b.read);
+  chk(who, "buffered: too small a buffer refused", !rom_gblearn_open_buf(&b, gen, rd, &q, n, NULL, 0, s_scratch, 1023u));
+  chk(who, "buffered: the other generation refused",
+      !rom_gblearn_open_buf(&b, (uint8_t)(3u - gen), rd, &q, n, NULL, 0, s_scratch, 1024u) && !b.ok);
+}
+
 int main(void) {
   uint32_t n = 0, gn = 0;
   uint8_t* const red = load("Red.gb", &n);
@@ -411,6 +433,13 @@ int main(void) {
   h3[n - 1u] ^= 1u;
   uint8_t* const g1 = revision(gold, gn, (uint8_t)(gold[0x14C] ^ 1u));
   const Search s2 = search(h2, n, 1u);
+
+  buffered("modified Red", h2, n, 1u, 2200u, 40u);
+  buffered("modified Gold", g1, gn, 2u, 5000u, 60u);
+  uint32_t cn = 0;
+  uint8_t* const crystal = load("Crystal.gbc", &cn);
+  if (crystal) buffered("Crystal", crystal, cn, 2u, 5200u, 60u);
+  free(crystal);
 
   learn_then_map(h2, n, &s2);
   map_then_learn(h2, n, &s2);

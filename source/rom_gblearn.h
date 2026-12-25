@@ -119,6 +119,12 @@ int rom_gblearn_open(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint
 int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size,
                         uint32_t table_off, uint8_t data_bank);
 
+/* The same two opens with the same answers, read through two 512-byte windows in `scratch` (>= 1024 bytes, in use only
+ * during the call): `table_off` NULL = rom_gblearn_open's search (data_bank unused), else rom_gblearn_open_at there.
+ * For a ROM on the card, where every small read costs a seek. `*rl` keeps the caller's own `read` and `ctx`. */
+int rom_gblearn_open_buf(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size,
+                         const uint32_t* table_off, uint8_t data_bank, uint8_t* scratch, uint32_t len);
+
 /* Open from the built-in row of the ROM in hand (rom_gblearn_known.c): `id_hash` is the FNV-1a of its 0x100..0x14F
  * (RomGbSprite.id_hash). The row is used only when hash and size match, rom_gblearn_open_at accepts the place, and the
  * whole file agrees with both totals (gbj_file_sum_ok: the header's checksum and the row's order-dependent total;

@@ -50,6 +50,6 @@ bool __attribute__((noinline)) gblearn_open(RomGbLearn* rl, uint8_t gen, uint32_
     gbplaces_done(gen, (const GbPlaces*)(const void*)scratch, GBPL_USED);
     return true;
   }
-  if (!rom_gblearn_open(rl, gen, rom->read, rom->ctx, size)) return false;
+  if (!rom_gblearn_open_buf(rl, gen, rom->read, rom->ctx, size, NULL, 0, scratch, len)) return false;
   return !GBPLACES_ON || keep_place(rl, gen, id_hash, rom, scratch, len, &pass, edit_session);
 }

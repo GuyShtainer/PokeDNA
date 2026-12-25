@@ -398,6 +398,58 @@ int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, u
   return 1;
 }
 
+/* Two 512-byte windows of the file, the older one refilled on a miss. The search and the check of a place ask for one or
+ * two bytes at a time and jump between the pointer table and the data; each such read was a seek and a card read of its
+ * own (a modified Gold: 34,900 reads and 608 s in the emulator for one search; about 4,800 window fills now). */
+#define GBL_WIN 512u
+typedef struct {
+  GbReadFn read;
+  void*    ctx;
+  uint8_t* mem;        /* 2 * GBL_WIN bytes */
+  uint32_t size;
+  uint32_t base[2];    /* file offset of each window; GBL_NO_WIN = holds nothing */
+  uint8_t  newer;      /* the window used last */
+} GblWin;
+#define GBL_NO_WIN 0xFFFFFFFFu
+
+/* Same answers as the reader under it: true only when all `len` bytes were read. */
+static bool gbl_win_read(void* ctx, uint32_t off, void* buf, uint32_t len) {
+  GblWin* const w = (GblWin*)ctx;
+  uint8_t* d = (uint8_t*)buf;
+  if (off > w->size || len > w->size - off) return false;
+  while (len) {
+    const uint32_t base = off & ~(GBL_WIN - 1u), in = off - base;
+    uint32_t k = w->newer;
+    if (w->base[k] != base) k ^= 1u;
+    if (w->base[k] != base) {
+      const uint32_t want = (w->size - base < GBL_WIN) ? w->size - base : GBL_WIN;
+      w->base[k] = GBL_NO_WIN;                       /* a failed fill leaves no half window */
+      if (!w->read(w->ctx, base, w->mem + k * GBL_WIN, want)) return false;
+      w->base[k] = base;
+    }
+    w->newer = (uint8_t)k;
+    const uint32_t n = (len < GBL_WIN - in) ? len : GBL_WIN - in;
+    memcpy(d, w->mem + k * GBL_WIN + in, n);
+    d += n; off += n; len -= n;
+  }
+  return true;
+}
+
+int __attribute__((noinline)) rom_gblearn_open_buf(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size,
+                                                   const uint32_t* table_off, uint8_t data_bank, uint8_t* scratch,
+                                                   uint32_t len) {
+  if (!rl) return 0;
+  memset(rl, 0, sizeof *rl);
+  if (!read || !scratch || len < 2u * GBL_WIN) return 0;
+  GblWin w = { read, ctx, scratch, size, { GBL_NO_WIN, GBL_NO_WIN }, 0 };
+  const int ok = table_off ? rom_gblearn_open_at(rl, gen, gbl_win_read, &w, size, *table_off, data_bank)
+                           : rom_gblearn_open(rl, gen, gbl_win_read, &w, size);
+  if (!ok) return 0;
+  rl->read = read;                                   /* never the windows: they end with this call */
+  rl->ctx = ctx;
+  return 1;
+}
+
 /* Resolve `dex`'s evos+moves blob to (flat offset, bank end); false on any bad input. */
 static bool gbl_entry_off(RomGbLearn* rl, uint16_t dex, uint32_t* off, uint32_t* bank_hi) {
   if (!rl || !rl->ok) return false;

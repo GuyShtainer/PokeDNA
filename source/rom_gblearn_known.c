@@ -28,7 +28,7 @@ int __attribute__((noinline)) rom_gblearn_open_known(RomGbLearn* rl, uint8_t gen
   for (uint32_t i = 0; i < ROM_GBLEARN_KNOWN_COUNT; i++) {
     const RomGbLearnKnownRow* row = &rom_gblearn_known[i];
     if (row->hash != id_hash || row->size != size) continue;
-    if (rom_gblearn_open_at(rl, gen, read, ctx, size, row->off, row->bank) &&
+    if (rom_gblearn_open_buf(rl, gen, read, ctx, size, &row->off, row->bank, scratch, scratch_len) &&
         gbl_pass(pass, read, ctx, size, scratch, scratch_len) && pass->s.sum_ok && pass->s.b == row->mix)
       return 1;
     memset(rl, 0, sizeof *rl);

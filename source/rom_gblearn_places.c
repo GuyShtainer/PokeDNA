@@ -22,7 +22,7 @@ int rom_gblearn_open_places(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ct
   memset(rl, 0, sizeof *rl);
   if (!read || !p || !scratch || len < 2048u || !pass) return 0;
   for (uint32_t i = 0; i < n && i < GBPL_GAMES; i++)
-    if (rom_gblearn_open_at(rl, gen, read, ctx, size, p[i].off, p[i].bank) &&
+    if (rom_gblearn_open_buf(rl, gen, read, ctx, size, &p[i].off, p[i].bank, scratch, len) &&
         gbl_pass(pass, read, ctx, size, scratch, len) && pass->s.a == p[i].a && pass->s.b == p[i].b)
       return 1;
   memset(rl, 0, sizeof *rl);
