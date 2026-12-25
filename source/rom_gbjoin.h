@@ -17,6 +17,24 @@ bool gbj2_open(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, vo
                uint8_t* scratch, uint32_t scratch_len);
 
 /*
+ * The built-in places (B569): where the scanner found its patterns in four known ROMs (rom_gbjoin_known.h). A row is used
+ * only when the header hash and the size match, every stored place still passes its own matcher, the same decides as the
+ * scan's accept it with every table the screens use, AND the sum of the whole file equals the header's checksum -- so a
+ * result that may reach a save comes only from the very dump the row was made from. Any miss or failed read: false, all
+ * three zero, and the caller scans. It never refuses a ROM.
+ */
+#define GBJ_KNOWN_OFFS 16u
+typedef struct {
+  uint32_t hash, size;             /* the visit key's header hash (0x100..0x14F) and the file's size */
+  uint8_t  n[GB_SHAPE_JOBS];       /* hits kept per job, in the joined scan's job order */
+  uint32_t off[GBJ_KNOWN_OFFS];    /* the hits, job after job */
+} GbjKnownRow;
+bool gbj1_open_known(RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
+                     uint8_t* scratch, uint32_t scratch_len);
+bool gbj2_open_known(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
+                     uint8_t* scratch, uint32_t scratch_len);
+
+/*
  * The visit cache: what one visit to a map screen has located, so that coming back (a marker switch, the lists, a
  * declined PLACE, a region pick) scans nothing again. A stack local of the screen, zeroed to start; zero it again to
  * forget. A result is used again only when the ROM opened NOW has the same size, the same source (fused or card) and the

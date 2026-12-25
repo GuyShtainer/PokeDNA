@@ -1,18 +1,22 @@
-/* gen_gbknown -- prints source/rom_gbui_known.h: where the Game Boy trainer-card / pack art code sits in the four
- * ROMs the project is developed against (Red, Yellow, Gold, Crystal). It runs the shipped scanner
- * (rom_gbui_open) and rom_gbui_save_loc on each file and prints the two records' fields. No number is typed by hand.
+/* gen_gbknown -- prints the built-in places of the four ROMs the project is developed against (Red, Yellow, Gold,
+ * Crystal). No number is typed by hand.
+ *   ui    source/rom_gbui_known.h: the trainer-card / pack art (rom_gbui_open + rom_gbui_save_loc on each file).
+ *   join  source/rom_gbjoin_known.h: the map, colour and town code (the joined scan's job table run on each file; of
+ *         Gold/Crystal's weak colour patterns and of the group-table bank only the hits the decide picks are kept).
  *
  * Run from the repository root (ROM_DIR holds Red.gb Yellow.gb Gold.gbc Crystal.gbc; they are only read):
  *
- *   cc -std=c11 -Wall -Wextra -I source tools/gen_gbknown.c source/rom_gbui.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/gen_gbknown
+ *   cc -std=c11 -Wall -Wextra -I source tools/gen_gbknown.c source/rom_gbui.c source/gb_shapescan.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c -o /tmp/gen_gbknown
  *   /tmp/gen_gbknown ROM_DIR > source/rom_gbui_known.h
+ *   /tmp/gen_gbknown --join ROM_DIR > source/rom_gbjoin_known.h
  *
- * tests/host_gbknown_test.c repeats the scan on every corpus run and compares each row byte for byte. */
+ * tests/host_gbknown_test.c repeats both on every corpus run and compares each row. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "rom_gbjoin.h"
 #include "rom_gbui.h"
 
 #define GEN_ROMS 4
@@ -46,9 +50,106 @@ static void print_words(const char* field, const uint32_t* v, unsigned n) {
   printf(" },\n");
 }
 
+/* ---------------------------------------------------------------- join ---- */
+
+typedef struct { uint32_t off[GB_SHAPE_JOBS][128]; GbShapeJob job[GB_SHAPE_JOBS]; uint32_t n; } Scanned;
+
+/* One ROM through the joined scan's job table: town, extras, map -- the order rom_gbjoin.c's opens use. */
+static int join_scan(FILE* f, uint32_t size, int gen, Scanned* sc) {
+  static RgtHits th; static Rgm1xHits xh; static Rgm1Hits mh1; static Rgm2cHits ch; static Rgm2Hits mh2;
+  GbShapeJob* const j = sc->job;
+  rgt_jobs((uint8_t)gen, j, &th);
+  if (gen == 1) { rgm1x_jobs(j + RGT_JOBS, &xh); rgm1_jobs(j + RGT_JOBS + RGM1X_JOBS, &mh1); sc->n = RGT_JOBS + RGM1X_JOBS + RGM1_JOBS; }
+  else          { rgm2c_jobs(j + RGT_JOBS, &ch); rgm2_jobs(j + RGT_JOBS + RGM2C_JOBS, &mh2); sc->n = RGT_JOBS + RGM2C_JOBS + RGM2_JOBS; }
+  return gb_shapescan(file_read, f, size, s_scratch, sizeof s_scratch, j, sc->n);
+}
+
+/* Gold/Crystal: reduce the weak colour pair (jobs env1 / env2) and the group-table bank anchor to what the decides pick
+ * (rgm2c_decide: env2 within 60 bytes of env1, exactly one pair; rgm2_decide: the bank anchor that calls anchor 1). */
+static int join_pick(FILE* f, Scanned* sc) {
+  GbShapeJob* const e1 = &sc->job[RGT_JOBS + 1u];
+  GbShapeJob* const e2 = &sc->job[RGT_JOBS + 2u];
+  GbShapeJob* const a1 = &sc->job[RGT_JOBS + RGM2C_JOBS];
+  GbShapeJob* const a2 = &sc->job[RGT_JOBS + RGM2C_JOBS + 1u];
+  uint32_t pa = 0, pb = 0, pairs = 0, good = 0, kept = 0;
+  if (e1->n > e1->cap || e2->n > e2->cap || a2->n > a2->cap || a1->n != 1u) return 0;
+  for (uint32_t i = 0; i < e1->n; i++)
+    for (uint32_t k = 0; k < e2->n; k++)
+      if (e2->off[k] >= e1->off[i] && e2->off[k] - e1->off[i] <= 60u) { pa = e1->off[i]; pb = e2->off[k]; pairs++; }
+  for (uint32_t i = 0; i < a2->n; i++) {
+    uint8_t w[9];
+    if (!file_read(f, a2->off[i], w, sizeof w)) return 0;
+    if (((uint32_t)w[7] | ((uint32_t)w[8] << 8)) == a1->off[0]) { good = a2->off[i]; kept++; }
+  }
+  if (pairs != 1u || kept != 1u) return 0;
+  e1->off[0] = pa; e1->n = 1u;
+  e2->off[0] = pb; e2->n = 1u;
+  a2->off[0] = good; a2->n = 1u;
+  return 1;
+}
+
+static int join_row(const char* dir, const char* name, int gen, GbjKnownRow* row) {
+  char path[1024];
+  if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) return 0;
+  FILE* f = fopen(path, "rb");
+  if (!f) { fprintf(stderr, "gen_gbknown: cannot open %s\n", path); return 0; }
+  long size = (fseek(f, 0, SEEK_END) == 0) ? ftell(f) : -1;
+  static Scanned sc;
+  uint8_t h[0x50];
+  memset(row, 0, sizeof *row);
+  int ok = size >= 0x150 && join_scan(f, (uint32_t)size, gen, &sc) && (gen == 1 || join_pick(f, &sc)) &&
+           file_read(f, 0x100, h, sizeof h);
+  uint32_t at = 0;
+  for (uint32_t j = 0; ok && j < sc.n; j++) {
+    if (sc.job[j].n > sc.job[j].cap || sc.job[j].n > GBJ_KNOWN_OFFS - at) { ok = 0; break; }
+    row->n[j] = (uint8_t)sc.job[j].n;
+    for (uint32_t i = 0; i < sc.job[j].n; i++) row->off[at++] = sc.job[j].off[i];
+  }
+  fclose(f);
+  if (!ok) { fprintf(stderr, "gen_gbknown: no join row for %s\n", path); return 0; }
+  uint32_t x = 0x811C9DC5u;   /* FNV-1a, rom_gbjoin.c's visit key */
+  for (uint32_t i = 0; i < sizeof h; i++) x = (x ^ h[i]) * 0x01000193u;
+  row->hash = x; row->size = (uint32_t)size;
+  return 1;
+}
+
+static int print_join(const char* dir) {
+  static const char* const kNames[GEN_ROMS] = { "Red.gb", "Yellow.gb", "Gold.gbc", "Crystal.gbc" };
+  GbjKnownRow rows[GEN_ROMS];
+  for (int i = 0; i < GEN_ROMS; i++)
+    if (!join_row(dir, kNames[i], (i < 2) ? 1 : 2, &rows[i])) return 1;
+
+  printf("/* source/rom_gbjoin.c's built-in places for four known ROMs: where the map, colour and town code sits.\n"
+         " *\n"
+         " * GENERATED by tools/gen_gbknown.c --join (the command is in its header comment), not typed: the shipped\n"
+         " * scanner run on the developer's own dumps. No address here comes from a decompilation, and no table offset is\n"
+         " * stored: the same decides as the scan's read every table address out of the code at these places.\n"
+         " *\n"
+         " * A row is a HINT (gbj1_open_known / gbj2_open_known): header hash and size, every matcher, the decides and the\n"
+         " * sum of the whole file must all agree, or the caller scans. No row for Blue or Silver (no dump of either here).\n"
+         " */\n"
+         "#ifndef ROM_GBJOIN_KNOWN_INCLUDED\n#define ROM_GBJOIN_KNOWN_INCLUDED\n\n"
+         "#define ROM_GBJOIN_KNOWN_PER_GEN 2u\n");
+  for (int gen = 1; gen <= 2; gen++) {
+    printf("\nstatic const GbjKnownRow rom_gbjoin_known%d[ROM_GBJOIN_KNOWN_PER_GEN] = {\n", gen);
+    for (int i = (gen - 1) * 2; i < gen * 2; i++) {
+      const GbjKnownRow* r = &rows[i];
+      printf("  { /* %.*s */\n", (int)(strchr(kNames[i], '.') - kNames[i]), kNames[i]);
+      printf("    .hash = 0x%08X, .size = 0x%06X,\n    .n = {", (unsigned)r->hash, (unsigned)r->size);
+      for (uint32_t k = 0; k < GB_SHAPE_JOBS; k++) printf(" %u%s", r->n[k], (k + 1u < GB_SHAPE_JOBS) ? "," : " },\n");
+      print_words("off", r->off, GBJ_KNOWN_OFFS);
+      printf("  },\n");
+    }
+    printf("};\n");
+  }
+  printf("\n#endif /* ROM_GBJOIN_KNOWN_INCLUDED */\n");
+  return 0;
+}
+
 int main(int argc, char** argv) {
   static const char* const kNames[GEN_ROMS] = { "Red.gb", "Yellow.gb", "Gold.gbc", "Crystal.gbc" };
-  if (argc != 2) { fprintf(stderr, "usage: gen_gbknown ROM_DIR\n"); return 2; }
+  if (argc == 3 && strcmp(argv[1], "--join") == 0) return print_join(argv[2]);
+  if (argc != 2) { fprintf(stderr, "usage: gen_gbknown [--join] ROM_DIR\n"); return 2; }
   RomGbUiLoc rows[GEN_ROMS];
   for (int i = 0; i < GEN_ROMS; i++)
     if (!scan_file(argv[1], kNames[i], &rows[i])) return 1;
