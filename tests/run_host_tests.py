@@ -105,7 +105,8 @@ PY_TESTS = ["tests/host_b568_visit_sites_test.py", "tests/host_b566s3_sites_test
             "tests/host_rekey_pending_test.py",   # B524 readers-a: fused-first box art + GB screens; own line before the closing bracket   # B524 readers-b: fused-first GB map readers; own line before the closing bracket   # B540 grid: SEL+L/R hold sites; own line before the closing bracket
             "tests/host_b566s1_sites_test.py",   # B566 S1: Secret Base screen wiring
             "tests/host_b566s1_screen_test.py",   # B566 S1F: the screen run on scripted keys
-            "tests/host_b566s2b_sites_test.py"]   # B566 S2b: moving decorations on the map
+            "tests/host_b566s2b_sites_test.py",   # B566 S2b: moving decorations on the map
+            "tests/host_cachewrite_sites_test.py"]   # B574: the raw cache writes
 
 VERBOSE = "-v" in sys.argv
 
