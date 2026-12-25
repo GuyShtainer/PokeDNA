@@ -1,7 +1,8 @@
 /* Host test for the built-in Game Boy places: the screen art (source/rom_gbui_known.h, rom_gbui_open_known) and the
- * maps (source/rom_gbjoin_known.h, gbj1_open_known / gbj2_open_known, through the visit opens).
+ * maps (source/rom_gbjoin_known.h, gbj1_open_known / gbj2_open_known, through the visit opens), and the level-up table
+ * (source/rom_gblearn_known.h, rom_gblearn_open_known).
  *
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbknown_test.c source/gb_shapescan.c source/rom_gbui.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c -o /tmp/hgbknown && /tmp/hgbknown
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbknown_test.c source/gb_shapescan.c source/rom_gbui.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gblearn.c source/rom_gblearn_known.c source/gb_edit.c source/data_tables.c source/gb_session.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c -o /tmp/hgbknown && /tmp/hgbknown
  *
  * 1) each stored row equals what a fresh scan of that ROM saves, byte for byte;
  * 2) rom_gbui_open_known gives the scan's result in every field, in at most 30 / 30 / 20 / 21 reads;
@@ -17,6 +18,11 @@
  * top bytes 1,024 and 4,096 apart, a second loader whose sum is cancelled), an aligned sum buffer, the town tables, MapScenes and SpriteMovementData.
  * The module under test (source/rom_gbjoin.c) is compiled into this file, over a copy of the generated rows, so a case can
  * give the row its edited file's ordered total and see what else refuses it.
+ * Level-up table, per ROM: 12) each row is what a fresh search gives; 13) the known open gives the search's place and the
+ * same moves for every species; 14) refused, everything zero: another header hash or size (nothing read), a changed
+ * version byte with the header's sums redone, one byte changed far from the table, two swapped blocks (only the ordered
+ * total sees it), a wrong place or bank, a failed read; the search still opens those ROMs; 15) a 512-byte buffer that
+ * holds no aligned sector is refused, not looped on.
  *
  * ROMs are the developer's own dumps, outside the repo: a missing corpus SKIPS. */
 #include "pdna_paths.h"
@@ -24,8 +30,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "rom_gbjoin.h"
+#include "rom_gblearn.h"
+#include "rom_gblearn_known.h"
 #include "rom_gbui.h"
 #include "rom_gbui_known.h"
 
@@ -608,6 +617,148 @@ static void maps_tests(const uint8_t* const data[NROMS], const uint32_t size[NRO
   map_failed_reads(data[0], size[0]);
 }
 
+/* ------------------------------------------------- the level-up table ---- */
+
+static uint32_t id_of(const uint8_t* d) {
+  uint32_t x = 0x811C9DC5u;   /* FNV-1a over 0x100..0x14F */
+  for (uint32_t i = 0; i < 0x50u; i++) x = (x ^ d[0x100u + i]) * 0x01000193u;
+  return x;
+}
+
+static int learn_zero(const RomGbLearn* rl) {
+  static const RomGbLearn zero;
+  return memcmp(rl, &zero, sizeof zero) == 0;
+}
+
+static int learn_known(Rom* r, int i, uint32_t id, uint32_t size, RomGbLearn* rl) {
+  r->reads = 0;
+  memset(rl, 0xA5, sizeof *rl);
+  return rom_gblearn_open_known(rl, (uint8_t)gen_of(i), id, rom_read, r, size, s_scratch, sizeof s_scratch);
+}
+
+/* The known open refuses `d` with everything zero; the search (if `searches`) still opens it at the row's place. */
+static void learn_refuses(int i, const uint8_t* d, uint32_t size, int searches, const char* what) {
+  Rom r = { d, size, 0, 0 };
+  RomGbLearn rl;
+  chk(kNames[i], what, learn_known(&r, i, id_of(d), size, &rl) == 0);
+  chk(kNames[i], what, learn_zero(&rl));
+  if (!searches) return;
+  chk(kNames[i], what, rom_gblearn_open(&rl, (uint8_t)gen_of(i), rom_read, &r, size) == 1 &&
+                       rl.table_off == rom_gblearn_known[i].off && rl.data_bank == rom_gblearn_known[i].bank);
+}
+
+static void learn_is_the_search(int i, const uint8_t* rom, uint32_t size) {
+  const RomGbLearnKnownRow* row = &rom_gblearn_known[i];
+  const uint8_t gen = (uint8_t)gen_of(i);
+  Rom r = { rom, size, 0, 0 }, r2 = { rom, size, 0, 0 };
+  RomGbLearn k, s;
+  chk(kNames[i], "learn: the search accepts", rom_gblearn_open(&s, gen, rom_read, &r2, size) == 1);
+  chk(kNames[i], "learn: row == fresh search", row->hash == id_of(rom) && row->size == size && row->off == s.table_off &&
+                                              row->bank == s.data_bank && row->mix == mix_of(rom, size));
+  const uint32_t search_reads = r2.reads;
+  chk(kNames[i], "learn: known accepts", learn_known(&r, i, id_of(rom), size, &k) == 1);
+  printf("  %s: level-up table: search %u reads, known %u (%u of them the sum)\n", kNames[i], (unsigned)search_reads,
+         (unsigned)r.reads, (unsigned)((size + sizeof s_scratch - 1u) / sizeof s_scratch));
+  chk(kNames[i], "learn: known == search", k.ok && s.ok && k.gen == s.gen && k.size == s.size && k.banks == s.banks &&
+                 k.table_off == s.table_off && k.data_bank == s.data_bank && k.read == s.read);
+  if (!k.ok || !s.ok) return;
+  k.ctx = &r; s.ctx = &r2;
+  const uint16_t n = gen == 1 ? 151u : 251u;
+  unsigned bad = 0, some = 0;
+  for (uint16_t dex = 1; dex <= n; dex++)
+    for (unsigned lv = 5; lv <= 100; lv += 19) {
+      uint8_t a[4] = { 0 }, b[4] = { 0 };
+      const int na = rom_gblearn_moves_at(&k, dex, (uint8_t)lv, a), nb = rom_gblearn_moves_at(&s, dex, (uint8_t)lv, b);
+      if (na < 0 || na != nb || memcmp(a, b, sizeof a) != 0) bad++;
+      else if (na > 0) some++;
+    }
+  chk(kNames[i], "learn: every species' moves equal", bad == 0 && some > n);
+}
+
+static void learn_refusals(int i, const uint8_t* rom, uint32_t size) {
+  const RomGbLearnKnownRow* row = &rom_gblearn_known[i];
+  const uint8_t gen = (uint8_t)gen_of(i);
+  Rom r = { rom, size, 0, 0 };
+  RomGbLearn rl;
+  chk(kNames[i], "learn: another header hash", learn_known(&r, i, id_of(rom) ^ 1u, size, &rl) == 0 && learn_zero(&rl));
+  chk(kNames[i], "learn: another hash reads nothing", r.reads == 0);
+  uint8_t* d = malloc((size_t)size * 2u);
+  if (!d) { chk(kNames[i], "learn: memory", 0); return; }
+  memcpy(d, rom, size);
+  memset(d + size, 0, size);
+  Rom big = { d, size * 2u, 0, 0 };
+  chk(kNames[i], "learn: another size", learn_known(&big, i, id_of(d), size * 2u, &rl) == 0 && learn_zero(&rl));
+  chk(kNames[i], "learn: another size reads nothing", big.reads == 0);
+
+  /* a revision: the version byte changed, both header sums redone, so only the hash differs */
+  d[0x14C] ^= 1u;
+  d[0x14D] = (uint8_t)(d[0x14D] + (rom[0x14C] - d[0x14C]));
+  const uint32_t want = sum_of(d, size);
+  d[0x14E] = (uint8_t)(want >> 8); d[0x14F] = (uint8_t)want;
+  learn_refuses(i, d, size, 1, "learn: changed version byte");
+
+  /* one byte changed far from the table, the header untouched */
+  memcpy(d, rom, size);
+  d[size - 3u] ^= 0x5Au;
+  learn_refuses(i, d, size, 1, "learn: one changed byte");
+
+  /* two 512-byte blocks swapped: the header and its sum hold, the ordered total does not */
+  memcpy(d, rom, size);
+  uint32_t a = size / 2u, b = a + 512u;
+  while (b + 512u <= size && memcmp(d + a, d + b, 512u) == 0) b += 512u;
+  chk(kNames[i], "learn: two different blocks", b + 512u <= size);
+  if (b + 512u <= size) {
+    uint8_t t[512];
+    memcpy(t, d + a, sizeof t); memcpy(d + a, d + b, sizeof t); memcpy(d + b, t, sizeof t);
+    chk(kNames[i], "learn: swap keeps the header sum", sum_of(d, size) == sum_of(rom, size));
+    learn_refuses(i, d, size, 1, "learn: swapped blocks");
+  }
+  free(d);
+
+  /* the place itself */
+  r.reads = 0;
+  chk(kNames[i], "learn: open_at the place", rom_gblearn_open_at(&rl, gen, rom_read, &r, size, row->off, row->bank) == 1);
+  chk(kNames[i], "learn: open_at a shifted place",
+      rom_gblearn_open_at(&rl, gen, rom_read, &r, size, row->off + 1u, row->bank) == 0 && learn_zero(&rl));
+  chk(kNames[i], "learn: open_at a bank past the file",
+      rom_gblearn_open_at(&rl, gen, rom_read, &r, size, row->off, (uint8_t)(size / 0x4000u)) == 0 && learn_zero(&rl));
+  chk(kNames[i], "learn: open_at a size that is no ROM",
+      rom_gblearn_open_at(&rl, gen, rom_read, &r, size - 1u, row->off, row->bank) == 0 && learn_zero(&rl));
+
+  /* a read that fails: the first ones, one in the table check, the first and last of the sum */
+  chk(kNames[i], "learn: clean run", learn_known(&r, i, id_of(rom), size, &rl) == 1);
+  const uint32_t all = r.reads, sum = (size + sizeof s_scratch - 1u) / sizeof s_scratch;
+  const uint32_t at[] = { 1u, 2u, 3u, (all - sum) / 2u, all - sum, all - sum + 1u, all - 1u, all };
+  for (unsigned k = 0; k < sizeof at / sizeof at[0]; k++) {
+    r.fail_at = at[k];
+    const int got = learn_known(&r, i, id_of(rom), size, &rl);
+    char what[64];
+    snprintf(what, sizeof what, "learn: read %u of %u fails", (unsigned)at[k], (unsigned)all);
+    chk(kNames[i], what, got == 0 && learn_zero(&rl));
+  }
+}
+
+static void sum_needs_a_chunk(const uint8_t* rom, uint32_t size) {
+  Rom r = { rom, size, 0, 0 };
+  GbReadGuard q = { rom_read, &r, 0 };
+  uint32_t mix = 1u;
+  alarm(60);   /* without the refusal the loop never advances: the alarm makes that a failure, not a hang */
+  chk("sum", "512 bytes at skew 1 are refused", !gbj_file_sum_ok(&q, size, s_scratch + 1, 512u, &mix) && mix == 0u);
+  chk("sum", "nothing was read for them", r.reads == 0);
+  chk("sum", "513 bytes at skew 3 hold no chunk either", !gbj_file_sum_ok(&q, size, s_scratch + 1, 514u, &mix));
+  chk("sum", "515 bytes at skew 1 work", gbj_file_sum_ok(&q, size, s_scratch + 1, 515u, &mix) && mix == mix_of(rom, size));
+  alarm(0);
+}
+
+static void learn_tests(const uint8_t* const data[NROMS], const uint32_t size[NROMS]) {
+  chk("learn", "one row per corpus ROM", ROM_GBLEARN_KNOWN_COUNT == NROMS && sizeof rom_gblearn_known == 80u);
+  for (int i = 0; i < NROMS && i < (int)ROM_GBLEARN_KNOWN_COUNT; i++) {
+    learn_is_the_search(i, data[i], size[i]);
+    learn_refusals(i, data[i], size[i]);
+  }
+  sum_needs_a_chunk(data[0], size[0]);
+}
+
 int main(void) {
   const uint8_t* data[NROMS];
   uint32_t size[NROMS];
@@ -625,6 +776,7 @@ int main(void) {
   a_failed_read_is_refused(data[0], size[0]);
   a_record_of_another_size_is_scanned(data[0], size[0]);
   maps_tests(data, size);
+  learn_tests(data, size);
   for (int i = 0; i < NROMS; i++) free((void*)data[i]);
   printf("host_gbknown: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;
