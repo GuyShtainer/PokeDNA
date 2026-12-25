@@ -21,11 +21,11 @@ legality*.
 
 ## What is new in v3.4.0
 
-- **Important fix:** when the card refuses one write, the ROM and the save no longer become unreadable until a restart. This
-  was in every version since v3.0.0.
+- **Important fix:** when the card refused a write, the ROM and the save could become unreadable until a restart, in
+  every version since v3.0.0. PokeDNA now opens the card again by itself, at most three times in a session.
 - **Undo and History** no longer lose a carried item after a power cut or a failed card read, and cannot stop halfway through
   a swap.
-- **Much faster Game Boy maps and trainer cards:** from minutes to seconds in the emulator. Red, Yellow, Gold and Crystal
+- **Much faster Game Boy maps and trainer cards:** from up to four minutes to seconds in the emulator. Red, Yellow, Gold and Crystal
   open without a search; a modified Game Boy game is searched once and then remembered on the card.
 - **Cleaner screens:** no mixed pictures after a save, and a bag list that moves in whole rows.
 
@@ -82,7 +82,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - committing a 64 KiB Gen-3 save, and the damaged-save detection that came with it;
 - writing a status condition, a map-list flag, or a museum painting to a real save, and the game
   accepting it on a cartridge;
-- ROM-hack detection (writes lock when the registered ROM is not retail);
+- ROM-hack detection for Game Boy Advance games (writes lock when the registered ROM is not retail);
 - Ruby/Sapphire art served from the SD card rather than a fused image;
 - the on-cart "Make fast copy (fuse)" writer, and fused Game Boy ROMs, on a real cart;
 - the EverDrive GBA X5 on this build (it stays read-only by design);
@@ -431,11 +431,13 @@ the backlog.
   wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data, in-game trade rows
   as numbers only, three short species lists for the Pokémon XD move tutor and three event trainer ids,
   Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest levels, evolution,
-  catch-rate and trade numbers, Secret Base decoration sizes and placement classes), the tool's own font and stand-in graphics, and the
+  catch-rate and trade numbers, Secret Base decoration sizes and placement classes, and the places, sizes and checksums
+  of tables in four Game Boy ROMs), the tool's own font and stand-in graphics, and the
   vendored libraries below. **What does not:** sprites, icons, wallpapers, screen chrome, descriptions,
   dialogue, maps — all of that is read from your own cartridge dumps at run time and never stored.
 - **Your saves and your ROMs stay yours.** PokeDNA reads them off your own card, transiently, and
-  copies nothing anywhere except the optional art cache under `/PokeDNA/art/` on that same card.
+  copies nothing anywhere except the optional art cache under `/PokeDNA/art/` on that same card. For modified
+  Game Boy games it also keeps up to two small files in `/PokeDNA/`, which hold only places in the ROM, no game data.
 - **Vendored libraries keep their own licenses:** the flashcart I/O layer (MIT), the EZ-Flash
   `io_ezfo` driver (Apache-2.0), FatFs (BSD-1-Clause), and libtonc. Their notices are retained.
 - PokeDNA's own source is **GPLv3** (see `LICENSE`).

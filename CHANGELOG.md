@@ -10,7 +10,8 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
   map, measured in an emulator with the ROM built into PokeDNA: Red from about 2 minutes to 7 seconds, Gold from almost 4
   minutes to 14 seconds. Not timed on a cartridge, where the ROM is read from the card.
 - **Red, Yellow, Gold and Crystal open without a search.** PokeDNA carries a list of where these four games keep their map
-  and picture tables. It checks your whole ROM against the list first, and searches as above if anything differs. In the emulator
+  and picture tables. For the map and CREATE it checks your whole ROM against the list first; for the trainer card it checks the
+  game's header and the data at those places. If anything differs, it searches as above. In the emulator
   the trainer card opens in 0.2 seconds, and the map page in 0.8 seconds for Red and 1.5 for Gold.
 - **Modified Game Boy games are searched only once** (EZ-Flash Omega). PokeDNA keeps the places it found in a small file on the
   card, `/PokeDNA/gbmap1.loc` or `gbmap2.loc`, for up to four games of each generation. If the game changes, it searches again. In
@@ -19,7 +20,7 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 - **The first CREATE in a Red, Yellow, Gold or Crystal save is faster**: in the emulator with the ROM built into PokeDNA, 0.9
   seconds instead of 5.5 for Red, 1.7 instead of 11.8 for Gold.
 - **CREATE in a modified Red or Gold** also searches only once: the same small file remembers where the game keeps its level-up
-  moves. In the emulator, with the game read from a simulated card, finding them took 44 seconds the first time and 9 after a
+  moves. In the emulator, with the game read from a simulated card, finding them took about 44 seconds the first time and 9 after a
   restart for a modified Red, 100 and 18 for a modified Gold. Not timed on a cartridge.
 
 ### Fixed
@@ -28,13 +29,13 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 - **Unsaved steps after a power cut.** If the power went off between TAKE and GIVE, bringing the steps back could leave the item
   on no Pokémon. In rare cases a History jump could also stop halfway through a swap of two Pokémon. Both are repaired.
 - **A failed card read during undo or a History jump** no longer leaves half a swap or half an item move. If the card stops
-  reading completely, PokeDNA shows HALF A MOVE: do not save then; close without saving, and the save on the card is as it was.
+  reading completely, PokeDNA shows HALF A SWAP (undo key) or HALF A MOVE (History): do not save then; close without saving, and the save on the card is as it was.
 - **A card that refuses a write** could make the ROM and the save unreadable until a restart, in every version since 3.0.0.
   PokeDNA now opens the card again by itself, at most three times in a session. Tested in an emulator and on simulated cards,
   not with a real failing card.
 - The PC box no longer shows a mix of two screens after SAVED or a dialog, and the bag list scrolls in whole rows.
-- An egg's Name row on the Game Boy pages says EGG. Two footer lines on the Game Boy map page no longer touch, and the species and
-  place pickers name the SELECT and START keys in full.
+- An egg's Name row on the Game Boy pages says EGG. Two footer lines on the Game Boy map page no longer touch, the place picker names
+  SELECT and START in full, and the species picker now shows START and B.
 
 ## v3.3.0 — Undo fix, Secret Base editor, a cleaner look (2026-12-24)
 
