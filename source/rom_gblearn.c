@@ -379,6 +379,25 @@ int rom_gblearn_open(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint
   return 1;
 }
 
+int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size,
+                        uint32_t table_off, uint8_t data_bank) {
+  if (!rl) return 0;
+  memset(rl, 0, sizeof *rl);
+  if (!read) return 0;
+  if (gen != GB_GEN1 && gen != GB_GEN2) return 0;
+  if (size == 0 || size % GB_BANK != 0) return 0;
+  uint32_t banks = size / GB_BANK;
+  if (banks < 2u || banks > 255u || data_bank >= banks) return 0;
+
+  uint32_t n = (gen == GB_GEN1) ? GBL_G1_N : GBL_G2_N;
+  if (gbl_verify(read, ctx, size, table_off, data_bank, gen, n) < (int)(n / 2u)) return 0;
+
+  rl->gen = gen; rl->read = read; rl->ctx = ctx; rl->size = size;
+  rl->banks = (uint8_t)banks; rl->table_off = table_off; rl->data_bank = data_bank;
+  rl->ok = true;
+  return 1;
+}
+
 /* Resolve `dex`'s evos+moves blob to (flat offset, bank end); false on any bad input. */
 static bool gbl_entry_off(RomGbLearn* rl, uint16_t dex, uint32_t* off, uint32_t* bank_hi) {
   if (!rl || !rl->ok) return false;

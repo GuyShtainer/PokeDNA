@@ -35,7 +35,7 @@ typedef struct {
 /* Reads the whole file in chunks and makes both totals. Returns true when the sum of every byte but 0x14E and 0x14F equals
  * their big-endian word (16 bits); *mix receives the order-dependent total over the file's little-endian 32-bit words, the
  * last one zero-padded (a += word; b = rotl32(b, 5) + a; mix is b, modulo 2^32). False on a failed read, *mix then 0. size > 0x14F,
- * scratch_len >= 2048. Reads through the guard q (a direct call, so the stack walk needs nothing declared here). The one
+ * scratch_len >= 2048 (false, too, when not even one 512-byte chunk fits). Reads through the guard q (a direct call, so the stack walk needs nothing declared here). The one
  * definition of both totals: the app and tools/gen_gbknown.c call it. */
 bool gbj_file_sum_ok(GbReadGuard* q, uint32_t size, uint8_t* scratch, uint32_t scratch_len, uint32_t* mix);
 

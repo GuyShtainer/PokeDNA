@@ -115,7 +115,8 @@ static bool __attribute__((noinline)) visit_key(GbVisitKey* k, bool fused, GbRea
  * alone misses edits that cancel out; the ordered total is there to catch them (32 bits, not a proof), and tables are always
  * read from the ROM in hand. Its rotate matters: without it, bytes swapped a multiple of 1,024 bytes apart cancel. For the
  * sum, words are added as two 16-bit lanes and folded every SUM_WORDS, before a lane can overflow (128 words * 2 * 255 =
- * 65,280). `len` >= 2048 (the opens have checked). The words are read as they lie: little-endian hosts and the GBA.
+ * 65,280). The opens give `len` >= 2048; a `len` with no whole sector in it is
+ * refused. The words are read as they lie: little-endian hosts and the GBA.
  * Known limit: a changed file with an unchanged header is read once here and once more by the search that follows.
  * Accepted; to be timed on a cartridge. */
 #define SUM_WORDS 128u
@@ -128,6 +129,7 @@ bool __attribute__((noinline)) gbj_file_sum_ok(GbReadGuard* q, uint32_t size, ui
   const uint32_t chunk = (len - skew) & ~511u;
   uint32_t total = 0u, want = 0u, a = 0u, b = 0u;
   *mix = 0u;
+  if (len <= skew || chunk == 0u) return false;   /* no whole sector fits: the loop would never advance */
   for (uint32_t at = 0u; at < size; at += chunk) {
     uint32_t n = (size - at < chunk) ? size - at : chunk;
     if (!gb_readguard_read(q, at, buf, n)) return false;

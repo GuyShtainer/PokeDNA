@@ -104,6 +104,13 @@ typedef struct {
  * decodable hit. */
 int rom_gblearn_open(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size);
 
+/* Open at a place already known: no search. The size tests of rom_gblearn_open, then the table at `table_off` (file
+ * offset) with its pointers in `data_bank` must pass the same parse bar (at least half the species have moves). Returns
+ * 1 and an opened `*rl`; 0 with `*rl` zeroed. It does not prove that the place is the ONLY one: the caller has to know
+ * that the ROM is the one the place was measured on (rom_gblearn_known.h). */
+int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size,
+                        uint32_t table_off, uint8_t data_bank);
+
 /* The (up to) four level-up moves a mon of `dex` would know at `level`,
  * straight out of the table `rl` located -- the SAME rule the games use to cap
  * a moveset at four: walk the learnset in increasing level order, keep only
