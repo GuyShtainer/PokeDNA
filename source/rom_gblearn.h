@@ -119,6 +119,15 @@ int rom_gblearn_open(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint
 int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, uint32_t size,
                         uint32_t table_off, uint8_t data_bank);
 
+/* Open from the built-in row of the ROM in hand (rom_gblearn_known.c): `id_hash` is the FNV-1a of its 0x100..0x14F
+ * (RomGbSprite.id_hash). The row is used only when hash and size match, rom_gblearn_open_at accepts the place, and the
+ * whole file agrees with both totals (gbj_file_sum_ok: the header's checksum and the row's order-dependent total;
+ * 32 bits, not a proof). Returns 1 and an opened `*rl`; 0 with `*rl` zeroed on any miss or failed read, and the caller
+ * searches with rom_gblearn_open. `scratch` / `scratch_len`: the caller's read buffer, >= 2048 bytes, in use only
+ * during the call. */
+int rom_gblearn_open_known(RomGbLearn* rl, uint8_t gen, uint32_t id_hash, GbReadFn read, void* ctx, uint32_t size,
+                           uint8_t* scratch, uint32_t scratch_len);
+
 /* The (up to) four level-up moves a mon of `dex` would know at `level`,
  * straight out of the table `rl` located -- the SAME rule the games use to cap
  * a moveset at four: walk the learnset in increasing level order, keep only
