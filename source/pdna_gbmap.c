@@ -8,6 +8,7 @@
 #include "pdna_gbmap.h"
 #include "rom_gbmap.h"
 #include "rom_gbjoin.h"   /* B568: the view's one locator pass */
+#include "pdna_gbplaces.h"   /* B571: the saved file of found places */
 #include "gb1_warp.h"         /* gb1warp_check/gb1warp_coord (BACKLOG #91 M3), P472-X3 cross-map build/apply */
 #include "gb_riskymap.h"      /* P472-B1: gbrisky_state/map/joined (every warning before the confirm) */
 #include "gb_fields.h"
@@ -93,6 +94,28 @@ uint8_t* gbmap_scan_lend(uint32_t least, uint32_t* len) {
   uint8_t* p = gb12_arena_tail(GBJ_LEND_BYTES);
   if (!p) { *len = least; p = gb12_arena_tail(least); }
   return p;
+}
+
+#define GBMAP_FILE_ROOM 512u   /* the file (432 B), then the proof buffer */
+_Static_assert(sizeof(GbPlaces) <= GBMAP_FILE_ROOM, "the file fits in front of the proof buffer");
+
+bool __attribute__((noinline)) gbmap_info_lend(GbmapLoan* l, bool fresh, uint32_t least) {
+  l->file = 0; l->proof = 0;
+#ifndef PDNA_DELTA
+  if (fresh) {
+    uint8_t* p = gb12_arena_tail(GBJ_LEND_BYTES + GBMAP_FILE_ROOM + GBJ_PROOF_BYTES);
+    if (p) {
+      l->scratch = p; l->len = GBJ_LEND_BYTES;
+      l->file = (GbPlaces*)(void*)(p + GBJ_LEND_BYTES);
+      l->proof = p + GBJ_LEND_BYTES + GBMAP_FILE_ROOM;
+      return true;
+    }
+  }
+#else
+  (void)fresh;
+#endif
+  l->scratch = gbmap_scan_lend(least, &l->len);
+  return l->scratch != 0;
 }
 
 /* Close the SD file (a fused ROM has nothing to close); safe twice and on a source that never opened. */
@@ -1867,9 +1890,12 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
     out->err = "Could not read the position.";   /* S0-MOVE */
     return;
   }
-  uint32_t slen = 0;
-  uint8_t* scratch = gbmap_scan_lend(ROM_GBMAP_SCRATCH_MIN, &slen);
-  if (!scratch) return;
+  GbmapLoan loan;
+  if (!gbmap_info_lend(&loan, !vc->key.ok, ROM_GBMAP_SCRATCH_MIN)) return;
+#ifndef PDNA_DELTA
+  GbplHow how = GBPL_NONE;
+  if (loan.file) gbplaces_read(1u, loan.file);   /* B571: before the ROM is opened */
+#endif
 
   RomGbMap1 g; memset(&g, 0, sizeof g);
   GbMap1Header hdr;
@@ -1878,8 +1904,18 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
   int cls = gbmap_rom_open(&rom, s, &romsz);
   if (cls == GB1RC_NONE) out->err = PDNA_GBINFO_NO_ROM;   /* B567: no ROM for this save */
   if (cls != GB1RC_NONE) {
-    if (cls != GB1RC_WRONG) rom_ok = gbj1_visit_open(vc, rom.fused, &g, 0, 0, gbmap_rom_read, &rom, romsz, scratch, slen);
-    else out->err = PDNA_GBMAP1_INFO_WRONG;
+    if (cls != GB1RC_WRONG) {
+      bool located = true;
+#ifndef PDNA_DELTA
+      /* B571: fill the visit from the built-in row, a saved record or the scan; a failed one is not run twice */
+      if (loan.file)
+        located = gbj1_visit_fill(vc, rom.fused, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len, loan.file, loan.proof,
+                                  app_can_edit(), &how);
+#endif
+      if (located) rom_ok = gbj1_visit_open(vc, rom.fused, &g, 0, 0, gbmap_rom_read, &rom, romsz, loan.scratch, loan.len);
+    } else {
+      out->err = PDNA_GBMAP1_INFO_WRONG;
+    }
     if (cls == GB1RC_RO && !gbmap1_unset(s)) out->note = PDNA_GBMAP1_RO_NOTE;   /* unset: the game line already says "not set" */
     if (!rom.fused) gbmap_base_name(rom.path, out->rom, (int)sizeof out->rom);   /* a fused ROM has no file name to show */
     if (cls == GB1RC_OK && rom.fused && gb12_game_get() < 0) siprintf(out->game_line, "%s", PDNA_GBINFO_GAME_BUILTIN);   /* never asked: the image's own game */
@@ -1896,6 +1932,9 @@ static void __attribute__((noinline)) gbmap1_info(GbSession* s, GbMapInfo* out, 
     }
   }
   gbmap_rom_close(&rom);
+#ifndef PDNA_DELTA
+  if (loan.file) gbplaces_done(1u, loan.file, how);   /* B571: after the ROM is closed, before the loan goes back */
+#endif
   gb12_arena_tail_release();
 }
 

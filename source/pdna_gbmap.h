@@ -2,6 +2,7 @@
 #define PDNA_GBMAP_H
 
 #include "gb_session.h"
+#include "rom_gbplaces.h"   /* GbPlaces (B571) */
 
 /*
  * BACKLOG #91 M1+M3 -- view of the Gen-1 (Red/Blue/Yellow) CURRENT map,
@@ -30,5 +31,12 @@ void pdna_gbmap_gen1(GbSession* s, bool can_edit);
 /* B568: the arena tail as scan scratch for either map screen: GBJ_LEND_BYTES when that much is free, else `least`. NULL when
  * not even that. *len = the bytes lent; give it back with gb12_arena_tail_release(). */
 uint8_t* gbmap_scan_lend(uint32_t least, uint32_t* len);
+
+/* B571: the info pages' loan. The scan's scratch as gbmap_scan_lend gives it and, for a fresh visit when the tail holds
+ * 1,024 bytes more, room behind it for the saved file of found places (`file`) and its proof buffer (`proof`). Both NULL
+ * otherwise (always in the delta build, which has no card). False when not even the scratch is free. One loan: give it back
+ * with gb12_arena_tail_release(). */
+typedef struct { uint8_t* scratch; uint32_t len; GbPlaces* file; void* proof; } GbmapLoan;
+bool gbmap_info_lend(GbmapLoan* l, bool fresh, uint32_t least);
 
 #endif /* PDNA_GBMAP_H */

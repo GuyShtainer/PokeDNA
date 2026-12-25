@@ -72,13 +72,14 @@ bool __attribute__((noinline)) gbj2_pick(GbShapeJob* jobs, GbReadFn read, void* 
   GbShapeJob* const a1 = &jobs[RGT_JOBS + RGM2C_JOBS];
   GbShapeJob* const a2 = &jobs[RGT_JOBS + RGM2C_JOBS + 1u];
   uint32_t pa = 0, pb = 0, pairs = 0, good = 0, kept = 0;
+  GbReadGuard q = { read, ctx, 0 };   /* the guard: no indirect call of this function's own to declare */
   if (e1->n > e1->cap || e2->n > e2->cap || a2->n > a2->cap || a1->n != 1u) return false;
   for (uint32_t i = 0; i < e1->n; i++)
     for (uint32_t k = 0; k < e2->n; k++)
       if (e2->off[k] >= e1->off[i] && e2->off[k] - e1->off[i] <= 60u) { pa = e1->off[i]; pb = e2->off[k]; pairs++; }
   for (uint32_t i = 0; i < a2->n; i++) {
     uint8_t w[9];
-    if (!read(ctx, a2->off[i], w, sizeof w)) return false;
+    if (!gb_readguard_read(&q, a2->off[i], w, sizeof w)) return false;
     if (((uint32_t)w[7] | ((uint32_t)w[8] << 8)) == a1->off[0]) { good = a2->off[i]; kept++; }
   }
   if (pairs != 1u || kept != 1u) return false;

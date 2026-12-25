@@ -8,7 +8,8 @@
 #include "ff.h"               /* FIL, f_open/f_lseek/f_read/f_close, FA_READ   */
 
 #include "pdna_gbmap2.h"
-#include "pdna_gbmap.h"       /* B568: gbmap_scan_lend */
+#include "pdna_gbmap.h"       /* B568: gbmap_scan_lend; B571: gbmap_info_lend */
+#include "pdna_gbplaces.h"    /* B571: the saved file of found places */
 #include "pdna_gbmapinfo.h"   /* P472-M1: the info page that opens the screen */
 #include "pdna_gbmaplist.h"   /* P472-M1 part B: the Gen-2 map lists */
 #include "pdna_maplist.h"     /* B509-F1: ml_dlg_yes */
@@ -1836,9 +1837,12 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
     out->err = "Could not read the position.";   /* S0-MOVE */
     return;
   }
-  uint32_t slen = 0;
-  uint8_t* scratch = gbmap_scan_lend(ROM_GBMAP2_SCRATCH_MIN, &slen);
-  if (!scratch) return;
+  GbmapLoan loan;
+  if (!gbmap_info_lend(&loan, !vc->key.ok, ROM_GBMAP2_SCRATCH_MIN)) return;
+#ifndef PDNA_DELTA
+  GbplHow how = GBPL_NONE;
+  if (loan.file) gbplaces_read(2u, loan.file);   /* B571: before the ROM is opened */
+#endif
 
   RomGbMap2 g; memset(&g, 0, sizeof g);
   bool located = false;
@@ -1852,7 +1856,16 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
     for (; b[i] && i < (int)sizeof out->rom - 1; i++) out->rom[i] = b[i];
     out->rom[i] = 0;
   }
-  if (title_ok) located = gbj2_visit_open(vc, rom.fused, &g, 0, 0, gbmap2_rom_read, &rom, romsz, scratch, slen);
+  if (title_ok) {
+    bool filled = true;
+#ifndef PDNA_DELTA
+    /* B571: fill the visit from the built-in row, a saved record or the scan; a failed one is not run twice */
+    if (loan.file)
+      filled = gbj2_visit_fill(vc, rom.fused, gbmap2_rom_read, &rom, romsz, loan.scratch, loan.len, loan.file, loan.proof,
+                               app_can_edit(), &how);
+#endif
+    if (filled) located = gbj2_visit_open(vc, rom.fused, &g, 0, 0, gbmap2_rom_read, &rom, romsz, loan.scratch, loan.len);
+  }
   if (!opened)        out->err = PDNA_GBINFO_NO_ROM;   /* B567: no ROM for this save */
   else if (!title_ok) out->err = PDNA_GBMAP2_WRONG_GAME;
   else if (!located)  out->err = "This ROM could not be read.";
@@ -1870,6 +1883,9 @@ static void __attribute__((noinline)) gbmap2_info(GbSession* s, GbMapInfo* out, 
     }
   }
   gbmap2_rom_close(&rom);
+#ifndef PDNA_DELTA
+  if (loan.file) gbplaces_done(2u, loan.file, how);   /* B571: after the ROM is closed, before the loan goes back */
+#endif
   gb12_arena_tail_release();
 }
 
