@@ -9,6 +9,16 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
   your ROM first; it now looks for all of them together and remembers them until you leave the map. First opening of the
   map, measured in an emulator with the ROM built into PokeDNA: Red from about 2 minutes to 7 seconds, Gold from almost 4
   minutes to 14 seconds. Not timed on a cartridge, where the ROM is read from the card.
+- **Red, Yellow, Gold and Crystal open without a search.** PokeDNA carries a list of where these four games keep their map
+  and picture tables. It checks your whole ROM against the list first, and searches as above if anything differs. In the emulator
+  the trainer card opens in 0.2 seconds, and the map page in 0.8 seconds for Red and 1.5 for Gold.
+
+### Fixed
+- **Undo and a carried item.** After TAKE ITEM, a move to or from the Bank, then GIVE ITEM, one undo could leave the item on
+  no Pokémon. One undo now takes back everything from TAKE to GIVE, or nothing, and a History jump cannot stop in between.
+- The PC box no longer shows a mix of two screens after SAVED or a dialog, and the bag list scrolls in whole rows.
+- An egg's Name row on the Game Boy pages says EGG. Two footer lines on the Game Boy map page no longer touch, and the species and
+  place pickers name the SELECT and START keys in full.
 
 ## v3.3.0 — Undo fix, Secret Base editor, a cleaner look (2026-12-24)
 
