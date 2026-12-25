@@ -134,7 +134,7 @@ def c_half() -> None:
                                                  "  /* cap dropped */                                       /* ja_do_open reads it")],
         "G8 Clear history stops after 3 slot files": [("journal_fs.c", "for (s = 1; s <= JRN_RING_MAX; s++) {                           /* bounded",
                                                         "for (s = 1; s <= 3u; s++) {                           /* bounded")],
-        "G9 Clear history forgets the directory": [("journal_fs.c", "(void)f_unlink(dir); ", "(void)0; ")],
+        "G9 Clear history forgets the directory": [("journal_fs.c", "(void)jfs_unlink(dir); ", "(void)0; ")],
         "G11 a failed Clear history leaves the journal open": [("jrn_app.c", 'ja_event("clear history failed", n); r->j = 0; r->state = IREC_OFF; s_state = JA_ERROR; return n;', 'ja_event("clear history failed", n); return n;')],
         "G12 the discard never re-anchors the journal": [("jrn_app.c", "  rc = ja_do_open(r);                                        /* re-anchor against the restored card image */", "  rc = JRN_OK;                                        /* re-anchor against the restored card image */")],
         "G10 img_rec_flat never records": [("img_stage.c", "  rec_step(r, 0, 0, 0, 0, &fp);\n", "")],
@@ -234,9 +234,10 @@ def pins(T: dict[str, str]) -> dict[str, bool]:
         "S8b the journal's only f_unlink calls are in journal_fs.c: jrnfs_clear_key (reached from jrnapp_clear, the failed first fill and B498's ja_stale_clear, which only ja_open_adopt calls) and jrnfs_sweep_key (reached from the rest-task sweep ja_sweep alone)":
             strip_comments(T["journal.c"]).count("f_unlink") == 0 and strip_comments(T["journal_undo.c"]).count("f_unlink") == 0
             and strip_comments(T["jrn_app.c"]).count("f_unlink") == 0
-            and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 4
-            and body(T["journal_fs.c"], "jrnfs_clear_key").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jrnfs_sweep_key").count("f_unlink(") == 1
-            and body(T["journal_fs.c"], "jfs_rm_slots").count("f_unlink(") == 1 and body(T["journal_fs.c"], "jfs_rm_rec").count("f_unlink(") == 1
+            and strip_comments(T["journal_fs.c"]).count("f_unlink(") == 1 and body(T["journal_fs.c"], "jfs_unlink").count("f_unlink(") == 1   # B575: one helper, four calls
+            and strip_comments(T["journal_fs.c"]).count("jfs_unlink(") == 5
+            and body(T["journal_fs.c"], "jrnfs_clear_key").count("jfs_unlink(") == 1 and body(T["journal_fs.c"], "jrnfs_sweep_key").count("jfs_unlink(") == 1
+            and body(T["journal_fs.c"], "jfs_rm_slots").count("jfs_unlink(") == 1 and body(T["journal_fs.c"], "jfs_rm_rec").count("jfs_unlink(") == 1
             and "jrnfs_clear_key(" in jc
             and sum(strip_comments(t).count("jrnfs_clear_key(") for n, t in T.items() if n not in ("journal_fs.c",)) == 3
             and "jrnfs_clear_key(" in body(T["jrn_app.c"], "jrnapp_fill_flush")
