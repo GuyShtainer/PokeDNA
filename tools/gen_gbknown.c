@@ -2,11 +2,12 @@
  * Crystal). No number is typed by hand.
  *   ui    source/rom_gbui_known.h: the trainer-card / pack art (rom_gbui_open + rom_gbui_save_loc on each file).
  *   join  source/rom_gbjoin_known.h: the map, colour and town code (the joined scan's job table run on each file; of
- *         Gold/Crystal's weak colour patterns and of the group-table bank only the hits the decide picks are kept).
+ *         Gold/Crystal's weak colour patterns and of the group-table bank only the hits the decide picks are kept) and
+ *         the file's two totals, made by the app's own gbj_file_sum_ok (rom_gbjoin.c).
  *
  * Run from the repository root (ROM_DIR holds Red.gb Yellow.gb Gold.gbc Crystal.gbc; they are only read):
  *
- *   cc -std=c11 -Wall -Wextra -I source tools/gen_gbknown.c source/rom_gbui.c source/gb_shapescan.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c -o /tmp/gen_gbknown
+ *   cc -std=c11 -Wall -Wextra -I source tools/gen_gbknown.c source/rom_gbui.c source/gb_shapescan.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gbjoin.c -o /tmp/gen_gbknown
  *   /tmp/gen_gbknown ROM_DIR > source/rom_gbui_known.h
  *   /tmp/gen_gbknown --join ROM_DIR > source/rom_gbjoin_known.h
  *
@@ -105,6 +106,7 @@ static int join_row(const char* dir, const char* name, int gen, GbjKnownRow* row
     row->n[j] = (uint8_t)sc.job[j].n;
     for (uint32_t i = 0; i < sc.job[j].n; i++) row->off[at++] = sc.job[j].off[i];
   }
+  ok = ok && gbj_file_sum_ok(file_read, f, (uint32_t)size, s_scratch, sizeof s_scratch, &row->mix);
   fclose(f);
   if (!ok) { fprintf(stderr, "gen_gbknown: no join row for %s\n", path); return 0; }
   uint32_t x = 0x811C9DC5u;   /* FNV-1a, rom_gbjoin.c's visit key */
@@ -126,7 +128,8 @@ static int print_join(const char* dir) {
          " * stored: the same decides as the scan's read every table address out of the code at these places.\n"
          " *\n"
          " * A row is a HINT (gbj1_open_known / gbj2_open_known): header hash and size, every matcher, the decides and the\n"
-         " * sum of the whole file must all agree, or the caller scans. No row for Blue or Silver (no dump of either here).\n"
+         " * header's checksum over the whole file and `mix` (its order-dependent total) must all agree, or the\n"
+         " * caller scans. No row for Blue or Silver (no dump of either here).\n"
          " */\n"
          "#ifndef ROM_GBJOIN_KNOWN_INCLUDED\n#define ROM_GBJOIN_KNOWN_INCLUDED\n\n"
          "#define ROM_GBJOIN_KNOWN_PER_GEN 2u\n");
@@ -135,7 +138,8 @@ static int print_join(const char* dir) {
     for (int i = (gen - 1) * 2; i < gen * 2; i++) {
       const GbjKnownRow* r = &rows[i];
       printf("  { /* %.*s */\n", (int)(strchr(kNames[i], '.') - kNames[i]), kNames[i]);
-      printf("    .hash = 0x%08X, .size = 0x%06X,\n    .n = {", (unsigned)r->hash, (unsigned)r->size);
+      printf("    .hash = 0x%08X, .size = 0x%06X, .mix = 0x%08X,\n    .n = {", (unsigned)r->hash, (unsigned)r->size,
+             (unsigned)r->mix);
       for (uint32_t k = 0; k < GB_SHAPE_JOBS; k++) printf(" %u%s", r->n[k], (k + 1u < GB_SHAPE_JOBS) ? "," : " },\n");
       print_words("off", r->off, GBJ_KNOWN_OFFS);
       printf("  },\n");

@@ -111,17 +111,20 @@ static bool __attribute__((noinline)) visit_key(GbVisitKey* k, bool fused, GbRea
   return true;
 }
 
-/* The sum of every byte of the file but the two that hold it (0x14E, 0x14F), against their big-endian word: a row's result
- * may reach a save only on the very dump it was made from. Words are added as two 16-bit lanes and folded every
- * SUM_WORDS, before a lane can overflow (128 words * 2 * 255 = 65,280). `len` >= 2048 (the opens have checked). */
+/* A row's result may reach a save, so the whole file is held against it (rom_gbjoin.h says what each total is). The sum
+ * alone misses edits that cancel out; the ordered total catches them; tables are always read from the ROM in hand. For the
+ * sum, words are added as two 16-bit lanes and folded every SUM_WORDS, before a lane can overflow (128 words * 2 * 255 =
+ * 65,280). `len` >= 2048 (the opens have checked). The words are read as they lie: little-endian hosts and the GBA. */
 #define SUM_WORDS 128u
 typedef uint32_t __attribute__((may_alias)) SumWord;
 
-static bool __attribute__((noinline)) sum_ok(GbReadFn read, void* ctx, uint32_t size, uint8_t* scratch, uint32_t len) {
+bool __attribute__((noinline)) gbj_file_sum_ok(GbReadFn read, void* ctx, uint32_t size, uint8_t* scratch, uint32_t len,
+                                               uint32_t* mix) {
   const uint32_t skew = (4u - ((uint32_t)(uintptr_t)scratch & 3u)) & 3u;
   uint8_t* const buf = scratch + skew;
   const uint32_t chunk = (len - skew) & ~511u;
-  uint32_t total = 0u, want = 0u;
+  uint32_t total = 0u, want = 0u, a = 0u, b = 0u;
+  *mix = 0u;
   for (uint32_t at = 0u; at < size; at += chunk) {
     uint32_t n = (size - at < chunk) ? size - at : chunk;
     if (!read(ctx, at, buf, n)) return false;
@@ -136,11 +139,14 @@ static bool __attribute__((noinline)) sum_ok(GbReadFn read, void* ctx, uint32_t 
       left -= run;
       while (run-- != 0u) {
         const uint32_t v = *w++;
+        a += v;
+        b += a;
         lanes += (v & 0x00FF00FFu) + ((v >> 8) & 0x00FF00FFu);
       }
       total += (lanes & 0xFFFFu) + (lanes >> 16);
     }
   }
+  *mix = b;
   return (total & 0xFFFFu) == want;
 }
 
@@ -190,8 +196,9 @@ bool __attribute__((noinline)) gbj1_open_known(RomGbMap1* g, RomGbMap1X* x, RomG
   known_rules(jobs + RGT_JOBS + RGM1X_JOBS, rgm1_rules, RGM1_JOBS);
   if (!known_hits(row, off, jobs, GBJ1_JOBS, &q, size, scratch, scratch_len)) return false;
   g->size = size; t->size = size;
+  uint32_t mix = 0u;
   if (gbj1_decide_all(g, x, t, jobs, &q) && x->ok && x->hid_ok && t->gen &&
-      sum_ok(gb_readguard_read, &q, size, scratch, scratch_len)) return true;
+      gbj_file_sum_ok(gb_readguard_read, &q, size, scratch, scratch_len, &mix) && mix == row->mix) return true;
   memset(g, 0, sizeof *g);
   memset(x, 0, sizeof *x);
   memset(t, 0, sizeof *t);
@@ -215,8 +222,9 @@ bool __attribute__((noinline)) gbj2_open_known(RomGbMap2* g, RomGbMap2Colour* c,
   known_rules(jobs + RGT_JOBS + RGM2C_JOBS, rgm2_rules, RGM2_JOBS);
   if (!known_hits(row, off, jobs, GBJ2_JOBS, &q, size, scratch, scratch_len)) return false;
   g->size = size; t->size = size;
+  uint32_t mix = 0u;
   if (gbj2_decide_all(g, c, t, jobs, &q) && c->ok && t->gen && g->scenes_off && g->sprmove_off &&
-      sum_ok(gb_readguard_read, &q, size, scratch, scratch_len)) return true;
+      gbj_file_sum_ok(gb_readguard_read, &q, size, scratch, scratch_len, &mix) && mix == row->mix) return true;
   memset(g, 0, sizeof *g);
   memset(c, 0, sizeof *c);
   memset(t, 0, sizeof *t);
