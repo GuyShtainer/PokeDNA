@@ -11,7 +11,7 @@
  * Maps, per ROM: 6) each row holds the fresh joined scan's hits (of three weak Gold/Crystal jobs, the picked one);
  * 7) the known open gives the scan's result in every field, in a bounded number of reads before the file's sum;
  * 8) another header or size: no row; 9) a broken byte at any stored place (the sum kept, so only the matcher can see
- * it), a broken roof-colour routine, a byte changed far from everything, a second copy of a loader: refused;
+ * it), a broken roof-colour routine or hidden-item table, a byte changed far from everything, a second copy of a loader: refused;
  * 10) a failed read refuses and no read follows; the visit open answers what the scan answers.
  *
  * ROMs are the developer's own dumps, outside the repo: a missing corpus SKIPS. */
@@ -344,6 +344,22 @@ static void map_broken_roof(const uint8_t* rom, uint32_t size) {
   free(d);
 }
 
+/* Red: the hidden-item table's first map id out of range. No stored place and no matcher reads it; only hid_ok does. */
+static void map_broken_hidden_table(const uint8_t* rom, uint32_t size) {
+  uint8_t* d = malloc(size);
+  if (!d) { chk("Red", "memory", 0); return; }
+  memcpy(d, rom, size);
+  MRom r = { rom, size, 0, 0, 0 };
+  Maps s, broken;
+  open_maps(0, 1, &r, &s);
+  change_keeping_sum(d, size, s.x.hitem_off, 0xFF);
+  MRom bad = { d, size, 0, 0, 0 };
+  open_maps(0, 1, &bad, &broken);
+  chk("Red", "maps: broken hidden table: the scan keeps the map, not hid_ok", broken.ok && broken.x.ok && !broken.x.hid_ok);
+  refused_and_scanned(0, d, size, "hidden-item table broken");
+  free(d);
+}
+
 /* plan-review.md M1: a second copy of a loader, header and size kept. */
 static void map_second_copy(const uint8_t* red, uint32_t size, uint32_t job, uint32_t look, const char* what) {
   uint8_t* d = malloc(size);
@@ -398,6 +414,7 @@ static void maps_tests(const uint8_t* const data[NROMS], const uint32_t size[NRO
   map_broken_places(0, data[0], size[0]);
   map_broken_places(2, data[2], size[2]);
   map_broken_roof(data[2], size[2]);
+  map_broken_hidden_table(data[0], size[0]);
   map_other_roms(data[0], size[0]);
   map_second_copy(data[0], size[0], RGT_JOBS + 2u, 15u, "a second toggle loader");
   map_second_copy(data[0], size[0], RGT_JOBS + RGM1X_JOBS, 14u, "a second map-bank loader");
