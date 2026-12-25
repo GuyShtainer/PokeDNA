@@ -513,6 +513,63 @@ static void costs_and_version(uint8_t* const data[NROMS], const uint32_t size[NR
   chk("version", "rows, job counts and GBPL_VERSION move together", GBPL_VERSION == 1u && x == RULES_PIN);
 }
 
+/* ---- a ROM whose size is no multiple of 4: the totals cannot come from the search's own reads ---- */
+static uint32_t mix_of(const uint8_t* d, uint32_t n) {   /* the row's mix, word by word, the last word zero-padded */
+  uint32_t a = 0, b = 0;
+  for (uint32_t i = 0; i < n; i += 4) {
+    uint32_t v = 0;
+    for (uint32_t j = 0; j < 4 && i + j < n; j++) v |= (uint32_t)d[i + j] << (8 * j);
+    a += v;
+    b = (((b << 5) | (b >> 27)) + a) * 5u;
+  }
+  return b;
+}
+
+static uint64_t s_odd_bytes;   /* what the last odd_visit read */
+static GbplHow odd_visit(int gen, const uint8_t* d, uint32_t size, GbPlaces* file) {
+  Rom r = { d, size, 0, 0 };
+  GbplHow how = GBPL_NONE;
+  if (gen == 1) {
+    memset(&s_v1, 0, sizeof s_v1);
+    (void)gbj1_visit_fill(&s_v1, false, rd, &r, size, s_scratch, sizeof s_scratch, file, s_proof, true, &how);
+  } else {
+    memset(&s_v2, 0, sizeof s_v2);
+    (void)gbj2_visit_fill(&s_v2, false, rd, &r, size, s_scratch, sizeof s_scratch, file, s_proof, true, &how);
+  }
+  s_odd_bytes = r.bytes;
+  return how;
+}
+
+static void odd_size(int gen, const uint8_t* d, uint32_t n) {
+  static const int ex[] = { 1, 2, 3, -1 };
+  static GbPlaces f;
+  for (unsigned i = 0; i < sizeof ex / sizeof *ex; i++) {
+    const uint32_t m = n + (uint32_t)ex[i];
+    char who[24];
+    snprintf(who, sizeof who, "odd gen%d %+d", gen, ex[i]);
+    uint8_t* c = malloc(m);
+    if (!c) { chk(who, "memory", 0); return; }
+    for (uint32_t k = 0; k < m; k++) c[k] = k < n ? d[k] : (uint8_t)(k * 37u + 1u);
+    set_sum(c, m);
+    memset(&f, 0, sizeof f);
+    chk(who, "first visit: searched and kept", odd_visit(gen, c, m, &f) == GBPL_PUT);
+    /* the search's own reads are not used here: adding up pads its last piece with zeros inside the search's buffer */
+    chk(who, "the totals come from a pass of their own", s_odd_bytes >= 2u * (uint64_t)m);
+    chk(who, "the totals are the file's", f.rec[0].a == plain_of(c, m) && f.rec[0].row.mix == mix_of(c, m));
+    chk(who, "second visit: the saved record", odd_visit(gen, c, m, &f) == GBPL_USED);
+    for (int off = 0; off < 4; off++) {             /* the pass alone, at pieces of other lengths */
+      Rom r = { c, m, 0, 0 };
+      GbReadGuard q = { rd, &r, 0 };
+      GbjFileSum o;
+      chk(who, "the file pass adds up every length", gbj_file_sum_ok(&q, m, s_scratch + off, 515u + 4u * (uint32_t)off, &o) &&
+          o.a == plain_of(c, m) && o.b == mix_of(c, m));
+    }
+    c[m - 1] ^= 1u;
+    chk(who, "the last byte changed: the record is not used", odd_visit(gen, c, m, &f) != GBPL_USED);
+    free(c);
+  }
+}
+
 int main(void) {
   uint8_t* data[NROMS];
   uint32_t size[NROMS];
@@ -561,6 +618,8 @@ int main(void) {
   refused_fill_is_empty(g1, gn);
   decoy_anchor(data[2], size[2]);
   decoy_anchor(data[3], size[3]);
+  odd_size(1, h2, rn);
+  odd_size(2, g1, gn);
   row_header_other_content(red, rn);
   the_proof(red, rn);
   the_proof_gen2(data[2], gn);

@@ -31,6 +31,7 @@
 #include "gb_art_source.h"
 #include "pdna_origin_art.h"
 #include "pdna_app.h"
+#include "rom_gbsprite.h"
 
 #define ROM_FILE PDNA_ROMS "/gb/Crystal.gbc"
 #define ROM_PATH "/Crystal.gbc"
@@ -101,14 +102,18 @@ void rmbl_resume(void) {}
 bool app_rom_art_off(void) { return false; }
 bool app_current_save_is_gb(void) { return true; }
 void pdna_gen12_ro_revive(void) {}
+static bool g_can_edit = false;
+static int g_writes = 0; static char g_wpath[4][64]; static uint32_t g_wlen[4];
 bool sf_cache_write(const char* path, const void* buf, uint32_t len, void* open_fil, const char* open_path) {
   FIL f; UINT bw = 0; (void)open_fil; (void)open_path;          /* the plain write; the card faults are host_cachewrite_card_test's */
+  if (g_writes < 4) { snprintf(g_wpath[g_writes], sizeof g_wpath[0], "%s", path); g_wlen[g_writes] = len; }
+  g_writes++;
   if (f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
   return f_write(&f, buf, len, &bw) == FR_OK && bw == len && f_close(&f) == FR_OK;
 }
 const char* app_current_save_path(void) { return "/Crystal.sav"; }
 const char* app_gb_rom_path(uint8_t gen) { return gen == 2 ? ROM_PATH : gen == 1 ? ROM1_PATH : ""; }
-bool app_can_edit(void) { return false; }
+bool app_can_edit(void) { return g_can_edit; }
 const uint16_t* mon_front_for_form(uint16_t s, bool sh, uint8_t f) { (void)s; (void)sh; (void)f; return 0; }
 const uint16_t* mon_back_for_form(uint16_t s, bool sh, uint8_t f) { (void)s; (void)sh; (void)f; return 0; }
 const uint16_t* mon_front_egg(void) { return 0; }
@@ -199,6 +204,24 @@ int main(void) {
     CHECK(m1 == NICON && m2 == NICON, "all 21 Red sprites fetched (%d / %d)", m1, m2);
     CHECK(o1 == NICON && c_rom_open == 1, "gen1: 21 opens one-shot -> 1 batched (%lu -> %lu)", o1, c_rom_open);
     CHECK(!memcmp(h1, h2, sizeof h1), "gen1 batched sprites are pixel-identical");
+  }
+
+  /* F. a pass that finds no .loc writes it, for the pass's own generation, after its ROM is closed; the next pass finds it */
+  {
+    for (int i = 0; i < 8; i++) if (s_mem[i].used && strstr(s_mem[i].path, "gbart")) s_mem[i].used = 0;
+    g_can_edit = true;
+    for (int pass = 0; pass < 2; pass++) {
+      PdnaArt g; memset(&g, 0, sizeof g);
+      g_writes = 0;
+      gb_art_batch_begin(&bt);
+      const bool got = pdna_origin_art_portrait_by_dex_gen(PDNA_GEN1, 1, &g) && g.px;
+      CHECK(got && g_writes == 0, "no cache write while the pass runs (%d)", g_writes);
+      gb_art_batch_end(&bt);
+      if (pass) { CHECK(g_writes == 0, "a second pass finds the cache the first wrote (%d writes)", g_writes); break; }
+      CHECK(g_writes == 1 && g_wlen[0] == sizeof(RomGbSpriteLoc) && !strcmp(g_wpath[0], PDNA_DIR "/gbart1.loc"),
+            "the pass writes its picture cache, generation 1 (%d writes, %s)", g_writes, g_writes ? g_wpath[0] : "-");
+    }
+    g_can_edit = false;
   }
 
   printf("host_dexbatch_test: %d checks, %d failed\n", g_checks, g_fail);

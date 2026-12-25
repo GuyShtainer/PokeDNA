@@ -218,6 +218,7 @@ static void card_stops(int fi, int replace) {
   if (replace) gbplaces_done(1u, &s_old, GBPL_PUT);
   fx_remount();
   rd_snapshot();
+  chk(who, "a session that cannot edit keeps no places", gbplaces_may_keep(true) && !gbplaces_may_keep(false));
   int points = 0, dead = 0, again = 0, lines = 0, no_save = 0, false_ok = 0, after = 0, links = 0;
   for (long k = 0; k < 60; k++) {
     fx_knobs_off(); rd_restore(); fx_remount();

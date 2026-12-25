@@ -1000,7 +1000,12 @@ static void __attribute__((noinline)) cfg_write_file(const char* dir_val, const 
   if (sf_remount_count() >= 2u) { log_line("cfg: not saved, the card refuses writes"); return; }
   rmbl_pause();                                  /* no motor toggling during the SD write */
   SfStatus cst = sf_write_verified(CFG_PATH, (const uint8_t*)buf, (uint32_t)n);
-  if (cst != SF_OK) (void)sf_where_are_the_bytes(CFG_PATH, (const uint8_t*)buf, (uint32_t)n);
+  if (cst != SF_OK) {
+    (void)sf_where_are_the_bytes(CFG_PATH, (const uint8_t*)buf, (uint32_t)n);
+#ifndef PDNA_DELTA
+    pdna_gen12_ro_revive();   /* that look may have re-mounted, as after a cache write */
+#endif
+  }
   rmbl_resume();
   if (cst != SF_OK) log_line("cfg: save failed (%s)", sf_status_str(cst));
 }

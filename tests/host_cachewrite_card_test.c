@@ -154,6 +154,28 @@ static void shared_flag(int fi) {
   chk(who, "places failed: no cache write either", !sf_cache_write(LOC, s_loc, sizeof s_loc, NULL, NULL) && rd_writes == w);
 }
 
+/* two refused writes spent their re-mounts: the third is a SAVE's, so no settings or cache writer may write or use it */
+static void last_remount_kept(int fi) {
+  static GbPlaces p;
+  const char* const who = fx_name[fi];
+  volume(who, fi, 0);
+  rd_snapshot();
+  for (unsigned n = 1; n <= 2; n++) {
+    fx_knobs_off(); rd_restore(); fx_remount();
+    sf_cache_session_reset(); gbplaces_session_reset();
+    rd_cut_sectors = 0;
+    chk(who, "a refused write", !sf_cache_write(LOC, s_loc, sizeof s_loc, NULL, NULL) && rd_cut_fired);
+    chk(who, "its re-mount", sf_remount_count() == n);
+  }
+  fx_knobs_off(); rd_restore(); fx_remount();
+  sf_cache_session_reset(); gbplaces_session_reset();
+  const unsigned long w = rd_writes;
+  chk(who, "the cache writer leaves the last re-mount", !sf_cache_write(LOC, s_loc, sizeof s_loc, NULL, NULL) && rd_writes == w);
+  memset(&p, 0, sizeof p);
+  gbplaces_done(1u, &p, GBPL_PUT);
+  chk(who, "the places writer leaves the last re-mount", rd_writes == w && sf_remount_count() == 2u);
+}
+
 int main(void) {
   for (int fi = 0; fi < FX_NFMT; fi++) {
     for (int present = 0; present < 2; present++) {
@@ -162,6 +184,7 @@ int main(void) {
     }
     protected_card(fi);
     shared_flag(fi);
+    last_remount_kept(fi);
   }
   printf("host_cachewrite_card_test: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;

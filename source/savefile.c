@@ -1178,6 +1178,7 @@ static bool cache_put(const char* path, const void* buf, uint32_t len) {
 __attribute__((noinline))
 bool sf_cache_write(const char* path, const void* buf, uint32_t len, void* open_fil, const char* open_path) {
   if (!path || !buf || !len || s_cache_refused) return false;
+  if (s_remounts >= 2u) return false;                  /* as the settings (cfg_write_file): the last re-mount is for a SAVE */
   if (cache_put(path, buf, len)) return true;
   s_cache_refused = 1;
   log_line("cache: write failed, no more tries: %s", path);

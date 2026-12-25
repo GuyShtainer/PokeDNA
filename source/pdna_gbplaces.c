@@ -31,6 +31,7 @@ bool gbplaces_may_keep(bool edit_session) { return edit_session && !sf_cache_ref
 /* A failed write leaves FatFs a sector it cannot flush, and every later read fails (the ROM's too). The look for the
  * bytes re-mounts the card once when it cannot read it (savefile.c, at most 3 times in a session). */
 static bool write_file(uint8_t gen, const GbPlaces* f) {
+  if (sf_remount_count() >= 2u) return false;   /* as the settings: the last re-mount is for a SAVE */
   f_mkdir(PDNA_DIR);   /* ignore FR_EXIST */
   if (sf_write_verified(path_of(gen), (const uint8_t*)f, sizeof *f) == SF_OK) return true;
   sf_cache_refuse();

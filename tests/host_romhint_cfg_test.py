@@ -73,6 +73,7 @@ static void log_line(const char* f, ...) { (void)f; n_log++; }
 static const char* sf_status_str(SfStatus s) { (void)s; return "x"; }
 static bool w_refuse = false; static int n_write = 0, n_look = 0; static unsigned n_remount = 0;
 static unsigned sf_remount_count(void) { return n_remount; }
+static int n_rev = 0; static void pdna_gen12_ro_revive(void) { n_rev++; }
 static int sf_where_are_the_bytes(const char* path, const uint8_t* d, uint32_t n) { (void)path; (void)d; (void)n; n_look++; return 0; }
 static SfStatus sf_write_verified(const char* path, const uint8_t* d, uint32_t n) {
   (void)path; n_write++; if (w_refuse) return SF_FAIL; if (n >= sizeof mem_file) return SF_FAIL; memcpy(mem_file, d, n); mem_len = (int)n; mem_exists = true; return SF_OK; }
@@ -182,8 +183,8 @@ int main(void) {
   /* rstr/rdur edge: out-of-range clamps, never crashes */
   reset(); put("rstr=99\nrdur=0\n"); cfg_load(); CHK(s_str == 5 && s_dur == 1, "rstr=99 clamps to 5, rdur=0 to 1");
   /* 5. B574: the card refuses the write */
-  reset(); n_write = n_look = 0; cfg_save(); CHK(n_write == 1 && n_look == 0, "an accepted write looks for nothing");
-  n_write = n_look = 0; w_refuse = true; n_remount = 1; cfg_save(); CHK(n_write == 1 && n_look == 1, "a refused write is followed by one look for the bytes");
+  reset(); n_write = n_look = n_rev = 0; cfg_save(); CHK(n_write == 1 && n_look == 0 && n_rev == 0, "an accepted write looks for nothing");
+  n_write = n_look = n_rev = 0; w_refuse = true; n_remount = 1; cfg_save(); CHK(n_write == 1 && n_look == 1 && n_rev == 1, "a refused write is followed by one look for the bytes and the revive");
   n_write = n_look = 0; n_remount = 2; cfg_save(); CHK(n_write == 0 && n_look == 0, "after two re-mounts the settings write leaves the card alone");
   w_refuse = false; n_remount = 0;
   printf(fails ? "RESULT: %d FAILED\n" : "RESULT: ALL PASS\n", fails);
@@ -280,8 +281,9 @@ def main():
     mutants["M4 old-key harvest forces *romask=false"] = blk.replace(key, key + "\n  *romask = false;", 1)
     mutants["M9 cfg_load ignores rstr/rdur (the pre-fix parser)"] = re.sub(
         r'      else if \(!strcmp\(k, "rstr"\)\).*\n      else if \(!strcmp\(k, "rdur"\)\).*\n', "", blk, count=1)
-    look = "if (cst != SF_OK) (void)sf_where_are_the_bytes("
+    look = "(void)sf_where_are_the_bytes("
     mutants["B574a no look for the bytes after a refused write"] = blk.replace(look, "if (0) (void)sf_where_are_the_bytes(", 1)
+    mutants["B574c no revive after that look"] = blk.replace("pdna_gen12_ro_revive();", "", 1)
     mutants["B574b the settings may take the last re-mount"] = blk.replace("sf_remount_count() >= 2u", "sf_remount_count() >= 3u", 1)
     fails = []
     with tempfile.TemporaryDirectory() as td:
