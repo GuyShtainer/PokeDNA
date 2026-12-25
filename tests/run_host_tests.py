@@ -45,7 +45,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ROMS = Path(str(pdna_paths.roms_dir()))
-os.environ.setdefault("PDNA_ROMS", str(ROMS))   # children (python tests, spawned cc runs) see the same folder
+if "PDNA_ROMS" not in os.environ:   # children (python tests, spawned cc runs) see the same folder
+    os.environ["PDNA_ROMS"] = str(ROMS)
+    os.environ["PDNA_ROMS_DEFAULTED"] = "1"   # tests/gbcorpus.h: a folder the caller named must hold the corpus
 FIXTURES = ROOT / "tests" / "fixtures"
 
 # BACKLOG #130: host_stack_budget_test.py is a pure-Python unit test of a pure-Python

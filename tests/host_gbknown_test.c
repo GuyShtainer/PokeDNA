@@ -24,8 +24,8 @@
  * total sees it), a wrong place or bank, a failed read; the search still opens those ROMs; 15) a 512-byte buffer that
  * holds no aligned sector is refused, not looped on.
  *
- * ROMs are the developer's own dumps, outside the repo: a missing corpus SKIPS. */
-#include "pdna_paths.h"
+ * ROMs are the developer's own dumps, outside the repo: a missing corpus SKIPS (a named PDNA_ROMS without it fails, tests/gbcorpus.h). */
+#include "gbcorpus.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -48,7 +48,6 @@ static GbjKnownRow rom_gbjoin_known1[ROM_GBJOIN_KNOWN_PER_GEN], rom_gbjoin_known
 #define GBJ_OPEN_KNOWN
 #include "rom_gbjoin.c"
 
-#define ROMS PDNA_ROMS "/gb"
 #define NROMS 4
 
 static const char* const kNames[NROMS] = { "Red.gb", "Yellow.gb", "Gold.gbc", "Crystal.gbc" };
@@ -79,7 +78,7 @@ static bool rom_read(void* ctx, uint32_t off, void* dst, uint32_t len) {
 /* The whole file in memory (never written back), or NULL when it is not there. */
 static uint8_t* load(const char* name, uint32_t* size) {
   char path[1024];
-  snprintf(path, sizeof path, "%s/%s", ROMS, name);
+  snprintf(path, sizeof path, "%s/%s", gb_corpus(), name);
   FILE* f = fopen(path, "rb");
   if (!f) return NULL;
   long n = (fseek(f, 0, SEEK_END) == 0) ? ftell(f) : -1;
@@ -789,7 +788,7 @@ int main(void) {
   uint32_t size[NROMS];
   for (int i = 0; i < NROMS; i++) {
     data[i] = load(kNames[i], &size[i]);
-    if (!data[i]) { printf("SKIP (no %s/%s)\n", ROMS, kNames[i]); return 0; }
+    if (!data[i]) return gb_corpus_missing(kNames[i]);
   }
   memcpy(rom_gbjoin_known1, gen_known1, sizeof rom_gbjoin_known1);
   memcpy(rom_gbjoin_known2, gen_known2, sizeof rom_gbjoin_known2);

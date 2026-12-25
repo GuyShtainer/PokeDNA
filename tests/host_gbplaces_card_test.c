@@ -6,6 +6,9 @@
  *       only when the card holds the new one.
  *   12) a write-protected card: no file, one log line.
  *   13) without the right to edit: no write at all; the file is still read.
+ *   neighbours: a clean or torn power cut harms no other file (a torn sector with a garbage tail can: a known limit of
+ *       any FatFs write, not a row); left-over .tmp/.wip files are never healed into a wrong file.
+ *   full card: "saved" or "not saved" tells the truth, the ROM reads, the neighbours are whole.
  *
  *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
  *      tests/host_gbplaces_card_test.c source/pdna_gbplaces.c source/rom_gbplaces.c source/savefile.c source/fuse_write.c source/fuse_core.c \
@@ -75,9 +78,19 @@ static void make(GbPlaces* f, uint8_t gen, uint32_t seed) {
 
 static bool good(const GbPlaces* f, const GbPlaces* want) { return !memcmp(f, want, sizeof *f); }
 
+/* The open ROM: a file the fault must never make unreadable. */
+static unsigned char s_rom[70000], s_scr[70001];
+
+static int rom_put(void) {
+  for (unsigned i = 0; i < sizeof s_rom; i++) s_rom[i] = (unsigned char)(i * 31u + (i >> 9));
+  return fx_wr("/rom.gb", s_rom, sizeof s_rom);
+}
+static int rom_reads(void) { return fx_holds("/rom.gb", s_rom, sizeof s_rom, s_scr); }
+
 static void names_and_lengths(int fi) {
   const char* const who = fx_name[fi];
   chk(who, "a volume", fx_fresh(fi));
+  gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
   memset(&s_got, 0xA5, sizeof s_got);
   gbplaces_read(1u, &s_got);
   chk(who, "no file reads as nothing", good(&s_got, &s_zero));
@@ -147,12 +160,14 @@ static void sweep(int fi, int replace, int fault) {
   char who[64];
   snprintf(who, sizeof who, "%s %s %s", fx_name[fi], replace ? "replace" : "first", k_fault[fault]);
   chk(who, "a volume", fx_fresh(fi));
+  sf_set_volume(&fx_fs);
+  chk(who, "a ROM file", rom_put());
   memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
   if (replace) { s_new = s_old; make(&s_new, 1u, 2u); gbplaces_done(1u, &s_old, GBPL_PUT); }
   else { memset(&s_new, 0, sizeof s_new); make(&s_new, 1u, 2u); f_mkdir("/PokeDNA"); }
   fx_remount();
   rd_snapshot();
-  int mixes = 0, liars = 0, points = 0, saved_runs = 0;
+  int mixes = 0, liars = 0, points = 0, saved_runs = 0, dead = 0;
   for (long k = 0; k < 400; k++) {
     fx_knobs_off();
     rd_restore();
@@ -169,9 +184,7 @@ static void sweep(int fi, int replace, int fault) {
     g_last[0] = 0;
     gbplaces_done(1u, &s_new, GBPL_PUT);
     const bool said = !strcmp(g_last, "places: saved");
-    const bool met = fault == CUT || fault == CUT_TORN ? rd_cut_fired != 0 : fault == REFUSED ? rd_fail_at < 0 || rd_writes - before > (unsigned long)k
-                                                                                          : rd_lied != 0;
-    (void)met;
+    if (!rom_reads()) dead++;   /* before any remount: the fault is still on */
     fx_knobs_off();
     fx_remount();
     gbplaces_read(1u, &s_got);
@@ -183,6 +196,7 @@ static void sweep(int fi, int replace, int fault) {
     if (k > 40) break;                                                   /* a 432-byte write is far shorter */
   }
   chk(who, "never a mix", mixes == 0);
+  chk(who, "the ROM reads with no restart", dead == 0);
   chk(who, "\"saved\" only when the card holds it", liars == 0);
   chk(who, "points were tried and the last run saved", points > 4 && saved_runs > 0);
 }
@@ -190,20 +204,21 @@ static void sweep(int fi, int replace, int fault) {
 /* row 12: the card stops taking writes at every point of this write and stays that way. The ROM must still be readable
  * with no restart, the user's save too, and a second visit must not try the write again. */
 static void card_stops(int fi, int replace) {
-  static unsigned char rom[70000], scr[70001];
+  static unsigned char sav[32768], sav2[32768], scr[32769];
   char who[64];
   snprintf(who, sizeof who, "%s %s card stops", fx_name[fi], replace ? "replace" : "first");
   chk(who, "a volume", fx_fresh(fi));
   sf_set_volume(&fx_fs);
   gbplaces_session_reset();
-  for (unsigned i = 0; i < sizeof rom; i++) rom[i] = (unsigned char)(i * 31u + (i >> 9));
-  chk(who, "a ROM file", fx_wr("/rom.gb", rom, sizeof rom));
+  for (unsigned i = 0; i < sizeof sav; i++) { sav[i] = (unsigned char)(i * 7u + (i >> 8)); sav2[i] = (unsigned char)(sav[i] ^ 0x5Au); }
+  chk(who, "a ROM file", rom_put());
+  chk(who, "a save file", fx_wr("/Red.sav", sav, sizeof sav));
   memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
   s_new = s_old; make(&s_new, 1u, 2u);
   if (replace) gbplaces_done(1u, &s_old, GBPL_PUT);
   fx_remount();
   rd_snapshot();
-  int points = 0, dead = 0, again = 0, lines = 0;
+  int points = 0, dead = 0, again = 0, lines = 0, no_save = 0, false_ok = 0, after = 0, links = 0;
   for (long k = 0; k < 60; k++) {
     fx_knobs_off(); rd_restore(); fx_remount();
     gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
@@ -213,15 +228,125 @@ static void card_stops(int fi, int replace) {
     if (!rd_cut_fired) break;
     points++;
     if (g_lines != 1 || strcmp(g_last, "places: not saved")) lines++;
-    if (!fx_holds("/rom.gb", rom, sizeof rom, scr)) dead++;
+    if (!rom_reads()) dead++;
+    if (!fx_holds("/Red.sav", sav, sizeof sav, scr)) no_save++;
     if (gbplaces_may_keep(true) || sf_remount_count() > 1u) again++;
+    const unsigned long w = rd_writes;
+    gbplaces_done(1u, &s_new, GBPL_PUT);
+    if (rd_writes != w || !rom_reads()) again++;
+    bool backed = false;
+    if (sf_save_rolling("/Red.sav", sav2, sizeof sav2, &backed) == SF_OK) false_ok++;
+    fx_knobs_off();   /* the card takes writes again, no remount: a SAVE now */
+    if (sf_save_rolling("/Red.sav", sav2, sizeof sav2, &backed) != SF_OK || !backed) after++;
+    fx_remount();
+    if (!fx_holds("/Red.sav", sav2, sizeof sav2, scr) || !fx_holds("/Red.sav.bak", sav, sizeof sav, scr)) after++;
+    /* exFAT, a file replaced: 2 cross-link reports on the write's own .tmp name, a known limit (l12 review, finding 1) */
+    if (fx_fmt[fi] != FM_EXFAT && fx_xcheck("healed").errors) links++;
   }
   fx_knobs_off();
   gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
   chk(who, "points were tried", points > 4);
   chk(who, "the ROM still reads", dead == 0);
+  chk(who, "the save still reads", no_save == 0);
+  chk(who, "no SAVE says ok while the card refuses", false_ok == 0);
+  chk(who, "a SAVE after the card recovers, with its backup", after == 0);
+  chk(who, "no cross-link after it (FAT)", links == 0);
   chk(who, "one line, not saved", lines == 0);
   chk(who, "no second try, one re-mount at most", again == 0);
+}
+
+/* The files that lie beside the write, and the user's save. `dir`: /PokeDNA was there before. */
+static unsigned char s_nb[4][5000];
+static const char* const k_nb[4] = { "/PokeDNA/icons.bin", "/PokeDNA/pokedna.log", "/PokeDNA/a long neighbour name.dat",
+                                     "/Red.sav.bak" };
+
+static unsigned nb_len(int i) { return 1000u + 900u * (unsigned)i; }
+
+static void neighbours_put(const char* who, int fi, int dir) {
+  chk(who, "a volume", fx_fresh(fi));
+  sf_set_volume(&fx_fs);
+  gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
+  if (dir) f_mkdir("/PokeDNA");
+  int ok = rom_put();
+  for (int i = 0; i < 4; i++) {
+    for (unsigned b = 0; b < sizeof s_nb[i]; b++) s_nb[i][b] = (unsigned char)(b * 3u + (unsigned)i);
+    if (dir || i == 3) ok &= fx_wr(k_nb[i], s_nb[i], nb_len(i));
+  }
+  chk(who, "the neighbours", ok);
+}
+
+static int neighbours_whole(int dir) {
+  static unsigned char tmp[5001];
+  int ok = rom_reads();
+  for (int i = 0; i < 4; i++)
+    if (dir || i == 3) ok &= fx_holds(k_nb[i], s_nb[i], nb_len(i), tmp);
+  return ok;
+}
+
+/* /PokeDNA there or not, a first file or a replaced one; with a replaced one, left-over .tmp and .wip of other content. */
+static void cut_neighbours(int fi, int dir, int replace, int torn) {
+  char who[80];
+  snprintf(who, sizeof who, "%s dir%d rep%d %s cut", fx_name[fi], dir, replace, torn ? "torn" : "clean");
+  neighbours_put(who, fi, dir);
+  memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
+  s_new = s_old; make(&s_new, 1u, 2u);
+  if (replace) {
+    gbplaces_done(1u, &s_old, GBPL_PUT);
+    chk(who, "left-overs", fx_wr(P1 ".tmp", s_nb[0], sizeof(GbPlaces)) && fx_wr(P1 ".wip", s_nb[1], 100u));
+  }
+  fx_remount();
+  rd_snapshot();
+  int points = 0, harm = 0, mix = 0, lost = 0;
+  for (long k = 0; k < 60; k++) {
+    fx_knobs_off(); rd_restore(); fx_remount();
+    gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
+    rd_cut_sectors = k;
+    rd_cut_torn = torn ? 200 : 0;
+    gbplaces_done(1u, &s_new, GBPL_PUT);
+    if (!rd_cut_fired) break;
+    points++;
+    fx_knobs_off(); fx_remount();   /* the next start */
+    gbplaces_session_reset(); sf_alias_heal_session_reset(); sf_remount_session_reset();
+    if (!neighbours_whole(dir)) harm++;
+    gbplaces_read(1u, &s_got);
+    if (gbpl_ok(&s_got, 1u) && !good(&s_got, &s_new) && !(replace && good(&s_got, &s_old))) mix++;
+    gbplaces_done(1u, &s_new, GBPL_PUT);
+    fx_remount();
+    gbplaces_read(1u, &s_got);
+    if (!good(&s_got, &s_new)) lost++;
+    if (!neighbours_whole(dir)) harm++;
+  }
+  chk(who, "points were tried", points > 4);
+  chk(who, "no neighbour is harmed", harm == 0);
+  chk(who, "never a mix", mix == 0);
+  chk(who, "the next write lands", lost == 0);
+}
+
+static void full_card(int fi, int dir, int replace) {
+  char who[80];
+  snprintf(who, sizeof who, "%s dir%d rep%d full card", fx_name[fi], dir, replace);
+  neighbours_put(who, fi, dir);
+  memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
+  s_new = s_old; make(&s_new, 1u, 2u);
+  if (replace) gbplaces_done(1u, &s_old, GBPL_PUT);
+  FIL z;
+  UINT w = 0;
+  chk(who, "a filler", f_open(&z, "/full", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK);
+  for (;;)
+    if (f_write(&z, s_rom, 65536u, &w) != FR_OK || w < 65536u) break;
+  f_close(&z);
+  g_lines = 0;
+  g_last[0] = 0;
+  gbplaces_done(1u, &s_new, GBPL_PUT);
+  const bool said = !strcmp(g_last, "places: saved");
+  chk(who, "one line", g_lines == 1 && (said || !strcmp(g_last, "places: not saved")));
+  chk(who, "the ROM reads with no restart", rom_reads());
+  fx_remount();
+  gbplaces_read(1u, &s_got);
+  chk(who, "\"saved\" and the file agree", said == good(&s_got, &s_new));
+  chk(who, "not saved: the old file or none", said || (replace ? good(&s_got, &s_old) || good(&s_got, &s_zero) : good(&s_got, &s_zero)));
+  chk(who, "the neighbours are whole", neighbours_whole(dir));
+  chk(who, "no cross-link", fx_xcheck("full").errors == 0);
 }
 
 int main(void) {
@@ -232,6 +357,11 @@ int main(void) {
     for (int replace = 0; replace < 2; replace++) card_stops(fi, replace);
     for (int replace = 0; replace < 2; replace++)
       for (int fault = 0; fault < NFAULT; fault++) sweep(fi, replace, fault);
+    for (int dir = 0; dir < 2; dir++)
+      for (int replace = 0; replace <= dir; replace++) {   /* no folder, no file to replace */
+        for (int torn = 0; torn < 2; torn++) cut_neighbours(fi, dir, replace, torn);
+        full_card(fi, dir, replace);
+      }
   }
   printf("host_gbplaces_card: %d checks, %d failed\n", g_check, g_fail);
   return g_fail ? 1 : 0;

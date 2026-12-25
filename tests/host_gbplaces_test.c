@@ -7,10 +7,12 @@
  * 4) the row a scan hands out is the generator's; 5) a second visit uses the file and gives the scan's result; 6) a record
  * of another ROM is refused and the search runs; 7) a wrong file counts as none and is written good; 8) five games, four
  * kept; a hit changes nothing; 16) read counts and the version pin. Also: one part missing, too many hits, a failed search,
- * no right to keep, the proof's compare, one whole-file pass per fill.
+ * no right to keep, the proof's compare, one whole-file pass per fill; the search's totals fed out of order, a refused
+ * fill's empty results, and a decoy bank anchor on Gold and Crystal.
  *
- * ROMs are the developer's own dumps, outside the repo: a missing corpus SKIPS. Every change is made in memory only. */
-#include "pdna_paths.h"
+ * ROMs are the developer's own dumps, outside the repo: a missing corpus SKIPS (a named
+ * PDNA_ROMS without it fails, tests/gbcorpus.h). Every change is made in memory only. */
+#include "gbcorpus.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -27,7 +29,6 @@
 static GbjKnownRow rom_gbjoin_known1[ROM_GBJOIN_KNOWN_PER_GEN], rom_gbjoin_known2[ROM_GBJOIN_KNOWN_PER_GEN];
 #include "rom_gbjoin.c"
 
-#define ROMS PDNA_ROMS "/gb"
 #define NROMS 4
 #define EXTRA 0x20000u   /* what a fill may read besides the whole-file passes */
 #define RULES_PIN 0x43F25BF9u   /* FNV of the four built-in rows and the job counts, at GBPL_VERSION */
@@ -57,7 +58,7 @@ static bool rd(void* ctx, uint32_t off, void* dst, uint32_t len) {
 
 static uint8_t* load(const char* name, uint32_t* size) {
   char path[1024];
-  snprintf(path, sizeof path, "%s/%s", ROMS, name);
+  snprintf(path, sizeof path, "%s/%s", gb_corpus(), name);
   FILE* f = fopen(path, "rb");
   if (!f) return NULL;
   long n = (fseek(f, 0, SEEK_END) == 0) ? ftell(f) : -1;
@@ -197,6 +198,13 @@ static void stale(const uint8_t* h2, const uint8_t* h3, const uint8_t* h4, uint3
   v = visit(h3, red_size, &two, true);
   chk("H2+H3", "H3 hits its own", v.how == GBPL_USED && is_the_scan(h3, red_size));
 
+  /* the plain total alone: the ordered one still holds, so only the compare of `a` can refuse */
+  f = one;
+  f.rec[0].a ^= 1u;
+  gbpl_seal(&f);
+  v = visit(h2, red_size, &f, true);
+  chk("H2", "a record with another plain total is not used", v.how == GBPL_PUT && f.count == 2u && is_the_scan(h2, red_size));
+
   /* the key: a record with another hash, and one with another size, over the right totals */
   for (int k = 0; k < 2; k++) {
     f = one;
@@ -322,6 +330,101 @@ static void search_fails(const uint8_t* red, uint32_t size) {
   free(d);
 }
 
+/* A reader that fails at read number `fail_at`, and at every one after it. */
+typedef struct { Rom r; uint32_t fail_at; } Failing;
+
+static bool rd_failing(void* ctx, uint32_t off, void* dst, uint32_t len) {
+  Failing* f = (Failing*)ctx;
+  return f->r.reads < f->fail_at && rd(&f->r, off, dst, len);
+}
+
+/* A refused fill leaves nothing of the search behind: the results are all zero, whatever read it stopped at. */
+static void refused_fill_is_empty(const uint8_t* d, uint32_t size) {
+  static GbPlaces f;
+  static const Gbj1Found zero1;
+  static const Gbj2Found zero2;
+  const int gen = gen_of_size(size);
+  int refusals = 0, left = 0, keyed = 0;
+  for (uint32_t n = 1u; n < 5000u; n++) {
+    Failing fr = { { d, size, 0, 0 }, n };
+    GbplHow how;
+    bool filled;
+    memset(&f, 0, sizeof f);
+    if (gen == 1) {
+      memset(&s_v1, 0, sizeof s_v1);
+      filled = gbj1_visit_fill(&s_v1, false, rd_failing, &fr, size, s_scratch, sizeof s_scratch, &f, s_proof, true, &how);
+    } else {
+      memset(&s_v2, 0, sizeof s_v2);
+      filled = gbj2_visit_fill(&s_v2, false, rd_failing, &fr, size, s_scratch, sizeof s_scratch, &f, s_proof, true, &how);
+    }
+    if (fr.r.reads < n) break;   /* the fill ended before the fault */
+    if (filled) continue;
+    refusals++;
+    if (gen == 1) { left += memcmp(&s_v1.f, &zero1, sizeof zero1) != 0; keyed += s_v1.key.ok; }
+    else { left += memcmp(&s_v2.f, &zero2, sizeof zero2) != 0; keyed += s_v2.key.ok; }
+  }
+  printf("  gen %d: %d refused fills\n", gen, refusals);
+  chk("refused", "fills were refused", refusals > 100);
+  chk("refused", "the results are all zero", left == 0);
+  chk("refused", "no key is kept", keyed == 0);
+}
+
+/* The search's totals: only the next pieces, in order and aligned, may count. 2,048 bytes of the ROM in pieces. */
+typedef struct { uint32_t off, len, skew; } Piece;
+
+static GbjFileSum feed(const uint8_t* d, const Piece* p, int n) {
+  Rom r = { d, 2048u, 0, 0 };
+  SumRead s = { { rd, &r, 0 }, 0u, 0u, 0u, 0u, 0u };
+  GbjFileSum out;
+  for (int i = 0; i < n; i++) (void)sum_read(&s, p[i].off, s_scratch + p[i].skew, p[i].len);
+  sum_end(&s, 2048u, &out);
+  return out;
+}
+
+static void sum_pieces(const uint8_t* d) {
+  static const Piece order[4] = { { 0, 512, 0 }, { 512, 512, 0 }, { 1024, 512, 0 }, { 1536, 512, 0 } };
+  static const Piece again[5] = { { 0, 512, 0 }, { 512, 512, 0 }, { 512, 512, 0 }, { 1024, 512, 0 }, { 1536, 512, 0 } };
+  static const Piece instead[4] = { { 0, 512, 0 }, { 512, 512, 0 }, { 512, 512, 0 }, { 1536, 512, 0 } };
+  static const Piece skipped[3] = { { 0, 512, 0 }, { 512, 512, 0 }, { 1536, 512, 0 } };
+  static const Piece bad_dst[4] = { { 0, 512, 0 }, { 512, 512, 1 }, { 1024, 512, 0 }, { 1536, 512, 0 } };
+  static const Piece bad_off[2] = { { 0, 514, 0 }, { 514, 1534, 0 } };
+  Rom r = { d, 2048u, 0, 0 };
+  GbReadGuard q = { rd, &r, 0 };
+  GbjFileSum whole, got;
+  (void)gbj_file_sum_ok(&q, 2048u, s_scratch, sizeof s_scratch, &whole);
+  got = feed(d, order, 4);
+  chk("sum", "pieces in order: the whole-file pass's totals", whole.done && got.done && got.a == whole.a && got.b == whole.b);
+  got = feed(d, again, 5);
+  chk("sum", "a repeated piece is added once", got.done && got.a == whole.a && got.b == whole.b);
+  chk("sum", "a piece repeated in another's place: unfinished", !feed(d, instead, 4).done);
+  chk("sum", "a skipped piece: unfinished", !feed(d, skipped, 3).done);
+  chk("sum", "an unaligned buffer: unfinished", !feed(d, bad_dst, 4).done);
+  chk("sum", "an unaligned offset: unfinished", !feed(d, bad_off, 2).done);
+}
+
+/* Gold/Crystal: a second bank anchor in front of the real one, its group table pointing elsewhere. The pick must pass it
+ * over, so the places are kept and used. */
+static void decoy_anchor(const uint8_t* gold, uint32_t size) {
+  static RomGbMap2 g; static RomGbMap2Colour c; static RomGbTown t;
+  Rom r = { gold, size, 0, 0 };
+  GbjKnownRow made;
+  chk("decoy", "scan", gbj2_open(&g, &c, &t, rd, &r, size, s_scratch, sizeof s_scratch, &made, NULL));
+  uint32_t at = 0;
+  for (uint32_t j = 0; j <= RGT_JOBS + RGM2C_JOBS; j++) at += made.n[j];   /* the second anchor's first hit */
+  const uint32_t real = made.off[at], hole = 0x1800u;   /* code of bank 0 no rule looks at */
+  uint8_t* d = copy(gold, size);
+  d[0x14E] ^= 1u;
+  memcpy(d + hole, d + real, 16);
+  d[hole + 7u] ^= 0x10u;
+  static GbPlaces f;
+  memset(&f, 0, sizeof f);
+  Visit a = visit(d, size, &f, true);
+  chk("decoy", "searched and kept", a.filled && a.how == GBPL_PUT);
+  Visit b = visit(d, size, &f, true);
+  chk("decoy", "then used", b.filled && b.how == GBPL_USED && is_the_scan(d, size));
+  free(d);
+}
+
 /* The header of a built-in row, the content not: one whole-file pass at each visit, shared by the row and the record. */
 static void row_header_other_content(const uint8_t* red, uint32_t size) {
   uint8_t* d = copy(red, size);
@@ -415,7 +518,7 @@ int main(void) {
   uint32_t size[NROMS];
   for (int i = 0; i < NROMS; i++) {
     data[i] = load(kNames[i], &size[i]);
-    if (!data[i]) { printf("SKIP (no %s/%s)\n", ROMS, kNames[i]); return 0; }
+    if (!data[i]) return gb_corpus_missing(kNames[i]);
   }
   const uint8_t* const red = data[0];
   const uint32_t rn = size[0], gn = size[2];
@@ -453,6 +556,11 @@ int main(void) {
     not_kept("no right", h2, rn, false);
   }
   search_fails(red, rn);
+  sum_pieces(red);
+  refused_fill_is_empty(h2, rn);
+  refused_fill_is_empty(g1, gn);
+  decoy_anchor(data[2], size[2]);
+  decoy_anchor(data[3], size[3]);
   row_header_other_content(red, rn);
   the_proof(red, rn);
   the_proof_gen2(data[2], gn);
