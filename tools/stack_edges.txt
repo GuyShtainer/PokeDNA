@@ -1129,7 +1129,7 @@ rom_gbui_open_loc argsites=11 -> fused_gb_slice_read gb_art_read g1_cardframe_cb
 gb_shapescan argsites=2 -> fused_gb_slice_read gb_art_read g1_cardframe_cb g1_font_cb g1_textbox_cb g1_badges_cb g1_playerpic_cb g1_keyitem_cb g2_badgeleader_cb g2_cardpic_cm_cb g2_cardpic_gold_cb g2_frame_cb g2_pack_cb gb_readguard_read cb_banks cb_hdr cb_ts cb_song cb_wild cb_togg cb_set_r cb_set_y cb_split cb_spr_r cb_spr_y cb_cnt_y cb_hid cb_a1 cb_a2 cb_a3 cb_scene cb_spr_copy cb_spr_fn cb_palmap cb_env1 cb_env2 cb_g1_ext cb_g1_rle cb_g1_tiles cb_g2_lm cb_g2_maps cb_g2_gfx
 # B568 step 4: the map and town opens read through gb_readguard_read (a failed read stops every later one); it calls the
 # real reader. The *_decide halves and the openers they use see either the guard or the real reader.
-GbReadGuard.read @0 in gb_readguard_read -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read gb_art_read
+GbReadGuard.read @0 in gb_readguard_read -> gbmap_rom_read gbmap2_rom_read fused_gb_slice_read gb_art_read gb_read
 
 # RomGbUi.read / the file-local Scan.read (source/rom_gbui.h:246, source/rom_gbui.c:25) --
 # both structs put their GbReadFn `read` hook as the FIRST member (offset 0), so `rd()`,
