@@ -100,7 +100,7 @@ real cartridge.** Three separate lists, so nothing is claimed twice:
 - a real card that stops reading or refuses a write, and unsaved steps after a real power cut;
 - how fast the art-free build is on a real card, which the emulator cannot measure, the faster Game Boy maps included.
 
-Treat v3.4.1 as a preview until those rows are signed. **Back up your `.sav` before you edit
+Those rows have not been signed off on a cartridge yet. **Back up your `.sav` before you edit
 anything.** PokeDNA writes a checked second copy at every save, makes `.bak` backups according to
 your *Backup* setting, and keeps an undo journal, but keep your own copy too.
 
