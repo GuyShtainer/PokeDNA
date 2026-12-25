@@ -251,6 +251,8 @@ static void span_rows(int known) {
   item_seed(13, 0, known); take_a(); transfer(); edit(); edit(); edit(); give_b(); span_refused(what, known); jrnapp_close(&g_rec);
   what = "a chain between Take and Give";
   item_seed(13, 0, known); take_a(); edit_slot(0, 20); give_b(); span_refused(what, known); jrnapp_close(&g_rec);
+  what = "a step lost between Take and Give (the numbers skip)";        /* the engine's own undo: the app's refuses while a hand holds */
+  item_seed(13, 0, known); take_a(); edit(); OK(jrnapp_step(-1, nm) == 0, "engine undo"); reload_saveblocks(); gen3_read_pc_storage(g_save, g_vinfo.slot, g_pc); give_b(); span_refused(what, known); jrnapp_close(&g_rec);
   what = "two hands, one inside the other";
   { BoxSource pc = { 0, app_mark_pc_dirty };
     item_seed(13, 25, known); take_a(); item_put(&pc, mon_b(), 0, 0, "Take item"); item_put(&pc, mon_a(), 0, 25, "Give item"); give_b(); ITEMS_ARE(25, 13, 0, "crossed over");
