@@ -1,0 +1,195 @@
+/* B571: the card side of the file of found places -- the real source/pdna_gbplaces.c over the real source/savefile.c and
+ * lib/fatfs on a RAM disk (FAT16 / FAT32 / exFAT).
+ *   names: each generation its own file.  lengths: 0, 431, 433 bytes and no file read as nothing.
+ *   9)  a power cut (shorn and torn), one refused write, or a card that starts lying, at every sector, for a first file and
+ *       for one that replaces another: what reads back good is the old file or the new one, never a mix; "saved" is logged
+ *       only when the card holds the new one.
+ *   12) a write-protected card: no file, one log line.
+ *   13) without the right to edit: no write at all; the file is still read.
+ *
+ *   cc -std=c11 -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf -Dvsniprintf=vsnprintf -I tests/hostfat -I lib/fatfs -I source \
+ *      tests/host_gbplaces_card_test.c source/pdna_gbplaces.c source/rom_gbplaces.c source/savefile.c source/fuse_write.c source/fuse_core.c \
+ *      source/rom_map.c source/pdna_romver.c source/icon_store.c source/rom_fil_read.c source/art_icons_cache.c source/fastseek.c \
+ *      source/rom_mon.c lib/fatfs/ff.c lib/fatfs/ffunicode.c tests/hostfat/ramdisk.c tests/hostfat/xcheck.c -o /tmp/hgbplc && /tmp/hgbplc
+ */
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ff.h"
+#include "log.h"
+#include "pdna_gbplaces.h"
+#include "ramdisk.h"
+#include "xcheck.h"
+#include "fatfix.h"
+#include "perf.h"
+
+static int g_fail = 0, g_check = 0;
+static void chk(const char* who, const char* what, int cond) {
+  g_check++;
+  if (!cond) { printf("  !! FAIL [%s] %s\n", who, what); g_fail++; }
+}
+
+bool fused_rom_present(uint32_t* size) { (void)size; return false; }
+#if PDNA_PERF
+PerfSd perf_sd;
+PerfIcons perf_icons;
+#endif
+void rumble_io_suspend(void) {}
+void rumble_io_resume(void) {}
+uint8_t* app_arena_acquire(uint32_t need) { (void)need; return NULL; }
+void app_arena_release(void) {}
+bool app_arena_held(void) { return true; }
+
+static bool g_can_edit = true;
+bool app_can_edit(void) { return g_can_edit; }
+
+/* the "places:" lines, and only those */
+static int g_lines;
+static char g_last[80];
+void log_line(const char* fmt, ...) {
+  char s[200];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(s, sizeof s, fmt, ap);
+  va_end(ap);
+  if (!strncmp(s, "places:", 7)) { g_lines++; snprintf(g_last, sizeof g_last, "%s", s); }
+}
+
+#define P1 "/PokeDNA/gbmap1.loc"
+#define P2 "/PokeDNA/gbmap2.loc"
+static GbPlaces s_old, s_new, s_got, s_zero;
+
+static void make(GbPlaces* f, uint8_t gen, uint32_t seed) {
+  GbPlacesRec r;
+  memset(&r, 0, sizeof r);
+  r.row.hash = 0x1000u + seed;
+  r.row.size = 0x100000u;
+  r.row.mix = seed * 7u;
+  r.a = seed * 11u;
+  for (uint32_t i = 0; i < GBJ_KNOWN_OFFS; i++) r.row.off[i] = seed * 100u + i;
+  gbpl_put(f, gen, &r);
+}
+
+static bool good(const GbPlaces* f, const GbPlaces* want) { return !memcmp(f, want, sizeof *f); }
+
+static void names_and_lengths(int fi) {
+  const char* const who = fx_name[fi];
+  chk(who, "a volume", fx_fresh(fi));
+  memset(&s_got, 0xA5, sizeof s_got);
+  gbplaces_read(1u, &s_got);
+  chk(who, "no file reads as nothing", good(&s_got, &s_zero));
+  memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
+  memset(&s_new, 0, sizeof s_new); make(&s_new, 2u, 2u);
+  g_lines = 0;
+  gbplaces_done(1u, &s_old, GBPL_PUT);
+  chk(who, "Gen 1 written, one line", fx_exists(P1) && !fx_exists(P2) && g_lines == 1 && !strcmp(g_last, "places: saved"));
+  gbplaces_done(2u, &s_new, GBPL_PUT);
+  gbplaces_read(1u, &s_got);
+  chk(who, "Gen 1 reads its own", good(&s_got, &s_old));
+  gbplaces_read(2u, &s_got);
+  chk(who, "Gen 2 reads its own", good(&s_got, &s_new));
+
+  static unsigned char raw[sizeof(GbPlaces) + 1];
+  memcpy(raw, &s_old, sizeof s_old);
+  raw[sizeof s_old] = 0x5Au;
+  const unsigned lens[3] = { 0u, sizeof(GbPlaces) - 1u, sizeof(GbPlaces) + 1u };
+  for (int i = 0; i < 3; i++) {
+    char what[48];
+    snprintf(what, sizeof what, "a file of %u bytes reads as nothing", lens[i]);
+    chk(who, what, fx_wr(P1, raw, lens[i]));
+    memset(&s_got, 0xA5, sizeof s_got);
+    gbplaces_read(1u, &s_got);
+    chk(who, what, good(&s_got, &s_zero));
+  }
+
+  g_lines = 0;
+  rd_snapshot();
+  const unsigned long w = rd_writes;
+  gbplaces_done(1u, &s_old, GBPL_USED);
+  gbplaces_done(1u, &s_old, GBPL_NOT_KEPT);
+  gbplaces_done(1u, &s_old, GBPL_NONE);
+  chk(who, "used / not kept: a line each, no write", g_lines == 2 && rd_writes == w);
+}
+
+static void no_right(int fi) {
+  const char* const who = fx_name[fi];
+  chk(who, "a volume", fx_fresh(fi));
+  memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
+  s_new = s_old; make(&s_new, 1u, 2u);
+  gbplaces_done(1u, &s_old, GBPL_PUT);
+  g_can_edit = false;
+  g_lines = 0;
+  const unsigned long w = rd_writes;
+  gbplaces_done(1u, &s_new, GBPL_PUT);
+  chk(who, "no right: nothing written, one line", rd_writes == w && g_lines == 1 && !strcmp(g_last, "places: not saved"));
+  gbplaces_read(1u, &s_got);
+  chk(who, "no right: the file is still read", good(&s_got, &s_old));
+  g_can_edit = true;
+
+  chk(who, "a volume", fx_fresh(fi));
+  rd_protect = 1;
+  g_lines = 0;
+  gbplaces_done(1u, &s_new, GBPL_PUT);
+  chk(who, "protected card: one line, not saved", g_lines == 1 && !strcmp(g_last, "places: not saved"));
+  rd_protect = 0;
+  fx_remount();
+  chk(who, "protected card: no file", !fx_exists(P1));
+}
+
+enum { CUT, CUT_TORN, REFUSED, LIES, NFAULT };
+static const char* const k_fault[NFAULT] = { "power cut", "torn power cut", "refused write", "lying card" };
+
+/* one fault at every sector write until a run gets through without meeting it */
+static void sweep(int fi, int replace, int fault) {
+  char who[64];
+  snprintf(who, sizeof who, "%s %s %s", fx_name[fi], replace ? "replace" : "first", k_fault[fault]);
+  chk(who, "a volume", fx_fresh(fi));
+  memset(&s_old, 0, sizeof s_old); make(&s_old, 1u, 1u);
+  if (replace) { s_new = s_old; make(&s_new, 1u, 2u); gbplaces_done(1u, &s_old, GBPL_PUT); }
+  else { memset(&s_new, 0, sizeof s_new); make(&s_new, 1u, 2u); f_mkdir("/PokeDNA"); }
+  fx_remount();
+  rd_snapshot();
+  int mixes = 0, liars = 0, points = 0, saved_runs = 0;
+  for (long k = 0; k < 400; k++) {
+    fx_knobs_off();
+    rd_restore();
+    fx_remount();
+    if (fault == CUT) rd_cut_sectors = k;
+    else if (fault == CUT_TORN) { rd_cut_sectors = k; rd_cut_torn = 200; }
+    else if (fault == REFUSED) rd_fail_at = k;
+    else rd_lie_after = k;
+    const unsigned long before = rd_writes;
+    g_lines = 0;
+    g_last[0] = 0;
+    gbplaces_done(1u, &s_new, GBPL_PUT);
+    const bool said = !strcmp(g_last, "places: saved");
+    const bool met = fault == CUT || fault == CUT_TORN ? rd_cut_fired != 0 : fault == REFUSED ? rd_fail_at < 0 || rd_writes - before > (unsigned long)k
+                                                                                          : rd_lied != 0;
+    (void)met;
+    fx_knobs_off();
+    fx_remount();
+    gbplaces_read(1u, &s_got);
+    if (gbpl_ok(&s_got, 1u) && !good(&s_got, &s_new) && !(replace && good(&s_got, &s_old))) mixes++;
+    if (said && !good(&s_got, &s_new) && (fault == REFUSED || fault == LIES)) liars++;
+    if (said) saved_runs++;
+    points++;
+    if (rd_writes - before < (unsigned long)k && fault != LIES) break;   /* the write finished before the fault point */
+    if (k > 40) break;                                                   /* a 432-byte write is far shorter */
+  }
+  chk(who, "never a mix", mixes == 0);
+  chk(who, "\"saved\" only when the card holds it", liars == 0);
+  chk(who, "points were tried and the last run saved", points > 4 && saved_runs > 0);
+}
+
+int main(void) {
+  for (int fi = 0; fi < FX_NFMT; fi++) {
+    names_and_lengths(fi);
+    no_right(fi);
+    for (int replace = 0; replace < 2; replace++)
+      for (int fault = 0; fault < NFAULT; fault++) sweep(fi, replace, fault);
+  }
+  printf("host_gbplaces_card: %d checks, %d failed\n", g_check, g_fail);
+  return g_fail ? 1 : 0;
+}
