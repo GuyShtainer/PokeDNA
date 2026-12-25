@@ -21,6 +21,9 @@
  *
  * PokeDNA ships NO Nintendo map data -- every table here is a plain read of
  * the user's own ROM file, located structurally, never a hard-coded address.
+ * (B569: for four known ROMs rom_gbjoin.c also carries where the anchoring code
+ * sits, a checked hint with the scan as fallback; no save write rests on it
+ * unless the whole file's sum matched.)
  * Three tables, each found by anchoring on the CODE that consumes it:
  *
  *   MapGroupPointers  GetAnyMapPointer's own opcode shape gives the table's

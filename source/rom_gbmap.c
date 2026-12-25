@@ -295,7 +295,8 @@ bool rgm1_tile2bpp(const RomGbMap1* g, const GbMap1Tileset* ts, uint8_t tile_id,
 /* ======================================================================
  * P472-X2 readers. Every table is located by the SHAPE of the code that
  * consumes it (wildcarded opcode patterns, never an address), exactly one
- * hit required, same posture as rgm1_open().
+ * hit required, same posture as rgm1_open(). (rom_gbjoin.c's known opens run
+ * these matchers on built-in places first: a checked hint, B569.)
  * ==================================================================== */
 #define WC (-1)   /* wildcard byte in a pattern */
 
