@@ -114,7 +114,9 @@ static bool __attribute__((noinline)) visit_key(GbVisitKey* k, bool fused, GbRea
 /* A row's result may reach a save, so the whole file is held against it (rom_gbjoin.h says what each total is). The sum
  * alone misses edits that cancel out; the ordered total catches them; tables are always read from the ROM in hand. For the
  * sum, words are added as two 16-bit lanes and folded every SUM_WORDS, before a lane can overflow (128 words * 2 * 255 =
- * 65,280). `len` >= 2048 (the opens have checked). The words are read as they lie: little-endian hosts and the GBA. */
+ * 65,280). `len` >= 2048 (the opens have checked). The words are read as they lie: little-endian hosts and the GBA.
+ * Known limit: a changed file with an unchanged header is read once here and once more by the search that follows.
+ * Accepted; to be timed on a cartridge. */
 #define SUM_WORDS 128u
 typedef uint32_t __attribute__((may_alias)) SumWord;
 
