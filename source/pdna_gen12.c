@@ -6894,6 +6894,8 @@ static void gb_bank_visit(Gb12Mount* m, bool from_hop) {
 /* A refused cache write re-mounts the card (sf_cache_write), which kills the read-only session's save FIL, open all
  * session: revive it. Only a session mounted over that FIL (not an image, not a fused ROM) has one; g_ro_path set
  * means it is still open. */
+/* Not reachable while xfer_direct_allowed() (xfer_gate.c) is false: nav_avail() then blocks NV_GB, the only way into the
+ * read-only session. Here so that opening that gate does not bring the fault back. */
 void pdna_gen12_ro_revive(void) {
   if (g_ro_path && !g_ed && g_m && g_m->rd == gb_read) (void)sf_fil_revive(g_m->ctx, g_ro_path);
 }
