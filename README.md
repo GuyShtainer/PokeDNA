@@ -53,7 +53,7 @@ cartridge.** Three separate lists, so nothing is claimed twice:
 - the new way of saving, which keeps two whole copies: every save writes and checks a second copy
   first, and a save cut short is repaired when PokeDNA opens it. Run in mGBA with a virtual SD card;
   power cuts are tested on the computer, at every write; how a real card behaves is not tested;
-- the host test suite (`tests/`, 429 passing harnesses) running the pure-C cores on the PC against
+- the host test suite (`tests/`, 443 passing harnesses) running the pure-C cores on the PC against
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
   game accepts them (181 cases).
