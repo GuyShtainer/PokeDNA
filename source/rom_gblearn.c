@@ -400,7 +400,7 @@ int rom_gblearn_open_at(RomGbLearn* rl, uint8_t gen, GbReadFn read, void* ctx, u
 
 /* Two 512-byte windows of the file, the older one refilled on a miss. The search and the check of a place ask for one or
  * two bytes at a time and jump between the pointer table and the data; each such read was a seek and a card read of its
- * own (a modified Gold: 34,900 reads and 608 s in the emulator for one search; about 4,800 window fills now). */
+ * own (a modified Gold: 34,930 reads for one search; 4,743 window fills now). */
 #define GBL_WIN 512u
 typedef struct {
   GbReadFn read;

@@ -1685,6 +1685,7 @@ def verify_gated_predecessors(gated_decls, edges, funcs):
 # stack_edges.txt must be listed here, or verify_field_declarations() fails loudly
 # instead of trusting an unverifiable offset.
 STRUCT_HEADERS = {
+    "GblWin": "rom_gblearn.c",     # B571: file-local, the level-up search's two read windows
     "BoxSource": "pdna_box.h",
     # BACKLOG #150 S150-4 step 3/5: BoxXferOps's first two real (non-NULL) dispatch
     # sites (lift_up/release_up) -- same header as BoxSource above (pdna_box.h

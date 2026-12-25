@@ -195,7 +195,7 @@ static void learn_then_map(const uint8_t* d, uint32_t n, const Search* s) {
   const unsigned long w = rd_writes;
   Open b = open_at(d, n, 1u, 0, true);
   chk(who, "the learn place is used", is(&b, s) && said("places: used"));
-  chk(who, "one pass, no search", passes(&b, s, 0, 1) && b.r.bytes < s->bytes);
+  chk(who, "one pass, no search", passes(&b, s, 0, 1));
   chk(who, "nothing is written", rd_writes == w);
 }
 

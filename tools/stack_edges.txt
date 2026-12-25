@@ -796,9 +796,13 @@ pdna_origin_art_portrait_by_dex_gen argsites=1 -> gb_art_pic_cb gb_art_have_cb g
 # rom_gblearn_open 2, walk_entry 3, gbl_verify 1).
 gen1_open_ranged argsites=7 -> img_read gb_read fused_gb_slice_read gb_img_read
 gen1_open_ranged.part.0 argsites=7 -> img_read gb_read fused_gb_slice_read gb_img_read
-rom_gblearn_open argsites=2 -> fused_gb_slice_read gb_read
-walk_entry argsites=3 -> fused_gb_slice_read gb_read
-gbl_verify argsites=1 -> fused_gb_slice_read gb_read
+# B571: the search and the check of a place read through rom_gblearn_open_buf's two windows: gbl_win_read is their only
+# reader in the ROM, and its own reader (GblWin.read @0) is the card's or the fused one.
+rom_gblearn_open argsites=2 -> gbl_win_read
+rom_gblearn_open.part.0 argsites=2 -> gbl_win_read
+GblWin.read @0 in gbl_win_read -> fused_gb_slice_read gb_read
+walk_entry argsites=3 -> fused_gb_slice_read gb_read gbl_win_read
+gbl_verify argsites=1 -> gbl_win_read
 
 # rom_gbsprite.c/rom_gbicon.c/rom_gbui.c/rom_gbbase.c's own RomGbSprite.read /
 # RomGbIcon.read / RomGbUi.read / GbReadFn `read` parameter, all the same shape as
