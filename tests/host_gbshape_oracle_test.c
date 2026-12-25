@@ -5,7 +5,7 @@
  *   - the same after each anchor hit is (a) broken, (b) also copied elsewhere, (c) moved to the last bytes of the ROM.
  * Skips a ROM that is not there.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -I source -I tests tests/host_gbshape_oracle_test.c tests/frozen_b568/old_gbui.c tests/frozen_b568/old_gbmap.c tests/frozen_b568/old_gbmap2.c tests/frozen_b568/old_gbtown.c source/rom_gbui.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gbjoin.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgboracle && /tmp/hgboracle */
+ *   cc -std=c11 -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -I source -I tests tests/host_gbshape_oracle_test.c tests/frozen_b568/old_gbui.c tests/frozen_b568/old_gbmap.c tests/frozen_b568/old_gbmap2.c tests/frozen_b568/old_gbtown.c source/rom_gbui.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gbjoin.c source/rom_gbplaces.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgboracle && /tmp/hgboracle */
 #include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
@@ -122,7 +122,7 @@ static void cmp_joined(Rom* r, uint32_t sl, const char* tag) {
   bool oxa = oa && old_rgm1x_open(&xa, &a, sc, sl);
   bool ota = old_rgt_open(&ta, rd, r, r->n, 1, sc, sl);
   memset(&b, 0x5A, sizeof b); memset(&xb, 0x5A, sizeof xb); memset(&tb, 0x5A, sizeof tb);
-  bool ob = gbj1_open(&b, &xb, &tb, rd, r, r->n, sc, sl);
+  bool ob = gbj1_open(&b, &xb, &tb, rd, r, r->n, sc, sl, NULL);
   SAME(M_JOIN1, "joined map1", a, oa, b, ob);
   CHECK(oxa == (xb.ok != 0) && memcmp(&xa, &xb, sizeof xa) == 0, "%s: joined map1x differs (old %d)", tag, (int)oxa);
   CHECK(ota == (tb.gen != 0) && memcmp(&ta, &tb, sizeof ta) == 0, "%s: joined town 1 differs (old %d)", tag, (int)ota);
@@ -132,7 +132,7 @@ static void cmp_joined(Rom* r, uint32_t sl, const char* tag) {
   bool oka = old_rgm2_colour_open(&ka, rd, r, r->n, sc, sl);
   ota = old_rgt_open(&ta, rd, r, r->n, 2, sc, sl);
   memset(&d, 0x5A, sizeof d); memset(&kb, 0x5A, sizeof kb); memset(&tb, 0x5A, sizeof tb);
-  ob = gbj2_open(&d, &kb, &tb, rd, r, r->n, sc, sl);
+  ob = gbj2_open(&d, &kb, &tb, rd, r, r->n, sc, sl, NULL);
   SAME(M_JOIN2, "joined map2", c, oa, d, ob);
   CHECK(oka == (kb.ok != 0) && memcmp(&ka, &kb, sizeof ka) == 0, "%s: joined colour differs (old %d)", tag, (int)oka);
   CHECK(ota == (tb.gen != 0) && memcmp(&ta, &tb, sizeof ta) == 0, "%s: joined town 2 differs (old %d)", tag, (int)ota);

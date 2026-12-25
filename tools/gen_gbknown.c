@@ -9,7 +9,7 @@
  *
  * Run from the repository root (ROM_DIR holds Red.gb Yellow.gb Gold.gbc Crystal.gbc; they are only read):
  *
- *   cc -std=c11 -Wall -Wextra -I source tools/gen_gbknown.c source/rom_gbui.c source/gb_shapescan.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gbjoin.c source/rom_gblearn.c source/gb_edit.c source/data_tables.c source/gb_session.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c -o /tmp/gen_gbknown
+ *   cc -std=c11 -Wall -Wextra -I source tools/gen_gbknown.c source/rom_gbui.c source/gb_shapescan.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gbjoin.c source/rom_gbplaces.c source/rom_gblearn.c source/gb_edit.c source/data_tables.c source/gb_session.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c -o /tmp/gen_gbknown
  *   /tmp/gen_gbknown ROM_DIR > source/rom_gbui_known.h
  *   /tmp/gen_gbknown --join ROM_DIR > source/rom_gbjoin_known.h
  *   /tmp/gen_gbknown --learn ROM_DIR > source/rom_gblearn_known.h
@@ -69,30 +69,6 @@ static int join_scan(FILE* f, uint32_t size, int gen, Scanned* sc) {
   return gb_shapescan(file_read, f, size, s_scratch, sizeof s_scratch, j, sc->n);
 }
 
-/* Gold/Crystal: reduce the weak colour pair (jobs env1 / env2) and the group-table bank anchor to what the decides pick
- * (rgm2c_decide: env2 within 60 bytes of env1, exactly one pair; rgm2_decide: the bank anchor that calls anchor 1). */
-static int join_pick(FILE* f, Scanned* sc) {
-  GbShapeJob* const e1 = &sc->job[RGT_JOBS + 1u];
-  GbShapeJob* const e2 = &sc->job[RGT_JOBS + 2u];
-  GbShapeJob* const a1 = &sc->job[RGT_JOBS + RGM2C_JOBS];
-  GbShapeJob* const a2 = &sc->job[RGT_JOBS + RGM2C_JOBS + 1u];
-  uint32_t pa = 0, pb = 0, pairs = 0, good = 0, kept = 0;
-  if (e1->n > e1->cap || e2->n > e2->cap || a2->n > a2->cap || a1->n != 1u) return 0;
-  for (uint32_t i = 0; i < e1->n; i++)
-    for (uint32_t k = 0; k < e2->n; k++)
-      if (e2->off[k] >= e1->off[i] && e2->off[k] - e1->off[i] <= 60u) { pa = e1->off[i]; pb = e2->off[k]; pairs++; }
-  for (uint32_t i = 0; i < a2->n; i++) {
-    uint8_t w[9];
-    if (!file_read(f, a2->off[i], w, sizeof w)) return 0;
-    if (((uint32_t)w[7] | ((uint32_t)w[8] << 8)) == a1->off[0]) { good = a2->off[i]; kept++; }
-  }
-  if (pairs != 1u || kept != 1u) return 0;
-  e1->off[0] = pa; e1->n = 1u;
-  e2->off[0] = pb; e2->n = 1u;
-  a2->off[0] = good; a2->n = 1u;
-  return 1;
-}
-
 static int join_row(const char* dir, const char* name, int gen, GbjKnownRow* row) {
   char path[1024];
   if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) return 0;
@@ -102,7 +78,7 @@ static int join_row(const char* dir, const char* name, int gen, GbjKnownRow* row
   static Scanned sc;
   uint8_t h[0x50];
   memset(row, 0, sizeof *row);
-  int ok = size >= 0x150 && join_scan(f, (uint32_t)size, gen, &sc) && (gen == 1 || join_pick(f, &sc)) &&
+  int ok = size >= 0x150 && join_scan(f, (uint32_t)size, gen, &sc) && (gen == 1 || gbj2_pick(sc.job, file_read, f)) &&
            file_read(f, 0x100, h, sizeof h);
   uint32_t at = 0;
   for (uint32_t j = 0; ok && j < sc.n; j++) {
@@ -111,7 +87,9 @@ static int join_row(const char* dir, const char* name, int gen, GbjKnownRow* row
     for (uint32_t i = 0; i < sc.job[j].n; i++) row->off[at++] = sc.job[j].off[i];
   }
   GbReadGuard q = { file_read, f, 0 };
-  ok = ok && gbj_file_sum_ok(&q, (uint32_t)size, s_scratch, sizeof s_scratch, &row->mix);
+  GbjFileSum s;
+  ok = ok && gbj_file_sum_ok(&q, (uint32_t)size, s_scratch, sizeof s_scratch, &s);
+  if (ok) row->mix = s.b;
   fclose(f);
   if (!ok) { fprintf(stderr, "gen_gbknown: no join row for %s\n", path); return 0; }
   uint32_t x = 0x811C9DC5u;   /* FNV-1a, rom_gbjoin.c's visit key */
@@ -169,7 +147,9 @@ static int learn_row(const char* dir, const char* name, int gen, RomGbLearnKnown
   int ok = size >= 0x150 && rom_gblearn_open(&rl, (uint8_t)gen, file_read, f, (uint32_t)size) &&
            file_read(f, 0x100, h, sizeof h);
   GbReadGuard q = { file_read, f, 0 };
-  ok = ok && gbj_file_sum_ok(&q, (uint32_t)size, s_scratch, sizeof s_scratch, &row->mix);
+  GbjFileSum s;
+  ok = ok && gbj_file_sum_ok(&q, (uint32_t)size, s_scratch, sizeof s_scratch, &s);
+  if (ok) row->mix = s.b;
   fclose(f);
   if (!ok) { fprintf(stderr, "gen_gbknown: no learn row for %s\n", path); return 0; }
   uint32_t x = 0x811C9DC5u;   /* FNV-1a, RomGbSprite's id_hash */

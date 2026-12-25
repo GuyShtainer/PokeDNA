@@ -15,9 +15,9 @@ int __attribute__((noinline)) rom_gblearn_open_known(RomGbLearn* rl, uint8_t gen
     const RomGbLearnKnownRow* row = &rom_gblearn_known[i];
     if (row->hash != id_hash || row->size != size) continue;
     GbReadGuard q = { read, ctx, 0 };
-    uint32_t mix;
+    GbjFileSum s;
     if (rom_gblearn_open_at(rl, gen, read, ctx, size, row->off, row->bank) &&
-        gbj_file_sum_ok(&q, size, scratch, scratch_len, &mix) && mix == row->mix)
+        gbj_file_sum_ok(&q, size, scratch, scratch_len, &s) && s.b == row->mix)
       return 1;
     memset(rl, 0, sizeof *rl);
     return 0;

@@ -11,10 +11,48 @@
  * are optional and say so themselves (x->ok / c->ok / t->gen), and a missing one never refuses g. A failed read refuses
  * everything: false, and all three left unlocated. scratch / scratch_len as the separate opens want them (>= 2048).
  */
+/* The places of one ROM: the built-in rows (B569), a scan's result, a record of the saved file (B571). */
+#define GBJ_KNOWN_OFFS 16u
+typedef struct {
+  uint32_t hash, size;             /* the visit key's header hash (0x100..0x14F) and the file's size */
+  uint32_t mix;                    /* the file's order-dependent total, as gbj_file_sum_ok makes it */
+  uint8_t  n[GB_SHAPE_JOBS];       /* hits kept per job, in the joined scan's job order */
+  uint32_t off[GBJ_KNOWN_OFFS];    /* the hits, job after job */
+} GbjKnownRow;
+
+/* `made` (may be NULL; it must lie outside `scratch`) receives the places the scan found as a row: n and off only, of
+ * Gen 2's weak patterns only the picked hits (gbj2_pick). All zero when the open fails, when the hits do not fit a row or
+ * when Gen 2's pick finds no single one. */
 bool gbj1_open(RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
-               uint8_t* scratch, uint32_t scratch_len);
+               uint8_t* scratch, uint32_t scratch_len, GbjKnownRow* made);
 bool gbj2_open(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
-               uint8_t* scratch, uint32_t scratch_len);
+               uint8_t* scratch, uint32_t scratch_len, GbjKnownRow* made);
+
+/* Gold/Crystal: reduce the weak colour pair (jobs env1 / env2) and the group-table bank anchor of a filled Gen-2 job table
+ * to what the decides pick. False when that is not exactly one of each, or a read fails. */
+bool gbj2_pick(GbShapeJob* jobs, GbReadFn read, void* ctx);
+
+/* What one pass over the whole file gives. */
+typedef struct {
+  uint32_t a, b;          /* the running word total, and the order-dependent total (a row's `mix`) */
+  bool done, sum_ok;      /* the whole file was read; the header's 16-bit sum holds */
+} GbjFileSum;
+
+/* Reads the whole file in chunks and fills *out: done, the two totals over the file's little-endian 32-bit words (the last
+ * one zero-padded; a += word, b = rotl32(b, 5) + a, both modulo 2^32) and sum_ok, whether the sum of every byte but 0x14E
+ * and 0x14F equals their big-endian word (16 bits). Returns done && sum_ok. A failed read, or a buffer with not even one
+ * aligned 512-byte chunk, leaves *out all zero. size > 0x14F, scratch_len >= 2048. Reads through the guard q (a direct
+ * call, so the stack walk needs nothing declared here). The one definition of the totals: the app and tools/gen_gbknown.c
+ * call it. */
+bool gbj_file_sum_ok(GbReadGuard* q, uint32_t size, uint8_t* scratch, uint32_t scratch_len, GbjFileSum* out);
+
+/* A row's places through every matcher and decide of the ROM in hand, with every table the screens use. NOT the whole-file
+ * check: a caller that lets the result reach a save holds the file against the row first. Any miss or failed read: false,
+ * all three zero. */
+bool gbj1_open_row(RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, const GbjKnownRow* row, GbReadFn read, void* ctx,
+                   uint32_t size, uint8_t* scratch, uint32_t scratch_len);
+bool gbj2_open_row(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, const GbjKnownRow* row, GbReadFn read, void* ctx,
+                   uint32_t size, uint8_t* scratch, uint32_t scratch_len);
 
 /*
  * The built-in places (B569): where the scanner found its patterns in four known ROMs (rom_gbjoin_known.h). A row is used
@@ -24,21 +62,6 @@ bool gbj2_open(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, vo
  * is there to catch them (32 bits, not a proof). Tables are always read from the ROM in hand. Any miss or failed read: false, all three zero, and the
  * caller scans. It never refuses a ROM.
  */
-#define GBJ_KNOWN_OFFS 16u
-typedef struct {
-  uint32_t hash, size;             /* the visit key's header hash (0x100..0x14F) and the file's size */
-  uint32_t mix;                    /* the file's order-dependent total, as gbj_file_sum_ok makes it */
-  uint8_t  n[GB_SHAPE_JOBS];       /* hits kept per job, in the joined scan's job order */
-  uint32_t off[GBJ_KNOWN_OFFS];    /* the hits, job after job */
-} GbjKnownRow;
-
-/* Reads the whole file in chunks and makes both totals. Returns true when the sum of every byte but 0x14E and 0x14F equals
- * their big-endian word (16 bits); *mix receives the order-dependent total over the file's little-endian 32-bit words, the
- * last one zero-padded (a += word; b = rotl32(b, 5) + a; mix is b, modulo 2^32). False on a failed read, *mix then 0. size > 0x14F,
- * scratch_len >= 2048 (false, too, when not even one 512-byte chunk fits). Reads through the guard q (a direct call, so the stack walk needs nothing declared here). The one
- * definition of both totals: the app and tools/gen_gbknown.c call it. */
-bool gbj_file_sum_ok(GbReadGuard* q, uint32_t size, uint8_t* scratch, uint32_t scratch_len, uint32_t* mix);
-
 bool gbj1_open_known(RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
                      uint8_t* scratch, uint32_t scratch_len);
 bool gbj2_open_known(RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, void* ctx, uint32_t size,
@@ -57,12 +80,33 @@ typedef struct { GbVisitKey key; RomGbMap2 g; RomGbMap2Colour c; RomGbTown t; } 
 
 /* gbj1_open / gbj2_open through the cache. g is required; x, c and t may be NULL when the caller has no use for them
  * (they are still located and kept). A fill tries the built-in places first, then scans. The scratch is used only for a
- * fill. False = refused: the
- * outputs are unlocated and nothing is kept. */
+ * fill. False = refused: the outputs are unlocated and nothing is kept. */
 bool gbj1_visit_open(Gbj1Visit* v, bool fused, RomGbMap1* g, RomGbMap1X* x, RomGbTown* t, GbReadFn read, void* ctx,
                      uint32_t size, uint8_t* scratch, uint32_t scratch_len);
 bool gbj2_visit_open(Gbj2Visit* v, bool fused, RomGbMap2* g, RomGbMap2Colour* c, RomGbTown* t, GbReadFn read, void* ctx,
                      uint32_t size, uint8_t* scratch, uint32_t scratch_len);
+
+/*
+ * The visit fill with the saved file of found places (B571, rom_gbplaces.h): call it before the visit open of a fresh visit;
+ * it fills `v` and the visit open then finds it. In order: the built-in row; a saved record of this header hash and size
+ * (matchers, decides, both totals; the header's sum is not asked); the scan. After a scan, when may_keep: the found places
+ * are opened again as a row, and only when that gives the scan's result byte for byte is the file read for its totals and a
+ * record put into `file`. The whole file is read at most once per fill. `proof` (GBJ_PROOF_BYTES, 4-aligned) and `file`
+ * lie outside `scratch`; a `file` that is not ok for this generation holds no record. *how says what happened; only
+ * GBPL_PUT changed `file`. False when the maps are not located: `v` is then empty and the caller does not open again.
+ */
+typedef struct GbPlaces GbPlaces;
+typedef enum {
+  GBPL_NONE,       /* nothing to say: built-in row, the visit already filled, or refused */
+  GBPL_USED,       /* a saved record */
+  GBPL_PUT,        /* scanned, proven, and put into `file` */
+  GBPL_NOT_KEPT    /* scanned and not remembered */
+} GbplHow;
+#define GBJ_PROOF_BYTES 512u
+bool gbj1_visit_fill(Gbj1Visit* v, bool fused, GbReadFn read, void* ctx, uint32_t size, uint8_t* scratch,
+                     uint32_t scratch_len, GbPlaces* file, void* proof, bool may_keep, GbplHow* how);
+bool gbj2_visit_fill(Gbj2Visit* v, bool fused, GbReadFn read, void* ctx, uint32_t size, uint8_t* scratch,
+                     uint32_t scratch_len, GbPlaces* file, void* proof, bool may_keep, GbplHow* how);
 
 /* The scratch a map screen lends a scan when that much is free: chunks of 4,096, a quarter of the reads of 2,048. */
 #define GBJ_LEND_BYTES 8192u

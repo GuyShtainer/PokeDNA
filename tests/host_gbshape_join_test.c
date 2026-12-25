@@ -5,7 +5,7 @@
  *   - the visit cache (gbj1_visit_open / gbj2_visit_open): a second open of the same ROM reads only its header; another
  *     header, size or source (fused or card) scans again; a failed open is not kept; no reader is kept.
  * RUN_HOST_TESTS: no argv
- *   cc -std=c11 -O2 -Wall -Wextra -I source -I tests tests/host_gbshape_join_test.c source/rom_gbjoin.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgbjoin && /tmp/hgbjoin */
+ *   cc -std=c11 -O2 -Wall -Wextra -I source -I tests tests/host_gbshape_join_test.c source/rom_gbjoin.c source/rom_gbplaces.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/gb_shapescan.c source/gb_sprite_codec.c -o /tmp/hgbjoin && /tmp/hgbjoin */
 #include "pdna_paths.h"
 #include <stdio.h>
 #include <stdint.h>
@@ -68,9 +68,9 @@ static bool c_col(void) { return !c2.ok && !c2.env_ptrs_off; }
 static bool o_t1(Rom* r) { return rgt_open(&tn, rd, r, r->n, 1, g_sc, SCRATCH); }
 static bool o_t2(Rom* r) { return rgt_open(&tn, rd, r, r->n, 2, g_sc, SCRATCH); }
 static bool c_t(void) { return !tn.gen && !tn.bank_base && !tn.ext_off && !tn.lm_off; }
-static bool o_j1(Rom* r) { return gbj1_open(&g1, &x1, &tn, rd, r, r->n, g_sc, SCRATCH); }
+static bool o_j1(Rom* r) { return gbj1_open(&g1, &x1, &tn, rd, r, r->n, g_sc, SCRATCH, NULL); }
 static bool c_j1(void) { return c_map1() && c_map1x() && c_t(); }
-static bool o_j2(Rom* r) { return gbj2_open(&g2, &c2, &tn, rd, r, r->n, g_sc, SCRATCH); }
+static bool o_j2(Rom* r) { return gbj2_open(&g2, &c2, &tn, rd, r, r->n, g_sc, SCRATCH, NULL); }
 static bool c_j2(void) { return c_map2() && c_col() && c_t(); }
 
 typedef struct { const char* name; int gen; Open open; Clean clean; } Case;

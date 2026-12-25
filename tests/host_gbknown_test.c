@@ -2,7 +2,7 @@
  * maps (source/rom_gbjoin_known.h, gbj1_open_known / gbj2_open_known, through the visit opens), and the level-up table
  * (source/rom_gblearn_known.h, rom_gblearn_open_known).
  *
- *   cc -std=c11 -Wall -Wextra -I source tests/host_gbknown_test.c source/gb_shapescan.c source/rom_gbui.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gblearn.c source/rom_gblearn_known.c source/gb_edit.c source/data_tables.c source/gb_session.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c -o /tmp/hgbknown && /tmp/hgbknown
+ *   cc -std=c11 -Wall -Wextra -I source tests/host_gbknown_test.c source/gb_shapescan.c source/rom_gbplaces.c source/rom_gbui.c source/gb_sprite_codec.c source/rom_gbmap.c source/rom_gbmap2.c source/rom_gbtown.c source/rom_gblearn.c source/rom_gblearn_known.c source/gb_edit.c source/data_tables.c source/gb_session.c source/gen1_save.c source/gen1_write.c source/gen2_save.c source/gen2_write.c -o /tmp/hgbknown && /tmp/hgbknown
  *
  * 1) each stored row equals what a fresh scan of that ROM saves, byte for byte;
  * 2) rom_gbui_open_known gives the scan's result in every field, in at most 30 / 30 / 20 / 21 reads;
@@ -224,12 +224,12 @@ static void open_maps(int how, int gen, MRom* r, Maps* m) {
   r->reads = r->sum_reads = 0;
   if (gen == 1) {
     memset(&v1, 0, sizeof v1);
-    m->ok = how == 0 ? gbj1_open(&m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch)
+    m->ok = how == 0 ? gbj1_open(&m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch, NULL)
           : how == 1 ? gbj1_open_known(&m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch)
                      : gbj1_visit_open(&v1, false, &m->g, &m->x, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch);
   } else {
     memset(&v2, 0, sizeof v2);
-    m->ok = how == 0 ? gbj2_open(&m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch)
+    m->ok = how == 0 ? gbj2_open(&m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch, NULL)
           : how == 1 ? gbj2_open_known(&m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch)
                      : gbj2_visit_open(&v2, false, &m->g2, &m->c, &m->t, m_read, r, r->size, s_scratch, sizeof s_scratch);
   }
@@ -741,12 +741,12 @@ static void learn_refusals(int i, const uint8_t* rom, uint32_t size) {
 static void sum_needs_a_chunk(const uint8_t* rom, uint32_t size) {
   Rom r = { rom, size, 0, 0 };
   GbReadGuard q = { rom_read, &r, 0 };
-  uint32_t mix = 1u;
+  GbjFileSum s = { 1u, 1u, true, true };
   alarm(60);   /* without the refusal the loop never advances: the alarm makes that a failure, not a hang */
-  chk("sum", "512 bytes at skew 1 are refused", !gbj_file_sum_ok(&q, size, s_scratch + 1, 512u, &mix) && mix == 0u);
+  chk("sum", "512 bytes at skew 1 are refused", !gbj_file_sum_ok(&q, size, s_scratch + 1, 512u, &s) && s.a == 0u && s.b == 0u && !s.done);
   chk("sum", "nothing was read for them", r.reads == 0);
-  chk("sum", "513 bytes at skew 3 hold no chunk either", !gbj_file_sum_ok(&q, size, s_scratch + 1, 514u, &mix));
-  chk("sum", "515 bytes at skew 1 work", gbj_file_sum_ok(&q, size, s_scratch + 1, 515u, &mix) && mix == mix_of(rom, size));
+  chk("sum", "513 bytes at skew 3 hold no chunk either", !gbj_file_sum_ok(&q, size, s_scratch + 1, 514u, &s));
+  chk("sum", "515 bytes at skew 1 work", gbj_file_sum_ok(&q, size, s_scratch + 1, 515u, &s) && s.b == mix_of(rom, size));
   alarm(0);
 }
 
