@@ -11749,6 +11749,7 @@ static int aur_from_rc(int rc) {
   if (rc == JRN_E_CROSSED || rc == JRN_E_FLOOR) return AUR_FLOOR;
   if (rc == JRN_E_DIVERGED) return AUR_DIVERGED;
   if (rc == JRN_E_TORN) return AUR_PARTIAL;       /* z9: a chain's rollback failed -- the image holds PART of a step */
+  if (rc == JRNAPP_E_HALF) return AUR_HALF;       /* a card fault left a run of steps inside a move */
   if (rc == JRN_E_ARG || rc == JRN_E_STOPPED || rc == JRN_E_RDONLY) return AUR_OFF;
   return AUR_ERR;
 }
@@ -11844,6 +11845,12 @@ static void __attribute__((noinline)) app_journal_offer(uint32_t n, uint32_t ava
        * the card's bytes come back, then every decoded copy is re-derived from them: the reconcile that follows sees a
        * CLEAN image. A Game Boy session has its own discard (app_discard_staged re-reads g_save: wrong for GB). */
       if (pdna_gen12_resident()) gb_discard_staged(); else { app_discard_staged(); app_journal_rederive(); }
+      return;
+    }
+    if (k == JRNAPP_E_HALF) {                                 /* the card stopped answering inside a move: never "save to keep them" */
+      app_journal_rederive();
+      imgf_staged(&g_img);
+      msg_wait(PDNA_HALF_T, UI_WARN, PDNA_HALF_L1, PDNA_HALF_L2);
       return;
     }
     if (k > 0) {

@@ -289,6 +289,7 @@ int main(void) {
   /* p6-ui B504: the re-apply panels (app_journal_offer msg_wait) */
   PF(PDNA_REAPPLY_IO_L1, 28, 184);  PF(PDNA_REAPPLY_IO_L2, 28, 184);
   PF(PDNA_REAPPLY_NOFIT_L1, 28, 184);  PF(PDNA_REAPPLY_NOFIT_L2, 28, 184);
+  PF(PDNA_HALF_T, 28, 184);  PF(PDNA_HALF_L1, 28, 184);  PF(PDNA_HALF_L2, 28, 184);
   /* p6-ui B500: History no-rows lines (pdna_hist.c, x=8) */
   PF(PDNA_HIST_GAP_L1, 8, 232);  PF(PDNA_HIST_GAP_L2, 8, 232);
   /* pdna_pk.c msg(): line 2 must be drawn proportionally fitted (184 px). The same 28 chars in sys8 are 252 px (P8-AN D1). */

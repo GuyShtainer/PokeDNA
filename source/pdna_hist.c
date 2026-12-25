@@ -110,6 +110,8 @@ static void h_say(int rc, int moved, const char* stop) {
     msg_wait("NOT NOW", UI_WARN, "The box data is on loan to", "another screen. Leave and retry.");
   } else if (rc == AUR_PARTIAL) {
     msg_wait("PARTIAL STEP", UI_WARN, "A step was only partly applied:", "exit without saving it.");
+  } else if (rc == AUR_HALF) {
+    msg_wait(PDNA_HALF_T, UI_WARN, PDNA_HALF_L1, PDNA_HALF_L2);
   } else if (rc == AUR_NOTHING) {
     msg_wait("HISTORY", UI_OK, jrnapp_changed_outside() ? PDNA_UNDO_OUTSIDE : "Already there.", 0);
   } else {

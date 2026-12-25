@@ -91,6 +91,9 @@ bool jrnapp_owner_other(char name[25]);
  * against the image before it touches a byte) -- EXCEPT JRN_E_TORN (z9): a chained step failed part way AND
  * its rollback failed, so the image holds PART of a step; the epoch is crossed and the caller must re-derive
  * its copies and say so (never report it as a count). */
+/* Not a journal.h code: a run of steps (re-apply, History jump) stopped inside a move and could not be stepped back. The image holds half a swap or half an item
+ * move: the caller re-derives its copies and tells the user not to save. */
+#define JRNAPP_E_HALF (-64)
 int  jrnapp_reapply(void);
 /* #406: the offer never ends on a swap's OLDER half (the step named "Swap") whose newer half is not on the card -- applying drop 1 alone deletes the displaced mon from the
  * image. jrnapp_offer / jrnapp_reapply hold such a trailing run back; this returns how many (0 = none) so the load can say so when NOTHING is left to offer.

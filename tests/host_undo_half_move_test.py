@@ -40,6 +40,7 @@ def main():
             return 1
     box = Path(os.environ.get("PDNA_BOX_C", ROOT / "source" / "pdna_box.c")).read_text(errors="replace")
     gb = (ROOT / "source" / "pdna_gen12.c").read_text(errors="replace")
+    hist = Path(os.environ.get("PDNA_HIST_C", ROOT / "source" / "pdna_hist.c")).read_text(errors="replace")
     # The box's item cursor writes only through item_put with these names; a Game Boy save's Bank visit asks about the hand.
     pins = [(box, r'item_put\(src, recs, cur, 0, "Take item"\)', 1), (box, r'item_put\([^;]*old \? "Swap item" : "Give item"\)', 1),
             (box, r'item_put\(src, recs, home, [^;]*"Give item"\)', 1), (gb, r"while \(g_ed && !app_item_close_ok\(\)\)", 1),
@@ -49,9 +50,9 @@ def main():
         return 1
     with tempfile.TemporaryDirectory() as tmp:
         layout = (ROOT / "source" / "pdna_layout.h").read_text()
-        words = re.findall(r"(?m)^#define PDNA_(?:REAPPLY|JRN|UNDO|CARRY)_.*$", layout)   # the load dialog's and the chord's own words
+        words = re.findall(r"(?m)^#define PDNA_(?:REAPPLY|JRN|UNDO|CARRY|HIST|HALF)_.*$", layout)   # the load dialog's and the chord's own words
         words += re.findall(r"(?m)^enum \{ BCA_NONE.*$", box)
-        Path(tmp, "cut.inc").write_text("\n".join(words) + "\n" + "\n\n".join([cut(src, n) for n in FUNCTIONS] + [cut(box, n) for n in ("box_set_held", "item_put", "chord_refuse", "box_chord_action")]) + "\n")
+        Path(tmp, "cut.inc").write_text("\n".join(words) + "\n" + "\n\n".join([cut(src, n) for n in FUNCTIONS] + [cut(box, n) for n in ("box_set_held", "item_put", "chord_refuse", "box_chord_action")] + [cut(hist, "h_say")]) + "\n")
         exe = str(Path(tmp, "undo_half"))
         cmd = ["cc", "-std=gnu11", "-O1", "-g", "-w", "-DFF_USE_MKFS=1", "-Dsiprintf=sprintf", "-Dsniprintf=snprintf",
                "-Dvsniprintf=vsnprintf", "-Itests/hostfat", "-Itests", "-Ilib/fatfs", "-Isource", "-I" + tmp,

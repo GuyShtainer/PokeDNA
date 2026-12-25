@@ -719,6 +719,72 @@ static void refused(const char* what, int known, bool moved) {
   jrnapp_close(&g_rec);
 }
 
+/* ---- B574 re-check finding 1: a failed card read never leaves half a move staged. The History screen's jump (down and up) and the load's re-apply are run
+ * across a swap, across a Take + Give and across a longer chain (two moves and an edit), with a read fault at every k. One failed read: the image rests on a
+ * whole point, always. Reads that stay dead: every point that stays inside a move shows the HALF A MOVE notice, and no whole point shows it. */
+enum { HM_SWAP = 0, HM_ITEM, HM_CHAIN, HM_N };
+enum { HM_DOWN = 0, HM_UP, HM_LOAD };
+static Image whole[8];
+static int nwhole;
+static uint32_t hm_from, hm_to;
+static void reread(void);
+static void reopen(void);
+static void edit(void);
+static void take_a(void);
+static void give_b(void);
+static void sw_step(const char* name, int to, int v, int clr);
+static void save_now(void);
+#define SW_A (13 * 30 + 27)
+static void mark_whole(void) { snap(&whole[nwhole++]); }
+static void hm_build(int what_i, int known) {
+  item_seed(13, 0, known); nwhole = 0;
+  sw_step("Setup", SW_A, 3, -1); sw_step("Setup", SW_A + 1, 7, -1); edit(); save_now(); hm_from = jrnapp_cursor(); mark_whole();
+  if (what_i == HM_CHAIN) { edit(); mark_whole(); }
+  if (what_i != HM_ITEM) { sw_step("Swap", SW_A + 1, 3, SW_A); sw_step("Box move", SW_A, 7, -1); mark_whole(); }
+  if (what_i == HM_CHAIN) { edit(); mark_whole(); }
+  if (what_i != HM_SWAP) { take_a(); if (what_i == HM_CHAIN) edit(); give_b(); mark_whole(); }
+  if (what_i == HM_CHAIN) { edit(); mark_whole(); }
+  hm_to = jrnapp_cursor(); (void)jrnapp_flush();
+}
+static int hm_at(void) { for (int i = 0; i < nwhole; i++) if (same(&whole[i])) return i; return -1; }
+static void half_sweep(int what_i, int op, int dead, int known) {
+  static const char* const names[HM_N] = { "swap", "Take + Give", "a longer chain" };
+  static const char* const ops[3] = { "jump down", "jump up", "load re-apply" };
+  char what[96]; long k; int hit_n = 0, half_n = 0, bad_half = 0, unsaid = 0, false_said = 0, first = -1;
+  snprintf(what, sizeof what, "half move: %s over %s, %s", ops[op], names[what_i], dead ? "reads dead" : "one read");
+  for (k = 0; k < 1500; k++) {
+    char nm[25] = "", stop[25] = ""; int moved = 0, rc; uint32_t av = 0, n = 0;
+    hm_build(what_i, known);
+    if (op == HM_UP) { OK(app_history_jump(hm_from, nm, &moved) == AUR_DONE, "the jump down before"); reread(); }
+    if (op == HM_LOAD) { reopen(); n = jrnapp_offer(&av, stop); OK(n != 0, "nothing offered"); }
+    said = ""; box1[0] = box2[0] = 0; answer = 1;
+    const unsigned long f0 = rd_read_fails;
+    long* at = dead ? &rd_fail_reads_after : &rd_fail_read_at;
+    *at = k;
+    if (op == HM_LOAD) { app_journal_offer(n, av, stop); rc = -1; }
+    else rc = app_history_jump(op == HM_UP ? hm_to : hm_from, nm, &moved);
+    *at = -1; reread();
+    const bool hit = rd_read_fails != f0;
+    if (op != HM_LOAD) h_say(rc, moved, nm);
+    const bool told = !strcmp(said, "HALF A MOVE");
+    const bool half = hm_at() < 0;
+    if (hit) hit_n++;
+    if (half) { half_n++; if (first < 0) first = (int)k; if (!dead) bad_half++; else if (!told) unsaid++; }
+    else if (told) false_said++;
+    if (told) OK(!strcmp(box1, "Do NOT save: half a move.") && !strcmp(box2, "Close unsaved: card is kept."), "read %ld: the notice says '%s' / '%s'", k, box1, box2);
+    jrnapp_close(&g_rec);
+    if (!hit) break;
+  }
+  if (getenv("SHOW_HALF")) printf("HALF %s (%s): %d faults, %d rest half, %d of them unsaid, %d false notices, first k %d\n", what, known ? "known" : "new", hit_n, half_n, unsaid, false_said, first);
+  OK(!bad_half, "%d fault points rest inside a move (first k %d)", bad_half, first);
+  OK(!unsaid, "%d points stay half with no notice (first k %d)", unsaid, first);
+  OK(!false_said, "%d whole points say HALF A MOVE", false_said);
+  OK(k < 1500 && hit_n >= 3 && (!dead || half_n >= 1), "the sweep: %d faults, %d half", hit_n, half_n);
+}
+static void half_rows(int known) {
+  for (int w = 0; w < HM_N; w++) for (int op = 0; op < 3; op++) for (int dead = 0; dead < 2; dead++) half_sweep(w, op, dead, known);
+}
+
 /* B570: what the redo chord says, and what a load with much on the card costs. */
 static void chord_says(const char* what, int known, int ev, const char* want) {
   char toast[26] = ""; bool full = false; (void)box_chord_action(ev, toast, &full); reread();
@@ -757,7 +823,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); held_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); held_rows(known); half_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

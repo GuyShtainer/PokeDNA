@@ -782,7 +782,18 @@ uint32_t jrnapp_offer(uint32_t* avail, char stop[25]) {
  * JRN_E_TORN returned, not counted. Either way the image is PARTIAL: the next recorded step is a floor (img_rec_cross). */
 #define JA_CK 64u
 #define JA_CAP 4096u
-static int ja_redo_step(uint32_t child, int* retried, int per_step, int torn_is_ok, char nm[25]) {
+/* The half-move marks of one run of steps (a History jump, the load's re-apply): bit j = "resting after j steps of this run is inside a move". A swap: resting on
+ * "Swap" (a monster on nobody). An item: an open Take..Give span (the item on nobody), counted as the run goes, so an edit between the two is inside too. Kept as
+ * the run goes, because a card whose reads have died cannot be asked for a name afterwards. */
+static void ja_rest_mark(uint32_t j, uint32_t span, const char* name);
+static int ja_leave_half(int dir, int* n);
+/* ja_item_depth for a run that goes UP the history (oldest first). */
+static uint32_t ja_item_depth_up(uint32_t d, const char* name) {
+  if (strcmp(name, "Take item") == 0) return d + 1u;
+  if (strcmp(name, "Give item") == 0) return d ? d - 1u : 0u;
+  return (!d && strcmp(name, "Swap item") == 0) ? 1u : d;
+}
+static int ja_redo_step(uint32_t child, int* retried, int per_step, int torn_is_ok, char nm[25], uint32_t* span, uint32_t at) {
   JrnRec rec;
   int rc;
   if (per_step) *retried = 0;
@@ -795,12 +806,14 @@ static int ja_redo_step(uint32_t child, int* retried, int per_step, int torn_is_
     return JRN_E_TORN;
   }
   if (rc != JRN_OK && (rc != JRN_NOOP || !torn_is_ok)) ja_event(torn_is_ok ? "redo refused" : "re-apply stopped", rc);
+  if (rc == JRN_OK) { *span = ja_item_depth_up(*span, rec.name); ja_rest_mark(at, *span, rec.name); }
   return rc;
 }
 
 static int __attribute__((noinline)) ja_redo_walk(uint32_t target, uint32_t room, int per_step_full_retry, int torn_is_ok, int* moved, char nm[25]) {
   uint32_t ck[JA_CK], blk[JA_CK];
   uint32_t limit = torn_is_ok ? JA_CAP : 0xFFFFFFFFu;        /* the jump's old loop gave up after 4,096 steps (rc 0 -> JRN_E_NOTHING); the re-apply is bounded by its count */
+  uint32_t span = 0;
   int n = 0, retried = 0, rc;
   *moved = 0;
   for (;;) {                                                 /* one pass per iteration */
@@ -841,7 +854,7 @@ static int __attribute__((noinline)) ja_redo_walk(uint32_t target, uint32_t room
         t = w.parent;
       }
       for (i = (int)m - 1; i >= 0; i--) {                    /* the cursor-side seq first */
-        rc = ja_redo_step(blk[i], &retried, per_step_full_retry, torn_is_ok, nm);
+        rc = ja_redo_step(blk[i], &retried, per_step_full_retry, torn_is_ok, nm, &span, (uint32_t)n + 1u);
         if (rc == JRN_E_TORN && torn_is_ok) { n++; *moved = n; return rc; }
         if (rc != JRN_OK) return rc;
         n++;
@@ -867,6 +880,7 @@ int jrnapp_reapply(void) {
   rc = ja_redo_walk(0xFFFFFFFFu, av, 0, 0, &n, nm);          /* av steps, no target (the offer's own count is the stop); JRN_NOOP at `room` is the normal end */
   if (rc == JRN_E_TORN) return JRN_E_TORN;                   /* NOT a count: the caller re-derives its copies AND says the image is partial */
   if (rc == JRN_NOOP && (uint32_t)n == av) rc = 0;
+  if (rc < 0) { const int left = ja_leave_half(1, &n); if (left) return left; }   /* stopped inside a move: back out, or say so */
   if (cut && alone && (uint32_t)n == av) jrnapp_decline();    /* #406: the held-back half is thrown away (marked discarded): redo / the next load never offers a lone half. B570-D: with a transfer above, nothing is discarded (the dialog named only the held-back steps) */
   return (n == 0 && rc < 0) ? rc : n;
 }
@@ -992,6 +1006,26 @@ typedef struct { int32_t slot; uint8_t ok; uint8_t after[JA_MON_BYTES]; uint8_t 
 /* EWRAM_BSS: the record read once (<= 512 B) + the newer half's signature (~100 B). No stack, no IWRAM. */
 static uint8_t EWRAM_BSS s_rec[JRN_REC_MAX] __attribute__((aligned(4)));   /* aligned: the History tree reads JrnKid / u32 views of it (#304) */
 static JaSig   EWRAM_BSS s_sig;
+
+/* See the declarations above ja_redo_step. */
+_Static_assert(JA_CAP <= JRN_REC_MAX * 8u, "one half-move bit per step of a run");
+static void ja_rest_mark(uint32_t j, uint32_t span, const char* name) {
+  const uint8_t bit = (uint8_t)(1u << (j & 7u));
+  if (j >= JA_CAP) return;
+  if (span || strcmp(name, "Swap") == 0) s_rec[j >> 3] = (uint8_t)(s_rec[j >> 3] | bit);
+  else                                   s_rec[j >> 3] = (uint8_t)(s_rec[j >> 3] & ~bit);
+}
+/* A card fault stopped a run: while it rests inside a move, take back the run's own last step. *n = the steps that stay. 0 = whole now; JRNAPP_E_HALF = a step
+ * back failed, the image holds half a move; JRN_E_TORN = a step back was only partly applied. No card write between the steps (child=1 = an undo does not flush).
+ * Gen-3 only: a Game Boy session records no swap. A run longer than JA_CAP (the re-apply has no cap) counts as inside one, and steps back to a marked point. */
+static int __attribute__((noinline)) ja_leave_half(int dir, int* n) {
+  char nm[25];
+  for (; s_ai.slot >= 0 && *n > 0 && ((uint32_t)*n >= JA_CAP || (s_rec[*n >> 3] & (1u << (*n & 7)))); --*n) {
+    if (ja_step(-dir, dir > 0 ? 1u : 0u, nm) != JRN_OK) return JRNAPP_E_HALF;
+    if (strcmp(nm, "partial step") == 0) return JRN_E_TORN;
+  }
+  return 0;
+}
 
 static int ja_rec_load(const JrnSrc* src, const JrnRec* r) {
   if (!src || !r || r->len < JRN_REC_MIN || r->len > JRN_REC_MAX) return -1;
@@ -1580,6 +1614,7 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
      * be a redo: refuse. A damaged record between would otherwise send the jump the wrong way (B305: History lists rows found behind it). */
     if (rc != 0) { if (target && target < jrn_cursor(&s_j)) return rc; break; }
     if (rec.crossed) floored = 1;                            /* an undo stops here: B570 counts only what it would take back */
+    ja_rest_mark(hops, open, rec.name);                      /* an undo of `hops` steps rests on this record */
     if (!floored) open = ja_item_depth(open, rec.name);
     t = rec.parent;
   }
@@ -1615,11 +1650,12 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
   for (hops = 0; dir < 0 && hops < 4096u && jrn_cursor(&s_j) != target; hops++) {
     char nm[25];
     if (dir < 0 && jrn_cursor(&s_j) == 0) break;
-    rc = jrnapp_step(dir, nm);
+    rc = n ? ja_step(dir, 1u, nm) : jrnapp_step(dir, nm);     /* the first step flushed; no card write between the steps */
     if (rc != JRN_OK) break;
     n++;
     if (strcmp(nm, "partial step") == 0) { rc = JRN_E_TORN; break; }   /* z9: the image holds PART of a chain: stop and say so */
   }
+  if (rc != JRN_OK && rc != JRN_E_TORN) { const int left = ja_leave_half(dir, &n); if (left) rc = left; }
   if (moved) *moved = n;
   if (rc == JRN_E_CROSSED && stop && dir < 0) jrnapp_step_name(jrn_cursor(&s_j), stop);   /* the floor is the step at the cursor */
   if (rc == JRN_E_CROSSED && stop && dir > 0 && !stop[0]) {  /* redo stopped before a crossed record: name it */
