@@ -2,6 +2,16 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## v3.4.1 — A half-finished move can't be saved (not released yet)
+
+### Fixed
+- **PokeDNA now refuses to save after a half-finished move.** If the card stops reading completely in the middle of an undo, a redo
+  or a History jump, PokeDNA shows HALF A MOVE. v3.4.0 only warned you not to save; now every save is refused until you close
+  without saving, and the save on the card stays as it was.
+- **A card that refuses a write of the log or the undo history** no longer makes the ROM and the save unreadable until a restart.
+  v3.4.0 repaired this for saves and other files, not for these two. Tested on simulated cards (FAT16, FAT32 and exFAT), not
+  with a real failing card.
+
 ## v3.4.0 — Card recovery, undo repairs, faster Game Boy maps (2026-12-25)
 
 ### Faster
