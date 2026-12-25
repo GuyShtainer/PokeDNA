@@ -770,6 +770,15 @@ static int ja_redo_step(uint32_t child, int* retried, int per_step, int torn_is_
   return rc;
 }
 
+/* B567 f7: TAKE ITEM then GIVE ITEM is one move of an item.
+ * B570: how many transfers are open below this step, going DOWN the parent chain: a Give opens one, its Take closes it; a Swap keeps the count, but a Swap met
+ * with none open was the last step of one (the hand was lost at a close). */
+static uint32_t ja_item_depth(uint32_t d, const char* name) {
+  if (strcmp(name, "Give item") == 0) return d + 1u;
+  if (strcmp(name, "Take item") == 0) return d ? d - 1u : 0u;
+  return (!d && strcmp(name, "Swap item") == 0) ? 1u : d;
+}
+
 static int __attribute__((noinline)) ja_redo_walk(uint32_t target, uint32_t room, int per_step_full_retry, int torn_is_ok, int* moved, char nm[25]) {
   uint32_t ck[JA_CK], blk[JA_CK];
   uint32_t limit = torn_is_ok ? JA_CAP : 0xFFFFFFFFu;        /* the jump's old loop gave up after 4,096 steps (rc 0 -> JRN_E_NOTHING); the re-apply is bounded by its count */
@@ -777,7 +786,7 @@ static int __attribute__((noinline)) ja_redo_walk(uint32_t target, uint32_t room
   *moved = 0;
   for (;;) {                                                 /* one pass per iteration */
     JrnRec w;
-    uint32_t cur0 = jrn_cursor(&s_j), t = jrn_tip(&s_j), d = 0, b, bmax, nb, first, last, m;
+    uint32_t cur0 = jrn_cursor(&s_j), t = jrn_tip(&s_j), d = 0, b, bmax, nb, first, last, m, open = 0, cut_open = 0;
     int i;
     if (cur0 == target) return 0;
     if ((uint32_t)n >= room || cur0 == t) return JRN_NOOP;
@@ -789,9 +798,15 @@ static int __attribute__((noinline)) ja_redo_walk(uint32_t target, uint32_t room
       if (rc) return rc;
       if (d % JA_CK == 0) ck[(d / JA_CK) % JA_CK] = t;
       d++;
+      if (torn_is_ok && !n) {                                /* B570: a History jump may not END inside a transfer (these steps stay unapplied above its stop) */
+        if (t == target) cut_open = open;
+        open = ja_item_depth(open, w.name);
+        if (w.crossed && t <= target) cut_open = open;       /* the redo stops below this one */
+      }
       if (w.parent == cur0) break;
       t = w.parent;
     }
+    if (cut_open) { memcpy(nm, "Give item", 10); return JRN_E_CROSSED; }   /* before anything moves */
     bmax = (d - 1u) / JA_CK;                                 /* block b = hops [64b, 64b+63] from the tip; the highest block touches the cursor */
     nb = bmax + 1u > JA_CK ? JA_CK : bmax + 1u;
     for (b = bmax; nb; b--, nb--) {
@@ -1180,15 +1195,6 @@ static int ja_land_swap(uint32_t landing, int* land) {
   if (rc == 0 && strcmp(w.name, "Swap") == 0) *land = 1;
   return 0;
 }
-/* B567 f7: TAKE ITEM then GIVE ITEM is one move of an item.
- * B570: how many transfers are open below this step, going DOWN the parent chain: a Give opens one, its Take closes it; a Swap keeps the count, but a Swap met
- * with none open was the last step of one (the hand was lost at a close). */
-static uint32_t ja_item_depth(uint32_t d, const char* name) {
-  if (strcmp(name, "Give item") == 0) return d + 1u;
-  if (strcmp(name, "Take item") == 0) return d ? d - 1u : 0u;
-  return (!d && strcmp(name, "Swap item") == 0) ? 1u : d;
-}
-
 /* B570: `top` is a plain "Give item"/"Swap item": the span goes down to the Take that closes the count (two hands can nest), with any other edit inside it.
  * Returns its length in steps (*others = the steps in it that move no item), 0 when `top` ends no transfer, JRN_E_CROSSED when the whole span cannot be undone
  * (a chain, a floor, a lost or renumbered step, more than JA_REDO_HOPS): then NOTHING may be undone, one step alone would leave the item nowhere. <0 also = a
@@ -1511,8 +1517,8 @@ int jrnapp_history_tree(JaHist* rows, int max, int* more, int* floor_hit, const 
  * applied. Returns 0 (arrived), or the JRN_E_* / JRN_NOOP that stopped the chain (`stop` = the step it stopped at). */
 int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
   JrnRec rec;
-  uint32_t t, hops, room = 0xFFFFFFFFu;
-  int rc = 0, dir, n = 0;
+  uint32_t t, hops, room = 0xFFFFFFFFu, open = 0;
+  int rc = 0, dir, n = 0, floored = 0;
   if (stop) stop[0] = 0;
   if (moved) *moved = 0;
   if (!s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
@@ -1525,10 +1531,16 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
     /* unlocatable (compacted / malformed): not an ancestor -> redo. But a parent's seq is always LOWER than its child's, so a lower target can never
      * be a redo: refuse. A damaged record between would otherwise send the jump the wrong way (B305: History lists rows found behind it). */
     if (rc != 0) { if (target && target < jrn_cursor(&s_j)) return rc; break; }
+    if (rec.crossed) floored = 1;                            /* an undo stops here: B570 counts only what it would take back */
+    if (!floored) open = ja_item_depth(open, rec.name);
     t = rec.parent;
   }
   rc = 0;
   if (target == 0) dir = -1;
+  if (dir < 0 && open) {                                     /* B570: the jump would END inside a transfer -- the item would be nowhere. Nothing has moved. */
+    if (stop) memcpy(stop, "Give item", 10);
+    return JRN_E_CROSSED;
+  }
   if (dir > 0) {                                             /* #410: the redo budget, measured ONCE -- the cut tail is fixed while the cursor climbs (cut_i = min(cut0, av0 - i)) */
     uint32_t av = 0, tot = 0, cut = 0;
     rc = jrn_redo_info(&s_j, &av, &tot, 0);
@@ -1545,6 +1557,7 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
     nm[0] = 0;
     if (s_r->depth) rc = JRN_E_STATE;                        /* a scope is open: a staged copy is mid-edit (jrnapp_step's guard) */
     else rc = ja_redo_walk(target, room, 1, 1, &n, nm);
+    if (rc == JRN_E_CROSSED && stop && nm[0]) memcpy(stop, nm, 10);   /* B570: the span refusal, the only case the walk names */
   }
   for (hops = 0; dir < 0 && hops < 4096u && jrn_cursor(&s_j) != target; hops++) {
     char nm[25];
@@ -1556,7 +1569,7 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
   }
   if (moved) *moved = n;
   if (rc == JRN_E_CROSSED && stop && dir < 0) jrnapp_step_name(jrn_cursor(&s_j), stop);   /* the floor is the step at the cursor */
-  if (rc == JRN_E_CROSSED && stop && dir > 0) {              /* redo stopped before a crossed record: name it */
+  if (rc == JRN_E_CROSSED && stop && dir > 0 && !stop[0]) {  /* redo stopped before a crossed record: name it */
     uint32_t av = 0, tot = 0;
     JrnRec st;
     memset(&st, 0, sizeof st);

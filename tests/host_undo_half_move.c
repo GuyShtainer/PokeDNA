@@ -281,6 +281,47 @@ static void span_rows(int known) {
     OK(refused >= 3 && k < 400, "the sweep: %d refused, %ld reads", refused, k); }
 }
 
+/* B570: a History jump may not END inside a span either. c0 = an edit, c1 = the Take, c2 = an edit, c3 = the Give, c4 = an edit (the tip). */
+static void jump_no(const char* what, int known, uint32_t to) {
+  char nm[25] = ""; int moved = 7; uint32_t c = jrnapp_cursor(); snap(&after);
+  int rc = app_history_jump(to, nm, &moved);
+  OK(rc == AUR_FLOOR && moved == 0 && !strcmp(nm, "Give item"), "jump to %u: rc %d, %d moved, '%s'; want a refusal", (unsigned)to, rc, moved, nm);
+  OK(same(&after) && jrnapp_cursor() == c, "jump to %u moved something (A %d B %d)", (unsigned)to, item_of(mon_a()), item_of(mon_b()));
+}
+static void jump_ok(const char* what, int known, uint32_t to, int n, int a, int b) {
+  char nm[25] = ""; int moved = 7;
+  int rc = app_history_jump(to, nm, &moved);
+  OK(rc == AUR_DONE && moved == n && jrnapp_cursor() == to, "jump to %u: rc %d, %d moved (want %d), cursor %u", (unsigned)to, rc, moved, n, (unsigned)jrnapp_cursor());
+  ITEMS_ARE(a, b, 0, "after the jump");
+}
+static void jump_rows(int known) {
+  uint32_t c0, c1, c2, c3, c4;
+  const char* what = "History jumps around a span";
+  item_seed(13, 0, known); edit(); c0 = jrnapp_cursor(); take_a(); c1 = jrnapp_cursor(); edit(); c2 = jrnapp_cursor(); give_b(); c3 = jrnapp_cursor(); edit_slot(27, 1); c4 = jrnapp_cursor();
+  jump_no(what, known, c2); jump_no(what, known, c1);          /* one row below the Give; onto the Take */
+  jump_ok(what, known, c3, 1, 0, 13);                          /* control: only the step above the Give */
+  jump_no(what, known, c2);
+  jump_ok(what, known, c0, 3, 13, 0);                          /* past the whole span */
+  jump_no(what, known, c1); jump_no(what, known, c2);          /* redo: ends inside */
+  jump_ok(what, known, c3, 3, 0, 13);
+  jump_ok(what, known, c0, 3, 13, 0); jump_ok(what, known, c4, 4, 0, 13);   /* to the tip */
+  jump_ok(what, known, 0, 5, 13, 0);
+  jrnapp_close(&g_rec);
+  what = "a History jump below a transfer inside a span";
+  item_seed(13, 0, known); edit(); c0 = jrnapp_cursor(); take_a(); transfer(); c2 = jrnapp_cursor(); give_b(); edit_slot(27, 1); c4 = jrnapp_cursor();
+  jump_no(what, known, c2); jump_no(what, known, c0); jump_no(what, known, 0); OK(jrnapp_cursor() == c4, "cursor %u", (unsigned)jrnapp_cursor()); jrnapp_close(&g_rec);
+  what = "History jumps around a swap whose hand was lost";
+  item_seed(13, 25, known); edit(); c0 = jrnapp_cursor(); take_a(); c1 = jrnapp_cursor(); give_b(); g_item_held = 0; g_item_clip = 0;
+  jump_no(what, known, c1); jump_ok(what, known, c0, 2, 13, 25);
+  { char nm[25] = ""; int moved = 7; snap(&after); int rc = app_history_jump(c1, nm, &moved);   /* redo onto the Take: the lone tail is cut anyway, nothing moves */
+    OK(rc != AUR_DONE && moved == 0 && same(&after), "rc %d, %d moved", rc, moved); }
+  jrnapp_close(&g_rec);
+  what = "History jumps in nested spans";
+  { BoxSource pc = { 0, app_mark_pc_dirty };
+    item_seed(13, 25, known); edit(); c0 = jrnapp_cursor(); take_a(); item_put(&pc, mon_b(), 0, 0, "Take item"); c2 = jrnapp_cursor(); item_put(&pc, mon_a(), 0, 25, "Give item"); c3 = jrnapp_cursor(); give_b();
+    jump_no(what, known, c3); jump_no(what, known, c2); jump_ok(what, known, c0, 4, 13, 25); jump_no(what, known, c3); jrnapp_close(&g_rec); }
+}
+
 /* An item stays on the side it was taken from: a Bank write is made at once and records no step, so a give across the two could not be undone. */
 static uint8_t bank_mon[80], bank_card[80];
 static bool bank_commit(void) { memcpy(bank_card, bank_mon, 80); return true; }
@@ -371,7 +412,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);
