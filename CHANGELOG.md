@@ -9,10 +9,11 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 ### Fixed
 - **One undo or redo takes back a whole chain of swaps.** If you put a held Pokémon on a second one, that one on a third, and so on,
   for four or more drops in a row, one press of undo or redo could stop inside the chain. The message said "Swap (half)", one Pokémon was
-  in no slot, and saving then could lose it. Pressing undo or redo again, or not saving, kept it. This was so in every version since v3.0.0.
+  in no slot, and saving then could lose it. Pressing undo or redo until the message
+  no longer said "(half)", or not saving, kept it. This was so in every version since v3.0.0.
 - **PokeDNA now refuses to save after a half-finished move.** If the card stops reading completely in the middle of an undo, a redo
-  or a History jump, PokeDNA shows HALF A MOVE. v3.4.0 only warned you not to save; now every save is refused until you close
-  without saving, and the save on the card stays as it was.
+  or a History jump, PokeDNA shows HALF A MOVE. v3.4.0 showed a warning but still let you save; now every save is refused until
+  you close without saving. The save on the card stays as it was; everything not saved yet is dropped.
 - **A card that refuses a write of the log or the undo history** no longer makes the ROM and the save unreadable until a restart.
   v3.4.0 repaired this for saves and other files, not for these two. Tested on simulated cards (FAT16, FAT32 and exFAT), not
   with a real failing card.

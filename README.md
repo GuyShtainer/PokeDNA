@@ -21,8 +21,8 @@ legality*.
 
 ## What is new in v3.4.1
 
-- **Important fix for undo:** after four or more swaps in a row, one press of undo or redo could stop partway with one Pokémon in no
-  slot, and saving then could lose it, in every version since v3.0.0. One press now takes the whole chain.
+- **Important fix for undo:** after three or more swaps in a row and putting the last Pokémon down, one press of undo or redo could
+  stop partway with one Pokémon in no slot, and saving then could lose it, in every version since v3.0.0. One press now takes the whole chain.
 - **A half-finished move can't be saved.** If the card stops reading in the middle of an undo, a redo or a History jump, PokeDNA
   refuses to save until you close without saving; the save on the card stays as it was.
 - **A card that refuses a write of the log or the undo history** no longer makes the ROM and the save unreadable.
@@ -31,8 +31,8 @@ And from v3.4.0:
 
 - **Important fix:** when the card refused a write, the ROM and the save could become unreadable until a restart, in
   every version since v3.0.0. PokeDNA now opens the card again by itself, at most three times in a session.
-- **Undo and History** no longer lose a carried item after a power cut or a failed card read, and cannot stop halfway through
-  a swap.
+- **Undo and History** no longer lose a carried item after a power cut or a failed card read, and a History jump no longer
+  stops halfway through a swap.
 - **Much faster Game Boy maps and trainer cards:** from up to four minutes to seconds in the emulator. Red, Yellow, Gold and Crystal
   open without a search; a modified Game Boy game is searched once and then remembered on the card.
 - **Cleaner screens:** no mixed pictures after a save, and a bag list that moves in whole rows.
@@ -79,7 +79,7 @@ real cartridge.** Three separate lists, so nothing is claimed twice:
 - Also what is new in v3.4.0: opening the ROM and the save again after refused writes, the undo and History repairs, and the
   faster Game Boy maps, trainer cards and CREATE. Blue and Silver were not tested with these.
 - Also what is new in v3.4.1: one undo over a chain of four drops, and the refused save after a card that stops reading inside an
-  undo. Redo, History jumps and refused writes of the log and the undo history were tested on the computer only.
+  undo. Redo, History jumps, steps brought back at a load, and refused writes of the log and the undo history were tested on the computer only.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
@@ -97,7 +97,7 @@ real cartridge.** Three separate lists, so nothing is claimed twice:
 - the on-cart "Make fast copy (fuse)" writer, and fused Game Boy ROMs, on a real cart;
 - the EverDrive GBA X5 on this build (it stays read-only by design);
 - rumble settings surviving a reboot;
-- a real card that refuses a write, and unsaved steps after a real power cut;
+- a real card that stops reading or refuses a write, and unsaved steps after a real power cut;
 - how fast the art-free build is on a real card, which the emulator cannot measure, the faster Game Boy maps included.
 
 Treat v3.4.1 as a preview until those rows are signed. **Back up your `.sav` before you edit
@@ -449,7 +449,8 @@ the backlog.
   copies nothing anywhere except the optional art cache under `/PokeDNA/art/` on that same card. For modified
   Game Boy games it also keeps up to two small files in `/PokeDNA/`, which hold only places in the ROM, no game data.
 - **Vendored libraries keep their own licenses:** the flashcart I/O layer (MIT), the EZ-Flash
-  `io_ezfo` driver (Apache-2.0), FatFs (BSD-1-Clause), and libtonc. Their notices are retained.
+  `io_ezfo` driver (Apache-2.0), FatFs (BSD-1-Clause; modified in 2026,
+  each change marked "PokeDNA" in `lib/fatfs/`), and libtonc. Their notices are retained.
 - PokeDNA's own source is **GPLv3** (see `LICENSE`).
 
 ## Trademarks / disclaimer
