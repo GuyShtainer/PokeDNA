@@ -973,7 +973,61 @@ static void t7(void) {
   t7_one(&s, true, "XD shadow");
 }
 
-int main(void) {
+/* ---- --emit FILE: the four 80-byte box records of the emulator check (tools/b577_save.py) ------
+ * The same builders as above, with the trainer gender, ribbons and Japanese nickname written into the
+ * record itself. Each record is decoded again and judged before it is written. */
+static void emit_one(FILE* f, const Spec* s, uint8_t want, const char* rng_row, const char* what) {
+  Mon o;
+  build(s, &o);
+  EditMon e;
+  gen3_edit_load(o.rec, false, &e);
+  e.sub[3][3] = (uint8_t)((e.sub[3][3] & 0x7Fu) | (s->gender ? 0x80u : 0));
+  for (int i = 0; i < 4; i++) e.sub[3][8 + i] = (uint8_t)(s->ribbons >> (8 * i));
+  gen3_edit_commit(&e, o.rec);
+  if (s->lang == 1) {
+    memset(o.rec + 0x08, 0xFF, 10);
+    for (int i = 0; i < 5; i++) o.rec[0x08 + i] = gen3_encode_char("MONJP"[i]);
+  }
+  CHECK(pk_decode_mon(o.rec, false, &o.m), "emit %s: decode", what);
+  pk_resolve(&o.m);
+  memset(&o.r, 0, sizeof o.r);
+  pk_check_legality2_ex(&o.m, &o.r, PK2_RUN_PIDIV);
+  CHECK(o.r.grade == want && !strncmp(row_of(&o.r, PK2_CAT_PID), rng_row, strlen(rng_row)),
+        "emit %s: grade %d want %d, PID row '%s'", what, o.r.grade, want, row_of(&o.r, PK2_CAT_PID));
+  printf("emit %s: grade %d, '%s', '%s'\n", what, o.r.grade, o.r.origin_text, row_of(&o.r, PK2_CAT_PID));
+  if (fwrite(o.rec, 1, 80, f) != 80) exit(2);
+}
+
+static int emit(const char* path) {
+  FILE* f = fopen(path, "wb");
+  if (!f) { printf("cannot write %s\n", path); return 2; }
+  Spec s;
+  fit_event(ev_row(385, 20043), 0x5000, 0, &s);
+  dress(&s, 0);
+  emit_one(f, &s, PK2_LEGAL, "Event RNG fits", "WISHMKR Jirachi");
+  fit_event(ev_row(385, 40707), 0x5000, 0, &s);
+  dress(&s, 0);
+  s.iv[0] ^= 1;
+  emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG does not fit", "Tanabata Jirachi, one IV bit off");
+  fit_gc(gc_row(216, GC_XD_SHADOW_BALL), 22, 0, &s);
+  dress(&s, 0);
+  emit_one(f, &s, PK2_LEGAL, "GameCube RNG fits", "XD shadow Teddiursa");
+  int u = -1;
+  for (int i = 0; i < COUNT(k_gift_gc) && u < 0; i++)
+    if (k_gift_gc[i].species == 197) u = i;
+  CHECK(u >= 0, "emit: no Umbreon row");
+  if (u >= 0) {
+    fit_gc(&k_gift_gc[u], 0x6000, 0, &s);
+    dress(&s, 0);
+    emit_one(f, &s, PK2_CANNOT_TELL, "This Pokemon's RNG is not checked", "Colosseum Umbreon");
+  }
+  fclose(f);
+  printf("emit: %d checks, %d failed\n", g_checks, g_fail);
+  return g_fail ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
+  if (argc == 3 && !strcmp(argv[1], "--emit")) return emit(argv[2]);
   t1();
   t3();
   t3b();
