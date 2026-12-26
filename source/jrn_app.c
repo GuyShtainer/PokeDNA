@@ -704,9 +704,9 @@ static uint32_t ja_item_depth(uint32_t d, const char* name) {
  * B570-D: all != 0 (the card lacks recorded steps: the load's offer is open, or a transfer lies above) also cuts from the lowest Take / "Swap item" with no Give
  * above it, however many edits lie on top: every step rests on the one below it. all == 0 is the trailing run only, so undo and redo within one session are as
  * before; a trailing "Swap item" is cut down to and including its own Take (`open`). */
-static int ja_cut_walk(uint32_t av, uint32_t total, int all, uint32_t* cut) {
+static int ja_cut_walk(uint32_t from, uint32_t av, uint32_t total, int all, uint32_t* cut) {
   JrnRec w;
-  uint32_t t = jrn_tip(&s_j), idx = total, n = 0, c = 0, d = 0;
+  uint32_t t = from, idx = total, n = 0, c = 0, d = 0;
   int rc, open = 0;
   *cut = 0;
   if (s_ai.slot < 0 || !av || av > total) return 0;
@@ -729,7 +729,7 @@ static int ja_cut_walk(uint32_t av, uint32_t total, int all, uint32_t* cut) {
   *cut = c;
   return 0;
 }
-static int ja_cut_tail(uint32_t av, uint32_t total, uint32_t* cut) { return ja_cut_walk(av, total, jrn_offer(&s_j) || av < total, cut); }
+static int ja_cut_tail(uint32_t av, uint32_t total, uint32_t* cut) { return ja_cut_walk(jrn_tip(&s_j), av, total, jrn_offer(&s_j) || av < total, cut); }
 
 /* How many recorded steps the load holds back (0 = none, or a read fault). */
 static uint32_t ja_held(uint32_t* total) {
@@ -1609,6 +1609,7 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
   dir = 1;                                                   /* an ancestor of the cursor means UNDO, else REDO */
   for (t = jrn_cursor(&s_j), hops = 0; t && hops < 4096u; hops++) {
     if (t == target) { dir = -1; break; }
+    if (t < target) break;                                   /* a parent's number is always lower: nothing below here is the target, so it is a redo */
     rc = jrn_find(&s_j, t, &rec);
     if (rc == JRN_E_IO) { ja_event("history jump: a read fault in the direction probe, the jump is refused", rc); return rc; }   /* #326: a fault is NOT "not an ancestor" -- that would jump the wrong way; nothing moved */
     /* unlocatable (compacted / malformed): not an ancestor -> redo. But a parent's seq is always LOWER than its child's, so a lower target can never
