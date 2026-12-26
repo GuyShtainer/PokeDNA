@@ -19,30 +19,35 @@ dumps on the SD card, the same way the map viewer has always worked. Without a R
 save, PokeDNA still opens and edits everything, drawn with its own stand-ins. See *Credits &
 legality*.
 
-## What is new in v3.4.1
+## What is new in v3.4.2
+
+- **The legitimacy check knows many event Pokémon and those from Colosseum and XD.** One that fits the list in everything PokeDNA
+  checks, and whose RNG it can read, reads LEGAL; the rest stay CANNOT TELL. It only checks; it cannot make them.
+- **History can jump back onto steps you had undone and replaced.** `A` on a fork row shows the other branch, `A` on a step there jumps
+  onto it, and the branch you leave is kept. History also scrolls past its first page now.
+- **Undo in a very long history:** going all the way back no longer blocks saving with a false HALF A MOVE warning, and going far back
+  and saving no longer throws away the way forward.
+
+And from v3.4.1:
 
 - **Important fix for undo:** after three or more swaps in a row and putting the last Pokémon down, one press of undo or redo could
   stop partway with one Pokémon in no slot, and saving then could lose it, in every version since v3.0.0. One press now takes the whole chain.
 - **A half-finished move can't be saved.** If the card stops reading in the middle of an undo, a redo or a History jump, PokeDNA
   refuses to save until you close without saving; the save on the card stays as it was.
-- **A card that refuses a write of the log or the undo history** no longer makes the ROM and the save unreadable.
 
 And from v3.4.0:
 
 - **Important fix:** when the card refused a write, the ROM and the save could become unreadable until a restart, in
   every version since v3.0.0. PokeDNA now opens the card again by itself, at most three times in a session.
-- **Undo and History** no longer lose a carried item after a power cut or a failed card read, and a History jump no longer
-  stops halfway through a swap.
 - **Much faster Game Boy maps and trainer cards:** from up to four minutes to seconds in the emulator. Red, Yellow, Gold and Crystal
   open without a search; a modified Game Boy game is searched once and then remembered on the card.
-- **Cleaner screens:** no mixed pictures after a save, and a bag list that moves in whole rows.
 
 None of it has run on a real cartridge yet; see *Status*. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
-**v3.4.1 — undo repairs on top of v3.4.0's card recovery and faster Game Boy maps, still not signed off on a
-real cartridge.** Three separate lists, so nothing is claimed twice:
+**v3.4.2 — event and Colosseum/XD Pokémon in the legitimacy check, jumping back in History, and undo repairs, still not
+signed off on a real cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
 - v2.0.0 was validated screen by screen: PC boxes and party, the editor, the verified-write
@@ -53,7 +58,7 @@ real cartridge.** Three separate lists, so nothing is claimed twice:
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
 - No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1, v3.2.0, v3.3.0,
-  v3.4.0 or v3.4.1 has run on a cart.
+  v3.4.0, v3.4.1 or v3.4.2 has run on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
@@ -61,7 +66,7 @@ real cartridge.** Three separate lists, so nothing is claimed twice:
 - the new way of saving, which keeps two whole copies: every save writes and checks a second copy
   first, and a save cut short is repaired when PokeDNA opens it. Run in mGBA with a virtual SD card;
   power cuts are tested on the computer, at every write; how a real card behaves is not tested;
-- the host test suite (`tests/`, 445 passing harnesses) running the pure-C cores on the PC against
+- the host test suite (`tests/`, 451 passing harnesses) running the pure-C cores on the PC against
   a corpus of real saves;
 - the retail gate, which boots the actual games in mGBA on saves PokeDNA has edited and checks the
   game accepts them (181 cases).
@@ -80,6 +85,8 @@ real cartridge.** Three separate lists, so nothing is claimed twice:
   faster Game Boy maps, trainer cards and CREATE. Blue and Silver were not tested with these.
 - Also what is new in v3.4.1: one undo over a chain of four drops, and the refused save after a card that stops reading inside an
   undo. Redo, History jumps, steps brought back at a load, and refused writes of the log and the undo history were tested on the computer only.
+- Also what is new in v3.4.2: the event and Colosseum/XD words of the legitimacy check, and the jump onto another branch in
+  History, there and back, with a save and a power-off between. The two repairs for a full history were tested on the computer only.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
@@ -333,7 +340,7 @@ memory; it is emulator-tested only for the Delta-style build. It has not been ru
 ## Download
 
 Grab **`PokeDNA.gba`** from the [Releases page](https://github.com/GuyShtainer/PokeDNA/releases)
-— no compiling needed. It is the art-free build (about 1.2 MB). Copy it onto your flashcart's SD card
+— no compiling needed. It is the art-free build (about 1.3 MB). Copy it onto your flashcart's SD card
 next to your saves and run it.
 
 ## How to run
@@ -407,7 +414,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v3.4.1 has not been signed off on a cartridge.
+- The lists under *Status*: v3.4.2 has not been signed off on a cartridge.
 - The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example Game Boy imports and gifts it does not know. PokeDNA compares

@@ -2,7 +2,7 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
-## Unreleased
+## v3.4.2 — Event and Colosseum/XD checks, jumping back in History (2026-12-26)
 
 ### Added
 - The legitimacy check now knows many event Pokémon and those from Colosseum and XD. It only checks; it cannot make them.

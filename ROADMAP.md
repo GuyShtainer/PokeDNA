@@ -1,12 +1,12 @@
 # PokeDNA — Roadmap & Known Issues
 
-The running list of what's planned and what's currently rough. PokeDNA is at **v3.4.1** and
+The running list of what's planned and what's currently rough. PokeDNA is at **v3.4.2** and
 actively developed; this is an honest backlog, not a promise of dates or order. If something here
 matters to you, feel free to open an issue or a PR.
 
 ## Known issues / current bugs
 
-- **v3.0.0, v3.1.0, v3.1.1, v3.2.0, v3.3.0, v3.4.0 and v3.4.1 have not been signed off on a cartridge yet.** The README's *Status* lists
+- **v3.0.0, v3.1.0, v3.1.1, v3.2.0, v3.3.0, v3.4.0, v3.4.1 and v3.4.2 have not been signed off on a cartridge yet.** The README's *Status* lists
   what has never run on an EZ-Flash Omega DE; the hardware queue is being worked through.
 - **History opens one other branch at a time.** To reach that branch's own side branches, jump onto it first.
 - **Day-Care take-out** now shows what the Pokémon learned while boarded and lets you pick (v3.1.0, emulator-tested only); Gen 1/2 need your ROM on the card for the learnset.
@@ -17,8 +17,8 @@ matters to you, feel free to open an issue or a PR.
 
 - **The legitimacy check, what is left.** It is built for Game Boy Advance Pokémon (emulator-tested): four words
   (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL), placed, gift, roaming, mass-outbreak and in-game trade origins, a
-  box sweep and a "Where is it from?" pick list. The check for Game Boy Pokémon is done too. Still to do: the
-  official event list (later) and Colosseum and XD lists. Left out on purpose, because they would accuse real
+  box sweep and a "Where is it from?" pick list. The check for Game Boy Pokémon is done too, and so are
+  lists of many event Pokémon and of Colosseum and XD (v3.4.2); neither list is complete. Left out on purpose, because they would accuse real
   Pokémon or add little: moves by game of origin, trainer name, ball by game, contest stats, egg-move
   combinations, egg cycles, how likely a random seed is, and the third random-number method.
 - ~~Gen 1 / Gen 2 support via the boxes~~ — done in v3.0.0: Red/Blue/Yellow/Gold/Silver/Crystal saves
@@ -44,6 +44,10 @@ matters to you, feel free to open an issue or a PR.
   transfers with Ruby/Sapphire and FireRed/LeafGreen, including moving Pokémon *between* games.
 - Anything touching the SD card, the RTC, or a destructive save operation is not done until it has
   been run on real hardware. The emulator does not model the flashcart's SD path.
+
+## Shipped in v3.4.2
+
+Many **event Pokémon** and those from **Colosseum and XD** in the legitimacy check; **History jumps back** onto a branch you left, and scrolls; and two **undo repairs** for a very long history. See CHANGELOG.md.
 
 ## Shipped in v3.4.1
 
