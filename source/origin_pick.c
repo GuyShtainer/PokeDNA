@@ -1,6 +1,7 @@
 /* "Where is it from?" words, lists and checks (B560 A2). Pure C: see origin_pick.h. */
 #include "ingame_trades.h"
 #include "origin_pick.h"
+#include "gift_check.h"
 #include "gb_legality.h"
 #include "gb_legal_tbl.h"
 #include "data_tables.h"
@@ -62,15 +63,25 @@ int origin_pick_list(const PkMon* m, const Pk2Report* R, uint8_t out[OP_MAX_LIST
   return 3;
 }
 
-static const char* check_line(const PkMon* m, uint8_t origin, uint8_t id) {
+/* The listed events and GameCube Pokemon answer first (source/gift_check.c, B577). `none` is what a
+ * link without the lists says: the Pokemon is on none. */
+static const char* gift_line(const PkMon* m, const Pk2Report* R, uint8_t id, const char* none) {
+  const char* l = pk2_gift_pick_line(m, id, R);
+  return l ? l : none;
+}
+
+static const char* check_line(const PkMon* m, const Pk2Report* R, uint8_t id) {
+  const uint8_t origin = R->origin;
+  const bool from_egg = m->isEgg || m->metLevel == 0;
   switch (id) {
-    case OP_COLOSSEUM: case OP_XD:
-      return (m->isEgg || m->metLevel == 0) ? "Does not fit: no eggs in that game."
-                                            : "No list yet. Nothing to compare.";
+    case OP_COLOSSEUM:
+      return from_egg ? "Does not fit: no eggs in that game." : gift_line(m, R, id, "Not on the Colosseum list.");
+    case OP_XD:
+      return from_egg ? "Does not fit: no eggs in that game." : gift_line(m, R, id, "Not on the XD list.");
     case OP_BONUS_DISC:
-      return "Event mark found. No event list yet.";
+      return gift_line(m, R, id, "Not a GameCube gift PokeDNA knows.");
     case OP_BOX_EGG:
-      return "Hatched, so it can fit. No event list yet.";
+      return gift_line(m, R, id, "Hatched, so it can fit. Eggs are not listed.");
     case OP_GB_GAME:
       return pk_national_no(m->species) > GB_LAST_NATIONAL ? "Does not fit: too new for Game Boy."
                                                            : "Fits: this Pokemon is in those games.";
@@ -80,9 +91,9 @@ static const char* check_line(const PkMon* m, uint8_t origin, uint8_t id) {
     case OP_GIFT_BATTLE:
       return "Not a gift PokeDNA knows.";
     case OP_OFFICIAL_EVENT:
-      if (origin == PK2_ORG_EVENT_EGG) return "Hatched, so it can fit. No event list yet.";
-      if (origin == PK2_ORG_EVENT)     return "Event mark found. No event list yet.";
-      return "No event mark found. No event list yet.";
+      if (origin == PK2_ORG_EVENT_EGG) return "Hatched, so it can fit. Eggs are not listed.";
+      return gift_line(m, R, id, origin == PK2_ORG_EVENT ? "Event mark found. Not on the list."
+                                                      : "No event mark found. Not on the list.");
     default:
       return NULL;
   }
@@ -116,7 +127,7 @@ bool origin_pick_check(const PkMon* m, const Pk2Report* R, uint8_t id, OriginPic
   uint8_t list[OP_MAX_LIST];
   int n = origin_pick_list(m, R, list);
   if (!offered(list, n, id)) return false;
-  return fill_pick(R, id, check_line(m, R->origin, id), out);
+  return fill_pick(R, id, check_line(m, R, id), out);
 }
 
 /* ---- Game Boy (B562) ---------------------------------------------------- */

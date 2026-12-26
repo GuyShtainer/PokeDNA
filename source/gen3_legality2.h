@@ -56,7 +56,7 @@ enum { PK2_LEGAL = 0, PK2_QUESTIONABLE = 1, PK2_ILLEGAL = 2, PK2_CANNOT_TELL = 3
 enum {
   PK2_ORG_NONE = 0, PK2_ORG_UNKNOWN = 1, PK2_ORG_WILD = 2, PK2_ORG_MARKED_TRADE = 3,
   PK2_ORG_TRADE = 4, PK2_ORG_HATCHED = 5, PK2_ORG_EGG = 6, PK2_ORG_EVENT_EGG = 7,
-  PK2_ORG_EVENT = 8, PK2_ORG_PLACED = 9, PK2_ORG_GC = 10
+  PK2_ORG_EVENT = 8, PK2_ORG_PLACED = 9, PK2_ORG_GC = 10, PK2_ORG_GIFT_FIT = 11
 };
 #define PK2_ORIGIN_TEXT_LEN 40
 
@@ -208,6 +208,9 @@ void pk2_hook_evolution(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
  * but whose whole evolution family is egg group Undiscovered, and E8 a legendary-class
  * species the origin game never hands out. Both PK2_SUSPECT, both silent without data. */
 void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2Report* R);
+/* pk2_hook_gift (source/gift_check.c): a listed event or Colosseum/XD Pokemon. Returns true when it
+ * wrote the PID row itself. */
+bool pk2_hook_gift(const PkMon* m, const Pk2Facts* f, uint8_t flags, Pk2Report* R);
 
 /* True when E8 would flag a caught, non-fateful mon of internal species `sp` whose origin game is
  * `game` (1..5): the species is in an all-Undiscovered family with table evidence somewhere, and

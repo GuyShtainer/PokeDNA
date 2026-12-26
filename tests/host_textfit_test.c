@@ -36,6 +36,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 
 #include "ui_font.h"
 #include "status_cond.h"
@@ -237,6 +238,25 @@ static void lits_load(const char* path, Lits* L) {
     }
     if (*p) p++;
     open = 1;
+  }
+}
+/* One line the listed-event check can show: 218 px and none of the banned words. A report row and the
+ * origin line hold 39 characters (PK2_TEXT_LEN 40, cut silently past that); the one longer string is
+ * a pick line, which may have 47. */
+static void gift_text(const char* t, const char* const* banned, size_t n) {
+  PF(t, 14, 218);
+  const size_t most = strcmp(t, "Hatched, so it can fit. Eggs are not listed.") ? 39 : 47;
+  checks++;
+  if (strlen(t) > most) { fails++; printf("  FAIL over %u characters: %s\n", (unsigned)most, t); }
+  char low[LIT_LEN];
+  size_t k = 0;
+  for (; t[k] && k < sizeof low - 1; k++) low[k] = (char)tolower((unsigned char)t[k]);
+  low[k] = 0;
+  for (size_t b = 0; b < n; b++) {
+    const char* h = strstr(low, banned[b]);
+    const size_t len = strlen(banned[b]);
+    if (!h || (h > low && isalpha((unsigned char)h[-1])) || isalpha((unsigned char)h[len])) continue;
+    checks++; fails++; printf("  FAIL banned word '%s': %s\n", banned[b], t);
   }
 }
 /* `s` must be one of the file's literals; returns it so it can be measured. */
@@ -573,8 +593,9 @@ int main(void) {
     y = 18;
     y += WRAPH("This screen only READS. PokeDNA never edits, fixes or releases "
                "anything because of these checks.");
-    y += WRAPH("Opening a Pokemon also searches 65,536 seeds for one that makes both its "
-               "PID and its IVs. Eggs, trades, event and Colosseum/XD Pokemon are exempt.");
+    y += WRAPH("Opening a Pokemon also searches 65,536 seeds for one that makes its PID and IVs. "
+               "Known event and GameCube Pokemon are compared with a list. A match shows the data "
+               "fits. It is not proof. Eggs and trades are exempt.");
     y += WRAPH("R sweeps all 30 cells of this box with the fast checks only. The RNG "
                "check runs when you open one.");
     chkv("help page 2 height", y, 148);
@@ -607,6 +628,36 @@ int main(void) {
             PF(pk.line, 14, 218);
         }
   }
+  /* ---- B577: the listed event and GameCube lines, from gift_check.c ----------
+   * Report rows and pick lines are 218 px. The literals are read from the source;
+   * the composed lines are built here with the widest name, id, seed and move. */
+  printf("\n== listed event and GameCube lines (B577), from gift_check.c ==\n");
+  {
+    static Lits L;
+    lits_load("source/gift_check.c", &L);
+    static const char* const k_banned[] = { "official", "genuine", "authentic", "real", "verified",
+                                            "certified", "approved", "guaranteed", "licensed" };
+    for (int i = 0; i < L.n; i++) gift_text(L.s[i], k_banned, sizeof k_banned / sizeof *k_banned);
+    static const char* const k_field[] = { "Trainer id", "Trainer name", "Level", "Language", "Game",
+                                           "Event mark", "Ball", "Trainer gender" };
+    for (unsigned f = 0; f < sizeof k_field / sizeof *k_field; f++) {
+      int in_source = 0;
+      for (int i = 0; i < L.n; i++) if (!strcmp(L.s[i], k_field[f])) in_source = 1;
+      chkv_min("a field name is gift_check.c's own", in_source, 1);
+      char w[64];
+      snprintf(w, sizeof w, "%s does not fit that event.", k_field[f]); gift_text(w, k_banned, 0);
+      snprintf(w, sizeof w, "%s does not fit that gift.", k_field[f]);  gift_text(w, k_banned, 0);
+    }
+    const char* wide = "";
+    for (int m = 1; m <= 354; m++) if (pwidth(pk_move_name((uint16_t)m)) > pwidth(wide)) wide = pk_move_name((uint16_t)m);
+    char w[80];
+    gift_text("Fits event: WWWWWWW, id 65535", k_banned, 0);
+    gift_text("Fits a GameCube gift, id 65535", k_banned, 0);
+    gift_text("GameCube RNG fits, seed DDDDDDDD", k_banned, 0);
+    gift_text("Event RNG fits, seed DDDDDDDD", k_banned, 0);
+    snprintf(w, sizeof w, "Move not checked: %s", wide); gift_text(w, k_banned, 0);
+  }
+
   /* ---- B562: Game Boy Pokemon ---------------------------------------------- */
   printf("\n== legality report: Game Boy rows (S2), from gb_legality.c ==\n");
   {
