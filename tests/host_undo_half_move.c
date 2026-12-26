@@ -833,6 +833,45 @@ static void held_rows(int known) {
   jrnapp_close(&g_rec);
 }
 
+/* B576: the history is full, so its oldest steps are gone, and the cut lies at any place inside a chain of drops: undo presses down to it never rest
+ * on a half, never latch a healthy image (HALF A MOVE), and the refused last press moves nothing. `len` = the drops of one chain, `lead` = where the cut falls. */
+#define FL_A (13 * 30 + 20)
+static uint8_t* fl_cell(int c) { return pk_box_slot(g_pc, c / 30, c % 30); }
+static void fl_chain(int len) {
+  int v = fl_cell(FL_A)[0], w;
+  for (int i = 1; i < len; i++) { w = fl_cell(FL_A + i)[0]; sw_step("Swap", FL_A + i, v, i == 1 ? FL_A : -1); v = w; }
+  sw_step("Box move", FL_A, v, -1);
+}
+static int fl_whole(int len) { int seen = 0; for (int i = 0; i < len; i++) { int v = fl_cell(FL_A + i)[0]; if (v >= 3 && v < 3 + len) seen |= 1 << (v - 3); } return seen == (1 << len) - 1; }
+static void floor_rows(int known) {
+  static uint8_t was[sizeof g_save];
+  for (int len = 2; len <= 5; len++) {   /* 5 = the cut one and two steps past a group of 3 */
+    int floors = 0;
+    for (int lead = 0; lead < len; lead++) {
+      char what[64], nm[25] = ""; int rc = AUR_DONE, n = 0, bad_rest = 0; uint32_t c = 0;
+      snprintf(what, sizeof what, "full history: chains of %d drops, %d steps before", len, lead);
+      item_seed(13, 0, known); OK(jrnapp_clear(&g_rec, 1) >= 0 && jrnapp_state(&g_rec) == JA_OK, "a one-segment history"); (void)jrnapp_prepare(&g_rec, g_sb2, false);
+      for (int i = 0; i < len; i++) sw_step("Setup", FL_A + i, 3 + i, -1);
+      for (int i = 0; i < lead; i++) edit();
+      for (int i = 0; i < 560 / len; i++) { fl_chain(len); (void)jrnapp_flush(); (void)jrnapp_prepare(&g_rec, g_sb2, false); }
+      while (n < 2000) {
+        c = jrnapp_cursor(); memcpy(was, g_save, sizeof was);
+        rc = app_undo_redo(-1, nm); reread();
+        if (rc != AUR_DONE) break;
+        n++; if (!fl_whole(len)) bad_rest++;
+      }
+      OK(n >= 10 && c > (uint32_t)len, "%d presses, cursor %u: the cut was not reached", n, (unsigned)c);
+      OK(!bad_rest, "%d presses rest on a half", bad_rest);
+      OK(rc == AUR_FLOOR, "the last press: rc %d '%s', want the floor", rc, nm);
+      OK(!imgf_partial(&g_img), "a healthy image is latched: no save");
+      OK(!memcmp(was, g_save, sizeof was) && jrnapp_cursor() == c && fl_whole(len), "the refused press moved something (cursor %u, was %u)", (unsigned)jrnapp_cursor(), (unsigned)c);
+      if (rc == AUR_FLOOR) { floors++; rc = app_undo_redo(1, nm); reread(); OK(rc == AUR_DONE && fl_whole(len) && !imgf_partial(&g_img), "the redo after it: rc %d '%s'", rc, nm); }
+      jrnapp_close(&g_rec);
+    }
+    if (getenv("SHOW_HALF")) printf("FLOOR chains of %d: %d of %d refused cleanly\n", len, floors, len);
+  }
+}
+
 int main(void) {
   FILE* f = fopen("tests/fixtures/POKEMON_EMER_BPEE00.sav", "rb"); if (!f || fread(seed, 1, sizeof seed, f) != sizeof seed) return 2; fclose(f);
   memcpy(g_save, seed, sizeof seed);
@@ -841,7 +880,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); held_rows(known); half_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); if (known) floor_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); held_rows(known); half_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

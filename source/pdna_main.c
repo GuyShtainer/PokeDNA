@@ -11787,7 +11787,7 @@ bool app_history_failed(void) { if (s_hist_told || !app_can_edit() || !jrnapp_st
 
 int app_undo_redo(int dir, char name[25]) {
   int rc, st = jrnapp_state(&g_rec), tries = 0;
-  bool half = false;
+  bool half = false, back = false;
   const bool gb = pdna_gen12_resident();          /* #234 s4: a Game Boy session has no g_pc loan to protect (its arena IS the mount) */
   name[0] = 0;
   if (st != JA_OK && st != JA_GAP) return AUR_OFF;
@@ -11799,9 +11799,12 @@ int app_undo_redo(int dir, char name[25]) {
   while (rc == JRN_OK && !half && strcmp(name, "Swap (half)") == 0) {
     const int r2 = jrnapp_step_pair(dir, name);
     if (r2 == JRN_OK || r2 == JRN_E_TORN) { rc = r2; continue; }
-    if (++tries >= 2) half = true;
+    /* B576: the chain's older drops are out of reach (a full history dropped them, or a floor): not a fault. Turn round: redo to the chain's end. */
+    if (dir < 0 && (r2 == JRN_E_FLOOR || r2 == JRN_E_CROSSED)) { dir = 1; back = true; }
+    else if (++tries >= 2) half = true;
     strcpy(name, "Swap (half)");
   }
+  if (back && !half && rc == JRN_OK && strcmp(name, "partial step") != 0 && strcmp(name, "half a swap") != 0) { rc = JRN_E_FLOOR; strcpy(name, "Swap"); }   /* back where the press began */
   if (rc == JRN_E_TORN || (rc == JRN_OK && strcmp(name, "partial step") == 0)) {
     /* z9 / D10 ruling 9: the engine reports a chain whose rollback failed as JRN_OK + the name "partial step" (#303's contract).
      * The image holds PART of a step: re-derive every copy, stage it, LATCH it (no commit may write it), and say so --
