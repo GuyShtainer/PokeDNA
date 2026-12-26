@@ -1341,10 +1341,10 @@ static void t13(void) {
   sum_is(PIN_EGG, "k_gift_egg");
 }
 
-/* ---- --emit FILE: the four 80-byte box records of the emulator check (tools/b577_save.py) ------
+/* ---- --emit FILE: the 80-byte box records of the emulator check (tools/b577_save.py) ------
  * The same builders as above, with the trainer gender, ribbons and Japanese nickname written into the
  * record itself. Each record is decoded again and judged before it is written. */
-static void emit_one(FILE* f, const Spec* s, uint8_t want, const char* rng_row, const char* what) {
+static void emit_one(FILE* f, const Spec* s, uint8_t want, const char* rng_row, const char* nick, const char* what) {
   Mon o;
   build(s, &o);
   EditMon e;
@@ -1352,9 +1352,10 @@ static void emit_one(FILE* f, const Spec* s, uint8_t want, const char* rng_row, 
   e.sub[3][3] = (uint8_t)((e.sub[3][3] & 0x7Fu) | (s->gender ? 0x80u : 0));
   for (int i = 0; i < 4; i++) e.sub[3][8 + i] = (uint8_t)(s->ribbons >> (8 * i));
   gen3_edit_commit(&e, o.rec);
-  if (s->lang == 1) {
+  if (s->lang == 1) nick = "MONJP";
+  if (nick) {
     memset(o.rec + 0x08, 0xFF, 10);
-    for (int i = 0; i < 5; i++) o.rec[0x08 + i] = gen3_encode_char("MONJP"[i]);
+    for (int i = 0; i < 10 && nick[i]; i++) o.rec[0x08 + i] = gen3_encode_char(nick[i]);
   }
   CHECK(pk_decode_mon(o.rec, false, &o.m), "emit %s: decode", what);
   pk_resolve(&o.m);
@@ -1372,14 +1373,14 @@ static int emit(const char* path) {
   Spec s;
   fit_event(ev_row(385, 20043), 0x5000, 0, &s);
   dress(&s, 0);
-  emit_one(f, &s, PK2_LEGAL, "Event RNG fits", "WISHMKR Jirachi");
+  emit_one(f, &s, PK2_LEGAL, "Event RNG fits", 0, "WISHMKR Jirachi");
   fit_event(ev_row(385, 40707), 0x5000, 0, &s);
   dress(&s, 0);
   s.iv[0] ^= 1;
-  emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG does not fit", "Tanabata Jirachi, one IV bit off");
+  emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG does not fit", 0, "Tanabata Jirachi, one IV bit off");
   fit_gc(gc_row(216, GC_XD_SHADOW_BALL), 22, 0, &s);
   dress(&s, 0);
-  emit_one(f, &s, PK2_LEGAL, "GameCube RNG fits", "XD shadow Teddiursa");
+  emit_one(f, &s, PK2_LEGAL, "GameCube RNG fits", 0, "XD shadow Teddiursa");
   int u = -1;
   for (int i = 0; i < COUNT(k_gift_gc) && u < 0; i++)
     if (k_gift_gc[i].species == 197) u = i;
@@ -1387,7 +1388,7 @@ static int emit(const char* path) {
   if (u >= 0) {
     fit_gc(&k_gift_gc[u], 0x6000, 0, &s);
     dress(&s, 0);
-    emit_one(f, &s, PK2_CANNOT_TELL, "This Pokemon's RNG is not checked", "Colosseum Umbreon");
+    emit_one(f, &s, PK2_CANNOT_TELL, "This Pokemon's RNG is not checked", 0, "Colosseum Umbreon");
   }
   int n = 0; /* slot 4: the slowest open, a Negai Jirachi both rows fit and neither RNG does */
   while (n < COUNT(k_gift_events) && !(k_gift_events[n].tid == 30719 && GR_METHOD(k_gift_events[n].rule) == GM_XOR)) n++;
@@ -1397,7 +1398,7 @@ static int emit(const char* path) {
     dress(&s, 0);
     s.gender = 0;
     s.iv[0] ^= 1;
-    emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG does not fit", "Negai Jirachi, one IV bit off");
+    emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG does not fit", 0, "Negai Jirachi, one IV bit off");
   }
   int a = 0; /* slot 5: a New York gift that fits, with its special move */
   while (a < COUNT(k_gift_events) && !(k_gift_events[a].species == 359 && (k_gift_events[a].rule & GR_TIDRANGE))) a++;
@@ -1405,10 +1406,16 @@ static int emit(const char* path) {
   if (a < COUNT(k_gift_events)) {
     fit_event(&k_gift_events[a], 0x1233, 0, &s);
     dress(&s, k_special[GR_SPECIAL(k_gift_events[a].rule)]);
-    emit_one(f, &s, PK2_LEGAL, "Event RNG fits", "New York Absol");
+    emit_one(f, &s, PK2_LEGAL, "Event RNG fits", 0, "New York Absol");
   }
   s = t11_spec(102, MV_WISH, false); /* slot 6: a hatched Exeggcute with an event egg's move */
-  emit_one(f, &s, PK2_CANNOT_TELL, "PID/IV not testable", "hatched Exeggcute with Wish");
+  emit_one(f, &s, PK2_CANNOT_TELL, "PID/IV not testable", 0, "hatched Exeggcute with Wish");
+  fit_event(ev_row(385, 20043), 0x5000, 0, &s); /* slot 7: an event gift somebody renamed */
+  dress(&s, 0);
+  emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG fits", "SPARKY", "renamed WISHMKR Jirachi");
+  fit_event(ev_row(25, 31121), 0x5000, 0, &s); /* slot 8: a GameCube gift, whose trainer name is not read */
+  dress(&s, 0);
+  emit_one(f, &s, PK2_LEGAL, "Event RNG fits", 0, "GameCube gift Pikachu");
   fclose(f);
   printf("emit: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
