@@ -173,6 +173,12 @@ __attribute__((weak)) void pk2_hook_avail(const PkMon* m, const Pk2Facts* f, Pk2
   (void)m; (void)f; (void)R;
 }
 
+/* A build without the listed event and Colosseum/XD check (gift_check.c) wrote no row: the PIDIV hook runs. */
+__attribute__((weak)) bool pk2_hook_gift(const PkMon* m, const Pk2Facts* f, uint8_t flags, Pk2Report* R) {
+  (void)m; (void)f; (void)flags; (void)R;
+  return false;
+}
+
 /* A build without the avail module cannot say a line cannot breed: false, so the moves hook
  * treats the line as one that can (the grey event-egg row, never a new accusation). */
 __attribute__((weak)) bool pk2_cannot_breed(uint16_t species) { (void)species; return false; }
@@ -678,7 +684,9 @@ void pk_check_legality2_ex(const PkMon* m, Pk2Report* R, uint8_t flags) {
   pk2_hook_encounter(m, &f, R);
   pk2_hook_evolution(m, &f, R);
   pk2_hook_avail(m, &f, R);
-  if (flags & PK2_RUN_PIDIV) pk2_hook_pidiv(m, &f, R);
+  /* A listed Pokemon writes its own PID row, so the generic RNG search is skipped for it. */
+  bool rng_said = pk2_hook_gift(m, &f, flags, R);
+  if ((flags & PK2_RUN_PIDIV) && !rng_said) pk2_hook_pidiv(m, &f, R);
 
   R->grade = pk2_grade_of(R);
 }

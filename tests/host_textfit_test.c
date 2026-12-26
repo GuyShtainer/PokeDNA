@@ -560,8 +560,9 @@ int main(void) {
     y = 18;
     y += WRAPH("This screen only READS. PokeDNA never edits, fixes or releases "
                "anything because of these checks.");
-    y += WRAPH("Opening a Pokemon also searches 65,536 seeds for one that makes both its "
-               "PID and its IVs. Eggs, trades, event and Colosseum/XD Pokemon are exempt.");
+    y += WRAPH("Opening a Pokemon also searches 65,536 seeds for one that makes its PID and IVs. "
+               "Known event and GameCube Pokemon are compared with a list. A match shows the data "
+               "fits. It is not proof. Eggs and trades are exempt.");
     y += WRAPH("R sweeps all 30 cells of this box with the fast checks only. The RNG "
                "check runs when you open one.");
     chkv("help page 2 height", y, 148);

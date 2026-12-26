@@ -309,8 +309,9 @@ static void help_run(bool gb, const char* sw) {
       y = help_para(y, UI_TEXT, gb
           ? "Only Crystal saves store where a Pokemon was met. PokeDNA checks its level, "
             "moves and EXP against all six games."
-          : "Opening a Pokemon also searches 65,536 seeds for one that makes both its PID "
-            "and its IVs. Eggs, trades, event and Colosseum/XD Pokemon are exempt.");
+          : "Opening a Pokemon also searches 65,536 seeds for one that makes its PID and IVs. "
+            "Known event and GameCube Pokemon are compared with a list. A match shows the data "
+            "fits. It is not proof. Eggs and trades are exempt.");
       if (sw) y = help_para(y, UI_TEXT, sw);
     }
     ui_hline(0, 148, UI_SCR_W, UI_BORDER);
