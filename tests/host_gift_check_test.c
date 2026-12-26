@@ -1025,6 +1025,9 @@ static void t10(void) {
     CHECK(same && n->lang == GL_EN, "T10 name entry %d is not PCNYb/c/d in English", i);
   }
 
+  for (int i = 0; i < COUNT(k_gift_events); i++)                      /* no mask on the index in gift_check.c */
+    CHECK(GR_SPECIAL(k_gift_events[i].rule) < COUNT(k_special), "T10 row %d: special move index", i);
+
   int rows = 0;
   for (int i = 0; i < COUNT(k_gift_events); i++) {
     const GiftEv* r = &k_gift_events[i];
