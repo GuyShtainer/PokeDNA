@@ -240,6 +240,7 @@ static void t_lone(void) {
   down_to("1 other branch");
   press(KEY_A);
   CHECK(title(PDNA_HIST_OTHER) && selected("Old 004"), "lone: the branch opens on its newest step (%s)", sel_text());
+  CHECK(!shows(PDNA_HIST_SPLITS), "lone: no step of an unsplit branch reads as split");
   CHECK(!shows("New "), "lone: the line shown is the other one, not this one");
   CHECK(!strcmp(footer(), PDNA_HIST_FOOT_JUMP), "lone: footer '%s'", footer());
   { const uint32_t c = jrnapp_cursor(), tip = jrnapp_tip();
@@ -532,10 +533,34 @@ static void t_full(void) {
   { const uint32_t c = jrnapp_cursor(), tip = jrnapp_tip();
     answer = 0; press(KEY_A);
     CHECK(nask == 1 && !strcmp(asked_t, PDNA_HIST_ASK_T) && !strcmp(asked_l, PDNA_HIST_ASK_L), "full: asked (%d)", nask);
-    CHECK(title(PDNA_HIST_OTHER) && selected("Alt 009") && jrnapp_cursor() == c && jrnapp_tip() == tip && !nsaid, "full: B stays on the branch"); }
+    CHECK(title(PDNA_HIST_OTHER) && selected("Alt 009") && jrnapp_cursor() == c && jrnapp_tip() == tip && !nsaid, "full: B stays on the branch");
+    g_item_held = 1; press(KEY_A); g_item_held = 0;           /* an item in hand: refused before anything is asked */
+    CHECK(nask == 1 && nsaid == 1 && !strcmp(saidt, PDNA_CARRY_TITLE) && jrnapp_cursor() == c, "full: item held (%d asked, '%s')", nask, saidt);
+    nsaid = 0; }
   answer = 1; press(KEY_A);
   CHECK(nask == 2 && jrnapp_cursor() == a && title("HISTORY"), "full: A goes (%u, want %u)", (unsigned)jrnapp_cursor(), (unsigned)a);
   CHECK(!strcmp(footer(), PDNA_HIST_MOVED), "full: footer '%s'", footer());
+  close_screen();
+  g_segs = 0; g_big = 12;
+}
+
+/* The branch on show is dropped from the history before A: said as gone, not as a floor. */
+static void t_gone(void) {
+  uint32_t f;
+  int n = 0;
+  g_segs = 2; g_big = 380;
+  WORLD();
+  steps_of("Base", 5); f = jrnapp_cursor();
+  steps_of("Alt", 10);
+  go(f);
+  while (!(jrn_drops_next(&s_j, f) == 1 && JRN_SEG_SIZE - s_j.tail_off < 2000) && n < 6000) { char b[25]; snprintf(b, sizeof b, "Fill %04d", n++); named(b); (void)jrnapp_prepare(&g_rec, sb2, false); }
+  open_screen();
+  down_to("1 other branch");
+  press(KEY_A);
+  CHECK(title(PDNA_HIST_OTHER), "gone: the branch opens");
+  CHECK(jrn_compact(&s_j) == JRN_OK, "gone: the oldest part is dropped");
+  press(KEY_A);
+  CHECK(nsaid == 1 && !strcmp(saidt, "HISTORY") && !strcmp(said1, PDNA_HIST_GONE), "gone: said '%s' / '%s'", saidt, said1);
   close_screen();
   g_segs = 0; g_big = 12;
 }
@@ -563,6 +588,7 @@ int main(int argc, char** argv) {
   t_fifth_fork();
   t_not_shown();
   t_full();
+  t_gone();
   printf("hist screen: %lu checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
 }

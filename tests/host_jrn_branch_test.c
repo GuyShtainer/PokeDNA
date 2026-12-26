@@ -394,6 +394,42 @@ static void t_guards(void) {
   CHECK(rc < 0, "guards: the check with the pending step unwritable answers %d (want an error)", rc);
 }
 
+/* jrn_aim's own refusals, and the other checks no path through the screen reaches. */
+static void t_engine_guards(void) {
+  JaView v;
+  uint32_t steps, c, tip;
+  static uint8_t f_img[G3_SAVE_FILE_SIZE];
+  int rc;
+  g_segs = 2;                                                 /* a ring of 3 with 2 parts live: not full, so nothing is dropped next */
+  CHECK(world(), "world");
+  CHECK(s_j.seg_last - s_j.seg_first + 1u == s_j.ring - 1u, "engine: one free slot (%u..%u, ring %u)", s_j.seg_first, s_j.seg_last, s_j.ring);
+  CHECK(jrn_drops_next(&s_j, 0) == 0 && jrn_drops_next(&s_j, edit()) == 0, "engine: no drop question while the history is not full");
+  g_segs = 0;
+  CHECK(world(), "world");
+  (void)named("Edit");
+  c = jrnapp_cursor();
+  CHECK(jrn_pending(&s_j) && jrn_aim(&s_j, c) == JRN_E_STATE, "engine: aim over an unwritten step is refused");
+  CHECK(jrnapp_flush() == JRN_OK, "flush");
+  s_j.stopped = 1;
+  rc = jrn_aim(&s_j, c);
+  s_j.stopped = 0;
+  CHECK(rc == JRN_E_STOPPED, "engine: aim on a stopped journal: rc %d (want %d)", rc, JRN_E_STOPPED);
+  /* a branch's first step asked for under a fork it does not hang from */
+  fork_world(0);
+  memset(&v, 0, sizeof v); v.starts = g_starts; v.cap = JA_HIST_PAGES;
+  rc = jrnapp_branch_open(&v, A.mid, 0, B.k, &steps);
+  CHECK(rc == JRN_E_DIVERGED, "engine: open a step that is not under the fork: rc %d (want %d)", rc, JRN_E_DIVERGED);
+  /* an open offer ends when the line is re-aimed */
+  fork_world(0);
+  memcpy(f_img, g_fork_img, sizeof f_img);
+  tip = jrn_tip(&s_j);
+  memcpy(sv, f_img, sizeof sv);
+  CHECK(app_open() && jrnapp_cursor() == g_fork, "engine: the fork's save, reopened");
+  read_pc();
+  CHECK(jrn_offer(&s_j), "engine: the load offers the steps above");
+  CHECK(jrn_aim(&s_j, tip) == JRN_OK && !jrn_offer(&s_j), "engine: aiming ends the offer");
+}
+
 /* A read that fails at any point of the check is JRN_E_IO, never one of the other answers. */
 static void t_check_faults(void) {
   JaView v;
@@ -572,6 +608,7 @@ int main(void) {
   t_crossed(0);
   t_check_faults();
   t_guards();
+  t_engine_guards();
   t_cut(0);
   t_cut(1);
   t_not_full();
