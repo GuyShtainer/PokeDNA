@@ -543,12 +543,17 @@ static bool rng_refused(const Pk2Report* R) {
 
 static const char* event_pick_line(const PkMon* m, bool disc, const Pk2Report* R) {
   const char* off = 0;
+  bool gift = false;        /* "Official event" picked on a Pokemon that fits a GameCube gift */
   uint16_t sp = m->species;
   for (int step = 0; step < LINE_MAX && sp && m->metLocation == MET_EVENT; step++, sp = pk2_preevo(sp)) {
     uint16_t nat = pk_national_no(sp);
     for (int i = 0; i < COUNT(k_gift_events); i++) {
       const GiftEv* r = &k_gift_events[i];
-      if (r->species != nat || is_disc(r) != disc) continue;
+      if (r->species != nat) continue;
+      if (is_disc(r) != disc) {
+        if (!disc && !event_misses(m, r)) gift = true;
+        continue;
+      }
       uint16_t miss = event_misses(m, r);
       if (!miss && rng_refused(R))
         return disc ? "Fits a listed gift, but not its RNG." : "Fits a listed event, but not its RNG.";
@@ -556,6 +561,7 @@ static const char* event_pick_line(const PkMon* m, bool disc, const Pk2Report* R
       if (!off) off = field_line(miss, disc);
     }
   }
+  if (gift) return rng_refused(R) ? "On the gift list, not an event." : "Fits a GameCube gift, not an event.";
   if (off) return off;
   if (disc) return "Not a GameCube gift PokeDNA knows.";
   return (m->ribbons >> 31) ? "Event mark found. Not on the list." : "No event mark found. Not on the list.";

@@ -5,7 +5,8 @@
  * forward generators written here from plan section 4 (not by the searches under test), with fixed seeds.
  * Proven: T1 every row is found and every checked method finds its own Pokemon; T3 one wrong field stops
  * the fit and the pick names it; T3b each LEGAL condition stops LEGAL alone; T4 one flipped IV bit does.
- * T2 no listed Pokemon is accused by the whole checker; T7 the RNG row is written once.
+ * T2 no listed Pokemon is accused by the whole checker; T7 the RNG row is written once; T12 the conditions
+ * one wrong token would drop; T13 the typed rows against pinned sums.
  * A second build with -DGIFT_FIT_IS_LEGAL=0 -DSHADOW_FIT_IS_LEGAL=0 must pass too (run by hand).
  * Not proven here: that the rows or the methods match a game. */
 #include <stdio.h>
@@ -525,9 +526,14 @@ static void t3(void) {
           !strcmp(pk2_gift_pick_line(&q.m, OP_BONUS_DISC, &q.r), "Fits a listed gift, but not its RNG."),
           "disc pick with a refused RNG: '%s'", pk2_gift_pick_line(&q.m, OP_BONUS_DISC, &q.r));
   }
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "Event mark found. Not on the list.") ||
-        !strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "No event mark found. Not on the list.") ||
-        strstr(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "does not fit") != NULL, "disc under the event pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "Fits a GameCube gift, not an event."),
+        "disc under the event pick: '%s'", pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r));
+  { Spec bad = ok;
+    Mon q;
+    bad.iv[0] ^= 1;
+    run(&bad, &q);
+    CHECK(!strcmp(pk2_gift_pick_line(&q.m, OP_OFFICIAL_EVENT, &q.r), "On the gift list, not an event."),
+          "no fit word beside a refused RNG: '%s'", pk2_gift_pick_line(&q.m, OP_OFFICIAL_EVENT, &q.r)); }
   s = ok; s.gender ^= 1;
   run(&s, &o);
   CHECK(!is_legal(&o), "disc gender");
@@ -1193,6 +1199,148 @@ static void t11(void) {
   CHECK(pk2_gift_egg_move(internal_of(102), MV_WISH) && !pk2_gift_egg_move(internal_of(102), MV_SPORE), "T11 lookup");
 }
 
+/* ---- T12: conditions a single wrong token would drop -------------------------------------- */
+static void t12(void) {
+  Spec s;
+  Mon o;
+  /* Miror B: only the XD shadows roam there. */
+  const GiftGc* co = gc_row(296, GC_COLO_SHADOW);
+  fit_gc(co, 30, 0, &s);
+  run(&s, &o);
+  CHECK(is_legal(&o), "T12 Colosseum shadow base: '%s'", row_of(&o.r, PK2_CAT_PID));
+  s.met_loc = k_gift_miror[0];
+  run(&s, &o);
+  CHECK(!o.said && o.r.n == 0, "T12 a Colosseum shadow met where Miror B is fought");
+
+  /* The XD tutor taught Colosseum and XD Pokemon, not event ones. */
+  { uint16_t mv = 0;
+    const GiftEv* r = NULL;
+    for (int i = 0; i < COUNT(k_gift_events) && !mv; i++) {
+      if (GR_METHOD(k_gift_events[i].rule) != GM_ANTI) continue;
+      uint16_t sp = internal_of(k_gift_events[i].species);
+      for (uint16_t m = 1; m <= 354; m++)
+        if (pk2_line_sources(sp, m) == 0 && pk2_xd_tutor(sp, m)) { mv = m; r = &k_gift_events[i]; break; }
+    }
+    CHECK(mv != 0, "T12 no XD tutor move in an event species");
+    if (mv) {
+      char t[40];
+      fit_event(r, 31, 0, &s);
+      s.moves[0] = mv;
+      say_move(t, mv);
+      t3b_want(&s, t, "event row with an XD tutor move");
+    } }
+
+  /* A "Ruby or Sapphire" row is not an Emerald one. */
+  { const GiftEv* r = NULL;
+    for (int i = 0; i < COUNT(k_gift_events) && !r; i++)
+      if (GR_ORIGIN(k_gift_events[i].rule) == 2 && GR_METHOD(k_gift_events[i].rule) < GM_GC) r = &k_gift_events[i];
+    CHECK(r != NULL, "T12 no either-game row");
+    if (r) {
+      fit_event(r, 32, 0, &s);
+      s.met_game = 1;
+      run(&s, &o);
+      CHECK(o.said, "T12 either-game row in Sapphire");
+      s.met_game = 3;
+      run(&s, &o);
+      CHECK(!o.said && o.r.n == 0, "T12 either-game row in Emerald");
+      CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "Game does not fit that event."),
+            "T12 either-game pick");
+    } }
+
+  /* A Colosseum shadow keeps a shiny roll, so a PID rolled after one does not fit. */
+  { uint16_t idx;
+    uint32_t sd = gc_seed_with(1, 500, &idx);
+    uint8_t ab;
+    int th;
+    fit_gc(co, 33, 0, &s);
+    s.sid = (uint16_t)(idx ^ s.tid);
+    s.pid = gen_gc(sd, true, idx, s.iv, &ab, &th);
+    s.ability = pk_species_ability(s.species, 1) ? ab : 0;
+    CHECK(th == 1, "T12 asked one thrown roll, got %d", th);
+    t3b_want(&s, "GameCube RNG does not fit", "re-rolled PID on a row without the re-roll"); }
+
+  /* The Berry gift: seeds 0-213. */
+  { const GiftEv* r = NULL;
+    for (int i = 0; i < COUNT(k_gift_events) && !r; i++)
+      if (GR_METHOD(k_gift_events[i].rule) == GM_BERRY) r = &k_gift_events[i];
+    CHECK(r != NULL, "T12 no Berry row");
+    if (r) {
+      for (uint32_t seed = 213; seed <= 214; seed++) {
+        fit_event(r, 34, 0, &s);
+        s.pid = gen_forced(seed, (uint16_t)(s.tid ^ s.sid), s.iv);
+        s.ability = pk_species_ability(s.species, 1) ? (uint8_t)(s.pid & 1) : 0;
+        if (seed == 213) t3b_legal(&s, "Berry seed 213");
+        else t3b_want(&s, "Event RNG does not fit", "Berry seed 214");
+      }
+    } }
+
+  /* The ability slot is asked of the row species, not the evolved one. Today no evolution line differs in
+   * having a second ability (a single one is stored twice, or with none from end to end), so the two cannot
+   * answer differently. If a table ever changes that, this fails: add the case then. */
+  for (uint16_t to = 1; to <= 411; to++) {
+    uint16_t from = pk2_preevo(to);
+    if (from) CHECK(!pk_species_ability(from, 1) == !pk_species_ability(to, 1), "T12 ability count %u -> %u", from, to);
+  }
+  /* Not here: a lower REROLL_MAX than 8 but 4 or more. No state of the generator gives four shiny rolls in a
+   * row for any trainer id (all 2^32 checked, B577 review), so it cannot change an answer. */
+}
+
+/* ---- T13: the rows themselves -------------------------------------------------------------- */
+/* The tests above read the tables they test, so a typo in a row passes them. These sums pin the typed
+ * numbers. Change one only together with a new comparison of the rows against PKHeX (the private
+ * check.py of B577). */
+#define PIN_NAMES  0x6424B4DEu
+#define PIN_EVENTS 0xCCEA10DBu
+#define PIN_KINDS  0x2A61B519u
+#define PIN_MIROR  0x02DD4E92u
+#define PIN_GC     0xA0D236BEu
+#define PIN_MOVES  0x191A9DE0u
+#define PIN_EGG    0x05A4B5CAu
+static uint32_t g_sum;
+static void sum_new(void) { g_sum = 2166136261u; }
+static void sum_add(uint32_t v) {
+  for (int i = 0; i < 4; i++) g_sum = (g_sum ^ ((v >> (8 * i)) & 0xFFu)) * 16777619u;
+}
+
+static void sum_is(uint32_t want, const char* table) {
+  CHECK(g_sum == want, "T13 %s changed: sum 0x%08Xu, pinned 0x%08Xu", table, g_sum, want);
+}
+
+static void t13(void) {
+  sum_new();
+  for (int i = 0; i < COUNT(k_gift_names); i++) {
+    const GiftName* n = &k_gift_names[i];
+    for (int k = 0; k < 7; k++) sum_add(n->code[k]);
+    sum_add(n->lang); sum_add(n->group);
+  }
+  sum_is(PIN_NAMES, "k_gift_names");
+  sum_new();
+  for (int i = 0; i < COUNT(k_gift_events); i++) {
+    const GiftEv* r = &k_gift_events[i];
+    sum_add(r->species); sum_add(r->tid); sum_add(r->level); sum_add(r->group); sum_add(r->rule);
+  }
+  sum_is(PIN_EVENTS, "k_gift_events");
+  sum_new();
+  for (int i = 0; i < COUNT(k_gift_kinds); i++) { sum_add(k_gift_kinds[i].tid); sum_add(k_gift_kinds[i].flags); }
+  sum_is(PIN_KINDS, "k_gift_kinds");
+  sum_new();
+  for (int i = 0; i < COUNT(k_gift_miror); i++) sum_add(k_gift_miror[i]);
+  sum_is(PIN_MIROR, "k_gift_miror");
+  sum_new();
+  for (int i = 0; i < COUNT(k_gift_gc); i++) {
+    const GiftGc* r = &k_gift_gc[i];
+    sum_add(r->species); sum_add(r->level); sum_add(r->kind);
+    for (int k = 0; k < 4; k++) sum_add(r->place[k]);
+  }
+  sum_is(PIN_GC, "k_gift_gc");
+  sum_new();
+  for (int i = 0; i < COUNT(k_gift_moves); i++) { sum_add(k_gift_moves[i].species); sum_add(k_gift_moves[i].move); }
+  sum_is(PIN_MOVES, "k_gift_moves");
+  sum_new();
+  for (int i = 0; i < COUNT(k_gift_egg); i++) { sum_add(k_gift_egg[i].species); sum_add(k_gift_egg[i].move); }
+  sum_is(PIN_EGG, "k_gift_egg");
+}
+
 /* ---- --emit FILE: the four 80-byte box records of the emulator check (tools/b577_save.py) ------
  * The same builders as above, with the trainer gender, ribbons and Japanese nickname written into the
  * record itself. Each record is decoded again and judged before it is written. */
@@ -1276,6 +1424,8 @@ int main(int argc, char** argv) {
   t7();
   t10();
   t11();
+  t12();
+  t13();
   printf("host_gift_check_test: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }
