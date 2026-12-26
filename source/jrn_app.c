@@ -1889,14 +1889,14 @@ int __attribute__((noinline)) jrnapp_branch_open(JaView* v, uint32_t parent, uin
 
 /* One leg of the check: a walk down the parent chain. pre = what the next (lower) step's post must be, when `has`; depth = open items. */
 typedef struct JaLeg { uint32_t t, pre, n, depth; uint8_t has; } JaLeg;
-typedef struct JaChk { const char* crossed; char name[25]; uint8_t half, item, diverged; } JaChk;
+typedef struct JaChk { char name[25]; uint8_t crossed, half, item, diverged; } JaChk;
 /* The record at l->t, judged into `c`; the leg moves to its parent. *r is the record that was read. */
 static int ja_leg_step(JaLeg* l, JaChk* c, JrnRec* r) {
   int rc;
   if (l->n >= JA_LEG_MAX) return JRN_E_LOOP;
   rc = jrn_find(&s_j, l->t, r);
   if (rc) return rc;                                         /* a read fault stays JRN_E_IO; a retired step JRN_E_FLOOR */
-  if (r->crossed && !c->crossed) { memcpy(c->name, r->name, 24); c->name[24] = 0; c->crossed = c->name; }
+  if (r->crossed && !c->crossed) { memcpy(c->name, r->name, 24); c->name[24] = 0; c->crossed = 1; }
   if (l->has && r->post != l->pre) c->diverged = 1;
   l->pre = r->pre; l->has = 1;
   l->depth = ja_item_depth(l->depth, r->name);
@@ -1939,9 +1939,10 @@ static int ja_meet(JaLeg* a, JaLeg* b, uint32_t x, JaChk* c) {
   return 0;
 }
 /* The step both lines share: it must still be there, hold the hash both legs expect and be a whole place to rest. */
-static int ja_meet_point(const JaLeg* a, const JaLeg* b, uint32_t x, JaChk* c) {
+static int ja_meet_point(const JaLeg* a, const JaLeg* b, JaChk* c) {
   JrnRec r;
   int rc;
+  if (a->depth || b->depth) c->item = 1;                      /* resting on q would leave an item on nobody */
   if (!a->t) {                                                /* the root: both lines start from the same image */
     if (a->has && b->has && a->pre != b->pre) c->diverged = 1;
     return 0;
@@ -1950,8 +1951,6 @@ static int ja_meet_point(const JaLeg* a, const JaLeg* b, uint32_t x, JaChk* c) {
   if (rc) return rc;                                         /* JRN_E_FLOOR: the shared step is no longer kept */
   if ((a->has && r.post != a->pre) || (b->has && r.post != b->pre)) c->diverged = 1;
   if (ja_half_name(r.name)) c->half = 1;
-  if (a->depth || b->depth) c->item = 1;
-  if (a->t == x && b->depth) c->item = 1;
   return 0;
 }
 
@@ -1972,7 +1971,7 @@ int __attribute__((noinline)) jrnapp_branch_check(uint32_t x, uint32_t w, uint32
   if (rc) return rc;
   rc = ja_meet(&a, &b, x, &c);
   if (rc) return rc;
-  rc = ja_meet_point(&a, &b, x, &c);
+  rc = ja_meet_point(&a, &b, &c);
   if (rc) return rc;
   if (c.crossed) { if (stop) memcpy(stop, c.name, 25); return JRN_E_CROSSED; }
   if (c.half) { if (stop) memcpy(stop, "half a swap", 12); return JRN_E_CROSSED; }
