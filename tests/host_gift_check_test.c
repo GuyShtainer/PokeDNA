@@ -1108,7 +1108,7 @@ static void t10(void) {
 /* ---- T11: the event-egg move note ---------------------------------------------------------- */
 enum { MV_WISH = 273, MV_SPORE = 147, MV_POUND = 1 };
 
-static void t11_mon(uint16_t nat, uint16_t mv, bool event_bit, Mon* o) {
+static Spec t11_spec(uint16_t nat, uint16_t mv, bool event_bit) {
   Spec s;
   fit_event(ev_row(385, 20043), 0x5000, 0, &s);                    /* any well formed record, then re-dressed */
   s.species = internal_of(nat);
@@ -1121,6 +1121,11 @@ static void t11_mon(uint16_t nat, uint16_t mv, bool event_bit, Mon* o) {
   text_name(&s, "ASH");
   memset(s.moves, 0, sizeof s.moves);
   s.moves[0] = mv;
+  return s;
+}
+
+static void t11_mon(uint16_t nat, uint16_t mv, bool event_bit, Mon* o) {
+  Spec s = t11_spec(nat, mv, event_bit);
   whole(&s, PK2_RUN_PIDIV, o);
 }
 
@@ -1206,6 +1211,16 @@ static int emit(const char* path) {
     s.iv[0] ^= 1;
     emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG does not fit", "Negai Jirachi, one IV bit off");
   }
+  int a = 0; /* slot 5: a New York gift that fits, with its special move */
+  while (a < COUNT(k_gift_events) && !(k_gift_events[a].species == 359 && (k_gift_events[a].rule & GR_TIDRANGE))) a++;
+  CHECK(a < COUNT(k_gift_events), "emit: no New York Absol row");
+  if (a < COUNT(k_gift_events)) {
+    fit_event(&k_gift_events[a], 0x1233, 0, &s);
+    dress(&s, k_special[GR_SPECIAL(k_gift_events[a].rule)]);
+    emit_one(f, &s, PK2_LEGAL, "Event RNG fits", "New York Absol");
+  }
+  s = t11_spec(102, MV_WISH, false); /* slot 6: a hatched Exeggcute with an event egg's move */
+  emit_one(f, &s, PK2_CANNOT_TELL, "PID/IV not testable", "hatched Exeggcute with Wish");
   fclose(f);
   printf("emit: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;

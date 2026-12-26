@@ -38,6 +38,8 @@ FRAMES = (
      ("CANNOT TELL", "Fits a Colosseum Pokemon", "This Pokemon's RNG is not checked")),
     ("b577-tanabata-pick", "Pick: Official event",
      ("You say: Official event", "Fits a listed event, but not its RNG.")),
+    ("b577-pcny-legal", "New York gift, all fits: LEGAL", ("LEGAL", "Fits event: PCNY", "Event RNG fits, seed")),
+    ("b577-egg-move", "Hatched with an event egg's move", ("CANNOT TELL", "WISH: known from event eggs")),
 )
 
 

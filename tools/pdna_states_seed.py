@@ -131,7 +131,7 @@ def own_rom_states(img_dir: Path) -> "list[tuple[str, str, str, str, ps.Recipe]]
 
 
 def b577_states(img_dir: Path) -> "list[tuple[str, str, str, str, ps.Recipe]]":
-    """B577: the legality screen of four listed Pokemon in box 1, and one pick. The image is its own: the save is a
+    """B577: the legality screen of listed Pokemon and one hatched one in box 1, and one pick. The image is its own: the save is a
     test copy of Emerald.sav (host_gift_check_test --emit, then tools/b577_save.py), fused as EmeraldB577.gba."""
     img = img_dir / "EmeraldB577.gba"
 
@@ -140,7 +140,8 @@ def b577_states(img_dir: Path) -> "list[tuple[str, str, str, str, ps.Recipe]]":
                          text="run 300, A (boot notice), run 200, then " + ps.Recipe("", steps).describe().split(": ", 1)[1])
 
     def legality(slot: int) -> "tuple[ps.Step, ...]":
-        walk = (ps.press("RIGHT", slot, SET),) if slot else ()
+        walk = ((ps.press("DOWN", slot // 6, SET),) if slot >= 6 else ()) + \
+               ((ps.press("RIGHT", slot % 6, SET),) if slot % 6 else ())
         return (*walk, ps.tap("A", BIG), ps.run(100), ps.press("DOWN", 2, SET), ps.tap("A", BIG), ps.run(200))
 
     rows = (("b577-jirachi-legal", "B577: WISHMKR Jirachi, LEGAL, the event named", legality(0)),
@@ -148,7 +149,9 @@ def b577_states(img_dir: Path) -> "list[tuple[str, str, str, str, ps.Recipe]]":
             ("b577-xd-legal", "B577: XD shadow Teddiursa, LEGAL, the trainer row", legality(2)),
             ("b577-umbreon-unchecked", "B577: Colosseum Umbreon, CANNOT TELL, RNG not checked", legality(3)),
             ("b577-tanabata-pick", "B577: the Japanese event Jirachi after picking Official event",
-             (*legality(1), ps.tap("A", BIG), ps.tap("A", BIG), ps.run(100))))
+             (*legality(1), ps.tap("A", BIG), ps.tap("A", BIG), ps.run(100))),
+            ("b577-pcny-legal", "B577: a Pokemon Center New York Absol with Spite, LEGAL", legality(5)),
+            ("b577-egg-move", "B577: hatched Exeggcute with Wish, CANNOT TELL, known from event eggs", legality(6)))
     return [("g3-twins", name, what, img.name, rec(*steps)) for name, what, steps in rows]
 
 
