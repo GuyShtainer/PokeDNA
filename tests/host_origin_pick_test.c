@@ -11,6 +11,7 @@
  *      source/gb_session.c source/rom_gblearn.c source/rom_gbbase.c source/rom_gbsprite.c \
  *      source/gb_sprite_codec.c source/ui_font.c source/gb_sidecar.c source/xfer_rec.c \
  *      source/item_map_g2g3.c source/gb_legality.c source/gb_legal_gen.c tests/gen12_fixture.c \
+ *      source/gift_check.c source/gen3_legality_hooks.c source/learnsets2.c source/gen3_pidiv.c \
  *      -o /tmp/hop && /tmp/hop
  *
  * T6  the sweep sorts ILLEGAL, QUESTIONABLE, CANNOT TELL (by pk2_grade_rank, never the raw value,
@@ -102,16 +103,17 @@ static Pk2Report mkrep(uint8_t origin, uint8_t grade) {
 static const char* want_line(uint8_t origin, uint8_t id, const PkMon* m) {
   int ctl = m->isEgg || m->metLevel == 0;
   switch (id) {
-    case OP_COLOSSEUM: case OP_XD: return ctl ? "Does not fit: no eggs in that game." : "No list yet. Nothing to compare.";
-    case OP_BONUS_DISC:            return "Event mark found. No event list yet.";
-    case OP_BOX_EGG:               return "Hatched, so it can fit. No event list yet.";
+    case OP_COLOSSEUM:             return ctl ? "Does not fit: no eggs in that game." : "Not on the Colosseum list.";
+    case OP_XD:                    return ctl ? "Does not fit: no eggs in that game." : "Not on the XD list.";
+    case OP_BONUS_DISC:            return "Not a GameCube gift PokeDNA knows.";
+    case OP_BOX_EGG:               return "Hatched, so it can fit. Eggs are not listed.";
     case OP_GB_GAME:               return m->species == 277 ? "Does not fit: too new for Game Boy." : "Fits: this Pokemon is in those games.";
     case OP_INGAME_TRADE:          return "Not a trade PokeDNA knows.";   /* no trade table in this build */
     case OP_GIFT_BATTLE:           return "Not a gift PokeDNA knows.";
     case OP_OFFICIAL_EVENT:
-      return origin == PK2_ORG_EVENT_EGG ? "Hatched, so it can fit. No event list yet."
-           : origin == PK2_ORG_EVENT     ? "Event mark found. No event list yet."
-                                         : "No event mark found. No event list yet.";
+      return origin == PK2_ORG_EVENT_EGG ? "Hatched, so it can fit. Eggs are not listed."
+           : origin == PK2_ORG_EVENT     ? "Event mark found. Not on the list."
+                                         : "No event mark found. Not on the list.";
     default: return NULL;
   }
 }
@@ -136,6 +138,7 @@ static void t7(void) {
   for (unsigned w = 0; w < sizeof k_want / sizeof k_want[0]; w++) {
     for (int v = 0; v < 2; v++) {                       /* a Pikachu, then a hatched/egg Hoenn mon */
       PkMon m = mkmon(v ? 277 : 25, v, v ? 0 : 5);
+      if (k_want[w].origin == PK2_ORG_EVENT) m.ribbons = 1u << 31;   /* that origin means the event mark is set */
       Pk2Report R = mkrep(k_want[w].origin, PK2_CANNOT_TELL);
       PkMon m0 = m; Pk2Report R0 = R;
       uint8_t ids[OP_MAX_LIST];
@@ -205,6 +208,19 @@ static void t7(void) {
     strcpy(R.origin_text, "Wild, ROUTE 119"); R.origin = PK2_ORG_WILD; R.grade = PK2_LEGAL;
     CHECK(same(origin_sub_text(&R), "Wild, ROUTE 119"), "T7: the origin line is the sub text"); }
   printf("     %d picks checked, %d refused\n", offered, refused);
+}
+
+/* B577: the pick asks the lists first. Their answer follows the record's own event mark, not the
+ * report's origin, so a marked record under "unknown" tells the two apart. */
+static void t_gift_wired(void) {
+  printf("B577 a pick reads the event lists\n");
+  PkMon m = mkmon(25, 0, 5);
+  m.ribbons = 1u << 31;
+  Pk2Report R = mkrep(PK2_ORG_UNKNOWN, PK2_CANNOT_TELL);
+  OriginPick pk;
+  CHECK(origin_pick_check(&m, &R, OP_OFFICIAL_EVENT, &pk) && same(pk.line, "Event mark found. Not on the list."),
+        "B577: the event lists answer the pick");
+  CHECK(pk.grade == PK2_CANNOT_TELL, "B577: and the pick still does not grade");
 }
 
 /* ---- T6b: native Game Boy cells are told apart from Gen-3 ones ---- */
@@ -361,6 +377,7 @@ int main(void) {
   t6();
   t6b();
   t7();
+  t_gift_wired();
   t_trade_line();
   t8();
   printf("host_origin_pick_test: %d checks, %d failures\n", g_checks, g_fail);
