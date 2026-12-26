@@ -26,8 +26,12 @@
 #include "gift_rows.inc"
 
 /* 1 = a full fit reads LEGAL. 0 = the origin stays EVENT or GC, so the banner is always CANNOT TELL. */
+#ifndef GIFT_FIT_IS_LEGAL
 #define GIFT_FIT_IS_LEGAL   1
+#endif
+#ifndef SHADOW_FIT_IS_LEGAL
 #define SHADOW_FIT_IS_LEGAL 1
+#endif
 
 #define COUNT(a)    ((int)(sizeof(a) / sizeof((a)[0])))
 #define LINE_MAX    4        /* longest Gen-3 line is 3; the same bound as gen3_legality_hooks.c */

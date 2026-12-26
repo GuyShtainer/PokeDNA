@@ -5,12 +5,15 @@
  * forward generators written here from plan section 4 (not by the searches under test), with fixed seeds.
  * Proven: T1 every row is found and every checked method finds its own Pokemon; T3 one wrong field stops
  * the fit and the pick names it; T3b each LEGAL condition stops LEGAL alone; T4 one flipped IV bit does.
+ * T2 no listed Pokemon is accused by the whole checker; T7 the RNG row is written once.
+ * A second build with -DGIFT_FIT_IS_LEGAL=0 -DSHADOW_FIT_IS_LEGAL=0 must pass too (run by hand).
  * Not proven here: that the rows or the methods match a game. */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "../source/gift_check.c"
 #include "gen3_edit.h"
+#include "gen3_box.h"
 
 static int g_fail, g_checks;
 #define CHECK(x, ...) do { g_checks++; if (!(x)) { g_fail++; if (g_fail < 40) { printf("FAIL line %d: ", __LINE__); \
@@ -107,7 +110,22 @@ static int pid_rows(const Pk2Report* r) {
   return n;
 }
 
-static bool is_legal(const Mon* o) { return o->r.origin == PK2_ORG_GIFT_FIT; }
+static int pid_rows(const Pk2Report* r);
+static bool has_row(const Pk2Report* r, const char* text);
+
+/* "Fits" = the full fit (plan 4a). Its origin and grade follow the two switches: with a switch 0 the
+ * Pokemon stays at EVENT or GC, and the banner reads CANNOT TELL. */
+static bool is_legal(const Mon* o) {
+  bool fits = has_row(&o->r, "Fits the list. This is not proof.");
+  bool on = has_row(&o->r, "Not checked: trainer's other Pokemon") ? SHADOW_FIT_IS_LEGAL : GIFT_FIT_IS_LEGAL;
+  uint8_t unproven = o->f.is_gc ? PK2_ORG_GC : PK2_ORG_EVENT;
+  if ((o->r.origin == PK2_ORG_GIFT_FIT) != (fits && on)) {
+    g_checks++;
+    g_fail++;
+    printf("FAIL origin %d against fits %d, switch %d, unproven %d\n", o->r.origin, fits, on, unproven);
+  }
+  return fits;
+}
 
 /* ---- forward generators (plan section 4) ----------------------------------- */
 static uint16_t g_next(uint32_t* s) { *s = *s * 0x41C64E6Du + 0x6073u; return (uint16_t)(*s >> 16); }
@@ -814,11 +832,154 @@ static void t4(void) {
   printf("T4: %d event methods and the GameCube one\n", methods);
 }
 
+/* ---- T2 and T7: through the whole checker ----------------------------------- */
+/* A listed Pokemon as a game would hold it: a move it can have (the row's special one first), and for a
+ * Japanese record a nickname of five letters. */
+static void dress(Spec* s, uint16_t special) {
+  int n = 0;
+  if (special) s->moves[n++] = special;
+  for (uint16_t mv = 1; mv <= 354 && n < 1; mv++) {
+    int need = (pk2_line_sources(s->species, mv) & LG2_SRC_LEVELUP) ? pk2_line_min_levelup(s->species, mv) : -1;
+    if (need >= 0 && need <= s->level) s->moves[n++] = mv;
+  }
+}
+
+static void whole(const Spec* s, uint8_t flags, Mon* o) {
+  build(s, o);
+  if (s->lang == 1) {
+    memset(o->rec + 0x08, 0xFF, 10);
+    for (int i = 0; i < 5; i++) o->rec[0x08 + i] = gen3_encode_char("MONJP"[i]);
+    CHECK(pk_decode_mon(o->rec, false, &o->m), "decode");
+    o->m.otGender = s->gender;
+    o->m.ribbons = s->ribbons;
+  }
+  pk_resolve(&o->m);
+  facts(o);
+  pk_check_legality2_ex(&o->m, &o->r, flags);
+}
+
+static int t2_mons, t2_evolved, t2_legal, t2_grey;
+
+static void t2_check(const Spec* s, bool checked, const char* what, int i) {
+  Mon o;
+  for (int pass = 0; pass < 2; pass++) {
+    uint8_t flags = pass ? PK2_RUN_PIDIV : 0;
+    whole(s, flags, &o);
+    CHECK(o.r.n_suspect == 0 && o.r.n_invalid == 0, "T2 %s %d sp %u lv %u pass %d: accused", what, i, s->species,
+          s->level, pass);
+    for (int k = 0; k < o.r.n; k++)
+      if (o.r.row[k].sev != PK2_INFO)
+        printf("  T2 %s %d sp %u: %s\n", what, i, s->species, o.r.row[k].text);
+    CHECK(o.r.origin_text[0] == 'F', "T2 %s %d: origin line '%s'", what, i, o.r.origin_text);
+    if (!pass) {
+      CHECK(o.r.grade == PK2_CANNOT_TELL, "T2 %s %d: the quick pass must be CANNOT TELL (%d)", what, i, o.r.grade);
+      continue;
+    }
+    CHECK(pid_rows(&o.r) == 1 && o.r.pidiv_ran == 1, "T2 %s %d: %d PID rows, pidiv_ran %d", what, i, pid_rows(&o.r),
+          o.r.pidiv_ran);
+    bool shadow = has_row(&o.r, "Not checked: trainer's other Pokemon");
+    uint8_t want = checked && (shadow ? SHADOW_FIT_IS_LEGAL : GIFT_FIT_IS_LEGAL) ? PK2_LEGAL : PK2_CANNOT_TELL;
+    CHECK(o.r.grade == want, "T2 %s %d sp %u lv %u: grade %d, want %d ('%s' '%s')", what, i, s->species, s->level,
+          o.r.grade, want, row_of(&o.r, PK2_CAT_PID), o.r.n > 1 ? o.r.row[1].text : "");
+    t2_legal += o.r.grade == PK2_LEGAL;
+    t2_grey += o.r.grade == PK2_CANNOT_TELL;
+  }
+  t2_mons++;
+  if (!checked) return;                                /* one IV bit off: still never accused */
+  Spec bad = *s;
+  bad.iv[0] ^= 1;
+  whole(&bad, PK2_RUN_PIDIV, &o);
+  CHECK(o.r.n_suspect == 0 && o.r.n_invalid == 0 && o.r.grade == PK2_CANNOT_TELL, "T2 %s %d: an IV bit off: %d", what,
+        i, o.r.grade);
+}
+
+/* The Pokemon and every later stage of its line that has a known floor level. */
+static void t2_line(const Spec* s, bool checked, uint16_t special, const char* what, int i) {
+  t2_check(s, checked, what, i);
+  for (uint16_t ev = 1; ev <= 411; ev++) {
+    int floor = pk2_evo_floor(ev);
+    if (floor == PK_EVO_NO_DATA || !pk_national_no(ev)) continue;
+    uint16_t back = pk2_preevo(ev);
+    for (int step = 0; step < LINE_MAX && back && back != s->species; step++) back = pk2_preevo(back);
+    if (back != s->species) continue;
+    Spec e = *s;
+    e.species = ev;
+    if ((int)e.level < floor) e.level = (uint8_t)floor;
+    memset(e.moves, 0, sizeof e.moves);
+    dress(&e, special);
+    t2_evolved++;
+    t2_check(&e, checked, what, i);
+  }
+}
+
+static void t2(void) {
+  for (int i = 0; i < COUNT(k_gift_events); i++) {
+    const GiftEv* r = &k_gift_events[i];
+    Spec s;
+    Gen g = fit_event(r, 0x2000u + (uint32_t)i * 41u, 0, &s);
+    uint16_t special = GR_SPECIAL(r->rule) ? k_special[GR_SPECIAL(r->rule) & 3u] : 0;
+    if (pk_national_no(s.species) == 375 || pk_national_no(s.species) == 376) s.ribbons |= RIBBON_NATIONAL;
+    dress(&s, special);
+    t2_line(&s, g.checked, special, "event", i);
+  }
+  for (int i = 0; i < COUNT(k_gift_gc); i++) {
+    const GiftGc* r = &k_gift_gc[i];
+    Spec s;
+    Gen g = fit_gc(r, 0x3000u + (uint32_t)i * 43u, 0, &s);
+    uint16_t special = 0, key = (uint16_t)(r->species | ((k_gift_kinds[r->kind].flags & GK_XD) ? GX : 0));
+    for (int k = 0; k < COUNT(k_gift_moves) && !special; k++)
+      if (k_gift_moves[k].species == key) special = k_gift_moves[k].move;
+    dress(&s, special);
+    int n = 1;
+    for (int k = 0; k < COUNT(k_gift_moves) && special; k++)
+      if (k_gift_moves[k].species == key && k_gift_moves[k].move != special && n < 4) s.moves[n++] = k_gift_moves[k].move;
+    t2_line(&s, g.checked, special, "gc", i);
+  }
+  /* Channel Jirachi: met level 0, and it must still read as an event, never as hatched */
+  int channel = 0;
+  for (int i = 0; i < COUNT(k_gift_events); i++) {
+    const GiftEv* r = &k_gift_events[i];
+    if (!(r->rule & GR_SIDFREE)) continue;
+    Spec s;
+    fit_event(r, 0x77, 0, &s);
+    dress(&s, 0);
+    Mon o;
+    whole(&s, PK2_RUN_PIDIV, &o);
+    CHECK(r->level == 0 && o.r.origin == PK2_ORG_EVENT && o.r.origin_text[0] == 'F', "Channel: origin %d '%s'",
+          o.r.origin, o.r.origin_text);
+    channel++;
+  }
+  CHECK(channel > 0, "no Channel row");
+  printf("T2: %d listed Pokemon through the checker (%d of them evolved stages): %d LEGAL, %d CANNOT TELL\n", t2_mons,
+         t2_evolved, t2_legal, t2_grey);
+}
+
+static void t7_one(const Spec* s, bool shadow, const char* what) {
+  Mon o;
+  whole(s, PK2_RUN_PIDIV, &o);
+  CHECK(pid_rows(&o.r) == 1 && o.r.pidiv_ran == 1, "T7 %s: %d PID rows, pidiv_ran %d", what, pid_rows(&o.r),
+        o.r.pidiv_ran);
+  CHECK(has_row(&o.r, "Fits the list. This is not proof."), "T7 %s: no 'not proof' row", what);
+  CHECK(has_row(&o.r, "Not checked: trainer's other Pokemon") == shadow, "T7 %s: trainer row", what);
+}
+
+static void t7(void) {
+  Spec s;
+  fit_event(ev_row(385, 20043), 0x5000, 0, &s);
+  dress(&s, 0);
+  t7_one(&s, false, "WISHMKR Jirachi");
+  fit_gc(gc_row(216, GC_XD_SHADOW_BALL), 22, 0, &s);
+  dress(&s, 0);
+  t7_one(&s, true, "XD shadow");
+}
+
 int main(void) {
   t1();
   t3();
   t3b();
   t4();
+  t2();
+  t7();
   printf("host_gift_check_test: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }
