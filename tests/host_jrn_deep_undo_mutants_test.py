@@ -27,6 +27,9 @@ MUTANTS = [
     ("always waits without a spare", ["r4"], "app", "  /* a spare exists: nothing would be dropped */\n", "\n  return 1;\n"),
     ("the funnel hook only flushes", ["r5"], "app", "  return jrnapp_flush_room(!jrn_pending(&s_j));", "  return jrnapp_flush();"),
     ("the rest point only flushes", ["r6"], "test", "  (void)jrnapp_flush_room(false);", "  (void)jrnapp_flush();"),
+    ("any full history drops, postponed or not", ["r10", "r11", "r12"], "app", "s_j.stopped || !s_rest.waits) return rc;", "s_j.stopped || !ja_waits()) return rc;"),
+    ("the drop runs at any rest point", ["r14"], "app", "if ((!need && rc != JRN_E_FULL) ||", "if ((!need && rc == 12345) ||"),
+    ("one postponed drop allows more", ["r13"], "app", "  s_rest.waits = 0;\n", ""),
 ]
 
 
@@ -72,7 +75,7 @@ def main() -> int:
         with ThreadPoolExecutor(int(os.environ.get("HOST_INNER_JOBS", "2"))) as pool:
             results = pool.map(lambda j: build_and_run(j[2], j[3], j[4]), jobs)
         for (name, rows, *_), res in zip(jobs, results):
-            red = sorted(set(re.findall(r"^FAIL: (r\d)\b", res.stdout, re.M)))
+            red = sorted(set(re.findall(r"^FAIL: (r\d+)\b", res.stdout, re.M)))
             caught = res.returncode != 0 and all(r in red for r in rows)
             print(f"{'ok  ' if caught else 'FAIL'} mutant '{name}' -> RED rows {red} (needs {rows})")
             if not caught:

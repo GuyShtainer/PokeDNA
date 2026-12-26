@@ -526,6 +526,20 @@ static void t_fifth_fork_below(void) {
   close_screen();
 }
 
+/* Closing a fork below an open one: only its own list goes, the hand stays on it. */
+static void t_close_lower(void) {
+  five_forks();
+  open_screen();
+  down_to("+ 2 other branches"); press(KEY_A);
+  down_to("+ 2 other branches"); press(KEY_A);
+  CHECK(selected("- 2 other"), "close lower: opened (%s)", sel_text());
+  press(KEY_A);
+  CHECK(selected("+ 2 other"), "close lower: the hand stays on the fork closed (%s)", sel_text());
+  press(KEY_DOWN);
+  CHECK(selected("M2 000"), "close lower: the next step is right below (%s)", sel_text());
+  close_screen();
+}
+
 /* The row that says older steps are not shown (a two-page start budget makes it) refuses A, in the list and in the branch. */
 static void t_not_shown(void) {
   uint32_t f, old;
@@ -613,6 +627,7 @@ int main(int argc, char** argv) {
   t_nested();
   t_fifth_fork();
   t_fifth_fork_below();
+  t_close_lower();
   t_not_shown();
   t_full();
   t_gone();

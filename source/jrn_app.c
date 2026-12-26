@@ -183,7 +183,7 @@ static __attribute__((noinline)) int ja_own_gate(void) {
 #define JA_SW_ENT    256u      /* directory entries read */
 #define JA_SW_PDP    16u       /* .pdp files examined */
 #define JA_SW_CAND   4u        /* rings removed per boot */
-typedef struct { uint8_t pdp; uint8_t swept; uint8_t wip; uint8_t pad; } JaRest;   /* NAMED: 4 B, the only new EWRAM; pdp resets at open/close/clear, swept lasts the boot */
+typedef struct { uint8_t pdp; uint8_t swept; uint8_t wip; uint8_t waits; } JaRest;   /* NAMED: 4 B, the only new EWRAM; pdp resets at open/close/clear, swept lasts the boot */
 static JaRest EWRAM_BSS s_rest;
 
 /* Read a .pdp: the path length (1..254) and the NUL-terminated path at b + 5, or 0 for absent / torn / wrong CRC. */
@@ -598,7 +598,8 @@ static int ja_prepare(ImgRec* r, uint64_t nk, bool have_key) {
   int rc;
   if (!r || !r->j || s_state != JA_OK || s_j.readonly || s_j.stopped) return 0;
   rmbl_pause();
-  rc = ja_waits() ? jrn_prepare_first(&s_j) : jrn_prepare(&s_j);
+  s_rest.waits = (uint8_t)ja_waits();                        /* remembered: only a drop owed by a save or an open may run later */
+  rc = s_rest.waits ? jrn_prepare_first(&s_j) : jrn_prepare(&s_j);
   if (rc == JRN_OK && have_key && s_own.adopt && nk != s_key) {
     /* Adopted older journal: the owner record FIRST, then the redirect. A cut between them leaves a journal only this file can
      * re-adopt (SAME); the reverse order would leave a redirect with no owner that the next byte copy could adopt (NONE). */
@@ -666,9 +667,10 @@ int jrnapp_flush(void) {
 /* B579: a flush; when it (or `need`: a chained step) found no room because the drop is waiting, the drop runs now, then the flush again. */
 int jrnapp_flush_room(bool need) {
   int rc = jrnapp_flush();
-  if ((!need && rc != JRN_E_FULL) || !s_r || !s_r->j || s_state != JA_OK || s_j.stopped || !ja_waits()) return rc;
+  if ((!need && rc != JRN_E_FULL) || !s_r || !s_r->j || s_state != JA_OK || s_j.stopped || !s_rest.waits) return rc;
   rmbl_pause(); rc = jrn_prepare(&s_j); rmbl_resume();
   if (rc) { ja_event("no room, drop failed", rc); return rc; }
+  s_rest.waits = 0;
   return jrnapp_flush();
 }
 

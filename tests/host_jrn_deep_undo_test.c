@@ -1,7 +1,7 @@
 /* B579: a deep undo in a full history keeps the redo. The clean-up of the oldest part waits while it holds the step the player
  * stands on or the step the card's .sav sits on, and runs when a new step finds no room. Real source/journal*.c, jrn_app.c (compiled
  * INTO this file so the test sees its statics), img_stage.c over the real FatFs on a RAM disk. Rows of docs/B579-lanes/plan.md
- * section 5 (a FAIL line starts with its row, "r1".."r9"):
+ * section 5 (a FAIL line starts with its row, "r1".."r14"):
  *   1. a deep undo into the oldest part, save, reopen: the redo is offered and reaches the newest state byte for byte;
  *   2. the same from the very start;
  *   3. re-apply at open, closed unsaved, reopened: offered again (the ring rolled once before; and from the very start);
@@ -9,7 +9,11 @@
  *   5. a step too big for the last part is recorded, not lost;
  *   6. no room for a small step: the rest point runs the drop;
  *   7. a .sav changed by the game cleans up at open;   8. an ordinary full ring cleans up at open;
- *   9. the power goes off at every sector write of the edit that runs the waiting drop.
+ *   9. the power goes off at every sector write of the edit that runs the waiting drop;
+ *  10. undone to the very start and saved: the wait outlives the first new edit, a big step after it is recorded;
+ *  11. never saved again: no drop was postponed, the .sav's part stays and the steps are offered after a power cut;
+ *  12. no room for the undo's own marker, not saved: the redo stays;   13. one save allows one drop;
+ *  14. more rest points after the save write nothing and drop nothing.
  * Mutants: tests/host_jrn_deep_undo_mutants_test.py.
  *
  *   cc -std=c11 -O1 -Wall -Wextra -Wno-unused-function -DFF_USE_MKFS=1 -Dsiprintf=sprintf -Dsniprintf=snprintf \
@@ -270,6 +274,58 @@ static void power_cuts(void) {
   printf("  r9: %ld sector writes: place kept at %d cuts, empty at %d, new edit offered at %d\n", n, seen[1], seen[3], seen[2]);
 }
 
+/* ---- only the drop a save or an open postponed may run inside an edit --------------------------------------------------- */
+static unsigned room(void) { return (unsigned)(JRN_SEG_SIZE - s_j.tail_off); }
+/* The wait must outlive the edit that moves the cursor off the very start (nothing on the card names that place in this session). */
+static void start_then_big(void) {
+  CHECK(fill(0, 99999) && deep(), "r10 setup");
+  save(); rest();
+  CHECK(parts(1, 3), "r10 the drop did not wait: parts %u..%u", s_j.seg_first, s_j.seg_last);
+  CHECK(stage_edit(12) && stage_edit(3000), "r10 stage"); rest();
+  CHECK(!RA.lost && parts(2, 4), "r10 lost %u parts %u..%u", (unsigned)RA.lost, s_j.seg_first, s_j.seg_last);
+}
+/* A long session that is never saved: nothing was postponed, so the .sav's own part stays and a power cut still offers the steps. */
+static void never_saved(void) {
+  char s[25]; int i, mv;
+  g_segs = 2; owed = 0;
+  CHECK(world(), "r11 setup"); memcpy(card, sv, sizeof card);
+  for (i = 1; i < 40000 && !(s_j.seg_last == 3u && s_j.tail_seg == 2u); i++) { (void)stage_edit(12); rest(); if (i % 20 == 0) { save(); rest(); } }
+  CHECK(jrnapp_jump(3, s, &mv) == JRN_OK, "r11 undo"); read_pc();
+  save(); rest();
+  for (i = 0; i < 9000 && !RA.lost && parts(1, 3); i++) { (void)stage_edit(12); rest(); }
+  CHECK(RA.lost && parts(1, 3), "r11 parts %u..%u lost %u after %d unsaved edits", s_j.seg_first, s_j.seg_last, (unsigned)RA.lost, i);
+  boot(0);
+  CHECK(offer_n > 500u, "r11 offered %u", offer_n);
+}
+/* No room even for the undo's own marker, nothing saved: the redo stays. */
+static void marker_no_room(void) {
+  unsigned a, c;
+  CHECK(fill(3, 400), "r12 setup");
+  a = room(); (void)stage_edit(12); rest(); c = a - room();
+  while (room() >= 56u && !RA.lost) { (void)stage_edit(room() < 2u * c ? 12u + (room() - c) / 2u - 4u : 12u); rest(); }   /* the old and the new bytes are both kept */
+  CHECK(!RA.lost && room() < 56u, "r12 setup: %u bytes free, lost %u", room(), (unsigned)RA.lost);
+  g_tip = jrnapp_cursor(); memcpy(imgTip, sv, sizeof sv);
+  CHECK(deep(), "r12 undo"); rest(); rest();
+  CHECK(parts(1, 3) && back(), "r12 the redo went without a save: parts %u..%u", s_j.seg_first, s_j.seg_last);
+}
+/* One save postpones one drop: after it ran, a session that never saves again stops recording as before, it does not eat the next part. */
+static void one_drop(void) {
+  int i;
+  CHECK(fill(3, 99999) && deep(), "r13 setup");
+  save(); rest();
+  for (i = 0; i < 9000 && !RA.lost && s_j.seg_first < 3u; i++) { (void)stage_edit(12); rest(); }
+  CHECK(RA.lost && parts(2, 4), "r13 parts %u..%u lost %u after %d edits", s_j.seg_first, s_j.seg_last, (unsigned)RA.lost, i);
+}
+
+/* Coming home again and again after the save changes nothing: the drop waits for a step, not for a rest point. */
+static void more_rests(void) {
+  unsigned long w0; int i;
+  CHECK(fill(3, 99999) && deep(), "r14 setup");
+  save(); rest(); w0 = rd_writes;
+  for (i = 0; i < 5; i++) rest();
+  CHECK(rd_writes == w0 && parts(1, 3) && back(), "r14 parts %u..%u, %lu sector writes at idle rest points", s_j.seg_first, s_j.seg_last, rd_writes - w0);
+}
+
 int main(void) {
   static Gen3SaveInfo info;
   static uint8_t scr[G3_SECTOR_DATA_SIZE * 4];
@@ -289,6 +345,11 @@ int main(void) {
   changed_by_game();
   ordinary_full();
   power_cuts();
+  start_then_big();
+  never_saved();
+  marker_no_room();
+  one_drop();
+  more_rests();
   printf("host_jrn_deep_undo_test: %lu checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
 }
