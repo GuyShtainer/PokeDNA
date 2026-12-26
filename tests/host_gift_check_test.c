@@ -450,7 +450,7 @@ static void t3_bad(const Spec* s, uint8_t pick, const char* want, const char* wh
   Mon o;
   run(s, &o);
   CHECK(!o.said && o.r.origin == 0 && o.r.n == 0, "T3 %s: still fits: '%s'", what, o.r.origin_text);
-  const char* line = pk2_gift_pick_line(&o.m, pick);
+  const char* line = pk2_gift_pick_line(&o.m, pick, &o.r);
   CHECK(line && !strcmp(line, want), "T3 %s: pick '%s', wanted '%s'", what, line ? line : "(null)", want);
 }
 
@@ -464,7 +464,12 @@ static void t3(void) {
   Mon o;
   run(&ok, &o);
   CHECK(is_legal(&o), "T3 base event must fit: '%s'", row_of(&o.r, PK2_CAT_PID));
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "Fits an event on the list."), "T3 base pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "Fits an event on the list."), "T3 base pick");
+  s = ok; s.iv[0] ^= 1;                    /* the fields fit, the RNG does not: the pick must not read as a yes */
+  run(&s, &o);
+  CHECK(has_row(&o.r, "Event RNG does not fit") &&
+        !strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "Fits a listed event, but not its RNG."),
+        "T3 pick with a refused RNG: '%s'", pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r));
   s = ok; s.tid ^= 1;
   t3_bad(&s, OP_OFFICIAL_EVENT, "Trainer id does not fit that event.", "id");
   s = ok; s.sid = 1;
@@ -507,15 +512,24 @@ static void t3(void) {
   fit_event(disc, 0x99, 0, &ok);
   run(&ok, &o);
   CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits a GameCube gift, id 31121"), "disc: '%s'", o.r.origin_text);
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BONUS_DISC), "Fits a GameCube gift."), "disc pick");
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "Event mark found. Not on the list.") ||
-        !strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "No event mark found. Not on the list.") ||
-        strstr(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "does not fit") != NULL, "disc under the event pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BONUS_DISC, &o.r), "Fits a GameCube gift."), "disc pick");
+  {
+    Spec bad = ok;
+    Mon q;
+    bad.iv[0] ^= 1;
+    run(&bad, &q);
+    CHECK(has_row(&q.r, "Event RNG does not fit") &&
+          !strcmp(pk2_gift_pick_line(&q.m, OP_BONUS_DISC, &q.r), "Fits a listed gift, but not its RNG."),
+          "disc pick with a refused RNG: '%s'", pk2_gift_pick_line(&q.m, OP_BONUS_DISC, &q.r));
+  }
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "Event mark found. Not on the list.") ||
+        !strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "No event mark found. Not on the list.") ||
+        strstr(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT, &o.r), "does not fit") != NULL, "disc under the event pick");
   s = ok; s.gender ^= 1;
   run(&s, &o);
   CHECK(!is_legal(&o), "disc gender");
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BONUS_DISC), "Trainer gender does not fit that gift."), "disc gender pick '%s'",
-        pk2_gift_pick_line(&o.m, OP_BONUS_DISC));
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BONUS_DISC, &o.r), "Trainer gender does not fit that gift."), "disc gender pick '%s'",
+        pk2_gift_pick_line(&o.m, OP_BONUS_DISC, &o.r));
   s = ok; s.species = internal_of(10);
   t3_bad(&s, OP_BONUS_DISC, "Not a GameCube gift PokeDNA knows.", "disc species");
 
@@ -542,8 +556,8 @@ static void t3(void) {
   fit_gc(sh, 6, 0, &ok);
   run(&ok, &o);
   CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits an XD Pokemon"), "XD base '%s'", o.r.origin_text);
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD), "Fits an XD Pokemon."), "XD pick");
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM), "Fits XD, not Colosseum."), "XD under Colosseum");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD, &o.r), "Fits an XD Pokemon."), "XD pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM, &o.r), "Fits XD, not Colosseum."), "XD under Colosseum");
   s = ok; s.met_level++;
   t3_bad(&s, OP_XD, "Not on the XD list.", "gc level");
   s = ok; s.met_loc = 1;
@@ -562,8 +576,8 @@ static void t3(void) {
   fit_gc(co, 7, 0, &ok);
   run(&ok, &o);
   CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits a Colosseum Pokemon"), "Colosseum base '%s'", o.r.origin_text);
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM), "Fits a Colosseum Pokemon."), "Colosseum pick");
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD), "Fits Colosseum, not XD."), "Colosseum under XD");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM, &o.r), "Fits a Colosseum Pokemon."), "Colosseum pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD, &o.r), "Fits Colosseum, not XD."), "Colosseum under XD");
   s = ok; s.ribbons |= 0x80000000u;
   t3_bad(&s, OP_COLOSSEUM, "Not on the Colosseum list.", "Colosseum species with the event bit");
   s = ok; s.met_loc = k_gift_miror[0];
@@ -585,12 +599,12 @@ static void t3(void) {
   fit_event(r, 0x42, 0, &ok);
   s = ok; s.met_level = 0;
   build(&s, &o);
-  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BOX_EGG), "Hatched, so it can fit. Eggs are not listed."), "box egg");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BOX_EGG, &o.r), "Hatched, so it can fit. Eggs are not listed."), "box egg");
   build(&ok, &o);
-  CHECK(!pk2_gift_pick_line(&o.m, OP_BOX_EGG), "box egg, not hatched: the pick file says nothing");
-  CHECK(!pk2_gift_pick_line(&o.m, OP_DONT_KNOW) && !pk2_gift_pick_line(&o.m, OP_GB_GAME), "other picks");
+  CHECK(!pk2_gift_pick_line(&o.m, OP_BOX_EGG, &o.r), "box egg, not hatched: the pick file says nothing");
+  CHECK(!pk2_gift_pick_line(&o.m, OP_DONT_KNOW, &o.r) && !pk2_gift_pick_line(&o.m, OP_GB_GAME, &o.r), "other picks");
   o.m.isEgg = true;
-  CHECK(!pk2_gift_pick_line(&o.m, OP_XD), "an egg keeps its own line");
+  CHECK(!pk2_gift_pick_line(&o.m, OP_XD, &o.r), "an egg keeps its own line");
   facts(&o);
   memset(&o.r, 0, sizeof o.r);
   CHECK(!pk2_hook_gift(&o.m, &o.f, PK2_RUN_PIDIV, &o.r) && !o.r.origin, "an egg is never looked up");
