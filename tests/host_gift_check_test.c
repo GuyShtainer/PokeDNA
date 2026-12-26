@@ -46,7 +46,10 @@ typedef struct {
 
 static void build(const Spec* s, Mon* o) {
   uint8_t base[80];
-  gen3_build_mon(s->species, s->level, s->pid, ((uint32_t)s->sid << 16) | s->tid, "GUY", 3, base);
+  char nick[11] = { 0 };                 /* as a gift comes: its species name in capitals */
+  const char* sn = pk_species_name(s->species);
+  for (int i = 0; i < 10 && sn[i]; i++) nick[i] = (sn[i] >= 'a' && sn[i] <= 'z') ? (char)(sn[i] - 32) : sn[i];
+  gen3_build_mon(s->species, s->level, s->pid, ((uint32_t)s->sid << 16) | s->tid, nick, 3, base);
   EditMon e;
   gen3_edit_load(base, false, &e);
   em_set_pid(&e, s->pid);
@@ -256,7 +259,7 @@ static Gen fit_event(const GiftEv* r, uint32_t seed, int want_thrown, Spec* s) {
   s->met_loc = MET_EVENT;
   s->ball = BALL_POKE;
   s->gender = GR_GENDER(r->rule) == 2 ? 1 : 0;
-  s->ribbons = (r->rule & GR_EVENT) ? 0x80000000u : 0;
+  s->ribbons = ((r->rule & GR_EVENT) ? 0x80000000u : 0) | (r->species == 375 ? RIBBON_NATIONAL : 0);
   uint16_t idx = (uint16_t)(s->tid ^ s->sid);
   g.checked = method != GM_UNREAD && method != GM_UNREAD_NS;
   g.shown = seed & 0xFFFF;
@@ -558,6 +561,8 @@ static void t3(void) {
   CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits an XD Pokemon"), "XD base '%s'", o.r.origin_text);
   CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD, &o.r), "Fits an XD Pokemon."), "XD pick");
   CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM, &o.r), "Fits XD, not Colosseum."), "XD under Colosseum");
+  { Spec off = ok; Mon p; off.iv[0] ^= 1; run(&off, &p);
+    CHECK(!strcmp(pk2_gift_pick_line(&p.m, OP_COLOSSEUM, &p.r), "On the XD list, not Colosseum."), "no fit word beside a refused RNG"); }
   s = ok; s.iv[0] ^= 1;                    /* the fields fit, the RNG does not */
   run(&s, &o);
   CHECK(has_row(&o.r, "GameCube RNG does not fit") && !strcmp(pk2_gift_pick_line(&o.m, OP_XD, &o.r), "Fits an XD Pokemon, but not its RNG."),
@@ -788,11 +793,35 @@ static void t3b(void) {
   /* L7, L8 */
   fit_gc(two_gc, 12, 0, &s);
   s.ribbons &= ~RIBBON_NATIONAL;
-  t3b_want(&s, "No National Ribbon: not explained", "shadow without the ribbon");
+  t3b_want(&s, "Ribbons not explained", "shadow without the ribbon");
   fit_gc(gc_row(175, GC_XD_SHADOW_BALL), 13, 0, &s);
   t3b_legal(&s, "Togepi in a Poke Ball");
   s.ball = 3;
   t3b_want(&s, "Ball not explained", "Togepi in a Great Ball");
+  fit_gc(two_gc, 12, 0, &s);
+  s.ball = 5;
+  t3b_want(&s, "Ball not explained", "shadow in a Safari Ball");
+  s.ball = 2;
+  t3b_legal(&s, "shadow in an Ultra Ball");
+  s = ok; s.ribbons |= RIBBON_NATIONAL;
+  t3b_want(&s, "Ribbons not explained", "WISHMKR with the National Ribbon");
+  s = ok; s.ribbons |= 1u << 27;
+  t3b_want(&s, "Ribbons not explained", "WISHMKR with an unused ribbon bit");
+  s = ok; s.ribbons |= 1u << 25;
+  t3b_legal(&s, "WISHMKR with the Earth Ribbon");
+  { const GiftEv* rocks = ev_row(375, 2005);
+    fit_event(rocks, 9, 0, &s);
+    s.ribbons &= ~RIBBON_NATIONAL;
+    t3b_want(&s, "Ribbons not explained", "event Metang without its ribbon");
+    s.ribbons |= RIBBON_NATIONAL;
+    t3b_legal(&s, "event Metang with its ribbon"); }
+  build(&ok, &o);                                               /* the name no game can change */
+  strcpy(o.m.nickname, "GUY");
+  hook(&o, PK2_RUN_PIDIV);
+  CHECK(o.said && !is_legal(&o) && has_row(&o.r, "Nickname not explained"), "WISHMKR called GUY");
+  fit_gc(gc_row(311, GC_COLO_TRADE), 12, 0, &s);
+  run(&s, &o);
+  CHECK(is_legal(&o) && has_row(&o.r, "Not checked: trainer name"), "a GameCube trade says the name is not read");
 
   /* not graded */
   fit_gc(gc_row(197, GC_COLO_STARTER), 14, 0, &s);
@@ -995,7 +1024,7 @@ static void t7(void) {
   t7_one(&s, true, "XD shadow");
 }
 
-/* ---- T10: Pokemon Center New York, the 20 rows and the rule row --------------------------- */
+/* ---- T10: Pokemon Center New York, the 17 rows and the rule row --------------------------- */
 #define PCNY_TEXT "PCNY id and name. Species not checked"
 
 /* No New York row and no rule row may name this Pokemon. */
@@ -1071,7 +1100,7 @@ static void t10(void) {
     CHECK(o.r.grade == PK2_CANNOT_TELL && has_row(&o.r, "Event RNG does not fit"), "T10 shiny %d: grade %d", i,
           o.r.grade);
   }
-  CHECK(rows == 20, "T10: %d New York rows", rows);
+  CHECK(rows == 17, "T10: %d New York rows", rows);
 
   Spec base;                                                          /* Eevee has no New York row */
   int p = 0;

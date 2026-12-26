@@ -40,6 +40,10 @@
 #define BALL_POKE   4u
 #define SP_SMEARGLE 235u
 #define RIBBON_NATIONAL (1u << 24)
+#define RIBBONS_NONE    0x78700000u   /* bits 20-22 were never given, 27-30 mean nothing          */
+#define SP_METANG_NAT   375u          /* its event rows carry the National Ribbon                  */
+#define BALL_SAFARI     5u
+#define LANG_EN         2u
 
 /* ---- random numbers -------------------------------------------------------- */
 #define G_A    0x41C64E6Du   /* the handheld generator                    */
@@ -227,12 +231,12 @@ static uint16_t gc_misses(const PkMon* m, const GiftGc* r) {
 enum { R_NONE, R_NO_FIT, R_UNREAD, R_UNEXPLAINED, R_FIT };
 typedef struct { uint16_t species; uint8_t step, i; } Walk;   /* where the row search stands */
 
-enum { W_ABILITY = 1, W_MOVE = 2, W_LEVEL = 4, W_RIBBON = 8, W_BALL = 16 };
+enum { W_ABILITY = 1, W_MOVE = 2, W_LEVEL = 4, W_RIBBON = 8, W_BALL = 16, W_NICK = 32 };
 
 typedef struct {
   uint16_t row_species;      /* internal id of the step of the mon's line that the row names */
   uint16_t national;         /* the row's species                                           */
-  uint16_t rule;             /* event rows: GiftEv.rule; GameCube rows: 0                   */
+  uint16_t rule;             /* event rows: GiftEv.rule; GameCube rows: 1 = a trade          */
   uint8_t  flags;            /* GameCube rows: the kind's GK_ bits                          */
   bool     gc;
 } Cand;
@@ -283,6 +287,19 @@ static inline __attribute__((always_inline)) uint16_t first_unexplained(const Jo
   return 0;
 }
 
+/* A gift's trainer is never the player, so no game renames it: an English one shows the name of its own
+ * species or of one it evolved from. Other languages have no name table here. */
+static bool __attribute__((noinline)) nick_fits(const PkMon* m) {
+  uint16_t sp = m->species;
+  for (int step = 0; step < LINE_MAX && sp; step++, sp = pk2_preevo(sp)) {
+    const char* a = pk_species_name(sp);
+    const char* b = m->nickname;
+    while (*a && *b == (*a >= 'a' && *a <= 'z' ? *a - 32 : *a)) { a++; b++; }
+    if (!*a && !*b) return true;
+  }
+  return false;
+}
+
 /* L4-L8, asked only after the search returned. */
 static void __attribute__((noinline)) unexplained(Job* j, uint16_t move) {
   const PkMon* m = j->m;
@@ -294,8 +311,10 @@ static void __attribute__((noinline)) unexplained(Job* j, uint16_t move) {
     int floor = pk2_evo_floor(m->species);
     if (floor == PK_EVO_NO_DATA || (int)j->f->level < floor) why |= W_LEVEL;
   }
-  if ((c->flags & GK_SHADOW) && !(m->ribbons & RIBBON_NATIONAL)) why |= W_RIBBON;
-  if ((c->flags & GK_BALL) && m->pokeball != BALL_POKE) why |= W_BALL;
+  bool national = c->gc ? (c->flags & GK_SHADOW) != 0 : c->national == SP_METANG_NAT;
+  if ((m->ribbons & (RIBBON_NATIONAL | RIBBONS_NONE)) != (national ? RIBBON_NATIONAL : 0u)) why |= W_RIBBON;
+  if ((c->flags & GK_BALL) ? m->pokeball != BALL_POKE : c->gc && m->pokeball == BALL_SAFARI) why |= W_BALL;
+  if (!c->gc && m->language == LANG_EN && !nick_fits(m)) why |= W_NICK;
   j->now.move = move;
   j->now.why = why;
   j->now.rank = why ? R_UNEXPLAINED : R_FIT;
@@ -340,7 +359,7 @@ static bool __attribute__((noinline)) next_fit(const PkMon* m, bool gc, Walk* at
       if (gc ? gc_misses(m, &k_gift_gc[i]) : event_misses(m, &k_gift_events[i])) continue;
       c->row_species = at->species;
       c->national = nat;
-      c->rule = gc ? 0u : k_gift_events[i].rule;
+      c->rule = gc ? (uint16_t)(k_gift_kinds[k_gift_gc[i].kind].tid != 0u) : k_gift_events[i].rule;
       c->flags = gc ? k_gift_kinds[k_gift_gc[i].kind].flags : 0u;
       c->gc = gc;
       return true;
@@ -413,7 +432,7 @@ static inline __attribute__((always_inline)) void say_rng(const Verdict* v, Pk2R
   pk2_add(R, PK2_CAT_PID, PK2_INFO, l.t);
 }
 
-static inline __attribute__((always_inline)) void say_why(const Verdict* v, Pk2Report* R) {
+static inline __attribute__((always_inline)) void say_why(const Verdict* v, uint8_t lang, Pk2Report* R) {
   if (v->why & W_ABILITY) pk2_add(R, PK2_CAT_STRUCT, PK2_INFO, "Ability slot not explained");
   if (v->why & W_MOVE) {
     Line l;
@@ -423,11 +442,15 @@ static inline __attribute__((always_inline)) void say_why(const Verdict* v, Pk2R
     pk2_add(R, PK2_CAT_MOVES, PK2_INFO, l.t);
   }
   if (v->why & W_LEVEL) pk2_add(R, PK2_CAT_MET, PK2_INFO, "Level is low for this evolution");
-  if (v->why & W_RIBBON) pk2_add(R, PK2_CAT_FLAGS, PK2_INFO, "No National Ribbon: not explained");
+  if (v->why & W_RIBBON) pk2_add(R, PK2_CAT_FLAGS, PK2_INFO, "Ribbons not explained");
   if (v->why & W_BALL) pk2_add(R, PK2_CAT_MET, PK2_INFO, "Ball not explained");
+  if (v->why & W_NICK) pk2_add(R, PK2_CAT_STRUCT, PK2_INFO, "Nickname not explained");
   if (v->rank != R_FIT) return;
   pk2_add(R, PK2_CAT_MET, PK2_INFO, "Fits the list. This is not proof.");
   if (v->c.flags & GK_SHADOW) pk2_add(R, PK2_CAT_MET, PK2_INFO, "Not checked: trainer's other Pokemon");
+  if (v->c.gc ? v->c.rule != 0u : GR_METHOD(v->c.rule) == GM_GC || GR_METHOD(v->c.rule) == GM_GC_JP)
+    pk2_add(R, PK2_CAT_MET, PK2_INFO, "Not checked: trainer name");
+  if (!v->c.gc && lang != LANG_EN) pk2_add(R, PK2_CAT_MET, PK2_INFO, "Not checked: nickname");
 }
 
 /* ---- the hook -------------------------------------------------------------- */
@@ -439,7 +462,7 @@ SMALL_FRAME static bool __attribute__((noinline)) report(const Job* j, uint8_t f
   bool legal = v->rank == R_FIT && ((v->c.flags & GK_SHADOW) ? SHADOW_FIT_IS_LEGAL : GIFT_FIT_IS_LEGAL);
   say_origin(j->m, &v->c, legal ? (uint8_t)PK2_ORG_GIFT_FIT : unproven, R);
   say_rng(v, R);
-  say_why(v, R);
+  say_why(v, j->m->language, R);
   R->pidiv_ran = 1;
   return true;
 }
@@ -549,6 +572,7 @@ static const char* gc_pick_line(const PkMon* m, bool xd, const Pk2Report* R) {
     }
     other = true;
   }
+  if (other && rng_refused(R)) return xd ? "On the Colosseum list, not XD." : "On the XD list, not Colosseum.";
   if (other) return xd ? "Fits Colosseum, not XD." : "Fits XD, not Colosseum.";
   return xd ? "Not on the XD list." : "Not on the Colosseum list.";
 }

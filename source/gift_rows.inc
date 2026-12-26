@@ -270,7 +270,8 @@ static const GiftEv k_gift_events[] = {
    * Distribution3NY.cs and EncounterGift3NY.cs at commit 393742353e7f679f5be8838b30acfd362e05bf98, Modified:
    * the machine letters, the trainer id range, origin and method. The two sources differ on the id range
    * (Serebii says 1-1000; PKHeX's 1-2999 is used). They also differ on the id and game of four Baby and Trade
-   * gifts (298, 360, 367, 368), which therefore have no row here. */
+   * gifts (298, 360, 367, 368) and on the level of three more (332, 353, 355: Serebii 45; PKHeX 50, 25, 25),
+   * which therefore have no row here. */
   {  25,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
   {  44,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
   { 120,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
@@ -282,13 +283,10 @@ static const GiftEv k_gift_events[] = {
   { 321,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
   { 321,     0, 100, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
   { 330,     0, 45, GN_PCNY_BCD,     GM_XOR | GR_RS | GR_TIDRANGE },
-  { 332,     0, 45, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
   { 334,     0, 45, GN_PCNY_BCD,     GM_XOR | GR_RS | GR_TIDRANGE },
   { 336,     0, 30, GN_PCNY_CD,      GM_XOR | GR_RS | GR_TIDRANGE },
   { 342,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
   { 342,     0, 100, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
-  { 353,     0, 45, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
-  { 355,     0, 45, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
   { 359,     0, 35, GN_PCNY_CD,      GM_XOR | GR_RS | GR_TIDRANGE | GR_SPITE },
   { 373,     0, 50, GN_PCNY_BCD,     GM_XOR | GR_RS | GR_TIDRANGE },
 };
