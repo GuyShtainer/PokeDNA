@@ -204,5 +204,17 @@ int  jrnapp_view_rows(JaView* v, JaHist* rows, int max, int* more, int* floor_hi
  * stopping at a floor. *moved = steps applied; `stop` = the crossed step's name when a floor stopped it. Returns 0
  * on arrival or the JRN_E_* that stopped the chain (JRN_E_TORN: the last step counted in *moved is PARTIAL). */
 int  jrnapp_jump(uint32_t target, char stop[25], int* moved);
+/* B578: the jump onto an undone branch. C = the cursor, x = the chosen row, w = the newest whole step of that branch, q = the newest step
+ * both lines share. The caller runs: check, jrnapp_jump(q) (stop when it does not arrive), jrnapp_branch_aim(w), jrnapp_jump(x).
+ * open: `k` = the branch's first step (0 = a lone fork: the one child of `parent` that is not `skip`). Fills v->end / stop / w / page /
+ * npages for jrnapp_view_rows (the caller keeps starts, cap, disc); *steps = the branch's length. v->w == 0: no whole step. 0 or JRN_E_*. */
+int  jrnapp_branch_open(JaView* v, uint32_t parent, uint32_t skip, uint32_t k, uint32_t* steps);
+/* Flushes, then only reads. *q, *down (steps to undo), *up (steps to redo). 0 = go; JRNAPP_ASK_DROP = go, after asking: q is in the part
+ * of a full history that is dropped next. JRN_E_CROSSED (stop = a floor's name, "half a swap" or "Give item"), JRN_E_DIVERGED,
+ * JRN_E_FLOOR (q is no longer kept), JRN_E_IO, JRN_E_LOOP (a leg over 4,096 steps), JRN_E_ARG (w == 0, x not on w's line). */
+#define JRNAPP_ASK_DROP 1
+int  jrnapp_branch_check(uint32_t x, uint32_t w, uint32_t* q, int* down, int* up, char stop[25]);
+/* Re-aim the redo tip at `w` with the cursor on q. RAM only. 0 or JRN_E_*; nothing changes on an error. */
+int  jrnapp_branch_aim(uint32_t w);
 
 #endif /* JRN_APP_H */

@@ -1005,6 +1005,8 @@ int jrnapp_step(int dir, char name[25]) { return ja_step(dir, 0, name); }
 typedef struct { uint8_t region; uint16_t off, len, before, after; } JaSpan;
 typedef struct { int32_t slot; uint8_t ok; uint8_t after[JA_MON_BYTES]; uint8_t known[JA_MON_BYTES / 8u + 2u]; } JaSig;
 /* EWRAM_BSS: the record read once (<= 512 B) + the newer half's signature (~100 B). No stack, no IWRAM. */
+/* s_rec has one user at a time, in this order on a jump onto a branch (B578): the branch-end runs -> the cut walk (no s_rec) -> the fork
+ * counts -> the sibling page -> the pair labels -> the half-move marks. Never two at once. */
 static uint8_t EWRAM_BSS s_rec[JRN_REC_MAX] __attribute__((aligned(4)));   /* aligned: the History tree reads JrnKid / u32 views of it (#304) */
 static JaSig   EWRAM_BSS s_sig;
 
@@ -1833,4 +1835,155 @@ int jrnapp_jump(uint32_t target, char stop[25], int* moved) {
   }
   if (rc == JRN_OK && jrn_cursor(&s_j) != target) rc = JRN_E_NOTHING;
   return rc;
+}
+
+/* ---- B578: the jump onto an undone branch. Order: check, jrnapp_jump(q), jrnapp_branch_aim(w), jrnapp_jump(x). ---------------------------- */
+#define JA_LEG_MAX 4096u
+_Static_assert(JRN_REC_MAX >= 64u * sizeof(JrnRun), "64 runs of jrn_branch_end fit s_rec");
+
+/* *w = the newest whole step of the line `end` -> `parent` (`steps` long); 0 = none. */
+static int ja_whole_top(uint32_t end, uint32_t steps, uint32_t* w) {
+  JrnRec r;
+  uint32_t cut = 0, t = end, i;
+  int rc = ja_cut_walk(end, steps, steps, 1, &cut);
+  *w = 0;
+  if (rc) return rc;
+  if (cut >= steps) return 0;
+  for (i = 0; i < cut; i++) {
+    rc = jrn_find(&s_j, t, &r);
+    if (rc) return rc;
+    t = r.parent;
+  }
+  *w = t;
+  return 0;
+}
+
+int __attribute__((noinline)) jrnapp_branch_open(JaView* v, uint32_t parent, uint32_t skip, uint32_t k, uint32_t* steps) {
+  JrnRec r;
+  uint32_t end = 0, t, n = 0, w = 0;
+  int rc;
+  if (!v || !steps || !s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
+  *steps = 0;
+  if (!k) {                                                  /* a lone fork: its one other child */
+    JrnKid kid;
+    uint8_t got = 0;
+    rc = jrn_kid_list(&s_j, parent, skip, 0, &kid, 1, &got);
+    if (rc) return rc;
+    if (!got) return JRN_E_NOTHING;
+    k = kid.seq;
+  }
+  rc = jrn_branch_end(&s_j, k, (JrnRun*)(void*)s_rec, (uint16_t)(JRN_REC_MAX / sizeof(JrnRun)), &end);
+  if (rc) return rc;
+  for (t = end; t != parent; t = r.parent, n++) {
+    if (t < parent) return JRN_E_DIVERGED;                    /* `k` does not hang from `parent` */
+    if (n >= JRN_WALK_MAX) return JRN_E_LOOP;
+    rc = jrn_find(&s_j, t, &r);
+    if (rc) return rc;
+  }
+  rc = ja_whole_top(end, n, &w);
+  if (rc) return rc;
+  v->end = end; v->stop = parent; v->w = w; v->page = 0; v->npages = 0;
+  *steps = n;
+  return 0;
+}
+
+/* One leg of the check: a walk down the parent chain. pre = what the next (lower) step's post must be, when `has`; depth = open items. */
+typedef struct JaLeg { uint32_t t, pre, n, depth; uint8_t has; } JaLeg;
+typedef struct JaChk { const char* crossed; char name[25]; uint8_t half, item, diverged; } JaChk;
+/* The record at l->t, judged into `c`; the leg moves to its parent. *r is the record that was read. */
+static int ja_leg_step(JaLeg* l, JaChk* c, JrnRec* r) {
+  int rc;
+  if (l->n >= JA_LEG_MAX) return JRN_E_LOOP;
+  rc = jrn_find(&s_j, l->t, r);
+  if (rc) return rc;                                         /* a read fault stays JRN_E_IO; a retired step JRN_E_FLOOR */
+  if (r->crossed && !c->crossed) { memcpy(c->name, r->name, 24); c->name[24] = 0; c->crossed = c->name; }
+  if (l->has && r->post != l->pre) c->diverged = 1;
+  l->pre = r->pre; l->has = 1;
+  l->depth = ja_item_depth(l->depth, r->name);
+  l->n++;
+  l->t = r->parent;
+  return 0;
+}
+/* The items open just above `x`, walked down from the branch's newest whole step `w` (JRN_E_ARG when x is not on that line). */
+static int ja_depth_above(uint32_t w, uint32_t x, uint32_t* depth) {
+  JrnRec r;
+  uint32_t t = w, n = 0;
+  *depth = 0;
+  for (; t != x; t = r.parent, n++) {
+    int rc;
+    if (t < x) return JRN_E_ARG;                              /* x is above w (cut off) or on another line */
+    if (n >= JA_LEG_MAX) return JRN_E_LOOP;
+    rc = jrn_find(&s_j, t, &r);
+    if (rc) return rc;
+    *depth = ja_item_depth(*depth, r.name);
+  }
+  return 0;
+}
+static int ja_half_name(const char* name) { return s_ai.slot >= 0 && strcmp(name, "Swap") == 0; }
+/* Two legs, from the cursor and from x, the higher number first, until they meet at q. 0, or the walk's JRN_E_*. */
+static int ja_meet(JaLeg* a, JaLeg* b, uint32_t x, JaChk* c) {
+  JrnRec r;
+  int rc;
+  while (a->t != b->t) {
+    if (a->t > b->t) {
+      rc = ja_leg_step(a, c, &r);
+      if (rc) return rc;
+    } else {
+      const uint32_t t = b->t, above = b->depth;
+      rc = ja_leg_step(b, c, &r);
+      if (rc) return rc;
+      if (t == x && ja_half_name(r.name)) c->half = 1;        /* x itself: the step the jump rests on */
+      if (t == x && above) c->item = 1;
+    }
+  }
+  return 0;
+}
+/* The step both lines share: it must still be there, hold the hash both legs expect and be a whole place to rest. */
+static int ja_meet_point(const JaLeg* a, const JaLeg* b, uint32_t x, JaChk* c) {
+  JrnRec r;
+  int rc;
+  if (!a->t) {                                                /* the root: both lines start from the same image */
+    if (a->has && b->has && a->pre != b->pre) c->diverged = 1;
+    return 0;
+  }
+  rc = jrn_find(&s_j, a->t, &r);
+  if (rc) return rc;                                         /* JRN_E_FLOOR: the shared step is no longer kept */
+  if ((a->has && r.post != a->pre) || (b->has && r.post != b->pre)) c->diverged = 1;
+  if (ja_half_name(r.name)) c->half = 1;
+  if (a->depth || b->depth) c->item = 1;
+  if (a->t == x && b->depth) c->item = 1;
+  return 0;
+}
+
+int __attribute__((noinline)) jrnapp_branch_check(uint32_t x, uint32_t w, uint32_t* q, int* down, int* up, char stop[25]) {
+  JaLeg a = { 0, 0, 0, 0, 1 }, b = { 0, 0, 0, 0, 0 };
+  JaChk c;
+  int rc;
+  if (stop) stop[0] = 0;
+  if (!q || !down || !up || !s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
+  *q = 0; *down = 0; *up = 0;
+  rc = jrnapp_flush();                                       /* the line being left is on the card before anything moves */
+  if (rc || jrn_pending(&s_j)) return rc ? rc : JRN_E_STATE;
+  if (!w || !x) return JRN_E_ARG;
+  memset(&c, 0, sizeof c);
+  a.t = jrn_cursor(&s_j); a.pre = jrn_hash(&s_j);             /* C's post must be the image's hash */
+  b.t = x;
+  rc = ja_depth_above(w, x, &b.depth);
+  if (rc) return rc;
+  rc = ja_meet(&a, &b, x, &c);
+  if (rc) return rc;
+  rc = ja_meet_point(&a, &b, x, &c);
+  if (rc) return rc;
+  if (c.crossed) { if (stop) memcpy(stop, c.name, 25); return JRN_E_CROSSED; }
+  if (c.half) { if (stop) memcpy(stop, "half a swap", 12); return JRN_E_CROSSED; }
+  if (c.item) { if (stop) memcpy(stop, "Give item", 10); return JRN_E_CROSSED; }
+  if (c.diverged) return JRN_E_DIVERGED;
+  *q = a.t; *down = (int)a.n; *up = (int)b.n;
+  return jrn_drops_next(&s_j, a.t) ? JRNAPP_ASK_DROP : 0;
+}
+
+int __attribute__((noinline)) jrnapp_branch_aim(uint32_t w) {
+  if (!w || !s_r || !s_r->j || s_state != JA_OK) return JRN_E_ARG;
+  if (s_r->depth) return JRN_E_STATE;                        /* a scope is open: a staged copy is mid-edit */
+  return jrn_aim(&s_j, w);
 }
