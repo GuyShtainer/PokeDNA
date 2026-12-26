@@ -2242,6 +2242,21 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* B570: a refused undo/redo of an item step in the Box (msg_wait line 2), and a History jump refused with nothing moved. */
 #define PDNA_UNDO_ITEM_L2     "Not by this key. Look in History."
 #define PDNA_HIST_UNMOVED     "Nothing moved."
+/* B578: the jump onto an undone branch (pdna_hist.c, app_history_branch). The confirm's title and line are the 140 / 183 of 184 px;
+ * the footers are tonc's sys8 at x=4 (29 characters at most). */
+#define PDNA_HIST_ASK_T       "Oldest part of a full history."
+#define PDNA_HIST_ASK_L       "The steps you leave may be dropped."
+#define PDNA_HIST_GONE        "Its start is no longer kept."
+#define PDNA_HIST_MOVED_KEPT  "Moved. Old branch is kept."
+#define PDNA_HIST_MOVED       "Moved."
+#define PDNA_HIST_MOVING_FMT  "Moving %d steps, wait"
+#define PDNA_HIST_OTHER       "OTHER BRANCH"
+#define PDNA_HIST_PART        "-- the branches part here --"
+#define PDNA_HIST_SPLITS      "splits here"
+#define PDNA_HIST_CUTOFF      "cut off"
+#define PDNA_HIST_FOOT_LOOK   "A look  START newest  B back"
+#define PDNA_HIST_FOOT_JUMP   "A jump here  B close"
+#define PDNA_HIST_FOOT_DENY   "A -  B close"
 #define PDNA_CARRY_TITLE      "NOT NOW"
 #define PDNA_CARRY_L1         "You are carrying an item."
 #define PDNA_CARRY_L2         "GIVE ITEM to a Pokemon first."

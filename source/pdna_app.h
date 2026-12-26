@@ -593,7 +593,7 @@ void app_step_name(const char* name);
  * name on DONE ("" otherwise). The CALLER refuses first while carrying (T4) -- the arena hold (T5) and unstaged PC
  * edits are refused here. app_undo_live(): the journal is recording (JA_OK) and the chord may fire -- the ONE
  * question a footer asks before printing the SEL+L/R hint. */
-enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF, AUR_ITEM };
+enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF, AUR_ITEM, AUR_GONE, AUR_STAY };
 int  app_undo_redo(int dir, char name[25]);
 bool app_undo_live(void);
 bool app_undo_gap(void);   /* B500: recorder in the GAP state (a step could not be recorded; later edits are) */
@@ -603,6 +603,10 @@ bool app_undo_stopped(void);   /* #339: the journal latched a failed write -- no
  * a floor. Returns the AUR_* of what stopped it (AUR_DONE = arrived); *moved = steps applied, `stop` = the floor's
  * step name. Re-derives the copies whenever anything moved. */
 int  app_history_jump(uint32_t target, char stop[25], int* moved);
+/* B578: jump onto an undone branch: `x` = the chosen step, `w` = that branch's newest whole step. Undo to the shared step, aim redo at w,
+ * redo to x. AUR_GONE = the branches' shared step is no longer kept, AUR_STAY = the full-history question was answered B (nothing moved, say
+ * nothing). *moved = steps applied by both legs; *kept = true when it did not have to ask. */
+int  app_history_branch(uint32_t x, uint32_t w, char stop[25], int* moved, bool* kept);
 /* The history screen itself (nav menu row "History"): pdna_hist.c. */
 void pdna_history_screen(void);
 /* Slice 4: the same screen over a Game Boy session (rows borrowed from the GB arena tail by the caller). */
