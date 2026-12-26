@@ -1,0 +1,824 @@
+/* Host test for the listed event and Colosseum/XD check (source/gift_check.c, B577).
+ *   cc -std=c11 -O2 -I source tests/host_gift_check_test.c source/gen3_legality_hooks.c source/gen3_legality2.c source/learnsets2.c source/encounters.c source/statics.c source/evolutions.c source/ingame_trades.c source/gen3_pidiv.c source/gen3_legality_avail.c source/gen3_mon.c source/gen3_box.c source/gen3_save.c source/gen3_edit.c source/gen3_daycare.c source/data_tables.c source/ui_font.c -o /tmp/hgc && /tmp/hgc
+ *
+ * gift_check.c is #included to see its static rows; it is not on the link line. The Pokemon are made by
+ * forward generators written here from plan section 4 (not by the searches under test), with fixed seeds.
+ * Proven: T1 every row is found and every checked method finds its own Pokemon; T3 one wrong field stops
+ * the fit and the pick names it; T3b each LEGAL condition stops LEGAL alone; T4 one flipped IV bit does.
+ * Not proven here: that the rows or the methods match a game. */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include "../source/gift_check.c"
+#include "gen3_edit.h"
+
+static int g_fail, g_checks;
+#define CHECK(x, ...) do { g_checks++; if (!(x)) { g_fail++; if (g_fail < 40) { printf("FAIL line %d: ", __LINE__); \
+  printf(__VA_ARGS__); printf("\n"); } } } while (0)
+
+static uint16_t internal_of(uint16_t nat) {
+  for (uint16_t s = 1; s <= 411; s++)
+    if (pk_national_no(s) == nat) return s;
+  printf("no internal id for %u\n", nat);
+  exit(2);
+}
+
+/* ---- a Pokemon under construction ------------------------------------------ */
+typedef struct {
+  uint16_t species, tid, sid;               /* species = internal */
+  uint8_t  level, met_level, met_game, met_loc, ball, gender, lang, ability;
+  uint8_t  name[7];
+  uint32_t pid, seed, ribbons;
+  uint8_t  iv[6];
+  uint16_t moves[4];
+} Spec;
+
+typedef struct {
+  uint8_t rec[80];
+  PkMon m;
+  Pk2Facts f;
+  Pk2Report r;
+  bool said;
+} Mon;
+
+static void build(const Spec* s, Mon* o) {
+  uint8_t base[80];
+  gen3_build_mon(s->species, s->level, s->pid, ((uint32_t)s->sid << 16) | s->tid, "GUY", 3, base);
+  EditMon e;
+  gen3_edit_load(base, false, &e);
+  em_set_pid(&e, s->pid);
+  for (int i = 0; i < 6; i++) em_set_iv(&e, i, s->iv[i]);
+  for (int i = 0; i < 4; i++) em_set_move(&e, i, s->moves[i]);
+  em_set_ability(&e, s->ability);
+  em_set_ball(&e, s->ball);
+  em_set_metloc(&e, s->met_loc);
+  em_set_metlevel(&e, s->met_level);
+  em_set_metgame(&e, s->met_game);
+  em_set_level(&e, s->level);
+  gen3_edit_commit(&e, o->rec);
+  o->rec[0x12] = s->lang;
+  memcpy(o->rec + 0x14, s->name, 7);
+  memset(&o->m, 0, sizeof o->m);
+  if (!pk_decode_mon(o->rec, false, &o->m)) { printf("decode failed\n"); exit(2); }
+  o->m.otGender = s->gender;          /* no setter for these two: set on the decoded record */
+  o->m.ribbons = s->ribbons;
+  o->said = false;
+}
+
+/* Facts exactly as pk_check_legality2_ex fills them. */
+static void facts(Mon* o) {
+  const PkMon* m = &o->m;
+  o->f.growth = pk_species_growth(m->species);
+  o->f.level = m->isParty ? m->level : pk_level_from_exp(o->f.growth, m->experience);
+  o->f.tid = (uint16_t)m->otId;
+  o->f.sid = (uint16_t)(m->otId >> 16);
+  o->f.language = m->language;
+  o->f.species_ok = true;
+  o->f.is_egg = m->isEgg;
+  o->f.is_hatched = !m->isEgg && m->metLevel == 0;
+  o->f.is_gc = m->metGame == 15;
+  o->f.fateful = (m->ribbons >> 31) & 1;
+  o->f.pidiv_exempt = o->f.is_egg || o->f.is_hatched || o->f.is_gc;
+}
+
+static void hook(Mon* o, uint8_t flags) {
+  facts(o);
+  memset(&o->r, 0, sizeof o->r);
+  o->said = pk2_hook_gift(&o->m, &o->f, flags, &o->r);
+}
+
+static void run(const Spec* s, Mon* o) { build(s, o); hook(o, PK2_RUN_PIDIV); }
+
+static const char* row_of(const Pk2Report* r, int cat) {
+  for (int i = 0; i < r->n; i++)
+    if (r->row[i].cat == cat) return r->row[i].text;
+  return "";
+}
+
+static bool has_row(const Pk2Report* r, const char* text) {
+  for (int i = 0; i < r->n; i++)
+    if (!strcmp(r->row[i].text, text)) return true;
+  return false;
+}
+
+static int pid_rows(const Pk2Report* r) {
+  int n = 0;
+  for (int i = 0; i < r->n; i++) n += r->row[i].cat == PK2_CAT_PID;
+  return n;
+}
+
+static bool is_legal(const Mon* o) { return o->r.origin == PK2_ORG_GIFT_FIT; }
+
+/* ---- forward generators (plan section 4) ----------------------------------- */
+static uint16_t g_next(uint32_t* s) { *s = *s * 0x41C64E6Du + 0x6073u; return (uint16_t)(*s >> 16); }
+static uint16_t x_next(uint32_t* s) { *s = *s * 0x000343FDu + 0x00269EC3u; return (uint16_t)(*s >> 16); }
+static bool gen_shiny(uint32_t pid, uint16_t idx) { return ((pid >> 16) ^ (pid & 0xFFFF) ^ idx) < 8; }
+
+static void ivs_into(uint16_t a, uint16_t b, uint8_t iv[6]) {
+  for (int i = 0; i < 3; i++) { iv[i] = (a >> (5 * i)) & 31; iv[3 + i] = (b >> (5 * i)) & 31; }
+}
+
+static uint32_t gen_short(uint32_t seed, int skip, bool anti, uint16_t idx, uint8_t iv[6], bool* plus8) {
+  uint32_t s = seed;
+  for (int i = 0; i < skip; i++) g_next(&s);
+  uint32_t pid = (uint32_t)g_next(&s) << 16;
+  pid |= g_next(&s);
+  *plus8 = anti && gen_shiny(pid, idx);
+  if (*plus8) pid = (pid + 8) & ~7u;
+  uint16_t a = g_next(&s) & 0x7FFF, b = g_next(&s) & 0x7FFF;
+  ivs_into(a, b, iv);
+  return pid;
+}
+
+static uint32_t gen_forced(uint32_t seed, uint16_t idx, uint8_t iv[6]) {
+  uint32_t s = seed;
+  uint16_t a = g_next(&s);
+  g_next(&s);
+  uint16_t b = g_next(&s);
+  uint32_t pid = ((uint32_t)a << 16) | ((idx ^ a) & 0xFFF8) | (b & 7);
+  uint16_t i1 = g_next(&s) & 0x7FFF, i2 = g_next(&s) & 0x7FFF;
+  ivs_into(i1, i2, iv);
+  return pid;
+}
+
+/* The first call must be above 7; `shown` is the state right before it. */
+static uint32_t gen_xor(uint32_t seed, uint16_t idx, uint8_t iv[6], uint32_t* shown) {
+  uint32_t s = seed, before;
+  uint16_t a;
+  do { before = s; a = g_next(&s); } while (a < 8);
+  uint16_t b = g_next(&s);
+  uint32_t pid = ((uint32_t)(a ^ b ^ idx) << 16) | b;
+  uint16_t i1 = g_next(&s) & 0x7FFF, i2 = g_next(&s) & 0x7FFF;
+  ivs_into(i1, i2, iv);
+  *shown = before;
+  return pid;
+}
+
+static uint32_t gen_gc(uint32_t seed, bool reroll, uint16_t idx, uint8_t iv[6], uint8_t* ability, int* thrown) {
+  uint32_t s = seed;
+  uint16_t i1 = x_next(&s) & 0x7FFF, i2 = x_next(&s) & 0x7FFF;
+  *ability = x_next(&s) & 1;
+  uint32_t pid;
+  *thrown = 0;
+  for (;;) {
+    pid = (uint32_t)x_next(&s) << 16;
+    pid |= x_next(&s);
+    if (!reroll || !gen_shiny(pid, idx)) break;
+    ++*thrown;
+  }
+  ivs_into(i1, i2, iv);
+  return pid;
+}
+
+/* A seed whose first `want` PIDs are all shiny for one trainer id (idx is chosen from the first one).
+ * want == 0: any seed. Every further shiny PID costs about 8,192 times more, so 3 is the most asked. */
+static uint32_t gc_seed_with(int want, uint32_t from, uint16_t* idx) {
+  for (uint32_t seed = from;; seed++) {
+    uint32_t s = seed, pid = 0;
+    x_next(&s); x_next(&s); x_next(&s);
+    int n = 0;
+    for (;; n++) {
+      pid = (uint32_t)x_next(&s) << 16;
+      pid |= x_next(&s);
+      if (n == 0) *idx = want ? (uint16_t)((pid >> 16) ^ pid) : (uint16_t)0x1234;
+      if (!gen_shiny(pid, *idx) || n > want) break;
+    }
+    if (n == want) return seed;
+  }
+}
+
+/* Same with the trainer ids fixed (the disc gifts). */
+static uint32_t gc_seed_fixed(int want, uint32_t from, uint16_t idx) {
+  for (uint32_t seed = from;; seed++) {
+    uint32_t s = seed;
+    x_next(&s); x_next(&s); x_next(&s);
+    int n = 0;
+    for (; n <= want; n++) {
+      uint32_t pid = (uint32_t)x_next(&s) << 16;
+      pid |= x_next(&s);
+      if (!gen_shiny(pid, idx)) break;
+    }
+    if (n == want) return seed;
+  }
+}
+
+/* ---- a Pokemon that fits a row --------------------------------------------- */
+typedef struct { bool plus8, kept_shiny; int thrown; uint32_t shown; bool checked, gc; } Gen;
+
+static int lang_of(uint8_t bits) {
+  for (int i = 0; i < 8; i++)
+    if (bits & (1u << i)) return i;
+  return 2;
+}
+
+static void text_name(Spec* s, const char* txt) {
+  memset(s->name, 0xFF, 7);
+  for (int i = 0; txt[i] && i < 7; i++) s->name[i] = gen3_encode_char(txt[i]);
+}
+
+/* `name_i`: which of the group's listed names to use (0 = the first). `seed` steers the generator. */
+static Gen fit_event(const GiftEv* r, uint32_t seed, int want_thrown, Spec* s) {
+  Gen g = { 0 };
+  uint8_t method = GR_METHOD(r->rule);
+  memset(s, 0, sizeof *s);
+  s->species = internal_of(r->species);
+  s->tid = r->tid;
+  s->sid = (r->rule & GR_SIDFREE) ? 0x5A5A : 0;
+  text_name(s, "ASH");
+  s->lang = method == GM_GC_JP ? 1 : 2;
+  for (int i = 0; i < COUNT(k_gift_names) && r->group != GN_NONE; i++) {
+    if (k_gift_names[i].group != r->group) continue;
+    memcpy(s->name, k_gift_names[i].code, 7);
+    s->lang = (uint8_t)lang_of(k_gift_names[i].lang);
+    break;
+  }
+  s->level = r->level ? r->level : 5;
+  s->met_level = r->level;
+  s->met_game = GR_ORIGIN(r->rule) == 1 ? 1 : 2;
+  s->met_loc = MET_EVENT;
+  s->ball = BALL_POKE;
+  s->gender = GR_GENDER(r->rule) == 2 ? 1 : 0;
+  s->ribbons = (r->rule & GR_EVENT) ? 0x80000000u : 0;
+  uint16_t idx = (uint16_t)(s->tid ^ s->sid);
+  g.checked = method != GM_UNREAD && method != GM_UNREAD_NS;
+  g.shown = seed & 0xFFFF;
+  bool anti = method == GM_ANTI || method == GM_TABLE;
+  if (method == GM_GC || method == GM_GC_JP) {
+    uint32_t sd = want_thrown ? gc_seed_fixed(want_thrown, seed, idx) : seed;
+    uint8_t ab;
+    s->pid = gen_gc(sd, true, idx, s->iv, &ab, &g.thrown);
+    g.shown = sd;
+  } else if (method == GM_BERRY) {
+    g.shown = seed % 214;
+    s->pid = gen_forced(g.shown, idx, s->iv);
+    g.kept_shiny = gen_shiny(s->pid, idx);
+  } else if (method == GM_XOR) {
+    s->pid = gen_xor(seed * 0x9E3779B1u, idx, s->iv, &g.shown);
+  } else {
+    s->pid = gen_short(g.shown, method == GM_TABLE ? 2 : 0, anti, idx, s->iv, &g.plus8);
+    g.kept_shiny = gen_shiny(s->pid, idx);
+  }
+  s->ability = pk_species_ability(s->species, 1) ? (uint8_t)(s->pid & 1) : 0;
+  if (method == GM_GC || method == GM_GC_JP) {
+    uint8_t ab;
+    uint8_t scratch[6];
+    int th;
+    (void)gen_gc(g.shown, true, idx, scratch, &ab, &th);
+    s->ability = pk_species_ability(s->species, 1) ? ab : 0;
+  }
+  return g;
+}
+
+static Gen fit_gc(const GiftGc* r, uint32_t seed, int want_thrown, Spec* s) {
+  const GiftKind* k = &k_gift_kinds[r->kind];
+  Gen g = { 0 };
+  g.gc = true;
+  memset(s, 0, sizeof *s);
+  s->species = internal_of(r->species);
+  bool reroll = (k->flags & GK_THROW) != 0;
+  uint16_t idx = 0;
+  uint32_t sd = seed;
+  if (want_thrown) sd = gc_seed_with(want_thrown, seed, &idx);
+  s->sid = 0x2222;
+  s->tid = k->tid ? k->tid : (uint16_t)(want_thrown ? idx ^ s->sid : 0x1357);
+  if (want_thrown) s->sid = (uint16_t)(idx ^ s->tid);
+  idx = (uint16_t)(s->tid ^ s->sid);
+  text_name(s, "WES");
+  s->lang = (k->flags & GK_JP) ? 1 : 2;
+  s->level = r->level;
+  s->met_level = r->level;
+  s->met_game = 15;
+  s->met_loc = r->place[0];
+  s->ball = BALL_POKE;
+  s->ribbons = ((k->flags & GK_XD) ? 0x80000000u : 0) | ((k->flags & GK_SHADOW) ? RIBBON_NATIONAL : 0);
+  g.checked = !(k->flags & GK_UNREAD);
+  g.shown = sd;
+  uint8_t ab;
+  s->pid = gen_gc(sd, reroll, idx, s->iv, &ab, &g.thrown);
+  g.kept_shiny = gen_shiny(s->pid, idx);
+  s->ability = pk_species_ability(s->species, 1) ? ab : 0;
+  return g;
+}
+
+/* The seed printed on the PID row. */
+static uint32_t row_seed(const Pk2Report* r) {
+  const char* t = row_of(r, PK2_CAT_PID);
+  const char* p = strstr(t, "seed ");
+  return p ? (uint32_t)strtoul(p + 5, NULL, 16) : 0xDEADBEEFu;
+}
+
+/* ---- T1 -------------------------------------------------------------------- */
+static int t_plus8, t_thrown1, t_thrown2, t_thrown3, t_forced, t_kept_shiny, t_checked, t_unread, t_seed_same;
+
+static void t1_one(const Spec* s, const Gen* g, uint8_t unproven, const char* what, int i) {
+  Mon o;
+  run(s, &o);
+  CHECK(o.said, "%s %d: no row found (species %u)", what, i, s->species);
+  if (!o.said) return;
+  CHECK(pid_rows(&o.r) == 1 && o.r.pidiv_ran == 1, "%s %d: one PID row and pidiv_ran", what, i);
+  if (g->checked) {
+    t_checked++;
+    CHECK(is_legal(&o), "%s %d sp %u tid %u pid %08X: not LEGAL: '%s' / '%s' / '%s'", what, i, s->species, s->tid,
+          s->pid, o.r.origin_text, row_of(&o.r, PK2_CAT_PID), o.r.n > 1 ? o.r.row[1].text : "");
+    CHECK(has_row(&o.r, "Fits the list. This is not proof."), "%s %d: no 'not proof' row", what, i);
+    if (row_seed(&o.r) == g->shown) t_seed_same++;
+    else {                              /* another seed can give the same Pokemon; it must still be rare */
+      printf("note %s %d: seed %08X, generator %08X\n", what, i, row_seed(&o.r), g->shown);
+    }
+  } else {
+    t_unread++;
+    CHECK(o.r.origin == unproven, "%s %d: an unchecked method must not be LEGAL", what, i);
+    CHECK(strstr(row_of(&o.r, PK2_CAT_PID), "RNG is not checked") != NULL, "%s %d: '%s'", what, i,
+          row_of(&o.r, PK2_CAT_PID));
+  }
+  for (int k = 0; k < o.r.n; k++) CHECK(o.r.row[k].sev == PK2_INFO, "%s %d: row '%s' is not INFO", what, i, o.r.row[k].text);
+
+  /* without the search: false, no PID row, the origin line at the unproven rank */
+  Mon q;
+  build(s, &q);
+  hook(&q, 0);
+  CHECK(!q.said && q.r.n == 0 && q.r.origin == unproven && q.r.origin_text[0] == 'F', "%s %d: quick pass '%s'", what, i,
+        q.r.origin_text);
+}
+
+static void t1(void) {
+  for (int i = 0; i < COUNT(k_gift_events); i++) {
+    const GiftEv* r = &k_gift_events[i];
+    uint8_t method = GR_METHOD(r->rule);
+    Spec s;
+    Gen g;
+    uint32_t seed = 0x1234u + (uint32_t)i * 37u;
+    int want = (method == GM_GC || method == GM_GC_JP) && i % 2 == 0 ? 1 : 0;
+    g = fit_event(r, seed, want, &s);
+    if ((method == GM_ANTI || method == GM_TABLE) && i % 4 == 0) {   /* go looking for a "+8" Pokemon */
+      for (uint32_t n = 0; n < 0x10000u && !g.plus8; n++) g = fit_event(r, seed + n, 0, &s);
+    }
+    if (method == GM_KEPT)                                         /* and for a shiny one that is kept */
+      for (uint32_t n = 0; n < 0x10000u && !g.kept_shiny; n++) g = fit_event(r, seed + n, 0, &s);
+    t_plus8 += g.plus8;
+    t_thrown1 += g.thrown == 1;
+    t_forced += method == GM_BERRY && g.kept_shiny;
+    t_kept_shiny += method == GM_KEPT && g.kept_shiny;
+    t1_one(&s, &g, PK2_ORG_EVENT, "event", i);
+  }
+  for (int i = 0; i < COUNT(k_gift_gc); i++) {
+    const GiftGc* r = &k_gift_gc[i];
+    Spec s;
+    bool throws = (k_gift_kinds[r->kind].flags & GK_THROW) != 0;
+    int want = !throws ? 0 : i == 0 ? 3 : i == 1 || i == 3 ? 2 : i % 3 == 0 ? 1 : 0;
+    Gen g = fit_gc(r, 0x0BADC0DEu + (uint32_t)i * 101u, want, &s);
+    CHECK(g.thrown == want || !throws || want == 0, "gc %d: asked %d thrown away, got %d", i, want, g.thrown);
+    t_thrown1 += g.thrown == 1;
+    t_thrown2 += g.thrown == 2;
+    t_thrown3 += g.thrown == 3;
+    t1_one(&s, &g, PK2_ORG_GC, "gc", i);
+  }
+  printf("T1: %d rows (%d events, %d GameCube): %d checked and LEGAL paths, %d unchecked; '+8' %d, thrown away 1: %d,"
+         " 2: %d, 3: %d, forced shiny %d, kept shiny %d; seed equal to the generator's %d\n",
+         COUNT(k_gift_events) + COUNT(k_gift_gc), COUNT(k_gift_events), COUNT(k_gift_gc), t_checked, t_unread, t_plus8,
+         t_thrown1, t_thrown2, t_thrown3, t_forced, t_kept_shiny, t_seed_same);
+  CHECK(t_plus8 > 0 && t_kept_shiny > 0 && t_thrown1 > 0 && t_thrown2 > 0 && t_thrown3 > 0 && t_forced > 0, "a case did not occur");
+}
+
+/* ---- finding rows by property ---------------------------------------------- */
+static int event_rows_of(uint16_t nat) {
+  int n = 0;
+  for (int i = 0; i < COUNT(k_gift_events); i++) n += k_gift_events[i].species == nat;
+  return n;
+}
+
+static int gc_rows_of(uint16_t nat) {
+  int n = 0;
+  for (int i = 0; i < COUNT(k_gift_gc); i++) n += k_gift_gc[i].species == nat;
+  return n;
+}
+
+static const GiftEv* ev_row(uint16_t nat, uint16_t tid) {
+  for (int i = 0; i < COUNT(k_gift_events); i++)
+    if (k_gift_events[i].species == nat && (!tid || k_gift_events[i].tid == tid)) return &k_gift_events[i];
+  printf("no event row %u %u\n", nat, tid);
+  exit(2);
+}
+
+static const GiftGc* gc_row(uint16_t nat, uint8_t kind) {
+  for (int i = 0; i < COUNT(k_gift_gc); i++)
+    if (k_gift_gc[i].species == nat && k_gift_gc[i].kind == kind) return &k_gift_gc[i];
+  printf("no gc row %u %u\n", nat, kind);
+  exit(2);
+}
+
+/* The only row of its species, not an unchecked method, with a listed name and a fixed gender. */
+static const GiftEv* lone_event(bool gender, bool single_lang) {
+  for (int i = 0; i < COUNT(k_gift_events); i++) {
+    const GiftEv* r = &k_gift_events[i];
+    uint8_t method = GR_METHOD(r->rule);
+    if (event_rows_of(r->species) != 1 || gc_rows_of(r->species) || method >= GM_GC) continue;
+    if (GR_ORIGIN(r->rule) == 2 || (r->rule & GR_SIDFREE)) continue;
+    if (gender && !GR_GENDER(r->rule)) continue;
+    if (r->group == GN_NONE) continue;
+    if (single_lang) {
+      uint8_t all = 0;
+      for (int k = 0; k < COUNT(k_gift_names); k++)
+        if (k_gift_names[k].group == r->group) all |= k_gift_names[k].lang;
+      if (all & (all - 1)) continue;
+    }
+    return r;
+  }
+  return NULL;
+}
+
+/* ---- T3: one wrong field --------------------------------------------------- */
+static void t3_bad(const Spec* s, uint8_t pick, const char* want, const char* what) {
+  Mon o;
+  run(s, &o);
+  CHECK(!o.said && o.r.origin == 0 && o.r.n == 0, "T3 %s: still fits: '%s'", what, o.r.origin_text);
+  const char* line = pk2_gift_pick_line(&o.m, pick);
+  CHECK(line && !strcmp(line, want), "T3 %s: pick '%s', wanted '%s'", what, line ? line : "(null)", want);
+}
+
+static void t3(void) {
+  const GiftEv* r = lone_event(false, true);
+  const GiftEv* rg = ev_row(375, 2005);      /* both Metang rows are male */
+  CHECK(r != NULL, "no lone row");
+  if (!r) return;
+  Spec ok, s;
+  fit_event(r, 0x42, 0, &ok);
+  Mon o;
+  run(&ok, &o);
+  CHECK(is_legal(&o), "T3 base event must fit: '%s'", row_of(&o.r, PK2_CAT_PID));
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "Fits an event on the list."), "T3 base pick");
+  s = ok; s.tid ^= 1;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Trainer id does not fit that event.", "id");
+  s = ok; s.sid = 1;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Trainer id does not fit that event.", "sid");
+  s = ok; s.name[0] ^= 1;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Trainer name does not fit that event.", "name");
+  s = ok;                                  /* one character longer, or shorter when it already has seven */
+  {
+    int k = 0;
+    while (k < 7 && s.name[k] != 0xFF) k++;
+    if (k == 7) s.name[6] = 0xFF;
+    else {
+      s.name[k] = 0xBB;
+      if (k < 6) s.name[k + 1] = 0xFF;
+    }
+  }
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Trainer name does not fit that event.", "name length");
+  s = ok; s.lang = ok.lang == 1 ? 2 : 1;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Language does not fit that event.", "language");
+  s = ok; s.met_level++;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Level does not fit that event.", "level");
+  s = ok; s.met_game = ok.met_game == 1 ? 2 : 1;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Game does not fit that event.", "game");
+  s = ok; s.ribbons ^= 0x80000000u;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Event mark does not fit that event.", "event bit");
+  s = ok; s.ball = 3;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Ball does not fit that event.", "ball");
+  Spec okg;
+  fit_event(rg, 0x43, 0, &okg);
+  run(&okg, &o);
+  CHECK(is_legal(&o), "T3 gender base must fit");
+  s = okg; s.gender ^= 1;
+  t3_bad(&s, OP_OFFICIAL_EVENT, "Trainer gender does not fit that event.", "gender");
+  s = ok; s.species = internal_of(10);
+  t3_bad(&s, OP_OFFICIAL_EVENT, (ok.ribbons >> 31) ? "Event mark found. Not on the list." : "No event mark found. Not on the list.",
+         "species");
+
+  /* the disc gift pick */
+  const GiftEv* disc = ev_row(25, 31121);
+  fit_event(disc, 0x99, 0, &ok);
+  run(&ok, &o);
+  CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits a GameCube gift, id 31121"), "disc: '%s'", o.r.origin_text);
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BONUS_DISC), "Fits a GameCube gift."), "disc pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "Event mark found. Not on the list.") ||
+        !strcmp(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "No event mark found. Not on the list.") ||
+        strstr(pk2_gift_pick_line(&o.m, OP_OFFICIAL_EVENT), "does not fit") != NULL, "disc under the event pick");
+  s = ok; s.gender ^= 1;
+  run(&s, &o);
+  CHECK(!is_legal(&o), "disc gender");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BONUS_DISC), "Trainer gender does not fit that gift."), "disc gender pick '%s'",
+        pk2_gift_pick_line(&o.m, OP_BONUS_DISC));
+  s = ok; s.species = internal_of(10);
+  t3_bad(&s, OP_BONUS_DISC, "Not a GameCube gift PokeDNA knows.", "disc species");
+
+  /* GameCube rows: an XD trade (fixed id), a lone XD shadow, the Japanese e-Reader */
+  const GiftGc* tr = NULL;
+  const GiftGc* sh = NULL;
+  const GiftGc* co = NULL;
+  const GiftGc* er = NULL;
+  const GiftGc* spot = NULL;
+  for (int i = 0; i < COUNT(k_gift_gc); i++) {
+    const GiftGc* g = &k_gift_gc[i];
+    bool lone = gc_rows_of(g->species) == 1;
+    if (!tr && lone && g->kind == GC_XD_TRADE_H) tr = g;
+    if (!sh && lone && g->kind == GC_XD_SHADOW) sh = g;
+    if (!co && lone && g->kind == GC_COLO_SHADOW) co = g;
+    if (!er && lone && g->kind == GC_COLO_EREADER) er = g;
+    if (!spot && lone && g->kind == GC_XD_SPOT) spot = g;
+  }
+  CHECK(tr && sh && co && er && spot, "no lone GameCube rows");
+  if (!(tr && sh && co && er && spot)) return;
+  fit_gc(tr, 5, 0, &ok);
+  s = ok; s.tid ^= 1;
+  t3_bad(&s, OP_XD, "Not on the XD list.", "gc id");
+  fit_gc(sh, 6, 0, &ok);
+  run(&ok, &o);
+  CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits an XD Pokemon"), "XD base '%s'", o.r.origin_text);
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD), "Fits an XD Pokemon."), "XD pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM), "Fits XD, not Colosseum."), "XD under Colosseum");
+  s = ok; s.met_level++;
+  t3_bad(&s, OP_XD, "Not on the XD list.", "gc level");
+  s = ok; s.met_loc = 1;
+  t3_bad(&s, OP_XD, "Not on the XD list.", "gc place");
+  s = ok; s.gender = 1;
+  t3_bad(&s, OP_XD, "Not on the XD list.", "gc gender");
+  s = ok; s.ribbons &= ~0x80000000u;
+  t3_bad(&s, OP_XD, "Not on the XD list.", "gc event bit");
+  s = ok; s.species = internal_of(10);
+  t3_bad(&s, OP_XD, "Not on the XD list.", "gc species");
+  s = ok; s.met_loc = k_gift_miror[0];
+  run(&s, &o);
+  CHECK(is_legal(&o), "an XD shadow met at Miror B still fits");
+  s.ribbons &= ~0x80000000u;
+  t3_bad(&s, OP_XD, "Not on the XD list.", "miror without event bit");
+  fit_gc(co, 7, 0, &ok);
+  run(&ok, &o);
+  CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits a Colosseum Pokemon"), "Colosseum base '%s'", o.r.origin_text);
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM), "Fits a Colosseum Pokemon."), "Colosseum pick");
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD), "Fits Colosseum, not XD."), "Colosseum under XD");
+  s = ok; s.ribbons |= 0x80000000u;
+  t3_bad(&s, OP_COLOSSEUM, "Not on the Colosseum list.", "Colosseum species with the event bit");
+  s = ok; s.met_loc = k_gift_miror[0];
+  if (!place_fits(&(PkMon){ .metLocation = k_gift_miror[0] }, co, 0))
+    t3_bad(&s, OP_COLOSSEUM, "Not on the Colosseum list.", "Colosseum at Miror B");
+  fit_gc(er, 8, 0, &ok);
+  s = ok; s.lang = 2;
+  t3_bad(&s, OP_COLOSSEUM, "Not on the Colosseum list.", "e-Reader language");
+  fit_gc(spot, 9, 0, &ok);
+  s = ok; s.met_level = 10;
+  run(&s, &o);
+  CHECK(o.said, "a Poke Spot catch at level 10 is found");
+  s = ok; s.met_level = 9;
+  t3_bad(&s, OP_XD, "Not on the XD list.", "spot level low");
+  s = ok; s.met_level = (uint8_t)(spot->level + 1);
+  t3_bad(&s, OP_XD, "Not on the XD list.", "spot level high");
+
+  /* the pick lines that need no row */
+  fit_event(r, 0x42, 0, &ok);
+  s = ok; s.met_level = 0;
+  build(&s, &o);
+  CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_BOX_EGG), "Hatched, so it can fit. Eggs are not listed."), "box egg");
+  build(&ok, &o);
+  CHECK(!pk2_gift_pick_line(&o.m, OP_BOX_EGG), "box egg, not hatched: the pick file says nothing");
+  CHECK(!pk2_gift_pick_line(&o.m, OP_DONT_KNOW) && !pk2_gift_pick_line(&o.m, OP_GB_GAME), "other picks");
+  o.m.isEgg = true;
+  CHECK(!pk2_gift_pick_line(&o.m, OP_XD), "an egg keeps its own line");
+  facts(&o);
+  memset(&o.r, 0, sizeof o.r);
+  CHECK(!pk2_hook_gift(&o.m, &o.f, PK2_RUN_PIDIV, &o.r) && !o.r.origin, "an egg is never looked up");
+  s = ok; s.met_loc = 16;
+  run(&s, &o);
+  CHECK(!o.said && !o.r.origin, "a met place that is not 0xFF is never an event");
+
+  /* a row whose own name is missing from the record */
+  build(&ok, &o);
+  o.m.raw = NULL;
+  hook(&o, PK2_RUN_PIDIV);
+  CHECK(!o.said, "no raw record, no fit");
+}
+
+/* ---- T3b: what LEGAL needs ------------------------------------------------- */
+static void t3b_want(const Spec* s, const char* info, const char* what) {
+  Mon o;
+  run(s, &o);
+  CHECK(o.said && !is_legal(&o), "T3b %s: LEGAL or not found", what);
+  CHECK(has_row(&o.r, info), "T3b %s: no '%s' (PID '%s', first '%s')", what, info, row_of(&o.r, PK2_CAT_PID),
+        o.r.n ? o.r.row[0].text : "");
+  int why = 0;
+  for (int i = 0; i < o.r.n; i++) why += o.r.row[i].cat != PK2_CAT_PID;
+  CHECK(why == (strstr(info, "RNG") ? 0 : 1), "T3b %s: %d rows besides the PID row", what, why);
+}
+
+static void t3b_legal(const Spec* s, const char* what) {
+  Mon o;
+  run(s, &o);
+  CHECK(is_legal(&o), "T3b %s must stay LEGAL: '%s' '%s'", what, row_of(&o.r, PK2_CAT_PID),
+        o.r.n > 1 ? o.r.row[1].text : "");
+}
+
+/* A move with only the wanted sources for this species (and a level-up minimum above `over`, when asked). */
+static uint16_t a_move(uint16_t species, uint8_t srcs, int over) {
+  for (uint16_t mv = 1; mv <= 354; mv++) {
+    if (pk2_line_sources(species, mv) != srcs) continue;
+    if (pk2_xd_tutor(species, mv)) continue;
+    if (over >= 0 && pk2_line_min_levelup(species, mv) <= over) continue;
+    return mv;
+  }
+  printf("no such move for %u (%u)\n", species, srcs);
+  exit(2);
+}
+
+static void say_move(char out[40], uint16_t mv) { snprintf(out, 40, "Move not checked: %s", pk_move_name(mv)); }
+
+static void t3b(void) {
+  Spec s, ok;
+  char t[40];
+  Mon o;
+  /* L2: a shiny PID on an XD shadow and on a disc gift */
+  const GiftGc* xs = gc_row(216, GC_XD_SHADOW_BALL);
+  uint16_t idx;
+  uint32_t sd = gc_seed_with(1, 100, &idx);
+  fit_gc(xs, 1, 0, &s);
+  uint8_t ab;
+  int th;
+  s.pid = gen_gc(sd, false, idx, s.iv, &ab, &th);
+  s.sid = (uint16_t)(idx ^ s.tid);
+  s.ability = pk_species_ability(s.species, 1) ? ab : 0;
+  t3b_want(&s, "GameCube RNG does not fit", "shiny XD shadow");
+  const GiftEv* disc = ev_row(251, 31121);
+  fit_event(disc, 1, 0, &s);
+  sd = gc_seed_fixed(1, 100, 31121);
+  s.pid = gen_gc(sd, false, 31121, s.iv, &ab, &th);
+  CHECK(gen_shiny(s.pid, 31121), "disc pid not shiny");
+  s.ability = pk_species_ability(s.species, 1) ? ab : 0;
+  t3b_want(&s, "Event RNG does not fit", "shiny disc gift");
+
+  /* L4: the other ability slot */
+  const GiftEv* two = NULL;
+  for (int i = 0; i < COUNT(k_gift_events) && !two; i++)
+    if (GR_METHOD(k_gift_events[i].rule) == GM_ANTI && pk_species_ability(internal_of(k_gift_events[i].species), 1))
+      two = &k_gift_events[i];
+  fit_event(two, 3, 0, &s);
+  s.ability ^= 1;
+  t3b_want(&s, "Ability slot not explained", "event slot");
+  const GiftGc* two_gc = NULL;
+  for (int i = 0; i < COUNT(k_gift_gc) && !two_gc; i++)
+    if (k_gift_gc[i].kind == GC_XD_SHADOW && pk_species_ability(internal_of(k_gift_gc[i].species), 1)) two_gc = &k_gift_gc[i];
+  fit_gc(two_gc, 3, 0, &s);
+  s.ability ^= 1;
+  t3b_want(&s, "Ability slot not explained", "GameCube slot");
+
+  /* L5 */
+  const GiftEv* wish = ev_row(385, 20043);
+  fit_event(wish, 0x5000, 0, &ok);
+  run(&ok, &o);
+  CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits event: WISHMKR, id 20043"), "WISHMKR '%s'", o.r.origin_text);
+  CHECK(!strncmp(row_of(&o.r, PK2_CAT_PID), "Event RNG fits, seed 0000", 25), "WISHMKR row '%s'", row_of(&o.r, PK2_CAT_PID));
+  s = ok; s.moves[0] = 147;                                    /* Spore */
+  say_move(t, 147);
+  t3b_want(&s, t, "WISHMKR Jirachi with Spore");
+  s = ok; s.moves[0] = a_move(ok.species, LG2_SRC_LEVELUP, -1);
+  s.level = 100;
+  t3b_legal(&s, "a level-up move it has reached");
+  uint16_t later = a_move(ok.species, LG2_SRC_LEVELUP, 5);
+  s = ok; s.moves[2] = later;
+  say_move(t, later);
+  t3b_want(&s, t, "level-up move above its level");
+  const GiftEv* bulba = NULL;
+  uint16_t egg = 0;
+  for (int i = 0; i < COUNT(k_gift_events) && !egg; i++) {
+    uint16_t sp = internal_of(k_gift_events[i].species);
+    for (uint16_t mv = 1; mv <= 354; mv++)
+      if (pk2_line_sources(sp, mv) == LG2_SRC_EGG && GR_METHOD(k_gift_events[i].rule) == GM_ANTI &&
+          !GR_SPECIAL(k_gift_events[i].rule)) { egg = mv; bulba = &k_gift_events[i]; break; }
+  }
+  CHECK(egg != 0, "no egg-only move in any event species");
+  fit_event(bulba, 4, 0, &s);
+  s.moves[0] = egg;
+  say_move(t, egg);
+  t3b_want(&s, t, "egg move");
+
+  /* L5: the special move of a row, and only its own row's */
+  const GiftEv* fly = NULL;
+  for (int i = 0; i < COUNT(k_gift_events); i++)
+    if (GR_SPECIAL(k_gift_events[i].rule) == 1 && k_gift_events[i].tid == 50701) fly = &k_gift_events[i];
+  CHECK(fly != NULL, "no Fly row");
+  if (fly) {
+    fit_event(fly, 5, 0, &s);
+    s.moves[1] = 19;
+    t3b_legal(&s, "the row's Fly");
+    const GiftEv* other = ev_row(25, 31121);
+    fit_event(other, 5, 0, &s);
+    s.moves[1] = 19;
+    say_move(t, 19);
+    t3b_want(&s, t, "Fly on a row without it");
+  }
+  if (COUNT(k_gift_moves)) {
+    uint16_t key = k_gift_moves[COUNT(k_gift_moves) - 1].species;
+    for (int i = 0; i < COUNT(k_gift_gc); i++) {
+      const GiftGc* g = &k_gift_gc[i];
+      bool xd = (k_gift_kinds[g->kind].flags & GK_XD) != 0;
+      if ((uint16_t)(g->species | (xd ? GX : 0)) != key || (k_gift_kinds[g->kind].flags & GK_UNREAD)) continue;
+      fit_gc(g, 10, 0, &s);
+      s.moves[0] = k_gift_moves[COUNT(k_gift_moves) - 1].move;
+      t3b_legal(&s, "a listed special move");
+      break;
+    }
+  }
+  fit_gc(two_gc, 11, 0, &s);
+  uint16_t never = 165;                                          /* Struggle: in no table */
+  s.moves[3] = never;
+  say_move(t, never);
+  t3b_want(&s, t, "a move nothing explains, GameCube");
+  s.species = 235; /* Smeargle is exempt: no Smeargle row, so check the rule itself */
+  build(&s, &o);
+  facts(&o);
+  { Job j = { &o.m, &o.f, { 0, 0, 0 }, 0, { 0 }, { 0 } };
+    CHECK(first_unexplained(&j) == 0, "Smeargle may know anything"); }
+
+  /* L6 */
+  const GiftEv* zig = NULL;
+  for (int i = 0; i < COUNT(k_gift_events); i++)
+    if (GR_METHOD(k_gift_events[i].rule) == GM_BERRY && k_gift_events[i].species == 263) zig = &k_gift_events[i];
+  CHECK(zig != NULL, "no Berry Zigzagoon");
+  if (zig) {
+    fit_event(zig, 7, 0, &s);
+    s.species = internal_of(264);
+    s.ability = pk_species_ability(internal_of(263), 1) ? (uint8_t)(s.pid & 1) : 0;
+    t3b_want(&s, "Level is low for this evolution", "Linoone level 5");
+    s.level = 20;
+    t3b_legal(&s, "Linoone level 20");
+  }
+  const GiftEv* charm = ev_row(4, 60227);
+  fit_event(charm, 7, 0, &s);
+  s.species = internal_of(6);
+  s.level = 10;
+  t3b_want(&s, "Level is low for this evolution", "Charizard level 10");
+
+  /* L7, L8 */
+  fit_gc(two_gc, 12, 0, &s);
+  s.ribbons &= ~RIBBON_NATIONAL;
+  t3b_want(&s, "No National Ribbon: not explained", "shadow without the ribbon");
+  fit_gc(gc_row(175, GC_XD_SHADOW_BALL), 13, 0, &s);
+  t3b_legal(&s, "Togepi in a Poke Ball");
+  s.ball = 3;
+  t3b_want(&s, "Ball not explained", "Togepi in a Great Ball");
+
+  /* not graded */
+  fit_gc(gc_row(197, GC_COLO_STARTER), 14, 0, &s);
+  t3b_want(&s, "This Pokemon's RNG is not checked", "Umbreon");
+  fit_gc(gc_row(133, GC_XD_EEVEE), 15, 0, &s);
+  t3b_want(&s, "This Pokemon's RNG is not checked", "Eevee");
+
+  /* must stay LEGAL: shiny where the game keeps shiny PIDs */
+  const GiftGc* gift = NULL;
+  const GiftGc* colo = NULL;
+  for (int i = 0; i < COUNT(k_gift_gc); i++) {
+    if (!gift && k_gift_gc[i].kind == GC_XD_GIFT) gift = &k_gift_gc[i];
+    if (!colo && k_gift_gc[i].kind == GC_COLO_SHADOW) colo = &k_gift_gc[i];
+  }
+  const GiftGc* both[2] = { gift, colo };
+  for (int i = 0; i < 2; i++) {
+    CHECK(both[i] != NULL, "no row for shiny %d", i);
+    if (!both[i]) continue;
+    fit_gc(both[i], 16, 0, &s);
+    sd = gc_seed_with(1, 500, &idx);
+    s.pid = gen_gc(sd, false, idx, s.iv, &ab, &th);
+    s.sid = (uint16_t)(idx ^ s.tid);
+    s.ability = pk_species_ability(s.species, 1) ? ab : 0;
+    CHECK(gen_shiny(s.pid, idx), "not shiny");
+    t3b_legal(&s, i ? "a shiny Colosseum shadow" : "a shiny XD gift");
+  }
+}
+
+/* ---- T4: one flipped IV bit ------------------------------------------------ */
+static void t4_row(const Spec* ok, const char* want, const char* what) {
+  Mon o;
+  run(ok, &o);
+  CHECK(is_legal(&o), "T4 %s base must fit", what);
+  Spec s = *ok;
+  s.iv[0] ^= 1;
+  run(&s, &o);
+  CHECK(o.said && !is_legal(&o) && has_row(&o.r, want), "T4 %s iv1 bit: '%s'", what, row_of(&o.r, PK2_CAT_PID));
+  s = *ok;
+  s.iv[5] ^= 16;
+  run(&s, &o);
+  CHECK(o.said && !is_legal(&o) && has_row(&o.r, want), "T4 %s iv2 bit: '%s'", what, row_of(&o.r, PK2_CAT_PID));
+}
+
+static void t4(void) {
+  bool done[GM_UNREAD + 1] = { false };
+  Spec s;
+  int methods = 0;
+  for (int i = 0; i < COUNT(k_gift_events); i++) {
+    uint8_t method = GR_METHOD(k_gift_events[i].rule);
+    if (done[method] || method >= GM_UNREAD_NS) continue;
+    done[method] = true;
+    fit_event(&k_gift_events[i], 21 + i, 0, &s);
+    t4_row(&s, "Event RNG does not fit", method == GM_ANTI ? "anti" : method == GM_KEPT ? "kept" : method == GM_TABLE ? "table"
+           : method == GM_XOR ? "xor" : method == GM_BERRY ? "berry" : "disc");
+    methods++;
+  }
+  fit_gc(gc_row(216, GC_XD_SHADOW_BALL), 22, 0, &s);
+  t4_row(&s, "GameCube RNG does not fit", "gc");
+  printf("T4: %d event methods and the GameCube one\n", methods);
+}
+
+int main(void) {
+  t1();
+  t3();
+  t3b();
+  t4();
+  printf("host_gift_check_test: %d checks, %d failed\n", g_checks, g_fail);
+  return g_fail ? 1 : 0;
+}
