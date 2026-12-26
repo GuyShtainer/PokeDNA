@@ -1433,16 +1433,27 @@ int jrnapp_step_pair(int dir, char name[25]) {
 
 /* The current branch, newest first: from the tip down the parent chain, at most `max` steps. A swap's two halves are
  * labelled "Box move 1/2" (older) and "Box move 2/2" (newer) when ja_older_pairs() says they are one swap (#303). */
-int jrnapp_history(JaHist* rows, int max, int* more, int* floor_hit) {
+/* A History list's page start is `seq | (flags & 7) << 29`: what the walk had already passed above it. The other bits pick the list. */
+#define JA_PF_BELOW   1u                                     /* the cursor is above: these rows are in the image */
+#define JA_PF_SAVED   2u                                     /* the card's step is above: these rows read SAVED */
+#define JA_PF_INSIDE  4u                                     /* opened branch: inside a Take..Give */
+#define JA_PF_PAGED   8u
+#define JA_PF_ROW0   16u                                     /* a fork row at the top for the steps that leave the tip */
+#define JA_PF_BRANCH 32u                                     /* an opened branch: a row whose plain name is "Swap" gets open = 1 */
+#define JA_SEQ_BITS  29u
+#define JA_SEQ_MASK  ((1u << JA_SEQ_BITS) - 1u)
+
+/* The steps from `from` down the parent chain to (not including) `stop` (0 = the root), at most `max` rows. */
+static int ja_hist(JaHist* rows, int max, uint32_t from, uint32_t stop, unsigned fl, int* more, int* floor_hit) {
   JrnRec rec;
   JrnSrc src;
   uint32_t t, cur, hops = 0, prev_parent = 0;
-  int n = 0, ahead = 1, saved_seen = 0, sig_ok = 0, sig_kind = 0, gl_prev = 0, gl_head = 0;
+  int n = 0, ahead = !(fl & JA_PF_BELOW), saved_seen = !!(fl & JA_PF_SAVED), sig_ok = 0, sig_kind = 0, gl_prev = 0, gl_head = 0;
   if (more) *more = 0;
   if (floor_hit) *floor_hit = 0;
   if (!rows || max < 1 || !s_r || !s_r->j || s_state != JA_OK) return 0;
-  t = jrn_tip(&s_j); cur = jrn_cursor(&s_j);
-  while (t && n < max && hops++ < JRN_WALK_MAX) {
+  t = from; cur = jrn_cursor(&s_j);
+  while (t && t != stop && n < max && hops++ < JRN_WALK_MAX) {
     if (jrn_i_locate(&s_j, t, &rec, &src) != 0) { if (floor_hit) *floor_hit = 1; return n; }
     if (t == cur) ahead = 0;                                 /* this row and every older one are IN the image */
     if (t == s_saved) saved_seen = 1;
@@ -1454,6 +1465,7 @@ int jrnapp_history(JaHist* rows, int max, int* more, int* floor_hit) {
     rows[n].ahead = (uint8_t)ahead;
     rows[n].saved = (uint8_t)saved_seen;
     memcpy(rows[n].name, rec.name, 24); rows[n].name[24] = 0;
+    if (fl & JA_PF_BRANCH) rows[n].open = (uint8_t)(strcmp(rows[n].name, "Swap") == 0);   /* before the pair label is put on */
     if ((ja_older_eligible(&rec) || ja_newer_eligible(&rec)) && ja_rec_load(&src, &rec) == 0) {   /* one record read serves both the older-half test and the next newer-half signature */
       int linked = sig_ok && prev_parent == t && n > 0 && rows[n - 1].seq == t + 1u && ja_older_eligible(&rec) && ja_older_pairs(&rec);
       gl_prev = 0;
@@ -1476,8 +1488,23 @@ int jrnapp_history(JaHist* rows, int max, int* more, int* floor_hit) {
     n++;
     t = rec.parent;
   }
-  if (t && more) *more = 1;
+  if (t && t != stop && more) *more = 1;
   return n;
+}
+
+int jrnapp_history(JaHist* rows, int max, int* more, int* floor_hit) { return ja_hist(rows, max, jrn_tip(&s_j), 0, 0, more, floor_hit); }
+
+/* 1 when the row is not the older end of its pair: a page must not end on it. */
+static int ja_pair_tail(const char* name) {
+  size_t n = strlen(name);
+  if (n < 4u) return 0;
+  name += n - 4u;
+  return strcmp(name, " 2/2") == 0 || strcmp(name, " 3/3") == 0 || strcmp(name, " 2/3") == 0;
+}
+/* The packed start of the page after `last`; 0 = the list ends here (a number too wide for the start word ends it too). */
+static uint32_t ja_next_start(const JaHist* last, unsigned fl) {
+  if (!last->parent || last->parent > JA_SEQ_MASK) return 0;
+  return last->parent | ((uint32_t)(fl & 7u) << JA_SEQ_BITS);
 }
 
 /* ---- #304: the TREE. See jrn_app.h. s_rec is idle here (the branch walk is over), so it holds the three small arrays of jrn_kid_counts
@@ -1490,6 +1517,14 @@ static int ja_is_open(const uint32_t* open_forks, int nopen, uint32_t p) {
   int i;
   for (i = 0; i < nopen && i < (int)JA_OPEN_MAX; i++) if (open_forks[i] == p) return 1;
   return 0;
+}
+/* What one build of the tree asks for. v = the paged view (0 for jrnapp_history_tree); next = the following page's start. */
+typedef struct JaReq { const JaView* v; const uint32_t* open_forks; int nopen; uint32_t from; unsigned fl; uint32_t next; } JaReq;
+/* Where the sibling list of fork `p` starts (0 = the newest 8 page; a start past the end falls back to 0). */
+static uint16_t ja_first(const JaReq* q, uint32_t p, uint16_t nsib) {
+  int i;
+  for (i = 0; q->v && i < q->nopen && i < (int)JA_OPEN_MAX; i++) if (q->open_forks[i] == p) return q->v->first[i] < nsib ? q->v->first[i] : 0u;
+  return 0u;
 }
 /* How many rows a fork point's branch row carries BELOW it: 0 (no fork), 1 (the collapsed summary), or 1 + the siblings shown (opened). */
 static int ja_ins(uint16_t nsib, int open, int max) {
@@ -1504,9 +1539,11 @@ static int ja_ins(uint16_t nsib, int open, int max) {
 /* #397: the EMPTY branch (tip == 0: nothing on the current branch) after "Save changes?" -> NO. jrn_mark_discarded keeps the thrown-away steps as children of the root, so
  * the branch walk reads 0 rows and the screen said "Nothing recorded". Here they are ONE collapsed JH_FORK row (parent 0, disc = 1: "N discarded branches"), and, when the
  * root fork is opened, up to JA_SIB_SHOW JH_SIB rows (their first steps). READ-ONLY (jrn_kid_counts / jrn_kid_list); returns the row count, 0 = nothing to show. */
-static int ja_tree_discarded(JaHist* rows, int max, const uint32_t* open_forks, int nopen) {
+static int ja_tree_discarded(JaHist* rows, int max, const JaReq* q) {
+  const uint32_t* open_forks = q->open_forks;
+  const int nopen = q->nopen;
   uint32_t zero = 0;
-  uint16_t cnt = 0;
+  uint16_t cnt = 0, first;
   int shown = 0, filled = 0, k;
   if (max < 1 || !s_r || !s_r->j || s_state != JA_OK || jrn_tip(&s_j) != 0) return 0;
   if (jrn_kid_counts(&s_j, &zero, &zero, &cnt, 1) != JRN_OK || !cnt) return 0;
@@ -1514,12 +1551,13 @@ static int ja_tree_discarded(JaHist* rows, int max, const uint32_t* open_forks, 
   rows[0].kind = JH_FORK; rows[0].nsib = cnt; rows[0].disc = 1;
   if (!ja_is_open(open_forks, nopen, 0)) return 1;
   rows[0].open = 1;
-  shown = ja_ins(cnt, 1, max) - 1;                             /* the siblings that fit under the summary */
+  first = ja_first(q, 0, cnt);
+  shown = ja_ins((uint16_t)(cnt - first), 1, max) - 1;         /* the siblings that fit under the summary */
   while (filled < shown) {
     JrnKid* kid = (JrnKid*)(void*)s_rec;
     uint8_t got = 0;
     int want = shown - filled > 16 ? 16 : shown - filled;
-    if (jrn_kid_list(&s_j, 0, 0, (uint16_t)filled, kid, (uint8_t)want, &got) != JRN_OK || !got) break;
+    if (jrn_kid_list(&s_j, 0, 0, (uint16_t)(first + filled), kid, (uint8_t)want, &got) != JRN_OK || !got) break;
     for (k = 0; k < (int)got; k++, filled++) {
       JaHist* sb = &rows[1 + filled];
       memset(sb, 0, sizeof *sb);
@@ -1538,26 +1576,90 @@ static int ja_tree_discarded(JaHist* rows, int max, const uint32_t* open_forks, 
   return 1 + shown;
 }
 
-int jrnapp_history_tree(JaHist* rows, int max, int* more, int* floor_hit, const uint32_t* open_forks, int nopen) {
+/* The rows the fork at `p` with `cnt` other branches takes under its step. */
+static int ja_fork_ins(const JaReq* q, uint32_t p, uint16_t cnt, int max) {
+  return ja_ins((uint16_t)(cnt - ja_first(q, p, cnt)), ja_is_open(q->open_forks, q->nopen, p), max);
+}
+/* Row 0's fork: the steps that leave the tip itself. The siblings are placeholders until the fill. */
+static void ja_tip_fork(JaHist* rows, uint32_t tip, uint16_t cnt, int ins) {
+  int mm;
+  memset(&rows[0], 0, sizeof rows[0]);
+  rows[0].kind = JH_FORK; rows[0].parent = tip; rows[0].nsib = cnt; rows[0].open = ins > 1 ? 1 : 0;
+  for (mm = 1; mm < ins; mm++) {
+    memset(&rows[mm], 0, sizeof rows[0]);
+    rows[mm].kind = JH_SIB; rows[mm].parent = tip;
+  }
+}
+/* Fill each opened fork's sibling rows: one short pass per fork (pages of 16). */
+static void ja_fill_sibs(JaHist* rows, int total, const JaReq* q) {
+  int i;
+  for (i = 0; i < total; i++) {
+    int m, filled = 0;
+    uint16_t first;
+    if (rows[i].kind != JH_FORK || !rows[i].open) continue;
+    first = ja_first(q, rows[i].parent, rows[i].nsib);
+    for (m = 0; i + 1 + m < total && rows[i + 1 + m].kind == JH_SIB; m++) {}
+    while (filled < m) {
+      JrnKid* kid = (JrnKid*)(void*)s_rec;
+      uint8_t got = 0;
+      int k, want = m - filled > 16 ? 16 : m - filled;
+      if (jrn_kid_list(&s_j, rows[i].parent, i ? rows[i - 1].seq : 0u, (uint16_t)(first + filled), kid, (uint8_t)want, &got) != JRN_OK || !got) break;
+      for (k = 0; k < (int)got; k++, filled++) {
+        JaHist* sb = &rows[i + 1 + filled];
+        sb->seq = kid[k].seq;
+        sb->crossed = kid[k].crossed;
+        sb->at_cursor = (kid[k].seq == jrn_cursor(&s_j)) ? 1 : 0;
+        sb->saved = (kid[k].seq == s_saved) ? 1 : 0;
+        memcpy(sb->name, kid[k].name, 24); sb->name[24] = 0;
+      }
+    }
+    for (; filled < m; filled++) strcpy(rows[i + 1 + filled].name, "(gone)");   /* the journal changed under us: never a hole with a stale seq */
+  }
+}
+
+static int ja_tree(JaHist* rows, int max, int* more, int* floor_hit, JaReq* q) {
   uint32_t* par = (uint32_t*)(void*)s_rec;
   uint32_t* skip = par + JA_TREE_ROWS;
   uint16_t* cnt = (uint16_t*)(void*)(skip + JA_TREE_ROWS);
-  int nb, i, total, pre, mm;
+  const int paged = !!(q->fl & JA_PF_PAGED);
+  int nb, i, total, pre, mm, r0, ins0 = 0, older = 0, cut = 0;
+  uint16_t n0 = 0;
+  uint32_t tip = 0;
   if (max > JA_TREE_ROWS) max = JA_TREE_ROWS;
-  nb = jrnapp_history(rows, max, more, floor_hit);
-  if (!open_forks || nopen < 0) nopen = 0;
-  if (nb == 0 && !(floor_hit && *floor_hit)) return ja_tree_discarded(rows, max, open_forks, nopen);   /* #397 */
+  nb = ja_hist(rows, max, q->from, 0, q->fl, &older, floor_hit);
+  if (more) *more = older;
+  q->next = 0;
+  if (!q->open_forks || q->nopen < 0) q->nopen = 0;
+  if (nb == 0 && !(floor_hit && *floor_hit)) return ja_tree_discarded(rows, max, q);   /* #397 */
   if (nb <= 0 || max < 3) return nb;
+  if (paged && nb > max - 2) { nb = max - 2; cut = 1; }       /* the last two fetched rows only label the pair above them */
+  r0 = (q->fl & JA_PF_ROW0) && nb < JA_TREE_ROWS;
+  if (r0) { tip = jrn_tip(&s_j); par[0] = tip; skip[0] = 0; par++; skip++; cnt++; }   /* par[] stays strictly descending */
   for (i = 0; i < nb; i++) { par[i] = rows[i].parent; skip[i] = rows[i].seq; }
-  if (jrn_kid_counts(&s_j, par, skip, cnt, (uint8_t)nb) != JRN_OK) { ja_event("history tree: the children walk failed (branch only)", 0); return nb; }
-  for (total = nb, i = 0; i < nb; i++) total += ja_ins(cnt[i], ja_is_open(open_forks, nopen, par[i]), max);
+  if (jrn_kid_counts(&s_j, par - r0, skip - r0, cnt - r0, (uint8_t)(nb + r0)) != JRN_OK) {
+    ja_event("history tree: the children walk failed (branch only)", 0);
+    memset(cnt - r0, 0, (size_t)(nb + r0) * sizeof cnt[0]);
+  }
+  if (r0) { n0 = cnt[-1]; ins0 = ja_fork_ins(q, tip, n0, max); }
+  for (total = nb + ins0, i = 0; i < nb; i++) total += ja_fork_ins(q, par[i], cnt[i], max);
   while (total > max && nb > 1) {                              /* the window: older branch rows give way, each with the rows hanging under it */
     nb--;
-    total -= 1 + ja_ins(cnt[nb], ja_is_open(open_forks, nopen, par[nb]), max);
-    if (more) *more = 1;
+    total -= 1 + ja_fork_ins(q, par[nb], cnt[nb], max);
+    cut = 1;
   }
+  while (paged && (older || cut) && nb > 1 && ja_pair_tail(rows[nb - 1].name)) {   /* a pair is never split across pages */
+    nb--;
+    total -= 1 + ja_fork_ins(q, par[nb], cnt[nb], max);
+    cut = 1;
+  }
+  if (cut) {
+    older = 1;
+    if (more) *more = 1;
+    if (paged && floor_hit) *floor_hit = 0;                    /* the floor is met on a later page */
+  }
+  if (paged && older) q->next = ja_next_start(&rows[nb - 1], (rows[nb - 1].ahead ? 0u : JA_PF_BELOW) | (rows[nb - 1].saved ? JA_PF_SAVED : 0u));
   for (pre = total - nb, i = nb - 1; i >= 0; i--) {            /* back to front, in place: a row only ever moves to a HIGHER index */
-    int ins = ja_ins(cnt[i], ja_is_open(open_forks, nopen, par[i]), max), dest;
+    int ins = ja_fork_ins(q, par[i], cnt[i], max), dest;
     pre -= ins;
     dest = i + pre;
     if (dest != i) memmove(&rows[dest], &rows[i], sizeof rows[0]);
@@ -1573,27 +1675,90 @@ int jrnapp_history_tree(JaHist* rows, int max, int* more, int* floor_hit, const 
       }
     }
   }
-  for (i = 0; i < total; i++) {                                /* fill each opened fork's sibling rows: one short pass per fork (pages of 16) */
-    int m, filled = 0;
-    if (rows[i].kind != JH_FORK || !rows[i].open) continue;
-    for (m = 0; i + 1 + m < total && rows[i + 1 + m].kind == JH_SIB; m++) {}
-    while (filled < m) {
-      JrnKid* kid = (JrnKid*)(void*)s_rec;
-      uint8_t got = 0;
-      int k, want = m - filled > 16 ? 16 : m - filled;
-      if (jrn_kid_list(&s_j, rows[i].parent, rows[i - 1].seq, (uint16_t)filled, kid, (uint8_t)want, &got) != JRN_OK || !got) break;
-      for (k = 0; k < (int)got; k++, filled++) {
-        JaHist* sb = &rows[i + 1 + filled];
-        sb->seq = kid[k].seq;
-        sb->crossed = kid[k].crossed;
-        sb->at_cursor = (kid[k].seq == jrn_cursor(&s_j)) ? 1 : 0;
-        sb->saved = (kid[k].seq == s_saved) ? 1 : 0;
-        memcpy(sb->name, kid[k].name, 24); sb->name[24] = 0;
-      }
-    }
-    for (; filled < m; filled++) strcpy(rows[i + 1 + filled].name, "(gone)");   /* the journal changed under us: never a hole with a stale seq */
-  }
+  if (ins0) ja_tip_fork(rows, tip, n0, ins0);
+  ja_fill_sibs(rows, total, q);
   return total;
+}
+
+int jrnapp_history_tree(JaHist* rows, int max, int* more, int* floor_hit, const uint32_t* open_forks, int nopen) {
+  JaReq q = { 0, open_forks, nopen, 0, 0, 0 };
+  q.from = jrn_tip(&s_j);
+  return ja_tree(rows, max, more, floor_hit, &q);
+}
+
+/* One page of an opened branch: its steps from the newest down to the fork point. Sets *next to the following page's start. */
+static int __attribute__((noinline)) ja_branch_rows(const JaView* v, JaHist* rows, int max, int* more, int* floor_hit, uint32_t from,
+                                                    unsigned fl, uint32_t* next) {
+  uint32_t* par = (uint32_t*)(void*)s_rec;                    /* the branch walk is over before the counts are asked */
+  uint32_t* skip = par + JA_TREE_ROWS;
+  uint16_t* cnt = (uint16_t*)(void*)(skip + JA_TREE_ROWS);
+  uint32_t depth = (fl & JA_PF_INSIDE) ? 1u : 0u;
+  int i, n, cut = 0;
+  *next = 0;
+  if (max > JA_TREE_ROWS) max = JA_TREE_ROWS;
+  n = ja_hist(rows, max, from, v->stop, fl | JA_PF_BRANCH, more, floor_hit);
+  if (n > max - 2) { n = max - 2; cut = 1; }
+  while ((*more || cut) && n > 1 && ja_pair_tail(rows[n - 1].name)) { n--; cut = 1; }
+  if (cut) { *more = 1; *floor_hit = 0; }
+  if (n <= 0) return 0;
+  for (i = 0; i < n; i++) {
+    par[i] = rows[i].seq; skip[i] = 0;
+    if (rows[i].seq > v->w) rows[i].open = 1;                  /* cut off: above the newest whole step */
+    else {
+      if (depth) rows[i].open = 1;
+      depth = ja_item_depth(depth, rows[i].name);
+    }
+  }
+  if (*more) *next = ja_next_start(&rows[n - 1], (rows[n - 1].saved ? JA_PF_SAVED : 0u) | (depth ? JA_PF_INSIDE : 0u));
+  if (jrn_kid_counts(&s_j, par, skip, cnt, (uint8_t)n) != JRN_OK) {
+    ja_event("history branch: the children walk failed (no split marks)", 0);
+    memset(cnt, 0, (size_t)n * sizeof cnt[0]);
+  }
+  for (i = 0; i < n; i++) {
+    rows[i].nsib = (uint16_t)(cnt[i] && rows[i].seq != v->end ? cnt[i] - 1u : cnt[i]);   /* not counting the step on this line */
+    rows[i].ahead = 1; rows[i].disc = v->disc;
+  }
+  return n;
+}
+
+int jrnapp_view_rows(JaView* v, JaHist* rows, int max, int* more, int* floor_hit) {
+  JaReq q = { 0, 0, 0, 0, JA_PF_PAGED, 0 };
+  uint32_t from, next = 0;
+  unsigned fl = 0;
+  int n, older = 0, lost = 0, last;
+  if (more) *more = 0;
+  if (floor_hit) *floor_hit = 0;
+  if (!v || !rows || max < JA_VIEW_MIN_ROWS || !v->starts || v->page >= v->cap || !s_r || !s_r->j || s_state != JA_OK) return 0;
+  if (v->page) {
+    if (v->page >= v->npages) return 0;
+    from = v->starts[v->page] & JA_SEQ_MASK;
+    fl = (unsigned)(v->starts[v->page] >> JA_SEQ_BITS);
+  } else {
+    from = v->end ? v->end : jrn_tip(&s_j);
+    v->starts[0] = from & JA_SEQ_MASK;
+  }
+  last = v->page + 1u >= v->cap;                              /* the last page-start slot: one row is kept back to say so */
+  if (v->end) n = ja_branch_rows(v, rows, last ? max - 1 : max, &older, &lost, from, fl, &next);
+  else {
+    q.v = v; q.open_forks = v->open; q.nopen = v->nopen; q.from = from;
+    q.fl = fl | JA_PF_PAGED | (v->page ? 0u : JA_PF_ROW0);
+    n = ja_tree(rows, last ? max - 1 : max, &older, &lost, &q);
+    next = q.next;
+  }
+  v->npages = (uint16_t)(v->page + 1u);
+  if (older && next) {
+    if (last) {
+      memset(&rows[n], 0, sizeof rows[0]);                     /* JH_STEP, seq 0, open: the screen draws JA_HIST_CUT_TEXT */
+      rows[n].kind = JH_STEP; rows[n].open = 1;
+      n++;
+    } else {
+      v->starts[v->page + 1u] = next;
+      v->npages = (uint16_t)(v->page + 2u);
+      if (more) *more = 1;
+    }
+  }
+  if (floor_hit) *floor_hit = lost;
+  return n;
 }
 
 /* Undo or redo along the current branch until the cursor sits on `target`, stopping at a floor. *moved = steps

@@ -154,11 +154,14 @@ typedef struct JaHist {
   uint8_t  ahead;      /* newer than the cursor: undone, redoable                             */
   uint8_t  saved;      /* at or below the step the CARD holds (else only "recorded"); a JH_SIB: it IS that step */
   uint8_t  kind;       /* JH_STEP / JH_FORK / JH_SIB                                          */
-  uint8_t  open;       /* JH_FORK: its sibling rows are materialised below it                 */
-  uint16_t nsib;       /* JH_FORK: how many OTHER steps leave the same fork point (all of them, shown or not) */
+  uint8_t  open;       /* JH_FORK: its sibling rows are materialised below it. JH_STEP of an opened branch (and the "not shown" row, seq 0):
+                        * the cursor CANNOT rest here */
+  uint16_t nsib;       /* JH_FORK: how many OTHER steps leave the same fork point (all of them, shown or not). JH_STEP of an opened branch:
+                        * the other children of this step (> 0: the line splits here) */
   char     name[25];            /* a swap's halves read "Box move 1/2" / "Box move 2/2" (#303) */
   uint8_t  disc;       /* #397: JH_FORK / JH_SIB of the EMPTY branch: the steps were thrown away at "Save changes?" -> NO (labelled "discarded") */
 } JaHist;
+_Static_assert(sizeof(JaHist) == 44, "the History screen's row buffer is sized for 44-byte rows");
 /* The current branch newest-first (tip down the parent chain), up to `max` rows. *more = 1 when older steps exist
  * past the window; *floor_hit = 1 when the chain ended at a compacted (retired) parent. Returns the row count
  * (0 = nothing recorded / the journal is not usable). Every row is a JH_STEP. Other branches are NOT enumerated here
@@ -174,6 +177,29 @@ int  jrnapp_history(JaHist* rows, int max, int* more, int* floor_hit);
 #define JA_SIB_SHOW 8
 #define JA_OPEN_MAX 4
 int  jrnapp_history_tree(JaHist* rows, int max, int* more, int* floor_hit, const uint32_t* open_forks, int nopen);
+/* B578: the PAGED lists. The borrow holds `max` rows, then two arrays of page starts (the main list's, then the opened branch's):
+ * starts = (uint32_t*)(rows + max). */
+#define JA_HIST_PAGES 512u
+#define JA_HIST_BORROW(max) (sizeof(JaHist) * (max) + 2u * JA_HIST_PAGES * sizeof(uint32_t))
+#define JA_VIEW_MIN_ROWS 20                          /* one step between two opened forks: jrnapp_view_rows returns 0 below this */
+#define JA_HIST_CUT_TEXT "-- older steps are not shown --"
+/* One list on the screen; lives on the screen's stack. The caller sets starts and cap (JA_HIST_PAGES), zeroes the rest, and moves `page`
+ * (0, or one past a page that said *more; anything below npages). Opened branch: jrnapp_branch_open fills end / stop / w. */
+typedef struct JaView {
+  uint32_t* starts;              /* cap page starts, written as the pages are built */
+  uint16_t  cap, page, npages;
+  uint16_t  first[JA_OPEN_MAX];  /* main list: open[i]'s sibling list starts here (0, JA_SIB_SHOW, 2 * JA_SIB_SHOW...) */
+  uint32_t  end, stop;           /* opened branch: its newest step and the fork point. end == 0: the current branch */
+  uint32_t  open[JA_OPEN_MAX];   /* main list: the opened forks (parent seqs) */
+  uint8_t   nopen;
+  uint8_t   disc;                /* opened branch: its rows read "discarded" */
+  uint32_t  w;                   /* opened branch: the newest step the cursor may rest on; 0 = none */
+} JaView;
+/* One page of either list into rows[0..max). The row count; *more = an older page exists (start of page+1 is then stored);
+ * *floor_hit = the chain ended at a retired parent on this page. A swap pair is never split. At the last page-start slot the
+ * page ends with one row JH_STEP, seq 0, open = 1 ("older steps are not shown"). The main list's first page carries a fork row
+ * at index 0 (parent = the tip) when steps leave the tip itself. */
+int  jrnapp_view_rows(JaView* v, JaHist* rows, int max, int* more, int* floor_hit);
 /* Undo/redo along that branch until the cursor sits on `target` (a row's seq; 0 = before the first step),
  * stopping at a floor. *moved = steps applied; `stop` = the crossed step's name when a floor stopped it. Returns 0
  * on arrival or the JRN_E_* that stopped the chain (JRN_E_TORN: the last step counted in *moved is PARTIAL). */
