@@ -475,10 +475,10 @@ static void t_nested(void) {
   close_screen();
 }
 
-/* Five forks of two branches each: opening the fifth closes the one opened first. */
-static void t_fifth_fork(void) {
+/* Five forks of two branches each, under M4 (top) down to M0. */
+static void five_forks(void) {
   uint32_t at;
-  int i, k, open_marks[6];
+  int i, k;
   char tag[8];
   WORLD();
   steps_of("Base", 2);
@@ -487,16 +487,42 @@ static void t_fifth_fork(void) {
     for (k = 0; k < 2; k++) { snprintf(tag, sizeof tag, "S%d%d", i, k); steps_of(tag, 1); go(at); }
     snprintf(tag, sizeof tag, "M%d", i); steps_of(tag, 1);
   }
+}
+
+/* Opening the fifth closes the one opened first; the hand stays on the fork that was opened. */
+static void t_fifth_fork(void) {
+  int i, k, open_marks[6];
+  five_forks();
   open_screen();
   /* The forks hang under M4 (top) down to M0. Open them from the top: M4, M3, M2, M1 are open, then M0. */
   for (i = 0; i < 4; i++) { down_to("+ 2 other branches"); press(KEY_A); CHECK(selected("- 2 other"), "fifth: opened %d (%s)", i, sel_text()); }
   down_to("+ 2 other branches");
   press(KEY_A);
-  CHECK(shows("S01 000") || shows("S00 000"), "fifth: the fifth opens (%s)", page_text());   /* closing the oldest (above) moves the selection 2 rows down */
+  CHECK(shows("S01 000") || shows("S00 000"), "fifth: the fifth opens (%s)", page_text());
+  CHECK(selected("- 2 other"), "fifth: the hand stays on the fork opened (%s)", sel_text());   /* the oldest list, above it, closed */
+  press(KEY_DOWN);
+  CHECK(selected("S01 000") || selected("S00 000"), "fifth: and its own list is right below (%s)", sel_text());
   for (i = 0; i < 40 && !selected("M4 "); i++) press(KEY_UP);
   press(KEY_DOWN);
   for (i = 0, k = 0; i < 40 && k < 5; i++, press(KEY_DOWN)) if (selected("other branches")) open_marks[k++] = selected("- 2 other");
   CHECK(k == 5 && !open_marks[0] && open_marks[1] && open_marks[2] && open_marks[3] && open_marks[4], "fifth: the first one closed (%d: %d%d%d%d%d)", k, open_marks[0], open_marks[1], open_marks[2], open_marks[3], open_marks[4]);
+  close_screen();
+}
+
+/* The same from the bottom up: the list that closes is below the hand, which does not move. */
+static void t_fifth_fork_below(void) {
+  int i;
+  five_forks();
+  open_screen();
+  for (i = 0; i < 40 && !selected("Base 001"); i++) press(KEY_DOWN);
+  for (i = 0; i < 5; i++) {                                 /* M0's fork first, then upwards; the fifth is M4's */
+    int n;
+    for (n = 0; n < 40 && !selected("+ 2 other"); n++) press(KEY_UP);
+    press(KEY_A);
+    CHECK(selected("- 2 other"), "fifth below: opened %d (%s)", i, sel_text());
+  }
+  press(KEY_DOWN);
+  CHECK(selected("S41 000") || selected("S40 000"), "fifth below: the top fork's list is below the hand (%s)", sel_text());
   close_screen();
 }
 
@@ -586,6 +612,7 @@ int main(int argc, char** argv) {
   t_open_then_jump();
   t_nested();
   t_fifth_fork();
+  t_fifth_fork_below();
   t_not_shown();
   t_full();
   t_gone();

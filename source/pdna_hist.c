@@ -247,12 +247,14 @@ static int __attribute__((noinline)) h_branch(JaView* v, JaHist* rows, int max, 
 
 /* A on a fork row or another branch's row of the main list. A lone fork and a sibling open that branch (h_branch's result); two or
  * more toggle their list of first steps (8 at a time), which is display state only (0). */
-static int h_fork_press(JaView* v, JaHist* rows, int max, int sel, const char** note) {
+static int h_fork_press(JaView* v, JaHist* rows, int max, int* at_sel, const char** note) {
+  const int sel = *at_sel;
   const JaHist* r = &rows[sel];
   if (r->kind == JH_FORK && r->nsib > 1) {
     int at = h_open_at(v, r);
     if (at >= 0 && h_first(v, r) + (int)JA_SIB_SHOW < (int)r->nsib) { v->first[at] = (uint16_t)(h_first(v, r) + JA_SIB_SHOW); return 0; }
     if (at >= 0 || v->nopen >= (int)JA_OPEN_MAX) {          /* close this fork, or the oldest-opened one to make room */
+      for (int i = 0; at < 0 && i < sel; i++) if (rows[i].kind == JH_SIB && rows[i].parent == v->open[0]) (*at_sel)--;   /* its list above goes: the hand stays on this fork */
       for (int q = at >= 0 ? at : 0; q + 1 < v->nopen; q++) { v->open[q] = v->open[q + 1]; v->first[q] = v->first[q + 1]; }
       v->nopen--;
     }
@@ -332,7 +334,7 @@ void pdna_history_screen_rows(JaHist* rows, int max) {
     if (k & (KEY_UP | KEY_DOWN)) {
       if (h_move(&v, &pg, &sel, k)) { h_fetch(&v, rows, max, &pg); top = 0; }
     } else if ((k & KEY_A) && sel < pg.n && rows[sel].kind != JH_STEP) {
-      if (h_fork_press(&v, rows, max, sel, &note)) { v.nopen = 0; sel = h_seek_cursor(&v, rows, max, &pg); top = 0; }
+      if (h_fork_press(&v, rows, max, &sel, &note)) { v.nopen = 0; sel = h_seek_cursor(&v, rows, max, &pg); top = 0; }
       else h_fetch(&v, rows, max, &pg);                      /* a toggle, or back from the branch list (it used the rows) */
     } else if ((k & KEY_START) || ((k & KEY_A) && !deny)) {
       char stop[25];

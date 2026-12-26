@@ -16,6 +16,8 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 - **Going far back in a full history no longer throws away the way forward.** If you undid into the oldest part of a full history and saved,
   the app cleared that part at the next screen and History came up empty the next time you opened the save. The clean-up now waits until a new
   edit needs the room. Tested on the PC only, not tried on a cartridge.
+- **Opening a fifth branch list in History keeps the selection where you are.** The oldest open list closes to make room; when it was
+  above you, the selection used to land on a different row. Tested on the PC only, not tried on a cartridge.
 
 ## v3.4.1 — A half-finished move can't be saved (2026-12-25)
 
