@@ -4,6 +4,10 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 
 ## Unreleased
 
+### Added
+- The legitimacy check now knows many event Pokémon and those from Colosseum and XD. It only checks; it cannot make them.
+  A Pokémon that fits the list in everything PokeDNA checks reads LEGAL; one that does not stays CANNOT TELL.
+
 ### Fixed
 - **Undoing to the far end of a very long history no longer blocks saving by mistake.** When the history was full and its cut fell inside a
   chain of four or more swaps, undo could stop with the HALF A MOVE warning on a healthy card, and nothing could be saved after it. Now undo

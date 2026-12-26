@@ -7,6 +7,8 @@
   S3  the two exports are named only by gift_check.c/.h, gen3_legality2.c/.h and origin_pick.c
   S4  they are the only exports, and each returns bool or const char*
   S5  no .pk3 / .ck3 / .xk3 file is tracked
+  S6  the number table, README and CHANGELOG say where the numbers come from and what a match means,
+      and claim nothing more
   Each pin is also run on a broken copy of the tree and must go RED there.
 """
 from __future__ import annotations
@@ -23,6 +25,24 @@ CODE = (".c", ".h", ".inc", ".py", ".sh")
 EXPORTS = {"pk2_hook_gift": "bool", "pk2_gift_pick_line": "const char*"}
 NAMERS = {"source/gift_check.c", "source/gift_check.h", "source/gen3_legality2.c", "source/gen3_legality2.h",
           "source/origin_pick.c"}
+
+
+# S6 (docs/B577-lanes/ip-legal-answer.md): words that must be there, and claims that must not. Compared
+# with runs of spaces and line breaks folded to one space, in any letter case.
+NEEDED = {
+    "source/gift_rows.inc": ("Kaphotics", "393742353e7f679f5be8838b30acfd362e05bf98", "Modified"),
+    "README.md": (
+        "PokeDNA compares event and Colosseum/XD Pokémon with a list of its own. The list is not complete and not "
+        "from Nintendo. A match means the data fits; it does not prove where a Pokémon came from, and a copy fits too.",
+        "The numbers for event Pokémon and for Colosseum and XD Pokémon come from PKHeX (GPL-3.0-or-later). No "
+        "PKHeX program code is included. They were not checked against the original gifts or games.",
+        "event Pokémon as numbers with their trainer names, and Colosseum and XD Pokémon numbers",
+    ),
+    "CHANGELOG.md": ("The legitimacy check now knows many event Pokémon and those from Colosseum and XD. It only "
+                     "checks; it cannot make them.",),
+}
+BANNED = ("official event database", "clean room", "clean-room", "same as PKHeX", "detects fakes",
+          "safe to trade or sell", "all numbers are our own")
 
 
 def code_files(root: Path):
@@ -64,6 +84,11 @@ def problems(root: Path, tracked: list[str]) -> list[str]:
     if found != EXPORTS:
         bad.append(f"S4 the exports are {found}")
 
+    for name, needed in NEEDED.items():
+        text = " ".join((root / name).read_text().split())
+        bad += [f"S6 {name} lacks: {w[:40]}" for w in needed if w not in text]
+        bad += [f"S6 {name} says: {w}" for w in BANNED if w.lower() in text.lower()]
+
     bad += [f"S5 {p} is tracked" for p in tracked if p.lower().endswith((".pk3", ".ck3", ".xk3"))]
     return bad
 
@@ -74,6 +99,14 @@ MUT = [
     ("S2 a table in RAM", "source/gift_rows.inc", "static const GiftEv k_gift_events", "GiftEv k_gift_events"),
     ("S3 a call from the viewer", "source/pdna_pk.c", "#include", "void x(void) { pk2_hook_gift(0, 0, 0, 0); }\n#include"),
     ("S4 a new export", "source/gift_check.c", "static bool gc_listed", "int gift_extra(void) { return 0; }\nstatic bool gc_listed"),
+    ("S6 the holder's name gone", "source/gift_rows.inc", "Kaphotics", "somebody"),
+    ("S6 the commit gone", "source/gift_rows.inc", "393742353e7f679f5be8838b30acfd362e05bf98", "0"),
+    ("S6 the change mark gone", "source/gift_rows.inc", "Modified", "Kept"),
+    ("S6 README without the list's limits", "README.md", "and a copy fits", "and nothing else fits"),
+    ("S6 README without the source", "README.md", "No PKHeX", "Some PKHeX"),
+    ("S6 README without what ships", "README.md", "trainer names, and Colosseum", "names, and Colosseum"),
+    ("S6 CHANGELOG without check-only", "CHANGELOG.md", "it cannot make them", "it can make them"),
+    ("S6 a banned claim", "README.md", "## Known limitations", "## Known limitations\nPokeDNA detects fakes."),
     ("S4 a status code out", "source/gift_check.c", "const char* pk2_gift_pick_line", "int pk2_gift_pick_line"),
 ]
 
@@ -88,18 +121,20 @@ def main() -> int:
         print(f"  {'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f"  [{detail}]"))
 
     now = problems(ROOT, tracked)
-    check("the tree keeps S1-S5", not now, now)
+    check("the tree keeps S1-S6", not now, now)
     check("S5m a tracked .ck3 is refused", any(p.startswith("S5") for p in problems(ROOT, tracked + ["tests/a.CK3"])))
     for what, path, old, new in MUT:
         with tempfile.TemporaryDirectory(prefix="pdna_gift-") as d:
             for top in ("source", "lib", "tools"):
                 shutil.copytree(ROOT / top, Path(d) / top, ignore=shutil.ignore_patterns("__pycache__"))
+            for doc in ("README.md", "CHANGELOG.md"):
+                shutil.copy(ROOT / doc, Path(d) / doc)
             p = Path(d) / path
             text = p.read_text(errors="replace")
             if old not in text:
                 check(what + " -> RED", False, "the anchor is gone")
                 continue
-            p.write_text(text.replace(old, new, 1))
+            p.write_text(text.replace(old, new, -1 if what.startswith("S6") else 1))
             got = problems(Path(d), tracked)
             check(what + " -> RED", any(g.startswith(what.split()[0]) for g in got), got)
     print(f"{fails} failed")

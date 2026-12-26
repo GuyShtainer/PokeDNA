@@ -409,9 +409,11 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 - The lists under *Status*: v3.4.1 has not been signed off on a cartridge.
 - The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
-  where the games do not record enough, for example events, Colosseum and XD, Game Boy imports, and gifts it does
-  not know. A pick in "Where is it from?" never changes the word and is not saved. Not every subtle case a trade checker
-  covers is checked yet. This check is emulator-tested, not run on a cartridge.
+  where the games do not record enough, for example Game Boy imports and gifts it does not know. PokeDNA compares
+  event and Colosseum/XD Pokémon with a list of its own. The list is not complete and not from Nintendo. A match
+  means the data fits; it does not prove where a Pokémon came from, and a copy fits too. A pick in "Where is it
+  from?" never changes the word and is not saved. Not every subtle case a trade checker covers is checked yet.
+  This check is emulator-tested, not run on a cartridge.
 - Game Boy Pokémon get their own legitimacy check; when it cannot tell, `A` offers a short list of where they might
   be from. This check is emulator-tested, not run on a cartridge.
 - History shows the current branch only.
@@ -430,6 +432,8 @@ the backlog.
   PKHeX's program code. Some of its numbers do come from PKHeX (GPL-3.0-or-later): the lists of species that
   the Pokémon XD move tutor can teach Selfdestruct, Sky Attack and Nightmare, and the trainer ids of the
   Pokémon Stadium gifts and the Virtual Console Mew. They were not checked against the games.
+  The numbers for event Pokémon and for Colosseum and XD Pokémon come from PKHeX (GPL-3.0-or-later). No PKHeX
+  program code is included. They were not checked against the original gifts or games.
   The other reverse-engineered *facts* (struct offsets, RAM maps, flag numbers, map numbers, script opcodes,
   event rules) were learned from or checked against the [pret decompilations](https://github.com/pret),
   [Bulbapedia](https://bulbapedia.bulbagarden.net) and, in a few places, PKHeX, cited in the source as
@@ -440,6 +444,7 @@ the backlog.
   (short identifiers), factual game-mechanics tables (base stats, level-up learnsets, egg groups, Gen-3
   wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data, in-game trade rows
   as numbers only, three short species lists for the Pokémon XD move tutor and three event trainer ids,
+  event Pokémon as numbers with their trainer names, and Colosseum and XD Pokémon numbers,
   Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest levels, evolution,
   catch-rate and trade numbers, Secret Base decoration sizes and placement classes, and the places, sizes and checksums
   of tables in four Game Boy ROMs), the tool's own font and stand-in graphics, and the
