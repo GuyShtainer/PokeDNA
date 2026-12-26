@@ -95,7 +95,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     i_open = scr.find("(k & KEY_A) && sel < pg.n && rows[sel].kind != JH_STEP")
     i_jump = scr.find("app_history_jump(")
     out.append(("U2b the fork/sibling branch comes BEFORE the jump (a sibling never falls through into a jump)",
-                0 <= i_open < i_jump and scr.count("app_history_jump(") == 1 and "h_fork_press(&v, rows, max, sel, &note)" in scr))
+                0 <= i_open < i_jump and scr.count("app_history_jump(") == 1 and "h_fork_press(&v, rows, max, &sel, &note)" in scr))
     out.append(("U3a h_wait(mask, deny_a) plays snd_deny for A when denied and snd_ok otherwise",
                 re.search(r"if \(fresh & KEY_A\) \{ if \(deny_a\) snd_deny\(\); else snd_ok\(\); \}", hc) is not None))
     out.append(("U3b both lists hand their deny to h_wait and the jump needs it",
