@@ -4,7 +4,8 @@
 
   S1  only source/gift_check.c includes source/gift_rows.inc (the rows are compiled once)
   S2  every row table is `static const` (cartridge, never RAM)
-  S3  the two exports are named only by gift_check.c/.h, gen3_legality2.c/.h and origin_pick.c
+  S3  the exports are named only by gift_check.c/.h, gen3_legality2.c/.h and origin_pick.c; the checker's
+      move rows (gen3_legality_hooks.c) may name pk2_gift_egg_move and no other
   S4  they are the only exports, and each returns bool or const char*
   S5  no .pk3 / .ck3 / .xk3 file is tracked
   S6  the number table, README and CHANGELOG say where the numbers come from and what a match means,
@@ -22,24 +23,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE = (".c", ".h", ".inc", ".py", ".sh")
-EXPORTS = {"pk2_hook_gift": "bool", "pk2_gift_pick_line": "const char*"}
+EXPORTS = {"pk2_hook_gift": "bool", "pk2_gift_pick_line": "const char*", "pk2_gift_egg_move": "bool"}
+ALSO = {"source/gen3_legality_hooks.c": {"pk2_gift_egg_move"}}
 NAMERS = {"source/gift_check.c", "source/gift_check.h", "source/gen3_legality2.c", "source/gen3_legality2.h",
           "source/origin_pick.c"}
 
 
+PCNY_CREDIT = ("The species, levels and special moves of the Pokemon Center New York gifts come from Serebii.net; "
+               "their trainer ids, game and machine letters, and the event-egg moves, come from PKHeX "
+               "(GPL-3.0-or-later). They were not checked against the original gifts.")
+
 # S6 (docs/B577-lanes/ip-legal-answer.md): words that must be there, and claims that must not. Compared
 # with runs of spaces and line breaks folded to one space, in any letter case.
 NEEDED = {
-    "source/gift_rows.inc": ("Kaphotics", "393742353e7f679f5be8838b30acfd362e05bf98", "Modified"),
+    "source/gift_rows.inc": ("Kaphotics", "393742353e7f679f5be8838b30acfd362e05bf98", "Modified", "Serebii.net",
+                              "Distribution3NY.cs", "EncounterGift3NY.cs", "EncountersWC3.cs"),
     "README.md": (
         "PokeDNA compares event and Colosseum/XD Pokémon with a list of its own. The list is not complete and not "
         "from Nintendo. A match means the data fits; it does not prove where a Pokémon came from, and a copy fits too.",
         "The numbers for event Pokémon and for Colosseum and XD Pokémon come from PKHeX (GPL-3.0-or-later). No "
         "PKHeX program code is included. They were not checked against the original gifts or games.",
         "event Pokémon as numbers with their trainer names, and Colosseum and XD Pokémon numbers",
+        PCNY_CREDIT,
     ),
     "CHANGELOG.md": ("The legitimacy check now knows many event Pokémon and those from Colosseum and XD. It only "
-                     "checks; it cannot make them.",),
+                     "checks; it cannot make them.", PCNY_CREDIT),
 }
 BANNED = ("official event database", "clean room", "clean-room", "same as PKHeX", "detects fakes",
           "safe to trade or sell", "all numbers are our own")
@@ -63,7 +71,7 @@ def problems(root: Path, tracked: list[str]) -> list[str]:
             bad.append(f"S1 {name} includes gift_rows.inc")
         if name not in NAMERS:
             for x in EXPORTS:
-                if re.search(rf"\b{x}\b", text):
+                if x not in ALSO.get(name, ()) and re.search(rf"\b{x}\b", text):
                     bad.append(f"S3 {name} names {x}")
 
     tables = 0
@@ -106,6 +114,11 @@ MUT = [
     ("S6 README without the source", "README.md", "No PKHeX", "Some PKHeX"),
     ("S6 README without what ships", "README.md", "trainer names, and Colosseum", "names, and Colosseum"),
     ("S6 CHANGELOG without check-only", "CHANGELOG.md", "it cannot make them", "it can make them"),
+    ("S3 the checker names another export", "source/gen3_legality_hooks.c", "#include",
+     "void x(void) { pk2_hook_gift(0, 0, 0, 0); }\n#include"),
+    ("S6 README without the New York credit", "README.md", "come from Serebii.net", "come from a site"),
+    ("S6 CHANGELOG without the New York credit", "CHANGELOG.md", "come from Serebii.net", "come from a site"),
+    ("S6 the source site gone", "source/gift_rows.inc", "Serebii.net", "a site"),
     ("S6 a banned claim", "README.md", "## Known limitations", "## Known limitations\nPokeDNA detects fakes."),
     ("S4 a status code out", "source/gift_check.c", "const char* pk2_gift_pick_line", "int pk2_gift_pick_line"),
 ]

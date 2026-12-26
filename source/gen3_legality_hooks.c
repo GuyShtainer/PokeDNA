@@ -6,6 +6,7 @@
 #include "gen3_pidiv.h"
 #include "data_tables.h"
 #include "ingame_trades.h"
+#include "gift_check.h"
 
 /* Legality V2 hooks — see gen3_legality_hooks.h for the contract and the severity
  * policy. Decomp citations are to the checkouts under `daycare map/pokeemerald`
@@ -286,14 +287,21 @@ void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
      * SUSPECT, never INVALID: the tables are wide but not omniscient (RS TM/tutor
      * rows are approximated, and event movesets exist). */
     if (srcs == 0) {
-      if (templated) continue;
+      /* some event eggs carried a move no table lists: said as information, whatever else is decided */
+      bool egg_move = bred && pk2_gift_egg_move(m->species, mv);
+      if (templated && !egg_move) continue;
       fmt_init(&fb, t, sizeof t);
       fmt_s(&fb, pk_move_name(mv));
+      if (templated) {
+        fmt_s(&fb, ": known from event eggs");
+        pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
+        continue;
+      }
       if (bred && !pk2_cannot_breed(m->species)) {
         /* A hatched Pokemon whose line can breed: some egg distributions carried a move no
          * table lists (Pokemon Box eggs, event eggs). Not evidence of a fake, and not proof of
          * legitimacy either: INFO, and the origin goes grey (EVENT_EGG). */
-        fmt_s(&fb, ": may be an event egg move");
+        fmt_s(&fb, egg_move ? ": known from event eggs" : ": may be an event egg move");
         pk2_add(R, PK2_CAT_MOVES, PK2_INFO, t);
         pk2_set_origin(R, PK2_ORG_EVENT_EGG, "May be from an event egg");
         continue;

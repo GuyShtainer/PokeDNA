@@ -1266,6 +1266,7 @@ static void text_fits(void) {
   snprintf(t, sizeof t, "%s: needs L100, mon is L100", pk_move_name(widest));  want_fits(t, "C2 row");
   snprintf(t, sizeof t, "%s: egg move, was not bred", pk_move_name(widest));   want_fits(t, "C5 row");
   snprintf(t, sizeof t, "%s: may be an event egg move", pk_move_name(widest)); want_fits(t, "A1 event egg row");
+  snprintf(t, sizeof t, "%s: known from event eggs", pk_move_name(widest)); want_fits(t, "B577 T11 event egg row");
   want_fits("PID/IV not testable (event or gift)", "A1 gift exemption row");
   {   /* origin lines are shown over 232 px; the buffer holds 39 chars: the longest wild place must fit both */
     int worst = 0;

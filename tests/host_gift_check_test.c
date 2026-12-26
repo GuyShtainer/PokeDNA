@@ -1105,6 +1105,49 @@ static void t10(void) {
   t10_none(&s, "Raichu at the wrong level");
 }
 
+/* ---- T11: the event-egg move note ---------------------------------------------------------- */
+enum { MV_WISH = 273, MV_SPORE = 147, MV_POUND = 1 };
+
+static void t11_mon(uint16_t nat, uint16_t mv, bool event_bit, Mon* o) {
+  Spec s;
+  fit_event(ev_row(385, 20043), 0x5000, 0, &s);                    /* any well formed record, then re-dressed */
+  s.species = internal_of(nat);
+  s.level = 5;
+  s.met_level = 0;                                                  /* hatched */
+  s.met_loc = 16;
+  s.ball = 4;
+  s.ability = 0;
+  s.ribbons = event_bit ? 0x80000000u : 0;
+  text_name(&s, "ASH");
+  memset(s.moves, 0, sizeof s.moves);
+  s.moves[0] = mv;
+  whole(&s, PK2_RUN_PIDIV, o);
+}
+
+static void t11(void) {
+  Mon o, plain;
+  t11_mon(102, MV_WISH, false, &o);
+  CHECK(has_row(&o.r, "WISH: known from event eggs") && o.r.origin == PK2_ORG_EVENT_EGG &&
+            o.r.grade == PK2_CANNOT_TELL, "T11 hatched Exeggcute, Wish: origin %d grade %d", o.r.origin, o.r.grade);
+  t11_mon(102, MV_SPORE, false, &o);
+  CHECK(has_row(&o.r, "SPORE: may be an event egg move") && o.r.origin == PK2_ORG_EVENT_EGG &&
+            o.r.grade == PK2_CANNOT_TELL, "T11 hatched Exeggcute, Spore: origin %d grade %d", o.r.origin, o.r.grade);
+  t11_mon(103, MV_WISH, false, &o);
+  CHECK(has_row(&o.r, "WISH: known from event eggs"), "T11 Exeggutor: the line's egg move");
+
+  t11_mon(102, MV_WISH, true, &o);                                  /* event bit: information only */
+  t11_mon(102, MV_POUND, true, &plain);
+  CHECK(has_row(&o.r, "WISH: known from event eggs"), "T11 event bit: no note");
+  CHECK(o.r.grade == plain.r.grade && o.r.origin == plain.r.origin && o.r.n_suspect == 0 && o.r.n_invalid == 0,
+        "T11 event bit: grade %d/%d origin %d/%d", o.r.grade, plain.r.grade, o.r.origin, plain.r.origin);
+  for (int i = 0; i < o.r.n; i++)
+    if (!strcmp(o.r.row[i].text, "WISH: known from event eggs")) CHECK(o.r.row[i].sev == PK2_INFO, "T11: severity");
+  t11_mon(102, MV_SPORE, true, &o);
+  CHECK(!has_row(&o.r, "SPORE: known from event eggs") && !has_row(&o.r, "SPORE: may be an event egg move"),
+        "T11 event bit, a move on no event egg: a row appeared");
+  CHECK(pk2_gift_egg_move(internal_of(102), MV_WISH) && !pk2_gift_egg_move(internal_of(102), MV_SPORE), "T11 lookup");
+}
+
 /* ---- --emit FILE: the four 80-byte box records of the emulator check (tools/b577_save.py) ------
  * The same builders as above, with the trainer gender, ribbons and Japanese nickname written into the
  * record itself. Each record is decoded again and judged before it is written. */
@@ -1177,6 +1220,7 @@ int main(int argc, char** argv) {
   t2();
   t7();
   t10();
+  t11();
   printf("host_gift_check_test: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }

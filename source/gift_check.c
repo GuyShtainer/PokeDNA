@@ -483,6 +483,16 @@ SMALL_FRAME bool pk2_hook_gift(const PkMon* m, const Pk2Facts* f, uint8_t flags,
   return report(&j, flags, R);
 }
 
+/* ---- event-egg moves ------------------------------------------------------- */
+bool pk2_gift_egg_move(uint16_t species, uint16_t move) {
+  for (int step = 0; step < LINE_MAX && species; step++, species = pk2_preevo(species)) {
+    uint16_t nat = pk_national_no(species);
+    for (int i = 0; i < COUNT(k_gift_egg); i++)
+      if (k_gift_egg[i].species == nat && k_gift_egg[i].move == move) return true;
+  }
+  return false;
+}
+
 /* ---- the pick lines -------------------------------------------------------- */
 #define FIELD_LINES(f) { f " does not fit that event.", f " does not fit that gift." }
 

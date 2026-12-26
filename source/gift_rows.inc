@@ -526,4 +526,18 @@ static const GiftMove k_gift_moves[] = {
   {GX|343,287}, {GX|354,270}, {GX|355,109}, {GX|355,270}, {GX|361,47}, {GX|363,62}, {GX|363,204},
   {GX|373,287}, {GX|373,349},
 };
+/* ---- moves of event eggs that no learnset table lists ---------------------- */
+/* From PKHeX (GPL-3.0-or-later), EncountersWC3.cs, the Eggs list, at commit
+ * 393742353e7f679f5be8838b30acfd362e05bf98. Modified 2026-12-26: only the (species, move) pairs of its egg rows that
+ * pk2_line_sources gives no source for, as numbers, typed by hand. Species = National number. NOT checked against
+ * a game or an original gift. Information only: a move in this list proves nothing about one Pokemon. */
+static const GiftMove k_gift_egg[] = {
+  {  43,  73 }, {  52,  80 }, {  54, 300 }, {  60, 186 }, {  69, 298 }, {  83, 273 }, {  83, 281 },
+  {  96, 187 }, {  96, 273 }, { 102, 230 }, { 102, 273 }, { 108, 215 }, { 108, 273 }, { 113, 230 },
+  { 113, 273 }, { 115, 273 }, { 115, 281 }, { 172,  57 }, { 172, 266 }, { 172, 298 }, { 174, 321 },
+  { 222, 300 }, { 263, 245 }, { 276, 297 }, { 280, 204 }, { 280, 273 }, { 283, 300 }, { 293, 298 },
+  { 300,   6 }, { 311, 346 }, { 312, 300 }, { 325, 253 }, { 327,  47 }, { 331, 227 }, { 333, 206 },
+  { 341, 346 }, { 359, 180 }, { 359, 273 }, { 360, 321 }, { 371, 273 }, { 371, 334 },
+};
+
 #endif /* GIFT_ROWS_INC */

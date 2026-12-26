@@ -434,6 +434,9 @@ the backlog.
   Pokémon Stadium gifts and the Virtual Console Mew. They were not checked against the games.
   The numbers for event Pokémon and for Colosseum and XD Pokémon come from PKHeX (GPL-3.0-or-later). No PKHeX
   program code is included. They were not checked against the original gifts or games.
+  The species, levels and special moves of the Pokemon Center New York gifts come from Serebii.net; their trainer
+  ids, game and machine letters, and the event-egg moves, come from PKHeX (GPL-3.0-or-later). They were not checked
+  against the original gifts.
   The other reverse-engineered *facts* (struct offsets, RAM maps, flag numbers, map numbers, script opcodes,
   event rules) were learned from or checked against the [pret decompilations](https://github.com/pret),
   [Bulbapedia](https://bulbapedia.bulbagarden.net) and, in a few places, PKHeX, cited in the source as
@@ -444,7 +447,7 @@ the backlog.
   (short identifiers), factual game-mechanics tables (base stats, level-up learnsets, egg groups, Gen-3
   wild-encounter tables, placed, gift, roaming and mass-outbreak Pokémon, evolution data, in-game trade rows
   as numbers only, three short species lists for the Pokémon XD move tutor and three event trainer ids,
-  event Pokémon as numbers with their trainer names, and Colosseum and XD Pokémon numbers,
+  event Pokémon as numbers with their trainer names, and Colosseum and XD Pokémon numbers, event-egg moves as numbers,
   Game Boy field offsets, base stats and flag numbers, Game Boy learnable moves, lowest levels, evolution,
   catch-rate and trade numbers, Secret Base decoration sizes and placement classes, and the places, sizes and checksums
   of tables in four Game Boy ROMs), the tool's own font and stand-in graphics, and the
