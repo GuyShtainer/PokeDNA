@@ -2869,6 +2869,19 @@ static void t_b578_pair_end(void) {
   n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
   CHECK(n == 3 && !strcmp(rows[0].name, "Box move 2/2") && !strcmp(rows[1].name, "Swap 1/2") && !strcmp(rows[2].name, "Setup") && !more,
         "pair at the page end: both halves open page 2 (n %d '%s' '%s')", n, n > 0 ? safe(rows[0].name) : "", n > 1 ? safe(rows[1].name) : "");
+  /* the same pair on an OPENED branch */
+  { char nm[25]; int moved = 0; uint32_t steps = 0, on;
+    CHECK(jrnapp_jump(1u, nm, &moved) == 0 && read_pc(pc), "back to the Setup step");
+    on = TS("on", 61);
+    view_new(&v);
+    CHECK(jrnapp_branch_open(&v, 1u, on, 2u, &steps) == 0 && steps == 47, "pair, opened branch: %u steps", (unsigned)steps);
+    n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+    CHECK(n == 45 && more && !strcmp(rows[44].name, "s"), "pair, opened branch: page 1 stops above it (n %d '%s')", n, n > 0 ? safe(rows[n - 1].name) : "");
+    v.page = 1;
+    n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+    CHECK(n == 2 && !strcmp(rows[0].name, "Box move 2/2") && !strcmp(rows[1].name, "Swap 1/2") && !more,
+          "pair, opened branch: both halves on page 2 (n %d '%s')", n, n > 0 ? safe(rows[0].name) : "");
+  }
 }
 
 int main(int argc, char** argv) {
