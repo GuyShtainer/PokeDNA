@@ -6,10 +6,12 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 
 ### Added
 - The legitimacy check now knows many event Pokémon and those from Colosseum and XD. It only checks; it cannot make them.
-  A Pokémon that fits the list in everything PokeDNA checks reads LEGAL; one that does not stays CANNOT TELL.
+  A Pokémon that fits the list in everything PokeDNA checks, and whose RNG it can read, reads LEGAL; one that does not
+  stays CANNOT TELL.
+  The numbers for event Pokémon and for Colosseum and XD Pokémon come from PKHeX (GPL-3.0-or-later).
   The species, levels and special moves of the Pokemon Center New York gifts come from Serebii.net; their trainer ids,
-  game and machine letters, and the event-egg moves, come from PKHeX (GPL-3.0-or-later). They were not checked against
-  the original gifts.
+  game and machine letters, and the event-egg moves, come from PKHeX (GPL-3.0-or-later). None of these were checked
+  against the original gifts or games.
 
 ### Fixed
 - **Undoing to the far end of a very long history no longer blocks saving by mistake.** When the history was full and its cut fell inside a
