@@ -288,6 +288,41 @@ static void t_compacted_parent(void) {
   g_jopen_segs = 0;
 }
 
+/* B578 jrn_branch_end: the newest step descending from `k`, against a plain parent walk over every number. A line with two side lines
+ * and a step off a NON-descendant after the line resumed (so a run of numbers that is never closed would take it in). */
+static uint32_t plain_end(Jrn* j, uint32_t k) {
+  uint32_t q, t, best = k;
+  JrnRec r;
+  for (q = k + 1u; q < j->next_seq; q++) {
+    if (jrn_find(j, q, &r) || r.kind != JRN_KIND_STEP) continue;
+    for (t = r.parent; t > k; t = r.parent) if (jrn_find(j, t, &r)) break;
+    if (t == k) best = q;
+  }
+  return best;
+}
+static void back_to(Jrn* j, uint32_t q) { while (jrn_cursor(j) != q) undo1(j); }
+static void t_branch_end(void) {
+  Jrn j; JrnRun runs[8]; uint32_t root, k, n, k2, s1, s2, end = 0, i, ks[5];
+  g_jopen_segs = 2;
+  world(&j);
+  root = stepf(&j, "R", 0);
+  k = stepf(&j, "K", 0); undo1(&j);
+  n = stepf(&j, "N", 0); undo1(&j);
+  CHECK(jrn_redo_child(&j, &IMG, k, 0) == JRN_OK && jrn_flush(&j) == JRN_OK, "onto K");
+  k2 = stepf(&j, "K2", 0); undo1(&j);
+  s1 = stepf(&j, "S1", 0); s2 = stepf(&j, "S2", 0);                  /* a second line off K, newer than K2 */
+  back_to(&j, root);
+  CHECK(jrn_redo_child(&j, &IMG, n, 0) == JRN_OK && jrn_flush(&j) == JRN_OK, "onto N");
+  (void)stepf(&j, "M", 0);                                           /* a child of N: newest of all, not K's */
+  ks[0] = root; ks[1] = k; ks[2] = n; ks[3] = k2; ks[4] = s1;
+  CHECK(plain_end(&j, k) == s2, "BRANCH END: the plain walk gives S2 for K (%u %u)", (unsigned)plain_end(&j, k), (unsigned)s2);
+  for (i = 0; i < 5u; i++) {
+    CHECK(jrn_branch_end(&j, ks[i], runs, 8, &end) == JRN_OK && end == plain_end(&j, ks[i]), "BRANCH END of %u: %u, parent walk says %u",
+          (unsigned)ks[i], (unsigned)end, (unsigned)plain_end(&j, ks[i]));
+  }
+  g_jopen_segs = 0;
+}
+
 int main(void) {
   t_two_and_three();
   t_orphan();
@@ -301,6 +336,7 @@ int main(void) {
   t_multi_parent();
   t_list_cap();
   t_compacted_parent();
+  t_branch_end();
   if (fails) { printf("host_jrn_kids_test: %d FAILED of %lu checks\n", fails, checks); return 1; }
   printf("host_jrn_kids_test: all %lu checks passed (real lib/fatfs over a RAM disk)\n", checks);
   return 0;
