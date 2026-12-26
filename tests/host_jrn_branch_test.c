@@ -328,6 +328,72 @@ static void t_refusals(void) {
   CHECK(rc < 0, "row3 failed flush: rc %d", rc);
   unmoved("failed flush");
 }
+/* Each check of jrnapp_branch_check / _aim on its own, asked directly (jump_onto's later legs would refuse some of these again). */
+static int check_only(uint32_t x, uint32_t w) {
+  uint32_t q;
+  int down, up;
+  memset(&R, 0, sizeof R);
+  return jrnapp_branch_check(x, w, &q, &down, &up, R.stop);
+}
+/* Two lines off a step the screen could not rest on (`name`): each was recorded from that step's own save, loaded again. */
+static void fork_on(const char* name, const char* want) {
+  static uint8_t q_img[G3_SAVE_FILE_SIZE];
+  JaView v;
+  uint32_t steps, q, a_end;
+  int rc;
+  g_segs = 0;
+  CHECK(world(), "world");
+  edits(3); q = named(name); CHECK(jrnapp_flush() == JRN_OK, "flush");
+  memcpy(q_img, sv, sizeof sv);
+  if (!strcmp(name, "Take item")) (void)named("Give item");
+  edit(); a_end = edit();
+  memcpy(sv, q_img, sizeof sv);
+  CHECK(app_open() && jrnapp_cursor() == q, "guards %s: the save of step %u, reopened (cursor %u)", name, (unsigned)q, (unsigned)jrnapp_cursor());
+  read_pc();
+  if (!strcmp(name, "Take item")) (void)named("Give item");
+  edit(); edit();
+  CHECK(open_other(&v, q, &steps) == 0 && v.w == a_end, "guards %s: the other line opens", name);
+  rc = check_only(v.w, v.w);
+  CHECK(rc == JRN_E_CROSSED && !strcmp(R.stop, want), "guards: two lines meet on a '%s' step: rc %d stop '%s' (want '%s')", name, rc, R.stop, want);
+}
+static void t_guards(void) {
+  JaView v;
+  uint32_t steps, f, a_end, tip;
+  int rc;
+  fork_on("Take item", "Give item");                          /* the shared step holds an item on nobody */
+  fork_on("Swap", "half a swap");                             /* the shared step is the older half of a swap */
+  /* The other line's first step was not made from the fork's image. The engine writes pre = the hash it holds, so this is forged: the
+   * held hash is changed for that one step. (The fork world's own lines never do this.) */
+  g_segs = 0;
+  CHECK(world(), "world");
+  edits(3); f = jrnapp_cursor();
+  s_j.crc[2] ^= 1u;
+  edit(); a_end = edit();
+  go(f);
+  s_j.crc[2] ^= 1u;
+  edit(); edit();
+  CHECK(open_other(&v, f, &steps) == 0 && v.w == a_end, "guards: the other line opens");
+  rc = check_only(v.w, v.w);
+  CHECK(rc == JRN_E_DIVERGED, "guards: the shared step's image is not the one the other line started from: rc %d (want %d)", rc, JRN_E_DIVERGED);
+  /* a scope is open */
+  fork_world(0);
+  CHECK(open_other(&v, g_fork, &steps) == 0, "guards: A opens");
+  go(g_fork);
+  tip = jrn_tip(&s_j);
+  img_scope_open(&RA, "Box move");
+  rc = jrnapp_branch_aim(v.w);
+  CHECK(rc == JRN_E_STATE && jrn_tip(&s_j) == tip, "guards: aim inside an open scope: rc %d tip %u (was %u)", rc, (unsigned)jrn_tip(&s_j), (unsigned)tip);
+  (void)img_scope_close(&F, &RA, sv, slot);
+  CHECK(jrnapp_branch_aim(v.w) == JRN_OK && jrn_tip(&s_j) == v.w, "guards: aim with the scope closed");
+  /* the line being left cannot be written first */
+  fork_world(1);
+  CHECK(open_other(&v, g_fork, &steps) == 0 && jrn_pending(&s_j), "guards: a pending step");
+  rd_fail_all_writes = 1;
+  rc = check_only(v.w, v.w);
+  rd_fail_all_writes = 0;
+  CHECK(rc < 0, "guards: the check with the pending step unwritable answers %d (want an error)", rc);
+}
+
 /* A read that fails at any point of the check is JRN_E_IO, never one of the other answers. */
 static void t_check_faults(void) {
   JaView v;
@@ -505,6 +571,7 @@ int main(void) {
   t_crossed(1);
   t_crossed(0);
   t_check_faults();
+  t_guards();
   t_cut(0);
   t_cut(1);
   t_not_full();
