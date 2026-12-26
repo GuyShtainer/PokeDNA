@@ -573,6 +573,45 @@ static void t_shifting_beyond_chain(void) {
     CHECK(jrnapp_step(-1, nm) == JRN_OK && memcmp(img, pre, GB_LEN) == 0, "one undo restores the 3,000 bytes byte-equal"); }
 }
 
+/* B578: a Game Boy save jumps onto its undone branch and back, byte for byte. The order the screen uses: check, to the shared
+ * step, aim at the branch's newest step, then to the chosen one. */
+static void jump_branch(uint32_t skip, uint32_t parent, uint32_t want_steps) {
+  static uint32_t starts[JA_HIST_PAGES];
+  JaView v;
+  uint32_t steps = 0, q = 0;
+  int down = 0, up = 0, moved = 0;
+  char stop[25];
+  memset(&v, 0, sizeof v); v.starts = starts; v.cap = JA_HIST_PAGES;
+  CHECK(jrnapp_branch_open(&v, parent, skip, 0, &steps) == 0 && steps == want_steps && v.w, "B578 GB: the other branch opens (steps %u w %u)",
+        (unsigned)steps, (unsigned)v.w);
+  CHECK(jrnapp_branch_check(v.w, v.w, &q, &down, &up, stop) == 0 && q == parent, "B578 GB: the check passes, shared step %u", (unsigned)q);
+  CHECK(jrnapp_jump(q, stop, &moved) == 0 && jrnapp_branch_aim(v.w) == 0 && jrnapp_jump(v.w, stop, &moved) == 0 && jrnapp_cursor() == v.w,
+        "B578 GB: the jump lands on %u (cursor %u)", (unsigned)v.w, (unsigned)jrnapp_cursor());
+  memcpy(base, img, sizeof base);
+  CHECK(jrnapp_flush() == JRN_OK, "B578 GB: flush");
+}
+static void t_b578_jump(void) {
+  static uint8_t end_a[GB_LEN + GBF_RTC_TAIL_64], end_b[GB_LEN + GBF_RTC_TAIL_64];
+  uint32_t fork, a, a1, b;
+  char nm[25];
+  CHECK(world(GBF_RBY, 0), "world");
+  edit(0x0100, 4, 0x5A, "Box move", 0);
+  CHECK(jrnapp_flush() == JRN_OK, "flush");
+  fork = jrnapp_cursor();
+  edit(0x0900, 6, 0x11, "Bag", 0); a1 = jrnapp_cursor(); edit(0x1100, 6, 0x22, "Bag", 0);
+  CHECK(jrnapp_flush() == JRN_OK, "flush");
+  a = jrnapp_cursor(); memcpy(end_a, img, sizeof end_a);
+  CHECK(jrnapp_step(-1, nm) == JRN_OK && jrnapp_step(-1, nm) == JRN_OK && jrnapp_cursor() == fork, "back to the fork");
+  memcpy(base, img, sizeof base);
+  edit(0x2100, 8, 0x33, "Box move", 0);
+  CHECK(jrnapp_flush() == JRN_OK, "flush");
+  b = jrnapp_cursor(); memcpy(end_b, img, sizeof end_b);
+  jump_branch(b, fork, 2);
+  CHECK(jrnapp_cursor() == a && memcmp(img, end_a, sizeof img) == 0, "B578 GB: byte-equal to the undone branch's end");
+  jump_branch(a1, fork, 1);                                    /* skip = the current line's step off the fork */
+  CHECK(jrnapp_cursor() == b && memcmp(img, end_b, sizeof img) == 0, "B578 GB: and back, byte-equal");
+}
+
 int main(void) {
   t_key();
   t_everdrive_never_opens();
@@ -589,6 +628,7 @@ int main(void) {
   t_gb_never_pairs();
   t_shifting_step(GBF_RBY, 0); t_shifting_step(GBF_RBY, 1); t_shifting_step(GBF_GS, 0); t_shifting_step(GBF_GS, 1);
   t_shifting_beyond_chain();
+  t_b578_jump();
   printf("%lu checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;
 }
