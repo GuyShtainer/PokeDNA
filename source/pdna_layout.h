@@ -2242,9 +2242,9 @@ _Static_assert(sizeof(PDNA_ML_PANEL_FOOT) - 1 <= PDNA_ML_BAR_COLS, "the panel fo
 /* B570: a refused undo/redo of an item step in the Box (msg_wait line 2), and a History jump refused with nothing moved. */
 #define PDNA_UNDO_ITEM_L2     "Not by this key. Look in History."
 #define PDNA_HIST_UNMOVED     "Nothing moved."
-/* B578: the jump onto an undone branch (pdna_hist.c, app_history_branch). The confirm's title and line are the 140 / 183 of 184 px;
+/* B578: the jump onto an undone branch (pdna_hist.c, app_history_branch). The confirm's title and line are the 160 / 183 of 184 px;
  * the footers are tonc's sys8 at x=4 (29 characters at most). */
-#define PDNA_HIST_ASK_T       "Oldest part of a full history."
+#define PDNA_HIST_ASK_T       "History is full. Go there anyway?"
 #define PDNA_HIST_ASK_L       "The steps you leave may be dropped."
 #define PDNA_HIST_GONE        "Its start is no longer kept."
 #define PDNA_HIST_MOVED_KEPT  "Moved. Old branch is kept."
