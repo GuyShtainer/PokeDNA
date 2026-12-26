@@ -33,7 +33,7 @@ PCNY_CREDIT = ("The species, levels and special moves of the Pokemon Center New 
                "their trainer ids, game and machine letters, and the event-egg moves, come from PKHeX "
                "(GPL-3.0-or-later). They were not checked against the original gifts.")
 
-# S6 (docs/B577-lanes/ip-legal-answer.md): words that must be there, and claims that must not. Compared
+# S6: words that must be there, and claims that must not. Compared
 # with runs of spaces and line breaks folded to one space, in any letter case.
 NEEDED = {
     "source/gift_rows.inc": ("Kaphotics", "393742353e7f679f5be8838b30acfd362e05bf98", "Modified", "Serebii.net",

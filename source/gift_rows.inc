@@ -269,7 +269,7 @@ static const GiftEv k_gift_events[] = {
    * read 2026-12-26: the species, the level and the special move. From PKHeX (GPL-3.0-or-later),
    * Distribution3NY.cs and EncounterGift3NY.cs at commit 393742353e7f679f5be8838b30acfd362e05bf98, Modified:
    * the machine letters, the trainer id range, origin and method. The two sources differ on the id range
-   * (Serebii says 1-1000; PKHeX's 1-2999 is used). They also differ on the id and game of four Baby and Trade
+   * (Serebii says 1-1000; PKHeX's 1-2999 is used). They also differ on the id and game of four
    * gifts (298, 360, 367, 368) and on the level of three more (332, 353, 355: Serebii 45; PKHeX 50, 25, 25),
    * which therefore have no row here. */
   {  25,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },

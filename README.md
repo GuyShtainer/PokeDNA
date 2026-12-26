@@ -22,7 +22,8 @@ legality*.
 ## What is new in v3.4.2
 
 - **The legitimacy check knows many event Pokémon and those from Colosseum and XD.** One that fits the list in everything PokeDNA
-  checks, and whose RNG it can read, reads LEGAL; the rest stay CANNOT TELL. It only checks; it cannot make them.
+  checks, and whose RNG it can read, reads LEGAL; the rest read CANNOT TELL unless another check finds a
+  fault. It only checks; it cannot make them.
 - **History can jump back onto steps you had undone and replaced.** `A` on a fork row shows the other branch, `A` on a step there jumps
   onto it, and the branch you leave is kept. History also scrolls past its first page now.
 - **Undo in a very long history:** going all the way back no longer blocks saving with a false HALF A MOVE warning, and going far back
@@ -86,7 +87,8 @@ signed off on a real cartridge.** Three separate lists, so nothing is claimed tw
 - Also what is new in v3.4.1: one undo over a chain of four drops, and the refused save after a card that stops reading inside an
   undo. Redo, History jumps, steps brought back at a load, and refused writes of the log and the undo history were tested on the computer only.
 - Also what is new in v3.4.2: the event and Colosseum/XD words of the legitimacy check, and the jump onto another branch in
-  History, there and back, with a save and a power-off between. The two repairs for a full history were tested on the computer only.
+  History, there and back, with a save and a power-off between. The two repairs for a full history, and the
+  selection that stays put when a fifth branch list opens, were tested on the computer only.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;

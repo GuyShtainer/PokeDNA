@@ -7,7 +7,7 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 ### Added
 - The legitimacy check now knows many event Pokémon and those from Colosseum and XD. It only checks; it cannot make them.
   A Pokémon that fits the list in everything PokeDNA checks, and whose RNG it can read, reads LEGAL; one that does not
-  stays CANNOT TELL.
+  reads CANNOT TELL, unless another check finds a fault. Emulator-tested, not tried on a cartridge.
   The numbers for event Pokémon and for Colosseum and XD Pokémon come from PKHeX (GPL-3.0-or-later). They were not
   checked against the original gifts or games.
   The species, levels and special moves of the Pokemon Center New York gifts come from Serebii.net; their trainer ids,
@@ -20,7 +20,7 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 ### Fixed
 - **Undoing to the far end of a very long history no longer blocks saving by mistake.** When the history was full and its cut fell inside a
   chain of four or more swaps, undo could stop with the HALF A MOVE warning on a healthy card, and nothing could be saved after it. Now undo
-  puts the whole chain back as it was and says it can't go further.
+  puts the whole chain back as it was and says it can't go further. Tested on the PC only, not tried on a cartridge.
 - **Going far back in a full history no longer throws away the way forward.** If you undid into the oldest part of a full history and saved,
   the app cleared that part at the next screen and History came up empty the next time you opened the save. The clean-up now waits until a new
   edit needs the room. Tested on the PC only, not tried on a cartridge.
