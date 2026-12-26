@@ -5946,20 +5946,19 @@ def run_y19_s3(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
     s.tap("RIGHT", settle=20)
     s.press_n("DOWN", 8, settle=12)
     T("A", "(e) History again: the newest row is the crossed step ('Bank move', #306), tagged FLOOR; #304: the (g) jump orphaned a tail, so a collapsed '+ 1 other branch' row hangs under it", settle=300, claim=["HISTORY", "Bank move", "1 other branch"])
-    T("DOWN", "(e) DOWN: onto the '+ 1 other branch' summary row (#304); the footer now says 'A show'", settle=30, claim=["1 other branch", "A show"])
-    T("A", "(e) A on the summary OPENS it (display only): the orphaned tail's first step shows as a dim '| ' row labelled 'other branch'; the summary reads '- 1 other branch', footer 'A hide'", settle=200, claim=["- 1 other branch", "A hide"])
-    T("DOWN", "(e) DOWN: onto the sibling row; the footer says 'A -' (A does nothing here)", settle=30, claim=["A -"])
-    T("A", "(e) A on the SIBLING row: DENIED -- nothing moves, the footer note reads 'Other branch - not jumpable.' (the deny BUZZ is audio: hardware/ear-only)", settle=60, claim=["not jumpable"])
-    T("DOWN", "(e) DOWN: the next older row of the CURRENT branch ('Swap'); the note is gone", settle=30, claim_absent=["not jumpable"])
+    T("DOWN", "(e) DOWN: onto the '+ 1 other branch' summary row (#304); the footer says 'A look' (B578: a fork with one other branch opens its own screen)", settle=30, claim=["1 other branch", "A look"])
+    T("A", "(e) A on the summary OPENS 'OTHER BRANCH' (B578): the orphaned tail on its own screen, footer 'A jump here' or 'A -'", settle=200, claim=["OTHER BRANCH", "B close"])
+    T("B", "(e) B: back to History, the hand still on the summary", settle=200, claim=["1 other branch", "A look"])
+    T("DOWN", "(e) DOWN: the next older row of the CURRENT branch ('Swap')", settle=30)
     T("A", "(e) A: jump below the floor -> 'STOPPED AT A FLOOR' naming 'Bank move' (#306; undo cannot pass a crossed step) -- the current-branch jump is unchanged with a fork on screen", settle=300, claim=["Stopped at Bank move"], claim_absent=["Box move"])
     T("A", "(e) dismiss", settle=300)
-    SHOT("history_after_stop", "(e) History after the refused jump: nothing moved, the opened fork is still open", claim=["- 1 other branch"])
+    SHOT("history_after_stop", "(e) History after the refused jump: nothing moved, the fork row is still there", claim=["1 other branch"])
     T("B", "(e) B out of History", settle=300)
     SHOT("final_grid", "(h) the PC grid footer (short form SEL+L/R)", claim=["SEL+L/R"])
 
     # ---- (k) #304: the History TREE, staged by design. Swap A (2 steps) -> SELECT+L undoes it -> swap B (a DIFFERENT pair of cells, 2 new steps off the
     # SAME parent): swap A's steps are now an orphaned sibling branch. History shows ONE collapsed '+ 1 other branch' row under the fork; A on it
-    # opens it; A on the sibling row is DENIED (footer note, nothing moves); A on a CURRENT-branch row still jumps (here: back down to the Bank move
+    # opens its OTHER BRANCH screen (B578) and B comes back; A on a CURRENT-branch row still jumps (here: back down to the Bank move
     # floor row, undoing swap B) -- and the box grid is pixel-identical to its pre-(k) self afterwards.
     T("DOWN", "(k) DOWN: off the box-name row onto the first grid cell", settle=60)
     SHOT("k_before", "(k) BEFORE: the box grid the whole leg must return to")
@@ -5974,12 +5973,10 @@ def run_y19_s3(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
     T("A", "(k) History: swap B's halves newest ('Box move 2/2', 'Swap 1/2'), then TWO collapsed '+ 1 other branch' rows — swap A's orphaned tail under the halves, and leg (e)'s older fork under Bank move", settle=300,
       claim=["HISTORY", "Box move 2/2", "Swap 1/2", "1 other branch"])
     T("DOWN", "(k) DOWN: onto 'Swap 1/2'", settle=30)
-    T("DOWN", "(k) DOWN: onto the '+ 1 other branch' summary; footer 'A show'", settle=30, claim=["A show"])
-    T("A", "(k) A: the fork OPENS -- swap A's FIRST step ('Swap') as a dim '| ' sibling row, 'other branch'; footer 'A hide'", settle=200,
-      claim=["- 1 other branch", "other branch", "A hide"])
-    T("DOWN", "(k) DOWN: onto the sibling row ('A -')", settle=30, claim=["A -"])
-    T("A", "(k) A on the sibling: DENIED, the footer note 'Other branch - not jumpable.' and NOTHING moves (the rows are unchanged)", settle=60, claim=["not jumpable"])
-    T("DOWN", "(k) DOWN: the Bank move FLOOR row of the current branch", settle=30, claim_absent=["not jumpable"])
+    T("DOWN", "(k) DOWN: onto the '+ 1 other branch' summary; footer 'A look'", settle=30, claim=["A look"])
+    T("A", "(k) A: a lone fork OPENS 'OTHER BRANCH' (B578): swap A's two steps on their own screen", settle=200, claim=["OTHER BRANCH", "B close"])
+    T("B", "(k) B: back to History, the hand still on the summary", settle=200, claim=["1 other branch", "A look"])
+    T("DOWN", "(k) DOWN: the Bank move FLOOR row of the current branch", settle=30)
     T("A", "(k) A: the CURRENT-branch jump is unchanged: swap B's two steps are undone (no dialog: nothing crossed a floor)", settle=500, claim_absent=["STOPPED", "Stopped at"])
     SHOT("k_history_after", "(k) History after the jump: the cursor mark '>' sits on the Bank move row, swap B's rows read 'undone', the fork row is still there")
     T("B", "(k) B: back to the box grid", settle=300)
@@ -5987,7 +5984,7 @@ def run_y19_s3(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
     T("LEFT", "(k) LEFT: the hand cursor back to column 1 (the cursor remembers its column; leg (i) expects to start in column 1)", settle=60)
     T("UP", "(k) UP: the hand cursor back onto the box-name row, where leg (i) expects to start", settle=60)
 
-    # ---- (l) zc #324(b): FIVE forks on one branch -- the JA_OPEN_MAX = 4 eviction (pdna_hist.c: opening a fifth fork closes the oldest-opened one).
+    # ---- (l) zc #324(b): FIVE forks on one branch -- five rounds of swap, undo, swap (B578: the open-and-evict walk went with the inline list of a lone fork).
     # Placed right after (k), before the (i)/(j) power-cut legs ((j) kills the journal: 'History is off'). The swap is staged on the FULL row 4 (6 occupied
     # cells), moving one cell to the right each round (a drop-2 'put away' goes to the first EMPTY slot of the box, up in rows 1-2, so rows 3-5 never drift
     # except the one cell the moved mon just left). Round r: swap A (2 steps) -> SELECT+L undoes it -> LEFT (the hand back on the source cell) -> swap B (2 NEW
@@ -6006,20 +6003,8 @@ def run_y19_s3(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
     s.tap("START", settle=200)
     s.tap("RIGHT", settle=20)
     s.press_n("DOWN", 8, settle=12)
-    T("A", "(l) History after FIVE rounds: B5's pair on top, then (under B5's first step) '+ 1 other branch', then B4's pair + its own summary ... (five forks staged; FOUR summaries fit the visible window)", settle=300,
+    T("A", "(l) History after FIVE rounds: B5's pair on top, then (under B5's first step) '+ 1 other branch', then B4's pair + its own summary ... (five forks staged)", settle=300,
       claim=["HISTORY", "1 other branch"])
-    # the walk: rows are [Box move 2/2][Swap 1/2][+ 1 other branch] x5 (fork 1 = the newest); each OPEN fork adds one sibling row under its summary
-    T("DOWN", "(l) DOWN x2: the cursor on fork 1's summary (the newest fork)", times=2, settle=30, claim=["A show"])
-    T("A", "(l) A: fork 1 OPENS (1 of 4 allowed open)", settle=200, claim=["- 1 other branch", "A hide"])
-    for k in range(2, 5):
-        T("DOWN", f"(l) DOWN x4: past the sibling row and the next pair, onto fork {k}'s summary", times=4, settle=30, claim=["A show"])
-        T("A", f"(l) A: fork {k} OPENS ({k} of 4 allowed open)", settle=200, claim=["- 1 other branch", "A hide"])
-    T("UP", "(l) UP x14: back to the top of the list", times=14, settle=30)
-    SHOT("l_four_open", "(l) FOUR forks open (the maximum): the top of the list shows fork 1 and fork 2 as '- 1 other branch' each followed by its dim '| ' sibling row", claim=["- 1 other branch"])
-    T("DOWN", "(l) DOWN x18: onto fork 5's summary (the OLDEST fork, still collapsed: '+ 3 other branches' -- round 1's orphan shares this fork point with the (e)/(k) legs' two older orphans)", times=18, settle=30, claim=["A show", "3 other branches"])
-    T("A", "(l) A: fork 5 OPENS -- a FIFTH open fork: JA_OPEN_MAX = 4 closes the oldest-OPENED one (fork 1, the newest fork), so every row below it shifts up by one and the highlight (an index) lands on the sibling row under the summary just opened", settle=200, claim=["- 3 other branches"])
-    T("UP", "(l) UP x18: back to the top of the list", times=18, settle=30)
-    SHOT("l_five_open", "(l) after the FIFTH open: fork 1's summary reads '+ 1 other branch' again (closed by the eviction) and its sibling row is gone; forks 2-4 stay open", claim=["+ 1 other branch", "- 1 other branch"])
     T("B", "(l) B: back out of History", settle=300)
     T("LEFT", "(l) LEFT x5: the hand cursor back to column 1 (leg (i) expects column 1)", times=5, settle=30)
     T("UP", "(l) UP x4: the hand cursor back onto the box-name row, where leg (i) expects to start", times=4, settle=30)
@@ -6484,9 +6469,9 @@ def run_y19_s4(core_mod, image_mod, rom: Path, out_dir: Path) -> gb_shots.Sessio
     SHOT("j_nav_history", "(j) nav menu, cursor on 'History'", claim=["History"])
     T("A", "(j) A: the Game Boy HISTORY screen with a fork: the newest row is item #2's step, directly under it a collapsed '+ 1 other branch' row (the first Game Boy tree frame)",
       settle=300, claim=["HISTORY", "1 other branch"])
-    T("DOWN", "(j) DOWN: onto the '+ 1 other branch' summary row; the footer says 'A show'", settle=30, claim=["1 other branch", "A show"])
-    T("A", "(j) A: the fork OPENS -- item #1's step shows as a dim '| ' sibling row 'other branch'; the summary reads '- 1 other branch'", settle=200,
-      claim=["- 1 other branch", "other branch", "A hide"])
+    T("DOWN", "(j) DOWN: onto the '+ 1 other branch' summary row; the footer says 'A look'", settle=30, claim=["1 other branch", "A look"])
+    T("A", "(j) A: a lone fork OPENS 'OTHER BRANCH' (B578) -- item #1's step on its own screen", settle=200, claim=["OTHER BRANCH", "B close"])
+    T("B", "(j) B: back to History", settle=200, claim=["1 other branch", "A look"])
     T("B", "(j) B: back out of History", settle=300)
     s.vsd_flush()
     lst = subprocess.run([str(gb_shots._vsd_img_bin()), "list", str(gb_shots._DEFAULT_VSD_IMG)], capture_output=True, text=True).stdout

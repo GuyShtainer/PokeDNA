@@ -2707,6 +2707,183 @@ static void t_rv_offer_fault_crossed(void) {
   CHECK(bad == 0u, "RE-VERIFY: an offer-path read fault turned re-appliable steps into the crossed dialog at %u point(s)", bad);
 }
 
+/* ---- B578: the paged History lists (jrnapp_view_rows) ------------------------------------------------------------------ */
+static uint32_t b578_starts[JA_HIST_PAGES];
+/* Every step row of every page, in order; fork rows are counted, sibling rows are not steps of the line. */
+typedef struct Walk { uint32_t seq[512]; int n, pages, forks, endrows, bad_more; } Walk;
+static void walk_pages(JaView* v, Walk* w) {
+  JaHist rows[48];
+  int i, n, more = 1, fh = 0;
+  memset(w, 0, sizeof *w);
+  for (v->page = 0; more && w->pages < 20; v->page++) {
+    n = jrnapp_view_rows(v, rows, 48, &more, &fh);
+    CHECK(n > 0 && n <= 48, "b578 page %d: %d rows", w->pages, n);
+    if (more && v->npages != v->page + 2u) w->bad_more++;
+    w->pages++;
+    for (i = 0; i < n; i++) {
+      if (rows[i].kind == JH_FORK) w->forks++;
+      if (rows[i].kind != JH_STEP) continue;
+      if (!rows[i].seq) w->endrows++;
+      else if (w->n < 512) w->seq[w->n++] = rows[i].seq;
+    }
+  }
+}
+static void view_new(JaView* v) { memset(v, 0, sizeof *v); v->starts = b578_starts; v->cap = JA_HIST_PAGES; }
+
+static void t_b578_row0(void) {
+  static uint8_t at_s2[G3_SAVE_FILE_SIZE];
+  JaHist rows[48];
+  JaView v;
+  uint32_t s1, s2, s3;
+  int n, more = 0, fh = 0;
+  CHECK(app_world_reset(), "world");
+  s1 = TS("s1", 10); s2 = TS("s2", 11);
+  memcpy(at_s2, sv, sizeof sv);                                /* the card: saved at step 2 */
+  s3 = TS("s3", 12);
+  memcpy(sv, at_s2, sizeof sv);
+  CHECK(app_reopen(), "reopen on the saved image");
+  jrnapp_decline();                                            /* discard what was never saved */
+  CHECK(jrnapp_cursor() == s2 && jrnapp_tip() == s2, "row0: cursor and tip on the saved step (%u %u)", (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
+  view_new(&v);
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n == 3 && rows_kinds_ok(rows, n, "FSS") && rows[0].parent == s2 && rows[0].nsib == 1 && rows[0].open == 0 && rows[1].seq == s2 && rows[2].seq == s1 && !more,
+        "row0: a fork row above the tip, then s2, s1 (n %d kinds %s)", n, kinds(rows, n));
+  v.open[0] = s2; v.nopen = 1;
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n == 4 && rows_kinds_ok(rows, n, "FBSS") && rows[0].open == 1 && rows[1].seq == s3 && rows[1].parent == s2,
+        "row0 opened: the discarded step s3 under it (n %d kinds %s)", n, kinds(rows, n));
+  n = jrnapp_history_tree(rows, 48, &more, &fh, 0, 0);
+  CHECK(n == 2 && rows_kinds_ok(rows, n, "SS"), "row0: the undo screen's list has no fork row above the tip (kinds %s)", kinds(rows, n));
+}
+
+/* 60 edits above a fork: the current line over two pages, then the same line opened as another branch. */
+static void t_b578_paging(void) {
+  static uint32_t line[64];
+  static Walk w;
+  JaHist rows[48];
+  JaView v;
+  uint32_t b1, b2, x, first = 0, steps = 0;
+  int i, k, more = 0, fh = 0, n, ok;
+  CHECK(app_world_reset(), "world");
+  b1 = TS("b1", 10); b2 = TS("b2", 11); x = TS("x", 12); TU();
+  for (i = 0; i < 60; i++) { uint32_t q = TS("e", 20u + (unsigned)(i % 40)); line[59 - i] = q; if (!i) first = q; }
+  line[60] = b2; line[61] = b1;
+  view_new(&v);
+  walk_pages(&v, &w);
+  for (ok = w.n == 62, i = 0; ok && i < 62; i++) ok = w.seq[i] == line[i];
+  CHECK(ok && w.pages == 2 && !w.bad_more, "paging: every step once, newest first, over 2 pages (%d steps, %d pages)", w.n, w.pages);
+  CHECK(w.forks == 1 && !w.endrows, "paging: one fork row in the whole list, no end row (%d, %d)", w.forks, w.endrows);
+  v.page = 0; (void)jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  v.page = 1; n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n > 3 && rows[0].seq == line[w.n - (n - 1)] && !more, "paging: page 2 again reads the same (n %d seq %u)", n, (unsigned)rows[0].seq);
+  CHECK(jrnapp_history_tree(rows, 48, &more, &fh, 0, 0) == 48 && rows[0].kind == JH_STEP && more, "paging: the undo screen keeps its one window");
+
+  /* a small page limit: the last slot ends with the "not shown" row */
+  view_new(&v); v.cap = 1;
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n > 20 && !more && v.npages == 1 && rows[n - 1].kind == JH_STEP && rows[n - 1].seq == 0 && rows[n - 1].open == 1 && rows[n - 2].seq,
+        "small limit, main list: one page ending in the end row (n %d more %d)", n, more);
+
+  /* the same 60 steps as ANOTHER branch */
+  { char nm[25]; int moved = 0; CHECK(jrnapp_jump(b2, nm, &moved) == 0, "paging: back to the fork"); }
+  (void)TS("y", 13);
+  view_new(&v);
+  CHECK(jrnapp_branch_open(&v, b2, jrnapp_cursor(), first, &steps) == 0 && steps == 60 && v.w == line[0] && v.stop == b2 && v.end == line[0],
+        "paging: the branch opens (steps %u w %u)", (unsigned)steps, (unsigned)v.w);
+  walk_pages(&v, &w);
+  for (ok = w.n == 60, k = 0; ok && k < 60; k++) ok = w.seq[k] == line[k];
+  CHECK(ok && w.pages == 2 && !w.forks && !w.endrows && !w.bad_more, "paging: the opened branch lists its 60 steps once, down to the fork (%d steps, %d pages)", w.n, w.pages);
+  (void)x;
+
+  /* and on the opened branch */
+  view_new(&v); v.cap = 1;
+  CHECK(jrnapp_branch_open(&v, b2, jrnapp_cursor(), first, &steps) == 0, "small limit: opens");
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n > 20 && !more && v.npages == 1 && rows[n - 1].kind == JH_STEP && rows[n - 1].seq == 0 && rows[n - 1].open == 1 && rows[n - 2].seq == line[n - 2],
+        "small limit, opened branch: the same (n %d more %d)", n, more);
+  v.page = 1;
+  CHECK(jrnapp_view_rows(&v, rows, 48, &more, &fh) == 0, "small limit: there is no page past the last slot");
+}
+
+/* A branch that is only the older half of a swap (nothing to rest on), and one with a lone half above a whole step. */
+static void t_b578_half(void) {
+  JaHist rows[48];
+  JaView v;
+  uint32_t base, half, c1, other, steps = 0;
+  int n, more = 0, fh = 0, k;
+  for (k = 0; k < 2; k++) {
+    CHECK(app_world_reset(), "world");
+    mon_fill(slot_at(10), 1);
+    CHECK(stage_pc("Setup") && jrnapp_flush() == JRN_OK, "setup");
+    base = jrnapp_cursor();
+    c1 = k ? TS("c1", 30) : 0u;
+    memcpy(slot_at(11), slot_at(10), MONB); memset(slot_at(10), 0, MONB);
+    CHECK(stage_drop1() && jrnapp_flush() == JRN_OK, "lone half");
+    half = jrnapp_cursor();
+    while (jrnapp_cursor() != base) TU();
+    CHECK(read_pc(pc), "pc");
+    other = TS("other", 40);
+    view_new(&v);
+    CHECK(jrnapp_branch_open(&v, base, other, k ? c1 : half, &steps) == 0 && steps == (k ? 2u : 1u) && v.w == c1,
+          "half %d: opens (steps %u w %u want %u)", k, (unsigned)steps, (unsigned)v.w, (unsigned)c1);
+    n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+    CHECK(n == (k ? 2 : 1) && rows[0].seq == half && rows[0].open == 1 && !strcmp(rows[0].name, "Swap") && (!k || (rows[1].seq == c1 && rows[1].open == 0)),
+          "half %d: the lone Swap row is cut off, what is under it is not (n %d)", k, n);
+  }
+}
+
+static void t_b578_nine(void) {
+  JaHist rows[48];
+  JaView v;
+  uint32_t base, on, kid[9], got[16];
+  int i, j, n, more = 0, fh = 0, ng = 0, seen = 0;
+  CHECK(app_world_reset(), "world");
+  base = TS("base", 10);
+  for (i = 0; i < 9; i++) { kid[i] = TS("k", 11u + (unsigned)i); TU(); CHECK(read_pc(pc), "pc"); }
+  on = TS("on", 30);
+  view_new(&v);
+  v.open[0] = base; v.nopen = 1;
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n == 11 && rows_kinds_ok(rows, n, "SFBBBBBBBBS") && rows[0].seq == on && rows[1].nsib == 9, "nine: the newest 8 (n %d kinds %s)", n, kinds(rows, n));
+  for (i = 2; i < n - 1 && ng < 16; i++) got[ng++] = rows[i].seq;
+  v.first[0] = JA_SIB_SHOW;
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n == 4 && rows_kinds_ok(rows, n, "SFBS") && rows[1].nsib == 9 && rows[1].open, "nine: the ninth alone (n %d kinds %s)", n, kinds(rows, n));
+  got[ng++] = rows[2].seq;
+  for (i = 0; i < 9; i++) for (j = 0; j < ng; j++) if (got[j] == kid[i]) { seen++; break; }
+  CHECK(ng == 9 && seen == 9, "nine: each branch exactly once over the two sibling pages (%d, %d)", ng, seen);
+}
+
+/* A swap pair that would fall across the page end goes to the next page whole. */
+static void t_b578_pair_end(void) {
+  JaHist rows[48];
+  JaView v;
+  int i, n, more = 0, fh = 0;
+  CHECK(app_world_reset(), "world");
+  CHECK(stage_swap(10, 11, 12), "swap");
+  for (i = 0; i < 45; i++) (void)TS("s", 20u + (unsigned)(i % 40));
+  view_new(&v);
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n == 45 && more && !strcmp(rows[44].name, "s"), "pair at the page end: page 1 stops above it (n %d '%s')", n, n > 0 ? safe(rows[n - 1].name) : "");
+  v.page = 1;
+  n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+  CHECK(n == 3 && !strcmp(rows[0].name, "Box move 2/2") && !strcmp(rows[1].name, "Swap 1/2") && !strcmp(rows[2].name, "Setup") && !more,
+        "pair at the page end: both halves open page 2 (n %d '%s' '%s')", n, n > 0 ? safe(rows[0].name) : "", n > 1 ? safe(rows[1].name) : "");
+  /* the same pair on an OPENED branch */
+  { char nm[25]; int moved = 0; uint32_t steps = 0, on;
+    CHECK(jrnapp_jump(1u, nm, &moved) == 0 && read_pc(pc), "back to the Setup step");
+    on = TS("on", 61);
+    view_new(&v);
+    CHECK(jrnapp_branch_open(&v, 1u, on, 2u, &steps) == 0 && steps == 47, "pair, opened branch: %u steps", (unsigned)steps);
+    n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+    CHECK(n == 45 && more && !strcmp(rows[44].name, "s"), "pair, opened branch: page 1 stops above it (n %d '%s')", n, n > 0 ? safe(rows[n - 1].name) : "");
+    v.page = 1;
+    n = jrnapp_view_rows(&v, rows, 48, &more, &fh);
+    CHECK(n == 2 && !strcmp(rows[0].name, "Box move 2/2") && !strcmp(rows[1].name, "Swap 1/2") && !more,
+          "pair, opened branch: both halves on page 2 (n %d '%s')", n, n > 0 ? safe(rows[0].name) : "");
+  }
+}
+
 int main(int argc, char** argv) {
   int a;
   static uint8_t file[G3_SAVE_FILE_SIZE];
@@ -2788,6 +2965,11 @@ int main(int argc, char** argv) {
     CHECK(app_world(file), "app world"); t_tree_window();
     CHECK(app_world(file), "app world"); t_tree_cost();
     CHECK(app_world(file), "app world"); t_tree_max_clamp();
+    CHECK(app_world(file), "app world"); t_b578_row0();
+    CHECK(app_world(file), "app world"); t_b578_paging();
+    CHECK(app_world(file), "app world"); t_b578_half();
+    CHECK(app_world(file), "app world"); t_b578_nine();
+    CHECK(app_world(file), "app world"); t_b578_pair_end();
   }
   printf("%lu checks, %d failed\n", checks, fails);
   return fails ? 1 : 0;

@@ -21,6 +21,8 @@
 #include "chord.h"
 /* B570: jrn_app.c is built with its engine calls renamed to these (the .py), so a row can make the n-th applied step answer what a card would. */
 static int inj[4], inj_n, engine_calls;
+static int no_drop;   /* B578: 1 = the journal drops nothing next. 0 = the real predicate (this card's ring is 2 segments, so it asks) */
+int ut_jrn_drops_next(const Jrn* j, uint32_t seq) { return no_drop ? 0 : jrn_drops_next(j, seq); }
 static int ut_take(void) { engine_calls++; return inj_n < 4 ? inj[inj_n++] : 0; }
 int ut_jrn_undo(Jrn* j, const JrnImage* img, JrnRec* u) { int rc = ut_take(); return rc ? rc : jrn_undo(j, img, u); }
 int ut_jrn_redo(Jrn* j, const JrnImage* img, JrnRec* u) { int rc = ut_take(); return rc ? rc : jrn_redo(j, img, u); }
@@ -30,7 +32,7 @@ int ut_jrn_redo_child(Jrn* j, const JrnImage* img, uint32_t c, JrnRec* u) { int 
 #undef EWRAM_BSS
 #define EWRAM_BSS
 #define G3_SECT 3968u
-enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF, AUR_ITEM };
+enum { AUR_DONE = 0, AUR_OFF, AUR_ARENA, AUR_NOTHING, AUR_FLOOR, AUR_DIVERGED, AUR_ERR, AUR_PARTIAL, AUR_HALF, AUR_ITEM, AUR_GONE, AUR_STAY };
 enum { BANK_DOWN_REFUSED, BANK_DOWN_CONVERTED, BANK_DOWN_LANDED }; typedef int BankDownResult;
 enum { BOXSCOPE_PC = 0 }; typedef struct { int scope; void (*mark_dirty)(void); } BoxSource;
 typedef unsigned short u16;
@@ -48,6 +50,10 @@ typedef unsigned short u16;
 #define ui_panel(...) ((void)0)
 #define ui_text(...) ((void)0)
 #define ui_hline(...) ((void)0)
+#define ui_fill_rect(...) ((void)0)
+#define UI_BG 0
+#define UI_SCR_W 240
+#define UI_SCR_H 160
 #define PDNA_CARRY_TITLE "NOT NOW"
 #define PDNA_CARRY_SAVE_L1 ""
 #define PDNA_CARRY_BANK_L1 ""
@@ -803,6 +809,89 @@ static void half_rows(int known) {
   for (int w = 0; w < HM_N; w++) for (int op = 0; op < HM_OPS; op++) for (int dead = 0; dead < 2; dead++) if (op < HM_PRESS || (w != HM_CHAIN && (op == HM_PRESS || w == HM_DROPS))) half_sweep(w, op, dead, known);
 }
 
+/* ---- B578 row 5: the jump onto the undone branch over a failing card. Two lines leave `base`, each with a swap; line A is undone, B is current.
+ * A read fault at every k (once / from k on): the save rests on a whole step, or says HALF A MOVE and may not be written; the journal reopens with
+ * the cursor on a line the list shows; the screen never claims the start is gone or a floor; the same choice again arrives. */
+static uint32_t br_base, br_a, br_b1;
+static int br_ia, br_ib;
+static void br_build(int known) {
+  item_seed(13, 0, known); nwhole = 0;
+  sw_step("Setup", SW_A, 3, -1); sw_step("Setup", SW_A + 1, 7, -1); save_now(); br_base = jrnapp_cursor(); mark_whole();
+  sw_step("Swap", SW_A + 1, 3, SW_A); sw_step("Box move", SW_A, 7, -1); mark_whole(); edit_slot(10, 1); br_a = jrnapp_cursor(); br_ia = nwhole; mark_whole();
+  { char nm[25] = ""; int moved = 0; int rc = app_history_jump(br_base, nm, &moved); reread(); if (rc != AUR_DONE) { printf("branch setup: rc %d\n", rc); exit(5); } }
+  edit_slot(11, 1); br_b1 = jrnapp_cursor(); mark_whole(); sw_step("Swap", SW_A + 1, 3, SW_A); sw_step("Box move", SW_A, 7, -1); br_ib = nwhole; mark_whole();
+  (void)jrnapp_flush();
+}
+static int br_open(JaView* v) {
+  static uint32_t starts[16]; uint32_t steps = 0;
+  memset(v, 0, sizeof *v); v->starts = starts; v->cap = 16;
+  return jrnapp_branch_open(v, br_base, br_b1, 0, &steps);
+}
+/* The current branch's list: *found_a = it holds line A's newest step; returns 1 when it holds the cursor (0: the root line). */
+static int br_list(int* found_a) {
+  static uint32_t starts[16]; static JaHist rows[64]; JaView v; int more = 0, fl = 0, found = 0; const uint32_t c = jrnapp_cursor();
+  memset(&v, 0, sizeof v); v.starts = starts; v.cap = 16; *found_a = 0;
+  const int n = jrnapp_view_rows(&v, rows, 64, &more, &fl);
+  for (int i = 0; i < n; i++) {
+    if (rows[i].kind != JH_STEP) continue;
+    if (rows[i].seq == br_a) *found_a = 1;
+    if (c && rows[i].seq == c && rows[i].at_cursor) found = 1;
+  }
+  return c ? found : !more && !fl;
+}
+static int br_press(uint32_t w, int* moved, bool* kept) {
+  char nm[25] = ""; said = ""; box1[0] = box2[0] = 0;
+  const int rc = app_history_branch(w, w, nm, moved, kept);
+  reread(); if (rc != AUR_STAY) h_say(rc, *moved, nm);
+  return rc;
+}
+static void branch_sweep(int dead, int known) {
+  char what[64]; long k; int hit_n = 0, half_n = 0, done_n = 0;
+  snprintf(what, sizeof what, "B578 branch jump, %s", dead ? "reads dead" : "one read");
+  for (k = 0; k < 3000; k++) {
+    JaView v; int moved = 0; bool kept = false; int rc;
+    br_build(known); no_drop = 1;
+    OK(br_open(&v) == 0 && v.w == br_a, "read %ld: the branch opens at %u, want %u", k, (unsigned)v.w, (unsigned)br_a);
+    const unsigned long f0 = rd_read_fails;
+    long* at = dead ? &rd_fail_reads_after : &rd_fail_read_at;
+    answer = 1; q1[0] = 0;
+    *at = k; rc = br_press(v.w, &moved, &kept); *at = -1; reread();
+    const bool hit = rd_read_fails != f0;
+    if (!hit) { OK(rc == AUR_DONE && !q1[0] && hm_at() == br_ia && kept && jrnapp_cursor() == br_a, "unfaulted: rc %d, at %d, cursor %u, kept %d, asked '%s'", rc, hm_at(), (unsigned)jrnapp_cursor(), kept, q1); jrnapp_close(&g_rec); break; }
+    hit_n++;
+    const int rest = hm_at();
+    const bool told = !strcmp(said, "HALF A MOVE");
+    OK(rest >= 0 ? !told && !imgf_partial(&g_img) : told && imgf_partial(&g_img), "read %ld: rc %d rests at %d, told %d, partial %d", k, rc, rest, told, imgf_partial(&g_img));
+    OK(strcmp(box1, PDNA_HIST_GONE) && strcmp(said, "STOPPED AT A FLOOR"), "read %ld: rc %d says '%s' / '%s'", k, rc, said, box1);
+    if (rc == AUR_DONE) { done_n++; OK(rest == br_ia, "read %ld: done but rests at %d", k, rest); }
+    else if (!told) OK(!strcmp(box1, "Could not move there."), "read %ld: rc %d says '%s' / '%s'", k, rc, said, box1);
+    if (rest < 0) half_n++; else save_now();
+    reopen();
+    { int fa = 0; OK(br_list(&fa), "read %ld: reopened, the list does not show the cursor %u (tip %u)", k, (unsigned)jrnapp_cursor(), (unsigned)jrnapp_tip());
+      if (rest >= 0 && rc != AUR_DONE) {                       /* the same choice again */
+        char nm[25] = "";
+        if (fa) { rc = app_history_jump(br_a, nm, &moved); reread(); }
+        else { OK(br_open(&v) == 0 && v.w == br_a, "read %ld: again opens at %u", k, (unsigned)v.w); rc = br_press(v.w, &moved, &kept); }
+        OK(rc == AUR_DONE && hm_at() == br_ia && jrnapp_cursor() == br_a, "read %ld: again: rc %d '%s', at %d, cursor %u", k, rc, box1, hm_at(), (unsigned)jrnapp_cursor());
+      } }
+    jrnapp_close(&g_rec);
+  }
+  if (getenv("SHOW_BRANCH")) printf("BRANCH %s: %d faults, %d half, %d done, %ld last k\n", what, hit_n, half_n, done_n, k);
+  OK(k < 3000 && hit_n >= 3 && (!dead || half_n >= 1), "the sweep: %d faults, %d half", hit_n, half_n);
+}
+static void branch_ask(int known) {
+  JaView v; int moved = 7; bool kept = true; int rc;
+  const char* what = "B578 the drop question";
+  br_build(known); OK(br_open(&v) == 0, "open"); no_drop = 0; q1[0] = 0;
+  { const uint32_t c = jrnapp_cursor(), tip = jrnapp_tip();
+    answer = 0; rc = br_press(v.w, &moved, &kept);
+    OK(!strcmp(q1, PDNA_HIST_ASK_L) && rc == AUR_STAY && moved == 0 && hm_at() == br_ib && jrnapp_cursor() == c && jrnapp_tip() == tip && !said[0], "B: rc %d, %d moved, at %d, says '%s'", rc, moved, hm_at(), said); }
+  answer = 1; q1[0] = 0; rc = br_press(v.w, &moved, &kept);
+  OK(q1[0] && rc == AUR_DONE && hm_at() == br_ia && !kept && jrnapp_cursor() == br_a, "A: rc %d, at %d, kept %d", rc, hm_at(), kept);
+  jrnapp_close(&g_rec);
+}
+static void branch_rows(int known) { branch_sweep(0, known); branch_sweep(1, known); branch_ask(known); }
+
 /* B570: what the redo chord says, and what a load with much on the card costs. */
 static void chord_says(const char* what, int known, int ev, const char* want) {
   char toast[26] = ""; bool full = false; (void)box_chord_action(ev, toast, &full); reread();
@@ -880,7 +969,7 @@ int main(void) {
   uint32_t base, st;
   for (int known = 1; known >= 0; known--) {
     bool ok;
-    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); if (known) floor_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); held_rows(known); half_rows(known); hatch_row(known);
+    item_rows(known); span_rows(known); jump_rows(known); ahead_rows(known); fault_rows(known); torn_rows(known); pending_rows(known); swap_rows(known); if (known) floor_rows(known); cap_rows(known); bank_rows(known); cursor_rows(known); bank_fail_rows(known); cut_rows(known); load_rows(known); held_rows(known); half_rows(known); branch_rows(known); hatch_row(known);
     seed_card(PC, 4, known); ok = party_place_held(donor, 4, ob, os, false, true, NULL);
     one_step("PC -> party", known, ok, "To party", PC, PARTY);
     seed_card(PC, 4, known); ok = party_place_held(donor, 1, ob, os, false, true, NULL);

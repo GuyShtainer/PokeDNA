@@ -41,6 +41,7 @@
 #include "ui_font.h"
 #include "status_cond.h"
 #include "savefile.h"      /* SF_ALIAS_STR (P8 4330) */
+#include "jrn_app.h"       /* B578: JA_HIST_CUT_TEXT, the text the History lists draw */
 #include "ui_layout.h"     /* UI_SCR_W, UI_FOOTER_Y, ui_popup_fit — as shipped */
 #include "card_bg.h"       /* B567-F6: the card back's own rows (static const table) */
 #include "bag_bg.h"        /* B567-F6: the bag's own pane columns */
@@ -345,6 +346,18 @@ int main(void) {
    * the "other branch" it replaces (it shares the row with the name clip (22..130) and FLOOR (134..)). */
   PF(PDNA_HIST_DISC_FORK_WORST, 13, 150);
   chk("history sibling label", 0, pwidth("other branch"), pwidth(PDNA_HIST_DISC), PDNA_HIST_DISC);
+  /* B578: the opened branch, its footers, the full-history question and the jump's footer notes. */
+  PF(PDNA_HIST_ASK_T, 28, 184);
+  chkv("B578 the full-history line fits ui_ptext_wrap's first line (184 px)", pwidth(PDNA_HIST_ASK_L), 184);
+  PF(PDNA_HIST_GONE, 28, 184);
+  T(PDNA_HIST_MOVED_KEPT, 4);  T(PDNA_HIST_MOVED, 4);
+  { char l[40]; sprintf(l, PDNA_HIST_MOVING_FMT, 9999); T(l, 4); }
+  PF(PDNA_HIST_OTHER, 4, 150);
+  PF(PDNA_HIST_PART, 13, 220);
+  PF(JA_HIST_CUT_TEXT, 13, 220);
+  chk("B578 right label (name clip ends at 131, FLOOR at 134..)", 0, 69, pwidth(PDNA_HIST_SPLITS), PDNA_HIST_SPLITS);
+  chk("B578 right label", 0, 69, pwidth(PDNA_HIST_CUTOFF), PDNA_HIST_CUTOFF);
+  T(PDNA_HIST_FOOT_LOOK, 4);  T(PDNA_HIST_FOOT_JUMP, 4);  T(PDNA_HIST_FOOT_DENY, 4);
 
   printf("\n== B540 undo mode (umode.h; pdna_hist.c um_paint / um_row) ==\n");
   P(UM_FOOTER, 4);                                   /* ui_ptext at (4,152): must end inside the 240 px */

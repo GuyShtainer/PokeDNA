@@ -144,8 +144,11 @@ fi
 # 2026-12-25 B571 L2 (the saved file of found places: record, fill and prove, verified read/write, device wiring; code only, no art): measured artless 1,253,080 B (+4,232 over L1), image + 2,048: 1250360 -> 1255128. The joint merge recomputes it.
 # 2026-12-25 joined tree of B570 lane E and B571 L1/L2 with the review's two cures (code and number tables only, no art): measured artless 1,253,052 B + 2,048: 1255128 -> 1255100.
 # 2026-12-25 B571 L3 (the level-up table's place of a modified game in the saved places file; code only, no art): measured artless 1,255,356 B (+1,304), image + 2,048: 1255100 -> 1257404. The joint merge recomputes it.
+# 2026-12-26 B578 slice A (History jump-back engine and paged lists; code only, no art): measured artless 1,259,820 B (+2,416 over the ceiling), image + 2,048: 1257404 -> 1261868. The joint merge recomputes it.
+# 2026-12-26 B578 slice B (the opened-branch screen, the paged History list and the two-leg jump; code only, no art): measured artless 1,262,588 B (+720 over the ceiling), image + 2,048: 1261868 -> 1264636. The joint merge recomputes it.
 # 2026-12-26 B577 S2 (listed event and Colosseum/XD check wired in; code, number tables and short texts only, no art): measured artless 1,266,312 B (+10,080 over 1,256,232), image + 2,048: 1257404 -> 1268360.
-MAX_GBA_BYTES=1268360
+# 2026-12-26 join of B577 (with its review fixes) and main B578 (code, number tables and short texts only, no art): measured joined artless 1,274,728 B + 2,048: 1268360 -> 1276776.
+MAX_GBA_BYTES=1276776
 if [ -f "$GBA" ]; then
   sz=$(stat -f%z "$GBA" 2>/dev/null || stat -c%s "$GBA")
   if [ "$sz" -gt "$MAX_GBA_BYTES" ]; then

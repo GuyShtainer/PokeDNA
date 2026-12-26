@@ -5878,7 +5878,7 @@ static bool __attribute__((noinline)) gb_flush_on_exit(void) {   /* true = the c
  * off gets the same plain "History is off for this save" page the Gen-3 screen shows (the screen itself says so). */
 #define GB_HIST_ROWS 48
 void pdna_gen12_history(void) {
-  JaHist* rows = g_ed ? (JaHist*)(void*)gb12_arena_tail(sizeof(JaHist) * GB_HIST_ROWS) : 0;
+  JaHist* rows = g_ed ? (JaHist*)(void*)gb12_arena_tail(JA_HIST_BORROW(GB_HIST_ROWS)) : 0;
   if (!rows) {
     msg_wait("HISTORY", UI_WARN, g_ed ? "Not enough memory right now." : "History is off for this save.", g_ed ? 0 : "(read-only card, or no journal.)");   /* P472 L1 (AU1-16): the Gen-3 screen's own second line (pdna_hist.c) */
     return;

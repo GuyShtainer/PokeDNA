@@ -11855,6 +11855,35 @@ int app_history_jump(uint32_t target, char stop[25], int* moved) {
   return (rc == JRN_NOOP && jrnapp_cursor() != target) ? AUR_ERR : aur_from_rc(rc);   /* #410 (re-verify F1): a refused jump stopped before a lone swap half -- not "already there" */
 }
 
+/* B578: see pdna_app.h. Every refusal that can be known is found before anything moves; a leg that does not arrive ends the jump there. */
+int __attribute__((noinline)) app_history_branch(uint32_t x, uint32_t w, char stop[25], int* moved, bool* kept) {
+  uint32_t q = 0;
+  int rc, down = 0, up = 0, n1 = 0, n2 = 0;
+  if (!stop || !moved || !kept) return AUR_ERR;
+  *moved = 0; *kept = false; stop[0] = 0;
+  rc = app_history_jump(jrnapp_cursor(), stop, &n1);   /* moves nothing: the item and loan refusals */
+  if (rc != AUR_DONE) return rc;
+  rc = jrnapp_branch_check(x, w, &q, &down, &up, stop);
+  if (rc == JRN_E_FLOOR) return AUR_GONE;              /* not aur_from_rc: that is the floor's wording */
+  if (rc != 0 && rc != JRNAPP_ASK_DROP) return aur_from_rc(rc);
+  if (rc == JRNAPP_ASK_DROP && !app_confirm(PDNA_HIST_ASK_T, PDNA_HIST_ASK_L)) return AUR_STAY;
+  *kept = (rc != JRNAPP_ASK_DROP);
+  if (down + up > 200) {
+    char l[32];
+    siprintf(l, PDNA_HIST_MOVING_FMT, down + up);
+    ui_fill_rect(0, 151, UI_SCR_W, UI_SCR_H - 151, UI_BG);
+    ui_text(4, 152, UI_WARN, l);
+  }
+  rc = app_history_jump(q, stop, &n1);
+  *moved = n1;
+  if (rc != AUR_DONE) return rc;                       /* never aim after a first leg that did not arrive */
+  rc = jrnapp_branch_aim(w);
+  if (rc) return aur_from_rc(rc);
+  rc = app_history_jump(x, stop, &n2);
+  *moved = n1 + n2;
+  return rc;
+}
+
 /* The load-time offer (D1): "N recorded steps are not in this save -- re-apply?". A = the chained cursor-rule
  * application, STOPPING before the first crossed record; B = a discarded marker (never re-offered). An empty-reading
  * journal never gets here (jrn_offer is false: an unreadable journal must not make claims, D9). */

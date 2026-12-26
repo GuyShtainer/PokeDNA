@@ -8,7 +8,7 @@ matters to you, feel free to open an issue or a PR.
 
 - **v3.0.0, v3.1.0, v3.1.1, v3.2.0, v3.3.0, v3.4.0 and v3.4.1 have not been signed off on a cartridge yet.** The README's *Status* lists
   what has never run on an EZ-Flash Omega DE; the hardware queue is being worked through.
-- **History shows the current branch only.**
+- **History opens one other branch at a time.** To reach that branch's own side branches, jump onto it first.
 - **Day-Care take-out** now shows what the Pokémon learned while boarded and lets you pick (v3.1.0, emulator-tested only); Gen 1/2 need your ROM on the card for the learnset.
 - **Big builds can fail to load from SD on some cards.** This is a *copy* problem, not a size
   ceiling. If the flashcart hangs at "Load game", re-copy the `.gba` and eject the card safely.

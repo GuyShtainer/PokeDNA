@@ -12,6 +12,9 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
   The species, levels and special moves of the Pokemon Center New York gifts come from Serebii.net; their trainer ids,
   game and machine letters, and the event-egg moves, come from PKHeX (GPL-3.0-or-later). None of these were checked
   against the original gifts or games.
+- **History can jump back onto steps you had undone and replaced.** Press A on a "+ 1 other branch" row to see that branch, then A on a step
+  to jump onto it. The branch you leave is kept, so you can jump back. History also scrolls past its first page now. Emulator-tested, not
+  tried on a cartridge.
 
 ### Fixed
 - **Undoing to the far end of a very long history no longer blocks saving by mistake.** When the history was full and its cut fell inside a

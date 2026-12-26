@@ -315,6 +315,8 @@ int  jrn_prepare(Jrn* j);
 /* Safe moment: RETIRE (zero the header in place, no delete) the oldest segments while more than
  * min(max_segs, ring-1) are live (never the tail). jrn_prepare also compacts when the ring has no free slot. */
 int  jrn_compact(Jrn* j);
+/* 1 when the history is full and the next compaction may drop step `seq` (0 / an unknown seq: 1). Index only. */
+int  jrn_drops_next(const Jrn* j, uint32_t seq);
 
 /* ---- recording ----------------------------------------------------------------------------- */
 /* Build one step in the pending buffer: begin, one _region per changed region (the caller
@@ -345,6 +347,9 @@ int  jrn_flush_wanted(const Jrn* j);      /* pending buffer nearly full: flush a
 int  jrn_flush(Jrn* j);
 /* Markers (pending, flushed at the next rest point). */
 int  jrn_mark_discarded(Jrn* j);          /* the user declined the re-apply: cursor stays */
+/* Re-aim the redo tip at `tip`, which must be the cursor or a step above it (else JRN_E_DIVERGED). Pending may hold nothing but one
+ * trailing cursor marker (else JRN_E_STATE). Writes the cursor marker undo writes. On any error nothing changes. */
+int  jrn_aim(Jrn* j, uint32_t tip);
 
 /* ---- undo / redo / re-apply ------------------------------------------------------------------ */
 /* All two-pass against `img`: pass 1 verifies EVERY span's current bytes (undo: == after,
@@ -387,5 +392,10 @@ int      jrn_kid_counts(Jrn* j, const uint32_t* parent, const uint32_t* skip, ui
 /* The children of ONE parent in seq order, minus `skip`: the ones numbered first .. first+cap-1 go to out[0..*got). *got < cap means the
  * list ended. Same pass, same rules; cap >= 1. */
 int      jrn_kid_list(Jrn* j, uint32_t parent, uint32_t skip, uint16_t first, JrnKid* out, uint8_t cap, uint8_t* got);
+
+/* The newest step that descends from step `k` (`k` itself when it has no child). `runs` is work space: seq intervals that hold only
+ * descendants; with more of them than `cap`, later side lines are no longer followed. One pass, like the children walk. */
+typedef struct JrnRun { uint32_t lo, hi; } JrnRun;
+int      jrn_branch_end(Jrn* j, uint32_t k, JrnRun* runs, uint16_t cap, uint32_t* end);
 
 #endif /* JOURNAL_H */

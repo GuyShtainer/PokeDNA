@@ -470,12 +470,30 @@ int jrn_find(Jrn* j, uint32_t seq, JrnRec* out) {
 typedef struct KidCx {
   const uint32_t* par; const uint32_t* skip; uint16_t* cnt; uint8_t n;               /* counts mode (cnt != 0) */
   uint32_t want, wskip; JrnKid* out; uint16_t first, seen; uint8_t cap, got;         /* list mode */
+  JrnRun* runs; uint16_t rcap, nrun; uint32_t from, end; uint8_t broke;              /* branch-end mode (runs != 0) */
   uint8_t done;
 } KidCx;
+
+/* Branch-end mode: `r` is a STEP. A step whose parent lies in a run descends from `from`; the runs are seq intervals holding only
+ * descendants (and markers / parts, which are never a parent). */
+static void run_take(KidCx* c, const JrnRec* r) {
+  uint16_t i;
+  if (r->seq <= c->from) return;
+  for (i = 0; i < c->nrun; i++) if (r->parent >= c->runs[i].lo && r->parent <= c->runs[i].hi) break;
+  if (i == c->nrun) { c->broke = 1u; return; }
+  c->end = r->seq;
+  if (!c->broke) c->runs[c->nrun - 1u].hi = r->seq;
+  else if (c->nrun < c->rcap) {
+    c->runs[c->nrun].lo = r->seq; c->runs[c->nrun].hi = r->seq;
+    c->nrun++;
+    c->broke = 0u;
+  }                                                                                  /* at cap: only `end` moves; `broke` stays set */
+}
 
 /* One STEP record. Returns 1 to go on, 0 to stop the whole walk. */
 static int kid_take(KidCx* c, const JrnRec* r) {
   if (r->kind != JRN_KIND_STEP) return 1;                                            /* parts and markers are never children */
+  if (c->runs) { run_take(c, r); return 1; }
   if (c->cnt) {
     int lo = 0, hi = (int)c->n - 1;                                                  /* par[] is strictly descending: binary search */
     while (lo <= hi) {
@@ -558,6 +576,18 @@ int jrn_kid_list(Jrn* j, uint32_t parent, uint32_t skip, uint16_t first, JrnKid*
   c.want = parent; c.wskip = skip; c.out = out; c.first = first; c.cap = cap;
   rc = kid_walk(j, parent, &c);
   *got = c.got;
+  return rc;
+}
+
+int jrn_branch_end(Jrn* j, uint32_t k, JrnRun* runs, uint16_t cap, uint32_t* end) {
+  KidCx c;
+  int rc;
+  if (!j || !k || !runs || !cap || !end) return JRN_E_ARG;
+  memset(&c, 0, sizeof c);
+  runs[0].lo = k; runs[0].hi = k;
+  c.runs = runs; c.rcap = cap; c.nrun = 1u; c.from = k; c.end = k;
+  rc = kid_walk(j, k, &c);
+  *end = c.end;
   return rc;
 }
 
@@ -1119,6 +1149,16 @@ int jrn_compact(Jrn* j) {
   return JRN_OK;
 }
 
+/* 1 = a full history: the next compaction may drop the segment that holds step `seq`. Index only, no card read. An unknown seq,
+ * seq 0 (the root) included, answers 1 on purpose. Plain undo will ask this later (B579). */
+int jrn_drops_next(const Jrn* j, uint32_t seq) {
+  uint32_t live;
+  if (!j || !j->seg_first || !j->ring) return 0;
+  live = (uint32_t)(j->seg_last - j->seg_first + 1u);
+  if (live < j->ring) return 0;
+  return (uint32_t)seg_for_seq(j, seq) < (uint32_t)j->seg_first + (live - seg_cap(j));
+}
+
 /* The format version of live segment `idx`, read from its header: 1 / 2, or a JRN_E_* (a segment the engine believes live whose header
  * is not: an invariant failure, never guessed). */
 static int seg_ver(const Jrn* j, uint16_t idx) {
@@ -1505,6 +1545,29 @@ int jrn_mark_discarded(Jrn* j) {
   h = hash_of(j->crc, j->nreg);
   rc = jrn_i_marker(j, JRN_KIND_DISCARD, j->cursor, j->tip, h, h, "discarded");
   if (rc == JRN_OK) { j->tip = j->cursor; j->offer = 0; }
+  return rc;
+}
+
+/* Point the redo tip at `tip`, a step above the cursor: the cursor marker undo writes, naming another end. */
+int jrn_aim(Jrn* j, uint32_t tip) {
+  JrnRec r;
+  uint16_t s;
+  uint32_t t, h, hops = 0;
+  int rc;
+  if (!j) return JRN_E_ARG;
+  if (j->readonly) return JRN_E_RDONLY;
+  if (j->stopped) return JRN_E_STOPPED;
+  if (j->bld_len) return JRN_E_STATE;
+  if (j->pend_n > 1u || (j->pend_n == 1u && !trailing_cursor_marker(j, &s))) return JRN_E_STATE;
+  for (t = tip; t != j->cursor; t = r.parent) {
+    if (hops++ >= JRN_WALK_MAX) return JRN_E_LOOP;
+    if (t <= j->cursor) return JRN_E_DIVERGED;                                       /* a parent's number is always lower */
+    rc = jrn_find(j, t, &r);
+    if (rc) return rc;
+  }
+  h = hash_of(j->crc, j->nreg);
+  rc = jrn_i_marker(j, JRN_KIND_CURSOR, j->cursor, tip, h, h, "undo");
+  if (rc == JRN_OK) { j->tip = tip; j->offer = 0; }
   return rc;
 }
 
