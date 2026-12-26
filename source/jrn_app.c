@@ -586,11 +586,19 @@ static void ja_redirect_key(uint64_t nk) {
   if (rc == JRN_OK) s_key = nk; else ja_event("redirect write failed", rc);
 }
 
+/* B579: 1 = the next clean-up would drop the part the cursor or the card's .sav sits in: the drop waits until a new step finds no room. */
+static int ja_waits(void) {
+  if (s_j.seg_last != s_j.tail_seg) return 0;                /* a spare exists: nothing would be dropped */
+  if ((s_j.cursor || s_j.tip) && jrn_drops_next(&s_j, s_j.cursor)) return 1;
+  if (s_saved) return jrn_drops_next(&s_j, s_saved);
+  return s_j.anchor == JRN_ANCHOR_MATCH && s_j.seg_first == 1u && jrn_drops_next(&s_j, 0);   /* the .sav is the very start */
+}
+
 static int ja_prepare(ImgRec* r, uint64_t nk, bool have_key) {
   int rc;
   if (!r || !r->j || s_state != JA_OK || s_j.readonly || s_j.stopped) return 0;
   rmbl_pause();
-  rc = jrn_prepare(&s_j);
+  rc = ja_waits() ? jrn_prepare_first(&s_j) : jrn_prepare(&s_j);
   if (rc == JRN_OK && have_key && s_own.adopt && nk != s_key) {
     /* Adopted older journal: the owner record FIRST, then the redirect. A cut between them leaves a journal only this file can
      * re-adopt (SAME); the reverse order would leave a redirect with no owner that the next byte copy could adopt (NONE). */
@@ -655,6 +663,15 @@ int jrnapp_flush(void) {
   return rc;
 }
 
+/* B579: a flush; when it (or `need`: a chained step) found no room because the drop is waiting, the drop runs now, then the flush again. */
+int jrnapp_flush_room(bool need) {
+  int rc = jrnapp_flush();
+  if ((!need && rc != JRN_E_FULL) || !s_r || !s_r->j || s_state != JA_OK || s_j.stopped || !ja_waits()) return rc;
+  rmbl_pause(); rc = jrn_prepare(&s_j); rmbl_resume();
+  if (rc) { ja_event("no room, drop failed", rc); return rc; }
+  return jrnapp_flush();
+}
+
 /* The funnel's flush hook (B490a). The funnel calls it when a record is refused JRN_E_NOSEG (no ring yet: the first recorded step) and
  * when a record is refused FULL. For the first it makes the ring first (the fresh key: no adoption, no redirect to write), then flushes.
  * A fill that put the journal OFF returns its rc: the step is lost, never recorded into nothing (F8). */
@@ -667,7 +684,7 @@ static int jrnapp_fill_flush(void) {
       return rc;
     }
   }
-  return jrnapp_flush();
+  return jrnapp_flush_room(!jrn_pending(&s_j));   /* nothing pending: a chained step found no place */
 }
 
 void jrnapp_idle(void) {

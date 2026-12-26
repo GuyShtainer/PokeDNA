@@ -11986,7 +11986,7 @@ static void app_journal_after_save(void) {
  * content-verified by the engine; a failure is folded into the state and logged from here, never mid-drop. */
 static void app_journal_rest(void) {
   app_iconrom_log_drain();                      /* B457: the ROM handle's reopen/retry line reaches the log at this rest point (no SD transfer is live here), not only at the browser's top */
-  (void)jrnapp_flush();
+  (void)jrnapp_flush_room(false);
   if (s_jrn_prepare_owed) {                     /* a verified save happened since: the next segment + any identity redirect */
     s_jrn_prepare_owed = false;
     if (pdna_gen12_resident()) (void)jrnapp_prepare_live_key(&g_rec, pdna_gen12_journal_key());   /* #234 s4: the Game Boy identity key */

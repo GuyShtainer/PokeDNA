@@ -47,6 +47,7 @@ def pins(main: str, gen12: str, app: str) -> dict:
             and body(ja, "ja_prepare").index("!ja_own_gate()") < body(ja, "ja_prepare").index("ja_redirect_key(nk)")   # P470-HIST: owner record BEFORE the redirect
             and "ja_own_sync()) return 1" in body(ja, "ja_own_gate") and "return 0;" in body(ja, "ja_own_gate"),
         "P7 the offer and the cut-off both honour the owner": ja.count("s_own.other) return 0") == 2,
+        "P8 B579: the rest point flushes with room made": "jrnapp_flush_room(false);" in body(ma, "app_journal_rest"),
     }
 
 
@@ -63,6 +64,7 @@ def main() -> int:
         ("app", "    if (!ja_own_gate()) { rmbl_resume(); return JRN_E_IO; }\n    s_own.adopt = 0;\n  }\n  if (rc == JRN_OK && have_key) ja_redirect_key(nk);", "    s_own.adopt = 0;\n  }\n  if (rc == JRN_OK && have_key) ja_redirect_key(nk);\n  if (rc == JRN_OK && have_key && !ja_own_gate()) return JRN_E_IO;", "P6"),   # M6: the redirect lands before the owner record
         ("app", "s_own.other) return 0;   /* 4250: the history", ") return 0;   /* 4250: the history", "P7"),
         ("app", "  s_state = JA_ERROR;\n  return 0;\n}", "  s_state = JA_ERROR;\n  return 1;\n}", "P6"),   # R2: the gate turns the journal off but lets the record through
+        ("main", "(void)jrnapp_flush_room(false);", "(void)jrnapp_flush();", "P8"),
     ]
     for which, a, b, pin in muts:
         t = {"main": main_c, "gen12": g12_c, "app": app_c}

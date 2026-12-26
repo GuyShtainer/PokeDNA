@@ -75,6 +75,8 @@ bool jrnapp_first_fill_owed(void);
 /* Rest-point flush (screen exit, box-screen leave, before any SAVE): rumble-paused, content-verified by
  * the engine. Returns 0 (or nothing to do) / a JRN_E_*; a stop is folded into the state. */
 int  jrnapp_flush(void);
+/* B579: a flush; when it (or `need`: a chained step) found no room because the drop is waiting, the drop runs now, then the flush again. */
+int  jrnapp_flush_room(bool need);
 /* Flush only when the engine asked for it (pending buffer nearly full): the idle-frame poll. */
 void jrnapp_idle(void);
 /* Emit the events the hooks recorded, from a shallow call site (the funnel and the flush hook never log). */
