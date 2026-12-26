@@ -18,7 +18,7 @@ from cut_c_fns import cut  # noqa: E402
 FUNCTIONS = [
     "app_journal_cross", "app_stage_sections", "app_step_begin", "app_step_end", "app_step_name", "app_mark_pc_dirty",
     "app_stage_sb1", "app_xfer_pending_set", "app_dex_register_rec", "app_register_dex_deferred", "app_bank_defer_delete",
-    "reload_saveblocks", "app_journal_rederive", "aur_from_rc", "app_undo_redo", "app_history_jump",
+    "reload_saveblocks", "app_journal_rederive", "aur_from_rc", "app_undo_redo", "app_history_jump", "app_history_branch",
     "app_commit_named", "app_item_commit", "app_take_item", "app_give_item",
     "app_commit_with_dex", "app_commit_dex_step", "app_hatch", "dc_layout", "dc_first_free",
     "dc_clear_slot_aux", "dc_clear_egg", "box_to_party", "party_to_box", "g3_party_rec_has_mail", "box_free_slot",
@@ -59,7 +59,7 @@ def main():
                "tests/host_undo_half_move.c"]
         # B570: jrn_app.c alone, its engine calls renamed to the harness's ut_* (which pass through unless a row injects an answer).
         app = str(Path(tmp, "jrn_app.o"))
-        ren = ["-Djrn_%s=ut_jrn_%s" % (n, n) for n in ("undo", "redo", "redo_child")]
+        ren = ["-Djrn_%s=ut_jrn_%s" % (n, n) for n in ("undo", "redo", "redo_child", "drops_next")]
         r = subprocess.run(cmd[:cmd.index("tests/host_undo_half_move.c")] + ren + ["-c", "source/jrn_app.c", "-o", app], cwd=ROOT,
                            capture_output=True, text=True)
         if r.returncode:
