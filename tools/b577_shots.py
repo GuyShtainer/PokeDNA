@@ -42,8 +42,10 @@ FRAMES = (
     ("b577-egg-move", "Hatched with an event egg's move", ("CANNOT TELL", "WISH: known from event eggs")),
     ("b577-renamed-nick", "Event gift renamed: CANNOT TELL, why",
      ("CANNOT TELL", "Fits event: WISHMKR, id 20043", "Nickname not explained")),
-    ("b577-disc-pick", "GameCube gift: trainer name not checked",
-     ("LEGAL", "Fits a GameCube gift, id 31121", "Fits a GameCube gift, not an event.", "Not checked: trainer name")),
+    ("b577-disc-gift", "GameCube gift: trainer name not checked",
+     ("LEGAL", "Fits a GameCube gift, id 31121", "Not checked: trainer name")),
+    ("b577-disc-event-pick", "Official event picked on a GameCube gift",
+     ("CANNOT TELL", "Fits a GameCube gift, id 31121", "Fits a GameCube gift, not an event.")),
 )
 
 
@@ -53,7 +55,7 @@ def seen(frame, text: str) -> bool:
 
 # (box 1 slot, what): the LEGAL event, the slowest refusal (a Negai Jirachi no row's RNG fits, both rows searched) and a
 # wild Pokemon of the save the test records were written into (the comparison).
-TIMED = ((0, "listed event, LEGAL"), (4, "Negai Jirachi, fits neither row"), (9, "ordinary wild Pokemon"))
+TIMED = ((0, "listed event, LEGAL"), (4, "Negai Jirachi, fits neither row"), (10, "ordinary wild Pokemon"))
 STILL = 60  # frames without a change (and no search panel) that end a measurement
 
 

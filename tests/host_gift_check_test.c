@@ -1352,7 +1352,7 @@ static void emit_one(FILE* f, const Spec* s, uint8_t want, const char* rng_row, 
   e.sub[3][3] = (uint8_t)((e.sub[3][3] & 0x7Fu) | (s->gender ? 0x80u : 0));
   for (int i = 0; i < 4; i++) e.sub[3][8 + i] = (uint8_t)(s->ribbons >> (8 * i));
   gen3_edit_commit(&e, o.rec);
-  if (s->lang == 1) nick = "MONJP";
+  if (s->lang == 1) nick = "MONJP";           /* an English species name on a Japanese record is flagged */
   if (nick) {
     memset(o.rec + 0x08, 0xFF, 10);
     for (int i = 0; i < 10 && nick[i]; i++) o.rec[0x08 + i] = gen3_encode_char(nick[i]);
@@ -1416,6 +1416,8 @@ static int emit(const char* path) {
   fit_event(ev_row(25, 31121), 0x5000, 0, &s); /* slot 8: a GameCube gift, whose trainer name is not read */
   dress(&s, 0);
   emit_one(f, &s, PK2_LEGAL, "Event RNG fits", 0, "GameCube gift Pikachu");
+  s.moves[1] = 19;                                /* slot 9: the same gift with Fly, which it cannot explain */
+  emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG fits", 0, "GameCube gift Pikachu with Fly");
   fclose(f);
   printf("emit: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;

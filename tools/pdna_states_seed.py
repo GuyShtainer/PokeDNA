@@ -153,8 +153,9 @@ def b577_states(img_dir: Path) -> "list[tuple[str, str, str, str, ps.Recipe]]":
             ("b577-pcny-legal", "B577: a Pokemon Center New York Absol with Spite, LEGAL", legality(5)),
             ("b577-egg-move", "B577: hatched Exeggcute with Wish, CANNOT TELL, known from event eggs", legality(6)),
             ("b577-renamed-nick", "B577: a WISHMKR Jirachi renamed, CANNOT TELL, nickname not explained", legality(7)),
-            ("b577-disc-pick", "B577: a GameCube gift Pikachu, trainer name not checked, after picking Official event",
-             (*legality(8), ps.tap("A", BIG), ps.tap("A", BIG), ps.run(100))))
+            ("b577-disc-gift", "B577: a GameCube gift Pikachu, LEGAL, trainer name not checked", legality(8)),
+            ("b577-disc-event-pick", "B577: that gift with an unexplained Fly, after picking Official event",
+             (*legality(9), ps.tap("A", BIG), ps.tap("A", BIG), ps.run(100))))
     return [("g3-twins", name, what, img.name, rec(*steps)) for name, what, steps in rows]
 
 
