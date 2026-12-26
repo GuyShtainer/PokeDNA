@@ -2,6 +2,13 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## Unreleased
+
+### Fixed
+- **Undoing to the far end of a very long history no longer blocks saving by mistake.** When the history was full and its cut fell inside a
+  chain of four or more swaps, undo could stop with the HALF A MOVE warning on a healthy card, and nothing could be saved after it. Now undo
+  puts the whole chain back as it was and says it can't go further.
+
 ## v3.4.1 — A half-finished move can't be saved (2026-12-25)
 
 **If you use undo in any version from v3.0.0 on, update.** One press could leave a Pokémon out of the save; see the first line.

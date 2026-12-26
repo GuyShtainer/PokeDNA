@@ -80,7 +80,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     out.append(("H1 AUR_HALF is APPENDED after AUR_PARTIAL (existing values unmoved)",
                 names[:7] == ["AUR_OFF", "AUR_ARENA", "AUR_NOTHING", "AUR_FLOOR", "AUR_DIVERGED", "AUR_ERR", "AUR_PARTIAL"] and names[7:] == ["AUR_HALF", "AUR_ITEM"]))
     ur = body(m, "app_undo_redo") or ""
-    i = ur.find('"half a swap"')
+    i = ur.find('strcmp(name, "half a swap") == 0')   # the branch itself, not B576's exclusion above it
     seg = ur[i:ur.find("return AUR_HALF") + 15] if i >= 0 and "return AUR_HALF" in ur else ""
     out.append(("H2a app_undo_redo maps the 'half a swap' name to AUR_HALF", i >= 0 and "return AUR_HALF" in ur))
     out.append(("H2b the branch re-derives, then latches, BEFORE returning (B575: no save writes a half swap)", before(seg, "app_journal_rederive()", "imgf_partial_set(&g_img)") and bool(seg)))
