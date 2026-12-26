@@ -75,6 +75,9 @@ int pk2_line_min_levelup(uint16_t species, uint16_t move);
  * the answer depend on the mon, and the C2 rule wants the level separately. */
 uint8_t pk2_line_sources(uint16_t species, uint16_t move);
 
+/* Can Pokemon XD's move tutor teach `move` to `species` or a pre-evolution? */
+bool pk2_xd_tutor(uint16_t species, uint16_t move);
+
 /* Is `species` (or a pre-evolution) wild-obtainable in game `g` — and, with a
  * mapsec, at that place? Returns the encounters.h tri-state (PK_WILD_NO_DATA /
  * PK_WILD_NO / PK_WILD_YES) so a caller cannot accidentally read "no table" as

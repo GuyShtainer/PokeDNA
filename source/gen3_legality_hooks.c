@@ -207,7 +207,7 @@ static const uint16_t k_xd_selfdestruct[] = { 74,75,76,88,89,90,91,92,93,94,95,1
 static const uint16_t k_xd_sky_attack[] = { 16,17,18,21,22,84,85,142,144,145,146,151,163,164,176,177,178,198,225,227,250,276,277,278,279,333,334, 0 };
 static const uint16_t k_xd_nightmare[] = { 12,35,36,39,40,52,53,63,64,65,79,80,92,93,94,96,97,102,103,108,121,122,124,131,137,150,151,163,164,173,174,177,178,190,196,197,198,199,200,203,206,215,228,229,233,234,238,248,249,250,251,280,281,282,284,292,302,315,316,317,327,353,354,355,356,358,359,385,386, 0 };
 
-static bool xd_tutor(uint16_t species, uint16_t move) {
+bool pk2_xd_tutor(uint16_t species, uint16_t move) {
   const uint16_t* list = move == MV_SELFDESTRUCT ? k_xd_selfdestruct
                        : move == MV_SKY_ATTACK   ? k_xd_sky_attack
                        : move == MV_NIGHTMARE    ? k_xd_nightmare : 0;
@@ -272,7 +272,7 @@ void pk2_hook_moves(const PkMon* m, const Pk2Facts* f, Pk2Report* R) {
      * move at this level, that visit can: INFO, and the origin grey (CANNOT TELL). */
     int xd_need = (srcs == LG2_SRC_LEVELUP) ? pk2_line_min_levelup(m->species, mv) : 0;
     if (!bred && !templated && (srcs == 0 || srcs == LG2_SRC_EGG || xd_need > (int)f->level) &&
-        xd_tutor(m->species, mv)) {
+        pk2_xd_tutor(m->species, mv)) {
       fmt_init(&fb, t, sizeof t);
       fmt_s(&fb, pk_move_name(mv));
       fmt_s(&fb, ": only taught in XD");
