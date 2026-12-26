@@ -235,11 +235,12 @@ static int __attribute__((noinline)) h_branch(JaView* v, JaHist* rows, int max, 
       char stop[25];
       int moved = 0;
       bool kept = false;
+      const uint32_t tip0 = jrnapp_tip();   /* a jump that moves nothing can still have made this branch the current line */
       const int rc = app_history_branch(rows[sel].seq, v->w, stop, &moved, &kept);
       if (rc == AUR_STAY) continue;
       if (rc == AUR_DONE) { *note = kept ? PDNA_HIST_MOVED_KEPT : PDNA_HIST_MOVED; return 1; }
       h_say(rc, moved, stop);
-      if (moved) return 1;
+      if (moved || jrnapp_tip() != tip0) return 1;
     }
   }
 }

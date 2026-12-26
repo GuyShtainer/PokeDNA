@@ -90,6 +90,8 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
                 "app_history_jump" not in press and "app_history_branch" not in press
                 and 'jrnapp_branch_open(&b, r->parent, skip, r->kind == JH_SIB ? r->seq : 0u, &steps)' in press
                 and "return h_branch(&b, rows, max, steps, note);" in press))
+    out.append(("U2c a refused jump that made this branch the current line leaves the branch (the list is rebuilt, never the old line's pages)",
+                0 <= branch.find("tip0 = jrnapp_tip();") < branch.find("app_history_branch(") < branch.find("if (moved || jrnapp_tip() != tip0) return 1;")))
     i_open = scr.find("(k & KEY_A) && sel < pg.n && rows[sel].kind != JH_STEP")
     i_jump = scr.find("app_history_jump(")
     out.append(("U2b the fork/sibling branch comes BEFORE the jump (a sibling never falls through into a jump)",
@@ -165,6 +167,7 @@ UI_MUTANTS: list[tuple[str, str, str, str, str]] = [
      "n = jrnapp_view_rows(0, rows, max, &more, &floor_hit);", "U9"),
     ("M15 a lone fork toggles instead of opening", "pdna_hist.c", "if (r->kind == JH_FORK && r->nsib > 1) {", "if (r->kind == JH_FORK) {", "U4a"),
     ("M16 the main list's not-shown row jumps (to before the first step)", "pdna_hist.c", "deny = sel < pg.n && h_is_cut(&rows[sel]);", "deny = false;", "U3b"),
+    ("M17 a jump that moved nothing but switched the line stays (the list keeps the old line's pages)", "pdna_hist.c", "if (moved || jrnapp_tip() != tip0) return 1;", "if (moved) return 1;", "U2c"),
 ]
 
 # (name, edits, the RED line that must appear) -- mutants of source/jrn_app.c run against the REAL funnel test
