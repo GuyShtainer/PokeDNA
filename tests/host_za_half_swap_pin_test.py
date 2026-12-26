@@ -78,7 +78,7 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     en = re.search(r"enum\s*\{\s*AUR_DONE\s*=\s*0\s*,([^}]*)\}", strip_comments(h))
     names = [x.strip() for x in en.group(1).split(",")] if en else []
     out.append(("H1 AUR_HALF is APPENDED after AUR_PARTIAL (existing values unmoved)",
-                names[:7] == ["AUR_OFF", "AUR_ARENA", "AUR_NOTHING", "AUR_FLOOR", "AUR_DIVERGED", "AUR_ERR", "AUR_PARTIAL"] and names[7:] == ["AUR_HALF", "AUR_ITEM"]))
+                names[:7] == ["AUR_OFF", "AUR_ARENA", "AUR_NOTHING", "AUR_FLOOR", "AUR_DIVERGED", "AUR_ERR", "AUR_PARTIAL"] and names[7:] == ["AUR_HALF", "AUR_ITEM", "AUR_GONE", "AUR_STAY"]))
     ur = body(m, "app_undo_redo") or ""
     i = ur.find('strcmp(name, "half a swap") == 0')   # the branch itself, not B576's exclusion above it
     seg = ur[i:ur.find("return AUR_HALF") + 15] if i >= 0 and "return AUR_HALF" in ur else ""

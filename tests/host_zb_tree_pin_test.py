@@ -6,14 +6,17 @@ The data half (jrnapp_history_tree: summary rows, opened siblings, the 48-row wi
 tests/host_jrn_funnel_test.c (t_tree_*); the walk itself by tests/host_jrn_kids_test.c. THIS file pins what the host cannot
 compile -- the GBA screen source/pdna_hist.c -- as SOURCE TEXT, and proves each pin (and the funnel's tree checks) RED against a named mutant:
 
-  U1  the screen builds its rows with jrnapp_history_tree (the tree), fed the open-fork set.
-  U2  A on a SIBLING row (kind == JH_SIB) is DENIED: it sets the one-line footer note and never reaches app_history_jump; and the sibling branch sits
-      BEFORE the jump branch (a sibling can never fall through into a jump).
-  U3  h_wait takes the deny flag and plays snd_deny (never snd_ok) for A on a sibling row; the screen passes `on_sib` computed from kind == JH_SIB.
-  U4  A on a FORK summary row TOGGLES that fork's open flag (open_forks keyed by rows[sel].parent -- the fork point), refetches, and never jumps.
-  U5  the jump target is unchanged: A on a step jumps to rows[sel].seq (the root pseudo row to 0), START to rows[0].seq.
-  U6  the footer strings (hint per row kind + the denial note) fit ui_text's fixed 8x8 grid: <= 30 characters.
+  U1  the screen builds its rows with jrnapp_view_rows (the paged tree).
+  U2  A on a SIBLING row or a fork row opens (h_fork_press -> jrnapp_branch_open -> h_branch) and never jumps directly; that branch of the key
+      handler sits BEFORE the jump branch.
+  U3  h_wait takes the deny flag and plays snd_deny (never snd_ok); the main list denies the "not shown" row, the opened branch every row
+      nothing can rest on, and the opened branch's A needs the same predicate.
+  U4  a fork row toggles only with TWO or more other branches (8 siblings at a time, closing after the last), a lone one opens.
+  U5  the jump target: START is jrnapp_tip() (row 0 can be a fork row), A on a step is rows[sel].seq (the root line: 0).
+  U6  the footer strings (both lists) fit ui_text's fixed 8x8 grid at x=4: <= 29 characters.
   U7  the summary row renders the count it was given (nsib) and the open/closed glyph; the sibling row shows FLOOR and SAVED marks.
+  U8  app_history_branch returns after a first leg that did not arrive, BEFORE the redo tip is re-aimed.
+  U9  undo mode still calls jrnapp_history_tree with no open set and no view.
   T1..  (run time) mutants of source/jrn_app.c: the summary miscounts; the branch child counts as its own sibling; an opened fork lists the WRONG
         fork's rows; the window overruns its budget; a sibling is not set off from the branch.  Each must turn host_jrn_funnel_test RED by NAME.
 
@@ -76,43 +79,58 @@ def pins(src: dict[str, str]) -> list[tuple[str, bool]]:
     h = src["pdna_hist.c"]
     out: list[tuple[str, bool]] = []
     scr = body(h, "pdna_history_screen_rows") or ""
+    fetch = body(h, "h_fetch") or ""
+    press = body(h, "h_fork_press") or ""
+    branch = body(h, "h_branch") or ""
     hc = strip_comments(h)
-    out.append(("U1 the screen builds its rows with jrnapp_history_tree over the open-fork set",
-                "jrnapp_history_tree(rows, max, &more, &floor_hit, open_forks, nopen)" in scr and "jrnapp_history(" not in scr))
-    sib = re.search(r"else if \(\(k & KEY_A\) && on_sib\)\s*\{([^}]*)\}", scr)
-    sibb = sib.group(1) if sib else ""
-    out.append(("U2a A on a sibling row sets the denial note and BREAKS to a repaint (no jump)",
-                bool(sib) and "note = \"Other branch - not jumpable.\"" in sibb and "break" in sibb and "app_history_jump" not in sibb))
-    i_sib = scr.find("(k & KEY_A) && on_sib")
+    out.append(("U1 the screen builds its rows with jrnapp_view_rows (the paged tree)",
+                "jrnapp_view_rows(v, rows, max, &pg->more, &pg->floor_hit)" in fetch and "h_fetch(&v, rows, max, &pg);" in scr
+                and "jrnapp_history" not in scr + fetch))
+    out.append(("U2a A on a sibling or fork row opens the branch and never jumps directly",
+                "app_history_jump" not in press and "app_history_branch" not in press
+                and 'jrnapp_branch_open(&b, r->parent, skip, r->kind == JH_SIB ? r->seq : 0u, &steps)' in press
+                and "return h_branch(&b, rows, max, steps, note);" in press))
+    i_open = scr.find("(k & KEY_A) && sel < pg.n && rows[sel].kind != JH_STEP")
     i_jump = scr.find("app_history_jump(")
-    out.append(("U2b the sibling deny branch comes BEFORE the jump (a sibling never falls through into a jump)", 0 <= i_sib < i_jump and scr.count("app_history_jump(") == 1))
+    out.append(("U2b the fork/sibling branch comes BEFORE the jump (a sibling never falls through into a jump)",
+                0 <= i_open < i_jump and scr.count("app_history_jump(") == 1 and "h_fork_press(&v, rows, max, sel, &note)" in scr))
     out.append(("U3a h_wait(mask, deny_a) plays snd_deny for A when denied and snd_ok otherwise",
                 re.search(r"if \(fresh & KEY_A\) \{ if \(deny_a\) snd_deny\(\); else snd_ok\(\); \}", hc) is not None))
-    out.append(("U3b the screen computes on_sib from kind == JH_SIB and hands it to h_wait",
-                "bool on_sib = sel < n && rows[sel].kind == JH_SIB;" in scr and "h_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B | KEY_START, on_sib)" in scr))
-    tog = re.search(r"else if \(\(k & KEY_A\) && sel < n && rows\[sel\]\.kind == JH_FORK\)\s*\{(.*?)\n      \}", scr, re.S)
-    togb = tog.group(1) if tog else ""
-    out.append(("U4a A on a fork summary toggles open_forks keyed by the FORK POINT (rows[sel].parent), then refetches",
-                bool(tog) and "uint32_t fp = rows[sel].parent;" in togb and "open_forks[nopen++] = fp;" in togb and "refetch = true;" in togb))
-    out.append(("U4b ... and the toggle branch never jumps and removes an open fork on the second A",
-                bool(tog) and "app_history_jump" not in togb
-                and "if (at >= 0) { for (int q = at; q + 1 < nopen; q++) open_forks[q] = open_forks[q + 1]; nopen--; }" in togb and "open_forks[q] == fp) at = q;" in togb))
-    out.append(("U4c the toggle branch precedes the jump branch", 0 <= scr.find("kind == JH_FORK") < i_jump))
-    out.append(("U5 the jump target: START -> rows[0].seq, A -> rows[sel].seq on a step (0 on the root pseudo row)",
-                "uint32_t target = (k & KEY_START) ? rows[0].seq : (sel < n ? rows[sel].seq : 0u);" in scr))
-    strs = re.findall(r'return (?:rows\[sel\]\.open \? )?"([^"]*)"(?: : "([^"]*)")?;', body(h, "h_hint") or "")
-    flat = [x for t in strs for x in t if x] + ["Other branch - not jumpable."]
-    out.append(("U6 every footer string fits ui_text's 8x8 grid (<= 30 chars): " + ", ".join(str(len(x)) for x in flat), bool(strs) and all(len(x) <= 30 for x in flat)))
+    out.append(("U3b both lists hand their deny to h_wait and the jump needs it",
+                "deny = sel < pg.n && h_is_cut(&rows[sel]);" in scr and "h_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B | KEY_START, deny)" in scr
+                and "((k & KEY_A) && !deny)" in scr
+                and "h_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B, !h_branch_can(v, rows, &pg, sel))" in branch
+                and "else if ((k & KEY_A) && h_branch_can(v, rows, &pg, sel)) {" in branch
+                and "return sel < pg->n && rows[sel].kind == JH_STEP && !rows[sel].open && v->w;" in (body(h, "h_branch_can") or "")))
+    out.append(("U4a the toggle is only for two or more other branches (a lone fork opens) and is keyed by the FORK POINT",
+                "if (r->kind == JH_FORK && r->nsib > 1) {" in press and "v->open[v->nopen++] = r->parent;" in press
+                and "else h_fetch(&v, rows, max, &pg);" in scr and "if (v->open[q] == r->parent) return q;" in (body(h, "h_open_at") or "")))
+    out.append(("U4b ... an open fork steps to its next 8, then closes",
+                "if (at >= 0 && h_first(v, r) + (int)JA_SIB_SHOW < (int)r->nsib) { v->first[at] = (uint16_t)(h_first(v, r) + JA_SIB_SHOW); return 0; }" in press
+                and "for (int q = at >= 0 ? at : 0; q + 1 < v->nopen; q++) { v->open[q] = v->open[q + 1]; v->first[q] = v->first[q + 1]; }" in press
+                and "if (at < 0) { v->first[v->nopen] = 0;" in press))
+    out.append(("U5 the jump target: START -> jrnapp_tip(), A -> rows[sel].seq on a step (0 on the root line)",
+                "const uint32_t target = (k & KEY_START) ? jrnapp_tip() : (sel < pg.n ? rows[sel].seq : 0u);" in scr))
+    flat = [x for x in re.findall(r'"([^"]*)"', body(h, "h_hint") or "") if x]
+    flat += re.findall(r'(?m)^#define PDNA_HIST_FOOT_\w+\s+"([^"]*)"', src["pdna_layout.h"])
+    out.append(("U6 every footer string fits ui_text's 8x8 grid (<= 29 chars): " + ", ".join(str(len(x)) for x in flat),
+                len(flat) >= 7 and all(len(x) <= 29 for x in flat)))
     row = body(h, "h_row") or ""
     out.append(("U7a the summary row prints the count it was given and an open/closed glyph",
                 """r->open ? '-' : '+', (unsigned)r->nsib, r->disc ? PDNA_HIST_DISC : "other", r->nsib == 1 ? "" : "es");""" in row and "r->kind == JH_FORK" in row))
     out.append(("U7b the sibling row shows FLOOR and SAVED, is set off (bar + dim) and says 'other branch'",
                 "r->kind == JH_SIB" in row and "r->crossed" in row and '"SAVED" : (r->disc ? PDNA_HIST_DISC : "other branch")' in row and 'ui_ptext(15, y, ink, "|")' in row))
+    two = body(src["pdna_main.c"], "app_history_branch") or ""
+    out.append(("U8 a first leg that did not arrive returns before the aim",
+                re.search(r"rc = app_history_jump\(q, stop, &n1\);\s*\*moved = n1;\s*if \(rc != AUR_DONE\) return rc;\s*rc = jrnapp_branch_aim\(w\);", two) is not None))
+    um = body(h, "pdna_undo_mode_rows") or ""
+    out.append(("U9 undo mode calls the tree with no open set and no view",
+                "jrnapp_history_tree(rows, max, &more, &floor_hit, 0, 0)" in um and "jrnapp_view_rows" not in um and "h_fetch" not in um))
     return out
 
 
 def load() -> dict[str, str]:
-    return {n: (S / n).read_text() for n in ("pdna_hist.c", "jrn_app.c")}
+    return {n: (S / n).read_text() for n in ("pdna_hist.c", "jrn_app.c", "pdna_main.c", "pdna_layout.h")}
 
 
 def mut(src: dict[str, str], f: str, old: str, new: str) -> dict[str, str]:
@@ -123,20 +141,30 @@ def mut(src: dict[str, str], f: str, old: str, new: str) -> dict[str, str]:
 
 
 UI_MUTANTS: list[tuple[str, str, str, str, str]] = [
-    ("M1 the screen builds the plain branch (no tree)", "pdna_hist.c", "n = jrnapp_history_tree(rows, max, &more, &floor_hit, open_forks, nopen);", "n = jrnapp_history(rows, max, &more, &floor_hit);", "U1"),
-    ("M2 the sibling row becomes JUMPABLE (the deny branch jumps)", "pdna_hist.c",
-     "else if ((k & KEY_A) && on_sib) { note = \"Other branch - not jumpable.\"; break; }", "else if ((k & KEY_A) && on_sib) { note = \"Other branch - not jumpable.\"; app_history_jump(rows[sel].seq, 0, 0); break; }", "U2a"),
-    ("M3 the sibling deny branch is gone (a sibling falls into the jump)", "pdna_hist.c",
-     "else if ((k & KEY_A) && on_sib) { note = \"Other branch - not jumpable.\"; break; }", "", "U2a"),
+    ("M1 the screen builds the unpaged tree", "pdna_hist.c", "pg->n = jrnapp_view_rows(v, rows, max, &pg->more, &pg->floor_hit);",
+     "pg->n = jrnapp_history_tree(rows, max, &pg->more, &pg->floor_hit, v->open, v->nopen);", "U1"),
+    ("M2 the sibling row becomes JUMPABLE (opening jumps)", "pdna_hist.c", "    return h_branch(&b, rows, max, steps, note);",
+     "    app_history_jump(r->seq, 0, 0);\n    return h_branch(&b, rows, max, steps, note);", "U2a"),
+    ("M3 the fork/sibling key branch is gone (a sibling falls into the jump)", "pdna_hist.c",
+     "(k & KEY_A) && sel < pg.n && rows[sel].kind != JH_STEP", "(k & KEY_A) && 0", "U2b"),
     ("M4 the denied A still plays the CONFIRM blip", "pdna_hist.c", "if (deny_a) snd_deny(); else snd_ok();", "snd_ok();", "U3a"),
-    ("M5 on_sib is never computed (always false)", "pdna_hist.c", "bool on_sib = sel < n && rows[sel].kind == JH_SIB;", "bool on_sib = false;", "U3b"),
-    ("M6 the fork toggle keys on the wrong field (the step seq, 0 on a summary)", "pdna_hist.c", "uint32_t fp = rows[sel].parent;", "uint32_t fp = rows[sel].seq;", "U4a"),
-    ("M7 the fork toggle never closes (no removal)", "pdna_hist.c", "if (at >= 0) { for (int q = at; q + 1 < nopen; q++) open_forks[q] = open_forks[q + 1]; nopen--; }", "if (at >= 0) { }", "U4b"),
-    ("M8 the fork toggle does not refetch (the rows would stay stale)", "pdna_hist.c", "          open_forks[nopen++] = fp;\n        }\n        refetch = true;", "          open_forks[nopen++] = fp;\n        }", "U4a"),
-    ("M9 START jumps to the selected row", "pdna_hist.c", "(k & KEY_START) ? rows[0].seq :", "(k & KEY_START) ? rows[sel].seq :", "U5"),
-    ("M10 the sibling hint overflows the 30-char footer", "pdna_hist.c", '"A -  START newest  B back"', '"A -  START newest  B back, other"', "U6"),
+    ("M5 the opened branch never denies", "pdna_hist.c", "return sel < pg->n && rows[sel].kind == JH_STEP && !rows[sel].open && v->w;",
+     "return sel < pg->n;", "U3b"),
+    ("M6 the fork toggle keys on the wrong field (the step seq, 0 on a summary)", "pdna_hist.c", "v->open[v->nopen++] = r->parent;",
+     "v->open[v->nopen++] = r->seq;", "U4a"),
+    ("M7 the fork toggle never closes (no removal)", "pdna_hist.c",
+     "for (int q = at >= 0 ? at : 0; q + 1 < v->nopen; q++) { v->open[q] = v->open[q + 1]; v->first[q] = v->first[q + 1]; }", "", "U4b"),
+    ("M8 the fork toggle does not refetch (the rows would stay stale)", "pdna_hist.c", "      else h_fetch(&v, rows, max, &pg);", "", "U4a"),
+    ("M9 START jumps to row 0", "pdna_hist.c", "(k & KEY_START) ? jrnapp_tip() :", "(k & KEY_START) ? rows[0].seq :", "U5"),
+    ("M10 the look hint overflows the 29-char footer", "pdna_layout.h", '"A look  START newest  B back"', '"A look  START newest  B back!!"', "U6"),
     ("M11 the summary prints one more than it was given", "pdna_hist.c", "(unsigned)r->nsib, r->disc ?", "(unsigned)r->nsib + 1u, r->disc ?", "U7a"),
     ("M12 the sibling row drops its SAVED/other-branch mark", "pdna_hist.c", 'r->saved ? "SAVED" : (r->disc ? PDNA_HIST_DISC : "other branch")', '"recorded"', "U7b"),
+    ("M13 a failed first leg goes on to the aim and the redo", "pdna_main.c", "  if (rc != AUR_DONE) return rc;                       /* never aim",
+     "  (void)rc;                                            /* never aim", "U8"),
+    ("M14 undo mode takes the paged view", "pdna_hist.c", "n = jrnapp_history_tree(rows, max, &more, &floor_hit, 0, 0);",
+     "n = jrnapp_view_rows(0, rows, max, &more, &floor_hit);", "U9"),
+    ("M15 a lone fork toggles instead of opening", "pdna_hist.c", "if (r->kind == JH_FORK && r->nsib > 1) {", "if (r->kind == JH_FORK) {", "U4a"),
+    ("M16 the main list's not-shown row jumps (to before the first step)", "pdna_hist.c", "deny = sel < pg.n && h_is_cut(&rows[sel]);", "deny = false;", "U3b"),
 ]
 
 # (name, edits, the RED line that must appear) -- mutants of source/jrn_app.c run against the REAL funnel test
