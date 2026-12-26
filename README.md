@@ -206,7 +206,8 @@ written once when you leave the save, and every step is journaled under `/PokeDN
   full-screen mode that steps back and forward through several edits, then applies them once or
   cancels. A quick tap still undoes or redoes a single step.
 - **History** (nav menu) shows every recorded step, which ones are already in the save, and lets
-  you jump to any point.
+  you jump to any point. Steps you undid and then replaced with something else sit on another
+  branch: `A` on its fork row shows it, and `A` there jumps onto it.
 - After a power cut the next load offers to re-apply the steps that never reached the save. A cut
   in the middle of writing the save itself is handled first, from the second copy (see *Safety*).
 - *History size* and *Clear history* live in Settings. The journal is one folder; delete it and
@@ -414,7 +415,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
   covers is checked yet. This check is emulator-tested, not run on a cartridge.
 - Game Boy Pokémon get their own legitimacy check; when it cannot tell, `A` offers a short list of where they might
   be from. This check is emulator-tested, not run on a cartridge.
-- History shows the current branch only.
+- History lists the current branch; a branch you left is opened from its fork row. To reach that branch's own side branches, jump onto it first.
 - Without a ROM the art-free screens are text and chips; that is by design.
 
 See **[CHANGELOG.md](CHANGELOG.md)** for what landed when, and **[ROADMAP.md](ROADMAP.md)** for
