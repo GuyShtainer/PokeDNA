@@ -558,6 +558,10 @@ static void t3(void) {
   CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits an XD Pokemon"), "XD base '%s'", o.r.origin_text);
   CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD, &o.r), "Fits an XD Pokemon."), "XD pick");
   CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM, &o.r), "Fits XD, not Colosseum."), "XD under Colosseum");
+  s = ok; s.iv[0] ^= 1;                    /* the fields fit, the RNG does not */
+  run(&s, &o);
+  CHECK(has_row(&o.r, "GameCube RNG does not fit") && !strcmp(pk2_gift_pick_line(&o.m, OP_XD, &o.r), "Fits an XD Pokemon, but not its RNG."),
+        "XD pick with a refused RNG: '%s'", pk2_gift_pick_line(&o.m, OP_XD, &o.r));
   s = ok; s.met_level++;
   t3_bad(&s, OP_XD, "Not on the XD list.", "gc level");
   s = ok; s.met_loc = 1;
@@ -578,6 +582,10 @@ static void t3(void) {
   CHECK(is_legal(&o) && !strcmp(o.r.origin_text, "Fits a Colosseum Pokemon"), "Colosseum base '%s'", o.r.origin_text);
   CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM, &o.r), "Fits a Colosseum Pokemon."), "Colosseum pick");
   CHECK(!strcmp(pk2_gift_pick_line(&o.m, OP_XD, &o.r), "Fits Colosseum, not XD."), "Colosseum under XD");
+  s = ok; s.iv[0] ^= 1;                    /* the fields fit, the RNG does not */
+  run(&s, &o);
+  CHECK(has_row(&o.r, "GameCube RNG does not fit") && !strcmp(pk2_gift_pick_line(&o.m, OP_COLOSSEUM, &o.r), "Fits a Colosseum Pokemon, not its RNG."),
+        "Colosseum pick with a refused RNG: '%s'", pk2_gift_pick_line(&o.m, OP_COLOSSEUM, &o.r));
   s = ok; s.ribbons |= 0x80000000u;
   t3_bad(&s, OP_COLOSSEUM, "Not on the Colosseum list.", "Colosseum species with the event bit");
   s = ok; s.met_loc = k_gift_miror[0];

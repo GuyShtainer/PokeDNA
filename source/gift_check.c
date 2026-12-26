@@ -513,7 +513,8 @@ static const char* field_line(uint16_t miss, bool disc) {
 /* Did the report's own search refuse the listed row? (The words are say_rng's.) */
 static bool rng_refused(const Pk2Report* R) {
   for (int i = 0; R && i < R->n; i++)
-    if (!strcmp(R->row[i].text, "Event RNG does not fit")) return true;
+    if (!strcmp(R->row[i].text, "Event RNG does not fit") ||
+        !strcmp(R->row[i].text, "GameCube RNG does not fit")) return true;
   return false;
 }
 
@@ -537,12 +538,15 @@ static const char* event_pick_line(const PkMon* m, bool disc, const Pk2Report* R
   return (m->ribbons >> 31) ? "Event mark found. Not on the list." : "No event mark found. Not on the list.";
 }
 
-static const char* gc_pick_line(const PkMon* m, bool xd) {
+static const char* gc_pick_line(const PkMon* m, bool xd, const Pk2Report* R) {
   Walk at = { m->species, 0, 0 };
   Cand c;
   bool other = false;
   while (m->metGame == 15u && next_fit(m, true, &at, &c)) {
-    if (((c.flags & GK_XD) != 0) == xd) return xd ? "Fits an XD Pokemon." : "Fits a Colosseum Pokemon.";
+    if (((c.flags & GK_XD) != 0) == xd) {
+      if (rng_refused(R)) return xd ? "Fits an XD Pokemon, but not its RNG." : "Fits a Colosseum Pokemon, not its RNG.";
+      return xd ? "Fits an XD Pokemon." : "Fits a Colosseum Pokemon.";
+    }
     other = true;
   }
   if (other) return xd ? "Fits Colosseum, not XD." : "Fits XD, not Colosseum.";
@@ -552,8 +556,8 @@ static const char* gc_pick_line(const PkMon* m, bool xd) {
 const char* pk2_gift_pick_line(const PkMon* m, uint8_t pick, const Pk2Report* R) {
   if (!m || m->isEgg) return 0;
   switch (pick) {
-    case OP_COLOSSEUM:      return gc_pick_line(m, false);
-    case OP_XD:             return gc_pick_line(m, true);
+    case OP_COLOSSEUM:      return gc_pick_line(m, false, R);
+    case OP_XD:             return gc_pick_line(m, true, R);
     case OP_OFFICIAL_EVENT: return event_pick_line(m, false, R);
     case OP_BONUS_DISC:     return event_pick_line(m, true, R);
     case OP_BOX_EGG:        return m->metLevel == 0 ? "Hatched, so it can fit. Eggs are not listed." : 0;
