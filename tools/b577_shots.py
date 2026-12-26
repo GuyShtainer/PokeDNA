@@ -8,8 +8,8 @@ and Emerald.gba, as EmeraldB577.gba. States come from tools/pdna_states_seed.py 
 
     PDNA_STATES_DIR=<main>/states python3 tools/b577_shots.py IMGDIR OUTDIR SHEET.png
 
-Every frame's text is checked with tools/gb_claims.py. The open time is the number of frames from the A on the
-Legality row until the "RNG CHECK" panel is gone, per Pokemon (limit 30).
+Every frame's text is checked with tools/gb_claims.py. The open time is the number of frames from the A press on the
+Legality row until the screen reaches its final picture (goal: at most 30 frames more than an ordinary wild Pokemon).
 """
 from __future__ import annotations
 
@@ -36,7 +36,8 @@ FRAMES = (
      ("LEGAL", "Fits an XD Pokemon", "GameCube RNG fits, seed", "Not checked: trainer's other Pokemon")),
     ("b577-umbreon-unchecked", "Method not checked: CANNOT TELL",
      ("CANNOT TELL", "Fits a Colosseum Pokemon", "This Pokemon's RNG is not checked")),
-    ("b577-tanabata-pick", "Pick: Official event", ("You say: Official event", "Fits an event on the list.")),
+    ("b577-tanabata-pick", "Pick: Official event",
+     ("You say: Official event", "Fits a listed event, but not its RNG.")),
 )
 
 
@@ -44,26 +45,45 @@ def seen(frame, text: str) -> bool:
     return bool(gb_claims.find(frame, text))
 
 
+# (box 1 slot, what): the LEGAL event, the slowest refusal (a Negai Jirachi no row's RNG fits, both rows searched) and a
+# wild Pokemon of the save the test records were written into (the comparison).
+TIMED = ((0, "listed event, LEGAL"), (4, "Negai Jirachi, fits neither row"), (7, "ordinary wild Pokemon"))
+STILL = 60  # frames without a change (and no search panel) that end a measurement
+
+
 def open_time(core_mod, image_mod, img: Path, out: Path, slot: int) -> "tuple[int, int]":
-    """(frames from A until the RNG panel is gone, frames the panel was on screen); (-1, 0) if it never left."""
+    """(frames from the A press until the screen is its final one, frames the RNG panel was on screen); (-1, up) if it
+    never settled. The text search runs on the panel's region only, once per different picture: on every whole frame
+    it takes about 0.1 s, which made a long RNG search look like a hang."""
     s = gb_shots.Session(core_mod, image_mod, img, out, f"t{slot}_")
     s.run(300)
     s.tap("A", settle=300)
     s.run(200)
-    if slot:
-        s.press_n("RIGHT", slot, seed.SET)
+    s.press_n("DOWN", slot // 6, seed.SET)
+    s.press_n("RIGHT", slot % 6, seed.SET)
     s.tap("A", settle=seed.BIG)
     s.run(100)
     s.press_n("DOWN", 2, seed.SET)
-    s.tap("A", settle=0)
-    up = 0
-    for n in range(1, 900):
+    s.core.set_keys(raw=gb_shots.KEY["A"])
+    panel: "dict[bytes, bool]" = {}
+    up, last, same_since = 0, None, 0
+    for n in range(1, 3600):
+        if n == gb_shots.HOLD + 1:
+            s.core.set_keys(raw=0)
         s.run(1)
         f = s.screen.to_pil().convert("RGB")
-        if seen(f, "RNG CHECK"):
+        crop = f.crop((40, 62, 200, 100))
+        key = crop.tobytes()
+        if key not in panel:
+            panel[key] = seen(crop, "RNG CHECK")
+        whole = f.tobytes()
+        if whole != last:
+            last, same_since = whole, n
+        if panel[key]:
             up += 1
-        elif up:
-            return n, up
+        elif n - same_since >= STILL:
+            f.save(out / f"open_slot{slot}.png")
+            return same_since, up
     return -1, up
 
 
@@ -87,11 +107,16 @@ def main() -> int:
         missing = [t for t in texts if not seen(frame, t)]
         print(f"{name}: {'ok' if not missing else 'MISSING ' + repr(missing)}")
         bad += missing
-    for slot, (name, _c, _t) in enumerate(FRAMES[:4]):
-        gone, up = open_time(core_mod, image_mod, img_dir / IMAGE, out, slot)
-        print(f"open slot {slot} ({name}): panel gone {gone} frames after A, on screen {up} frames")
-        if not 0 <= gone <= OPEN_LIMIT:
-            print(f"  over the {OPEN_LIMIT}-frame limit (reported, not tuned)")
+    base = None
+    for slot, what in reversed(TIMED):  # the wild one first: the others are read against it
+        done, up = open_time(core_mod, image_mod, img_dir / IMAGE, out, slot)
+        if base is None:
+            base = done
+        extra = done - base
+        print(f"open slot {slot} ({what}): {done} frames ({done * 1000 / 59.7:.0f} ms) after A, "
+              f"{extra:+d} frames on the wild one, search panel on screen {up} frames")
+        if done < 0 or extra > OPEN_LIMIT:
+            print(f"  over the {OPEN_LIMIT}-frame goal (reported, not tuned)")
     import gb_contact_sheet
     gb_contact_sheet.render_sheet(frames, sheet, scale=3, cols=3)
     print("sheet:", sheet)

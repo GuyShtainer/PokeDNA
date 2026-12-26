@@ -1035,6 +1035,16 @@ static int emit(const char* path) {
     dress(&s, 0);
     emit_one(f, &s, PK2_CANNOT_TELL, "This Pokemon's RNG is not checked", "Colosseum Umbreon");
   }
+  int n = 0; /* slot 4: the slowest open, a Negai Jirachi both rows fit and neither RNG does */
+  while (n < COUNT(k_gift_events) && !(k_gift_events[n].tid == 30719 && GR_METHOD(k_gift_events[n].rule) == GM_XOR)) n++;
+  CHECK(n < COUNT(k_gift_events), "emit: no Negai xor row");
+  if (n < COUNT(k_gift_events)) {
+    fit_event(&k_gift_events[n], 0x5000, 0, &s);
+    dress(&s, 0);
+    s.gender = 0;
+    s.iv[0] ^= 1;
+    emit_one(f, &s, PK2_CANNOT_TELL, "Event RNG does not fit", "Negai Jirachi, one IV bit off");
+  }
   fclose(f);
   printf("emit: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
