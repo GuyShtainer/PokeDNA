@@ -232,7 +232,7 @@ static const GiftEv k_gift_events[] = {
   { 359,    10, 70, GN_10ANIV,      GM_ANTI },
   { 359,  6808, 70, GN_10ANIV,      GM_ANTI },
   { 375,  2005, 30, GN_FESTA,       GM_ANTI | GR_MALE | GR_REFRESH },
-  { 375,  2005, 30, GN_ROCKS,       GM_ANTI | GR_MALE },
+  { 375,  2005, 30, GN_ROCKS,       GM_ANTI | GR_MALE | GR_REFRESH },
   { 377, 50901, 40, GN_HADOU,       GM_ANTI },
   { 378, 50901, 40, GN_HADOU,       GM_ANTI },
   { 379, 50901, 40, GN_HADOU,       GM_ANTI },
