@@ -44,6 +44,8 @@ enum {
 #define GR_FLY        (1u << 11)    /* the row's special move                            */
 #define GR_SURF       (2u << 11)
 #define GR_REFRESH    (3u << 11)
+#define GR_SPITE      (4u << 11)
+#define GR_TIDRANGE   (1u << 10)    /* any trainer id 1-2999 (secret id 0); tid is not used */
 #define GR_SPECIAL(r) (((r) >> 11) & 7u)
 
 /* ---- trainer names, one group per distinct list of names ------------------- */
@@ -51,6 +53,7 @@ enum {
   GN_MYSTRY, GN_WISHMKR, GN_CHANNEL, GN_JP_RUBY, GN_JP_SAPPHIRE, GN_NEGAI, GN_TANABATA, GN_ANA, GN_POKEPARK,
   GN_YOKOHAMA, GN_HADOU, GN_GW, GN_SAPPORO, GN_SUNDAY, GN_FESTA, GN_MITSURIN, GN_EN_RUBY, GN_EN_SAPPHIRE,
   GN_TENTH, GN_AURA, GN_ROCKS, GN_DOEL, GN_SPACEC, GN_10ANIV, GN_PCJP, GN_PCJP_5,
+  GN_PCNY_BC, GN_PCNY_BCD, GN_PCNY_CD,   /* Pokemon Center New York, by the machine letters */
   GN_NONE = 0xFF   /* no name is compared */
 };
 #define GL_JP  (1u << 1)
@@ -103,6 +106,14 @@ static const GiftName k_gift_names[] = {
   { { 0x65,0x8B,0x74,0xFF },                GL_JP, GN_PCJP_5 },
   { { 0x55,0xAE,0x5B,0x56,0xFF },           GL_JP, GN_PCJP_5 },
   { { 0x6C,0x58,0x55,0x56,0xFF },           GL_JP, GN_PCJP_5 },
+  /* Pokemon Center New York: "PCNY" and a machine letter (b, c, d). Letters: PKHeX Distribution3NY.cs. */
+  { { 0xCA,0xBD,0xC8,0xD3,0xD6,0xFF },      GL_EN, GN_PCNY_BC },                /* PCNYb   */
+  { { 0xCA,0xBD,0xC8,0xD3,0xD7,0xFF },      GL_EN, GN_PCNY_BC },                /* PCNYc   */
+  { { 0xCA,0xBD,0xC8,0xD3,0xD6,0xFF },      GL_EN, GN_PCNY_BCD },               /* PCNYb   */
+  { { 0xCA,0xBD,0xC8,0xD3,0xD7,0xFF },      GL_EN, GN_PCNY_BCD },               /* PCNYc   */
+  { { 0xCA,0xBD,0xC8,0xD3,0xD8,0xFF },      GL_EN, GN_PCNY_BCD },               /* PCNYd   */
+  { { 0xCA,0xBD,0xC8,0xD3,0xD7,0xFF },      GL_EN, GN_PCNY_CD },                /* PCNYc   */
+  { { 0xCA,0xBD,0xC8,0xD3,0xD8,0xFF },      GL_EN, GN_PCNY_CD },                /* PCNYd   */
 };
 
 /* Sources, read 2026-12-26: EncountersWC3.cs (fixed rows), Distribution3JPN.cs (PC Japan: trainer ids
@@ -253,6 +264,33 @@ static const GiftEv k_gift_events[] = {
   { 385, 60830, 30, GN_POKEPARK,    GM_ANTI },
   { 386,    10, 70, GN_SPACEC,      GM_ANTI | GR_EVENT },
   { 386, 28606, 70, GN_DOEL,        GM_ANTI | GR_EVENT },
+  /* ---- Pokemon Center New York gifts, their own block (sorted by species within it) ----
+   * From Serebii.net, https://www.serebii.net/events/2003.shtml and https://www.serebii.net/events/2004.shtml,
+   * read 2026-12-26: the species, the level and the special move. From PKHeX (GPL-3.0-or-later),
+   * Distribution3NY.cs and EncounterGift3NY.cs at commit 393742353e7f679f5be8838b30acfd362e05bf98, Modified:
+   * the machine letters, the trainer id range, origin and method. The two sources differ on the id range
+   * (Serebii says 1-1000; PKHeX's 1-2999 is used). They also differ on the id and game of four Baby and Trade
+   * gifts (298, 360, 367, 368), which therefore have no row here. */
+  {  25,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  {  44,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 120,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 292,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 295,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 295,     0, 100, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 306,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 306,     0, 100, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 321,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 321,     0, 100, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 330,     0, 45, GN_PCNY_BCD,     GM_XOR | GR_RS | GR_TIDRANGE },
+  { 332,     0, 45, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 334,     0, 45, GN_PCNY_BCD,     GM_XOR | GR_RS | GR_TIDRANGE },
+  { 336,     0, 30, GN_PCNY_CD,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 342,     0, 50, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 342,     0, 100, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 353,     0, 45, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 355,     0, 45, GN_PCNY_BC,      GM_XOR | GR_RS | GR_TIDRANGE },
+  { 359,     0, 35, GN_PCNY_CD,      GM_XOR | GR_RS | GR_TIDRANGE | GR_SPITE },
+  { 373,     0, 50, GN_PCNY_BCD,     GM_XOR | GR_RS | GR_TIDRANGE },
 };
 
 /* ---- Colosseum and XD ------------------------------------------------------ */

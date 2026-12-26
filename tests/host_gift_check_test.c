@@ -240,7 +240,7 @@ static Gen fit_event(const GiftEv* r, uint32_t seed, int want_thrown, Spec* s) {
   uint8_t method = GR_METHOD(r->rule);
   memset(s, 0, sizeof *s);
   s->species = internal_of(r->species);
-  s->tid = r->tid;
+  s->tid = (r->rule & GR_TIDRANGE) ? (uint16_t)(1u + seed % 2999u) : r->tid;
   s->sid = (r->rule & GR_SIDFREE) ? 0x5A5A : 0;
   text_name(s, "ASH");
   s->lang = method == GM_GC_JP ? 1 : 2;
@@ -931,7 +931,7 @@ static void t2(void) {
     const GiftEv* r = &k_gift_events[i];
     Spec s;
     Gen g = fit_event(r, 0x2000u + (uint32_t)i * 41u, 0, &s);
-    uint16_t special = GR_SPECIAL(r->rule) ? k_special[GR_SPECIAL(r->rule) & 3u] : 0;
+    uint16_t special = GR_SPECIAL(r->rule) ? k_special[GR_SPECIAL(r->rule)] : 0;
     if (pk_national_no(s.species) == 375 || pk_national_no(s.species) == 376) s.ribbons |= RIBBON_NATIONAL;
     dress(&s, special);
     t2_line(&s, g.checked, special, "event", i);
@@ -985,6 +985,124 @@ static void t7(void) {
   fit_gc(gc_row(216, GC_XD_SHADOW_BALL), 22, 0, &s);
   dress(&s, 0);
   t7_one(&s, true, "XD shadow");
+}
+
+/* ---- T10: Pokemon Center New York, the 20 rows and the rule row --------------------------- */
+#define PCNY_TEXT "PCNY id and name. Species not checked"
+
+/* No New York row and no rule row may name this Pokemon. */
+static void t10_none(const Spec* s, const char* what) {
+  Mon o;
+  whole(s, PK2_RUN_PIDIV, &o);
+  CHECK(strcmp(o.r.origin_text, PCNY_TEXT) && strncmp(o.r.origin_text, "Fits event", 10) &&
+            o.r.origin != PK2_ORG_GIFT_FIT && o.r.grade != PK2_LEGAL,
+        "T10 %s: origin %d grade %d '%s'", what, o.r.origin, o.r.grade, o.r.origin_text);
+}
+
+/* The rule row: named, CANNOT TELL, only information, never a fit. */
+static void t10_rule(const Spec* s, const char* what) {
+  for (int pidiv = 0; pidiv < 2; pidiv++) {
+    Mon o;
+    whole(s, pidiv ? PK2_RUN_PIDIV : 0, &o);
+    CHECK(!strcmp(o.r.origin_text, PCNY_TEXT) && o.r.origin == PK2_ORG_EVENT && o.r.grade == PK2_CANNOT_TELL,
+          "T10 rule %s: origin %d grade %d '%s'", what, o.r.origin, o.r.grade, o.r.origin_text);
+    CHECK(!has_row(&o.r, "Fits the list. This is not proof."), "T10 rule %s: a fit row", what);
+  }
+}
+
+static void t10(void) {
+  static const char* const k_code[3] = { "PCNYb", "PCNYc", "PCNYd" };
+  for (int i = 0; i < COUNT(k_gift_names); i++) {
+    const GiftName* n = &k_gift_names[i];
+    if (n->group < GN_PCNY_BC || n->group > GN_PCNY_CD) continue;
+    bool same = false;
+    for (int k = 0; k < 3; k++) {
+      Spec t;
+      memset(&t, 0, sizeof t);
+      text_name(&t, k_code[k]);
+      same |= !memcmp(t.name, n->code, 5) && n->code[5] == 0xFF;
+    }
+    CHECK(same && n->lang == GL_EN, "T10 name entry %d is not PCNYb/c/d in English", i);
+  }
+
+  int rows = 0;
+  for (int i = 0; i < COUNT(k_gift_events); i++) {
+    const GiftEv* r = &k_gift_events[i];
+    if (!(r->rule & GR_TIDRANGE)) continue;
+    rows++;
+    CHECK(r->group >= GN_PCNY_BC && r->group <= GN_PCNY_CD && GR_METHOD(r->rule) == GM_XOR, "T10 row %d", i);
+    static const uint16_t k_in[2] = { 1, 2999 }, k_out[3] = { 0, 3000, 65535 };
+    Spec s;
+    for (int e = 0; e < 2; e++) {
+      GiftEv at = *r;
+      at.tid = k_in[e];
+      at.rule = (uint16_t)(at.rule & ~GR_TIDRANGE);                  /* the generator takes the id as it is */
+      fit_event(&at, 0x4000u + (uint32_t)i, 0, &s);
+      dress(&s, k_special[GR_SPECIAL(r->rule)]);
+      Mon o;
+      whole(&s, PK2_RUN_PIDIV, &o);
+      CHECK(is_legal(&o), "T10 row %d sp %u id %u: grade %d '%s'", i, r->species, k_in[e], o.r.grade, o.r.origin_text);
+    }
+    for (int e = 0; e < 3; e++) {
+      GiftEv at = *r;
+      at.tid = k_out[e];
+      at.rule = (uint16_t)(at.rule & ~GR_TIDRANGE);
+      fit_event(&at, 0x4100u + (uint32_t)i, 0, &s);
+      dress(&s, 0);
+      t10_none(&s, "id outside 1-2999");
+    }
+    fit_event(r, 0x4200u + (uint32_t)i, 0, &s);
+    dress(&s, 0);
+    s.pid = ((0x1234u ^ s.tid) << 16) | 0x1234u;                     /* shiny: the method never makes one */
+    s.ability = pk_species_ability(s.species, 1) ? (uint8_t)(s.pid & 1) : 0;
+    Mon o;
+    whole(&s, PK2_RUN_PIDIV, &o);
+    CHECK(o.r.grade == PK2_CANNOT_TELL && has_row(&o.r, "Event RNG does not fit"), "T10 shiny %d: grade %d", i,
+          o.r.grade);
+  }
+  CHECK(rows == 20, "T10: %d New York rows", rows);
+
+  Spec base;                                                          /* Eevee has no New York row */
+  int p = 0;
+  while (p < COUNT(k_gift_events) && !(k_gift_events[p].species == 25 && (k_gift_events[p].rule & GR_TIDRANGE))) p++;
+  CHECK(p < COUNT(k_gift_events), "T10: no Pikachu row");
+  if (p == COUNT(k_gift_events)) return;
+  fit_event(&k_gift_events[p], 0x4300u, 0, &base);
+  base.species = internal_of(133);
+  base.level = base.met_level = 20;
+  base.ability = 0;
+  dress(&base, 0);
+  t10_rule(&base, "an unlisted species");
+  Spec s = base;
+  s.tid = 3000; t10_none(&s, "rule, id 3000");
+  s = base; s.tid = 0; t10_none(&s, "rule, id 0");
+  s = base; s.sid = 1; t10_none(&s, "rule, secret id");
+  s = base; s.lang = 3; t10_none(&s, "rule, French");
+  s = base; s.met_game = 3; t10_none(&s, "rule, Emerald");
+  s = base; text_name(&s, "PCNYa"); t10_none(&s, "rule, PCNYa");
+  s = base; text_name(&s, "PCNY"); t10_none(&s, "rule, no letter");
+  s = base; s.met_loc = 16; t10_none(&s, "rule, not met as an event");
+
+  static const struct { uint16_t nat; uint8_t level; } k_four[4] = { { 298, 5 }, { 360, 5 }, { 367, 20 }, { 368, 20 } };
+  for (int i = 0; i < 4; i++) {
+    s = base;
+    s.species = internal_of(k_four[i].nat);
+    s.level = s.met_level = k_four[i].level;
+    text_name(&s, "PCNYd");
+    memset(s.moves, 0, sizeof s.moves);
+    dress(&s, 0);
+    t10_rule(&s, "one of the four with no row");
+  }
+
+  s = base;                                                           /* a listed species that misses its row */
+  s.species = internal_of(25);
+  s.level = s.met_level = 20;
+  memset(s.moves, 0, sizeof s.moves);
+  dress(&s, 0);
+  t10_none(&s, "Pikachu at the wrong level");
+  s.species = internal_of(26);                                        /* Raichu: its line has a row */
+  dress(&s, 0);
+  t10_none(&s, "Raichu at the wrong level");
 }
 
 /* ---- --emit FILE: the four 80-byte box records of the emulator check (tools/b577_save.py) ------
@@ -1058,6 +1176,7 @@ int main(int argc, char** argv) {
   t4();
   t2();
   t7();
+  t10();
   printf("host_gift_check_test: %d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }

@@ -177,12 +177,21 @@ static uint16_t name_misses(const PkMon* m, const GiftEv* r) {
   return (uint16_t)(F_NAME | (group_lang ? 0u : F_LANG));
 }
 
+/* A Pokemon Center New York id: secret id 0 and a trainer id of 1-2999 (PKHeX's range). */
+static bool pcny_id(uint32_t ot_id) {
+  return ot_id >= 1u && ot_id < 3000u;
+}
+
 static inline __attribute__((always_inline)) uint16_t event_misses(const PkMon* m, const GiftEv* r) {
   uint16_t tid = (uint16_t)m->otId, sid = (uint16_t)(m->otId >> 16), miss = name_misses(m, r);
   uint8_t gender = GR_GENDER(r->rule), origin = GR_ORIGIN(r->rule);
   bool game_ok = origin == 0u ? m->metGame == 2u : origin == 1u ? m->metGame == 1u
                  : (m->metGame == 1u || m->metGame == 2u);
-  if (tid != r->tid || (!(r->rule & GR_SIDFREE) && sid != 0u)) miss |= F_ID;
+  if (r->rule & GR_TIDRANGE) {
+    if (!pcny_id(m->otId)) miss |= F_ID;
+  } else if (tid != r->tid || (!(r->rule & GR_SIDFREE) && sid != 0u)) {
+    miss |= F_ID;
+  }
   if (m->metLevel != r->level) miss |= F_LEVEL;
   if (!game_ok) miss |= F_GAME;
   if (((m->ribbons >> 31) != 0u) != ((r->rule & GR_EVENT) != 0u)) miss |= F_EVENT;
@@ -246,7 +255,7 @@ typedef struct {
   Verdict now, best;
 } Job;
 
-static const uint16_t k_special[4] = { 0, 19 /* Fly */, 57 /* Surf */, 287 /* Refresh */ };
+static const uint16_t k_special[5] = { 0, 19 /* Fly */, 57 /* Surf */, 287 /* Refresh */, 180 /* Spite */ };
 
 static bool gc_listed(uint16_t national, bool xd, uint16_t move) {
   uint16_t key = (uint16_t)(national | (xd ? GX : 0u));
@@ -263,7 +272,7 @@ static inline __attribute__((always_inline)) bool move_explained(const PkMon* m,
     if (need >= 0 && need <= (int)f->level) return true;
   }
   if (c->gc) return pk2_xd_tutor(m->species, mv) || gc_listed(c->national, (c->flags & GK_XD) != 0, mv);
-  return GR_SPECIAL(c->rule) && mv == k_special[GR_SPECIAL(c->rule) & 3u];
+  return GR_SPECIAL(c->rule) && mv == k_special[GR_SPECIAL(c->rule)];
 }
 
 /* L5: the first move nothing explains (0 = none). */
@@ -435,6 +444,23 @@ SMALL_FRAME static bool __attribute__((noinline)) report(const Job* j, uint8_t f
   return true;
 }
 
+/* The New York rule row: a gift trainer's id and name on a species the list has no New York row for. It
+ * names the fit and no more; the species is not checked, so the origin stays EVENT (never PK2_ORG_GIFT_FIT). */
+static void __attribute__((noinline)) pcny_rule(const PkMon* m, Pk2Report* R) {
+  if (!m->raw || !pcny_id(m->otId) || m->language != 2u || (m->metGame != 1u && m->metGame != 2u)) return;
+  bool named = false;
+  for (int i = 0; i < COUNT(k_gift_names); i++)
+    if (k_gift_names[i].group == GN_PCNY_BCD && name_is(m->raw + 0x14, k_gift_names[i].code)) named = true;
+  if (!named) return;
+  uint16_t sp = m->species;
+  for (int step = 0; step < LINE_MAX && sp; step++, sp = pk2_preevo(sp)) {
+    uint16_t nat = pk_national_no(sp);
+    for (int i = 0; i < COUNT(k_gift_events); i++)
+      if (k_gift_events[i].species == nat && (k_gift_events[i].rule & GR_TIDRANGE)) return;
+  }
+  pk2_set_origin(R, PK2_ORG_EVENT, "PCNY id and name. Species not checked");
+}
+
 /* Kept small: the move check is inlined here, so hook + move lookup is no deeper than it must be. */
 SMALL_FRAME bool pk2_hook_gift(const PkMon* m, const Pk2Facts* f, uint8_t flags, Pk2Report* R) {
   if (f->is_egg || (!f->is_gc && m->metLocation != MET_EVENT)) return false;
@@ -450,7 +476,11 @@ SMALL_FRAME bool pk2_hook_gift(const PkMon* m, const Pk2Facts* f, uint8_t flags,
     if (!unread && rng_fits(&j)) unexplained(&j, first_unexplained(&j));    /* L4-L8 after the search */
     if (j.now.rank > j.best.rank) j.best = j.now;
   }
-  return any && report(&j, flags, R);
+  if (!any) {                                  /* only after every listed row failed on its fields */
+    pcny_rule(m, R);
+    return false;
+  }
+  return report(&j, flags, R);
 }
 
 /* ---- the pick lines -------------------------------------------------------- */
