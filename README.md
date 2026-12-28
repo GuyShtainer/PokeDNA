@@ -19,7 +19,14 @@ dumps on the SD card, the same way the map viewer has always worked. Without a R
 save, PokeDNA still opens and edits everything, drawn with its own stand-ins. See *Credits &
 legality*.
 
-## What is new in v3.4.2
+## What is new in v3.4.3
+
+- **Renaming a box keeps the letters you did not change.** Before, "…" and accented letters in a Gen 3 box name were replaced in the
+  save by what the screen showed, such as "?". Box names also show "…" as a dot now.
+- **Frontier streaks:** the "A challenge is in progress!" warning no longer stays on screen behind the edit box.
+- **Merging a Game Boy ROM on a computer** works without a C compiler, with no extra option.
+
+And from v3.4.2:
 
 - **The legitimacy check knows many event Pokémon and those from Colosseum and XD.** One that fits the list in everything PokeDNA
   checks, and whose RNG it can read, reads LEGAL; the rest read CANNOT TELL unless another check finds a
@@ -47,8 +54,8 @@ None of it has run on a real cartridge yet; see *Status*. The full list is in [C
 
 ## Status
 
-**v3.4.2 — event and Colosseum/XD Pokémon in the legitimacy check, jumping back in History, and undo repairs, still not
-signed off on a real cartridge.** Three separate lists, so nothing is claimed twice:
+**v3.4.3 — repairs to box names, the Frontier edit box and the computer merge tool, still not signed off on a real
+cartridge.** Three separate lists, so nothing is claimed twice:
 
 **Tested on real hardware (EZ-Flash Omega DE, by hand)**
 - v2.0.0 was validated screen by screen: PC boxes and party, the editor, the verified-write
@@ -59,7 +66,7 @@ signed off on a real cartridge.** Three separate lists, so nothing is claimed tw
   that came back byte-identical. Those sessions found bugs that were fixed afterwards; the fixes
   have not been back on a cartridge.
 - No cartridge session has happened since v3.0.0, so nothing new in v3.1.0, v3.1.1, v3.2.0, v3.3.0,
-  v3.4.0, v3.4.1 or v3.4.2 has run on a cart.
+  v3.4.0, v3.4.1, v3.4.2 or v3.4.3 has run on a cart.
 
 **Emulator-tested (not hardware)**
 - mGBA scripted screenshot chains over real saves, with a virtual SD card that is power-cut at
@@ -89,6 +96,8 @@ signed off on a real cartridge.** Three separate lists, so nothing is claimed tw
 - Also what is new in v3.4.2: the event and Colosseum/XD words of the legitimacy check, and the jump onto another branch in
   History, there and back, with a save and a power-off between. The two repairs for a full history, and the
   selection that stays put when a fifth branch list opens, were tested on the computer only.
+- Also what is new in v3.4.3: the box name on screen, a rename saved to the virtual SD card and its bytes read back, and the
+  Frontier edit box. Merging without a C compiler was tested on a computer.
 
 **Not tested yet (never run on a cartridge, and the emulator cannot show it)**
 - the new two-copy way of saving, which writes into your `.sav` in place, and its repair after a real power cut;
@@ -370,13 +379,13 @@ PokeDNA runs as the plain download. After a PokeDNA update, make a new fast copy
 One Game Boy ROM fits beside the Gen 3 game. Do the Game Boy step first; the other order is refused:
 
 ```
-python3 tools/fuse_gb.py PokeDNA.gba "Red.gb" -o gb.gba --for-rom --no-loc
+python3 tools/fuse_gb.py PokeDNA.gba "Red.gb" -o gb.gba --for-rom
 python3 tools/fuse_rom.py gb.gba "your game.gba"
 ```
 
 Keep the Game Boy file name to 31 characters or fewer, and name Red, Blue and Yellow files `.gb`.
-`--no-loc` makes it work without a C compiler. If you have one (`cc`), leave it out and the first open is faster.
-The EZ-Flash Omega loads at most 20 MiB, so a second Game Boy ROM does not fit, and `fuse_gb.py` refuses it. With v3.4.2,
+It works without a C compiler. If you have one (`cc`), the tool uses it and the first open is faster.
+The EZ-Flash Omega loads at most 20 MiB, so a second Game Boy ROM does not fit, and `fuse_gb.py` refuses it. With v3.4.3,
 Emerald and Red make a file of about 19.1 MB, Emerald and Crystal about 20.2 MB. Any game that is not in the file is
 read from the SD card as before.
 
@@ -474,7 +483,7 @@ keep the toolkit layout (`<toolkit>/roms` beside `<toolkit>/projects/<this repo>
 ## Known limitations
 
 - Writing is EZ-Flash Omega DE only; the EverDrive GBA X5 is read-only by design.
-- The lists under *Status*: v3.4.2 has not been signed off on a cartridge.
+- The lists under *Status*: v3.4.3 has not been signed off on a cartridge.
 - The legality screen gives one of four words: LEGAL, CANNOT TELL, QUESTIONABLE or ILLEGAL. It checks the
   encounter, level, moves, evolution, stats and (for Gen 3) the random-number pattern, and says CANNOT TELL
   where the games do not record enough, for example Game Boy imports and gifts it does not know. PokeDNA compares
