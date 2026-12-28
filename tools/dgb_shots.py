@@ -71,6 +71,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import functools
+import hashlib
 import json
 import os
 import re
@@ -244,6 +245,11 @@ GB196_GB_PAGE_SETTLE = 180
 # a committed reference PNG, on a screen band chosen to hold no save-specific
 # text (no trainer name/ID/box name) so ONE reference serves every game/save.
 GB_ORACLE_REFS = ROOT / "tools" / "gb_oracle" / "refs"
+# A screen whose band shows the game's own art is known by the SHA-256 of the crop's RGB
+# bytes, never by a committed picture (B582).
+GB_ORACLE_HASHES = {
+    "gen1_trainer_card": "d315e9e4f1b4016472de3bde6ccf5c84cf3c5933935ed9ee3ffa748750e74c2a",
+}
 
 
 def _crop_for(name: str) -> tuple[int, int, int, int]:
@@ -285,14 +291,16 @@ def _current_crop(s: gb_shots.Session, name: str):
 
 def screen_is(s: gb_shots.Session, name: str) -> bool:
     """Non-raising check: does s's CURRENT frame match the fixed-crop reference
-    tools/gb_oracle/refs/<name>.png exactly (pixel-for-pixel)? Used by
+    tools/gb_oracle/refs/<name>.png (or its GB_ORACLE_HASHES entry) exactly? Used by
     boot_to_gb_session() to detect whether the boot picker is showing at all --
     BACKLOG #118 step 0's finding is that it isn't, on a single-fused-GB-save
     image with no Emerald.sav (gb_delta_pick_save's own `if (n == 1) return 0;`,
     pdna_main.c:8567)."""
     from PIL import Image, ImageChops
-    ref = Image.open(GB_ORACLE_REFS / f"{name}.png").convert("RGB")
     cur = _current_crop(s, name)
+    if name in GB_ORACLE_HASHES:
+        return hashlib.sha256(cur.tobytes()).hexdigest() == GB_ORACLE_HASHES[name]
+    ref = Image.open(GB_ORACLE_REFS / f"{name}.png").convert("RGB")
     return ImageChops.difference(ref, cur).getbbox() is None
 
 
@@ -308,7 +316,7 @@ def assert_screen(s: gb_shots.Session, name: str) -> None:
     _current_crop(s, name).save(crop_path)
     raise AssertionError(
         f"assert_screen: expected screen '{name}' but the current frame's "
-        f"{_crop_for(name)} crop does not match tools/gb_oracle/refs/{name}.png "
+        f"{_crop_for(name)} crop does not match its reference in tools/gb_oracle/refs or GB_ORACLE_HASHES "
         f"-- see {full_path} and {crop_path}")
 
 

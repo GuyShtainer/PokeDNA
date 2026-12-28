@@ -117,6 +117,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -205,8 +206,15 @@ def gb_id_hash(rom_bytes: bytes) -> int:
     return fnv1a32(rom_bytes[0x100:0x150])
 
 
-def build_gbloc_driver(bin_path: Path) -> None:
-    cmd = ["cc", "-std=c11", "-Wall", "-Wextra", "-I", str(ROOT / "source"),
+def build_gbloc_driver(bin_path: Path) -> bool:
+    """Compiles tools/gbloc_driver.c to `bin_path`. False when this computer has no C
+    compiler: the LOC records only save the app a scan, so the fuse goes on without them.
+    A compiler that is there but fails is still an error."""
+    compiler = shutil.which("cc")
+    # `--version` too: a Mac without Xcode's tools has a `cc` that only says to install them.
+    if compiler is None or subprocess.run([compiler, "--version"], capture_output=True).returncode != 0:
+        return False
+    cmd = [compiler, "-std=c11", "-Wall", "-Wextra", "-I", str(ROOT / "source"),
            str(ROOT / "tools" / "gbloc_driver.c"),
            str(ROOT / "source" / "rom_gbsprite.c"),
            str(ROOT / "source" / "rom_gbicon.c"),
@@ -217,6 +225,7 @@ def build_gbloc_driver(bin_path: Path) -> None:
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise FuseError(f"failed to build tools/gbloc_driver.c:\n{r.stdout}\n{r.stderr}")
+    return True
 
 
 def gbloc_payloads(driver_bin: Path, rom_path: str) -> list[bytes]:
@@ -542,7 +551,11 @@ def fuse(pokedna_path: str, payload_paths: list[str], out_path: str, force: bool
             if driver_bin is None:
                 driver_tmpdir = tempfile.TemporaryDirectory()
                 driver_bin = Path(driver_tmpdir.name) / "gbloc_driver"
-                build_gbloc_driver(driver_bin)
+                if not build_gbloc_driver(driver_bin):
+                    print("  ! no C compiler (cc) found: fusing without the LOC records, as --no-loc "
+                          "does.\n    Everything works; PokeDNA finds the Game Boy graphics itself.")
+                    skip_loc = True
+                    continue
             for chunk in gbloc_payloads(driver_bin, p):
                 kind = chunk[8]
                 gen = chunk[9]

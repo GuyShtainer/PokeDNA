@@ -371,6 +371,7 @@ void pdna_frontier(uint8_t* sb1, uint8_t* sb2, PkGame game) {
   int nrows = build_rows(rows);
   int sel = 1, top = 0;                     /* start on the first lane, not the header */
   bool dirty = false, warned_busy = false;
+  bool resume_a = false;                    /* A was confirmed: repaint the list, then act on it */
   int pv_top = -1, pv_sel = -1; bool pv_valid = false; uint32_t pv_gen = 0;
   rmbl_fire(RCUE_ROOM);
 
@@ -403,7 +404,8 @@ void pdna_frontier(uint8_t* sb1, uint8_t* sb2, PkGame game) {
       if (dirtyrow & (1u << i)) frs_row_paint(sb2, rows, top + i, i, top + i == sel);
     pv_top = top; pv_sel = sel; pv_valid = true; pv_gen = ui_clear_gen();
 
-    u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B);
+    u16 k = resume_a ? KEY_A : s_wait(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B);
+    resume_a = false;
     if (k & KEY_B) break;
     if (k & KEY_UP)    sel = sel ? sel - 1 : nrows - 1;
     if (k & KEY_DOWN)  sel = (sel + 1) % nrows;
@@ -418,9 +420,11 @@ void pdna_frontier(uint8_t* sb1, uint8_t* sb2, PkGame game) {
     /* Editing mid-challenge collides with the resume flow, which also owns the
      * party stashed for the run. Warn once per visit, then let the user decide. */
     if (g3f_challenge_active(sb2) && !warned_busy) {
-      if (!app_confirm("A challenge is in progress!", "Editing now can break it."))
-        continue;
-      warned_busy = true;
+      /* app_confirm() ui_clear()s, so going round the loop repaints the list in full:
+       * lane_menu's panel is smaller than the warning and would leave it showing (B582). */
+      if (app_confirm("A challenge is in progress!", "Editing now can break it."))
+        warned_busy = resume_a = true;
+      continue;
     }
 
     char nm[28];

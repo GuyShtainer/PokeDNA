@@ -35,9 +35,9 @@ def load(name: str):
     return mod
 
 
-def run(script: str, *args: str) -> subprocess.CompletedProcess:
+def run(script: str, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-I", str(TOOLS / script), *map(str, args)],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=env)
 
 
 def make_base(size: int) -> bytes:
@@ -143,6 +143,20 @@ def main() -> int:
         except fuse_gb.FuseError:
             refused = True
         check(refused, "for-rom cap: one byte more is refused")
+
+        # 3b. no C compiler, none of either kind: the fuse goes on without LOC records (B582)
+        empty = tmp / "empty-path"
+        empty.mkdir()
+        stub = tmp / "stub-path"
+        stub.mkdir()
+        (stub / "cc").write_text("#!/bin/sh\necho 'no developer tools were found' >&2\nexit 1\n")
+        (stub / "cc").chmod(0o755)
+        for label, path in (("no cc", empty), ("a Mac's placeholder cc", stub)):
+            out = tmp / f"{path.name}.gba"
+            r = run("fuse_gb.py", base, gb, "-o", out, "--for-rom", env={"PATH": str(path)})
+            check(r.returncode == 0, f"{label}: fuse ok (rc {r.returncode}: {r.stderr[-200:]})")
+            check("no C compiler" in r.stdout, f"{label}: says so")
+            check(out.exists() and out.read_bytes() == g1.read_bytes(), f"{label}: same bytes as --no-loc")
 
         # 4. release_guard
         check(guard.scan_path(str(g1)) != [], "release_guard refuses a GB-fused binary")

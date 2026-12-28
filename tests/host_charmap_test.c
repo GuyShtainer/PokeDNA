@@ -18,6 +18,7 @@
 #include <string.h>
 #include "gen3_save.h"     /* gen3_decode_char */
 #include "gen3_edit.h"     /* gen3_encode_char */
+#include "gen3_box.h"      /* pk_box_name / pk_set_box_name */
 
 static int fails = 0, checks = 0;
 
@@ -40,6 +41,39 @@ static void expect_byte(const char* what, uint8_t got, uint8_t want) {
   } else {
     printf("  ok   %-46s 0x%02x\n", what, got);
   }
+}
+
+/* B582: a box name shows the game's ellipsis (0xB0) as '.', and a rename keeps the byte of
+ * every letter left as it was shown. Box 1 (index) proves the neighbours stay untouched. */
+static void box_name_checks(void) {
+  static uint8_t pc[35712];                             /* the size gen3_box.c assembles */
+  uint8_t raw[9], before0[9], before2[9];
+  static const uint8_t OLD[9] = { 0xBB, 0xB0, 0x1B, 0xBC, 0xFF, 0xB0, 0xB0, 0xB0, 0xB0 };  /* A(ellipsis)(e-acute)B, stale tail */
+  char nm[12];
+  printf("\n== box names: the ellipsis, and a rename that keeps untouched letters ==\n");
+  memset(pc, 0xB0, sizeof pc);
+  pk_get_box_name_raw(pc, 0, before0); pk_get_box_name_raw(pc, 2, before2);
+
+  pk_set_box_name_raw(pc, 1, OLD, 9);
+  pk_box_name(pc, 1, nm);
+  expect_byte("shown as \"A.?B\"", (uint8_t)strcmp(nm, "A.?B"), 0);
+
+  pk_set_box_name(pc, 1, nm); pk_get_box_name_raw(pc, 1, raw);
+  expect_byte("same name typed back: letters keep their bytes", (uint8_t)memcmp(raw, OLD, 5), 0);
+  expect_byte("same name typed back: tail is padding", raw[5] & raw[6] & raw[7] & raw[8], 0xFF);
+
+  pk_set_box_name_raw(pc, 1, OLD, 9);
+  pk_set_box_name(pc, 1, "C.?B.."); pk_get_box_name_raw(pc, 1, raw);
+  expect_byte("changed letter is encoded", raw[0], gen3_encode_char('C'));
+  expect_byte("untouched ellipsis kept", raw[1], 0xB0);
+  expect_byte("untouched e-acute kept", raw[2], 0x1B);
+  expect_byte("a new '.' where the old name ended is a real '.'", raw[4], 0xAD);
+  expect_byte("a new '.' over the stale tail is a real '.'", raw[5], 0xAD);
+  expect_byte("terminated", raw[6], 0xFF);
+
+  pk_get_box_name_raw(pc, 0, raw); expect_byte("box before untouched", (uint8_t)memcmp(raw, before0, 9), 0);
+  pk_get_box_name_raw(pc, 2, raw); expect_byte("box after untouched", (uint8_t)memcmp(raw, before2, 9), 0);
+  expect_char("gen3_decode_char(0xB0) itself stays '?' (transfer guard)", gen3_decode_char(0xB0), '?');
 }
 
 int main(void) {
@@ -135,6 +169,8 @@ int main(void) {
   expect_char("decode(0xB3) folds to '\\''", gen3_decode_char(0xB3), '\'');
   expect_char("decode(0xB4) folds to '\\''", gen3_decode_char(0xB4), '\'');
   expect_byte("encode('\\'') targets 0xB4 (not 0xB3)", gen3_encode_char('\''), 0xB4);
+
+  box_name_checks();
 
   printf("\n%d checks, %d FAILED\n", checks, fails);
   return fails ? 1 : 0;

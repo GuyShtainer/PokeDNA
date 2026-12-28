@@ -22,10 +22,15 @@ uint32_t gen3_read_pc_storage(const uint8_t* save, int slot, uint8_t* dst) {
 
 uint8_t pk_current_box(const uint8_t* pc) { return pc[0]; }
 
+/* One box-name byte as the screen shows it. The game's one-glyph ellipsis (0xB0) becomes '.',
+ * the way ui_ascii.c draws it, instead of gen3_decode_char's '?' for a code it lacks (B582).
+ * Kept out of gen3_decode_char: the transfer code reads its '?' as "cannot carry over". */
+static char box_name_char(uint8_t b) { return b == 0xB0u ? '.' : gen3_decode_char(b); }
+
 void pk_box_name(const uint8_t* pc, int box, char out[12]) {
   const uint8_t* src = pc + PC_OFF_NAMES + (uint32_t)box * 9;
   int k = 0;
-  for (; k < 8; k++) { char c = gen3_decode_char(src[k]); if (!c) break; out[k] = c; }
+  for (; k < 8; k++) { char c = box_name_char(src[k]); if (!c) break; out[k] = c; }
   out[k] = 0;
 }
 
@@ -36,7 +41,14 @@ uint8_t gen3_encode_char(char c);   /* from gen3_edit.c (Gen-3 string encoder) *
 void pk_set_box_name(uint8_t* pc, int box, const char* s) {
   uint8_t* dst = pc + PC_OFF_NAMES + (uint32_t)box * 9;
   int i = 0;
-  for (; i < 8 && s[i]; i++) dst[i] = gen3_encode_char(s[i]);
+  bool in_old = true;                   /* still before the old name's end */
+  for (; i < 8 && s[i]; i++) {
+    char old = in_old ? box_name_char(dst[i]) : 0;
+    if (!old) in_old = false;
+    /* A letter left as it was shown keeps its byte: the ellipsis and accented letters show
+     * as '.' and '?', and typing those back would replace them in the save (B582). */
+    if (old != s[i]) dst[i] = gen3_encode_char(s[i]);
+  }
   for (; i < 9; i++) dst[i] = 0xFF;     /* 0xFF = EOS + pad (box-name field is 9 bytes) */
 }
 
