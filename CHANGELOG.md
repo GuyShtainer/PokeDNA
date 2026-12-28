@@ -2,6 +2,15 @@
 
 All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINOR.PATCH`).
 
+## Unreleased
+
+### Fixed
+- Frontier streaks: the "A challenge is in progress!" warning no longer stays on screen behind the edit box.
+- Box names show the game's "…" as a dot instead of "?". Renaming a box keeps "…" and accented letters you did not
+  change; before, they were replaced in the save by what the screen showed.
+- `tools/fuse_gb.py` works without a C compiler and says so; `--no-loc` is no longer needed for that.
+  All emulator- or computer-tested, not tried on a cartridge.
+
 ## v3.4.2 — Event and Colosseum/XD checks, jumping back in History (2026-12-26)
 
 ### Added
