@@ -115,18 +115,40 @@ your *Backup* setting, and keeps an undo journal, but keep your own copy too.
 
 ## Screenshots
 
-These are frames of the art-free release build, captured in mGBA on real saves. Only text screens
-are shown, so no game art appears here. The screens that draw sprites, icons or screen chrome read
-them from your own ROM at run time, and they are deliberately left out of this page.
+These frames show v3.4.2 in the mGBA emulator. They come from a test build of the same code with a virtual SD card, because
+the emulator has no flashcart. Only text screens are shown, so no game art appears here. The screens that draw sprites, icons
+or screen chrome read them from your own ROM at run time, and they are deliberately left out of this page. The event Pokémon is
+a generated test record, and some of the Frontier streaks were typed in for the picture.
 
 | | | |
 |---|---|---|
-| ![One picker for Gen 3 and Game Boy saves](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/save-picker.png)<br>One picker for Gen 3 and Game Boy saves | ![Gen 3 to Game Boy: what stays behind, and where it is kept](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/transfer-what-wont-travel.png)<br>Gen 3 to Game Boy: what stays behind, and where it is kept | ![The History screen: every step, jump to any point](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/history.png)<br>The History screen: every step, jump to any point |
-| ![CREATE: a legit copy from your ROM, or from scratch](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/create-legit-copy.png)<br>CREATE: a legit copy from your ROM, or from scratch | ![LEGALITY, with the PID/IV RNG check](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/legality-rng.png)<br>LEGALITY, with the PID/IV RNG check | ![Battle Record: export the Frontier battle for rec2mp4](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/battle-record-export.png)<br>Battle Record: export the Frontier battle for rec2mp4 |
-| ![Battle Frontier win streaks, editable](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/frontier-streaks.png)<br>Battle Frontier win streaks, editable | ![Gen 2 clock: offset, clock-error flag, shift](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/gen2-clock.png)<br>Gen 2 clock: offset, clock-error flag, shift | ![Crystal event flags, grouped and named](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/gen2-flags.png)<br>Crystal event flags, grouped and named |
-| ![Gen 3 counters: money, coins, steps, battles](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/counters.png)<br>Gen 3 counters: money, coins, steps, battles | ![Event tickets and what each one unlocks](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/event-tickets.png)<br>Event tickets and what each one unlocks | ![Fly destinations, toggled one by one or all](https://github.com/GuyShtainer/PokeDNA/releases/download/v3.0.0/fly.png)<br>Fly destinations, toggled one by one or all |
+| ![One picker for Gen 3 and Game Boy saves](screenshots/save-picker.png)<br>One picker for Gen 3 and Game Boy saves | ![LEGALITY: an event Pokémon that fits the list](screenshots/legality-event.png)<br>LEGALITY: an event Pokémon that fits the list | ![CREATE in a Game Boy save: a legit copy from your ROM, or from scratch](screenshots/create-legit-copy.png)<br>CREATE in a Game Boy save: a legit copy from your ROM, or from scratch |
+| ![History: every step, and the branches you left](screenshots/history-branches.png)<br>History: every step, and the branches you left | ![Another branch: jump back onto it](screenshots/history-other-branch.png)<br>Another branch: jump back onto it | ![Undo mode: step back and forward, then apply once](screenshots/undo-mode.png)<br>Undo mode: step back and forward, then apply once |
+| ![Gen 3 to Game Boy: what stays behind, and where it is kept](screenshots/transfer-what-wont-travel.png)<br>Gen 3 to Game Boy: what stays behind, and where it is kept | ![Items on the map as a list, with filters](screenshots/map-lists.png)<br>Items on the map as a list, with filters | ![Battle Record: export the Frontier battle for rec2mp4](screenshots/battle-record.png)<br>Battle Record: export the Frontier battle for rec2mp4 |
+| ![Event flags, grouped and named](screenshots/legends-flags.png)<br>Event flags, grouped and named | ![Gen 3 counters: money, coins, steps, battles](screenshots/counters.png)<br>Gen 3 counters: money, coins, steps, battles | ![Battle Frontier win streaks, editable](screenshots/frontier-streaks.png)<br>Battle Frontier win streaks, editable |
+| ![Gen 2 clock: offset, clock-error flag, shift](screenshots/gen2-clock.png)<br>Gen 2 clock: offset, clock-error flag, shift | ![Event tickets and what each one unlocks](screenshots/event-tickets.png)<br>Event tickets and what each one unlocks | ![Fast copy: merge your own ROM on the cartridge](screenshots/make-fast-copy.png)<br>Fast copy: merge your own ROM on the cartridge |
 
 ## What it does
+
+### With and without your own game ROM
+
+The download works by itself. Your own game ROM is optional, and adds what the download leaves out.
+
+| | `PokeDNA.gba` alone | With your own ROM |
+|---|---|---|
+| Open, edit and save, Bank, undo, History | yes | yes |
+| Transfers between generations | yes, except into Red, Blue and Yellow; going into Gold, Silver and Crystal, moves those games lack are dropped | yes, with the `.gb` / `.gbc` of the game you send to |
+| Pokémon, item and move names | yes | yes |
+| Sprites, box icons, wallpapers, type badges, item icons | plain stand-ins | the real ones, read from your ROM |
+| Item and move descriptions | no, the screen says where to add a ROM | yes |
+| The map | no | yes |
+| *CREATE*, Gen 3 | yes | yes |
+| *CREATE*, Gen 1 and 2 | from scratch | also a legit copy, with that game's `.gb` / `.gbc` |
+
+There are two ways to add a ROM:
+
+1. **Leave it on the SD card** and choose it once in *Settings > Game ROM*. Nothing is merged. This is the easy way.
+2. **Merge it into one file with PokeDNA**, which is meant to load the art faster: see [Fast copy (fuse)](#fast-copy-fuse---your-own-rom-only).
 
 ### Your own ROM supplies the art
 
@@ -160,9 +182,8 @@ supported, so keep your own backup.
   sprites, the 28 Unown forms, the Deoxys formes, a real egg sprite for eggs — and the editor lives
   on the same cards: species, nickname, nature, ability, shininess, gender, level, current HP, held
   item, moves and PP, EVs, IVs, contest condition, Poké Ball, met location / level / origin game.
-- **CREATE** on an empty slot asks first: a *legit copy* built from the ROM's own encounter data
-  (a Pokémon the game could really have produced, at a level it could really have), or *from
-  scratch*. Legendaries start at their real encounter level; the move picker only offers moves the
+- **CREATE** on an empty slot builds a new Pokémon at the lowest level its species can have. No ROM is needed.
+  In a Game Boy save it asks first: a *legit copy* with the real level and moves from your ROM, or *from scratch*. Legendaries start at their real encounter level; the move picker only offers moves the
   species' generation knows.
 - **LEGALITY** on any Pokémon gives one of four words (LEGAL, CANNOT TELL, QUESTIONABLE, ILLEGAL) and lists what a real
   game could not have produced. "Where is it from?" offers the possible origins when it cannot tell, and a
@@ -312,23 +333,59 @@ PokeDNA's GPLv3 covers the PokeDNA part only. The game is not ours to license an
 Never rename fused files (the loader caches by name). Delete the file to remove the game.
 Pokemon and game names are trademarks of their owners; they appear only to say which game is meant.
 
-On a PC: `python3 tools/fuse_rom.py PokeDNA-artless.gba "your game.gba"` writes `PokeDNA-<CODE>-r<rev>-<8hex>.gba`
-into the current folder; copy that file to the SD card and start it. `python3 tools/fuse_rom.py --check <file>` re-checks
-a fused file. If the fused data ever fails its check on boot, PokeDNA runs as the plain artless build.
-NOR install of a 17 MiB fused file: not supported, untested.
+You do not need this to use your ROM: choosing it in *Settings > Game ROM* is enough. A fast copy is only meant to load the art
+faster; its speed has not been measured on a cartridge. It works with an unmodified 16 MB English-language Ruby, Sapphire, Emerald, FireRed or LeafGreen ROM.
 
-**Game Boy ROMs in the cart image.** To carry a Game Boy ROM inside the same file, run the Game Boy step first and the Gen-3 step second:
-`python3 tools/fuse_gb.py PokeDNA-artless.gba "Red.gb" -o gb.gba --for-rom`, then `python3 tools/fuse_rom.py gb.gba "your game.gba"`.
-The Gen-3 step refuses the reverse order. One ROM per generation is used: one Gen-1 (`.gb`) and one Gen-2 (`.gbc`) at most.
-The EZ-Flash Omega loads at most 20 MiB, so the cart image is the Gen-3 game plus ONE Game Boy ROM; the other generation
-reads from the SD card as before. Final sizes with the artless build (about 1.2 MB): Emerald + Red or Yellow = 19,054,912 B
-(fits, 1,916,608 B spare); Emerald + Gold or Crystal = 20,103,744 B (fits, 867,776 B spare); Emerald + Red + Crystal =
-21,153,344 B, 181,824 B over, so `fuse_gb.py --for-rom` refuses it. Installing the image to NOR stays unsupported.
-At run time the fused ROM is read from the image first and the SD file is the fallback: a generation with no fused ROM,
-or a fused ROM that is a different game from the one registered for that generation, reads from the SD card.
-Status: the reader order, the title check and the directory guards are tested on the PC and the build is checked for stack and
-memory; it is emulator-tested only for the Delta-style build. It has not been run on a real cartridge with a fused Game Boy ROM
-(hardware-tested: no).
+### On the cartridge (EZ-Flash Omega DE)
+
+1. Copy `PokeDNA.gba` and your own game's `.gba` to the SD card. Keep about 18 MB free.
+2. Start PokeDNA and open a Ruby, Sapphire, Emerald, FireRed or LeafGreen save (the fast copy is refused while a Game Boy
+   save is open). Save or discard any unsaved changes.
+3. Open *START > Settings > Game ROM*. If no ROM is set yet, a file browser opens: choose your game, then open *Game ROM*
+   again. Choose *Make fast copy (fuse)*.
+4. Pick `PokeDNA.gba`, then pick your game.
+5. Read the notice and press `A`. It writes the file, then checks it twice. `B` cancels until the final check.
+6. Restart the console and start the new file from the `/PokeDNA/fused/` folder. Your saves stay where they are.
+
+### On a computer (Windows, macOS or Linux)
+
+You need [Python 3](https://www.python.org/downloads/), and nothing else.
+
+1. Download this repository (*Code > Download ZIP*) and unpack it.
+2. Put `PokeDNA.gba` from the [Releases page](https://github.com/GuyShtainer/PokeDNA/releases) and your own game's `.gba` in
+   the unpacked folder.
+3. Open a terminal in that folder and run this, with your file's name (on Windows, type `py` instead of `python3`):
+
+   ```
+   python3 tools/fuse_rom.py PokeDNA.gba "your game.gba"
+   ```
+4. Read the notice and confirm it. The result is a new file named like `PokeDNA-BPEE-r0-1A2B3C4D.gba`.
+5. Copy that file to the SD card and start it. Do not rename it.
+
+`python3 tools/fuse_rom.py --check <file>` checks a merged file again. If the merged data ever fails its check at start,
+PokeDNA runs as the plain download. After a PokeDNA update, make a new fast copy from the new `PokeDNA.gba`.
+
+### Adding a Game Boy ROM too (computer only)
+
+One Game Boy ROM fits beside the Gen 3 game. Do the Game Boy step first; the other order is refused:
+
+```
+python3 tools/fuse_gb.py PokeDNA.gba "Red.gb" -o gb.gba --for-rom --no-loc
+python3 tools/fuse_rom.py gb.gba "your game.gba"
+```
+
+Keep the Game Boy file name to 31 characters or fewer, and name Red, Blue and Yellow files `.gb`.
+`--no-loc` makes it work without a C compiler. If you have one (`cc`), leave it out and the first open is faster.
+The EZ-Flash Omega loads at most 20 MiB, so a second Game Boy ROM does not fit, and `fuse_gb.py` refuses it. With v3.4.2,
+Emerald and Red make a file of about 19.1 MB, Emerald and Crystal about 20.2 MB. Any game that is not in the file is
+read from the SD card as before.
+
+### What has been tested
+
+- Both ways were tested in the emulator and on a computer, and for Emerald both made the same file, byte for byte.
+- **Not yet tried on a real cartridge:** making a fast copy, starting one, and a merged Game Boy ROM. The last one is
+  emulator-tested only in the emulator build.
+- Installing a merged file to NOR: not supported, untested.
 
 ## Hardware & requirements
 
@@ -343,7 +400,8 @@ memory; it is emulator-tested only for the Delta-style build. It has not been ru
 
 Grab **`PokeDNA.gba`** from the [Releases page](https://github.com/GuyShtainer/PokeDNA/releases)
 — no compiling needed. It is the art-free build (about 1.3 MB). Copy it onto your flashcart's SD card
-next to your saves and run it.
+next to your saves and run it. To add sprites, descriptions and the map from your own game, see
+[With and without your own game ROM](#with-and-without-your-own-game-rom).
 
 ## How to run
 
