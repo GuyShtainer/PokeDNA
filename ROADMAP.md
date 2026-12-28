@@ -47,7 +47,7 @@ matters to you, feel free to open an issue or a PR.
 
 ## Shipped in v3.4.3
 
-A rename keeps the **box name** letters you did not change, "…" shows as a dot, a clean **Frontier edit box**, and merging a Game Boy ROM **without a C compiler**. See CHANGELOG.md.
+A rename keeps "…" and accented letters that stay in the same place in the **box name**, "…" shows as a dot, a clean **Frontier edit box**, and merging a Game Boy ROM **without a C compiler**. See CHANGELOG.md.
 
 ## Shipped in v3.4.2
 

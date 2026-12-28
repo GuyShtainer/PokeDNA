@@ -21,8 +21,9 @@ legality*.
 
 ## What is new in v3.4.3
 
-- **Renaming a box keeps the letters you did not change.** Before, "…" and accented letters in a Gen 3 box name were replaced in the
-  save by what the screen showed, such as "?". Box names also show "…" as a dot now.
+- **Renaming a box keeps "…" and accented letters that stay in the same place.** Before, every rename of a Gen 3 box replaced
+  them in the save by what the screen showed, such as "?"; adding or removing a letter in front of them still does. Box names
+  also show "…" as a dot now.
 - **Frontier streaks:** the "A challenge is in progress!" warning no longer stays on screen behind the edit box.
 - **Merging a Game Boy ROM on a computer** works without a C compiler, with no extra option.
 

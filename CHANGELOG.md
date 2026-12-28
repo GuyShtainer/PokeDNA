@@ -6,8 +6,9 @@ All notable changes to PokeDNA. Versions follow semantic versioning (`MAJOR.MINO
 
 ### Fixed
 - Frontier streaks: the "A challenge is in progress!" warning no longer stays on screen behind the edit box.
-- Box names show the game's "…" as a dot instead of "?". Renaming a box keeps "…" and accented letters you did not
-  change; before, they were replaced in the save by what the screen showed.
+- Box names show the game's "…" as a dot instead of "?". Renaming a box keeps "…" and accented letters
+  that stay in the same place in the name; before, every rename replaced them in the save by what the screen showed.
+  Adding or removing a letter in front of them still does.
 - `tools/fuse_gb.py` works without a C compiler and says so; `--no-loc` is no longer needed for that.
 - The Frontier edit box's bottom line is no longer cut by its border.
 
