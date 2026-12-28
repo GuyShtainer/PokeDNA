@@ -184,7 +184,7 @@ static int lane_menu(bool singles, const char* brain_lbl) {
       if (s) ui_panel(mx + 2, y - 1, mw - 4, rh - 1, UI_SEL, UI_TITLE);
       ui_text(mx + 8, y, s ? UI_SELTEXT : (dim ? UI_DIM : UI_TEXT), L[i]);
     }
-    ui_text(mx + 6, my + mh - 8, UI_DIM, "A pick  B cancel");
+    ui_text(mx + 6, my + mh - 10, UI_DIM, "A pick  B cancel");   /* 8 px, clear of the border */
     u16 k = s_wait(KEY_UP | KEY_DOWN | KEY_A | KEY_B);
     if (k & KEY_B) return -1;
     if (k & KEY_UP)   sel = sel ? sel - 1 : ACT_COUNT - 1;
